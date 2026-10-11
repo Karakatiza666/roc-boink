@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shpadoinkle Calculator</title>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+// Serve the repo root (see README.md), so the platform runtime resolves.
+import { mount } from '../../../platform/www/runtime.js';
+await mount({ wasm: './app.wasm', root: document.getElementById('app'), flags: '' });
+</script>
+</body>
+</html>

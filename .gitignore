@@ -1,0 +1,11 @@
+# Downloaded toolchain (scripts/fetch-tools.sh)
+tools/
+
+# Zig build
+.zig-cache/
+zig-out/
+
+# Build outputs
+platform/build/
+platform/platform/targets/
+apps/*/www/app.wasm

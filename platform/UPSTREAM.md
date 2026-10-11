@@ -1,0 +1,33 @@
+# Upstream
+
+This directory is a fork of [niclas-ahden/joy](https://github.com/niclas-ahden/joy).
+
+| Item | Value |
+|---|---|
+| Upstream commit | `48bc95e0b824364104b8731104a2c326da7c414e` (tag 0.34.0 plus README commits, 2026-10-07) |
+| Upstream license | UPL-1.0 (`LICENSE`) |
+
+## Changes from upstream
+
+| Change | Reason |
+|---|---|
+| Host ported from Rust to Zig 0.17 (`host/host.zig`) | One toolchain. The original is kept in `host/rust-reference/` to port upstream fixes |
+| ABI from `roc glue` with ZigGlue (`host/roc_platform_abi.zig`) | Replaces the hand-written Rust ABI file |
+| Build and test driven by the root `build.zig` | Replaces `build.roc`, `tests.roc`, `watch.roc`, `bundle.roc`, `e2e.roc` and their helpers `Args.roc`, `Util.roc` (they need rustc). `scripts/e2e.sh` replaces `e2e.roc` |
+| Playwright 1.64.0 and its headless Chromium in `tools/` | Installed by `scripts/fetch-tools.sh`. Upstream got them from the nix devShell |
+| Removed `.github/`, `flake.nix`, `flake.lock` | Not used in this monorepo |
+
+## Not wired yet
+
+| Item | Note |
+|---|---|
+| `joy_bench` host build | `bench_phase_ms` always returns 0 in the Zig host |
+| Platform bundle (`bundle.roc`) | Not needed while apps use the local platform path |
+
+## Port an upstream host change
+
+1. Diff the upstream `host/host.rs` against `host/rust-reference/host.rs`.
+2. Apply the same change to `host/host.zig`. Its sections and names follow the Rust file.
+3. If the platform types changed, regenerate the ABI:
+   `ulimit -s unlimited; tools/roc/roc glue <roc-src>/src/glue/src/ZigGlue.roc platform/host platform/platform/main.roc`
+4. Copy the new upstream file to `host/rust-reference/`, then run `zig build test`.
