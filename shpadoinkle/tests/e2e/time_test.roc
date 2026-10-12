@@ -29,7 +29,9 @@ main! = |_args| {
 	page.find("#pause").click!()?
 	paused_at = page.find(level).text!()?
 	subs = Browser.eval!(page, "app.subs()")?
-	if subs != "0" { Err(SubStillRunning(subs)) }?
+	if subs != "0" {
+		Err(SubStillRunning(subs))
+	}?
 	Sleep.millis!(1500)
 	assert!(page.find(level).has_text(paused_at))?
 
@@ -38,7 +40,9 @@ main! = |_args| {
 	assert!(page.find(level).not_has_text(paused_at))?
 
 	law = Browser.law!(page)?
-	if !law.starts_with("ok ") { Err(RenderLaw(law)) }?
+	if !law.starts_with("ok ") {
+		Err(RenderLaw(law))
+	}?
 	browser.close!()?
 	Ok({})
 }

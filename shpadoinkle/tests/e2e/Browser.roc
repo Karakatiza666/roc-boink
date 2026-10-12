@@ -5,6 +5,7 @@ import playwright.Playwright exposing [assert!]
 ## Shared plumbing for the browser tests of the block host. A copy of
 ## platform/tests/e2e/Browser.roc, plus the render law check.
 Browser :: [].{
+
 	## The URL of the dev server.
 	base! = |{}| Env.var_str!("JOY_E2E_URL") ?? "http://127.0.0.1:8788"
 

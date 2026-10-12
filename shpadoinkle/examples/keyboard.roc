@@ -3,7 +3,7 @@ app [Model, init!, view] {
 	shp: "../../package/core.roc",
 }
 
-import shp.Html exposing [el, text, text_of, attr, on_click, on_key, show, keyboard, on_key_down]
+import shp.Html exposing [attr, el, keyboard, on_click, on_key, on_key_down, show, text, text_of]
 import shp.Ctx
 
 # The Joy keyboard example (platform/examples/keyboard.roc) on the block host.

@@ -18,9 +18,13 @@ main! = |_args| {
 	page.find("#decrement").click!()?
 	assert!(page.find("#app div").has_text("+1-"))?
 	ops = Browser.eval!(page, "app.stats.ops")?
-	if ops != "1" { Err(OneTextWritePerClick(ops)) }?
+	if ops != "1" {
+		Err(OneTextWritePerClick(ops))
+	}?
 	law = Browser.law!(page)?
-	if law != "ok 4" { Err(RenderLaw(law)) }?
+	if law != "ok 4" {
+		Err(RenderLaw(law))
+	}?
 
 	browser.close!()?
 	Ok({})

@@ -49,4 +49,7 @@ Host :: [].{
 
 	## Experimental: method, url, body. Waits for the response (JSPI). Status 0: no response.
 	await_http! : Str, Str, List(U8) => { status : U16, body : List(U8) }
+
+	## Experimental: wait `ms` milliseconds (JSPI).
+	await_sleep! : U64 => {}
 }

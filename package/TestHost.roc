@@ -3,6 +3,7 @@ import Attr
 import Ctx
 import Html
 import Lens
+import Await
 
 # Test backend: a pure model of the block host (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 6.5, 6.6).
 # Mount builds a live tree with one cell for each hole. A handler writes the
@@ -115,6 +116,21 @@ TestHost(s) :: { view : Html(s), model : s, live : Live(s), stats : Stats }.{
 		next = $m
 		refresh_all(h, next, es)
 	}
+
+	## Apply a write to the whole model and refresh from the root, as the host
+	## applies the write of a task (or a reply) of the root block.
+	write : TestHost(s), (s -> s) -> TestHost(s)
+	write = |h, f| {
+		next = f(h.model)
+		(live, stats) = refresh(h.live, next, [], [], [], Bool.False, { evals: 0, writes: 0 })
+		{ view: h.view, model: next, live, stats }
+	}
+
+	## Run a direct-style task of the root block (docs 11.8) with `aw`, for
+	## example `Await.scripted`, then apply its write. `roc test` cannot run it:
+	## an `expect` cannot call an effectful function (docs 11.9).
+	run_task! : TestHost(s), (Await => (s -> s)), Await => TestHost(s)
+	run_task! = |h, task!, aw| TestHost.write(h, task!(aw))
 
 	## Number of elements that match `selector`.
 	count : TestHost(s), Str -> U64
@@ -757,4 +773,12 @@ expect {
 	view = Html.el("div", [Html.attr("id", "app")], [Html.el("ul", [Html.class("a b")], [Html.el("li", [], []), Html.el("li", [Html.class("x")], [])])])
 	h = TestHost.start(view, {})
 	h.count("#app li") == 2 and h.count("ul.a.b li.x") == 1 and h.count("div#app ul.c li") == 0 and h.count("li ul") == 0
+}
+
+# The write of a task at the root: all scopes refresh, as after a root handler, and the render law holds.
+expect {
+	lens = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+	view = Html.el("div", [], [Html.text_of(|m| m.done), Html.each(lens, |x| x, Html.el("i", [], [Html.text_of(|x| x)]))])
+	h = TestHost.start(view, { done: "", xs: ["a"] }).write(|m| { ..m, done: "yes", xs: m.xs.append("b") })
+	h.lawful() and h.html() == "<div>yes<i>a</i><i>b</i></div>" and h.evals() == 4
 }

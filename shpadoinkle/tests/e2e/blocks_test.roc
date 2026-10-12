@@ -76,7 +76,9 @@ main! = |_args| {
 	expect_eq!(page, items_js, "i1:10 i2:100 i3:1", QuietItem)?
 
 	law = Browser.law!(page)?
-	if law != "ok 18" { Err(RenderLaw(law)) }?
+	if law != "ok 18" {
+		Err(RenderLaw(law))
+	}?
 	browser.close!()?
 	Ok({})
 }

@@ -22,6 +22,8 @@ platform ""
 		"roc_view": view_for_host,
 	}
 	hosted {
+		"roc_await_http": Host.await_http!,
+		"roc_await_sleep": Host.await_sleep!,
 		"roc_cancel": Host.cancel!,
 		"roc_close_modal": Host.close_modal!,
 		"roc_digest": Host.digest!,
@@ -34,17 +36,16 @@ platform ""
 		"roc_push_url": Host.push_url!,
 		"roc_replace_url": Host.replace_url!,
 		"roc_show_modal": Host.show_modal!,
+		"roc_task": Host.task!,
 		"roc_timer": Host.timer!,
 		"roc_url": Host.url!,
-		"roc_task": Host.task!,
-		"roc_await_http": Host.await_http!,
 	}
 	targets: {
 		inputs_dir: "targets/",
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
+			exports: ["debug_on", "debug_report", "heap_live", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
 		},
 	}
 
@@ -84,12 +85,12 @@ ctx_for = |block| {
 	send_show_modal!: |sel| Host.show_modal!(sel),
 	send_close_modal!: |sel| Host.close_modal!(sel),
 	# Experimental: the task runs in a JSPI call and gives the reply.
-	send_task!: |task!| Host.task!(block, Box.box(|_| Box.box(after_task(task!(await_for({}))))))
+	send_task!: |task!| Host.task!(block, Box.box(|_| Box.box(after_task(task!(await_for({})))))),
 }
 
 # The direct-style capability of a task (Await.roc).
 await_for : {} -> Await
-await_for = |{}| Await.new(|m, u, b| Host.await_http!(m, u, b))
+await_for = |{}| Await.new(|m, u, b| Host.await_http!(m, u, b), |ms| Host.await_sleep!(ms))
 
 after_task : Out.Reply(Model) -> ({ model : Box(Model), env : List(U64) } -> Box(Model))
 after_task = |reply| |r| apply(r.model, reply, r.env)

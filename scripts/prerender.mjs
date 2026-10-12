@@ -6,8 +6,8 @@
 import { readFile, writeFile } from 'node:fs/promises';
 
 const [wasm, out, flags = ''] = process.argv.slice(2);
-// The wait of a direct-style task (docs 11.8) is the only import. A task does not run here.
-const { instance } = await WebAssembly.instantiate(await readFile(wasm), { env: { js_await_http: () => 0 } });
+// The waits of a direct-style task (docs 11.8) are the only imports. A task does not run here.
+const { instance } = await WebAssembly.instantiate(await readFile(wasm), { env: { js_await_http: () => 0, js_await_sleep: () => {} } });
 const x = instance.exports;
 const put = (s) => {
   const b = new TextEncoder().encode(s);

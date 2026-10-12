@@ -134,6 +134,7 @@ fn takeSpan(total: usize) usize {
 
 fn releaseSpan(span: usize) void {
     const total = rdUsize(span);
+    if (TRACK_LIVE) LIVE_BYTES -%= total;
     if (classOf(total) != null) {
         const class = CLASS_DOWN[total / 16 - 1];
         wrUsize(span + 4, FREE_HEADS[class]);
@@ -151,6 +152,7 @@ pub fn hostAlloc(length: usize, alignment: usize) usize {
     const total = alignUp(HEADER_SIZE + length, 16);
     const span = takeSpan(total);
     if (span == 0) return 0;
+    if (TRACK_LIVE) LIVE_BYTES +%= rdUsize(span);
     // Requested end, read by the Joy host's `lazySame` to compare thunk captures.
     wrUsize(span + 12, HEADER_SIZE + length);
     return span + HEADER_SIZE;
@@ -205,6 +207,11 @@ export fn roc_realloc(ptr: ?*anyopaque, new_length: usize, alignment: usize) cal
     if (p != @intFromPtr(ptr)) ROC_BYTES += new_length;
     return @ptrFromInt(p);
 }
+
+/// Bytes of the spans in use (headers included). A leak check reads it before and after add and remove cycles.
+/// Counted only when `track_live` is set (the Shpadoinkle check host, build.zig). Else it stays 0.
+pub var LIVE_BYTES: usize = 0;
+const TRACK_LIVE = @import("build_options").track_live;
 
 pub var DEALLOC_MISS: u32 = 0;
 export fn dealloc_miss() u32 {

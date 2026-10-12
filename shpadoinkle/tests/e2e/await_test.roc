@@ -41,8 +41,20 @@ main! = |_args| {
 	wait_eq!(page, items_js, "i1 i0: [\"late\"]", ItemWrite, 40)?
 	expect_eq!(page, "app.tasks()", "0", NoTasks)?
 
+	# A timer wait: two sleeps (400 ms and 100 ms). Events run meanwhile, and the write sees them.
+	_ = Browser.eval!(page, "window.napAt = performance.now()")?
+	page.find("#nap").click!()?
+	expect_eq!(page, "document.getElementById('napped').textContent + '|' + app.tasks()", "|1", Sleeping)?
+	page.find("#inc").click!()?
+	expect_eq!(page, "document.getElementById('napped').textContent", "", StillSleeping)?
+	wait_eq!(page, "document.getElementById('napped').textContent", "woke at count 4", Woke, 40)?
+	expect_eq!(page, "performance.now() - napAt >= 500", "true", SleptLongEnough)?
+	expect_eq!(page, "app.tasks()", "0", NoTasks2)?
+
 	law = Browser.law!(page)?
-	if law != "ok 11" { Err(RenderLaw(law)) }?
+	if law != "ok 14" {
+		Err(RenderLaw(law))
+	}?
 	browser.close!()?
 	Ok({})
 }

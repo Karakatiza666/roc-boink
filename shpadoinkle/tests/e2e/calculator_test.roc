@@ -25,7 +25,9 @@ main! = |_args| {
 	assert!(page.find("#app div").contains_text("= 40fetch42"))?
 
 	law = Browser.law!(page)?
-	if law != "ok 7" { Err(RenderLaw(law)) }?
+	if law != "ok 7" {
+		Err(RenderLaw(law))
+	}?
 
 	browser.close!()?
 	Ok({})

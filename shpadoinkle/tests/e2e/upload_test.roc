@@ -11,6 +11,7 @@ import Browser
 
 # 79 bytes. The hex is the sha256sum of the same content.
 content = "Joy streams these bytes straight from the browser. The wasm never copies them.\n"
+
 content_sha256 = "sha256: 8c42a10b9677385bcd3ac511337917a9e2055f38cb54610727c38c5e90879995"
 
 main! = |_args| {
@@ -31,7 +32,9 @@ main! = |_args| {
 	assert!(page.find("#text-hash").has_text("abc: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))?
 
 	law = Browser.law!(page)?
-	if law != "ok 7" { Err(RenderLaw(law)) }?
+	if law != "ok 7" {
+		Err(RenderLaw(law))
+	}?
 	browser.close!()?
 	Ok({})
 }

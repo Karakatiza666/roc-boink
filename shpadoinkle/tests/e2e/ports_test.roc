@@ -19,7 +19,9 @@ main! = |_args| {
 
 	_ = page.evaluate!("(window.__levels = [], app.onPort('level', (v) => window.__levels.push(v)), 'ok')")?
 	subs_before = Browser.eval!(page, "app.subs()")?
-	if subs_before != "1" { Err(SubNotRunning(subs_before)) }?
+	if subs_before != "1" {
+		Err(SubNotRunning(subs_before))
+	}?
 
 	_ = page.evaluate!("(app.sendPort('excitement', ''), 'ok')")?
 	assert!(page.find(level).has_text("Your excitement level for Roc: 1"))?
@@ -29,7 +31,9 @@ main! = |_args| {
 	assert!(page.find(level).has_text("Your excitement level for Roc: 3"))?
 	assert!(page.find("#capped").has_text("Whoah, let's calm down! I've stopped the ticker."))?
 	subs_after = Browser.eval!(page, "app.subs()")?
-	if subs_after != "0" { Err(SubStillRunning(subs_after)) }?
+	if subs_after != "0" {
+		Err(SubStillRunning(subs_after))
+	}?
 
 	_ = page.evaluate!("(app.sendPort('excitement', ''), 'ok')")?
 	assert!(page.find(level).has_text("Your excitement level for Roc: 3"))?
@@ -37,6 +41,8 @@ main! = |_args| {
 	levels = Browser.eval!(page, "window.__levels.join(',')")?
 	law = Browser.law!(page)?
 	browser.close!()?
-	if law != "ok 4" { Err(RenderLaw(law)) }?
+	if law != "ok 4" {
+		Err(RenderLaw(law))
+	}?
 	if levels == "1,2,3" Ok({}) else Err(OutgoingPortWrong(levels))
 }

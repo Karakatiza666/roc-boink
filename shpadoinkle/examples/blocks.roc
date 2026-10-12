@@ -3,7 +3,7 @@ app [Model, init!, view] {
 	shp: "../../package/core.roc",
 }
 
-import shp.Html exposing [el, text, text_of, attr, class, class_of, style_of, bool_of, prop_of, on_click, on_click_with, on_click_remove, on_click_at, on_input_at, each, show, switch, focus_keyed]
+import shp.Html exposing [attr, bool_of, class, class_of, each, el, focus_keyed, on_click, on_click_at, on_click_remove, on_click_with, on_input_at, prop_of, show, style_of, switch, text, text_of]
 import shp.Lens
 import shp.Ctx
 

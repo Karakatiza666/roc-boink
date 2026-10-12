@@ -258,9 +258,11 @@ fn freeBlock(i: u32) void {
     gpa.free(b.slots);
     b.key.deinit(gpa);
     TMPLS.items[b.tmpl].free.append(gpa, b.base) catch trap();
-    b.* = .{ .gen = (b.gen + 1) & (NONE >> GEN_SHIFT) };
+    const gen = (b.gen + 1) & (NONE >> GEN_SHIFT);
+    b.* = .{ .gen = gen };
     LIVE -= 1;
-    FREE_BLOCKS.append(gpa, i) catch trap();
+    // A slot whose generation wraps is not used again, so an old handle never names a new block.
+    if (gen != 0) FREE_BLOCKS.append(gpa, i) catch trap();
 }
 
 fn removeBlock(i: u32) void {
@@ -636,8 +638,8 @@ fn selChanged(i: u32, si: u32, sl: *const Slot) bool {
 }
 
 /// True when item key `k` is the old or the new selected key. These items refresh fully.
-fn inFan(fan: bool, i: u32, si: u32, k: []const u8) bool {
-    return fan and (std.mem.eql(u8, k, SEL_OLD.items) or std.mem.eql(u8, k, blk(i).slots[si].key.items));
+fn inFan(fan: bool, old: []const u8, i: u32, si: u32, k: []const u8) bool {
+    return fan and (std.mem.eql(u8, k, old) or std.mem.eql(u8, k, blk(i).slots[si].key.items));
 }
 
 /// Keyed reconcile of an `each`: remove gone keys, mount new keys, move the
@@ -646,13 +648,16 @@ fn inFan(fan: bool, i: u32, si: u32, k: []const u8) bool {
 /// new selected items refresh, and the keys hole is not called.
 fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
     const fan = selChanged(i, si, sl);
+    // A nested `each_sel` sets SEL_OLD again, so keep the old key of this one.
+    const sel_old: []u8 = if (fan) gpa.dupe(u8, SEL_OLD.items) catch trap() else &.{};
+    defer if (fan) gpa.free(sel_old);
     // Only the item that holds the write can have changed. Other items read only their own item.
     const hot: ?[]const u8 = if (nextStep(on)) |s| (if (s.kind == .item) stepKey(s) else null) else null;
     if (QUIET) {
         if (!fan and hot == null) return;
         for (blk(i).slots[si].kids.items) |id| {
             const k = blk(id).key.items;
-            if (inFan(fan, i, si, k)) {
+            if (inFan(fan, sel_old, i, si, k)) {
                 refreshBlock(id, null);
             } else if (hot) |h| {
                 if (std.mem.eql(u8, k, h)) refreshBlock(id, on.? + 1);
@@ -707,7 +712,7 @@ fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
     st.kids.appendSlice(gpa, kids) catch trap();
     for (kids, 0..) |id, n| {
         if (plan.m4n[n] == keyed.NO_MATCH) continue;
-        if (inFan(fan, i, si, new_keys[n])) {
+        if (inFan(fan, sel_old, i, si, new_keys[n])) {
             refreshBlock(id, null);
         } else if (hot) |h| {
             if (std.mem.eql(u8, new_keys[n], h)) refreshBlock(id, on.? + 1);
@@ -730,6 +735,7 @@ var STAT_WRITE: usize = 0;
 export fn start(flags_ptr: usize, flags_len: usize) void {
     lib.canary.writeStackCanary();
     lib.roc.LOG_CRASH = true;
+    if (DEBUG) DBG_EVENT = "init";
     MODEL = @intFromPtr(abi.roc_init(StrOps.fromParts(flags_ptr, flags_len)));
     const root = addTemplates(abi.roc_view());
     ops.reset();
@@ -737,6 +743,7 @@ export fn start(flags_ptr: usize, flags_len: usize) void {
     STAT_CALLS = 0;
     _ = mountBlock(root, NONE, .root, "", 0, NONE);
     STAT_OPS = ops.count();
+    if (DEBUG and DBG_ON) dbgCapture();
 }
 
 /// Run handler `hi` of block handle `bh` with the event data JS wrote via js_alloc.
@@ -761,15 +768,17 @@ fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
     writeFrom(i);
     // An `on_list` or `on_select` handler writes at the list around its item: the origin is the scope of the list.
     const mode: u8 = if (sub) 0 else t.handlers[n].mode;
-    if (DEBUG and !sub) DBG_EVENT = slice(t.handlers[n].event);
+    if (DEBUG) DBG_EVENT = slice(if (sub) t.subs[n].kind else t.handlers[n].event);
     if (mode & compile.MODE_UP != 0) setOrigin(listScope(i));
     const acts: []const Callable = if (sub) (&t.subs[n].act)[0..1] else t.acts[t.handlers[n].off..][0..t.handlers[n].len];
+    // The replies of the Ctx go to the scope of the handler, not to a `show` or `switch` part.
+    const scope = handleOf(scopeOf(i));
     const bytes0 = lib.alloc.ROC_BYTES;
     // The handlers of one event run in order. Each call consumes its argument.
     // The model goes without an extra reference, so it is written in place.
     for (acts, 0..) |act, k| {
         if (k + 1 < acts.len) ev.incref(1);
-        var arg = CallArg{ .model = @ptrFromInt(MODEL), .env = envArg(), .ev = ev, .block = bh };
+        var arg = CallArg{ .model = @ptrFromInt(MODEL), .env = envArg(), .ev = ev, .block = scope };
         callErased(act, &MODEL, &arg);
     }
     STAT_WRITE = lib.alloc.ROC_BYTES - bytes0;
@@ -864,6 +873,7 @@ fn eReply(code: u32, block: u32, f: Callable, kind: ReplyKind) void {
         REPLIES.append(gpa, r) catch trap();
         break :blk @intCast(REPLIES.items.len - 1);
     };
+    if (DEBUG) dbgReply(id);
     epush(code);
     epush(id);
 }
@@ -972,6 +982,13 @@ export fn roc_await_http(method: RocStr, url: RocStr, body: abi.RocListWith(u8, 
     return .{ .status = @truncate(status), .body = bytesFrom(out[0], out[1]) };
 }
 
+/// Milliseconds. JS resolves it with a timer.
+extern "env" fn js_await_sleep(ms: f64) void;
+
+export fn roc_await_sleep(ms: u64) callconv(.c) void {
+    js_await_sleep(@floatFromInt(ms));
+}
+
 /// Run task `id`. Its reply stays under the same id for `finish_task`.
 /// Returns 0 when the block of the task is gone: then the task is dropped.
 export fn run_task(id: u32) u32 {
@@ -1023,6 +1040,15 @@ fn writeFrom(i: u32) void {
     setOrigin(i);
 }
 
+/// The nearest item, `focus_keyed` scope or root at or above block `i`. A
+/// `show` or `switch` part adds no env entry and no zoom, so a reply of a
+/// handler in the part has the same target, also after the part goes.
+fn scopeOf(i: u32) u32 {
+    var at = i;
+    while (blk(at).kind == .part) at = blk(at).parent;
+    return at;
+}
+
 /// The block that holds the `each` of the nearest item at or above block `i`.
 fn listScope(i: u32) u32 {
     var at = i;
@@ -1045,6 +1071,7 @@ fn refreshAll(quiet: bool) void {
     refreshBlock(0, 0);
     STAT_OPS = ops.count();
     if (DEBUG and DBG_ON and (quiet or DBG_SKIP)) verify();
+    if (DEBUG and DBG_ON) dbgCapture();
 }
 
 fn liveBlock(bh: u32) ?u32 {
@@ -1067,6 +1094,8 @@ fn takeReply(id: u32, kind: ReplyKind) ?struct { f: Callable } {
         return null;
     };
     writeFrom(i);
+    // A reply that a reply starts tells the event of the first handler.
+    if (DEBUG) DBG_EVENT = REPLY_EVENT.items[id];
     return .{ .f = r.f };
 }
 
@@ -1334,13 +1363,15 @@ fn verifySlot(i: u32, si: usize, sl: *const Slot, on: ?u32, why: Why) void {
         SLOT_SHOW => {
             const v = callFlag(sl.text);
             if (v != (st.kids.items.len > 0)) stale(why, "the flag of a show", if (v) "false" else "true", if (v) "true" else "false");
-            if (st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
+            // A hidden part is not called: its holes can crash on the new model (`focus_try`).
+            if (v and st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
         },
         SLOT_SWITCH => {
             const s = callText(sl.text);
             defer abi.roc_drop_str(s);
-            if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, "the key of a switch", st.key.items, slice(&s));
-            if (st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
+            const same = std.mem.eql(u8, st.key.items, slice(&s));
+            if (!same) stale(why, "the key of a switch", st.key.items, slice(&s));
+            if (same and st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
         },
         SLOT_KEYED => {
             const key = slice(sl.key);
@@ -1352,6 +1383,199 @@ fn verifySlot(i: u32, si: usize, sl: *const Slot, on: ?u32, why: Why) void {
         },
         else => {},
     }
+}
+
+// Model capture (docs 6.7, 11.9). The host holds the one reference to the
+// model, so after an update each heap block the model box points to must
+// have no more references than the model has to it. One more reference means
+// that something else holds that part of the model, for example a reply that
+// captured the model in its closure: then the next write to that part copies
+// it (5.1). The check reads the refcount word before the data of each pointer
+// in the model box. It counts the references in the model with a scan of
+// each block the model reaches, so sharing inside the model is not a capture.
+// The scan treats each word as a pointer when it is the data start of a
+// sealed span (hostlib/alloc.zig), so it is conservative: an extra count
+// hides a capture, it does not make a false one.
+
+/// The handler event that started each reply, by reply id, and whether the capture line of the reply was told.
+var REPLY_EVENT: std.ArrayList([]const u8) = .empty;
+var REPLY_TOLD: std.ArrayList(bool) = .empty;
+/// A capture with no reply that holds it was told.
+var TOLD_OTHER: bool = false;
+
+fn dbgReply(id: u32) void {
+    while (REPLY_EVENT.items.len <= id) {
+        REPLY_EVENT.append(gpa, "") catch trap();
+        REPLY_TOLD.append(gpa, false) catch trap();
+    }
+    REPLY_EVENT.items[id] = DBG_EVENT;
+    REPLY_TOLD.items[id] = false;
+}
+
+/// The span of `p` when `p` is the data start of a Roc allocation, else 0.
+/// The data is 4 to 16 bytes after the span header (16 for a boxed function).
+fn heapSpan(p: usize) usize {
+    if (p % 4 != 0 or p < 64 or p >= @wasmMemorySize(0) * 65536) return 0;
+    inline for (.{ 16, 32 }) |d| {
+        const c = (p - d) & ~@as(usize, 15);
+        if (lib.alloc.spanIsSealed(c) and p >= c + 20 and p < c + mem.rdUsize(c + 12)) return c;
+    }
+    return 0;
+}
+
+/// The pointers word `w` can be: itself, and the allocation of a seamless slice (high bit set).
+fn candidates(w: usize) [2]usize {
+    return .{ w, if (w & 0x8000_0000 != 0) (w & 0x7FFF_FFFF) << 1 else 0 };
+}
+
+/// The words of the allocation of data pointer `p`, from `p` to its requested end.
+fn wordsOf(p: usize) []align(1) const usize {
+    const span = heapSpan(p);
+    if (span == 0) return &.{};
+    const end = span + mem.rdUsize(span + 12);
+    return @as([*]align(1) const usize, @ptrFromInt(p))[0 .. (end - p) / 4];
+}
+
+const MAX_TOP = 64;
+var TOP_PTR: [MAX_TOP]usize = undefined;
+var TOP_COUNT: [MAX_TOP]u32 = undefined;
+var TOP_N: usize = 0;
+
+fn topIndex(p: usize) ?usize {
+    for (TOP_PTR[0..TOP_N], 0..) |q, k| if (q == p) return k;
+    return null;
+}
+
+/// A set of pointers: open addressing with linear probing. No std hash map:
+/// its hash needs a 128-bit multiply, which the app link does not have.
+const PtrSet = struct {
+    slots: []usize = &.{},
+    n: usize = 0,
+
+    /// Add `p` (not 0). True when it was there already.
+    fn put(set: *PtrSet, p: usize) bool {
+        if (set.n * 2 >= set.slots.len) set.grow();
+        const mask = set.slots.len - 1;
+        var at = ((p >> 2) *% 0x9E37_79B1) & mask;
+        while (set.slots[at] != 0) : (at = (at + 1) & mask) {
+            if (set.slots[at] == p) return true;
+        }
+        set.slots[at] = p;
+        set.n += 1;
+        return false;
+    }
+
+    fn grow(set: *PtrSet) void {
+        const old = set.slots;
+        set.slots = gpa.alloc(usize, @max(64, old.len * 2)) catch trap();
+        @memset(set.slots, 0);
+        set.n = 0;
+        for (old) |p| if (p != 0) {
+            _ = set.put(p);
+        };
+        gpa.free(old);
+    }
+
+    fn deinit(set: *PtrSet) void {
+        gpa.free(set.slots);
+    }
+};
+
+/// Count the references to the top pointers in the blocks the model reaches.
+fn countInside(seen: *PtrSet, p: usize, budget: *u32) void {
+    for (wordsOf(p)) |w| {
+        for (candidates(w)) |c| {
+            if (c == 0 or heapSpan(c) == 0) continue;
+            if (topIndex(c)) |k| TOP_COUNT[k] += 1;
+            if (budget.* == 0) return;
+            budget.* -= 1;
+            if (!seen.put(c)) countInside(seen, c, budget);
+        }
+    }
+}
+
+fn refcount(p: usize) isize {
+    return @bitCast(mem.rdUsize(p - 4));
+}
+
+fn dbgCapture() void {
+    if (REPORT.items.len > 0 or heapSpan(MODEL) == 0) return;
+    TOP_N = 0;
+    for (wordsOf(MODEL)) |w| {
+        for (candidates(w)) |c| {
+            if (c == 0 or heapSpan(c) == 0) continue;
+            if (topIndex(c)) |k| {
+                TOP_COUNT[k] += 1;
+            } else if (TOP_N < MAX_TOP) {
+                TOP_PTR[TOP_N] = c;
+                TOP_COUNT[TOP_N] = 1;
+                TOP_N += 1;
+            }
+        }
+    }
+    // Most models have no shared block: then there is no need for the deep count.
+    const suspect = for (TOP_PTR[0..TOP_N], TOP_COUNT[0..TOP_N]) |p, n| {
+        const rc = refcount(p);
+        if (rc > n and rc < 1 << 16) break true;
+    } else false;
+    if (!suspect) return;
+    var seen = PtrSet{};
+    defer seen.deinit();
+    var budget: u32 = 1 << 20;
+    for (TOP_PTR[0..TOP_N]) |p| {
+        if (!seen.put(p)) countInside(&seen, p, &budget);
+    }
+    for (TOP_PTR[0..TOP_N], TOP_COUNT[0..TOP_N]) |p, n| {
+        const rc = refcount(p);
+        if (rc > n and rc < 1 << 16) {
+            tellCapture(p, @intCast(rc), n);
+            return;
+        }
+    }
+}
+
+/// True when the blocks that `p` reaches hold `target`. Few levels: a reply wraps the closure of the app.
+fn holds(p: usize, target: usize, depth: u32, budget: *u32) bool {
+    for (wordsOf(p)) |w| {
+        for (candidates(w)) |c| {
+            if (c == target) return true;
+            if (c == 0 or c == p or depth == 0 or budget.* == 0 or heapSpan(c) == 0) continue;
+            budget.* -= 1;
+            if (holds(c, target, depth - 1, budget)) return true;
+        }
+    }
+    return false;
+}
+
+fn tellCapture(p: usize, rc: usize, n: u32) void {
+    var budget: u32 = 100_000;
+    const holder: ?usize = for (REPLIES.items, 0..) |r, id| {
+        if (r.f != null and holds(@intFromPtr(r.f.?), p, 6, &budget)) break id;
+    } else null;
+    if (holder) |id| {
+        if (REPLY_TOLD.items[id]) return;
+        REPLY_TOLD.items[id] = true;
+    } else {
+        if (TOLD_OTHER) return;
+        TOLD_OTHER = true;
+    }
+    if (!begin()) return;
+    var a: [20]u8 = undefined;
+    var b: [20]u8 = undefined;
+    say("model capture: ");
+    if (holder) |id| {
+        const kind = REPLIES.items[id].kind;
+        say("a reply (");
+        say(if (kind == .task_fn or kind == .task) "task" else @tagName(kind));
+        say(") of the ");
+        sayQ(REPLY_EVENT.items[id]);
+        say(" handler holds a part of the model");
+    } else say("something outside the model holds a part of the model");
+    say(" (refcount ");
+    say(numText(&a, rc));
+    say(", ");
+    say(numText(&b, n));
+    say(" in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs\n");
 }
 
 fn numText(buf: *[20]u8, v: usize) []const u8 {
@@ -1371,7 +1595,13 @@ comptime {
     if (DEBUG) {
         @export(&debugOn, .{ .name = "debug_on" });
         @export(&debugReport, .{ .name = "debug_report" });
+        @export(&heapLive, .{ .name = "heap_live" });
     }
+}
+
+/// Bytes of the heap in use, for the leak checks of the tests.
+fn heapLive() callconv(.c) usize {
+    return lib.alloc.LIVE_BYTES;
 }
 
 /// Turn the debug check on (JS check mode).

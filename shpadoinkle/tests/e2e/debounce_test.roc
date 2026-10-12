@@ -33,7 +33,9 @@ main! = |_args| {
 	assert!(page.find("#searches").has_text("searches: 2"))?
 
 	law = Browser.law!(page)?
-	if !law.starts_with("ok ") { Err(RenderLaw(law)) }?
+	if !law.starts_with("ok ") {
+		Err(RenderLaw(law))
+	}?
 	browser.close!()?
 	Ok({})
 }

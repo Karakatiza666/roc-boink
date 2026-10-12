@@ -10,13 +10,14 @@ import Browser
 
 # The elements of the root now, compared one by one with the server elements.
 same_js = "(() => { const now = [...document.querySelectorAll('#app *')]; return now.length === serverNodes.length && now.every((n, i) => n === serverNodes[i]) })()"
+
 # The first three nodes of each li: id hole, static ": ", count hole. Each one is its own text node.
 items_js = "[...document.querySelectorAll('li:not(#none)')].map((l) => [...l.childNodes].slice(0, 3).map((n) => n.data).join('')).join(' ')"
 
 main! = |_args| {
 	{ browser, page } = Browser.open!("hydrate", "#add")?
 	expect_eq!(page, "app.hydration.hydrated", "true", Hydrated)?
-	expect_eq!(page, "serverNodes.length", "23", ServerNodes)?
+	expect_eq!(page, "serverNodes.length", "31", ServerNodes)?
 	expect_eq!(page, same_js, "true", SameNodes)?
 	# The parser joined "Hello, ", the hole and "!" into one text node. The runtime split it and kept the first part.
 	expect_eq!(page, "serverText === document.getElementById('hello').firstChild", "true", SameText)?
@@ -33,6 +34,7 @@ main! = |_args| {
 	expect_eq!(page, "document.getElementById('hello').textContent", "Hello, Bob!", Typed)?
 	page.find("#add").click!()?
 	expect_eq!(page, items_js, "i0: 0 i1: 1 i2: 0 i3: 0", Added)?
+	expect_eq!(page, "[...document.querySelectorAll('#tab > tbody > tr')].map((r) => r.textContent).join(' ')", "i0 i1 i2 i3", TableRows)?
 	page.find("#toggle").click!()?
 	expect_eq!(page, "document.getElementById('off')?.textContent", "off", Toggled)?
 	page.find("#mode").click!()?
@@ -47,7 +49,9 @@ main! = |_args| {
 	# The adopted elements that are still in the view are the same nodes.
 	expect_eq!(page, "['hello', 'pair', 'name', 'add', 'a'].every((id) => serverNodes.includes(document.getElementById(id)))", "true", StillSame)?
 	law = Browser.law!(page)?
-	if law != "ok 10" { Err(RenderLaw(law)) }?
+	if law != "ok 10" {
+		Err(RenderLaw(law))
+	}?
 	browser.close!()?
 
 	# Server HTML that does not match the view: the runtime mounts from the templates.
@@ -58,7 +62,9 @@ main! = |_args| {
 	p2.find("li:nth-child(1) .inc").click!()?
 	expect_eq!(p2, items_js, "i0: 1 i1: 0 i2: 0", MangledWrite)?
 	law2 = Browser.law!(p2)?
-	if law2 != "ok 2" { Err(RenderLaw(law2)) }?
+	if law2 != "ok 2" {
+		Err(RenderLaw(law2))
+	}?
 	b2.close!()?
 	Ok({})
 }

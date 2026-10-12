@@ -21,8 +21,14 @@ pub fn build(b: *std.Build) void {
     const shp_flavor: []const u8 = if (shp_release) "release" else "";
 
     // Host: one relocatable wasm object that roc links with each app.
+    // `track_live`: count the live heap bytes (`LIVE_BYTES`), for the leak check of the
+    // Shpadoinkle check host only. The other hosts do not pay for the count.
     const options = b.addOptions();
     options.addOption(bool, "small_buffers", small_buffers);
+    options.addOption(bool, "track_live", false);
+    const options_live = b.addOptions();
+    options_live.addOption(bool, "small_buffers", small_buffers);
+    options_live.addOption(bool, "track_live", true);
     const wasm = b.resolveTargetQuery(.{
         .cpu_arch = .wasm32,
         .os_tag = .freestanding,
@@ -32,6 +38,8 @@ pub fn build(b: *std.Build) void {
     const hostlib = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = wasm, .optimize = .ReleaseSmall, .pic = true });
     const options_mod = options.createModule();
     hostlib.addImport("build_options", options_mod);
+    const hostlib_live = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = wasm, .optimize = .ReleaseSmall, .pic = true });
+    hostlib_live.addImport("build_options", options_live.createModule());
     const host_mod = b.createModule(.{
         .root_source_file = b.path("platform/host/host.zig"),
         .target = wasm,
@@ -62,7 +70,7 @@ pub fn build(b: *std.Build) void {
             .optimize = .ReleaseSmall,
             .pic = true,
         });
-        shp_mod.addImport("hostlib", hostlib);
+        shp_mod.addImport("hostlib", if (debug) hostlib_live else hostlib);
         shp_mod.addImport("shp_options", shp_options.createModule());
         const shp_host = b.addObject(.{ .name = "host", .root_module = shp_mod });
         shp_host.link_function_sections = true;
@@ -114,7 +122,7 @@ pub fn build(b: *std.Build) void {
     // Zig unit tests of the shared host code and the block host, on the build machine.
     const native = b.graph.host;
     const hostlib_native = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = native });
-    hostlib_native.addImport("build_options", options_mod);
+    hostlib_native.addImport("build_options", options_live.createModule());
     const keyed_test = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("shpadoinkle/host/keyed.zig"),
         .target = native,
@@ -189,7 +197,7 @@ fn releasePlatform(b: *std.Build) []const u8 {
     for ([_][2][]const u8{
         .{ "inputs_dir: \"targets/\"", "inputs_dir: \"targets/release/\"" },
         .{ "law: \"../law/check/main.roc\"", "law: \"../law/release/main.roc\"" },
-        .{ "\"debug_on\", \"debug_report\", ", "" },
+        .{ "\"debug_on\", \"debug_report\", \"heap_live\", ", "" },
     }) |r| {
         if (std.mem.indexOf(u8, out, r[0]) == null) @panic("shpadoinkle/platform/main.roc changed: update releasePlatform in build.zig");
         out = std.mem.replaceOwned(u8, b.allocator, out, r[0], r[1]) catch @panic("OOM");

@@ -29,7 +29,9 @@ main! = |_args| {
 	assert!(page.find(query).has_text("Current query: hats on"))?
 	assert!(page.url_contains("?q=hats%20on"))?
 	law = Browser.law!(page)?
-	if !law.starts_with("ok ") { Err(RenderLaw(law)) }?
+	if !law.starts_with("ok ") {
+		Err(RenderLaw(law))
+	}?
 
 	# A full page load: init! reads the query from current_url!, and ?reloaded=1 has none.
 	page.find("#reload").click!()?
@@ -41,7 +43,9 @@ main! = |_args| {
 	page.navigate!("${base}/navigation/?q=deep%20link")?
 	assert!(page.find(query).has_text("Current query: deep link"))?
 	law2 = Browser.law!(page)?
-	if law2 != "ok 2" { Err(RenderLaw(law2)) }?
+	if law2 != "ok 2" {
+		Err(RenderLaw(law2))
+	}?
 
 	browser.close!()?
 	Ok({})

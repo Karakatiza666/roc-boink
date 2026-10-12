@@ -3,7 +3,7 @@ app [Model, init!, view] {
 	shp: "../../package/core.roc",
 }
 
-import shp.Html exposing [el, text, text_of, attr, class, on_click, on_click_with, on_click_await, each]
+import shp.Html exposing [attr, class, each, el, on_click, on_click_await, on_click_with, text, text_of]
 import shp.Lens
 import shp.Ctx
 import shp.Await
@@ -14,10 +14,10 @@ import shp.Await
 # model, so other events run while it waits.
 Item : { id : Str, text : Str }
 
-Model : { count : I64, status : Str, quote : Str, chain : Str, items : List(Item) }
+Model : { count : I64, status : Str, quote : Str, chain : Str, nap : Str, items : List(Item) }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { count: 0, status: "idle", quote: "", chain: "", items: [{ id: "i0", text: "i0" }, { id: "i1", text: "i1" }] }
+init! = |_flags, _ctx| { count: 0, status: "idle", quote: "", chain: "", nap: "", items: [{ id: "i0", text: "i0" }, { id: "i1", text: "i1" }] }
 
 items_lens : Lens(Model, List(Item))
 items_lens = Lens.new(|m| m.items, |m, f| { ..m, items: f(m.items) })
@@ -87,6 +87,22 @@ view =
 				],
 				[text("chain")],
 			),
+			# A timer wait: the task sleeps, then writes with the count of that time.
+			el(
+				"button",
+				[
+					attr("id", "nap"),
+					on_click_await(
+						|aw| {
+							aw.sleep!(400)
+							aw.sleep!(100)
+							|s| { ..s, nap: "woke at count ${s.count.to_str()}" }
+						},
+					),
+				],
+				[text("nap")],
+			),
+			el("p", [attr("id", "napped")], [text_of(|m| m.nap)]),
 			el("button", [attr("id", "reverse"), on_click(|m| { ..m, items: m.items.rev() })], [text("reverse")]),
 			el("p", [attr("id", "status")], [text_of(|m| m.status)]),
 			el("p", [attr("id", "quote")], [text_of(|m| m.quote)]),

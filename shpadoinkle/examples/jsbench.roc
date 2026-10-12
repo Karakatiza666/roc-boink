@@ -1,10 +1,10 @@
 app [Model, init!, view] {
 	pf: platform "../platform/main.roc",
-	shp: "../../package/core.roc",
 	random: "https://github.com/niclas-ahden/roc-prng/releases/download/0.4.0/C3JpBYoPwC9SN5aweoh1Dux2K3iy4vfMTdAsWooE1HF5.tar.zst",
+	shp: "../../package/core.roc",
 }
 
-import shp.Html exposing [el, text, text_of, attr, class, class_of, on_click, on_click_select, on_click_remove, each_sel]
+import shp.Html exposing [attr, class, class_of, each_sel, el, on_click, on_click_remove, on_click_select, text, text_of]
 import shp.Lens
 import shp.Ctx
 import random.Random

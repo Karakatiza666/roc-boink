@@ -16,14 +16,18 @@ main! = |_args| {
 	assert!(page.find("#prompt").is_visible())?
 	# Only showModal makes it modal. The open attribute alone does not.
 	modal = Browser.eval!(page, "document.querySelector('#confirm').matches(':modal')")?
-	if modal != "true" { Err(NotModal(modal)) }?
+	if modal != "true" {
+		Err(NotModal(modal))
+	}?
 
 	page.find("#yes").click!()?
 	assert!(page.find("#prompt").is_hidden())?
 	assert!(page.find("#counts").has_text("opened 1, confirmed 1"))?
 
 	law = Browser.law!(page)?
-	if law != "ok 3" { Err(RenderLaw(law)) }?
+	if law != "ok 3" {
+		Err(RenderLaw(law))
+	}?
 	browser.close!()?
 	Ok({})
 }

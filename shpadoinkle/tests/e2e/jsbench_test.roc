@@ -15,6 +15,7 @@ rows = "document.querySelectorAll('tbody > tr').length"
 # Id and label of row `n` (1-based).
 id_of : U64 -> Str
 id_of = |n| "document.querySelector('tbody > tr:nth-of-type(${n.to_str()}) td').textContent"
+
 label_of : U64 -> Str
 label_of = |n| "document.querySelector('tbody > tr:nth-of-type(${n.to_str()}) a.lbl').textContent"
 

@@ -23,7 +23,9 @@ main! = |_args| {
 	before = Browser.eval!(page, items_js)?
 	Sleep.millis!(300)
 	after = Browser.eval!(page, items_js)?
-	if before == after or !after.starts_with("b:") { Err(ItemsDoNotTick(before, after)) }?
+	if before == after or !after.starts_with("b:") {
+		Err(ItemsDoNotTick(before, after))
+	}?
 
 	# show hides the branch: its subscription stops firing.
 	page.find("#toggle").click!()?
@@ -49,7 +51,9 @@ main! = |_args| {
 	assert!(page.find("#shown-ticks").not_has_text(hidden_at))?
 
 	law = Browser.law!(page)?
-	if !law.starts_with("ok ") { Err(RenderLaw(law)) }?
+	if !law.starts_with("ok ") {
+		Err(RenderLaw(law))
+	}?
 	browser.close!()?
 	Ok({})
 }

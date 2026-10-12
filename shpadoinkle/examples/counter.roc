@@ -3,7 +3,7 @@ app [Model, init!, view] {
 	shp: "../../package/core.roc",
 }
 
-import shp.Html exposing [el, text, text_of, on_click, attr]
+import shp.Html exposing [attr, el, on_click, text, text_of]
 import shp.Ctx
 
 # The smallest app on the block host: one hole, two handlers.

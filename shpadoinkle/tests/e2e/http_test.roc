@@ -33,7 +33,9 @@ main! = |_args| {
 	assert!(page.find(state).has_text("error: The request timed out"))?
 
 	law = Browser.law!(page)?
-	if law != "ok 11" { Err(RenderLaw(law)) }?
+	if law != "ok 11" {
+		Err(RenderLaw(law))
+	}?
 	browser.close!()?
 	Ok({})
 }

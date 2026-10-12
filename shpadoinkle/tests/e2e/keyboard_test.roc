@@ -31,7 +31,9 @@ main! = |_args| {
 	# Hidden subscriptions: no listeners, the count stays.
 	page.find("#listen").click!()?
 	subs = Browser.eval!(page, "app.subs()")?
-	if subs != "0" { Err(SubStillRunning(subs)) }?
+	if subs != "0" {
+		Err(SubStillRunning(subs))
+	}?
 	page.key_press_targetless!(KeyX, [])?
 	assert_with!(page.find("#keys-seen").has_text("Keys seen: 5"), { label: "listener not detached" })?
 
@@ -40,7 +42,9 @@ main! = |_args| {
 	assert_with!(page.find("#keys-seen").has_text("Keys seen: 6"), { label: "listener not reattached" })?
 
 	law = Browser.law!(page)?
-	if !law.starts_with("ok ") { Err(RenderLaw(law)) }?
+	if !law.starts_with("ok ") {
+		Err(RenderLaw(law))
+	}?
 	browser.close!()?
 	Ok({})
 }

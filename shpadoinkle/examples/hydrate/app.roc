@@ -3,7 +3,7 @@ app [Model, init!, view] {
 	shp: "../../../package/core.roc",
 }
 
-import shp.Html exposing [el, text, text_of, attr, class, class_of, style_of, bool_of, prop_of, on_click, on_input_at, each, show, switch, focus_keyed, every]
+import shp.Html exposing [attr, bool_of, class, class_of, each, el, every, focus_keyed, on_click, on_input_at, prop_of, show, style_of, switch, text, text_of]
 import shp.Lens
 import shp.Ctx
 
@@ -77,6 +77,8 @@ view =
 			el("button", [attr("id", "reverse"), on_click(|m| { ..m, items: m.items.rev() })], [text("reverse")]),
 			# The anchor of this `show` comes before the items. The static render has no anchor, so hydration adds it.
 			el("ul", [], [text("items:"), show(|m| !m.on, el("li", [attr("id", "none")], [text("off")])), each(items_lens, |i| i.id, item_view)]),
+			# Rows directly in a table: the view and the server HTML both have the tbody the parser adds.
+			el("table", [attr("id", "tab")], [each(items_lens, |i| i.id, el("tr", [], [el("td", [], [text_of(|i| i.id)])]))]),
 			show(|m| m.on, el("p", [attr("id", "shown"), style_of("color", |_| "green"), bool_of("hidden", |_| Bool.False)], [text_of(|m| "count ${m.items.len().to_str()}")])),
 			show(|m| !m.on, el("p", [attr("id", "off")], [text("off")])),
 			el("div", [attr("id", "branch")], [switch(|m| m.mode, branch)]),

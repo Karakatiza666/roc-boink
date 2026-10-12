@@ -9,6 +9,7 @@ Attr(s) := [
 	PropOf(Str, Out.Text(s)),
 	BoolOf(Str, Out.Flag(s)),
 	StyleOf(Str, Out.Text(s)),
+
 	## A handler: event, mode, function. Mode bits: 1, the write is the list
 	## around its item (the scope of the list refreshes); 2, the write is quiet:
 	## it changes no list an `each` shows (`Html.on_at`, `on_select`), so the

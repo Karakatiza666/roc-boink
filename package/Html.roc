@@ -56,9 +56,9 @@ Html(s) := [
 	text : Str -> Html(s)
 	text = |t| Text(t)
 
-	## An element.
+	## An element. The rows of a `table` go in a `tbody`, as the HTML parser puts them.
 	el : Str, List(Attr(s)), List(Html(s)) -> Html(s)
-	el = |tag, attrs, children| El(tag, attrs, children)
+	el = |tag, attrs, children| El(tag, attrs, if tag == "table" table_rows(children) else children)
 
 	## A static class.
 	class : Str -> Attr(s)
@@ -120,10 +120,13 @@ Html(s) := [
 
 	## Experimental (docs 11.8): a click starts a direct-style task (`Ctx.spawn!`).
 	on_click_await : (Await => (s -> s)) -> Attr(s)
-	on_click_await = |task!| OnWith("click", |s, _, _, _, ctx| {
-		ctx.spawn!(task!)
-		s
-	})
+	on_click_await = |task!| OnWith(
+		"click",
+		|s, _, _, _, ctx| {
+			ctx.spawn!(task!)
+			s
+		},
+	)
 
 	## Remove the item of the nearest `each` when `p` is true. Outside an `each` it does nothing.
 	remove_if : Str, (Str, s -> Bool) -> Attr(s)
@@ -322,6 +325,44 @@ Html(s) := [
 	escape_text : Str -> Str
 	escape_text = |t| t.replace_each("&", "&amp;").replace_each("<", "&lt;").replace_each(">", "&gt;")
 }
+
+# The HTML parser puts each run of rows of a `table` in one `tbody` (docs
+# 11.9). `el` does the same, so the templates, the static render and its parse
+# agree. A row is a `tr`, or a slot whose part is a `tr`. Blank text and
+# subscriptions after a row stay in its `tbody`.
+table_rows : List(Html(s)) -> List(Html(s))
+table_rows = |cs| {
+	st = cs.fold(
+		{ out: [], run: [] },
+		|acc, c|
+			if is_row(c) or (!acc.run.is_empty() and is_blank(c)) {
+				{ out: acc.out, run: acc.run.append(c) }
+			} else {
+				{ out: flush_rows(acc.out, acc.run).append(c), run: [] }
+			},
+	)
+	flush_rows(st.out, st.run)
+}
+
+flush_rows : List(Html(s)), List(Html(s)) -> List(Html(s))
+flush_rows = |out, run| if run.is_empty() out else out.append(El("tbody", [], run))
+
+is_row : Html(s) -> Bool
+is_row = |node|
+	match node {
+		El(t, _, _) => t == "tr"
+		# The part of a slot can be a slot too: an `each` of `show` rows.
+		Each(_, c) | EachSel(_, _, c) | Show(_, c) | Keyed(_, c) => is_row(c)
+		_ => Bool.False
+	}
+
+is_blank : Html(s) -> Bool
+is_blank = |node|
+	match node {
+		Text(t) => t.trim() == ""
+		Sub(_, _, _) => Bool.True
+		_ => Bool.False
+	}
 
 # Lifting. A zoom is how a child scope reads and writes its part of the
 # parent. `step` is the env entries it uses: 0 for `focus`, 1 for `each`.
@@ -614,3 +655,17 @@ expect {
 }
 
 expect file_info("3\t79\ttext/plain\tnotes.txt") == { id: 3, size: 79, mime: "text/plain", name: "notes.txt" }
+
+expect {
+	row = Html.el("tr", [], [Html.el("td", [], [Html.text_of(|m| m)])])
+	view = Html.el("table", [], [Html.el("caption", [], []), Html.text(" "), row, Html.text(" "), Html.show(|_| Bool.True, row), Html.el("tfoot", [], [])])
+	Html.render(view, "x") == "<table><caption></caption> <tbody><tr><td>x</td></tr> <tr><td>x</td></tr></tbody><tfoot></tfoot></table>"
+}
+
+# The rows of an `each` whose item is a `show` of a `tr` (a filtered table) go in a `tbody` too.
+expect {
+	row = Html.show(|x| x != "b", Html.el("tr", [], [Html.el("td", [], [Html.text_of(|x| x)])]))
+	lens = Lens.new(|m| m, |m, f| f(m))
+	view = Html.el("table", [], [Html.each(lens, |x| x, row)])
+	Html.render(view, ["a", "b", "c"]) == "<table><tbody><tr><td>a</td></tr><tr><td>c</td></tr></tbody></table>"
+}

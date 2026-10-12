@@ -3,7 +3,7 @@ app [Model, init!, view] {
 	shp: "../../package/core.roc",
 }
 
-import shp.Html exposing [el, text, text_of, attr, on_click_with]
+import shp.Html exposing [attr, el, on_click_with, text, text_of]
 import shp.Ctx
 
 # The Joy fetch test app (platform/tests/apps/fetch.roc) on the block host,

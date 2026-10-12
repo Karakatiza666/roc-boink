@@ -1375,6 +1375,13 @@ pub const HostAwait_httpArgs = extern struct {
     arg2: RocListWith(u8, false),
 };
 
+/// Arguments for Host.await_sleep!
+/// Roc signature: U64 => {}
+/// Refcounted fields are owned by the hosted function.
+pub const HostAwait_sleepArgs = extern struct {
+    arg0: u64,
+};
+
 // Platform Type Aliases
 
 pub const HostHttpArg3 = __AnonStruct_82a96c5d55d63488;
@@ -1639,6 +1646,10 @@ pub extern fn roc_task(arg0: u32, arg1: RocErasedCallable) callconv(.c) void;
 ///     arg2.decref(roc_host);
 /// The result is owned by Roc: return exactly one owned reference.
 pub extern fn roc_await_http(arg0: RocStr, arg1: RocStr, arg2: RocListWith(u8, false)) callconv(.c) __AnonStruct_b2089083ec4d1f54;
+
+/// Hosted symbol for Host.await_sleep!
+/// Roc signature: U64 => {}
+pub extern fn roc_await_sleep(arg0: u64) callconv(.c) void;
 
 
 /// Default memory management functions for Roc platforms.

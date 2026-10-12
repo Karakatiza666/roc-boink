@@ -12,7 +12,9 @@
 //
 // Events: one listener for each event type on the root, in the capture
 // phase, so events that do not bubble (blur) also arrive. A handler runs on
-// the nearest element first, then on its ancestors. The event data is the
+// the nearest element first, then on its ancestors. An event that does not
+// bubble runs only the handlers of its target. Events that the ops fire while
+// they are applied (blur of a moved element) are dropped. The event data is the
 // key name (key events), "true"/"false" (checkbox, radio), or the value.
 //
 // Check mode (`check: true`): after each update, compare the live DOM with
@@ -21,6 +23,12 @@
 // The check host also checks the conventions the types do not enforce (6.7):
 // a broken promise (`focus_keyed` key, quiet handler lens, duplicate `each`
 // key) is one line in `app.promises`. The release host has no such check.
+//
+// Templates are built from their HTML with DOM calls (`build`), not with the
+// HTML parser, so the DOM is the view also where the parser changes markup
+// (a `div` in a `p`, text holes in a `textarea`). The render law parses the
+// static render the same way. In check mode, a static render that the HTML
+// parser changes is one line in `app.promises` (docs 11.9).
 //
 // Hydration (`hydrate: true`): the root already holds the static render of
 // the model (`Html.render`, made on the server). The first update adopts
@@ -52,15 +60,73 @@ const SUB = 10;
 const UNSUB = 11;
 const NONE = 0xffffffff;
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const MATH_NS = 'http://www.w3.org/1998/Math/MathML';
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+const VOID = new Set(['area', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"' };
+const unescape = (t) => (t.includes('&') ? t.replace(/&(amp|lt|gt|quot);/g, (_, e) => ENTITY[e]) : t);
+const TAG = /<([^\s>]+)/y;
+const ATTRIBUTE = /\s+([^\s=>]+)(?:="([^"]*)")?/y;
+
+// A fragment from the HTML of a template or of the static render, built with
+// DOM calls: no parser rules, so nesting stays as the view has it. Only the
+// forms the host and `Html.render` write: tags, quoted attributes, the four
+// escapes, and empty comments (anchors).
+function build(html) {
+  const frag = document.createDocumentFragment();
+  const stack = [frag];
+  let i = 0;
+  while (i < html.length) {
+    const top = stack[stack.length - 1];
+    const into = top.localName === 'template' ? top.content : top;
+    if (html[i] !== '<') {
+      const j = html.indexOf('<', i);
+      const end = j < 0 ? html.length : j;
+      into.append(unescape(html.slice(i, end)));
+      i = end;
+    } else if (html.startsWith('<!--', i)) {
+      const end = html.indexOf('-->', i + 4);
+      into.append(document.createComment(html.slice(i + 4, end)));
+      i = end + 3;
+    } else if (html[i + 1] === '/') {
+      stack.pop();
+      i = html.indexOf('>', i) + 1;
+    } else {
+      TAG.lastIndex = i;
+      const tag = TAG.exec(html)[1];
+      i = TAG.lastIndex;
+      const ns = tag === 'svg' ? SVG_NS : tag === 'math' ? MATH_NS : top.localName === 'foreignObject' ? null : (top.namespaceURI ?? null);
+      const el = ns === null || ns === 'http://www.w3.org/1999/xhtml' ? document.createElement(tag) : document.createElementNS(ns, tag);
+      for (;;) {
+        ATTRIBUTE.lastIndex = i;
+        const a = ATTRIBUTE.exec(html);
+        if (a === null) break;
+        i = ATTRIBUTE.lastIndex;
+        const v = unescape(a[2] ?? '');
+        if (a[1].startsWith('xlink:')) el.setAttributeNS(XLINK_NS, a[1], v);
+        else el.setAttribute(a[1], v);
+      }
+      i = html.indexOf('>', i) + 1;
+      into.append(el);
+      if (!(el.namespaceURI === 'http://www.w3.org/1999/xhtml' && VOID.has(tag))) stack.push(el);
+    }
+  }
+  return frag;
+}
+
 // JSPI: a wasm call can wait for a promise (direct-style tasks, docs 11.8).
 const JSPI = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
-// Imports of an app: only the wait of a direct-style task. Without JSPI it gives status 0.
+// Imports of an app: the waits of a direct-style task. Without JSPI a wait does not wait (HTTP gives status 0).
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 function imports(module, wait) {
   const env = {};
   for (const i of WebAssembly.Module.imports(module)) {
     if (i.module !== 'env' || i.kind !== 'function') continue;
     if (i.name === 'js_await_http') {
       env[i.name] = JSPI ? new WebAssembly.Suspending(wait) : () => 0;
+    } else if (i.name === 'js_await_sleep') {
+      env[i.name] = JSPI ? new WebAssembly.Suspending(sleep) : () => {};
     } else env[i.name] = () => {
       throw new Error(`shpadoinkle: no import ${i.name}`);
     };
@@ -162,7 +228,22 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   const ADOPTED = 2;
   let scanned = null;
 
+  // True while `run` applies ops. A DOM change can fire an event at once (a
+  // moved or removed focused element fires blur). Such an event is an echo of
+  // the update, so it is dropped: a call into the host now would overwrite
+  // the ops that `run` still reads (as `domListener` in the Joy runtime).
+  let painting = false;
+
   function run(w, mode) {
+    painting = true;
+    try {
+      runOps(w, mode);
+    } finally {
+      painting = false;
+    }
+  }
+
+  function runOps(w, mode) {
     let i = 0;
     let s;
     while (i < w.length) {
@@ -182,9 +263,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
             refs.push(path);
           }
           if (mode === ADOPTED) break;
-          const el = document.createElement('template');
-          el.innerHTML = html;
-          templates[id] = { el, refs };
+          templates[id] = { frag: build(html), refs };
           break;
         }
         case CLONE: {
@@ -193,7 +272,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           const before = w[i++];
           if (mode === SCAN) scanned.clones.push({ t, base, before });
           if (mode !== APPLY) break;
-          const frag = t.el.content.cloneNode(true);
+          const frag = t.frag.cloneNode(true);
           for (let r = 0; r < t.refs.length; r++) {
             let n = frag;
             for (const ix of t.refs[r]) n = n.childNodes[ix];
@@ -256,7 +335,15 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         case MOVE: {
           const list = range(w[i++], w[i++]);
           const before = w[i++];
+          // A move takes the focus away. Give it back, with the text selection.
+          const a = document.activeElement;
+          const keep = a && a !== document.body && list.some((n) => n.contains(a)) ? a : null;
+          const sel = keep ? selectionOf(keep) : null;
           for (const n of list) insert(n, before);
+          if (keep && document.activeElement !== keep) {
+            keep.focus();
+            if (sel) keep.setSelectionRange(...sel);
+          }
           break;
         }
         case REMOVE: {
@@ -281,6 +368,15 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         default:
           throw new Error(`shpadoinkle: unknown op ${op} at word ${i - 1}`);
       }
+    }
+  }
+
+  // The text selection of a focused field, or null when it has none.
+  function selectionOf(n) {
+    try {
+      return typeof n.selectionStart === 'number' ? [n.selectionStart, n.selectionEnd, n.selectionDirection] : null;
+    } catch {
+      return null;
     }
   }
 
@@ -351,7 +447,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   function adoptBlock(c, parent, cur, kids, texts) {
     const t = c.t;
     t.byPath ??= new Map(t.refs.map((p, r) => [p.join(','), r]));
-    const top = t.el.content.childNodes;
+    const top = t.frag.childNodes;
     for (let k = 0; k < top.length; k++) cur = adoptNode(top[k], [k], c.base, t, parent, cur, kids, texts);
     return cur;
   }
@@ -400,6 +496,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // ---- subscriptions ----
 
   function fire(block, index, data) {
+    if (painting) return;
     const [p, l] = writeStr(data);
     if (guarded(() => x.fire(block, index, p, l))) apply();
   }
@@ -713,12 +810,14 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   }
 
   function onEvent(e) {
+    if (painting) return;
     const type = e.type;
     const found = [];
     for (let n = e.target; n; n = n.parentNode) {
       const h = n.__shp && n.__shp[type];
       if (h) found.push(h);
-      if (n === root) break;
+      // An event that does not bubble (blur, focus, mouseenter) is only for its target.
+      if (n === root || !e.bubbles) break;
     }
     if (found.length === 0) return;
     // Event data: the key name, the checked state of a checkbox, or the value of a field.
@@ -781,12 +880,60 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     }
   }
 
+  // The child nodes as the canon sees them: elements and joined texts.
+  function kids(node) {
+    const out = [];
+    for (const c of (node.content ?? node).childNodes) {
+      if (c.nodeType === 3) {
+        if (out.length > 0 && typeof out[out.length - 1] === 'string') out[out.length - 1] += c.data;
+        else out.push(c.data);
+      } else if (c.nodeType === 1) out.push(c);
+    }
+    return out;
+  }
+
+  const shown = (n) => (n === undefined ? 'nothing' : typeof n === 'string' ? `text ${JSON.stringify(n.length > 20 ? n.slice(0, 20) + '...' : n)}` : `<${n.localName}>`);
+
+  // The first place where the HTML parser gives other nodes than the view: [path, view node, parsed node].
+  function firstDiff(a, b, path) {
+    const ka = kids(a);
+    const kb = kids(b);
+    for (let k = 0; k < Math.max(ka.length, kb.length); k++) {
+      const u = ka[k];
+      const v = kb[k];
+      if (typeof u === 'object' && typeof v === 'object' && u.localName === v.localName) {
+        const d = firstDiff(u, v, [...path, u.localName]);
+        if (d) return d;
+      } else if (u !== v) return [path, u, v];
+    }
+    return null;
+  }
+
+  // Lines told already: one line for each place, not one for each update.
+  const nestingSeen = new Set();
+
+  // A static render that the HTML parser changes cannot be served as it is (docs 11.9).
+  function checkNesting(html, view) {
+    const r = document.createRange();
+    r.selectNodeContents(root);
+    const parsed = r.createContextualFragment(html);
+    if (canon(parsed) === canon(view)) return;
+    const d = firstDiff(view, parsed, [root.localName]);
+    if (d === null) return;
+    const line = `broken promise: html nesting: at ${d[0].join(' > ')}, the view has ${shown(d[1])}, the HTML parser gives ${shown(d[2])}. A server render of this view does not hydrate as it is: use valid HTML nesting`;
+    if (nestingSeen.has(line)) return;
+    nestingSeen.add(line);
+    promises.push(line);
+    console.error(`shpadoinkle: ${line}`);
+  }
+
   function checkLaw() {
     const p = x.render_static();
     const len = new Uint32Array(x.memory.buffer, p, 1)[0];
-    const t = document.createElement('template');
-    t.innerHTML = str(p + 4, len);
-    const want = canon(t.content);
+    const html = str(p + 4, len);
+    const view = build(html);
+    checkNesting(html, view);
+    const want = canon(view);
     const got = canon(root);
     law.checks++;
     if (want !== got) {

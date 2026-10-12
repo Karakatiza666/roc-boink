@@ -3,7 +3,7 @@ app [Model, init!, view] {
 	shp: "../../package/core.roc",
 }
 
-import shp.Html exposing [el, text, text_of, show, on_port_with]
+import shp.Html exposing [el, on_port_with, show, text, text_of]
 import shp.Ctx
 
 # The Joy ports example (platform/examples/ports.roc) on the block host.

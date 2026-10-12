@@ -33,6 +33,20 @@ main! = |_args| {
 	expect_eq!(page, "app.promises.at(-1)", "broken promise: focus_keyed: a write in scope \"x\" skipped scope \"y\", but it changed. The keys must name disjoint lenses: a hole changed from \"y=0\" to \"y=1\"", Keyed)?
 	# The skipped scope is stale, so the render law is broken too.
 	expect_eq!(page, "app.law.fails > 0", "true", KeyedLaw)?
+
+	# A write to the model with no reply that holds it: no line.
+	page.find("#log").click!()?
+	expect_eq!(page, "app.promises.length", "3", LogClean)?
+	# Two parts of the model that share a string: no line.
+	page.find("#share").click!()?
+	expect_eq!(page, "app.promises.length", "3", ShareClean)?
+	# A reply that captures the model of the click.
+	page.find("#capture").click!()?
+	expect_eq!(page, "app.promises.length", "4", CaptureCount)?
+	expect_eq!(page, "app.promises.at(-1).replace(/refcount \\d+, \\d+ in/, 'refcount N, N - 1 in')", "broken promise: model capture: a reply (time) of the \"click\" handler holds a part of the model (refcount N, N - 1 in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs", Capture)?
+	# One line for each reply, also when it waits during more updates.
+	page.find("#log").click!()?
+	expect_eq!(page, "app.promises.length", "4", CaptureOnce)?
 	browser.close!()?
 	Ok({})
 }

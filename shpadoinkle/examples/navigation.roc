@@ -4,7 +4,7 @@ app [Model, init!, view] {
 	url: "https://github.com/niclas-ahden/roc-url/releases/download/0.7.0/DCKNTirZCLugy1ZydPLrYpefR71RYq1HFUpgQVSNvaFy.tar.zst",
 }
 
-import shp.Html exposing [el, text, text_of, attr, on_with, on_click_with, on_url_change]
+import shp.Html exposing [attr, el, on_click_with, on_url_change, on_with, text, text_of]
 import shp.Ctx
 import url.Uri
 

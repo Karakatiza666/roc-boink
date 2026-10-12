@@ -3,7 +3,7 @@ app [Model, init!, view] {
 	shp: "../../package/core.roc",
 }
 
-import shp.Html exposing [el, text, text_of, attr, bool_of, on_click_with]
+import shp.Html exposing [attr, bool_of, el, on_click_with, text, text_of]
 import shp.Ctx
 
 # The Joy modal example (platform/examples/modal.roc) on the block host.
