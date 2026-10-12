@@ -134,7 +134,11 @@ fn takeSpan(total: usize) usize {
 
 fn releaseSpan(span: usize) void {
     const total = rdUsize(span);
-    if (TRACK_LIVE) LIVE_BYTES -%= total;
+    // Check host: a free span is not sealed, so the capture check does not walk stale pointers into it.
+    if (TRACK_LIVE) {
+        LIVE_BYTES -%= total;
+        wrUsize(span + 8, 0);
+    }
     if (classOf(total) != null) {
         const class = CLASS_DOWN[total / 16 - 1];
         wrUsize(span + 4, FREE_HEADS[class]);

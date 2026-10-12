@@ -1,4 +1,4 @@
-# Task logic in the test backend, with no browser (docs 11.9). A direct-style
+# Task logic in the test backend, with no browser (docs 5.3). A direct-style
 # task runs with `Await.scripted`, an `Await` that answers from a script, and
 # `TestHost.run_task!` applies its write. This is a program, not an `expect`:
 # an `expect` cannot call an effectful function, and a task is one.
@@ -8,8 +8,10 @@ app [main!] {
 }
 
 import pf.Stdout
-import shp.Html exposing [attr, el, text_of]
+import shp.Html exposing [attr, each, el, text_of]
 import shp.Await
+import shp.Ctx
+import shp.Lens
 import shp.TestHost
 
 Model : { count : I64, chain : Str }
@@ -40,7 +42,46 @@ main! = |_args| {
 	# No entry for a request: status 0, so `fetch!` gives an error and the task goes on.
 	h3 = TestHost.run_task!(h, chain_task!, Await.scripted([]))
 	expect_eq!(h3.html(), "<p id=\"chained\">0  at 7</p>", NoScript)?
-	Stdout.line!("task logic: 2 checks passed")
+	# The other waits, in a task of an `each` item, through the lens to that item.
+	w = TestHost.start(waits_view, { items: [{ id: "a", text: "" }, { id: "b", text: "" }] })
+	waits = [
+		{ method: "DIGEST", url: "SHA-256", status: 200, body: "hash" },
+		{ method: "DIGEST_FILE", url: "SHA-1", status: 200, body: "file" },
+		{ method: "NOW", url: "", status: 200, body: "1700000000000" },
+		{ method: "URL", url: "", status: 200, body: "/here" },
+		{ method: "PORT", url: "double", status: 200, body: "42" },
+	]
+	w2 = TestHost.run_task_in!(w, item_lens("b"), waits_task!, Await.scripted(waits))
+	expect_eq!(w2.html(), "<ul><li>a: </li><li>b: 68617368 66696c65 1700000000000 /here 42 none</li></ul>", Waits)?
+	if !w2.lawful() {
+		Err(RenderLaw(w2.html()))
+	}?
+	Stdout.line!("task logic: 3 checks passed")
 }
 
 expect_eq! = |got, want, label| if got == want Ok({}) else Err(Mismatch(label, got))
+
+Item : { id : Str, text : Str }
+
+waits_view : Html({ items : List(Item) })
+waits_view = el("ul", [], [each(Lens.new(|m| m.items, |m, f| { ..m, items: f(m.items) }), |i| i.id, el("li", [], [text_of(|i| "${i.id}: ${i.text}")]))])
+
+# The lens to the item with key `id`.
+item_lens : Str -> Lens({ items : List(Item) }, Item)
+item_lens = |id|
+	Lens.new(
+		|m| m.items.find_first(|i| i.id == id) ?? { id, text: "" },
+		|m, f| { ..m, items: m.items.map(|i| if i.id == id f(i) else i) },
+	)
+
+# A task with each wait of Await but HTTP and sleep. "missing" has no script entry.
+waits_task! : Await => (Item -> Item)
+waits_task! = |aw| {
+	h = Ctx.to_hex(aw.digest!(Sha256, [1, 2]))
+	f = Ctx.to_hex(aw.digest_file!(Sha1, 3))
+	t = aw.now!()
+	u = aw.current_url!()
+	p = aw.port_call!("double", "21") ?? "none"
+	q = aw.port_call!("missing", "1") ?? "none"
+	|i| { ..i, text: "${h} ${f} ${t.to_str()} ${u} ${p} ${q}" }
+}

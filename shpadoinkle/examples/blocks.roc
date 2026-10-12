@@ -3,7 +3,7 @@ app [Model, init!, view] {
 	shp: "../../package/core.roc",
 }
 
-import shp.Html exposing [attr, bool_of, class, class_of, each, el, focus_keyed, on_click, on_click_at, on_click_remove, on_click_with, on_input_at, prop_of, show, style_of, switch, text, text_of]
+import shp.Html exposing [attr, bool_of, class, class_of, each, el, focus_keyed, on_click, on_click_at, on_click_remove, on_click_shape, on_click_with, on_input_at, prop_of, show, style_of, switch, text, text_of]
 import shp.Lens
 import shp.Ctx
 
@@ -66,6 +66,8 @@ item_view =
 				],
 				[text("slow")],
 			),
+			# A shape write in an item: the item refreshes, its kept tags do not.
+			el("button", [class("tag"), on_click_shape(|i| { ..i, n: i.n + 1, tags: i.tags.append("v${i.n.to_str()}") })], [text("tag")]),
 			el("span", [], [each(tags_lens, |t| t, el("b", [], [text_of(|t| t)]))]),
 		],
 	)

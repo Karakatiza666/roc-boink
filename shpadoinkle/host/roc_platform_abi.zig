@@ -1217,9 +1217,9 @@ comptime {
     }
 }
 
-/// Return type record for Host.await_http!
+/// Return type record for Host.wait!
 /// Fields ordered by compiler-emitted ABI offsets.
-pub const HostAwait_httpRetRecord = if (@sizeOf(usize) == 4) extern struct {
+pub const HostWaitRetRecord = if (@sizeOf(usize) == 4) extern struct {
     @"body": RocListWith(u8, false),
     @"status": u16,
 } else extern struct {
@@ -1229,12 +1229,12 @@ pub const HostAwait_httpRetRecord = if (@sizeOf(usize) == 4) extern struct {
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HostAwait_httpRetRecord) != 32) @compileError("HostAwait_httpRetRecord size mismatch");
-        if (@alignOf(HostAwait_httpRetRecord) != 8) @compileError("HostAwait_httpRetRecord alignment mismatch");
+        if (@sizeOf(HostWaitRetRecord) != 32) @compileError("HostWaitRetRecord size mismatch");
+        if (@alignOf(HostWaitRetRecord) != 8) @compileError("HostWaitRetRecord alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HostAwait_httpRetRecord) != 16) @compileError("HostAwait_httpRetRecord size mismatch");
-        if (@alignOf(HostAwait_httpRetRecord) != 4) @compileError("HostAwait_httpRetRecord alignment mismatch");
+        if (@sizeOf(HostWaitRetRecord) != 16) @compileError("HostWaitRetRecord size mismatch");
+        if (@alignOf(HostWaitRetRecord) != 4) @compileError("HostWaitRetRecord alignment mismatch");
     }
 }
 
@@ -1340,6 +1340,14 @@ pub const HostShow_modalArgs = extern struct {
     arg0: RocStr,
 };
 
+/// Arguments for Host.task!
+/// Roc signature: U32, Box(U32 => Box({ env : List(U64), model : Box(rigid) } -> Box(rigid))) => {}
+/// Refcounted fields are owned by the hosted function.
+pub const HostTaskArgs = extern struct {
+    arg0: u32,
+    arg1: RocErasedCallable,
+};
+
 /// Arguments for Host.timer!
 /// Roc signature: U32, Str, U64, Box({ env : List(U64), model : Box(rigid), time : I64 } -> Box(rigid)) => {}
 /// Refcounted fields are owned by the hosted function.
@@ -1358,35 +1366,22 @@ pub const HostUrlArgs = extern struct {
     arg1: RocErasedCallable,
 };
 
-/// Arguments for Host.task!
-/// Roc signature: U32, Box(U32 => Box({ env : List(U64), model : Box(rigid) } -> Box(rigid))) => {}
+/// Arguments for Host.wait!
+/// Roc signature: U32, U64, Str, Str, List(U8) => { body : List(U8), status : U16 }
 /// Refcounted fields are owned by the hosted function.
-pub const HostTaskArgs = extern struct {
+pub const HostWaitArgs = extern struct {
     arg0: u32,
-    arg1: RocErasedCallable,
-};
-
-/// Arguments for Host.await_http!
-/// Roc signature: Str, Str, List(U8) => { body : List(U8), status : U16 }
-/// Refcounted fields are owned by the hosted function.
-pub const HostAwait_httpArgs = extern struct {
-    arg0: RocStr,
-    arg1: RocStr,
-    arg2: RocListWith(u8, false),
-};
-
-/// Arguments for Host.await_sleep!
-/// Roc signature: U64 => {}
-/// Refcounted fields are owned by the hosted function.
-pub const HostAwait_sleepArgs = extern struct {
-    arg0: u64,
+    arg1: u64,
+    arg2: RocStr,
+    arg3: RocStr,
+    arg4: RocListWith(u8, false),
 };
 
 // Platform Type Aliases
 
 pub const HostHttpArg3 = __AnonStruct_82a96c5d55d63488;
 pub const HostHttp_fileArg3 = __AnonStruct_82a96c5d55d63488;
-pub const HostAwait_http = __AnonStruct_b2089083ec4d1f54;
+pub const HostWait = __AnonStruct_b2089083ec4d1f54;
 pub const TemplateOps = __AnonStruct_abc85d7b07eebe63;
 
 // Generated Refcount Helpers
@@ -1615,6 +1610,13 @@ pub extern fn roc_replace_url(arg0: RocStr) callconv(.c) void;
 ///     arg0.decref(roc_host);
 pub extern fn roc_show_modal(arg0: RocStr) callconv(.c) void;
 
+/// Hosted symbol for Host.task!
+/// Roc signature: U32, Box(U32 => Box({ env : List(U64), model : Box(rigid) } -> Box(rigid))) => {}
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     decrefErasedCallable(arg1, roc_host);
+pub extern fn roc_task(arg0: u32, arg1: RocErasedCallable) callconv(.c) void;
+
 /// Hosted symbol for Host.timer!
 /// Roc signature: U32, Str, U64, Box({ env : List(U64), model : Box(rigid), time : I64 } -> Box(rigid)) => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
@@ -1630,26 +1632,15 @@ pub extern fn roc_timer(arg0: u32, arg1: RocStr, arg2: u64, arg3: RocErasedCalla
 ///     decrefErasedCallable(arg1, roc_host);
 pub extern fn roc_url(arg0: u32, arg1: RocErasedCallable) callconv(.c) void;
 
-/// Hosted symbol for Host.task!
-/// Roc signature: U32, Box(U32 => Box({ env : List(U64), model : Box(rigid) } -> Box(rigid))) => {}
+/// Hosted symbol for Host.wait!
+/// Roc signature: U32, U64, Str, Str, List(U8) => { body : List(U8), status : U16 }
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
-///     decrefErasedCallable(arg1, roc_host);
-pub extern fn roc_task(arg0: u32, arg1: RocErasedCallable) callconv(.c) void;
-
-/// Hosted symbol for Host.await_http!
-/// Roc signature: Str, Str, List(U8) => { body : List(U8), status : U16 }
-/// Owned arguments. Release each exactly once before returning, unless it is
-/// moved into storage or into the result:
-///     arg0.decref(roc_host);
-///     arg1.decref(roc_host);
 ///     arg2.decref(roc_host);
+///     arg3.decref(roc_host);
+///     arg4.decref(roc_host);
 /// The result is owned by Roc: return exactly one owned reference.
-pub extern fn roc_await_http(arg0: RocStr, arg1: RocStr, arg2: RocListWith(u8, false)) callconv(.c) __AnonStruct_b2089083ec4d1f54;
-
-/// Hosted symbol for Host.await_sleep!
-/// Roc signature: U64 => {}
-pub extern fn roc_await_sleep(arg0: u64) callconv(.c) void;
+pub extern fn roc_wait(arg0: u32, arg1: u64, arg2: RocStr, arg3: RocStr, arg4: RocListWith(u8, false)) callconv(.c) __AnonStruct_b2089083ec4d1f54;
 
 
 /// Default memory management functions for Roc platforms.

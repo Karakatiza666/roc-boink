@@ -13,7 +13,9 @@ Attr(s) := [
 	## A handler: event, mode, function. Mode bits: 1, the write is the list
 	## around its item (the scope of the list refreshes); 2, the write is quiet:
 	## it changes no list an `each` shows (`Html.on_at`, `on_select`), so the
-	## refresh skips the items that are not around the handler (6.6).
+	## refresh skips the items that are not around the handler; 4, the write
+	## changes no item that stays in a list (`Html.on_shape`), so the refresh
+	## skips the kept items that are not around the handler (4.6).
 	On(Str, U8, Out.Fn(s)),
 	OnWith(Str, Ctx.Act(s)),
 

@@ -43,13 +43,11 @@ Host :: [].{
 
 	close_modal! : Str => {}
 
-	## Experimental (docs 11.8): keep a direct-style task. JS runs it later
+	## Experimental (docs 5.3): keep a direct-style task. JS runs it later
 	## with JSPI. The task gives the reply, which the host applies at the end.
 	task! : U32, Box((U32 => Box(({ model : Box(a), env : List(U64) } -> Box(a))))) => {}
 
-	## Experimental: method, url, body. Waits for the response (JSPI). Status 0: no response.
-	await_http! : Str, Str, List(U8) => { status : U16, body : List(U8) }
-
-	## Experimental: wait `ms` milliseconds (JSPI).
-	await_sleep! : U64 => {}
+	## Experimental: wait in a task (JSPI) for kind, number, text a, text b,
+	## bytes c. Gives a status (0: no result) and the body. Kinds: `Await.roc`.
+	wait! : U32, U64, Str, Str, List(U8) => { status : U16, body : List(U8) }
 }

@@ -42,6 +42,15 @@ function api(req, res, path) {
     }, 2000);
     return true;
   }
+  // GET /after/<ms>: the answer comes after <ms> milliseconds (tasks.roc).
+  const after = /^\/after\/(\d+)$/.exec(path);
+  if (req.method === 'GET' && after) {
+    setTimeout(() => {
+      res.writeHead(200, headers('application/json'));
+      res.end(JSON.stringify(`after ${after[1]}`));
+    }, Number(after[1]));
+    return true;
+  }
   // Send the body back, with the x-test request header as x-echo.
   if (req.method === 'POST' && path === '/echo') {
     const parts = [];

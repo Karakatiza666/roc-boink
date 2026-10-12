@@ -1,6 +1,6 @@
 # Roc Shpadoinkle with Signals: Technical Design
 
-Status: plan steps 1 to 6 and the review are done (history in section 11). Toolchain: Roc nightly `2026-10-11-7d256b9`, Zig 0.17.0, Joy `0.34.0` (fork in `platform/`), joy-html `0.17.0`.
+Status: plan steps 1 to 6, the review, shape writes, SVG parts, the deep capture check and concurrent tasks are done (history in section 11). Toolchain: Roc nightly `2026-10-11-7d256b9`, Zig 0.17.0, Joy `0.34.0` (fork in `platform/`), joy-html `0.17.0`.
 
 This document tells what the system is now. Each claim has a test or a measurement. Line references are `path:line` in the current tree.
 
@@ -26,7 +26,7 @@ Add to this: updates as fine-grained as Solid and Svelte 5 (no view re-run, no t
 | Handler | `on_click(\|s\| ...)` is `s -> s`. `on_click_with(\|s, ctx\| ...)` is `s, Ctx(s) => s` |
 | Lens | `{ get, over }`, no `set`. Modify-shaped, so a write stays in place (4.8) |
 | Composition | `focus(lens, html)`, `each(lens, key, html)`, `each_sel(...)`. They lift holes and handlers one time, when the view is built |
-| Reactivity | Write tracking by scope. A handler in item k of an `each` dirties only item k and its ancestors. A quiet handler (`on_at`) dirties no list |
+| Reactivity | Write tracking by scope. A handler in item k of an `each` dirties only item k and its ancestors. A quiet handler (`on_at`) dirties no list. A shape handler (`on_shape`) dirties no item it keeps |
 | Backends | `Html.render(view, model)` (static), the wasm host (live), `TestHost` (pure), hydration of a static render |
 | Host | Zig. Roc lowers the view to flat ops, Zig compiles them to templates. Keyed lists use LIS |
 | Effects | Typed `Ctx(s)` methods on private hosted functions, one for each JS feature. Experimental direct-style tasks with JSPI |
@@ -107,7 +107,7 @@ Lens(s, a) := { get : s -> a, over : s, (a -> a) -> s }
 | Module | Location |
 |---|---|
 | `Out` | `package/Out.roc:11` |
-| `Attr` | `package/Attr.roc:6`, `On` `:17` |
+| `Attr` | `package/Attr.roc:6`, `On` `:19` |
 | `Html`, `Html.Sel` | `package/Html.roc:9`, `:38` |
 | `Lens` | `package/Lens.roc:3` |
 | `Ctx` | `package/Ctx.roc:9` |
@@ -122,16 +122,16 @@ Lens(s, a) := { get : s -> a, over : s, (a -> a) -> s }
 
 ### 4.3 Lifting
 
-A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for `each`). Type `Zoom(s, a)`, `package/Html.roc:374`.
+A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for `each`). Type `Zoom(s, a)`, `package/Html.roc:385`.
 
 | Part | Lifted form | Location |
 |---|---|---|
-| Read hole | `\|s, env, d\| f(get(s, env, d), env, d + step)` | `lift_text` `package/Html.roc:466` |
-| Handler | `\|s, env, d, ev\| over(s, env, d, \|a\| k(a, env, d + step, ev))` | `lift_fn` `:476` |
-| Reply | Same as a handler | `lift_reply` `:479` |
-| Handler with `Ctx` | `take!` the part out, run, `put` it back. In an `each`, `take!` swaps the item to the end and drops it, so the item is unique during the handler | `lift_act_with` `:485`, `item_take` `:395` |
-| Tree | Map over nodes, one time | `lift` `:525`, `lift_attr` `:498` |
-| `each` index write | `update_at` crashes on a stale index, so nothing keeps the old list for a fallback | `update_at` `:456` |
+| Read hole | `\|s, env, d\| f(get(s, env, d), env, d + step)` | `lift_text` `package/Html.roc:477` |
+| Handler | `\|s, env, d, ev\| over(s, env, d, \|a\| k(a, env, d + step, ev))` | `lift_fn` `:487` |
+| Reply | Same as a handler | `lift_reply` `:490` |
+| Handler with `Ctx` | `take!` the part out, run, `put` it back. In an `each`, `take!` swaps the item to the end and drops it, so the item is unique during the handler | `lift_act_with` `:496`, `item_take` `:406` |
+| Tree | Map over nodes, one time | `lift` `:536`, `lift_attr` `:509` |
+| `each` index write | `update_at` crashes on a stale index, so nothing keeps the old list for a fallback | `update_at` `:467` |
 
 ### 4.4 Combinators
 
@@ -148,6 +148,7 @@ A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for
 | `each_sel` | `Lens(s, List(a)), (a -> Str), Lens(s, Str), Html(Html.Sel(a)) -> Html(s)`. The item reads `item()`, `selected()`, `map(f)` | keyed list with a selection (Solid `createSelector`) |
 | `on_select(event)`, `on_click_select({})` | `Attr(Html.Sel(a))`: make this item the selected one. Quiet | |
 | `on_at(lens, event, f)`, `on_input_at`, `on_click_at` | `Lens(s, a), Str, (Str, a -> a) -> Attr(s)`. A quiet handler: it writes only the part behind `lens`, which holds no list an `each` shows | |
+| `on_shape(event, f)`, `on_click_shape` | `Str, (Str, s -> s) -> Attr(s)`. A shape handler: it can add, remove and move items, and write the model outside the items, but it changes no item that stays in a list | |
 | `remove_if(event, p)`, `on_click_remove` | An item handler that deletes its own item. `each` lifts it to a list write | |
 | `on_list(event, f)`, `on_click_list` | An item handler that writes the whole list. Refreshes all items. Not in an `each_sel` item | |
 | `show`, `switch` | `(s -> Bool), Html(s)`, `(s -> Str), (Str -> Html(s))` | `eitherH`, routes |
@@ -155,7 +156,7 @@ A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for
 | `on_file`, `on_file_with` | File input change: `FileInfo` (`id`, `name`, `size`, `mime`). JS keeps the `File` | |
 | `on_click_await(task!)` | Experimental direct-style task (5.3) | |
 
-Locations in `package/Html.roc`: `el` `:61`, `text_of` `:73`, `on_list` `:143`, `on_at` `:153`, `on_input_at` `:157`, `on_click_at` `:161`, `on_select` `:166`, `on_click_select` `:169`, `focus` `:173`, `focus_keyed` `:177`, `each` `:181`, `each_sel` `:200`, `show` `:234`, `switch` `:238`, `focus_try` `:242`, `every` `:262`, `on_file` `:294`, `render` `:302`.
+Locations in `package/Html.roc`: `el` `:61`, `text_of` `:73`, `on_list` `:143`, `on_at` `:153`, `on_input_at` `:157`, `on_click_at` `:161`, `on_shape` `:168`, `on_click_shape` `:172`, `on_select` `:177`, `on_click_select` `:180`, `focus` `:184`, `focus_keyed` `:188`, `each` `:192`, `each_sel` `:211`, `show` `:245`, `switch` `:249`, `focus_try` `:253`, `every` `:273`, `on_file` `:305`, `render` `:313`.
 
 Example, shortened from `shpadoinkle/examples/todomvc/app.roc`:
 
@@ -170,16 +171,16 @@ view = el("div", [], [
 ])
 ```
 
-`Html.el("table", ...)` puts each run of rows in one `tbody`, as the HTML parser does (`table_rows` `package/Html.roc:334`, `is_row` `:351`). A row is a `tr`, or a slot (`each`, `each_sel`, `show`, `focus_keyed`, also nested) whose part is a `tr`.
+`Html.el("table", ...)` puts each run of rows in one `tbody`, as the HTML parser does (`table_rows` `package/Html.roc:345`, `is_row` `:362`). A row is a `tr`, or a slot (`each`, `each_sel`, `show`, `focus_keyed`, also nested) whose part is a `tr`.
 
 ### 4.5 Backends
 
 | Backend | Interpretation of `Html(s)` | Location |
 |---|---|---|
-| Static | `render(view, model) : Str`. Calls every hole one time. Escapes text and attribute values | `package/Html.roc:302` |
+| Static | `render(view, model) : Str`. Calls every hole one time. Escapes text and attribute values | `package/Html.roc:313` |
 | Live | Mount: clone templates, fill cells. Event: run the handler, refresh dirty scopes | `shpadoinkle/host/host.zig`, `shpadoinkle/www/runtime.js` (6) |
-| Test | Pure. Mount to a tree, fire handlers by selector, compare with `render`, count hole calls and DOM writes. `write` applies a root write; `run_task!` runs a task with a scripted `Await` | `package/TestHost.roc`: `write` `:123`, `run_task!` `:133`, `mount` `:171` |
-| Hydration | Static HTML from the build, then the live host adopts the nodes by template path | `shpadoinkle/www/runtime.js:421` (`hydrateFrom`), 6.5 |
+| Test | Pure. Mount to a tree, fire handlers by selector, compare with `render`, count hole calls and DOM writes. `write` applies a root write; `run_task!` and `run_task_in!` run a task with a scripted `Await` | `package/TestHost.roc`: `write` `:125`, `run_task!` `:135`, `run_task_in!` `:143`, `mount` `:188` |
+| Hydration | Static HTML from the build, then the live host adopts the nodes by template path | `shpadoinkle/www/runtime.js:445` (`hydrateFrom`), 6.5 |
 
 ### 4.6 Update rule
 
@@ -193,30 +194,44 @@ A handler runs in a block. Its env is the write origin. After the write:
 | Sibling `focus_keyed` scopes with another key | No | The user states the lenses are disjoint (checked, 4.7) |
 | Sibling unkeyed `focus` scopes | Yes | Two lenses can overlap |
 | Items of an `each` after a quiet write | Only the item on the origin path. No keys call, no reconcile | A quiet handler writes no list an `each` shows (checked, 4.7) |
+| Kept items of an `each` after a shape write | Only the item on the origin path. The keys call and the reconcile run: new items mount, gone items go, kept items move | A shape handler changes no item that stays in a list (checked, 4.7) |
 | Items of an `each_sel` with the old or the new selected key | Yes, fully | Their `selected()` changed. The selected key hole is called one time for each refresh of the slot |
 
 Refresh of a hole: call it, compare with the cell, write the DOM only when the value changed. Refresh of an `each`: call the keys hole, reconcile by key with LIS, mount new items, remove old items, then refresh the items the rule selects.
 
-Handler mode (`Attr.On(event, mode, f)`): bit 1 "up" (the origin is the scope of the list around the item: `on_list`, `on_select`), bit 2 "quiet". The handlers of one element for one event are quiet only when all are quiet with the same origin (`shpadoinkle/host/compile.zig:301`, `package/TestHost.roc:639`). They run in order, then one refresh.
+Handler mode (`Attr.On(event, mode, f)`): bit 1 "up" (the origin is the scope of the list around the item: `on_list`, `on_select`), bit 2 "quiet", bit 4 "shape". The handlers of one element for one event are quiet (shape) only when all are quiet (shape) with the same origin (`shpadoinkle/host/compile.zig:315`, `package/TestHost.roc:657`). They run in order, then one refresh. The host keeps the kind of the write in `WRITE` (`shpadoinkle/host/host.zig:623`); `reconcile` skips a kept item of a shape write at `:724`.
 
-| Write | Origin | Quiet | Holes called: TodoMVC (100 todos) or jsbench (1,000 rows) |
+| Write | Origin | Kind | Holes called: TodoMVC (100 todos) or jsbench (1,000 rows) |
 |---|---|---|---|
-| Root handler (`on_click`) | root | no | 412 |
-| `on_input_at(draft_lens, ...)` in new-todo | root | yes | 11 |
-| Item handler | item | no | 16 |
-| `on_click_list` | list scope | no | 3,001 |
-| `on_click_select` in an `each_sel` item | list scope | yes | 7 (selected key hole, 3 holes in the old row, 3 in the new) |
+| Root handler (`on_click`, toggle all) | root | full | 412 |
+| `on_input_at(draft_lens, ...)` in new-todo | root | quiet | 11 |
+| `on_shape("keydown", add_key)`: add one todo | root | shape | 16 (11 root holes, the keys hole, 4 holes of the new todo) |
+| `on_click_shape(clear_completed)` | root | shape | 12 |
+| Item handler | item | full | 16 |
+| `on_click_list` | list scope | full | 3,001 |
+| `on_click_select` in an `each_sel` item | list scope | quiet | 7 (selected key hole, 3 holes in the old row, 3 in the new) |
+| jsbench `on_click_shape`: append 1,000 rows, swap rows | root | shape | 3,002 (was 6,002), 2 (was 3,002) |
+
+How a root write that changes a list avoids a refresh of all items. Options:
+
+| Option | Result |
+|---|---|
+| Mode bit "shape" (chosen): the handler states that it changes no kept item | The host already finds new, gone and moved keys in the reconcile, so it needs no more data from Roc. One bit in the existing op code, no new `Attr` variant, no glue change. Sound by default: a plain `on_click` stays a full write. The check host verifies the promise (4.7) |
+| Item identity: skip an item that is the same Roc allocation as before | Not possible: the host does not see the item layout, records are inline in the list buffer, and a write in place keeps the address of a changed item |
+| List operations that give the changed keys (`push`, `remove`, `set_at(key)`) | A key list back from Roc needs a new return type for each handler (glue change, a copy of each key). Added, removed and moved keys are already known from the reconcile. Only "set at key from the root" would gain, and an item handler already does that |
+| Separate bits for "the shape changed" and "item contents changed" | That is the shape bit: "contents of kept items did not change". Full writes keep the old meaning |
 
 ### 4.7 Rules (promises) and their checks
 
 | Rule | Reason | Enforcement |
 |---|---|---|
-| Handlers and replies do not capture the model | A capture keeps the old model alive, so the next write copies (4.8) | The model comes as an argument. Check host: model capture check (6.7) |
+| Handlers and replies do not capture the model or a part of it | A capture keeps the old part alive, so the next write to it copies (4.8) | The model comes as an argument. Check host: model capture check at any depth (6.7) |
 | Lenses use `over` | `get` then `set` copies | The `Lens` type has no `set` |
 | An item of an `each_sel` cannot change the selection | The host refreshes items by the selected key | Types: `Html.Sel` is opaque; `on_click_select` is a type error outside an `each_sel` item |
 | An item reply writes only its item | Reply typing through `focus` and `each` | Types (`package/CtxTyping.roc`) |
-| Keys of an `each` are unique among siblings | Reconcile matches by key | Check host: `dbgKeys` (`shpadoinkle/host/host.zig:1263`) |
-| A quiet handler (`on_at`, `on_select`) writes no list an `each` shows, other than the items around it | A quiet refresh does not reconcile and skips the other items | Check host: `verify` after a quiet refresh (`host.zig:1305`) |
+| Keys of an `each` are unique among siblings | Reconcile matches by key | Check host: `dbgKeys` (`shpadoinkle/host/host.zig:1368`) |
+| A quiet handler (`on_at`, `on_select`) writes no list an `each` shows, other than the items around it | A quiet refresh does not reconcile and skips the other items | Check host: `verify` after a quiet refresh (`host.zig:1417`) |
+| A shape handler (`on_shape`, `on_click_shape`) changes no item that stays in a list, other than the items around it | A shape refresh skips the kept items | Check host: `verify` after a refresh that skipped a kept item. The line names the item key (`Why.shape`, `host.zig:1341`, `:1473`) |
 | `focus_keyed` keys show real disjointness | A wrong key skips a changed scope | Check host: `verify` after a refresh that skipped a keyed sibling |
 | The view is valid HTML nesting | The parser changes such a static render, so a server page does not hydrate | `Html.el` adds `tbody`. Check mode: nesting check (6.6) |
 
@@ -226,11 +241,12 @@ A broken promise is one line in `app.promises`, only in check mode, only in the 
 |---|---|
 | Unique keys | `broken promise: each keys: key "k0" is at items 0 and 2. ...` |
 | Quiet handler | `broken promise: quiet handler: the "click" handler (...) wrote a list that an each shows: the item count of an each changed from "2" to "3"` |
+| Shape handler | `broken promise: shape handler: the "click" handler (on_shape or on_click_shape) changed the item "k1" that stays in an each: a hole changed from "k1" to "k1 changed"` |
 | `focus_keyed` | `broken promise: focus_keyed: a write in scope "x" skipped scope "y", but it changed. ...` |
-| Capture | `broken promise: model capture: a reply (time) of the "click" handler holds a part of the model (refcount 3, 2 in the model), so the next write to it copies it. ...` |
+| Capture | `broken promise: model capture: a reply (time) of the "click" handler holds a part of the model at depth 2 (path +80 > +48; refcount 2, 1 in the model), so the next write to it copies it. ...` |
 | Nesting | `broken promise: html nesting: at div > div > p, the view has <div>, the HTML parser gives nothing. ...` |
 
-`shpadoinkle/examples/promises.roc` breaks each promise on purpose; `shpadoinkle/tests/e2e/promises_test.roc` wants the exact line for each, and none after a correct update. `Browser.law!` (`shpadoinkle/tests/e2e/Browser.roc:29`) and `TodoPage.close!` fail on any line, so every browser test of a correct app checks that no promise is broken.
+`shpadoinkle/examples/promises.roc` breaks each promise on purpose; `shpadoinkle/tests/e2e/promises_test.roc` wants the exact line for each, and none after a correct update. Capture buttons (`waiting`, `promises.roc:54`): `item`, `nested`, `string` and `task` hold a deep part (one line each); `copy` (a new string built from an item) and `constant` (a top-level constant) give no line; rows 0 and 1 share a string inside the model. `Browser.law!` (`shpadoinkle/tests/e2e/Browser.roc:29`) and `TodoPage.close!` fail on any line, so every browser test of a correct app checks that no promise is broken.
 
 ### 4.8 Why blocks, not a virtual DOM
 
@@ -265,18 +281,18 @@ Roc writes in place when the refcount is 1. 20,000 writes to a 100,000-element l
 | Reply | Each `Ctx` method takes a reply `X -> (s -> s)` with a fixed `X`. The host applies it to the state at reply time |
 | Type safety | Hosted functions are in `shpadoinkle/platform/Host.roc`, which the platform does not expose. Only `Ctx(s)` calls them. A wrong reply type is a type error |
 | `Ctx(s)` | A record of primitives, one for each hosted function. The platform fills it (`ctx_for`, `shpadoinkle/platform/main.roc:71`); the package cannot import the platform. `Ctx.zoom` (`package/Ctx.roc:152`) lifts replies with the zoom of the handler |
-| Reply target | The reply carries the handle of the handler's scope block (item, `focus_keyed` scope or root; `scopeOf`, `host.zig:1046`), not of a `show` or `switch` part. The host finds the current env at reply time, so a moved item still gets its reply |
+| Reply target | The reply carries the handle of the handler's scope block (item, `focus_keyed` scope or root; `scopeOf`, `host.zig:1150`), not of a `show` or `switch` part. The host finds the current env at reply time, so a moved item still gets its reply |
 | Removed block | The reply is dropped and freed (`stat_dropped`) |
-| Reply call | A hosted function gets a `Box(({ model, env, <payload> } -> Box(Model)))`. The host calls it (`applyReply`, `host.zig:1158`) |
+| Reply call | A hosted function gets a `Box(({ model, env, <payload> } -> Box(Model)))`. The host calls it (`applyReply`, `host.zig:1262`) |
 
 ```
 handler: ctx.get!(url, reply)                                  package/Ctx.roc:50
-  -> (ctx.send_http!)("GET", url, ...)                         ctx_for, shpadoinkle/platform/main.roc:73
-  -> roc_http: keep (block, reply, kind) under an id, queue    shpadoinkle/host/host.zig:881
-runtime.js runEffects: fetch(...)                              shpadoinkle/www/runtime.js:666
-  -> reply_http(id, status, headers, body)                     host.zig:1112
-  -> takeReply: block live? env of the block                   host.zig:1085
-  -> applyReply: call the boxed reply, model consumed          host.zig:1158
+  -> (ctx.send_http!)("GET", url, ...)                         ctx_for, shpadoinkle/platform/main.roc:72
+  -> roc_http: keep (block, reply, kind) under an id, queue    shpadoinkle/host/host.zig:888
+runtime.js runEffects: fetch(...)                              shpadoinkle/www/runtime.js:690
+  -> reply_http(id, status, headers, body)                     host.zig:1216
+  -> takeReply: block live? env of the block                   host.zig:1189
+  -> applyReply: call the boxed reply, model consumed          host.zig:1262
   -> refresh from the root (4.6)
 ```
 
@@ -291,11 +307,11 @@ runtime.js runEffects: fetch(...)                              shpadoinkle/www/r
 | `log!`, `navigate!`, `push_url!`, `replace_url!` | none | same names | 8 to 11 |
 | `port_send!` | none | `port!` | 12 |
 | `show_modal!`, `close_modal!` | none | same names | 13, 14 |
-| `spawn!(task!)` (experimental) | the task's write | `task!` | 15 |
+| `spawn!(task!)` (experimental, 5.3) | the task's write | `task!` (the waits: `wait!`) | 15 |
 
 | Choice | Reason |
 |---|---|
-| HTTP headers cross as `"name\tvalue"` lines, Roc splits them (`header_list`, `main.roc:114`) | The host builds no Roc records |
+| HTTP headers cross as `"name\tvalue"` lines, Roc splits them (`header_list`, `main.roc:113`) | The host builds no Roc records |
 | Effect queue fields are inline (length, words) | JS reads them before the next call |
 | `debounce!` is a keyed timer in JS. A new timer with the same key drops the old reply (`drop_reply`) | The old reply holds a closure; the host must free it |
 | A modal view also sets `open` with `bool_of` | `showModal` adds `open`. Without it in the model, the render law fails |
@@ -306,7 +322,7 @@ Not ported from Joy: random, local storage, focus effects, file ranges (`request
 
 A subscription is a view node `Sub(kind, arg, handler)`. The handler is an `On` or `OnWith`, so it can use a `Ctx` and lifts like a handler. It is not a DOM node.
 
-| Combinator | Source in `runtime.js` (`startSub`, `:511`) | Event data |
+| Combinator | Source in `runtime.js` (`startSub`, `:535`) | Event data |
 |---|---|---|
 | `every(ms, ...)` | `setInterval` | the time |
 | `on_window(event, ...)` | `window` listener | key name of a key event, else "" |
@@ -318,8 +334,8 @@ A subscription is a view node `Sub(kind, arg, handler)`. The handler is an `On` 
 |---|---|
 | `mountBlock` writes a `SUB` op for each sub of the template | `shpadoinkle/host/host.zig:436`, op at `:463` |
 | `freeBlock`, the one place where a block dies, writes `UNSUB` (`show` hide, `switch` change, item removal, nested blocks) | `:244`, op at `:247` |
-| A source fires `fire(block, index, data)`; the host runs it like a handler, with the `Ctx` and env of its block | `:756`, `runAct` `:760` |
-| A late fire for a freed block is dropped (handle generation) | `liveBlock` `:1077` |
+| A source fires `fire(block, index, data)`; the host runs it like a handler, with the `Ctx` and env of its block | `:763`, `runAct` `:767` |
+| A late fire for a freed block is dropped (handle generation) | `liveBlock` `:1181` |
 
 ### 5.3 Direct-style tasks with JSPI (experimental)
 
@@ -333,31 +349,71 @@ el("button", [on_click_await(|aw| {
 
 ```
 click -> on_click_await handler (sync): ctx.spawn!(task) -> roc_task: effect TASK id
-runEffects -> runTask(id): WebAssembly.promising(run_task)(id)
-  run_task -> task(aw) -> aw.fetch! -> roc_await_http -> js_await_http (Suspending) ... wasm stack waits
-      other events, replies and subscriptions run meanwhile (the task has no model)
-  fetch done -> body via js_alloc -> wasm resumes -> task gives |s| ... -> kept under id
+runEffects -> runTask(id): WebAssembly.promising(run_task)(id)      TOP := stack pointer
+  run_task -> task(aw) -> aw.fetch! -> Host.wait! -> roc_wait
+    waitBegin: copy [sp, TOP) to the heap, stack pointer := TOP
+    js_wait (Suspending) ... the wasm stack of the task waits
+      other events, replies, subscriptions and other tasks run on the stack below TOP
+    JS: result via js_alloc, [ptr, len] into the heap record of the wait, status
+    waitEnd: stack pointer = TOP? (else trap), copy the bytes back to [sp, TOP)
+  task gives |s| ... -> kept under id
 then finish_task(id) -> the reply with the model and env of that time -> refresh from the root
 ```
 
 | Part | Location |
 |---|---|
-| `Await`: `fetch!`, `request!`, `sleep!`, `scripted` (for tests) | `package/Await.roc`: `scripted` `:18`, `sleep!` `:29`, `fetch!` `:37` |
-| `Ctx.spawn!(task!)`, `task! : Await => (s -> s)`; field `send_task!` | `package/Ctx.roc:121`, `:25` |
-| `Html.on_click_await` | `package/Html.roc:123` |
-| Platform: `Host.task!` with a box that runs the task | `shpadoinkle/platform/main.roc:88` |
-| Host: `roc_task`, `roc_await_http`, `roc_await_sleep`, `run_task`, `finish_task` | `shpadoinkle/host/host.zig:966`, `:973`, `:988`, `:994`, `:1013` |
-| Runtime: `imports` (`WebAssembly.Suspending` waits), `runTask`, `awaitHttp` | `shpadoinkle/www/runtime.js:122`, `:748`, `:770` |
+| `Await`: one primitive `wait!(kind, number, a, b, c)`; methods `request!`, `fetch!`, `sleep!`, `digest!`, `digest_file!`, `now!`, `current_url!`, `port_call!`; `scripted` (for tests) | `package/Await.roc:20`; `scripted` `:33`, `sleep!` `:48`, `request!` `:55`, `fetch!` `:59`, `digest!` `:70`, `digest_file!` `:74`, `now!` `:78`, `current_url!` `:82`, `port_call!` `:88` |
+| `Ctx.spawn!(task!)`, `task! : Await => (s -> s)`; field `send_task!` | `package/Ctx.roc:120`, `:25` |
+| `Html.on_click_await` | `package/Html.roc:122` |
+| Platform: `Host.task!` with a box that runs the task; `Host.wait!` | `shpadoinkle/platform/main.roc:87`, `await_for` `:91`; `shpadoinkle/platform/Host.roc:48`, `:52` |
+| Host: `roc_task`, `roc_wait`, `run_task`, `runTask`, `finish_task`, `task_abort` | `shpadoinkle/host/host.zig:1042`, `:1050`, `:1067`, `:1074`, `:1117`, `:1094` |
+| Host: the stack of a waiting task: `TASK_TOP`, `getSP`, `setSP`, `waitBegin`, `waitEnd`; exports `task_waiting`, `task_saved` | `shpadoinkle/host/host.zig:981`, `:989`, `:999`, `:1011`, `:1028`; `:1109`, `:1112` |
+| Canary write after a trap | `hostlib/canary.zig:27` (`repair`) |
+| Runtime: `imports` (the `WebAssembly.Suspending` wait `js_wait`), `runTask`, `wait`, `app.onPortCall`, `app.waiting()`, `app.saved()`, `app.taskErrors` | `shpadoinkle/www/runtime.js:139`, `:773`, `:800`, `:1025`, `:1021` |
+
+Waits. All go through the one import `js_wait(kind, num, a, b, c, out)`: one hosted function, one import, one glue type.
+
+| `Await` method | Kind | Result | JS |
+|---|---|---|---|
+| `request!(method, url, body)`, `fetch!(url)` | 1 | status (0: no response) and body | `fetch` |
+| `sleep!(ms)` | 2 | none | `setTimeout` |
+| `digest!(alg, bytes)` | 3 | hash, no bytes on failure | `crypto.subtle.digest` |
+| `digest_file!(alg, file)` | 4 | hash of the picked file, no bytes on failure | `crypto.subtle.digest` of the `File` |
+| `now!` | 5 | `I64` ms since the Unix epoch | `Date.now()` |
+| `current_url!` | 6 | path, query and fragment | `location` |
+| `port_call!(name, value)` | 7 | `Try(Str, [NoReply])` | `app.onPortCall(name, f)`; `f` gives a string or a promise. No handler or a rejected promise: `NoReply` |
+
+Many tasks can wait at the same time. JSPI keeps the wasm stack of a waiting task (wasm locals and frames), but not the shadow stack in linear memory, where Roc and Zig keep the values whose address they take (`__stack_pointer`, global 0 of the app, not exported). Options:
+
+| Option | Result |
+|---|---|
+| One task at a time (before) | Sound, but a slow request blocks each task after it |
+| A stack for each task on the heap; switch `__stack_pointer` at each wait | No copy. But each task has a fixed size, and an overflow writes into the heap below it: the canary check runs only at an allocation, so a deep call with no allocation corrupts memory before a trap. JS cannot set the global safely: between the promise and the resume of the wasm, other microtasks can call wasm |
+| Copy the used part of the stack out at a wait and back at the resume (chosen) | Each task runs on the one stack, below TOP, with all of its 1 MiB. An overflow is an overflow of the normal stack: the canary check traps, and below address 0 the stack-first layout traps (memory access out of bounds). A waiting task is on the heap, so an overflow in one task cannot change another. The copy is in wasm, before and after the import call: no other code can run between. Cost: one copy of the depth of the task for each wait (the 300-level task of `tasks.roc`: about 80 KB) |
 
 | Choice | Reason |
 |---|---|
 | The task gets no model: `Await => (s -> s)`, as Shpadoinkle `m (a -> a)` | The model stays unique while the task waits. The write goes to the model at the end |
-| One task at a time | JSPI switches the wasm stack, not the shadow stack in linear memory (`__stack_pointer`). Two waiting tasks would overlap |
+| The stack bytes go back to the same addresses | Frames hold pointers to other frames |
+| TOP is the stack pointer at the entry of `run_task`, which has no frame (all work is in `runTask`, not inline) | Each JS call into wasm starts at the same stack pointer (no import calls back into wasm), so all tasks share TOP. `waitEnd` traps when the stack pointer is not TOP at the resume |
+| `waitBegin` and `waitEnd` are `inline`, and `getSP` and `setSP` are inline asm with a memory clobber | The stack pointer set before the import must not be set back by a function epilogue. No memory access moves across them |
+| The result of a wait goes to a heap record, not to the stack | JS writes it while the task waits, when other calls use the stack |
+| JS reads the arguments of a wait before its first `await` | They can be on the stack of the task |
+| `task_abort(id)` after a trap in a task | It sets the stack pointer back to TOP (no frame of its own), writes the canary again and drops the task. The allocations of the task stay (a leak). `app.taskErrors` keeps the error |
 | `finish_task` is a second, sync call | Ops of the task are not lost when another call runs between the resume and the promise callback |
 | Same reply table and block handle as other replies | A task of a removed block is dropped. A task in an item writes that item, also after a move |
 | A `Ctx` field, not a new `Attr` variant | A field costs about 0.9 KB of app wasm, an `Attr` variant about 2.5 KB |
+| One primitive for all waits | One hosted function and one import. The `Await` methods are Roc functions on it, so an app pays only for the methods it uses |
 
-Tests: `shpadoinkle/tests/e2e/await_test.roc` (browser) and `shpadoinkle/tests/e2e/task_logic_test.roc` (a basic-cli program that runs a task in `TestHost` with `Await.scripted`, no browser). `roc test` cannot run a task: an `expect` cannot call an effectful function, and a handler cannot give its task back to `TestHost`.
+Tests:
+
+| Test | Checks |
+|---|---|
+| `shpadoinkle/tests/e2e/tasks_test.roc` on `shpadoinkle/examples/tasks.roc` | Two tasks wait at the same time (a 700 ms sleep, a 300 ms request), each after 300 or 200 levels of recursion with a frame read again after the waits ("301/301"); events while they wait; B ends first. 40 tasks at once (`many!`): all frames good, no stack bytes kept after. Row tasks: rows move and one goes while they wait; the writes go to the right rows, the task of the gone row is dropped. Stack overflow in a task while another waits: `RuntimeError: unreachable` (canary check), canary good, the app runs on, the other task ends with good frames. Each wait of the table above |
+| `shpadoinkle/tests/e2e/await_test.roc` | The chain task ends while the slow task still waits |
+| `shpadoinkle/tests/e2e/task_logic_test.roc` | A task in `TestHost` with `Await.scripted` (no browser): a root task, a task with no script, and an item task with each new wait through `TestHost.run_task_in!` |
+
+`TestHost.run_task!` (`package/TestHost.roc:135`) runs a root task. `TestHost.run_task_in!(h, lens, task!, aw)` (`:143`) runs a task of a nested block (a `focus` part or an `each` item) through the lens to its part. `TestHost` cannot take the task that a handler starts: the `Ctx` functions give `{}`, and Roc has no mutable cell, so a task cannot come back out of `ctx.spawn!`. So the test names the task and the lens. `run_task_in!` refreshes all scopes (as `write`); the host refreshes only the path of the block. `roc test` cannot run a task: an `expect` cannot call an effectful function.
 
 ## 6. Platform and host
 
@@ -378,8 +434,8 @@ platform ""
 | `roc_init` | `Str => Box(Model)`. Calls `init!` with the `Ctx` of the root block (handle 0) | `:66` |
 | `roc_view` | `{} -> Template(Model)`. The lowered view (6.2) | `:99` |
 | `roc_render` | `Box(Model) -> Str`. `Html.render` for the render law, through the `law` package. "" in a release build | `:103` |
-| `roc_drop_str`, `roc_drop_keys`, `roc_drop_model`, `roc_drop_hole` | Droppers. `roc_drop_hole` only makes glue emit `Template.Call` | `:138` (`drop_hole_for_host`) |
-| 14 hosted functions (5.1) and 3 experimental ones (5.3) | One for each JS feature | `shpadoinkle/platform/Host.roc` (`http!` `:11`, `task!` `:48`, `await_http!` `:51`, `await_sleep!` `:54`) |
+| `roc_drop_str`, `roc_drop_keys`, `roc_drop_model`, `roc_drop_hole` | Droppers. `roc_drop_hole` only makes glue emit `Template.Call` | `:137` (`drop_hole_for_host`) |
+| 14 hosted functions (5.1) and 2 experimental ones (5.3) | One for each JS feature; one `wait!` for all waits of a task | `shpadoinkle/platform/Host.roc` (`http!` `:11`, `task!` `:48`, `wait!` `:52`) |
 
 Boxed functions in the ops take one record and consume it: `Template.Call(s) : { model : Box(s), env : List(U64), ev : Str, block : U32 }` (`shpadoinkle/platform/Template.roc:17`).
 
@@ -387,7 +443,7 @@ Boxed functions in the ops take one record and consume it: `Template.Call(s) : {
 |---|---|---|
 | Hole, `show` flag, `switch` key | `Box((Call(s) -> Str))`. A flag gives "" for false | `callText` `:326`, `callFlag` `:335` |
 | `each` keys | `Box((Call(s) -> List(Str)))` | `callKeys` `:342` |
-| Handler, subscription | `Box((Call(s) => Box(s)))`. Only a `With` handler builds a `Ctx` (`group`, `Template.roc:109`) | `runAct` `:760` |
+| Handler, subscription | `Box((Call(s) => Box(s)))`. Only a `With` handler builds a `Ctx` (`group`, `Template.roc:109`) | `runAct` `:767` |
 | `switch` branch | `Box((Str -> Template(s)))` | `branchTemplate` `:150` |
 
 All go through `callErased` (`host.zig:283`): the boxed function is borrowed, the argument consumed. After a change to these types, regenerate the glue: `ulimit -s unlimited; tools/roc/roc glue <roc-src>/src/glue/src/ZigGlue.roc shpadoinkle/host shpadoinkle/platform/main.roc`. The host derives the op layout from the entry point types, so a mismatch fails at compile time. Check the hashed record names (`__AnonStruct_...`) after a regeneration.
@@ -407,14 +463,14 @@ Two builds of the host (`build.zig:64`): the check host (`debug = true`, `shpado
 | 6 | `switch` | `text` (key), `branch` |
 | 8 | Subscription | `a` kind, `b` argument, `act` |
 | 10 to 14 | Static attribute, attribute, property, boolean, style hole | `a` name, `b` value; `text` |
-| 20 to 23 | Handler; mode = code minus 20: 21 `on_list`, 22 `on_at`, 23 `on_select` | `a` event, `act` |
+| 20 to 27 | Handler; mode = code minus 20 (bits 1 up, 2 quiet, 4 shape): 21 `on_list`, 22 `on_at`, 23 `on_select`, 24 `on_shape` | `a` event, `act` |
 
-`shpadoinkle/host/compile.zig` (`compile`, `:120`) builds the templates in host memory:
+`shpadoinkle/host/compile.zig` (`compile`, `:124`) builds the templates in host memory:
 
 | Field | Content |
 |---|---|
-| `html` | HTML of the fragment, static parts escaped as in `Html.render` (`escape`, `:336`) |
-| `refs` | Node paths of the nodes the host addresses (`refOf`, `:167`) |
+| `html` | HTML of the fragment, static parts escaped as in `Html.render` (`escape`, `:341`) |
+| `refs` | Node paths of the nodes the host addresses (`refOf`, `:171`) |
 | `holes` | `{ kind, ref, name, f }`. Kind 0 text, 1 attribute, 2 property, 3 boolean, 4 style property |
 | `handlers` | `{ ref, event, off, len, mode }`: all handlers of one element for one event |
 | `slots` | `{ kind, ref, text, keys, child, key, branch }` at an anchor comment. Kind 0 `each`, 1 `show`, 2 `switch`, 3 `focus_keyed`, 4 `each_sel` |
@@ -447,10 +503,11 @@ runtime.js applies ops by node handle; check mode: render law, promises, nesting
 | Blocks: template, parent, item index, key, node handle base, cells, slot children. Handle = 20-bit index + 12-bit generation. A slot whose generation wraps is not used again | `Block` `:178`, `GEN_SHIFT` `:195`, `freeBlock` `:244` |
 | Mount | `mountBlock` `:436`, `mountSlot` `:486` |
 | Refresh (4.6): hot item, keyed sibling skip | `refreshBlock` `:557`, `refreshSlot` `:568` |
-| Keyed reconcile: plan (match by key, LIS), remove, mount, move, refresh. Quiet: no keys call. Selection fan-out with a copy of the old key for each reconcile | `reconcile` `:649`, `selChanged` `:627`, `inFan` `:641`, `shpadoinkle/host/keyed.zig:43` (`plan`) |
-| Handler: env, origin (list scope for mode "up"), acts in order, `stat_write`, refresh | `dispatch` `:751`, `runAct` `:760`, `scopeOf` `:1046`, `listScope` `:1053`, `refreshAll` `:1062` |
-| Effects and replies | `roc_http` `:881`, `liveBlock` `:1077`, `takeReply` `:1085`, `reply_http` `:1112`, `applyReply` `:1158`, `drop_reply` `:1167` |
-| Debug check (check host, `if (DEBUG)`) | `dbgKeys` `:1263`, `verify` `:1305`, `verifySlot` `:1332`, `dbgReply` `:1406`, `PtrSet` `:1451`, `dbgCapture` `:1501`, `tellCapture` `:1550`, `heapLive` `:1603` |
+| Keyed reconcile: plan (match by key, LIS), remove, mount, move, refresh. Quiet: no keys call. Shape: kept items off the origin path stay. Selection fan-out with a copy of the old key for each reconcile | `Write` `:623`, `reconcile` `:654`, `selChanged` `:631`, `inFan` `:645`, `shpadoinkle/host/keyed.zig:43` (`plan`) |
+| Handler: env, origin (list scope for mode "up"), acts in order, `stat_write`, refresh | `dispatch` `:758`, `runAct` `:767`, `scopeOf` `:1150`, `listScope` `:1157`, `refreshAll` `:1166` |
+| Tasks (5.3): stack of a waiting task, waits, trap | `waitBegin` `:1011`, `waitEnd` `:1028`, `roc_wait` `:1050`, `run_task` `:1067`, `task_abort` `:1094` |
+| Effects and replies | `roc_http` `:888`, `liveBlock` `:1181`, `takeReply` `:1189`, `reply_http` `:1216`, `applyReply` `:1262`, `drop_reply` `:1271` |
+| Debug check (check host, `if (DEBUG)`) | `dbgKeys` `:1368`, `verify` `:1417`, `stale` `:1385`, `verifySlot` `:1444`, `dbgReply` `:1525`, `PtrMap` `:1574`, `dbgCapture` `:1639`, `dbgDeep` `:1684`, `tellCapture` `:1800`, `heapLive` `:1848` |
 | Ops | `shpadoinkle/host/ops.zig` |
 | Shared code: allocator, spans, `roc_*` callbacks, `js_alloc`, canary, word buffers, interning, LIS | `hostlib/` |
 
@@ -466,21 +523,25 @@ runtime.js applies ops by node handle; check mode: render law, promises, nesting
 
 | Part | Location |
 |---|---|
-| `build`: a fragment from the template HTML by DOM calls (tags, quoted attributes, the four escapes, empty comments; SVG and MathML namespaces). Cloned for each block | `:76` |
-| `imports`: the `env` imports, with `WebAssembly.Suspending` waits | `:122` |
-| `mount({ wasm, root, flags, check, hydrate })` | `:137` |
-| `run`: apply ops. Events fired while ops are applied are dropped (`painting`); a MOVE gives the focus and text selection back | `:237` |
-| `hydrateFrom`, `adoptBlock` | `:421`, `:447` |
-| `startSub`, `readEffects`, `runEffects`, `runTask`, `awaitHttp` | `:511`, `:565`, `:666`, `:748`, `:770` |
-| `onEvent`: one listener for each event type on the root, capture phase. Nearest element first, then ancestors. An event that does not bubble runs only on its target | `:812` |
-| `checkPromises`, `firstDiff`, `checkNesting`, `checkLaw` | `:872`, `:898`, `:916`, `:930` |
+| `build(html, ns)`: a fragment from the template HTML by DOM calls (tags, quoted attributes, the four escapes, empty comments). `ns` is the namespace of the top elements; `svg` and `math` start their namespace | `:93` |
+| `childNs(parent)`: the namespace of a child of `parent`. SVG in SVG, MathML in MathML, HTML in the HTML integration points (`HTML_IN`: `foreignObject`, `desc`, `title`, `mi`, `mo`, `mn`, `ms`, `mtext`) and in HTML | `:82`, `HTML_IN` `:79` |
+| `fragOf(t, ns)`: the fragment of template `t` for namespace `ns`, built at the first clone in that namespace. CLONE takes `ns` from the parent of its `before` node (the slot parent), hydration from the parent of the adopted nodes | `:392`, CLONE `:285` |
+| `imports`: the `env` imports, with the `WebAssembly.Suspending` wait `js_wait` | `:139` |
+| `mount({ wasm, root, flags, check, hydrate })` | `:152` |
+| `run`: apply ops. Events fired while ops are applied are dropped (`painting`); a MOVE gives the focus and text selection back | `:252` |
+| `hydrateFrom`, `adoptBlock` | `:445`, `:471` |
+| `startSub`, `readEffects`, `runEffects`, `runTask`, `wait` | `:535`, `:589`, `:690`, `:773`, `:800` |
+| `onEvent`: one listener for each event type on the root, capture phase. Nearest element first, then ancestors. An event that does not bubble runs only on its target | `:870` |
+| `checkPromises`, `firstDiff`, `checkNesting`, `checkLaw` | `:930`, `:956`, `:974`, `:988` |
 
 | Choice | Reason |
 |---|---|
 | Node address is an integer handle into a JS array. A block of template T takes `refs` handles | Pre-order indexes change when lists change |
 | Templates by DOM calls, not `<template>.innerHTML` | The HTML parser changes some markup (`tr` gets a `tbody`, a `div` closes a `p`). DOM calls give exactly the paths of the view |
 | Block DOM range from `first` (or the lead slot) to `last`. Children of a slot go before its anchor | MOVE and REMOVE of a block are one range op |
-| Property hole sets the property and the attribute | The DOM stays equal to the static render |
+| Property hole sets the property and the attribute. On an SVG or MathML element, only the attribute (PROP `:324`) | The DOM stays equal to the static render. SVG properties such as `className` and `width` are read-only objects: a write throws in a module |
+| Namespace from the parent element at clone time, not from the host | A slot part does not know its parent element in Roc or in `compile.zig`. The runtime has the parent node at each CLONE. No change to the ops, the host or the wasm size |
+| One fragment for each namespace of a template | A `switch` branch or an item template can go in an HTML and an SVG parent. Most templates have one (HTML) |
 | Cell values are host-owned byte copies | No Roc lifetimes in the host |
 
 ### 6.5 Hydration
@@ -499,7 +560,7 @@ browser: mount({ hydrate: true })
 
 | Template node | Server DOM | Adoption |
 |---|---|---|
-| Element | The same tag | Kept, then its children |
+| Element | The same tag (the template fragment has the namespace of the parent, so `linearGradient` keeps its case) | Kept, then its children |
 | Static text | Text that starts with it (the parser joined it with a hole next to it) | `splitText` at the template length |
 | Text hole | Text that starts with the hole value (from the TEXT op) | `splitText` at the value length. An empty value gets a comment |
 | Slot anchor | The children of the slot | Adopt the child blocks in order, then add a new anchor comment |
@@ -508,27 +569,45 @@ Limits: the same model on the server and in the browser (same `init!` and flags;
 
 ### 6.6 Render law and nesting check
 
-With `check: true` (on in the example pages, off with `?nocheck`), after each update `runtime.js` calls `render_static`, builds it with `build`, and compares a canonical form of both DOMs (comments dropped, adjacent texts joined, attributes sorted). Result: `app.law`. The law checks the host against the view, not against the HTML parser.
+With `check: true` (on in the example pages, off with `?nocheck`), after each update `runtime.js` calls `render_static`, builds it with `build`, and compares a canonical form of both DOMs (comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:` before SVG and MathML tags, `canon` `:912`). Result: `app.law`. The law checks the host against the view, not against the HTML parser.
 
 The nesting check parses the same static render with the HTML parser in the context of the root element (`createContextualFragment`). When the two differ, `firstDiff` finds the first place and one line goes to `app.promises`, one time for each place. A `div` in a `p` works in the browser (the live DOM is the view), but its server page mounts from the templates.
 
 ### 6.7 Model capture check
 
-The host holds the one reference to the model box. After `start` and each `refreshAll`, in check mode, the check host reads each word of the model box. A word that is the data start of a sealed Roc allocation is a pointer to a part of the model. When the refcount before it is larger than the references inside the model (`PtrSet` scan), something else holds that part, and the next write to it copies. The holder is found by a scan of each pending reply and task, and named by the event of the handler that started it.
+The host holds the one reference to the model box. In check mode, after `start` and after each `refreshAll`, the check host looks for a part of the model at any depth that something outside the model also holds (`dbgCapture`, `shpadoinkle/host/host.zig:1639`). That part is shared, so the next write to it copies it.
+
+| Step | Work | Location (`host.zig`) |
+|---|---|---|
+| Pointer | A word is a pointer when, with its two low bits cleared (seamless slice `alloc \| 1`, tagged pointer), it is the data start of a sealed span | `heapSpan` `:1536`, `pointerOf` `:1546` |
+| Holders | Only when a reply or task waits that was not told: walk each span its closure reaches, and keep the reply id for each span | `dbgDeep` `:1684`, `PtrMap` `:1574` |
+| Model graph | Walk from the model box, breadth first. For each span: the references from the model, the lowest pointer to it (its data start), the first parent and the offset of the pointer | `Part` `:1678` |
+| Compare | The first span in walk order that a reply reaches and that has a refcount larger than its references in the model. One line with the holder, the depth and the path | `dbgDeep` `:1733`, `sayPath` `:1757` |
+| Top check | The spans the model box points to: refcount against the references in the model. It also finds a holder that is not a reply ("something outside the model holds a part of the model") | `dbgCapture` `:1639`, `tellCapture` `:1800` |
+
+Line: `broken promise: model capture: a reply (time) of the "click" handler holds a part of the model at depth 2 (path +80 > +48; refcount 2, 1 in the model), so the next write to it copies it. ...`. Depth 1 is a part the model box points to. The path gives the byte offset of each pointer: from the model box data, then from the data start of each part. Roc puts record fields in its layout order (alignment, then name). An offset in a list is the item index times the item size. In `shpadoinkle/examples/promises.roc`, `+80 > +48` is the `name` of `rows` item 2 (a `Row` is 24 bytes).
 
 | Choice | Reason |
 |---|---|
 | Refcounts after the update, not allocated bytes per write | It finds the holder before the copy happens |
-| Conservative: each word that looks like a pointer counts | A wrong extra count can only hide a capture, not make a false one |
-| Only the top heap blocks of the model box are compared | Their refcounts are exact |
+| Conservative: each word that looks like a pointer counts | An extra count can only hide a capture. Stale words in list capacity and integers that look like pointers add counts |
+| A span gets a line only when a reply reaches it and its refcount is larger than its references in the model | Two conditions. A wrong pointer in a reply makes no line for a part that is unique or shared only inside the model (rows 0 and 1 of `promises.roc` share a name) |
+| The deep walk runs only while a reply or task waits that was not told | Nothing else holds a part after an update. Most updates of most apps have no waiting reply, so no walk |
+| One line for each reply | A told reply is not in the next walks. A capture of another reply is still found |
+| Free spans are not sealed in the check host (`hostlib/alloc.zig:140`, only with `track_live`) | A stale pointer to free memory is not walked. The release host does not change |
+| A walk larger than `DEEP_BUDGET` (8,388,608 words, `:1681`) gives no line | An incomplete count can make a false line |
+| A path of offsets, not field names | The host does not know the layout of the model |
+| Constant data is not checked | A top-level constant is static data: refcount 0, not in a span. The first write to it copies it one time, with or without a capture; after that the copy is unique. So a capture of it costs no more copies. The `constant` button of `promises.roc` checks that it gives no line |
 
-Limits: a capture of a part deeper in the model (one item of a list) is not seen. Constant data has refcount 0, so a capture of a constant list is not seen.
+A string literal inside a function body (for example in `init!`) is on the heap with a refcount in this nightly, so a capture of it is a real capture and gets a line. Only top-level constants are static.
+
+Limits: the deep walk finds only a reply or a task as the holder (8). A walk costs O(model heap + reply closures) for each update while a reply waits (7.4).
 
 ## 7. Measured numbers
 
 ### 7.1 Cost per update
 
-TodoMVC with 100 todos. Holes from the test backend (`package/TodoMvc.roc` expects) and from the browser (`shpadoinkle/examples/todomvc/`, `?n=100`, headless Chromium, `--opt=speed`, `stats.ms`: host and DOM work without the law check). Browser rows were measured after the selection and quiet-write stage (11).
+TodoMVC with 100 todos. Holes from the test backend (`package/TodoMvc.roc` expects) and from the browser (`shpadoinkle/examples/todomvc/`, `?n=100`, headless Chromium, `--opt=speed`, `stats.ms`: host and DOM work without the law check). Browser rows were measured after the selection and quiet-write stage (11), the add and clear completed rows after the shape stage (`zig-out/shape/todo_measure.mjs`, a local script, not in the tree).
 
 | Event | Holes (test) | DOM writes (test) | Holes (browser) | DOM ops (browser) | Time (ms) |
 |---|---|---|---|---|---|
@@ -538,32 +617,42 @@ TodoMVC with 100 todos. Holes from the test backend (`package/TodoMvc.roc` expec
 | Delete one item | 12 | 2 | 12 | 2 | 0.2 |
 | Type in the new-todo field (`on_input_at`) | 11 | 1 | 11 | 1 | 0.2 |
 | Click the current filter (`on_click_at`) | 11 | 0 | | | |
-| Add one item (root handler) | 416 | 10 | 412 | 8 | 0.4 |
+| Add one item (`on_shape`) | 16 | 10 | 16 | 8 | 0.1 |
+| Clear completed (`on_click_shape`; 3 done in the test, 4 in the browser) | 12 | 4 | 12 | 5 | 0.2 |
 | Change the filter (`switch` mounts the new branch) | 508 | 795 | 508 | 698 | 2.8 |
 | Toggle all (root handler) | 412 | 204 | 412 | 200 | 0.5 |
 
 Test and browser counts differ where the browser test starts from another state (99 or 100 todos) and where the browser groups writes into ops.
 
+Shape writes, before and after. TodoMVC rows: browser, the same script on both builds; the add runs 21 times, so the list grows to 121 todos. jsbench rows: `zig build bench` (7.3) before and after:
+
+| Event | Holes before | Holes after | DOM ops | ms before | ms after |
+|---|---|---|---|---|---|
+| Add one item (TodoMVC, 100 to 121 todos) | 412 to 496 (4 for each todo, plus 12) | 16 | 8 | 0.2 | 0.1 |
+| Clear completed (TodoMVC, 120 todos) | 480 | 12 | 5 | 0.3 | 0.2 |
+| Append 1,000 rows (jsbench, 1,000 rows) | 6,002 | 3,002 | | 5.9 | 5.5 |
+| Swap rows (jsbench, 1,000 rows) | 3,002 | 2 | 2 | 0.7 | 0.3 |
+
 | Operation (Joy vdom against block host) | Joy | Block host |
 |---|---|---|
 | Toggle one item of n | Build n-row tree, diff n rows | Holes of that item plus ancestors |
-| Add an item at the root | Full view and diff | O(n) key compare, O(holes) calls, one block clone |
+| Add an item at the root | Full view and diff | With `on_shape`: one keys call, O(n) key compare in the host, the root holes and the holes of the new item, one block clone |
 | Allocation per update | The whole tree | Changed strings only |
 
 ### 7.2 Sizes
 
-Bytes, measured 2026-10-12 on the current tree (`scripts/roc-build-app.sh`). "check" is the default build (check host, static render for the law). "release" is `-Dshp-release` (release host, no static render).
+Bytes, measured 2026-10-12 on the current tree with the deep capture check (`scripts/roc-build-app.sh`). The TodoMVC row and the host objects are from after concurrent tasks; counter and jsbench from before them. "check" is the default build (check host, static render for the law). "release" is `-Dshp-release` (release host, no static render).
 
 | App | speed, check | speed, release | size, check | size, release | Joy speed / size |
 |---|---|---|---|---|---|
-| counter | 111,086 | 80,424 | 95,818 | 70,787 | 26,760 / 23,429 |
-| TodoMVC | 221,576 | 181,792 | 179,442 | 148,058 | 86,814 / 81,360 |
-| jsbench | 161,781 | 126,770 | 139,655 | 111,517 | 86,198 / 78,393 (`jsbench_keyed`) |
+| counter | 113,920 | 80,469 | 98,380 | 70,827 | 26,760 / 23,429 |
+| TodoMVC | 224,518 | 181,945 | 181,920 | 148,016 | 86,814 / 81,360 |
+| jsbench | 164,743 | 126,943 | 142,448 | 111,784 | 86,198 / 78,393 (`jsbench_keyed`) |
 
 | Host object | Bytes |
 |---|---|
-| Block host, check | 71,957 |
-| Block host, release | 56,359 |
+| Block host, check | 78,027 |
+| Block host, release | 57,612 |
 | Joy host | 32,917 |
 
 | Finding | Note |
@@ -572,34 +661,41 @@ Bytes, measured 2026-10-12 on the current tree (`scripts/roc-build-app.sh`). "ch
 | The block apps are larger than Joy | App code (handler, hole and lens code) is inlined into a few large functions; lambda-set dispatch is copied at each call site; `roc_boxy_init_embedded` is 10.7 KB in both hosts |
 | Each `Attr` variant costs about 2.5 KB, each `Ctx` field about 0.9 KB | Keep few variants (4.2) |
 | TodoMVC is below 150 KB only as a release build with `--opt=size` | |
+| Shape writes: TodoMVC speed check 221,576 to 221,839 (+263), speed release 181,792 to 181,632 (-160) | The check host grows by 842 bytes (the shape line of the debug check), the release host by 73 |
+| Deep capture check: each check app +2,366 to +2,370 bytes (TodoMVC speed check 221,839 to 224,206); release TodoMVC 181,632 (speed) and 147,769 (size), no change | The check host object grows by 4,043 bytes (72,799 to 76,842), the release host object stays at 56,432 |
+| Concurrent tasks and the new waits (5.3): TodoMVC speed check 224,206 to 224,518 (+312), speed release 181,632 to 181,945 (+313), size check 181,680 to 181,920 (+240), size release 147,769 to 148,016 (+247). TodoMVC uses no task | Host objects: check 76,842 to 78,027, release 56,432 to 57,612 (the stack copy, `task_abort`, the exports). One `wait!` in place of two hosted functions keeps the app part small |
 
 ### 7.3 Benchmark
 
 js-framework-benchmark operations, `zig build bench` (`scripts/bench.sh`, `scripts/bench.mjs`): `platform/tests/apps/jsbench_keyed.roc` (Joy) and `shpadoinkle/examples/jsbench.roc` (block host), same labels, seed, ids and DOM. Headless Chromium, `--opt=speed`, `?nocheck`, median of 10 runs (5 for 10k rows), 2 warmup runs. "script" is the click: host and DOM writes. "total" adds forced style and layout. Time in ms.
 
-Run of 2026-10-12, current tree:
+Run of 2026-10-12, current tree with shape writes ("before" is the block script of the run before shape writes):
 
-| Operation | Joy script | Block script | Joy total | Block total |
-|---|---|---|---|---|
-| create 1k rows | 5.3 | 5.5 | 25.1 | 25.3 |
-| replace all 1k rows | 8.4 | 6.2 | 25.3 | 25.4 |
-| update every 10th row | 0.8 | 0.8 | 18.4 | 19.6 |
-| select row | 0.6 | 0.1 | 0.8 | 18.4 |
-| swap rows | 0.8 | 0.7 | 18.0 | 19.4 |
-| remove row | 0.9 | 0.3 | 3.9 | 18.9 |
-| create 10k rows | 52.2 | 48.3 | 268.6 | 248.8 |
-| append 1k rows | 5.8 | 5.9 | 31.9 | 39.0 |
-| clear 1k rows | 0.9 | 0.9 | 0.9 | 0.9 |
+| Operation | Joy script | Block script | Block script before | Joy total | Block total |
+|---|---|---|---|---|---|
+| create 1k rows | 5.3 | 5.1 | 5.5 | 24.3 | 25.0 |
+| replace all 1k rows | 8.4 | 7.8 | 6.2 | 26.1 | 25.3 |
+| update every 10th row | 1.0 | 0.7 | 0.8 | 17.3 | 18.2 |
+| select row | 0.7 | 0.1 | 0.1 | 17.6 | 0.2 |
+| swap rows (`on_click_shape`) | 0.8 | 0.3 | 0.7 | 16.7 | 18.4 |
+| remove row | 0.7 | 0.3 | 0.3 | 17.2 | 17.7 |
+| create 10k rows | 50.8 | 50.7 | 48.3 | 228.2 | 288.1 |
+| append 1k rows (`on_click_shape`) | 6.1 | 5.5 | 5.9 | 40.2 | 32.3 |
+| clear 1k rows | 1.4 | 1.2 | 0.9 | 1.5 | 1.2 |
 
 | Finding | Note |
 |---|---|
 | Compare "script" | "total" is mostly style and layout, and it is noisy (about 0.5 ms on "script", more on "total") |
 | "select row" is `on_click_select` in an `each_sel` | 7 hole calls, 2 DOM writes (`jsbench_test` checks the counts) |
-| Block host "script" is equal within noise (0.2 ms) or less for each operation | Larger gains: "select row", "remove row", "replace all", "create 10k" |
+| Block host "script" is equal within noise or less for each operation | Larger gains: "select row", "remove row", "swap rows" |
+| "swap rows" and "append 1k rows" are shape writes | 2 and 3,002 hole calls, not 3,002 and 6,002 (`jsbench_test` checks the counts). Swap: 0.7 to 0.3 ms. Append: the 1,000 new rows (clone and 3 holes each) are most of the cost, so the gain (0.4 ms) is near the noise |
+| "replace all" (6.2 to 7.8) and "create 10k" (48.3 to 50.7) changed with no change to their code path | Noise between runs. A second run of the same tree gave: replace all 6.5, create 10k 56.3, swap 0.1, append 5.7. The total columns show more noise ("select row" total 18.4 to 0.2) |
 
 ### 7.4 Copies
 
-`shpadoinkle/examples/copies.roc` has lists of 50,000 numbers (400 KB). `shpadoinkle/tests/e2e/copies_test.roc` wants `stat_write` below 4 KB after a root handler, a `focus` handler, an item handler, an item handler with a `Ctx`, an item reply, `on_click_at`, an `Html.Sel` item write and a select. What made copies before, and is gone: the old list kept for a fallback in the `each` zoom, `_ => a` in a handler fallback, a `Ctx` handler that read the part and then wrote it with `over`, a `take!` that gave a tuple (a destructured tuple keeps its fields shared), and field access in `sel_map` (`package/Html.roc:421`).
+Cost of the deep capture check (6.7): `stress_test` 13.0 s before, 12.8 s and 12.7 s after (the whole test with its compile; no change in the noise). The walk runs in `stress` and `copies` (checked with a temporary host that told each walk). No app gets a capture line.
+
+`shpadoinkle/examples/copies.roc` has lists of 50,000 numbers (400 KB). `shpadoinkle/tests/e2e/copies_test.roc` wants `stat_write` below 4 KB after a root handler, a `focus` handler, an item handler, an item handler with a `Ctx`, an item reply, `on_click_at`, an `Html.Sel` item write and a select. What made copies before, and is gone: the old list kept for a fallback in the `each` zoom, `_ => a` in a handler fallback, a `Ctx` handler that read the part and then wrote it with `over`, a `take!` that gave a tuple (a destructured tuple keeps its fields shared), and field access in `sel_map` (`package/Html.roc:432`).
 
 ## 8. Risks and open issues
 
@@ -609,22 +705,32 @@ Run of 2026-10-12, current tree:
 | Value restriction: a generic constant is a compile error | Make it a function of `{}` |
 | Roc ABI changes between nightlies | Regenerate glue (6.1). The host checks layouts at compile time |
 | Boxy runtime: `Box.unbox` of a function in Roc code adds about 105 KB to 120 KB | Roc only makes boxed functions; the host calls them. Check the size after a change to `Template.roc` or `main.roc` |
-| Lambda-set dispatch is inlined at each call site; LLVM inlining is not stable | One call site for each kind (`holes_of`, `package/Html.roc:569`; `group`, `Template.roc:109`). Measure each change |
+| Lambda-set dispatch is inlined at each call site; LLVM inlining is not stable | One call site for each kind (`holes_of`, `package/Html.roc:580`; `group`, `Template.roc:109`). Measure each change |
 | A destructured tuple or record, or a field read of a record a function only reads, keeps the field shared, so a write copies | Continuation style (`take!`), `match` on the record (`sel_map`). `copies_test` checks it |
 | A constant list is static data with refcount 0, so its first write copies | Build large lists from run-time data |
-| A root handler makes all scopes dirty (412 hole calls on 100 todos) | Use `on_at` for field writes (11 calls). A root handler that writes a list and a field still calls all holes |
+| A root handler makes all scopes dirty (412 hole calls on 100 todos) | Use `on_at` for field writes (11 calls) and `on_shape` for a write that adds, removes or moves items (16 calls for an add). A root handler that changes kept items (toggle all, update every 10th row) still calls all their holes |
+| `on_shape` is a promise. A kept item that changed stays stale, and the render law fails | The check host names the item (4.7), but only on the paths a test runs |
+| A root write that changes some kept items (edit one item from the root, update every 10th row) refreshes all kept items | A write marker with the changed keys would need a key list back from Roc (4.6, options). Use an item handler for an edit of one item |
+| No shape form of `on_list`, of a `Ctx` handler (`OnWith`), of a reply or of a task | They refresh as a full write. A shape `OnWith` needs a mode field in `OnWith` (an `Attr` change, about 2.5 KB) |
 | `on_list` refreshes all items (3,001 hole calls on 1,000 rows) | Use `each_sel` for a selection |
 | A root handler that writes the selection (keyboard up and down) is not quiet | Use `on_at(sel_lens, ...)`: quiet, and the `each_sel` fan-out runs |
 | The fan-out finds the old and new items with a linear key scan | Host memory only, no Roc calls. A key index would make it O(1) |
-| Replies and subscriptions are never quiet | A reply of an `on_at` handler refreshes as a normal write |
+| Replies and subscriptions are never quiet or shape | A reply of an `on_at` or `on_shape` handler refreshes as a normal write |
 | The debug check sees only what the run did | Run the browser tests in check mode with a test of each path |
-| A capture of a deeper part of the model is not seen (6.7) | Comparing all blocks would need the list layout (stale words in list capacity) |
-| Item templates of an `each` in an `svg` element are built in the HTML namespace when their top node is not `svg` | Put the `svg` element in the item template |
+| The deep capture check finds only a waiting reply or task as the holder. A deep part that something else holds (for example a value on the stack of a waiting task) is not seen | After an update, replies and tasks are the only holders. The top check (6.7) finds other holders of the top parts |
+| The capture check is conservative | An integer equal to a span address, or a stale word in list capacity, can hide a capture. A walk larger than `DEEP_BUDGET` gives no line |
+| A capture of constant data is not told (6.7) | A top-level constant copies one time at the first write, with or without a capture |
+| MathML `annotation-xml` with an HTML encoding, and `mglyph` or `malignmark` in `mi`, get another namespace than from the HTML parser | Not in `HTML_IN` (6.4). Rare; the nesting check does not compare namespaces |
+| A static render of SVG writes an end tag for each element (`<circle></circle>`), never `/>` | Valid in SVG in HTML; the HTML void list applies to all namespaces, and no SVG or MathML tag is in it |
 | `switch` rows in a `table` get no `tbody` | The branch is a function of the key, so `el` cannot see its tag. The nesting check names it |
 | The nesting check parses in the context of the root element | Use the same root element on the server and in the browser |
-| JSPI: one task at a time; Chromium 137 and later only | Without `WebAssembly.Suspending` a wait gives status 0 and the runtime drops the task with an error |
-| Tasks: no digest or file wait; a task cannot read the model; `TestHost.run_task!` runs only root tasks | One `Suspending` import for each wait kind. Read the model in `on_click_with` and pass the value |
-| Each app imports `env.js_await_http` and `env.js_await_sleep` | `runtime.js` and `scripts/prerender.mjs` give them. Other wasm hosts must too |
+| JSPI: Chromium 137 and later only | Without `WebAssembly.Suspending` the runtime drops the task with an error |
+| Each wait of a task copies its stack depth out and back (5.3) | About 270 bytes for each level of the recursion of `tasks.roc`. A task that waits often with a deep stack pays for each wait |
+| A task that traps (stack overflow, crash) leaks what it allocated | `task_abort` gives the stack back and writes the canary again; the heap of the task is not freed |
+| The stack copy needs: no import calls back into wasm, and `run_task` has no frame | `waitEnd` traps when the stack pointer at the resume is not TOP, so a break shows as a trap, not as wrong data |
+| Tasks: a task cannot read the model; no shape form | Read the model in `on_click_with` and pass the value (`hash-file` in `tasks.roc`) |
+| `TestHost` cannot take the task a handler starts (5.3) | `TestHost.run_task_in!` with the task and the lens of its part |
+| Each app imports `env.js_wait` | `runtime.js` and `scripts/prerender.mjs` give it. Other wasm hosts must too |
 | Debounce keys are global, as in Joy | Use a key with the item id in an `each` |
 | `app.sendPort` in an `onPort` handler runs the host again inside `runEffects` | The effect list is read before the loop. Do not depend on the order |
 | A property hole is not written when the model value stays the same and the user typed another value | Same as the Joy virtual DOM |
@@ -642,8 +748,8 @@ Run of 2026-10-12, current tree:
 | `shpadoinkle/platform/` | `main.roc` (contract, `ctx_for`), `Template.roc` (lowering), `Host.roc` (hosted functions), `release.roc` (generated) |
 | `shpadoinkle/law/check/`, `shpadoinkle/law/release/` | The `law` package: `Html.render`, or "" in a release build |
 | `shpadoinkle/host/` | `host.zig`, `compile.zig`, `keyed.zig`, `ops.zig`, `roc_platform_abi.zig` (generated) |
-| `shpadoinkle/www/` | `runtime.js`, `index.html`, `serve.mjs` (dev server with `/quote`, `/echo`, `/slow`, `POST /upload`, and `<!--ssr-->` pages) |
-| `shpadoinkle/examples/` | `counter`, `blocks`, `todomvc/` (with the 15 Joy TodoMVC browser tests), effect apps (`time`, `debounce`, `fetch`, `keyboard`, `ports`, `navigation`, `modal`, `upload`, `subs`), `copies`, `jsbench`, `promises`, `hydrate/`, `await`, `tables`, `review`, `stress` |
+| `shpadoinkle/www/` | `runtime.js`, `index.html`, `serve.mjs` (dev server with `/quote`, `/echo`, `/slow`, `/after/<ms>`, `POST /upload`, and `<!--ssr-->` pages) |
+| `shpadoinkle/examples/` | `counter`, `blocks`, `todomvc/` (with the 15 Joy TodoMVC browser tests), effect apps (`time`, `debounce`, `fetch`, `keyboard`, `ports`, `navigation`, `modal`, `upload`, `subs`), `copies`, `jsbench`, `promises`, `hydrate/`, `svg/` (SVG and MathML parts, hydrated), `await`, `tasks` (concurrent tasks, all waits), `tables`, `review`, `stress` |
 | `shpadoinkle/tests/e2e/` | Browser tests (one `*_test.roc` for each example, plus `calculator`, `task_logic`), `Browser.roc`, `run.roc` |
 | `hostlib/` | Host code shared by both hosts |
 | `platform/` | Joy fork with the Zig host (`platform/UPSTREAM.md`) |
@@ -657,9 +763,9 @@ Run of 2026-10-12, current tree:
 |---|---|
 | `tools/zig/zig build` | Joy host, block check host and release host, `release.roc` |
 | `tools/zig/zig build apps` | Every app; `shpadoinkle/build/<opt>/` for the block examples, plus static renders of `<!--ssr-->` pages |
-| `tools/zig/zig build test` | `roc test` (Joy platform 74, package 112, Shpadoinkle platform 18 expects), Zig tests (`compile.zig` 9, `keyed.zig` 6, `hostlib`), Joy node harness 443, calculator 5 |
+| `tools/zig/zig build test` | `roc test` (Joy platform 74, package 121, Shpadoinkle platform 22 expects), Zig tests (`compile.zig` 10, `keyed.zig` 6, `hostlib`), Joy node harness 443, calculator 5 |
 | `tools/zig/zig build test -Dsmall-buffers` | Same with tiny host buffers |
-| `tools/zig/zig build e2e` | Joy 28 browser tests, then Shpadoinkle 36 (headless Chromium) |
+| `tools/zig/zig build e2e` | Joy 28 browser tests, then Shpadoinkle 38 (headless Chromium) |
 | `tools/zig/zig build e2e-shp` | Only the Shpadoinkle suite (port 8788) |
 | `tools/zig/zig build bench` | 7.3. Same ports as `e2e`: do not run both at once |
 | `tools/zig/zig build apps -Dshp-release` | Block examples without the law check (release host) |
@@ -684,10 +790,13 @@ Leak check: `shpadoinkle/tests/e2e/stress_test.roc` runs 400 random clicks with 
 | Step 6 | Templates by DOM calls, implied `tbody`, nesting check, model capture check, `Await.sleep!`, tasks in `TestHost` | working tree |
 | Review | 7 bugs fixed with tests (`review_test`), leak check (`stress_test`) | working tree |
 | Cleanup | `LIVE_BYTES` counted in the check host only; `roc fmt`; this document consolidated | working tree |
-
+| SVG parts | A template gets the namespace of the element it is cloned in (`childNs`, `fragOf`); property holes on SVG elements write only the attribute; the render law compares namespaces. `svg_test` (before: `Mismatch(Namespaces, "14 0 3")` in its first form, 14 SVG and 3 MathML elements in the HTML namespace) | working tree |
+| Shape writes | Mode bit 4, `on_shape`, `on_click_shape`, `Write` in the host and `TestHost`, shape line of the debug check. TodoMVC add 412 to 16 hole calls, clear completed 480 to 12; jsbench append 6,002 to 3,002, swap 3,002 to 2 | working tree |
+| Deep capture check | The model capture check finds a part at any depth that a waiting reply or task holds, with the depth and path (6.7). Seamless slices decoded with the low-bit tag of this nightly. Free spans not sealed in the check host. `promises.roc`: `item`, `nested`, `string`, `task` (each a line), `copy`, `constant` (no line). Before: `promises_test`: `Mismatch(ItemCount, "4")` | working tree |
+| Concurrent tasks | Many tasks wait at the same time: a wait copies the stack of the task to the heap and back (5.3); `task_abort` after a trap. One `wait!` (`js_wait`) for all waits; new waits `digest!`, `digest_file!`, `now!`, `current_url!`, `port_call!`. `TestHost.run_task_in!`. `tasks_test`; `await_test` changed (`ChainWhileSlow`). Before: `tasks_test`: `Mismatch(BothWait, "1 true")` (the one-at-a-time queue) | working tree |
 ## Appendix A. Break checks
 
-Each row: a deliberate break, run, then reverted. The test named fails. A failed `assert!` shows as a timeout (8).
+Each row: a deliberate break, run, then reverted. The test named fails. A failed `assert!` shows as a timeout (8). The `promises_test` counts of the keyed and capture rows are from before the shape stage, which added one line before those steps: the same breaks now give counts one higher.
 
 | Area | Break | Test that fails |
 |---|---|---|
@@ -740,14 +849,30 @@ Each row: a deliberate break, run, then reverted. The test named fails. A failed
 | Effects | No key filter for `keyboard` | `keyboard_test` |
 | Copies | Old list kept for a fallback; `_ => a` fallback; read then `over` in a `Ctx` handler; `take!` gives a tuple | `copies_test`: `Copied(Item)`, `Copied(Focus)`, `Copied(ItemCtx)` |
 | Copies | `sel_map` with field access | `copies_test`: `Copied(SelItem)` |
+| TestHost | Shape ignored (`write_of` gives `Full` for bit 4) | 6 expects: 3 shape expects in `TestHost.roc`, TodoMVC add, keydown and clear completed |
+| TestHost | A shape refresh skips the hot item | nested shape expect (`on_click_shape` in an item) |
+| TestHost | Shape not passed to the refresh of the hot item (nested list refreshed in full) | nested shape expect |
+| TestHost | A shape refresh skips the selection fan-out | `each_sel` shape expect |
+| TestHost | Shape when any handler is shape | mixed shape expect (and the 2 mixed quiet expects) |
+| Lowering | Mode bit 4 dropped (`20 + m.bitwise_and(3)`) | shape code expect in `Template.roc` |
+| Compiler | Shape when any handler of the event is shape | `compile.zig` shape mode test |
+| Host refresh | Shape ignored (`refreshAll(.full)`) | `jsbench_test`: `Mismatch(SwapCalls, "3002")`; TodoMVC `add_test`: `AddShouldSkipKeptTodos("20")` |
+| Host refresh | A shape refresh skips the hot item | `blocks_test`: `Mismatch(ShapeItem, "i1:10 i2:100 i3:1 t1 u1")` |
 | Debug check | No duplicate key check | `promises_test`: `Mismatch(DupCount, "0")` |
 | Debug check | No `verify` after a quiet refresh | `promises_test`: `Mismatch(QuietCount, "1")` |
 | Debug check | A keyed skip does not set `DBG_SKIP` | `promises_test`: `Mismatch(KeyedCount, "2")` |
+| Debug check | A shape skip does not set `DBG_SKIP` | `promises_test`: `Mismatch(ShapeCount, "2")` |
+| Debug check | A kept item gets no shape reason | `promises_test`: `Mismatch(Shape, "broken promise: host: a refreshed scope is stale: a hole changed from \"k1\" to \"k1 changed\"")` |
 | Debug check | `verify` reports equal values | `blocks_test`, TodoMVC `add_test`: render law with a promise line |
 | Debug check | `verifySlot` verifies a hidden part | `review_test`: `Mismatch(HiddenPart)` (trap) |
-| Capture check | `dbgCapture` returns at once | `promises_test`: `Mismatch(CaptureCount, "3")` |
-| Capture check | No count of references inside the model | `promises_test`: `Mismatch(ShareClean, "4")` |
-| Capture check | No search for the holder | `promises_test`: `Mismatch(Capture, ...)` |
+| Capture check | `dbgCapture` returns at once | `promises_test`: `Mismatch(ItemCount, "4")` (before the deep check: `Mismatch(CaptureCount, "3")`) |
+| Capture check | Top check: no count of references inside the model (`countInside` not called) | `promises_test`: `Mismatch(ShareClean, "5")` |
+| Capture check | Top check: no search for the holder (`holds` not called) | `promises_test`: `Mismatch(CaptureOnce, "10")` (a told reply is told again as "something outside the model") |
+| Capture check | The capture check of `HEAD` (top spans only, no deep walk, free spans sealed) | `promises_test`: `Mismatch(ItemCount, "4")` |
+| Capture check | No deep check (`dbgDeep` not called) | `promises_test`: `Mismatch(ItemCount, "4")` |
+| Capture check | Deep check: no holder spans (each reply skipped) | `promises_test`: `Mismatch(ItemCount, "4")` |
+| Capture check | Deep check: no count of references inside the model (only the first) | `promises_test`: `Mismatch(Item, "... at depth 2 (path +80 > +0; refcount 3, 1 in the model) ...")` |
+| Capture check | Deep check: told replies stay in the holder walk | `promises_test`: `Mismatch(String, "... at depth 2 (path +20 > +0; ...")` (the `nested` line again) |
 | Runtime | Templates by `<template>.innerHTML` | `tables_test`: TypeError at the "nest" step |
 | Runtime | Render law with the HTML parser | `tables_test`: `Mismatch(NestedLaw, "1 6")` |
 | Runtime | No `painting` check in `onEvent` | `review_test`: `Mismatch(SortedMove)` |
@@ -757,7 +882,22 @@ Each row: a deliberate break, run, then reverted. The test named fails. A failed
 | Hydration | No split of the hole text or of the static text | `hydrate_test`: `Mismatch(Hydrated, "false")` |
 | Hydration | No new anchor after a slot | `hydrate_test`: `Mismatch(ShowBeforeItems, "")` |
 | Tasks | `run_task` without `WebAssembly.promising` | `await_test`: `Mismatch(Waiting, "0")` |
-| Tasks | Tasks run at the same time | `await_test`: `Mismatch(ChainAfterSlow)` |
 | Tasks | `finish_task` with the root env | `await_test`: `Mismatch(ItemWrite, "i1 i0")` |
 | Tasks | `on_click_await` keeps the model of the click | `await_test`: `Mismatch(Done, "loading")` |
-| Tasks | `js_await_sleep` resolves at once | `await_test`: `Mismatch(Sleeping, ...)` |
+| Tasks | Sleep (kind 2) resolves at once | `await_test`: `Mismatch(Sleeping, ...)` |
+| Runtime SVG | All namespace changes out (`runtime.js` of `f9fa5f3`) | `svg_test`: `Mismatch(MountLaw, "1")`; the first form of the test (no `MountLaw` step): `Mismatch(Namespaces, "14 0 3")` |
+| Runtime SVG | CLONE builds in the HTML namespace (`fragOf(t, HTML_NS)`) | `svg_test`: `Mismatch(MountLaw, "1")` |
+| Runtime SVG | No `HTML_IN` (children of `foreignObject` and `mtext` are SVG and MathML) | `svg_test`: TIMEOUT (the mount throws: `Cannot read properties of undefined (reading 'childNodes')`, an SVG `input` takes the nodes after it) |
+| Runtime SVG | PROP writes the property of an SVG element | `svg_test`: `Mismatch(Rect, "rect svg 0")` (TypeError, no `width`) |
+| Hydration | Adoption with the HTML fragment (`fragOf(t, HTML_NS)`) | `svg_test`: `Mismatch(Hydrated, "false no <lineargradient> at template path 0")` |
+| Tasks | The one-at-a-time queue in `runTask` | `tasks_test`: `Mismatch(BothWait, "1 true")` |
+| Tasks | `waitEnd` does not copy the stack back | `tasks_test`: `EvaluateError("Target crashed ")` |
+| Tasks | No stack switch: no `setSP(top)` in `waitBegin`, no check, set and copy in `waitEnd` | `tasks_test`: `EvaluateError("Target crashed ")` |
+| Tasks | `task_abort` does not set the stack pointer back | `tasks_test`: `Mismatch(AliveAfterOverflow, "count 4")` |
+| Tasks | `task_abort` does not write the canary again | `tasks_test`: `Mismatch(Canary, "0")` |
+| Waits | `digest!` always uses SHA-1 | `tasks_test`: `Mismatch(Digest, "digest: a9993e36...")` |
+| Waits | Kind 4 reads the wrong file (`files.get(num + 1)`) | `tasks_test`: `Mismatch(DigestFile, "file: failed")` |
+| Waits | Kinds 5 and 6 swapped in `now!` and `current_url!` | `tasks_test`: `Mismatch(Now, "false")` |
+| Waits | A missing port handler gives status 200 | `tasks_test`: `Mismatch(PortCall, "port: 42 ")` |
+| TestHost | `run_task_in!` drops the write | `task_logic_test`: `Mismatch(Waits, "<ul><li>a: </li><li>b: </li></ul>")` |
+| TestHost | `scripted` uses key "URL" for kind 5 | `task_logic_test`: `Mismatch(Waits, "... 0 /here 42 none ...")` |

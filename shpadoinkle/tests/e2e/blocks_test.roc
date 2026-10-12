@@ -75,8 +75,13 @@ main! = |_args| {
 	page.find("li:nth-child(1) .ten").click!()?
 	expect_eq!(page, items_js, "i1:10 i2:100 i3:1", QuietItem)?
 
+	# A shape write in an item: the item and its new tag refresh, its 2 kept tags do not: 14 holes, a full item write calls 16.
+	page.find("li:nth-child(1) .tag").click!()?
+	expect_eq!(page, "${items_js} + ' ' + [...document.querySelectorAll('li:nth-child(1) b')].map((b) => b.textContent).join(' ')", "i1:11 i2:100 i3:1 t1 u1 v10", ShapeItem)?
+	expect_eq!(page, "app.stats.calls", "14", ShapeItemCalls)?
+
 	law = Browser.law!(page)?
-	if law != "ok 18" {
+	if law != "ok 19" {
 		Err(RenderLaw(law))
 	}?
 	browser.close!()?

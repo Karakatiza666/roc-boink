@@ -18,6 +18,9 @@ main! = |_args| {
 	assert!(page.find_all(".todo-list li").has_count(2)) ? |e| BothTodosShouldBeListed(Str.inspect(e))
 	assert!(page.find(TodoPage.label(2)).has_text("Walk the dog")) ? |e| NewestTodoShouldBeLast(Str.inspect(e))
 	assert!(page.find(".todo-count").has_text("2 items left")) ? |e| CountShouldBePlural(Str.inspect(e))
+	# The add is a shape write: 11 root holes, the keys hole and the 4 holes of the new todo. The kept todo is not visited.
+	calls = page.evaluate!("String(app.stats.calls)")?
+	(if calls == "16" Ok({}) else Err(AddShouldSkipKeptTodos(calls)))?
 
 	TodoPage.close!(browser, page)
 }

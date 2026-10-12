@@ -189,3 +189,11 @@ expect {
 	view = Html.el("p", [Html.on_input_at(sel, |v, _| v)], [Html.each_sel(rows, |r| r, sel, row)])
 	codes(view) == [(1, 1, "p", ""), (22, 0, "input", ""), (9, 0, "", ""), (1, 0, "b", ""), (23, 0, "click", "")]
 }
+
+# `on_click_shape` gives code 24, also in an item.
+expect {
+	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+	view : Html({ rows : List(Str) })
+	view = Html.el("p", [Html.on_click_shape(|m| m)], [Html.each(rows, |r| r, Html.el("b", [Html.on_shape("keydown", |_, r| r)], []))])
+	codes(view) == [(1, 1, "p", ""), (24, 0, "click", ""), (4, 0, "", ""), (1, 0, "b", ""), (24, 0, "keydown", "")]
+}

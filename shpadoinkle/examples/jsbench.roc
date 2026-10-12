@@ -4,7 +4,8 @@ app [Model, init!, view] {
 	shp: "../../package/core.roc",
 }
 
-import shp.Html exposing [attr, class, class_of, each_sel, el, on_click, on_click_remove, on_click_select, text, text_of]
+import shp.Html exposing [attr, class, class_of, each_sel, el, on_click, on_click_remove, on_click_select, on_click_shape, text, text_of]
+import shp.Attr
 import shp.Lens
 import shp.Ctx
 import random.Random
@@ -15,6 +16,8 @@ import random.Random
 # ids and DOM. As in Joy, the model keeps the selected id. The rows are an
 # `each_sel` (6.6): a click on a label writes the selection, and only the old
 # and the new selected row refresh. The selection is the row key ("" for none).
+# Append and swap change no row they keep (`on_click_shape`), so the refresh
+# skips the kept rows. Create and clear keep no row; update changes rows.
 Row : { id : U64, label : Str }
 
 Model : { rows : List(Row), selected : Str, next_id : U64, seed : Random.Seed }
@@ -125,12 +128,12 @@ view =
 												"div",
 												[class("row")],
 												[
-													action("run", "Create 1,000 rows", |m| create(m, 1000)),
-													action("runlots", "Create 10,000 rows", |m| create(m, 10000)),
-													action("add", "Append 1,000 rows", append),
-													action("update", "Update every 10th row", update_10th),
-													action("clear", "Clear", clear),
-													action("swaprows", "Swap Rows", swap),
+													action("run", "Create 1,000 rows", on_click(|m| create(m, 1000))),
+													action("runlots", "Create 10,000 rows", on_click(|m| create(m, 10000))),
+													action("add", "Append 1,000 rows", on_click_shape(append)),
+													action("update", "Update every 10th row", on_click(update_10th)),
+													action("clear", "Clear", on_click(clear)),
+													action("swaprows", "Swap Rows", on_click_shape(swap)),
 												],
 											),
 										],
@@ -146,12 +149,12 @@ view =
 		],
 	)
 
-action : Str, Str, (Model -> Model) -> Html(Model)
-action = |id, label, k|
+action : Str, Str, Attr(Model) -> Html(Model)
+action = |id, label, handler|
 	el(
 		"div",
 		[class("col-sm-6 smallpad")],
-		[el("button", [attr("type", "button"), class("btn btn-primary btn-block"), attr("id", id), on_click(k)], [text(label)])],
+		[el("button", [attr("type", "button"), class("btn btn-primary btn-block"), attr("id", id), handler], [text(label)])],
 	)
 
 row : Html(Html.Sel(Row))

@@ -27,29 +27,71 @@ main! = |_args| {
 	page.find("#reset").click!()?
 	expect_eq!(page, "app.promises.length", "2", ResetClean2)?
 
+	# A shape handler (on_click_shape) that changes an item that stays in the list.
+	page.find("#shape").click!()?
+	expect_eq!(page, "app.promises.length", "3", ShapeCount)?
+	expect_eq!(page, "app.promises.at(-1)", "broken promise: shape handler: the \"click\" handler (on_shape or on_click_shape) changed the item \"k1\" that stays in an each: a hole changed from \"k1\" to \"k1 changed\"", Shape)?
+	page.find("#reset").click!()?
+	expect_eq!(page, "app.promises.length", "3", ResetClean3)?
+
 	# Two focus_keyed scopes with overlapping lenses: the write in "x" skips "y".
 	page.find("#x").click!()?
-	expect_eq!(page, "app.promises.length", "3", KeyedCount)?
+	expect_eq!(page, "app.promises.length", "4", KeyedCount)?
 	expect_eq!(page, "app.promises.at(-1)", "broken promise: focus_keyed: a write in scope \"x\" skipped scope \"y\", but it changed. The keys must name disjoint lenses: a hole changed from \"y=0\" to \"y=1\"", Keyed)?
 	# The skipped scope is stale, so the render law is broken too.
 	expect_eq!(page, "app.law.fails > 0", "true", KeyedLaw)?
 
 	# A write to the model with no reply that holds it: no line.
 	page.find("#log").click!()?
-	expect_eq!(page, "app.promises.length", "3", LogClean)?
+	expect_eq!(page, "app.promises.length", "4", LogClean)?
 	# Two parts of the model that share a string: no line.
 	page.find("#share").click!()?
-	expect_eq!(page, "app.promises.length", "3", ShareClean)?
-	# A reply that captures the model of the click.
-	page.find("#capture").click!()?
-	expect_eq!(page, "app.promises.length", "4", CaptureCount)?
-	expect_eq!(page, "app.promises.at(-1).replace(/refcount \\d+, \\d+ in/, 'refcount N, N - 1 in')", "broken promise: model capture: a reply (time) of the \"click\" handler holds a part of the model (refcount N, N - 1 in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs", Capture)?
+	expect_eq!(page, "app.promises.length", "4", ShareClean)?
+	# Replies that wait while the model changes, but hold no part of it: no line.
+	# A new string built from an item.
+	page.find("#copy").click!()?
+	expect_eq!(page, "app.promises.length", "4", CopyClean)?
+	# A top-level constant: static data, no refcount (docs 8).
+	page.find("#constant").click!()?
+	expect_eq!(page, "app.promises.length", "4", ConstantClean)?
+	page.find("#log").click!()?
+	expect_eq!(page, "app.promises.length", "4", WaitingClean)?
+
+	# Replies and a task that hold a deep part of the model. The path gives the
+	# byte offsets of the pointers from the model box (Model fields in Roc layout
+	# order; a Row is 24 bytes).
+	# One item (row 0). Its name is also the name of row 1, so 2 references are in the model.
+	page.find("#item").click!()?
+	expect_eq!(page, "app.promises.length", "5", ItemCount)?
+	expect_eq!(page, "app.promises.at(-1)", capture_line("a reply (time)", "at depth 2 (path +80 > +0; refcount 3, 2 in the model)"), Item)?
+	# A list in a nested record of an item: groups[0].inner.names.
+	page.find("#nested").click!()?
+	expect_eq!(page, "app.promises.length", "6", NestedCount)?
+	expect_eq!(page, "app.promises.at(-1)", capture_line("a reply (time)", "at depth 2 (path +20 > +0; refcount 2, 1 in the model)"), Nested)?
+	# The string of an item: rows[2].name.
+	page.find("#string").click!()?
+	expect_eq!(page, "app.promises.length", "7", StringCount)?
+	expect_eq!(page, "app.promises.at(-1)", capture_line("a reply (time)", "at depth 2 (path +80 > +48; refcount 2, 1 in the model)"), String)?
+	# A task that holds the tags of an item: rows[1].tags.
+	page.find("#task").click!()?
+	expect_eq!(page, "app.promises.length", "8", TaskCount)?
+	expect_eq!(page, "app.promises.at(-1)", capture_line("a reply (task)", "at depth 2 (path +80 > +36; refcount 2, 1 in the model)"), Task)?
 	# One line for each reply, also when it waits during more updates.
 	page.find("#log").click!()?
-	expect_eq!(page, "app.promises.length", "4", CaptureOnce)?
+	expect_eq!(page, "app.promises.length", "8", DeepOnce)?
+
+	# A reply that captures the model of the click.
+	page.find("#capture").click!()?
+	expect_eq!(page, "app.promises.length", "9", CaptureCount)?
+	expect_eq!(page, "app.promises.at(-1).replace(/path \\+\\d+; refcount \\d+, \\d+ in/, 'path +N; refcount N, N - 1 in')", capture_line("a reply (time)", "at depth 1 (path +N; refcount N, N - 1 in the model)"), Capture)?
+	page.find("#log").click!()?
+	expect_eq!(page, "app.promises.length", "9", CaptureOnce)?
 	browser.close!()?
 	Ok({})
 }
+
+capture_line = |holder, at|
+	"broken promise: model capture: ${holder} of the \"click\" handler holds a part of the model ${at}, so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs"
 
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?

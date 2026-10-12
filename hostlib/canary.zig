@@ -23,6 +23,13 @@ pub fn writeStackCanary() void {
     while (p < base + CANARY_BYTES) : (p += 4) mem.wr32(p, CANARY_WORD);
 }
 
+/// Write the canary again after a trap the host survives (a task that overflowed).
+pub fn repair() void {
+    var p = CANARY_BASE;
+    if (p == 0) return;
+    while (p < CANARY_BASE + CANARY_BYTES) : (p += 4) mem.wr32(p, CANARY_WORD);
+}
+
 /// Trap when the stack is below the limit. The allocator calls this on each allocation.
 pub inline fn check() void {
     var probe: u32 = 0;

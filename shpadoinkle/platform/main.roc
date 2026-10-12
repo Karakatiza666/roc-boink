@@ -22,8 +22,6 @@ platform ""
 		"roc_view": view_for_host,
 	}
 	hosted {
-		"roc_await_http": Host.await_http!,
-		"roc_await_sleep": Host.await_sleep!,
 		"roc_cancel": Host.cancel!,
 		"roc_close_modal": Host.close_modal!,
 		"roc_digest": Host.digest!,
@@ -39,13 +37,14 @@ platform ""
 		"roc_task": Host.task!,
 		"roc_timer": Host.timer!,
 		"roc_url": Host.url!,
+		"roc_wait": Host.wait!,
 	}
 	targets: {
 		inputs_dir: "targets/",
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
+			exports: ["debug_on", "debug_report", "heap_live", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
 		},
 	}
 
@@ -90,7 +89,7 @@ ctx_for = |block| {
 
 # The direct-style capability of a task (Await.roc).
 await_for : {} -> Await
-await_for = |{}| Await.new(|m, u, b| Host.await_http!(m, u, b), |ms| Host.await_sleep!(ms))
+await_for = |{}| Await.new(|k, n, a, b, c| Host.wait!(k, n, a, b, c))
 
 after_task : Out.Reply(Model) -> ({ model : Box(Model), env : List(U64) } -> Box(Model))
 after_task = |reply| |r| apply(r.model, reply, r.env)

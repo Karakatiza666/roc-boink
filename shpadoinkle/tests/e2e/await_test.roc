@@ -1,5 +1,5 @@
 # Experimental direct-style tasks with JSPI on shpadoinkle/examples/await.roc
-# (docs 11.8). A task waits in place for a response. Other events run while it
+# (docs 5.3). A task waits in place for a response. Other events run while it
 # waits, and its write goes to the model and the block of the time it ends.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.29.0/GrSTLEKd6yw8orQ5ByQQVY3Htg59vZYaoHBvQELueiMB.tar.zst",
@@ -18,7 +18,7 @@ main! = |_args| {
 	# The task waits for /slow (2 s). The handler wrote "loading" at once.
 	page.find("#slow").click!()?
 	expect_eq!(page, "document.getElementById('status').textContent", "loading", Loading)?
-	# A second task (two waits, the second one sends the first result) starts after the first one ends.
+	# A second task (two waits, the second one sends the first result) runs while the first one waits.
 	page.find("#chain").click!()?
 	expect_eq!(page, "app.tasks()", "2", Waiting)?
 	# Other events run while the task waits.
@@ -26,13 +26,13 @@ main! = |_args| {
 	page.find("#inc").click!()?
 	page.find("#inc").click!()?
 	expect_eq!(page, "document.getElementById('inc').textContent", "count 3", CountWhileWaiting)?
-	# The /quote of the second task is fast, but the second task waits for the first.
-	expect_eq!(page, "document.getElementById('chained').textContent", "", ChainAfterSlow)?
+	# The second task ends first: its two requests are fast, /slow takes 2 s.
+	wait_eq!(page, "document.getElementById('chained').textContent", "200 [\"A real fetch, answered by the dev server.\"]", ChainWhileSlow, 40)?
+	expect_eq!(page, "document.getElementById('status').textContent", "loading", SlowStillWaits)?
 	wait_eq!(page, "document.getElementById('status').textContent", "done", Done, 40)?
 	expect_eq!(page, "document.getElementById('quote').textContent", "[\"late\"]", Quote)?
 	# The write of the task went to the model of that time: the count stays.
 	expect_eq!(page, "document.getElementById('inc').textContent", "count 3", CountKept)?
-	wait_eq!(page, "document.getElementById('chained').textContent", "200 [\"A real fetch, answered by the dev server.\"]", Chain, 40)?
 
 	# A task in an item: the item moves while the task waits.
 	page.find("li:nth-child(1) .load").click!()?

@@ -28,6 +28,7 @@ pub const ON: u8 = 20;
 pub const ON_UP: u8 = 21;
 pub const ON_AT: u8 = 22;
 pub const ON_SELECT: u8 = 23;
+pub const ON_SHAPE: u8 = 24;
 
 // Hole kinds and slot kinds.
 pub const HOLE_TEXT: u8 = 0;
@@ -41,13 +42,16 @@ pub const SLOT_SWITCH: u8 = 2;
 pub const SLOT_KEYED: u8 = 3;
 pub const SLOT_EACH_SEL: u8 = 4;
 
-// Handler modes (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 6.6). UP: the origin is
+// Handler modes (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 4.6). UP: the origin is
 // the scope of the list around the item. QUIET: the write changes no list an
 // `each` shows, so the refresh skips the items that are not on the origin path.
+// SHAPE: the write changes no item that stays in a list, so the refresh
+// reconciles the lists and skips the kept items that are not on the origin path.
 pub const MODE_UP: u8 = 1;
 pub const MODE_QUIET: u8 = 2;
+pub const MODE_SHAPE: u8 = 4;
 
-// The mode of one handler op: code 20 own scope, 21 up, 22 quiet, 23 up and quiet.
+// The mode of one handler op: the code minus 20 (codes 20 to 27).
 fn modeOf(code: u8) u8 {
     return code - ON;
 }
@@ -70,7 +74,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         pub const Hole = struct { kind: u8, ref: u32, name: *const S, f: F };
         /// All handlers of one element for one event: `acts[off..off+len]`, run in order.
         /// `mode`: MODE_UP when one of them writes the list around its item, MODE_QUIET
-        /// when all of them are quiet and have the same origin.
+        /// (MODE_SHAPE) when all of them are quiet (shape) and have the same origin.
         pub const Handler = struct { ref: u32, event: *const S, off: u32, len: u32, mode: u8 };
         /// A dynamic child at an anchor comment. `child` is the template index
         /// of the item, part or keyed scope. `text` is the flag of a show, the key
@@ -298,7 +302,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     } else false;
                     if (seen) continue;
                     var h = Handler{ .ref = r, .event = &c.ops[k].a, .off = @intCast(b.acts.items.len), .len = 0, .mode = 0 };
-                    var all: u8 = MODE_UP | MODE_QUIET;
+                    var all: u8 = MODE_UP | MODE_QUIET | MODE_SHAPE;
                     for (k..attrs.end) |j| {
                         if (!isAct(c.ops[j].code) or !std.mem.eql(u8, c.str(j, "a"), event)) continue;
                         try b.acts.append(gpa, c.ops[j].act);
@@ -307,8 +311,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         h.mode |= m & MODE_UP;
                         all &= m;
                     }
-                    // Quiet only when all are quiet and all have the same origin (all up or none up).
-                    if (all & MODE_QUIET != 0 and (all & MODE_UP) == (h.mode & MODE_UP)) h.mode |= MODE_QUIET;
+                    // Quiet (shape) only when all are quiet (shape) and all have the same origin (all up or none up).
+                    const one_origin = (all & MODE_UP) == (h.mode & MODE_UP);
+                    if (one_origin) h.mode |= all & (MODE_QUIET | MODE_SHAPE);
                     try b.handlers.append(gpa, h);
                 }
             }
@@ -327,7 +332,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         }
 
         fn isAct(code: u8) bool {
-            return code >= ON and code <= ON_SELECT;
+            return code >= ON and code <= ON + (MODE_UP | MODE_QUIET | MODE_SHAPE);
         }
     };
 }
@@ -475,6 +480,18 @@ test "handler modes: quiet only when all handlers of the event are quiet with on
     try tt.expectEqual(@as(u8, 0), tm.handlers[2].mode);
     try tt.expectEqual(MODE_UP, tm.handlers[3].mode);
     try tt.expectEqual(MODE_UP, tm.handlers[4].mode);
+}
+
+test "handler modes: shape only when all handlers of the event are shape" {
+    var out = Out{};
+    defer out.deinit();
+    const r = try run(&out, &.{ el("input", 0), op(ON_SHAPE, "click", "", 1), op(ON_SHAPE, "keydown", "", 2), op(ON_SHAPE, "keydown", "", 3), op(ON_SHAPE, "blur", "", 4), op(ON, "blur", "", 5), op(ON_SHAPE, "input", "", 6), op(ON_AT, "input", "", 7) });
+    const tm = out.list.items[r];
+    try tt.expectEqual(@as(usize, 4), tm.handlers.len);
+    try tt.expectEqual(MODE_SHAPE, tm.handlers[0].mode);
+    try tt.expectEqual(MODE_SHAPE, tm.handlers[1].mode);
+    try tt.expectEqual(@as(u8, 0), tm.handlers[2].mode);
+    try tt.expectEqual(@as(u8, 0), tm.handlers[3].mode);
 }
 
 test "each with a selection: a slot with the selected key hole and the item template" {

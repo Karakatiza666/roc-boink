@@ -15,9 +15,12 @@ Step : [Item(Str), Key(Str)]
 # Counters: holes called, DOM writes made.
 Stats : { evals : U64, writes : U64 }
 
-# The origin of a handler's write: `up` is the scope of the list around its
-# item, `quiet` is a write that changes no list an `each` shows (6.6).
-Origin : { up : Bool, quiet : Bool }
+# The kind of a write (4.6). `Quiet` changes no list an `each` shows. `Shape`
+# changes no item that stays in a list. Both: other than the items around the handler.
+Write : [Full, Quiet, Shape]
+
+# The origin of a handler's write: `up` is the scope of the list around its item.
+Origin : { up : Bool, write : Write }
 
 # Attributes as mounted. Dynamic ones keep their last value.
 LAttr(s) := [
@@ -122,15 +125,26 @@ TestHost(s) :: { view : Html(s), model : s, live : Live(s), stats : Stats }.{
 	write : TestHost(s), (s -> s) -> TestHost(s)
 	write = |h, f| {
 		next = f(h.model)
-		(live, stats) = refresh(h.live, next, [], [], [], Bool.False, { evals: 0, writes: 0 })
+		(live, stats) = refresh(h.live, next, [], [], [], Full, { evals: 0, writes: 0 })
 		{ view: h.view, model: next, live, stats }
 	}
 
-	## Run a direct-style task of the root block (docs 11.8) with `aw`, for
+	## Run a direct-style task of the root block (docs 5.3) with `aw`, for
 	## example `Await.scripted`, then apply its write. `roc test` cannot run it:
-	## an `expect` cannot call an effectful function (docs 11.9).
+	## an `expect` cannot call an effectful function.
 	run_task! : TestHost(s), (Await => (s -> s)), Await => TestHost(s)
 	run_task! = |h, task!, aw| TestHost.write(h, task!(aw))
+
+	## Run a task of a nested block (a `focus` part or an `each` item) with
+	## `aw`, then apply its write through `lens`, the lens from the root to the
+	## part. A handler cannot give the task it starts to `TestHost`: `Ctx`
+	## functions give `{}`, and Roc has no mutable cell (docs 5.3). So the test
+	## names the task and the lens. All scopes refresh, as after `write`.
+	run_task_in! : TestHost(s), Lens(s, a), (Await => (a -> a)), Await => TestHost(s)
+	run_task_in! = |h, lens, task!, aw| {
+		f = task!(aw)
+		TestHost.write(h, |m| lens.modify(m, f))
+	}
 
 	## Number of elements that match `selector`.
 	count : TestHost(s), Str -> U64
@@ -151,11 +165,15 @@ mount_attr = |a, model, env, st| {
 		PropOf(n, f) => (LProp(n, f, Out.str(f, model, env)), hole)
 		BoolOf(n, f) => (LBool(n, f, Out.flag(f, model, env)), hole)
 		StyleOf(n, f) => (LStyle(n, f, Out.str(f, model, env)), hole)
-		On(e, m, k) => (LOn(e, { up: m.bitwise_and(1) != 0, quiet: m.bitwise_and(2) != 0 }, k), st)
+		On(e, m, k) => (LOn(e, { up: m.bitwise_and(1) != 0, write: write_of(m) }, k), st)
 		OnWith(e, k) => (LOnWith(e, k), st)
 		RemoveIf(e, _) | OnList(e, _) | Select(e) => (LNoop(e), st)
 	}
 }
+
+# The write kind of handler mode `m` (`Attr.On`).
+write_of : U8 -> Write
+write_of = |m| if m.bitwise_and(2) != 0 Quiet else if m.bitwise_and(4) != 0 Shape else Full
 
 mount_list : List(Html(s)), s, List(U64), List(Step), Stats -> (List(Live(s)), Stats)
 mount_list = |nodes, model, env, path, st|
@@ -259,10 +277,9 @@ next_step = |path, origin| {
 	}
 }
 
-# `origin` is the scope path of the handler that wrote. A `quiet` write
-# changed no list an `each` shows, outside the items on the origin path.
-refresh : Live(s), s, List(U64), List(Step), List(Step), Bool, Stats -> (Live(s), Stats)
-refresh = |live, model, env, path, origin, quiet, st|
+# `origin` is the scope path of the handler that wrote, `w` the kind of the write.
+refresh : Live(s), s, List(U64), List(Step), List(Step), Write, Stats -> (Live(s), Stats)
+refresh = |live, model, env, path, origin, w, st|
 	match live {
 		LText(_) | LSub(_, _, _) => (live, st)
 		LHole(f, old) => {
@@ -280,7 +297,7 @@ refresh = |live, model, env, path, origin, quiet, st|
 			(lcs2, st2) = lcs.fold(
 				([], st1),
 				|(acc, s1), c| {
-					(lc, s2) = refresh(c, model, env, path, origin, quiet, s1)
+					(lc, s2) = refresh(c, model, env, path, origin, w, s1)
 					(acc.append(lc), s2)
 				},
 			)
@@ -300,7 +317,7 @@ refresh = |live, model, env, path, origin, quiet, st|
 				}
 				NoSel => (NoSel, [], st)
 			}
-			if quiet {
+			if w == Quiet {
 				# No keys call and no reconcile: the list did not change.
 				(items, st1) = olds.fold(
 					([], st0),
@@ -308,10 +325,10 @@ refresh = |live, model, env, path, origin, quiet, st|
 						ienv = env.append(acc.len())
 						ipath = path.append(Item(k))
 						if fan.contains(k) {
-							(li2, s2) = refresh(li, model, ienv, ipath, [], quiet, s1)
+							(li2, s2) = refresh(li, model, ienv, ipath, [], w, s1)
 							(acc.append((k, li2)), s2)
 						} else if hot == Ok(k) {
-							(li2, s2) = refresh(li, model, ienv, ipath, origin, quiet, s1)
+							(li2, s2) = refresh(li, model, ienv, ipath, origin, w, s1)
 							(acc.append((k, li2)), s2)
 						} else {
 							(acc.append((k, li)), s1)
@@ -320,7 +337,7 @@ refresh = |live, model, env, path, origin, quiet, st|
 				)
 				(LEach(keys, item, items, lsel2), st1)
 			} else {
-				refresh_each({ keys, item, lsel: lsel2, fan, hot }, olds, model, env, path, origin, st0)
+				refresh_each({ keys, item, lsel: lsel2, fan, hot, w }, olds, model, env, path, origin, st0)
 			}
 		}
 		LShow(f, tmpl, cur) => {
@@ -328,7 +345,7 @@ refresh = |live, model, env, path, origin, quiet, st|
 			st1 = { ..st, evals: st.evals + 1 }
 			match cur {
 				[lc] if on => {
-					(lc2, st2) = refresh(lc, model, env, path, origin, quiet, st1)
+					(lc2, st2) = refresh(lc, model, env, path, origin, w, st1)
 					(LShow(f, tmpl, [lc2]), st2)
 				}
 				[] if on => {
@@ -343,7 +360,7 @@ refresh = |live, model, env, path, origin, quiet, st|
 			key = Out.str(k, model, env)
 			st1 = { ..st, evals: st.evals + 1 }
 			if key == old_key {
-				(lc2, st2) = refresh(lc, model, env, path, origin, quiet, st1)
+				(lc2, st2) = refresh(lc, model, env, path, origin, w, st1)
 				(LSwitch(k, branch, cache, key, lc2), st2)
 			} else {
 				(tmpl, cache2) = match cache.find_first(|(ck, _)| ck == key) {
@@ -362,14 +379,14 @@ refresh = |live, model, env, path, origin, quiet, st|
 				# A sibling keyed scope wrote. The user states the lenses are disjoint.
 				Ok(Key(other)) if other != key => (live, st)
 				_ => {
-					(lc2, st1) = refresh(lc, model, env, path.append(Key(key)), origin, quiet, st)
+					(lc2, st1) = refresh(lc, model, env, path.append(Key(key)), origin, w, st)
 					(LKeyed(key, lc2), st1)
 				}
 			}
 	}
 
-# An `each` in a refresh: hot item key (or all), selection, and the selected keys that changed.
-EachRefresh(s) : { keys : Out.Keys(s), item : Html(s), lsel : LSel(s), fan : List(Str), hot : Try(Str, [All]) }
+# An `each` in a refresh: hot item key (or all), selection, the selected keys that changed, and the write kind.
+EachRefresh(s) : { keys : Out.Keys(s), item : Html(s), lsel : LSel(s), fan : List(Str), hot : Try(Str, [All]), w : Write }
 
 # Keyed reconcile of an `each`, then refresh of the items the rule selects.
 refresh_each : EachRefresh(s), List((Str, Live(s))), s, List(U64), List(Step), List(Step), Stats -> (Live(s), Stats)
@@ -390,10 +407,11 @@ refresh_each = |e, olds, model, env, path, origin, st| {
 						Err(_) => crash "bad old index"
 					}
 					if e.fan.contains(k) {
-						(li2, s2) = refresh(li, model, ienv, ipath, [], Bool.False, s1)
+						(li2, s2) = refresh(li, model, ienv, ipath, [], e.w, s1)
 						(acc.append((k, li2)), ks1.append(oi), s2)
-					} else if e.hot == Ok(k) or e.hot == Err(All) {
-						(li2, s2) = refresh(li, model, ienv, ipath, origin, Bool.False, s1)
+					} else if e.hot == Ok(k) or (e.hot == Err(All) and e.w != Shape) {
+						# A shape write did not change the kept items.
+						(li2, s2) = refresh(li, model, ienv, ipath, origin, e.w, s1)
 						(acc.append((k, li2)), ks1.append(oi), s2)
 					} else {
 						(acc.append((k, li)), ks1.append(oi), s1)
@@ -464,8 +482,8 @@ print = |live|
 
 Act(s) : [Pure(Out.Fn(s)), WithCtx(Ctx.Act(s)), Noop]
 
-# A mounted handler: its element (number and ancestor chain), event, env, origin scope path, and whether its write is quiet.
-Entry(s) : { elem : U64, chain : List(Elem), event : Str, env : List(U64), path : List(Step), quiet : Bool, act : Act(s) }
+# A mounted handler: its element (number and ancestor chain), event, env, origin scope path, and the kind of its write.
+Entry(s) : { elem : U64, chain : List(Elem), event : Str, env : List(U64), path : List(Step), write : Write, act : Act(s) }
 
 is_pure : Act(s) -> Bool
 is_pure = |act|
@@ -501,9 +519,9 @@ walk = |live, env, path, chain, acc|
 				|a|
 					match a {
 						# An `up` write is the list around the item: the origin is the scope of the list.
-						LOn(e, o, k) => Ok({ elem: acc.n, chain: me, event: e, env, path: if o.up list_path(path) else path, quiet: o.quiet, act: Pure(k) })
-						LOnWith(e, k) => Ok({ elem: acc.n, chain: me, event: e, env, path, quiet: Bool.False, act: WithCtx(k) })
-						LNoop(e) => Ok({ elem: acc.n, chain: me, event: e, env, path, quiet: Bool.False, act: Noop })
+						LOn(e, o, k) => Ok({ elem: acc.n, chain: me, event: e, env, path: if o.up list_path(path) else path, write: o.write, act: Pure(k) })
+						LOnWith(e, k) => Ok({ elem: acc.n, chain: me, event: e, env, path, write: Full, act: WithCtx(k) })
+						LNoop(e) => Ok({ elem: acc.n, chain: me, event: e, env, path, write: Full, act: Noop })
 						_ => Err(NotHandler)
 					},
 			)
@@ -522,7 +540,7 @@ walk = |live, env, path, chain, acc|
 				OnWith(_, k) => WithCtx(k)
 				_ => Noop
 			}
-			{ n: acc.n + 1, out: acc.out.append({ elem: acc.n, chain: me, event, env, path, quiet: Bool.False, act }) }
+			{ n: acc.n + 1, out: acc.out.append({ elem: acc.n, chain: me, event, env, path, write: Full, act }) }
 		}
 	}
 
@@ -635,9 +653,10 @@ refresh_all = |h, model, es| {
 		Ok(e) => es.fold(e.path, |p, e2| if e2.path.len() < p.len() e2.path else p)
 		Err(_) => []
 	}
-	# Quiet only when all handlers are quiet and write at the same scope.
-	quiet = es.all(|e| e.quiet and e.path == origin)
-	(live, stats) = refresh(h.live, model, [], [], origin, quiet, { evals: 0, writes: 0 })
+	# Quiet (shape) only when all handlers are quiet (shape) and write at the same scope.
+	same = |w| es.all(|e| e.write == w and e.path == origin)
+	w = if same(Quiet) Quiet else if same(Shape) Shape else Full
+	(live, stats) = refresh(h.live, model, [], [], origin, w, { evals: 0, writes: 0 })
 	{ view: h.view, model, live, stats }
 }
 
@@ -781,4 +800,51 @@ expect {
 	view = Html.el("div", [], [Html.text_of(|m| m.done), Html.each(lens, |x| x, Html.el("i", [], [Html.text_of(|x| x)]))])
 	h = TestHost.start(view, { done: "", xs: ["a"] }).write(|m| { ..m, done: "yes", xs: m.xs.append("b") })
 	h.lawful() and h.html() == "<div>yes<i>a</i><i>b</i></div>" and h.evals() == 4
+}
+
+# `on_click_shape`: a write that adds and moves items calls the keys hole, mounts the new item and skips the kept items.
+expect {
+	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+	item = Html.el("p", [], [Html.text_of(|x| x)])
+	add = |m| { ..m, n: m.n + 1, xs: m.xs.rev().append("e") }
+	shape = Html.el("div", [Html.on_click_shape(add)], [Html.text_of(|m| m.n.to_str()), Html.each(xs, |x| x, item)])
+	full = Html.el("div", [Html.on_click(add)], [Html.text_of(|m| m.n.to_str()), Html.each(xs, |x| x, item)])
+	model = { xs: ["a", "b", "c", "d"], n: 0 }
+	h = TestHost.start(shape, model).fire_on("div", 0, "click", "")
+	h2 = TestHost.start(full, model).fire_on("div", 0, "click", "")
+	# Root text, keys, the hole of the new item. Writes: root text, 3 moves, the new item (element and hole).
+	h.evals() == 3 and h.writes() == 6 and h.lawful() and h2.evals() == 7 and h2.html() == h.html()
+}
+
+# `on_click_shape` in an item: the item around the handler refreshes. In its nested list the kept items are skipped.
+expect {
+	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+	tags = Lens.new(|r| r.tags, |r, f| { ..r, tags: f(r.tags) })
+	tag = Html.el("i", [], [Html.text_of(|t| t)])
+	row = Html.el("li", [Html.on_click_shape(|r| { ..r, n: r.n + 1, tags: r.tags.append("t${r.n.to_str()}") })], [Html.text_of(|r| r.n.to_str()), Html.each(tags, |t| t, tag)])
+	view = Html.el("ul", [], [Html.each(rows, |r| r.id, row)])
+	h = TestHost.start(view, { rows: [{ id: "a", n: 1.U64, tags: ["x"] }, { id: "b", n: 1.U64, tags: ["y"] }] }).fire_on("li", 1, "click", "")
+	# Keys of the rows, the text of "b", keys of its tags, the hole of the new tag.
+	h.evals() == 4 and h.lawful() and h.html() == "<ul><li>1<i>x</i></li><li>2<i>y</i><i>t1</i></li></ul>"
+}
+
+# `on_click_shape` that also changes the selection of an `each_sel`: the new selected item refreshes, the other kept items do not.
+expect {
+	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+	sel = Lens.new(|m| m.sel, |m, f| { ..m, sel: f(m.sel) })
+	row : Html(Html.Sel(Str))
+	row = Html.el("p", [Html.class_of(|r| if r.selected() "on" else "")], [Html.text_of(|r| r.item())])
+	view = Html.el("div", [Html.on_click_shape(|m| { rows: m.rows.append("e"), sel: "a" })], [Html.each_sel(rows, |r| r, sel, row)])
+	h = TestHost.start(view, { rows: ["a", "b", "c"], sel: "" }).fire_on("div", 0, "click", "")
+	# Keys, selected key, 2 holes of "a", 2 holes of the new item.
+	h.evals() == 6 and h.lawful()
+}
+
+# `on_click_shape` with a handler that is not shape on the same event: the refresh is full.
+expect {
+	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+	edit = |m| { ..m, xs: m.xs.map(|x| { ..x, t: Str.concat(x.t, "!") }) }
+	view = Html.el("div", [Html.on_click_shape(|m| { ..m, xs: m.xs.append({ id: "c", t: "c" }) }), Html.on_click(edit)], [Html.each(xs, |x| x.id, Html.el("p", [], [Html.text_of(|x| x.t)]))])
+	h = TestHost.start(view, { xs: [{ id: "a", t: "a" }, { id: "b", t: "b" }] }).fire_on("div", 0, "click", "")
+	h.lawful() and h.html() == "<div><p>a!</p><p>b!</p><p>c!</p></div>"
 }

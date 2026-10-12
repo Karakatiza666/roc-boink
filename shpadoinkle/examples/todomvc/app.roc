@@ -41,7 +41,8 @@ view =
 							Html.prop_of("value", |m| m.draft),
 							# Typing changes no list, so the refresh skips the todo items.
 							Html.on_input_at(draft_lens, |v, _| v),
-							Html.on_key(add_key),
+							# An add keeps the todos it does not add, so the refresh skips them.
+							Html.on_shape("keydown", add_key),
 						],
 						[],
 					),
@@ -90,7 +91,7 @@ view =
 						),
 						Html.show(
 							|m| m.todos.any(|t| t.done),
-							Html.el("button", [Html.class("clear-completed"), Html.on_click(clear_completed)], [Html.text("Clear completed")]),
+							Html.el("button", [Html.class("clear-completed"), Html.on_click_shape(clear_completed)], [Html.text("Clear completed")]),
 						),
 					],
 				),

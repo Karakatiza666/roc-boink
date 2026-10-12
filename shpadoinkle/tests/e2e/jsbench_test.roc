@@ -42,6 +42,9 @@ main! = |_args| {
 	# Swap rows 2 and 999.
 	page.find("#swaprows").click!()?
 	expect_eq!(page, "${id_of(2)} + ',' + ${id_of(999)}", "999,2", Swap)?
+	# A shape write (`on_click_shape`): the keys hole and the selected key hole, no row hole. Two moves.
+	expect_eq!(page, "app.stats.calls", "2", SwapCalls)?
+	expect_eq!(page, "app.stats.ops", "2", SwapOps)?
 
 	# Remove row 4 (id 4). The remove link has no size without the benchmark CSS, so JS clicks it.
 	_ = Browser.eval!(page, "document.querySelector('tbody > tr:nth-of-type(4) a.remove').click()")?
@@ -55,6 +58,8 @@ main! = |_args| {
 	page.find("#add").click!()?
 	expect_eq!(page, rows, "2000", Append)?
 	expect_eq!(page, id_of(2000), "3000", AppendIds)?
+	# A shape write: the 3 holes of each new row, not of the 1,000 kept rows.
+	expect_eq!(page, "app.stats.calls", "3002", AppendCalls)?
 
 	page.find("#clear").click!()?
 	expect_eq!(page, rows, "0", Clear)?

@@ -160,6 +160,17 @@ Html(s) := [
 	on_click_at : Lens(s, a), (a -> a) -> Attr(s)
 	on_click_at = |lens, k| Html.on_at(lens, "click", |_, a| k(a))
 
+	## A handler for `event` that changes no item that stays in a list, other
+	## than the items around the handler. It can add, remove and move items, and
+	## write the model outside the items. The refresh mounts the new items and
+	## does not call the holes of the kept items (4.6).
+	on_shape : Str, (Str, s -> s) -> Attr(s)
+	on_shape = |event, k| On(event, 4, |s, _, _, ev| k(ev, s))
+
+	## `on_click` that changes no item that stays in a list (see `on_shape`).
+	on_click_shape : (s -> s) -> Attr(s)
+	on_click_shape = |k| On("click", 4, |s, _, _, _| k(s))
+
 	## In an item of an `each_sel`: on `event`, make this item the selected one.
 	## Only the old and the new selected item refresh.
 	on_select : Str -> Attr(Html.Sel(a))

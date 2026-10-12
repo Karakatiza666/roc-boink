@@ -37,7 +37,8 @@ TodoMvc :: [].{
 								Html.prop_of("value", |m| m.draft),
 								# Typing changes no list, so the refresh skips the todo items.
 								Html.on_input_at(draft_lens, |v, _| v),
-								Html.on_key(add_key),
+								# An add keeps the todos it does not add, so the refresh skips them.
+								Html.on_shape("keydown", add_key),
 							],
 							[],
 						),
@@ -86,7 +87,7 @@ TodoMvc :: [].{
 							),
 							Html.show(
 								|m| m.todos.any(|t| t.done),
-								Html.el("button", [Html.class("clear-completed"), Html.on_click(clear_completed)], [Html.text("Clear completed")]),
+								Html.el("button", [Html.class("clear-completed"), Html.on_click_shape(clear_completed)], [Html.text("Clear completed")]),
 							),
 						],
 					),
@@ -309,11 +310,26 @@ expect {
 	h.evals() == 17 and h.writes() == 1 and h.lawful()
 }
 
-# Cost: adding an item mounts one item. A root handler has no lens, so old items are refreshed, but not written.
+# Cost: adding an item (`Html.on_shape`) calls the 11 root holes and the keys hole, and mounts one item (4 holes).
+# The kept items are not visited. Writes: value (""), count ("101"); new item: li, class, div, input, checked, label, text, button.
 expect {
-	h = start(100).fire_on(".new-todo", 0, "input", "new").fire_on(".new-todo", 0, "keydown", "Enter")
-	# Root holes: value (""), count ("101"); new item: li, div, input, label, text, button, and 4 holes.
-	h.writes() < 15 and h.lawful() and h.count(".todo-list li") == 101
+	small = start(10).fire_on(".new-todo", 0, "input", "new").fire_on(".new-todo", 0, "keydown", "Enter")
+	big = start(100).fire_on(".new-todo", 0, "input", "new").fire_on(".new-todo", 0, "keydown", "Enter")
+	small.evals() == 16 and big.evals() == 16 and big.writes() == 10 and big.lawful() and big.count(".todo-list li") == 101
+}
+
+# Cost: a key that is not Enter in the new-todo field changes nothing. 12 calls, no write.
+expect {
+	h = start(100).fire_on(".new-todo", 0, "keydown", "a")
+	h.evals() == 12 and h.writes() == 0 and h.lawful()
+}
+
+# Cost: clear completed (`Html.on_click_shape`) removes the done items and does not visit the kept items.
+# Writes: 3 removes, the "Clear completed" button goes.
+expect {
+	h0 = start(100).fire_on(".toggle", 5, "click", "").fire_on(".toggle", 50, "click", "").fire_on(".toggle", 99, "click", "")
+	h = h0.fire_on(".clear-completed", 0, "click", "")
+	h.evals() == 12 and h.writes() == 4 and h.lawful() and h.count(".todo-list li") == 97
 }
 
 # Cost: deleting an item removes one item, with no moves.

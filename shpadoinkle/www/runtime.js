@@ -28,7 +28,10 @@
 // HTML parser, so the DOM is the view also where the parser changes markup
 // (a `div` in a `p`, text holes in a `textarea`). The render law parses the
 // static render the same way. In check mode, a static render that the HTML
-// parser changes is one line in `app.promises` (docs 11.9).
+// parser changes is one line in `app.promises` (docs 11.9). A template gets
+// the namespace of the element it is cloned in (`childNs`): a part in an
+// `svg` element is SVG, a part in a `foreignObject` is HTML. There is one
+// fragment for each namespace (`fragOf`).
 //
 // Hydration (`hydrate: true`): the root already holds the static render of
 // the model (`Html.render`, made on the server). The first update adopts
@@ -38,10 +41,11 @@
 // the server DOM does not match, the root is cleared and mounted as usual.
 // `app.hydration` tells which one ran, and why not (docs 11.7).
 //
-// Direct-style tasks (experimental, docs 11.8): effect TASK runs a task through
+// Direct-style tasks (experimental, docs 5.3): effect TASK runs a task through
 // `WebAssembly.promising(run_task)`. A wait in the task calls the import
-// `js_await_http`, a `WebAssembly.Suspending` function (JSPI), so the task
-// stops in place. Then `finish_task` applies its write. One task at a time.
+// `js_wait`, a `WebAssembly.Suspending` function (JSPI), so the task stops in
+// place. Then `finish_task` applies its write. Many tasks can wait at the same
+// time: the host keeps the shadow stack of each waiting task (host.zig, "Tasks").
 //
 // Subscriptions (SUB, UNSUB) start and stop with their block. A source fires
 // with `fire(block, index, data)`. Effects come from the host's effect queue
@@ -60,6 +64,7 @@ const SUB = 10;
 const UNSUB = 11;
 const NONE = 0xffffffff;
 
+const HTML_NS = 'http://www.w3.org/1999/xhtml';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MATH_NS = 'http://www.w3.org/1998/Math/MathML';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
@@ -69,11 +74,23 @@ const unescape = (t) => (t.includes('&') ? t.replace(/&(amp|lt|gt|quot);/g, (_, 
 const TAG = /<([^\s>]+)/y;
 const ATTRIBUTE = /\s+([^\s=>]+)(?:="([^"]*)")?/y;
 
+// Elements whose children are HTML again, as the HTML parser has it:
+// HTML integration points of SVG, text integration points of MathML.
+const HTML_IN = { [SVG_NS]: new Set(['foreignObject', 'desc', 'title']), [MATH_NS]: new Set(['mi', 'mo', 'mn', 'ms', 'mtext']) };
+
+// The namespace of a child element of `parent` (an element or a fragment).
+function childNs(parent) {
+  const ns = parent.namespaceURI;
+  return (ns === SVG_NS || ns === MATH_NS) && !HTML_IN[ns].has(parent.localName) ? ns : HTML_NS;
+}
+
 // A fragment from the HTML of a template or of the static render, built with
 // DOM calls: no parser rules, so nesting stays as the view has it. Only the
 // forms the host and `Html.render` write: tags, quoted attributes, the four
-// escapes, and empty comments (anchors).
-function build(html) {
+// escapes, and empty comments (anchors). `ns`: the namespace of the top
+// elements, from the element the fragment goes in (an `svg` part of a parent
+// template is SVG).
+function build(html, ns = HTML_NS) {
   const frag = document.createDocumentFragment();
   const stack = [frag];
   let i = 0;
@@ -96,8 +113,8 @@ function build(html) {
       TAG.lastIndex = i;
       const tag = TAG.exec(html)[1];
       i = TAG.lastIndex;
-      const ns = tag === 'svg' ? SVG_NS : tag === 'math' ? MATH_NS : top.localName === 'foreignObject' ? null : (top.namespaceURI ?? null);
-      const el = ns === null || ns === 'http://www.w3.org/1999/xhtml' ? document.createElement(tag) : document.createElementNS(ns, tag);
+      const tns = tag === 'svg' ? SVG_NS : tag === 'math' ? MATH_NS : top === frag ? ns : childNs(top);
+      const el = tns === HTML_NS ? document.createElement(tag) : document.createElementNS(tns, tag);
       for (;;) {
         ATTRIBUTE.lastIndex = i;
         const a = ATTRIBUTE.exec(html);
@@ -109,24 +126,22 @@ function build(html) {
       }
       i = html.indexOf('>', i) + 1;
       into.append(el);
-      if (!(el.namespaceURI === 'http://www.w3.org/1999/xhtml' && VOID.has(tag))) stack.push(el);
+      if (!(tns === HTML_NS && VOID.has(tag))) stack.push(el);
     }
   }
   return frag;
 }
 
-// JSPI: a wasm call can wait for a promise (direct-style tasks, docs 11.8).
+// JSPI: a wasm call can wait for a promise (direct-style tasks, docs 5.3).
 const JSPI = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
-// Imports of an app: the waits of a direct-style task. Without JSPI a wait does not wait (HTTP gives status 0).
+// Imports of an app: the wait of a direct-style task. Without JSPI a wait does not wait (status 0).
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 function imports(module, wait) {
   const env = {};
   for (const i of WebAssembly.Module.imports(module)) {
     if (i.module !== 'env' || i.kind !== 'function') continue;
-    if (i.name === 'js_await_http') {
+    if (i.name === 'js_wait') {
       env[i.name] = JSPI ? new WebAssembly.Suspending(wait) : () => 0;
-    } else if (i.name === 'js_await_sleep') {
-      env[i.name] = JSPI ? new WebAssembly.Suspending(sleep) : () => {};
     } else env[i.name] = () => {
       throw new Error(`shpadoinkle: no import ${i.name}`);
     };
@@ -137,8 +152,8 @@ function imports(module, wait) {
 export async function mount({ wasm, root, flags = '', check = false, hydrate = false }) {
   const bytes = typeof wasm === 'string' ? await (await fetch(wasm)).arrayBuffer() : wasm;
   const module = await WebAssembly.compile(bytes);
-  // The wait import needs the instance, so it calls `awaitHttp` (below) late.
-  const instance = await WebAssembly.instantiate(module, imports(module, (...a) => awaitHttp(...a)));
+  // The wait import needs the instance, so it calls `wait` (below) late.
+  const instance = await WebAssembly.instantiate(module, imports(module, (...a) => wait(...a)));
   const x = instance.exports;
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
@@ -263,7 +278,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
             refs.push(path);
           }
           if (mode === ADOPTED) break;
-          templates[id] = { frag: build(html), refs };
+          // `frags`: one fragment for each namespace the template is cloned in.
+          templates[id] = { html, refs, frags: new Map() };
           break;
         }
         case CLONE: {
@@ -272,7 +288,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           const before = w[i++];
           if (mode === SCAN) scanned.clones.push({ t, base, before });
           if (mode !== APPLY) break;
-          const frag = t.frag.cloneNode(true);
+          const frag = fragOf(t, childNs(before === NONE ? root : nodes[before].parentNode)).cloneNode(true);
           for (let r = 0; r < t.refs.length; r++) {
             let n = frag;
             for (const ix of t.refs[r]) n = n.childNodes[ix];
@@ -311,7 +327,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           [name, i] = sref(w, i);
           [s, i] = inline(w, i);
           // The property shows the value. The attribute keeps the DOM equal to the static render.
-          if (n[name] !== s) n[name] = s;
+          // Only HTML elements: SVG properties (className, width) are read-only objects.
+          if (n.namespaceURI === HTML_NS && n[name] !== s) n[name] = s;
           n.setAttribute(name, s);
           break;
         }
@@ -369,6 +386,13 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           throw new Error(`shpadoinkle: unknown op ${op} at word ${i - 1}`);
       }
     }
+  }
+
+  // The fragment of template `t` for a parent whose children are in namespace `ns`.
+  function fragOf(t, ns) {
+    let f = t.frags.get(ns);
+    if (f === undefined) t.frags.set(ns, (f = build(t.html, ns)));
+    return f;
   }
 
   // The text selection of a focused field, or null when it has none.
@@ -447,7 +471,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   function adoptBlock(c, parent, cur, kids, texts) {
     const t = c.t;
     t.byPath ??= new Map(t.refs.map((p, r) => [p.join(','), r]));
-    const top = t.frag.childNodes;
+    const top = fragOf(t, childNs(parent)).childNodes;
     for (let k = 0; k < top.length; k++) cur = adoptNode(top[k], [k], c.base, t, parent, cur, kids, texts);
     return cur;
   }
@@ -739,12 +763,13 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // ---- direct-style tasks (experimental) ----
 
   const runTaskAsync = JSPI ? WebAssembly.promising(x.run_task) : null;
-  let tasks = Promise.resolve();
-  // Tasks not finished yet, for tests.
+  // Tasks not finished yet, and the errors of failed tasks, for tests.
   let pendingTasks = 0;
+  const taskErrors = [];
+  // JS handlers of port calls (`Await.port_call!`): name -> function (value) -> string or promise.
+  const portCalls = new Map();
 
-  // Run task `id`, after the task before it. A waiting task keeps its frames
-  // on the shadow stack in linear memory, so two waiting tasks would overlap.
+  // Run task `id` now. Other tasks can wait at the same time.
   function runTask(id) {
     if (!runTaskAsync) {
       console.error('shpadoinkle: a direct-style task needs JSPI (WebAssembly.Suspending)');
@@ -752,35 +777,68 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       return;
     }
     pendingTasks++;
-    tasks = tasks
-      .then(() => runTaskAsync(id))
+    runTaskAsync(id)
       .then(
         (ok) => {
           if (ok && guarded(() => x.finish_task(id))) apply();
         },
         (err) => {
+          // A trap in the task (stack overflow, crash): the host gives the stack back.
           drainLog();
+          x.task_abort(id);
+          taskErrors.push(String(err));
           console.error('shpadoinkle: task failed', err);
         },
       )
       .finally(() => pendingTasks--);
   }
 
-  // The import of the wait: fetch, write the body with js_alloc, put [ptr, len] at `out`, give the status.
-  async function awaitHttp(mp, ml, up, ul, bp, bl, out) {
-    const method = str(mp, ml);
-    const url = str(up, ul);
-    const opts = { method };
-    if (bl > 0) opts.body = u8().slice(bp, bp + bl);
+  // The import of a wait (kinds in package/Await.roc). It reads the arguments
+  // first: they can be on the stack of the task, which other calls use while it
+  // waits. Then it writes the body with js_alloc, puts [ptr, len] at `out` (on
+  // the heap) and gives the status. It never throws.
+  async function wait(kind, num, ap, al, bp, bl, cp, cl, out) {
+    const a = str(ap, al);
+    const b = str(bp, bl);
+    const c = u8().slice(cp, cp + cl);
     let status = 0;
     let body = new Uint8Array();
     try {
-      const r = await fetch(url, opts);
-      body = new Uint8Array(await r.arrayBuffer());
-      status = r.status;
-    } catch {}
-    const [p, l] = writeBytes(body);
-    new Uint32Array(x.memory.buffer, out, 2).set([p, l]);
+      if (kind === 1) {
+        const opts = { method: a };
+        if (cl > 0) opts.body = c;
+        const r = await fetch(b, opts);
+        body = new Uint8Array(await r.arrayBuffer());
+        status = r.status;
+      } else if (kind === 2) {
+        await sleep(num);
+        status = 200;
+      } else if (kind === 3 || kind === 4) {
+        const f = kind === 4 ? files.get(num) : null;
+        if (kind === 3 || f) {
+          body = new Uint8Array(await crypto.subtle.digest(a, kind === 3 ? c : await f.arrayBuffer()));
+          status = 200;
+        }
+      } else if (kind === 5) {
+        body = encoder.encode(String(Date.now()));
+        status = 200;
+      } else if (kind === 6) {
+        body = encoder.encode(currentUrl());
+        status = 200;
+      } else if (kind === 7) {
+        const f = portCalls.get(a);
+        if (f) {
+          body = encoder.encode(String(await f(decoder.decode(c))));
+          status = 200;
+        }
+      }
+    } catch {
+      status = 0;
+    }
+    if (body.length > 0) {
+      const [p, l] = writeBytes(body);
+      new Uint32Array(x.memory.buffer, out, 2).set([p, l]);
+    }
     return status;
   }
 
@@ -850,7 +908,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const escAttr = (t) => esc(t).replace(/"/g, '&quot;');
 
-  // A canonical form: comments dropped, adjacent texts joined, attributes sorted.
+  // A canonical form: comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:` before SVG and MathML tags.
   function canon(node) {
     let out = '';
     let text = '';
@@ -863,7 +921,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       out += esc(text);
       text = '';
       const attrs = [...c.attributes].map((a) => `${a.name}="${escAttr(a.value)}"`).sort();
-      const tag = c.localName;
+      const tag = (c.namespaceURI === SVG_NS ? 'svg:' : c.namespaceURI === MATH_NS ? 'math:' : '') + c.localName;
       out += `<${[tag, ...attrs].join(' ')}>${canon(c.content ?? c)}</${tag}>`;
     }
     return out + esc(text);
@@ -931,7 +989,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     const p = x.render_static();
     const len = new Uint32Array(x.memory.buffer, p, 1)[0];
     const html = str(p + 4, len);
-    const view = build(html);
+    const view = build(html, childNs(root));
     checkNesting(html, view);
     const want = canon(view);
     const got = canon(root);
@@ -958,7 +1016,12 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     dropped: () => x.stat_dropped(),
     subs: () => subs.size,
     tasks: () => pendingTasks,
+    taskErrors,
+    // Tasks that wait now, and the bytes of their stacks the host keeps.
+    waiting: () => x.task_waiting(),
+    saved: () => x.task_saved(),
     sendPort,
     onPort: (name, f) => outPorts.set(name, f),
+    onPortCall: (name, f) => portCalls.set(name, f),
   };
 }
