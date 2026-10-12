@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Shpadoinkle TodoMVC</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module">
+    import { mount } from './runtime.js';
+
+    // Exposed globally so you can poke at it from the console.
+    window.app = await mount({
+      wasm: './app.wasm',
+      root: document.getElementById('app'),
+      // ?n=100 starts with 100 todos.
+      flags: new URLSearchParams(location.search).get('n') ?? '',
+      // Compare the live DOM with the static render after each update (the render law).
+      check: !location.search.includes('nocheck'),
+    });
+  </script>
+</body>
+</html>

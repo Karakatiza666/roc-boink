@@ -11,340 +11,44 @@ const options = @import("build_options");
 pub const panic = std.debug.no_panic;
 
 // ---------------------------------------------------------------------------
-// Raw memory access. The walkers read host-owned Roc trees by offset.
+// Shared host code (hostlib/): raw memory access, allocator, stack canary,
+// Roc callbacks, word buffers, string interning, LIS.
 // ---------------------------------------------------------------------------
 
-inline fn rd8(a: usize) u8 {
-    return @as(*const u8, @ptrFromInt(a)).*;
+const lib = @import("hostlib");
+comptime {
+    _ = lib.exports;
 }
-inline fn wr8(a: usize, v: u8) void {
-    @as(*u8, @ptrFromInt(a)).* = v;
-}
-inline fn rd32(a: usize) u32 {
-    return @as(*align(1) const u32, @ptrFromInt(a)).*;
-}
-inline fn wr32(a: usize, v: u32) void {
-    @as(*align(1) u32, @ptrFromInt(a)).* = v;
-}
-inline fn rdUsize(a: usize) usize {
-    return @as(*align(1) const usize, @ptrFromInt(a)).*;
-}
-inline fn wrUsize(a: usize, v: usize) void {
-    @as(*align(1) usize, @ptrFromInt(a)).* = v;
-}
-inline fn copyBytes(dst: usize, src: usize, len: usize) void {
-    if (len == 0) return;
-    const d: [*]u8 = @ptrFromInt(dst);
-    const s: [*]const u8 = @ptrFromInt(src);
-    @memcpy(d[0..len], s[0..len]);
-}
-inline fn trap() noreturn {
-    @trap();
-}
-
-/// Offset of `field` in `T`, with a compile-time check of the field type.
-fn fieldOff(comptime T: type, comptime field: []const u8, comptime Want: type) usize {
-    if (@FieldType(T, field) != Want)
-        @compileError(@typeName(T) ++ "." ++ field ++ " is not " ++ @typeName(Want));
-    return @offsetOf(T, field);
-}
-
-// ---------------------------------------------------------------------------
-// Allocator: size-class free lists over bump-grown linear memory.
-// Span header: [capacity @0][free-list next @4][capacity ^ magic @8][requested end @12].
-// ---------------------------------------------------------------------------
-
-const PAGE: usize = 64 * 1024;
-var NEXT: usize = 0;
-var END: usize = 0;
-
-const CLASSES = [16]usize{ 16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096 };
-var FREE_HEADS: [16]usize = @splat(0);
-var LARGE_HEAD: usize = 0;
-
-inline fn alignUp(n: usize, a0: usize) usize {
-    const a = if (a0 == 0) 1 else a0;
-    return (n + a - 1) & ~(a - 1);
-}
-
-/// Fixed 16-byte header on 16-aligned spans. A known compiler bug passes
-/// `roc_dealloc` a pointer up to 12 bytes too high, and a fixed header still
-/// recovers the span from it (see `spanOf`).
-const HEADER_SIZE: usize = 16;
-const SPAN_MAGIC: usize = 0xC0DE_5AFE;
-
-inline fn sealSpan(span: usize) void {
-    wrUsize(span + 8, rdUsize(span) ^ SPAN_MAGIC);
-}
-
-inline fn spanIsSealed(span: usize) bool {
-    const capacity = rdUsize(span);
-    return capacity != 0 and capacity % 16 == 0 and rdUsize(span + 8) == capacity ^ SPAN_MAGIC;
-}
-
-/// The span for any pointer `roc_dealloc` receives, or 0 when none is sealed.
-inline fn spanOf(ptr: usize) usize {
-    if (ptr < 32) return 0;
-    const candidate = (ptr - 16) & ~@as(usize, 15);
-    return if (spanIsSealed(candidate)) candidate else 0;
-}
-
-const CLASS_SLOTS: usize = 4096 / 16;
-/// CLASS_UP[t/16 - 1]: smallest class whose spans hold `t` bytes.
-const CLASS_UP: [CLASS_SLOTS]u8 = blk: {
-    @setEvalBranchQuota(100_000);
-    var t: [CLASS_SLOTS]u8 = undefined;
-    for (0..CLASS_SLOTS) |s| {
-        const total = (s + 1) * 16;
-        var i: usize = 0;
-        while (CLASSES[i] < total) i += 1;
-        t[s] = i;
-    }
-    break :blk t;
-};
-/// CLASS_DOWN[t/16 - 1]: largest class whose spans fit within `t` bytes.
-const CLASS_DOWN: [CLASS_SLOTS]u8 = blk: {
-    @setEvalBranchQuota(100_000);
-    var t: [CLASS_SLOTS]u8 = undefined;
-    for (0..CLASS_SLOTS) |s| {
-        const total = (s + 1) * 16;
-        var c: usize = 0;
-        for (CLASSES, 0..) |cls, i| {
-            if (cls <= total) c = i;
-        }
-        t[s] = c;
-    }
-    break :blk t;
-};
-
-inline fn classOf(total: usize) ?usize {
-    if (total == 0 or total > 4096) return null;
-    return CLASS_UP[(total + 15) / 16 - 1];
-}
-
-/// Bump a fresh 16-aligned span off the top of the heap. 0 on out-of-memory.
-fn bumpSpan(total: usize) usize {
-    // Roc's boxy runtime also grows memory. When the top of memory is no
-    // longer END, restart the bump region above those pages.
-    const cur = @wasmMemorySize(0) * PAGE;
-    if (cur != END) {
-        NEXT = alignUp(cur, 16);
-        END = cur;
-    }
-    const start_ = NEXT;
-    const end_ = start_ + total;
-    if (end_ > END) {
-        const pages = (end_ - END + PAGE - 1) / PAGE;
-        if (@wasmMemoryGrow(0, pages) < 0) return 0;
-        END += pages * PAGE;
-    }
-    NEXT = end_;
-    return start_;
-}
-
-fn takeSpan(total: usize) usize {
-    var span: usize = 0;
-    if (classOf(total)) |class| {
-        const head = FREE_HEADS[class];
-        if (head != 0) {
-            FREE_HEADS[class] = rdUsize(head + 4);
-            span = head;
-        } else {
-            const sized = CLASSES[class];
-            const s = bumpSpan(sized);
-            if (s == 0) return 0;
-            wrUsize(s, sized);
-            span = s;
-        }
-    } else {
-        // Large: first fit over the large list.
-        var prev: usize = 0;
-        var cur = LARGE_HEAD;
-        while (true) {
-            if (cur == 0) {
-                const sized = alignUp(total, 16);
-                const s = bumpSpan(sized);
-                if (s == 0) return 0;
-                wrUsize(s, sized);
-                span = s;
-                break;
-            }
-            if (rdUsize(cur) >= total) {
-                const next = rdUsize(cur + 4);
-                if (prev == 0) LARGE_HEAD = next else wrUsize(prev + 4, next);
-                span = cur;
-                break;
-            }
-            prev = cur;
-            cur = rdUsize(cur + 4);
-        }
-    }
-    sealSpan(span);
-    return span;
-}
-
-fn releaseSpan(span: usize) void {
-    const total = rdUsize(span);
-    if (classOf(total) != null) {
-        const class = CLASS_DOWN[total / 16 - 1];
-        wrUsize(span + 4, FREE_HEADS[class]);
-        FREE_HEADS[class] = span;
-    } else {
-        wrUsize(span + 4, LARGE_HEAD);
-        LARGE_HEAD = span;
-    }
-}
-
-fn hostAlloc(length: usize, alignment: usize) usize {
-    _ = alignment;
-    // Stack overflow check at allocation time (see the canary section).
-    var probe: u32 = 0;
-    std.mem.doNotOptimizeAway(&probe);
-    if (@intFromPtr(&probe) < STACK_LIMIT) {
-        @as(*volatile u32, @ptrFromInt(CANARY_BASE)).* = 0;
-        trap();
-    }
-    const total = alignUp(HEADER_SIZE + length, 16);
-    const span = takeSpan(total);
-    if (span == 0) return 0;
-    // Requested end, read by `lazySame` to compare thunk captures.
-    wrUsize(span + 12, HEADER_SIZE + length);
-    return span + HEADER_SIZE;
-}
-
-fn hostDealloc(ptr: usize) void {
-    if (ptr == 0) return;
-    const span = spanOf(ptr);
-    if (span != 0) releaseSpan(span) else DEALLOC_MISS += 1;
-}
-
-fn hostRealloc(ptr: usize, new_length: usize, alignment: usize) usize {
-    if (ptr == 0) return hostAlloc(new_length, alignment);
-    const span = spanOf(ptr);
-    if (span == 0) trap();
-    const capacity = rdUsize(span);
-    const usable = span + capacity - ptr;
-    if (new_length <= usable) return ptr;
-    const new_ptr = hostAlloc(new_length, alignment);
-    if (new_ptr == 0) return 0;
-    copyBytes(new_ptr, ptr, usable);
-    releaseSpan(span);
-    return new_ptr;
-}
-
-/// Allocate or trap. Host-internal buffers never continue on out-of-memory.
-inline fn allocOrTrap(length: usize, alignment: usize) usize {
-    const p = hostAlloc(length, alignment);
-    if (p == 0) trap();
-    return p;
-}
-inline fn reallocOrTrap(ptr: usize, new_length: usize, alignment: usize) usize {
-    const p = hostRealloc(ptr, new_length, alignment);
-    if (p == 0) trap();
-    return p;
-}
-
-export fn roc_alloc(length: usize, alignment: usize) callconv(.c) ?*anyopaque {
-    return @ptrFromInt(hostAlloc(length, alignment));
-}
-export fn roc_dealloc(ptr: ?*anyopaque, alignment: usize) callconv(.c) void {
-    _ = alignment;
-    hostDealloc(@intFromPtr(ptr));
-}
-export fn roc_realloc(ptr: ?*anyopaque, new_length: usize, alignment: usize) callconv(.c) ?*anyopaque {
-    return @ptrFromInt(hostRealloc(@intFromPtr(ptr), new_length, alignment));
-}
-
-var DEALLOC_MISS: u32 = 0;
-export fn dealloc_miss() u32 {
-    return DEALLOC_MISS;
-}
-export fn heap_used() usize {
-    return NEXT;
-}
-
-// ---------------------------------------------------------------------------
-// Stack overflow canary. Keep STACK_SIZE equal to `--wasm-stack-size` in the build.
-// ---------------------------------------------------------------------------
-
-const STACK_SIZE: usize = 1024 * 1024;
-const CANARY_MARGIN: usize = 8 * 1024;
-const CANARY_BYTES: usize = 4 * 1024;
-const CANARY_WORD: u32 = 0x4A6F_79C5;
-var CANARY_BASE: usize = 0;
-var STACK_LIMIT: usize = 0;
-
-fn writeStackCanary() void {
-    var probe: u32 = 0;
-    std.mem.doNotOptimizeAway(&probe);
-    const top = @intFromPtr(&probe);
-    // Data first: the stack ends STACK_SIZE below the top. Stack first: it ends at 0.
-    const floor = if (top > STACK_SIZE) top - STACK_SIZE else 0;
-    const base = alignUp(floor + CANARY_MARGIN, 16);
-    CANARY_BASE = base;
-    STACK_LIMIT = base + CANARY_BYTES;
-    var p = base;
-    while (p < base + CANARY_BYTES) : (p += 4) wr32(p, CANARY_WORD);
-}
-
-export fn stack_floor() usize {
-    return CANARY_BASE;
-}
-
-export fn stack_canary_ok() u32 {
-    if (CANARY_BASE == 0) return 1;
-    var p = CANARY_BASE;
-    while (p < CANARY_BASE + CANARY_BYTES) : (p += 4) {
-        if (rd32(p) != CANARY_WORD) return 0;
-    }
-    return 1;
-}
-
-/// Increment the refcount word before `data_ptr`. 0 marks static data.
-inline fn incref(data_ptr: usize) void {
-    if (data_ptr == 0) return;
-    const rc: *isize = @ptrFromInt(data_ptr - 4);
-    if (rc.* != 0) rc.* += 1;
-}
-
-export fn roc_dbg(bytes: [*]const u8, len: usize) callconv(.c) void {
-    logPushCopy(@intFromPtr(bytes), len, LOG_LEVEL_DBG);
-}
-export fn roc_expect_failed(bytes: [*]const u8, len: usize) callconv(.c) void {
-    _ = .{ bytes, len };
-}
-export fn roc_crashed(bytes: [*]const u8, len: usize) callconv(.c) void {
-    _ = .{ bytes, len };
-    trap();
-}
-
-// Host context for erased-callable calls. Compiled Roc code ignores it.
-fn ctxAlloc(_: *abi.RocHost, len: usize, a: usize) callconv(.c) *anyopaque {
-    return @ptrFromInt(allocOrTrap(len, a));
-}
-fn ctxDealloc(_: *abi.RocHost, p: *anyopaque, _: usize) callconv(.c) void {
-    hostDealloc(@intFromPtr(p));
-}
-fn ctxRealloc(_: *abi.RocHost, p: *anyopaque, len: usize, a: usize) callconv(.c) *anyopaque {
-    return @ptrFromInt(reallocOrTrap(@intFromPtr(p), len, a));
-}
-fn ctxDbg(_: *abi.RocHost, b: [*]const u8, l: usize) callconv(.c) void {
-    roc_dbg(b, l);
-}
-fn ctxExpect(_: *abi.RocHost, _: [*]const u8, _: usize) callconv(.c) void {}
-fn ctxCrashed(_: *abi.RocHost, _: [*]const u8, _: usize) callconv(.c) void {
-    trap();
-}
-var CTX_ENV: u8 = 0;
-var ROC_HOST = abi.RocHost{
-    .env = @ptrCast(&CTX_ENV),
-    .roc_alloc = &ctxAlloc,
-    .roc_dealloc = &ctxDealloc,
-    .roc_realloc = &ctxRealloc,
-    .roc_dbg = &ctxDbg,
-    .roc_expect_failed = &ctxExpect,
-    .roc_crashed = &ctxCrashed,
-};
+const mem = lib.mem;
+const rd8 = mem.rd8;
+const rd32 = mem.rd32;
+const wr32 = mem.wr32;
+const rdUsize = mem.rdUsize;
+const wrUsize = mem.wrUsize;
+const copyBytes = mem.copyBytes;
+const trap = mem.trap;
+const fieldOff = mem.fieldOff;
+const incref = mem.incref;
+const strAt = mem.strAt;
+const strEq = mem.strEq;
+const bytesEq = mem.bytesEq;
+const bytesEqLen = mem.bytesEqLen;
+const fnv1a = mem.fnv1a;
+const Span = mem.Span;
+const allocOrTrap = lib.alloc.allocOrTrap;
+const reallocOrTrap = lib.alloc.reallocOrTrap;
+const hostDealloc = lib.alloc.hostDealloc;
+const HEADER_SIZE = lib.alloc.HEADER_SIZE;
+const spanOf = lib.alloc.spanOf;
+const spanIsSealed = lib.alloc.spanIsSealed;
+const wr8 = mem.wr8;
+const logPushCopy = lib.roc.logPushCopy;
+const LOG_LEVEL_LOG = lib.roc.LOG_LEVEL_LOG;
+const ROC_HOST = &lib.roc.RocHostOf(abi.RocHost).host;
+const StrOps = lib.roc.StrOf(abi.RocStr);
+const strCopied = StrOps.copied;
+const strFromParts = StrOps.fromParts;
+const strIncref = StrOps.incref;
 
 // ---------------------------------------------------------------------------
 // Boundary layouts, all derived from the generated ABI.
@@ -357,10 +61,7 @@ const Sub = abi.Sub;
 const RocStr = abi.RocStr;
 const Callable = abi.RocErasedCallable;
 
-fn ListElem(comptime L: type) type {
-    return @typeInfo(@typeInfo(@FieldType(L, "elements_ptr")).optional.child).pointer.child;
-}
-
+const ListElem = mem.ListElem;
 const SubEvery = @FieldType(abi.SubPayload, "every");
 const SubKeyboard = @FieldType(abi.SubPayload, "keyboard");
 const SubPortListen = @FieldType(abi.SubPayload, "port_listen");
@@ -487,31 +188,12 @@ const REORDER_NEW: u32 = 2;
 const MODE_FULL: u32 = 0;
 const MODE_PATCH: u32 = 1;
 
-// `-Dsmall-buffers` shrinks the initial capacities so every render grows them.
-const CMDS_INITIAL: usize = if (options.small_buffers) 8 else 4096;
-const EFFECTS_INITIAL: usize = if (options.small_buffers) 8 else 2048;
-const LOG_INITIAL: usize = if (options.small_buffers) 4 else 512;
-
-const WordBuf = struct {
-    ptr: usize = 0,
-    cap: usize = 0,
-    len: usize = 0,
-
-    /// Append a word, doubling the buffer on demand.
-    fn push(self: *WordBuf, initial_cap: usize, word: u32) void {
-        if (self.len == self.cap) {
-            const new_cap = if (self.cap == 0) initial_cap else self.cap * 2;
-            self.ptr = if (self.ptr == 0) allocOrTrap(new_cap * 4, 4) else reallocOrTrap(self.ptr, new_cap * 4, 4);
-            self.cap = new_cap;
-        }
-        wr32(self.ptr + self.len * 4, word);
-        self.len += 1;
-    }
-};
+const WordBuf = lib.wordbuf.WordBuf;
+const CMDS_INITIAL = lib.wordbuf.CMDS_INITIAL;
+const EFFECTS_INITIAL = lib.wordbuf.EFFECTS_INITIAL;
 
 var CMDS = WordBuf{};
 var EFFECTS = WordBuf{};
-var LOG = WordBuf{};
 
 // Current and previous root nodes. A diff render moves ROOT to PREV_ROOT,
 // renders over ROOT, diffs, then drops PREV_ROOT.
@@ -535,102 +217,9 @@ inline fn setWord(idx: usize, word: u32) void {
     wr32(CMDS.ptr + idx * 4, word);
 }
 
-// ---------------------------------------------------------------------------
-// String interning for names in the command protocol. Wire encoding (sref):
-//   [0, ptr, len] raw | [id<<2|1] known | [id<<2|3, ptr, len] new
-// ---------------------------------------------------------------------------
-
-const INTERN_MAX: u32 = 4096;
-const INTERN_MAX_LEN: u32 = 64;
-var INTERN_ARENA_PTR: usize = 0;
-var INTERN_ARENA_CAP: usize = 0;
-var INTERN_ARENA_LEN: usize = 0;
-// Slots of [arena_off + 1, len, id, hash]. First word 0 marks empty.
-var INTERN_TAB_PTR: usize = 0;
-var INTERN_TAB_CAP: usize = 0;
-var INTERN_COUNT: u32 = 0;
-
-inline fn internSlot(i: usize) usize {
-    return INTERN_TAB_PTR + i * 16;
-}
-
-fn fnv1a(ptr: usize, len: usize) u32 {
-    var h: u32 = 2166136261;
-    for (0..len) |i| {
-        h ^= rd8(ptr + i);
-        h *%= 16777619;
-    }
-    return h;
-}
-
-fn internArenaPush(ptr: usize, len: usize) usize {
-    const need = INTERN_ARENA_LEN + len;
-    if (need > INTERN_ARENA_CAP) {
-        var cap: usize = if (INTERN_ARENA_CAP == 0) 4096 else INTERN_ARENA_CAP * 2;
-        while (cap < need) cap *= 2;
-        INTERN_ARENA_PTR = if (INTERN_ARENA_PTR == 0) allocOrTrap(cap, 1) else reallocOrTrap(INTERN_ARENA_PTR, cap, 1);
-        INTERN_ARENA_CAP = cap;
-    }
-    const off = INTERN_ARENA_LEN;
-    copyBytes(INTERN_ARENA_PTR + off, ptr, len);
-    INTERN_ARENA_LEN = need;
-    return off;
-}
-
-fn internRebuild(cap: usize) void {
-    const old_ptr = INTERN_TAB_PTR;
-    const old_cap = INTERN_TAB_CAP;
-    INTERN_TAB_PTR = allocOrTrap(cap * 16, 4);
-    INTERN_TAB_CAP = cap;
-    for (0..cap) |i| wr32(internSlot(i), 0);
-    if (old_ptr != 0) {
-        for (0..old_cap) |i| {
-            const s = old_ptr + i * 16;
-            if (rd32(s) != 0) {
-                var at = @as(usize, rd32(s + 12)) & (cap - 1);
-                while (rd32(internSlot(at)) != 0) at = (at + 1) & (cap - 1);
-                copyBytes(internSlot(at), s, 16);
-            }
-        }
-        hostDealloc(old_ptr);
-    }
-}
-
-fn pushRaw(p: usize, l: usize) void {
-    push(0);
-    push(@intCast(p));
-    push(@intCast(l));
-}
-
-/// Push the string at (p, l) as an sref, interning it when it qualifies.
+/// Push the string at (p, l) as an sref (see hostlib/intern.zig).
 fn pushSref(p: usize, l: usize) void {
-    if (l == 0 or l > INTERN_MAX_LEN) return pushRaw(p, l);
-    if (INTERN_TAB_CAP == 0) internRebuild(1024);
-    const h = fnv1a(p, l);
-    var at = @as(usize, h) & (INTERN_TAB_CAP - 1);
-    while (true) {
-        const s = internSlot(at);
-        if (rd32(s) == 0) {
-            if (INTERN_COUNT >= INTERN_MAX) return pushRaw(p, l);
-            const off = internArenaPush(p, l);
-            const id = INTERN_COUNT;
-            INTERN_COUNT += 1;
-            wr32(s, @intCast(off + 1));
-            wr32(s + 4, @intCast(l));
-            wr32(s + 8, id);
-            wr32(s + 12, h);
-            push(id << 2 | 3);
-            push(@intCast(p));
-            push(@intCast(l));
-            if ((@as(usize, INTERN_COUNT) + 1) * 4 >= INTERN_TAB_CAP * 3) internRebuild(INTERN_TAB_CAP * 2);
-            return;
-        }
-        if (rd32(s + 4) == l and rd32(s + 12) == h and bytesEqLen(p, INTERN_ARENA_PTR + rd32(s) - 1, l)) {
-            push(rd32(s + 8) << 2 | 1);
-            return;
-        }
-        at = (at + 1) & (INTERN_TAB_CAP - 1);
-    }
+    lib.intern.pushSref(&CMDS, CMDS_INITIAL, p, l);
 }
 
 inline fn pushSrefStr(off: usize) void {
@@ -638,15 +227,8 @@ inline fn pushSrefStr(off: usize) void {
     pushSref(s.p, s.l);
 }
 
-const Span = struct { p: usize, l: usize };
-
-/// (data_ptr, len) of the RocStr at `off`. A small string lives inline at `off`.
-inline fn strAt(off: usize) Span {
-    const len_word = rdUsize(off + @offsetOf(RocStr, "length"));
-    if (@as(isize, @bitCast(len_word)) < 0) {
-        return .{ .p = off, .l = rd8(off + STR_SIZE - 1) ^ 0x80 };
-    }
-    return .{ .p = rdUsize(off + @offsetOf(RocStr, "bytes")), .l = len_word };
+comptime {
+    mem.checkStr(RocStr);
 }
 
 /// Emit the ops for one attribute. The box/callable pointer is the handler id.
@@ -974,7 +556,7 @@ fn lazyForce(cb: usize) usize {
     const payload: *const abi.RocErasedCallablePayload = @ptrFromInt(cb);
     const unit: u8 = 0;
     var ret_desc: ?*const anyopaque = null;
-    payload.callable_fn_ptr(&ROC_HOST, @ptrFromInt(buf), @ptrCast(&unit), @ptrFromInt(cb + abi.roc_erased_callable_capture_offset), null, &ret_desc);
+    payload.callable_fn_ptr(ROC_HOST, @ptrFromInt(buf), @ptrCast(&unit), @ptrFromInt(cb + abi.roc_erased_callable_capture_offset), null, &ret_desc);
     LAZY_FORCES += 1;
     const my = LAZY_LEN;
     lazyInsert(cb, buf);
@@ -1151,18 +733,8 @@ fn attrsDelta(old_off: usize, new_off: usize) u32 {
 /// Push a string's bytes into the command buffer: a length word, then packed bytes.
 /// Removal names live in the OLD tree, which is dropped before JS reads the buffer.
 fn pushInlineStr(p: usize, l: usize) void {
-    push(@intCast(l));
-    const words = (l + 3) / 4;
-    for (0..words) |w| {
-        var word: u32 = 0;
-        for (0..4) |b| {
-            const idx = w * 4 + b;
-            if (idx < l) word |= @as(u32, rd8(p + idx)) << @intCast(8 * b);
-        }
-        push(word);
-    }
+    CMDS.pushInline(CMDS_INITIAL, p, l);
 }
-
 const FILE_EVENT_NAME: []const u8 = "change";
 
 /// The DOM event name a handler attribute binds, or null for other kinds.
@@ -1282,29 +854,6 @@ fn emitRefreshHandlers(my: usize, new_off: usize) void {
     setWord(count_pos, n);
 }
 
-fn strEq(a: usize, b: usize) bool {
-    const x = strAt(a);
-    const y = strAt(b);
-    if (x.l != y.l) return false;
-    if (x.p == y.p) return true;
-    return bytesEqLen(x.p, y.p, x.l);
-}
-
-fn bytesEqLen(a: usize, b: usize, len: usize) bool {
-    var i: usize = 0;
-    while (i + 4 <= len) : (i += 4) {
-        if (rd32(a + i) != rd32(b + i)) return false;
-    }
-    while (i < len) : (i += 1) {
-        if (rd8(a + i) != rd8(b + i)) return false;
-    }
-    return true;
-}
-
-inline fn bytesEq(ap: usize, al: usize, bp: usize, bl: usize) bool {
-    return al == bl and bytesEqLen(ap, bp, al);
-}
-
 /// REPLACE node `idx` with a freshly built subtree.
 fn replace(idx: usize, new_off: usize) void {
     push(OP_REPLACE);
@@ -1410,7 +959,7 @@ fn diff(old_off0: usize, new_off0: usize, my: usize) void {
     diffChildren(my, old_off, new_off);
 }
 
-const NO_MATCH: u32 = 0xFFFF_FFFF;
+const NO_MATCH = lib.lis.NO_MATCH;
 
 /// Reconcile a child list: prefix/suffix sync, keyed middle, LIS, one REORDER.
 fn diffChildren(parent_idx: usize, old_off: usize, new_off: usize) void {
@@ -1538,27 +1087,7 @@ fn diffChildren(parent_idx: usize, old_off: usize, new_off: usize) void {
     }
 
     // 4. Longest increasing subsequence of matched old positions: those STAY.
-    var lis_len: usize = 0;
-    for (lo..e2) |k| {
-        const v = m4n[k];
-        if (v == NO_MATCH) continue;
-        var a: usize = 0;
-        var b = lis_len;
-        while (a < b) {
-            const mid = (a + b) / 2;
-            if (m4n[tails[mid]] < v) a = mid + 1 else b = mid;
-        }
-        prevl[k] = if (a > 0) tails[a - 1] else NO_MATCH;
-        tails[a] = @intCast(k);
-        if (a == lis_len) lis_len += 1;
-    }
-    if (lis_len > 0) {
-        var k = tails[lis_len - 1];
-        while (k != NO_MATCH) {
-            stay[k] = 1;
-            k = prevl[k];
-        }
-    }
+    _ = lib.lis.markStay(m4n, lo, e2, stay, tails, prevl);
 
     var changed = old_n != new_n;
     for (0..new_n) |k| {
@@ -1627,39 +1156,6 @@ fn renderCurrent() void {
         // Nothing allocates between the drop and the sweep, so stale keys cannot alias.
         lazySweep();
     }
-}
-
-/// Allocate `len` bytes for JS to write into, behind a refcount word of 1.
-export fn js_alloc(len: usize) usize {
-    const p = allocOrTrap(4 + len, 4);
-    wrUsize(p, 1);
-    return p + 4;
-}
-
-/// A RocStr copied out of memory. Up to 11 bytes become a small string.
-fn strCopied(ptr: usize, len: usize) RocStr {
-    if (len <= STR_SIZE - 1) {
-        var s = RocStr{ .bytes = null, .capacity_or_alloc_ptr = 0, .length = 0 };
-        const dst: [*]u8 = @ptrCast(&s);
-        for (0..len) |i| dst[i] = rd8(ptr + i);
-        dst[STR_SIZE - 1] = @as(u8, @intCast(len)) | 0x80;
-        return s;
-    }
-    const block = allocOrTrap(4 + len, 4);
-    wrUsize(block, 1);
-    copyBytes(block + 4, ptr, len);
-    // Capacity is stored shifted left one bit (low bit = seamless-slice tag).
-    return .{ .bytes = @ptrFromInt(block + 4), .capacity_or_alloc_ptr = len << 1, .length = len };
-}
-
-/// A RocStr that takes ownership of the js_alloc block at `ptr`.
-fn strFromParts(ptr: usize, len: usize) RocStr {
-    if (len <= STR_SIZE - 1) {
-        const s = strCopied(ptr, len);
-        if (ptr != 0) hostDealloc(ptr - 4);
-        return s;
-    }
-    return .{ .bytes = @ptrFromInt(ptr), .capacity_or_alloc_ptr = len << 1, .length = len };
 }
 
 // ---------------------------------------------------------------------------
@@ -2263,7 +1759,7 @@ fn runUpdate(msg_box: usize) u32 {
 
 /// Initialise the app with the flags string JS wrote via js_alloc, then render.
 export fn start(flags_ptr: usize, flags_len: usize) void {
-    writeStackCanary();
+    lib.canary.writeStackCanary();
     const ret = abi.roc_init(strFromParts(flags_ptr, flags_len));
     MODEL = @intFromPtr(ret._0);
     runCmds(ret._1);
@@ -2283,18 +1779,13 @@ fn callCallable(callable: usize, args: ?[*]const u8) usize {
     const payload: *const abi.RocErasedCallablePayload = @ptrFromInt(callable);
     var msg_box: usize = 0;
     var ret_desc: ?*const anyopaque = null;
-    payload.callable_fn_ptr(&ROC_HOST, @ptrCast(&msg_box), args, @ptrFromInt(callable + abi.roc_erased_callable_capture_offset), null, &ret_desc);
+    payload.callable_fn_ptr(ROC_HOST, @ptrCast(&msg_box), args, @ptrFromInt(callable + abi.roc_erased_callable_capture_offset), null, &ret_desc);
     return msg_box;
 }
 
 export fn dispatch_value(callable: usize, val_ptr: usize, val_len: usize) u32 {
     const value = strFromParts(val_ptr, val_len);
     return runUpdate(callCallable(callable, @ptrCast(&value)));
-}
-
-/// One extra reference to a strFromParts string. Small strings need none.
-fn strIncref(s: RocStr) void {
-    if (!s.isSmallStr()) incref(@intFromPtr(s.bytes));
 }
 
 /// KeyEvent flags: 1 ctrl, 2 shift, 4 alt, 8 meta, 16 repeat, 32 is_composing.
@@ -2406,36 +1897,6 @@ export fn dispatch_timer(callable: usize, now_ms: f64, one_shot: u32) u32 {
     const changed = runUpdate(callCallable(callable, @ptrCast(&args)));
     if (one_shot != 0) abi.roc_drop_timer_callback(@ptrFromInt(callable));
     return changed;
-}
-
-// ---------------------------------------------------------------------------
-// Console log queue of (ptr, len, level) triples, drained by JS.
-// ---------------------------------------------------------------------------
-
-const LOG_LEVEL_LOG: u32 = 0;
-const LOG_LEVEL_DBG: u32 = 1;
-
-fn logPushCopy(ptr: usize, len: usize, level: u32) void {
-    const copy = allocOrTrap(len, 1);
-    copyBytes(copy, ptr, len);
-    LOG.push(LOG_INITIAL, @intCast(copy));
-    LOG.push(LOG_INITIAL, @intCast(len));
-    LOG.push(LOG_INITIAL, level);
-}
-
-export fn log_ptr() usize {
-    return LOG.ptr;
-}
-export fn log_len() usize {
-    return LOG.len;
-}
-export fn log_clear() void {
-    var i: usize = 0;
-    while (i + 2 < LOG.len) : (i += 3) {
-        const ptr: usize = rd32(LOG.ptr + i * 4);
-        if (ptr != 0) hostDealloc(ptr);
-    }
-    LOG.len = 0;
 }
 
 export fn cmd_ptr() usize {

@@ -1,0 +1,61 @@
+//! The op buffer that www/runtime.js applies. Words are u32. A name is an sref
+//! (hostlib/intern.zig). A value is inline: its length, then its bytes.
+//!   TEMPLATE id, html ptr, html len, n refs, (path len, path...) for each ref
+//!   CLONE tmpl, base handle, before handle (NONE: end of the root)
+//!   TEXT h, value | ATTR h, name, value | PROP h, name, value | BOOL h, name, 0/1
+//!   ON h, event, block handle, handler index
+//!   MOVE first, last, before | REMOVE first, last
+//!   SUB block handle, sub index, kind, arg | UNSUB block handle, sub index
+
+const lib = @import("hostlib");
+const mem = lib.mem;
+const wordbuf = lib.wordbuf;
+
+pub const TEMPLATE: u32 = 1;
+pub const CLONE: u32 = 2;
+pub const TEXT: u32 = 3;
+pub const ATTR: u32 = 4;
+pub const PROP: u32 = 5;
+pub const BOOL: u32 = 6;
+pub const ON: u32 = 7;
+pub const MOVE: u32 = 8;
+pub const REMOVE: u32 = 9;
+pub const SUB: u32 = 10;
+pub const UNSUB: u32 = 11;
+
+pub var CMDS = wordbuf.WordBuf{};
+var COUNT: u32 = 0;
+
+pub fn reset() void {
+    CMDS.len = 0;
+    COUNT = 0;
+}
+
+/// DOM ops since the last reset. TEMPLATE, SUB and UNSUB are not DOM ops.
+pub fn count() u32 {
+    return COUNT;
+}
+
+pub inline fn push(word: u32) void {
+    CMDS.push(wordbuf.CMDS_INITIAL, word);
+}
+
+pub fn op(code: u32) void {
+    if (code != TEMPLATE and code < SUB) COUNT += 1;
+    push(code);
+}
+
+/// A name from a template (attribute or event). Template strings live for the whole run.
+pub fn pushName(s: anytype) void {
+    const sp = mem.strAt(@intFromPtr(s));
+    lib.intern.pushSref(&CMDS, wordbuf.CMDS_INITIAL, sp.p, sp.l);
+}
+
+/// A name from host memory that lives for the whole run.
+pub fn pushNameBytes(v: []const u8) void {
+    lib.intern.pushSref(&CMDS, wordbuf.CMDS_INITIAL, @intFromPtr(v.ptr), v.len);
+}
+
+pub fn pushInline(v: []const u8) void {
+    CMDS.pushInline(wordbuf.CMDS_INITIAL, @intFromPtr(v.ptr), v.len);
+}

@@ -9,3 +9,6 @@ zig-out/
 platform/build/
 platform/platform/targets/
 apps/*/www/app.wasm
+shpadoinkle/build/
+shpadoinkle/platform/targets/
+shpadoinkle/platform/release.roc

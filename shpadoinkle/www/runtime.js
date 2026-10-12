@@ -1,0 +1,817 @@
+// Shpadoinkle runtime: run the block host (shpadoinkle/host/host.zig) and apply
+// its ops to the DOM. Nodes are addressed by integer handles into `nodes`.
+//
+// Ops (u32 words, see shpadoinkle/host/ops.zig):
+//   TEMPLATE(1) id html_ptr html_len n_refs (path_len path...)*
+//   CLONE(2) tmpl base before | TEXT(3) h value | ATTR(4) h name value
+//   PROP(5) h name value | BOOL(6) h name flag | ON(7) h event block handler
+//   MOVE(8) first last before | REMOVE(9) first last
+//   SUB(10) block index kind arg | UNSUB(11) block index
+// A name is an sref (interned, as in the Joy runtime). A value is inline:
+// its byte length, then the bytes in little-endian words.
+//
+// Events: one listener for each event type on the root, in the capture
+// phase, so events that do not bubble (blur) also arrive. A handler runs on
+// the nearest element first, then on its ancestors. The event data is the
+// key name (key events), "true"/"false" (checkbox, radio), or the value.
+//
+// Check mode (`check: true`): after each update, compare the live DOM with
+// the static render of the model (`Html.render`). This is the render law
+// (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 6.1). Results are in `app.law`.
+// The check host also checks the conventions the types do not enforce (6.7):
+// a broken promise (`focus_keyed` key, quiet handler lens, duplicate `each`
+// key) is one line in `app.promises`. The release host has no such check.
+//
+// Hydration (`hydrate: true`): the root already holds the static render of
+// the model (`Html.render`, made on the server). The first update adopts
+// those nodes by template path instead of cloning: `adoptBlock` walks each
+// template next to the server DOM, splits merged text by the known lengths,
+// and adds the anchor comments that the static render does not have. When
+// the server DOM does not match, the root is cleared and mounted as usual.
+// `app.hydration` tells which one ran, and why not (docs 11.7).
+//
+// Direct-style tasks (experimental, docs 11.8): effect TASK runs a task through
+// `WebAssembly.promising(run_task)`. A wait in the task calls the import
+// `js_await_http`, a `WebAssembly.Suspending` function (JSPI), so the task
+// stops in place. Then `finish_task` applies its write. One task at a time.
+//
+// Subscriptions (SUB, UNSUB) start and stop with their block. A source fires
+// with `fire(block, index, data)`. Effects come from the host's effect queue
+// (shpadoinkle/host/host.zig, "Effects"); a result goes back through the
+// `reply_*` export of its payload type.
+const TEMPLATE = 1;
+const CLONE = 2;
+const TEXT = 3;
+const ATTR = 4;
+const PROP = 5;
+const BOOL = 6;
+const ON = 7;
+const MOVE = 8;
+const REMOVE = 9;
+const SUB = 10;
+const UNSUB = 11;
+const NONE = 0xffffffff;
+
+// JSPI: a wasm call can wait for a promise (direct-style tasks, docs 11.8).
+const JSPI = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
+// Imports of an app: only the wait of a direct-style task. Without JSPI it gives status 0.
+function imports(module, wait) {
+  const env = {};
+  for (const i of WebAssembly.Module.imports(module)) {
+    if (i.module !== 'env' || i.kind !== 'function') continue;
+    if (i.name === 'js_await_http') {
+      env[i.name] = JSPI ? new WebAssembly.Suspending(wait) : () => 0;
+    } else env[i.name] = () => {
+      throw new Error(`shpadoinkle: no import ${i.name}`);
+    };
+  }
+  return { env };
+}
+
+export async function mount({ wasm, root, flags = '', check = false, hydrate = false }) {
+  const bytes = typeof wasm === 'string' ? await (await fetch(wasm)).arrayBuffer() : wasm;
+  const module = await WebAssembly.compile(bytes);
+  // The wait import needs the instance, so it calls `awaitHttp` (below) late.
+  const instance = await WebAssembly.instantiate(module, imports(module, (...a) => awaitHttp(...a)));
+  const x = instance.exports;
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  const u8 = () => new Uint8Array(x.memory.buffer);
+  const str = (ptr, len) => decoder.decode(u8().subarray(ptr, ptr + len));
+
+  const nodes = [root];
+  const templates = [];
+  const strings = [];
+  const listening = new Set();
+  const law = { checks: 0, fails: 0, first: null };
+  // Broken promises the check host found, one string each.
+  const promises = [];
+  // Running subscriptions: "block:index" -> stop function.
+  const subs = new Map();
+  // Port listeners: name -> Set of "block:index". JS handlers of outgoing ports: name -> function.
+  const ports = new Map();
+  const outPorts = new Map();
+  // Files picked in file inputs, by id. The bytes stay in JS.
+  const files = new Map();
+  let nextFile = 1;
+  // Timers with a key (debounce): key -> { handle, id }.
+  const keyed = new Map();
+  // write: bytes Roc allocated in the handler or reply of the last update (copies show here).
+  const stats = { calls: 0, ops: 0, ms: 0, write: 0 };
+  // Adopt the server DOM on the first update. `hydrated`: true when it matched.
+  let hydrating = hydrate && root.firstChild !== null;
+  const hydration = { hydrated: false, error: null };
+
+  function sref(w, i) {
+    const head = w[i++];
+    const tag = head & 3;
+    if (tag === 1) return [strings[head >> 2], i];
+    const s = str(w[i++], w[i++]);
+    if (tag === 3) strings[head >> 2] = s;
+    return [s, i];
+  }
+
+  function inline(w, i) {
+    const len = w[i++];
+    const start = (w.byteOffset >> 2) + i;
+    const s = decoder.decode(new Uint8Array(x.memory.buffer, start * 4, len));
+    return [s, i + ((len + 3) >> 2)];
+  }
+
+  // The nodes from `first` to `last`, in order. They are siblings.
+  function range(first, last) {
+    const out = [];
+    const end = nodes[last];
+    for (let n = nodes[first]; ; n = n.nextSibling) {
+      out.push(n);
+      if (n === end) break;
+    }
+    return out;
+  }
+
+  function insert(node, before) {
+    if (before === NONE) root.appendChild(node);
+    else nodes[before].parentNode.insertBefore(node, nodes[before]);
+  }
+
+  // `t0`: when the update started, for `stats.ms` (host and DOM work, without the law check).
+  function apply(t0 = performance.now()) {
+    const w = new Uint32Array(x.memory.buffer, x.cmd_ptr(), x.cmd_len());
+    let mode = APPLY;
+    if (hydrating) {
+      hydrating = false;
+      mode = hydrateFrom(w) ? ADOPTED : APPLY;
+    }
+    run(w, mode);
+    stats.calls = x.stat_calls();
+    stats.ops = x.stat_ops();
+    stats.write = x.stat_write();
+    stats.ms = performance.now() - t0;
+    drainLog();
+    if (check) {
+      checkPromises();
+      checkLaw();
+    }
+    runEffects();
+  }
+
+  // Modes of `run`. SCAN: make the templates, collect the clones and text values, write no DOM.
+  // ADOPTED: as APPLY, but the clones are already adopted from the server DOM.
+  const APPLY = 0;
+  const SCAN = 1;
+  const ADOPTED = 2;
+  let scanned = null;
+
+  function run(w, mode) {
+    let i = 0;
+    let s;
+    while (i < w.length) {
+      const op = w[i++];
+      if (mode === SCAN && op !== TEMPLATE && op !== CLONE && op !== TEXT) {
+        i = skipOp(w, i, op);
+        continue;
+      }
+      switch (op) {
+        case TEMPLATE: {
+          const id = w[i++];
+          const html = str(w[i++], w[i++]);
+          const refs = [];
+          for (let n = w[i++]; n > 0; n--) {
+            const path = [];
+            for (let d = w[i++]; d > 0; d--) path.push(w[i++]);
+            refs.push(path);
+          }
+          if (mode === ADOPTED) break;
+          const el = document.createElement('template');
+          el.innerHTML = html;
+          templates[id] = { el, refs };
+          break;
+        }
+        case CLONE: {
+          const t = templates[w[i++]];
+          const base = w[i++];
+          const before = w[i++];
+          if (mode === SCAN) scanned.clones.push({ t, base, before });
+          if (mode !== APPLY) break;
+          const frag = t.el.content.cloneNode(true);
+          for (let r = 0; r < t.refs.length; r++) {
+            let n = frag;
+            for (const ix of t.refs[r]) n = n.childNodes[ix];
+            nodes[base + r] = n;
+          }
+          insert(frag, before);
+          break;
+        }
+        case TEXT: {
+          const h = w[i++];
+          [s, i] = inline(w, i);
+          if (mode === SCAN) {
+            scanned.texts.set(h, s);
+            break;
+          }
+          const n = nodes[h];
+          // A text hole starts as a comment in the template.
+          if (n.nodeType === 8) {
+            const t = document.createTextNode(s);
+            n.replaceWith(t);
+            nodes[h] = t;
+          } else n.data = s;
+          break;
+        }
+        case ATTR: {
+          const n = nodes[w[i++]];
+          let name;
+          [name, i] = sref(w, i);
+          [s, i] = inline(w, i);
+          n.setAttribute(name, s);
+          break;
+        }
+        case PROP: {
+          const n = nodes[w[i++]];
+          let name;
+          [name, i] = sref(w, i);
+          [s, i] = inline(w, i);
+          // The property shows the value. The attribute keeps the DOM equal to the static render.
+          if (n[name] !== s) n[name] = s;
+          n.setAttribute(name, s);
+          break;
+        }
+        case BOOL: {
+          const n = nodes[w[i++]];
+          let name;
+          [name, i] = sref(w, i);
+          const on = w[i++] === 1;
+          if (name in n) n[name] = on;
+          n.toggleAttribute(name, on);
+          break;
+        }
+        case ON: {
+          const n = nodes[w[i++]];
+          let ev;
+          [ev, i] = sref(w, i);
+          (n.__shp ??= {})[ev] = [w[i++], w[i++]];
+          listen(ev);
+          break;
+        }
+        case MOVE: {
+          const list = range(w[i++], w[i++]);
+          const before = w[i++];
+          for (const n of list) insert(n, before);
+          break;
+        }
+        case REMOVE: {
+          for (const n of range(w[i++], w[i++])) n.remove();
+          break;
+        }
+        case SUB: {
+          const block = w[i++];
+          const index = w[i++];
+          let kind, arg;
+          [kind, i] = sref(w, i);
+          [arg, i] = inline(w, i);
+          subs.set(`${block}:${index}`, startSub(block, index, kind, arg));
+          break;
+        }
+        case UNSUB: {
+          const id = `${w[i++]}:${w[i++]}`;
+          subs.get(id)?.();
+          subs.delete(id);
+          break;
+        }
+        default:
+          throw new Error(`shpadoinkle: unknown op ${op} at word ${i - 1}`);
+      }
+    }
+  }
+
+  // The word after op `op`, whose fields start at `i`. Only for the ops SCAN does not read.
+  function skipOp(w, i, op) {
+    const skipName = () => (i += (w[i] & 3) === 1 ? 1 : 3);
+    const skipInline = () => (i += 1 + ((w[i] + 3) >> 2));
+    switch (op) {
+      case ATTR:
+      case PROP:
+        i++;
+        skipName();
+        skipInline();
+        return i;
+      case BOOL:
+        i++;
+        skipName();
+        return i + 1;
+      case ON:
+        i++;
+        skipName();
+        return i + 2;
+      case MOVE:
+        return i + 3;
+      case REMOVE:
+      case UNSUB:
+        return i + 2;
+      case SUB:
+        i += 2;
+        skipName();
+        skipInline();
+        return i;
+      default:
+        throw new Error(`shpadoinkle: unknown op ${op} at word ${i - 1}`);
+    }
+  }
+
+  // ---- hydration ----
+
+  // Adopt the server DOM in `root` for the first update `w`. True when it
+  // matched. Else the root is cleared, so the update mounts as usual.
+  function hydrateFrom(w) {
+    scanned = { clones: [], texts: new Map() };
+    run(w, SCAN);
+    const { clones, texts } = scanned;
+    scanned = null;
+    // The children of each slot anchor, in order (CLONE "before" is the anchor).
+    const kids = new Map();
+    for (const c of clones.slice(1)) {
+      if (!kids.has(c.before)) kids.set(c.before, []);
+      kids.get(c.before).push(c);
+    }
+    try {
+      if (clones.length === 0 || clones[0].before !== NONE) throw new Error('no root block');
+      const end = adoptBlock(clones[0], root, root.firstChild, kids, texts);
+      if (end !== null) throw new Error('extra nodes after the view');
+      hydration.hydrated = true;
+      return true;
+    } catch (e) {
+      hydration.error = e.message;
+      console.warn(`shpadoinkle: the server HTML does not match the view (${e.message}). Mounting from the templates.`);
+      root.replaceChildren();
+      return false;
+    }
+  }
+
+  // Adopt the nodes of block `c` from `cur` on, in `parent`. Returns the node after the block.
+  function adoptBlock(c, parent, cur, kids, texts) {
+    const t = c.t;
+    t.byPath ??= new Map(t.refs.map((p, r) => [p.join(','), r]));
+    const top = t.el.content.childNodes;
+    for (let k = 0; k < top.length; k++) cur = adoptNode(top[k], [k], c.base, t, parent, cur, kids, texts);
+    return cur;
+  }
+
+  function adoptNode(tn, path, base, t, parent, cur, kids, texts) {
+    const r = t.byPath.get(path.join(','));
+    const fail = (what) => {
+      throw new Error(`${what} at template path ${path.join('.')}`);
+    };
+    if (tn.nodeType === 1) {
+      if (cur === null || cur.nodeType !== 1 || cur.localName !== tn.localName) fail(`no <${tn.localName}>`);
+      if (r !== undefined) nodes[base + r] = cur;
+      let c = cur.firstChild;
+      const cs = tn.childNodes;
+      for (let k = 0; k < cs.length; k++) c = adoptNode(cs[k], [...path, k], base, t, cur, c, kids, texts);
+      if (c !== null) fail(`extra nodes in <${tn.localName}>`);
+      return cur.nextSibling;
+    }
+    if (tn.nodeType === 3) {
+      // Static text. The parser joined it with the text of a hole next to it.
+      if (cur === null || cur.nodeType !== 3 || !cur.data.startsWith(tn.data)) fail('no static text');
+      if (cur.data.length > tn.data.length) cur.splitText(tn.data.length);
+      if (r !== undefined) nodes[base + r] = cur;
+      return cur.nextSibling;
+    }
+    if (r === undefined) fail('a comment without a ref');
+    const h = base + r;
+    // A text hole: its value is the start of the server text. An empty value has no node.
+    if (texts.has(h)) {
+      const v = texts.get(h);
+      if (v === '') {
+        nodes[h] = parent.insertBefore(document.createComment(''), cur);
+        return cur;
+      }
+      if (cur === null || cur.nodeType !== 3 || !cur.data.startsWith(v)) fail('no hole text');
+      if (cur.data.length > v.length) cur.splitText(v.length);
+      nodes[h] = cur;
+      return cur.nextSibling;
+    }
+    // A slot anchor: adopt its children, then add the anchor after them.
+    for (const c of kids.get(h) ?? []) cur = adoptBlock(c, parent, cur, kids, texts);
+    nodes[h] = parent.insertBefore(document.createComment(''), cur);
+    return cur;
+  }
+
+  // ---- subscriptions ----
+
+  function fire(block, index, data) {
+    const [p, l] = writeStr(data);
+    if (guarded(() => x.fire(block, index, p, l))) apply();
+  }
+
+  // Key event data: key, code and flags (1 ctrl, 2 shift, 4 alt, 8 meta, 16 repeat), split by tabs.
+  const keyData = (e) =>
+    `${e.key}\t${e.code}\t${(e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0) | (e.repeat ? 16 : 0)}`;
+
+  const currentUrl = () => location.pathname + location.search + location.hash;
+
+  // Start a source. Returns its stop function.
+  function startSub(block, index, kind, arg) {
+    const go = (data) => fire(block, index, data);
+    switch (kind) {
+      case 'every': {
+        const h = setInterval(() => go(String(Date.now())), Number(arg));
+        return () => clearInterval(h);
+      }
+      case 'window': {
+        const f = (e) => go(e.type.startsWith('key') ? e.key : '');
+        window.addEventListener(arg, f);
+        return () => window.removeEventListener(arg, f);
+      }
+      case 'key': {
+        // arg: event, prevent flag, keys (an empty list matches all keys), split by newlines.
+        const [event, prevent, ...keys] = arg.split('\n');
+        const f = (e) => {
+          if (keys.length > 0 && !keys.includes(e.key)) return;
+          if (prevent === '1') e.preventDefault();
+          go(keyData(e));
+        };
+        document.addEventListener(event, f);
+        return () => document.removeEventListener(event, f);
+      }
+      case 'port': {
+        const id = `${block}:${index}`;
+        if (!ports.has(arg)) ports.set(arg, new Map());
+        ports.get(arg).set(id, go);
+        return () => ports.get(arg).delete(id);
+      }
+      case 'url': {
+        const f = () => go(currentUrl());
+        window.addEventListener('popstate', f);
+        return () => window.removeEventListener('popstate', f);
+      }
+      default:
+        console.error(`shpadoinkle: unknown subscription ${kind}`);
+        return () => {};
+    }
+  }
+
+  // Send `value` to the listeners of port `name`. An unknown name does nothing.
+  function sendPort(name, value) {
+    for (const go of [...(ports.get(name)?.values() ?? [])]) go(String(value));
+  }
+
+  // ---- effects ----
+
+  function inlineBytes(w, i) {
+    const len = w[i++];
+    const start = ((w.byteOffset >> 2) + i) * 4;
+    return [new Uint8Array(x.memory.buffer, start, len).slice(), i + ((len + 3) >> 2)];
+  }
+
+  // Read the effect queue (layout in host.zig, "Effects").
+  function readEffects() {
+    const n = x.effects_len();
+    if (n === 0) return [];
+    const w = new Uint32Array(x.memory.buffer, x.effects_ptr(), n);
+    const out = [];
+    let i = 0;
+    const text = () => {
+      let v;
+      [v, i] = inline(w, i);
+      return v;
+    };
+    const u64 = () => w[i++] + w[i++] * 4294967296;
+    const headers = () => {
+      const h = {};
+      for (let k = w[i++]; k > 0; k--) h[text()] = text();
+      return h;
+    };
+    while (i < n) {
+      const code = w[i++];
+      const e = { code };
+      if (code === 1 || code === 2 || code === 3 || code === 5 || code === 6 || code === 7 || code === 15) e.id = w[i++];
+      if (code === 1) {
+        Object.assign(e, { method: text(), url: text(), headers: headers(), timeout: u64() });
+        [e.body, i] = inlineBytes(w, i);
+      } else if (code === 2) Object.assign(e, { method: text(), url: text(), headers: headers(), file: w[i++] });
+      else if (code === 3) Object.assign(e, { key: text(), ms: u64() });
+      else if (code === 5) {
+        e.algorithm = text();
+        [e.data, i] = inlineBytes(w, i);
+      } else if (code === 6) Object.assign(e, { algorithm: text(), file: w[i++] });
+      else if (code === 12) Object.assign(e, { name: text(), value: text() });
+      else if (code !== 7 && code !== 15) e.text = text();
+      out.push(e);
+    }
+    x.effects_clear();
+    return out;
+  }
+
+  function writeBytes(b) {
+    const p = x.js_alloc(b.length);
+    u8().set(b, p);
+    return [p, b.length];
+  }
+
+  // Replies. The host drops a reply when its block is gone.
+  function replyHttp(id, status, headers, body) {
+    const [hp, hl] = writeStr(headers.map(([k, v]) => `${k}\t${v}`).join('\n'));
+    const [bp, bl] = writeBytes(body);
+    if (guarded(() => x.reply_http(id, status, hp, hl, bp, bl))) apply();
+  }
+  function replyTime(id) {
+    if (guarded(() => x.reply_time(id, Date.now()))) apply();
+  }
+  function replyBytes(id, b) {
+    const [p, l] = writeBytes(b);
+    if (guarded(() => x.reply_bytes(id, p, l))) apply();
+  }
+  function replyStr(id, v) {
+    const [p, l] = writeStr(v);
+    if (guarded(() => x.reply_str(id, p, l))) apply();
+  }
+
+  // A fetch. Status 0: no response. Status 1: the timeout ran out.
+  function http(e, body) {
+    const opts = { method: e.method, headers: e.headers };
+    if (body != null && !(body instanceof Uint8Array && body.length === 0)) opts.body = body;
+    let timer = null;
+    let late = false;
+    if (e.timeout > 0) {
+      const c = new AbortController();
+      opts.signal = c.signal;
+      timer = setTimeout(() => ((late = true), c.abort()), e.timeout);
+    }
+    fetch(e.url, opts)
+      .then((r) => r.arrayBuffer().then((buf) => [r.status, [...r.headers.entries()], new Uint8Array(buf)]))
+      .then(
+        ([status, hs, b]) => (clearTimeout(timer), replyHttp(e.id, status, hs, b)),
+        () => (clearTimeout(timer), replyHttp(e.id, late ? 1 : 0, [], new Uint8Array())),
+      );
+  }
+
+  function digest(id, algorithm, data) {
+    crypto.subtle.digest(algorithm, data).then(
+      (buf) => replyBytes(id, new Uint8Array(buf)),
+      () => replyBytes(id, new Uint8Array()),
+    );
+  }
+
+  function dropKeyed(key) {
+    const t = keyed.get(key);
+    if (!t) return;
+    clearTimeout(t.handle);
+    keyed.delete(key);
+    x.drop_reply(t.id);
+  }
+
+  function dialog(selector) {
+    const el = document.querySelector(selector);
+    return el && typeof el.showModal === 'function' ? el : null;
+  }
+
+  function runEffects() {
+    for (const e of readEffects()) {
+      switch (e.code) {
+        case 1:
+          http(e, e.body);
+          break;
+        case 2: {
+          const f = files.get(e.file);
+          if (f) http(e, f);
+          else replyHttp(e.id, 0, [], new Uint8Array());
+          break;
+        }
+        case 3:
+          if (e.key === '') setTimeout(() => replyTime(e.id), e.ms);
+          else {
+            dropKeyed(e.key);
+            const handle = setTimeout(() => (keyed.delete(e.key), replyTime(e.id)), e.ms);
+            keyed.set(e.key, { handle, id: e.id });
+          }
+          break;
+        case 4:
+          dropKeyed(e.text);
+          break;
+        case 5:
+          digest(e.id, e.algorithm, e.data);
+          break;
+        case 6: {
+          const f = files.get(e.file);
+          if (f) f.arrayBuffer().then((buf) => digest(e.id, e.algorithm, buf), () => replyBytes(e.id, new Uint8Array()));
+          else replyBytes(e.id, new Uint8Array());
+          break;
+        }
+        case 7:
+          replyStr(e.id, currentUrl());
+          break;
+        case 8:
+          console.log(e.text);
+          break;
+        case 9:
+          location.assign(e.text);
+          break;
+        case 10:
+          history.pushState(null, '', e.text);
+          break;
+        case 11:
+          history.replaceState(null, '', e.text);
+          break;
+        case 12:
+          outPorts.get(e.name)?.(e.value);
+          break;
+        case 13: {
+          // The view can set `open` already (to keep the render law). Open it again as a modal.
+          const d = dialog(e.text);
+          if (d && !d.matches(':modal')) {
+            if (d.open) d.close();
+            d.showModal();
+          }
+          break;
+        }
+        case 14: {
+          const d = dialog(e.text);
+          if (d && d.open) d.close();
+          break;
+        }
+        case 15:
+          runTask(e.id);
+          break;
+        default:
+          console.error(`shpadoinkle: unknown effect ${e.code}`);
+      }
+    }
+  }
+
+  // ---- direct-style tasks (experimental) ----
+
+  const runTaskAsync = JSPI ? WebAssembly.promising(x.run_task) : null;
+  let tasks = Promise.resolve();
+  // Tasks not finished yet, for tests.
+  let pendingTasks = 0;
+
+  // Run task `id`, after the task before it. A waiting task keeps its frames
+  // on the shadow stack in linear memory, so two waiting tasks would overlap.
+  function runTask(id) {
+    if (!runTaskAsync) {
+      console.error('shpadoinkle: a direct-style task needs JSPI (WebAssembly.Suspending)');
+      x.drop_reply(id);
+      return;
+    }
+    pendingTasks++;
+    tasks = tasks
+      .then(() => runTaskAsync(id))
+      .then(
+        (ok) => {
+          if (ok && guarded(() => x.finish_task(id))) apply();
+        },
+        (err) => {
+          drainLog();
+          console.error('shpadoinkle: task failed', err);
+        },
+      )
+      .finally(() => pendingTasks--);
+  }
+
+  // The import of the wait: fetch, write the body with js_alloc, put [ptr, len] at `out`, give the status.
+  async function awaitHttp(mp, ml, up, ul, bp, bl, out) {
+    const method = str(mp, ml);
+    const url = str(up, ul);
+    const opts = { method };
+    if (bl > 0) opts.body = u8().slice(bp, bp + bl);
+    let status = 0;
+    let body = new Uint8Array();
+    try {
+      const r = await fetch(url, opts);
+      body = new Uint8Array(await r.arrayBuffer());
+      status = r.status;
+    } catch {}
+    const [p, l] = writeBytes(body);
+    new Uint32Array(x.memory.buffer, out, 2).set([p, l]);
+    return status;
+  }
+
+  function drainLog() {
+    const n = x.log_len();
+    if (n === 0) return;
+    const w = new Uint32Array(x.memory.buffer, x.log_ptr(), n);
+    for (let i = 0; i + 2 < n; i += 3) console.log(str(w[i], w[i + 1]));
+    x.log_clear();
+  }
+
+  function writeStr(s) {
+    const b = encoder.encode(s);
+    const p = x.js_alloc(b.length);
+    u8().set(b, p);
+    return [p, b.length];
+  }
+
+  // Call into the host. On a trap, show the crash message from the log.
+  function guarded(f) {
+    try {
+      return f();
+    } catch (e) {
+      drainLog();
+      throw e;
+    }
+  }
+
+  function onEvent(e) {
+    const type = e.type;
+    const found = [];
+    for (let n = e.target; n; n = n.parentNode) {
+      const h = n.__shp && n.__shp[type];
+      if (h) found.push(h);
+      if (n === root) break;
+    }
+    if (found.length === 0) return;
+    // Event data: the key name, the checked state of a checkbox, or the value of a field.
+    const t = e.target;
+    const data = t && t.type === 'file' ? fileData(t) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t && t.value != null ? String(t.value) : '';
+    for (const [block, handler] of found) {
+      const t0 = performance.now();
+      const [p, l] = writeStr(data);
+      if (guarded(() => x.dispatch(block, handler, p, l))) apply(t0);
+    }
+  }
+
+  // A picked file: id, size, mime and name, split by tabs. "" when no file.
+  function fileData(t) {
+    const f = t.files && t.files[0];
+    if (!f) return '';
+    const id = nextFile++;
+    files.set(id, f);
+    return `${id}\t${f.size}\t${f.type}\t${f.name}`;
+  }
+
+  function listen(type) {
+    if (listening.has(type)) return;
+    listening.add(type);
+    root.addEventListener(type, onEvent, true);
+  }
+
+  // ---- render law check ----
+
+  const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const escAttr = (t) => esc(t).replace(/"/g, '&quot;');
+
+  // A canonical form: comments dropped, adjacent texts joined, attributes sorted.
+  function canon(node) {
+    let out = '';
+    let text = '';
+    for (const c of node.childNodes) {
+      if (c.nodeType === 3) {
+        text += c.data;
+        continue;
+      }
+      if (c.nodeType !== 1) continue;
+      out += esc(text);
+      text = '';
+      const attrs = [...c.attributes].map((a) => `${a.name}="${escAttr(a.value)}"`).sort();
+      const tag = c.localName;
+      out += `<${[tag, ...attrs].join(' ')}>${canon(c.content ?? c)}</${tag}>`;
+    }
+    return out + esc(text);
+  }
+
+  function checkPromises() {
+    const p = x.debug_report?.() ?? 0;
+    if (p === 0) return;
+    const len = new Uint32Array(x.memory.buffer, p, 1)[0];
+    for (const line of str(p + 4, len).split('\n')) {
+      if (line === '') continue;
+      promises.push(line);
+      console.error(`shpadoinkle: ${line}`);
+    }
+  }
+
+  function checkLaw() {
+    const p = x.render_static();
+    const len = new Uint32Array(x.memory.buffer, p, 1)[0];
+    const t = document.createElement('template');
+    t.innerHTML = str(p + 4, len);
+    const want = canon(t.content);
+    const got = canon(root);
+    law.checks++;
+    if (want !== got) {
+      law.fails++;
+      law.first ??= { want, got };
+      console.error('shpadoinkle: render law broken', { want, got });
+    }
+  }
+
+  if (check) x.debug_on?.();
+  const [fp, fl] = writeStr(flags);
+  const t0 = performance.now();
+  guarded(() => x.start(fp, fl));
+  apply(t0);
+  return {
+    exports: x,
+    law,
+    promises,
+    stats,
+    hydration,
+    liveBlocks: () => x.live_blocks(),
+    dropped: () => x.stat_dropped(),
+    subs: () => subs.size,
+    tasks: () => pendingTasks,
+    sendPort,
+    onPort: (name, f) => outPorts.set(name, f),
+  };
+}

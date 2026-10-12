@@ -1,10 +1,13 @@
 //! Monorepo build. Steps:
-//!   zig build           build the Zig host into platform/platform/targets/wasm32/host.wasm
-//!   zig build apps      build every app to wasm (Joy examples, Joy test apps, apps/*)
-//!   zig build test      roc expects, then the platform's node harnesses
-//!   zig build e2e       the platform's browser suite (Playwright, headless Chromium)
+//!   zig build           build both Zig hosts into <platform>/targets/wasm32/host.wasm
+//!   zig build apps      build every app to wasm (Joy examples and test apps, shpadoinkle/examples, apps/*)
+//!   zig build test      roc expects, Zig unit tests, then the platform's node harnesses
+//!   zig build e2e       both browser suites, Joy then Shpadoinkle (Playwright, headless Chromium)
+//!   zig build e2e-shp   only the Shpadoinkle browser suite
+//!   zig build bench     js-framework-benchmark operations on both hosts (not part of e2e)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
-//! -De2e-port=<port>.
+//! -Dshp-release (Shpadoinkle examples without the render law check; e2e-shp needs the check),
+//! -De2e-port=<port>, -De2e-shp-port=<port>.
 
 const std = @import("std");
 
@@ -13,28 +16,61 @@ pub fn build(b: *std.Build) void {
     const small_buffers = b.option(bool, "small-buffers", "Tiny initial host buffers, so every render tests buffer growth") orelse false;
     const roc = b.option([]const u8, "roc", "Path to the roc compiler") orelse "tools/roc/roc";
     const e2e_port = b.option([]const u8, "e2e-port", "Port of the dev server for zig build e2e") orelse "8787";
+    const e2e_shp_port = b.option([]const u8, "e2e-shp-port", "Port of the Shpadoinkle dev server for zig build e2e") orelse "8788";
+    const shp_release = b.option(bool, "shp-release", "Build the Shpadoinkle examples without the render law check (no static render)") orelse false;
+    const shp_flavor: []const u8 = if (shp_release) "release" else "";
 
     // Host: one relocatable wasm object that roc links with each app.
     const options = b.addOptions();
     options.addOption(bool, "small_buffers", small_buffers);
+    const wasm = b.resolveTargetQuery(.{
+        .cpu_arch = .wasm32,
+        .os_tag = .freestanding,
+        .cpu_features_add = std.Target.wasm.featureSet(&.{.simd128}),
+    });
+    // Code shared by both hosts: allocator, canary, Roc callbacks, buffers, interning, LIS.
+    const hostlib = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = wasm, .optimize = .ReleaseSmall, .pic = true });
+    const options_mod = options.createModule();
+    hostlib.addImport("build_options", options_mod);
     const host_mod = b.createModule(.{
         .root_source_file = b.path("platform/host/host.zig"),
-        .target = b.resolveTargetQuery(.{
-            .cpu_arch = .wasm32,
-            .os_tag = .freestanding,
-            .cpu_features_add = std.Target.wasm.featureSet(&.{.simd128}),
-        }),
+        .target = wasm,
         .optimize = .ReleaseSmall,
         .pic = true,
     });
-    host_mod.addOptions("build_options", options);
+    host_mod.addImport("build_options", options_mod);
+    host_mod.addImport("hostlib", hostlib);
     const host = b.addObject(.{ .name = "host", .root_module = host_mod });
     host.link_function_sections = true;
     host.link_data_sections = true;
     const place_host = b.addUpdateSourceFiles();
     place_host.addCopyFileToSource(host.getEmittedBin(), "platform/platform/targets/wasm32/host.wasm");
-    const host_step = b.step("host", "Build the Zig host into platform/platform/targets/wasm32/host.wasm");
+    const host_step = b.step("host", "Build both hosts into <platform>/targets/wasm32/host.wasm");
     host_step.dependOn(&place_host.step);
+
+    // Block host of the Shpadoinkle platform (shpadoinkle/), in two builds: the
+    // check host with the debug check of the conventions (docs 6.7), and the
+    // release host without it. The release platform (release.roc, made here from
+    // main.roc) links the release host and has no static render.
+    const place_shp = b.addUpdateSourceFiles();
+    for ([_]bool{ true, false }) |debug| {
+        const shp_options = b.addOptions();
+        shp_options.addOption(bool, "debug", debug);
+        const shp_mod = b.createModule(.{
+            .root_source_file = b.path("shpadoinkle/host/host.zig"),
+            .target = wasm,
+            .optimize = .ReleaseSmall,
+            .pic = true,
+        });
+        shp_mod.addImport("hostlib", hostlib);
+        shp_mod.addImport("shp_options", shp_options.createModule());
+        const shp_host = b.addObject(.{ .name = "host", .root_module = shp_mod });
+        shp_host.link_function_sections = true;
+        shp_host.link_data_sections = true;
+        place_shp.addCopyFileToSource(shp_host.getEmittedBin(), if (debug) "shpadoinkle/platform/targets/wasm32/host.wasm" else "shpadoinkle/platform/targets/release/wasm32/host.wasm");
+    }
+    place_shp.addBytesToSource(releasePlatform(b), "shpadoinkle/platform/release.roc");
+    host_step.dependOn(&place_shp.step);
     b.getInstallStep().dependOn(host_step);
 
     // Apps. The lists come from the directories, so new apps need no edit here.
@@ -43,18 +79,55 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "platform/examples", "platform/tests/apps" }) |dir| {
         for (rocFiles(b, dir)) |name| {
             const stem = name[0 .. name.len - ".roc".len];
-            addApp(b, apps_step, host_step, roc, opt, b.fmt("{s}/{s}", .{ dir, name }), b.fmt("{s}/{s}.wasm", .{ joy_out, stem }));
+            _ = addApp(b, apps_step, host_step, roc, opt, b.fmt("{s}/{s}", .{ dir, name }), b.fmt("{s}/{s}.wasm", .{ joy_out, stem }), "");
         }
     }
-    addApp(b, apps_step, host_step, roc, opt, "platform/examples/todomvc/app.roc", b.fmt("{s}/todomvc.wasm", .{joy_out}));
+    _ = addApp(b, apps_step, host_step, roc, opt, "platform/examples/todomvc/app.roc", b.fmt("{s}/todomvc.wasm", .{joy_out}), "");
+    // Shpadoinkle examples: shpadoinkle/examples/*.roc and shpadoinkle/examples/<name>/app.roc.
+    const shp_out = b.fmt("shpadoinkle/build/{s}", .{opt});
+    for (rocFiles(b, "shpadoinkle/examples")) |name| {
+        const stem = name[0 .. name.len - ".roc".len];
+        _ = addApp(b, apps_step, host_step, roc, opt, b.fmt("shpadoinkle/examples/{s}", .{name}), b.fmt("{s}/{s}.wasm", .{ shp_out, stem }), shp_flavor);
+    }
+    for (subDirs(b, "shpadoinkle/examples")) |app| {
+        const wasm_out = b.fmt("{s}/{s}.wasm", .{ shp_out, app });
+        const build_app = addApp(b, apps_step, host_step, roc, opt, b.fmt("shpadoinkle/examples/{s}/app.roc", .{app}), wasm_out, shp_flavor);
+        // A page with the marker <!--ssr--> gets the static render of its app (hydration, docs 11.7).
+        const page = b.root.root_dir.handle.readFileAlloc(b.graph.io, b.fmt("shpadoinkle/examples/{s}/www/index.html", .{app}), b.allocator, .limited(1 << 20)) catch continue;
+        if (std.mem.indexOf(u8, page, "<!--ssr-->") == null) continue;
+        const prerender = b.addSystemCommand(&.{ "node", "scripts/prerender.mjs", wasm_out, b.fmt("{s}/{s}.html", .{ shp_out, app }) });
+        prerender.has_side_effects = true;
+        prerender.step.dependOn(&build_app.step);
+        apps_step.dependOn(&prerender.step);
+    }
     for (subDirs(b, "apps")) |app| {
-        addApp(b, apps_step, host_step, roc, opt, b.fmt("apps/{s}/app.roc", .{app}), b.fmt("apps/{s}/www/app.wasm", .{app}));
+        _ = addApp(b, apps_step, host_step, roc, opt, b.fmt("apps/{s}/app.roc", .{app}), b.fmt("apps/{s}/www/app.wasm", .{app}), "");
     }
 
     // Tests: roc expects of the platform and the package, then the node harnesses.
     const test_step = b.step("test", "Run roc expects and the platform's node harnesses");
     const roc_test_platform = b.addSystemCommand(&.{ roc, "test", "platform/platform/main.roc" });
     const roc_test_package = b.addSystemCommand(&.{ roc, "test", "package/main.roc" });
+    const roc_test_shp = b.addSystemCommand(&.{ roc, "test", "shpadoinkle/platform/main.roc" });
+    roc_test_shp.has_side_effects = true;
+    test_step.dependOn(&roc_test_shp.step);
+    // Zig unit tests of the shared host code and the block host, on the build machine.
+    const native = b.graph.host;
+    const hostlib_native = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = native });
+    hostlib_native.addImport("build_options", options_mod);
+    const keyed_test = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("shpadoinkle/host/keyed.zig"),
+        .target = native,
+        .imports = &.{.{ .name = "hostlib", .module = hostlib_native }},
+    }) });
+    const compile_test = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("shpadoinkle/host/compile.zig"),
+        .target = native,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(compile_test).step);
+    const hostlib_test = b.addTest(.{ .root_module = hostlib_native });
+    test_step.dependOn(&b.addRunArtifact(keyed_test).step);
+    test_step.dependOn(&b.addRunArtifact(hostlib_test).step);
     const harness = b.addSystemCommand(&.{ "node", "--test", "tests/check_*.mjs" });
     harness.setCwd(b.path("platform"));
     harness.setEnvironmentVariable("JOY_OPT", opt);
@@ -77,14 +150,51 @@ pub fn build(b: *std.Build) void {
     const e2e = b.addSystemCommand(&.{ "scripts/e2e.sh", roc, opt, e2e_port });
     e2e.has_side_effects = true;
     e2e.step.dependOn(apps_step);
-    b.step("e2e", "Run the platform's browser suite in headless Chromium").dependOn(&e2e.step);
+    // Then the block host's suite: shpadoinkle/tests/e2e/ and shpadoinkle/examples/*/tests/.
+    // It runs after the Joy suite, never at the same time.
+    const e2e_shp = addShpE2e(b, roc, opt, e2e_shp_port, apps_step);
+    e2e_shp.step.dependOn(&e2e.step);
+    const e2e_step = b.step("e2e", "Run both browser suites in headless Chromium, one after the other");
+    e2e_step.dependOn(&e2e.step);
+    e2e_step.dependOn(&e2e_shp.step);
+    b.step("e2e-shp", "Run only the Shpadoinkle browser suite").dependOn(&addShpE2e(b, roc, opt, e2e_shp_port, apps_step).step);
+
+    // Benchmark: the same ports as the browser suites, so never at the same time as e2e.
+    const bench = b.addSystemCommand(&.{ "scripts/bench.sh", opt, e2e_port, e2e_shp_port });
+    bench.has_side_effects = true;
+    bench.step.dependOn(apps_step);
+    b.step("bench", "Time js-framework-benchmark operations on the Joy host and the block host").dependOn(&bench.step);
 }
 
-fn addApp(b: *std.Build, apps_step: *std.Build.Step, host_step: *std.Build.Step, roc: []const u8, opt: []const u8, src: []const u8, out: []const u8) void {
-    const run = b.addSystemCommand(&.{ "scripts/roc-build-app.sh", roc, opt, src, out });
+fn addShpE2e(b: *std.Build, roc: []const u8, opt: []const u8, port: []const u8, apps_step: *std.Build.Step) *std.Build.Step.Run {
+    const run = b.addSystemCommand(&.{ "scripts/e2e-shp.sh", roc, opt, port });
+    run.has_side_effects = true;
+    run.step.dependOn(apps_step);
+    return run;
+}
+
+fn addApp(b: *std.Build, apps_step: *std.Build.Step, host_step: *std.Build.Step, roc: []const u8, opt: []const u8, src: []const u8, out: []const u8, flavor: []const u8) *std.Build.Step.Run {
+    const run = b.addSystemCommand(&.{ "scripts/roc-build-app.sh", roc, opt, src, out, flavor });
     run.has_side_effects = true;
     run.step.dependOn(host_step);
     apps_step.dependOn(&run.step);
+    return run;
+}
+
+/// The release platform: main.roc with the release host and the release `law` package.
+fn releasePlatform(b: *std.Build) []const u8 {
+    b.graph.poisonCache();
+    const src = b.root.root_dir.handle.readFileAlloc(b.graph.io, "shpadoinkle/platform/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read shpadoinkle/platform/main.roc");
+    var out: []const u8 = src;
+    for ([_][2][]const u8{
+        .{ "inputs_dir: \"targets/\"", "inputs_dir: \"targets/release/\"" },
+        .{ "law: \"../law/check/main.roc\"", "law: \"../law/release/main.roc\"" },
+        .{ "\"debug_on\", \"debug_report\", ", "" },
+    }) |r| {
+        if (std.mem.indexOf(u8, out, r[0]) == null) @panic("shpadoinkle/platform/main.roc changed: update releasePlatform in build.zig");
+        out = std.mem.replaceOwned(u8, b.allocator, out, r[0], r[1]) catch @panic("OOM");
+    }
+    return b.fmt("# Generated by build.zig from main.roc. Do not edit. The release build of an\n# app (-Dshp-release): the release host and no static render.\n{s}", .{out});
 }
 
 /// Names of the `.roc` files directly in `dir`, sorted.

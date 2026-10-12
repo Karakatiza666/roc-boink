@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Shpadoinkle hydration</title>
+  <style>body { font: 20px sans-serif; padding: 20px } button { font-size: 20px; margin: 0 8px }</style>
+</head>
+<body>
+  <!-- serve.mjs puts the static render of the view (shpadoinkle/build/<opt>/hydrate.html) at the marker. -->
+  <div id="app"><!--ssr--></div>
+  <script>
+    // For the test: the server nodes before the runtime starts. ?mangle removes
+    // one, so the server HTML does not match and the runtime mounts from the templates.
+    const root = document.getElementById('app');
+    if (location.search.includes('mangle')) root.querySelector('#pair')?.remove();
+    window.serverNodes = [...root.querySelectorAll('*')];
+    window.serverText = root.querySelector('#hello')?.firstChild ?? null;
+  </script>
+  <script type="module">
+    import { mount } from './runtime.js';
+
+    // Hydrate: adopt the server nodes. ?nohydrate mounts from the templates.
+    // Check mode compares the live DOM with the static render after each update.
+    window.app = await mount({
+      wasm: './app.wasm',
+      root: document.getElementById('app'),
+      flags: '',
+      check: !location.search.includes('nocheck'),
+      hydrate: !location.search.includes('nohydrate'),
+    });
+  </script>
+</body>
+</html>

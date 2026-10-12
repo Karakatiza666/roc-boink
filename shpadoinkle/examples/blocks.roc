@@ -1,0 +1,110 @@
+app [Model, init!, view] {
+	pf: platform "../platform/main.roc",
+	shp: "../../package/core.roc",
+}
+
+import shp.Html exposing [el, text, text_of, attr, class, class_of, style_of, bool_of, prop_of, on_click, on_click_with, on_click_remove, on_click_at, on_input_at, each, show, switch, focus_keyed]
+import shp.Lens
+import shp.Ctx
+
+# A test app for the block host (shpadoinkle/tests/e2e/blocks_test.roc): keyed
+# reorder, nested `each`, `show`, `switch`, `focus_keyed`, styles, boolean
+# attributes, a `Ctx` reply that goes to a moved or removed item, and a quiet
+# write (`on_input_at`) that does not visit the items.
+Item : { id : Str, n : I64, tags : List(Str) }
+
+Model : { items : List(Item), next : U64, on : Bool, mode : Str, a : I64, b : I64, color : Str, note : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	items: [0, 1, 2, 3].map(|i| new_item(i)),
+	next: 4,
+	on: Bool.True,
+	mode: "a",
+	a: 0,
+	b: 0,
+	color: "red",
+	note: "",
+}
+
+new_item : U64 -> Item
+new_item = |i| { id: "i${i.to_str()}", n: 0, tags: ["t${i.to_str()}", "u${i.to_str()}"] }
+
+items_lens : Lens(Model, List(Item))
+items_lens = Lens.new(|m| m.items, |m, f| { ..m, items: f(m.items) })
+
+note_lens : Lens(Model, Str)
+note_lens = Lens.new(|m| m.note, |m, f| { ..m, note: f(m.note) })
+
+n_lens : Lens(Item, I64)
+n_lens = Lens.new(|i| i.n, |i, f| { ..i, n: f(i.n) })
+
+tags_lens : Lens(Item, List(Str))
+tags_lens = Lens.new(|i| i.tags, |i, f| { ..i, tags: f(i.tags) })
+
+item_view : Html(Item)
+item_view =
+	el(
+		"li",
+		[class_of(|i| if i.n > 0 "pos" else "zero")],
+		[
+			text_of(|i| "${i.id}:${i.n.to_str()}"),
+			el("button", [class("inc"), on_click(|i| { ..i, n: i.n + 1 })], [text("+")]),
+			el("button", [class("del"), on_click_remove({})], [text("x")]),
+			# A quiet write in an item: the item around it still refreshes.
+			el("button", [class("ten"), on_click_at(n_lens, |n| n + 10)], [text("+10")]),
+			el(
+				"button",
+				[
+					class("slow"),
+					on_click_with(
+						|i, ctx| {
+							ctx.after!(300, |j| { ..j, n: j.n + 100 })
+							i
+						},
+					),
+				],
+				[text("slow")],
+			),
+			el("span", [], [each(tags_lens, |t| t, el("b", [], [text_of(|t| t)]))]),
+		],
+	)
+
+counter : Str -> Html(I64)
+counter = |name| el("button", [attr("id", name), on_click(|n| n + 1)], [text_of(|n| "${name}=${n.to_str()}")])
+
+branch : Str -> Html(Model)
+branch = |key|
+	if key == "a" {
+		el("i", [], [text("mode a")])
+	} else if key == "b" {
+		el("em", [], [text_of(|m| "mode b, ${m.items.len().to_str()} items")])
+	} else {
+		text("mode c")
+	}
+
+button : Str, (Model -> Model) -> Html(Model)
+button = |id, f| el("button", [attr("id", id), on_click(f)], [text(id)])
+
+view : Html(Model)
+view =
+	el(
+		"div",
+		[],
+		[
+			button("reverse", |m| { ..m, items: m.items.rev() }),
+			button("rotate", |m| { ..m, items: m.items.take_last(1).concat(m.items.drop_last(1)) }),
+			button("add", |m| { ..m, items: m.items.append(new_item(m.next)), next: m.next + 1 }),
+			button("drop", |m| { ..m, items: m.items.drop_first(1) }),
+			button("toggle", |m| { ..m, on: !m.on }),
+			button("mode", |m| { ..m, mode: if m.mode == "a" "b" else if m.mode == "b" "c" else "a" }),
+			button("paint", |m| { ..m, color: if m.color == "red" "blue" else "red" }),
+			el("ul", [], [each(items_lens, |i| i.id, item_view)]),
+			show(|m| m.on, el("p", [attr("id", "shown")], [text_of(|m| "count ${m.items.len().to_str()}")])),
+			switch(|m| m.mode, branch),
+			focus_keyed("a", Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) }), counter("a")),
+			focus_keyed("b", Lens.new(|m| m.b, |m, f| { ..m, b: f(m.b) }), counter("b")),
+			el("div", [attr("id", "styled"), style_of("color", |m| m.color), style_of("width", |_| "10px"), bool_of("hidden", |m| !m.on)], []),
+			el("input", [attr("id", "note"), prop_of("value", |m| m.note), on_input_at(note_lens, |v, _| v)], []),
+		],
+	)
