@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Download the pinned toolchain into tools/ (Linux x86_64 and arm64).
 #   tools/zig  Zig 0.17.0, builds the platform host
-#   tools/roc  Roc nightly 2026-10-06-c34079d, the version Joy 0.34 pins
+#   tools/roc  Roc nightly 2026-10-11-7d256b9 (Joy 0.34 pins 2026-10-06-c34079d)
 #   tools/playwright, tools/ms-playwright  Playwright and its headless Chromium,
 #              for `zig build e2e` only (skipped when npm is missing)
 set -euo pipefail
 ZIG_VERSION=0.17.0
-ROC_NIGHTLY=2026-10-06-c34079d
+ROC_NIGHTLY=2026-10-11-7d256b9
 PLAYWRIGHT_VERSION=1.64.0
 root=$(cd "$(dirname "$0")/.." && pwd)
 arch=$(uname -m)

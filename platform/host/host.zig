@@ -278,8 +278,9 @@ fn writeStackCanary() void {
     var probe: u32 = 0;
     std.mem.doNotOptimizeAway(&probe);
     const top = @intFromPtr(&probe);
-    if (top < STACK_SIZE) return;
-    const base = alignUp(top - STACK_SIZE + CANARY_MARGIN, 16);
+    // Data first: the stack ends STACK_SIZE below the top. Stack first: it ends at 0.
+    const floor = if (top > STACK_SIZE) top - STACK_SIZE else 0;
+    const base = alignUp(floor + CANARY_MARGIN, 16);
     CANARY_BASE = base;
     STACK_LIMIT = base + CANARY_BYTES;
     var p = base;

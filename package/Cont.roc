@@ -22,8 +22,8 @@ Cont(a) := [
 	set = |value| Pure(|_| value)
 
 	## Leave the state as it is.
-	keep : Cont(a)
-	keep = Pure(|state| state)
+	keep : {} -> Cont(a)
+	keep = |{}| Pure(|state| state)
 
 	## Apply a continuation to the state. This is the whole `update` function.
 	run : Cont(a), a -> (a, List(Effect.Effect(Cont(a))))

@@ -16,6 +16,9 @@ This directory is a fork of [niclas-ahden/joy](https://github.com/niclas-ahden/j
 | Build and test driven by the root `build.zig` | Replaces `build.roc`, `tests.roc`, `watch.roc`, `bundle.roc`, `e2e.roc` and their helpers `Args.roc`, `Util.roc` (they need rustc). `scripts/e2e.sh` replaces `e2e.roc` |
 | Playwright 1.64.0 and its headless Chromium in `tools/` | Installed by `scripts/fetch-tools.sh`. Upstream got them from the nix devShell |
 | Removed `.github/`, `flake.nix`, `flake.lock` | Not used in this monorepo |
+| Roc nightly `2026-10-11-7d256b9`, not the `2026-10-06-c34079d` that `README.md` names | Latest nightly. The generated ABI is the same |
+| basic-cli 0.29.0, not 0.28.0, in the e2e tests and the todomvc scripts | 0.28.0 does not type-check on nightly 2026-10-11 |
+| Stack canary also works when the linker puts the stack first (`host/host.zig`, `writeStackCanary`) | The 2026-10-11 linker puts the stack at address 0 and the data after it. The old floor sum underflowed and no canary was written |
 
 ## Not wired yet
 

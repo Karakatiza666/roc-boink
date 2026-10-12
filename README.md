@@ -20,7 +20,7 @@ The design, including the plan for signal-style reactivity, is in [docs/ROC_SHPA
 Requirements: Linux (x86_64 or arm64), `curl`, `python3`, Node 22 or later. `npm` for the browser suite only.
 
 ```sh
-scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-10-06, Playwright 1.64.0 and Chromium into tools/
+scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-10-11, Playwright 1.64.0 and Chromium into tools/
 ```
 
 ## Build and test
