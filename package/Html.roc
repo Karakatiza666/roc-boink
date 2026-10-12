@@ -18,8 +18,8 @@ Html(s) := [
 	## The host refreshes the old and the new selected item when the key changes.
 	EachSel(Out.Keys(s), Out.Text(s), Html(s)),
 
-	## Flag hole and the part to show when it is true.
-	Show(Out.Flag(s), Html(s)),
+	## Flag hole ("" is false) and the part to show when it is true.
+	Show(Out.Text(s), Html(s)),
 
 	## Key hole and the branch for each key. The host keeps one template for each key.
 	Switch(Out.Text(s), (Str -> Html(s))),
@@ -27,7 +27,7 @@ Html(s) := [
 	## A `focus_keyed` scope. Scopes with a different key are disjoint.
 	Keyed(Str, Html(s)),
 
-	## A subscription: source kind, argument, handler (an `On` or `OnWith` attribute).
+	## A subscription: source kind, argument, handler (an `On` attribute).
 	## It runs while its block is mounted. Kinds: "every", "window", "key", "port", "url".
 	Sub(Str, Str, Attr(s)),
 ].{
@@ -73,35 +73,35 @@ Html(s) := [
 	text_of = |f| TextOf(str_fn(f))
 
 	class_of : (s -> Str) -> Attr(s)
-	class_of = |f| AttrOf("class", str_fn(f))
+	class_of = |f| Hole(11, "class", str_fn(f))
 
 	attr_of : Str, (s -> Str) -> Attr(s)
-	attr_of = |name, f| AttrOf(name, str_fn(f))
+	attr_of = |name, f| Hole(11, name, str_fn(f))
 
 	## A DOM property, for example `value`. The static backend writes it as an attribute.
 	prop_of : Str, (s -> Str) -> Attr(s)
-	prop_of = |name, f| PropOf(name, str_fn(f))
+	prop_of = |name, f| Hole(12, name, str_fn(f))
 
 	## A boolean attribute, for example `checked`.
 	bool_of : Str, (s -> Bool) -> Attr(s)
-	bool_of = |name, f| BoolOf(name, |s, _, _| f(s))
+	bool_of = |name, f| Hole(13, name, flag_fn(f))
 
 	## One style property. All style properties of an element go in one `style` attribute.
 	style_of : Str, (s -> Str) -> Attr(s)
-	style_of = |name, f| StyleOf(name, str_fn(f))
+	style_of = |name, f| Hole(14, name, str_fn(f))
 
 	## A handler for `event`. It gets the event data (input value, key name).
 	on : Str, (Str, s -> s) -> Attr(s)
-	on = |event, k| On(event, 0, |s, _, _, ev| k(ev, s))
+	on = |event, k| On(event, 0, Pure(|s, _, _, ev| k(ev, s)))
 
 	on_click : (s -> s) -> Attr(s)
-	on_click = |k| On("click", 0, |s, _, _, _| k(s))
+	on_click = |k| On("click", 0, Pure(|s, _, _, _| k(s)))
 
 	on_dblclick : (s -> s) -> Attr(s)
-	on_dblclick = |k| On("dblclick", 0, |s, _, _, _| k(s))
+	on_dblclick = |k| On("dblclick", 0, Pure(|s, _, _, _| k(s)))
 
 	on_blur : (s -> s) -> Attr(s)
-	on_blur = |k| On("blur", 0, |s, _, _, _| k(s))
+	on_blur = |k| On("blur", 0, Pure(|s, _, _, _| k(s)))
 
 	## The handler gets the new value of the field.
 	on_input : (Str, s -> s) -> Attr(s)
@@ -113,19 +113,22 @@ Html(s) := [
 
 	## A handler that can start effects through the Ctx.
 	on_with : Str, (Str, s, Ctx(s) => s) -> Attr(s)
-	on_with = |event, h!| OnWith(event, |s, _, _, ev, ctx| h!(ev, s, ctx))
+	on_with = |event, h!| On(event, 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx)))
 
 	on_click_with : (s, Ctx(s) => s) -> Attr(s)
-	on_click_with = |h!| OnWith("click", |s, _, _, _, ctx| h!(s, ctx))
+	on_click_with = |h!| On("click", 0, With(|s, _, _, _, ctx| h!(s, ctx)))
 
 	## Experimental (docs 11.8): a click starts a direct-style task (`Ctx.spawn!`).
 	on_click_await : (Await => (s -> s)) -> Attr(s)
-	on_click_await = |task!| OnWith(
+	on_click_await = |task!| On(
 		"click",
-		|s, _, _, _, ctx| {
-			ctx.spawn!(task!)
-			s
-		},
+		0,
+		With(
+			|s, _, _, _, ctx| {
+				ctx.spawn!(task!)
+				s
+			},
+		),
 	)
 
 	## Remove the item of the nearest `each` when `p` is true. Outside an `each` it does nothing.
@@ -150,7 +153,7 @@ Html(s) := [
 	## than the items around the handler. Then the refresh does not call the
 	## keys holes and does not visit the other `each` items (6.6).
 	on_at : Lens(s, a), Str, (Str, a -> a) -> Attr(s)
-	on_at = |lens, event, k| On(event, 2, |s, _, _, ev| lens.modify(s, |a| k(ev, a)))
+	on_at = |lens, event, k| On(event, 2, Pure(|s, _, _, ev| lens.modify(s, |a| k(ev, a))))
 
 	## `on_input` that writes only the part behind `lens` (see `on_at`).
 	on_input_at : Lens(s, a), (Str, a -> a) -> Attr(s)
@@ -165,11 +168,11 @@ Html(s) := [
 	## write the model outside the items. The refresh mounts the new items and
 	## does not call the holes of the kept items (4.6).
 	on_shape : Str, (Str, s -> s) -> Attr(s)
-	on_shape = |event, k| On(event, 4, |s, _, _, ev| k(ev, s))
+	on_shape = |event, k| On(event, 4, Pure(|s, _, _, ev| k(ev, s)))
 
 	## `on_click` that changes no item that stays in a list (see `on_shape`).
 	on_click_shape : (s -> s) -> Attr(s)
-	on_click_shape = |k| On("click", 4, |s, _, _, _| k(s))
+	on_click_shape = |k| On("click", 4, Pure(|s, _, _, _| k(s)))
 
 	## In an item of an `each_sel`: on `event`, make this item the selected one.
 	## Only the old and the new selected item refresh.
@@ -242,7 +245,7 @@ Html(s) := [
 
 	## Show `child` only when `f` is true.
 	show : (s -> Bool), Html(s) -> Html(s)
-	show = |f, child| Show(|s, _, _| f(s), child)
+	show = |f, child| Show(flag_fn(f), child)
 
 	## Pick a branch by key. `branch` runs one time for each key.
 	switch : (s -> Str), (Str -> Html(s)) -> Html(s)
@@ -258,7 +261,7 @@ Html(s) := [
 			}
 		over = |s, _, _, f| lens.modify(s, |t| t.map_ok(f))
 		z = { get, over, take!: shared_take(get), put: over_put(over), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass) }
-		Show(|s, _, _| lens.read(s).is_ok(), lift(child, z))
+		Show(flag_fn(|s| lens.read(s).is_ok()), lift(child, z))
 	}
 
 	## A key event of a keyboard subscription. `key` is the logical key ("a",
@@ -270,18 +273,18 @@ Html(s) := [
 
 	## Run `k` each `ms` milliseconds while this node is mounted. `k` gets the time in ms since the Unix epoch.
 	every : U64, (I64, s -> s) -> Html(s)
-	every = |ms, k| Sub("every", ms.to_str(), On("every", 0, |s, _, _, ev| k(I64.from_str(ev) ?? 0, s)))
+	every = |ms, k| Sub("every", ms.to_str(), On("every", 0, Pure(|s, _, _, ev| k(I64.from_str(ev) ?? 0, s))))
 
 	## Listen to `event` on the window while this node is mounted. `k` gets the key name of a key event, else "".
 	on_window : Str, (Str, s -> s) -> Html(s)
-	on_window = |event, k| Sub("window", event, On(event, 0, |s, _, _, ev| k(ev, s)))
+	on_window = |event, k| Sub("window", event, On(event, 0, Pure(|s, _, _, ev| k(ev, s))))
 
 	## A document key subscription for `event` ("keydown" or "keyup"). An empty
 	## `keys` list matches all keys. With `prevent`, the browser default of a matched key does not run.
 	keyboard : Str, List(Str), Bool, (Html.KeyEvent, s -> s) -> Html(s)
 	keyboard = |event, keys, prevent, k| {
 		arg = Str.join_with([event, if prevent "1" else "0"].concat(keys), "\n")
-		Sub("key", arg, On(event, 0, |s, _, _, ev| k(key_event(ev), s)))
+		Sub("key", arg, On(event, 0, Pure(|s, _, _, ev| k(key_event(ev), s))))
 	}
 
 	## All keydown events of the document.
@@ -290,23 +293,23 @@ Html(s) := [
 
 	## Values that JS sends to port `name` (`app.sendPort`).
 	on_port : Str, (Str, s -> s) -> Html(s)
-	on_port = |name, k| Sub("port", name, On(name, 0, |s, _, _, ev| k(ev, s)))
+	on_port = |name, k| Sub("port", name, On(name, 0, Pure(|s, _, _, ev| k(ev, s))))
 
 	## Like `on_port`, with a Ctx.
 	on_port_with : Str, (Str, s, Ctx(s) => s) -> Html(s)
-	on_port_with = |name, h!| Sub("port", name, OnWith(name, |s, _, _, ev, ctx| h!(ev, s, ctx)))
+	on_port_with = |name, h!| Sub("port", name, On(name, 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx))))
 
 	## Back and forward in the browser history. `k` gets the new URL (path, query and fragment).
 	on_url_change : (Str, s -> s) -> Html(s)
-	on_url_change = |k| Sub("url", "", On("url", 0, |s, _, _, ev| k(ev, s)))
+	on_url_change = |k| Sub("url", "", On("url", 0, Pure(|s, _, _, ev| k(ev, s))))
 
 	## The file picked in a file input.
 	on_file : (Html.FileInfo, s -> s) -> Attr(s)
-	on_file = |k| On("change", 0, |s, _, _, ev| k(file_info(ev), s))
+	on_file = |k| On("change", 0, Pure(|s, _, _, ev| k(file_info(ev), s)))
 
 	## Like `on_file`, with a Ctx.
 	on_file_with : (Html.FileInfo, s, Ctx(s) => s) -> Attr(s)
-	on_file_with = |h!| OnWith("change", |s, _, _, ev, ctx| h!(file_info(ev), s, ctx))
+	on_file_with = |h!| On("change", 0, With(|s, _, _, ev, ctx| h!(file_info(ev), s, ctx)))
 
 	## Static backend: the reference meaning of a view.
 	render : Html(s), s -> Str
@@ -449,6 +452,11 @@ over_put = |over| |s, env, d, a| over(s, env, d, |_| a)
 str_fn : (s -> Str) -> Out.Text(s)
 str_fn = |f| |s, _, _| f(s)
 
+# A flag is a text hole: "1" for true, "" for false. So flags and texts are
+# one function type, with one call site and one lift (docs 7.2).
+flag_fn : (s -> Bool) -> Out.Text(s)
+flag_fn = |f| |s, _, _| if f(s) "1" else ""
+
 item_at : List(a), U64 -> a
 item_at = |xs, i|
 	match xs.get(i) {
@@ -475,9 +483,6 @@ update_at = |xs, i, f|
 
 lift_text : Out.Text(a), Zoom(s, a) -> Out.Text(s)
 lift_text = |f, z| |s, env, d| f((z.get)(s, env, d), env, d + z.step)
-
-lift_flag : Out.Flag(a), Zoom(s, a) -> Out.Flag(s)
-lift_flag = |f, z| |s, env, d| f((z.get)(s, env, d), env, d + z.step)
 
 lift_keys : Out.Keys(a), Zoom(s, a) -> Out.Keys(s)
 lift_keys = |f, z| |s, env, d| f((z.get)(s, env, d), env, d + z.step)
@@ -509,25 +514,22 @@ lift_attr : Attr(a), Zoom(s, a) -> Attr(s)
 lift_attr = |attr, z|
 	match attr {
 		Static(n, v) => Static(n, v)
-		AttrOf(n, h) => AttrOf(n, lift_text(h, z))
-		PropOf(n, h) => PropOf(n, lift_text(h, z))
-		BoolOf(n, h) => BoolOf(n, lift_flag(h, z))
-		StyleOf(n, h) => StyleOf(n, lift_text(h, z))
-		On(e, m, k) => On(e, m, lift_fn(k, z))
-		OnWith(e, k) => OnWith(e, lift_act_with(k, z))
+		Hole(k, n, h) => Hole(k, n, lift_text(h, z))
+		On(e, m, Pure(k)) => On(e, m, Pure(lift_fn(k, z)))
+		On(e, m, With(k)) => On(e, m, With(lift_act_with(k, z)))
 		RemoveIf(e, p) =>
 			match z.drop {
-				Ok(dw) => On(e, 0, |s, env, d, ev| dw(s, env, d, |x| p(x, env, d + z.step, ev)))
+				Ok(dw) => On(e, 0, Pure(|s, env, d, ev| dw(s, env, d, |x| p(x, env, d + z.step, ev))))
 				Err(Pass) => RemoveIf(e, |s, env, d, ev| p((z.get)(s, env, d), env, d + z.step, ev))
 			}
 		OnList(e, f) =>
 			match z.list {
-				Ok(lw) => On(e, 1, |s, env, d, ev| lw(s, env, d, |i, xs| f(ev, i, xs)))
+				Ok(lw) => On(e, 1, Pure(|s, env, d, ev| lw(s, env, d, |i, xs| f(ev, i, xs))))
 				Err(Pass) => crash "on_list is not in the item template of an each (each_sel has none)"
 			}
 		Select(e) =>
 			match z.select {
-				Ok(sw) => On(e, 3, |s, env, d, _| sw(s, env, d))
+				Ok(sw) => On(e, 3, Pure(|s, env, d, _| sw(s, env, d)))
 				Err(Pass) => Select(e)
 			}
 	}
@@ -541,7 +543,7 @@ lift = |node, z|
 		El(tag, attrs, cs) => El(tag, attrs.map(|a| lift_attr(a, z)), cs.map(|c| lift(c, z)))
 		Each(keys, item) => Each(lift_keys(keys, z), lift(item, z))
 		EachSel(keys, sel, item) => EachSel(lift_keys(keys, z), lift_text(sel, z), lift(item, z))
-		Show(f, c) => Show(lift_flag(f, z), lift(c, z))
+		Show(f, c) => Show(lift_text(f, z), lift(c, z))
 		Switch(k, branch) => Switch(lift_text(k, z), |key| lift(branch(key), z))
 		Keyed(key, c) => Keyed(key, lift(c, z))
 		Sub(kind, arg, a) => Sub(kind, arg, lift_attr(a, z))
@@ -554,59 +556,64 @@ lift = |node, z|
 # listed first, then called in one `map`.
 render_at : Html(s), s, List(U64) -> Str
 render_at = |node, model, env| {
-	(ths, fhs) = holes_of(node)
-	texts = ths.map(|h| h(model, env, 0))
-	flags = fhs.map(|h| h(model, env, 0))
+	texts = holes_of(node).map(|h| h(model, env, 0))
 	text = texts.first() ?? ""
 	match node {
 		Text(t) => Html.escape_text(t)
 		TextOf(_) => Html.escape_text(text)
 		El(tag, attrs, cs) => {
 			inner = cs.fold("", |acc, c| Str.concat(acc, render_at(c, model, env)))
-			"${Html.open_tag(tag, resolve(attrs, texts, flags))}${inner}${Html.close_tag(tag)}"
+			"${Html.open_tag(tag, resolve(attrs, texts))}${inner}${Html.close_tag(tag)}"
 		}
 		Each(keys, item) | EachSel(keys, _, item) =>
 		# The accumulator is a plain string, so each concat appends in place.
 			keys(model, env, 0).fold_with_index("", |out, _, i| Str.concat(out, render_at(item, model, env.append(i))))
-		Show(_, c) => if flags.first() ?? Bool.False render_at(c, model, env) else ""
+		Show(_, c) => if text != "" render_at(c, model, env) else ""
 		Switch(_, branch) => render_at(branch(text), model, env)
 		Keyed(_, c) => render_at(c, model, env)
 		Sub(_, _, _) => ""
 	}
 }
 
-# The text holes and flag holes of a node, in order.
-holes_of : Html(s) -> (List(Out.Text(s)), List(Out.Flag(s)))
+# The holes of a node, in order (a flag is a text hole).
+holes_of : Html(s) -> List(Out.Text(s))
 holes_of = |node|
 	match node {
-		TextOf(h) | Switch(h, _) => ([h], [])
-		Show(f, _) => ([], [f])
+		TextOf(h) | Switch(h, _) | Show(h, _) => [h]
 		El(_, attrs, _) =>
 			attrs.fold(
-				([], []),
-				|(ts, fs), a|
+				[],
+				|ts, a|
 					match a {
-						AttrOf(_, h) | PropOf(_, h) | StyleOf(_, h) => (ts.append(h), fs)
-						BoolOf(_, f) => (ts, fs.append(f))
-						_ => (ts, fs)
+						Hole(_, _, h) => ts.append(h)
+						_ => ts
 					},
 			)
-		_ => ([], [])
+		_ => []
 	}
 
 # The attributes of an element with the values of its holes, in the order of `holes_of`.
-resolve : List(Attr(s)), List(Str), List(Bool) -> List([Pair(Str, Str), Bare(Str), Style(Str, Str)])
-resolve = |attrs, texts, flags| {
-	start = { out: [], t: 0, f: 0 }
+resolve : List(Attr(s)), List(Str) -> List([Pair(Str, Str), Bare(Str), Style(Str, Str)])
+resolve = |attrs, texts| {
+	start = { out: [], t: 0 }
 	attrs.fold(
 		start,
 		|st, a|
 			match a {
 				Static(n, v) => { ..st, out: st.out.append(Pair(n, v)) }
-				AttrOf(n, _) | PropOf(n, _) => { ..st, out: st.out.append(Pair(n, texts.get(st.t) ?? "")), t: st.t + 1 }
-				StyleOf(n, _) => { ..st, out: st.out.append(Style(n, texts.get(st.t) ?? "")), t: st.t + 1 }
-				BoolOf(n, _) => { ..st, out: if flags.get(st.f) ?? Bool.False st.out.append(Bare(n)) else st.out, f: st.f + 1 }
-				On(_, _, _) | OnWith(_, _) | RemoveIf(_, _) | OnList(_, _) | Select(_) => st
+				Hole(k, n, _) => {
+					v = texts.get(st.t) ?? ""
+					out =
+						if k == 13 {
+							if v != "" st.out.append(Bare(n)) else st.out
+						} else if k == 14 {
+							st.out.append(Style(n, v))
+						} else {
+							st.out.append(Pair(n, v))
+						}
+					{ out, t: st.t + 1 }
+				}
+				On(_, _, _) | RemoveIf(_, _) | OnList(_, _) | Select(_) => st
 			},
 	).out
 }

@@ -4,29 +4,32 @@
 ## The first argument of a function with a reply is the handle of the block
 ## that started it. The host calls the boxed reply at reply time, if the block
 ## is still mounted, with the model, the env of the block and the payload. It
-## gives the new model. HTTP headers come as "name\tvalue" lines.
+## gives the new model. All replies take one record type, so Roc boxes them at
+## one place: HTTP sets `status`, `headers` and `body`, a timer `time`, a digest
+## `body`, the URL `value`. The host splits the HTTP headers from JS
+## ("name\tvalue" lines) into the list, so Roc has no parse code.
 Host :: [].{
 
 	## method, url, headers, body, timeout in ms (0: none). Status 0: no response, 1: timeout.
-	http! : U32, Str, Str, List({ name : Str, value : Str }), List(U8), U64, Box(({ model : Box(a), env : List(U64), status : U16, headers : Str, body : List(U8) } -> Box(a))) => {}
+	http! : U32, Str, Str, List({ name : Str, value : Str }), List(U8), U64, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
 	## method, url, headers, file id. The browser sends the bytes of the picked file.
-	http_file! : U32, Str, Str, List({ name : Str, value : Str }), U32, Box(({ model : Box(a), env : List(U64), status : U16, headers : Str, body : List(U8) } -> Box(a))) => {}
+	http_file! : U32, Str, Str, List({ name : Str, value : Str }), U32, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
 	## key ("": none), delay in ms. The reply gets the time. A new timer with the same key replaces the old one.
-	timer! : U32, Str, U64, Box(({ model : Box(a), env : List(U64), time : I64 } -> Box(a))) => {}
+	timer! : U32, Str, U64, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
 	## Drop the timer with this key.
 	cancel! : Str => {}
 
 	## algorithm, bytes. The reply gets the hash (no bytes on failure).
-	digest! : U32, Str, List(U8), Box(({ model : Box(a), env : List(U64), bytes : List(U8) } -> Box(a))) => {}
+	digest! : U32, Str, List(U8), Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
 	## algorithm, file id.
-	digest_file! : U32, Str, U32, Box(({ model : Box(a), env : List(U64), bytes : List(U8) } -> Box(a))) => {}
+	digest_file! : U32, Str, U32, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
 	## The reply gets the current URL.
-	url! : U32, Box(({ model : Box(a), env : List(U64), value : Str } -> Box(a))) => {}
+	url! : U32, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
 	log! : Str => {}
 

@@ -77,7 +77,7 @@ A template is static structure plus holes. The host builds the static part one t
 ```
 view value (Roc, built once)          host (Zig)                          DOM
 El "li"                               block: template #3, env [5]
-  AttrOf class |t| ... -- hole 0 ---> cell: "open"        --ATTR-->       <li class="open">
+  Hole class |t| ...   -- hole 0 ---> cell: "open"        --ATTR-->       <li class="open">
   On "click"   |t| ... -- handler --> (block, handler)    <--click--
   TextOf       |t| ... -- hole 1 ---> cell: "todo 5"      --TEXT-->         todo 5
 ```
@@ -87,19 +87,18 @@ El "li"                               block: template #3, env [5]
 All holes and handlers are lifted to the root model. Arguments: model, env (index path of the `each` items around the hole), depth (0 at the root), and event data for a handler.
 
 ```roc
-Out.Text(s) : (s, List(U64), U64 -> Str)          # text, attribute, property, style hole; switch key
-Out.Flag(s) : (s, List(U64), U64 -> Bool)         # bool_of, show
+Out.Text(s) : (s, List(U64), U64 -> Str)          # text, attribute hole of each kind; show flag ("" is false); switch key
 Out.Keys(s) : (s, List(U64), U64 -> List(Str))    # each
 Out.Fn(s) : (s, List(U64), U64, Str -> s)         # handler
 Out.Reply(s) : (s, List(U64), U64 -> s)           # effect reply
 Out.Pred(s) : (s, List(U64), U64, Str -> Bool)    # remove_if
 Ctx.Act(s) : (s, List(U64), U64, Str, Ctx(s) => s)
-Attr(s) := [Static(Str, Str), AttrOf(Str, Out.Text(s)), PropOf(..), BoolOf(Str, Out.Flag(s)), StyleOf(..),
-	On(Str, U8, Out.Fn(s)), OnWith(Str, Ctx.Act(s)), RemoveIf(Str, Out.Pred(s)),
+Attr(s) := [Static(Str, Str), Hole(U8, Str, Out.Text(s)),     # kind 11 attribute, 12 property, 13 boolean, 14 style
+	On(Str, U8, [Pure(Out.Fn(s)), With(Ctx.Act(s))]), RemoveIf(Str, Out.Pred(s)),
 	OnList(Str, (Str, U64, List(s) -> List(s))), Select(Str)]
 Html(s) := [Text(Str), TextOf(Out.Text(s)), El(Str, List(Attr(s)), List(Html(s))), Each(Out.Keys(s), Html(s)),
 	EachSel(Out.Keys(s), Out.Text(s), Html(s)),
-	Show(Out.Flag(s), Html(s)), Switch(Out.Text(s), (Str -> Html(s))), Keyed(Str, Html(s)), Sub(Str, Str, Attr(s))]
+	Show(Out.Text(s), Html(s)), Switch(Out.Text(s), (Str -> Html(s))), Keyed(Str, Html(s)), Sub(Str, Str, Attr(s))]
 Html.Sel(a) :: { item : a, sel : Str, key : a -> Str }      # opaque, made only by each_sel
 Lens(s, a) := { get : s -> a, over : s, (a -> a) -> s }
 ```
@@ -107,31 +106,31 @@ Lens(s, a) := { get : s -> a, over : s, (a -> a) -> s }
 | Module | Location |
 |---|---|
 | `Out` | `package/Out.roc:11` |
-| `Attr` | `package/Attr.roc:6`, `On` `:19` |
+| `Attr` | `package/Attr.roc:6`, `Hole` `:12`, `On` `:22` |
 | `Html`, `Html.Sel` | `package/Html.roc:9`, `:38` |
 | `Lens` | `package/Lens.roc:3` |
-| `Ctx` | `package/Ctx.roc:9` |
+| `Ctx` | `package/Ctx.roc:10` |
 
 | Choice | Reason |
 |---|---|
 | One plain function type for each kind, no `Box`, no `Out` tag union | `Box.unbox` of a function in Roc code pulls in the boxy runtime (about 105 KB to 120 KB). Only the host calls boxed functions (6.1) |
 | Root model, not the part | Lifting composes `get` at build time. The host never sees lenses or part types |
 | `Env` index path, not keys | `List.get` and `List.update` are O(1). The host updates the env when items move |
-| Handler kinds are one `On(event, mode, f)` | Each `Attr` variant costs about 2.5 KB of app wasm (one match arm in each lift instance) |
+| Handler kinds are one `On(event, mode, Pure(f) or With(f))`. Hole kinds are one `Hole(kind, name, f)`. A boolean or `show` flag is a `Text` ("" is false), not a `Bool` function | Each `Attr` variant and each function type costs code in each lift instance and in each box worker (7.2) |
 | `Attr` declared before `Html` | The compiler crashes when a nominal type refers to a later one that holds a boxed function (8, roc-lang/roc#12237) |
 
 ### 4.3 Lifting
 
-A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for `each`). Type `Zoom(s, a)`, `package/Html.roc:385`.
+A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for `each`). Type `Zoom(s, a)`, `package/Html.roc:388`.
 
 | Part | Lifted form | Location |
 |---|---|---|
-| Read hole | `\|s, env, d\| f(get(s, env, d), env, d + step)` | `lift_text` `package/Html.roc:477` |
-| Handler | `\|s, env, d, ev\| over(s, env, d, \|a\| k(a, env, d + step, ev))` | `lift_fn` `:487` |
-| Reply | Same as a handler | `lift_reply` `:490` |
-| Handler with `Ctx` | `take!` the part out, run, `put` it back. In an `each`, `take!` swaps the item to the end and drops it, so the item is unique during the handler | `lift_act_with` `:496`, `item_take` `:406` |
-| Tree | Map over nodes, one time | `lift` `:536`, `lift_attr` `:509` |
-| `each` index write | `update_at` crashes on a stale index, so nothing keeps the old list for a fallback | `update_at` `:467` |
+| Read hole | `\|s, env, d\| f(get(s, env, d), env, d + step)` | `lift_text` `package/Html.roc:485` |
+| Handler | `\|s, env, d, ev\| over(s, env, d, \|a\| k(a, env, d + step, ev))` | `lift_fn` `:492` |
+| Reply | Same as a handler | `lift_reply` `:495` |
+| Handler with `Ctx` | `take!` the part out, run, `put` it back. In an `each`, `take!` swaps the item to the end and drops it, so the item is unique during the handler | `lift_act_with` `:501`, `item_take` `:409` |
+| Tree | Map over nodes, one time | `lift` `:538`, `lift_attr` `:514` |
+| `each` index write | `update_at` crashes on a stale index, so nothing keeps the old list for a fallback | `update_at` `:475` |
 
 ### 4.4 Combinators
 
@@ -156,7 +155,7 @@ A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for
 | `on_file`, `on_file_with` | File input change: `FileInfo` (`id`, `name`, `size`, `mime`). JS keeps the `File` | |
 | `on_click_await(task!)` | Experimental direct-style task (5.3) | |
 
-Locations in `package/Html.roc`: `el` `:61`, `text_of` `:73`, `on_list` `:143`, `on_at` `:153`, `on_input_at` `:157`, `on_click_at` `:161`, `on_shape` `:168`, `on_click_shape` `:172`, `on_select` `:177`, `on_click_select` `:180`, `focus` `:184`, `focus_keyed` `:188`, `each` `:192`, `each_sel` `:211`, `show` `:245`, `switch` `:249`, `focus_try` `:253`, `every` `:273`, `on_file` `:305`, `render` `:313`.
+Locations in `package/Html.roc`: `el` `:61`, `text_of` `:73`, `on_list` `:146`, `on_at` `:156`, `on_input_at` `:160`, `on_click_at` `:164`, `on_shape` `:171`, `on_click_shape` `:175`, `on_select` `:180`, `on_click_select` `:183`, `focus` `:187`, `focus_keyed` `:191`, `each` `:195`, `each_sel` `:214`, `show` `:247`, `switch` `:252`, `focus_try` `:256`, `every` `:275`, `on_file` `:307`, `render` `:316`.
 
 Example, shortened from `shpadoinkle/examples/todomvc/app.roc`:
 
@@ -171,15 +170,15 @@ view = el("div", [], [
 ])
 ```
 
-`Html.el("table", ...)` puts each run of rows in one `tbody`, as the HTML parser does (`table_rows` `package/Html.roc:345`, `is_row` `:362`). A row is a `tr`, or a slot (`each`, `each_sel`, `show`, `focus_keyed`, also nested) whose part is a `tr`.
+`Html.el("table", ...)` puts each run of rows in one `tbody`, as the HTML parser does (`table_rows` `package/Html.roc:348`, `is_row` `:365`). A row is a `tr`, or a slot (`each`, `each_sel`, `show`, `focus_keyed`, also nested) whose part is a `tr`.
 
 ### 4.5 Backends
 
 | Backend | Interpretation of `Html(s)` | Location |
 |---|---|---|
-| Static | `render(view, model) : Str`. Calls every hole one time. Escapes text and attribute values | `package/Html.roc:313` |
+| Static | `render(view, model) : Str`. Calls every hole one time. Escapes text and attribute values | `package/Html.roc:316` |
 | Live | Mount: clone templates, fill cells. Event: run the handler, refresh dirty scopes | `shpadoinkle/host/host.zig`, `shpadoinkle/www/runtime.js` (6) |
-| Test | Pure. Mount to a tree, fire handlers by selector, compare with `render`, count hole calls and DOM writes. `write` applies a root write; `run_task!` and `run_task_in!` run a task with a scripted `Await` | `package/TestHost.roc`: `write` `:125`, `run_task!` `:135`, `run_task_in!` `:143`, `mount` `:188` |
+| Test | Pure. Mount to a tree, fire handlers by selector, compare with `render`, count hole calls and DOM writes. `write` applies a root write; `run_task!` and `run_task_in!` run a task with a scripted `Await` | `package/TestHost.roc`: `write` `:125`, `run_task!` `:135`, `run_task_in!` `:143`, `mount` `:194` |
 | Hydration | Static HTML from the build, then the live host adopts the nodes by template path | `shpadoinkle/www/runtime.js:445` (`hydrateFrom`), 6.5 |
 
 ### 4.6 Update rule
@@ -199,7 +198,7 @@ A handler runs in a block. Its env is the write origin. After the write:
 
 Refresh of a hole: call it, compare with the cell, write the DOM only when the value changed. Refresh of an `each`: call the keys hole, reconcile by key with LIS, mount new items, remove old items, then refresh the items the rule selects.
 
-Handler mode (`Attr.On(event, mode, f)`): bit 1 "up" (the origin is the scope of the list around the item: `on_list`, `on_select`), bit 2 "quiet", bit 4 "shape". The handlers of one element for one event are quiet (shape) only when all are quiet (shape) with the same origin (`shpadoinkle/host/compile.zig:315`, `package/TestHost.roc:657`). They run in order, then one refresh. The host keeps the kind of the write in `WRITE` (`shpadoinkle/host/host.zig:623`); `reconcile` skips a kept item of a shape write at `:724`.
+Handler mode (`Attr.On(event, mode, f)`): bit 1 "up" (the origin is the scope of the list around the item: `on_list`, `on_select`), bit 2 "quiet", bit 4 "shape". The handlers of one element for one event are quiet (shape) only when all are quiet (shape) with the same origin (`shpadoinkle/host/compile.zig:315`, `package/TestHost.roc:663`). They run in order, then one refresh. The host keeps the kind of the write in `WRITE` (`shpadoinkle/host/host.zig:619`); `reconcile` skips a kept item of a shape write at `:720`.
 
 | Write | Origin | Kind | Holes called: TodoMVC (100 todos) or jsbench (1,000 rows) |
 |---|---|---|---|
@@ -229,9 +228,9 @@ How a root write that changes a list avoids a refresh of all items. Options:
 | Lenses use `over` | `get` then `set` copies | The `Lens` type has no `set` |
 | An item of an `each_sel` cannot change the selection | The host refreshes items by the selected key | Types: `Html.Sel` is opaque; `on_click_select` is a type error outside an `each_sel` item |
 | An item reply writes only its item | Reply typing through `focus` and `each` | Types (`package/CtxTyping.roc`) |
-| Keys of an `each` are unique among siblings | Reconcile matches by key | Check host: `dbgKeys` (`shpadoinkle/host/host.zig:1368`) |
-| A quiet handler (`on_at`, `on_select`) writes no list an `each` shows, other than the items around it | A quiet refresh does not reconcile and skips the other items | Check host: `verify` after a quiet refresh (`host.zig:1417`) |
-| A shape handler (`on_shape`, `on_click_shape`) changes no item that stays in a list, other than the items around it | A shape refresh skips the kept items | Check host: `verify` after a refresh that skipped a kept item. The line names the item key (`Why.shape`, `host.zig:1341`, `:1473`) |
+| Keys of an `each` are unique among siblings | Reconcile matches by key | Check host: `dbgKeys` (`shpadoinkle/host/host.zig:1408`) |
+| A quiet handler (`on_at`, `on_select`) writes no list an `each` shows, other than the items around it | A quiet refresh does not reconcile and skips the other items | Check host: `verify` after a quiet refresh (`host.zig:1457`) |
+| A shape handler (`on_shape`, `on_click_shape`) changes no item that stays in a list, other than the items around it | A shape refresh skips the kept items | Check host: `verify` after a refresh that skipped a kept item. The line names the item key (`Why.shape`, `host.zig:1381`, `:1513`) |
 | `focus_keyed` keys show real disjointness | A wrong key skips a changed scope | Check host: `verify` after a refresh that skipped a keyed sibling |
 | The view is valid HTML nesting | The parser changes such a static render, so a server page does not hydrate | `Html.el` adds `tbody`. Check mode: nesting check (6.6) |
 
@@ -280,19 +279,21 @@ Roc writes in place when the refcount is 1. 20,000 writes to a 100,000-element l
 | Handler | `on_click_with(\|s, ctx\| ...)`: reads the state, starts effects, returns the new state |
 | Reply | Each `Ctx` method takes a reply `X -> (s -> s)` with a fixed `X`. The host applies it to the state at reply time |
 | Type safety | Hosted functions are in `shpadoinkle/platform/Host.roc`, which the platform does not expose. Only `Ctx(s)` calls them. A wrong reply type is a type error |
-| `Ctx(s)` | A record of primitives, one for each hosted function. The platform fills it (`ctx_for`, `shpadoinkle/platform/main.roc:71`); the package cannot import the platform. `Ctx.zoom` (`package/Ctx.roc:152`) lifts replies with the zoom of the handler |
-| Reply target | The reply carries the handle of the handler's scope block (item, `focus_keyed` scope or root; `scopeOf`, `host.zig:1150`), not of a `show` or `switch` part. The host finds the current env at reply time, so a moved item still gets its reply |
+| `Ctx(s)` | A record of three primitives (`package/Ctx.roc:10`): `send!(effect, reply)` for all effects with a reply, `say!(kind, a, b)` for the effects without a reply, `send_task!` (5.3). `Ctx.Effect` (`:25`) names the effect, `Ctx.Payload` (`:36`) is the one reply record of all effects. The methods (`get!`, `now!`, ...) are package functions over these fields. The platform fills the record (`ctx_for`, `shpadoinkle/platform/main.roc:73`); the package cannot import the platform. `Ctx.zoom` (`package/Ctx.roc:146`) lifts the replies of `send!` and `send_task!` with the zoom of the handler. `say!` needs no lift
+| Reply target | The reply carries the handle of the handler's scope block (item, `focus_keyed` scope or root; `scopeOf`, `host.zig:1146`), not of a `show` or `switch` part. The host finds the current env at reply time, so a moved item still gets its reply |
 | Removed block | The reply is dropped and freed (`stat_dropped`) |
-| Reply call | A hosted function gets a `Box(({ model, env, <payload> } -> Box(Model)))`. The host calls it (`applyReply`, `host.zig:1262`) |
+| Reply call | Each hosted function with a reply gets the same `Box(({ model, env, status, headers, body, time, value } -> Box(Model)))` (`shpadoinkle/platform/Host.roc:14`). The platform makes it at one place (`main.roc:77`). The host fills the fields of the effect (`replyArg`, `host.zig:1296`) and calls it (`applyReply`, `host.zig:1302`) |
 
 ```
-handler: ctx.get!(url, reply)                                  package/Ctx.roc:50
-  -> (ctx.send_http!)("GET", url, ...)                         ctx_for, shpadoinkle/platform/main.roc:72
-  -> roc_http: keep (block, reply, kind) under an id, queue    shpadoinkle/host/host.zig:888
+handler: ctx.get!(url, reply)                                  package/Ctx.roc:59
+  -> (ctx.send!)(Http("GET", url, ...), reply')                ctx_for, shpadoinkle/platform/main.roc:76
+  -> Host.http!(block, ..., one reply box)                     main.roc:79
+  -> roc_http: keep (block, reply, kind) under an id, queue    shpadoinkle/host/host.zig:884
 runtime.js runEffects: fetch(...)                              shpadoinkle/www/runtime.js:690
-  -> reply_http(id, status, headers, body)                     host.zig:1216
-  -> takeReply: block live? env of the block                   host.zig:1189
-  -> applyReply: call the boxed reply, model consumed          host.zig:1262
+  -> reply_http(id, status, headers, body)                     host.zig:1244
+  -> headerList: "name\tvalue" lines to a Roc list, live only  host.zig:1214
+  -> takeReply: block live? env of the block                   host.zig:1185
+  -> applyReply: call the boxed reply, model consumed          host.zig:1302
   -> refresh from the root (4.6)
 ```
 
@@ -309,9 +310,12 @@ runtime.js runEffects: fetch(...)                              shpadoinkle/www/r
 | `show_modal!`, `close_modal!` | none | same names | 13, 14 |
 | `spawn!(task!)` (experimental, 5.3) | the task's write | `task!` (the waits: `wait!`) | 15 |
 
+A method with a reply calls `send!` with the `Effect` tag of its hosted function (`Http`, `HttpFile`, `Timer`, `Digest`, `DigestFile`, `Url`). A method without a reply calls `say!` with a kind: 1 `cancel!`, 2 `log!`, 3 `navigate!`, 4 `push_url!`, 5 `replace_url!`, 6 `port_send!`, 7 `show_modal!`, 8 `close_modal!` (`ctx_for`, `main.roc:87`). The app API is the same as before.
+
 | Choice | Reason |
 |---|---|
-| HTTP headers cross as `"name\tvalue"` lines, Roc splits them (`header_list`, `main.roc:113`) | The host builds no Roc records |
+| One `send!` with an `Effect` tag and one reply record for all effects, not one field and one reply type for each effect | Each `Ctx` field is one more closure in each `Ctx.zoom` instance, and each reply type is one more box shape with its own worker code. Sum over 22 apps: about -120 KB (7.2) |
+| HTTP headers cross as `"name\tvalue"` lines; the host splits them into the Roc list (`headerList`, `host.zig:1214`), only when the reply is live | A Roc split was 6 KB to 13 KB of app wasm in each app with HTTP (`fetch`, `upload`). The host part is about 0.4 KB, one time |
 | Effect queue fields are inline (length, words) | JS reads them before the next call |
 | `debounce!` is a keyed timer in JS. A new timer with the same key drops the old reply (`drop_reply`) | The old reply holds a closure; the host must free it |
 | A modal view also sets `open` with `bool_of` | `showModal` adds `open`. Without it in the model, the render law fails |
@@ -320,7 +324,7 @@ Not ported from Joy: random, local storage, focus effects, file ranges (`request
 
 ### 5.2 Subscriptions
 
-A subscription is a view node `Sub(kind, arg, handler)`. The handler is an `On` or `OnWith`, so it can use a `Ctx` and lifts like a handler. It is not a DOM node.
+A subscription is a view node `Sub(kind, arg, handler)`. The handler is an `On` (`Pure` or `With`), so it can use a `Ctx` and lifts like a handler. It is not a DOM node.
 
 | Combinator | Source in `runtime.js` (`startSub`, `:535`) | Event data |
 |---|---|---|
@@ -332,10 +336,10 @@ A subscription is a view node `Sub(kind, arg, handler)`. The handler is an `On` 
 
 | Lifetime | Location |
 |---|---|
-| `mountBlock` writes a `SUB` op for each sub of the template | `shpadoinkle/host/host.zig:436`, op at `:463` |
-| `freeBlock`, the one place where a block dies, writes `UNSUB` (`show` hide, `switch` change, item removal, nested blocks) | `:244`, op at `:247` |
-| A source fires `fire(block, index, data)`; the host runs it like a handler, with the `Ctx` and env of its block | `:763`, `runAct` `:767` |
-| A late fire for a freed block is dropped (handle generation) | `liveBlock` `:1181` |
+| `mountBlock` writes a `SUB` op for each sub of the template | `shpadoinkle/host/host.zig:432`, op at `:459` |
+| `freeBlock`, the one place where a block dies, writes `UNSUB` (`show` hide, `switch` change, item removal, nested blocks) | `:240`, op at `:243` |
+| A source fires `fire(block, index, data)`; the host runs it like a handler, with the `Ctx` and env of its block | `:759`, `runAct` `:763` |
+| A late fire for a freed block is dropped (handle generation) | `liveBlock` `:1177` |
 
 ### 5.3 Direct-style tasks with JSPI (experimental)
 
@@ -363,11 +367,11 @@ then finish_task(id) -> the reply with the model and env of that time -> refresh
 | Part | Location |
 |---|---|
 | `Await`: one primitive `wait!(kind, number, a, b, c)`; methods `request!`, `fetch!`, `sleep!`, `digest!`, `digest_file!`, `now!`, `current_url!`, `port_call!`; `scripted` (for tests) | `package/Await.roc:20`; `scripted` `:33`, `sleep!` `:48`, `request!` `:55`, `fetch!` `:59`, `digest!` `:70`, `digest_file!` `:74`, `now!` `:78`, `current_url!` `:82`, `port_call!` `:88` |
-| `Ctx.spawn!(task!)`, `task! : Await => (s -> s)`; field `send_task!` | `package/Ctx.roc:120`, `:25` |
+| `Ctx.spawn!(task!)`, `task! : Await => (s -> s)`; field `send_task!` | `package/Ctx.roc:130`, `:21` |
 | `Html.on_click_await` | `package/Html.roc:122` |
-| Platform: `Host.task!` with a box that runs the task; `Host.wait!` | `shpadoinkle/platform/main.roc:87`, `await_for` `:91`; `shpadoinkle/platform/Host.roc:48`, `:52` |
-| Host: `roc_task`, `roc_wait`, `run_task`, `runTask`, `finish_task`, `task_abort` | `shpadoinkle/host/host.zig:1042`, `:1050`, `:1067`, `:1074`, `:1117`, `:1094` |
-| Host: the stack of a waiting task: `TASK_TOP`, `getSP`, `setSP`, `waitBegin`, `waitEnd`; exports `task_waiting`, `task_saved` | `shpadoinkle/host/host.zig:981`, `:989`, `:999`, `:1011`, `:1028`; `:1109`, `:1112` |
+| Platform: `Host.task!` with a box that runs the task; `Host.wait!` | `shpadoinkle/platform/main.roc:97`, `await_for` `:101`; `shpadoinkle/platform/Host.roc:51`, `:55` |
+| Host: `roc_task`, `roc_wait`, `run_task`, `runTask`, `finish_task`, `task_abort` | `shpadoinkle/host/host.zig:1038`, `:1046`, `:1063`, `:1070`, `:1113`, `:1090` |
+| Host: the stack of a waiting task: `TASK_TOP`, `getSP`, `setSP`, `waitBegin`, `waitEnd`; exports `task_waiting`, `task_saved` | `shpadoinkle/host/host.zig:977`, `:985`, `:995`, `:1007`, `:1024`; `:1105`, `:1108` |
 | Canary write after a trap | `hostlib/canary.zig:27` (`repair`) |
 | Runtime: `imports` (the `WebAssembly.Suspending` wait `js_wait`), `runTask`, `wait`, `app.onPortCall`, `app.waiting()`, `app.saved()`, `app.taskErrors` | `shpadoinkle/www/runtime.js:139`, `:773`, `:800`, `:1025`, `:1021` |
 
@@ -431,28 +435,28 @@ platform ""
 
 | Symbol | Roc type | Location (`main.roc`) |
 |---|---|---|
-| `roc_init` | `Str => Box(Model)`. Calls `init!` with the `Ctx` of the root block (handle 0) | `:66` |
-| `roc_view` | `{} -> Template(Model)`. The lowered view (6.2) | `:99` |
-| `roc_render` | `Box(Model) -> Str`. `Html.render` for the render law, through the `law` package. "" in a release build | `:103` |
-| `roc_drop_str`, `roc_drop_keys`, `roc_drop_model`, `roc_drop_hole` | Droppers. `roc_drop_hole` only makes glue emit `Template.Call` | `:137` (`drop_hole_for_host`) |
-| 14 hosted functions (5.1) and 2 experimental ones (5.3) | One for each JS feature; one `wait!` for all waits of a task | `shpadoinkle/platform/Host.roc` (`http!` `:11`, `task!` `:48`, `wait!` `:52`) |
+| `roc_init` | `Str => Box(Model)`. Calls `init!` with the `Ctx` of the root block (handle 0) | `:65` |
+| `roc_view` | `{} -> Template(Model)`. The lowered view (6.2) | `:108` |
+| `roc_render` | `Box(Model) -> Str`. `Html.render` for the render law, through the `law` package. "" in a release build | `:112` |
+| `roc_drop_str`, `roc_drop_keys`, `roc_drop_model`, `roc_drop_hole` | Droppers. `roc_drop_hole` only makes glue emit `Template.Call` | `:129` (`drop_hole_for_host`) |
+| 14 hosted functions (5.1) and 2 experimental ones (5.3) | One for each JS feature; one `wait!` for all waits of a task | `shpadoinkle/platform/Host.roc` (`http!` `:14`, `task!` `:51`, `wait!` `:55`) |
 
 Boxed functions in the ops take one record and consume it: `Template.Call(s) : { model : Box(s), env : List(U64), ev : Str, block : U32 }` (`shpadoinkle/platform/Template.roc:17`).
 
 | Function | Type | Host call (`shpadoinkle/host/host.zig`) |
 |---|---|---|
-| Hole, `show` flag, `switch` key | `Box((Call(s) -> Str))`. A flag gives "" for false | `callText` `:326`, `callFlag` `:335` |
-| `each` keys | `Box((Call(s) -> List(Str)))` | `callKeys` `:342` |
-| Handler, subscription | `Box((Call(s) => Box(s)))`. Only a `With` handler builds a `Ctx` (`group`, `Template.roc:109`) | `runAct` `:767` |
-| `switch` branch | `Box((Str -> Template(s)))` | `branchTemplate` `:150` |
+| Hole, `show` flag, `switch` key | `Box((Call(s) -> Str))`. A flag gives "" for false | `callText` `:322`, `callFlag` `:331` |
+| `each` keys | `Box((Call(s) -> List(Str)))` | `callKeys` `:338` |
+| Handler, subscription | `Box((Call(s) => Box(s)))`. Only a `With` handler builds a `Ctx` (`act_box`, `Template.roc:135`) | `runAct` `:763` |
+| `switch` branch | `Box((Str -> Template(s)))` | `branchTemplate` `:146` |
 
-All go through `callErased` (`host.zig:283`): the boxed function is borrowed, the argument consumed. After a change to these types, regenerate the glue: `ulimit -s unlimited; tools/roc/roc glue <roc-src>/src/glue/src/ZigGlue.roc shpadoinkle/host shpadoinkle/platform/main.roc`. The host derives the op layout from the entry point types, so a mismatch fails at compile time. Check the hashed record names (`__AnonStruct_...`) after a regeneration.
+All go through `callErased` (`host.zig:279`): the boxed function is borrowed, the argument consumed. After a change to these types, regenerate the glue: `ulimit -s unlimited; tools/roc/roc glue <roc-src>/src/glue/src/ZigGlue.roc shpadoinkle/host shpadoinkle/platform/main.roc`. The host derives the op layout from the entry point types, so a mismatch fails at compile time. Check the hashed record names (`__AnonStruct_...`) after a regeneration.
 
 Two builds of the host (`build.zig:64`): the check host (`debug = true`, `shpadoinkle/platform/targets/wasm32/host.wasm`) with the debug check and the live heap count, and the release host (`shpadoinkle/platform/targets/release/wasm32/host.wasm`). The release platform `shpadoinkle/platform/release.roc` is made from `main.roc` (`releasePlatform`, `build.zig:193`): release host, `shpadoinkle/law/release/` (no static render), no `debug_on`, `debug_report`, `heap_live` exports. `scripts/roc-build-app.sh` selects it with `--replace-dep` (`zig build apps -Dshp-release`). The browser tests need the check build.
 
 ### 6.2 Template lowering (Roc) and compiler (Zig)
 
-`Template.lower` (`shpadoinkle/platform/Template.roc:35`) walks the view one time and gives a flat list of ops in pre-order, `Template.Op` (`:31`): `{ code, n, a, b, text, keys, act, branch }`. Unused fields hold a shared stub.
+`Template.lower` (`shpadoinkle/platform/Template.roc:34`) walks the view one time and gives a flat list of ops in pre-order, `Template.Op` (`:31`): `{ code, n, a, b, text, keys, act, branch }`. Unused fields hold a shared stub. The walk is a loop with a stack of nodes to do (`lower_node`, `:59`), not a recursion: LLVM inlines the first level of a recursive function into its caller, so a recursive walk had two copies (TodoMVC -15.7 KB, 7.2). Each op is made by one function, `op_with` (`:53`), not by a record update of a stub op. The handler box is one function for both kinds (`act_box`, `:134`): it matches `Pure` or `With` inside the box.
 
 | Code | Op | Fields |
 |---|---|---|
@@ -482,9 +486,9 @@ Two builds of the host (`build.zig:64`): the check host (`debug = true`, `shpado
 | Lowering in Roc, compiling in Zig | A Roc template compiler was most of the base app size. Roc only makes the boxes |
 | A text hole is a comment `<!---->`. The first write puts a text node in its place | Adjacent text would parse as one text node |
 | Adjacent static texts are one node. A template without nodes gets one comment | Paths match the DOM. A block always has a range |
-| Style holes go last, one for each property; the host joins them (`writeStyle`, `host.zig:384`) | Same string as the static backend, without a Roc join |
+| Style holes go last, one for each property; the host joins them (`writeStyle`, `host.zig:380`) | Same string as the static backend, without a Roc join |
 | A handler gives the new model. No fallback to the old model | A fallback keeps the model alive during the call, so the write copies |
-| A `switch` branch is lowered when the host asks for its key; one template for each key is cached (`host.zig:148`) | The branch is a function of the key |
+| A `switch` branch is lowered when the host asks for its key; one template for each key is cached (`host.zig:144`) | The branch is a function of the key |
 
 ### 6.3 Host (Zig)
 
@@ -499,15 +503,15 @@ runtime.js applies ops by node handle; check mode: render law, promises, nesting
 
 | Part | Location (`shpadoinkle/host/host.zig` unless named) |
 |---|---|
-| Template table, `switch` cache | `TMPLS` `:113`, `SWITCH` `:148` |
-| Blocks: template, parent, item index, key, node handle base, cells, slot children. Handle = 20-bit index + 12-bit generation. A slot whose generation wraps is not used again | `Block` `:178`, `GEN_SHIFT` `:195`, `freeBlock` `:244` |
-| Mount | `mountBlock` `:436`, `mountSlot` `:486` |
-| Refresh (4.6): hot item, keyed sibling skip | `refreshBlock` `:557`, `refreshSlot` `:568` |
-| Keyed reconcile: plan (match by key, LIS), remove, mount, move, refresh. Quiet: no keys call. Shape: kept items off the origin path stay. Selection fan-out with a copy of the old key for each reconcile | `Write` `:623`, `reconcile` `:654`, `selChanged` `:631`, `inFan` `:645`, `shpadoinkle/host/keyed.zig:43` (`plan`) |
-| Handler: env, origin (list scope for mode "up"), acts in order, `stat_write`, refresh | `dispatch` `:758`, `runAct` `:767`, `scopeOf` `:1150`, `listScope` `:1157`, `refreshAll` `:1166` |
-| Tasks (5.3): stack of a waiting task, waits, trap | `waitBegin` `:1011`, `waitEnd` `:1028`, `roc_wait` `:1050`, `run_task` `:1067`, `task_abort` `:1094` |
-| Effects and replies | `roc_http` `:888`, `liveBlock` `:1181`, `takeReply` `:1189`, `reply_http` `:1216`, `applyReply` `:1262`, `drop_reply` `:1271` |
-| Debug check (check host, `if (DEBUG)`) | `dbgKeys` `:1368`, `verify` `:1417`, `stale` `:1385`, `verifySlot` `:1444`, `dbgReply` `:1525`, `PtrMap` `:1574`, `dbgCapture` `:1639`, `dbgDeep` `:1684`, `tellCapture` `:1800`, `heapLive` `:1848` |
+| Template table, `switch` cache | `TMPLS` `:109`, `SWITCH` `:144` |
+| Blocks: template, parent, item index, key, node handle base, cells, slot children. Handle = 20-bit index + 12-bit generation. A slot whose generation wraps is not used again | `Block` `:174`, `GEN_SHIFT` `:191`, `freeBlock` `:240` |
+| Mount | `mountBlock` `:432`, `mountSlot` `:482` |
+| Refresh (4.6): hot item, keyed sibling skip | `refreshBlock` `:553`, `refreshSlot` `:564` |
+| Keyed reconcile: plan (match by key, LIS), remove, mount, move, refresh. Quiet: no keys call. Shape: kept items off the origin path stay. Selection fan-out with a copy of the old key for each reconcile | `Write` `:619`, `reconcile` `:650`, `selChanged` `:627`, `inFan` `:641`, `shpadoinkle/host/keyed.zig:43` (`plan`) |
+| Handler: env, origin (list scope for mode "up"), acts in order, `stat_write`, refresh | `dispatch` `:754`, `runAct` `:763`, `scopeOf` `:1146`, `listScope` `:1153`, `refreshAll` `:1162` |
+| Tasks (5.3): stack of a waiting task, waits, trap | `waitBegin` `:1007`, `waitEnd` `:1024`, `roc_wait` `:1046`, `run_task` `:1063`, `task_abort` `:1090` |
+| Effects and replies | `roc_http` `:884`, `liveBlock` `:1177`, `takeReply` `:1185`, `reply_http` `:1244`, `headerList` `:1214`, `replyArg` `:1296` (one reply record for all effects, `ReplyArg` `:39`), `applyReply` `:1302`, `drop_reply` `:1311` |
+| Debug check (check host, `if (DEBUG)`) | `dbgKeys` `:1408`, `verify` `:1457`, `stale` `:1425`, `verifySlot` `:1484`, `dbgReply` `:1565`, `PtrMap` `:1614`, `dbgCapture` `:1679`, `dbgDeep` `:1724`, `tellCapture` `:1840`, `heapLive` `:1888` |
 | Ops | `shpadoinkle/host/ops.zig` |
 | Shared code: allocator, spans, `roc_*` callbacks, `js_alloc`, canary, word buffers, interning, LIS | `hostlib/` |
 
@@ -575,15 +579,15 @@ The nesting check parses the same static render with the HTML parser in the cont
 
 ### 6.7 Model capture check
 
-The host holds the one reference to the model box. In check mode, after `start` and after each `refreshAll`, the check host looks for a part of the model at any depth that something outside the model also holds (`dbgCapture`, `shpadoinkle/host/host.zig:1639`). That part is shared, so the next write to it copies it.
+The host holds the one reference to the model box. In check mode, after `start` and after each `refreshAll`, the check host looks for a part of the model at any depth that something outside the model also holds (`dbgCapture`, `shpadoinkle/host/host.zig:1679`). That part is shared, so the next write to it copies it.
 
 | Step | Work | Location (`host.zig`) |
 |---|---|---|
-| Pointer | A word is a pointer when, with its two low bits cleared (seamless slice `alloc \| 1`, tagged pointer), it is the data start of a sealed span | `heapSpan` `:1536`, `pointerOf` `:1546` |
-| Holders | Only when a reply or task waits that was not told: walk each span its closure reaches, and keep the reply id for each span | `dbgDeep` `:1684`, `PtrMap` `:1574` |
-| Model graph | Walk from the model box, breadth first. For each span: the references from the model, the lowest pointer to it (its data start), the first parent and the offset of the pointer | `Part` `:1678` |
-| Compare | The first span in walk order that a reply reaches and that has a refcount larger than its references in the model. One line with the holder, the depth and the path | `dbgDeep` `:1733`, `sayPath` `:1757` |
-| Top check | The spans the model box points to: refcount against the references in the model. It also finds a holder that is not a reply ("something outside the model holds a part of the model") | `dbgCapture` `:1639`, `tellCapture` `:1800` |
+| Pointer | A word is a pointer when, with its two low bits cleared (seamless slice `alloc \| 1`, tagged pointer), it is the data start of a sealed span | `heapSpan` `:1576`, `pointerOf` `:1586` |
+| Holders | Only when a reply or task waits that was not told: walk each span its closure reaches, and keep the reply id for each span | `dbgDeep` `:1724`, `PtrMap` `:1614` |
+| Model graph | Walk from the model box, breadth first. For each span: the references from the model, the lowest pointer to it (its data start), the first parent and the offset of the pointer | `Part` `:1718` |
+| Compare | The first span in walk order that a reply reaches and that has a refcount larger than its references in the model. One line with the holder, the depth and the path | `dbgDeep` `:1773`, `sayPath` `:1797` |
+| Top check | The spans the model box points to: refcount against the references in the model. It also finds a holder that is not a reply ("something outside the model holds a part of the model") | `dbgCapture` `:1679`, `tellCapture` `:1840` |
 
 Line: `broken promise: model capture: a reply (time) of the "click" handler holds a part of the model at depth 2 (path +80 > +48; refcount 2, 1 in the model), so the next write to it copies it. ...`. Depth 1 is a part the model box points to. The path gives the byte offset of each pointer: from the model box data, then from the data start of each part. Roc puts record fields in its layout order (alignment, then name). An offset in a list is the item index times the item size. In `shpadoinkle/examples/promises.roc`, `+80 > +48` is the `name` of `rows` item 2 (a `Row` is 24 bytes).
 
@@ -595,7 +599,7 @@ Line: `broken promise: model capture: a reply (time) of the "click" handler hold
 | The deep walk runs only while a reply or task waits that was not told | Nothing else holds a part after an update. Most updates of most apps have no waiting reply, so no walk |
 | One line for each reply | A told reply is not in the next walks. A capture of another reply is still found |
 | Free spans are not sealed in the check host (`hostlib/alloc.zig:140`, only with `track_live`) | A stale pointer to free memory is not walked. The release host does not change |
-| A walk larger than `DEEP_BUDGET` (8,388,608 words, `:1681`) gives no line | An incomplete count can make a false line |
+| A walk larger than `DEEP_BUDGET` (8,388,608 words, `:1721`) gives no line | An incomplete count can make a false line |
 | A path of offsets, not field names | The host does not know the layout of the model |
 | Constant data is not checked | A top-level constant is static data: refcount 0, not in a span. The first write to it copies it one time, with or without a capture; after that the copy is unique. So a capture of it costs no more copies. The `constant` button of `promises.roc` checks that it gives no line |
 
@@ -641,61 +645,165 @@ Shape writes, before and after. TodoMVC rows: browser, the same script on both b
 
 ### 7.2 Sizes
 
-Bytes, measured 2026-10-12 on the current tree with the deep capture check (`scripts/roc-build-app.sh`). The TodoMVC row and the host objects are from after concurrent tasks; counter and jsbench from before them. "check" is the default build (check host, static render for the law). "release" is `-Dshp-release` (release host, no static render).
+Bytes, measured 2026-10-12 (`scripts/roc-build-app.sh`). "check" is the default build (check host, static render for the law). "release" is `-Dshp-release` (release host, no static render). "Before" is commit `c25d713`, "now" is the working tree.
 
 | App | speed, check | speed, release | size, check | size, release | Joy speed / size |
 |---|---|---|---|---|---|
-| counter | 113,920 | 80,469 | 98,380 | 70,827 | 26,760 / 23,429 |
-| TodoMVC | 224,518 | 181,945 | 181,920 | 148,016 | 86,814 / 81,360 |
-| jsbench | 164,743 | 126,943 | 142,448 | 111,784 | 86,198 / 78,393 (`jsbench_keyed`) |
+| counter, before | 114,232 | 80,781 | 98,625 | 71,073 | 26,760 / 23,429 |
+| counter, now | 110,291 | 78,717 | 97,286 | 70,867 | |
+| TodoMVC, before | 224,518 | 181,945 | 181,920 | 148,016 | 86,814 / 81,360 |
+| TodoMVC, now | 194,822 | 156,934 | 162,604 | 132,011 | |
+| jsbench, before | 165,055 | 127,255 | 142,688 | 112,030 | 86,198 / 78,393 (`jsbench_keyed`) |
+| jsbench, now | 154,011 | 118,557 | 131,054 | 102,425 | |
+| fetch, before | 166,229 | 138,229 | 140,519 | 117,038 | |
+| fetch, now | 157,836 | 128,465 | 136,647 | 111,908 | |
+| tasks, before | 222,060 | 190,810 | 182,486 | 156,811 | |
+| tasks, now | 213,901 | 185,875 | 177,884 | 153,672 | |
+| stress, before | 471,045 | 426,223 | 362,609 | 326,818 | |
+| stress, now | 400,164 | 357,046 | 317,663 | 282,708 | |
 
-| Host object | Bytes |
-|---|---|
-| Block host, check | 78,027 |
-| Block host, release | 57,612 |
-| Joy host | 32,917 |
+All 22 block apps, speed release, before and now. Sum: 3,606,448 to 3,309,944 (-296,504). Each app is smaller:
 
-| Finding | Note |
+| App | Before | Now | Delta | App | Before | Now | Delta |
+|---|---|---|---|---|---|---|---|
+| await | 125,077 | 117,328 | -7,749 | review | 500,499 | 478,680 | -21,819 |
+| blocks | 193,298 | 172,658 | -20,640 | subs | 135,172 | 118,165 | -17,007 |
+| copies | 182,475 | 166,565 | -15,910 | tables | 113,490 | 106,349 | -7,141 |
+| debounce | 86,890 | 84,279 | -2,611 | time | 119,035 | 109,410 | -9,625 |
+| keyboard | 100,680 | 98,224 | -2,456 | upload | 123,645 | 118,371 | -5,274 |
+| modal | 83,134 | 81,958 | -1,176 | hydrate | 181,777 | 151,729 | -30,048 |
+| navigation | 132,723 | 130,094 | -2,629 | svg | 154,378 | 130,565 | -23,813 |
+| ports | 85,322 | 82,863 | -2,459 | counter | 80,781 | 78,717 | -2,064 |
+| promises | 143,610 | 137,112 | -6,498 | TodoMVC | 181,945 | 156,934 | -25,011 |
+| fetch | 138,229 | 128,465 | -9,764 | jsbench | 127,255 | 118,557 | -8,698 |
+| tasks | 190,810 | 185,875 | -4,935 | stress | 426,223 | 357,046 | -69,177 |
+
+| Host object | Before | Now |
+|---|---|---|
+| Block host, check | 78,027 | 78,467 |
+| Block host, release | 57,612 | 58,040 (+428: `headerList`, `replyArg`) |
+| Joy host | 32,917 | 32,917 |
+
+#### Breakdown by origin
+
+TodoMVC, `--opt=speed`. Sections from the release file. Origins from a debug build of the same source (`--debug --keep-temp`, the name section and the objects of the build); a debug build has a little more code than the release build. Script: `zig-out/sz/dbgb.sh` (local, not in the tree).
+
+| Part | Joy | Block, before | Block, now |
+|---|---|---|---|
+| File | 86,814 | 181,945 | 156,934 |
+| Code section | 72,002 | 152,291 | 130,276 |
+| Data section (most of it is the boxy layout sidecar) | 13,872 | 28,553 | 25,565 |
+| Debug build: Roc code of the app and the package (LLVM) | 24,883 (with `roc_update`) | 87,853 | 64,513 |
+| Debug build: Roc builtins (Zig) with the boxy runtime | 24,815 | 28,226 | 29,013 |
+| of which `roc_boxy_init_embedded` | 10,769 | 10,769 | 10,769 |
+| Debug build: host code (block host or Joy host) | 13,982 | 19,981 | 20,127 |
+| Debug build: hostlib and Zig std | 4,829 | 10,066 | 10,264 |
+| Raw `roc_boxy_sidecar_blob` (in the object, before the link) | 23,364 | | 38,196 |
+
+| App | Roc code, before | Roc code, now | Builtins, now | Data, now |
+|---|---|---|---|---|
+| counter | 18,685 | 16,123 | 18,309 | 10,328 |
+| jsbench | 44,735 | 31,411 | 25,199 | 25,411 |
+
+The TodoMVC target of Joy (86.8 KB) is not reached. The gap is now 70 KB: Roc code +39.6 KB (lift closures for each zoom, box workers for each kind, the lowering), data +11.7 KB (more layouts in the sidecar), host +11.6 KB (template compiler, keyed reconcile, tasks), builtins +4.2 KB. The boxy runtime is in Joy too, so it is not the gap.
+
+#### Changes in the working tree
+
+Each row is one change, in order, speed release:
+
+| Change | TodoMVC | counter | jsbench | Other apps |
+|---|---|---|---|---|
+| Template lowering is a loop with a stack, not a recursion (`Template.roc:59`) | -15,688 | +2,068 | -2,843 | |
+| `AttrOf`, `PropOf`, `BoolOf`, `StyleOf` are one `Hole(kind, name, f)`; `Out.Flag` is removed, a flag is a `Text` (`Attr.roc:12`) | -6,129 | -2,004 | -1,662 | |
+| `On` and `OnWith` are one `On(event, mode, [Pure, With])` (`Attr.roc:22`) | -688 | -1,091 | -1,150 | |
+| `Ctx` is `send!(Effect, reply)` and `send_task!`, not one field for each effect (`Ctx.roc:10`) | -371 | -293 | -500 | after rows 1 to 4: stress 426,223 to 378,359, tasks 190,810 to 189,263 |
+| One handler box for both kinds, `act_box` (`Template.roc:134`) | -92 | -428 | -466 | |
+| Ops made by `op_with`, no record update of a stub op (`Template.roc:53`) | -643 | -501 | -668 | |
+| One reply record for all effects (`Host.roc:14`); `say!` for the effects without a reply | -1,718 | -133 | -1,726 | sum of 22 apps -118.6 KB; fetch +8,024 |
+| HTTP headers split in the host, only for a live reply (`headerList`, `host.zig:1214`) | +318 | +318 | +317 | fetch -11,954; upload -5.7 KB |
+| Sum | -25,011 | -2,064 | -8,698 | 22 apps -296,504 |
+
+Rejected after measurement (reverted):
+
+| Try | Result |
 |---|---|
-| The debug check, the capture check and the live heap count are in the check host only | The release host has none of them. The release TodoMVC does not grow with the debug check |
-| The block apps are larger than Joy | App code (handler, hole and lens code) is inlined into a few large functions; lambda-set dispatch is copied at each call site; `roc_boxy_init_embedded` is 10.7 KB in both hosts |
-| Each `Attr` variant costs about 2.5 KB, each `Ctx` field about 0.9 KB | Keep few variants (4.2) |
-| TodoMVC is below 150 KB only as a release build with `--opt=size` | |
-| Shape writes: TodoMVC speed check 221,576 to 221,839 (+263), speed release 181,792 to 181,632 (-160) | The check host grows by 842 bytes (the shape line of the debug check), the release host by 73 |
-| Deep capture check: each check app +2,366 to +2,370 bytes (TodoMVC speed check 221,839 to 224,206); release TodoMVC 181,632 (speed) and 147,769 (size), no change | The check host object grows by 4,043 bytes (72,799 to 76,842), the release host object stays at 56,432 |
-| Concurrent tasks and the new waits (5.3): TodoMVC speed check 224,206 to 224,518 (+312), speed release 181,632 to 181,945 (+313), size check 181,680 to 181,920 (+240), size release 147,769 to 148,016 (+247). TodoMVC uses no task | Host objects: check 76,842 to 78,027, release 56,432 to 57,612 (the stack copy, `task_abort`, the exports). One `wait!` in place of two hosted functions keeps the app part small |
+| Iterative `lift` (as the lowering) | TodoMVC +6.5 KB |
+| Root view through a branch box | TodoMVC -3.6 KB, counter +10 KB; with the iterative lowering, worse than the lowering alone |
+| Closures that capture only the fields they need (`lift_text` and others) | TodoMVC +1.7 KB |
+| Same for `lift_act_with` | sum of 22 apps +20.8 KB, stress +11 KB |
+| One box site for `Spec` and `Opt` | TodoMVC +8 KB |
+| One list of boxes for each kind in the template (glue change) | TodoMVC +0.8 KB |
+| Four boxes for each template and an index | TodoMVC +1.5 KB, counter +2.1 KB |
+| One op for each step, with work items | TodoMVC +1.8 KB, counter +2.9 KB |
+| `Each` and `EachSel` as one variant | -0.4 KB, +0.45 KB, 0 (noise) |
+| A `Task` variant in `Ctx.Effect` in place of `send_task!` | tasks +8 KB |
+| HTTP headers split in Roc, in the reply worker of the platform | debounce +11 KB (apps without HTTP pay) |
+| HTTP headers split in Roc, in `http_try` | fetch +9 KB |
+| Post-link `wasm-opt -Oz` (binaryen) | TodoMVC 159,069 to 151,731 (-4.6 %). Not wired into the build; an optional step |
+| Better packing of the data segments | about -0.6 KB |
+| Remove the boxy runtime after the link (estimate) | TodoMVC about -13 KB code and -19 KB data. Not done: the linker cannot export the boxy symbols, and the host calls boxed functions by the layout data. Needs a compiler change |
+
+#### Size factors and gotchas
+
+Found in steps 4 to 6 (history, 11) and in this work. One row for each factor. Costs are app wasm bytes unless named.
+
+| Factor | Measured cost | How to avoid it | Where |
+|---|---|---|---|
+| `Box.unbox` of a function (or of a value that holds a function) in Roc code links the boxy call path | 105 KB to 120 KB (TodoMVC 455,887 to 259,220 with the next rows of step 4) | Roc only boxes functions. The host calls them (`callErased`) | `Template.roc:122`, `host.zig:279` |
+| Any `Box.box` of a closure links the boxy registration and a layout sidecar | `roc_boxy_init_embedded` 10.8 KB, `roc_boxy_register_erased_proc` 1 KB, hash map and arena about 2.5 KB; sidecar 38 KB raw, about 20 KB in the data section (TodoMVC). Joy pays the same base | No app-level fix. Fewer layouts make the sidecar smaller (8) | each `Box.box` in `Template.roc`, `main.roc` |
+| A template compiler in Roc | counter 131,517 to 100,843, TodoMVC 218,603 to 209,660 | Roc lowers to flat ops; Zig compiles them | `Template.roc:34`, `compile.zig` |
+| `Html.render` (static render for the render law) in the app | TodoMVC 209,660 to 178,973 without it | Release build: the `law` package is replaced by `shpadoinkle/law/release/` | `main.roc:112`, `scripts/roc-build-app.sh` |
+| Each `Attr` variant: one more arm in each `lift_attr` instance and in the lowering | about 2.5 KB each (step 4); 4 hole variants to 1: TodoMVC -6.1 KB | One variant with a kind field (`Hole`, `On` with a mode and `Pure` or `With`) | `Attr.roc:6` |
+| Each function type (`Out.Flag` next to `Out.Text`): one more lift, box and host call path | part of the -6.1 KB above | A flag is a `Text`, "" is false (`flag_fn`) | `Html.roc:457` |
+| A general `at(lens, attr)`: a new `lift_attr` instance with `Ctx.zoom` for each part type | TodoMVC 222,199 to 212,844 | Specific forms: `on_at(lens, event, f)` | `Html.roc:156` |
+| Each `Ctx` field: one more closure in each `Ctx.zoom` instance | about 0.9 KB each (step 4); 14 fields to 3: TodoMVC -0.4 KB, jsbench -0.5 KB | One `send!` with an `Effect` tag, one `say!` | `Ctx.roc:10`, `:146` |
+| One reply type for each effect: each type is one box shape with its own worker | sum of 22 apps -118.6 KB when merged | One reply record (`Ctx.Payload`) for all effects | `Host.roc:14`, `main.roc:77` |
+| A feature in a shared worker is paid by each app | header split in the reply worker: debounce +11 KB | Put it in the host, or in the path of the feature only | `host.zig:1214` |
+| String parsing in Roc (`Str.split` and others) | header split: fetch +13.5 KB, upload +6.2 KB | The host builds the Roc list (0.4 KB host code, one time) | `host.zig:1214` |
+| A recursive function called from outside: LLVM inlines its first level into the caller, so the body is there two times | lowering: TodoMVC 15.7 KB, jsbench 2.8 KB | A loop with a stack. Measure: an iterative `lift` was +6.5 KB | `Template.roc:59` |
+| Lambda-set dispatch is inlined at each call site | `Html.render` with one call site for each kind: TodoMVC 226,244 to 206,844; the `Out` tag union matched at each call: 259,220 to 247,869 | One call site for each kind of function | `holes_of` `Html.roc:580`, `act_box` `Template.roc:134` |
+| Style join in Roc | TodoMVC 244,859 to 226,244 | The host joins the style holes | `writeStyle` `host.zig:380` |
+| The `With` arm of `lift` (`lift_act_with`: `Ctx.zoom`, `take!`, `put`) in each zoom instance | TodoMVC 2.1 KB, jsbench 5.3 KB, stress 50 KB | Open (8). Use a `Ctx` handler at the root or in few part types | `Html.roc:500` |
+| A record update of a large record (`{ ..stub, code }`) copies the record at each site | `op_with`: TodoMVC -0.6 KB | One function that builds the record from its fields | `Template.roc:53` |
+| A closure that captures only some fields of a record is larger than one that captures the record | TodoMVC +1.7 KB; `lift_act_with` sum +20.8 KB | Capture the whole `Zoom` record | `Html.roc:484` |
+| `on_list` in an `each_sel` item: the list of `Html.Sel` values is wrapped and unwrapped | jsbench 155,094 to 153,017 without it | Use the selection | `Html.roc:214` |
+| `std.HashMap` in the host needs `__multi3`, which the wasm link does not have | link error | A small hash table of its own | `keyed.zig:67` |
+| The debug check, the capture check and the live heap count in the host | check host object 78,467, release 58,040 | Check host only (`if (DEBUG)`) | `build.zig:24`, `host.zig` |
+| A debug build has other code than the release build | some KB | Use a debug build only for the names; measure the release file | |
+| Post-link `wasm-opt -Oz` | -4.6 % (TodoMVC -7.3 KB) | Optional; not in the build | |
 
 ### 7.3 Benchmark
 
 js-framework-benchmark operations, `zig build bench` (`scripts/bench.sh`, `scripts/bench.mjs`): `platform/tests/apps/jsbench_keyed.roc` (Joy) and `shpadoinkle/examples/jsbench.roc` (block host), same labels, seed, ids and DOM. Headless Chromium, `--opt=speed`, `?nocheck`, median of 10 runs (5 for 10k rows), 2 warmup runs. "script" is the click: host and DOM writes. "total" adds forced style and layout. Time in ms.
 
-Run of 2026-10-12, current tree with shape writes ("before" is the block script of the run before shape writes):
+Run of 2026-10-12 on the working tree after the size work (7.2). "before" is the block script of the run on `c25d713`:
 
 | Operation | Joy script | Block script | Block script before | Joy total | Block total |
 |---|---|---|---|---|---|
-| create 1k rows | 5.3 | 5.1 | 5.5 | 24.3 | 25.0 |
-| replace all 1k rows | 8.4 | 7.8 | 6.2 | 26.1 | 25.3 |
-| update every 10th row | 1.0 | 0.7 | 0.8 | 17.3 | 18.2 |
-| select row | 0.7 | 0.1 | 0.1 | 17.6 | 0.2 |
-| swap rows (`on_click_shape`) | 0.8 | 0.3 | 0.7 | 16.7 | 18.4 |
-| remove row | 0.7 | 0.3 | 0.3 | 17.2 | 17.7 |
-| create 10k rows | 50.8 | 50.7 | 48.3 | 228.2 | 288.1 |
-| append 1k rows (`on_click_shape`) | 6.1 | 5.5 | 5.9 | 40.2 | 32.3 |
-| clear 1k rows | 1.4 | 1.2 | 0.9 | 1.5 | 1.2 |
+| create 1k rows | 5.5 | 5.4 | 5.1 | 23.5 | 24.0 |
+| replace all 1k rows | 8.0 | 7.1 | 7.8 | 24.1 | 26.5 |
+| update every 10th row | 0.6 | 0.7 | 0.7 | 17.0 | 18.7 |
+| select row | 0.4 | 0.1 | 0.1 | 17.2 | 0.2 |
+| swap rows (`on_click_shape`) | 0.8 | 0.2 | 0.3 | 17.8 | 18.3 |
+| remove row | 0.7 | 0.2 | 0.3 | 17.1 | 18.6 |
+| create 10k rows | 52.9 | 48.4 | 50.7 | 246.6 | 250.5 |
+| append 1k rows (`on_click_shape`) | 5.8 | 5.7 | 5.5 | 38.7 | 41.3 |
+| clear 1k rows | 3.4 | 3.3 | 1.2 | 3.5 | 3.4 |
 
 | Finding | Note |
 |---|---|
+| The size work (7.2) did not make the block host slower | Each "script" change is in the noise. "clear 1k rows" moved from 1.2 to 3.3 ms, and Joy moved from 1.4 to 3.4 ms in the same run, so the change is from the machine |
 | Compare "script" | "total" is mostly style and layout, and it is noisy (about 0.5 ms on "script", more on "total") |
 | "select row" is `on_click_select` in an `each_sel` | 7 hole calls, 2 DOM writes (`jsbench_test` checks the counts) |
 | Block host "script" is equal within noise or less for each operation | Larger gains: "select row", "remove row", "swap rows" |
 | "swap rows" and "append 1k rows" are shape writes | 2 and 3,002 hole calls, not 3,002 and 6,002 (`jsbench_test` checks the counts). Swap: 0.7 to 0.3 ms. Append: the 1,000 new rows (clone and 3 holes each) are most of the cost, so the gain (0.4 ms) is near the noise |
-| "replace all" (6.2 to 7.8) and "create 10k" (48.3 to 50.7) changed with no change to their code path | Noise between runs. A second run of the same tree gave: replace all 6.5, create 10k 56.3, swap 0.1, append 5.7. The total columns show more noise ("select row" total 18.4 to 0.2) |
+| In the shape writes run, "replace all" (6.2 to 7.8) and "create 10k" (48.3 to 50.7) changed with no change to their code path | Noise between runs. A second run of the same tree gave: replace all 6.5, create 10k 56.3, swap 0.1, append 5.7. The total columns show more noise ("select row" total 18.4 to 0.2) |
 
 ### 7.4 Copies
 
 Cost of the deep capture check (6.7): `stress_test` 13.0 s before, 12.8 s and 12.7 s after (the whole test with its compile; no change in the noise). The walk runs in `stress` and `copies` (checked with a temporary host that told each walk). No app gets a capture line.
 
-`shpadoinkle/examples/copies.roc` has lists of 50,000 numbers (400 KB). `shpadoinkle/tests/e2e/copies_test.roc` wants `stat_write` below 4 KB after a root handler, a `focus` handler, an item handler, an item handler with a `Ctx`, an item reply, `on_click_at`, an `Html.Sel` item write and a select. What made copies before, and is gone: the old list kept for a fallback in the `each` zoom, `_ => a` in a handler fallback, a `Ctx` handler that read the part and then wrote it with `over`, a `take!` that gave a tuple (a destructured tuple keeps its fields shared), and field access in `sel_map` (`package/Html.roc:432`).
+`shpadoinkle/examples/copies.roc` has lists of 50,000 numbers (400 KB). `shpadoinkle/tests/e2e/copies_test.roc` wants `stat_write` below 4 KB after a root handler, a `focus` handler, an item handler, an item handler with a `Ctx`, an item reply, `on_click_at`, an `Html.Sel` item write and a select. What made copies before, and is gone: the old list kept for a fallback in the `each` zoom, `_ => a` in a handler fallback, a `Ctx` handler that read the part and then wrote it with `over`, a `take!` that gave a tuple (a destructured tuple keeps its fields shared), and field access in `sel_map` (`package/Html.roc:435`).
 
 ## 8. Risks and open issues
 
@@ -705,13 +813,18 @@ Cost of the deep capture check (6.7): `stress_test` 13.0 s before, 12.8 s and 12
 | Value restriction: a generic constant is a compile error | Make it a function of `{}` |
 | Roc ABI changes between nightlies | Regenerate glue (6.1). The host checks layouts at compile time |
 | Boxy runtime: `Box.unbox` of a function in Roc code adds about 105 KB to 120 KB | Roc only makes boxed functions; the host calls them. Check the size after a change to `Template.roc` or `main.roc` |
-| Lambda-set dispatch is inlined at each call site; LLVM inlining is not stable | One call site for each kind (`holes_of`, `package/Html.roc:580`; `group`, `Template.roc:109`). Measure each change |
+| Lambda-set dispatch is inlined at each call site; LLVM inlining is not stable | One call site for each kind (`holes_of`, `package/Html.roc:580`; `act_box`, `Template.roc:135`; one reply box, `main.roc:76`). Measure each change |
+| App wasm is about 70 KB larger than Joy (TodoMVC 156,934 against 86,814, release) | Roc code +39.6 KB, data +11.7 KB, host +11.6 KB, builtins +4.2 KB (7.2). The rest of the Roc code is the lift closures of each zoom and the box workers; the rejected tries in 7.2 made it larger |
+| Boxy registration and the layout sidecar: each app that boxes a closure links `roc_boxy_init_embedded` (10.8 KB) and a sidecar of all layouts (TodoMVC 38 KB raw, about 20 KB in the data section) | Joy pays it too. Only a compiler change can remove it (a sidecar with only the boxed layouts, or no registration when the host calls by index). A post-link strip would save about 30 KB, but the linker does not export the boxy symbols |
+| The `With` arm of `lift` costs code in each zoom instance: TodoMVC 2.1 KB, jsbench 5.3 KB, stress 50 KB | Few part types with a `Ctx` handler. A smaller `lift_act_with` (minimal captures) was larger (7.2) |
+| HTTP headers: the host builds the Roc list. Apps with HTTP save 5 KB to 12 KB; apps without HTTP pay about 0.3 KB (the record fields of the shared reply) | Accepted. Per-effect reply types cost more in total (7.2) |
+| `wasm-opt -Oz` is not in the build | -4.6 % on TodoMVC. Add it as an optional release step when binaryen is in `tools/` |
 | A destructured tuple or record, or a field read of a record a function only reads, keeps the field shared, so a write copies | Continuation style (`take!`), `match` on the record (`sel_map`). `copies_test` checks it |
 | A constant list is static data with refcount 0, so its first write copies | Build large lists from run-time data |
 | A root handler makes all scopes dirty (412 hole calls on 100 todos) | Use `on_at` for field writes (11 calls) and `on_shape` for a write that adds, removes or moves items (16 calls for an add). A root handler that changes kept items (toggle all, update every 10th row) still calls all their holes |
 | `on_shape` is a promise. A kept item that changed stays stale, and the render law fails | The check host names the item (4.7), but only on the paths a test runs |
 | A root write that changes some kept items (edit one item from the root, update every 10th row) refreshes all kept items | A write marker with the changed keys would need a key list back from Roc (4.6, options). Use an item handler for an edit of one item |
-| No shape form of `on_list`, of a `Ctx` handler (`OnWith`), of a reply or of a task | They refresh as a full write. A shape `OnWith` needs a mode field in `OnWith` (an `Attr` change, about 2.5 KB) |
+| No shape form of `on_list`, of a `Ctx` handler (`On` with `With`), of a reply or of a task | They refresh as a full write. A shape `Ctx` handler needs only a new constructor: `On` has the mode field for both kinds now |
 | `on_list` refreshes all items (3,001 hole calls on 1,000 rows) | Use `each_sel` for a selection |
 | A root handler that writes the selection (keyboard up and down) is not quiet | Use `on_at(sel_lens, ...)`: quiet, and the `each_sel` fan-out runs |
 | The fan-out finds the old and new items with a linear key scan | Host memory only, no Roc calls. A key index would make it O(1) |
@@ -794,6 +907,8 @@ Leak check: `shpadoinkle/tests/e2e/stress_test.roc` runs 400 random clicks with 
 | Shape writes | Mode bit 4, `on_shape`, `on_click_shape`, `Write` in the host and `TestHost`, shape line of the debug check. TodoMVC add 412 to 16 hole calls, clear completed 480 to 12; jsbench append 6,002 to 3,002, swap 3,002 to 2 | working tree |
 | Deep capture check | The model capture check finds a part at any depth that a waiting reply or task holds, with the depth and path (6.7). Seamless slices decoded with the low-bit tag of this nightly. Free spans not sealed in the check host. `promises.roc`: `item`, `nested`, `string`, `task` (each a line), `copy`, `constant` (no line). Before: `promises_test`: `Mismatch(ItemCount, "4")` | working tree |
 | Concurrent tasks | Many tasks wait at the same time: a wait copies the stack of the task to the heap and back (5.3); `task_abort` after a trap. One `wait!` (`js_wait`) for all waits; new waits `digest!`, `digest_file!`, `now!`, `current_url!`, `port_call!`. `TestHost.run_task_in!`. `tasks_test`; `await_test` changed (`ChainWhileSlow`). Before: `tasks_test`: `Mismatch(BothWait, "1 true")` (the one-at-a-time queue) | working tree |
+| Size | Wasm size work (7.2): iterative lowering, one `Hole` and one `On` variant, no `Out.Flag`, `Ctx` with `send!`, `say!`, `send_task!`, one reply record for all effects, HTTP headers split in the host. App API unchanged. TodoMVC speed release 181,945 to 156,934; sum of 22 apps -296,504. Benchmark in the noise (7.3) | working tree |
+
 ## Appendix A. Break checks
 
 Each row: a deliberate break, run, then reverted. The test named fails. A failed `assert!` shows as a timeout (8). The `promises_test` counts of the keyed and capture rows are from before the shape stage, which added one line before those steps: the same breaks now give counts one higher.
@@ -901,3 +1016,4 @@ Each row: a deliberate break, run, then reverted. The test named fails. A failed
 | Waits | A missing port handler gives status 200 | `tasks_test`: `Mismatch(PortCall, "port: 42 ")` |
 | TestHost | `run_task_in!` drops the write | `task_logic_test`: `Mismatch(Waits, "<ul><li>a: </li><li>b: </li></ul>")` |
 | TestHost | `scripted` uses key "URL" for kind 5 | `task_logic_test`: `Mismatch(Waits, "... 0 /here 42 none ...")` |
+| Host | `headerList` keeps the tab in the header value (`value` starts at the tab, not after it) | `http_test` (timeout: the header check fails); the correct build passes |

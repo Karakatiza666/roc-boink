@@ -27,7 +27,7 @@ LAttr(s) := [
 	LStatic(Str, Str),
 	LDyn(Str, Out.Text(s), Str),
 	LProp(Str, Out.Text(s), Str),
-	LBool(Str, Out.Flag(s), Bool),
+	LBool(Str, Out.Text(s), Bool),
 	LStyle(Str, Out.Text(s), Str),
 	LOn(Str, Origin, Out.Fn(s)),
 	LOnWith(Str, Ctx.Act(s)),
@@ -47,7 +47,7 @@ Live(s) := [
 	LEach(Out.Keys(s), Html(s), List((Str, Live(s))), LSel(s)),
 
 	## Flag hole, template, live child (empty when hidden).
-	LShow(Out.Flag(s), Html(s), List(Live(s))),
+	LShow(Out.Text(s), Html(s), List(Live(s))),
 
 	## Key hole, branches, template cache, current key, live branch.
 	LSwitch(Out.Text(s), (Str -> Html(s)), List((Str, Html(s))), Str, Live(s)),
@@ -161,12 +161,18 @@ mount_attr = |a, model, env, st| {
 	hole = { evals: st.evals + 1, writes: st.writes + 1 }
 	match a {
 		Static(n, v) => (LStatic(n, v), st)
-		AttrOf(n, f) => (LDyn(n, f, Out.str(f, model, env)), hole)
-		PropOf(n, f) => (LProp(n, f, Out.str(f, model, env)), hole)
-		BoolOf(n, f) => (LBool(n, f, Out.flag(f, model, env)), hole)
-		StyleOf(n, f) => (LStyle(n, f, Out.str(f, model, env)), hole)
-		On(e, m, k) => (LOn(e, { up: m.bitwise_and(1) != 0, write: write_of(m) }, k), st)
-		OnWith(e, k) => (LOnWith(e, k), st)
+		Hole(k, n, f) =>
+			if k == 13 {
+				(LBool(n, f, Out.flag(f, model, env)), hole)
+			} else if k == 12 {
+				(LProp(n, f, Out.str(f, model, env)), hole)
+			} else if k == 14 {
+				(LStyle(n, f, Out.str(f, model, env)), hole)
+			} else {
+				(LDyn(n, f, Out.str(f, model, env)), hole)
+			}
+		On(e, m, Pure(k)) => (LOn(e, { up: m.bitwise_and(1) != 0, write: write_of(m) }, k), st)
+		On(e, _, With(k)) => (LOnWith(e, k), st)
 		RemoveIf(e, _) | OnList(e, _) | Select(e) => (LNoop(e), st)
 	}
 }
@@ -536,8 +542,8 @@ walk = |live, env, path, chain, acc|
 			event = if kind == "window" arg else kind
 			me = chain.append({ tag: kind, id: "", classes: [] })
 			act = match a {
-				On(_, _, k) => Pure(k)
-				OnWith(_, k) => WithCtx(k)
+				On(_, _, Pure(k)) => Pure(k)
+				On(_, _, With(k)) => WithCtx(k)
 				_ => Noop
 			}
 			{ n: acc.n + 1, out: acc.out.append({ elem: acc.n, chain: me, event, env, path, write: Full, act }) }

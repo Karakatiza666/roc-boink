@@ -10,9 +10,6 @@ Out :: [].{
 	## Text of a text node, attribute, property, style, or `switch` key.
 	Text(s) : (s, List(U64), U64 -> Str)
 
-	## Value of a boolean attribute, a `show` or a `focus_try`.
-	Flag(s) : (s, List(U64), U64 -> Bool)
-
 	## Item keys of an `each`.
 	Keys(s) : (s, List(U64), U64 -> List(Str))
 
@@ -33,8 +30,9 @@ Out :: [].{
 	keys : Out.Keys(s), s, List(U64) -> List(Str)
 	keys = |f, s, env| f(s, env, 0)
 
-	flag : Out.Flag(s), s, List(U64) -> Bool
-	flag = |f, s, env| f(s, env, 0)
+	## A text hole that is a flag (a boolean attribute, a `show`): "" is false.
+	flag : Out.Text(s), s, List(U64) -> Bool
+	flag = |f, s, env| f(s, env, 0) != ""
 
 	## Run a handler at the root.
 	new : Out.Fn(s), s, List(U64), Str -> s

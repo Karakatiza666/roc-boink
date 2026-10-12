@@ -34,12 +34,9 @@ const StrOps = lib.roc.StrOf(RocStr);
 const RocTemplate = @typeInfo(@TypeOf(abi.roc_view)).@"fn".return_type.?;
 const Op = mem.ListElem(@FieldType(RocTemplate, "ops"));
 const KeyList = @typeInfo(@TypeOf(abi.roc_drop_keys)).@"fn".param_types[0].?;
-// The one argument of a boxed hole, handler or subscription (Template.Call), and of each reply kind.
+// The one argument of a boxed hole, handler or subscription (Template.Call), and of all replies.
 const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
-const HttpArg = abi.__AnonStruct_30f86cbb45ad5520;
-const TimeArg = abi.__AnonStruct_8f87c61a609553e2;
-const BytesArg = abi.__AnonStruct_9fbc6a14bf073684;
-const StrArg = abi.__AnonStruct_fe0bb8cd103fe83f;
+const ReplyArg = abi.__AnonStruct_b8e8ab7c4654697;
 // Experimental direct-style task (docs 5.3): the reply argument, and the response of a wait.
 const TaskArg = abi.__AnonStruct_64f74e7884c6c089;
 const AwaitRet = abi.__AnonStruct_b2089083ec4d1f54;
@@ -57,15 +54,14 @@ comptime {
     _ = mem.fieldOff(CallArg, "env", EnvList);
     _ = mem.fieldOff(CallArg, "ev", RocStr);
     _ = mem.fieldOff(CallArg, "block", u32);
-    _ = mem.fieldOff(HttpArg, "status", u16);
-    _ = mem.fieldOff(HttpArg, "headers", RocStr);
-    _ = mem.fieldOff(HttpArg, "body", abi.RocListWith(u8, false));
-    _ = mem.fieldOff(TimeArg, "time", i64);
-    _ = mem.fieldOff(BytesArg, "bytes", abi.RocListWith(u8, false));
-    _ = mem.fieldOff(StrArg, "value", RocStr);
+    _ = mem.fieldOff(ReplyArg, "status", u16);
+    _ = mem.fieldOff(ReplyArg, "headers", HeaderList);
+    _ = mem.fieldOff(ReplyArg, "body", abi.RocListWith(u8, false));
+    _ = mem.fieldOff(ReplyArg, "time", i64);
+    _ = mem.fieldOff(ReplyArg, "value", RocStr);
     _ = mem.fieldOff(AwaitRet, "status", u16);
     _ = mem.fieldOff(AwaitRet, "body", abi.RocListWith(u8, false));
-    for (.{ HttpArg, TimeArg, BytesArg, StrArg, TaskArg }) |T| {
+    for (.{ ReplyArg, TaskArg }) |T| {
         _ = mem.fieldOff(T, "model", abi.RocBox);
         _ = mem.fieldOff(T, "env", EnvList);
     }
@@ -1212,16 +1208,50 @@ fn bytesFrom(ptr: usize, len: usize) abi.RocListWith(u8, false) {
     return .{ .elements_ptr = @ptrFromInt(ptr), .length = len, .capacity_or_alloc_ptr = len << 1 };
 }
 
+/// The response headers from JS, "name\tvalue" lines in the js_alloc block at
+/// `ptr` (which it frees), as a Roc list. A line without a tab is not a header;
+/// a value can hold a tab. The host splits them, so Roc has no parse code (docs 7.2).
+fn headerList(ptr: usize, len: usize) HeaderList {
+    // Pass 1 counts the headers, pass 2 fills the list.
+    var list = HeaderList.empty();
+    var pass: u32 = 0;
+    while (pass < 2) : (pass += 1) {
+        var n: usize = 0;
+        var line: usize = 0;
+        var tab: usize = 0;
+        var i: usize = 0;
+        while (i <= len) : (i += 1) {
+            const c: u8 = if (i == len) '\n' else mem.rd8(ptr + i);
+            if (c == '\t' and tab == 0) tab = i + 1;
+            if (c != '\n') continue;
+            if (tab != 0) {
+                if (pass == 1) list.elements_ptr.?[n] = .{
+                    .name = StrOps.copied(ptr + line, tab - 1 - line),
+                    .value = StrOps.copied(ptr + tab, i - tab),
+                };
+                n += 1;
+            }
+            line = i + 1;
+            tab = 0;
+        }
+        if (pass == 0) list = HeaderList.allocate(n, ROC_HOST);
+    }
+    if (ptr != 0) lib.alloc.hostDealloc(ptr - 4);
+    return list;
+}
+
 /// An HTTP response: status, headers as "name\tvalue" lines, body. Returns 1 when there are ops to apply.
 export fn reply_http(id: u32, status: u32, hp: usize, hl: usize, bp: usize, bl: usize) u32 {
-    const headers = StrOps.fromParts(hp, hl);
     const body = bytesFrom(bp, bl);
     const r = takeReply(id, .http) orelse {
-        abi.roc_drop_str(headers);
+        if (hp != 0) lib.alloc.hostDealloc(hp - 4);
         body.decref(ROC_HOST);
         return 0;
     };
-    var arg = HttpArg{ .model = @ptrFromInt(MODEL), .env = envArg(), .status = @truncate(status), .headers = headers, .body = body };
+    var arg = replyArg();
+    arg.status = @truncate(status);
+    arg.headers = headerList(hp, hl);
+    arg.body = body;
     applyReply(r.f, &arg);
     return 1;
 }
@@ -1229,7 +1259,8 @@ export fn reply_http(id: u32, status: u32, hp: usize, hl: usize, bp: usize, bl: 
 /// A timer: the time in ms since the Unix epoch.
 export fn reply_time(id: u32, now: f64) u32 {
     const r = takeReply(id, .time) orelse return 0;
-    var arg = TimeArg{ .model = @ptrFromInt(MODEL), .env = envArg(), .time = @intFromFloat(now) };
+    var arg = replyArg();
+    arg.time = @intFromFloat(now);
     applyReply(r.f, &arg);
     return 1;
 }
@@ -1241,7 +1272,8 @@ export fn reply_bytes(id: u32, ptr: usize, len: usize) u32 {
         bytes.decref(ROC_HOST);
         return 0;
     };
-    var arg = BytesArg{ .model = @ptrFromInt(MODEL), .env = envArg(), .bytes = bytes };
+    var arg = replyArg();
+    arg.body = bytes;
     applyReply(r.f, &arg);
     return 1;
 }
@@ -1253,9 +1285,17 @@ export fn reply_str(id: u32, ptr: usize, len: usize) u32 {
         abi.roc_drop_str(v);
         return 0;
     };
-    var arg = StrArg{ .model = @ptrFromInt(MODEL), .env = envArg(), .value = v };
+    var arg = replyArg();
+    arg.value = v;
     applyReply(r.f, &arg);
     return 1;
+}
+
+/// The argument of a reply: the model, the env, and empty payload fields.
+/// Each reply kind sets its own fields (Host.roc).
+fn replyArg() ReplyArg {
+    const empty = StrOps.fromParts(0, 0);
+    return .{ .model = @ptrFromInt(MODEL), .env = envArg(), .status = 0, .headers = HeaderList.empty(), .body = bytesFrom(0, 0), .time = 0, .value = empty };
 }
 
 /// Call a reply with its argument (the model and payload), free it, and refresh.

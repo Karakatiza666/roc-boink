@@ -66,23 +66,33 @@ init_for_host! : Str => Box(Model)
 init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
 
 # The Ctx of a block: the hosted functions. A reply carries the block handle.
-# The host calls the boxed reply with the model, the env of the block at reply time and the payload.
+# The host calls the boxed reply with the model, the env of the block at reply
+# time and the payload. One box for all effects, so the reply code is not
+# repeated for each effect (docs 7.2).
 ctx_for : U32 -> Ctx(Model)
 ctx_for = |block| {
-	send_http!: |m, u, h, b, t, reply| Host.http!(block, m, u, h, b, t, Box.box(|r| apply(r.model, reply(http_response(r)), r.env))),
-	send_http_file!: |m, u, h, f, reply| Host.http_file!(block, m, u, h, f, Box.box(|r| apply(r.model, reply(http_response(r)), r.env))),
-	send_timer!: |k, ms, reply| Host.timer!(block, k, ms, Box.box(|r| apply(r.model, reply(r.time), r.env))),
-	send_cancel!: |k| Host.cancel!(k),
-	send_digest!: |a, b, reply| Host.digest!(block, a, b, Box.box(|r| apply(r.model, reply(r.bytes), r.env))),
-	send_digest_file!: |a, f, reply| Host.digest_file!(block, a, f, Box.box(|r| apply(r.model, reply(r.bytes), r.env))),
-	send_url!: |reply| Host.url!(block, Box.box(|r| apply(r.model, reply(r.value), r.env))),
-	send_log!: |m| Host.log!(m),
-	send_navigate!: |u| Host.navigate!(u),
-	send_push_url!: |u| Host.push_url!(u),
-	send_replace_url!: |u| Host.replace_url!(u),
-	send_port!: |n, v| Host.port!(n, v),
-	send_show_modal!: |sel| Host.show_modal!(sel),
-	send_close_modal!: |sel| Host.close_modal!(sel),
+	send!: |e, reply| {
+		r = Box.box(|{ model, env, status, headers, body, time, value }| apply(model, reply({ status, headers, body, time, value }), env))
+		match e {
+			Http(m, u, h, b, t) => Host.http!(block, m, u, h, b, t, r)
+			HttpFile(m, u, h, f) => Host.http_file!(block, m, u, h, f, r)
+			Timer(k, ms) => Host.timer!(block, k, ms, r)
+			Digest(alg, b) => Host.digest!(block, alg, b, r)
+			DigestFile(alg, f) => Host.digest_file!(block, alg, f, r)
+			Url => Host.url!(block, r)
+		}
+	},
+	say!: |kind, a, b|
+		match kind {
+			1 => Host.cancel!(a)
+			2 => Host.log!(a)
+			3 => Host.navigate!(a)
+			4 => Host.push_url!(a)
+			5 => Host.replace_url!(a)
+			6 => Host.port!(a, b)
+			7 => Host.show_modal!(a)
+			_ => Host.close_modal!(a)
+		},
 	# Experimental: the task runs in a JSPI call and gives the reply.
 	send_task!: |task!| Host.task!(block, Box.box(|_| Box.box(after_task(task!(await_for({})))))),
 }
@@ -105,24 +115,6 @@ render_for_host = |b| Law.render(view, Box.unbox(b))
 # Apply a reply. The model box is consumed, so the write is in place.
 apply : Box(Model), Out.Reply(Model), List(U64) -> Box(Model)
 apply = |b, f, env| Box.box(f(Box.unbox(b), env, 0))
-
-# The HTTP payload from the host: headers come as "name\tvalue" lines.
-http_response : { model : Box(Model), env : List(U64), status : U16, headers : Str, body : List(U8) } -> { status : U16, headers : List({ name : Str, value : Str }), body : List(U8) }
-http_response = |r| { status: r.status, headers: header_list(r.headers), body: r.body }
-
-header_list : Str -> List({ name : Str, value : Str })
-header_list = |text|
-	text.split_on("\n").keep_oks(
-		|line|
-			match line.split_first("\t") {
-				Ok({ before, after }) => Ok({ name: before, value: after })
-				Err(_) => Err(NoHeader)
-			},
-	)
-
-expect header_list("a\t1\nb\tx\ty") == [{ name: "a", value: "1" }, { name: "b", value: "x\ty" }]
-
-expect header_list("") == []
 
 drop_str_for_host : Str -> {}
 drop_str_for_host = |_| {}

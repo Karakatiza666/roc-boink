@@ -1,29 +1,39 @@
 import Out
 import Await
 
-## The capability a handler gets to start effects (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 7).
-## The fields are the primitives of the platform: one for each hosted function.
-## A reply gives an `Out.Reply(s)`, and the host applies it to the model at reply
-## time. Apps use the methods below. Their replies are `X -> (s -> s)`, with a
-## fixed `X` for each method, so a reply of the wrong type is a type error.
+## The capability a handler gets to start effects (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 5.1).
+## The field is the primitive of the platform: it takes an `Effect` and its
+## reply, and calls the hosted function of that effect. The host applies the
+## reply to the model at reply time. Apps use the methods below. Their replies
+## are `X -> (s -> s)`, with a fixed `X` for each method, so a reply of the
+## wrong type is a type error.
 Ctx(s) := {
-	send_http! : Str, Str, List({ name : Str, value : Str }), List(U8), U64, ({ status : U16, headers : List({ name : Str, value : Str }), body : List(U8) } -> Out.Reply(s)) => {},
-	send_http_file! : Str, Str, List({ name : Str, value : Str }), U32, ({ status : U16, headers : List({ name : Str, value : Str }), body : List(U8) } -> Out.Reply(s)) => {},
-	send_timer! : Str, U64, (I64 -> Out.Reply(s)) => {},
-	send_cancel! : Str => {},
-	send_digest! : Str, List(U8), (List(U8) -> Out.Reply(s)) => {},
-	send_digest_file! : Str, U32, (List(U8) -> Out.Reply(s)) => {},
-	send_url! : (Str -> Out.Reply(s)) => {},
-	send_log! : Str => {},
-	send_navigate! : Str => {},
-	send_push_url! : Str => {},
-	send_replace_url! : Str => {},
-	send_port! : Str, Str => {},
-	send_show_modal! : Str => {},
-	send_close_modal! : Str => {},
+	## One primitive for all effects, with one reply type for all effects:
+	## `zoom` lifts a reply with one closure, and the platform boxes it at one
+	## place, so the reply code is not repeated for each effect (docs 7.2).
+	send! : Ctx.Effect, (Ctx.Payload -> Out.Reply(s)) => {},
+
+	## The effects without a reply. Kinds: 1 cancel (`a` key), 2 log, 3
+	## navigate, 4 push URL, 5 replace URL, 6 port (`a` name, `b` value), 7 show
+	## modal, 8 close modal (`a` selector).
+	say! : U8, Str, Str => {},
 	# Experimental: a direct-style task (Await.roc).
 	send_task! : (Await => Out.Reply(s)) => {},
 }.{
+
+	## An effect with a reply, for the platform.
+	Effect : [
+		Http(Str, Str, List({ name : Str, value : Str }), List(U8), U64),
+		HttpFile(Str, Str, List({ name : Str, value : Str }), U32),
+		Timer(Str, U64),
+		Digest(Str, List(U8)),
+		DigestFile(Str, U32),
+		Url,
+	]
+
+	## The reply data of all effects. Each effect sets its fields: HTTP
+	## `status`, `headers`, `body`; a timer `time`; a digest `body`; the URL `value`.
+	Payload : { status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str }
 
 	## A handler with a Ctx: model, env, depth, event data, ctx.
 	Act(s) : (s, List(U64), U64, Str, Ctx(s) => s)
@@ -43,76 +53,76 @@ Ctx(s) := {
 
 	## Send `req`. `reply` gets the response or the transport error.
 	request! : Ctx(s), Ctx.Request, (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
-	request! = |ctx, req, reply| (ctx.send_http!)(req.method, req.url, req.headers, req.body, req.timeout_ms, |raw| to_fn(reply(http_try(raw))))
+	request! = |ctx, req, reply| (ctx.send!)(Http(req.method, req.url, req.headers, req.body, req.timeout_ms), |p| to_fn(reply(http_try(p))))
 
 	## GET `url`.
 	get! : Ctx(s), Str, (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
-	get! = |ctx, url, reply| (ctx.send_http!)("GET", url, [], [], 0, |raw| to_fn(reply(http_try(raw))))
+	get! = |ctx, url, reply| (ctx.send!)(Http("GET", url, [], [], 0), |p| to_fn(reply(http_try(p))))
 
 	## POST `body` to `url`.
 	post! : Ctx(s), Str, List(U8), (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
-	post! = |ctx, url, body, reply| (ctx.send_http!)("POST", url, [], body, 0, |raw| to_fn(reply(http_try(raw))))
+	post! = |ctx, url, body, reply| (ctx.send!)(Http("POST", url, [], body, 0), |p| to_fn(reply(http_try(p))))
 
 	## POST the picked file `file` (from `Html.on_file`) to `url`. The bytes stay in the browser.
 	post_file! : Ctx(s), Str, U32, List(Ctx.Header), (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
-	post_file! = |ctx, url, file, headers, reply| (ctx.send_http_file!)("POST", url, headers, file, |raw| to_fn(reply(http_try(raw))))
+	post_file! = |ctx, url, file, headers, reply| (ctx.send!)(HttpFile("POST", url, headers, file), |p| to_fn(reply(http_try(p))))
 
 	## Run `reply` after `ms` milliseconds.
 	after! : Ctx(s), U64, (s -> s) => {}
-	after! = |ctx, ms, reply| (ctx.send_timer!)("", ms, |_| to_fn(reply))
+	after! = |ctx, ms, reply| (ctx.send!)(Timer("", ms), |_| to_fn(reply))
 
 	## The current time in milliseconds since the Unix epoch.
 	now! : Ctx(s), (I64 -> (s -> s)) => {}
-	now! = |ctx, reply| (ctx.send_timer!)("", 0, |t| to_fn(reply(t)))
+	now! = |ctx, reply| (ctx.send!)(Timer("", 0), |p| to_fn(reply(p.time)))
 
 	## Run `reply` `ms` milliseconds after the last call with this `key`.
 	## A new call with the same key starts the wait again and drops the old reply.
 	debounce! : Ctx(s), Str, U64, (s -> s) => {}
-	debounce! = |ctx, key, ms, reply| (ctx.send_timer!)(key, ms, |_| to_fn(reply))
+	debounce! = |ctx, key, ms, reply| (ctx.send!)(Timer(key, ms), |_| to_fn(reply))
 
 	## Drop the waiting `debounce!` with this key.
 	cancel! : Ctx(s), Str => {}
-	cancel! = |ctx, key| (ctx.send_cancel!)(key)
+	cancel! = |ctx, key| say!(ctx, 1, key, "")
 
 	## Hash `bytes` with Web Crypto. `reply` gets the hash, or no bytes on failure.
 	digest! : Ctx(s), Ctx.Algorithm, List(U8), (List(U8) -> (s -> s)) => {}
-	digest! = |ctx, alg, bytes, reply| (ctx.send_digest!)(algorithm_name(alg), bytes, |h| to_fn(reply(h)))
+	digest! = |ctx, alg, bytes, reply| (ctx.send!)(Digest(algorithm_name(alg), bytes), |p| to_fn(reply(body_of(p))))
 
 	## Hash the picked file `file` (from `Html.on_file`).
 	digest_file! : Ctx(s), Ctx.Algorithm, U32, (List(U8) -> (s -> s)) => {}
-	digest_file! = |ctx, alg, file, reply| (ctx.send_digest_file!)(algorithm_name(alg), file, |h| to_fn(reply(h)))
+	digest_file! = |ctx, alg, file, reply| (ctx.send!)(DigestFile(algorithm_name(alg), file), |p| to_fn(reply(body_of(p))))
 
 	## The current URL: path, query and fragment.
 	current_url! : Ctx(s), (Str -> (s -> s)) => {}
-	current_url! = |ctx, reply| (ctx.send_url!)(|u| to_fn(reply(u)))
+	current_url! = |ctx, reply| (ctx.send!)(Url, |p| to_fn(reply(value_of(p))))
 
 	## Write `msg` to the browser console.
 	log! : Ctx(s), Str => {}
-	log! = |ctx, msg| (ctx.send_log!)(msg)
+	log! = |ctx, msg| say!(ctx, 2, msg, "")
 
 	## Load `url` (a full page load).
 	navigate! : Ctx(s), Str => {}
-	navigate! = |ctx, url| (ctx.send_navigate!)(url)
+	navigate! = |ctx, url| say!(ctx, 3, url, "")
 
 	## Change the URL and add a history entry. No page load.
 	push_url! : Ctx(s), Str => {}
-	push_url! = |ctx, url| (ctx.send_push_url!)(url)
+	push_url! = |ctx, url| say!(ctx, 4, url, "")
 
 	## Change the URL in place. No page load, no history entry.
 	replace_url! : Ctx(s), Str => {}
-	replace_url! = |ctx, url| (ctx.send_replace_url!)(url)
+	replace_url! = |ctx, url| say!(ctx, 5, url, "")
 
 	## Send `value` to the JS handler of port `name` (`app.onPort`).
 	port_send! : Ctx(s), Str, Str => {}
-	port_send! = |ctx, name, value| (ctx.send_port!)(name, value)
+	port_send! = |ctx, name, value| say!(ctx, 6, name, value)
 
 	## Open the `<dialog>` at `selector` as a modal.
 	show_modal! : Ctx(s), Str => {}
-	show_modal! = |ctx, selector| (ctx.send_show_modal!)(selector)
+	show_modal! = |ctx, selector| say!(ctx, 7, selector, "")
 
 	## Close the `<dialog>` at `selector`.
 	close_modal! : Ctx(s), Str => {}
-	close_modal! = |ctx, selector| (ctx.send_close_modal!)(selector)
+	close_modal! = |ctx, selector| say!(ctx, 8, selector, "")
 
 	## Experimental (docs 11.8): run `task!` after this handler, in direct
 	## style. It can wait in place (`aw.fetch!(url)`). Its result is the write,
@@ -129,57 +139,50 @@ Ctx(s) := {
 
 	## A Ctx with no host. It drops each request.
 	none : {} -> Ctx(s)
-	none = |{}| {
-		send_http!: |_, _, _, _, _, _| {},
-		send_http_file!: |_, _, _, _, _| {},
-		send_timer!: |_, _, _| {},
-		send_cancel!: |_| {},
-		send_digest!: |_, _, _| {},
-		send_digest_file!: |_, _, _| {},
-		send_url!: |_| {},
-		send_log!: |_| {},
-		send_navigate!: |_| {},
-		send_push_url!: |_| {},
-		send_replace_url!: |_| {},
-		send_port!: |_, _| {},
-		send_show_modal!: |_| {},
-		send_close_modal!: |_| {},
-		send_task!: |_| {},
-	}
+	none = |{}| { send!: |_, _| {}, say!: |_, _, _| {}, send_task!: |_| {} }
 
 	## The Ctx of a part, made from the Ctx of the whole. `lift` lifts a reply.
 	zoom : Ctx(s), (Out.Reply(a) -> Out.Reply(s)) -> Ctx(a)
 	zoom = |ctx, lift| {
-		send_http!: |m, u, h, b, t, reply| (ctx.send_http!)(m, u, h, b, t, |r| lift(reply(r))),
-		send_http_file!: |m, u, h, f, reply| (ctx.send_http_file!)(m, u, h, f, |r| lift(reply(r))),
-		send_timer!: |k, ms, reply| (ctx.send_timer!)(k, ms, |t| lift(reply(t))),
-		send_cancel!: ctx.send_cancel!,
-		send_digest!: |a, b, reply| (ctx.send_digest!)(a, b, |h| lift(reply(h))),
-		send_digest_file!: |a, f, reply| (ctx.send_digest_file!)(a, f, |h| lift(reply(h))),
-		send_url!: |reply| (ctx.send_url!)(|u| lift(reply(u))),
-		send_log!: ctx.send_log!,
-		send_navigate!: ctx.send_navigate!,
-		send_push_url!: ctx.send_push_url!,
-		send_replace_url!: ctx.send_replace_url!,
-		send_port!: ctx.send_port!,
-		send_show_modal!: ctx.send_show_modal!,
-		send_close_modal!: ctx.send_close_modal!,
+		send!: |e, reply| (ctx.send!)(e, |p| lift(reply(p))),
+		say!: ctx.say!,
 		send_task!: |task!| (ctx.send_task!)(|aw| lift(task!(aw))),
 	}
 }
+
+# An effect without a reply.
+say! : Ctx(s), U8, Str, Str => {}
+say! = |ctx, kind, a, b| (ctx.say!)(kind, a, b)
+
+# Fields of a payload. A `match` takes them out, so the payload is not kept
+# shared (docs 7.4).
+body_of : Ctx.Payload -> List(U8)
+body_of = |p|
+	match p {
+		{ body, status: _, headers: _, time: _, value: _ } => body
+	}
+
+value_of : Ctx.Payload -> Str
+value_of = |p|
+	match p {
+		{ value, status: _, headers: _, body: _, time: _ } => value
+	}
 
 to_fn : (s -> s) -> Out.Reply(s)
 to_fn = |f| |s, _, _| f(s)
 
 # The raw status is also the transport channel: 0 did not complete, 1 timed out.
-http_try : { status : U16, headers : List({ name : Str, value : Str }), body : List(U8) } -> Try({ status : U16, headers : List({ name : Str, value : Str }), body : List(U8) }, [HttpErr([Timeout, NetworkError])])
-http_try = |raw|
-	if raw.status == 0 {
-		Err(HttpErr(NetworkError))
-	} else if raw.status == 1 {
-		Err(HttpErr(Timeout))
-	} else {
-		Ok(raw)
+http_try : Ctx.Payload -> Try({ status : U16, headers : List({ name : Str, value : Str }), body : List(U8) }, [HttpErr([Timeout, NetworkError])])
+http_try = |p|
+	match p {
+		{ status, headers, body, time: _, value: _ } =>
+			if status == 0 {
+				Err(HttpErr(NetworkError))
+			} else if status == 1 {
+				Err(HttpErr(Timeout))
+			} else {
+				Ok({ status, headers, body })
+			}
 	}
 
 algorithm_name : [Sha1, Sha256, Sha384, Sha512] -> Str
@@ -200,5 +203,6 @@ expect {
 			Err(HttpErr(Timeout)) => "timeout"
 			Err(HttpErr(NetworkError)) => "network"
 		}
-	label(http_try({ status: 0, headers: [], body: [] })) == "network" and label(http_try({ status: 1, headers: [], body: [] })) == "timeout" and label(http_try({ status: 404, headers: [], body: [] })) == "ok:404"
+	raw = |status| { status, headers: [], body: [], time: 0, value: "" }
+	label(http_try(raw(0))) == "network" and label(http_try(raw(1))) == "timeout" and label(http_try(raw(404))) == "ok:404"
 }
