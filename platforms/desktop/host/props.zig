@@ -1,0 +1,515 @@
+//! Props of the desktop tree (docs/gpu/DESIGN.md 6.10, round2-ui.md 2.2 and 3.3; phase 7):
+//! the parsed `Style` of a node and the name table that parses the wire values of
+//! `packages/dvui/Dvui.roc` (sizes `"120" | "fill" | "fit"`, colors `"#rrggbbaa" |
+//! "@token"`, `pad` one number or `"l t r b"`, `anchor` `"gx gy"`, `weight` `"400" |
+//! "700"`, flags present as `""`, state props `hover:`/`pressed:`/`focused:` + `bg`,
+//! `fg` or `border`).
+//!
+//! A static prop is parsed once at clone; a hole only when its cell changed. An
+//! unknown name or an unparsable value is a check line, never a crash. Strings in the
+//! style (title, tooltip, ...) are slices of the attribute's bytes: static values live
+//! in the template ops (for the whole run); a hole's cell is parsed again whenever it
+//! changes, so its slice is refreshed with it. Colors keep their token: the walk
+//! resolves tokens against the window's theme (phase 9).
+//!
+//! The live widget state (`value`, `selected`, `checked`, `disabled`) is not here: the
+//! tree keeps it in the node (`Node.flags`, the `value` cell). `id` and `class` are
+//! identity (tests, DVUI tag), not style.
+const std = @import("std");
+
+pub const Size = union(enum) { fit, fill, px: f32 };
+pub const Color = union(enum) { none, rgba: [4]u8, token: []const u8 };
+pub const Align = enum { start, center, end, stretch };
+pub const Justify = enum { start, center, end, between, evenly };
+pub const Wrap = enum { clip, ellipsis, words };
+pub const Axis = enum { y, x, xy };
+pub const Border = struct { px: f32, color: Color };
+pub const Shadow = struct { x: f32, y: f32, blur: f32, color: Color };
+pub const StateProps = struct { bg: Color = .none, fg: Color = .none, border: ?Border = null };
+
+pub const Style = struct {
+    width: Size = .fit,
+    height: Size = .fit,
+    min: [2]?f32 = .{ null, null },
+    max: [2]?f32 = .{ null, null },
+    pad: [4]f32 = .{ 0, 0, 0, 0 },
+    gap: f32 = 0,
+    align_items: ?Align = null,
+    align_self: ?Align = null,
+    justify: Justify = .start,
+    equal: bool = false,
+    anchor: ?[2]f32 = null,
+    cols: u16 = 0,
+    axis: Axis = .y,
+    bg: Color = .none,
+    fg: Color = .none,
+    border: ?Border = null,
+    radius: ?f32 = null,
+    shadow: ?Shadow = null,
+    opacity: f32 = 100,
+    font: ?[]const u8 = null,
+    font_size: ?f32 = null,
+    bold: bool = false,
+    italic: bool = false,
+    wrap: Wrap = .ellipsis,
+    selectable: bool = false,
+    hover: StateProps = .{},
+    pressed: StateProps = .{},
+    focused: StateProps = .{},
+    tooltip: ?[]const u8 = null,
+    placeholder: ?[]const u8 = null,
+    password: bool = false,
+    tab_index: ?u16 = null,
+    autofocus: bool = false,
+    lo: f64 = 0,
+    hi: f64 = 1,
+    step: ?f64 = null,
+    src: ?[]const u8 = null,
+    icon: ?[]const u8 = null,
+    key: ?[]const u8 = null,
+    title: ?[]const u8 = null,
+    size: ?[2]f32 = null,
+    min_size: ?[2]f32 = null,
+    /// `name=color;...` as written; the walk builds the window's `dvui.Theme` from it.
+    theme: ?[]const u8 = null,
+    /// `family\tpath`.
+    font_face: ?[]const u8 = null,
+};
+
+/// What a prop change invalidates.
+pub const Dirty = packed struct(u8) {
+    layout: bool = false,
+    paint: bool = false,
+    state: bool = false,
+    _: u5 = 0,
+
+    pub fn any(d: Dirty) bool {
+        return d.layout or d.paint or d.state;
+    }
+    pub fn merge(a: Dirty, b: Dirty) Dirty {
+        return .{ .layout = a.layout or b.layout, .paint = a.paint or b.paint, .state = a.state or b.state };
+    }
+};
+
+const L = Dirty{ .layout = true, .paint = true };
+const P = Dirty{ .paint = true };
+const N = Dirty{};
+
+pub const Result = union(enum) { ok: Dirty, unknown, bad };
+
+// ---------------------------------------------------------------- parsers
+
+fn num(s: []const u8) ?f32 {
+    return std.fmt.parseFloat(f32, std.mem.trim(u8, s, " ")) catch null;
+}
+
+fn num64(s: []const u8) ?f64 {
+    return std.fmt.parseFloat(f64, std.mem.trim(u8, s, " ")) catch null;
+}
+
+pub fn size(s: []const u8) ?Size {
+    if (std.mem.eql(u8, s, "fill")) return .fill;
+    if (std.mem.eql(u8, s, "fit")) return .fit;
+    const v = num(s) orelse return null;
+    return if (v >= 0) .{ .px = v } else null;
+}
+
+fn hexByte(s: []const u8) ?u8 {
+    return std.fmt.parseInt(u8, s, 16) catch null;
+}
+
+pub fn color(s: []const u8) ?Color {
+    if (s.len > 1 and s[0] == '@') return .{ .token = s[1..] };
+    if (s.len != 9 or s[0] != '#') return null;
+    var c: [4]u8 = undefined;
+    for (0..4) |k| c[k] = hexByte(s[1 + 2 * k ..][0..2]) orelse return null;
+    return .{ .rgba = c };
+}
+
+/// Up to `out.len` numbers split by spaces; how many.
+fn nums(s: []const u8, out: []f32) ?usize {
+    var it = std.mem.tokenizeScalar(u8, s, ' ');
+    var n: usize = 0;
+    while (it.next()) |w| {
+        if (n == out.len) return null;
+        out[n] = num(w) orelse return null;
+        n += 1;
+    }
+    return n;
+}
+
+fn pair(s: []const u8) ?[2]f32 {
+    var v: [2]f32 = undefined;
+    return if ((nums(s, &v) orelse return null) == 2) v else null;
+}
+
+fn alignOf(s: []const u8) ?Align {
+    return std.meta.stringToEnum(Align, s);
+}
+
+/// `px color` (`border`).
+fn border(s: []const u8) ?Border {
+    const sp = std.mem.indexOfScalar(u8, s, ' ') orelse return null;
+    return .{ .px = num(s[0..sp]) orelse return null, .color = color(s[sp + 1 ..]) orelse return null };
+}
+
+fn flag(s: []const u8) ?bool {
+    return if (s.len == 0) true else null;
+}
+
+fn theme(s: []const u8) bool {
+    var it = std.mem.splitScalar(u8, s, ';');
+    while (it.next()) |entry| {
+        if (entry.len == 0) continue;
+        const eq = std.mem.indexOfScalar(u8, entry, '=') orelse return false;
+        if (eq == 0 or color(entry[eq + 1 ..]) == null) return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- the table
+
+/// Parse `value` into the field of prop `name`. The style is unchanged on `.bad`.
+pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
+    if (std.mem.indexOfScalar(u8, name, ':')) |colon| return applyState(st, name[0..colon], name[colon + 1 ..], value);
+    const Fn = *const fn (*Style, []const u8) ?Dirty;
+    const table = comptime std.StaticStringMap(Fn).initComptime(.{
+        .{ "id", struct {
+            fn f(_: *Style, _: []const u8) ?Dirty {
+                return N;
+            }
+        }.f },
+        .{ "class", struct {
+            fn f(_: *Style, _: []const u8) ?Dirty {
+                return N;
+            }
+        }.f },
+        .{ "width", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.width = size(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "height", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.height = size(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "min_width", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.min[0] = num(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "min_height", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.min[1] = num(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "max_width", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.max[0] = num(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "max_height", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.max[1] = num(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "pad", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                var p: [4]f32 = undefined;
+                switch (nums(v, &p) orelse return null) {
+                    1 => s.pad = .{ p[0], p[0], p[0], p[0] },
+                    4 => s.pad = p,
+                    else => return null,
+                }
+                return L;
+            }
+        }.f },
+        .{ "gap", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.gap = num(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "align", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.align_items = alignOf(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "align_self", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.align_self = alignOf(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "justify", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.justify = std.meta.stringToEnum(Justify, v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "equal", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.equal = flag(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "anchor", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.anchor = pair(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "cols", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.cols = std.fmt.parseInt(u16, v, 10) catch return null;
+                return L;
+            }
+        }.f },
+        .{ "axis", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.axis = std.meta.stringToEnum(Axis, v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "bg", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.bg = color(v) orelse return null;
+                return P;
+            }
+        }.f },
+        .{ "fg", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.fg = color(v) orelse return null;
+                return P;
+            }
+        }.f },
+        .{ "border", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.border = border(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "radius", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.radius = num(v) orelse return null;
+                return P;
+            }
+        }.f },
+        .{ "shadow", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                var it = std.mem.splitScalar(u8, v, ' ');
+                var p: [3]f32 = undefined;
+                for (&p) |*x| x.* = num(it.next() orelse return null) orelse return null;
+                s.shadow = .{ .x = p[0], .y = p[1], .blur = p[2], .color = color(it.rest()) orelse return null };
+                return P;
+            }
+        }.f },
+        .{ "opacity", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                const o = num(v) orelse return null;
+                if (o < 0 or o > 100) return null;
+                s.opacity = o;
+                return P;
+            }
+        }.f },
+        .{ "font", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.font = v;
+                return L;
+            }
+        }.f },
+        .{ "font_size", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.font_size = num(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "weight", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.bold = if (std.mem.eql(u8, v, "700")) true else if (std.mem.eql(u8, v, "400")) false else return null;
+                return L;
+            }
+        }.f },
+        .{ "italic", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.italic = flag(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "wrap", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.wrap = std.meta.stringToEnum(Wrap, v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "selectable", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.selectable = flag(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "tooltip", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.tooltip = v;
+                return P;
+            }
+        }.f },
+        .{ "placeholder", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.placeholder = v;
+                return P;
+            }
+        }.f },
+        .{ "password", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.password = flag(v) orelse return null;
+                return P;
+            }
+        }.f },
+        .{ "tab_index", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.tab_index = std.fmt.parseInt(u16, v, 10) catch return null;
+                return N;
+            }
+        }.f },
+        .{ "autofocus", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.autofocus = flag(v) orelse return null;
+                return N;
+            }
+        }.f },
+        .{ "min", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.lo = num64(v) orelse return null;
+                return P;
+            }
+        }.f },
+        .{ "max", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.hi = num64(v) orelse return null;
+                return P;
+            }
+        }.f },
+        .{ "step", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.step = num64(v) orelse return null;
+                return N;
+            }
+        }.f },
+        .{ "src", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.src = v;
+                return L;
+            }
+        }.f },
+        .{ "name", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.icon = v;
+                return L;
+            }
+        }.f },
+        .{ "key", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.key = v;
+                return N;
+            }
+        }.f },
+        .{ "title", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.title = v;
+                return P;
+            }
+        }.f },
+        .{ "size", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.size = pair(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "min_size", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.min_size = pair(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "theme", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                if (!theme(v)) return null;
+                s.theme = v;
+                return L;
+            }
+        }.f },
+        .{ "font_face", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                if (std.mem.indexOfScalar(u8, v, '\t') == null) return null;
+                s.font_face = v;
+                return L;
+            }
+        }.f },
+    });
+    const f = table.get(name) orelse return .unknown;
+    return if (f(st, value)) |d| .{ .ok = d } else .bad;
+}
+
+fn applyState(st: *Style, state: []const u8, name: []const u8, value: []const u8) Result {
+    const sp: *StateProps = if (std.mem.eql(u8, state, "hover")) &st.hover else if (std.mem.eql(u8, state, "pressed")) &st.pressed else if (std.mem.eql(u8, state, "focused")) &st.focused else return .unknown;
+    if (std.mem.eql(u8, name, "bg")) {
+        sp.bg = color(value) orelse return .bad;
+    } else if (std.mem.eql(u8, name, "fg")) {
+        sp.fg = color(value) orelse return .bad;
+    } else if (std.mem.eql(u8, name, "border")) {
+        sp.border = border(value) orelse return .bad;
+    } else return .unknown;
+    return .{ .ok = P };
+}
+
+/// Names the tree keeps as live widget state, not in the style.
+pub fn isState(name: []const u8) bool {
+    inline for (.{ "value", "selected", "checked", "disabled" }) |n| {
+        if (std.mem.eql(u8, name, n)) return true;
+    }
+    return false;
+}
+
+const tt = std.testing;
+
+test "sizes, colors, pad, state props" {
+    var s = Style{};
+    try tt.expectEqual(Result{ .ok = L }, apply(&s, "width", "120"));
+    try tt.expectEqual(Size{ .px = 120 }, s.width);
+    _ = apply(&s, "height", "fill");
+    try tt.expectEqual(Size.fill, s.height);
+    try tt.expectEqual(Result.bad, apply(&s, "width", "wide"));
+    try tt.expectEqual(Size{ .px = 120 }, s.width);
+    _ = apply(&s, "bg", "#ff0010ff");
+    try tt.expectEqual([4]u8{ 255, 0, 16, 255 }, s.bg.rgba);
+    _ = apply(&s, "fg", "@muted");
+    try tt.expectEqualStrings("muted", s.fg.token);
+    _ = apply(&s, "pad", "8 4 8 4");
+    try tt.expectEqual([4]f32{ 8, 4, 8, 4 }, s.pad);
+    _ = apply(&s, "pad", "16");
+    try tt.expectEqual([4]f32{ 16, 16, 16, 16 }, s.pad);
+    try tt.expectEqual(Result{ .ok = P }, apply(&s, "hover:bg", "@primary"));
+    try tt.expectEqualStrings("primary", s.hover.bg.token);
+    _ = apply(&s, "focused:border", "2 @focus");
+    try tt.expectEqual(@as(f32, 2), s.focused.border.?.px);
+    try tt.expectEqual(Result.unknown, apply(&s, "hover:radius", "2"));
+    try tt.expectEqual(Result.unknown, apply(&s, "colour", "#000000ff"));
+    _ = apply(&s, "shadow", "-1 2 3 @s");
+    try tt.expectEqual(@as(f32, -1), s.shadow.?.x);
+    try tt.expectEqual(Result{ .ok = L }, apply(&s, "theme", "text=#000000ff;surface=@x"));
+    try tt.expectEqual(Result.bad, apply(&s, "theme", "text=black"));
+    _ = apply(&s, "weight", "700");
+    try tt.expect(s.bold);
+    try tt.expectEqual(Result.bad, apply(&s, "italic", "yes"));
+    _ = apply(&s, "anchor", "1 0.5");
+    try tt.expectEqual([2]f32{ 1, 0.5 }, s.anchor.?);
+}

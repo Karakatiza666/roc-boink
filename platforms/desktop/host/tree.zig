@@ -1,0 +1,770 @@
+//! The retained native tree of the desktop host (docs/gpu/DESIGN.md 6.10, round2-ui.md 4;
+//! phase 7). It is the engine's `Sink`: the engine (`engine/engine.zig`) mounts blocks,
+//! writes cells and reconciles lists; the tree applies each of those calls to nodes.
+//! The DVUI walk (phase 8) reads it; it never runs Roc.
+//!
+//! - **Handles.** A node's handle is the engine's node handle (`block base + proto
+//!   index`), an index into `nodes`. Handle 0 is the root container (kind `root`). A
+//!   handle is reused when the engine mounts a block of the same template at a freed
+//!   base; `gen` counts the clones at a handle (DVUI `id_extra = gen << 32 | handle`).
+//! - **Links.** parent, first, last, prev, next: a keyed move or a removal is an O(1)
+//!   splice of a sibling range (`move`, `remove`). A slot is an `anchor` node; its
+//!   children are siblings before it. A text hole is a `text` node with a text cell.
+//! - **Prototypes.** `template` keeps each template's node prototypes: kind (from the
+//!   tag, once), parent, static props parsed once into a `Style`, static text. `clone`
+//!   copies them.
+//! - **Cells.** Every attribute hole has a value in the node (`vals`), so the canonical
+//!   dump can print it. A prop hole is parsed into `style` when it changes; `value` and
+//!   `selected` (hole kind 12) go to the `value` cell and set `value_dirty`; `checked`
+//!   and `disabled` (kind 13) set flags.
+//! - **Dirty flags.** Each write marks the node `layout`, `paint` or `state` and every
+//!   ancestor `subtree`, and sets `Tree.dirty`. The walk clears them (phase 8).
+//! - **Subscriptions** are zero-size nodes (`sub`, or `task` for kind "task"), skipped
+//!   by the walk. Mounting and freeing a task node are recorded in `task_events` for
+//!   the scheduler (phase 10), which calls the starter of a mounted one.
+//! - **Checks.** Unknown tags, unknown prop names and unparsable values are lines in
+//!   `checks` (the check host reports them), never crashes.
+//! - **Canonical dump** (`dump`): the tree printed as `View.render` prints the view
+//!   (tags, attributes in op order, flags bare, style holes grouped, the escapes), for
+//!   the render law. Host-only state (`edit`, hover, focus) is not in it.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const props = @import("props.zig");
+const compile = @import("engine/compile.zig");
+
+pub const NONE = compile.NONE;
+
+pub const Kind = enum(u8) {
+    root,
+    window,
+    column,
+    row,
+    flow,
+    stack,
+    grid,
+    scroll,
+    spacer,
+    separator,
+    label,
+    button,
+    text_input,
+    text_area,
+    checkbox,
+    slider,
+    select,
+    option,
+    image,
+    icon,
+    /// Static text or a text hole.
+    text,
+    /// A slot marker: zero size, skipped by the walk.
+    anchor,
+    /// A subscription other than a task: zero size, skipped by the walk.
+    sub,
+    /// A task node: zero size, skipped by the walk.
+    task,
+    /// An element with a tag the desktop does not know (a check line).
+    unknown,
+};
+
+const tag_kinds = std.StaticStringMap(Kind).initComptime(.{
+    .{ "window", .window },         .{ "column", .column },       .{ "row", .row },
+    .{ "flow", .flow },             .{ "stack", .stack },         .{ "grid", .grid },
+    .{ "scroll", .scroll },         .{ "spacer", .spacer },       .{ "separator", .separator },
+    .{ "label", .label },           .{ "button", .button },       .{ "text_input", .text_input },
+    .{ "text_area", .text_area },   .{ "checkbox", .checkbox },   .{ "slider", .slider },
+    .{ "select", .select },         .{ "option", .option },       .{ "image", .image },
+    .{ "icon", .icon },
+});
+
+pub fn kindOfTag(tag: []const u8) Kind {
+    return tag_kinds.get(tag) orelse .unknown;
+}
+
+pub const Flags = packed struct(u16) {
+    /// The engine wrote `value` since the last walk (text sync, 6.11).
+    value_dirty: bool = false,
+    checked: bool = false,
+    disabled: bool = false,
+    /// Host-only, last frame.
+    hovered: bool = false,
+    focused: bool = false,
+    composing: bool = false,
+    /// The first walk is pending (autofocus).
+    mounted_now: bool = false,
+    _: u9 = 0,
+};
+
+pub const Dirty = packed struct(u8) {
+    layout: bool = false,
+    paint: bool = false,
+    state: bool = false,
+    /// A descendant is dirty.
+    subtree: bool = false,
+    _: u4 = 0,
+};
+
+/// One handler of a node: the event name, the block handle and the handler index for
+/// `engine.dispatch`.
+pub const Handler = struct { event: []const u8, block: u32, index: u32 };
+
+/// The value of one attribute of a node: the cell of a hole (bytes, or `on` for a flag).
+pub const Val = struct { bytes: std.ArrayList(u8) = .empty, on: bool = false };
+
+pub const Proto = struct {
+    kind: Kind,
+    pkind: compile.ProtoKind,
+    parent: u32,
+    /// Tag, static text or subscription kind.
+    name: []const u8,
+    arg: []const u8,
+    attrs: []const compile.AttrDesc,
+    /// The static props, parsed once.
+    style: props.Style,
+};
+
+const Tmpl = struct { protos: []Proto, descs: []compile.ProtoDesc, attrs: []compile.AttrDesc };
+
+pub const Node = struct {
+    kind: Kind = .anchor,
+    pkind: compile.ProtoKind = .anchor,
+    live: bool = false,
+    gen: u32 = 0,
+    parent: u32 = NONE,
+    first: u32 = NONE,
+    last: u32 = NONE,
+    prev: u32 = NONE,
+    next: u32 = NONE,
+    tmpl: u32 = 0,
+    /// The prototype index in its template.
+    proto: u32 = 0,
+    flags: Flags = .{},
+    dirty: Dirty = .{},
+    /// The text of a text hole.
+    text: std.ArrayList(u8) = .empty,
+    /// One value per attribute of the prototype (statics unused).
+    vals: []Val = &.{},
+    style: props.Style = .{},
+    /// The `value` (or `selected`) cell of an input, a slider or a select.
+    value: std.ArrayList(u8) = .empty,
+    /// A slider's value cell as a number.
+    number: f64 = 0,
+    /// The buffer a text entry edits (host memory; the walk and text sync use it).
+    edit: std.ArrayList(u8) = .empty,
+    handlers: std.ArrayList(Handler) = .empty,
+    /// A subscription node: its block handle and subscription index.
+    sub_block: u32 = NONE,
+    sub_index: u32 = 0,
+};
+
+pub const TaskEvent = struct {
+    what: enum { mount, free },
+    /// Block handle and subscription index (`engine.fire(block, index, "")` starts it).
+    block: u32,
+    index: u32,
+    node: u32,
+    /// "name key", borrowed from the template ops.
+    arg: []const u8,
+};
+
+const SubRec = struct { node: u32, task: bool, arg: []const u8 };
+
+pub const Tree = struct {
+    gpa: Allocator,
+    nodes: std.ArrayList(Node) = .empty,
+    tmpls: std.ArrayList(?Tmpl) = .empty,
+    subs: std.AutoHashMapUnmanaged(u64, SubRec) = .empty,
+    task_events: std.ArrayList(TaskEvent) = .empty,
+    /// Check lines (unknown tags, prop names, bad values), one per line.
+    checks: std.ArrayList(u8) = .empty,
+    check_lines: u32 = 0,
+    /// Something changed since the walk last cleared it.
+    dirty: bool = false,
+    /// Sink calls since `resetStats` (the block host's op count).
+    ops: u32 = 0,
+
+    pub fn init(gpa: Allocator) Allocator.Error!Tree {
+        var t = Tree{ .gpa = gpa };
+        try t.nodes.append(gpa, .{ .kind = .root, .pkind = .element, .live = true });
+        return t;
+    }
+
+    pub fn deinit(t: *Tree) void {
+        const gpa = t.gpa;
+        for (t.nodes.items) |*n| freeStorage(gpa, n);
+        t.nodes.deinit(gpa);
+        for (t.tmpls.items) |m| if (m) |tm| {
+            gpa.free(tm.protos);
+            gpa.free(tm.descs);
+            gpa.free(tm.attrs);
+        };
+        t.tmpls.deinit(gpa);
+        t.subs.deinit(gpa);
+        t.task_events.deinit(gpa);
+        t.checks.deinit(gpa);
+    }
+
+    fn oom() noreturn {
+        @panic("tree: out of memory");
+    }
+
+    pub fn node(t: *Tree, h: u32) *Node {
+        return &t.nodes.items[h];
+    }
+
+    fn check(t: *Tree, comptime fmt: []const u8, args: anytype) void {
+        t.check_lines += 1;
+        if (t.check_lines > 100) return;
+        t.checks.print(t.gpa, fmt ++ "\n", args) catch oom();
+    }
+
+    // ------------------------------------------------------------ dirty flags
+
+    /// Mark `h` and set `subtree` on its ancestors.
+    pub fn markDirty(t: *Tree, h: u32, d: Dirty) void {
+        const n = t.node(h);
+        n.dirty = @bitCast(@as(u8, @bitCast(n.dirty)) | @as(u8, @bitCast(d)));
+        t.dirty = true;
+        var at = n.parent;
+        while (at != NONE) : (at = t.node(at).parent) {
+            const p = t.node(at);
+            if (p.dirty.subtree) break;
+            p.dirty.subtree = true;
+        }
+    }
+
+    fn propDirty(d: props.Dirty) Dirty {
+        return .{ .layout = d.layout, .paint = d.paint, .state = d.state };
+    }
+
+    // ------------------------------------------------------------ the Sink
+
+    /// Keep the prototypes of template `ti` (ownership of `descs` and `attrs` passes).
+    pub fn template(t: *Tree, ti: u32, descs: []compile.ProtoDesc, attrs: []compile.AttrDesc) void {
+        const gpa = t.gpa;
+        t.ops += 1;
+        const protos = gpa.alloc(Proto, descs.len) catch oom();
+        for (descs, protos) |d, *p| {
+            const kind: Kind = switch (d.kind) {
+                .element => kindOfTag(d.name),
+                .text, .hole_text => .text,
+                .anchor => .anchor,
+                .sub => if (std.mem.eql(u8, d.name, "task")) .task else .sub,
+            };
+            if (d.kind == .element and kind == .unknown) t.check("unknown tag <{s}>", .{d.name});
+            p.* = .{ .kind = kind, .pkind = d.kind, .parent = d.parent, .name = d.name, .arg = d.arg, .attrs = d.attrs, .style = .{} };
+            for (d.attrs) |a| {
+                if (a.code != compile.STATIC) continue;
+                if (props.isState(a.name)) {
+                    t.check("<{s}> {s}: a static widget state (use a hole)", .{ d.name, a.name });
+                    continue;
+                }
+                switch (props.apply(&p.style, a.name, a.value)) {
+                    .ok => {},
+                    .unknown => t.check("<{s}>: unknown prop {s}", .{ d.name, a.name }),
+                    .bad => t.check("<{s}> {s}: bad value \"{s}\"", .{ d.name, a.name, a.value }),
+                }
+            }
+        }
+        while (t.tmpls.items.len <= ti) t.tmpls.append(gpa, null) catch oom();
+        t.tmpls.items[ti] = .{ .protos = protos, .descs = descs, .attrs = attrs };
+    }
+
+    /// Copy the prototypes of template `ti` to handles `base ..`, and link its top-level
+    /// nodes before `before` (NONE: at the end of the root).
+    pub fn clone(t: *Tree, ti: u32, base: u32, before: u32) void {
+        const gpa = t.gpa;
+        t.ops += 1;
+        const protos = t.tmpls.items[ti].?.protos;
+        const end = base + protos.len;
+        if (t.nodes.items.len < end) t.nodes.appendNTimes(gpa, .{}, end - t.nodes.items.len) catch oom();
+        const parent = if (before == NONE) 0 else t.node(before).parent;
+        for (protos, 0..) |p, k| {
+            const h: u32 = @intCast(base + k);
+            const n = t.node(h);
+            if (n.live) @panic("tree: clone over a live node");
+            freeStorage(gpa, n);
+            const vals = gpa.alloc(Val, p.attrs.len) catch oom();
+            @memset(vals, .{});
+            n.* = .{ .kind = p.kind, .pkind = p.pkind, .live = true, .gen = n.gen +% 1, .tmpl = ti, .proto = @intCast(k), .vals = vals, .style = p.style, .flags = .{ .mounted_now = true } };
+            n.dirty = .{ .layout = true, .paint = true, .state = true };
+            if (p.parent == NONE) {
+                t.insert(parent, h, before);
+            } else {
+                t.insert(@intCast(base + p.parent), h, NONE);
+            }
+        }
+        t.markDirty(parent, .{ .layout = true });
+    }
+
+    /// The text of text hole `h`.
+    pub fn text(t: *Tree, h: u32, bytes: []const u8) void {
+        t.ops += 1;
+        const n = t.node(h);
+        n.text.clearRetainingCapacity();
+        n.text.appendSlice(t.gpa, bytes) catch oom();
+        t.markDirty(h, .{ .layout = true, .paint = true });
+    }
+
+    /// Attribute `ai` of node `h` (hole kind `hole`, name `name`) changed: `bytes`
+    /// (attribute, prop, style hole) or `flag` (flag hole).
+    pub fn attr(t: *Tree, h: u32, ai: u32, hole: u8, name: []const u8, bytes: []const u8, flag: bool) void {
+        t.ops += 1;
+        const gpa = t.gpa;
+        const n = t.node(h);
+        const v = &n.vals[ai];
+        if (hole == compile.HOLE_BOOL) {
+            v.on = flag;
+            if (std.mem.eql(u8, name, "checked")) {
+                n.flags.checked = flag;
+            } else if (std.mem.eql(u8, name, "disabled")) {
+                n.flags.disabled = flag;
+            } else t.check("<{s}>: unknown flag {s}", .{ t.tagOf(h), name });
+            t.markDirty(h, .{ .state = true, .paint = true });
+            return;
+        }
+        v.bytes.clearRetainingCapacity();
+        v.bytes.appendSlice(gpa, bytes) catch oom();
+        if (props.isState(name)) {
+            n.value.clearRetainingCapacity();
+            n.value.appendSlice(gpa, bytes) catch oom();
+            n.flags.value_dirty = true;
+            if (n.kind == .slider) n.number = std.fmt.parseFloat(f64, bytes) catch blk: {
+                t.check("<slider> value: bad number \"{s}\"", .{bytes});
+                break :blk 0;
+            };
+            t.markDirty(h, .{ .state = true, .paint = true });
+            return;
+        }
+        switch (props.apply(&n.style, name, v.bytes.items)) {
+            .ok => |d| t.markDirty(h, propDirty(d)),
+            .unknown => t.check("<{s}>: unknown prop {s}", .{ t.tagOf(h), name }),
+            .bad => t.check("<{s}> {s}: bad value \"{s}\"", .{ t.tagOf(h), name, bytes }),
+        }
+    }
+
+    pub fn on(t: *Tree, h: u32, event: []const u8, block: u32, index: u32) void {
+        t.ops += 1;
+        t.node(h).handlers.append(t.gpa, .{ .event = event, .block = block, .index = index }) catch oom();
+    }
+
+    fn subKey(block: u32, index: u32) u64 {
+        return @as(u64, block) << 32 | index;
+    }
+
+    /// Subscription `index` of block `block` mounted at node `h`.
+    pub fn sub(t: *Tree, h: u32, block: u32, index: u32, kind: []const u8, arg: []const u8) void {
+        t.ops += 1;
+        const n = t.node(h);
+        n.sub_block = block;
+        n.sub_index = index;
+        const task = n.kind == .task;
+        t.subs.put(t.gpa, subKey(block, index), .{ .node = h, .task = task, .arg = arg }) catch oom();
+        if (task) t.task_events.append(t.gpa, .{ .what = .mount, .block = block, .index = index, .node = h, .arg = arg }) catch oom();
+        _ = kind;
+    }
+
+    /// Subscription `index` of block `block` stopped (its block is freed).
+    pub fn unsub(t: *Tree, block: u32, index: u32) void {
+        t.ops += 1;
+        const rec = (t.subs.fetchRemove(subKey(block, index)) orelse @panic("tree: unsub of an unknown subscription")).value;
+        if (rec.task) t.task_events.append(t.gpa, .{ .what = .free, .block = block, .index = index, .node = rec.node, .arg = rec.arg }) catch oom();
+    }
+
+    /// Move the sibling range `first ..= last` before `before` (NONE: the end of the root).
+    pub fn move(t: *Tree, first: u32, last: u32, before: u32) void {
+        t.ops += 1;
+        const from = t.node(first).parent;
+        t.unlink(first, last);
+        const to = if (before == NONE) 0 else t.node(before).parent;
+        t.link(to, first, last, before);
+        t.markDirty(from, .{ .layout = true });
+        if (to != from) t.markDirty(to, .{ .layout = true });
+    }
+
+    /// Remove the sibling range `first ..= last` and free its nodes and their descendants.
+    pub fn remove(t: *Tree, first: u32, last: u32) void {
+        t.ops += 1;
+        const parent = t.node(first).parent;
+        t.unlink(first, last);
+        var at = first;
+        while (true) {
+            const next = t.node(at).next;
+            t.free(at);
+            if (at == last) break;
+            at = next;
+        }
+        t.markDirty(parent, .{ .layout = true });
+    }
+
+    // ------------------------------------------------------------ links
+
+    fn insert(t: *Tree, parent: u32, h: u32, before: u32) void {
+        t.link(parent, h, h, before);
+    }
+
+    /// Link the chain `first ..= last` (already linked by `next`/`prev` inside) into
+    /// `parent` before `before` (NONE: at the end).
+    fn link(t: *Tree, parent: u32, first: u32, last: u32, before: u32) void {
+        var at = first;
+        while (true) {
+            t.node(at).parent = parent;
+            if (at == last) break;
+            at = t.node(at).next;
+        }
+        const p = t.node(parent);
+        const prev = if (before == NONE) p.last else t.node(before).prev;
+        t.node(first).prev = prev;
+        t.node(last).next = before;
+        if (prev == NONE) p.first = first else t.node(prev).next = first;
+        if (before == NONE) p.last = last else t.node(before).prev = last;
+    }
+
+    fn unlink(t: *Tree, first: u32, last: u32) void {
+        const parent = t.node(first).parent;
+        const prev = t.node(first).prev;
+        const next = t.node(last).next;
+        const p = t.node(parent);
+        if (prev == NONE) p.first = next else t.node(prev).next = next;
+        if (next == NONE) p.last = prev else t.node(next).prev = prev;
+        t.node(first).prev = NONE;
+        t.node(last).next = NONE;
+    }
+
+    fn free(t: *Tree, h: u32) void {
+        var c = t.node(h).first;
+        while (c != NONE) {
+            const next = t.node(c).next;
+            t.free(c);
+            c = next;
+        }
+        const n = t.node(h);
+        freeStorage(t.gpa, n);
+        n.* = .{ .gen = n.gen };
+    }
+
+    fn freeStorage(gpa: Allocator, n: *Node) void {
+        n.text.deinit(gpa);
+        for (n.vals) |*v| v.bytes.deinit(gpa);
+        gpa.free(n.vals);
+        n.value.deinit(gpa);
+        n.edit.deinit(gpa);
+        n.handlers.deinit(gpa);
+        n.vals = &.{};
+        n.text = .empty;
+        n.value = .empty;
+        n.edit = .empty;
+        n.handlers = .empty;
+    }
+
+    // ------------------------------------------------------------ reading
+
+    pub fn protoOf(t: *const Tree, h: u32) *const Proto {
+        const n = &t.nodes.items[h];
+        return &t.tmpls.items[n.tmpl].?.protos[n.proto];
+    }
+
+    /// The tag of an element node, the kind of a subscription node.
+    pub fn tagOf(t: *const Tree, h: u32) []const u8 {
+        if (h == 0) return "root";
+        return t.protoOf(h).name;
+    }
+
+    /// The value of attribute `name` of element `h` (the last one with that name), or null.
+    pub fn attrOf(t: *const Tree, h: u32, name: []const u8) ?[]const u8 {
+        if (h == 0 or t.nodes.items[h].pkind != .element) return null;
+        const p = t.protoOf(h);
+        const n = &t.nodes.items[h];
+        var found: ?[]const u8 = null;
+        for (p.attrs, 0..) |a, k| {
+            if (!std.mem.eql(u8, a.name, name)) continue;
+            found = switch (a.code) {
+                compile.STATIC => a.value,
+                compile.BOOL => if (n.vals[k].on) "" else null,
+                else => n.vals[k].bytes.items,
+            };
+        }
+        return found;
+    }
+
+    /// The text of `h` and its descendants, joined (no escapes).
+    pub fn textOf(t: *const Tree, h: u32, out: *std.ArrayList(u8)) void {
+        const n = &t.nodes.items[h];
+        switch (n.pkind) {
+            .text => out.appendSlice(t.gpa, t.protoOf(h).name) catch oom(),
+            .hole_text => out.appendSlice(t.gpa, n.text.items) catch oom(),
+            else => {},
+        }
+        var c = n.first;
+        while (c != NONE) : (c = t.nodes.items[c].next) t.textOf(c, out);
+    }
+
+    /// The live task nodes in document order, as "name key" (`TestHost.tasks`).
+    pub fn tasks(t: *const Tree, h: u32, out: *std.ArrayList([]const u8)) void {
+        const n = &t.nodes.items[h];
+        if (n.kind == .task) out.append(t.gpa, t.protoOf(h).arg) catch oom();
+        var c = n.first;
+        while (c != NONE) : (c = t.nodes.items[c].next) t.tasks(c, out);
+    }
+
+    /// Live nodes under the root (for leak checks of the tree itself).
+    pub fn liveCount(t: *const Tree) usize {
+        var n: usize = 0;
+        for (t.nodes.items[1..]) |x| n += @intFromBool(x.live);
+        return n;
+    }
+
+    // ------------------------------------------------------------ canonical dump
+
+    const VOID = [_][]const u8{ "area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" };
+
+    fn isVoid(tag: []const u8) bool {
+        for (VOID) |v| if (std.mem.eql(u8, v, tag)) return true;
+        return false;
+    }
+
+    fn escape(t: *const Tree, out: *std.ArrayList(u8), s: []const u8, attr_value: bool) void {
+        for (s) |c| {
+            const rep: ?[]const u8 = switch (c) {
+                '&' => "&amp;",
+                '<' => "&lt;",
+                '>' => "&gt;",
+                '"' => if (attr_value) "&quot;" else null,
+                else => null,
+            };
+            if (rep) |r| out.appendSlice(t.gpa, r) catch oom() else out.append(t.gpa, c) catch oom();
+        }
+    }
+
+    /// The tree as `View.render` prints the view.
+    pub fn dump(t: *const Tree, out: *std.ArrayList(u8)) void {
+        var c = t.nodes.items[0].first;
+        while (c != NONE) : (c = t.nodes.items[c].next) t.dumpNode(c, out);
+    }
+
+    fn dumpNode(t: *const Tree, h: u32, out: *std.ArrayList(u8)) void {
+        const gpa = t.gpa;
+        const n = &t.nodes.items[h];
+        switch (n.pkind) {
+            .text => t.escape(out, t.protoOf(h).name, false),
+            .hole_text => t.escape(out, n.text.items, false),
+            .anchor, .sub => {},
+            .element => {
+                const p = t.protoOf(h);
+                out.append(gpa, '<') catch oom();
+                out.appendSlice(gpa, p.name) catch oom();
+                var styles: usize = 0;
+                for (p.attrs, 0..) |a, k| {
+                    switch (a.code) {
+                        compile.STYLE => {
+                            styles += 1;
+                            continue;
+                        },
+                        compile.BOOL => if (n.vals[k].on) {
+                            out.append(gpa, ' ') catch oom();
+                            out.appendSlice(gpa, a.name) catch oom();
+                        },
+                        else => {
+                            out.append(gpa, ' ') catch oom();
+                            out.appendSlice(gpa, a.name) catch oom();
+                            out.appendSlice(gpa, "=\"") catch oom();
+                            t.escape(out, if (a.code == compile.STATIC) a.value else n.vals[k].bytes.items, true);
+                            out.append(gpa, '"') catch oom();
+                        },
+                    }
+                }
+                if (styles > 0) {
+                    // `View.open_tag`: "name: value" joined by "; ", then escaped.
+                    var st: std.ArrayList(u8) = .empty;
+                    defer st.deinit(gpa);
+                    var first = true;
+                    for (p.attrs, 0..) |a, k| {
+                        if (a.code != compile.STYLE) continue;
+                        if (!first) st.appendSlice(gpa, "; ") catch oom();
+                        first = false;
+                        st.appendSlice(gpa, a.name) catch oom();
+                        st.appendSlice(gpa, ": ") catch oom();
+                        st.appendSlice(gpa, n.vals[k].bytes.items) catch oom();
+                    }
+                    out.appendSlice(gpa, " style=\"") catch oom();
+                    t.escape(out, st.items, true);
+                    out.append(gpa, '"') catch oom();
+                }
+                out.append(gpa, '>') catch oom();
+                var c = n.first;
+                while (c != NONE) : (c = t.nodes.items[c].next) t.dumpNode(c, out);
+                if (!isVoid(p.name)) {
+                    out.appendSlice(gpa, "</") catch oom();
+                    out.appendSlice(gpa, p.name) catch oom();
+                    out.append(gpa, '>') catch oom();
+                }
+            },
+        }
+    }
+
+    // ------------------------------------------------------------ selectors (TestHost.fire_on)
+
+    /// A compound `tag#id.class.class` (any part may be empty).
+    const Compound = struct { tag: []const u8, id: []const u8, classes: []const u8 };
+
+    fn parseCompound(s: []const u8) Compound {
+        const dot = std.mem.indexOfScalar(u8, s, '.') orelse s.len;
+        const head = s[0..dot];
+        const classes = if (dot < s.len) s[dot + 1 ..] else "";
+        if (std.mem.indexOfScalar(u8, head, '#')) |hash| return .{ .tag = head[0..hash], .id = head[hash + 1 ..], .classes = classes };
+        return .{ .tag = head, .id = "", .classes = classes };
+    }
+
+    fn hasClass(list: []const u8, c: []const u8) bool {
+        var it = std.mem.tokenizeScalar(u8, list, ' ');
+        while (it.next()) |x| if (std.mem.eql(u8, x, c)) return true;
+        return false;
+    }
+
+    /// Elements match by tag, `id` and `class` attributes; a subscription node is an
+    /// element whose tag is its kind (as `TestHost`).
+    fn matchesOne(t: *const Tree, c: Compound, h: u32) bool {
+        const n = &t.nodes.items[h];
+        if (n.pkind != .element and n.pkind != .sub) return false;
+        if (c.tag.len > 0 and !std.mem.eql(u8, c.tag, t.tagOf(h))) return false;
+        if (c.id.len > 0 and !std.mem.eql(u8, t.attrOf(h, "id") orelse "", c.id)) return false;
+        if (c.classes.len > 0) {
+            const mine = t.attrOf(h, "class") orelse "";
+            var it = std.mem.splitScalar(u8, c.classes, '.');
+            while (it.next()) |k| if (k.len > 0 and !hasClass(mine, k)) return false;
+        }
+        return true;
+    }
+
+    /// The last compound matches `h`; the others match ancestors, nearest first.
+    pub fn matches(t: *const Tree, selector: []const u8, h: u32) bool {
+        var parts: [16]Compound = undefined;
+        var np: usize = 0;
+        var it = std.mem.tokenizeScalar(u8, selector, ' ');
+        while (it.next()) |w| {
+            if (np == parts.len) return false;
+            parts[np] = parseCompound(w);
+            np += 1;
+        }
+        if (np == 0 or !t.matchesOne(parts[np - 1], h)) return false;
+        var k = np - 1;
+        var at = t.nodes.items[h].parent;
+        while (k > 0) {
+            if (at == NONE or at == 0) return false;
+            if (t.matchesOne(parts[k - 1], at)) k -= 1;
+            at = t.nodes.items[at].parent;
+        }
+        return true;
+    }
+
+    /// The matches of `selector` in document order.
+    pub fn select(t: *const Tree, selector: []const u8, out: *std.ArrayList(u32)) void {
+        t.selectFrom(0, selector, out);
+    }
+
+    fn selectFrom(t: *const Tree, h: u32, selector: []const u8, out: *std.ArrayList(u32)) void {
+        if (h != 0 and t.matches(selector, h)) out.append(t.gpa, h) catch oom();
+        var c = t.nodes.items[h].first;
+        while (c != NONE) : (c = t.nodes.items[c].next) t.selectFrom(c, selector, out);
+    }
+
+    /// The handler of `event` on node `h`, if any.
+    pub fn handlerOf(t: *const Tree, h: u32, event: []const u8) ?Handler {
+        for (t.nodes.items[h].handlers.items) |hd| if (std.mem.eql(u8, hd.event, event)) return hd;
+        return null;
+    }
+};
+
+// ---------------------------------------------------------------- tests
+
+const tt = std.testing;
+
+fn desc(kind: compile.ProtoKind, parent: u32, name: []const u8, attrs: []const compile.AttrDesc) compile.ProtoDesc {
+    return .{ .kind = kind, .parent = parent, .name = name, .arg = "", .attrs = attrs };
+}
+
+fn tmpl(t: *Tree, ti: u32, ds: []const compile.ProtoDesc) void {
+    const d = tt.allocator.dupe(compile.ProtoDesc, ds) catch unreachable;
+    const a = tt.allocator.alloc(compile.AttrDesc, 0) catch unreachable;
+    t.template(ti, d, a);
+}
+
+fn dumped(t: *const Tree) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    t.dump(&out);
+    return out.toOwnedSlice(tt.allocator);
+}
+
+test "clone, text, attributes in op order, flags, style holes, escapes" {
+    var t = try Tree.init(tt.allocator);
+    defer t.deinit();
+    const attrs = [_]compile.AttrDesc{
+        .{ .code = compile.STATIC, .name = "id", .value = "a\"b" },
+        .{ .code = compile.STYLE, .name = "color", .value = "" },
+        .{ .code = compile.ATTR, .name = "bg", .value = "" },
+        .{ .code = compile.BOOL, .name = "checked", .value = "" },
+        .{ .code = compile.STYLE, .name = "width", .value = "" },
+    };
+    tmpl(&t, 0, &.{ desc(.element, NONE, "checkbox", &attrs), desc(.text, 0, "x<y", &.{}), desc(.hole_text, 0, "", &.{}) });
+    t.clone(0, 1, NONE);
+    t.attr(1, 1, compile.HOLE_STYLE, "color", "red", false);
+    t.attr(1, 2, compile.HOLE_ATTR, "bg", "@primary", false);
+    t.attr(1, 3, compile.HOLE_BOOL, "checked", "", true);
+    t.attr(1, 4, compile.HOLE_STYLE, "width", "1px", false);
+    t.text(3, "&");
+    const d = try dumped(&t);
+    defer tt.allocator.free(d);
+    try tt.expectEqualStrings("<checkbox id=\"a&quot;b\" bg=\"@primary\" checked style=\"color: red; width: 1px\">x&lt;y&amp;</checkbox>", d);
+    try tt.expect(t.node(1).flags.checked);
+    try tt.expectEqualStrings("primary", t.node(1).style.bg.token);
+    try tt.expectEqual(@as(u32, 2), t.check_lines); // style hole "color" is no prop, "1px" no width
+}
+
+test "keyed splices: move and remove sibling ranges; selectors; task events" {
+    var t = try Tree.init(tt.allocator);
+    defer t.deinit();
+    const cls = [_]compile.AttrDesc{.{ .code = compile.STATIC, .name = "class", .value = "todo x" }};
+    // Template 0: a column with an anchor. Template 1: an item row with a task node.
+    tmpl(&t, 0, &.{ desc(.element, NONE, "column", &.{}), desc(.anchor, 0, "", &.{}) });
+    var item = [_]compile.ProtoDesc{ desc(.element, NONE, "row", &cls), desc(.sub, 0, "task", &.{}) };
+    item[1].arg = "load k";
+    tmpl(&t, 1, &item);
+    t.clone(0, 1, NONE); // column = 1, anchor = 2
+    t.clone(1, 3, 2); // item a: 3, 4
+    t.clone(1, 5, 2); // item b: 5, 6
+    t.clone(1, 7, 2); // item c: 7, 8
+    t.sub(4, 100, 0, "task", "load k");
+    var kids: [3]u32 = undefined;
+    var c = t.node(1).first;
+    for (&kids) |*k| {
+        k.* = c;
+        c = t.node(c).next;
+    }
+    try tt.expectEqualSlices(u32, &.{ 3, 5, 7 }, &kids);
+    try tt.expectEqual(@as(u32, 2), c);
+    // Move c before a, then remove b.
+    t.move(7, 7, 3);
+    try tt.expectEqual(@as(u32, 7), t.node(1).first);
+    try tt.expectEqual(@as(u32, 3), t.node(7).next);
+    t.remove(5, 5);
+    try tt.expectEqual(@as(u32, 2), t.node(3).next);
+    try tt.expect(!t.node(5).live and !t.node(6).live);
+    var sel: std.ArrayList(u32) = .empty;
+    defer sel.deinit(tt.allocator);
+    t.select("column row.todo", &sel);
+    try tt.expectEqualSlices(u32, &.{ 7, 3 }, sel.items);
+    sel.clearRetainingCapacity();
+    t.select("row.x.todo task", &sel);
+    try tt.expectEqualSlices(u32, &.{ 8, 4 }, sel.items);
+    t.unsub(100, 0);
+    try tt.expectEqual(@as(usize, 2), t.task_events.items.len);
+    try tt.expectEqualStrings("load k", t.task_events.items[1].arg);
+    // Remove the column: everything is freed, the anchor too.
+    t.remove(1, 1);
+    try tt.expectEqual(@as(usize, 0), t.liveCount());
+    try tt.expectEqual(NONE, t.node(0).first);
+    // A clone at a reused handle bumps the generation.
+    const g = t.node(3).gen;
+    t.clone(1, 3, NONE);
+    try tt.expectEqual(g + 1, t.node(3).gen);
+}

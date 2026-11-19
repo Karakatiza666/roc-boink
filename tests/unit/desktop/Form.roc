@@ -97,3 +97,7 @@ expect {
 	h = TestHost.start(Form.view, Form.init).fire_on("text_input#email", 0, "input", "nope")
 	h.count("label.error") == 1 and h.lawful()
 }
+
+# An input is a full write: the 9 holes of the form run. The desktop engine counts the
+# same (`expect calls` in tests/desktop/scripts/signup.txt, phase 7).
+expect TestHost.start(Form.view, Form.init).fire_on("text_input#name", 0, "input", "Ann").evals() == 9

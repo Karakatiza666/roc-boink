@@ -259,6 +259,8 @@ pub fn build(b: *std.Build) void {
 //                                       packages/dvui, tests/unit/desktop, the platform, examples
 //   zig build desktop-smoke             native link smoke (phase 5), no DVUI: counter.roc's
 //                                       op list against tests/desktop/smoke/counter.ops
+//   zig build desktop-test-engine       engine fork, retained tree, render law, scripted
+//                                       events (phase 7), no DVUI: tests/desktop/scripts/*.txt
 // Options: -Ddesktop, -Ddesktop-optimize (Zig host: debug, safe, fast, small; default safe),
 // -Ddesktop-tsan (desktop-test-net under ThreadSanitizer, DESIGN.md 8.4).
 
@@ -443,6 +445,58 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     net_run.step.dependOn(&net_unit.step);
     net_run.step.dependOn(&tls_unit.step);
     net_step.dependOn(&net_run.step);
+
+    // Phase 7: the engine fork, the retained tree, the render law, the scripted event
+    // driver. No DVUI. Zig unit tests; then each app (examples/desktop counter, todos,
+    // signup; tests/desktop/apps/lists.roc) at --opt speed and dev runs its script
+    // tests/desktop/scripts/<app>.txt (the law after every event, 0 live at the end).
+    // The host is compiled once into an object; each app is only linked (`zig cc`).
+    const engine_step = b.step("desktop-test-engine", "Engine fork, tree sink, render law, scripted events: unit tests and the app scripts at --opt speed and dev");
+    var engine_last: *std.Build.Step = engine_step;
+    for ([_][]const u8{ "engine/compile.zig", "engine/keyed.zig", "props.zig", "tree.zig" }) |f| {
+        const t = b.addRunArtifact(b.addTest(.{ .name = b.fmt("engine-unit-{s}", .{std.fs.path.stem(f)}), .root_module = b.createModule(.{
+            .root_source_file = b.path(b.fmt("platforms/desktop/host/{s}", .{f})),
+            .target = target,
+            .optimize = desktop_optimize,
+        }) }));
+        t.has_side_effects = true;
+        if (engine_last != engine_step) t.step.dependOn(engine_last);
+        engine_last = &t.step;
+    }
+    const host_obj = b.addObject(.{ .name = "desktop-host", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/desktop/host/main.zig"),
+        .target = target,
+        .optimize = desktop_optimize,
+        .link_libc = true,
+    }) });
+    const engine_apps = [_]struct { name: []const u8, src: []const u8 }{
+        .{ .name = "counter", .src = "examples/desktop/counter.roc" },
+        .{ .name = "todos", .src = "examples/desktop/todos.roc" },
+        .{ .name = "signup", .src = "examples/desktop/signup.roc" },
+        .{ .name = "lists", .src = "tests/desktop/apps/lists.roc" },
+    };
+    for ([_][]const u8{ "speed", "dev" }) |opt| {
+        for (engine_apps) |app| {
+            const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
+            const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+            build_app.addFileArg(b.path(app.src));
+            for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+            build_app.has_side_effects = true;
+            build_app.step.dependOn(engine_last);
+            const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+            const exe = link.addOutputFileArg(b.fmt("{s}-{s}", .{ app.name, opt }));
+            link.addFileArg(host_obj.getEmittedBin());
+            link.addFileArg(app_a);
+            const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-engine] $3 --opt=$4\"; timeout 60 \"$1\" --script \"$2\"", "sh" });
+            run.addFileArg(exe);
+            run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.name})));
+            run.addArgs(&.{ app.name, opt });
+            run.has_side_effects = true;
+            run.stdio = .inherit;
+            engine_last = &run.step;
+        }
+    }
+    engine_step.dependOn(engine_last);
 }
 // ================================================================ end desktop platform
 

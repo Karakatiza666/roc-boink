@@ -1685,3 +1685,62 @@ the budget is on the size table, and `Await` is experimental (JSPI).
   skips the Joy node harnesses that depend on `apps`. Core 76, `tests/unit` 60, block platform 25,
   scripted `ctxtask`/`tasktest`/`whentest`, Zig unit tests and node harnesses 15/15 pass. No core,
   `packages/html` or block-platform file was changed in phases 4 and 5.
+
+### Phase 7
+
+- **Files.** `platforms/desktop/host/engine/{engine.zig, compile.zig, keyed.zig, lis.zig}` (the fork;
+  `keyed.zig` and `lis.zig` are copies, `lis.zig` from `hostlib/`), `tree.zig` (the sink), `props.zig`
+  (Style shell and name table), `script.zig` (driver), `main.zig` (`--script <file>`); test app
+  `tests/desktop/apps/lists.roc`; scripts `tests/desktop/scripts/{counter,todos,signup,lists}.txt`; step
+  `desktop-test-engine`. `hostlib/`, `platforms/shpadoinkle/`, `packages/` and `examples/` are unchanged.
+- **The engine is generic, its state is not per instance.** `Engine(Sink)` keeps the block host's
+  container-level globals (one engine per process), so the port stayed line by line: blocks, cells,
+  handles with generations, env, refresh rule, reconcile, handler modes, `verify`/`dbgKeys`. Dropped:
+  the wasm exports, the JS effect queue and replies (the scheduler's, phase 10), the style-attribute
+  groups (the tree keeps each style hole), the model capture check (needs allocator headers, last in 6.14).
+- **The compiler emits node prototypes, not HTML.** Every node is a prototype in pre-order and its ref is
+  its index, so a block's nodes are `base + 0 .. base + n` and the sink indexes its node pool by handle
+  (handle 0 is the root container). Attributes stay in op order with their kind, so the canonical dump
+  prints them exactly as `View.open_tag`. Static texts are not joined and children of HTML void tags are
+  kept (as `View.render` prints them). Same op codes and "codes 10 and up are attributes" rule.
+- **A text hole is a `text` node with a text cell**, not an anchor (6.10 table): the walk draws it.
+- **Subscriptions are zero-size nodes** (kind `sub`, or `task` for kind "task"), so task nodes have a
+  document order (`TestHost.tasks`) and the driver can address them by selector like `TestHost`
+  (tag = kind, event = kind). `Sink.sub(node, block, index, kind, arg)` / `unsub(block, index)`.
+- **Sink interface** (what phase 8 reads and phase 10 hooks): `template(ti, descs, attrs)` once per
+  template (ownership of the descriptor slices passes; they borrow the Roc op strings, which the engine
+  keeps alive), `clone(ti, base, before)`, `text(node, bytes)`, `attr(node, attr_index, hole_kind, name,
+  bytes, flag)`, `on(node, event, block, handler)`, `sub`, `unsub`, `move(first, last, before)`,
+  `remove(first, last)`; `before` NONE is the end of the root.
+- **Task nodes are recorded, not started.** `Tree.task_events` gets `{mount|free, block, index, node,
+  arg}` in engine order; the driver's `fire task task ""` calls a starter as the scheduler will
+  (`engine.fire(block, index, "")`). The hosted `roc_start` and `roc_cancel_key` are phase-7 recorders
+  (`hosted.started` keeps the boxes, dropped at exit) so `on_click_with` + `ctx.post!` works; every other
+  hosted function is still the fatal stub.
+- **Hole-call counts** (`expect calls`) count holes and keys holes, which is what `TestHost.evals` counts
+  (verified: new expects in `tests/unit/desktop/Todos.roc` `[4, 7, 7, 7, 9, 5]` and `Form.roc` 9 equal the
+  engine's numbers for the same steps; the counter's 1 matches `Counter.roc`).
+- **The examples have no reorder or filter**, and `examples/desktop/` was off limits, so keyed moves
+  (sort, reverse, rotate, last-to-front: `expect kept` proves the item nodes keep handle and generation),
+  a filtered `each` (items leave and come back), a `switch`, `task_of` key changes, a `show`n task node and
+  an `every` subscription are in `tests/desktop/apps/lists.roc`. Finding: a filtered lens over an `each`
+  must round-trip the core's `take!`/`put` of an item for effectful (`With`) handlers (swap to the end,
+  drop, append, swap back); a "put back by id" setter loses the item. The test app's lens fills the
+  visible places in order.
+- **Script language** (driver part of 8.2): `args`, `click`, `type` (also sets the node's `edit` buffer and
+  focuses it), `submit`, `key enter` (submit on the focused node; other keys are phase 8), `toggle`,
+  `slide`, `pick`, `fire SEL EVENT "data"`, `mark`, and `expect text|texts|attr|checked|count|calls|law|
+  html|tasks|task_log|kept|started|blocks`. `# ` starts a comment (`#id` is a selector); `@n` picks a match.
+  After the mount and every event: the law (dump == `roc_render`), the engine's convention report and
+  the tree's check lines must be empty. At the end everything is unmounted: 0 live Roc allocations and
+  0 live tree nodes, or exit 1.
+- **Prebuilt host: link cost ~0.1 s per app instead of ~11 s.** The 11 s was compiling the host (and
+  std) per app, not linking: a tiny `entry.zig` root plus a host static library still took ~10 s per app
+  (and the library carried a second `main`). Now `desktop-test-engine` compiles `main.zig` once with
+  `b.addObject` (~15 s, cached) and links each app with `zig cc host.o app.a` (0.03 to 0.1 s cached).
+  `desktop-smoke` is unchanged (it still compiles per app). The whole step: ~30 s cold, 8 runs.
+- **Dirty flags.** Each sink write marks the node `layout`/`paint`/`state` (props carry their class in
+  the table) and `subtree` on its ancestors, and sets `Tree.dirty`; nothing clears them yet (the walk).
+- Results: `zig build desktop-test-engine`: unit tests (compile 4, keyed 10, props 1, tree 2 + imports)
+  pass; at `--opt speed` and `dev`: counter 6 events, todos 19, signup 10, lists 21, law after each, live 0,
+  tree nodes left 0. `roc test tests/unit/desktop/main.roc`: 46 pass. `zig build desktop-smoke` passes.

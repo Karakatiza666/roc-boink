@@ -11,6 +11,14 @@
 //! dropped (0, or the exit code is 1). `zig build desktop-smoke` compares the output
 //! with `tests/desktop/smoke/<app>.ops`. Handlers and subscriptions are not called:
 //! their hosted functions are stubs until phases 10 to 13 (`hosted.zig`).
+//!
+//! Phase 7, script mode (`<app> --script <file>`, no DVUI): the engine mounts the app
+//! into the retained tree and a scripted event driver fires handlers by selector,
+//! checking the render law after every event (`script.zig`).
+//!
+//! `zig build desktop-test-engine` compiles this file once into an object (`addObject`)
+//! and links each app with `zig cc host.o app.a` (about 0.1 s instead of an 11 s host
+//! compile per app).
 const std = @import("std");
 const linux = std.os.linux;
 const roc = @import("roc.zig");
@@ -19,6 +27,7 @@ const abi = roc.abi;
 comptime {
     _ = @import("hosted.zig");
 }
+const script = @import("script.zig");
 
 const Op = abi.__AnonStruct_abc85d7b07eebe63;
 const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
@@ -178,13 +187,20 @@ fn smoke(args: []const []const u8) u8 {
     return if (roc.live == 0) 0 else 1;
 }
 
+/// The command line after the program name.
+pub fn run(args: []const []const u8) u8 {
+    if (args.len > 0 and std.mem.eql(u8, args[0], "--smoke")) return smoke(args[1..]);
+    if (args.len == 2 and std.mem.eql(u8, args[0], "--script")) return script.run(args[1]);
+    writeAll(2, "usage: <app> --smoke [args...] | --script <file>   (the window loop is a later phase)\n");
+    return 2;
+}
+
 pub fn main(init: std.process.Init.Minimal) !u8 {
     var args: std.ArrayList([]const u8) = .empty;
     defer args.deinit(gpa);
     var it = init.args.iterate();
     _ = it.next();
     while (it.next()) |a| try args.append(gpa, a);
-    if (args.items.len > 0 and std.mem.eql(u8, args.items[0], "--smoke")) return smoke(args.items[1..]);
-    writeAll(2, "usage: <app> --smoke [args...]   (the window loop is a later phase)\n");
-    return 2;
+    return run(args.items);
 }
+

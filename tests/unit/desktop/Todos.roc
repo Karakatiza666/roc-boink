@@ -103,3 +103,21 @@ expect {
 		.fire_on("button.remove", 0, "click", "")
 	h.lawful() and h.count("row.todo") == 0
 }
+
+# The holes (and keys holes) each step calls. The desktop engine must count the same
+# for the same steps (`expect calls` in tests/desktop/scripts/todos.txt, phase 7): a
+# quiet input calls the 4 root holes and not the keys; an add also the keys and the 2
+# holes of the new item; a toggle the keys and its item; a theme switch every item; a
+# remove the root holes and the keys.
+probe : List(U64)
+probe = {
+	h1 = TestHost.start(Todos.view, Todos.init).fire_on("text_input#new", 0, "input", "milk")
+	h2 = h1.fire_on("text_input#new", 0, "submit", "")
+	h3 = h2.fire_on("text_input#new", 0, "input", "eggs").fire_on("text_input#new", 0, "submit", "")
+	h4 = h3.fire_on("row.todo checkbox", 0, "change", "true")
+	h5 = h4.fire_on("button#theme", 0, "click", "")
+	h6 = h5.fire_on("row.todo button.remove", 0, "click", "")
+	[h1.evals(), h2.evals(), h3.evals(), h4.evals(), h5.evals(), h6.evals()]
+}
+
+expect probe == [4, 7, 7, 7, 9, 5]
