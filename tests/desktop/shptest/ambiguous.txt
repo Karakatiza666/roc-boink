@@ -1,0 +1,3 @@
+args "http://a.test"
+# Two text inputs have an input handler: a selector that matches both fails.
+type text_input "ro"

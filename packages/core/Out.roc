@@ -21,6 +21,14 @@ Out :: [].{
 	## not dispatch over the handlers.
 	Reply(s) : (s, List(U64), U64 -> s)
 
+	## The gate of a scope (`Lift.each_eq`, `Lift.focus_eq`): the model before and
+	## after a full write, the env, the depth, and for each new item of an `each`
+	## the index of its key in the old list (`U64.highest` for a new key). It
+	## gives one Bool for each new item: True when that item changed and must
+	## refresh. With no indexes (a `focus`, or the first call for an `each`) it
+	## gives [] when the part is equal and [True] when it is not.
+	Diff(s) : (s, s, List(U64), U64, List(U64) -> List(Bool))
+
 	## The test of a `remove_if`: model, env, depth, event data.
 	Pred(s) : (s, List(U64), U64, Str -> Bool)
 

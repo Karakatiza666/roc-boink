@@ -76,6 +76,11 @@
 //!     real                               start the real host (wall clock, HTTP, stdio)
 //!     wait MS                            (real) run the loop for MS ms of wall time
 //!
+//! `route` also works in real mode (`--shp-test`, improve-C T1): a request whose
+//! "METHOD URL" has a route is answered by the host after MS ms of wall time and never
+//! reaches the network; other requests go out as before. Every request (both hosts) is
+//! logged for `expect requests`, and the counters of `expect counters` are `counters()`.
+//!
 //! Trace lines (after each step's `ok` line, `  @<ms> ...`): `tN start [path] key K`,
 //! `sleep MS`, `request ...`, `response ...`, `when: park`, `write`, `write dropped
 //! (canceled|block gone)`, `take key K`, `cancel key K`, `cancel (key|node gone|block
@@ -182,9 +187,70 @@ var item_tasks: usize = 0;
 const Waker = struct { id: TaskId, seq: u32 };
 var parked: std.ArrayList(Waker) = .empty;
 
-/// Simulated HTTP (`route METHOD URL STATUS "body" [MS]`).
+/// Simulated HTTP (`route METHOD URL STATUS "body" [MS]`); in real mode an intercept.
 const Route = struct { method: []u8, url: []u8, status: u16, body: []u8, delay_ms: u64 };
 var routes: std.ArrayList(Route) = .empty;
+
+/// `--shp-seeds` / `--shp-test`: the seed of `sim`, over the script's and SHP_SIM_SEED.
+pub var seed_override: ?u64 = null;
+/// `--shp-trace`: the real host's task trace on standard error (as SHP_TRACE=1).
+pub var trace_flag: bool = false;
+
+/// Every request the app made ("METHOD URL"), in order (`expect requests`).
+var request_log: std.ArrayList([]u8) = .empty;
+
+/// The counters of `expect counters` (cumulative over the run).
+pub const Counters = struct {
+    /// Tasks started (`start!`, `spawn!` children included).
+    started: usize = 0,
+    /// Tasks canceled (once each; a cascade counts every task it reaches).
+    canceled: usize = 0,
+    /// Tasks that ended (returned, canceled, crashed or abandoned).
+    ended: usize = 0,
+    /// Model writes applied, and writes dropped (canceled task or block gone).
+    writes: usize = 0,
+    dropped: usize = 0,
+    /// Defers applied.
+    defers: usize = 0,
+    /// HTTP requests made (also the routed ones).
+    requests: usize = 0,
+    /// Real mode: completions applied, and dropped as stale.
+    applied: u64 = 0,
+    stale: u64 = 0,
+    /// Tasks abandoned (crash, stack overflow, watchdog).
+    abandoned: usize = 0,
+    /// Live tasks now.
+    running: usize = 0,
+};
+var counts: Counters = .{};
+
+pub fn counters() Counters {
+    var c = counts;
+    c.started = started_count;
+    c.applied = real.applied;
+    c.stale = real.stale;
+    c.abandoned = abandoned();
+    c.running = live.items.len;
+    return c;
+}
+
+/// The requests made so far ("METHOD URL").
+pub fn requests() []const []u8 {
+    return request_log.items;
+}
+
+fn logRequest(line: []const u8) void {
+    counts.requests += 1;
+    request_log.append(gpa, gpa.dupe(u8, line) catch oom()) catch oom();
+}
+
+/// The route for a request's first line "METHOD URL", if any.
+fn routeFor(line: []const u8) ?Route {
+    for (routes.items) |r| {
+        if (line.len == r.method.len + 1 + r.url.len and std.mem.startsWith(u8, line, r.method) and line[r.method.len] == ' ' and std.mem.endsWith(u8, line, r.url)) return r;
+    }
+    return null;
+}
 
 /// Task-node mount events already handled.
 var events_seen: usize = 0;
@@ -259,6 +325,7 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         var seed: u64 = 0;
         if (w.len == 2) seed = std.fmt.parseInt(u64, w[1], 10) catch return badUsage("sim [SEED]");
         if (std.c.getenv("SHP_SIM_SEED")) |e| seed = std.fmt.parseInt(u64, std.mem.span(e), 10) catch seed;
+        if (seed_override) |o| seed = o;
         enable(t, seed);
         return true;
     }
@@ -271,10 +338,6 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
     }
     if (eq(u8, cmd, "route")) {
         if (w.len != 5 and w.len != 6) return badUsage("route METHOD URL STATUS \"body\" [MS]");
-        if (mode == .real) {
-            fail("route is for the simulation host (real mode asks a server)", .{});
-            return true;
-        }
         const status = std.fmt.parseInt(u16, w[3], 10) catch return badUsage("route: STATUS");
         const delay = if (w.len == 6) std.fmt.parseInt(u64, w[5], 10) catch return badUsage("route: MS") else 0;
         routes.append(gpa, .{
@@ -416,7 +479,7 @@ pub fn enableReal(t: *tree_mod.Tree) void {
     mode = .real;
     real = .{};
     real.t0 = roc.sched.now();
-    real.trace = envFlag("SHP_TRACE");
+    real.trace = envFlag("SHP_TRACE") or trace_flag;
     real.efd = completion.EventFd.init() catch guard.fatal("eventfd failed");
     real.queue = completion.Queue.init(gpa, window_waker orelse real.efd.waker());
     sched.init(gpa, .{});
@@ -708,6 +771,27 @@ fn requestReal(i: *Info, timeout_ms: u64, a: *Args) Answer {
         a.release();
         return canceledAnswer();
     }
+    {
+        const text = a.text();
+        const line = text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len];
+        logRequest(line);
+        if (routeFor(line)) |r| {
+            // A `route` line of the script: answered here, the network is not asked.
+            note("t{d} request {s} (routed)", .{ i.serial, line });
+            a.release();
+            if (timeout_ms != 0 and timeout_ms < r.delay_ms) {
+                const ok = sched.sleepFor(timeout_ms * ms);
+                note("t{d} response {s}", .{ i.serial, if (ok) "timeout" else "canceled" });
+                return if (ok) answer(1, 0, "", "") else waitStatus(false);
+            }
+            if (!sched.sleepFor(r.delay_ms * ms)) {
+                note("t{d} response canceled", .{i.serial});
+                return waitStatus(false);
+            }
+            note("t{d} response {d}", .{ i.serial, r.status });
+            return answer(r.status, 0, "", r.body);
+        }
+    }
     var hb: [64]http_mod.Header = undefined;
     const req = http_mod.Request.parse(a.text(), a.body(), timeout_ms, &hb) catch |e| {
         a.release();
@@ -848,6 +932,8 @@ pub fn deinit() void {
         gpa.free(r.body);
     }
     routes.deinit(gpa);
+    for (request_log.items) |l| gpa.free(l);
+    request_log.deinit(gpa);
     live.deinit(gpa);
     parked.deinit(gpa);
     defer_anchors.deinit(gpa);
@@ -925,6 +1011,7 @@ fn cancelTask(i: *Info, why: []const u8) void {
 fn onCancel(t: *S.Task, why: []const u8) void {
     const i = infoOf(t);
     i.canceled = true;
+    counts.canceled += 1;
     note("t{d} cancel ({s})", .{ i.serial, why });
 }
 
@@ -1139,6 +1226,7 @@ fn runDefer(t: *S.Task, d: S.Defer) void {
         break :blk block;
     };
     if (E.taskWrite(at, d.f)) {
+        counts.defers += 1;
         note("t{d} defer applied", .{who});
         afterWrite();
     } else note("t{d} defer dropped (block gone)", .{who});
@@ -1159,6 +1247,7 @@ fn rememberAnchor(block: u32) void {
 fn onEnd(t: *S.Task) void {
     const i = infoOf(t);
     t.info = null;
+    counts.ended += 1;
     // A task abandoned in an IO wait (a crash of a child, R14): its wait goes.
     if (pending.fetchRemove(t.id)) |kv| {
         if (kv.value.done) |c| real.queue.destroy(c);
@@ -1222,7 +1311,11 @@ const WriteCall = struct { block: u32, box: Callable, info: ?*Info };
 fn doWrite(ctx: *anyopaque) void {
     const c: *WriteCall = @ptrCast(@alignCast(ctx));
     const who = if (c.info) |i| i.serial else 0;
-    if (E.liveBlock(c.block) == null) return note("t{d} write dropped (block gone)", .{who});
+    if (E.liveBlock(c.block) == null) {
+        counts.dropped += 1;
+        return note("t{d} write dropped (block gone)", .{who});
+    }
+    counts.writes += 1;
     note("t{d} write", .{who});
     _ = E.taskWrite(c.block, c.box);
     afterWrite();
@@ -1232,6 +1325,7 @@ fn doWrite(ctx: *anyopaque) void {
 const Commit = struct { block: u32, out: abi.RocBox, info: *Info };
 fn doCommit(ctx: *anyopaque) void {
     const c: *Commit = @ptrCast(@alignCast(ctx));
+    counts.writes += 1;
     note("t{d} write", .{c.info.serial});
     _ = E.taskWriteCommit(c.block, c.out);
     afterWrite();
@@ -1256,6 +1350,7 @@ pub fn write(block: u32, wmode: u32, box: Callable) void {
         return;
     }
     if (cur) |i| if (i.canceled) {
+        counts.dropped += 1;
         note("t{d} write dropped (canceled)", .{i.serial});
         roc.decref(box);
         return;
@@ -1266,6 +1361,7 @@ pub fn write(block: u32, wmode: u32, box: Callable) void {
         const i = cur.?;
         i.wrote = true;
         const out = E.taskWriteCompute(block, box) orelse {
+            counts.dropped += 1;
             note("t{d} write dropped (block gone)", .{i.serial});
             roc.decref(box);
             return;
@@ -1449,13 +1545,8 @@ fn request(i: *Info, timeout_ms: u64, a: *Args) Answer {
     const text = a.text();
     const line = text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len];
     note("t{d} request {s}", .{ i.serial, line });
-    var route: ?Route = null;
-    for (routes.items) |r| {
-        if (line.len == r.method.len + 1 + r.url.len and std.mem.startsWith(u8, line, r.method) and line[r.method.len] == ' ' and std.mem.endsWith(u8, line, r.url)) {
-            route = r;
-            break;
-        }
-    }
+    logRequest(line);
+    const route = routeFor(line);
     const delay = if (route) |r| r.delay_ms else 0;
     a.release(); // `line` is not used after this: the wait may never end (R15)
     if (timeout_ms != 0 and timeout_ms < delay) {

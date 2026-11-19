@@ -1,5 +1,26 @@
 ## A lens with a modify function. It has no `set`: `get` then `set` copies the
 ## model, `over` writes in place (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 5.1).
+##
+## The laws a lens must keep (signals 4.7). `focus`, `each` and their gates
+## rely on them; nothing checks them at run time:
+##
+## - get-over: `lens.read(lens.modify(s, f)) == f(lens.read(s))`. Every hole
+##   reads what a handler wrote.
+## - over-identity: `lens.modify(s, |a| a) == s`. A scope that writes nothing
+##   changes nothing. An effectful item handler (a task starter) writes its
+##   item back unchanged through the lens, so a lens that breaks this law
+##   changes the model when a task starts.
+## - over-over: `lens.modify(lens.modify(s, f), g) == lens.modify(s, |a| g(f(a)))`.
+##   Replies and task writes compose.
+## - in place: `over` passes `f` a part that is unique when `s` is (never
+##   get-then-set). Only performance depends on it.
+## - filtered lenses (a list lens whose `get` keeps some items): get-over holds
+##   for writes that keep the filter true of the kept items; an item that stops
+##   matching leaves the view, as intended. Through an `each`, a write keeps the
+##   length and the order of the visible list (an item edit), drops one item
+##   (`on_click_remove`), or is the whole new list (`on_list`), so a setter that
+##   puts the visible items back by key and drops the visible keys that are
+##   gone is enough (tests/desktop/apps/lists.roc).
 Lens(s, a) := { get : s -> a, over : s, (a -> a) -> s }.{
 	new : (s -> a), (s, (a -> a) -> s) -> Lens(s, a)
 	new = |get, over| { get, over }

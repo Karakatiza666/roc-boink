@@ -59,6 +59,11 @@
 //!                                  stay under MAX_CPU_MS (default MS/50: 2 %)
 //!     screenshot "PATH"            the next frame as a PNG (SDL render readback)
 //!     close                        a window close request, as the window manager sends it
+//!     args "..."                   (first line) the init flags; `--shp-test` passes them to init!
+//!
+//! As in the headless driver (`checks.zig`, `--shp-test`): `text "..."` in place of SEL, the
+//! exactly-one rule for interaction selectors (else `@n`), the nearest-match hint on a miss,
+//! and `expect model|requests|counters`.
 const std = @import("std");
 const linux = std.os.linux;
 const dvui = @import("dvui");
@@ -69,6 +74,8 @@ const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
 const completion = @import("completion.zig");
 const hosted = @import("hosted.zig");
+/// Text selectors, the exactly-one rule, `expect model|requests|counters` (`--shp-test`).
+const checks = @import("checks.zig");
 
 const Sdl = dvui.backend;
 const c = Sdl.c;
@@ -529,6 +536,8 @@ const Tokens = struct {
     items: [16][]const u8 = undefined,
     n: usize = 0,
     nth: usize = 0,
+    /// `@n` was written (an ambiguous selector is then allowed).
+    given: bool = false,
     arena: std.ArrayList(u8) = .empty,
 
     fn words(t: *const Tokens) []const []const u8 {
@@ -575,6 +584,7 @@ fn tokenize(line: []const u8, t: *Tokens) ?void {
         const w = line[start..i];
         if (w[0] == '@' and w.len > 1) {
             t.nth = std.fmt.parseInt(usize, w[1..], 10) catch return null;
+            t.given = true;
             continue;
         }
         t.items[t.n] = w;
@@ -854,6 +864,7 @@ const Input = struct {
             in.next += 1;
             in.tokens.n = 0;
             in.tokens.nth = 0;
+            in.tokens.given = false;
             in.tokens.arena.clearRetainingCapacity();
             if (tokenize(in.line, &in.tokens) == null) {
                 in.fail("syntax error", .{});
@@ -870,25 +881,23 @@ const Input = struct {
         say("ok {d}: {s}\n", .{ in.line_no, in.line });
     }
 
-    /// The nth match of `sel` with a handler for `event`.
+    /// The nth match of `sel` with a handler for `event`; without `@n` exactly one
+    /// (`checks.target`: an ambiguous selector fails, a miss names the nearest).
     fn target(in: *Input, sel: []const u8, nth: usize, ev: []const u8) ?u32 {
-        var list: std.ArrayList(u32) = .empty;
-        defer list.deinit(gpa);
-        st.tree.select(sel, &list);
-        var k: usize = 0;
-        for (list.items) |h| {
-            if (st.tree.handlerOf(h, ev) == null) continue;
-            if (k == nth) return h;
-            k += 1;
+        switch (checks.target(&st.tree, sel, nth, in.tokens.given, ev)) {
+            .node => |h| return h,
+            .fail => |m| {
+                defer gpa.free(m);
+                in.fail("{s}", .{m});
+                return null;
+            },
         }
-        in.fail("no element matches the selector with a \"{s}\" handler: {s} @{d}", .{ ev, sel, nth });
-        return null;
     }
 
     fn pick(in: *Input, sel: []const u8, nth: usize, quietly: bool) ?u32 {
         var list: std.ArrayList(u32) = .empty;
         defer list.deinit(gpa);
-        st.tree.select(sel, &list);
+        checks.select(&st.tree, sel, &list);
         if (nth >= list.items.len) {
             if (!quietly) in.fail("{d} match(es) for {s}, wanted @{d}", .{ list.items.len, sel, nth });
             return null;
@@ -912,11 +921,17 @@ const Input = struct {
     /// Start the line in `tokens`.
     fn start(in: *Input, quiet: bool) void {
         _ = quiet;
-        const w = in.tokens.words();
+        // `VERB text "..." ...`: a text selector in place of SEL.
+        var sel_buf: std.ArrayList(u8) = .empty;
+        defer sel_buf.deinit(gpa);
+        var ww: [16][]const u8 = undefined;
+        const w = checks.rewriteText(in.tokens.words(), &sel_buf, &ww);
         const nth = in.tokens.nth;
         const eq = std.mem.eql;
         const cmd = w[0];
         const now = roc.sched.now();
+        // `--shp-test` passes the `args` line to init! on the command line.
+        if (eq(u8, cmd, "args") and w.len == 2) return in.ok();
         if ((eq(u8, cmd, "click") or eq(u8, cmd, "toggle")) and w.len == 2) {
             const ev = if (eq(u8, cmd, "click")) "click" else "change";
             const h = in.target(w[1], nth, ev) orelse return;
@@ -987,6 +1002,14 @@ const Input = struct {
         const eq = std.mem.eql;
         const nth = in.tokens.nth;
         const what = w[0];
+        {
+            var msg: std.ArrayList(u8) = .empty;
+            defer msg.deinit(gpa);
+            if (checks.expect(w, &msg)) |holds| {
+                if (!holds and !probing) in.fail("{s}", .{msg.items});
+                return holds;
+            }
+        }
         if (tasks.probe(w)) |holds| {
             if (!holds and !probing) in.fail("{s}: not {s}", .{ what, w[1] });
             return holds;

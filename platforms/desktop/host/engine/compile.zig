@@ -54,6 +54,13 @@ pub const SLOT_KEYED: u8 = 3;
 pub const SLOT_EACH_SEL: u8 = 4;
 /// An `each_shared`: op EACH_SEL with `n` 1. Its `text` gives the fingerprint of the shared state.
 pub const SLOT_EACH_DEPS: u8 = 5;
+/// A gated part (`Lift.focus_eq`): op EACH_SEL with `n` 2 + its gate number before a node that is not an
+/// `each`. One child block, refreshed after a full write only when `diff` says the part
+/// changed. A gate before an `each` is not a slot of its own: it makes that each slot
+/// `gated` with the gate's `diff` (`Lift.each_eq`).
+pub const SLOT_GATE: u8 = 6;
+/// The least `n` of an EACH_SEL op that is a gate (`n` - GATE_N is its number in `gates`).
+pub const GATE_N: u32 = 2;
 
 // Handler modes (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 4.6), as the block host.
 pub const MODE_UP: u8 = 1;
@@ -84,6 +91,7 @@ fn holeKind(code: u8) ?u8 {
 }
 
 /// `Op` has the fields code, n, a, b (type `S`) and text, keys, act, branch (type `F`).
+/// `gates` are the gates of the ops (`Template.gates_of`): op EACH_SEL with `n` 2 + k uses gates[k].
 /// `strOf` gives the bytes of an `S`. Ops must live as long as the templates.
 pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime strOf: fn (*const S) []const u8) type {
     return struct {
@@ -99,7 +107,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// All handlers of one element for one event: `acts[off..off+len]`, run in order.
         pub const Handler = struct { ref: u32, event: *const S, off: u32, len: u32, mode: u8 };
         /// A dynamic child at anchor node `ref`. Fields a kind does not use hold a stub.
-        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F };
+        /// `gated`: an `each` with a gate, or a SLOT_GATE; `diff` is the gate.
+        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false };
         pub const Sub = struct { ref: u32, kind: *const S, arg: *const S, act: F };
 
         pub const Template = struct {
@@ -147,6 +156,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 
         gpa: Allocator,
         ops: []const Op,
+        gates: []const F,
         /// Adds a finished template and gives its index.
         sink: *anyopaque,
         add: *const fn (*anyopaque, Template) Allocator.Error!u32,
@@ -156,8 +166,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         const Self = @This();
 
         /// Compile the one root node of `ops`. Child templates are added first.
-        pub fn compile(gpa: Allocator, ops: []const Op, empty: *const S, sink: *anyopaque, add: *const fn (*anyopaque, Template) Allocator.Error!u32) Allocator.Error!u32 {
-            var c = Self{ .gpa = gpa, .ops = ops, .sink = sink, .add = add, .empty = empty };
+        pub fn compile(gpa: Allocator, ops: []const Op, gates: []const F, empty: *const S, sink: *anyopaque, add: *const fn (*anyopaque, Template) Allocator.Error!u32) Allocator.Error!u32 {
+            var c = Self{ .gpa = gpa, .ops = ops, .gates = gates, .sink = sink, .add = add, .empty = empty };
             var p: usize = 0;
             return c.template(&p);
         }
@@ -223,6 +233,22 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 EL => try c.element(b, parent, i, p),
                 EACH, EACH_SEL, SHOW, KEYED, SWITCH => {
                     const r = try c.proto(b, .{ .kind = .anchor, .parent = parent, .name = c.empty, .arg = c.empty });
+                    if (o.code == EACH_SEL and o.n >= GATE_N) {
+                        if (o.n - GATE_N >= c.gates.len) return error.OutOfMemory; // malformed: the host traps on it
+                        const diff = c.gates[o.n - GATE_N];
+                        // A gate and the each after it are one gated each slot; a gate before
+                        // any other node is a gated part with its own child template.
+                        if (p.* < c.ops.len and c.ops[p.*].code == EACH) {
+                            const e = &c.ops[p.*];
+                            p.* += 1;
+                            const child = try c.template(p);
+                            try b.slots.append(gpa, .{ .kind = SLOT_EACH, .ref = r, .text = e.text, .keys = e.keys, .child = child, .key = &e.a, .branch = e.branch, .diff = diff, .gated = true });
+                        } else {
+                            const child = try c.template(p);
+                            try b.slots.append(gpa, .{ .kind = SLOT_GATE, .ref = r, .text = o.text, .keys = o.keys, .child = child, .key = &o.a, .branch = o.branch, .diff = diff, .gated = true });
+                        }
+                        return;
+                    }
                     const kind: u8 = switch (o.code) {
                         EACH => SLOT_EACH,
                         EACH_SEL => if (o.n == 1) SLOT_EACH_DEPS else SLOT_EACH_SEL,
@@ -231,7 +257,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         else => SLOT_SWITCH,
                     };
                     const child = if (o.code == SWITCH) 0 else try c.template(p);
-                    try b.slots.append(gpa, .{ .kind = kind, .ref = r, .text = o.text, .keys = o.keys, .child = child, .key = &o.a, .branch = o.branch });
+                    try b.slots.append(gpa, .{ .kind = kind, .ref = r, .text = o.text, .keys = o.keys, .child = child, .key = &o.a, .branch = o.branch, .diff = o.branch });
                 },
                 // A subscription is a zero-size node, so it has a place in document order.
                 SUB => {
@@ -303,6 +329,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 const tt = std.testing;
 const TS = struct { s: []const u8 };
 const TOp = struct { code: u8, n: u32 = 0, a: TS = .{ .s = "" }, b: TS = .{ .s = "" }, text: u32 = 0, keys: u32 = 0, act: u32 = 0, branch: u32 = 0 };
+/// The gates of the test ops: gate k is the number 70 + k.
+const TGATES = [_]u32{ 70, 71 };
 fn tstr(s: *const TS) []const u8 {
     return s.s;
 }
@@ -330,7 +358,7 @@ fn op(code: u8, a: []const u8, b: []const u8, f: u32) TOp {
 }
 
 fn run(out: *Out, ops: []const TOp) !u32 {
-    return C.compile(tt.allocator, ops, &EMPTY, out, Out.add);
+    return C.compile(tt.allocator, ops, &TGATES, &EMPTY, out, Out.add);
 }
 
 test "prototypes in pre-order; attributes in op order; a text hole is a node" {
@@ -394,4 +422,28 @@ test "subscriptions are zero-size nodes; handlers of one event are one handler" 
     try tt.expectEqualSlices(u32, &.{ 2, 4 }, tm.acts[tm.handlers[1].off..][0..tm.handlers[1].len]);
     try tt.expectEqual(MODE_SHAPE, tm.handlers[2].mode);
     try tt.expectEqual(@as(u32, 0), tm.protos[0].attr_len);
+}
+
+test "a gate before an each makes it a gated each slot; before another node, a gated part" {
+    var out = Out{};
+    defer out.deinit();
+    var gate = op(EACH_SEL, "", "", 0);
+    gate.n = GATE_N;
+    var gate2 = gate;
+    gate2.n = GATE_N + 1;
+    const r = try run(&out, &.{ el("column", 3), gate, op(EACH, "", "", 3), el("row", 0), gate2, el("p", 1), op(TEXT_OF, "", "", 4), op(EACH, "", "", 5), el("b", 0) });
+    const tm = out.list.items[r];
+    try tt.expectEqual(@as(usize, 3), tm.slots.len);
+    try tt.expectEqual(SLOT_EACH, tm.slots[0].kind);
+    try tt.expect(tm.slots[0].gated);
+    try tt.expectEqual(@as(u32, 70), tm.slots[0].diff);
+    try tt.expectEqual(@as(u32, 3), tm.slots[0].keys);
+    try tt.expectEqual(SLOT_GATE, tm.slots[1].kind);
+    try tt.expect(tm.slots[1].gated);
+    try tt.expectEqual(@as(u32, 71), tm.slots[1].diff);
+    try tt.expectEqual(@as(usize, 1), out.list.items[tm.slots[1].child].holes.len);
+    try tt.expectEqual(SLOT_EACH, tm.slots[2].kind);
+    try tt.expect(!tm.slots[2].gated);
+    // Anchors: the column, then one anchor for each slot.
+    try tt.expectEqual(@as(usize, 4), tm.protos.len);
 }

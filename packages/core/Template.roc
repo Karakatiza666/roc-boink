@@ -11,7 +11,7 @@ import Lens
 ## (platforms/shpadoinkle/host/compile.zig). Each hole, handler and branch is a boxed
 ## function that the host calls directly. Roc code never calls a boxed
 ## function, so the app has no boxy runtime (8.4).
-Template(s) := { ops : List(Template.Op(s)) }.{
+Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) -> List(Bool)))) }.{
 
 	## The argument of each call from the host: the model, the env, the event
 	## data ("" for a hole) and the handle of the block (for the Ctx).
@@ -23,22 +23,36 @@ Template(s) := { ops : List(Template.Op(s)) }.{
 	## the key, `branch` the template of a key), 7 keyed (`a` key), 8 subscription
 	## (`a` kind, `b` argument, `act`), 9 each with a watched hole (`keys`; `n` 0: `text`
 	## gives the selected key; `n` 1: `text` gives the fingerprint of the shared
-	## state of an `each_shared`). A task node is a subscription of kind
+	## state of an `each_shared`; `n` 2 and up: a gate, `gates[n - 2]` compares
+	## the part before and after a full write, and its child is an `each` (a
+	## gated list) or the part of a `focus_eq` (one scope)). A task node is a subscription of kind
 	## "task" (`View.task`). Attributes follow their element: 10 static
 	## (`a` name, `b` value), 11 attribute, 12 property, 13 boolean (`text` gives
 	## "" for false), 14 style property, 20 handler (`a` event, `act`), 21 handler
 	## that writes the list around its item (`on_list`), 22 handler that changes
 	## no list (`on_at`), 23 handler that writes only the selection (`on_select`).
-	## Each, each with a watched hole, show and keyed have one child node after
-	## them. Codes 10 and up are attributes. Fields an op does not use hold a stub.
+	## Mode bits can be combined (`Attr.quiet`, `Attr.keeps_items`), so handler
+	## codes are 20 to 27. Each, each with a watched hole, a gate, show and keyed
+	## have one child node after them. Codes 10 and up are attributes. Fields an
+	## op does not use hold a stub.
 	Op(s) : { code : U8, n : U32, a : Str, b : Str, text : Box((Template.Call(s) -> Str)), keys : Box((Template.Call(s) -> List(Str))), act : Box((Template.Call(s) => Box(s))), branch : Box((Str -> Template(s))) }
+
+	## The argument of a gate call (code 9, `n` 2 and up): the model before and after
+	## a full write, the env, and the old index of each new item of an `each`
+	## ([] for the first call, and for a `focus_eq`).
+	Pair(s) : { old : Box(s), new : Box(s), env : List(U64), map : List(U64) }
 
 	## Lower a view. `ctx` gives the Ctx of a block handle.
 	lower : View(s), (U32 -> Ctx(s)) -> Template(s)
 	lower = |node, ctx| {
 		stubs = { text: no_text({}), keys: no_keys({}), act: no_act({}), branch: no_branch({}) }
-		{ ops: lower_node(node, ctx, stubs, []) }
+		lower_node(node, ctx, stubs)
 	}
+
+	## The gates of a template, by gate number (an op with code 9 and `n` 2 + the number).
+	## A separate list, not an op field: an op field costs every app code (docs 7.2).
+	gates_of : Template(s) -> List(Box((Template.Pair(s) -> List(Bool))))
+	gates_of = |t| t.gates
 
 	ops_of : Template(s) -> List(Template.Op(s))
 	ops_of = |t| t.ops
@@ -59,9 +73,10 @@ op_with = |code, a, b, f| { code, n: 0, a, b, text: f.text, keys: f.keys, act: f
 # A loop with a stack of nodes, not a recursive function: LLVM inlines the
 # first level of a recursive function into its caller, which copied all of
 # the lowering into the branch box (docs 7.2).
-lower_node : View(s), (U32 -> Ctx(s)), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
-lower_node = |root, ctx, st, acc0| {
-	var $acc = acc0
+lower_node : View(s), (U32 -> Ctx(s)), Stubs(s) -> Template(s)
+lower_node = |root, ctx, st| {
+	var $acc = []
+	var $gates = []
 	var $todo = [root]
 	while !$todo.is_empty() {
 		node = $todo.last() ?? root
@@ -96,6 +111,12 @@ lower_node = |root, ctx, st, acc0| {
 				$acc = $acc.append(op(st, 7, 0, key, ""))
 				$todo = $todo.append(c)
 			}
+			# A gate: code 9 with `n` 2 + its number in `gates`, then its child.
+			Gate(g, c) => {
+				$acc = $acc.append(op(st, 9, 2 + $gates.len().to_u32_wrap(), "", ""))
+				$gates = $gates.append(diff_box(g))
+				$todo = $todo.append(c)
+			}
 			# A subscription is not a DOM node.
 			Sub(kind, arg, a) => {
 				$acc = match a {
@@ -105,7 +126,7 @@ lower_node = |root, ctx, st, acc0| {
 			}
 		}
 	}
-	$acc
+	{ ops: $acc, gates: $gates }
 }
 
 # A `RemoveIf`, `OnList` or `Select` outside an `each` (or `each_sel`) does nothing. Inside, `each` made it an `On` or `OnUp`.
@@ -148,6 +169,9 @@ act_box = |h, ctx|
 		},
 	)
 
+diff_box : Out.Diff(s) -> Box((Template.Pair(s) -> List(Bool)))
+diff_box = |g| Box.box(|p| g(Box.unbox(p.old), Box.unbox(p.new), p.env, 0, p.map))
+
 no_act : {} -> Box((Template.Call(s) => Box(s)))
 no_act = |{}| Box.box(|c| c.model)
 
@@ -158,7 +182,7 @@ no_keys : {} -> Box((Template.Call(s) -> List(Str)))
 no_keys = |{}| Box.box(|_| [])
 
 no_branch : {} -> Box((Str -> Template(s)))
-no_branch = |{}| Box.box(|_| { ops: [] })
+no_branch = |{}| Box.box(|_| { ops: [], gates: [] })
 
 # ---- tests ----
 
@@ -233,6 +257,38 @@ expect {
 	view : View({ rows : List(Str) })
 	view = View.el("p", [On("click", 4, Pure(|m, _, _, _| m))], [Lift.each(rows, |r| r, View.el("b", [On("keydown", 4, Pure(|r, _, _, _| r))], []))])
 	codes(view) == [(1, 1, "p", ""), (24, 0, "click", ""), (4, 0, "", ""), (1, 0, "b", ""), (24, 0, "keydown", "")]
+}
+
+# A gate is code 9 with `n` 2 + its number, followed by its child: an `each_eq` gives the
+# gate, then the each. Its box in `gates` compares the part before and after a write.
+expect {
+	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+	n = Lens.new(|m| m.n, |m, f| { ..m, n: f(m.n) })
+	view : View({ rows : List(Str), n : U64 })
+	view = View.el("p", [], [Lift.each_eq(rows, |r| r, View.text_of(|r| r)), Lift.focus_eq(n, View.text_of(|x| x.to_str()))])
+	gates = Template.gates_of(Template.lower(view, |_| Ctx.none({})))
+	diff = |i, old, new, map|
+		match gates.get(i) {
+			Ok(g) => (Box.unbox(g))({ old: Box.box(old), new: Box.box(new), env: [], map })
+			Err(_) => [Bool.False]
+		}
+	m0 = { rows: ["a", "b"], n: 1 }
+	codes(view) == [(1, 2, "p", ""), (9, 2, "", ""), (4, 0, "", ""), (3, 0, "", ""), (9, 3, "", ""), (3, 0, "", "")]
+		and gates.len() == 2
+		and diff(0, m0, { ..m0, n: 2 }, []) == []
+		and diff(0, m0, { ..m0, rows: ["b", "c"] }, [1, U64.highest]) == [Bool.False, Bool.True]
+		and diff(1, m0, { ..m0, n: 2 }, []) == [Bool.True]
+		and diff(1, m0, { ..m0, rows: [] }, []) == []
+}
+
+# Handler hints set mode bits: `quiet` 2, `keeps_items` 4, both 6. On a non-handler they do nothing.
+expect {
+	on : Str -> Attr({ rows : List(Str) })
+	on = |e| On(e, 0, Pure(|m, _, _, _| m))
+	id : Attr({ rows : List(Str) })
+	id = Static("id", "x")
+	view = View.el("p", [on("click").quiet(), on("keydown").keeps_items(), on("input").quiet().keeps_items(), id.quiet()], [])
+	codes(view) == [(1, 0, "p", ""), (22, 0, "click", ""), (24, 0, "keydown", ""), (26, 0, "input", ""), (10, 0, "id", "x")]
 }
 
 # A task node is a subscription of kind "task"; a `task_of` is a switch over one.

@@ -113,7 +113,9 @@ Html :: [].{
 	## A handler for `event` that writes only the part behind `lens`. The part
 	## must not be or hold a list that an `each` shows, or an item of one, other
 	## than the items around the handler. Then the refresh does not call the
-	## keys holes and does not visit the other `each` items (6.6).
+	## keys holes and does not visit the other `each` items (6.6). The same as
+	## `Html.on(event, |v, m| lens.modify(m, |a| k(v, a))).quiet()` (`Attr.quiet`),
+	## which is the form to prefer; with `each_eq` lists the hint is rarely needed.
 	on_at : Lens(s, a), Str, (Str, a -> a) -> Attr(s)
 	on_at = |lens, event, k| On(event, 2, Pure(|s, _, _, ev| lens.modify(s, |a| k(ev, a))))
 
@@ -128,7 +130,8 @@ Html :: [].{
 	## A handler for `event` that changes no item that stays in a list, other
 	## than the items around the handler. It can add, remove and move items, and
 	## write the model outside the items. The refresh mounts the new items and
-	## does not call the holes of the kept items (4.6).
+	## does not call the holes of the kept items (4.6). The same as
+	## `Html.on(event, k).keeps_items()` (`Attr.keeps_items`), the form to prefer.
 	on_shape : Str, (Str, s -> s) -> Attr(s)
 	on_shape = |event, k| On(event, 4, Pure(|s, _, _, ev| k(ev, s)))
 
@@ -155,6 +158,22 @@ Html :: [].{
 	## A keyed list. Each item reads only its own item.
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
 	each = |lens, key, item| Lift.each(lens, key, item)
+
+	## `each` with an equality gate (`Lift.each_eq`): after a full write, an
+	## unchanged list costs one `==` and no keys call, and a changed list
+	## refreshes only the items that are new or not `==` to their old value. A
+	## plain handler is then about as cheap as `on_at` or `on_shape`. The item
+	## type needs `==` (no functions inside). Signed zero: an item that changes
+	## only from `0.0` to `-0.0` keeps its old text. Opt-in for now; it becomes
+	## the default `each` at the next breaking release.
+	each_eq : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	each_eq = |lens, key, item| Lift.each_eq(lens, key, item)
+
+	## `focus` with an equality gate (`Lift.focus_eq`): after a full write the
+	## part refreshes only when it changed. No promise to keep, unlike
+	## `focus_keyed`. Opt-in for now, as `each_eq`.
+	focus_eq : Lens(s, a), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	focus_eq = |lens, child| Lift.focus_eq(lens, child)
 
 	## A keyed list with a selection, as `createSelector` in Solid. `sel` is the
 	## selected key ("" for none). An item reads its own item and whether it is

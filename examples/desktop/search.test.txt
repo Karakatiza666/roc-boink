@@ -1,0 +1,35 @@
+args "http://a.test"
+# The test of examples/desktop/search.roc, as an app author writes it
+# (docs/desktop/TESTING.md). Run it:
+#   zig build desktop-test -Dapp=examples/desktop/search.roc -Dscript=examples/desktop/search.test.txt -- --shp-seeds 0..20
+# The simulation host: a virtual clock that moves only by `advance`, HTTP answered by
+# the `route` lines.
+sim
+route GET http://a.test/?q=ro 200 "roc\nrocket" 40
+route GET http://a.test/?q=roc 200 "roc-lang" 120
+route GET http://a.test/?q=x 503 "" 10
+# Typing restarts the debounced load: the "ro" load is canceled in its 250 ms sleep,
+# so its request never goes out.
+type #query "ro"
+advance 100
+type #query "roc"
+advance 249
+expect text label @0 "searching..."
+advance 121
+expect text label @0 "roc-lang"
+expect requests "GET http://a.test/?q=roc"
+expect model "query: \"roc\""
+expect model "hits: Ready([\"roc-lang\"])"
+# An error status is written into the model as Failed.
+type #query "x"
+advance 260
+expect text label @0 "error: Status(503)"
+expect model "hits: Failed(Status(503))"
+expect requests "GET http://a.test/?q=roc" "GET http://a.test/?q=x"
+# The second input: a keyed task per keystroke; the Stop button cancels it in its request.
+type text_input "ro" @1
+advance 260
+click text "Stop"
+advance 100
+expect text label @1 ""
+expect counters canceled=2 requests=3 running=0

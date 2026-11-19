@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# The local CI matrix (docs/gpu/improve-C-effects-tooling.md 4 and 9.4). It runs every
+# check of the repo one job at a time, each in its own memory-capped scope with a time
+# limit, writes a log per step and a results table, and exits 1 when a step failed.
+#
+#   scripts/ci.sh [--roc PATH] [--only a,b] [--skip a,b] [--results FILE] [--list]
+#
+# Steps, in order (names for --only/--skip):
+#   pins               every `roc:` pin in a .roc header (git ls-files), the desktop host's
+#                      ROC_NIGHTLY and `roc version` equal .roc-version
+#   fmt                `roc fmt --check` of packages/, platforms/, examples/ (advisory: a
+#                      failure is reported as "warn" and does not fail the run; the tree is
+#                      not formatted yet)
+#   test               zig build test           (roc expects, Zig unit tests, node harnesses)
+#   e2e-shp            zig build e2e-shp        (headless Chromium; skipped without Playwright;
+#                      `roc FILE.roc` runs through a build-then-exec shim, no inotify needed)
+#   release            zig build release        (dist/<version>/, gitignored)
+#   desktop-check      zig build desktop-check  (roc check/test/build of the desktop Roc side)
+#   desktop-smoke      zig build desktop-smoke
+#   desktop-test-fiber zig build desktop-test-fiber
+#   desktop-test-net   zig build desktop-test-net
+#   desktop-test-engine, desktop-test-sched (with the --shp-test runner tests), desktop-test-real
+#   desktop-hello      zig build desktop-hello -Ddesktop
+#   desktop-test-dvui  zig build desktop-test-dvui -Ddesktop
+#   desktop-test       zig build desktop-test -Ddesktop -Dapp=examples/desktop/search.roc
+#                      -Dscript=examples/desktop/search.test.txt -- --shp-seeds 0..20 (an app
+#                      author's command, in the window build)
+#   desktop-test-window zig build desktop-test-window -Ddesktop (skipped without DISPLAY)
+#
+# Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 1800),
+# CI_JOBS (zig build -jN; default: Zig's own, since the desktop steps chain their Roc builds
+# one at a time themselves). One zig build runs at a time. Logs and results go to
+# .tmp/ci/ (TMPDIR=.tmp/tmp). Run from anywhere; it works in the repo root it lives in.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT" || exit 2
+ROC=tools/roc/roc
+ONLY=""
+SKIP=""
+OUT=$ROOT/.tmp/ci
+RESULTS=""
+LIST=0
+while [ $# -gt 0 ]; do
+	case $1 in
+	--roc) ROC=$2; shift 2 ;;
+	--only) ONLY=",$2,"; shift 2 ;;
+	--skip) SKIP=",$2,"; shift 2 ;;
+	--results) RESULTS=$2; shift 2 ;;
+	--list) LIST=1; shift ;;
+	-h | --help) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+	*) echo "ci.sh: unknown argument $1 (--help)"; exit 2 ;;
+	esac
+done
+MEM=${CI_MEM:-16G}
+TIMEOUT=${CI_TIMEOUT:-1800}
+JOBS=${CI_JOBS:-}
+mkdir -p "$OUT" "$ROOT/.tmp/tmp"
+export TMPDIR=$ROOT/.tmp/tmp
+RESULTS=${RESULTS:-$OUT/results.tsv}
+: > "$RESULTS"
+ZIG=$ROOT/tools/zig/zig
+FAILS=0
+STEPS="pins fmt test e2e-shp release desktop-check desktop-smoke desktop-test-fiber desktop-test-net desktop-test-engine desktop-test-sched desktop-test-real desktop-hello desktop-test-dvui desktop-test desktop-test-window"
+if [ $LIST -eq 1 ]; then
+	for s in $STEPS; do echo "$s"; done
+	exit 0
+fi
+
+wanted() {
+	if [ -n "$ONLY" ] && [ "${ONLY#*,$1,}" = "$ONLY" ]; then return 1; fi
+	if [ -n "$SKIP" ] && [ "${SKIP#*,$1,}" != "$SKIP" ]; then return 1; fi
+	return 0
+}
+
+record() { # name status seconds note
+	printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$RESULTS"
+	printf '[ci] %-20s %-5s %5ss  %s\n' "$1" "$2" "$3" "$4"
+	if [ "$2" = fail ]; then FAILS=$((FAILS + 1)); fi
+}
+
+# capped NAME CMD...: CMD in its own scope (MemoryMax, no swap, a time limit); log in $OUT/NAME.log.
+capped() {
+	name=$1
+	shift
+	if ! wanted "$name"; then return 0; fi
+	t0=$(date +%s)
+	echo "[ci] $name: $*" > "$OUT/$name.log"
+	systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$TIMEOUT" "$@" >> "$OUT/$name.log" 2>&1
+	code=$?
+	secs=$(($(date +%s) - t0))
+	if [ $code -eq 0 ]; then
+		record "$name" pass "$secs" ""
+	else
+		note="exit $code"
+		[ $code -eq 124 ] && note="timed out after ${TIMEOUT}s"
+		[ $code -eq 137 ] && note="killed (memory cap $MEM or timeout)"
+		record "$name" fail "$secs" "$note; log .tmp/ci/$name.log"
+		tail -n 15 "$OUT/$name.log" | sed 's/^/[ci]   /'
+	fi
+}
+
+skip() { # name why
+	if wanted "$1"; then record "$1" skip 0 "$2"; fi
+}
+
+# ---------------------------------------------------------------- pins
+pins() {
+	want=$(tr -d ' \n' < .roc-version)
+	bad=""
+	n=0
+	if [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$ROOT" ]; then
+		files=$(git ls-files '*.roc')
+	else
+		# A copy of the tree (scripts/nightly-compat.sh): every .roc file but build outputs.
+		files=$(find . \( -path ./.tmp -o -path ./.zig-cache -o -path ./zig-pkg -o -path ./tools -o -path ./zig-out -o -path ./build -o -path ./dist -o -name node_modules \) -prune -o -name '*.roc' -print)
+	fi
+	for f in $files; do
+		[ -f "$f" ] || continue
+		for p in $(grep -o 'roc: *"[^"]*"' "$f" | sed 's/roc: *"\(.*\)"/\1/'); do
+			n=$((n + 1))
+			[ "$p" = "$want" ] || bad="$bad $f($p)"
+		done
+	done
+	hz=$(grep -o 'ROC_NIGHTLY = "[^"]*"' platforms/desktop/host/main.zig | sed 's/.*"\(.*\)"/\1/')
+	[ "$hz" = "$want" ] || bad="$bad platforms/desktop/host/main.zig(ROC_NIGHTLY=$hz)"
+	got=$("$ROC" version 2>/dev/null | grep -o 'nightly-[0-9a-z-]*' | head -1)
+	[ "$got" = "$want" ] || bad="$bad $ROC(version $got)"
+	if [ -z "$bad" ]; then
+		record pins pass 0 "$n header pins, the host's ROC_NIGHTLY and roc version = $want"
+	else
+		record pins fail 0 "not $want:$bad"
+	fi
+}
+if wanted pins; then pins; fi
+
+# ---------------------------------------------------------------- fmt (advisory)
+if wanted fmt; then
+	t0=$(date +%s)
+	systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout 300 "$ROC" fmt --check packages platforms examples > "$OUT/fmt.log" 2>&1
+	code=$?
+	if [ $code -eq 0 ]; then
+		record fmt pass $(($(date +%s) - t0)) ""
+	else
+		record fmt warn $(($(date +%s) - t0)) "$(grep -c '^    .*\.roc$' "$OUT/fmt.log") file(s) not formatted (advisory); log .tmp/ci/fmt.log"
+	fi
+fi
+
+# ---------------------------------------------------------------- the matrix
+Z=("$ZIG" build -Droc="$ROC")
+[ -n "$JOBS" ] && Z+=(-j"$JOBS")
+
+capped test "${Z[@]}" test
+# The browser suite starts each test with `roc FILE.roc` (`roc run`), which needs an inotify
+# watcher; on a desktop whose inotify instances are used up that fails ("failed to start
+# filesystem watching"). A shim runs `roc FILE.roc ARGS` as build-then-exec and passes every
+# other command through (it changes nothing that is tested).
+SHIM=$OUT/roc-run-shim/roc
+mkdir -p "$(dirname "$SHIM")"
+case $ROC in /*) REAL_ROC=$ROC ;; *) REAL_ROC=$ROOT/$ROC ;; esac
+cat > "$SHIM" <<SHIMEOF
+#!/usr/bin/env bash
+# Made by scripts/ci.sh: \`roc [--flags] FILE.roc ARGS\` as build + exec (no inotify watcher).
+real=$REAL_ROC
+opts=()
+while [ \$# -gt 0 ] && [[ "\$1" == --* ]]; do opts+=("\$1"); shift; done
+if [ \$# -ge 1 ] && [[ "\$1" == *.roc ]]; then
+	f=\$1; shift
+	exe=$ROOT/.tmp/tmp/ci-run-\$(basename "\$f" .roc)-\$\$
+	log=\$("\$real" build "\${opts[@]}" --output="\$exe" "\$f" 2>&1)
+	[ -x "\$exe" ] || { printf '%s\\n' "\$log" >&2; exit 1; }
+	"\$exe" "\$@"; rc=\$?; rm -f "\$exe"; exit \$rc
+fi
+exec "\$real" "\${opts[@]}" "\$@"
+SHIMEOF
+chmod +x "$SHIM"
+if [ -x tools/playwright/node_modules/.bin/playwright ]; then
+	capped e2e-shp "$ZIG" build -Droc="$SHIM" e2e-shp
+else
+	skip e2e-shp "no Playwright (scripts/fetch-tools.sh installs it)"
+fi
+capped release "${Z[@]}" release
+capped desktop-check "${Z[@]}" desktop-check
+capped desktop-smoke "${Z[@]}" desktop-smoke
+capped desktop-test-fiber "${Z[@]}" desktop-test-fiber
+capped desktop-test-net "${Z[@]}" desktop-test-net
+capped desktop-test-engine "${Z[@]}" desktop-test-engine
+capped desktop-test-sched "${Z[@]}" desktop-test-sched
+capped desktop-test-real "${Z[@]}" desktop-test-real
+capped desktop-hello "${Z[@]}" desktop-hello -Ddesktop
+capped desktop-test-dvui "${Z[@]}" desktop-test-dvui -Ddesktop
+capped desktop-test "${Z[@]}" desktop-test -Ddesktop -Dapp=examples/desktop/search.roc -Dscript=examples/desktop/search.test.txt -- --shp-seeds 0..20
+if [ -n "${DISPLAY:-}" ]; then
+	capped desktop-test-window "${Z[@]}" desktop-test-window -Ddesktop
+else
+	skip desktop-test-window "no DISPLAY"
+fi
+
+echo "[ci] results: $RESULTS"
+if [ $FAILS -ne 0 ]; then
+	echo "[ci] $FAILS step(s) failed"
+	exit 1
+fi
+echo "[ci] all steps passed"
+exit 0

@@ -29,6 +29,13 @@
 //! descriptors of the start; a failed check makes the exit code 70. `SHP_TRACE=1`
 //! prints the task trace on standard error.
 //!
+//! **The `--shp-*` flags** (docs/desktop/TESTING.md, improve-C T1): one namespace for the
+//! platform's own flags, so an app's own arguments never collide with them; everything
+//! after `--` goes to `init!` untouched. `--shp-help` lists them. `--shp-test FILE...` is
+//! the test runner (`runner.zig`); `--shp-run` is `--run`; `--shp-check`, `--shp-trace`
+//! are SHP_CHECK=1 and SHP_TRACE=1. The old spellings (`--smoke`, `--script FILE`,
+//! `--run`, `--input FILE`, the SHP_* environment variables) keep working.
+//!
 //! `zig build desktop-test-engine` compiles this file once into an object (`addObject`)
 //! and links each app with `zig cc host.o app.a` (about 0.1 s instead of an 11 s host
 //! compile per app).
@@ -41,6 +48,7 @@ comptime {
     _ = @import("hosted.zig");
 }
 const script = @import("script.zig");
+const runner = @import("runner.zig");
 const tasks = @import("tasks.zig");
 const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
@@ -285,16 +293,152 @@ fn runHeadless(args: []const []const u8) u8 {
     return code;
 }
 
-/// The command line after the program name.
-pub fn run(args: []const []const u8) u8 {
-    if (args.len > 0 and std.mem.eql(u8, args[0], "--smoke")) return smoke(args[1..]);
-    if (args.len == 2 and std.mem.eql(u8, args[0], "--script")) return script.run(args[1]);
-    if (args.len > 0 and std.mem.eql(u8, args[0], "--run")) return runHeadless(args[1..]);
+/// The platform's version and the Roc nightly it is built and tested with (the pin
+/// check of scripts/ci.sh keeps ROC_NIGHTLY equal to .roc-version).
+pub const VERSION = "0.0.1-dev";
+pub const ROC_NIGHTLY = "nightly-2026-11-15-f25da45";
+
+const help =
+    \\usage: <app> [--shp-FLAG ...] [-- app arguments]
+    \\
+    \\  (no flag)                     the app in a window (the window build), arguments to init!
+    \\  --shp-test FILE...            run test scripts; each file's steps choose the host:
+    \\                                `sim` the simulation host, `real` the real host, window
+    \\                                steps (screenshot, idle, close, focus, expect title) the
+    \\                                window loop (window build), else the headless engine
+    \\  --shp-seeds A..B | N          simulation scripts: every seed; the driver lines must agree
+    \\  --shp-golden FILE             compare the first run's whole output with FILE
+    \\  --shp-update                  write the --shp-golden FILE (and expect rects/styles goldens)
+    \\  --shp-report FILE.json        one JSON record per file, run and step
+    \\  --shp-timeout SEC             wall-time limit of each run (default 120)
+    \\  --shp-run                     the app headless on the real host (tool mode), no window
+    \\  --shp-check                   the render law after every turn and the exit check (SHP_CHECK=1)
+    \\  --shp-trace                   the task trace on standard error (SHP_TRACE=1)
+    \\  --shp-version                 the platform version and its Roc nightly
+    \\  --shp-help                    this text
+    \\  --                            everything after it goes to init! untouched
+    \\
+    \\Older spellings: --smoke [args], --script FILE, --run [args], --input FILE [args] (window).
+    \\Environment: SHP_SIM_SEED, SHP_CHECK, SHP_TRACE, SHP_GOLDEN_WRITE, SHP_CA_FILE,
+    \\SHP_VIDEO, SHP_LOG_DISPATCH. Exit code of --shp-test: 0 all passed, 1 a failure, 2 usage.
+    \\Script language: docs/desktop/TESTING.md.
+    \\
+;
+
+extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+
+fn usageError(comptime fmt: []const u8, args: anytype) u8 {
+    var buf: [512]u8 = undefined;
+    writeAll(2, std.fmt.bufPrint(&buf, fmt ++ " (--shp-help lists the flags)\n", args) catch "bad arguments\n");
+    return 2;
+}
+
+/// `A..B` or `N`.
+fn parseSeeds(s: []const u8) ?[2]u64 {
+    if (std.mem.indexOf(u8, s, "..")) |at| {
+        const a = std.fmt.parseInt(u64, s[0..at], 10) catch return null;
+        const b = std.fmt.parseInt(u64, s[at + 2 ..], 10) catch return null;
+        if (b < a or b - a > 10_000) return null;
+        return .{ a, b };
+    }
+    const n = std.fmt.parseInt(u64, s, 10) catch return null;
+    return .{ n, n };
+}
+
+/// The `--shp-*` command line.
+fn runShp(args: []const []const u8) u8 {
+    var files: std.ArrayList([]const u8) = .empty;
+    defer files.deinit(gpa);
+    var app: std.ArrayList([]const u8) = .empty;
+    defer app.deinit(gpa);
+    var o: runner.Opts = .{ .files = &.{} };
+    var testing = false;
+    var run_mode = false;
+    var i: usize = 0;
+    const eq = std.mem.eql;
+    while (i < args.len) : (i += 1) {
+        const a = args[i];
+        if (eq(u8, a, "--")) {
+            app.appendSlice(gpa, args[i + 1 ..]) catch return 2;
+            break;
+        }
+        if (!std.mem.startsWith(u8, a, "--shp-")) {
+            // A positional word: a script file after --shp-test, else an app argument.
+            if (testing) files.append(gpa, a) catch return 2 else app.append(gpa, a) catch return 2;
+            continue;
+        }
+        const flag = a["--shp-".len..];
+        const value = struct {
+            fn of(xs: []const []const u8, at: *usize, name: []const u8) ?[]const u8 {
+                if (at.* + 1 >= xs.len) {
+                    _ = usageError("--shp-{s} needs a value", .{name});
+                    return null;
+                }
+                at.* += 1;
+                return xs[at.*];
+            }
+        }.of;
+        if (eq(u8, flag, "test")) {
+            testing = true;
+        } else if (eq(u8, flag, "seeds")) {
+            const v = value(args, &i, flag) orelse return 2;
+            o.seeds = parseSeeds(v) orelse return usageError("--shp-seeds: A..B or N, at most 10000 seeds, got {s}", .{v});
+        } else if (eq(u8, flag, "golden")) {
+            o.golden = value(args, &i, flag) orelse return 2;
+        } else if (eq(u8, flag, "update")) {
+            o.update = true;
+            _ = setenv("SHP_GOLDEN_WRITE", "1", 1);
+        } else if (eq(u8, flag, "report")) {
+            o.report = value(args, &i, flag) orelse return 2;
+        } else if (eq(u8, flag, "timeout")) {
+            const v = value(args, &i, flag) orelse return 2;
+            o.timeout_s = std.fmt.parseInt(u64, v, 10) catch return usageError("--shp-timeout: seconds, got {s}", .{v});
+            if (o.timeout_s == 0) return usageError("--shp-timeout: at least 1 s", .{});
+        } else if (eq(u8, flag, "run")) {
+            run_mode = true;
+        } else if (eq(u8, flag, "check")) {
+            _ = setenv("SHP_CHECK", "1", 1);
+        } else if (eq(u8, flag, "trace")) {
+            _ = setenv("SHP_TRACE", "1", 1);
+            tasks.trace_flag = true;
+        } else if (eq(u8, flag, "help")) {
+            writeAll(1, help);
+            return 0;
+        } else if (eq(u8, flag, "version")) {
+            var buf: [256]u8 = undefined;
+            writeAll(1, std.fmt.bufPrint(&buf, "shpadoinkle-desktop {s}, Roc {s}\n", .{ VERSION, ROC_NIGHTLY }) catch "?\n");
+            return 0;
+        } else return usageError("unknown flag {s}", .{a});
+    }
+    if (testing and run_mode) return usageError("--shp-test and --shp-run are two modes: pick one", .{});
+    if (testing) {
+        o.files = files.items;
+        o.app_args = app.items;
+        return runner.run(o);
+    }
+    if (o.seeds != null or o.golden != null or o.update or o.report != null) return usageError("--shp-seeds, --shp-golden, --shp-update and --shp-report go with --shp-test", .{});
+    if (run_mode) return runHeadless(app.items);
+    return runWindow(app.items);
+}
+
+fn runWindow(args: []const []const u8) u8 {
     // Phase 14: the window host (`main_dvui.zig` on SDL3) runs the app in a window.
     const root = @import("root");
     if (comptime @hasDecl(root, "has_window") and root.has_window) return root.loop.run(args);
-    writeAll(2, "usage: <app> --smoke [args...] | --script <file> | --run [args...]   (a window: the desktop-run build)\n");
+    writeAll(2, "usage: <app> --shp-test FILE... | --shp-run [-- args] | --shp-help   (a window: the desktop-run build)\n");
     return 2;
+}
+
+/// The command line after the program name.
+pub fn run(args: []const []const u8) u8 {
+    for (args) |a| {
+        if (std.mem.eql(u8, a, "--")) break;
+        if (std.mem.startsWith(u8, a, "--shp-")) return runShp(args);
+    }
+    if (args.len > 0 and std.mem.eql(u8, args[0], "--smoke")) return smoke(args[1..]);
+    if (args.len == 2 and std.mem.eql(u8, args[0], "--script")) return script.run(args[1]);
+    if (args.len > 0 and std.mem.eql(u8, args[0], "--run")) return runHeadless(args[1..]);
+    return runWindow(args);
 }
 
 pub fn main(init: std.process.Init.Minimal) !u8 {

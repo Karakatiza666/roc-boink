@@ -36,6 +36,9 @@ const Op = mem.ListElem(@FieldType(RocTemplate, "ops"));
 const KeyList = @typeInfo(@TypeOf(abi.roc_drop_keys)).@"fn".param_types[0].?;
 // The one argument of a boxed hole, handler or subscription (Template.Call), and of all replies.
 const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
+// The argument of a gate (Template.Pair) and its result.
+const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
+const BoolList = abi.RocListWith(bool, false);
 const ReplyArg = abi.__AnonStruct_b8e8ab7c4654697;
 // Experimental direct-style task (docs 5.3): the reply argument, and the response of a wait.
 const TaskArg = abi.__AnonStruct_64f74e7884c6c089;
@@ -50,6 +53,12 @@ comptime {
     _ = mem.fieldOff(Op, "keys", Callable);
     _ = mem.fieldOff(Op, "act", Callable);
     _ = mem.fieldOff(Op, "branch", Callable);
+    if (mem.ListElem(@FieldType(RocTemplate, "gates")) != Callable) @compileError("Template.gates is not a list of boxed functions");
+    _ = mem.fieldOff(PairArg, "old", abi.RocBox);
+    _ = mem.fieldOff(PairArg, "new", abi.RocBox);
+    _ = mem.fieldOff(PairArg, "env", EnvList);
+    _ = mem.fieldOff(PairArg, "map", EnvList);
+    if (@typeInfo(@TypeOf(abi.roc_drop_diff)).@"fn".param_types[0].? != Callable) @compileError("roc_drop_diff");
     _ = mem.fieldOff(CallArg, "model", abi.RocBox);
     _ = mem.fieldOff(CallArg, "env", EnvList);
     _ = mem.fieldOff(CallArg, "ev", RocStr);
@@ -79,6 +88,7 @@ const SLOT_SWITCH = compile.SLOT_SWITCH;
 const SLOT_KEYED = compile.SLOT_KEYED;
 const SLOT_EACH_SEL = compile.SLOT_EACH_SEL;
 const SLOT_EACH_DEPS = compile.SLOT_EACH_DEPS;
+const SLOT_GATE = compile.SLOT_GATE;
 
 const NONE: u32 = 0xFFFF_FFFF;
 
@@ -110,6 +120,7 @@ const TInfo = struct {
 var TMPLS: std.ArrayList(TInfo) = .empty;
 
 fn addTemplate(_: *anyopaque, t: Tmpl) std.mem.Allocator.Error!u32 {
+    for (t.slots) |sl| HAS_GATE = HAS_GATE or sl.gated;
     const p = try gpa.create(Tmpl);
     p.* = t;
     try TMPLS.append(gpa, .{ .t = p });
@@ -120,7 +131,7 @@ fn addTemplate(_: *anyopaque, t: Tmpl) std.mem.Allocator.Error!u32 {
 fn addTemplates(t: RocTemplate) u32 {
     const items = t.ops.items();
     if (items.len == 0) trap();
-    return Compiler.compile(gpa, items, &TMPLS, addTemplate) catch trap();
+    return Compiler.compile(gpa, items, t.gates.items(), &TMPLS, addTemplate) catch trap();
 }
 
 inline fn tmpl(ti: u32) *const Tmpl {
@@ -185,6 +196,10 @@ const Block = struct {
     base: u32 = 0,
     /// Dispatch number of the mount. A block mounted in this dispatch is not refreshed again.
     epoch: u32 = 0,
+    /// Dispatch number of the last change of `index` (the item moved): gates in it do not apply then.
+    moved: u32 = 0,
+    /// Dispatch number of the last skip of this block by a gate (for the debug check).
+    skipped: u32 = 0,
     live: bool = false,
     cells: []Cell = &.{},
     slots: []SlotState = &.{},
@@ -506,6 +521,7 @@ fn mountSlot(i: u32, si: u32) void {
             appendKid(i, si, mountBlock(ct, i, .part, "", 0, anchor));
         },
         SLOT_KEYED => appendKid(i, si, mountBlock(childTemplate(i, sl), i, .keyed, slice(sl.key), 0, anchor)),
+        SLOT_GATE => appendKid(i, si, mountBlock(childTemplate(i, sl), i, .part, "", 0, anchor)),
         else => {},
     }
 }
@@ -559,6 +575,13 @@ fn refreshBlock(i: u32, on: ?u32) void {
     const item = blk(i).kind == .item;
     if (item) envPush(blk(i).index);
     defer if (item) envPop();
+    // A moved item reads with a new env: a gate compares the old model with the
+    // same env, so no gate in it applies.
+    const moved = item and blk(i).moved == EPOCH;
+    if (moved) GATE_OFF += 1;
+    defer if (moved) {
+        GATE_OFF -= 1;
+    };
     for (0..t.holes.len) |hi| runHole(i, hi, false);
     for (0..t.slots.len) |si| refreshSlot(i, @intCast(si), on);
 }
@@ -609,8 +632,76 @@ fn refreshSlot(i: u32, si: u32, on: ?u32) void {
             }
             refreshBlock(kid, childOn(on, .keyed, key));
         },
+        SLOT_GATE => {
+            const kid = blk(i).slots[si].kids.items[0];
+            if (gateOn() and partEqual(sl.diff)) {
+                gateSkip(kid);
+                return;
+            }
+            refreshBlock(kid, on);
+        },
         else => {},
     }
+}
+
+// ---------------------------------------------------------------------------
+// Gates (docs/gpu/improve-A-model.md 1.4; the desktop engine has the same code).
+// After a full write, with the model from before the write kept in BEFORE, a
+// gated each compares its list in the old and the new model: an equal list is
+// not reconciled (no keys call), and a changed one refreshes only the kept
+// items that changed. A gated part refreshes only when it changed. Not in a
+// moved item (`GATE_OFF`). Apps without a gate keep no model and pay nothing.
+// ---------------------------------------------------------------------------
+
+/// True when some template has a gate: then a full write keeps the model before it.
+var HAS_GATE: bool = false;
+/// The model before the running full write (0: none). Dropped after the refresh.
+var BEFORE: usize = 0;
+/// Moved items around the block being refreshed.
+var GATE_OFF: u32 = 0;
+
+/// Before a write: keep the model as it is, when a gate can use it.
+noinline fn keepBefore(full: bool) void {
+    if (!full or !HAS_GATE or BEFORE != 0) return;
+    mem.incref(MODEL);
+    BEFORE = MODEL;
+}
+
+noinline fn dropBefore() void {
+    if (BEFORE == 0) return;
+    const b = BEFORE;
+    BEFORE = 0;
+    abi.roc_drop_model(@ptrFromInt(b));
+}
+
+fn gateOn() bool {
+    return BEFORE != 0 and WRITE == .full and GATE_OFF == 0;
+}
+
+/// Call gate `f` with the model before and after the write, the env and `map`
+/// (the old index of each new item, or empty). The caller drops the result.
+fn callDiff(f: Callable, map: []const u64) BoolList {
+    mem.incref(BEFORE);
+    mem.incref(MODEL);
+    const m: EnvList = if (map.len == 0) .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 } else EnvList.fromSlice(map, ROC_HOST);
+    var arg = PairArg{ .old = @ptrFromInt(BEFORE), .new = @ptrFromInt(MODEL), .env = envArg(), .map = m };
+    var out: BoolList = undefined;
+    callErased(f, &out, &arg);
+    return out;
+}
+
+/// The part of a gate is equal in the old and the new model.
+fn partEqual(f: Callable) bool {
+    const r = callDiff(f, &.{});
+    defer r.decref(ROC_HOST);
+    return r.len() == 0;
+}
+
+/// A gate skipped block `i`: the debug check verifies it.
+fn gateSkip(i: u32) void {
+    if (!DEBUG) return;
+    blk(i).skipped = EPOCH;
+    DBG_SKIP = true;
 }
 
 /// The kind of the last write (rule 4.6). `quiet`: it changed no list an `each`
@@ -673,6 +764,12 @@ fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
         }
         return;
     }
+    const gated = sl.gated and gateOn();
+    if (gated and partEqual(sl.diff)) {
+        // The list is equal to its old value: no keys call, no item visited.
+        for (blk(i).slots[si].kids.items) |id| gateSkip(id);
+        return;
+    }
     const keys = callKeys(sl.keys);
     defer abi.roc_drop_keys(keys);
     const ks = keys.items();
@@ -688,6 +785,16 @@ fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
 
     const plan = keyed.plan(gpa, old_keys, new_keys) catch trap();
     defer plan.deinit(gpa);
+
+    // A gated list after a write from outside its items: which kept items changed.
+    // After an item write the other items cannot have changed (4.6).
+    const mask: ?BoolList = if (gated and hot == null) blk: {
+        const map = gpa.alloc(u64, ks.len) catch trap();
+        defer gpa.free(map);
+        for (plan.m4n, map) |m, *x| x.* = if (m == keyed.NO_MATCH) std.math.maxInt(u64) else m;
+        break :blk callDiff(sl.diff, map);
+    } else null;
+    defer if (mask) |m| m.decref(ROC_HOST);
 
     for (old, 0..) |o, j| {
         if (!plan.used[j]) removeBlock(o);
@@ -705,6 +812,7 @@ fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
             id = mountBlock(ct, i, .item, new_keys[k], @intCast(k), before);
         } else {
             id = old[m];
+            if (blk(id).index != k) blk(id).moved = EPOCH;
             blk(id).index = @intCast(k);
             if (!plan.stay[k]) {
                 ops.op(ops.MOVE);
@@ -726,6 +834,9 @@ fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
             if (std.mem.eql(u8, new_keys[n], h)) refreshBlock(id, on.? + 1);
         } else if (WRITE == .shape) {
             if (DEBUG) DBG_SKIP = true;
+        } else if (mask) |bits| {
+            const b = bits.items();
+            if (n >= b.len or b[n]) refreshBlock(id, null) else gateSkip(id);
         } else {
             refreshBlock(id, null);
         }
@@ -783,6 +894,7 @@ fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
     const acts: []const Callable = if (sub) (&t.subs[n].act)[0..1] else t.acts[t.handlers[n].off..][0..t.handlers[n].len];
     // The replies of the Ctx go to the scope of the handler, not to a `show` or `switch` part.
     const scope = handleOf(scopeOf(i));
+    keepBefore(mode & (compile.MODE_QUIET | compile.MODE_SHAPE) == 0);
     const bytes0 = lib.alloc.ROC_BYTES;
     // The handlers of one event run in order. Each call consumes its argument.
     // The model goes without an extra reference, so it is written in place.
@@ -1175,7 +1287,9 @@ fn refreshAll(write: Write) void {
     WRITE = write;
     defer WRITE = .full;
     if (DEBUG) DBG_SKIP = false;
+    GATE_OFF = 0;
     refreshBlock(0, 0);
+    dropBefore();
     STAT_OPS = ops.count();
     if (DEBUG and DBG_ON and (write == .quiet or DBG_SKIP)) verify();
     if (DEBUG and DBG_ON) dbgCapture();
@@ -1307,6 +1421,8 @@ fn replyArg() ReplyArg {
 
 /// Call a reply with its argument (the model and payload), free it, and refresh.
 fn applyReply(f: Callable, arg: *anyopaque) void {
+    // The argument holds the model without an extra reference: keep one for the gates.
+    keepBefore(true);
     const bytes0 = lib.alloc.ROC_BYTES;
     callErased(f, &MODEL, arg);
     STAT_WRITE = lib.alloc.ROC_BYTES - bytes0;
@@ -1385,7 +1501,7 @@ var REPORT: std.ArrayList(u8) = .empty;
 var REPORT_BUF: usize = 0;
 
 /// Why the refresh did not visit a scope. `keyed` keeps the writer and the skipped key, `shape` the kept item key.
-const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8 };
+const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8, gate };
 
 fn say(v: []const u8) void {
     REPORT.appendSlice(gpa, v) catch trap();
@@ -1451,6 +1567,11 @@ fn stale(why: Why, what: []const u8, old: []const u8, new: []const u8) void {
             sayQ(k);
             say(" that stays in an each: ");
         },
+        .gate => {
+            say("gate: after the ");
+            sayQ(DBG_EVENT);
+            say(" write an each item or a focus part was == to its old value, so it was not refreshed, but ");
+        },
         .none => say("host: a refreshed scope is stale: "),
     }
     say(what);
@@ -1458,6 +1579,8 @@ fn stale(why: Why, what: []const u8, old: []const u8, new: []const u8) void {
     sayQ(old);
     say(" to ");
     sayQ(new);
+    // An `==` that misses a change: 0.0 and -0.0, or a lens that breaks its laws.
+    if (why == .gate) say(" (0.0 vs -0.0? use each or focus there; or a lens that breaks the lens laws)");
     say("\n");
 }
 
@@ -1469,7 +1592,8 @@ fn verify() void {
     verifyBlock(0, 0, .none);
 }
 
-fn verifyBlock(i: u32, on: ?u32, why: Why) void {
+fn verifyBlock(i: u32, on: ?u32, why0: Why) void {
+    const why: Why = if (why0 == .none and blk(i).skipped == EPOCH) .gate else why0;
     const t = tmpl(blk(i).tmpl);
     const item = blk(i).kind == .item;
     if (item) envPush(blk(i).index);
@@ -1543,6 +1667,7 @@ fn verifySlot(i: u32, si: usize, sl: *const Slot, on: ?u32, why: Why) void {
             }
             verifyBlock(st.kids.items[0], childOn(on, .keyed, key), kwhy);
         },
+        SLOT_GATE => verifyBlock(st.kids.items[0], on, why),
         else => {},
     }
 }

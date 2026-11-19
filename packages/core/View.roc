@@ -38,6 +38,12 @@ View(s) := [
 	## A `focus_keyed` scope. Scopes with a different key are disjoint.
 	Keyed(Str, View(s)),
 
+	## A gated scope (`Lift.each_eq`, `Lift.focus_eq`): its child, an `Each` or
+	## the part of a `focus_eq`, refreshes after a full write only where `Diff`
+	## says the part changed. The host keeps the model from before the write
+	## for it. The static meaning is the child's.
+	Gate(Out.Diff(s), View(s)),
+
 	## A subscription: source kind, argument, handler (an `On` attribute).
 	## It runs while its block is mounted. The kinds are a contract between a
 	## frontend and a platform, not a core rule; the `Html` frontend and the
@@ -171,7 +177,7 @@ is_row = |node|
 	match node {
 		El(t, _, _) => t == "tr"
 		# The part of a slot can be a slot too: an `each` of `show` rows.
-		Each(_, c) | EachBy(_, _, _, c) | Show(_, c) | Keyed(_, c) => is_row(c)
+		Each(_, c) | EachBy(_, _, _, c) | Show(_, c) | Keyed(_, c) | Gate(_, c) => is_row(c)
 		_ => Bool.False
 	}
 
@@ -223,7 +229,7 @@ render_at = |node, model, env| {
 			keys(model, env, 0).fold_with_index("", |out, _, i| Str.concat(out, render_at(item, model, env.append(i))))
 		Show(_, c) => if (text != "") render_at(c, model, env) else ""
 		Switch(_, branch) => render_at(branch(text), model, env)
-		Keyed(_, c) => render_at(c, model, env)
+		Keyed(_, c) | Gate(_, c) => render_at(c, model, env)
 		Sub(_, _, _) => ""
 	}
 }

@@ -2444,3 +2444,204 @@ nothing filed yet). Numbers are that file's.
   counts frames for it. The idle run "with an open socket" uses HTTP keep-alive, not a
   WebSocket app (chat/ticker in a window need the ws server in `run.sh`: next). HiDPI (scale
   1 here) and the cairo plugin bundle (needs cairo/pango headers at build time) are open.
+
+### Batch 1: core (improve-A)
+
+Items 1 to 4 of `docs/gpu/improve-A-model.md` (sections 1, 2, 4.3 (1, 2) and 6.3), on nightly
+f25da45. Decisions and deviations:
+
+- **F1: positional take and put.** An effectful (`With`) item handler reads its item in place
+  and writes it back with `update_at` (`Lift.item_read`, `item_write`) in `each`, `each_sel`
+  and `each_with`; `item_take`, `item_put` and `swap_at` are gone. The list keeps its length
+  and order through the lens, so any lawful lens round-trips. `tests/desktop/apps/lists.roc`'s
+  20-line positional setter is now a 4-line by-key setter (put the visible items back by
+  key, drop the visible keys that are gone). Regression tests: a pure core expect
+  (`Lift.roc`: the old positional setter round-trips under `item_write`) and the end of
+  `tests/desktop/scripts/lists.txt` (filter "active" with a hidden item after the last
+  visible one, fire that item's task starter, back to "all": the order is kept). On the HEAD
+  core that script gives `a|b|e|d|` (checked). A TestHost expect is not possible: `With`
+  handlers only run through `fire_on_with!`, which an `expect` cannot call.
+- **F1 cost, larger than the doc says.** The doc expected "one shallow item copy" for an
+  effectful item handler that changes its item. In fact the handler's item is shared with
+  the list, so every part it writes is copied: `examples/copies.roc`'s `ctx` handler bumps a
+  50,000-number list inside the item and now copies that list (400 KB) where it was in
+  place. `tests/e2e/copies_test.roc` now wants exactly one list copied for `ItemCtx` and
+  `SelItemCtx` (`one_copy!`, 400 to 600 KB). No protocol keeps the item unique and also
+  round-trips filtered lenses: removing the item from the list is a length-changing write
+  through the lens, which a stateless filtered setter cannot undo (the doc's 4.1). Effectful
+  item handlers that start tasks return the item unchanged and copy nothing; an app that
+  writes a big part of an item from a `Ctx` handler should write it from the task (`io.write!`)
+  or a reply instead.
+- **Lens laws** are in `packages/core/Lens.roc`'s doc and in signals 4.7 (new table), with
+  the F1 note. `Lens.filtered`, `find`, `case`, `put`, `lawful` (P2) are not in this batch.
+- **Gates.** `View.Gate(Out.Diff(s), View(s))`, `Lift.each_eq`, `Lift.focus_eq`; `Dvui.each` and
+  `Dvui.focus` are gated (`where [a.is_eq ...]`), `Dvui.each_any`/`focus_any` are the ungated
+  ones; `Html.each_eq`/`focus_eq` are opt-in, `Html.each`/`focus` unchanged.
+  - **Deviation: the gate's box is not an op field.** The doc puts `diff` in every
+    `Template.Op`. Measured at `--opt=size`, that field cost every web app 0.25 to 0.5 KB more
+    than the alternative, so `Template` is now `{ ops, gates }`: a gate is op 9 with `n` 2 + its
+    number in `gates` (`Template.gates_of`), and `Template.Op` keeps its layout (and its glue
+    name `__AnonStruct_abc85d7b07eebe63`). The compilers take the gates list
+    (`Compiler.compile(gpa, ops, gates, ...)`).
+  - Compiler: a gate before an `each` makes that each slot `gated` (no slot of its own); a
+    gate before any other node is a `SLOT_GATE` (6) with one `.part` child block, as
+    `focus_keyed` has a `.keyed` one.
+  - Host rule, the same in `platforms/shpadoinkle/host/host.zig` and the engine fork: when a
+    template has a gate (`HAS_GATE`, set at compile time, also for switch branches compiled
+    later), a full write (handler, reply, task write) keeps the model before it (`BEFORE`; the
+    engine reuses its R9 snapshot and `taskWriteCommit` keeps the old model it already has). A
+    gated each first calls the gate with no map: `[]` means equal, no keys call. Otherwise the
+    reconcile runs; after a write from outside the list's items the gate is called again with
+    the old index of each new key and a kept item refreshes only when its bit is set. After an
+    item write (`hot`) only the hot item refreshes, as before (no second call). A gated part
+    refreshes only when its gate is not `[]`. A kept item whose index changed in this refresh is
+    marked `moved`; gates inside it do not apply (`GATE_OFF`). Quiet and shape writes and writes
+    without a fresh snapshot keep today's rules. The web host drops `BEFORE` right after the
+    refresh, before the capture check (a held old model would look like a capture).
+  - Debug check: a gate skip marks the block (`skipped`) and sets `DBG_SKIP`, so `verify` runs;
+    a stale hole in a skipped block is told as `broken promise: gate: ...` with the F2 hint.
+  - TestHost applies the same rule in pure Roc (`LGate`, `Gating(s)`, the map and the moved
+    rule); gate calls are not counted in `evals`, as the hosts do not count them in
+    `STAT_CALLS`.
+  - **F2** (`0.0 == -0.0`): documented in `Lift.each_eq`, `Html.each_eq`, `Dvui.each` and signals
+    4.7; an expect in `tests/unit/TestHostTests.roc` pins it (the gated each breaks the render
+    law, the ungated one does not), and the check host names it.
+  - Glue: `drop_diff_for_host` (`roc_drop_diff`, not called) makes the glue emit
+    `Template.Pair` (`__AnonStruct_e035cbf1eb8ca6c7`), as `roc_drop_hole` does for
+    `Template.Call`. Both glue files were patched with the diff between glue generated before
+    and after the change (ZigGlue.roc of f25da45), not regenerated whole: the web glue is from
+    an older ZigGlue and the desktop glue has a hand-added `roc_inspect` (another agent's).
+- **Hints.** `Attr.quiet` and `Attr.keeps_items` (methods on the nominal `Attr`; mode bits
+  OR-ed, so handler codes are 20 to 27, which both compilers already accept). `Html.on_at`,
+  `on_shape` and their event forms stay, their docs point to the methods. `Dvui`'s `_at` and
+  `_shape` variants are untouched (the `Dvui` rework removes them).
+- **`Dvui.focus_try`** added (`Lift.focus_try`).
+- **New desktop test app** `tests/desktop/apps/gates.roc` with `tests/desktop/scripts/gates.txt`
+  (in `desktop-test-engine` and `desktop-test-dvui`): a write outside the gated part and list
+  calls 1 hole, a part write 2, a row edit 5 (the nested gated list of the row: keys and the new
+  cell only), a move with an edit of the moved row 6 (the moved row's nested list is not gated).
+- **Web sizes** (`--opt=size`, the 24 web apps, the flags of `scripts/roc-build-app.sh`, against
+  `.tmp/pin/sizes/f25.txt`): every app grows by 2.0 to 4.5 KB (mean 3.26 KB; counter +3.5 KB,
+  todomvc +4.5 KB), although no web app uses a gate. Split for counter: about 1.0 KB of Roc (the
+  `Gate` arms of `lift`, `lower_node` and `render_at`, the `gates` list; was 1.26 KB with the doc's
+  op field) and about 2.5 KB of the check host (the gate rule in `reconcile` and `refreshSlot`,
+  `callDiff` with its map list, the moved-item counter, the `BEFORE` snapshot in the write paths,
+  the `gate` reason of `verify`; the release host object grows 3.7 KB). The host code is reached
+  at run time (`HAS_GATE`), so the linker cannot drop it from apps without gates; dropping it
+  would need a host flavor without gates chosen per app. Not done: the gate is the feature the
+  web defaults switch to at the next breaking release.
+- **Re-baselined goldens** (only the hole-call counts of step lines changed, every one down;
+  the task traces, tree ops and mount lines are the same; checked by a diff that ignores the
+  counts): `tests/desktop/sched/{rules,lists,scopes,crash,uploads,checks}.expected` (calls of the
+  changed lines 358 → 153, 103 → 43, 36 → 18, 28 → 13, 35 → 6, 29 → 4). The cause is the gated
+  `Dvui.each`: a root write that leaves a list alone no longer calls its keys hole and items, and
+  an item's `With` handler that returns its item unchanged (a task starter) leaves the list equal,
+  so it calls nothing in the list. Also `tests/desktop/scripts/todos.txt` (`click #theme`: 9 → 4)
+  and `tests/unit/desktop/Todos.roc`'s `probe` (`[4, 7, 7, 7, 9, 5]` → `[4, 7, 7, 7, 4, 5]`).
+
+### Batch 1: test runner and CI (improve-C)
+
+From `docs/gpu/improve-C-effects-tooling.md` T1 (1.3, 1.6) and the CI items (4, 9.4).
+
+- **Files.** New `platforms/desktop/host/runner.zig` (`--shp-test`: a child process per run,
+  seeds, golden, JSON report, time limit), `checks.zig` (shared by `script.zig` and `loop.zig`:
+  `text "..."` selectors, the exactly-one rule, nearest-match hints, `expect
+  model|requests|counters`); `main.zig` (the `--shp-*` namespace, `VERSION`, `ROC_NIGHTLY`);
+  `script.zig` (uses `checks.zig`; a new failed inline `expect` fails the step; flushes each
+  step's lines); `tasks.zig` (request log, `Counters`, `seed_override`, `trace_flag`, `route` in
+  real mode); `loop.zig` (`args` line, `checks.zig`); `roc.zig` (`expects_failed`);
+  `platforms/desktop/main.roc` (`"roc_inspect": inspect_for_host`, `Str.inspect` of the model) and
+  `roc_platform_abi.zig` (its extern, added by hand); `build.zig` (`desktop-test` step, the runner
+  tests in `desktop-test-sched`); `examples/desktop/search.test.txt` and `.expected`;
+  `tests/desktop/shptest/`; `docs/desktop/TESTING.md`; `scripts/ci.sh`,
+  `scripts/nightly-compat.sh`.
+- **App author's command.** `zig build desktop-test [-Ddesktop] -Dapp=<app.roc> -Dscript=<file>
+  [-- --shp-seeds 0..20 ...]`, or the installed binary `zig-out/desktop/<app> --shp-test <file>`.
+  Without `-Ddesktop` the headless host (`main.zig` object), no DVUI fetch.
+- **Runner.** The file's lines pick the host (`sim`, `real`, window steps, else engine). Each run
+  is `fork`ed: a fresh host per seed (the task layer's globals are not reset between runs, so an
+  in-process loop was not safe), a crash or a hang fails only that run, and the parent kills a
+  run after `--shp-timeout` (120 s). Seeds: the first run's whole output is the reference; the
+  others must have the same driver lines (trace lines may differ), as `tests/desktop/sched/run.sh`.
+- **Old spellings kept.** `--script FILE` (in process, as before), `--run`, `--smoke`, `--input`,
+  and `SHP_SIM_SEED`, `SHP_CHECK`, `SHP_TRACE`, `SHP_GOLDEN_WRITE`; the flags set the same
+  variables (`setenv`) or the same host state. The existing `run.sh` drivers and every golden are
+  unchanged: no existing script had an ambiguous interaction selector, so no migration was needed.
+- **Deviation: `expect requests` is cumulative** (every request since the start, not since the
+  last `expect requests`), so it is idempotent under `until`. **Counters** are by name:
+  `started canceled ended writes dropped defers requests applied stale abandoned running`.
+- **Deviation: the ambiguity rule applies to interaction steps only** (click, type, submit, toggle,
+  slide, pick, fire, click_at, focus); `expect text SEL` keeps first-match (`@n` picks).
+- **Deviation: `docs/desktop/TESTING.md`** (the task brief's name), not the design's
+  `docs/DESKTOP-TESTING.md`.
+  The search test lives next to the app (`examples/desktop/search.test.txt`, 1.6).
+- **Not done (out of scope or off limits).** `Io.scripted`'s doc ("writes are dropped") is in
+  `packages/core` (another session's area): TESTING.md says it instead. `stdin`/`env`/`file` world
+  lines, `--shp-monkey`, T3 (`pf.Sim`), `--shp-trace=FILE.json` (Perfetto) are later items.
+- **CI.** `scripts/ci.sh` runs pins, `roc fmt --check` (advisory: 42 files are not formatted
+  today), `test`, `e2e-shp`, `release`, every desktop step, `-Ddesktop` ones, `desktop-test`, and
+  `desktop-test-window` when `DISPLAY` is set; one `zig build` at a time, each in a
+  `systemd-run` scope (MemoryMax 16G, no swap, 1800 s). Pin check: every `roc:` in a `.roc`
+  header, the host's `ROC_NIGHTLY` and `roc version` equal `.roc-version`.
+  Two findings: (1) **`zig build -j1` mixed up app archives** in `desktop-test-real` and
+  `desktop-test-window` (each binary ran another app: `stdio` behaved as `lines`, `todos` showed
+  the dashboard); with Zig's default jobs the same steps pass. Root-caused and fixed in "Batch 1:
+  integration" below (a shared `o/<digest>/app.a`). (2) `e2e-shp` fails here with "failed to start filesystem watching" (the
+  user's inotify instances are used up by other processes); ci.sh runs it through a
+  build-then-exec `roc` shim.
+- **`scripts/nightly-compat.sh NIGHTLY`** downloads the nightly into `.tmp/nightly-compat/`, copies
+  the working tree with every pin moved, runs `ci.sh` there with the new compiler, runs repros 1,
+  2, 3, 4, 5 and 8 with both compilers (6 is a stress case and is never run), and prints
+  pinned-against-new tables with regressions. Checked with a520eed (repros only plus two steps):
+  it reports repros 1, 3, 4, 5 as regressions and 2's wrong output, as `roc-compiler-bugs.md`.
+
+### Batch 1: integration
+
+The core batch (improve-A) and the test runner and CI batch (improve-C) were verified apart;
+this pass made the combined tree green.
+
+- **Glue.** Both batches edited `platforms/desktop/host/roc_platform_abi.zig` by hand (the core
+  batch with a diff, the runner batch with `roc_inspect`). Regenerated whole from the combined
+  `platforms/desktop/main.roc` with `roc glue <roc-up1115 = f25da45>/src/glue/src/ZigGlue.roc`
+  (into `.tmp/integ/glue/`): it equals the patched file but for one comment, so the file is now
+  the plain generator output (`Template` = `{ gates : List(Box(..)), ops }`, 48 bytes;
+  `Template.Pair` = `__AnonStruct_e035cbf1eb8ca6c7`; `roc_drop_diff`, `roc_inspect`). The web
+  glue (`platforms/shpadoinkle/host/roc_platform_abi.zig`) was also checked against a fresh
+  generation: every `Template`, `Pair`, `roc_drop_diff` part is the same; the rest of the
+  difference is the newer generator itself (`capture_size` in erased callables, `RocOpaqueList`,
+  no `decref` on records that hold a model box), so it is kept as patched, not regenerated.
+  Host uses of the new layout checked: `engine.zig` (comptime layout checks, `addTemplates`
+  passes `t.gates`, `LOWERED` decref at teardown), `main.zig`'s `node`/`template` walker (reads
+  `ops`, drops the whole template), `checks.zig` (`roc_inspect`). The teardown crash the runner
+  batch saw ("incorrect alignment" in the Template decref) does not occur on the combined tree:
+  it was the mid-way state of the core batch (host built against the old 24-byte `Template`);
+  every desktop step ends with "live 0" at `--opt` speed and dev.
+- **`zig build -j1` app mixup: root cause.** Every `roc build` Run step wrote
+  `--output=<o/DIGEST>/app.a` with `has_side_effects = true`. For such a step Zig 0.17's Run
+  (`lib/compiler/Maker/Step/Run.zig`) names the output directory `o/<man.hash.final()>`, and that
+  hash covers the argv strings and output basenames only: `addFileArg` and `addFileInput` paths
+  go to the manifest's file list (`Cache.Manifest.addInputPath`), not into `man.hash`. So all
+  apps built with the same flags shared one `o/<digest>/app.a` (11 apps of `desktop-test-real`:
+  one path, seen in the old logs). With several jobs each link usually ran right after its
+  build; with `-j1` the chained builds ran first and every binary linked the last app built.
+  **Fix** (`build.zig`): every app archive is named after its step, app and opt
+  (`engine-counter-speed.a`, `real-stdio.a`, `sched-…`, `dvui-…`, `smoke-counter-…`,
+  `test-<app>.a`, `window-<app>.a`/`run-<app>.a` through a new `tag` parameter of `link.app`),
+  with a comment at `addDesktop`. The fiber test platform's `app.a` is not a side-effect step
+  (its digest includes the inputs) and is unchanged. Proved: `-j1 desktop-test-engine`,
+  `-j1 desktop-test-real` (11 distinct archive paths, all pass), `-j1 desktop-test-window
+  -Ddesktop`, and the default-jobs CI run. The ci.sh note about `-j1` is removed (`CI_JOBS`
+  stays as an option).
+- **Formatting.** The core batch left `packages/core/Lift.roc`, `packages/core/Template.roc` and
+  `platforms/shpadoinkle/main.roc` unformatted (all three were formatted at HEAD): `roc fmt`
+  applied (parentheses around two `if` conditions, an expect's `and` indent, `provides` order).
+  `test`, `desktop-check` and `desktop-test-engine` re-run after it: pass.
+- **`gates.txt` under the exactly-one rule**: every interaction selector in it (`#other`,
+  `#bump`, `#edit`, `#flip`) matches one node; it passes in `desktop-test-engine` and
+  `desktop-test-dvui` at speed and dev.
+- **Full `scripts/ci.sh` on the combined tree** (default jobs, DISPLAY set): pins pass, fmt warn
+  (advisory, 46 files before the formatting fix), test pass 58 s, e2e-shp pass 330 s (through
+  the shim), release pass, desktop-check 32 s, desktop-smoke 45 s, desktop-test-fiber 2 s,
+  desktop-test-net 13 s, desktop-test-engine 12 s, desktop-test-sched 76 s (with the `--shp-test`
+  runner tests), desktop-test-real 54 s, desktop-hello 34 s, desktop-test-dvui 72 s,
+  desktop-test 62 s, desktop-test-window 26 s: all steps pass. No design problem found.

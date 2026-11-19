@@ -22,10 +22,12 @@ platform ""
 	}
 	provides {
 		"roc_drop_hole": drop_hole_for_host,
+		"roc_drop_diff": drop_diff_for_host,
 		"roc_drop_keys": drop_keys_for_host,
 		"roc_drop_model": drop_model_for_host,
 		"roc_drop_str": drop_str_for_host,
 		"roc_init": init_for_host!,
+		"roc_inspect": inspect_for_host,
 		"roc_render": render_for_host,
 		"roc_view": view_for_host,
 	}
@@ -70,6 +72,11 @@ view_for_host = |{}| Template.lower(view, ctx_for)
 
 render_for_host : Box(Model) -> Str
 render_for_host = |b| View.render(view, Box.unbox(b))
+
+# The model as text (`Str.inspect`), for `expect model` in test scripts
+# (`--shp-test`, docs/desktop/TESTING.md).
+inspect_for_host : Box(Model) -> Str
+inspect_for_host = |b| Str.inspect(Box.unbox(b))
 
 # The `Io` of a task whose writes and reads go through `block`: the root
 # model, with the env of the block at the time of each write and read.
@@ -228,3 +235,7 @@ drop_model_for_host = |_| {}
 
 drop_hole_for_host : Box((Template.Call(Model) -> Str)) -> {}
 drop_hole_for_host = |_| {}
+
+# The host does not call it. Its type makes the glue emit the layout of `Template.Pair` (a gate call).
+drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}
+drop_diff_for_host = |_| {}

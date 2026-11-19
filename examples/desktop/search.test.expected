@@ -1,0 +1,67 @@
+mount: 5 hole calls, 12 tree ops, 2 blocks, 12 nodes
+ok 1: args "http://a.test"
+ok 7: sim
+  @0 t1 start [task]
+  @0 t1 write
+  @0 t1 write
+  @0 t1 write
+  @0 t1 end
+ok 8: route GET http://a.test/?q=ro 200 "roc\nrocket" 40
+ok 9: route GET http://a.test/?q=roc 200 "roc-lang" 120
+ok 10: route GET http://a.test/?q=x 503 "" 10
+ok 13: type #query "ro" (5 hole calls, 7 tree ops)
+  @0 t2 start [ro]
+  @0 t2 write
+  @0 t2 sleep 250
+ok 14: advance 100
+ok 15: type #query "roc" (5 hole calls, 6 tree ops)
+  @100 t2 cancel (node gone)
+  @100 t3 start [roc]
+  @100 t2 sleep: canceled
+  @100 t2 write dropped (canceled)
+  @100 t2 end (canceled)
+  @100 t3 write
+  @100 t3 sleep 250
+ok 16: advance 249
+ok 17: expect text label @0 "searching..."
+ok 18: advance 121
+  @350 t3 request GET http://a.test/?q=roc
+  @470 t3 response 200
+  @470 t3 write
+  @470 t3 write
+  @470 t3 end
+ok 19: expect text label @0 "roc-lang"
+ok 20: expect requests "GET http://a.test/?q=roc"
+ok 21: expect model "query: \"roc\""
+ok 22: expect model "hits: Ready([\"roc-lang\"])"
+ok 24: type #query "x" (5 hole calls, 7 tree ops)
+  @470 t4 start [x]
+  @470 t4 write
+  @470 t4 sleep 250
+ok 25: advance 260
+  @720 t4 request GET http://a.test/?q=x
+  @730 t4 response 503
+  @730 t4 write
+  @730 t4 write
+  @730 t4 end
+ok 26: expect text label @0 "error: Status(503)"
+ok 27: expect model "hits: Failed(Status(503))"
+ok 28: expect requests "GET http://a.test/?q=roc" "GET http://a.test/?q=x"
+ok 30: type text_input "ro" @1 (5 hole calls, 1 tree ops)
+  @730 cancel key search
+  @730 t5 start [on input]
+  @730 t5 take key search
+  @730 t5 sleep 250
+ok 31: advance 260
+  @980 t5 request GET http://a.test/?q=ro
+ok 32: click text "Stop" (5 hole calls, 0 tree ops)
+  @990 cancel key search
+  @990 t5 cancel (key)
+  @990 t5 response canceled
+  @990 t5 write dropped (canceled)
+  @990 t5 end (canceled)
+ok 33: advance 100
+ok 34: expect text label @1 ""
+ok 35: expect counters canceled=2 requests=3 running=0
+  @1090 exit: 5 task(s) started, 0 left, 0 fiber stack(s) in use
+passed: 5 events, law after each; live 0, tree nodes left 0

@@ -56,7 +56,11 @@ export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {
     std.debug.print("[roc] dbg: {s}\n", .{b[0..l]});
 }
 
+/// Inline `expect`s that failed so far (a `--shp-test` step fails on a new one).
+pub var expects_failed: usize = 0;
+
 export fn roc_expect_failed(b: [*]const u8, l: usize) callconv(.c) void {
+    expects_failed += 1;
     std.debug.print("[roc] expect failed: {s}\n", .{b[0..l]});
 }
 

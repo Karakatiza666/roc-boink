@@ -66,6 +66,21 @@
 //!     checks "line\nline"          the tree check lines the next step must report (a negative test);
 //!                                  any other check line fails the step as usual
 //!
+//! Added for the app-facing runner (`--shp-test`, docs/desktop/TESTING.md, improve-C T1):
+//!
+//!     click text "Sign up" [@n]    any interaction verb takes `text "..."` in place of SEL: the
+//!                                  nodes whose whole text is exactly that (with the handler)
+//!     expect model "substring"     `Str.inspect` of the model (`roc_inspect`) contains it
+//!     expect model = "exact"       ... equals it
+//!     expect requests ["GET URL" ...]   every HTTP request made so far ("METHOD URL"), in order
+//!     expect counters NAME=N ...   task counters (any subset; `_` for any): started canceled ended
+//!                                  writes dropped defers requests applied stale abandoned running
+//!
+//! **Exactly one target.** An interaction step (click, type, submit, toggle, slide, pick,
+//! fire, click_at) whose selector matches two or more nodes with the handler fails unless
+//! `@n` is given; a step whose selector matches none names the nearest ids, tags, classes
+//! and texts. A new failed inline `expect` (`roc_expect_failed`) fails the step.
+//!
 //! A subscription node is an element whose tag is its kind, with that kind as its one
 //! event (`fire task task ""` calls a task node's starter, as the scheduler will).
 const std = @import("std");
@@ -74,6 +89,8 @@ const roc = @import("roc.zig");
 const hosted = @import("hosted.zig");
 /// The simulation host and the scheduler (phase 10): `sim`, `advance`, `route`, ... (tasks.zig).
 const tasks = @import("tasks.zig");
+/// Text selectors, the exactly-one rule, `expect model|requests|counters` (shared with loop.zig).
+const checks = @import("checks.zig");
 const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
 
@@ -136,6 +153,8 @@ const Tokens = struct {
     n: usize = 0,
     /// The `@n` pick, if any.
     nth: usize = 0,
+    /// `@n` was written (an ambiguous selector is then allowed).
+    given: bool = false,
     /// Unescaped quoted tokens live here.
     arena: std.ArrayList(u8) = .empty,
 
@@ -185,6 +204,7 @@ fn tokenize(line: []const u8, t: *Tokens) ?void {
         const w = line[start..i];
         if (w[0] == '@' and w.len > 1) {
             t.nth = std.fmt.parseInt(usize, w[1..], 10) catch return null;
+            t.given = true;
             continue;
         }
         t.items[t.n] = w;
@@ -212,6 +232,10 @@ const Run = struct {
     /// `until`: an expectation is tried; a failure only sets `probe_failed`.
     probing: bool = false,
     probe_failed: bool = false,
+    /// The step's `@n` was written.
+    nth_given: bool = false,
+    /// Failed inline expects already reported.
+    expects_seen: usize = 0,
 
     fn fail(r: *Run, comptime fmt: []const u8, args: anytype) void {
         if (r.probing) {
@@ -225,10 +249,10 @@ const Run = struct {
         print("\n", .{});
     }
 
-    /// Nodes matching `sel`, in document order.
+    /// Nodes matching `sel` (CSS-like, or a text selector: `checks.zig`), in document order.
     fn matches(r: *Run, sel: []const u8) std.ArrayList(u32) {
         var list: std.ArrayList(u32) = .empty;
-        r.tree.select(sel, &list);
+        checks.select(r.tree, sel, &list);
         return list;
     }
 
@@ -236,36 +260,33 @@ const Run = struct {
         var list = r.matches(sel);
         defer list.deinit(gpa);
         if (nth >= list.items.len) {
-            r.fail("{d} match(es) for {s}, wanted @{d}", .{ list.items.len, sel, nth });
+            var nb: [256]u8 = undefined;
+            var hint: std.ArrayList(u8) = .empty;
+            defer hint.deinit(gpa);
+            if (list.items.len == 0) checks.nearest(r.tree, sel, null, &hint);
+            r.fail("{d} match(es) for {s}, wanted @{d}{s}", .{ list.items.len, checks.selName(sel, &nb), nth, hint.items });
             return null;
         }
         return list.items[nth];
     }
 
-    /// The nth match of `sel` that has a handler for `event`.
+    /// The nth match of `sel` that has a handler for `event`. Without `@n` there must be
+    /// exactly one (improve-C T1: an ambiguous selector fails instead of taking the first).
     fn target(r: *Run, sel: []const u8, nth: usize, event: []const u8) ?u32 {
-        var list = r.matches(sel);
-        defer list.deinit(gpa);
-        var k: usize = 0;
-        for (list.items) |h| {
-            if (!r.hasEvent(h, event)) continue;
-            if (k == nth) return h;
-            k += 1;
+        switch (checks.target(r.tree, sel, nth, r.nth_given, event)) {
+            .node => |h| return h,
+            .fail => |m| {
+                defer gpa.free(m);
+                r.fail("{s}", .{m});
+                return null;
+            },
         }
-        r.fail("no element matches the selector with a \"{s}\" handler: {s} @{d} ({d} match(es) without one)", .{ event, sel, nth, list.items.len - k });
-        return null;
     }
 
     /// A subscription node (as in `TestHost`) is an element with its kind as the tag
     /// and as its one event.
     fn isSub(r: *Run, h: u32) bool {
-        const k = r.tree.node(h).kind;
-        return k == .sub or k == .task;
-    }
-
-    fn hasEvent(r: *Run, h: u32, event: []const u8) bool {
-        if (r.isSub(h)) return std.mem.eql(u8, r.tree.tagOf(h), event);
-        return r.tree.handlerOf(h, event) != null;
+        return checks.isSub(r.tree, h);
     }
 
     fn fire(r: *Run, h: u32, event: []const u8, data: []const u8) void {
@@ -287,6 +308,7 @@ const Run = struct {
         // Phase 10: run the tasks the step started (no-op without `sim`).
         tasks.afterEvent();
         if (tasks.takeFailure()) |m| r.fail("tasks: {s}", .{m});
+        r.inlineExpects();
         r.law();
         var rep: std.ArrayList(u8) = .empty;
         defer rep.deinit(gpa);
@@ -306,6 +328,14 @@ const Run = struct {
         }
     }
 
+    /// A failed inline `expect` since the last step fails this one (its message is on stderr).
+    fn inlineExpects(r: *Run) void {
+        if (roc.expects_failed == r.expects_seen) return;
+        const n = roc.expects_failed - r.expects_seen;
+        r.expects_seen = roc.expects_failed;
+        r.fail("{d} inline expect(s) failed (standard error has the message)", .{n});
+    }
+
     fn law(r: *Run) void {
         var dump: std.ArrayList(u8) = .empty;
         defer dump.deinit(gpa);
@@ -316,9 +346,15 @@ const Run = struct {
     }
 
     fn step(r: *Run, t: *Tokens) void {
-        const w = t.items[0..t.n];
-        const cmd = w[0];
         const eq = std.mem.eql;
+        // `VERB text "..." ...`: a text selector in place of SEL.
+        var sel_buf: std.ArrayList(u8) = .empty;
+        defer sel_buf.deinit(gpa);
+        var ww: [16][]const u8 = undefined;
+        const w = checks.rewriteText(t.items[0..t.n], &sel_buf, &ww);
+        const cmd = w[0];
+        for ([_][]const u8{ "screenshot", "idle", "close", "focus" }) |win| if (eq(u8, cmd, win))
+            return r.fail("{s} is a window step: it needs the window build (`zig build desktop-test -Ddesktop`), where --shp-test runs such a file in a real window", .{cmd});
         if (eq(u8, cmd, "args")) {
             if (r.line != 1 or w.len != 2) r.fail("args takes one string and goes first", .{});
             return;
@@ -501,6 +537,14 @@ const Run = struct {
             if (!eq(u8, dump.items, w[1])) r.fail("html:\n  expected {s}\n  got      {s}", .{ w[1], dump.items });
             return;
         }
+        {
+            var msg: std.ArrayList(u8) = .empty;
+            defer msg.deinit(gpa);
+            if (checks.expect(w, &msg)) |holds| {
+                if (!holds) r.fail("{s}", .{msg.items});
+                return;
+            }
+        }
         if (eq(u8, what, "tasks")) {
             var list: std.ArrayList([]const u8) = .empty;
             defer list.deinit(gpa);
@@ -590,11 +634,15 @@ pub fn run(path: []const u8) u8 {
         }
         if (t.n == 0) continue;
         const events = r.events;
+        r.nth_given = t.given;
         r.step(&t);
         if (r.failed) break;
         const calls = if (use_dvui) Dv.walker.calls else E.STAT_CALLS;
         if (r.events > events) print("ok {d}: {s} ({d} hole calls, {d} tree ops)\n", .{ n, r.text, calls, tree.ops }) else print("ok {d}: {s}\n", .{ n, r.text });
         tasks.takeTrace(&out);
+        // Each step's lines go out at once: a crash or a kill (the runner's time limit)
+        // keeps what ran.
+        flush();
     }
 
     const events = r.events;

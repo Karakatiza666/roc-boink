@@ -35,4 +35,31 @@ Attr(s) := [
 	## In an item of an `each_sel`: select this item. `each_sel` makes it an
 	## `On` with mode 3 that writes the selection.
 	Select(Str),
-]
+].{
+
+	## A performance hint on a handler: its write changes no list that an
+	## `each` shows (mode bit 2), so the refresh does not call the keys holes
+	## and skips the items that are not around the handler. With gated lists
+	## (`Lift.each_eq`, the `Dvui.each` default) a plain handler is already
+	## cheap: the hint only saves the O(n) compare of a very large list. A wrong
+	## hint leaves the view stale; the check host reports it. On an attribute
+	## that is not a handler it does nothing. `Html.on_input_at(lens, f)` is
+	## `Html.on_input(|v, m| lens.modify(m, |a| f(v, a))).quiet()`.
+	quiet : Attr(s) -> Attr(s)
+	quiet = |a| with_mode(a, 2)
+
+	## A performance hint on a handler: its write changes no item that stays in
+	## a list (it adds, removes or moves items), so kept items are not compared
+	## or refreshed (mode bit 4). The check host reports a wrong hint.
+	## `Html.on_click_shape(f)` is `Html.on_click(f).keeps_items()`.
+	keeps_items : Attr(s) -> Attr(s)
+	keeps_items = |a| with_mode(a, 4)
+}
+
+# Set a mode bit of a handler. The op code is 20 + the mode, so codes stay in 20 to 27.
+with_mode : Attr(s), U8 -> Attr(s)
+with_mode = |a, bit|
+	match a {
+		On(e, m, f) => On(e, m.bitwise_or(bit), f)
+		_ => a
+	}

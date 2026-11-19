@@ -16,6 +16,7 @@ platform ""
 		roc: "nightly-2026-11-15-f25da45",
 	}
 	provides {
+		"roc_drop_diff": drop_diff_for_host,
 		"roc_drop_hole": drop_hole_for_host,
 		"roc_drop_keys": drop_keys_for_host,
 		"roc_drop_model": drop_model_for_host,
@@ -140,3 +141,7 @@ drop_model_for_host = |_| {}
 # The host does not call it. Its type makes the glue emit the layout of `Template.Call`.
 drop_hole_for_host : Box((Template.Call(Model) -> Str)) -> {}
 drop_hole_for_host = |_| {}
+
+# The host does not call it. Its type makes the glue emit the layout of `Template.Pair` (a gate call).
+drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}
+drop_diff_for_host = |_| {}

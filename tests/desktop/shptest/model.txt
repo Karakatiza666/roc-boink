@@ -1,0 +1,3 @@
+args "http://a.test"
+# expect model fails with the whole model in the message.
+expect model "query: \"nope\""

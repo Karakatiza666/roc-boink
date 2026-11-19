@@ -1,0 +1,373 @@
+# Testing a desktop app
+
+Every app built on the desktop platform (`platforms/desktop`) can test itself. The test runner is
+part of the platform's host, so `roc build` links it into your app. There is no test binary, no test
+framework and nothing to add to your app header. A test is a text file next to your app:
+
+```
+examples/desktop/search.roc          the app
+examples/desktop/search.test.txt     its test
+```
+
+Run it in one of two ways:
+
+```sh
+# Build the app and run the test (from the repo root).
+zig build desktop-test -Dapp=examples/desktop/search.roc -Dscript=examples/desktop/search.test.txt
+
+# The same, plus more runner flags after `--`.
+zig build desktop-test -Dapp=examples/desktop/search.roc -Dscript=examples/desktop/search.test.txt -- --shp-seeds 0..20
+
+# Once built, the binary is in zig-out/desktop/<app>. Run it directly:
+zig-out/desktop/search --shp-test examples/desktop/search.test.txt --shp-seeds 0..20
+```
+
+Add `-Ddesktop` to build the window host (DVUI on SDL3). That build can also run window tests, which
+open a real window. Without `-Ddesktop` you get the headless host: it builds in seconds and fetches
+nothing, and it runs every test that has no window step.
+
+The exit code is 0 when every step of every file passed, 1 when one failed, and 2 for a usage error
+(an unknown flag, or a file that cannot be read).
+
+## 1. A worked example: the search box
+
+`examples/desktop/search.roc` searches as you type. 250 ms after the last key it sends
+`GET <api>/?q=<query>`. A new key cancels the old task, whether it is still in its sleep (that is the
+debounce) or already in its request. A canceled task cannot write, so a stale response never lands.
+The second input does the same with `ctx.latest!` and a "Stop" button.
+
+This is its test, `examples/desktop/search.test.txt`:
+
+```
+args "http://a.test"
+sim
+route GET http://a.test/?q=ro 200 "roc\nrocket" 40
+route GET http://a.test/?q=roc 200 "roc-lang" 120
+route GET http://a.test/?q=x 503 "" 10
+# Typing restarts the debounced load: the "ro" load is canceled in its 250 ms sleep,
+# so its request never goes out.
+type #query "ro"
+advance 100
+type #query "roc"
+advance 249
+expect text label @0 "searching..."
+advance 121
+expect text label @0 "roc-lang"
+expect requests "GET http://a.test/?q=roc"
+expect model "query: \"roc\""
+expect model "hits: Ready([\"roc-lang\"])"
+# An error status is written into the model as Failed.
+type #query "x"
+advance 260
+expect text label @0 "error: Status(503)"
+expect model "hits: Failed(Status(503))"
+expect requests "GET http://a.test/?q=roc" "GET http://a.test/?q=x"
+# The second input: a keyed task per keystroke; the Stop button cancels it in its request.
+type text_input "ro" @1
+advance 260
+click text "Stop"
+advance 100
+expect text label @1 ""
+expect counters canceled=2 requests=3 running=0
+```
+
+Line by line:
+
+- **`args "http://a.test"`** is what `init!` gets as its arguments (the first line only).
+- **`sim`** starts the simulation host. Time is virtual: it moves only by `advance`. HTTP is
+  answered by the `route` lines. Nothing touches the network, so the test is fast and deterministic.
+- **`route METHOD URL STATUS "body" [MS]`** answers a request for `METHOD URL` after `MS`
+  milliseconds of virtual time. A request with no route gets a network error.
+- **`type #query "ro"`** puts the text into the input with id `query` and fires its `input` handler.
+  The app's `Dvui.id("query")` gives the node its id.
+- **`advance 249`** moves the clock: sleeps end and routed responses arrive, in order.
+- **`expect text label @0 "searching..."`** checks the text of the first `label`. The app has two
+  labels, so `@0` picks the first.
+- **`expect requests ...`** checks every request the app has made so far, in order. "The stale
+  request never went out" is now one line; you do not need a golden trace.
+- **`expect model "..."`** checks the model itself (`Str.inspect` of it), not only what the window
+  shows. A substring is enough; `expect model = "..."` compares the whole text.
+- **`click text "Stop"`** clicks the element whose whole text is "Stop". You need no `Dvui.id` for
+  the common case.
+- **`expect counters canceled=2 requests=3 running=0`** checks the task counters by name (any
+  subset).
+
+Run it, and the output is one line per step, then the result:
+
+```
+[shp-test] examples/desktop/search.test.txt (sim)
+mount: 5 hole calls, 12 tree ops, 2 blocks, 12 nodes
+ok 1: args "http://a.test"
+ok 7: sim
+  @0 t1 start [task]
+...
+ok 35: expect counters canceled=2 requests=3 running=0
+passed: 5 events, law after each; live 0, tree nodes left 0
+PASS examples/desktop/search.test.txt
+```
+
+The `  @<ms> ...` lines are the task trace: every start, sleep, request, response, write, cancel and
+end, with its virtual time. For example, this is where the "ro" load dies in its sleep:
+
+```
+ok 15: type #query "roc" (5 hole calls, 6 tree ops)
+  @100 t2 cancel (node gone)
+  @100 t3 start [roc]
+  @100 t2 sleep: canceled
+  @100 t2 write dropped (canceled)
+  @100 t2 end (canceled)
+```
+
+### When a step fails
+
+The run stops at the first failing step, prints what it expected and what it got, and exits with
+code 1:
+
+```
+FAIL line 21: expect model "query: \"rocc\""
+  model does not contain "query: "rocc"":
+    { api: "http://a.test", hits: Ready(["roc-lang"]), other: "", other_hits: [], query: "roc" }
+```
+
+An interaction must hit **exactly one** node. A selector that matches two nodes with the handler
+fails; it does not silently take the first:
+
+```
+FAIL line 3: type text_input "ro"
+  2 elements match text_input with a "input" handler; add @n to pick one:
+    @0: text_input#query
+    @1: text_input
+```
+
+When nothing matches, the runner names the nearest selectors or texts:
+
+```
+FAIL line 3: type #qeury "ro"
+  no element matches the selector with a "input" handler: #qeury @0 (0 match(es) without one)
+  nearest: #query, column, button, label, task
+```
+
+An inline `expect` in your app code that fails while the test runs also fails the step. Its message
+is on standard error.
+
+### Every seed
+
+```sh
+zig-out/desktop/search --shp-test examples/desktop/search.test.txt --shp-seeds 0..20
+```
+
+The simulation runs timers that are due at the same virtual time in an order chosen by a seed. The
+default seed 0 runs them in start order. `--shp-seeds 0..20` runs the test once per seed. Every run
+must pass, and the step lines must be the same in every run. The trace lines may differ, since
+same-time events may come in another order. A failing seed is printed with the command that
+replays it:
+
+```
+[shp-test] seed 7: exit code 1 (replay: --shp-test examples/desktop/search.test.txt --shp-seeds 7)
+```
+
+Use this when your app has two things that can finish at the same moment. It shows whether the
+result depends on which one wins.
+
+### A golden trace
+
+```sh
+zig-out/desktop/search --shp-test examples/desktop/search.test.txt --shp-golden examples/desktop/search.test.expected --shp-update   # write it
+zig-out/desktop/search --shp-test examples/desktop/search.test.txt --shp-golden examples/desktop/search.test.expected                # compare
+```
+
+The golden is the whole output of the first run, task trace included. It pins down the exact order
+of every start, cancel and write. Commit it next to the test.
+
+## 2. Which host runs a file
+
+Each file's steps choose the host. Nothing about the file's name or location matters.
+
+| The file has | Host | Time | Network |
+|---|---|---|---|
+| a `sim` line | simulation | virtual (`advance`) | `route` lines only |
+| a `real` line | the real host, headless | wall clock (`wait`, `until`) | real HTTP and WebSockets; `route` lines intercept |
+| a window step (`screenshot`, `idle`, `close`, `focus`, `expect title`) | a real window (the `-Ddesktop` build) | wall clock | real |
+| none of these | the headless engine (no tasks run) | none | none |
+
+Every run is a child process with a time limit (`--shp-timeout`, default 120 s). A crash, a hang or
+a stack overflow fails that run; it cannot take the runner down. The driver itself stops after
+10,000 lines and after 10,000 task turns in one step.
+
+**Real mode without a server.** In a `real` test, a `route` line answers the request on the host
+after `MS` milliseconds of wall time. The network is never asked. Requests without a route go out
+as usual:
+
+```
+args "http://a.test"
+real
+route GET http://a.test/?q=roc 200 "roc-lang" 50
+type #query "roc"
+until 3000 expect text label @0 "roc-lang"
+expect requests "GET http://a.test/?q=roc"
+```
+
+**Window tests** (`-Ddesktop`) open a real window. Events go in through DVUI's event API, between
+real frames, and the render law is checked after every turn. Start the file with `args "..."` if the
+app needs arguments, and end it with `close`. Without `close`, the window stays open until the time
+limit kills the run. An example:
+
+```
+expect title "Counter"
+click button#inc
+click text "+"
+expect text label "2"
+expect model = "{ count: 2 }"
+screenshot ".tmp/screens/counter.png"
+idle 2000
+close
+```
+
+## 3. The script language
+
+A line is a verb and its words. `# ` (a hash, then a space or the line end) starts a comment;
+`#id` is a selector. A word is a bare word or a "quoted string" with `\"`, `\\`, `\n` and `\t`.
+`@n` anywhere on a line picks the nth match, counting from 0.
+
+**Selectors** are CSS-like: `tag`, `#id`, `.class`, `tag#id.class`, and descendants separated by
+spaces (`"column button"`; quote a selector that has spaces). A subscription or task node matches
+by its kind (`task`, `every`, ...). In an interaction verb, `text "..."` in place of `SEL` matches
+the elements whose whole text is exactly that.
+
+### Interactions
+
+An interaction targets the nodes that match `SEL` **and** have a handler for its event. Exactly one
+must match, unless `@n` is given.
+
+| Line | Does |
+|---|---|
+| `args "a\nb"` | (first line) the arguments of `init!`, joined by newlines |
+| `click SEL [@n]` | fires `click` |
+| `type SEL "text" [@n]` | sets the input's text and fires `input`; focuses it |
+| `submit SEL [@n]` | fires `submit` |
+| `key enter` | `submit` on the focused input (DVUI and window builds: any key, with `ctrl+`, `shift+`, `alt+`) |
+| `toggle SEL [@n]` | fires `change` with the opposite of `checked` |
+| `slide SEL NUMBER [@n]`, `pick SEL KEY [@n]` | fire `change` with the value |
+| `fire SEL EVENT "data" [@n]` | any handler event (`fire task task ""` starts a task node) |
+| `write "text"` | (DVUI, window) types into the focused widget at its caret |
+| `click_at SEL DX DY [@n]` | (DVUI) a click at an offset in the node's rect |
+| `focus SEL [@n]` | (window) clicks the node unless it has the focus |
+
+### Expectations
+
+| Line | Holds when |
+|---|---|
+| `expect text SEL "text" [@n]` | the text of the node and its descendants equals it |
+| `expect texts SEL "a" "b" ...` | the texts of every match, in document order |
+| `expect attr SEL NAME "v" [@n]` | an attribute equals it (`"<none>"` when absent) |
+| `expect checked SEL true\|false [@n]` | |
+| `expect count SEL N` | N elements match |
+| `expect model "substring"` | `Str.inspect` of the model contains it |
+| `expect model = "exact"` | ... equals it |
+| `expect requests "GET URL" ...` | every HTTP request so far, as `METHOD URL`, in order (none: `expect requests`) |
+| `expect counters NAME=N ...` | the task counters below; `NAME=_` means any value |
+| `expect tasks "name key" ...` | the live task nodes, in document order |
+| `expect running N` | N live tasks |
+| `expect started N` | (no `sim`/`real`) tasks recorded so far |
+| `expect abandoned N` | tasks abandoned so far (a crash, a stack overflow, the watchdog) |
+| `expect now MS` | (sim) the virtual clock |
+| `expect calls N` | hole calls of the last step (a budget for "cheap" handlers) |
+| `expect law` | the render law: the window's tree equals `View.render` of the model (also checked after every step) |
+| `expect html "..."` | the canonical dump of the tree |
+| `expect blocks N` | live blocks |
+| `mark SEL`, then `expect kept SEL` | the matches are the same nodes (moved, not mounted again) |
+| `expect task_log "+arg" "-arg" ...` | task node mounts (+) and frees (-) since the last such line |
+| `expect title "text"` | (window) the window title |
+| `expect dispatched "event tag#id data" ...` | (DVUI, window) the records run by the last step |
+| `expect edit SEL "text"`, `expect focused SEL`, `expect splices N`, `expect disabled N`, `expect restyled N`, `expect themes N` | (DVUI) widget state |
+| `expect rects "FILE"`, `expect styles "FILE"` | (DVUI) layout and style goldens next to the script (`--shp-update` writes them) |
+| `checks "line\nline"` | the tree check lines the next step must report (a negative test) |
+
+**Counters** (`expect counters`), cumulative over the run:
+
+| Name | Counts |
+|---|---|
+| `started` | tasks started (`start!`, `spawn!` children) |
+| `canceled` | tasks canceled (each task once; a cascade counts every task it reaches) |
+| `ended` | tasks that ended (returned, canceled, crashed or abandoned) |
+| `writes` / `dropped` | model writes applied / dropped (the task was canceled, or its block is gone) |
+| `defers` | `defer!` writes applied |
+| `requests` | HTTP requests made (routed ones too) |
+| `applied` / `stale` | (real) completions applied / dropped because their wait was canceled |
+| `abandoned` | tasks abandoned |
+| `running` | live tasks now |
+
+### Time, network and hosts
+
+| Line | Does |
+|---|---|
+| `sim [SEED]` | the simulation host (the seed orders same-time timers; `--shp-seeds` overrides it) |
+| `advance MS` | (sim) moves the virtual clock, firing timers and routed responses in order |
+| `route METHOD URL STATUS "body" [MS]` | answers that request after MS ms (sim: virtual; real: wall time, no network) |
+| `max_tasks N` | lowers the live-task limit (R15) |
+| `real` | the real host: wall clock, HTTP, stdio, WebSockets |
+| `wait MS` | (real, window) runs the loop for MS ms |
+| `until MS expect ...` | (real, window) runs the loop until the expectation holds, at most MS ms |
+| `idle MS [MAX_CPU_MS]` | (window) MS ms with nothing to do; CPU time must stay under MAX_CPU_MS (default 2 %) |
+| `screenshot "PATH"` | (window) the next frame as a PNG |
+| `close` | (window) a close request, as the window manager sends it |
+
+WebSockets in the simulation talk to a scripted peer:
+
+| Line | Does |
+|---|---|
+| `ws URL accept [MS]`, `ws URL refuse "why" [MS]`, `ws URL fail "why" [MS]` | how the next connect to URL is answered |
+| `ws URL send "text"` | the peer sends a message on the newest open connection to URL |
+| `ws URL close CODE "reason"`, `ws URL drop` | the peer closes it, or the transport breaks |
+| `expect sent URL "text"`, `expect sent URL close CODE`, `expect sent URL none` | the oldest unchecked thing the app sent to URL |
+| `expect conns N` | connections not released yet |
+
+## 4. Flags
+
+All the platform's own flags start with `--shp-`, so they never collide with your app's arguments.
+Everything after `--` goes to `init!` untouched.
+
+| Flag | |
+|---|---|
+| `--shp-test FILE...` | run test scripts |
+| `--shp-seeds A..B` or `N` | simulation scripts: one run per seed; the step lines must agree |
+| `--shp-golden FILE` | compare the first run's whole output with FILE |
+| `--shp-update` | write the `--shp-golden` file, and the `expect rects/styles` goldens |
+| `--shp-report FILE.json` | a JSON report (below) |
+| `--shp-timeout SEC` | the time limit of each run (default 120) |
+| `--shp-run` | the app headless on the real host, no window (tool mode) |
+| `--shp-check` | the render law after every turn and an exit check (live allocations, tasks, threads, fds) |
+| `--shp-trace` | the task trace on standard error (real mode and window) |
+| `--shp-version`, `--shp-help` | |
+
+The older spellings still work: `--script FILE` (one run, no child process), `--run`, `--smoke`,
+`--input FILE` (window), and the environment variables `SHP_SIM_SEED`, `SHP_CHECK`, `SHP_TRACE`
+and `SHP_GOLDEN_WRITE`. A flag sets the same thing as its variable.
+
+### The JSON report
+
+`--shp-report FILE.json` writes one record per file, run and step, for a program to read (CI, an
+editor, an agent):
+
+```json
+{"files": [{"file": "examples/desktop/search.test.txt", "mode": "sim", "status": "pass",
+            "golden": "equal",
+            "runs": [{"seed": 0, "status": "pass", "exit": 0, "timed_out": false, "signal": 0,
+                      "differs": null,
+                      "summary": "passed: 5 events, law after each; live 0, tree nodes left 0",
+                      "steps": [{"line": 1, "status": "ok", "text": "args \"http://a.test\""},
+                                {"line": 21, "status": "fail", "text": "expect model ...",
+                                 "message": "model does not contain ..."}]}]}],
+ "passed": true, "files_failed": 0, "runs": 21}
+```
+
+`steps` is given for the first run and for every failing run (`null` for the others). `golden` is
+`"equal"`, `"differs"`, `"missing"`, `"written"` or `null`. `differs` names the first step line where
+a seed's run differs from the first run.
+
+## 5. What a test cannot see yet
+
+- `Io.scripted` (in `roc test`) drops writes. It checks what a task *returns*, not what it *did*.
+  To test writes, use `--shp-test`.
+- A window step in the headless build fails with a message that names the window build.
+- Typed tests in Roc (a `pf.Sim` module) are planned (improve-C T3), not built.

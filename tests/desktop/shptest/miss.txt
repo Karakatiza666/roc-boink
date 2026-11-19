@@ -1,0 +1,3 @@
+args "http://a.test"
+# A typo: nothing matches; the nearest ids and tags are named.
+type #qeury "ro"

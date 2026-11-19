@@ -1,9 +1,9 @@
 mount: 2 hole calls, 22 tree ops, 1 blocks, 43 nodes
 ok 4: sim
-ok 8: click #bystander (2 hole calls, 0 tree ops)
+ok 8: click #bystander (1 hole calls, 0 tree ops)
   @0 t1 start [on click]
   @0 t1 sleep 50
-ok 9: click #crashy (2 hole calls, 0 tree ops)
+ok 9: click #crashy (1 hole calls, 0 tree ops)
   @0 t2 start [on click]
   @0 t3 start [on click > spawn]
   @0 t4 start [on click > spawn]
@@ -25,8 +25,8 @@ ok 12: advance 40
 ok 13: expect text #log "crash root defer|sibling defer|bystander"
 ok 14: expect running 0
 ok 15: expect abandoned 2
-ok 16: click #clear (2 hole calls, 1 tree ops)
-ok 18: click #bad_write (2 hole calls, 2 tree ops)
+ok 16: click #clear (1 hole calls, 1 tree ops)
+ok 18: click #bad_write (1 hole calls, 2 tree ops)
   @50 t5 start [on click]
   @50 t5 write
   @50 t5 defer applied
@@ -34,16 +34,16 @@ ok 18: click #bad_write (2 hole calls, 2 tree ops)
 ok 19: expect text #log "before|write crash defer"
 ok 20: expect running 0
 ok 21: expect abandoned 3
-ok 22: click #clear (2 hole calls, 1 tree ops)
-ok 24: click #overflow (2 hole calls, 1 tree ops)
+ok 22: click #clear (1 hole calls, 1 tree ops)
+ok 24: click #overflow (1 hole calls, 1 tree ops)
   @50 t6 start [on click]
   @50 t6 defer applied
   @50 t6 crashed: stack overflow
 ok 25: expect text #log "overflow defer"
 ok 26: expect running 0
 ok 27: expect abandoned 4
-ok 28: click #clear (2 hole calls, 1 tree ops)
-ok 31: click #stubborn (2 hole calls, 0 tree ops)
+ok 28: click #clear (1 hole calls, 1 tree ops)
+ok 31: click #stubborn (1 hole calls, 0 tree ops)
   @50 cancel key stubborn
   @50 t7 start [on click]
   @50 t7 take key stubborn
@@ -52,7 +52,7 @@ ok 32: advance 30
   @60 t7 sleep 10
   @70 t7 sleep 10
   @80 t7 sleep 10
-ok 33: click #stop_stubborn (2 hole calls, 1 tree ops)
+ok 33: click #stop_stubborn (1 hole calls, 1 tree ops)
   @80 cancel key stubborn
   @80 t7 cancel (key)
   @80 t7 sleep: canceled
@@ -63,8 +63,8 @@ ok 33: click #stop_stubborn (2 hole calls, 1 tree ops)
 ok 34: expect text #log "stubborn defer"
 ok 35: expect running 0
 ok 36: expect abandoned 5
-ok 37: click #clear (2 hole calls, 1 tree ops)
-ok 39: click #spin (2 hole calls, 1 tree ops)
+ok 37: click #clear (1 hole calls, 1 tree ops)
+ok 39: click #spin (1 hole calls, 1 tree ops)
   @80 t8 start [on click]
   @80 t8 cancel (watchdog: runs without a wait)
   @80 t8 defer applied
@@ -72,7 +72,7 @@ ok 39: click #spin (2 hole calls, 1 tree ops)
 ok 40: expect text #log "spin defer"
 ok 41: expect running 0
 ok 42: expect abandoned 6
-ok 44: click #await (2 hole calls, 0 tree ops)
+ok 44: click #await (1 hole calls, 0 tree ops)
   @80 t9 start [on click]
   @80 t10 start [on click > spawn]
   @80 t11 start [on click > spawn]
@@ -88,7 +88,7 @@ ok 45: advance 30
   @100 t9 write
   @100 t9 end
 ok 46: expect text #log "spin defer|await aba"
-ok 49: click #jobs (4 hole calls, 14 tree ops)
+ok 49: click #jobs (1 hole calls, 14 tree ops)
   @110 t12 start [job]
   @110 t13 start [job]
   @110 t14 start [job]

@@ -70,3 +70,16 @@ fire every every "2"
 expect text #ticks "2"
 expect blocks 7
 expect law
+# F1 (docs/gpu/improve-A-model.md 4.1): an effectful item handler (here the task starter)
+# of the last visible item of a filtered list, with a hidden item after it. The core
+# reads the item and writes it back in its place, so the hidden item keeps its place and
+# the filtered lens can be the simple by-key one (the old swap-drop-append-swap take/put
+# through the old positional setter gave "a" "b" "e" "d").
+click #active
+expect texts "row.item label" "a" "b" "d"
+fire task task "" @2
+expect started 3
+click #all
+expect texts "row.item label" "a" "b" "d" "e"
+expect checked "row.item checkbox" true @3
+expect law

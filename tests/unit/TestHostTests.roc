@@ -192,3 +192,89 @@ expect {
 	h = TestHost.start(view, { xs: [{ id: "a", t: "a" }, { id: "b", t: "b" }] }).fire_on("div", 0, "click", "")
 	h.lawful() and h.html() == "<div><p>a!</p><p>b!</p><p>c!</p></div>"
 }
+
+# ---- equality gates (docs/gpu/improve-A-model.md, 1) ----
+
+# A gated each after a plain write that leaves the list alone: no keys call, no item visited.
+# With the `.quiet()` hint it is the same; the ungated each calls the keys hole and every item.
+expect {
+	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+	input = |items, hint| Html.el("div", [], [Html.el("input", [Html.prop_of("value", |m| m.name), hint(Html.on_input(|v, m| { ..m, name: v }))], []), items])
+	gated = Html.each_eq(xs, |x| x, Html.el("p", [], [Html.text_of(|x| x)]))
+	plain = Html.each(xs, |x| x, Html.el("p", [], [Html.text_of(|x| x)]))
+	model = { xs: ["a", "b", "c"], name: "" }
+	h = TestHost.start(input(gated, |a| a), model).fire_on("input", 0, "input", "z")
+	h2 = TestHost.start(input(plain, |a| a.quiet()), model).fire_on("input", 0, "input", "z")
+	h3 = TestHost.start(input(plain, |a| a), model).fire_on("input", 0, "input", "z")
+	h.evals() == 1 and h.lawful() and h2.evals() == 1 and h2.lawful() and h3.evals() == 5 and h.model() == h3.model()
+}
+
+# A gated each after a root write that changes one item: the keys hole and that item only.
+expect {
+	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+	item = Html.el("p", [Html.class_of(|x| if x.done "done" else "")], [Html.text_of(|x| x.id)])
+	view = Html.el("div", [Html.on_click(|m| { xs: m.xs.map(|x| if x.id == "b" { ..x, done: !x.done } else x) })], [Html.each_eq(xs, |x| x.id, item)])
+	h = TestHost.start(view, { xs: ["a", "b", "c"].map(|id| { id, done: Bool.False }) }).fire_on("div", 0, "click", "")
+	h.evals() == 3 and h.writes() == 1 and h.lawful()
+}
+
+# A gated each: a new item mounts, a removed one goes, kept equal items are not visited.
+# `keeps_items()` skips the compare too and gives the same counts.
+expect {
+	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+	item = Html.el("p", [], [Html.text_of(|x| x)])
+	view = |hint| Html.el("div", [hint(Html.on_click(|m| { xs: m.xs.drop_first(1).append("d") }))], [Html.each_eq(xs, |x| x, item)])
+	h = TestHost.start(view(|a| a), { xs: ["a", "b", "c"] }).fire_on("div", 0, "click", "")
+	h2 = TestHost.start(view(|a| a.keeps_items()), { xs: ["a", "b", "c"] }).fire_on("div", 0, "click", "")
+	h.evals() == 2 and h.lawful() and h.html() == "<div><p>b</p><p>c</p><p>d</p></div>" and h2.evals() == h.evals() and h2.html() == h.html()
+}
+
+# A gated focus refreshes only when its part changed.
+expect {
+	a = Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) })
+	part : View({ n : I64 })
+	part = Html.el("p", [], [Html.text_of(|p| p.n.to_str()), Html.text_of(|p| (p.n * 2).to_str())])
+	view = Html.el("div", [Html.on_click(|m| { ..m, b: m.b + 1 }), Html.on("dblclick", |_, m| { ..m, a: { n: m.a.n + 1 } })], [Html.text_of(|m| m.b.to_str()), Html.focus_eq(a, part)])
+	h = TestHost.start(view, { a: { n: 1 }, b: 0.I64 }).fire_on("div", 0, "click", "")
+	h2 = h.fire_on("div", 0, "dblclick", "")
+	h.evals() == 1 and h.lawful() and h2.evals() == 3 and h2.lawful() and h2.html() == "<div>1<p>24</p></div>"
+}
+
+# A write in an item of a gated each: only that item is visited (rule 4.6), and an
+# item handler that changes nothing leaves the list alone (no keys call).
+expect {
+	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+	item = Html.el("p", [Html.on_click(|x| { ..x, n: x.n + 1 }), Html.on("dblclick", |_, x| x)], [Html.text_of(|x| "${x.id}${x.n.to_str()}")])
+	view = Html.el("div", [], [Html.each_eq(xs, |x| x.id, item)])
+	h = TestHost.start(view, { xs: ["a", "b", "c"].map(|id| { id, n: 0.I64 }) }).fire_on("p", 1, "click", "")
+	h2 = h.fire_on("p", 2, "dblclick", "")
+	h.evals() == 2 and h.lawful() and h.html() == "<div><p>a0</p><p>b1</p><p>c0</p></div>" and h2.evals() == 0 and h2.lawful()
+}
+
+# Gates in a moved item do not apply (the item reads with a new env): reverse a list whose
+# items hold a gated list, and change an inner item in the same write.
+expect {
+	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+	cells = Lens.new(|r| r.cells, |r, f| { ..r, cells: f(r.cells) })
+	row = Html.el("tr", [], [Html.each_eq(cells, |c| c, Html.el("td", [], [Html.text_of(|c| c)]))])
+	flip = |m| { rows: m.rows.rev().map(|r| if r.id == "r1" { ..r, cells: r.cells.append("z") } else r) }
+	view = Html.el("table", [Html.on_click(flip)], [Html.each_eq(rows, |r| r.id, row)])
+	model = { rows: [{ id: "r0", cells: ["a"] }, { id: "r1", cells: ["b"] }, { id: "r2", cells: ["c"] }] }
+	h = TestHost.start(view, model).fire_on("table", 0, "click", "")
+	h.lawful() and h.html() == "<table><tbody><tr><td>c</td></tr><tr><td>b</td><td>z</td></tr><tr><td>a</td></tr></tbody></table>"
+}
+
+# F2: `==` says 0.0 == -0.0, but `to_str` prints "0" and "-0". A gated each keeps the
+# old text of an item that changes only that way (the documented caveat: the render
+# law breaks); the ungated each is exact.
+expect {
+	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+	item : View(F64)
+	item = Html.el("p", [], [Html.text_of(|x| x.to_str())])
+	flip = |m| { xs: m.xs.map(|x| -x) }
+	model : { xs : List(F64) }
+	model = { xs: [0.0] }
+	h = TestHost.start(Html.el("div", [Html.on_click(flip)], [Html.each_eq(xs, |_| "k", item)]), model).fire_on("div", 0, "click", "")
+	h2 = TestHost.start(Html.el("div", [Html.on_click(flip)], [Html.each(xs, |_| "k", item)]), model).fire_on("div", 0, "click", "")
+	Bool.not(h.lawful()) and h2.lawful() and h2.html() != h.html()
+}

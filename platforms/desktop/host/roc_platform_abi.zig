@@ -921,42 +921,96 @@ comptime {
     }
 }
 
+/// Element type for __AnonStruct_e035cbf1eb8ca6c7
+pub const __AnonStruct_e035cbf1eb8ca6c7 = if (@sizeOf(usize) == 4) extern struct {
+    @"env": RocListWith(u64, false),
+    @"map": RocListWith(u64, false),
+    @"new": RocBox,
+    @"old": RocBox,
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.@"env".incref(amount);
+        value.@"map".incref(amount);
+        increfBox(@ptrCast(value.@"new"), amount);
+        increfBox(@ptrCast(value.@"old"), amount);
+    }
+} else extern struct {
+    @"env": RocListWith(u64, false),
+    @"map": RocListWith(u64, false),
+    @"new": RocBox,
+    @"old": RocBox,
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.@"env".incref(amount);
+        value.@"map".incref(amount);
+        increfBox(@ptrCast(value.@"new"), amount);
+        increfBox(@ptrCast(value.@"old"), amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(__AnonStruct_e035cbf1eb8ca6c7) != 64) @compileError("__AnonStruct_e035cbf1eb8ca6c7 size mismatch");
+        if (@alignOf(__AnonStruct_e035cbf1eb8ca6c7) != 8) @compileError("__AnonStruct_e035cbf1eb8ca6c7 alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(__AnonStruct_e035cbf1eb8ca6c7) != 32) @compileError("__AnonStruct_e035cbf1eb8ca6c7 size mismatch");
+        if (@alignOf(__AnonStruct_e035cbf1eb8ca6c7) != 4) @compileError("__AnonStruct_e035cbf1eb8ca6c7 alignment mismatch");
+    }
+}
+
 /// Element type for Template
 pub const Template = if (@sizeOf(usize) == 4) extern struct {
+    @"gates": RocList(RocErasedCallable),
     @"ops": RocList(__AnonStruct_abc85d7b07eebe63),
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        decrefListOfErasedCallable(value.@"gates", roc_host);
         decrefListOf__AnonStruct_abc85d7b07eebe63(value.@"ops", roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.@"gates".incref(amount);
         value.@"ops".incref(amount);
     }
 } else extern struct {
+    @"gates": RocList(RocErasedCallable),
     @"ops": RocList(__AnonStruct_abc85d7b07eebe63),
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        decrefListOfErasedCallable(value.@"gates", roc_host);
         decrefListOf__AnonStruct_abc85d7b07eebe63(value.@"ops", roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.@"gates".incref(amount);
         value.@"ops".incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(Template) != 24) @compileError("Template size mismatch");
+        if (@sizeOf(Template) != 48) @compileError("Template size mismatch");
         if (@alignOf(Template) != 8) @compileError("Template alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(Template) != 12) @compileError("Template size mismatch");
+        if (@sizeOf(Template) != 24) @compileError("Template size mismatch");
         if (@alignOf(Template) != 4) @compileError("Template alignment mismatch");
     }
 }
@@ -1214,6 +1268,14 @@ pub fn decrefListOfStr(value: RocList(RocStr), roc_host: *RocHost) void {
     value.deinitWith(RocStrRelease, roc_host);
 }
 
+/// Release one owned reference to a `RocList(RocErasedCallable)`.
+///
+/// The allocation's final reference is claimed atomically before any element
+/// is read, so concurrent owners cannot skip or duplicate element teardown.
+pub fn decrefListOfErasedCallable(value: RocList(RocErasedCallable), roc_host: *RocHost) void {
+    value.deinitWith(RocErasedCallableRelease, roc_host);
+}
+
 /// Release one owned reference to a `RocList(__AnonStruct_abc85d7b07eebe63)`.
 ///
 /// The allocation's final reference is claimed atomically before any element
@@ -1229,8 +1291,10 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == RocListWith(u8, false)) return RocListSpineRelease(RocListWith(u8, false));
     if (T == RocErasedCallable) return RocErasedCallableRelease;
     if (T == RocListWith(u64, false)) return RocListSpineRelease(RocListWith(u64, false));
+    if (T == RocListWith(bool, false)) return RocListSpineRelease(RocListWith(bool, false));
     if (T == RocList(RocStr)) return RocListRelease(RocList(RocStr), RocStrRelease);
     if (T == Template) return TemplateRelease;
+    if (T == RocList(RocErasedCallable)) return RocListRelease(RocList(RocErasedCallable), RocErasedCallableRelease);
     if (T == RocList(__AnonStruct_abc85d7b07eebe63)) return RocListRelease(RocList(__AnonStruct_abc85d7b07eebe63), __AnonStruct_abc85d7b07eebe63Release);
     if (T == __AnonStruct_abc85d7b07eebe63) return __AnonStruct_abc85d7b07eebe63Release;
     @compileError("generated glue has no recursive release policy for " ++ @typeName(T));
@@ -1482,6 +1546,9 @@ pub fn makeRocHost(env: *RocEnv) RocHost {
 /// Entrypoint: drop_hole_for_host
 pub extern fn roc_drop_hole(arg0: RocErasedCallable) callconv(.c) void;
 
+/// Entrypoint: drop_diff_for_host
+pub extern fn roc_drop_diff(arg0: RocErasedCallable) callconv(.c) void;
+
 /// Entrypoint: drop_keys_for_host
 pub extern fn roc_drop_keys(arg0: RocList(RocStr)) callconv(.c) void;
 
@@ -1493,6 +1560,9 @@ pub extern fn roc_drop_str(arg0: RocStr) callconv(.c) void;
 
 /// Entrypoint: init_for_host!
 pub extern fn roc_init(arg0: RocStr) callconv(.c) RocBox;
+
+/// Entrypoint: inspect_for_host
+pub extern fn roc_inspect(arg0: RocBox) callconv(.c) RocStr;
 
 /// Entrypoint: render_for_host
 pub extern fn roc_render(arg0: RocBox) callconv(.c) RocStr;

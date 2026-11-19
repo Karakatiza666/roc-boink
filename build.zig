@@ -274,6 +274,13 @@ pub fn build(b: *std.Build) void {
 // Options: -Ddesktop, -Ddesktop-optimize (Zig host: debug, safe, fast, small; default safe),
 // -Ddesktop-tsan (desktop-test-net under ThreadSanitizer, DESIGN.md 8.4).
 
+// Every `roc build` of an app below names its archive after the step, the app and the
+// --opt (`engine-counter-speed.a`), never a shared `app.a`. A Run step with
+// `has_side_effects` puts its outputs in `o/<hash of the argv strings>/`, and that hash
+// leaves out the contents and paths of file arguments (`addFileArg`), so two apps built
+// with the same flags got the same `o/<digest>/app.a`: under `-j1` every build of a chain
+// ran before the links, and each binary linked the last app built (DESIGN.md "Batch 1:
+// integration").
 fn addDesktop(b: *std.Build, roc: []const u8) void {
     const desktop = b.option(bool, "desktop", "Fetch and build DVUI for the desktop steps") orelse false;
     const desktop_optimize = b.option(std.builtin.OptimizeMode, "desktop-optimize", "Optimize mode of the desktop host (debug, safe, fast, small; default safe)") orelse .safe;
@@ -292,7 +299,7 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     var smoke_last: *std.Build.Step = smoke_step;
     for ([_][]const u8{ "speed", "dev", "size" }) |opt| {
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
-        const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("smoke-counter-{s}.a", .{opt}));
         build_app.addFileArg(b.path("examples/desktop/counter.roc"));
         for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
         build_app.has_side_effects = true;
@@ -486,11 +493,12 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
         .{ .name = "todos", .src = "examples/desktop/todos.roc" },
         .{ .name = "signup", .src = "examples/desktop/signup.roc" },
         .{ .name = "lists", .src = "tests/desktop/apps/lists.roc" },
+        .{ .name = "gates", .src = "tests/desktop/apps/gates.roc" },
     };
     for ([_][]const u8{ "speed", "dev" }) |opt| {
         for (engine_apps) |app| {
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
-            const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+            const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("engine-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
             for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
             build_app.has_side_effects = true;
@@ -570,7 +578,7 @@ fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.Resolved
     var last: *std.Build.Step = &host_obj.step;
     for (apps) |app| {
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
-        const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("real-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(app.src));
         for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
         build_app.has_side_effects = true;
@@ -625,7 +633,7 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
     for ([_][]const u8{ "speed", "dev" }) |opt| {
         for (apps) |app| {
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
-            const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+            const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("sched-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
             for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
             build_app.has_side_effects = true;
@@ -643,6 +651,20 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
             run.has_side_effects = true;
             run.stdio = .inherit;
             last = &run.step;
+            // The app-facing runner (`--shp-test`, improve-C T1) on the search example:
+            // seeds, golden, JSON report, a routed real-mode test, failing scripts.
+            if (std.mem.eql(u8, app.name, "search") and std.mem.eql(u8, opt, "speed")) {
+                const shp = b.addSystemCommand(&.{ "sh", "tests/desktop/shptest/run.sh" });
+                shp.addFileArg(exe);
+                for ([_][]const u8{ "run.sh", "ambiguous.txt", "miss.txt", "misstext.txt", "model.txt", "window.txt", "route.txt" }) |f|
+                    shp.addFileInput(b.path(b.fmt("tests/desktop/shptest/{s}", .{f})));
+                shp.addFileInput(b.path("examples/desktop/search.test.txt"));
+                shp.addFileInput(b.path("examples/desktop/search.test.expected"));
+                shp.has_side_effects = true;
+                shp.stdio = .inherit;
+                shp.step.dependOn(last);
+                last = &shp.step;
+            }
         }
     }
     step.dependOn(last);
@@ -676,6 +698,7 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
         .{ .name = "todos", .src = "examples/desktop/todos.roc" },
         .{ .name = "signup", .src = "examples/desktop/signup.roc" },
         .{ .name = "lists", .src = "tests/desktop/apps/lists.roc" },
+        .{ .name = "gates", .src = "tests/desktop/apps/gates.roc" },
         .{ .name = "textsync", .src = "tests/desktop/apps/textsync.roc" },
         // Phase 9: props, layout and styling; rect and style goldens in tests/desktop/goldens/.
         .{ .name = "layout", .src = "tests/desktop/apps/layout.roc" },
@@ -684,7 +707,7 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
     for ([_][]const u8{ "speed", "dev" }) |opt| {
         for (apps) |app| {
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
-            const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+            const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("dvui-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
             for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
             build_app.has_side_effects = true;
@@ -713,10 +736,54 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
 fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
     const run_step = b.step("desktop-run", "Build one desktop app with the window host and run it in a window: -Dapp=examples/desktop/todos.roc [-- args] (needs -Ddesktop)");
     const test_step = b.step("desktop-test-window", "The real window loop: counter, todos and dashboard with scripted input under X11, counter on Wayland; dispatch logs, law, idle CPU, screenshots in .tmp/screens (needs -Ddesktop and a display)");
-    const app_opt = b.option([]const u8, "app", "desktop-run: the app's .roc file (default examples/desktop/counter.roc)") orelse "examples/desktop/counter.roc";
+    const app_opt = b.option([]const u8, "app", "desktop-run, desktop-test: the app's .roc file (default examples/desktop/counter.roc)") orelse "examples/desktop/counter.roc";
+    // desktop-test (improve-C T1, docs/desktop/TESTING.md): an app author's test run.
+    // `-Dapp=<app.roc> -Dscript=<file> [-- more --shp-* flags]`: the app is built and
+    // installed to zig-out/desktop/<name>, then `<name> --shp-test <file>` runs. With
+    // -Ddesktop the window host (window scripts run in a window), else the headless host.
+    const dtest_step = b.step("desktop-test", "Build -Dapp and run its test script -Dscript with --shp-test (extra flags after --); the window host with -Ddesktop, else headless");
+    const script_opt = b.option([]const u8, "script", "desktop-test: the test script for --shp-test");
+    const addTestRun = struct {
+        fn f(bb: *std.Build, s: *std.Build.Step, exe: std.Build.LazyPath, name: []const u8, script: ?[]const u8) void {
+            const sc = script orelse {
+                s.dependOn(&bb.addFail("desktop-test needs -Dscript=<file> (and -Dapp=<app.roc>)").step);
+                return;
+            };
+            const install = bb.addInstallFileWithDir(exe, .{ .custom = "desktop" }, name);
+            const run = bb.addSystemCommand(&.{"env"});
+            run.addFileArg(exe);
+            run.addArg("--shp-test");
+            run.addFileArg(bb.path(sc));
+            run.step.dependOn(&install.step);
+            run.addPassthruArgs();
+            run.has_side_effects = true;
+            run.stdio = .inherit;
+            s.dependOn(&run.step);
+        }
+    }.f;
     if (!desktop) {
         run_step.dependOn(&b.addFail("desktop-run needs DVUI: pass -Ddesktop").step);
         test_step.dependOn(&b.addFail("desktop-test-window needs DVUI: pass -Ddesktop").step);
+        // desktop-test without DVUI: the headless host (main.zig), linked with the app.
+        const host_obj = b.addObject(.{ .name = "desktop-host-test", .root_module = b.createModule(.{
+            .root_source_file = b.path("platforms/desktop/host/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }) });
+        addTls(b, host_obj.root_module);
+        const name = std.fs.path.stem(app_opt);
+        const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("test-{s}.a", .{name}));
+        build_app.addFileArg(b.path(app_opt));
+        for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        build_app.has_side_effects = true;
+        build_app.step.dependOn(&host_obj.step);
+        const cc = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+        const exe = cc.addOutputFileArg(name);
+        cc.addFileArg(host_obj.getEmittedBin());
+        cc.addFileArg(app_a);
+        addTestRun(b, dtest_step, exe, name, script_opt);
         return;
     }
     const dvui_dep = b.lazyDependency("dvui", .{
@@ -746,9 +813,9 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
 
     const App = struct { name: []const u8, src: []const u8 };
     const link = struct {
-        fn app(bb: *std.Build, r: []const u8, a: App, lib: *std.Build.Step.Compile, s: *std.Build.Step.Compile, after: ?*std.Build.Step) struct { exe: std.Build.LazyPath, build: *std.Build.Step } {
+        fn app(bb: *std.Build, r: []const u8, tag: []const u8, a: App, lib: *std.Build.Step.Compile, s: *std.Build.Step.Compile, after: ?*std.Build.Step) struct { exe: std.Build.LazyPath, build: *std.Build.Step } {
             const build_app = bb.addSystemCommand(&.{ r, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
-            const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+            const app_a = build_app.addPrefixedOutputFileArg("--output=", bb.fmt("{s}-{s}.a", .{ tag, a.name }));
             build_app.addFileArg(bb.path(a.src));
             for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(bb.path(bb.fmt("platforms/desktop/{s}", .{f})));
             build_app.has_side_effects = true;
@@ -767,7 +834,8 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
     // desktop-run: one app, installed, then run (arguments after `--`).
     {
         const name = std.fs.path.stem(app_opt);
-        const l = link.app(b, roc, .{ .name = name, .src = app_opt }, host_lib, sdl, null);
+        const l = link.app(b, roc, "run", .{ .name = name, .src = app_opt }, host_lib, sdl, null);
+        addTestRun(b, dtest_step, l.exe, name, script_opt);
         const install = b.addInstallFileWithDir(l.exe, .{ .custom = "desktop" }, name);
         const run = b.addSystemCommand(&.{"env"});
         run.addFileArg(l.exe);
@@ -787,7 +855,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
     const run = b.addSystemCommand(&.{ "sh", "tests/desktop/window/run.sh" });
     var last: ?*std.Build.Step = null;
     for (apps) |a| {
-        const l = link.app(b, roc, a, host_lib, sdl, last);
+        const l = link.app(b, roc, "window", a, host_lib, sdl, last);
         last = l.build;
         run.addFileArg(l.exe);
     }

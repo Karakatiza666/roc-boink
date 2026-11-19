@@ -1,0 +1,9 @@
+args "http://a.test"
+# A real-mode test with no server: `route` answers on the host (wall clock).
+real
+route GET http://a.test/?q=roc 200 "roc-lang" 50
+type #query "roc"
+until 3000 expect text label @0 "roc-lang"
+expect requests "GET http://a.test/?q=roc"
+expect model "hits: Ready([\"roc-lang\"])"
+expect counters started=2 requests=1 running=0

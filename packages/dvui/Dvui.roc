@@ -420,11 +420,33 @@ Dvui :: [].{
 
 	# ---- structure: the core combinators, as in `Html` ----
 
-	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
-	each = |lens, key, item| Lift.each(lens, key, item)
+	## A keyed list, gated by `==` (`Lift.each_eq`): after a plain write, an
+	## unchanged list costs one compare and no keys call, and a changed list
+	## refreshes only the items that are new or not `==` to their old value.
+	## So plain handlers are cheap; `.quiet()` and `.keeps_items()` are hints for
+	## very large lists. Signed zero: an item that changes only from `0.0` to
+	## `-0.0` keeps its old text; use `each_any` where that matters.
+	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	each = |lens, key, item| Lift.each_eq(lens, key, item)
 
-	focus : Lens(s, a), View(a) -> View(s)
-	focus = |lens, child| Lift.focus(lens, child)
+	## `each` without the gate, for items without `==` (a function inside):
+	## every item refreshes after a write from outside the list.
+	each_any : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
+	each_any = |lens, key, item| Lift.each(lens, key, item)
+
+	## A view of the part behind `lens`, gated by `==` (`Lift.focus_eq`): after a
+	## plain write it refreshes only when the part changed.
+	focus : Lens(s, a), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	focus = |lens, child| Lift.focus_eq(lens, child)
+
+	## `focus` without the gate, for a part without `==`.
+	focus_any : Lens(s, a), View(a) -> View(s)
+	focus_any = |lens, child| Lift.focus(lens, child)
+
+	## Show `child` on the `Ok` part, and nothing on `Err` (`Lift.focus_try`):
+	## for state that is a `Try` or, with a lens to one case, a tag union.
+	focus_try : Lens(s, Try(a, e)), View(a) -> View(s)
+	focus_try = |lens, child| Lift.focus_try(lens, child)
 
 	show : (s -> Bool), View(s) -> View(s)
 	show = |f, child| View.show(f, child)

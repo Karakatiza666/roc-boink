@@ -26,10 +26,13 @@ main! = |_args| {
 	assert!(page.find("ul > li:nth-child(2) span").has_text("b=1"))?
 	in_place!(page, Item)?
 
-	# An item handler with a Ctx: the item leaves the list while the handler runs.
+	# An item handler with a Ctx: the item stays in its place in the list while the
+	# handler runs (F1, docs/gpu/improve-A-model.md 4.1: so any lawful lens round-trips),
+	# so the handler's item is shared, and its write copies the one list it changes
+	# (400 KB), not the item list or the model.
 	page.find("ul > li:nth-child(2) .ctx").click!()?
 	assert!(page.find("ul > li:nth-child(2) span").has_text("b=2"))?
-	in_place!(page, ItemCtx)?
+	one_copy!(page, ItemCtx)?
 
 	# A reply in an item. The last update is the reply.
 	page.find("ul > li:nth-child(3) .later").click!()?
@@ -47,7 +50,7 @@ main! = |_args| {
 	in_place!(page, SelItem)?
 	page.find("ol > li:nth-child(2) .ctx").click!()?
 	assert!(page.find("ol > li:nth-child(2) span").has_text("q=2"))?
-	in_place!(page, SelItemCtx)?
+	one_copy!(page, SelItemCtx)?
 	page.find("ol > li:nth-child(2) .sel").click!()?
 	assert!(page.find("ol > li:nth-child(2)").has_class("on"))?
 	in_place!(page, Select)?
@@ -61,4 +64,11 @@ in_place! = |page, label| {
 	bytes = Browser.eval!(page, "app.stats.write")?
 	n = U64.from_str(bytes) ?? 0
 	if n < 4096 Ok({}) else Err(Copied(label, bytes))
+}
+
+# One list of the item copied, nothing more (a list is 400 KB).
+one_copy! = |page, label| {
+	bytes = Browser.eval!(page, "app.stats.write")?
+	n = U64.from_str(bytes) ?? 0
+	if n >= 400_000 and n < 600_000 Ok({}) else Err(NotOneCopy(label, bytes))
 }

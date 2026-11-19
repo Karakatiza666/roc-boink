@@ -50,7 +50,8 @@ expect attr window title "Todos (1)"
 # The theme hole switches the window's tokens.
 expect attr window theme "surface=#ffffffff;text=#141414ff;muted=#787878ff;primary=#2864dcff"
 click #theme
-expect calls 9
+# The gated `Dvui.each` sees an unchanged list: no keys call, no item (was 9 ungated).
+expect calls 4
 expect attr window theme "surface=#18181cff;text=#e6e6e6ff;muted=#8c8c8cff;primary=#5a96ffff"
 click #theme
 click "button.remove" @0

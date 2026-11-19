@@ -1,0 +1,3 @@
+args "http://a.test"
+# A window step in the headless build: the runner says which build runs it.
+screenshot "x.png"

@@ -7,7 +7,7 @@ ok 8: route GET http://a.test/validate/invite?v=x 200 "ok" 150
 ok 9: route POST http://a.test/signup 201 "" 30
 ok 10: sim
 ok 12: type "row.field text_input" "al" @0 (5 hole calls, 1 tree ops)
-ok 13: fire "row.field text_input" focus "false" @0 (6 hole calls, 6 tree ops)
+ok 13: fire "row.field text_input" focus "false" @0 (1 hole calls, 6 tree ops)
   @0 t1 start [al]
   @0 t1 request GET http://a.test/validate/username?v=al
 ok 14: expect texts row.field "checking..." "" ""
@@ -20,7 +20,7 @@ ok 16: type "row.field text_input" "ali" @0 (5 hole calls, 4 tree ops)
 ok 17: expect texts row.field "" "" ""
 ok 18: expect running 0
 ok 19: advance 100
-ok 20: fire "row.field text_input" focus "false" @0 (6 hole calls, 5 tree ops)
+ok 20: fire "row.field text_input" focus "false" @0 (1 hole calls, 5 tree ops)
   @150 t2 start [ali]
   @150 t2 request GET http://a.test/validate/username?v=ali
 ok 21: advance 100
@@ -30,7 +30,7 @@ ok 21: advance 100
   @250 t2 write dropped (canceled)
   @250 t2 end (canceled)
 ok 22: expect texts row.field "ok" "" ""
-ok 25: click button (11 hole calls, 4 tree ops)
+ok 25: click button (1 hole calls, 4 tree ops)
   @250 t3 start [on click]
   @250 t3 write
   @250 t3 defer applied
@@ -39,7 +39,7 @@ ok 26: expect texts row.field "ok" "required" "required"
 ok 27: expect text column "okrequiredrequiredSubmitIdle"
 ok 29: type "row.field text_input" "a@b.c" @1 (5 hole calls, 2 tree ops)
 ok 30: type "row.field text_input" "x" @2 (5 hole calls, 2 tree ops)
-ok 31: click button (6 hole calls, 11 tree ops)
+ok 31: click button (1 hole calls, 11 tree ops)
   @250 t4 start [on click]
   @250 t5 start [a@b.c]
   @250 t6 start [x]

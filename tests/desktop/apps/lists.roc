@@ -83,27 +83,20 @@ shown = |filter, i|
 visible : Model -> List(Item)
 visible = |m| m.items.keep_if(|i| shown(m.filter, i))
 
-# The visible items. A write fills the visible places in order with the new visible
-# list (hidden items keep their places); extra items go to the end, missing ones drop
-# the last visible places. So a remove, a toggle and the core's take/put of an item for
-# an effectful handler (swap to the end, drop, append, swap back) all round-trip.
+# The visible items. A write puts the visible items back by key and drops the visible
+# items whose key is gone (a remove); hidden items keep their places. Enough for an
+# `each`: an item write keeps the visible list's length and order, also the core's
+# write-back of an item after an effectful handler (a task starter), which keeps the
+# item in its place (F1, docs/gpu/improve-A-model.md 4.1; the regression test is
+# tests/desktop/scripts/lists.txt).
 visible_lens : Lens(Model, List(Item))
-visible_lens = Lens.new(visible, |m, f| {
-	after = f(visible(m))
-	st = m.items.fold(
-		{ out: [], rest: after },
-		|acc, i|
-			if shown(m.filter, i) {
-				match acc.rest {
-					[next, .. as more] => { out: acc.out.append(next), rest: more }
-					_ => acc
-				}
-			} else {
-				{ out: acc.out.append(i), rest: acc.rest }
-			},
-	)
-	{ ..m, items: st.out.concat(st.rest) }
-})
+visible_lens = Lens.new(
+	visible,
+	|m, f| {
+		after = f(visible(m))
+		{ ..m, items: m.items.keep_oks(|i| if shown(m.filter, i) after.find_first(|a| a.id == i.id) else Ok(i)) }
+	},
+)
 
 rotate : Model -> Model
 rotate = |m|

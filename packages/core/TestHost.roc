@@ -22,6 +22,11 @@ Write : [Full, Quiet, Shape]
 # The origin of a handler's write: `up` is the scope of the list around its item.
 Origin : { up : Bool, write : Write }
 
+# The gate rule of a refresh (docs/gpu/improve-A-model.md, 1.4): the model
+# before the write, and whether gates apply. They apply after a full write,
+# in a block whose env did not change in this refresh (no enclosing item moved).
+Gating(s) : { old : s, on : Bool }
+
 # Attributes as mounted. Dynamic ones keep their last value.
 LAttr(s) := [
 	LStatic(Str, Str),
@@ -53,6 +58,9 @@ Live(s) := [
 	## Key hole, branches, template cache, current key, live branch.
 	LSwitch(Out.Text(s), (Str -> View(s)), List((Str, View(s))), Str, Live(s)),
 	LKeyed(Str, Live(s)),
+
+	## A gate and its live child (a list, or the part of a `focus_eq`).
+	LGate(Out.Diff(s), Live(s)),
 	LSub(Str, Str, Attr(s)),
 ]
 
@@ -132,7 +140,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	write : TestHost(s), (s -> s) -> TestHost(s)
 	write = |h, f| {
 		next = f(h.model)
-		(live, stats) = refresh(h.live, next, [], [], [], Full, { evals: 0, writes: 0 })
+		(live, stats) = refresh(h.live, next, [], [], [], Full, { old: h.model, on: Bool.True }, { evals: 0, writes: 0 })
 		{ view: h.view, model: next, live, stats }
 	}
 
@@ -239,6 +247,10 @@ mount = |node, model, env, path, st|
 			(lc, st1) = mount(c, model, env, path.append(Key(key)), st)
 			(LKeyed(key, lc), st1)
 		}
+		Gate(d, c) => {
+			(lc, st1) = mount(c, model, env, path, st)
+			(LGate(d, lc), st1)
+		}
 		Sub(kind, arg, k) => (LSub(kind, arg, k), st)
 	}
 
@@ -294,9 +306,9 @@ next_step = |path, origin| {
 	}
 }
 
-# `origin` is the scope path of the handler that wrote, `w` the kind of the write.
-refresh : Live(s), s, List(U64), List(Step), List(Step), Write, Stats -> (Live(s), Stats)
-refresh = |live, model, env, path, origin, w, st|
+# `origin` is the scope path of the handler that wrote, `w` the kind of the write, `g` the gate rule.
+refresh : Live(s), s, List(U64), List(Step), List(Step), Write, Gating(s), Stats -> (Live(s), Stats)
+refresh = |live, model, env, path, origin, w, g, st|
 	match live {
 		LText(_) | LSub(_, _, _) => (live, st)
 		LHole(f, old) => {
@@ -314,7 +326,7 @@ refresh = |live, model, env, path, origin, w, st|
 			(lcs2, st2) = lcs.fold(
 				([], st1),
 				|(acc, s1), c| {
-					(lc, s2) = refresh(c, model, env, path, origin, w, s1)
+					(lc, s2) = refresh(c, model, env, path, origin, w, g, s1)
 					(acc.append(lc), s2)
 				},
 			)
@@ -347,10 +359,10 @@ refresh = |live, model, env, path, origin, w, st|
 						ienv = env.append(acc.len())
 						ipath = path.append(Item(k))
 						if fan.contains(k) {
-							(li2, s2) = refresh(li, model, ienv, ipath, [], w, s1)
+							(li2, s2) = refresh(li, model, ienv, ipath, [], w, g, s1)
 							(acc.append((k, li2)), s2)
 						} else if hot == Ok(k) {
-							(li2, s2) = refresh(li, model, ienv, ipath, origin, w, s1)
+							(li2, s2) = refresh(li, model, ienv, ipath, origin, w, g, s1)
 							(acc.append((k, li2)), s2)
 						} else {
 							(acc.append((k, li)), s1)
@@ -359,7 +371,7 @@ refresh = |live, model, env, path, origin, w, st|
 				)
 				(LEach(keys, item, items, lsel2), st1)
 			} else {
-				refresh_each({ keys, item, lsel: lsel2, fan, hot, w }, olds, model, env, path, origin, st0)
+				refresh_each({ keys, item, lsel: lsel2, fan, hot, w, gate: Err(NoGate) }, olds, model, env, path, origin, g, st0)
 			}
 		}
 		LShow(f, tmpl, cur) => {
@@ -367,7 +379,7 @@ refresh = |live, model, env, path, origin, w, st|
 			st1 = { ..st, evals: st.evals + 1 }
 			match cur {
 				[lc] if on => {
-					(lc2, st2) = refresh(lc, model, env, path, origin, w, st1)
+					(lc2, st2) = refresh(lc, model, env, path, origin, w, g, st1)
 					(LShow(f, tmpl, [lc2]), st2)
 				}
 				[] if on => {
@@ -382,7 +394,7 @@ refresh = |live, model, env, path, origin, w, st|
 			key = Out.str(k, model, env)
 			st1 = { ..st, evals: st.evals + 1 }
 			if key == old_key {
-				(lc2, st2) = refresh(lc, model, env, path, origin, w, st1)
+				(lc2, st2) = refresh(lc, model, env, path, origin, w, g, st1)
 				(LSwitch(k, branch, cache, key, lc2), st2)
 			} else {
 				(tmpl, cache2) = match cache.find_first(|(ck, _)| ck == key) {
@@ -401,20 +413,55 @@ refresh = |live, model, env, path, origin, w, st|
 				# A sibling keyed scope wrote. The user states the lenses are disjoint.
 				Ok(Key(other)) if other != key => (live, st)
 				_ => {
-					(lc2, st1) = refresh(lc, model, env, path.append(Key(key)), origin, w, st)
+					(lc2, st1) = refresh(lc, model, env, path.append(Key(key)), origin, w, g, st)
 					(LKeyed(key, lc2), st1)
+				}
+			}
+		LGate(d, lc) =>
+			if !g.on {
+				(lc2, st1) = refresh(lc, model, env, path, origin, w, g, st)
+				(LGate(d, lc2), st1)
+			} else if d(g.old, model, env, 0, []).is_empty() {
+				# The part is equal to its old value: nothing in it changed.
+				(live, st)
+			} else {
+				match lc {
+					LEach(keys, item, olds, NoSel) => {
+						hot = match next_step(path, origin) {
+							Ok(Item(k)) => Ok(k)
+							_ => Err(All)
+						}
+						(lc2, st1) = refresh_each({ keys, item, lsel: NoSel, fan: [], hot, w, gate: Ok(d) }, olds, model, env, path, origin, g, st)
+						(LGate(d, lc2), st1)
+					}
+					_ => {
+						(lc2, st1) = refresh(lc, model, env, path, origin, w, g, st)
+						(LGate(d, lc2), st1)
+					}
 				}
 			}
 	}
 
 # An `each` in a refresh: hot item key (or all), selection, the selected keys that changed, and the write kind.
-EachRefresh(s) : { keys : Out.Keys(s), item : View(s), lsel : LSel(s), fan : List(Str), hot : Try(Str, [All]), w : Write }
+# `gate`: the gate of a gated list whose part changed.
+EachRefresh(s) : { keys : Out.Keys(s), item : View(s), lsel : LSel(s), fan : List(Str), hot : Try(Str, [All]), w : Write, gate : Try(Out.Diff(s), [NoGate]) }
 
 # Keyed reconcile of an `each`, then refresh of the items the rule selects.
-refresh_each : EachRefresh(s), List((Str, Live(s))), s, List(U64), List(Step), List(Step), Stats -> (Live(s), Stats)
-refresh_each = |e, olds, model, env, path, origin, st| {
+refresh_each : EachRefresh(s), List((Str, Live(s))), s, List(U64), List(Step), List(Step), Gating(s), Stats -> (Live(s), Stats)
+refresh_each = |e, olds, model, env, path, origin, g, st| {
 	ks = Out.keys(e.keys, model, env)
 	old_at = olds.fold({ d: Dict.empty(), i: 0 }, |acc, (k, _)| { d: acc.d.insert(k, acc.i), i: acc.i + 1 }).d
+	# A gated list after a write from outside its items: which kept items
+	# changed. After an item write the other items cannot have changed (4.6).
+	mask = match e.gate {
+		Ok(d) if e.hot == Err(All) => Ok(d(g.old, model, env, 0, ks.map(|k| old_at.get(k) ?? U64.highest)))
+		_ => Err(NoGate)
+	}
+	changed = |n|
+		match mask {
+			Ok(bits) => bits.get(n) ?? Bool.True
+			Err(_) => Bool.True
+		}
 	new_set = ks.fold(Dict.empty(), |d, k| d.insert(k, {}))
 	removed = olds.keep_if(|(k, _)| new_set.get(k).is_err()).len()
 	(items, kept, st1) = ks.fold(
@@ -428,12 +475,14 @@ refresh_each = |e, olds, model, env, path, origin, st| {
 						Ok((_, x)) => x
 						Err(_) => crash "bad old index"
 					}
+					# A moved item reads with a new env: gates in it do not apply.
+					ig = if (oi == acc.len()) g else { ..g, on: Bool.False }
 					if e.fan.contains(k) {
-						(li2, s2) = refresh(li, model, ienv, ipath, [], e.w, s1)
+						(li2, s2) = refresh(li, model, ienv, ipath, [], e.w, ig, s1)
 						(acc.append((k, li2)), ks1.append(oi), s2)
-					} else if e.hot == Ok(k) or (e.hot == Err(All) and e.w != Shape) {
+					} else if e.hot == Ok(k) or (e.hot == Err(All) and e.w != Shape and changed(acc.len())) {
 						# A shape write did not change the kept items.
-						(li2, s2) = refresh(li, model, ienv, ipath, origin, e.w, s1)
+						(li2, s2) = refresh(li, model, ienv, ipath, origin, e.w, ig, s1)
 						(acc.append((k, li2)), ks1.append(oi), s2)
 					} else {
 						(acc.append((k, li)), ks1.append(oi), s1)
@@ -496,7 +545,7 @@ print = |live|
 		}
 		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, print(li)))
 		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, print(c)))
-		LSwitch(_, _, _, _, lc) | LKeyed(_, lc) => print(lc)
+		LSwitch(_, _, _, _, lc) | LKeyed(_, lc) | LGate(_, lc) => print(lc)
 		LSub(_, _, _) => ""
 	}
 
@@ -508,7 +557,7 @@ task_list = |live|
 		LEl(_, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_list(c)))
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(task_list(li)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(task_list(c)))
-		LSwitch(_, _, _, _, lc) | LKeyed(_, lc) => task_list(lc)
+		LSwitch(_, _, _, _, lc) | LKeyed(_, lc) | LGate(_, lc) => task_list(lc)
 	}
 
 # ---- handlers and selectors ----
@@ -563,7 +612,7 @@ walk = |live, env, path, chain, acc|
 		LEach(_, _, items, _) =>
 			items.fold({ w: acc, i: 0 }, |st, (k, li)| { w: walk(li, env.append(st.i), path.append(Item(k)), chain, st.w), i: st.i + 1 }).w
 		LShow(_, _, cur) => cur.fold(acc, |a2, c| walk(c, env, path, chain, a2))
-		LSwitch(_, _, _, _, lc) => walk(lc, env, path, chain, acc)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) => walk(lc, env, path, chain, acc)
 		LKeyed(key, lc) => walk(lc, env, path.append(Key(key)), chain, acc)
 		LSub(kind, arg, a) => {
 			event = if (kind == "window") arg else kind
@@ -588,7 +637,7 @@ elems = |live, chain|
 		}
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(elems(li, chain)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(elems(c, chain)))
-		LSwitch(_, _, _, _, lc) | LKeyed(_, lc) => elems(lc, chain)
+		LSwitch(_, _, _, _, lc) | LKeyed(_, lc) | LGate(_, lc) => elems(lc, chain)
 		LSub(kind, _, _) => [chain.append({ tag: kind, id: "", classes: [] })]
 	}
 
@@ -689,7 +738,7 @@ refresh_all = |h, model, es| {
 	# Quiet (shape) only when all handlers are quiet (shape) and write at the same scope.
 	same = |w| es.all(|e| e.write == w and e.path == origin)
 	w = if (same(Quiet)) Quiet else if (same(Shape)) Shape else Full
-	(live, stats) = refresh(h.live, model, [], [], origin, w, { evals: 0, writes: 0 })
+	(live, stats) = refresh(h.live, model, [], [], origin, w, { old: h.model, on: w == Full }, { evals: 0, writes: 0 })
 	{ view: h.view, model, live, stats }
 }
 

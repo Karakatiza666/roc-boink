@@ -129,7 +129,7 @@ A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for
 | Read hole | `\|s, env, d\| f(get(s, env, d), env, d + step)` | `lift_text` `packages/html/Html.roc:485` |
 | Handler | `\|s, env, d, ev\| over(s, env, d, \|a\| k(a, env, d + step, ev))` | `lift_fn` `:492` |
 | Reply | Same as a handler | `lift_reply` `:495` |
-| Handler with `Ctx` | `take!` the part out, run, `put` it back. In an `each`, `take!` swaps the item to the end and drops it, so the item is unique during the handler | `lift_act_with` `:501`, `item_take` `:409` |
+| Handler with `Ctx` | `take!` the part, run, `put` it back. In an `each`, the item stays in its place (`item_read`, `item_write`), so any lawful lens round-trips; the item is shared during the handler, so a handler that changes it copies the parts it writes (4.7, lens laws) | `lift_act_with`, `item_read` (`packages/core/Lift.roc`) |
 | Tree | Map over nodes, one time | `lift` `:538`, `lift_attr` `:514` |
 | `each` index write | `update_at` crashes on a stale index, so nothing keeps the old list for a fallback | `update_at` `:475` |
 
@@ -197,10 +197,12 @@ A handler runs in a block. Its env is the write origin. After the write:
 | Kept items of an `each` after a shape write | Only the item on the origin path. The keys call and the reconcile run: new items mount, gone items go, kept items move | A shape handler changes no item that stays in a list (checked, 4.7) |
 | Items of an `each_sel` with the old or the new selected key | Yes, fully | Their `selected()` changed. The selected key hole is called one time for each refresh of the slot |
 | All items of an `each_shared` when the fingerprint of the shared state changed, after any write | Yes, fully | The items read the shared state (`docs/SHPADOINKLE_SHARED_STATE.md`). The fingerprint hole is called one time for each refresh of the slot |
+| A gated `each` (`each_eq`, `Dvui.each`) after a full write | None when the list is `==` to its old value: no keys call. Otherwise the keys call and the reconcile run, and a kept item refreshes only when it is not `==` to its old value (or it is on the origin path) | The host keeps the model from before the write and calls the gate (`Out.Diff`). Not in an item that moved in this refresh (its env changed); quiet and shape writes keep their rules. docs/gpu/improve-A-model.md 1.4 |
+| A gated part (`focus_eq`, `Dvui.focus`) after a full write | Only when its part is not `==` to its old value | As for a gated `each` |
 
 Refresh of a hole: call it, compare with the cell, write the DOM only when the value changed. Refresh of an `each`: call the keys hole, reconcile by key with LIS, mount new items, remove old items, then refresh the items the rule selects.
 
-Handler mode (`Attr.On(event, mode, f)`): bit 1 "up" (the origin is the scope of the list around the item: `on_list`, `on_select`), bit 2 "quiet", bit 4 "shape". The handlers of one element for one event are quiet (shape) only when all are quiet (shape) with the same origin (`platforms/shpadoinkle/host/compile.zig:315`, `packages/core/TestHost.roc:663`). They run in order, then one refresh. The host keeps the kind of the write in `WRITE` (`platforms/shpadoinkle/host/host.zig:619`); `reconcile` skips a kept item of a shape write at `:720`.
+Handler mode (`Attr.On(event, mode, f)`): bit 1 "up" (the origin is the scope of the list around the item: `on_list`, `on_select`), bit 2 "quiet", bit 4 "shape". The hints `.quiet()` and `.keeps_items()` set bits 2 and 4 on any handler (`Attr.quiet`, `Attr.keeps_items`): `on_input(f).quiet()` is `on_input_at`, `on_click(f).keeps_items()` is `on_click_shape`. With gated lists they are needed only for very large lists. The handlers of one element for one event are quiet (shape) only when all are quiet (shape) with the same origin (`platforms/shpadoinkle/host/compile.zig:315`, `packages/core/TestHost.roc:663`). They run in order, then one refresh. The host keeps the kind of the write in `WRITE` (`platforms/shpadoinkle/host/host.zig:619`); `reconcile` skips a kept item of a shape write at `:720`.
 
 | Write | Origin | Kind | Holes called: TodoMVC (100 todos) or jsbench (1,000 rows) |
 |---|---|---|---|
@@ -228,6 +230,8 @@ How a root write that changes a list avoids a refresh of all items. Options:
 |---|---|---|
 | Handlers and replies do not capture the model or a part of it | A capture keeps the old part alive, so the next write to it copies (4.8) | The model comes as an argument. Check host: model capture check at any depth (6.7) |
 | Lenses use `over` | `get` then `set` copies | The `Lens` type has no `set` |
+| Lenses keep the lens laws (below) | Holes read what handlers wrote; an effectful item handler writes its item back through the lens | Documented (`packages/core/Lens.roc`). A gate that misses a change is reported by the check host (below) |
+| A gated part's `==` sees every change its view shows | A gate skips an equal part. `==` says `0.0 == -0.0`, but `to_str` prints `"0"` and `"-0"` (F2), so such an item keeps its old text | Check host: `verify` after a refresh that skipped a part by its gate (`Why.gate`). Use the ungated `each`/`focus` (`Dvui.each_any`/`focus_any`) where signed zero shows |
 | An item of an `each_sel` cannot change the selection | The host refreshes items by the selected key | Types: `Html.Sel` is opaque; `on_click_select` is a type error outside an `each_sel` item |
 | An item reply writes only its item | Reply typing through `focus` and `each` | Types (`tests/unit/CtxTyping.roc`) |
 | Keys of an `each` are unique among siblings | Reconcile matches by key | Check host: `dbgKeys` (`platforms/shpadoinkle/host/host.zig:1408`) |
@@ -248,6 +252,18 @@ A broken promise is one line in `app.promises`, only in check mode, only in the 
 | Nesting | `broken promise: html nesting: at div > div > p, the view has <div>, the HTML parser gives nothing. ...` |
 
 `examples/promises.roc` breaks each promise on purpose; `tests/e2e/promises_test.roc` wants the exact line for each, and none after a correct update. Capture buttons (`waiting`, `promises.roc:54`): `item`, `nested`, `string` and `task` hold a deep part (one line each); `copy` (a new string built from an item) and `constant` (a top-level constant) give no line; rows 0 and 1 share a string inside the model. `Browser.law!` (`tests/e2e/Browser.roc:29`) and `TodoPage.close!` fail on any line, so every browser test of a correct app checks that no promise is broken.
+
+**Lens laws.** `focus`, `each` and their gates rely on them; nothing checks them at run time.
+
+| Law | Statement | Needed by |
+|---|---|---|
+| get-over | `lens.read(lens.modify(s, f)) == f(lens.read(s))` | every hole reads what a handler wrote |
+| over-identity | `lens.modify(s, \|a\| a) == s` | a scope that writes nothing changes nothing; an effectful item handler (a task starter) writes its item back unchanged |
+| over-over | `lens.modify(lens.modify(s, f), g) == lens.modify(s, \|a\| g(f(a)))` | replies and task writes compose |
+| in place | `over` passes `f` a part that is unique when `s` is (never get-then-set) | performance only (4.8) |
+| filtered lenses | get-over holds for writes that keep the filter true of kept items; an item that stops matching leaves the view (intended) | a filtered `each` |
+
+An effectful (`With`) item handler reads its item in place and writes it back with `update_at` (`Lift.item_read`, `item_write`), so the list keeps its length and order through the lens and any lawful lens round-trips, a filtered one too. Until 2026-11-20 the core took the item out of the list (swap to the end, drop, append, swap back); no stateless filtered setter round-trips that protocol, and the positional setter of `tests/desktop/apps/lists.roc` moved a hidden item after the last visible one (F1, docs/gpu/improve-A-model.md 4.1). A filtered setter now only needs to put the visible items back by key and drop the visible keys that are gone.
 
 ### 4.8 Why blocks, not a virtual DOM
 
@@ -805,7 +821,7 @@ Run of 2026-10-12 on the working tree after the size work (7.2). "before" is the
 
 Cost of the deep capture check (6.7): `stress_test` 13.0 s before, 12.8 s and 12.7 s after (the whole test with its compile; no change in the noise). The walk runs in `stress` and `copies` (checked with a temporary host that told each walk). No app gets a capture line.
 
-`examples/copies.roc` has lists of 50,000 numbers (400 KB). `tests/e2e/copies_test.roc` wants `stat_write` below 4 KB after a root handler, a `focus` handler, an item handler, an item handler with a `Ctx`, an item reply, `on_click_at`, an `Html.Sel` item write and a select. What made copies before, and is gone: the old list kept for a fallback in the `each` zoom, `_ => a` in a handler fallback, a `Ctx` handler that read the part and then wrote it with `over`, a `take!` that gave a tuple (a destructured tuple keeps its fields shared), and field access in `sel_map` (`packages/html/Html.roc:435`).
+`examples/copies.roc` has lists of 50,000 numbers (400 KB). `tests/e2e/copies_test.roc` wants `stat_write` below 4 KB after a root handler, a `focus` handler, an item handler, an item reply, `on_click_at`, an `Html.Sel` item write and a select. What made copies before, and is gone: the old list kept for a fallback in the `each` zoom, `_ => a` in a handler fallback, a `Ctx` handler that read the part and then wrote it with `over`, a `take!` that gave a tuple (a destructured tuple keeps its fields shared), and field access in `sel_map` (`packages/html/Html.roc:435`). An item handler with a `Ctx` (and an `Html.Sel` item handler with a `Ctx`) copies the one list of the item it writes, 400 KB, and the test wants exactly that: since 2026-11-20 the item stays in the list while such a handler runs, so that filtered lenses round-trip (4.7, F1); before, the item left the list and was unique.
 
 ## 8. Risks and open issues
 
