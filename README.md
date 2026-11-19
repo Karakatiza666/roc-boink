@@ -116,10 +116,10 @@ Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsb
 
 | File | Content |
 |---|---|
-| `<hash>.tar.zst` (4 files) | `shpadoinkle`, `shpadoinkle-html`, `shpadoinkle-signals` (the platform with the release host) and `shpadoinkle-signals-check` (the platform with the check host and the render law check). `urls.txt` says which is which |
+| `<hash>.tar.zst` (6 files) | `shpadoinkle`, `shpadoinkle-html`, `shpadoinkle-signals` (the platform with the release host), `shpadoinkle-signals-check` (the platform with the check host and the render law check), and `shpadoinkle-signals-gates` and `shpadoinkle-signals-gates-check` (the same two with the gate engine of `Html.each_eq` and `focus_eq` in the host; the other two refresh a gated scope as an ungated one, and the engine costs about 2.5 KB). `urls.txt` says which is which |
 | `urls.txt` | One line per bundle: release name, then URL |
 | `header.roc` | An app header with the release platform and both packages |
-| `runtime.js` | The browser runtime. The same file is in both platform bundles, in `www/` |
+| `runtime.js` | The browser runtime. The same file is in every platform bundle, in `www/` |
 
 A bundle file name is the hash of its content (Roc checks it), so the release names are only in `urls.txt`. `shpadoinkle-html` and the platforms hold the URL of `shpadoinkle`. So the script bundles `shpadoinkle` first and puts its URL in the others. `roc bundle` downloads the URL dependencies of a package to check them, so the script serves `dist/<version>/` on a local port (8799, or `RELEASE_PORT`) while it runs, and Roc then finds `shpadoinkle` in its cache by hash. Upload all files of `dist/<version>/` to the release URL (default `https://github.com/Karakatiza666/roc-shpadoinkle/releases/download/<version>`).
 

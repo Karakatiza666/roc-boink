@@ -14,6 +14,11 @@ const keyed = @import("keyed.zig");
 const compile = @import("compile.zig");
 /// The debug check of the conventions (docs 6.7). False in the release host.
 const DEBUG = @import("shp_options").debug;
+/// The gate engine (`Lift.each_eq`, `focus_eq`): only in the gates hosts (platforms/shpadoinkle/
+/// gates.roc). The default hosts compile a gate as its child, so a gated scope refreshes as an
+/// ungated one, and carry none of the code below (docs/gpu/DESIGN.md, "Batch 1: size and copy
+/// follow-up").
+const GATES = @import("shp_options").gates;
 
 comptime {
     _ = lib.exports;
@@ -100,7 +105,7 @@ inline fn slice(s: *const RocStr) []const u8 {
 fn strOf(s: *const RocStr) []const u8 {
     return slice(s);
 }
-const Compiler = compile.Compiler(Op, RocStr, Callable, strOf);
+const Compiler = compile.Compiler(Op, RocStr, Callable, strOf, GATES);
 const Tmpl = Compiler.Template;
 const Hole = Compiler.Hole;
 const Slot = Compiler.Slot;
@@ -120,7 +125,9 @@ const TInfo = struct {
 var TMPLS: std.ArrayList(TInfo) = .empty;
 
 fn addTemplate(_: *anyopaque, t: Tmpl) std.mem.Allocator.Error!u32 {
-    for (t.slots) |sl| HAS_GATE = HAS_GATE or sl.gated;
+    if (GATES) for (t.slots) |sl| {
+        HAS_GATE = HAS_GATE or sl.gated;
+    };
     const p = try gpa.create(Tmpl);
     p.* = t;
     try TMPLS.append(gpa, .{ .t = p });
@@ -521,7 +528,7 @@ fn mountSlot(i: u32, si: u32) void {
             appendKid(i, si, mountBlock(ct, i, .part, "", 0, anchor));
         },
         SLOT_KEYED => appendKid(i, si, mountBlock(childTemplate(i, sl), i, .keyed, slice(sl.key), 0, anchor)),
-        SLOT_GATE => appendKid(i, si, mountBlock(childTemplate(i, sl), i, .part, "", 0, anchor)),
+        SLOT_GATE => if (GATES) appendKid(i, si, mountBlock(childTemplate(i, sl), i, .part, "", 0, anchor)),
         else => {},
     }
 }
@@ -577,7 +584,7 @@ fn refreshBlock(i: u32, on: ?u32) void {
     defer if (item) envPop();
     // A moved item reads with a new env: a gate compares the old model with the
     // same env, so no gate in it applies.
-    const moved = item and blk(i).moved == EPOCH;
+    const moved = GATES and item and blk(i).moved == EPOCH;
     if (moved) GATE_OFF += 1;
     defer if (moved) {
         GATE_OFF -= 1;
@@ -632,7 +639,7 @@ fn refreshSlot(i: u32, si: u32, on: ?u32) void {
             }
             refreshBlock(kid, childOn(on, .keyed, key));
         },
-        SLOT_GATE => {
+        SLOT_GATE => if (GATES) {
             const kid = blk(i).slots[si].kids.items[0];
             if (gateOn() and partEqual(sl.diff)) {
                 gateSkip(kid);
@@ -662,20 +669,20 @@ var GATE_OFF: u32 = 0;
 
 /// Before a write: keep the model as it is, when a gate can use it.
 noinline fn keepBefore(full: bool) void {
-    if (!full or !HAS_GATE or BEFORE != 0) return;
+    if (!GATES or !full or !HAS_GATE or BEFORE != 0) return;
     mem.incref(MODEL);
     BEFORE = MODEL;
 }
 
 noinline fn dropBefore() void {
-    if (BEFORE == 0) return;
+    if (!GATES or BEFORE == 0) return;
     const b = BEFORE;
     BEFORE = 0;
     abi.roc_drop_model(@ptrFromInt(b));
 }
 
 fn gateOn() bool {
-    return BEFORE != 0 and WRITE == .full and GATE_OFF == 0;
+    return GATES and BEFORE != 0 and WRITE == .full and GATE_OFF == 0;
 }
 
 /// Call gate `f` with the model before and after the write, the env and `map`
@@ -699,7 +706,7 @@ fn partEqual(f: Callable) bool {
 
 /// A gate skipped block `i`: the debug check verifies it.
 fn gateSkip(i: u32) void {
-    if (!DEBUG) return;
+    if (!DEBUG or !GATES) return;
     blk(i).skipped = EPOCH;
     DBG_SKIP = true;
 }
@@ -764,7 +771,7 @@ fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
         }
         return;
     }
-    const gated = sl.gated and gateOn();
+    const gated = GATES and sl.gated and gateOn();
     if (gated and partEqual(sl.diff)) {
         // The list is equal to its old value: no keys call, no item visited.
         for (blk(i).slots[si].kids.items) |id| gateSkip(id);
@@ -812,7 +819,7 @@ fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
             id = mountBlock(ct, i, .item, new_keys[k], @intCast(k), before);
         } else {
             id = old[m];
-            if (blk(id).index != k) blk(id).moved = EPOCH;
+            if (GATES and blk(id).index != k) blk(id).moved = EPOCH;
             blk(id).index = @intCast(k);
             if (!plan.stay[k]) {
                 ops.op(ops.MOVE);
@@ -1287,7 +1294,7 @@ fn refreshAll(write: Write) void {
     WRITE = write;
     defer WRITE = .full;
     if (DEBUG) DBG_SKIP = false;
-    GATE_OFF = 0;
+    if (GATES) GATE_OFF = 0;
     refreshBlock(0, 0);
     dropBefore();
     STAT_OPS = ops.count();
@@ -1567,7 +1574,7 @@ fn stale(why: Why, what: []const u8, old: []const u8, new: []const u8) void {
             sayQ(k);
             say(" that stays in an each: ");
         },
-        .gate => {
+        .gate => if (GATES) {
             say("gate: after the ");
             sayQ(DBG_EVENT);
             say(" write an each item or a focus part was == to its old value, so it was not refreshed, but ");
@@ -1580,7 +1587,7 @@ fn stale(why: Why, what: []const u8, old: []const u8, new: []const u8) void {
     say(" to ");
     sayQ(new);
     // An `==` that misses a change: 0.0 and -0.0, or a lens that breaks its laws.
-    if (why == .gate) say(" (0.0 vs -0.0? use each or focus there; or a lens that breaks the lens laws)");
+    if (GATES and why == .gate) say(" (0.0 vs -0.0? use each or focus there; or a lens that breaks the lens laws)");
     say("\n");
 }
 
@@ -1593,7 +1600,7 @@ fn verify() void {
 }
 
 fn verifyBlock(i: u32, on: ?u32, why0: Why) void {
-    const why: Why = if (why0 == .none and blk(i).skipped == EPOCH) .gate else why0;
+    const why: Why = if (GATES and why0 == .none and blk(i).skipped == EPOCH) .gate else why0;
     const t = tmpl(blk(i).tmpl);
     const item = blk(i).kind == .item;
     if (item) envPush(blk(i).index);
@@ -1667,7 +1674,7 @@ fn verifySlot(i: u32, si: usize, sl: *const Slot, on: ?u32, why: Why) void {
             }
             verifyBlock(st.kids.items[0], childOn(on, .keyed, key), kwhy);
         },
-        SLOT_GATE => verifyBlock(st.kids.items[0], on, why),
+        SLOT_GATE => if (GATES) verifyBlock(st.kids.items[0], on, why),
         else => {},
     }
 }

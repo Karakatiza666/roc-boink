@@ -1,0 +1,14 @@
+# Status styles (tests/desktop/apps/styled.roc, the Dvui rework) through DVUI. Regenerate
+# the goldens after an intended change with SHP_GOLDEN_WRITE=1, then review the diff.
+# Disabled: #go draws its `disabled:` look (control fill, muted text), not grayed; #plain is
+# grayed (alpha); #mark has its custom token fill.
+expect attr #go disabled ""
+expect styles "../goldens/styled-disabled.styles"
+# Enabled: the base look (primary fill, primary text).
+toggle #on
+expect styles "../goldens/styled-enabled.styles"
+# A click flips the hole to `Default`: "" clears the fill.
+click #go
+expect styles "../goldens/styled-unmarked.styles"
+expect restyled 1
+expect law

@@ -8,6 +8,7 @@ import core.Io
 import core.Ctx
 import core.View
 import dvui.Dvui
+import pf.Args
 import pf.Task
 import core.TestHost
 
@@ -26,18 +27,10 @@ regions = ["eu", "us", "asia", "africa", "oceania"]
 ## The first argument is the base URL of the sources (tests point it at a
 ## local server).
 init! : Str, Ctx(Model) => Model
-init! = |args, _ctx| init(arg_or(args, "https://stats.example.com"))
+init! = |args, _ctx| init(Args.first_or(args, "https://stats.example.com"))
 
 init : Str -> Model
 init = |base| { panels: regions.map(|r| { url: "${base}/${r}", state: Waiting }), total: "", round: 0 }
-
-## The first command-line argument, or `default`.
-arg_or : Str, Str -> Str
-arg_or = |args, default|
-	match args.split_on("\n") {
-		[first, ..] if first != "" => first
-		_ => default
-	}
 
 set_state : Model, Str, State -> Model
 set_state = |m, url, state| { ..m, panels: m.panels.map(|p| if (p.url == url) { ..p, state } else p) }
@@ -92,16 +85,12 @@ view =
 					# Keyed by the round: a new round cancels the running load and starts one.
 					Dvui.task_of(|m| m.round.to_str(), |_, io| load_all!(io)),
 					Dvui.button([Dvui.id("reload"), Dvui.on_click(|m| { ..m, round: m.round + 1 })], [Dvui.text("Reload")]),
-					lines(|m| m.panels.map(line)),
+					Dvui.lines(|m| m.panels.map(line)),
 					Dvui.text_of(|m| m.total),
 				],
 			),
 		],
 	)
-
-## A list of lines, one text.
-lines : (s -> List(Str)) -> View(s)
-lines = |f| Dvui.label([Dvui.wrap(Words)], [Dvui.text_of(|m| Str.join_with(f(m), "\n"))])
 
 # One load round runs, keyed by the round; "Reload" replaces it.
 expect {

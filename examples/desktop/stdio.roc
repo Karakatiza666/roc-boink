@@ -42,13 +42,9 @@ view =
 				[Dvui.pad(16), Dvui.gap(8)],
 				[
 					Dvui.task("stdin", stdin!),
-					lines(|m| m.lines),
+					Dvui.lines(|m| m.lines),
 					Dvui.text_of(|m| if (m.eof) "end of input" else ""),
 				],
 			),
 		],
 	)
-
-## A list of lines, one text.
-lines : (s -> List(Str)) -> View(s)
-lines = |f| Dvui.label([Dvui.wrap(Words)], [Dvui.text_of(|m| Str.join_with(f(m), "\n"))])

@@ -5,33 +5,29 @@ app [Model, init!, view] {
 }
 
 import dvui.Dvui
+import dvui.Style
+import dvui.Theme
+import pf.Args
 import core.View
 import core.Ctx
+import core.Io
 
 # A sign-up form: text inputs, a slider, a select, a checkbox, a button
-# disabled until the form is valid, and a handler that posts with
-# `ctx.post!` (on this platform the reply effect runs as a task).
+# disabled until the form is valid and styled per status from theme roles,
+# and a click that writes "sending" and starts the post (`on_click_run`).
 Model : { api : Str, name : Str, email : Str, age : F64, country : Str, agree : Bool, status : Str }
 
 ## The first argument is the API base URL (tests point it at a local server).
 init! : Str, Ctx(Model) => Model
-init! = |args, _ctx| { api: arg_or(args, "https://api.example.com"), name: "", email: "", age: 30, country: "ua", agree: Bool.False, status: "" }
-
-## The first command-line argument, or `default`.
-arg_or : Str, Str -> Str
-arg_or = |args, default|
-	match args.split_on("\n") {
-		[first, ..] if first != "" => first
-		_ => default
-	}
+init! = |args, _ctx| { api: Args.first_or(args, "https://api.example.com"), name: "", email: "", age: 30, country: "ua", agree: Bool.False, status: "" }
 
 view : View(Model)
 view =
 	Dvui.window(
-		[Dvui.title("Sign up"), Dvui.size(420, 520)],
+		[Dvui.title("Sign up"), Dvui.size(420, 520), Dvui.theme(Theme.light)],
 		[
 			Dvui.column(
-				[Dvui.pad(24), Dvui.gap(12), Dvui.width(Px(360))],
+				[Dvui.pad(24).gap(12).width(Px(360))],
 				[
 					field("Name", Dvui.text_input([Dvui.id("name"), Dvui.value_of(|m| m.name), Dvui.on_input(|v, m| { ..m, name: v })])),
 					field("Email", Dvui.text_input([Dvui.id("email"), Dvui.value_of(|m| m.email), Dvui.on_input(|v, m| { ..m, email: v })])),
@@ -57,11 +53,9 @@ view =
 					Dvui.button(
 						[
 							Dvui.id("submit"),
-							Dvui.bg(Token("primary")),
-							Dvui.radius(6),
-							Dvui.pressed(Dvui.bg(Token("primary_dark"))),
+							Dvui.styled(primary),
 							Dvui.disabled_of(|m| !valid(m)),
-							Dvui.on_click_with(submit!),
+							Dvui.on_click_run(|m| { ..m, status: "sending" }, submit!),
 						],
 						[Dvui.text("Sign up")],
 					),
@@ -70,6 +64,23 @@ view =
 			),
 		],
 	)
+
+## A themed primary button: base, hover, press and disabled from one function.
+primary : Style.Status -> Style
+primary = |st|
+	Style.new
+		.radius(6)
+		.fg(if st.disabled Token(TextMuted) else Token(PrimaryText))
+		.bg(
+			if st.disabled
+				Token(Control)
+			else if st.pressed
+				Token(PrimaryStrong)
+			else if st.hovered
+				Token(PrimaryWeak)
+			else
+				Token(Primary),
+		)
 
 field : Str, View(Model) -> View(Model)
 field = |caption, input| Dvui.column([Dvui.gap(4)], [Dvui.label([Dvui.font_size(12), Dvui.weight(Bold)], [Dvui.text(caption)]), input])
@@ -80,19 +91,18 @@ valid_email = |e| e.contains("@") and e.contains(".")
 valid : Model -> Bool
 valid = |m| m.name.trim() != "" and valid_email(m.email) and m.agree
 
-# The request goes out; its reply writes the status later.
-submit! : Model, Ctx(Model) => Model
-submit! = |m, ctx| {
+# The request goes out; its reply writes the status. The task belongs to the
+# button's block and sees the "sending" write.
+submit! : Io(Model) => Try({}, [Canceled])
+submit! = |io| {
+	m = io.read!(|x| x)
 	body = "{\"name\":\"${m.name}\",\"email\":\"${m.email}\",\"country\":\"${m.country}\"}"
-	ctx.post!(
-		"${m.api}/signup",
-		body.to_utf8(),
-		|r|
-			|s|
-				match r {
-					Ok(resp) => { ..s, status: "sent: ${resp.status.to_str()}" }
-					Err(_) => { ..s, status: "network error" }
-				},
-	)
-	{ ..m, status: "sending" }
+	status =
+		match io.request!({ url: "${m.api}/signup", method: "POST", body: body.to_utf8() }) {
+			Ok(resp) => "sent: ${resp.status.to_str()}"
+			Err(Canceled) => return Err(Canceled)
+			Err(_) => "network error"
+		}
+	io.write!(|s| { ..s, status })
+	Ok({})
 }

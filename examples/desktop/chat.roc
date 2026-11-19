@@ -9,6 +9,7 @@ import core.Io
 import core.Ctx
 import core.View
 import dvui.Dvui
+import pf.Args
 import pf.Task
 import pf.WebSocket
 import ws.Ws
@@ -34,15 +35,7 @@ Model : {
 ## The first argument is the chat server's base URL (tests point it at a
 ## local server); the sockets are on the same host.
 init! : Str, Ctx(Model) => Model
-init! = |args, _ctx| { api: arg_or(args, "https://chat.example.com"), messages: [], draft: "", typing: [], me_typing: Bool.False, status: "connecting", chat: Offline, presence: Offline }
-
-## The first command-line argument, or `default`.
-arg_or : Str, Str -> Str
-arg_or = |args, default|
-	match args.split_on("\n") {
-		[first, ..] if first != "" => first
-		_ => default
-	}
+init! = |args, _ctx| { api: Args.first_or(args, "https://chat.example.com"), messages: [], draft: "", typing: [], me_typing: Bool.False, status: "connecting", chat: Offline, presence: Offline }
 
 ## The WebSocket URL of an HTTP base URL: `https:` becomes `wss:`, `http:` `ws:`.
 ws_base : Str -> Str
@@ -220,7 +213,7 @@ view =
 					Dvui.task("chat socket", chat_socket!),
 					Dvui.task("presence socket", presence_socket!),
 					Dvui.text_of(|m| m.status),
-					lines(|m| m.messages),
+					Dvui.lines(|m| m.messages),
 					Dvui.text_of(typing_line),
 					Dvui.row(
 						[Dvui.gap(8)],
@@ -240,10 +233,6 @@ _echo_once! = |conn| {
 	(conn2, msg) = (WebSocket.ops.receive!)(conn)?
 	(WebSocket.ops.send!)(conn2, msg)
 }
-
-## A list of lines, one text.
-lines : (s -> List(Str)) -> View(s)
-lines = |f| Dvui.label([Dvui.wrap(Words)], [Dvui.text_of(|m| Str.join_with(f(m), "\n"))])
 
 # The three tasks run for the life of the screen.
 expect {

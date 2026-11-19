@@ -17,7 +17,9 @@
 //!   so a button inside a clickable row takes the press.
 //! - **Disabled** (`disabled_of`): DVUI has none; the host grays the widget (a button
 //!   by DVUI's `grayed`, others at half alpha), takes it out of the tab order and
-//!   drops its results.
+//!   drops its results. A node with `disabled:` props is not grayed: those props are
+//!   its disabled look, over every other state, and its hover, press and focus
+//!   colors are off while it is disabled.
 //! - **Text entry sync** (6.11, `syncValue`): the entry edits the node's `edit` buffer;
 //!   a changed `value` cell is spliced in before `processEvents` (common prefix and
 //!   suffix kept, caret mapped), and the splice is never echoed as `input`.
@@ -36,6 +38,7 @@
 //! window's `theme` (parsed once per walk of the window), then against the well-known
 //! fields of the DVUI theme. The first window's tokens also become the DVUI theme
 //! (`buildTheme`), so built-in widgets match. `hover:`/`pressed:`/`focused:` props:
+//! (and `disabled:`, applied in `options` over everything while disabled):
 //! containers use last frame's host state (focus means focus within); buttons use
 //! DVUI's hover/press colors and their own focus; entries use last frame's focus.
 const std = @import("std");
@@ -442,18 +445,28 @@ pub const Walker = struct {
     }
 
     fn hasStates(s: *const props.Style) bool {
-        inline for (.{ "hover", "pressed", "focused" }) |f| {
-            const sp = @field(s, f);
-            if (sp.bg != .none or sp.fg != .none or sp.border != null) return true;
+        inline for (.{ "hover", "pressed", "focused", "disabled" }) |f| {
+            if (isSet(&@field(s, f))) return true;
         }
         return false;
     }
 
-    /// The state colors in effect: hover, then focus, then press (the last wins).
-    fn stateOf(s: *const props.Style, hovered: bool, focused: bool, pressed: bool, toks: []const Token) State {
+    fn isSet(sp: *const props.StateProps) bool {
+        return sp.bg != .none or sp.fg != .none or sp.border != null;
+    }
+
+    /// The node draws its own disabled look (`disabled:` props) now: no gray, no
+    /// hover, press or focus colors.
+    fn ownDisabled(n: *const Node) bool {
+        return n.flags.disabled and isSet(&n.style.disabled);
+    }
+
+    /// The state colors in effect: hover, then focus, then press, then disabled (the
+    /// last wins).
+    fn stateOf(s: *const props.Style, hovered: bool, focused: bool, pressed: bool, disabled: bool, toks: []const Token) State {
         var st = State{};
-        const conds = [3]bool{ hovered, focused, pressed };
-        const sps = [3]*const props.StateProps{ &s.hover, &s.focused, &s.pressed };
+        const conds = [4]bool{ hovered, focused, pressed, disabled };
+        const sps = [4]*const props.StateProps{ &s.hover, &s.focused, &s.pressed, &s.disabled };
         for (conds, sps) |on, sp| {
             if (!on) continue;
             if (resolve(sp.bg, toks)) |c| st.bg = c;
@@ -631,6 +644,7 @@ pub const Walker = struct {
             if (resolve(sh.color, ctx.tokens)) |c| o.box_shadow = .{ .color = c, .offset = .{ .x = sh.x, .y = sh.y }, .fade = sh.blur, .alpha = 1 };
         }
         if (n.flags.disabled) o.tab_index = 0 else if (s.tab_index) |t| o.tab_index = t;
+        if (ownDisabled(n)) applyState(&o, stateOf(s, false, false, false, true, ctx.tokens), ctx.tokens, n.kind);
         if (w.track) {
             const wd = w.arena.allocator().create(dvui.WidgetData) catch oom();
             o.data_out = wd;
@@ -650,7 +664,7 @@ pub const Walker = struct {
         // (DVUI grays that one itself) at half alpha.
         const prev_alpha: ?f32 = if (n.style.opacity < 100) dvui.alpha(n.style.opacity / 100) else null;
         defer if (prev_alpha) |a| dvui.alphaSet(a);
-        const gray_alpha: ?f32 = if (n.flags.disabled and n.kind != .button) dvui.alpha(0.5) else null;
+        const gray_alpha: ?f32 = if (n.flags.disabled and n.kind != .button and !ownDisabled(n)) dvui.alpha(0.5) else null;
         defer if (gray_alpha) |a| dvui.alphaSet(a);
         switch (n.kind) {
             .anchor, .sub, .task, .option, .image, .icon, .root => {},
@@ -760,11 +774,23 @@ pub const Walker = struct {
     fn widgetStates(w: *Walker, o: *dvui.Options, n: *const Node, toks: []const Token) void {
         _ = w;
         const s = &n.style;
+        if (ownDisabled(n)) {
+            // Disabled with its own look (set in `options`): the same look under the pointer.
+            if (o.color_fill) |c| {
+                o.color_fill_hover = c;
+                o.color_fill_press = c;
+            }
+            if (o.color_text) |c| {
+                o.color_text_hover = c;
+                o.color_text_press = c;
+            }
+            return;
+        }
         if (resolve(s.hover.bg, toks)) |c| o.color_fill_hover = .{ .color = c };
         if (resolve(s.hover.fg, toks)) |c| o.color_text_hover = .{ .color = c };
         if (resolve(s.pressed.bg, toks)) |c| o.color_fill_press = .{ .color = c };
         if (resolve(s.pressed.fg, toks)) |c| o.color_text_press = .{ .color = c };
-        if (n.flags.focused) applyState(o, stateOf(s, false, true, false, toks), toks, n.kind);
+        if (n.flags.focused) applyState(o, stateOf(s, false, true, false, false, toks), toks, n.kind);
     }
 
     /// One text run: a label (one line, `Clip` or `Ellipsis`), or a text layout for
@@ -789,15 +815,16 @@ pub const Walker = struct {
         var o = w.options(h, ctx);
         w.widgetStates(&o, n, ctx.tokens);
         var bw: dvui.ButtonWidget = undefined;
-        bw.init(@src(), .{ .grayed = n.flags.disabled }, o);
+        const own = ownDisabled(n);
+        bw.init(@src(), .{ .grayed = n.flags.disabled and !own }, o);
         bw.processEvents();
         const d = bw.data();
-        const focus = bw.focused();
+        const focus = bw.focused() and !own;
         if (focus) {
             if (resolve(s.focused.bg, ctx.tokens)) |c| d.options.color_fill = .{ .color = c };
             if (resolve(s.focused.fg, ctx.tokens)) |c| d.options.color_text = .{ .color = c };
         }
-        const sb: ?props.Border = if (bw.pressed() and s.pressed.border != null) s.pressed.border else if (bw.hovered() and s.hover.border != null) s.hover.border else if (focus) s.focused.border else null;
+        const sb: ?props.Border = if (own) null else if (bw.pressed() and s.pressed.border != null) s.pressed.border else if (bw.hovered() and s.hover.border != null) s.hover.border else if (focus) s.focused.border else null;
         if (sb) |b| {
             d.options.border = .all(b.px);
             if (resolve(b.color, ctx.tokens)) |c| d.options.color_border = .{ .color = c };
@@ -826,7 +853,7 @@ pub const Walker = struct {
             o.gravity_x = null;
             o.gravity_y = null;
         }
-        const st = stateOf(s, n.flags.hovered, n.flags.focused, n.flags.pressed, ctx.tokens);
+        const st = stateOf(s, n.flags.hovered, n.flags.focused, n.flags.pressed, n.flags.disabled, ctx.tokens);
         applyState(&o, st, ctx.tokens, n.kind);
         const clickable = w.tree.handlerOf(h, "click") != null;
         const tracked = clickable or hasStates(s) or w.tree.handlerOf(h, "hover") != null;
@@ -997,7 +1024,7 @@ pub const Walker = struct {
         const n = w.node(h);
         var o = w.options(h, ctx);
         // An entry draws its background in `init`: `focused:` from last frame's focus.
-        if (n.flags.focused) applyState(&o, stateOf(&n.style, false, true, false, ctx.tokens), ctx.tokens, n.kind);
+        if (n.flags.focused and !ownDisabled(n)) applyState(&o, stateOf(&n.style, false, true, false, false, ctx.tokens), ctx.tokens, n.kind);
         if (n.flags.disabled) o.tab_index = 0;
         const multi = n.kind == .text_area;
         var te: dvui.TextEntryWidget = undefined;

@@ -15,7 +15,7 @@ import core.Ctx
 # a copy of a list shows as 400 KB or more (tests/e2e/copies_test.roc).
 Group : { id : Str, xs : List(I64) }
 
-Model : { big : List(I64), groups : List(Group), picks : List(Group), sel : Str }
+Model : { big : List(I64), groups : List(Group), picks : List(Group), sel : Str, extra : List(Group) }
 
 # The size depends on the flags, so the lists are built at run time. A
 # constant list is static data, and its first write copies it.
@@ -23,7 +23,7 @@ init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| {
 	size = 50_000 + flags.count_utf8_bytes()
 	group_of = |id| { id, xs: List.repeat(0, size) }
-	{ big: List.repeat(0, size), groups: ["a", "b", "c"].map(group_of), picks: ["p", "q"].map(group_of), sel: "" }
+	{ big: List.repeat(0, size), groups: ["a", "b", "c"].map(group_of), picks: ["p", "q"].map(group_of), sel: "", extra: ["x", "y"].map(group_of) }
 }
 
 # Add 1 to the first number. The list is used one time, so a unique list is written in place.
@@ -46,6 +46,12 @@ groups_lens = Lens.new(|m| m.groups, |m, f| { ..m, groups: f(m.groups) })
 picks_lens : Lens(Model, List(Group))
 picks_lens = Lens.new(|m| m.picks, |m, f| { ..m, picks: f(m.picks) })
 
+# An `each_computed` (the each of a filtered list) over a stored list: an item
+# handler with a Ctx reads its item in place there, so its write copies the list
+# of the item it bumps (docs/gpu/DESIGN.md, "Batch 1: size and copy follow-up").
+extra_lens : Lens(Model, List(Group))
+extra_lens = Lens.new(|m| m.extra, |m, f| { ..m, extra: f(m.extra) })
+
 sel_lens : Lens(Model, Str)
 sel_lens = Lens.new(|m| m.sel, |m, f| { ..m, sel: f(m.sel) })
 
@@ -64,6 +70,7 @@ view =
 			el("p", [attr("id", "big")], [text_of(|m| first(m.big))]),
 			el("ul", [], [each(groups_lens, |g| g.id, group)]),
 			el("ol", [], [each_sel(picks_lens, |g| g.id, sel_lens, pick)]),
+			el("menu", [], [Html.each_computed(extra_lens, |g| g.id, group)]),
 		],
 	)
 

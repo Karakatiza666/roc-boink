@@ -2,7 +2,8 @@
 # Build one app to wasm. Usage: roc-build-app.sh <roc> <opt> <app.roc> <out.wasm> [release]
 # `release`: a Shpadoinkle app without the render law check and the debug check:
 # the platform is replaced by platforms/shpadoinkle/release.roc (made by build.zig),
-# which links the release host and uses platforms/shpadoinkle/law/release/.
+# which links the release host and uses platforms/shpadoinkle/law/release/. An app on
+# the gates flavor (platforms/shpadoinkle/gates.roc) gets gates-release.roc.
 # Run from the repo root.
 #
 # roc exits 0 even when it reports errors, and 2 when it only warns. So the
@@ -13,7 +14,11 @@ set -u
 roc=$1 opt=$2 src=$3 out=$4 flavor=${5:-}
 extra=()
 if [ "$flavor" = release ]; then
-  extra=(--replace-dep ./platforms/shpadoinkle/main.roc ./platforms/shpadoinkle/release.roc)
+  if grep -q 'platforms/shpadoinkle/gates\.roc"' "$src"; then
+    extra=(--replace-dep ./platforms/shpadoinkle/gates.roc ./platforms/shpadoinkle/gates-release.roc)
+  else
+    extra=(--replace-dep ./platforms/shpadoinkle/main.roc ./platforms/shpadoinkle/release.roc)
+  fi
 fi
 mkdir -p "$(dirname "$out")"
 rm -f "$out"

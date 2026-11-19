@@ -159,19 +159,31 @@ Html :: [].{
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
 	each = |lens, key, item| Lift.each(lens, key, item)
 
+	## `each` over a list that `lens` computes, such as the visible items of a
+	## filtered list (`Lift.each_computed`). `each` takes an item out of its list
+	## while a handler with a `Ctx` runs (so the item's write is in place), which
+	## a computed list's setter cannot undo; here every item write keeps the
+	## list's length and order, and such a handler copies the parts of the item
+	## it writes.
+	each_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
+	each_computed = |lens, key, item| Lift.each_computed(lens, key, item)
+
 	## `each` with an equality gate (`Lift.each_eq`): after a full write, an
 	## unchanged list costs one `==` and no keys call, and a changed list
 	## refreshes only the items that are new or not `==` to their old value. A
 	## plain handler is then about as cheap as `on_at` or `on_shape`. The item
 	## type needs `==` (no functions inside). Signed zero: an item that changes
 	## only from `0.0` to `-0.0` keeps its old text. Opt-in for now; it becomes
-	## the default `each` at the next breaking release.
+	## the default `each` at the next breaking release. The gate needs the gates
+	## flavor of the platform (`platforms/shpadoinkle/gates.roc`, release
+	## `shpadoinkle-signals-gates`); the default host has no gate engine (it
+	## costs every app about 2.5 KB) and refreshes a gated list as an `each`.
 	each_eq : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
 	each_eq = |lens, key, item| Lift.each_eq(lens, key, item)
 
 	## `focus` with an equality gate (`Lift.focus_eq`): after a full write the
 	## part refreshes only when it changed. No promise to keep, unlike
-	## `focus_keyed`. Opt-in for now, as `each_eq`.
+	## `focus_keyed`. Opt-in for now, and on the gates flavor, as `each_eq`.
 	focus_eq : Lens(s, a), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
 	focus_eq = |lens, child| Lift.focus_eq(lens, child)
 

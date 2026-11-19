@@ -8,6 +8,7 @@ import core.Io
 import core.Ctx
 import core.View
 import dvui.Dvui
+import pf.Args
 import pf.Task
 import core.TestHost
 
@@ -23,18 +24,10 @@ Model : { base : Str, names : List(Str), sizes : Str, notice : Str, round : U64 
 ## The first argument is the base URL of the mirrors (tests point it at a
 ## local server).
 init! : Str, Ctx(Model) => Model
-init! = |args, _ctx| init(arg_or(args, "https://pkg.example.com"))
+init! = |args, _ctx| init(Args.first_or(args, "https://pkg.example.com"))
 
 init : Str -> Model
 init = |base| { base, names: ["roc", "zig", "dvui"], sizes: "", notice: "", round: 0 }
-
-## The first command-line argument, or `default`.
-arg_or : Str, Str -> Str
-arg_or = |args, default|
-	match args.split_on("\n") {
-		[first, ..] if first != "" => first
-		_ => default
-	}
 
 ## The body of `url`, any failure but `Canceled` as a message.
 text! : Io(Model), Str => Try(Str, [Canceled])

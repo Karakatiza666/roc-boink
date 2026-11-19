@@ -14,13 +14,22 @@
 ##   Replies and task writes compose.
 ## - in place: `over` passes `f` a part that is unique when `s` is (never
 ##   get-then-set). Only performance depends on it.
+## - stored or computed lists: `each` takes an item out of its list while an
+##   effectful (`Ctx`) item handler runs, so the item is unique there and its
+##   write is in place. It writes the list one item shorter, then one longer,
+##   through the lens, which a lens to a stored list (a field) keeps as it is.
+##   A list lens whose `get` computes the list (a filter, a sort) must not see
+##   those writes: use `each_computed` (`Lift`, `Html`) for it, which keeps the
+##   list's length and order for every item write (finding F1 of
+##   docs/gpu/improve-A-model.md, 4.1); its `Ctx` item handlers copy the parts
+##   of the item they write.
 ## - filtered lenses (a list lens whose `get` keeps some items): get-over holds
 ##   for writes that keep the filter true of the kept items; an item that stops
-##   matching leaves the view, as intended. Through an `each`, a write keeps the
-##   length and the order of the visible list (an item edit), drops one item
-##   (`on_click_remove`), or is the whole new list (`on_list`), so a setter that
-##   puts the visible items back by key and drops the visible keys that are
-##   gone is enough (tests/desktop/apps/lists.roc).
+##   matching leaves the view, as intended. Through an `each_computed`, a write
+##   keeps the length and the order of the visible list (an item edit), drops
+##   one item (`on_click_remove`), or is the whole new list (`on_list`), so a
+##   setter that puts the visible items back by key and drops the visible keys
+##   that are gone is enough (tests/desktop/apps/lists.roc).
 Lens(s, a) := { get : s -> a, over : s, (a -> a) -> s }.{
 	new : (s -> a), (s, (a -> a) -> s) -> Lens(s, a)
 	new = |get, over| { get, over }

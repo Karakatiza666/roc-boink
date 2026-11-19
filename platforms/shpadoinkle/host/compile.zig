@@ -77,7 +77,10 @@ pub fn isVoid(tag: []const u8) bool {
 /// `Op` has the fields code, n, a, b (type `S`) and text, keys, act, branch (type `F`).
 /// `gates` are the gates of the ops (`Template.gates_of`): op EACH_SEL with `n` 2 + k uses gates[k].
 /// `strOf` gives the bytes of an `S`. Ops must live as long as the templates.
-pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime strOf: fn (*const S) []const u8) type {
+/// `gates` false (the default hosts, no gate engine): a gate op is skipped and its child
+/// compiles in its place, so a gated each or part refreshes as an ungated one (a gate only
+/// ever skips refreshes, so this is the same page). `gates` is ignored then.
+pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime strOf: fn (*const S) []const u8, comptime use_gates: bool) type {
     return struct {
         /// A hole on a node ref. A boolean hole gives "" for false. The style
         /// holes of an element come last, one after the other.
@@ -227,6 +230,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             const i = p.*;
             const o = &c.ops[i];
             p.* += 1;
+            // Without the gate engine a gate is transparent: its child takes its place.
+            if (!use_gates and o.code == EACH_SEL and o.n >= GATE_N) return c.node(b, w, p);
             switch (o.code) {
                 // The parser joins adjacent static text into one node. Empty text gives no node.
                 TEXT => {
@@ -250,7 +255,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 EACH, EACH_SEL, SHOW, KEYED, SWITCH => {
                     const r = try c.here(b, w);
                     try b.html.appendSlice(gpa, ANCHOR);
-                    if (o.code == EACH_SEL and o.n >= GATE_N) {
+                    if (use_gates and o.code == EACH_SEL and o.n >= GATE_N) {
                         if (o.n - GATE_N >= c.gates.len) return error.OutOfMemory; // malformed: the host traps on it
                         const diff = c.gates[o.n - GATE_N];
                         // A gate and the each after it are one gated each slot; a gate before
@@ -391,22 +396,28 @@ const TGATES = [_]u32{ 70, 71 };
 fn tstr(s: *const TS) []const u8 {
     return s.s;
 }
-const C = Compiler(TOp, TS, u32, tstr);
+const C = Compiler(TOp, TS, u32, tstr, true);
+const CN = Compiler(TOp, TS, u32, tstr, false);
 
-const Out = struct {
-    list: std.ArrayList(C.Template) = .empty,
-    fn add(ctx: *anyopaque, tm: C.Template) Allocator.Error!u32 {
-        const o: *Out = @ptrCast(@alignCast(ctx));
-        try o.list.append(tt.allocator, tm);
-        return @intCast(o.list.items.len - 1);
-    }
-    fn deinit(o: *Out) void {
-        for (o.list.items) |tm| {
-            inline for (.{ "html", "refs", "holes", "handlers", "acts", "slots", "subs" }) |f| tt.allocator.free(@field(tm, f));
+fn OutOf(comptime K: type) type {
+    return struct {
+        list: std.ArrayList(K.Template) = .empty,
+        const O = @This();
+        fn add(ctx: *anyopaque, tm: K.Template) Allocator.Error!u32 {
+            const o: *O = @ptrCast(@alignCast(ctx));
+            try o.list.append(tt.allocator, tm);
+            return @intCast(o.list.items.len - 1);
         }
-        o.list.deinit(tt.allocator);
-    }
-};
+        fn deinit(o: *O) void {
+            for (o.list.items) |tm| {
+                inline for (.{ "html", "refs", "holes", "handlers", "acts", "slots", "subs" }) |f| tt.allocator.free(@field(tm, f));
+            }
+            o.list.deinit(tt.allocator);
+        }
+    };
+}
+const Out = OutOf(C);
+const OutN = OutOf(CN);
 
 fn el(tag: []const u8, n: u32) TOp {
     return .{ .code = EL, .a = .{ .s = tag }, .n = n };
@@ -583,4 +594,29 @@ test "a gate before an each makes it a gated each slot; before another node, a g
     try tt.expectEqual(@as(usize, 1), out.list.items[tm.slots[1].child].holes.len);
     try tt.expectEqual(SLOT_EACH, tm.slots[2].kind);
     try tt.expect(!tm.slots[2].gated);
+}
+
+test "without the gate engine a gate is transparent: its child compiles in its place" {
+    var out = OutN{};
+    defer out.deinit();
+    var gate = op(EACH_SEL, "", "", 0);
+    gate.n = GATE_N;
+    var gate2 = gate;
+    gate2.n = GATE_N + 1;
+    const gated = [_]TOp{ el("div", 2), gate, op(EACH, "", "", 3), el("p", 0), gate2, el("p", 1), op(TEXT_OF, "", "", 4) };
+    const plain = [_]TOp{ el("div", 2), op(EACH, "", "", 3), el("p", 0), el("p", 1), op(TEXT_OF, "", "", 4) };
+    const r = try CN.compile(tt.allocator, &gated, &.{}, &out, OutN.add);
+    var out2 = OutN{};
+    defer out2.deinit();
+    const r2 = try CN.compile(tt.allocator, &plain, &.{}, &out2, OutN.add);
+    const tm = out.list.items[r];
+    const tm2 = out2.list.items[r2];
+    try tt.expectEqualStrings("<div><!----><p><!----></p></div>", tm.html);
+    try tt.expectEqualStrings(tm2.html, tm.html);
+    try tt.expectEqual(@as(usize, 1), tm.slots.len);
+    try tt.expectEqual(SLOT_EACH, tm.slots[0].kind);
+    try tt.expect(!tm.slots[0].gated);
+    try tt.expectEqual(@as(u32, 3), tm.slots[0].keys);
+    try tt.expectEqual(tm2.holes.len, tm.holes.len);
+    try tt.expectEqual(out2.list.items.len, out.list.items.len);
 }

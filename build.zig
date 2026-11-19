@@ -71,14 +71,21 @@ pub fn build(b: *std.Build) void {
     const host_step = b.step("host", "Build both hosts into <platform>/targets/wasm32/host.wasm");
     host_step.dependOn(&place_host.step);
 
-    // Block host of the Shpadoinkle platform (platforms/shpadoinkle/), in two builds: the
+    // Block host of the Shpadoinkle platform (platforms/shpadoinkle/), in four builds: the
     // check host with the debug check of the conventions (docs 6.7), and the
-    // release host without it. The release platform (release.roc, made here from
-    // main.roc) links the release host and has no static render.
+    // release host without it; each without and with the gate engine (`Html.each_eq`,
+    // `focus_eq`). The release platform (release.roc, made here from main.roc) links the
+    // release host and has no static render. An app opts in to gates with the platform
+    // gates.roc (made here from main.roc; gates-release.roc is its release build): a host
+    // without the engine compiles a gate as its child, so the gate code costs only the apps
+    // that use it (docs/gpu/DESIGN.md, "Batch 1: size and copy follow-up").
     const place_shp = b.addUpdateSourceFiles();
-    for ([_]bool{ true, false }) |debug| {
+    for ([_][2]bool{ .{ true, false }, .{ false, false }, .{ true, true }, .{ false, true } }) |flavor| {
+        const debug = flavor[0];
+        const gates = flavor[1];
         const shp_options = b.addOptions();
         shp_options.addOption(bool, "debug", debug);
+        shp_options.addOption(bool, "gates", gates);
         const shp_mod = b.createModule(.{
             .root_source_file = b.path("platforms/shpadoinkle/host/host.zig"),
             .target = wasm,
@@ -90,9 +97,11 @@ pub fn build(b: *std.Build) void {
         const shp_host = b.addObject(.{ .name = "host", .root_module = shp_mod });
         shp_host.link_function_sections = true;
         shp_host.link_data_sections = true;
-        place_shp.addCopyFileToSource(shp_host.getEmittedBin(), if (debug) "platforms/shpadoinkle/targets/wasm32/host.wasm" else "platforms/shpadoinkle/targets/release/wasm32/host.wasm");
+        place_shp.addCopyFileToSource(shp_host.getEmittedBin(), b.fmt("platforms/shpadoinkle/targets/{s}wasm32/host.wasm", .{shpTargets(debug, gates)}));
     }
-    place_shp.addBytesToSource(releasePlatform(b), "platforms/shpadoinkle/release.roc");
+    place_shp.addBytesToSource(platformFlavor(b, false, false), "platforms/shpadoinkle/release.roc");
+    place_shp.addBytesToSource(platformFlavor(b, true, true), "platforms/shpadoinkle/gates.roc");
+    place_shp.addBytesToSource(platformFlavor(b, false, true), "platforms/shpadoinkle/gates-release.roc");
     host_step.dependOn(&place_shp.step);
     b.getInstallStep().dependOn(host_step);
 
@@ -301,7 +310,7 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("smoke-counter-{s}.a", .{opt}));
         build_app.addFileArg(b.path("examples/desktop/counter.roc"));
-        for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
         build_app.has_side_effects = true;
         const host_mod = b.createModule(.{
             .root_source_file = b.path("platforms/desktop/host/main.zig"),
@@ -500,7 +509,7 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("engine-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
-            for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+            for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
             build_app.has_side_effects = true;
             build_app.step.dependOn(engine_last);
             const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
@@ -580,7 +589,7 @@ fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.Resolved
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("real-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(app.src));
-        for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
         build_app.has_side_effects = true;
         // One Roc build at a time (memory).
         build_app.step.dependOn(last);
@@ -635,7 +644,7 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("sched-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
-            for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+            for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
             build_app.has_side_effects = true;
             build_app.step.dependOn(last);
             const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
@@ -702,6 +711,8 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
         .{ .name = "textsync", .src = "tests/desktop/apps/textsync.roc" },
         // Phase 9: props, layout and styling; rect and style goldens in tests/desktop/goldens/.
         .{ .name = "layout", .src = "tests/desktop/apps/layout.roc" },
+        // The Dvui rework: status styles, the `disabled:` state, the "" reset; style goldens.
+        .{ .name = "styled", .src = "tests/desktop/apps/styled.roc" },
     };
     var last: *std.Build.Step = &host_lib.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {
@@ -709,7 +720,7 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("dvui-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
-            for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+            for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
             build_app.has_side_effects = true;
             build_app.step.dependOn(last);
             const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
@@ -776,7 +787,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("test-{s}.a", .{name}));
         build_app.addFileArg(b.path(app_opt));
-        for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
         build_app.has_side_effects = true;
         build_app.step.dependOn(&host_obj.step);
         const cc = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
@@ -817,7 +828,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
             const build_app = bb.addSystemCommand(&.{ r, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", bb.fmt("{s}-{s}.a", .{ tag, a.name }));
             build_app.addFileArg(bb.path(a.src));
-            for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(bb.path(bb.fmt("platforms/desktop/{s}", .{f})));
+            for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(bb.path(bb.fmt("platforms/desktop/{s}", .{f})));
             build_app.has_side_effects = true;
             // One Roc build at a time (memory), after the host library.
             build_app.step.dependOn(after orelse &lib.step);
@@ -884,20 +895,34 @@ fn addApp(b: *std.Build, apps_step: *std.Build.Step, host_step: *std.Build.Step,
     return run;
 }
 
-/// The release platform: main.roc with the release host and the release `law` package.
-fn releasePlatform(b: *std.Build) []const u8 {
+/// The `targets/` subdirectory of a Shpadoinkle host flavor ("" for the check host).
+fn shpTargets(debug: bool, gates: bool) []const u8 {
+    if (gates) return if (debug) "gates/" else "gates-release/";
+    return if (debug) "" else "release/";
+}
+
+/// A flavor of the Shpadoinkle platform made from main.roc (the check host without gates):
+/// `debug` false gives the release host and the release `law` package (no static render);
+/// `gates` gives the host with the gate engine and the `roc_drop_diff` glue hook.
+fn platformFlavor(b: *std.Build, debug: bool, gates: bool) []const u8 {
     b.graph.poisonCache();
     const src = b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/shpadoinkle/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/shpadoinkle/main.roc");
     var out: []const u8 = src;
-    for ([_][2][]const u8{
-        .{ "inputs_dir: \"targets/\"", "inputs_dir: \"targets/release/\"" },
+    const dir = b.fmt("inputs_dir: \"targets/{s}\"", .{shpTargets(debug, gates)});
+    const reps = [_][2][]const u8{
+        .{ "inputs_dir: \"targets/\"", dir },
         .{ "law: \"./law/check/main.roc\"", "law: \"./law/release/main.roc\"" },
         .{ "\"debug_on\", \"debug_report\", \"heap_live\", ", "" },
-    }) |r| {
-        if (std.mem.indexOf(u8, out, r[0]) == null) @panic("platforms/shpadoinkle/main.roc changed: update releasePlatform in build.zig");
-        out = std.mem.replaceOwned(u8, b.allocator, out, r[0], r[1]) catch @panic("OOM");
+        .{ "\t\t\"roc_drop_hole\": drop_hole_for_host,\n", "\t\t\"roc_drop_diff\": drop_diff_for_host,\n\t\t\"roc_drop_hole\": drop_hole_for_host,\n" },
+        .{ "# drop_diff_for_host (gates flavor)\n", "drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}\ndrop_diff_for_host = |_| {}\n" },
+    };
+    for (reps, 0..) |r, k| {
+        if (std.mem.indexOf(u8, out, r[0]) == null) @panic("platforms/shpadoinkle/main.roc changed: update platformFlavor in build.zig");
+        const use = if (k == 0) true else if (k <= 2) !debug else gates;
+        if (use) out = std.mem.replaceOwned(u8, b.allocator, out, r[0], r[1]) catch @panic("OOM");
     }
-    return b.fmt("# Generated by build.zig from main.roc. Do not edit. The release build of an\n# app (-Dshp-release): the release host and no static render.\n{s}", .{out});
+    const what = if (gates and !debug) "the release host with the gate engine and no static render" else if (gates) "the check host with the gate engine (an app with `each_eq`/`focus_eq`)" else "the release host and no static render (-Dshp-release)";
+    return b.fmt("# Generated by build.zig from main.roc. Do not edit. A flavor of the platform:\n# {s}.\n{s}", .{ what, out });
 }
 
 /// Names of the `.roc` files directly in `dir`, sorted.

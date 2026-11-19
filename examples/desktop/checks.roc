@@ -9,6 +9,7 @@ import core.Ctx
 import core.Lens
 import core.View
 import dvui.Dvui
+import pf.Args
 import core.TestHost
 
 # A sign-up form with server checks. A field is checked while its state is
@@ -24,7 +25,7 @@ Model : { api : Str, fields : List(Field), submit : [Idle, Waiting, Posting, Sen
 
 ## The first argument is the API base URL (tests point it at a local server).
 init! : Str, Ctx(Model) => Model
-init! = |args, _ctx| init(arg_or(args, "https://api.example.com"))
+init! = |args, _ctx| init(Args.first_or(args, "https://api.example.com"))
 
 init : Str -> Model
 init = |api| {
@@ -32,14 +33,6 @@ init = |api| {
 	fields: ["username", "email", "invite"].map(|name| { name, url: "${api}/validate/${name}", value: "", check: Unchecked }),
 	submit: Idle,
 }
-
-## The first command-line argument, or `default`.
-arg_or : Str, Str -> Str
-arg_or = |args, default|
-	match args.split_on("\n") {
-		[first, ..] if first != "" => first
-		_ => default
-	}
 
 ## Ask for a check: an empty field is invalid at once.
 ask : Field -> Field

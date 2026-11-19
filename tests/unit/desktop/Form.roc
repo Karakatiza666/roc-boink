@@ -1,6 +1,7 @@
 import dvui.Dvui
 import core.View
-import core.Ctx
+import core.Io
+import dvui.Style
 import core.TestHost
 
 Form :: [].{
@@ -41,11 +42,9 @@ Form :: [].{
 						Dvui.button(
 							[
 								Dvui.id("submit"),
-								Dvui.bg(Token("primary")),
-								Dvui.radius(6),
-								Dvui.pressed(Dvui.bg(Token("primary_dark"))),
+								Dvui.styled(primary),
 								Dvui.disabled_of(|m| !valid(m)),
-								Dvui.on_click_with(submit!),
+								Dvui.on_click_run(|m| { ..m, status: "sending" }, submit!),
 							],
 							[Dvui.text("Sign up")],
 						),
@@ -65,22 +64,23 @@ valid_email = |e| e.contains("@") and e.contains(".")
 valid : Form.Model -> Bool
 valid = |m| m.name.trim() != "" and valid_email(m.email) and m.agree
 
-# The request goes out; its reply writes the status later.
-submit! : Form.Model, Ctx(Form.Model) => Form.Model
-submit! = |m, ctx| {
+# The click writes "sending" and starts the post; its reply writes the status.
+submit! : Io(Form.Model) => Try({}, [Canceled])
+submit! = |io| {
+	m = io.read!(|x| x)
 	body = "{\"name\":\"${m.name}\",\"email\":\"${m.email}\",\"country\":\"${m.country}\"}"
-	ctx.post!(
-		"https://example.com/signup",
-		body.to_utf8(),
-		|r|
-			|s|
-				match r {
-					Ok(resp) => { ..s, status: "sent: ${resp.status.to_str()}" }
-					Err(_) => { ..s, status: "network error" }
-				},
-	)
-	{ ..m, status: "sending" }
+	status =
+		match io.request!({ url: "https://example.com/signup", method: "POST", body: body.to_utf8() }) {
+			Ok(resp) => "sent: ${resp.status.to_str()}"
+			Err(Canceled) => return Err(Canceled)
+			Err(_) => "network error"
+		}
+	io.write!(|s| { ..s, status })
+	Ok({})
 }
+
+primary : Style.Status -> Style
+primary = |st| Style.new.radius(6).bg(if st.disabled Token(Control) else if st.pressed Token(PrimaryStrong) else if st.hovered Token(PrimaryWeak) else Token(Primary))
 
 expect {
 	h = TestHost.start(Form.view, Form.init)

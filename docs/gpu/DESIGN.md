@@ -500,144 +500,211 @@ as `"name key"`. `core.Lens` gains:
 ### 4.9 `packages/dvui`: the `Dvui` vocabulary
 
 Round 2's DVUI-reconciled vocabulary (`round2-ui.md` 9), with the structure combinators of `Html`, the
-handlers with a `Ctx`, and the task nodes. A widget is an `El` whose tag the host maps to a node kind once,
-when it compiles the template; a prop is a string the host parses once (static) or after each change
-(hole). Props without an argument are functions of `{}` (a non-function value cannot be polymorphic).
+handlers with a `Ctx`, and the task nodes, reworked in batch 1 (`improve-B-style-widgets.md` 1 to 3 and 5,
+`improve-C-effects-tooling.md` 2): typed props per widget kind, a `Style` record, typed colors and seed
+themes. The package has five modules: `Dvui` (the vocabulary), `Prop` (the typed prop), `Style` (a
+shareable look), `Color` and `Theme`. A widget is a node whose tag the host maps to a node kind once, when it
+compiles the template; a prop is one or more core attributes, whose string value the host parses once
+(static) or after each change (hole). Core's `Attr` and `View` and the `Html` package are unchanged.
+
+**Typed props.** `Prop(s, w) := List(Attr(s))` has a phantom `w`, the widget kind. Each widget function
+fixes it (`button : List(Prop(s, Dvui.Button)), List(View(s)) -> View(s)`), and a prop that only some
+widgets take requires a capability method of `w` (`on_slide : (F64, s -> s) -> Prop(s, w) where
+[w.accepts_slide : w -> {}]`). The markers are empty nominal types inside `Dvui` whose `accepts_*` methods
+are never called. A prop on the wrong widget is a compile error that names the capability and the widget
+(`tests/desktop/typing/`). The types are erased once, when the widget is built (`flat`): the wire output is
+the same as untyped attributes, and no event or frame pays for them.
+
+| Marker | Widgets | Capabilities |
+|---|---|---|
+| `Window` | `window` | paint, font, children, window |
+| `Container` | `column`, `row`, `flow`, `stack`, `grid`, `scroll` | box, paint, children, click, hover, font |
+| `Label` | `label` | box, paint, font, text_flow |
+| `Button` | `button` | box, paint, click, font, focus |
+| `TextInput` | `text_input` | box, paint, font, edit, submit, focus |
+| `TextArea` | `text_area` | box, paint, font, edit, focus |
+| `Checkbox` | `checkbox` | box, paint, font, check, focus |
+| `Slider` | `slider` | box, paint, slide, focus |
+| `Select` | `select` | box, paint, font, pick, focus |
+| `Image` | `image`, `icon` | box, paint |
+| `State` | the prop of `hover`, `pressed`, `focused`, `disabled` | paint |
+
+| Capability | Props |
+|---|---|
+| box | `width`, `height` (and `_of`), `min_*`, `max_*`, `pad*`, `radius`, `shadow`, `opacity` |
+| paint | `bg`, `fg` (and `_of`), `border`, `hover`, `pressed`, `focused`, `disabled` |
+| children | `gap`, `align`, `justify`, `equal` |
+| click | `on_click`, `on_click_with`, `on_click_run`, `on_click_latest`, `on_click_remove` |
+| hover | `on_hover` |
+| font | `font`, `font_size`, `weight`, `italic` |
+| text_flow | `wrap`, `selectable` |
+| edit | `value_of`, `placeholder`, `on_input`, `on_input_with`, `on_input_latest` |
+| submit | `password`, `on_submit`, `on_submit_with`, `on_submit_run` |
+| check / slide / pick | `checked_of`, `on_toggle` / `number_of`, `step`, `on_slide` / `selected_of`, `on_pick` |
+| focus | `disabled_of`, `tab_index`, `no_tab`, `autofocus`, `on_focus`, `on_focus_with` |
+| window | `title`, `title_of`, `size`, `min_size`, `font_face`, `theme`, `theme_of`, `on_close` |
+| (none) | `id`, `class`, `class_of`, `tooltip`, `tooltip_of`, `align_self`, `anchor`, `on_with` |
+
+`style` and `styled` need box and paint. Where aliases name a capability in an app helper's annotation:
+`log_click : Str -> Prop(Model, w) where [w.Dvui.Clickable]` (also `w.Dvui.Styleable`). A prop **value** is
+not shared across widget kinds (a non-function value cannot be polymorphic): `shared = Dvui.pad(8)` used on
+a column and a button is a type mismatch; share a `Style`, or make it a function.
 
 ```roc
-Dvui :: [].{
+## packages/dvui/Prop.roc
+Prop(s, w) := List(Attr(s)).{
+	attrs : Prop(s, w) -> List(Attr(s))
+	all : List(Prop(s, w)) -> Prop(s, w)                 ## a group of props as one
+	plus : Prop(s, w), Prop(s, w) -> Prop(s, w)          ## also `+`
+	static : Str, Str -> Prop(s, w)                      ## a raw prop (no capability: tests, escape hatch)
+	quiet : Prop(s, w) -> Prop(s, w)                     ## `Attr.quiet` on each handler (mode bit 2)
+	keeps_items : Prop(s, w) -> Prop(s, w)               ## `Attr.keeps_items` (mode bit 4)
+	# chainable copies of the generic props, with the same capabilities:
+	# id class tooltip width height min_/max_width/height pad pad_xy pad_each radius shadow opacity
+	# gap align justify bg fg border font_size weight
+	pad : Prop(s, w), U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
+	...
+}
+
+## packages/dvui/Style.roc: plain data, shareable between widget kinds, comparable
+Style := { width : Style.Size ?? Fit, height ?? Fit, min_width, max_width, min_height, max_height : U32 ?? 0,
+	pad : Style.Edges ?? Same(0), gap : U32 ?? 0, align : Style.Align ?? Auto, justify : Style.Justify ?? Start,
+	bg : Color ?? Default, fg : Color ?? Default, border : U32 ?? 0, border_color : Color ?? Default,
+	radius : U32 ?? 0, shadow : Style.Shadow ?? NoShadow, opacity : U8 ?? 100, font_size : U32 ?? 0,
+	weight : Style.Weight ?? Inherit }.{
 	Size : [Px(U32), Fill, Fit]
-	Color : [Rgb(U8, U8, U8), Rgba(U8, U8, U8, U8), Token(Str)]
-	Align : [Start, Center, End, Stretch]
+	Edges : [Same(U32), Xy(U32, U32), Each(U32, U32, U32, U32)]
+	Align : [Auto, Start, Center, End, Stretch]
 	Justify : [Start, Center, End, Between, Evenly]
+	Shadow : [NoShadow, Drop(I32, I32, U32, Color)]
+	Weight : [Inherit, Regular, Bold]
+	Status : { hovered : Bool, pressed : Bool, focused : Bool, disabled : Bool }
+	new : Style
+	pad : Style, U32 -> Style                            ## one builder method per field
+	...
+	to_wire : Style -> List((Str, Str))                  ## fields that differ from the default
+	sampled : (Style.Status -> Style) -> List((Str, Str))
+}
+
+## packages/dvui/Color.roc: `Dvui.bg(0x2864dc)` is a color (from_numeral)
+Color := [Default, Rgb(U8, U8, U8), Rgba(U8, U8, U8, U8), Token(Color.Role)].{
+	Role : [Surface, SurfaceSubtle, SurfaceInverse, Text, TextMuted, TextInverse, Border, Control, ControlText,
+		Focus, Selection, Primary, PrimaryText, PrimaryWeak, PrimaryStrong, Success, SuccessText,
+		Warning, WarningText, Danger, DangerText, Custom(Str)]
+	hex : U32 -> Color
+	alpha : Color, U8 -> Color
+	mix : Color, Color, U8 -> Color
+	to_wire : Color -> Str                               ## "#rrggbbaa", "@role" ("@x_name" for Custom), "" for Default
+}
+
+## packages/dvui/Theme.roc: six seeds, every role derived in Roc
+Theme := { background : Color, text : Color, primary : Color, success : Color ?? 0x12664f,
+	warning : Color ?? 0xb77e33, danger : Color ?? 0xc3423f,
+	extra : List((Str, Color)) ?? [],                    ## app tokens: Token(Custom("chart"))
+	overrides : List((Color.Role, Color)) ?? [] }.{      ## pin any derived role
+	light : Theme
+	dark : Theme
+	roles : Theme -> List((Color.Role, Color))           ## the 21 roles, then the extras
+	to_wire : Theme -> Str                               ## the `theme` prop: "surface=#..;text=#..;..."
+}
+
+Dvui :: [].{
+	Window := [].{ accepts_window : Window -> {}, ... }  ## the markers (table above)
+	...
+	w.Clickable : where [w.accepts_click : w -> {}]
+	w.Styleable : where [w.accepts_box : w -> {}, w.accepts_paint : w -> {}]
+
+	Size : Style.Size
+	Align : Style.Align
+	Justify : Style.Justify
+	Weight : Style.Weight
 	Anchor : [TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight]
-	Weight : [Regular, Bold]
 	Wrap : [Clip, Ellipsis, Words]
 	Axis : [Vertical, Horizontal, Both]
-	Theme : List((Str, Dvui.Color))
 	KeyEvent : { key : Str, code : Str, ctrl : Bool, shift : Bool, alt : Bool, meta : Bool, repeat : Bool }
 
 	# windows
-	window : List(Attr(s)), List(View(s)) -> View(s)      ## first mounted = main window; others = child OS windows
-	title : Str -> Attr(s)
-	title_of : (s -> Str) -> Attr(s)
-	size : U32, U32 -> Attr(s)                            ## initial size, logical pixels
-	min_size : U32, U32 -> Attr(s)
-	font_face : Str, Str -> Attr(s)                       ## family, file path
-	theme : Dvui.Theme -> Attr(s)
-	theme_of : (s -> Dvui.Theme) -> Attr(s)
-	on_close : (s -> s) -> Attr(s)
+	window : List(Prop(s, Dvui.Window)), List(View(s)) -> View(s)   ## first mounted = main window; others = child OS windows
+	title : Str -> Prop(s, w) where [w.accepts_window : w -> {}]
+	title_of : (s -> Str) -> Prop(s, w) where [w.accepts_window ..]
+	size : U32, U32 -> Prop(s, w) where [w.accepts_window ..]      ## initial size, logical pixels
+	min_size : U32, U32 -> Prop(s, w) where [w.accepts_window ..]
+	font_face : Str, Str -> Prop(s, w) where [w.accepts_window ..]  ## family, file path
+	theme : Theme -> Prop(s, w) where [w.accepts_window ..]
+	theme_of : (s -> Theme) -> Prop(s, w) where [w.accepts_window ..]   ## a switch is one hole per window
+	on_close : (s -> s) -> Prop(s, w) where [w.accepts_window ..]
 
 	# containers
-	column : List(Attr(s)), List(View(s)) -> View(s)
-	row : List(Attr(s)), List(View(s)) -> View(s)
-	flow : List(Attr(s)), List(View(s)) -> View(s)        ## wrapping row (DVUI flexbox)
-	stack : List(Attr(s)), List(View(s)) -> View(s)       ## children on top of each other, placed by `anchor`
-	grid : U32, List(Attr(s)), List(View(s)) -> View(s)   ## `cols` equal columns
-	scroll : Dvui.Axis, List(Attr(s)), List(View(s)) -> View(s)   ## an `each` inside is virtualized
+	column : List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
+	row, flow, stack : the same
+	grid : U32, List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)   ## `cols` equal columns
+	scroll : Dvui.Axis, List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)   ## an `each` inside is virtualized
 	spacer : {} -> View(s)
 	separator : {} -> View(s)
 
-	# layout
-	width : Dvui.Size -> Attr(s)
-	height : Dvui.Size -> Attr(s)
-	width_of : (s -> Dvui.Size) -> Attr(s)
-	height_of : (s -> Dvui.Size) -> Attr(s)
-	min_width : U32 -> Attr(s)
-	max_width : U32 -> Attr(s)
-	min_height : U32 -> Attr(s)
-	max_height : U32 -> Attr(s)
-	pad : U32 -> Attr(s)
-	pad_xy : U32, U32 -> Attr(s)
-	pad_each : U32, U32, U32, U32 -> Attr(s)              ## left, top, right, bottom
-	gap : U32 -> Attr(s)
-	align : Dvui.Align -> Attr(s)
-	align_self : Dvui.Align -> Attr(s)
-	justify : Dvui.Justify -> Attr(s)
-	equal : {} -> Attr(s)                                 ## children share the main axis equally
-	anchor : Dvui.Anchor -> Attr(s)
+	# layout (box; gap, align, justify, equal: children)
+	width, height : Dvui.Size -> Prop(s, w) where [w.accepts_box ..]
+	width_of, height_of : (s -> Dvui.Size) -> Prop(s, w) where [w.accepts_box ..]
+	min_width, max_width, min_height, max_height, pad : U32 -> Prop(s, w) where [w.accepts_box ..]
+	pad_xy : U32, U32 -> ..; pad_each : U32, U32, U32, U32 -> ..   ## left, top, right, bottom
+	gap : U32 -> Prop(s, w) where [w.accepts_children ..]
+	align, justify, equal ({})                            ## children
+	align_self : Dvui.Align -> Prop(s, w)
+	anchor : Dvui.Anchor -> Prop(s, w)
 
 	# text
 	text : Str -> View(s)
 	text_of : (s -> Str) -> View(s)
-	label : List(Attr(s)), List(View(s)) -> View(s)
-	font : Str -> Attr(s)
-	font_size : U32 -> Attr(s)
-	weight : Dvui.Weight -> Attr(s)
-	italic : {} -> Attr(s)
-	wrap : Dvui.Wrap -> Attr(s)
-	selectable : {} -> Attr(s)
+	label : List(Prop(s, Dvui.Label)), List(View(s)) -> View(s)
+	lines : (s -> List(Str)) -> View(s)                  ## one wrapping label, one hole
+	font : Str -> ..; font_size : U32 -> ..; weight : Dvui.Weight -> ..; italic : {} -> ..   ## font
+	wrap : Dvui.Wrap -> ..; selectable : {} -> ..        ## text_flow
 
 	# inputs
-	button : List(Attr(s)), List(View(s)) -> View(s)
-	text_input : List(Attr(s)) -> View(s)
-	text_area : List(Attr(s)) -> View(s)
-	password : {} -> Attr(s)
-	placeholder : Str -> Attr(s)
-	checkbox : List(Attr(s)), List(View(s)) -> View(s)
-	slider : F64, F64, List(Attr(s)) -> View(s)
-	step : F64 -> Attr(s)
-	select : List(Attr(s)), List(View(s)) -> View(s)
+	button : List(Prop(s, Dvui.Button)), List(View(s)) -> View(s)
+	text_input : List(Prop(s, Dvui.TextInput)) -> View(s)
+	text_area : List(Prop(s, Dvui.TextArea)) -> View(s)
+	checkbox : List(Prop(s, Dvui.Checkbox)), List(View(s)) -> View(s)
+	slider : F64, F64, List(Prop(s, Dvui.Slider)) -> View(s)
+	select : List(Prop(s, Dvui.Select)), List(View(s)) -> View(s)
 	option : Str, Str -> View(s)                          ## key, caption
-	image : Str, List(Attr(s)) -> View(s)
-	icon : Str, List(Attr(s)) -> View(s)                  ## a name of DVUI's entypo set
-	value_of : (s -> Str) -> Attr(s)                      ## kind 12: written only when the cell changed
-	number_of : (s -> F64) -> Attr(s)                     ## kind 12
-	checked_of : (s -> Bool) -> Attr(s)                   ## kind 13
-	selected_of : (s -> Str) -> Attr(s)                   ## kind 12
-	disabled_of : (s -> Bool) -> Attr(s)                  ## kind 13
+	image : Str, List(Prop(s, Dvui.Image)) -> View(s)
+	icon : Str, List(Prop(s, Dvui.Image)) -> View(s)     ## a name of DVUI's entypo set
+	password ({}, submit), placeholder (edit), step (slide)
+	value_of (kind 12, edit), number_of (12, slide), checked_of (13, check), selected_of (12, pick),
+	disabled_of (13, focus)
 
-	# style
-	id : Str -> Attr(s)                                   ## TestHost selectors, scripts, focus by name
-	class : Str -> Attr(s)
-	class_of : (s -> Str) -> Attr(s)
-	bg : Dvui.Color -> Attr(s)
-	bg_of : (s -> Dvui.Color) -> Attr(s)
-	fg : Dvui.Color -> Attr(s)
-	fg_of : (s -> Dvui.Color) -> Attr(s)
-	border : U32, Dvui.Color -> Attr(s)
-	radius : U32 -> Attr(s)
-	shadow : I32, I32, U32, Dvui.Color -> Attr(s)
-	opacity : U8 -> Attr(s)                               ## percent
-	tooltip : Str -> Attr(s)
-	tooltip_of : (s -> Str) -> Attr(s)
-	hover : Attr(s) -> Attr(s)                            ## of bg, fg, border: host state, no Roc call
-	pressed : Attr(s) -> Attr(s)
-	focused : Attr(s) -> Attr(s)
-	tab_index : U16 -> Attr(s)
-	no_tab : {} -> Attr(s)
-	autofocus : {} -> Attr(s)
+	# look
+	id, class, class_of, tooltip, tooltip_of : any widget
+	bg, fg : Color -> Prop(s, w) where [w.accepts_paint ..]; bg_of, fg_of : (s -> Color) -> ..
+	border : U32, Color -> ..                             ## paint
+	radius : U32 -> ..; shadow : I32, I32, U32, Color -> ..; opacity : U8 -> ..   ## box
+	hover, pressed, focused, disabled : Prop(s, Dvui.State) -> Prop(s, w) where [w.accepts_paint ..]
+	                                                      ## bg, fg, border only: host state, no Roc call
+	style : Style -> Prop(s, w) where [w.accepts_box .., w.accepts_paint ..]
+	styled : (Style.Status -> Style) -> Prop(s, w) where [..same..]   ## sampled at build time
+	tab_index : U16 -> ..; no_tab : {} -> ..; autofocus : {} -> ..   ## focus
 
-	# events
-	on_click : (s -> s) -> Attr(s)
-	on_click_with : (s, Ctx(s) => s) -> Attr(s)
-	on_click_shape : (s -> s) -> Attr(s)
-	on_click_remove : {} -> Attr(s)
-	on_input : (Str, s -> s) -> Attr(s)
-	on_input_at : Lens(s, a), (Str, a -> a) -> Attr(s)
-	on_input_with : (Str, s, Ctx(s) => s) -> Attr(s)
-	on_submit : (Str, s -> s) -> Attr(s)
-	on_submit_shape : (Str, s -> s) -> Attr(s)
-	on_submit_with : (Str, s, Ctx(s) => s) -> Attr(s)
-	on_toggle : (Bool, s -> s) -> Attr(s)
-	on_slide : (F64, s -> s) -> Attr(s)
-	on_pick : (Str, s -> s) -> Attr(s)
-	on_focus : (Bool, s -> s) -> Attr(s)
-	on_focus_with : (Bool, s, Ctx(s) => s) -> Attr(s)
-	on_hover : (Bool, s -> s) -> Attr(s)
-	on_with : Str, (Str, s, Ctx(s) => s) -> Attr(s)      ## any event, its data, a Ctx
+	# events (the order to reach for: pure, task nodes, *_run/*_latest, *_with)
+	on_click : (s -> s) -> Prop(s, w) where [w.accepts_click ..]
+	on_click_with : (s, Ctx(s) => s) -> ..
+	on_click_run : (s -> s), (Io(s) => Try({}, [Canceled, ..e])) -> ..       ## pending write, then the task
+	on_click_latest : Str, (s -> s), (Io(s) => Try({}, [Canceled, ..e])) -> ..   ## the same under a key
+	on_click_remove : {} -> ..
+	on_input : (Str, s -> s) -> Prop(s, w) where [w.accepts_edit ..]
+	on_input_with : (Str, s, Ctx(s) => s) -> ..
+	on_input_latest : Str, (Str, s -> s), (Str, Io(s) => Try({}, [Canceled, ..e])) -> ..
+	on_submit : (Str, s -> s) -> Prop(s, w) where [w.accepts_submit ..]
+	on_submit_with : (Str, s, Ctx(s) => s) -> ..
+	on_submit_run : (Str, s -> s), (Str, Io(s) => Try({}, [Canceled, ..e])) -> ..
+	on_toggle (check), on_slide (slide), on_pick (pick), on_focus, on_focus_with (focus), on_hover (hover)
+	on_with : Str, (Str, s, Ctx(s) => s) -> Prop(s, w)   ## any event, its data, a Ctx
 
 	# structure (core Lift / View)
-	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
-	each_sel : Lens(s, List(a)), (a -> Str), Lens(s, Str), View(Lift.Sel(a)) -> View(s)
-	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
-	each_shared : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
-	focus : Lens(s, a), View(a) -> View(s)
-	focus_keyed : Str, Lens(s, a), View(a) -> View(s)
-	focus_with : Lens(s, a), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
-	focus_shared : Lens({ shared : b, ..r }, a), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
-	show : (s -> Bool), View(s) -> View(s)
-	switch : (s -> Str), (Str -> View(s)) -> View(s)
+	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]   ## gated (Lift.each_eq)
+	each_any : Lens(s, List(a)), (a -> Str), View(a) -> View(s)                             ## ungated
+	focus : Lens(s, a), View(a) -> View(s) where [a.is_eq : a, a -> Bool]                   ## gated
+	focus_any, focus_try, focus_keyed, focus_with, focus_shared, each_sel, each_with, each_shared, show, switch
 
 	# tasks (core View)
 	task : Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
@@ -652,9 +719,38 @@ Dvui :: [].{
 }
 ```
 
-Wire encoding (host parser contract): sizes `"120" | "fill" | "fit"`; colors `"#rrggbbaa" | "@token"`;
-`pad` one number or `"l t r b"`; `anchor` `"gx gy"`; `weight` `"400" | "700"`; booleans present as `""`;
-state props prefix the name (`hover:bg`). Event data: `click` `""`, `input` the whole text (at most once
+**Styles.** Three ways to give a look, all build-time only: list props or a chain (`Dvui.pad(16).gap(8).bg(Token(Surface))`);
+a `Style` constant (`Dvui.style(card)`), the form to share between widget kinds; a status function
+(`Dvui.styled(|st| Style.new.radius(6).bg(if st.hovered Token(PrimaryWeak) else Token(Primary)))`). `styled`
+calls the function once per view build at five points (none, hovered, focused, hovered+pressed, disabled) and
+writes the base props plus, per state, the props that differ from what the host shows below it, under the
+state prefixes (`hover:`, `focused:`, `pressed:` against the hover sample, `disabled:`). The host composes
+hover < focused < pressed < disabled; a state takes `bg`, `fg` and `border`. A state that only resets a
+field writes nothing (the base stays). The look stays host state: no Roc call per frame or hover.
+
+**Colors and themes.** A token is a typed `Color.Role` (`Token(Primary)`, `Token(Custom("chart"))`); a string
+token is a compile error (`Token("primary")`), as is a misspelled role (with a "Maybe ... should be"
+hint). A theme is six seeds; `Theme.roles` derives the 21 roles in Roc (mixes and a luma choice of the text
+on each fill); the host gets the resolved `name=#rrggbbaa` table, so a theme switch is still one hole per
+window and every token follows it with no hole of its own. The first window's well-known tokens (surface,
+text, border, primary, control, control_text, danger, focus, selection) also restyle the built-in widgets.
+
+**Handlers that start a task** (improve-C 2): `on_click_run(pending, task!)` writes `pending` at once, then
+starts `task!` owned by the node's block (it sees the pending write, R4; it is canceled when the block
+goes); `on_click_latest` and `on_input_latest` start it under a key (the previous one is canceled);
+`on_submit_run` passes the text. They are `With` handlers: a `Ctx`-started task ends with an identity write.
+
+**Write hints** are methods: `Dvui.on_input(|v, m| { ..m, draft: v }).quiet()`, `Dvui.on_submit(|_, m| add(m)).keeps_items()`
+(core `Attr.quiet` / `keeps_items` on each handler of the prop). The `_at` and `_shape` handler variants are gone.
+
+**Arguments.** `init!` gets the command-line arguments joined by newlines; `import pf.Args` gives
+`Args.list`, `first_or(args, default)`, `get(args, i)` and `flag(args, "name")` (`--name=value` or
+`--name value`).
+
+Wire encoding (host parser contract): sizes `"120" | "fill" | "fit"`; colors `"#rrggbbaa" | "@token" | ""`
+(`""`: none, a `Default` color, so a hole can go back to no color); `pad` one number or `"l t r b"`;
+`anchor` `"gx gy"`; `weight` `"400" | "700"`; booleans present as `""`; state props prefix the name
+(`hover:bg`, `disabled:fg`). Event data: `click` `""`, `input` the whole text (at most once
 per frame per input), `submit` the text, `change` `"true"/"false"` | a decimal | an option key, `focus` and
 `hover` `"true"/"false"`, `keydown` `key\tcode\tflags`, `resize` `w\th`, `close` `""`.
 
@@ -1217,11 +1313,11 @@ tests point it at the local servers.
 | App | Shows | Origin (checked in 12) |
 |---|---|---|
 | `counter.roc` | The smallest app; `desktop-smoke` | round 1 |
-| `todos.roc` | `each`, `scroll` (culling), themes, `on_input_at`, `on_submit_shape` | round 1 |
-| `signup.roc` | Slider, select, checkbox, `disabled_of`, `on_click_with` + `ctx.request!` reply | round 1 Form |
+| `todos.roc` | `each`, `scroll` (culling), seed themes, a `Style` constant and `styled` rows, `.quiet()`, `.keeps_items()` | round 1 |
+| `signup.roc` | Slider, select, checkbox, `disabled_of`, a `styled` button with a `disabled:` look, `on_click_run` + an `Io` task | round 1 Form |
 | `dashboard.roc` | Five fetches at once, each panel as it arrives, then the total (`Task.all!`, `timeout!`, `task_of` reload round) | round 2 (a) |
 | `chat.roc` | Two permanent websockets with backoff, HTTP history, typing timers (`io.latest!`), heartbeat in a per-connection scope, generic roc-websocket code | round 2 (b) |
-| `search.roc` | Debounced search: `load` keyed by the query, and `ctx.latest!` + `ctx.cancel!` | round 2 (c) |
+| `search.roc` | Debounced search: `load` keyed by the query, and `on_input_latest` + `ctx.cancel!` | round 2 (c) |
 | `stdio.roc` | stdin lines into the model and upper-cased to stdout while the window stays live | round 2 |
 | `ticker.roc` | Three exchanges, a socket per row, `sync!` with `when!`, `defer!` badge, snapshot `fill` | round 3 (a) |
 | `uploads.roc` | Row-style queue, `slots!` with `when!`, `defer!`, cancel all, retry, remove | round 3 (b) |
@@ -1630,7 +1726,7 @@ the budget is on the size table, and `Await` is experimental (JSPI).
   keys, after a click, an input, a blur or a write). `tests/unit/desktop/` has the Counter, Todos and
   Form probes (vocabulary, hole counts). `counter`, `todos` and `signup` are the probes as apps.
 - **Arguments.** `init!` gets the command-line arguments after the program name, joined by newlines.
-  Each network app takes its base URL from the first one (`arg_or`, default the public example host):
+  Each network app takes its base URL from the first one (`Args.first_or`, default the public example host):
   `dashboard` `<base>/<region>`, `search` `<base>/?q=`, `signup` and `checks` `<base>/signup` and
   `<base>/validate/<field>`, `uploads` `<base>/f<n>`, `chat` `<base>/api/history` and the sockets on the
   same host (`ws_base`: `https:` to `wss:`, `http:` to `ws:`), `ticker` `<base>/<exchange>` (and its
@@ -2645,3 +2741,198 @@ this pass made the combined tree green.
   desktop-test-net 13 s, desktop-test-engine 12 s, desktop-test-sched 76 s (with the `--shp-test`
   runner tests), desktop-test-real 54 s, desktop-hello 34 s, desktop-test-dvui 72 s,
   desktop-test 62 s, desktop-test-window 26 s: all steps pass. No design problem found.
+
+### Batch 1: size and copy follow-up
+
+Two costs of the core batch were not accepted: every web app grew 2.0 to 4.5 KB at `--opt=size`
+although none uses a gate, and an effectful item handler copied the parts of its item it wrote
+(`examples/copies.roc`: 400 KB). Both are fixed; this supersedes the "F1 cost" and "Web sizes"
+bullets of "Batch 1: core".
+
+- **Web host flavors with and without the gate engine.** `host.zig` has a comptime option
+  `gates` (`shp_options.gates`); `build.zig` builds four Shpadoinkle hosts: check
+  (`targets/wasm32/`), release (`targets/release/wasm32/`), check with gates
+  (`targets/gates/wasm32/`) and release with gates (`targets/gates-release/wasm32/`). Without the
+  engine `compile.zig` (`Compiler(..., use_gates)`) skips a gate op and compiles its child in its
+  place, so a gated each or part is an ungated one (a gate only ever skips refreshes, so the page
+  is the same), and every piece of the gate rule (`HAS_GATE`, `BEFORE`, `callDiff`, the masks,
+  the moved counter, `SLOT_GATE`, `Why.gate`) is comptime-dead. Host objects: check 94,595 B,
+  with gates 99,178 B; release 73,072 B, with gates 76,616 B.
+- **An app opts in by its platform.** `platforms/shpadoinkle/main.roc` is the default (no
+  engine). `build.zig` (`platformFlavor`, which replaces `releasePlatform`) makes `release.roc`,
+  `gates.roc` and `gates-release.roc` from it (all gitignored, as `release.roc` was). The gates
+  flavors also provide `roc_drop_diff` (the glue hook of `Template.Pair`): it moved out of
+  `main.roc`, which keeps a marker comment that `platformFlavor` and `scripts/release.sh` replace
+  (`host/roc_platform_abi.zig` is the glue of the gates flavor; unchanged). `scripts/roc-build-app.sh`
+  `release` replaces `gates.roc` by `gates-release.roc` for an app on the gates flavor.
+  `scripts/release.sh` bundles two more platforms, `shpadoinkle-signals-gates` and
+  `shpadoinkle-signals-gates-check` (urls.txt, README.md's release table). Rejected: choosing the host by detecting gates
+  (no Roc construct can make the linker keep or drop host code: the gate code is reached from
+  `reconcile`, and a provided constant or lowering flag is a run-time value; detection by
+  grepping the app is fragile for apps that get gates through a package). Html's `each_eq` and
+  `focus_eq` say they need the gates flavor; `Dvui` is unaffected (the desktop engine always has
+  the engine).
+- **New example `examples/gates.roc` and `tests/e2e/gates_test.roc`**, the web twin of
+  `tests/desktop/apps/gates.roc`: on the gates flavor the hole calls are those of the desktop
+  engine (a write outside the gated part and list 1, a part write 2, a row edit 5, a move with an
+  edit of the moved row 6), law "ok 5". The first browser test of the web gate engine. Checked
+  by hand: the same app on `main.roc` calls 12 holes for the first write (ungated) and passes the
+  same DOM checks and the law.
+- **Lowering with shared appends** (`Template.lower_node`). Each node kind had its own
+  `$acc.append(...)` and `$todo.append(...)`; LLVM copied the append code into every arm. Now one
+  `match` gives the node's op, one `append` adds it, and a second `match` adds an element's
+  attributes and the children. A subscription without a handler gives op code 0 (nothing; both
+  compilers skip unknown codes) instead of no op. Measured on counter: -2,471 B. This pays for the
+  Roc side of gates: a `View` variant costs about 450 B even with empty arms (measured: `Gate`
+  with arms that only recurse, against no `Gate`), the lowering arm 450 to 700 B, the `lift` arm
+  (a closure per part type) about 580 B in TodoMVC, the `gates` field 60 to 75 B; folding `Gate`
+  into an existing variant needs a function of two models, which no existing hole type has.
+- **F1: two protocols, chosen by the `each`.** `Lift.each` (and `each_eq`, `each_sel`,
+  `each_with`, so `Html.each`, `Dvui.each`) takes the item out again while a `Ctx` item handler
+  runs (`item_take`, `item_put`: swap to the end, drop; append, swap back): the item is unique and
+  its write is in place, as before batch 1. New `Lift.each_computed`, `Lift.each_eq_computed` and
+  `Html.each_computed` are for a list that the lens computes (a filter): the item stays in place
+  (`item_read`, `item_write`, batch 1's protocol), any lawful lens round-trips, and a `Ctx`
+  handler copies the parts of the item it writes. `item_put` checks that the list grew back by
+  one and crashes with "the list lens computes its list (a filter), use each_computed"
+  otherwise (a by-key filtered setter under `each` drops the item; checked: `lists.roc` with
+  `Dvui.each` crashes there). The positional-setter case of F1 (hidden items reordered) cannot be
+  detected through the lens and is documented (`Lens.roc`, signals 4.7).
+  Rejected, measured at `--opt=size`: a `stored : Bool` field in `Lens` set by `Lens.new` and a
+  new `Lens.computed` (the field alone +0.5 KB in await and review, +3.4 KB in stress: every
+  closure that captures a lens grows; with the protocol chosen by a run-time branch in one
+  closure, +1.4 KB more in await); a boxed `Lens` (+5 to +27 KB); a single protocol that is both
+  in place and F1-safe (none exists: the item must leave the list to be unique, and a computed
+  list's setter cannot undo a length change; a placeholder in its slot breaks by-key setters).
+  The check in `item_put` costs 230 to 280 B in apps with `Ctx` item handlers.
+- **Tests.** `tests/e2e/copies_test.roc`: `ItemCtx` and `SelItemCtx` are in place again
+  (`in_place!`, as before batch 1); `examples/copies.roc` has a third list (`menu`, an
+  `Html.each_computed`) where a `Ctx` item handler copies exactly its 400 KB list
+  (`one_copy!`, `ComputedItemCtx`) and a plain item handler is in place (`ComputedItem`); law
+  "ok 13". Mutation: expecting `in_place!` for `ComputedItemCtx` fails with 400,092 B.
+  `tests/desktop/apps/lists.roc` uses `Lift.each_eq_computed` (what `Dvui.each` is, over a
+  computed list) with its by-key setter; the F1 section of `tests/desktop/scripts/lists.txt`
+  passes unchanged (`a b d e`). Core expects: the F1 expect uses `item_write`, a new one pins
+  `item_put` of a taken item. `compile.zig`: a test that a gate is transparent without the engine.
+- **For `packages/dvui`** (not touched here): `Dvui.each`/`focus` keep their API and are copy-free
+  again for `Ctx` item handlers. A filtered Dvui list needs a `Dvui.each_computed` wrapper
+  (= `Lift.each_eq_computed`); until then `lists.roc` calls `Lift.each_eq_computed` directly.
+- **Web sizes** (`--opt=size`, the 24 apps, flags of `scripts/roc-build-app.sh`; before batch 1
+  `.tmp/pin/sizes/f25.txt`, batch 1 `.tmp/batch1/sizes/b2.txt`, now `.tmp/fu/sizes/final.txt`):
+  every app is smaller than before batch 1 (-74 B todomvc to -1,587 B ports; copies with its
+  batch-1 source -453 B, with its new third list +4,935 B). The gates example: 95,071 B on the
+  gates flavor, 92,794 B on `main.roc` (the engine costs an app that uses it 2.3 KB).
+
+| app | before batch 1 | batch 1 | now | batch 1 vs before | now vs before |
+|---|---|---|---|---|---|
+| await | 102488 | 105012 | 101892 | +2524 | -596 |
+| blocks | 108367 | 111058 | 107860 | +2691 | -507 |
+| calculator_shp | 94963 | 98335 | 94023 | +3372 | -940 |
+| copies | 102882 | 104900 | 107817 | +2018 | +4935 |
+| counter | 80244 | 83749 | 79001 | +3505 | -1243 |
+| debounce | 83480 | 86995 | 82050 | +3515 | -1430 |
+| fetch | 102606 | 106111 | 101259 | +3505 | -1347 |
+| hydrate | 100100 | 103434 | 99144 | +3334 | -956 |
+| jsbench | 97649 | 100843 | 96740 | +3194 | -909 |
+| keyboard | 90630 | 94153 | 89059 | +3523 | -1571 |
+| modal | 82261 | 85794 | 80905 | +3533 | -1356 |
+| navigation | 107638 | 111217 | 107384 | +3579 | -254 |
+| ports | 83408 | 86935 | 81821 | +3527 | -1587 |
+| promises | 101387 | 104746 | 100443 | +3359 | -944 |
+| review | 167704 | 170676 | 167012 | +2972 | -692 |
+| shared | 96801 | 100150 | 95912 | +3349 | -889 |
+| stress | 145869 | 148777 | 145410 | +2908 | -459 |
+| subs | 98003 | 100419 | 96963 | +2416 | -1040 |
+| svg | 99060 | 102427 | 98113 | +3367 | -947 |
+| tables | 93052 | 96422 | 92270 | +3370 | -782 |
+| tasks | 143400 | 146940 | 142780 | +3540 | -620 |
+| time | 90486 | 93827 | 89573 | +3341 | -913 |
+| todomvc | 127561 | 132014 | 127487 | +4453 | -74 |
+| upload | 102784 | 106212 | 101351 | +3428 | -1433 |
+
+### Batch 1: Dvui rework (improve-B)
+
+The "do now" items of `docs/gpu/improve-B-style-widgets.md` (1 typed props, 2 styles, 3 typed colors and
+seed themes, 5 `lines`), improve-C 2 (`on_click_run`, `on_click_latest`, `on_submit_run`,
+`on_input_latest`) and P2 (`Args`), and improve-A item 3 for `Dvui` (hints as methods). Section 4.9 has
+the new vocabulary. The stub in `.tmp/improve-B/stub/dvui2/` was the starting point; its new widgets
+(dialog, popover, menus, tabs, split, canvas, table, spans, radio, progress) are not in this batch.
+
+- **Files.** `packages/dvui/{Dvui,Prop,Style,Color,Theme,main}.roc`; `platforms/desktop/Args.roc` (and
+  `exposes [Args, Task, WebSocket]`, `import Args` in `main.roc`); `platforms/desktop/host/props.zig`
+  (`disabled:` state props, `""` color) and `walk.zig` (the `disabled:` state); `build.zig` (`Args.roc` in
+  the platform file inputs of every app build, the `styled` app in `desktop-test-dvui`); the 12 examples
+  (10 changed); `tests/unit/desktop/{Todos,Form}.roc`; `tests/desktop/apps/layout.roc`, new `styled.roc`
+  with `scripts/styled.txt` and `goldens/styled-{disabled,enabled,unmarked}.styles`; new
+  `tests/desktop/typing/` (9 `bad_*.roc`, `ok_helpers.roc`, `check.sh`, run by `tests/desktop/check.sh`).
+- **Capabilities follow the host, not the stub.** The host sends `click` only from buttons and containers
+  and `hover` only from containers, so `Label` and `Image` have no `click` (the stub gave them one) and
+  `on_hover` needs a new `hover` capability (the stub left it free). `shadow` and `opacity` are `box`, not
+  `paint`, so the `State` marker (paint only) takes exactly what the host's state props take: `bg`, `fg`,
+  `border`. `hover`/`pressed`/`focused`/`disabled` require `paint` of the widget they are on. `Window` has
+  no `box` (no example sets one; its size is `size`). Markers: 11 (table in 4.9).
+- **Where aliases**: `w.Dvui.Clickable` and `w.Dvui.Styleable` (checked in `ok_helpers.roc`).
+- **`Prop` is its own module** (as the stub: a method named like a `Dvui` function shadows it inside
+  `Dvui`). `Prop.static` stays public: the layout test's bad page writes `hover:radius` and
+  `pressed:width` with it, since the typed functions now reject them at compile time.
+- **Hints.** `on_input_at`, `on_submit_shape`, `on_click_shape` are removed; `Prop.quiet` and
+  `Prop.keeps_items` set the mode bit on every handler of the prop (`Attr.quiet`/`keeps_items`).
+  `todos.roc` and the Todos probe use them; their hole counts are the same (`todos.txt` `expect calls`,
+  the `probe` expect).
+- **Style.** The stub's record without `text_align` (the host has no such prop; it is a later item) and
+  with `min_height`/`max_height`. `Align` and `Weight` gained `Auto`/`Inherit` (write nothing);
+  `Dvui.Align`, `Size`, `Justify`, `Weight` are aliases of the `Style` types, so app annotations keep
+  working. **Deviation: `sampled` writes no reset lines.** The stub wrote `hover:bg ""` for a state that
+  goes back to the default, but the host's `.none` in a state means "not set", so the base would show
+  anyway; the doc of `sampled` says to give the state its own value. Fields other than `bg`, `fg`,
+  `border` that differ in a state are still written; the check host reports them as unknown props.
+- **Host, ~40 lines.** `StateProps` `disabled` (props.zig), applied in `options` while the node is disabled
+  and has `disabled:` props, last over hover/focus/press (`stateOf` got a fourth state). A node with its own
+  disabled look is not grayed (no half alpha, no `grayed` button) and its hover, press and focus colors
+  are off while disabled (`ownDisabled`). `props.color("")` is `.none`: a `bg_of` hole that returns
+  `Default` clears the fill (`styled-unmarked.styles`). Tests: the props.zig unit test and the parser
+  table test, and `styled.txt` (the disabled look: `bg=#dddddd fg=#808080`, not grayed; the plain disabled
+  button grayed `7f`; the reset).
+- **Colors and themes.** As the stub: 21 roles plus `Custom(Str)` (wire `@x_<name>`, so an app token
+  cannot shadow a role), `from_numeral` hex literals, `mix`/`alpha`; `Theme` is six seeds with `extra` and
+  `overrides`, `light`/`dark`; roles derived with fixed mixes and a luma choice of the text on each fill.
+  **Not done:** Terrocotta's contrast-ratio search and `Theme.validate`, `theme_auto` (phase 14 item),
+  state-shade roles, and the host token table for the new roles (`primary_text` → `highlight.text`, ...):
+  tokens resolve from the window's table, only the built-in DVUI widgets do not see the new roles.
+  `signup.roc`'s `Token("primary_dark")` (no theme defined it, so the pressed color never showed) is now a
+  `styled` function over `Primary`, `PrimaryWeak`, `PrimaryStrong`, `Control`, `PrimaryText`, `TextMuted`,
+  with `Dvui.theme(Theme.light)` on its window (without a theme those roles would resolve to nothing).
+- **Tasks-first handlers.** `on_click_run`, `on_click_latest`, `on_submit_run`, `on_input_latest` as in
+  improve-C 2.3, typed (`click`, `submit`, `edit`). `signup.roc` (and the Form probe) post from an `Io`
+  task (`on_click_run(|m| { ..m, status: "sending" }, submit!)`) instead of `ctx.post!`; `search.roc`'s
+  imperative input uses `on_input_latest`; the `|m, _ctx|` handlers of `uploads.roc` and `ticker.roc` are
+  plain `on_click`/`on_submit` (their sched goldens did not change). `checks.roc`'s submit keeps
+  `on_click_with` (it starts the task only in some states).
+- **`Args` in the platform** (`pf.Args`: `list`, `first_or`, `get`, `flag`; 6 expects), as improve-B 5
+  recommends. **Deviation from improve-C 8**, which puts it in core: core is another session's area in
+  this batch, and the argument contract is the platform's. It can move to core unchanged if the web
+  platform wants it. The 8 copies of `arg_or` in the examples are gone; `Args.first_or`
+  skips empty arguments (the old helper gave the default when the first line was empty).
+- **`Dvui.lines`** replaces the copies in `chat`, `dashboard`, `search`, `ticker` and `stdio`.
+- **Wire output.** The existing render expects of `Dvui.roc` are unchanged but for the token spelling;
+  new expects pin that a chain, `Prop.all`, a hex color and a `Style` give the same attributes as the
+  list form, the `styled` sampling, the `disabled:` prefix, `lines` and the hint bits.
+- **Compiler.** All 12 examples check and build at `--opt=speed -j1` (`tests/desktop/check.sh`); the
+  phantom types and `where` clauses gave no crash and no slower check. One finding: `expect Style.new == {}`
+  (a nominal record with `??` defaults compared with an empty record literal) crashes `roc test` in
+  monotype ("guarded list invalidated: monotype.Type.Store.spans"); `roc check` passes it. Avoided (the
+  expect compares two built styles instead); not yet reduced to a repro file.
+- **Re-baselined goldens** (rects all unchanged): `tests/desktop/goldens/layout-{column,text,style,
+  style-dark}.styles`: the theme line and the separator's color, because `layout.roc`'s themes are now seed
+  themes, which derive `border`, `control`, `control_text` and `danger` where the old token lists left
+  DVUI's defaults; `tests/desktop/scripts/layout.txt` `expect restyled 4` → 5 (the separator follows the
+  derived `border`, which now differs between the two themes); `tests/desktop/scripts/todos.txt` and
+  `tests/desktop/window/todos.txt`: the `theme` attribute is the 21 derived roles of `Theme.light`/`dark`
+  (was four app tokens); `tests/desktop/sched/signup.expected`: one more `@80 t1 write` (the task's
+  `io.write!`, then the identity end write every `Ctx`-started `Io` task has; the reply effect had one).
+- **Full `scripts/ci.sh`** on the tree with this batch (and the concurrent core follow-up's uncommitted
+  changes), default jobs, DISPLAY set: pins pass, fmt warn (advisory, 43 files; the new `packages/dvui`
+  modules, `Args.roc`, `styled.roc` and the typing cases are formatted), test 62 s, e2e-shp 359 s, release,
+  desktop-check 41 s (with the typing cases), desktop-smoke 49 s, desktop-test-fiber, desktop-test-net 13 s,
+  desktop-test-engine 14 s, desktop-test-sched 46 s, desktop-test-real 56 s, desktop-hello,
+  desktop-test-dvui 21 s, desktop-test, desktop-test-window 26 s: all steps pass.

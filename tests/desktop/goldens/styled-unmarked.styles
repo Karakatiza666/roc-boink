@@ -1,0 +1,9 @@
+theme dark=false fill=#ffffffff text=#202020ff border=#c7c7c7ff focus=#1f5f8bff control=#ddddddff highlight=#1f5f8bff err=#c3423fff control_text=#202020ff
+n1 window
+n2 column#page pad=8,8,8,8
+n3 checkbox#on radius=2 pad=6,6,6,6
+n5 button#go bg=#1f5f8bff fg=#ffffffff radius=6 pad=12,6,12,6
+n6 text "go" fg=#ffffffff
+n7 button#plain radius=5 pad=6,6,6,6
+n8 text "plain"
+n9 label#mark

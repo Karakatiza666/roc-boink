@@ -9,6 +9,7 @@ import core.Ctx
 import core.Lens
 import core.View
 import dvui.Dvui
+import pf.Args
 import pf.Task
 import pf.WebSocket
 import core.TestHost
@@ -25,7 +26,7 @@ Syms : { symbols : List(Str) }
 Model : { exchanges : List(Exchange), shared : Syms, draft : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |args, _ctx| init(arg_or(args, ""))
+init! = |args, _ctx| init(Args.first_or(args, ""))
 
 ## With a base URL (tests: a local server), exchange `x` is at `<base>/x`.
 init : Str -> Model
@@ -41,14 +42,6 @@ init = |base| {
 		draft: "",
 	}
 }
-
-## The first command-line argument, or `default`.
-arg_or : Str, Str -> Str
-arg_or = |args, default|
-	match args.split_on("\n") {
-		[first, ..] if first != "" => first
-		_ => default
-	}
 
 ## The WebSocket URL of an HTTP base URL: `https:` becomes `wss:`, `http:` `ws:`.
 ws_base : Str -> Str
@@ -166,8 +159,8 @@ pump! = |io, conn| {
 	}
 }
 
-add! : Model, Ctx(Model) => Model
-add! = |m, _ctx| {
+add : Model -> Model
+add = |m| {
 	sym = m.draft.trim().with_ascii_uppercased()
 	if sym == "" or m.shared.symbols.contains(sym) {
 		m
@@ -176,8 +169,8 @@ add! = |m, _ctx| {
 	}
 }
 
-remove! : Model, Str, Ctx(Model) => Model
-remove! = |m, sym, _ctx| { ..m, shared: { symbols: m.shared.symbols.drop_if(|s| s == sym) }, exchanges: m.exchanges.map(|e| { ..e, quotes: e.quotes.drop_if(|(s, _)| s == sym) }) }
+remove : Model, Str -> Model
+remove = |m, sym| { ..m, shared: { symbols: m.shared.symbols.drop_if(|s| s == sym) }, exchanges: m.exchanges.map(|e| { ..e, quotes: e.quotes.drop_if(|(s, _)| s == sym) }) }
 
 by_bytes : Str, Str -> [Before, Same, After]
 by_bytes = |a, b| {
@@ -238,20 +231,16 @@ view =
 					Dvui.row(
 						[Dvui.gap(8)],
 						[
-							Dvui.text_input([Dvui.value_of(|m| m.draft), Dvui.on_input(|s, m| { ..m, draft: s }), Dvui.on_submit_with(|_, m, ctx| add!(m, ctx))]),
-							Dvui.button([Dvui.on_click_with(add!)], [Dvui.text("Add")]),
+							Dvui.text_input([Dvui.value_of(|m| m.draft), Dvui.on_input(|s, m| { ..m, draft: s }), Dvui.on_submit(|_, m| add(m))]),
+							Dvui.button([Dvui.on_click(add)], [Dvui.text("Add")]),
 						],
 					),
-					lines(table),
-					Dvui.text_input([Dvui.placeholder("remove a symbol"), Dvui.on_submit_with(|sym, m, ctx| remove!(m, sym.trim().with_ascii_uppercased(), ctx))]),
+					Dvui.lines(table),
+					Dvui.text_input([Dvui.placeholder("remove a symbol"), Dvui.on_submit(|sym, m| remove(m, sym.trim().with_ascii_uppercased()))]),
 				],
 			),
 		],
 	)
-
-## A list of lines, one text.
-lines : (s -> List(Str)) -> View(s)
-lines = |f| Dvui.label([Dvui.wrap(Words)], [Dvui.text_of(|m| Str.join_with(f(m), "\n"))])
 
 # Each exchange row owns its feed task while it is on.
 expect {

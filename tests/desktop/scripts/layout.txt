@@ -36,9 +36,10 @@ click #clickable
 expect text #clicks "clicks 1"
 # A theme switch: one hole; a new DVUI theme; only the nodes colored by tokens change.
 # (The first click also moves the pointer off #clickable and focuses #theme: host
-# state, so the count is checked on the second and third switch.) The 4: #card (bg, fg,
+# state, so the count is checked on the second and third switch.) The 5: #card (bg, fg,
 # border by tokens), #on_card (its inherited token fg), #theme (its focused:border is
-# @primary) and the text in #theme (DVUI's control text of the theme).
+# @primary), the text in #theme (DVUI's control text of the theme) and the separator
+# (the seed themes derive `border`, so it differs between them).
 click #theme
 expect text #mode "dark"
 expect themes 2
@@ -46,10 +47,10 @@ expect styles "../goldens/layout-style-dark.styles"
 click #theme
 expect text #mode "light"
 expect themes 3
-expect restyled 4
+expect restyled 5
 click #theme
 expect themes 4
-expect restyled 4
+expect restyled 5
 expect law
 # Bad props: one check line each, when the page mounts (a negative test).
 checks "<label>: unknown prop hover:radius\n<label> opacity: bad value \"150\"\n<label>: unknown prop pressed:width\n<label> font: bad value \"\""

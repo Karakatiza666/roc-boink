@@ -1,6 +1,6 @@
 args "@BASE@/api"
-# A `ctx.post!` reply effect (examples/desktop/signup.roc) on the real host (phase 12):
-# the effect is a task, its request goes to the local server, its reply writes the status.
+# `on_click_run` (examples/desktop/signup.roc) on the real host (phase 12): the click starts
+# an `Io` task, its request goes to the local server, its `io.write!` writes the status.
 real
 type #name "Ann"
 type #email "ann@x.org"

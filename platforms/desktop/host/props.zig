@@ -1,9 +1,9 @@
 //! Props of the desktop tree (docs/gpu/DESIGN.md 6.10, round2-ui.md 2.2 and 3.3; phase 7):
 //! the parsed `Style` of a node and the name table that parses the wire values of
 //! `packages/dvui/Dvui.roc` (sizes `"120" | "fill" | "fit"`, colors `"#rrggbbaa" |
-//! "@token"`, `pad` one number or `"l t r b"`, `anchor` `"gx gy"`, `weight` `"400" |
-//! "700"`, flags present as `""`, state props `hover:`/`pressed:`/`focused:` + `bg`,
-//! `fg` or `border`).
+//! "@token" | ""` (`""`: none), `pad` one number or `"l t r b"`, `anchor` `"gx gy"`,
+//! `weight` `"400" | "700"`, flags present as `""`, state props
+//! `hover:`/`pressed:`/`focused:`/`disabled:` + `bg`, `fg` or `border`).
 //!
 //! A static prop is parsed once at clone; a hole only when its cell changed. An
 //! unknown name or an unparsable value is a check line, never a crash. Strings in the
@@ -57,6 +57,8 @@ pub const Style = struct {
     hover: StateProps = .{},
     pressed: StateProps = .{},
     focused: StateProps = .{},
+    /// Applied while the node is disabled (`disabled_of`), over the other states.
+    disabled: StateProps = .{},
     tooltip: ?[]const u8 = null,
     placeholder: ?[]const u8 = null,
     password: bool = false,
@@ -119,7 +121,9 @@ fn hexByte(s: []const u8) ?u8 {
     return std.fmt.parseInt(u8, s, 16) catch null;
 }
 
+/// `""` is no color (`Color.Default` in Dvui): a hole that goes back to the default.
 pub fn color(s: []const u8) ?Color {
+    if (s.len == 0) return .none;
     if (s.len > 1 and s[0] == '@') return .{ .token = s[1..] };
     if (s.len != 9 or s[0] != '#') return null;
     var c: [4]u8 = undefined;
@@ -464,7 +468,7 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
 }
 
 fn applyState(st: *Style, state: []const u8, name: []const u8, value: []const u8) Result {
-    const sp: *StateProps = if (std.mem.eql(u8, state, "hover")) &st.hover else if (std.mem.eql(u8, state, "pressed")) &st.pressed else if (std.mem.eql(u8, state, "focused")) &st.focused else return .unknown;
+    const sp: *StateProps = if (std.mem.eql(u8, state, "hover")) &st.hover else if (std.mem.eql(u8, state, "pressed")) &st.pressed else if (std.mem.eql(u8, state, "focused")) &st.focused else if (std.mem.eql(u8, state, "disabled")) &st.disabled else return .unknown;
     if (std.mem.eql(u8, name, "bg")) {
         sp.bg = color(value) orelse return .bad;
     } else if (std.mem.eql(u8, name, "fg")) {
@@ -506,6 +510,12 @@ test "sizes, colors, pad, state props" {
     _ = apply(&s, "focused:border", "2 @focus");
     try tt.expectEqual(@as(f32, 2), s.focused.border.?.px);
     try tt.expectEqual(Result.unknown, apply(&s, "hover:radius", "2"));
+    try tt.expectEqual(Result{ .ok = P }, apply(&s, "disabled:fg", "@text_muted"));
+    try tt.expectEqualStrings("text_muted", s.disabled.fg.token);
+    // "" is no color: a `bg_of` hole that returns `Default` clears the fill.
+    _ = apply(&s, "bg", "");
+    try tt.expectEqual(Color.none, s.bg);
+    try tt.expectEqual(Result.bad, apply(&s, "bg", "#12"));
     try tt.expectEqual(Result.unknown, apply(&s, "colour", "#000000ff"));
     _ = apply(&s, "shadow", "-1 2 3 @s");
     try tt.expectEqual(@as(f32, -1), s.shadow.?.x);
@@ -541,6 +551,7 @@ test "every prop name of packages/dvui/Dvui.roc has a parser" {
         .{ "theme", "text=#000000ff;accent=@primary" }, .{ "title", "T" }, .{ "tooltip", "t" },
         .{ "weight", "400" },            .{ "width", "120" },           .{ "wrap", "words" },
         .{ "hover:bg", "@primary" },     .{ "pressed:fg", "#ffffffff" }, .{ "focused:border", "2 @focus" },
+        .{ "disabled:bg", "@control" },  .{ "bg", "" },
     };
     for (cases) |c| {
         var s = Style{};

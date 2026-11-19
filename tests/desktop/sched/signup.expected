@@ -14,6 +14,7 @@ ok 12: expect text window "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSig
 ok 13: advance 1
   @80 t1 response 201
   @80 t1 write
+  @80 t1 write
   @80 t1 end
 ok 14: expect text window "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSign upsent: 201"
 ok 15: expect running 0

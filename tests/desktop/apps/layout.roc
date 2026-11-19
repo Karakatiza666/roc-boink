@@ -5,6 +5,8 @@ app [Model, init!, view] {
 }
 
 import dvui.Dvui
+import dvui.Prop
+import dvui.Theme
 import core.View
 import core.Ctx
 
@@ -19,11 +21,19 @@ Model : { page : Str, dark : Bool, clicks : I64, name : Str, secret : Str, level
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { page: "column", dark: Bool.False, clicks: 0, name: "", secret: "", level: 2, agree: Bool.True, bad: Bool.False }
 
-light : Dvui.Theme
-light = [("surface", Rgb(250, 250, 250)), ("text", Rgb(20, 20, 20)), ("primary", Rgb(40, 100, 220)), ("accent", Token("primary")), ("card", Rgb(232, 232, 240))]
+# Seed themes: the roles are derived; `accent` and `card` are app tokens
+# (`Token(Custom(..))`), and the dark theme pins two derived roles.
+light : Theme
+light = { background: 0xfafafa, text: 0x141414, primary: 0x2864dc, extra: [("accent", Token(Primary)), ("card", 0xe8e8f0)] }
 
-dark : Dvui.Theme
-dark = [("surface", Rgb(30, 30, 36)), ("text", Rgb(230, 230, 230)), ("primary", Rgb(250, 160, 40)), ("accent", Token("primary")), ("card", Rgb(60, 60, 72)), ("control", Rgb(70, 70, 80)), ("control_text", Rgb(240, 240, 240))]
+dark : Theme
+dark = {
+	background: 0x1e1e24,
+	text: 0xe6e6e6,
+	primary: 0xfaa028,
+	extra: [("accent", Token(Primary)), ("card", 0x3c3c48)],
+	overrides: [(Control, 0x464650), (ControlText, 0xf0f0f0)],
+}
 
 view : View(Model)
 view =
@@ -71,7 +81,7 @@ nav = |name| Dvui.button([Dvui.id("go_${name}"), Dvui.pad_xy(4, 2), Dvui.on_clic
 
 ## A fixed-size colored box with a label.
 cell : Str, U32, U32 -> View(Model)
-cell = |name, w, h| Dvui.label([Dvui.id(name), Dvui.width(Px(w)), Dvui.height(Px(h)), Dvui.bg(Token("card"))], [Dvui.text(name)])
+cell = |name, w, h| Dvui.label([Dvui.id(name), Dvui.width(Px(w)), Dvui.height(Px(h)), Dvui.bg(Token(Custom("card")))], [Dvui.text(name)])
 
 column_page : View(Model)
 column_page =
@@ -153,7 +163,7 @@ stack_page =
 	)
 
 anchored : Str, Dvui.Anchor -> View(Model)
-anchored = |name, a| Dvui.label([Dvui.id(name), Dvui.anchor(a), Dvui.width(Px(40)), Dvui.height(Px(20)), Dvui.bg(Token("card"))], [Dvui.text(name)])
+anchored = |name, a| Dvui.label([Dvui.id(name), Dvui.anchor(a), Dvui.width(Px(40)), Dvui.height(Px(20)), Dvui.bg(Token(Custom("card")))], [Dvui.text(name)])
 
 grid_page : View(Model)
 grid_page =
@@ -189,7 +199,7 @@ text_page =
 			Dvui.label([Dvui.id("clip"), Dvui.wrap(Clip), Dvui.width(Px(80))], [Dvui.text("clipped text that is long")]),
 			Dvui.label([Dvui.id("ellipsis"), Dvui.wrap(Ellipsis), Dvui.width(Px(80))], [Dvui.text("ellipsized text that is long")]),
 			Dvui.label([Dvui.id("words"), Dvui.wrap(Words), Dvui.width(Px(120))], [Dvui.text("words wrap at spaces into several lines here")]),
-			Dvui.label([Dvui.id("select"), Dvui.selectable({}), Dvui.fg(Token("primary"))], [Dvui.text("selectable "), Dvui.text_of(|m| m.page)]),
+			Dvui.label([Dvui.id("select"), Dvui.selectable({}), Dvui.fg(Token(Primary))], [Dvui.text("selectable "), Dvui.text_of(|m| m.page)]),
 		],
 	)
 
@@ -201,12 +211,12 @@ style_page =
 			Dvui.row(
 				[Dvui.id("bar"), Dvui.gap(6), Dvui.align(Center)],
 				[
-					Dvui.button([Dvui.id("theme"), Dvui.on_click(|m| { ..m, dark: !m.dark }), Dvui.hover(Dvui.bg(Token("accent"))), Dvui.pressed(Dvui.fg(Rgb(255, 255, 255))), Dvui.focused(Dvui.border(2, Token("primary"))), Dvui.tooltip("switch the theme")], [Dvui.text("theme")]),
+					Dvui.button([Dvui.id("theme"), Dvui.on_click(|m| { ..m, dark: !m.dark }), Dvui.hover(Dvui.bg(Token(Custom("accent")))), Dvui.pressed(Dvui.fg(Rgb(255, 255, 255))), Dvui.focused(Dvui.border(2, Token(Primary))), Dvui.tooltip("switch the theme")], [Dvui.text("theme")]),
 					Dvui.label([Dvui.id("mode"), Dvui.tooltip_of(|m| if (m.dark) "dark" else "light")], [Dvui.text_of(|m| if (m.dark) "dark" else "light")]),
 				],
 			),
 			Dvui.row(
-				[Dvui.id("card"), Dvui.pad(8), Dvui.gap(8), Dvui.bg(Token("card")), Dvui.fg(Token("text")), Dvui.border(1, Token("primary")), Dvui.radius(6), Dvui.shadow(2, 3, 4, Rgba(0, 0, 0, 80))],
+				[Dvui.id("card"), Dvui.pad(8), Dvui.gap(8), Dvui.bg(Token(Custom("card"))), Dvui.fg(Token(Text)), Dvui.border(1, Token(Primary)), Dvui.radius(6), Dvui.shadow(2, 3, 4, Rgba(0, 0, 0, 80))],
 				[
 					Dvui.label([Dvui.id("on_card")], [Dvui.text("token card")]),
 					Dvui.label([Dvui.id("rgb"), Dvui.bg(Rgb(255, 230, 200)), Dvui.fg(Rgba(120, 40, 0, 255)), Dvui.class("tag")], [Dvui.text("rgb")]),
@@ -241,15 +251,17 @@ style_page =
 		],
 	)
 
-# Props the host cannot use: each is one check line when the page mounts.
+# Props the host cannot use: each is one check line when the page mounts. The typed
+# `Dvui` functions reject the first and third at compile time (`hover` takes only a
+# color), so they are written as raw props here.
 bad_page : View(Model)
 bad_page =
 	Dvui.column(
 		[Dvui.id("bads")],
 		[
-			Dvui.label([Dvui.id("b1"), Dvui.hover(Dvui.radius(2))], [Dvui.text("hover:radius")]),
+			Dvui.label([Dvui.id("b1"), Prop.static("hover:radius", "2")], [Dvui.text("hover:radius")]),
 			Dvui.label([Dvui.id("b2"), Dvui.opacity(150)], [Dvui.text("opacity 150")]),
-			Dvui.label([Dvui.id("b3"), Dvui.pressed(Dvui.width(Px(3)))], [Dvui.text("pressed:width")]),
+			Dvui.label([Dvui.id("b3"), Prop.static("pressed:width", "3")], [Dvui.text("pressed:width")]),
 			Dvui.label([Dvui.id("b4"), Dvui.font("")], [Dvui.text("empty font")]),
 		],
 	)

@@ -5,12 +5,16 @@ app [Model, init!, view] {
 }
 
 import dvui.Dvui
+import dvui.Style
+import dvui.Theme
 import core.View
 import core.Ctx
 import core.Lens
 
-# A todo list: `each` in a virtualized `scroll`, a theme switch, a quiet
-# input write (`on_input_at`) and a shape write (`on_submit_shape`).
+# A todo list: `each` in a virtualized `scroll`, a theme switch between the
+# built-in seed themes, a `Style` constant and a status style, and two write
+# hints: a quiet input write (`.quiet()`) and an add that keeps the items
+# (`.keeps_items()`).
 Todo : { id : Str, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, next_id : U64, dark : Bool }
@@ -24,10 +28,10 @@ init = { todos: [], draft: "", next_id: 0, dark: Bool.False }
 view : View(Model)
 view =
 	Dvui.window(
-		[Dvui.title_of(|m| "Todos (${left(m).to_str()})"), Dvui.size(480, 640), Dvui.theme_of(|m| if (m.dark) dark else light)],
+		[Dvui.title_of(|m| "Todos (${left(m).to_str()})"), Dvui.size(480, 640), Dvui.theme_of(|m| if (m.dark) Theme.dark else Theme.light)],
 		[
 			Dvui.column(
-				[Dvui.pad(16), Dvui.gap(8), Dvui.bg(Token("surface"))],
+				[Dvui.style(page)],
 				[
 					Dvui.row(
 						[Dvui.gap(8)],
@@ -37,31 +41,33 @@ view =
 								Dvui.width(Fill),
 								Dvui.placeholder("What needs to be done?"),
 								Dvui.value_of(|m| m.draft),
-								# Typing changes no list: the items do not refresh.
-								Dvui.on_input_at(draft_lens, |v, _| v),
+								# Typing changes no list: the list is not compared.
+								Dvui.on_input(|v, m| { ..m, draft: v }).quiet(),
 								# Adding keeps the other items: only the new one mounts.
-								Dvui.on_submit_shape(|_, m| add(m)),
+								Dvui.on_submit(|_, m| add(m)).keeps_items(),
 							]),
 							Dvui.button([Dvui.id("theme"), Dvui.on_click(|m| { ..m, dark: !m.dark })], [Dvui.text("Theme")]),
 						],
 					),
 					Dvui.scroll(Vertical, [Dvui.height(Fill)], [Dvui.column([Dvui.gap(4)], [Dvui.each(todos_lens, |t| t.id, item)])]),
-					Dvui.label([Dvui.fg(Token("muted"))], [Dvui.text_of(|m| "${left(m).to_str()} left")]),
+					Dvui.label([Dvui.fg(Token(TextMuted))], [Dvui.text_of(|m| "${left(m).to_str()} left")]),
 				],
 			),
 		],
 	)
 
-light : Dvui.Theme
-light = [("surface", Rgb(255, 255, 255)), ("text", Rgb(20, 20, 20)), ("muted", Rgb(120, 120, 120)), ("primary", Rgb(40, 100, 220))]
+## The page: a constant, shareable between widget kinds.
+page : Style
+page = Style.new.pad(16).gap(8).bg(Token(Surface))
 
-dark : Dvui.Theme
-dark = [("surface", Rgb(24, 24, 28)), ("text", Rgb(230, 230, 230)), ("muted", Rgb(140, 140, 140)), ("primary", Rgb(90, 150, 255))]
+## A row's look per status: the host shows the hover color (no handler runs).
+row_style : Style.Status -> Style
+row_style = |st| Style.new.gap(8).align(Center).pad_xy(8, 4).radius(4).bg(if st.hovered Token(PrimaryWeak) else Default)
 
 item : View(Todo)
 item =
 	Dvui.row(
-		[Dvui.class("todo"), Dvui.gap(8), Dvui.align(Center), Dvui.pad_xy(8, 4), Dvui.radius(4), Dvui.hover(Dvui.bg(Token("primary")))],
+		[Dvui.class("todo"), Dvui.styled(row_style)],
 		[
 			Dvui.checkbox([Dvui.checked_of(|t| t.done), Dvui.on_toggle(|b, t| { ..t, done: b })], []),
 			Dvui.label([Dvui.width(Fill), Dvui.wrap(Words)], [Dvui.text_of(|t| t.title)]),
@@ -71,9 +77,6 @@ item =
 
 todos_lens : Lens(Model, List(Todo))
 todos_lens = Lens.new(|m| m.todos, |m, f| { ..m, todos: f(m.todos) })
-
-draft_lens : Lens(Model, Str)
-draft_lens = Lens.new(|m| m.draft, |m, f| { ..m, draft: f(m.draft) })
 
 left : Model -> U64
 left = |m| m.todos.keep_if(|t| !t.done).len()

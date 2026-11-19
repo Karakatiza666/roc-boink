@@ -9,6 +9,7 @@ import core.Ctx
 import core.Lens
 import core.View
 import dvui.Dvui
+import pf.Args
 import core.TestHost
 
 # Upload queue. The status is the program: a row uploads
@@ -25,18 +26,10 @@ Model : { api : Str, items : List(Item), next : U64 }
 ## The first argument is the upload server's base URL (tests point it at a
 ## local server).
 init! : Str, Ctx(Model) => Model
-init! = |args, _ctx| init(arg_or(args, "https://up.example.com"))
+init! = |args, _ctx| init(Args.first_or(args, "https://up.example.com"))
 
 init : Str -> Model
 init = |api| { api, items: [], next: 0 }
-
-## The first command-line argument, or `default`.
-arg_or : Str, Str -> Str
-arg_or = |args, default|
-	match args.split_on("\n") {
-		[first, ..] if first != "" => first
-		_ => default
-	}
 
 part : U64
 part = 262_144
@@ -89,20 +82,17 @@ upload! = |io| {
 	Ok({})
 }
 
-add! : Model, Ctx(Model) => Model
-add! = |m, _ctx| {
+add : Model -> Model
+add = |m| {
 	n = m.next.to_str()
 	{ ..m, next: m.next + 1, items: m.items.append({ url: "${m.api}/f${n}", name: "file ${n}", size: 1_000_000, sent: 0, status: Queued }) }
 }
 
-cancel_all! : Model, Ctx(Model) => Model
-cancel_all! = |m, _ctx| cancel_all(m)
-
 cancel_all : Model -> Model
 cancel_all = |m| { ..m, items: m.items.map(|it| if (it.status == Queued or it.status == Running) { ..it, status: Canceled } else it) }
 
-clear! : Model, Ctx(Model) => Model
-clear! = |m, _ctx| { ..m, items: m.items.drop_if(|it| it.status == Done or it.status == Canceled) }
+clear : Model -> Model
+clear = |m| { ..m, items: m.items.drop_if(|it| it.status == Done or it.status == Canceled) }
 
 line : Item -> Str
 line = |it| {
@@ -147,9 +137,9 @@ view =
 					Dvui.row(
 						[Dvui.gap(8)],
 						[
-							Dvui.button([Dvui.id("add"), Dvui.on_click_with(add!)], [Dvui.text("Add file")]),
-							Dvui.button([Dvui.id("cancel"), Dvui.on_click_with(cancel_all!)], [Dvui.text("Cancel all")]),
-							Dvui.button([Dvui.on_click_with(clear!)], [Dvui.text("Clear")]),
+							Dvui.button([Dvui.id("add"), Dvui.on_click(add)], [Dvui.text("Add file")]),
+							Dvui.button([Dvui.id("cancel"), Dvui.on_click(cancel_all)], [Dvui.text("Cancel all")]),
+							Dvui.button([Dvui.on_click(clear)], [Dvui.text("Clear")]),
 						],
 					),
 					Dvui.each(items_lens, |it| it.url, row),

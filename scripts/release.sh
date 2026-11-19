@@ -9,6 +9,11 @@
 #   shpadoinkle-signals-check the same platform with the check host and the
 #                             render law check (the debug build of an app;
 #                             www/runtime.js with `check: true`)
+#   shpadoinkle-signals-gates, shpadoinkle-signals-gates-check
+#                             the same two with the gate engine in the host,
+#                             for apps with `Html.each_eq`/`focus_eq` (the
+#                             hosts without it compile a gate as its child;
+#                             docs/gpu/DESIGN.md "Batch 1: size and copy follow-up")
 # Apps keep short header aliases (`pf`, `core`, `html`): Roc aliases cannot
 # contain `-`.
 #
@@ -34,8 +39,9 @@ roc=${ROC:-tools/roc/roc}
 root=$(pwd)
 stage="$root/.tmp/release/$version"
 
-[ -f platforms/shpadoinkle/targets/wasm32/host.wasm ] && [ -f platforms/shpadoinkle/targets/release/wasm32/host.wasm ] ||
-  { echo "hosts not built: run tools/zig/zig build" >&2; exit 1; }
+for h in "" release/ gates/ gates-release/; do
+  [ -f "platforms/shpadoinkle/targets/${h}wasm32/host.wasm" ] || { echo "hosts not built: run tools/zig/zig build" >&2; exit 1; }
+done
 roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
 rm -rf "$stage" "$out"
 mkdir -p "$stage" "$out"
@@ -102,10 +108,12 @@ cp packages/html/*.roc "$stage/shpadoinkle-html/"
 replace "$stage/shpadoinkle-html/main.roc" 'core: "../core/main.roc"' "core: \"$core_url\""
 html_url="$base/$(bundle "$stage/shpadoinkle-html" Html.roc)"
 
-# Layer 1: shpadoinkle-signals (platforms/shpadoinkle), two flavors. The `law`
-# package becomes a module of the platform, so the bundle has no path dependency.
+# Layer 1: shpadoinkle-signals (platforms/shpadoinkle), four flavors: release or
+# check host, each without and with the gate engine. The `law` package becomes a
+# module of the platform, so the bundle has no path dependency.
 platform() {
-  local flavor=$1 dir="$stage/$1"
+  local flavor=$1 dir="$stage/$1" gates=""
+  case $flavor in *-gates*) gates=gates ;; esac
   mkdir -p "$dir/targets/wasm32" "$dir/www"
   cp platforms/shpadoinkle/main.roc platforms/shpadoinkle/Host.roc "$dir/"
   cp platforms/shpadoinkle/www/runtime.js "$dir/www/"
@@ -115,32 +123,47 @@ platform() {
 		law: "./law/check/main.roc",
 ' ''
   replace "$dir/main.roc" 'import law.Law' 'import Law'
-  if [ "$flavor" = shpadoinkle-signals ]; then
-    cp platforms/shpadoinkle/targets/release/wasm32/host.wasm "$dir/targets/wasm32/"
+  if [ -n "$gates" ]; then
+    # As build.zig's platformFlavor: the glue hook of the gate call.
+    replace "$dir/main.roc" '		"roc_drop_hole": drop_hole_for_host,' '		"roc_drop_diff": drop_diff_for_host,
+		"roc_drop_hole": drop_hole_for_host,'
+    replace "$dir/main.roc" '# drop_diff_for_host (gates flavor)' 'drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}
+drop_diff_for_host = |_| {}'
+  fi
+  case $flavor in
+  *-check)
+    cp "platforms/shpadoinkle/targets/${gates:+gates/}wasm32/host.wasm" "$dir/targets/wasm32/"
+    cp platforms/shpadoinkle/law/check/Law.roc "$dir/"
+    ;;
+  *)
+    cp "platforms/shpadoinkle/targets/${gates:-release}${gates:+-release}/wasm32/host.wasm" "$dir/targets/wasm32/"
     cp platforms/shpadoinkle/law/release/Law.roc "$dir/"
     replace "$dir/main.roc" '"debug_on", "debug_report", "heap_live", ' ''
-  else
-    cp platforms/shpadoinkle/targets/wasm32/host.wasm "$dir/targets/wasm32/"
-    cp platforms/shpadoinkle/law/check/Law.roc "$dir/"
-  fi
+    ;;
+  esac
   local name
   name=$(bundle "$dir" Host.roc Law.roc targets/wasm32/host.wasm www/runtime.js)
   printf '%s/%s\n' "$base" "$name"
 }
 platform_url=$(platform shpadoinkle-signals)
 check_url=$(platform shpadoinkle-signals-check)
+gates_url=$(platform shpadoinkle-signals-gates)
+gates_check_url=$(platform shpadoinkle-signals-gates-check)
 
 cp platforms/shpadoinkle/www/runtime.js "$out/runtime.js"
 cat > "$out/urls.txt" <<EOF
 shpadoinkle-signals $platform_url
 shpadoinkle-signals-check $check_url
+shpadoinkle-signals-gates $gates_url
+shpadoinkle-signals-gates-check $gates_check_url
 shpadoinkle $core_url
 shpadoinkle-html $html_url
 EOF
 cat > "$out/header.roc" <<EOF
 app [Model, init!, view] {
-	# shpadoinkle-signals (or shpadoinkle-signals-check while developing),
-	# shpadoinkle and shpadoinkle-html $version
+	# shpadoinkle-signals (or shpadoinkle-signals-check while developing; the
+	# -gates flavors for an app with each_eq/focus_eq), shpadoinkle and
+	# shpadoinkle-html $version
 	pf: platform "$platform_url",
 	core: "$core_url",
 	html: "$html_url",

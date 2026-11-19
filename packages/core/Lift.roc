@@ -37,21 +37,19 @@ Lift :: [].{
 	focus_keyed : Str, Lens(s, a), View(a) -> View(s)
 	focus_keyed = |key, lens, child| Keyed(key, Lift.focus(lens, child))
 
-	## A keyed list. Each item reads only its own item.
+	## A keyed list. Each item reads only its own item. The list behind `lens`
+	## must be stored in the model (a field): an effectful (`Ctx`) item handler
+	## takes its item out of the list while it runs, so the item's writes are in
+	## place. For a list that the lens computes (a filter), use `each_computed`.
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
-	each = |lens, key, item| {
-		z = {
-			get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
-			over: |s, env, d, f| lens.modify(s, |xs| update_at(xs, item_at(env, d), f)),
-			take!: item_read(lens),
-			put: item_write(lens),
-			step: 1,
-			list: Ok(|s, env, d, f| lens.modify(s, |xs| f(item_at(env, d), xs))),
-			drop: Ok(|s, env, d, p| lens.modify(s, |xs| drop_if(xs, item_at(env, d), p))),
-			select: Err(Pass),
-		}
-		Each(|s, _, _| lens.read(s).map(key), lift(item, z))
-	}
+	each = |lens, key, item| each_of(lens, key, item, item_take(lens), item_put(lens))
+
+	## `each` over a list that `lens` computes, such as the visible items of a
+	## filtered list. Every item write keeps the list's length and order, so any
+	## lawful lens round-trips (Lens laws). An effectful (`Ctx`) item handler
+	## reads its item in place: its write copies the parts of the item it writes.
+	each_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
+	each_computed = |lens, key, item| each_of(lens, key, item, item_read(lens), item_write(lens))
 
 	## `each` with an equality gate. After a full write (a plain handler, a
 	## reply, a task write) an unchanged list costs one `==` and no keys call,
@@ -65,7 +63,11 @@ Lift :: [].{
 	## An item that changes only from one to the other keeps its old text. Use
 	## `each` (ungated) for items where that matters.
 	each_eq : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
-	each_eq = |lens, key, item| Gate(|old, new, _, _, map| diff_lists(lens.read(old), lens.read(new), map), Lift.each(lens, key, item))
+	each_eq = |lens, key, item| gate_list(lens, Lift.each(lens, key, item))
+
+	## `each_eq` over a list that `lens` computes (`each_computed`).
+	each_eq_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	each_eq_computed = |lens, key, item| gate_list(lens, Lift.each_computed(lens, key, item))
 
 	## `focus` with an equality gate: after a full write the part refreshes only
 	## when it is not `==` to its old value. No promise to keep, unlike
@@ -88,9 +90,9 @@ Lift :: [].{
 			},
 			take!: |s, env, d, k!| {
 				sk = sel.read(s)
-				item_read(lens)(s, env, d, |s1, x| k!(s1, wrap(x, sk)))
+				item_take(lens)(s, env, d, |s1, x| k!(s1, wrap(x, sk)))
 			},
-			put: |s, env, d, w| item_write(lens)(s, env, d, w.item),
+			put: |s, env, d, w| item_put(lens)(s, env, d, w.item),
 			step: 1,
 			# No `on_list` in an item of an `each_sel`: use the selection.
 			list: Err(Pass),
@@ -140,9 +142,9 @@ Lift :: [].{
 			over: |s, env, d, f| write(s, env, d, f(part(s, env, d))),
 			take!: |s, env, d, k!| {
 				shared = sh.read(s)
-				item_read(lens)(s, env, d, |s1, x| k!(s1, { local: x, shared }))
+				item_take(lens)(s, env, d, |s1, x| k!(s1, { local: x, shared }))
 			},
-			put: |s, env, d, p| sh.modify(item_write(lens)(s, env, d, p.local), |_| p.shared),
+			put: |s, env, d, p| sh.modify(item_put(lens)(s, env, d, p.local), |_| p.shared),
 			step: 1,
 			# No `on_list` in an item of an `each_shared`.
 			list: Err(Pass),
@@ -180,7 +182,7 @@ Lift :: [].{
 # `take!` gives the part to an effectful handler, `put` writes it back.
 # `take!` passes the part to a function, not in a tuple: a destructured
 # tuple keeps its fields shared, so a write to the part would copy it.
-# For an `each` item the part stays in its place (`item_read`, `item_write`).
+# For an `each` item see `item_take` and `item_read`.
 # `list` writes the list with the index of the item, `drop` removes the item
 # when a test is true, only for `each`. `select` writes the selection of an `each_sel`.
 Zoom(s, a) : Ctx.Zoom(s, a)
@@ -192,13 +194,62 @@ lens_zoom = |lens| {
 	{ get, over, take!: shared_take(get), put: over_put(over), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass) }
 }
 
-# Positional take and put of an item for an effectful handler: the item
-# stays in its place, so the list keeps its length and order through the
-# lens, and any lawful lens round-trips, a filtered one too (F1 in
-# docs/gpu/improve-A-model.md, 4.1: the old swap-drop-append-swap protocol
-# reordered the hidden items of a filtered lens). The item is shared during
-# the handler: a handler that changes it copies the item (one record, not the
-# list). Effectful handlers that start a task return the item unchanged.
+# The zoom of an `each` item, with the take and put of its effectful handlers.
+each_of : Lens(s, List(a)), (a -> Str), View(a), (s, List(U64), U64, (s, a => s) => s), (s, List(U64), U64, a -> s) -> View(s)
+each_of = |lens, key, item, take!, put| {
+	z = {
+		get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
+		over: |s, env, d, f| lens.modify(s, |xs| update_at(xs, item_at(env, d), f)),
+		take!,
+		put,
+		step: 1,
+		list: Ok(|s, env, d, f| lens.modify(s, |xs| f(item_at(env, d), xs))),
+		drop: Ok(|s, env, d, p| lens.modify(s, |xs| drop_if(xs, item_at(env, d), p))),
+		select: Err(Pass),
+	}
+	Each(|s, _, _| lens.read(s).map(key), lift(item, z))
+}
+
+gate_list : Lens(s, List(a)), View(s) -> View(s) where [a.is_eq : a, a -> Bool]
+gate_list = |lens, each| Gate(|old, new, _, _, map| diff_lists(lens.read(old), lens.read(new), map), each)
+
+# Take and put of an item for an effectful handler (docs/gpu/DESIGN.md, "Batch 1:
+# size and copy follow-up").
+#
+# `each`, a stored list: the item leaves the list while the handler runs, so it
+# is unique there and its write is in place: swap it to the end, read it, drop
+# it; put appends it and swaps it back. All in place. The lens's `over` sees the
+# list one shorter, then one longer, which a stored list keeps as it is.
+item_take : Lens(s, List(a)) -> (s, List(U64), U64, (s, a => s) => s)
+item_take = |lens|
+	|s, env, d, k!| {
+		i = item_at(env, d)
+		s1 = lens.modify(s, |xs| swap_at(xs, i, xs.len() - 1))
+		part = item_at(lens.read(s1), lens.read(s1).len() - 1)
+		k!(lens.modify(s1, |xs| xs.drop_last(1)), part)
+	}
+
+item_put : Lens(s, List(a)) -> (s, List(U64), U64, a -> s)
+item_put = |lens|
+	|s, env, d, a| {
+		n = lens.read(s).len() + 1
+		s1 = lens.modify(
+			s,
+			|xs| {
+				ys = xs.append(a)
+				swap_at(ys, item_at(env, d), ys.len() - 1)
+			},
+		)
+		# A lens whose `get` computes the list (a filter) can lose the item here.
+		if (lens.read(s1).len() == n) s1 else crash "each: a Ctx item handler's item was lost: the list lens computes its list (a filter), use each_computed"
+	}
+
+# `each_computed`, a computed list (a filter): the item stays in its place, so
+# the list keeps its length and order through the lens, and any lawful lens
+# round-trips (F1 in docs/gpu/improve-A-model.md, 4.1: the take and put above
+# reorder the hidden items of a filtered lens, or lose the item). The item is
+# shared during the handler, so a handler that writes it copies the parts it
+# writes. Handlers that only start a task return the item unchanged.
 item_read : Lens(s, List(a)) -> (s, List(U64), U64, (s, a => s) => s)
 item_read = |lens| |s, env, d, k!| k!(s, item_at(lens.read(s), item_at(env, d)))
 
@@ -250,6 +301,13 @@ item_at : List(a), U64 -> a
 item_at = |xs, i|
 	match xs.get(i) {
 		Ok(x) => x
+		Err(_) => crash "stale each index"
+	}
+
+swap_at : List(a), U64, U64 -> List(a)
+swap_at = |xs, i, j|
+	match xs.swap(i, j) {
+		Ok(ys) => ys
 		Err(_) => crash "stale each index"
 	}
 
@@ -352,11 +410,12 @@ expect {
 	View.render(view, ["a", "b", "c"]) == "<table><tbody><tr><td>a</td></tr><tr><td>c</td></tr></tbody></table>"
 }
 
-# F1 (docs/gpu/improve-A-model.md, 4.1): an effectful item handler reads its item
-# in place and writes it back with `update_at`, so a filtered lens round-trips
-# and hidden items keep their places. Here the positional setter of
-# tests/desktop/apps/lists.roc before the fix, with a hidden item after the last
-# visible one: the old swap-drop-append-swap protocol gave "abdc" for item b or c.
+# F1 (docs/gpu/improve-A-model.md, 4.1): in an `each_computed` an effectful item
+# handler reads its item in place and writes it back with `update_at`, so a
+# filtered lens round-trips and hidden items keep their places. Here the
+# positional setter of tests/desktop/apps/lists.roc before the fix, with a hidden
+# item after the last visible one: the swap-drop-append-swap protocol of `each`
+# gave "abdc" for item b or c.
 expect {
 	shown = |x| x.on
 	vis = |m| m.keep_if(shown)
@@ -383,6 +442,13 @@ expect {
 	same = [0, 1].all(|i| item_write(positional)(m, [i], 0, item_at(vis(m), i)) == m)
 	edited = item_write(positional)(m, [1], 0, { id: "z", on: Bool.True })
 	same and ids(edited) == "abzd" and ids(item_write(positional)(m, [0], 0, { id: "x", on: Bool.True })) == "axcd"
+}
+
+# In an `each` the item was taken out (swapped to the end and dropped): `item_put`
+# appends it and swaps it back. Taking item 0 of "abc" left "cb".
+expect {
+	items = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+	item_put(items)({ xs: ["c", "b"] }, [0], 0, "z") == { xs: ["z", "b", "c"] }
 }
 
 # Gates: `diff_lists` is [] for equal lists; with a map, True for new or changed items.

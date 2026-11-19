@@ -2,7 +2,8 @@
 # The Roc side of the desktop platform (docs/gpu/DESIGN.md phase 4): `roc check` of
 # every examples/desktop/*.roc (a warning fails it: roc exits 2), then `roc test` of
 # packages/dvui, tests/unit/desktop, the platform, and every example with expects
-# (their `TestHost.tasks` expects), then `roc build --target=x64glibc --opt=speed` of
+# (their `TestHost.tasks` expects), the typed-prop cases of tests/desktop/typing
+# (each bad_*.roc must fail with its expected message), then `roc build --target=x64glibc --opt=speed` of
 # every example to build/desktop-check/<name>.a (lambda-set specialization is where
 # the compiler has crashed on this platform; `-j1` because with several worker
 # threads such a crash comes and goes from run to run). Usage: check.sh <roc>. Run from the
@@ -29,6 +30,7 @@ echo "desktop-check: $n examples check clean"
 for t in packages/dvui/main.roc tests/unit/desktop/main.roc platforms/desktop/main.roc $(grep -l '^expect' examples/desktop/*.roc); do
   run "$roc" test "$t" && echo "desktop-check: $t: $LAST"
 done
+run bash tests/desktop/typing/check.sh "$roc" && echo "desktop-check: $LAST"
 mkdir -p build/desktop-check
 n=0
 for src in examples/desktop/*.roc; do

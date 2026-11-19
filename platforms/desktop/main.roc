@@ -8,7 +8,7 @@ platform ""
 		[Model : model] for init! : Str, Ctx(Model) => Model,
 		view : View(Model)
 	}
-	exposes [Task, WebSocket]
+	exposes [Args, Task, WebSocket]
 	packages {
 		# The core package (layer 2). Apps add this same path (or the same URL
 		# in a release), so the app, `packages/dvui` and the platform see one
@@ -61,6 +61,7 @@ import core.Out
 import core.Await
 import core.Template
 import Host
+import Args
 import Task
 import WebSocket
 

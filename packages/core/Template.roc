@@ -21,7 +21,8 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## 1 element (`a` tag, `n` children), 2 static text (`a`), 3 text hole (`text`),
 	## 4 each (`keys`), 5 show (`text` gives "" for false), 6 switch (`text` gives
 	## the key, `branch` the template of a key), 7 keyed (`a` key), 8 subscription
-	## (`a` kind, `b` argument, `act`), 9 each with a watched hole (`keys`; `n` 0: `text`
+	## (`a` kind, `b` argument, `act`), 0 nothing (a subscription without a
+	## handler; a host skips it), 9 each with a watched hole (`keys`; `n` 0: `text`
 	## gives the selected key; `n` 1: `text` gives the fingerprint of the shared
 	## state of an `each_shared`; `n` 2 and up: a gate, `gates[n - 2]` compares
 	## the part before and after a full write, and its child is an `each` (a
@@ -81,49 +82,40 @@ lower_node = |root, ctx, st| {
 	while !$todo.is_empty() {
 		node = $todo.last() ?? root
 		$todo = $todo.drop_last(1)
+		# One op for each node, then the attributes of an element, then the
+		# children on the stack. One `append` of each kind, not one per node kind.
+		o = match node {
+			Text(t) => op(st, 2, 0, t, "")
+			TextOf(f) => op_with(3, "", "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch })
+			El(tag, _, cs) => op(st, 1, cs.len().to_u32_wrap(), tag, "")
+			Each(keys, _) => op_with(4, "", "", { text: st.text, keys: keys_box(keys), act: st.act, branch: st.branch })
+			EachBy(kind, keys, watch, _) => { code: 9, n: kind.to_u32(), a: "", b: "", text: text_box(watch), keys: keys_box(keys), act: st.act, branch: st.branch }
+			Show(f, _) => op_with(5, "", "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch })
+			Switch(k, br) => op_with(6, "", "", { text: text_box(k), keys: st.keys, act: st.act, branch: branch_box(br, ctx) })
+			Keyed(key, _) => op(st, 7, 0, key, "")
+			# A gate: code 9 with `n` 2 + its number in `gates`, then its child.
+			Gate(_, _) => op(st, 9, 2 + $gates.len().to_u32_wrap(), "", "")
+			# A subscription is not a DOM node.
+			Sub(kind, arg, a) =>
+				match a {
+					On(_, _, h) => op_with(8, kind, arg, { text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch })
+					_ => op(st, 0, 0, "", "")
+				}
+		}
+		$acc = $acc.append(o)
 		match node {
-			Text(t) => {
-				$acc = $acc.append(op(st, 2, 0, t, ""))
-			}
-			TextOf(f) => {
-				$acc = $acc.append(op_with(3, "", "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch }))
-			}
-			El(tag, attrs, cs) => {
-				$acc = attrs.fold($acc.append(op(st, 1, cs.len().to_u32_wrap(), tag, "")), |a, at| lower_attr(at, ctx, st, a))
+			El(_, attrs, cs) => {
+				$acc = attrs.fold($acc, |a, at| lower_attr(at, ctx, st, a))
 				$todo = $todo.concat(cs.rev())
 			}
-			Each(keys, item) => {
-				$acc = $acc.append(op_with(4, "", "", { text: st.text, keys: keys_box(keys), act: st.act, branch: st.branch }))
-				$todo = $todo.append(item)
-			}
-			EachBy(kind, keys, watch, item) => {
-				$acc = $acc.append({ code: 9, n: kind.to_u32(), a: "", b: "", text: text_box(watch), keys: keys_box(keys), act: st.act, branch: st.branch })
-				$todo = $todo.append(item)
-			}
-			Show(f, c) => {
-				$acc = $acc.append(op_with(5, "", "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch }))
-				$todo = $todo.append(c)
-			}
-			Switch(k, br) => {
-				$acc = $acc.append(op_with(6, "", "", { text: text_box(k), keys: st.keys, act: st.act, branch: branch_box(br, ctx) }))
-			}
-			Keyed(key, c) => {
-				$acc = $acc.append(op(st, 7, 0, key, ""))
-				$todo = $todo.append(c)
-			}
-			# A gate: code 9 with `n` 2 + its number in `gates`, then its child.
 			Gate(g, c) => {
-				$acc = $acc.append(op(st, 9, 2 + $gates.len().to_u32_wrap(), "", ""))
 				$gates = $gates.append(diff_box(g))
 				$todo = $todo.append(c)
 			}
-			# A subscription is not a DOM node.
-			Sub(kind, arg, a) => {
-				$acc = match a {
-					On(_, _, h) => $acc.append(op_with(8, kind, arg, { text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch }))
-					_ => $acc
-				}
+			Each(_, c) | EachBy(_, _, _, c) | Show(_, c) | Keyed(_, c) => {
+				$todo = $todo.append(c)
 			}
+			_ => {}
 		}
 	}
 	{ ops: $acc, gates: $gates }

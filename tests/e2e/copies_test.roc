@@ -26,13 +26,11 @@ main! = |_args| {
 	assert!(page.find("ul > li:nth-child(2) span").has_text("b=1"))?
 	in_place!(page, Item)?
 
-	# An item handler with a Ctx: the item stays in its place in the list while the
-	# handler runs (F1, docs/gpu/improve-A-model.md 4.1: so any lawful lens round-trips),
-	# so the handler's item is shared, and its write copies the one list it changes
-	# (400 KB), not the item list or the model.
+	# An item handler with a Ctx in an `each`: the item leaves the list while the
+	# handler runs, so it is unique there.
 	page.find("ul > li:nth-child(2) .ctx").click!()?
 	assert!(page.find("ul > li:nth-child(2) span").has_text("b=2"))?
-	one_copy!(page, ItemCtx)?
+	in_place!(page, ItemCtx)?
 
 	# A reply in an item. The last update is the reply.
 	page.find("ul > li:nth-child(3) .later").click!()?
@@ -50,14 +48,26 @@ main! = |_args| {
 	in_place!(page, SelItem)?
 	page.find("ol > li:nth-child(2) .ctx").click!()?
 	assert!(page.find("ol > li:nth-child(2) span").has_text("q=2"))?
-	one_copy!(page, SelItemCtx)?
+	in_place!(page, SelItemCtx)?
 	page.find("ol > li:nth-child(2) .sel").click!()?
 	assert!(page.find("ol > li:nth-child(2)").has_class("on"))?
 	in_place!(page, Select)?
 
+	# In an `each_computed` (the each of a filtered list) an item handler with a Ctx
+	# reads its item in place, so the item stays shared with the list while it runs
+	# (F1, docs/gpu/improve-A-model.md 4.1: then any lawful lens round-trips), and its
+	# write copies the one list of the item it changes (400 KB), not the item list or
+	# the model. A plain item handler there is in place.
+	page.find("menu > li:nth-child(2) .ctx").click!()?
+	assert!(page.find("menu > li:nth-child(2) span").has_text("y=1"))?
+	one_copy!(page, ComputedItemCtx)?
+	page.find("menu > li:nth-child(2) .inc").click!()?
+	assert!(page.find("menu > li:nth-child(2) span").has_text("y=2"))?
+	in_place!(page, ComputedItem)?
+
 	law = Browser.law!(page)?
 	browser.close!()?
-	if law == "ok 11" Ok({}) else Err(RenderLaw(law))
+	if law == "ok 13" Ok({}) else Err(RenderLaw(law))
 }
 
 in_place! = |page, label| {

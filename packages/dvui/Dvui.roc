@@ -5,20 +5,38 @@ import core.Lens
 import core.Ctx
 import core.Io
 import core.Remote
+import Prop
+import Color
+import Style
+import Theme
 
 ## The desktop frontend (layer 3): the vocabulary of what DVUI renders
-## (docs/gpu/DESIGN.md 4.9). A namespace of functions, as `Html` is. A widget is an `El` whose tag the host maps to a node kind one
-## time, when it compiles the template. A property is an attribute whose value
-## the host parses one time for a static one, and only after a change for a hole.
+## (docs/gpu/DESIGN.md 4.9). A namespace of functions, as `Html` is. A widget is
+## a node whose tag the host maps to a node kind one time, when it compiles the
+## template. A prop is one or more attributes whose value the host parses one
+## time for a static one, and only after a change for a hole.
+##
+## **Typed props.** A widget takes `List(Prop(s, M))` where `M` is its marker
+## type (`Dvui.Button`, `Dvui.Container`, ...). A prop that only some widgets
+## take requires a capability of the marker (`where [w.accepts_slide : w -> {}]`),
+## so `Dvui.button([Dvui.on_slide(..)], ..)` is a compile error naming
+## `accepts_slide` and `Dvui.Button`. Capabilities: `box` (sizes, pad, radius,
+## shadow, opacity), `paint` (bg, fg, border), `children` (gap, align, justify,
+## equal), `click`, `hover`, `font` (font, font_size, weight, italic), `text_flow`
+## (wrap, selectable), `edit` (value, placeholder, input events), `submit`,
+## `check`, `slide`, `pick`, `focus` (disabled, tab order, autofocus, focus
+## events), `window`. Props any node takes (`id`, `class`, `tooltip`,
+## `align_self`, `anchor`, `on_with`) have no capability. The types are erased
+## when the view is built: the wire output is the same as untyped attributes.
 ##
 ## Hole kinds, as in `Attr.Hole`: 11 property, 12 live widget state (the value
 ## of a text input, a slider, a select: written into the widget only when the
 ## cell changed and differs from what the user edits), 13 flag ("" is false).
 ##
 ## Wire encoding (the host's parser contract): sizes `"120" | "fill" | "fit"`;
-## colors `"#rrggbbaa" | "@token"`; `pad` one number or `"l t r b"`; `anchor`
-## `"gx gy"`; `weight` `"400" | "700"`; booleans present as `""`; state props
-## prefix the name (`hover:bg`).
+## colors `"#rrggbbaa" | "@token" | ""` (`""`: none); `pad` one number or
+## `"l t r b"`; `anchor` `"gx gy"`; `weight` `"400" | "700"`; booleans present
+## as `""`; state props prefix the name (`hover:bg`, `disabled:fg`).
 ##
 ## Layout is DVUI's box model, not CSS: a `row`/`column` packs children; `Fill`
 ## takes a share of the free space on top of the child's content size (flex-grow
@@ -26,33 +44,167 @@ import core.Remote
 ## equally; `align` is the cross axis; `justify` puts free space around them.
 Dvui :: [].{
 
-	## A length on one axis, border box (padding and border inside).
-	## No percent and no weights: DVUI's box has neither (round2-ui.md 2.1).
-	Size : [Px(U32), Fill, Fit]
+	# ---- widget kinds (phantom markers; their methods are never called) ----
 
-	## A color, or a token of the theme ("surface", "text", "primary", ...).
-	Color : [Rgb(U8, U8, U8), Rgba(U8, U8, U8, U8), Token(Str)]
+	## The marker of `window`.
+	Window := [].{
+		accepts_paint : Window -> {}
+		accepts_paint = |_| {}
+		accepts_font : Window -> {}
+		accepts_font = |_| {}
+		accepts_children : Window -> {}
+		accepts_children = |_| {}
+		accepts_window : Window -> {}
+		accepts_window = |_| {}
+	}
 
-	## Cross-axis alignment of the children of a row or column.
-	Align : [Start, Center, End, Stretch]
+	## The marker of `column`, `row`, `flow`, `stack`, `grid`, `scroll`.
+	Container := [].{
+		accepts_box : Container -> {}
+		accepts_box = |_| {}
+		accepts_paint : Container -> {}
+		accepts_paint = |_| {}
+		accepts_children : Container -> {}
+		accepts_children = |_| {}
+		accepts_click : Container -> {}
+		accepts_click = |_| {}
+		accepts_hover : Container -> {}
+		accepts_hover = |_| {}
+		accepts_font : Container -> {}
+		accepts_font = |_| {}
+	}
 
-	## Where the free main-axis space goes. Has no effect when a child is `Fill`.
-	Justify : [Start, Center, End, Between, Evenly]
+	## The marker of `label`.
+	Label := [].{
+		accepts_box : Label -> {}
+		accepts_box = |_| {}
+		accepts_paint : Label -> {}
+		accepts_paint = |_| {}
+		accepts_font : Label -> {}
+		accepts_font = |_| {}
+		accepts_text_flow : Label -> {}
+		accepts_text_flow = |_| {}
+	}
+
+	## The marker of `button`.
+	Button := [].{
+		accepts_box : Button -> {}
+		accepts_box = |_| {}
+		accepts_paint : Button -> {}
+		accepts_paint = |_| {}
+		accepts_click : Button -> {}
+		accepts_click = |_| {}
+		accepts_font : Button -> {}
+		accepts_font = |_| {}
+		accepts_focus : Button -> {}
+		accepts_focus = |_| {}
+	}
+
+	## The marker of `text_input`.
+	TextInput := [].{
+		accepts_box : TextInput -> {}
+		accepts_box = |_| {}
+		accepts_paint : TextInput -> {}
+		accepts_paint = |_| {}
+		accepts_font : TextInput -> {}
+		accepts_font = |_| {}
+		accepts_edit : TextInput -> {}
+		accepts_edit = |_| {}
+		accepts_submit : TextInput -> {}
+		accepts_submit = |_| {}
+		accepts_focus : TextInput -> {}
+		accepts_focus = |_| {}
+	}
+
+	## The marker of `text_area`.
+	TextArea := [].{
+		accepts_box : TextArea -> {}
+		accepts_box = |_| {}
+		accepts_paint : TextArea -> {}
+		accepts_paint = |_| {}
+		accepts_font : TextArea -> {}
+		accepts_font = |_| {}
+		accepts_edit : TextArea -> {}
+		accepts_edit = |_| {}
+		accepts_focus : TextArea -> {}
+		accepts_focus = |_| {}
+	}
+
+	## The marker of `checkbox`.
+	Checkbox := [].{
+		accepts_box : Checkbox -> {}
+		accepts_box = |_| {}
+		accepts_paint : Checkbox -> {}
+		accepts_paint = |_| {}
+		accepts_font : Checkbox -> {}
+		accepts_font = |_| {}
+		accepts_check : Checkbox -> {}
+		accepts_check = |_| {}
+		accepts_focus : Checkbox -> {}
+		accepts_focus = |_| {}
+	}
+
+	## The marker of `slider`.
+	Slider := [].{
+		accepts_box : Slider -> {}
+		accepts_box = |_| {}
+		accepts_paint : Slider -> {}
+		accepts_paint = |_| {}
+		accepts_slide : Slider -> {}
+		accepts_slide = |_| {}
+		accepts_focus : Slider -> {}
+		accepts_focus = |_| {}
+	}
+
+	## The marker of `select`.
+	Select := [].{
+		accepts_box : Select -> {}
+		accepts_box = |_| {}
+		accepts_paint : Select -> {}
+		accepts_paint = |_| {}
+		accepts_font : Select -> {}
+		accepts_font = |_| {}
+		accepts_pick : Select -> {}
+		accepts_pick = |_| {}
+		accepts_focus : Select -> {}
+		accepts_focus = |_| {}
+	}
+
+	## The marker of `image`, `icon`.
+	Image := [].{
+		accepts_box : Image -> {}
+		accepts_box = |_| {}
+		accepts_paint : Image -> {}
+		accepts_paint = |_| {}
+	}
+
+	## The marker of the prop of `hover`, `pressed`, `focused`: a color only (`bg`, `fg`, `border`).
+	State := [].{
+		accepts_paint : State -> {}
+		accepts_paint = |_| {}
+	}
+
+	## A helper prop that any clickable widget takes:
+	## `log_click : Str -> Prop(Model, w) where [w.Dvui.Clickable]`.
+	w.Clickable : where [w.accepts_click : w -> {}]
+
+	## Any widget whose look a `Style` sets (`box` and `paint`).
+	w.Styleable : where [w.accepts_box : w -> {}, w.accepts_paint : w -> {}]
+
+	# ---- types ----
+
+	Size : Style.Size
+	Align : Style.Align
+	Justify : Style.Justify
+	Weight : Style.Weight
 
 	## Where a child of a `stack` sits.
 	Anchor : [TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight]
-
-	## DVUI fonts have two weights.
-	Weight : [Regular, Bold]
 
 	## `Clip` and `Ellipsis` are one line; `Words` breaks lines at spaces.
 	Wrap : [Clip, Ellipsis, Words]
 
 	Axis : [Vertical, Horizontal, Both]
-
-	## Token name and color. Well-known tokens also restyle the built-in widgets
-	## (surface, text, border, primary, control, control_text, danger, focus).
-	Theme : List((Str, Dvui.Color))
 
 	KeyEvent : { key : Str, code : Str, ctrl : Bool, shift : Bool, alt : Bool, meta : Bool, repeat : Bool }
 
@@ -61,129 +213,134 @@ Dvui :: [].{
 	## An OS window. The first mounted window is the main one (closing it ends the
 	## app unless it has `on_close`); every other mounted window is a child OS
 	## window, open while its node is mounted (`Dvui.show(|m| m.prefs, Dvui.window(...))`).
-	window : List(Attr(s)), List(View(s)) -> View(s)
-	window = |props, children| El("window", props, children)
+	window : List(Prop(s, Dvui.Window)), List(View(s)) -> View(s)
+	window = |props, children| View.node("window", flat(props), children)
 
-	title : Str -> Attr(s)
-	title = |t| Static("title", t)
+	title : Str -> Prop(s, w) where [w.accepts_window : w -> {}]
+	title = |t| Prop.static("title", t)
 
-	title_of : (s -> Str) -> Attr(s)
-	title_of = |f| Hole(11, "title", View.str_fn(f))
+	title_of : (s -> Str) -> Prop(s, w) where [w.accepts_window : w -> {}]
+	title_of = |f| Prop.one(Hole(11, "title", View.str_fn(f)))
 
 	## The initial size in logical pixels; the user may resize.
-	size : U32, U32 -> Attr(s)
-	size = |w, h| Static("size", "${w.to_str()} ${h.to_str()}")
+	size : U32, U32 -> Prop(s, w) where [w.accepts_window : w -> {}]
+	size = |x, y| Prop.static("size", "${x.to_str()} ${y.to_str()}")
 
-	min_size : U32, U32 -> Attr(s)
-	min_size = |w, h| Static("min_size", "${w.to_str()} ${h.to_str()}")
+	min_size : U32, U32 -> Prop(s, w) where [w.accepts_window : w -> {}]
+	min_size = |x, y| Prop.static("min_size", "${x.to_str()} ${y.to_str()}")
 
 	## Load a font file (path relative to the executable) under a family name.
-	font_face : Str, Str -> Attr(s)
-	font_face = |family, path| Static("font_face", "${family}\t${path}")
+	font_face : Str, Str -> Prop(s, w) where [w.accepts_window : w -> {}]
+	font_face = |family, path| Prop.static("font_face", "${family}\t${path}")
 
-	## The token colors of this window. A switch is one hole.
-	theme : Dvui.Theme -> Attr(s)
-	theme = |t| Static("theme", theme_str(t))
+	## The window's theme: every role of `Color.Role` derived from six seeds
+	## (`Theme.light`, `Theme.dark`, or a record of seeds). Tokens in the window
+	## (`Token(Primary)`) resolve against it in the host.
+	theme : Theme -> Prop(s, w) where [w.accepts_window : w -> {}]
+	theme = |t| Prop.static("theme", t.to_wire())
 
-	theme_of : (s -> Dvui.Theme) -> Attr(s)
-	theme_of = |f| Hole(11, "theme", View.str_fn(|s| theme_str(f(s))))
+	## A theme that reads the model: a switch is one hole, and every token in the
+	## window follows it with no hole of its own.
+	theme_of : (s -> Theme) -> Prop(s, w) where [w.accepts_window : w -> {}]
+	theme_of = |f| Prop.one(Hole(11, "theme", View.str_fn(|m| f(m).to_wire())))
 
 	## The OS close button of a `window`.
-	on_close : (s -> s) -> Attr(s)
-	on_close = |k| On("close", 0, Pure(|s, _, _, _| k(s)))
+	on_close : (s -> s) -> Prop(s, w) where [w.accepts_window : w -> {}]
+	on_close = |k| Prop.one(On("close", 0, Pure(|s, _, _, _| k(s))))
 
 	# ---- containers ----
 
 	## Children top to bottom.
-	column : List(Attr(s)), List(View(s)) -> View(s)
-	column = |props, children| El("column", props, children)
+	column : List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
+	column = |props, children| View.node("column", flat(props), children)
 
 	## Children left to right.
-	row : List(Attr(s)), List(View(s)) -> View(s)
-	row = |props, children| El("row", props, children)
+	row : List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
+	row = |props, children| View.node("row", flat(props), children)
 
 	## Children left to right, wrapping to new lines (DVUI flexbox).
 	## Takes `gap`; `justify` Start or Center only.
-	flow : List(Attr(s)), List(View(s)) -> View(s)
-	flow = |props, children| El("flow", props, children)
+	flow : List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
+	flow = |props, children| View.node("flow", flat(props), children)
 
 	## Children on top of each other, in child order; each child placed by `anchor`.
-	stack : List(Attr(s)), List(View(s)) -> View(s)
-	stack = |props, children| El("stack", props, children)
+	stack : List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
+	stack = |props, children| View.node("stack", flat(props), children)
 
 	## `cols` equal columns; children fill the cells row by row.
-	grid : U32, List(Attr(s)), List(View(s)) -> View(s)
-	grid = |cols, props, children| El("grid", props.prepend(Static("cols", cols.to_str())), children)
+	grid : U32, List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
+	grid = |cols, props, children| View.node("grid", flat(props).prepend(Static("cols", cols.to_str())), children)
 
 	## A scroll view. The offset is host state. An `each` directly inside it
 	## (or inside its one column/row) is virtualized: only visible items are drawn.
-	scroll : Dvui.Axis, List(Attr(s)), List(View(s)) -> View(s)
-	scroll = |axis, props, children| El("scroll", props.prepend(Static("axis", axis_str(axis))), children)
+	scroll : Dvui.Axis, List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
+	scroll = |axis, props, children| View.node("scroll", flat(props).prepend(Static("axis", axis_str(axis))), children)
 
 	## Empty space that takes a share of the free space (as a `Fill` child).
 	spacer : {} -> View(s)
-	spacer = |{}| El("spacer", [], [])
+	spacer = |{}| View.node("spacer", [], [])
 
 	## A thin line across the parent's cross axis.
 	separator : {} -> View(s)
-	separator = |{}| El("separator", [], [])
+	separator = |{}| View.node("separator", [], [])
 
-	# ---- layout props ----
+	# ---- layout props (each also a chainable method of `Prop`) ----
 
-	width : Dvui.Size -> Attr(s)
-	width = |sz| Static("width", size_str(sz))
+	width : Dvui.Size -> Prop(s, w) where [w.accepts_box : w -> {}]
+	width = |sz| Prop.none({}).width(sz)
 
-	height : Dvui.Size -> Attr(s)
-	height = |sz| Static("height", size_str(sz))
+	height : Dvui.Size -> Prop(s, w) where [w.accepts_box : w -> {}]
+	height = |sz| Prop.none({}).height(sz)
 
-	width_of : (s -> Dvui.Size) -> Attr(s)
-	width_of = |f| Hole(11, "width", View.str_fn(|s| size_str(f(s))))
+	width_of : (s -> Dvui.Size) -> Prop(s, w) where [w.accepts_box : w -> {}]
+	width_of = |f| Prop.one(Hole(11, "width", View.str_fn(|s| Style.size_wire(f(s)))))
 
-	height_of : (s -> Dvui.Size) -> Attr(s)
-	height_of = |f| Hole(11, "height", View.str_fn(|s| size_str(f(s))))
+	height_of : (s -> Dvui.Size) -> Prop(s, w) where [w.accepts_box : w -> {}]
+	height_of = |f| Prop.one(Hole(11, "height", View.str_fn(|s| Style.size_wire(f(s)))))
 
-	min_width : U32 -> Attr(s)
-	min_width = |px| Static("min_width", px.to_str())
+	min_width : U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
+	min_width = |px| Prop.none({}).min_width(px)
 
-	max_width : U32 -> Attr(s)
-	max_width = |px| Static("max_width", px.to_str())
+	max_width : U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
+	max_width = |px| Prop.none({}).max_width(px)
 
-	min_height : U32 -> Attr(s)
-	min_height = |px| Static("min_height", px.to_str())
+	min_height : U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
+	min_height = |px| Prop.none({}).min_height(px)
 
-	max_height : U32 -> Attr(s)
-	max_height = |px| Static("max_height", px.to_str())
+	max_height : U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
+	max_height = |px| Prop.none({}).max_height(px)
 
-	pad : U32 -> Attr(s)
-	pad = |px| Static("pad", px.to_str())
+	pad : U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
+	pad = |px| Prop.none({}).pad(px)
 
-	pad_xy : U32, U32 -> Attr(s)
-	pad_xy = |x, y| Static("pad", "${x.to_str()} ${y.to_str()} ${x.to_str()} ${y.to_str()}")
+	pad_xy : U32, U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
+	pad_xy = |x, y| Prop.none({}).pad_xy(x, y)
 
 	## Left, top, right, bottom.
-	pad_each : U32, U32, U32, U32 -> Attr(s)
-	pad_each = |l, t, r, b| Static("pad", "${l.to_str()} ${t.to_str()} ${r.to_str()} ${b.to_str()}")
+	pad_each : U32, U32, U32, U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
+	pad_each = |l, t, r, b| Prop.none({}).pad_each(l, t, r, b)
 
 	## Space between the children of a row, column, grid or flow.
-	gap : U32 -> Attr(s)
-	gap = |px| Static("gap", px.to_str())
+	gap : U32 -> Prop(s, w) where [w.accepts_children : w -> {}]
+	gap = |px| Prop.none({}).gap(px)
 
-	align : Dvui.Align -> Attr(s)
-	align = |a| Static("align", align_str(a))
+	align : Dvui.Align -> Prop(s, w) where [w.accepts_children : w -> {}]
+	align = |a| Prop.none({}).align(a)
 
 	## This child's cross-axis alignment, over the parent's `align`.
-	align_self : Dvui.Align -> Attr(s)
-	align_self = |a| Static("align_self", align_str(a))
+	align_self : Dvui.Align -> Prop(s, w)
+	align_self = |a| if (a == Auto) Prop.none({}) else Prop.static("align_self", Style.align_wire(a))
 
-	justify : Dvui.Justify -> Attr(s)
-	justify = |j| Static("justify", justify_str(j))
+	justify : Dvui.Justify -> Prop(s, w) where [w.accepts_children : w -> {}]
+	justify = |j| Prop.none({}).justify(j)
 
 	## The children of this row or column share the main axis equally.
-	equal : {} -> Attr(s)
-	equal = |{}| Static("equal", "")
+	equal : {} -> Prop(s, w) where [w.accepts_children : w -> {}]
+	equal = |{}| Prop.static("equal", "")
 
-	anchor : Dvui.Anchor -> Attr(s)
-	anchor = |a| Static("anchor", anchor_str(a))
+	## Where this child of a `stack` sits.
+	anchor : Dvui.Anchor -> Prop(s, w)
+	anchor = |a| Prop.static("anchor", anchor_str(a))
 
 	# ---- text ----
 
@@ -196,227 +353,313 @@ Dvui :: [].{
 	text_of = |f| View.text_of(f)
 
 	## A run of text with its own font props.
-	label : List(Attr(s)), List(View(s)) -> View(s)
-	label = |props, children| El("label", props, children)
+	label : List(Prop(s, Dvui.Label)), List(View(s)) -> View(s)
+	label = |props, children| View.node("label", flat(props), children)
 
-	font : Str -> Attr(s)
-	font = |family| Static("font", family)
+	## Lines of text in one wrapping label: one hole, so a changed list rewrites
+	## one text cell. For per-line identity use `each`.
+	lines : (s -> List(Str)) -> View(s)
+	lines = |f| View.node("label", [Static("wrap", "words")], [View.text_of(|m| Str.join_with(f(m), "\n"))])
 
-	font_size : U32 -> Attr(s)
-	font_size = |px| Static("font_size", px.to_str())
+	font : Str -> Prop(s, w) where [w.accepts_font : w -> {}]
+	font = |family| Prop.static("font", family)
 
-	weight : Dvui.Weight -> Attr(s)
-	weight = |w| Static("weight", weight_str(w))
+	font_size : U32 -> Prop(s, w) where [w.accepts_font : w -> {}]
+	font_size = |px| Prop.none({}).font_size(px)
 
-	italic : {} -> Attr(s)
-	italic = |{}| Static("italic", "")
+	weight : Dvui.Weight -> Prop(s, w) where [w.accepts_font : w -> {}]
+	weight = |wt| Prop.none({}).weight(wt)
 
-	wrap : Dvui.Wrap -> Attr(s)
-	wrap = |w| Static("wrap", wrap_str(w))
+	italic : {} -> Prop(s, w) where [w.accepts_font : w -> {}]
+	italic = |{}| Prop.static("italic", "")
+
+	wrap : Dvui.Wrap -> Prop(s, w) where [w.accepts_text_flow : w -> {}]
+	wrap = |wr| Prop.static("wrap", wrap_str(wr))
 
 	## The user can select and copy the text of this label.
-	selectable : {} -> Attr(s)
-	selectable = |{}| Static("selectable", "")
+	selectable : {} -> Prop(s, w) where [w.accepts_text_flow : w -> {}]
+	selectable = |{}| Prop.static("selectable", "")
 
 	# ---- inputs ----
 
 	## Any children: text, icons, images.
-	button : List(Attr(s)), List(View(s)) -> View(s)
-	button = |props, children| El("button", props, children)
+	button : List(Prop(s, Dvui.Button)), List(View(s)) -> View(s)
+	button = |props, children| View.node("button", flat(props), children)
 
 	## A one-line text field. Its value is live state (hole kind 12).
-	text_input : List(Attr(s)) -> View(s)
-	text_input = |props| El("text_input", props, [])
+	text_input : List(Prop(s, Dvui.TextInput)) -> View(s)
+	text_input = |props| View.node("text_input", flat(props), [])
 
 	## A multi-line text field. Enter adds a line; no `submit`.
-	text_area : List(Attr(s)) -> View(s)
-	text_area = |props| El("text_area", props, [])
+	text_area : List(Prop(s, Dvui.TextArea)) -> View(s)
+	text_area = |props| View.node("text_area", flat(props), [])
 
 	## Show each character of a `text_input` as a dot.
-	password : {} -> Attr(s)
-	password = |{}| Static("password", "")
+	password : {} -> Prop(s, w) where [w.accepts_submit : w -> {}]
+	password = |{}| Prop.static("password", "")
 
-	placeholder : Str -> Attr(s)
-	placeholder = |t| Static("placeholder", t)
+	placeholder : Str -> Prop(s, w) where [w.accepts_edit : w -> {}]
+	placeholder = |t| Prop.static("placeholder", t)
 
 	## The children are its label (text only).
-	checkbox : List(Attr(s)), List(View(s)) -> View(s)
-	checkbox = |props, children| El("checkbox", props, children)
+	checkbox : List(Prop(s, Dvui.Checkbox)), List(View(s)) -> View(s)
+	checkbox = |props, children| View.node("checkbox", flat(props), children)
 
-	slider : F64, F64, List(Attr(s)) -> View(s)
-	slider = |lo, hi, props| El("slider", props.prepend(Static("max", hi.to_str())).prepend(Static("min", lo.to_str())), [])
+	slider : F64, F64, List(Prop(s, Dvui.Slider)) -> View(s)
+	slider = |lo, hi, props| View.node("slider", flat(props).prepend(Static("max", hi.to_str())).prepend(Static("min", lo.to_str())), [])
 
 	## Round the slider's value to a multiple of `step` (from `lo`).
-	step : F64 -> Attr(s)
-	step = |n| Static("step", n.to_str())
+	step : F64 -> Prop(s, w) where [w.accepts_slide : w -> {}]
+	step = |n| Prop.static("step", n.to_str())
 
 	## A drop-down list of `option`s (DVUI dropdown).
-	select : List(Attr(s)), List(View(s)) -> View(s)
-	select = |props, options| El("select", props, options)
+	select : List(Prop(s, Dvui.Select)), List(View(s)) -> View(s)
+	select = |props, options| View.node("select", flat(props), options)
 
 	option : Str, Str -> View(s)
-	option = |key, caption| El("option", [Static("key", key)], [View.text(caption)])
+	option = |key, caption| View.node("option", [Static("key", key)], [View.text(caption)])
 
 	## A raster image file (png, jpg, ...), path relative to the executable.
-	image : Str, List(Attr(s)) -> View(s)
-	image = |src, props| El("image", props.prepend(Static("src", src)), [])
+	image : Str, List(Prop(s, Dvui.Image)) -> View(s)
+	image = |src, props| View.node("image", flat(props).prepend(Static("src", src)), [])
 
 	## A built-in vector icon by name (DVUI's entypo set: "check", "cross", "plus", ...).
-	## Its size is `font_size` (default: the line height), its color `fg`.
-	icon : Str, List(Attr(s)) -> View(s)
-	icon = |name, props| El("icon", props.prepend(Static("name", name)), [])
+	## Its size is the node's height (default: the line height), its color `fg`.
+	icon : Str, List(Prop(s, Dvui.Image)) -> View(s)
+	icon = |name, props| View.node("icon", flat(props).prepend(Static("name", name)), [])
 
-	value_of : (s -> Str) -> Attr(s)
-	value_of = |f| Hole(12, "value", View.str_fn(f))
+	value_of : (s -> Str) -> Prop(s, w) where [w.accepts_edit : w -> {}]
+	value_of = |f| Prop.one(Hole(12, "value", View.str_fn(f)))
 
-	number_of : (s -> F64) -> Attr(s)
-	number_of = |f| Hole(12, "value", View.str_fn(|s| f(s).to_str()))
+	number_of : (s -> F64) -> Prop(s, w) where [w.accepts_slide : w -> {}]
+	number_of = |f| Prop.one(Hole(12, "value", View.str_fn(|s| f(s).to_str())))
 
-	checked_of : (s -> Bool) -> Attr(s)
-	checked_of = |f| Hole(13, "checked", View.flag_fn(f))
+	checked_of : (s -> Bool) -> Prop(s, w) where [w.accepts_check : w -> {}]
+	checked_of = |f| Prop.one(Hole(13, "checked", View.flag_fn(f)))
 
-	selected_of : (s -> Str) -> Attr(s)
-	selected_of = |f| Hole(12, "selected", View.str_fn(f))
+	selected_of : (s -> Str) -> Prop(s, w) where [w.accepts_pick : w -> {}]
+	selected_of = |f| Prop.one(Hole(12, "selected", View.str_fn(f)))
 
-	## The widget draws grayed, takes no focus, and sends no events.
-	disabled_of : (s -> Bool) -> Attr(s)
-	disabled_of = |f| Hole(13, "disabled", View.flag_fn(f))
+	## The widget draws grayed (or with its `disabled:` style), takes no focus,
+	## and sends no events.
+	disabled_of : (s -> Bool) -> Prop(s, w) where [w.accepts_focus : w -> {}]
+	disabled_of = |f| Prop.one(Hole(13, "disabled", View.flag_fn(f)))
 
-	# ---- style ----
+	# ---- look ----
 
 	## A name for tests (`TestHost` selectors `#id`), for focus by name, and the
 	## DVUI tag of the widget (headless tests drive it by this name).
-	id : Str -> Attr(s)
-	id = |name| Static("id", name)
+	id : Str -> Prop(s, w)
+	id = |name| Prop.static("id", name)
 
 	## Selectors for tests (`.name`). The host ignores it.
-	class : Str -> Attr(s)
-	class = |names| Static("class", names)
+	class : Str -> Prop(s, w)
+	class = |names| Prop.static("class", names)
 
-	class_of : (s -> Str) -> Attr(s)
-	class_of = |f| Hole(11, "class", View.str_fn(f))
+	class_of : (s -> Str) -> Prop(s, w)
+	class_of = |f| Prop.one(Hole(11, "class", View.str_fn(f)))
 
-	bg : Dvui.Color -> Attr(s)
-	bg = |c| Static("bg", color_str(c))
+	## A color: `Token(Surface)`, `0x2864dc`, `Rgba(0, 0, 0, 80)`, `Default` (none).
+	bg : Color -> Prop(s, w) where [w.accepts_paint : w -> {}]
+	bg = |c| Prop.none({}).bg(c)
 
-	bg_of : (s -> Dvui.Color) -> Attr(s)
-	bg_of = |f| Hole(11, "bg", View.str_fn(|s| color_str(f(s))))
+	bg_of : (s -> Color) -> Prop(s, w) where [w.accepts_paint : w -> {}]
+	bg_of = |f| Prop.one(Hole(11, "bg", View.str_fn(|s| f(s).to_wire())))
 
-	fg : Dvui.Color -> Attr(s)
-	fg = |c| Static("fg", color_str(c))
+	fg : Color -> Prop(s, w) where [w.accepts_paint : w -> {}]
+	fg = |c| Prop.none({}).fg(c)
 
-	fg_of : (s -> Dvui.Color) -> Attr(s)
-	fg_of = |f| Hole(11, "fg", View.str_fn(|s| color_str(f(s))))
+	fg_of : (s -> Color) -> Prop(s, w) where [w.accepts_paint : w -> {}]
+	fg_of = |f| Prop.one(Hole(11, "fg", View.str_fn(|s| f(s).to_wire())))
 
-	border : U32, Dvui.Color -> Attr(s)
-	border = |px, c| Static("border", "${px.to_str()} ${color_str(c)}")
+	border : U32, Color -> Prop(s, w) where [w.accepts_paint : w -> {}]
+	border = |px, c| Prop.none({}).border(px, c)
 
-	radius : U32 -> Attr(s)
-	radius = |px| Static("radius", px.to_str())
+	radius : U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
+	radius = |px| Prop.none({}).radius(px)
 
 	## Offset x, offset y, blur, color.
-	shadow : I32, I32, U32, Dvui.Color -> Attr(s)
-	shadow = |x, y, blur, c| Static("shadow", "${x.to_str()} ${y.to_str()} ${blur.to_str()} ${color_str(c)}")
+	shadow : I32, I32, U32, Color -> Prop(s, w) where [w.accepts_box : w -> {}]
+	shadow = |x, y, blur, c| Prop.none({}).shadow(x, y, blur, c)
 
 	## 0 (invisible) to 100 (opaque), for the node and its children.
-	opacity : U8 -> Attr(s)
-	opacity = |pct| Static("opacity", pct.to_str())
+	opacity : U8 -> Prop(s, w) where [w.accepts_box : w -> {}]
+	opacity = |pct| Prop.none({}).opacity(pct)
 
 	## Text shown after the pointer rests on the node.
-	tooltip : Str -> Attr(s)
-	tooltip = |t| Static("tooltip", t)
+	tooltip : Str -> Prop(s, w)
+	tooltip = |t| Prop.static("tooltip", t)
 
-	tooltip_of : (s -> Str) -> Attr(s)
-	tooltip_of = |f| Hole(11, "tooltip", View.str_fn(f))
+	tooltip_of : (s -> Str) -> Prop(s, w)
+	tooltip_of = |f| Prop.one(Hole(11, "tooltip", View.str_fn(f)))
 
 	## A `bg`, `fg` or `border` that applies while the pointer is over the node.
 	## Host state, as CSS `:hover`: no handler runs, the model does not change.
-	hover : Attr(s) -> Attr(s)
-	hover = |p| state_prop("hover", p)
+	## Any other prop here (`Dvui.hover(Dvui.radius(2))`) is a compile error.
+	hover : Prop(s, Dvui.State) -> Prop(s, w) where [w.accepts_paint : w -> {}]
+	hover = |p| state_props("hover", p)
 
 	## While the pointer is down on the node.
-	pressed : Attr(s) -> Attr(s)
-	pressed = |p| state_prop("pressed", p)
+	pressed : Prop(s, Dvui.State) -> Prop(s, w) where [w.accepts_paint : w -> {}]
+	pressed = |p| state_props("pressed", p)
 
-	## While the node has keyboard focus.
-	focused : Attr(s) -> Attr(s)
-	focused = |p| state_prop("focused", p)
+	## While the node has keyboard focus (a container: while focus is inside it).
+	focused : Prop(s, Dvui.State) -> Prop(s, w) where [w.accepts_paint : w -> {}]
+	focused = |p| state_props("focused", p)
+
+	## While the node is disabled (`disabled_of`). A node with a `disabled:`
+	## style is not grayed by the host: the style is its disabled look.
+	disabled : Prop(s, Dvui.State) -> Prop(s, w) where [w.accepts_paint : w -> {}]
+	disabled = |p| state_props("disabled", p)
+
+	## A style value as props (static): `Dvui.style(card)`. Shareable between
+	## widget kinds, unlike a `Prop`.
+	style : Style -> Prop(s, w) where [w.accepts_box : w -> {}, w.accepts_paint : w -> {}]
+	style = |st| Prop.of_style(st)
+
+	## A look per widget status (Terrocotta's `style: |status| ...`), sampled
+	## once when the view is built: the base props plus `hover:`, `focused:`,
+	## `pressed:` and `disabled:` props that differ (`Style.sampled`). The look
+	## stays host state: no Roc call per frame or per hover. Five points are
+	## sampled (none, hovered, focused, hovered+pressed, disabled), so a function
+	## that treats two states at once specially is approximated; a state takes
+	## `bg`, `fg` and `border`.
+	styled : (Style.Status -> Style) -> Prop(s, w) where [w.accepts_box : w -> {}, w.accepts_paint : w -> {}]
+	styled = |f| Prop.of_styled(f)
 
 	## Keyboard focus order: lower first; nodes without it follow in tree order.
-	tab_index : U16 -> Attr(s)
-	tab_index = |n| Static("tab_index", n.to_str())
+	tab_index : U16 -> Prop(s, w) where [w.accepts_focus : w -> {}]
+	tab_index = |n| Prop.static("tab_index", n.to_str())
 
 	## Tab skips this node (it still takes focus on click).
-	no_tab : {} -> Attr(s)
-	no_tab = |{}| Static("tab_index", "0")
+	no_tab : {} -> Prop(s, w) where [w.accepts_focus : w -> {}]
+	no_tab = |{}| Prop.static("tab_index", "0")
 
 	## Focus this node when it mounts.
-	autofocus : {} -> Attr(s)
-	autofocus = |{}| Static("autofocus", "")
+	autofocus : {} -> Prop(s, w) where [w.accepts_focus : w -> {}]
+	autofocus = |{}| Prop.static("autofocus", "")
 
 	# ---- events ----
+	#
+	# The order to reach for: a pure handler (`on_click`); a task node (`task`,
+	# `task_of`, `load`) for work that follows the model; `on_*_run` and
+	# `on_*_latest` for work the user starts; `on_*_with` + `Ctx` as the general
+	# escape hatch. Write hints are methods: `.quiet()`, `.keeps_items()`.
 
-	## Any node: a button, or a row or column (a click on a child button does
-	## not reach it: the innermost widget takes the press).
-	on_click : (s -> s) -> Attr(s)
-	on_click = |k| On("click", 0, Pure(|s, _, _, _| k(s)))
+	## A button, or a row or column (a click on a child button does not reach
+	## it: the innermost widget takes the press).
+	on_click : (s -> s) -> Prop(s, w) where [w.accepts_click : w -> {}]
+	on_click = |k| Prop.one(On("click", 0, Pure(|s, _, _, _| k(s))))
 
-	on_click_with : (s, Ctx(s) => s) -> Attr(s)
-	on_click_with = |h!| On("click", 0, With(|s, _, _, _, ctx| h!(s, ctx)))
+	on_click_with : (s, Ctx(s) => s) -> Prop(s, w) where [w.accepts_click : w -> {}]
+	on_click_with = |h!| Prop.one(On("click", 0, With(|s, _, _, _, ctx| h!(s, ctx))))
 
-	on_click_shape : (s -> s) -> Attr(s)
-	on_click_shape = |k| On("click", 4, Pure(|s, _, _, _| k(s)))
+	## A click writes `pending` at once, then starts `task!`, owned by this
+	## node's block (it is canceled when the node goes) and seeing the pending
+	## write: `Dvui.on_click_run(|m| { ..m, status: "sending" }, submit!)`.
+	on_click_run : (s -> s), (Io(s) => Try({}, [Canceled, ..e])) -> Prop(s, w) where [w.accepts_click : w -> {}]
+	on_click_run = |pending, task!| Prop.one(
+		On(
+			"click",
+			0,
+			With(
+				|s, _, _, _, ctx| {
+					ctx.run!(task!)
+					pending(s)
+				},
+			),
+		),
+	)
 
-	on_click_remove : {} -> Attr(s)
-	on_click_remove = |{}| RemoveIf("click", |_, _, _, _| Bool.True)
+	## `on_click_run` under a key: a second click cancels the running task first.
+	on_click_latest : Str, (s -> s), (Io(s) => Try({}, [Canceled, ..e])) -> Prop(s, w) where [w.accepts_click : w -> {}]
+	on_click_latest = |key, pending, task!| Prop.one(
+		On(
+			"click",
+			0,
+			With(
+				|s, _, _, _, ctx| {
+					ctx.latest!(key, task!)
+					pending(s)
+				},
+			),
+		),
+	)
+
+	## In an item of an `each`: remove the item.
+	on_click_remove : {} -> Prop(s, w) where [w.accepts_click : w -> {}]
+	on_click_remove = |{}| Prop.one(RemoveIf("click", |_, _, _, _| Bool.True))
 
 	## The whole new text of a text input; at most one per frame per input.
-	on_input : (Str, s -> s) -> Attr(s)
-	on_input = |k| On("input", 0, Pure(|s, _, _, ev| k(ev, s)))
+	on_input : (Str, s -> s) -> Prop(s, w) where [w.accepts_edit : w -> {}]
+	on_input = |k| Prop.one(On("input", 0, Pure(|s, _, _, ev| k(ev, s))))
 
-	## `on_input` that writes only the part behind `lens` (a quiet write, 4.6).
-	on_input_at : Lens(s, a), (Str, a -> a) -> Attr(s)
-	on_input_at = |lens, k| On("input", 2, Pure(|s, _, _, ev| lens.modify(s, |a| k(ev, a))))
+	on_input_with : (Str, s, Ctx(s) => s) -> Prop(s, w) where [w.accepts_edit : w -> {}]
+	on_input_with = |h!| Prop.one(On("input", 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx))))
+
+	## Every input writes `pending` and restarts the task under `key` (search as
+	## you type, autosave): the previous one is canceled in its wait.
+	on_input_latest : Str, (Str, s -> s), (Str, Io(s) => Try({}, [Canceled, ..e])) -> Prop(s, w) where [w.accepts_edit : w -> {}]
+	on_input_latest = |key, pending, task!| Prop.one(
+		On(
+			"input",
+			0,
+			With(
+				|s, _, _, ev, ctx| {
+					ctx.latest!(key, |io| task!(ev, io))
+					pending(ev, s)
+				},
+			),
+		),
+	)
 
 	## Enter in a `text_input`. It gets the text.
-	on_submit : (Str, s -> s) -> Attr(s)
-	on_submit = |k| On("submit", 0, Pure(|s, _, _, ev| k(ev, s)))
+	on_submit : (Str, s -> s) -> Prop(s, w) where [w.accepts_submit : w -> {}]
+	on_submit = |k| Prop.one(On("submit", 0, Pure(|s, _, _, ev| k(ev, s))))
 
-	## `on_submit` that changes no item that stays in a list (a shape write).
-	on_submit_shape : (Str, s -> s) -> Attr(s)
-	on_submit_shape = |k| On("submit", 4, Pure(|s, _, _, ev| k(ev, s)))
+	on_submit_with : (Str, s, Ctx(s) => s) -> Prop(s, w) where [w.accepts_submit : w -> {}]
+	on_submit_with = |h!| Prop.one(On("submit", 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx))))
 
-	on_toggle : (Bool, s -> s) -> Attr(s)
-	on_toggle = |k| On("change", 0, Pure(|s, _, _, ev| k(ev == "true", s)))
+	## Enter writes `pending` with the text, then starts `task!` with it.
+	on_submit_run : (Str, s -> s), (Str, Io(s) => Try({}, [Canceled, ..e])) -> Prop(s, w) where [w.accepts_submit : w -> {}]
+	on_submit_run = |pending, task!| Prop.one(
+		On(
+			"submit",
+			0,
+			With(
+				|s, _, _, ev, ctx| {
+					ctx.run!(|io| task!(ev, io))
+					pending(ev, s)
+				},
+			),
+		),
+	)
 
-	on_slide : (F64, s -> s) -> Attr(s)
-	on_slide = |k| On("change", 0, Pure(|s, _, _, ev| k(F64.from_str(ev) ?? 0, s)))
+	on_toggle : (Bool, s -> s) -> Prop(s, w) where [w.accepts_check : w -> {}]
+	on_toggle = |k| Prop.one(On("change", 0, Pure(|s, _, _, ev| k(ev == "true", s))))
+
+	on_slide : (F64, s -> s) -> Prop(s, w) where [w.accepts_slide : w -> {}]
+	on_slide = |k| Prop.one(On("change", 0, Pure(|s, _, _, ev| k(F64.from_str(ev) ?? 0, s))))
 
 	## The key of the option the user picked in a `select`.
-	on_pick : (Str, s -> s) -> Attr(s)
-	on_pick = |k| On("change", 0, Pure(|s, _, _, ev| k(ev, s)))
+	on_pick : (Str, s -> s) -> Prop(s, w) where [w.accepts_pick : w -> {}]
+	on_pick = |k| Prop.one(On("change", 0, Pure(|s, _, _, ev| k(ev, s))))
 
 	## Keyboard focus came (True) or went (False).
-	on_focus : (Bool, s -> s) -> Attr(s)
-	on_focus = |k| On("focus", 0, Pure(|s, _, _, ev| k(ev == "true", s)))
+	on_focus : (Bool, s -> s) -> Prop(s, w) where [w.accepts_focus : w -> {}]
+	on_focus = |k| Prop.one(On("focus", 0, Pure(|s, _, _, ev| k(ev == "true", s))))
 
-	## Any event, with its data, and a `Ctx` to start tasks.
-	on_with : Str, (Str, s, Ctx(s) => s) -> Attr(s)
-	on_with = |event, h!| On(event, 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx)))
+	on_focus_with : (Bool, s, Ctx(s) => s) -> Prop(s, w) where [w.accepts_focus : w -> {}]
+	on_focus_with = |h!| Prop.one(On("focus", 0, With(|s, _, _, ev, ctx| h!(ev == "true", s, ctx))))
 
-	on_input_with : (Str, s, Ctx(s) => s) -> Attr(s)
-	on_input_with = |h!| On("input", 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx)))
+	## The pointer came over a container (True) or left it (False). Prefer
+	## `hover(...)` or `styled` for looks: they need no handler.
+	on_hover : (Bool, s -> s) -> Prop(s, w) where [w.accepts_hover : w -> {}]
+	on_hover = |k| Prop.one(On("hover", 0, Pure(|s, _, _, ev| k(ev == "true", s))))
 
-	on_submit_with : (Str, s, Ctx(s) => s) -> Attr(s)
-	on_submit_with = |h!| On("submit", 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx)))
-
-	on_focus_with : (Bool, s, Ctx(s) => s) -> Attr(s)
-	on_focus_with = |h!| On("focus", 0, With(|s, _, _, ev, ctx| h!(ev == "true", s, ctx)))
-
-	## The pointer came over the node (True) or left it (False). Prefer `hover(...)`
-	## for looks: it needs no handler.
-	on_hover : (Bool, s -> s) -> Attr(s)
-	on_hover = |k| On("hover", 0, Pure(|s, _, _, ev| k(ev == "true", s)))
+	## Any event by name, with its data, and a `Ctx` to start tasks.
+	on_with : Str, (Str, s, Ctx(s) => s) -> Prop(s, w)
+	on_with = |event, h!| Prop.one(On(event, 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx))))
 
 	# ---- structure: the core combinators, as in `Html` ----
 
@@ -521,58 +764,23 @@ Dvui :: [].{
 		)
 }
 
-# A state prop: the name gets a prefix ("hover:bg"). The host keeps the state.
-state_prop : Str, Attr(s) -> Attr(s)
-state_prop = |state, p|
-	match p {
-		Static(n, v) => Static("${state}:${n}", v)
-		Hole(k, n, f) => Hole(k, "${state}:${n}", f)
-		other => other
-	}
+# The core attributes of a widget's props (the types are erased here, once).
+flat : List(Prop(s, w)) -> List(Attr(s))
+flat = |props| props.join_map(|p| p.attrs())
 
-size_str : Dvui.Size -> Str
-size_str = |sz|
-	match sz {
-		Px(n) => n.to_str()
-		Fill => "fill"
-		Fit => "fit"
-	}
-
-hex2 : U8 -> Str
-hex2 = |b| {
-	digits = "0123456789abcdef".to_utf8()
-	Str.from_utf8_lossy([digits.get((b // 16).to_u64()) ?? '0', digits.get((b % 16).to_u64()) ?? '0'])
-}
-
-color_str : Dvui.Color -> Str
-color_str = |c|
-	match c {
-		Rgb(r, g, b) => "#${hex2(r)}${hex2(g)}${hex2(b)}ff"
-		Rgba(r, g, b, a) => "#${hex2(r)}${hex2(g)}${hex2(b)}${hex2(a)}"
-		Token(name) => "@${name}"
-	}
-
-theme_str : Dvui.Theme -> Str
-theme_str = |t| Str.join_with(t.map(|(name, c)| "${name}=${color_str(c)}"), ";")
-
-align_str : Dvui.Align -> Str
-align_str = |a|
-	match a {
-		Start => "start"
-		Center => "center"
-		End => "end"
-		Stretch => "stretch"
-	}
-
-justify_str : Dvui.Justify -> Str
-justify_str = |j|
-	match j {
-		Start => "start"
-		Center => "center"
-		End => "end"
-		Between => "between"
-		Evenly => "evenly"
-	}
+# State props: each name gets a prefix ("hover:bg"). The host keeps the state.
+state_props : Str, Prop(s, v) -> Prop(s, w)
+state_props = |state, p|
+	Prop.many(
+		p.attrs().map(
+			|a|
+				match a {
+					Static(n, v) => Static("${state}:${n}", v)
+					Hole(k, n, f) => Hole(k, "${state}:${n}", f)
+					other => other
+				},
+		),
+	)
 
 anchor_str : Dvui.Anchor -> Str
 anchor_str = |a|
@@ -586,13 +794,6 @@ anchor_str = |a|
 		BottomLeft => "0 1"
 		Bottom => "0.5 1"
 		BottomRight => "1 1"
-	}
-
-weight_str : Dvui.Weight -> Str
-weight_str = |w|
-	match w {
-		Regular => "400"
-		Bold => "700"
 	}
 
 wrap_str : Dvui.Wrap -> Str
@@ -620,19 +821,21 @@ key_event = |ev| {
 	{ key: parts.get(0) ?? "", code: parts.get(1) ?? "", ctrl: bit(1), shift: bit(2), alt: bit(4), meta: bit(8), repeat: bit(16) }
 }
 
-expect color_str(Rgb(255, 0, 16)) == "#ff0010ff"
+expect Color.to_wire(Rgb(255, 0, 16)) == "#ff0010ff"
 
-expect View.render(Dvui.column([Dvui.pad(8), Dvui.hover(Dvui.bg(Token("primary")))], [Dvui.text("hi")]), {}) == "<column pad=\"8\" hover:bg=\"@primary\">hi</column>"
+expect View.render(Dvui.column([Dvui.pad(8), Dvui.hover(Dvui.bg(Token(Primary)))], [Dvui.text("hi")]), {}) == "<column pad=\"8\" hover:bg=\"@primary\">hi</column>"
 
 expect View.render(Dvui.row([Dvui.equal({}), Dvui.justify(Evenly), Dvui.pad_xy(8, 4)], [Dvui.icon("check", [])]), {}) == "<row equal=\"\" justify=\"evenly\" pad=\"8 4 8 4\"><icon name=\"check\"></icon></row>"
 
 expect View.render(Dvui.stack([], [Dvui.label([Dvui.anchor(BottomRight), Dvui.tooltip("t")], [Dvui.text("x")])]), {}) == "<stack><label anchor=\"1 1\" tooltip=\"t\">x</label></stack>"
 
-expect color_str(Rgba(1, 2, 3, 4)) == "#01020304" and color_str(Token("muted")) == "@muted"
+expect Color.to_wire(Rgba(1, 2, 3, 4)) == "#01020304" and Color.to_wire(Token(Custom("muted"))) == "@x_muted" and Color.to_wire(Default) == ""
 
 expect View.render(Dvui.column([Dvui.width(Px(120)), Dvui.height(Fill), Dvui.width_of(|m| m)], []), Fit) == "<column width=\"120\" height=\"fill\" width=\"fit\"></column>"
 
-expect View.render(Dvui.window([Dvui.title_of(|m| m), Dvui.size(320, 200), Dvui.theme([("text", Rgb(0, 0, 0)), ("surface", Token("x"))])], []), "T") == "<window title=\"T\" size=\"320 200\" theme=\"text=#000000ff;surface=@x\"></window>"
+expect View.render(Dvui.window([Dvui.title_of(|m| m), Dvui.size(320, 200)], []), "T") == "<window title=\"T\" size=\"320 200\"></window>"
+
+expect View.render(Dvui.window([Dvui.theme({ background: 0xffffff, text: 0x000000, primary: Token(Custom("x")) })], []), {}).contains("theme=\"surface=#ffffffff;surface_subtle=")
 
 expect View.render(Dvui.grid(3, [Dvui.gap(4)], [Dvui.spacer({}), Dvui.separator({})]), {}) == "<grid cols=\"3\" gap=\"4\"><spacer></spacer><separator></separator></grid>"
 
@@ -647,7 +850,7 @@ expect View.render(Dvui.checkbox([Dvui.checked_of(|m| m), Dvui.disabled_of(|m| !
 
 expect View.render(Dvui.label([Dvui.font_size(12), Dvui.weight(Regular), Dvui.italic({}), Dvui.wrap(Ellipsis), Dvui.selectable({})], [Dvui.text("a<b")]), {}) == "<label font_size=\"12\" weight=\"400\" italic=\"\" wrap=\"ellipsis\" selectable=\"\">a&lt;b</label>"
 
-expect View.render(Dvui.button([Dvui.pressed(Dvui.bg_of(|_| Rgb(1, 1, 1))), Dvui.focused(Dvui.border(2, Token("focus"))), Dvui.shadow(-1, 2, 3, Token("s"))], []), {}) == "<button pressed:bg=\"#010101ff\" focused:border=\"2 @focus\" shadow=\"-1 2 3 @s\"></button>"
+expect View.render(Dvui.button([Dvui.pressed(Dvui.bg_of(|_| Rgb(1, 1, 1))), Dvui.focused(Dvui.border(2, Token(Focus))), Dvui.shadow(-1, 2, 3, Token(Custom("s")))], []), {}) == "<button pressed:bg=\"#010101ff\" focused:border=\"2 @focus\" shadow=\"-1 2 3 @x_s\"></button>"
 
 expect View.render(Dvui.text_input([Dvui.password({}), Dvui.placeholder("p"), Dvui.value_of(|m| m), Dvui.no_tab({}), Dvui.autofocus({})]), "v") == "<text_input password=\"\" placeholder=\"p\" value=\"v\" tab_index=\"0\" autofocus=\"\"></text_input>"
 
@@ -657,3 +860,24 @@ expect View.render(Dvui.image("a.png", [Dvui.opacity(50)]), {}) == "<image src=\
 expect View.render(Dvui.column([], [Dvui.every(1000, |_, m| m), Dvui.shortcut("ctrl+s", |m| m), Dvui.task("t", |_| Ok({}))]), {}) == "<column></column>"
 
 expect key_event("a\tKeyA\t5") == { key: "a", code: "KeyA", ctrl: Bool.True, shift: Bool.False, alt: Bool.True, meta: Bool.False, repeat: Bool.False }
+
+# Chains, groups, hex colors and style values give the same attributes as the list form.
+expect View.render(Dvui.column([Dvui.pad(8).gap(4).bg(0x2864dc), Prop.all([Dvui.radius(2), Dvui.id("c")])], []), {}) == "<column pad=\"8\" gap=\"4\" bg=\"#2864dcff\" radius=\"2\" id=\"c\"></column>"
+
+expect View.render(Dvui.column([Dvui.style(Style.new.pad(16).gap(8).bg(Token(Surface)))], []), {}) == View.render(Dvui.column([Dvui.pad(16), Dvui.gap(8), Dvui.bg(Token(Surface))], []), {})
+
+expect View.render(Dvui.button([Dvui.styled(|st| Style.new.radius(6).bg(if (st.disabled) Token(Control) else if (st.hovered) Token(PrimaryWeak) else Token(Primary)))], []), {}) == "<button bg=\"@primary\" radius=\"6\" hover:bg=\"@primary_weak\" disabled:bg=\"@control\"></button>"
+
+expect View.render(Dvui.button([Dvui.disabled(Dvui.fg(Token(TextMuted)))], [Dvui.lines(|m| m)]), ["a", "b"]) == "<button disabled:fg=\"@text_muted\"><label wrap=\"words\">a\nb</label></button>"
+
+# Hints set the mode bits of the handlers only.
+expect {
+	modes = (Dvui.on_input(|_, m| m).quiet().plus(Dvui.id("x")).keeps_items()).attrs().map(
+		|a|
+			match a {
+				On(_, mode, _) => mode
+				_ => 99
+			},
+	)
+	modes == [6, 99]
+}

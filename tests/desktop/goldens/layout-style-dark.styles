@@ -1,4 +1,4 @@
-theme dark=true fill=#1e1e24ff text=#e6e6e6ff border=#999999ff focus=#faa028ff control=#464650ff highlight=#faa028ff err=#e01b24ff control_text=#f0f0f0ff
+theme dark=true fill=#1e1e24ff text=#e6e6e6ff border=#505054ff focus=#faa028ff control=#464650ff highlight=#faa028ff err=#c3423fff control_text=#f0f0f0ff
 n1 window
 n2 column#page pad=4,4,4,4
 n3 row#nav
@@ -18,7 +18,7 @@ n16 button#go_style radius=5 pad=4,2,4,2
 n17 text "style"
 n18 button#go_bad radius=5 pad=4,2,4,2
 n19 text "bad"
-n20 separator bg=#999999ff
+n20 separator bg=#505054ff
 n191 column#styles pad=6,6,6,6
 n192 row#bar
 n193 button#theme border=2:#faa028ff radius=5 pad=6,6,6,6
