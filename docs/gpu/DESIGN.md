@@ -2,7 +2,7 @@
 
 Status: final design, 2026-11-19. This document replaces the round documents for implementers; they stay
 as background (`round1-*.md`, `round2-*.md`, `round3-*.md`). Every Roc signature here is type-checked
-(section 12). Toolchain: Zig 0.17.0 (`tools/zig/zig`), Roc nightly-2026-11-18-a520eed (`tools/roc/roc`),
+(section 12). Toolchain: Zig 0.17.0 (`tools/zig/zig`), Roc nightly-2026-11-15-f25da45 (`tools/roc/roc`; nightly-2026-11-18-a520eed until 2026-11-20),
 DVUI commit `9fa2a3f1f24f1c65a90864d9fca76c85c200d685` with its SDL3 backend.
 
 Ids D1 to D11 and F1 to F12 are those of `round3-review.md`; C1 to C5 those of `round1-architecture.md`.
@@ -1924,6 +1924,10 @@ The Roc compiler bugs this platform hit (nightly-2026-11-18-a520eed), minimized,
 reports in `docs/gpu/roc-compiler-bugs.md` (repros in `tests/desktop/compiler-repros/`, built by no step;
 nothing filed yet). Numbers are that file's.
 
+- **Pin moved to nightly-2026-11-15-f25da45 (2026-11-20).** On f25da45 bugs 1 to 5 do not reproduce:
+  repros 1, 3, 4 and 5 build, 2 prints the right answer, `mirrors.roc` builds at `--opt=speed` with the
+  erasure taken out of `spawn!`, and the web `tasks.roc` builds at `--opt=speed`. Bug 6 and the new bug 8
+  still crash. The workarounds below stay (harmless; a later nightly may regress again).
 - **Build with `-j1` to see them.** With several worker threads bug 1 crashes in about half of the
   runs only, so a clean build proved nothing. `tests/desktop/check.sh` builds the examples with `-j1`.
 - **Bug 1, `lir_gen` SIGSEGV (lambda-set specialization, `--opt=speed`): fixed in `Task.spawn!`.**

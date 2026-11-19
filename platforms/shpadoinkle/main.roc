@@ -13,7 +13,7 @@ platform ""
 		# it with ./law/release/main.roc (scripts/roc-build-app.sh).
 		law: "./law/check/main.roc",
 		# The Roc nightly that this release is built and tested with.
-		roc: "nightly-2026-11-18-a520eed",
+		roc: "nightly-2026-11-15-f25da45",
 	}
 	provides {
 		"roc_drop_hole": drop_hole_for_host,

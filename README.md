@@ -37,7 +37,7 @@ The platform and `html` depend on `core`. An app depends on all three, with the 
 Requirements: Linux (x86_64 or arm64), `curl`, `python3`, Node 22 or later. `npm` for the browser suite only.
 
 ```sh
-scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-18 (from .roc-version), Playwright 1.64.0 and Chromium into tools/
+scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .roc-version), Playwright 1.64.0 and Chromium into tools/
 ```
 
 ## Build and test

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Download the pinned toolchain into tools/ (Linux x86_64 and arm64).
 #   tools/zig  Zig 0.17.0, builds the platform host
-#   tools/roc  Roc nightly 2026-11-18-a520eed, as .roc-version and the headers of
+#   tools/roc  Roc nightly 2026-11-15-f25da45, as .roc-version and the headers of
 #              the three layers pin it (Joy 0.34 pins 2026-10-06-c34079d)
 #   tools/playwright, tools/ms-playwright  Playwright and its headless Chromium,
 #              for `zig build e2e` only (skipped when npm is missing)

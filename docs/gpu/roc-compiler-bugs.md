@@ -20,9 +20,29 @@ nightly; the download is byte-identical to `tools/roc/roc`), its ReleaseSafe bui
 - Bug 6: filed, https://github.com/roc-lang/roc/issues/13250 (also crashes on f25da45 and a87808d;
   the safe build reports no errors). Reduced further: one file and a 4-tuple crash every run, so
   "another module" is not needed any more.
-- Bugs 5 and 7: not filed.
+- Bugs 5, 7 and 8: not filed.
 
-**Compiler:** `roc version` = `Roc compiler version nightly-2026-11-18-a520eed` (`tools/roc/roc`),
+**Pin moved to f25da45 (2026-11-20).** The repo now pins `nightly-2026-11-15-f25da45` (`.roc-version`,
+`tools/roc/roc`); a520eed stays at `tools/roc-a520eed/roc` for comparison. Re-run of every repro with
+both, `-j1`, each under `systemd-run ... MemoryMax=16G timeout 300` (logs: `.tmp/pin/repros/`):
+
+| # | Command | a520eed | f25da45 |
+|---|---|---|---|
+| 1 | build `--opt=speed` (3 runs `-j1`, 1 run default `-j`) | SIGSEGV (`lir_gen`), 4 of 4 | **builds**, 4 of 4 |
+| 1 | `Task.spawn!` without the erasure: `examples/desktop/mirrors.roc` at `--opt=speed` (3 runs `-j1`, 1 default `-j`; a copy of the tree) | SIGSEGV (`lambda_solve`), 4 of 4 | **builds**, 4 of 4 |
+| 2 | build `--opt=speed`, run | builds; "hit a runtime error" | **prints `[2.0]`** |
+| 3 | build `--opt=speed`, run | SIGSEGV (`lambda_solve`) | **builds, prints `1`** |
+| 3 | `examples/tasks.roc` (wasm32) and `tests/e2e/task_logic_test.roc` at `--opt=speed` | SIGSEGV (`lambda_solve`), both | **both build**; `tasks_test` and `task_logic_test` pass in the browser suite |
+| 4 | build `--opt=dev` | SIGTRAP (exit 133) | **builds** |
+| 5 | `await_for.patch` on a copy of the tree, `examples/desktop/counter.roc` at `--opt=speed` | SIGSEGV (`monotype`) | **builds** |
+| 6 | `roc check` | SIGSEGV, no work recorded | SIGSEGV, no work recorded (still open) |
+| 8 | `roc check` | SIGSEGV (`boxy_lowering`) | SIGSEGV (`boxy_lowering`) (still open) |
+
+So on f25da45 the workarounds of bugs 1, 4 and 5 are no longer needed; they stay in the platform
+(harmless, and a later nightly may regress again). The upstream issues stay open: 1, 3 and 4 are
+regressions in a520eed, not fixed on a newer nightly.
+
+**Compiler (sections 1 to 7):** `roc version` = `Roc compiler version nightly-2026-11-18-a520eed` (then `tools/roc/roc`, now `tools/roc-a520eed/roc`),
 Linux x86_64. The release build has no stack traces ("Cannot print stack trace: stack tracing is
 disabled"), so each report gives the phase the crash banner names.
 
@@ -36,13 +56,14 @@ default).
 
 | # | Phase / symptom | Needs | Status in this repo |
 |---|---|---|---|
-| 1 | SIGSEGV in `lir_gen` | `--specialize=yes` | Worked around in `Task.spawn!` (erase the child first). [roc#13247](https://github.com/roc-lang/roc/issues/13247) |
-| 2 | Wrong code: "hit a runtime error" | `--specialize=yes` | Not hit by the platform; app code must avoid it. Fixed on `main` at 54c51c9 (not filed) |
-| 3 | SIGSEGV in `lambda_solve` | `--specialize=yes` | `examples/tasks.roc` (web) at `--opt=speed`: open. [roc#13248](https://github.com/roc-lang/roc/issues/13248) |
-| 4 | SIGTRAP, no output | `--specialize=no` | Worked around in `send_effect!` (top-level `write_reply!`). [roc#13249](https://github.com/roc-lang/roc/issues/13249) |
-| 5 | SIGSEGV in `monotype` | `--opt=speed` | Worked around in `await_for` (calls the host directly) |
+| 1 | SIGSEGV in `lir_gen` | `--specialize=yes` | Worked around in `Task.spawn!` (erase the child first; not needed on f25da45). [roc#13247](https://github.com/roc-lang/roc/issues/13247) |
+| 2 | Wrong code: "hit a runtime error" | `--specialize=yes` | Not hit by the platform; app code must avoid it. Correct on f25da45 and `main` at 54c51c9 (not filed) |
+| 3 | SIGSEGV in `lambda_solve` | `--specialize=yes` | `examples/tasks.roc` (web) at `--opt=speed`: builds on f25da45 (the pin). [roc#13248](https://github.com/roc-lang/roc/issues/13248) |
+| 4 | SIGTRAP, no output | `--specialize=no` | Worked around in `send_effect!` (top-level `write_reply!`; not needed on f25da45). [roc#13249](https://github.com/roc-lang/roc/issues/13249) |
+| 5 | SIGSEGV in `monotype` | `--opt=speed` | Worked around in `await_for` (calls the host directly; not needed on f25da45) |
 | 6 | `roc check` SIGSEGV, no work recorded | compile-time evaluation | Spike only. [roc#13250](https://github.com/roc-lang/roc/issues/13250) |
 | 7 | `roc test` SIGTRAP on an `expect` in the desktop platform's `main.roc` | | Does not reproduce any more |
+| 8 | `roc check` SIGSEGV in `boxy_lowering`: an alias and a nominal type with the same name | compile-time evaluation | Found by improve-A (F4). App code must not reuse a type name. Not filed |
 
 ---
 
@@ -380,3 +401,56 @@ Phase 4 saw `roc test platforms/desktop/main.roc` die with SIGTRAP and no messag
 `expect` in that file (even `expect no_payload(7).status == 7`), while expects in the platform's
 other modules ran. On the current platform (with the workarounds of bugs 4 and 5 and also with each
 reverted), the same `expect` passes (`All (28) tests passed`). Not reported.
+
+---
+
+## 8. `roc check` SIGSEGV in `boxy_lowering`: an alias and a nominal type with the same name
+
+**Upstream:** not filed. Found by improve-A (`docs/gpu/improve-A-model.md`, F4) in
+`.tmp/improve-A/stub/apps/crash_dup_name.roc` (a desktop app with `Explorer : {..}` and
+`Explorer := [].{ view : View(Explorer) .. }`), reduced here to 14 lines on the default platform.
+
+**Repro:** `tests/desktop/compiler-repros/8-check-alias-nominal-same-name/main.roc`.
+
+```roc
+Explorer : U64
+
+Explorer := [].{
+	one : U64
+	one = 1
+}
+
+shown : U64
+shown = Explorer.one
+
+main! = |_args| {
+	echo!(shown.to_str())
+	Ok({})
+}
+```
+
+**Command:**
+
+```
+roc check --no-cache -j1 tests/desktop/compiler-repros/8-check-alias-nominal-same-name/main.roc
+```
+
+**Actual (a520eed and f25da45, every run):**
+
+```
+Segmentation fault (SIGSEGV) in the Roc compiler.
+  post-check    boxy_lowering
+```
+
+No diagnostic is printed before the crash. (The unreduced app crashes in `boxy_lowering` on
+a520eed and in `monotype` on f25da45.)
+
+**Expected:** the error the compiler gives when nothing at the top level reads the nominal type:
+"The type Explorer is being redeclared ... But Explorer was already declared", and no crash.
+
+**Depends on:** a top-level constant that uses a member of the nominal type (`shown = Explorer.one`;
+also `shown = Explorer.label(["a"])` with a function member). With the same call inside `main!`
+instead, or no use at all, `roc check` reports the redeclaration error properly. Renaming the alias
+(or removing it) makes the file check clean.
+
+**In this repo:** nothing hits it; app code must not give an alias and a nominal type the same name.

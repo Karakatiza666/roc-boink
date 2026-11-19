@@ -5,5 +5,5 @@
 ## Release name `shpadoinkle-dvui`; apps import it as `dvui`.
 package [Dvui] {
 	core: "../core/main.roc",
-	roc: "nightly-2026-11-18-a520eed",
+	roc: "nightly-2026-11-15-f25da45",
 }

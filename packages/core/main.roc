@@ -7,5 +7,5 @@
 ## and an app uses the same URL, so all see one nominal `View` type.
 ## Release name `shpadoinkle`; apps import it as `core`.
 package [Attr, Await, Ctx, Io, Lens, Lift, Out, Remote, Template, TestHost, View] {
-	roc: "nightly-2026-11-18-a520eed",
+	roc: "nightly-2026-11-15-f25da45",
 }

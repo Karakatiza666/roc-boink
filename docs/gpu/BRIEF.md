@@ -19,7 +19,7 @@
 Repo: `/home/george/dev/Karakatiza666/roc-shpadoinkle`, branch `master` (the `gpu-platform` worktree was retired on 2026-11-19; everything is on `master`). Design-round scratch and the design stubs are under `.tmp/` of this checkout (`.tmp/design/`, `.tmp/tls-eval/work/`, `.tmp/sizes/`). Use `TMPDIR=/home/george/dev/Karakatiza666/roc-shpadoinkle/.tmp/tmp`. Another Claude session may also work in this checkout: check `git status` before editing, and never revert changes you did not make. Read `README.md` first,
 then `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` (design; sections 4, 5 and 6 matter most) and
 `docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md` (the three layers: platform / `packages/core` / `packages/html`).
-Toolchain: `tools/zig/zig` (Zig 0.17.0), `tools/roc/roc` (Roc nightly-2026-11-18, the Zig-based compiler).
+Toolchain: `tools/zig/zig` (Zig 0.17.0), `tools/roc/roc` (Roc nightly-2026-11-15-f25da45, the Zig-based compiler; pinned 2026-11-20, was nightly-2026-11-18-a520eed, kept at `tools/roc-a520eed/roc`).
 Roc syntax changed a lot in 2026: before reading or writing Roc, call the `roc-syntax` MCP tool
 `get_roc_syntax` (load it with ToolSearch `select:mcp__roc-syntax__get_roc_syntax,mcp__roc-syntax__roc_check,mcp__roc-syntax__search_symbols`).
 

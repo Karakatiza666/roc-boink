@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Roc nightly 2026-11-15-f25da45
+
+The compiler pin moves from nightly `2026-11-18-a520eed` to the older `2026-11-15-f25da45` (`.roc-version`; every package and platform header: `roc: "nightly-2026-11-15-f25da45"`; `scripts/fetch-tools.sh` follows `.roc-version`). a520eed has regressions that f25da45 does not have (docs/gpu/roc-compiler-bugs.md, bugs 1 to 5). Effect on apps: use nightly f25da45; a520eed prints a `roc version mismatch` warning. With f25da45:
+
+- `examples/tasks.roc` and `tests/e2e/task_logic_test.roc` build at `--opt=speed` again (the known issue of 0.0.1 is gone), and their browser tests pass.
+- Web apps are smaller at `--opt=size`: 24 apps, 4,299,760 B to 2,502,823 B (-41.8%; counter 136,767 B to 80,244 B). The Shpadoinkle browser suite passes on the size builds too (39/39).
+- `zig build test`, both browser suites (Shpadoinkle 39/39, Joy 28/28), `zig build release` and every desktop step pass.
+
 ### Release names
 
 The bundles have release names. Directories and the aliases in app headers do not change (Roc aliases cannot contain `-`).
