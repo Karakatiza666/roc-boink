@@ -1,5 +1,5 @@
-//! Host code shared by the Joy host (platform/host/host.zig) and the block
-//! host (shpadoinkle/host/host.zig). Both link one wasm32 object with a Roc app.
+//! Host code shared by the Joy host (reference/joy/host/host.zig) and the block
+//! host (platforms/shpadoinkle/host/host.zig). Both link one wasm32 object with a Roc app.
 //! A host imports this module and refers to `exports` so that the linker
 //! symbols in these files are emitted.
 

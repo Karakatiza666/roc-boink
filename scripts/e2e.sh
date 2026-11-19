@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Browser suite: serve platform/build/<opt>/ and run platform/tests/e2e/run.roc,
+# Browser suite: serve reference/joy/build/<opt>/ and run reference/joy/tests/e2e/run.roc,
 # which runs each *_test.roc (and examples/todomvc/tests/) in headless Chromium.
 # Replaces upstream Joy's e2e.roc. Usage: e2e.sh <roc> <opt> <port>
 set -euo pipefail
@@ -16,7 +16,7 @@ export PATH="$(dirname "$roc"):$pw:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 export JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$opt"
 
-cd "$root/platform"
+cd "$root/reference/joy"
 node www/serve.mjs "$port" "$opt" >/dev/null 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # js-framework-benchmark operations on the Joy host and the block host: serve
-# platform/build/<opt>/ and shpadoinkle/build/<opt>/, then run scripts/bench.mjs
+# reference/joy/build/<opt>/ and build/<opt>/, then run scripts/bench.mjs
 # in headless Chromium. Not part of `zig build e2e`; it uses the same ports, so
 # do not run both at once. Usage: bench.sh <opt> <joy port> <shp port>
 set -euo pipefail
@@ -8,9 +8,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 opt=$1 joy_port=$2 shp_port=$3
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 
-(cd "$root/platform" && exec node www/serve.mjs "$joy_port" "$opt" >/dev/null 2>&1) &
+(cd "$root/reference/joy" && exec node www/serve.mjs "$joy_port" "$opt" >/dev/null 2>&1) &
 joy=$!
-(cd "$root" && exec node shpadoinkle/www/serve.mjs "$shp_port" "$opt" >/dev/null 2>&1) &
+(cd "$root" && exec node platforms/shpadoinkle/www/serve.mjs "$shp_port" "$opt" >/dev/null 2>&1) &
 shp=$!
 trap 'kill $joy $shp 2>/dev/null || true' EXIT
 for url in "http://127.0.0.1:$joy_port/counter/" "http://127.0.0.1:$shp_port/counter/"; do

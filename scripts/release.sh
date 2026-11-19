@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Bundle the three layers as Roc packages for a release:
+#   core      the core package (layer 2): packages/core
+#   html      the HTML package (layer 3): packages/html, depends on core
+#   platform  the block platform (layer 1): platforms/shpadoinkle with the
+#             release host, depends on core
+#   check     the same platform with the check host and the render law check
+#             (the debug build of an app; www/runtime.js with `check: true`)
+#
+# Usage: scripts/release.sh [version] [base_url] [out_dir]
+#   version   default 0.0.1
+#   base_url  where the bundles will be downloaded from, default
+#             https://github.com/Karakatiza666/roc-shpadoinkle/releases/download/<version>
+#             (http://localhost:<port> for a local test)
+#   out_dir   default dist/<version>
+#
+# A bundle file is named by the hash of its content, and html and the platform
+# hold the URL of core. So core is bundled first, and html and the platform
+# get its URL before they are bundled. Upload every file of out_dir to base_url.
+#
+# Needs the hosts: run `tools/zig/zig build` first (`zig build release` does it).
+# Run from the repo root.
+set -euo pipefail
+version=${1:-0.0.1}
+base=${2:-https://github.com/Karakatiza666/roc-shpadoinkle/releases/download/$version}
+base=${base%/}
+out=${3:-dist/$version}
+roc=${ROC:-tools/roc/roc}
+root=$(pwd)
+stage="$root/.tmp/release/$version"
+
+[ -f platforms/shpadoinkle/targets/wasm32/host.wasm ] && [ -f platforms/shpadoinkle/targets/release/wasm32/host.wasm ] ||
+  { echo "hosts not built: run tools/zig/zig build" >&2; exit 1; }
+roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
+rm -rf "$stage" "$out"
+mkdir -p "$stage" "$out"
+out=$(cd "$out" && pwd)
+
+# `roc bundle` downloads the URL dependencies of a package to check them, and
+# core is not uploaded yet. Roc keeps downloads by content hash, so core is
+# fetched one time from a local server; then its final URL finds it in the cache.
+port=${RELEASE_PORT:-8799}
+(cd "$out" && exec python3 -m http.server "$port" --bind 127.0.0.1 >/dev/null 2>&1) &
+server=$!
+trap 'kill $server 2>/dev/null || true' EXIT
+for _ in $(seq 50); do curl -s -o /dev/null "http://localhost:$port/" && break; sleep 0.1; done
+curl -s -o /dev/null "http://localhost:$port/" || { echo "local server on port $port did not start" >&2; exit 1; }
+
+# Bundle the files of directory $1 (main.roc first); print the file name of the bundle.
+bundle() {
+  local dir=$1
+  shift
+  local before after name log
+  before=$(ls "$out")
+  log=$(cd "$dir" && "$roc" bundle --output-dir "$out" --compression 19 main.roc "$@" 2>&1) || true
+  after=$(ls "$out")
+  name=$(comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | grep '\.tar\.zst$' || true)
+  if [ -z "$name" ] || [ "$(printf '%s\n' "$name" | wc -l)" -ne 1 ]; then
+    printf '%s\n' "$log" >&2
+    echo "bundle of $dir failed" >&2
+    exit 1
+  fi
+  printf '%s\n' "$name"
+}
+
+# Put bundle $1 into the Roc cache through the local server.
+prime() {
+  local dir="$stage/prime" log
+  mkdir -p "$dir"
+  printf 'package [] {\n\tdep: "http://localhost:%s/%s",\n}\n' "$port" "$1" > "$dir/main.roc"
+  log=$("$roc" check "$dir/main.roc" 2>&1) || true
+  printf '%s\n' "$log" | grep -q 'No errors found' || { printf '%s\n' "$log" >&2; echo "cannot fetch $1 from the local server" >&2; exit 1; }
+}
+
+# Replace the text $2 by $3 in file $1; fail when $2 is not there.
+replace() {
+  python3 -I - "$1" "$2" "$3" <<'EOF'
+import sys
+path, old, new = sys.argv[1:]
+s = open(path).read()
+if old not in s:
+    sys.exit(f"{path}: text not found: {old!r}")
+open(path, "w").write(s.replace(old, new))
+EOF
+}
+
+# Layer 2: core.
+mkdir -p "$stage/core"
+cp packages/core/*.roc "$stage/core/"
+core_name=$(bundle "$stage/core" $(cd packages/core && ls *.roc | grep -v '^main\.roc$'))
+prime "$core_name"
+core_url="$base/$core_name"
+
+# Layer 3: html.
+mkdir -p "$stage/html"
+cp packages/html/*.roc "$stage/html/"
+replace "$stage/html/main.roc" 'core: "../core/main.roc"' "core: \"$core_url\""
+html_url="$base/$(bundle "$stage/html" Html.roc)"
+
+# Layer 1: the platform, two flavors. The `law` package becomes a module of the
+# platform, so the bundle has no path dependency.
+platform() {
+  local flavor=$1 dir="$stage/$1"
+  mkdir -p "$dir/targets/wasm32" "$dir/www"
+  cp platforms/shpadoinkle/main.roc platforms/shpadoinkle/Host.roc platforms/shpadoinkle/Template.roc "$dir/"
+  cp platforms/shpadoinkle/www/runtime.js "$dir/www/"
+  replace "$dir/main.roc" 'core: "../../packages/core/main.roc"' "core: \"$core_url\""
+  replace "$dir/main.roc" '		# The static render for the render law check. A release build replaces
+		# it with ./law/release/main.roc (scripts/roc-build-app.sh).
+		law: "./law/check/main.roc",
+' ''
+  replace "$dir/main.roc" 'import law.Law' 'import Law'
+  if [ "$flavor" = platform ]; then
+    cp platforms/shpadoinkle/targets/release/wasm32/host.wasm "$dir/targets/wasm32/"
+    cp platforms/shpadoinkle/law/release/Law.roc "$dir/"
+    replace "$dir/main.roc" '"debug_on", "debug_report", "heap_live", ' ''
+  else
+    cp platforms/shpadoinkle/targets/wasm32/host.wasm "$dir/targets/wasm32/"
+    cp platforms/shpadoinkle/law/check/Law.roc "$dir/"
+  fi
+  local name
+  name=$(bundle "$dir" Host.roc Template.roc Law.roc targets/wasm32/host.wasm www/runtime.js)
+  printf '%s/%s\n' "$base" "$name"
+}
+platform_url=$(platform platform)
+check_url=$(platform check)
+
+cp platforms/shpadoinkle/www/runtime.js "$out/runtime.js"
+cat > "$out/urls.txt" <<EOF
+platform $platform_url
+check $check_url
+core $core_url
+html $html_url
+EOF
+cat > "$out/header.roc" <<EOF
+app [Model, init!, view] {
+	pf: platform "$platform_url",
+	core: "$core_url",
+	html: "$html_url",
+}
+EOF
+echo "Release $version in $out:" >&2
+ls -l "$out" >&2
+cat "$out/urls.txt"

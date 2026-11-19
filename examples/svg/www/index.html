@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Shpadoinkle SVG</title>
+  <style>body { font: 20px sans-serif; padding: 20px } button { font-size: 20px; margin: 0 8px }</style>
+</head>
+<body>
+  <!-- serve.mjs puts the static render of the view (build/<opt>/svg.html) at the marker. -->
+  <div id="app"><!--ssr--></div>
+  <script>
+    // For the test: the server nodes before the runtime starts. ?nohydrate
+    // drops them, so the runtime clones every node from the templates.
+    const root = document.getElementById('app');
+    if (location.search.includes('nohydrate')) root.replaceChildren();
+    window.serverNodes = [...root.querySelectorAll('*')];
+  </script>
+  <script type="module">
+    import { mount } from './runtime.js';
+
+    // Hydrate: adopt the server nodes. ?nohydrate mounts from the templates.
+    // Check mode compares the live DOM with the static render after each update.
+    window.app = await mount({
+      wasm: './app.wasm',
+      root: document.getElementById('app'),
+      flags: '',
+      check: !location.search.includes('nocheck'),
+      hydrate: !location.search.includes('nohydrate'),
+    });
+  </script>
+</body>
+</html>

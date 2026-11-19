@@ -6,9 +6,15 @@ tools/
 zig-out/
 
 # Build outputs
-platform/build/
-platform/platform/targets/
-apps/*/www/app.wasm
-shpadoinkle/build/
-shpadoinkle/platform/targets/
-shpadoinkle/platform/release.roc
+reference/joy/build/
+reference/joy/platform/targets/
+reference/calculator/www/app.wasm
+/build/
+platforms/shpadoinkle/targets/
+platforms/shpadoinkle/release.roc
+
+# Scratch files
+.tmp/
+
+# Release bundles (scripts/release.sh)
+dist/

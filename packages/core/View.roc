@@ -1,0 +1,226 @@
+import Out
+import Attr
+
+## A view: a template with holes that read the model. Build it one time.
+## Its meaning is `render`: one model in, one page out.
+##
+## This is the core IR (layer 2) that the platform lowers to template ops.
+## All holes and handlers in it take the root model and the env: the `Lift`
+## module lifts a view of a part, and the `Html` package (layer 3) builds
+## views with HTML names.
+View(s) := [
+	Text(Str),
+	TextOf(Out.Text(s)),
+	El(Str, List(Attr(s)), List(View(s))),
+
+	## Keys hole and item template. The item holes read env[depth].
+	Each(Out.Keys(s), View(s)),
+
+	## An `each` with a watched text hole: kind, keys hole, watched hole, item
+	## template. The host calls the watched hole at each refresh of the list.
+	## Kind 0 (`each_sel`): the hole gives the selected key; when it changes,
+	## the old and the new selected item refresh. Kind 1 (`each_shared`): the
+	## hole gives a fingerprint of the shared state that the items read; when
+	## it changes, all items refresh. One variant for both: each variant costs
+	## code in each lift (docs 7.2).
+	EachBy(U8, Out.Keys(s), Out.Text(s), View(s)),
+
+	## Flag hole ("" is false) and the part to show when it is true.
+	Show(Out.Text(s), View(s)),
+
+	## Key hole and the branch for each key. The host keeps one template for each key.
+	Switch(Out.Text(s), (Str -> View(s))),
+
+	## A `focus_keyed` scope. Scopes with a different key are disjoint.
+	Keyed(Str, View(s)),
+
+	## A subscription: source kind, argument, handler (an `On` attribute).
+	## It runs while its block is mounted. Kinds: "every", "window", "key", "port", "url".
+	Sub(Str, Str, Attr(s)),
+].{
+
+	## Static text.
+	text : Str -> View(s)
+	text = |t| Text(t)
+
+	## A text node that reads the model.
+	text_of : (s -> Str) -> View(s)
+	text_of = |f| TextOf(View.str_fn(f))
+
+	## An element. The rows of a `table` go in a `tbody`, as the HTML parser
+	## puts them, so the templates, the static render and its parse agree.
+	el : Str, List(Attr(s)), List(View(s)) -> View(s)
+	el = |tag, attrs, children| El(tag, attrs, if tag == "table" table_rows(children) else children)
+
+	## Show `child` only when `f` is true.
+	show : (s -> Bool), View(s) -> View(s)
+	show = |f, child| Show(View.flag_fn(f), child)
+
+	## Pick a branch by key. `branch` runs one time for each key.
+	switch : (s -> Str), (Str -> View(s)) -> View(s)
+	switch = |f, branch| Switch(View.str_fn(f), branch)
+
+	## A text hole from a function of the model.
+	str_fn : (s -> Str) -> Out.Text(s)
+	str_fn = |f| |s, _, _| f(s)
+
+	## A flag is a text hole: "1" for true, "" for false. So flags and texts are
+	## one function type, with one call site and one lift (docs 7.2).
+	flag_fn : (s -> Bool) -> Out.Text(s)
+	flag_fn = |f| |s, _, _| if f(s) "1" else ""
+
+	## Static backend: the reference meaning of a view.
+	render : View(s), s -> Str
+	render = |view, model| render_at(view, model, [])
+
+	## The open tag of an element. Both backends print with it.
+	open_tag : Str, List([Pair(Str, Str), Bare(Str), Style(Str, Str)]) -> Str
+	open_tag = |tag, rattrs| {
+		(plain, styles) = rattrs.fold(
+			("", []),
+			|(acc, ss), r|
+				match r {
+					Pair(n, v) => ("${acc} ${n}=\"${escape_attr(v)}\"", ss)
+					Bare(n) => ("${acc} ${n}", ss)
+					Style(n, v) => (acc, ss.append("${n}: ${v}"))
+				},
+		)
+		style = if styles.is_empty() "" else " style=\"${escape_attr(Str.join_with(styles, "; "))}\""
+		"<${tag}${plain}${style}>"
+	}
+
+	## The close tag. A void element (for example `input`) has none.
+	close_tag : Str -> Str
+	close_tag = |tag| if is_void(tag) "" else "</${tag}>"
+
+	## Escape text for an HTML text node.
+	escape_text : Str -> Str
+	escape_text = |t| t.replace_each("&", "&amp;").replace_each("<", "&lt;").replace_each(">", "&gt;")
+}
+
+# The HTML parser puts each run of rows of a `table` in one `tbody` (docs
+# 11.9). A row is a `tr`, or a slot whose part is a `tr`. Blank text and
+# subscriptions after a row stay in its `tbody`.
+table_rows : List(View(s)) -> List(View(s))
+table_rows = |cs| {
+	st = cs.fold(
+		{ out: [], run: [] },
+		|acc, c|
+			if is_row(c) or (!acc.run.is_empty() and is_blank(c)) {
+				{ out: acc.out, run: acc.run.append(c) }
+			} else {
+				{ out: flush_rows(acc.out, acc.run).append(c), run: [] }
+			},
+	)
+	flush_rows(st.out, st.run)
+}
+
+flush_rows : List(View(s)), List(View(s)) -> List(View(s))
+flush_rows = |out, run| if run.is_empty() out else out.append(El("tbody", [], run))
+
+is_row : View(s) -> Bool
+is_row = |node|
+	match node {
+		El(t, _, _) => t == "tr"
+		# The part of a slot can be a slot too: an `each` of `show` rows.
+		Each(_, c) | EachBy(_, _, _, c) | Show(_, c) | Keyed(_, c) => is_row(c)
+		_ => Bool.False
+	}
+
+is_blank : View(s) -> Bool
+is_blank = |node|
+	match node {
+		Text(t) => t.trim() == ""
+		Sub(_, _, _) => Bool.True
+		_ => Bool.False
+	}
+
+# ---- static backend ----
+
+# Each hole kind is called at one place, so its dispatch code is not
+# repeated (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 8.4): the holes of a node are
+# listed first, then called in one `map`.
+render_at : View(s), s, List(U64) -> Str
+render_at = |node, model, env| {
+	texts = holes_of(node).map(|h| h(model, env, 0))
+	text = texts.first() ?? ""
+	match node {
+		Text(t) => View.escape_text(t)
+		TextOf(_) => View.escape_text(text)
+		El(tag, attrs, cs) => {
+			inner = cs.fold("", |acc, c| Str.concat(acc, render_at(c, model, env)))
+			"${View.open_tag(tag, resolve(attrs, texts))}${inner}${View.close_tag(tag)}"
+		}
+		Each(keys, item) | EachBy(_, keys, _, item) =>
+		# The accumulator is a plain string, so each concat appends in place.
+			keys(model, env, 0).fold_with_index("", |out, _, i| Str.concat(out, render_at(item, model, env.append(i))))
+		Show(_, c) => if text != "" render_at(c, model, env) else ""
+		Switch(_, branch) => render_at(branch(text), model, env)
+		Keyed(_, c) => render_at(c, model, env)
+		Sub(_, _, _) => ""
+	}
+}
+
+# The holes of a node, in order (a flag is a text hole).
+holes_of : View(s) -> List(Out.Text(s))
+holes_of = |node|
+	match node {
+		TextOf(h) | Switch(h, _) | Show(h, _) => [h]
+		El(_, attrs, _) =>
+			attrs.fold(
+				[],
+				|ts, a|
+					match a {
+						Hole(_, _, h) => ts.append(h)
+						_ => ts
+					},
+			)
+		_ => []
+	}
+
+# The attributes of an element with the values of its holes, in the order of `holes_of`.
+resolve : List(Attr(s)), List(Str) -> List([Pair(Str, Str), Bare(Str), Style(Str, Str)])
+resolve = |attrs, texts| {
+	start = { out: [], t: 0 }
+	attrs.fold(
+		start,
+		|st, a|
+			match a {
+				Static(n, v) => { ..st, out: st.out.append(Pair(n, v)) }
+				Hole(k, n, _) => {
+					v = texts.get(st.t) ?? ""
+					out =
+						if k == 13 {
+							if v != "" st.out.append(Bare(n)) else st.out
+						} else if k == 14 {
+							st.out.append(Style(n, v))
+						} else {
+							st.out.append(Pair(n, v))
+						}
+					{ out, t: st.t + 1 }
+				}
+				On(_, _, _) | RemoveIf(_, _) | OnList(_, _) | Select(_) => st
+			},
+	).out
+}
+
+escape_attr : Str -> Str
+escape_attr = |t| View.escape_text(t).replace_each("\"", "&quot;")
+
+is_void : Str -> Bool
+is_void = |tag| ["area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"].contains(tag)
+
+expect View.render(View.el("p", [Static("class", "a")], [View.text("x < y & \"z\"")]), {}) == "<p class=\"a\">x &lt; y &amp; \"z\"</p>"
+
+expect View.render(View.el("input", [Hole(11, "value", View.str_fn(|m| m)), Hole(13, "checked", View.flag_fn(|_| Bool.True))], []), "a\"b") == "<input value=\"a&quot;b\" checked>"
+
+expect {
+	view = View.el("div", [Hole(14, "color", View.str_fn(|m| m.c)), Hole(14, "width", View.str_fn(|_| "1px"))], [View.show(|m| m.on, View.text("on"))])
+	View.render(view, { c: "red", on: Bool.False }) == "<div style=\"color: red; width: 1px\"></div>"
+}
+
+expect {
+	row = View.el("tr", [], [View.el("td", [], [View.text_of(|m| m)])])
+	view = View.el("table", [], [View.el("caption", [], []), View.text(" "), row, View.text(" "), View.show(|_| Bool.True, row), View.el("tfoot", [], [])])
+	View.render(view, "x") == "<table><caption></caption> <tbody><tr><td>x</td></tr> <tr><td>x</td></tr></tbody><tfoot></tfoot></table>"
+}

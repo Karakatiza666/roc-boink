@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Browser suite of the Shpadoinkle platform: serve shpadoinkle/build/<opt>/
-# (and apps/*/www/) with shpadoinkle/www/serve.mjs, then run
-# shpadoinkle/tests/e2e/run.roc, which runs each tests/e2e/*_test.roc and
+# Browser suite of the Shpadoinkle platform: serve build/<opt>/
+# (and apps/*/www/) with platforms/shpadoinkle/www/serve.mjs, then run
+# tests/e2e/run.roc, which runs each tests/e2e/*_test.roc and
 # examples/*/tests/*_test.roc in headless Chromium. Usage: e2e-shp.sh <roc> <opt> <port>
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,7 +17,7 @@ export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 export JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$opt"
 
 cd "$root"
-node shpadoinkle/www/serve.mjs "$port" "$opt" >/dev/null 2>&1 &
+node platforms/shpadoinkle/www/serve.mjs "$port" "$opt" >/dev/null 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 for _ in $(seq 100); do
@@ -27,5 +27,5 @@ for _ in $(seq 100); do
 done
 curl -sf -o /dev/null "$JOY_E2E_URL/counter/" || { echo "dev server never answered on $JOY_E2E_URL" >&2; exit 1; }
 
-cd "$root/shpadoinkle"
+cd "$root"
 "$roc" tests/e2e/run.roc

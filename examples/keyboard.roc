@@ -1,0 +1,46 @@
+app [Model, init!, view] {
+	pf: platform "../platforms/shpadoinkle/main.roc",
+	core: "../packages/core/main.roc",
+	html: "../packages/html/main.roc",
+}
+
+import html.Html exposing [attr, el, keyboard, on_click, on_key, on_key_down, show, text, text_of]
+import core.View
+import core.Ctx
+
+# The Joy keyboard example (reference/joy/examples/keyboard.roc) on the block host.
+# Three document key subscriptions live in `show` branches: "Stop listening"
+# hides them, so their blocks and listeners go away.
+Model : { last_key : Str, keys_seen : U64, escapes : U64, input_key : Str, submits : U64, listening : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { last_key: "", keys_seen: 0, escapes: 0, input_key: "", submits: 0, listening: Bool.True }
+
+describe : Html.KeyEvent -> Str
+describe = |e| {
+	flag = |on, name| if on " ${name}" else ""
+	"${e.key} (${e.code})${flag(e.ctrl, "ctrl")}${flag(e.shift, "shift")}${flag(e.alt, "alt")}${flag(e.meta, "meta")}${flag(e.repeat, "repeat")}"
+}
+
+listening : View(Model) -> View(Model)
+listening = |sub| show(|m| m.listening, sub)
+
+view : View(Model)
+view =
+	el(
+		"div",
+		[],
+		[
+			el("p", [attr("id", "last-key")], [text_of(|m| "Last key: ${m.last_key}")]),
+			el("p", [attr("id", "keys-seen")], [text_of(|m| "Keys seen: ${m.keys_seen.to_str()}")]),
+			el("p", [attr("id", "escapes")], [text_of(|m| "Escapes: ${m.escapes.to_str()}")]),
+			el("p", [attr("id", "input-key")], [text_of(|m| "Input key: ${m.input_key}")]),
+			el("p", [attr("id", "submits")], [text_of(|m| "Submits: ${m.submits.to_str()}")]),
+			el("input", [attr("id", "typing"), attr("placeholder", "Type here"), on_key(|k, m| { ..m, input_key: k })], []),
+			el("input", [attr("id", "submitting"), attr("placeholder", "Enter submits"), on_key(|k, m| if k == "Enter" { ..m, submits: m.submits + 1 } else m)], []),
+			el("button", [attr("id", "listen"), on_click(|m| { ..m, listening: !m.listening })], [text_of(|m| if m.listening "Stop listening" else "Listen")]),
+			listening(on_key_down(|e, m| { ..m, last_key: describe(e) })),
+			listening(on_key_down(|_, m| { ..m, keys_seen: m.keys_seen + 1 })),
+			listening(keyboard("keydown", ["Escape"], Bool.True, |_, m| { ..m, escapes: m.escapes + 1 })),
+		],
+	)

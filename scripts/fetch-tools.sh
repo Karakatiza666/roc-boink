@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Download the pinned toolchain into tools/ (Linux x86_64 and arm64).
 #   tools/zig  Zig 0.17.0, builds the platform host
-#   tools/roc  Roc nightly 2026-10-11-7d256b9 (Joy 0.34 pins 2026-10-06-c34079d)
+#   tools/roc  Roc nightly 2026-11-18-a520eed, as .roc-version and the headers of
+#              the three layers pin it (Joy 0.34 pins 2026-10-06-c34079d)
 #   tools/playwright, tools/ms-playwright  Playwright and its headless Chromium,
 #              for `zig build e2e` only (skipped when npm is missing)
 set -euo pipefail
 ZIG_VERSION=0.17.0
-ROC_NIGHTLY=2026-10-11-7d256b9
+ROC_NIGHTLY=$(sed "s/^nightly-//" "$(cd "$(dirname "$0")/.." && pwd)/.roc-version")
 PLAYWRIGHT_VERSION=1.64.0
 root=$(cd "$(dirname "$0")/.." && pwd)
 arch=$(uname -m)
@@ -28,7 +29,8 @@ if [ ! -x "$root/tools/zig/zig" ]; then
   mv "$tmp/$name" "$root/tools/zig"
 fi
 
-if [ ! -x "$root/tools/roc/roc" ]; then
+# Download Roc when it is missing or another nightly (a pin change in .roc-version).
+if [ ! -x "$root/tools/roc/roc" ] || ! "$root/tools/roc/roc" version | grep -q "nightly-$ROC_NIGHTLY"; then
   name=roc_nightly-linux_$roc_arch-$ROC_NIGHTLY
   curl -sSfL -o "$tmp/roc.tar.gz" "https://github.com/roc-lang/nightlies/releases/download/nightly-$ROC_NIGHTLY/$name.tar.gz"
   mkdir -p "$tmp/roc" && tar -xzf "$tmp/roc.tar.gz" -C "$tmp/roc"

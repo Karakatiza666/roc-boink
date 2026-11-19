@@ -1,0 +1,119 @@
+app [Model, init!, view] {
+	pf: platform "../../platforms/shpadoinkle/main.roc",
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+}
+
+import html.Html exposing [attr, class, el, on_click, on_click_at, on_input, prop_of, text, text_of]
+import core.View
+import core.Ctx
+import core.Lens
+import Auth
+import Cart
+
+# Shared state with composables (docs/SHPADOINKLE_SHARED_STATE.md). The shared
+# state is the `shared` field of the model. `Auth` and `Cart` are composables:
+# modules with state, actions and views typed on any model or part that has
+# their field in `shared`. Components import them; no parent passes them down.
+#
+# - The header is at the root: the root model has `shared`.
+# - Each product row is an `each_shared` item: its part is
+#   `{ local : Product, shared : Shared }`. "+" writes only the row; "buy"
+#   writes the cart, so all rows refresh (they show the cart and the price).
+# - The currency buttons are quiet writes (`on_click_at`) of the shared state.
+#   All rows refresh too: the list watches the shared state.
+# - The profile is a `focus_shared` scope with its own note and the login.
+Shared : { auth : Auth.State, cart : Cart.State, currency : Str }
+
+Product : { id : Str, name : Str, cents : U64, qty : U64 }
+
+Model : { shared : Shared, products : List(Product), profile : { note : Str } }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	shared: { auth: Auth.init, cart: Cart.init, currency: "USD" },
+	products: [
+		{ id: "p1", name: "Tea", cents: 400, qty: 0 },
+		{ id: "p2", name: "Cake", cents: 250, qty: 0 },
+		{ id: "p3", name: "Jam", cents: 600, qty: 0 },
+	],
+	profile: { note: "" },
+}
+
+products : Lens(Model, List(Product))
+products = Lens.new(|m| m.products, |m, f| { ..m, products: f(m.products) })
+
+profile : Lens(Model, { note : Str })
+profile = Lens.new(|m| m.profile, |m, f| { ..m, profile: f(m.profile) })
+
+currency : Lens(Model, Str)
+currency = Lens.new(|m| m.shared.currency, |m, f| { ..m, shared: { ..m.shared, currency: f(m.shared.currency) } })
+
+view : View(Model)
+view =
+	el(
+		"div",
+		[],
+		[
+			el(
+				"header",
+				[],
+				[
+					Auth.badge({}),
+					Auth.toggle({}),
+					Cart.badge({}),
+					el("button", [attr("id", "usd"), on_click_at(currency, |_| "USD")], [text("USD")]),
+					el("button", [attr("id", "eur"), on_click_at(currency, |_| "EUR")], [text("EUR")]),
+				],
+			),
+			el("ul", [attr("id", "products")], [Html.each_shared(products, |p| p.id, row)]),
+			Html.focus_shared(profile, profile_card),
+		],
+	)
+
+row : View(Html.Shared(Product, Shared))
+row =
+	el(
+		"li",
+		[],
+		[
+			el("span", [class("name")], [text_of(|p| p.local.name)]),
+			el("span", [class("price")], [text_of(|p| price(p.local.cents, p.shared.currency, Auth.logged_in(p)))]),
+			el("span", [class("qty")], [text_of(|p| p.local.qty.to_str())]),
+			# A write of the row only: the other rows do not refresh.
+			el("button", [class("more"), on_click(|p| { ..p, local: { ..p.local, qty: p.local.qty + 1 } })], [text("+")]),
+			# A write of the shared cart from a row: all rows refresh.
+			el("button", [class("buy"), on_click(buy)], [text("buy")]),
+			Cart.badge({}),
+		],
+	)
+
+buy : Html.Shared(Product, Shared) -> Html.Shared(Product, Shared)
+buy = |p| {
+	n = p.local.qty
+	if n == 0 p else Cart.add(n, p.local.cents, { ..p, local: { ..p.local, qty: 0 } })
+}
+
+# Members pay 10 % less. A euro is 90 cents here.
+price : U64, Str, Bool -> Str
+price = |cents, cur, member| {
+	c1 = if member cents * 9 // 10 else cents
+	c2 = if cur == "EUR" c1 * 9 // 10 else c1
+	cs = c2 % 100
+	"${if cur == "EUR" "€" else "$"}${(c2 // 100).to_str()}.${if cs < 10 "0" else ""}${cs.to_str()}"
+}
+
+profile_card : View(Html.Shared({ note : Str }, Shared))
+profile_card =
+	el(
+		"section",
+		[attr("id", "profile")],
+		[
+			Auth.badge({}),
+			Auth.toggle({}),
+			el("input", [attr("id", "note"), prop_of("value", |p| p.local.note), on_input(|v, p| { ..p, local: { note: v } })], []),
+			el("span", [class("note")], [text_of(|p| p.local.note)]),
+		],
+	)
+
+expect price(400, "USD", Bool.False) == "$4.00" and price(250, "EUR", Bool.True) == "€2.02"

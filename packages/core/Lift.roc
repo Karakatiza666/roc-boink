@@ -1,0 +1,337 @@
+import Out
+import Attr
+import Ctx
+import Lens
+import View
+
+## Typed lifting (liftC): a view of a part becomes a view of the whole model.
+## Each part type gets one instance of `lift` (docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md, 5.2).
+## The `Html` package calls these. Paid one time, when the view is built.
+Lift :: [].{
+
+	## The part an item of an `each_sel` reads: its item, and whether it is
+	## selected. Only `each_sel` makes one, so a handler cannot change the
+	## selection through it (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 6.6).
+	Sel(a) :: { item : a, sel : Str, key : a -> Str }.{
+		item : Lift.Sel(a) -> a
+		item = |w| w.item
+
+		## True when the key of the item is the selected key.
+		selected : Lift.Sel(a) -> Bool
+		selected = |w| (w.key)(w.item) == w.sel
+
+		## Change the item. The selection stays.
+		map : Lift.Sel(a), (a -> a) -> Lift.Sel(a)
+		map = |w, f| sel_map(w, f)
+
+		## A lens to the item, to use a `View(a)` in the item with `focus`.
+		lens : {} -> Lens(Lift.Sel(a), a)
+		lens = |{}| Lens.new(|w| w.item, |w, f| sel_map(w, f))
+	}
+
+	## A view of the part behind `lens`.
+	focus : Lens(s, a), View(a) -> View(s)
+	focus = |lens, child| lift(child, lens_zoom(lens))
+
+	## A `focus` that states it is disjoint from sibling scopes with a different key.
+	focus_keyed : Str, Lens(s, a), View(a) -> View(s)
+	focus_keyed = |key, lens, child| Keyed(key, Lift.focus(lens, child))
+
+	## A keyed list. Each item reads only its own item.
+	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
+	each = |lens, key, item| {
+		z = {
+			get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
+			over: |s, env, d, f| lens.modify(s, |xs| update_at(xs, item_at(env, d), f)),
+			take!: item_take(lens),
+			put: item_put(lens),
+			step: 1,
+			list: Ok(|s, env, d, f| lens.modify(s, |xs| f(item_at(env, d), xs))),
+			drop: Ok(|s, env, d, p| lens.modify(s, |xs| drop_if(xs, item_at(env, d), p))),
+			select: Err(Pass),
+		}
+		Each(|s, _, _| lens.read(s).map(key), lift(item, z))
+	}
+
+	## A keyed list with a selection, as `createSelector` in Solid. `sel` is the
+	## selected key ("" for none). An item reads its own item and whether it is
+	## selected (`Lift.Sel`). When the selected key changes, only the old and
+	## the new selected item refresh. `Select` in an item writes `sel`.
+	each_sel : Lens(s, List(a)), (a -> Str), Lens(s, Str), View(Lift.Sel(a)) -> View(s)
+	each_sel = |lens, key, sel, item| {
+		wrap = |x, sk| sel_of(x, sk, key)
+		z = {
+			get: |s, env, d| wrap(item_at(lens.read(s), item_at(env, d)), sel.read(s)),
+			over: |s, env, d, f| {
+				sk = sel.read(s)
+				lens.modify(s, |xs| update_at(xs, item_at(env, d), |x| f(wrap(x, sk)).item))
+			},
+			take!: |s, env, d, k!| {
+				sk = sel.read(s)
+				item_take(lens)(s, env, d, |s1, x| k!(s1, wrap(x, sk)))
+			},
+			put: |s, env, d, w| item_put(lens)(s, env, d, w.item),
+			step: 1,
+			# No `on_list` in an item of an `each_sel`: use the selection.
+			list: Err(Pass),
+			drop: Ok(
+				|s, env, d, p| {
+					sk = sel.read(s)
+					lens.modify(s, |xs| drop_if(xs, item_at(env, d), |x| p(wrap(x, sk))))
+				},
+			),
+			select: Ok(
+				|s, env, d| {
+					k = key(item_at(lens.read(s), item_at(env, d)))
+					sel.modify(s, |_| k)
+				},
+			),
+		}
+		EachBy(0, |s, _, _| lens.read(s).map(key), |s, _, _| sel.read(s), lift(item, z))
+	}
+
+	## The part of a component with shared state (`Lens.Shared`): `local` and `shared`.
+	Shared(a, b) : Lens.Shared(a, b)
+
+	## A view of the part behind `local` that also reads and writes the shared
+	## state behind `shared`. The scope refreshes as an unkeyed `focus`, so a
+	## write of the shared state anywhere refreshes it.
+	focus_with : Lens(s, a), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
+	focus_with = |local, sh, child| Lift.focus(Lens.with_shared(local, sh), child)
+
+	## `focus_with` with the `shared` field of the model (`Lens.shared`).
+	focus_shared : Lens({ shared : b, ..r }, a), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
+	focus_shared = |local, child| Lift.focus_with(local, Lens.shared({}), child)
+
+	## A keyed list whose items also read and write the shared state behind
+	## `shared`. An item reads its own item (`local`) and the shared state
+	## (`shared`). The list watches a fingerprint of the shared state
+	## (`Str.inspect`): when it changes, after any write, from any scope and of
+	## any kind (also quiet and shape writes, and item writes), all items
+	## refresh. Other writes keep the rules of `each`.
+	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
+	each_with = |lens, key, sh, item| {
+		part = |s, env, d| { local: item_at(lens.read(s), item_at(env, d)), shared: sh.read(s) }
+		# Write the item, then the shared state. The item stays in the list
+		# during `f`, so a write to it copies it one time.
+		write = |s, env, d, p| sh.modify(lens.modify(s, |xs| update_at(xs, item_at(env, d), |_| p.local)), |_| p.shared)
+		z = {
+			get: part,
+			over: |s, env, d, f| write(s, env, d, f(part(s, env, d))),
+			take!: |s, env, d, k!| {
+				shared = sh.read(s)
+				item_take(lens)(s, env, d, |s1, x| k!(s1, { local: x, shared }))
+			},
+			put: |s, env, d, p| sh.modify(item_put(lens)(s, env, d, p.local), |_| p.shared),
+			step: 1,
+			# No `on_list` in an item of an `each_shared`.
+			list: Err(Pass),
+			drop: Ok(
+				|s, env, d, p| {
+					shared = sh.read(s)
+					lens.modify(s, |xs| drop_if(xs, item_at(env, d), |x| p({ local: x, shared })))
+				},
+			),
+			select: Err(Pass),
+		}
+		EachBy(1, |s, _, _| lens.read(s).map(key), |s, _, _| Str.inspect(sh.read(s)), lift(item, z))
+	}
+
+	## `each_with` with the `shared` field of the model (`Lens.shared`).
+	each_shared : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
+	each_shared = |lens, key, item| Lift.each_with(lens, key, Lens.shared({}), item)
+
+	## liftMC: show `child` on the `Ok` part, and nothing on `Err`.
+	focus_try : Lens(s, Try(a, e)), View(a) -> View(s)
+	focus_try = |lens, child| {
+		get = |s, _, _|
+			match lens.read(s) {
+				Ok(a) => a
+				Err(_) => crash "focus_try read an Err"
+			}
+		over = |s, _, _, f| lens.modify(s, |t| t.map_ok(f))
+		z = { get, over, take!: shared_take(get), put: over_put(over), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass) }
+		Show(View.flag_fn(|s| lens.read(s).is_ok()), lift(child, z))
+	}
+}
+
+# A zoom is how a child scope reads and writes its part of the parent.
+# `step` is the env entries it uses: 0 for `focus`, 1 for `each`.
+# `take!` gives the part to an effectful handler, `put` writes it back.
+# `take!` passes the part to a function, not in a tuple: a destructured
+# tuple keeps its fields shared, so a write to the part would copy it.
+# `list` writes the list with the index of the item, `drop` removes the item
+# when a test is true, only for `each`. `select` writes the selection of an `each_sel`.
+Zoom(s, a) : {
+	get : s, List(U64), U64 -> a,
+	over : s, List(U64), U64, (a -> a) -> s,
+	take! : s, List(U64), U64, (s, a => s) => s,
+	put : s, List(U64), U64, a -> s,
+	step : U64,
+	list : Try((s, List(U64), U64, (U64, List(a) -> List(a)) -> s), [Pass]),
+	drop : Try((s, List(U64), U64, (a -> Bool) -> s), [Pass]),
+	select : Try((s, List(U64), U64 -> s), [Pass]),
+}
+
+lens_zoom : Lens(s, a) -> Zoom(s, a)
+lens_zoom = |lens| {
+	get = |s, _, _| lens.read(s)
+	over = |s, _, _, f| lens.modify(s, f)
+	{ get, over, take!: shared_take(get), put: over_put(over), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass) }
+}
+
+# The item leaves the list during an effectful handler, so it is unique
+# there: swap it to the end, read it, drop it. All in place.
+item_take : Lens(s, List(a)) -> (s, List(U64), U64, (s, a => s) => s)
+item_take = |lens|
+	|s, env, d, k!| {
+		i = item_at(env, d)
+		s1 = lens.modify(s, |xs| swap_at(xs, i, xs.len() - 1))
+		part = item_at(lens.read(s1), lens.read(s1).len() - 1)
+		k!(lens.modify(s1, |xs| xs.drop_last(1)), part)
+	}
+
+item_put : Lens(s, List(a)) -> (s, List(U64), U64, a -> s)
+item_put = |lens|
+	|s, env, d, a|
+		lens.modify(
+			s,
+			|xs| {
+				ys = xs.append(a)
+				swap_at(ys, item_at(env, d), ys.len() - 1)
+			},
+		)
+
+sel_of : a, Str, (a -> Str) -> Lift.Sel(a)
+sel_of = |item, sel, key| { item, sel, key }
+
+# A `match` takes the fields out of `w`, so a unique item is written in place.
+# Field access (`f(w.item)`), a record update and a destructured argument all
+# keep the item shared and copy it (nightly 2026-10-11, 11.4).
+sel_map : Lift.Sel(a), (a -> a) -> Lift.Sel(a)
+sel_map = |w, f|
+	match w {
+		{ item, sel, key } => { item: f(item), sel, key }
+	}
+
+# Remove item `i` when `p` is true. `xs` is used one time after the test, so it is written in place.
+drop_if : List(a), U64, (a -> Bool) -> List(a)
+drop_if = |xs, i, p| if p(item_at(xs, i)) xs.drop_at(i) else xs
+
+# A lens zoom cannot take the part out, so the part stays shared with the
+# model during an effectful handler: a nested write in the part copies it.
+shared_take : (s, List(U64), U64 -> a) -> (s, List(U64), U64, (s, a => s) => s)
+shared_take = |get| |s, env, d, k!| k!(s, get(s, env, d))
+
+over_put : (s, List(U64), U64, (a -> a) -> s) -> (s, List(U64), U64, a -> s)
+over_put = |over| |s, env, d, a| over(s, env, d, |_| a)
+
+item_at : List(a), U64 -> a
+item_at = |xs, i|
+	match xs.get(i) {
+		Ok(x) => x
+		Err(_) => crash "stale each index"
+	}
+
+swap_at : List(a), U64, U64 -> List(a)
+swap_at = |xs, i, j|
+	match xs.swap(i, j) {
+		Ok(ys) => ys
+		Err(_) => crash "stale each index"
+	}
+
+update_at : List(a), U64, (a -> a) -> List(a)
+update_at = |xs, i, f|
+	# `xs` is used one time, so a unique list is written in place (5.1).
+	match xs.update(i, f) {
+		Ok(ys) => ys
+		Err(_) => crash "stale each index"
+	}
+
+# Read holes: read the part, call the hole of the part.
+
+lift_text : Out.Text(a), Zoom(s, a) -> Out.Text(s)
+lift_text = |f, z| |s, env, d| f((z.get)(s, env, d), env, d + z.step)
+
+lift_keys : Out.Keys(a), Zoom(s, a) -> Out.Keys(s)
+lift_keys = |f, z| |s, env, d| f((z.get)(s, env, d), env, d + z.step)
+
+# A handler writes the part in place with `over`.
+lift_fn : Out.Fn(a), Zoom(s, a) -> Out.Fn(s)
+lift_fn = |k, z| |s, env, d, ev| (z.over)(s, env, d, |a| k(a, env, d + z.step, ev))
+
+lift_reply : Out.Reply(a), Zoom(s, a) -> Out.Reply(s)
+lift_reply = |f, z| |s, env, d| (z.over)(s, env, d, |a| f(a, env, d + z.step))
+
+# An effectful handler cannot run inside `over`, so it takes the part out
+# first and puts it back after. Replies are lifted by the same zoom, and the
+# host gives the env at reply time.
+lift_act_with : Ctx.Act(a), Zoom(s, a) -> Ctx.Act(s)
+lift_act_with = |k, z|
+	|s, env, d, ev, ctx|
+		(z.take!)(
+			s,
+			env,
+			d,
+			|s1, part| {
+				a2 = k(part, env, d + z.step, ev, Ctx.zoom(ctx, |f| lift_reply(f, z)))
+				(z.put)(s1, env, d, a2)
+			},
+		)
+
+lift_attr : Attr(a), Zoom(s, a) -> Attr(s)
+lift_attr = |attr, z|
+	match attr {
+		Static(n, v) => Static(n, v)
+		Hole(k, n, h) => Hole(k, n, lift_text(h, z))
+		On(e, m, Pure(k)) => On(e, m, Pure(lift_fn(k, z)))
+		On(e, m, With(k)) => On(e, m, With(lift_act_with(k, z)))
+		RemoveIf(e, p) =>
+			match z.drop {
+				Ok(dw) => On(e, 0, Pure(|s, env, d, ev| dw(s, env, d, |x| p(x, env, d + z.step, ev))))
+				Err(Pass) => RemoveIf(e, |s, env, d, ev| p((z.get)(s, env, d), env, d + z.step, ev))
+			}
+		OnList(e, f) =>
+			match z.list {
+				Ok(lw) => On(e, 1, Pure(|s, env, d, ev| lw(s, env, d, |i, xs| f(ev, i, xs))))
+				Err(Pass) => crash "on_list is not in the item template of an each (each_sel and each_shared have none)"
+			}
+		Select(e) =>
+			match z.select {
+				Ok(sw) => On(e, 3, Pure(|s, env, d, _| sw(s, env, d)))
+				Err(Pass) => Select(e)
+			}
+	}
+
+# liftC on a tree: map over the nodes one time.
+lift : View(a), Zoom(s, a) -> View(s)
+lift = |node, z|
+	match node {
+		Text(t) => Text(t)
+		TextOf(h) => TextOf(lift_text(h, z))
+		El(tag, attrs, cs) => El(tag, attrs.map(|a| lift_attr(a, z)), cs.map(|c| lift(c, z)))
+		Each(keys, item) => Each(lift_keys(keys, z), lift(item, z))
+		EachBy(k, keys, sel, item) => EachBy(k, lift_keys(keys, z), lift_text(sel, z), lift(item, z))
+		Show(f, c) => Show(lift_text(f, z), lift(c, z))
+		Switch(k, branch) => Switch(lift_text(k, z), |key| lift(branch(key), z))
+		Keyed(key, c) => Keyed(key, lift(c, z))
+		Sub(kind, arg, a) => Sub(kind, arg, lift_attr(a, z))
+	}
+
+expect {
+	lens = Lens.new(|m| m.r, |m, f| { ..m, r: f(m.r) })
+	view = Lift.focus_try(lens, View.text_of(|n| n.to_str()))
+	ok : { r : Try(I64, [None]) }
+	ok = { r: Ok(5) }
+	none : { r : Try(I64, [None]) }
+	none = { r: Err(None) }
+	View.render(view, ok) == "5" and View.render(view, none) == ""
+}
+
+# The rows of an `each` whose item is a `show` of a `tr` (a filtered table) go in a `tbody` too.
+expect {
+	row = View.show(|x| x != "b", View.el("tr", [], [View.el("td", [], [View.text_of(|x| x)])]))
+	lens = Lens.new(|m| m, |m, f| f(m))
+	view = View.el("table", [], [Lift.each(lens, |x| x, row)])
+	View.render(view, ["a", "b", "c"]) == "<table><tbody><tr><td>a</td></tr><tr><td>c</td></tr></tbody></table>"
+}

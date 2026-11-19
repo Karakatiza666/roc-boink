@@ -1,10 +1,10 @@
 // js-framework-benchmark operations on both hosts, in headless Chromium.
-// Joy: platform/tests/apps/jsbench_keyed.roc. Block host: shpadoinkle/examples/jsbench.roc
+// Joy: reference/joy/tests/apps/jsbench_keyed.roc. Block host: examples/jsbench.roc
 // (with ?nocheck, so no render law check runs). Each op is timed in the page:
 // "script" is the click (host and DOM writes), "total" adds forced style and
 // layout. The table gives the median of the runs.
 // Correctness: the Joy app has tests/check_jsbench.mjs, the block host app has
-// shpadoinkle/tests/e2e/jsbench_test.roc. Here each run only checks the row count.
+// tests/e2e/jsbench_test.roc. Here each run only checks the row count.
 // Usage (scripts/bench.sh starts the servers): node scripts/bench.mjs <joy url> <shp url>
 import { chromium } from '../tools/playwright/node_modules/playwright/index.mjs';
 

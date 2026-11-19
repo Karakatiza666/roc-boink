@@ -1,0 +1,58 @@
+# Changelog
+
+## 0.0.1
+
+The first release of the Shpadoinkle block platform. It ships as three Roc packages, one for each layer of [docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md](docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md) (3.1). Roc nightly `2026-11-18-a520eed`, target `wasm32`. Every package and the platform pin it in their header (`roc: "nightly-2026-11-18-a520eed"`).
+
+| Bundle | Layer | Depends on | Content |
+|---|---|---|---|
+| platform | 1, block runtime | core | Template lowering, hosted effects, release host, `www/runtime.js` |
+| platform (check) | 1, block runtime | core | The same with the check host: render law check after each update, quiet and shape promise checks, leak and copy counters. For development and tests |
+| core | 2, core | none | `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Out`, `Attr`, `TestHost` |
+| html | 3, HTML frontend | core | `Html` |
+
+### Changes from the repository state before the release
+
+| Change | Effect on apps |
+|---|---|
+| The package `package/core.roc` is split in `packages/core/` (layer 2) and `packages/html/` (layer 3) | Header: `core: ".../packages/core/main.roc"` and `html: ".../packages/html/main.roc"` replace `shp: ".../package/core.roc"` |
+| The view type is `View(s)` in module `core.View`. `Html` is a namespace of functions (`Html :: [].{ ... }`) that build `View` values | `view : View(Model)` and `import core.View`. `import html.Html exposing [...]` and `Html.el(...)` do not change. `Html.Sel` is an alias of `Lift.Sel` |
+| Typed lifting (`focus`, `focus_keyed`, `each`, `each_sel`, `focus_try`, `Zoom`, `lift`) is in `core.Lift`. `Html` calls it | None |
+| The static render is `View.render`. `Html.render` calls it | None |
+| The platform depends only on `core`. Its template expects use core constructors | None |
+| Layout: the block platform is in `platforms/shpadoinkle/`, the packages in `packages/`, the examples in `examples/`, the tests in `tests/`. The Joy fork, `Cont` and the Joy calculator are reference code in `reference/` | Paths in app headers |
+| Roc nightly 2026-11-18. The browser tests use basic-cli 0.32.0, roc-spec 0.7.1 and roc-playwright 0.15.1 | None |
+| `scripts/release.sh` and `zig build release` make the bundles | |
+| Shared state with composables ([docs/SHPADOINKLE_SHARED_STATE.md](docs/SHPADOINKLE_SHARED_STATE.md)): `Lens.Shared`, `Lens.shared`, `Lens.with_shared`, `Html.focus_shared`, `Html.focus_with`, `Html.each_shared`, `Html.each_with` (also in `core.Lift`). Example `examples/shared/` with its browser test | New API only |
+| `View.EachSel(keys, sel, item)` is `View.EachBy(kind, keys, watch, item)`: kind 0 is a selection, kind 1 the fingerprint of the shared state. The host and the check host refresh all items of an `each_shared` when the fingerprint changes | Only code that matches on `View` variants |
+
+### Code size
+
+The split does not change code size. Release host, `--opt=speed`, nightly 2026-10-11, bytes (before shared state):
+
+| App | Before the split | After | Built from the bundles | Joy |
+|---|---|---|---|---|
+| counter | 78,717 | 78,717 | 78,717 | 26,760 |
+| todomvc | 156,934 | 156,936 | 156,936 | 86,814 |
+| jsbench | 118,557 | 118,557 | 118,557 | |
+| stress | 357,046 | 357,027 | 357,027 | |
+| Sum of the 22 examples | 3,309,944 | 3,309,778 | 3,309,799 | |
+
+Shared state (`EachBy` and the host rule) then adds 241 to 2,300 bytes to each app (counter 79,511, todomvc 157,604; the sum of the 22 apps grows by 11,433 bytes). The `shared` example is 129,131 bytes.
+
+The fixed cost over Joy is about 50 KB (counter). Most of it is the block runtime, which makes the signal updates (template compiler, keyed reconcile, refresh by scope) and the effect plumbing. Section 5.4 of the layers doc lists what can be cut later.
+
+### Tests
+
+| Check | Result |
+|---|---|
+| `roc test` of core, html, `tests/unit/` | 54 expects pass (6 for shared state in `tests/unit/SharedTests.roc`) |
+| `roc test` of the platform | 19 expects pass |
+| `zig build test`, nightly 2026-11-18 | Passes: Roc expects, Zig unit tests, 443 harness checks (without `examples/tasks.roc`, see below) |
+| Browser suites, nightly 2026-11-18, check host | Joy 28/28; Shpadoinkle 37/37 (without `tasks_test` and `task_logic_test`, see below). On nightly 2026-10-11: 39/39 with them |
+| Browser suites on apps built from the local bundles, before shared state | Joy 28/28, Shpadoinkle 38/38 |
+| `shared` example built from the local bundles | Same bytes as the in-repo build |
+
+### Known issue
+
+Nightly 2026-11-18-a520eed crashes (SIGSEGV in the `lambda_solve` pass) when it builds `examples/tasks.roc` and `tests/e2e/task_logic_test.roc`. Nightly 2026-10-11-7d256b9 builds both, and their tests pass there. The trigger is a recursive effectful function that takes an effectful callback and keeps a heap value (a string, tuple or record) across the recursive call, called from two `on_click_await` handlers in an `each` item. [docs/repro/roc-lambda-solve-crash.roc](docs/repro/roc-lambda-solve-crash.roc) reproduces it in 50 lines. It is a compiler bug: apps that do not have this shape build and pass.

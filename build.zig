@@ -1,13 +1,17 @@
-//! Monorepo build. Steps:
+//! Monorepo build. Layout: platforms/shpadoinkle (layer 1), packages/core and
+//! packages/html (layers 2 and 3), examples/, tests/ (unit, e2e), reference/
+//! (the Joy fork, `Cont` and the Joy calculator). Steps:
 //!   zig build           build both Zig hosts into <platform>/targets/wasm32/host.wasm
-//!   zig build apps      build every app to wasm (Joy examples and test apps, shpadoinkle/examples, apps/*)
+//!   zig build apps      build every app to wasm: examples/ into build/<opt>/, the Joy
+//!                       examples and test apps into reference/joy/build/<opt>/
+//!   zig build release   bundle core, html and the platform into dist/<version>/ (scripts/release.sh)
 //!   zig build test      roc expects, Zig unit tests, then the platform's node harnesses
 //!   zig build e2e       both browser suites, Joy then Shpadoinkle (Playwright, headless Chromium)
 //!   zig build e2e-shp   only the Shpadoinkle browser suite
 //!   zig build bench     js-framework-benchmark operations on both hosts (not part of e2e)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dshp-release (Shpadoinkle examples without the render law check; e2e-shp needs the check),
-//! -De2e-port=<port>, -De2e-shp-port=<port>.
+//! -De2e-port=<port>, -De2e-shp-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release).
 
 const std = @import("std");
 
@@ -41,7 +45,7 @@ pub fn build(b: *std.Build) void {
     const hostlib_live = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = wasm, .optimize = .ReleaseSmall, .pic = true });
     hostlib_live.addImport("build_options", options_live.createModule());
     const host_mod = b.createModule(.{
-        .root_source_file = b.path("platform/host/host.zig"),
+        .root_source_file = b.path("reference/joy/host/host.zig"),
         .target = wasm,
         .optimize = .ReleaseSmall,
         .pic = true,
@@ -52,11 +56,11 @@ pub fn build(b: *std.Build) void {
     host.link_function_sections = true;
     host.link_data_sections = true;
     const place_host = b.addUpdateSourceFiles();
-    place_host.addCopyFileToSource(host.getEmittedBin(), "platform/platform/targets/wasm32/host.wasm");
+    place_host.addCopyFileToSource(host.getEmittedBin(), "reference/joy/platform/targets/wasm32/host.wasm");
     const host_step = b.step("host", "Build both hosts into <platform>/targets/wasm32/host.wasm");
     host_step.dependOn(&place_host.step);
 
-    // Block host of the Shpadoinkle platform (shpadoinkle/), in two builds: the
+    // Block host of the Shpadoinkle platform (platforms/shpadoinkle/), in two builds: the
     // check host with the debug check of the conventions (docs 6.7), and the
     // release host without it. The release platform (release.roc, made here from
     // main.roc) links the release host and has no static render.
@@ -65,7 +69,7 @@ pub fn build(b: *std.Build) void {
         const shp_options = b.addOptions();
         shp_options.addOption(bool, "debug", debug);
         const shp_mod = b.createModule(.{
-            .root_source_file = b.path("shpadoinkle/host/host.zig"),
+            .root_source_file = b.path("platforms/shpadoinkle/host/host.zig"),
             .target = wasm,
             .optimize = .ReleaseSmall,
             .pic = true,
@@ -75,48 +79,54 @@ pub fn build(b: *std.Build) void {
         const shp_host = b.addObject(.{ .name = "host", .root_module = shp_mod });
         shp_host.link_function_sections = true;
         shp_host.link_data_sections = true;
-        place_shp.addCopyFileToSource(shp_host.getEmittedBin(), if (debug) "shpadoinkle/platform/targets/wasm32/host.wasm" else "shpadoinkle/platform/targets/release/wasm32/host.wasm");
+        place_shp.addCopyFileToSource(shp_host.getEmittedBin(), if (debug) "platforms/shpadoinkle/targets/wasm32/host.wasm" else "platforms/shpadoinkle/targets/release/wasm32/host.wasm");
     }
-    place_shp.addBytesToSource(releasePlatform(b), "shpadoinkle/platform/release.roc");
+    place_shp.addBytesToSource(releasePlatform(b), "platforms/shpadoinkle/release.roc");
     host_step.dependOn(&place_shp.step);
     b.getInstallStep().dependOn(host_step);
 
     // Apps. The lists come from the directories, so new apps need no edit here.
     const apps_step = b.step("apps", "Build every app to wasm");
-    const joy_out = b.fmt("platform/build/{s}", .{opt});
-    for ([_][]const u8{ "platform/examples", "platform/tests/apps" }) |dir| {
+    const joy_out = b.fmt("reference/joy/build/{s}", .{opt});
+    for ([_][]const u8{ "reference/joy/examples", "reference/joy/tests/apps" }) |dir| {
         for (rocFiles(b, dir)) |name| {
             const stem = name[0 .. name.len - ".roc".len];
             _ = addApp(b, apps_step, host_step, roc, opt, b.fmt("{s}/{s}", .{ dir, name }), b.fmt("{s}/{s}.wasm", .{ joy_out, stem }), "");
         }
     }
-    _ = addApp(b, apps_step, host_step, roc, opt, "platform/examples/todomvc/app.roc", b.fmt("{s}/todomvc.wasm", .{joy_out}), "");
-    // Shpadoinkle examples: shpadoinkle/examples/*.roc and shpadoinkle/examples/<name>/app.roc.
-    const shp_out = b.fmt("shpadoinkle/build/{s}", .{opt});
-    for (rocFiles(b, "shpadoinkle/examples")) |name| {
+    _ = addApp(b, apps_step, host_step, roc, opt, "reference/joy/examples/todomvc/app.roc", b.fmt("{s}/todomvc.wasm", .{joy_out}), "");
+    // Shpadoinkle examples: examples/*.roc and examples/<name>/app.roc.
+    const shp_out = b.fmt("build/{s}", .{opt});
+    for (rocFiles(b, "examples")) |name| {
         const stem = name[0 .. name.len - ".roc".len];
-        _ = addApp(b, apps_step, host_step, roc, opt, b.fmt("shpadoinkle/examples/{s}", .{name}), b.fmt("{s}/{s}.wasm", .{ shp_out, stem }), shp_flavor);
+        _ = addApp(b, apps_step, host_step, roc, opt, b.fmt("examples/{s}", .{name}), b.fmt("{s}/{s}.wasm", .{ shp_out, stem }), shp_flavor);
     }
-    for (subDirs(b, "shpadoinkle/examples")) |app| {
+    for (subDirs(b, "examples")) |app| {
         const wasm_out = b.fmt("{s}/{s}.wasm", .{ shp_out, app });
-        const build_app = addApp(b, apps_step, host_step, roc, opt, b.fmt("shpadoinkle/examples/{s}/app.roc", .{app}), wasm_out, shp_flavor);
+        const build_app = addApp(b, apps_step, host_step, roc, opt, b.fmt("examples/{s}/app.roc", .{app}), wasm_out, shp_flavor);
         // A page with the marker <!--ssr--> gets the static render of its app (hydration, docs 11.7).
-        const page = b.root.root_dir.handle.readFileAlloc(b.graph.io, b.fmt("shpadoinkle/examples/{s}/www/index.html", .{app}), b.allocator, .limited(1 << 20)) catch continue;
+        const page = b.root.root_dir.handle.readFileAlloc(b.graph.io, b.fmt("examples/{s}/www/index.html", .{app}), b.allocator, .limited(1 << 20)) catch continue;
         if (std.mem.indexOf(u8, page, "<!--ssr-->") == null) continue;
         const prerender = b.addSystemCommand(&.{ "node", "scripts/prerender.mjs", wasm_out, b.fmt("{s}/{s}.html", .{ shp_out, app }) });
         prerender.has_side_effects = true;
         prerender.step.dependOn(&build_app.step);
         apps_step.dependOn(&prerender.step);
     }
-    for (subDirs(b, "apps")) |app| {
-        _ = addApp(b, apps_step, host_step, roc, opt, b.fmt("apps/{s}/app.roc", .{app}), b.fmt("apps/{s}/www/app.wasm", .{app}), "");
-    }
+    // The calculator on Joy with `Cont` (reference/cont/), and its harness below.
+    _ = addApp(b, apps_step, host_step, roc, opt, "reference/calculator/app.roc", "reference/calculator/www/app.wasm", "");
 
     // Tests: roc expects of the platform and the package, then the node harnesses.
     const test_step = b.step("test", "Run roc expects and the platform's node harnesses");
-    const roc_test_platform = b.addSystemCommand(&.{ roc, "test", "platform/platform/main.roc" });
-    const roc_test_package = b.addSystemCommand(&.{ roc, "test", "package/main.roc" });
-    const roc_test_shp = b.addSystemCommand(&.{ roc, "test", "shpadoinkle/platform/main.roc" });
+    // Through scripts/roc-test.sh: the Joy fork's joy-html dependency warns on
+    // newer nightlies, and a warning in a downloaded release does not fail the step.
+    const roc_test_platform = b.addSystemCommand(&.{ "scripts/roc-test.sh", roc, "reference/joy/platform/main.roc" });
+    const roc_test_package = b.addSystemCommand(&.{ "scripts/roc-test.sh", roc, "reference/cont/main.roc" });
+    // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
+    // so `roc test` runs their expects too.
+    const roc_test_layers = b.addSystemCommand(&.{ roc, "test", "tests/unit/main.roc" });
+    roc_test_layers.has_side_effects = true;
+    test_step.dependOn(&roc_test_layers.step);
+    const roc_test_shp = b.addSystemCommand(&.{ roc, "test", "platforms/shpadoinkle/main.roc" });
     roc_test_shp.has_side_effects = true;
     test_step.dependOn(&roc_test_shp.step);
     // Zig unit tests of the shared host code and the block host, on the build machine.
@@ -124,12 +134,12 @@ pub fn build(b: *std.Build) void {
     const hostlib_native = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = native });
     hostlib_native.addImport("build_options", options_live.createModule());
     const keyed_test = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("shpadoinkle/host/keyed.zig"),
+        .root_source_file = b.path("platforms/shpadoinkle/host/keyed.zig"),
         .target = native,
         .imports = &.{.{ .name = "hostlib", .module = hostlib_native }},
     }) });
     const compile_test = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("shpadoinkle/host/compile.zig"),
+        .root_source_file = b.path("platforms/shpadoinkle/host/compile.zig"),
         .target = native,
     }) });
     test_step.dependOn(&b.addRunArtifact(compile_test).step);
@@ -137,28 +147,25 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(keyed_test).step);
     test_step.dependOn(&b.addRunArtifact(hostlib_test).step);
     const harness = b.addSystemCommand(&.{ "node", "--test", "tests/check_*.mjs" });
-    harness.setCwd(b.path("platform"));
+    harness.setCwd(b.path("reference/joy"));
     harness.setEnvironmentVariable("JOY_OPT", opt);
     harness.step.dependOn(apps_step);
     for ([_]*std.Build.Step.Run{ roc_test_platform, roc_test_package, harness }) |run| {
         run.has_side_effects = true;
         test_step.dependOn(&run.step);
     }
-    // An app's own harness, when it has one: apps/<name>/check.mjs.
-    for (subDirs(b, "apps")) |app| {
-        const check = b.fmt("apps/{s}/check.mjs", .{app});
-        b.root.root_dir.handle.access(b.graph.io, check, .{}) catch continue;
-        const run = b.addSystemCommand(&.{ "node", "--test", check });
+    {
+        const run = b.addSystemCommand(&.{ "node", "--test", "reference/calculator/check.mjs" });
         run.has_side_effects = true;
         run.step.dependOn(apps_step);
         test_step.dependOn(&run.step);
     }
 
-    // Browser suite: platform/tests/e2e/*_test.roc and examples/todomvc/tests/.
+    // Browser suite: reference/joy/tests/e2e/*_test.roc and examples/todomvc/tests/.
     const e2e = b.addSystemCommand(&.{ "scripts/e2e.sh", roc, opt, e2e_port });
     e2e.has_side_effects = true;
     e2e.step.dependOn(apps_step);
-    // Then the block host's suite: shpadoinkle/tests/e2e/ and shpadoinkle/examples/*/tests/.
+    // Then the block host's suite: tests/e2e/ and examples/*/tests/.
     // It runs after the Joy suite, never at the same time.
     const e2e_shp = addShpE2e(b, roc, opt, e2e_shp_port, apps_step);
     e2e_shp.step.dependOn(&e2e.step);
@@ -172,6 +179,17 @@ pub fn build(b: *std.Build) void {
     bench.has_side_effects = true;
     bench.step.dependOn(apps_step);
     b.step("bench", "Time js-framework-benchmark operations on the Joy host and the block host").dependOn(&bench.step);
+
+    // Release bundles of the three layers: core, html and the platform (release
+    // and check flavors), into dist/<version>/ (scripts/release.sh).
+    const version = b.option([]const u8, "version", "Version for zig build release") orelse "0.0.1";
+    const release_url = b.option([]const u8, "release-url", "Base URL of the release bundles (default: the GitHub release of -Dversion)");
+    const release = b.addSystemCommand(&.{ "scripts/release.sh", version });
+    if (release_url) |url| release.addArg(url);
+    release.setEnvironmentVariable("ROC", roc);
+    release.has_side_effects = true;
+    release.step.dependOn(host_step);
+    b.step("release", "Bundle core, html and the platform into dist/<version>/").dependOn(&release.step);
 }
 
 fn addShpE2e(b: *std.Build, roc: []const u8, opt: []const u8, port: []const u8, apps_step: *std.Build.Step) *std.Build.Step.Run {
@@ -192,14 +210,14 @@ fn addApp(b: *std.Build, apps_step: *std.Build.Step, host_step: *std.Build.Step,
 /// The release platform: main.roc with the release host and the release `law` package.
 fn releasePlatform(b: *std.Build) []const u8 {
     b.graph.poisonCache();
-    const src = b.root.root_dir.handle.readFileAlloc(b.graph.io, "shpadoinkle/platform/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read shpadoinkle/platform/main.roc");
+    const src = b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/shpadoinkle/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/shpadoinkle/main.roc");
     var out: []const u8 = src;
     for ([_][2][]const u8{
         .{ "inputs_dir: \"targets/\"", "inputs_dir: \"targets/release/\"" },
-        .{ "law: \"../law/check/main.roc\"", "law: \"../law/release/main.roc\"" },
+        .{ "law: \"./law/check/main.roc\"", "law: \"./law/release/main.roc\"" },
         .{ "\"debug_on\", \"debug_report\", \"heap_live\", ", "" },
     }) |r| {
-        if (std.mem.indexOf(u8, out, r[0]) == null) @panic("shpadoinkle/platform/main.roc changed: update releasePlatform in build.zig");
+        if (std.mem.indexOf(u8, out, r[0]) == null) @panic("platforms/shpadoinkle/main.roc changed: update releasePlatform in build.zig");
         out = std.mem.replaceOwned(u8, b.allocator, out, r[0], r[1]) catch @panic("OOM");
     }
     return b.fmt("# Generated by build.zig from main.roc. Do not edit. The release build of an\n# app (-Dshp-release): the release host and no static render.\n{s}", .{out});
