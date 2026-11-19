@@ -81,3 +81,100 @@ These notes record where the implementation differs from `DESIGN.md` or adds to 
 - **Timers are a linear list.** Phase 10 needs a min-heap and the virtual clock: `Sched.clock` is already
   a function pointer.
 - **`SHP_TASK_STACK_MB`** is not read yet. `fiber.Config` takes the size.
+
+## Net layer (Zig side of phases 12 and 13)
+
+The completion queue, HTTP(S), the WebSocket IO threads and stdio, built and tested without Roc
+or DVUI. `zig build desktop-test-net` runs the unit tests, then `tests/desktop/net/run.sh`: it
+makes a self-signed EC certificate in `.tmp/`, starts `tests/desktop/net/servers.py` (HTTP,
+HTTPS, ws, wss, each on a free port, each under `timeout 300`), runs the wire tests
+(`tests/desktop/net/net_test.zig`, `timeout 300`), then the KeyUpdate case against
+`openssl s_server` (`timeout 20`/`30`), and kills the servers.
+
+- **Files.** `completion.zig`, `http.zig`, `transport.zig`, `ws.zig`, `stdio.zig`, and `net.zig`
+  (one module that re-exports them, so tests and the host import a single copy). They are in
+  `platforms/desktop/host/`, not `host/net/` as 6.8 and phase 13 say.
+- **No vendored TLS client (scope change).** 6.9's patched copy of `std/crypto/tls/Client.zig`
+  was dropped on the user's decision (a TLS package is chosen separately: `docs/gpu/tls-options.md`).
+  `ws.zig` sits on a `Transport` interface (`transport.zig`) with two implementations: `Plain`
+  (TCP) and `StdTls`, a **temporary** one over `std.crypto.tls.Client` as it is, with a write
+  buffer of one record (16 KiB, asserted at compile time) so std's `flush` cannot drop data.
+  `StdTls` does not answer a KeyUpdate(update_requested): the KeyUpdate test runs and **skips
+  as a known failure** when `s_server` logs `bad record mac` (it does, 1 of 1 every run); it
+  passes when the server decrypts our next record. HTTP keeps `std.http.Client` unchanged.
+- **The transport contract** (the TLS package must implement it): `fd`, `recv(out)` (one
+  nonblocking socket read, then every complete record decoded into `out`), `pending()` (complete
+  records buffered but not decoded: the loop decodes them before waiting, because no `POLLIN`
+  comes for bytes already read), `decode(out)` (no socket read), `write(bytes)` (at most 16 KiB,
+  only when `!wantWrite()`), `send()` (`MSG_DONTWAIT`), `wantWrite()` (protocol output such as a
+  KeyUpdate answer shows up here too), `deinit()` (best-effort close_notify; does not close the
+  fd). The handshake is blocking through a `Blocker` (deadline and abort).
+- **Writes never block** (stronger than 6.8's "one frame per turn on POLLOUT"): frames are
+  encoded on the IO thread, at most one 16 KiB chunk goes to the transport per turn and only
+  once the previous one has left, and the socket write is `MSG_DONTWAIT`. A 70,000-byte frame
+  takes five turns.
+- **HTTP: a manager thread.** `Io.Future.cancel` blocks until the worker unwinds, so the UI
+  thread never calls it. `submit` and `cancel` only touch a locked list and bump a futex; a
+  manager thread starts requests (FIFO, below `concurrent_limit`), awaits finished ones,
+  cancels canceled and timed-out ones (the cancel interrupts the blocking syscall; the measured
+  answer time is 0 to 1 ms) and posts the completions. A canceled request's connection is
+  marked `closing` before `Request.deinit`, so it is closed, not drained back into the pool
+  (draining could block after the cancel was acknowledged); the server sees the close.
+  `Io.Threaded.concurrent_limit` is `2 * limit + 8`, since DNS and connect run `io.async` work
+  on the same pool.
+- **Timeout** counts from `submit`, including time queued (status 1).
+- **CA bundle**: loaded once (`Http.ensureCa`, first HTTPS or wss) into the client's
+  `ca_bundle`, so `std.http.Client` never rescans; `Options.ca_file` (`Options.fromEnv` reads
+  `SHP_CA_FILE`) is added to the system bundle. WebSockets use the same bundle and lock. The
+  certificate expiry check uses the time of that load (std behavior).
+- **Zig 0.17 has no connect timeout** in `Io.Threaded` (`netConnectIpPosix` panics "TODO" with a
+  timeout). The WebSocket connect runs `HostName.connect` as an `io.concurrent` future and
+  cancels it on the deadline or on `release`.
+- **Zig 0.17 has no `std.Thread.Mutex`**: `completion.Lock` (futex mutex) and
+  `completion.Signal` (futex counter with timeout) replace it.
+- **Thread stacks.** The test binary's static TLS is about 256 KiB (PT_TLS 0x40038) and
+  `pthread_create` takes it out of each thread's stack: 64 to 256 KiB stacks failed with EINVAL.
+  The manager, stdio threads and pool use 1 MiB, WebSocket IO threads 2 MiB (virtual, lazily
+  committed).
+- **Receive-type waits** (`ws.receive`, `stdio.readLine`) never hand the payload to the
+  completion: a `ready` completion (status 200) tells the scheduler to call the operation again,
+  and the message or line stays queued until that call. That is how "a canceled receive loses
+  nothing" holds without any cancel handshake (tested).
+- **Closing semantics follow roc-websocket 0.0.5+**: a peer's Close is echoed at once when the
+  inbox is empty, else when a `receive` or `close` finds it empty; a peer Close followed by EOF
+  while held still gives `Closed { by: peer, clean: true }`. `close!` while closing gives
+  `Closing`; a send over `max_message` gives `TooLarge(len)` (status 6); after the closure every
+  call gives `Closed`. A handle after `release` gives `Closed { 1001, by: us }`.
+- **Bug found by the tests and fixed**: frames left unparsed in the inbox buffer while the inbox
+  was full were not resumed when the app made room between the loop's two lock sections, so the
+  thread waited for a `POLLIN` that never came (backpressure test, 2 of 5 runs). The loop now
+  re-checks for a whole buffered frame before it waits.
+
+Results (ReleaseSafe; debug in parentheses), all against local servers:
+
+| Test | Result |
+|---|---|
+| Unit tests (`net-unit`) | 12 of 12 pass (completion FIFO with 4 producers x 2000, lock, frames, accept key, close codes, transport, stdio pipe) |
+| HTTP: POST with headers and body, 503, 5 MB body, chunked 300 KB, gzip, redirect, keep-alive (5 requests, 1 connection), GET with a body refused | pass |
+| 5 HTTPS requests of 400 ms at once, CA from a file | 411 to 413 ms (594 ms) |
+| Cancel in flight | completion 0 to 1 ms after `cancel`; the server counts the abort |
+| Timeout 300 ms on a 3 s request; limit 2 with 4 requests of 300 ms; connection refused; cancel while queued | status 1 in < 1.5 s; 645 ms, max running 2; status 0; status 2 |
+| 3 WebSockets (ws, ws, wss) x 1000 echoed messages (every 100th 70,000 bytes) with 5 HTTP requests at once | 6.6 MB each way, 440 to 515 ms, all checked in order |
+| Backpressure (inbox 16, server floods 3000) | 16 queued, reading paused, then all 3000 in order |
+| Canceled `receive` | the message stays queued |
+| Fragments with a Ping inside, automatic Pong, app Ping, keepalive (100 ms), no Pong (300 ms), 1 MB binary | pass; 5 Pings in 550 ms; closed 1006 by transport after 400 ms |
+| Peer close 4001, our close 3000, invalid close, control too long, Closing, 403 refused, connection refused, masked server frame (1002), over max_message (1009), send over max_message, release while connecting, subprotocol | pass |
+| KeyUpdate against `openssl s_server` with `StdTls` | known failure, skipped (server: bad record mac) |
+| Clean shutdown | every wire test checks threads and fds back to the baseline after `deinit` (within 3 s), and `std.testing.allocator` reports no leak |
+| `zig build desktop-test-net` total | 15 s wall, 211 MB max RSS (debug); 5 runs in a row all pass |
+
+### Open issues
+
+- The KeyUpdate case waits for the TLS package (`transport.zig` gets a third implementation).
+- TSan run of the IO threads (8.4) not done yet.
+- `stdio.deinit` detaches a writer stuck in `write()` on a full pipe after `flush_timeout_ms` and
+  leaks its queue (bounded, at exit only).
+- A WebSocket client closes TCP right after the closing handshake instead of waiting for the
+  server to close first (RFC 6455 7.1.1 SHOULD).
+- Phase 12/13 wiring: map `Fail.status()` and `connect_status` to the kinds 20 to 28 answers,
+  release connections at scope end, drop completions whose `seq` is stale.

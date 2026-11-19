@@ -1,0 +1,15 @@
+//! The desktop host's IO layer (docs/gpu/DESIGN.md 6.1, 6.2, 6.7, 6.8, 4.3): one module so
+//! that the tests (and later the host) import a single copy of each file.
+pub const completion = @import("completion.zig");
+pub const http = @import("http.zig");
+pub const transport = @import("transport.zig");
+pub const ws = @import("ws.zig");
+pub const stdio = @import("stdio.zig");
+
+test {
+    _ = completion;
+    _ = http;
+    _ = transport;
+    _ = ws;
+    _ = stdio;
+}
