@@ -89,30 +89,43 @@ or DVUI. `zig build desktop-test-net` runs the unit tests, then `tests/desktop/n
 makes a self-signed EC certificate in `.tmp/`, starts `tests/desktop/net/servers.py` (HTTP,
 HTTPS, ws, wss, each on a free port, each under `timeout 300`), runs the wire tests
 (`tests/desktop/net/net_test.zig`, `timeout 300`), then the KeyUpdate case against
-`openssl s_server` (`timeout 20`/`30`), and kills the servers.
+`openssl s_server -msg` (`timeout 20`/`30`; it must pass, so `openssl` is required), and kills
+the servers. The `tls-records` unit tests run in the same step. `-Ddesktop-tsan` builds the unit
+and wire tests with ThreadSanitizer.
 
 - **Files.** `completion.zig`, `http.zig`, `transport.zig`, `ws.zig`, `stdio.zig`, and `net.zig`
   (one module that re-exports them, so tests and the host import a single copy). They are in
   `platforms/desktop/host/`, not `host/net/` as 6.8 and phase 13 say.
-- **No vendored TLS client (scope change).** 6.9's patched copy of `std/crypto/tls/Client.zig`
-  was dropped on the user's decision (a TLS package is chosen separately: `docs/gpu/tls-options.md`).
-  `ws.zig` sits on a `Transport` interface (`transport.zig`) with two implementations: `Plain`
-  (TCP) and `StdTls`, a **temporary** one over `std.crypto.tls.Client` as it is, with a write
-  buffer of one record (16 KiB, asserted at compile time) so std's `flush` cannot drop data.
-  `StdTls` does not answer a KeyUpdate(update_requested): the KeyUpdate test runs and **skips
-  as a known failure** when `s_server` logs `bad record mac` (it does, 1 of 1 every run); it
-  passes when the server decrypts our next record. HTTP keeps `std.http.Client` unchanged.
+- **TLS: the `tls-records` package, no vendored std file (scope change).** 6.9's patched copy of
+  `std/crypto/tls/Client.zig` was rejected by the user. `zig/tls-records/` is a standalone Zig
+  package (own `build.zig`, `build.zig.zon`, README, UPL-1.0 `LICENSE`; a path dependency of the
+  root `build.zig.zon`, so nothing is fetched and the web steps are unaffected): std's
+  `tls.Client.init` does the handshake, `split` hands the keys to a sans-IO `Decryptor` /
+  `Encryptor` (`docs/gpu/tls-options.md`, option B, hardened: record and plaintext size limits,
+  tickets across records, interleaving refused, TLS 1.2 warning alerts and user_canceled ignored,
+  `BufferTooSmall` instead of a stall, `fatalAlert`, `alertFor`). `ws.zig` sits on a `Transport`
+  interface (`transport.zig`) with two implementations: `Plain` (TCP) and `RecordsTls` (`wss://`).
+  `StdTls` was deleted (nothing left to compare: the KeyUpdate test is the comparison, and it now
+  passes). `RecordsTls` answers a KeyUpdate(update_requested) at once (the answer shows up in
+  `wantWrite()`), sends a fatal alert on a bad record and close_notify on `deinit`, and frees its
+  handshake socket buffers after `split` (they are on the IO thread's stack). Per connection it
+  keeps a 33 KiB ciphertext input buffer and the outgoing `Wire`. HTTP keeps `std.http.Client`.
+  The package's own `zig build wire` (in `zig/tls-records`) runs the echo and `openssl s_server`
+  checks (TLS 1.2 and 1.3, KeyUpdate `K`/`k` plus our own KeyUpdate, renegotiation).
 - **The transport contract** (the TLS package must implement it): `fd`, `recv(out)` (one
   nonblocking socket read, then every complete record decoded into `out`), `pending()` (complete
   records buffered but not decoded: the loop decodes them before waiting, because no `POLLIN`
-  comes for bytes already read), `decode(out)` (no socket read), `write(bytes)` (at most 16 KiB,
-  only when `!wantWrite()`), `send()` (`MSG_DONTWAIT`), `wantWrite()` (protocol output such as a
-  KeyUpdate answer shows up here too), `deinit()` (best-effort close_notify; does not close the
+  comes for bytes already read), `decode(out)` (no socket read), `write(bytes)` (any length; TLS
+  encrypts it at once into records of at most 16 KiB; called only when `!wantWrite()`, which bounds
+  the outgoing buffer), `send()` (`MSG_DONTWAIT`), `wantWrite()` (protocol output such as a
+  KeyUpdate answer or a fatal alert shows up here too), `recv`/`decode` give `.eof` after a
+  close_notify, `deinit()` (best-effort close_notify; does not close the
   fd). The handshake is blocking through a `Blocker` (deadline and abort).
 - **Writes never block** (stronger than 6.8's "one frame per turn on POLLOUT"): frames are
-  encoded on the IO thread, at most one 16 KiB chunk goes to the transport per turn and only
-  once the previous one has left, and the socket write is `MSG_DONTWAIT`. A 70,000-byte frame
-  takes five turns.
+  encoded on the IO thread, at most one 64 KiB chunk (`ws.max_chunk`; it was one 16 KiB TLS
+  record while std's `flush` could drop data) goes to the transport per turn and only once the
+  previous one has left, and the socket write is `MSG_DONTWAIT`. A 70,000-byte frame takes two
+  turns.
 - **HTTP: a manager thread.** `Io.Future.cancel` blocks until the worker unwinds, so the UI
   thread never calls it. `submit` and `cancel` only touch a locked list and bump a futex; a
   manager thread starts requests (FIFO, below `concurrent_limit`), awaits finished ones,
@@ -164,14 +177,17 @@ Results (ReleaseSafe; debug in parentheses), all against local servers:
 | Canceled `receive` | the message stays queued |
 | Fragments with a Ping inside, automatic Pong, app Ping, keepalive (100 ms), no Pong (300 ms), 1 MB binary | pass; 5 Pings in 550 ms; closed 1006 by transport after 400 ms |
 | Peer close 4001, our close 3000, invalid close, control too long, Closing, 403 refused, connection refused, masked server frame (1002), over max_message (1009), send over max_message, release while connecting, subprotocol | pass |
-| KeyUpdate against `openssl s_server` with `StdTls` | known failure, skipped (server: bad record mac) |
+| KeyUpdate against `openssl s_server -msg` with `RecordsTls` | pass: our KeyUpdate answer leaves with no data queued, the server logs it and decrypts our next record under the new key |
+| `tls-records` unit tests (in this step) | 14 of 14 pass |
+| TSan (`-Ddesktop-tsan`): unit tests, all wire tests incl. the 3 x 1000 duplex test and KeyUpdate | 0 warnings; 47 s with the build. The tests start one throwaway thread before the first resource baseline, since TSan starts a background thread at the first `pthread_create` |
 | Clean shutdown | every wire test checks threads and fds back to the baseline after `deinit` (within 3 s), and `std.testing.allocator` reports no leak |
-| `zig build desktop-test-net` total | 15 s wall, 211 MB max RSS (debug); 5 runs in a row all pass |
+| `zig build desktop-test-net` total | 15 s wall, 211 MB max RSS (debug); 5 runs in a row all pass. With `RecordsTls` (ReleaseSafe): 3 runs in a row all pass, 13.4 s each when cached (30 s with the build); duplex test 371 to 504 ms |
 
 ### Open issues
 
-- The KeyUpdate case waits for the TLS package (`transport.zig` gets a third implementation).
-- TSan run of the IO threads (8.4) not done yet.
+- The `tls-records` limits come from std's handshake: no ALPN, TLS 1.2 only with ECDHE_RSA
+  (a TLS-1.2-only ECDSA server fails), no client certificates; the handshake blocks (bounded by
+  the connection deadline, canceled by `release`).
 - `stdio.deinit` detaches a writer stuck in `write()` on a full pipe after `flush_timeout_ms` and
   leaks its queue (bounded, at exit only).
 - A WebSocket client closes TCP right after the closing handshake instead of waiting for the

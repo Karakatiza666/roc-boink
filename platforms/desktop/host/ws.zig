@@ -7,7 +7,7 @@
 //! bounded inbound queue of whole messages. Its loop `poll`s the socket and an eventfd:
 //!
 //! - **Writes never block.** Outgoing frames are encoded on the IO thread; at most one chunk
-//!   of at most one TLS record (16 KiB) goes to the transport per turn, and only once the
+//!   of at most `max_chunk` (64 KiB) goes to the transport per turn, and only once the
 //!   previous chunk has left (`Transport.send` uses `MSG_DONTWAIT`; `POLLOUT` while bytes
 //!   wait). A peer that is itself blocked writing to us can never deadlock the thread.
 //! - **Reads:** one `Transport.recv` per `POLLIN` (one socket read, then every complete TLS
@@ -339,8 +339,9 @@ const OutFrame = struct {
 
 const Phase = enum { connecting, open, closing_us, peer_held, closed };
 
-/// The largest plaintext chunk handed to the transport per turn (one TLS record).
-const max_record_plaintext = transport.max_write;
+/// The largest plaintext chunk handed to the transport per turn. It bounds the transport's
+/// outgoing buffer (`write` only when `!wantWrite()`); the TLS transport splits it into records.
+const max_chunk = 64 << 10;
 
 const Conn = struct {
     w: *Ws,
@@ -590,7 +591,7 @@ const Conn = struct {
         if (secure) {
             try c.w.net.ensureCa();
             const net = c.w.net;
-            const t = try transport.StdTls.create(c.gpa, io, c.fd, host.bytes, .{ .bundle = .{
+            const t = try transport.RecordsTls.create(c.gpa, io, c.fd, host.bytes, .{ .bundle = .{
                 .gpa = c.gpa,
                 .io = io,
                 .lock = &net.client.ca_bundle_lock,
@@ -639,13 +640,8 @@ const Conn = struct {
             try req.appendSlice(a, "\r\n");
         }
         try req.appendSlice(a, "\r\n");
-        var off: usize = 0;
-        while (off < req.items.len) {
-            const n = @min(req.items.len - off, max_record_plaintext);
-            try c.tr.?.write(req.items[off..][0..n]);
-            off += n;
-            try c.sendAllBlocking();
-        }
+        try c.tr.?.write(req.items);
+        try c.sendAllBlocking();
 
         // The response head.
         const head_end = while (true) {
@@ -944,7 +940,7 @@ const Conn = struct {
 
     // ---- frames out
 
-    /// Put the next chunk (at most one TLS record) of the current frame on the wire, taking
+    /// Put the next chunk (at most `max_chunk`) of the current frame on the wire, taking
     /// the next frame when the current one is done: our automatic frames first, then the app's
     /// Pings and Pongs, then data and Close in order.
     fn nextChunk(c: *Conn) !void {
@@ -972,7 +968,7 @@ const Conn = struct {
             c.cur_data_len = if (f.data) f.payload.len else 0;
             if (f.opcode == op_close) c.close_sent = true;
         }
-        const n = @min(c.cur.items.len - c.cur_off, max_record_plaintext);
+        const n = @min(c.cur.items.len - c.cur_off, max_chunk);
         try c.tr.?.write(c.cur.items[c.cur_off..][0..n]);
         c.cur_off += n;
         if (c.cur_off == c.cur.items.len and c.cur_data_len != 0) {

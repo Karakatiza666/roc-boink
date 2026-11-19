@@ -3,13 +3,18 @@
     .version = "0.0.1",
     .fingerprint = 0x6e16e6a6f4783d60,
     .minimum_zig_version = "0.17.0",
-    // Lazy: fetched only by the desktop steps with -Ddesktop (docs/gpu/DESIGN.md 9.1).
-    // Web builds (`zig build`, `test`, `apps`, `e2e`) never fetch it.
     .dependencies = .{
+        // Lazy: fetched only by the desktop steps with -Ddesktop (docs/gpu/DESIGN.md 9.1).
+        // Web builds (`zig build`, `test`, `apps`, `e2e`) never fetch it.
         .dvui = .{
             .url = "git+https://github.com/david-vanderson/dvui#9fa2a3f1f24f1c65a90864d9fca76c85c200d685",
             .hash = "dvui-0.6.0-dev-AQFJmZgmBAGqbzc6FF8Y97w_IncZTfl3Z1mp13NdLWnb",
             .lazy = true,
+        },
+        // In this repo (no fetch): the TLS record layer of the desktop host's wss://
+        // (docs/gpu/DESIGN.md 6.9). A standalone package: zig/tls-records/README.md.
+        .tls_records = .{
+            .path = "zig/tls-records",
         },
     },
     .paths = .{
@@ -19,5 +24,6 @@
         "packages",
         "platforms",
         "scripts",
+        "zig",
     },
 }

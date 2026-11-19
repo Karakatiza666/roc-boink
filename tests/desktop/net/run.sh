@@ -1,7 +1,7 @@
 #!/bin/sh
 # zig build desktop-test-net: start the local servers (servers.py, plain and TLS, with a
 # self-signed certificate made now), run the wire tests, then the KeyUpdate case against
-# `openssl s_server` if it is installed. Every process has a time limit; the servers are
+# `openssl s_server` (required: the case must pass). Every process has a time limit; the servers are
 # killed at the end. usage: run.sh <net-wire test binary>
 set -u
 BIN=$1
@@ -52,7 +52,7 @@ if command -v openssl >/dev/null 2>&1; then
 	KU=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 	( sleep 1.5; printf 'from-server-1\n'; sleep 0.5; printf 'K\n'; sleep 0.3; printf 'from-server-2\n'
 	  sleep 6; printf 'Q\n' ) |
-		timeout 20 openssl s_server -accept "$KU" -cert "$DIR/cert.pem" -key "$DIR/key.pem" -tls1_3 > "$DIR/s_server.log" 2>&1 &
+		timeout 20 openssl s_server -accept "$KU" -naccept 1 -msg -cert "$DIR/cert.pem" -key "$DIR/key.pem" -tls1_3 > "$DIR/s_server.log" 2>&1 &
 	PIDS="$PIDS $!"
 	sleep 0.5
 	NET_ONLY=keyupdate NET_KU=$KU NET_KU_LOG="$DIR/s_server.log" timeout 30 "$BIN"
@@ -60,6 +60,7 @@ if command -v openssl >/dev/null 2>&1; then
 	echo "[net] s_server: $(grep -ciE 'bad record mac|decryption failed' "$DIR/s_server.log") decryption failures logged"
 	[ $rc -ne 0 ] && { echo "[net] KeyUpdate test failed ($rc)"; exit $rc; }
 else
-	echo "[net] openssl not found: KeyUpdate test skipped"
+	echo "[net] openssl not found: the KeyUpdate test cannot run"
+	exit 1
 fi
 exit 0

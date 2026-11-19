@@ -56,7 +56,18 @@ const Resources = struct {
     threads: usize,
     fds: usize,
 
+    var warmed = false;
+
     fn now() Resources {
+        if (!warmed) {
+            // ThreadSanitizer (-Ddesktop-tsan) starts a background thread at the first
+            // pthread_create: start it before any baseline is taken.
+            warmed = true;
+            const th = std.Thread.spawn(.{}, struct {
+                fn f() void {}
+            }.f, .{}) catch unreachable;
+            th.join();
+        }
         return .{ .threads = countDir("/proc/self/task"), .fds = countDir("/proc/self/fd") };
     }
 
@@ -652,7 +663,7 @@ test "ws: closing handshakes, close codes, refusals, protocol errors, limits" {
 
 // ==================================================================== TLS KeyUpdate
 
-test "tls transport: KeyUpdate(update_requested) from openssl s_server (known failure with std TLS)" {
+test "tls transport: KeyUpdate(update_requested) from openssl s_server is answered" {
     try only("keyupdate");
     const p = try port("NET_KU");
     var thr: std.Io.Threaded = .init(gpa, .{});
@@ -671,7 +682,7 @@ test "tls transport: KeyUpdate(update_requested) from openssl s_server (known fa
         }
     };
     var blk: Block = .{ .fd = fd };
-    const t = try net.transport.StdTls.create(gpa, io, fd, "localhost", .no_verification, .{ .ctx = &blk, .wait = Block.wait });
+    const t = try net.transport.RecordsTls.create(gpa, io, fd, "localhost", .no_verification, .{ .ctx = &blk, .wait = Block.wait });
     const tr = t.transport();
     defer tr.deinit();
     var in: std.ArrayList(u8) = .empty;
@@ -703,24 +714,30 @@ test "tls transport: KeyUpdate(update_requested) from openssl s_server (known fa
         }
     }.f;
     try readUntil(tr, &in, "from-server-2", &blk);
+    // The transport queued its KeyUpdate answer by itself, with nothing of ours to send.
+    try testing.expect(tr.wantWrite());
+    while (tr.wantWrite()) try tr.send();
     try tr.write("hello after the KeyUpdate\n");
     while (tr.wantWrite()) try tr.send();
-    // s_server prints what it decrypts to its log; a KeyUpdate it cannot follow shows up as
-    // "bad record mac".
+    // s_server prints what it decrypts to its log, and (-msg) every handshake message it
+    // receives: our KeyUpdate(update_not_requested) must be there, and our next record must
+    // decrypt under our new key ("bad record mac" otherwise).
     const log_path = env("NET_KU_LOG") orelse return error.SkipZigTest;
-    var log_buf: [64 << 10]u8 = undefined;
+    var log_buf: [256 << 10]u8 = undefined;
     const until = nowMs() + 5000;
     while (nowMs() < until) : (sleepMs(50)) {
         const log = readFile(log_path, &log_buf);
-        if (std.mem.indexOf(u8, log, "hello after the KeyUpdate") != null) {
-            std.debug.print("[net] KeyUpdate: survived (the server decrypted our next record)\n", .{});
-            return;
+        if (std.mem.indexOf(u8, log, "bad record mac") != null or std.mem.indexOf(u8, log, "decryption failed") != null) {
+            std.debug.print("[net] KeyUpdate: the server could not decrypt our record:\n{s}\n", .{log});
+            return error.TestUnexpectedResult;
         }
-        if (std.mem.indexOf(u8, log, "bad record mac") != null) {
-            // std.crypto.tls.Client rotates its write key without answering the KeyUpdate:
-            // the server cannot decrypt our record. Expected until the TLS package lands.
-            std.debug.print("[net] KeyUpdate: KNOWN FAILURE with std TLS (server: bad record mac); skipped\n", .{});
-            return error.SkipZigTest;
+        if (std.mem.indexOf(u8, log, "hello after the KeyUpdate") != null) {
+            if (std.mem.indexOf(u8, log, "<<< TLS 1.3, Handshake [length 0005], KeyUpdate") == null) {
+                std.debug.print("[net] KeyUpdate: the server never received our KeyUpdate answer:\n{s}\n", .{log});
+                return error.TestUnexpectedResult;
+            }
+            std.debug.print("[net] KeyUpdate: answered; the server decrypted our next record under the new key\n", .{});
+            return;
         }
     }
     std.debug.print("[net] KeyUpdate: no verdict in the server log:\n{s}\n", .{readFile(log_path, &log_buf)});

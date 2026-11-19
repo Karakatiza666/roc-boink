@@ -252,11 +252,13 @@ pub fn build(b: *std.Build) void {
 //   zig build desktop-test-fiber        fibers, guard, canary, generic spawn ABI (phase 6):
 //                                       Zig unit tests (debug, safe), then the fiber
 //                                       test platform's modes at --opt speed and dev
-// Options: -Ddesktop, -Ddesktop-optimize (Zig host: debug, safe, fast, small; default safe).
+// Options: -Ddesktop, -Ddesktop-optimize (Zig host: debug, safe, fast, small; default safe),
+// -Ddesktop-tsan (desktop-test-net under ThreadSanitizer, DESIGN.md 8.4).
 
 fn addDesktop(b: *std.Build, roc: []const u8) void {
     const desktop = b.option(bool, "desktop", "Fetch and build DVUI for the desktop steps") orelse false;
     const desktop_optimize = b.option(std.builtin.OptimizeMode, "desktop-optimize", "Optimize mode of the desktop host (debug, safe, fast, small; default safe)") orelse .safe;
+    const desktop_tsan = b.option(bool, "desktop-tsan", "Build desktop-test-net with ThreadSanitizer") orelse false;
     const target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu });
 
     // Phase 0: a headless DVUI frame.
@@ -365,11 +367,22 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     // Phases 12-13 (Zig side): completion queue, HTTP, transports, WebSockets, stdio. No DVUI,
     // no Roc. Unit tests, then the wire tests against local servers (tests/desktop/net/run.sh).
     const net_step = b.step("desktop-test-net", "Completion queue, HTTP(S), WebSockets, stdio: unit tests and wire tests against local servers");
+    // tls-records: a path dependency (zig/tls-records), never fetched. Its unit tests run
+    // here too; its wire checks are `zig build wire` in zig/tls-records.
+    const tls_dep = b.dependency("tls_records", .{});
+    const tls_records = tls_dep.module("tls_records");
+    const tls_unit = b.addRunArtifact(b.addTest(.{ .name = "tls-records-unit", .root_module = b.createModule(.{
+        .root_source_file = tls_dep.path("src/root.zig"),
+        .target = target,
+        .optimize = desktop_optimize,
+    }) }));
     const net_mod = b.createModule(.{
         .root_source_file = b.path("platforms/desktop/host/net.zig"),
         .target = target,
         .optimize = desktop_optimize,
         .link_libc = true,
+        .sanitize_thread = desktop_tsan,
+        .imports = &.{.{ .name = "tls_records", .module = tls_records }},
     });
     const net_unit = b.addRunArtifact(b.addTest(.{ .name = "net-unit", .root_module = net_mod }));
     net_unit.has_side_effects = true;
@@ -378,6 +391,7 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
         .target = target,
         .optimize = desktop_optimize,
         .link_libc = true,
+        .sanitize_thread = desktop_tsan,
         .imports = &.{.{ .name = "net", .module = net_mod }},
     }) });
     const net_run = b.addSystemCommand(&.{ "sh", "tests/desktop/net/run.sh" });
@@ -386,6 +400,7 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     net_run.has_side_effects = true;
     net_run.stdio = .inherit;
     net_run.step.dependOn(&net_unit.step);
+    net_run.step.dependOn(&tls_unit.step);
     net_step.dependOn(&net_run.step);
 }
 // ================================================================ end desktop platform

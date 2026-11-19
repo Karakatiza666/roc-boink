@@ -8,35 +8,32 @@
 //! - `recv(out)`: after `POLLIN`, at most **one** socket read; then every plaintext byte that
 //!   can be produced is appended to `out` (TLS: every complete record buffered is decrypted).
 //!   `.data = n` may be 0 (only a partial record, or only a handshake/ticket record arrived).
+//!   `.eof` also after a TLS close_notify (plaintext before it is appended first).
 //! - `pending()`: plaintext can be produced **without** reading the socket (TLS records that
-//!   are complete in the transport's buffer but were not decoded, because the loop stopped
-//!   reading for backpressure). The loop must call `decode(out)` when this is true instead of
-//!   waiting on `poll`: no `POLLIN` comes for bytes already read.
+//!   are complete in the transport's buffer but were not decoded). The loop must call
+//!   `decode(out)` when this is true instead of waiting on `poll`: no `POLLIN` comes for bytes
+//!   already read.
 //! - `decode(out)`: decode buffered plaintext without touching the socket (same results as
 //!   `recv`, never `.again`).
-//! - `write(bytes)`: take `bytes.len <= max_write` plaintext bytes into the transport's
-//!   outgoing buffer (TLS: encrypted as at most one record). The loop calls it only when
-//!   `wantWrite()` is false, so the outgoing buffer holds at most one record.
+//! - `write(bytes)`: take `bytes` (any length) into the transport's outgoing buffer (TLS:
+//!   encrypted at once, records of at most 16 KiB). The outgoing buffer grows to fit; the
+//!   loop bounds it by calling `write` only when `wantWrite()` is false.
 //! - `send()`: write what the socket takes now (`MSG_DONTWAIT`); error: the connection broke.
-//! - `wantWrite()`: bytes are waiting to be sent. Protocol-level output of the transport
-//!   (TLS alerts, a KeyUpdate answer of a future TLS package) shows up here too, so the loop
-//!   must also `send()` when nothing of its own is queued.
+//! - `wantWrite()`: bytes are waiting to be sent. Protocol output of the transport (a TLS 1.3
+//!   KeyUpdate answer, a fatal alert) shows up here too, so the loop must also `send()` when
+//!   nothing of its own is queued.
 //! - `deinit()`: best-effort close (TLS close_notify, nonblocking), free. Does not close `fd`.
 //!
-//! The handshake (TLS) is blocking, before the loop: `StdTls.init` takes a `Blocker` that
-//! waits for the socket with the connection's deadline and abort flag.
+//! The handshake (TLS) is blocking, before the loop: `RecordsTls.create` takes a `Blocker`
+//! that waits for the socket with the connection's deadline and abort flag.
 //!
-//! Implementations: `Plain` (TCP), and `StdTls`, a **temporary** one over Zig 0.17's
-//! `std.crypto.tls.Client` as it is: its write buffer is one record (16 KiB), which keeps its
-//! `flush` from dropping data (docs/gpu/DESIGN.md 6.9). It does NOT answer a TLS 1.3
-//! KeyUpdate(update_requested) (std rotates the write key and never replies, so the peer
-//! fails with `bad_record_mac`); the test of that is a known failure until the TLS package
-//! (chosen separately) replaces `StdTls`.
+//! Implementations: `Plain` (TCP) and `RecordsTls` (`wss://`): std's `tls.Client.init` does
+//! the handshake and the certificate checks, then the `tls-records` package
+//! (`zig/tls-records`) takes over the record layer (docs/gpu/DESIGN.md 6.9).
 const std = @import("std");
 const linux = std.os.linux;
 const Io = std.Io;
-
-pub const max_write = std.crypto.tls.max_ciphertext_inner_record_len; // 16 KiB
+const tls_records = @import("tls_records");
 
 pub const RecvResult = union(enum) {
     data: usize,
@@ -73,7 +70,6 @@ pub const Transport = struct {
         return t.vtable.decode(t.ctx, out);
     }
     pub fn write(t: Transport, bytes: []const u8) error{ OutOfMemory, WriteFailed }!void {
-        std.debug.assert(bytes.len <= max_write);
         return t.vtable.write(t.ctx, bytes);
     }
     pub fn send(t: Transport) error{BrokenPipe}!void {
@@ -201,63 +197,80 @@ pub const Plain = struct {
     }
 };
 
-// ---------------------------------------------------------------- TLS over std (temporary)
+// ---------------------------------------------------------------- TLS (tls-records)
 
 pub const CaOption = @FieldType(std.crypto.tls.Client.Options, "ca");
 
-pub const StdTls = struct {
+/// TLS 1.2 / 1.3 over `tls-records`: std's handshake (blocking, through the `Blocker`), then
+/// a sans-IO record layer that answers KeyUpdate, ignores TLS 1.2 renegotiation requests,
+/// never drops or corrupts data on short buffers, and shares nothing with another thread.
+pub const RecordsTls = struct {
     gpa: std.mem.Allocator,
     sock: i32,
-    client: std.crypto.tls.Client,
-    input: Io.Reader,
-    output: Io.Writer,
+    dec: tls_records.Decryptor,
+    enc: tls_records.Encryptor,
+    /// Ciphertext read and not decrypted yet. After a decode it holds less than one record,
+    /// so a socket read always has room for a whole one.
+    in_buf: [2 * tls_records.max_record_len]u8,
+    in_len: usize = 0,
+    /// Ciphertext to send.
     wire: Wire = .{},
-    /// Only during `init`: the input may wait for the socket.
-    blocker: ?Blocker,
-    in_buf: [std.crypto.tls.Client.min_buffer_len + (16 << 10)]u8,
-    out_buf: [std.crypto.tls.Client.min_buffer_len]u8,
-    read_buf: [std.crypto.tls.Client.min_buffer_len]u8,
-    /// One record at most: std `flush` drops plaintext beyond one record (DESIGN.md 6.9).
-    write_buf: [max_write]u8,
+    /// Why the connection failed (a bad record, a peer's fatal alert); every later
+    /// `recv`/`decode` reports it again.
+    failed: ?[]const u8 = null,
+    /// The peer sent close_notify.
+    peer_closed: bool = false,
 
     comptime {
-        std.debug.assert(@sizeOf(@FieldType(StdTls, "write_buf")) <= std.crypto.tls.max_ciphertext_inner_record_len);
+        // The handshake's read-ahead goes into `in_buf`.
+        std.debug.assert(@sizeOf(@FieldType(Handshake, "in_buf")) <= @sizeOf(@FieldType(RecordsTls, "in_buf")));
     }
 
     /// The TLS handshake on the connected socket `sock` (blocking through `blocker`).
-    pub fn create(gpa: std.mem.Allocator, io: Io, sock: i32, host: []const u8, ca: CaOption, blocker: Blocker) !*StdTls {
-        const t = try gpa.create(StdTls);
+    pub fn create(gpa: std.mem.Allocator, io: Io, sock: i32, host: []const u8, ca: CaOption, blocker: Blocker) !*RecordsTls {
+        const t = try gpa.create(RecordsTls);
         errdefer {
             t.wire.bytes.deinit(gpa);
             gpa.destroy(t);
         }
         t.gpa = gpa;
         t.sock = sock;
+        t.in_len = 0;
         t.wire = .{};
-        t.blocker = blocker;
-        t.input = .{ .buffer = &t.in_buf, .seek = 0, .end = 0, .vtable = &.{ .stream = inputStream, .readVec = inputReadVec } };
-        t.output = .{ .buffer = &t.out_buf, .vtable = &.{ .drain = outputDrain } };
+        t.failed = null;
+        t.peer_closed = false;
+
+        // The handshake buffers live on this (the IO thread's) stack only until `split`.
+        var hs: Handshake = .{ .t = t, .blocker = blocker, .input = undefined, .output = undefined };
+        hs.input = .{ .buffer = &hs.in_buf, .seek = 0, .end = 0, .vtable = &.{ .stream = Handshake.inputStream, .readVec = Handshake.inputReadVec } };
+        hs.output = .{ .buffer = &hs.out_buf, .vtable = &.{ .drain = Handshake.outputDrain } };
         var entropy: [std.crypto.tls.Client.Options.entropy_len]u8 = undefined;
         io.random(&entropy);
-        t.client = std.crypto.tls.Client.init(&t.input, &t.output, .{
+        var client = std.crypto.tls.Client.init(&hs.input, &hs.output, .{
             .host = .{ .explicit = host },
             .ca = ca,
-            .write_buffer = &t.write_buf,
-            .read_buffer = &t.read_buf,
+            // The std record layer is never used: tls-records takes over below.
+            .read_buffer = &.{},
+            .write_buffer = &.{},
             .entropy = &entropy,
             .realtime_now = Io.Clock.real.now(io),
-            .allow_truncation_attacks = true,
         }) catch |err| switch (err) {
-            error.ReadFailed => return error.ConnectionResetByPeer,
+            // The blocker's reason (deadline, abort) when it was the blocker that failed.
+            error.ReadFailed, error.WriteFailed => return hs.err orelse error.ConnectionResetByPeer,
             else => |e| return e,
         };
-        try t.output.flush();
-        try t.sendBlocking();
-        t.blocker = null;
+        std.crypto.secureZero(u8, &entropy);
+        hs.output.flush() catch return hs.err orelse error.ConnectionResetByPeer;
+        try hs.sendBlocking();
+        const halves = try tls_records.split(&client);
+        t.dec = halves.decryptor;
+        t.enc = halves.encryptor;
+        @memcpy(t.in_buf[0..halves.read_ahead.len], halves.read_ahead);
+        t.in_len = halves.read_ahead.len;
         return t;
     }
 
-    pub fn transport(t: *StdTls) Transport {
+    pub fn transport(t: *RecordsTls) Transport {
         return .{ .ctx = t, .vtable = &vtable };
     }
 
@@ -272,24 +285,8 @@ pub const StdTls = struct {
         .deinit = deinitFn,
     };
 
-    fn cast(ctx: *anyopaque) *StdTls {
+    fn cast(ctx: *anyopaque) *RecordsTls {
         return @ptrCast(@alignCast(ctx));
-    }
-
-    fn sendBlocking(t: *StdTls) !void {
-        while (true) {
-            try t.wire.send(t.sock);
-            if (t.wire.pendingLen() == 0) return;
-            const b = t.blocker orelse return error.WouldBlock;
-            try b.wait(b.ctx, linux.POLL.OUT);
-        }
-    }
-
-    /// A whole record is buffered (the client then decrypts it without reading the socket).
-    fn recordBuffered(t: *StdTls) bool {
-        const raw = t.input.buffered();
-        if (raw.len < 5) return false;
-        return raw.len >= 5 + @as(usize, std.mem.readInt(u16, raw[3..5], .big));
     }
 
     fn fdFn(ctx: *anyopaque) i32 {
@@ -298,51 +295,101 @@ pub const StdTls = struct {
 
     fn recvFn(ctx: *anyopaque, out: *std.ArrayList(u8)) RecvResult {
         const t = cast(ctx);
-        const in = &t.input;
-        if (in.seek != 0) { // room for a whole record
-            const n = in.end - in.seek;
-            std.mem.copyForwards(u8, in.buffer[0..n], in.buffer[in.seek..in.end]);
-            in.seek = 0;
-            in.end = n;
-        }
-        const r = recvInto(t.sock, in.buffer[in.end..]);
-        switch (r) {
-            .data => |n| in.end += n,
+        if (t.failed) |why| return .{ .err = why };
+        if (t.peer_closed) return .eof;
+        switch (recvInto(t.sock, t.in_buf[t.in_len..])) {
+            .data => |n| t.in_len += n,
+            .again => if (!pendingFn(ctx)) return .again,
             .eof => {
-                // Records before the end still count.
-                const d = decodeFn(ctx, out);
+                // Records before the end still count. A TCP end without close_notify is an
+                // end too: the WebSocket closing handshake protects the application data.
+                const d = t.decodeAll(out);
                 return if (d == .err) d else .eof;
             },
-            else => return r,
+            .err => |why| return .{ .err = why },
         }
-        return decodeFn(ctx, out);
+        return t.decodeAll(out);
     }
 
     fn pendingFn(ctx: *anyopaque) bool {
-        return cast(ctx).recordBuffered();
+        const t = cast(ctx);
+        if (t.failed != null or t.peer_closed) return false;
+        return tls_records.Decryptor.completeRecordLen(t.in_buf[0..t.in_len]) != null;
     }
 
     fn decodeFn(ctx: *anyopaque, out: *std.ArrayList(u8)) RecvResult {
         const t = cast(ctx);
-        var n: usize = 0;
-        while (t.recordBuffered()) {
-            t.client.reader.fillMore() catch |err| switch (err) {
-                error.EndOfStream => return .eof, // close_notify
-                error.ReadFailed => return .{ .err = if (t.client.read_err) |e| @errorName(e) else "TLS read failed" },
-            };
-            const plain = t.client.reader.buffered();
-            out.appendSlice(t.gpa, plain) catch return .{ .err = "out of memory" };
-            n += plain.len;
-            t.client.reader.tossBuffered();
+        if (t.failed) |why| return .{ .err = why };
+        if (t.peer_closed) return .eof;
+        return t.decodeAll(out);
+    }
+
+    /// Decrypts every complete record buffered into `out`.
+    fn decodeAll(t: *RecordsTls, out: *std.ArrayList(u8)) RecvResult {
+        var total: usize = 0;
+        var off: usize = 0;
+        defer {
+            std.mem.copyForwards(u8, t.in_buf[0 .. t.in_len - off], t.in_buf[off..t.in_len]);
+            t.in_len -= off;
         }
-        return .{ .data = n };
+        while (true) {
+            out.ensureUnusedCapacity(t.gpa, tls_records.min_plaintext_buffer_len) catch return .{ .err = "out of memory" };
+            const d = t.dec.decrypt(t.in_buf[off..t.in_len], out.unusedCapacitySlice()) catch |err| return t.fail(err);
+            out.items.len += d.plaintext.len;
+            total += d.plaintext.len;
+            off += d.consumed;
+            if (d.key_update_requested) {
+                // Answer at once (RFC 8446 4.6.3), even with nothing else to send: the loop
+                // sees `wantWrite()`.
+                t.enc.queueKeyUpdate();
+                t.encryptInto(&.{}) catch return .{ .err = "out of memory" };
+            }
+            if (d.close_notify) {
+                t.peer_closed = true;
+                return .eof;
+            }
+            if (d.consumed == 0) return .{ .data = total };
+        }
+    }
+
+    fn fail(t: *RecordsTls, err: tls_records.Error) RecvResult {
+        const why: []const u8 = if (err == error.TlsAlert) alertReason(t.dec.alert.?.description) else @errorName(err);
+        t.failed = why;
+        // Tell the peer why (best effort: it leaves with the next `send` or in `deinit`).
+        if (tls_records.alertFor(err)) |desc| {
+            if (t.wire.bytes.ensureUnusedCapacity(t.gpa, tls_records.max_record_len)) {
+                if (t.enc.fatalAlert(desc, t.wire.bytes.unusedCapacitySlice())) |rec| {
+                    t.wire.bytes.items.len += rec.len;
+                } else |_| {}
+            } else |_| {}
+        }
+        return .{ .err = why };
+    }
+
+    fn alertReason(desc: std.crypto.tls.Alert.Description) []const u8 {
+        const info = @typeInfo(std.crypto.tls.Alert.Description).@"enum";
+        inline for (info.field_names, info.field_values) |name, value| {
+            if (@backingInt(desc) == value) return "TLS alert: " ++ name;
+        }
+        return "TLS alert";
+    }
+
+    /// Encrypts `bytes` (and a pending KeyUpdate) onto the wire.
+    fn encryptInto(t: *RecordsTls, bytes: []const u8) error{ OutOfMemory, WriteFailed }!void {
+        var rest = bytes;
+        while (true) {
+            try t.wire.bytes.ensureUnusedCapacity(t.gpa, t.enc.ciphertextLen(rest.len));
+            const e = t.enc.encrypt(rest, t.wire.bytes.unusedCapacitySlice()) catch return error.WriteFailed;
+            t.wire.bytes.items.len += e.ciphertext.len;
+            rest = rest[e.consumed..];
+            if (rest.len == 0 and !t.enc.key_update_pending) return;
+        }
     }
 
     fn writeFn(ctx: *anyopaque, bytes: []const u8) error{ OutOfMemory, WriteFailed }!void {
         const t = cast(ctx);
-        try t.client.writer.writeAll(bytes);
-        try t.client.writer.flush(); // at most one record buffered: the std flush is safe
-        try t.output.flush();
+        if (t.failed != null) return error.WriteFailed;
+        return t.encryptInto(bytes);
     }
 
     fn sendFn(ctx: *anyopaque) error{BrokenPipe}!void {
@@ -356,74 +403,103 @@ pub const StdTls = struct {
 
     fn deinitFn(ctx: *anyopaque) void {
         const t = cast(ctx);
-        if (t.blocker == null) {
-            t.client.end() catch {};
-            t.output.flush() catch {};
-            t.wire.send(t.sock) catch {};
+        if (!t.enc.closed) close: {
+            t.wire.bytes.ensureUnusedCapacity(t.gpa, tls_records.max_record_len) catch break :close;
+            const rec = t.enc.close(t.wire.bytes.unusedCapacitySlice()) catch break :close;
+            t.wire.bytes.items.len += rec.len;
         }
+        t.wire.send(t.sock) catch {};
         t.wire.bytes.deinit(t.gpa);
+        std.crypto.secureZero(u8, std.mem.asBytes(&t.dec.cipher));
+        std.crypto.secureZero(u8, std.mem.asBytes(&t.enc.cipher));
         t.gpa.destroy(t);
     }
 
-    // The input reader: during the handshake it waits for the socket (through the blocker);
-    // afterwards the client is only asked to read when a whole record is buffered, so this is
-    // not reached.
-    fn inputStream(r: *Io.Reader, w: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
-        _ = w;
-        _ = limit;
-        try inputFill(r);
-        return 0;
-    }
+    /// std's `tls.Client.init` reads and writes through these. The input waits for the
+    /// socket through the blocker; the output goes to `wire` and is sent before every wait.
+    const Handshake = struct {
+        t: *RecordsTls,
+        blocker: Blocker,
+        /// The blocker's error, which std turns into `ReadFailed` / `WriteFailed`.
+        err: ?anyerror = null,
+        input: Io.Reader,
+        output: Io.Writer,
+        in_buf: [std.crypto.tls.Client.min_buffer_len + (16 << 10)]u8 = undefined,
+        out_buf: [std.crypto.tls.Client.min_buffer_len]u8 = undefined,
 
-    fn inputReadVec(r: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
-        _ = data;
-        try inputFill(r);
-        return 0;
-    }
-
-    fn inputFill(r: *Io.Reader) Io.Reader.Error!void {
-        const t: *StdTls = @alignCast(@fieldParentPtr("input", r));
-        const b = t.blocker orelse return error.ReadFailed;
-        // What the client wrote must leave before we wait for the answer.
-        t.output.flush() catch return error.ReadFailed;
-        t.sendBlocking() catch return error.ReadFailed;
-        if (r.seek == r.end) {
-            r.seek = 0;
-            r.end = 0;
-        } else if (r.end == r.buffer.len) {
-            const n = r.end - r.seek;
-            std.mem.copyForwards(u8, r.buffer[0..n], r.buffer[r.seek..r.end]);
-            r.seek = 0;
-            r.end = n;
-        }
-        while (true) {
-            switch (recvInto(t.sock, r.buffer[r.end..])) {
-                .data => |n| {
-                    r.end += n;
-                    return;
-                },
-                .eof => return error.EndOfStream,
-                .again => b.wait(b.ctx, linux.POLL.IN) catch return error.ReadFailed,
-                .err => return error.ReadFailed,
+        fn sendBlocking(h: *Handshake) !void {
+            const t = h.t;
+            while (true) {
+                try t.wire.send(t.sock);
+                if (t.wire.pendingLen() == 0) return;
+                h.blocker.wait(h.blocker.ctx, linux.POLL.OUT) catch |e| {
+                    h.err = e;
+                    return e;
+                };
             }
         }
-    }
 
-    fn outputDrain(w: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
-        const t: *StdTls = @alignCast(@fieldParentPtr("output", w));
-        var total: usize = w.end;
-        t.wire.bytes.appendSlice(t.gpa, w.buffered()) catch return error.WriteFailed;
-        for (data[0 .. data.len - 1]) |d| {
-            t.wire.bytes.appendSlice(t.gpa, d) catch return error.WriteFailed;
-            total += d.len;
+        fn inputStream(r: *Io.Reader, w: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
+            _ = w;
+            _ = limit;
+            try inputFill(r);
+            return 0;
         }
-        for (0..splat) |_| {
-            t.wire.bytes.appendSlice(t.gpa, data[data.len - 1]) catch return error.WriteFailed;
-            total += data[data.len - 1].len;
+
+        fn inputReadVec(r: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
+            _ = data;
+            try inputFill(r);
+            return 0;
         }
-        if (t.blocker != null) t.sendBlocking() catch return error.WriteFailed;
-        return w.consume(total);
-    }
+
+        fn inputFill(r: *Io.Reader) Io.Reader.Error!void {
+            const h: *Handshake = @alignCast(@fieldParentPtr("input", r));
+            // What the client wrote must leave before we wait for the answer.
+            h.output.flush() catch return error.ReadFailed;
+            h.sendBlocking() catch return error.ReadFailed;
+            if (r.seek == r.end) {
+                r.seek = 0;
+                r.end = 0;
+            } else if (r.end == r.buffer.len) {
+                const n = r.end - r.seek;
+                std.mem.copyForwards(u8, r.buffer[0..n], r.buffer[r.seek..r.end]);
+                r.seek = 0;
+                r.end = n;
+            }
+            while (true) {
+                switch (recvInto(h.t.sock, r.buffer[r.end..])) {
+                    .data => |n| {
+                        r.end += n;
+                        return;
+                    },
+                    .eof => return error.EndOfStream,
+                    .again => h.blocker.wait(h.blocker.ctx, linux.POLL.IN) catch |e| {
+                        h.err = e;
+                        return error.ReadFailed;
+                    },
+                    .err => return error.ReadFailed,
+                }
+            }
+        }
+
+        fn outputDrain(w: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
+            const h: *Handshake = @alignCast(@fieldParentPtr("output", w));
+            const wire = &h.t.wire.bytes;
+            const gpa = h.t.gpa;
+            var total: usize = w.end;
+            wire.appendSlice(gpa, w.buffered()) catch return error.WriteFailed;
+            for (data[0 .. data.len - 1]) |d| {
+                wire.appendSlice(gpa, d) catch return error.WriteFailed;
+                total += d.len;
+            }
+            for (0..splat) |_| {
+                wire.appendSlice(gpa, data[data.len - 1]) catch return error.WriteFailed;
+                total += data[data.len - 1].len;
+            }
+            h.sendBlocking() catch return error.WriteFailed;
+            return w.consume(total);
+        }
+    };
 };
 
 test "plain transport over a socketpair" {
