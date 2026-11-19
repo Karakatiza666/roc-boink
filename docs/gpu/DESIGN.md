@@ -14,7 +14,7 @@ apply to every phase of section 13.
 1. Overview
 2. Layers and packages
 3. Core changes
-4. The Roc API (Io, Task, HTTP, stdio, WebSocket, Remote and `load`, Ctx, view nodes, Ui)
+4. The Roc API (Io, Task, HTTP, stdio, WebSocket, Remote and `load`, Ctx, view nodes, Dvui)
 5. Semantics and rules
 6. Host architecture
 7. The roc-websocket adapter
@@ -27,14 +27,20 @@ apply to every phase of section 13.
 
 ---
 
+> **Naming (user decision, 2026-11-19).** The desktop frontend is `packages/dvui`, module `Dvui`, package
+> (release) name `shpadoinkle-dvui`. Release names of the other layers: `packages/core` → `shpadoinkle`,
+> `packages/html` → `shpadoinkle-html`, `platforms/shpadoinkle` (block platform) → `shpadoinkle-signals`,
+> `platforms/desktop` → `shpadoinkle-desktop`. Directories other than `packages/dvui` keep their names. Roc
+> header aliases cannot contain `-`, so apps keep short aliases (`core`, `html`, `dvui`, `pf`).
+
 ## 1. Overview
 
 | Question | Answer |
 |---|---|
-| What is it | A second Shpadoinkle backend: a native Linux desktop platform `platforms/desktop` (Roc modules plus a Zig host) and a frontend package `packages/ui`. The app contract is the block platform's: `init!`, `view`; views are `View(Model)` built once, holes read the model, handlers are continuations |
+| What is it | A second Shpadoinkle backend: a native Linux desktop platform `platforms/desktop` (Roc modules plus a Zig host) and a frontend package `packages/dvui`. The app contract is the block platform's: `init!`, `view`; views are `View(Model)` built once, holes read the model, handlers are continuations |
 | Rendering | DVUI (immediate mode) with its SDL3 backend. The host owns a **retained node tree**, patched by the same engine as the web host (templates, blocks, cells, keyed reconcile), and walks it into DVUI once per frame. Frames run only on input, wakeups, timers or animations: 0 % CPU when idle |
 | Concurrency | **Tasks**: direct-style Roc functions `Io(s) => Try({}, [Canceled, ..e])`, each on its own stackful fiber on the UI thread. A task waits in place, changes the model with `io.write!(f)` (applied at once), reads it with `io.read!`, waits for it with `io.when!`. Every task has an owner (a view node, a handler's block, a scope); when the owner goes, the task is canceled and its later writes are dropped, so a stale result never lands. `Task.spawn!`/`await!` and `all!`/`race!`/`timeout!` give structured fan-out; `io.defer!` keeps "I am running" state honest |
-| I/O | HTTP(S) on a `std.Io.Threaded` worker pool; one IO thread per WebSocket connection (poll on the socket and an eventfd, write queue, patched TLS client); stdin and stdout threads. Results reach the UI thread through a completion queue that wakes the loop. Only the UI thread runs Roc |
+| I/O | HTTP(S) on a `std.Io.Threaded` worker pool; one IO thread per WebSocket connection (poll on the socket and an eventfd, write queue, TLS record layer from the `tls-records` package); stdin and stdout threads. Results reach the UI thread through a completion queue that wakes the loop. Only the UI thread runs Roc |
 | Portability | `Io(s)`, `Task` and `WebSocket` have the same shapes on the web: `call!` maps onto today's JSPI `Host.wait!`, the browser WebSocket has the same semantics. WASM is a later phase |
 
 A complete small app (the upload queue, section 10, `examples/desktop/uploads.roc`):
@@ -62,10 +68,10 @@ slots! = |io| {
 }
 
 row : View(Item)
-row = Ui.row([], [
-	Ui.text_of(line),
-	Ui.button([Ui.on_click(retry)], [Ui.text("Retry")]),
-	Ui.show(|it| it.status == Running, Ui.task("upload", upload!)),
+row = Dvui.row([], [
+	Dvui.text_of(line),
+	Dvui.button([Dvui.on_click(retry)], [Dvui.text("Retry")]),
+	Dvui.show(|it| it.status == Running, Dvui.task("upload", upload!)),
 ])
 ```
 
@@ -77,7 +83,7 @@ row = Ui.row([], [
 |---|---|---|---|
 | 2 core | `packages/core` | changed (section 3) | `View` (+ `Task` variant, `node`, `task`, `task_of`, `load`), `Lift` (+ task lifting), `Ctx` (+ `start!`, `run!`, `latest!`), **`Io`** (new), **`Remote`** (new), **`Template`** (moved in from the block platform), `Lens` (+ `local`), `TestHost` (+ task nodes, `tasks`), `Out`, `Attr`, `Await` |
 | 3 frontend | `packages/html` | unchanged API | Gets `task`, `task_of`, `load` re-exports in a later phase (they work through `core.View` today) |
-| 3 frontend | **`packages/ui`** (new) | new | Module `Ui`: windows, containers, layout and style props, widgets, typed events, the structure combinators and the task nodes (section 4.9) |
+| 3 frontend | **`packages/dvui`** (new) | new | Module `Dvui`: windows, containers, layout and style props, widgets, typed events, the structure combinators and the task nodes (section 4.9) |
 | 1 platform | `platforms/shpadoinkle` | small change | Imports `core.Template`; `ctx_for` gets a `start!` field that fails with a clear message until the web gets `Io` tasks; `compile.zig` rejects op 15 with a message |
 | 1 platform | **`platforms/desktop`** (new) | new | Roc: `main.roc` (header, `io_for`, `ctx_for`), `Host.roc` (hosted functions, private), `Task.roc`, `WebSocket.roc`. Zig: `platforms/desktop/host/` (engine fork, tree, DVUI walk, fibers, scheduler, I/O). Target `x64glibc: { inputs: [app], output: Archive }` |
 
@@ -86,7 +92,7 @@ the platform and the frontend, so all see one nominal `View`, `Ctx` and `Io`. An
 desktop and the web by its header and its frontend.
 
 ```
- app.roc ──▶ packages/ui (Ui) ──▶ packages/core (View, Lift, Lens, Ctx, Io, Remote, Template, TestHost)
+ app.roc ──▶ packages/dvui (Dvui) ──▶ packages/core (View, Lift, Lens, Ctx, Io, Remote, Template, TestHost)
     │                                   ▲
     └──▶ platforms/desktop (Task, WebSocket; main.roc, Host.roc) ──┘ ──▶ roc-websocket 0.0.7 (Ws)
                  │ roc build --target=x64glibc → app.a
@@ -100,7 +106,7 @@ desktop and the web by its header and its frontend.
 
 All of them keep the block platform and the HTML frontend working: the stubs of section 12 type-check
 `packages/html`, the block platform and six web examples (`todomvc`, `fetch`, `tasks`, `await`,
-`promises`, `subs`) against the changed core, and the core and Ui expects pass.
+`promises`, `subs`) against the changed core, and the core and Dvui expects pass.
 
 | Id | Change | Files | Web impact |
 |---|---|---|---|
@@ -108,7 +114,7 @@ All of them keep the block platform and the HTML frontend working: the stubs of 
 | C2 | **Dropped.** No `Effect.Call`. New platform operations are `Io.call!` kinds (5.3); handlers reach them through `ctx.run!` | — | — |
 | C3 | `View.node : Str, List(Attr(s)), List(View(s)) -> View(s)`: an element with no HTML rule (no `tbody`) | `View.roc` | None (additive) |
 | C4 | Docs: hole kinds are "11 property, 12 live widget state, 13 flag, 14 style"; `Sub` kinds and event names are a frontend/platform contract; `View.render` is the canonical tree print (HTML for `Html` views) | `Attr.roc`, `View.roc`, `Out.roc`, `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 4.2 | None |
-| C5 | Later: `core.Event` with the generic handler constructors that `Html` and `Ui` both define | — | Measure sizes first |
+| C5 | Later: `core.Event` with the generic handler constructors that `Html` and `Dvui` both define | — | Measure sizes first |
 | C6 | **Tasks**: `Io.roc`, `Remote.roc` (new); `Ctx` field `start!` and methods `run!`, `latest!`; `Ctx.cancel!` also cancels a task; `Ctx.zoom` gets an `Io` lifter; `View` variant `Task(Str, Out.Text(s), Attr(s))` and constructors `task`, `task_of`, `load`; `Lift.lift` one arm; `View.render` and `TestHost` know the variant; `TestHost.tasks` | `Io.roc`, `Remote.roc`, `Ctx.roc`, `View.roc`, `Lift.roc`, `TestHost.roc`, `Template.roc`, `main.roc` | One more `match` arm in lift, render and lowering, one more `Ctx` field: measure the size table (expected well under 0.5 KB per app) |
 | C7 | `Lens.local` (D10); `Lens.with_shared`'s parameter `local` renamed `loc` (it would shadow the new top-level name) | `Lens.roc` | None |
 
@@ -431,7 +437,7 @@ a sleep under its key (so `ctx.cancel!` reaches it); `digest!` is call kind 16; 
 `DigestFile` answer "no result" (browser-only). The experimental `Await` (`Ctx.spawn!`) runs as a task
 over the same kinds. So the host has one async mechanism.
 
-### 4.8 View nodes (`core.View`, re-exported by `Ui`)
+### 4.8 View nodes (`core.View`, re-exported by `Dvui`)
 
 ```roc
 	## A task that runs while this node is mounted, as a subscription does. It
@@ -462,7 +468,7 @@ as `"name key"`. `core.Lens` gains:
 	local : {} -> Lens(Lens.Shared(a, b), a)
 ```
 
-### 4.9 `packages/ui`: the `Ui` vocabulary
+### 4.9 `packages/dvui`: the `Dvui` vocabulary
 
 Round 2's DVUI-reconciled vocabulary (`round2-ui.md` 9), with the structure combinators of `Html`, the
 handlers with a `Ctx`, and the task nodes. A widget is an `El` whose tag the host maps to a node kind once,
@@ -470,7 +476,7 @@ when it compiles the template; a prop is a string the host parses once (static) 
 (hole). Props without an argument are functions of `{}` (a non-function value cannot be polymorphic).
 
 ```roc
-Ui :: [].{
+Dvui :: [].{
 	Size : [Px(U32), Fill, Fit]
 	Color : [Rgb(U8, U8, U8), Rgba(U8, U8, U8, U8), Token(Str)]
 	Align : [Start, Center, End, Stretch]
@@ -479,7 +485,7 @@ Ui :: [].{
 	Weight : [Regular, Bold]
 	Wrap : [Clip, Ellipsis, Words]
 	Axis : [Vertical, Horizontal, Both]
-	Theme : List((Str, Ui.Color))
+	Theme : List((Str, Dvui.Color))
 	KeyEvent : { key : Str, code : Str, ctrl : Bool, shift : Bool, alt : Bool, meta : Bool, repeat : Bool }
 
 	# windows
@@ -489,8 +495,8 @@ Ui :: [].{
 	size : U32, U32 -> Attr(s)                            ## initial size, logical pixels
 	min_size : U32, U32 -> Attr(s)
 	font_face : Str, Str -> Attr(s)                       ## family, file path
-	theme : Ui.Theme -> Attr(s)
-	theme_of : (s -> Ui.Theme) -> Attr(s)
+	theme : Dvui.Theme -> Attr(s)
+	theme_of : (s -> Dvui.Theme) -> Attr(s)
 	on_close : (s -> s) -> Attr(s)
 
 	# containers
@@ -499,15 +505,15 @@ Ui :: [].{
 	flow : List(Attr(s)), List(View(s)) -> View(s)        ## wrapping row (DVUI flexbox)
 	stack : List(Attr(s)), List(View(s)) -> View(s)       ## children on top of each other, placed by `anchor`
 	grid : U32, List(Attr(s)), List(View(s)) -> View(s)   ## `cols` equal columns
-	scroll : Ui.Axis, List(Attr(s)), List(View(s)) -> View(s)   ## an `each` inside is virtualized
+	scroll : Dvui.Axis, List(Attr(s)), List(View(s)) -> View(s)   ## an `each` inside is virtualized
 	spacer : {} -> View(s)
 	separator : {} -> View(s)
 
 	# layout
-	width : Ui.Size -> Attr(s)
-	height : Ui.Size -> Attr(s)
-	width_of : (s -> Ui.Size) -> Attr(s)
-	height_of : (s -> Ui.Size) -> Attr(s)
+	width : Dvui.Size -> Attr(s)
+	height : Dvui.Size -> Attr(s)
+	width_of : (s -> Dvui.Size) -> Attr(s)
+	height_of : (s -> Dvui.Size) -> Attr(s)
 	min_width : U32 -> Attr(s)
 	max_width : U32 -> Attr(s)
 	min_height : U32 -> Attr(s)
@@ -516,11 +522,11 @@ Ui :: [].{
 	pad_xy : U32, U32 -> Attr(s)
 	pad_each : U32, U32, U32, U32 -> Attr(s)              ## left, top, right, bottom
 	gap : U32 -> Attr(s)
-	align : Ui.Align -> Attr(s)
-	align_self : Ui.Align -> Attr(s)
-	justify : Ui.Justify -> Attr(s)
+	align : Dvui.Align -> Attr(s)
+	align_self : Dvui.Align -> Attr(s)
+	justify : Dvui.Justify -> Attr(s)
 	equal : {} -> Attr(s)                                 ## children share the main axis equally
-	anchor : Ui.Anchor -> Attr(s)
+	anchor : Dvui.Anchor -> Attr(s)
 
 	# text
 	text : Str -> View(s)
@@ -528,9 +534,9 @@ Ui :: [].{
 	label : List(Attr(s)), List(View(s)) -> View(s)
 	font : Str -> Attr(s)
 	font_size : U32 -> Attr(s)
-	weight : Ui.Weight -> Attr(s)
+	weight : Dvui.Weight -> Attr(s)
 	italic : {} -> Attr(s)
-	wrap : Ui.Wrap -> Attr(s)
+	wrap : Dvui.Wrap -> Attr(s)
 	selectable : {} -> Attr(s)
 
 	# inputs
@@ -556,13 +562,13 @@ Ui :: [].{
 	id : Str -> Attr(s)                                   ## TestHost selectors, scripts, focus by name
 	class : Str -> Attr(s)
 	class_of : (s -> Str) -> Attr(s)
-	bg : Ui.Color -> Attr(s)
-	bg_of : (s -> Ui.Color) -> Attr(s)
-	fg : Ui.Color -> Attr(s)
-	fg_of : (s -> Ui.Color) -> Attr(s)
-	border : U32, Ui.Color -> Attr(s)
+	bg : Dvui.Color -> Attr(s)
+	bg_of : (s -> Dvui.Color) -> Attr(s)
+	fg : Dvui.Color -> Attr(s)
+	fg_of : (s -> Dvui.Color) -> Attr(s)
+	border : U32, Dvui.Color -> Attr(s)
 	radius : U32 -> Attr(s)
-	shadow : I32, I32, U32, Ui.Color -> Attr(s)
+	shadow : I32, I32, U32, Dvui.Color -> Attr(s)
 	opacity : U8 -> Attr(s)                               ## percent
 	tooltip : Str -> Attr(s)
 	tooltip_of : (s -> Str) -> Attr(s)
@@ -611,7 +617,7 @@ Ui :: [].{
 
 	# subscriptions (in the window of their node)
 	every : U64, (I64, s -> s) -> View(s)
-	on_key_down : (Ui.KeyEvent, s -> s) -> View(s)
+	on_key_down : (Dvui.KeyEvent, s -> s) -> View(s)
 	shortcut : Str, (s -> s) -> View(s)                   ## "ctrl+s", "ctrl+shift+z", "escape"
 	on_resize : (U32, U32, s -> s) -> View(s)
 }
@@ -866,7 +872,7 @@ One thread per connection owns the socket and the TLS client (verified: 20,000 m
 TSan 0 warnings; the two-thread design races and breaks on KeyUpdate):
 
 1. Connect on the IO thread: DNS, TCP (`TCP_NODELAY`: without it a round trip took about 7 ms), TLS for
-   `wss://` (vendored client, 6.9), the RFC 6455 upgrade (16 random key bytes, `Sec-WebSocket-Protocol`,
+   `wss://` (std handshake + `tls-records`, 6.9), the RFC 6455 upgrade (16 random key bytes, `Sec-WebSocket-Protocol`,
    extra headers), check `101` and `Sec-WebSocket-Accept` (`std.crypto` SHA-1, base64). Post the connect
    completion.
 2. Loop: `poll` the socket for IN (and for OUT while the write queue is non-empty) and an `eventfd`.
@@ -888,24 +894,44 @@ TSan 0 warnings; the two-thread design races and breaks on KeyUpdate):
 
 Plain `ws://` uses the same loop without TLS.
 
-### 6.9 TLS: the vendored client
+### 6.9 TLS: the `tls-records` package
 
-`platforms/desktop/host/net/tls/Client.zig` is a copy of Zig 0.17's `std/crypto/tls/Client.zig`, pinned to
-0.17, with two patches, used only by the WebSocket IO thread:
+`wss://` uses **`tls-records`**, a standalone Zig package in this repo at `zig/tls-records/` (a path
+dependency in the root `build.zig.zon`, never fetched; its own `build.zig`, `README.md` and UPL-1.0
+license, so it can move to its own repository by copying the directory). It is not a copy of std:
+std's `std.crypto.tls.Client.init` does the handshake, the certificate chain check, host verification
+and SNI; `tls_records.split(&client)` then takes the negotiated keys out of the client's public fields
+and returns a sans-IO `Decryptor` and `Encryptor`. The std record layer is never used. Evaluation and
+alternatives: `docs/gpu/tls-options.md` (option B).
 
-- On a TLS 1.3 KeyUpdate(update_requested): queue a KeyUpdate(update_not_requested) encrypted with the
-  **old** client key, and switch the write key only after it is written (the IO thread is the only writer).
-  Zig 0.17 rotates the write key on read and never answers, so the next write fails with `bad_record_mac`
-  (verified with `openssl s_server`, command `K`).
-- `eof` takes `*const Client` (by value it copies writer fields: a TSan race).
+The host's `transport.RecordsTls` (`platforms/desktop/host/transport.zig`) runs the handshake blocking
+through the connection's `Blocker` (deadline, abort), with its socket buffers on the IO thread's stack,
+then decrypts every complete record after each socket read and encrypts each chunk the loop writes.
+What the package fixes, compared with Zig 0.17's `tls.Client` (unchanged in 0.17.1 and master,
+2026-11-19):
 
-`flush` (std `tls/Client.zig:997-1004`) encrypts only what fits in one `writableSliceGreedy(min_buffer_len)`
-output slice and then sets `w.end = 0`, dropping any buffered plaintext that did not fit (`drain` handles this
-correctly). It bites only a caller whose own TLS `write_buffer` holds more than one record (about 16 KiB);
-`std.http.Client` (1 KiB write buffer, large bodies via `drain`) never reaches it. Rule: the WebSocket IO
-thread's TLS `write_buffer` is at most one record, which sidesteps the bug without a patch. Both bugs are
-present unchanged in Zig 0.17.0, 0.17.1 and master (2026-11-19; the file is byte-identical), so a Zig upgrade
-does not fix them. Report both upstream; drop the vendored copy when Zig ships fixes.
+- A TLS 1.3 KeyUpdate(update_requested) is answered: the transport queues KeyUpdate(update_not_requested)
+  sealed with the **old** key and switches the write key after it, at once, even with no data to send
+  (`wantWrite()` turns true). std rotates the write key on read and never answers, so the peer fails our
+  next record with `bad_record_mac` (verified with `openssl s_server`, command `K`).
+- No data loss on writes: `encrypt` reports how much it consumed (std's `flush` drops buffered plaintext
+  beyond one output slice). The old rule "the TLS `write_buffer` holds at most one record" is gone; the
+  WebSocket loop hands the transport chunks of up to 64 KiB.
+- The halves share no mutable state (std's `eof` copies the client by value: a TSan race).
+- TLS 1.2 renegotiation requests (HelloRequest) are ignored; any other post-handshake handshake message
+  is an error, never application data. NewSessionTicket is skipped, even across records.
+- A decrypt error sends the matching fatal alert; `deinit` sends close_notify (best effort).
+
+Limits, all from std's handshake: no ALPN, TLS 1.2 only with ECDHE_RSA suites (a TLS-1.2-only ECDSA
+server fails), no client certificates or resumption, blocking handshake. HTTPS keeps `std.http.Client`
+(1 KiB write buffer: the `flush` bug does not apply), so one handshake implementation serves both.
+
+Fragility: the package reads public but undocumented `Client` fields (`application_cipher`, `read_seq`,
+`write_seq`, `input`, ...). A rename is a compile error; a change in their meaning fails the first record
+with `bad_record_mac` (AEAD), never wrong plaintext. Tests: its unit tests run in `desktop-test-net`;
+`zig build wire` in `zig/tls-records` (echo over TLS 1.2 and 1.3, KeyUpdate `K`/`k` and renegotiation
+against `openssl s_server`, about 25 s) is the check to run on every Zig upgrade. The std bugs are drafted
+for upstream in `tls-options.md` Appendix A.
 
 ### 6.10 The tree, the walk and the dispatch
 
@@ -1029,10 +1055,10 @@ Every driver has a step limit and a wall-clock limit, and every command runs und
 | Level | Tool | Covers | Where |
 |---|---|---|---|
 | Task logic, no host | `Io.scripted(model, script)` in any Roc program: HTTP from a table, instant sleeps, `read!` of a fixed model, `when!` gives `Canceled` unless true at once, combinators in order | Parsing, error paths, which URLs, retry decisions | `roc build` + run of `tests/desktop/scripted/*.roc` (the `tasktest`/`whentest` programs of section 12 are the first two) |
-| View plus tasks, no host | `TestHost`: `fire_on`, `write`, `lawful`, `evals`, and `tasks` (which task nodes a model runs, with keys) | Task nodes follow the model (search key, reload round, row status) | `roc test` in `packages/core`, `packages/ui`, `tests/unit/desktop/` |
-| Ui views | `TestHost` with `Ui` views (the round-2 Counter, Todos, Form probes) | Vocabulary, hole counts per event | `packages/ui` and `tests/unit/desktop/` |
+| View plus tasks, no host | `TestHost`: `fire_on`, `write`, `lawful`, `evals`, and `tasks` (which task nodes a model runs, with keys) | Task nodes follow the model (search key, reload round, row status) | `roc test` in `packages/core`, `packages/dvui`, `tests/unit/desktop/` |
+| Dvui views | `TestHost` with `Dvui` views (the round-2 Counter, Todos, Form probes) | Vocabulary, hole counts per event | `packages/dvui` and `tests/unit/desktop/` |
 | Fiber layer | Zig unit tests plus the spike's test platform (modes 1 to 7) | Resume from several call sites in one function (Debug and ReleaseSafe); generic `spawn!`/`take!` at several types; 10,000 children; `crash` in a fiber; guard hits with small and large frames, canary on and off (mode 5); 0 live allocations | `platforms/desktop/host/test/`, `tests/desktop/fiberpf/` |
-| Headless UI | The real host with DVUI's **`testing` backend** (no window, no GPU): `dvui.testing.moveTo(tag)`, `click`, `writeText`, `pressKey`, `settle` against widgets addressed by `Ui.id`; the render law after every step | Walk, dispatch, text sync, props, rect goldens after `settle`, culling | `zig build desktop-test` |
+| Headless UI | The real host with DVUI's **`testing` backend** (no window, no GPU): `dvui.testing.moveTo(tag)`, `click`, `writeText`, `pressKey`, `settle` against widgets addressed by `Dvui.id`; the render law after every step | Walk, dispatch, text sync, props, rect goldens after `settle`, culling | `zig build desktop-test` |
 | Races and timing | **Simulation host**: the headless host with a virtual clock and a scripted world instead of the I/O threads (6.2 waker = eventfd) | R1 to R18, debounce, stale cancel, reconnect backoff, typing timers, watchdog, crash propagation, unmount ownership, backpressure | `zig build desktop-sim` |
 | Wire | Local Python servers (8.3) against the real I/O threads | HTTP(S), WebSocket framing, handshake, keepalive, TLS, KeyUpdate | `zig build desktop-net` |
 | Real window | `SDL_VIDEO_DRIVER=x11` run of an example with a scripted input file (the `proto_main.zig` way: `win.addEvent*`); idle CPU over 5 s | Loop, waker, frame pacing, 0 % idle | manual and `zig build desktop-window` |
@@ -1135,7 +1161,7 @@ Path B (a prebuilt `libhost.a` so `roc build` alone makes the executable) is the
 |---|---|
 | `desktop-smoke` | No DVUI: build `examples/desktop/counter.roc` to `app.a`, link a host that calls `roc_init` and `roc_view` and prints the op list; compare with the expected list |
 | `desktop-apps` | Every `examples/desktop/*.roc` to `zig-out/desktop/<opt>/<name>` |
-| `desktop-test` | Roc expects of `packages/ui` and `tests/unit/desktop/`; the scripted Roc programs; host Zig unit tests; fiber-platform modes; headless DVUI scripts of every example, with the law |
+| `desktop-test` | Roc expects of `packages/dvui` and `tests/unit/desktop/`; the scripted Roc programs; host Zig unit tests; fiber-platform modes; headless DVUI scripts of every example, with the law |
 | `desktop-sim` | Simulation scripts, seeds 1 to 20 |
 | `desktop-net` | Local-server tests (needs `python3`, `openssl`); `-Ddesktop-tsan` adds the TSan wire build |
 | `desktop-window` | One example in an SDL window under X11 with a scripted input file, 5 s |
@@ -1174,9 +1200,9 @@ tests point it at the local servers.
 | # | Conflict | Sources | Decision |
 |---|---|---|---|
 | 1 | GPU library | round 1 candidates | DVUI + SDL3, host-owned retained tree walked each frame (manager) |
-| 2 | Platform and frontend names | `platforms/gpu` (rounds 1, 2), `packages/gpu` (round 1 libraries) | **`platforms/desktop`** (it is a desktop platform; GPU is DVUI's business) and **`packages/ui`** |
+| 2 | Platform and frontend names | `platforms/gpu` (rounds 1, 2), `packages/gpu` (round 1 libraries) | **`platforms/desktop`** (it is a desktop platform; GPU is DVUI's business) and **`packages/dvui`** |
 | 3 | WebSocket threads | round 2: reader thread + pool writer drain + mutex | **One IO thread per connection** (spike: the two-thread design races in `tls.Client.eof` and breaks on KeyUpdate) |
-| 4 | TLS client | std as is | **Vendored, patched** `tls/Client.zig` for WebSockets; TLS write buffer at most one record (sidesteps the `flush` bug); HTTP keeps std |
+| 4 | TLS client | std as is; a vendored, patched `tls/Client.zig` (rejected by the user) | **`tls-records`** (`zig/tls-records`, a standalone package): std's handshake, our record layer for WebSockets (answers KeyUpdate, no `flush` data loss, no one-record write limit); HTTP keeps std (6.9) |
 | 5 | Allocator canary | round 2: "turns most overflows graceful" | **Required** at `roc_alloc`, `roc_realloc` and every hosted entry, plus the `in_host` fatal rule |
 | 6 | Generic result ABI | `Box(a)` or thunk | **Thunk only** (`Box({} -> a)`); `Box(a)` results leak when nobody takes them |
 | 7 | `io.run!`/`io.latest!` scope | round 2: children of the current scope, canceled when the body returns; keys invisible to `ctx.cancel!` | **Owner-scoped siblings** sharing the owner's key table with handlers (D2); `Task.spawn!` stays the structured child |
@@ -1203,7 +1229,7 @@ tests point it at the local servers.
 | 28 | Headless testing | round 1: no library (`-Dgpu-headless`); round 2 UI: DVUI testing backend | **DVUI testing backend** for headless and simulation hosts |
 | 29 | Stack size | A 16 MiB, B 1 MiB | **8 MiB + 256 KiB guard**, lazily committed (spike) |
 | 30 | Where blocking I/O runs | A: Uring; B: Threaded | **`std.Io.Threaded`** for HTTP (Uring has no connect or DNS); dedicated threads for WebSockets and stdio |
-| 31 | App widget vocabulary | rounds 2-3 stand-ins (`Ui.col`, `Ui.button(label, h)`, `Ui.input`, `Ui.field`, `Ui.lines`, `Ui(s)`) | The real `Ui` (4.9) and `View(s)`; `lines` is an app helper; the blur check is `on_focus`; `on_*_with` handlers added |
+| 31 | App widget vocabulary | rounds 2-3 stand-ins (`Dvui.col`, `Dvui.button(label, h)`, `Dvui.input`, `Dvui.field`, `Dvui.lines`, `Dvui(s)`) | The real `Dvui` (4.9) and `View(s)`; `lines` is an app helper; the blur check is `on_focus`; `on_*_with` handlers added |
 | 32 | Task error output | round 3 stub: `eprint!` from Roc | Call kind 14, so the host adds the task path and the debug overlay counts it |
 | 33 | DVUI fetch | path dependency in spikes | Root `build.zig.zon`, lazy, URL + hash, gated by `-Ddesktop` (9.1) |
 | 34 | Web `Ctx.start!` | — | The block platform's `ctx_for` gets `start!` that crashes with "this platform does not run Io tasks yet"; `compile.zig` rejects op 15 with a message; JSPI tasks are the WASM phase |
@@ -1221,8 +1247,8 @@ worktree. Stubs (gitignored) are in `.tmp/design/` of the worktree; `.tmp/design
 | What | Files | Result |
 |---|---|---|
 | Changed core: the real `packages/core` plus C1, C3, C6, C7 | `core/` | `roc check`: no errors; `roc test`: 20 expects pass (including `TestHost.tasks` and the moved `Template` expects) |
-| `packages/ui` | `ui/Ui.roc` | check clean; 17 expects pass |
-| Round-2 Ui probes (Counter, Todos, Form) on the changed core | `uitests/` | 25 expects pass |
+| `packages/dvui` | `dvui/Dvui.roc` | check clean; 17 expects pass |
+| Round-2 Dvui probes (Counter, Todos, Form) on the changed core | `uitests/` | 25 expects pass |
 | Desktop platform Roc side | `platform/main.roc`, `Host.roc`, `Task.roc`, `WebSocket.roc` | check clean |
 | **The 8 apps of rounds 2-3 on the final API** | `apps/r2_dashboard.roc`, `r2_chat.roc`, `r2_search.roc`, `r2_stdio.roc`, `ticker.roc`, `uploads.roc`, `form.roc`, `lines.roc` | all 8: no errors, no warnings |
 | `Io.scripted` programs, built and run | `core/tasktest.roc`, `core/whentest.roc` | `Ok(["roc-lang", "roc-ray"]) \| Err(HttpErr(Network("no script entry"))) \| Err(Status(503)) \| read: roc` and `Ok(3) \| Err(Canceled)` |
@@ -1243,7 +1269,7 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
 | 1 | C1: `Template` into core | — |
 | 2 | C3, C4, C7: `View.node`, docs, `Lens.local` | 1 |
 | 3 | C6: core tasks (`Io`, `Remote`, `Ctx`, task nodes, `TestHost.tasks`) | 2 |
-| 4 | `packages/ui`, the desktop platform's Roc side, the 11 examples type-check | 3 |
+| 4 | `packages/dvui`, the desktop platform's Roc side, the 11 examples type-check | 3 |
 | 5 | Native link smoke (glue, runtime hooks, op list) | 4 |
 | 6 | Fibers, guard, canary, generic spawn ABI | 5 |
 | 7 | Engine fork, tree sink, law, event driver (no DVUI) | 5 |
@@ -1252,7 +1278,7 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
 | 10 | Scheduler I: task nodes, writes, reads, keys, ownership, cancel; simulation clock | 6, 7 |
 | 11 | Scheduler II: scopes, spawn, combinators, `defer!`, `when!`, crashes, watchdog | 10 |
 | 12 | HTTP, stdio, completion queue, `Ctx` reply effects | 11 |
-| 13 | WebSockets: IO threads, frames, vendored TLS | 12 |
+| 13 | WebSockets: IO threads, frames, TLS (`tls-records`) | 12 |
 | 14 | The real window loop | 9, 12 |
 | 15 | Widgets 2, culling, focus, shortcuts, IME guard | 14 |
 | 16 | Windows, themes, fonts, HiDPI | 15 |
@@ -1297,15 +1323,15 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
   output; `zig build test`; `zig build e2e-shp`; size table.
 - Exit: all green; size growth per web app recorded, at most 0.5 KB (else make `start!` cheaper before going on).
 
-### Phase 4: `packages/ui`, the desktop platform's Roc side, the examples
+### Phase 4: `packages/dvui`, the desktop platform's Roc side, the examples
 
-- Work: `packages/ui/main.roc`, `Ui.roc` (from `.tmp/design/ui/`); `platforms/desktop/main.roc`,
+- Work: `packages/dvui/main.roc`, `Dvui.roc` (from `.tmp/design/ui/`); `platforms/desktop/main.roc`,
   `Host.roc`, `Task.roc`, `WebSocket.roc` (from `.tmp/design/platform/`, roc-websocket by release URL);
   `examples/desktop/*.roc` (the 11 apps of section 10, ported from `.tmp/design/apps/` and the round-1
   probes in `.tmp/design/uitests/`; base URLs from the flags); `tests/unit/desktop/` (Counter, Todos, Form probes; `TestHost.tasks`
   expects for dashboard, search, uploads, checks: which tasks a model runs). `build.zig`: step
   `desktop-check` (capped `roc check` of every example).
-- Tests: `roc test packages/ui/main.roc`, `roc test tests/unit/desktop/main.roc`, `zig build desktop-check`.
+- Tests: `roc test packages/dvui/main.roc`, `roc test tests/unit/desktop/main.roc`, `zig build desktop-check`.
 - Exit: every example checks with no warnings; all expects pass.
 
 ### Phase 5: native link smoke
@@ -1397,8 +1423,8 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
 
 ### Phase 13: WebSockets
 
-- Work: `net/ws.zig` (6.8), `net/frame.zig`, `net/handshake.zig`, `net/tls/Client.zig` (6.9, vendored and
-  patched), kinds 20 to 28, connection ownership by scope.
+- Work: `net/ws.zig` (6.8), `net/frame.zig`, `net/handshake.zig`, `zig/tls-records` (6.9, a standalone
+  package), kinds 20 to 28, connection ownership by scope.
 - Tests: `zig build desktop-net` adds: echo (text, 70,000-byte binary, close from either side), ping
   server (Ping answered while Roc computes for 2 s), 3 connections + 5 HTTP at once, canceled `receive!`
   loses nothing, `wss://` on the TLS echo server, KeyUpdate against `openssl s_server`, chat and ticker
