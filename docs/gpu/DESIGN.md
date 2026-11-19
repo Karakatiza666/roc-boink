@@ -899,9 +899,13 @@ Plain `ws://` uses the same loop without TLS.
   (verified with `openssl s_server`, command `K`).
 - `eof` takes `*const Client` (by value it copies writer fields: a TSan race).
 
-Until the `flush` fix is also in: the TLS `write_buffer` is at most 16 KiB (`flush` encrypts one
-`min_buffer_len` slice and drops the rest of the plaintext above that). File the KeyUpdate and flush issues
-upstream; drop the copy when Zig ships fixes.
+`flush` (std `tls/Client.zig:997-1004`) encrypts only what fits in one `writableSliceGreedy(min_buffer_len)`
+output slice and then sets `w.end = 0`, dropping any buffered plaintext that did not fit (`drain` handles this
+correctly). It bites only a caller whose own TLS `write_buffer` holds more than one record (about 16 KiB);
+`std.http.Client` (1 KiB write buffer, large bodies via `drain`) never reaches it. Rule: the WebSocket IO
+thread's TLS `write_buffer` is at most one record, which sidesteps the bug without a patch. Both bugs are
+present unchanged in Zig 0.17.0, 0.17.1 and master (2026-11-19; the file is byte-identical), so a Zig upgrade
+does not fix them. Report both upstream; drop the vendored copy when Zig ships fixes.
 
 ### 6.10 The tree, the walk and the dispatch
 
@@ -1172,7 +1176,7 @@ tests point it at the local servers.
 | 1 | GPU library | round 1 candidates | DVUI + SDL3, host-owned retained tree walked each frame (manager) |
 | 2 | Platform and frontend names | `platforms/gpu` (rounds 1, 2), `packages/gpu` (round 1 libraries) | **`platforms/desktop`** (it is a desktop platform; GPU is DVUI's business) and **`packages/ui`** |
 | 3 | WebSocket threads | round 2: reader thread + pool writer drain + mutex | **One IO thread per connection** (spike: the two-thread design races in `tls.Client.eof` and breaks on KeyUpdate) |
-| 4 | TLS client | std as is | **Vendored, patched** `tls/Client.zig` for WebSockets; write buffer at most 16 KiB until the flush fix; HTTP keeps std |
+| 4 | TLS client | std as is | **Vendored, patched** `tls/Client.zig` for WebSockets; TLS write buffer at most one record (sidesteps the `flush` bug); HTTP keeps std |
 | 5 | Allocator canary | round 2: "turns most overflows graceful" | **Required** at `roc_alloc`, `roc_realloc` and every hosted entry, plus the `in_host` fatal rule |
 | 6 | Generic result ABI | `Box(a)` or thunk | **Thunk only** (`Box({} -> a)`); `Box(a)` results leak when nobody takes them |
 | 7 | `io.run!`/`io.latest!` scope | round 2: children of the current scope, canceled when the body returns; keys invisible to `ctx.cancel!` | **Owner-scoped siblings** sharing the owner's key table with handlers (D2); `Task.spawn!` stays the structured child |

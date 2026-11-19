@@ -4,6 +4,8 @@ tools/
 # Zig build
 .zig-cache/
 zig-out/
+# Fetched Zig packages (DVUI and its dependencies, zig build -Ddesktop)
+zig-pkg/
 
 # Build outputs
 reference/joy/build/

@@ -1,0 +1,180 @@
+//! Stack overflow in a task (docs/gpu/DESIGN.md 6.4, R14).
+//!
+//! - **Guard.** Each fiber stack has a `PROT_NONE` guard below it. Both Roc backends
+//!   probe every frame over 4 KiB, so an overflow in Roc code always faults inside the
+//!   guard. The SIGSEGV handler (on a `sigaltstack`) checks that the fault address is
+//!   in the running fiber's guard and that no host code is running on the fiber; then
+//!   it rewrites the saved context so that `sigreturn` lands in `abandonTrampoline`
+//!   on a static abandon stack, which calls the abandon hook (the scheduler's). The
+//!   dead stack is never resumed. Any other fault restores `SIG_DFL` and returns, so
+//!   the fault repeats and the process dies with a core.
+//! - **`in_host`.** Host code that runs on a fiber (the allocator, hosted functions)
+//!   is bracketed by `enterHost`/`leaveHost`. A guard hit while it is set is fatal:
+//!   malloc or the host's tables may be half-updated.
+//! - **Canary.** At the entry of `roc_alloc`, `roc_realloc` and every hosted function:
+//!   if the fiber has less than `canary_margin` of stack left, abandon the task before
+//!   touching any host state. Without it, a recursion that allocates at every level
+//!   hits the guard inside `malloc` (5 of 5 runs in the round-3 spike).
+//!
+//! The scheduler tells this file which stack is running (`enterFiber`/`leaveFiber`)
+//! and gives the abandon hook (`setAbandonHook`). `ucontext_t` is declared by hand
+//! (Zig 0.17's std has none). Only the UI thread runs fibers; the state is
+//! thread-local so a fault on another thread is never taken for a guard hit.
+const std = @import("std");
+const linux = std.os.linux;
+const fiber = @import("fiber.zig");
+
+pub const Reason = enum {
+    /// The fault was in the guard of the running fiber.
+    guard_hit,
+    /// The canary found less than `canary_margin` of stack left.
+    canary,
+    /// Roc called `roc_crashed` on the fiber.
+    crash,
+    /// No stack could be mapped for the task (it never ran).
+    no_stack,
+};
+
+pub const canary_margin: usize = 64 * 1024;
+
+/// Off only in tests (mode 5 of the fiber test platform shows why it is required).
+pub var canary_enabled: bool = true;
+
+/// Counters for reports and tests.
+pub var guard_hits: usize = 0;
+pub var canary_hits: usize = 0;
+
+/// The running fiber's stack, null on the main stack.
+threadlocal var running: ?fiber.Stack = null;
+/// Nesting depth of host code on the running fiber.
+threadlocal var in_host: u32 = 0;
+
+/// The scheduler's hook: mark the running task abandoned and switch away for good.
+/// Runs on the fiber's own stack (canary, crash) or on the abandon stack (guard hit).
+var abandon_hook: ?*const fn (Reason) noreturn = null;
+
+pub fn setAbandonHook(hook: *const fn (Reason) noreturn) void {
+    abandon_hook = hook;
+}
+
+/// The scheduler calls this right before switching into a fiber, and `leaveFiber`
+/// right after the fiber switched back.
+pub fn enterFiber(s: fiber.Stack) void {
+    running = s;
+    in_host = 0;
+}
+pub fn leaveFiber() void {
+    running = null;
+    in_host = 0;
+}
+pub fn onFiber() bool {
+    return running != null;
+}
+
+/// Host code that may park the fiber saves and clears the flag around the switch.
+pub fn saveHost() u32 {
+    const h = in_host;
+    in_host = 0;
+    return h;
+}
+pub fn restoreHost(h: u32) void {
+    in_host = h;
+}
+
+/// Abandon the running task now if the fiber is nearly out of stack.
+pub inline fn canary() void {
+    if (!canary_enabled) return;
+    const s = running orelse return;
+    if (fiber.stackPointer() < s.limit() + canary_margin) {
+        canary_hits += 1;
+        abandon(.canary);
+    }
+}
+
+/// Entry of host code on a fiber: the canary first (no host state touched yet),
+/// then mark host code as running.
+pub inline fn enterHost() void {
+    canary();
+    in_host += 1;
+}
+pub inline fn leaveHost() void {
+    in_host -= 1;
+}
+
+/// Leave the running task for good (called by `roc_crashed` on a fiber, by the
+/// canary and by the trampoline). Fatal on the main stack.
+pub fn abandon(why: Reason) noreturn {
+    if (running == null) fatal("abandon outside a task");
+    // From here on the code runs as the scheduler's (the hook drops the task's
+    // closure, which may free): no canary, and a fault is no longer a guard hit.
+    running = null;
+    in_host = 0;
+    const hook = abandon_hook orelse fatal("abandon without a scheduler");
+    hook(why);
+}
+
+pub fn fatal(msg: []const u8) noreturn {
+    writeErr("[host] FATAL: ");
+    writeErr(msg);
+    writeErr("\n");
+    linux.exit_group(3);
+}
+
+fn writeErr(s: []const u8) void {
+    _ = linux.write(2, s.ptr, s.len);
+}
+
+// ---------------------------------------------------------------- SIGSEGV
+
+/// x86_64 Linux `ucontext_t`: uc_flags, uc_link, uc_stack (24 bytes), then
+/// mcontext's gregs[23] (REG_RSP 15, REG_RIP 16). Only the prefix is declared.
+const UContext = extern struct {
+    flags: u64,
+    link: ?*anyopaque,
+    stack: linux.stack_t,
+    gregs: [23]u64,
+};
+const REG_RSP = 15;
+const REG_RIP = 16;
+
+var altstack: [64 * 1024]u8 align(16) = undefined;
+var abandon_stack: [64 * 1024]u8 align(16) = undefined;
+var installed = false;
+
+/// Install the handler and the alternate stack on the calling (UI) thread.
+pub fn install() void {
+    if (installed) return;
+    const ss: linux.stack_t = .{ .sp = &altstack, .flags = 0, .size = altstack.len };
+    if (linux.errno(linux.sigaltstack(&ss, null)) != .SUCCESS) fatal("sigaltstack failed");
+    const act: linux.Sigaction = .{
+        .handler = .{ .sigaction = &onSegv },
+        .mask = linux.sigemptyset(),
+        .flags = linux.SA.SIGINFO | linux.SA.ONSTACK,
+    };
+    if (linux.errno(linux.sigaction(.SEGV, &act, null)) != .SUCCESS) fatal("sigaction failed");
+    installed = true;
+}
+
+fn onSegv(sig: linux.SIG, info: *const linux.siginfo_t, uctx_raw: ?*anyopaque) callconv(.c) void {
+    _ = sig;
+    const addr = @intFromPtr(info.fields.sigfault.addr);
+    const uc: *UContext = @ptrCast(@alignCast(uctx_raw.?));
+    if (running) |s| {
+        if (s.inGuard(addr)) {
+            if (in_host != 0) fatal("stack overflow inside host code on a task (the canary should have caught it)");
+            guard_hits += 1;
+            const t = (@intFromPtr(&abandon_stack) + abandon_stack.len) & ~@as(usize, 15);
+            uc.gregs[REG_RSP] = t - 8; // as right after a call
+            uc.gregs[REG_RIP] = @intFromPtr(&abandonTrampoline);
+            return;
+        }
+    }
+    var buf: [160]u8 = undefined;
+    writeErr(std.fmt.bufPrint(&buf, "[host] SIGSEGV at 0x{x} (rip 0x{x}), not in a task's stack guard\n", .{ addr, uc.gregs[REG_RIP] }) catch "[host] SIGSEGV\n");
+    const dfl: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.DFL }, .mask = linux.sigemptyset(), .flags = 0 };
+    _ = linux.sigaction(.SEGV, &dfl, null);
+}
+
+fn abandonTrampoline() callconv(.c) noreturn {
+    abandon(.guard_hit);
+}

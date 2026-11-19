@@ -230,7 +230,129 @@ pub fn build(b: *std.Build) void {
     release.has_side_effects = true;
     release.step.dependOn(host_step);
     b.step("release", "Bundle core, html and the platform into dist/<version>/").dependOn(&release.step);
+
+    addDesktop(b, roc);
 }
+
+// ==================================================================== desktop platform
+// The GPU desktop platform (docs/gpu/DESIGN.md 9). Everything desktop lives in this
+// block. DVUI is a lazy dependency (build.zig.zon): it is fetched only when a DVUI
+// step runs with -Ddesktop; the web steps never fetch it.
+//   zig build desktop-hello -Ddesktop   DVUI's testing backend: two frames, a click (phase 0)
+//   zig build desktop-test-fiber        fibers, guard, canary, generic spawn ABI (phase 6):
+//                                       Zig unit tests (debug, safe), then the fiber
+//                                       test platform's modes at --opt speed and dev
+// Options: -Ddesktop, -Ddesktop-optimize (Zig host: debug, safe, fast, small; default safe).
+
+fn addDesktop(b: *std.Build, roc: []const u8) void {
+    const desktop = b.option(bool, "desktop", "Fetch and build DVUI for the desktop steps") orelse false;
+    const desktop_optimize = b.option(std.builtin.OptimizeMode, "desktop-optimize", "Optimize mode of the desktop host (debug, safe, fast, small; default safe)") orelse .safe;
+    const target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu });
+
+    // Phase 0: a headless DVUI frame.
+    const hello_step = b.step("desktop-hello", "DVUI on its testing backend: two frames and a click (needs -Ddesktop)");
+    if (!desktop) {
+        hello_step.dependOn(&b.addFail("desktop-hello needs DVUI: pass -Ddesktop").step);
+    } else if (b.lazyDependency("dvui", .{
+        .target = target,
+        .optimize = desktop_optimize,
+        .backend = .testing,
+        .@"tree-sitter" = false,
+        .@"tiny-file-dialogs" = false,
+        .accesskit = .off,
+    })) |dvui_dep| {
+        const t = b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path("platforms/desktop/host/hello.zig"),
+            .target = target,
+            .optimize = desktop_optimize,
+            .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_testing") }},
+        }) });
+        const run = b.addRunArtifact(t);
+        run.has_side_effects = true;
+        hello_step.dependOn(&run.step);
+    }
+
+    // Phase 6: the fiber layer. No DVUI.
+    const fiber_step = b.step("desktop-test-fiber", "Fibers, guard, canary and the generic spawn ABI: unit tests and the fiber test platform");
+    var last: *std.Build.Step = fiber_step; // runs one after the other (timings, memory)
+    for ([_]std.builtin.OptimizeMode{ .Debug, .ReleaseSafe }) |mode| {
+        const t = b.addTest(.{
+            .name = b.fmt("sched-{t}", .{mode}),
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("platforms/desktop/host/sched.zig"),
+                .target = target,
+                .optimize = mode,
+                .link_libc = true,
+            }),
+        });
+        const run = b.addRunArtifact(t);
+        run.has_side_effects = true;
+        if (last != fiber_step) run.step.dependOn(last);
+        last = &run.step;
+    }
+    const sched_mod = b.createModule(.{
+        .root_source_file = b.path("platforms/desktop/host/sched.zig"),
+        .target = target,
+        .optimize = desktop_optimize,
+        .link_libc = true,
+    });
+    // The app: app.roc, its platform pf/, and Big.roc (mode 3, 16 KiB frames) generated
+    // by genbig.py, staged in one directory.
+    const gen_big = b.addSystemCommand(&.{ "python3", "tests/desktop/fiberpf/genbig.py", "1024" });
+    const big = gen_big.addOutputFileArg("Big.roc");
+    const stage = b.addWriteFiles();
+    _ = stage.addCopyFile(b.path("tests/desktop/fiberpf/app.roc"), "app.roc");
+    _ = stage.addCopyDirectory(b.path("tests/desktop/fiberpf/pf"), "pf", .{});
+    _ = stage.addCopyFile(big, "Big.roc");
+    for ([_][]const u8{ "speed", "dev" }) |opt| {
+        const build_app = b.addSystemCommand(&.{ roc, "build", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+        build_app.addFileArg(stage.getDirectory().path(b, "app.roc"));
+        build_app.addFileInput(b.path("tests/desktop/fiberpf/pf/main.roc"));
+        build_app.addFileInput(b.path("tests/desktop/fiberpf/pf/Host.roc"));
+        build_app.addFileInput(b.path("tests/desktop/fiberpf/pf/Task.roc"));
+        const host_mod = b.createModule(.{
+            .root_source_file = b.path("tests/desktop/fiberpf/host.zig"),
+            .target = target,
+            .optimize = desktop_optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "sched", .module = sched_mod }},
+        });
+        host_mod.addObjectFile(app_a);
+        const exe = b.addExecutable(.{ .name = b.fmt("fiberpf-{s}", .{opt}), .root_module = host_mod });
+        // Each run: mode, canary, max ms (0: none) [, stack KiB]; `timeout 60` each.
+        // `exit`: the expected exit code (3: the host's controlled fatal exit).
+        const runs = [_]struct { args: []const []const u8, exit: []const u8 = "0" }{
+            .{ .args = &.{ "1", "1", "0" } },
+            .{ .args = &.{ "4", "1", "0" } },
+            .{ .args = &.{ "6", "1", "0" } },
+            .{ .args = &.{ "7", "1", if (std.mem.eql(u8, opt, "speed")) "200" else "0" } },
+            .{ .args = &.{ "2", "1", "0" } },
+            .{ .args = &.{ "2", "0", "0" } },
+            .{ .args = &.{ "3", "1", "0" } },
+            .{ .args = &.{ "3", "0", "0" } },
+            .{ .args = &.{ "5", "1", "0" } },
+            .{ .args = &.{ "5", "1", "0" } },
+            .{ .args = &.{ "5", "1", "0" } },
+            // Without the canary, where the overflow lands depends on the frame layout:
+            // with a 4 MiB stack it lands inside malloc (in_host set), a controlled fatal
+            // exit; with the default stack it lands in Roc code and the task is abandoned.
+            .{ .args = &.{ "5", "0", "0", "4096" }, .exit = "3" },
+            .{ .args = &.{ "5", "0", "0" }, .exit = "0|3" },
+        };
+        for (runs) |r| {
+            const run = b.addSystemCommand(&.{ "sh", "-c", b.fmt("timeout 60 \"$@\"; c=$?; case $c in {s}) exit 0;; esac; echo \"[fiberpf] exit code $c, expected {s}\"; exit 1", .{ r.exit, r.exit }), "sh" });
+            run.addArtifactArg(exe);
+            run.addArgs(r.args);
+            run.has_side_effects = true;
+            run.stdio = .inherit;
+            run.step.dependOn(last);
+            last = &run.step;
+        }
+    }
+    fiber_step.dependOn(last);
+}
+// ================================================================ end desktop platform
 
 fn addShpE2e(b: *std.Build, roc: []const u8, opt: []const u8, port: []const u8, apps_step: *std.Build.Step) *std.Build.Step.Run {
     const run = b.addSystemCommand(&.{ "scripts/e2e-shp.sh", roc, opt, port });
