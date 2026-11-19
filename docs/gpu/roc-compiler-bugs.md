@@ -1,7 +1,26 @@
 # Roc compiler bugs found by the desktop platform
 
-Upstream-ready reports for the Roc compiler crashes and miscompiles this repo hit. None has been
-filed yet. Repro files: `tests/desktop/compiler-repros/<n>-*/` (no build step builds them).
+Upstream-ready reports for the Roc compiler crashes and miscompiles this repo hit. Repro files:
+`tests/desktop/compiler-repros/<n>-*/` (no build step builds them).
+
+**Upstream status (2026-11-19).** Re-checked with `nightly-2026-11-18-a520eed` (still the newest
+nightly; the download is byte-identical to `tools/roc/roc`), its ReleaseSafe build
+(`nightly-2026-11-18-a520eed-safe`), a CI build of `main` at 54c51c9 (`release-fast-54c51c92`) and
+`nightly-2026-11-15-f25da45`:
+
+- Bug 1: filed, https://github.com/roc-lang/roc/issues/13247 (regression: f25da45 builds it).
+- Bug 2: **fixed on `main` at 54c51c9** (`release-fast-54c51c92` prints `[2.0]`); not in a nightly yet,
+  not filed. f25da45 is also correct, so it was a regression in a520eed.
+- Bug 3: filed, https://github.com/roc-lang/roc/issues/13248 (regression: f25da45 builds it; may be
+  the reduced form of the unreduced #13197 / #13207, both `lambda_solve` crashes on a520eed).
+- Bug 4: filed, https://github.com/roc-lang/roc/issues/13249 (regression: f25da45 builds it). `main`
+  now rejects `requires { [Model : model] for main! : Model => Model }`; the issue uses
+  `main! : model => model`, which crashes the same on a520eed and 54c51c9. The safe build names the
+  phase: `boxy_lowering`, "types of one storage have different layouts: Io#1.0!({n#inline_slot: u64}) vs []".
+- Bug 6: filed, https://github.com/roc-lang/roc/issues/13250 (also crashes on f25da45 and a87808d;
+  the safe build reports no errors). Reduced further: one file and a 4-tuple crash every run, so
+  "another module" is not needed any more.
+- Bugs 5 and 7: not filed.
 
 **Compiler:** `roc version` = `Roc compiler version nightly-2026-11-18-a520eed` (`tools/roc/roc`),
 Linux x86_64. The release build has no stack traces ("Cannot print stack trace: stack tracing is
@@ -17,17 +36,19 @@ default).
 
 | # | Phase / symptom | Needs | Status in this repo |
 |---|---|---|---|
-| 1 | SIGSEGV in `lir_gen` | `--specialize=yes` | Worked around in `Task.spawn!` (erase the child first) |
-| 2 | Wrong code: "hit a runtime error" | `--specialize=yes` | Not hit by the platform; app code must avoid it |
-| 3 | SIGSEGV in `lambda_solve` | `--specialize=yes` | `examples/tasks.roc` (web) at `--opt=speed`: open |
-| 4 | SIGTRAP, no output | `--specialize=no` | Worked around in `send_effect!` (top-level `write_reply!`) |
+| 1 | SIGSEGV in `lir_gen` | `--specialize=yes` | Worked around in `Task.spawn!` (erase the child first). [roc#13247](https://github.com/roc-lang/roc/issues/13247) |
+| 2 | Wrong code: "hit a runtime error" | `--specialize=yes` | Not hit by the platform; app code must avoid it. Fixed on `main` at 54c51c9 (not filed) |
+| 3 | SIGSEGV in `lambda_solve` | `--specialize=yes` | `examples/tasks.roc` (web) at `--opt=speed`: open. [roc#13248](https://github.com/roc-lang/roc/issues/13248) |
+| 4 | SIGTRAP, no output | `--specialize=no` | Worked around in `send_effect!` (top-level `write_reply!`). [roc#13249](https://github.com/roc-lang/roc/issues/13249) |
 | 5 | SIGSEGV in `monotype` | `--opt=speed` | Worked around in `await_for` (calls the host directly) |
-| 6 | `roc check` SIGSEGV, no work recorded | compile-time evaluation | Spike only |
+| 6 | `roc check` SIGSEGV, no work recorded | compile-time evaluation | Spike only. [roc#13250](https://github.com/roc-lang/roc/issues/13250) |
 | 7 | `roc test` SIGTRAP on an `expect` in the desktop platform's `main.roc` | | Does not reproduce any more |
 
 ---
 
 ## 1. SIGSEGV in `lir_gen`: a list of closures, spawned through a hosted `Box` of a closure, from closures made by `List.map`
+
+**Upstream:** https://github.com/roc-lang/roc/issues/13247
 
 **Repro:** `tests/desktop/compiler-repros/1-lir-gen-closure-list/` (a platform with one hosted
 function, `pf/{main,Host,Task}.roc`, and `app.roc`, 50 lines in all).
@@ -99,6 +120,8 @@ the unboxed function (`platforms/desktop/Task.roc`).
 
 ## 2. Miscompile: `List.map` over a list of capturing closures gives "hit a runtime error"
 
+**Upstream:** fixed on `main` at 54c51c9 (`release-fast-54c51c92`); not filed
+
 **Repro:** `tests/desktop/compiler-repros/2-list-map-closures/main.roc` (no header: the default
 platform).
 
@@ -144,6 +167,8 @@ that calls a list of closures should use `for` or `fold`, not `map`, until this 
 ---
 
 ## 3. SIGSEGV in `lambda_solve`: two closures that call a function returning a tuple and return a closure over it
+
+**Upstream:** https://github.com/roc-lang/roc/issues/13248
 
 **Repro:** `tests/desktop/compiler-repros/3-lambda-solve-tuple/main.roc` (default platform, all pure).
 
@@ -204,6 +229,8 @@ Reduced from `tasks.roc` with `.tmp/web/t9.roc` on the web platform first.
 ---
 
 ## 4. SIGTRAP with no output: a local closure that captures a parameter of the app's `Model` type and calls an opaque type's method
+
+**Upstream:** https://github.com/roc-lang/roc/issues/13249
 
 **Repro:** `tests/desktop/compiler-repros/4-boxy-local-closure/` (a platform with no hosted
 functions, `pf/{main,Io}.roc`, and `app.roc`).
@@ -302,6 +329,8 @@ through `io_for(block)`.
 ---
 
 ## 6. `roc check` SIGSEGV: compile-time evaluation of a deep recursion with big frames in another module
+
+**Upstream:** https://github.com/roc-lang/roc/issues/13250
 
 **Repro:** `tests/desktop/compiler-repros/6-check-comptime-overflow/{main.roc, Big.roc}` (default
 platform). `Big.big` recurses `n` levels; each level keeps an 8-tuple and folds a list of its fields.

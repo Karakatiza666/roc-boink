@@ -66,7 +66,7 @@ client certificates, session resumption, key logging, kTLS (macOS only). It was 
 All the tests in section 1 pass, with one caveat: the TLS 1.2 renegotiation run. In that run, `from-server-2` arrived prefixed by
 `\0\0\0\0`, so the scripted client never matched it, and `hello-2` and `hello-3` were never sent.
 
-### A.4 Bugs found (both are silent data corruption; to report upstream, drafts in Appendix B)
+### A.4 Bugs found (both are silent data corruption; filed upstream as [tls.zig#63](https://github.com/ianic/tls.zig/issues/63) and [tls.zig#64](https://github.com/ianic/tls.zig/issues/64))
 1. **`nonblock.Connection.decrypt` with a cleartext buffer smaller than the buffered records.** When the space
    left in `cleartext` is smaller than a record, `nextRecord` decrypts **in place into the caller's `[]const u8`
    ciphertext** (`@constCast(rec.buffer)`). It reports the whole record as consumed and keeps
@@ -315,9 +315,14 @@ fn flush(w: *Writer) Writer.Error!void {
 `received_close_notify`. `readIndirect` calls it on the reader side. With a writer active on another thread,
 ThreadSanitizer reports a data race on the copied writer fields. Fix: `pub fn eof(c: *const Client) bool`.
 
-## Appendix B: draft issues for ianic/tls.zig (github.com/ianic/tls.zig, not filed)
+## Appendix B: issues for ianic/tls.zig (filed 2026-11-19)
+
+Both re-verified on a fresh clone of `main` (still bd22bcb) with Zig 0.17.0 before filing. B2 also has a
+sans-IO probe now (`.tmp/tls-eval/work/ianic_probe_b2.zig`).
 
 ### B1. `nonblock.Connection.decrypt` with a small cleartext buffer returns corrupt data
+
+**Filed:** https://github.com/ianic/tls.zig/issues/63
 
 When the space left in `cleartext` is smaller than the next record's payload, `nextRecord` decrypts in place into
 the caller's `ciphertext` (typed `[]const u8`; `@constCast(rec.buffer)`). `decrypt` reports the record as consumed
@@ -329,6 +334,8 @@ Suggested fix: in `NonBlock.decrypt`, stop before a record whose payload does no
 cleartext space (leave it unconsumed), and never write into `ciphertext`.
 
 ### B2. Unknown post-handshake handshake messages are delivered as application data
+
+**Filed:** https://github.com/ianic/tls.zig/issues/64
 
 In `Connection.nextRecord`, the `.handshake` branch handles `new_session_ticket` and `key_update`. Its
 `else => {}` falls through to `return cleartext`, so any other handshake message is returned as application data.
