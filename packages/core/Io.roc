@@ -1,4 +1,6 @@
 import Lens
+import Out
+import Await
 
 ## The capability of a running task: a direct-style function that waits in
 ## place, on its own fiber.
@@ -11,11 +13,13 @@ import Lens
 ## unwinds the task. After that its writes, prints and starts are dropped,
 ## so a stale task can never change the model. Only `defer!` writes survive.
 ##
-## The four fields are what a platform implements. They are monomorphic on
-## purpose: a record field cannot be generic, so the generic combinators
-## (`spawn!`, `all!`, `race!`, `timeout!`, `scope!`) are in the platform's
-## `Task` module. The env (the index path of the `each` items around the
-## task) flows through `write!` and `model!`, so a moved item keeps its writes.
+## The four fields are monomorphic on purpose: a record field cannot be
+## generic, so the generic combinators (`spawn!`, `all!`, `race!`,
+## `timeout!`, `scope!`) are in the platform's `Task` module. The env (the
+## index path of the `each` items around the task) flows through `write!` and
+## `model!`, so a moved item keeps its writes. Core builds the `Io` of a task
+## from the `Ctx` that starts it (`Io.of_task`), so a part's `Io` costs no
+## code until a task starts in it.
 Io(s) :: {
 	call! : U32, U64, Str, List(U8) => Io.Answer,
 	write! : U32, (s, List(U64) -> s) => {},
@@ -49,17 +53,27 @@ Io(s) :: {
 	} -> Io(s)
 	new = |r| { call!: r.call!, write!: r.write!, model!: r.model!, start!: r.start! }
 
-	## For core `Lift`: the `Io` of a part at depth `d`, from the `get` and
-	## `over` of a zoom (the same functions that lift holes and handlers).
-	zoom : Io(s), (s, List(U64), U64 -> a), (s, List(U64), U64, (a -> a) -> s), U64 -> Io(a)
-	zoom = |io, get, over, d| {
-		call!: io.call!,
-		write!: |mode, f| (io.write!)(mode, |s, env| over(s, env, d, |a| f(a, env))),
-		model!: |{}| {
-			(s, env) = (io.model!)({})
-			(get(s, env, d), env)
+	## For core `Ctx`: the `Io` of a task that a platform runs as a
+	## direct-style task (`Ctx.send_task!`). `aw` carries the host operations:
+	## `Await` kind 100 + k is `call!` kind k (DESIGN 5.3), its answer body is
+	## the answer's body, then its text, then `num` (8 bytes) and the text
+	## length (4 bytes), little endian; kind 99 gives the env of the task's
+	## block (8 bytes per index). `access!` reads and writes the part:
+	## `access!(env, mode, reply)` applies `reply` (mode 0 now, 1 at the end of
+	## the current scope, 2 not at all) and gives the part after it. `start!`
+	## starts a child task under a key.
+	of_task : Await, (List(U64), U32, Out.Reply(s) => s), (Str, (Io(s) => {}) => {}) -> Io(s)
+	of_task = |aw, access!, start!| {
+		call!: |kind, n, text, bytes| unpack(aw.op!(100 + kind, n, text, "", bytes)),
+		write!: |mode, f| {
+			_ = access!(env_of!(aw), mode, |a, env, _| f(a, env))
+			{}
 		},
-		start!: |key, child!| (io.start!)(key, |c| child!(Io.zoom(c, get, over, d))),
+		model!: |{}| {
+			env = env_of!(aw)
+			(access!(env, 2, |a, _, _| a), env)
+		},
+		start!: start!,
 	}
 
 	# ------------------------------------------------------------ the model
@@ -113,7 +127,15 @@ Io(s) :: {
 	## `each` item, use the item's own `Io` (the task node's), not a lens to
 	## a list index: an index lens writes the wrong row after a removal.
 	focus : Io(s), Lens(s, a) -> Io(a)
-	focus = |io, lens| Io.zoom(io, |s, _, _| lens.read(s), |s, _, _, f| lens.modify(s, f), 0)
+	focus = |io, lens| {
+		call!: io.call!,
+		write!: |mode, f| (io.write!)(mode, |s, env| lens.modify(s, |a| f(a, env))),
+		model!: |{}| {
+			(s, env) = (io.model!)({})
+			(lens.read(s), env)
+		},
+		start!: |key, child!| (io.start!)(key, |c| child!(Io.focus(c, lens))),
+	}
 
 	# ------------------------------------------------------------ time
 
@@ -273,6 +295,32 @@ finish! = |io, result|
 		}
 	}
 
+# The env of the task's block, from `Await` kind 99.
+env_of! : Await => List(U64)
+env_of! = |aw| aw.op!(99, 0, "", "", []).body.chunks_of(8).map(le_u64)
+
+# An `Await` answer of kind 100 + k as an `Io.Answer` (`of_task`).
+unpack : { status : U16, body : List(U8) } -> Io.Answer
+unpack = |r| {
+	n = r.body.len()
+	if n < 12 {
+		{ status: r.status, num: 0, text: "", body: r.body }
+	} else {
+		len = le_u64(r.body.sublist({ start: n - 4, len: 4 }))
+		start = n - 12 - len
+		{
+			status: r.status,
+			num: le_u64(r.body.sublist({ start: n - 12, len: 8 })),
+			text: Str.from_utf8_lossy(r.body.sublist({ start, len })),
+			body: r.body.take_first(start),
+		}
+	}
+}
+
+# Little-endian bytes as a number.
+le_u64 : List(U8) -> U64
+le_u64 = |bytes| bytes.rev().fold(0, |acc, b| acc * 256 + b.to_u64())
+
 canceled_or_ok : Io.Answer -> Try({}, [Canceled])
 canceled_or_ok = |r| if (r.status == 2) Err(Canceled) else Ok({})
 
@@ -285,3 +333,12 @@ header_list = |text|
 				Err(e) => Err(e)
 			},
 	)
+
+expect le_u64([1, 2]) == 513
+
+expect {
+	r = unpack({ status: 200, body: [7, 7, 104, 105, 5, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0] })
+	r.status == 200 and r.num == 5 and r.text == "hi" and r.body == [7, 7]
+}
+
+expect unpack({ status: 2, body: [] }).text == ""

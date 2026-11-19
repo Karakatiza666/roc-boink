@@ -3,28 +3,52 @@ import Await
 import Io
 
 ## The capability a handler gets to start effects (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 5.1).
-## The field is the primitive of the platform: it takes an `Effect` and its
-## reply, and calls the hosted function of that effect. The host applies the
+## The fields are the primitives of the platform: `send!` takes an `Effect`
+## and its reply, and calls the hosted function of that effect, or starts a
+## direct-style task. The host applies the
 ## reply to the model at reply time. Apps use the methods below. Their replies
 ## are `X -> (s -> s)`, with a fixed `X` for each method, so a reply of the
 ## wrong type is a type error.
 Ctx(s) := {
-	## One primitive for all effects, with one reply type for all effects:
-	## `zoom` lifts a reply with one closure, and the platform boxes it at one
-	## place, so the reply code is not repeated for each effect (docs 7.2).
-	send! : Ctx.Effect, (Ctx.Payload -> Out.Reply(s)) => {},
+	## One primitive for all effects with a reply and for tasks, with one
+	## reply type: `zoom` lifts it with one closure, and the platform boxes a
+	## reply at one place, so the reply code is not repeated for each effect
+	## (docs 7.2). A field per kind costs code in each zoom (DESIGN.md,
+	## implementation notes, phase 3 follow-up).
+	send! : Ctx.Send(s) => {},
 
 	## The effects without a reply. Kinds: 1 cancel (`a` key), 2 log, 3
 	## navigate, 4 push URL, 5 replace URL, 6 port (`a` name, `b` value), 7 show
 	## modal, 8 close modal (`a` selector).
 	say! : U8, Str, Str => {},
-	# Experimental: a direct-style task (Await.roc).
-	send_task! : (Await => Out.Reply(s)) => {},
 
-	## Start a task owned by this handler's block, under a key ("" for none).
-	## The platform builds the task's `Io`; `zoom` lifts it to the part.
-	start! : Str, (Io(s) => {}) => {},
+	## For `Io` tasks: `access!(env, mode, reply)` applies `reply` to the
+	## part (mode 0 now, 1 at the end of the task's current scope, 2 not at
+	## all: a read) and gives the part after it; `env` is the env of the
+	## task's block now. A platform without `Io` tasks gives a function that
+	## crashes. `zoom` lifts it with the same closure kind as replies, so the
+	## task support of a part is one closure (DESIGN.md, implementation notes).
+	access! : List(U64), U32, Out.Reply(s) => s,
 }.{
+
+	## How a part reads and writes its place in the whole: the zoom of core
+	## `Lift`. `step` is the env entries it uses (0 for `focus`, 1 for `each`).
+	Zoom(s, a) : {
+		get : s, List(U64), U64 -> a,
+		over : s, List(U64), U64, (a -> a) -> s,
+		take! : s, List(U64), U64, (s, a => s) => s,
+		put : s, List(U64), U64, a -> s,
+		step : U64,
+		list : Try((s, List(U64), U64, (U64, List(a) -> List(a)) -> s), [Pass]),
+		drop : Try((s, List(U64), U64, (a -> Bool) -> s), [Pass]),
+		select : Try((s, List(U64), U64 -> s), [Pass]),
+	}
+
+	## What `send!` sends: an effect and its reply, or a direct-style task
+	## (`Await`) that waits in place and gives its write at the end, owned by
+	## the handler's block. `Io` tasks (`run!`, `latest!`) are `Task`s too
+	## (`Io.of_task`), on the platforms that run them.
+	Send(s) : [Reply(Ctx.Effect, (Ctx.Payload -> Out.Reply(s))), Task((Await => Out.Reply(s)))]
 
 	## An effect with a reply, for the platform.
 	Effect : [
@@ -58,32 +82,32 @@ Ctx(s) := {
 
 	## Send `req`. `reply` gets the response or the transport error.
 	request! : Ctx(s), Ctx.Request, (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
-	request! = |ctx, req, reply| (ctx.send!)(Http(req.method, req.url, req.headers, req.body, req.timeout_ms), |p| to_fn(reply(http_try(p))))
+	request! = |ctx, req, reply| (ctx.send!)(Reply(Http(req.method, req.url, req.headers, req.body, req.timeout_ms), |p| to_fn(reply(http_try(p)))))
 
 	## GET `url`.
 	get! : Ctx(s), Str, (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
-	get! = |ctx, url, reply| (ctx.send!)(Http("GET", url, [], [], 0), |p| to_fn(reply(http_try(p))))
+	get! = |ctx, url, reply| (ctx.send!)(Reply(Http("GET", url, [], [], 0), |p| to_fn(reply(http_try(p)))))
 
 	## POST `body` to `url`.
 	post! : Ctx(s), Str, List(U8), (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
-	post! = |ctx, url, body, reply| (ctx.send!)(Http("POST", url, [], body, 0), |p| to_fn(reply(http_try(p))))
+	post! = |ctx, url, body, reply| (ctx.send!)(Reply(Http("POST", url, [], body, 0), |p| to_fn(reply(http_try(p)))))
 
 	## POST the picked file `file` (from `Html.on_file`) to `url`. The bytes stay in the browser.
 	post_file! : Ctx(s), Str, U32, List(Ctx.Header), (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
-	post_file! = |ctx, url, file, headers, reply| (ctx.send!)(HttpFile("POST", url, headers, file), |p| to_fn(reply(http_try(p))))
+	post_file! = |ctx, url, file, headers, reply| (ctx.send!)(Reply(HttpFile("POST", url, headers, file), |p| to_fn(reply(http_try(p)))))
 
 	## Run `reply` after `ms` milliseconds.
 	after! : Ctx(s), U64, (s -> s) => {}
-	after! = |ctx, ms, reply| (ctx.send!)(Timer("", ms), |_| to_fn(reply))
+	after! = |ctx, ms, reply| (ctx.send!)(Reply(Timer("", ms), |_| to_fn(reply)))
 
 	## The current time in milliseconds since the Unix epoch.
 	now! : Ctx(s), (I64 -> (s -> s)) => {}
-	now! = |ctx, reply| (ctx.send!)(Timer("", 0), |p| to_fn(reply(p.time)))
+	now! = |ctx, reply| (ctx.send!)(Reply(Timer("", 0), |p| to_fn(reply(p.time))))
 
 	## Run `reply` `ms` milliseconds after the last call with this `key`.
 	## A new call with the same key starts the wait again and drops the old reply.
 	debounce! : Ctx(s), Str, U64, (s -> s) => {}
-	debounce! = |ctx, key, ms, reply| (ctx.send!)(Timer(key, ms), |_| to_fn(reply))
+	debounce! = |ctx, key, ms, reply| (ctx.send!)(Reply(Timer(key, ms), |_| to_fn(reply)))
 
 	## Cancel the task with this key in this key table (this item, or the
 	## top level), and drop the waiting `debounce!` with this key.
@@ -93,26 +117,29 @@ Ctx(s) := {
 	## Start `task!` after this handler: it sees the handler's write. It is
 	## owned by this handler's block and ends at the latest when the block goes.
 	run! : Ctx(s), (Io(s) => Try({}, [Canceled, ..e])) => {}
-	run! = |ctx, task!| (ctx.start!)("", |io| finish!(io, task!(io)))
+	run! = |ctx, task!| start!(ctx, "", |io| finish!(io, task!(io)))
 
 	## Start `task!` under `key`. The running task with the same key in this
 	## key table (this item, or the top level) is canceled first: the latest
 	## wins. Search as you type, autosave, a restartable timer. Tasks share
 	## the table, so `io.latest!` and `ctx.latest!` with one key replace each other.
 	latest! : Ctx(s), Str, (Io(s) => Try({}, [Canceled, ..e])) => {}
-	latest! = |ctx, key, task!| (ctx.start!)(key, |io| finish!(io, task!(io)))
+	latest! = |ctx, key, task!| {
+		Ctx.cancel!(ctx, key)
+		start!(ctx, key, |io| finish!(io, task!(io)))
+	}
 
 	## Hash `bytes` with Web Crypto. `reply` gets the hash, or no bytes on failure.
 	digest! : Ctx(s), Ctx.Algorithm, List(U8), (List(U8) -> (s -> s)) => {}
-	digest! = |ctx, alg, bytes, reply| (ctx.send!)(Digest(algorithm_name(alg), bytes), |p| to_fn(reply(body_of(p))))
+	digest! = |ctx, alg, bytes, reply| (ctx.send!)(Reply(Digest(algorithm_name(alg), bytes), |p| to_fn(reply(body_of(p)))))
 
 	## Hash the picked file `file` (from `Html.on_file`).
 	digest_file! : Ctx(s), Ctx.Algorithm, U32, (List(U8) -> (s -> s)) => {}
-	digest_file! = |ctx, alg, file, reply| (ctx.send!)(DigestFile(algorithm_name(alg), file), |p| to_fn(reply(body_of(p))))
+	digest_file! = |ctx, alg, file, reply| (ctx.send!)(Reply(DigestFile(algorithm_name(alg), file), |p| to_fn(reply(body_of(p)))))
 
 	## The current URL: path, query and fragment.
 	current_url! : Ctx(s), (Str -> (s -> s)) => {}
-	current_url! = |ctx, reply| (ctx.send!)(Url, |p| to_fn(reply(value_of(p))))
+	current_url! = |ctx, reply| (ctx.send!)(Reply(Url, |p| to_fn(reply(value_of(p)))))
 
 	## Write `msg` to the browser console.
 	log! : Ctx(s), Str => {}
@@ -146,7 +173,7 @@ Ctx(s) := {
 	## style. It can wait in place (`aw.fetch!(url)`). Its result is the write,
 	## applied to the model when the task ends. Needs JSPI in the browser.
 	spawn! : Ctx(s), (Await => (s -> s)) => {}
-	spawn! = |ctx, task!| (ctx.send_task!)(|aw| to_fn(task!(aw)))
+	spawn! = |ctx, task!| (ctx.send!)(Task(|aw| to_fn(task!(aw))))
 
 	## Lowercase hex of `bytes`.
 	to_hex : List(U8) -> Str
@@ -157,18 +184,48 @@ Ctx(s) := {
 
 	## A Ctx with no host. It drops each request.
 	none : {} -> Ctx(s)
-	none = |{}| { send!: |_, _| {}, say!: |_, _, _| {}, send_task!: |_| {}, start!: |_, _| {} }
+	none = |{}| { send!: |_| {}, say!: |_, _, _| {}, access!: |_, _, _| crash "Ctx.none runs no tasks" }
 
-	## The Ctx of a part, made from the Ctx of the whole. `lift` lifts a
-	## reply, `lift_io` the `Io` of a task it starts.
-	zoom : Ctx(s), (Out.Reply(a) -> Out.Reply(s)), (Io(s) -> Io(a)) -> Ctx(a)
-	zoom = |ctx, lift, lift_io| {
-		send!: |e, reply| (ctx.send!)(e, |p| lift(reply(p))),
+	## The Ctx of a part at depth `d`, made from the Ctx of the whole with the
+	## zoom that lifts its holes and handlers. Replies and task writes are
+	## lifted with `z.over`, task reads with `z.get`.
+	zoom : Ctx(s), Ctx.Zoom(s, a), U64 -> Ctx(a)
+	zoom = |ctx, z, d| {
+		send!: |q| (ctx.send!)(lift_send(q, z)),
 		say!: ctx.say!,
-		send_task!: |task!| (ctx.send_task!)(|aw| lift(task!(aw))),
-		start!: |key, task!| (ctx.start!)(key, |io| task!(lift_io(io))),
+		# The env comes from the caller, so a read after a keyed move reads the moved item.
+		access!: |env, mode, r| (z.get)((ctx.access!)(env, mode, lift_reply(r, z)), env, d),
 	}
 }
+
+lift_send : Ctx.Send(a), Ctx.Zoom(s, a) -> Ctx.Send(s)
+lift_send = |q, z|
+	match q {
+		Reply(e, reply) => Reply(e, |p| lift_reply(reply(p), z))
+		Task(task!) => Task(|aw| lift_reply(task!(aw), z))
+	}
+
+# A reply of the part, lifted to the whole. The host gives the env at reply time.
+lift_reply : Out.Reply(a), Ctx.Zoom(s, a) -> Out.Reply(s)
+lift_reply = |f, z| |s, env, d| (z.over)(s, env, d, |a| f(a, env, d + z.step))
+
+# Start an `Io` task as a direct-style task of the platform. Under a key, the
+# task first takes the key (kind 17). Its end write is the identity.
+start! : Ctx(s), Str, (Io(s) => {}) => {}
+start! = |ctx, key, task!|
+	(ctx.send!)(
+		Task(
+			|aw| {
+				io = Io.of_task(aw, ctx.access!, |k, child!| start!(ctx, k, child!))
+				if key != "" {
+					_ = io.op!(17, 0, key, [])
+					{}
+				}
+				task!(io)
+				|s, _, _| s
+			},
+		),
+	)
 
 # The end of a task: `Canceled` is quiet, another error goes to standard error.
 finish! : Io(s), Try({}, [Canceled, ..e]) => {}

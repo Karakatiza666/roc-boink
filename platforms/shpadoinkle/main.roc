@@ -5,13 +5,13 @@ platform ""
 	}
 	exposes []
 	packages {
-		# The static render for the render law check. A release build replaces
-		# it with ./law/release/main.roc (scripts/roc-build-app.sh).
-		law: "./law/check/main.roc",
 		# The core package (layer 2). Apps add this same path (or the same URL
 		# in a release) and `import core.View`, so the app and the platform see
 		# one nominal `View` type.
 		core: "../../packages/core/main.roc",
+		# The static render for the render law check. A release build replaces
+		# it with ./law/release/main.roc (scripts/roc-build-app.sh).
+		law: "./law/check/main.roc",
 		# The Roc nightly that this release is built and tested with.
 		roc: "nightly-2026-11-18-a520eed",
 	}
@@ -74,17 +74,22 @@ init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
 # repeated for each effect (docs 7.2).
 ctx_for : U32 -> Ctx(Model)
 ctx_for = |block| {
-	send!: |e, reply| {
-		r = Box.box(|{ model, env, status, headers, body, time, value }| apply(model, reply({ status, headers, body, time, value }), env))
-		match e {
-			Http(m, u, h, b, t) => Host.http!(block, m, u, h, b, t, r)
-			HttpFile(m, u, h, f) => Host.http_file!(block, m, u, h, f, r)
-			Timer(k, ms) => Host.timer!(block, k, ms, r)
-			Digest(alg, b) => Host.digest!(block, alg, b, r)
-			DigestFile(alg, f) => Host.digest_file!(block, alg, f, r)
-			Url => Host.url!(block, r)
-		}
-	},
+	send!: |q|
+		match q {
+			Reply(e, reply) => {
+				r = Box.box(|{ model, env, status, headers, body, time, value }| apply(model, reply({ status, headers, body, time, value }), env))
+				match e {
+					Http(m, u, h, b, t) => Host.http!(block, m, u, h, b, t, r)
+					HttpFile(m, u, h, f) => Host.http_file!(block, m, u, h, f, r)
+					Timer(k, ms) => Host.timer!(block, k, ms, r)
+					Digest(alg, b) => Host.digest!(block, alg, b, r)
+					DigestFile(alg, f) => Host.digest_file!(block, alg, f, r)
+					Url => Host.url!(block, r)
+				}
+			}
+			# Experimental: the task runs in a JSPI call and gives the reply.
+			Task(task!) => Host.task!(block, Box.box(|_| Box.box(after_task(task!(await_for({}))))))
+		},
 	say!: |kind, a, b|
 		match kind {
 			1 => Host.cancel!(a)
@@ -96,11 +101,13 @@ ctx_for = |block| {
 			7 => Host.show_modal!(a)
 			_ => Host.close_modal!(a)
 		},
-	# Experimental: the task runs in a JSPI call and gives the reply.
-	send_task!: |task!| Host.task!(block, Box.box(|_| Box.box(after_task(task!(await_for({})))))),
-	# Tasks over `Io` are a later step on the web (JSPI); until then a task node fails at start.
-	start!: |_, _| crash "this platform does not run Io tasks yet",
+	# `Io` tasks are a later step on the web; the runtime rejects a task node.
+	access!: no_access!,
 }
+
+# A top-level function, not a closure: it costs less code (DESIGN.md, implementation notes).
+no_access! : List(U64), U32, Out.Reply(Model) => Model
+no_access! = |_, _, _| crash "this platform does not run Io tasks yet"
 
 # The direct-style capability of a task (Await.roc).
 await_for : {} -> Await

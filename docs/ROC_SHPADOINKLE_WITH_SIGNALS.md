@@ -281,7 +281,7 @@ Roc writes in place when the refcount is 1. 20,000 writes to a 100,000-element l
 | Handler | `on_click_with(\|s, ctx\| ...)`: reads the state, starts effects, returns the new state |
 | Reply | Each `Ctx` method takes a reply `X -> (s -> s)` with a fixed `X`. The host applies it to the state at reply time |
 | Type safety | Hosted functions are in `platforms/shpadoinkle/Host.roc`, which the platform does not expose. Only `Ctx(s)` calls them. A wrong reply type is a type error |
-| `Ctx(s)` | A record of four primitives (`packages/core/Ctx.roc:10`): `send!(effect, reply)` for all effects with a reply, `say!(kind, a, b)` for the effects without a reply, `send_task!` (5.3), and `start!(key, task)` for `Io` tasks (`ctx.run!`, `ctx.latest!`; docs/gpu/DESIGN.md 4.7; the block platform crashes on it: it does not run `Io` tasks yet). `Ctx.Effect` (`:25`) names the effect, `Ctx.Payload` (`:36`) is the one reply record of all effects. The methods (`get!`, `now!`, ...) are package functions over these fields. The platform fills the record (`ctx_for`, `platforms/shpadoinkle/main.roc:73`); the package cannot import the platform. `Ctx.zoom` (`packages/core/Ctx.roc:146`) lifts the replies of `send!` and `send_task!` with the zoom of the handler. `say!` needs no lift
+| `Ctx(s)` | A record of three primitives (`packages/core/Ctx.roc`): `send!(Reply(effect, reply))` for all effects with a reply and `send!(Task(task))` for a direct-style task (5.3; `Io` tasks of `ctx.run!` and `ctx.latest!` are such tasks, docs/gpu/DESIGN.md 4.7), `say!(kind, a, b)` for the effects without a reply, and `access!(env, mode, reply)`, the reads and writes of `Io` tasks (the block platform's crashes: it does not run `Io` tasks yet). `Ctx.Effect` (`:25`) names the effect, `Ctx.Payload` (`:36`) is the one reply record of all effects. The methods (`get!`, `now!`, ...) are package functions over these fields. The platform fills the record (`ctx_for`, `platforms/shpadoinkle/main.roc:73`); the package cannot import the platform. `Ctx.zoom` lifts the replies and tasks of `send!` and the `access!` of tasks with the zoom of the handler. `say!` needs no lift
 | Reply target | The reply carries the handle of the handler's scope block (item, `focus_keyed` scope or root; `scopeOf`, `host.zig:1146`), not of a `show` or `switch` part. The host finds the current env at reply time, so a moved item still gets its reply |
 | Removed block | The reply is dropped and freed (`stat_dropped`) |
 | Reply call | Each hosted function with a reply gets the same `Box(({ model, env, status, headers, body, time, value } -> Box(Model)))` (`platforms/shpadoinkle/Host.roc:14`). The platform makes it at one place (`main.roc:77`). The host fills the fields of the effect (`replyArg`, `host.zig:1296`) and calls it (`applyReply`, `host.zig:1302`) |
@@ -369,7 +369,7 @@ then finish_task(id) -> the reply with the model and env of that time -> refresh
 | Part | Location |
 |---|---|
 | `Await`: one primitive `wait!(kind, number, a, b, c)`; methods `request!`, `fetch!`, `sleep!`, `digest!`, `digest_file!`, `now!`, `current_url!`, `port_call!`; `scripted` (for tests) | `packages/core/Await.roc:20`; `scripted` `:33`, `sleep!` `:48`, `request!` `:55`, `fetch!` `:59`, `digest!` `:70`, `digest_file!` `:74`, `now!` `:78`, `current_url!` `:82`, `port_call!` `:88` |
-| `Ctx.spawn!(task!)`, `task! : Await => (s -> s)`; field `send_task!` | `packages/core/Ctx.roc:130`, `:21` |
+| `Ctx.spawn!(task!)`, `task! : Await => (s -> s)`; `send!(Task(..))` | `packages/core/Ctx.roc:130`, `:21` |
 | `Html.on_click_await` | `packages/html/Html.roc:122` |
 | Platform: `Host.task!` with a box that runs the task; `Host.wait!` | `platforms/shpadoinkle/main.roc:97`, `await_for` `:101`; `platforms/shpadoinkle/Host.roc:51`, `:55` |
 | Host: `roc_task`, `roc_wait`, `run_task`, `runTask`, `finish_task`, `task_abort` | `platforms/shpadoinkle/host/host.zig:1038`, `:1046`, `:1063`, `:1070`, `:1113`, `:1090` |
@@ -738,7 +738,7 @@ Rejected after measurement (reverted):
 | Four boxes for each template and an index | TodoMVC +1.5 KB, counter +2.1 KB |
 | One op for each step, with work items | TodoMVC +1.8 KB, counter +2.9 KB |
 | `Each` and `EachSel` as one variant | -0.4 KB, +0.45 KB, 0 (noise) |
-| A `Task` variant in `Ctx.Effect` in place of `send_task!` | tasks +8 KB |
+| A `Task` variant in `Ctx.Effect` in place of `send_task!` | tasks +8 KB. (A separate `Ctx.Send` union `[Reply(effect, reply), Task(task)]` around `Effect` is what core uses now: every app -0.35 to -0.57 KB at `--opt=size`; at `--opt=speed` 0 except the `Await` users, await +3.4 KB, promises +1.1 KB; docs/gpu/DESIGN.md, implementation notes, phase 3 follow-up) |
 | HTTP headers split in Roc, in the reply worker of the platform | debounce +11 KB (apps without HTTP pay) |
 | HTTP headers split in Roc, in `http_try` | fetch +9 KB |
 | Post-link `wasm-opt -Oz` (binaryen) | TodoMVC 159,069 to 151,731 (-4.6 %). Not wired into the build; an optional step |

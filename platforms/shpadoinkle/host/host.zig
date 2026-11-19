@@ -120,14 +120,7 @@ fn addTemplate(_: *anyopaque, t: Tmpl) std.mem.Allocator.Error!u32 {
 fn addTemplates(t: RocTemplate) u32 {
     const items = t.ops.items();
     if (items.len == 0) trap();
-    if (compile.hasTask(Op, items)) crashWith("task nodes need the desktop platform");
     return Compiler.compile(gpa, items, &TMPLS, addTemplate) catch trap();
-}
-
-/// Trap with `msg` in the log (the runtime prints it).
-fn crashWith(comptime msg: []const u8) noreturn {
-    lib.roc.logPushCopy(@intFromPtr(msg.ptr), msg.len, lib.roc.LOG_LEVEL_LOG);
-    trap();
 }
 
 inline fn tmpl(ti: u32) *const Tmpl {

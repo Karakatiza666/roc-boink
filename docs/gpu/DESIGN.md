@@ -81,10 +81,10 @@ row = Dvui.row([], [
 
 | Layer | Path | Status | Contents |
 |---|---|---|---|
-| 2 core | `packages/core` | changed (section 3) | `View` (+ `Task` variant, `node`, `task`, `task_of`, `load`), `Lift` (+ task lifting), `Ctx` (+ `start!`, `run!`, `latest!`), **`Io`** (new), **`Remote`** (new), **`Template`** (moved in from the block platform), `Lens` (+ `local`), `TestHost` (+ task nodes, `tasks`), `Out`, `Attr`, `Await` |
+| 2 core | `packages/core` | changed (section 3) | `View` (+ `node`, `task`, `task_of`, `load`: task nodes are `Sub` nodes, 3.1), `Lift` (passes its zoom to `Ctx.zoom`), `Ctx` (`send!` also starts tasks, + `access!`, `run!`, `latest!`), **`Io`** (new), **`Remote`** (new), **`Template`** (moved in from the block platform), `Lens` (+ `local`), `TestHost` (+ task nodes, `tasks`), `Out`, `Attr`, `Await` |
 | 3 frontend | `packages/html` | unchanged API | Gets `task`, `task_of`, `load` re-exports in a later phase (they work through `core.View` today) |
 | 3 frontend | **`packages/dvui`** (new) | new | Module `Dvui`: windows, containers, layout and style props, widgets, typed events, the structure combinators and the task nodes (section 4.9) |
-| 1 platform | `platforms/shpadoinkle` | small change | Imports `core.Template`; `ctx_for` gets a `start!` field that fails with a clear message until the web gets `Io` tasks; `compile.zig` rejects op 15 with a message |
+| 1 platform | `platforms/shpadoinkle` | small change | Imports `core.Template`; `ctx_for` gets `access!` (a top-level function that fails with a clear message until the web gets `Io` tasks); the runtime rejects a subscription of kind `"task"` with a message |
 | 1 platform | **`platforms/desktop`** (new) | new | Roc: `main.roc` (header, `io_for`, `ctx_for`), `Host.roc` (hosted functions, private), `Task.roc`, `WebSocket.roc`. Zig: `platforms/desktop/host/` (engine fork, tree, DVUI walk, fibers, scheduler, I/O). Target `x64glibc: { inputs: [app], output: Archive }` |
 
 Dependency direction is unchanged: platform and frontends depend on core; apps use the same `core` URL as
@@ -110,30 +110,38 @@ All of them keep the block platform and the HTML frontend working: the stubs of 
 
 | Id | Change | Files | Web impact |
 |---|---|---|---|
-| C1 | Move `Template.roc` (lowering, `Template.Op`, `Template.Call`, op codes) into core. New op **15 task node** (`a` name, `text` key hole, `act` starter) | `packages/core/Template.roc` (from `platforms/shpadoinkle/Template.roc`, `import core.X` → `import X`); `packages/core/main.roc` exposes it; `platforms/shpadoinkle/main.roc`: `import core.Template`; regenerate the wasm glue | None for apps; sizes equal (round 1 measured TodoMVC 235,125 B and counter 101,725 B before and after) |
+| C1 | Move `Template.roc` (lowering, `Template.Op`, `Template.Call`, op codes) into core. No new op: a task node lowers as a subscription (op 8, kind `"task"`; 3.1) | `packages/core/Template.roc` (from `platforms/shpadoinkle/Template.roc`, `import core.X` → `import X`); `packages/core/main.roc` exposes it; `platforms/shpadoinkle/main.roc`: `import core.Template`; regenerate the wasm glue | None for apps; sizes equal (round 1 measured TodoMVC 235,125 B and counter 101,725 B before and after) |
 | C2 | **Dropped.** No `Effect.Call`. New platform operations are `Io.call!` kinds (5.3); handlers reach them through `ctx.run!` | — | — |
 | C3 | `View.node : Str, List(Attr(s)), List(View(s)) -> View(s)`: an element with no HTML rule (no `tbody`) | `View.roc` | None (additive) |
 | C4 | Docs: hole kinds are "11 property, 12 live widget state, 13 flag, 14 style"; `Sub` kinds and event names are a frontend/platform contract; `View.render` is the canonical tree print (HTML for `Html` views) | `Attr.roc`, `View.roc`, `Out.roc`, `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 4.2 | None |
 | C5 | Later: `core.Event` with the generic handler constructors that `Html` and `Dvui` both define | — | Measure sizes first |
-| C6 | **Tasks**: `Io.roc`, `Remote.roc` (new); `Ctx` field `start!` and methods `run!`, `latest!`; `Ctx.cancel!` also cancels a task; `Ctx.zoom` gets an `Io` lifter; `View` variant `Task(Str, Out.Text(s), Attr(s))` and constructors `task`, `task_of`, `load`; `Lift.lift` one arm; `View.render` and `TestHost` know the variant; `TestHost.tasks` | `Io.roc`, `Remote.roc`, `Ctx.roc`, `View.roc`, `Lift.roc`, `TestHost.roc`, `Template.roc`, `main.roc` | One more `match` arm in lift, render and lowering, one more `Ctx` field: measure the size table (expected well under 0.5 KB per app) |
+| C6 | **Tasks**: `Io.roc`, `Remote.roc` (new); `Ctx`: `send!` takes `Reply(effect, reply)` or `Task(task)` (the old `send_task!` field merged in), field `access!`, methods `run!`, `latest!`; `Ctx.cancel!` also cancels a task; `Ctx.zoom(ctx, z, d)` takes the `Lift` zoom; constructors `View.task`, `task_of`, `load` (task nodes are `Sub` nodes, no new variant); `TestHost.tasks`; `Io.of_task` | `Io.roc`, `Remote.roc`, `Ctx.roc`, `View.roc`, `Lift.roc`, `TestHost.roc`, `Template.roc`, `Await.roc`, `main.roc` | Every web app is 345 B to 572 B *smaller* than before phase 1 at `--opt=size` (implementation notes, phase 3 follow-up) |
 | C7 | `Lens.local` (D10); `Lens.with_shared`'s parameter `local` renamed `loc` (it would shadow the new top-level name) | `Lens.roc` | None |
 
 ### 3.1 How a task node is represented, and why
 
-`Task(Str, Out.Text(s), Attr(s))`: a name (for logs and `TestHost.tasks`), a key hole, and a **starter**:
-an `On("task", 0, With(act))` handler whose `act` calls `ctx.run!(task!)` and gives the model back
-unchanged. So a task node needs no new function type: lifting it is `lift_text` plus `lift_attr` (one arm
-in `Lift.lift`), lowering it reuses the `text` and `act` boxes (op 15), and the `Io` of an `each` item is
-built by the same zoom that lifts handlers:
+A task node is a **subscription of kind `"task"`**: `Sub("task", "name key", On("task", 0, With(act)))`,
+whose `act` calls `ctx.run!(task!)` and gives the model back unchanged. `task_of(key, task!)` is
+`Switch(key, |k| <task node for k>)`: when the key changes, the switch replaces the node, so the old
+node's block is freed (its task canceled) and the new one mounts (its task starts). So a task node needs
+no new `View` variant, no new op, no new function type: lifting, lowering, rendering and the test host
+handle it as a `Sub` (and a `Switch`), at no code cost. The first design (a `Task` variant, op 15) cost
+0.6 KB to 1 KB in every web app for the extra `match` arms (implementation notes).
+
+A platform that runs tasks calls the handler of a `"task"` subscription when its block mounts (event data
+"") and cancels the tasks it started when the block is freed; while it calls it, `Host.start!` attaches
+the new task to that node instead of to a handler's block. The block platform's runtime throws "task
+nodes need the desktop platform" when it meets one.
+
+The `Io` of a part (an `each` item, a `focus`) is not lifted as an `Io`: the `Ctx` of the part is
+(`Ctx.zoom(ctx, z, d)` in `Lift.lift_act_with`, with the zoom that lifts holes and handlers), and core
+builds a task's `Io` from that `Ctx` only when the task starts (`Io.of_task`):
 
 ```roc
-# Lift.roc, lift_act_with: the Ctx of the part also lifts the Io of the tasks it starts.
-a2 = k(part, env, d + z.step, ev, Ctx.zoom(ctx, |f| lift_reply(f, z), |io| Io.zoom(io, z.get, z.over, d)))
+# Ctx.zoom: one closure per part type for all task reads and writes. `lift_reply` is the
+# closure that lifts replies; the env comes from the caller (Await kind 99) at each call.
+access!: |env, mode, r| (z.get)((ctx.access!)(env, mode, lift_reply(r, z)), env, d),
 ```
-
-The host calls a task node's starter when the node mounts and when its key cell changes (after
-canceling the running task); while it calls a starter, `Host.start!` attaches the new task to that node
-instead of to a handler's block.
 
 ### 3.2 `Io`'s four fields
 
@@ -150,8 +158,11 @@ They are monomorphic because a record field cannot be generic; the generic combi
 platform's `Task` module (only a platform can declare generic hosted functions). The env (the index path
 of the `each` items around the task's block) flows through `write!` and `model!` instead of being
 captured at start, so a write that lands after a keyed move still reaches the moved item, as replies
-do today. `Io.zoom(io, get, over, d)` gives the `Io` of a part at depth `d` from a `Lift` zoom; `Io.focus`
-is `zoom` with a lens and depth 0.
+do today. Core builds the `Io` of every `Ctx` task (`ctx.run!`, `ctx.latest!`, task nodes) with
+`Io.of_task(aw, ctx.access!, start!)` (4.1, 4.7): `call!` is `Await` kind 100 + k, `write!` and `model!`
+are `access!` with the env of Await kind 99, `start!` starts a child with `send!(Task(..))`. A platform
+can still build an `Io` of its root model with `Io.new` (the desktop reply effects do). `Io.focus` gives
+the `Io` of a lens.
 
 ---
 
@@ -250,7 +261,12 @@ Io(s) :: { call!, write!, model!, start! }.{   # fields: 3.2
 
 	# ---- for platforms and core
 	new : { call! : ..., write! : ..., model! : ..., start! : ... } -> Io(s)
-	zoom : Io(s), (s, List(U64), U64 -> a), (s, List(U64), U64, (a -> a) -> s), U64 -> Io(a)
+	## For core `Ctx`: the `Io` of a direct-style task (`Ctx.send!(Task(..))`):
+	## `call!` kind k is `Await` kind 100 + k (answer packed: body, text, num in
+	## 8 bytes, text length in 4 bytes, little endian), kind 99 gives the env of
+	## the task's block (8 bytes per index); `access!(env, mode, reply)` applies
+	## `reply` (mode 0 now, 1 at scope end, 2 not at all) and gives the part.
+	of_task : Await, (List(U64), U32, Out.Reply(s) => s), (Str, (Io(s) => {}) => {}) -> Io(s)
 	op! : Io(s), U32, U64, Str, List(U8) => Io.Answer           ## one host operation by kind
 	write_at! : Io(s), (s, List(U64) -> s) => {}               ## a write that gets the env (Out.Reply)
 	is_scripted! : Io(s) => Bool                                ## combinators run children in order
@@ -409,7 +425,13 @@ Remote(a, e) := [Idle, Loading, Ready(a), Failed(e)].{
 ### 4.7 `core.Ctx`: handlers start tasks
 
 `Ctx(s)` keeps its reply effects (`request!`, `get!`, `post!`, `after!`, `now!`, `debounce!`, `digest!`,
-`log!`, ...) and gains one field, `start! : Str, (Io(s) => {}) => {}`, and these methods:
+`log!`, ...). Its fields are now three: `send! : Ctx.Send(s) => {}` with
+`Send(s) : [Reply(Ctx.Effect, (Ctx.Payload -> Out.Reply(s))), Task((Await => Out.Reply(s)))]` (an effect
+with its reply, or a direct-style task that gives its write at the end: the old `send_task!` field
+merged in), `say!` unchanged, and `access! : List(U64), U32, Out.Reply(s) => s` (a task reads and writes
+its part: apply the reply with mode 0 now, 1 at scope end, 2 not at all, and give the part; `env` is the
+env of the task's block now). A platform runs an `Io` task as a `Task` whose `Await` answers the kinds
+of `Io.of_task` (4.1); the block platform's `access!` crashes. Methods:
 
 ```roc
 	## Start `task!` after this handler: it sees the handler's write. It is
@@ -420,15 +442,17 @@ Remote(a, e) := [Idle, Loading, Ready(a), Failed(e)].{
 	## key table (this item, or the top level) is canceled first: the latest
 	## wins. Search as you type, autosave, a restartable timer. Tasks share
 	## the table, so `io.latest!` and `ctx.latest!` with one key replace each other.
+	## (It cancels the key now, and the new task takes the key first: kind 17.)
 	latest! : Ctx(s), Str, (Io(s) => Try({}, [Canceled, ..e])) => {}
 
 	## Cancel the task with this key in this key table (this item, or the
 	## top level), and drop the waiting `debounce!` with this key.
 	cancel! : Ctx(s), Str => {}
 
-	## The Ctx of a part, made from the Ctx of the whole. `lift` lifts a
-	## reply, `lift_io` the `Io` of a task it starts.
-	zoom : Ctx(s), (Out.Reply(a) -> Out.Reply(s)), (Io(s) -> Io(a)) -> Ctx(a)
+	## The Ctx of a part at depth `d`, made from the Ctx of the whole with the
+	## zoom of core `Lift` (`Ctx.Zoom`): replies and task writes are lifted
+	## with `z.over`, task reads with `z.get`.
+	zoom : Ctx(s), Ctx.Zoom(s, a), U64 -> Ctx(a)
 ```
 
 On the desktop every reply effect of `Ctx` is implemented in Roc as a task (`platforms/desktop/main.roc`,
@@ -692,6 +716,12 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 14 | task error | `text` the inspected error | 200 | no |
 | 15 | exit | `num` code | 200 (the caller is then canceled) | no |
 | 16 | digest | `text` `SHA-1`/`SHA-256`/`SHA-384`/`SHA-512`; `body` bytes | `body` the hash | no |
+| 17 | take a key | `text` key | 200: the task with that key in the key table of the running task's owner is canceled, and the running task is entered under the key (`ctx.latest!`, `io.latest!`) | no |
+
+A `Ctx` task reaches these kinds through its `Await` (`Io.of_task`, 4.1): the platform's `Await.wait!`
+answers kind 100 + k with `Host.call!` kind k, packing num and text into the body, and kind 99 with the
+env of the block. Both are Roc code in `platforms/desktop/main.roc` (`await_for`); only kind 17 is new
+host work.
 
 WebSocket operations go through `Host.ws!(kind, conn, num, bytes)`:
 
@@ -948,7 +978,7 @@ The engine is a fork of the block host's engine (`platforms/shpadoinkle/host/hos
 | `on(h, event, block, handler)` | the node's handler span |
 | `move(first, last, before)`, `remove(first, last)` | O(1) splice of a sibling range (doubly linked) |
 | `sub`/`unsub` | timers (`every`), key filters, window events |
-| op 15 task node | a `task` node (skipped by the walk); mount and key changes call the starter (3.1) |
+| `sub` of kind `"task"` | a task node (skipped by the walk); mounting its block calls its handler, which starts the task; freeing the block cancels it; a `task_of` key change is a `switch` replacing the block (3.1) |
 
 `Node` and `Style` are `round2-ui.md` 4 (kind, `gen`, links, `tag`, `style`, `text`, `edit` buffer,
 flags `value_dirty`/`checked`/`disabled`/`hovered`/`focused`/`composing`/`mounted_now`, `number`,
@@ -1220,10 +1250,10 @@ tests point it at the local servers.
 | 19 | `Lens.local` (D10) | include if trivial | **Included** (4 lines); `with_shared`'s parameter renamed (shadowing warning) |
 | 20 | Upload progress (D11) | — | Later |
 | 21 | C2 `Effect.Call` | round 1: proposed; round 2: superseded for tasks | **Dropped**. New operations are `Io.call!` kinds; on the desktop every `Ctx` reply effect is a task in Roc (4.7) |
-| 22 | Where `Template` lives | platform | **Core** (C1), with op 15 |
-| 23 | Task node in the IR | round 2: `Task(Out.Text(s), (Str, Io(s) => {}))` (a new function type to lift) | **`Task(Str, Out.Text(s), Attr(s))`**: the starter is an `On ... With` handler, lifted by the existing `lift_attr` (3.1) |
-| 24 | `Io` fields | round 2: `write! : (s -> s)`, `model! : {} => s`; round 3: `write!` with a mode | **Env-carrying** `write! : U32, (s, List(U64) -> s)` and `model! : {} => (s, List(U64))`, so moved items keep their writes; `Io.zoom` built from the `Lift` zoom |
-| 25 | How `Ctx` builds an item's `Io` | round 2: "as `Ctx.zoom` lifts replies" | `Ctx.zoom` takes a second lifter `Io(s) -> Io(a)`; `lift_act_with` passes `Io.zoom(io, z.get, z.over, d)` |
+| 22 | Where `Template` lives | platform | **Core** (C1); no new op (phase 3 follow-up) |
+| 23 | Task node in the IR | round 2: `Task(Out.Text(s), (Str, Io(s) => {}))` (a new function type to lift) | ~~`Task(Str, Out.Text(s), Attr(s))`~~ superseded in the phase 3 follow-up: a **`Sub` of kind `"task"`** (and a `Switch` for `task_of`); the starter is an `On ... With` handler, lifted by the existing `lift_attr` (3.1) |
+| 24 | `Io` fields | round 2: `write! : (s -> s)`, `model! : {} => s`; round 3: `write!` with a mode | **Env-carrying** `write! : U32, (s, List(U64) -> s)` and `model! : {} => (s, List(U64))`, so moved items keep their writes; a task's `Io` built by `Io.of_task` from its `Ctx` (phase 3 follow-up) |
+| 25 | How `Ctx` builds an item's `Io` | round 2: "as `Ctx.zoom` lifts replies" | Phase 3 follow-up: `Ctx.zoom(ctx, z, d)` takes the `Lift` zoom and lifts one `access!` closure; the `Io` is built at task start (`Io.of_task`), not per part (3.1) |
 | 26 | Frame turn order | round 2 concurrency (input, handlers, then fibers) vs round 2 UI (fibers before the frame) | 6.3: completions and fibers **before** the walk, handlers **after** the walk; handler-started tasks run at the next turn's step 3 (wait 0), which still satisfies R4 |
 | 27 | Engine refresh per write vs per turn | round 2: "frames coalesce per turn" | Refresh after **each** write (as a handler; R7 needs it); frames coalesce per turn. Coalescing refreshes is a later optimization |
 | 28 | Headless testing | round 1: no library (`-Dgpu-headless`); round 2 UI: DVUI testing backend | **DVUI testing backend** for headless and simulation hosts |
@@ -1232,7 +1262,7 @@ tests point it at the local servers.
 | 31 | App widget vocabulary | rounds 2-3 stand-ins (`Dvui.col`, `Dvui.button(label, h)`, `Dvui.input`, `Dvui.field`, `Dvui.lines`, `Dvui(s)`) | The real `Dvui` (4.9) and `View(s)`; `lines` is an app helper; the blur check is `on_focus`; `on_*_with` handlers added |
 | 32 | Task error output | round 3 stub: `eprint!` from Roc | Call kind 14, so the host adds the task path and the debug overlay counts it |
 | 33 | DVUI fetch | path dependency in spikes | Root `build.zig.zon`, lazy, URL + hash, gated by `-Ddesktop` (9.1) |
-| 34 | Web `Ctx.start!` | — | The block platform's `ctx_for` gets `start!` that crashes with "this platform does not run Io tasks yet"; `compile.zig` rejects op 15 with a message; JSPI tasks are the WASM phase |
+| 34 | Web `Ctx` tasks | — | The block platform's `access!` (a top-level function) crashes with "this platform does not run Io tasks yet"; the runtime throws on a `"task"` subscription; JSPI tasks are the WASM phase |
 | 35 | `Remote` while reloading | open | `Loading` drops the old value; decide `Reloading(a)` after the first real app |
 
 ---
@@ -1322,6 +1352,9 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
   `[1, 15, ...]`); `tests/desktop/scripted/tasktest.roc` and `whentest.roc` built and run with expected
   output; `zig build test`; `zig build e2e-shp`; size table.
 - Exit: all green; size growth per web app recorded, at most 0.5 KB (else make `start!` cheaper before going on).
+- Done, then reworked (implementation notes, phase 3 follow-up): task nodes are `"task"` subscriptions
+  (no `Task` variant, no op 15, no `compile.zig` change), `Ctx` has `send!` (with `Task`), `say!`, `access!`;
+  `Io.of_task` builds a task's `Io`; `tests/desktop/scripted/ctxtask.roc` checks a lifted item task.
 
 ### Phase 4: `packages/dvui`, the desktop platform's Roc side, the examples
 
@@ -1392,7 +1425,7 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
 
 ### Phase 10: scheduler I
 
-- Work: `sched.zig` (6.5): task nodes (op 15 starters on mount and key change), `Host.start!`, `write!`
+- Work: `sched.zig` (6.5): task nodes (`"task"` subscriptions: handler on mount, cancel on free), `Host.start!`, `write!`
   mode 0, `model!`, `env!`, `cancel_key!`, kinds 2, 3, 5, 12, 14; owners, anchors, key tables; block-free
   cancel (R6), self-staling writes (R7), stale reads (R9); budget (R13). `ops.zig` (call kinds). `sim.zig`:
   virtual clock and seeded ordering; `advance` in scripts.
@@ -1468,8 +1501,8 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
 ### Phase 18 (later): the web
 
 - `Io` on the block platform with JSPI (`call!` = `Host.wait!` plus status 2; `write!` with env as a reply
-  apply; `model!`; `start!` = `runTask`), `Task` over JSPI tasks, `WebSocket` over the browser's, op 15 in
-  `compile.zig`; `Html` re-exports `task`, `task_of`, `load`; extract the shared engine into
+  apply; `model!`; `start!` = `runTask`), `Task` over JSPI tasks, `WebSocket` over the browser's, `"task"`
+  subscriptions in the runtime; `Html` re-exports `task`, `task_of`, `load`; extract the shared engine into
   `hostlib/engine/` behind the full web suite.
 
 ---
@@ -1525,3 +1558,55 @@ Deviations and findings from implementing the phases. One entry per deviation.
   every closure that is built, also one that no code path calls, so "dead" task support costs code on
   the web. Making `start!` cheaper within this design does not reach 0.5 KB: the cost is the typed part
   `Io` of each lift instance. Open for a decision (see the phase report).
+
+### Phase 3 follow-up: task support at no web cost
+
+Decision: keep the API of section 4 (apps unchanged), change how core represents and lifts it. Every web
+app is now **smaller than before phase 1** at `--opt=size` (345 B to 572 B, sum -12,137 B over 24 apps;
+`.tmp/sizes/f.txt`). At `--opt=speed` (lambda-set specialization) 17 apps are byte-equal to before phase 1,
+5 are smaller (up to -293 B), and the users of the experimental `Await` grow: await +3,443 B, promises
++1,120 B, calculator +235 B (the `Send` union's `Task` case is specialized per handler type). Accepted:
+the budget is on the size table, and `Await` is experimental (JSPI).
+
+- **Cost model (measured, `--opt=size`).** A size build uses boxy lowering (`--specialize=no` is the
+  default outside `--opt=speed`): every lambda instance built anywhere costs its body, an erased wrapper,
+  a registration and a layout in the sidecar, even if never called. Measured: a new lambda in `Ctx.zoom`
+  about 0.6 KB per part type; a pass-through `Ctx` field 0.4 to 0.65 KB (the web closure, the record
+  slot in every function that builds or drops a `Ctx`); a new `Ctx.Effect` variant 0.3 KB (about 0.7 KB
+  of data); a closure field that returns a value with the model and a `Payload` (`send!` returning a
+  part) +24 KB (a boxy call path); a `Str` parameter added to a field 0.25 KB; a crash closure on the web
+  0.2 KB more than a top-level crash function. Experiments: `.tmp/x/` (trees `t-*`, size tables
+  `out/*.txt`, `fnsizes.py`/`msdiff.py` for per-function diffs of `--debug` builds).
+- **Task nodes are `Sub` nodes** (3.1): `Sub("task", "name key", On("task", 0, With(start)))`, and
+  `task_of` is a `Switch` on the key over one. The `Task` variant, its arms in `lift`, lowering, render,
+  `is_blank` and `TestHost`, op 15 and the host pre-scan are gone (0.6 KB to 1 KB per app, plus 145 B of
+  host). The runtime (`www/runtime.js`, JavaScript, not in the wasm) throws "task nodes need the desktop
+  platform" for kind `"task"`. `compile.zig` is back to "codes 10 and up are attributes".
+- **No `Io` lifter.** `Ctx.zoom(ctx, z, d)` takes the `Lift` zoom itself (the `|f| lift_reply(f, z)`
+  wrapper closure of `lift_act_with` is gone: -0.33 KB in TodoMVC) and lifts one closure for tasks,
+  `access!` (3.1): reads use `z.get`, writes reuse `lift_reply`, the env comes from the caller. Core
+  builds a task's `Io` at start (`Io.of_task`, instantiated only for model types that start tasks), so
+  `Io.zoom` and its recursive `start!` are gone. Rejected, measured: `access!` returning `(s, env)` (+0.23
+  KB), a separate reader (`List(U64) => s`) plus a `Write` effect (+0.3 KB), `send!` returning a value
+  (+24 KB), fields `call!`/`model!`/`start!` (+1.8 KB counter, +3.5 KB TodoMVC), a key parameter on the
+  task field (+0.25 KB), folding `say!` into `send!` (+0.4 KB).
+- **`send_task!` merged into `send!`** (`Ctx.Send(s) : [Reply(effect, reply), Task(task)]`): one zoom
+  closure instead of two (it calls `lift_send`, a top-level function with the `match`: -0.2 KB more than
+  the `match` inline), one web closure instead of two. This is what pays for `access!` and more. Without
+  it (`send_task!` and `access!` as fields) eight apps were 0.53 to 0.6 KB over.
+- **Host operations, keys and env through `Await`.** A `Ctx` task is a `Task(|aw| ..)`; `Io.of_task` maps
+  `call!` kind k to `Await` kind 100 + k (num and text packed after the body) and reads the env with
+  kind 99, so the web pays nothing for them. The desktop platform answers both in Roc (`await_for` in
+  `.tmp/design/platform/main.roc`). `ctx.latest!(key, ..)` cancels the key now (`say!` 1) and the task
+  takes the key first (new host kind 17, 5.3); a task's end write is the identity (the desktop applies
+  it; a no-op write).
+- **Desktop host contract changes** (for phase 6 on): a subscription of kind `"task"` replaces op 15
+  (call its handler when its block mounts, with event data ""; cancel its tasks when the block is freed;
+  `task_of` is an ordinary `switch`); call kind 17 "take a key"; the platform's `ctx_for` has `send!`
+  (`Reply`/`Task`), `say!`, `access!` (`.tmp/design/platform/main.roc`).
+- Validation: core `roc test` 26 pass (3 new: `Io` answer unpacking); `tests/unit` 60 pass; platform 25
+  pass; `compile.zig` tests 11 pass; scripted `tasktest`, `whentest` and new `ctxtask` (a task node in an
+  `each` item reads and writes the item at the env of the call, after a keyed move; `defer!`; a host
+  operation through `Await`) pass; Joy node harnesses 443 pass; browser suite 38/39 (`task_logic_test`
+  is the known compiler crash at `--opt=speed`, unchanged); the 8 design apps, `uitests` and the 6
+  `webapps` in `.tmp/design/` check clean on the updated stubs.

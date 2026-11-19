@@ -54,9 +54,6 @@ Live(s) := [
 	LSwitch(Out.Text(s), (Str -> View(s)), List((Str, View(s))), Str, Live(s)),
 	LKeyed(Str, Live(s)),
 	LSub(Str, Str, Attr(s)),
-
-	## A task node: name, key hole, current key. The test host runs no task.
-	LTask(Str, Out.Text(s), Str),
 ]
 
 # A mounted element, as a selector sees it.
@@ -85,7 +82,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 
 	## The task nodes mounted now, in document order, as "name key" (a
 	## `task` has the key "", a `task_of` the name ""): which tasks this
-	## model runs, and with which keys.
+	## model runs, and with which keys. The test host runs no task.
 	tasks : TestHost(s) -> List(Str)
 	tasks = |h| task_list(h.live)
 
@@ -189,7 +186,7 @@ mount_attr = |a, model, env, st| {
 
 # The write kind of handler mode `m` (`Attr.On`).
 write_of : U8 -> Write
-write_of = |m| if m.bitwise_and(2) != 0 Quiet else if m.bitwise_and(4) != 0 Shape else Full
+write_of = |m| if (m.bitwise_and(2) != 0) Quiet else if (m.bitwise_and(4) != 0) Shape else Full
 
 mount_list : List(View(s)), s, List(U64), List(Step), Stats -> (List(Live(s)), Stats)
 mount_list = |nodes, model, env, path, st|
@@ -220,7 +217,7 @@ mount = |node, model, env, path, st|
 		Each(keys, item) => mount_each(keys, item, NoSel, model, env, path, st)
 		EachBy(kind, keys, f, item) => {
 			v = Out.str(f, model, env)
-			lsel = if kind == 1 HasDeps(f, v) else HasSel(f, v)
+			lsel = if (kind == 1) HasDeps(f, v) else HasSel(f, v)
 			mount_each(keys, item, lsel, model, env, path, { ..st, evals: st.evals + 1 })
 		}
 		Show(f, c) => {
@@ -243,7 +240,6 @@ mount = |node, model, env, path, st|
 			(LKeyed(key, lc), st1)
 		}
 		Sub(kind, arg, k) => (LSub(kind, arg, k), st)
-		Task(name, key, _) => (LTask(name, key, Out.str(key, model, env)), { ..st, evals: st.evals + 1 })
 	}
 
 mount_each : Out.Keys(s), View(s), LSel(s), s, List(U64), List(Step), Stats -> (Live(s), Stats)
@@ -263,7 +259,7 @@ mount_each = |keys, item, lsel, model, env, path, st| {
 
 # Call a hole again. Write the DOM only when the value changed.
 again : Stats, Bool -> Stats
-again = |st, same| { evals: st.evals + 1, writes: if same st.writes else st.writes + 1 }
+again = |st, same| { evals: st.evals + 1, writes: if (same) st.writes else st.writes + 1 }
 
 refresh_attr : LAttr(s), s, List(U64), Stats -> (LAttr(s), Stats)
 refresh_attr = |a, model, env, st|
@@ -303,7 +299,6 @@ refresh : Live(s), s, List(U64), List(Step), List(Step), Write, Stats -> (Live(s
 refresh = |live, model, env, path, origin, w, st|
 	match live {
 		LText(_) | LSub(_, _, _) => (live, st)
-		LTask(name, f, _) => (LTask(name, f, Out.str(f, model, env)), { ..st, evals: st.evals + 1 })
 		LHole(f, old) => {
 			v = Out.str(f, model, env)
 			(LHole(f, v), again(st, v == old))
@@ -336,11 +331,11 @@ refresh = |live, model, env, path, origin, w, st|
 			(lsel2, fan, st0) = match lsel {
 				HasSel(f, old) => {
 					v = Out.str(f, model, env)
-					(HasSel(f, v), if v == old [] else [old, v], { ..st, evals: st.evals + 1 })
+					(HasSel(f, v), if (v == old) [] else [old, v], { ..st, evals: st.evals + 1 })
 				}
 				HasDeps(f, old) => {
 					v = Out.str(f, model, env)
-					(HasDeps(f, v), if v == old [] else olds.map(|(k, _)| k), { ..st, evals: st.evals + 1 })
+					(HasDeps(f, v), if (v == old) [] else olds.map(|(k, _)| k), { ..st, evals: st.evals + 1 })
 				}
 				NoSel => (NoSel, [], st)
 			}
@@ -464,7 +459,7 @@ lis_len = |xs|
 		|tails, x| {
 			# First tail that is not smaller than x.
 			pos = lower_bound(tails, x, 0, tails.len())
-			if pos == tails.len() tails.append(x) else tails.set(pos, x) ?? tails
+			if (pos == tails.len()) tails.append(x) else tails.set(pos, x) ?? tails
 		},
 	).len()
 
@@ -474,7 +469,7 @@ lower_bound = |tails, x, lo, hi|
 		lo
 	} else {
 		mid = lo + (hi - lo) // 2
-		if (tails.get(mid) ?? 0) < x lower_bound(tails, x, mid + 1, hi) else lower_bound(tails, x, lo, mid)
+		if ((tails.get(mid) ?? 0) < x) lower_bound(tails, x, mid + 1, hi) else lower_bound(tails, x, lo, mid)
 	}
 
 # ---- the live DOM, printed ----
@@ -485,7 +480,7 @@ resolved = |las|
 		|a|
 			match a {
 				LStatic(n, v) | LDyn(n, _, v) | LProp(n, _, v) => Ok(Pair(n, v))
-				LBool(n, _, b) => if b Ok(Bare(n)) else Err(Off)
+				LBool(n, _, b) => if (b) Ok(Bare(n)) else Err(Off)
 				LStyle(n, _, v) => Ok(Style(n, v))
 				LOn(_, _, _) | LOnWith(_, _) | LNoop(_) => Err(Off)
 			},
@@ -502,13 +497,13 @@ print = |live|
 		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, print(li)))
 		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, print(c)))
 		LSwitch(_, _, _, _, lc) | LKeyed(_, lc) => print(lc)
-		LSub(_, _, _) | LTask(_, _, _) => ""
+		LSub(_, _, _) => ""
 	}
 
 task_list : Live(s) -> List(Str)
 task_list = |live|
 	match live {
-		LTask(name, _, key) => ["${name} ${key}"]
+		LSub("task", label, _) => [label]
 		LText(_) | LHole(_, _) | LSub(_, _, _) => []
 		LEl(_, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_list(c)))
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(task_list(li)))
@@ -550,14 +545,14 @@ Walk(s) : { n : U64, out : List(Entry(s)) }
 walk : Live(s), List(U64), List(Step), List(Elem), Walk(s) -> Walk(s)
 walk = |live, env, path, chain, acc|
 	match live {
-		LText(_) | LHole(_, _) | LTask(_, _, _) => acc
+		LText(_) | LHole(_, _) => acc
 		LEl(tag, las, lcs) => {
 			me = chain.append(elem_of(tag, las))
 			own = las.keep_oks(
 				|a|
 					match a {
 						# An `up` write is the list around the item: the origin is the scope of the list.
-						LOn(e, o, k) => Ok({ elem: acc.n, chain: me, event: e, env, path: if o.up list_path(path) else path, write: o.write, act: Pure(k) })
+						LOn(e, o, k) => Ok({ elem: acc.n, chain: me, event: e, env, path: if (o.up) list_path(path) else path, write: o.write, act: Pure(k) })
 						LOnWith(e, k) => Ok({ elem: acc.n, chain: me, event: e, env, path, write: Full, act: WithCtx(k) })
 						LNoop(e) => Ok({ elem: acc.n, chain: me, event: e, env, path, write: Full, act: Noop })
 						_ => Err(NotHandler)
@@ -571,7 +566,7 @@ walk = |live, env, path, chain, acc|
 		LSwitch(_, _, _, _, lc) => walk(lc, env, path, chain, acc)
 		LKeyed(key, lc) => walk(lc, env, path.append(Key(key)), chain, acc)
 		LSub(kind, arg, a) => {
-			event = if kind == "window" arg else kind
+			event = if (kind == "window") arg else kind
 			me = chain.append({ tag: kind, id: "", classes: [] })
 			act = match a {
 				On(_, _, Pure(k)) => Pure(k)
@@ -586,7 +581,7 @@ walk = |live, env, path, chain, acc|
 elems : Live(s), List(Elem) -> List(List(Elem))
 elems = |live, chain|
 	match live {
-		LText(_) | LHole(_, _) | LTask(_, _, _) => []
+		LText(_) | LHole(_, _) => []
 		LEl(tag, las, lcs) => {
 			me = chain.append(elem_of(tag, las))
 			lcs.fold([me], |acc, c| acc.concat(elems(c, me)))
@@ -663,7 +658,7 @@ pick : TestHost(s), Str, U64, Str -> List(Entry(s))
 pick = |h, selector, nth, event| {
 	sel = parse_selector(selector)
 	found = entries(h.live).keep_if(|e| e.event == event and matches(sel, e.chain))
-	ids = found.fold([], |acc, e| if acc.contains(e.elem) acc else acc.append(e.elem))
+	ids = found.fold([], |acc, e| if (acc.contains(e.elem)) acc else acc.append(e.elem))
 	match ids.get(nth) {
 		Ok(id) => found.keep_if(|e| e.elem == id)
 		Err(_) => crash "no element matches the selector: ${selector} ${event}"
@@ -688,12 +683,12 @@ refresh_all : TestHost(s), s, List(Entry(s)) -> TestHost(s)
 refresh_all = |h, model, es| {
 	# The shortest path: an `on_list` handler writes the scope of its list.
 	origin = match es.first() {
-		Ok(e) => es.fold(e.path, |p, e2| if e2.path.len() < p.len() e2.path else p)
+		Ok(e) => es.fold(e.path, |p, e2| if (e2.path.len() < p.len()) e2.path else p)
 		Err(_) => []
 	}
 	# Quiet (shape) only when all handlers are quiet (shape) and write at the same scope.
 	same = |w| es.all(|e| e.write == w and e.path == origin)
-	w = if same(Quiet) Quiet else if same(Shape) Shape else Full
+	w = if (same(Quiet)) Quiet else if (same(Shape)) Shape else Full
 	(live, stats) = refresh(h.live, model, [], [], origin, w, { evals: 0, writes: 0 })
 	{ view: h.view, model, live, stats }
 }

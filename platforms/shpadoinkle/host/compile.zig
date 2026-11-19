@@ -24,8 +24,6 @@ pub const ATTR: u8 = 11;
 pub const PROP: u8 = 12;
 pub const BOOL: u8 = 13;
 pub const STYLE: u8 = 14;
-/// A task node (`View.task`): name, key hole, starter. Only the desktop platform runs it.
-pub const TASK: u8 = 15;
 pub const ON: u8 = 20;
 pub const ON_UP: u8 = 21;
 pub const ON_AT: u8 = 22;
@@ -54,18 +52,6 @@ pub const SLOT_EACH_DEPS: u8 = 5;
 pub const MODE_UP: u8 = 1;
 pub const MODE_QUIET: u8 = 2;
 pub const MODE_SHAPE: u8 = 4;
-
-/// An attribute op (it follows its element): codes 10 to 14 and 20 and up.
-/// Codes 15 to 19 are nodes (15: a task node).
-pub fn isAttr(code: u8) bool {
-    return (code >= STATIC and code <= STYLE) or code >= ON;
-}
-
-/// True when `ops` hold a task node, which only the desktop platform runs.
-pub fn hasTask(comptime Op: type, ops: []const Op) bool {
-    for (ops) |o| if (o.code == TASK) return true;
-    return false;
-}
 
 // The mode of one handler op: the code minus 20 (codes 20 to 27).
 fn modeOf(code: u8) u8 {
@@ -218,7 +204,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             p.* += 1;
             switch (o.code) {
                 EL => {
-                    while (p.* < c.ops.len and isAttr(c.ops[p.*].code)) p.* += 1;
+                    while (p.* < c.ops.len and c.ops[p.*].code >= STATIC) p.* += 1;
                     for (0..o.n) |_| c.skip(p);
                 },
                 EACH, EACH_SEL, SHOW, KEYED => c.skip(p),
@@ -267,8 +253,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 },
                 // A subscription is not a DOM node.
                 SUB => try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act }),
-                // A task node is not a DOM node. This host does not run tasks:
-                // `hasTask` lets it reject a view with one (docs/gpu/DESIGN.md, 3.1).
                 else => {},
             }
         }
@@ -278,7 +262,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             const gpa = c.gpa;
             const tag = c.str(i, "a");
             const start = p.*;
-            while (p.* < c.ops.len and isAttr(c.ops[p.*].code)) p.* += 1;
+            while (p.* < c.ops.len and c.ops[p.*].code >= STATIC) p.* += 1;
             const attrs = .{ .start = start, .end = p.* };
             try b.html.append(gpa, '<');
             try b.html.appendSlice(gpa, tag);
@@ -548,14 +532,4 @@ test "a subscription is not a DOM node; void children are skipped" {
     try tt.expectEqualSlices(u32, &.{ 2, 0, 0, 1, 0 }, tm.refs);
     try tt.expectEqual(@as(usize, 1), tm.subs.len);
     try tt.expectEqualStrings("10", tm.subs[0].arg.s);
-}
-
-test "a task node is a node, not an attribute, and gives no DOM node; hasTask finds it" {
-    var out = Out{};
-    defer out.deinit();
-    const ops = [_]TOp{ el("p", 2), op(TASK, "sock", "", 3), op(TEXT, "x", "", 0) };
-    try tt.expect(hasTask(TOp, &ops));
-    try tt.expect(!hasTask(TOp, ops[2..]));
-    const r = try run(&out, &ops);
-    try tt.expectEqualStrings("<p>x</p>", out.list.items[r].html);
 }

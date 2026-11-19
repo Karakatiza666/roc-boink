@@ -44,6 +44,10 @@ Await :: { wait! : U32, U64, Str, Str, List(U8) => { status : U16, body : List(U
 			},
 	}
 
+	## One wait by kind (`wait!`), for core `Io.of_task`.
+	op! : Await, U32, U64, Str, Str, List(U8) => { status : U16, body : List(U8) }
+	op! = |aw, kind, n, a, b, c| (aw.wait!)(kind, n, a, b, c)
+
 	## Wait `ms` milliseconds. Other events run meanwhile.
 	sleep! : Await, U64 => {}
 	sleep! = |aw, ms| {
@@ -88,7 +92,7 @@ Await :: { wait! : U32, U64, Str, Str, List(U8) => { status : U16, body : List(U
 	port_call! : Await, Str, Str => Try(Str, [NoReply])
 	port_call! = |aw, name, value| {
 		r = (aw.wait!)(7, 0, name, "", value.to_utf8())
-		if r.status == 0 Err(NoReply) else Ok(Str.from_utf8_lossy(r.body))
+		if (r.status == 0) Err(NoReply) else Ok(Str.from_utf8_lossy(r.body))
 	}
 }
 

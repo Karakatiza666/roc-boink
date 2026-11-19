@@ -3,7 +3,6 @@ import Attr
 import Ctx
 import Lens
 import View
-import Io
 
 ## Typed lifting (liftC): a view of a part becomes a view of the whole model.
 ## Each part type gets one instance of `lift` (docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md, 5.2).
@@ -163,16 +162,7 @@ Lift :: [].{
 # tuple keeps its fields shared, so a write to the part would copy it.
 # `list` writes the list with the index of the item, `drop` removes the item
 # when a test is true, only for `each`. `select` writes the selection of an `each_sel`.
-Zoom(s, a) : {
-	get : s, List(U64), U64 -> a,
-	over : s, List(U64), U64, (a -> a) -> s,
-	take! : s, List(U64), U64, (s, a => s) => s,
-	put : s, List(U64), U64, a -> s,
-	step : U64,
-	list : Try((s, List(U64), U64, (U64, List(a) -> List(a)) -> s), [Pass]),
-	drop : Try((s, List(U64), U64, (a -> Bool) -> s), [Pass]),
-	select : Try((s, List(U64), U64 -> s), [Pass]),
-}
+Zoom(s, a) : Ctx.Zoom(s, a)
 
 lens_zoom : Lens(s, a) -> Zoom(s, a)
 lens_zoom = |lens| {
@@ -217,7 +207,7 @@ sel_map = |w, f|
 
 # Remove item `i` when `p` is true. `xs` is used one time after the test, so it is written in place.
 drop_if : List(a), U64, (a -> Bool) -> List(a)
-drop_if = |xs, i, p| if p(item_at(xs, i)) xs.drop_at(i) else xs
+drop_if = |xs, i, p| if (p(item_at(xs, i))) xs.drop_at(i) else xs
 
 # A lens zoom cannot take the part out, so the part stays shared with the
 # model during an effectful handler: a nested write in the part copies it.
@@ -261,12 +251,9 @@ lift_keys = |f, z| |s, env, d| f((z.get)(s, env, d), env, d + z.step)
 lift_fn : Out.Fn(a), Zoom(s, a) -> Out.Fn(s)
 lift_fn = |k, z| |s, env, d, ev| (z.over)(s, env, d, |a| k(a, env, d + z.step, ev))
 
-lift_reply : Out.Reply(a), Zoom(s, a) -> Out.Reply(s)
-lift_reply = |f, z| |s, env, d| (z.over)(s, env, d, |a| f(a, env, d + z.step))
-
 # An effectful handler cannot run inside `over`, so it takes the part out
-# first and puts it back after. Replies are lifted by the same zoom, and the
-# host gives the env at reply time.
+# first and puts it back after. Its Ctx is lifted by the same zoom
+# (`Ctx.zoom`): replies, and the reads and writes of the tasks it starts.
 lift_act_with : Ctx.Act(a), Zoom(s, a) -> Ctx.Act(s)
 lift_act_with = |k, z|
 	|s, env, d, ev, ctx|
@@ -275,7 +262,7 @@ lift_act_with = |k, z|
 			env,
 			d,
 			|s1, part| {
-				a2 = k(part, env, d + z.step, ev, Ctx.zoom(ctx, |f| lift_reply(f, z), |io| Io.zoom(io, z.get, z.over, d)))
+				a2 = k(part, env, d + z.step, ev, Ctx.zoom(ctx, z, d))
 				(z.put)(s1, env, d, a2)
 			},
 		)
@@ -317,7 +304,6 @@ lift = |node, z|
 		Switch(k, branch) => Switch(lift_text(k, z), |key| lift(branch(key), z))
 		Keyed(key, c) => Keyed(key, lift(c, z))
 		Sub(kind, arg, a) => Sub(kind, arg, lift_attr(a, z))
-		Task(name, key, a) => Task(name, lift_text(key, z), lift_attr(a, z))
 	}
 
 expect {

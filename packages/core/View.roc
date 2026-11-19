@@ -41,15 +41,12 @@ View(s) := [
 	## A subscription: source kind, argument, handler (an `On` attribute).
 	## It runs while its block is mounted. The kinds are a contract between a
 	## frontend and a platform, not a core rule; the `Html` frontend and the
-	## block platform use "every", "window", "key", "port", "url".
+	## block platform use "every", "window", "key", "port", "url". Kind
+	## "task" is a task node (`task`, `task_of`): argument "name key", and a
+	## `Ctx` handler that starts the task. A platform that runs tasks calls
+	## the handler when the node mounts and cancels the task when the node's
+	## block is freed; the block platform rejects it.
 	Sub(Str, Str, Attr(s)),
-
-	## A task node: name (for logs and `TestHost.tasks`), key hole, starter (an
-	## `On` with a `Ctx` handler that starts the task). The host calls the
-	## starter with the key as event data when the node mounts and when the
-	## key changes (after canceling the running task), and cancels the task
-	## when the node's block is freed. Like `Sub`, it is not a DOM node.
-	Task(Str, Out.Text(s), Attr(s)),
 ].{
 
 	## Static text.
@@ -63,7 +60,7 @@ View(s) := [
 	## An element. The rows of a `table` go in a `tbody`, as the HTML parser
 	## puts them, so the templates, the static render and its parse agree.
 	el : Str, List(Attr(s)), List(View(s)) -> View(s)
-	el = |tag, attrs, children| El(tag, attrs, if tag == "table" table_rows(children) else children)
+	el = |tag, attrs, children| El(tag, attrs, if (tag == "table") table_rows(children) else children)
 
 	## An element with no HTML rule (no `tbody`): for frontends that are not HTML.
 	node : Str, List(Attr(s)), List(View(s)) -> View(s)
@@ -73,39 +70,15 @@ View(s) := [
 	## is canceled when the node goes: its `show`/`switch` part hides, its
 	## `each` item is removed, its window closes.
 	task : Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
-	task = |name, task!| Task(
-		name,
-		|_, _, _| "",
-		On(
-			"task",
-			0,
-			With(
-				|s, _, _, _, ctx| {
-					ctx.run!(task!)
-					s
-				},
-			),
-		),
-	)
+	task = |name, task!| task_node(name, "", task!)
 
 	## A task with a key from the model. When `key(model)` changes, the
 	## running task is canceled and a new one starts with the new key: a
 	## cancellation by data (search as you type, a reload round, a per-row check).
+	## It is a `switch` on the key over a task node, so a new key replaces the
+	## node: the old task's block is freed (canceling it), then the new one mounts.
 	task_of : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
-	task_of = |key, task!| Task(
-		"",
-		View.str_fn(key),
-		On(
-			"task",
-			0,
-			With(
-				|s, _, _, k, ctx| {
-					ctx.run!(|io| task!(k, io))
-					s
-				},
-			),
-		),
-	)
+	task_of = |key, task!| Switch(View.str_fn(key), |k| task_node("", k, |io| task!(k, io)))
 
 	## Keep the part behind `lens` loaded from `key(model)`: `Loading` when the
 	## key changes, then `Ready` or `Failed`. A stale load is canceled, so it
@@ -140,7 +113,7 @@ View(s) := [
 	## A flag is a text hole: "1" for true, "" for false. So flags and texts are
 	## one function type, with one call site and one lift (docs 7.2).
 	flag_fn : (s -> Bool) -> Out.Text(s)
-	flag_fn = |f| |s, _, _| if f(s) "1" else ""
+	flag_fn = |f| |s, _, _| if (f(s)) "1" else ""
 
 	## Static backend: the reference meaning of a view, and the canonical
 	## print of its tree (HTML for the views of the `Html` frontend). The
@@ -160,13 +133,13 @@ View(s) := [
 					Style(n, v) => (acc, ss.append("${n}: ${v}"))
 				},
 		)
-		style = if styles.is_empty() "" else " style=\"${escape_attr(Str.join_with(styles, "; "))}\""
+		style = if (styles.is_empty()) "" else " style=\"${escape_attr(Str.join_with(styles, "; "))}\""
 		"<${tag}${plain}${style}>"
 	}
 
 	## The close tag. A void element (for example `input`) has none.
 	close_tag : Str -> Str
-	close_tag = |tag| if is_void(tag) "" else "</${tag}>"
+	close_tag = |tag| if (is_void(tag)) "" else "</${tag}>"
 
 	## Escape text for an HTML text node.
 	escape_text : Str -> Str
@@ -191,7 +164,7 @@ table_rows = |cs| {
 }
 
 flush_rows : List(View(s)), List(View(s)) -> List(View(s))
-flush_rows = |out, run| if run.is_empty() out else out.append(El("tbody", [], run))
+flush_rows = |out, run| if (run.is_empty()) out else out.append(El("tbody", [], run))
 
 is_row : View(s) -> Bool
 is_row = |node|
@@ -202,11 +175,30 @@ is_row = |node|
 		_ => Bool.False
 	}
 
+# A task node: a subscription of kind "task" whose handler starts the task.
+# No new `View` variant, so lifting, lowering and rendering it cost no code.
+task_node : Str, Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+task_node = |name, key, task!|
+	Sub(
+		"task",
+		"${name} ${key}",
+		On(
+			"task",
+			0,
+			With(
+				|s, _, _, _, ctx| {
+					ctx.run!(task!)
+					s
+				},
+			),
+		),
+	)
+
 is_blank : View(s) -> Bool
 is_blank = |node|
 	match node {
 		Text(t) => t.trim() == ""
-		Sub(_, _, _) | Task(_, _, _) => Bool.True
+		Sub(_, _, _) => Bool.True
 		_ => Bool.False
 	}
 
@@ -229,10 +221,10 @@ render_at = |node, model, env| {
 		Each(keys, item) | EachBy(_, keys, _, item) =>
 		# The accumulator is a plain string, so each concat appends in place.
 			keys(model, env, 0).fold_with_index("", |out, _, i| Str.concat(out, render_at(item, model, env.append(i))))
-		Show(_, c) => if text != "" render_at(c, model, env) else ""
+		Show(_, c) => if (text != "") render_at(c, model, env) else ""
 		Switch(_, branch) => render_at(branch(text), model, env)
 		Keyed(_, c) => render_at(c, model, env)
-		Sub(_, _, _) | Task(_, _, _) => ""
+		Sub(_, _, _) => ""
 	}
 }
 
@@ -266,7 +258,7 @@ resolve = |attrs, texts| {
 					v = texts.get(st.t) ?? ""
 					out =
 						if k == 13 {
-							if v != "" st.out.append(Bare(n)) else st.out
+							if (v != "") st.out.append(Bare(n)) else st.out
 						} else if k == 14 {
 							st.out.append(Style(n, v))
 						} else {

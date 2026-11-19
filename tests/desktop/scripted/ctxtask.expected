@@ -1,0 +1,3 @@
+write 0: a b c!
+write 1: a b c?
+read c, now 7

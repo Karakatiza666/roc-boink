@@ -566,6 +566,9 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         window.addEventListener('popstate', f);
         return () => window.removeEventListener('popstate', f);
       }
+      // A task node (`View.task`): only a platform with `Io` tasks runs it.
+      case 'task':
+        throw new Error(`shpadoinkle: task nodes need the desktop platform (task "${arg}")`);
       default:
         console.error(`shpadoinkle: unknown subscription ${kind}`);
         return () => {};
