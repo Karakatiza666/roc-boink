@@ -6,9 +6,12 @@ import Ctx
 Attr(s) := [
 	Static(Str, Str),
 
-	## A hole: kind, name, text. Kinds: 11 attribute, 12 property, 13 boolean
-	## attribute ("" is false), 14 style property. One variant for all kinds:
-	## each variant costs code in each lift (docs 7.2).
+	## A hole: kind, name, text. Kinds: 11 property (an HTML attribute), 12 live
+	## widget state (an HTML property: a value the user edits, such as the text
+	## of an input, written only when it differs from the widget's own), 13 flag
+	## (an HTML boolean attribute; "" is false), 14 style property. The names
+	## are a contract between a frontend and its platform. One variant for all
+	## kinds: each variant costs code in each lift (docs 7.2).
 	Hole(U8, Str, Out.Text(s)),
 
 	## A handler: event, mode, function. Mode bits: 1, the write is the list
@@ -17,6 +20,7 @@ Attr(s) := [
 	## refresh skips the items that are not around the handler; 4, the write
 	## changes no item that stays in a list (`Html.on_shape`), so the refresh
 	## skips the kept items that are not around the handler (4.6).
+	## Event names are a contract between a frontend and its platform.
 	## The function is `Pure(Out.Fn(s))`, or `With(Ctx.Act(s))` for a handler
 	## that gets a Ctx. One variant for both: each variant costs code in each lift.
 	On(Str, U8, [Pure(Out.Fn(s)), With(Ctx.Act(s))]),

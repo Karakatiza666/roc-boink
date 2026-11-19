@@ -56,11 +56,11 @@ import law.Law
 import core.Ctx
 import core.Out
 import core.Await
-import Template
+import core.Template
 import Host
 
 # The host keeps the model as an opaque `Box(Model)`. It calls holes,
-# handlers, branches and replies as boxed functions (Template.roc), so it
+# handlers, branches and replies as boxed functions (core.Template), so it
 # never sees the model layout. A boxed function takes one record and consumes
 # it: the host adds a reference to the model first when it keeps the model.
 
@@ -98,6 +98,8 @@ ctx_for = |block| {
 		},
 	# Experimental: the task runs in a JSPI call and gives the reply.
 	send_task!: |task!| Host.task!(block, Box.box(|_| Box.box(after_task(task!(await_for({})))))),
+	# Tasks over `Io` are a later step on the web (JSPI); until then a task node fails at start.
+	start!: |_, _| crash "this platform does not run Io tasks yet",
 }
 
 # The direct-style capability of a task (Await.roc).

@@ -1,5 +1,5 @@
 //! Block host for the Shpadoinkle platform (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 6 and 8.2).
-//! The view is lowered to ops (platforms/shpadoinkle/Template.roc) and compiled
+//! The view is lowered to ops (packages/core/Template.roc) and compiled
 //! one time into templates (compile.zig).
 //! A block is one mounted template: node handles, one cell for each hole, and
 //! the child blocks of its slots. A handler writes the model in place. Then
@@ -120,7 +120,14 @@ fn addTemplate(_: *anyopaque, t: Tmpl) std.mem.Allocator.Error!u32 {
 fn addTemplates(t: RocTemplate) u32 {
     const items = t.ops.items();
     if (items.len == 0) trap();
+    if (compile.hasTask(Op, items)) crashWith("task nodes need the desktop platform");
     return Compiler.compile(gpa, items, &TMPLS, addTemplate) catch trap();
+}
+
+/// Trap with `msg` in the log (the runtime prints it).
+fn crashWith(comptime msg: []const u8) noreturn {
+    lib.roc.logPushCopy(@intFromPtr(msg.ptr), msg.len, lib.roc.LOG_LEVEL_LOG);
+    trap();
 }
 
 inline fn tmpl(ti: u32) *const Tmpl {

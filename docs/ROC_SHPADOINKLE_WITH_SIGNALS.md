@@ -93,7 +93,7 @@ Out.Fn(s) : (s, List(U64), U64, Str -> s)         # handler
 Out.Reply(s) : (s, List(U64), U64 -> s)           # effect reply
 Out.Pred(s) : (s, List(U64), U64, Str -> Bool)    # remove_if
 Ctx.Act(s) : (s, List(U64), U64, Str, Ctx(s) => s)
-Attr(s) := [Static(Str, Str), Hole(U8, Str, Out.Text(s)),     # kind 11 attribute, 12 property, 13 boolean, 14 style
+Attr(s) := [Static(Str, Str), Hole(U8, Str, Out.Text(s)),     # kind 11 property, 12 live widget state, 13 flag, 14 style
 	On(Str, U8, [Pure(Out.Fn(s)), With(Ctx.Act(s))]), RemoveIf(Str, Out.Pred(s)),
 	OnList(Str, (Str, U64, List(s) -> List(s))), Select(Str)]
 Html(s) := [Text(Str), TextOf(Out.Text(s)), El(Str, List(Attr(s)), List(Html(s))), Each(Out.Keys(s), Html(s)),
@@ -117,6 +117,7 @@ Lens(s, a) := { get : s -> a, over : s, (a -> a) -> s }
 | Root model, not the part | Lifting composes `get` at build time. The host never sees lenses or part types |
 | `Env` index path, not keys | `List.get` and `List.update` are O(1). The host updates the env when items move |
 | Handler kinds are one `On(event, mode, Pure(f) or With(f))`. Hole kinds are one `Hole(kind, name, f)`. A boolean or `show` flag is a `Text` ("" is false), not a `Bool` function | Each `Attr` variant and each function type costs code in each lift instance and in each box worker (7.2) |
+| Hole kinds named by role: 11 property (HTML attribute), 12 live widget state (HTML property: the value of an input, written only when it differs), 13 flag (boolean attribute), 14 style | The same four kinds serve a frontend that is not HTML (`packages/ui`, docs/gpu/DESIGN.md). Hole kinds, `Sub` kinds and event names are a contract between a frontend and its platform; core only carries them. `View.render` is the canonical print of a view's tree: HTML for `Html` views |
 | `Attr` declared before `Html` | The compiler crashes when a nominal type refers to a later one that holds a boxed function (8, roc-lang/roc#12237) |
 
 ### 4.3 Lifting
@@ -280,7 +281,7 @@ Roc writes in place when the refcount is 1. 20,000 writes to a 100,000-element l
 | Handler | `on_click_with(\|s, ctx\| ...)`: reads the state, starts effects, returns the new state |
 | Reply | Each `Ctx` method takes a reply `X -> (s -> s)` with a fixed `X`. The host applies it to the state at reply time |
 | Type safety | Hosted functions are in `platforms/shpadoinkle/Host.roc`, which the platform does not expose. Only `Ctx(s)` calls them. A wrong reply type is a type error |
-| `Ctx(s)` | A record of three primitives (`packages/core/Ctx.roc:10`): `send!(effect, reply)` for all effects with a reply, `say!(kind, a, b)` for the effects without a reply, `send_task!` (5.3). `Ctx.Effect` (`:25`) names the effect, `Ctx.Payload` (`:36`) is the one reply record of all effects. The methods (`get!`, `now!`, ...) are package functions over these fields. The platform fills the record (`ctx_for`, `platforms/shpadoinkle/main.roc:73`); the package cannot import the platform. `Ctx.zoom` (`packages/core/Ctx.roc:146`) lifts the replies of `send!` and `send_task!` with the zoom of the handler. `say!` needs no lift
+| `Ctx(s)` | A record of four primitives (`packages/core/Ctx.roc:10`): `send!(effect, reply)` for all effects with a reply, `say!(kind, a, b)` for the effects without a reply, `send_task!` (5.3), and `start!(key, task)` for `Io` tasks (`ctx.run!`, `ctx.latest!`; docs/gpu/DESIGN.md 4.7; the block platform crashes on it: it does not run `Io` tasks yet). `Ctx.Effect` (`:25`) names the effect, `Ctx.Payload` (`:36`) is the one reply record of all effects. The methods (`get!`, `now!`, ...) are package functions over these fields. The platform fills the record (`ctx_for`, `platforms/shpadoinkle/main.roc:73`); the package cannot import the platform. `Ctx.zoom` (`packages/core/Ctx.roc:146`) lifts the replies of `send!` and `send_task!` with the zoom of the handler. `say!` needs no lift
 | Reply target | The reply carries the handle of the handler's scope block (item, `focus_keyed` scope or root; `scopeOf`, `host.zig:1146`), not of a `show` or `switch` part. The host finds the current env at reply time, so a moved item still gets its reply |
 | Removed block | The reply is dropped and freed (`stat_dropped`) |
 | Reply call | Each hosted function with a reply gets the same `Box(({ model, env, status, headers, body, time, value } -> Box(Model)))` (`platforms/shpadoinkle/Host.roc:14`). The platform makes it at one place (`main.roc:77`). The host fills the fields of the effect (`replyArg`, `host.zig:1296`) and calls it (`applyReply`, `host.zig:1302`) |
@@ -442,7 +443,7 @@ platform ""
 | `roc_drop_str`, `roc_drop_keys`, `roc_drop_model`, `roc_drop_hole` | Droppers. `roc_drop_hole` only makes glue emit `Template.Call` | `:129` (`drop_hole_for_host`) |
 | 14 hosted functions (5.1) and 2 experimental ones (5.3) | One for each JS feature; one `wait!` for all waits of a task | `platforms/shpadoinkle/Host.roc` (`http!` `:14`, `task!` `:51`, `wait!` `:55`) |
 
-Boxed functions in the ops take one record and consume it: `Template.Call(s) : { model : Box(s), env : List(U64), ev : Str, block : U32 }` (`platforms/shpadoinkle/Template.roc:17`).
+Boxed functions in the ops take one record and consume it: `Template.Call(s) : { model : Box(s), env : List(U64), ev : Str, block : U32 }` (`packages/core/Template.roc:17`).
 
 | Function | Type | Host call (`platforms/shpadoinkle/host/host.zig`) |
 |---|---|---|
@@ -457,7 +458,7 @@ Two builds of the host (`build.zig:64`): the check host (`debug = true`, `platfo
 
 ### 6.2 Template lowering (Roc) and compiler (Zig)
 
-`Template.lower` (`platforms/shpadoinkle/Template.roc:34`) walks the view one time and gives a flat list of ops in pre-order, `Template.Op` (`:31`): `{ code, n, a, b, text, keys, act, branch }`. Unused fields hold a shared stub. The walk is a loop with a stack of nodes to do (`lower_node`, `:59`), not a recursion: LLVM inlines the first level of a recursive function into its caller, so a recursive walk had two copies (TodoMVC -15.7 KB, 7.2). Each op is made by one function, `op_with` (`:53`), not by a record update of a stub op. The handler box is one function for both kinds (`act_box`, `:134`): it matches `Pure` or `With` inside the box.
+`Template.lower` (`packages/core/Template.roc:34`) walks the view one time and gives a flat list of ops in pre-order, `Template.Op` (`:31`): `{ code, n, a, b, text, keys, act, branch }`. Unused fields hold a shared stub. The walk is a loop with a stack of nodes to do (`lower_node`, `:59`), not a recursion: LLVM inlines the first level of a recursive function into its caller, so a recursive walk had two copies (TodoMVC -15.7 KB, 7.2). Each op is made by one function, `op_with` (`:53`), not by a record update of a stub op. The handler box is one function for both kinds (`act_box`, `:134`): it matches `Pure` or `With` inside the box.
 
 | Code | Op | Fields |
 |---|---|---|
@@ -859,7 +860,7 @@ Cost of the deep capture check (6.7): `stress_test` 13.0 s before, 12.8 s and 12
 |---|---|
 | `package/` | Shpadoinkle package: `Out`, `Lens`, `Ctx`, `Attr`, `Html`, `TestHost`, `Await`; `Cont` (Stage 1, Joy only). `core.roc`: header for the block platform; `main.roc`: header with `Cont` |
 | `tests/unit/TodoMvc.roc`, `tests/unit/CtxTyping.roc` | TodoMVC render-law and cost expects; `Ctx` typing check |
-| `platforms/shpadoinkle/` | `main.roc` (contract, `ctx_for`), `Template.roc` (lowering), `Host.roc` (hosted functions), `release.roc` (generated) |
+| `platforms/shpadoinkle/` | `main.roc` (contract, `ctx_for`), `Host.roc` (hosted functions), `release.roc` (generated) |
 | `platforms/shpadoinkle/law/check/`, `platforms/shpadoinkle/law/release/` | The `law` package: `Html.render`, or "" in a release build |
 | `platforms/shpadoinkle/host/` | `host.zig`, `compile.zig`, `keyed.zig`, `ops.zig`, `roc_platform_abi.zig` (generated) |
 | `platforms/shpadoinkle/www/` | `runtime.js`, `index.html`, `serve.mjs` (dev server with `/quote`, `/echo`, `/slow`, `/after/<ms>`, `POST /upload`, and `<!--ssr-->` pages) |

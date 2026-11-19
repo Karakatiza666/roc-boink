@@ -139,6 +139,14 @@ pub fn build(b: *std.Build) void {
     const roc_test_shp = b.addSystemCommand(&.{ roc, "test", "platforms/shpadoinkle/main.roc" });
     roc_test_shp.has_side_effects = true;
     test_step.dependOn(&roc_test_shp.step);
+    // All core expects (the ones above run only through the modules each imports).
+    const roc_test_core = b.addSystemCommand(&.{ roc, "test", "packages/core/main.roc" });
+    roc_test_core.has_side_effects = true;
+    test_step.dependOn(&roc_test_core.step);
+    // Task logic under `Io.scripted` (no host): build, run, compare with <name>.expected.
+    const scripted = b.addSystemCommand(&.{ "tests/desktop/scripted/run.sh", roc, "build/scripted" });
+    scripted.has_side_effects = true;
+    test_step.dependOn(&scripted.step);
     // Zig unit tests of the shared host code and the block host, on the build machine.
     const native = b.graph.host;
     const hostlib_native = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = native });
@@ -239,6 +247,8 @@ pub fn build(b: *std.Build) void {
 // block. DVUI is a lazy dependency (build.zig.zon): it is fetched only when a DVUI
 // step runs with -Ddesktop; the web steps never fetch it.
 //   zig build desktop-hello -Ddesktop   DVUI's testing backend: two frames, a click (phase 0)
+//   zig build desktop-test-net          completion queue, HTTP(S), WebSockets, stdio (phases 12-13,
+//                                       Zig side): unit tests, then wire tests on local servers
 //   zig build desktop-test-fiber        fibers, guard, canary, generic spawn ABI (phase 6):
 //                                       Zig unit tests (debug, safe), then the fiber
 //                                       test platform's modes at --opt speed and dev
@@ -351,6 +361,32 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
         }
     }
     fiber_step.dependOn(last);
+
+    // Phases 12-13 (Zig side): completion queue, HTTP, transports, WebSockets, stdio. No DVUI,
+    // no Roc. Unit tests, then the wire tests against local servers (tests/desktop/net/run.sh).
+    const net_step = b.step("desktop-test-net", "Completion queue, HTTP(S), WebSockets, stdio: unit tests and wire tests against local servers");
+    const net_mod = b.createModule(.{
+        .root_source_file = b.path("platforms/desktop/host/net.zig"),
+        .target = target,
+        .optimize = desktop_optimize,
+        .link_libc = true,
+    });
+    const net_unit = b.addRunArtifact(b.addTest(.{ .name = "net-unit", .root_module = net_mod }));
+    net_unit.has_side_effects = true;
+    const net_wire = b.addTest(.{ .name = "net-wire", .root_module = b.createModule(.{
+        .root_source_file = b.path("tests/desktop/net/net_test.zig"),
+        .target = target,
+        .optimize = desktop_optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "net", .module = net_mod }},
+    }) });
+    const net_run = b.addSystemCommand(&.{ "sh", "tests/desktop/net/run.sh" });
+    net_run.addArtifactArg(net_wire);
+    net_run.addFileInput(b.path("tests/desktop/net/servers.py"));
+    net_run.has_side_effects = true;
+    net_run.stdio = .inherit;
+    net_run.step.dependOn(&net_unit.step);
+    net_step.dependOn(&net_run.step);
 }
 // ================================================================ end desktop platform
 

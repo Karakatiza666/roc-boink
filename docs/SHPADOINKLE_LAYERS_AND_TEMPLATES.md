@@ -56,12 +56,12 @@ The layers are clean in idea. In the code, L2 and L3 are one module, and some L1
 | Coupling | Where | Effect |
 |---|---|---|
 | The core node union and the HTML combinators are one nominal type `Html(s)` with its methods | `packages/html/Html.roc:9` | L2 and L3 cannot be separate modules: Roc puts methods in the module of their type |
-| L1 op codes are L3 numbers: hole kinds 11 to 14, handler code `20 + mode` | `packages/core/Attr.roc:12`, `platforms/shpadoinkle/Template.roc:31`, `platforms/shpadoinkle/host/compile.zig:55` | A new hole kind changes three files |
+| L1 op codes are L3 numbers: hole kinds 11 to 14, handler code `20 + mode` | `packages/core/Attr.roc:12`, `packages/core/Template.roc:31`, `platforms/shpadoinkle/host/compile.zig:55` | A new hole kind changes three files |
 | `Ctx.Effect` lists the hosted functions of L1 | `packages/core/Ctx.roc:25` | A new platform effect changes the core |
 | The static render (the meaning) is in L3; L1 calls it through the `law` package | `packages/html/Html.roc:557`, `platforms/shpadoinkle/main.roc:108` | |
 | `TestHost` is a second copy of the L1 update rule, in Roc | `packages/core/TestHost.roc` (856 lines) | Two implementations of the refresh rules |
 | Event data formats of `runtime.js` are parsed in L3 | `key_event` `packages/html/Html.roc:623`, `file_info` `:634` | |
-| `Template.lower` (L1) walks the L2 node union | `platforms/shpadoinkle/Template.roc:59` | Correct place: L1 consumes L2 |
+| `Template.lower` (L1) walks the L2 node union | `packages/core/Template.roc:59` | Correct place: L1 consumes L2 |
 
 The view is built at compile time. A `dbg` at the start of the TodoMVC `view` prints during `roc check`, and the source lines of `examples/todomvc/app.roc` are 3,040 bytes of code in a debug build. So the tree of `Html.el` calls is static data, and a layer 4 gains nothing from "templates as strings". Only `switch` branches and `Template.lower` run at run time.
 
@@ -172,7 +172,7 @@ TodoMVC, debug build with the release platform, code by source file (`zig-out/sz
 | `Builtin` | 4,001 | |
 | App source | 3,040 | Hole and handler bodies |
 | `packages/core/Lens.roc` | 2,831 | `compose`, `read`, `modify` instances |
-| `platforms/shpadoinkle/Template.roc` | 2,072 | Lowering, box workers |
+| `packages/core/Template.roc` | 2,072 | Lowering, box workers |
 
 ### 5.3 Probe: lifting done in the source
 

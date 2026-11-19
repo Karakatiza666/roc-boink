@@ -102,7 +102,7 @@ html_url="$base/$(bundle "$stage/html" Html.roc)"
 platform() {
   local flavor=$1 dir="$stage/$1"
   mkdir -p "$dir/targets/wasm32" "$dir/www"
-  cp platforms/shpadoinkle/main.roc platforms/shpadoinkle/Host.roc platforms/shpadoinkle/Template.roc "$dir/"
+  cp platforms/shpadoinkle/main.roc platforms/shpadoinkle/Host.roc "$dir/"
   cp platforms/shpadoinkle/www/runtime.js "$dir/www/"
   replace "$dir/main.roc" 'core: "../../packages/core/main.roc"' "core: \"$core_url\""
   replace "$dir/main.roc" '		# The static render for the render law check. A release build replaces
@@ -119,7 +119,7 @@ platform() {
     cp platforms/shpadoinkle/law/check/Law.roc "$dir/"
   fi
   local name
-  name=$(bundle "$dir" Host.roc Template.roc Law.roc targets/wasm32/host.wasm www/runtime.js)
+  name=$(bundle "$dir" Host.roc Law.roc targets/wasm32/host.wasm www/runtime.js)
   printf '%s/%s\n' "$base" "$name"
 }
 platform_url=$(platform platform)

@@ -7,7 +7,8 @@ Out :: [].{
 	## Index path of the `each` items around a hole, outermost first.
 	Env : List(U64)
 
-	## Text of a text node, attribute, property, style, or `switch` key.
+	## Text of a text node, a hole of any kind (property, live widget state,
+	## flag, style), a `show` flag ("" is false), or a `switch` key.
 	Text(s) : (s, List(U64), U64 -> Str)
 
 	## Item keys of an `each`.

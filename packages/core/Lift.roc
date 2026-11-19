@@ -3,6 +3,7 @@ import Attr
 import Ctx
 import Lens
 import View
+import Io
 
 ## Typed lifting (liftC): a view of a part becomes a view of the whole model.
 ## Each part type gets one instance of `lift` (docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md, 5.2).
@@ -274,7 +275,7 @@ lift_act_with = |k, z|
 			env,
 			d,
 			|s1, part| {
-				a2 = k(part, env, d + z.step, ev, Ctx.zoom(ctx, |f| lift_reply(f, z)))
+				a2 = k(part, env, d + z.step, ev, Ctx.zoom(ctx, |f| lift_reply(f, z), |io| Io.zoom(io, z.get, z.over, d)))
 				(z.put)(s1, env, d, a2)
 			},
 		)
@@ -316,6 +317,7 @@ lift = |node, z|
 		Switch(k, branch) => Switch(lift_text(k, z), |key| lift(branch(key), z))
 		Keyed(key, c) => Keyed(key, lift(c, z))
 		Sub(kind, arg, a) => Sub(kind, arg, lift_attr(a, z))
+		Task(name, key, a) => Task(name, lift_text(key, z), lift_attr(a, z))
 	}
 
 expect {

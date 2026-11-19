@@ -1,5 +1,9 @@
 import Out
 import Attr
+import Ctx
+import Io
+import Lens
+import Remote
 
 ## A view: a template with holes that read the model. Build it one time.
 ## Its meaning is `render`: one model in, one page out.
@@ -35,8 +39,17 @@ View(s) := [
 	Keyed(Str, View(s)),
 
 	## A subscription: source kind, argument, handler (an `On` attribute).
-	## It runs while its block is mounted. Kinds: "every", "window", "key", "port", "url".
+	## It runs while its block is mounted. The kinds are a contract between a
+	## frontend and a platform, not a core rule; the `Html` frontend and the
+	## block platform use "every", "window", "key", "port", "url".
 	Sub(Str, Str, Attr(s)),
+
+	## A task node: name (for logs and `TestHost.tasks`), key hole, starter (an
+	## `On` with a `Ctx` handler that starts the task). The host calls the
+	## starter with the key as event data when the node mounts and when the
+	## key changes (after canceling the running task), and cancels the task
+	## when the node's block is freed. Like `Sub`, it is not a DOM node.
+	Task(Str, Out.Text(s), Attr(s)),
 ].{
 
 	## Static text.
@@ -51,6 +64,66 @@ View(s) := [
 	## puts them, so the templates, the static render and its parse agree.
 	el : Str, List(Attr(s)), List(View(s)) -> View(s)
 	el = |tag, attrs, children| El(tag, attrs, if tag == "table" table_rows(children) else children)
+
+	## An element with no HTML rule (no `tbody`): for frontends that are not HTML.
+	node : Str, List(Attr(s)), List(View(s)) -> View(s)
+	node = |tag, attrs, children| El(tag, attrs, children)
+
+	## A task that runs while this node is mounted, as a subscription does. It
+	## is canceled when the node goes: its `show`/`switch` part hides, its
+	## `each` item is removed, its window closes.
+	task : Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+	task = |name, task!| Task(
+		name,
+		|_, _, _| "",
+		On(
+			"task",
+			0,
+			With(
+				|s, _, _, _, ctx| {
+					ctx.run!(task!)
+					s
+				},
+			),
+		),
+	)
+
+	## A task with a key from the model. When `key(model)` changes, the
+	## running task is canceled and a new one starts with the new key: a
+	## cancellation by data (search as you type, a reload round, a per-row check).
+	task_of : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+	task_of = |key, task!| Task(
+		"",
+		View.str_fn(key),
+		On(
+			"task",
+			0,
+			With(
+				|s, _, _, k, ctx| {
+					ctx.run!(|io| task!(k, io))
+					s
+				},
+			),
+		),
+	)
+
+	## Keep the part behind `lens` loaded from `key(model)`: `Loading` when the
+	## key changes, then `Ready` or `Failed`. A stale load is canceled, so it
+	## never writes.
+	load : (s -> Str), Lens(s, Remote(a, [Canceled, ..e])), (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)
+	load = |key, lens, load!|
+		View.task_of(
+			key,
+			|k, io| {
+				io.write!(|m| lens.modify(m, |_| Loading))
+				match load!(k, io) {
+					Ok(v) => io.write!(|m| lens.modify(m, |_| Ready(v)))
+					Err(Canceled) => {}
+					Err(err) => io.write!(|m| lens.modify(m, |_| Failed(err)))
+				}
+				Ok({})
+			},
+		)
 
 	## Show `child` only when `f` is true.
 	show : (s -> Bool), View(s) -> View(s)
@@ -69,7 +142,9 @@ View(s) := [
 	flag_fn : (s -> Bool) -> Out.Text(s)
 	flag_fn = |f| |s, _, _| if f(s) "1" else ""
 
-	## Static backend: the reference meaning of a view.
+	## Static backend: the reference meaning of a view, and the canonical
+	## print of its tree (HTML for the views of the `Html` frontend). The
+	## render law compares a live tree with it.
 	render : View(s), s -> Str
 	render = |view, model| render_at(view, model, [])
 
@@ -131,7 +206,7 @@ is_blank : View(s) -> Bool
 is_blank = |node|
 	match node {
 		Text(t) => t.trim() == ""
-		Sub(_, _, _) => Bool.True
+		Sub(_, _, _) | Task(_, _, _) => Bool.True
 		_ => Bool.False
 	}
 
@@ -157,7 +232,7 @@ render_at = |node, model, env| {
 		Show(_, c) => if text != "" render_at(c, model, env) else ""
 		Switch(_, branch) => render_at(branch(text), model, env)
 		Keyed(_, c) => render_at(c, model, env)
-		Sub(_, _, _) => ""
+		Sub(_, _, _) | Task(_, _, _) => ""
 	}
 }
 
@@ -223,4 +298,10 @@ expect {
 	row = View.el("tr", [], [View.el("td", [], [View.text_of(|m| m)])])
 	view = View.el("table", [], [View.el("caption", [], []), View.text(" "), row, View.text(" "), View.show(|_| Bool.True, row), View.el("tfoot", [], [])])
 	View.render(view, "x") == "<table><caption></caption> <tbody><tr><td>x</td></tr> <tr><td>x</td></tr></tbody><tfoot></tfoot></table>"
+}
+
+# `node` has no HTML rule: the rows of a `table` node get no `tbody`.
+expect {
+	row = View.el("tr", [], [View.el("td", [], [View.text_of(|m| m)])])
+	View.render(View.node("table", [], [row]), "x") == "<table><tr><td>x</td></tr></table>"
 }

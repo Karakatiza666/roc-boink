@@ -1,5 +1,6 @@
 import Out
 import Await
+import Io
 
 ## The capability a handler gets to start effects (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 5.1).
 ## The field is the primitive of the platform: it takes an `Effect` and its
@@ -19,6 +20,10 @@ Ctx(s) := {
 	say! : U8, Str, Str => {},
 	# Experimental: a direct-style task (Await.roc).
 	send_task! : (Await => Out.Reply(s)) => {},
+
+	## Start a task owned by this handler's block, under a key ("" for none).
+	## The platform builds the task's `Io`; `zoom` lifts it to the part.
+	start! : Str, (Io(s) => {}) => {},
 }.{
 
 	## An effect with a reply, for the platform.
@@ -80,9 +85,22 @@ Ctx(s) := {
 	debounce! : Ctx(s), Str, U64, (s -> s) => {}
 	debounce! = |ctx, key, ms, reply| (ctx.send!)(Timer(key, ms), |_| to_fn(reply))
 
-	## Drop the waiting `debounce!` with this key.
+	## Cancel the task with this key in this key table (this item, or the
+	## top level), and drop the waiting `debounce!` with this key.
 	cancel! : Ctx(s), Str => {}
 	cancel! = |ctx, key| say!(ctx, 1, key, "")
+
+	## Start `task!` after this handler: it sees the handler's write. It is
+	## owned by this handler's block and ends at the latest when the block goes.
+	run! : Ctx(s), (Io(s) => Try({}, [Canceled, ..e])) => {}
+	run! = |ctx, task!| (ctx.start!)("", |io| finish!(io, task!(io)))
+
+	## Start `task!` under `key`. The running task with the same key in this
+	## key table (this item, or the top level) is canceled first: the latest
+	## wins. Search as you type, autosave, a restartable timer. Tasks share
+	## the table, so `io.latest!` and `ctx.latest!` with one key replace each other.
+	latest! : Ctx(s), Str, (Io(s) => Try({}, [Canceled, ..e])) => {}
+	latest! = |ctx, key, task!| (ctx.start!)(key, |io| finish!(io, task!(io)))
 
 	## Hash `bytes` with Web Crypto. `reply` gets the hash, or no bytes on failure.
 	digest! : Ctx(s), Ctx.Algorithm, List(U8), (List(U8) -> (s -> s)) => {}
@@ -139,16 +157,31 @@ Ctx(s) := {
 
 	## A Ctx with no host. It drops each request.
 	none : {} -> Ctx(s)
-	none = |{}| { send!: |_, _| {}, say!: |_, _, _| {}, send_task!: |_| {} }
+	none = |{}| { send!: |_, _| {}, say!: |_, _, _| {}, send_task!: |_| {}, start!: |_, _| {} }
 
-	## The Ctx of a part, made from the Ctx of the whole. `lift` lifts a reply.
-	zoom : Ctx(s), (Out.Reply(a) -> Out.Reply(s)) -> Ctx(a)
-	zoom = |ctx, lift| {
+	## The Ctx of a part, made from the Ctx of the whole. `lift` lifts a
+	## reply, `lift_io` the `Io` of a task it starts.
+	zoom : Ctx(s), (Out.Reply(a) -> Out.Reply(s)), (Io(s) -> Io(a)) -> Ctx(a)
+	zoom = |ctx, lift, lift_io| {
 		send!: |e, reply| (ctx.send!)(e, |p| lift(reply(p))),
 		say!: ctx.say!,
 		send_task!: |task!| (ctx.send_task!)(|aw| lift(task!(aw))),
+		start!: |key, task!| (ctx.start!)(key, |io| task!(lift_io(io))),
 	}
 }
+
+# The end of a task: `Canceled` is quiet, another error goes to standard error.
+finish! : Io(s), Try({}, [Canceled, ..e]) => {}
+finish! = |io, result|
+	match result {
+		Ok({}) => {}
+		Err(Canceled) => {}
+		Err(other) => {
+			# The host prints it to standard error with the task's path.
+			_ = io.op!(14, 0, Str.inspect(other), [])
+			{}
+		}
+	}
 
 # An effect without a reply.
 say! : Ctx(s), U8, Str, Str => {}

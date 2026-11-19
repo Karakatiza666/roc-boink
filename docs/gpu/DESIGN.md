@@ -1445,3 +1445,57 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
   apply; `model!`; `start!` = `runTask`), `Task` over JSPI tasks, `WebSocket` over the browser's, op 15 in
   `compile.zig`; `Html` re-exports `task`, `task_of`, `load`; extract the shared engine into
   `hostlib/engine/` behind the full web suite.
+
+---
+
+## Implementation notes
+
+Deviations and findings from implementing the phases. One entry per deviation.
+
+### Phase 1
+
+- **Glue not regenerated.** No checkout of the Roc source at nightly-2026-11-18-a520eed is on the machine;
+  the nearest (`roc-1115`) has a different `ZigGlue.roc` (new erased-callable fields, `RocOpaqueList`), so
+  its output must not replace the committed glue. Regenerating with it into `.tmp/` shows the type part is
+  unchanged by the move: the same `Template` struct and the same hashed record names
+  (`__AnonStruct_68bb6c7b15edbf44`, `b8e8ab7c4654697`, `64f74e7884c6c089`, `b2089083ec4d1f54`, the ones
+  `host.zig` uses). So `platforms/shpadoinkle/host/roc_platform_abi.zig` is kept as is.
+- `scripts/release.sh` no longer copies or bundles `Template.roc` with the platform; it ships in the core
+  bundle (all `packages/core/*.roc`).
+- Pre-existing, not caused by these phases: `examples/tasks.roc` and `tests/e2e/task_logic_test.roc`
+  crash the Roc compiler (SIGSEGV in `lambda_solve`, post-check) at `--opt=speed` and `--opt=dev`,
+  deterministically, on the unchanged tree too; `--opt=size` builds. So `zig build test` and `zig build
+  e2e-shp` fail at `apps` before and after. The phase runs used the steps' commands directly (the node
+  harnesses, and `scripts/e2e-shp.sh` with `build/speed/tasks.wasm` copied from the size build and a
+  build-then-exec `roc` shim for the inotify limit).
+
+### Phase 2
+
+- `View.node`, `Lens.local` and the `loc` rename as designed. C4 doc changes went into the doc comments
+  of `Attr.Hole`, `Attr.On`, `View.Sub`, `View.render`, `Out.Text` and into the type table and choice
+  table of section 4.2 of `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md`.
+
+### Phase 3
+
+- **Op 15 was in the attribute range.** The block compiler treats every code `>= 10` after an element as
+  an attribute, so a task node as an element's first child would have been eaten as an attribute
+  (silently, no rejection). Now codes 10 to 14 and 20 and up are attributes and 15 to 19 are nodes
+  (`compile.isAttr`, `Template.Op` doc). The desktop engine fork must use the same rule.
+- **Rejection by a pre-scan, not an error in `compile`.** An error union through the recursive compiler
+  cost the host 1,168 B in every app; `compile.hasTask` (one loop over the ops, before `compile`) costs
+  about 145 B. The host logs "task nodes need the desktop platform" and traps. `compile` itself treats op
+  15 as a node with no DOM output.
+- `tests/desktop/scripted/` programs have the header `app [main!] { core: "../../../packages/core/main.roc" }`
+  (the default Echo platform with a package works); `run.sh` builds each, runs it with a 60 s limit and
+  compares with `<name>.expected`. `zig build test` runs it and also `roc test packages/core/main.roc`
+  (the other `roc test` runs reach only the core modules they import).
+- **Exit criterion not met: size.** Growth per web app is +1.2 KB (no lifted part) to +7.1 KB (apps with
+  `each`/`focus` parts), sum +71 KB over 24 apps (table in the phase report). Measured causes (TodoMVC,
+  counter, experiments in `.tmp/exp/`): the `Io` lifter in `Lift.lift_act_with` (`Ctx.zoom`'s `start!`
+  closure calls `Io.zoom`): about 3.3 to 3.7 KB per app with lifted parts, emitted for every lift
+  instance whether or not a handler starts a task (even an `Io.zoom` that zooms only `model!` costs
+  1.3 KB); the `start!` field itself: 0.5 KB (counter) to 1.3 KB (TodoMVC); the `Task` arms: lowering
+  0.3 KB, `lift` 0.2 KB, render and the rest about 0.3 to 0.5 KB. The Roc compiler emits the body of
+  every closure that is built, also one that no code path calls, so "dead" task support costs code on
+  the web. Making `start!` cheaper within this design does not reach 0.5 KB: the cost is the typed part
+  `Io` of each lift instance. Open for a decision (see the phase report).

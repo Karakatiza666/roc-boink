@@ -54,6 +54,9 @@ Live(s) := [
 	LSwitch(Out.Text(s), (Str -> View(s)), List((Str, View(s))), Str, Live(s)),
 	LKeyed(Str, Live(s)),
 	LSub(Str, Str, Attr(s)),
+
+	## A task node: name, key hole, current key. The test host runs no task.
+	LTask(Str, Out.Text(s), Str),
 ]
 
 # A mounted element, as a selector sees it.
@@ -79,6 +82,12 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## The render law: the live DOM equals a static render of the model.
 	lawful : TestHost(s) -> Bool
 	lawful = |h| print(h.live) == View.render(h.view, h.model)
+
+	## The task nodes mounted now, in document order, as "name key" (a
+	## `task` has the key "", a `task_of` the name ""): which tasks this
+	## model runs, and with which keys.
+	tasks : TestHost(s) -> List(Str)
+	tasks = |h| task_list(h.live)
 
 	## Holes called in the last step.
 	evals : TestHost(s) -> U64
@@ -234,6 +243,7 @@ mount = |node, model, env, path, st|
 			(LKeyed(key, lc), st1)
 		}
 		Sub(kind, arg, k) => (LSub(kind, arg, k), st)
+		Task(name, key, _) => (LTask(name, key, Out.str(key, model, env)), { ..st, evals: st.evals + 1 })
 	}
 
 mount_each : Out.Keys(s), View(s), LSel(s), s, List(U64), List(Step), Stats -> (Live(s), Stats)
@@ -293,6 +303,7 @@ refresh : Live(s), s, List(U64), List(Step), List(Step), Write, Stats -> (Live(s
 refresh = |live, model, env, path, origin, w, st|
 	match live {
 		LText(_) | LSub(_, _, _) => (live, st)
+		LTask(name, f, _) => (LTask(name, f, Out.str(f, model, env)), { ..st, evals: st.evals + 1 })
 		LHole(f, old) => {
 			v = Out.str(f, model, env)
 			(LHole(f, v), again(st, v == old))
@@ -491,7 +502,18 @@ print = |live|
 		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, print(li)))
 		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, print(c)))
 		LSwitch(_, _, _, _, lc) | LKeyed(_, lc) => print(lc)
-		LSub(_, _, _) => ""
+		LSub(_, _, _) | LTask(_, _, _) => ""
+	}
+
+task_list : Live(s) -> List(Str)
+task_list = |live|
+	match live {
+		LTask(name, _, key) => ["${name} ${key}"]
+		LText(_) | LHole(_, _) | LSub(_, _, _) => []
+		LEl(_, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_list(c)))
+		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(task_list(li)))
+		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(task_list(c)))
+		LSwitch(_, _, _, _, lc) | LKeyed(_, lc) => task_list(lc)
 	}
 
 # ---- handlers and selectors ----
@@ -528,7 +550,7 @@ Walk(s) : { n : U64, out : List(Entry(s)) }
 walk : Live(s), List(U64), List(Step), List(Elem), Walk(s) -> Walk(s)
 walk = |live, env, path, chain, acc|
 	match live {
-		LText(_) | LHole(_, _) => acc
+		LText(_) | LHole(_, _) | LTask(_, _, _) => acc
 		LEl(tag, las, lcs) => {
 			me = chain.append(elem_of(tag, las))
 			own = las.keep_oks(
@@ -564,7 +586,7 @@ walk = |live, env, path, chain, acc|
 elems : Live(s), List(Elem) -> List(List(Elem))
 elems = |live, chain|
 	match live {
-		LText(_) | LHole(_, _) => []
+		LText(_) | LHole(_, _) | LTask(_, _, _) => []
 		LEl(tag, las, lcs) => {
 			me = chain.append(elem_of(tag, las))
 			lcs.fold([me], |acc, c| acc.concat(elems(c, me)))
@@ -676,3 +698,11 @@ refresh_all = |h, model, es| {
 	{ view: h.view, model, live, stats }
 }
 
+# Task nodes: which tasks a model runs, and their keys after a write.
+expect {
+	view : View({ q : Str, on : Bool })
+	view = View.el("div", [], [View.task_of(|m| m.q, |_, _| Ok({})), View.show(|m| m.on, View.task("sock", |_| Ok({})))])
+	h = TestHost.start(view, { q: "a", on: Bool.True })
+	h2 = h.write(|m| { ..m, q: "b", on: Bool.False })
+	h.tasks() == [" a", "sock "] and h2.tasks() == [" b"] and h2.lawful()
+}

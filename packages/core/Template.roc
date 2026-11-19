@@ -1,9 +1,9 @@
-import core.View
-import core.Lift
-import core.Out
-import core.Ctx
-import core.Attr
-import core.Lens
+import View
+import Lift
+import Out
+import Ctx
+import Attr
+import Lens
 
 ## Template lowering (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 8.2). It walks a
 ## view one time and gives a flat list of ops in pre-order. The host builds
@@ -23,13 +23,16 @@ Template(s) := { ops : List(Template.Op(s)) }.{
 	## the key, `branch` the template of a key), 7 keyed (`a` key), 8 subscription
 	## (`a` kind, `b` argument, `act`), 9 each with a watched hole (`keys`; `n` 0: `text`
 	## gives the selected key; `n` 1: `text` gives the fingerprint of the shared
-	## state of an `each_shared`). Attributes follow their element: 10 static
+	## state of an `each_shared`), 15 task node (`a` name, `text` gives the key,
+	## `act` starts the task with the key as event data; no DOM node, only the
+	## desktop platform runs it). Attributes follow their element: 10 static
 	## (`a` name, `b` value), 11 attribute, 12 property, 13 boolean (`text` gives
 	## "" for false), 14 style property, 20 handler (`a` event, `act`), 21 handler
 	## that writes the list around its item (`on_list`), 22 handler that changes
 	## no list (`on_at`), 23 handler that writes only the selection (`on_select`).
 	## Each, each with a watched hole, show and keyed have one child node after
-	## them. Fields an op does not use hold a stub.
+	## them. Codes 10 to 14 and 20 and up are attributes; 1 to 9 and 15 to 19
+	## are nodes. Fields an op does not use hold a stub.
 	Op(s) : { code : U8, n : U32, a : Str, b : Str, text : Box((Template.Call(s) -> Str)), keys : Box((Template.Call(s) -> List(Str))), act : Box((Template.Call(s) => Box(s))), branch : Box((Str -> Template(s))) }
 
 	## Lower a view. `ctx` gives the Ctx of a block handle.
@@ -99,6 +102,13 @@ lower_node = |root, ctx, st, acc0| {
 			Sub(kind, arg, a) => {
 				$acc = match a {
 					On(_, _, h) => $acc.append(op_with(8, kind, arg, { text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch }))
+					_ => $acc
+				}
+			}
+			# A task node is not a DOM node either: name, key hole, starter.
+			Task(name, key, a) => {
+				$acc = match a {
+					On(_, _, h) => $acc.append(op_with(15, name, "", { text: text_box(key), keys: st.keys, act: act_box(h, ctx), branch: st.branch }))
 					_ => $acc
 				}
 			}
@@ -232,4 +242,11 @@ expect {
 	view : View({ rows : List(Str) })
 	view = View.el("p", [On("click", 4, Pure(|m, _, _, _| m))], [Lift.each(rows, |r| r, View.el("b", [On("keydown", 4, Pure(|r, _, _, _| r))], []))])
 	codes(view) == [(1, 1, "p", ""), (24, 0, "click", ""), (4, 0, "", ""), (1, 0, "b", ""), (24, 0, "keydown", "")]
+}
+
+# A task node gives code 15 with its name; it has no child op.
+expect {
+	view : View({ q : Str })
+	view = View.el("p", [], [View.task("sock", |_| Ok({})), View.task_of(|m| m.q, |_, _| Ok({})), View.text("x")])
+	codes(view) == [(1, 3, "p", ""), (15, 0, "sock", ""), (15, 0, "", ""), (2, 0, "x", "")]
 }

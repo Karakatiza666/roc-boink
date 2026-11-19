@@ -22,14 +22,19 @@ Lens(s, a) := { get : s -> a, over : s, (a -> a) -> s }.{
 	shared : {} -> Lens({ shared : a, ..r }, a)
 	shared = |{}| { get: |m| m.shared, over: |m, f| { ..m, shared: f(m.shared) } }
 
+	## A lens to the `local` part of a `Shared` part: `io.focus(Lens.local({}))`
+	## writes a component's own state without `{ ..p, local: { ..p.local, .. } }`.
+	local : {} -> Lens(Lens.Shared(a, b), a)
+	local = |{}| { get: |p| p.local, over: |p, f| { ..p, local: f(p.local) } }
+
 	## A lens that pairs the part behind `local` with the shared state behind
 	## `shared`. The two must not overlap. A write through it writes both.
 	with_shared : Lens(s, a), Lens(s, b) -> Lens(s, Lens.Shared(a, b))
-	with_shared = |local, sh| {
-		get: |s| { local: (local.get)(s), shared: (sh.get)(s) },
+	with_shared = |loc, sh| {
+		get: |s| { local: (loc.get)(s), shared: (sh.get)(s) },
 		over: |s, f| {
-			p = f({ local: (local.get)(s), shared: (sh.get)(s) })
-			(sh.over)((local.over)(s, |_| p.local), |_| p.shared)
+			p = f({ local: (loc.get)(s), shared: (sh.get)(s) })
+			(sh.over)((loc.over)(s, |_| p.local), |_| p.shared)
 		},
 	}
 
@@ -54,4 +59,10 @@ expect {
 	l = Lens.with_shared(a, Lens.shared({}))
 	m2 = l.modify(m, |p| { local: p.local + 10, shared: { user: "ann" } })
 	l.read(m) == { local: 1, shared: { user: "" } } and m2 == { shared: { user: "ann" }, a: 11, b: 2 }
+}
+
+expect {
+	p = { local: { n: 1 }, shared: { user: "ann" } }
+	l = Lens.local({})
+	l.read(p) == { n: 1 } and l.modify(p, |a| { n: a.n + 1 }) == { local: { n: 2 }, shared: { user: "ann" } }
 }

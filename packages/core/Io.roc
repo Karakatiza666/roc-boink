@@ -1,0 +1,287 @@
+import Lens
+
+## The capability of a running task: a direct-style function that waits in
+## place, on its own fiber.
+##
+## A task is `Io(s) => Try({}, [Canceled, ..e])`. It never holds the model:
+## it changes it with `write!` (applied at once, shown in the next frame) and
+## reads it with `read!` or waits for it with `when!`. Every wait is a
+## cancellation point: once the task's owner (a view node, a handler's
+## block, a key, a scope) cancels it, the wait gives `Err(Canceled)` and `?`
+## unwinds the task. After that its writes, prints and starts are dropped,
+## so a stale task can never change the model. Only `defer!` writes survive.
+##
+## The four fields are what a platform implements. They are monomorphic on
+## purpose: a record field cannot be generic, so the generic combinators
+## (`spawn!`, `all!`, `race!`, `timeout!`, `scope!`) are in the platform's
+## `Task` module. The env (the index path of the `each` items around the
+## task) flows through `write!` and `model!`, so a moved item keeps its writes.
+Io(s) :: {
+	call! : U32, U64, Str, List(U8) => Io.Answer,
+	write! : U32, (s, List(U64) -> s) => {},
+	model! : {} => (s, List(U64)),
+	start! : Str, (Io(s) => {}) => {},
+}.{
+
+	## The answer of one host operation (`call!`): status, number, text, bytes.
+	## Status 2 means canceled for every kind that waits.
+	Answer : { status : U16, num : U64, text : Str, body : List(U8) }
+
+	Header : { name : Str, value : Str }
+
+	## Left out: `method` GET, no `headers`, no `body`, `timeout_ms` 30 s (0: none).
+	Request : { url : Str, method ?: Str, headers ?: List(Io.Header), body ?: List(U8), timeout_ms ?: U64 }
+
+	## A 4xx or 5xx is a response too.
+	Response : { status : U16, headers : List(Io.Header), body : List(U8) }
+
+	## The request did not complete (`Network`), or its timeout ran out.
+	HttpErr : [HttpErr([Timeout, Network(Str)]), Canceled]
+
+	## For platforms: an `Io` from its four primitives. `write!` gets a mode
+	## (0 now, 1 when the current scope ends) and a write of the part that also
+	## gets the env at the time it is applied; `model!` gives the part and the env.
+	new : {
+		call! : U32, U64, Str, List(U8) => Io.Answer,
+		write! : U32, (s, List(U64) -> s) => {},
+		model! : {} => (s, List(U64)),
+		start! : Str, (Io(s) => {}) => {},
+	} -> Io(s)
+	new = |r| { call!: r.call!, write!: r.write!, model!: r.model!, start!: r.start! }
+
+	## For core `Lift`: the `Io` of a part at depth `d`, from the `get` and
+	## `over` of a zoom (the same functions that lift holes and handlers).
+	zoom : Io(s), (s, List(U64), U64 -> a), (s, List(U64), U64, (a -> a) -> s), U64 -> Io(a)
+	zoom = |io, get, over, d| {
+		call!: io.call!,
+		write!: |mode, f| (io.write!)(mode, |s, env| over(s, env, d, |a| f(a, env))),
+		model!: |{}| {
+			(s, env) = (io.model!)({})
+			(get(s, env, d), env)
+		},
+		start!: |key, child!| (io.start!)(key, |c| child!(Io.zoom(c, get, over, d))),
+	}
+
+	# ------------------------------------------------------------ the model
+
+	## Change the model now. The next frame shows it. Dropped when this task
+	## was canceled, also when this very write made the task stale.
+	write! : Io(s), (s -> s) => {}
+	write! = |io, f| (io.write!)(0, |s, _| f(s))
+
+	## Apply `f` when the current scope ends, however it ends: it returns, it
+	## is canceled, or a task in it crashes. Dropped only when the part it
+	## writes is gone (its `each` item was removed). For the state that says
+	## "this is running" (a status, a slot, a badge), so a cancel never leaves
+	## it stale. Defers of one scope apply last first.
+	defer! : Io(s), (s -> s) => {}
+	defer! = |io, f| (io.write!)(1, |s, _| f(s))
+
+	## Read the model now through `f`. Keep what `f` gives, not the model.
+	read! : Io(s), (s -> a) => a
+	read! = |io, f| {
+		(s, _) = (io.model!)({})
+		f(s)
+	}
+
+	## Wait until `f` of the model is `Ok`, and give its value. Returns at once
+	## when it already is; else `f` runs again after each write to the model
+	## (level-triggered: it sees the model after a write, not every value in
+	## between). For a task that follows the model without being restarted:
+	## a socket that syncs its subscriptions, a scheduler that fills free
+	## slots, a submit that waits for checks.
+	when! : Io(s), (s -> Try(a, e)) => Try(a, [Canceled])
+	when! = |io, f| {
+		# A cancellation point and the turn budget even when `f` is `Ok` at
+		# once, so a loop whose write keeps its own condition true runs one
+		# turn per frame instead of freezing the UI.
+		io.yield!()?
+		var $got = io.read!(f)
+		while $got.is_err() {
+			if (io.call!)(13, 0, "", []).status == 2 {
+				return Err(Canceled)
+			}
+			$got = io.read!(f)
+		}
+		match $got {
+			Ok(a) => Ok(a)
+			Err(_) => Err(Canceled)
+		}
+	}
+
+	## The `Io` of a part: writes and reads go through `lens`. Inside an
+	## `each` item, use the item's own `Io` (the task node's), not a lens to
+	## a list index: an index lens writes the wrong row after a removal.
+	focus : Io(s), Lens(s, a) -> Io(a)
+	focus = |io, lens| Io.zoom(io, |s, _, _| lens.read(s), |s, _, _, f| lens.modify(s, f), 0)
+
+	# ------------------------------------------------------------ time
+
+	## Wait `ms` milliseconds.
+	sleep! : Io(s), U64 => Try({}, [Canceled])
+	sleep! = |io, ms| canceled_or_ok((io.call!)(2, ms, "", []))
+
+	## Let the frame render and the other tasks run, then go on. Returns at
+	## once while this loop turn has budget left. For a long computation.
+	yield! : Io(s) => Try({}, [Canceled])
+	yield! = |io| canceled_or_ok((io.call!)(3, 0, "", []))
+
+	## Milliseconds since the Unix epoch (virtual in the simulation host).
+	now! : Io(s) => I64
+	now! = |io| (io.call!)(5, 0, "", []).num.to_i64_wrap()
+
+	# ------------------------------------------------------------ HTTP
+
+	## Send a request and wait for the response. Canceling the task aborts
+	## the request.
+	request! : Io(s), Io.Request => Try(Io.Response, Io.HttpErr)
+	request! = |io, req| {
+		headers = req.?headers ?? []
+		head = Str.join_with(headers.map(|h| "${h.name}\t${h.value}"), "\n")
+		r = (io.call!)(1, req.?timeout_ms ?? 30_000, "${req.?method ?? "GET"} ${req.url}\n${head}", req.?body ?? [])
+		match r.status {
+			0 => Err(HttpErr(Network(r.text)))
+			1 => Err(HttpErr(Timeout))
+			2 => Err(Canceled)
+			status => Ok({ status, headers: header_list(r.text), body: r.body })
+		}
+	}
+
+	## GET `url`, the body as text. A status other than 2xx is `Status(code)`.
+	get_text! : Io(s), Str => Try(Str, [HttpErr([Timeout, Network(Str)]), Canceled, Status(U16), BadUtf8])
+	get_text! = |io, url| {
+		res = io.request!({ url: url })?
+		if res.status >= 200 and res.status < 300 {
+			Str.from_utf8(res.body).map_err(|_| BadUtf8)
+		} else {
+			Err(Status(res.status))
+		}
+	}
+
+	# ------------------------------------------------------------ stdio
+
+	## The next line of standard input, without its line end.
+	read_line! : Io(s) => Try(Str, [Eof, Canceled])
+	read_line! = |io| {
+		r = (io.call!)(10, 0, "", [])
+		match r.status {
+			2 => Err(Canceled)
+			0 => Err(Eof)
+			_ => Ok(r.text)
+		}
+	}
+
+	## Write `text` and a line end to standard output. Queued: it never
+	## waits, and lines keep their order. Dropped after cancel.
+	print! : Io(s), Str => {}
+	print! = |io, text| {
+		_ = (io.call!)(11, 1, text, [])
+		{}
+	}
+
+	## The same, to standard error.
+	eprint! : Io(s), Str => {}
+	eprint! = |io, text| {
+		_ = (io.call!)(11, 2, text, [])
+		{}
+	}
+
+	## Flush standard output and error, cancel every task, quit with `code`.
+	## For tool mode (a pipe in, a pipe out, a progress window).
+	exit! : Io(s), U8 => {}
+	exit! = |io, code| {
+		_ = (io.call!)(15, code.to_u64(), "", [])
+		{}
+	}
+
+	# ------------------------------------------------------------ more tasks
+
+	## Start `task!` beside this one. It belongs to the owner of this task's
+	## tree (the view node's block, or the handler's block), not to this task:
+	## it keeps running after this task ends. Fire and forget.
+	run! : Io(s), (Io(s) => Try({}, [Canceled, ..e])) => {}
+	run! = |io, task!| (io.start!)("", |c| finish!(c, task!(c)))
+
+	## Start `task!` under `key`, owned as `run!`. The task with the same key
+	## in the same key table (this item, or the top level) is canceled first:
+	## the latest wins. Handlers (`ctx.latest!`) share that table.
+	latest! : Io(s), Str, (Io(s) => Try({}, [Canceled, ..e])) => {}
+	latest! = |io, key, task!| (io.start!)(key, |c| finish!(c, task!(c)))
+
+	## Cancel the task with this key in this key table, if it runs.
+	cancel! : Io(s), Str => {}
+	cancel! = |io, key| {
+		_ = (io.call!)(12, 0, key, [])
+		{}
+	}
+
+	# ------------------------------------------------------------ tests
+
+	## For tests, with no host: HTTP answers from `script` (first entry with
+	## the method and URL; `Network("no script entry")` when none), sleeps and
+	## yields return at once, `read!` sees `model`, writes are dropped, a
+	## `when!` that is not true at once gives `Canceled` (no writes happen),
+	## started tasks do not run, `Task` combinators run their children in order.
+	scripted : s, List({ method : Str, url : Str, status : U16, body : Str }) -> Io(s)
+	scripted = |model, script| {
+		call!: |kind, _, text, _|
+			if kind == 1 {
+				first = text.split_on("\n").first() ?? ""
+				match script.find_first(|e| "${e.method} ${e.url}" == first) {
+					Ok(e) => { status: e.status, num: 0, text: "", body: e.body.to_utf8() }
+					Err(_) => { status: 0, num: 0, text: "no script entry", body: [] }
+				}
+			} else if kind == 0 {
+				{ status: 7, num: 0, text: "", body: [] }
+			} else if kind == 10 {
+				{ status: 0, num: 0, text: "", body: [] }
+			} else if kind == 13 {
+				{ status: 2, num: 0, text: "", body: [] }
+			} else {
+				{ status: 200, num: 0, text: "", body: [] }
+			},
+		write!: |_, _| {},
+		model!: |{}| (model, []),
+		start!: |_, _| {},
+	}
+
+	## For platforms: one host operation by kind (`call!`).
+	op! : Io(s), U32, U64, Str, List(U8) => Io.Answer
+	op! = |io, kind, n, text, bytes| (io.call!)(kind, n, text, bytes)
+
+	## For platforms: a write that also gets the env, to apply an `Out.Reply`.
+	write_at! : Io(s), (s, List(U64) -> s) => {}
+	write_at! = |io, f| (io.write!)(0, f)
+
+	## For platforms: True when this `Io` is `scripted` (combinators then run
+	## children in order on the caller's stack).
+	is_scripted! : Io(s) => Bool
+	is_scripted! = |io| (io.call!)(0, 0, "", []).status == 7
+}
+
+# The end of a task. `Canceled` is the normal end of a canceled task; another
+# error goes to standard error with its value (the host adds the task path).
+finish! : Io(s), Try({}, [Canceled, ..e]) => {}
+finish! = |io, result|
+	match result {
+		Ok({}) => {}
+		Err(Canceled) => {}
+		Err(other) => {
+			# The host prints it to standard error with the task's path.
+			_ = (io.call!)(14, 0, Str.inspect(other), [])
+			{}
+		}
+	}
+
+canceled_or_ok : Io.Answer -> Try({}, [Canceled])
+canceled_or_ok = |r| if (r.status == 2) Err(Canceled) else Ok({})
+
+header_list : Str -> List({ name : Str, value : Str })
+header_list = |text|
+	text.split_on("\n").keep_oks(
+		|line|
+			match line.split_first("\t") {
+				Ok({ before, after }) => Ok({ name: before, value: after })
+				Err(e) => Err(e)
+			},
+	)
