@@ -254,6 +254,11 @@ pub fn build(b: *std.Build) void {
 //   zig build desktop-test-fiber        fibers, guard, canary, generic spawn ABI (phase 6):
 //                                       Zig unit tests (debug, safe), then the fiber
 //                                       test platform's modes at --opt speed and dev
+//   zig build desktop-check             the Roc side (phase 4): `roc check` of every
+//                                       examples/desktop/*.roc (no warnings), `roc test` of
+//                                       packages/dvui, tests/unit/desktop, the platform, examples
+//   zig build desktop-smoke             native link smoke (phase 5), no DVUI: counter.roc's
+//                                       op list against tests/desktop/smoke/counter.ops
 // Options: -Ddesktop, -Ddesktop-optimize (Zig host: debug, safe, fast, small; default safe),
 // -Ddesktop-tsan (desktop-test-net under ThreadSanitizer, DESIGN.md 8.4).
 
@@ -262,6 +267,40 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     const desktop_optimize = b.option(std.builtin.OptimizeMode, "desktop-optimize", "Optimize mode of the desktop host (debug, safe, fast, small; default safe)") orelse .safe;
     const desktop_tsan = b.option(bool, "desktop-tsan", "Build desktop-test-net with ThreadSanitizer") orelse false;
     const target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu });
+
+    // Phase 4: the Roc side. No Zig, no DVUI.
+    const check_run = b.addSystemCommand(&.{ "tests/desktop/check.sh", roc });
+    check_run.has_side_effects = true;
+    b.step("desktop-check", "roc check and roc test of the desktop Roc side (examples, packages/dvui, tests/unit/desktop, the platform), examples built at --opt=speed").dependOn(&check_run.step);
+
+    // Phase 5: native link smoke. No DVUI: the host prints the counter's template ops,
+    // its hole values and its render, and checks that no Roc allocation is live at exit.
+    // One build per Roc --opt, each compared with the same golden file.
+    const smoke_step = b.step("desktop-smoke", "Link examples/desktop/counter.roc with the desktop host; compare its op list with tests/desktop/smoke/counter.ops");
+    var smoke_last: *std.Build.Step = smoke_step;
+    for ([_][]const u8{ "speed", "dev", "size" }) |opt| {
+        const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+        build_app.addFileArg(b.path("examples/desktop/counter.roc"));
+        for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        build_app.has_side_effects = true;
+        const host_mod = b.createModule(.{
+            .root_source_file = b.path("platforms/desktop/host/main.zig"),
+            .target = target,
+            .optimize = desktop_optimize,
+            .link_libc = true,
+        });
+        host_mod.addObjectFile(app_a);
+        const exe = b.addExecutable(.{ .name = b.fmt("counter-smoke-{s}", .{opt}), .root_module = host_mod });
+        const run = b.addSystemCommand(&.{ "sh", "-c", "timeout 60 \"$1\" --smoke > \"$3\"; c=$?; diff -u \"$2\" \"$3\" || exit 1; exit $c", "sh" });
+        run.addArtifactArg(exe);
+        run.addFileArg(b.path("tests/desktop/smoke/counter.ops"));
+        _ = run.addOutputFileArg("counter.ops");
+        run.has_side_effects = true;
+        if (smoke_last != smoke_step) run.step.dependOn(smoke_last);
+        smoke_last = &run.step;
+    }
+    smoke_step.dependOn(smoke_last);
 
     // Phase 0: a headless DVUI frame.
     const hello_step = b.step("desktop-hello", "DVUI on its testing backend: two frames and a click (needs -Ddesktop)");

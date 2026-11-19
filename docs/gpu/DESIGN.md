@@ -1610,3 +1610,78 @@ the budget is on the size table, and `Await` is experimental (JSPI).
   operation through `Await`) pass; Joy node harnesses 443 pass; browser suite 38/39 (`task_logic_test`
   is the known compiler crash at `--opt=speed`, unchanged); the 8 design apps, `uitests` and the 6
   `webapps` in `.tmp/design/` check clean on the updated stubs.
+
+### Phase 4
+
+- **Files.** `packages/dvui/{main.roc, Dvui.roc}` (the `Ui` stub renamed: module `Dvui`, release name
+  `shpadoinkle-dvui`, apps `import dvui.Dvui`); `platforms/desktop/{main.roc, Host.roc, Task.roc,
+  WebSocket.roc}` (roc-websocket 0.0.7 by its release URL, checked against `roc-websocket/README.md`);
+  `examples/desktop/` (the 11 apps of section 10); `tests/unit/desktop/{main.roc, Counter.roc, Todos.roc,
+  Form.roc}` (the round-2 probes on `Dvui`); `tests/desktop/check.sh` and the `desktop-check` step.
+- **`TestHost.tasks` expects live in the apps, not in `tests/unit/desktop/`.** A package cannot import an
+  app, and a copy of a view would drift. `roc test examples/desktop/<app>.roc` runs an app's expects
+  (the platform's hosted functions are never called by them), so `dashboard`, `search`, `uploads`,
+  `checks`, `chat` and `ticker` carry expects on their real views (which tasks a model runs, with which
+  keys, after a click, an input, a blur or a write). `tests/unit/desktop/` has the Counter, Todos and
+  Form probes (vocabulary, hole counts). `counter`, `todos` and `signup` are the probes as apps.
+- **Arguments.** `init!` gets the command-line arguments after the program name, joined by newlines.
+  Each network app takes its base URL from the first one (`arg_or`, default the public example host):
+  `dashboard` `<base>/<region>`, `search` `<base>/?q=`, `signup` and `checks` `<base>/signup` and
+  `<base>/validate/<field>`, `uploads` `<base>/f<n>`, `chat` `<base>/api/history` and the sockets on the
+  same host (`ws_base`: `https:` to `wss:`, `http:` to `ws:`), `ticker` `<base>/<exchange>` (and its
+  `/ws`, `/snapshot`) when an argument is given. Where a task's `Io` is a row (`uploads`, `checks`), the
+  URL is stored in the row at creation: the item's `Io` cannot read the root model.
+- Every app's root is a `Dvui.window` (the stubs of rounds 2 and 3 had a bare `column`); test selectors
+  (`Dvui.id`, `Dvui.class`) were added where expects need them.
+- **Stub bug fixed:** `WebSocket.check` read `clean` as `r.body == [1]`; the body is `[clean, by]`
+  (5.3), so a clean close was reported unclean. Now `r.body.get(0) == Ok(1)`; expects added in
+  `WebSocket.roc`.
+- **Compiler bug: an `expect` in `platforms/desktop/main.roc` makes `roc test` crash** (SIGTRAP, no
+  message), even `expect no_payload(7).status == 7`; expects in the platform's other modules run. The
+  block platform's `main.roc` has none either. So `main.roc` has no expects (`le_bytes` is covered by
+  the core `Io` answer expects through `Io.of_task`).
+- `desktop-check` also builds every example with `roc build --target=x64glibc --opt=speed` (into
+  `build/desktop-check/`): lambda-set specialization is where the compiler crashed on this platform
+  (phase 5 notes), and `roc check` does not reach it.
+- Results: `roc check` of the 11 examples: no errors, no warnings; `roc test`: `packages/dvui` 36
+  pass (18 `Dvui` expects, the rest core), `tests/unit/desktop` 44 (7 probe expects), platform 27
+  (2 `WebSocket`), the six apps with expects 47 or 48 each; all 11 examples build at `--opt=speed`,
+  `dev` and `size`. `zig build desktop-check`: 27 s.
+
+### Phase 5
+
+- **Files.** `platforms/desktop/host/roc_platform_abi.zig` (glue), `roc.zig` (allocator, live counter,
+  guard hooks, `RocHost`, `callErased`, the `Glue` that `sched.Sched` takes), `hosted.zig` (a stub for
+  each of the 13 hosted symbols: `guard.enterHost()`, then a fatal exit with the symbol's name),
+  `main.zig` (smoke mode); `tests/desktop/smoke/counter.ops`; step `desktop-smoke`.
+- **Glue** generated with `roc glue <roc-norm9>/src/glue/src/ZigGlue.roc` (no checkout at a520eed;
+  the same generator as `tests/desktop/fiberpf/glue`, see `impl-notes-host.md`). Names the host uses:
+  op record `__AnonStruct_abc85d7b07eebe63` (88 bytes: `a`, `act`, `b`, `branch`, `keys`, `text`, `n`,
+  `code`), call argument `__AnonStruct_68bb6c7b15edbf44` (64 bytes: `env`, `ev`, `model`, `block`),
+  `Host.call!`/`Host.ws!` answer `__AnonStruct_9106d6e78a7e5106`. Regenerate after any change of a
+  hosted or provided signature.
+- **Three compiler crashes, worked around in the platform's Roc** (nightly-2026-11-18-a520eed, `roc
+  build --target=x64glibc`; `roc check` and `roc test` pass on all of them):
+  1. A closure local to `send_effect!` that captures `reply` (`write_reply! = |io, p| ...`) and is
+     called inside the task box: every app crashed at every `--opt` (SIGTRAP at dev and size, SIGSEGV
+     in post-check `monotype` at speed). Now a top-level `write_reply!(io, reply, p)`.
+  2. `await_for` built `io = io_for(block)` and called `io.op!`/`io.now!` in its `Await` closure:
+     SIGSEGV in `monotype` at `--opt=speed`. It now calls `Host.call!` directly (same kinds).
+  3. `Task.race!` over a list of two *different* closures (as `timeout!` did): SIGSEGV in post-check
+     `lir_gen` at `--opt=speed` (`dashboard`). `timeout!` is now two `spawn!`s and `first_of!`. An app
+     that calls `race!` (or `all!`) with closures of different lambda sets still hits it: **open**,
+     needs a minimal report upstream. `all!` over `list.map(|x| |c| ...)` (one lambda) is fine.
+- **Smoke output** (`<app> --smoke [args]`): one line per op, `code n "a" "b"`, indented by tree depth;
+  a hole outside an `each` item is called once with the init model and prints ` = "value"` (text,
+  attribute, show, switch); an `each` prints its keys; a switch's branch for its key prints below it;
+  then `render "<static render>"` and `live <n>` after the template, the render and the model are
+  dropped (exit 1 when `n` is not 0). Handlers and subscriptions are not called. The counter's golden
+  has the `text_of` hole `= "0"` and `live 0`.
+- `desktop-smoke` builds the counter at `--opt=speed`, `dev` and `size` and compares each with the one
+  golden: all three equal, 0 live. Host link: 11 to 12 s each (ReleaseSafe, 460 MB max RSS). The same
+  host run by hand on `todos`, `search` and `uploads` (built by `desktop-check`) also ends with `live 0`.
+- `zig build test` (web side) after both phases: 92 of 97 steps succeed; the one failure is the known
+  compiler crash on `examples/tasks.roc` at `--opt=speed` (`lambda_solve`, phase 1 notes), which also
+  skips the Joy node harnesses that depend on `apps`. Core 76, `tests/unit` 60, block platform 25,
+  scripted `ctxtask`/`tasktest`/`whentest`, Zig unit tests and node harnesses 15/15 pass. No core,
+  `packages/html` or block-platform file was changed in phases 4 and 5.

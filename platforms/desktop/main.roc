@@ -1,0 +1,230 @@
+## The desktop platform (layer 1, docs/gpu/DESIGN.md): a native Linux app
+## that renders its `View` with DVUI and runs `Io` tasks on fibers. The app
+## contract is the block platform's: `init!` gets the command-line arguments
+## (joined by newlines) and a `Ctx`, `view` is built once.
+## Release name `shpadoinkle-desktop`; apps import it as `pf`.
+platform ""
+	requires {
+		[Model : model] for init! : Str, Ctx(Model) => Model,
+		view : View(Model)
+	}
+	exposes [Task, WebSocket]
+	packages {
+		# The core package (layer 2). Apps add this same path (or the same URL
+		# in a release), so the app, `packages/dvui` and the platform see one
+		# nominal `View`, `Ctx` and `Io`.
+		core: "../../packages/core/main.roc",
+		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
+		# and the rest). Apps that name `Ws.*` types add the same URL.
+		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst",
+		# The Roc nightly that this platform is built and tested with.
+		roc: "nightly-2026-11-18-a520eed",
+	}
+	provides {
+		"roc_drop_hole": drop_hole_for_host,
+		"roc_drop_keys": drop_keys_for_host,
+		"roc_drop_model": drop_model_for_host,
+		"roc_drop_str": drop_str_for_host,
+		"roc_init": init_for_host!,
+		"roc_render": render_for_host,
+		"roc_view": view_for_host,
+	}
+	hosted {
+		"roc_call": Host.call!,
+		"roc_cancel_key": Host.cancel_key!,
+		"roc_env": Host.env!,
+		"roc_first": Host.first!,
+		"roc_join": Host.join!,
+		"roc_model": Host.model!,
+		"roc_scope_close": Host.scope_close!,
+		"roc_scope_open": Host.scope_open!,
+		"roc_spawn": Host.spawn!,
+		"roc_start": Host.start!,
+		"roc_take": Host.take!,
+		"roc_write": Host.write!,
+		"roc_ws": Host.ws!,
+	}
+	targets: {
+		inputs_dir: "targets/",
+		x64glibc: {
+			inputs: [app],
+			output: Archive,
+		},
+	}
+
+import core.View
+import core.Io
+import core.Ctx
+import core.Out
+import core.Await
+import core.Template
+import Host
+import Task
+import WebSocket
+
+init_for_host! : Str => Box(Model)
+init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
+
+view_for_host : {} -> Template(Model)
+view_for_host = |{}| Template.lower(view, ctx_for)
+
+render_for_host : Box(Model) -> Str
+render_for_host = |b| View.render(view, Box.unbox(b))
+
+# The `Io` of a task whose writes and reads go through `block`: the root
+# model, with the env of the block at the time of each write and read.
+io_for : U32 -> Io(Model)
+io_for = |block|
+	Io.new({
+		call!: |k, n, t, b| Host.call!(k, n, t, b),
+		write!: |mode, f| Host.write!(block, mode, Box.box(|{ model, env }| Box.box(f(Box.unbox(model), env)))),
+		model!: |{}| (Box.unbox(Host.model!(block)), Host.env!(block)),
+		start!: |key, task!| Host.start!(block, key, Box.box(|{}| task!(io_for(block)))),
+	})
+
+# The Ctx of a block. On this platform every reply effect is a task: an HTTP
+# reply is a request in a task that writes the reply, a timer is a sleep, a
+# debounce is a sleep under its key (so `ctx.cancel!` reaches both). The host
+# has one async mechanism. `Io` tasks (`ctx.run!`, task nodes) are `Task`s:
+# core builds their `Io` from `await_for` and `access!` (`Io.of_task`).
+ctx_for : U32 -> Ctx(Model)
+ctx_for = |block| {
+	send!: |q|
+		match q {
+			Reply(e, reply) => send_effect!(block, e, reply)
+			Task(task!) =>
+				Host.start!(
+					block,
+					"",
+					Box.box(
+						|{}| {
+							# The end write (the identity for an `Io` task).
+							reply = task!(await_for(block))
+							Host.write!(block, 0, Box.box(|{ model, env }| Box.box(reply(Box.unbox(model), env, 0.U64))))
+						},
+					),
+				)
+		},
+	say!: |kind, a, _|
+		match kind {
+			1 => Host.cancel_key!(block, a)
+			2 => {
+				_ = Host.call!(11, 2, a, [])
+				{}
+			}
+			# Navigation, ports and modals have no desktop meaning.
+			_ => {}
+		},
+	# Mode 0 now, 1 at the end of the scope, 2 a read only. The env is for
+	# the parts (`Ctx.zoom`); the root model needs none.
+	access!: |_, mode, r| {
+		if mode < 2 {
+			Host.write!(block, mode, Box.box(|{ model, env }| Box.box(r(Box.unbox(model), env, 0.U64))))
+		}
+		Box.unbox(Host.model!(block))
+	},
+}
+
+send_effect! : U32, Ctx.Effect, (Ctx.Payload -> Out.Reply(Model)) => {}
+send_effect! = |block, e, reply| {
+	start! = |key, task!| Host.start!(block, key, Box.box(|{}| task!(io_for(block))))
+	match e {
+		Http(method, url, headers, body, timeout_ms) =>
+			start!(
+				"",
+				|io| {
+					r = io.request!({ url, method, headers, body, timeout_ms })
+					p = match r {
+						Ok(res) => { status: res.status, headers: res.headers, body: res.body, time: 0, value: "" }
+						Err(HttpErr(Timeout)) => no_payload(1)
+						Err(_) => no_payload(0)
+					}
+					write_reply!(io, reply, p)
+				},
+			)
+		Timer(key, ms) =>
+			start!(
+				key,
+				|io| {
+					match io.sleep!(ms) {
+						Ok({}) => write_reply!(io, reply, { ..no_payload(200), time: io.now!() })
+						Err(Canceled) => {}
+					}
+				},
+			)
+		Digest(alg, bytes) =>
+			start!("", |io| write_reply!(io, reply, { ..no_payload(200), body: io.op!(16, 0, alg, bytes).body }))
+		# No browser file ids and no URL on the desktop.
+		HttpFile(_, _, _, _) | DigestFile(_, _) => start!("", |io| write_reply!(io, reply, no_payload(0)))
+		Url => start!("", |io| write_reply!(io, reply, no_payload(200)))
+	}
+}
+
+# Write the reply of an effect, as the block platform applies a reply. A
+# top-level function, not a closure in `send_effect!`: a local closure that
+# captures `reply` and runs inside the task box crashes the compiler
+# (nightly-2026-11-18, `roc build`, post-check; docs/gpu/DESIGN.md, phase 5 notes).
+write_reply! : Io(Model), (Ctx.Payload -> Out.Reply(Model)), Ctx.Payload => {}
+write_reply! = |io, reply, p| io.write_at!(|m, env| reply(p)(m, env, 0.U64))
+
+no_payload : U16 -> Ctx.Payload
+no_payload = |status| { status, headers: [], body: [], time: 0, value: "" }
+
+# The `Await` of a direct-style task of `block`: the experimental `Await`
+# kinds (core/Await.roc) over the task kinds; kind 99 the env of the block;
+# kind 100 + k the `Io.call!` kind k, packed for `Io.of_task` (body, text,
+# num in 8 bytes, text length in 4 bytes, little endian). It calls the host
+# directly, not through `io_for(block)`: that `Io` here crashes the compiler at
+# `--opt=speed` (nightly-2026-11-18, post-check monotype; DESIGN.md phase 5 notes).
+await_for : U32 -> Await
+await_for = |block|
+	Await.new(
+		|kind, n, a, b, c|
+			if kind == 99 {
+				{ status: 200, body: Host.env!(block).fold([], |acc, i| acc.concat(le_bytes(i, 8))) }
+			} else if kind >= 100 {
+				r = Host.call!(kind - 100, n, a, c)
+				text = r.text.to_utf8()
+				{ status: r.status, body: r.body.concat(text).concat(le_bytes(r.num, 8)).concat(le_bytes(text.len(), 4)) }
+			} else {
+				match kind {
+					1 => {
+						r = Host.call!(1, 0, "${a} ${b}\n", c)
+						{ status: if (r.status == 2) 0 else r.status, body: r.body }
+					}
+					2 => {
+						_ = Host.call!(2, n, "", [])
+						{ status: 200, body: [] }
+					}
+					3 => { status: 200, body: Host.call!(16, 0, a, c).body }
+					5 => { status: 200, body: Host.call!(5, 0, "", []).num.to_i64_wrap().to_str().to_utf8() }
+					_ => { status: 0, body: [] }
+				}
+			},
+	)
+
+# The `n` low bytes of `x`, little endian.
+le_bytes : U64, U64 -> List(U8)
+le_bytes = |x, n| {
+	var $out = []
+	var $v = x
+	var $i = 0
+	while $i < n {
+		$out = $out.append(($v % 256).to_u8_wrap())
+		$v = $v // 256
+		$i = $i + 1
+	}
+	$out
+}
+
+drop_str_for_host : Str -> {}
+drop_str_for_host = |_| {}
+
+drop_keys_for_host : List(Str) -> {}
+drop_keys_for_host = |_| {}
+
+drop_model_for_host : Box(Model) -> {}
+drop_model_for_host = |_| {}
+
+drop_hole_for_host : Box((Template.Call(Model) -> Str)) -> {}
+drop_hole_for_host = |_| {}

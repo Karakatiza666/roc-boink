@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# The Roc side of the desktop platform (docs/gpu/DESIGN.md phase 4): `roc check` of
+# every examples/desktop/*.roc (a warning fails it: roc exits 2), then `roc test` of
+# packages/dvui, tests/unit/desktop, the platform, and every example with expects
+# (their `TestHost.tasks` expects), then `roc build --target=x64glibc --opt=speed` of
+# every example to build/desktop-check/<name>.a (lambda-set specialization is where
+# the compiler has crashed on this platform). Usage: check.sh <roc>. Run from the
+# repo root. Each command gets 300 s.
+set -u
+roc=$1
+fail=0
+n=0
+run() {
+  local log
+  if log=$(timeout 300 "$@" 2>&1); then
+    LAST=$(printf '%s\n' "$log" | tail -n 1)
+    return 0
+  fi
+  printf '%s\n' "$log" | tail -n 40 >&2
+  echo "desktop-check: failed: $*" >&2
+  fail=1
+  return 1
+}
+for src in examples/desktop/*.roc; do
+  run "$roc" check --no-cache "$src" && n=$((n + 1))
+done
+echo "desktop-check: $n examples check clean"
+for t in packages/dvui/main.roc tests/unit/desktop/main.roc platforms/desktop/main.roc $(grep -l '^expect' examples/desktop/*.roc); do
+  run "$roc" test "$t" && echo "desktop-check: $t: $LAST"
+done
+mkdir -p build/desktop-check
+n=0
+for src in examples/desktop/*.roc; do
+  run "$roc" build --no-cache --target=x64glibc --opt=speed "--output=build/desktop-check/$(basename "$src" .roc).a" "$src" && n=$((n + 1))
+done
+echo "desktop-check: $n examples build at --opt=speed"
+exit $fail
