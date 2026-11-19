@@ -78,7 +78,9 @@ const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
 
 /// Built with DVUI: the root module (`main_dvui.zig`) declares `use_dvui`.
-pub const use_dvui = @hasDecl(@import("root"), "use_dvui");
+/// Phase 14: only on DVUI's testing backend; the window host (SDL3) runs scripts on the
+/// engine alone (its own scripted input is `loop.zig`'s).
+pub const use_dvui = if (@hasDecl(@import("root"), "use_dvui")) @import("dvui").backend.kind == .testing else false;
 const dvui = if (use_dvui) @import("dvui") else struct {};
 const walk = if (use_dvui) @import("walk.zig") else struct {};
 
@@ -522,6 +524,25 @@ const Run = struct {
 
 /// Run script `path` on the linked app. Exit code 0 when every step passed and no
 /// Roc allocation is live at the end.
+const host_main = @import("main.zig");
+
+/// Phase 13: after a `real` script the IO threads (HTTP pool, stdio, WebSocket IO threads)
+/// have ended and the fds are those of the start (pool threads end a little after their
+/// pool's deinit: up to 3 s).
+fn exitIoCheck(r: *Run, fds0: usize) void {
+    var threads = host_main.countDir("/proc/self/task");
+    var fds = host_main.countDir("/proc/self/fd");
+    var waited: usize = 0;
+    while ((threads > 1 or fds != fds0) and waited < 300) : (waited += 1) {
+        const ts = linux.timespec{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
+        _ = linux.nanosleep(&ts, null);
+        threads = host_main.countDir("/proc/self/task");
+        fds = host_main.countDir("/proc/self/fd");
+    }
+    std.debug.print("[host] exit check: threads {d}, fds {d} (start {d})\n", .{ threads, fds, fds0 });
+    if (threads != 1 or fds != fds0) r.fail("IO threads or fds left at exit: threads {d}, fds {d} (start {d})", .{ threads, fds, fds0 });
+}
+
 pub fn run(path: []const u8) u8 {
     defer flush();
     const src = readFile(path) orelse {
@@ -531,6 +552,8 @@ pub fn run(path: []const u8) u8 {
     defer gpa.free(src);
     var tree = Tree.init(gpa) catch roc.guard.fatal("out of memory");
     var r = Run{ .tree = &tree, .dir = std.fs.path.dirname(path) orelse "." };
+    // Phase 13: a `real` script must give back its IO threads and fds.
+    const fds0 = host_main.countDir("/proc/self/fd");
 
     // The flags: an `args` first line, else "".
     var flags: []const u8 = "";
@@ -584,8 +607,10 @@ pub fn run(path: []const u8) u8 {
     tasks.takeTrace(&out);
     // Phase 11 (R14): abandoned tasks leak what their dead frames held.
     const abandoned = tasks.abandoned();
+    const was_real = tasks.mode == .real;
     E.deinit();
     tasks.deinit();
+    if (was_real) exitIoCheck(&r, fds0);
     if (use_dvui) Dv.close(&r);
     hosted.dropStarted();
     const tree_live = tree.liveCount();

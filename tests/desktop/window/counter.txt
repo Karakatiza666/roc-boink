@@ -1,0 +1,23 @@
+# examples/desktop/counter.roc in a real window (phase 14): the steps of
+# tests/desktop/scripts/counter.txt as real DVUI events between real frames, with
+# the same dispatch log; the law after every turn and handler; idle CPU; a
+# screenshot; the window closed as a window manager closes it (exit code 0).
+expect text label "0"
+expect title "Counter"
+click button#inc
+expect dispatched "click button#inc"
+click button#inc
+click button#dec
+expect dispatched "click button#dec"
+expect text label "1"
+click #dec
+click #dec
+click #dec
+expect text label "-2"
+expect count button 2
+expect law
+screenshot "@SCREENS@/counter.png"
+idle 3000
+click button#inc
+expect text label "-1"
+close

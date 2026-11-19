@@ -267,6 +267,10 @@ pub fn build(b: *std.Build) void {
 //                                       in the simulation host, golden task traces, seeds 0 to 20
 //   zig build desktop-test-dvui -Ddesktop   the same scripts through the DVUI walk and
 //                                       dispatch on DVUI's testing backend, plus textsync (phase 8)
+//   zig build desktop-run -Ddesktop -Dapp=examples/desktop/todos.roc [-- args]
+//                                       one app in a real window (SDL3, phase 14)
+//   zig build desktop-test-window -Ddesktop   counter, todos, dashboard in windows with
+//                                       scripted input (tests/desktop/window/, phase 14)
 // Options: -Ddesktop, -Ddesktop-optimize (Zig host: debug, safe, fast, small; default safe),
 // -Ddesktop-tsan (desktop-test-net under ThreadSanitizer, DESIGN.md 8.4).
 
@@ -298,6 +302,7 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
             .optimize = desktop_optimize,
             .link_libc = true,
         });
+        addTls(b, host_mod);
         host_mod.addObjectFile(app_a);
         const exe = b.addExecutable(.{ .name = b.fmt("counter-smoke-{s}", .{opt}), .root_module = host_mod });
         const run = b.addSystemCommand(&.{ "sh", "-c", "timeout 60 \"$1\" --smoke > \"$3\"; c=$?; diff -u \"$2\" \"$3\" || exit 1; exit $c", "sh" });
@@ -475,6 +480,7 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
         .optimize = desktop_optimize,
         .link_libc = true,
     }) });
+    addTls(b, host_obj.root_module);
     const engine_apps = [_]struct { name: []const u8, src: []const u8 }{
         .{ .name = "counter", .src = "examples/desktop/counter.roc" },
         .{ .name = "todos", .src = "examples/desktop/todos.roc" },
@@ -522,6 +528,18 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     // against the local servers: tool-mode apps with `--run`, scripts with `real`
     // (tests/desktop/real/run.sh).
     addDesktopTestReal(b, roc, target, desktop_optimize);
+
+    // Phase 14: the real window loop (DVUI's SDL3 backend; loop.zig). `desktop-run`
+    // builds one app (`-Dapp=examples/desktop/todos.roc`, arguments after `--`) to
+    // zig-out/desktop/<name> and runs it in a window; `desktop-test-window` runs counter,
+    // todos and dashboard with scripted input under X11 (and counter once on Wayland).
+    addDesktopWindow(b, roc, desktop, target, desktop_optimize);
+}
+
+/// Phase 13: the desktop host's WebSockets (`ws.zig`, `transport.zig`) import the
+/// `tls_records` package (a path dependency, never fetched).
+fn addTls(b: *std.Build, m: *std.Build.Module) void {
+    m.addImport("tls_records", b.dependency("tls_records", .{}).module("tls_records"));
 }
 
 fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
@@ -532,6 +550,7 @@ fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.Resolved
         .optimize = optimize,
         .link_libc = true,
     }) });
+    addTls(b, host_obj.root_module);
     // The order run.sh takes them in.
     const apps = [_]struct { name: []const u8, src: []const u8 }{
         .{ .name = "stdio", .src = "examples/desktop/stdio.roc" },
@@ -542,6 +561,10 @@ fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.Resolved
         .{ .name = "checks", .src = "examples/desktop/checks.roc" },
         .{ .name = "signup", .src = "examples/desktop/signup.roc" },
         .{ .name = "tool", .src = "tests/desktop/apps/tool.roc" },
+        // Phase 13: WebSockets (ws:// and wss://) against servers.py's scripted peers.
+        .{ .name = "chat", .src = "examples/desktop/chat.roc" },
+        .{ .name = "ticker", .src = "examples/desktop/ticker.roc" },
+        .{ .name = "wsprobe", .src = "tests/desktop/apps/wsprobe.roc" },
     };
     const run = b.addSystemCommand(&.{ "sh", "tests/desktop/real/run.sh" });
     var last: *std.Build.Step = &host_obj.step;
@@ -559,7 +582,7 @@ fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.Resolved
         link.addFileArg(host_obj.getEmittedBin());
         link.addFileArg(app_a);
     }
-    for ([_][]const u8{ "run.sh", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "dashboard.txt", "search.txt", "uploads.txt", "checks.txt", "signup.txt" }) |f|
+    for ([_][]const u8{ "run.sh", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "dashboard.txt", "search.txt", "uploads.txt", "checks.txt", "signup.txt", "ws_routes.json", "chat.txt", "ticker.txt", "wsprobe.expected" }) |f|
         run.addFileInput(b.path(b.fmt("tests/desktop/real/{s}", .{f})));
     run.addFileInput(b.path("tests/desktop/net/servers.py"));
     run.has_side_effects = true;
@@ -581,6 +604,7 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
         .optimize = optimize,
         .link_libc = true,
     }) });
+    addTls(b, host_obj.root_module);
     const apps = [_]struct { name: []const u8, src: []const u8 }{
         .{ .name = "rules", .src = "tests/desktop/apps/rules.roc" },
         .{ .name = "search", .src = "examples/desktop/search.roc" },
@@ -593,6 +617,9 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
         .{ .name = "dashboard", .src = "examples/desktop/dashboard.roc" },
         .{ .name = "uploads", .src = "examples/desktop/uploads.roc" },
         .{ .name = "checks", .src = "examples/desktop/checks.roc" },
+        // Phase 13: WebSockets against the scripted peer.
+        .{ .name = "chat", .src = "examples/desktop/chat.roc" },
+        .{ .name = "ticker", .src = "examples/desktop/ticker.roc" },
     };
     var last: *std.Build.Step = &unit.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {
@@ -643,6 +670,7 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
         .link_libc = true,
         .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_testing") }},
     }) });
+    addTls(b, host_lib.root_module);
     const apps = [_]struct { name: []const u8, src: []const u8 }{
         .{ .name = "counter", .src = "examples/desktop/counter.roc" },
         .{ .name = "todos", .src = "examples/desktop/todos.roc" },
@@ -678,6 +706,98 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
         }
     }
     step.dependOn(last);
+}
+/// The window host: `main_dvui.zig` on DVUI's SDL3 backend, compiled once into a static
+/// library (stb_truetype fonts, as the testing build: all of DVUI's C code is inside it);
+/// SDL3 (built from source by DVUI's dependency) is linked as its own static library.
+fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const run_step = b.step("desktop-run", "Build one desktop app with the window host and run it in a window: -Dapp=examples/desktop/todos.roc [-- args] (needs -Ddesktop)");
+    const test_step = b.step("desktop-test-window", "The real window loop: counter, todos and dashboard with scripted input under X11, counter on Wayland; dispatch logs, law, idle CPU, screenshots in .tmp/screens (needs -Ddesktop and a display)");
+    const app_opt = b.option([]const u8, "app", "desktop-run: the app's .roc file (default examples/desktop/counter.roc)") orelse "examples/desktop/counter.roc";
+    if (!desktop) {
+        run_step.dependOn(&b.addFail("desktop-run needs DVUI: pass -Ddesktop").step);
+        test_step.dependOn(&b.addFail("desktop-test-window needs DVUI: pass -Ddesktop").step);
+        return;
+    }
+    const dvui_dep = b.lazyDependency("dvui", .{
+        .target = target,
+        .optimize = optimize,
+        .backend = .sdl3,
+        .freetype = false,
+        .@"tree-sitter" = false,
+        .@"tiny-file-dialogs" = false,
+        .accesskit = .off,
+    }) orelse return;
+    const host_lib = b.addLibrary(.{ .linkage = .static, .name = "desktop-host-window", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/desktop/host/main_dvui.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_sdl3") }},
+    }) });
+    addTls(b, host_lib.root_module);
+    // The SDL3 library the backend module links (a static library is not merged into ours).
+    var sdl_lib: ?*std.Build.Step.Compile = null;
+    for (dvui_dep.module("sdl3").link_objects.items) |lo| switch (lo) {
+        .other_step => |cs| sdl_lib = cs,
+        else => {},
+    };
+    const sdl = sdl_lib orelse @panic("DVUI's sdl3 module links no SDL3 library");
+
+    const App = struct { name: []const u8, src: []const u8 };
+    const link = struct {
+        fn app(bb: *std.Build, r: []const u8, a: App, lib: *std.Build.Step.Compile, s: *std.Build.Step.Compile, after: ?*std.Build.Step) struct { exe: std.Build.LazyPath, build: *std.Build.Step } {
+            const build_app = bb.addSystemCommand(&.{ r, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
+            const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+            build_app.addFileArg(bb.path(a.src));
+            for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(bb.path(bb.fmt("platforms/desktop/{s}", .{f})));
+            build_app.has_side_effects = true;
+            // One Roc build at a time (memory), after the host library.
+            build_app.step.dependOn(after orelse &lib.step);
+            const cc = bb.addSystemCommand(&.{ bb.graph.zig_exe, "cc", "-o" });
+            const exe = cc.addOutputFileArg(a.name);
+            cc.addFileArg(lib.getEmittedBin());
+            cc.addFileArg(app_a);
+            cc.addFileArg(s.getEmittedBin());
+            cc.addArgs(&.{ "-lm", "-ldl", "-lpthread" });
+            return .{ .exe = exe, .build = &build_app.step };
+        }
+    };
+
+    // desktop-run: one app, installed, then run (arguments after `--`).
+    {
+        const name = std.fs.path.stem(app_opt);
+        const l = link.app(b, roc, .{ .name = name, .src = app_opt }, host_lib, sdl, null);
+        const install = b.addInstallFileWithDir(l.exe, .{ .custom = "desktop" }, name);
+        const run = b.addSystemCommand(&.{"env"});
+        run.addFileArg(l.exe);
+        run.step.dependOn(&install.step);
+        run.addPassthruArgs();
+        run.has_side_effects = true;
+        run.stdio = .inherit;
+        run_step.dependOn(&run.step);
+    }
+
+    // desktop-test-window: tests/desktop/window/run.sh with the linked apps.
+    const apps = [_]App{
+        .{ .name = "counter", .src = "examples/desktop/counter.roc" },
+        .{ .name = "todos", .src = "examples/desktop/todos.roc" },
+        .{ .name = "dashboard", .src = "examples/desktop/dashboard.roc" },
+    };
+    const run = b.addSystemCommand(&.{ "sh", "tests/desktop/window/run.sh" });
+    var last: ?*std.Build.Step = null;
+    for (apps) |a| {
+        const l = link.app(b, roc, a, host_lib, sdl, last);
+        last = l.build;
+        run.addFileArg(l.exe);
+    }
+    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch" }) |f|
+        run.addFileInput(b.path(b.fmt("tests/desktop/window/{s}", .{f})));
+    run.addFileInput(b.path("tests/desktop/net/servers.py"));
+    run.addFileInput(b.path("tests/desktop/real/routes.json"));
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    test_step.dependOn(&run.step);
 }
 // ================================================================ end desktop platform
 

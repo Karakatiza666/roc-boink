@@ -18,11 +18,14 @@
 //! `roc_scope_close` are real (scopes and children, `tasks.zig`). Every hosted
 //! function calls `enter()`: the canary, the `in_host` mark, then the watchdog and
 //! the busy detector (R15), which may abandon the running task before any host
-//! state is touched. `roc_ws` (phase 13) is still a stub.
+//! state is touched.
 //!
 //! Phase 12: the same functions in the real host (`tasks.mode == .real`: wall clock,
 //! HTTP, stdio). `roc_call` hands its arguments over as `tasks.Args`, so a kind that
 //! waits can drop them before it parks.
+//!
+//! Phase 13: `roc_ws` is real (`tasks.wsCall`: `ws.zig` in the real host, a scripted
+//! peer in the simulation).
 const std = @import("std");
 const roc = @import("roc.zig");
 const tasks = @import("tasks.zig");
@@ -138,6 +141,10 @@ export fn roc_write(block: u32, mode: u32, write: abi.RocErasedCallable) callcon
     tasks.write(block, mode, write);
 }
 export fn roc_ws(kind: u32, conn: u64, num: u64, bytes: abi.RocListWith(u8, false)) callconv(.c) Answer {
-    _ = .{ kind, conn, num, bytes };
-    missing("roc_ws");
+    enter();
+    defer guard.leaveHost();
+    // As `roc_call`: a kind that waits (connect, receive) drops `bytes` before it parks.
+    var args = tasks.Args{ .text_ = abi.RocStr.empty(), .body_ = bytes };
+    defer args.release();
+    return tasks.wsCall(kind, conn, num, &args);
 }

@@ -3,7 +3,7 @@
 # HTTP pool, stdin and stdout threads, the completion queue) against the local servers
 # of tests/desktop/net/servers.py, plain and TLS, with the routes of routes.json.
 #
-#   run.sh STDIO LINES DASHBOARD SEARCH UPLOADS CHECKS SIGNUP TOOL   (linked app binaries)
+#   run.sh STDIO LINES DASHBOARD SEARCH UPLOADS CHECKS SIGNUP TOOL CHAT TICKER WSPROBE   (linked app binaries)
 #
 # - stdio.roc and lines.roc as CLI programs (`--run`, no window): stdin from a file,
 #   stdout compared with the golden (base URLs replaced by @BASE@/@SBASE@), exit code
@@ -17,6 +17,15 @@
 # - Canceling in flight: the server counts the requests whose client went away; the
 #   dashboard run must abort exactly 3 (asia's timeout, Reload mid-round, the exit),
 #   checks 1 (typing cancels a check in its request), uploads 1 (Cancel all).
+# - chat and ticker (phase 13): driver scripts against servers.py in ws mode with the
+#   scripted peers of ws_routes.json (HTTP routes on the same port), over ws:// and
+#   wss://; after both, the server's /wsstats must list exactly the Close codes the apps
+#   sent: 1001 for every socket whose scope ended (kraken turned off, and each socket at
+#   the exit), nothing for the sockets the server closed. Each script run ends with
+#   0 live allocations, 0 tasks, one thread and the fds of the start.
+# - tests/desktop/apps/wsprobe.roc (`--run`, ws:// and wss://): every WebSocket kind
+#   against the echo path, stdout compared with wsprobe.expected; its close!(1000) and
+#   two scope ends (1001) show in /wsstats too.
 # Every process has a time limit; the servers are killed at the end.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -24,7 +33,7 @@ ROOT=$(cd "$HERE/../../.." && pwd)
 DIR=$ROOT/.tmp/real-test.$$
 mkdir -p "$DIR" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
-STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8
+STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8 CHAT=$9 TICKER=${10} WSPROBE=${11}
 PIDS=""
 cleanup() {
 	for p in $PIDS; do kill "$p" 2>/dev/null; done
@@ -42,7 +51,11 @@ timeout 300 python3 -I "$SERVERS" http "$DIR/http.port" --routes "$HERE/routes.j
 PIDS="$PIDS $!"
 timeout 300 python3 -I "$SERVERS" http "$DIR/https.port" "$DIR/cert.pem" "$DIR/key.pem" --routes "$HERE/routes.json" &
 PIDS="$PIDS $!"
-for f in http https; do
+timeout 300 python3 -I "$SERVERS" ws "$DIR/ws.port" --routes "$HERE/ws_routes.json" &
+PIDS="$PIDS $!"
+timeout 300 python3 -I "$SERVERS" ws "$DIR/wss.port" "$DIR/cert.pem" "$DIR/key.pem" --routes "$HERE/ws_routes.json" &
+PIDS="$PIDS $!"
+for f in http https ws wss; do
 	i=0
 	while [ ! -f "$DIR/$f.port" ]; do
 		i=$((i + 1))
@@ -52,6 +65,8 @@ for f in http https; do
 done
 BASE=http://127.0.0.1:$(cat "$DIR/http.port")
 SBASE=https://127.0.0.1:$(cat "$DIR/https.port")
+WSBASE=http://127.0.0.1:$(cat "$DIR/ws.port")
+WSSBASE=https://127.0.0.1:$(cat "$DIR/wss.port")
 export SHP_CA_FILE="$DIR/cert.pem"
 
 fails=0
@@ -152,6 +167,65 @@ a0=$(aborted)
 script checks "$CHECKS"
 expect_aborts checks "$a0" 1
 script signup "$SIGNUP"
+
+# Phase 13: WebSockets. A script with @WSBASE@ replaced by BASE (http: ws://, https: wss://).
+wsscript() { # name exe base tag
+	sed -e "s#@WSBASE@#$3#g" "$HERE/$1.txt" > "$DIR/$1-$4.txt"
+	t0=$(date +%s%N)
+	timeout 60 "$2" --script "$DIR/$1-$4.txt" > "$DIR/$1-$4.out" 2> "$DIR/$1-$4.err"
+	code=$?
+	t1=$(date +%s%N)
+	if [ $code -ne 0 ]; then
+		bad "$1 ($4): script exit code $code"
+		tail -20 "$DIR/$1-$4.out"
+		head -20 "$DIR/$1-$4.err"
+	else
+		echo "[real] $1 ($4): $(tail -1 "$DIR/$1-$4.out"); $(grep '^\[host\] exit check' "$DIR/$1-$4.err" | sed 's/^\[host\] //') ($(( (t1 - t0) / 1000000 )) ms)"
+	fi
+}
+
+# The Close codes the server received, sorted (it records them after the closing handshake).
+wsstats() { # base
+	python3 -I -c 'import sys, urllib.request, ssl; c = ssl.create_default_context(cafile=sys.argv[2]); print("".join(sorted(urllib.request.urlopen(sys.argv[1] + "/wsstats", timeout=5, context=c if sys.argv[1].startswith("https") else None).read().decode().splitlines(True))), end="")' "$1" "$DIR/cert.pem"
+}
+
+WANT_CLOSES='/c/ws/chat 1001
+/c/ws/presence 1001
+/echo 1000
+/echo 1001
+/echo 1001
+/t/binance/ws 1001
+/t/coinbase/ws 1001
+/t/kraken/ws 1001
+/t/kraken/ws 1001'
+for tls in plain tls; do
+	if [ $tls = plain ]; then base=$WSBASE; else base=$WSSBASE; fi
+	wsscript chat "$CHAT" "$base" $tls
+	wsscript ticker "$TICKER" "$base" $tls
+	t0=$(date +%s%N)
+	wsurl=$(echo "$base" | sed -e 's#^http:#ws:#' -e 's#^https:#wss:#')
+	SHP_CHECK=1 timeout 60 "$WSPROBE" --run "$wsurl" > "$DIR/wsprobe-$tls.out" 2> "$DIR/wsprobe-$tls.err"
+	code=$?
+	t1=$(date +%s%N)
+	if [ $code -ne 0 ]; then
+		bad "wsprobe ($tls): exit code $code"
+		cat "$DIR/wsprobe-$tls.out" "$DIR/wsprobe-$tls.err" | head -30
+	elif ! cmp -s "$DIR/wsprobe-$tls.out" "$HERE/wsprobe.expected"; then
+		bad "wsprobe ($tls): standard output differs"
+		diff "$HERE/wsprobe.expected" "$DIR/wsprobe-$tls.out"
+	else
+		echo "[real] wsprobe --run ($tls): output equals the golden, exit 0, $(( (t1 - t0) / 1000000 )) ms"
+		grep '^\[host\] exit check' "$DIR/wsprobe-$tls.err" | sed 's/^/[real]   /'
+	fi
+	sleep 0.3
+	got=$(wsstats "$base")
+	if [ "$got" != "$WANT_CLOSES" ]; then
+		bad "ws ($tls): the server saw these Close codes:"
+		echo "$got"
+	else
+		echo "[real] ws ($tls): the server saw 1001 from every socket whose scope ended (kraken off, wsprobe's two scopes, 5 at the exits), wsprobe's 1000, none from the sockets it closed"
+	fi
+done
 
 if [ $fails -ne 0 ]; then
 	echo "[real] $fails failure(s)"

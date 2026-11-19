@@ -1,0 +1,16 @@
+protocol chat
+text a
+binary [1, 2, 3]
+receive_within: timed out
+canceled receive: Err(TimedOut)
+text late
+buffered 0
+ping and pong ok
+long ping: Err(ControlTooLong(126))
+close 1005: Err(InvalidClose("this close code may not be sent"))
+after close: Err(Closed({ by: Us, clean: True, code: 1000, reason: "done" }))
+send after close: Err(Closed({ by: Us, clean: True, code: 1000, reason: "done" }))
+too large: Err(TooLarge(11))
+refused: Err(Refused("HTTP 403 Forbidden"))
+scope ended
+done

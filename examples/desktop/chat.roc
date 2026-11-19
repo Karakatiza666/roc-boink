@@ -55,24 +55,32 @@ ws_base = |http|
 
 ## Keep a socket open. `session!` runs while it is connected and gives how
 ## the connection ended. Reconnects after 0.5 s, doubling up to 30 s.
-## Ends only when canceled (its view node goes, or the app quits).
+## Ends only when canceled (its view node goes, or the app quits). One scope
+## per connection: the connection (and whatever `session!` spawns) ends with it.
 keep_open! : Io(Model), Str, (Model, Link -> Model), (Io(Model), WebSocket.Conn => WebSocket.Error) => Try({}, [Canceled])
 keep_open! = |io, path, set_link, session!| {
 	url = "${ws_base(io.read!(|m| m.api))}${path}"
 	var $backoff = 500.U64
 	while Bool.True {
-		match WebSocket.connect!(io, { url: url }) {
-			Ok(opened) => {
+		ended = Task.scope!(
+			io,
+			|s|
+				match WebSocket.connect!(s, { url: url }) {
+					Ok(opened) => {
+						s.write!(|m| set_link(m, Online(opened.conn)))
+						e = session!(s, opened.conn)
+						s.write!(|m| set_link(m, Offline))
+						Ended(e)
+					}
+					Err(e) => NotOpened(e)
+				},
+		)
+		match ended {
+			Ended(Canceled) | NotOpened(Canceled) => return Err(Canceled)
+			Ended(_) => {
 				$backoff = 500
-				io.write!(|m| set_link(m, Online(opened.conn)))
-				ended = session!(io, opened.conn)
-				io.write!(|m| set_link(m, Offline))
-				if ended == Canceled {
-					return Err(Canceled)
-				}
 			}
-			Err(Canceled) => return Err(Canceled)
-			Err(_) => {}
+			NotOpened(_) => {}
 		}
 		io.sleep!($backoff)?
 		$backoff = ($backoff * 2).min(30_000)

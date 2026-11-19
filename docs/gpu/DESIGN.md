@@ -2224,3 +2224,219 @@ nothing filed yet). Numbers are that file's.
   DVUI's wait time)) and set `real.queue.waker` to `dvui.refresh` (both need a small public API in `tasks.zig`); wake `when!` (private `afterWrite`) when a
   handler moved the epoch (as `afterEvent` does); do not end on `idle` (close the window ends:
   `exit` code 0). The law per turn stays debug-only (`setCheckLaw`).
+
+### Phase 13
+
+- **Files.** `tasks.zig` (a "WebSockets" section at the end: `wsCall` for kinds 20 to 28 on
+  both hosts, the scripted peer of the simulation, `releaseConn`; small hooks: `Pending`
+  kinds `.ws_connect`/`.ws_receive`, `stopWs` first in `stopIo`, the abort of a connect
+  whose wait was canceled or whose task went, `expect conns` in `until`), `sched.zig`
+  (`Scope.conns`, `addConn`, the `release_conn` hook; 1 new unit test), `hosted.zig`
+  (`roc_ws` is real), `script.zig` (after a `real` script: threads back to 1 and the fds of
+  the start, up to 3 s, else the run fails), `main.zig` (`countDir` is `pub`), `build.zig`
+  (`addTls`: every host module imports `tls_records`; chat and ticker in
+  `desktop-test-sched`; chat, ticker and `wsprobe` in `desktop-test-real`),
+  `tests/desktop/net/servers.py` (ws mode with `--routes`: plain HTTP routes on the ws port,
+  scripted peers, `/wsstats`), `examples/desktop/chat.roc` (see below). Tests:
+  `tests/desktop/sched/{chat,ticker}.txt` + goldens, `tests/desktop/real/{chat,ticker}.txt`,
+  `ws_routes.json`, `wsprobe.expected`, `tests/desktop/apps/wsprobe.roc`. `ws.zig`,
+  `transport.zig`, `tls-records` and `WebSocket.roc` are used unchanged.
+- **Ownership.** A connect that succeeds adds the connection to the innermost scope of the
+  running task (`sched.addConn`). Closing a scope releases its connections (last first)
+  **after its children have ended and before its defers**, so a helper child that sends
+  is gone before the Close, and a defer sees the socket closed. A canceled task's scopes
+  close as it unwinds (R6); an abandoned task's teardown (`dropScopes`, R14) releases them
+  on the main stack; `destroy` releases leftovers. Release is `ws.release` (Close 1001, or an
+  abort while connecting); a connection the peer already closed is only freed. A
+  `receive!` parked on that handle in another task (a handle kept in the model) is woken
+  and gets `Closed { 1001, by: Us }` (the stale-handle answer) instead of waiting forever.
+- **Waits.** Connect (kind 20) is a completion wait (`Pending.ws_connect`, the connection
+  id in `op`); a canceled connect releases (aborts) the connection and drops its late
+  completion. Receive (23, 24) is a receive-type wait as stdin: `ws.receive` with the
+  task's wait token; on `.wait` the task parks under `Pending.ws_receive`; the `ready`
+  completion wakes it and it asks again, so a canceled receive loses nothing (the message
+  stays in `ws.zig`'s inbox; `cancelReceive` drops the waiter). `receive_within!` adds a
+  timer to the same wait token; when it fires and nothing is queued, status 7. The bytes
+  of `Host.ws!` are released before any wait (`tasks.Args` with an empty text). Connect
+  and receive on the main stack are fatal ("WebSocket.receive! waits: call it in a task",
+  R2); send, close, ping, pong and buffered amount work from handlers (chat's `send!` in a
+  handler). Status mapping: `ws.Fail.status()` and `connect_status` as 5.3; closed gives
+  `num` code, `text` reason, `body [clean, by]`.
+- **Exit (R17).** `stopIo` stops the WebSocket IO threads first (`Ws.deinit`: release
+  every connection, join each thread, bounded by the 5 s closing handshake), then stdio and
+  HTTP (the WebSocket layer uses the HTTP client's `Io` and CA bundle; `wsClient` starts
+  HTTP first). Connections normally are already released by then: `shutdown` cancels every
+  task and their scopes close.
+- **Simulation.** A scripted peer, one URL at a time (lines in `tasks.zig`'s section
+  comment): `ws URL accept [MS]` / `refuse "why" [MS]` / `fail "why" [MS]` answer connects
+  (each connect takes the next rule; the last one stays until a new rule for that URL
+  comes), `ws URL send "text"`, `close CODE "reason"`, `drop` act on the newest open
+  connection to URL; `expect sent URL "text" | close CODE | none` checks what the app sent
+  (in order, per URL); `expect conns N` counts connections opened and not released (both
+  hosts). Semantics follow the real host: messages stay queued for the next `receive!`
+  (canceled receives lose nothing), a peer close is delivered after the queued messages as
+  `Closed { by: Peer, clean: True }`, a drop as `Closed { 1006, by: Transport, clean: False }`,
+  a scope end records `close 1001`. **Deviation:** the peer echoes our Close at once, so
+  after `close!` a send gives `Closed` (the real host gives `Closing` until the echo
+  arrives); ping, pong and buffered amount (always 0) are not recorded. Connect rules must
+  come before `sim` when the task nodes connect at mount (as `route` lines for requests at
+  time 0).
+- **`examples/desktop/chat.roc` changed** (the only Roc change): `keep_open!` opened the
+  connection in the task body's scope, so every reconnect left one more closed-but-held
+  connection in that scope until the task ended (a slow leak per reconnect, and `expect
+  conns` grew). It now opens each connection in its own `Task.scope!` (5.4's pattern, as
+  the ticker does): the connection, and whatever `session!` spawns, end with it.
+- **Real-mode servers.** `servers.py ws PORTFILE [CERT KEY] --routes ws_routes.json` serves
+  both: a request without `Upgrade: websocket` gets its HTTP route (one request per
+  connection; the chat history and the ticker snapshots), and `"WS /path"` routes script a
+  peer (`refuse_first`, `reply` by text with `*`, `close` once per process); `/wsstats`
+  lists the Close codes the clients sent (recorded for the plain echo path too). The
+  default net tests are unaffected (no `--routes`).
+- **TSan.** `-Ddesktop-tsan` (ws.zig's IO threads, `desktop-test-net`) passes with 0
+  warnings. A ThreadSanitizer build of the whole host (fibers on mmap'd stacks, our own
+  SIGSEGV handler) crashes at start-up (`SIGSEGV at 0x50000 ... not in a task's stack
+  guard`): TSan does not support our unannotated fiber switches. The real WS tests are not
+  run under TSan; the thread boundary they cross (`completion.Queue`, `ws.zig`'s locked
+  queues) is the one the net TSan run covers.
+- **Results.** `zig build desktop-test-sched`: `sched.zig` 15 unit tests (1 new: a scope
+  releases its connections after its children, before its defers, also on cancel), 12
+  scripts at `--opt speed` and `dev`, golden at seed 0 and steps equal at seeds 1 to 20; new
+  `chat` (two sockets and the history at once, a live message before the history, typing
+  timers restarted by `io.latest!`, our typing state, handler sends, the heartbeat child,
+  peer close then reconnect after 0.5 s, a transport drop then two refusals with backoff
+  0.5/1/2 s, the heartbeat of the new connection only) and `ticker` (three feeds, a refusal
+  and reconnect, a live update winning over the snapshot, add and remove a symbol: sub and
+  unsub per connection by `when!`, a row off: `close 1001` and the defer, on again: new
+  subscriptions, a peer close: reconnect and resubscribe). `zig build desktop-test-real`
+  (3 runs in a row, all pass): `chat` and `ticker` scripts over `ws://` and `wss://`
+  (history and snapshots over HTTP(S) on the same server, a server close and the
+  reconnect, coinbase refused twice, kraken off and on, binance's server closing once);
+  `wsprobe --run` over both (protocol, text and binary echo, `receive_within!` timing out,
+  a receive canceled by `Task.timeout!` and the next one getting the echo, buffered 0,
+  ping/pong, `ControlTooLong(126)`, `InvalidClose` for 1005, our `close!(1000)` then
+  `Closed { by: Us }` for receive and send, `TooLarge(11)` with `max_message: 10`,
+  `Refused("HTTP 403 Forbidden")`, a scope-owned connection); the server's `/wsstats`
+  equals exactly: 1001 from kraken off, from wsprobe's two scope ends and from the 5
+  sockets at the exits, wsprobe's 1000, nothing from the sockets it closed itself. Every
+  run: live 0, tasks 0, stacks 0, threads 1, fds as at the start, 0 stale, 0 misused.
+  Unchanged and green: `desktop-test-engine`, `desktop-test-net` (and `-Ddesktop-tsan`, 0
+  warnings), `desktop-test-dvui -Ddesktop`, `desktop-test-fiber`, `desktop-smoke`,
+  `tests/desktop/check.sh`.
+- **Open.** The 70,000-byte message, Ping-while-Roc-computes and 3-connections-plus-5-HTTP
+  checks of the phase-13 plan run at the `ws.zig` level (`desktop-test-net`), not through
+  Roc apps. No simulated `max_message` overflow from the peer (1009). `buffered_amount!`
+  in the simulation is always 0, so backpressure is only exercised in `desktop-test-net`.
+  `chat.roc` keeps the handle in the model for handler sends (5.4 prefers a socket task);
+  after a reconnect the model holds the new handle, the old one answers `Closed`.
+- **For phase 14:** the window loop must call `tasks.shutdown` (it stops the WebSocket
+  threads); the WebSocket completions use the same queue and waker, nothing else to wire.
+
+### Phase 14
+
+- **Files.** New `platforms/desktop/host/loop.zig` (the window loop 6.3, video choice, the
+  scripted input driver, screenshots); `main_dvui.zig` (one root for both DVUI hosts:
+  `has_window` when built on the SDL3 backend, `loop` then imported); `main.zig` (`run` hands
+  `<app> [args]` to `root.loop.run` when the root has a window, 3 lines); `script.zig`
+  (`use_dvui` only on DVUI's testing backend, 1 line: the window host runs `--script` on the
+  engine alone); `tasks.zig` (additive: `setWaker`, `waitBound`, `afterHandlers`, and the
+  queue takes the window waker in `enableReal`); `walk.zig` (`buildTheme` derives controls, see
+  below); `build.zig` (`addDesktopWindow`: steps `desktop-run`, `desktop-test-window`); new
+  `tests/desktop/window/` (`run.sh`, input files, `.dispatch` goldens).
+- **Build.** `zig build desktop-run -Ddesktop -Dapp=examples/desktop/todos.roc [-- args]`
+  builds the app (`--opt=speed`), links it, installs `zig-out/desktop/<name>` and runs it.
+  The host is `main_dvui.zig` + DVUI (`backend = .sdl3`, `freetype = false`, tree-sitter,
+  tiny-file-dialogs and accesskit off) compiled once as a static library, as the testing
+  build; each app is linked with `zig cc host.a app.a libSDL3.a -lm -ldl -lpthread`. A Zig
+  static library does not take in the static libraries its modules link, so `build.zig`
+  takes SDL3's compile step from the `link_objects` of DVUI's `sdl3` module. Fonts:
+  stb_truetype in the window too (one font engine for goldens and windows; FreeType stays
+  possible later). Binary about 39 MB (ReleaseSafe, SDL3 included).
+- **No `loop.zig` in tasks.** The loop calls `tasks.realTurn(0)` (start mounted task nodes,
+  drain completions, one budgeted `sched.turn`, the law when checking), repeated while tasks
+  stay runnable, at most 16 ms between frames. `tasks.waitBound()` is the tasks' bound on the
+  wait (0 when runnable/yielded, a completion queued or a task node waiting for its
+  starter; else the next timer; null). `tasks.afterHandlers()` after a frame's dispatch:
+  wake `when!` when the epoch moved, start the mounted task nodes (no settle: the tasks run in
+  the next turn under the budget). The waker is set with `tasks.setWaker` before
+  `enableReal`, so no IO thread ever sees the eventfd waker swapped: it is
+  `dvui.refresh(&win)` (pushes an SDL user event, thread-safe).
+- **The turn.** pump (tasks) → a frame only on demand (an event ended the wait, the tree is
+  dirty, DVUI's own deadline passed, or the input driver has an action) → wait for
+  `min(DVUI's deadline, waitBound, the input driver's)`. A timer that wakes a task that
+  writes nothing draws nothing. Each frame: `beginWait`/`begin`, `addAllEvents`, the theme's
+  window fill (DVUI's window draws no background and the SDL backend clears to transparent
+  black), the walk (`Walker.track` false), `dispatchQueued`, `afterHandlers`, the law and
+  checks when checking, a `dvui.refresh` when records ran or the tree is dirty, the window
+  title when the first window's `title` changed (6.13), `end`.
+- **Deviation: no vsync, `max_fps = 60`.** With vsync an occluded XWayland window was
+  throttled to one present per second, and the present blocks the one thread that also runs
+  the tasks: canceled dashboard tasks resumed only 1 s later and the watchdog (R15, 100 ms)
+  abandoned them (live 7 at exit). Presents now never block; DVUI's `max_fps` spaces frames
+  that ask for frames back to back (hover fades, a held key).
+- **Deviation: unbounded waits count as interrupted.** DVUI's SDL `waitEventTimeout` returns
+  false after `SDL_WaitEvent(null)` (no timeout) although only an event ends it: the loop
+  then never drew the event's frame and spun at 100 % CPU with the event queued (seen at the
+  close). `SDL_HasEvents` after the wait stalled at times; the loop treats an unbounded wait as
+  ended by an event.
+- **Close and exit (R17).** A window close (or SIGTERM: SDL turns it into a quit event) sets
+  DVUI's `open_flag`; the loop ends with code 0. `io.exit!(code)` ends it with the code. Then
+  `tasks.shutdown` (the window still exists, so wakers from IO threads stay valid), engine and
+  tasks torn down, then walker, DVUI window, SDL. `SHP_CHECK=1` prints the exit check line
+  (live Roc allocations, tasks, tree nodes, misused completions, check failures; 70 when it
+  fails). Thread and fd counts are not checked in the window (SDL keeps its own).
+- **Video (6.13).** On Wayland the libdecor GTK plugin still aborts here
+  (`GLib-GIO-ERROR ... 'antialiasing'`, exit 134, checked with `LIBDECOR_PLUGIN_DIR` at the
+  system plugin directory). This machine has no cairo plugin any more (the package is gone,
+  `.tmp/poc/cairo-only` dangles; building it needs cairo/pango headers, absent). So the host:
+  keeps `SDL_VIDEO_DRIVER` and `LIBDECOR_PLUGIN_DIR` when the user set them; else uses a
+  cairo-only plugin directory (`SHP_LIBDECOR_DIR`, or `libdecor/` next to the binary) when
+  there is one; else X11 through XWayland when `DISPLAY` is set; else Wayland with
+  `SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0`. `SHP_VIDEO=x11|wayland` forces one; `SHP_VIDEO=wayland`
+  without a cairo plugin gives an undecorated window on GNOME (no xdg-decoration there).
+- **Scripted input** (`<app> --input FILE [args]`, implies `SHP_CHECK=1`): the loop runs the
+  file's lines between real frames. Events go in through DVUI's event API (the path the SDL
+  backend's events take) at the center of the node's tag rect from the last frame; an event
+  step waits until the loop is quiet (the last frame did not ask for another, no task
+  runnable, tree clean) and must make its node dispatch the event. An action whose widget is
+  not visible yet (the first frames before the window maps) is retried each frame until a
+  5 s deadline (1 retry per run, seen in every run). Lines: `click`, `toggle`, `type`,
+  `submit`, `key`, `write`, `focus`, `expect` (text, attr, checked, count, texts, law,
+  dispatched, title, running, conns, abandoned), `until MS expect`, `wait MS`,
+  `idle MS [MAX_CPU_MS]` (CPU over MS from `/proc/self/stat` utime+stime and getrusage, default
+  limit 2 %), `screenshot "PATH"` (SDL render readback after `endRendering`, PNG via DVUI's
+  encoder), `close` (an `SDL_EVENT_WINDOW_CLOSE_REQUESTED` for the window, as a WM sends it).
+  Debug env: `SHP_LOG_DISPATCH=1` (records on stderr), `SHP_TRACE_LOOP=1` (each turn and wait).
+- **Theme fix (walk.zig).** A window `surface` that flips the base theme's darkness without
+  `control` tokens kept the base's light controls under light text (todos' dark theme: the
+  "x" and "Theme" labels were invisible). `buildTheme` now derives `control` (15 % from
+  surface to text) and `control_text` (text) in that case only; the layout goldens are
+  unchanged (their dark theme sets both tokens).
+- **Results.** `zig build desktop-test-window -Ddesktop` (3 Roc builds at `--opt=speed`, one
+  host library; about 20 s of runs), all passed: counter (X11) 7 events, 26 frames; todos
+  (X11) 19 events (the steps of `tests/desktop/scripts/todos.txt`: adds, toggles, keyed
+  removes, the theme switch, the window title following the model), 104 frames; dashboard
+  (X11) against the local server: 5 requests at once, each panel drawn when its completion
+  wakes the window, asia's 5 s timeout, the total, Reload twice, the close cancels the last
+  round: the server saw exactly 3 aborted requests; 12 completions applied, 3 stale, 0
+  misused; counter on Wayland (libdecor off) 3 events. Each: the dispatch log equals
+  `<app>.dispatch`, `expect dispatched` lines as in the headless scripts, the law after every
+  turn and handler, exit code 0 by a window close, live 0, tasks 0, tree nodes 0, 0 tasks
+  abandoned. Idle (in-process): counter 3 s 0.19 ms CPU, 0 frames, 1 wakeup; todos 3 s (caret
+  in the entry) 0.09 ms, 0 frames; dashboard 1.5 s with four requests in flight and a 5 s
+  timer 0.13 ms, 0 frames; 3 s after the round (keep-alive connections open) 0.22 ms;
+  Wayland 2 s 0.09 ms; all 0 ticks in `/proc/self/stat`. From outside: an idle counter window,
+  `/proc/<pid>/stat` utime+stime 8 → 8 ticks over 5 s; SIGTERM then closed it with code 0.
+  Unchanged and green: `desktop-test-dvui -Ddesktop`, `desktop-test-engine`,
+  `desktop-test-real` (with phase 13's WebSocket parts).
+- **Screenshots** (`.tmp/screens/`): counter (`-2` bold between the `-`, focused, and `+`
+  buttons, row centered, light gray window); todos light (entry with placeholder and caret,
+  Theme button, two rows with checkbox, title and `x`, `1 left` in muted gray) and dark (same
+  on the dark surface, controls readable after the theme fix); dashboard (Reload, the five
+  panel lines with 12 / 503 / timed out / not a number / 404, `total: 12 visits`).
+- **Not done / open.** The root `column` of the examples is content-sized (no `Fill`), so a
+  window's free area is the theme's window fill, not the column's `bg` (an app choice, as in
+  HTML). Main-window `on_close` and child OS windows are phase 16. A write from a fiber is
+  drawn in the same loop iteration by construction (dirty tree → frame); no separate test
+  counts frames for it. The idle run "with an open socket" uses HTTP keep-alive, not a
+  WebSocket app (chat/ticker in a window need the ws server in `run.sh`: next). HiDPI (scale
+  1 here) and the cairo plugin bundle (needs cairo/pango headers at build time) are open.

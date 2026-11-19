@@ -196,6 +196,31 @@ pub fn buildTheme(base: *const dvui.Theme, toks: []const Token) dvui.Theme {
             t.text_select = c;
         }
     }
+    // Phase 14: a `surface` that flips the base theme's darkness, without `control`
+    // tokens, would leave the base's controls (light gray under light text on a dark
+    // theme): derive them from the window's colors (control: 15 % of the way from the
+    // surface to the text; control_text: the text).
+    var has_control = false;
+    var has_control_text = false;
+    for (toks) |k| {
+        has_control = has_control or std.mem.eql(u8, k.name, "control");
+        has_control_text = has_control_text or std.mem.eql(u8, k.name, "control_text");
+    }
+    if (t.dark != base.dark and !has_control) {
+        const mix = struct {
+            fn f(a: u8, b: u8) u8 {
+                return @intFromFloat(@as(f32, @floatFromInt(a)) * 0.85 + @as(f32, @floatFromInt(b)) * 0.15);
+            }
+        }.f;
+        t.control.fill = .{ .r = mix(t.fill.r, t.text.r), .g = mix(t.fill.g, t.text.g), .b = mix(t.fill.b, t.text.b), .a = 255 };
+        t.control.fill_hover = null;
+        t.control.fill_press = null;
+        if (!has_control_text) {
+            t.control.text = t.text;
+            t.control.text_hover = null;
+            t.control.text_press = null;
+        }
+    }
     return t;
 }
 

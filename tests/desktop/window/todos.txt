@@ -1,0 +1,60 @@
+# examples/desktop/todos.roc in a real window (phase 14): the steps of
+# tests/desktop/scripts/todos.txt (adds, toggles, keyed removes, the theme hole) as
+# real DVUI events between real frames; the window title follows the model.
+expect count row.todo 0
+expect text label "0 left"
+expect title "Todos (0)"
+type #new "milk"
+expect dispatched "input text_input#new milk"
+expect attr #new value "milk"
+key enter
+expect dispatched "submit text_input#new"
+expect count row.todo 1
+expect attr #new value ""
+type #new "eggs"
+submit #new
+type #new "bread"
+key enter
+type #new "  "
+key enter
+expect count row.todo 3
+expect text "row.todo label" "eggs" @1
+expect text label "3 left" @3
+expect attr window title "Todos (3)"
+expect title "Todos (3)"
+toggle "row.todo checkbox" @0
+expect dispatched "change checkbox true"
+expect checked "row.todo checkbox" true @0
+expect text label "2 left" @3
+expect title "Todos (2)"
+toggle "row.todo checkbox" @2
+toggle "row.todo checkbox" @0
+expect attr window title "Todos (2)"
+click "row.todo button.remove" @1
+expect dispatched "click button"
+expect count row.todo 2
+expect text "row.todo label" "bread" @1
+click "row.todo button.remove" @0
+expect count row.todo 1
+expect checked "row.todo checkbox" true
+type #new "tea"
+key enter
+expect text "row.todo label" "bread" @0
+expect text "row.todo label" "tea" @1
+expect title "Todos (1)"
+screenshot "@SCREENS@/todos-light.png"
+expect attr window theme "surface=#ffffffff;text=#141414ff;muted=#787878ff;primary=#2864dcff"
+click #theme
+expect dispatched "click button#theme"
+expect attr window theme "surface=#18181cff;text=#e6e6e6ff;muted=#8c8c8cff;primary=#5a96ffff"
+screenshot "@SCREENS@/todos-dark.png"
+# Idle with the caret in the entry (it blinks: a few frames a second).
+focus #new
+idle 3000
+click #theme
+click "button.remove" @0
+click "button.remove" @0
+expect count row.todo 0
+expect title "Todos (0)"
+expect law
+close

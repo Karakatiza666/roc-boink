@@ -93,6 +93,7 @@ const engine_mod = @import("engine/engine.zig");
 const completion = @import("completion.zig");
 const http_mod = @import("http.zig");
 const stdio_mod = @import("stdio.zig");
+const ws_mod = @import("ws.zig");
 
 const E = engine_mod.Engine(tree_mod.Tree);
 const S = roc.sched.Sched(roc.Glue);
@@ -229,6 +230,8 @@ fn currentInfo() ?*Info {
 pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
     const eq = std.mem.eql;
     const cmd = w[0];
+    // WebSockets (phase 13): `ws ...`, `expect sent ...`, `expect conns N`.
+    if (wsCommand(w)) return true;
     if (eq(u8, cmd, "real")) {
         if (w.len != 1) return badUsage("real");
         if (mode != .record) {
@@ -315,6 +318,7 @@ pub fn probe(w: []const []const u8) ?bool {
     const n = std.fmt.parseInt(usize, w[1], 10) catch return null;
     if (std.mem.eql(u8, w[0], "running")) return n == live.items.len;
     if (std.mem.eql(u8, w[0], "abandoned")) return n == abandoned();
+    if (std.mem.eql(u8, w[0], "conns")) return n == liveConns();
     return null;
 }
 
@@ -339,6 +343,7 @@ fn enable(t: *tree_mod.Tree, seed: u64) void {
     sched.on_end = &onEnd;
     sched.on_cancel = &onCancel;
     sched.run_defer = &runDefer;
+    sched.release_conn = &releaseConn;
     // R14 and R15 (phase 11).
     sched.propagate_crash = true;
     sched.busy_hosts = BUSY_HOSTS;
@@ -386,8 +391,8 @@ var real: Real = .{};
 
 /// A task waiting for an IO completion (at most one wait per task).
 const Pending = struct {
-    kind: enum { http, stdin },
-    /// The HTTP op (`Http.submit`), to cancel it.
+    kind: enum { http, stdin, ws_connect, ws_receive },
+    /// The HTTP op (`Http.submit`), to cancel it; the connection of a WebSocket wait.
     op: u64 = 0,
     /// The wait token (`sched.beginWait`).
     seq: u32,
@@ -413,13 +418,14 @@ pub fn enableReal(t: *tree_mod.Tree) void {
     real.t0 = roc.sched.now();
     real.trace = envFlag("SHP_TRACE");
     real.efd = completion.EventFd.init() catch guard.fatal("eventfd failed");
-    real.queue = completion.Queue.init(gpa, real.efd.waker());
+    real.queue = completion.Queue.init(gpa, window_waker orelse real.efd.waker());
     sched.init(gpa, .{});
     sched.budget_units = 0;
     sched.busy_ns = REAL_BUSY_NS;
     sched.on_end = &onEnd;
     sched.on_cancel = &onCancel;
     sched.run_defer = &runDefer;
+    sched.release_conn = &releaseConn;
     sched.propagate_crash = true;
     roc.log_crash_itself = true;
     E.on_free = &onFree;
@@ -476,6 +482,39 @@ pub fn realTurn(max_ns: u64) void {
     _ = sched.turn();
     turn_no += 1;
     if (real.check_law) law();
+}
+
+// ---------------------------------------------------------------- the window loop (phase 14)
+
+/// The completion queue's waker for the next `enableReal` (the window's `dvui.refresh`);
+/// null: the eventfd (headless).
+var window_waker: ?completion.Waker = null;
+
+/// Before `enableReal`: wake the window loop instead of the eventfd (set before any IO
+/// thread exists, so no producer sees a half-written waker).
+pub fn setWaker(w: completion.Waker) void {
+    window_waker = w;
+}
+
+/// The window loop's bound on its wait, in ns (6.3 step 1): 0 while a task is runnable
+/// or yielded, a task node waits for its starter or a completion is queued; else the
+/// time to the next timer; null when no timer is set (wait for an event).
+pub fn waitBound() ?u64 {
+    if (mode != .real) return null;
+    if (sched.runnable() > 0 or sched.yielded() > 0) return 0;
+    if (real.queue.head.load(.acquire) != null) return 0;
+    if (tree) |t| if (events_seen < t.task_events.items.len) return 0;
+    if (sched.nextDeadline()) |d| return d -| roc.sched.now();
+    return null;
+}
+
+/// The window loop, after the frame's handlers ran (6.3 step 5): a handler's write
+/// wakes `when!` (R10, as `afterEvent`), the task nodes it mounted start; the tasks
+/// then run in the next turn, under the budget (no settle here).
+pub fn afterHandlers() void {
+    if (mode != .real) return;
+    if (E.epoch() != woke_epoch) afterWrite();
+    startMounted();
 }
 
 /// Run turns until no task is runnable now (a script step; no waiting for IO or time).
@@ -580,6 +619,8 @@ fn shutdownReal() bool {
 
 /// Flush and stop stdio and HTTP (their threads end), drop what is still queued.
 fn stopIo() void {
+    // The WebSocket IO threads first (they use the HTTP client's `Io`).
+    stopWs();
     if (real.stdio) |s| {
         s.deinit();
         gpa.destroy(s);
@@ -646,6 +687,7 @@ fn awaitCompletion(i: *Info) ?*completion.Completion {
             real.queue.destroy(c);
         }
         if (p.kind == .http) if (real.http) |h| h.cancel(p.op);
+        if (p.kind == .ws_connect) wsAbort(p.op);
         return null;
     }
     const c = p.done orelse {
@@ -809,6 +851,7 @@ pub fn deinit() void {
     live.deinit(gpa);
     parked.deinit(gpa);
     defer_anchors.deinit(gpa);
+    deinitWs();
     trace.deinit(gpa);
     failure.deinit(gpa);
     mode = .record;
@@ -1120,6 +1163,7 @@ fn onEnd(t: *S.Task) void {
     if (pending.fetchRemove(t.id)) |kv| {
         if (kv.value.done) |c| real.queue.destroy(c);
         if (kv.value.kind == .http) if (real.http) |h| h.cancel(kv.value.op);
+        if (kv.value.kind == .ws_connect) wsAbort(kv.value.op);
     }
     if (t.state == .crashed) {
         const msg: []const u8 = switch (t.why orelse .crash) {
@@ -1430,4 +1474,590 @@ fn request(i: *Info, timeout_ms: u64, a: *Args) Answer {
     };
     note("t{d} response {d}", .{ i.serial, r.status });
     return answer(r.status, 0, "", r.body);
+}
+
+// ---------------------------------------------------------------- WebSockets (phase 13)
+//
+// `Host.ws!` (kinds 20 to 28, DESIGN.md 5.3) on both hosts. A connection belongs to the
+// innermost scope of the task that opened it (`sched.addConn`); the scope's end releases
+// it (`releaseConn`: Close 1001), after its children ended and before its defers, also
+// when the task is canceled (its scopes close as it unwinds) or abandoned (teardown).
+//
+// - **Real:** `ws.zig`, one IO thread per connection (TLS through `tls-records` for
+//   `wss://`). Connect waits for its completion (`Pending.ws_connect`; a canceled connect
+//   releases the connection, which aborts it). `receive` is a receive-type wait: with
+//   nothing queued the task registers `Pending.ws_receive` and parks; the `ready`
+//   completion wakes it and it asks again, so a canceled receive loses nothing (the
+//   message stays queued in `ws.zig`). `receive_within` adds a timer to the same wait.
+// - **Simulation:** connections to a scripted peer (`ws URL ...` lines). Connect answers
+//   by the URL's rules (accept, refuse, fail; after MS), messages and closes come from the
+//   peer when a script line says so, and what the app sends is recorded for `expect sent`.
+//   The peer echoes a Close at once, so after `close!` the app gets the messages still
+//   queued and then `Closed { by: Us, clean: True }`.
+//
+// Script lines:
+//
+//     ws URL accept [MS]                 connect answers: accepted after MS (default 0)
+//     ws URL refuse "why" [MS]           ... refused (status 5)
+//     ws URL fail "why" [MS]             ... a network error (status 0)
+//                                        (each connect to URL takes the next rule; the last one
+//                                        stays until a new rule for URL comes)
+//     ws URL send "text"                 the peer sends a text message on the newest open connection to URL
+//     ws URL close CODE "reason"         the peer closes it (clean, by the peer)
+//     ws URL drop                        the transport breaks (1006, not clean)
+//     expect sent URL "text"             the oldest unchecked thing the app sent to URL is this text
+//     expect sent URL close CODE         ... is a Close with CODE (1001: a scope ended)
+//     expect sent URL none               nothing unchecked was sent to URL
+//     expect conns N                     connections opened and not released yet (both hosts)
+
+const WsRule = struct { url: []u8, what: enum { accept, refuse, fail }, why: []u8, delay_ms: u64, used: bool = false };
+var ws_rules: std.ArrayList(WsRule) = .empty;
+
+const SimMsg = struct { kind: ws_mod.Kind, data: []u8 };
+const SimClosure = struct { code: u16, reason: []u8, clean: bool, by: ws_mod.By };
+const SimConn = struct {
+    id: u64,
+    url: []u8,
+    max: u64,
+    inbox: std.ArrayList(SimMsg) = .empty,
+    head: usize = 0,
+    closure: ?SimClosure = null,
+    released: bool = false,
+    /// A receive parked on this connection.
+    waiter: ?struct { id: TaskId, seq: u32 } = null,
+};
+var sim_conns: std.ArrayList(*SimConn) = .empty;
+var sim_next: u64 = 1;
+
+const Sent = struct { url: []u8, close: ?u16, data: []u8 };
+var sim_sent: std.ArrayList(Sent) = .empty;
+
+/// The real host's connections (started at the first connect).
+var wsr: ?*ws_mod.Ws = null;
+/// Connections opened and not released yet (`expect conns`).
+var conns_held: usize = 0;
+
+fn wsClient() !*ws_mod.Ws {
+    if (wsr) |w| return w;
+    const h = try httpClient();
+    const w = try gpa.create(ws_mod.Ws);
+    w.* = ws_mod.Ws.init(gpa, &real.queue, h, .{});
+    wsr = w;
+    return w;
+}
+
+/// R17: release every connection (Close 1001) and wait for the IO threads (each bounded
+/// by the closing handshake's timeout).
+fn stopWs() void {
+    if (wsr) |w| {
+        w.deinit();
+        gpa.destroy(w);
+        wsr = null;
+    }
+}
+
+/// A connect that was canceled or whose task went: release (abort) the connection.
+fn wsAbort(id: u64) void {
+    if (wsr) |w| w.release(id);
+}
+
+fn deinitWs() void {
+    stopWs();
+    for (ws_rules.items) |r| {
+        gpa.free(r.url);
+        gpa.free(r.why);
+    }
+    ws_rules.deinit(gpa);
+    ws_rules = .empty;
+    for (sim_conns.items) |c| freeSimConn(c);
+    sim_conns.deinit(gpa);
+    sim_conns = .empty;
+    sim_next = 1;
+    conns_held = 0;
+    for (sim_sent.items) |x| {
+        gpa.free(x.url);
+        gpa.free(x.data);
+    }
+    sim_sent.deinit(gpa);
+    sim_sent = .empty;
+}
+
+fn freeSimConn(c: *SimConn) void {
+    for (c.inbox.items[c.head..]) |m| gpa.free(m.data);
+    c.inbox.deinit(gpa);
+    if (c.closure) |cl| gpa.free(cl.reason);
+    gpa.free(c.url);
+    gpa.destroy(c);
+}
+
+/// A scope ended (`sched.release_conn`): Close 1001 (R6, 5.1).
+fn releaseConn(t: *S.Task, id: u64) void {
+    conns_held -|= 1;
+    if (mode == .real) {
+        note("t{d} ws c{d} release (scope end)", .{ t.label, id });
+        if (wsr) |w| w.release(id);
+    } else if (simConn(id)) |c| {
+        if (c.closure == null) {
+            note("t{d} ws c{d} close 1001 (scope end)", .{ t.label, id });
+            recordSent(c.url, 1001, "");
+            setSimClosure(c, 1001, "", true, .us);
+        } else note("t{d} ws c{d} released (scope end)", .{ t.label, id });
+        c.released = true;
+    }
+    // A receive of another task on this handle (a handle kept in the model) must not
+    // wait forever: it asks again and gets `Closed`.
+    var it = pending.iterator();
+    while (it.next()) |e| if (e.value_ptr.kind == .ws_receive and e.value_ptr.op == id) sched.wakeIf(e.key_ptr.*, e.value_ptr.seq);
+}
+
+fn simConn(id: u64) ?*SimConn {
+    for (sim_conns.items) |c| if (c.id == id and !c.released) return c;
+    return null;
+}
+
+fn recordSent(url: []const u8, close: ?u16, data: []const u8) void {
+    sim_sent.append(gpa, .{ .url = gpa.dupe(u8, url) catch oom(), .close = close, .data = gpa.dupe(u8, data) catch oom() }) catch oom();
+}
+
+fn setSimClosure(c: *SimConn, code: u16, reason: []const u8, clean: bool, by: ws_mod.By) void {
+    c.closure = .{ .code = code, .reason = gpa.dupe(u8, reason) catch oom(), .clean = clean, .by = by };
+    wakeSim(c);
+}
+
+fn wakeSim(c: *SimConn) void {
+    if (c.waiter) |wt| {
+        c.waiter = null;
+        sched.wakeIf(wt.id, wt.seq);
+    }
+}
+
+/// The newest connection to `url` that the peer can still talk on.
+fn simPeer(url: []const u8) ?*SimConn {
+    var k = sim_conns.items.len;
+    while (k > 0) {
+        k -= 1;
+        const c = sim_conns.items[k];
+        if (!c.released and c.closure == null and std.mem.eql(u8, c.url, url)) return c;
+    }
+    return null;
+}
+
+fn wsCommand(w: []const []const u8) bool {
+    const eq = std.mem.eql;
+    if (eq(u8, w[0], "expect") and w.len == 3 and eq(u8, w[1], "conns")) {
+        const n = std.fmt.parseInt(usize, w[2], 10) catch return badUsage("expect conns N");
+        const got = liveConns();
+        if (n != got) fail("connections: expected {d}, got {d}", .{ n, got });
+        return true;
+    }
+    if (eq(u8, w[0], "expect") and w.len >= 4 and eq(u8, w[1], "sent")) {
+        if (!needSim()) return true;
+        expectSent(w[2], w[3..]);
+        return true;
+    }
+    if (!eq(u8, w[0], "ws")) return false;
+    if (w.len < 3) return badUsage("ws URL accept|refuse|fail|send|close|drop ...");
+    if (mode == .real) {
+        fail("`ws` lines are for the simulation host (real mode talks to a server)", .{});
+        return true;
+    }
+    const url = w[1];
+    const what = w[2];
+    if (eq(u8, what, "accept") or eq(u8, what, "refuse") or eq(u8, what, "fail")) {
+        const accept = eq(u8, what, "accept");
+        const nwhy: usize = if (accept) 0 else 1;
+        if (w.len != 3 + nwhy and w.len != 4 + nwhy) return badUsage("ws URL accept [MS] | ws URL refuse|fail \"why\" [MS]");
+        const delay = if (w.len == 4 + nwhy) std.fmt.parseInt(u64, w[3 + nwhy], 10) catch return badUsage("ws URL ... MS") else 0;
+        // A rule that stayed after its use gives way to the new ones.
+        var k: usize = 0;
+        while (k < ws_rules.items.len) {
+            const r = ws_rules.items[k];
+            if (r.used and std.mem.eql(u8, r.url, url)) {
+                gpa.free(r.url);
+                gpa.free(r.why);
+                _ = ws_rules.orderedRemove(k);
+            } else k += 1;
+        }
+        ws_rules.append(gpa, .{
+            .url = gpa.dupe(u8, url) catch oom(),
+            .what = if (accept) .accept else if (eq(u8, what, "refuse")) .refuse else .fail,
+            .why = gpa.dupe(u8, if (accept) "" else w[3]) catch oom(),
+            .delay_ms = delay,
+        }) catch oom();
+        return true;
+    }
+    if (!needSim()) return true;
+    const c = simPeer(url) orelse {
+        fail("no open connection to {s}", .{url});
+        return true;
+    };
+    if (eq(u8, what, "send")) {
+        if (w.len != 4) return badUsage("ws URL send \"text\"");
+        note("ws c{d} peer send \"{s}\"", .{ c.id, w[3] });
+        c.inbox.append(gpa, .{ .kind = .text, .data = gpa.dupe(u8, w[3]) catch oom() }) catch oom();
+        wakeSim(c);
+    } else if (eq(u8, what, "close")) {
+        if (w.len != 5) return badUsage("ws URL close CODE \"reason\"");
+        const code = std.fmt.parseInt(u16, w[3], 10) catch return badUsage("ws URL close CODE \"reason\"");
+        note("ws c{d} peer close {d}", .{ c.id, code });
+        setSimClosure(c, code, w[4], true, .peer);
+    } else if (eq(u8, what, "drop")) {
+        if (w.len != 3) return badUsage("ws URL drop");
+        note("ws c{d} peer drop", .{c.id});
+        setSimClosure(c, 1006, "", false, .transport);
+    } else return badUsage("ws URL accept|refuse|fail|send|close|drop ...");
+    return true;
+}
+
+/// Open connections that a scope holds (a connect in flight does not count).
+fn liveConns() usize {
+    return conns_held;
+}
+
+fn expectSent(url: []const u8, w: []const []const u8) void {
+    const eq = std.mem.eql;
+    var k: usize = 0;
+    const found: ?usize = while (k < sim_sent.items.len) : (k += 1) {
+        if (eq(u8, sim_sent.items[k].url, url)) break k;
+    } else null;
+    if (w.len == 1 and eq(u8, w[0], "none")) {
+        if (found) |n| {
+            const x = sim_sent.items[n];
+            if (x.close) |code| fail("sent to {s}: expected nothing, got close {d}", .{ url, code }) else fail("sent to {s}: expected nothing, got \"{s}\"", .{ url, x.data });
+        }
+        return;
+    }
+    const n = found orelse return fail("sent to {s}: expected {s}, got nothing", .{ url, w[w.len - 1] });
+    const x = sim_sent.orderedRemove(n);
+    defer {
+        gpa.free(x.url);
+        gpa.free(x.data);
+    }
+    if (w.len == 2 and eq(u8, w[0], "close")) {
+        const code = std.fmt.parseInt(u16, w[1], 10) catch return fail("usage: expect sent URL close CODE", .{});
+        if (x.close != code) {
+            if (x.close) |got| fail("sent to {s}: expected close {d}, got close {d}", .{ url, code, got }) else fail("sent to {s}: expected close {d}, got \"{s}\"", .{ url, code, x.data });
+        }
+        return;
+    }
+    if (w.len != 1) return fail("usage: expect sent URL \"text\" | close CODE | none", .{});
+    if (x.close) |got| return fail("sent to {s}: expected \"{s}\", got close {d}", .{ url, w[0], got });
+    if (!eq(u8, x.data, w[0])) fail("sent to {s}: expected \"{s}\", got \"{s}\"", .{ url, w[0], x.data });
+}
+
+// ---- answers
+
+fn closedAnswer(code: u16, reason: []const u8, clean: bool, by: ws_mod.By) Answer {
+    return answer(3, code, reason, &[_]u8{ @intFromBool(clean), @backingInt(by) });
+}
+
+fn failAnswer(f: ws_mod.Fail) Answer {
+    return switch (f) {
+        .closed => |cl| closedAnswer(cl.code, cl.reason, cl.clean, cl.by),
+        .closing => answer(4, 0, "", ""),
+        .too_large => |n| answer(6, n, "", ""),
+        .invalid_close => |why| answer(8, 0, why, ""),
+        .control_too_long => |n| answer(9, n, "", ""),
+    };
+}
+
+fn messageAnswer(kind: ws_mod.Kind, data: []const u8) Answer {
+    return if (kind == .text) answer(200, 1, data, "") else answer(200, 2, "", data);
+}
+
+const stale_closed: ws_mod.Fail = .{ .closed = .{ .code = 1001, .reason = "", .clean = true, .by = .us } };
+
+/// `Host.ws!` (5.3). Borrows `a` (its body is the bytes); a kind that waits releases it first.
+pub fn wsCall(kind: u32, conn: u64, num: u64, a: *Args) Answer {
+    if (mode == .record) guard.fatal("Host.ws! with no scheduler running (a script needs `sim` or `real`)");
+    const i = currentInfo();
+    if (sched.current == null and (kind == 20 or kind == 23 or kind == 24)) {
+        guard.fatal(switch (kind) {
+            20 => "WebSocket.connect! waits: call it in a task",
+            else => "WebSocket.receive! waits: call it in a task",
+        });
+    }
+    const who: u32 = if (i) |x| x.serial else 0;
+    switch (kind) {
+        20 => {
+            const t = i.?;
+            t.busy_turns = 0;
+            return if (mode == .real) wsConnectReal(t, num, a) else wsConnectSim(t, num, a);
+        },
+        23, 24 => {
+            a.release();
+            const t = i.?;
+            t.busy_turns = 0;
+            const within: ?u64 = if (kind == 24) num else null;
+            return if (mode == .real) wsReceiveReal(t, conn, within) else wsReceiveSim(t, conn, within);
+        },
+        21, 22 => {
+            const k: ws_mod.Kind = if (kind == 21) .text else .binary;
+            if (mode == .real) {
+                const w = wsr orelse return failAnswer(stale_closed);
+                const f = w.send(conn, k, a.body()) catch oom();
+                return if (f) |x| failAnswer(x) else answer(200, 0, "", "");
+            }
+            const c = simConn(conn) orelse return failAnswer(stale_closed);
+            if (c.closure) |cl| return closedAnswer(cl.code, cl.reason, cl.clean, cl.by);
+            if (a.body().len > c.max) return answer(6, a.body().len, "", "");
+            if (k == .text) note("t{d} ws c{d} send \"{s}\"", .{ who, conn, a.body() }) else note("t{d} ws c{d} send binary {d} bytes", .{ who, conn, a.body().len });
+            recordSent(c.url, null, a.body());
+            return answer(200, 0, "", "");
+        },
+        25 => {
+            const code: u16 = std.math.cast(u16, num) orelse 0;
+            if (mode == .real) {
+                const w = wsr orelse return failAnswer(stale_closed);
+                note("t{d} ws c{d} close {d}", .{ who, conn, code });
+                const f = w.close(conn, code, a.body()) catch oom();
+                return if (f) |x| failAnswer(x) else answer(200, 0, "", "");
+            }
+            const c = simConn(conn) orelse return failAnswer(stale_closed);
+            if (!ws_mod.isSendableCode(code)) return answer(8, 0, "this close code may not be sent", "");
+            if (a.body().len > 123) return answer(8, 0, "the reason is over 123 bytes", "");
+            if (!std.unicode.utf8ValidateSlice(a.body())) return answer(8, 0, "the reason is not UTF-8", "");
+            if (c.closure) |cl| return closedAnswer(cl.code, cl.reason, cl.clean, cl.by);
+            note("t{d} ws c{d} close {d}", .{ who, conn, code });
+            recordSent(c.url, code, a.body());
+            // The peer echoes at once.
+            setSimClosure(c, code, a.body(), true, .us);
+            return answer(200, 0, "", "");
+        },
+        26, 27 => {
+            if (mode == .real) {
+                const w = wsr orelse return failAnswer(stale_closed);
+                const f = (if (kind == 26) w.ping(conn, a.body()) else w.pong(conn, a.body())) catch oom();
+                return if (f) |x| failAnswer(x) else answer(200, 0, "", "");
+            }
+            const c = simConn(conn) orelse return failAnswer(stale_closed);
+            if (a.body().len > 125) return answer(9, a.body().len, "", "");
+            if (c.closure) |cl| return closedAnswer(cl.code, cl.reason, cl.clean, cl.by);
+            return answer(200, 0, "", "");
+        },
+        28 => {
+            if (mode == .real) {
+                const w = wsr orelse return failAnswer(stale_closed);
+                return switch (w.bufferedAmount(conn)) {
+                    .amount => |n| answer(200, n, "", ""),
+                    .fail => |f| failAnswer(f),
+                };
+            }
+            const c = simConn(conn) orelse return failAnswer(stale_closed);
+            if (c.closure) |cl| if (c.head == c.inbox.items.len) return closedAnswer(cl.code, cl.reason, cl.clean, cl.by);
+            return answer(200, 0, "", "");
+        },
+        else => return answer(0, 0, "unknown WebSocket operation", ""),
+    }
+}
+
+/// Kind 20's bytes: "url\nprotocols,csv\nname\tvalue\n...".
+const ConnectArgs = struct {
+    url: []const u8,
+    protocols: []const []const u8,
+    headers: []const http_mod.Header,
+};
+
+fn parseConnect(bytes: []const u8, pbuf: [][]const u8, hbuf: []http_mod.Header) !ConnectArgs {
+    var lines = std.mem.splitScalar(u8, bytes, '\n');
+    const url = lines.next() orelse return error.BadRequest;
+    var np: usize = 0;
+    if (lines.next()) |ps| {
+        var it = std.mem.splitScalar(u8, ps, ',');
+        while (it.next()) |p| {
+            if (p.len == 0) continue;
+            if (np == pbuf.len) return error.TooManyProtocols;
+            pbuf[np] = p;
+            np += 1;
+        }
+    }
+    var nh: usize = 0;
+    while (lines.next()) |l| {
+        if (l.len == 0) continue;
+        const tab = std.mem.indexOfScalar(u8, l, '\t') orelse return error.BadHeader;
+        if (nh == hbuf.len) return error.TooManyHeaders;
+        hbuf[nh] = .{ .name = l[0..tab], .value = l[tab + 1 ..] };
+        nh += 1;
+    }
+    return .{ .url = url, .protocols = pbuf[0..np], .headers = hbuf[0..nh] };
+}
+
+fn wsConnectReal(i: *Info, max: u64, a: *Args) Answer {
+    if (i.canceled) {
+        a.release();
+        return canceledAnswer();
+    }
+    var pbuf: [16][]const u8 = undefined;
+    var hbuf: [64]http_mod.Header = undefined;
+    const req = parseConnect(a.body(), &pbuf, &hbuf) catch |e| {
+        a.release();
+        return answer(0, 0, @errorName(e), "");
+    };
+    const w = wsClient() catch |e| {
+        a.release();
+        return answer(0, 0, @errorName(e), "");
+    };
+    note("t{d} ws connect {s}", .{ i.serial, req.url });
+    const seq = sched.beginWait() orelse unreachable; // not canceled (checked above)
+    const id = w.connect(.{ .task = i.id, .seq = seq }, .{ .url = req.url, .protocols = req.protocols, .headers = req.headers, .max_message = max }) catch |e| {
+        a.release();
+        return answer(0, 0, @errorName(e), "");
+    };
+    a.release(); // `connect` copied the request
+    pending.put(gpa, i.id, .{ .kind = .ws_connect, .op = id, .seq = seq }) catch oom();
+    const c = awaitCompletion(i) orelse {
+        note("t{d} ws connect: canceled", .{i.serial});
+        return waitStatus(false);
+    };
+    defer real.queue.destroy(c);
+    if (c.status != ws_mod.connect_status.ok) {
+        note("t{d} ws connect: status {d} {s}", .{ i.serial, c.status, c.text });
+        w.release(id);
+        return answer(c.status, 0, c.text, "");
+    }
+    sched.addConn(id);
+    conns_held += 1;
+    note("t{d} ws c{d} open", .{ i.serial, id });
+    return answer(200, id, c.text, "");
+}
+
+fn wsConnectSim(i: *Info, max: u64, a: *Args) Answer {
+    if (i.canceled) {
+        a.release();
+        return canceledAnswer();
+    }
+    var pbuf: [16][]const u8 = undefined;
+    var hbuf: [64]http_mod.Header = undefined;
+    const req = parseConnect(a.body(), &pbuf, &hbuf) catch |e| {
+        a.release();
+        return answer(0, 0, @errorName(e), "");
+    };
+    note("t{d} ws connect {s}", .{ i.serial, req.url });
+    // The URL's next rule (the last one stays).
+    var rule: ?WsRule = null;
+    var nrules: usize = 0;
+    var first: usize = 0;
+    for (ws_rules.items, 0..) |r, k| if (std.mem.eql(u8, r.url, req.url)) {
+        if (nrules == 0) first = k;
+        nrules += 1;
+    };
+    if (nrules > 0) {
+        ws_rules.items[first].used = true;
+        rule = ws_rules.items[first];
+        if (nrules > 1) _ = ws_rules.orderedRemove(first);
+    }
+    const url = gpa.dupe(u8, req.url) catch oom();
+    a.release(); // the wait may never end (R15)
+    const r = rule orelse {
+        gpa.free(url);
+        note("t{d} ws connect: network error (no ws line)", .{i.serial});
+        return answer(0, 0, "no ws line for this URL", "");
+    };
+    defer if (nrules > 1) {
+        gpa.free(r.url);
+        gpa.free(r.why);
+    };
+    if (!sched.sleepFor(r.delay_ms * ms)) {
+        gpa.free(url);
+        note("t{d} ws connect: canceled", .{i.serial});
+        return waitStatus(false);
+    }
+    switch (r.what) {
+        .refuse, .fail => {
+            gpa.free(url);
+            note("t{d} ws connect: {s} \"{s}\"", .{ i.serial, if (r.what == .refuse) "refused" else "network error", r.why });
+            return answer(if (r.what == .refuse) 5 else 0, 0, r.why, "");
+        },
+        .accept => {},
+    }
+    const c = gpa.create(SimConn) catch oom();
+    c.* = .{ .id = sim_next, .url = url, .max = if (max == 0) 16 << 20 else max };
+    sim_next += 1;
+    sim_conns.append(gpa, c) catch oom();
+    sched.addConn(c.id);
+    conns_held += 1;
+    note("t{d} ws c{d} open", .{ i.serial, c.id });
+    return answer(200, c.id, "", "");
+}
+
+fn wsReceiveReal(i: *Info, id: u64, within: ?u64) Answer {
+    const deadline = if (within) |n| sched.clock() +| n * ms else 0;
+    while (true) {
+        const w = wsr orelse return failAnswer(stale_closed);
+        const seq = sched.beginWait() orelse return waitStatus(false);
+        switch (w.receive(id, .{ .task = i.id, .seq = seq })) {
+            .message => |m| {
+                defer w.freeMessage(m);
+                return messageAnswer(m.kind, m.data);
+            },
+            .closed => |cl| {
+                note("t{d} ws c{d} receive: closed {d}", .{ i.serial, id, cl.code });
+                return closedAnswer(cl.code, cl.reason, cl.clean, cl.by);
+            },
+            .wait => {},
+        }
+        if (within != null) {
+            const t_now = sched.clock();
+            if (t_now >= deadline) {
+                w.cancelReceive(id);
+                return answer(7, 0, "", "");
+            }
+            sched.timerIn(deadline - t_now, seq);
+        }
+        pending.put(gpa, i.id, .{ .kind = .ws_receive, .op = id, .seq = seq }) catch oom();
+        const ok = sched.endWait();
+        const p = pending.fetchRemove(i.id).?.value;
+        if (p.done) |c| {
+            real.applied += 1;
+            real.queue.destroy(c);
+        }
+        if (!ok) {
+            if (wsr) |w2| w2.cancelReceive(id);
+            note("t{d} ws c{d} receive: canceled", .{ i.serial, id });
+            return waitStatus(false);
+        }
+        // Ready (or the timer): ask again.
+    }
+}
+
+fn wsReceiveSim(i: *Info, id: u64, within: ?u64) Answer {
+    const deadline = if (within) |n| vnow +| n * ms else 0;
+    while (true) {
+        const seq = sched.beginWait() orelse return waitStatus(false);
+        const c = simConn(id) orelse return failAnswer(stale_closed);
+        if (c.head < c.inbox.items.len) {
+            const m = c.inbox.items[c.head];
+            c.head += 1;
+            if (c.head == c.inbox.items.len) {
+                c.inbox.clearRetainingCapacity();
+                c.head = 0;
+            }
+            defer gpa.free(m.data);
+            if (m.kind == .text) note("t{d} ws c{d} receive \"{s}\"", .{ i.serial, id, m.data }) else note("t{d} ws c{d} receive binary {d} bytes", .{ i.serial, id, m.data.len });
+            return messageAnswer(m.kind, m.data);
+        }
+        if (c.closure) |cl| {
+            note("t{d} ws c{d} receive: closed {d} by {t}", .{ i.serial, id, cl.code, cl.by });
+            return closedAnswer(cl.code, cl.reason, cl.clean, cl.by);
+        }
+        if (within != null) {
+            if (vnow >= deadline) {
+                note("t{d} ws c{d} receive: timed out", .{ i.serial, id });
+                return answer(7, 0, "", "");
+            }
+            sched.timerIn(deadline - vnow, seq);
+        }
+        c.waiter = .{ .id = i.id, .seq = seq };
+        note("t{d} ws c{d} receive: wait", .{ i.serial, id });
+        const ok = sched.endWait();
+        if (simConn(id)) |c2| {
+            if (c2.waiter) |wt| if (wt.id == i.id) {
+                c2.waiter = null;
+            };
+        }
+        if (!ok) {
+            note("t{d} ws c{d} receive: canceled", .{ i.serial, id });
+            return waitStatus(false);
+        }
+    }
 }

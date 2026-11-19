@@ -1,0 +1,43 @@
+{
+  "GET /c/api/history*": {
+    "status": 200,
+    "body": "alice\thello\nbob\tyo"
+  },
+  "WS /c/ws/chat": {
+    "reply": {
+      "*": ["me\t*"]
+    },
+    "close": {
+      "/kick": [4000, "kicked"]
+    }
+  },
+  "WS /c/ws/presence": {
+    "reply": {
+      "typing\tme": ["typing\tbob"]
+    }
+  },
+  "GET /t/*": {
+    "status": 200,
+    "body": "BTC\t100\nETH\t10\nSOL\t1"
+  },
+  "WS /t/binance/ws": {
+    "reply": {
+      "sub BTC": ["BTC\t105"],
+      "sub SOL": ["SOL\t2.5"]
+    },
+    "close": {
+      "sub KICK": [1000, "maintenance"]
+    }
+  },
+  "WS /t/kraken/ws": {
+    "reply": {
+      "sub BTC": ["BTC\t106"]
+    }
+  },
+  "WS /t/coinbase/ws": {
+    "refuse_first": 2,
+    "reply": {
+      "sub BTC": ["BTC\t107"]
+    }
+  }
+}

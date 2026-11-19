@@ -1,0 +1,23 @@
+# examples/desktop/dashboard.roc in a real window (phase 14), started with the base URL
+# of the local server (tests/desktop/real/routes.json) as its argument: five requests at
+# once on the HTTP pool, each panel drawn as its completion wakes the window
+# (`dvui.refresh` from the pool thread), asia past its 5 s timeout, the total. Idle
+# while four requests are in flight and a timeout timer is set: no frames, no CPU.
+# Reload twice; the close cancels the last round (R17, code 0; run.sh checks the
+# server saw 3 aborted requests: asia's timeout, Reload mid-round, the close).
+until 3000 expect text label "@BASE@/d/eu: 12\n@BASE@/d/us: failed (Status(503))\n@BASE@/d/asia: ...\n@BASE@/d/africa: failed (not a number)\n@BASE@/d/oceania: failed (Status(404))"
+expect running 4
+idle 1500
+until 8000 expect text column "Reload@BASE@/d/eu: 12\n@BASE@/d/us: failed (Status(503))\n@BASE@/d/asia: failed (timed out)\n@BASE@/d/africa: failed (not a number)\n@BASE@/d/oceania: failed (Status(404))total: 12 visits"
+expect running 0
+screenshot "@SCREENS@/dashboard.png"
+# Idle with nothing running (the pool's keep-alive connections open).
+idle 3000
+click #reload
+expect dispatched "click button#reload"
+until 3000 expect running 4
+click #reload
+until 3000 expect running 4
+expect text label "@BASE@/d/eu: 12\n@BASE@/d/us: failed (Status(503))\n@BASE@/d/asia: ...\n@BASE@/d/africa: failed (not a number)\n@BASE@/d/oceania: failed (Status(404))"
+expect law
+close

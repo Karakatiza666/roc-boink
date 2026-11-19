@@ -32,6 +32,12 @@
 //! last first on the main stack (`run_defer`). A task ends only after its body
 //! scope closed, so no child outlives its scope.
 //!
+//! **Connections (phase 13).** A scope also holds the host's connections opened in
+//! it (`addConn`, ids are the host's). Closing the scope releases them
+//! (`release_conn`, last first) after its children have ended and before its
+//! defers; an abandoned task's scopes release theirs in the teardown, so a
+//! connection never outlives its scope (cancel, crash, return).
+//!
 //! **Cancel** (`cancel`) marks the task and its descendants, bottom-up (`on_cancel`
 //! for each); a waiting task becomes runnable and its wait gives "canceled". `join`
 //! and `first` are cancellation points.
@@ -102,6 +108,8 @@ pub fn Sched(comptime R: type) type {
             id: u64,
             children: std.ArrayList(TaskId) = .empty,
             defers: std.ArrayList(Defer) = .empty,
+            /// The host's connections opened in this scope (phase 13).
+            conns: std.ArrayList(u64) = .empty,
         };
 
         pub const Task = struct {
@@ -186,6 +194,9 @@ pub fn Sched(comptime R: type) type {
         on_cancel: ?*const fn (t: *Task, why: []const u8) void = null,
         /// Apply a defer, on the main stack (the scheduler drops `d.f` after).
         run_defer: ?*const fn (t: *Task, d: Defer) void = null,
+        /// Release a connection of an ending scope (phase 13), on the stack that ends
+        /// the scope (the task's fiber, or the main stack in a teardown). Never waits.
+        release_conn: ?*const fn (t: *Task, conn: u64) void = null,
         /// R14: a crash abandons the ancestors up to the root of the tree.
         propagate_crash: bool = false,
         /// R15, the watchdog of canceled tasks (0: off).
@@ -257,6 +268,7 @@ pub fn Sched(comptime R: type) type {
                 for (sc.defers.items) |d| R.decref(d.f);
                 sc.defers.deinit(s.gpa);
                 sc.children.deinit(s.gpa);
+                s.releaseConns(t, sc);
             }
             t.scopes.deinit(s.gpa);
             t.joiners.deinit(s.gpa);
@@ -335,6 +347,7 @@ pub fn Sched(comptime R: type) type {
             me.shielded = false;
             var sc = me.scopes.pop().?;
             s.releaseChildren(&sc);
+            s.releaseConns(me, &sc);
             if (sc.defers.items.len > 0) {
                 const Run = struct {
                     s: *Self,
@@ -361,6 +374,18 @@ pub fn Sched(comptime R: type) type {
             sc.children.deinit(s.gpa);
         }
 
+        /// The connections of an ending scope, last first (phase 13).
+        fn releaseConns(s: *Self, t: *Task, sc: *Scope) void {
+            while (sc.conns.pop()) |c| if (s.release_conn) |f| f(t, c);
+            sc.conns.deinit(s.gpa);
+        }
+
+        /// From a task: the host opened connection `conn` in its innermost scope.
+        pub fn addConn(s: *Self, conn: u64) void {
+            const me = s.current orelse guard.fatal("a connection on the main stack");
+            s.innermost(me).conns.append(s.gpa, conn) catch oom();
+        }
+
         /// On the main stack: the defers of `sc`, last first; each is dropped after.
         fn runDefers(s: *Self, t: *Task, sc: *Scope) void {
             while (sc.defers.pop()) |d| {
@@ -376,6 +401,7 @@ pub fn Sched(comptime R: type) type {
                 var sc = sc0;
                 for (sc.children.items) |cid| s.cancel(cid, "parent crashed");
                 s.releaseChildren(&sc);
+                s.releaseConns(t, &sc);
                 s.runDefers(t, &sc);
                 sc.defers.deinit(s.gpa);
             }
@@ -1261,6 +1287,49 @@ test "scope close cancels a running child, waits for it, runs its defers last fi
     // The yield returns at once (budget left): the child starts at the close.
     try testing.expectEqualStrings("clLr", trace.items);
     try testing.expectEqualSlices(u32, &.{ 3, 2, 1 }, defers_run.items);
+    try testing.expectEqual(@as(usize, 0), sched.live());
+    try testing.expectEqual(@as(isize, 0), Fake.live);
+}
+
+// ---------------------------------------------------------------- phase 13
+
+fn recordConn(_: *S.Task, c: u64) void {
+    note(@intCast('0' + c));
+}
+fn connDefer(_: *S.Task, _: S.Defer) void {
+    note('d');
+}
+fn connRoot(_: *anyopaque) void {
+    sched.addConn(8); // the body's scope
+    const id = sched.scopeOpen();
+    sched.addConn(6);
+    sched.addConn(7);
+    sched.addDefer(fakeDefer(1));
+    _ = sched.spawn(.{ .native = .{ .run = &longSleeper, .ctx = undefined } });
+    _ = sched.yieldTurn();
+    _ = sched.scopeClose(id);
+    note('c');
+    // Canceled here: the body's scope still releases its connection.
+    if (!sched.sleepFor(1000)) note('C');
+}
+
+test "a scope releases its connections after its children, before its defers; also on cancel" {
+    sched.init(testing.allocator, .{ .stack_size = 256 * 1024, .guard_size = 64 * 1024 });
+    defer sched.deinit();
+    sched.clock = &virtualNow;
+    vclock = 0;
+    sched.run_defer = &connDefer;
+    defer sched.run_defer = null;
+    sched.release_conn = &recordConn;
+    defer sched.release_conn = null;
+    trace = .empty;
+    defer trace.deinit(testing.allocator);
+    const root = sched.spawnDetached(.{ .native = .{ .run = &connRoot, .ctx = undefined } }, null);
+    for (0..4) |_| _ = sched.turn();
+    try testing.expectEqualStrings("lL76dc", trace.items);
+    sched.cancel(root, "test");
+    for (0..2) |_| _ = sched.turn();
+    try testing.expectEqualStrings("lL76dcC8", trace.items);
     try testing.expectEqual(@as(usize, 0), sched.live());
     try testing.expectEqual(@as(isize, 0), Fake.live);
 }

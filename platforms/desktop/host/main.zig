@@ -204,7 +204,7 @@ fn smoke(args: []const []const u8) u8 {
 }
 
 /// Entries of a /proc directory (threads of `/proc/self/task`, fds of `/proc/self/fd`).
-fn countDir(path: [*:0]const u8) usize {
+pub fn countDir(path: [*:0]const u8) usize {
     const rc = linux.open(path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0);
     if (@as(isize, @bitCast(rc)) < 0) return 0;
     const fd: i32 = @intCast(rc);
@@ -290,7 +290,10 @@ pub fn run(args: []const []const u8) u8 {
     if (args.len > 0 and std.mem.eql(u8, args[0], "--smoke")) return smoke(args[1..]);
     if (args.len == 2 and std.mem.eql(u8, args[0], "--script")) return script.run(args[1]);
     if (args.len > 0 and std.mem.eql(u8, args[0], "--run")) return runHeadless(args[1..]);
-    writeAll(2, "usage: <app> --smoke [args...] | --script <file> | --run [args...]   (the window loop is a later phase)\n");
+    // Phase 14: the window host (`main_dvui.zig` on SDL3) runs the app in a window.
+    const root = @import("root");
+    if (comptime @hasDecl(root, "has_window") and root.has_window) return root.loop.run(args);
+    writeAll(2, "usage: <app> --smoke [args...] | --script <file> | --run [args...]   (a window: the desktop-run build)\n");
     return 2;
 }
 

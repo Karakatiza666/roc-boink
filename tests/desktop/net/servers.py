@@ -13,6 +13,14 @@ http: /slow?ms=N (notices a client that went away: /stats counts it), /echo, /st
       counts it, as /slow).
 ws:   /echo, /flood?n=N, /frag, /close?code=C&reason=R, /pingme, /count, /nopong, /refuse,
       /badframe, /big?n=N
+      --routes FILE (phase 13, the chat and ticker apps of `zig build desktop-test-real`): a
+      request without `Upgrade: websocket` gets its "GET /path" route as above (one request
+      per connection), and /wsstats lists the Close codes clients sent ("path code" lines).
+      A "WS /path" route (exact, then the longest "*" prefix) scripts a peer:
+      {"refuse_first": N, "reply": {"text": ["answer", ...]}, "close": {"text": [code, "why"]}}:
+      the first N upgrades are refused (503); a text message gets its replies ("*" as the key
+      matches any text, "*" in an answer is the text); a "close" text makes the server close
+      with that code, once per server process.
 """
 import base64, gzip, hashlib, http.server, os, select, socket, ssl, struct, sys, threading, time
 from urllib.parse import urlparse, parse_qs
@@ -35,6 +43,10 @@ if len(sys.argv) >= 5:
     ctx.load_cert_chain(sys.argv[3], sys.argv[4])
 
 stats = {"aborted": 0}
+# Phase 13: Close codes the clients sent ("path code"), WS routes' refusals and closes so far.
+ws_closes = []
+ws_refused = {}
+ws_closed_once = set()
 
 
 def find_route(method, target):
@@ -211,6 +223,7 @@ class Ws:
                     counter.append(data)
                 continue
             if op == 8:
+                self.close_code = struct.unpack(">H", data[:2])[0] if len(data) >= 2 else 1005
                 try:
                     self.send(8, data)
                 except Exception:
@@ -242,6 +255,19 @@ def serve_ws(conn):
             hdr[k.strip().lower()] = v.strip()
         u = urlparse(path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if routes and hdr.get("upgrade", "").lower() != "websocket":
+            plain_http(conn, path, u.path)
+            return
+        wr = find_route("WS", u.path) if routes else None
+        if wr is not None:
+            with lock:
+                n = ws_refused.get(u.path, 0)
+                refuse = n < wr.get("refuse_first", 0)
+                if refuse:
+                    ws_refused[u.path] = n + 1
+            if refuse:
+                conn.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy")
+                return
         if u.path == "/refuse":
             conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno")
             return
@@ -291,10 +317,15 @@ def serve_ws(conn):
             return
         elif p == "/big":
             ws.send(2, body_of(int(q["n"])))
+        if wr is not None:
+            scripted_peer(ws, p, wr)
+            return
         counter = [0]
         while True:
             m = ws.message(on_ping=(p != "/nopong"), counter=counter)
             if m is None:
+                with lock:
+                    ws_closes.append((p, getattr(ws, "close_code", None) or 0))
                 return
             op, data = m
             if p == "/count" and data == b"count?":
@@ -308,6 +339,53 @@ def serve_ws(conn):
             conn.close()
         except Exception:
             pass
+
+
+def plain_http(conn, target, path):
+    """A plain HTTP request on the ws port (phase 13): its route, or /wsstats."""
+    if path == "/wsstats":
+        with lock:
+            body = "".join("%s %d\n" % c for c in ws_closes).encode()
+        status = 200
+    else:
+        r = find_route("GET", target)
+        if r is None:
+            status, body = 404, b"not found"
+        else:
+            time.sleep(r.get("delay_ms", 0) / 1000)
+            status, body = r.get("status", 200), r.get("body", "").encode()
+    conn.sendall(b"HTTP/1.1 %d X\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (status, len(body)) + body)
+
+
+def scripted_peer(ws, path, wr):
+    """A "WS /path" route's peer (phase 13): replies, closes, and the client's Close code."""
+    ws.close_code = None
+    while True:
+        m = ws.message()
+        if m is None:
+            with lock:
+                ws_closes.append((path, ws.close_code))
+            return
+        op, data = m
+        text = data.decode("utf-8", "replace")
+        close = wr.get("close", {}).get(text)
+        if close is not None:
+            with lock:
+                fire = (path, text) not in ws_closed_once
+                ws_closed_once.add((path, text))
+            if fire:
+                ws.send(8, struct.pack(">H", close[0]) + close[1].encode())
+                try:
+                    while True:  # until the echo
+                        _, op, _ = ws.frame()
+                        if op == 8:
+                            break
+                except Exception:
+                    pass
+                return
+        replies = wr.get("reply", {})
+        for a in replies.get(text, replies.get("*", [])):
+            ws.send(1, a.replace("*", text).encode())
 
 
 def main():
