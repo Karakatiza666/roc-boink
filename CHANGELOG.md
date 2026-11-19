@@ -22,11 +22,25 @@ The first release of the Shpadoinkle block platform. It ships as three Roc packa
 | The platform depends only on `core`. Its template expects use core constructors | None |
 | Layout: the block platform is in `platforms/shpadoinkle/`, the packages in `packages/`, the examples in `examples/`, the tests in `tests/`. The Joy fork, `Cont` and the Joy calculator are reference code in `reference/` | Paths in app headers |
 | Roc nightly 2026-11-18. The browser tests use basic-cli 0.32.0, roc-spec 0.7.1 and roc-playwright 0.15.1 | None |
+| New allocator (`hostlib/alloc.zig`), ported from roc-cloudflare-workers: 4 KB units with segment tables, one size class per page, best fit for large blocks, free runs joined at each free, empty pages reused at once, in-place growth of large blocks, a heap of up to 4 GiB. The release block host has no block header; the check host and the Joy host keep the 16-byte header. Tests: `tests/alloc/alloc_test.mjs` (in `zig build test`) | About 5.9 KB more code per app. Less memory: heap over peak live data 1.28 against 2.24 (random churn), 1.56 against 10.0 (phase change), 1.39 against 2.43 (js-framework-benchmark pattern), 1.02 against 3.01 (a list grown by realloc, which the old allocator never reused). js-framework-benchmark times are the same within noise |
 | `scripts/release.sh` and `zig build release` make the bundles | |
 | Shared state with composables ([docs/SHPADOINKLE_SHARED_STATE.md](docs/SHPADOINKLE_SHARED_STATE.md)): `Lens.Shared`, `Lens.shared`, `Lens.with_shared`, `Html.focus_shared`, `Html.focus_with`, `Html.each_shared`, `Html.each_with` (also in `core.Lift`). Example `examples/shared/` with its browser test | New API only |
 | `View.EachSel(keys, sel, item)` is `View.EachBy(kind, keys, watch, item)`: kind 0 is a selection, kind 1 the fingerprint of the shared state. The host and the check host refresh all items of an `each_shared` when the fingerprint changes | Only code that matches on `View` variants |
 
 ### Code size
+
+With the new allocator, release host, `--opt=speed`, nightly 2026-11-18, bytes:
+
+| App | Old allocator | New allocator |
+|---|---|---|
+| counter | 58,717 | 64,586 |
+| todomvc | 160,787 | 166,655 |
+| jsbench | 75,741 | 81,609 |
+| shared | 81,855 | 87,725 |
+| Sum of 23 examples (without `tasks`) | 2,219,392 | 2,354,397 |
+| Joy counter | 26,487 | 32,739 |
+
+Before the allocator, nightly 2026-10-11:
 
 The split does not change code size. Release host, `--opt=speed`, nightly 2026-10-11, bytes (before shared state):
 
@@ -48,7 +62,7 @@ The fixed cost over Joy is about 50 KB (counter). Most of it is the block runtim
 |---|---|
 | `roc test` of core, html, `tests/unit/` | 54 expects pass (6 for shared state in `tests/unit/SharedTests.roc`) |
 | `roc test` of the platform | 19 expects pass |
-| `zig build test`, nightly 2026-11-18 | Passes: Roc expects, Zig unit tests, 443 harness checks (without `examples/tasks.roc`, see below) |
+| `zig build test`, nightly 2026-11-18 | Passes: Roc expects, Zig unit tests, 443 harness checks, 15 allocator tests (without `examples/tasks.roc`, see below) |
 | Browser suites, nightly 2026-11-18, check host | Joy 28/28; Shpadoinkle 37/37 (without `tasks_test` and `task_logic_test`, see below). On nightly 2026-10-11: 39/39 with them |
 | Browser suites on apps built from the local bundles, before shared state | Joy 28/28, Shpadoinkle 38/38 |
 | `shared` example built from the local bundles | Same bytes as the in-repo build |

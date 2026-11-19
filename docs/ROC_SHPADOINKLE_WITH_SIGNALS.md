@@ -519,7 +519,7 @@ runtime.js applies ops by node handle; check mode: render law, promises, nesting
 | Stat export | Meaning |
 |---|---|
 | `stat_calls`, `stat_ops` | Hole calls and ops of the last update |
-| `stat_write` | Bytes Roc allocated in the last handler or reply (`ROC_BYTES`, `hostlib/alloc.zig:195`). The copy check of `copies_test` |
+| `stat_write` | Bytes Roc allocated in the last handler or reply (`ROC_BYTES`, `roc_alloc` in `hostlib/alloc.zig`). The copy check of `copies_test` |
 | `stat_dropped` | Replies dropped because the block is gone |
 | `live_blocks`, `heap_used`, `dealloc_miss` | Leak and allocator checks |
 | `heap_live` (check host only) | Bytes of the spans in use (`LIVE_BYTES`, `hostlib/alloc.zig:213`). Counted only when `track_live` is set (`build.zig:24`), which is the check host only |

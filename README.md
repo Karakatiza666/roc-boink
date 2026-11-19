@@ -46,7 +46,7 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-18 (from .roc-versio
 |---|---|
 | `tools/zig/zig build` | Joy host into `reference/joy/platform/targets/wasm32/host.wasm`, block hosts into `platforms/shpadoinkle/targets/` |
 | `tools/zig/zig build apps` | Every app to wasm: `examples/` into `build/<opt>/`, the Joy examples and test apps into `reference/joy/build/<opt>/`, `reference/calculator/www/app.wasm` |
-| `tools/zig/zig build test` | Roc expects (Joy platform, package, block platform), Zig unit tests, platform harnesses, app harnesses |
+| `tools/zig/zig build test` | Roc expects (Joy platform, package, block platform), Zig unit tests, platform harnesses, app harnesses, the allocator tests (`tests/alloc/`, through the wasm driver `hostlib/test/alloc_driver.zig`) |
 | `tools/zig/zig build e2e` | Both browser suites in headless Chromium, one after the other: Joy (`reference/joy/tests/e2e/`, `reference/joy/examples/todomvc/tests/`), then Shpadoinkle |
 | `tools/zig/zig build e2e-shp` | Only the Shpadoinkle browser suite |
 | `tools/zig/zig build bench` | js-framework-benchmark operations on both hosts. Same ports as `e2e`: do not run both at once |

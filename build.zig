@@ -30,9 +30,17 @@ pub fn build(b: *std.Build) void {
     const options = b.addOptions();
     options.addOption(bool, "small_buffers", small_buffers);
     options.addOption(bool, "track_live", false);
+    // `block_header`: a 16-byte header on each heap block, for the hosts that read it
+    // (Joy's lazySame, the capture check of the check host). Not the release block host.
+    options.addOption(bool, "block_header", true);
     const options_live = b.addOptions();
     options_live.addOption(bool, "small_buffers", small_buffers);
     options_live.addOption(bool, "track_live", true);
+    options_live.addOption(bool, "block_header", true);
+    const options_rel = b.addOptions();
+    options_rel.addOption(bool, "small_buffers", small_buffers);
+    options_rel.addOption(bool, "track_live", false);
+    options_rel.addOption(bool, "block_header", false);
     const wasm = b.resolveTargetQuery(.{
         .cpu_arch = .wasm32,
         .os_tag = .freestanding,
@@ -44,6 +52,8 @@ pub fn build(b: *std.Build) void {
     hostlib.addImport("build_options", options_mod);
     const hostlib_live = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = wasm, .optimize = .ReleaseSmall, .pic = true });
     hostlib_live.addImport("build_options", options_live.createModule());
+    const hostlib_rel = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = wasm, .optimize = .ReleaseSmall, .pic = true });
+    hostlib_rel.addImport("build_options", options_rel.createModule());
     const host_mod = b.createModule(.{
         .root_source_file = b.path("reference/joy/host/host.zig"),
         .target = wasm,
@@ -74,7 +84,7 @@ pub fn build(b: *std.Build) void {
             .optimize = .ReleaseSmall,
             .pic = true,
         });
-        shp_mod.addImport("hostlib", if (debug) hostlib_live else hostlib);
+        shp_mod.addImport("hostlib", if (debug) hostlib_live else hostlib_rel);
         shp_mod.addImport("shp_options", shp_options.createModule());
         const shp_host = b.addObject(.{ .name = "host", .root_module = shp_mod });
         shp_host.link_function_sections = true;
@@ -152,6 +162,36 @@ pub fn build(b: *std.Build) void {
     harness.step.dependOn(apps_step);
     for ([_]*std.Build.Step.Run{ roc_test_platform, roc_test_package, harness }) |run| {
         run.has_side_effects = true;
+        test_step.dependOn(&run.step);
+    }
+    // The allocator through its wasm test driver, with and without block headers.
+    {
+        const run = b.addSystemCommand(&.{ "node", "tests/alloc/alloc_test.mjs" });
+        run.has_side_effects = true;
+        const drivers = b.addWriteFiles();
+        for ([_]bool{ true, false }) |hdr| {
+            const o = b.addOptions();
+            o.addOption(bool, "small_buffers", false);
+            o.addOption(bool, "track_live", true);
+            o.addOption(bool, "block_header", hdr);
+            const lib_mod = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = wasm, .optimize = .ReleaseSafe });
+            lib_mod.addImport("build_options", o.createModule());
+            const exe = b.addExecutable(.{
+                .name = if (hdr) "alloc_driver_hdr" else "alloc_driver",
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path("hostlib/test/alloc_driver.zig"),
+                    .target = wasm,
+                    .optimize = .ReleaseSafe,
+                    .imports = &.{.{ .name = "hostlib", .module = lib_mod }},
+                }),
+            });
+            exe.entry = .disabled;
+            exe.rdynamic = true;
+            // The whole wasm32 address space: the heap test grows to 4 GiB.
+            exe.max_memory = 4 << 30;
+            _ = drivers.addCopyFile(exe.getEmittedBin(), b.fmt("{s}.wasm", .{exe.name}));
+        }
+        run.addDirectoryArg(drivers.getDirectory());
         test_step.dependOn(&run.step);
     }
     {
