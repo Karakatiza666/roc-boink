@@ -6,13 +6,13 @@ Two ways to run it: as a library on the Joy platform (`Cont`), and on the Shpado
 
 The block platform has three layers, each its own Roc package:
 
-| Layer | Directory | Package | Content |
-|---|---|---|---|
-| 1, block runtime | `platforms/shpadoinkle/` | platform | Template lowering, hosted effects, the Zig host (`targets/wasm32/host.wasm`), `www/runtime.js` |
-| 2, core | `packages/core/` | `core` | `View` (the view IR and its static render), `Lift` and `Lens` (typed lifting), `Ctx` and `Await` (effects), `Out`, `Attr`, `TestHost` (pure test backend) |
-| 3, HTML frontend | `packages/html/` | `html` | `Html`: `el`, `text_of`, `on_click`, `each`, `focus`, subscriptions |
+| Layer | Directory | Release name | Header alias | Content |
+|---|---|---|---|---|
+| 1, block runtime | `platforms/shpadoinkle/` | `shpadoinkle-signals` | `pf` | Template lowering, hosted effects, the Zig host (`targets/wasm32/host.wasm`), `www/runtime.js` |
+| 2, core | `packages/core/` | `shpadoinkle` | `core` | `View` (the view IR and its static render), `Lift` and `Lens` (typed lifting), `Ctx` and `Await` (effects), `Out`, `Attr`, `TestHost` (pure test backend) |
+| 3, HTML frontend | `packages/html/` | `shpadoinkle-html` | `html` | `Html`: `el`, `text_of`, `on_click`, `each`, `focus`, subscriptions |
 
-The platform and `html` depend on `core`. An app depends on all three, with the same `core` path or URL, so all of them see one nominal `View` type.
+The platform and `html` depend on `core`. An app depends on all three, with the same `core` path or URL, so all of them see one nominal `View` type. The release name is the name of a bundle in a release (`urls.txt`, `CHANGELOG.md`); the header alias is the short name an app header gives it (Roc aliases cannot contain `-`).
 
 ## Layout
 
@@ -50,7 +50,7 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-18 (from .roc-versio
 | `tools/zig/zig build e2e` | Both browser suites in headless Chromium, one after the other: Joy (`reference/joy/tests/e2e/`, `reference/joy/examples/todomvc/tests/`), then Shpadoinkle |
 | `tools/zig/zig build e2e-shp` | Only the Shpadoinkle browser suite |
 | `tools/zig/zig build bench` | js-framework-benchmark operations on both hosts. Same ports as `e2e`: do not run both at once |
-| `tools/zig/zig build release` | Bundles `core`, `html` and the platform (release and check flavors) into `dist/<version>/` (see [Release](#release)) |
+| `tools/zig/zig build release` | Bundles `shpadoinkle` (`packages/core`), `shpadoinkle-html` (`packages/html`) and `shpadoinkle-signals` (the block platform, release and check flavors) into `dist/<version>/` (see [Release](#release)) |
 
 | Option | Default | Effect |
 |---|---|---|
@@ -116,20 +116,20 @@ Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsb
 
 | File | Content |
 |---|---|
-| `<hash>.tar.zst` (4 files) | `core`, `html`, the platform with the release host, the platform with the check host and the render law check. `urls.txt` says which is which |
-| `urls.txt` | The URL of each bundle |
+| `<hash>.tar.zst` (4 files) | `shpadoinkle`, `shpadoinkle-html`, `shpadoinkle-signals` (the platform with the release host) and `shpadoinkle-signals-check` (the platform with the check host and the render law check). `urls.txt` says which is which |
+| `urls.txt` | One line per bundle: release name, then URL |
 | `header.roc` | An app header with the release platform and both packages |
 | `runtime.js` | The browser runtime. The same file is in both platform bundles, in `www/` |
 
-A bundle name is the hash of its content, and `html` and the platforms hold the URL of `core`. So the script bundles `core` first and puts its URL in the others. `roc bundle` downloads the URL dependencies of a package to check them, so the script serves `dist/<version>/` on a local port (8799, or `RELEASE_PORT`) while it runs, and Roc then finds `core` in its cache by hash. Upload all files of `dist/<version>/` to the release URL (default `https://github.com/Karakatiza666/roc-shpadoinkle/releases/download/<version>`).
+A bundle file name is the hash of its content (Roc checks it), so the release names are only in `urls.txt`. `shpadoinkle-html` and the platforms hold the URL of `shpadoinkle`. So the script bundles `shpadoinkle` first and puts its URL in the others. `roc bundle` downloads the URL dependencies of a package to check them, so the script serves `dist/<version>/` on a local port (8799, or `RELEASE_PORT`) while it runs, and Roc then finds `shpadoinkle` in its cache by hash. Upload all files of `dist/<version>/` to the release URL (default `https://github.com/Karakatiza666/roc-shpadoinkle/releases/download/<version>`).
 
 To use a release in an app:
 
 ```roc
 app [Model, init!, view] {
-	pf: platform "<platform URL>",   # or the check URL while developing
-	core: "<core URL>",
-	html: "<html URL>",
+	pf: platform "<shpadoinkle-signals URL>",   # or shpadoinkle-signals-check while developing
+	core: "<shpadoinkle URL>",
+	html: "<shpadoinkle-html URL>",
 }
 
 import html.Html exposing [el, text, text_of, on_click]

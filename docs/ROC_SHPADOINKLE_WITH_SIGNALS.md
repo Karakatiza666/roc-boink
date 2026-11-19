@@ -884,6 +884,7 @@ Cost of the deep capture check (6.7): `stress_test` 13.0 s before, 12.8 s and 12
 | `tools/zig/zig build e2e-shp` | Only the Shpadoinkle suite (port 8788) |
 | `tools/zig/zig build bench` | 7.3. Same ports as `e2e`: do not run both at once |
 | `tools/zig/zig build apps -Dshp-release` | Block examples without the law check (release host) |
+| `tools/zig/zig build release` | Release bundles in `dist/<version>/` (`scripts/release.sh`): `shpadoinkle-signals` (this platform, release host), `shpadoinkle-signals-check` (check host), `shpadoinkle` (`packages/core`), `shpadoinkle-html` (`packages/html`) |
 
 Options: `-Dopt=speed|size|dev`, `-Dsmall-buffers`, `-Droc=<path>`, `-De2e-port`, `-De2e-shp-port`, `-Dshp-release`.
 

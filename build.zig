@@ -4,7 +4,8 @@
 //!   zig build           build both Zig hosts into <platform>/targets/wasm32/host.wasm
 //!   zig build apps      build every app to wasm: examples/ into build/<opt>/, the Joy
 //!                       examples and test apps into reference/joy/build/<opt>/
-//!   zig build release   bundle core, html and the platform into dist/<version>/ (scripts/release.sh)
+//!   zig build release   bundle shpadoinkle (packages/core), shpadoinkle-html (packages/html) and
+//!                       shpadoinkle-signals (the block platform) into dist/<version>/ (scripts/release.sh)
 //!   zig build test      roc expects, Zig unit tests, then the platform's node harnesses
 //!   zig build e2e       both browser suites, Joy then Shpadoinkle (Playwright, headless Chromium)
 //!   zig build e2e-shp   only the Shpadoinkle browser suite
@@ -228,8 +229,9 @@ pub fn build(b: *std.Build) void {
     bench.step.dependOn(apps_step);
     b.step("bench", "Time js-framework-benchmark operations on the Joy host and the block host").dependOn(&bench.step);
 
-    // Release bundles of the three layers: core, html and the platform (release
-    // and check flavors), into dist/<version>/ (scripts/release.sh).
+    // Release bundles of the three layers: shpadoinkle (packages/core),
+    // shpadoinkle-html (packages/html) and shpadoinkle-signals (the block
+    // platform, release and check flavors), into dist/<version>/ (scripts/release.sh).
     const version = b.option([]const u8, "version", "Version for zig build release") orelse "0.0.1";
     const release_url = b.option([]const u8, "release-url", "Base URL of the release bundles (default: the GitHub release of -Dversion)");
     const release = b.addSystemCommand(&.{ "scripts/release.sh", version });
@@ -237,7 +239,7 @@ pub fn build(b: *std.Build) void {
     release.setEnvironmentVariable("ROC", roc);
     release.has_side_effects = true;
     release.step.dependOn(host_step);
-    b.step("release", "Bundle core, html and the platform into dist/<version>/").dependOn(&release.step);
+    b.step("release", "Bundle shpadoinkle, shpadoinkle-html and shpadoinkle-signals into dist/<version>/").dependOn(&release.step);
 
     addDesktop(b, roc);
 }

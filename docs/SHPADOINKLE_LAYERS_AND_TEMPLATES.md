@@ -2,7 +2,7 @@
 
 Status: design, 2026-10-12. Base: commit `12460db`. Companion of `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` (named "signals doc" below).
 
-Update, release 0.0.1 (2026-11-19): step 2 of the plan (8) is done in this form. Layer 1 is the platform `platforms/shpadoinkle/`, layer 2 the package `core/` (modules `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Out`, `Attr`, `TestHost`), layer 3 the package `html/` (namespace `Html`). Each is its own release bundle (`scripts/release.sh`, `CHANGELOG.md`). Code size did not change (sum of 22 apps: -166 bytes). Not done in step 2: the op code table shared by Roc and Zig. Shared state with composables (`focus_shared`, `each_shared`) is in `docs/SHPADOINKLE_SHARED_STATE.md`. File and line references below are for commit `12460db`, before the split.
+Update, release 0.0.1 (2026-11-19): step 2 of the plan (8) is done in this form. Layer 1 is the platform `platforms/shpadoinkle/`, layer 2 the package `core/` (modules `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Out`, `Attr`, `TestHost`), layer 3 the package `html/` (namespace `Html`). Each is its own release bundle (`scripts/release.sh`, `CHANGELOG.md`), with release names `shpadoinkle-signals` (layer 1; `shpadoinkle-signals-check` with the check host), `shpadoinkle` (layer 2) and `shpadoinkle-html` (layer 3). App headers keep the aliases `pf`, `core` and `html`. Code size did not change (sum of 22 apps: -166 bytes). Not done in step 2: the op code table shared by Roc and Zig. Shared state with composables (`focus_shared`, `each_shared`) is in `docs/SHPADOINKLE_SHARED_STATE.md`. File and line references below are for commit `12460db`, before the split.
 
 ## 1. Goal
 

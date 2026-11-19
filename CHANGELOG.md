@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Release names
+
+The bundles have release names. Directories and the aliases in app headers do not change (Roc aliases cannot contain `-`).
+
+| Release name | Was | Directory | Header alias |
+|---|---|---|---|
+| `shpadoinkle` | core | `packages/core/` | `core` |
+| `shpadoinkle-html` | html | `packages/html/` | `html` |
+| `shpadoinkle-signals` | platform | `platforms/shpadoinkle/` | `pf` |
+| `shpadoinkle-signals-check` | check (platform with the check host) | `platforms/shpadoinkle/` | `pf` |
+
+`scripts/release.sh` (`zig build release`) writes these names in `dist/<version>/urls.txt` (one line per bundle: name, then URL) and in the comment of `dist/<version>/header.roc`. A bundle file is still named by the hash of its content. Effect on apps: none; scripts that read `urls.txt` use the new keys.
+
 ## 0.0.1
 
 The first release of the Shpadoinkle block platform. It ships as three Roc packages, one for each layer of [docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md](docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md) (3.1). Roc nightly `2026-11-18-a520eed`, target `wasm32`. Every package and the platform pin it in their header (`roc: "nightly-2026-11-18-a520eed"`).

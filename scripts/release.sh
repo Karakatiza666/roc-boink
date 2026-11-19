@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Bundle the three layers as Roc packages for a release:
-#   core      the core package (layer 2): packages/core
-#   html      the HTML package (layer 3): packages/html, depends on core
-#   platform  the block platform (layer 1): platforms/shpadoinkle with the
-#             release host, depends on core
-#   check     the same platform with the check host and the render law check
-#             (the debug build of an app; www/runtime.js with `check: true`)
+# Bundle the three layers as Roc packages for a release. Release names (the
+# keys of urls.txt; the bundle files themselves are named by content hash):
+#   shpadoinkle               the core package (layer 2): packages/core
+#   shpadoinkle-html          the HTML package (layer 3): packages/html,
+#                             depends on shpadoinkle
+#   shpadoinkle-signals       the block platform (layer 1): platforms/shpadoinkle
+#                             with the release host, depends on shpadoinkle
+#   shpadoinkle-signals-check the same platform with the check host and the
+#                             render law check (the debug build of an app;
+#                             www/runtime.js with `check: true`)
+# Apps keep short header aliases (`pf`, `core`, `html`): Roc aliases cannot
+# contain `-`.
 #
 # Usage: scripts/release.sh [version] [base_url] [out_dir]
 #   version   default 0.0.1
@@ -14,9 +19,9 @@
 #             (http://localhost:<port> for a local test)
 #   out_dir   default dist/<version>
 #
-# A bundle file is named by the hash of its content, and html and the platform
-# hold the URL of core. So core is bundled first, and html and the platform
-# get its URL before they are bundled. Upload every file of out_dir to base_url.
+# A bundle file is named by the hash of its content, and shpadoinkle-html and the
+# platform hold the URL of shpadoinkle. So shpadoinkle is bundled first, and
+# shpadoinkle-html and the platform get its URL before they are bundled. Upload every file of out_dir to base_url.
 #
 # Needs the hosts: run `tools/zig/zig build` first (`zig build release` does it).
 # Run from the repo root.
@@ -37,7 +42,7 @@ mkdir -p "$stage" "$out"
 out=$(cd "$out" && pwd)
 
 # `roc bundle` downloads the URL dependencies of a package to check them, and
-# core is not uploaded yet. Roc keeps downloads by content hash, so core is
+# shpadoinkle is not uploaded yet. Roc keeps downloads by content hash, so it is
 # fetched one time from a local server; then its final URL finds it in the cache.
 port=${RELEASE_PORT:-8799}
 (cd "$out" && exec python3 -m http.server "$port" --bind 127.0.0.1 >/dev/null 2>&1) &
@@ -84,21 +89,21 @@ open(path, "w").write(s.replace(old, new))
 EOF
 }
 
-# Layer 2: core.
-mkdir -p "$stage/core"
-cp packages/core/*.roc "$stage/core/"
-core_name=$(bundle "$stage/core" $(cd packages/core && ls *.roc | grep -v '^main\.roc$'))
+# Layer 2: shpadoinkle (packages/core).
+mkdir -p "$stage/shpadoinkle"
+cp packages/core/*.roc "$stage/shpadoinkle/"
+core_name=$(bundle "$stage/shpadoinkle" $(cd packages/core && ls *.roc | grep -v '^main\.roc$'))
 prime "$core_name"
 core_url="$base/$core_name"
 
-# Layer 3: html.
-mkdir -p "$stage/html"
-cp packages/html/*.roc "$stage/html/"
-replace "$stage/html/main.roc" 'core: "../core/main.roc"' "core: \"$core_url\""
-html_url="$base/$(bundle "$stage/html" Html.roc)"
+# Layer 3: shpadoinkle-html (packages/html).
+mkdir -p "$stage/shpadoinkle-html"
+cp packages/html/*.roc "$stage/shpadoinkle-html/"
+replace "$stage/shpadoinkle-html/main.roc" 'core: "../core/main.roc"' "core: \"$core_url\""
+html_url="$base/$(bundle "$stage/shpadoinkle-html" Html.roc)"
 
-# Layer 1: the platform, two flavors. The `law` package becomes a module of the
-# platform, so the bundle has no path dependency.
+# Layer 1: shpadoinkle-signals (platforms/shpadoinkle), two flavors. The `law`
+# package becomes a module of the platform, so the bundle has no path dependency.
 platform() {
   local flavor=$1 dir="$stage/$1"
   mkdir -p "$dir/targets/wasm32" "$dir/www"
@@ -110,7 +115,7 @@ platform() {
 		law: "./law/check/main.roc",
 ' ''
   replace "$dir/main.roc" 'import law.Law' 'import Law'
-  if [ "$flavor" = platform ]; then
+  if [ "$flavor" = shpadoinkle-signals ]; then
     cp platforms/shpadoinkle/targets/release/wasm32/host.wasm "$dir/targets/wasm32/"
     cp platforms/shpadoinkle/law/release/Law.roc "$dir/"
     replace "$dir/main.roc" '"debug_on", "debug_report", "heap_live", ' ''
@@ -122,18 +127,20 @@ platform() {
   name=$(bundle "$dir" Host.roc Law.roc targets/wasm32/host.wasm www/runtime.js)
   printf '%s/%s\n' "$base" "$name"
 }
-platform_url=$(platform platform)
-check_url=$(platform check)
+platform_url=$(platform shpadoinkle-signals)
+check_url=$(platform shpadoinkle-signals-check)
 
 cp platforms/shpadoinkle/www/runtime.js "$out/runtime.js"
 cat > "$out/urls.txt" <<EOF
-platform $platform_url
-check $check_url
-core $core_url
-html $html_url
+shpadoinkle-signals $platform_url
+shpadoinkle-signals-check $check_url
+shpadoinkle $core_url
+shpadoinkle-html $html_url
 EOF
 cat > "$out/header.roc" <<EOF
 app [Model, init!, view] {
+	# shpadoinkle-signals (or shpadoinkle-signals-check while developing),
+	# shpadoinkle and shpadoinkle-html $version
 	pf: platform "$platform_url",
 	core: "$core_url",
 	html: "$html_url",
