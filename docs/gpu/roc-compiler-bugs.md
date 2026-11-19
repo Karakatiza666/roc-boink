@@ -1,0 +1,353 @@
+# Roc compiler bugs found by the desktop platform
+
+Upstream-ready reports for the Roc compiler crashes and miscompiles this repo hit. None has been
+filed yet. Repro files: `tests/desktop/compiler-repros/<n>-*/` (no build step builds them).
+
+**Compiler:** `roc version` = `Roc compiler version nightly-2026-11-18-a520eed` (`tools/roc/roc`),
+Linux x86_64. The release build has no stack traces ("Cannot print stack trace: stack tracing is
+disabled"), so each report gives the phase the crash banner names.
+
+**Run every build with `-j1`.** With the default worker count, bug 1 crashes in about half of the
+runs and builds cleanly in the others (seen: 5 of 8, then 3 of 6). With `-j1` every bug below is
+deterministic (3 of 3 runs or more each). `tests/desktop/check.sh` builds with `-j1` for that reason.
+
+Commands are run from the repo root. `--specialize` is the compiler's switch between lambda-set
+specialization (`yes`, the `--opt=speed` default) and boxy lowering (`no`, the `dev` and `size`
+default).
+
+| # | Phase / symptom | Needs | Status in this repo |
+|---|---|---|---|
+| 1 | SIGSEGV in `lir_gen` | `--specialize=yes` | Worked around in `Task.spawn!` (erase the child first) |
+| 2 | Wrong code: "hit a runtime error" | `--specialize=yes` | Not hit by the platform; app code must avoid it |
+| 3 | SIGSEGV in `lambda_solve` | `--specialize=yes` | `examples/tasks.roc` (web) at `--opt=speed`: open |
+| 4 | SIGTRAP, no output | `--specialize=no` | Worked around in `send_effect!` (top-level `write_reply!`) |
+| 5 | SIGSEGV in `monotype` | `--opt=speed` | Worked around in `await_for` (calls the host directly) |
+| 6 | `roc check` SIGSEGV, no work recorded | compile-time evaluation | Spike only |
+| 7 | `roc test` SIGTRAP on an `expect` in the desktop platform's `main.roc` | | Does not reproduce any more |
+
+---
+
+## 1. SIGSEGV in `lir_gen`: a list of closures, spawned through a hosted `Box` of a closure, from closures made by `List.map`
+
+**Repro:** `tests/desktop/compiler-repros/1-lir-gen-closure-list/` (a platform with one hosted
+function, `pf/{main,Host,Task}.roc`, and `app.roc`, 50 lines in all).
+
+```roc
+# pf/Task.roc
+Task :: [].{
+	Io : (U64 => U64)
+
+	spawn! : Task.Io, (Task.Io => a) => U64
+	spawn! = |io!, child!| {
+		_ = io!(0)
+		Host.spawn!(Box.box(|{}| child!(io!)))   # Host.spawn! : Box(({} => a)) => U64
+	}
+}
+
+# app.roc
+first! = |io, children|
+	match children {
+		[child!] => Task.spawn!(io, child!)
+		_ => 0
+	}
+
+main! = |io| {
+	fs = [1].map(|url| |c| first!(c, [|_| url]))
+	for f! in fs {
+		_ = f!(io)
+	}
+	0
+}
+```
+
+**Command:**
+
+```
+roc build --no-cache -j1 --opt=speed --target=x64glibc --output=out.a tests/desktop/compiler-repros/1-lir-gen-closure-list/app.roc
+```
+
+**Actual:**
+
+```
+Segmentation fault (SIGSEGV) in the Roc compiler.
+Fault address: 0x7cb049110004
+
+Work in progress on thread 227133 (main), outermost first:
+  post-check    lir_gen
+```
+
+**Expected:** an archive (`roc check` reports no errors).
+
+**Depends on:** lambda-set specialization. `--opt=speed` and `--opt=size --specialize=yes` crash;
+`--opt=speed --specialize=no`, `--opt=dev` (also with `--specialize=yes`) and `--opt=size` build.
+Without `-j1` it crashes in about half of the runs. Each of these makes it build: calling `child!`
+directly instead of boxing it for the hosted function; dropping the `io!(0)` call before the box (or
+moving it after `Host.spawn!`); `first!` taking one closure instead of a list; a literal outer list
+(`[|c| first!(c, [|_| 1])]`) instead of one made by `List.map`; boxing the child first
+(`b = Box.box(child!)` then `Box.unbox(b)(io!)` in the thunk).
+
+**How the platform hit it:** `Task.all!`/`Task.race!` take `List(Io(s) => Try(a, e))`, loop over it
+and `spawn!` each child (`spawn!` calls `io.is_scripted!()` and boxes the child for
+`Host.spawn!`). App code crashed when one combinator ran inside another's child, or inside a closure
+from `List.map`: `Task.all!(io, urls.map(|u| |c| Task.race!(c, [|d| get!(d, u), |d| get!(d, "x")])))`,
+`Task.all!(io, [|c| Task.race!(c, [..]), ..])`, a `race!`-based `timeout!` called from a `panel!`
+inside `all!` over a map (the old `dashboard`). A single `all!`/`race!` over a literal list of
+different closures builds. **Workaround:** `spawn!` boxes `child!` before anything else and calls
+the unboxed function (`platforms/desktop/Task.roc`).
+
+---
+
+## 2. Miscompile: `List.map` over a list of capturing closures gives "hit a runtime error"
+
+**Repro:** `tests/desktop/compiler-repros/2-list-map-closures/main.roc` (no header: the default
+platform).
+
+```roc
+main! = |_args| {
+	n = 1
+	got = [|c| c + n].map(|ch| ch(1))
+	echo!(Str.inspect(got))
+	Ok({})
+}
+```
+
+**Command:**
+
+```
+roc build --no-cache -j1 --opt=speed --output=out tests/desktop/compiler-repros/2-list-map-closures/main.roc && ./out
+```
+
+**Actual:** builds; running it prints
+
+```
+Roc application crashed with this message:
+
+	hit a runtime error
+
+Backtrace:
+  roc__p114abd4f68fda187153a6ee917f6c4e5 main:3:13
+  (the same line repeated)
+```
+
+**Expected:** `[2.0]` (what `--opt=dev`, `--opt=size`, `--opt=speed --specialize=no` and
+`roc --opt=interpreter` print).
+
+**Depends on:** lambda-set specialization: `--opt=speed` and `--opt=size --specialize=yes` miscompile;
+`--opt=dev --specialize=yes` is correct. A closure that captures nothing
+(`[1, 2, 3].map(|_| |c| c + 1).map(|ch| ch(1))`) is correct, and so are `List.fold` and a `for` loop
+over the same list. `[1, 2, 3].map(|url| |c| url + c).map(|ch| ch(1))` fails the same way (also with
+`List(U64)`).
+
+**In this repo:** `Task.roc` never maps over a list of closures (`all!`/`race!` use `for`). App code
+that calls a list of closures should use `for` or `fold`, not `map`, until this is fixed.
+
+---
+
+## 3. SIGSEGV in `lambda_solve`: two closures that call a function returning a tuple and return a closure over it
+
+**Repro:** `tests/desktop/compiler-repros/3-lambda-solve-tuple/main.roc` (default platform, all pure).
+
+```roc
+pair : U64, ({} -> {}) -> (U64, U64)
+pair = |n, f|
+	if n == 0 {
+		_ = f({})
+		(0, 0)
+	} else {
+		(n, n)
+	}
+
+task : U64 -> (Str -> Str)
+task = |x| {
+	got = pair(x, |{}| {})
+	|_| got.0.to_str()
+}
+
+main! = |args| {
+	h = if args.len() == 9 |a| task(a) else |a| task(a + 1)
+	echo!(h(0)("x"))
+	Ok({})
+}
+```
+
+**Command:**
+
+```
+roc build --no-cache -j1 --opt=speed --output=out tests/desktop/compiler-repros/3-lambda-solve-tuple/main.roc
+```
+
+**Actual:**
+
+```
+Segmentation fault (SIGSEGV) in the Roc compiler.
+Fault address: 0x8046e3d80
+
+Work in progress on thread 227168 (main), outermost first:
+  post-check    lambda_solve
+```
+
+**Expected:** a program that prints `1` (as `--opt=dev`, `--opt=size` and
+`--opt=speed --specialize=no` build it).
+
+**Depends on:** lambda-set specialization: `--opt=speed` (native, `--target=x64glibc` and
+`--target=wasm32`) and `--opt=size --specialize=yes` crash; `--opt=dev --specialize=yes` builds.
+Needs all of: two different functions that call `task` (`task` itself as one branch still
+crashes; one closure, `h = |a| task(a + args.len())`, builds); `pair` returning a tuple (returning
+`U64` builds); the `if` in `pair` with the call of `f` in one branch (calling `f` unconditionally
+builds); the returned closure capturing `got` (`|_| "y"` builds).
+
+**How the repo hit it:** `examples/tasks.roc` (web block platform) and `tests/e2e/task_logic_test.roc`
+at `--opt=speed`, from `deep!` (returns `(good, all)`, takes a `wait!` closure, waits in one branch)
+called by `row_task!` from two `on_click_await` handlers that return `|r| { ..r, text: result(got) }`.
+Reduced from `tasks.roc` with `.tmp/web/t9.roc` on the web platform first.
+
+---
+
+## 4. SIGTRAP with no output: a local closure that captures a parameter of the app's `Model` type and calls an opaque type's method
+
+**Repro:** `tests/desktop/compiler-repros/4-boxy-local-closure/` (a platform with no hosted
+functions, `pf/{main,Io}.roc`, and `app.roc`).
+
+```roc
+# pf/Io.roc
+Io(s) :: { write! : (s -> s) => {} }.{
+	new : ((s -> s) => {}) -> Io(s)
+	new = |w| { write!: w }
+
+	write_at! : Io(s), (s -> s) => {}
+	write_at! = |io, f| (io.write!)(f)
+}
+
+# pf/main.roc (requires { [Model : model] for main! : Model => Model })
+send! : (U64, Model -> Model) => {}
+send! = |reply| {
+	write_reply! = |io, p| io.write_at!(|m| reply(p, m))
+	write_reply!(Io.new(|_f| {}), 200)
+}
+
+main_for_host! : {} => {}
+main_for_host! = |{}| send!(|_, m| m)
+
+# app.roc
+Model : { n : U64 }
+main! : Model => Model
+main! = |m| { n: m.n + 1 }
+```
+
+**Command:**
+
+```
+roc build --no-cache -j1 --opt=dev --target=x64glibc --output=out.a tests/desktop/compiler-repros/4-boxy-local-closure/app.roc
+```
+
+**Actual:** the compiler dies with SIGTRAP (exit status 133) and prints nothing.
+
+**Expected:** an archive (`roc check` reports no errors).
+
+**Depends on:** boxy lowering: `--opt=dev`, `--opt=size` and `--opt=speed --specialize=no` crash;
+`--opt=speed` and `--opt=dev --specialize=yes` build. Also with `--target=x64musl`. Builds when
+`send!` takes `(U64, Str -> Str)` instead of the app's `Model`, or when `write_reply!` is inlined
+(`io.write_at!(|m| reply(200, m))` directly). The same shape on the default platform (generic
+`m` instead of a required `Model`) builds.
+
+**How the platform hit it:** `send_effect!` had `write_reply! = |io, p| ...` capturing `reply`,
+called inside the task box: every desktop app crashed at every `--opt` (SIGTRAP at dev and size,
+SIGSEGV in `monotype` at speed in the full platform). **Workaround:** a top-level
+`write_reply!(io, reply, p)` (`platforms/desktop/main.roc`).
+
+---
+
+## 5. SIGSEGV in `monotype`: an `Await` closure that captures the platform's `Io` of the same block
+
+**Repro:** not reduced to a standalone program (a tiny platform with the same shape,
+`Io`/`Await`/`io_for`/`await_for`/`Io.of_task`, builds). In this repo:
+`tests/desktop/compiler-repros/5-monotype-await-io/await_for.patch` against `platforms/desktop/main.roc`
+(the commit that has this file), then build any desktop example:
+
+```
+git apply tests/desktop/compiler-repros/5-monotype-await-io/await_for.patch
+roc build --no-cache -j1 --opt=speed --target=x64glibc --output=out.a examples/desktop/counter.roc
+git apply -R tests/desktop/compiler-repros/5-monotype-await-io/await_for.patch
+```
+
+The patch makes `await_for(block)` build `io = io_for(block)` and call `io.op!` in the closure it
+gives `Await.new`:
+
+```roc
+await_for = |block| {
+	io = io_for(block)
+	Await.new(|kind, n, a, _, c| { status: io.op!(kind, n, a, c).status, body: [] })
+}
+```
+
+where `io_for(block)` is an `Io(Model)` whose `start!` field calls `io_for(block)` again inside a
+boxed closure, and `await_for(block)` is called from the `ctx_for(block)` record's `send!` field
+inside a boxed closure given to a hosted function; core `Io.of_task` then builds an `Io` from that
+`Await`.
+
+**Actual:**
+
+```
+Segmentation fault (SIGSEGV) in the Roc compiler.
+  post-check    monotype
+```
+
+**Expected:** an archive.
+
+**Depends on:** `--opt=speed` only (`dev` and `size` build).
+
+**Workaround in the platform:** `await_for` calls the hosted `Host.call!` directly instead of going
+through `io_for(block)`.
+
+---
+
+## 6. `roc check` SIGSEGV: compile-time evaluation of a deep recursion with big frames in another module
+
+**Repro:** `tests/desktop/compiler-repros/6-check-comptime-overflow/{main.roc, Big.roc}` (default
+platform). `Big.big` recurses `n` levels; each level keeps an 8-tuple and folds a list of its fields.
+
+```roc
+# main.roc
+import Big
+
+main! = |args| {
+	r = if args.len() == 2 0 else Big.big(100_000_000, 7)
+	echo!(r.to_str())
+	Ok({})
+}
+```
+
+**Command:**
+
+```
+roc check --no-cache -j1 tests/desktop/compiler-repros/6-check-comptime-overflow/main.roc
+```
+
+**Actual:**
+
+```
+Segmentation fault (SIGSEGV) in the Roc compiler.
+Fault address: 0x0
+
+No compiler work was recorded on thread 227403 (main).
+```
+
+**Expected:** the compile-time crash report that the compiler gives for the same call outside the
+`if` (`echo!(Big.big(100_000_000, 7).to_str())`): "This definition crashed during compile-time
+evaluation ... This Roc program overflowed its stack memory", and no crash of the compiler. (The
+recursion is meant to overflow at run time: the fiber spike tests a big-frame stack overflow in a
+child.)
+
+**Depends on:** the frame size (the original note: an 8-tuple crashes every run, a 4-tuple one run
+in three; `big = |n, x| if n == 0 x else big(n - 1, x) + 1` in the module builds and passes), the
+call being in a branch, and `Big` being another module (the same definitions in one file report the
+stack overflow properly).
+
+---
+
+## 7. `roc test` SIGTRAP on an `expect` in `platforms/desktop/main.roc` (no longer reproduces)
+
+Phase 4 saw `roc test platforms/desktop/main.roc` die with SIGTRAP and no message for any top-level
+`expect` in that file (even `expect no_payload(7).status == 7`), while expects in the platform's
+other modules ran. On the current platform (with the workarounds of bugs 4 and 5 and also with each
+reverted), the same `expect` passes (`All (28) tests passed`). Not reported.

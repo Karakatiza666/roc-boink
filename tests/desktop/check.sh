@@ -4,7 +4,8 @@
 # packages/dvui, tests/unit/desktop, the platform, and every example with expects
 # (their `TestHost.tasks` expects), then `roc build --target=x64glibc --opt=speed` of
 # every example to build/desktop-check/<name>.a (lambda-set specialization is where
-# the compiler has crashed on this platform). Usage: check.sh <roc>. Run from the
+# the compiler has crashed on this platform; `-j1` because with several worker
+# threads such a crash comes and goes from run to run). Usage: check.sh <roc>. Run from the
 # repo root. Each command gets 300 s.
 set -u
 roc=$1
@@ -31,7 +32,7 @@ done
 mkdir -p build/desktop-check
 n=0
 for src in examples/desktop/*.roc; do
-  run "$roc" build --no-cache --target=x64glibc --opt=speed "--output=build/desktop-check/$(basename "$src" .roc).a" "$src" && n=$((n + 1))
+  run "$roc" build --no-cache -j1 --target=x64glibc --opt=speed "--output=build/desktop-check/$(basename "$src" .roc).a" "$src" && n=$((n + 1))
 done
 echo "desktop-check: $n examples build at --opt=speed"
 exit $fail

@@ -31,16 +31,23 @@ Task :: [].{
 
 	## Start `child!` now, beside this task. Await it later.
 	spawn! : Io(s), (Io(s) => Try(a, [Canceled, ..e])) => Task.Fut(Try(a, [Canceled, ..e]))
-	spawn! = |io, child!|
+	spawn! = |io, child!| {
+		# Erase `child!` first (a boxed function has one erased lambda set):
+		# without it, a list of different closures given to `all!`/`race!`
+		# inside another combinator's child, or in a closure made by
+		# `List.map`, crashes the compiler at `--opt=speed` (SIGSEGV in
+		# `lir_gen`, nightly-2026-11-18; docs/gpu/roc-compiler-bugs.md, bug 1).
+		erased = Box.box(child!)
 		if io.is_scripted!() {
-			Done(child!(io))
+			Done(Box.unbox(erased)(io))
 		} else {
 			run! = |{}| {
-				r = child!(io)
+				r = Box.unbox(erased)(io)
 				Box.box(|{}| r)
 			}
 			Running(Host.spawn!(Box.box(run!)))
 		}
+	}
 
 	## Run `body!` in a new scope. When it returns, its defers apply (last
 	## first), and the children it spawned and the connections it opened that
@@ -110,8 +117,8 @@ Task :: [].{
 	## request with it).
 	timeout! : Io(s), U64, (Io(s) => Try(a, [Canceled, TimedOut, ..e])) => Try(a, [Canceled, TimedOut, ..e])
 	timeout! = |io, ms, child!|
-		# Two `spawn!`s, not `race!` over a list of two different closures: such a
-		# list crashes the compiler at `--opt=speed` (nightly-2026-11-18, lir_gen).
+		# Two `spawn!`s and `first_of!`: the same as `race!` over the two, with
+		# no list of closures to build.
 		Task.scope!(
 			io,
 			|c| {
