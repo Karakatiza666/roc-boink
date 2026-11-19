@@ -2125,3 +2125,102 @@ nothing filed yet). Numbers are that file's.
   of its 7 abandoned tasks (0 tasks and 0 stacks still required). `desktop-test-engine`,
   `desktop-test-fiber` (modes 1 to 7 PASS), `desktop-smoke` and `tests/desktop/check.sh` (12
   examples check, test and build at speed) pass.
+
+### Phase 12
+
+- **Files.** `tasks.zig` (real mode: `enableReal`, `realTurn`, `idle`, `drain`, `Pending` waits,
+  kinds 1, 10, 11, 14, 15, 16 and 5 on the real host, `shutdown` per R17, `Args`), `hosted.zig`
+  (`roc_call` hands its arguments over as `tasks.Args`), `main.zig` (`--run`, the headless real
+  runner, with the exit check), `script.zig` (`until MS expect ...`), `build.zig`
+  (`desktop-test-real`), `tests/desktop/net/servers.py` (`--routes FILE`), new
+  `tests/desktop/real/` (`run.sh`, `routes.json`, scripts, goldens) and
+  `tests/desktop/apps/tool.roc`. No Roc platform, core or example file changed: every `Ctx` reply
+  effect (HTTP, timers, debounce, digest) and every `Await` kind already were tasks over kinds 1, 2,
+  5 and 16 (phase 10), so they run on the real host unchanged (`signup.txt`: `ctx.post!` against
+  the server). The net layer (`completion.zig`, `http.zig`, `stdio.zig`) is used as is.
+- **No `completions.zig`/`loop.zig`.** The queue and waker are `completion.zig`'s; the loop is
+  `tasks.realTurn` (start mounted task nodes; wait on the eventfd for at most the next timer, not
+  at all while a task is runnable or yielded; drain; `sched.turn()` under the 8 ms budget; the law
+  when asked). Phase 14 calls the same pieces from the window loop and swaps the waker for
+  `dvui.refresh` (`real.queue.waker`).
+- **Waits.** A waiting kind takes the token of `sched.beginWait`, registers `Pending{kind, op,
+  seq}` under the task id (at most one wait per task), submits, then `endWait`. `drain` gives a
+  completion to the pending wait whose task and token match and `wakeIf`s it; anything else is
+  dropped (`stale`). A canceled wait cancels its HTTP op (`Http.cancel`) and drops a completion
+  that had already arrived. `onEnd` removes the pending wait of a task abandoned while waiting
+  (R14 propagation can abandon a parked ancestor). Counters `applied`/`stale`/`misuse` (a
+  completion for a wait that was not current: 0 in every run).
+- **Arguments are released before a wait** (`tasks.Args.release`): kinds 1 (after `submit`
+  copied the request), 2, 3, 10, 13 and the simulated kind 1; so a task abandoned in a wait leaks
+  no Roc memory of that call. `roc_call` releases on return for the other kinds.
+- **stdin** (kind 10): `stdio.readLine` keeps one waiter; the host gives it a sentinel (task 0),
+  and its `ready` completion wakes every task waiting for a line, which asks again. Status 0 is
+  the end of input. A canceled read loses nothing (the line stays queued). In the simulation kind
+  10 answers end of input (no stdin there).
+- **stdout/stderr** (kind 11, also off a task: a handler's `say!` log) go to `stdio.print`; a
+  canceled task's prints are dropped (R6). Kind 14 (R12) writes `task failed [path]: <err>` through
+  the same queue, so it keeps its order with the app's lines. R16's "warning above 16 MiB" is not
+  done (`stdio` does not count queued bytes).
+- **Exit (R17).** Kind 15 records the code (first wins) and cancels every task, the caller too
+  (its later prints are dropped). `shutdown` (also at the end of a script) cancels what is left,
+  runs `realTurn` until no task is live or 2 s passed (defers apply), then `stdio.deinit` (flush,
+  2 s limit), `Http.deinit` (in-flight requests canceled, threads joined), drops queued
+  completions. The simulation records kind 15 the same way (`exit N` in the trace) and goes on.
+- **The headless runner** (`<app> --run [args...]`): mount, `enableReal`, `realTurn` until
+  `exit!` or **idle** (no runnable or yielded task, no timer, no IO wait, no queued completion, no
+  task node to start), then R17, exit code = the `exit!` code or 0. Idle is a deviation that only a
+  headless run has: a window waits for the user there, and a task parked in `when!` with nobody
+  to write is canceled at exit. `stdio.roc` (no `exit!`) therefore ends at the end of its input.
+  `SHP_CHECK=1`: the law after every turn and the exit check line (0 live allocations unless a
+  task was abandoned, 0 tasks and stacks, 0 tree nodes, 1 thread, the fds of the start, 0
+  misused completions; else exit code 70). `SHP_TRACE=1`: the task trace on stderr with wall
+  times. Pool threads end a little after `Http.deinit` returns (seen with HTTPS: 2 threads right
+  after, 1 a moment later), so the check waits up to 3 s for the thread count.
+- **Real-mode settings:** `clock` = `sched.now` (monotonic), `budget_units` 0 (R13 in time, 8 ms),
+  `watch_ns` 100 ms (R15), `busy_ns` 5 s (`REAL_BUSY_NS`: a task that runs 5 s without a wait is
+  canceled; then the watchdog); kind 5 is `CLOCK_REALTIME` in ms. When `when!` wakes: after
+  every applied write and defer (`afterWrite`), and after a driver step that moved the epoch.
+- **Scripts on the real host:** `real` instead of `sim`; `wait MS` runs the loop for MS ms;
+  `until MS expect ...` tries the expectation every 10 ms (also `expect running N`) and fails as
+  `expect` after MS ms. After each step the host runs turns until no task is runnable now (no
+  waiting for IO). `route`/`advance`/`expect now` are simulation-only. The trace is not written to
+  the output in real mode (wall times are not golden), so real scripts have no `.expected`:
+  every step must pass, the law after every step and turn, 0 live at the end.
+- **`servers.py --routes FILE`**: routes by "METHOD target" (exact, then without the query, then
+  the longest `*` prefix); a delayed answer notices a client that left and counts it in `/stats`
+  (as `/slow`). The default routes are unchanged, so `desktop-test-net` is unaffected.
+- **Results.** `zig build desktop-test-real` (8 Roc builds at `--opt=speed`, one host object,
+  ReleaseSafe; about 13 s of tests), 3 runs in a row all pass:
+  `stdio --run` (5 lines incl. UTF-8, an empty line, a tab, a last line without `\n`) equals the
+  golden in 16 ms; `lines --run` (13 URLs, more than the window of 8: plain and HTTPS with
+  `SHP_CA_FILE`, 200/503/404, a refused connection, two 400 ms requests) prints in input order,
+  `exit!(0)`, 830 ms, 14 completions applied; `lines` with empty input exits 0; `tool --run`
+  (stdin 300 ms late while a ticker sleeps in 20 ms steps, digest SHA-256, clock, `exit!(3)` with
+  three tasks running, a task error line) exits 3 in 320 ms with the line after `exit!` dropped;
+  `dashboard` (partial results per panel, 503, not a number, 404, asia past its 5 s timeout, the
+  total, Reload mid-round): the server saw exactly 3 aborted requests (timeout, Reload, exit);
+  `search` (debounce with real sleeps, a 503, `ctx.latest!` + Stop); `uploads` (3 slots, a 500,
+  Cancel all in a request: 1 abort, Retry); `checks` (a check canceled in its request: 1 abort,
+  submit waiting with `when!`, the POST); `signup` (`ctx.post!` reply). Every `--run` ends with
+  live 0, tasks 0, threads 1, fds as at the start, 0 stale, 0 misused. Unchanged and green:
+  `desktop-test-sched` (all goldens at seeds 0 to 20, both opts), `desktop-test-engine`,
+  `desktop-test-net`, `desktop-test-dvui -Ddesktop`, `desktop-test-fiber`, `desktop-smoke`,
+  `tests/desktop/check.sh`.
+- **Open.** R16's 16 MiB warning; `SHP_TASKS_ON_MAIN`; HTTP request bodies are copied twice (Roc
+  list to the `submit` arena). The busy detector cannot stop pure Roc code that calls nothing
+  (phase 11). The headless runner has no window, so `Dvui` widgets are not drawn (`--run` is for
+  tool mode and tests; phase 14 runs the same loop under the window).
+- **For phase 13 (WebSockets):** add a `Pending` kind `.ws` with the connection id; `ws.zig`'s
+  receive-type waits post `ready` (as stdin does): on `ready`, call `receive` again. Map
+  `Fail.status()`/`connect_status` to the kinds 20 to 28 answers in `roc_ws` (which must take the
+  same `Args`-style release before it waits), give `sched.Scope` a list of connections (released
+  with 1001 at scope end, R6 cascade), and stop the IO threads in `stopIo` before `Http.deinit`.
+  `ws.zig` needs the `tls_records` module in the host object (the host imports `completion.zig`,
+  `http.zig`, `stdio.zig` directly, not `net.zig`, to avoid that import until then). Add a
+  `ws` server (servers.py `ws`) to `tests/desktop/real/run.sh` for chat and ticker scripts.
+- **For phase 14 (window loop):** use `tasks.enableReal`, `tasks.realTurn`'s parts (start
+  mounted, drain, `sched.turn`) and `tasks.shutdown`; replace the eventfd wait with SDL's
+  `waitEventTimeout` (timeout = 0 when runnable/yielded or the tree is dirty, else min(next timer,
+  DVUI's wait time)) and set `real.queue.waker` to `dvui.refresh` (both need a small public API in `tasks.zig`); wake `when!` (private `afterWrite`) when a
+  handler moved the epoch (as `afterEvent` does); do not end on `idle` (close the window ends:
+  `exit` code 0). The law per turn stays debug-only (`setCheckLaw`).

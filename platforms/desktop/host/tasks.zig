@@ -47,8 +47,22 @@
 //!   driver step the host runs turns until no task is runnable (`settle`), checking
 //!   the render law after each turn.
 //!
-//! Without `sim` (the phase-7 scripts) nothing runs: `Host.start!` only records the
-//! box (`hosted.started`), as before.
+//! - **Real mode** (phase 12; `real` in a script, or the headless runner `<app> --run`,
+//!   `main.zig`): the same scheduler on the wall clock (`sched.now`), the R13 budget in
+//!   time (8 ms, `budget_units` 0), the R15 watchdog in time (`watch_ns` 100 ms) and the
+//!   busy detector (`busy_ns`, `REAL_BUSY_NS`). Kind 1 goes to `http.zig`'s pool, kind 10
+//!   to `stdio.zig`'s reader, kind 11 to its writer, kind 14 to standard error, kind 15
+//!   asks for the exit (R17). Each waiting kind registers a `Pending` wait under the
+//!   task with the token of `sched.beginWait` (`completion.Waiter`); the loop drains the
+//!   completion queue (`drain`, woken by an eventfd) and wakes the task with `wakeIf`.
+//!   A completion whose wait was canceled (or that comes after its task ended) is
+//!   dropped (`stale`). A waiting task frees its Roc arguments before it parks (`Args`),
+//!   so an abandoned task leaks nothing the host gave it. HTTP and stdio start at their
+//!   first use; `shutdown` cancels every task, runs the loop up to 2 s (defers apply),
+//!   then flushes and stops the IO threads.
+//!
+//! Without `sim` or `real` (the phase-7 scripts) nothing runs: `Host.start!` only records
+//! the box (`hosted.started`), as before.
 //!
 //! Script commands (`script.zig` passes unknown ones here):
 //!
@@ -59,6 +73,8 @@
 //!     expect now MS                      the virtual clock
 //!     max_tasks N                        lower the live-task limit (R15)
 //!     expect abandoned N                 tasks abandoned so far (crash, overflow, watchdog)
+//!     real                               start the real host (wall clock, HTTP, stdio)
+//!     wait MS                            (real) run the loop for MS ms of wall time
 //!
 //! Trace lines (after each step's `ok` line, `  @<ms> ...`): `tN start [path] key K`,
 //! `sleep MS`, `request ...`, `response ...`, `when: park`, `write`, `write dropped
@@ -73,6 +89,10 @@ const abi = roc.abi;
 const guard = roc.guard;
 const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
+
+const completion = @import("completion.zig");
+const http_mod = @import("http.zig");
+const stdio_mod = @import("stdio.zig");
 
 const E = engine_mod.Engine(tree_mod.Tree);
 const S = roc.sched.Sched(roc.Glue);
@@ -97,7 +117,13 @@ const BUSY_HOSTS = 100_000;
 /// detector names the task (R10).
 const BUSY_TURNS = 100;
 
-pub const Mode = enum { record, sim };
+/// Real mode: a task that runs this long without a wait is canceled (then the
+/// watchdog applies, R15). A long computation must `yield!` (R13).
+pub const REAL_BUSY_NS: u64 = 5 * std.time.ns_per_s;
+/// R17: how long the exit runs the loop for the canceled tasks to end.
+const EXIT_NS: u64 = 2 * std.time.ns_per_s;
+
+pub const Mode = enum { record, sim, real };
 pub var mode: Mode = .record;
 
 var sched: S = undefined;
@@ -170,6 +196,11 @@ fn oom() noreturn {
 }
 
 fn note(comptime fmt: []const u8, args: anytype) void {
+    if (mode == .real) {
+        // Wall-clock times are not golden: the trace goes to stderr, on request.
+        if (real.trace) std.debug.print("  @{d} " ++ fmt ++ "\n", .{(roc.sched.now() - real.t0) / ms} ++ args);
+        return;
+    }
     trace.print(gpa, "  @{d} ", .{vnow / ms}) catch oom();
     trace.print(gpa, fmt, args) catch oom();
     trace.append(gpa, '\n') catch oom();
@@ -198,8 +229,27 @@ fn currentInfo() ?*Info {
 pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
     const eq = std.mem.eql;
     const cmd = w[0];
+    if (eq(u8, cmd, "real")) {
+        if (w.len != 1) return badUsage("real");
+        if (mode != .record) {
+            fail("the host runs already", .{});
+            return true;
+        }
+        enableReal(t);
+        return true;
+    }
+    if (eq(u8, cmd, "wait")) {
+        if (w.len != 2) return badUsage("wait MS");
+        const n = std.fmt.parseInt(u64, w[1], 10) catch return badUsage("wait MS");
+        if (mode != .real) {
+            fail("wait needs `real` first", .{});
+            return true;
+        }
+        runFor(n * ms);
+        return true;
+    }
     if (eq(u8, cmd, "sim")) {
-        if (mode == .sim) {
+        if (mode != .record) {
             fail("sim twice", .{});
             return true;
         }
@@ -218,6 +268,10 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
     }
     if (eq(u8, cmd, "route")) {
         if (w.len != 5 and w.len != 6) return badUsage("route METHOD URL STATUS \"body\" [MS]");
+        if (mode == .real) {
+            fail("route is for the simulation host (real mode asks a server)", .{});
+            return true;
+        }
         const status = std.fmt.parseInt(u16, w[3], 10) catch return badUsage("route: STATUS");
         const delay = if (w.len == 6) std.fmt.parseInt(u64, w[5], 10) catch return badUsage("route: MS") else 0;
         routes.append(gpa, .{
@@ -241,16 +295,27 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
     }
     if (eq(u8, cmd, "expect") and w.len == 3 and eq(u8, w[1], "abandoned")) {
         const n = std.fmt.parseInt(usize, w[2], 10) catch return badUsage("expect abandoned N");
-        const got = if (mode == .sim) sched.stats.abandoned else 0;
+        const got = if (mode != .record) sched.stats.abandoned else 0;
         if (n != got) fail("abandoned tasks: expected {d}, got {d}", .{ n, got });
         return true;
     }
     if (eq(u8, cmd, "expect") and w.len == 3 and eq(u8, w[1], "now")) {
         const n = std.fmt.parseInt(u64, w[2], 10) catch return badUsage("expect now MS");
+        if (!needSim()) return true;
         if (n != vnow / ms) fail("virtual time: expected {d} ms, got {d}", .{ n, vnow / ms });
         return true;
     }
     return false;
+}
+
+/// `until`: whether `expect running N` or `expect abandoned N` (the words after
+/// `expect`) holds now; null for other expectations.
+pub fn probe(w: []const []const u8) ?bool {
+    if (w.len != 2) return null;
+    const n = std.fmt.parseInt(usize, w[1], 10) catch return null;
+    if (std.mem.eql(u8, w[0], "running")) return n == live.items.len;
+    if (std.mem.eql(u8, w[0], "abandoned")) return n == abandoned();
+    return null;
 }
 
 fn badUsage(u: []const u8) bool {
@@ -292,14 +357,402 @@ fn enable(t: *tree_mod.Tree, seed: u64) void {
     settle();
 }
 
+// ---------------------------------------------------------------- real mode (phase 12)
+
+/// The IO layer of the real host: the completion queue with its eventfd waker (the
+/// window loop of phase 14 swaps in `dvui.refresh`), HTTP and stdio (started at their
+/// first use), and the counters of the run.
+const Real = struct {
+    efd: completion.EventFd = undefined,
+    queue: completion.Queue = undefined,
+    http: ?*http_mod.Http = null,
+    stdio: ?*stdio_mod.Stdio = null,
+    /// Where the trace's times count from.
+    t0: u64 = 0,
+    /// `SHP_TRACE=1`: the task trace on standard error.
+    trace: bool = false,
+    /// The render law after every turn (always in a script; `SHP_CHECK=1` in `--run`).
+    check_law: bool = false,
+    /// `io.exit!(code)` was called (R17).
+    exit_code: ?u8 = null,
+    /// Completions applied to their wait, and dropped because their wait had been
+    /// canceled or their task had ended (never applied: the wait token differs).
+    applied: u64 = 0,
+    stale: u64 = 0,
+    /// Completions that matched a wait that was no longer current: must stay 0.
+    misuse: u64 = 0,
+};
+var real: Real = .{};
+
+/// A task waiting for an IO completion (at most one wait per task).
+const Pending = struct {
+    kind: enum { http, stdin },
+    /// The HTTP op (`Http.submit`), to cancel it.
+    op: u64 = 0,
+    /// The wait token (`sched.beginWait`).
+    seq: u32,
+    /// The completion, once drained.
+    done: ?*completion.Completion = null,
+};
+var pending: std.AutoHashMapUnmanaged(TaskId, Pending) = .empty;
+/// The waiter that `stdio.readLine` keeps: one for every stdin reader (task ids
+/// start at 1). Its `ready` completion wakes every task waiting for a line.
+const STDIN_WAITER: completion.Waiter = .{ .task = 0, .seq = 0 };
+
+fn envFlag(name: [*:0]const u8) bool {
+    const v = std.c.getenv(name) orelse return false;
+    return std.mem.span(v).len > 0 and !std.mem.eql(u8, std.mem.span(v), "0");
+}
+
+/// Start the real host on the mounted app: the wall clock, the time budget (R13), the
+/// watchdog and busy detector in time (R15), the completion queue.
+pub fn enableReal(t: *tree_mod.Tree) void {
+    tree = t;
+    mode = .real;
+    real = .{};
+    real.t0 = roc.sched.now();
+    real.trace = envFlag("SHP_TRACE");
+    real.efd = completion.EventFd.init() catch guard.fatal("eventfd failed");
+    real.queue = completion.Queue.init(gpa, real.efd.waker());
+    sched.init(gpa, .{});
+    sched.budget_units = 0;
+    sched.busy_ns = REAL_BUSY_NS;
+    sched.on_end = &onEnd;
+    sched.on_cancel = &onCancel;
+    sched.run_defer = &runDefer;
+    sched.propagate_crash = true;
+    roc.log_crash_itself = true;
+    E.on_free = &onFree;
+    woke_epoch = E.epoch();
+    const hosted = @import("hosted.zig");
+    const rec = hosted.started.toOwnedSlice(gpa) catch oom();
+    defer gpa.free(rec);
+    for (rec) |r| {
+        startTask(r.block, r.key, r.task);
+        gpa.free(r.key);
+    }
+    realSettle();
+}
+
+/// `--run`: the render law after every turn.
+pub fn setCheckLaw(on: bool) void {
+    real.check_law = on;
+}
+
+/// The code of `io.exit!`, if it was called.
+pub fn exitCode() ?u8 {
+    return real.exit_code;
+}
+
+pub const RealStats = struct { applied: u64, stale: u64, misuse: u64, started: usize, abandoned: usize };
+pub fn realStats() RealStats {
+    return .{ .applied = real.applied, .stale = real.stale, .misuse = real.misuse, .started = started_count, .abandoned = sched.stats.abandoned };
+}
+
+/// Idle: nothing can happen any more without an outside event: no task runnable or
+/// yielded, no timer, no IO wait, no task node to start, no completion queued. In the
+/// headless runner that is the end (a task parked in `when!` has nobody to write).
+pub fn idle() bool {
+    if (sched.runnable() > 0 or sched.yielded() > 0) return false;
+    if (sched.nextDeadline() != null) return false;
+    if (pending.count() > 0) return false;
+    if (real.queue.head.load(.acquire) != null) return false;
+    if (tree) |t| if (events_seen < t.task_events.items.len) return false;
+    return true;
+}
+
+/// One loop turn of the real host (6.3 without the frame): start mounted task nodes,
+/// wait at most `max_ns` for a completion or the next timer (not at all while a task
+/// is runnable), drain the completions, run the runnable tasks under the budget.
+pub fn realTurn(max_ns: u64) void {
+    startMounted();
+    var wait = max_ns;
+    if (sched.runnable() > 0 or sched.yielded() > 0) wait = 0 else if (sched.nextDeadline()) |d| wait = @min(wait, d -| roc.sched.now());
+    if (wait > 0) {
+        const wms: i32 = @intCast(@min((wait + ms - 1) / ms, std.math.maxInt(i32)));
+        _ = real.efd.wait(wms);
+    } else real.efd.consume();
+    drain();
+    _ = sched.turn();
+    turn_no += 1;
+    if (real.check_law) law();
+}
+
+/// Run turns until no task is runnable now (a script step; no waiting for IO or time).
+fn realSettle() void {
+    var turns: usize = 0;
+    while (true) {
+        startMounted();
+        drain();
+        if (sched.runnable() == 0 and sched.yielded() == 0) {
+            if (tree) |t| if (events_seen < t.task_events.items.len) continue;
+            break;
+        }
+        if (turns >= MAX_TURNS) {
+            fail("tasks still runnable after {d} turns", .{MAX_TURNS});
+            break;
+        }
+        realTurn(0);
+        turns += 1;
+    }
+}
+
+/// Run the loop for `ns` of wall time (a script's `wait`, `until`).
+pub fn runFor(ns: u64) void {
+    const until = roc.sched.now() + ns;
+    while (true) {
+        const n = roc.sched.now();
+        if (n >= until) break;
+        realTurn(until - n);
+    }
+    realSettle();
+}
+
+/// Take the completions pushed so far (FIFO): each goes to the task whose wait it
+/// answers, which becomes runnable; a stdin `ready` wakes every stdin reader; a
+/// completion whose wait is gone is dropped.
+fn drain() void {
+    var b = real.queue.drain();
+    while (b.next()) |c| {
+        if (c.waiter.task == STDIN_WAITER.task) {
+            var it = pending.iterator();
+            while (it.next()) |e| if (e.value_ptr.kind == .stdin) sched.wakeIf(e.key_ptr.*, e.value_ptr.seq);
+            real.applied += 1;
+            real.queue.destroy(c);
+            continue;
+        }
+        const p = pending.getPtr(c.waiter.task) orelse {
+            real.stale += 1;
+            real.queue.destroy(c);
+            continue;
+        };
+        if (p.seq != c.waiter.seq or p.done != null) {
+            real.stale += 1;
+            real.queue.destroy(c);
+            continue;
+        }
+        p.done = c;
+        sched.wakeIf(c.waiter.task, c.waiter.seq);
+    }
+}
+
+fn httpClient() !*http_mod.Http {
+    if (real.http) |h| return h;
+    const h = try gpa.create(http_mod.Http);
+    errdefer gpa.destroy(h);
+    try h.init(gpa, &real.queue, http_mod.Options.fromEnv());
+    real.http = h;
+    return h;
+}
+
+fn stdioOf() !*stdio_mod.Stdio {
+    if (real.stdio) |s| return s;
+    const s = try gpa.create(stdio_mod.Stdio);
+    errdefer gpa.destroy(s);
+    try s.init(gpa, &real.queue, .{ .flush_timeout_ms = EXIT_NS / ms });
+    real.stdio = s;
+    return s;
+}
+
+/// Kind 11 (and the host's own lines, R12): queued for the writer thread (R16).
+fn printReal(stream: stdio_mod.Stream, text: []const u8) void {
+    const s = stdioOf() catch {
+        std.debug.print("{s}\n", .{text});
+        return;
+    };
+    s.print(stream, text) catch std.debug.print("{s}\n", .{text});
+}
+
+/// R17: cancel every task, run the loop until they have ended (at most 2 s: their
+/// defers apply), then flush standard output and error and stop the IO threads.
+/// True when no task and no fiber stack is left.
+fn shutdownReal() bool {
+    if (live.items.len > 0) note("exit: cancel {d} task(s)", .{live.items.len});
+    for (live.items) |i| cancelTask(i, "exit");
+    const until = roc.sched.now() + EXIT_NS;
+    while (live.items.len > 0 and roc.sched.now() < until) realTurn(10 * ms);
+    const left = live.items.len;
+    if (left > 0) std.debug.print("[host] exit: {d} task(s) did not end within 2 s\n", .{left});
+    stopIo();
+    note("exit: {d} task(s) started, {d} left, {d} fiber stack(s) in use", .{ started_count, left, sched.pool.in_use });
+    return left == 0 and sched.pool.in_use == 0 and sched.live() == 0;
+}
+
+/// Flush and stop stdio and HTTP (their threads end), drop what is still queued.
+fn stopIo() void {
+    if (real.stdio) |s| {
+        s.deinit();
+        gpa.destroy(s);
+        real.stdio = null;
+    }
+    if (real.http) |h| {
+        h.deinit();
+        gpa.destroy(h);
+        real.http = null;
+    }
+    var it = pending.valueIterator();
+    while (it.next()) |p| if (p.done) |c| real.queue.destroy(c);
+    pending.clearRetainingCapacity();
+    var b = real.queue.drain();
+    while (b.next()) |c| {
+        real.stale += 1;
+        real.queue.destroy(c);
+    }
+}
+
+fn deinitReal() void {
+    stopIo();
+    pending.deinit(gpa);
+    pending = .empty;
+    real.queue.deinit();
+    real.efd.deinit();
+}
+
+/// The Roc arguments of `Host.call!` (`text`, `body`): borrowed until `release`. A
+/// kind that waits releases them before it parks, so an abandoned task leaks nothing.
+pub const Args = struct {
+    text_: RocStr,
+    body_: Bytes,
+    released: bool = false,
+
+    pub fn text(a: *const Args) []const u8 {
+        return a.text_.asSlice();
+    }
+    pub fn body(a: *const Args) []const u8 {
+        return a.body_.items();
+    }
+    pub fn release(a: *Args) void {
+        if (a.released) return;
+        a.released = true;
+        a.text_.decref(&roc.host);
+        a.body_.decref(&roc.host);
+    }
+};
+
+/// A wait of a canceled task: status 2 at once (the watchdog counts it).
+fn canceledAnswer() Answer {
+    _ = sched.beginWait();
+    return waitStatus(false);
+}
+
+/// Park until the pending wait of `i` is answered or canceled; the completion (owned
+/// by the caller, `real.queue.destroy`), or null when canceled.
+fn awaitCompletion(i: *Info) ?*completion.Completion {
+    const ok = sched.endWait();
+    const p = (pending.fetchRemove(i.id) orelse guard.fatal("tasks: a pending wait went missing")).value;
+    if (!ok) {
+        if (p.done) |c| {
+            real.stale += 1;
+            real.queue.destroy(c);
+        }
+        if (p.kind == .http) if (real.http) |h| h.cancel(p.op);
+        return null;
+    }
+    const c = p.done orelse {
+        // Woken without a completion: not a path the host takes.
+        real.misuse += 1;
+        return null;
+    };
+    if (c.waiter.seq != p.seq) real.misuse += 1;
+    real.applied += 1;
+    return c;
+}
+
+/// Kind 1 in the real host: the request goes to the HTTP pool; the task waits for its
+/// completion. Canceling the task cancels the request (the server sees the connection
+/// close); its late completion is dropped.
+fn requestReal(i: *Info, timeout_ms: u64, a: *Args) Answer {
+    if (i.canceled) {
+        a.release();
+        return canceledAnswer();
+    }
+    var hb: [64]http_mod.Header = undefined;
+    const req = http_mod.Request.parse(a.text(), a.body(), timeout_ms, &hb) catch |e| {
+        a.release();
+        return answer(0, 0, @errorName(e), "");
+    };
+    const h = httpClient() catch |e| {
+        a.release();
+        return answer(0, 0, @errorName(e), "");
+    };
+    note("t{d} request {s} {s}", .{ i.serial, req.method, req.url });
+    const seq = sched.beginWait() orelse unreachable; // not canceled (checked above)
+    const op = h.submit(.{ .task = i.id, .seq = seq }, req) catch |e| {
+        a.release();
+        return answer(0, 0, @errorName(e), "");
+    };
+    a.release(); // `submit` copied the request
+    pending.put(gpa, i.id, .{ .kind = .http, .op = op, .seq = seq }) catch oom();
+    const c = awaitCompletion(i) orelse {
+        note("t{d} response canceled", .{i.serial});
+        return waitStatus(false);
+    };
+    defer real.queue.destroy(c);
+    note("t{d} response {d}", .{ i.serial, c.status });
+    return answer(c.status, c.num, c.text, c.body);
+}
+
+/// Kind 10 in the real host: the next line of standard input (200), the end (0), or
+/// canceled (2). A canceled read loses nothing: the line stays queued in `stdio`.
+fn readLineReal(i: *Info) Answer {
+    const s = stdioOf() catch |e| return answer(0, 0, @errorName(e), "");
+    while (true) {
+        const seq = sched.beginWait() orelse return waitStatus(false);
+        switch (s.readLine(STDIN_WAITER) catch |e| return answer(0, 0, @errorName(e), "")) {
+            .line => |l| {
+                defer s.freeLine(l);
+                return answer(200, 0, l, "");
+            },
+            .eof => return answer(0, 0, "", ""),
+            .wait => {},
+        }
+        pending.put(gpa, i.id, .{ .kind = .stdin, .seq = seq }) catch oom();
+        note("t{d} read_line: wait", .{i.serial});
+        const ok = sched.endWait();
+        const p = pending.fetchRemove(i.id).?.value;
+        if (p.done) |c| real.queue.destroy(c);
+        if (!ok) {
+            note("t{d} read_line: canceled", .{i.serial});
+            return waitStatus(false);
+        }
+        // Ready: ask again (another reader may have taken the line).
+    }
+}
+
+/// Kind 16: the hash of `body` by the algorithm named in `text` (status 0: unknown).
+fn digest(alg: []const u8, bytes: []const u8) Answer {
+    const H = std.crypto.hash;
+    inline for (.{
+        .{ "SHA-1", H.Sha1 },
+        .{ "SHA-256", H.sha2.Sha256 },
+        .{ "SHA-384", H.sha2.Sha384 },
+        .{ "SHA-512", H.sha2.Sha512 },
+    }) |e| {
+        if (std.ascii.eqlIgnoreCase(alg, e[0])) {
+            var out: [e[1].digest_length]u8 = undefined;
+            e[1].hash(bytes, &out, .{});
+            return answer(200, 0, "", &out);
+        }
+    }
+    return answer(0, 0, "unknown digest", "");
+}
+
+/// Kind 15 (R17): remember the code, cancel every task (the caller too). The loop
+/// of the headless runner then ends; a script goes on with no task running.
+fn requestExit(code: u8) void {
+    if (real.exit_code == null) real.exit_code = code;
+    note("exit {d}: cancel {d} task(s)", .{ code, live.items.len });
+    for (live.items) |x| cancelTask(x, "exit");
+}
+
 /// After a driver step (an event): start mounted task nodes and run turns until no
 /// task is runnable. Time does not move.
 pub fn afterEvent() void {
-    if (mode != .sim) return;
+    if (mode == .record) return;
     // A handler's write is a model write too (R10); a step that wrote nothing
     // (an `advance`, an `expect`) wakes nobody.
     if (E.epoch() != woke_epoch) afterWrite();
-    settle();
+    if (mode == .real) realSettle() else settle();
 }
 
 /// The failure since the last call, if any (owned by this module until the next call).
@@ -317,7 +770,8 @@ pub fn takeTrace(out: *std.ArrayList(u8)) void {
 /// Before the engine is torn down: cancel every task and run them to their end
 /// (R17, bounded). True when no task and no fiber stack is left.
 pub fn shutdown() bool {
-    if (mode != .sim) return true;
+    if (mode == .record) return true;
+    if (mode == .real) return shutdownReal();
     if (live.items.len > 0) note("exit: cancel {d} task(s)", .{live.items.len});
     for (live.items) |i| cancelTask(i, "exit");
     settle();
@@ -329,12 +783,13 @@ pub fn shutdown() bool {
 
 /// Tasks abandoned so far (crash, stack overflow, watchdog): their heap leaks (R14).
 pub fn abandoned() usize {
-    return if (mode == .sim) sched.stats.abandoned else 0;
+    return if (mode != .record) sched.stats.abandoned else 0;
 }
 
 /// After the engine is torn down.
 pub fn deinit() void {
-    if (mode != .sim) return;
+    if (mode == .record) return;
+    if (mode == .real) deinitReal();
     roc.log_crash_itself = false;
     E.on_free = null;
     sched.deinit();
@@ -541,7 +996,7 @@ pub fn startTask(block: u32, key: []const u8, box: Callable) void {
 // ---------------------------------------------------------------- scopes and children (phase 11)
 
 fn needTask(comptime what: []const u8) *Info {
-    if (mode != .sim) guard.fatal(what ++ " with no scheduler running (a script needs `sim`)");
+    if (mode == .record) guard.fatal(what ++ " with no scheduler running (a script needs `sim`)");
     if (sched.current == null) guard.fatal(what ++ " runs in a task");
     return currentInfo() orelse guard.fatal(what ++ " runs in a task");
 }
@@ -628,7 +1083,7 @@ pub fn scopeClose(id: u64) void {
 
 /// At the entry of every hosted function: the watchdog and the busy detector (R15).
 pub fn tick() void {
-    if (mode == .sim) sched.hostTick();
+    if (mode != .record) sched.hostTick();
 }
 
 /// A defer of an ended scope, on the main stack (R8): through its block, or the
@@ -661,6 +1116,11 @@ fn rememberAnchor(block: u32) void {
 fn onEnd(t: *S.Task) void {
     const i = infoOf(t);
     t.info = null;
+    // A task abandoned in an IO wait (a crash of a child, R14): its wait goes.
+    if (pending.fetchRemove(t.id)) |kv| {
+        if (kv.value.done) |c| real.queue.destroy(c);
+        if (kv.value.kind == .http) if (real.http) |h| h.cancel(kv.value.op);
+    }
     if (t.state == .crashed) {
         const msg: []const u8 = switch (t.why orelse .crash) {
             .crash => roc.crash_msg[0..roc.crash_len],
@@ -743,7 +1203,7 @@ fn afterWrite() void {
 
 /// `Host.write!`. Takes the box.
 pub fn write(block: u32, wmode: u32, box: Callable) void {
-    if (mode != .sim) guard.fatal("Host.write! with no scheduler running (a script needs `sim`)");
+    if (mode == .record) guard.fatal("Host.write! with no scheduler running (a script needs `sim`)");
     const cur = currentInfo();
     if (wmode == 1 and sched.current != null) {
         // R8: applied when the current scope of the running task ends.
@@ -778,7 +1238,7 @@ pub fn write(block: u32, wmode: u32, box: Callable) void {
 
 /// `Host.model!`: the model now, or the snapshot of a freed block (R9).
 pub fn model(block: u32) abi.RocBox {
-    if (mode != .sim) guard.fatal("Host.model! with no scheduler running");
+    if (mode == .record) guard.fatal("Host.model! with no scheduler running");
     if (E.liveBlock(block) == null) if (snapOf(block)) |sn| {
         abi.increfBox(sn.model, 1);
         return sn.model;
@@ -788,7 +1248,7 @@ pub fn model(block: u32) abi.RocBox {
 
 /// `Host.env!`: the block's env now, or the snapshot's (R9).
 pub fn env(block: u32) EnvList {
-    if (mode != .sim) guard.fatal("Host.env! with no scheduler running");
+    if (mode == .record) guard.fatal("Host.env! with no scheduler running");
     var e: std.ArrayList(u64) = .empty;
     defer e.deinit(gpa);
     if (!E.envOf(block, &e)) if (snapOf(block)) |sn| e.appendSlice(gpa, sn.env) catch oom();
@@ -797,7 +1257,7 @@ pub fn env(block: u32) EnvList {
 
 /// `Host.cancel_key!` from a handler: the key table of the block's anchor.
 pub fn cancelKeyOf(block: u32, key: []const u8) void {
-    if (mode != .sim) return;
+    if (mode == .record) return;
     const anchor = if (currentInfo()) |i| i.anchor else E.taskAnchor(block) orelse return;
     note("cancel key {s}", .{key});
     cancelKey(anchor, key, null);
@@ -818,39 +1278,43 @@ fn waitStatus(ok: bool) Answer {
     return answer(if (ok) 200 else 2, 0, "", "");
 }
 
-/// `Host.call!` (5.3). Borrows `text` and `body` (the caller drops them).
-pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
+/// `Host.call!` (5.3). Borrows the arguments; a kind that waits releases them first.
+pub fn call(kind: u32, num: u64, a: *Args) Answer {
     if (kind == 0) return answer(0, 0, "", "");
-    if (mode != .sim) guard.fatal("Host.call! with no scheduler running (a script needs `sim`)");
-    if (kind == 5) return answer(200, vnow / ms, "", "");
+    if (mode == .record) guard.fatal("Host.call! with no scheduler running (a script needs `sim`)");
+    if (kind == 5) return answer(200, if (mode == .real) wallMs() else vnow / ms, "", "");
+    if (kind == 16) return digest(a.text(), a.body());
     const i = currentInfo() orelse {
         // Off a task: only the kinds that never wait.
         switch (kind) {
             11 => {
-                note("{s} \"{s}\"", .{ if (num == 2) "eprint" else "print", text });
+                if (mode == .real) printReal(if (num == 2) .stderr else .stdout, a.text()) else note("{s} \"{s}\"", .{ if (num == 2) "eprint" else "print", a.text() });
                 return answer(200, 0, "", "");
             },
             else => guard.fatal("Host.call!: this kind runs in a task"),
         }
     };
-    if (kind != 3 and (kind == 1 or kind == 2 or kind == 13)) i.busy_turns = 0;
+    if (kind != 3 and (kind == 1 or kind == 2 or kind == 10 or kind == 13)) i.busy_turns = 0;
     switch (kind) {
         2 => {
-            const quiet = repeatCanceled(i);
-            if (!quiet) note("t{d} sleep {d}", .{ i.serial, num });
+            a.release();
+            const quiet_ = repeatCanceled(i);
+            if (!quiet_) note("t{d} sleep {d}", .{ i.serial, num });
             const ok = sched.sleepFor(num * ms);
-            if (!ok and !quiet) note("t{d} sleep: canceled", .{i.serial});
+            if (!ok and !quiet_) note("t{d} sleep: canceled", .{i.serial});
             return waitStatus(ok);
         },
         3 => {
+            a.release();
             const turn0 = turn_no;
-            const quiet = repeatCanceled(i);
+            const quiet_ = repeatCanceled(i);
             const ok = sched.yieldTurn();
-            if (!ok and !quiet) note("t{d} yield: canceled", .{i.serial});
+            if (!ok and !quiet_) note("t{d} yield: canceled", .{i.serial});
             busyCheck(i, turn0);
             return waitStatus(ok);
         },
         13 => {
+            a.release();
             const seq = sched.beginWait() orelse return waitStatus(false);
             parked.append(gpa, .{ .id = i.id, .seq = seq }) catch oom();
             note("t{d} when: park", .{i.serial});
@@ -858,32 +1322,57 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             if (!ok) note("t{d} when: canceled", .{i.serial});
             return waitStatus(ok);
         },
-        1 => return request(i, num, text, body),
+        1 => return if (mode == .real) requestReal(i, num, a) else request(i, num, a),
+        10 => {
+            a.release();
+            if (mode == .real) return readLineReal(i);
+            note("t{d} read_line: no stdin in the simulation", .{i.serial});
+            return answer(0, 0, "", "");
+        },
         11 => {
-            if (!i.canceled) note("t{d} {s} \"{s}\"", .{ i.serial, if (num == 2) "eprint" else "print", text });
+            if (!i.canceled) {
+                if (mode == .real) printReal(if (num == 2) .stderr else .stdout, a.text()) else note("t{d} {s} \"{s}\"", .{ i.serial, if (num == 2) "eprint" else "print", a.text() });
+            }
             return answer(200, 0, "", "");
         },
         12 => {
-            note("t{d} cancel key {s}", .{ i.serial, text });
-            cancelKey(i.anchor, text, null);
+            note("t{d} cancel key {s}", .{ i.serial, a.text() });
+            cancelKey(i.anchor, a.text(), null);
             return answer(200, 0, "", "");
         },
         14 => {
-            note("t{d} failed: {s}", .{ i.serial, text });
+            note("t{d} failed: {s}", .{ i.serial, a.text() });
+            if (mode == .real) {
+                // R12: one line on standard error, in order with the app's own lines.
+                const line = std.fmt.allocPrint(gpa, "task failed [{s}]: {s}", .{ i.path, a.text() }) catch oom();
+                defer gpa.free(line);
+                printReal(.stderr, line);
+            }
+            return answer(200, 0, "", "");
+        },
+        15 => {
+            if (!i.canceled) requestExit(@truncate(num));
             return answer(200, 0, "", "");
         },
         17 => {
             if (i.canceled) return answer(200, 0, "", "");
-            note("t{d} take key {s}", .{ i.serial, text });
-            enterKey(i, text);
+            note("t{d} take key {s}", .{ i.serial, a.text() });
+            enterKey(i, a.text());
             return answer(200, 0, "", "");
         },
-        // Phase 12: read a line (10), exit (15), digest (16).
         else => {
-            note("t{d} kind {d}: not in this host yet", .{ i.serial, kind });
-            return answer(0, 0, "not in this host yet", "");
+            note("t{d} kind {d}: unknown", .{ i.serial, kind });
+            return answer(0, 0, "unknown host operation", "");
         },
     }
+}
+
+/// Milliseconds since the Unix epoch (kind 5 in the real host).
+fn wallMs() u64 {
+    var ts: std.os.linux.timespec = undefined;
+    _ = std.os.linux.clock_gettime(.REALTIME, &ts);
+    const v: i64 = @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), std.time.ns_per_ms);
+    return @bitCast(v);
 }
 
 /// A wait of a task that already gave "canceled" at least once: not traced (a
@@ -912,8 +1401,8 @@ fn busyCheck(i: *Info, turn0: u64) void {
 
 /// Kind 1 in the simulation: the script's `route` for "METHOD URL", after its delay
 /// (or the timeout first, status 1). No route: a network error, after 0 ms.
-fn request(i: *Info, timeout_ms: u64, text: []const u8, body: []const u8) Answer {
-    _ = body;
+fn request(i: *Info, timeout_ms: u64, a: *Args) Answer {
+    const text = a.text();
     const line = text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len];
     note("t{d} request {s}", .{ i.serial, line });
     var route: ?Route = null;
@@ -924,6 +1413,7 @@ fn request(i: *Info, timeout_ms: u64, text: []const u8, body: []const u8) Answer
         }
     }
     const delay = if (route) |r| r.delay_ms else 0;
+    a.release(); // `line` is not used after this: the wait may never end (R15)
     if (timeout_ms != 0 and timeout_ms < delay) {
         const ok = sched.sleepFor(timeout_ms * ms);
         note("t{d} response {s}", .{ i.serial, if (ok) "timeout" else "canceled" });

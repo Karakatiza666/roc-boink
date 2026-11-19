@@ -10,7 +10,7 @@
 //! with its block and key, `canceled` counts the key cancels. Nothing runs them;
 //! `dropStarted` drops the boxes at exit.
 //!
-//! Phase 10: when the scheduler runs (`tasks.mode == .sim`), `roc_call`, `roc_write`,
+//! Phase 10: when the scheduler runs (`tasks.mode` is not `.record`), `roc_call`, `roc_write`,
 //! `roc_model`, `roc_env`, `roc_start` and `roc_cancel_key` are the real ones
 //! (`tasks.zig`); without it the phase-7 recorders above stay.
 //!
@@ -19,6 +19,10 @@
 //! function calls `enter()`: the canary, the `in_host` mark, then the watchdog and
 //! the busy detector (R15), which may abandon the running task before any host
 //! state is touched. `roc_ws` (phase 13) is still a stub.
+//!
+//! Phase 12: the same functions in the real host (`tasks.mode == .real`: wall clock,
+//! HTTP, stdio). `roc_call` hands its arguments over as `tasks.Args`, so a kind that
+//! waits can drop them before it parks.
 const std = @import("std");
 const roc = @import("roc.zig");
 const tasks = @import("tasks.zig");
@@ -42,9 +46,11 @@ fn missing(comptime name: []const u8) noreturn {
 export fn roc_call(kind: u32, num: u64, text: abi.RocStr, body: abi.RocListWith(u8, false)) callconv(.c) Answer {
     enter();
     defer guard.leaveHost();
-    defer text.decref(&roc.host);
-    defer body.decref(&roc.host);
-    return tasks.call(kind, num, text.asSlice(), body.items());
+    // A kind that waits drops `text` and `body` before it parks (phase 12): a task
+    // abandoned in that wait then holds no Roc memory of this call.
+    var args = tasks.Args{ .text_ = text, .body_ = body };
+    defer args.release();
+    return tasks.call(kind, num, &args);
 }
 /// A task start recorded by the phase-7 stub: its block, key and box (owned).
 pub const Start = struct { block: u32, key: []u8, task: abi.RocErasedCallable };
@@ -113,7 +119,7 @@ export fn roc_spawn(body: abi.RocErasedCallable) callconv(.c) u64 {
 export fn roc_start(block: u32, key: abi.RocStr, task: abi.RocErasedCallable) callconv(.c) void {
     enter();
     defer guard.leaveHost();
-    if (tasks.mode == .sim) {
+    if (tasks.mode != .record) {
         defer key.decref(&roc.host);
         return tasks.startTask(block, key.asSlice(), task);
     }

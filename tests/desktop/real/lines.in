@@ -1,0 +1,14 @@
+@BASE@/lines/slow
+@BASE@/lines/1
+@BASE@/s/?q=x
+
+@BASE@/nothing
+@SBASE@/lines/tls
+http://127.0.0.1:1/refused
+@BASE@/lines/2
+@BASE@/lines/3
+@BASE@/lines/4
+@BASE@/lines/5
+@BASE@/lines/6
+@SBASE@/lines/slow
+@BASE@/lines/7

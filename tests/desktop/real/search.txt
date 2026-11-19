@@ -1,0 +1,26 @@
+args "@BASE@/s"
+# examples/desktop/search.roc on the real host (phase 12): `load` keyed by the query
+# debounces with a real 250 ms sleep; each key cancels the previous task in its sleep;
+# a 503 goes into the model; `ctx.latest!` + Stop.
+real
+expect tasks " "
+type #query "r"
+type #query "ro"
+type #query "roc"
+expect tasks " roc"
+expect text label "searching..."
+until 3000 expect text label "roc-lang"
+type #query "x"
+until 3000 expect text label "error: Status(503)"
+type #query ""
+expect text label ""
+expect running 0
+# ctx.latest!: the second input's keyed task; a new input replaces it; Stop cancels it.
+type "text_input" "r" @1
+type "text_input" "ro" @1
+until 3000 expect text label @1 "roc\nrocket"
+type "text_input" "r" @1
+click button
+wait 500
+expect text label @1 "roc\nrocket"
+expect running 0

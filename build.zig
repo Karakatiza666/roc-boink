@@ -262,6 +262,8 @@ pub fn build(b: *std.Build) void {
 //   zig build desktop-test-engine       engine fork, retained tree, render law, scripted
 //                                       events (phase 7), no DVUI: tests/desktop/scripts/*.txt
 //   zig build desktop-test-sched        scheduler I and II (phases 10, 11), no DVUI: tests/desktop/sched/*.txt
+//   zig build desktop-test-real         the real host (phase 12), no DVUI: HTTP, stdio, the completion
+//                                       queue, exit; apps against local servers (tests/desktop/real/)
 //                                       in the simulation host, golden task traces, seeds 0 to 20
 //   zig build desktop-test-dvui -Ddesktop   the same scripts through the DVUI walk and
 //                                       dispatch on DVUI's testing backend, plus textsync (phase 8)
@@ -515,6 +517,54 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     // <app>.expected (the task trace) at seed 0, and the steps must equal it at seeds
     // 1 to 20 (tests/desktop/sched/run.sh).
     addDesktopTestSched(b, roc, target, desktop_optimize);
+
+    // Phase 12: the real host (wall clock, HTTP pool, stdio threads, completion queue)
+    // against the local servers: tool-mode apps with `--run`, scripts with `real`
+    // (tests/desktop/real/run.sh).
+    addDesktopTestReal(b, roc, target, desktop_optimize);
+}
+
+fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const step = b.step("desktop-test-real", "The real host: HTTP, stdio, completion queue, Ctx reply effects, exit; apps at --opt speed against local servers (python3, openssl)");
+    const host_obj = b.addObject(.{ .name = "desktop-host-real", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/desktop/host/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    // The order run.sh takes them in.
+    const apps = [_]struct { name: []const u8, src: []const u8 }{
+        .{ .name = "stdio", .src = "examples/desktop/stdio.roc" },
+        .{ .name = "lines", .src = "examples/desktop/lines.roc" },
+        .{ .name = "dashboard", .src = "examples/desktop/dashboard.roc" },
+        .{ .name = "search", .src = "examples/desktop/search.roc" },
+        .{ .name = "uploads", .src = "examples/desktop/uploads.roc" },
+        .{ .name = "checks", .src = "examples/desktop/checks.roc" },
+        .{ .name = "signup", .src = "examples/desktop/signup.roc" },
+        .{ .name = "tool", .src = "tests/desktop/apps/tool.roc" },
+    };
+    const run = b.addSystemCommand(&.{ "sh", "tests/desktop/real/run.sh" });
+    var last: *std.Build.Step = &host_obj.step;
+    for (apps) |app| {
+        const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+        build_app.addFileArg(b.path(app.src));
+        for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        build_app.has_side_effects = true;
+        // One Roc build at a time (memory).
+        build_app.step.dependOn(last);
+        last = &build_app.step;
+        const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+        run.addFileArg(link.addOutputFileArg(app.name));
+        link.addFileArg(host_obj.getEmittedBin());
+        link.addFileArg(app_a);
+    }
+    for ([_][]const u8{ "run.sh", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "dashboard.txt", "search.txt", "uploads.txt", "checks.txt", "signup.txt" }) |f|
+        run.addFileInput(b.path(b.fmt("tests/desktop/real/{s}", .{f})));
+    run.addFileInput(b.path("tests/desktop/net/servers.py"));
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    step.dependOn(&run.step);
 }
 
 fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {

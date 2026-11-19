@@ -61,6 +61,8 @@
 //!                                  resolved explicit colors, border, radius, padding, font, shadow, alpha
 //!     expect restyled N            (DVUI) nodes whose style facts changed in the last step
 //!     expect themes N              (DVUI) DVUI themes built from window tokens so far
+//!     until MS expect ...          (real host, phase 12) run the loop until the expectation holds,
+//!                                  at most MS ms of wall time
 //!     checks "line\nline"          the tree check lines the next step must report (a negative test);
 //!                                  any other check line fails the step as usual
 //!
@@ -205,8 +207,15 @@ const Run = struct {
     dir: []const u8 = ".",
     /// `checks`: the check lines the next step must report.
     want_checks: ?[]const u8 = null,
+    /// `until`: an expectation is tried; a failure only sets `probe_failed`.
+    probing: bool = false,
+    probe_failed: bool = false,
 
     fn fail(r: *Run, comptime fmt: []const u8, args: anytype) void {
+        if (r.probing) {
+            r.probe_failed = true;
+            return;
+        }
         if (r.failed) return;
         r.failed = true;
         print("FAIL line {d}: {s}\n  ", .{ r.line, r.text });
@@ -365,9 +374,37 @@ const Run = struct {
             for (list.items) |h| r.marked.append(gpa, .{ h, r.tree.node(h).gen }) catch roc.guard.fatal("out of memory");
             return;
         }
+        if (eq(u8, cmd, "until")) return r.until(w, t.nth);
         if (tasks.command(r.tree, w)) return r.afterStep();
         if (eq(u8, cmd, "expect")) return r.expect(w[1..], t.nth);
         r.fail("unknown command {s}", .{cmd});
+    }
+
+    /// `until MS expect ...` (real host): run the loop until the expectation holds,
+    /// trying it every 10 ms; after MS ms of wall time it fails as `expect` would.
+    fn until(r: *Run, w: []const []const u8, nth: usize) void {
+        if (w.len < 3 or !std.mem.eql(u8, w[2], "expect")) return r.fail("usage: until MS expect ...", .{});
+        const n = std.fmt.parseInt(u64, w[1], 10) catch return r.fail("usage: until MS expect ...", .{});
+        if (tasks.mode != .real) return r.fail("until needs `real` first", .{});
+        const deadline = roc.sched.now() + n * std.time.ns_per_ms;
+        while (true) {
+            // `expect running N` and `expect abandoned N` are the task layer's.
+            const holds = if (tasks.probe(w[3..])) |h| h else blk: {
+                r.probing = true;
+                r.probe_failed = false;
+                r.expect(w[3..], nth);
+                r.probing = false;
+                break :blk !r.probe_failed;
+            };
+            if (holds) break;
+            if (roc.sched.now() >= deadline) {
+                if (tasks.probe(w[3..]) != null) _ = tasks.command(r.tree, w[2..]) else r.expect(w[3..], nth);
+                break;
+            }
+            tasks.runFor(10 * std.time.ns_per_ms);
+            if (tasks.takeFailure()) |m| return r.fail("tasks: {s}", .{m});
+        }
+        r.afterStep();
     }
 
     fn expectNum(r: *Run, what: []const u8, word: []const u8, got: usize) void {
@@ -472,8 +509,10 @@ const Run = struct {
             };
             if (!same) {
                 r.fail("tasks: expected {d}, got {d}:", .{ w.len - 1, list.items.len });
-                for (list.items) |a| print("  \"{s}\"", .{a});
-                print("\n", .{});
+                if (!r.probing) {
+                    for (list.items) |a| print("  \"{s}\"", .{a});
+                    print("\n", .{});
+                }
             }
             return;
         }

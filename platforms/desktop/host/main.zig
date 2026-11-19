@@ -16,6 +16,19 @@
 //! into the retained tree and a scripted event driver fires handlers by selector,
 //! checking the render law after every event (`script.zig`).
 //!
+//! Phase 12, the headless real runner (`<app> --run [args...]`, no DVUI, no window):
+//! the app is mounted into the retained tree and its tasks run on the real host (wall
+//! clock, HTTP, stdin, stdout; `tasks.zig`, real mode) until `io.exit!(code)` or until
+//! nothing can happen any more (no runnable task, no timer, no IO wait: a window would
+//! wait for the user here, a headless run ends). Then R17: every task is canceled, the
+//! loop runs up to 2 s, standard output and error are flushed, and the process exits
+//! with the code (0 without `exit!`). Tool-mode apps (`lines.roc`, `stdio.roc`) are real
+//! CLI programs this way. `SHP_CHECK=1` adds the render law after every turn and an exit
+//! check on standard error (`[host] exit check: ...`): 0 live Roc allocations (the
+//! leak of abandoned tasks allowed), 0 tasks, 0 fiber stacks, one thread, the file
+//! descriptors of the start; a failed check makes the exit code 70. `SHP_TRACE=1`
+//! prints the task trace on standard error.
+//!
 //! `zig build desktop-test-engine` compiles this file once into an object (`addObject`)
 //! and links each app with `zig cc host.o app.a` (about 0.1 s instead of an 11 s host
 //! compile per app).
@@ -28,6 +41,9 @@ comptime {
     _ = @import("hosted.zig");
 }
 const script = @import("script.zig");
+const tasks = @import("tasks.zig");
+const tree_mod = @import("tree.zig");
+const engine_mod = @import("engine/engine.zig");
 
 const Op = abi.__AnonStruct_abc85d7b07eebe63;
 const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
@@ -187,11 +203,94 @@ fn smoke(args: []const []const u8) u8 {
     return if (roc.live == 0) 0 else 1;
 }
 
+/// Entries of a /proc directory (threads of `/proc/self/task`, fds of `/proc/self/fd`).
+fn countDir(path: [*:0]const u8) usize {
+    const rc = linux.open(path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0);
+    if (@as(isize, @bitCast(rc)) < 0) return 0;
+    const fd: i32 = @intCast(rc);
+    defer _ = linux.close(fd);
+    var buf: [8192]u8 align(8) = undefined;
+    var n: usize = 0;
+    while (true) {
+        const got = linux.getdents64(fd, &buf, buf.len);
+        if (@as(isize, @bitCast(got)) <= 0) break;
+        var off: usize = 0;
+        while (off < got) {
+            const d: *align(1) linux.dirent64 = @ptrCast(&buf[off]);
+            const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&buf[off + @offsetOf(linux.dirent64, "name")])), 0);
+            if (!std.mem.eql(u8, name, ".") and !std.mem.eql(u8, name, "..")) n += 1;
+            off += d.reclen;
+        }
+    }
+    // The directory's own fd is counted under /proc/self/fd.
+    return n;
+}
+
+fn envOn(name: [*:0]const u8) bool {
+    const v = std.c.getenv(name) orelse return false;
+    const s = std.mem.span(v);
+    return s.len > 0 and !std.mem.eql(u8, s, "0");
+}
+
+/// `--run`: the app on the real host, headless (see the top of the file).
+fn runHeadless(args: []const []const u8) u8 {
+    const check = envOn("SHP_CHECK");
+    const fds0 = countDir("/proc/self/fd");
+    const flags = std.mem.join(gpa, "\n", args) catch roc.guard.fatal("out of memory");
+    defer gpa.free(flags);
+    const Tree = tree_mod.Tree;
+    const E = engine_mod.Engine(Tree);
+    var tree = Tree.init(gpa) catch roc.guard.fatal("out of memory");
+    E.start(&tree, flags);
+    tasks.setCheckLaw(check);
+    tasks.enableReal(&tree);
+    while (tasks.exitCode() == null and !tasks.idle()) tasks.realTurn(std.time.ns_per_s);
+    const clean = tasks.shutdown();
+    const code = tasks.exitCode() orelse 0;
+    const st = tasks.realStats();
+    var failure: ?[]const u8 = null;
+    if (tasks.takeFailure()) |m| {
+        std.debug.print("[host] {s}\n", .{m});
+        failure = "check failed";
+    }
+    E.deinit();
+    tasks.deinit();
+    @import("hosted.zig").dropStarted();
+    const tree_live = tree.liveCount();
+    tree.deinit();
+    if (!check) return code;
+    // Pool threads end shortly after their pool's deinit: wait up to 3 s for them.
+    var threads = countDir("/proc/self/task");
+    var waited: usize = 0;
+    while (threads > 1 and waited < 300) : (waited += 1) {
+        const ts = linux.timespec{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
+        _ = linux.nanosleep(&ts, null);
+        threads = countDir("/proc/self/task");
+    }
+    const fds = countDir("/proc/self/fd");
+    const live_ok = roc.live == 0 or st.abandoned > 0;
+    std.debug.print("[host] exit check: code {d}, live {d}{s}, tasks {s}, tree nodes {d}, threads {d}, fds {d} (start {d}); {d} tasks started, {d} completions applied, {d} stale dropped, {d} misused\n", .{
+        code,                                           roc.live,
+        if (st.abandoned > 0) " (abandoned tasks leak)" else "", if (clean) "0" else "left",
+        tree_live,                                      threads,
+        fds,                                            fds0,
+        st.started,                                     st.applied,
+        st.stale,                                       st.misuse,
+    });
+    const ok = failure == null and live_ok and clean and tree_live == 0 and threads == 1 and fds == fds0 and st.misuse == 0;
+    if (!ok) {
+        std.debug.print("[host] exit check FAILED\n", .{});
+        return 70;
+    }
+    return code;
+}
+
 /// The command line after the program name.
 pub fn run(args: []const []const u8) u8 {
     if (args.len > 0 and std.mem.eql(u8, args[0], "--smoke")) return smoke(args[1..]);
     if (args.len == 2 and std.mem.eql(u8, args[0], "--script")) return script.run(args[1]);
-    writeAll(2, "usage: <app> --smoke [args...] | --script <file>   (the window loop is a later phase)\n");
+    if (args.len > 0 and std.mem.eql(u8, args[0], "--run")) return runHeadless(args[1..]);
+    writeAll(2, "usage: <app> --smoke [args...] | --script <file> | --run [args...]   (the window loop is a later phase)\n");
     return 2;
 }
 

@@ -1,0 +1,13 @@
+200 @BASE@/lines/slow
+200 @BASE@/lines/1
+503 @BASE@/s/?q=x
+404 @BASE@/nothing
+200 @SBASE@/lines/tls
+ERR http://127.0.0.1:1/refused Network("ConnectionRefused")
+200 @BASE@/lines/2
+200 @BASE@/lines/3
+200 @BASE@/lines/4
+200 @BASE@/lines/5
+200 @BASE@/lines/6
+200 @SBASE@/lines/slow
+200 @BASE@/lines/7

@@ -1,0 +1,97 @@
+{
+  "GET /d/eu": {
+    "status": 200,
+    "body": "12",
+    "delay_ms": 120
+  },
+  "GET /d/us": {
+    "status": 503,
+    "body": "",
+    "delay_ms": 40
+  },
+  "GET /d/asia": {
+    "status": 200,
+    "body": "30",
+    "delay_ms": 6000
+  },
+  "GET /d/africa": {
+    "status": 200,
+    "body": "x",
+    "delay_ms": 10
+  },
+  "GET /s/?q=r": {
+    "status": 200,
+    "body": "rust\nruby",
+    "delay_ms": 40
+  },
+  "GET /s/?q=ro": {
+    "status": 200,
+    "body": "roc\nrocket",
+    "delay_ms": 40
+  },
+  "GET /s/?q=roc": {
+    "status": 200,
+    "body": "roc-lang",
+    "delay_ms": 120
+  },
+  "GET /s/?q=x": {
+    "status": 503,
+    "body": "",
+    "delay_ms": 10
+  },
+  "PUT /u/*": {
+    "status": 200,
+    "body": "",
+    "delay_ms": 100
+  },
+  "PUT /u/f4?part=1": {
+    "status": 500,
+    "body": "",
+    "delay_ms": 100
+  },
+  "GET /c/validate/username?v=al": {
+    "status": 200,
+    "body": "taken",
+    "delay_ms": 300
+  },
+  "GET /c/validate/username?v=ali": {
+    "status": 200,
+    "body": "ok",
+    "delay_ms": 100
+  },
+  "GET /c/validate/email?v=a@b.c": {
+    "status": 200,
+    "body": "ok",
+    "delay_ms": 50
+  },
+  "GET /c/validate/invite?v=x": {
+    "status": 200,
+    "body": "ok",
+    "delay_ms": 150
+  },
+  "POST /c/signup": {
+    "status": 201,
+    "body": "",
+    "delay_ms": 30
+  },
+  "POST /api/signup": {
+    "status": 201,
+    "body": "ok",
+    "delay_ms": 80
+  },
+  "GET /lines/*": {
+    "status": 200,
+    "body": "",
+    "delay_ms": 0
+  },
+  "GET /lines/slow": {
+    "status": 200,
+    "body": "",
+    "delay_ms": 400
+  },
+  "PUT /u/f3*": {
+    "status": 200,
+    "body": "",
+    "delay_ms": 1000
+  }
+}

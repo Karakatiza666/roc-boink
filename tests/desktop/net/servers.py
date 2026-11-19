@@ -1,11 +1,16 @@
 """Local servers for `zig build desktop-test-net` (no external network).
 
-usage: servers.py http|ws PORTFILE [CERT KEY]
+usage: servers.py http|ws PORTFILE [CERT KEY] [--routes FILE]
 Binds 127.0.0.1 on a free port, writes the port to PORTFILE, serves (TLS when CERT and KEY
 are given) and exits by itself after 300 s so it can never linger.
 
 http: /slow?ms=N (notices a client that went away: /stats counts it), /echo, /status?code=C,
       /big?n=N, /chunked?n=N&chunks=K, /gzip, /conn, /stats, /redirect
+      --routes FILE (phase 12, the apps of `zig build desktop-test-real`): a JSON object
+      {"METHOD /path?query": {"status": S, "body": "...", "delay_ms": N}, ...}; a key matches
+      the request line's target exactly, then without its query, then a key ending in "*"
+      as a prefix (the longest). A delayed answer notices a client that went away (/stats
+      counts it, as /slow).
 ws:   /echo, /flood?n=N, /frag, /close?code=C&reason=R, /pingme, /count, /nopong, /refuse,
       /badframe, /big?n=N
 """
@@ -14,6 +19,15 @@ from urllib.parse import urlparse, parse_qs
 
 threading.Timer(300, lambda: os._exit(0)).start()
 
+argv = sys.argv[:]
+routes = {}
+if "--routes" in argv:
+    k = argv.index("--routes")
+    import json
+    with open(argv[k + 1]) as f:
+        routes = json.load(f)
+    del argv[k:k + 2]
+sys.argv = argv
 mode, portfile = sys.argv[1], sys.argv[2]
 ctx = None
 if len(sys.argv) >= 5:
@@ -21,6 +35,19 @@ if len(sys.argv) >= 5:
     ctx.load_cert_chain(sys.argv[3], sys.argv[4])
 
 stats = {"aborted": 0}
+
+
+def find_route(method, target):
+    path = target.split("?", 1)[0]
+    for key in (method + " " + target, method + " " + path):
+        if key in routes:
+            return routes[key]
+    best = None
+    for key, r in routes.items():
+        if key.endswith("*") and (method + " " + target).startswith(key[:-1]):
+            if best is None or len(key) > len(best[0]):
+                best = (key, r)
+    return best[1] if best else None
 lock = threading.Lock()
 
 
@@ -62,7 +89,18 @@ class H(http.server.BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         req_body = self.rfile.read(n) if n else b""
         p = u.path
-        if p == "/slow":
+        r = find_route(self.command, self.path) if routes else None
+        if r is not None:
+            end = time.time() + r.get("delay_ms", 0) / 1000
+            while time.time() < end:
+                if self.gone():
+                    with lock:
+                        stats["aborted"] += 1
+                    self.close_connection = True
+                    return
+                time.sleep(0.01)
+            self.send(r.get("status", 200), r.get("body", "").encode())
+        elif p == "/slow":
             end = time.time() + int(q.get("ms", "1000")) / 1000
             while time.time() < end:
                 if self.gone():

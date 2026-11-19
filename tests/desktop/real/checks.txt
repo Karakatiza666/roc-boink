@@ -1,0 +1,23 @@
+args "@BASE@/c"
+# examples/desktop/checks.roc on the real host (phase 12): a check canceled by typing
+# (in its request), a check that passes, submit waiting with `when!` for the checks,
+# then the POST.
+real
+type "row.field text_input" "al" @0
+fire "row.field text_input" focus "false" @0
+expect texts row.field "checking..." "" ""
+wait 100
+type "row.field text_input" "ali" @0
+expect texts row.field "" "" ""
+until 1000 expect running 0
+fire "row.field text_input" focus "false" @0
+until 3000 expect texts row.field "ok" "" ""
+click button
+expect texts row.field "ok" "required" "required"
+expect text column "okrequiredrequiredSubmitIdle"
+type "row.field text_input" "a@b.c" @1
+type "row.field text_input" "x" @2
+click button
+expect text column "okchecking...checking...SubmitWaiting"
+until 3000 expect text column "okokokSubmitSent"
+expect running 0
