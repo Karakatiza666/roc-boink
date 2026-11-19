@@ -16,7 +16,7 @@
 
 ## Project
 
-Repo: implementation happens in the git worktree `/home/george/dev/Karakatiza666/roc-shpadoinkle-gpu` (branch `gpu-platform`); design-round scratch files are under `/home/george/dev/Karakatiza666/roc-shpadoinkle/.tmp/` (the main checkout, now on `master`, used by another session: do not modify it). In the worktree use `.tmp/` of the worktree and `TMPDIR=/home/george/dev/Karakatiza666/roc-shpadoinkle-gpu/.tmp/tmp`. Read `README.md` first,
+Repo: `/home/george/dev/Karakatiza666/roc-shpadoinkle`, branch `master` (the `gpu-platform` worktree was retired on 2026-11-19; everything is on `master`). Design-round scratch and the design stubs are under `.tmp/` of this checkout (`.tmp/design/`, `.tmp/tls-eval/work/`, `.tmp/sizes/`). Use `TMPDIR=/home/george/dev/Karakatiza666/roc-shpadoinkle/.tmp/tmp`. Another Claude session may also work in this checkout: check `git status` before editing, and never revert changes you did not make. Read `README.md` first,
 then `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` (design; sections 4, 5 and 6 matter most) and
 `docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md` (the three layers: platform / `packages/core` / `packages/html`).
 Toolchain: `tools/zig/zig` (Zig 0.17.0), `tools/roc/roc` (Roc nightly-2026-11-18, the Zig-based compiler).
