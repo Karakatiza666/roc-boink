@@ -8,9 +8,16 @@
 //! Phase 7: `roc_start` and `roc_cancel_key` record their calls instead (a handler with
 //! a `Ctx` starts tasks, e.g. a reply effect): `started` keeps each task box (owned)
 //! with its block and key, `canceled` counts the key cancels. Nothing runs them;
-//! `dropStarted` drops the boxes at exit. The scheduler (phase 10) replaces both.
+//! `dropStarted` drops the boxes at exit.
+//!
+//! Phase 10: when the scheduler runs (`tasks.mode == .sim`), `roc_call`, `roc_write`,
+//! `roc_model`, `roc_env`, `roc_start` and `roc_cancel_key` are the real ones
+//! (`tasks.zig`); without it the phase-7 recorders above stay. `roc_spawn`, `roc_join`,
+//! `roc_take`, `roc_first`, `roc_scope_open`/`close` (phase 11) and `roc_ws` (phase 13)
+//! are still stubs.
 const std = @import("std");
 const roc = @import("roc.zig");
+const tasks = @import("tasks.zig");
 const abi = roc.abi;
 const guard = roc.guard;
 
@@ -23,8 +30,11 @@ fn missing(comptime name: []const u8) noreturn {
 }
 
 export fn roc_call(kind: u32, num: u64, text: abi.RocStr, body: abi.RocListWith(u8, false)) callconv(.c) Answer {
-    _ = .{ kind, num, text, body };
-    missing("roc_call");
+    guard.enterHost();
+    defer guard.leaveHost();
+    defer text.decref(&roc.host);
+    defer body.decref(&roc.host);
+    return tasks.call(kind, num, text.asSlice(), body.items());
 }
 /// A task start recorded by the phase-7 stub: its block, key and box (owned).
 pub const Start = struct { block: u32, key: []u8, task: abi.RocErasedCallable };
@@ -44,13 +54,14 @@ pub fn dropStarted() void {
 export fn roc_cancel_key(block: u32, key: abi.RocStr) callconv(.c) void {
     guard.enterHost();
     defer guard.leaveHost();
-    _ = block;
-    key.decref(&roc.host);
+    defer key.decref(&roc.host);
     canceled += 1;
+    tasks.cancelKeyOf(block, key.asSlice());
 }
 export fn roc_env(block: u32) callconv(.c) abi.RocListWith(u64, false) {
-    _ = block;
-    missing("roc_env");
+    guard.enterHost();
+    defer guard.leaveHost();
+    return tasks.env(block);
 }
 export fn roc_first(ids: abi.RocListWith(u64, false)) callconv(.c) u64 {
     _ = ids;
@@ -61,8 +72,9 @@ export fn roc_join(id: u64) callconv(.c) u16 {
     missing("roc_join");
 }
 export fn roc_model(block: u32) callconv(.c) abi.RocBox {
-    _ = block;
-    missing("roc_model");
+    guard.enterHost();
+    defer guard.leaveHost();
+    return tasks.model(block);
 }
 export fn roc_scope_close(id: u64) callconv(.c) void {
     _ = id;
@@ -78,6 +90,10 @@ export fn roc_spawn(body: abi.RocErasedCallable) callconv(.c) u64 {
 export fn roc_start(block: u32, key: abi.RocStr, task: abi.RocErasedCallable) callconv(.c) void {
     guard.enterHost();
     defer guard.leaveHost();
+    if (tasks.mode == .sim) {
+        defer key.decref(&roc.host);
+        return tasks.startTask(block, key.asSlice(), task);
+    }
     const k = std.heap.c_allocator.dupe(u8, key.asSlice()) catch guard.fatal("out of memory");
     key.decref(&roc.host);
     started.append(std.heap.c_allocator, .{ .block = block, .key = k, .task = task }) catch guard.fatal("out of memory");
@@ -87,8 +103,9 @@ export fn roc_take(id: u64) callconv(.c) abi.RocErasedCallable {
     missing("roc_take");
 }
 export fn roc_write(block: u32, mode: u32, write: abi.RocErasedCallable) callconv(.c) void {
-    _ = .{ block, mode, write };
-    missing("roc_write");
+    guard.enterHost();
+    defer guard.leaveHost();
+    tasks.write(block, mode, write);
 }
 export fn roc_ws(kind: u32, conn: u64, num: u64, bytes: abi.RocListWith(u8, false)) callconv(.c) Answer {
     _ = .{ kind, conn, num, bytes };

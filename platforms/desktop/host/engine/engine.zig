@@ -227,6 +227,9 @@ pub fn Engine(comptime Sink: type) type {
 
         /// Free a block and its children, and stop their subscriptions. The caller removes the nodes.
         fn freeBlock(i: u32) void {
+            // The scheduler first (its tasks are canceled, R6/R7; R9 keeps the env), while
+            // the block and its parents are intact.
+            if (on_free) |f| f(handleOf(i));
             const b = blk(i);
             for (0..tmpl(b.tmpl).subs.len) |si| SINK.unsub(handleOf(i), @intCast(si));
             for (b.slots) |*s| {
@@ -661,6 +664,11 @@ pub fn Engine(comptime Sink: type) type {
 
         fn runAct(bh: u32, n: u32, ev_bytes: []const u8, sub: bool) bool {
             const i = liveBlock(bh) orelse return false;
+            const before = ACT;
+            ACT = .{ .block = bh, .sub = sub, .index = n, .event = strOf(if (sub) tmpl(blk(i).tmpl).subs[n].arg else tmpl(blk(i).tmpl).handlers[n].event) };
+            defer ACT = before;
+            keepBefore();
+            defer dropBefore();
             const t = tmpl(blk(i).tmpl);
             if (n >= (if (sub) t.subs.len else t.handlers.len)) trap("engine: no such handler");
             const ev = roc.str(ev_bytes);
@@ -679,7 +687,105 @@ pub fn Engine(comptime Sink: type) type {
                 var arg = CallArg{ .model = MODEL, .env = envArg(), .ev = ev, .block = scope };
                 roc.callErased(act, @ptrCast(&MODEL), &arg);
             }
+            ACT = null;
             refreshAll(if (mode & compile.MODE_QUIET != 0) .quiet else if (mode & compile.MODE_SHAPE != 0) .shape else .full);
+            return true;
+        }
+
+        // -------------------------------------------------------------------
+        // The scheduler's API (phase 10, DESIGN.md 6.5): task writes, the model and
+        // the env of a block, anchors, the handler or starter that runs now, and the
+        // block-free callback.
+        // -------------------------------------------------------------------
+
+        /// The handler or subscription (a task node's starter) whose acts run now:
+        /// `Host.start!` gives the task that owner (5.1). `event` is the handler's
+        /// event, or the subscription's argument ("name key" of a task node).
+        pub const Act = struct { block: u32, sub: bool, index: u32, event: []const u8 };
+        pub var ACT: ?Act = null;
+
+        /// Called with the handle of each block about to be freed (children first
+        /// within a removal is not promised; the block's parents are still intact).
+        pub var on_free: ?*const fn (bh: u32) void = null;
+
+        /// Keep the model as it was before each write while this is set (R9: the
+        /// scheduler snapshots the part of a freed anchor from it). It costs the
+        /// in-place update, so the scheduler sets it only while a task reads
+        /// through an item block.
+        pub var KEEP_BEFORE: bool = false;
+        var BEFORE: abi.RocBox = null;
+
+        fn keepBefore() void {
+            if (!KEEP_BEFORE or BEFORE != null) return;
+            abi.increfBox(MODEL, 1);
+            BEFORE = MODEL;
+        }
+
+        fn dropBefore() void {
+            const b = BEFORE orelse return;
+            BEFORE = null;
+            abi.roc_drop_model(b);
+        }
+
+        /// The model before the running write (when kept), else the model now. Borrowed.
+        pub fn beforeModel() abi.RocBox {
+            return BEFORE orelse MODEL;
+        }
+
+        /// The model now, with one more reference for the caller.
+        pub fn modelRef() abi.RocBox {
+            abi.increfBox(MODEL, 1);
+            return MODEL;
+        }
+
+        /// The env of live block `bh` (item indexes, root first) into `out`.
+        pub fn envOf(bh: u32, out: *std.ArrayList(u64)) bool {
+            const i = liveBlock(bh) orelse return false;
+            out.clearRetainingCapacity();
+            var at = i;
+            while (at != NONE) : (at = blk(at).parent) {
+                if (blk(at).kind == .item) out.append(gpa, blk(at).index) catch oom();
+            }
+            std.mem.reverse(u64, out.items);
+            return true;
+        }
+
+        /// The anchor of live block `bh` (5.1): its nearest `each` item block at or
+        /// above it, or the root block.
+        pub fn taskAnchor(bh: u32) ?u32 {
+            var at = liveBlock(bh) orelse return null;
+            while (blk(at).kind != .item and blk(at).parent != NONE) at = blk(at).parent;
+            return handleOf(at);
+        }
+
+        /// The kind of live block `bh`.
+        pub fn kindOf(bh: u32) ?Kind {
+            const i = liveBlock(bh) orelse return null;
+            return blk(i).kind;
+        }
+
+        /// Apply a task's write now: call `f` (borrowed, `{ model, env } -> model`)
+        /// with the model and the env of block `bh`, keep the result as the model,
+        /// then refresh from the root with the block's scope path as the origin, as
+        /// after a handler (R3). False (and nothing written) when the block is gone.
+        pub fn taskWrite(bh: u32, f: Callable) bool {
+            const i = liveBlock(bh) orelse return false;
+            var env: std.ArrayList(u64) = .empty;
+            defer env.deinit(gpa);
+            _ = envOf(bh, &env);
+            keepBefore();
+            defer dropBefore();
+            const WriteArg = abi.__AnonStruct_64f74e7884c6c089;
+            comptime {
+                if (@FieldType(WriteArg, "env") != EnvList or @FieldType(WriteArg, "model") != abi.RocBox) @compileError("write arg layout");
+            }
+            var arg = WriteArg{ .env = if (env.items.len == 0) EnvList.empty() else EnvList.fromSlice(env.items, &roc.host), .model = MODEL };
+            var out: abi.RocBox = null;
+            roc.callErased(f, @ptrCast(&out), &arg);
+            MODEL = out;
+            DBG_EVENT = "task write";
+            writeFrom(i);
+            refreshAll(.full);
             return true;
         }
 

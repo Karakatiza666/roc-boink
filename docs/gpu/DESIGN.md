@@ -360,6 +360,11 @@ Task :: [].{
 lines each, `.tmp/design/platform/Task.roc`). `Done(a)` is the scripted mode: children run in order on the
 caller's stack, so the combinators work under `Io.scripted` with no host. A child's result crosses the
 host as an erased thunk `Box({} -> a)`, never as `Box(a)` (the host could not drop an untaken `Box(a)`).
+`spawn!` also boxes the child itself before it does anything else, so every child reaches the rest of
+the code through one erased function type: that keeps `all!`/`race!` over lists of different closures,
+nested in each other or in closures made by `List.map`, clear of a Roc compiler crash (Implementation
+notes, "Compiler workarounds"). App code needs no workaround; it should call a list of closures with
+`for` or `fold`, not `List.map` (a miscompile at `--opt=speed`, same section).
 
 ### 4.5 `pf.WebSocket`: roc-websocket on host-owned connections
 
@@ -1671,6 +1676,7 @@ the budget is on the size table, and `Await` is experimental (JSPI).
      `lir_gen` at `--opt=speed` (`dashboard`). `timeout!` is now two `spawn!`s and `first_of!`. An app
      that calls `race!` (or `all!`) with closures of different lambda sets still hits it: **open**,
      needs a minimal report upstream. `all!` over `list.map(|x| |c| ...)` (one lambda) is fine.
+     (Since fixed in `spawn!` and reported: "Compiler workarounds" below.)
 - **Smoke output** (`<app> --smoke [args]`): one line per op, `code n "a" "b"`, indented by tree depth;
   a hole outside an `each` item is called once with the init model and prints ` = "value"` (text,
   attribute, show, switch); an `each` prints its keys; a switch's branch for its key prints below it;
@@ -1744,3 +1750,181 @@ the budget is on the size table, and `Await` is experimental (JSPI).
 - Results: `zig build desktop-test-engine`: unit tests (compile 4, keyed 10, props 1, tree 2 + imports)
   pass; at `--opt speed` and `dev`: counter 6 events, todos 19, signup 10, lists 21, law after each, live 0,
   tree nodes left 0. `roc test tests/unit/desktop/main.roc`: 46 pass. `zig build desktop-smoke` passes.
+
+### Phase 8
+
+- **Files.** `platforms/desktop/host/walk.zig` (walk, records, dispatch, `syncValue`), `main_dvui.zig`
+  (the DVUI host's root: `main.zig`'s `main` plus `pub const use_dvui`), `script.zig` (the DVUI driver
+  `Dv`); test app `tests/desktop/apps/textsync.roc`, script `tests/desktop/scripts/textsync.txt`; step
+  `desktop-test-dvui` (`addDesktopTestDvui` in `build.zig`). `tree.zig` and `props.zig` are unchanged.
+- **One file, not three.** The plan's `dispatch.zig` and `textsync.zig` are parts of `walk.zig`: the
+  record queue is filled by the walk and emptied right after it, and the splice runs inside the entry's
+  walk (between `init` and `processEvents`); splitting them would only pass the arena and queue around.
+- **Two drivers, one script language.** `script.zig` checks `@hasDecl(@import("root"), "use_dvui")` at
+  comptime: built from `main_dvui.zig` every event step goes through DVUI; built from `main.zig`
+  (`desktop-test-engine`, `desktop-smoke`, no DVUI fetched) events go straight into the engine as in
+  phase 7. The same four phase-7 scripts pass under both, unchanged, with the same `expect calls`.
+- **Driver mapping.** Selector, then the DVUI tag `n<handle>` of the node (every widget gets one; not the
+  `Dvui.id`, which need not be unique, e.g. item rows), then: `click`/`toggle` = pointer to the tag
+  rect's center + left click; `type` = focus (click unless focused), `ctrl+a`, `writeText` (or
+  `backspace` for ""); `submit` = focus + Enter; `key` = any `dvui.enums.Key` with `ctrl+`/`shift+`/
+  `alt+` to the focused widget; then `settle` (frames until DVUI asks for no refresh). A step that
+  targets a node fails unless that node's widget ran the event (`DVUI delivered no "click" to node ..`).
+  New: `write "text"` (at the caret), `click_at SEL DX DY` (no target check), `expect dispatched`
+  (`event tag#id data` per record of the last step), `expect edit`, `expect splices`, `expect focused`,
+  `expect disabled`. After every DVUI step also: no live node is dirty and `Tree.dirty` is false.
+- **Deviation: sliders and selects are not driven through DVUI yet.** `slide`, `pick` and `fire` on an
+  element inject a synthetic widget result (`Walker.inject`) that is queued with the next frame's
+  records and dispatched after the walk like a real one. Dragging a slider to an exact value and
+  picking from the dropdown's floating menu are phase 15 (widgets 2). Both widgets are drawn
+  (`dvui.slider` on a copy of the number, `dvui.dropdown` over the `option` captions, the `selected`
+  key mapped to an index) and their real results become `change` records. `fire` on a subscription
+  calls it outside the frame (5.4 step 2), then settles.
+- **Kinds walked.** v1 plus what the examples need: `scroll` (a `ScrollAreaWidget` around a vertical
+  box, DVUI's own scroll state, no culling: phase 15), `separator`, `text_area`, `slider`, `select`.
+  `flow`, `stack`, `grid` and unknown tags walk as a column, `image` and `icon` draw nothing (phases 9
+  and 15). A `window` is a vertical box filling the DVUI window; every top-level window is walked into
+  the one DVUI window (child OS windows: phase 16). The DVUI window's size is the first window node's
+  `size`, else 640x480. Text of a `label` and `checkbox` is its descendants' text joined (arena).
+- **Colors.** Tokens resolve against the nearest window's `theme` string per walk (`name=#rrggbbaa`);
+  an unthemed token (signup's `primary_dark`) gives DVUI's default. `dvui.Theme` from tokens is phase 9.
+  Also applied: gap, align/align_self, Px/Fill (border box), min/max, padding, border, radius, bg, fg
+  (inherited), font size, bold, italic, `hover:bg` (containers: drawn from last frame's `hovered`;
+  buttons: `color_fill_hover`), `pressed:bg` on buttons, tab_index.
+- **Disabled.** Button `grayed`; every widget `tab_index = 0`; results dropped in the walk (counted,
+  `expect disabled`); a disabled entry's edits are not sent and its buffer is re-synced to the cell.
+- **Hover** of a clickable or `hover:`-styled container is host state set in the walk; a change calls
+  `dvui.refresh` and queues a `hover` record (runs only if the node has `on_hover`).
+- **Fonts: stb_truetype, not FreeType.** The step's DVUI instance has `freetype = false` (plus
+  `tree-sitter`, `tiny-file-dialogs`, `accesskit` off), so all C code (stb) is inside the host's static
+  library and `zig cc host.a app.a -lm` links. `desktop-hello` keeps DVUI's default (FreeType from
+  source). Phase 14 decides the real window's font engine.
+- **Static library, not object.** The DVUI host is `b.addLibrary(.static)` of `main_dvui.zig` (Zig plus
+  DVUI's C sources; ~19 MB), compiled once per build configuration; each app is only linked. An object would miss
+  the C sources of the `dvui` module.
+- **DVUI's `testing.init` is test-only** (it reads `std.testing.environ`); the driver builds the testing
+  backend and `dvui.Window` itself (light scheme, Windows keybinds, as `testing.init` does) with
+  `dvui.io` from `std.Io.Threaded.init_single_threaded`, and uses `testing.moveTo`/`click`/`writeText`/
+  `pressKey`/`settle`, which are not.
+- **Verified by mutants** (`.tmp/mutant.sh`, not a step): without the caret mapping in `syncValue`
+  textsync fails at `y` (`HELXLOy`); without clearing `text_changed` after a splice it fails at the
+  first type (`input .. HELLO` echoed).
+- Results: `zig build desktop-test-dvui -Ddesktop` at `--opt speed` and `dev`: counter 6 events, todos 19
+  (4 splices), signup 10, lists 21, textsync 10 (4 splices, 1 disabled click dropped; the prototype's 7
+  checks: click count, typed `input` and upper-cased buffer, caret kept `HELXYLO`, one splice per
+  changed cell and none for a cell equal to the buffer, Enter submits and clears, checkbox from the
+  model's cell, inner button wins and the row's own area fires the row); law after every step, live 0,
+  tree nodes left 0. `zig build desktop-test-engine` still passes (8 runs).
+
+### Compiler workarounds
+
+The Roc compiler bugs this platform hit (nightly-2026-11-18-a520eed), minimized, with upstream-ready
+reports in `docs/gpu/roc-compiler-bugs.md` (repros in `tests/desktop/compiler-repros/`, built by no step;
+nothing filed yet). Numbers are that file's.
+
+- **Build with `-j1` to see them.** With several worker threads bug 1 crashes in about half of the
+  runs only, so a clean build proved nothing. `tests/desktop/check.sh` builds the examples with `-j1`.
+- **Bug 1, `lir_gen` SIGSEGV (lambda-set specialization, `--opt=speed`): fixed in `Task.spawn!`.**
+  Trigger: a list of closures given to a function that `spawn!`s them (`all!`, `race!`), when that
+  call is inside another combinator's child or inside a closure made by `List.map`, and `spawn!` both
+  calls the `Io` (`is_scripted!`) and boxes the child for `Host.spawn!`. Not the list at the call site:
+  a single `all!`/`race!` over a literal list of different closures always built. Fix: `spawn!` starts
+  with `erased = Box.box(child!)` and calls `Box.unbox(erased)(io)` in both modes, so whatever lambda set
+  a child has, the code after it sees one erased function. App code stays natural:
+  `Task.all!(io, names.map(|n| |c| Task.race!(c, [|d| a!(d, n), |d| b!(d, n)])))`,
+  `Task.all!(io, [|c| Task.race!(c, [..]), |_| Ok(x), |c| Task.timeout!(c, 9, ..)])` and a helper that
+  takes a list and calls `race!` from mapped closures all build at speed, dev and size; before the fix
+  each crashed at speed. Cost: one more small allocation per `spawn!` (it already boxes the run
+  closure and the result thunk). The API is unchanged, so fixed-arity `all2!`/`both!` or a builder
+  (`Task.all!(io, |sc| [..])`) were not needed.
+  Regression: `examples/desktop/mirrors.roc` (a `race!` in each closure of an `all!` over a map, a
+  `race!` in a `timeout!`, a `race!` in an `all!` child), built at `--opt=speed` by `desktop-check`;
+  with the old `spawn!` it crashes the compiler.
+- **Bug 2, a miscompile: `List.map` over a list of capturing closures** (`[|c| c + n].map(|ch| ch(1))`
+  hits "a runtime error" at `--opt=speed`). The combinators use `for`; apps should too.
+- **Bug 3, `lambda_solve` SIGSEGV** at `--opt=speed`: the web `examples/tasks.roc` and
+  `tests/e2e/task_logic_test.roc` (phase 1 notes). Minimized to 20 pure lines; not worked around (web).
+- **Bugs 4 and 5** are the phase 5 notes' crashes 1 and 2 (`write_reply!` at top level, `await_for`
+  calling the host directly), now with repros; 4 is in boxy lowering (`dev`, `size`), not specialization.
+- **Bug 6**, the spike's `roc check` SIGSEGV, is compile-time evaluation of a deep recursion with big
+  frames in another module; **7**, `roc test` on an `expect` in `platforms/desktop/main.roc`, no longer
+  reproduces (an `expect` there passes now).
+- `timeout!` stays two `spawn!`s and `first_of!` (no list to build); a `race!`-based one builds now.
+- Results: `tests/desktop/check.sh`: 12 examples check clean, every `roc test` passes (`mirrors` 47),
+  12 build at `--opt=speed`; all 12 also build at `dev` and `size` (`-j1`).
+
+### Phase 10
+
+- **Files.** `platforms/desktop/host/tasks.zig` (new: owners, anchors, key tables, writes, model/env,
+  R9 snapshots, call kinds, the simulation clock, routes, trace), `sched.zig` (generic additions),
+  `hosted.zig` (`roc_call`, `roc_write`, `roc_model`, `roc_env`, `roc_start`, `roc_cancel_key` are real),
+  `engine/engine.zig` (scheduler API), `script.zig` (five hook lines), `build.zig` (`desktop-test-sched`);
+  tests: `tests/desktop/apps/rules.roc`, `tests/desktop/sched/{rules,search,lists,signup}.txt` with
+  `.expected` goldens and `run.sh`. 6.5's `ops.zig`/`sim.zig` are one file, `tasks.zig`; `sched.zig`
+  stays generic over the glue (its unit tests use fakes).
+- **`sched.zig` additions.** `cancel(id)` (flag; a waiting task becomes runnable, its wait and every later
+  wait give canceled), wait tokens (`beginWait`/`endWait`/`wakeIf`: a waker of an older wait is stale, so
+  a canceled-then-reparked task is never woken twice), a timer min-heap by (deadline, tie) with lazy
+  deletion (tie = start order, or splitmix64 of `seed` and start order), `yieldTurn` with a next-turn
+  queue, `turn()` under a budget, `spawnDetached` (no parent; released after `on_end`), `callOnMain`.
+  4 new unit tests (cancel, budget, seeded ties, callOnMain); `sleep`/`pump` keep their phase-6 API.
+- **Engine API** (`Engine(Sink)`): `ACT` (the handler or subscription whose acts run now, with its event
+  or "name key"), `on_free(bh)` (called first in `freeBlock`, parents intact), `taskWrite(bh, f)` (apply
+  `{ model, env } -> model` through the block's env now, then `refreshAll(.full)` with the block's scope
+  path as origin), `modelRef()`, `envOf(bh)`, `taskAnchor(bh)` (nearest item block or the root),
+  `kindOf`, `KEEP_BEFORE`/`beforeModel()` (R9). Names avoid the engine's private `write`/`anchorOf`.
+- **Writes run on the main stack.** `Host.write!` on a fiber hands the write to the main stack
+  (`callOnMain`, two context switches, not a wait) and goes on: the engine refresh never runs on a fiber,
+  so a hole that crashes during a task's write cannot leave the engine half refreshed. **Deviation from
+  R14:** a crash inside a task's write function (or a hole it triggers) is fatal, not an abandoned task.
+- **Owners** as 5.1: the starter's node (`E.ACT` of a subscription) owns a task node's task; the
+  handler's block owns `ctx.run!`/`ctx.latest!` tasks (the block that holds the handler, which may be a
+  `show` part); a task's `io.run!`/`io.latest!` child gets the starting task's owner; at init the root.
+  A freed block cancels every task it owns (`cancel (node gone|block gone)`), drops the key tables of
+  that anchor, and snapshots for R9. `tree.task_events` frees are not used (the engine callback is
+  synchronous inside the write, which R7 needs); its mounts are read with a cursor (the list still grows;
+  the window loop should truncate it once both readers are done).
+- **Starters** run on the main stack after the step or turn whose refresh mounted their node (in
+  `settle`, before the next turn), never inside a write.
+- **R9 snapshots** need the model *before* the write that freed the block (the new model has no such
+  item: reading through the old env crashed with "stale each index"). While any live task reads through
+  a non-root block (`item_tasks > 0`) the engine keeps a reference to the model before each write
+  (`KEEP_BEFORE`), which costs the in-place update (Roc copies the path to the change). The snapshot is
+  keyed by the freed block, refcounted by its tasks, dropped with the last one. Tested: a canceled task of
+  the removed last row reads its row's name (`ReadAfterCancel("row 3")`).
+- **The simulation host is opt-in per script** (`sim [SEED]`; `SHP_SIM_SEED` overrides). Without it the
+  phase-7 recorders stay (`hosted.started`, `expect started`), so the phase-7 and phase-8 scripts are
+  unchanged. Tasks that `init!` started before `sim` move to the scheduler, owned by the root.
+- **Budget (R13) in the simulation** is 64 units per turn (a resume or an at-once `yield!` is one unit),
+  not 8 ms, so traces are deterministic; `sched.budget_ns` (8 ms of wall time) is the real-mode budget.
+  `settle` fails after 10,000 turns (a task that never waits for time).
+- **Seeds.** `run.sh` compares the whole output with the golden at seed 0, and at seeds 1 to 20 requires
+  every step to pass with the same non-trace lines (same-time timers legitimately reorder trace lines:
+  `rules.txt` starts two row tasks at the same time on purpose).
+- **Brought forward from phase 11 (small, no API decisions):** kind 13 (`when!` parks until the next
+  write; woken after every task write and after every driver step, which may be a spurious wake: level
+  triggered, harmless; no busy detector), `defer!` (mode 1) with the task body as the only scope: applied
+  on the main stack when the task ends (return, cancel, crash), last first, through its block if still
+  mounted (`defer dropped (block gone)`), and **from phase 12, simulated only:** kind 1 HTTP from the
+  script's `route` lines (status, body, delay; the request's timeout gives status 1; no route gives a
+  network error). Kinds 10, 15, 16 answer status 0 "not in this host yet"; kind 11 prints into the trace.
+- **Not done (phase 11):** cancel does not cascade (no `spawn!` children yet); `join!` is not a cancel
+  point; `roc_spawn`/`join`/`take`/`first`/`scope_open`/`scope_close` are still the fatal stubs, so
+  `Task.all!`/`race!`/`timeout!` and `Task.scope!` cannot run yet; no watchdog (R15) and no `max_tasks`;
+  crash propagation to ancestors (R14) is the phase-6 abandon of the one task. Real (window) mode is not
+  wired: phase 14 enables the scheduler with `sched.clock = now`, `budget_units = 0` and calls
+  `tasks` from the frame loop (the `settle` logic without the virtual clock).
+- **Task paths** (kind 14 lines, the trace): a task node's "name key" (or "task"), a handler's
+  "on <event>", a child's "<parent path> > <key or run>".
+- **Every `Ctx` task ends with its identity write** (3.1); in the trace each finished task shows one more
+  `write`, and each costs a full refresh. A cheap later fix: the platform's end write could skip the
+  host when the reply is the identity (it cannot know), or core could end with no write.
+- Results: `zig build desktop-test-sched`: sched unit tests 10 pass (4 new); `rules` (23 events, 18 tasks:
+  show-node cancel, `ctx.latest!` restart, `ctx.cancel!`, `io.latest!` sharing the key, `io.run!` child
+  outliving its starter, R4, `defer!` on a key cancel, R13 over 4 turns, `when!`, item ownership on
+  removal, R7, R9), `search` (9 events: `load` debounce cancel in sleep and in request, 503 into
+  `Failed`, `ctx.latest!` + Stop), `lists` (13 task nodes started across filters, `task_of` keys and a
+  `show`), `signup` (the `ctx.post!` reply effect as a task, routed) at `--opt speed` and `dev`, golden
+  at seed 0 and steps equal at seeds 1 to 20; law after every step and every task turn; 0 live Roc
+  allocations, 0 tasks and 0 fiber stacks at exit. `desktop-test-engine`, `desktop-test-fiber` and
+  `desktop-smoke` still pass.

@@ -1,0 +1,15 @@
+args "http://api.test"
+# A reply effect (`ctx.post!`) runs as a task on this platform (examples/desktop/signup.roc,
+# phase 10): the request is the script's route; its reply writes the status.
+sim
+route POST http://api.test/signup 201 "ok" 80
+type #name "Ann"
+type #email "ann@x.org"
+toggle #agree
+click #submit
+expect text window "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSign upsending"
+advance 79
+expect text window "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSign upsending"
+advance 1
+expect text window "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSign upsent: 201"
+expect running 0

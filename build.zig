@@ -261,6 +261,10 @@ pub fn build(b: *std.Build) void {
 //                                       op list against tests/desktop/smoke/counter.ops
 //   zig build desktop-test-engine       engine fork, retained tree, render law, scripted
 //                                       events (phase 7), no DVUI: tests/desktop/scripts/*.txt
+//   zig build desktop-test-sched        scheduler I (phase 10), no DVUI: tests/desktop/sched/*.txt
+//                                       in the simulation host, golden task traces, seeds 0 to 20
+//   zig build desktop-test-dvui -Ddesktop   the same scripts through the DVUI walk and
+//                                       dispatch on DVUI's testing backend, plus textsync (phase 8)
 // Options: -Ddesktop, -Ddesktop-optimize (Zig host: debug, safe, fast, small; default safe),
 // -Ddesktop-tsan (desktop-test-net under ThreadSanitizer, DESIGN.md 8.4).
 
@@ -497,6 +501,122 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
         }
     }
     engine_step.dependOn(engine_last);
+
+    // Phase 8: the DVUI walk and the dispatch after it, on DVUI's testing backend (no
+    // window, no GPU). The same scripts as desktop-test-engine plus textsync.txt, now
+    // clicking, typing and pressing keys into real DVUI widgets; the law after every
+    // step, 0 live at the end. The host (main_dvui.zig + DVUI, stb_truetype fonts) is
+    // compiled once into a static library; each app is only linked (`zig cc`).
+    addDesktopTestDvui(b, roc, desktop, target, desktop_optimize);
+
+    // Phase 10: the scheduler in the simulation host (virtual clock, seeded order of
+    // same-time completions). No DVUI. sched.zig unit tests; then each app at --opt
+    // speed and dev runs tests/desktop/sched/<app>.txt: the output must equal
+    // <app>.expected (the task trace) at seed 0, and the steps must equal it at seeds
+    // 1 to 20 (tests/desktop/sched/run.sh).
+    addDesktopTestSched(b, roc, target, desktop_optimize);
+}
+
+fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const step = b.step("desktop-test-sched", "Scheduler I in the simulation host: sched.zig unit tests and the task scripts with golden traces at --opt speed and dev, seeds 0 to 20");
+    const unit = b.addRunArtifact(b.addTest(.{ .name = "sched-unit", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/desktop/host/sched.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) }));
+    unit.has_side_effects = true;
+    const host_obj = b.addObject(.{ .name = "desktop-host-sched", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/desktop/host/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    const apps = [_]struct { name: []const u8, src: []const u8 }{
+        .{ .name = "rules", .src = "tests/desktop/apps/rules.roc" },
+        .{ .name = "search", .src = "examples/desktop/search.roc" },
+        .{ .name = "lists", .src = "tests/desktop/apps/lists.roc" },
+        .{ .name = "signup", .src = "examples/desktop/signup.roc" },
+    };
+    var last: *std.Build.Step = &unit.step;
+    for ([_][]const u8{ "speed", "dev" }) |opt| {
+        for (apps) |app| {
+            const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
+            const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+            build_app.addFileArg(b.path(app.src));
+            for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+            build_app.has_side_effects = true;
+            build_app.step.dependOn(last);
+            const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+            const exe = link.addOutputFileArg(b.fmt("{s}-{s}", .{ app.name, opt }));
+            link.addFileArg(host_obj.getEmittedBin());
+            link.addFileArg(app_a);
+            const run = b.addSystemCommand(&.{ "sh", "tests/desktop/sched/run.sh" });
+            run.addFileArg(exe);
+            run.addFileArg(b.path(b.fmt("tests/desktop/sched/{s}.txt", .{app.name})));
+            run.addFileArg(b.path(b.fmt("tests/desktop/sched/{s}.expected", .{app.name})));
+            run.addArgs(&.{ app.name, opt });
+            run.addFileInput(b.path("tests/desktop/sched/run.sh"));
+            run.has_side_effects = true;
+            run.stdio = .inherit;
+            last = &run.step;
+        }
+    }
+    step.dependOn(last);
+}
+
+fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const step = b.step("desktop-test-dvui", "DVUI walk and dispatch on the testing backend: the app scripts at --opt speed and dev (needs -Ddesktop)");
+    if (!desktop) {
+        step.dependOn(&b.addFail("desktop-test-dvui needs DVUI: pass -Ddesktop").step);
+        return;
+    }
+    const dvui_dep = b.lazyDependency("dvui", .{
+        .target = target,
+        .optimize = optimize,
+        .backend = .testing,
+        .freetype = false,
+        .@"tree-sitter" = false,
+        .@"tiny-file-dialogs" = false,
+        .accesskit = .off,
+    }) orelse return;
+    const host_lib = b.addLibrary(.{ .linkage = .static, .name = "desktop-host-dvui", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/desktop/host/main_dvui.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_testing") }},
+    }) });
+    const apps = [_]struct { name: []const u8, src: []const u8 }{
+        .{ .name = "counter", .src = "examples/desktop/counter.roc" },
+        .{ .name = "todos", .src = "examples/desktop/todos.roc" },
+        .{ .name = "signup", .src = "examples/desktop/signup.roc" },
+        .{ .name = "lists", .src = "tests/desktop/apps/lists.roc" },
+        .{ .name = "textsync", .src = "tests/desktop/apps/textsync.roc" },
+    };
+    var last: *std.Build.Step = &host_lib.step;
+    for ([_][]const u8{ "speed", "dev" }) |opt| {
+        for (apps) |app| {
+            const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
+            const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
+            build_app.addFileArg(b.path(app.src));
+            for ([_][]const u8{ "main.roc", "Host.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+            build_app.has_side_effects = true;
+            build_app.step.dependOn(last);
+            const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+            const exe = link.addOutputFileArg(b.fmt("{s}-{s}", .{ app.name, opt }));
+            link.addFileArg(host_lib.getEmittedBin());
+            link.addFileArg(app_a);
+            link.addArg("-lm");
+            const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-dvui] $3 --opt=$4\"; timeout 120 \"$1\" --script \"$2\"", "sh" });
+            run.addFileArg(exe);
+            run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.name})));
+            run.addArgs(&.{ app.name, opt });
+            run.has_side_effects = true;
+            run.stdio = .inherit;
+            last = &run.step;
+        }
+    }
+    step.dependOn(last);
 }
 // ================================================================ end desktop platform
 

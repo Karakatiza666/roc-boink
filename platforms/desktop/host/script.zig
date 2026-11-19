@@ -8,7 +8,16 @@
 //! the tree's prop checks must stay silent. At the end everything is unmounted and
 //! dropped, and no Roc allocation may be live.
 //!
-//! Phase 8 replaces the direct dispatch by DVUI's testing backend (the same scripts).
+//! **Two drivers, one script language.** Built with DVUI (phase 8: the root module
+//! declares `use_dvui`, `main_dvui.zig`), every event step goes through DVUI's testing
+//! backend: the node is found by selector, the pointer moves to the center of its DVUI
+//! tag rect (`n<handle>`, `walk.zig`), and DVUI gets a click, text or keys; frames run
+//! (`walk`, then the records dispatched after the walk) until DVUI settles. A step that
+//! targets a node must make that node's widget dispatch the event (else it fails).
+//! Sliders and selects (`slide`, `pick`) and `fire` on an element inject a synthetic
+//! widget result into the next frame (their DVUI automation is phase 15); `fire` on a
+//! subscription calls it outside the frame, as the scheduler and timers will. Without
+//! DVUI (phase 7, `desktop-test-engine`) events go straight into the engine.
 //!
 //! Script lines (`# ` starts a comment, `#id` is a selector; a token is a word or a "quoted string" with
 //! `\"`, `\\`, `\n`, `\t`; `@n` picks the nth match, from 0):
@@ -17,7 +26,11 @@
 //!     click SEL [@n]               event `click` ""
 //!     type SEL "text" [@n]         the entry's buffer becomes the text; event `input` "text"; focuses it
 //!     submit SEL [@n]              event `submit` ""
-//!     key enter                    `submit` on the focused text input
+//!     key enter                    `submit` on the focused text input (DVUI: any key name of
+//!                                  `dvui.enums.Key`, with `ctrl+`/`shift+`/`alt+`, to the focused widget)
+//!     write "text"                 (DVUI) text typed into the focused widget at its caret
+//!     click_at SEL DX DY [@n]      (DVUI) a click at the tag rect's corner + (DX, DY); a negative
+//!                                  value counts from the right or bottom edge; no target check
 //!     toggle SEL [@n]              event `change` "true"/"false" (the opposite of `checked`)
 //!     slide SEL NUMBER [@n]        event `change` "NUMBER"
 //!     pick SEL KEY [@n]            event `change` "KEY"
@@ -36,6 +49,11 @@
 //!     mark SEL                     remember the matching nodes (handle, generation)
 //!     expect kept SEL              the matches are the marked nodes (moved, not mounted again)
 //!     expect task_log ["+arg" "-arg" ...]  task node mounts (+) and frees (-) since the last one
+//!     expect dispatched ["event tag#id data" ...]   (DVUI) the records run by the last step
+//!     expect edit SEL "text" [@n]  (DVUI) the entry's buffer
+//!     expect splices N             (DVUI) value splices into entry buffers so far
+//!     expect focused SEL [@n]      (DVUI) the node's widget has the focus
+//!     expect disabled N            (DVUI) results of disabled widgets dropped so far
 //!
 //! A subscription node is an element whose tag is its kind, with that kind as its one
 //! event (`fire task task ""` calls a task node's starter, as the scheduler will).
@@ -43,8 +61,15 @@ const std = @import("std");
 const linux = std.os.linux;
 const roc = @import("roc.zig");
 const hosted = @import("hosted.zig");
+/// The simulation host and the scheduler (phase 10): `sim`, `advance`, `route`, ... (tasks.zig).
+const tasks = @import("tasks.zig");
 const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
+
+/// Built with DVUI: the root module (`main_dvui.zig`) declares `use_dvui`.
+pub const use_dvui = @hasDecl(@import("root"), "use_dvui");
+const dvui = if (use_dvui) @import("dvui") else struct {};
+const walk = if (use_dvui) @import("walk.zig") else struct {};
 
 const Tree = tree_mod.Tree;
 const E = engine_mod.Engine(Tree);
@@ -235,6 +260,9 @@ const Run = struct {
 
     /// The checks after the mount and after every event.
     fn afterStep(r: *Run) void {
+        // Phase 10: run the tasks the step started (no-op without `sim`).
+        tasks.afterEvent();
+        if (tasks.takeFailure()) |m| r.fail("tasks: {s}", .{m});
         r.law();
         var rep: std.ArrayList(u8) = .empty;
         defer rep.deinit(gpa);
@@ -263,6 +291,7 @@ const Run = struct {
             if (r.line != 1 or w.len != 2) r.fail("args takes one string and goes first", .{});
             return;
         }
+        if (use_dvui and Dv.step(r, w, t.nth)) return;
         if (eq(u8, cmd, "click") or eq(u8, cmd, "submit")) {
             if (w.len != 2) return r.fail("usage: {s} SEL [@n]", .{cmd});
             const h = r.target(w[1], t.nth, cmd) orelse return;
@@ -309,6 +338,7 @@ const Run = struct {
             for (list.items) |h| r.marked.append(gpa, .{ h, r.tree.node(h).gen }) catch roc.guard.fatal("out of memory");
             return;
         }
+        if (tasks.command(r.tree, w)) return r.afterStep();
         if (eq(u8, cmd, "expect")) return r.expect(w[1..], t.nth);
         r.fail("unknown command {s}", .{cmd});
     }
@@ -394,7 +424,8 @@ const Run = struct {
             defer list.deinit(gpa);
             return r.expectNum("count", w[2], list.items.len);
         }
-        if (eq(u8, what, "calls") and w.len == 2) return r.expectNum("hole calls of the last step", w[1], E.STAT_CALLS);
+        if (eq(u8, what, "calls") and w.len == 2) return r.expectNum("hole calls of the last step", w[1], if (use_dvui) Dv.walker.calls else E.STAT_CALLS);
+        if (use_dvui and Dv.expect(r, w, nth)) return;
         if (eq(u8, what, "started") and w.len == 2) return r.expectNum("tasks started", w[1], hosted.started.items.len);
         if (eq(u8, what, "blocks") and w.len == 2) return r.expectNum("live blocks", w[1], E.liveBlocks());
         if (eq(u8, what, "html") and w.len == 2) {
@@ -448,6 +479,7 @@ pub fn run(path: []const u8) u8 {
     E.start(&tree, flags);
     r.line = 0;
     r.text = "(mount)";
+    if (use_dvui) Dv.open(&r);
     r.afterStep();
     print("mount: {d} hole calls, {d} tree ops, {d} blocks, {d} nodes\n", .{ E.STAT_CALLS, tree.ops, E.liveBlocks(), tree.liveCount() });
 
@@ -471,12 +503,18 @@ pub fn run(path: []const u8) u8 {
         const events = r.events;
         r.step(&t);
         if (r.failed) break;
-        if (r.events > events) print("ok {d}: {s} ({d} hole calls, {d} tree ops)\n", .{ n, r.text, E.STAT_CALLS, tree.ops }) else print("ok {d}: {s}\n", .{ n, r.text });
+        const calls = if (use_dvui) Dv.walker.calls else E.STAT_CALLS;
+        if (r.events > events) print("ok {d}: {s} ({d} hole calls, {d} tree ops)\n", .{ n, r.text, calls, tree.ops }) else print("ok {d}: {s}\n", .{ n, r.text });
+        tasks.takeTrace(&out);
     }
 
     const events = r.events;
     r.marked.deinit(gpa);
+    if (!tasks.shutdown()) r.fail("tasks left at exit", .{});
+    tasks.takeTrace(&out);
     E.deinit();
+    tasks.deinit();
+    if (use_dvui) Dv.close(&r);
     hosted.dropStarted();
     const tree_live = tree.liveCount();
     tree.deinit();
@@ -484,3 +522,313 @@ pub fn run(path: []const u8) u8 {
     if (r.failed) return 1;
     return if (roc.live == 0 and tree_live == 0) 0 else 1;
 }
+
+// ---------------------------------------------------------------- the DVUI driver (phase 8)
+
+/// The script driver on DVUI's testing backend: no window, no GPU; real widgets get
+/// synthetic pointer, text and key events (DESIGN.md 8.1, "Headless UI").
+const Dv = if (!use_dvui) struct {
+    const walker = struct {
+        const calls: u32 = 0;
+    };
+    fn open(_: *Run) void {}
+    fn close(_: *Run) void {}
+    fn step(_: *Run, _: []const []const u8, _: usize) bool {
+        return false;
+    }
+    fn expect(_: *Run, _: []const []const u8, _: usize) bool {
+        return false;
+    }
+} else struct {
+    var walker: walk.Walker = undefined;
+    var backend: dvui.backend = undefined;
+    var window: dvui.Window = undefined;
+    var threaded: std.Io.Threaded = undefined;
+    var opened = false;
+    /// The DVUI window size when the first window node has no `size`.
+    const default_size: dvui.Size = .{ .w = 640, .h = 480 };
+
+    /// One frame: the walk, then the records it queued (DESIGN.md 5.4 steps 4 and 5).
+    fn frame() anyerror!dvui.App.Result {
+        walker.walk();
+        if (walker.dispatchQueued(E) > 0) dvui.refresh(null, @src(), null);
+        return .ok;
+    }
+
+    fn settle(r: *Run) void {
+        dvui.testing.settle(frame) catch |err| r.fail("DVUI did not settle: {s}", .{@errorName(err)});
+    }
+
+    /// Init the testing backend and DVUI's window at the size of the first window node,
+    /// then run frames until the mounted tree is laid out.
+    fn open(r: *Run) void {
+        var size = default_size;
+        var c = r.tree.node(0).first;
+        while (c != NONE) : (c = r.tree.node(c).next) {
+            if (r.tree.node(c).kind != .window) continue;
+            if (r.tree.node(c).style.size) |sz| size = .{ .w = sz[0], .h = sz[1] };
+            break;
+        }
+        threaded = .init_single_threaded;
+        dvui.io = threaded.io();
+        backend = dvui.backend.init(.{ .allocator = gpa, .size = .cast(size), .size_pixels = size.scale(1, dvui.Size.Physical) });
+        window = dvui.Window.init(@src(), gpa, backend.backend(), .{ .color_scheme = .light, .keybinds = .windows }) catch roc.guard.fatal("DVUI window init failed");
+        window.begin(0) catch roc.guard.fatal("DVUI begin failed");
+        walker = walk.Walker.init(gpa, r.tree);
+        opened = true;
+        settle(r);
+        clean(r);
+        print("dvui: {d}x{d}, {d} frames to settle, {d} nodes walked\n", .{ size.w, size.h, walker.stats.frames, walker.stats.walked });
+    }
+
+    /// After the engine unmounted everything: one more frame walks the empty tree, then
+    /// DVUI is torn down.
+    fn close(r: *Run) void {
+        if (!opened) return;
+        settle(r);
+        print("dvui: {d} frames, {d} nodes walked, {d} records run, {d} dropped (block gone), {d} dropped (disabled), {d} splices\n", .{
+            walker.stats.frames, walker.stats.walked, walker.stats.dispatched, walker.stats.dropped, walker.stats.disabled, walker.stats.splices,
+        });
+        _ = window.end(.{}) catch {};
+        window.deinit();
+        backend.deinit();
+        walker.deinit();
+        threaded.deinit();
+        opened = false;
+    }
+
+    fn tagOf(h: u32, buf: []u8) []const u8 {
+        return std.fmt.bufPrint(buf, "n{d}", .{h}) catch unreachable;
+    }
+
+    fn rectOf(r: *Run, h: u32) ?dvui.Rect.Physical {
+        var buf: [16]u8 = undefined;
+        const td = dvui.tagGet(tagOf(h, &buf)) orelse {
+            r.fail("node {d} ({s}) has no DVUI widget (not walked)", .{ h, r.tree.tagOf(h) });
+            return null;
+        };
+        if (!td.visible) {
+            r.fail("node {d} ({s}) is not visible", .{ h, r.tree.tagOf(h) });
+            return null;
+        }
+        return td.rect;
+    }
+
+    fn pointAt(r: *Run, h: u32) bool {
+        const rect = rectOf(r, h) orelse return false;
+        _ = dvui.currentWindow().addEventMouseMotion(.{ .pt = rect.center() }) catch return false;
+        return true;
+    }
+
+    fn focused(h: u32) bool {
+        var buf: [16]u8 = undefined;
+        const td = dvui.tagGet(tagOf(h, &buf)) orelse return false;
+        return dvui.focusedWidgetId() == td.id;
+    }
+
+    /// Click a node's widget (center of its tag rect) and settle.
+    fn clickNode(r: *Run, h: u32) void {
+        if (!pointAt(r, h)) return;
+        dvui.testing.click(.left) catch return r.fail("DVUI click failed", .{});
+        settle(r);
+    }
+
+    fn focus(r: *Run, h: u32) void {
+        if (!focused(h)) clickNode(r, h);
+        if (!r.failed and !focused(h)) r.fail("node {d} ({s}) did not take the focus", .{ h, r.tree.tagOf(h) });
+    }
+
+    fn key(r: *Run, name: []const u8) void {
+        var mod: u16 = 0;
+        var rest = name;
+        while (std.mem.indexOfScalar(u8, rest, '+')) |plus| {
+            const m = rest[0..plus];
+            rest = rest[plus + 1 ..];
+            const eq = std.mem.eql;
+            if (eq(u8, m, "ctrl")) mod |= @intFromEnum(dvui.enums.Mod.lcontrol) else if (eq(u8, m, "shift")) mod |= @intFromEnum(dvui.enums.Mod.lshift) else if (eq(u8, m, "alt")) mod |= @intFromEnum(dvui.enums.Mod.lalt) else return r.fail("unknown modifier {s}", .{m});
+        }
+        const code = std.meta.stringToEnum(dvui.enums.Key, rest) orelse return r.fail("unknown key {s}", .{rest});
+        dvui.testing.pressKey(code, @enumFromInt(mod)) catch return r.fail("DVUI key failed", .{});
+    }
+
+    /// The node's widget must have run the event in this step.
+    fn require(r: *Run, h: u32, event: []const u8) void {
+        if (r.failed) return;
+        if (!walker.ranOn(h, event)) r.fail("DVUI delivered no \"{s}\" to node {d} ({s}); records run:\n{s}", .{ event, h, r.tree.tagOf(h), walker.log.items });
+    }
+
+    fn begin(r: *Run) void {
+        walker.clearLog();
+        r.tree.ops = 0;
+    }
+
+    fn finish(r: *Run) void {
+        r.events += walker.ran.items.len;
+        r.afterStep();
+        clean(r);
+    }
+
+    /// After DVUI settled, the last frame walked every write: no node is dirty.
+    fn clean(r: *Run) void {
+        if (r.failed) return;
+        if (r.tree.dirty) return r.fail("the tree is dirty after DVUI settled", .{});
+        for (r.tree.nodes.items, 0..) |n, h| {
+            if (n.live and @as(u8, @bitCast(n.dirty)) != 0) return r.fail("node {d} ({s}) is still dirty after DVUI settled", .{ h, r.tree.tagOf(@intCast(h)) });
+        }
+    }
+
+    /// The event commands through DVUI. False: not an event command.
+    fn step(r: *Run, w: []const []const u8, nth: usize) bool {
+        const eq = std.mem.eql;
+        const cmd = w[0];
+        if (eq(u8, cmd, "click") or eq(u8, cmd, "toggle")) {
+            if (w.len != 2) {
+                r.fail("usage: {s} SEL [@n]", .{cmd});
+                return true;
+            }
+            const event = if (eq(u8, cmd, "click")) "click" else "change";
+            const h = r.target(w[1], nth, event) orelse return true;
+            begin(r);
+            clickNode(r, h);
+            require(r, h, event);
+            finish(r);
+            return true;
+        }
+        if (eq(u8, cmd, "click_at")) {
+            if (w.len != 4) {
+                r.fail("usage: click_at SEL DX DY [@n]", .{});
+                return true;
+            }
+            const h = r.pick(w[1], nth) orelse return true;
+            const dx = std.fmt.parseFloat(f32, w[2]) catch {
+                r.fail("not a number: {s}", .{w[2]});
+                return true;
+            };
+            const dy = std.fmt.parseFloat(f32, w[3]) catch {
+                r.fail("not a number: {s}", .{w[3]});
+                return true;
+            };
+            begin(r);
+            const rect = rectOf(r, h) orelse return true;
+            const pt: dvui.Point.Physical = .{ .x = if (dx < 0) rect.x + rect.w + dx else rect.x + dx, .y = if (dy < 0) rect.y + rect.h + dy else rect.y + dy };
+            _ = dvui.currentWindow().addEventMouseMotion(.{ .pt = pt }) catch {};
+            dvui.testing.click(.left) catch {};
+            settle(r);
+            finish(r);
+            return true;
+        }
+        if (eq(u8, cmd, "type")) {
+            if (w.len != 3) {
+                r.fail("usage: type SEL \"text\" [@n]", .{});
+                return true;
+            }
+            const h = r.target(w[1], nth, "input") orelse return true;
+            begin(r);
+            focus(r, h);
+            if (r.failed) return true;
+            const same = eq(u8, r.tree.node(h).edit.items, w[2]);
+            // Select all, then type over it (or delete it).
+            key(r, "ctrl+a");
+            if (w[2].len == 0) key(r, "backspace") else dvui.testing.writeText(w[2]) catch r.fail("DVUI text failed", .{});
+            settle(r);
+            if (!(same and w[2].len == 0)) require(r, h, "input");
+            finish(r);
+            return true;
+        }
+        if (eq(u8, cmd, "submit")) {
+            if (w.len != 2) {
+                r.fail("usage: submit SEL [@n]", .{});
+                return true;
+            }
+            const h = r.target(w[1], nth, "submit") orelse return true;
+            begin(r);
+            focus(r, h);
+            key(r, "enter");
+            settle(r);
+            require(r, h, "submit");
+            finish(r);
+            return true;
+        }
+        if (eq(u8, cmd, "key") or eq(u8, cmd, "write")) {
+            if (w.len != 2) {
+                r.fail("usage: {s} NAME", .{cmd});
+                return true;
+            }
+            begin(r);
+            if (eq(u8, cmd, "key")) key(r, w[1]) else dvui.testing.writeText(w[1]) catch r.fail("DVUI text failed", .{});
+            settle(r);
+            finish(r);
+            return true;
+        }
+        if (eq(u8, cmd, "slide") or eq(u8, cmd, "pick") or eq(u8, cmd, "fire")) {
+            const want: usize = if (eq(u8, cmd, "fire")) 4 else 3;
+            if (w.len != want) {
+                r.fail("usage: {s} SEL {s} [@n]", .{ cmd, if (want == 4) "EVENT \"data\"" else "VALUE" });
+                return true;
+            }
+            const event = if (want == 4) w[2] else "change";
+            const data = w[want - 1];
+            const h = r.target(w[1], nth, event) orelse return true;
+            begin(r);
+            if (r.isSub(h)) {
+                // Outside the frame, as the scheduler and the timers will (DESIGN.md 5.4 step 2).
+                if (!E.fire(r.tree.node(h).sub_block, r.tree.node(h).sub_index, data)) {
+                    r.fail("the block of the subscription is gone", .{});
+                    return true;
+                }
+                walker.calls = E.STAT_CALLS;
+                r.events += 1;
+                dvui.refresh(null, @src(), null);
+                settle(r);
+                r.afterStep();
+                clean(r);
+                return true;
+            }
+            walker.inject(h, event, data);
+            dvui.refresh(null, @src(), null);
+            settle(r);
+            require(r, h, event);
+            finish(r);
+            return true;
+        }
+        return false;
+    }
+
+    fn expect(r: *Run, w: []const []const u8, nth: usize) bool {
+        const eq = std.mem.eql;
+        const what = w[0];
+        if (eq(u8, what, "dispatched")) {
+            var it = std.mem.splitScalar(u8, walker.log.items, '\n');
+            var k: usize = 1;
+            var same = true;
+            while (it.next()) |line| {
+                if (line.len == 0) continue;
+                if (k >= w.len or !eq(u8, line, w[k])) same = false;
+                k += 1;
+            }
+            if (k != w.len) same = false;
+            if (!same) r.fail("dispatched:\n{s}", .{walker.log.items});
+            return true;
+        }
+        if (eq(u8, what, "edit") and w.len == 3) {
+            const h = r.pick(w[1], nth) orelse return true;
+            const got = r.tree.node(h).edit.items;
+            if (!eq(u8, got, w[2])) r.fail("edit buffer of {s}: expected \"{s}\", got \"{s}\"", .{ w[1], w[2], got });
+            return true;
+        }
+        if (eq(u8, what, "splices") and w.len == 2) {
+            r.expectNum("splices", w[1], walker.stats.splices);
+            return true;
+        }
+        if (eq(u8, what, "disabled") and w.len == 2) {
+            r.expectNum("results of disabled widgets dropped", w[1], walker.stats.disabled);
+            return true;
+        }
+        if (eq(u8, what, "focused") and w.len == 2) {
+            const h = r.pick(w[1], nth) orelse return true;
+            if (!focused(h)) r.fail("{s} is not focused", .{w[1]});
+            return true;
+        }
+        return false;
+    }
+};

@@ -1,10 +1,20 @@
-//! A minimal task scheduler on fibers (docs/gpu/DESIGN.md 6.4, 6.5; phase 6).
+//! A task scheduler on fibers (docs/gpu/DESIGN.md 6.4, 6.5; phases 6 and 10).
 //!
 //! What is here: the task table (ids with generations), a FIFO run queue, a timer
-//! list, `spawn`/`join`/`take` with erased result thunks, parking and waking,
-//! abandoning a task (crash, guard hit, canary), and a pump for the host's loop.
-//! The full scheduler (owners, anchors, keys, scopes, cancel, defers, budget) is
-//! phases 10 and 11; it grows from this file.
+//! min-heap ordered by (deadline, tie), `spawn`/`join`/`take` with erased result
+//! thunks, parking and waking, abandoning a task (crash, guard hit, canary), and a
+//! pump for the host's loop. Phase 10 added: cancellation (`cancel`: the task's
+//! current wait and every later one give "canceled"), wait tokens (a waker of an
+//! older wait is stale), cancelable sleeps, a turn budget (R13: `yieldTurn`), the
+//! next-turn queue, `callOnMain` (a fiber asks the main stack to run host code, e.g.
+//! a model write and the engine refresh), detached tasks (`spawnDetached`, owned by
+//! the host's owner tables, not by a parent) and the `on_end` hook. Owners, anchors,
+//! keys and the Roc side are the host's (`tasks.zig`); scopes are phase 11.
+//!
+//! **Time.** `clock` gives ns; the simulation host swaps in a virtual clock. Timers
+//! with the same deadline are ordered by `tie`: their start order, or a hash of
+//! `seed` and the start order when `seed` is not 0 (R5: same-time completions are
+//! ordered by a seed in the simulation host).
 //!
 //! **Ownership of the generic spawn ABI** (`spawn! : Box(({} => Box(({} -> a)))) => U64`,
 //! `take! : U64 => Box(({} -> a))`): the host owns the spawn closure and decrefs it
@@ -80,7 +90,18 @@ pub fn Sched(comptime R: type) type {
             /// Detached from an ended parent: released when it ends.
             orphan: bool = false,
             why: ?guard.Reason = null,
+            /// Canceled: the current wait and every later wait give "canceled".
+            canceled: bool = false,
+            /// Bumped when a wait begins; a waker of an older wait is stale.
+            wait_seq: u32 = 0,
+            /// The host's data for this task (`tasks.zig`).
+            info: ?*anyopaque = null,
         };
+
+        const Timer = struct { at: u64, tie: u64, id: TaskId, seq: u32 };
+        const Waker = struct { id: TaskId, seq: u32 };
+        /// Host code that a fiber runs on the main stack (`callOnMain`).
+        const MainCall = struct { f: *const fn (ctx: *anyopaque) void, ctx: *anyopaque };
 
         pub const Stats = struct {
             spawned: usize = 0,
@@ -100,8 +121,24 @@ pub fn Sched(comptime R: type) type {
         free_slots: std.ArrayList(u32) = .empty,
         runq: std.ArrayList(*Task) = .empty,
         runq_head: usize = 0,
-        sleepers: std.ArrayList(*Task) = .empty,
+        /// A binary min-heap by (at, tie). Entries of canceled waits stay until popped.
+        timers: std.ArrayList(Timer) = .empty,
+        timer_count: u64 = 0,
+        /// Tasks that yielded without budget: runnable at the start of the next turn.
+        next_turn: std.ArrayList(Waker) = .empty,
         clock: *const fn () u64 = &now,
+        /// Tie order of same-deadline timers: 0 start order, else a hash with this seed.
+        seed: u64 = 0,
+        /// The turn budget (R13): resumes plus at-once yields per turn when not 0
+        /// (deterministic, the simulation host), else `budget_ns` of wall time.
+        budget_units: u32 = 0,
+        budget_ns: u64 = 8 * std.time.ns_per_ms,
+        turn_start: u64 = 0,
+        turn_units: u32 = 0,
+        main_call: ?MainCall = null,
+        /// Called on the main stack when a task has ended (done or crashed), before
+        /// a detached task is released.
+        on_end: ?*const fn (t: *Task) void = null,
         stats: Stats = .{},
         measure_depth: bool = false,
 
@@ -123,7 +160,8 @@ pub fn Sched(comptime R: type) type {
             s.gens.deinit(s.gpa);
             s.free_slots.deinit(s.gpa);
             s.runq.deinit(s.gpa);
-            s.sleepers.deinit(s.gpa);
+            s.timers.deinit(s.gpa);
+            s.next_turn.deinit(s.gpa);
             s.pool.deinit();
             instance = null;
         }
@@ -188,6 +226,17 @@ pub fn Sched(comptime R: type) type {
             return t.id;
         }
 
+        /// A new runnable task with no parent, released by the scheduler when it
+        /// ends (after `on_end`). The host's owner tables keep it.
+        pub fn spawnDetached(s: *Self, body: Body, info: ?*anyopaque) TaskId {
+            const t = s.alloc(body, null);
+            t.orphan = true;
+            t.info = info;
+            s.stats.spawned += 1;
+            s.pushRunnable(t);
+            return t.id;
+        }
+
         /// Wait (on a task) until `id` ends.
         pub fn join(s: *Self, id: TaskId) JoinResult {
             const me = s.current orelse guard.fatal("join on the main stack");
@@ -215,10 +264,179 @@ pub fn Sched(comptime R: type) type {
 
         /// Wait (on a task) for `ns` nanoseconds.
         pub fn sleep(s: *Self, ns: u64) void {
+            _ = s.sleepFor(ns);
+        }
+
+        /// Wait (on a task) for `ns` nanoseconds. False when the task is canceled
+        /// (at once if it already was).
+        pub fn sleepFor(s: *Self, ns: u64) bool {
             const me = s.current orelse guard.fatal("sleep on the main stack");
+            const seq = s.beginWait() orelse return false;
             me.wake_at = s.clock() +| ns;
-            s.sleepers.append(s.gpa, me) catch oom();
+            s.addTimer(.{ .at = me.wake_at, .tie = s.nextTie(), .id = me.id, .seq = seq });
+            return s.endWait();
+        }
+
+        /// Begin a wait of the running task: its token for `wakeIf`, or null when the
+        /// task is canceled (the wait gives "canceled" at once). Then `endWait`.
+        pub fn beginWait(s: *Self) ?u32 {
+            const me = s.current orelse guard.fatal("a wait on the main stack");
+            if (me.canceled) return null;
+            me.wait_seq +%= 1;
+            return me.wait_seq;
+        }
+
+        /// Park until woken; false when the task was canceled.
+        pub fn endWait(s: *Self) bool {
+            const me = s.current.?;
             s.park();
+            return !me.canceled;
+        }
+
+        /// Wake task `id` if it still waits in the wait with token `seq`.
+        pub fn wakeIf(s: *Self, id: TaskId, seq: u32) void {
+            const t = s.get(id) orelse return;
+            if (t.state == .waiting and t.wait_seq == seq) s.pushRunnable(t);
+        }
+
+        /// Let the other tasks and the frame run (R13). Returns at once while the turn
+        /// has budget; else the task runs again in the next turn. False when canceled.
+        pub fn yieldTurn(s: *Self) bool {
+            const me = s.current orelse guard.fatal("yield on the main stack");
+            if (me.canceled) return false;
+            if (s.hasBudget()) {
+                s.turn_units += 1;
+                return true;
+            }
+            const seq = s.beginWait().?;
+            s.next_turn.append(s.gpa, .{ .id = me.id, .seq = seq }) catch oom();
+            return s.endWait();
+        }
+
+        /// Cancel task `id`: mark it, and end its current wait (it becomes runnable;
+        /// the wait gives "canceled"). A running or runnable task sees it at its next
+        /// wait. Joins are not cancel points yet (phase 11).
+        pub fn cancel(s: *Self, id: TaskId) void {
+            const t = s.get(id) orelse return;
+            if (t.state == .done or t.state == .crashed) return;
+            t.canceled = true;
+            if (t.state == .waiting and t.joiners.items.len == 0 and !s.isJoining(t)) {
+                t.wait_seq +%= 1;
+                s.pushRunnable(t);
+            }
+        }
+
+        fn isJoining(s: *Self, t: *Task) bool {
+            for (s.slots.items) |slot| if (slot) |o| {
+                for (o.joiners.items) |j| if (j == t) return true;
+            };
+            return false;
+        }
+
+        /// From a task: run `f(ctx)` on the main stack now, then go on. Not a wait
+        /// (no cancel point, the turn goes on). For host code that must not run on a
+        /// fiber: a model write and the engine refresh (a crash there is fatal, not an
+        /// abandoned task). On the main stack it just calls `f`.
+        pub fn callOnMain(s: *Self, f: *const fn (ctx: *anyopaque) void, ctx: *anyopaque) void {
+            const me = s.current orelse return f(ctx);
+            s.main_call = .{ .f = f, .ctx = ctx };
+            const h = guard.saveHost();
+            fiber.switchTo(&me.f.ctx, &s.main_ctx);
+            guard.restoreHost(h);
+        }
+
+        /// The task whose `callOnMain` is running now (null otherwise).
+        pub var on_main_for: ?*Task = null;
+
+        fn hasBudget(s: *Self) bool {
+            if (s.budget_units != 0) return s.turn_units < s.budget_units;
+            return now() -| s.turn_start < s.budget_ns;
+        }
+
+        fn nextTie(s: *Self) u64 {
+            s.timer_count += 1;
+            if (s.seed == 0) return s.timer_count;
+            // splitmix64 of the seed and the start order.
+            var z = s.seed *% 0x9E3779B97F4A7C15 +% s.timer_count *% 0xBF58476D1CE4E5B9;
+            z = (z ^ (z >> 30)) *% 0xBF58476D1CE4E5B9;
+            z = (z ^ (z >> 27)) *% 0x94D049BB133111EB;
+            return z ^ (z >> 31);
+        }
+
+        fn before(a: Timer, b: Timer) bool {
+            return a.at < b.at or (a.at == b.at and a.tie < b.tie);
+        }
+
+        /// Add a timer that wakes task `id` at `at` if it still waits in wait `seq`.
+        pub fn addTimer(s: *Self, tm: Timer) void {
+            s.timers.append(s.gpa, tm) catch oom();
+            var i = s.timers.items.len - 1;
+            const h = s.timers.items;
+            while (i > 0) {
+                const p = (i - 1) / 2;
+                if (!before(h[i], h[p])) break;
+                std.mem.swap(Timer, &h[i], &h[p]);
+                i = p;
+            }
+        }
+
+        /// A timer for the running task's wait `seq`, `ns` from now.
+        pub fn timerIn(s: *Self, ns: u64, seq: u32) void {
+            const me = s.current orelse guard.fatal("a timer on the main stack");
+            s.addTimer(.{ .at = s.clock() +| ns, .tie = s.nextTie(), .id = me.id, .seq = seq });
+        }
+
+        fn popTimer(s: *Self) Timer {
+            const h = s.timers.items;
+            const top = h[0];
+            h[0] = h[h.len - 1];
+            s.timers.items.len -= 1;
+            const n = s.timers.items.len;
+            var i: usize = 0;
+            while (true) {
+                const l = 2 * i + 1;
+                if (l >= n) break;
+                var m = l;
+                if (l + 1 < n and before(h[l + 1], h[l])) m = l + 1;
+                if (!before(h[m], h[i])) break;
+                std.mem.swap(Timer, &h[i], &h[m]);
+                i = m;
+            }
+            return top;
+        }
+
+        fn liveTimer(s: *Self, tm: Timer) bool {
+            const t = s.get(tm.id) orelse return false;
+            return t.state == .waiting and t.wait_seq == tm.seq;
+        }
+
+        /// Drop stale timers at the top of the heap.
+        fn pruneTimers(s: *Self) void {
+            while (s.timers.items.len > 0 and !s.liveTimer(s.timers.items[0])) _ = s.popTimer();
+        }
+
+        /// The deadline of the next live timer.
+        pub fn nextDeadline(s: *Self) ?u64 {
+            s.pruneTimers();
+            return if (s.timers.items.len > 0) s.timers.items[0].at else null;
+        }
+
+        /// Make runnable every task whose timer is due at `t_now`, in (deadline, tie) order.
+        pub fn wakeDue(s: *Self, t_now: u64) void {
+            while (s.timers.items.len > 0 and s.timers.items[0].at <= t_now) {
+                const tm = s.popTimer();
+                if (s.liveTimer(tm)) s.pushRunnable(s.get(tm.id).?);
+            }
+        }
+
+        /// Tasks runnable now (in the run queue).
+        pub fn runnable(s: *Self) usize {
+            return s.runq.items.len - s.runq_head;
+        }
+
+        /// Tasks waiting for the next turn (`yieldTurn` without budget).
+        pub fn yielded(s: *Self) usize {
+            return s.next_turn.items.len;
         }
 
         /// Switch from the running task to the scheduler until something wakes it.
@@ -262,7 +480,8 @@ pub fn Sched(comptime R: type) type {
         }
 
         pub fn idle(s: *Self) bool {
-            return s.runq_head == s.runq.items.len and s.sleepers.items.len == 0;
+            s.pruneTimers();
+            return s.runq_head == s.runq.items.len and s.timers.items.len == 0 and s.next_turn.items.len == 0;
         }
 
         /// One loop turn of task work: wake due timers, resume every runnable task
@@ -270,21 +489,49 @@ pub fn Sched(comptime R: type) type {
         /// blocks. Gives the ns until the next timer, or null when no timer is set.
         pub fn pump(s: *Self, max_resumes: usize) ?u64 {
             if (s.current != null) guard.fatal("pump on a task");
-            const t_now = s.clock();
-            var i: usize = 0;
-            while (i < s.sleepers.items.len) {
-                const t = s.sleepers.items[i];
-                if (t.wake_at <= t_now) {
-                    _ = s.sleepers.orderedRemove(i);
-                    s.pushRunnable(t);
-                } else i += 1;
-            }
+            s.beginTurn();
             var n: usize = 0;
-            while (s.runq_head < s.runq.items.len and n < max_resumes) : (n += 1) {
-                const t = s.runq.items[s.runq_head];
-                s.runq_head += 1;
-                s.resumeTask(t);
+            while (s.runq_head < s.runq.items.len and n < max_resumes) : (n += 1) s.resumeNext();
+            return s.endTurn();
+        }
+
+        /// One loop turn under the budget (R13): the tasks that yielded last turn and
+        /// the due timers become runnable, then runnable tasks resume in FIFO order
+        /// while the turn has budget. Gives what `pump` gives.
+        pub fn turn(s: *Self) ?u64 {
+            if (s.current != null) guard.fatal("turn on a task");
+            s.beginTurn();
+            while (s.runq_head < s.runq.items.len and s.hasBudget()) {
+                s.turn_units += 1;
+                s.resumeNext();
             }
+            return s.endTurn();
+        }
+
+        fn beginTurn(s: *Self) void {
+            s.turn_start = now();
+            s.turn_units = 0;
+            // Swap out first: a task that yields during this turn waits for the next.
+            var nt = s.next_turn;
+            s.next_turn = .empty;
+            defer {
+                nt.clearRetainingCapacity();
+                if (s.next_turn.items.len == 0) {
+                    s.next_turn.deinit(s.gpa);
+                    s.next_turn = nt;
+                } else nt.deinit(s.gpa);
+            }
+            for (nt.items) |w| s.wakeIf(w.id, w.seq);
+            s.wakeDue(s.clock());
+        }
+
+        fn resumeNext(s: *Self) void {
+            const t = s.runq.items[s.runq_head];
+            s.runq_head += 1;
+            s.resumeTask(t);
+        }
+
+        fn endTurn(s: *Self) ?u64 {
             if (s.runq_head == s.runq.items.len) {
                 s.runq.clearRetainingCapacity();
                 s.runq_head = 0;
@@ -294,10 +541,8 @@ pub fn Sched(comptime R: type) type {
                 s.runq.shrinkRetainingCapacity(rest);
                 s.runq_head = 0;
             }
-            if (s.runq_head < s.runq.items.len) return 0;
-            if (s.sleepers.items.len == 0) return null;
-            var soon: u64 = std.math.maxInt(u64);
-            for (s.sleepers.items) |t| soon = @min(soon, t.wake_at);
+            if (s.runq_head < s.runq.items.len or s.next_turn.items.len > 0) return 0;
+            const soon = s.nextDeadline() orelse return null;
             return soon -| s.clock();
         }
 
@@ -325,6 +570,18 @@ pub fn Sched(comptime R: type) type {
             fiber.switchTo(&s.main_ctx, &t.f.ctx);
             guard.leaveFiber();
             s.current = null;
+            // The task asked for host code on the main stack (`callOnMain`): run it, go back.
+            while (s.main_call) |mc| {
+                s.main_call = null;
+                on_main_for = t;
+                mc.f(mc.ctx);
+                on_main_for = null;
+                s.current = t;
+                guard.enterFiber(t.f.stack);
+                fiber.switchTo(&s.main_ctx, &t.f.ctx);
+                guard.leaveFiber();
+                s.current = null;
+            }
             if (t.state == .done or t.state == .crashed) s.ended(t);
         }
 
@@ -337,6 +594,7 @@ pub fn Sched(comptime R: type) type {
                 t.has_stack = false;
             }
             s.endScope(t);
+            if (s.on_end) |f| f(t);
             const parent_gone = if (t.parent) |p| s.get(p) == null else false;
             if (t.orphan or parent_gone) s.destroy(t);
         }
@@ -580,4 +838,127 @@ test "a crash, a guard hit and a canary hit abandon only their tasks" {
     try testing.expectEqual(@as(usize, 3), sched.stats.abandoned);
     sched.release(rid);
     try testing.expectEqual(@as(usize, 0), sched.pool.in_use);
+}
+
+// ---------------------------------------------------------------- phase 10
+
+var vclock: u64 = 0;
+fn virtualNow() u64 {
+    return vclock;
+}
+
+fn sleeperCanceled(_: *anyopaque) void {
+    note('a');
+    if (!sched.sleepFor(1000 * std.time.ns_per_ms)) note('A');
+    // Every later wait gives "canceled" at once.
+    if (!sched.sleepFor(1)) note('B');
+    if (!sched.yieldTurn()) note('C');
+}
+
+test "cancel ends the current wait, and every later wait gives canceled at once" {
+    sched.init(testing.allocator, .{ .stack_size = 256 * 1024, .guard_size = 64 * 1024 });
+    defer sched.deinit();
+    sched.clock = &virtualNow;
+    vclock = 0;
+    trace = .empty;
+    defer trace.deinit(testing.allocator);
+    var dummy: u8 = 0;
+    const id = sched.spawnDetached(.{ .native = .{ .run = &sleeperCanceled, .ctx = &dummy } }, null);
+    _ = sched.turn();
+    try testing.expectEqualStrings("a", trace.items);
+    try testing.expect(sched.nextDeadline() != null);
+    sched.cancel(id);
+    _ = sched.turn();
+    try testing.expectEqualStrings("aABC", trace.items);
+    // Detached: released when it ended; its timer is stale.
+    try testing.expectEqual(@as(usize, 0), sched.live());
+    try testing.expect(sched.nextDeadline() == null);
+    try testing.expect(sched.idle());
+}
+
+fn yielder(ctx: *anyopaque) void {
+    const c: *u8 = @ptrCast(ctx);
+    for (0..3) |_| {
+        note(c.*);
+        _ = sched.yieldTurn();
+    }
+}
+
+test "the turn budget: yields return at once while it lasts, then the next turn" {
+    sched.init(testing.allocator, .{ .stack_size = 256 * 1024, .guard_size = 64 * 1024 });
+    defer sched.deinit();
+    sched.budget_units = 4;
+    trace = .empty;
+    defer trace.deinit(testing.allocator);
+    var a: u8 = 'a';
+    var b: u8 = 'b';
+    _ = sched.spawnDetached(.{ .native = .{ .run = &yielder, .ctx = &a } }, null);
+    _ = sched.spawnDetached(.{ .native = .{ .run = &yielder, .ctx = &b } }, null);
+    // Turn 1: resume a (1 unit), its three yields take units 2 to 4 and it ends;
+    // b waits for the next turn.
+    _ = sched.turn();
+    try testing.expectEqualStrings("aaa", trace.items);
+    try testing.expectEqual(@as(usize, 1), sched.runnable());
+    _ = sched.turn();
+    try testing.expectEqualStrings("aaabbb", trace.items);
+    try testing.expect(sched.idle());
+    try testing.expectEqual(@as(usize, 0), sched.live());
+}
+
+fn sleeperTag(ctx: *anyopaque) void {
+    const c: *u8 = @ptrCast(ctx);
+    _ = sched.sleepFor(10);
+    note(c.*);
+}
+
+fn tieOrder(seed: u64) ![4]u8 {
+    sched.init(testing.allocator, .{ .stack_size = 256 * 1024, .guard_size = 64 * 1024 });
+    defer sched.deinit();
+    sched.clock = &virtualNow;
+    sched.seed = seed;
+    vclock = 0;
+    trace = .empty;
+    defer trace.deinit(testing.allocator);
+    var tags = [4]u8{ 'a', 'b', 'c', 'd' };
+    for (&tags) |*t| _ = sched.spawnDetached(.{ .native = .{ .run = &sleeperTag, .ctx = t } }, null);
+    _ = sched.turn();
+    vclock = 10;
+    _ = sched.turn();
+    try testing.expect(sched.idle());
+    return trace.items[0..4].*;
+}
+
+test "same-time timers: start order with seed 0, a seeded order otherwise, the same for the same seed" {
+    try testing.expectEqualStrings("abcd", &(try tieOrder(0)));
+    const s1 = try tieOrder(1);
+    try testing.expectEqualStrings(&s1, &(try tieOrder(1)));
+    var differs = false;
+    for (2..12) |seed| {
+        const o = try tieOrder(seed);
+        if (!std.mem.eql(u8, &o, "abcd")) differs = true;
+    }
+    try testing.expect(differs);
+}
+
+fn onMainCheck(ctx: *anyopaque) void {
+    const flag: *bool = @ptrCast(@alignCast(ctx));
+    flag.* = !guard.onFiber();
+}
+fn callsMain(ctx: *anyopaque) void {
+    note('x');
+    sched.callOnMain(&onMainCheck, ctx);
+    note(if (guard.onFiber()) 'y' else 'n');
+}
+
+test "callOnMain runs host code on the main stack and returns to the task" {
+    sched.init(testing.allocator, .{ .stack_size = 256 * 1024, .guard_size = 64 * 1024 });
+    defer sched.deinit();
+    trace = .empty;
+    defer trace.deinit(testing.allocator);
+    var on_main = false;
+    _ = sched.spawnDetached(.{ .native = .{ .run = &callsMain, .ctx = &on_main } }, null);
+    _ = sched.turn();
+    try testing.expect(on_main);
+    try testing.expectEqualStrings("xy", trace.items);
+    try testing.expectEqual(@as(usize, 0), sched.live());
 }
