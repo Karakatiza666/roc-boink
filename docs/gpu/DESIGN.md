@@ -1,0 +1,1443 @@
+# Shpadoinkle on the desktop: the GPU platform (final design)
+
+Status: final design, 2026-11-19. This document replaces the round documents for implementers; they stay
+as background (`round1-*.md`, `round2-*.md`, `round3-*.md`). Every Roc signature here is type-checked
+(section 12). Toolchain: Zig 0.17.0 (`tools/zig/zig`), Roc nightly-2026-11-18-a520eed (`tools/roc/roc`),
+DVUI commit `9fa2a3f1f24f1c65a90864d9fca76c85c200d685` with its SDL3 backend.
+
+Ids D1 to D11 and F1 to F12 are those of `round3-review.md`; C1 to C5 those of `round1-architecture.md`.
+Read `docs/gpu/BRIEF.md` first: its machine rules (no `/tmp`, memory caps, no stress tests, no commits)
+apply to every phase of section 13.
+
+## Contents
+
+1. Overview
+2. Layers and packages
+3. Core changes
+4. The Roc API (Io, Task, HTTP, stdio, WebSocket, Remote and `load`, Ctx, view nodes, Ui)
+5. Semantics and rules
+6. Host architecture
+7. The roc-websocket adapter
+8. Testing strategy
+9. Build integration
+10. Example apps
+11. Resolved conflicts
+12. Verification of this document
+13. Implementation plan
+
+---
+
+## 1. Overview
+
+| Question | Answer |
+|---|---|
+| What is it | A second Shpadoinkle backend: a native Linux desktop platform `platforms/desktop` (Roc modules plus a Zig host) and a frontend package `packages/ui`. The app contract is the block platform's: `init!`, `view`; views are `View(Model)` built once, holes read the model, handlers are continuations |
+| Rendering | DVUI (immediate mode) with its SDL3 backend. The host owns a **retained node tree**, patched by the same engine as the web host (templates, blocks, cells, keyed reconcile), and walks it into DVUI once per frame. Frames run only on input, wakeups, timers or animations: 0 % CPU when idle |
+| Concurrency | **Tasks**: direct-style Roc functions `Io(s) => Try({}, [Canceled, ..e])`, each on its own stackful fiber on the UI thread. A task waits in place, changes the model with `io.write!(f)` (applied at once), reads it with `io.read!`, waits for it with `io.when!`. Every task has an owner (a view node, a handler's block, a scope); when the owner goes, the task is canceled and its later writes are dropped, so a stale result never lands. `Task.spawn!`/`await!` and `all!`/`race!`/`timeout!` give structured fan-out; `io.defer!` keeps "I am running" state honest |
+| I/O | HTTP(S) on a `std.Io.Threaded` worker pool; one IO thread per WebSocket connection (poll on the socket and an eventfd, write queue, patched TLS client); stdin and stdout threads. Results reach the UI thread through a completion queue that wakes the loop. Only the UI thread runs Roc |
+| Portability | `Io(s)`, `Task` and `WebSocket` have the same shapes on the web: `call!` maps onto today's JSPI `Host.wait!`, the browser WebSocket has the same semantics. WASM is a later phase |
+
+A complete small app (the upload queue, section 10, `examples/desktop/uploads.roc`):
+
+```roc
+## One row's upload. Its `Io` is the row: writes need no id; removing the row,
+## "Cancel all" or the task's own `Failed` ends it. The defer frees the slot
+## even if the task is canceled or crashes.
+upload! : Io(Item) => Try({}, [Canceled])
+upload! = |io| {
+	io.defer!(|it| if (it.status == Running) { ..it, status: Failed("stopped") } else it)
+	item = io.read!(|it| it)
+	...
+	io.write!(|it| { ..it, status: Done })
+	Ok({})
+}
+
+## At most 3 uploads at once: promote the oldest `Queued` whenever a slot is free.
+slots! : Io(Model) => Try({}, [Canceled])
+slots! = |io| {
+	while Bool.True {
+		io.when!(|m| if (m.items.count_if(|it| it.status == Running) < 3 and m.items.any(|it| it.status == Queued)) Ok({}) else Err(Full))?
+		io.write!(|m| { ..m, items: start_first(m.items) })
+	}
+}
+
+row : View(Item)
+row = Ui.row([], [
+	Ui.text_of(line),
+	Ui.button([Ui.on_click(retry)], [Ui.text("Retry")]),
+	Ui.show(|it| it.status == Running, Ui.task("upload", upload!)),
+])
+```
+
+---
+
+## 2. Layers and packages
+
+| Layer | Path | Status | Contents |
+|---|---|---|---|
+| 2 core | `packages/core` | changed (section 3) | `View` (+ `Task` variant, `node`, `task`, `task_of`, `load`), `Lift` (+ task lifting), `Ctx` (+ `start!`, `run!`, `latest!`), **`Io`** (new), **`Remote`** (new), **`Template`** (moved in from the block platform), `Lens` (+ `local`), `TestHost` (+ task nodes, `tasks`), `Out`, `Attr`, `Await` |
+| 3 frontend | `packages/html` | unchanged API | Gets `task`, `task_of`, `load` re-exports in a later phase (they work through `core.View` today) |
+| 3 frontend | **`packages/ui`** (new) | new | Module `Ui`: windows, containers, layout and style props, widgets, typed events, the structure combinators and the task nodes (section 4.9) |
+| 1 platform | `platforms/shpadoinkle` | small change | Imports `core.Template`; `ctx_for` gets a `start!` field that fails with a clear message until the web gets `Io` tasks; `compile.zig` rejects op 15 with a message |
+| 1 platform | **`platforms/desktop`** (new) | new | Roc: `main.roc` (header, `io_for`, `ctx_for`), `Host.roc` (hosted functions, private), `Task.roc`, `WebSocket.roc`. Zig: `platforms/desktop/host/` (engine fork, tree, DVUI walk, fibers, scheduler, I/O). Target `x64glibc: { inputs: [app], output: Archive }` |
+
+Dependency direction is unchanged: platform and frontends depend on core; apps use the same `core` URL as
+the platform and the frontend, so all see one nominal `View`, `Ctx` and `Io`. An app moves between the
+desktop and the web by its header and its frontend.
+
+```
+ app.roc ──▶ packages/ui (Ui) ──▶ packages/core (View, Lift, Lens, Ctx, Io, Remote, Template, TestHost)
+    │                                   ▲
+    └──▶ platforms/desktop (Task, WebSocket; main.roc, Host.roc) ──┘ ──▶ roc-websocket 0.0.7 (Ws)
+                 │ roc build --target=x64glibc → app.a
+                 ▼
+         platforms/desktop/host (Zig) + DVUI + SDL3 ──zig build──▶ native executable
+```
+
+---
+
+## 3. Core changes
+
+All of them keep the block platform and the HTML frontend working: the stubs of section 12 type-check
+`packages/html`, the block platform and six web examples (`todomvc`, `fetch`, `tasks`, `await`,
+`promises`, `subs`) against the changed core, and the core and Ui expects pass.
+
+| Id | Change | Files | Web impact |
+|---|---|---|---|
+| C1 | Move `Template.roc` (lowering, `Template.Op`, `Template.Call`, op codes) into core. New op **15 task node** (`a` name, `text` key hole, `act` starter) | `packages/core/Template.roc` (from `platforms/shpadoinkle/Template.roc`, `import core.X` → `import X`); `packages/core/main.roc` exposes it; `platforms/shpadoinkle/main.roc`: `import core.Template`; regenerate the wasm glue | None for apps; sizes equal (round 1 measured TodoMVC 235,125 B and counter 101,725 B before and after) |
+| C2 | **Dropped.** No `Effect.Call`. New platform operations are `Io.call!` kinds (5.3); handlers reach them through `ctx.run!` | — | — |
+| C3 | `View.node : Str, List(Attr(s)), List(View(s)) -> View(s)`: an element with no HTML rule (no `tbody`) | `View.roc` | None (additive) |
+| C4 | Docs: hole kinds are "11 property, 12 live widget state, 13 flag, 14 style"; `Sub` kinds and event names are a frontend/platform contract; `View.render` is the canonical tree print (HTML for `Html` views) | `Attr.roc`, `View.roc`, `Out.roc`, `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 4.2 | None |
+| C5 | Later: `core.Event` with the generic handler constructors that `Html` and `Ui` both define | — | Measure sizes first |
+| C6 | **Tasks**: `Io.roc`, `Remote.roc` (new); `Ctx` field `start!` and methods `run!`, `latest!`; `Ctx.cancel!` also cancels a task; `Ctx.zoom` gets an `Io` lifter; `View` variant `Task(Str, Out.Text(s), Attr(s))` and constructors `task`, `task_of`, `load`; `Lift.lift` one arm; `View.render` and `TestHost` know the variant; `TestHost.tasks` | `Io.roc`, `Remote.roc`, `Ctx.roc`, `View.roc`, `Lift.roc`, `TestHost.roc`, `Template.roc`, `main.roc` | One more `match` arm in lift, render and lowering, one more `Ctx` field: measure the size table (expected well under 0.5 KB per app) |
+| C7 | `Lens.local` (D10); `Lens.with_shared`'s parameter `local` renamed `loc` (it would shadow the new top-level name) | `Lens.roc` | None |
+
+### 3.1 How a task node is represented, and why
+
+`Task(Str, Out.Text(s), Attr(s))`: a name (for logs and `TestHost.tasks`), a key hole, and a **starter**:
+an `On("task", 0, With(act))` handler whose `act` calls `ctx.run!(task!)` and gives the model back
+unchanged. So a task node needs no new function type: lifting it is `lift_text` plus `lift_attr` (one arm
+in `Lift.lift`), lowering it reuses the `text` and `act` boxes (op 15), and the `Io` of an `each` item is
+built by the same zoom that lifts handlers:
+
+```roc
+# Lift.roc, lift_act_with: the Ctx of the part also lifts the Io of the tasks it starts.
+a2 = k(part, env, d + z.step, ev, Ctx.zoom(ctx, |f| lift_reply(f, z), |io| Io.zoom(io, z.get, z.over, d)))
+```
+
+The host calls a task node's starter when the node mounts and when its key cell changes (after
+canceling the running task); while it calls a starter, `Host.start!` attaches the new task to that node
+instead of to a handler's block.
+
+### 3.2 `Io`'s four fields
+
+```roc
+Io(s) :: {
+	call! : U32, U64, Str, List(U8) => Io.Answer,     # every host operation, by kind (5.3)
+	write! : U32, (s, List(U64) -> s) => {},          # mode (0 now, 1 at scope end), write with the env
+	model! : {} => (s, List(U64)),                    # the part and the env, now
+	start! : Str, (Io(s) => {}) => {},                # start a task under a key ("" none)
+}
+```
+
+They are monomorphic because a record field cannot be generic; the generic combinators live in the
+platform's `Task` module (only a platform can declare generic hosted functions). The env (the index path
+of the `each` items around the task's block) flows through `write!` and `model!` instead of being
+captured at start, so a write that lands after a keyed move still reaches the moved item, as replies
+do today. `Io.zoom(io, get, over, d)` gives the `Io` of a part at depth `d` from a `Lift` zoom; `Io.focus`
+is `zoom` with a lens and depth 0.
+
+---
+
+## 4. The Roc API
+
+Signatures are copied from the checked stubs (`.tmp/design/`, section 12). `##` lines are the doc
+comments the real modules carry.
+
+### 4.1 `core.Io`: the task capability
+
+```roc
+## The capability of a running task: a direct-style function that waits in
+## place, on its own fiber.
+##
+## A task is `Io(s) => Try({}, [Canceled, ..e])`. It never holds the model:
+## it changes it with `write!` (applied at once, shown in the next frame) and
+## reads it with `read!` or waits for it with `when!`. Every wait is a
+## cancellation point: once the task's owner (a view node, a handler's
+## block, a key, a scope) cancels it, the wait gives `Err(Canceled)` and `?`
+## unwinds the task. After that its writes, prints and starts are dropped,
+## so a stale task can never change the model. Only `defer!` writes survive.
+Io(s) :: { call!, write!, model!, start! }.{   # fields: 3.2
+
+	## The answer of one host operation (`call!`): status, number, text, bytes.
+	## Status 2 means canceled for every kind that waits.
+	Answer : { status : U16, num : U64, text : Str, body : List(U8) }
+
+	# ---- the model
+
+	## Change the model now. The next frame shows it. Dropped when this task
+	## was canceled, also when this very write made the task stale.
+	write! : Io(s), (s -> s) => {}
+
+	## Apply `f` when the current scope ends, however it ends: it returns, it
+	## is canceled, or a task in it crashes. Dropped only when the part it
+	## writes is gone (its `each` item was removed). For the state that says
+	## "this is running" (a status, a slot, a badge), so a cancel never leaves
+	## it stale. Defers of one scope apply last first.
+	defer! : Io(s), (s -> s) => {}
+
+	## Read the model now through `f`. Keep what `f` gives, not the model.
+	read! : Io(s), (s -> a) => a
+
+	## Wait until `f` of the model is `Ok`, and give its value. Returns at once
+	## when it already is; else `f` runs again after each write to the model
+	## (level-triggered: it sees the model after a write, not every value in
+	## between). For a task that follows the model without being restarted:
+	## a socket that syncs its subscriptions, a scheduler that fills free
+	## slots, a submit that waits for checks.
+	when! : Io(s), (s -> Try(a, e)) => Try(a, [Canceled])
+
+	## The `Io` of a part: writes and reads go through `lens`. Inside an
+	## `each` item, use the item's own `Io` (the task node's), not a lens to
+	## a list index: an index lens writes the wrong row after a removal.
+	focus : Io(s), Lens(s, a) -> Io(a)
+
+	# ---- time
+
+	## Wait `ms` milliseconds.
+	sleep! : Io(s), U64 => Try({}, [Canceled])
+
+	## Let the frame render and the other tasks run, then go on. Returns at
+	## once while this loop turn has budget left. For a long computation.
+	yield! : Io(s) => Try({}, [Canceled])
+
+	## Milliseconds since the Unix epoch (virtual in the simulation host).
+	now! : Io(s) => I64
+
+	# ---- more tasks
+
+	## Start `task!` beside this one. It belongs to the owner of this task's
+	## tree (the view node's block, or the handler's block), not to this task:
+	## it keeps running after this task ends. Fire and forget.
+	run! : Io(s), (Io(s) => Try({}, [Canceled, ..e])) => {}
+
+	## Start `task!` under `key`, owned as `run!`. The task with the same key
+	## in the same key table (this item, or the top level) is canceled first:
+	## the latest wins. Handlers (`ctx.latest!`) share that table.
+	latest! : Io(s), Str, (Io(s) => Try({}, [Canceled, ..e])) => {}
+
+	## Cancel the task with this key in this key table, if it runs.
+	cancel! : Io(s), Str => {}
+
+	## Flush standard output and error, cancel every task, quit with `code`.
+	## For tool mode (a pipe in, a pipe out, a progress window).
+	exit! : Io(s), U8 => {}
+
+	# ---- tests
+
+	## For tests, with no host: HTTP answers from `script` (first entry with
+	## the method and URL; `Network("no script entry")` when none), sleeps and
+	## yields return at once, `read!` sees `model`, writes are dropped, a
+	## `when!` that is not true at once gives `Canceled` (no writes happen),
+	## started tasks do not run, `Task` combinators run their children in order.
+	scripted : s, List({ method : Str, url : Str, status : U16, body : Str }) -> Io(s)
+
+	# ---- for platforms and core
+	new : { call! : ..., write! : ..., model! : ..., start! : ... } -> Io(s)
+	zoom : Io(s), (s, List(U64), U64 -> a), (s, List(U64), U64, (a -> a) -> s), U64 -> Io(a)
+	op! : Io(s), U32, U64, Str, List(U8) => Io.Answer           ## one host operation by kind
+	write_at! : Io(s), (s, List(U64) -> s) => {}               ## a write that gets the env (Out.Reply)
+	is_scripted! : Io(s) => Bool                                ## combinators run children in order
+}
+```
+
+### 4.2 HTTP (part of `Io`)
+
+```roc
+	Header : { name : Str, value : Str }
+
+	## Left out: `method` GET, no `headers`, no `body`, `timeout_ms` 30 s (0: none).
+	Request : { url : Str, method ?: Str, headers ?: List(Io.Header), body ?: List(U8), timeout_ms ?: U64 }
+
+	## A 4xx or 5xx is a response too.
+	Response : { status : U16, headers : List(Io.Header), body : List(U8) }
+
+	## The request did not complete (`Network`), or its timeout ran out.
+	HttpErr : [HttpErr([Timeout, Network(Str)]), Canceled]
+
+	## Send a request and wait for the response. Canceling the task aborts
+	## the request.
+	request! : Io(s), Io.Request => Try(Io.Response, Io.HttpErr)
+
+	## GET `url`, the body as text. A status other than 2xx is `Status(code)`.
+	get_text! : Io(s), Str => Try(Str, [HttpErr([Timeout, Network(Str)]), Canceled, Status(U16), BadUtf8])
+```
+
+HTTPS uses the system CA bundle (`/etc/ssl/certs/ca-certificates.crt`, loaded at the first HTTPS
+request); the environment variable `SHP_CA_FILE` adds a PEM file (tests use it for their self-signed
+server). Redirects are followed (`std.http.Client`, up to 3). Upload progress is later (D11).
+
+### 4.3 stdio (part of `Io`)
+
+```roc
+	## The next line of standard input, without its line end.
+	read_line! : Io(s) => Try(Str, [Eof, Canceled])
+
+	## Write `text` and a line end to standard output. Queued: it never
+	## waits, and lines keep their order. Dropped after cancel.
+	print! : Io(s), Str => {}
+
+	## The same, to standard error.
+	eprint! : Io(s), Str => {}
+```
+
+A canceled `read_line!` loses nothing: the line stays queued for the next reader.
+
+### 4.4 `pf.Task`: structured concurrency (platform module)
+
+```roc
+## Structured concurrency over `Io`. Every task body is a scope; `scope!`
+## opens a narrower one. A child started with `spawn!` belongs to the current
+## scope of the task that started it, and is canceled when that scope ends:
+## no child outlives its scope. Awaiting a child you need is how you keep it.
+Task :: [].{
+
+	## A running child that gives an `a`.
+	Fut(a) :: [Running(U64), Done(a)].{
+
+		## Wait for the result: the child's own `Try`, with `Canceled` when the
+		## child or this task was canceled. Any number of times.
+		await! : Task.Fut(Try(a, [Canceled, ..e])) => Try(a, [Canceled, ..e])
+	}
+
+	## Start `child!` now, beside this task. Await it later.
+	spawn! : Io(s), (Io(s) => Try(a, [Canceled, ..e])) => Task.Fut(Try(a, [Canceled, ..e]))
+
+	## Run `body!` in a new scope. When it returns, its defers apply (last
+	## first), and the children it spawned and the connections it opened that
+	## still run are canceled and have ended. A reconnect loop opens one
+	## scope per connection.
+	scope! : Io(s), (Io(s) => a) => a
+
+	## Run all at once; the results in order. The first error cancels the
+	## others and is the result. For partial results, let each child write
+	## its part and return `Ok` for its failure too.
+	all! : Io(s), List((Io(s) => Try(a, [Canceled, ..e]))) => Try(List(a), [Canceled, ..e])
+
+	## Run all at once; the first to end gives the result (an `Ok` or an
+	## `Err`), the others are canceled.
+	race! : Io(s), List((Io(s) => Try(a, [Canceled, ..e]))) => Try(a, [Canceled, ..e])
+
+	## `child!`, or `TimedOut` after `ms` ms (then `child!` is canceled, its
+	## request with it).
+	timeout! : Io(s), U64, (Io(s) => Try(a, [Canceled, TimedOut, ..e])) => Try(a, [Canceled, TimedOut, ..e])
+}
+```
+
+`all!`, `race!` and `timeout!` are Roc over `spawn!`, `scope!`, `await!` and the hosted `first!` (about 15
+lines each, `.tmp/design/platform/Task.roc`). `Done(a)` is the scripted mode: children run in order on the
+caller's stack, so the combinators work under `Io.scripted` with no host. A child's result crosses the
+host as an erased thunk `Box({} -> a)`, never as `Box(a)` (the host could not drop an untaken `Box(a)`).
+
+### 4.5 `pf.WebSocket`: roc-websocket on host-owned connections
+
+```roc
+## roc-websocket on the desktop platform. The host owns the wire: TCP, TLS,
+## the opening handshake, frames, masking, Pong answers, keepalive Pings, the
+## closing handshake, and a bounded inbound queue of whole messages, all on
+## one IO thread per connection. A connection is a handle; every call returns
+## it unchanged.
+##
+## A connection belongs to the **current scope** of the task that opened it
+## (the task body, or the innermost `Task.scope!`), and closes (1001) when
+## that scope ends. Recommended shape: one `Task.scope!` per connection,
+## holding its `spawn!` helpers and its `defer!`. `receive!` and
+## `receive_within!` wait, so they run in a task; the other calls never wait
+## and also work in handlers, but prefer a socket task that sends what the
+## model asks for (`Io.when!`) over a handle stored in the model: a stored
+## handle goes stale when its owner ends.
+WebSocket :: [].{
+	Conn :: { id : U64 }.{
+		send! : WebSocket.Conn, Ws.Message => Try(WebSocket.Conn, WebSocket.Error)
+		receive! : WebSocket.Conn => Try((WebSocket.Conn, Ws.Message), WebSocket.Error)
+		close! : WebSocket.Conn, U16, Str => Try(WebSocket.Conn, WebSocket.Error)
+		receive_within! : WebSocket.Conn, U64 => Try((WebSocket.Conn, [Message(Ws.Message), TimedOut]), WebSocket.Error)
+		ping! : WebSocket.Conn, List(U8) => Try(WebSocket.Conn, WebSocket.Error)
+		pong! : WebSocket.Conn, List(U8) => Try(WebSocket.Conn, WebSocket.Error)
+		buffered_amount! : WebSocket.Conn => Try(U64, WebSocket.Error)
+	}
+
+	## The platform's tags. `Canceled`: the task that waited was canceled (a
+	## message that arrives stays queued for the next `receive!`: nothing is lost).
+	Errors : [Canceled, Refused(Str), Network(Str), TooLarge(U64), InvalidClose(Str), ControlTooLong(U64)]
+	Error : Ws.Error(WebSocket.Errors)
+
+	## Everything this platform offers, as roc-websocket feature records.
+	Ops : Ws.Core(WebSocket.Conn, WebSocket.Errors, Ws.ReceiveWithin(WebSocket.Conn, WebSocket.Errors,
+		Ws.Ping(WebSocket.Conn, WebSocket.Errors, Ws.Pong(WebSocket.Conn, WebSocket.Errors,
+		Ws.Buffered(WebSocket.Conn, WebSocket.Errors, {})))))
+	ops : WebSocket.Ops
+
+	## Open a connection, owned by the current scope of the running task.
+	connect! : Io(s), Ws.ConnectRequest => Try(Ws.Opened(WebSocket.Conn), WebSocket.Error)
+
+	## `Ws.Connect` for generic code.
+	connector : Io(s) -> Ws.Connect(WebSocket.Conn, WebSocket.Errors, {})
+}
+```
+
+Docs note for authors (F12 of round 3): after a resubscribe, a REST snapshot and live updates race in
+any API; fill from a snapshot only where no live value arrived (the ticker's `fill`).
+
+### 4.6 `core.Remote` and `load`
+
+```roc
+## The state of a value that loads: before the first load, while a load
+## runs, its result, its error. `View.load` keeps one up to date.
+Remote(a, e) := [Idle, Loading, Ready(a), Failed(e)].{
+	## The value, if it is there.
+	ready : Remote(a, e) -> Try(a, [NotReady])
+}
+```
+
+### 4.7 `core.Ctx`: handlers start tasks
+
+`Ctx(s)` keeps its reply effects (`request!`, `get!`, `post!`, `after!`, `now!`, `debounce!`, `digest!`,
+`log!`, ...) and gains one field, `start! : Str, (Io(s) => {}) => {}`, and these methods:
+
+```roc
+	## Start `task!` after this handler: it sees the handler's write. It is
+	## owned by this handler's block and ends at the latest when the block goes.
+	run! : Ctx(s), (Io(s) => Try({}, [Canceled, ..e])) => {}
+
+	## Start `task!` under `key`. The running task with the same key in this
+	## key table (this item, or the top level) is canceled first: the latest
+	## wins. Search as you type, autosave, a restartable timer. Tasks share
+	## the table, so `io.latest!` and `ctx.latest!` with one key replace each other.
+	latest! : Ctx(s), Str, (Io(s) => Try({}, [Canceled, ..e])) => {}
+
+	## Cancel the task with this key in this key table (this item, or the
+	## top level), and drop the waiting `debounce!` with this key.
+	cancel! : Ctx(s), Str => {}
+
+	## The Ctx of a part, made from the Ctx of the whole. `lift` lifts a
+	## reply, `lift_io` the `Io` of a task it starts.
+	zoom : Ctx(s), (Out.Reply(a) -> Out.Reply(s)), (Io(s) -> Io(a)) -> Ctx(a)
+```
+
+On the desktop every reply effect of `Ctx` is implemented in Roc as a task (`platforms/desktop/main.roc`,
+`ctx_for`): an HTTP reply is `io.request!` then a write of the reply; `after!` is a sleep; `debounce!` is
+a sleep under its key (so `ctx.cancel!` reaches it); `digest!` is call kind 16; `Url`, `HttpFile`,
+`DigestFile` answer "no result" (browser-only). The experimental `Await` (`Ctx.spawn!`) runs as a task
+over the same kinds. So the host has one async mechanism.
+
+### 4.8 View nodes (`core.View`, re-exported by `Ui`)
+
+```roc
+	## A task that runs while this node is mounted, as a subscription does. It
+	## is canceled when the node goes: its `show`/`switch` part hides, its
+	## `each` item is removed, its window closes.
+	task : Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+
+	## A task with a key from the model. When `key(model)` changes, the
+	## running task is canceled and a new one starts with the new key: a
+	## cancellation by data (search as you type, a reload round, a per-row check).
+	task_of : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+
+	## Keep the part behind `lens` loaded from `key(model)`: `Loading` when the
+	## key changes, then `Ready` or `Failed`. A stale load is canceled, so it
+	## never writes.
+	load : (s -> Str), Lens(s, Remote(a, [Canceled, ..e])), (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)
+
+	## An element with no HTML rule (no `tbody`): for frontends that are not HTML.
+	node : Str, List(Attr(s)), List(View(s)) -> View(s)
+```
+
+`core.TestHost` gains `tasks : TestHost(s) -> List(Str)`: the task nodes mounted now, in document order,
+as `"name key"`. `core.Lens` gains:
+
+```roc
+	## A lens to the `local` part of a `Shared` part: `io.focus(Lens.local({}))`
+	## writes a component's own state without `{ ..p, local: { ..p.local, .. } }`.
+	local : {} -> Lens(Lens.Shared(a, b), a)
+```
+
+### 4.9 `packages/ui`: the `Ui` vocabulary
+
+Round 2's DVUI-reconciled vocabulary (`round2-ui.md` 9), with the structure combinators of `Html`, the
+handlers with a `Ctx`, and the task nodes. A widget is an `El` whose tag the host maps to a node kind once,
+when it compiles the template; a prop is a string the host parses once (static) or after each change
+(hole). Props without an argument are functions of `{}` (a non-function value cannot be polymorphic).
+
+```roc
+Ui :: [].{
+	Size : [Px(U32), Fill, Fit]
+	Color : [Rgb(U8, U8, U8), Rgba(U8, U8, U8, U8), Token(Str)]
+	Align : [Start, Center, End, Stretch]
+	Justify : [Start, Center, End, Between, Evenly]
+	Anchor : [TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight]
+	Weight : [Regular, Bold]
+	Wrap : [Clip, Ellipsis, Words]
+	Axis : [Vertical, Horizontal, Both]
+	Theme : List((Str, Ui.Color))
+	KeyEvent : { key : Str, code : Str, ctrl : Bool, shift : Bool, alt : Bool, meta : Bool, repeat : Bool }
+
+	# windows
+	window : List(Attr(s)), List(View(s)) -> View(s)      ## first mounted = main window; others = child OS windows
+	title : Str -> Attr(s)
+	title_of : (s -> Str) -> Attr(s)
+	size : U32, U32 -> Attr(s)                            ## initial size, logical pixels
+	min_size : U32, U32 -> Attr(s)
+	font_face : Str, Str -> Attr(s)                       ## family, file path
+	theme : Ui.Theme -> Attr(s)
+	theme_of : (s -> Ui.Theme) -> Attr(s)
+	on_close : (s -> s) -> Attr(s)
+
+	# containers
+	column : List(Attr(s)), List(View(s)) -> View(s)
+	row : List(Attr(s)), List(View(s)) -> View(s)
+	flow : List(Attr(s)), List(View(s)) -> View(s)        ## wrapping row (DVUI flexbox)
+	stack : List(Attr(s)), List(View(s)) -> View(s)       ## children on top of each other, placed by `anchor`
+	grid : U32, List(Attr(s)), List(View(s)) -> View(s)   ## `cols` equal columns
+	scroll : Ui.Axis, List(Attr(s)), List(View(s)) -> View(s)   ## an `each` inside is virtualized
+	spacer : {} -> View(s)
+	separator : {} -> View(s)
+
+	# layout
+	width : Ui.Size -> Attr(s)
+	height : Ui.Size -> Attr(s)
+	width_of : (s -> Ui.Size) -> Attr(s)
+	height_of : (s -> Ui.Size) -> Attr(s)
+	min_width : U32 -> Attr(s)
+	max_width : U32 -> Attr(s)
+	min_height : U32 -> Attr(s)
+	max_height : U32 -> Attr(s)
+	pad : U32 -> Attr(s)
+	pad_xy : U32, U32 -> Attr(s)
+	pad_each : U32, U32, U32, U32 -> Attr(s)              ## left, top, right, bottom
+	gap : U32 -> Attr(s)
+	align : Ui.Align -> Attr(s)
+	align_self : Ui.Align -> Attr(s)
+	justify : Ui.Justify -> Attr(s)
+	equal : {} -> Attr(s)                                 ## children share the main axis equally
+	anchor : Ui.Anchor -> Attr(s)
+
+	# text
+	text : Str -> View(s)
+	text_of : (s -> Str) -> View(s)
+	label : List(Attr(s)), List(View(s)) -> View(s)
+	font : Str -> Attr(s)
+	font_size : U32 -> Attr(s)
+	weight : Ui.Weight -> Attr(s)
+	italic : {} -> Attr(s)
+	wrap : Ui.Wrap -> Attr(s)
+	selectable : {} -> Attr(s)
+
+	# inputs
+	button : List(Attr(s)), List(View(s)) -> View(s)
+	text_input : List(Attr(s)) -> View(s)
+	text_area : List(Attr(s)) -> View(s)
+	password : {} -> Attr(s)
+	placeholder : Str -> Attr(s)
+	checkbox : List(Attr(s)), List(View(s)) -> View(s)
+	slider : F64, F64, List(Attr(s)) -> View(s)
+	step : F64 -> Attr(s)
+	select : List(Attr(s)), List(View(s)) -> View(s)
+	option : Str, Str -> View(s)                          ## key, caption
+	image : Str, List(Attr(s)) -> View(s)
+	icon : Str, List(Attr(s)) -> View(s)                  ## a name of DVUI's entypo set
+	value_of : (s -> Str) -> Attr(s)                      ## kind 12: written only when the cell changed
+	number_of : (s -> F64) -> Attr(s)                     ## kind 12
+	checked_of : (s -> Bool) -> Attr(s)                   ## kind 13
+	selected_of : (s -> Str) -> Attr(s)                   ## kind 12
+	disabled_of : (s -> Bool) -> Attr(s)                  ## kind 13
+
+	# style
+	id : Str -> Attr(s)                                   ## TestHost selectors, scripts, focus by name
+	class : Str -> Attr(s)
+	class_of : (s -> Str) -> Attr(s)
+	bg : Ui.Color -> Attr(s)
+	bg_of : (s -> Ui.Color) -> Attr(s)
+	fg : Ui.Color -> Attr(s)
+	fg_of : (s -> Ui.Color) -> Attr(s)
+	border : U32, Ui.Color -> Attr(s)
+	radius : U32 -> Attr(s)
+	shadow : I32, I32, U32, Ui.Color -> Attr(s)
+	opacity : U8 -> Attr(s)                               ## percent
+	tooltip : Str -> Attr(s)
+	tooltip_of : (s -> Str) -> Attr(s)
+	hover : Attr(s) -> Attr(s)                            ## of bg, fg, border: host state, no Roc call
+	pressed : Attr(s) -> Attr(s)
+	focused : Attr(s) -> Attr(s)
+	tab_index : U16 -> Attr(s)
+	no_tab : {} -> Attr(s)
+	autofocus : {} -> Attr(s)
+
+	# events
+	on_click : (s -> s) -> Attr(s)
+	on_click_with : (s, Ctx(s) => s) -> Attr(s)
+	on_click_shape : (s -> s) -> Attr(s)
+	on_click_remove : {} -> Attr(s)
+	on_input : (Str, s -> s) -> Attr(s)
+	on_input_at : Lens(s, a), (Str, a -> a) -> Attr(s)
+	on_input_with : (Str, s, Ctx(s) => s) -> Attr(s)
+	on_submit : (Str, s -> s) -> Attr(s)
+	on_submit_shape : (Str, s -> s) -> Attr(s)
+	on_submit_with : (Str, s, Ctx(s) => s) -> Attr(s)
+	on_toggle : (Bool, s -> s) -> Attr(s)
+	on_slide : (F64, s -> s) -> Attr(s)
+	on_pick : (Str, s -> s) -> Attr(s)
+	on_focus : (Bool, s -> s) -> Attr(s)
+	on_focus_with : (Bool, s, Ctx(s) => s) -> Attr(s)
+	on_hover : (Bool, s -> s) -> Attr(s)
+	on_with : Str, (Str, s, Ctx(s) => s) -> Attr(s)      ## any event, its data, a Ctx
+
+	# structure (core Lift / View)
+	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
+	each_sel : Lens(s, List(a)), (a -> Str), Lens(s, Str), View(Lift.Sel(a)) -> View(s)
+	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
+	each_shared : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
+	focus : Lens(s, a), View(a) -> View(s)
+	focus_keyed : Str, Lens(s, a), View(a) -> View(s)
+	focus_with : Lens(s, a), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
+	focus_shared : Lens({ shared : b, ..r }, a), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
+	show : (s -> Bool), View(s) -> View(s)
+	switch : (s -> Str), (Str -> View(s)) -> View(s)
+
+	# tasks (core View)
+	task : Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+	task_of : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+	load : (s -> Str), Lens(s, Remote(a, [Canceled, ..e])), (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)
+
+	# subscriptions (in the window of their node)
+	every : U64, (I64, s -> s) -> View(s)
+	on_key_down : (Ui.KeyEvent, s -> s) -> View(s)
+	shortcut : Str, (s -> s) -> View(s)                   ## "ctrl+s", "ctrl+shift+z", "escape"
+	on_resize : (U32, U32, s -> s) -> View(s)
+}
+```
+
+Wire encoding (host parser contract): sizes `"120" | "fill" | "fit"`; colors `"#rrggbbaa" | "@token"`;
+`pad` one number or `"l t r b"`; `anchor` `"gx gy"`; `weight` `"400" | "700"`; booleans present as `""`;
+state props prefix the name (`hover:bg`). Event data: `click` `""`, `input` the whole text (at most once
+per frame per input), `submit` the text, `change` `"true"/"false"` | a decimal | an option key, `focus` and
+`hover` `"true"/"false"`, `keydown` `key\tcode\tflags`, `resize` `w\th`, `close` `""`.
+
+Not promised: CSS. No percent sizes, no weights other than 1, no flex-basis or shrink, no absolute position
+except `stack`, no text shaping (no ligatures, complex scripts or bidi), fonts by family name only.
+
+---
+
+## 5. Semantics and rules
+
+### 5.1 Ownership
+
+| Started by | Owner | Key table | Ends when |
+|---|---|---|---|
+| `task(name, t)` in a view | its node (in the node's block: a `show`/`switch` part, an `each` item, a window, the root) | — | the block is freed |
+| `task_of(key, t)`, `load` | its node and its current key | — | the block is freed, or `key(model)` changes (a new task starts with the new key) |
+| `ctx.run!`, `ctx.latest!(key)` | the handler's block | the block's anchor | the block is freed; `latest!` or `cancel!` with the key |
+| `io.run!`, `io.latest!(key)` | **the owner of the starting task's root** (its node and key, or its handler's block): a sibling, not a child | the root owner's anchor | as the owner; `latest!`/`cancel!` with the key, **from a task or a handler** |
+| `Task.spawn!` | the current scope of the running task | — | that scope ends (body returns, `Task.scope!` returns); awaiting a child is how you keep it |
+| `Task.all!`/`race!`/`timeout!` | a scope of the call | — | the call returns |
+| `WebSocket.connect!` | the current scope of the running task | — | that scope ends (close 1001) |
+
+The **anchor** of a block is its nearest enclosing `each` item block, or the root block. Envs change only at
+`each` items, so a block and its anchor have the same env. Key tables belong to anchors: all handlers and
+task nodes of one list item (or of the top level), whatever `show`/`switch` they sit in, share one table.
+Nothing outlives its owner, and every running task is reachable from a mounted block.
+
+### 5.2 The rules
+
+| # | Rule |
+|---|---|
+| R1 | **One Roc thread.** Only one piece of Roc code runs at a time. A task's code between two waits is atomic with respect to handlers and other tasks: a `read!` then a `write!` with no wait between is a compare-and-set |
+| R2 | **Waits** (cancellation points): `sleep!`, `yield!`, `request!`, `get_text!`, `read_line!`, `when!`, `await!`, `all!`, `race!`, `timeout!`, the end of `scope!`, `WebSocket.connect!`, `receive!`, `receive_within!`. **Not waits**: `write!`, `defer!`, `read!`, `now!`, `print!`, `eprint!`, `exit!`, `run!`, `latest!`, `cancel!`, `spawn!`, `send!`, `close!`, `ping!`, `pong!`, `buffered_amount!`. Handlers never wait; `receive!` on the main stack crashes with "WebSocket.receive! waits: call it in a task" |
+| R3 | **Writes apply at once**, in program order, to the one model box (in place), through the task's zoom with the env at the time of the write. The engine refreshes after each write as after a handler (holes, `show`, `switch`, `each`, `task_of` keys). A `read!` after a `write!` sees it. A write for a freed part is dropped |
+| R4 | **Handler first.** A handler's write applies before any task it starts runs; the started task's first `read!` sees it |
+| R5 | **Order.** Completions resume tasks in completion order (FIFO). Same-time completions are ordered by a seed in the simulation host (8.4) |
+| R6 | **Cancel** marks the task and its descendants (its `spawn!` children and their children, its scopes' connections), bottom-up. Its current wait and every later wait give `Err(Canceled)` at once. Its `write!`, `print!`, `eprint!`, `run!`, `latest!`, `spawn!` and `connect!` are dropped; `read!` and `defer!` work. `io.run!`/`io.latest!` siblings are not descendants: they belong to the owner |
+| R7 | **A write that makes its own task stale cancels it at that write** (its `task_of` key changes, its `show` hides, its item is removed): the task's later writes are dropped and its next wait gives `Canceled`. So `io.write!(|it| { ..it, status: Done })` as the last statement is always safe |
+| R8 | **Defers** (`io.defer!`) apply when their scope ends, however it ends (return, cancel, crash of a task in the tree), last first, on the main stack. A defer is dropped only when the part it writes is gone: the host applies it through the env of the task block's anchor if that anchor is still mounted (a hidden `show` does not drop it; a removed item does) |
+| R9 | **Stale reads.** `read!` in a task whose block was freed gives the part as it was when the block's anchor was freed: when an anchor with running tasks is freed, the host keeps a reference to the root model and the anchor's env of that moment until those tasks end. Never a crash |
+| R10 | **`when!`** first yields (R13 budget; a cancellation point), then reads; while `f` gives `Err`, it parks until the next write to the model, then reads again. Level-triggered: it sees the model after a write, not every value in between. A loop whose write keeps its own condition true degrades to one turn per frame; the debug host names it |
+| R11 | **Keys.** `latest!(key)` cancels the running task with that key in its key table (5.1), then starts the new one; `cancel!(key)` cancels it; `ctx.debounce!` uses the same table, so `ctx.cancel!` drops both |
+| R12 | **Errors.** A task that ends `Err(Canceled)` is quiet. Another `Err` goes to standard error as `task failed [path]: <Str.inspect(err)>` (call kind 14); the path is the chain of names and keys (`chat socket > typing alice`). Errors a user should see are written into the model (as `load` does) |
+| R13 | **Fairness.** Cooperative. Each loop turn resumes runnable fibers for at most 8 ms, then renders; the rest run next turn. `yield!` returns at once while the turn has budget, else after the frame. The debug host logs any single resume over 50 ms with the task path |
+| R14 | **Crash.** `crash`, `roc_crashed`, or a stack overflow in a task abandons the task and its ancestors up to the root task of that tree (the one a node or a handler started); their scopes' children and connections are canceled and their defers apply; one log line with the path, the message and the live-allocation count. The app runs on. A crashed `task` node does not restart (it stays mounted and inert; the defers make the stale state visible). A crash in a handler, a hole or a defer (main stack), or a guard hit inside host code, is fatal |
+| R15 | **Limits.** At most `max_tasks` live tasks (10,000; a refused start is a task canceled at once). Watchdog: a canceled task that waits 100 more times or runs 100 ms without ending is abandoned (its stack is reclaimed, its heap leaks, a line is logged) |
+| R16 | **stdio.** `print!`/`eprint!` queue bytes for a writer thread; lines keep their order across tasks; the queue is unbounded with a warning above 16 MiB. A stale task never prints (R6) |
+| R17 | **Exit.** Closing the main window without `on_close`, or `io.exit!(code)`: cancel every task, run the loop up to 2 s (defers apply, sockets close), flush stdout and stderr, exit with the code (0 for the window) |
+| R18 | **Index lenses.** `Io.focus` with a lens to a list index is discouraged: after a removal it writes the wrong row. The `Io` of a task node inside `each` is the stable item `Io` |
+
+### 5.3 Host operations (`Io.call!` kinds)
+
+| Kind | Operation | Arguments | Answer | Waits |
+|---|---|---|---|---|
+| 0 | mode probe | — | status 0 (host); 7 in `Io.scripted` | no |
+| 1 | HTTP request | `num` timeout ms (0 none); `text` `"METHOD URL\nname\tvalue\n..."`; `body` | status: the HTTP status, 0 network error (`text` the reason), 1 timeout, 2 canceled; `text` response headers as `name\tvalue` lines; `body` | yes |
+| 2 | sleep | `num` ms | 200, or 2 | yes |
+| 3 | yield | — | 200, or 2 | yes (returns at once with budget) |
+| 5 | now | — | `num` ms since the epoch (an I64 as U64) | no |
+| 10 | read a line | — | 200 and `text`, 0 end of input, 2 | yes |
+| 11 | print | `num` 1 stdout, 2 stderr; `text` | 200 | no |
+| 12 | cancel a key | `text` key | 200 | no |
+| 13 | park until the next model write (`when!`) | — | 200, or 2 | yes |
+| 14 | task error | `text` the inspected error | 200 | no |
+| 15 | exit | `num` code | 200 (the caller is then canceled) | no |
+| 16 | digest | `text` `SHA-1`/`SHA-256`/`SHA-384`/`SHA-512`; `body` bytes | `body` the hash | no |
+
+WebSocket operations go through `Host.ws!(kind, conn, num, bytes)`:
+
+| Kind | Operation | Arguments | Answer |
+|---|---|---|---|
+| 20 | connect (waits) | `num` max message bytes; `bytes` `"url\nprotocols,csv\nname\tvalue..."` | 200, `num` the connection id, `text` the protocol |
+| 21, 22 | send text, binary | `conn`, `bytes` | 200 |
+| 23 | receive (waits) | `conn` | 200, `num` 1 text (`text`) or 2 binary (`body`) |
+| 24 | receive within `num` ms (waits) | `conn`, `num` | as 23, or 7 timed out |
+| 25 | close | `num` code, `bytes` reason | 200 |
+| 26, 27 | ping, pong | `bytes` payload | 200 |
+| 28 | buffered amount | `conn` | 200, `num` queued bytes |
+
+Error statuses for every WebSocket kind: 2 canceled, 3 closed (`num` code, `text` reason, `body` `[clean, by]`
+with by 0 peer, 1 us, 2 transport), 4 closing, 5 refused (`text`), 6 too large (`num`), 8 invalid close
+(`text`), 9 control frame too long (`num`), anything else network (`text`).
+
+### 5.4 Patterns (the docs lead with the first row)
+
+| Pattern | How |
+|---|---|
+| **Per-item work** (a queue, uploads, per-field checks) | A task inside the `each` item, under `show(status == Running, task(..))` or `task_of(\|item\| item.value, ..)`. The item's status is the program: cancel, retry and remove are writes, and the tasks follow by data (`uploads.roc`, `checks.roc`) |
+| Bounded concurrency | A `when!` loop that promotes `Queued` to `Running` while `count_if(Running) < n` (`slots!`, 5 lines) |
+| A long-lived task that follows the model | `when!` in a loop, diffing against a local `var` (the ticker's `sync!`) |
+| Ordered fan-out over a stream | The sliding window (D8): spawn while the window has room, print the oldest when it is full or the input is done, one loop whose condition includes the drain (`while $more or !$flight.is_empty()`, `lines.roc`) |
+| Fan-out, each shown as it arrives, then a total | `Task.all!` whose children write their part and return `Ok` on failure (`dashboard.roc`) |
+| Race with a timeout | `Task.timeout!(io, ms, child!)`; `Task.race!` for mirrors |
+| A socket for the life of a screen | A `task` node with a reconnect loop; one `Task.scope!` per connection holding its helpers (`spawn!`) and its `defer!` (`chat.roc`, `ticker.roc`) |
+| Debounce | `ctx.latest!(key, \|io\| { io.sleep!(ms)?; ... })`, or `task_of`/`load` keyed by the input (`search.roc`) |
+| Restartable timer | `io.latest!("typing ${user}", ...)` |
+| Retry with backoff | A loop with `io.sleep!($backoff)?` |
+| Cancel from the UI | Change a status or a `task_of` key, hide the node, or `ctx.cancel!(key)` |
+| "Running" state that must not go stale | `io.defer!` resets it however the scope ends |
+| Long computation | `io.yield!()?` in the loop |
+| Tool mode | A `task` node that reads stdin, writes stdout, and ends with `io.exit!(0)` |
+
+`Err(Canceled) => return Err(Canceled)` arms are optional: swallowing `Canceled` by accident is harmless
+(the next wait gives it again, and writes are dropped).
+
+---
+
+## 6. Host architecture (Zig, `platforms/desktop/host/`)
+
+### 6.1 Threads
+
+| Thread | Owns and runs | Touches Roc memory |
+|---|---|---|
+| UI (main) | SDL3 and DVUI, the retained tree, the engine, the one model box, all Roc code, the task table, the timer heap, every fiber stack | Yes, the only one |
+| HTTP pool (`std.Io.Threaded`, `concurrent_limit` 64, 1 MiB thread stacks) | DNS, connect, TLS, one HTTP exchange each (`std.http.Client`, shared, keep-alive); file reads for `image`; above the limit ops queue in the host | No: host buffers only |
+| One IO thread per WebSocket | DNS, TCP, TLS, upgrade, frames, Pong answers, keepalive, closing handshake, the inbound queue (6.8) | No |
+| stdin reader, stdout/stderr writer | Lines in (blocking read); queued bytes out (a blocked pipe never stalls the UI) | No |
+
+### 6.2 The completion queue and the waker
+
+A completion is `{ task_id, op_seq, status, num, text: []u8, body: []u8 }` in host memory, pushed onto a
+lock-free MPSC stack (Treiber); the producer then calls the **waker**. The UI thread swaps the stack out and
+reverses it (FIFO). On resume it copies `text`/`body` into a Roc `Str`/`List(U8)` (one memcpy) and frees the
+host buffer. A completion whose `op_seq` no longer matches the task's current wait (canceled and moved on)
+is dropped. Waker per mode: window, `dvui.refresh(win, @src(), null)` (thread-safe, pushes an SDL event);
+headless test and simulation, an `eventfd` the loop polls.
+
+### 6.3 The frame turn
+
+```
+loop:
+  1. wait   timeout = 0 if runnable fibers or tree_dirty; else min(win.waitTime(), next timer, next watchdog)
+            backend.waitEventTimeout(timeout)                      # SDL events or a waker event
+  2. drain  completions (FIFO) and due timers -> their tasks runnable
+  3. resume runnable fibers in FIFO order until each waits or ends,
+            8 ms budget (R13). Each write: apply (R3) -> engine refresh -> Sink -> tree writes;
+            freed blocks cancel their tasks (R7), changed task_of keys restart, parked when! become runnable
+  4. frame  win.begin(); backend.addAllEvents(&win); walk the main window, then each child window (6.11)
+            -- pure: reads cells, writes only host-only node state (hover, focus, composing, measured)
+  5. dispatch the queued widget events in walk order (6.10); each handler runs on the main stack;
+            its write refreshes; tasks it starts become runnable (R4); task nodes mounted by the
+            refresh have their starters called; key subscriptions and shortcuts
+  6. win.end(); if 3 or 5 changed the tree, dvui.refresh(null) so the next turn waits 0
+```
+
+Rules: Roc never runs during step 4; fibers resume only in step 3, outside the frame, so each walk sees all
+writes; handler results show in the next frame (one extra frame, back to back). Shutdown and `exit!` follow
+R17. A host flag `SHP_TASKS_ON_MAIN=1` runs each task to completion on the main stack, one at a time (no
+concurrency), for debuggers and sanitizers.
+
+### 6.4 Fibers and stacks
+
+| Item | Choice (verified in the round-3 spike) |
+|---|---|
+| Switch | `std.Io.fiber.contextSwitch`, always through one `noinline fn switchTo(from, to)` (LLVM kept a pointer in `rsi` across an inlined switch); a naked entry trampoline. 26 ns per resume+yield pair |
+| Stack | `mmap(8 MiB + 256 KiB, PROT_NONE, MAP_PRIVATE \| MAP_ANONYMOUS \| MAP_NORESERVE)`, then `mprotect` the top 8 MiB read-write; the bottom 256 KiB is the guard. Lazily committed: about 72 to 82 KB RSS per parked task of 300 Roc frames. Platform option `SHP_TASK_STACK_MB` |
+| Pool | Up to 64 free stacks; `madvise(MADV_DONTNEED)` on release above the first 64 KiB |
+| Probes | Both Roc backends probe every frame over 4 KiB (LLVM unrolled or a loop; the dev backend a loop). Zig compiler_rt in the app archive (`__modei5`, 16 KiB frames) and glibc are not probed: the guard stays 256 KiB |
+| Canary (required) | At entry of `roc_alloc`, `roc_realloc` and **every hosted function**: if `sp < guard_top + 64 KiB` on a fiber, abandon the task (R14) before touching any host state. Without it, a recursion that allocates hits the guard inside `malloc` every time (5 of 5 runs) |
+| `in_host` flag | Set around host code that runs on a fiber (allocator, hosted functions). A guard hit while it is set is fatal |
+| SIGSEGV | `sigaction(SIGSEGV, SA_SIGINFO \| SA_ONSTACK)` with a 64 KiB `sigaltstack` on the UI thread. Fault in the running fiber's guard and `in_host` clear: rewrite the saved context (`RIP` to `abandonTrampoline`, `RSP` to a static 64 KiB abandon stack) and **return**; the trampoline marks the task crashed, wakes its joiners, drops its spawn closure and switches to the scheduler. The dead stack is never resumed. Any other fault: restore `SIG_DFL` and return (the process dies with a core). `ucontext_t` is declared by hand (Zig 0.17's std has none) |
+| `roc_crashed` | A plain C call on the current stack: on a fiber, abandon the task (the same path); on the main stack, fatal. Log the path and the live-allocation count (an abandoned task's heap leaks: acceptable on a bug path) |
+| Windows (later) | `CreateFiber`/`SwitchToFiber`; the Roc API does not change |
+
+### 6.5 Task table and scheduler (`sched.zig`)
+
+```zig
+const Task = struct {
+    id: u32, gen: u32, fiber: *Fiber,
+    owner: Owner,                 // .node = { block, node, key_gen } | .handler = block
+    block: BlockId,               // whose env and model the root Io reads (io_for(block))
+    anchor: BlockId,              // key table and defer target (5.1)
+    root: TaskId,                 // the root of this tree (for R14 and run!/latest! ownership)
+    scope: ScopeId,               // innermost open scope
+    key: ?[]const u8,             // in the anchor's key table
+    state: enum { runnable, waiting, done, canceled, crashed, abandoned },
+    wait: Wait,                   // timer, op (op_seq), join, first, park_write, scope_close, stdin
+    result: ?RocErasedCallable,   // the spawn result thunk (take! increfs, scope end decrefs)
+    canceled_waits: u8, cancel_ns: u64, // watchdog (R15)
+    path: []const u8,             // "chat socket > typing alice"
+};
+const Scope = struct { id: u32, task: TaskId, parent: ?ScopeId,
+    children: List(TaskId), conns: List(ConnId), defers: List(Defer) };
+const Defer = struct { block: BlockId, write: RocErasedCallable }; // applied last first at scope end
+const KeyTable = std.StringHashMap(TaskId);  // per anchor block, also holds debounce keys
+```
+
+- `Host.start!(block, key, box)`: in a starter call (6.10), owner = that node; from a handler, owner = the
+  handler's block; from a task, owner = the running task's `root.owner` (R6, D2). Key "" means none.
+- `Host.spawn!(box)`: a child of the running task's current scope; `join!`, `take!`, `first!` as 4.4;
+  `scope_open!`/`scope_close!` push and pop scopes; `scope_close!` applies defers, cancels the scope's
+  children and connections, and waits for the children (bounded by R6 and R15).
+- Block free (engine callback): cancel the tasks whose owner block is freed; if the block is an anchor with
+  running tasks, keep `(root model ref, env)` for R9 until they end; drop the anchor's key table.
+- After each write (R3): if a task's own block or key went stale in that refresh, mark it canceled (R7);
+  move every task parked on kind 13 to runnable.
+- Timers: a min-heap on the UI thread (sleep, `receive_within!`, watchdog, `every` subscriptions).
+- `model!(block)` returns the root model with one more reference; `env!(block)` the block's current env
+  (the frozen pair after R9).
+- `write!(block, mode, box)`: mode 0 applies now unless the running task is canceled; mode 1 appends a
+  `Defer` to the running task's current scope. Applying calls the box with `{ model, env }` and stores
+  the returned box as the model, as replies do today.
+
+### 6.6 Hosted functions (the ABI)
+
+`platforms/desktop/main.roc` declares (`platforms/desktop/Host.roc` documents each):
+
+| C symbol | Roc | Purpose |
+|---|---|---|
+| `roc_call` | `call! : U32, U64, Str, List(U8) => { status : U16, num : U64, text : Str, body : List(U8) }` | 5.3 |
+| `roc_write` | `write! : U32, U32, Box(({ model : Box(m), env : List(U64) } -> Box(m))) => {}` | block, mode, write |
+| `roc_model` | `model! : U32 => Box(m)` | the root model now (incref) |
+| `roc_env` | `env! : U32 => List(U64)` | the block's env now |
+| `roc_start` | `start! : U32, Str, Box(({} => {})) => {}` | 6.5 |
+| `roc_cancel_key` | `cancel_key! : U32, Str => {}` | R11 |
+| `roc_spawn` | `spawn! : Box(({} => Box(({} -> a)))) => U64` | child, result as a thunk |
+| `roc_join` | `join! : U64 => U16` | 3 done, 2 canceled |
+| `roc_take` | `take! : U64 => Box(({} -> a))` | incref'd thunk |
+| `roc_first` | `first! : List(U64) => U64` | index of the first to end |
+| `roc_scope_open`, `roc_scope_close` | `scope_open! : {} => U64`, `scope_close! : U64 => {}` | 4.4 |
+| `roc_ws` | `ws! : U32, U64, U64, List(U8) => { status : U16, num : U64, text : Str, body : List(U8) }` | 5.3 |
+
+Provided to the host: `roc_init` (`Str => Box(Model)`, the command-line arguments joined by newlines),
+`roc_view` (`{} -> Template(Model)`), `roc_render` (`Box(Model) -> Str`, the render law; `""` in a release
+flavor), and the drop helpers `roc_drop_str`, `roc_drop_keys`, `roc_drop_model`, `roc_drop_hole` (as the
+block platform). The host defines `roc_alloc`, `roc_realloc`, `roc_dealloc` (glibc `malloc` family behind
+the canary; a live counter in debug builds), `roc_dbg`, `roc_expect_failed`, `roc_crashed`. The 64-bit glue
+(`platforms/desktop/host/roc_platform_abi.zig`) is generated with
+`roc glue <roc checkout at a520eed>/src/glue/src/ZigGlue.roc <out> platforms/desktop/main.roc` and
+committed; regenerate it after every nightly bump. A `RocStr` is 24 bytes; boxed functions are called with
+`callErased` (the same ABI as the wasm host) and dropped with `decrefErasedCallable`.
+
+### 6.7 HTTP
+
+`std.http.Client` (one, shared, keep-alive pool) on `std.Io.Threaded` with `concurrent_limit` 64. The UI
+thread copies the request (method, URL, headers, body) into host memory and submits it as an `Io` future;
+the worker writes the response into host buffers and posts a completion. Cancel (R6) cancels the future
+(`Io.Threaded` interrupts the blocking syscall); the connection is not returned to the pool. The HTTP
+client keeps its default small write buffer (1 KiB), so the TLS `flush` bug (6.9) does not apply.
+
+### 6.8 WebSocket IO threads (`net/ws.zig`)
+
+One thread per connection owns the socket and the TLS client (verified: 20,000 messages, 0 bad, 195 MB/s,
+TSan 0 warnings; the two-thread design races and breaks on KeyUpdate):
+
+1. Connect on the IO thread: DNS, TCP (`TCP_NODELAY`: without it a round trip took about 7 ms), TLS for
+   `wss://` (vendored client, 6.9), the RFC 6455 upgrade (16 random key bytes, `Sec-WebSocket-Protocol`,
+   extra headers), check `101` and `Sec-WebSocket-Accept` (`std.crypto` SHA-1, base64). Post the connect
+   completion.
+2. Loop: `poll` the socket for IN (and for OUT while the write queue is non-empty) and an `eventfd`.
+   - **Write at most one frame per turn, only on POLLOUT** (blocking writes of the whole queue deadlock
+     against a peer that is also writing).
+   - **Read once per POLLIN, then decrypt every complete record already buffered** (check the 5-byte record
+     header against the buffered bytes): `readIndirect` decrypts one record per call.
+   - Frames: about 300 lines from roc-websocket's `Frame` and `Protocol` rules: fragments, control frames
+     inside fragments, 1002 on protocol errors, 1009 over `max_message`, 1007 on invalid UTF-8.
+   - Pongs answered at once; a Ping after 30 s of silence; no Pong within 30 s closes with 1006
+     (`Closed({ by: Transport, .. })`).
+   - Inbound queue of whole messages, bounded (1,024 messages or 16 MiB): at the limit the thread stops
+     reading and TCP flow control pushes back. A `receive!` posts its wait; a message wakes it through a
+     completion; a canceled `receive!` leaves the message queued.
+3. UI-thread `send!`/`close!`/`ping!`/`pong!` encode, append to the mutex-protected write queue and write
+   the eventfd; they never wait. `buffered_amount!` is the queue size.
+4. Scope end or app exit: queue Close 1001, finish the closing handshake within 5 s, close the socket, end
+   the thread. Later calls on the handle give `Closed`.
+
+Plain `ws://` uses the same loop without TLS.
+
+### 6.9 TLS: the vendored client
+
+`platforms/desktop/host/net/tls/Client.zig` is a copy of Zig 0.17's `std/crypto/tls/Client.zig`, pinned to
+0.17, with two patches, used only by the WebSocket IO thread:
+
+- On a TLS 1.3 KeyUpdate(update_requested): queue a KeyUpdate(update_not_requested) encrypted with the
+  **old** client key, and switch the write key only after it is written (the IO thread is the only writer).
+  Zig 0.17 rotates the write key on read and never answers, so the next write fails with `bad_record_mac`
+  (verified with `openssl s_server`, command `K`).
+- `eof` takes `*const Client` (by value it copies writer fields: a TSan race).
+
+Until the `flush` fix is also in: the TLS `write_buffer` is at most 16 KiB (`flush` encrypts one
+`min_buffer_len` slice and drops the rest of the plaintext above that). File the KeyUpdate and flush issues
+upstream; drop the copy when Zig ships fixes.
+
+### 6.10 The tree, the walk and the dispatch
+
+The engine is a fork of the block host's engine (`platforms/shpadoinkle/host/host.zig`, `compile.zig`,
+`keyed.zig`) for 64-bit, with its 11 DOM op call sites replaced by a `TreeSink`. Extraction into a shared
+`hostlib/engine/` comes later, behind the full web suite.
+
+| Sink call | Tree |
+|---|---|
+| `template(ti, protos)` | keep node prototypes: kind (from the tag, once), parent index, static style (parsed once), static text. A slot or a text hole is an `anchor` proto (zero size, skipped by the walk) |
+| `clone(ti, base, before)` | copy the protos into the node pool, link them before `before` |
+| `text(h, bytes)` | the node's text cell |
+| `prop(h, kind, name, bytes)` | parse by name through a comptime table (`name -> field, parser`); `hover:`/`pressed:`/`focused:` go to state props; kind 12 sets `value_dirty` |
+| `on(h, event, block, handler)` | the node's handler span |
+| `move(first, last, before)`, `remove(first, last)` | O(1) splice of a sibling range (doubly linked) |
+| `sub`/`unsub` | timers (`every`), key filters, window events |
+| op 15 task node | a `task` node (skipped by the walk); mount and key changes call the starter (3.1) |
+
+`Node` and `Style` are `round2-ui.md` 4 (kind, `gen`, links, `tag`, `style`, `text`, `edit` buffer,
+flags `value_dirty`/`checked`/`disabled`/`hovered`/`focused`/`composing`/`mounted_now`, `number`,
+`scroll_info`, handlers, `measured`). DVUI ids are `hash(parent id, @src(), id_extra)` with one call site per
+kind and `id_extra = gen << 32 | index`: an item moved by keyed reconcile keeps its caret and focus; a
+reused slot gets fresh widget state.
+
+Walk (`walk.zig`): one DVUI call per node kind (`round2-ui.md` 3.1 and 5.1): `BoxWidget` for
+`column`/`row` (gap as a leading margin on each child after the first, all other margins 0; `align` as
+cross-axis gravity or cross `expand`; `justify` by expanding spacers; `Px` sizes as border-box min = max
+content), `FlexBoxWidget` for `flow`, `OverlayWidget` for `stack`, rows of `equal_space` boxes for `grid`,
+`ScrollAreaWidget` with the node's `ScrollInfo`, `labelNoFmt`/`TextLayoutWidget` for text, `ButtonWidget`
+driven by hand (children inside), `TextEntryWidget` on the node's buffer, `dvui.checkbox`/`slider`/
+`dropdown` on a copy of the cell, `dvui.image` from a host cache, `dvui.icon` from the entypo table, tooltips
+after the widget. DVUI has no disabled state: the host grays, drops `tab_index`, and drops results.
+
+Dispatch (`dispatch.zig`): widget results become `(node, block, handler, event, data)` records in walk
+order (data in the frame arena); after the walk each runs through `engine.dispatch` if its block is still
+live; at most one `input` per text input per frame. Pointer events do not bubble: the innermost widget wins
+(a container checks `dvui.clicked` after its children). Keys go to the focused widget, then to the
+window's `shortcut` and `on_key_down` subscriptions; Tab and Shift-Tab move focus. Hover and focus are host
+state; a Roc call happens only for `on_hover`/`on_focus`.
+
+### 6.11 Text entry sync (controlled inputs without caret jumps)
+
+| Rule | Why |
+|---|---|
+| The entry's text is the node's `edit` buffer (host memory), passed to DVUI as `.array_list` | It survives culling, `show`, a frame where DVUI did not see the widget, and keyed moves |
+| The `value` hole (kind 12) is a separate cell; a write sets `value_dirty` | The engine writes only when the cell changed, so a model that echoes the input writes nothing |
+| Between `init` and `processEvents`: if `value_dirty` and `value != edit`, splice: keep the common prefix `p` and suffix `s`, replace the middle (selection `[p, len - s]`, `textTyped(middle)`), map the old caret and selection (an index `<= p` stays, `>= len - s` shifts by the change, inside goes to the end of the replacement); then `scroll_to_cursor_next_frame = false`, `text_changed = false` | A model that rewrites part of the text (upper-casing, a formatter) keeps the caret where the user types; no echo `input` (verified headless) |
+| `input` once per frame with the whole buffer, after the walk | Several keys in one frame are one write |
+| IME: while composing (the last text event for the entry was `selected` and the selection is not empty) no `input` and no splice; the commit sends one `input` | The model never sees preedit text (unverified: needs a manual ibus/fcitx test) |
+
+### 6.12 Culling (virtualized `each` in a `scroll`)
+
+An `each` slot that is the content of a `scroll` (directly, or the only child of its column or row) is
+walked only for visible items: per item a `measured` main-axis size kept in the node, a lazily rebuilt
+prefix sum, the running mean for unmeasured items (50 walked on the first frame), binary search of the
+viewport (`ScrollInfo`) plus one item of overscan each side, and leading and trailing spacers. A changed
+measurement anchors the first visible item (shift `viewport.y`) and refreshes. **Culling never unmounts**:
+culled items keep their blocks, cells, subscriptions and task nodes. DVUI frees per-id state of unseen
+widgets, so all semantic state (text, checked, outer scroll, focus by node) lives in the host. Measured:
+about 1 ms per frame at 10k rows, 3.2 ms at 100k (the slot length removes the remaining O(n)).
+
+### 6.13 Windows
+
+The first mounted `window` node is the main SDL window (`SDLBackend.initWindow`). Every other mounted
+`window` node (found anywhere, hoisted, walked after the main tree) is a child OS window
+(`dvui.osWindow(.., .{ .open_flag = &node.open, .id_extra = handle })`), open while mounted; the host raises
+DVUI's limit of 5. Title per frame (main window: the backend's `title` only when the cell changed); size is
+the initial size only; `persist_window_geometry = false`. Close: with `on_close`, dispatch `close` and let
+the model decide; main window without it, exit (R17); child window without it, stays open and the check
+host reports it. Each window has its own `dvui.Theme` built from its `theme` tokens (`surface`, `text`,
+`border`, `primary`, `control`, `control_text`, `danger`, `focus`, `selection`); `font_face` loads a file
+once with `dvui.addFont`. Wayland: the host sets `LIBDECOR_PLUGIN_DIR` to a bundled cairo plugin (the
+libdecor-gtk plugin aborts on some GNOME setups); `SDL_VIDEO_DRIVER=x11` is the documented fallback.
+
+### 6.14 Checks (debug builds)
+
+The render law after each refresh (canonical dump of the tree, as `View.render`; host-only state is not in
+it), unique keys, quiet and shape promise checks, `focus_keyed` disjointness (all ported from the block
+host); new lines for unknown tags, prop names and unparsable values; the 50 ms resume warning; the
+`when!` busy-loop detector (a task that parks less than once per turn for 10 turns); live allocations at
+exit. The model capture check of the wasm host needs allocator headers and comes last.
+
+---
+
+## 7. The roc-websocket adapter
+
+roc-websocket says: "A platform that hands out whole messages implements `Ws.Core` directly and uses none of
+the pure core." The desktop platform is such a platform, so the adapter is **built in**: the platform module
+`WebSocket` (4.5), no separate repository.
+
+| roc-websocket feature record | `WebSocket` field | Host |
+|---|---|---|
+| `Ws.Core(c, e, r)` (`send!`, `receive!`, `close!`) | `ops.send!`, `ops.receive!`, `ops.close!` | kinds 21/22, 23, 25 |
+| `Ws.ReceiveWithin` | `receive_within!` | 24 (a timer on the UI thread races the message) |
+| `Ws.Ping`, `Ws.Pong` | `ping!`, `pong!` | 26, 27 (automatic Pongs are the IO thread's job; these are for apps) |
+| `Ws.Buffered` | `buffered_amount!` | 28 |
+| `Ws.Connect` | `connector(io)` | 20 |
+| `Ws.Bytes`, `Ws.Random` (byte streams) | not offered in v1 | later: `Net.connect!` so `Client.open!` runs here too |
+
+- Package: roc-websocket 0.0.7, unmodified (round 2 verified it compiles with the project nightly; the
+  "fix" of round 1 B was an artifact of the old MCP checker). The platform header uses its release URL
+  (`https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst`);
+  apps that name `Ws.*` types add the same URL.
+- Generic roc-websocket code (`Ws.drive!`, `Ws.messages`, `Ws.close_and_wait!`, any function over
+  `Ws.Core(c, e, r)`) runs on these connections unchanged (the chat app checks `WebSocket.ops` against a
+  generic echo).
+- Error mapping: `Ws.Error(WebSocket.Errors)`; `Closed({ code, reason, clean, by })` from status 3, `Closing`
+  from 4, the platform tags from the rest (5.3).
+- Differential test (later): with byte streams, roc-websocket's Roc `Client` is the oracle for the Zig
+  framing against the same scripted server.
+
+---
+
+## 8. Testing strategy
+
+Every driver has a step limit and a wall-clock limit, and every command runs under the memory cap of
+`BRIEF.md`. No stress tests.
+
+### 8.1 Levels
+
+| Level | Tool | Covers | Where |
+|---|---|---|---|
+| Task logic, no host | `Io.scripted(model, script)` in any Roc program: HTTP from a table, instant sleeps, `read!` of a fixed model, `when!` gives `Canceled` unless true at once, combinators in order | Parsing, error paths, which URLs, retry decisions | `roc build` + run of `tests/desktop/scripted/*.roc` (the `tasktest`/`whentest` programs of section 12 are the first two) |
+| View plus tasks, no host | `TestHost`: `fire_on`, `write`, `lawful`, `evals`, and `tasks` (which task nodes a model runs, with keys) | Task nodes follow the model (search key, reload round, row status) | `roc test` in `packages/core`, `packages/ui`, `tests/unit/desktop/` |
+| Ui views | `TestHost` with `Ui` views (the round-2 Counter, Todos, Form probes) | Vocabulary, hole counts per event | `packages/ui` and `tests/unit/desktop/` |
+| Fiber layer | Zig unit tests plus the spike's test platform (modes 1 to 7) | Resume from several call sites in one function (Debug and ReleaseSafe); generic `spawn!`/`take!` at several types; 10,000 children; `crash` in a fiber; guard hits with small and large frames, canary on and off (mode 5); 0 live allocations | `platforms/desktop/host/test/`, `tests/desktop/fiberpf/` |
+| Headless UI | The real host with DVUI's **`testing` backend** (no window, no GPU): `dvui.testing.moveTo(tag)`, `click`, `writeText`, `pressKey`, `settle` against widgets addressed by `Ui.id`; the render law after every step | Walk, dispatch, text sync, props, rect goldens after `settle`, culling | `zig build desktop-test` |
+| Races and timing | **Simulation host**: the headless host with a virtual clock and a scripted world instead of the I/O threads (6.2 waker = eventfd) | R1 to R18, debounce, stale cancel, reconnect backoff, typing timers, watchdog, crash propagation, unmount ownership, backpressure | `zig build desktop-sim` |
+| Wire | Local Python servers (8.3) against the real I/O threads | HTTP(S), WebSocket framing, handshake, keepalive, TLS, KeyUpdate | `zig build desktop-net` |
+| Real window | `SDL_VIDEO_DRIVER=x11` run of an example with a scripted input file (the `proto_main.zig` way: `win.addEvent*`); idle CPU over 5 s | Loop, waker, frame pacing, 0 % idle | manual and `zig build desktop-window` |
+| Release smoke | Real HTTPS and a public echo WebSocket | CA bundle, real timers | manual |
+
+### 8.2 Scripts
+
+One script language for the headless and the simulation host (`tests/desktop/scripts/<app>.txt`):
+
+```
+# world (simulation only)
+route GET /eu 200 "12" after 120ms
+route GET /us 503 "" after 40ms
+ws wss://chat.test/ws/chat at 300ms send "bob\thi"
+stdin "a\nb\n" eof
+# driver
+click #reload
+type #query "roc"            # DVUI writeText into the widget with this id
+key enter
+advance 250ms                # virtual clock (simulation); real wait capped (headless)
+expect text #total "total: 12 visits"
+expect tasks [" 1", "stdin "] # TestHost.tasks format
+expect sent wss://chat.test/ws/chat "typing\tme"
+expect stdout "200 http://a.test/1"
+expect law                    # render law now
+```
+
+The simulation host orders same-time completions by a seed; each script runs with seeds 1 to 20, so an
+ordering bug reports a seed to replay. A golden trace of task events (start, wait, write, cancel, defer,
+end, with paths) is compared per script.
+
+### 8.3 Local servers (`tests/desktop/servers/`, all started by the test step on a free port, killed at the end)
+
+| Server | Source | Use |
+|---|---|---|
+| `http_server.py` | new: `http.server` + `ssl`, routes from a JSON file (status, body, delay, echo of method and body), plain and TLS | HTTP(S) apps (dashboard, search, uploads, checks, lines) with `SHP_CA_FILE` |
+| `echo_server.py`, `ping_server.py`, `ping_client.py` | copied from `roc-basic-cli-websocket/tests/` | Echo, close from either side, 70,000-byte messages, a Ping every second while Roc is busy |
+| `tls_echo_server.py` + `cert.pem`, `key.pem` | from the round-3 spike (`.tmp/design/ref/tls/`) | `wss://` and the duplex test (20,000 messages) |
+| `openssl s_server` | system `openssl`, driven by `keyupdate.sh` (spike) | KeyUpdate(update_requested): the next client write must succeed |
+
+### 8.4 What each test must prove (exit evidence)
+
+- The TSan build of the WebSocket IO-thread code (`-Ddesktop-tsan`) reports 0 warnings on the duplex test.
+- A canceled `receive!` loses no message (cancel during a burst, then receive all, count them).
+- A Ping sent while Roc is busy in a 2 s computation is answered within 100 ms.
+- Three connections plus five HTTP requests at once all complete; the UI frame time stays under 16 ms.
+- Idle CPU over 5 s with an open socket and no traffic: 0 frames, 0 wakes beyond keepalive.
+
+---
+
+## 9. Build integration
+
+### 9.1 Dependencies: fetched and pinned
+
+A new root `build.zig.zon` holds one **lazy** dependency:
+
+```zig
+.dependencies = .{
+    .dvui = .{
+        .url = "git+https://github.com/david-vanderson/dvui#9fa2a3f1f24f1c65a90864d9fca76c85c200d685",
+        .hash = "<written by zig fetch>",
+        .lazy = true,
+    },
+},
+```
+
+Created once with `tools/zig/zig fetch --save=dvui git+https://github.com/david-vanderson/dvui#9fa2a3f1f24f1c65a90864d9fca76c85c200d685`
+(the commit evaluated in rounds 1 to 3, 2026-11-18; README: "Tested with Zig v0.17.0"). DVUI's own
+`build.zig.zon` pins SDL3 (`allyourcodebase/SDL#c487899…`, SDL 3.4.18), FreeType
+(`david-vanderson/freetype#4938878…`) and svg2tvg by content hash; Zig fetches them into the global cache
+(`~/.cache/zig/p`) the first time a desktop step is configured. Offline machines run
+`zig build --fetch=all -Ddesktop` once. SDL3 and FreeType build from source: the executable needs only
+`libc`, `libm`, `libpthread`, `libdl`; SDL `dlopen`s X11, Wayland, GL and Vulkan at run time. Updating DVUI
+is a deliberate change: new `zig fetch`, then `desktop-test` (the walk touches `BoxWidget`, `ButtonWidget`
+and `TextEntryWidget` fields).
+
+Web-only builds never fetch DVUI: the desktop steps call `b.lazyDependency("dvui", ...)` only when
+`-Ddesktop` is passed (default false); without it they fail with "pass -Ddesktop".
+
+Two DVUI instances: `.backend = .sdl3` (module `dvui_sdl3`, backend module `sdl3`) for the app, and
+`.backend = .testing` (module `dvui_testing`) for headless and simulation tests; both with
+`.@"tree-sitter" = false` and `.@"tiny-file-dialogs" = false`, accesskit off.
+
+### 9.2 Linking (path A, verified end to end)
+
+```
+roc build --target=x64glibc --opt=<speed|size|dev> --output=<cache>/app.a examples/desktop/<app>.roc
+zig: executable = platforms/desktop/host/main.zig (+ dvui_sdl3, sdl3) + app.a, target x86_64-linux-gnu, libc
+```
+
+The platform target is `x64glibc: { inputs: [app], output: Archive }`: the archive holds the app and the
+Roc builtins and needs only `roc_alloc`, `roc_realloc`, `roc_dealloc`, `roc_dbg`, `roc_expect_failed`,
+`roc_crashed` and the hosted functions. Spike: `roc build` 1.7 s, cold `zig build -Doptimize=ReleaseSafe
+-j6` 76 s, binary 35 MB with debug info. Debug app builds may use `--opt dev` (0.5 s; also probed).
+Path B (a prebuilt `libhost.a` so `roc build` alone makes the executable) is the release phase.
+
+### 9.3 Steps and options (`build.zig`)
+
+| Step | Does |
+|---|---|
+| `desktop-smoke` | No DVUI: build `examples/desktop/counter.roc` to `app.a`, link a host that calls `roc_init` and `roc_view` and prints the op list; compare with the expected list |
+| `desktop-apps` | Every `examples/desktop/*.roc` to `zig-out/desktop/<opt>/<name>` |
+| `desktop-test` | Roc expects of `packages/ui` and `tests/unit/desktop/`; the scripted Roc programs; host Zig unit tests; fiber-platform modes; headless DVUI scripts of every example, with the law |
+| `desktop-sim` | Simulation scripts, seeds 1 to 20 |
+| `desktop-net` | Local-server tests (needs `python3`, `openssl`); `-Ddesktop-tsan` adds the TSan wire build |
+| `desktop-window` | One example in an SDL window under X11 with a scripted input file, 5 s |
+| `test`, `e2e-shp` (existing) | Must stay green after every core change. **Size table** for core changes: `zig build apps -Dopt=size`, then the `.wasm` sizes in `build/size/` of TodoMVC, jsbench, stress and the sum of all apps, before and after (`docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md` step rule) |
+
+Options: `-Ddesktop` (fetch and build DVUI), `-Dopt=speed|size|dev` (existing, Roc), `-Ddesktop-optimize`
+(Zig host, default ReleaseSafe), `-Ddesktop-tsan`, `-Ddesktop-check` (law and debug checks, default on in
+tests and Debug). Every step: `TMPDIR=<worktree>/.tmp/tmp`, run under `systemd-run --user --scope --quiet
+-p MemoryMax=16G -p MemorySwapMax=0 timeout 600`.
+
+---
+
+## 10. Example apps (`examples/desktop/`)
+
+Each network app takes its base URLs from the `init!` flags (default the public example host), so the
+tests point it at the local servers.
+
+| App | Shows | Origin (checked in 12) |
+|---|---|---|
+| `counter.roc` | The smallest app; `desktop-smoke` | round 1 |
+| `todos.roc` | `each`, `scroll` (culling), themes, `on_input_at`, `on_submit_shape` | round 1 |
+| `signup.roc` | Slider, select, checkbox, `disabled_of`, `on_click_with` + `ctx.request!` reply | round 1 Form |
+| `dashboard.roc` | Five fetches at once, each panel as it arrives, then the total (`Task.all!`, `timeout!`, `task_of` reload round) | round 2 (a) |
+| `chat.roc` | Two permanent websockets with backoff, HTTP history, typing timers (`io.latest!`), heartbeat in a per-connection scope, generic roc-websocket code | round 2 (b) |
+| `search.roc` | Debounced search: `load` keyed by the query, and `ctx.latest!` + `ctx.cancel!` | round 2 (c) |
+| `stdio.roc` | stdin lines into the model and upper-cased to stdout while the window stays live | round 2 |
+| `ticker.roc` | Three exchanges, a socket per row, `sync!` with `when!`, `defer!` badge, snapshot `fill` | round 3 (a) |
+| `uploads.roc` | Row-style queue, `slots!` with `when!`, `defer!`, cancel all, retry, remove | round 3 (b) |
+| `checks.roc` | Per-field server checks as row tasks (`show` + `task_of`), submit waits with `when!` | round 3 (c) form |
+| `lines.roc` | Tool mode: stdin URLs, sliding window of 8 requests in order, `exit!` | round 3 (d) |
+
+---
+
+## 11. Resolved conflicts
+
+| # | Conflict | Sources | Decision |
+|---|---|---|---|
+| 1 | GPU library | round 1 candidates | DVUI + SDL3, host-owned retained tree walked each frame (manager) |
+| 2 | Platform and frontend names | `platforms/gpu` (rounds 1, 2), `packages/gpu` (round 1 libraries) | **`platforms/desktop`** (it is a desktop platform; GPU is DVUI's business) and **`packages/ui`** |
+| 3 | WebSocket threads | round 2: reader thread + pool writer drain + mutex | **One IO thread per connection** (spike: the two-thread design races in `tls.Client.eof` and breaks on KeyUpdate) |
+| 4 | TLS client | std as is | **Vendored, patched** `tls/Client.zig` for WebSockets; write buffer at most 16 KiB until the flush fix; HTTP keeps std |
+| 5 | Allocator canary | round 2: "turns most overflows graceful" | **Required** at `roc_alloc`, `roc_realloc` and every hosted entry, plus the `in_host` fatal rule |
+| 6 | Generic result ABI | `Box(a)` or thunk | **Thunk only** (`Box({} -> a)`); `Box(a)` results leak when nobody takes them |
+| 7 | `io.run!`/`io.latest!` scope | round 2: children of the current scope, canceled when the body returns; keys invisible to `ctx.cancel!` | **Owner-scoped siblings** sharing the owner's key table with handlers (D2); `Task.spawn!` stays the structured child |
+| 8 | Key table granularity | round 2: per block (a `show` inside an item made a separate table) | **Per anchor** (nearest `each` item, or the top level) |
+| 9 | Writes after cancel | round 2: all dropped; round 3: cleanup needed | Dropped, except **`io.defer!`** (D3); defers apply even when the task's own `show` block is gone, as long as its item exists (needed for the ticker badge) |
+| 10 | `await!` shape | round 2: nested `Try`, `Fut.cancel!` | **Flat `await!`**, no `Fut.cancel!`, no hosted `cancel!` (D5) |
+| 11 | WebSocket lifetime | round 2: the task that opened it | **The current scope** (D6); handles in the model are the second choice |
+| 12 | Waiting for the model | polling with `sleep!` | **`io.when!`** (D1), parked on call kind 13, woken after every write |
+| 13 | `when!` true at once in a loop | round 3 D7.4 wanted a budget, the round-3 stub returned without any host call (a freeze) | `when!` **yields first** (kind 3), then reads |
+| 14 | Self-staling write | unspecified | Canceled **at that write** (R7, D7.1) |
+| 15 | `read!` after the block is gone | round 2 "works"; round 3 "the part as it was" | The host keeps the root model reference and the anchor's env from the moment the anchor was freed (R9) |
+| 16 | `print!` after cancel | unspecified | Dropped (D7.6) |
+| 17 | Crash of a `task` node | restart or not | **No restart**; defers make the state visible (D7.5) |
+| 18 | Tool mode exit | open | **`io.exit!`** (D9); a windowless mode stays out of scope |
+| 19 | `Lens.local` (D10) | include if trivial | **Included** (4 lines); `with_shared`'s parameter renamed (shadowing warning) |
+| 20 | Upload progress (D11) | — | Later |
+| 21 | C2 `Effect.Call` | round 1: proposed; round 2: superseded for tasks | **Dropped**. New operations are `Io.call!` kinds; on the desktop every `Ctx` reply effect is a task in Roc (4.7) |
+| 22 | Where `Template` lives | platform | **Core** (C1), with op 15 |
+| 23 | Task node in the IR | round 2: `Task(Out.Text(s), (Str, Io(s) => {}))` (a new function type to lift) | **`Task(Str, Out.Text(s), Attr(s))`**: the starter is an `On ... With` handler, lifted by the existing `lift_attr` (3.1) |
+| 24 | `Io` fields | round 2: `write! : (s -> s)`, `model! : {} => s`; round 3: `write!` with a mode | **Env-carrying** `write! : U32, (s, List(U64) -> s)` and `model! : {} => (s, List(U64))`, so moved items keep their writes; `Io.zoom` built from the `Lift` zoom |
+| 25 | How `Ctx` builds an item's `Io` | round 2: "as `Ctx.zoom` lifts replies" | `Ctx.zoom` takes a second lifter `Io(s) -> Io(a)`; `lift_act_with` passes `Io.zoom(io, z.get, z.over, d)` |
+| 26 | Frame turn order | round 2 concurrency (input, handlers, then fibers) vs round 2 UI (fibers before the frame) | 6.3: completions and fibers **before** the walk, handlers **after** the walk; handler-started tasks run at the next turn's step 3 (wait 0), which still satisfies R4 |
+| 27 | Engine refresh per write vs per turn | round 2: "frames coalesce per turn" | Refresh after **each** write (as a handler; R7 needs it); frames coalesce per turn. Coalescing refreshes is a later optimization |
+| 28 | Headless testing | round 1: no library (`-Dgpu-headless`); round 2 UI: DVUI testing backend | **DVUI testing backend** for headless and simulation hosts |
+| 29 | Stack size | A 16 MiB, B 1 MiB | **8 MiB + 256 KiB guard**, lazily committed (spike) |
+| 30 | Where blocking I/O runs | A: Uring; B: Threaded | **`std.Io.Threaded`** for HTTP (Uring has no connect or DNS); dedicated threads for WebSockets and stdio |
+| 31 | App widget vocabulary | rounds 2-3 stand-ins (`Ui.col`, `Ui.button(label, h)`, `Ui.input`, `Ui.field`, `Ui.lines`, `Ui(s)`) | The real `Ui` (4.9) and `View(s)`; `lines` is an app helper; the blur check is `on_focus`; `on_*_with` handlers added |
+| 32 | Task error output | round 3 stub: `eprint!` from Roc | Call kind 14, so the host adds the task path and the debug overlay counts it |
+| 33 | DVUI fetch | path dependency in spikes | Root `build.zig.zon`, lazy, URL + hash, gated by `-Ddesktop` (9.1) |
+| 34 | Web `Ctx.start!` | — | The block platform's `ctx_for` gets `start!` that crashes with "this platform does not run Io tasks yet"; `compile.zig` rejects op 15 with a message; JSPI tasks are the WASM phase |
+| 35 | `Remote` while reloading | open | `Loading` drops the old value; decide `Reloading(a)` after the first real app |
+
+---
+
+## 12. Verification of this document
+
+All runs used `tools/roc/roc` (nightly-2026-11-18-a520eed) with `--no-cache`, under
+`systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 600`, `TMPDIR` in the
+worktree. Stubs (gitignored) are in `.tmp/design/` of the worktree; `.tmp/design/README.txt` lists them and
+`.tmp/design/check.sh` runs the capped check.
+
+| What | Files | Result |
+|---|---|---|
+| Changed core: the real `packages/core` plus C1, C3, C6, C7 | `core/` | `roc check`: no errors; `roc test`: 20 expects pass (including `TestHost.tasks` and the moved `Template` expects) |
+| `packages/ui` | `ui/Ui.roc` | check clean; 17 expects pass |
+| Round-2 Ui probes (Counter, Todos, Form) on the changed core | `uitests/` | 25 expects pass |
+| Desktop platform Roc side | `platform/main.roc`, `Host.roc`, `Task.roc`, `WebSocket.roc` | check clean |
+| **The 8 apps of rounds 2-3 on the final API** | `apps/r2_dashboard.roc`, `r2_chat.roc`, `r2_search.roc`, `r2_stdio.roc`, `ticker.roc`, `uploads.roc`, `form.roc`, `lines.roc` | all 8: no errors, no warnings |
+| `Io.scripted` programs, built and run | `core/tasktest.roc`, `core/whentest.roc` | `Ok(["roc-lang", "roc-ray"]) \| Err(HttpErr(Network("no script entry"))) \| Err(Status(503)) \| read: roc` and `Ok(3) \| Err(Canceled)` |
+| Web side on the changed core | `html/`, `blockpf/` (block platform with `core.Template` and `start!`), `webapps/` (`todomvc`, `fetch`, `tasks`, `await`, `promises`, `subs`) | all check clean |
+| Not verified here | sizes of the web apps with C6; any Zig code of this design beyond the spike and prototype | phases 1, 3 and later |
+
+---
+## 13. Implementation plan
+
+Rules for every phase: work in the worktree; all commands capped (`BRIEF.md`); `TMPDIR` in the worktree;
+no commits (the manager commits after each phase). A phase that touches `packages/core`,
+`packages/html` or `platforms/shpadoinkle` also ends with `zig build test`, `zig build e2e-shp` and the size
+table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file below.
+
+| Phase | Name | Depends on |
+|---|---|---|
+| 0 | DVUI pin and a headless frame | — |
+| 1 | C1: `Template` into core | — |
+| 2 | C3, C4, C7: `View.node`, docs, `Lens.local` | 1 |
+| 3 | C6: core tasks (`Io`, `Remote`, `Ctx`, task nodes, `TestHost.tasks`) | 2 |
+| 4 | `packages/ui`, the desktop platform's Roc side, the 11 examples type-check | 3 |
+| 5 | Native link smoke (glue, runtime hooks, op list) | 4 |
+| 6 | Fibers, guard, canary, generic spawn ABI | 5 |
+| 7 | Engine fork, tree sink, law, event driver (no DVUI) | 5 |
+| 8 | DVUI walk v1 and dispatch on the testing backend; text sync | 0, 7 |
+| 9 | Props, layout and styling; rect goldens | 8 |
+| 10 | Scheduler I: task nodes, writes, reads, keys, ownership, cancel; simulation clock | 6, 7 |
+| 11 | Scheduler II: scopes, spawn, combinators, `defer!`, `when!`, crashes, watchdog | 10 |
+| 12 | HTTP, stdio, completion queue, `Ctx` reply effects | 11 |
+| 13 | WebSockets: IO threads, frames, vendored TLS | 12 |
+| 14 | The real window loop | 9, 12 |
+| 15 | Widgets 2, culling, focus, shortcuts, IME guard | 14 |
+| 16 | Windows, themes, fonts, HiDPI | 15 |
+| 17 | Debug checks, docs, release path B | 13, 16 |
+| 18 | Later: WASM (`Io` on JSPI), `Html` re-exports, engine extraction | 17 |
+
+### Phase 0: DVUI pin and a headless frame
+
+- Work: root `build.zig.zon` with the lazy `dvui` dependency (9.1, `zig fetch --save`); `build.zig` option
+  `-Ddesktop` and step `desktop-hello`; `platforms/desktop/host/hello.zig`: init DVUI's testing backend,
+  run two frames with a label and a button, `dvui.testing.moveTo` + `click`, deinit.
+- Tests: `zig build desktop-hello -Ddesktop` (Zig test).
+- Exit: the test passes; `zig build test` without `-Ddesktop` still succeeds with an empty
+  `ZIG_GLOBAL_CACHE_DIR` under `.tmp/` and the network off (web builds never fetch DVUI).
+
+### Phase 1: C1, `Template` into core
+
+- Work: `git mv platforms/shpadoinkle/Template.roc packages/core/Template.roc`, imports `core.X` → `X`;
+  `packages/core/main.roc` exposes `Template`; `platforms/shpadoinkle/main.roc` imports `core.Template`;
+  regenerate `platforms/shpadoinkle/host/roc_platform_abi.zig` and check the hashed record names it uses.
+- Tests: `roc test packages/core/main.roc` (the 6 Template expects move with it); `zig build test`;
+  `zig build e2e-shp`; size table.
+- Exit: all green; sizes equal (round 1: TodoMVC 235,125 B, counter 101,725 B).
+
+### Phase 2: C3, C4, C7
+
+- Work: `View.node`; doc comments of `Attr.roc`, `Out.roc`, `View.roc` and section 4.2 of
+  `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md`; `Lens.local` and the `with_shared` parameter rename.
+- Tests: core expects plus one for `View.node` (no `tbody`) and one for `Lens.local`; `zig build test`.
+- Exit: green; sizes unchanged.
+
+### Phase 3: C6, core tasks
+
+- Work: `packages/core/Io.roc`, `Remote.roc` (from `.tmp/design/core/`); `Ctx.roc` (`start!`, `run!`,
+  `latest!`, `cancel!` doc, `zoom` with the `Io` lifter, `none`, `finish!`); `View.roc` (`Task` variant,
+  `task`, `task_of`, `load`, render and `is_blank` arms); `Lift.roc` (one arm, `lift_act_with` passes
+  `Io.zoom`); `TestHost.roc` (`LTask`, `tasks`); `Template.roc` (op 15); `main.roc` exposes `Io`, `Remote`.
+  Block platform: `ctx_for.start!` crashes with "this platform does not run Io tasks yet";
+  `compile.zig` rejects code 15 with "task nodes need the desktop platform".
+- Tests: core expects (the `TestHost.tasks` expect of the stub; a `Template` codes expect with a task node:
+  `[1, 15, ...]`); `tests/desktop/scripted/tasktest.roc` and `whentest.roc` built and run with expected
+  output; `zig build test`; `zig build e2e-shp`; size table.
+- Exit: all green; size growth per web app recorded, at most 0.5 KB (else make `start!` cheaper before going on).
+
+### Phase 4: `packages/ui`, the desktop platform's Roc side, the examples
+
+- Work: `packages/ui/main.roc`, `Ui.roc` (from `.tmp/design/ui/`); `platforms/desktop/main.roc`,
+  `Host.roc`, `Task.roc`, `WebSocket.roc` (from `.tmp/design/platform/`, roc-websocket by release URL);
+  `examples/desktop/*.roc` (the 11 apps of section 10, ported from `.tmp/design/apps/` and the round-1
+  probes in `.tmp/design/uitests/`; base URLs from the flags); `tests/unit/desktop/` (Counter, Todos, Form probes; `TestHost.tasks`
+  expects for dashboard, search, uploads, checks: which tasks a model runs). `build.zig`: step
+  `desktop-check` (capped `roc check` of every example).
+- Tests: `roc test packages/ui/main.roc`, `roc test tests/unit/desktop/main.roc`, `zig build desktop-check`.
+- Exit: every example checks with no warnings; all expects pass.
+
+### Phase 5: native link smoke
+
+- Work: generate `platforms/desktop/host/roc_platform_abi.zig` (6.6); `platforms/desktop/host/roc.zig`
+  (`roc_alloc`/`realloc`/`dealloc` on glibc with a live counter, `roc_dbg`, `roc_expect_failed`,
+  `roc_crashed` fatal for now, `callErased`, 64-bit `RocStr`/`RocList`); `platforms/desktop/host/main.zig`
+  smoke mode: `roc_init`, `roc_view`, print `(code, n, a, b)` per op, call each text hole once with the
+  init model; stubs for every hosted symbol (abort with the name). `build.zig`: `desktop-smoke`.
+- Tests: `zig build desktop-smoke` compares the counter's printed op list with
+  `tests/desktop/smoke/counter.ops` and the `text_of` hole result with `"0"`.
+- Exit: links (no DVUI), output equal, 0 live allocations at exit.
+
+### Phase 6: fibers, guard, canary, generic spawn ABI
+
+- Work: `platforms/desktop/host/fiber.zig` (6.4: stacks, pool, `noinline` switch, entry trampoline),
+  `guard.zig` (canary, `in_host`, SIGSEGV on `sigaltstack`, abandon trampoline, hand-declared
+  `ucontext_t`), a minimal `sched.zig` (run queue, timer list, `spawn!`/`join!`/`take!` with thunk
+  ownership: host owns the spawn closure, `take!` increfs, scope end decrefs). Test platform
+  `tests/desktop/fiberpf/` (from `.tmp/design/ref/pf/`, `app.roc`, `genbig.py`).
+- Tests: `zig build desktop-test-fiber`: Zig unit tests (switch from several call sites in one function,
+  Debug and ReleaseSafe); modes 1, 4, 7 (functional), 2, 3, 5 (overflow, canary on and off) at
+  `--opt speed` and `--opt dev`, each with `timeout 60`.
+- Exit: mode 1 and 7: right results and 0 live; 2 and 3: `(Err(Crashed), Ok(100), Ok(..))`; 5 with the
+  canary: 3 of 3 graceful; 10,000 children under 200 ms at `--opt speed`.
+
+### Phase 7: engine fork, tree sink, law, event driver
+
+- Work: `platforms/desktop/host/engine/{engine.zig, compile.zig, keyed.zig}` forked from
+  `platforms/shpadoinkle/host/` for 64-bit with a comptime `Sink`; `tree.zig` (`Node`, `Style` shell,
+  prototypes, splices, canonical dump), `props.zig` (name table, wire parsers, check lines for unknown
+  names); law check against `roc_render` after each refresh; `script.zig` (the 8.2 language, driver part:
+  `click`, `type`, `key`, `toggle`, `expect text`, `expect law`), firing events by `#id` straight into
+  the engine. Main mode `--script <file>`.
+- Tests: `zig build desktop-test` runs `tests/desktop/scripts/{counter,todos,signup}.txt`; hole-call
+  counts per step are compared with the `TestHost` counts of phase 4.
+- Exit: law holds after every step; counts equal; 0 live at exit.
+
+### Phase 8: DVUI walk v1 and dispatch on the testing backend
+
+- Work: `walk.zig` for `window`, `column`, `row`, `text`, `label`, `button`, `text_input`, `checkbox`,
+  `spacer`, with `gap`, `align`, `Px`/`Fill`, padding, colors, radius, font size and `hover:bg`;
+  `dispatch.zig` (queue after the walk, live-block check); `textsync.zig` (6.11); the driver now goes
+  through DVUI's testing backend (`moveTo`, `click`, `writeText`, `pressKey`, `settle`).
+- Tests: the phase-7 scripts through DVUI; `tests/desktop/scripts/textsync.txt` (the prototype's 7 checks:
+  upper-casing model keeps the caret, `HELXYLO`, 4 splices, no echo, Enter clears, checkbox, innermost
+  button wins).
+- Exit: all scripts pass with the law; the 7 checks pass.
+
+### Phase 9: props, layout, styling
+
+- Work: the full prop table (`round2-ui.md` 2.2, 3.3): border-box sizes, min/max, justify spacers,
+  `equal`, `grid`, `flow`, `stack`/`anchor`, `align_self`, border, shadow, opacity, fonts, `pressed:`,
+  `focused:`, tokens and `theme` to `dvui.Theme`.
+- Tests: `tests/desktop/goldens/*.txt`: rect dumps (`dvui.tagGet` after `settle`) at 640x480 for one
+  layout per container kind; a theme switch rewrites only token-colored nodes (counted).
+- Exit: goldens stable across 3 runs; check lines for bad props in a negative test.
+
+### Phase 10: scheduler I
+
+- Work: `sched.zig` (6.5): task nodes (op 15 starters on mount and key change), `Host.start!`, `write!`
+  mode 0, `model!`, `env!`, `cancel_key!`, kinds 2, 3, 5, 12, 14; owners, anchors, key tables; block-free
+  cancel (R6), self-staling writes (R7), stale reads (R9); budget (R13). `ops.zig` (call kinds). `sim.zig`:
+  virtual clock and seeded ordering; `advance` in scripts.
+- Tests: `zig build desktop-sim` with `tests/desktop/rules/*.roc` + scripts, one per rule R1 to R7, R9,
+  R11, R13 (for example `r7_self_stale.roc`: a row task writes `Done`, its `show` hides, a later write in the
+  same stretch is dropped); `search.txt` (debounce through `load`, and `ctx.latest!` + Stop); seeds 1 to 20.
+- Exit: all pass on every seed; golden task traces stable.
+
+### Phase 11: scheduler II
+
+- Work: scopes (`scope_open!`/`close!`), `spawn!`/`join!`/`take!`/`first!` in the real scheduler, defers
+  (mode 1, R8, applied through the anchor), `when!` (kind 13, R10), crash policy (R14) wired to phase 6's
+  guard, watchdog and `max_tasks` (R15), the busy `when!` detector.
+- Tests: rule apps and scripts for R8, R10, R12, R14, R15; `uploads.txt` and `checks.txt` with an in-script
+  HTTP stand-in (`route` lines served by the sim world); `Task.all!`/`race!`/`timeout!` traces.
+- Exit: all pass on seeds 1 to 20; a crash in one row leaves the others running, its defer turns it
+  `Failed("stopped")`; 0 live allocations except the logged leak of the crashed task.
+
+### Phase 12: HTTP, stdio, completion queue, `Ctx` reply effects
+
+- Work: `completions.zig` (MPSC + waker), `net/http.zig` (6.7), `stdio.zig` (reader and writer threads),
+  kinds 1, 10, 11, 15, 16; R16, R17; `SHP_CA_FILE`. `tests/desktop/servers/http_server.py`.
+- Tests: `zig build desktop-net`: dashboard (5 at once, one 503, one slow past its 5 s timeout), search,
+  uploads, checks, signup (`ctx.request!` reply), stdio and lines with piped stdin (stdout compared, exit
+  code 0), all against the local HTTP and HTTPS server; cancel aborts an in-flight request (server sees
+  the connection close).
+- Exit: all pass; no completion is applied to a canceled wait (counter in debug builds stays at 0 misuse).
+
+### Phase 13: WebSockets
+
+- Work: `net/ws.zig` (6.8), `net/frame.zig`, `net/handshake.zig`, `net/tls/Client.zig` (6.9, vendored and
+  patched), kinds 20 to 28, connection ownership by scope.
+- Tests: `zig build desktop-net` adds: echo (text, 70,000-byte binary, close from either side), ping
+  server (Ping answered while Roc computes for 2 s), 3 connections + 5 HTTP at once, canceled `receive!`
+  loses nothing, `wss://` on the TLS echo server, KeyUpdate against `openssl s_server`, chat and ticker
+  scripts; `-Ddesktop-tsan` duplex run (2,000 messages).
+- Exit: all pass; TSan 0 warnings; the 20,000-message duplex run 0 bad.
+
+### Phase 14: the real window loop
+
+- Work: `loop.zig` (6.3) with SDL3: `waitEventTimeout`, waker `dvui.refresh`, timers in the wait, frames
+  only on demand; `LIBDECOR_PLUGIN_DIR` handling; `desktop-window` step with a scripted input file.
+- Tests: `zig build desktop-window -Ddesktop` (X11, 5 s): the same dispatch log as the headless script;
+  idle CPU 0 over 5 s with an open socket (`/proc/<pid>/stat` utime+stime delta); a write from a
+  fiber shows within one frame.
+- Exit: passes under X11; manual Wayland run documented.
+
+### Phase 15: widgets 2, culling, focus, shortcuts, IME guard
+
+- Work: `text_area`, `password`, slider, select, image (I/O thread load), icon, tooltip, scroll and culling
+  (6.12), disabled, `tab_index`/`no_tab`/`autofocus`/`on_focus`/`on_hover`, key subscriptions and
+  shortcuts, the composing guard.
+- Tests: headless scripts per widget; culling: 100k-item keyed list, insert, remove and move while
+  scrolled, anchor kept, frame under 2 ms (ReleaseSafe); a manual IME check (ibus) noted in the doc.
+- Exit: scripts pass; culling numbers met.
+
+### Phase 16: windows, themes, fonts, HiDPI
+
+- Work: child OS windows (hoisting, `osWindow`, `on_close`, limit raised), per-window themes, `font_face`,
+  content scale.
+- Tests: headless open and close of a second window by the model (testing backend permitting, else
+  manual); theme switch restyles built-in widgets (counted).
+- Exit: passes; child window close semantics as 6.13.
+
+### Phase 17: debug checks, docs, release
+
+- Work: the remaining 6.14 checks, `SHP_TASKS_ON_MAIN`, a debug overlay of task counts and errors; user
+  docs (`README.md` section, `docs/DESKTOP.md` from sections 4 and 5); path B (prebuilt `libhost.a`,
+  `targets/x64glibc/`, `roc build` alone) and the bundle in `scripts/release.sh`.
+- Tests: `roc build` of an example with the bundle URL runs on a clean container.
+- Exit: release smoke passes.
+
+### Phase 18 (later): the web
+
+- `Io` on the block platform with JSPI (`call!` = `Host.wait!` plus status 2; `write!` with env as a reply
+  apply; `model!`; `start!` = `runTask`), `Task` over JSPI tasks, `WebSocket` over the browser's, op 15 in
+  `compile.zig`; `Html` re-exports `task`, `task_of`, `load`; extract the shared engine into
+  `hostlib/engine/` behind the full web suite.
