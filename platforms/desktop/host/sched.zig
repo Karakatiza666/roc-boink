@@ -1,15 +1,14 @@
-//! A task scheduler on fibers (docs/gpu/DESIGN.md 6.4, 6.5; phases 6 and 10).
+//! A task scheduler on fibers (docs/gpu/DESIGN.md 6.4, 6.5; phases 6, 10 and 11).
 //!
 //! What is here: the task table (ids with generations), a FIFO run queue, a timer
-//! min-heap ordered by (deadline, tie), `spawn`/`join`/`take` with erased result
-//! thunks, parking and waking, abandoning a task (crash, guard hit, canary), and a
-//! pump for the host's loop. Phase 10 added: cancellation (`cancel`: the task's
-//! current wait and every later one give "canceled"), wait tokens (a waker of an
-//! older wait is stale), cancelable sleeps, a turn budget (R13: `yieldTurn`), the
-//! next-turn queue, `callOnMain` (a fiber asks the main stack to run host code, e.g.
-//! a model write and the engine refresh), detached tasks (`spawnDetached`, owned by
-//! the host's owner tables, not by a parent) and the `on_end` hook. Owners, anchors,
-//! keys and the Roc side are the host's (`tasks.zig`); scopes are phase 11.
+//! min-heap ordered by (deadline, tie), `spawn`/`join`/`take`/`first` with erased
+//! result thunks, parking and waking, abandoning a task (crash, guard hit, canary),
+//! and a pump for the host's loop. Phase 10 added: cancellation, wait tokens (a
+//! waker of an older wait is stale), cancelable sleeps, a turn budget (R13:
+//! `yieldTurn`), the next-turn queue, `callOnMain` (a fiber asks the main stack to
+//! run host code, e.g. the engine refresh after a model write), detached tasks
+//! (`spawnDetached`, owned by the host's owner tables, not by a parent) and the
+//! `on_end` hook. Owners, anchors, keys and the Roc side are the host's (`tasks.zig`).
 //!
 //! **Time.** `clock` gives ns; the simulation host swaps in a virtual clock. Timers
 //! with the same deadline are ordered by `tie`: their start order, or a hash of
@@ -23,11 +22,31 @@
 //! owns; `take` increfs it before handing it to Roc, so a future can be awaited
 //! twice. The host never needs the layout of `a`.
 //!
-//! **Scope (minimal).** A task's children belong to it. When a task ends (done or
-//! abandoned), its finished children are released: their result thunks are
-//! decref'd and their ids go stale (`join` of a stale id gives `.canceled`).
-//! Unfinished children are detached and released when they end. (Phase 11 replaces
-//! this with scopes that cancel and wait for their children.)
+//! **Scopes (phase 11).** A task has a stack of scopes; the body's is the first
+//! (made on demand), `scopeOpen`/`scopeClose` push and pop narrower ones. `spawn`
+//! makes a child of the running task's innermost scope; `addDefer` adds a defer to
+//! it. Closing a scope (on the task's fiber; the body's when the body returns)
+//! cancels its children that still run, waits until they have ended (a wait that
+//! cancel does not cut short), releases them (their result thunks are decref'd,
+//! their ids go stale: `join` of a stale id gives `.canceled`), then runs its defers
+//! last first on the main stack (`run_defer`). A task ends only after its body
+//! scope closed, so no child outlives its scope.
+//!
+//! **Cancel** (`cancel`) marks the task and its descendants, bottom-up (`on_cancel`
+//! for each); a waiting task becomes runnable and its wait gives "canceled". `join`
+//! and `first` are cancellation points.
+//!
+//! **Abandon** (crash, guard hit, canary): no frame of the task runs again; its
+//! stack goes back to the pool; on the main stack its scopes are torn down (children
+//! that still run are canceled and detached, defers run last first). With
+//! `propagate_crash` (the desktop host, R14) every ancestor up to the root of the
+//! tree is abandoned too (`.child_crashed`), with the same teardown. The **watchdog**
+//! (R15) abandons a canceled task that waits `watch_waits` more times, or (counted at
+//! host entries, `hostTick`) makes `watch_hosts` more host calls (unit budget) or
+//! runs `watch_ns` (wall time) without ending; it does not propagate. A task that
+//! makes `busy_hosts` host calls (or runs `busy_ns`) without a wait is canceled
+//! (and then falls under the watchdog). Pure Roc code that calls nothing cannot be
+//! stopped (one Roc thread, no preemption).
 //!
 //! The scheduler is generic over the Roc glue, `R`:
 //!   `R.Callable`                       an erased boxed function (`?[*]u8`)
@@ -76,6 +95,15 @@ pub fn Sched(comptime R: type) type {
             native: Native,
         };
 
+        /// A write applied when its scope ends; `tag` is the host's (a block).
+        pub const Defer = struct { tag: u32, f: Callable };
+
+        pub const Scope = struct {
+            id: u64,
+            children: std.ArrayList(TaskId) = .empty,
+            defers: std.ArrayList(Defer) = .empty,
+        };
+
         pub const Task = struct {
             id: TaskId,
             f: fiber.Fiber = undefined,
@@ -84,8 +112,9 @@ pub fn Sched(comptime R: type) type {
             body: ?Body,
             result: Callable = null,
             parent: ?TaskId,
-            children: std.ArrayList(TaskId) = .empty,
-            joiners: std.ArrayList(*Task) = .empty,
+            /// Innermost last; empty until the body spawns, defers or opens one.
+            scopes: std.ArrayList(Scope) = .empty,
+            joiners: std.ArrayList(Waker) = .empty,
             wake_at: u64 = 0,
             /// Detached from an ended parent: released when it ends.
             orphan: bool = false,
@@ -94,18 +123,31 @@ pub fn Sched(comptime R: type) type {
             canceled: bool = false,
             /// Bumped when a wait begins; a waker of an older wait is stale.
             wait_seq: u32 = 0,
+            /// Waiting in a scope close: a cancel does not end this wait.
+            shielded: bool = false,
+            /// Watchdog (R15): waits and host entries since the cancel, and its time.
+            canceled_waits: u32 = 0,
+            cancel_hosts: u32 = 0,
+            cancel_at: u64 = 0,
+            /// Host entries since the last wait or resume, and its time (busy detector).
+            run_hosts: u32 = 0,
+            run_start: u64 = 0,
+            /// The host's label (a serial number), kept after `info` is gone.
+            label: u32 = 0,
             /// The host's data for this task (`tasks.zig`).
             info: ?*anyopaque = null,
         };
 
         const Timer = struct { at: u64, tie: u64, id: TaskId, seq: u32 };
-        const Waker = struct { id: TaskId, seq: u32 };
+        pub const Waker = struct { id: TaskId, seq: u32 };
         /// Host code that a fiber runs on the main stack (`callOnMain`).
         const MainCall = struct { f: *const fn (ctx: *anyopaque) void, ctx: *anyopaque };
 
         pub const Stats = struct {
             spawned: usize = 0,
             abandoned: usize = 0,
+            /// Abandoned by the watchdog (also counted in `abandoned`).
+            watchdog: usize = 0,
             resumes: usize = 0,
             /// The deepest resident stack seen when a task ended (bytes).
             deepest: usize = 0,
@@ -136,9 +178,23 @@ pub fn Sched(comptime R: type) type {
         turn_start: u64 = 0,
         turn_units: u32 = 0,
         main_call: ?MainCall = null,
+        scope_serial: u64 = 0,
         /// Called on the main stack when a task has ended (done or crashed), before
         /// a detached task is released.
         on_end: ?*const fn (t: *Task) void = null,
+        /// Called when a task is marked canceled (descendants first).
+        on_cancel: ?*const fn (t: *Task, why: []const u8) void = null,
+        /// Apply a defer, on the main stack (the scheduler drops `d.f` after).
+        run_defer: ?*const fn (t: *Task, d: Defer) void = null,
+        /// R14: a crash abandons the ancestors up to the root of the tree.
+        propagate_crash: bool = false,
+        /// R15, the watchdog of canceled tasks (0: off).
+        watch_waits: u32 = 100,
+        watch_hosts: u32 = 1000,
+        watch_ns: u64 = 100 * std.time.ns_per_ms,
+        /// A task that runs this long without a wait is canceled (0: off).
+        busy_hosts: u32 = 0,
+        busy_ns: u64 = 0,
         stats: Stats = .{},
         measure_depth: bool = false,
 
@@ -152,8 +208,8 @@ pub fn Sched(comptime R: type) type {
             guard.install();
         }
 
-        /// Release every task left (dropping bodies and results; a parked task's
-        /// frames and what they hold leak) and the stacks.
+        /// Release every task left (dropping bodies, results and defers; a parked
+        /// task's frames and what they hold leak) and the stacks.
         pub fn deinit(s: *Self) void {
             for (s.slots.items) |slot| if (slot) |t| s.destroy(t);
             s.slots.deinit(s.gpa);
@@ -191,13 +247,18 @@ pub fn Sched(comptime R: type) type {
             return t;
         }
 
-        /// Free a task that is not running: drop its body, its result and its
-        /// stack; the id goes stale.
+        /// Free a task that is not running: drop its body, its result, what is left
+        /// of its scopes (defers unapplied) and its stack; the id goes stale.
         fn destroy(s: *Self, t: *Task) void {
             if (t.body) |b| dropBody(b);
             if (t.result != null) R.decref(t.result);
             if (t.has_stack) s.pool.release(t.f.stack);
-            t.children.deinit(s.gpa);
+            for (t.scopes.items) |*sc| {
+                for (sc.defers.items) |d| R.decref(d.f);
+                sc.defers.deinit(s.gpa);
+                sc.children.deinit(s.gpa);
+            }
+            t.scopes.deinit(s.gpa);
             t.joiners.deinit(s.gpa);
             const idx: u32 = @truncate(t.id - 1);
             s.slots.items[idx] = null;
@@ -213,14 +274,141 @@ pub fn Sched(comptime R: type) type {
             }
         }
 
+        fn isEnded(t: *const Task) bool {
+            return t.state == .done or t.state == .crashed;
+        }
+
+        // ------------------------------------------------------------ scopes
+
+        /// The innermost scope of `t` (the body's is made on demand).
+        fn innermost(s: *Self, t: *Task) *Scope {
+            if (t.scopes.items.len == 0) {
+                s.scope_serial += 1;
+                t.scopes.append(s.gpa, .{ .id = s.scope_serial }) catch oom();
+            }
+            return &t.scopes.items[t.scopes.items.len - 1];
+        }
+
+        /// From a task: open a scope; its id for `scopeClose`.
+        pub fn scopeOpen(s: *Self) u64 {
+            const me = s.current orelse guard.fatal("scope_open! on the main stack");
+            _ = s.innermost(me); // the body's scope comes first
+            s.scope_serial += 1;
+            me.scopes.append(s.gpa, .{ .id = s.scope_serial }) catch oom();
+            return s.scope_serial;
+        }
+
+        /// From a task: close scope `id` (and any narrower one left open): cancel its
+        /// children that still run, wait until they have ended, release them, run
+        /// its defers. Not cut short by a cancel of the task. False when `id` is
+        /// not an open scope of the running task (nothing happens).
+        pub fn scopeClose(s: *Self, id: u64) bool {
+            const me = s.current orelse guard.fatal("scope_close! on the main stack");
+            var found = false;
+            for (me.scopes.items) |sc| {
+                if (sc.id == id) found = true;
+            }
+            if (!found) return false;
+            while (me.scopes.items.len > 0) {
+                const top = me.scopes.items[me.scopes.items.len - 1].id;
+                s.closeTop(me);
+                if (top == id) break;
+            }
+            return true;
+        }
+
+        /// Close the innermost scope of the running task (on its fiber).
+        fn closeTop(s: *Self, me: *Task) void {
+            const k = me.scopes.items.len - 1;
+            // Cancel what still runs (a child's own scope closes first, bottom-up).
+            for (me.scopes.items[k].children.items) |cid| s.cancel(cid, "scope end");
+            // Wait for each (children cannot be added while the owner waits).
+            me.shielded = true;
+            for (me.scopes.items[k].children.items) |cid| {
+                while (s.get(cid)) |c| {
+                    if (isEnded(c)) break;
+                    me.wait_seq +%= 1;
+                    s.addJoiner(c, me.id, me.wait_seq);
+                    s.park();
+                }
+            }
+            me.shielded = false;
+            var sc = me.scopes.pop().?;
+            s.releaseChildren(&sc);
+            if (sc.defers.items.len > 0) {
+                const Run = struct {
+                    s: *Self,
+                    t: *Task,
+                    sc: *Scope,
+                    fn go(ctx: *anyopaque) void {
+                        const r: *@This() = @ptrCast(@alignCast(ctx));
+                        r.s.runDefers(r.t, r.sc);
+                    }
+                };
+                var run = Run{ .s = s, .t = me, .sc = &sc };
+                s.callOnMain(&Run.go, &run);
+            }
+            sc.defers.deinit(s.gpa);
+        }
+
+        /// Release the ended children of a closed scope; detach the others (they
+        /// are released when they end).
+        fn releaseChildren(s: *Self, sc: *Scope) void {
+            for (sc.children.items) |cid| {
+                const c = s.get(cid) orelse continue;
+                if (isEnded(c)) s.destroy(c) else c.orphan = true;
+            }
+            sc.children.deinit(s.gpa);
+        }
+
+        /// On the main stack: the defers of `sc`, last first; each is dropped after.
+        fn runDefers(s: *Self, t: *Task, sc: *Scope) void {
+            while (sc.defers.pop()) |d| {
+                if (s.run_defer) |f| f(t, d);
+                R.decref(d.f);
+            }
+        }
+
+        /// On the main stack, for a task that will not run again: every scope from
+        /// the innermost, its children canceled and detached, its defers run.
+        fn dropScopes(s: *Self, t: *Task) void {
+            while (t.scopes.pop()) |sc0| {
+                var sc = sc0;
+                for (sc.children.items) |cid| s.cancel(cid, "parent crashed");
+                s.releaseChildren(&sc);
+                s.runDefers(t, &sc);
+                sc.defers.deinit(s.gpa);
+            }
+        }
+
+        /// From a task: add a defer (owned) to its innermost scope.
+        pub fn addDefer(s: *Self, d: Defer) void {
+            const me = s.current orelse guard.fatal("a defer on the main stack");
+            s.innermost(me).defers.append(s.gpa, d) catch oom();
+        }
+
+        fn addJoiner(s: *Self, t: *Task, id: TaskId, seq: u32) void {
+            for (t.joiners.items) |*j| if (j.id == id) {
+                j.seq = seq;
+                return;
+            };
+            t.joiners.append(s.gpa, .{ .id = id, .seq = seq }) catch oom();
+        }
+
         // ------------------------------------------------------------ API
 
-        /// A new task, runnable. From a task it is a child of that task; from the
-        /// main stack it has no parent (its owner calls `release`). The body is owned.
+        /// A new task, runnable. From a task it is a child of that task's innermost
+        /// scope; from the main stack it has no parent (its owner calls `release`).
+        /// The body is owned.
         pub fn spawn(s: *Self, body: Body) TaskId {
+            return s.spawnInfo(body, null);
+        }
+
+        pub fn spawnInfo(s: *Self, body: Body, info: ?*anyopaque) TaskId {
             const parent = if (s.current) |c| c else null;
             const t = s.alloc(body, if (parent) |p| p.id else null);
-            if (parent) |p| p.children.append(s.gpa, t.id) catch oom();
+            t.info = info;
+            if (parent) |p| s.innermost(p).children.append(s.gpa, t.id) catch oom();
             s.stats.spawned += 1;
             s.pushRunnable(t);
             return t.id;
@@ -237,7 +425,8 @@ pub fn Sched(comptime R: type) type {
             return t.id;
         }
 
-        /// Wait (on a task) until `id` ends.
+        /// Wait (on a task) until `id` ends. A cancellation point: `.canceled` when
+        /// the waiter is canceled (or `id` is stale).
         pub fn join(s: *Self, id: TaskId) JoinResult {
             const me = s.current orelse guard.fatal("join on the main stack");
             while (true) {
@@ -247,10 +436,28 @@ pub fn Sched(comptime R: type) type {
                     .crashed => return .crashed,
                     .runnable, .waiting => {
                         if (t == me) guard.fatal("a task joined itself");
-                        t.joiners.append(s.gpa, me) catch oom();
-                        s.park();
+                        const seq = s.beginWait() orelse return .canceled;
+                        s.addJoiner(t, me.id, seq);
+                        if (!s.endWait()) return .canceled;
                     },
                 }
+            }
+        }
+
+        /// Wait (on a task) until one of `ids` has ended (a stale id has): its index
+        /// (0 for none). A cancellation point: null when the waiter is canceled.
+        pub fn first(s: *Self, ids: []const TaskId) ?usize {
+            const me = s.current orelse guard.fatal("first on the main stack");
+            if (ids.len == 0) return 0;
+            while (true) {
+                for (ids, 0..) |id, k| {
+                    const t = s.get(id) orelse return k;
+                    if (isEnded(t)) return k;
+                    if (t == me) guard.fatal("a task waited for itself");
+                }
+                const seq = s.beginWait() orelse return null;
+                for (ids) |id| s.addJoiner(s.get(id).?, me.id, seq);
+                if (!s.endWait()) return null;
             }
         }
 
@@ -278,12 +485,23 @@ pub fn Sched(comptime R: type) type {
         }
 
         /// Begin a wait of the running task: its token for `wakeIf`, or null when the
-        /// task is canceled (the wait gives "canceled" at once). Then `endWait`.
+        /// task is canceled (the wait gives "canceled" at once; the watchdog counts
+        /// it). Then `endWait`.
         pub fn beginWait(s: *Self) ?u32 {
             const me = s.current orelse guard.fatal("a wait on the main stack");
-            if (me.canceled) return null;
+            me.run_hosts = 0;
+            if (me.canceled) {
+                s.canceledWait(me);
+                return null;
+            }
             me.wait_seq +%= 1;
             return me.wait_seq;
+        }
+
+        /// A wait of a canceled task: the watchdog abandons it after `watch_waits`.
+        fn canceledWait(s: *Self, me: *Task) void {
+            me.canceled_waits += 1;
+            if (s.watch_waits != 0 and me.canceled_waits > s.watch_waits) guard.abandon(.watchdog);
         }
 
         /// Park until woken; false when the task was canceled.
@@ -303,7 +521,11 @@ pub fn Sched(comptime R: type) type {
         /// has budget; else the task runs again in the next turn. False when canceled.
         pub fn yieldTurn(s: *Self) bool {
             const me = s.current orelse guard.fatal("yield on the main stack");
-            if (me.canceled) return false;
+            me.run_hosts = 0;
+            if (me.canceled) {
+                s.canceledWait(me);
+                return false;
+            }
             if (s.hasBudget()) {
                 s.turn_units += 1;
                 return true;
@@ -313,30 +535,51 @@ pub fn Sched(comptime R: type) type {
             return s.endWait();
         }
 
-        /// Cancel task `id`: mark it, and end its current wait (it becomes runnable;
-        /// the wait gives "canceled"). A running or runnable task sees it at its next
-        /// wait. Joins are not cancel points yet (phase 11).
-        pub fn cancel(s: *Self, id: TaskId) void {
+        /// Cancel task `id` and its descendants (bottom-up): mark each, and end its
+        /// current wait (it becomes runnable; the wait gives "canceled"), except a
+        /// scope close's wait for its children. A running or runnable task sees it at
+        /// its next wait. `why` goes to `on_cancel` (descendants get "parent canceled").
+        pub fn cancel(s: *Self, id: TaskId, why: []const u8) void {
             const t = s.get(id) orelse return;
-            if (t.state == .done or t.state == .crashed) return;
+            if (isEnded(t) or t.canceled) return;
+            for (t.scopes.items) |sc| {
+                for (sc.children.items) |cid| s.cancel(cid, "parent canceled");
+            }
             t.canceled = true;
-            if (t.state == .waiting and t.joiners.items.len == 0 and !s.isJoining(t)) {
+            t.cancel_at = now();
+            t.cancel_hosts = 0;
+            if (s.on_cancel) |f| f(t, why);
+            if (t.state == .waiting and !t.shielded) {
                 t.wait_seq +%= 1;
                 s.pushRunnable(t);
             }
         }
 
-        fn isJoining(s: *Self, t: *Task) bool {
-            for (s.slots.items) |slot| if (slot) |o| {
-                for (o.joiners.items) |j| if (j == t) return true;
-            };
-            return false;
+        /// At each host entry on a task (hosted functions): the watchdog (R15) and
+        /// the busy detector. May abandon the running task (before any host state is
+        /// touched, as the canary).
+        pub fn hostTick(s: *Self) void {
+            const me = s.current orelse return;
+            if (!me.canceled) {
+                me.run_hosts += 1;
+                const busy = if (s.budget_units != 0)
+                    s.busy_hosts != 0 and me.run_hosts > s.busy_hosts
+                else
+                    s.busy_ns != 0 and now() -| me.run_start > s.busy_ns;
+                if (busy) s.cancel(me.id, "watchdog: runs without a wait");
+                return;
+            }
+            me.cancel_hosts += 1;
+            const over = if (s.budget_units != 0)
+                s.watch_hosts != 0 and me.cancel_hosts > s.watch_hosts
+            else
+                s.watch_ns != 0 and now() -| me.cancel_at > s.watch_ns;
+            if (over) guard.abandon(.watchdog);
         }
 
         /// From a task: run `f(ctx)` on the main stack now, then go on. Not a wait
         /// (no cancel point, the turn goes on). For host code that must not run on a
-        /// fiber: a model write and the engine refresh (a crash there is fatal, not an
-        /// abandoned task). On the main stack it just calls `f`.
+        /// fiber (the engine refresh, defers). On the main stack it just calls `f`.
         pub fn callOnMain(s: *Self, f: *const fn (ctx: *anyopaque) void, ctx: *anyopaque) void {
             const me = s.current orelse return f(ctx);
             s.main_call = .{ .f = f, .ctx = ctx };
@@ -463,10 +706,7 @@ pub fn Sched(comptime R: type) type {
         pub fn release(s: *Self, id: TaskId) void {
             const t = s.get(id) orelse return;
             switch (t.state) {
-                .done, .crashed => {
-                    s.endScope(t);
-                    s.destroy(t);
-                },
+                .done, .crashed => s.destroy(t),
                 .runnable, .waiting => t.orphan = true,
             }
         }
@@ -557,6 +797,11 @@ pub fn Sched(comptime R: type) type {
                 const stack = s.pool.acquire() catch {
                     // No address space for a stack: the task crashes without running.
                     t.why = .no_stack;
+                    s.stats.abandoned += 1;
+                    if (t.body) |b| {
+                        t.body = null;
+                        dropBody(b);
+                    }
                     s.finish(t, .crashed);
                     s.ended(t);
                     return;
@@ -566,6 +811,8 @@ pub fn Sched(comptime R: type) type {
             }
             s.current = t;
             s.stats.resumes += 1;
+            t.run_hosts = 0;
+            if (s.busy_ns != 0) t.run_start = now();
             guard.enterFiber(t.f.stack);
             fiber.switchTo(&s.main_ctx, &t.f.ctx);
             guard.leaveFiber();
@@ -582,42 +829,44 @@ pub fn Sched(comptime R: type) type {
                 guard.leaveFiber();
                 s.current = null;
             }
-            if (t.state == .done or t.state == .crashed) s.ended(t);
+            if (isEnded(t)) s.ended(t);
         }
 
-        /// Back on the main stack after `t` ended: give its stack back, end its scope,
-        /// and release it if nobody can join it any more.
+        /// Back on the main stack after `t` ended: give its stack back, tear down
+        /// what is left of its scopes (an abandoned task), tell the host, release it
+        /// if nobody can join it any more, and (R14) abandon its parent.
         fn ended(s: *Self, t: *Task) void {
             if (t.has_stack) {
                 if (s.measure_depth) s.stats.deepest = @max(s.stats.deepest, t.f.stack.residentDepth());
                 s.pool.release(t.f.stack);
                 t.has_stack = false;
             }
-            s.endScope(t);
+            s.dropScopes(t);
             if (s.on_end) |f| f(t);
-            const parent_gone = if (t.parent) |p| s.get(p) == null else false;
+            const pid = t.parent;
+            const propagate = s.propagate_crash and t.state == .crashed and t.why != .watchdog;
+            const parent_gone = if (pid) |p| s.get(p) == null else false;
             if (t.orphan or parent_gone) s.destroy(t);
+            if (propagate) if (pid) |p| if (s.get(p)) |pt| if (!isEnded(pt)) s.abandonParked(pt, .child_crashed);
         }
 
-        /// Release the finished children of `t`; detach the others.
-        fn endScope(s: *Self, t: *Task) void {
-            for (t.children.items) |cid| {
-                const c = s.get(cid) orelse continue;
-                switch (c.state) {
-                    .done, .crashed => {
-                        s.endScope(c);
-                        s.destroy(c);
-                    },
-                    .runnable, .waiting => c.orphan = true,
-                }
+        /// Abandon a task that is not running (parked or runnable): it never runs
+        /// again; its joiners wake; `ended` does the rest.
+        fn abandonParked(s: *Self, t: *Task, why: guard.Reason) void {
+            t.why = why;
+            s.stats.abandoned += 1;
+            if (t.body) |b| {
+                t.body = null;
+                dropBody(b);
             }
-            t.children.clearRetainingCapacity();
+            s.finish(t, .crashed);
+            s.ended(t);
         }
 
         /// Mark `t` ended and wake its joiners (in the order they joined).
         fn finish(s: *Self, t: *Task, st: State) void {
             t.state = st;
-            for (t.joiners.items) |j| if (j.state == .waiting) s.pushRunnable(j);
+            for (t.joiners.items) |j| s.wakeIf(j.id, j.seq);
             t.joiners.clearRetainingCapacity();
         }
 
@@ -643,6 +892,8 @@ pub fn Sched(comptime R: type) type {
                     t.body = null;
                 },
             }
+            // The body's scope (and any left open) ends before the task does.
+            while (t.scopes.items.len > 0) s.closeTop(t);
             s.finish(t, .done);
             fiber.switchTo(&t.f.ctx, &s.main_ctx);
             unreachable;
@@ -650,12 +901,15 @@ pub fn Sched(comptime R: type) type {
 
         /// Leave the running task for good. No frame on its stack runs again, so
         /// nothing unwinds; the spawn closure goes (the dead frames borrowed it), the
-        /// heap that the dead frames held leaks (a bug path).
+        /// heap that the dead frames held leaks (a bug path). Its scopes are torn
+        /// down on the main stack (`ended`).
         fn abandonHook(why: guard.Reason) noreturn {
             const s = instance.?;
             const t = s.current.?;
             t.why = why;
+            t.shielded = false;
             s.stats.abandoned += 1;
+            if (why == .watchdog) s.stats.watchdog += 1;
             if (t.body) |b| {
                 t.body = null;
                 dropBody(b);
@@ -867,7 +1121,7 @@ test "cancel ends the current wait, and every later wait gives canceled at once"
     _ = sched.turn();
     try testing.expectEqualStrings("a", trace.items);
     try testing.expect(sched.nextDeadline() != null);
-    sched.cancel(id);
+    sched.cancel(id, "test");
     _ = sched.turn();
     try testing.expectEqualStrings("aABC", trace.items);
     // Detached: released when it ended; its timer is stale.
@@ -961,4 +1215,158 @@ test "callOnMain runs host code on the main stack and returns to the task" {
     try testing.expect(on_main);
     try testing.expectEqualStrings("xy", trace.items);
     try testing.expectEqual(@as(usize, 0), sched.live());
+}
+
+// ---------------------------------------------------------------- phase 11
+
+var defers_run: std.ArrayList(u32) = .empty;
+fn recordDefer(_: *S.Task, d: S.Defer) void {
+    defers_run.append(testing.allocator, d.tag) catch @panic("oom");
+}
+fn fakeDefer(tag: u32) S.Defer {
+    return .{ .tag = tag, .f = Fake.make(&noop) };
+}
+
+fn longSleeper(_: *anyopaque) void {
+    note('l');
+    if (!sched.sleepFor(1000)) note('L');
+    // A canceled task still runs its defer (added before the wait).
+}
+fn scopeRoot(_: *anyopaque) void {
+    sched.addDefer(fakeDefer(1));
+    const id = sched.scopeOpen();
+    sched.addDefer(fakeDefer(2));
+    sched.addDefer(fakeDefer(3));
+    const a = sched.spawn(.{ .native = .{ .run = &longSleeper, .ctx = undefined } });
+    _ = sched.yieldTurn();
+    note('c');
+    _ = sched.scopeClose(id);
+    // The child ended before the close returned and was released.
+    note(if (sched.get(a) == null) 'r' else 'R');
+}
+
+test "scope close cancels a running child, waits for it, runs its defers last first" {
+    sched.init(testing.allocator, .{ .stack_size = 256 * 1024, .guard_size = 64 * 1024 });
+    defer sched.deinit();
+    sched.clock = &virtualNow;
+    vclock = 0;
+    sched.run_defer = &recordDefer;
+    defer sched.run_defer = null;
+    trace = .empty;
+    defer trace.deinit(testing.allocator);
+    defers_run = .empty;
+    defer defers_run.deinit(testing.allocator);
+    _ = sched.spawnDetached(.{ .native = .{ .run = &scopeRoot, .ctx = undefined } }, null);
+    for (0..4) |_| _ = sched.turn();
+    // The yield returns at once (budget left): the child starts at the close.
+    try testing.expectEqualStrings("clLr", trace.items);
+    try testing.expectEqualSlices(u32, &.{ 3, 2, 1 }, defers_run.items);
+    try testing.expectEqual(@as(usize, 0), sched.live());
+    try testing.expectEqual(@as(isize, 0), Fake.live);
+}
+
+fn firstRoot(ctx: *anyopaque) void {
+    const out: *[3]usize = @ptrCast(@alignCast(ctx));
+    var tags = [2]u8{ 'a', 'b' };
+    const slow = sched.spawn(.{ .native = .{ .run = &sleeperTag, .ctx = &tags[0] } });
+    const fast = sched.spawn(.{ .native = .{ .run = &resultNote, .ctx = &tags[1] } });
+    out[0] = sched.first(&.{ slow, fast }).?;
+    // Canceled while waiting: first and join give canceled at once.
+    out[1] = if (sched.first(&.{slow})) |k| k else 99;
+    // The canceled child has ended by now: join gives its end, no wait.
+    out[2] = @intFromEnum(sched.join(slow));
+}
+fn resultNote(ctx: *anyopaque) void {
+    note(@as(*u8, @ptrCast(ctx)).*);
+}
+
+test "first gives the first child to end; join and first are cancellation points" {
+    sched.init(testing.allocator, .{ .stack_size = 256 * 1024, .guard_size = 64 * 1024 });
+    defer sched.deinit();
+    sched.clock = &virtualNow;
+    vclock = 0;
+    trace = .empty;
+    defer trace.deinit(testing.allocator);
+    var out: [3]usize = undefined;
+    const id = sched.spawnDetached(.{ .native = .{ .run = &firstRoot, .ctx = &out } }, null);
+    _ = sched.turn();
+    _ = sched.turn();
+    try testing.expectEqual(@as(usize, 1), out[0]);
+    sched.cancel(id, "test");
+    for (0..3) |_| _ = sched.turn();
+    try testing.expectEqual(@as(usize, 99), out[1]);
+    try testing.expectEqual(@intFromEnum(JoinResult.done), out[2]);
+    // The root's scope canceled the sleeper and waited for it.
+    try testing.expectEqual(@as(usize, 0), sched.live());
+}
+
+fn crashChild(_: *anyopaque) void {
+    _ = sched.sleepFor(5);
+    note('x');
+    guard.abandon(.crash);
+}
+fn crashMid(_: *anyopaque) void {
+    sched.addDefer(fakeDefer(7));
+    const c = sched.spawn(.{ .native = .{ .run = &crashChild, .ctx = undefined } });
+    var t: u8 = 's';
+    _ = sched.spawn(.{ .native = .{ .run = &sleeperTag, .ctx = &t } });
+    _ = sched.join(c);
+    note('M'); // never: abandoned with its child
+}
+fn crashTop(_: *anyopaque) void {
+    const m = sched.spawn(.{ .native = .{ .run = &crashMid, .ctx = undefined } });
+    _ = sched.join(m);
+    note('T'); // never
+}
+fn bystander(_: *anyopaque) void {
+    _ = sched.sleepFor(20);
+    note('v');
+}
+
+test "R14: a crash abandons its ancestors up to the root; siblings are canceled, defers run, other trees go on" {
+    sched.init(testing.allocator, .{ .stack_size = 256 * 1024, .guard_size = 64 * 1024 });
+    defer sched.deinit();
+    sched.clock = &virtualNow;
+    vclock = 0;
+    sched.propagate_crash = true;
+    sched.run_defer = &recordDefer;
+    defer sched.run_defer = null;
+    trace = .empty;
+    defer trace.deinit(testing.allocator);
+    defers_run = .empty;
+    defer defers_run.deinit(testing.allocator);
+    _ = sched.spawnDetached(.{ .native = .{ .run = &crashTop, .ctx = undefined } }, null);
+    _ = sched.spawnDetached(.{ .native = .{ .run = &bystander, .ctx = undefined } }, null);
+    _ = sched.turn();
+    vclock = 5;
+    _ = sched.turn();
+    _ = sched.turn();
+    vclock = 20;
+    _ = sched.turn();
+    _ = sched.turn();
+    // x: the crash; the sleeping sibling (tag 's') was canceled and ended quietly
+    // (its note comes after its sleep, so it prints 's'); v: the other tree.
+    try testing.expectEqualStrings("xsv", trace.items);
+    try testing.expectEqualSlices(u32, &.{7}, defers_run.items);
+    try testing.expectEqual(@as(usize, 3), sched.stats.abandoned);
+    try testing.expectEqual(@as(usize, 0), sched.live());
+    try testing.expectEqual(@as(usize, 0), sched.pool.in_use);
+    try testing.expectEqual(@as(isize, 0), Fake.live);
+}
+
+fn stubborn(_: *anyopaque) void {
+    while (true) _ = sched.yieldTurn(); // swallows "canceled"
+}
+
+test "R15: the watchdog abandons a canceled task that keeps waiting" {
+    sched.init(testing.allocator, .{ .stack_size = 256 * 1024, .guard_size = 64 * 1024 });
+    defer sched.deinit();
+    sched.budget_units = 4;
+    const id = sched.spawnDetached(.{ .native = .{ .run = &stubborn, .ctx = undefined } }, null);
+    for (0..3) |_| _ = sched.turn();
+    try testing.expect(sched.get(id) != null);
+    sched.cancel(id, "test");
+    _ = sched.turn();
+    try testing.expectEqual(@as(usize, 0), sched.live());
+    try testing.expectEqual(@as(usize, 1), sched.stats.watchdog);
 }

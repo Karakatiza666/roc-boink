@@ -49,7 +49,8 @@ pub const Style = struct {
     opacity: f32 = 100,
     font: ?[]const u8 = null,
     font_size: ?f32 = null,
-    bold: bool = false,
+    /// null: inherited; `weight` sets it either way.
+    bold: ?bool = null,
     italic: bool = false,
     wrap: Wrap = .ellipsis,
     selectable: bool = false,
@@ -322,6 +323,8 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
         }.f },
         .{ "font", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
+                // DVUI keeps a family name in a fixed array (`Font.NAME_MAX_LEN`).
+                if (v.len == 0 or v.len >= 50) return null;
                 s.font = v;
                 return L;
             }
@@ -449,7 +452,8 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
         }.f },
         .{ "font_face", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
-                if (std.mem.indexOfScalar(u8, v, '\t') == null) return null;
+                const tab = std.mem.indexOfScalar(u8, v, '\t') orelse return null;
+                if (tab == 0 or tab >= 50 or tab + 1 == v.len) return null;
                 s.font_face = v;
                 return L;
             }
@@ -508,8 +512,42 @@ test "sizes, colors, pad, state props" {
     try tt.expectEqual(Result{ .ok = L }, apply(&s, "theme", "text=#000000ff;surface=@x"));
     try tt.expectEqual(Result.bad, apply(&s, "theme", "text=black"));
     _ = apply(&s, "weight", "700");
-    try tt.expect(s.bold);
+    try tt.expect(s.bold.?);
+    try tt.expectEqual(Result.bad, apply(&s, "font", ""));
+    try tt.expectEqual(Result.bad, apply(&s, "font_face", "Hack"));
+    try tt.expectEqual(Result.bad, apply(&s, "opacity", "150"));
     try tt.expectEqual(Result.bad, apply(&s, "italic", "yes"));
     _ = apply(&s, "anchor", "1 0.5");
     try tt.expectEqual([2]f32{ 1, 0.5 }, s.anchor.?);
+}
+
+test "every prop name of packages/dvui/Dvui.roc has a parser" {
+    // The names `Static(..)`/`Hole(..)` use in Dvui.roc, each with a value as Dvui.roc
+    // writes it (phase 9). The live widget state names are the tree's, not the style's.
+    const cases = [_][2][]const u8{
+        .{ "align", "center" },          .{ "align_self", "stretch" },  .{ "anchor", "0.5 1" },
+        .{ "autofocus", "" },            .{ "axis", "xy" },             .{ "bg", "@surface" },
+        .{ "border", "2 #000000ff" },    .{ "class", "a b" },           .{ "cols", "3" },
+        .{ "equal", "" },                .{ "fg", "#010203ff" },        .{ "font", "Vera Sans" },
+        .{ "font_face", "Hack\thack/Hack-Regular.ttf" }, .{ "font_size", "14" }, .{ "gap", "4" },
+        .{ "height", "fit" },            .{ "id", "x" },                .{ "italic", "" },
+        .{ "justify", "evenly" },        .{ "key", "pt" },              .{ "max", "99" },
+        .{ "max_height", "10" },         .{ "max_width", "10" },        .{ "min", "18" },
+        .{ "min_height", "10" },         .{ "min_size", "320 240" },    .{ "min_width", "10" },
+        .{ "name", "check" },            .{ "opacity", "50" },          .{ "pad", "1 2 3 4" },
+        .{ "password", "" },             .{ "placeholder", "p" },       .{ "radius", "6" },
+        .{ "selectable", "" },           .{ "shadow", "-1 2 3 #00000050" }, .{ "size", "640 480" },
+        .{ "src", "a.png" },             .{ "step", "1" },              .{ "tab_index", "0" },
+        .{ "theme", "text=#000000ff;accent=@primary" }, .{ "title", "T" }, .{ "tooltip", "t" },
+        .{ "weight", "400" },            .{ "width", "120" },           .{ "wrap", "words" },
+        .{ "hover:bg", "@primary" },     .{ "pressed:fg", "#ffffffff" }, .{ "focused:border", "2 @focus" },
+    };
+    for (cases) |c| {
+        var s = Style{};
+        tt.expect(apply(&s, c[0], c[1]) != .unknown and apply(&s, c[0], c[1]) != .bad) catch |e| {
+            std.debug.print("prop {s}=\"{s}\" does not parse\n", .{ c[0], c[1] });
+            return e;
+        };
+    }
+    for ([_][]const u8{ "value", "selected", "checked", "disabled" }) |n| try tt.expect(isState(n));
 }

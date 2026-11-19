@@ -1,0 +1,36 @@
+theme dark=false fill=#fafafaff text=#141414ff border=#999999ff focus=#2864dcff control=#e0e0e0ff highlight=#2864dcff err=#e01b24ff control_text=-
+n1 window
+n2 column#page pad=4,4,4,4
+n3 row#nav
+n4 button#go_column radius=5 pad=4,2,4,2
+n5 text "column"
+n6 button#go_row radius=5 pad=4,2,4,2
+n7 text "row"
+n8 button#go_flow radius=5 pad=4,2,4,2
+n9 text "flow"
+n10 button#go_stack radius=5 pad=4,2,4,2
+n11 text "stack"
+n12 button#go_grid radius=5 pad=4,2,4,2
+n13 text "grid"
+n14 button#go_text radius=5 pad=4,2,4,2
+n15 text "text"
+n16 button#go_style radius=5 pad=4,2,4,2
+n17 text "style"
+n18 button#go_bad radius=5 pad=4,2,4,2
+n19 text "bad"
+n20 separator bg=#999999ff
+n22 column#col border=2:#000000ff pad=8,8,8,8
+n23 label#bb border=1:#0000ffff pad=4,4,4,4
+n25 row#fillrow bg=#dcf0dcff
+n26 label#end
+n28 label#stretch bg=#f0dcdcff
+n30 column#centered bg=#e6e6e6ff
+n31 label#c1 bg=#e8e8f0ff
+n33 label#c2 bg=#e8e8f0ff
+n35 label#minw
+n37 label#maxw
+n39 label#padeach pad=1,2,3,4
+n41 row#spaced
+n42 label#s1 bg=#e8e8f0ff
+n44 spacer
+n45 label#s2 bg=#e8e8f0ff

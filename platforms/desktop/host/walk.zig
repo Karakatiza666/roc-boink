@@ -1,9 +1,9 @@
 //! The DVUI walk and the dispatch of the desktop host (docs/gpu/DESIGN.md 6.10, 6.11;
-//! round2-ui.md 3 and 5; phase 8). Once per frame, between `Window.begin` and
-//! `Window.end`, `walk` turns the retained tree (`tree.zig`) into DVUI calls, one call
-//! site per node kind. It never runs Roc and never changes the tree's structure: it
-//! reads cells and writes only host-only state (`hovered`, the `edit` buffer through
-//! DVUI, the dirty flags, which it clears).
+//! round2-ui.md 2, 3 and 5; phases 8 and 9). Once per frame, between `Window.begin`
+//! and `Window.end`, `walk` turns the retained tree (`tree.zig`) into DVUI calls, one
+//! call site per node kind. It never runs Roc and never changes the tree's structure:
+//! it reads cells and writes only host-only state (`hovered`, `pressed`, `focused`,
+//! the `edit` buffer through DVUI, the dirty flags, which it clears).
 //!
 //! - **Widget identity.** Every widget gets `id_extra = gen << 32 | handle` (a keyed
 //!   move keeps DVUI's caret and focus, a reused handle gets fresh state) and the DVUI
@@ -15,18 +15,29 @@
 //!   At most one `input` per entry per frame (the walk visits it once).
 //! - **Innermost wins.** A clickable container asks `dvui.clicked` after its children,
 //!   so a button inside a clickable row takes the press.
-//! - **Disabled** (`disabled_of`): DVUI has none; the host grays a button, takes the
-//!   widget out of the tab order and drops its results.
+//! - **Disabled** (`disabled_of`): DVUI has none; the host grays the widget (a button
+//!   by DVUI's `grayed`, others at half alpha), takes it out of the tab order and
+//!   drops its results.
 //! - **Text entry sync** (6.11, `syncValue`): the entry edits the node's `edit` buffer;
 //!   a changed `value` cell is spliced in before `processEvents` (common prefix and
 //!   suffix kept, caret mapped), and the splice is never echoed as `input`.
 //!
-//! v1 kinds (phase 8): window, column, row, text, label, button, text_input
-//! (text_area), checkbox, spacer, separator, scroll (no culling), slider and select
-//! (drawn; the scripts drive them by synthetic results), with gap, align, Px/Fill,
-//! padding, colors (tokens from the window's `theme`), border, radius, font size,
-//! weight and `hover:bg`. `flow`, `stack`, `grid` and unknown tags walk as a column;
-//! `image` and `icon` draw nothing yet (phases 9 and 15).
+//! Layout (phase 9, round2-ui.md 2.2): DVUI lays out; the host turns props into
+//! `dvui.Options` (`options`) and does five things itself: `gap` (a margin before each
+//! child but the first; in an `equal` box or a `grid` row the gap is split so that
+//! every child gets the same content width), `justify` (expanding spacers, skipped
+//! when a child is `Fill` on the main axis), `grid` (a column of horizontal
+//! `equal_space` rows, the last row padded with empty cells), border-box sizes
+//! (`Px`, min and max minus padding and border) and zero default margins. `flow` is
+//! DVUI's `FlexBoxWidget` (gap by `border_collapse`), `stack` its `OverlayWidget`
+//! (children placed by `anchor`).
+//!
+//! Styling (round2-ui.md 3.3): colors are tokens or rgba; tokens resolve against the
+//! window's `theme` (parsed once per walk of the window), then against the well-known
+//! fields of the DVUI theme. The first window's tokens also become the DVUI theme
+//! (`buildTheme`), so built-in widgets match. `hover:`/`pressed:`/`focused:` props:
+//! containers use last frame's host state (focus means focus within); buttons use
+//! DVUI's hover/press colors and their own focus; entries use last frame's focus.
 const std = @import("std");
 const dvui = @import("dvui");
 const tree_mod = @import("tree.zig");
@@ -35,6 +46,7 @@ const props = @import("props.zig");
 const Tree = tree_mod.Tree;
 const Node = tree_mod.Node;
 const NONE = tree_mod.NONE;
+const Allocator = std.mem.Allocator;
 
 /// A widget result, run after the walk.
 pub const Record = struct {
@@ -63,18 +75,159 @@ pub const Stats = struct {
     disabled: u64 = 0,
     /// Value splices into an entry buffer (6.11).
     splices: u64 = 0,
+    /// DVUI themes built from window tokens (`dvui.themeSet`).
+    themes: u64 = 0,
 };
+
+/// A theme token and its color.
+pub const Token = struct { name: []const u8, color: dvui.Color };
+
+/// What the node's widget was, for the test driver (`track`): DVUI's copy of the
+/// widget data at register (`Options.data_out`, frame arena) and the alpha in effect.
+pub const Seen = struct { wd: *dvui.WidgetData, alpha: f32 };
+
+const Parent = enum { box, flow, stack };
 
 const Ctx = struct {
     dir: dvui.enums.Direction = .vertical,
+    parent: Parent = .box,
     align_items: props.Align = .start,
-    /// The gap before this child (0 for the first).
-    lead: f32 = 0,
+    /// This child's margin (the gap, from its parent).
+    margin: dvui.Rect = .{},
     fg: ?dvui.Color = null,
     font: ?dvui.Font = null,
-    /// The nearest window's `theme` (`name=#rrggbbaa;...`).
-    theme: []const u8 = "",
+    /// The nearest window's theme tokens (frame arena).
+    tokens: []const Token = &.{},
 };
+
+/// A container's style for its current state (last frame's hover, focus and press).
+const State = struct { bg: ?dvui.Color = null, fg: ?dvui.Color = null, border: ?props.Border = null };
+
+fn rgba(v: [4]u8) dvui.Color {
+    return .{ .r = v[0], .g = v[1], .b = v[2], .a = v[3] };
+}
+
+/// The DVUI theme field of a well-known token (round2-ui.md 3.3), or null.
+pub fn wellKnown(th: *const dvui.Theme, name: []const u8) ?dvui.Color {
+    const eq = std.mem.eql;
+    if (eq(u8, name, "surface")) return th.fill;
+    if (eq(u8, name, "text")) return th.text;
+    if (eq(u8, name, "border")) return th.border;
+    if (eq(u8, name, "primary")) return th.highlight.fill orelse th.focus;
+    if (eq(u8, name, "control")) return th.control.fill orelse th.fill;
+    if (eq(u8, name, "control_text")) return th.control.text orelse th.text;
+    if (eq(u8, name, "danger")) return th.err.fill;
+    if (eq(u8, name, "focus")) return th.focus;
+    if (eq(u8, name, "selection")) return th.text_select;
+    return null;
+}
+
+/// Parse a `theme` value (`name=#rrggbbaa;name=@other`, already checked by props.zig).
+/// A token value is the color of an rgba entry of the same theme with that name, else
+/// a well-known token of `base`; an unresolvable entry is left out.
+pub fn parseTheme(a: Allocator, src: []const u8, base: *const dvui.Theme) []Token {
+    const Raw = struct { name: []const u8, c: props.Color };
+    var raw: std.ArrayList(Raw) = .empty;
+    var it = std.mem.splitScalar(u8, src, ';');
+    while (it.next()) |entry| {
+        const eq = std.mem.indexOfScalar(u8, entry, '=') orelse continue;
+        const c = props.color(entry[eq + 1 ..]) orelse continue;
+        raw.append(a, .{ .name = entry[0..eq], .c = c }) catch oom();
+    }
+    var out: std.ArrayList(Token) = .empty;
+    for (raw.items) |r| {
+        const c: ?dvui.Color = switch (r.c) {
+            .none => null,
+            .rgba => |v| rgba(v),
+            .token => |ref| blk: {
+                for (raw.items) |o| if (o.c == .rgba and std.mem.eql(u8, o.name, ref)) break :blk rgba(o.c.rgba);
+                break :blk wellKnown(base, ref);
+            },
+        };
+        if (c) |cc| out.append(a, .{ .name = r.name, .color = cc }) catch oom();
+    }
+    return out.items;
+}
+
+/// `base` with the well-known tokens of a window applied (round2-ui.md 3.3). Derived
+/// hover and press colors of a changed fill are cleared, so DVUI derives them again.
+pub fn buildTheme(base: *const dvui.Theme, toks: []const Token) dvui.Theme {
+    var t = base.*;
+    var has_focus = false;
+    for (toks) |k| has_focus = has_focus or std.mem.eql(u8, k.name, "focus");
+    for (toks) |k| {
+        const eq = std.mem.eql;
+        const c = k.color;
+        if (eq(u8, k.name, "surface")) {
+            t.fill = c;
+            t.fill_hover = null;
+            t.fill_press = null;
+            t.window.fill = c;
+            t.window.fill_hover = null;
+            t.window.fill_press = null;
+            const lum = (0.299 * @as(f32, @floatFromInt(c.r)) + 0.587 * @as(f32, @floatFromInt(c.g)) + 0.114 * @as(f32, @floatFromInt(c.b))) / 255.0;
+            t.dark = lum < 0.5;
+        } else if (eq(u8, k.name, "text")) {
+            t.text = c;
+            t.text_hover = null;
+            t.text_press = null;
+        } else if (eq(u8, k.name, "border")) {
+            t.border = c;
+        } else if (eq(u8, k.name, "primary")) {
+            t.highlight.fill = c;
+            t.highlight.fill_hover = null;
+            t.highlight.fill_press = null;
+            if (!has_focus) t.focus = c;
+        } else if (eq(u8, k.name, "control")) {
+            t.control.fill = c;
+            t.control.fill_hover = null;
+            t.control.fill_press = null;
+        } else if (eq(u8, k.name, "control_text")) {
+            t.control.text = c;
+            t.control.text_hover = null;
+            t.control.text_press = null;
+        } else if (eq(u8, k.name, "danger")) {
+            t.err.fill = c;
+            t.err.fill_hover = null;
+            t.err.fill_press = null;
+        } else if (eq(u8, k.name, "focus")) {
+            t.focus = c;
+        } else if (eq(u8, k.name, "selection")) {
+            t.text_select = c;
+        }
+    }
+    return t;
+}
+
+fn oom() noreturn {
+    @panic("walk: out of memory");
+}
+
+/// A whole file, or null (a font file of `font_face`; read once).
+fn readFile(gpa: Allocator, path: []const u8) ?[]u8 {
+    const linux = std.os.linux;
+    const z = gpa.dupeSentinel(u8, path, 0) catch return null;
+    defer gpa.free(z);
+    const rc = linux.open(z, .{ .ACCMODE = .RDONLY }, 0);
+    if (@as(isize, @bitCast(rc)) < 0) return null;
+    const fd: i32 = @intCast(rc);
+    defer _ = linux.close(fd);
+    var buf: std.ArrayList(u8) = .empty;
+    var chunk: [16384]u8 = undefined;
+    while (true) {
+        const n = linux.read(fd, &chunk, chunk.len);
+        if (@as(isize, @bitCast(n)) < 0) {
+            buf.deinit(gpa);
+            return null;
+        }
+        if (n == 0) break;
+        buf.appendSlice(gpa, chunk[0..n]) catch {
+            buf.deinit(gpa);
+            return null;
+        };
+    }
+    return buf.toOwnedSlice(gpa) catch null;
+}
 
 pub const Walker = struct {
     gpa: std.mem.Allocator,
@@ -89,6 +242,18 @@ pub const Walker = struct {
     calls: u32 = 0,
     /// The (node, event) of each record run since `clearLog`.
     ran: std.ArrayList(struct { u32, []const u8 }) = .empty,
+    /// Keep each walked node's widget data (`seen`) for rect and style goldens.
+    track: bool = false,
+    /// The last walk's widgets by node (`track`); valid until the next walk.
+    seen: std.AutoHashMapUnmanaged(u32, Seen) = .empty,
+    /// The DVUI theme before any window tokens were applied.
+    base_theme: ?dvui.Theme = null,
+    /// The `theme` value the DVUI theme was built from.
+    theme_src: std.ArrayList(u8) = .empty,
+    /// `font_face` families loaded (or tried) so far, gpa-owned.
+    fonts: std.ArrayList([]u8) = .empty,
+    /// A focusable widget below the container being walked has the focus.
+    saw_focus: bool = false,
 
     pub fn init(gpa: std.mem.Allocator, tree: *Tree) Walker {
         return .{ .gpa = gpa, .tree = tree, .arena = .init(gpa) };
@@ -100,6 +265,10 @@ pub const Walker = struct {
         w.synthetic.deinit(w.gpa);
         w.log.deinit(w.gpa);
         w.ran.deinit(w.gpa);
+        w.seen.deinit(w.gpa);
+        w.theme_src.deinit(w.gpa);
+        for (w.fonts.items) |f| w.gpa.free(f);
+        w.fonts.deinit(w.gpa);
         w.arena.deinit();
     }
 
@@ -107,10 +276,6 @@ pub const Walker = struct {
         w.log.clearRetainingCapacity();
         w.ran.clearRetainingCapacity();
         w.calls = 0;
-    }
-
-    fn oom() noreturn {
-        @panic("walk: out of memory");
     }
 
     fn node(w: *Walker, h: u32) *Node {
@@ -129,7 +294,10 @@ pub const Walker = struct {
     pub fn walk(w: *Walker) void {
         _ = w.arena.reset(.retain_capacity);
         w.queue.clearRetainingCapacity();
+        w.seen.clearRetainingCapacity();
         w.stats.frames += 1;
+        w.saw_focus = false;
+        w.applyTheme();
         const root = w.node(0);
         root.dirty = .{};
         var c = root.first;
@@ -137,22 +305,51 @@ pub const Walker = struct {
         w.tree.dirty = false;
     }
 
-    fn walkChildren(w: *Walker, h: u32, ctx: Ctx) void {
-        var c = w.node(h).first;
-        var first = true;
+    /// The first window's tokens become the DVUI theme (one `themeSet` per change).
+    fn applyTheme(w: *Walker) void {
+        var src: []const u8 = "";
+        var c = w.node(0).first;
         while (c != NONE) : (c = w.node(c).next) {
-            var cc = ctx;
-            // Zero-size nodes take no gap.
-            if (first or !drawn(w.node(c).kind)) cc.lead = 0;
-            if (drawn(w.node(c).kind)) first = false;
-            w.walkNode(c, cc);
+            const n = w.node(c);
+            if (n.kind != .window) continue;
+            src = n.style.theme orelse "";
+            break;
         }
+        if (std.mem.eql(u8, src, w.theme_src.items)) return;
+        if (w.base_theme == null) w.base_theme = dvui.themeGet();
+        const base = &w.base_theme.?;
+        dvui.themeSet(buildTheme(base, parseTheme(w.arena.allocator(), src, base)));
+        w.theme_src.clearRetainingCapacity();
+        w.theme_src.appendSlice(w.gpa, src) catch oom();
+        w.stats.themes += 1;
+    }
+
+    /// `font_face` of a window: `dvui.addFont` once per family (a check line when the
+    /// file cannot be read or is not a font).
+    fn loadFont(w: *Walker, spec: []const u8) void {
+        const tab = std.mem.indexOfScalar(u8, spec, '\t') orelse return;
+        const family = spec[0..tab];
+        for (w.fonts.items) |f| if (std.mem.eql(u8, f, family)) return;
+        w.fonts.append(w.gpa, w.gpa.dupe(u8, family) catch oom()) catch oom();
+        const path = spec[tab + 1 ..];
+        const bytes = readFile(w.gpa, path) orelse return w.tree.check("<window> font_face: cannot read \"{s}\"", .{path});
+        dvui.addFont(family, bytes, w.gpa) catch {
+            w.gpa.free(bytes);
+            w.tree.check("<window> font_face: \"{s}\" is not a font", .{path});
+        };
     }
 
     fn drawn(k: tree_mod.Kind) bool {
         return switch (k) {
-            .anchor, .sub, .task, .option, .image, .icon => false,
+            .anchor, .sub, .task, .option, .image, .icon, .root => false,
             else => true,
+        };
+    }
+
+    fn focusable(k: tree_mod.Kind) bool {
+        return switch (k) {
+            .button, .text_input, .text_area, .checkbox, .slider, .select => true,
+            else => false,
         };
     }
 
@@ -197,57 +394,114 @@ pub const Walker = struct {
         w.queue.append(w.gpa, .{ .node = h, .block = hd.block, .handler = hd.index, .event = event, .data = a.dupe(u8, data) catch oom(), .line = line }) catch oom();
     }
 
-    fn resolve(c: props.Color, theme: []const u8) ?dvui.Color {
+    fn resolve(c: props.Color, toks: []const Token) ?dvui.Color {
         switch (c) {
             .none => return null,
-            .rgba => |v| return .{ .r = v[0], .g = v[1], .b = v[2], .a = v[3] },
+            .rgba => |v| return rgba(v),
             .token => |name| {
-                var it = std.mem.splitScalar(u8, theme, ';');
-                while (it.next()) |entry| {
-                    const eq = std.mem.indexOfScalar(u8, entry, '=') orelse continue;
-                    if (!std.mem.eql(u8, entry[0..eq], name)) continue;
-                    const v = props.color(entry[eq + 1 ..]) orelse return null;
-                    return switch (v) {
-                        .rgba => |x| .{ .r = x[0], .g = x[1], .b = x[2], .a = x[3] },
-                        else => null,
-                    };
-                }
-                return null; // an unthemed token: the DVUI default (phase 9 checks it)
+                for (toks) |t| if (std.mem.eql(u8, t.name, name)) return t.color;
+                // An unthemed token: the DVUI theme's well-known field, else DVUI's default.
+                return wellKnown(&dvui.currentWindow().theme, name);
             },
         }
     }
 
     fn fontOf(s: *const props.Style, ctx: Ctx) ?dvui.Font {
-        if (s.font_size == null and !s.bold and !s.italic) return ctx.font;
+        if (s.font == null and s.font_size == null and s.bold == null and !s.italic) return ctx.font;
         var f = ctx.font orelse dvui.Font.theme(.body);
+        if (s.font) |fam| f = f.withFamily(fam);
         if (s.font_size) |sz| f = f.withSize(sz);
-        if (s.bold) f = f.withWeight(.bold);
+        if (s.bold) |b| f = f.withWeight(if (b) .bold else .normal);
         if (s.italic) f = f.withStyle(.italic);
         return f;
     }
 
-    fn childCtx(n: *const Node, ctx: Ctx, dir: dvui.enums.Direction) Ctx {
+    fn hasStates(s: *const props.Style) bool {
+        inline for (.{ "hover", "pressed", "focused" }) |f| {
+            const sp = @field(s, f);
+            if (sp.bg != .none or sp.fg != .none or sp.border != null) return true;
+        }
+        return false;
+    }
+
+    /// The state colors in effect: hover, then focus, then press (the last wins).
+    fn stateOf(s: *const props.Style, hovered: bool, focused: bool, pressed: bool, toks: []const Token) State {
+        var st = State{};
+        const conds = [3]bool{ hovered, focused, pressed };
+        const sps = [3]*const props.StateProps{ &s.hover, &s.focused, &s.pressed };
+        for (conds, sps) |on, sp| {
+            if (!on) continue;
+            if (resolve(sp.bg, toks)) |c| st.bg = c;
+            if (resolve(sp.fg, toks)) |c| st.fg = c;
+            if (sp.border) |b| st.border = b;
+        }
+        return st;
+    }
+
+    /// Apply a state style. A state border of another width keeps the border box:
+    /// the content size given by the props shrinks or grows by the difference.
+    fn applyState(o: *dvui.Options, st: State, toks: []const Token, kind: tree_mod.Kind) void {
+        if (st.bg) |c| {
+            o.color_fill = .{ .color = c };
+            o.background = true;
+        }
+        if (st.fg) |c| o.color_text = .{ .color = c };
+        if (st.border) |b| {
+            const old: f32 = if (o.border) |ob| ob.x else if (widgetDefaults(kind).border) |db| db.x else 0;
+            const d = 2 * (b.px - old);
+            if (d != 0) {
+                if (o.min_size_content) |*m| m.* = .{ .w = @max(0, m.w - d), .h = @max(0, m.h - d) };
+                if (o.max_size_content) |*m| {
+                    if (m.w < dvui.max_float_safe) m.w = @max(0, m.w - d);
+                    if (m.h < dvui.max_float_safe) m.h = @max(0, m.h - d);
+                }
+            }
+            o.border = .all(b.px);
+            if (resolve(b.color, toks)) |c| o.color_border = .{ .color = c };
+        }
+    }
+
+    /// The DVUI defaults of the widget a kind draws (padding and border for border-box
+    /// sizes).
+    fn widgetDefaults(k: tree_mod.Kind) dvui.Options {
+        return switch (k) {
+            .button => dvui.ButtonWidget.defaults,
+            .text_input, .text_area => dvui.TextEntryWidget.defaults,
+            .slider => dvui.slider_defaults,
+            .checkbox => dvui.checkbox_defaults,
+            else => .{},
+        };
+    }
+
+    fn childCtx(n: *const Node, ctx: Ctx, dir: dvui.enums.Direction, fg: ?dvui.Color) Ctx {
         const s = &n.style;
         return .{
             .dir = dir,
             .align_items = s.align_items orelse .start,
-            .lead = s.gap,
-            .fg = resolve(s.fg, ctx.theme) orelse ctx.fg,
+            .fg = fg orelse resolve(s.fg, ctx.tokens) orelse ctx.fg,
             .font = fontOf(s, ctx),
-            .theme = ctx.theme,
+            .tokens = ctx.tokens,
         };
     }
 
-    /// Props to `dvui.Options`. Margins are 0 except the gap lead, so DVUI's default
-    /// widget margins never leak into the layout. Sizes are border-box.
+    /// Props to `dvui.Options` (round2-ui.md 2.2, 3.3). Margins are 0 except the gap
+    /// the parent gives (`ctx.margin`), so DVUI's default widget margins never leak
+    /// into the layout. Sizes are border-box. Text has no padding of its own.
     fn options(w: *Walker, h: u32, ctx: Ctx) dvui.Options {
         const n = w.node(h);
         const s = &n.style;
-        var o: dvui.Options = .{ .id_extra = (@as(usize, n.gen) << 32) | h, .tag = w.arenaTag(h), .margin = .{} };
-        if (ctx.lead > 0) o.margin = if (ctx.dir == .vertical) .{ .y = ctx.lead } else .{ .x = ctx.lead };
-        const bpx: f32 = if (s.border) |b| b.px else 0;
-        const frame_w = s.pad[0] + s.pad[2] + 2 * bpx;
-        const frame_h = s.pad[1] + s.pad[3] + 2 * bpx;
+        var o: dvui.Options = .{ .id_extra = (@as(usize, n.gen) << 32) | h, .tag = w.arenaTag(h), .margin = ctx.margin };
+        // The frame of the border box: this node's padding and border, else the
+        // widget's defaults (a button's padding, an entry's padding and border).
+        const dflt = widgetDefaults(n.kind);
+        const text_kind = n.kind == .text or n.kind == .label;
+        const pad_set = s.pad[0] != 0 or s.pad[1] != 0 or s.pad[2] != 0 or s.pad[3] != 0;
+        const pad: [4]f32 = if (pad_set or text_kind) s.pad else if (dflt.padding) |p| .{ p.x, p.y, p.w, p.h } else .{ 0, 0, 0, 0 };
+        const bpx: f32 = if (s.border) |b| b.px else if (dflt.border) |b| b.x else 0;
+        const frame_w = pad[0] + pad[2] + 2 * bpx;
+        const frame_h = pad[1] + pad[3] + 2 * bpx;
+        var set_w = false;
+        var set_h = false;
         var ex_h = false;
         var ex_v = false;
         var min: dvui.Size = .{};
@@ -262,6 +516,7 @@ pub const Walker = struct {
                 max.w = min.w;
                 has_min = true;
                 has_max = true;
+                set_w = true;
             },
         }
         switch (s.height) {
@@ -272,15 +527,30 @@ pub const Walker = struct {
                 max.h = min.h;
                 has_min = true;
                 has_max = true;
+                set_h = true;
             },
         }
         if (s.min[0]) |v| {
             min.w = @max(min.w, v - frame_w);
             has_min = true;
+            set_w = true;
         }
         if (s.min[1]) |v| {
             min.h = @max(min.h, v - frame_h);
             has_min = true;
+            set_h = true;
+        }
+        // `min_size_content` is both axes: keep the widget's default min (an entry's
+        // 14 Ms by one line, a slider's 20) on the axis the props leave open.
+        if (has_min and !(set_w and set_h)) {
+            const m: ?dvui.Size = if (n.kind == .text_input or n.kind == .text_area)
+                (fontOf(s, ctx) orelse dvui.Font.theme(.body)).sizeM(dvui.TextEntryWidget.defaultMWidth, 1)
+            else
+                dflt.min_size_content;
+            if (m) |mm| {
+                if (!set_w) min.w = @max(min.w, mm.w);
+                if (!set_h) min.h = @max(min.h, mm.h);
+            }
         }
         if (s.max[0]) |v| {
             max.w = @max(0, v - frame_w);
@@ -290,62 +560,82 @@ pub const Walker = struct {
             max.h = @max(0, v - frame_h);
             has_max = true;
         }
-        // The parent's cross-axis alignment (or this node's `align_self`) as gravity,
-        // or a cross-axis expand for `stretch`.
-        const g: ?f32 = switch (s.align_self orelse ctx.align_items) {
-            .start => null,
-            .center => 0.5,
-            .end => 1.0,
-            .stretch => blk: {
-                if (ctx.dir == .vertical) ex_h = true else ex_v = true;
-                break :blk null;
+        switch (ctx.parent) {
+            // The parent's cross-axis alignment (or this node's `align_self`) as gravity,
+            // or a cross-axis expand for `stretch`. Never a main-axis gravity: in a
+            // DVUI box that takes the child out of packing.
+            .box => {
+                const g: ?f32 = switch (s.align_self orelse ctx.align_items) {
+                    .start => null,
+                    .center => 0.5,
+                    .end => 1.0,
+                    .stretch => blk: {
+                        if (ctx.dir == .vertical) ex_h = true else ex_v = true;
+                        break :blk null;
+                    },
+                };
+                if (g) |gv| {
+                    if (ctx.dir == .vertical) o.gravity_x = gv else o.gravity_y = gv;
+                }
             },
-        };
-        if (g) |gv| {
-            if (ctx.dir == .vertical) o.gravity_x = gv else o.gravity_y = gv;
+            // A child of a stack sits at its anchor (default top left).
+            .stack => {
+                const a = s.anchor orelse [2]f32{ 0, 0 };
+                o.gravity_x = a[0];
+                o.gravity_y = a[1];
+            },
+            // A flow places its children itself.
+            .flow => {},
         }
         o.expand = if (ex_h and ex_v) .both else if (ex_h) .horizontal else if (ex_v) .vertical else .none;
         if (has_min) o.min_size_content = min;
         if (has_max) o.max_size_content = max;
-        if (s.pad[0] != 0 or s.pad[1] != 0 or s.pad[2] != 0 or s.pad[3] != 0) o.padding = .{ .x = s.pad[0], .y = s.pad[1], .w = s.pad[2], .h = s.pad[3] };
+        if (text_kind or pad_set) o.padding = .{ .x = s.pad[0], .y = s.pad[1], .w = s.pad[2], .h = s.pad[3] };
         if (s.border) |b| {
             o.border = .all(b.px);
-            if (resolve(b.color, ctx.theme)) |c| o.color_border = .{ .color = c };
+            if (resolve(b.color, ctx.tokens)) |c| o.color_border = .{ .color = c };
         }
         if (s.radius) |r| o.corners = .all(r);
-        if (resolve(s.bg, ctx.theme)) |c| {
+        if (resolve(s.bg, ctx.tokens)) |c| {
             o.color_fill = .{ .color = c };
             o.background = true;
         }
-        if (resolve(s.fg, ctx.theme) orelse ctx.fg) |c| o.color_text = .{ .color = c };
+        if (resolve(s.fg, ctx.tokens) orelse ctx.fg) |c| o.color_text = .{ .color = c };
         if (fontOf(s, ctx)) |f| o.font = f;
+        if (s.shadow) |sh| {
+            if (resolve(sh.color, ctx.tokens)) |c| o.box_shadow = .{ .color = c, .offset = .{ .x = sh.x, .y = sh.y }, .fade = sh.blur, .alpha = 1 };
+        }
         if (n.flags.disabled) o.tab_index = 0 else if (s.tab_index) |t| o.tab_index = t;
+        if (w.track) {
+            const wd = w.arena.allocator().create(dvui.WidgetData) catch oom();
+            o.data_out = wd;
+            w.seen.put(w.gpa, h, .{ .wd = wd, .alpha = dvui.currentWindow().alpha }) catch oom();
+        }
         return o;
     }
 
     fn walkNode(w: *Walker, h: u32, ctx: Ctx) void {
         const n = w.node(h);
         n.dirty = .{};
+        const fresh = n.flags.mounted_now;
         n.flags.mounted_now = false;
-        switch (n.kind) {
-            .anchor, .sub, .task, .option, .image, .icon => return,
-            else => {},
-        }
+        if (!drawn(n.kind)) return;
         w.stats.walked += 1;
+        // `opacity` over the node's subtree; a disabled widget other than a button
+        // (DVUI grays that one itself) at half alpha.
+        const prev_alpha: ?f32 = if (n.style.opacity < 100) dvui.alpha(n.style.opacity / 100) else null;
+        defer if (prev_alpha) |a| dvui.alphaSet(a);
+        const gray_alpha: ?f32 = if (n.flags.disabled and n.kind != .button) dvui.alpha(0.5) else null;
+        defer if (gray_alpha) |a| dvui.alphaSet(a);
         switch (n.kind) {
             .anchor, .sub, .task, .option, .image, .icon, .root => {},
             .window => {
                 var cc = ctx;
-                if (n.style.theme) |t| cc.theme = t;
-                var o = w.options(h, cc);
-                o.expand = .both;
-                var b: dvui.BoxWidget = undefined;
-                b.init(@src(), .{ .dir = .vertical }, o);
-                b.drawBackground();
-                w.walkChildren(h, childCtx(n, cc, .vertical));
-                b.deinit();
+                cc.tokens = parseTheme(w.arena.allocator(), n.style.theme orelse "", &dvui.currentWindow().theme);
+                if (n.style.font_face) |ff| w.loadFont(ff);
+                w.walkContainer(h, cc);
             },
-            .column, .row, .flow, .stack, .grid, .unknown => w.walkBox(h, ctx, if (n.kind == .row) .horizontal else .vertical),
+            .column, .row, .flow, .stack, .grid, .unknown => w.walkContainer(h, ctx),
             .scroll => {
                 const o = w.options(h, ctx);
                 const sa = dvui.scrollArea(@src(), .{
@@ -354,7 +644,7 @@ pub const Walker = struct {
                 }, o);
                 var b: dvui.BoxWidget = undefined;
                 b.init(@src(), .{ .dir = .vertical }, .{ .id_extra = h, .expand = .horizontal, .margin = .{} });
-                w.walkChildren(h, childCtx(n, ctx, .vertical));
+                w.walkSeq(h, childCtx(n, ctx, .vertical, null));
                 b.deinit();
                 sa.deinit();
             },
@@ -368,38 +658,20 @@ pub const Walker = struct {
                 o.expand = if (ctx.dir == .vertical) .horizontal else .vertical;
                 _ = dvui.separator(@src(), o);
             },
-            .text => {
-                const s = if (n.pkind == .hole_text) n.text.items else w.tree.protoOf(h).name;
-                dvui.labelNoFmt(@src(), s, .{}, w.options(h, ctx));
-            },
+            .text => w.drawText(h, if (n.pkind == .hole_text) n.text.items else w.tree.protoOf(h).name, ctx),
             .label => {
                 const s = w.joined(h);
                 w.clearBelow(h);
-                dvui.labelNoFmt(@src(), s, .{}, w.options(h, ctx));
+                w.drawText(h, s, ctx);
             },
-            .button => {
-                var o = w.options(h, ctx);
-                if (resolve(n.style.hover.bg, ctx.theme)) |c| o.color_fill_hover = .{ .color = c };
-                if (resolve(n.style.pressed.bg, ctx.theme)) |c| o.color_fill_press = .{ .color = c };
-                var bw: dvui.ButtonWidget = undefined;
-                bw.init(@src(), .{ .grayed = n.flags.disabled }, o);
-                bw.processEvents();
-                bw.drawBackground();
-                // Children (usually one text) are centered, in the button's text color.
-                var cc = childCtx(n, ctx, .horizontal);
-                cc.align_items = .center;
-                if (bw.style().color_text) |ct| cc.fg = ct.toColor();
-                w.walkChildren(h, cc);
-                bw.drawFocus();
-                const clicked = bw.clicked();
-                bw.deinit();
-                if (clicked) w.push(h, "click", "");
-            },
+            .button => w.walkButton(h, ctx),
             .checkbox => {
                 var v = n.flags.checked; // a copy: the model owns `checked`
                 const label: ?[]const u8 = if (n.first != NONE) w.joined(h) else null;
                 w.clearBelow(h);
-                if (dvui.checkbox(@src(), &v, label, w.options(h, ctx))) w.push(h, "change", if (v) "true" else "false");
+                var o = w.options(h, ctx);
+                w.widgetStates(&o, n, ctx.tokens);
+                if (dvui.checkbox(@src(), &v, label, o)) w.push(h, "change", if (v) "true" else "false");
             },
             .text_input, .text_area => w.walkEntry(h, ctx),
             .slider => {
@@ -408,7 +680,9 @@ pub const Walker = struct {
                 const hi = n.style.hi;
                 const span = hi - lo;
                 var f: f32 = if (span > 0) @floatCast(std.math.clamp((n.number - lo) / span, 0, 1)) else 0;
-                if (dvui.slider(@src(), .{ .fraction = &f }, w.options(h, ctx))) {
+                var o = w.options(h, ctx);
+                w.widgetStates(&o, n, ctx.tokens);
+                if (dvui.slider(@src(), .{ .fraction = &f }, o)) {
                     var v = lo + @as(f64, f) * span;
                     if (n.style.step) |st| if (st > 0) {
                         v = lo + @round((v - lo) / st) * st;
@@ -431,46 +705,274 @@ pub const Walker = struct {
                     entries.append(a, w.joined(c)) catch oom();
                 }
                 w.clearBelow(h);
-                if (dvui.dropdown(@src(), entries.items, .{ .choice = &choice }, .{}, w.options(h, ctx)) and choice < keys.items.len) {
+                var o = w.options(h, ctx);
+                w.widgetStates(&o, n, ctx.tokens);
+                if (dvui.dropdown(@src(), entries.items, .{ .choice = &choice }, .{}, o) and choice < keys.items.len) {
                     w.push(h, "change", keys.items[choice]);
                 }
             },
         }
+        // After the widget: its focus (for `focused:` of containers around it), a
+        // tooltip over its rect, and `autofocus` on its first walk.
+        var buf: [16]u8 = undefined;
+        const tag = std.fmt.bufPrint(&buf, "n{d}", .{h}) catch unreachable;
+        const td = dvui.tagGet(tag);
+        if (focusable(n.kind)) {
+            const has = if (td) |t| dvui.focusedWidgetId() == t.id else false;
+            w.saw_focus = w.saw_focus or has;
+            w.node(h).flags.focused = has;
+        }
+        if (td) |t| {
+            if (n.style.tooltip) |tip| {
+                if (tip.len > 0) dvui.tooltip(@src(), .{ .active_rect = t.rect }, "{s}", .{tip}, .{ .id_extra = h });
+            }
+            if (fresh and n.style.autofocus) dvui.focusWidget(t.id, null, null);
+        }
     }
 
-    /// `column`, `row` (and, until phase 9, `flow`, `stack`, `grid`): a box. A
-    /// container with a `click` handler or a `hover:` background checks for a click
-    /// and hover AFTER its children (innermost wins); hover is last frame's.
-    fn walkBox(w: *Walker, h: u32, ctx: Ctx, dir: dvui.enums.Direction) void {
-        const n = w.node(h);
+    /// `hover:`/`pressed:` colors of a DVUI widget (checkbox, slider, select): its own
+    /// hover and press fills; `focused:` from last frame's focus.
+    fn widgetStates(w: *Walker, o: *dvui.Options, n: *const Node, toks: []const Token) void {
+        _ = w;
+        const s = &n.style;
+        if (resolve(s.hover.bg, toks)) |c| o.color_fill_hover = .{ .color = c };
+        if (resolve(s.hover.fg, toks)) |c| o.color_text_hover = .{ .color = c };
+        if (resolve(s.pressed.bg, toks)) |c| o.color_fill_press = .{ .color = c };
+        if (resolve(s.pressed.fg, toks)) |c| o.color_text_press = .{ .color = c };
+        if (n.flags.focused) applyState(o, stateOf(s, false, true, false, toks), toks, n.kind);
+    }
+
+    /// One text run: a label (one line, `Clip` or `Ellipsis`), or a text layout for
+    /// `Words` (breaks at spaces) and `selectable`.
+    fn drawText(w: *Walker, h: u32, str: []const u8, ctx: Ctx) void {
+        const s = &w.node(h).style;
         var o = w.options(h, ctx);
-        const hover_bg = resolve(n.style.hover.bg, ctx.theme);
+        if (s.wrap == .words or s.selectable) {
+            if (o.background == null) o.background = false;
+            var tl = dvui.textLayout(@src(), .{ .break_lines = s.wrap == .words }, o);
+            tl.addText(str, .{});
+            tl.deinit();
+        } else dvui.labelNoFmt(@src(), str, .{ .ellipsize = s.wrap != .clip }, o);
+    }
+
+    /// A button driven by hand (children inside, centered, in its text color). State
+    /// props: hover and press fills and text colors through DVUI; focus and the state
+    /// borders set on the widget's options before it draws.
+    fn walkButton(w: *Walker, h: u32, ctx: Ctx) void {
+        const n = w.node(h);
+        const s = &n.style;
+        var o = w.options(h, ctx);
+        w.widgetStates(&o, n, ctx.tokens);
+        var bw: dvui.ButtonWidget = undefined;
+        bw.init(@src(), .{ .grayed = n.flags.disabled }, o);
+        bw.processEvents();
+        const d = bw.data();
+        const focus = bw.focused();
+        if (focus) {
+            if (resolve(s.focused.bg, ctx.tokens)) |c| d.options.color_fill = .{ .color = c };
+            if (resolve(s.focused.fg, ctx.tokens)) |c| d.options.color_text = .{ .color = c };
+        }
+        const sb: ?props.Border = if (bw.pressed() and s.pressed.border != null) s.pressed.border else if (bw.hovered() and s.hover.border != null) s.hover.border else if (focus) s.focused.border else null;
+        if (sb) |b| {
+            d.options.border = .all(b.px);
+            if (resolve(b.color, ctx.tokens)) |c| d.options.color_border = .{ .color = c };
+        }
+        bw.drawBackground();
+        var cc = childCtx(n, ctx, .horizontal, null);
+        cc.align_items = .center;
+        if (bw.style().color_text) |ct| cc.fg = ct.toColor();
+        w.walkSeq(h, cc);
+        bw.drawFocus();
+        const clicked = bw.clicked();
+        bw.deinit();
+        if (clicked) w.push(h, "click", "");
+    }
+
+    /// `window`, `column`, `row`, `flow`, `stack`, `grid` (and unknown tags, as a
+    /// column). A container with a `click` or `hover` handler or state props checks
+    /// for a click, hover and press AFTER its children (innermost wins); its state
+    /// style is last frame's (hover, press, focus within).
+    fn walkContainer(w: *Walker, h: u32, ctx: Ctx) void {
+        const n = w.node(h);
+        const s = &n.style;
+        var o = w.options(h, ctx);
+        if (n.kind == .window) {
+            o.expand = .both;
+            o.gravity_x = null;
+            o.gravity_y = null;
+        }
+        const st = stateOf(s, n.flags.hovered, n.flags.focused, n.flags.pressed, ctx.tokens);
+        applyState(&o, st, ctx.tokens, n.kind);
         const clickable = w.tree.handlerOf(h, "click") != null;
-        const hoverable = hover_bg != null or w.tree.handlerOf(h, "hover") != null;
-        if (hover_bg != null) o.background = true;
-        var b: dvui.BoxWidget = undefined;
-        b.init(@src(), .{ .dir = dir }, o);
-        const fill: ?dvui.ColorOrGradient = if (n.flags.hovered and hover_bg != null) .{ .color = hover_bg.? } else null;
-        b.data().borderAndBackground(.{ .fill_color = fill });
-        w.walkChildren(h, childCtx(n, ctx, dir));
-        if (clickable or hoverable) {
+        const tracked = clickable or hasStates(s) or w.tree.handlerOf(h, "hover") != null;
+        const dir: dvui.enums.Direction = if (n.kind == .row) .horizontal else .vertical;
+        var cc = childCtx(n, ctx, dir, st.fg);
+        var cw: union(enum) { box: dvui.BoxWidget, flex: dvui.FlexBoxWidget, over: dvui.OverlayWidget } = undefined;
+        var wd: *dvui.WidgetData = undefined;
+        switch (n.kind) {
+            .flow => {
+                cw = .{ .flex = undefined };
+                cw.flex.init(@src(), .{
+                    .justify_content = if (s.justify == .center) .center else .start,
+                    .border_collapse = .{ .x = -s.gap, .y = -s.gap },
+                }, o);
+                cw.flex.drawBackground();
+                wd = cw.flex.data();
+                cc.parent = .flow;
+                cc.dir = .horizontal;
+            },
+            .stack => {
+                cw = .{ .over = undefined };
+                cw.over.init(@src(), o);
+                cw.over.drawBackground();
+                wd = cw.over.data();
+                cc.parent = .stack;
+            },
+            else => {
+                cw = .{ .box = undefined };
+                cw.box.init(@src(), .{ .dir = dir, .equal_space = s.equal and n.kind != .grid }, o);
+                cw.box.drawBackground();
+                wd = cw.box.data();
+            },
+        }
+        const saved = w.saw_focus;
+        w.saw_focus = false;
+        switch (n.kind) {
+            .flow, .stack => w.walkPlain(h, cc),
+            .grid => w.walkGrid(h, cc),
+            else => w.walkSeq(h, cc),
+        }
+        const within = w.saw_focus;
+        w.saw_focus = saved or within;
+        const nn = w.node(h);
+        if (tracked) {
             var hovered = false;
-            if (dvui.clicked(b.data(), .{ .hovered = &hovered, .hover_cursor = if (clickable) .hand else null })) {
+            if (dvui.clicked(wd, .{ .hovered = &hovered, .hover_cursor = if (clickable) .hand else null })) {
                 w.push(h, "click", "");
             }
-            const nn = w.node(h);
+            const pressed = dvui.captured(wd.id);
             if (hovered != nn.flags.hovered) {
                 nn.flags.hovered = hovered;
                 w.push(h, "hover", if (hovered) "true" else "false");
-                dvui.refresh(null, @src(), b.data().id);
+                dvui.refresh(null, @src(), wd.id);
+            }
+            if (pressed != nn.flags.pressed) {
+                nn.flags.pressed = pressed;
+                dvui.refresh(null, @src(), wd.id);
             }
         }
-        b.deinit();
+        if (within != nn.flags.focused) {
+            nn.flags.focused = within;
+            if (hasStates(s)) dvui.refresh(null, @src(), wd.id);
+        }
+        switch (cw) {
+            .box => |*b| b.deinit(),
+            .flex => |*f| f.deinit(),
+            .over => |*v| v.deinit(),
+        }
+    }
+
+    /// The children of a flow or a stack: no gap margins (a flow's gap is DVUI's).
+    fn walkPlain(w: *Walker, h: u32, cc: Ctx) void {
+        var c = w.node(h).first;
+        while (c != NONE) : (c = w.node(c).next) w.walkNode(c, cc);
+    }
+
+    /// The gap margin of child `k` of `n` drawn children on axis `dir`. In an equal
+    /// box (or a grid row) every child gets a share of the gaps, `k/n` before and
+    /// `(n-1-k)/n` after, so that equal slots give equal content sizes.
+    fn gapMargin(k: usize, n: usize, gap: f32, dir: dvui.enums.Direction, equal: bool) dvui.Rect {
+        if (gap == 0 or n == 0) return .{};
+        const kf: f32 = @floatFromInt(k);
+        const nf: f32 = @floatFromInt(n);
+        const before: f32 = if (equal) gap * kf / nf else if (k > 0) gap else 0;
+        const after: f32 = if (equal) gap * (nf - 1 - kf) / nf else 0;
+        return if (dir == .vertical) .{ .y = before, .h = after } else .{ .x = before, .w = after };
+    }
+
+    fn justifySpacer(dir: dvui.enums.Direction, slot: usize) void {
+        _ = dvui.spacer(@src(), .{ .name = "Justify", .id_extra = slot, .margin = .{}, .expand = if (dir == .vertical) .vertical else .horizontal });
+    }
+
+    /// The children of a column or row (or a button, a scroll): gap margins, and
+    /// `justify` as expanding spacers around them (none when a child fills the main
+    /// axis or the box is `equal`).
+    fn walkSeq(w: *Walker, h: u32, cc: Ctx) void {
+        const s = &w.node(h).style;
+        const dir = cc.dir;
+        var count: usize = 0;
+        var fills = false;
+        var c = w.node(h).first;
+        while (c != NONE) : (c = w.node(c).next) {
+            const k = w.node(c);
+            if (!drawn(k.kind)) continue;
+            count += 1;
+            if ((if (dir == .vertical) k.style.height else k.style.width) == .fill) fills = true;
+        }
+        const equal = s.equal and w.node(h).kind != .grid;
+        const j: props.Justify = if (fills or equal or count == 0) .start else s.justify;
+        var slot: usize = 0;
+        if (j == .center or j == .end or j == .evenly) {
+            justifySpacer(dir, slot);
+            slot += 1;
+        }
+        var k: usize = 0;
+        c = w.node(h).first;
+        while (c != NONE) : (c = w.node(c).next) {
+            if (!drawn(w.node(c).kind)) {
+                w.walkNode(c, cc);
+                continue;
+            }
+            if (k > 0 and (j == .between or j == .evenly)) {
+                justifySpacer(dir, slot);
+                slot += 1;
+            }
+            var c2 = cc;
+            c2.margin = gapMargin(k, count, s.gap, dir, equal);
+            w.walkNode(c, c2);
+            k += 1;
+        }
+        if (j == .center or j == .evenly) justifySpacer(dir, slot);
+    }
+
+    /// A grid: rows of `cols` equal cells (horizontal `equal_space` boxes); the gap
+    /// between rows and between cells; the last row padded with empty cells so the
+    /// columns line up.
+    fn walkGrid(w: *Walker, h: u32, cc: Ctx) void {
+        const s = &w.node(h).style;
+        const cols: usize = @max(1, s.cols);
+        var kids: std.ArrayList(u32) = .empty;
+        const a = w.arena.allocator();
+        var c = w.node(h).first;
+        while (c != NONE) : (c = w.node(c).next) {
+            if (drawn(w.node(c).kind)) kids.append(a, c) catch oom() else w.walkNode(c, cc);
+        }
+        var cell = cc;
+        cell.dir = .horizontal;
+        const rows = (kids.items.len + cols - 1) / cols;
+        for (0..rows) |r| {
+            var row: dvui.BoxWidget = undefined;
+            row.init(@src(), .{ .dir = .horizontal, .equal_space = true }, .{
+                .name = "GridRow",
+                .id_extra = r,
+                .expand = .horizontal,
+                .margin = if (r > 0) .{ .y = s.gap } else .{},
+            });
+            for (0..cols) |k| {
+                const i = r * cols + k;
+                var c2 = cell;
+                c2.margin = gapMargin(k, cols, s.gap, .horizontal, true);
+                if (i < kids.items.len) w.walkNode(kids.items[i], c2) else _ = dvui.spacer(@src(), .{ .name = "GridCell", .id_extra = k, .margin = c2.margin });
+            }
+            row.deinit();
+        }
     }
 
     fn walkEntry(w: *Walker, h: u32, ctx: Ctx) void {
         const n = w.node(h);
         var o = w.options(h, ctx);
+        // An entry draws its background in `init`: `focused:` from last frame's focus.
+        if (n.flags.focused) applyState(&o, stateOf(&n.style, false, true, false, ctx.tokens), ctx.tokens, n.kind);
         if (n.flags.disabled) o.tab_index = 0;
         const multi = n.kind == .text_area;
         var te: dvui.TextEntryWidget = undefined;

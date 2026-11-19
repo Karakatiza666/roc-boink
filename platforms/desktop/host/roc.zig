@@ -60,9 +60,17 @@ export fn roc_expect_failed(b: [*]const u8, l: usize) callconv(.c) void {
     std.debug.print("[roc] expect failed: {s}\n", .{b[0..l]});
 }
 
+/// The message of the last `roc_crashed` on a fiber (the task layer logs it with
+/// the task's path when it set `log_crash_itself`).
+pub var crash_msg: [512]u8 = undefined;
+pub var crash_len: usize = 0;
+pub var log_crash_itself: bool = false;
+
 export fn roc_crashed(b: [*]const u8, l: usize) callconv(.c) void {
     if (guard.onFiber()) {
-        std.debug.print("[host] task crashed: {s} (live allocations {d})\n", .{ b[0..l], live });
+        crash_len = @min(l, crash_msg.len);
+        @memcpy(crash_msg[0..crash_len], b[0..crash_len]);
+        if (!log_crash_itself) std.debug.print("[host] task crashed: {s} (live allocations {d})\n", .{ b[0..l], live });
         guard.abandon(.crash);
     }
     std.debug.print("[host] crashed on the main stack: {s} (live allocations {d})\n", .{ b[0..l], live });

@@ -1816,6 +1816,108 @@ the budget is on the size table, and `Await` is experimental (JSPI).
   model's cell, inner button wins and the row's own area fires the row); law after every step, live 0,
   tree nodes left 0. `zig build desktop-test-engine` still passes (8 runs).
 
+### Phase 9
+
+- **Files.** `platforms/desktop/host/walk.zig` (options, containers, themes, text, states),
+  `props.zig` (`weight` is tri-state, family names checked, a test that every prop name of
+  `Dvui.roc` parses), `tree.zig` (a host-only `pressed` flag; `check` public for the walk's
+  `font_face` lines), `script.zig` (`expect rects|styles|restyled|themes`, `checks`), `build.zig`
+  (`layout` joins `desktop-test-dvui`, run in DVUI's `src/fonts` directory); test app
+  `tests/desktop/apps/layout.roc`, script `tests/desktop/scripts/layout.txt`, goldens
+  `tests/desktop/goldens/layout-*.{rects,styles}`. `packages/dvui` is unchanged: its vocabulary
+  needed no fix.
+- **Containers.** `column`/`row` are `BoxWidget`s (`equal` is `equal_space`), `flow` a
+  `FlexBoxWidget` (gap as `border_collapse = -gap` on both axes; `justify(Center)` centers, every
+  other justify is `Start`: DVUI has no more), `stack` an `OverlayWidget` (a child's `anchor` is its
+  gravity on both axes, default top left), `grid(cols)` a vertical box of horizontal `equal_space`
+  rows; `window` a box that fills the DVUI window. Unknown tags walk as a column.
+- **Host layout.** Gap: a margin before every child but the first. In an `equal` box and a grid
+  row the gap is split instead (`k/n` before, `(n-1-k)/n` after child `k`), so equal slots give
+  equal content sizes and `n*w + (n-1)*gap` fills the box exactly (golden `#eq`, `#grid`).
+  `justify`: expanding spacers (Center: before and after, End: before, Between: between, Evenly:
+  everywhere); none when a child is `Fill` on the main axis or the box is `equal` (the design's
+  "has no effect"; no check line). Grid: the last row is padded with empty cells so columns line
+  up. Cross-axis gravity from `align`/`align_self` only in boxes, never a main-axis gravity (in a
+  DVUI box that takes the child out of packing).
+- **Border-box sizes count the widget's own defaults.** `Px`, `min_*`, `max_*` subtract the node's
+  padding and border, or, when the props set none, the widget's DVUI defaults (button padding 6,
+  entry padding 6 and border 1, slider padding 2, checkbox padding 6): `width(Px(200))` on a text
+  input is 200 wide, not 214. `min_size_content` is both axes, so an axis the props leave open
+  keeps the widget's default min (an entry's 14 Ms by one line, a slider's 20): without that a
+  `width`-only entry was 14 px high. A state border of another width (`focused(border(2, ..))`)
+  keeps the border box: the content shrinks by the difference (no layout jump on focus).
+- **Text.** `text` and `label` have no padding of their own (DVUI's label has 6; the design's
+  "zero default margins" extended to text, so a label is its line). `Clip`/`Ellipsis`:
+  `labelNoFmt` with `ellipsize` off/on; `Words` and `selectable`: a `TextLayoutWidget`
+  (`break_lines` for `Words`) without its default background. Font props inherit down the walk
+  (family, size, weight, italic, fg); `weight(Regular)` under a bold parent is regular again
+  (`Style.bold` is now `?bool`). `font(family)` uses any family DVUI knows: the theme's embedded
+  ones ("Vera Sans", "Vera Sans Mono") or a `font_face` one. `font_face(family, path)` on a window
+  reads the file once and calls `dvui.addFont`; a missing or bad file is a check line. The path
+  is relative to the working directory (phase 16: relative to the app). One file per family:
+  bold and italic of a `font_face` family fall back to DVUI's synthesis.
+- **Colors and themes.** A window's `theme` is parsed once per walk of the window into tokens; a
+  token value may name another token of the same theme (`accent=@primary`) or a well-known DVUI
+  theme field. An unthemed token resolves to the well-known field of the current DVUI theme
+  (`@primary` without a theme is DVUI's highlight), else to the widget's default. The **first
+  window's** tokens become the DVUI theme (`buildTheme`: surface, text, border, primary, control,
+  control_text, danger, focus, selection as in `round2-ui.md` 3.3; derived hover/press colors
+  cleared; `dark` from the surface's luminance), one `dvui.themeSet` per change of the `theme`
+  value (`expect themes`). Other top-level windows resolve their own tokens but share the DVUI
+  theme until phase 16 gives each its OS window.
+- **Styling.** bg, fg, border, radius, `shadow` (`box_shadow`, blur as `fade`, alpha 1), `opacity`
+  (`dvui.alpha` around the subtree, restored after). State props: containers use last frame's
+  host state (`hovered`, `pressed` = `dvui.captured`, `focused` = **focus within**: a focusable
+  widget below has the focus; DVUI containers never take focus themselves), order hover, focus,
+  press (the last wins), bg/fg/border, applied before the box draws; a change asks for one more
+  frame. Buttons: hover/press fill and text through DVUI's `color_*_hover/press`; focus bg/fg and
+  the three state borders set on the widget's options after `processEvents`. Entries: `focused:`
+  from last frame's focus (an entry draws its background in `init`). Checkbox, slider, select:
+  hover/press fills through DVUI, `focused:` from last frame. Disabled widgets other than buttons
+  (DVUI's `grayed`) draw at half alpha.
+- **Also wired** (cheap, used by the test app, not asserted beyond running): `tooltip`/
+  `tooltip_of` (`dvui.tooltip` over the widget's rect), `autofocus` (focus on the first walk;
+  `expect focused #name` passes), `tab_index`/`no_tab`, `placeholder`, `password`, `step`, `class`.
+  Not yet: `image`, `icon` (phase 15), `on_focus` records (phase 15: the host already tracks the
+  focus of every focusable widget in `Node.flags.focused`).
+- **Goldens.** The driver keeps the walk's `WidgetData` per node (`Walker.track`, DVUI's
+  `Options.data_out`, frame arena). `expect rects FILE`: one line per walked node in document
+  order, `n<handle> tag#id x y w h` (the border rect, margins excluded; DVUI's tag rect includes
+  the margin); a text node prints its text. `expect styles FILE`: the DVUI theme's main colors,
+  then per node the explicit style DVUI got (fill when drawn, text color, border and its color,
+  radius, padding, font family/size/weight/style, shadow, the alpha in effect); theme fallbacks
+  are not node facts. `SHP_GOLDEN_WRITE=1` writes the files instead (review the diff).
+  `expect restyled N`: nodes whose style facts changed in the last step. A theme switch
+  (`theme_of`, one hole) restyles exactly the 4 nodes colored by the theme: the token card, a
+  label inheriting its token fg, a button whose `focused:border` is `@primary`, and that button's
+  text (DVUI's control text); the first switch also moves the pointer and the focus (host state),
+  so the script counts the 2nd and 3rd. Pages: column (border box, Fill, align_self, align,
+  min/max, pad_each, spacer), row (5 justify modes, equal + gap, a Fill child, align), flow
+  (wrap, gap, center), stack (9 anchors over a Fill child), grid (3 cols + gap, padded last row,
+  centered 2 cols), text (inheritance, sizes, weights, italic, built-in and `font_face` families,
+  wraps), style (tokens, rgb, border, radius, shadow, opacity, state props, inputs, disabled).
+  Checked by hand against the box model: e.g. `#j_evenly` children at 67/174/301 in a 400 row
+  (free 252, four 63 spacers), `#grid` columns at 4/138.7/273.3, `#c` of the stack at its center.
+- **Negative test.** `checks "..."` arms the exact check lines the next step must report (else the
+  usual rule: any check line fails the step). The `bad` page mounts `hover(radius(2))`,
+  `opacity(150)`, `pressed(width(Px(3)))`, `font("")`: 4 lines, in prop order.
+- Results: `zig build desktop-test-dvui -Ddesktop` at `--opt speed` and `dev`: counter 6 events,
+  todos 19, signup 10, lists 21, textsync 10, layout 12 (7 rect goldens, 4 style goldens,
+  restyled 4 twice, 4 check lines); goldens stable over 3 runs at each opt; law after every step,
+  live 0, tree nodes left 0. `zig build desktop-test-engine`: unit tests (props 2) and 8 runs pass.
+  `packages/dvui` and `tests/desktop/check.sh` untouched.
+- **For phase 14 (real window).** Set `Walker.track = false` (the default): `data_out` and the
+  `seen` map exist only for the goldens. The theme is set by `dvui.themeSet` inside the frame;
+  the SDL backend's window may start from another base theme (DVUI's default for the OS scheme):
+  `base_theme` is taken at the first walk. Fonts use stb_truetype in the test build; FreeType may
+  change glyph metrics and so every text rect: the goldens belong to the testing backend build.
+- **For phases 15/16.** Per-window `dvui.Theme` when windows become OS windows (`osWindow` takes
+  options with `.theme`); child windows' `font_face`; HiDPI: props are logical pixels, goldens are
+  at scale 1 (physical = logical), a scaled run needs its own goldens or a divide by the scale.
+  `flow` justify End/Between/Evenly and `grid` cell alignment on x are not supported by DVUI's
+  widgets: either a check line or host code. `on_focus`/`on_hover` dispatch for widgets, focus
+  styles for checkbox/slider/select in the same frame.
+
 ### Compiler workarounds
 
 The Roc compiler bugs this platform hit (nightly-2026-11-18-a520eed), minimized, with upstream-ready
@@ -1928,3 +2030,98 @@ nothing filed yet). Numbers are that file's.
   at seed 0 and steps equal at seeds 1 to 20; law after every step and every task turn; 0 live Roc
   allocations, 0 tasks and 0 fiber stacks at exit. `desktop-test-engine`, `desktop-test-fiber` and
   `desktop-smoke` still pass.
+
+### Phase 11
+
+- **Files.** `sched.zig` (scopes, `first`, cancel cascade, crash propagation, watchdog, busy
+  detector; 4 new unit tests), `tasks.zig` (children, scopes, defers per scope, R14 logging, R15,
+  `when!` wakes, the busy `when!` detector, `max_tasks`/`expect abandoned`), `hosted.zig`
+  (`roc_spawn`, `roc_join`, `roc_take`, `roc_first`, `roc_scope_open`, `roc_scope_close` are real;
+  every hosted function enters through `enter()`: canary, `in_host`, then the watchdog),
+  `guard.zig` (reasons `watchdog`, `child_crashed`), `roc.zig` (`roc_crashed` keeps the message
+  for the task layer's log line), `engine/engine.zig` (`taskWriteCompute`/`taskWriteCommit`,
+  `epoch`), `script.zig` (the exit check allows the leak of abandoned tasks), `build.zig` (six more
+  apps in `desktop-test-sched`). Tests: `tests/desktop/apps/scopes.roc`,
+  `tests/desktop/sched/{scopes,crash,mirrors,dashboard,uploads,checks}.txt` with goldens.
+  `platforms/desktop/Task.roc` is unchanged (the bug-1 workaround stays).
+- **Scopes live in `sched.zig`, generic.** A task has a stack of scopes (the body's made on demand);
+  a scope holds its children's ids and its defers (`{ tag: block, f }`). `spawn` adds to the
+  innermost scope. Closing a scope (on the task's fiber; the body's after the body returns, before
+  the task counts as ended) cancels its children that still run (`cancel (scope end)`), waits for
+  each with a **shielded** wait (a cancel of the closing task does not cut it short; the watchdog
+  bounds it), releases them (result thunks decref'd), then applies the defers last first on the
+  main stack (`callOnMain` → `run_defer`). So the order at a scope end is: children canceled and
+  ended, then defers, then the code after `scope!` (or the task's `end`). Phase 10's `Info.defers`
+  are gone; a defer of a task body applies before the `end` line (it came after it in phase 10's
+  traces).
+- **Cancel** cascades bottom-up through every scope (`cancel (parent canceled)` lines come before
+  the parent's own). `join` and `first` are cancellation points (wait tokens; the phase-10
+  `isJoining` special case is gone). `join` of a child that has already ended gives its end even when
+  the waiter is canceled (no wait). `first!` of a canceled waiter gives index 0; `Task.roc`'s
+  `all!`/`race!`/`timeout!` then `await!` that child, which gives `Canceled` (or the child's own
+  result if it has ended), so no combinator needs a change. A refused or dropped `spawn!` returns id
+  0: `await!` gives `Canceled`, `first!` counts it as ended.
+- **R8 through the anchor.** A defer remembers its block; at the scope end it is applied through
+  that block if mounted, else through the block's anchor (same env), else dropped. So a row task
+  whose `show` hid still resets its row (`uploads.txt`: `defer applied` after R7).
+- **R14.** `roc_crashed`, a guard hit or a canary hit on a fiber abandons the task (phase 6); with
+  `propagate_crash` (set by the desktop host, off for the fiber test platform whose modes 2 to 4
+  expect the parent to go on) `ended()` then abandons each ancestor that has not ended
+  (`.child_crashed`, `abandoned (a child crashed)`) up to the root task of the tree. Each abandoned
+  task's scopes are torn down on the main stack: children that still run are canceled
+  (`cancel (parent crashed)`) and detached (released when they end, their own defers apply then),
+  defers applied innermost scope first, last first. One stderr line per crash: `[host] task crashed
+  [path]: msg (live allocations N)`; the trace has `crashed: msg`. Roots are not restarted; a
+  crashed task node stays mounted and inert.
+- **Phase 10 deviation 2 fixed for write functions.** The write function of `Host.write!` mode 0 now
+  runs on the task's fiber (`E.taskWriteCompute`); only the commit and the refresh run on the main
+  stack. A `crash` or a stack overflow in a write function abandons the task (R14), the model stays
+  whole (`crash.txt`: `bad_write`). Cost: the function gets the model with one more reference, so
+  Roc copies the path to the change instead of updating in place (what `KEEP_BEFORE` already cost
+  while item tasks run; the refresh after a write is linear in the view anyway). **Still fatal, as
+  R14 says:** a crash in a hole during the refresh that a task write triggers, and a crash in a defer
+  (both main stack).
+- **R15.** `max_tasks` (10,000; `max_tasks N` in a script) counts live tasks, children included; a
+  refused `start!` is logged and dropped, a refused `spawn!` returns 0. Watchdog: a canceled task is
+  abandoned (`abandoned (watchdog)`, no propagation, its defers apply) after 100 more waits that gave
+  `Canceled` at once, or, counted at hosted-function entries, after 1,000 more host calls in the
+  simulation (`budget_units`) or 100 ms of wall time in the real mode. **Busy detector:** a task that
+  makes 100,000 host calls (simulation; `busy_ns` in the real mode, off until phase 14 sets it)
+  without a wait is canceled (`cancel (watchdog: runs without a wait)`), then the watchdog applies.
+  **Limit:** pure Roc code that calls no host function and allocates nothing (`while True {}`)
+  cannot be stopped on one Roc thread without preemption (a SIGALRM rewrite of the context, as the
+  guard does, would work but is not done). The settle limit (10,000 turns) still catches a task that
+  yields forever in a test.
+- **`when!` (R10).** Parked tasks wake only after a model write (the engine's `epoch` moved: a
+  handler, a task write, a defer), not after every driver step, and not after a task node's starter
+  (its refresh writes nothing). The phase-10 goldens lost their spurious `when: park` lines. The busy
+  `when!` detector: a task that writes and then yields into the next turn 100 turns in a row, with no
+  other wait, gets one trace line and one stderr line naming it. Repeated canceled waits of a task
+  that swallows `Canceled` are traced once, not each time.
+- **Not done.** WebSocket kinds are not simulated (phase 13 owns `ws.zig`; `ticker.roc`/`chat.roc`
+  have no scheduler scripts yet, and a scope's connections are not tracked yet: `Scope` has no
+  `conns`). The per-task identity write of `Ctx` tasks stays (each finished `ctx.run!` task still
+  shows one more `write` and a full refresh): the host cannot tell an identity reply from its box,
+  and skipping it needs a core change (the `Io` task's end could skip `Ctx` reply plumbing).
+  `Task.all!`'s defensive `Err(_) => $left = []` arm (an out-of-range `first!` index) would give
+  `Ok` of a partial list; the host never returns such an index.
+- **Results.** `zig build desktop-test-sched`: `sched.zig` unit tests 14 pass (4 new: scope close
+  cancels, waits and runs defers last first; `first` and cancellation points; R14 propagation with
+  a bystander tree; the R15 watchdog), then 10 scripts at `--opt speed` and `dev`, golden trace at
+  seed 0 and steps equal at seeds 1 to 20: `rules`, `search`, `lists`, `signup` (phase 10; only
+  `rules.expected` changed: fewer `when: park`, defers before `end`), `scopes` (spawn/await twice,
+  an unawaited child canceled at the body's end with its defer, `Task.scope!` with a defer and a
+  child, `all!` in order and with a first error that cancels siblings, `race!`, `timeout!` both
+  ways, a key cancel that cascades over three levels with every defer, `max_tasks 3`), `crash`
+  (a `crash` in a child: root abandoned, sibling canceled, both defers, a bystander tree goes on;
+  a `crash` in a write function; a stack overflow; the watchdog on a task that swallows `Canceled`
+  and on one that never waits; a crash in one `each` row: the others finish, its defer turns it
+  `stopped`; the app works after each), `mirrors` (nested `all!`/`race!`/`timeout!`, the loser
+  canceled in its sleep or its request, a timeout, Reload mid-load cancels the whole tree),
+  `dashboard` (partial results per panel, 503, not a number, no route, a timeout, the total, Reload
+  mid-round), `uploads` (3 slots by `when!`, promotion, a failed part, Cancel all, Retry), `checks`
+  (a check canceled by typing, submit waits for the checks with `when!`, the defer resets submit). 0
+  live allocations, 0 tasks and 0 fiber stacks at exit, except `crash`, which allows the logged leak
+  of its 7 abandoned tasks (0 tasks and 0 stacks still required). `desktop-test-engine`,
+  `desktop-test-fiber` (modes 1 to 7 PASS), `desktop-smoke` and `tests/desktop/check.sh` (12
+  examples check, test and build at speed) pass.

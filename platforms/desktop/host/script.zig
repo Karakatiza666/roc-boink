@@ -54,6 +54,15 @@
 //!     expect splices N             (DVUI) value splices into entry buffers so far
 //!     expect focused SEL [@n]      (DVUI) the node's widget has the focus
 //!     expect disabled N            (DVUI) results of disabled widgets dropped so far
+//!     expect rects "FILE"          (DVUI) every walked node's border rect (`n<h> tag#id x y w h`, document
+//!                                  order) equals the golden FILE (next to the script); with
+//!                                  SHP_GOLDEN_WRITE=1 the file is written instead (phase 9)
+//!     expect styles "FILE"         (DVUI) the same for style facts: the DVUI theme, then per node the
+//!                                  resolved explicit colors, border, radius, padding, font, shadow, alpha
+//!     expect restyled N            (DVUI) nodes whose style facts changed in the last step
+//!     expect themes N              (DVUI) DVUI themes built from window tokens so far
+//!     checks "line\nline"          the tree check lines the next step must report (a negative test);
+//!                                  any other check line fails the step as usual
 //!
 //! A subscription node is an element whose tag is its kind, with that kind as its one
 //! event (`fire task task ""` calls a task node's starter, as the scheduler will).
@@ -192,6 +201,10 @@ const Run = struct {
     marked: std.ArrayList([2]u32) = .empty,
     /// Task events already compared by `expect task_log`.
     task_seen: usize = 0,
+    /// The script's directory (golden files are next to it).
+    dir: []const u8 = ".",
+    /// `checks`: the check lines the next step must report.
+    want_checks: ?[]const u8 = null,
 
     fn fail(r: *Run, comptime fmt: []const u8, args: anytype) void {
         if (r.failed) return;
@@ -268,7 +281,15 @@ const Run = struct {
         defer rep.deinit(gpa);
         E.takeReport(&rep);
         if (rep.items.len > 0) r.fail("engine check: {s}", .{rep.items});
-        if (r.tree.checks.items.len > 0) {
+        if (r.want_checks) |want| {
+            // A negative test: exactly these check lines (each ends with a newline).
+            r.want_checks = null;
+            defer gpa.free(want);
+            const got = r.tree.checks.items;
+            const same = got.len == want.len + 1 and std.mem.eql(u8, got[0..want.len], want) and got[want.len] == '\n';
+            if (!same) r.fail("tree check: expected\n{s}\ngot\n{s}", .{ want, got });
+            r.tree.checks.clearRetainingCapacity();
+        } else if (r.tree.checks.items.len > 0) {
             r.fail("tree check: {s}", .{r.tree.checks.items});
             r.tree.checks.clearRetainingCapacity();
         }
@@ -289,6 +310,12 @@ const Run = struct {
         const eq = std.mem.eql;
         if (eq(u8, cmd, "args")) {
             if (r.line != 1 or w.len != 2) r.fail("args takes one string and goes first", .{});
+            return;
+        }
+        if (eq(u8, cmd, "checks")) {
+            if (w.len != 2) return r.fail("usage: checks \"line\\nline\"", .{});
+            if (r.want_checks) |old| gpa.free(old);
+            r.want_checks = gpa.dupe(u8, w[1]) catch roc.guard.fatal("out of memory");
             return;
         }
         if (use_dvui and Dv.step(r, w, t.nth)) return;
@@ -464,7 +491,7 @@ pub fn run(path: []const u8) u8 {
     };
     defer gpa.free(src);
     var tree = Tree.init(gpa) catch roc.guard.fatal("out of memory");
-    var r = Run{ .tree = &tree };
+    var r = Run{ .tree = &tree, .dir = std.fs.path.dirname(path) orelse "." };
 
     // The flags: an `args` first line, else "".
     var flags: []const u8 = "";
@@ -510,14 +537,27 @@ pub fn run(path: []const u8) u8 {
 
     const events = r.events;
     r.marked.deinit(gpa);
+    if (r.want_checks) |want| {
+        r.fail("checks armed but no step followed", .{});
+        gpa.free(want);
+    }
     if (!tasks.shutdown()) r.fail("tasks left at exit", .{});
     tasks.takeTrace(&out);
+    // Phase 11 (R14): abandoned tasks leak what their dead frames held.
+    const abandoned = tasks.abandoned();
     E.deinit();
     tasks.deinit();
     if (use_dvui) Dv.close(&r);
     hosted.dropStarted();
     const tree_live = tree.liveCount();
     tree.deinit();
+    if (abandoned > 0) {
+        // The leak differs between builds: on stderr, out of the golden output.
+        std.debug.print("[host] live {d} at exit, leaked by {d} abandoned task(s)\n", .{ roc.live, abandoned });
+        out.print(gpa, "{s}: {d} events, law after each; live (the leak of {d} abandoned task(s) allowed), tree nodes left {d}\n", .{ if (r.failed) "FAILED" else "passed", events, abandoned, tree_live }) catch {};
+        if (r.failed) return 1;
+        return if (tree_live == 0) 0 else 1;
+    }
     out.print(gpa, "{s}: {d} events, law after each; live {d}, tree nodes left {d}\n", .{ if (r.failed) "FAILED" else "passed", events, roc.live, tree_live }) catch {};
     if (r.failed) return 1;
     return if (roc.live == 0 and tree_live == 0) 0 else 1;
@@ -575,6 +615,7 @@ const Dv = if (!use_dvui) struct {
         window = dvui.Window.init(@src(), gpa, backend.backend(), .{ .color_scheme = .light, .keybinds = .windows }) catch roc.guard.fatal("DVUI window init failed");
         window.begin(0) catch roc.guard.fatal("DVUI begin failed");
         walker = walk.Walker.init(gpa, r.tree);
+        walker.track = true;
         opened = true;
         settle(r);
         clean(r);
@@ -589,12 +630,156 @@ const Dv = if (!use_dvui) struct {
         print("dvui: {d} frames, {d} nodes walked, {d} records run, {d} dropped (block gone), {d} dropped (disabled), {d} splices\n", .{
             walker.stats.frames, walker.stats.walked, walker.stats.dispatched, walker.stats.dropped, walker.stats.disabled, walker.stats.splices,
         });
+        freeSnap();
         _ = window.end(.{}) catch {};
         window.deinit();
         backend.deinit();
         walker.deinit();
         threaded.deinit();
         opened = false;
+    }
+
+    // ---------------------------------------------- goldens (phase 9)
+
+    /// Style facts of each walked node at the start of the step (`expect restyled`).
+    var snap: std.AutoHashMapUnmanaged(u32, []u8) = .empty;
+
+    fn freeSnap() void {
+        var it = snap.valueIterator();
+        while (it.next()) |v| gpa.free(v.*);
+        snap.clearRetainingCapacity();
+        snap.deinit(gpa);
+        snap = .empty;
+    }
+
+    fn snapshot() void {
+        var it = snap.valueIterator();
+        while (it.next()) |v| gpa.free(v.*);
+        snap.clearRetainingCapacity();
+        var s = walker.seen.iterator();
+        while (s.next()) |e| {
+            var f: std.ArrayList(u8) = .empty;
+            facts(e.value_ptr.*, &f);
+            snap.put(gpa, e.key_ptr.*, f.toOwnedSlice(gpa) catch roc.guard.fatal("out of memory")) catch roc.guard.fatal("out of memory");
+        }
+    }
+
+    fn hex(c: dvui.Color, o: *std.ArrayList(u8)) void {
+        o.print(gpa, "#{x:0>2}{x:0>2}{x:0>2}{x:0>2}", .{ c.r, c.g, c.b, c.a }) catch roc.guard.fatal("out of memory");
+    }
+
+    fn put(o: *std.ArrayList(u8), comptime fmt: []const u8, args: anytype) void {
+        o.print(gpa, fmt, args) catch roc.guard.fatal("out of memory");
+    }
+
+    /// The explicit style of a widget as DVUI got it (`Options`, after the widget's
+    /// defaults): fill (when drawn), text color, border, radius, padding, font,
+    /// shadow, and the alpha in effect. Theme fallbacks are not facts of the node.
+    fn facts(seen: walk.Seen, o: *std.ArrayList(u8)) void {
+        const op = &seen.wd.options;
+        if (op.background orelse false) if (op.color_fill) |c| {
+            put(o, " bg=", .{});
+            hex(c.toColor(), o);
+        };
+        if (op.color_text) |c| {
+            put(o, " fg=", .{});
+            hex(c.toColor(), o);
+        }
+        const b = op.borderGet();
+        if (b.x != 0 or b.y != 0 or b.w != 0 or b.h != 0) {
+            put(o, " border={d}", .{b.x});
+            if (op.color_border) |c| {
+                put(o, ":", .{});
+                hex(c.toColor(), o);
+            }
+        }
+        if (op.corners) |cr| if (cr.tl.radius() > 0) put(o, " radius={d}", .{cr.tl.radius()});
+        const p = op.paddingGet();
+        if (p.x != 0 or p.y != 0 or p.w != 0 or p.h != 0) put(o, " pad={d},{d},{d},{d}", .{ p.x, p.y, p.w, p.h });
+        if (op.font) |f| put(o, " font={s}/{d}/{s}/{s}", .{ f.familyName(), f.size, @tagName(f.weight), @tagName(f.style) });
+        if (op.box_shadow) |sh| {
+            put(o, " shadow={d},{d},{d}:", .{ sh.offset.x, sh.offset.y, sh.fade });
+            hex(sh.color, o);
+        }
+        if (seen.alpha < 1) put(o, " alpha={d:.2}", .{seen.alpha});
+    }
+
+    fn themeLine(o: *std.ArrayList(u8)) void {
+        const th = dvui.themeGet();
+        put(o, "theme dark={} fill=", .{th.dark});
+        hex(th.fill, o);
+        put(o, " text=", .{});
+        hex(th.text, o);
+        put(o, " border=", .{});
+        hex(th.border, o);
+        put(o, " focus=", .{});
+        hex(th.focus, o);
+        inline for (.{ "control", "highlight", "err" }) |f| {
+            put(o, " " ++ f ++ "=", .{});
+            if (@field(th, f).fill) |c| hex(c, o) else put(o, "-", .{});
+        }
+        put(o, " control_text=", .{});
+        if (th.control.text) |c| hex(c, o) else put(o, "-", .{});
+        put(o, "\n", .{});
+    }
+
+    /// One line per walked node in document order: its border rect, or its facts.
+    fn dumpNodes(r: *Run, h: u32, o: *std.ArrayList(u8), what: enum { rects, styles }) void {
+        if (walker.seen.get(h)) |seen| {
+            const nd = r.tree.node(h);
+            if (nd.kind == .text) {
+                put(o, "n{d} text \"{s}\"", .{ h, if (nd.pkind == .hole_text) nd.text.items else r.tree.tagOf(h) });
+            } else put(o, "n{d} {s}", .{ h, r.tree.tagOf(h) });
+            if (r.tree.attrOf(h, "id")) |id| put(o, "#{s}", .{id});
+            switch (what) {
+                .rects => {
+                    const rr = seen.wd.borderRectScale().r;
+                    put(o, " {d:.1} {d:.1} {d:.1} {d:.1}", .{ rr.x, rr.y, rr.w, rr.h });
+                },
+                .styles => facts(seen, o),
+            }
+            put(o, "\n", .{});
+        }
+        var c = r.tree.node(h).first;
+        while (c != NONE) : (c = r.tree.node(c).next) dumpNodes(r, c, o, what);
+    }
+
+    /// Compare `got` with the golden file `name` (next to the script), or write it
+    /// when SHP_GOLDEN_WRITE is set.
+    fn golden(r: *Run, name: []const u8, got: []const u8) void {
+        const path = std.fmt.allocPrint(gpa, "{s}/{s}", .{ r.dir, name }) catch roc.guard.fatal("out of memory");
+        defer gpa.free(path);
+        if (std.c.getenv("SHP_GOLDEN_WRITE") != null) {
+            const z = gpa.dupeSentinel(u8, path, 0) catch roc.guard.fatal("out of memory");
+            defer gpa.free(z);
+            const rc = linux.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
+            if (@as(isize, @bitCast(rc)) < 0) return r.fail("cannot write {s}", .{path});
+            const fd: i32 = @intCast(rc);
+            defer _ = linux.close(fd);
+            var rest = got;
+            while (rest.len > 0) {
+                const n = linux.write(fd, rest.ptr, rest.len);
+                if (@as(isize, @bitCast(n)) <= 0) return r.fail("cannot write {s}", .{path});
+                rest = rest[n..];
+            }
+            print("wrote {s}\n", .{path});
+            return;
+        }
+        const want = readFile(path) orelse return r.fail("cannot read golden {s} (SHP_GOLDEN_WRITE=1 writes it)", .{path});
+        defer gpa.free(want);
+        if (std.mem.eql(u8, want, got)) return;
+        // The first differing line.
+        var a = std.mem.splitScalar(u8, want, '\n');
+        var b = std.mem.splitScalar(u8, got, '\n');
+        var line: usize = 1;
+        while (true) : (line += 1) {
+            const x = a.next();
+            const y = b.next();
+            if (x == null and y == null) break;
+            if (x == null or y == null or !std.mem.eql(u8, x.?, y.?)) {
+                return r.fail("golden {s} differs at line {d}:\n  want {s}\n  got  {s}", .{ name, line, x orelse "<end>", y orelse "<end>" });
+            }
+        }
     }
 
     fn tagOf(h: u32, buf: []u8) []const u8 {
@@ -658,6 +843,7 @@ const Dv = if (!use_dvui) struct {
     }
 
     fn begin(r: *Run) void {
+        snapshot();
         walker.clearLog();
         r.tree.ops = 0;
     }
@@ -797,6 +983,46 @@ const Dv = if (!use_dvui) struct {
     fn expect(r: *Run, w: []const []const u8, nth: usize) bool {
         const eq = std.mem.eql;
         const what = w[0];
+        if (eq(u8, what, "rects") and w.len == 2) {
+            var got: std.ArrayList(u8) = .empty;
+            defer got.deinit(gpa);
+            dumpNodes(r, 0, &got, .rects);
+            golden(r, w[1], got.items);
+            return true;
+        }
+        if (eq(u8, what, "styles") and w.len == 2) {
+            var got: std.ArrayList(u8) = .empty;
+            defer got.deinit(gpa);
+            themeLine(&got);
+            dumpNodes(r, 0, &got, .styles);
+            golden(r, w[1], got.items);
+            return true;
+        }
+        if (eq(u8, what, "restyled") and w.len == 2) {
+            var n: usize = 0;
+            var which: std.ArrayList(u8) = .empty;
+            defer which.deinit(gpa);
+            var it = walker.seen.iterator();
+            while (it.next()) |e| {
+                const old = snap.get(e.key_ptr.*) orelse continue;
+                var now: std.ArrayList(u8) = .empty;
+                defer now.deinit(gpa);
+                facts(e.value_ptr.*, &now);
+                if (eq(u8, old, now.items)) continue;
+                n += 1;
+                put(&which, " n{d}", .{e.key_ptr.*});
+            }
+            const want = std.fmt.parseInt(usize, w[1], 10) catch {
+                r.fail("not a number: {s}", .{w[1]});
+                return true;
+            };
+            if (want != n) r.fail("nodes restyled by the last step: expected {d}, got {d}:{s}", .{ want, n, which.items });
+            return true;
+        }
+        if (eq(u8, what, "themes") and w.len == 2) {
+            r.expectNum("DVUI themes built", w[1], walker.stats.themes);
+            return true;
+        }
         if (eq(u8, what, "dispatched")) {
             var it = std.mem.splitScalar(u8, walker.log.items, '\n');
             var k: usize = 1;

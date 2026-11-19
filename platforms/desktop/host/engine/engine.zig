@@ -789,6 +789,53 @@ pub fn Engine(comptime Sink: type) type {
             return true;
         }
 
+        /// A task's write in two halves (phase 11, R14): `taskWriteCompute` runs
+        /// the write function on the task's fiber, so a `crash` or a stack overflow
+        /// in it abandons the task, not the app. The function gets the model with
+        /// one more reference, so it never updates it in place and the engine's
+        /// model stays whole if it crashes (the cost of R14 for task writes: Roc
+        /// copies the path to the change). Null (nothing called) when the block is
+        /// gone. Then, on the main stack with nothing run in between,
+        /// `taskWriteCommit` makes the result the model and refreshes.
+        pub fn taskWriteCompute(bh: u32, f: Callable) ?abi.RocBox {
+            _ = liveBlock(bh) orelse return null;
+            var env: std.ArrayList(u64) = .empty;
+            defer env.deinit(gpa);
+            _ = envOf(bh, &env);
+            const WriteArg = abi.__AnonStruct_64f74e7884c6c089;
+            var arg = WriteArg{ .env = if (env.items.len == 0) EnvList.empty() else EnvList.fromSlice(env.items, &roc.host), .model = MODEL };
+            abi.increfBox(MODEL, 1);
+            var out: abi.RocBox = null;
+            // Roc code, not host code: a guard hit in it abandons the task.
+            const h = roc.guard.saveHost();
+            roc.callErased(f, @ptrCast(&out), &arg);
+            roc.guard.restoreHost(h);
+            return out;
+        }
+
+        /// The second half (main stack): `out` (owned) becomes the model; the old
+        /// one is kept for R9 while `KEEP_BEFORE`, else dropped; refresh as after a
+        /// handler. When the block went in between (it cannot), `out` is dropped.
+        pub fn taskWriteCommit(bh: u32, out: abi.RocBox) bool {
+            const i = liveBlock(bh) orelse {
+                abi.roc_drop_model(out);
+                return false;
+            };
+            const old = MODEL;
+            if (KEEP_BEFORE and BEFORE == null) BEFORE = old else abi.roc_drop_model(old);
+            defer dropBefore();
+            MODEL = out;
+            DBG_EVENT = "task write";
+            writeFrom(i);
+            refreshAll(.full);
+            return true;
+        }
+
+        /// Bumped by every refresh (a write of the model by a handler or a task).
+        pub fn epoch() u64 {
+            return EPOCH;
+        }
+
         /// Set the env of block `i` and the origin of the write, before a handler runs.
         fn writeFrom(i: u32) void {
             ENV.clearRetainingCapacity();

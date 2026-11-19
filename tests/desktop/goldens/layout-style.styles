@@ -1,0 +1,38 @@
+theme dark=false fill=#fafafaff text=#141414ff border=#999999ff focus=#2864dcff control=#e0e0e0ff highlight=#2864dcff err=#e01b24ff control_text=-
+n1 window
+n2 column#page pad=4,4,4,4
+n3 row#nav
+n4 button#go_column radius=5 pad=4,2,4,2
+n5 text "column"
+n6 button#go_row radius=5 pad=4,2,4,2
+n7 text "row"
+n8 button#go_flow radius=5 pad=4,2,4,2
+n9 text "flow"
+n10 button#go_stack radius=5 pad=4,2,4,2
+n11 text "stack"
+n12 button#go_grid radius=5 pad=4,2,4,2
+n13 text "grid"
+n14 button#go_text radius=5 pad=4,2,4,2
+n15 text "text"
+n16 button#go_style radius=5 pad=4,2,4,2
+n17 text "style" fg=#141414ff
+n18 button#go_bad radius=5 pad=4,2,4,2
+n19 text "bad"
+n20 separator bg=#999999ff
+n191 column#styles pad=6,6,6,6
+n192 row#bar
+n193 button#theme radius=5 pad=6,6,6,6
+n194 text "theme"
+n195 label#mode
+n197 row#card bg=#e8e8f0ff fg=#141414ff border=1:#2864dcff radius=6 pad=8,8,8,8 shadow=2,3,4:#00000050
+n198 label#on_card fg=#141414ff
+n200 label#rgb bg=#ffe6c8ff fg=#782800ff
+n202 row#clickable bg=#e6e6e6ff pad=6,6,6,6
+n203 label#clicks
+n205 column#half bg=#000000ff alpha=0.50
+n206 label#half_text fg=#ffffffff alpha=0.50
+n208 column#form bg=#fffadcff
+n209 text_input#name border=2:#007800ff radius=5
+n210 text_input#secret border=1 radius=5
+n211 slider#level pad=2,2,2,2
+n212 checkbox#agree radius=2 pad=6,6,6,6 alpha=0.50

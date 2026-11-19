@@ -1,0 +1,316 @@
+mount: 3 hole calls, 8 tree ops, 2 blocks, 9 nodes
+ok 1: args "http://a.test"
+ok 6: route GET http://a.test/eu 200 "12" 120
+ok 7: route GET http://a.test/us 503 "" 40
+ok 8: route GET http://a.test/asia 200 "30" 6000
+ok 9: route GET http://a.test/africa 200 "x" 10
+ok 10: sim
+  @0 t1 start [0]
+  @0 t1 write
+  @0 t1 scope s2 open
+  @0 t2 start [0 > spawn]
+  @0 t3 start [0 > spawn]
+  @0 t4 start [0 > spawn]
+  @0 t5 start [0 > spawn]
+  @0 t6 start [0 > spawn]
+  @0 t2 scope s4 open
+  @0 t7 start [0 > spawn > spawn]
+  @0 t8 start [0 > spawn > spawn]
+  @0 t3 scope s6 open
+  @0 t9 start [0 > spawn > spawn]
+  @0 t10 start [0 > spawn > spawn]
+  @0 t4 scope s8 open
+  @0 t11 start [0 > spawn > spawn]
+  @0 t12 start [0 > spawn > spawn]
+  @0 t5 scope s10 open
+  @0 t13 start [0 > spawn > spawn]
+  @0 t14 start [0 > spawn > spawn]
+  @0 t6 scope s12 open
+  @0 t15 start [0 > spawn > spawn]
+  @0 t16 start [0 > spawn > spawn]
+  @0 t7 request GET http://a.test/eu
+  @0 t8 sleep 5000
+  @0 t9 request GET http://a.test/us
+  @0 t10 sleep 5000
+  @0 t11 request GET http://a.test/asia
+  @0 t12 sleep 5000
+  @0 t13 request GET http://a.test/africa
+  @0 t14 sleep 5000
+  @0 t15 request GET http://a.test/oceania
+  @0 t16 sleep 5000
+  @0 frame (turn 2)
+  @0 t15 response network error (no route)
+  @0 t15 end
+  @0 t6 first of 2: t15
+  @0 t6 await t15: done
+  @0 t16 cancel (scope end)
+  @0 t16 sleep: canceled
+  @0 t16 end (canceled)
+  @0 t6 scope s12 closed
+  @0 t6 write
+  @0 t6 end
+  @0 t1 first of 5: t6
+  @0 t1 await t6: done
+ok 11: expect text label "http://a.test/eu: ...\nhttp://a.test/us: ...\nhttp://a.test/asia: ...\nhttp://a.test/africa: ...\nhttp://a.test/oceania: failed (HttpErr(Network(\"no route\")))"
+ok 12: advance 50
+  @10 t13 response 200
+  @10 t13 end
+  @10 t5 first of 2: t13
+  @10 t5 await t13: done
+  @10 t14 cancel (scope end)
+  @10 t14 sleep: canceled
+  @10 t14 end (canceled)
+  @10 t5 scope s10 closed
+  @10 t5 write
+  @10 t5 end
+  @10 t1 first of 4: t5
+  @10 t1 await t5: done
+  @40 t9 response 503
+  @40 t9 end
+  @40 t3 first of 2: t9
+  @40 t3 await t9: done
+  @40 t10 cancel (scope end)
+  @40 t10 sleep: canceled
+  @40 t10 end (canceled)
+  @40 t3 scope s6 closed
+  @40 t3 write
+  @40 t3 end
+  @40 t1 first of 3: t3
+  @40 t1 await t3: done
+ok 13: advance 100
+  @120 t7 response 200
+  @120 t7 end
+  @120 t2 first of 2: t7
+  @120 t2 await t7: done
+  @120 t8 cancel (scope end)
+  @120 t8 sleep: canceled
+  @120 t8 end (canceled)
+  @120 t2 scope s4 closed
+  @120 t2 write
+  @120 t2 end
+  @120 t1 first of 2: t2
+  @120 t1 await t2: done
+ok 14: expect text label "http://a.test/eu: 12\nhttp://a.test/us: failed (Status(503))\nhttp://a.test/asia: ...\nhttp://a.test/africa: failed (not a number)\nhttp://a.test/oceania: failed (HttpErr(Network(\"no route\")))"
+ok 15: expect running 4
+ok 17: advance 4850
+  @5000 t12 end
+  @5000 t4 first of 2: t12
+  @5000 t4 await t12: done
+  @5000 t11 cancel (scope end)
+  @5000 t11 response canceled
+  @5000 t11 end (canceled)
+  @5000 t4 scope s8 closed
+  @5000 t4 write
+  @5000 t4 end
+  @5000 t1 first of 1: t4
+  @5000 t1 await t4: done
+  @5000 t1 scope s2 closed
+  @5000 t1 write
+  @5000 t1 write
+  @5000 t1 end
+ok 18: expect text label "http://a.test/eu: 12\nhttp://a.test/us: failed (Status(503))\nhttp://a.test/asia: failed (timed out)\nhttp://a.test/africa: failed (not a number)\nhttp://a.test/oceania: failed (HttpErr(Network(\"no route\")))"
+ok 19: expect running 0
+ok 21: click #reload (3 hole calls, 8 tree ops)
+  @5000 t17 start [1]
+  @5000 t17 write
+  @5000 t17 scope s14 open
+  @5000 t18 start [1 > spawn]
+  @5000 t19 start [1 > spawn]
+  @5000 t20 start [1 > spawn]
+  @5000 t21 start [1 > spawn]
+  @5000 t22 start [1 > spawn]
+  @5000 t18 scope s16 open
+  @5000 t23 start [1 > spawn > spawn]
+  @5000 t24 start [1 > spawn > spawn]
+  @5000 t19 scope s18 open
+  @5000 t25 start [1 > spawn > spawn]
+  @5000 t26 start [1 > spawn > spawn]
+  @5000 t20 scope s20 open
+  @5000 t27 start [1 > spawn > spawn]
+  @5000 t28 start [1 > spawn > spawn]
+  @5000 t21 scope s22 open
+  @5000 t29 start [1 > spawn > spawn]
+  @5000 t30 start [1 > spawn > spawn]
+  @5000 t22 scope s24 open
+  @5000 t31 start [1 > spawn > spawn]
+  @5000 t32 start [1 > spawn > spawn]
+  @5000 t23 request GET http://a.test/eu
+  @5000 t24 sleep 5000
+  @5000 t25 request GET http://a.test/us
+  @5000 t26 sleep 5000
+  @5000 t27 request GET http://a.test/asia
+  @5000 t28 sleep 5000
+  @5000 t29 request GET http://a.test/africa
+  @5000 t30 sleep 5000
+  @5000 t31 request GET http://a.test/oceania
+  @5000 t32 sleep 5000
+  @5000 frame (turn 2)
+  @5000 t31 response network error (no route)
+  @5000 t31 end
+  @5000 t22 first of 2: t31
+  @5000 t22 await t31: done
+  @5000 t32 cancel (scope end)
+  @5000 t32 sleep: canceled
+  @5000 t32 end (canceled)
+  @5000 t22 scope s24 closed
+  @5000 t22 write
+  @5000 t22 end
+  @5000 t17 first of 5: t22
+  @5000 t17 await t22: done
+ok 22: advance 60
+  @5010 t29 response 200
+  @5010 t29 end
+  @5010 t21 first of 2: t29
+  @5010 t21 await t29: done
+  @5010 t30 cancel (scope end)
+  @5010 t30 sleep: canceled
+  @5010 t30 end (canceled)
+  @5010 t21 scope s22 closed
+  @5010 t21 write
+  @5010 t21 end
+  @5010 t17 first of 4: t21
+  @5010 t17 await t21: done
+  @5040 t25 response 503
+  @5040 t25 end
+  @5040 t19 first of 2: t25
+  @5040 t19 await t25: done
+  @5040 t26 cancel (scope end)
+  @5040 t26 sleep: canceled
+  @5040 t26 end (canceled)
+  @5040 t19 scope s18 closed
+  @5040 t19 write
+  @5040 t19 end
+  @5040 t17 first of 3: t19
+  @5040 t17 await t19: done
+ok 23: click #reload (3 hole calls, 7 tree ops)
+  @5060 t23 cancel (parent canceled)
+  @5060 t24 cancel (parent canceled)
+  @5060 t18 cancel (parent canceled)
+  @5060 t27 cancel (parent canceled)
+  @5060 t28 cancel (parent canceled)
+  @5060 t20 cancel (parent canceled)
+  @5060 t17 cancel (node gone)
+  @5060 t33 start [2]
+  @5060 t23 response canceled
+  @5060 t23 end (canceled)
+  @5060 t24 sleep: canceled
+  @5060 t24 end (canceled)
+  @5060 t18 first of 2: canceled
+  @5060 t18 await t23: done
+  @5060 t18 scope s16 closed
+  @5060 t18 end (canceled)
+  @5060 t27 response canceled
+  @5060 t27 end (canceled)
+  @5060 t28 sleep: canceled
+  @5060 t28 end (canceled)
+  @5060 t20 first of 2: canceled
+  @5060 t20 await t27: done
+  @5060 t20 scope s20 closed
+  @5060 t20 end (canceled)
+  @5060 t17 first of 2: canceled
+  @5060 t17 await t18: done
+  @5060 t17 scope s14 closed
+  @5060 t17 write dropped (canceled)
+  @5060 t17 end (canceled)
+  @5060 t33 write
+  @5060 t33 scope s26 open
+  @5060 t34 start [2 > spawn]
+  @5060 t35 start [2 > spawn]
+  @5060 t36 start [2 > spawn]
+  @5060 t37 start [2 > spawn]
+  @5060 t38 start [2 > spawn]
+  @5060 t34 scope s28 open
+  @5060 t39 start [2 > spawn > spawn]
+  @5060 t40 start [2 > spawn > spawn]
+  @5060 t35 scope s30 open
+  @5060 t41 start [2 > spawn > spawn]
+  @5060 t42 start [2 > spawn > spawn]
+  @5060 t36 scope s32 open
+  @5060 t43 start [2 > spawn > spawn]
+  @5060 t44 start [2 > spawn > spawn]
+  @5060 t37 scope s34 open
+  @5060 t45 start [2 > spawn > spawn]
+  @5060 t46 start [2 > spawn > spawn]
+  @5060 t38 scope s36 open
+  @5060 t47 start [2 > spawn > spawn]
+  @5060 t48 start [2 > spawn > spawn]
+  @5060 t39 request GET http://a.test/eu
+  @5060 t40 sleep 5000
+  @5060 t41 request GET http://a.test/us
+  @5060 t42 sleep 5000
+  @5060 t43 request GET http://a.test/asia
+  @5060 t44 sleep 5000
+  @5060 t45 request GET http://a.test/africa
+  @5060 t46 sleep 5000
+  @5060 t47 request GET http://a.test/oceania
+  @5060 t48 sleep 5000
+  @5060 frame (turn 2)
+  @5060 t47 response network error (no route)
+  @5060 t47 end
+  @5060 t38 first of 2: t47
+  @5060 t38 await t47: done
+  @5060 t48 cancel (scope end)
+  @5060 t48 sleep: canceled
+  @5060 t48 end (canceled)
+  @5060 t38 scope s36 closed
+  @5060 t38 write
+  @5060 t38 end
+  @5060 t33 first of 5: t38
+  @5060 t33 await t38: done
+ok 24: advance 130
+  @5070 t45 response 200
+  @5070 t45 end
+  @5070 t37 first of 2: t45
+  @5070 t37 await t45: done
+  @5070 t46 cancel (scope end)
+  @5070 t46 sleep: canceled
+  @5070 t46 end (canceled)
+  @5070 t37 scope s34 closed
+  @5070 t37 write
+  @5070 t37 end
+  @5070 t33 first of 4: t37
+  @5070 t33 await t37: done
+  @5100 t41 response 503
+  @5100 t41 end
+  @5100 t35 first of 2: t41
+  @5100 t35 await t41: done
+  @5100 t42 cancel (scope end)
+  @5100 t42 sleep: canceled
+  @5100 t42 end (canceled)
+  @5100 t35 scope s30 closed
+  @5100 t35 write
+  @5100 t35 end
+  @5100 t33 first of 3: t35
+  @5100 t33 await t35: done
+  @5180 t39 response 200
+  @5180 t39 end
+  @5180 t34 first of 2: t39
+  @5180 t34 await t39: done
+  @5180 t40 cancel (scope end)
+  @5180 t40 sleep: canceled
+  @5180 t40 end (canceled)
+  @5180 t34 scope s28 closed
+  @5180 t34 write
+  @5180 t34 end
+  @5180 t33 first of 2: t34
+  @5180 t33 await t34: done
+ok 25: expect running 4
+ok 26: advance 5000
+  @10060 t44 end
+  @10060 t36 first of 2: t44
+  @10060 t36 await t44: done
+  @10060 t43 cancel (scope end)
+  @10060 t43 response canceled
+  @10060 t43 end (canceled)
+  @10060 t36 scope s32 closed
+  @10060 t36 write
+  @10060 t36 end
+  @10060 t33 first of 1: t36
+  @10060 t33 await t36: done
+  @10060 t33 scope s26 closed
+  @10060 t33 write
+  @10060 t33 write
+  @10060 t33 end
+ok 27: expect running 0
+  @10190 exit: 48 task(s) started, 0 left, 0 fiber stack(s) in use
+passed: 2 events, law after each; live 0, tree nodes left 0

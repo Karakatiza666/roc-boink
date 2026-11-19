@@ -33,6 +33,10 @@ pub const Reason = enum {
     crash,
     /// No stack could be mapped for the task (it never ran).
     no_stack,
+    /// The watchdog (R15): a canceled task that did not end in time.
+    watchdog,
+    /// An ancestor of a crashed task (R14: the tree is abandoned up to its root).
+    child_crashed,
 };
 
 pub const canary_margin: usize = 64 * 1024;

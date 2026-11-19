@@ -261,7 +261,7 @@ pub fn build(b: *std.Build) void {
 //                                       op list against tests/desktop/smoke/counter.ops
 //   zig build desktop-test-engine       engine fork, retained tree, render law, scripted
 //                                       events (phase 7), no DVUI: tests/desktop/scripts/*.txt
-//   zig build desktop-test-sched        scheduler I (phase 10), no DVUI: tests/desktop/sched/*.txt
+//   zig build desktop-test-sched        scheduler I and II (phases 10, 11), no DVUI: tests/desktop/sched/*.txt
 //                                       in the simulation host, golden task traces, seeds 0 to 20
 //   zig build desktop-test-dvui -Ddesktop   the same scripts through the DVUI walk and
 //                                       dispatch on DVUI's testing backend, plus textsync (phase 8)
@@ -518,7 +518,7 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
 }
 
 fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("desktop-test-sched", "Scheduler I in the simulation host: sched.zig unit tests and the task scripts with golden traces at --opt speed and dev, seeds 0 to 20");
+    const step = b.step("desktop-test-sched", "Scheduler I and II in the simulation host: sched.zig unit tests and the task scripts with golden traces at --opt speed and dev, seeds 0 to 20");
     const unit = b.addRunArtifact(b.addTest(.{ .name = "sched-unit", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/desktop/host/sched.zig"),
         .target = target,
@@ -536,6 +536,13 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
         .{ .name = "search", .src = "examples/desktop/search.roc" },
         .{ .name = "lists", .src = "tests/desktop/apps/lists.roc" },
         .{ .name = "signup", .src = "examples/desktop/signup.roc" },
+        // Phase 11: scopes, spawn/await, all!/race!/timeout!, crashes, the watchdog.
+        .{ .name = "scopes", .src = "tests/desktop/apps/scopes.roc" },
+        .{ .name = "crash", .src = "tests/desktop/apps/scopes.roc" },
+        .{ .name = "mirrors", .src = "examples/desktop/mirrors.roc" },
+        .{ .name = "dashboard", .src = "examples/desktop/dashboard.roc" },
+        .{ .name = "uploads", .src = "examples/desktop/uploads.roc" },
+        .{ .name = "checks", .src = "examples/desktop/checks.roc" },
     };
     var last: *std.Build.Step = &unit.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {
@@ -592,6 +599,8 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
         .{ .name = "signup", .src = "examples/desktop/signup.roc" },
         .{ .name = "lists", .src = "tests/desktop/apps/lists.roc" },
         .{ .name = "textsync", .src = "tests/desktop/apps/textsync.roc" },
+        // Phase 9: props, layout and styling; rect and style goldens in tests/desktop/goldens/.
+        .{ .name = "layout", .src = "tests/desktop/apps/layout.roc" },
     };
     var last: *std.Build.Step = &host_lib.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {
@@ -611,6 +620,8 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
             run.addFileArg(exe);
             run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.name})));
             run.addArgs(&.{ app.name, opt });
+            // layout.roc's `font_face` path is relative: run it among DVUI's fonts.
+            if (std.mem.eql(u8, app.name, "layout")) run.setCwd(dvui_dep.path("src/fonts"));
             run.has_side_effects = true;
             run.stdio = .inherit;
             last = &run.step;

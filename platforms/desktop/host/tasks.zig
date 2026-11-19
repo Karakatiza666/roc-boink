@@ -1,5 +1,5 @@
 //! The desktop host's task layer (docs/gpu/DESIGN.md 5.1, 5.2, 5.3, 6.3, 6.5, 8.2;
-//! phase 10): `Io` tasks on the fibers of `sched.zig`, wired to the engine.
+//! phases 10 and 11): `Io` tasks on the fibers of `sched.zig`, wired to the engine.
 //!
 //! - **Starting.** `Host.start!` makes a detached fiber task. Its owner (5.1): the
 //!   task node whose starter runs now (`E.ACT` of a subscription), the block of the
@@ -12,12 +12,28 @@
 //!   them; a freed block (`E.on_free`) cancels every task it owns (R6, R7), drops its
 //!   key table, and keeps a snapshot of the model and the env for the stale reads of
 //!   tasks that read through it (R9).
-//! - **Writes** (`Host.write!` mode 0) run on the main stack (`sched.callOnMain`):
-//!   apply through the block's env now, refresh the engine as after a handler (R3).
-//!   A canceled task's write is dropped (R6); a write that frees the writer's own
-//!   block cancels it at that write (R7). Mode 1 (`defer!`) is applied when the task
-//!   ends, last first, through its block if it is still mounted (R8, minimal: the
-//!   task body is the only scope until phase 11 adds `scope!`).
+//! - **Writes** (`Host.write!` mode 0) apply through the block's env now and refresh
+//!   the engine as after a handler (R3). The write function runs on the task's fiber
+//!   (`E.taskWriteCompute`, so a crash in it abandons the task, R14); the refresh
+//!   runs on the main stack (`sched.callOnMain`, `E.taskWriteCommit`). A canceled
+//!   task's write is dropped (R6); a write that frees the writer's own block cancels
+//!   it at that write (R7). Mode 1 (`defer!`) goes to the innermost scope of the
+//!   running task and is applied on the main stack when that scope ends (return,
+//!   cancel, crash), last first, through its block, or the block's anchor when the
+//!   block went (R8).
+//! - **Children and scopes** (phase 11, 4.4): `Host.spawn!` makes a child of the
+//!   running task's innermost scope (same owner, anchor and env block; path
+//!   "<parent> > spawn"); `join!`/`first!` wait (cancellation points); `take!` gives
+//!   the result thunk; `scope_open!`/`scope_close!` push and pop scopes (the close
+//!   cancels the children that still run, waits for them, applies the defers). A
+//!   cancel cascades to descendants (R6). A crash abandons the task and its
+//!   ancestors up to the root task (R14: siblings canceled, defers applied, one
+//!   stderr line with the path, the message and the live-allocation count). R15:
+//!   `max_tasks` live tasks (a refused start or spawn is a task canceled at once),
+//!   the watchdog (a canceled task that waits 100 more times or makes 1,000 more
+//!   host calls is abandoned) and the busy detector (100,000 host calls without a
+//!   wait: canceled); `when!` wakes only after a model write, and a task that
+//!   writes then yields into the next turn 100 times in a row is named (R10).
 //! - **Keys** (R11): `start!` with a key cancels the task under that key in the
 //!   anchor's table and enters the new one; kind 17 (take a key) does that for the
 //!   running task; kind 12 and `Host.cancel_key!` cancel by key.
@@ -41,12 +57,16 @@
 //!     route METHOD URL STATUS "body" [MS]   kind 1 answers for "METHOD URL", after MS
 //!     expect running N                   live tasks
 //!     expect now MS                      the virtual clock
+//!     max_tasks N                        lower the live-task limit (R15)
+//!     expect abandoned N                 tasks abandoned so far (crash, overflow, watchdog)
 //!
 //! Trace lines (after each step's `ok` line, `  @<ms> ...`): `tN start [path] key K`,
 //! `sleep MS`, `request ...`, `response ...`, `when: park`, `write`, `write dropped
 //! (canceled|block gone)`, `take key K`, `cancel key K`, `cancel (key|node gone|block
 //! gone|exit)`, `<wait>: canceled`, `failed: <err>`, `defer applied|dropped`, `end`,
-//! `end (canceled)`, `crashed`, `frame (turn N)` when a step needs more than one turn.
+//! `end (canceled)`, `crashed: <msg>`, `abandoned (a child crashed|watchdog)`, `scope sK
+//! open|closed`, `await tM: done|canceled|crashed`, `first of N: tM|canceled`, `spawn
+//! dropped|refused`, `busy: ...`, `frame (turn N)` when a step needs more than one turn.
 const std = @import("std");
 const roc = @import("roc.zig");
 const abi = roc.abi;
@@ -70,6 +90,12 @@ const ms = std.time.ns_per_ms;
 const MAX_TURNS = 10_000;
 /// Budget units (resumes plus at-once yields) per turn in the simulation (R13).
 pub const SIM_BUDGET = 64;
+/// A task that makes this many host calls without a wait is canceled (the
+/// simulation's stand-in for "runs too long"; then the watchdog, R15, applies).
+const BUSY_HOSTS = 100_000;
+/// Turns of `yield!` after a write, with no other wait, before the busy `when!`
+/// detector names the task (R10).
+const BUSY_TURNS = 100;
 
 pub const Mode = enum { record, sim };
 pub var mode: Mode = .record;
@@ -96,11 +122,21 @@ const Info = struct {
     env_block: u32,
     key: ?[]u8 = null,
     path: []u8,
-    /// `defer!` writes (owned boxes), applied last first when the task ends.
-    defers: std.ArrayList(Callable) = .empty,
-    /// Canceled by the host (the sched flag says the same; this one outlives a cancel of an ended task).
+    /// Canceled (set by the scheduler's `on_cancel`, also for a cascade).
     canceled: bool = false,
+    /// The busy `when!` detector (R10): turns that ended in a `yield!` without
+    /// budget after a write, with no other wait between.
+    busy_turns: u32 = 0,
+    wrote: bool = false,
+    busy_named: bool = false,
 };
+
+/// R15: at most this many live tasks (`max_tasks N` in a script lowers it).
+var max_tasks: usize = 10_000;
+/// Turns run so far (the busy detector).
+var turn_no: u64 = 0;
+/// The engine's epoch at the last wake of parked `when!`s (R10: wake on writes only).
+var woke_epoch: u64 = 0;
 
 var live: std.ArrayList(*Info) = .empty;
 var serial: u32 = 0;
@@ -198,6 +234,17 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         if (n != live.items.len) fail("running tasks: expected {d}, got {d}", .{ n, live.items.len });
         return true;
     }
+    if (eq(u8, cmd, "max_tasks")) {
+        if (w.len != 2) return badUsage("max_tasks N");
+        max_tasks = std.fmt.parseInt(usize, w[1], 10) catch return badUsage("max_tasks N");
+        return true;
+    }
+    if (eq(u8, cmd, "expect") and w.len == 3 and eq(u8, w[1], "abandoned")) {
+        const n = std.fmt.parseInt(usize, w[2], 10) catch return badUsage("expect abandoned N");
+        const got = if (mode == .sim) sched.stats.abandoned else 0;
+        if (n != got) fail("abandoned tasks: expected {d}, got {d}", .{ n, got });
+        return true;
+    }
     if (eq(u8, cmd, "expect") and w.len == 3 and eq(u8, w[1], "now")) {
         const n = std.fmt.parseInt(u64, w[2], 10) catch return badUsage("expect now MS");
         if (n != vnow / ms) fail("virtual time: expected {d} ms, got {d}", .{ n, vnow / ms });
@@ -225,8 +272,15 @@ fn enable(t: *tree_mod.Tree, seed: u64) void {
     sched.seed = seed;
     sched.budget_units = SIM_BUDGET;
     sched.on_end = &onEnd;
+    sched.on_cancel = &onCancel;
+    sched.run_defer = &runDefer;
+    // R14 and R15 (phase 11).
+    sched.propagate_crash = true;
+    sched.busy_hosts = BUSY_HOSTS;
+    roc.log_crash_itself = true;
     E.on_free = &onFree;
     vnow = 0;
+    woke_epoch = E.epoch();
     // Tasks that init! started while nothing ran (recorded): owned by the root.
     const hosted = @import("hosted.zig");
     const rec = hosted.started.toOwnedSlice(gpa) catch oom();
@@ -242,8 +296,9 @@ fn enable(t: *tree_mod.Tree, seed: u64) void {
 /// task is runnable. Time does not move.
 pub fn afterEvent() void {
     if (mode != .sim) return;
-    // A handler's write is a model write too (R10).
-    afterWrite();
+    // A handler's write is a model write too (R10); a step that wrote nothing
+    // (an `advance`, an `expect`) wakes nobody.
+    if (E.epoch() != woke_epoch) afterWrite();
     settle();
 }
 
@@ -272,9 +327,15 @@ pub fn shutdown() bool {
     return left == 0 and stacks == 0 and sched.live() == 0;
 }
 
+/// Tasks abandoned so far (crash, stack overflow, watchdog): their heap leaks (R14).
+pub fn abandoned() usize {
+    return if (mode == .sim) sched.stats.abandoned else 0;
+}
+
 /// After the engine is torn down.
 pub fn deinit() void {
     if (mode != .sim) return;
+    roc.log_crash_itself = false;
     E.on_free = null;
     sched.deinit();
     for (snaps.items) |sn| {
@@ -292,6 +353,7 @@ pub fn deinit() void {
     routes.deinit(gpa);
     live.deinit(gpa);
     parked.deinit(gpa);
+    defer_anchors.deinit(gpa);
     trace.deinit(gpa);
     failure.deinit(gpa);
     mode = .record;
@@ -312,6 +374,7 @@ fn settle() void {
         if (turns > 0) note("frame (turn {d})", .{turns + 1});
         _ = sched.turn();
         turns += 1;
+        turn_no += 1;
         law();
     }
 }
@@ -346,7 +409,10 @@ fn startMounted() void {
         const ev = t.task_events.items[events_seen];
         events_seen += 1;
         if (ev.what != .mount) continue;
+        // A starter writes nothing (its refresh is not a model write, R10).
+        const quiet = E.epoch() == woke_epoch;
         _ = E.fire(ev.block, ev.index, "");
+        if (quiet) woke_epoch = E.epoch();
     }
 }
 
@@ -354,9 +420,14 @@ fn startMounted() void {
 
 fn cancelTask(i: *Info, why: []const u8) void {
     if (i.canceled) return;
+    sched.cancel(i.id, why);
+}
+
+/// The scheduler marked a task canceled (R6: descendants first).
+fn onCancel(t: *S.Task, why: []const u8) void {
+    const i = infoOf(t);
     i.canceled = true;
     note("t{d} cancel ({s})", .{ i.serial, why });
-    sched.cancel(i.id);
 }
 
 fn findKey(anchor: u32, key: []const u8) ?usize {
@@ -437,6 +508,13 @@ pub fn startTask(block: u32, key: []const u8, box: Callable) void {
     } else {
         path.appendSlice(gpa, "init") catch oom();
     }
+    if (live.items.len >= max_tasks) {
+        // R15: a refused start is a task canceled at once.
+        note("start refused (max_tasks {d}) [{s}]", .{ max_tasks, path.items });
+        path.deinit(gpa);
+        roc.decref(box);
+        return;
+    }
     // The root at init has no block yet.
     const at_init = owner.block == 0 and owner.sub == NONE and E.liveBlock(0) == null;
     const anchor = if (at_init) 0 else E.taskAnchor(owner.block) orelse {
@@ -455,16 +533,155 @@ pub fn startTask(block: u32, key: []const u8, box: Callable) void {
         E.KEEP_BEFORE = true;
     }
     i.id = sched.spawnDetached(.{ .unit = box }, i);
+    sched.get(i.id).?.label = i.serial;
     note("t{d} start [{s}]{s}{s}", .{ i.serial, i.path, if (key.len > 0) " key " else "", key });
     if (key.len > 0) enterKey(i, key);
+}
+
+// ---------------------------------------------------------------- scopes and children (phase 11)
+
+fn needTask(comptime what: []const u8) *Info {
+    if (mode != .sim) guard.fatal(what ++ " with no scheduler running (a script needs `sim`)");
+    if (sched.current == null) guard.fatal(what ++ " runs in a task");
+    return currentInfo() orelse guard.fatal(what ++ " runs in a task");
+}
+
+fn labelOf(id: TaskId) u32 {
+    return if (sched.get(id)) |t| t.label else 0;
+}
+
+/// `Host.spawn!`: a child of the running task's current scope (4.4). Takes the box.
+/// 0 (a child that is canceled at once: `join` gives canceled) when the task is
+/// canceled (R6) or `max_tasks` are live (R15).
+pub fn spawnChild(box: Callable) u64 {
+    const cur = needTask("Task.spawn!");
+    if (cur.canceled or live.items.len >= max_tasks) {
+        if (cur.canceled) note("t{d} spawn dropped (canceled)", .{cur.serial}) else note("t{d} spawn refused (max_tasks {d})", .{ cur.serial, max_tasks });
+        roc.decref(box);
+        return 0;
+    }
+    serial += 1;
+    started_count += 1;
+    const i = gpa.create(Info) catch oom();
+    i.* = .{
+        .serial = serial,
+        .owner = cur.owner,
+        .anchor = cur.anchor,
+        .env_block = cur.env_block,
+        .path = std.fmt.allocPrint(gpa, "{s} > spawn", .{cur.path}) catch oom(),
+    };
+    live.append(gpa, i) catch oom();
+    if (i.env_block != 0) {
+        item_tasks += 1;
+        E.KEEP_BEFORE = true;
+    }
+    i.id = sched.spawnInfo(.{ .thunk = box }, i);
+    sched.get(i.id).?.label = i.serial;
+    note("t{d} start [{s}]", .{ i.serial, i.path });
+    return i.id;
+}
+
+/// `Host.join!`: 3 done, 2 canceled (the child, or this task: a cancellation point).
+pub fn joinChild(id: u64) u16 {
+    const cur = needTask("Task.await!");
+    const child = labelOf(id);
+    cur.busy_turns = 0;
+    const r = sched.join(id);
+    note("t{d} await t{d}: {t}", .{ cur.serial, child, r });
+    return if (r == .done) 3 else 2;
+}
+
+/// `Host.take!`: the result thunk of a done child, one more reference.
+pub fn takeChild(id: u64) Callable {
+    _ = needTask("Task.await!");
+    return sched.take(id) orelse guard.fatal("Task: take! of a child that is not done");
+}
+
+/// `Host.first!`: wait until one of the children has ended; its index. When this
+/// task is canceled: 0 (the caller's `await!` then gives `Canceled`).
+pub fn firstOf(ids: []const u64) u64 {
+    const cur = needTask("Task.first!");
+    cur.busy_turns = 0;
+    const k = sched.first(ids);
+    if (k) |n| {
+        note("t{d} first of {d}: t{d}", .{ cur.serial, ids.len, if (n < ids.len) labelOf(ids[n]) else 0 });
+    } else note("t{d} first of {d}: canceled", .{ cur.serial, ids.len });
+    return k orelse 0;
+}
+
+/// `Host.scope_open!`.
+pub fn scopeOpen() u64 {
+    const cur = needTask("Task.scope!");
+    const id = sched.scopeOpen();
+    note("t{d} scope s{d} open", .{ cur.serial, id });
+    return id;
+}
+
+/// `Host.scope_close!`: cancel the scope's children that still run, wait for them,
+/// apply its defers (last first).
+pub fn scopeClose(id: u64) void {
+    const cur = needTask("Task.scope!");
+    cur.busy_turns = 0;
+    if (!sched.scopeClose(id)) guard.fatal("Task: scope_close! of a scope that is not open");
+    note("t{d} scope s{d} closed", .{ cur.serial, id });
+}
+
+/// At the entry of every hosted function: the watchdog and the busy detector (R15).
+pub fn tick() void {
+    if (mode == .sim) sched.hostTick();
+}
+
+/// A defer of an ended scope, on the main stack (R8): through its block, or the
+/// block's anchor when the block went (same env); dropped when both are gone.
+fn runDefer(t: *S.Task, d: S.Defer) void {
+    const block = d.tag;
+    const who = t.label;
+    const at = if (E.liveBlock(block) != null) block else blk: {
+        for (defer_anchors.items) |a| if (a.block == block) break :blk a.anchor;
+        break :blk block;
+    };
+    if (E.taskWrite(at, d.f)) {
+        note("t{d} defer applied", .{who});
+        afterWrite();
+    } else note("t{d} defer dropped (block gone)", .{who});
+}
+
+/// The anchor of each block a defer was registered for (the block may go first).
+const DeferAnchor = struct { block: u32, anchor: u32 };
+var defer_anchors: std.ArrayList(DeferAnchor) = .empty;
+
+fn rememberAnchor(block: u32) void {
+    for (defer_anchors.items) |a| if (a.block == block) return;
+    const anchor = E.taskAnchor(block) orelse return;
+    if (anchor == block) return;
+    defer_anchors.append(gpa, .{ .block = block, .anchor = anchor }) catch oom();
 }
 
 /// On the main stack, when a task has ended.
 fn onEnd(t: *S.Task) void {
     const i = infoOf(t);
     t.info = null;
-    const how = if (t.state == .crashed) "crashed" else if (i.canceled) "end (canceled)" else "end";
-    note("t{d} {s}", .{ i.serial, how });
+    if (t.state == .crashed) {
+        const msg: []const u8 = switch (t.why orelse .crash) {
+            .crash => roc.crash_msg[0..roc.crash_len],
+            .guard_hit, .canary => "stack overflow",
+            .no_stack => "no stack",
+            .watchdog => "canceled, it did not end in time (R15)",
+            .child_crashed => "a child crashed",
+        };
+        switch (t.why orelse .crash) {
+            .watchdog => note("t{d} abandoned (watchdog)", .{i.serial}),
+            .child_crashed => note("t{d} abandoned (a child crashed)", .{i.serial}),
+            else => note("t{d} crashed: {s}", .{ i.serial, msg }),
+        }
+        // R14: one log line with the path, the message and the live-allocation count.
+        if (t.why != .child_crashed) std.debug.print("[host] task {s} [{s}]: {s} (live allocations {d})\n", .{
+            if (t.why == .watchdog) "abandoned by the watchdog" else "crashed",
+            i.path,
+            msg,
+            roc.live,
+        });
+    } else note("t{d} {s}", .{ i.serial, if (i.canceled) "end (canceled)" else "end" });
     if (i.key) |k| {
         if (findKey(i.anchor, k)) |n| if (keys.items[n].id == i.id) {
             gpa.free(keys.items[n].key);
@@ -472,15 +689,6 @@ fn onEnd(t: *S.Task) void {
         };
         gpa.free(k);
     }
-    // R8 (minimal): the defers of the task body, last first.
-    while (i.defers.pop()) |d| {
-        if (E.taskWrite(i.env_block, d)) {
-            note("t{d} defer applied", .{i.serial});
-            afterWrite();
-        } else note("t{d} defer dropped (block gone)", .{i.serial});
-        roc.decref(d);
-    }
-    i.defers.deinit(gpa);
     if (snapOf(i.env_block)) |sn| {
         sn.refs -= 1;
         if (sn.refs == 0) {
@@ -506,6 +714,7 @@ fn onEnd(t: *S.Task) void {
 
 const WriteCall = struct { block: u32, box: Callable, info: ?*Info };
 
+/// A write on the main stack (a handler's `access!`, a task with no fiber).
 fn doWrite(ctx: *anyopaque) void {
     const c: *WriteCall = @ptrCast(@alignCast(ctx));
     const who = if (c.info) |i| i.serial else 0;
@@ -515,8 +724,18 @@ fn doWrite(ctx: *anyopaque) void {
     afterWrite();
 }
 
+/// The second half of a task's write, on the main stack: the new model, the refresh.
+const Commit = struct { block: u32, out: abi.RocBox, info: *Info };
+fn doCommit(ctx: *anyopaque) void {
+    const c: *Commit = @ptrCast(@alignCast(ctx));
+    note("t{d} write", .{c.info.serial});
+    _ = E.taskWriteCommit(c.block, c.out);
+    afterWrite();
+}
+
 /// After each applied write: tasks parked on kind 13 run again (R10).
 fn afterWrite() void {
+    woke_epoch = E.epoch();
     const ps = parked.toOwnedSlice(gpa) catch oom();
     defer gpa.free(ps);
     for (ps) |p| sched.wakeIf(p.id, p.seq);
@@ -526,17 +745,32 @@ fn afterWrite() void {
 pub fn write(block: u32, wmode: u32, box: Callable) void {
     if (mode != .sim) guard.fatal("Host.write! with no scheduler running (a script needs `sim`)");
     const cur = currentInfo();
-    if (wmode == 1) {
-        if (cur) |i| {
-            i.defers.append(gpa, box) catch oom();
-            return;
-        }
+    if (wmode == 1 and sched.current != null) {
+        // R8: applied when the current scope of the running task ends.
+        rememberAnchor(block);
+        sched.addDefer(.{ .tag = block, .f = box });
+        return;
     }
     if (cur) |i| if (i.canceled) {
         note("t{d} write dropped (canceled)", .{i.serial});
         roc.decref(box);
         return;
     };
+    if (sched.current != null) {
+        // On the task's fiber: the write function runs here (a crash in it abandons
+        // the task, R14); the engine refresh runs on the main stack.
+        const i = cur.?;
+        i.wrote = true;
+        const out = E.taskWriteCompute(block, box) orelse {
+            note("t{d} write dropped (block gone)", .{i.serial});
+            roc.decref(box);
+            return;
+        };
+        roc.decref(box);
+        var c = Commit{ .block = block, .out = out, .info = i };
+        sched.callOnMain(&doCommit, &c);
+        return;
+    }
     var c = WriteCall{ .block = block, .box = box, .info = cur };
     sched.callOnMain(&doWrite, &c);
     roc.decref(box);
@@ -599,16 +833,21 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             else => guard.fatal("Host.call!: this kind runs in a task"),
         }
     };
+    if (kind != 3 and (kind == 1 or kind == 2 or kind == 13)) i.busy_turns = 0;
     switch (kind) {
         2 => {
-            note("t{d} sleep {d}", .{ i.serial, num });
+            const quiet = repeatCanceled(i);
+            if (!quiet) note("t{d} sleep {d}", .{ i.serial, num });
             const ok = sched.sleepFor(num * ms);
-            if (!ok) note("t{d} sleep: canceled", .{i.serial});
+            if (!ok and !quiet) note("t{d} sleep: canceled", .{i.serial});
             return waitStatus(ok);
         },
         3 => {
+            const turn0 = turn_no;
+            const quiet = repeatCanceled(i);
             const ok = sched.yieldTurn();
-            if (!ok) note("t{d} yield: canceled", .{i.serial});
+            if (!ok and !quiet) note("t{d} yield: canceled", .{i.serial});
+            busyCheck(i, turn0);
             return waitStatus(ok);
         },
         13 => {
@@ -644,6 +883,30 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             note("t{d} kind {d}: not in this host yet", .{ i.serial, kind });
             return answer(0, 0, "not in this host yet", "");
         },
+    }
+}
+
+/// A wait of a task that already gave "canceled" at least once: not traced (a
+/// task that swallows `Canceled` would fill the trace until the watchdog).
+fn repeatCanceled(i: *Info) bool {
+    const t = sched.get(i.id) orelse return false;
+    return i.canceled and t.canceled_waits > 0;
+}
+
+/// R10: a task that keeps yielding into the next turn right after a write, with no
+/// other wait (a `when!` whose own write keeps its condition true) is named once.
+fn busyCheck(i: *Info, turn0: u64) void {
+    if (turn_no == turn0) return;
+    if (!i.wrote) {
+        i.busy_turns = 0;
+        return;
+    }
+    i.wrote = false;
+    i.busy_turns += 1;
+    if (i.busy_turns == BUSY_TURNS and !i.busy_named) {
+        i.busy_named = true;
+        note("t{d} busy: {d} turns of a write then yield! and no other wait (a when! whose write keeps its own condition true?)", .{ i.serial, BUSY_TURNS });
+        std.debug.print("[host] busy task [{s}]: a when! whose write keeps its own condition true runs one turn per frame\n", .{i.path});
     }
 }
 

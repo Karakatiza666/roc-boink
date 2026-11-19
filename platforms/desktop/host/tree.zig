@@ -92,7 +92,9 @@ pub const Flags = packed struct(u16) {
     composing: bool = false,
     /// The first walk is pending (autofocus).
     mounted_now: bool = false,
-    _: u9 = 0,
+    /// Host-only, last frame: the pointer is down on this container (`pressed:` styles).
+    pressed: bool = false,
+    _: u8 = 0,
 };
 
 pub const Dirty = packed struct(u8) {
@@ -212,7 +214,7 @@ pub const Tree = struct {
         return &t.nodes.items[h];
     }
 
-    fn check(t: *Tree, comptime fmt: []const u8, args: anytype) void {
+    pub fn check(t: *Tree, comptime fmt: []const u8, args: anytype) void {
         t.check_lines += 1;
         if (t.check_lines > 100) return;
         t.checks.print(t.gpa, fmt ++ "\n", args) catch oom();
