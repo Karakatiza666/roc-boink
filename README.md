@@ -2,7 +2,9 @@
 
 The [Shpadoinkle](https://shpadoinkle.org/concepts) UI model in [Roc](https://roc-lang.org) for the browser. A view is a pure function of one model, and an event handler is a continuation (`Model -> Model`). There is no `Msg` type and no `update` function to write.
 
-Two ways to run it: as a library on the Joy platform (`Cont`), and on the Shpadoinkle block platform (`platforms/shpadoinkle/`), which updates only the DOM nodes that changed. The design is in [docs/ROC_SHPADOINKLE_WITH_SIGNALS.md](docs/ROC_SHPADOINKLE_WITH_SIGNALS.md), and the layers in [docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md](docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md).
+Two ways to run it: as a library on the Joy platform (`Cont`), and on the Shpadoinkle block platform (`platforms/shpadoinkle/`), which updates only the DOM nodes that changed.
+
+For native Linux desktop apps (a GPU UI drawn with DVUI, plus tasks, HTTP(S), stdio and WebSockets), see [docs/desktop/README.md](docs/desktop/README.md). The design is in [docs/ROC_SHPADOINKLE_WITH_SIGNALS.md](docs/ROC_SHPADOINKLE_WITH_SIGNALS.md), and the layers in [docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md](docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md).
 
 The block platform has three layers, each its own Roc package:
 

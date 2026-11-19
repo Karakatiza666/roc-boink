@@ -1,0 +1,1011 @@
+# Cookbook
+
+Recipes for desktop apps. Each one is a complete app that type-checks against this checkout (`tools/roc/roc check`). Each one is cut down from an example in `examples/desktop/`, and the example has more. The header paths assume that the file is in `examples/desktop/`.
+
+| Recipe | Example |
+|---|---|
+| [Many requests at once, each shown as it arrives](#many-requests-at-once-each-shown-as-it-arrives) | `dashboard.roc` |
+| [Search as you type (debounce and cancel)](#search-as-you-type-debounce-and-cancel) | `search.roc` |
+| [A queue with at most N at once](#a-queue-with-at-most-n-at-once) | `uploads.roc` |
+| [Per-field server checks, then a submit that waits](#per-field-server-checks-then-a-submit-that-waits) | `checks.roc` |
+| [A WebSocket with reconnect and backoff](#a-websocket-with-reconnect-and-backoff) | `chat.roc`, `ticker.roc` |
+| [A CLI tool: stdin to HTTP to stdout](#a-cli-tool-stdin-to-http-to-stdout) | `lines.roc`, `stdio.roc` |
+| [Styling: `Style`, `styled`, themes](#styling-style-styled-themes) | `todos.roc`, `signup.roc` |
+| [Components with lenses: `focus`, `each`, filtered lists](#components-with-lenses-focus-each-filtered-lists) | `todos.roc`, `tests/desktop/apps/lists.roc` |
+| [Shared state](#shared-state) | `ticker.roc` |
+| [Testing a task](#testing-a-task) | `search.roc`, `search.test.txt` |
+
+Which tool to use for an effect:
+
+| You want | Use |
+|---|---|
+| Work that follows the model (load while X, run while the status is `Running`) | a task node: `Dvui.task`, `Dvui.task_of`, `Dvui.load` |
+| Work that the user starts | `Dvui.on_click_run`, `on_submit_run`, `on_click_latest`, `on_input_latest` |
+| A start that depends on the model, or a cancel | `Dvui.on_click_with(\|m, ctx\| ...)` with `ctx.run!`, `ctx.latest!`, `ctx.cancel!` |
+| Several things at once inside a task | `pf.Task`: `spawn!`/`await!`, `all!`, `race!`, `timeout!`, `scope!` |
+
+## Many requests at once, each shown as it arrives
+
+Five sources load at once. Each panel shows as soon as its source answers, and a total shows when all have answered. "Reload" cancels the running round, requests and all.
+
+```roc
+app [Model, init!, view] {
+	pf: platform "../../platforms/desktop/main.roc",
+	core: "../../packages/core/main.roc",
+	dvui: "../../packages/dvui/main.roc",
+}
+
+import core.Io
+import core.Ctx
+import core.View
+import dvui.Dvui
+import pf.Args
+import pf.Task
+
+Panel : { url : Str, text : Str }
+
+Model : { panels : List(Panel), total : Str, round : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |args, _ctx| {
+	base = Args.first_or(args, "https://stats.example.com")
+	{ panels: ["eu", "us", "asia"].map(|r| { url: "${base}/${r}", text: "..." }), total: "", round: 0 }
+}
+
+## One source with its own deadline. It writes its own panel and returns
+## `Ok` even when it failed, so one failure costs one panel, not the round.
+panel! : Io(Model), Str => Try(U64, [Canceled])
+panel! = |io, url| {
+	(text, count) =
+		match Task.timeout!(io, 5_000, |c| c.get_text!(url)) {
+			Ok(body) =>
+				match U64.from_str(body.trim()) {
+					Ok(n) => (n.to_str(), n)
+					Err(_) => ("not a number", 0)
+				}
+			Err(Canceled) => return Err(Canceled)
+			Err(TimedOut) => ("timed out", 0)
+			Err(other) => ("failed: ${Str.inspect(other)}", 0)
+		}
+	io.write!(|m| { ..m, panels: m.panels.map(|p| if (p.url == url) { ..p, text } else p) })
+	Ok(count)
+}
+
+load_all! : Io(Model) => Try({}, [Canceled])
+load_all! = |io| {
+	io.write!(|m| { ..m, panels: m.panels.map(|p| { ..p, text: "..." }), total: "loading..." })
+	urls = io.read!(|m| m.panels.map(|p| p.url))
+	counts = Task.all!(io, urls.map(|url| |c| panel!(c, url)))?
+	io.write!(|m| { ..m, total: "total: ${counts.fold(0, |a, b| a + b).to_str()}" })
+	Ok({})
+}
+
+view : View(Model)
+view =
+	Dvui.window(
+		[Dvui.title("Dashboard")],
+		[
+			Dvui.column(
+				[Dvui.pad(16), Dvui.gap(8)],
+				[
+					# A new round cancels the running one, requests and all.
+					Dvui.task_of(|m| m.round.to_str(), |_, io| load_all!(io)),
+					Dvui.button([Dvui.on_click(|m| { ..m, round: m.round + 1 })], [Dvui.text("Reload")]),
+					Dvui.lines(|m| m.panels.map(|p| "${p.url}: ${p.text}")),
+					Dvui.text_of(|m| m.total),
+				],
+			),
+		],
+	)
+```
+
+- `Task.all!` runs its children at once and gives their results in order. **Its first error cancels the others.** For partial results, each child writes its own part and returns `Ok` even when it failed (`panel!` returns `Ok(0)`).
+- `Task.timeout!(io, ms, child!)` gives `Err(TimedOut)` after `ms`, and cancels the child and its request.
+- `task_of(|m| m.round.to_str(), ...)` restarts the task whenever the key changes. That is all "Reload" needs.
+- To call a list of closures yourself, use `for` or `List.fold`, not `List.map` (a Roc miscompile on some nightlies, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md#roc-compiler-bugs)). Building the list with `map`, as here, is fine.
+- `Task.race!(io, [a!, b!])`: the first child to end wins, and the others are canceled (`mirrors.roc`).
+
+## Search as you type (debounce and cancel)
+
+There are two ways: declarative (a `load` keyed by the query) and imperative (a handler that restarts a task under a key, and a Stop button).
+
+```roc
+app [Model, init!, view] {
+	pf: platform "../../platforms/desktop/main.roc",
+	core: "../../packages/core/main.roc",
+	dvui: "../../packages/dvui/main.roc",
+}
+
+import core.Io
+import core.Ctx
+import core.Lens
+import core.Remote
+import core.View
+import dvui.Dvui
+import pf.Args
+
+SearchErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+
+Model : { api : Str, query : Str, hits : Remote(List(Str), SearchErr), other : Str, other_hits : List(Str) }
+
+init! : Str, Ctx(Model) => Model
+init! = |args, _ctx| { api: Args.first_or(args, "https://search.example.com"), query: "", hits: Idle, other: "", other_hits: [] }
+
+hits_lens : Lens(Model, Remote(List(Str), SearchErr))
+hits_lens = Lens.new(|m| m.hits, |m, f| { ..m, hits: f(m.hits) })
+
+## The sleep is the debounce: a newer query cancels this task in it.
+search! : Str, Io(Model) => Try(List(Str), SearchErr)
+search! = |q, io|
+	if q.trim() == "" {
+		Ok([])
+	} else {
+		io.sleep!(250)?
+		api = io.read!(|m| m.api)
+		body = io.get_text!("${api}/?q=${q}")?
+		Ok(body.split_on("\n").drop_if(|l| l == ""))
+	}
+
+view : View(Model)
+view =
+	Dvui.window(
+		[Dvui.title("Search")],
+		[
+			Dvui.column(
+				[Dvui.pad(16), Dvui.gap(8)],
+				[
+					# Declarative: the hits are a load of the query.
+					Dvui.text_input([Dvui.id("query"), Dvui.value_of(|m| m.query), Dvui.on_input(|s, m| { ..m, query: s })]),
+					Dvui.load(|m| m.query, hits_lens, search!),
+					Dvui.text_of(|m| Str.inspect(m.hits)),
+					# Imperative: each key restarts the task under the key "search".
+					Dvui.text_input([
+						Dvui.value_of(|m| m.other),
+						Dvui.on_input_latest(
+							"search",
+							|s, m| { ..m, other: s },
+							|s, io| {
+								hits = search!(s, io)?
+								io.write!(|m| { ..m, other_hits: hits })
+								Ok({})
+							},
+						),
+					]),
+					Dvui.button(
+						[
+							Dvui.on_click_with(
+								|m, ctx| {
+									ctx.cancel!("search")
+									m
+								},
+							),
+						],
+						[Dvui.text("Stop")],
+					),
+					Dvui.lines(|m| m.other_hits),
+				],
+			),
+		],
+	)
+```
+
+- The debounce is the `io.sleep!(250)?` at the start of the task. A new query cancels the old task. If the old task is still sleeping, its request never goes out. If its request is out, the request is aborted. A canceled task cannot write, so a stale response never lands.
+- `on_input_latest(key, pending, task!)` writes `pending` on every key and restarts the task under `key`. `ctx.cancel!(key)` stops it. Keys are per list item (or per top level): two rows can use the same key without clashing.
+
+## A queue with at most N at once
+
+The status of a row is the program. A row runs while its status is `Running`. A 5-line `slots!` task promotes the oldest `Queued` row while fewer than 3 run. Cancel, retry and remove are plain writes, and the tasks follow them.
+
+```roc
+app [Model, init!, view] {
+	pf: platform "../../platforms/desktop/main.roc",
+	core: "../../packages/core/main.roc",
+	dvui: "../../packages/dvui/main.roc",
+}
+
+import core.Io
+import core.Ctx
+import core.Lens
+import core.View
+import dvui.Dvui
+
+Status : [Queued, Running, Done, Failed(Str), Canceled]
+
+Job : { url : Str, status : Status }
+
+Model : { jobs : List(Job), next : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { jobs: [], next: 0 }
+
+## At most 3 at once: whenever a slot is free and a job waits, promote the
+## oldest `Queued`. `when!` sleeps until a write makes its function `Ok`.
+slots! : Io(Model) => Try({}, [Canceled])
+slots! = |io| {
+	while Bool.True {
+		io.when!(|m| if (m.jobs.count_if(|j| j.status == Running) < 3 and m.jobs.any(|j| j.status == Queued)) Ok({}) else Err(Full))?
+		io.write!(|m| { ..m, jobs: start_first(m.jobs) })
+	}
+}
+
+start_first : List(Job) -> List(Job)
+start_first = |jobs|
+	match jobs.find_first_index(|j| j.status == Queued) {
+		Ok(i) => jobs.update(i, |j| { ..j, status: Running }) ?? jobs
+		Err(_) => jobs
+	}
+
+## One row's work. Its `Io` is the row: no id in the writes. The defer frees
+## the slot if the task is canceled or crashes while `Running`.
+run_job! : Io(Job) => Try({}, [Canceled])
+run_job! = |io| {
+	io.defer!(|j| if (j.status == Running) { ..j, status: Failed("stopped") } else j)
+	url = io.read!(|j| j.url)
+	next =
+		match io.request!({ url, method: "PUT", body: [] }) {
+			Ok(r) if r.status < 300 => Done
+			Ok(r) => Failed("HTTP ${r.status.to_str()}")
+			Err(Canceled) => return Err(Canceled)
+			Err(e) => Failed(Str.inspect(e))
+		}
+	io.write!(|j| { ..j, status: next })
+	Ok({})
+}
+
+row : View(Job)
+row =
+	Dvui.row(
+		[Dvui.gap(8)],
+		[
+			Dvui.text_of(|j| "${j.url} ${Str.inspect(j.status)}"),
+			Dvui.button([Dvui.on_click(|j| { ..j, status: Queued })], [Dvui.text("Retry")]),
+			# The task runs while the row is Running: cancel, retry and remove are writes.
+			Dvui.show(|j| j.status == Running, Dvui.task("job", run_job!)),
+		],
+	)
+
+jobs_lens : Lens(Model, List(Job))
+jobs_lens = Lens.new(|m| m.jobs, |m, f| { ..m, jobs: f(m.jobs) })
+
+view : View(Model)
+view =
+	Dvui.window(
+		[Dvui.title("Queue")],
+		[
+			Dvui.column(
+				[Dvui.pad(16), Dvui.gap(8)],
+				[
+					Dvui.task("slots", slots!),
+					Dvui.button(
+						[Dvui.on_click(|m| { ..m, next: m.next + 1, jobs: m.jobs.append({ url: "https://up.example.com/f${m.next.to_str()}", status: Queued }) })],
+						[Dvui.text("Add")],
+					),
+					Dvui.button(
+						[Dvui.on_click(|m| { ..m, jobs: m.jobs.map(|j| if (j.status == Queued or j.status == Running) { ..j, status: Canceled } else j) })],
+						[Dvui.text("Cancel all")],
+					),
+					Dvui.each(jobs_lens, |j| j.url, row),
+				],
+			),
+		],
+	)
+```
+
+- `Dvui.show(|j| j.status == Running, Dvui.task("job", run_job!))` inside the `each` row: the task runs while the row is `Running`. "Cancel all" writes `Canceled`, the `show` hides, and the task is canceled.
+- The row's task gets `Io(Job)`, the row itself. Its writes need no id and no lookup. If the row is removed, its task ends.
+- `io.defer!` resets `Running` however the task ends, so a canceled or crashed task never holds a slot.
+- `io.when!(f)` waits until `f(model)` is `Ok`. It checks again after each write to the model, and it does not poll.
+
+## Per-field server checks, then a submit that waits
+
+A field is checked while its state is `Checking`, by a task keyed by the field's value. Typing writes `Unchecked`, which ends a stale check. Blur and submit only write `Checking`. Submit then waits until no field is checking.
+
+```roc
+app [Model, init!, view] {
+	pf: platform "../../platforms/desktop/main.roc",
+	core: "../../packages/core/main.roc",
+	dvui: "../../packages/dvui/main.roc",
+}
+
+import core.Io
+import core.Ctx
+import core.Lens
+import core.View
+import dvui.Dvui
+
+Check : [Unchecked, Checking, Valid, Invalid(Str)]
+
+Field : { name : Str, value : Str, check : Check }
+
+Model : { api : Str, fields : List(Field), submit : [Idle, Waiting, Posting, Sent, Error(Str)] }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	api: "https://api.example.com",
+	fields: ["username", "email"].map(|name| { name, value: "", check: Unchecked }),
+	submit: Idle,
+}
+
+## Ask for a check: an empty field is invalid at once.
+ask : Field -> Field
+ask = |f|
+	if f.check != Unchecked {
+		f
+	} else if f.value.trim() == "" {
+		{ ..f, check: Invalid("required") }
+	} else {
+		{ ..f, check: Checking }
+	}
+
+## A field's server check. It runs while the field is `Checking`, keyed by
+## the value: typing writes `Unchecked`, which ends a stale check.
+check! : Str, Io(Field) => Try({}, [Canceled])
+check! = |value, io| {
+	name = io.read!(|f| f.name)
+	verdict =
+		match io.get_text!("https://api.example.com/validate/${name}?v=${value}") {
+			Ok("ok") => Valid
+			Ok(why) => Invalid(why)
+			Err(Canceled) => return Err(Canceled)
+			Err(e) => Invalid("could not check: ${Str.inspect(e)}")
+		}
+	io.write!(|f| { ..f, check: verdict })
+	Ok({})
+}
+
+## Submit waits for the checks it asked for, then posts if all are valid.
+submit! : Io(Model) => Try({}, [Canceled])
+submit! = |io| {
+	io.defer!(|m| if (m.submit == Waiting or m.submit == Posting) { ..m, submit: Idle } else m)
+	fields = io.when!(|m| if (m.fields.any(|f| f.check == Checking)) Err(Pending) else Ok(m.fields))?
+	if fields.all(|f| f.check == Valid) {
+		io.write!(|m| { ..m, submit: Posting })
+		api = io.read!(|m| m.api)
+		body = Str.join_with(fields.map(|f| "${f.name}=${f.value}"), "&")
+		next =
+			match io.request!({ url: "${api}/signup", method: "POST", body: body.to_utf8() }) {
+				Ok(r) if r.status < 300 => Sent
+				Ok(r) => Error("HTTP ${r.status.to_str()}")
+				Err(Canceled) => return Err(Canceled)
+				Err(e) => Error(Str.inspect(e))
+			}
+		io.write!(|m| { ..m, submit: next })
+	}
+	Ok({})
+}
+
+## Start the submit only when none runs; ask every field first.
+on_submit! : Model, Ctx(Model) => Model
+on_submit! = |m, ctx|
+	match m.submit {
+		Waiting | Posting => m
+		_ => {
+			ctx.run!(submit!)
+			{ ..m, submit: Waiting, fields: m.fields.map(ask) }
+		}
+	}
+
+field_view : View(Field)
+field_view =
+	Dvui.row(
+		[Dvui.gap(8)],
+		[
+			Dvui.text_input([
+				Dvui.value_of(|f| f.value),
+				Dvui.on_input(|t, f| { ..f, value: t, check: Unchecked }),
+				Dvui.on_focus(|focused, f| if (focused) f else ask(f)),
+			]),
+			Dvui.text_of(|f| Str.inspect(f.check)),
+			Dvui.show(|f| f.check == Checking, Dvui.task_of(|f| f.value, check!)),
+		],
+	)
+
+fields_lens : Lens(Model, List(Field))
+fields_lens = Lens.new(|m| m.fields, |m, f| { ..m, fields: f(m.fields) })
+
+view : View(Model)
+view =
+	Dvui.window(
+		[Dvui.title("Sign up")],
+		[
+			Dvui.column(
+				[Dvui.pad(16), Dvui.gap(8)],
+				[
+					Dvui.each(fields_lens, |f| f.name, field_view),
+					Dvui.button([Dvui.on_click_with(on_submit!)], [Dvui.text("Submit")]),
+					Dvui.text_of(|m| Str.inspect(m.submit)),
+				],
+			),
+		],
+	)
+```
+
+- `Dvui.task_of(|f| f.value, check!)` in the row: a new value is a new key, so the old check is canceled by data. There is no key name to manage.
+- `submit!` waits for the checks with `io.when!`, then posts. Its `defer!` puts the button back to `Idle` if the submit is canceled.
+- `on_click_with` + `ctx.run!` starts the task only in some states. Use `on_click_run` when every click starts it.
+
+## A WebSocket with reconnect and backoff
+
+The socket is a task node for the life of the screen. Each connection is one `Task.scope!`: the connection, its helper tasks and its defers end with it. A `sync!` child follows the model with `when!` and sends what changed, so "connect" and "the user joined a room" are one code path. The model holds no connection handle.
+
+```roc
+app [Model, init!, view] {
+	pf: platform "../../platforms/desktop/main.roc",
+	core: "../../packages/core/main.roc",
+	dvui: "../../packages/dvui/main.roc",
+}
+
+import core.Io
+import core.Ctx
+import core.View
+import dvui.Dvui
+import pf.Args
+import pf.Task
+import pf.WebSocket
+
+Model : { url : Str, status : Str, messages : List(Str), wanted : List(Str), draft : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |args, _ctx| { url: Args.first_or(args, "wss://chat.example.com/ws"), status: "connecting", messages: [], wanted: ["general"], draft: "" }
+
+## Keep the socket open for the life of the node. One `Task.scope!` per
+## connection: the connection, its helpers and its defer end with it.
+## Reconnect after 0.5 s, doubling up to 30 s; reset after a good session.
+socket! : Io(Model) => Try({}, [Canceled])
+socket! = |io| {
+	url = io.read!(|m| m.url)
+	var $backoff = 500.U64
+	while Bool.True {
+		ended = Task.scope!(
+			io,
+			|s| {
+				s.defer!(|m| { ..m, status: "offline" })
+				match WebSocket.connect!(s, { url: url }) {
+					Ok(opened) => {
+						s.write!(|m| { ..m, status: "online" })
+						_sync = Task.spawn!(s, |c| sync!(c, opened.conn))
+						Ended(pump!(s, opened.conn))
+					}
+					Err(e) => NotOpened(e)
+				}
+			},
+		)
+		match ended {
+			Ended(Canceled) | NotOpened(Canceled) => return Err(Canceled)
+			Ended(_) => {
+				$backoff = 500
+			}
+			NotOpened(_) => {}
+		}
+		io.sleep!($backoff)?
+		$backoff = ($backoff * 2).min(30_000)
+	}
+}
+
+## Receive until the connection ends; give how it ended.
+pump! : Io(Model), WebSocket.Conn => WebSocket.Error
+pump! = |io, conn| {
+	while Bool.True {
+		match conn.receive!() {
+			Ok((_, Text(text))) => io.write!(|m| { ..m, messages: m.messages.append(text) })
+			Ok((_, Binary(_))) => {}
+			Err(err) => return err
+		}
+	}
+}
+
+## Follow the model for the life of one connection: send "join"/"leave"
+## for the rooms the user added or removed. No handle is kept in the model.
+sync! : Io(Model), WebSocket.Conn => Try({}, [Canceled])
+sync! = |io, conn| {
+	var $joined = []
+	while Bool.True {
+		have = $joined
+		wanted = io.when!(|m| if (m.wanted == have) Err(Same) else Ok(m.wanted))?
+		for r in have.drop_if(|r| wanted.contains(r)) {
+			_ = conn.send!(Text("leave ${r}"))
+		}
+		for r in wanted.drop_if(|r| have.contains(r)) {
+			_ = conn.send!(Text("join ${r}"))
+		}
+		$joined = wanted
+	}
+}
+
+view : View(Model)
+view =
+	Dvui.window(
+		[Dvui.title("Socket")],
+		[
+			Dvui.column(
+				[Dvui.pad(16), Dvui.gap(8)],
+				[
+					Dvui.task("socket", socket!),
+					Dvui.text_of(|m| "${m.status}, rooms: ${Str.join_with(m.wanted, ", ")}"),
+					Dvui.text_input([
+						Dvui.placeholder("join a room"),
+						Dvui.value_of(|m| m.draft),
+						Dvui.on_input(|v, m| { ..m, draft: v }),
+						Dvui.on_submit(|r, m| if (r == "" or m.wanted.contains(r)) m else { ..m, wanted: m.wanted.append(r), draft: "" }),
+					]),
+					Dvui.lines(|m| m.messages),
+				],
+			),
+		],
+	)
+```
+
+- `WebSocket.connect!` belongs to the current scope. When `Task.scope!` returns, the connection closes (code 1001) and `sync!` is canceled.
+- `conn.receive!()` waits, so call it in a task. `conn.send!` never waits, and it also works in a handler (`chat.roc` sends from a handler with a connection that it keeps in the model), but then the handle goes stale when its owner ends.
+- An `Err(Canceled)` from `connect!` or the session means that the node went: return it. Any other end is a reason to reconnect.
+- A REST snapshot and live updates race after a resubscribe. Fill from the snapshot only where no live value has arrived yet (`ticker.roc`'s `fill`).
+- Name `ws.Ws` types (`Ws.Error`, `Ws.Message`) only when you need them. Then add the `ws:` package URL from `platforms/desktop/main.roc` to your header (`chat.roc` does).
+
+## A CLI tool: stdin to HTTP to stdout
+
+The program reads a URL per line from stdin, keeps at most 8 requests in flight, prints the results in input order and exits. The window is optional.
+
+```roc
+app [Model, init!, view] {
+	pf: platform "../../platforms/desktop/main.roc",
+	core: "../../packages/core/main.roc",
+	dvui: "../../packages/dvui/main.roc",
+}
+
+import core.Io
+import core.Ctx
+import core.View
+import dvui.Dvui
+import pf.Task
+
+Model : { read : U64, done : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { read: 0, done: 0 }
+
+## One URL: its status line (a failure is a line too).
+fetch! : Io(Model), Str => Try(Str, [Canceled])
+fetch! = |io, url| {
+	r = io.request!({ url: url })
+	io.write!(|m| { ..m, done: m.done + 1 })
+	match r {
+		Ok(res) => Ok("${res.status.to_str()} ${url}")
+		Err(Canceled) => Err(Canceled)
+		Err(HttpErr(e)) => Ok("ERR ${url} ${Str.inspect(e)}")
+	}
+}
+
+## A URL per stdin line, at most 8 in flight, output in input order, then exit.
+main! : Io(Model) => Try({}, [Canceled])
+main! = |io| {
+	var $flight = []
+	var $more = Bool.True
+	while $more or !$flight.is_empty() {
+		if $flight.len() >= 8 or !$more {
+			match $flight {
+				[oldest, .. as rest] => {
+					io.print!(oldest.await!()?)
+					$flight = rest
+				}
+				[] => {}
+			}
+		} else {
+			match io.read_line!() {
+				Ok(line) if line.trim() == "" => {}
+				Ok(line) => {
+					$flight = $flight.append(Task.spawn!(io, |c| fetch!(c, line.trim())))
+					io.write!(|m| { ..m, read: m.read + 1 })
+				}
+				Err(Eof) => {
+					$more = Bool.False
+				}
+				Err(Canceled) => return Err(Canceled)
+			}
+		}
+	}
+	io.exit!(0)
+	Ok({})
+}
+
+## The window is optional: `--shp-run` runs the same app with no window.
+view : View(Model)
+view =
+	Dvui.window(
+		[Dvui.title("fetch"), Dvui.size(320, 100)],
+		[
+			Dvui.column(
+				[Dvui.pad(16)],
+				[
+					Dvui.task("main", main!),
+					Dvui.text_of(|m| "read ${m.read.to_str()}, done ${m.done.to_str()}"),
+				],
+			),
+		],
+	)
+```
+
+```sh
+tools/zig/zig build desktop-run -Ddesktop -Dapp=examples/desktop/fetch.roc < urls.txt   # with a progress window
+zig-out/desktop/fetch --shp-run < urls.txt > out.txt                                   # headless
+```
+
+- `Task.spawn!` starts a child, and `fut.await!()` waits for its result. A child belongs to the scope that started it: when `main!` ends, unawaited children are canceled.
+- `io.exit!(0)` cancels every task, flushes stdout and stderr, and quits. `print!` never waits. Lines keep their order across tasks.
+- `while $more or !$flight.is_empty()`: the loop condition includes the drain, so the last 8 results are printed.
+
+## Styling: `Style`, `styled`, themes
+
+```roc
+app [Model, init!, view] {
+	pf: platform "../../platforms/desktop/main.roc",
+	core: "../../packages/core/main.roc",
+	dvui: "../../packages/dvui/main.roc",
+}
+
+import core.View
+import core.Ctx
+import dvui.Dvui
+import dvui.Prop
+import dvui.Style
+import dvui.Theme
+
+Model : { dark : Bool, busy : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { dark: Bool.False, busy: Bool.False }
+
+## A `Style` is plain data: a constant, shared by any widget kinds.
+card : Style
+card = Style.new.pad(16).gap(8).radius(8).bg(Token(SurfaceSubtle)).border(1, Token(Border))
+
+## Per status: the host keeps hover, press, focus and disabled; no handler runs.
+primary : Style.Status -> Style
+primary = |st|
+	Style.new
+		.radius(6)
+		.pad_xy(12, 6)
+		.fg(if st.disabled Token(TextMuted) else Token(PrimaryText))
+		.bg(
+			if st.disabled
+				Token(Control)
+			else if st.pressed
+				Token(PrimaryStrong)
+			else if st.hovered
+				Token(PrimaryWeak)
+			else
+				Token(Primary),
+		)
+
+## A reusable prop for any clickable widget (a button or a container).
+toggle_dark : {} -> Prop(Model, w) where [w.Dvui.Clickable]
+toggle_dark = |{}| Dvui.on_click(|m| { ..m, dark: !m.dark })
+
+## A brand theme from seeds; every role (PrimaryWeak, Border, ...) is derived.
+brand : Theme
+brand = { background: 0xfbfaf6, text: 0x1f1c17, primary: 0x9b4a32, extra: [("chart", 0x2864dc)] }
+
+view : View(Model)
+view =
+	Dvui.window(
+		[Dvui.title("Styles"), Dvui.theme_of(|m| if (m.dark) Theme.dark else brand)],
+		[
+			Dvui.column(
+				[Dvui.style(card)],
+				[
+					Dvui.label([Dvui.font_size(18), Dvui.weight(Bold)], [Dvui.text("Settings")]),
+					# Props chain: one prop.
+					Dvui.label([Dvui.fg(Token(Custom("chart"))).font_size(12)], [Dvui.text("custom token")]),
+					Dvui.button([Dvui.styled(primary), toggle_dark({})], [Dvui.text("Dark mode")]),
+					Dvui.button([Dvui.styled(primary), Dvui.disabled_of(|m| m.busy)], [Dvui.text("Save")]),
+					Dvui.row([Dvui.style(card), Dvui.hover(Dvui.bg(Token(PrimaryWeak))), toggle_dark({})], [Dvui.text("a clickable card")]),
+				],
+			),
+		],
+	)
+```
+
+- Props are typed by the widget. `Dvui.on_slide` on a button, or `Dvui.gap` on a label, is a compile error that names the widget and the missing capability ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#typed-props)).
+- A `Prop` value is fixed to one widget kind by its first use. To share a look, share a `Style` (plain data) or write a function such as `toggle_dark`, with `where [w.Dvui.Clickable]` or `w.Dvui.Styleable`.
+- Props chain: `Dvui.pad(8).gap(4).bg(0x2864dc)` is one prop. `Prop.all([..])` groups several.
+- Colors: a hex literal (`0x2864dc`), `Rgb(..)`, `Rgba(..)`, a theme role `Token(Primary)` (checked by the compiler), or `Default`. `Token(Custom("chart"))` names a theme's `extra` color.
+- `Dvui.styled(f)` samples `f` at build time for the base, hover, focused, pressed and disabled states. The host switches between them with no Roc call. In a state, only `bg`, `fg` and `border` apply.
+- A theme is six seed colors, and every role is derived from them. `Theme.light` and `Theme.dark` are built in. `theme_of(|m| ...)` switches the theme with one hole.
+
+## Components with lenses: `focus`, `each`, filtered lists
+
+```roc
+app [Model, init!, view] {
+	pf: platform "../../platforms/desktop/main.roc",
+	core: "../../packages/core/main.roc",
+	dvui: "../../packages/dvui/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Lens
+import core.Lift
+import dvui.Dvui
+
+## A component: a namespace with its state type, its actions and its view.
+## It knows nothing about the model it is mounted in.
+Stepper :: [].{
+	State : { value : I64, step : I64 }
+
+	init : I64 -> Stepper.State
+	init = |step| { value: 0, step }
+
+	ui : View(Stepper.State)
+	ui =
+		Dvui.row(
+			[Dvui.gap(8)],
+			[
+				Dvui.button([Dvui.on_click(|c| { ..c, value: c.value - c.step })], [Dvui.text("-")]),
+				Dvui.text_of(|c| c.value.to_str()),
+				Dvui.button([Dvui.on_click(|c| { ..c, value: c.value + c.step })], [Dvui.text("+")]),
+			],
+		)
+}
+
+Chore : { id : Str, title : Str, done : Bool }
+
+Model : { left : Stepper.State, right : Stepper.State, tasks : List(Chore), only_open : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	left: Stepper.init(1),
+	right: Stepper.init(10),
+	tasks: [{ id: "a", title: "write docs", done: Bool.False }, { id: "b", title: "ship", done: Bool.True }],
+	only_open: Bool.False,
+}
+
+left_lens : Lens(Model, Stepper.State)
+left_lens = Lens.new(|m| m.left, |m, f| { ..m, left: f(m.left) })
+
+right_lens : Lens(Model, Stepper.State)
+right_lens = Lens.new(|m| m.right, |m, f| { ..m, right: f(m.right) })
+
+## A stored list: plain `Dvui.each`.
+tasks_lens : Lens(Model, List(Chore))
+tasks_lens = Lens.new(|m| m.tasks, |m, f| { ..m, tasks: f(m.tasks) })
+
+## A computed list (a filter). The setter puts the visible items back by key
+## and drops the visible keys that are gone; hidden items stay as they were.
+visible_lens : Lens(Model, List(Chore))
+visible_lens = Lens.new(
+	visible,
+	|m, f| {
+		before = visible(m)
+		after = f(before)
+		kept = m.tasks.keep_oks(
+			|t|
+				match after.find_first(|a| a.id == t.id) {
+					Ok(a) => Ok(a)
+					Err(_) => if (before.any(|b| b.id == t.id)) Err(Gone) else Ok(t)
+				},
+		)
+		added = after.drop_if(|a| m.tasks.any(|t| t.id == a.id))
+		{ ..m, tasks: kept.concat(added) }
+	},
+)
+
+visible : Model -> List(Chore)
+visible = |m| if (m.only_open) m.tasks.drop_if(|t| t.done) else m.tasks
+
+task_row : View(Chore)
+task_row =
+	Dvui.row(
+		[Dvui.gap(8)],
+		[
+			Dvui.checkbox([Dvui.checked_of(|t| t.done), Dvui.on_toggle(|b, t| { ..t, done: b })], []),
+			Dvui.text_of(|t| t.title),
+			Dvui.button([Dvui.on_click_remove({})], [Dvui.text("x")]),
+		],
+	)
+
+view : View(Model)
+view =
+	Dvui.window(
+		[Dvui.title("Parts")],
+		[
+			Dvui.column(
+				[Dvui.pad(16), Dvui.gap(8)],
+				[
+					# One component, mounted twice on two parts.
+					Dvui.focus(left_lens, Stepper.ui),
+					Dvui.focus(right_lens, Stepper.ui),
+					Dvui.text_of(|m| "sum: ${(m.left.value + m.right.value).to_str()}"),
+					Dvui.checkbox([Dvui.checked_of(|m| m.only_open), Dvui.on_toggle(|b, m| { ..m, only_open: b })], [Dvui.text("only open")]),
+					# The filtered list: the `_computed` each keeps any lawful lens round-tripping.
+					Lift.each_eq_computed(visible_lens, |t| t.id, task_row),
+					Dvui.text_of(|m| "all: ${Str.join_with(m.tasks.map(|t| t.title), ", ")}"),
+					# The stored list: plain each.
+					Dvui.each(tasks_lens, |t| t.id, task_row),
+				],
+			),
+		],
+	)
+```
+
+- A component is a namespace (`Stepper :: [].{ ... }`) with its state type, its constructors and a view of its state. `Dvui.focus(lens, Stepper.ui)` mounts it. Do not name the view `view`, since that shadows the app's `view`.
+- `Dvui.each` and `Dvui.focus` need `==` on the part (they skip parts that did not change). For a part with a function or a `Remote` inside, use `Dvui.each_any` or `Dvui.focus_any`.
+- **A list that the lens computes** (a filter, a sort) needs the `_computed` each: `Lift.each_eq_computed(lens, key, item)`, or `Lift.each_computed` without the gate. `Dvui` has no wrapper for it yet, so import `core.Lift`. Under plain `Dvui.each`, an effectful item handler (`on_click_run`, `on_*_with`, and also a task node in the row, which starts through one) takes its item out of the list and puts it back. A by-key filtered setter loses the item there, and the app crashes with "... use each_computed". A positional setter does not crash: it silently reorders the hidden items.
+- The filtered lens's setter puts the visible items back by key, drops the visible keys that are gone, and keeps the hidden items.
+- A tag-union part: `Dvui.focus_try(lens, view)` shows `view` on the `Ok` part.
+
+## Shared state
+
+State that many parts read (settings, the user) lives in the model's `shared` field. An item sees its own part (`local`) and the shared state (`shared`).
+
+```roc
+app [Model, init!, view] {
+	pf: platform "../../platforms/desktop/main.roc",
+	core: "../../packages/core/main.roc",
+	dvui: "../../packages/dvui/main.roc",
+}
+
+import core.Io
+import core.View
+import core.Ctx
+import core.Lens
+import dvui.Dvui
+
+## State that many parts read lives in the model's `shared` field.
+Settings : { unit : Str, rate : I64 }
+
+City : { name : Str, temp : I64, status : Str }
+
+Model : { cities : List(City), shared : Settings }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	cities: [{ name: "Kyiv", temp: 4, status: "" }, { name: "Lisbon", temp: 17, status: "" }],
+	shared: { unit: "C", rate: 1 },
+}
+
+## An item sees its own city (`local`) and the settings (`shared`).
+Part : Lens.Shared(City, Settings)
+
+shown : Part -> Str
+shown = |p|
+	if p.shared.unit == "F" {
+		"${p.local.name}: ${(p.local.temp * 9 // 5 + 32).to_str()} F"
+	} else {
+		"${p.local.name}: ${p.local.temp.to_str()} C"
+	}
+
+## A task in the item: `io.focus(Lens.local({}))` writes the city alone.
+refresh! : Io(Part) => Try({}, [Canceled])
+refresh! = |io| {
+	me = io.focus(Lens.local({}))
+	me.write!(|c| { ..c, status: "refreshing" })
+	io.sleep!(500)?
+	me.write!(|c| { ..c, temp: c.temp + 1, status: "" })
+	Ok({})
+}
+
+city : View(Part)
+city =
+	Dvui.row(
+		[Dvui.gap(8)],
+		[
+			Dvui.text_of(shown),
+			Dvui.text_of(|p| p.local.status),
+			# An item handler may write the shared part too.
+			Dvui.button([Dvui.on_click(|p| { ..p, shared: { ..p.shared, unit: if (p.shared.unit == "C") "F" else "C" } })], [Dvui.text("C/F")]),
+			Dvui.button([Dvui.on_click_run(|p| p, refresh!)], [Dvui.text("Refresh")]),
+		],
+	)
+
+cities_lens : Lens(Model, List(City))
+cities_lens = Lens.new(|m| m.cities, |m, f| { ..m, cities: f(m.cities) })
+
+view : View(Model)
+view =
+	Dvui.window(
+		[Dvui.title("Shared")],
+		[
+			Dvui.column(
+				[Dvui.pad(16), Dvui.gap(8)],
+				[
+					# A change of `shared` refreshes every item, from any scope.
+					Dvui.each_shared(cities_lens, |c| c.name, city),
+					Dvui.text_of(|m| "unit: ${m.shared.unit}"),
+				],
+			),
+		],
+	)
+```
+
+- `Dvui.each_shared(lens, key, item)` gives each item a `Lens.Shared(Item, Shared)`. When `shared` changes, from any scope, every item refreshes.
+- `Dvui.each_with(lens, key, shared_lens, item)` and `Dvui.focus_with` / `focus_shared` are the general forms.
+- In an item task, `io.focus(Lens.local({}))` writes the item alone (`ticker.roc`'s `feed!`).
+- More: [docs/SHPADOINKLE_SHARED_STATE.md](../SHPADOINKLE_SHARED_STATE.md) (composables, written for the web, and the same on the desktop).
+
+## Testing a task
+
+There are two levels. Pure `expect`s with `TestHost` check which tasks the model runs, and the render law. `roc test` runs them. A test script run by `--shp-test` runs the real tasks with virtual time and scripted HTTP.
+
+```roc
+app [Model, init!, view] {
+	pf: platform "../../platforms/desktop/main.roc",
+	core: "../../packages/core/main.roc",
+	dvui: "../../packages/dvui/main.roc",
+}
+
+import core.Io
+import core.Ctx
+import core.Lens
+import core.Remote
+import core.View
+import core.TestHost
+import dvui.Dvui
+import pf.Args
+
+LoadErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+
+Model : { api : Str, query : Str, hits : Remote(Str, LoadErr) }
+
+init! : Str, Ctx(Model) => Model
+init! = |args, _ctx| init(Args.first_or(args, "https://search.example.com"))
+
+init : Str -> Model
+init = |api| { api, query: "", hits: Idle }
+
+hits_lens : Lens(Model, Remote(Str, LoadErr))
+hits_lens = Lens.new(|m| m.hits, |m, f| { ..m, hits: f(m.hits) })
+
+search! : Str, Io(Model) => Try(Str, LoadErr)
+search! = |q, io| {
+	io.sleep!(250)?
+	api = io.read!(|m| m.api)
+	io.get_text!("${api}/?q=${q}")
+}
+
+view : View(Model)
+view =
+	Dvui.window(
+		[Dvui.title("Search")],
+		[
+			Dvui.column(
+				[Dvui.pad(16), Dvui.gap(8)],
+				[
+					Dvui.text_input([Dvui.id("query"), Dvui.value_of(|m| m.query), Dvui.on_input(|s, m| { ..m, query: s })]),
+					Dvui.load(|m| m.query, hits_lens, search!),
+					Dvui.label([], [Dvui.text_of(|m| Str.inspect(m.hits))]),
+				],
+			),
+		],
+	)
+
+# Pure: which tasks the model runs, and the render law. `roc test` runs it.
+expect {
+	h0 = TestHost.start(view, init("http://a.test"))
+	h1 = h0.fire_on("text_input#query", 0, "input", "ro")
+	h2 = h1.fire_on("text_input#query", 0, "input", "roc")
+	h1.tasks() == [" ro"] and h2.tasks() == [" roc"] and h2.lawful()
+}
+```
+
+The script, `examples/desktop/lookup.test.txt`:
+
+```
+args "http://a.test"
+sim
+route GET http://a.test/?q=roc 200 "roc-lang" 50
+type #query "ro"
+advance 100
+type #query "roc"
+advance 400
+expect requests "GET http://a.test/?q=roc"
+expect model "hits: Ready(\"roc-lang\")"
+expect counters running=0
+```
+
+```sh
+tools/zig/zig build desktop-test -Dapp=examples/desktop/lookup.roc -Dscript=examples/desktop/lookup.test.txt
+zig-out/desktop/lookup --shp-test examples/desktop/lookup.test.txt --shp-seeds 0..20
+```
+
+- `TestHost.tasks()` lists the mounted task nodes as `"name key"` (a `task_of` or `load` has the name `""`). The test host runs no task.
+- In the script, `sim` makes time virtual. `route` answers requests, `advance` moves the clock, and `expect requests` lists every request made so far. "ro" was canceled in its sleep, so it never asked.
+- Without `-Ddesktop` the test builds the headless host in seconds. All the verbs, seeds and the JSON report are in [TESTING.md](TESTING.md).
