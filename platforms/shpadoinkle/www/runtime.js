@@ -47,6 +47,20 @@
 // place. Then `finish_task` applies its write. Many tasks can wait at the same
 // time: the host keeps the shadow stack of each waiting task (host.zig, "Tasks").
 //
+// `Io` tasks (`Html.on_click_run`, `ctx.latest!`, task nodes; docs/gpu/DESIGN.md
+// 4.1, 5.1-5.3, phase 18) run the same way. Their `Io.call!` kind k is wait kind
+// 100 + k (`ioCall`): a kind that does not wait is answered at once (JSPI still
+// suspends the task to the next microtask); HTTP, sleep, yield, `when!` and digest
+// wait (`ioWait`). Their reads and writes of the model are host calls
+// (`Host.access!`), which do not suspend. Writes apply at once; the ops are applied after
+// the task's next wait or its end (`flush`). Cancellation: the host cancels a
+// task whose owner block goes (a hidden `show`, a removed item, a new `task_of`
+// key); JS cancels by key (`latest!`, `cancel!`; the key tables are here, one per
+// anchor block) and aborts the wait of a canceled task (the fetch, the timer):
+// it gives status 2, `Err(Canceled)` in Roc. `defer!` writes apply at the end of
+// the task, last first, also when it was canceled or crashed. A task node (a
+// "task" subscription) starts after the update that mounted it.
+//
 // Subscriptions (SUB, UNSUB) start and stop with their block. A source fires
 // with `fire(block, index, data)`. Effects come from the host's effect queue
 // (platforms/shpadoinkle/host/host.zig, "Effects"); a result goes back through the
@@ -135,6 +149,7 @@ function build(html, ns = HTML_NS) {
 // JSPI: a wasm call can wait for a promise (direct-style tasks, docs 5.3).
 const JSPI = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
 // Imports of an app: the wait of a direct-style task. Without JSPI a wait does not wait (status 0).
+// A Suspending import that gives a value, not a promise, returns without suspending.
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 function imports(module, wait) {
   const env = {};
@@ -225,6 +240,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     }
     run(w, mode);
     stats.calls = x.stat_calls();
+    // It also empties the op list (host.zig, `stat_ops`).
     stats.ops = x.stat_ops();
     stats.write = x.stat_write();
     stats.ms = performance.now() - t0;
@@ -234,6 +250,11 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       checkLaw();
     }
     runEffects();
+    // The model changed: tasks in `when!` look again; a task whose owner went stops waiting.
+    if (parked.length > 0) for (const done of parked.splice(0)) done();
+    for (const [id, t] of ioTasks) if (t.abort && x.task_ctl(id, 0) !== 1) t.abort();
+    // Task nodes mounted by this update start now, as their handler (`View.task`).
+    while (starts.length > 0) fire(...starts.shift(), '');
   }
 
   // Modes of `run`. SCAN: make the templates, collect the clones and text values, write no DOM.
@@ -566,9 +587,11 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         window.addEventListener('popstate', f);
         return () => window.removeEventListener('popstate', f);
       }
-      // A task node (`View.task`): only a platform with `Io` tasks runs it.
+      // A task node (`View.task`): its handler starts the task after this update. The
+      // host cancels the task when the node's block goes, so there is nothing to stop.
       case 'task':
-        throw new Error(`shpadoinkle: task nodes need the desktop platform (task "${arg}")`);
+        starts.push([block, index]);
+        return () => {};
       default:
         console.error(`shpadoinkle: unknown subscription ${kind}`);
         return () => {};
@@ -609,7 +632,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     while (i < n) {
       const code = w[i++];
       const e = { code };
-      if (code === 1 || code === 2 || code === 3 || code === 5 || code === 6 || code === 7 || code === 15) e.id = w[i++];
+      if (code === 1 || code === 2 || code === 3 || code === 5 || code === 6 || code === 7 || code === 15 || code === 16) e.id = w[i++];
       if (code === 1) {
         Object.assign(e, { method: text(), url: text(), headers: headers(), timeout: u64() });
         [e.body, i] = inlineBytes(w, i);
@@ -620,6 +643,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         [e.data, i] = inlineBytes(w, i);
       } else if (code === 6) Object.assign(e, { algorithm: text(), file: w[i++] });
       else if (code === 12) Object.assign(e, { name: text(), value: text() });
+      else if (code === 4) Object.assign(e, { text: text(), scope: w[i++] });
+      else if (code === 16) e.task = w[i++];
       else if (code !== 7 && code !== 15) e.text = text();
       out.push(e);
     }
@@ -712,6 +737,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           break;
         case 4:
           dropKeyed(e.text);
+          cancelKey(e.scope, e.text);
           break;
         case 5:
           digest(e.id, e.algorithm, e.data);
@@ -757,6 +783,13 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         case 15:
           runTask(e.id);
           break;
+        case 16: {
+          // A defer of a task: it applies when the task ends. Of a task that ended: now.
+          const t = ioTasks.get(e.task);
+          if (t) t.defers.push(e.id);
+          else if (guarded(() => x.finish_task(e.id))) apply();
+          break;
+        }
         default:
           console.error(`shpadoinkle: unknown effect ${e.code}`);
       }
@@ -772,6 +805,15 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // JS handlers of port calls (`Await.port_call!`): name -> function (value) -> string or promise.
   const portCalls = new Map();
 
+  // Running tasks: id -> { defers: reply ids, abort: stops its wait, key: its key table entry }.
+  const ioTasks = new Map();
+  // Key tables of `latest!`/`cancel!`, one per anchor block: "anchor\nkey" -> task id.
+  const taskKeys = new Map();
+  // Tasks in `when!`: they wake after the next update.
+  let parked = [];
+  // Task nodes mounted by the update being applied: [block, index], started after it.
+  const starts = [];
+
   // Run task `id` now. Other tasks can wait at the same time.
   function runTask(id) {
     if (!runTaskAsync) {
@@ -779,16 +821,20 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       x.drop_reply(id);
       return;
     }
+    const t = { defers: [], abort: null, key: null };
+    ioTasks.set(id, t);
     pendingTasks++;
     runTaskAsync(id)
       .then(
         (ok) => {
+          endTask(id, t);
           if (ok && guarded(() => x.finish_task(id))) apply();
         },
         (err) => {
           // A trap in the task (stack overflow, crash): the host gives the stack back.
           drainLog();
           x.task_abort(id);
+          endTask(id, t);
           taskErrors.push(String(err));
           console.error('shpadoinkle: task failed', err);
         },
@@ -796,11 +842,168 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       .finally(() => pendingTasks--);
   }
 
-  // The import of a wait (kinds in packages/core/Await.roc). It reads the arguments
-  // first: they can be on the stack of the task, which other calls use while it
-  // waits. Then it writes the body with js_alloc, puts [ptr, len] at `out` (on
-  // the heap) and gives the status. It never throws.
-  async function wait(kind, num, ap, al, bp, bl, cp, cl, out) {
+  // The end of a task: apply its writes and defers (last first, R8), free its key.
+  function endTask(id, t) {
+    flush();
+    ioTasks.delete(id);
+    if (t.key !== null && taskKeys.get(t.key) === id) taskKeys.delete(t.key);
+    for (let k = t.defers.length - 1; k >= 0; k--) if (guarded(() => x.finish_task(t.defers[k]))) apply();
+  }
+
+  // Apply what tasks wrote and started since the last update.
+  function flush() {
+    if (x.cmd_len() > 0 || x.effects_len() > 0) apply();
+  }
+
+  function cancelTask(id) {
+    if (x.task_ctl(id, 1) === 0) ioTasks.get(id)?.abort?.();
+  }
+
+  function cancelKey(anchor, key) {
+    const k = `${anchor}\n${key}`;
+    const id = taskKeys.get(k);
+    if (id === undefined) return;
+    taskKeys.delete(k);
+    cancelTask(id);
+  }
+
+  // Kind 17: the task with this key in the task's key table is canceled, and this task takes the key.
+  function takeKey(task, key) {
+    const k = `${x.task_ctl(task, 2)}\n${key}`;
+    const old = taskKeys.get(k);
+    if (old !== undefined && old !== task) cancelTask(old);
+    taskKeys.set(k, task);
+    const t = ioTasks.get(task);
+    if (t) t.key = k;
+  }
+
+  // An `Io.Answer` for `Io.of_task`: body, text, num (8 bytes) and the text length (4 bytes), little endian.
+  function answer(out, status, text = '', num = 0, body = new Uint8Array()) {
+    const t = encoder.encode(text);
+    const b = new Uint8Array(body.length + t.length + 12);
+    b.set(body);
+    b.set(t, body.length);
+    const v = new DataView(b.buffer);
+    v.setBigUint64(body.length + t.length, BigInt(Math.max(0, Math.floor(num))), true);
+    v.setUint32(body.length + t.length + 8, t.length, true);
+    writeOut(out, b);
+    return status;
+  }
+
+  function writeOut(out, b) {
+    if (b.length === 0) return;
+    const [p, l] = writeBytes(b);
+    new Uint32Array(x.memory.buffer, out, 2).set([p, l]);
+  }
+
+  // An `Io.call!` of task `task` (wait kind 100 + k; kinds in docs/gpu/DESIGN.md 5.3).
+  // A number now for a kind that does not wait, a promise for one that waits.
+  // (JSPI suspends the task for both; the reads and writes of the model are host
+  // calls that do not suspend.)
+  function ioCall(kind, num, ap, al, cp, cl, out, task) {
+    const live = x.task_ctl(task, 0) === 1;
+    const k = kind - 100;
+    const text = str(ap, al);
+    switch (k) {
+      case 0:
+        return 0;
+      case 5:
+        return answer(out, 200, '', Date.now());
+      case 18:
+        return answer(out, 200, '', performance.now());
+      case 10:
+        // No standard input in a page: end of input.
+        return 0;
+      case 11:
+        if (live) (num === 2 ? console.error : console.log)(text);
+        return 200;
+      case 12:
+        cancelKey(x.task_ctl(task, 2), text);
+        return 200;
+      case 14:
+        taskErrors.push(text);
+        console.error(`shpadoinkle: task failed: ${text}`);
+        return 200;
+      case 15:
+      case 19:
+        return 200;
+      case 17:
+        if (live) takeKey(task, text);
+        return 200;
+      case 1:
+      case 2:
+      case 3:
+      case 13:
+      case 16:
+        if (!live) return 2;
+        queueMicrotask(flush);
+        return ioWait(task, k, num, text, u8().slice(cp, cp + cl), out);
+      default:
+        return answer(out, 3, `not on the web: kind ${k}`);
+    }
+  }
+
+  // A kind that waits. Canceling the task aborts it: status 2.
+  async function ioWait(task, k, num, text, c, out) {
+    const t = ioTasks.get(task);
+    const ac = new AbortController();
+    let canceled = false;
+    const stop = new Promise((done) => {
+      if (t) t.abort = () => ((canceled = true), ac.abort(), done());
+    });
+    let status = 200;
+    let body = new Uint8Array();
+    let rtext = '';
+    try {
+      if (k === 2) await Promise.race([sleep(num), stop]);
+      else if (k === 3) await Promise.race([sleep(0), stop]);
+      else if (k === 13) await Promise.race([new Promise((done) => parked.push(done)), stop]);
+      else if (k === 16) body = new Uint8Array(await crypto.subtle.digest(text, c));
+      else {
+        // "METHOD URL\nname\tvalue..."; `shp-max-bytes` is the body limit, not a header.
+        const [first, ...lines] = text.split('\n');
+        const sp = first.indexOf(' ');
+        const headers = {};
+        let max = Infinity;
+        for (const line of lines) {
+          const tab = line.indexOf('\t');
+          if (tab < 0) continue;
+          if (line.slice(0, tab) === 'shp-max-bytes') max = Number(line.slice(tab + 1));
+          else headers[line.slice(0, tab)] = line.slice(tab + 1);
+        }
+        const opts = { method: first.slice(0, sp), headers, signal: ac.signal };
+        if (c.length > 0) opts.body = c;
+        let late = false;
+        const timer = num > 0 ? setTimeout(() => ((late = true), ac.abort()), num) : null;
+        try {
+          const r = await fetch(first.slice(sp + 1), opts);
+          const buf = new Uint8Array(await r.arrayBuffer());
+          if (buf.length > max) [status, rtext] = [0, 'BodyTooLarge'];
+          else [status, rtext, body] = [r.status, [...r.headers.entries()].map(([n, v]) => `${n}\t${v}`).join('\n'), buf];
+        } catch (e) {
+          [status, rtext] = [late ? 1 : 0, e && e.message ? e.message : String(e)];
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    } catch {
+      status = 0;
+    }
+    if (t) t.abort = null;
+    if (canceled || x.task_ctl(task, 0) !== 1) return answer(out, 2);
+    return answer(out, status, rtext, 0, body);
+  }
+
+  // The import of a wait (kinds in packages/core/Await.roc; 100 and up: `Io` calls,
+  // `ioCall`). It reads the arguments first: they can be on the stack of the task,
+  // which other calls use while it waits. Then it writes the body with js_alloc,
+  // puts [ptr, len] at `out` (on the heap) and gives the status. It never throws.
+  function wait(kind, num, ap, al, bp, bl, cp, cl, out, task) {
+    if (kind >= 100) return ioCall(kind, num, ap, al, cp, cl, out, task);
+    return awaitWait(kind, num, ap, al, bp, bl, cp, cl, out);
+  }
+
+  async function awaitWait(kind, num, ap, al, bp, bl, cp, cl, out) {
     const a = str(ap, al);
     const b = str(bp, bl);
     const c = u8().slice(cp, cp + cl);
@@ -881,14 +1084,25 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       if (n === root || !e.bubbles) break;
     }
     if (found.length === 0) return;
-    // Event data: the key name, the checked state of a checkbox, or the value of a field.
+    // A form with a submit handler does not load a page.
+    if (type === 'submit') e.preventDefault();
+    // Event data: the key name, the checked state of a checkbox, the value of a
+    // field, or for a submit the value of the form's first text field.
     const t = e.target;
-    const data = t && t.type === 'file' ? fileData(t) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t && t.value != null ? String(t.value) : '';
+    const data = type === 'submit' ? submitData(t) : t && t.type === 'file' ? fileData(t) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t && t.value != null ? String(t.value) : '';
     for (const [block, handler] of found) {
       const t0 = performance.now();
       const [p, l] = writeStr(data);
       if (guarded(() => x.dispatch(block, handler, p, l))) apply(t0);
     }
+  }
+
+  // The value of the first text field (an `input` that takes text, or a `textarea`) of a form.
+  function submitData(form) {
+    for (const f of form.elements ?? []) {
+      if (f.localName === 'textarea' || (f.localName === 'input' && /^(text|search|email|url|tel|password|number)$/.test(f.type))) return String(f.value);
+    }
+    return '';
   }
 
   // A picked file: id, size, mime and name, split by tabs. "" when no file.

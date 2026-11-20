@@ -15,17 +15,14 @@ Model : { items : List(Str) }
 model : Model
 model = { items: ["a", "b", "c"] }
 
-# Await kind 99: the env now (item 2, as if item 0 moved away); 100 + k: an
-# `Io.call!` answer packed as `Io.of_task` reads it (here "ok", num 7).
+# Await kind 100 + k: an `Io.call!` answer packed as `Io.of_task` reads it
+# (here "ok", num 7).
 aw : Await
-aw = Await.new(
-	|kind, _, _, _, _|
-		if kind == 99 {
-			{ status: 200, body: [2, 0, 0, 0, 0, 0, 0, 0] }
-		} else {
-			{ status: 200, body: [111, 107, 7, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0] }
-		},
-)
+aw = Await.new(|_, _, _, _, _| { status: 200, body: [111, 107, 7, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0] })
+
+# The env the host gives with the model: item 2, as if item 0 moved away.
+env_now : List(U64)
+env_now = [2]
 
 # A root Ctx over the fixed model: a write is applied to `model` and the
 # model after it is given back, a task runs at once.
@@ -40,13 +37,13 @@ root = {
 			Reply(_, _) => {}
 		},
 	say!: |_, _, _| {},
-	access!: |env, mode, r|
+	access!: |mode, r|
 		if mode == 2 {
-			model
+			(model, env_now)
 		} else {
-			after = r(model, env, 0)
+			after = r(model, env_now, 0)
 			echo!("write ${mode.to_str()}: ${Str.join_with(after.items, " ")}\n")
-			after
+			(after, env_now)
 		},
 }
 

@@ -129,12 +129,12 @@ ctx_for = |block| {
 			_ => {}
 		},
 	# Mode 0 now, 1 at the end of the scope, 2 a read only. The env is for
-	# the parts (`Ctx.zoom`); the root model needs none.
-	access!: |_, mode, r| {
+	# the parts (`Ctx.zoom` reads the part with it).
+	access!: |mode, r| {
 		if mode < 2 {
 			Host.write!(block, mode, Box.box(|{ model, env }| Box.box(r(Box.unbox(model), env, 0.U64))))
 		}
-		Box.unbox(Host.model!(block))
+		(Box.unbox(Host.model!(block)), Host.env!(block))
 	},
 }
 
@@ -184,7 +184,8 @@ no_payload : U16 -> Ctx.Payload
 no_payload = |status| { status, headers: [], body: [], time: 0, value: "" }
 
 # The `Await` of a direct-style task of `block`: the experimental `Await`
-# kinds (core/Await.roc) over the task kinds; kind 99 the env of the block;
+# kinds (core/Await.roc) over the task kinds; kind 99 the env of the block
+# (core no longer asks it: `access!` gives the env);
 # kind 100 + k the `Io.call!` kind k, packed for `Io.of_task` (body, text,
 # num in 8 bytes, text length in 4 bytes, little endian). It calls the host
 # directly, not through `io_for(block)`: that `Io` here crashes the compiler at

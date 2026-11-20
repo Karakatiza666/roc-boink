@@ -25,6 +25,7 @@ platform ""
 		"roc_view": view_for_host,
 	}
 	hosted {
+		"roc_access": Host.access!,
 		"roc_cancel": Host.cancel!,
 		"roc_close_modal": Host.close_modal!,
 		"roc_digest": Host.digest!,
@@ -47,7 +48,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
+			exports: ["debug_on", "debug_report", "heap_live", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
 		},
 	}
 
@@ -101,13 +102,20 @@ ctx_for = |block| {
 			7 => Host.show_modal!(a)
 			_ => Host.close_modal!(a)
 		},
-	# `Io` tasks are a later step on the web; the runtime rejects a task node.
-	access!: no_access!,
+	# `Io` tasks (`ctx.run!`, `ctx.latest!`, task nodes): the host applies a
+	# write of the running task now (phase 18, docs/gpu/DESIGN.md).
+	access!: io_access!,
 }
 
-# A top-level function, not a closure: it costs less code (DESIGN.md, implementation notes).
-no_access! : List(U64), U32, Out.Reply(Model) => Model
-no_access! = |_, _, _| crash "this platform does not run Io tasks yet"
+# `Ctx.access!` of an `Io` task: the host knows the running task and its block,
+# and gives the model and the env of the block. A top-level function, not a
+# closure, and the boxed write is `after_task`'s, so an app with no task pays no
+# new closure body (DESIGN.md, implementation notes).
+io_access! : U32, Out.Reply(Model) => (Model, List(U64))
+io_access! = |mode, r| {
+	got = Host.access!(mode, Box.box(after_task(r)))
+	(Box.unbox(got.model), got.env)
+}
 
 # The direct-style capability of a task (Await.roc).
 await_for : {} -> Await

@@ -1404,7 +1404,7 @@ tests point it at the local servers.
 | 31 | App widget vocabulary | rounds 2-3 stand-ins (`Dvui.col`, `Dvui.button(label, h)`, `Dvui.input`, `Dvui.field`, `Dvui.lines`, `Dvui(s)`) | The real `Dvui` (4.9) and `View(s)`; `lines` is an app helper; the blur check is `on_focus`; `on_*_with` handlers added |
 | 32 | Task error output | round 3 stub: `eprint!` from Roc | Call kind 14, so the host adds the task path and the debug overlay counts it |
 | 33 | DVUI fetch | path dependency in spikes | Root `build.zig.zon`, lazy, URL + hash, gated by `-Ddesktop` (9.1) |
-| 34 | Web `Ctx` tasks | — | The block platform's `access!` (a top-level function) crashes with "this platform does not run Io tasks yet"; the runtime throws on a `"task"` subscription; JSPI tasks are the WASM phase |
+| 34 | Web `Ctx` tasks | — | ~~The block platform's `access!` (a top-level function) crashes with "this platform does not run Io tasks yet"; the runtime throws on a `"task"` subscription; JSPI tasks are the WASM phase~~ **Done** (phase 18, part "Html task handlers"): `access!` is the hosted `Host.access!`, `Io.call!` kinds run in the runtime over JSPI, `"task"` subscriptions start task nodes; `Html` has `on_click_run`, `on_click_latest`, `on_input_latest`, `on_submit_run`, `task`, `task_of`, `load`. `pf.Task`, WebSocket and engine extraction remain |
 | 35 | `Remote` while reloading | open | `Loading` drops the old value; decide `Reloading(a)` after the first real app |
 
 ---
@@ -1646,6 +1646,10 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
   apply; `model!`; `start!` = `runTask`), `Task` over JSPI tasks, `WebSocket` over the browser's, `"task"`
   subscriptions in the runtime; `Html` re-exports `task`, `task_of`, `load`; extract the shared engine into
   `hostlib/engine/` behind the full web suite.
+- Status: the `Io` part, the `"task"` subscriptions and the `Html` task handlers and task nodes are done
+  (implementation notes, "Phase 18 (part): Html task handlers"). Left: `pf.Task` (structured
+  concurrency: `spawn!`, `scope!`, `all!`, `race!`, `timeout!`) over JSPI tasks, `WebSocket` over the
+  browser's, the engine extraction.
 
 ---
 
@@ -3487,3 +3491,81 @@ pass verified it, fixed what was wrong and did the rest.
   `desktop-test-engine`, `desktop-test` (notes with `--shp-seeds 0..5 --shp-monkey 3 200`),
   `desktop-check` (`tests/desktop/check.sh`), `desktop-test-window -Ddesktop`,
   `desktop-test-dvui -Ddesktop`, `zig build release`, `desktop-release-smoke -Ddesktop`.
+
+### Phase 18 (part): Html task handlers
+
+The block platform runs `Io` tasks, and `Html` has the desktop's task handlers and task nodes with
+the same types: `on_click_run`, `on_click_latest`, `on_input_latest`, `on_submit_run`, `task`,
+`task_of`, `load` (and a pure `on_submit`). `pf.Task`, WebSocket over the browser's and the engine
+extraction are not part of it.
+
+- **How it runs.** Core is unchanged in shape: `ctx.run!`/`ctx.latest!` and task nodes send a `Task`
+  whose `Await` reaches `Io.call!` kind k as wait kind 100 + k (`Io.of_task`), and the runtime's
+  existing JSPI task runner (`run_task`, `js_wait`) runs it. `Ctx.access!` is the new hosted
+  `Host.access!(mode, write)` (`roc_access`): mode 0 applies the boxed write now through the env
+  of the task's block (`applyReply`, the reply path) and refreshes, 1 keeps it as a `task` reply
+  for the end (`defer!`, effect DEFER 16), 2 reads. The host knows the running task (`CUR_TASK`,
+  set by `run_task` and restored after each wait), so the write needs no block argument, and the
+  boxed write is `after_task`'s, so no new closure body is emitted.
+- **Core change: `Ctx.access!` gives the env.** `access! : U32, Out.Reply(s) => (s, List(U64))`
+  (was `List(U64), U32, Out.Reply(s) => s` with the env from `Await` kind 99). On the web every
+  `js_wait` suspends, also when JS answers at once (checked in Chromium 156: a `Suspending`
+  import that returns a value still resumes in a microtask), so the kind-99 call inside
+  `write!`/`model!` let another task resumed in the same turn run between a `read!` and the
+  `write!` after it (R1). Now a read or a write is one host call that does not suspend. The
+  desktop's `access!` returns `(model, Host.env!(block))`; its `await_for` still answers kind 99,
+  which core no longer asks. `tests/desktop/scripted/ctxtask.roc` follows the new shape.
+- **Ownership and cancellation (5.1, R6, R7).** A task's owner is the block whose handler or task
+  node started it (`CUR_OWNER`, set by `writeFrom`, so a handler in a `show` part is owned by the
+  part), or for `io.run!` the owner of the starting task; `init!`'s tasks belong to the root. A
+  task is canceled when its owner is freed (checked when it waits, writes or starts, and after
+  each update by JS, which then aborts its wait) or by key. The key tables are in JS, one per
+  anchor (the `Ctx` block: nearest item, `focus_keyed` scope or root): kind 17 takes a key, kind 12
+  and `ctx.cancel!` (effect CANCEL now carries the handler's scope) cancel one. A canceled task's
+  waits give status 2 (the fetch is aborted, the timer cleared), its writes and starts are dropped;
+  a write that frees its own owner cancels it at that write. Defers apply at the end, last first,
+  through `finish_task`, so they are dropped only when the env block is gone (R8).
+- **Ops of task writes.** A task can write several times between two waits. `refreshAll` no longer
+  empties the op list; JS empties it when it applied it (`stat_ops`, which `apply` calls), and runs
+  `apply` after a task's next wait and at its end (`flush`). Task nodes ("task" subscriptions)
+  start after the update that mounted them (`fire`).
+- **Kinds on the web.** 1 HTTP (`fetch`; `shp-max-bytes` enforced, not sent), 2 sleep, 3 yield
+  (a macrotask), 13 `when!` (woken after each update), 16 digest (Web Crypto; it waits) wait;
+  5 now, 18 monotonic, 11 print (console), 12, 14 (task error: `app.taskErrors` and the console,
+  no path), 15 exit (nothing), 17, 19 answer at once; 10 is end of input; any other kind is status
+  3 `not on the web: kind k`.
+- **Size** (`--opt=size`, bytes; HEAD 434261e, then this change; check host and release host):
+
+  | App | check before | check after | +B | release before | release after | +B |
+  |---|---|---|---|---|---|---|
+  | counter | 78,791 | 79,087 | 296 | 52,810 | 53,034 | 224 |
+  | todomvc | 127,172 | 127,472 | 300 | 97,290 | 97,514 | 224 |
+  | subs | 96,730 | 97,034 | 304 | 68,518 | 68,750 | 232 |
+  | debounce | 81,834 | 82,173 | 339 | 54,683 | 54,951 | 268 |
+  | fetch | 101,043 | 101,464 | 421 | 76,752 | 77,100 | 348 |
+  | tasks (`Await`) | 142,616 | 143,070 | 454 | 114,369 | 114,754 | 385 |
+  | stress | 145,204 | 145,669 | 465 | 114,700 | 115,093 | 393 |
+  | await (`Await`) | 101,730 | 102,196 | 466 | 73,438 | 73,831 | 393 |
+  | search (new, uses them) | | 123,270 | | | 97,668 | |
+  | counter + one `on_click_run` | | 87,125 | +8,038 | | 60,394 | +7,360 |
+
+  An app that does not use the handlers pays the host's new code (`task_ctl`, the owner in
+  `roc_task`, two words in `roc_wait`); `roc_access` and the core `Io` code are linked only when
+  a task is started. A JS `js_io` import for the kinds that do not wait, the kind-99 env in Zig, a
+  separate `ops_held`/`ops_release` pair of exports and the R9 snapshot were each tried and cut for
+  size (an export with its function costs 60 to 130 B; `envOut` 187 B).
+- **Deviations from the desktop rules.** R1: `now!`, `print!`, `cancel!`, `latest!` and the task
+  error go through `js_wait` and resume in a microtask, so another task woken in the same turn can
+  run there; reads and writes of the model do not. R9: no snapshot; a read in a task whose env
+  block was freed gets no env, so a read through an `each` item crashes that (already canceled)
+  task ("stale each index", reported as a task failure; its defers still apply). R13: no 8 ms
+  budget; `yield!` always gives the turn. R15: no task limit or watchdog. R12: errors carry no
+  path. The capture check of the check host is off while an `Io` task that touched the model runs
+  (its saved stack can hold model parts legally).
+- **Tests.** `packages/html` expects (handler shapes, render, task nodes in `TestHost.tasks()`);
+  `tests/e2e/search_test.roc` on `examples/search.roc` (pending writes before the task ends, task
+  writes, latest-cancels-previous with an older slower response, an HTTP error status in the
+  model, a form submit and a refused one, closing a panel cancels its task node and a running load
+  (aborted at once, defer applied, no late write), reopening restarts the node, a task error
+  reported, per-item tasks and removing an item while its task runs, `on_click_latest`); the
+  dev server answers `/search` and `/signup`.

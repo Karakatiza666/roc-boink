@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Web: `Io` tasks and task handlers in `Html` (phase 18, part)
+
+- `Html.on_click_run`, `on_click_latest`, `on_input_latest` and `on_submit_run`, with the same
+  types and meaning as in `Dvui`: the handler writes its pending state at once, then starts an
+  `Io` task owned by the element's block; `latest` cancels the running task under its key first.
+  `Html.on_submit` (pure) is new too: the submit of a `form`, which no longer loads a page; it
+  gets the value of the form's first text field.
+- `Html.task`, `task_of` and `load` (core task nodes) run on the web.
+- The block platform runs `Io` tasks over JSPI (the runtime's task runner): `write!` applies at
+  once and the DOM shows it after the task's next wait; `read!`, `when!`, `sleep!`, `yield!`,
+  `request!`/`get_text!`, `now!`, `defer!` (applied at the task's end, also when canceled),
+  `io.run!`/`io.latest!`/`io.cancel!`, `ctx.run!`/`ctx.latest!`/`ctx.cancel!`. Cancellation
+  aborts the task's fetch or timer and gives `Err(Canceled)`; a canceled task's writes and
+  starts are dropped. A task that ends with an error other than `Canceled` is reported in
+  `app.taskErrors` and the console. Desktop-only kinds (stdin, files, processes) answer
+  status 3 (`not on the web`).
+- Example `examples/search.roc` (search as you type, a form, a panel with a task node, per-row
+  tasks, a restartable click) and its browser test `tests/e2e/search_test.roc`; the dev server
+  answers `/search` and `/signup`.
+- Size: an app that uses none of this grows by at most 0.5 KB at `--opt=size` (release host).
+- Effect on apps: none required. An app that builds its own page must use this `runtime.js`
+  with this host (the `js_wait` import has one more argument).
+
 ### Desktop platform: files, processes, timers, errors users see, release (batch 3C)
 
 - New platform modules: `pf.File` (read, atomic write, list, watch, the system's file choosers,

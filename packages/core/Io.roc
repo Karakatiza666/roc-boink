@@ -59,22 +59,19 @@ Io(s) :: {
 	## direct-style task (`Ctx.send_task!`). `aw` carries the host operations:
 	## `Await` kind 100 + k is `call!` kind k (DESIGN 5.3), its answer body is
 	## the answer's body, then its text, then `num` (8 bytes) and the text
-	## length (4 bytes), little endian; kind 99 gives the env of the task's
-	## block (8 bytes per index). `access!` reads and writes the part:
-	## `access!(env, mode, reply)` applies `reply` (mode 0 now, 1 at the end of
-	## the current scope, 2 not at all) and gives the part after it. `start!`
-	## starts a child task under a key.
-	of_task : Await, (List(U64), U32, Out.Reply(s) => s), (Str, (Io(s) => {}) => {}) -> Io(s)
+	## length (4 bytes), little endian. `access!` reads and writes the part:
+	## `access!(mode, reply)` applies `reply` (mode 0 now, 1 at the end of the
+	## current scope, 2 not at all) and gives the part after it with the env of
+	## the task's block now, in one host call, so a read and the write after it
+	## stay atomic (R1). `start!` starts a child task under a key.
+	of_task : Await, (U32, Out.Reply(s) => (s, List(U64))), (Str, (Io(s) => {}) => {}) -> Io(s)
 	of_task = |aw, access!, start!| {
 		call!: |kind, n, text, bytes| unpack(aw.op!(100 + kind, n, text, "", bytes)),
 		write!: |mode, f| {
-			_ = access!(env_of!(aw), mode, |a, env, _| f(a, env))
+			_ = access!(mode, |a, env, _| f(a, env))
 			{}
 		},
-		model!: |{}| {
-			env = env_of!(aw)
-			(access!(env, 2, |a, _, _| a), env)
-		},
+		model!: |{}| access!(2, |a, _, _| a),
 		start!: start!,
 	}
 
@@ -353,10 +350,6 @@ expect {
 	none = { net: Bool.False, stdio: Bool.False, files: Bool.False, processes: Bool.False, desktop: Bool.False }
 	!allowed(none, 1) and !allowed(none, 30) and !allowed(none, 50) and allowed(none, 2) and allowed({ ..none, files: Bool.True }, 31)
 }
-
-# The env of the task's block, from `Await` kind 99.
-env_of! : Await => List(U64)
-env_of! = |aw| aw.op!(99, 0, "", "", []).body.chunks_of(8).map(le_u64)
 
 # An `Await` answer of kind 100 + k as an `Io.Answer` (`of_task`).
 unpack : { status : U16, body : List(U8) } -> Io.Answer

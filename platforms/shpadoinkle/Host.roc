@@ -50,7 +50,14 @@ Host :: [].{
 	## with JSPI. The task gives the reply, which the host applies at the end.
 	task! : U32, Box((U32 => Box(({ model : Box(a), env : List(U64) } -> Box(a))))) => {}
 
+	## For `Io` tasks (core `Ctx.access!`, `Io.of_task`): mode 0 applies the
+	## write to the model now (dropped once the task is canceled), 1 keeps it for
+	## the end of the task (`Io.defer!`), 2 only reads. Gives the model after it
+	## and the env of the task's block. Only in a running task; the host knows which.
+	access! : U32, Box(({ model : Box(a), env : List(U64) } -> Box(a))) => { model : Box(a), env : List(U64) }
+
 	## Experimental: wait in a task (JSPI) for kind, number, text a, text b,
-	## bytes c. Gives a status (0: no result) and the body. Kinds: `Await.roc`.
+	## bytes c. Gives a status (0: no result) and the body. Kinds: `Await.roc`;
+	## 100 + k: `Io.call!` kind k.
 	wait! : U32, U64, Str, Str, List(U8) => { status : U16, body : List(U8) }
 }

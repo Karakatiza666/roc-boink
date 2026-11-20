@@ -22,13 +22,14 @@ Ctx(s) := {
 	## modal, 8 close modal (`a` selector).
 	say! : U8, Str, Str => {},
 
-	## For `Io` tasks: `access!(env, mode, reply)` applies `reply` to the
-	## part (mode 0 now, 1 at the end of the task's current scope, 2 not at
-	## all: a read) and gives the part after it; `env` is the env of the
-	## task's block now. A platform without `Io` tasks gives a function that
-	## crashes. `zoom` lifts it with the same closure kind as replies, so the
-	## task support of a part is one closure (DESIGN.md, implementation notes).
-	access! : List(U64), U32, Out.Reply(s) => s,
+	## For `Io` tasks: `access!(mode, reply)` applies `reply` to the part
+	## (mode 0 now, 1 at the end of the task's current scope, 2 not at all: a
+	## read) and gives the part after it and the env of the task's block now
+	## (the zoom reads the part with it, so a moved item reads its new place).
+	## A platform without `Io` tasks gives a function that crashes. `zoom`
+	## lifts it with the same closure kind as replies, so the task support of a
+	## part is one closure (DESIGN.md, implementation notes).
+	access! : U32, Out.Reply(s) => (s, List(U64)),
 }.{
 
 	## How a part reads and writes its place in the whole: the zoom of core
@@ -184,7 +185,7 @@ Ctx(s) := {
 
 	## A Ctx with no host. It drops each request.
 	none : {} -> Ctx(s)
-	none = |{}| { send!: |_| {}, say!: |_, _, _| {}, access!: |_, _, _| crash "Ctx.none runs no tasks" }
+	none = |{}| { send!: |_| {}, say!: |_, _, _| {}, access!: |_, _| crash "Ctx.none runs no tasks" }
 
 	## The Ctx of a part at depth `d`, made from the Ctx of the whole with the
 	## zoom that lifts its holes and handlers. Replies and task writes are
@@ -193,8 +194,11 @@ Ctx(s) := {
 	zoom = |ctx, z, d| {
 		send!: |q| (ctx.send!)(lift_send(q, z)),
 		say!: ctx.say!,
-		# The env comes from the caller, so a read after a keyed move reads the moved item.
-		access!: |env, mode, r| (z.get)((ctx.access!)(env, mode, lift_reply(r, z)), env, d),
+		# The env comes from the host with the model, so a read after a keyed move reads the moved item.
+		access!: |mode, r| {
+			(s, env) = (ctx.access!)(mode, lift_reply(r, z))
+			((z.get)(s, env, d), env)
+		},
 	}
 }
 

@@ -123,7 +123,7 @@ The examples in `examples/desktop/`:
 | frontend | `packages/dvui/` | `shpadoinkle-dvui` | `dvui` | `Dvui` (windows, layout, widgets, events, `each`/`focus`/`show`/`switch`, task nodes), `Prop`, `Style`, `Color`, `Theme` |
 | platform | `platforms/desktop/` | `shpadoinkle-desktop` | `pf` | `Task` (`spawn!`, `scope!`, `all!`, `race!`, `timeout!`), `WebSocket`, `Args`, `File`, `Process`, `Timer`, `Clipboard`, `Desktop`; the Zig host with DVUI, fibers, HTTP(S), stdio |
 
-The app, `dvui` and the platform must name the same `core`, so they all see one `View`, `Ctx` and `Io` type. The same core runs the web block platform (`packages/html`, `platforms/shpadoinkle`). A view that uses only core moves between the two. A `Dvui` view does not.
+The app, `dvui` and the platform must name the same `core`, so they all see one `View`, `Ctx` and `Io` type. The same core runs the web block platform (`packages/html`, `platforms/shpadoinkle`). A view that uses only core moves between the two. A `Dvui` view does not, but its tasks do: `Html` has the same task handlers (`on_click_run`, `on_click_latest`, `on_input_latest`, `on_submit_run`) and task nodes with the same types, so an `Io(Model) => ...` task runs unchanged on the web (not `pf.Task`, `pf.WebSocket`, files, processes or stdin).
 
 The design and its reasons are in [docs/gpu/DESIGN.md](../gpu/DESIGN.md). Sections 4 and 5 hold the API and the rules.
 

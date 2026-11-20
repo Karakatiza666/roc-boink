@@ -433,12 +433,16 @@ The reply effects (`ctx.get!`, `post!`, `after!`, `debounce!`) move to a "web co
   path that writes the model.
 - The block platform's `access!` is `crash "this platform does not run Io tasks yet"`
   (`platforms/shpadoinkle/main.roc:110`), so any `Io` task that reads or writes crashes there.
+  *(Done since: phase 18, part "Html task handlers" (DESIGN.md, implementation notes) gives the
+  block platform `Io` tasks; the reply effects stay for the web examples that use them.)*
 
 So: keep them; stop using them in desktop examples (`signup.roc` is the only one); do not add a third
 uncurried spelling (`|r, s| ...`). It would cost about 10 lines and be one more thing to learn.
 
 **Web (block platform).** `Html` must **not** get `on_click_run` before phase 18. It would type-check and
-then crash at the task's first `read!`/`write!`.
+then crash at the task's first `read!`/`write!`. *(Done: phase 18, part "Html task handlers"
+(DESIGN.md, implementation notes). `Html` has the four handlers and the task nodes; the block platform
+answers `access!` with the hosted `Host.access!` and the 100 + k kinds in the runtime over JSPI.)*
 
 Phase 18 needs two pieces on the block platform:
 - an `access!` that applies a reply *now* (a hosted "apply reply" call, like reply effects already do at

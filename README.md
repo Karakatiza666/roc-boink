@@ -110,7 +110,37 @@ view =
 
 State that many components use lives in the `shared` field of the model. A composable is a module with a state type, actions and views typed on any model or part with its field in `shared`; components import it, and no parent passes it down (as Vue 3 composables). `Html.focus_shared` and `Html.each_shared` mount a component whose part is `Html.Shared(Local, Shared)`: its own state and the shared state. An `each_shared` list refreshes all its items when the shared state changes, after any write. Guide: [docs/SHPADOINKLE_SHARED_STATE.md](docs/SHPADOINKLE_SHARED_STATE.md). Example: `examples/shared/` (composables `Auth.roc` and `Cart.roc`).
 
-Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `await` (experimental JSPI tasks).
+### Tasks
+
+A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. `Html` has the same task handlers as the desktop's `Dvui`, with the same types, so the code ports unchanged ([docs/desktop/CONCEPTS.md](docs/desktop/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](docs/gpu/DESIGN.md) 5.1 and 5.2 give the rules):
+
+| Handler | Meaning |
+|---|---|
+| `on_click_run(pending, task!)` | A click writes `pending` at once, then starts `task!`, owned by the element's block (canceled when its `show` hides or its item is removed) |
+| `on_click_latest(key, pending, task!)` | The same, and a new click cancels the running task under `key` first |
+| `on_input_latest(key, pending, task!)` | Each input writes `pending` with the value and restarts the task: search as you type. An older response never overwrites a newer one |
+| `on_submit_run(pending, task!)` | The submit of a `form` (no page load), with the value of its first text field |
+| `task(name, task!)`, `task_of(key, task!)`, `load(key, lens, load!)` | View nodes: a task that runs while the node is mounted, one restarted when `key(model)` changes, a `Remote` kept loaded |
+
+```roc
+search! : Str, Io(Model) => Try({}, [Canceled])
+search! = |q, io| {
+	hits =
+		match io.get_text!("/search?q=${q}") {
+			Ok(body) => body
+			Err(Canceled) => return Err(Canceled)
+			Err(_) => "error"
+		}
+	io.write!(|m| { ..m, hits })
+	Ok({})
+}
+
+el("input", [on_input_latest("search", |q, m| { ..m, query: q, hits: "searching..." }, search!)], [])
+```
+
+A wait (`request!`, `get_text!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors` and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search.roc`.
+
+Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `await` (experimental JSPI tasks with `Await`).
 
 ## Release
 

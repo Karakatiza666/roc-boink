@@ -51,6 +51,35 @@ function api(req, res, path) {
     }, Number(after[1]));
     return true;
   }
+  // GET /search?q=<query> (examples/search.roc): the words that contain the query,
+  // one per line. A one-letter query takes 600 ms, a longer one 60 ms, so a newer
+  // search answers before an older one; "boom" fails with 500.
+  if (req.method === 'GET' && path === '/search') {
+    const q = new URL(req.url, 'http://localhost').searchParams.get('q') ?? '';
+    const words = ['apple', 'apricot', 'banana', 'blueberry', 'cherry', 'grape', 'papaya'];
+    setTimeout(() => {
+      if (q === 'boom') {
+        res.writeHead(500, headers('text/plain'));
+        return res.end('boom');
+      }
+      res.writeHead(200, headers('text/plain'));
+      res.end(words.filter((w) => w.includes(q)).join('\n'));
+    }, q.length <= 1 ? 600 : 60);
+    return true;
+  }
+  // POST /signup (examples/search.roc): after 400 ms, "welcome <name>", or 409 for "taken".
+  if (req.method === 'POST' && path === '/signup') {
+    const parts = [];
+    req.on('data', (c) => parts.push(c));
+    req.on('end', () =>
+      setTimeout(() => {
+        const name = Buffer.concat(parts).toString();
+        res.writeHead(name === 'taken' ? 409 : 200, headers('text/plain'));
+        res.end(name === 'taken' ? 'taken' : `welcome ${name}`);
+      }, 400),
+    );
+    return true;
+  }
   // Send the body back, with the x-test request header as x-echo.
   if (req.method === 'POST' && path === '/echo') {
     const parts = [];

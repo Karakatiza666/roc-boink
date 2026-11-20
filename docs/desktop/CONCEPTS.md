@@ -179,7 +179,7 @@ A component is a type module, `Counter.roc`: `Counter :: [].{ Model, init, actio
 | `ctx.latest!(key, t!)` | the same under `key`: the running task with that key is canceled first |
 | `ctx.cancel!(key)` | cancel the task with that key |
 
-`Ctx` also has callback effects (`ctx.get!`, `post!`, `after!`, `debounce!` and more). They exist for the web platform. On the desktop they run as tasks, but new code should use tasks.
+`Ctx` also has callback effects (`ctx.get!`, `post!`, `after!`, `debounce!` and more). They exist for the web platform. On the desktop they run as tasks, but new code should use tasks: the web block platform runs `Io` tasks too, and `Html` has the same task handlers and task nodes (`on_click_run`, `on_click_latest`, `on_input_latest`, `on_submit_run`, `task`, `task_of`, `load`). `pf.Task`, `pf.WebSocket` and the file, process and stdin kinds are desktop-only.
 
 ## `pf.Task`
 

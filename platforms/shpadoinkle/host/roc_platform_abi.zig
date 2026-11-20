@@ -1414,6 +1414,14 @@ pub extern fn roc_crashed(bytes: [*]const u8, len: usize) callconv(.c) void;
 // The platform host must export these symbols with the exact direct C ABI signatures.
 // Refcounted arguments are owned by the hosted function.
 
+/// Hosted symbol for Host.access!
+/// Roc signature: U32, Box({ env : List(U64), model : Box(rigid) } -> Box(rigid)) => { env : List(U64), model : Box(rigid) }
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     decrefErasedCallable(arg1, roc_host);
+/// The result is owned by Roc: return exactly one owned reference.
+pub extern fn roc_access(arg0: u32, arg1: RocErasedCallable) callconv(.c) __AnonStruct_64f74e7884c6c089;
+
 /// Hosted symbol for Host.cancel!
 /// Roc signature: Str => {}
 /// Owned arguments. Release each exactly once before returning, unless it is

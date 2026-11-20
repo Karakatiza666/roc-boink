@@ -28,6 +28,8 @@ Which tool to use for an effect:
 | A start that depends on the model, or a cancel | `Dvui.on_click_with(\|m, ctx\| ...)` with `ctx.run!`, `ctx.latest!`, `ctx.cancel!` |
 | Several things at once inside a task | `pf.Task`: `spawn!`/`await!`, `all!`, `race!`, `timeout!`, `scope!` |
 
+The first three rows are the same on the web: `Html.task`, `task_of`, `load`, the four `Html.on_*_run`/`on_*_latest` handlers and `Html.on_click_with` take the same arguments (README.md, "Tasks"). `pf.Task` is desktop-only.
+
 ## Many requests at once, each shown as it arrives
 
 Five sources load at once. Each panel shows as soon as its source answers, and a total shows when all have answered. "Reload" cancels the running round, requests and all.

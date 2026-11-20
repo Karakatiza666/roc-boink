@@ -4,6 +4,9 @@ import core.Lift
 import core.Lens
 import core.Ctx
 import core.Await
+import core.Io
+import core.Remote
+import core.TestHost
 
 ## The HTML frontend (layer 3): element, attribute and event names over the
 ## core IR (`View`). A namespace of functions, so the `View` type and its
@@ -92,6 +95,92 @@ Html :: [].{
 			},
 		),
 	)
+
+	# ---- task handlers (docs/gpu/DESIGN.md 4.1, 5.1, 5.2) ----
+	#
+	# The same four as `Dvui`, with the same types, so a handler ports unchanged.
+	# The order to reach for: a pure handler (`on_click`); a task node (`task`,
+	# `task_of`, `load`) for work that follows the model; `on_*_run` and
+	# `on_*_latest` for work the user starts; `on_*_with` + `Ctx` as the escape
+	# hatch. Tasks need JSPI in the browser (`WebAssembly.Suspending`).
+
+	## A click writes `pending` at once, then starts `task!`, owned by this
+	## element's block (it is canceled when the block goes: its `show` hides, its
+	## item is removed) and seeing the pending write:
+	## `Html.on_click_run(|m| { ..m, status: "sending" }, submit!)`.
+	on_click_run : (s -> s), (Io(s) => Try({}, [Canceled, ..e])) -> Attr(s)
+	on_click_run = |pending, task!| On(
+		"click",
+		0,
+		With(
+			|s, _, _, _, ctx| {
+				ctx.run!(task!)
+				pending(s)
+			},
+		),
+	)
+
+	## `on_click_run` under a key: a second click cancels the running task first.
+	on_click_latest : Str, (s -> s), (Io(s) => Try({}, [Canceled, ..e])) -> Attr(s)
+	on_click_latest = |key, pending, task!| On(
+		"click",
+		0,
+		With(
+			|s, _, _, _, ctx| {
+				ctx.latest!(key, task!)
+				pending(s)
+			},
+		),
+	)
+
+	## Every input writes `pending` with the new value and restarts the task under
+	## `key` (search as you type, autosave): the previous one is canceled in its
+	## wait, so an older response never overwrites a newer one.
+	on_input_latest : Str, (Str, s -> s), (Str, Io(s) => Try({}, [Canceled, ..e])) -> Attr(s)
+	on_input_latest = |key, pending, task!| On(
+		"input",
+		0,
+		With(
+			|s, _, _, ev, ctx| {
+				ctx.latest!(key, |io| task!(ev, io))
+				pending(ev, s)
+			},
+		),
+	)
+
+	## The submit of a `form` (Enter in a field, a submit button). The page does
+	## not load. It gets the value of the form's first text field ("" when it has
+	## none); a form with more fields reads them from the model.
+	on_submit : (Str, s -> s) -> Attr(s)
+	on_submit = |k| Html.on("submit", k)
+
+	## A submit writes `pending` with the text, then starts `task!` with it.
+	on_submit_run : (Str, s -> s), (Str, Io(s) => Try({}, [Canceled, ..e])) -> Attr(s)
+	on_submit_run = |pending, task!| On(
+		"submit",
+		0,
+		With(
+			|s, _, _, ev, ctx| {
+				ctx.run!(|io| task!(ev, io))
+				pending(ev, s)
+			},
+		),
+	)
+
+	## A task that runs while this node is mounted (`View.task`): it is canceled
+	## when the node goes (its `show` hides, its item is removed).
+	task : Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+	task = |name, task!| View.task(name, task!)
+
+	## A task restarted when `key(model)` changes (`View.task_of`): the running one
+	## is canceled first.
+	task_of : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+	task_of = |key, task!| View.task_of(key, task!)
+
+	## Keep a `Remote` loaded from `key(model)` (`View.load`): `Loading` when the
+	## key changes, then `Ready` or `Failed`; a stale load never writes.
+	load : (s -> Str), Lens(s, Remote(a, [Canceled, ..e])), (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)
+	load = |key, lens, load!| View.load(key, lens, load!)
 
 	## Remove the item of the nearest `each` when `p` is true. Outside an `each` it does nothing.
 	remove_if : Str, (Str, s -> Bool) -> Attr(s)
@@ -356,3 +445,44 @@ expect {
 }
 
 expect file_info("3\t79\ttext/plain\tnotes.txt") == { id: 3, size: 79, mime: "text/plain", name: "notes.txt" }
+
+# The task handlers are `With` handlers of the right event (the host runs them
+# with a `Ctx`; their pending write and the task start are in core `Ctx`).
+expect {
+	shape = |a|
+		match a {
+			On(e, m, With(_)) => "${e}:${m.to_str()}:with"
+			_ => "other"
+		}
+	ok = |_| Ok({})
+	ok2 = |_, _| Ok({})
+	[
+		shape(Html.on_click_run(|m| m, ok)),
+		shape(Html.on_click_latest("k", |m| m, ok)),
+		shape(Html.on_input_latest("k", |_, m| m, ok2)),
+		shape(Html.on_submit_run(|_, m| m, ok2)),
+	]
+	== ["click:0:with", "click:0:with", "input:0:with", "submit:0:with"]
+}
+
+# A submit is a pure handler with the form's text; task handlers render as nothing.
+expect {
+	view = Html.el("form", [Html.on_submit(|v, m| "${m}${v}"), Html.on_submit_run(|v, m| "${m}${v}", |_, _| Ok({}))], [Html.el("button", [Html.on_click_run(|m| m, |_| Ok({}))], [Html.text("go")])])
+	Html.render(view, "") == "<form><button>go</button></form>"
+}
+
+# Task nodes are core task nodes: a task, a task with a key, a load.
+expect {
+	view : View({ q : Str, r : Remote(Str, [Canceled]) })
+	view = Html.el(
+		"p",
+		[],
+		[
+			Html.task("clock", |_| Ok({})),
+			Html.task_of(|m| m.q, |_, _| Ok({})),
+			Html.load(|m| "l${m.q}", Lens.new(|m| m.r, |m, f| { ..m, r: f(m.r) }), |_, _| Ok("x")),
+		],
+	)
+	h = TestHost.start(view, { q: "a", r: Idle })
+	h.tasks() == ["clock ", " a", " la"] and h.lawful() and Html.render(view, { q: "a", r: Idle }) == "<p></p>"
+}

@@ -915,6 +915,7 @@ fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
     const acts: []const Callable = if (sub) (&t.subs[n].act)[0..1] else t.acts[t.handlers[n].off..][0..t.handlers[n].len];
     // The replies of the Ctx go to the scope of the handler, not to a `show` or `switch` part.
     const scope = handleOf(scopeOf(i));
+    CUR_SCOPE = scope;
     keepBefore(mode & (compile.MODE_QUIET | compile.MODE_SHAPE) == 0);
     const bytes0 = lib.alloc.ROC_BYTES;
     // The handlers of one event run in order. Each call consumes its argument.
@@ -938,11 +939,12 @@ fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
 // Entry: code, then fields. A string or bytes field is inline (length, words).
 //   HTTP 1: id, method, url, n headers, (name, value)*, timeout lo, hi, body
 //   HTTP_FILE 2: id, method, url, n headers, (name, value)*, file id
-//   TIMER 3: id, key, ms lo, hi | CANCEL 4: key
+//   TIMER 3: id, key, ms lo, hi | CANCEL 4: key, scope (the key table of the handler)
 //   DIGEST 5: id, algorithm, bytes | DIGEST_FILE 6: id, algorithm, file id
 //   URL 7: id | LOG 8, NAVIGATE 9, PUSH_URL 10, REPLACE_URL 11: text
 //   PORT 12: name, value | SHOW_MODAL 13, CLOSE_MODAL 14: selector
-//   TASK 15: id (experimental, a direct-style task)
+//   TASK 15: id (a direct-style task)
+//   DEFER 16: id, task (an `Io.defer!` write of the task, a `task` reply)
 // ---------------------------------------------------------------------------
 
 const E_HTTP: u32 = 1;
@@ -960,11 +962,14 @@ const E_PORT: u32 = 12;
 const E_SHOW_MODAL: u32 = 13;
 const E_CLOSE_MODAL: u32 = 14;
 const E_TASK: u32 = 15;
+const E_DEFER: u32 = 16;
 
 /// The payload type of a reply. Each one has its own argument record.
 /// `task_fn`: a direct-style task that did not run yet; `task`: the reply it gave.
 const ReplyKind = enum(u8) { http, time, bytes, str, task_fn, task };
-const Reply = struct { block: u32, f: Callable, kind: ReplyKind };
+/// A task also has an owner (its block, or NONE once canceled: then its waits
+/// give status 2 and its writes are dropped), and `io` once it read or wrote the model.
+const Reply = struct { block: u32, f: Callable, kind: ReplyKind, owner: u32 = NONE, io: bool = false };
 var REPLIES: std.ArrayList(Reply) = .empty;
 var FREE_REPLIES: std.ArrayList(u32) = .empty;
 var EFFECTS = lib.wordbuf.WordBuf{};
@@ -1006,8 +1011,8 @@ fn eHeaders(hs: HeaderList) void {
     hs.deinit(ROC_HOST);
 }
 
-/// Keep a reply and push the head of its entry: code, reply id.
-fn eReply(code: u32, block: u32, f: Callable, kind: ReplyKind) void {
+/// Keep a reply and push the head of its entry: code, reply id. Returns the id.
+fn eReply(code: u32, block: u32, f: Callable, kind: ReplyKind) u32 {
     const r = Reply{ .block = block, .f = f, .kind = kind };
     const id: u32 = if (FREE_REPLIES.pop()) |free| blk: {
         REPLIES.items[free] = r;
@@ -1019,10 +1024,11 @@ fn eReply(code: u32, block: u32, f: Callable, kind: ReplyKind) void {
     if (DEBUG) dbgReply(id);
     epush(code);
     epush(id);
+    return id;
 }
 
 export fn roc_http(block: u32, method: RocStr, url: RocStr, headers: HeaderList, body: abi.RocListWith(u8, false), timeout: u64, f: Callable) callconv(.c) void {
-    eReply(E_HTTP, block, f, .http);
+    _ = eReply(E_HTTP, block, f, .http);
     eStr(method);
     eStr(url);
     eHeaders(headers);
@@ -1032,7 +1038,7 @@ export fn roc_http(block: u32, method: RocStr, url: RocStr, headers: HeaderList,
 }
 
 export fn roc_http_file(block: u32, method: RocStr, url: RocStr, headers: HeaderList, file: u32, f: Callable) callconv(.c) void {
-    eReply(E_HTTP_FILE, block, f, .http);
+    _ = eReply(E_HTTP_FILE, block, f, .http);
     eStr(method);
     eStr(url);
     eHeaders(headers);
@@ -1040,7 +1046,7 @@ export fn roc_http_file(block: u32, method: RocStr, url: RocStr, headers: Header
 }
 
 export fn roc_timer(block: u32, key: RocStr, ms: u64, f: Callable) callconv(.c) void {
-    eReply(E_TIMER, block, f, .time);
+    _ = eReply(E_TIMER, block, f, .time);
     eStr(key);
     eU64(ms);
 }
@@ -1048,23 +1054,24 @@ export fn roc_timer(block: u32, key: RocStr, ms: u64, f: Callable) callconv(.c) 
 export fn roc_cancel(key: RocStr) callconv(.c) void {
     epush(E_CANCEL);
     eStr(key);
+    epush(CUR_SCOPE);
 }
 
 export fn roc_digest(block: u32, algorithm: RocStr, bytes: abi.RocListWith(u8, false), f: Callable) callconv(.c) void {
-    eReply(E_DIGEST, block, f, .bytes);
+    _ = eReply(E_DIGEST, block, f, .bytes);
     eStr(algorithm);
     eBytes(bytes.items());
     bytes.decref(ROC_HOST);
 }
 
 export fn roc_digest_file(block: u32, algorithm: RocStr, file: u32, f: Callable) callconv(.c) void {
-    eReply(E_DIGEST_FILE, block, f, .bytes);
+    _ = eReply(E_DIGEST_FILE, block, f, .bytes);
     eStr(algorithm);
     epush(file);
 }
 
 export fn roc_url(block: u32, f: Callable) callconv(.c) void {
-    eReply(E_URL, block, f, .str);
+    _ = eReply(E_URL, block, f, .str);
 }
 
 fn eText(code: u32, s: RocStr) void {
@@ -1175,22 +1182,123 @@ inline fn waitEnd(w: *Wait) [2]u32 {
     return out;
 }
 
+// `Io` tasks (docs/gpu/DESIGN.md 4.1, 5.1, 5.2; phase 18, Html task handlers) are
+// direct-style tasks too: core `Ctx.run!`/`latest!` and task nodes send a `Task`
+// whose `Await` reaches `Io.call!` kind k as wait kind 100 + k (`Io.of_task`), and
+// `Ctx.access!` is `Host.access!` (`roc_access`). The host keeps, for each task,
+// its owner (5.1): the block whose handler or task node started it (`CUR_OWNER`),
+// or, for a task a task starts (`io.run!`), the owner of that task. A task is
+// canceled when its owner is freed (a hidden `show`, a removed item, a new
+// `task_of` key) or when JS cancels it by key (`task_cancel`; the key tables are
+// in JS, runtime.js; `task_ctl`). A canceled task's waits give status 2 at once, its writes
+// and starts are dropped (R6); a write that frees its own owner cancels it at
+// that write (R7). A read or a write is one host call (`roc_access` gives the
+// model and the env), so a read and the write after it stay atomic (R1); the
+// other kinds go through `js_wait`, which always suspends (JSPI), also when JS
+// answers at once.
+// A write applies now and refreshes (R3); refreshes add to the op list until JS
+// applies it (`stat_ops`), so several writes between two waits all reach the DOM.
+
+/// The task that runs now (between two waits), or NONE.
+var CUR_TASK: u32 = NONE;
+/// The block of the last write (`writeFrom`): in `runAct`, the block whose handler
+/// or task node runs; the root (handle 0) for `init!`. Outside a task only handlers
+/// and `init!` start tasks.
+var CUR_OWNER: u32 = 0;
+/// The scope of the handler that runs now (`runAct`): the key table of `ctx.cancel!`.
+var CUR_SCOPE: u32 = 0;
+/// `Io` tasks that read or wrote the model and did not end (check host). They can hold
+/// model parts on their saved stacks, so the capture check waits until there are none.
+var IO_TASKS: u32 = 0;
+
 export fn roc_task(block: u32, f: Callable) callconv(.c) void {
-    eReply(E_TASK, block, f, .task_fn);
+    var owner = CUR_OWNER;
+    if (CUR_TASK != NONE) {
+        // R6: a canceled task starts nothing. A task's child belongs to the task's owner.
+        if (!taskLive(CUR_TASK)) {
+            abi.decrefErasedCallable(f, ROC_HOST);
+            return;
+        }
+        owner = REPLIES.items[CUR_TASK].owner;
+    }
+    REPLIES.items[eReply(E_TASK, block, f, .task_fn)].owner = owner;
+}
+
+/// True while task `id` is not canceled: its owner is mounted.
+noinline fn taskLive(id: u32) bool {
+    const o = REPLIES.items[id].owner;
+    return o != NONE and liveBlock(o) != null;
+}
+
+/// JS asks or tells about task `id` (one export, so an app pays one entry). op 0:
+/// 1 while it is not canceled (JS aborts the wait of one that is); 1: cancel it (a
+/// key; its next wait gives status 2); 2: its anchor, the block of its key table.
+export fn task_ctl(id: u32, op: u32) u32 {
+    if (id >= REPLIES.items.len or REPLIES.items[id].f == null) return 0;
+    const r = &REPLIES.items[id];
+    switch (op) {
+        1 => r.owner = NONE,
+        2 => return r.block,
+        else => {},
+    }
+    return @intFromBool(taskLive(id));
+}
+
+/// Task `id` ended.
+fn endIo(id: u32) void {
+    if (!DEBUG) return;
+    if (REPLIES.items[id].io) IO_TASKS -= 1;
+    REPLIES.items[id].io = false;
+}
+
+/// `Ctx.access!` of an `Io` task (core `Io.of_task`): mode 0 applies `f` now
+/// (dropped when the task is canceled), 1 keeps it for the task's end (`defer!`,
+/// applied by JS through `finish_task` while the env block is mounted, R8), 2
+/// only reads. Gives the model after it and the env of the task's block now (none
+/// once the block is gone: a read through an `each` item then crashes the task,
+/// "stale each index", which was canceled anyway; R9 on the web).
+export fn roc_access(mode: u32, f: Callable) callconv(.c) TaskArg {
+    const id = CUR_TASK;
+    if (id == NONE) trap(); // an `Io` call outside a task
+    if (DEBUG and !REPLIES.items[id].io) {
+        REPLIES.items[id].io = true;
+        IO_TASKS += 1;
+    }
+    if (mode == 0 and taskLive(id)) {
+        if (liveBlock(REPLIES.items[id].block)) |i| {
+            writeFrom(i);
+            var arg = TaskArg{ .model = @ptrFromInt(MODEL), .env = envArg() };
+            applyReply(f, &arg);
+        } else abi.decrefErasedCallable(f, ROC_HOST);
+    } else if (mode == 1) {
+        _ = eReply(E_DEFER, REPLIES.items[id].block, f, .task);
+        epush(id);
+    } else abi.decrefErasedCallable(f, ROC_HOST);
+    // The env of the block now (the write may have moved or freed it).
+    if (liveBlock(REPLIES.items[id].block)) |i| writeFrom(i) else {
+        ENV.clearRetainingCapacity();
+        ENV_OK = false;
+    }
+    mem.incref(MODEL);
+    return .{ .model = @ptrFromInt(MODEL), .env = envArg() };
 }
 
 /// kind, number, text a, text b, bytes c, the address of [body ptr, body len]
-/// that JS fills. Returns the status. Kinds and fields: `packages/core/Await.roc`.
-extern "env" fn js_wait(kind: u32, num: f64, ap: usize, al: usize, bp: usize, bl: usize, cp: usize, cl: usize, out: usize) u32;
+/// that JS fills, the task. Returns the status. Kinds and fields: `packages/core/Await.roc`;
+/// 100 + k: `Io.call!` kind k (JS gives status 2 for a canceled task).
+extern "env" fn js_wait(kind: u32, num: f64, ap: usize, al: usize, bp: usize, bl: usize, cp: usize, cl: usize, out: usize, task: u32) u32;
 
 export fn roc_wait(kind: u32, num: u64, a: RocStr, b: RocStr, c: abi.RocListWith(u8, false)) callconv(.c) AwaitRet {
     const as = slice(&a);
     const bs = slice(&b);
     const cs = c.items();
+    const task = CUR_TASK;
     const w = waitBegin();
+    CUR_TASK = NONE;
     // JS reads the arguments before it waits: they can be on the stack of the task.
-    const status = js_wait(kind, @floatFromInt(num), @intFromPtr(as.ptr), as.len, @intFromPtr(bs.ptr), bs.len, @intFromPtr(cs.ptr), cs.len, @intFromPtr(&w.out));
+    const status = js_wait(kind, @floatFromInt(num), @intFromPtr(as.ptr), as.len, @intFromPtr(bs.ptr), bs.len, @intFromPtr(cs.ptr), cs.len, @intFromPtr(&w.out), task);
     const out = waitEnd(w);
+    CUR_TASK = task;
     a.decref(ROC_HOST);
     b.decref(ROC_HOST);
     c.decref(ROC_HOST);
@@ -1218,10 +1326,14 @@ fn runTask(id: u32) u32 {
     }
     var arg: u32 = r.block;
     var reply: Callable = null;
+    CUR_TASK = id;
     // Other calls can run while the task waits. Read REPLIES again after it.
     callErased(r.f, @ptrCast(&reply), &arg);
+    CUR_TASK = NONE;
     abi.decrefErasedCallable(r.f, ROC_HOST);
-    REPLIES.items[id] = .{ .block = r.block, .f = reply, .kind = .task };
+    endIo(id);
+    REPLIES.items[id].f = reply;
+    REPLIES.items[id].kind = .task;
     return 1;
 }
 
@@ -1230,12 +1342,14 @@ fn runTask(id: u32) u32 {
 export fn task_abort(id: u32) void {
     if (TASK_TOP != 0) setSP(TASK_TOP);
     TASK_TOP = 0;
+    CUR_TASK = NONE;
     @call(.never_inline, abortTask, .{id});
 }
 
 fn abortTask(id: u32) void {
     lib.canary.repair();
     if (id < REPLIES.items.len and REPLIES.items[id].f != null) {
+        endIo(id);
         drop_reply(id);
         STAT_DROPPED += 1;
     }
@@ -1249,7 +1363,7 @@ export fn task_saved() usize {
     return TASK_SAVED;
 }
 
-/// Apply the reply of task `id`, as `reply_*` does. Returns 1 when there are ops to apply.
+/// Apply the reply of task `id` (or a defer), as `reply_*` does. Returns 1 when there are ops to apply.
 export fn finish_task(id: u32) u32 {
     const r = takeReply(id, .task) orelse return 0;
     var arg = TaskArg{ .model = @ptrFromInt(MODEL), .env = envArg() };
@@ -1269,7 +1383,7 @@ export fn effects_clear() void {
 }
 
 /// Set the env of block `i` and the origin of the write, before a handler or reply runs.
-fn writeFrom(i: u32) void {
+noinline fn writeFrom(i: u32) void {
     ENV.clearRetainingCapacity();
     var at = i;
     while (at != NONE) : (at = blk(at).parent) {
@@ -1277,6 +1391,9 @@ fn writeFrom(i: u32) void {
     }
     std.mem.reverse(u64, ENV.items);
     ENV_OK = false;
+    // A handler's block owns the tasks it starts (5.1). A reply or a task write
+    // starts none, so their blocks do no harm here.
+    CUR_OWNER = handleOf(i);
     setOrigin(i);
 }
 
@@ -1302,7 +1419,8 @@ fn listScope(i: u32) u32 {
 fn refreshAll(write: Write) void {
     ENV.clearRetainingCapacity();
     ENV_OK = false;
-    ops.reset();
+    // No reset: JS empties the op list when it applied it (`stat_ops`), so the
+    // ops of task writes that JS did not apply yet stay before these.
     EPOCH += 1;
     STAT_CALLS = 0;
     WRITE = write;
@@ -1492,7 +1610,10 @@ export fn stat_calls() u32 {
     return STAT_CALLS;
 }
 /// DOM ops in the last start or dispatch.
+/// JS calls this after it applied the ops: it also empties the op list, so the
+/// refreshes until the next apply (several task writes between two waits) add to it.
 export fn stat_ops() u32 {
+    ops.reset();
     return STAT_OPS;
 }
 export fn stat_write() usize {
@@ -1831,7 +1952,8 @@ fn refcount(p: usize) isize {
 }
 
 fn dbgCapture() void {
-    if (REPORT.items.len > 0 or heapSpan(MODEL) == 0) return;
+    // A running `Io` task can hold model parts on its saved stack (a `read!` before a wait).
+    if (REPORT.items.len > 0 or heapSpan(MODEL) == 0 or IO_TASKS > 0) return;
     if (dbgDeep()) return;
     TOP_N = 0;
     for (wordsOf(MODEL)) |w| {

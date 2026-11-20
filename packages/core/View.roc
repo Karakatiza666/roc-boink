@@ -53,7 +53,7 @@ View(s) := [
 	## "task" is a task node (`task`, `task_of`): argument "name key", and a
 	## `Ctx` handler that starts the task. A platform that runs tasks calls
 	## the handler when the node mounts and cancels the task when the node's
-	## block is freed; the block platform rejects it.
+	## block is freed (the desktop and the block platform both do).
 	Sub(Str, Str, Attr(s)),
 ].{
 
