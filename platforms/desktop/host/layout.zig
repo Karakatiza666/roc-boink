@@ -96,6 +96,8 @@ pub const Stats = struct {
     invalidated: u64 = 0,
     /// Style builds.
     styles: u64 = 0,
+    /// Measured leaves whose recorded size changed (`record`).
+    records: u64 = 0,
 };
 
 const LNode = struct {
@@ -413,6 +415,7 @@ pub const Layout = struct {
         if (ln.recorded) |r| if (@abs(r[0] - w) < 0.5 and @abs(r[1] - hh) < 0.5) return false;
         ln.recorded = .{ w, hh };
         l.stats.invalidated += 1;
+        l.stats.records += 1;
         l.dirtyCaches(h);
         return true;
     }
@@ -1026,6 +1029,18 @@ const View = struct {
     }
 };
 
+/// A leaf's measured size in whole pixels, as close to DVUI's own as Taffy's pixel
+/// rounding allows: the width up (DVUI's text widths are whole pixels already; a text
+/// must never get less than it needs, or it would wrap or clip), the height to the
+/// nearest pixel (DVUI's body text is 15.97 px tall: unrounded, a 27.97 px button came
+/// out 27 or 28 px depending on where the rounding of its position fell).
+fn wholeW(x: f32) f32 {
+    return @ceil(x - 0.05);
+}
+fn wholeH(x: f32) f32 {
+    return @round(x);
+}
+
 const LeafMeasure = struct {
     l: *Layout,
     h: u32,
@@ -1044,10 +1059,11 @@ const LeafMeasure = struct {
                 };
                 const minc = known.width == null and avail.width == .min_content;
                 const r = m.l.env.text(m.l.env.ctx, m.h, limit, minc);
-                return .{ .width = known.width orelse r[0], .height = known.height orelse r[1] };
+                return .{ .width = known.width orelse wholeW(r[0]), .height = known.height orelse wholeH(r[1]) };
             },
             .recorded => {
-                const r = ln.recorded orelse [2]f32{ 0, 0 };
+                const r0 = ln.recorded orelse [2]f32{ 0, 0 };
+                const r = [2]f32{ wholeW(r0[0]), wholeH(r0[1]) };
                 const px = struct {
                     fn f(x: Length) f32 {
                         return if (x.tag == .length) x.value else 0;

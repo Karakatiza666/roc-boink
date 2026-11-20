@@ -18,20 +18,20 @@ n17 text "style" 263.0 6.0 32.0 16.0
 n18 button#go_bad 301.0 4.0 34.0 20.0
 n19 text "bad" 305.0 6.0 26.0 16.0
 n20 separator 4.0 28.0 632.0 1.0
-n191 column#styles 4.0 33.0 212.0 267.8
+n191 column#styles 4.0 33.0 212.0 268.0
 n192 row#bar 10.0 39.0 93.0 28.0
 n193 button#theme 10.0 39.0 55.0 28.0
 n194 text "theme" 16.0 45.0 43.0 16.0
 n195 label#mode 71.0 45.0 32.0 16.0
-n197 row#card 10.0 72.9 123.0 34.0
-n198 label#on_card 19.0 81.9 73.0 16.0
-n200 label#rgb 100.0 81.9 24.0 16.0
-n202 row#clickable 10.0 112.9 64.0 28.0
-n203 label#clicks 16.0 118.9 52.0 16.0
-n205 column#half 10.0 146.9 72.0 16.0
-n206 label#half_text 10.0 146.9 72.0 16.0
-n208 column#form 10.0 168.8 200.0 125.9
-n209 text_input#name 10.0 168.8 200.0 32.0
-n210 text_input#secret 10.0 204.8 200.0 30.0
-n211 slider#level 10.0 238.8 200.0 24.0
-n212 checkbox#agree 10.0 266.8 148.0 28.0
+n197 row#card 10.0 73.0 123.0 34.0
+n198 label#on_card 19.0 82.0 73.0 16.0
+n200 label#rgb 100.0 82.0 24.0 16.0
+n202 row#clickable 10.0 113.0 64.0 28.0
+n203 label#clicks 16.0 119.0 52.0 16.0
+n205 column#half 10.0 147.0 72.0 16.0
+n206 label#half_text 10.0 147.0 72.0 16.0
+n208 column#form 10.0 169.0 200.0 126.0
+n209 text_input#name 10.0 169.0 200.0 32.0
+n210 text_input#secret 10.0 205.0 200.0 30.0
+n211 slider#level 10.0 239.0 200.0 24.0
+n212 checkbox#agree 10.0 267.0 148.0 28.0

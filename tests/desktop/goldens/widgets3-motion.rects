@@ -13,14 +13,14 @@ n12 button#go_flows 228.0 8.0 47.0 28.0
 n13 text "flows" 234.0 14.0 35.0 16.0
 n14 button#go_table 279.0 8.0 46.0 28.0
 n15 text "table" 285.0 14.0 34.0 16.0
-n30 column#motion 8.0 42.0 63.0 159.8
+n30 column#motion 8.0 42.0 63.0 160.0
 n31 row#lamp 8.0 42.0 50.0 32.0
 n32 text "lamp" 16.0 50.0 34.0 16.0
-n33 button#soft 8.0 77.9 38.0 28.0
-n34 text "soft" 14.0 83.9 26.0 16.0
-n35 button#reveal 8.0 109.9 54.0 28.0
-n36 text "reveal" 14.0 115.9 42.0 16.0
-n41 animate#fader 8.0 141.9 56.0 16.0
-n42 text "faded in" 8.0 141.9 56.0 16.0
-n38 expander#exp 8.0 161.8 63.0 39.9
-n39 label#inner 28.0 185.8 41.0 16.0
+n33 button#soft 8.0 78.0 38.0 28.0
+n34 text "soft" 14.0 84.0 26.0 16.0
+n35 button#reveal 8.0 110.0 54.0 28.0
+n36 text "reveal" 14.0 116.0 42.0 16.0
+n41 animate#fader 8.0 142.0 56.0 16.0
+n42 text "faded in" 8.0 142.0 56.0 16.0
+n38 expander#exp 8.0 162.0 63.0 40.0
+n39 label#inner 28.0 186.0 41.0 16.0

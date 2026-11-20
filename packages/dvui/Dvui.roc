@@ -40,10 +40,17 @@ import Asset
 ## `"l t r b"`; `anchor` `"gx gy"`; `weight` `"400" | "700"`; booleans present
 ## as `""`; state props prefix the name (`hover:bg`, `disabled:fg`).
 ##
-## Layout is DVUI's box model, not CSS: a `row`/`column` packs children; `Fill`
-## takes a share of the free space on top of the child's content size (flex-grow
-## 1 from the content size); `equal` makes the children share the main axis
-## equally; `align` is the cross axis; `justify` puts free space around them.
+## Layout is CSS (flexbox, grid, block, absolute positioning; the host's port of
+## Taffy). A `row`/`column` is a flex box, `grid`/`grid_cols` a CSS grid, `stack` a
+## one-cell grid, `flow` a wrapping flex row. The typed props are CSS with fixed
+## defaults: items sit at the start of the cross axis (`align-items: flex-start`; a
+## button centres), `Fill` is `flex: 1 1 auto` on the main axis and `align-self:
+## stretch` on the cross axis, `equal` is `flex: 1 1 0` on every child (equal slots
+## the children fill), `align`/`align_self`/`justify`/`gap` are `align-items`/
+## `align-self`/`justify-content`/`gap`, `width`/`height` the border box. A box laid
+## out by the author's CSS (`display` from a stylesheet or `style`) uses CSS's own
+## initial values instead: its items stretch (`align-items: normal`), as in a
+## browser. `Dvui.layout(Dvui)` (deprecated) keeps DVUI's old box model for a window.
 Dvui :: [].{
 
 	# ---- widget kinds (phantom markers; their methods are never called) ----
@@ -396,9 +403,10 @@ Dvui :: [].{
 	## Batch 2A. Where a `popover` opens, next to its anchor.
 	Placement : [Above, Below, Start, End]
 
-	## CSS M3. Which engine lays out a window: `Css` (the Zig port of Taffy: flexbox,
-	## grid, block, absolute positioning; docs/gpu/styling-css.md M3) or `Dvui` (DVUI's
-	## own boxes). Without the prop, `SHP_LAYOUT=css` in the environment picks Css.
+	## Which engine lays out a window: `Css` (the default: the Zig port of Taffy,
+	## flexbox, grid, block, absolute positioning; docs/gpu/styling-css.md M3) or `Dvui`
+	## (**deprecated**: DVUI's own boxes, kept for one release and then removed).
+	## Without the prop, `SHP_LAYOUT=dvui` in the environment picks Dvui.
 	LayoutEngine : [Css, Dvui]
 
 	## Batch 2A. A modifier of a `shortcut`.
@@ -427,7 +435,11 @@ Dvui :: [].{
 	title_of : (s -> Str) -> Prop(s, w) where [w.accepts_window : w -> {}]
 	title_of = |f| Prop.one(Hole(11, "title", View.str_fn(f)))
 
-	## CSS M3: the window's layout engine (default: DVUI's, or `SHP_LAYOUT=css`).
+	## The window's layout engine. The default is `Css` (or `Dvui` for every window
+	## under `SHP_LAYOUT=dvui`). **Deprecated**: `Dvui.layout(Dvui)` is an opt-out kept
+	## for one release while apps move to the CSS layout; it and DVUI's layout path
+	## (with the host's emulations of `gap`, `justify`, `grid_cols` and flow justify)
+	## will be removed. `Dvui.layout(Css)` stays valid (it is the default).
 	layout : Dvui.LayoutEngine -> Prop(s, w) where [w.accepts_window : w -> {}]
 	layout = |e|
 		Prop.static(

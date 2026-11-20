@@ -13,29 +13,29 @@ n12 button#go_forms 211.0 4.0 54.0 28.0
 n13 text "Forms" 217.0 10.0 42.0 16.0
 n14 button#go_tab 269.0 4.0 36.0 28.0
 n15 text "Tab" 275.0 10.0 24.0 16.0
-n569 column 4.0 38.0 632.0 417.5
+n569 column 4.0 38.0 632.0 418.0
 n570 column#drop 4.0 38.0 83.0 32.0
 n571 text "drop here" 12.0 46.0 67.0 16.0
-n572 label#outside 4.0 75.9 50.0 16.0
-n574 label#files 4.0 97.9 69.0 16.0
-n576 button 4.0 119.9 28.0 28.0
-n577 icon 10.0 125.9 16.0 16.0
-n578 label#saved 4.0 153.8 53.0 16.0
-n580 field 4.0 175.8 182.0 47.9
-n581 label 4.0 175.8 38.0 16.0
-n583 text_input#email 4.0 193.8 182.0 30.0
-n584 text_input#fruit 4.0 229.7 182.0 30.0
-n585 label#picked 4.0 265.7 88.0 16.0
-n587 image#cover 4.0 287.7 60.0 20.0
-n588 reorder#order 4.0 313.7 160.0 63.9
-n602 label 20.0 313.7 9.0 16.0
-n604 label 20.0 329.6 8.0 16.0
-n600 label 20.0 345.6 8.0 16.0
-n606 label 20.0 361.6 9.0 16.0
-n590 label#orderis 4.0 383.5 34.0 16.0
-n592 button#toast 4.0 405.5 48.0 28.0
-n593 text "Toast" 10.0 411.5 36.0 16.0
+n572 label#outside 4.0 76.0 50.0 16.0
+n574 label#files 4.0 98.0 69.0 16.0
+n576 button 4.0 120.0 28.0 28.0
+n577 icon 10.0 126.0 16.0 16.0
+n578 label#saved 4.0 154.0 53.0 16.0
+n580 field 4.0 176.0 182.0 48.0
+n581 label 4.0 176.0 38.0 16.0
+n583 text_input#email 4.0 194.0 182.0 30.0
+n584 text_input#fruit 4.0 230.0 182.0 30.0
+n585 label#picked 4.0 266.0 88.0 16.0
+n587 image#cover 4.0 288.0 60.0 20.0
+n588 reorder#order 4.0 314.0 160.0 64.0
+n602 label 20.0 314.0 9.0 16.0
+n604 label 20.0 330.0 8.0 16.0
+n600 label 20.0 345.9 8.0 16.0
+n606 label 20.0 361.9 9.0 16.0
+n590 label#orderis 4.0 384.0 34.0 16.0
+n592 button#toast 4.0 406.0 48.0 28.0
+n593 text "Toast" 10.0 412.0 36.0 16.0
 n594 toasts 559.0 476.0 69.0 32.0
 n610 row 559.0 476.0 69.0 32.0
 n611 text "saved 1" 567.0 484.0 53.0 16.0
-n596 label#scheme 4.0 439.5 89.0 16.0
+n596 label#scheme 4.0 440.0 89.0 16.0

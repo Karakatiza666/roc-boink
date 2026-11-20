@@ -949,7 +949,7 @@ pub const Walker = struct {
         const own = ownDisabled(n);
         // CSS M3: the button's content laid out by Taffy (placed, or a root of its own).
         const pm = place.container(w, h, ctx);
-        if (pm == .root) place.beginRoot(w, h, &o);
+        const mark: place.RootMark = if (pm == .root) place.beginRoot(w, h, &o) else .{};
         bw.init(@src(), .{ .grayed = n.flags.disabled and !own }, o);
         if (pm == .root) place.layoutRoot(w, h, bw.data());
         bw.processEvents();
@@ -991,6 +991,7 @@ pub const Walker = struct {
         cc.align_items = .center;
         if (bw.style().color_text) |ct| cc.fg = ct.toColor();
         if (pm != .dvui) place.walkKids(w, h, cc) else w.walkSeq(h, cc);
+        if (pm == .root) place.endRoot(w, h, mark, bw.data());
         bw.drawFocus();
         const clicked = bw.clicked();
         bw.deinit();
@@ -1007,7 +1008,7 @@ pub const Walker = struct {
         w.w3.defer_blend = true;
         var o = w.options(h, ctx);
         w.w3.defer_blend = false;
-        // CSS M3: a window with `layout: css` (or SHP_LAYOUT=css) is laid out by Taffy.
+        // A window is laid out by Taffy unless `layout: dvui` (or SHP_LAYOUT=dvui; deprecated).
         const prev_css = if (n.kind == .window) place.enterWindow(w, h) else w.place.css;
         defer w.place.css = prev_css;
         const pm = place.container(w, h, ctx);
@@ -1032,7 +1033,7 @@ pub const Walker = struct {
         const flow_lines = n.kind == .flow and (s.justify == .end or s.justify == .between or s.justify == .evenly);
         var cw: union(enum) { box: dvui.BoxWidget, flex: dvui.FlexBoxWidget, over: dvui.OverlayWidget } = undefined;
         var wd: *dvui.WidgetData = undefined;
-        if (pm == .root) place.beginRoot(w, h, &o);
+        const mark: place.RootMark = if (pm == .root) place.beginRoot(w, h, &o) else .{};
         if (pm != .dvui) {
             // Children at their rects: a plain box for every kind.
             cw = .{ .box = undefined };
@@ -1082,6 +1083,7 @@ pub const Walker = struct {
             .grid => if (s.col_sizes != null or s.justify == .center or s.justify == .end) widgets.gridCols(w, h, cc) else w.walkGrid(h, cc),
             else => w.walkSeq(h, cc),
         }
+        if (pm == .root) place.endRoot(w, h, mark, wd);
         const within = w.saw_focus;
         w.saw_focus = saved or within;
         const nn = w.node(h);

@@ -897,16 +897,16 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
             run.has_side_effects = true;
             run.stdio = .inherit;
             last = &run.step;
-            // CSS M3: the script again with Taffy laying out (SHP_LAYOUT=css; its .rects
-            // goldens are under tests/desktop/goldens/css/).
-            const css_run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-dvui] $3 --opt=$4 $5 SHP_LAYOUT=css\"; env $5 SHP_LAYOUT=css timeout 120 \"$1\" --script \"$2\"", "sh" });
-            css_run.addFileArg(exe);
-            css_run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.script orelse app.name})));
-            css_run.addArgs(&.{ app.name, opt, if (app.env.len > 0) app.env else "SHP_NONE=" });
-            css_run.has_side_effects = true;
-            css_run.stdio = .inherit;
-            css_run.step.dependOn(last);
-            last = &css_run.step;
+            // The script again with the deprecated DVUI layout (SHP_LAYOUT=dvui; its .rects
+            // goldens are under tests/desktop/goldens/dvui/), for the deprecation period.
+            const dvui_run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-dvui] $3 --opt=$4 $5 SHP_LAYOUT=dvui\"; env $5 SHP_LAYOUT=dvui timeout 120 \"$1\" --script \"$2\"", "sh" });
+            dvui_run.addFileArg(exe);
+            dvui_run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.script orelse app.name})));
+            dvui_run.addArgs(&.{ app.name, opt, if (app.env.len > 0) app.env else "SHP_NONE=" });
+            dvui_run.has_side_effects = true;
+            dvui_run.stdio = .inherit;
+            dvui_run.step.dependOn(last);
+            last = &dvui_run.step;
             // Batch 2B: HiDPI. The goldens again at 2x physical pixels (rects in logical px).
             if (fonts and std.mem.eql(u8, opt, "speed")) {
                 const hi = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-dvui] $3 --opt=$4 SHP_SCALE=2\"; SHP_SCALE=2 timeout 120 \"$1\" --script \"$2\"", "sh" });
@@ -1069,8 +1069,8 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         // CSS M2: the todos styled with Tailwind classes (run.sh's 7th argument).
         .{ .name = "todos-tw", .src = "examples/desktop/tailwind/todos.roc" },
     };
-    // CSS M3: run.sh twice, the second time with Taffy laying out (SHP_LAYOUT=css).
-    const runs = [2]*std.Build.Step.Run{ b.addSystemCommand(&.{ "sh", "tests/desktop/window/run.sh" }), b.addSystemCommand(&.{ "env", "SHP_LAYOUT=css", "sh", "tests/desktop/window/run.sh" }) };
+    // run.sh twice, the second time with the deprecated DVUI layout (SHP_LAYOUT=dvui).
+    const runs = [2]*std.Build.Step.Run{ b.addSystemCommand(&.{ "sh", "tests/desktop/window/run.sh" }), b.addSystemCommand(&.{ "env", "SHP_LAYOUT=dvui", "sh", "tests/desktop/window/run.sh" }) };
     runs[1].step.dependOn(&runs[0].step);
     var last: ?*std.Build.Step = null;
     for (apps) |a| {
@@ -1092,7 +1092,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
 }
 
 fn addWindowInputs(b: *std.Build, run: *std.Build.Step.Run) void {
-    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch", "windows.txt", "windows-hidpi.txt", "windows.dispatch", "windows-hidpi.dispatch", "widgets.txt", "widgets-css.txt", "widgets.dispatch", "windows-wayland.txt", "windows-wayland.dispatch", "todos-css.dispatch", "todos-tw.txt", "todos-tw.dispatch", "tw-web.mjs", "realinput.py" }) |f|
+    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch", "windows.txt", "windows-hidpi.txt", "windows.dispatch", "windows-hidpi.dispatch", "widgets.txt", "widgets-dvui.txt", "widgets.dispatch", "windows-wayland.txt", "windows-wayland.dispatch", "todos-css.dispatch", "todos-tw.txt", "todos-tw.dispatch", "tw-web.mjs", "realinput.py" }) |f|
         run.addFileInput(b.path(b.fmt("tests/desktop/window/{s}", .{f})));
     run.addFileInput(b.path("tests/desktop/net/servers.py"));
     run.addFileInput(b.path("tests/desktop/real/routes.json"));

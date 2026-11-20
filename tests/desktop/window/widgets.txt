@@ -20,8 +20,9 @@ drop #drop "/home/x/a.txt\n/home/x/b.png"
 expect text #status "Dropped /home/x/a.txt, /home/x/b.png"
 drag #sketch 20 30 120 80
 expect model "points: [(20"
-# The tag rect includes the row gap on the left (12 px): the handle is at 12..24.
-drag #steps 18 8 18 40
+# The tag rect is the border box (no gap margin): the handle is at 0..12. (Under
+# SHP_LAYOUT=dvui run.sh takes widgets-dvui.txt, where it is at 12..24.)
+drag #steps 6 8 6 40
 expect model "order: [\"Review\", \"Ship\", \"Write\"]"
 screenshot "@SCREENS@/widgets-data.png"
 idle 1000

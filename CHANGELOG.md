@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Desktop: the CSS layout is the default (breaking)
+
+- **Breaking**: every window is laid out by the Taffy port (CSS flexbox, grid, block,
+  absolute positioning; docs/desktop/CONCEPTS.md, "Layout"). The typed props keep their
+  meaning as CSS with fixed defaults (items at the start of the cross axis, `Fill` is
+  `flex: 1 1 auto` plus `align-self: stretch` on the cross axis, `equal` is `flex: 1 1 0`);
+  a box whose `display` comes from the author's CSS uses CSS's initial values (its items
+  stretch, as in a browser). What can change in a typed view: an `equal` row's children
+  fill their slots, a grid's cells fill their column, an explicit height beats
+  `align(Stretch)`, a `range_slider` is as tall as a slider (24 px, was 4), a widget's box
+  no longer includes the gap before it (test coordinates near a widget's start edge move
+  by the gap), and measured heights are whole pixels (DVUI's 15.97 px text line is 16).
+  docs/desktop/TROUBLESHOOTING.md, "The layout changed", has the fixes.
+- **Deprecated**: `Dvui.layout(Dvui)` and `SHP_LAYOUT=dvui` (DVUI's own layout, for one
+  window or all) are kept for one release as an opt-out. **Planned removal** in the next
+  release: the DVUI layout path and the host's emulations it needs (the `gap` margins, the
+  `justify` spacers, `grid_cols` column sizing and the flow `justify` lines,
+  `widgets3.flowJustify`). `SHP_LAYOUT=css` and `Dvui.layout(Css)` stay valid (the default).
+- A composite widget's content (tabs, expander, popover, a button's content) is measured
+  again after its first walk when a widget inside it was measured for the first time, so a
+  new tab or window settles one frame sooner (the widgets example: 2 frames, was 3).
+- Tests: the default `.rects` goldens are the CSS layout's (the former
+  `tests/desktop/goldens/css/`); the DVUI layout's moved to `tests/desktop/goldens/dvui/`
+  and run under `SHP_LAYOUT=dvui` until the removal (`desktop-test-dvui`, and the window
+  suite's second pass with `widgets-dvui.txt`).
+
 ### Desktop: Taffy layout (styling M3)
 
 - A window can be laid out by the Zig port of Taffy (`zig/taffy`): flexbox, grid, block and

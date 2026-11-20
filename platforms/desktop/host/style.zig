@@ -1183,9 +1183,10 @@ fn noEffect(v: PV) bool {
     };
 }
 
-/// CSS M3: Taffy lays out the windows without a `layout` prop (SHP_LAYOUT=css; set by
-/// `place.State.init`). The layout notes "until M3" are not reported in such a window.
-pub var layout_css: bool = false;
+/// Taffy lays out the windows without a `layout` prop (the default; false under
+/// SHP_LAYOUT=dvui; set by `place.State.init`). The layout notes "until M3" are reported
+/// only in a DVUI-layout window.
+pub var layout_css: bool = true;
 
 /// The window of `h` is laid out by Taffy (its `layout` prop, else `layout_css`).
 fn taffyWindow(t: *Tree, h: u32) bool {

@@ -1,6 +1,7 @@
-//! CSS M3: the DVUI side of `layout.zig` (docs/gpu/styling-css.md 7.3). A window with
-//! `layout: css` (`Dvui.layout(Css)`, or every window with `SHP_LAYOUT=css`) is laid out
-//! by the Zig port of Taffy, and the walk places each widget with `Options.rect`
+//! CSS M3: the DVUI side of `layout.zig` (docs/gpu/styling-css.md 7.3). Every window is
+//! laid out by the Zig port of Taffy (the default since "CSS layout default"; a window with
+//! `layout: dvui`, `Dvui.layout(Dvui)` (deprecated), or every window with
+//! `SHP_LAYOUT=dvui`, keeps DVUI's own layout), and the walk places each widget with `Options.rect`
 //! (relative to its parent's content rect) instead of DVUI's own layout.
 //!
 //! - **Placed nodes.** A container walking its layout children passes its handle in
@@ -14,7 +15,7 @@
 //!   size is recorded (`dvui.minSizeGet`); a change relayouts in the next frame.
 //! - **Scrolls.** A placed scroll's content box is as large as its laid-out children;
 //!   while DVUI shows the vertical bar, Taffy reserves its width (`scrollbar_width`).
-//! - Without a CSS window nothing here runs: DVUI lays out, as before.
+//! - Without a CSS window (SHP_LAYOUT=dvui) nothing here runs: DVUI lays out.
 const std = @import("std");
 const dvui = @import("dvui");
 const tree_mod = @import("tree.zig");
@@ -35,8 +36,9 @@ pub const Mode = enum { dvui, css };
 
 pub const State = struct {
     lay: ?*layout.Layout = null,
-    /// `SHP_LAYOUT=css|dvui`: the layout of windows without a `layout` prop.
-    default: Mode = .dvui,
+    /// The layout of windows without a `layout` prop: CSS (Taffy), or DVUI's with
+    /// `SHP_LAYOUT=dvui` (deprecated; `SHP_LAYOUT=css` is the default spelled out).
+    default: Mode = .css,
     /// The window being walked is laid out by Taffy.
     css: bool = false,
     /// What the caches were computed for: DVUI's scale and theme (a change clears them).
@@ -46,7 +48,7 @@ pub const State = struct {
     pub fn init() State {
         var s: State = .{};
         if (std.c.getenv("SHP_LAYOUT")) |v| {
-            if (std.mem.eql(u8, std.mem.span(v), "css")) s.default = .css;
+            if (std.mem.eql(u8, std.mem.span(v), "dvui")) s.default = .dvui;
         }
         @import("style.zig").layout_css = s.default == .css;
         return s;
@@ -282,21 +284,49 @@ pub fn container(w: *Walker, h: u32, ctx: Ctx) Container {
     return .root;
 }
 
+/// What `endRoot` needs of its `beginRoot`.
+pub const RootMark = struct {
+    /// The measured leaves recorded before the root's children were walked.
+    records: u64 = 0,
+    /// The width the root was measured in (null: not measured, e.g. the window).
+    avail: ?f32 = null,
+    measured: bool = false,
+};
+
 /// Before a root's widget: its fit-content size (in the parent's content rect) as the
 /// widget's min size, and its frame as Taffy resolves it.
-pub fn beginRoot(w: *Walker, h: u32, o: *dvui.Options) void {
+pub fn beginRoot(w: *Walker, h: u32, o: *dvui.Options) RootMark {
     const l = lay(w);
     const pr = dvui.parentGet().data().contentRect();
     const f = l.frameOf(h, pr.w);
     o.padding = .{ .x = f.pad[0], .y = f.pad[1], .w = f.pad[2], .h = f.pad[3] };
     if (o.border != null or f.border[0] != 0 or f.border[1] != 0 or f.border[2] != 0 or f.border[3] != 0)
         o.border = .{ .x = f.border[0], .y = f.border[1], .w = f.border[2], .h = f.border[3] };
-    if (w.node(h).kind == .window) return;
-    const sz = l.measureRoot(h, if (pr.w > 0) pr.w else null, null);
+    if (w.node(h).kind == .window) return .{};
+    const avail: ?f32 = if (pr.w > 0) pr.w else null;
+    const sz = l.measureRoot(h, avail, null);
     const fw = f.pad[0] + f.pad[2] + f.border[0] + f.border[2];
     const fh = f.pad[1] + f.pad[3] + f.border[1] + f.border[3];
     const m: dvui.Size = .{ .w = @max(0, sz[0] - fw), .h = @max(0, sz[1] - fh) };
     o.min_size_content = if (o.min_size_content) |old| .{ .w = @max(old.w, m.w), .h = @max(old.h, m.h) } else m;
+    return .{ .records = l.stats.records, .avail = avail, .measured = true };
+}
+
+/// After a root's children were walked, before its widget ends (reports its min size to
+/// its DVUI parent): when a measured leaf inside it recorded a new size during the walk
+/// (a first frame, a new tab's content), the root is measured again, so that the
+/// composite holding it (tabs, an expander, a popover) gets the settled size in this
+/// frame rather than one frame later. Cheap: only when something was recorded, and
+/// `measureRoot` reuses Taffy's caches of everything that did not change.
+pub fn endRoot(w: *Walker, h: u32, mark: RootMark, wd: *dvui.WidgetData) void {
+    if (!mark.measured) return;
+    const l = w.place.lay orelse return;
+    if (l.stats.records == mark.records) return;
+    const sz = l.measureRoot(h, mark.avail, null);
+    // `sz` is the border box; a widget's min size includes its margin (DVUI's `padSize`).
+    const m = wd.options.marginGet();
+    wd.minSizeMax(.{ .w = sz[0] + m.x + m.w, .h = sz[1] + m.y + m.h });
+    if (debug()) std.debug.print("layout: root n{d} {s} measured again {d}x{d}\n", .{ h, w.tree.tagOf(h), sz[0], sz[1] });
 }
 
 /// After a root's widget began: lay out its subtree in its border box.

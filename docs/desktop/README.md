@@ -1,6 +1,6 @@
 # Shpadoinkle on the desktop
 
-Native Linux apps in Roc with the Shpadoinkle model. The GPU draws the UI with [DVUI](https://github.com/david-vanderson/dvui) on SDL3. The app is the same shape as a web Shpadoinkle app:
+Native Linux apps in Roc with the Shpadoinkle model. The GPU draws the UI with [DVUI](https://github.com/david-vanderson/dvui) on SDL3, laid out with CSS (flexbox and grid, by the host's port of [Taffy](https://github.com/DioxusLabs/taffy); CONCEPTS.md, "Layout") and styled with typed props, CSS or Tailwind. The app is the same shape as a web Shpadoinkle app:
 
 - `view : View(Model)` is a value. You build it once. Holes such as `text_of(|m| ...)` read the model.
 - A handler is a function from the old model to the new one: `on_click(|m| { ..m, count: m.count + 1 })`.
@@ -44,8 +44,8 @@ view =
 | Page | For |
 |---|---|
 | [FIRST_HOUR.md](FIRST_HOUR.md) | A guided path through the 9 concepts you need, one small app that grows step by step |
-| [COOKBOOK.md](COOKBOOK.md) | Recipes: parallel fetch, debounced search, bounded concurrency, form checks, sockets, CLI tools, styling, components, shared state, files and programs, timers, errors users see, tests |
-| [CONCEPTS.md](CONCEPTS.md) | The reference: owners, keys, cancellation, the rules R1 to R18, the render law, gates and hints, lens laws |
+| [COOKBOOK.md](COOKBOOK.md) | Recipes: parallel fetch, debounced search, bounded concurrency, form checks, sockets, CLI tools, layout, styling, components, shared state, files and programs, timers, errors users see, tests |
+| [CONCEPTS.md](CONCEPTS.md) | The reference: owners, keys, cancellation, the rules R1 to R18, the render law, gates and hints, lens laws, layout (CSS flexbox and grid; the typed props as CSS) |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Compile errors, check failures, crashes, compiler bugs, window problems |
 | [TESTING.md](TESTING.md) | `--shp-test`: test scripts, the simulation host, seeds, the JSON report |
 

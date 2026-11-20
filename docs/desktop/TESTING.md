@@ -300,7 +300,7 @@ must match, unless `@n` is given.
 | `slide SEL NUMBER [@n]`, `pick SEL KEY [@n]` | fire `change` with the value |
 | `fire SEL EVENT "data" [@n]` | any handler event (`fire task task ""` starts a task node) |
 | `write "text"` | (DVUI, window) types into the focused widget at its caret |
-| `click_at SEL DX DY [@n]` | (DVUI) a click at an offset in the node's rect |
+| `click_at SEL DX DY [@n]` | (DVUI) a click at an offset in the node's rect (its border box, without the gap before it) |
 | `focus SEL [@n]` | (window) clicks the node unless it has the focus |
 
 ### Expectations
@@ -330,7 +330,7 @@ must match, unless `@n` is given.
 | `expect title "text"` | (window) the window title |
 | `expect dispatched "event tag#id data" ...` | (DVUI, window) the records run by the last step |
 | `expect edit SEL "text"`, `expect focused SEL`, `expect splices N`, `expect disabled N`, `expect restyled N`, `expect themes N` | (DVUI) widget state |
-| `expect rects "FILE"`, `expect styles "FILE"` | (DVUI) layout and style goldens next to the script (`--shp-update` writes them) |
+| `expect rects "FILE"`, `expect styles "FILE"` | (DVUI) layout and style goldens next to the script (`--shp-update` writes them). A rect is a widget's border box from the CSS layout; under `SHP_LAYOUT=dvui` (the deprecated DVUI layout) rect goldens are read from a `dvui/` folder next to `FILE` |
 | `checks "line\nline"` | the tree check lines the next step must report (a negative test) |
 
 **Counters** (`expect counters`), cumulative over the run:

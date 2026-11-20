@@ -31,7 +31,7 @@ pub const Shadow = struct { x: f32, y: f32, blur: f32, color: Color, spread: f32
 pub const StateProps = struct { bg: Color = .none, fg: Color = .none, border: ?Border = null, radius: ?f32 = null, shadow: ?Shadow = null, opacity: ?f32 = null };
 /// The pointer over a node (`cursor`, batch 2B).
 pub const Cursor = enum { default, pointer, text, move, not_allowed, wait, crosshair };
-/// CSS M3: a window's layout engine (`auto`: `SHP_LAYOUT`, else DVUI's).
+/// A window's layout engine (`auto`: CSS, or DVUI's under `SHP_LAYOUT=dvui`; `dvui` is deprecated).
 pub const LayoutMode = enum { auto, css, dvui };
 
 /// Where a popover opens next to its anchor (batch 2A).

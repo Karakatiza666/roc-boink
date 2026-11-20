@@ -65,6 +65,7 @@ view =
 - `Dvui.on_click(|m| { count: m.count + 1 })` is a **handler**: the old model in, the new model out. There is no message type and no `update` function.
 - `Dvui.show(cond, part)` mounts `part` while `cond(model)` is true.
 - `init!` gets the command-line arguments (one string) and a `Ctx`. Most apps ignore both.
+- Layout is CSS flexbox: `Dvui.row` is a flex row, `gap(8)` is `gap: 8px`, `align(Center)` is `align-items: center`, `pad(16)` is `padding: 16px`. Without `align`, a row's or column's children sit at the start of the cross axis (they keep their own height in a row, their own width in a column). See [CONCEPTS.md, "Layout"](CONCEPTS.md#layout).
 
 ## Step 2. A todo list: `Lens`, `each`, `switch`
 
@@ -149,6 +150,7 @@ view =
 - `item : View(Todo)`: the row sees only its own `Todo`. Its handler `|b, t| { ..t, done: b }` changes this one todo. It never needs an index or an id. `on_click_remove({})` removes the item from its list.
 - `Dvui.switch(key, branch)` mounts the branch for the current key. The host builds each branch once and caches it.
 - `Dvui.each` compares items with `==`, so after a write it redraws only the rows that changed. That is why the item type must support `==`, and records of plain data do.
+- `Dvui.width(Fill)` on the label is `flex: 1 1 auto`: it takes the row's free space, so the `x` buttons line up at the right edge. In a column, `Fill` on the cross axis stretches a child to the column's width (`align-self: stretch`).
 
 ## Step 3. A component: `focus`
 

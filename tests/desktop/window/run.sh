@@ -61,9 +61,9 @@ aborted() {
 window() {
 	name=$1 exe=$2 input=$3 video=$4
 	shift 4
-	# CSS M3: under SHP_LAYOUT=css an input with coordinates for the Taffy layout, when
-	# there is one (<name>-css.txt: tag rects have no gap margin there).
-	if [ "${SHP_LAYOUT:-}" = css ] && [ -f "${input%.txt}-css.txt" ]; then input=${input%.txt}-css.txt; fi
+	# Under SHP_LAYOUT=dvui (the deprecated DVUI layout) an input with coordinates for
+	# DVUI's layout, when there is one (<name>-dvui.txt: tag rects include DVUI's gap margin).
+	if [ "${SHP_LAYOUT:-}" = dvui ] && [ -f "${input%.txt}-dvui.txt" ]; then input=${input%.txt}-dvui.txt; fi
 	sed -e "s#@BASE@#$BASE#g" -e "s#@SCREENS@#$SCREENS#g" "$input" > "$DIR/$name.txt"
 	t0=$(date +%s%N)
 	if [ -n "${RUN_IN:-}" ]; then

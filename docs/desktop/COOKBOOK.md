@@ -10,6 +10,7 @@ Recipes for desktop apps. Each one is a complete app that type-checks against th
 | [Per-field server checks, then a submit that waits](#per-field-server-checks-then-a-submit-that-waits) | `checks.roc` |
 | [A WebSocket with reconnect and backoff](#a-websocket-with-reconnect-and-backoff) | `chat.roc`, `ticker.roc` |
 | [A CLI tool: stdin to HTTP to stdout](#a-cli-tool-stdin-to-http-to-stdout) | `lines.roc`, `stdio.roc` |
+| [Layout: rows, columns, grids](#layout-rows-columns-grids) | `widgets.roc`, `tests/desktop/apps/flexgrid.roc` |
 | [Styling with CSS: `class`, `style`, `stylesheet`](#styling-with-css-class-style-stylesheet) | `tests/desktop/apps/todos_css.roc` |
 | [Styling with Tailwind](#styling-with-tailwind) | `tailwind/todos.roc` |
 | [Styling: `Style`, `styled`, themes (typed props, deprecated)](#styling-style-styled-themes) | `todos.roc`, `signup.roc` |
@@ -641,15 +642,51 @@ zig-out/desktop/fetch --shp-run < urls.txt > out.txt                            
 - `io.exit!(0)` cancels every task, flushes stdout and stderr, and quits. `print!` never waits. Lines keep their order across tasks.
 - `while $more or !$flight.is_empty()`: the loop condition includes the drain, so the last 8 results are printed.
 
+## Layout: rows, columns, grids
+
+Layout is CSS flexbox and grid (CONCEPTS.md, "Layout", has the full mapping). The typed containers are flex and grid boxes whose items sit at the start of the cross axis; say where you want stretching:
+
+```roc
+Dvui.column(
+	[Dvui.pad(8), Dvui.gap(8), Dvui.width(Fill)],      # padding: 8px; gap: 8px; full width in its parent
+	[
+		Dvui.row(
+			[Dvui.gap(8), Dvui.align(Center)],          # align-items: center
+			[
+				Dvui.label([Dvui.width(Fill)], [Dvui.text("Name")]),   # flex: 1 1 auto: the free space
+				Dvui.button([], [Dvui.text("Edit")]),
+			],
+		),
+		Dvui.row([Dvui.equal({}), Dvui.gap(8)], [ok, cancel]),    # flex: 1 1 0 each: two equal buttons
+		Dvui.grid_cols([Px(120), Fill, Fit], [Dvui.gap(6)], cells), # grid-template-columns: 120px 1fr auto
+	],
+)
+```
+
+The same in CSS, from a stylesheet (`Dvui.stylesheet(sheet)`) and classes, lays out the same way, except that a box whose `display` your CSS sets stretches its items (`align-items: normal`), as in a browser:
+
+```css
+.page { display: flex; flex-direction: column; padding: 8px; gap: 8px }
+.bar { display: flex; gap: 8px; align-items: center }
+.bar > .name { flex: 1 }
+.form { display: grid; grid-template-columns: 120px 1fr auto; gap: 6px }
+.badge { position: absolute; top: 4px; right: 4px }
+```
+
+- Sizes: `Px(n)` and CSS lengths are the border box; `Pct(n)` and `%` are of the parent's content box; `calc(100% - 20px)` works.
+- Text wraps only with `wrap(Words)` (`white-space: normal`); its height follows the width it gets.
+- `tests/desktop/apps/flexgrid.roc` exercises grow, shrink and basis, wrapping, grid areas and spans, `absolute`, percentages and a culled 10,000-row list; its script `tests/desktop/scripts/flexgrid.txt` checks the boxes.
+- The old DVUI layout (`Dvui.layout(Dvui)`, `SHP_LAYOUT=dvui`) is deprecated; TROUBLESHOOTING.md, "The layout changed", lists what differs.
+
 ## Styling with CSS: `class`, `style`, `stylesheet`
 
-The host has a CSS engine (docs/gpu/styling-css.md, milestone M1). A window carries stylesheets, widgets carry classes, and `Dvui.style("...")` adds inline declarations. This is the todos example with its look written as CSS. It produces the same pixels as the typed version: the test goldens are byte for byte the same.
+The host has a CSS engine (docs/gpu/styling-css.md, milestone M1). A window carries stylesheets, widgets carry classes, and `Dvui.style("...")` adds inline declarations. This is the todos example with its look written as CSS. It produces the same pixels as the typed version: the test goldens are byte for byte the same. A box whose `display` comes from your CSS lays out as in a browser, so `.bar` would stretch the button to the entry's height; `align-items: flex-start` keeps the typed row's look.
 
 ```roc
 ## Theme roles are custom properties (`--shp-<role>`): a theme switch needs no restyle.
 sheet : Str
 sheet =
-	\\.bar { display: flex; gap: 8px }
+	\\.bar { display: flex; gap: 8px; align-items: flex-start }
 	\\.bar > text_input { flex: 1 }
 	\\scroll { flex: 1 }
 	\\.list { gap: 4px }
@@ -682,7 +719,7 @@ item = Dvui.row([Dvui.class("todo")], [Dvui.checkbox([Dvui.checked_of(|t| t.done
 - **Inline CSS**: `Dvui.style("...")` takes a string literal, also with interpolation (`"width: ${w}px"`). It ranks above every sheet rule, and a sheet's `!important` ranks above it. From the model: `Dvui.style_of(|t| if t.done "text-decoration: line-through" else "")`. Inline CSS is declarations only, so no `{ }`.
 - **Classes from the model**: `Dvui.class_of(|t| if t.done "done" else "")` restyles the node, and its subtree too when a sheet uses that class on an ancestor.
 - **Stylesheets** apply per window, in order. For a dev loop, `Dvui.stylesheet_of(|m| m.css)` re-parses a sheet that changes in the model. For a file, embed it: `import "app.css" as app_css : Str`.
-- **Supported**: `@media` (width, height, `prefers-color-scheme`, `prefers-reduced-motion`, range syntax), `@layer`, `@supports`, `@property`, nesting, custom properties with `var()`, `calc()`/`min()`/`max()`/`clamp()`, and colours as hex, named, `rgb`/`hsl`/`hwb`, `oklab`/`oklch`. The paint properties are background, color, border, radius, box-shadow (the first shadow), opacity, font, text-align, text-decoration and `visibility`. Box and flex properties go to today's layout: padding, gap, width, height, min/max, `display: none`/flex/grid, `flex-direction`, `flex: 1`, align and justify. Under `:hover` and the other state pseudo-classes, the paint changes are sampled: a hover runs no restyle.
+- **Supported**: `@media` (width, height, `prefers-color-scheme`, `prefers-reduced-motion`, range syntax), `@layer`, `@supports`, `@property`, nesting, custom properties with `var()`, `calc()`/`min()`/`max()`/`clamp()`, and colours as hex, named, `rgb`/`hsl`/`hwb`, `oklab`/`oklch`. The paint properties are background, color, border, radius, box-shadow (the first shadow), opacity, font, text-align, text-decoration and `visibility`. The box, flex and grid properties are laid out as in a browser (CONCEPTS.md, "Layout"): `display` (flex, grid, block, none), padding, margins, borders, sizes with `%` and `calc()`, min/max, `box-sizing`, `aspect-ratio`, `flex-*`, `gap`, the `align-*`/`justify-*` properties, `position: absolute` with insets, and grid templates, areas and placement. Under `:hover` and the other state pseudo-classes, the paint changes are sampled: a hover runs no restyle.
 - **Check lines** (on stderr, and checked by test scripts) fire only when unsupported CSS wins on a node, such as `letter-spacing` or a per-side border, or when a Tailwind-like class (`p-4`, `hover:bg-x`) appears in no stylesheet. Each fires once. Plain hook classes such as `todo` never do.
 - **Debugging**: the script command `cascade SEL` prints a node's winning declarations with `sheet:line:col`, which is the devtools Computed pane.
 
@@ -737,7 +774,7 @@ The app keeps the sheet in its model (`Dvui.stylesheet_of(|m| m.css)`, the compi
 
 **Dynamic classes.** Tailwind finds classes by scanning the source text, so it only sees whole class names. `"bg-${color}-500"` is never seen and gets no CSS. Write every name in full (a literal `if` or `match` that picks between complete strings), or list the family in `app.css`: `@source inline("bg-{red,green,amber}-500");` (brace expansion works). A class that looks like a Tailwind utility (`p-4`, `hover:bg-x`, anything with `:` or `[`) and is in no stylesheet of its window is a check line (`class "bg-teal-450" on <row#n12> is in no stylesheet`), so a missed name shows up in every test run. Plain hook classes (`todo`, `group`, `dark`) never do.
 
-**What works, and what is reported.** Tailwind's output needs `@layer`, `@property` initial values, nesting, `@supports`, range media (`md:`, `max-md:`), `:where`/`:is`/`:not`, oklch and `color-mix()`, logical properties and `calc(infinity * 1px)`: all are in the engine. Utilities for spacing, sizes, flex, text, colours (the palette, opacity modifiers, arbitrary values), borders, radii, opacity, shadows, rings, `transition-*`, `cursor-*`, `hover:`, `active:`, `focus:`, `disabled:`, `checked:`, `group-hover:`, `peer-checked:`, `dark:`, breakpoints and `accent-*` (the checked colour of a checkbox) map to the widgets. Check lines name what the desktop cannot draw yet, once each, when it wins on a node: font weights other than 400 and 700, `tracking-*`, `uppercase`, transforms, gradients, `backdrop-*`, `animate-*`, `line-clamp-*`, dashed borders, per-side borders (`border-b-2`, `divide-y`), shadow layers of different colours (a ring next to a shadow) and, until the layout milestone, margins, insets and `absolute`. A checkbox, slider or toggle keeps its own look, as an `<input>` does in a browser: `bg-*` and `border-*` do not apply to it, `accent-*` does. `::placeholder` and `::selection` styles match nothing yet.
+**What works, and what is reported.** Tailwind's output needs `@layer`, `@property` initial values, nesting, `@supports`, range media (`md:`, `max-md:`), `:where`/`:is`/`:not`, oklch and `color-mix()`, logical properties and `calc(infinity * 1px)`: all are in the engine. Utilities for spacing, sizes, flex, text, colours (the palette, opacity modifiers, arbitrary values), borders, radii, opacity, shadows, rings, `transition-*`, `cursor-*`, `hover:`, `active:`, `focus:`, `disabled:`, `checked:`, `group-hover:`, `peer-checked:`, `dark:`, breakpoints and `accent-*` (the checked colour of a checkbox) map to the widgets. Check lines name what the desktop cannot draw yet, once each, when it wins on a node: font weights other than 400 and 700, `tracking-*`, `uppercase`, transforms, gradients, `backdrop-*`, `animate-*`, `line-clamp-*`, dashed borders, per-side borders (`border-b-2`, `divide-y`), and shadow layers of different colours (a ring next to a shadow). Layout utilities (`flex`, `grid grid-cols-3`, `m-4`, `absolute inset-0`, `w-1/2`, `basis-*`) are laid out as in a browser: a `flex` or `grid` box stretches its items, as Chromium does. A checkbox, slider or toggle keeps its own look, as an `<input>` does in a browser: `bg-*` and `border-*` do not apply to it, `accent-*` does. `::placeholder` and `::selection` styles match nothing yet.
 
 ## Styling: `Style`, `styled`, themes
 

@@ -13,15 +13,15 @@ n12 button#go_forms 211.0 4.0 54.0 28.0
 n13 text "Forms" 217.0 10.0 42.0 16.0
 n14 button#go_tab 269.0 4.0 36.0 28.0
 n15 text "Tab" 275.0 10.0 24.0 16.0
-n35 column#grids 4.0 38.0 632.0 60.0
-n36 grid#gc 4.0 38.0 632.0 36.0
-n37 text "a" 4.0 38.0 60.0 16.0
+n35 column#grids 4.0 38.0 632.0 59.9
+n36 grid#gc 4.0 38.0 632.0 35.9
+n37 text "a" 4.0 38.0 8.0 16.0
 n38 label#fillcell 68.0 38.0 466.0 16.0
-n40 text "fit" 538.0 38.0 98.0 16.0
-n41 text "b" 4.0 58.0 60.0 16.0
-n42 text "second" 68.0 58.0 466.0 16.0
-n43 label#widest 538.0 58.0 98.0 16.0
-n45 grid#centered 4.0 82.0 300.0 16.0
-n46 label#c1 50.0 82.0 8.0 16.0
-n48 text "y" 150.0 82.0 8.0 16.0
-n49 text "z" 251.0 82.0 7.0 16.0
+n40 text "fit" 538.0 38.0 15.0 16.0
+n41 text "b" 4.0 57.9 9.0 16.0
+n42 text "second" 68.0 57.9 49.0 16.0
+n43 label#widest 538.0 57.9 98.0 16.0
+n45 grid#centered 4.0 81.9 300.0 16.0
+n46 label#c1 50.0 81.9 8.0 16.0
+n48 text "y" 150.0 81.9 8.0 16.0
+n49 text "z" 250.5 81.9 7.0 16.0

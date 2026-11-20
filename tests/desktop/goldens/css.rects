@@ -1,30 +1,30 @@
 n1 window 0.0 0.0 480.0 640.0
-n2 column#page 0.0 0.0 388.0 176.9
-n3 label#title 0.0 0.0 49.0 22.4
-n5 row#bar 0.0 22.4 388.0 28.0
-n6 button#swap 0.0 26.4 55.0 20.0
-n7 text "swap" 10.0 28.4 35.0 16.0
-n8 button#dark 61.0 26.4 51.0 20.0
-n9 text "dark" 71.0 28.4 31.0 16.0
-n10 button#more 118.0 26.4 55.0 20.0
-n11 text "more" 128.0 28.4 35.0 16.0
-n12 button#nosib 179.0 26.4 57.0 20.0
-n13 text "nosib" 189.0 28.4 37.0 16.0
-n14 button#bad 242.0 26.4 46.0 20.0
-n15 text "bad" 252.0 28.4 26.0 16.0
-n16 checkbox#chk 294.0 22.4 28.0 28.0
-n17 label#after 328.0 29.2 60.0 14.4
-n21 label#ghost 0.0 50.3 35.0 14.4
-n23 row#card 0.0 64.7 48.0 34.4
-n24 label 10.0 74.7 28.0 14.4
-n26 column#vars 0.0 99.1 49.0 28.7
-n27 label#accent 0.0 99.1 43.0 14.4
-n29 label#fallback 0.0 113.4 49.0 14.4
-n32 scroll 0.0 127.8 16.0 49.1
-n33 column#list 0.0 127.8 16.0 49.1
-n35 row 0.0 127.8 16.0 16.4
-n36 label 4.0 128.8 8.0 14.4
-n38 row 0.0 144.2 16.0 16.4
-n39 label 4.0 145.2 8.0 14.4
-n41 row 0.0 160.5 15.0 16.4
-n42 label 4.0 161.5 7.0 14.4
+n2 column#page 0.0 0.0 388.0 174.0
+n3 label#title 0.0 0.0 49.0 22.0
+n5 row#bar 0.0 22.0 388.0 28.0
+n6 button#swap 0.0 26.0 55.0 20.0
+n7 text "swap" 10.0 28.0 35.0 16.0
+n8 button#dark 61.0 26.0 51.0 20.0
+n9 text "dark" 71.0 28.0 31.0 16.0
+n10 button#more 118.0 26.0 55.0 20.0
+n11 text "more" 128.0 28.0 35.0 16.0
+n12 button#nosib 179.0 26.0 57.0 20.0
+n13 text "nosib" 189.0 28.0 37.0 16.0
+n14 button#bad 242.0 26.0 46.0 20.0
+n15 text "bad" 252.0 28.0 26.0 16.0
+n16 checkbox#chk 294.0 22.0 28.0 28.0
+n17 label#after 328.0 29.0 60.0 14.0
+n21 label#ghost 0.0 50.0 35.0 14.0
+n23 row#card 0.0 64.0 48.0 34.0
+n24 label 10.0 74.0 28.0 14.0
+n26 column#vars 0.0 98.0 49.0 28.0
+n27 label#accent 0.0 98.0 43.0 14.0
+n29 label#fallback 0.0 112.0 49.0 14.0
+n32 scroll 0.0 126.0 16.0 48.0
+n33 column#list 0.0 126.0 16.0 48.0
+n35 row 0.0 126.0 16.0 16.0
+n36 label 4.0 127.0 8.0 14.0
+n38 row 0.0 142.0 16.0 16.0
+n39 label 4.0 143.0 8.0 14.0
+n41 row 0.0 158.0 15.0 16.0
+n42 label 4.0 159.0 7.0 14.0

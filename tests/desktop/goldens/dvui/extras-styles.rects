@@ -13,19 +13,19 @@ n12 button#go_forms 211.0 4.0 54.0 28.0
 n13 text "Forms" 217.0 10.0 42.0 16.0
 n14 button#go_tab 269.0 4.0 36.0 28.0
 n15 text "Tab" 275.0 10.0 24.0 16.0
-n17 column#styles 4.0 38.0 215.0 181.0
+n17 column#styles 4.0 38.0 215.0 180.6
 n18 row#pick 4.0 38.0 73.0 24.0
 n19 text "select me" 8.0 42.0 65.0 16.0
-n20 row#padded 4.0 68.0 42.0 24.0
-n21 text "grow" 8.0 72.0 34.0 16.0
-n22 button#shade 4.0 98.0 53.0 28.0
-n23 text "shade" 10.0 104.0 41.0 16.0
-n24 row 4.0 132.0 215.0 30.0
-n25 button#primary 4.0 132.0 83.0 30.0
-n26 text "Primary" 19.0 139.0 53.0 16.0
-n27 button 91.0 132.0 81.0 30.0
-n28 text "Danger" 106.0 139.0 51.0 16.0
-n29 label 176.0 132.0 43.0 19.0
-n31 row#half 4.0 168.0 108.0 16.0
-n32 text "half" 4.0 168.0 27.0 16.0
-n33 label 4.0 190.0 117.0 29.0
+n20 row#padded 4.0 67.9 42.0 24.0
+n21 text "grow" 8.0 71.9 34.0 16.0
+n22 button#shade 4.0 97.9 53.0 28.0
+n23 text "shade" 10.0 103.9 41.0 16.0
+n24 row 4.0 131.9 215.0 30.0
+n25 button#primary 4.0 131.9 83.0 30.0
+n26 text "Primary" 19.0 138.9 53.0 16.0
+n27 button 91.0 131.9 81.0 30.0
+n28 text "Danger" 106.0 138.9 51.0 16.0
+n29 label 176.0 131.9 43.0 19.6
+n31 row#half 4.0 167.8 107.5 16.0
+n32 text "half" 4.0 167.8 27.0 16.0
+n33 label 4.0 189.8 117.0 28.7

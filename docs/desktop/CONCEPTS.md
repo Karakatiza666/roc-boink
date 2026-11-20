@@ -192,3 +192,29 @@ A component is a type module, `Counter.roc`: `Counter :: [].{ Model, init, actio
 | `Task.timeout!(io, ms, child!)` | the child's result, or `Err(TimedOut)` after `ms` (the child is canceled) |
 
 `Io.scripted(model, routes)` runs a task's logic with no host, from a small effectful program (an `expect` cannot call a task: tasks are effectful). HTTP answers come from the routes, sleeps return at once, `read!` sees `model`, writes are dropped, a `when!` that is not true at once gives `Canceled`, and the combinators run their children in order. See `tests/desktop/scripted/tasktest.roc`. It checks what a task returns. To check what it did, use `--shp-test` ([TESTING.md](TESTING.md)).
+
+## Layout
+
+The desktop lays a window out with CSS: flexbox, grid, block and absolute positioning, computed by the host's Zig port of Taffy 0.15 (`zig/taffy`, a Rust layout library; the port passes Taffy's 4,688 fixtures, whose expected boxes come from Chrome). DVUI then draws and handles input at the boxes this layout gives. The same rules hold for the typed props and for CSS from `class`, `style` and `stylesheet`; they are two ways of writing the same CSS.
+
+| Typed | CSS |
+|---|---|
+| `row`, `column` | `display: flex` with `flex-direction: row` / `column` |
+| `flow` | a wrapping flex row (`flex-wrap: wrap`) |
+| `grid(n, ..)`, `grid_cols([..])` | `display: grid`, `repeat(n, minmax(0, 1fr))` or the tracks (`Px` px, `Fill` `1fr`, `Fit` `auto`, `Pct` %) |
+| `stack` | a one-cell grid; `anchor` is the child's self alignment |
+| `gap(n)` | `gap: npx` |
+| `align(a)`, `align_self(a)` | `align-items`, `align-self` (`Start`, `Center`, `End`, `Stretch`) |
+| `justify(j)` | `justify-content` (`Between` is `space-between`, `Evenly` `space-evenly`) |
+| `width(Px(n))`, `height(Px(n))` | `width`/`height` of the border box (padding and border inside) |
+| `width(Fill)` (in a row; `height(Fill)` in a column) | `flex: 1 1 auto`: grows from its content size into the free space |
+| `Fill` on the cross axis | `align-self: stretch` |
+| `equal({})` | every child `flex: 1 1 0` with no min size: equal slots, which the children fill |
+| `width(Pct(n))` | `width: n%` |
+
+**The one rule to remember: who stretches.** A row or column made with the typed props puts its children at the start of the cross axis, as if a user-agent sheet said `row, column { align-items: flex-start }` (a button centres its content). A child stretches only when it asks (`Fill` on that axis, `align_self(Stretch)`) or its parent does (`align(Stretch)`). A box laid out by your CSS, one whose `display` comes from a stylesheet or `style("display: flex")` (Tailwind's `flex`, `grid`), uses CSS's own initial values instead: `align-items: normal`, so its items stretch, exactly as in a browser. That is why a Tailwind view looks the same on the desktop as in Chromium, and a typed view looks as it always did. CSS also decides the details: an explicit cross size beats stretching (`height(Px(16))` in an `align(Stretch)` row stays 16 px), a grid's items fill the width of their column (`justify-items: stretch`; `justify(Center)`/`End` on the grid, or `justify-self` in CSS, places them instead) and sit at the top of their row, and a margin or `position: absolute` from CSS is laid out (no check line).
+
+**What is measured.** Text and labels are measured with the window's fonts (wrapping at the width they get with `wrap(Words)`); a widget that DVUI composes (select, checkbox, slider, expander, tabs, image, table, ...) is as large as DVUI's own natural size for it, rounded to whole pixels. When such a widget appears for the first time, the layout settles in the next frame (DVUI has the same one-frame lag for its own widgets).
+
+**The old layout.** Until this release DVUI's own box model laid windows out. It is **deprecated**: `Dvui.layout(Dvui)` on a window, or `SHP_LAYOUT=dvui` in the environment for every window, brings it back for one release while you move an app over; then it is removed. The differences you may see: the children of an `equal` row fill their slots, a grid's text cells stretch to the column, an explicit height beats `align(Stretch)`, a `range_slider` is as tall as a slider (24 px, not 4), a widget's box (what tests click and drag in) no longer includes the gap before it, and text heights are whole pixels (DVUI's 15.97 px line is 16). TROUBLESHOOTING.md, "The layout changed", lists the fixes.
+

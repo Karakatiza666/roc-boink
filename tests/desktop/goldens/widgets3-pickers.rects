@@ -13,8 +13,8 @@ n12 button#go_flows 228.0 8.0 47.0 28.0
 n13 text "flows" 234.0 14.0 35.0 16.0
 n14 button#go_table 279.0 8.0 46.0 28.0
 n15 text "table" 285.0 14.0 34.0 16.0
-n965 column#pickers 8.0 42.0 277.9 181.8
+n965 column#pickers 8.0 42.0 278.0 202.0
 n966 label#picked 8.0 42.0 144.0 16.0
-n968 color_picker#cp 8.0 63.9 277.9 121.9
-n969 range#rg 8.0 191.8 204.0 4.0
-n970 toggle#sw 8.0 201.8 78.0 22.0
+n968 color_picker#cp 8.0 64.0 278.0 122.0
+n969 range#rg 8.0 192.0 200.0 24.0
+n970 toggle#sw 8.0 222.0 78.0 22.0

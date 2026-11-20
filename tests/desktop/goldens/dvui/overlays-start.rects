@@ -1,0 +1,27 @@
+n1 window 0.0 0.0 640.0 480.0
+n2 column#page 0.0 0.0 640.0 254.8
+n3 menu_bar 0.0 0.0 78.0 28.0
+n4 menu 0.0 0.0 35.0 28.0
+n13 menu_item#help 35.0 0.0 43.0 28.0
+n14 text "Help" 41.0 6.0 31.0 16.0
+n15 row 0.0 34.0 76.0 28.0
+n16 button#ask 0.0 34.0 68.0 28.0
+n17 text "Delete..." 6.0 40.0 56.0 16.0
+n18 label#log 76.0 34.0 0.0 16.0
+n21 tabs#tabs 0.0 67.9 400.0 46.9
+n22 tab 2.0 69.9 59.0 29.0
+n24 tab 65.0 69.9 42.0 28.0
+n59 label#ta 0.0 98.9 66.0 16.0
+n27 split#split 0.0 120.9 400.0 40.0
+n28 label#left 0.0 120.9 27.0 16.0
+n30 label#right 204.0 120.9 38.0 16.0
+n32 expander#more 0.0 166.9 63.0 24.0
+n35 expander#host 0.0 196.8 59.0 24.0
+n38 row 0.0 226.8 270.0 28.0
+n39 popover#pop 0.0 226.8 65.0 28.0
+n40 button#toggle 0.0 226.8 65.0 28.0
+n41 text "Options" 6.0 232.8 53.0 16.0
+n47 popover#hov 73.0 226.8 72.0 24.0
+n48 label#hovanchor 73.0 226.8 72.0 24.0
+n53 context_menu 153.0 226.8 117.0 24.0
+n54 label#ctxtarget 153.0 226.8 117.0 24.0

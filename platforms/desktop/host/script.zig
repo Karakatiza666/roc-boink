@@ -992,18 +992,19 @@ const Dv = if (!use_dvui) struct {
     /// Compare `got` with the golden file `name` (next to the script), or write it
     /// when SHP_GOLDEN_WRITE is set.
     fn golden(r: *Run, name: []const u8, got: []const u8) void {
-        // CSS M3: under SHP_LAYOUT=css the rect goldens are the Taffy layout's, in a `css/`
-        // directory next to the DVUI ones (`../goldens/x.rects` -> `../goldens/css/x.rects`).
-        const css_rects = walker.place.default == .css and std.mem.endsWith(u8, name, ".rects");
+        // CSS layout default: the rect goldens are the Taffy layout's. Under SHP_LAYOUT=dvui
+        // (the deprecated DVUI layout) they are in a `dvui/` directory next to them
+        // (`../goldens/x.rects` -> `../goldens/dvui/x.rects`).
+        const dvui_rects = walker.place.default == .dvui and std.mem.endsWith(u8, name, ".rects");
         const cut = if (std.mem.lastIndexOfScalar(u8, name, '/')) |i| i + 1 else 0;
-        const path = if (css_rects)
-            std.fmt.allocPrint(gpa, "{s}/{s}css/{s}", .{ r.dir, name[0..cut], name[cut..] }) catch roc.guard.fatal("out of memory")
+        const path = if (dvui_rects)
+            std.fmt.allocPrint(gpa, "{s}/{s}dvui/{s}", .{ r.dir, name[0..cut], name[cut..] }) catch roc.guard.fatal("out of memory")
         else
             std.fmt.allocPrint(gpa, "{s}/{s}", .{ r.dir, name }) catch roc.guard.fatal("out of memory");
         defer gpa.free(path);
-        // Under SHP_LAYOUT=css only the css/ rect goldens are written (the style goldens
-        // are the DVUI layout's and must not change).
-        if (std.c.getenv("SHP_GOLDEN_WRITE") != null and (walker.place.default != .css or css_rects)) {
+        // Under SHP_LAYOUT=dvui only the dvui/ rect goldens are written (the style goldens
+        // are shared: the layout changes no style).
+        if (std.c.getenv("SHP_GOLDEN_WRITE") != null and (walker.place.default != .dvui or dvui_rects)) {
             const z = gpa.dupeSentinel(u8, path, 0) catch roc.guard.fatal("out of memory");
             defer gpa.free(z);
             const rc = linux.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);

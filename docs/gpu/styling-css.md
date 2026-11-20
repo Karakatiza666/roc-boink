@@ -1,8 +1,12 @@
 # Styling the desktop with CSS and Tailwind: architecture and plan
 
 Status: design record, 2026-11-20 (HEAD 59a59b9), revised after the user's decisions. Implemented
-since: M1 (DESIGN.md "CSS M1: engine core") and M2 (DESIGN.md "CSS M2: Tailwind"; the build flow
-is in docs/desktop/COOKBOOK.md, "Styling with Tailwind").
+since: M1 (DESIGN.md "CSS M1: engine core"), M2 (DESIGN.md "CSS M2: Tailwind"; the build flow
+is in docs/desktop/COOKBOOK.md, "Styling with Tailwind"), M3 (DESIGN.md "CSS M3: Taffy layout",
+grid included) and, on 2026-11-21, the CSS layout as the default of every window (DESIGN.md "CSS
+layout default"; the model for app authors is docs/desktop/CONCEPTS.md, "Layout"). DVUI's layout
+(`Dvui.layout(Dvui)`, `SHP_LAYOUT=dvui`) is deprecated for one release; the emulations of 6.2 are
+deleted with it. M4 remains.
 
 The question (the user's words): "Currently the styling options are basically proprietary Dvui styling
 options. What if we wanted a desktop experience styled using CSS? ... Styling with CSS is not uncommon for
@@ -662,6 +666,13 @@ and a class or inline style may override them (`row` with `flex-col` is legal CS
 `justify` and `align` become declarations. The host-side emulations (`walkSeq` spacers, `gapMargin`,
 `walkGrid`, `widgets.gridCols`, `widgets3.flowJustify`) are deleted when Taffy places the nodes.
 
+As built (DESIGN.md "CSS layout default"): the typed defaults stay distinct from CSS's initial values. A
+typed `row`/`column` is `align-items: flex-start` (DVUI's meaning), while a box whose `display` comes from
+the author's CSS keeps `align-items: normal` (stretch). Making the typed containers stretch too was
+considered and rejected: it would change the look of every typed view (buttons as wide as their column),
+while the current rule already gives Tailwind views a browser's layout. The emulations stay until DVUI's
+layout path is removed, one release after the switch.
+
 ### 6.3 Themes as custom properties
 
 - A window's `theme`/`theme_of`/`theme_auto` writes the 29 roles plus the extras as custom properties on
@@ -734,7 +745,7 @@ Taffy's license is MIT, and the fixtures and the port keep its notice.
 - **What goes:** `expand`, `gravity`, `gap` margins, `justify` spacers, `equal_space`, the host grid code.
   Focus, input, IME, accessibility (`Options.label`) and the culling logic stay.
 - **A per-window switch** `layout: "css" | "dvui"` keeps both paths runnable while the goldens move. CSS
-  becomes the default at the end of M3.
+  becomes the default at the end of M3. (Done 2026-11-21: CSS is the default; `dvui` is deprecated.)
 - **Risks** [inferred; the M3 spike checks them first, 2–3 days]:
   - widgets that size internal parts from `rectFor` under a fixed rect;
   - the scroll area's content size when its child is placed by rect;

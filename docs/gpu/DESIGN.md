@@ -550,6 +550,22 @@ the same as untyped attributes, and no event or frame pays for them.
 not shared across widget kinds (a non-function value cannot be polymorphic): `shared = Dvui.pad(8)` used on
 a column and a button is a type mismatch; share a `Style`, or make it a function.
 
+**Layout** (since "CSS layout default" in the implementation notes). Every window is laid out with CSS by
+the host's Taffy port (`zig/taffy`, `host/layout.zig`); DVUI paints and handles input at the rects it gives.
+The children props are CSS with fixed defaults, as if a user-agent sheet held them: `row`/`column` are
+`display: flex` with `align-items: flex-start` (a button: `center` both ways), `flow` a wrapping flex row,
+`grid`/`grid_cols` a grid (`repeat(n, minmax(0, 1fr))`, or the tracks `Px` px / `Fill` `minmax(0, 1fr)` /
+`Fit` `auto` / `Pct` %; `justify-items: stretch` unless `justify(Center|End)`), `stack` a one-cell grid
+with the anchors as self alignment. `gap`, `align`, `align_self` and `justify` are `gap`, `align-items`,
+`align-self` and `justify-content`; `Px` sizes are the border box; `Fill` is `flex: 1 1 auto` on the main
+axis and `align-self: stretch` on the cross axis; `equal` is `flex: 1 1 0` (min size 0) on every child. The
+author's CSS overrides each property by the cascade (inline items ranked by position, M1). A box whose
+`display` the author's CSS set (a stylesheet other than the UA sheet, or `style`), and the children of such a
+box, use CSS's initial values instead: `align-items: normal`, so the items stretch as in a browser
+(Tailwind's `flex`, `grid`). `Dvui.layout(Dvui)` / `SHP_LAYOUT=dvui` keep DVUI's own box model (section 6's
+walk) for one release: deprecated, then removed with its emulations (gap margins, justify spacers,
+`gridCols`, `flowJustify`).
+
 ```roc
 ## packages/dvui/Prop.roc
 Prop(s, w) := List(Attr(s)).{
@@ -1120,7 +1136,9 @@ flags `value_dirty`/`checked`/`disabled`/`hovered`/`focused`/`composing`/`mounte
 kind and `id_extra = gen << 32 | index`: an item moved by keyed reconcile keeps its caret and focus; a
 reused slot gets fresh widget state.
 
-Walk (`walk.zig`): one DVUI call per node kind (`round2-ui.md` 3.1 and 5.1): `BoxWidget` for
+Walk (`walk.zig`): one DVUI call per node kind (`round2-ui.md` 3.1 and 5.1). Since "CSS layout default"
+every container is a plain `BoxWidget` whose children get `Options.rect` from the Taffy layout (`place.zig`;
+4.9 "Layout"); what follows is the deprecated DVUI layout (`SHP_LAYOUT=dvui`): `BoxWidget` for
 `column`/`row` (gap as a leading margin on each child after the first, all other margins 0; `align` as
 cross-axis gravity or cross `expand`; `justify` by expanding spacers; `Px` sizes as border-box min = max
 content), `FlexBoxWidget` for `flow`, `OverlayWidget` for `stack`, rows of `equal_space` boxes for `grid`,
@@ -4406,12 +4424,68 @@ runs, 23 us per run, 0.53 ms at most in a frame; flexgrid 5 runs, 102 us per run
 49-63 us); idle frames 0 runs, 0 us. Idle CPU in the window suite is unchanged (0 ticks).
 
 **Not yet (M3).**
-- Not the default: typed views lay out differently in places (an `equal` row's
+- Not the default (since "CSS layout default" it is): typed views lay out differently in places (an `equal` row's
   children fill their slots, a grid's text cells stretch to the column, an explicit
   height wins over `align(Stretch)`, a `range` is its min size, not 4 px tall) and tag
   rects lose DVUI's gap margins (window scripts with coordinates near an edge differ).
 - A composite's size comes from DVUI's min size of the last frame: one settle frame
-  after it changes.
+  after it changes (reduced by `endRoot`, "CSS layout default").
 - Inline layout (text runs flowing around boxes), `display: contents`/`table`, `order`,
   baseline alignment of composites, and the paint of `overflow: hidden` outside a scroll
   are M4.
+
+### CSS layout default
+
+The user's decision (2026-11-21): the CSS (Taffy) layout of "CSS M3" is the default of every window.
+
+**Switch.** `place.State.default` is `.css`; `SHP_LAYOUT=dvui` makes DVUI's layout the default of every
+window (`SHP_LAYOUT=css` is the default spelled out); `Dvui.layout(Dvui)` keeps it for one window and is
+**deprecated** (kept for one release; then the DVUI layout path and its emulations, the gap margins,
+`justifySpacer`, `walkGrid`/`widgets.gridCols` and `widgets3.flowJustify`, are removed).
+`style.layout_css` (the M1/M2 "until M3" check lines) defaults to true accordingly.
+
+**Typed props: kept as fixed CSS defaults** (4.9 "Layout"). A typed `row`/`column` is
+`align-items: flex-start`; a box whose `display` comes from the author's CSS keeps CSS's `normal`
+(stretch). Making typed containers stretch was rejected: every typed view would change (buttons as wide
+as their column), and Tailwind views already lay out as in Chromium. docs/desktop/CONCEPTS.md "Layout"
+states the rule for app authors.
+
+**The M3 behaviour changes, reviewed.**
+
+| Change | Verdict | Why |
+|---|---|---|
+| `equal` row: children fill their slots (layout-row `e1..e3` 20/40/20 → 127/126/127) | accepted | `equal` is `flex: 1 1 0`; CSS ignores `width` as the basis then. TROUBLESHOOTING has the wrapper |
+| grid text cells stretch to the column (extras-grid) | accepted | typed grids are `justify-items: stretch` (CSS grid's `normal`); `justify(Center/End)` places them |
+| explicit height beats `align(Stretch)` (layout-row `f1`, `f3` 40 → 16) | accepted | CSS: stretch applies only to an `auto` cross size |
+| `range_slider` 204×4 → 200×24 | **the DVUI path was wrong**, CSS is right | `slider_defaults.override(o)` with a typed width replaces `min_size_content` whole, so DVUI's layout drew the range 4 px tall with no visible knobs (screenshot `widgets-more-dvui.png`). 200×24 equals the slider's natural size (`slider#level` 200×24 in both layouts). Not changed in the deprecated path (its goldens stay as they are) |
+| select 51×28 → 39×16, icon 24 → 16 | **not reproduced** | in this tree both layouts give the same sizes: `controls` select 51×28, icons 16×16 and 24×24, image 24×24; `signup` select 87×28; the widgets example's icons 20×20 and its image 24×24 (all four tabs dumped in both layouts). The icon measures 16×16 for the first frame only (DVUI's min size before `height(Px(20))` applies through the aspect ratio), which is probably what was seen |
+| tag rects without DVUI's gap margin; drag coordinates near edges | accepted | a rect is the border box, as in CSS; `widgets.txt` uses the CSS coordinates, `widgets-dvui.txt` the old ones |
+| button 28 → 27 px, text 16 → 15 at some positions (extras-forms `#toast`), rows 16/17 | **fixed** | leaf measures are now whole pixels: width `ceil(x - 0.05)` (never less than the text needs), height `round(x)` (DVUI's 15.97 px line → 16, 14.4 → 14, 19.2 → 19). Fractional heights made identical widgets 1 px apart after Taffy's rounding |
+| plot `width(Px(200))` 212×122 → 200×110 | accepted | typed `Px` sizes are the border box for every widget (DVUI added its padding for some widgets, not for others: the canvas next to it was 200×110 in both) |
+
+**Settle frames.** `place.endRoot`: after a root's children were walked (before its widget reports its
+min size to DVUI), when a measured leaf inside recorded a new size during the walk (`Stats.records`), the
+root is measured again and the widget's min size raised. A composite holding the root (tabs, expander,
+popover, a button's content) then has its settled size at the end of the first frame. The widgets example
+settles in 2 frames (was 3; DVUI's layout: 2); in a window, a screenshot right after start-up showed the
+status label over the tab content before (`.tmp/screens/layout/widgets-home-css.png`, the old run), and is
+right now. The cost: one `measureRoot` per root and frame with a new record (cache hits elsewhere); idle
+frames still do no layout. Left: `cull` settles in 4 frames (DVUI's layout 3): DVUI places a culled
+list's rows, and their width follows the list leaf one frame later.
+
+**Goldens.** `tests/desktop/goldens/*.rects` are the CSS layout's (moved from `css/`); the DVUI layout's
+moved to `goldens/dvui/` and are read under `SHP_LAYOUT=dvui` (script.zig). `desktop-test-dvui` runs each
+script by default and again with `SHP_LAYOUT=dvui`; the window suite runs `run.sh` twice, the second time
+with `SHP_LAYOUT=dvui` (`<name>-dvui.txt` inputs; `widgets-css.txt` became `widgets.txt`, the old
+`widgets.txt` `widgets-dvui.txt`). Every moved golden is byte for byte the reviewed `css/` one except
+eight, re-recorded for the whole-pixel measures: `css`, `css-wide` (14.4 px labels 14 everywhere, rows
+16, the page 177 → 174), `extras-forms` (`#toast` 27 → 28), `extras-styles` (a 19.6 label 19 → 20),
+`layout-text` (`#italic` 20 → 19, the labels below 1 px up), `overlays-dialog` (85.9 → 86),
+`widgets3-table` and `widgets3-table-resized` (47.9 → 48). No `dvui/` golden and no `.styles` golden
+changed.
+
+**Screenshots** (`.tmp/screens/css-default/`, real windows, X11): `todos-{css,dvui}.png` (identical to
+the eye), `widgets-{home,panes,data,more}-{css,dvui}.png` (the range slider with knobs only under CSS;
+the plot 12 px smaller; the rest the same), `todos-tw-{light,hover,dark}-{css,dvui}.png` and
+`todos-tw-*-desktop-vs-chromium.png` (the input row and the rows full-width as in Chromium; left: the
+entry's and checkbox's own sizes, DVUI's padding, M2's known limits).
