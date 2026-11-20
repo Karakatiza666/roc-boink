@@ -21,6 +21,8 @@ nightly; the download is byte-identical to `tools/roc/roc`), its ReleaseSafe bui
   the safe build reports no errors). Reduced further: one file and a 4-tuple crash every run, so
   "another module" is not needed any more.
 - Bugs 5, 7 and 8: not filed.
+- Bug 9 (2026-11-20): `roc test` monotype panic on f25da45 only; **fixed in a520eed and on `main` at
+  3ff1913** (`release-fast-3ff19139`), so not filed.
 
 **Pin moved to f25da45 (2026-11-20).** The repo now pins `nightly-2026-11-15-f25da45` (`.roc-version`,
 `tools/roc/roc`); a520eed stays at `tools/roc-a520eed/roc` for comparison. Re-run of every repro with
@@ -64,6 +66,7 @@ default).
 | 6 | `roc check` SIGSEGV, no work recorded | compile-time evaluation | Spike only. [roc#13250](https://github.com/roc-lang/roc/issues/13250) |
 | 7 | `roc test` SIGTRAP on an `expect` in the desktop platform's `main.roc` | | Does not reproduce any more |
 | 8 | `roc check` SIGSEGV in `boxy_lowering`: an alias and a nominal type with the same name | compile-time evaluation | Found by improve-A (F4). App code must not reuse a type name. Not filed |
+| 9 | `roc test` panic in `monotype` ("guarded list invalidated"): a top-level expect compares a nominal record constant with `{}` (field defaults) | `roc test`, `--specialize=yes` | f25da45 (the pin) only; fixed in a520eed and `main`. `packages/dvui/Style.roc` compares two built styles instead. Not filed |
 
 ---
 
@@ -454,3 +457,58 @@ instead, or no use at all, `roc check` reports the redeclaration error properly.
 (or removing it) makes the file check clean.
 
 **In this repo:** nothing hits it; app code must not give an alias and a nominal type the same name.
+
+## 9. `roc test` panic in `monotype`: a top-level `expect` compares a nominal record constant with `{}` filled by field defaults
+
+**Upstream:** not filed: **fixed** in `nightly-2026-11-18-a520eed` (the newest nightly) and on `main`
+at 3ff1913 (CI build `release-fast-3ff19139`, the `roc-base-linux` artifact of a PR run whose head
+is `main` plus 4 CI-only commits). Only the pin, `nightly-2026-11-15-f25da45`, crashes. No open
+issue matches ("guarded list invalidated" finds only closed `lambda_mono` reports).
+
+Found in the Dvui rework (DESIGN.md "Batch 1: Dvui rework"): `expect Style.new == {}` at the end of
+`packages/dvui/Style.roc`.
+
+**Repro:** `tests/desktop/compiler-repros/9-test-default-field-eq/main.roc`.
+
+```roc
+S := { a : U32 ?? 0 }.{
+	is_eq : _
+}
+
+value : S
+value = { a: 0 }
+
+main! = |_args| {
+	echo!(if value == {} "equal\n" else "different\n")
+	Ok({})
+}
+
+expect value == {}
+```
+
+**Command:** `roc test --no-cache -j1 tests/desktop/compiler-repros/9-test-default-field-eq/main.roc`
+
+**Actual (f25da45, every run, also `--opt=interpreter` and `--opt=speed`):**
+
+```
+Work in progress on thread ..., outermost first:
+  post-check    monotype
+thread ... panic: guarded list invalidated: monotype.Type.Store.tags: span start=6 len=0 exceeds current_len=4
+```
+
+(The unreduced `Style.roc` reports `monotype.Type.Store.spans` with varying, sometimes garbage, span
+starts.) **Expected:** `All (1) tests passed`, as a520eed and `main` print.
+
+**Only under `roc test`.** On f25da45, `roc check` passes, and `roc build` (`--opt=dev`, `speed`,
+`size`, `interpreter`, with `--specialize=yes` and `no`) builds and the binary prints `equal` for
+every equivalent program tried: the same comparison in `main!`, in a top-level constant
+(`same = value == {}`), in a function, against a value known only at run time, and as an `expect`
+inside `main!`. `roc test --specialize=no` passes.
+
+**Depends on:** a top-level `expect` whose `==` has a top-level constant of the nominal record type on
+one side and a record literal that relies on a `??` default on the other (`{}`). `value == { a: 0 }`
+passes; a local `x : S` compared with `{}` inside the expect passes; the constant built with `{}` or
+with `{ a: 0 }` crashes alike. `main!` is not needed.
+
+**In this repo:** `Style.roc`'s expect compares two built styles instead (`Style.new.pad(1) != Style.new`).
+Nothing to do once the pin moves past f25da45.
