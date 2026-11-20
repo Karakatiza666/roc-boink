@@ -58,6 +58,16 @@ Host :: [].{
 
 	## Experimental: wait in a task (JSPI) for kind, number, text a, text b,
 	## bytes c. Gives a status (0: no result) and the body. Kinds: `Await.roc`;
-	## 100 + k: `Io.call!` kind k.
+	## 100 + k: `Io.call!` kind k. The `Io` kinds that do not wait (now, print,
+	## keys, the mode probe, `WebSocket.send!`, ...) answer at once without
+	## suspending the task, and also work outside a task.
 	wait! : U32, U64, Str, Str, List(U8) => { status : U16, body : List(U8) }
+
+	## `Task.spawn!` (pf.Task): start a child of the running task in its current
+	## scope. The result is a thunk, so the host can drop a result nobody took
+	## without its type. Gives the child's id.
+	spawn! : Box(({} => Box(({} -> a)))) => U64
+
+	## The result of a child that ended (`Task.await!`). The host adds a reference.
+	take! : U64 => Box(({} -> a))
 }

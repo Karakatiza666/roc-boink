@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Web: `pf.Task` and `pf.WebSocket` (phase 18, part 2)
+
+- `pf.Task` on the block platform, with the desktop's API and rules: `spawn!`, `await!`,
+  `all!`, `race!`, `timeout!`, `scope!`. A child is a JSPI task of its own, owned by the current
+  scope of the task that spawned it; a scope ends by canceling its children that still run,
+  waiting for them, closing its connections and applying its defers last first. Canceling a
+  task cancels its descendants; a race loser, a timed-out body and the siblings of a failed
+  `all!` child are canceled, and their writes are dropped. App code that uses `Task` compiles
+  for both platforms unchanged.
+- `pf.WebSocket` over the browser's `WebSocket`, with the desktop's API: `connect!`, `send!`,
+  `receive!`, `receive_within!`, `close!`, `buffered_amount!`, `ops`, `connector`. A connection
+  is owned by its scope and closes when the scope ends. A browser cannot send Pings or Pongs
+  (`ping!`/`pong!` give `Network("not in a browser: ...")`, and `ops` has no `Ping`/`Pong`),
+  close with a code other than 1000 or 3000 to 4999 (`InvalidClose`; a scope end closes with
+  1000 "scope ended", not 1001), or send extra headers; a relative URL is resolved against
+  the page.
+- Rules closed on the web: the `Io` calls that do not wait (`now!`, `print!`, `cancel!`,
+  `latest!`, the task error, `send!`) no longer suspend the task (R1, a plain `js_io` import);
+  a canceled task that reads through a removed `each` item ends quietly there instead of
+  being reported as a failure (R9, in part); errors name the task path (`app.taskFailures`, R12); `yield!` returns at once
+  while the turn has 8 ms of budget (R13); at most 10,000 live tasks, and a canceled task that
+  waits 100 more times is abandoned (R15); a crash in a child cancels its tree from the root.
+- Fix: `when!` now wakes after a task's write that changes no DOM.
+- Examples `examples/structured.roc` and `examples/sockets.roc` with browser tests, and
+  `examples/chat.roc`, the task code of `examples/desktop/chat.roc` unchanged under an `Html`
+  view. The dev server has WebSocket routes (`/ws/echo`, `/ws/chat`, `/ws/presence`, `/ws/log`,
+  `/ws/kick`) and `/api/history`.
+- Size at `--opt=size`: an app without tasks does not grow; an app with `Io` or `Await` tasks
+  grows by about 250 B (`js_io`).
+- Effect on apps: none required. An app that builds its own page must use this `runtime.js`
+  with this host (the new `js_io` import).
+
 ### Web: `Io` tasks and task handlers in `Html` (phase 18, part)
 
 - `Html.on_click_run`, `on_click_latest`, `on_input_latest` and `on_submit_run`, with the same

@@ -4,6 +4,7 @@
 // from build/<opt>/<app>.wasm. A page
 // with the marker <!--ssr--> gets build/<opt>/<app>.html there.
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 const port = Number(process.argv[2] ?? 8788);
@@ -90,6 +91,27 @@ function api(req, res, path) {
     });
     return true;
   }
+  // GET /api/history (examples/chat.roc): the chat history, "user\ttext" lines.
+  if (req.method === 'GET' && path === '/api/history') {
+    res.writeHead(200, headers('text/plain'));
+    res.end(history.join('\n'));
+    return true;
+  }
+  // GET /ws/log: what the WebSocket routes saw (opens and closes, with the request path
+  // and query, so a test can tell its own connections), for tests. POST
+  // /ws/kick?route=/ws/chat closes those connections from the server (4000), for reconnects.
+  if (req.method === 'GET' && path === '/ws/log') {
+    res.writeHead(200, headers('application/json'));
+    res.end(JSON.stringify(wsLog));
+    return true;
+  }
+  if (req.method === 'POST' && path === '/ws/kick') {
+    const only = new URL(req.url, 'http://localhost').searchParams.get('route');
+    for (const c of [...conns]) if (!only || c.route === only) c.close(4000, 'kicked');
+    res.writeHead(200, headers('text/plain'));
+    res.end('ok');
+    return true;
+  }
   if (req.method === 'POST' && path === '/upload') {
     req.resume();
     req.on('end', () => {
@@ -99,6 +121,85 @@ function api(req, res, path) {
     return true;
   }
   return false;
+}
+
+// ---- WebSockets (RFC 6455, by hand: Node has no server) for examples/chat.roc and
+// examples/sockets.roc. /ws/echo sends each message back; "close CODE REASON" makes
+// the server close; "big N" sends a text of N bytes. /ws/chat sends each message to
+// every chat connection; /ws/presence the same for "typing\tuser" events.
+const history = ['bot\twelcome'];
+const wsLog = [];
+const conns = new Set();
+
+function wsFrame(op, payload) {
+  const n = payload.length;
+  const head = n < 126 ? Buffer.from([0x80 | op, n]) : n < 65536 ? Buffer.from([0x80 | op, 126, n >> 8, n & 255]) : Buffer.concat([Buffer.from([0x80 | op, 127]), (() => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(n)); return b; })()]);
+  return Buffer.concat([head, payload]);
+}
+
+function wsAccept(req, socket, route) {
+  const key = req.headers['sec-websocket-key'];
+  const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  const proto = (req.headers['sec-websocket-protocol'] ?? '').split(',')[0].trim();
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n${proto ? `Sec-WebSocket-Protocol: ${proto}\r\n` : ''}\r\n`);
+  const c = { route, name: req.url, closed: false };
+  c.send = (op, data) => !c.closed && socket.write(wsFrame(op, Buffer.isBuffer(data) ? data : Buffer.from(data)));
+  c.close = (code, reason) => {
+    if (c.closed) return;
+    const b = Buffer.alloc(2);
+    b.writeUInt16BE(code);
+    c.send(8, Buffer.concat([b, Buffer.from(reason)]));
+    c.closed = true;
+    wsLog.push(`server close ${c.name} ${code} ${reason}`);
+    setTimeout(() => socket.end(), 50);
+  };
+  conns.add(c);
+  wsLog.push(`open ${c.name}`);
+  let buf = Buffer.alloc(0);
+  socket.on('data', (d) => {
+    buf = Buffer.concat([buf, d]);
+    for (;;) {
+      if (buf.length < 2) return;
+      const op = buf[0] & 15;
+      let n = buf[1] & 127;
+      let at = 2;
+      if (n === 126) [n, at] = [buf.readUInt16BE(2), 4];
+      else if (n === 127) [n, at] = [Number(buf.readBigUInt64BE(2)), 10];
+      if (buf.length < at + 4 + n) return;
+      const mask = buf.subarray(at, at + 4);
+      const data = Buffer.from(buf.subarray(at + 4, at + 4 + n).map((b, i) => b ^ mask[i & 3]));
+      buf = buf.subarray(at + 4 + n);
+      if (op === 8) {
+        const code = data.length >= 2 ? data.readUInt16BE(0) : 1005;
+        wsLog.push(`client close ${c.name} ${code} ${data.subarray(2).toString()}`);
+        if (!c.closed) {
+          c.send(8, data.subarray(0, 2));
+          c.closed = true;
+        }
+        conns.delete(c);
+        socket.end();
+        return;
+      }
+      if (op === 9) c.send(10, data);
+      else if (op === 1 || op === 2) onMessage(c, op, data);
+    }
+  });
+  socket.on('close', () => conns.delete(c));
+  socket.on('error', () => conns.delete(c));
+}
+
+function onMessage(c, op, data) {
+  const text = data.toString();
+  if (c.route === '/ws/echo') {
+    const close = /^close (\d+) ?(.*)$/.exec(text);
+    const big = /^big (\d+)$/.exec(text);
+    if (op === 1 && close) c.close(Number(close[1]), close[2]);
+    else if (op === 1 && big) c.send(1, 'x'.repeat(Number(big[1])));
+    else c.send(op, data);
+  } else {
+    if (c.route === '/ws/chat') history.push(text);
+    for (const o of conns) if (o.route === c.route) o.send(1, data);
+  }
 }
 
 http
@@ -126,6 +227,11 @@ http
     }
     res.writeHead(404, headers('text/plain'));
     res.end('not found');
+  })
+  .on('upgrade', (req, socket) => {
+    const route = new URL(req.url, 'http://localhost').pathname;
+    if (['/ws/echo', '/ws/chat', '/ws/presence'].includes(route)) wsAccept(req, socket, route);
+    else socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
   })
   .on('error', (err) => {
     console.error(err.code === 'EADDRINUSE' ? `port ${port} is already in use` : err.message);

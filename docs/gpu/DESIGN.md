@@ -1647,9 +1647,9 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
   subscriptions in the runtime; `Html` re-exports `task`, `task_of`, `load`; extract the shared engine into
   `hostlib/engine/` behind the full web suite.
 - Status: the `Io` part, the `"task"` subscriptions and the `Html` task handlers and task nodes are done
-  (implementation notes, "Phase 18 (part): Html task handlers"). Left: `pf.Task` (structured
-  concurrency: `spawn!`, `scope!`, `all!`, `race!`, `timeout!`) over JSPI tasks, `WebSocket` over the
-  browser's, the engine extraction.
+  (implementation notes, "Phase 18 (part): Html task handlers"), and so are `pf.Task` over JSPI tasks,
+  `pf.WebSocket` over the browser's, and the rules R1, R12 and R13 on the web, R9 and R15 in part
+  (implementation notes, "Phase 18 (part 2): web Task, WebSocket"). Left: the engine extraction into `hostlib/engine/`.
 
 ---
 
@@ -3569,3 +3569,131 @@ extraction are not part of it.
   (aborted at once, defer applied, no late write), reopening restarts the node, a task error
   reported, per-item tasks and removing an item while its task runs, `on_click_latest`); the
   dev server answers `/search` and `/signup`.
+
+### Phase 18 (part 2): web Task, WebSocket
+
+`pf.Task` and `pf.WebSocket` run on the block platform with the desktop's API, and the gaps that
+"Phase 18 (part): Html task handlers" left in R1, R12 and R13 are closed, R9 and R15 in part.
+Core and the desktop are unchanged.
+
+- **`pf.Task`** (`platforms/shpadoinkle/Task.roc`) is the desktop module with four host calls
+  swapped: a child is `Host.spawn!` (`roc_spawn`, a new hosted function linked only by apps that
+  import `Task`), which keeps the boxed child as a task (`task_fn`) with its parent's block and
+  owner and pushes effect SPAWN 17 (id, parent); `await!` waits with wait kind 160 (join: 3
+  done, 2 not) and takes the result thunk with `Host.take!` (`roc_take`, one more reference);
+  `first_of!` is `Io` kind 61 (the ids as text), `scope!` kinds 62 (open, does not wait) and 63
+  (close, waits). The same erased-child workaround as the desktop (`Box.box(child!)`).
+- **The tree is in JS** (`runtime.js`, "direct-style tasks"). A task has scopes: its body, then
+  each open `Task.scope!`; a scope holds its spawned children, its WebSocket connections and its
+  defers. Reading the effect queue files SPAWN and DEFER into the scope that is current at that
+  moment (`drainEffects`, `fileEffect`), and kinds 60 to 63 read the queue before they act, so a
+  spawn or a defer made just before a `scope!` opens or closes lands in the right scope. A scope
+  ends (kind 63, or every scope of a task when it ends, however it ends) by canceling its
+  children that still run, waiting for them, dropping their results (`drop_reply`), closing its
+  connections, then applying its defers last first: the desktop order. A root task's write
+  applies after its scopes closed. Cancel (a key, a scope end, a race loser, a timeout) runs down
+  the tree (R6); a freed owner cancels a whole tree at once, since children share the root's
+  owner. A child's result stays under its id until its scope closes, so `await!` works any
+  number of times. A canceled task spawns nothing (`roc_spawn` gives NONE, which joins as
+  canceled).
+- **Crash** (R14): a trap in a child cancels its tree from the root, so its ancestors unwind
+  through `Canceled` and their defers apply (the desktop abandons the ancestors; here they run on
+  to their next `?`). The crash message (the check host logs it) and the path go to
+  `app.taskFailures`.
+- **`pf.WebSocket`** (`platforms/shpadoinkle/WebSocket.roc`) has the desktop's types (`Conn`,
+  `Errors`, `Error`, `connect!`, `connector`, `ops`) over `Host.wait!` kinds 120 to 128, with the
+  answer unpacked as `Io.of_task` does. The runtime keeps a queue of whole messages per
+  connection (`sockets`); `receive!` and `receive_within!` wait (a canceled or timed-out receive
+  leaves the message queued); `send!`, `close!` and `buffered_amount!` do not wait and also work
+  in handlers (`js_io` with no task). A connection belongs to the current scope of the task that
+  opened it and closes when the scope ends. What a browser cannot do: Ping and Pong
+  (`ping!`/`pong!` give `Network("not in a browser: ping")`; `ops` has no `Ping`/`Pong` fields,
+  as roc-websocket's adapters leave out what they cannot do); a close code other than 1000 or
+  3000 to 4999 (`InvalidClose`), so a scope end closes with 1000 "scope ended", not 1001; extra
+  request headers; a reason for a failed connect (always `Network("connect failed")`, never
+  `Refused`). The message limit (`max_message`, 16 MiB) is checked on arrival: a longer message
+  closes the connection and `receive!` gives `Closed({ code: 1009, by: Us, clean: False })`, as
+  roc-websocket's own client. A relative URL is resolved against the page, `http(s):` as `ws(s):`.
+- **R1.** The `Io` kinds that do not wait (0, 5, 10, 11, 12, 14, 15, 17, 18, 19, 21, 22, 25, 28,
+  62; `NO_WAIT` in host.zig) go through a second import, `js_io`, a plain function, so the task
+  does not suspend: no other task runs between a `read!` and a `write!` around a `now!` or a
+  `print!`. The previous note cut `js_io` for size; as a branch in `roc_wait` it costs an app that
+  runs tasks about 250 B and an app without tasks nothing (`roc_wait` is not linked there).
+- **R9, in part.** A canceled task that reads through an `each` item that is gone still traps
+  in Roc ("stale each index": the zoom of its read, and of its write, resolves the index), but
+  the runtime now ends such a task quietly, as if that read had been its last wait: its defers
+  apply, nothing goes to `app.taskErrors`/`taskFailures`, a console warning names it, and its
+  heap leaks (the check host then keeps the capture check off, since the leak can hold model
+  parts). A trap in a task that was not canceled is a crash as before. The desktop's snapshot
+  (the part as it was) was built and measured (`.tmp/phase18b/host-with-r9-snapshot.diff`):
+  every write keeps the model from before it while item tasks run, notes each task's env, and
+  freezes both when the write frees the task's block. Its cost at `--opt=size`: +155 B (check)
+  and +223 B (release) for every app, also with no task (hooks in `keepBefore`, `dropBefore` and
+  `task_ctl`, reached through a function pointer that must be read as volatile: else LLVM calls
+  the hook directly and every app links the snapshot code, +850 B), and about +1.4 KB more for
+  every app that runs a task (`search` +1,790 B, `tasks` +1,650 B, `stress` +1,429 B: the
+  snapshot code and the model's drop glue, which no other path links). That breaks the 0.5 KB
+  budget for apps with tasks that do not import `pf.Task`, so it was cut.
+- **R12.** Paths: a task node's name (its `"task"` subscription argument), or the key a task
+  took, joined to its starter's path; a child is `<parent> > spawn`. Effect TASK 15 carries the
+  starter. Errors go to `app.taskFailures` as `path: error` and the console; `app.taskErrors`
+  keeps the bare errors.
+- **R13.** `yield!` returns at once while the turn (a macrotask) has spent less than 8 ms on task
+  work, else after a macrotask (the frame can render). JS only.
+- **R15.** At most 10,000 live tasks (a start above it is canceled at once). The watchdog in
+  waits: a canceled task that waits 100 more times is abandoned (it is never resumed, its
+  defers apply, its saved stack and heap leak, `app.waiting()` keeps counting it). The 100 ms
+  part of the watchdog and the busy detector are not possible: JS cannot preempt a running task.
+- **Fix: `when!`** woke only after an update with DOM ops, so a task's write that changed no DOM
+  never woke it. A task write now pushes effect WROTE 18, which makes the next flush an update.
+- **Deviations from the desktop rules that remain.** R9 (a stale read ends the canceled task
+  instead of giving the old part); R14 (ancestors of a crashed child are
+  canceled, not abandoned); R15 (no time watchdog, no busy detector); WebSocket (no Ping/Pong,
+  close codes, no headers, no `Refused`); R2: a scope end closes connections with 1000. The
+  rest of the previous note's list (R1, R12, R13) is closed; R9 is closed in part (above).
+- **Tests.** `tests/e2e/structured_test.roc` on `examples/structured.roc` (22 checks: `all!` in
+  order with parts as they arrive and in parallel, `all!` with a failing child, `race!`,
+  `timeout!` both ways, nested `spawn!`/`await!` and awaiting twice, a supervisor task node whose
+  scope ends its own child, closing the panel cancels the supervisor and its children with their
+  defers, `latest!` cancels the old task's child, no late write from any canceled task, a crash
+  in a child cancels its tree and reports `task > spawn: child crashed`, R1 (fifty tasks woken by
+  one write, no lost update; fails with `now!`/`print!` back on `js_wait`), R13 (2000 yields
+  fast), R15 (a task that ignores `Canceled` is abandoned), R9 (a task in a removed row that
+  reads after its cancel ends quietly; it was reported as "stale each index" before), no tasks left, the render law);
+  `tests/e2e/sockets_test.roc` on `examples/sockets.roc` (13 echo steps: text, binary, buffered,
+  `receive_within!` timeout, ping, invalid close, server close 4001 with its closure twice, a
+  send after it, the 1009 limit, a failed connect, `Io.restrict` without `net`; the server log;
+  a panel's connection used by a handler's `send!`, closed with 1000 "scope ended" when the panel
+  closes; a `Task.scope!` that closes its connection when it returns; nothing left open);
+  `tests/e2e/chat_test.roc` on `examples/chat.roc` (history and two sockets at once, typing over
+  the presence socket and its 3 s timer, a send from a submit handler broadcast back, a server
+  kick and the reconnect, a send after it). `platforms/shpadoinkle/WebSocket.roc` expects
+  (answer decoding). The dev server speaks WebSocket by hand (no npm package): `/ws/echo`,
+  `/ws/chat`, `/ws/presence`, `/ws/log`, `/ws/kick`, `/api/history`.
+- **Same source on both platforms.** The task code of `examples/chat.roc` is
+  `examples/desktop/chat.roc`'s, byte for byte from `keep_open!` to `typed!`; the app header
+  (the platform), `init!` (no command line: the page's own server) and the view (`Html`, not
+  `Dvui`) differ, so the file itself does not build for the desktop.
+- **Size** (`--opt=size`, bytes; HEAD 8d5430a, then this change; check host and release host;
+  `.tmp/phase18b/sizes/`):
+
+  | App | check before | check after | +B | release before | release after | +B |
+  |---|---|---|---|---|---|---|
+  | counter | 79,087 | 79,076 | -11 | 53,034 | 53,034 | 0 |
+  | todomvc | 127,531 | 127,520 | -11 | 97,574 | 97,574 | 0 |
+  | subs | 97,122 | 97,111 | -11 | 68,837 | 68,837 | 0 |
+  | debounce | 82,173 | 82,162 | -11 | 54,951 | 54,951 | 0 |
+  | fetch | 101,464 | 101,471 | 7 | 77,100 | 77,118 | 18 |
+  | stress | 145,893 | 145,917 | 24 | 115,321 | 115,356 | 35 |
+  | tasks (`Await`) | 143,165 | 143,404 | 239 | 114,849 | 115,097 | 248 |
+  | await (`Await`) | 102,289 | 102,528 | 239 | 73,925 | 74,173 | 248 |
+  | search (`Io` handlers) | 123,370 | 123,617 | 247 | 97,768 | 98,024 | 256 |
+  | structured (new, `pf.Task`) | | 170,926 | | | 142,051 | |
+  | sockets (new, `pf.WebSocket`) | | 121,940 | | | 96,435 | |
+  | chat (new, both) | | 124,184 | | | 101,896 | |
+
+  An app without tasks pays nothing (the check host's -11 B is `abortTask` no longer calling
+  `endIo`). An app that runs tasks pays the `js_io` branch in `roc_wait` and the new import, the
+  starter word in `roc_task` and the WROTE effect (about 250 B). `roc_spawn`, `roc_take` and the
+  `Task`/`WebSocket` Roc code link only into apps that import them. `runtime.js` grows by about
+  12.5 KB of source (unminified): the task tree, the WebSocket runtime and the rules.

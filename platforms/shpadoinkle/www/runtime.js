@@ -49,17 +49,26 @@
 //
 // `Io` tasks (`Html.on_click_run`, `ctx.latest!`, task nodes; docs/gpu/DESIGN.md
 // 4.1, 5.1-5.3, phase 18) run the same way. Their `Io.call!` kind k is wait kind
-// 100 + k (`ioCall`): a kind that does not wait is answered at once (JSPI still
-// suspends the task to the next microtask); HTTP, sleep, yield, `when!` and digest
-// wait (`ioWait`). Their reads and writes of the model are host calls
-// (`Host.access!`), which do not suspend. Writes apply at once; the ops are applied after
-// the task's next wait or its end (`flush`). Cancellation: the host cancels a
-// task whose owner block goes (a hidden `show`, a removed item, a new `task_of`
-// key); JS cancels by key (`latest!`, `cancel!`; the key tables are here, one per
-// anchor block) and aborts the wait of a canceled task (the fetch, the timer):
-// it gives status 2, `Err(Canceled)` in Roc. `defer!` writes apply at the end of
-// the task, last first, also when it was canceled or crashed. A task node (a
-// "task" subscription) starts after the update that mounted it.
+// 100 + k (`ioCall`): a kind that does not wait (now, print, keys, the task error,
+// `WebSocket.send!`, opening a scope) comes through the plain import `js_io` and
+// does not suspend the task (R1), also outside a task; HTTP, sleep, yield (with an
+// 8 ms turn budget, R13), `when!`, digest, joins, scope ends and WebSocket connects
+// and receives come through `js_wait` and wait (`ioWait`). Their reads and writes of
+// the model are host calls (`Host.access!`), which do not suspend. Writes apply at
+// once; the ops are applied after the task's next wait or its end (`flush`).
+// Cancellation: the host cancels a task whose owner block goes (a hidden `show`, a
+// removed item, a new `task_of` key; a spawned child has its parent's owner, so the
+// whole tree goes); JS cancels by key (`latest!`, `cancel!`; the key tables are
+// here, one per anchor block) and down the tree (R6), and aborts the wait of a
+// canceled task (the fetch, the timer, the receive): it gives status 2,
+// `Err(Canceled)` in Roc. `pf.Task` (structured concurrency): each task has scopes
+// (its body, then each `Task.scope!`) that hold its spawned children, its WebSocket
+// connections and its defers; a scope ends by canceling the children that still
+// run, waiting for them, closing the connections and applying the defers last
+// first (R8). A trap in a task cancels its tree from the root (R14). Errors carry
+// the task path (R12). R15: at most 10,000 live tasks; a canceled task that waits
+// 100 more times is abandoned. A task node (a "task" subscription) starts after the
+// update that mounted it.
 //
 // Subscriptions (SUB, UNSUB) start and stop with their block. A source fires
 // with `fire(block, index, data)`. Effects come from the host's effect queue
@@ -148,16 +157,18 @@ function build(html, ns = HTML_NS) {
 
 // JSPI: a wasm call can wait for a promise (direct-style tasks, docs 5.3).
 const JSPI = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
-// Imports of an app: the wait of a direct-style task. Without JSPI a wait does not wait (status 0).
-// A Suspending import that gives a value, not a promise, returns without suspending.
+// Imports of an app: the wait of a direct-style task (`js_wait`; without JSPI a wait does
+// not wait, status 0), and the `Io` calls that do not wait (`js_io`, a plain import).
+// A Suspending import still suspends when it gives a value (Chromium 156).
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-function imports(module, wait) {
+function imports(module, wait, io) {
   const env = {};
   for (const i of WebAssembly.Module.imports(module)) {
     if (i.module !== 'env' || i.kind !== 'function') continue;
     if (i.name === 'js_wait') {
       env[i.name] = JSPI ? new WebAssembly.Suspending(wait) : () => 0;
-    } else env[i.name] = () => {
+    } else if (i.name === 'js_io') env[i.name] = io;
+    else env[i.name] = () => {
       throw new Error(`shpadoinkle: no import ${i.name}`);
     };
   }
@@ -167,8 +178,8 @@ function imports(module, wait) {
 export async function mount({ wasm, root, flags = '', check = false, hydrate = false }) {
   const bytes = typeof wasm === 'string' ? await (await fetch(wasm)).arrayBuffer() : wasm;
   const module = await WebAssembly.compile(bytes);
-  // The wait import needs the instance, so it calls `wait` (below) late.
-  const instance = await WebAssembly.instantiate(module, imports(module, (...a) => wait(...a)));
+  // The wait imports need the instance, so they call `wait` and `ioCall` (below) late.
+  const instance = await WebAssembly.instantiate(module, imports(module, (...a) => wait(...a), (...a) => ioCall(...a)));
   const x = instance.exports;
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
@@ -254,7 +265,12 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     if (parked.length > 0) for (const done of parked.splice(0)) done();
     for (const [id, t] of ioTasks) if (t.abort && x.task_ctl(id, 0) !== 1) t.abort();
     // Task nodes mounted by this update start now, as their handler (`View.task`).
-    while (starts.length > 0) fire(...starts.shift(), '');
+    while (starts.length > 0) {
+      const [block, index, label] = starts.shift();
+      naming = label;
+      fire(block, index, '');
+      naming = '';
+    }
   }
 
   // Modes of `run`. SCAN: make the templates, collect the clones and text values, write no DOM.
@@ -590,7 +606,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       // A task node (`View.task`): its handler starts the task after this update. The
       // host cancels the task when the node's block goes, so there is nothing to stop.
       case 'task':
-        starts.push([block, index]);
+        starts.push([block, index, arg.trim()]);
         return () => {};
       default:
         console.error(`shpadoinkle: unknown subscription ${kind}`);
@@ -632,7 +648,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     while (i < n) {
       const code = w[i++];
       const e = { code };
-      if (code === 1 || code === 2 || code === 3 || code === 5 || code === 6 || code === 7 || code === 15 || code === 16) e.id = w[i++];
+      if (code === 1 || code === 2 || code === 3 || code === 5 || code === 6 || code === 7 || (code >= 15 && code <= 17)) e.id = w[i++];
       if (code === 1) {
         Object.assign(e, { method: text(), url: text(), headers: headers(), timeout: u64() });
         [e.body, i] = inlineBytes(w, i);
@@ -644,8 +660,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       } else if (code === 6) Object.assign(e, { algorithm: text(), file: w[i++] });
       else if (code === 12) Object.assign(e, { name: text(), value: text() });
       else if (code === 4) Object.assign(e, { text: text(), scope: w[i++] });
-      else if (code === 16) e.task = w[i++];
-      else if (code !== 7 && code !== 15) e.text = text();
+      else if (code >= 15 && code <= 17) e.task = w[i++];
+      else if (code !== 7 && code !== 18) e.text = text();
       out.push(e);
     }
     x.effects_clear();
@@ -715,8 +731,38 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     return el && typeof el.showModal === 'function' ? el : null;
   }
 
+  // Effects read from the host and not run yet. Reading them also files task effects at
+  // once (`fileEffect`): a spawned child and a defer belong to the scope that is
+  // current when they are made, so `Task.scope!` reads the queue before it opens or
+  // closes a scope.
+  const queued = [];
+  function drainEffects() {
+    for (const e of readEffects()) if (fileEffect(e)) queued.push(e);
+  }
+
+  // Spawn 17: a child of the task in its current scope. Defer 16: a defer of the task's
+  // current scope (of a task that ended: it applies now, in `runEffects`). False when done.
+  function fileEffect(e) {
+    const t = ioTasks.get(e.task);
+    if (e.code === 17) {
+      if (t) {
+        const c = (e.child = newTask(e.id, t));
+        t.scopes.at(-1).children.push(c);
+        spawned.set(e.id, c);
+      }
+      else x.drop_reply(e.id);
+      return !!t;
+    }
+    if (e.code === 16 && t) {
+      t.scopes.at(-1).defers.push(e.id);
+      return false;
+    }
+    return true;
+  }
+
   function runEffects() {
-    for (const e of readEffects()) {
+    drainEffects();
+    for (const e of queued.splice(0)) {
       switch (e.code) {
         case 1:
           http(e, e.body);
@@ -781,82 +827,154 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           break;
         }
         case 15:
-          runTask(e.id);
+          startTask(newTask(e.id, null, ioTasks.get(e.task)));
           break;
-        case 16: {
-          // A defer of a task: it applies when the task ends. Of a task that ended: now.
-          const t = ioTasks.get(e.task);
-          if (t) t.defers.push(e.id);
-          else if (guarded(() => x.finish_task(e.id))) apply();
+        case 16:
+          // A defer of a task that ended: it applies now.
+          if (guarded(() => x.finish_task(e.id))) apply();
           break;
-        }
+        case 17:
+          startTask(e.child);
+          break;
+        case 18:
+          // A task wrote: this update wakes the tasks in `when!`.
+          break;
         default:
           console.error(`shpadoinkle: unknown effect ${e.code}`);
       }
     }
   }
 
-  // ---- direct-style tasks (experimental) ----
+  // ---- direct-style tasks ----
 
   const runTaskAsync = JSPI ? WebAssembly.promising(x.run_task) : null;
-  // Tasks not finished yet, and the errors of failed tasks, for tests.
+  // Tasks not finished yet, and the errors of failed tasks, for tests: `taskErrors` the
+  // inspected errors, `taskFailures` "path: error" (R12).
   let pendingTasks = 0;
   const taskErrors = [];
+  const taskFailures = [];
   // JS handlers of port calls (`Await.port_call!`): name -> function (value) -> string or promise.
   const portCalls = new Map();
 
-  // Running tasks: id -> { defers: reply ids, abort: stops its wait, key: its key table entry }.
+  // Running tasks: id -> task (`newTask`). A task keeps its scopes (pf.Task, R8): the
+  // body scope first, then each open `Task.scope!`; a scope holds its spawned children,
+  // its WebSocket connections and its defers.
   const ioTasks = new Map();
+  // Spawned children by id, from `Task.spawn!` until the scope that owns them closes.
+  const spawned = new Map();
   // Key tables of `latest!`/`cancel!`, one per anchor block: "anchor\nkey" -> task id.
   const taskKeys = new Map();
   // Tasks in `when!`: they wake after the next update.
   let parked = [];
-  // Task nodes mounted by the update being applied: [block, index], started after it.
+  // Task nodes mounted by the update being applied: [block, index, label], started after it.
   const starts = [];
+  // The label of the task node whose starter runs now, for the task path (R12).
+  let naming = '';
+  let nextScope = 1;
+  // R15: at most this many live tasks; a start above it is a task canceled at once. A
+  // canceled task that waits this many more times is abandoned.
+  const MAX_TASKS = 10000;
+  const WATCHDOG_WAITS = 100;
+  // R13: task work of one turn (a macrotask) runs this many ms before `yield!` gives the turn.
+  const BUDGET_MS = 8;
+  let turnStart = -1;
 
-  // Run task `id` now. Other tasks can wait at the same time.
-  function runTask(id) {
-    if (!runTaskAsync) {
-      console.error('shpadoinkle: a direct-style task needs JSPI (WebAssembly.Suspending)');
-      x.drop_reply(id);
-      return;
-    }
-    const t = { defers: [], abort: null, key: null };
+  const scope = () => ({ id: nextScope++, children: [], conns: [], defers: [] });
+
+  // A task: its parent (a spawned child) or its starter (a task started by a task), its
+  // label for the path, its scopes, the abort of its current wait, its key table entry,
+  // `status` once it ended (3: a result, 2: none) and `ended`, a promise of that.
+  function newTask(id, parent, starter) {
+    const t = { id, parent, prefix: parent ? pathOf(parent) : starter ? pathOf(starter) : '', label: parent ? 'spawn' : naming || (starter ? 'run' : ''), scopes: [scope()], abort: null, key: null, status: 0, waits: 0 };
+    t.ended = new Promise((done) => (t.done = done));
     ioTasks.set(id, t);
-    pendingTasks++;
-    runTaskAsync(id)
-      .then(
-        (ok) => {
-          endTask(id, t);
-          if (ok && guarded(() => x.finish_task(id))) apply();
-        },
-        (err) => {
-          // A trap in the task (stack overflow, crash): the host gives the stack back.
-          drainLog();
-          x.task_abort(id);
-          endTask(id, t);
-          taskErrors.push(String(err));
-          console.error('shpadoinkle: task failed', err);
-        },
-      )
-      .finally(() => pendingTasks--);
+    return t;
   }
 
-  // The end of a task: apply its writes and defers (last first, R8), free its key.
-  function endTask(id, t) {
+  const pathOf = (t) => (t ? [t.prefix, t.label].filter((s) => s !== '').join(' > ') || 'task' : 'task');
+
+  // Run task `t` now. Other tasks can wait at the same time.
+  function startTask(t) {
+    if (!runTaskAsync) {
+      console.error('shpadoinkle: a direct-style task needs JSPI (WebAssembly.Suspending)');
+      x.drop_reply(t.id);
+      ioTasks.delete(t.id);
+      t.status = 2;
+      t.done();
+      return;
+    }
+    if (ioTasks.size > MAX_TASKS) {
+      x.task_ctl(t.id, 1);
+      console.error(`shpadoinkle: more than ${MAX_TASKS} tasks: [${pathOf(t)}] canceled at once (R15)`);
+    }
+    pendingTasks++;
+    runTaskAsync(t.id).then(
+      (ok) => endTask(t, ok ? 3 : 2),
+      (err) => {
+        // A trap in the task (stack overflow, crash): the host gives the stack back. Its
+        // tree is canceled from the root down (R14), so its ancestors unwind.
+        const msg = drainLog() || String(err);
+        const canceled = x.task_ctl(t.id, 0) !== 1;
+        x.task_abort(t.id);
+        let root = t;
+        while (root.parent) root = root.parent;
+        if (root !== t) cancelTask(root.id);
+        if (canceled) {
+          // R9 on the web: a canceled task that reads through an `each` item that is
+          // gone traps ("stale each index"). It was canceled, so it ends quietly there
+          // (its defers apply; its heap leaks), as if its read had been its last wait.
+          console.warn(`shpadoinkle: canceled task [${pathOf(t)}] ended at: ${msg}`);
+        } else {
+          taskErrors.push(String(err));
+          taskFailures.push(`${pathOf(t)}: ${msg}`);
+          console.error(`shpadoinkle: task failed [${pathOf(t)}]: ${msg}`, err);
+        }
+        endTask(t, 2);
+      },
+    );
+  }
+
+  // The end of a task: its scopes close (children canceled and ended, connections
+  // closed, defers applied last first; R8), its key is free; a root task's write applies,
+  // a child's result stays for `Task.await!`.
+  async function endTask(t, status) {
+    if (t.status) return;
+    t.status = -1;
     flush();
-    ioTasks.delete(id);
-    if (t.key !== null && taskKeys.get(t.key) === id) taskKeys.delete(t.key);
-    for (let k = t.defers.length - 1; k >= 0; k--) if (guarded(() => x.finish_task(t.defers[k]))) apply();
+    while (t.scopes.length > 0) await closeScope(t.scopes.pop());
+    ioTasks.delete(t.id);
+    if (t.key !== null && taskKeys.get(t.key) === t.id) taskKeys.delete(t.key);
+    t.status = status;
+    if (!t.parent && status === 3 && guarded(() => x.finish_task(t.id))) apply();
+    t.done();
+    pendingTasks--;
+  }
+
+  async function closeScope(sc) {
+    for (const c of sc.children) if (!c.status) cancelTask(c.id);
+    for (const c of sc.children) await c.ended;
+    for (const c of sc.children) {
+      if (spawned.get(c.id) === c) spawned.delete(c.id);
+      if (c.status === 3) x.drop_reply(c.id);
+    }
+    for (const s of sc.conns) {
+      wsClose(s, 1000, 'scope ended');
+      sockets.delete(s.id);
+    }
+    for (let k = sc.defers.length - 1; k >= 0; k--) if (guarded(() => x.finish_task(sc.defers[k]))) apply();
   }
 
   // Apply what tasks wrote and started since the last update.
   function flush() {
-    if (x.cmd_len() > 0 || x.effects_len() > 0) apply();
+    if (x.cmd_len() > 0 || x.effects_len() > 0 || queued.length > 0) apply();
   }
 
+  // Cancel task `id` and its descendants (R6). Its wait gives status 2 at once.
   function cancelTask(id) {
-    if (x.task_ctl(id, 1) === 0) ioTasks.get(id)?.abort?.();
+    const t = ioTasks.get(id);
+    if (!t) return;
+    if (x.task_ctl(id, 1) === 0) t.abort?.();
+    for (const sc of t.scopes) for (const c of sc.children) if (!c.status) cancelTask(c.id);
   }
 
   function cancelKey(anchor, key) {
@@ -874,7 +992,10 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     if (old !== undefined && old !== task) cancelTask(old);
     taskKeys.set(k, task);
     const t = ioTasks.get(task);
-    if (t) t.key = k;
+    if (t) {
+      t.key = k;
+      t.label = key;
+    }
   }
 
   // An `Io.Answer` for `Io.of_task`: body, text, num (8 bytes) and the text length (4 bytes), little endian.
@@ -897,9 +1018,9 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   }
 
   // An `Io.call!` of task `task` (wait kind 100 + k; kinds in docs/gpu/DESIGN.md 5.3).
-  // A number now for a kind that does not wait, a promise for one that waits.
-  // (JSPI suspends the task for both; the reads and writes of the model are host
-  // calls that do not suspend.)
+  // The kinds that do not wait come through `js_io` (a plain import: the task does not
+  // suspend, and `task` is NONE outside a task) and give a number; the others through
+  // `js_wait` (JSPI) and give a promise.
   function ioCall(kind, num, ap, al, cp, cl, out, task) {
     const live = x.task_ctl(task, 0) === 1;
     const k = kind - 100;
@@ -920,32 +1041,77 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       case 12:
         cancelKey(x.task_ctl(task, 2), text);
         return 200;
-      case 14:
+      case 14: {
+        const path = pathOf(ioTasks.get(task));
         taskErrors.push(text);
-        console.error(`shpadoinkle: task failed: ${text}`);
+        taskFailures.push(`${path}: ${text}`);
+        console.error(`shpadoinkle: task failed [${path}]: ${text}`);
         return 200;
+      }
       case 15:
       case 19:
         return 200;
       case 17:
         if (live) takeKey(task, text);
         return 200;
+      case 62: {
+        // Open a scope (`Task.scope!`). The spawns and defers so far go to the old one.
+        drainEffects();
+        const t = ioTasks.get(task);
+        if (!t) return answer(out, 3, 'Task.scope! outside a task');
+        const sc = scope();
+        t.scopes.push(sc);
+        return answer(out, 200, '', sc.id);
+      }
+      case 21:
+      case 22:
+      case 25:
+      case 28:
+        return wsNow(k, num, text, u8().slice(cp, cp + cl), out);
       case 1:
       case 2:
       case 3:
       case 13:
       case 16:
-        if (!live) return 2;
+      case 20:
+      case 23:
+      case 24:
+      case 60:
+      case 61:
+      case 63: {
+        const t = ioTasks.get(task);
+        // A join, a first or a scope close needs the spawns and defers made so far.
+        if (k >= 60) drainEffects();
+        if (k !== 63 && !live) {
+          // R15: a canceled task that keeps waiting is abandoned: it never resumes.
+          if (t && ++t.waits > WATCHDOG_WAITS) {
+            console.error(`shpadoinkle: task abandoned [${pathOf(t)}]: canceled, and it waited ${WATCHDOG_WAITS} more times (R15)`);
+            taskFailures.push(`${pathOf(t)}: abandoned`);
+            endTask(t, 2);
+            return new Promise(() => {});
+          }
+          return 2;
+        }
         queueMicrotask(flush);
-        return ioWait(task, k, num, text, u8().slice(cp, cp + cl), out);
+        return ioWait(t, task, k, num, text, u8().slice(cp, cp + cl), out);
+      }
       default:
         return answer(out, 3, `not on the web: kind ${k}`);
     }
   }
 
-  // A kind that waits. Canceling the task aborts it: status 2.
-  async function ioWait(task, k, num, text, c, out) {
-    const t = ioTasks.get(task);
+  // True while this turn's task work has budget left (R13).
+  function budgetLeft() {
+    const now = performance.now();
+    if (turnStart < 0) {
+      turnStart = now;
+      setTimeout(() => (turnStart = -1));
+    }
+    return now - turnStart < BUDGET_MS;
+  }
+
+  // A kind that waits. Canceling the task aborts it: status 2 (a scope close goes on).
+  async function ioWait(t, task, k, num, text, c, out) {
     const ac = new AbortController();
     let canceled = false;
     const stop = new Promise((done) => {
@@ -954,11 +1120,33 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     let status = 200;
     let body = new Uint8Array();
     let rtext = '';
+    let rnum = 0;
     try {
       if (k === 2) await Promise.race([sleep(num), stop]);
-      else if (k === 3) await Promise.race([sleep(0), stop]);
-      else if (k === 13) await Promise.race([new Promise((done) => parked.push(done)), stop]);
+      else if (k === 3) {
+        if (!budgetLeft()) await Promise.race([sleep(0), stop]);
+      } else if (k === 13) await Promise.race([new Promise((done) => parked.push(done)), stop]);
       else if (k === 16) body = new Uint8Array(await crypto.subtle.digest(text, c));
+      else if (k === 60) {
+        // Join a child: 3 when it gave a result, 2 when not (or this task was canceled).
+        const ch = spawned.get(num);
+        if (ch && !(ch.status > 0)) await Promise.race([ch.ended, stop]);
+        status = ch && ch.status === 3 ? 3 : 2;
+      } else if (k === 61) {
+        // The first of these children to end: its index.
+        const ids = text.split(',').map(Number);
+        const over = () => ids.findIndex((id) => !(spawned.get(id)?.status <= 0));
+        if (over() < 0) await Promise.race([...ids.map((id) => spawned.get(id).ended), stop]);
+        rnum = Math.max(0, over());
+      } else if (k === 63) {
+        // Close the scope `num` (and any left open inside it).
+        if (t) {
+          const at = t.scopes.findIndex((sc) => sc.id === num);
+          while (at >= 0 && t.scopes.length > at) await closeScope(t.scopes.pop());
+        }
+        canceled = false;
+      } else if (k === 20) return await wsConnect(t, num, text, out, stop);
+      else if (k === 23 || k === 24) return await wsReceive(num, k === 24 ? Number(text) : -1, out, stop);
       else {
         // "METHOD URL\nname\tvalue..."; `shp-max-bytes` is the body limit, not a header.
         const [first, ...lines] = text.split('\n');
@@ -988,10 +1176,113 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       }
     } catch {
       status = 0;
+    } finally {
+      if (t) t.abort = null;
     }
-    if (t) t.abort = null;
-    if (canceled || x.task_ctl(task, 0) !== 1) return answer(out, 2);
-    return answer(out, status, rtext, 0, body);
+    if (k !== 63 && (canceled || x.task_ctl(task, 0) !== 1)) return answer(out, 2);
+    return answer(out, status, rtext, rnum, body);
+  }
+
+  // ---- WebSockets (pf.WebSocket; kinds 20 to 28 of docs/gpu/DESIGN.md 5.3) ----
+
+  // Open connections: id -> { ws, queue: messages, wake: wakes a receiver, closed: the
+  // closure once it ended, us: we closed it, max: the message limit }.
+  const sockets = new Map();
+  let nextSocket = 1;
+
+  // Kind 20: "url\nprotocols", the message limit. 200 and the id, owned by the current scope.
+  async function wsConnect(t, max, text, out, stop) {
+    const [url, protos] = text.split('\n');
+    let ws;
+    try {
+      const u = new URL(url, location.href);
+      if (u.protocol === 'http:' || u.protocol === 'https:') u.protocol = u.protocol === 'http:' ? 'ws:' : 'wss:';
+      ws = new WebSocket(u.href, protos ? protos.split(',') : []);
+    } catch (e) {
+      return answer(out, 0, `connect failed: ${e && e.message ? e.message : e}`);
+    }
+    ws.binaryType = 'arraybuffer';
+    const s = { ws, queue: [], wake: null, closed: null, us: false, max };
+    const opened = await Promise.race([
+      new Promise((done) => {
+        ws.onopen = () => done(1);
+        ws.onclose = () => done(0);
+      }),
+      stop.then(() => 2),
+    ]);
+    if (opened !== 1) {
+      ws.onclose = null;
+      if (opened === 2) ws.close();
+      return answer(out, opened === 2 ? 2 : 0, 'connect failed');
+    }
+    const id = (s.id = nextSocket++);
+    sockets.set(id, s);
+    ws.onmessage = (e) => {
+      const n = typeof e.data === 'string' ? encoder.encode(e.data).length : e.data.byteLength;
+      if (n > s.max) {
+        // A longer message fails the connection with 1009 (roc-websocket's limit).
+        s.us = true;
+        ws.close();
+        s.closed = { code: 1009, reason: 'message too big', clean: 0, by: 1 };
+      } else s.queue.push(e.data);
+      s.wake?.();
+    };
+    ws.onclose = (e) => {
+      s.closed ??= { code: e.code, reason: e.reason, clean: e.wasClean ? 1 : 0, by: s.us ? 1 : e.code === 1006 ? 2 : 0 };
+      s.wake?.();
+    };
+    t?.scopes.at(-1)?.conns.push(s);
+    return answer(out, 200, ws.protocol, id);
+  }
+
+  const wsClosed = (out, c) => answer(out, 3, c.reason, c.code, new Uint8Array([c.clean, c.by]));
+
+  // Kinds 23, 24 (within `ms`): the next message (1 text, 2 binary), the closure, or 7 timed out.
+  async function wsReceive(id, ms, out, stop) {
+    const s = sockets.get(id);
+    if (!s) return wsClosed(out, { code: 1006, reason: '', clean: 0, by: 2 });
+    let late = false;
+    const timer = ms >= 0 ? new Promise((done) => setTimeout(() => ((late = true), done()), ms)) : null;
+    let canceled = false;
+    stop.then(() => (canceled = true));
+    for (;;) {
+      if (s.queue.length > 0) {
+        const m = s.queue.shift();
+        return typeof m === 'string' ? answer(out, 200, m, 1) : answer(out, 200, '', 2, new Uint8Array(m));
+      }
+      if (s.closed) return wsClosed(out, s.closed);
+      await Promise.race([new Promise((done) => (s.wake = done)), stop, ...(timer ? [timer] : [])]);
+      s.wake = null;
+      // A canceled or timed-out receive loses nothing: the message stays queued.
+      if (canceled) return answer(out, 2);
+      if (late && s.queue.length === 0 && !s.closed) return answer(out, 7);
+    }
+  }
+
+  // Kinds that do not wait: 21 send text, 22 binary, 25 close ("code", reason), 28 buffered amount.
+  function wsNow(k, id, text, bytes, out) {
+    const s = sockets.get(id);
+    if (!s || s.closed) return wsClosed(out, s ? s.closed : { code: 1006, reason: '', clean: 0, by: 2 });
+    if (k === 28) return answer(out, 200, '', s.ws.bufferedAmount);
+    if (s.ws.readyState !== WebSocket.OPEN) return answer(out, 4);
+    if (k === 25) {
+      try {
+        s.ws.close(Number(text), decoder.decode(bytes));
+      } catch (e) {
+        return answer(out, 8, `${text}: ${e && e.message ? e.message : e}`);
+      }
+      s.us = true;
+      return 200;
+    }
+    s.ws.send(k === 21 ? text : bytes);
+    return 200;
+  }
+
+  // The end of the scope that owns a connection.
+  function wsClose(s, code, reason) {
+    if (s.closed || s.ws.readyState >= WebSocket.CLOSING) return;
+    s.us = true;
+    s.ws.close(code, reason);
   }
 
   // The import of a wait (kinds in packages/core/Await.roc; 100 and up: `Io` calls,
@@ -1048,12 +1339,15 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     return status;
   }
 
+  // Print the host's log. Gives its last line (a crash message, in the check host).
   function drainLog() {
     const n = x.log_len();
-    if (n === 0) return;
+    if (n === 0) return '';
     const w = new Uint32Array(x.memory.buffer, x.log_ptr(), n);
-    for (let i = 0; i + 2 < n; i += 3) console.log(str(w[i], w[i + 1]));
+    let last = '';
+    for (let i = 0; i + 2 < n; i += 3) console.log((last = str(w[i], w[i + 1])));
     x.log_clear();
+    return last;
   }
 
   function writeStr(s) {
@@ -1234,6 +1528,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     subs: () => subs.size,
     tasks: () => pendingTasks,
     taskErrors,
+    taskFailures,
+    sockets: () => sockets.size,
     // Tasks that wait now, and the bytes of their stacks the host keeps.
     waiting: () => x.task_waiting(),
     saved: () => x.task_saved(),

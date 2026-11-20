@@ -138,9 +138,28 @@ search! = |q, io| {
 el("input", [on_input_latest("search", |q, m| { ..m, query: q, hits: "searching..." }, search!)], [])
 ```
 
-A wait (`request!`, `get_text!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors` and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search.roc`.
+A wait (`request!`, `get_text!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors`, `app.taskFailures` (with the task path) and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search.roc`.
 
-Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `await` (experimental JSPI tasks with `Await`).
+`pf.Task` (structured concurrency) and `pf.WebSocket` have the desktop's API, so task code that uses them compiles for both platforms:
+
+```roc
+import pf.Task
+import pf.WebSocket
+
+# Three requests at once; the first error cancels the others.
+parts = Task.all!(io, [|c| c.get_text!("/a"), |c| c.get_text!("/b"), |c| c.get_text!("/c")])?
+
+# A connection for the life of a scope: it closes when the scope returns.
+Task.scope!(io, |s| {
+	opened = WebSocket.connect!(s, { url: "/ws/chat" })?
+	_ = opened.conn.send!(Text("hello"))
+	opened.conn.receive!()
+})
+```
+
+`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured.roc`, `examples/sockets.roc`, `examples/chat.roc` (the task code of `examples/desktop/chat.roc`, unchanged).
+
+Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
 
 ## Release
 

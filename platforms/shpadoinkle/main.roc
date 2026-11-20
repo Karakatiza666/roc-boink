@@ -3,7 +3,7 @@ platform ""
 		[Model : model] for init! : Str, Ctx(Model) => Model,
 		view : View(Model)
 	}
-	exposes []
+	exposes [Task, WebSocket]
 	packages {
 		# The core package (layer 2). Apps add this same path (or the same URL
 		# in a release) and `import core.View`, so the app and the platform see
@@ -12,6 +12,9 @@ platform ""
 		# The static render for the render law check. A release build replaces
 		# it with ./law/release/main.roc (scripts/roc-build-app.sh).
 		law: "./law/check/main.roc",
+		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
+		# and the rest). Apps that name `Ws.*` types add the same URL.
+		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst",
 		# The Roc nightly that this release is built and tested with.
 		roc: "nightly-2026-11-15-f25da45",
 	}
@@ -38,6 +41,8 @@ platform ""
 		"roc_push_url": Host.push_url!,
 		"roc_replace_url": Host.replace_url!,
 		"roc_show_modal": Host.show_modal!,
+		"roc_spawn": Host.spawn!,
+		"roc_take": Host.take!,
 		"roc_task": Host.task!,
 		"roc_timer": Host.timer!,
 		"roc_url": Host.url!,
@@ -59,6 +64,8 @@ import core.Out
 import core.Await
 import core.Template
 import Host
+import Task
+import WebSocket
 
 # The host keeps the model as an opaque `Box(Model)`. It calls holes,
 # handlers, branches and replies as boxed functions (core.Template), so it

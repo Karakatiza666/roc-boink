@@ -943,8 +943,11 @@ fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
 //   DIGEST 5: id, algorithm, bytes | DIGEST_FILE 6: id, algorithm, file id
 //   URL 7: id | LOG 8, NAVIGATE 9, PUSH_URL 10, REPLACE_URL 11: text
 //   PORT 12: name, value | SHOW_MODAL 13, CLOSE_MODAL 14: selector
-//   TASK 15: id (a direct-style task)
+//   TASK 15: id, starter (a direct-style task; the task that started it, or NONE)
 //   DEFER 16: id, task (an `Io.defer!` write of the task, a `task` reply)
+//   SPAWN 17: id, parent (a `Task.spawn!` child of the running task; pf.Task)
+//   WROTE 18: (a task wrote the model: tasks in `when!` look again, also when the
+//   write changed no DOM)
 // ---------------------------------------------------------------------------
 
 const E_HTTP: u32 = 1;
@@ -963,6 +966,8 @@ const E_SHOW_MODAL: u32 = 13;
 const E_CLOSE_MODAL: u32 = 14;
 const E_TASK: u32 = 15;
 const E_DEFER: u32 = 16;
+const E_SPAWN: u32 = 17;
+const E_WROTE: u32 = 18;
 
 /// The payload type of a reply. Each one has its own argument record.
 /// `task_fn`: a direct-style task that did not run yet; `task`: the reply it gave.
@@ -1194,8 +1199,10 @@ inline fn waitEnd(w: *Wait) [2]u32 {
 // and starts are dropped (R6); a write that frees its own owner cancels it at
 // that write (R7). A read or a write is one host call (`roc_access` gives the
 // model and the env), so a read and the write after it stay atomic (R1); the
-// other kinds go through `js_wait`, which always suspends (JSPI), also when JS
-// answers at once.
+// kinds that do not wait go through the plain import `js_io` (no suspension, R1),
+// the others through `js_wait`, which always suspends (JSPI), also when JS
+// answers at once. `pf.Task` children are tasks too (`roc_spawn`, `roc_take`);
+// JS keeps the tree, the scopes and the WebSocket connections.
 // A write applies now and refreshes (R3); refreshes add to the op list until JS
 // applies it (`stat_ops`), so several writes between two waits all reach the DOM.
 
@@ -1221,7 +1228,38 @@ export fn roc_task(block: u32, f: Callable) callconv(.c) void {
         }
         owner = REPLIES.items[CUR_TASK].owner;
     }
-    REPLIES.items[eReply(E_TASK, block, f, .task_fn)].owner = owner;
+    const id = eReply(E_TASK, block, f, .task_fn);
+    REPLIES.items[id].owner = owner;
+    // The starter, for the task path in errors (R12).
+    epush(CUR_TASK);
+}
+
+/// `Task.spawn!` (pf.Task): a child of the running task, with its block and owner, so
+/// a freed owner cancels the whole tree; JS keeps the tree (scopes, joins, R6). The
+/// child runs as a task (`run_task`); its result, a thunk, stays under its id for
+/// `roc_take` until the scope that owns it closes (JS calls `drop_reply`). A canceled
+/// task spawns nothing: NONE, which JS answers as a canceled child.
+export fn roc_spawn(f: Callable) callconv(.c) u64 {
+    const p = CUR_TASK;
+    if (p == NONE) trap();
+    if (!taskLive(p)) {
+        abi.decrefErasedCallable(f, ROC_HOST);
+        return NONE;
+    }
+    const r = REPLIES.items[p];
+    const id = eReply(E_SPAWN, r.block, f, .task_fn);
+    REPLIES.items[id].owner = r.owner;
+    epush(p);
+    return id;
+}
+
+/// The result thunk of a child that ended (`Task.await!`), with one more reference.
+export fn roc_take(id: u64) callconv(.c) Callable {
+    if (id >= REPLIES.items.len) trap();
+    const r = REPLIES.items[@intCast(id)];
+    if (r.f == null or r.kind != .task) trap();
+    abi.increfErasedCallable(r.f, 1);
+    return r.f;
 }
 
 /// True while task `id` is not canceled: its owner is mounted.
@@ -1255,8 +1293,8 @@ fn endIo(id: u32) void {
 /// (dropped when the task is canceled), 1 keeps it for the task's end (`defer!`,
 /// applied by JS through `finish_task` while the env block is mounted, R8), 2
 /// only reads. Gives the model after it and the env of the task's block now (none
-/// once the block is gone: a read through an `each` item then crashes the task,
-/// "stale each index", which was canceled anyway; R9 on the web).
+/// once the block is gone: a read through an `each` item then traps in the task,
+/// "stale each index"; it was canceled, so JS ends it quietly; R9 on the web).
 export fn roc_access(mode: u32, f: Callable) callconv(.c) TaskArg {
     const id = CUR_TASK;
     if (id == NONE) trap(); // an `Io` call outside a task
@@ -1269,6 +1307,7 @@ export fn roc_access(mode: u32, f: Callable) callconv(.c) TaskArg {
             writeFrom(i);
             var arg = TaskArg{ .model = @ptrFromInt(MODEL), .env = envArg() };
             applyReply(f, &arg);
+            epush(E_WROTE);
         } else abi.decrefErasedCallable(f, ROC_HOST);
     } else if (mode == 1) {
         _ = eReply(E_DEFER, REPLIES.items[id].block, f, .task);
@@ -1288,11 +1327,30 @@ export fn roc_access(mode: u32, f: Callable) callconv(.c) TaskArg {
 /// 100 + k: `Io.call!` kind k (JS gives status 2 for a canceled task).
 extern "env" fn js_wait(kind: u32, num: f64, ap: usize, al: usize, bp: usize, bl: usize, cp: usize, cl: usize, out: usize, task: u32) u32;
 
+/// The same for the `Io` kinds that do not wait (`NO_WAIT`): a plain import, so the
+/// task does not suspend (R1: no other task runs between, say, a `now!` and the
+/// `write!` after it) and it also works outside a task (`WebSocket.send!` in a handler).
+extern "env" fn js_io(kind: u32, num: f64, ap: usize, al: usize, cp: usize, cl: usize, out: usize, task: u32) u32;
+
+/// Bit k: `Io` kind k (wait kind 100 + k) answers at once (docs/gpu/DESIGN.md 5.3):
+/// mode probe 0, now 5, stdin 10, print 11, cancel a key 12, task error 14, exit 15,
+/// take a key 17, monotonic 18, network probe 19, WebSocket send 21, 22, close 25,
+/// buffered amount 28, scope open 62.
+const NO_WAIT: u64 = 1 << 0 | 1 << 5 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 14 | 1 << 15 | 1 << 17 | 1 << 18 | 1 << 19 | 1 << 21 | 1 << 22 | 1 << 25 | 1 << 28 | 1 << 62;
+
 export fn roc_wait(kind: u32, num: u64, a: RocStr, b: RocStr, c: abi.RocListWith(u8, false)) callconv(.c) AwaitRet {
     const as = slice(&a);
     const bs = slice(&b);
     const cs = c.items();
     const task = CUR_TASK;
+    if (kind -% 100 < 64 and NO_WAIT >> @intCast(kind - 100) & 1 != 0) {
+        var out = [2]u32{ 0, 0 };
+        const status = js_io(kind, @floatFromInt(num), @intFromPtr(as.ptr), as.len, @intFromPtr(cs.ptr), cs.len, @intFromPtr(&out), task);
+        a.decref(ROC_HOST);
+        b.decref(ROC_HOST);
+        c.decref(ROC_HOST);
+        return .{ .status = @truncate(status), .body = bytesFrom(out[0], out[1]) };
+    }
     const w = waitBegin();
     CUR_TASK = NONE;
     // JS reads the arguments before it waits: they can be on the stack of the task.
@@ -1349,7 +1407,8 @@ export fn task_abort(id: u32) void {
 fn abortTask(id: u32) void {
     lib.canary.repair();
     if (id < REPLIES.items.len and REPLIES.items[id].f != null) {
-        endIo(id);
+        // No `endIo`: the leaked heap of a task that touched the model can hold model
+        // parts for good, so the capture check (check host) stays off after it.
         drop_reply(id);
         STAT_DROPPED += 1;
     }
