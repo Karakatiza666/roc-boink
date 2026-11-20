@@ -116,4 +116,4 @@ profile_card =
 		],
 	)
 
-expect price(400, "USD", Bool.False) == "$4.00" and price(250, "EUR", Bool.True) == "€2.02"
+expect price(400, "USD", False) == "$4.00" and price(250, "EUR", True) == "€2.02"

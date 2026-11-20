@@ -1,0 +1,158 @@
+# Batch 3B (tests/desktop/apps/extras.roc) through DVUI's testing backend.
+# Regenerate the goldens after an intended change with SHP_GOLDEN_WRITE=1, then review.
+expect rects "../goldens/extras-styles.rects"
+expect styles "../goldens/extras-styles.styles"
+# style_if: one Bool hole picks one of two packed styles.
+click #pick
+expect attr #pick style "pad\t4\nbg\t@primary_weak\nborder\t1 @primary"
+expect restyled 2
+click #pick
+expect attr #pick style "pad\t4"
+# style_of: the style follows the model; the static props and other holes stay.
+click #padded
+expect attr #padded style "pad\t8\nbg\t@surface_subtle"
+expect styles "../goldens/extras-styles2.styles"
+# styled_of with radius and opacity in the hover state.
+hover #shade
+expect styles "../goldens/extras-hover.styles"
+# grid_cols: Px 60, Fill (the rest), Fit (the widest cell of the column, measured);
+# a plain grid with justify Center centers each cell's content in its column.
+click #go_grid
+expect rects "../goldens/extras-grid.rects"
+# A sortable table of 100 rows: the rows are culled in the table's scroll.
+click #go_table
+expect rects "../goldens/extras-table.rects"
+expect walked_max "#tbl scroll" 30
+# A click on a header sorts by its column; a second click flips the direction.
+press th @2
+expect text #sorted "2 asc"
+expect text "#tbl .name" "item 0" @0
+expect text "#tbl .name" "item 50" @1
+press th @2
+expect text #sorted "2 desc"
+press th @1
+expect text #sorted "1 asc"
+expect text "#tbl .name" "item 0" @0
+expect text "#tbl .name" "item 1" @1
+expect law
+# Canvas: a drag is down, moves, up (each a point); a wheel turn.
+click #go_draw
+drag #cv 20 30 60 70
+expect text #ptr "up 1 n=5"
+wheel #cv 1
+expect text #ptr "wheel 0 n=5"
+# Forms: a drop on the node with on_files, a drop outside it goes to the window's
+# on_files_dropped; a click by accessible name; a field's caption names its input.
+click #go_forms
+drop #drop "/a/b.txt\n/c d.png"
+expect text #files "/a/b.txt,/c d.png"
+drop #outside "/x"
+expect text #files "window /x"
+click name "Save document"
+expect text #saved "saved 1"
+type name "Email" "me@x"
+expect edit #email "me@x"
+expect law
+# A combo box: typing opens the suggestions; Down and Enter pick one.
+type #fruit "ap"
+key down
+key enter
+expect text #picked "picked apple"
+expect edit #fruit "apple"
+# Drag to reorder: item "a" by its handle to below "c".
+drag #order 6 8 6 50
+expect text #orderis "bcad"
+# Toasts float at the bottom right; a click removes one.
+click #toast
+click #toast
+expect count .toast 2
+expect texts .toast "saved 0" "saved 1"
+click .toast @0
+expect texts .toast "saved 1"
+expect rects "../goldens/extras-forms.rects"
+# on_scheme: once at mount, then on a change.
+expect text #scheme "scheme light"
+scheme dark
+expect text #scheme "scheme dark"
+scheme light
+expect law
+# Tab through a culled list (80 rows, about 6 shown): each Tab onto the row past the
+# viewport scrolls it into view, so the next row is walked and Tab goes on.
+click #go_tab
+press #first
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+expect focused ".tb" @69
+expect shown ".tb" @69 true
+expect shown ".tb" @10 false
+key shift+tab
+expect focused ".tb" @68
+expect law

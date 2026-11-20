@@ -35,7 +35,7 @@ Model : {
 ## The first argument is the chat server's base URL (tests point it at a
 ## local server); the sockets are on the same host.
 init! : Str, Ctx(Model) => Model
-init! = |args, _ctx| { api: Args.first_or(args, "https://chat.example.com"), messages: [], draft: "", typing: [], me_typing: Bool.False, status: "connecting", chat: Offline, presence: Offline }
+init! = |args, _ctx| { api: Args.first_or(args, "https://chat.example.com"), messages: [], draft: "", typing: [], me_typing: False, status: "connecting", chat: Offline, presence: Offline }
 
 ## The WebSocket URL of an HTTP base URL: `https:` becomes `wss:`, `http:` `ws:`.
 ws_base : Str -> Str
@@ -54,7 +54,7 @@ keep_open! : Io(Model), Str, (Model, Link -> Model), (Io(Model), WebSocket.Conn 
 keep_open! = |io, path, set_link, session!| {
 	url = "${ws_base(io.read!(|m| m.api))}${path}"
 	var $backoff = 500.U64
-	while Bool.True {
+	while True {
 		ended = Task.scope!(
 			io,
 			|s|
@@ -83,7 +83,7 @@ keep_open! = |io, path, set_link, session!| {
 ## Receive until the connection ends; each text goes to `on_text!`.
 pump! : Io(Model), WebSocket.Conn, (Io(Model), Str => {}) => WebSocket.Error
 pump! = |io, conn, on_text!| {
-	while Bool.True {
+	while True {
 		match conn.receive!() {
 			Ok((_, Text(text))) => on_text!(io, text)
 			Ok((_, Binary(_))) => {}
@@ -122,7 +122,7 @@ presence_socket! = |io|
 
 heartbeat! : Io(Model), WebSocket.Conn => Try({}, [Canceled])
 heartbeat! = |io, conn| {
-	while Bool.True {
+	while True {
 		io.sleep!(20_000)?
 		_ = conn.send!(Text("alive"))
 	}
@@ -163,7 +163,7 @@ send_draft! = |m, _ctx|
 	match m.chat {
 		Online(conn) =>
 			match conn.send!(Text(m.draft)) {
-				Ok(_) => { ..m, draft: "", me_typing: Bool.False }
+				Ok(_) => { ..m, draft: "", me_typing: False }
 				Err(err) => { ..m, status: "not sent: ${Str.inspect(err)}" }
 			}
 		Offline => { ..m, status: "offline: not sent" }
@@ -186,11 +186,11 @@ typed! = |text, m, ctx| {
 		"me typing",
 		|io| {
 			io.sleep!(2_000)?
-			io.write!(|x| { ..x, me_typing: Bool.False })
+			io.write!(|x| { ..x, me_typing: False })
 			Ok({})
 		},
 	)
-	{ ..m, draft: text, me_typing: Bool.True }
+	{ ..m, draft: text, me_typing: True }
 }
 
 typing_line : Model -> Str
@@ -236,7 +236,7 @@ _echo_once! = |conn| {
 
 # The three tasks run for the life of the screen.
 expect {
-	m = { api: "http://a.test", messages: [], draft: "", typing: [], me_typing: Bool.False, status: "", chat: Offline, presence: Offline }
+	m = { api: "http://a.test", messages: [], draft: "", typing: [], me_typing: False, status: "", chat: Offline, presence: Offline }
 	TestHost.start(view, m).tasks() == ["history ", "chat socket ", "presence socket "]
 }
 

@@ -1,0 +1,38 @@
+# Security
+
+## Reporting a problem
+
+Report a vulnerability privately through GitHub's "Report a vulnerability" (Security tab of
+the repository), not in a public issue. Say which package or platform, which version or
+commit, and how to reproduce it.
+
+## What the desktop platform does
+
+- **TLS.** HTTPS and `wss://` use the `tls-records` package (TLS 1.2 and 1.3, in the host).
+  Certificates are checked against the system's CA bundle (`/etc/ssl/certs`), loaded at the
+  first TLS connection. `SHP_CA_FILE=<pem>` adds certificates to trust (a relative path is
+  taken from the working directory; a path that cannot be read is reported on standard
+  error, and TLS connections then fail). There is no switch that turns verification off.
+- **No ambient authority is a goal, not a fact.** An app's tasks can use every host
+  operation: the network, standard input and output, files (`pf.File`), child processes
+  (`pf.Process`), the clipboard, notifications, opening URLs, environment variables
+  (`pf.Desktop`). `Io.restrict` narrows an `Io` before it is handed to library code (a
+  denied operation fails without reaching the host), but it is attenuation inside one
+  program, not a sandbox: code that holds the full `Io` keeps it. Run untrusted apps in an
+  OS sandbox (Flatpak, firejail, bubblewrap).
+- **Child processes** get standard input, output and error only (every other file
+  descriptor of the app is closed), the app's environment, and their own process group.
+  Arguments are passed as a list (no shell), so an argument is never parsed as shell code.
+- **Files.** Paths are used as given (no `~` expansion, symlinks followed). `File.write!`
+  replaces a file atomically (a temporary file in the same directory, synced, renamed).
+- **The log and crash files** (`$XDG_STATE_HOME/<app>/`) hold the host's error lines, task
+  paths and error values (`Str.inspect` of the error), which can contain data the app
+  handled. They stay on the user's machine; nothing is sent anywhere.
+- **Limits.** HTTP response bodies are bounded (256 MiB, `Io.Request.max_bytes`), WebSocket
+  messages (16 MiB by default), file reads (256 MiB, `File.read_max!`), `Process.run!`
+  output (16 MiB), and a spawned child's unread output (1 MiB; the child then blocks).
+
+## What the web platform does
+
+The block platform runs in the browser's sandbox: its effects are the browser's (`fetch`,
+timers, the DOM), with the browser's same-origin rules.

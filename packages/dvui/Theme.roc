@@ -37,6 +37,11 @@ Theme := {
 		bg = t.background
 		fg = t.text
 		control = Color.mix(bg, fg, 38)
+		# Batch 3B: a fill's hover and press shades move away from the text drawn on it
+		# (toward the other seed), so that text stays readable on every shade.
+		primary_text = readable(t.primary, bg, fg)
+		danger_text = readable(t.danger, bg, fg)
+		away = |text| if (text == bg) fg else bg
 		derived = [
 			(Surface, bg),
 			(SurfaceSubtle, Color.mix(bg, fg, 26)),
@@ -50,7 +55,7 @@ Theme := {
 			(Focus, t.primary),
 			(Selection, Color.mix(bg, t.primary, 90)),
 			(Primary, t.primary),
-			(PrimaryText, readable(t.primary, bg, fg)),
+			(PrimaryText, primary_text),
 			(PrimaryWeak, Color.mix(bg, t.primary, 46)),
 			(PrimaryStrong, Color.mix(t.primary, fg, 26)),
 			(Success, t.success),
@@ -58,16 +63,16 @@ Theme := {
 			(Warning, t.warning),
 			(WarningText, readable(t.warning, bg, fg)),
 			(Danger, t.danger),
-			(DangerText, readable(t.danger, bg, fg)),
+			(DangerText, danger_text),
 			# State shades: toward the text seed (darker on a light theme, lighter on a dark one).
 			(SurfaceHover, Color.mix(bg, fg, 20)),
 			(SurfacePress, Color.mix(bg, fg, 40)),
 			(ControlHover, Color.mix(control, fg, 30)),
 			(ControlPress, Color.mix(control, fg, 60)),
-			(PrimaryHover, Color.mix(t.primary, fg, 40)),
-			(PrimaryPress, Color.mix(t.primary, fg, 80)),
-			(DangerHover, Color.mix(t.danger, fg, 40)),
-			(DangerPress, Color.mix(t.danger, fg, 80)),
+			(PrimaryHover, Color.mix(t.primary, away(primary_text), 40)),
+			(PrimaryPress, Color.mix(t.primary, away(primary_text), 80)),
+			(DangerHover, Color.mix(t.danger, away(danger_text), 40)),
+			(DangerPress, Color.mix(t.danger, away(danger_text), 80)),
 		]
 		over = derived.map(|(r, c)| (r, t.overrides.find_first(|(o, _)| o == r).map_ok(|(_, oc)| oc) ?? c))
 		over.concat(t.extra.map(|(n, c)| (Custom(n), c)))
@@ -75,7 +80,8 @@ Theme := {
 
 	## The pairs of roles whose contrast is below WCAG's minimum, as messages
 	## (`expect Theme.validate(brand) == []`): body text and text on controls and
-	## primary fills 4.5, muted text, status text and the focus ring 3.
+	## primary fills 4.5, muted text, status text, the focus ring and the text of
+	## primary and danger fills on their hover and press shades 3.
 	validate : Theme -> List(Str)
 	validate = |t| {
 		rs = Theme.roles(t)
@@ -89,6 +95,11 @@ Theme := {
 			(WarningText, Warning, 3.0),
 			(DangerText, Danger, 3.0),
 			(Focus, Surface, 3.0),
+			# Batch 3B: the text of a primary or danger fill on its hover and press shades.
+			(PrimaryText, PrimaryHover, 3.0),
+			(PrimaryText, PrimaryPress, 3.0),
+			(DangerText, DangerHover, 3.0),
+			(DangerText, DangerPress, 3.0),
 		]
 		checks.keep_oks(
 			|(f, b, min)| {

@@ -29,11 +29,15 @@ Style := {
 	opacity : U8 ?? 100,
 	font_size : U32 ?? 0,
 	weight : Style.Weight ?? Inherit,
+	italic : Bool ?? False,
+	equal : Bool ?? False,
 }.{
 
-	## A length on one axis, border box (padding and border inside). No percent
-	## and no weights: DVUI's box has neither (round2-ui.md 2.1).
-	Size : [Px(U32), Fill, Fit]
+	## A length on one axis, border box (padding and border inside). `Pct(n)` is
+	## n percent of the parent's content size in the last frame (DVUI lays out
+	## from last frame's sizes: a resize settles one frame later). No weights:
+	## DVUI's box has none (round2-ui.md 2.1).
+	Size : [Px(U32), Fill, Fit, Pct(U8)]
 
 	## Padding: all sides, x and y, or left, top, right, bottom.
 	Edges : [Same(U32), Xy(U32, U32), Each(U32, U32, U32, U32)]
@@ -122,6 +126,56 @@ Style := {
 	weight : Style, Style.Weight -> Style
 	weight = |s, v| { ..s, weight: v }
 
+	## Batch 3B: the flags of `Dvui.italic({})` and `Dvui.equal({})` as methods.
+	italic : Style -> Style
+	italic = |s| { ..s, italic: True }
+
+	equal : Style -> Style
+	equal = |s| { ..s, equal: True }
+
+	# ---- presets (batch 3B; improve-B 7: Terrocotta's semantic variants) ----
+
+	## A filled button in the theme's primary color, with hover, press, focus
+	## and disabled shades: `Dvui.button([Dvui.styled(Style.primary)], ..)`.
+	primary : Style.Status -> Style
+	primary = |st|
+		Style.new.radius(6).pad_xy(14, 6).fg(if (st.disabled) Token(TextMuted) else Token(PrimaryText))
+			.border(1, if (st.focused) Token(Focus) else Token(Primary))
+			.bg(if (st.disabled) Token(Control) else if (st.pressed) Token(PrimaryPress) else if (st.hovered) Token(PrimaryHover) else Token(Primary))
+
+	## A control-colored button (the default look, with the theme's shades).
+	secondary : Style.Status -> Style
+	secondary = |st|
+		Style.new.radius(6).pad_xy(14, 6).fg(if (st.disabled) Token(TextMuted) else Token(ControlText))
+			.border(1, if (st.focused) Token(Focus) else Token(Border))
+			.bg(if (st.pressed) Token(ControlPress) else if (st.hovered) Token(ControlHover) else Token(Control))
+
+	## A destructive action in the theme's danger color.
+	danger : Style.Status -> Style
+	danger = |st|
+		Style.new.radius(6).pad_xy(14, 6).fg(if (st.disabled) Token(TextMuted) else Token(DangerText))
+			.border(1, if (st.focused) Token(Focus) else Token(Danger))
+			.bg(if (st.disabled) Token(Control) else if (st.pressed) Token(DangerPress) else if (st.hovered) Token(DangerHover) else Token(Danger))
+
+	## A button that shows only its text until the pointer is over it.
+	quiet : Style.Status -> Style
+	quiet = |st|
+		Style.new.radius(6).pad_xy(14, 6).fg(if (st.disabled) Token(TextMuted) else Token(Text))
+			.border(1, if (st.focused) Token(Focus) else Token(Surface))
+			.bg(if (st.pressed) Token(SurfacePress) else if (st.hovered) Token(SurfaceHover) else Token(Surface))
+
+	## A panel: subtle surface, border, radius, padding (Terrocotta's `Panel`).
+	card : Style
+	card = Style.new.pad(12).gap(8).radius(8).bg(Token(SurfaceSubtle)).border(1, Token(Border))
+
+	## A small rounded tag of text (Terrocotta's `Badge`).
+	badge : Style
+	badge = Style.new.pad_xy(6, 1).radius(8).font_size(11).bg(Token(PrimaryWeak)).fg(Token(Text))
+
+	## A section heading: larger and bold.
+	heading : Style
+	heading = Style.new.font_size(18).weight(Bold)
+
 	## The props this style writes, (name, wire value), in field order;
 	## fields at their default are left out.
 	to_wire : Style -> List((Str, Str))
@@ -148,8 +202,16 @@ Style := {
 		$out = if (s.opacity != 100) $out.append(("opacity", s.opacity.to_str())) else $out
 		$out = if (s.font_size != 0) $out.append(("font_size", s.font_size.to_str())) else $out
 		$out = if (s.weight != Inherit) $out.append(("weight", Style.weight_wire(s.weight))) else $out
+		$out = if (s.italic) $out.append(("italic", "")) else $out
+		$out = if (s.equal) $out.append(("equal", "")) else $out
 		$out
 	}
+
+	## Batch 3B. Props as the value of one packed `style` hole (`Dvui.style_of`):
+	## `name\tvalue` lines. The host resets the node to its static props and
+	## its other holes, then applies these lines.
+	pack : List((Str, Str)) -> Str
+	pack = |pairs| Str.join_with(pairs.map(|(n, v)| "${n}\t${v}"), "\n")
 
 	## A status function's props: the base (no status), then, under the state
 	## prefixes the host keeps (`hover:`, `focused:`, `pressed:`, `disabled:`),
@@ -158,8 +220,9 @@ Style := {
 	## hovered and diffed against the hover sample; focused and disabled against
 	## the base. A state that only removes a field (back to its default) writes
 	## nothing: the base value stays, so give the state its own value instead.
-	## The host takes `bg`, `fg` and `border` in a state; another field that
-	## differs is written and reported by the check host as an unknown prop.
+	## The host takes `bg`, `fg`, `border`, `radius`, `shadow` and `opacity` in a
+	## state (batch 3B: the last three paint only, no relayout); another field
+	## that differs is written and reported by the check host as an unknown prop.
 	sampled : (Style.Status -> Style) -> List((Str, Str))
 	sampled = |f| {
 		none = { hovered: False, pressed: False, focused: False, disabled: False }
@@ -181,6 +244,7 @@ Style := {
 			Px(n) => n.to_str()
 			Fill => "fill"
 			Fit => "fit"
+			Pct(n) => "${n.to_str()}%"
 		}
 
 	edges_wire : Style.Edges -> Str
@@ -239,3 +303,6 @@ expect {
 # A state that only resets a field writes nothing.
 expect Style.sampled(|st| if (st.hovered) Style.new else Style.new.bg(Token(Surface))) == [("bg", "@surface")]
 expect Style.new.pad(1) != Style.new and Style.new.pad(1) == Style.new.pad(1)
+expect Style.pack([("bg", "@primary"), ("hover:bg", "@primary_hover")]) == "bg\t@primary\nhover:bg\t@primary_hover"
+expect Style.new.width(Pct(50)).italic().equal().to_wire() == [("width", "50%"), ("italic", ""), ("equal", "")]
+expect Style.sampled(Style.primary).contains(("pressed:bg", "@primary_press"))

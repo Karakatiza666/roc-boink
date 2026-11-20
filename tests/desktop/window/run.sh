@@ -2,7 +2,7 @@
 # zig build desktop-test-window -Ddesktop (phase 14): the real window loop (loop.zig,
 # DVUI's SDL3 backend) with scripted input files (`<app> --input FILE`, see loop.zig).
 #
-#   run.sh COUNTER TODOS DASHBOARD WINDOWS FONTS   (linked window apps; DVUI's src/fonts)
+#   run.sh COUNTER TODOS DASHBOARD WINDOWS WIDGETS FONTS   (linked window apps; DVUI's src/fonts)
 #
 # Under X11 (SDL_VIDEO_DRIVER=x11; XWayland on a Wayland desktop): counter, todos, and
 # dashboard against the local HTTP server (tests/desktop/real/routes.json). Each run
@@ -21,7 +21,7 @@ DIR=$ROOT/.tmp/window-test.$$
 SCREENS=$ROOT/.tmp/screens
 mkdir -p "$DIR" "$SCREENS" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
-COUNTER=$1 TODOS=$2 DASHBOARD=$3 WINDOWS=$(realpath "$4") FONTS=$5
+COUNTER=$1 TODOS=$2 DASHBOARD=$3 WINDOWS=$(realpath "$4") WIDGETS=$5 FONTS=$6
 PIDS=""
 cleanup() {
 	for p in $PIDS; do kill "$p" 2>/dev/null; done
@@ -117,6 +117,10 @@ RUN_ENV=SHP_SCALE=2
 window windows-hidpi "$WINDOWS" "$HERE/windows-hidpi.txt" x11
 RUN_IN=
 RUN_ENV=
+
+# Batch 3B: the window driver's pick, slide, drag, hover and drop on the widgets example
+# (its Panes and Data tabs; run from the repository root for the image path).
+window widgets "$WIDGETS" "$HERE/widgets.txt" x11
 
 if [ -n "${WAYLAND_DISPLAY:-}" ]; then
 	window counter-wayland "$COUNTER" "$HERE/counter-wayland.txt" wayland

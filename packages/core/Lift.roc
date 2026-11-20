@@ -33,9 +33,68 @@ Lift :: [].{
 	focus : Lens(s, a), View(a) -> View(s)
 	focus = |lens, child| lift(child, lens_zoom(lens))
 
-	## A `focus` that states it is disjoint from sibling scopes with a different key.
-	focus_keyed : Str, Lens(s, a), View(a) -> View(s)
-	focus_keyed = |key, lens, child| Keyed(key, Lift.focus(lens, child))
+	## `focus` with a parent policy (child proposes, parent decides): after
+	## every write from inside the child (a handler, a reply, a task write) the
+	## parent runs `policy` on the whole model. It can derive a summary, clamp
+	## or revise the change, reset a draft to its committed value (a veto), or
+	## route a request field the child set (`open : [None, Open(Str)]`) to a
+	## sibling. In place: no copy of the part. The child writes only its part,
+	## so it stays reusable; the parent owns the rules.
+	focus_policy : Lens(s, a), (s -> s), View(a) -> View(s)
+	focus_policy = |lens, policy, child| Lift.focus(Lens.new(|s| lens.read(s), |s, f| policy(lens.modify(s, f))), child)
+
+	## `each` with a parent policy: `policy(key, model)` runs after every write
+	## from inside the item with that key (a handler, a reply, a task write,
+	## its removal, an `on_list`). The policy may change other items, so the
+	## list is gated (`==`) and the host compares every kept item after an item
+	## write too, not only the writer. Its handlers write as `on_list` does (the
+	## scope of the list), so a host without the gate engine refreshes every
+	## item after a handler. Item writes keep the list's length and order
+	## (as `each_computed`), so it also takes a filtered lens.
+	each_policy : Lens(s, List(a)), (a -> Str), (Str, s -> s), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	each_policy = |lens, key, policy, item| {
+		key_at = |s, env, d| key(item_at(lens.read(s), item_at(env, d)))
+		z = {
+			get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
+			over: |s, env, d, f| {
+				s1 = lens.modify(s, |xs| update_at(xs, item_at(env, d), f))
+				policy(key_at(s1, env, d), s1)
+			},
+			take!: item_read(lens),
+			put: |s, env, d, a| {
+				s1 = item_write(lens)(s, env, d, a)
+				policy(key_at(s1, env, d), s1)
+			},
+			step: 1,
+			list: Ok(
+				|s, env, d, f| {
+					k = key_at(s, env, d)
+					policy(k, lens.modify(s, |xs| f(item_at(env, d), xs)))
+				},
+			),
+			drop: Ok(
+				|s, env, d, p| {
+					k = key_at(s, env, d)
+					policy(k, lens.modify(s, |xs| drop_if(xs, item_at(env, d), p)))
+				},
+			),
+			select: Err(Pass),
+		}
+		Gate(|old, new, _, _, map| diff_wide(lens.read(old) == lens.read(new), lens.read(old), lens.read(new), map), Each(|s, _, _| lens.read(s).map(key), up_all(lift(item, z))))
+	}
+
+	## A read-only view of a value derived from the model (a chart, a
+	## summary): `child` refreshes only when `project(model)` is not `==` to
+	## its old value. A memo has no handlers: a write through a projection
+	## would be lost, so a handler or a subscription directly in `child`
+	## crashes when the view is built, and any other write through it (in a
+	## `switch` branch) crashes when it runs. Signed zero as for `each_eq`.
+	memo : (s -> k), View(k) -> View(s) where [k.is_eq : k, k -> Bool]
+	memo = |project, child|
+		match writer_in(child) {
+			Ok(what) => crash "Lift.memo: the view has ${what}; a memo is read-only (a write through its projection would be lost). Use focus with a lens."
+			Err(None) => Lift.focus_eq(Lens.new(project, |_, _| crash "Lift.memo: a handler wrote through a memo; a memo is read-only"), child)
+		}
 
 	## A keyed list. Each item reads only its own item. The list behind `lens`
 	## must be stored in the model (a field): an effectful (`Ctx`) item handler
@@ -70,8 +129,8 @@ Lift :: [].{
 	each_eq_computed = |lens, key, item| gate_list(lens, Lift.each_computed(lens, key, item))
 
 	## `focus` with an equality gate: after a full write the part refreshes only
-	## when it is not `==` to its old value. No promise to keep, unlike
-	## `focus_keyed`. Signed zero as for `each_eq`.
+	## when it is not `==` to its old value. No promise to keep (it replaces
+	## `focus_keyed`). Signed zero as for `each_eq`.
 	focus_eq : Lens(s, a), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
 	focus_eq = |lens, child| Gate(|old, new, _, _, _| if (lens.read(old) == lens.read(new)) [] else [Bool.True], Lift.focus(lens, child))
 
@@ -132,32 +191,31 @@ Lift :: [].{
 	## any kind (also quiet and shape writes, and item writes), all items
 	## refresh. Other writes keep the rules of `each`.
 	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
-	each_with = |lens, key, sh, item| {
-		part = |s, env, d| { local: item_at(lens.read(s), item_at(env, d)), shared: sh.read(s) }
-		# Write the item, then the shared state. The item stays in the list
-		# during `f`, so a write to it copies it one time.
-		write = |s, env, d, p| sh.modify(lens.modify(s, |xs| update_at(xs, item_at(env, d), |_| p.local)), |_| p.shared)
-		z = {
-			get: part,
-			over: |s, env, d, f| write(s, env, d, f(part(s, env, d))),
-			take!: |s, env, d, k!| {
-				shared = sh.read(s)
-				item_take(lens)(s, env, d, |s1, x| k!(s1, { local: x, shared }))
-			},
-			put: |s, env, d, p| sh.modify(item_put(lens)(s, env, d, p.local), |_| p.shared),
-			step: 1,
-			# No `on_list` in an item of an `each_shared`.
-			list: Err(Pass),
-			drop: Ok(
-				|s, env, d, p| {
-					shared = sh.read(s)
-					lens.modify(s, |xs| drop_if(xs, item_at(env, d), |x| p({ local: x, shared })))
-				},
-			),
-			select: Err(Pass),
-		}
-		EachBy(1, |s, _, _| lens.read(s).map(key), |s, _, _| Str.inspect(sh.read(s)), lift(item, z))
+	each_with = |lens, key, sh, item| EachBy(1, |s, _, _| lens.read(s).map(key), |s, _, _| Str.inspect(sh.read(s)), lift(item, with_zoom(lens, sh)))
+
+	## `each_with` with an equality gate instead of the `Str.inspect`
+	## fingerprint: after any full write, an unchanged list and shared state
+	## cost two `==`; when the shared state changed, all items refresh; else
+	## only the items that changed (also after an item write: an item can
+	## write the shared state). Needs the gate engine (the desktop host, the
+	## web gates flavor). A quiet or shape hint promises the write changes no
+	## shared state either.
+	each_with_eq : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
+	each_with_eq = |lens, key, sh, item| {
+		diff = |old, new, _, _, map|
+			if sh.read(old) == sh.read(new) {
+				diff_wide(lens.read(old) == lens.read(new), lens.read(old), lens.read(new), map)
+			} else if map.is_empty() {
+				[Bool.True, Bool.True]
+			} else {
+				map.map(|_| Bool.True)
+			}
+		Gate(diff, Each(|s, _, _| lens.read(s).map(key), lift(item, with_zoom(lens, sh))))
 	}
+
+	## `each_with_eq` with the `shared` field of the model (`Lens.shared`).
+	each_shared_eq : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r }) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
+	each_shared_eq = |lens, key, item| Lift.each_with_eq(lens, key, Lens.shared({}), item)
 
 	## `each_with` with the `shared` field of the model (`Lens.shared`).
 	each_shared : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
@@ -209,6 +267,103 @@ each_of = |lens, key, item, take!, put| {
 	}
 	Each(|s, _, _| lens.read(s).map(key), lift(item, z))
 }
+
+# The zoom of an `each_with` item: its item (`local`) and the shared state.
+with_zoom : Lens(s, List(a)), Lens(s, b) -> Zoom(s, Lens.Shared(a, b))
+with_zoom = |lens, sh| {
+	part = |s, env, d| { local: item_at(lens.read(s), item_at(env, d)), shared: sh.read(s) }
+	# Write the item, then the shared state. The item stays in the list
+	# during `f`, so a write to it copies it one time.
+	write = |s, env, d, p| sh.modify(lens.modify(s, |xs| update_at(xs, item_at(env, d), |_| p.local)), |_| p.shared)
+	{
+		get: part,
+		over: |s, env, d, f| write(s, env, d, f(part(s, env, d))),
+		take!: |s, env, d, k!| {
+			shared = sh.read(s)
+			item_take(lens)(s, env, d, |s1, x| k!(s1, { local: x, shared }))
+		},
+		put: |s, env, d, p| sh.modify(item_put(lens)(s, env, d, p.local), |_| p.shared),
+		step: 1,
+		# No `on_list` in an item of an `each_shared`.
+		list: Err(Pass),
+		drop: Ok(
+			|s, env, d, p| {
+				shared = sh.read(s)
+				lens.modify(s, |xs| drop_if(xs, item_at(env, d), |x| p({ local: x, shared })))
+			},
+		),
+		select: Err(Pass),
+	}
+}
+
+# The gate of a list whose items can change other items (`each_policy`,
+# `each_with_eq`): unequal gives [True, True] on the first call, which tells
+# the host to compare the kept items after an item write too.
+diff_wide : Bool, List(a), List(a), List(U64) -> List(Bool) where [a.is_eq : a, a -> Bool]
+diff_wide = |same, old, new, map|
+	if map.is_empty() {
+		if (same) [] else [Bool.True, Bool.True]
+	} else {
+		diff_lists(old, new, map)
+	}
+
+# Every handler of a view writes as `on_list` does: at the scope of the list
+# around its item (mode bit 1). For `each_policy`.
+up_all : View(s) -> View(s)
+up_all = |node|
+	match node {
+		El(tag, attrs, cs) =>
+			El(
+				tag,
+				attrs.map(
+					|a|
+						match a {
+							On(e, m, h) => On(e, m.bitwise_or(1), h)
+							_ => a
+						},
+				),
+				cs.map(up_all),
+			)
+		Each(k, c) => Each(k, up_all(c))
+		EachBy(n, k, w, c) => EachBy(n, k, w, up_all(c))
+		Show(f, c) => Show(f, up_all(c))
+		Switch(k, br) => Switch(k, |key| up_all(br(key)))
+		Keyed(key, c) => Keyed(key, up_all(c))
+		Gate(g, c) => Gate(g, up_all(c))
+		_ => node
+	}
+
+# The first handler or subscription in a view (not in `switch` branches), for `memo`.
+writer_in : View(s) -> Try(Str, [None])
+writer_in = |node|
+	match node {
+		El(_, attrs, cs) =>
+			match attrs.find_first(|a| is_writer(a)) {
+				Ok(_) => Ok("a handler")
+				Err(_) => first_writer(cs)
+			}
+		Each(_, c) | EachBy(_, _, _, c) | Show(_, c) | Keyed(_, c) | Gate(_, c) => writer_in(c)
+		Sub(kind, _, _) => Ok("a \"${kind}\" subscription")
+		_ => Err(None)
+	}
+
+first_writer : List(View(s)) -> Try(Str, [None])
+first_writer = |cs|
+	match cs {
+		[] => Err(None)
+		[c, .. as rest] =>
+			match writer_in(c) {
+				Ok(w) => Ok(w)
+				Err(_) => first_writer(rest)
+			}
+	}
+
+is_writer : Attr(s) -> Bool
+is_writer = |a|
+	match a {
+		Static(_, _) | Hole(_, _, _) => Bool.False
+		_ => Bool.True
+	}
 
 gate_list : Lens(s, List(a)), View(s) -> View(s) where [a.is_eq : a, a -> Bool]
 gate_list = |lens, each| Gate(|old, new, _, _, map| diff_lists(lens.read(old), lens.read(new), map), each)

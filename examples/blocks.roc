@@ -21,7 +21,7 @@ init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	items: [0, 1, 2, 3].map(|i| new_item(i)),
 	next: 4,
-	on: Bool.True,
+	on: True,
 	mode: "a",
 	a: 0,
 	b: 0,

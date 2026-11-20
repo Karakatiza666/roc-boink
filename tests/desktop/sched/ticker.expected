@@ -1,4 +1,4 @@
-mount: 11 hole calls, 26 tree ops, 7 blocks, 29 nodes
+mount: 10 hole calls, 26 tree ops, 7 blocks, 29 nodes
 ok 1: args "http://t.test"
 ok 8: ws ws://t.test/binance/ws accept 10
 ok 9: ws ws://t.test/kraken/ws accept 20
@@ -90,11 +90,11 @@ ok 43: advance 40
   @570 t4 when: park
 ok 44: expect text label "BTC  binance 99  kraken 101  coinbase 102\nETH  binance 10  kraken 11  coinbase 12"
 ok 45: expect texts row.exchange "binance: liveon/off" "kraken: liveon/off" "coinbase: liveon/off"
-ok 47: type text_input "sol" @0 (11 hole calls, 1 tree ops)
+ok 47: type text_input "sol" @0 (3 hole calls, 1 tree ops)
   @570 t6 when: park
   @570 t5 when: park
   @570 t4 when: park
-ok 48: click button @3 (11 hole calls, 2 tree ops)
+ok 48: click button @3 (10 hole calls, 2 tree ops)
   @570 t6 ws c3 send "sub SOL"
   @570 t6 request GET http://t.test/coinbase/snapshot?s=SOL
   @570 t5 ws c2 send "sub SOL"
@@ -122,7 +122,7 @@ ok 53: advance 40
   @610 t6 when: park
   @610 t5 when: park
 ok 54: expect text label "BTC  binance 99  kraken 101  coinbase 102\nETH  binance 10  kraken 11  coinbase 12\nSOL  binance 1  kraken 2.5  coinbase 3"
-ok 56: fire text_input submit "eth" @1 (11 hole calls, 1 tree ops)
+ok 56: fire text_input submit "eth" @1 (10 hole calls, 1 tree ops)
   @610 t4 ws c1 send "unsub ETH"
   @610 t4 when: park
   @610 t6 ws c3 send "unsub ETH"
@@ -133,7 +133,7 @@ ok 57: expect sent ws://t.test/binance/ws "unsub ETH"
 ok 58: expect sent ws://t.test/kraken/ws "unsub ETH"
 ok 59: expect sent ws://t.test/coinbase/ws "unsub ETH"
 ok 60: expect text label "BTC  binance 99  kraken 101  coinbase 102\nSOL  binance 1  kraken 2.5  coinbase 3"
-ok 63: click button.onoff @1 (7 hole calls, 4 tree ops)
+ok 63: click button.onoff @1 (6 hole calls, 4 tree ops)
   @610 t5 cancel (parent canceled)
   @610 t2 cancel (node gone)
   @610 t5 when: canceled
@@ -151,7 +151,7 @@ ok 65: expect sent ws://t.test/kraken/ws none
 ok 66: expect conns 2
 ok 67: expect running 4
 ok 68: expect texts row.exchange "binance: liveon/off" "kraken: reconnectingon/off" "coinbase: liveon/off"
-ok 70: click button.onoff @1 (7 hole calls, 2 tree ops)
+ok 70: click button.onoff @1 (3 hole calls, 2 tree ops)
   @610 t7 start [feed]
   @610 t4 when: park
   @610 t6 when: park

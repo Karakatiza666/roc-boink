@@ -1,0 +1,182 @@
+mount: 5 hole calls, 16 tree ops, 2 blocks, 23 nodes
+ok 1: args "/n/a.txt"
+ok 5: file /n/a.txt "hello"
+ok 6: file /n/b.txt "second note"
+ok 7: process wc 0 "      2\n" 30
+ok 8: sim
+  @0 t1 start [clock]
+  @0 t2 start [/n/a.txt]
+  @0 t1 sleep 1000
+  @0 t2 file read /n/a.txt
+  @0 frame (turn 2)
+  @0 t2 write
+  @0 t2 scope s2 open
+  @0 t2 watch w1 /n/a.txt
+  @0 t2 watch w1: wait
+ok 10: advance 0
+ok 11: expect text #path "/n/a.txt"
+ok 12: expect attr #text value "hello"
+ok 14: advance 3000
+  @1000 t1 write
+  @1000 t1 sleep 1000
+  @2000 t1 write
+  @2000 t1 sleep 1000
+  @3000 t1 write
+  @3000 t1 sleep 1000
+ok 15: expect text #clock "up 3 s"
+ok 17: type #text "hello w" (5 hole calls, 2 tree ops)
+  @3000 cancel key autosave
+  @3000 t3 start [on input]
+  @3000 t3 take key autosave
+  @3000 t3 sleep 1000
+ok 18: advance 500
+ok 19: type #text "hello world" (5 hole calls, 1 tree ops)
+  @3500 cancel key autosave
+  @3500 t3 cancel (key)
+  @3500 t4 start [on input]
+  @3500 t3 sleep: canceled
+  @3500 t3 write dropped (canceled)
+  @3500 t3 end (canceled)
+  @3500 t4 take key autosave
+  @3500 t4 sleep 1000
+ok 20: advance 999
+  @4000 t1 write
+  @4000 t1 sleep 1000
+ok 21: expect file /n/a.txt "hello"
+ok 22: advance 1
+  @4500 t4 file write /n/a.txt
+  @4500 frame (turn 2)
+  @4500 t4 write
+  @4500 t4 write
+  @4500 t4 end
+  @4500 t2 watch w1: m a.txt
+  @4500 t2 file read /n/a.txt
+  @4500 frame (turn 3)
+  @4500 t2 write
+  @4500 t2 watch w1: wait
+ok 23: expect file /n/a.txt "hello world"
+ok 24: expect text #status "saved "
+ok 26: file /n/a.txt "from elsewhere"
+  @4500 t2 watch w1: m a.txt
+  @4500 t2 file read /n/a.txt
+  @4500 frame (turn 2)
+  @4500 t2 write
+  @4500 t2 watch w1: wait
+ok 27: advance 1
+ok 28: expect attr #text value "from elsewhere"
+ok 29: expect text #status "reloaded "
+ok 31: type #text "mine" (5 hole calls, 2 tree ops)
+  @4501 cancel key autosave
+  @4501 t5 start [on input]
+  @4501 t5 take key autosave
+  @4501 t5 sleep 1000
+ok 32: file /n/a.txt "theirs"
+  @4501 t2 watch w1: m a.txt
+  @4501 t2 file read /n/a.txt
+  @4501 frame (turn 2)
+  @4501 t2 write
+  @4501 t2 watch w1: wait
+ok 33: advance 1
+ok 34: expect attr #text value "mine"
+ok 35: expect text #status "changed on disk "
+ok 37: click #count (5 hole calls, 0 tree ops)
+  @4502 t6 start [on click]
+  @4502 t6 run wc
+ok 38: advance 30
+  @4532 t6 run wc: exit 0
+  @4532 t6 write
+  @4532 t6 write
+  @4532 t6 end
+ok 39: expect text #status "changed on disk 2 words"
+ok 41: click #copy (5 hole calls, 1 tree ops)
+  @4532 t7 start [on click]
+  @4532 t7 clipboard set
+  @4532 t7 write
+  @4532 t7 write
+  @4532 t7 end
+ok 42: expect clipboard "mine"
+ok 43: click #paste (5 hole calls, 2 tree ops)
+  @4532 t8 start [on click]
+  @4532 t8 write
+  @4532 t8 write
+  @4532 t8 end
+ok 44: expect attr #text value "minemine"
+ok 46: chooser dismiss
+ok 47: click #open (5 hole calls, 1 tree ops)
+  @4532 t9 start [on click]
+  @4532 t9 chooser
+  @4532 frame (turn 2)
+  @4532 t9 chooser: dismissed
+  @4532 t9 write
+  @4532 t9 write
+  @4532 t9 end
+ok 48: advance 1
+ok 49: expect text #status "nothing opened 2 words"
+ok 50: chooser /n/b.txt
+ok 51: click #open (5 hole calls, 8 tree ops)
+  @4533 t10 start [on click]
+  @4533 t10 chooser
+  @4533 frame (turn 2)
+  @4533 t10 chooser: /n/b.txt
+  @4533 t10 write
+  @4533 t2 cancel (node gone)
+  @4533 t10 write
+  @4533 t10 end
+  @4533 t2 watch w1: canceled
+  @4533 t2 watch w1 released (scope end)
+  @4533 t2 scope s2 closed
+  @4533 t2 write dropped (canceled)
+  @4533 t2 end (canceled)
+  @4533 t11 start [/n/b.txt]
+  @4533 frame (turn 3)
+  @4533 t11 file read /n/b.txt
+  @4533 frame (turn 4)
+  @4533 t11 write
+  @4533 t11 scope s4 open
+  @4533 t11 watch w2 /n/b.txt
+  @4533 t11 watch w2: wait
+ok 52: advance 1
+ok 53: expect text #path "/n/b.txt"
+ok 54: expect attr #text value "second note"
+ok 56: chooser /n/gone.txt
+ok 57: click #open (5 hole calls, 7 tree ops)
+  @4534 t12 start [on click]
+  @4534 t12 chooser
+  @4534 frame (turn 2)
+  @4534 t12 chooser: /n/gone.txt
+  @4534 t12 write
+  @4534 t11 cancel (node gone)
+  @4534 t12 write
+  @4534 t12 end
+  @4534 t11 watch w2: canceled
+  @4534 t11 watch w2 released (scope end)
+  @4534 t11 scope s4 closed
+  @4534 t11 write dropped (canceled)
+  @4534 t11 end (canceled)
+  @4534 t13 start [/n/gone.txt]
+  @4534 frame (turn 3)
+  @4534 t13 file read /n/gone.txt
+  @4534 frame (turn 4)
+  @4534 t13 write
+  @4534 t13 write
+  @4534 t13 end
+ok 58: advance 1
+ok 59: expect text #status "error: not found: /n/gone.txt 2 words"
+ok 61: click #help (5 hole calls, 0 tree ops)
+  @4535 t14 start [on click]
+  @4535 t14 open https://github.com/Karakatiza666/roc-shpadoinkle
+  @4535 t14 write
+  @4535 t14 end
+ok 62: advance 1
+ok 63: expect running 2
+  @4536 exit: cancel 2 task(s)
+  @4536 t1 cancel (exit)
+  @4536 t5 cancel (exit)
+  @4536 t1 sleep: canceled
+  @4536 t1 write dropped (canceled)
+  @4536 t1 end (canceled)
+  @4536 t5 sleep: canceled
+  @4536 t5 write dropped (canceled)
+  @4536 t5 end (canceled)
+  @4536 exit: 14 task(s) started, 0 left, 0 fiber stack(s) in use
+passed: 10 events, law after each; live 0, tree nodes left 0

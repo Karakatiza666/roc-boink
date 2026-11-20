@@ -29,7 +29,10 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## gated list) or the part of a `focus_eq` (one scope)). A task node is a subscription of kind
 	## "task" (`View.task`). Attributes follow their element: 10 static
 	## (`a` name, `b` value), 11 attribute, 12 property, 13 boolean (`text` gives
-	## "" for false), 14 style property, 20 handler (`a` event, `act`), 21 handler
+	## "" for false), 14 style property, 15 an item action outside its list
+	## (`remove_if`, `on_list`, `on_select` outside an `each`/`each_sel`, from
+	## `lower_checked`: `a` the event, `b` the function; it does nothing, the host
+	## reports it when it compiles the template), 20 handler (`a` event, `act`), 21 handler
 	## that writes the list around its item (`on_list`), 22 handler that changes
 	## no list (`on_at`), 23 handler that writes only the selection (`on_select`).
 	## Mode bits can be combined (`Attr.quiet`, `Attr.keeps_items`), so handler
@@ -45,10 +48,15 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 
 	## Lower a view. `ctx` gives the Ctx of a block handle.
 	lower : View(s), (U32 -> Ctx(s)) -> Template(s)
-	lower = |node, ctx| {
-		stubs = { text: no_text({}), keys: no_keys({}), act: no_act({}), branch: no_branch({}) }
-		lower_node(node, ctx, stubs)
-	}
+	lower = |node, ctx| lower_node(node, ctx, stubs({}), lower_attr)
+
+	## `lower` for a host that reports an item action outside its list
+	## (`remove_if`, `on_list`, `on_select` outside an `each`/`each_sel`): such an
+	## action is op 15 (`a` the event, `b` the function) instead of nothing. The
+	## desktop platform uses it; the web platform uses `lower`, so its apps carry
+	## no code for it (an op of its own cost every web app 0.1 to 0.35 KB).
+	lower_checked : View(s), (U32 -> Ctx(s)) -> Template(s)
+	lower_checked = |node, ctx| lower_node(node, ctx, stubs({}), lower_attr_checked)
 
 	## The gates of a template, by gate number (an op with code 9 and `n` 2 + the number).
 	## A separate list, not an op field: an op field costs every app code (docs 7.2).
@@ -74,8 +82,14 @@ op_with = |code, a, b, f| { code, n: 0, a, b, text: f.text, keys: f.keys, act: f
 # A loop with a stack of nodes, not a recursive function: LLVM inlines the
 # first level of a recursive function into its caller, which copied all of
 # the lowering into the branch box (docs 7.2).
-lower_node : View(s), (U32 -> Ctx(s)), Stubs(s) -> Template(s)
-lower_node = |root, ctx, st| {
+stubs : {} -> Stubs(s)
+stubs = |{}| { text: no_text({}), keys: no_keys({}), act: no_act({}), branch: no_branch({}) }
+
+# How an attribute becomes ops: `lower_attr`, or `lower_attr_checked` (desktop).
+LowerAttr(s) : Attr(s), (U32 -> Ctx(s)), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
+
+lower_node : View(s), (U32 -> Ctx(s)), Stubs(s), LowerAttr(s) -> Template(s)
+lower_node = |root, ctx, st, la| {
 	var $acc = []
 	var $gates = []
 	var $todo = [root]
@@ -91,7 +105,7 @@ lower_node = |root, ctx, st| {
 			Each(keys, _) => op_with(4, "", "", { text: st.text, keys: keys_box(keys), act: st.act, branch: st.branch })
 			EachBy(kind, keys, watch, _) => { code: 9, n: kind.to_u32(), a: "", b: "", text: text_box(watch), keys: keys_box(keys), act: st.act, branch: st.branch }
 			Show(f, _) => op_with(5, "", "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch })
-			Switch(k, br) => op_with(6, "", "", { text: text_box(k), keys: st.keys, act: st.act, branch: branch_box(br, ctx) })
+			Switch(k, br) => op_with(6, "", "", { text: text_box(k), keys: st.keys, act: st.act, branch: branch_box(br, ctx, la) })
 			Keyed(key, _) => op(st, 7, 0, key, "")
 			# A gate: code 9 with `n` 2 + its number in `gates`, then its child.
 			Gate(_, _) => op(st, 9, 2 + $gates.len().to_u32_wrap(), "", "")
@@ -105,7 +119,7 @@ lower_node = |root, ctx, st| {
 		$acc = $acc.append(o)
 		match node {
 			El(_, attrs, cs) => {
-				$acc = attrs.fold($acc, |a, at| lower_attr(at, ctx, st, a))
+				$acc = attrs.fold($acc, |a, at| la(at, ctx, st, a))
 				$todo = $todo.concat(cs.rev())
 			}
 			Gate(g, c) => {
@@ -121,7 +135,10 @@ lower_node = |root, ctx, st| {
 	{ ops: $acc, gates: $gates }
 }
 
-# A `RemoveIf`, `OnList` or `Select` outside an `each` (or `each_sel`) does nothing. Inside, `each` made it an `On` or `OnUp`.
+# A `RemoveIf`, `OnList` or `Select` outside an `each` (or `each_sel`) does
+# nothing. Inside, `each` made it an `On`. Outside, `lower_checked` makes it op
+# 15, which the desktop host reports when it compiles the template (at startup,
+# or when a switch branch first shows).
 lower_attr : Attr(s), (U32 -> Ctx(s)), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
 lower_attr = |at, ctx, st, a|
 	match at {
@@ -133,6 +150,17 @@ lower_attr = |at, ctx, st, a|
 		_ => a
 	}
 
+# `lower_attr`, and an item action outside its list is op 15 (`a` the event,
+# `b` the function) for the desktop host's startup check.
+lower_attr_checked : Attr(s), (U32 -> Ctx(s)), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
+lower_attr_checked = |at, ctx, st, a|
+	match at {
+		RemoveIf(e, _) => a.append(op(st, 15, 0, e, "remove_if"))
+		OnList(e, _) => a.append(op(st, 15, 0, e, "on_list"))
+		Select(e) => a.append(op(st, 15, 0, e, "on_select"))
+		_ => lower_attr(at, ctx, st, a)
+	}
+
 # Boxed functions for the host. Roc only makes them; the host calls them.
 
 text_box : Out.Text(s) -> Box((Template.Call(s) -> Str))
@@ -142,8 +170,8 @@ keys_box : Out.Keys(s) -> Box((Template.Call(s) -> List(Str)))
 keys_box = |f| Box.box(|c| f(Box.unbox(c.model), c.env, 0))
 
 # A switch branch is lowered when the host asks for its key.
-branch_box : (Str -> View(s)), (U32 -> Ctx(s)) -> Box((Str -> Template(s)))
-branch_box = |br, ctx| Box.box(|key| Template.lower(br(key), ctx))
+branch_box : (Str -> View(s)), (U32 -> Ctx(s)), LowerAttr(s) -> Box((Str -> Template(s)))
+branch_box = |br, ctx, la| Box.box(|key| lower_node(br(key), ctx, stubs({}), la))
 
 # A handler gives the new model. The model is not kept for a fallback, so it
 # stays unique (6.7). Only a handler with a Ctx makes the Ctx of its block.
@@ -200,14 +228,15 @@ expect {
 		[
 			Lift.each(Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) }), |x| x, View.text_of(|x| x)),
 			View.show(|m| m.on, View.text("s")),
-			Lift.focus_keyed("k", Lens.new(|m| m.n, |m, f| { ..m, n: f(m.n) }), View.text("n")),
+			Keyed("k", Lift.focus(Lens.new(|m| m.n, |m, f| { ..m, n: f(m.n) }), View.text("n"))),
 			View.switch(|m| if (m.on) "a" else "b", |key| View.text(key)),
 		],
 	)
 	codes(view).map(|(c, _, _, _)| c) == [1, 4, 3, 5, 2, 7, 2, 6]
 }
 
-# Handlers and subscriptions. A `RemoveIf` outside an `each` gives no op; inside, a handler. `OnList` gives code 21.
+# Handlers and subscriptions. A `RemoveIf` outside an `each` gives no op (op 15 with
+# `lower_checked`, which the desktop host reports); inside, a handler. `OnList` gives code 21.
 expect {
 	lens = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
 	remove = RemoveIf("click", |_, _, _, _| Bool.True)
@@ -218,7 +247,9 @@ expect {
 		[remove, On("keydown", 0, Pure(|m, _, _, _| m))],
 		[every, Lift.each(lens, |x| x, item)],
 	)
+	checked = Template.ops_of(Template.lower_checked(view, |_| Ctx.none({}))).map(|o| (o.code, o.n, o.a, o.b))
 	codes(view) == [(1, 2, "p", ""), (20, 0, "keydown", ""), (8, 0, "every", "10"), (4, 0, "", ""), (1, 0, "b", ""), (20, 0, "click", ""), (21, 0, "input", "")]
+		and checked == [(1, 2, "p", ""), (15, 0, "click", "remove_if"), (20, 0, "keydown", ""), (8, 0, "every", "10"), (4, 0, "", ""), (1, 0, "b", ""), (20, 0, "click", ""), (21, 0, "input", "")]
 }
 
 # A switch branch is lowered when the host asks for its key.

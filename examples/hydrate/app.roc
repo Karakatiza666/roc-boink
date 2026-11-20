@@ -24,7 +24,7 @@ init! = |_flags, _ctx| {
 	empty: "",
 	items: [0, 1, 2].map(|i| new_item(i)),
 	next: 3,
-	on: Bool.True,
+	on: True,
 	mode: "a",
 	a: 0,
 	ticks: 0,
@@ -81,7 +81,7 @@ view =
 			el("ul", [], [text("items:"), show(|m| !m.on, el("li", [attr("id", "none")], [text("off")])), each(items_lens, |i| i.id, item_view)]),
 			# Rows directly in a table: the view and the server HTML both have the tbody the parser adds.
 			el("table", [attr("id", "tab")], [each(items_lens, |i| i.id, el("tr", [], [el("td", [], [text_of(|i| i.id)])]))]),
-			show(|m| m.on, el("p", [attr("id", "shown"), style_of("color", |_| "green"), bool_of("hidden", |_| Bool.False)], [text_of(|m| "count ${m.items.len().to_str()}")])),
+			show(|m| m.on, el("p", [attr("id", "shown"), style_of("color", |_| "green"), bool_of("hidden", |_| False)], [text_of(|m| "count ${m.items.len().to_str()}")])),
 			show(|m| !m.on, el("p", [attr("id", "off")], [text("off")])),
 			el("div", [attr("id", "branch")], [switch(|m| m.mode, branch)]),
 			focus_keyed("a", Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) }), el("button", [attr("id", "a"), on_click(|n| n + 1)], [text_of(|n| "a=${n.to_str()}")])),

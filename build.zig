@@ -290,6 +290,9 @@ pub fn build(b: *std.Build) void {
 // with the same flags got the same `o/<digest>/app.a`: under `-j1` every build of a chain
 // ran before the links, and each binary linked the last app built (DESIGN.md "Batch 1:
 // integration").
+/// The desktop platform's Roc files: every app build lists them as inputs.
+const desktop_platform_files = [_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc", "File.roc", "Process.roc", "Timer.roc", "Clipboard.roc", "Desktop.roc" };
+
 fn addDesktop(b: *std.Build, roc: []const u8) void {
     const desktop = b.option(bool, "desktop", "Fetch and build DVUI for the desktop steps") orelse false;
     const desktop_optimize = b.option(std.builtin.OptimizeMode, "desktop-optimize", "Optimize mode of the desktop host (debug, safe, fast, small; default safe)") orelse .safe;
@@ -310,7 +313,7 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("smoke-counter-{s}.a", .{opt}));
         build_app.addFileArg(b.path("examples/desktop/counter.roc"));
-        for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
         build_app.has_side_effects = true;
         const host_mod = b.createModule(.{
             .root_source_file = b.path("platforms/desktop/host/main.zig"),
@@ -503,13 +506,15 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
         .{ .name = "signup", .src = "examples/desktop/signup.roc" },
         .{ .name = "lists", .src = "tests/desktop/apps/lists.roc" },
         .{ .name = "gates", .src = "tests/desktop/apps/gates.roc" },
+        // Batch 3A: switch_on, Lens.case, a component module, focus_policy.
+        .{ .name = "pages", .src = "examples/desktop/pages/app.roc" },
     };
     for ([_][]const u8{ "speed", "dev" }) |opt| {
         for (engine_apps) |app| {
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("engine-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
-            for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+            for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
             build_app.has_side_effects = true;
             build_app.step.dependOn(engine_last);
             const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
@@ -551,6 +556,67 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     // zig-out/desktop/<name> and runs it in a window; `desktop-test-window` runs counter,
     // todos and dashboard with scripted input under X11 (and counter once on Wayland).
     addDesktopWindow(b, roc, desktop, target, desktop_optimize);
+
+    // Phase 17 / batch 3C: release path B (a prebuilt host, so `roc build` alone makes
+    // the executable). Used by scripts/package-desktop.sh.
+    addDesktopRelease(b, desktop, target);
+}
+
+/// `desktop-release`: the prebuilt hosts of release path B (DESIGN.md "Batch 3C"), stripped,
+/// ReleaseSafe, compiler_rt bundled: zig-out/desktop-release/headless/libhost.a (no DVUI:
+/// tool mode, tests) and, with -Ddesktop, zig-out/desktop-release/window/{libhost.a,libSDL3.a}
+/// (the window host and the SDL3 it links). scripts/package-desktop.sh puts them with the
+/// C runtime files into the platform's targets/x64glibc/.
+fn addDesktopRelease(b: *std.Build, desktop: bool, target: std.Build.ResolvedTarget) void {
+    const step = b.step("desktop-release", "Release path B: the prebuilt desktop hosts (stripped) in zig-out/desktop-release/ (window host with -Ddesktop); scripts/package-desktop.sh bundles them");
+    const smoke_step = b.step("desktop-release-smoke", "The desktop SDK archive (release path B) unpacked in a fresh folder: roc build of examples with the prebuilt host, runs, window checks (needs -Ddesktop)");
+    if (!desktop) smoke_step.dependOn(&b.addFail("desktop-release-smoke needs the window host: pass -Ddesktop").step);
+    const headless = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/desktop/host/main.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .strip = true,
+    }) });
+    headless.bundle_compiler_rt = true;
+    addTls(b, headless.root_module);
+    step.dependOn(&b.addInstallFileWithDir(headless.getEmittedBin(), .{ .custom = "desktop-release/headless" }, "libhost.a").step);
+    if (!desktop) return;
+    const dvui_dep = b.lazyDependency("dvui", .{
+        .target = target,
+        .optimize = std.builtin.OptimizeMode.ReleaseSafe,
+        .backend = .sdl3,
+        .freetype = false,
+        .@"tree-sitter" = false,
+        .@"tiny-file-dialogs" = false,
+        .accesskit = .off,
+    }) orelse return;
+    const window = b.addLibrary(.{ .linkage = .static, .name = "host-window", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/desktop/host/main_dvui.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .strip = true,
+        .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_sdl3") }},
+    }) });
+    window.bundle_compiler_rt = true;
+    addTls(b, window.root_module);
+    var sdl_lib: ?*std.Build.Step.Compile = null;
+    for (dvui_dep.module("sdl3").link_objects.items) |lo| switch (lo) {
+        .other_step => |cs| sdl_lib = cs,
+        else => {},
+    };
+    const sdl = sdl_lib orelse @panic("DVUI's sdl3 module links no SDL3 library");
+    step.dependOn(&b.addInstallFileWithDir(window.getEmittedBin(), .{ .custom = "desktop-release/window" }, "libhost.a").step);
+    step.dependOn(&b.addInstallFileWithDir(sdl.getEmittedBin(), .{ .custom = "desktop-release/window" }, "libSDL3.a").step);
+    // The phase 17 exit test: the SDK archive, unpacked elsewhere, builds and runs its
+    // examples with `roc build` alone (scripts/package-desktop.sh smoke).
+    const smoke = b.addSystemCommand(&.{ "scripts/package-desktop.sh", "smoke" });
+    smoke.setEnvironmentVariable("SKIP_BUILD", "1");
+    smoke.has_side_effects = true;
+    smoke.stdio = .inherit;
+    smoke.step.dependOn(step);
+    smoke_step.dependOn(&smoke.step);
 }
 
 /// Phase 13: the desktop host's WebSockets (`ws.zig`, `transport.zig`) import the
@@ -582,6 +648,9 @@ fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.Resolved
         .{ .name = "chat", .src = "examples/desktop/chat.roc" },
         .{ .name = "ticker", .src = "examples/desktop/ticker.roc" },
         .{ .name = "wsprobe", .src = "tests/desktop/apps/wsprobe.roc" },
+        // Batch 3C: files, processes, timers, desktop, Io.restrict, max_bytes.
+        .{ .name = "fsprobe", .src = "tests/desktop/apps/fsprobe.roc" },
+        .{ .name = "pureloop", .src = "tests/desktop/apps/pureloop.roc" },
     };
     const run = b.addSystemCommand(&.{ "sh", "tests/desktop/real/run.sh" });
     var last: *std.Build.Step = &host_obj.step;
@@ -589,7 +658,7 @@ fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.Resolved
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("real-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(app.src));
-        for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
         build_app.has_side_effects = true;
         // One Roc build at a time (memory).
         build_app.step.dependOn(last);
@@ -599,7 +668,7 @@ fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.Resolved
         link.addFileArg(host_obj.getEmittedBin());
         link.addFileArg(app_a);
     }
-    for ([_][]const u8{ "run.sh", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "dashboard.txt", "search.txt", "uploads.txt", "checks.txt", "signup.txt", "ws_routes.json", "chat.txt", "ticker.txt", "wsprobe.expected" }) |f|
+    for ([_][]const u8{ "run.sh", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "dashboard.txt", "search.txt", "uploads.txt", "checks.txt", "signup.txt", "ws_routes.json", "chat.txt", "ticker.txt", "wsprobe.expected", "fsprobe.expected" }) |f|
         run.addFileInput(b.path(b.fmt("tests/desktop/real/{s}", .{f})));
     run.addFileInput(b.path("tests/desktop/net/servers.py"));
     run.has_side_effects = true;
@@ -637,6 +706,8 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
         // Phase 13: WebSockets against the scripted peer.
         .{ .name = "chat", .src = "examples/desktop/chat.roc" },
         .{ .name = "ticker", .src = "examples/desktop/ticker.roc" },
+        // Batch 3C: files, a chooser, a child, the clipboard, a watch, timers (simulated).
+        .{ .name = "notes", .src = "examples/desktop/notes.roc" },
     };
     var last: *std.Build.Step = &unit.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {
@@ -644,7 +715,7 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("sched-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
-            for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+            for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
             build_app.has_side_effects = true;
             build_app.step.dependOn(last);
             const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
@@ -676,6 +747,33 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
             }
         }
     }
+    // The cookbook's "Testing a task" (docs/gpu/followups.md 9): its two blocks equal
+    // examples/desktop/lookup.{roc,test.txt}, and the script passes at seeds 0 to 20.
+    {
+        const same = b.addSystemCommand(&.{ "python3", "-I", "scripts/cookbook-files.py", "check" });
+        same.addFileInput(b.path("docs/desktop/COOKBOOK.md"));
+        same.addFileInput(b.path("examples/desktop/lookup.roc"));
+        same.addFileInput(b.path("examples/desktop/lookup.test.txt"));
+        same.has_side_effects = true;
+        same.step.dependOn(last);
+        const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", "sched-lookup-speed.a");
+        build_app.addFileArg(b.path("examples/desktop/lookup.roc"));
+        for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        build_app.has_side_effects = true;
+        build_app.step.dependOn(&same.step);
+        const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+        const exe = link.addOutputFileArg("lookup-speed");
+        link.addFileArg(host_obj.getEmittedBin());
+        link.addFileArg(app_a);
+        const run = b.addSystemCommand(&.{ "timeout", "300" });
+        run.addFileArg(exe);
+        run.addArgs(&.{ "--shp-test", "examples/desktop/lookup.test.txt", "--shp-seeds", "0..20", "--shp-timeout", "60" });
+        run.addFileInput(b.path("examples/desktop/lookup.test.txt"));
+        run.has_side_effects = true;
+        run.stdio = .inherit;
+        last = &run.step;
+    }
     step.dependOn(last);
 }
 
@@ -703,11 +801,15 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
     }) });
     addTls(b, host_lib.root_module);
     const apps = [_]struct { name: []const u8, src: []const u8 }{
+        // Batch 3B: model styles, grid columns, table, canvas, plot, drops, a11y,
+        // reorder, suggestions, toasts, scheme, Tab through a culled list.
+        .{ .name = "extras", .src = "tests/desktop/apps/extras.roc" },
         .{ .name = "counter", .src = "examples/desktop/counter.roc" },
         .{ .name = "todos", .src = "examples/desktop/todos.roc" },
         .{ .name = "signup", .src = "examples/desktop/signup.roc" },
         .{ .name = "lists", .src = "tests/desktop/apps/lists.roc" },
         .{ .name = "gates", .src = "tests/desktop/apps/gates.roc" },
+        .{ .name = "pages", .src = "examples/desktop/pages/app.roc" },
         .{ .name = "textsync", .src = "tests/desktop/apps/textsync.roc" },
         // Phase 9: props, layout and styling; rect and style goldens in tests/desktop/goldens/.
         .{ .name = "layout", .src = "tests/desktop/apps/layout.roc" },
@@ -727,7 +829,7 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("dvui-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
-            for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+            for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
             build_app.has_side_effects = true;
             build_app.step.dependOn(last);
             const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
@@ -807,7 +909,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("test-{s}.a", .{name}));
         build_app.addFileArg(b.path(app_opt));
-        for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
         build_app.has_side_effects = true;
         build_app.step.dependOn(&host_obj.step);
         const cc = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
@@ -857,7 +959,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
             const build_app = bb.addSystemCommand(&.{ r, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", bb.fmt("{s}-{s}.a", .{ tag, a.name }));
             build_app.addFileArg(bb.path(a.src));
-            for ([_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc" }) |f| build_app.addFileInput(bb.path(bb.fmt("platforms/desktop/{s}", .{f})));
+            for (desktop_platform_files) |f| build_app.addFileInput(bb.path(bb.fmt("platforms/desktop/{s}", .{f})));
             build_app.has_side_effects = true;
             // One Roc build at a time (memory), after the host library.
             build_app.step.dependOn(after orelse &lib.step);
@@ -894,6 +996,8 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         .{ .name = "dashboard", .src = "examples/desktop/dashboard.roc" },
         // Batch 2B: a child OS window, theme_auto, fonts (run in DVUI's src/fonts).
         .{ .name = "windows", .src = "tests/desktop/apps/windows.roc" },
+        // Batch 3B: pick, slide, drag, drop through the window driver; the Panes and Data tabs.
+        .{ .name = "widgets", .src = "examples/desktop/widgets.roc" },
     };
     const run = b.addSystemCommand(&.{ "sh", "tests/desktop/window/run.sh" });
     var last: ?*std.Build.Step = null;
@@ -903,7 +1007,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         run.addFileArg(l.exe);
     }
     run.addDirectoryArg(dvui_dep.path("src/fonts"));
-    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch", "windows.txt", "windows-hidpi.txt", "windows.dispatch", "windows-hidpi.dispatch" }) |f|
+    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch", "windows.txt", "windows-hidpi.txt", "windows.dispatch", "windows-hidpi.dispatch", "widgets.txt", "widgets.dispatch" }) |f|
         run.addFileInput(b.path(b.fmt("tests/desktop/window/{s}", .{f})));
     run.addFileInput(b.path("tests/desktop/net/servers.py"));
     run.addFileInput(b.path("tests/desktop/real/routes.json"));

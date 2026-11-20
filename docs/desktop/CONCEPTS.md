@@ -94,15 +94,17 @@ The platform's guarantees (DESIGN.md 5.2), in plain words. The ones you will use
 
 | Use | When |
 |---|---|
-| `Dvui.each(lens, key, item)` | a stored list (a field), items with `==` |
-| `Dvui.each_any(lens, key, item)` | a stored list whose items have no `==` (a function or a `Remote` inside); every item redraws after a write from outside the list |
-| `Lift.each_eq_computed(lens, key, item)` | a list that the lens **computes** (a filter, a sort), items with `==` |
-| `Lift.each_computed(lens, key, item)` | a computed list without `==` |
+| `Dvui.each(lens, key, item)` | a list stored in a field **or** computed by the lens (`Lens.filtered`), items with `==` |
+| `Dvui.each_computed(lens, key, item)` | the same as `Dvui.each`, under the name `Html` and `Lift` use for a computed list |
+| `Dvui.each_any(lens, key, item)` | a stored list whose items have no `==` (a function inside); every item redraws after a write from outside the list |
+| `Dvui.each_policy(lens, key, policy, item)` | the parent checks or revises every write from an item ([parent policies](#parent-policies)) |
 | `Dvui.focus` / `Dvui.focus_any` | a part with or without `==` |
+| `Dvui.focus_policy(lens, policy, view)` | a part whose writes the parent checks or revises |
+| `Dvui.memo(project, view)` | a read-only view of a derived value (a chart, a summary): it redraws only when `project(model)` changed |
 | `Dvui.each_sel(lens, key, sel_lens, item)` | a list with one selected key: a change of selection redraws exactly two items |
 | `Dvui.each_shared`, `each_with`, `focus_shared`, `focus_with` | items that also read shared state ([COOKBOOK.md](COOKBOOK.md#shared-state)) |
 
-**Why `_computed`.** In a plain `each`, an effectful item handler (`on_click_run`, `on_*_with`, a task node in the row) takes its item out of the list while it runs, so the item's write is in place, and then puts the item back. A lens to a stored list keeps that round trip. A lens whose `get` filters does not: a by-key setter loses the item (the app crashes with "use each_computed"), and a positional one reorders hidden items. The `_computed` forms keep the item in place, so any lawful lens round-trips. The cost: such a handler copies the parts of the item that it writes.
+**Filtered lists.** `Dvui.each` keeps every item write in place: an effectful item handler (`on_click_run`, `on_*_with`) and a task node in the row read their item where it is and write it back there. So any lawful lens round-trips, also `Lens.filtered`. (The gate keeps the model from before each write anyway, so taking the item out of the list would save no copy.) `Dvui.each_any` is `Lift.each`: a `Ctx` handler or a task node in its row takes the item out of the list while it starts, so its list must be stored in a field. `Remote` has `==`, so a part that holds one can use the gated forms.
 
 **Signed zero.** `==` says `0.0 == -0.0`, but they print differently. An item that changes only from one to the other keeps its old text. Use `each_any` or `focus_any` where that matters.
 
@@ -128,7 +130,44 @@ A lens is `Lens.new(get, over)`, where `over : s, (a -> a) -> s` changes the par
 | over-over | modifying with `f` then `g` equals modifying once with `\|a\| g(f(a))` | replies and task writes do not compose |
 | in place | `over` gives `f` a part that is unique when `s` is | only speed suffers (copies) |
 
-A field lens, `Lens.new(|m| m.x, |m, f| { ..m, x: f(m.x) })`, keeps them all. Filtered lenses keep get-over for writes that keep the filter true; an item that stops matching leaves the view, as intended. Use them with `_computed`. `Lens.compose(outer, inner)` and `Lens.shared({})` / `Lens.local({})` / `Lens.with_shared` build lenses from lenses.
+A field lens, `Lens.new(|m| m.x, |m, f| { ..m, x: f(m.x) })`, keeps them all. Filtered lenses keep get-over for writes that keep the filter true; an item that stops matching leaves the view, as intended. `Lens.compose(outer, inner)` and `Lens.shared({})` / `Lens.local({})` / `Lens.with_shared` build lenses from lenses. Ready-made lenses:
+
+| Lens | Does |
+|---|---|
+| `Lens.filtered(items, keep, key)` | the items for which `keep(model, item)` is true; a write merges the new visible list back by key (hidden items keep their places, a new item goes after its predecessor). Keys unique |
+| `Lens.find(\|t\| t.id == id)` | `Lens(List(a), Try(a, [Missing]))`: the first matching item, for `focus_try` or `Io.focus` (rule R18: never an index) |
+| `Lens.case(split, wrap)` | `Lens(s, Try(a, [Other]))`: one case of a tag union, for `focus_try` |
+| `lens.put(s, a)` | replace the part (a set) |
+| `Lens.lawful(lens, sample, f)` | the three laws on one sample, for an `expect` |
+| `Lens.map_local(p, f)`, `Lens.map_shared(p, f)` | change one side of a `Lens.Shared` part: `Lens.map_local(p, \|l\| { ..l, note: v })` |
+
+## Parent policies
+
+A child writes only its own part. When the parent must check, revise or route what the child did, give the scope a **policy**: a function of the whole model that runs after every write from inside the child (a handler, a reply, a task write). It runs in place, with no copy.
+
+```roc
+Dvui.focus_policy(card_lens, review, card_view)
+
+review : Model -> Model
+review = |m|
+	if m.card.draft <= 3 {
+		{ ..m, accepted: m.card.draft }                    # accept
+	} else {
+		{ ..m, card: { ..m.card, draft: m.accepted } }     # veto: back to the accepted value
+	}
+```
+
+- **Veto** without a copy: keep the committed value beside the draft, and let the policy reset the draft.
+- **Requests:** the child sets a field of its own part (`open : [None, Open(Str)]`), and the policy routes it to a sibling and clears it.
+- `Dvui.each_policy(lens, key, |key, m| ..., row)` is the list form: the policy gets the key of the item that wrote (also for its removal). It may change other items, so after an item write every kept item is compared.
+
+## Tag-union state
+
+`Dvui.switch_on(|m| page_id(m.page), [HomeId, CountersId, AboutId], page_view)` picks a branch by a value with `==`, so a misspelled case is a type error (a `switch` key string is not checked). A value missing from the list shows nothing. For the state inside a case, `Dvui.focus_try(page_lens.compose(Lens.case(|p| match p { Counters(c) => Is(c), other => Isnt(other) }, |c| Counters(c))), counters_view)`. A tag is not a function value, so `wrap` is `|c| Counters(c)`.
+
+## Components
+
+A component is a type module, `Counter.roc`: `Counter :: [].{ Model, init, actions, a view }`. Its actions are plain named functions (`Counter.inc : Counter.Model -> Counter.Model`), so `expect` tests call them with no view and no host. The parent mounts the view with `Dvui.focus(lens, Counter.ui)` and routes no messages. See `examples/desktop/pages.roc` and `examples/desktop/Counter.roc`. Give the view another name than `view` (it would shadow the app's `view`), and do not give a type alias and a nominal type the same name in one module (the compiler crashes). Name the app's non-trivial handlers too (`add`, `review`) and test them the same way.
 
 ## Handlers that start tasks (`Ctx`)
 

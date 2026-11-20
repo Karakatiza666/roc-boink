@@ -19,7 +19,7 @@ Model : { api : Str, name : Str, email : Str, age : F64, country : Str, agree : 
 
 ## The first argument is the API base URL (tests point it at a local server).
 init! : Str, Ctx(Model) => Model
-init! = |args, _ctx| { api: Args.first_or(args, "https://api.example.com"), name: "", email: "", age: 30, country: "ua", agree: Bool.False, status: "" }
+init! = |args, _ctx| { api: Args.first_or(args, "https://api.example.com"), name: "", email: "", age: 30, country: "ua", agree: False, status: "" }
 
 view : View(Model)
 view =

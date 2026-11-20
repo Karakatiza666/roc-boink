@@ -92,6 +92,7 @@ const std = @import("std");
 const roc = @import("roc.zig");
 const abi = roc.abi;
 const guard = roc.guard;
+const applog = @import("applog.zig");
 const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
 
@@ -195,6 +196,10 @@ var routes: std.ArrayList(Route) = .empty;
 pub var seed_override: ?u64 = null;
 /// `--shp-trace`: the real host's task trace on standard error (as SHP_TRACE=1).
 pub var trace_flag: bool = false;
+/// `--shp-trace=FILE.json` (batch 3C): the real host's trace in Chrome's trace event
+/// format (Perfetto, chrome://tracing): one track per task (its path), a span per task's
+/// life and per wait, the other trace lines as instant events.
+pub var json_trace_path: ?[]const u8 = null;
 
 /// Every request the app made ("METHOD URL"), in order (`expect requests`).
 var request_log: std.ArrayList([]u8) = .empty;
@@ -264,6 +269,9 @@ fn oom() noreturn {
 
 fn note(comptime fmt: []const u8, args: anytype) void {
     if (mode == .real) {
+        // Batch 3C: the crash file's ring and the JSON trace see every event.
+        applog.event(fmt, args);
+        if (json_trace) |_| jsonNote(fmt, args);
         // Wall-clock times are not golden: the trace goes to stderr, on request.
         if (real.trace) std.debug.print("  @{d} " ++ fmt ++ "\n", .{(roc.sched.now() - real.t0) / ms} ++ args);
         return;
@@ -298,6 +306,8 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
     const cmd = w[0];
     // WebSockets (phase 13): `ws ...`, `expect sent ...`, `expect conns N`.
     if (wsCommand(w)) return true;
+    // Batch 3C: files, children, choosers, env, clipboard.
+    if (resCommand(w)) return true;
     if (eq(u8, cmd, "real")) {
         if (w.len != 1) return badUsage("real");
         if (mode != .record) {
@@ -454,7 +464,7 @@ var real: Real = .{};
 
 /// A task waiting for an IO completion (at most one wait per task).
 const Pending = struct {
-    kind: enum { http, stdin, ws_connect, ws_receive },
+    kind: enum { http, stdin, ws_connect, ws_receive, job, watch, proc_read, proc_wait, chooser },
     /// The HTTP op (`Http.submit`), to cancel it; the connection of a WebSocket wait.
     op: u64 = 0,
     /// The wait token (`sched.beginWait`).
@@ -480,6 +490,14 @@ pub fn enableReal(t: *tree_mod.Tree) void {
     real = .{};
     real.t0 = roc.sched.now();
     real.trace = envFlag("SHP_TRACE") or trace_flag;
+    // Batch 3C: the log file, the crash file, the JSON trace.
+    applog.open();
+    applog.dump_tasks = &dumpTasks;
+    guard.on_fatal = &applog.crash;
+    jsonTraceOpen();
+    real.check_law = check_wanted;
+    // The pure-loop stop, in check runs only (guard.zig).
+    if (check_wanted) guard.startPureLoopStop(5);
     real.efd = completion.EventFd.init() catch guard.fatal("eventfd failed");
     real.queue = completion.Queue.init(gpa, window_waker orelse real.efd.waker());
     sched.init(gpa, .{});
@@ -505,8 +523,11 @@ pub fn enableReal(t: *tree_mod.Tree) void {
 
 /// `--run`: the render law after every turn.
 pub fn setCheckLaw(on: bool) void {
+    // Kept across `enableReal` (which resets `real`; both hosts call this first).
+    check_wanted = on;
     real.check_law = on;
 }
+var check_wanted = false;
 
 /// The code of `io.exit!`, if it was called.
 pub fn exitCode() ?u8 {
@@ -684,6 +705,12 @@ fn shutdownReal() bool {
 fn stopIo() void {
     // The WebSocket IO threads first (they use the HTTP client's `Io`).
     stopWs();
+    // Batch 3C: children killed, the job pool and the watch thread joined.
+    stopRes();
+    jsonTraceClose();
+    guard.stopPureLoopStop();
+    guard.on_fatal = null;
+    applog.close();
     if (real.stdio) |s| {
         s.deinit();
         gpa.destroy(s);
@@ -751,6 +778,7 @@ fn awaitCompletion(i: *Info) ?*completion.Completion {
         }
         if (p.kind == .http) if (real.http) |h| h.cancel(p.op);
         if (p.kind == .ws_connect) wsAbort(p.op);
+        if (p.kind == .job) if (pool) |pl| pl.cancel(p.op);
         return null;
     }
     const c = p.done orelse {
@@ -938,6 +966,7 @@ pub fn deinit() void {
     parked.deinit(gpa);
     defer_anchors.deinit(gpa);
     deinitWs();
+    deinitRes();
     trace.deinit(gpa);
     failure.deinit(gpa);
     mode = .record;
@@ -1072,6 +1101,18 @@ fn snapOf(bh: u32) ?*Snap {
     return null;
 }
 
+/// The `id` attribute of the nearest element around subscription `index` of `block`
+/// (the task node itself has none), for task paths: `#search load roc`.
+fn nearestId(block: u32, index: u32) ?[]const u8 {
+    const t = tree orelse return null;
+    const rec = t.subs.get(@as(u64, block) << 32 | index) orelse return null;
+    var h = t.node(rec.node).parent;
+    while (h != NONE and h != 0) : (h = t.node(h).parent) {
+        if (t.attrOf(h, "id")) |id| if (id.len > 0) return id;
+    }
+    return null;
+}
+
 /// Start a task (`Host.start!`). Takes the key and the box.
 pub fn startTask(block: u32, key: []const u8, box: Callable) void {
     var owner: Owner = .{ .block = 0, .sub = NONE };
@@ -1079,6 +1120,8 @@ pub fn startTask(block: u32, key: []const u8, box: Callable) void {
     if (E.ACT) |a| {
         owner = .{ .block = a.block, .sub = if (a.sub) a.index else NONE };
         if (a.sub) {
+            // Batch 3C: named by the nearest `Dvui.id` around the task node.
+            if (nearestId(a.block, a.index)) |id| path.print(gpa, "#{s} ", .{id}) catch oom();
             const p = std.mem.trim(u8, a.event, " ");
             path.appendSlice(gpa, if (p.len == 0) "task" else p) catch oom();
         } else path.print(gpa, "on {s}", .{a.event}) catch oom();
@@ -1120,6 +1163,7 @@ pub fn startTask(block: u32, key: []const u8, box: Callable) void {
     i.id = sched.spawnDetached(.{ .unit = box }, i);
     sched.get(i.id).?.label = i.serial;
     note("t{d} start [{s}]{s}{s}", .{ i.serial, i.path, if (key.len > 0) " key " else "", key });
+    jsonStart(i);
     if (key.len > 0) enterKey(i, key);
 }
 
@@ -1163,6 +1207,7 @@ pub fn spawnChild(box: Callable) u64 {
     i.id = sched.spawnInfo(.{ .thunk = box }, i);
     sched.get(i.id).?.label = i.serial;
     note("t{d} start [{s}]", .{ i.serial, i.path });
+    jsonStart(i);
     return i.id;
 }
 
@@ -1247,12 +1292,14 @@ fn rememberAnchor(block: u32) void {
 fn onEnd(t: *S.Task) void {
     const i = infoOf(t);
     t.info = null;
+    if (json_trace != null) jsonEvent("E", i.serial, "task", 0, if (t.state == .crashed) "crashed" else if (i.canceled) "canceled" else "end");
     counts.ended += 1;
     // A task abandoned in an IO wait (a crash of a child, R14): its wait goes.
     if (pending.fetchRemove(t.id)) |kv| {
         if (kv.value.done) |c| real.queue.destroy(c);
         if (kv.value.kind == .http) if (real.http) |h| h.cancel(kv.value.op);
         if (kv.value.kind == .ws_connect) wsAbort(kv.value.op);
+        if (kv.value.kind == .job) if (pool) |pl| pl.cancel(kv.value.op);
     }
     if (t.state == .crashed) {
         const msg: []const u8 = switch (t.why orelse .crash) {
@@ -1261,6 +1308,7 @@ fn onEnd(t: *S.Task) void {
             .no_stack => "no stack",
             .watchdog => "canceled, it did not end in time (R15)",
             .child_crashed => "a child crashed",
+            .pure_loop => "ran 5 s without a host call (a pure loop; the --shp-check stop)",
         };
         switch (t.why orelse .crash) {
             .watchdog => note("t{d} abandoned (watchdog)", .{i.serial}),
@@ -1268,12 +1316,17 @@ fn onEnd(t: *S.Task) void {
             else => note("t{d} crashed: {s}", .{ i.serial, msg }),
         }
         // R14: one log line with the path, the message and the live-allocation count.
-        if (t.why != .child_crashed) std.debug.print("[host] task {s} [{s}]: {s} (live allocations {d})\n", .{
-            if (t.why == .watchdog) "abandoned by the watchdog" else "crashed",
-            i.path,
-            msg,
-            roc.live,
-        });
+        if (t.why != .child_crashed) {
+            var lbuf: [1024]u8 = undefined;
+            const l = std.fmt.bufPrint(&lbuf, "[host] task {s} [{s}]: {s} (live allocations {d})", .{
+                if (t.why == .watchdog) "abandoned by the watchdog" else "crashed",
+                i.path,
+                msg,
+                roc.live,
+            }) catch "[host] task crashed";
+            std.debug.print("{s}\n", .{l});
+            applog.line(l);
+        }
     } else note("t{d} {s}", .{ i.serial, if (i.canceled) "end (canceled)" else "end" });
     if (i.key) |k| {
         if (findKey(i.anchor, k)) |n| if (keys.items[n].id == i.id) {
@@ -1420,10 +1473,33 @@ fn waitStatus(ok: bool) Answer {
 
 /// `Host.call!` (5.3). Borrows the arguments; a kind that waits releases them first.
 pub fn call(kind: u32, num: u64, a: *Args) Answer {
+    // Batch 3C: a span per wait in the JSON trace.
+    if (json_trace != null and waitingKind(kind)) if (currentInfo()) |i| {
+        const sn = i.serial;
+        jsonEvent("B", sn, "wait", kind, "");
+        const r = callInner(kind, num, a);
+        jsonEvent("E", sn, "wait", kind, "");
+        return r;
+    };
+    return callInner(kind, num, a);
+}
+
+fn waitingKind(kind: u32) bool {
+    return switch (kind) {
+        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55 => true,
+        else => false,
+    };
+}
+
+fn callInner(kind: u32, num: u64, a: *Args) Answer {
     if (kind == 0) return answer(0, 0, "", "");
     if (mode == .record) guard.fatal("Host.call! with no scheduler running (a script needs `sim`)");
     if (kind == 5) return answer(200, if (mode == .real) wallMs() else vnow / ms, "", "");
     if (kind == 16) return digest(a.text(), a.body());
+    // Batch 3C: the monotonic clock, the network probe, environment variables.
+    if (kind == 18) return answer(200, if (mode == .real) roc.sched.now() / ms else vnow / ms, "", "");
+    if (kind == 19) return answer(200, 0, "", "");
+    if (kind == 47) return if (envValue(a.text())) |v| answer(200, 0, v, "") else answer(7, 0, "", "");
     const i = currentInfo() orelse {
         // Off a task: only the kinds that never wait.
         switch (kind) {
@@ -1487,6 +1563,7 @@ pub fn call(kind: u32, num: u64, a: *Args) Answer {
                 const line = std.fmt.allocPrint(gpa, "task failed [{s}]: {s}", .{ i.path, a.text() }) catch oom();
                 defer gpa.free(line);
                 printReal(.stderr, line);
+                applog.line(line);
             }
             return answer(200, 0, "", "");
         },
@@ -1494,6 +1571,7 @@ pub fn call(kind: u32, num: u64, a: *Args) Answer {
             if (!i.canceled) requestExit(@truncate(num));
             return answer(200, 0, "", "");
         },
+        30...41, 45, 46, 50...56 => return resCall(i, kind, num, a),
         17 => {
             if (i.canceled) return answer(200, 0, "", "");
             note("t{d} take key {s}", .{ i.serial, a.text() });
@@ -1535,7 +1613,10 @@ fn busyCheck(i: *Info, turn0: u64) void {
     if (i.busy_turns == BUSY_TURNS and !i.busy_named) {
         i.busy_named = true;
         note("t{d} busy: {d} turns of a write then yield! and no other wait (a when! whose write keeps its own condition true?)", .{ i.serial, BUSY_TURNS });
-        std.debug.print("[host] busy task [{s}]: a when! whose write keeps its own condition true runs one turn per frame\n", .{i.path});
+        var lbuf: [1024]u8 = undefined;
+        const l = std.fmt.bufPrint(&lbuf, "[host] busy task [{s}]: a when! whose write keeps its own condition true runs one turn per frame", .{i.path}) catch "[host] busy task";
+        std.debug.print("{s}\n", .{l});
+        applog.line(l);
     }
 }
 
@@ -1683,6 +1764,8 @@ fn freeSimConn(c: *SimConn) void {
 
 /// A scope ended (`sched.release_conn`): Close 1001 (R6, 5.1).
 fn releaseConn(t: *S.Task, id: u64) void {
+    // Batch 3C: watches and spawned children are scope-owned the same way.
+    if (id & TAG_MASK != 0) return releaseRes(t, id);
     conns_held -|= 1;
     if (mode == .real) {
         note("t{d} ws c{d} release (scope end)", .{ t.label, id });
@@ -2151,4 +2234,922 @@ fn wsReceiveSim(i: *Info, id: u64, within: ?u64) Answer {
             return waitStatus(false);
         }
     }
+}
+
+// ---------------------------------------------------------------- files, processes, timers, desktop (batch 3C)
+//
+// `Io.call!` kinds 18, 19, 30 to 47 and 50 to 56 (DESIGN.md 5.3, "Batch 3C"):
+//
+//   18 monotonic ms (`num`; the virtual clock in the simulation)   19 network probe (200;
+//   `Io.restrict` denies it, so `WebSocket.connect!` honours a restriction)
+//   30 read `text` path (`num` max bytes, 0: 256 MiB) -> body     31 atomic write `text` path, body
+//   32 list `text` dir -> body `KIND\tSIZE\tMTIME_MS\tNAME\n`...   33 watch `text` path -> `num` id (owned by
+//   the current scope)   34 next change of watch `num` -> text `KIND\tNAME` (c, m, r; o overflow)
+//   35 chooser: `num` 0 open, 1 save, 2 directory; text `title\0default\0label\0ext,ext\0...`
+//   -> 200 text path, 7 dismissed   36 the app's data directory (created)   37 delete `text`
+//   38 make directory `text` (with its parents)
+//   40 clipboard text -> 200 text, 7 empty   41 set clipboard `text`
+//   45 open `text` in its default app (`xdg-open`)   46 notify `text` = `title\0body` (`notify-send`)
+//   47 environment variable `text` -> 200 text, 7 not set
+//   50 run: text `cwd\0program\0arg\0...`, body stdin, `num` max output -> body stdout ++ stderr,
+//   `num` = exit code (low 32 bits) | stdout length << 32   51 spawn (as 50, no stdin) -> `num` id
+//   (owned by the current scope)   52 read a stdout line of `num` -> body, 0 end   53 write body to
+//   `num`'s stdin   54 close `num`'s stdin   55 wait for `num`'s exit -> `num` code   56 kill `num`
+//
+// Statuses: 200 done, 2 canceled, 4 not found (`text`), 5 denied, 6 failed (`text`), 7 empty
+// or dismissed, 8 too large. Every wait is a cancellation point and releases the call's Roc
+// arguments first. Real host: files and `run!` on `jobs.zig`'s pool, watches on `watch.zig`'s
+// thread, spawned children pumped by a pool job; a canceled `run!` kills its child (SIGTERM,
+// SIGKILL after 2 s). A watch or a spawned child belongs to the innermost scope of the task
+// that made it (released at the scope's end like a WebSocket: the watch is removed, the child
+// killed). Simulation: a virtual file system and scripted children (script lines below).
+//
+//     file PATH "content" | file PATH none     the virtual file system, before or after `sim` (a change wakes watches)
+//     expect file PATH "content" | none        what the app wrote
+//     process PROGRAM CODE "stdout" [MS]       `run!`/`spawn!` of PROGRAM: exits with CODE after MS
+//                                              (each run takes the next rule; the last one stays)
+//     chooser "PATH" | chooser dismiss         the next file chooser's answer
+//     env NAME "value"                         an environment variable (both hosts)
+//     clipboard "text" | expect clipboard "text"
+//
+// The real host's chooser is the window's (`os_hooks.choose`, SDL3's file dialogs); headless,
+// `SHP_CHOOSER` answers (a path, or `dismiss`). The clipboard is SDL's in a window, else a host
+// buffer.
+
+const jobs_mod = @import("jobs.zig");
+const watch_mod = @import("watch.zig");
+
+/// Desktop services the window host provides (`oshooks_sdl.zig`); null: the headless ones.
+pub const OsHooks = struct {
+    /// The clipboard's text (owned by the caller, `gpa`), or null when empty.
+    clipboard_get: ?*const fn () ?[]u8 = null,
+    clipboard_set: ?*const fn (text: [:0]const u8) void = null,
+    /// Show a file chooser; its answer is a completion to `waiter` (200 text path, 7 dismissed).
+    /// False when no chooser could be shown.
+    choose: ?*const fn (queue: *completion.Queue, waiter: completion.Waiter, what: u64, spec: []const u8) bool = null,
+};
+pub var os_hooks: OsHooks = .{};
+
+const TAG_WATCH: u64 = 1 << 62;
+const TAG_PROC: u64 = 1 << 61;
+const TAG_MASK: u64 = TAG_WATCH | TAG_PROC;
+
+var res_next: u64 = 1;
+var pool: ?*jobs_mod.Pool = null;
+var watcher: ?*watch_mod.Watcher = null;
+var procs: std.ArrayList(*jobs_mod.Proc) = .empty;
+/// The headless clipboard (and the simulation's).
+var clip: std.ArrayList(u8) = .empty;
+/// `env NAME "value"` lines (both hosts; over the process environment).
+const EnvVar = struct { name: []u8, value: []u8 };
+var env_vars: std.ArrayList(EnvVar) = .empty;
+/// Simulation: the virtual file system, children, choosers, watches.
+const SimFile = struct { path: []u8, data: []u8 };
+var sim_files: std.ArrayList(SimFile) = .empty;
+const SimProc = struct { program: []u8, code: i32, out: []u8, delay_ms: u64, used: bool = false };
+var sim_procs: std.ArrayList(SimProc) = .empty;
+var sim_choosers: std.ArrayList(?[]u8) = .empty;
+const SimWatch = struct { id: u64, path: []u8, dir: bool, changes: std.ArrayList(watch_mod.Change) = .empty, waiter: ?Waker = null };
+var sim_watches: std.ArrayList(*SimWatch) = .empty;
+/// A spawned child in the simulation: its lines, then its exit at `exit_at` (virtual ns).
+const SimSpawn = struct { id: u64, lines: std.ArrayList([]u8) = .empty, exit_at: u64, code: i32, killed: bool = false, waiters: std.ArrayList(Waker) = .empty };
+var sim_spawns: std.ArrayList(*SimSpawn) = .empty;
+
+fn poolOf() !*jobs_mod.Pool {
+    if (pool) |p| return p;
+    const p = try gpa.create(jobs_mod.Pool);
+    p.init(gpa, &real.queue);
+    pool = p;
+    return p;
+}
+
+fn watcherOf() !*watch_mod.Watcher {
+    if (watcher) |w| return w;
+    const w = try gpa.create(watch_mod.Watcher);
+    errdefer gpa.destroy(w);
+    try w.init(gpa, &real.queue);
+    watcher = w;
+    return w;
+}
+
+/// Stop the pool, the watcher and the children (from `stopIo`, after every task ended).
+fn stopRes() void {
+    for (procs.items) |pr| pr.release();
+    procs.clearRetainingCapacity();
+    if (pool) |p| {
+        p.deinit();
+        gpa.destroy(p);
+        pool = null;
+    }
+    if (watcher) |w| {
+        w.deinit();
+        gpa.destroy(w);
+        watcher = null;
+    }
+}
+
+fn deinitRes() void {
+    procs.deinit(gpa);
+    clip.deinit(gpa);
+    for (env_vars.items) |e| {
+        gpa.free(e.name);
+        gpa.free(e.value);
+    }
+    env_vars.deinit(gpa);
+    for (sim_files.items) |f| {
+        gpa.free(f.path);
+        gpa.free(f.data);
+    }
+    sim_files.deinit(gpa);
+    for (sim_procs.items) |p| {
+        gpa.free(p.program);
+        gpa.free(p.out);
+    }
+    sim_procs.deinit(gpa);
+    for (sim_choosers.items) |c| if (c) |s| gpa.free(s);
+    sim_choosers.deinit(gpa);
+    for (sim_watches.items) |w| freeSimWatch(w);
+    sim_watches.deinit(gpa);
+    for (sim_spawns.items) |s| freeSimSpawn(s);
+    sim_spawns.deinit(gpa);
+}
+
+fn freeSimWatch(w: *SimWatch) void {
+    for (w.changes.items) |c| gpa.free(c.name);
+    w.changes.deinit(gpa);
+    gpa.free(w.path);
+    gpa.destroy(w);
+}
+
+fn freeSimSpawn(s: *SimSpawn) void {
+    for (s.lines.items) |l| gpa.free(l);
+    s.lines.deinit(gpa);
+    s.waiters.deinit(gpa);
+    gpa.destroy(s);
+}
+
+/// A scope released a watch or a child (`releaseConn` for the tagged ids).
+fn releaseRes(t: *S.Task, id: u64) void {
+    if (id & TAG_WATCH != 0) {
+        note("t{d} watch w{d} released (scope end)", .{ t.label, id & ~TAG_MASK });
+        if (mode == .real) {
+            if (watcher) |w| w.remove(id);
+        } else for (sim_watches.items, 0..) |w, n| if (w.id == id) {
+            if (w.waiter) |wk| sched.wakeIf(wk.id, wk.seq);
+            _ = sim_watches.swapRemove(n);
+            freeSimWatch(w);
+            break;
+        };
+    } else {
+        note("t{d} process p{d} released (scope end)", .{ t.label, id & ~TAG_MASK });
+        if (mode == .real) {
+            for (procs.items, 0..) |pr, n| if (pr.id == id) {
+                _ = procs.swapRemove(n);
+                pr.release();
+                break;
+            };
+        } else for (sim_spawns.items, 0..) |s, n| if (s.id == id) {
+            for (s.waiters.items) |wk| sched.wakeIf(wk.id, wk.seq);
+            _ = sim_spawns.swapRemove(n);
+            freeSimSpawn(s);
+            break;
+        };
+    }
+    // Waits of other tasks on this id (a handle kept in the model) ask again and end.
+    var it = pending.iterator();
+    while (it.next()) |e| if ((e.value_ptr.kind == .watch or e.value_ptr.kind == .proc_read or e.value_ptr.kind == .proc_wait) and e.value_ptr.op == id) sched.wakeIf(e.key_ptr.*, e.value_ptr.seq);
+}
+
+/// The value of an environment variable: `env` lines first, then the process's.
+fn envValue(name: []const u8) ?[]const u8 {
+    for (env_vars.items) |e| if (std.mem.eql(u8, e.name, name)) return e.value;
+    if (mode == .sim) return null;
+    var buf: [256]u8 = undefined;
+    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch return null;
+    return if (std.c.getenv(z.ptr)) |v| std.mem.span(v) else null;
+}
+
+/// `$XDG_DATA_HOME/<app>` (or `~/.local/share/<app>`); `<app>` is `SHP_APP_NAME` or the
+/// executable's name.
+fn dataDir(buf: []u8) ![]const u8 {
+    if (mode == .sim) return "/sim/data";
+    var nbuf: [256]u8 = undefined;
+    const app = if (envValue("SHP_APP_NAME")) |n| n else blk: {
+        const n = linux.readlink("/proc/self/exe", &nbuf, nbuf.len);
+        if (linux.errno(n) != .SUCCESS) break :blk "shpadoinkle-app";
+        const full = nbuf[0..n];
+        break :blk full[(std.mem.lastIndexOfScalar(u8, full, '/') orelse 0) + 1 ..];
+    };
+    const dir = if (envValue("XDG_DATA_HOME")) |x| try std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app }, 0) else if (envValue("HOME")) |h| try std.fmt.bufPrintSentinel(buf, "{s}/.local/share/{s}", .{ h, app }, 0) else return error.NoHome;
+    if (jobs_mod.mkdirAll(dir)) |_| return error.CannotCreate;
+    return dir;
+}
+
+const linux = std.os.linux;
+
+/// Fields of a `\0`-separated argument text.
+fn fields(text: []const u8, buf: [][]const u8) [][]const u8 {
+    var n: usize = 0;
+    var it = std.mem.splitScalar(u8, text, 0);
+    while (it.next()) |f| {
+        if (n == buf.len) break;
+        buf[n] = f;
+        n += 1;
+    }
+    return buf[0..n];
+}
+
+fn resCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
+    return switch (kind) {
+        30, 31, 32, 37, 38 => fileCall(i, kind, num, a),
+        33 => watchOpen(i, a),
+        34 => watchNext(i, num, a),
+        35 => chooser(i, num, a),
+        36 => blk: {
+            var buf: [4096]u8 = undefined;
+            const d = dataDir(&buf) catch |e| break :blk answer(6, 0, @errorName(e), "");
+            break :blk answer(200, 0, d, "");
+        },
+        40 => blk: {
+            if (mode == .real) if (os_hooks.clipboard_get) |g| {
+                const t = g() orelse break :blk answer(7, 0, "", "");
+                defer gpa.free(t);
+                break :blk answer(200, 0, t, "");
+            };
+            break :blk if (clip.items.len == 0) answer(7, 0, "", "") else answer(200, 0, clip.items, "");
+        },
+        41 => blk: {
+            if (i.canceled) break :blk answer(200, 0, "", "");
+            note("t{d} clipboard set", .{i.serial});
+            if (mode == .real) if (os_hooks.clipboard_set) |s| {
+                const z = gpa.dupeSentinel(u8, a.text(), 0) catch oom();
+                defer gpa.free(z);
+                s(z);
+                break :blk answer(200, 0, "", "");
+            };
+            clip.clearRetainingCapacity();
+            clip.appendSlice(gpa, a.text()) catch oom();
+            break :blk answer(200, 0, "", "");
+        },
+        45, 46 => launch(i, kind, a),
+        47 => if (envValue(a.text())) |v| answer(200, 0, v, "") else answer(7, 0, "", ""),
+        50 => runCall(i, num, a),
+        51 => spawnCall(i, a),
+        52, 55 => procWait(i, kind, num, a),
+        53, 54, 56 => procCtl(i, kind, num, a),
+        else => answer(0, 0, "unknown host operation", ""),
+    };
+}
+
+/// Submit a job and wait for its completion (real host). Takes the job; releases `a`.
+fn jobWait(i: *Info, j: *jobs_mod.Job, a: *Args, what: []const u8) Answer {
+    a.release();
+    const p = poolOf() catch |e| {
+        gpa.destroy(j);
+        return answer(6, 0, @errorName(e), "");
+    };
+    if (j.kind == .run) {
+        const efd = linux.eventfd(0, linux.EFD.CLOEXEC | linux.EFD.NONBLOCK);
+        if (linux.errno(efd) == .SUCCESS) j.wake_fd = @intCast(efd);
+    }
+    const seq = sched.beginWait() orelse {
+        p.freeJob(j);
+        return waitStatus(false);
+    };
+    j.waiter = .{ .task = i.id, .seq = seq };
+    const id = p.submit(j) catch |e| {
+        p.freeJob(j);
+        return answer(6, 0, @errorName(e), "");
+    };
+    pending.put(gpa, i.id, .{ .kind = .job, .op = id, .seq = seq }) catch oom();
+    const c = awaitCompletion(i) orelse {
+        note("t{d} {s}: canceled", .{ i.serial, what });
+        return waitStatus(false);
+    };
+    defer real.queue.destroy(c);
+    note("t{d} {s}: {d}", .{ i.serial, what, c.status });
+    return answer(c.status, c.num, c.text, c.body);
+}
+
+fn newJob(kind: jobs_mod.Kind, path: []const u8, body: []const u8, max: u64) *jobs_mod.Job {
+    const j = gpa.create(jobs_mod.Job) catch oom();
+    j.* = .{ .waiter = .{ .task = 0, .seq = 0 }, .kind = kind, .max = max };
+    if (path.len > 0) j.path = gpa.dupeSentinel(u8, path, 0) catch oom();
+    if (body.len > 0) j.body = gpa.dupe(u8, body) catch oom();
+    return j;
+}
+
+fn simFile(path: []const u8) ?*SimFile {
+    for (sim_files.items) |*f| if (std.mem.eql(u8, f.path, path)) return f;
+    return null;
+}
+
+/// Simulation: a file changed (`c` created, `m` modified, `r` removed): wake the watches.
+fn simChanged(path: []const u8, kind: u8) void {
+    for (sim_watches.items) |w| {
+        const name: ?[]const u8 = if (w.dir) blk: {
+            if (path.len > w.path.len and std.mem.startsWith(u8, path, w.path) and path[w.path.len] == '/' and std.mem.indexOfScalar(u8, path[w.path.len + 1 ..], '/') == null) break :blk path[w.path.len + 1 ..];
+            break :blk null;
+        } else if (std.mem.eql(u8, path, w.path)) path[(std.mem.lastIndexOfScalar(u8, path, '/') orelse 0) + @intFromBool(std.mem.indexOfScalar(u8, path, '/') != null) ..] else null;
+        const nm = name orelse continue;
+        w.changes.append(gpa, .{ .kind = kind, .name = gpa.dupe(u8, nm) catch oom() }) catch oom();
+        if (w.waiter) |wk| {
+            w.waiter = null;
+            sched.wakeIf(wk.id, wk.seq);
+        }
+    }
+}
+
+fn simSetFile(path: []const u8, data: ?[]const u8) void {
+    if (simFile(path)) |f| {
+        if (data) |d| {
+            gpa.free(f.data);
+            f.data = gpa.dupe(u8, d) catch oom();
+            simChanged(path, 'm');
+        } else {
+            gpa.free(f.path);
+            gpa.free(f.data);
+            const n = (@intFromPtr(f) - @intFromPtr(sim_files.items.ptr)) / @sizeOf(SimFile);
+            _ = sim_files.orderedRemove(n);
+            simChanged(path, 'r');
+        }
+    } else if (data) |d| {
+        sim_files.append(gpa, .{ .path = gpa.dupe(u8, path) catch oom(), .data = gpa.dupe(u8, d) catch oom() }) catch oom();
+        simChanged(path, 'c');
+    }
+}
+
+/// Kinds 30, 31, 32, 37, 38.
+fn fileCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
+    const what: []const u8 = switch (kind) {
+        30 => "read",
+        31 => "write",
+        32 => "list",
+        37 => "delete",
+        else => "mkdir",
+    };
+    if (mode == .real) {
+        note("t{d} file {s} {s}", .{ i.serial, what, a.text() });
+        if (i.canceled) {
+            a.release();
+            return canceledAnswer();
+        }
+        const jk: jobs_mod.Kind = switch (kind) {
+            30 => .read,
+            31 => .write,
+            32 => .list,
+            37 => .delete,
+            else => .mkdir,
+        };
+        return jobWait(i, newJob(jk, a.text(), if (kind == 31) a.body() else "", num), a, what);
+    }
+    // Simulation: the virtual file system, answered after 0 virtual ms (a cancellation point).
+    const path = gpa.dupe(u8, a.text()) catch oom();
+    defer gpa.free(path);
+    const body = gpa.dupe(u8, a.body()) catch oom();
+    defer gpa.free(body);
+    a.release();
+    note("t{d} file {s} {s}", .{ i.serial, what, path });
+    if (!sched.sleepFor(0)) {
+        note("t{d} file {s}: canceled", .{ i.serial, what });
+        return waitStatus(false);
+    }
+    switch (kind) {
+        30 => {
+            const f = simFile(path) orelse return answer(4, 0, path, "");
+            if (num != 0 and f.data.len > num) return answer(8, num, "", "");
+            return answer(200, f.data.len, "", f.data);
+        },
+        31 => {
+            simSetFile(path, body);
+            return answer(200, body.len, "", "");
+        },
+        32 => {
+            var out: std.ArrayList(u8) = .empty;
+            defer out.deinit(gpa);
+            var names: std.ArrayList([]const u8) = .empty;
+            defer names.deinit(gpa);
+            for (sim_files.items) |f| {
+                if (f.path.len > path.len and std.mem.startsWith(u8, f.path, path) and f.path[path.len] == '/') {
+                    const rest = f.path[path.len + 1 ..];
+                    const top = rest[0 .. std.mem.indexOfScalar(u8, rest, '/') orelse rest.len];
+                    var seen = false;
+                    for (names.items) |nm| if (std.mem.eql(u8, nm, top)) {
+                        seen = true;
+                    };
+                    if (!seen) names.append(gpa, top) catch oom();
+                }
+            }
+            if (names.items.len == 0) return answer(4, 0, path, "");
+            std.mem.sort([]const u8, names.items, {}, struct {
+                fn lt(_: void, x: []const u8, y: []const u8) bool {
+                    return std.mem.order(u8, x, y) == .lt;
+                }
+            }.lt);
+            for (names.items) |nm| {
+                var full_buf: [4096]u8 = undefined;
+                const full = std.fmt.bufPrint(&full_buf, "{s}/{s}", .{ path, nm }) catch nm;
+                if (simFile(full)) |f| out.print(gpa, "f\t{d}\t0\t{s}\n", .{ f.data.len, nm }) catch oom() else out.print(gpa, "d\t0\t0\t{s}\n", .{nm}) catch oom();
+            }
+            return answer(200, names.items.len, "", out.items);
+        },
+        37 => {
+            if (simFile(path) == null) return answer(4, 0, path, "");
+            simSetFile(path, null);
+            return answer(200, 0, "", "");
+        },
+        else => return answer(200, 0, "", ""),
+    }
+}
+
+/// Kind 33: watch a path; the watch belongs to the innermost scope of the task.
+fn watchOpen(i: *Info, a: *Args) Answer {
+    if (i.canceled) return answer(2, 0, "", "");
+    const id = TAG_WATCH | res_next;
+    res_next += 1;
+    if (mode == .real) {
+        const w = watcherOf() catch |e| return answer(6, 0, @errorName(e), "");
+        const z = gpa.dupeSentinel(u8, a.text(), 0) catch oom();
+        defer gpa.free(z);
+        if (w.add(id, z)) |e| return answer(switch (e) {
+            .NOENT, .NOTDIR => 4,
+            .ACCES, .PERM => 5,
+            else => 6,
+        }, 0, if (e == .NOENT or e == .ACCES) a.text() else @tagName(e), "");
+    } else {
+        const p = a.text();
+        const is_dir = simFile(p) == null;
+        if (is_dir) {
+            var any = false;
+            for (sim_files.items) |f| if (f.path.len > p.len and std.mem.startsWith(u8, f.path, p) and f.path[p.len] == '/') {
+                any = true;
+            };
+            if (!any) return answer(4, 0, p, "");
+        }
+        const w = gpa.create(SimWatch) catch oom();
+        w.* = .{ .id = id, .path = gpa.dupe(u8, p) catch oom(), .dir = is_dir };
+        sim_watches.append(gpa, w) catch oom();
+    }
+    sched.addConn(id);
+    note("t{d} watch w{d} {s}", .{ i.serial, id & ~TAG_MASK, a.text() });
+    return answer(200, id, "", "");
+}
+
+fn changeAnswer(c: watch_mod.Change) Answer {
+    var buf: [4200]u8 = undefined;
+    const t = std.fmt.bufPrint(&buf, "{c}\t{s}", .{ c.kind, c.name }) catch "o\t";
+    return answer(200, 0, t, "");
+}
+
+/// Kind 34: the next change of watch `id` (a receive-type wait).
+fn watchNext(i: *Info, id: u64, a: *Args) Answer {
+    a.release();
+    if (mode == .sim) {
+        while (true) {
+            var w: ?*SimWatch = null;
+            for (sim_watches.items) |x| if (x.id == id) {
+                w = x;
+            };
+            const sw = w orelse return answer(3, 0, "", "");
+            if (sw.changes.items.len > 0) {
+                const c = sw.changes.orderedRemove(0);
+                defer gpa.free(c.name);
+                note("t{d} watch w{d}: {c} {s}", .{ i.serial, id & ~TAG_MASK, c.kind, c.name });
+                return changeAnswer(c);
+            }
+            const seq = sched.beginWait() orelse return waitStatus(false);
+            sw.waiter = .{ .id = i.id, .seq = seq };
+            note("t{d} watch w{d}: wait", .{ i.serial, id & ~TAG_MASK });
+            if (!sched.endWait()) {
+                for (sim_watches.items) |x| if (x.id == id) {
+                    x.waiter = null;
+                };
+                note("t{d} watch w{d}: canceled", .{ i.serial, id & ~TAG_MASK });
+                return waitStatus(false);
+            }
+        }
+    }
+    const w = watcher orelse return answer(3, 0, "", "");
+    while (true) {
+        const seq = sched.beginWait() orelse return waitStatus(false);
+        switch (w.next(id, .{ .task = i.id, .seq = seq })) {
+            .change => |c| {
+                defer gpa.free(c.name);
+                note("t{d} watch w{d}: {c} {s}", .{ i.serial, id & ~TAG_MASK, c.kind, c.name });
+                return changeAnswer(c);
+            },
+            .overflow => return answer(200, 0, "o\t", ""),
+            .gone => return answer(3, 0, "", ""),
+            .wait => {},
+        }
+        pending.put(gpa, i.id, .{ .kind = .watch, .op = id, .seq = seq }) catch oom();
+        const ok = sched.endWait();
+        const p = pending.fetchRemove(i.id).?.value;
+        if (p.done) |c| real.queue.destroy(c);
+        if (!ok) {
+            w.dropWaiter(id);
+            return waitStatus(false);
+        }
+    }
+}
+
+/// Kind 35: a file chooser.
+fn chooser(i: *Info, what: u64, a: *Args) Answer {
+    if (mode == .sim) {
+        a.release();
+        note("t{d} chooser", .{i.serial});
+        if (!sched.sleepFor(0)) return waitStatus(false);
+        if (sim_choosers.items.len == 0) return answer(6, 0, "no chooser answer in the script", "");
+        const c = sim_choosers.orderedRemove(0);
+        if (c) |p| {
+            defer gpa.free(p);
+            note("t{d} chooser: {s}", .{ i.serial, p });
+            return answer(200, 0, p, "");
+        }
+        note("t{d} chooser: dismissed", .{i.serial});
+        return answer(7, 0, "", "");
+    }
+    if (os_hooks.choose) |choose| {
+        if (i.canceled) {
+            a.release();
+            return canceledAnswer();
+        }
+        const spec = gpa.dupe(u8, a.text()) catch oom();
+        defer gpa.free(spec);
+        a.release();
+        const seq = sched.beginWait() orelse return waitStatus(false);
+        if (!choose(&real.queue, .{ .task = i.id, .seq = seq }, what, spec)) return answer(6, 0, "no file chooser", "");
+        pending.put(gpa, i.id, .{ .kind = .chooser, .seq = seq }) catch oom();
+        const c = awaitCompletion(i) orelse return waitStatus(false);
+        defer real.queue.destroy(c);
+        return answer(c.status, 0, c.text, "");
+    }
+    a.release();
+    const ans = envValue("SHP_CHOOSER") orelse return answer(6, 0, "no file chooser (headless: set SHP_CHOOSER)", "");
+    if (std.mem.eql(u8, ans, "dismiss")) return answer(7, 0, "", "");
+    return answer(200, 0, ans, "");
+}
+
+/// Kinds 45 (open) and 46 (notify): `xdg-open URL`, `notify-send TITLE BODY` (a `run`).
+fn launch(i: *Info, kind: u32, a: *Args) Answer {
+    var fb: [3][]const u8 = undefined;
+    const f = fields(a.text(), &fb);
+    if (mode == .sim) {
+        note("t{d} {s} {s}", .{ i.serial, if (kind == 45) "open" else "notify", a.text() });
+        a.release();
+        return answer(200, 0, "", "");
+    }
+    if (i.canceled) {
+        a.release();
+        return canceledAnswer();
+    }
+    const j = newJob(.run, "", "", 64 * 1024);
+    const argv: []const []const u8 = if (kind == 45) &.{ "xdg-open", f[0] } else &.{ "notify-send", f[0], if (f.len > 1) f[1] else "" };
+    j.argv = gpa.alloc([:0]u8, argv.len) catch oom();
+    for (argv, 0..) |s, k| j.argv[k] = gpa.dupeSentinel(u8, s, 0) catch oom();
+    return jobWait(i, j, a, if (kind == 45) "open" else "notify");
+}
+
+fn runJob(text: []const u8, body: []const u8, max: u64) ?*jobs_mod.Job {
+    var fb: [256][]const u8 = undefined;
+    const f = fields(text, &fb);
+    if (f.len < 2 or f[1].len == 0) return null;
+    const j = newJob(.run, "", body, max);
+    if (f[0].len > 0) j.cwd = gpa.dupeSentinel(u8, f[0], 0) catch oom();
+    j.argv = gpa.alloc([:0]u8, f.len - 1) catch oom();
+    for (f[1..], 0..) |s, k| j.argv[k] = gpa.dupeSentinel(u8, s, 0) catch oom();
+    return j;
+}
+
+fn simProcRule(program: []const u8) ?*SimProc {
+    var last: ?*SimProc = null;
+    for (sim_procs.items) |*r| if (std.mem.eql(u8, r.program, program)) {
+        if (!r.used) {
+            r.used = true;
+            return r;
+        }
+        last = r;
+    };
+    return last;
+}
+
+/// Kind 50: run a child to its end.
+fn runCall(i: *Info, max: u64, a: *Args) Answer {
+    var fb: [3][]const u8 = undefined;
+    const f = fields(a.text(), &fb);
+    const program = if (f.len > 1) f[1] else "";
+    if (mode == .sim) {
+        const prog = gpa.dupe(u8, program) catch oom();
+        defer gpa.free(prog);
+        a.release();
+        note("t{d} run {s}", .{ i.serial, prog });
+        const r = simProcRule(prog) orelse {
+            if (!sched.sleepFor(0)) return waitStatus(false);
+            return answer(4, 0, prog, "");
+        };
+        if (!sched.sleepFor(r.delay_ms * ms)) {
+            note("t{d} run {s}: killed (canceled)", .{ i.serial, prog });
+            return waitStatus(false);
+        }
+        note("t{d} run {s}: exit {d}", .{ i.serial, prog, r.code });
+        if (max != 0 and r.out.len > max) return answer(8, max, "", "");
+        return answer(200, @as(u64, @as(u32, @bitCast(r.code))) | (@as(u64, r.out.len) << 32), "", r.out);
+    }
+    note("t{d} run {s}", .{ i.serial, program });
+    if (i.canceled) {
+        a.release();
+        return canceledAnswer();
+    }
+    const j = runJob(a.text(), a.body(), max) orelse {
+        a.release();
+        return answer(4, 0, program, "");
+    };
+    return jobWait(i, j, a, "run");
+}
+
+/// Kind 51: spawn a child owned by the innermost scope.
+fn spawnCall(i: *Info, a: *Args) Answer {
+    if (i.canceled) return answer(2, 0, "", "");
+    const id = TAG_PROC | res_next;
+    res_next += 1;
+    var fb: [256][]const u8 = undefined;
+    const f = fields(a.text(), &fb);
+    if (f.len < 2 or f[1].len == 0) return answer(4, 0, "", "");
+    if (mode == .sim) {
+        const r = simProcRule(f[1]) orelse return answer(4, 0, f[1], "");
+        const s = gpa.create(SimSpawn) catch oom();
+        s.* = .{ .id = id, .exit_at = vnow + r.delay_ms * ms, .code = r.code };
+        var it = std.mem.splitScalar(u8, r.out, '\n');
+        while (it.next()) |l| {
+            if (l.len == 0 and it.peek() == null) break;
+            s.lines.append(gpa, gpa.dupe(u8, l) catch oom()) catch oom();
+        }
+        sim_spawns.append(gpa, s) catch oom();
+    } else {
+        const p = poolOf() catch |e| return answer(6, 0, @errorName(e), "");
+        var argv = gpa.alloc([:0]u8, f.len - 1) catch oom();
+        defer {
+            for (argv) |x| gpa.free(x);
+            gpa.free(argv);
+        }
+        for (f[1..], 0..) |s, k| argv[k] = gpa.dupeSentinel(u8, s, 0) catch oom();
+        const cwd = gpa.dupeSentinel(u8, f[0], 0) catch oom();
+        defer gpa.free(cwd);
+        const pr = jobs_mod.spawnProc(p, id, argv, cwd) catch |e| return answer(switch (e) {
+            error.NotFound => 4,
+            error.Denied => 5,
+            else => 6,
+        }, 0, if (e == error.NotFound or e == error.Denied) f[1] else @errorName(e), "");
+        procs.append(gpa, pr) catch oom();
+    }
+    sched.addConn(id);
+    note("t{d} spawn {s}: p{d}", .{ i.serial, f[1], id & ~TAG_MASK });
+    return answer(200, id, "", "");
+}
+
+fn procOf(id: u64) ?*jobs_mod.Proc {
+    for (procs.items) |pr| if (pr.id == id) return pr;
+    return null;
+}
+
+fn simSpawnOf(id: u64) ?*SimSpawn {
+    for (sim_spawns.items) |s| if (s.id == id) return s;
+    return null;
+}
+
+/// Kinds 52 (read a line) and 55 (wait for the exit): receive-type waits.
+fn procWait(i: *Info, kind: u32, id: u64, a: *Args) Answer {
+    a.release();
+    if (mode == .sim) {
+        const s = simSpawnOf(id) orelse return answer(if (kind == 52) 0 else 3, 0, "", "");
+        if (kind == 52 and s.lines.items.len > 0) {
+            const l = s.lines.orderedRemove(0);
+            defer gpa.free(l);
+            note("t{d} p{d} line", .{ i.serial, id & ~TAG_MASK });
+            return answer(200, 0, "", l);
+        }
+        // The lines are out: wait until the exit time.
+        if (!sched.sleepFor(s.exit_at -| vnow)) return waitStatus(false);
+        const s2 = simSpawnOf(id) orelse return answer(if (kind == 52) 0 else 3, 0, "", "");
+        if (kind == 52) return answer(0, 0, "", "");
+        note("t{d} p{d} exit {d}", .{ i.serial, id & ~TAG_MASK, s2.code });
+        return answer(200, @as(u32, @bitCast(s2.code)), "", "");
+    }
+    while (true) {
+        const pr = procOf(id) orelse return answer(if (kind == 52) 0 else 3, 0, "", "");
+        const seq = sched.beginWait() orelse return waitStatus(false);
+        const w: completion.Waiter = .{ .task = i.id, .seq = seq };
+        if (kind == 52) {
+            switch (pr.readLine(w) catch return answer(6, 0, "OutOfMemory", "")) {
+                .line => |l| {
+                    defer gpa.free(l);
+                    return answer(200, 0, "", l);
+                },
+                .eof => return answer(0, 0, "", ""),
+                .wait => {},
+            }
+        } else if (pr.waitExit(w)) |code| {
+            note("t{d} p{d} exit {d}", .{ i.serial, id & ~TAG_MASK, code });
+            return answer(200, @as(u32, @bitCast(code)), "", "");
+        }
+        pending.put(gpa, i.id, .{ .kind = if (kind == 52) .proc_read else .proc_wait, .op = id, .seq = seq }) catch oom();
+        const ok = sched.endWait();
+        const p = pending.fetchRemove(i.id).?.value;
+        if (p.done) |c| real.queue.destroy(c);
+        if (!ok) {
+            if (procOf(id)) |x| x.dropWaiters();
+            return waitStatus(false);
+        }
+    }
+}
+
+/// Kinds 53 (write stdin), 54 (close stdin), 56 (kill): never wait.
+fn procCtl(i: *Info, kind: u32, id: u64, a: *Args) Answer {
+    if (i.canceled) return answer(2, 0, "", "");
+    if (mode == .sim) {
+        const s = simSpawnOf(id) orelse return answer(3, 0, "", "");
+        note("t{d} p{d} {s}", .{ i.serial, id & ~TAG_MASK, switch (kind) {
+            53 => "write",
+            54 => "close stdin",
+            else => "kill",
+        } });
+        if (kind == 56) {
+            s.exit_at = vnow;
+            s.code = 128 + 15;
+            for (s.lines.items) |l| gpa.free(l);
+            s.lines.clearRetainingCapacity();
+        }
+        return answer(200, 0, "", "");
+    }
+    const pr = procOf(id) orelse return answer(3, 0, "", "");
+    switch (kind) {
+        53 => pr.write(a.body()) catch return answer(3, 0, "", ""),
+        54 => pr.closeStdin(),
+        else => _ = linux.kill(-pr.child.pid, .TERM),
+    }
+    return answer(200, 0, "", "");
+}
+
+/// Script lines of batch 3C (see the section comment). False when `w` is not one.
+fn resCommand(w: []const []const u8) bool {
+    const eq = std.mem.eql;
+    const cmd = w[0];
+    if (eq(u8, cmd, "file") and w.len == 3) {
+        if (mode == .real) {
+            fail("file is for the simulation (before or after `sim`); real mode uses real files", .{});
+            return true;
+        }
+        simSetFile(w[1], if (eq(u8, w[2], "none")) null else w[2]);
+        return true;
+    }
+    if (eq(u8, cmd, "expect") and w.len == 4 and eq(u8, w[1], "file")) {
+        const got: ?[]const u8 = if (simFile(w[2])) |f| f.data else null;
+        if (eq(u8, w[3], "none")) {
+            if (got != null) fail("file {s}: expected none, got \"{s}\"", .{ w[2], got.? });
+        } else if (got == null or !eq(u8, got.?, w[3])) fail("file {s}: expected \"{s}\", got {s}{s}{s}", .{ w[2], w[3], if (got == null) "none" else "\"", got orelse "", if (got == null) "" else "\"" });
+        return true;
+    }
+    if (eq(u8, cmd, "process") and (w.len == 4 or w.len == 5)) {
+        const code = std.fmt.parseInt(i32, w[2], 10) catch return badUsage("process PROGRAM CODE \"stdout\" [MS]");
+        const delay = if (w.len == 5) std.fmt.parseInt(u64, w[4], 10) catch return badUsage("process: MS") else 0;
+        sim_procs.append(gpa, .{ .program = gpa.dupe(u8, w[1]) catch oom(), .code = code, .out = gpa.dupe(u8, w[3]) catch oom(), .delay_ms = delay }) catch oom();
+        return true;
+    }
+    if (eq(u8, cmd, "chooser") and w.len == 2) {
+        sim_choosers.append(gpa, if (eq(u8, w[1], "dismiss")) null else gpa.dupe(u8, w[1]) catch oom()) catch oom();
+        return true;
+    }
+    if (eq(u8, cmd, "env") and w.len == 3) {
+        env_vars.append(gpa, .{ .name = gpa.dupe(u8, w[1]) catch oom(), .value = gpa.dupe(u8, w[2]) catch oom() }) catch oom();
+        return true;
+    }
+    if (eq(u8, cmd, "clipboard") and w.len == 2) {
+        clip.clearRetainingCapacity();
+        clip.appendSlice(gpa, w[1]) catch oom();
+        return true;
+    }
+    if (eq(u8, cmd, "expect") and w.len == 3 and eq(u8, w[1], "clipboard")) {
+        if (!eq(u8, clip.items, w[2])) fail("clipboard: expected \"{s}\", got \"{s}\"", .{ w[2], clip.items });
+        return true;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------- crash file, JSON trace (batch 3C)
+
+/// The live tasks for the crash file (fixed buffer, no allocation).
+fn dumpTasks(buf: []u8) []const u8 {
+    var n: usize = 0;
+    for (live.items) |i| {
+        const l = std.fmt.bufPrint(buf[n..], "  t{d} [{s}]{s}\n", .{ i.serial, i.path, if (i.canceled) " (canceled)" else "" }) catch break;
+        n += l.len;
+    }
+    if (n == 0) {
+        const l = std.fmt.bufPrint(buf, "  (none)\n", .{}) catch return "";
+        n = l.len;
+    }
+    return buf[0..n];
+}
+
+var json_trace: ?i32 = null;
+var json_first = true;
+
+fn jsonTraceOpen() void {
+    const path = json_trace_path orelse return;
+    if (json_trace != null) return;
+    const z = gpa.dupeSentinel(u8, path, 0) catch oom();
+    defer gpa.free(z);
+    const rc = linux.openat(linux.AT.FDCWD, z.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    if (linux.errno(rc) != .SUCCESS) {
+        std.debug.print("[host] --shp-trace={s}: cannot open ({s})\n", .{ path, @tagName(linux.errno(rc)) });
+        return;
+    }
+    json_trace = @intCast(rc);
+    json_first = true;
+    jsonRaw("{\"traceEvents\":[\n");
+    jsonRaw("{\"name\":\"process_name\",\"ph\":\"M\",\"pid\":1,\"tid\":0,\"args\":{\"name\":\"shpadoinkle tasks\"}}");
+    json_first = false;
+}
+
+fn jsonTraceClose() void {
+    const f = json_trace orelse return;
+    jsonRaw("\n],\"displayTimeUnit\":\"ms\"}\n");
+    _ = linux.close(f);
+    json_trace = null;
+}
+
+fn jsonRaw(bytes: []const u8) void {
+    const f = json_trace orelse return;
+    var rest = bytes;
+    while (rest.len > 0) {
+        const n = linux.write(f, rest.ptr, rest.len);
+        if (linux.errno(n) != .SUCCESS or n == 0) return;
+        rest = rest[n..];
+    }
+}
+
+/// `s` as JSON string content.
+fn jsonEsc(out: *std.ArrayList(u8), s: []const u8) void {
+    for (s) |c| switch (c) {
+        '"' => out.appendSlice(gpa, "\\\"") catch oom(),
+        '\\' => out.appendSlice(gpa, "\\\\") catch oom(),
+        0...0x1f => out.print(gpa, "\\u{x:0>4}", .{c}) catch oom(),
+        else => out.append(gpa, c) catch oom(),
+    };
+}
+
+fn jsonUs() u64 {
+    return (roc.sched.now() -| real.t0) / std.time.ns_per_us;
+}
+
+fn jsonPut(out: *std.ArrayList(u8)) void {
+    if (!json_first) jsonRaw(",\n");
+    json_first = false;
+    jsonRaw(out.items);
+}
+
+fn jsonStart(i: *Info) void {
+    if (json_trace == null) return;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(gpa);
+    out.print(gpa, "{{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":{d},\"args\":{{\"name\":\"t{d} ", .{ i.serial, i.serial }) catch oom();
+    jsonEsc(&out, i.path);
+    out.appendSlice(gpa, "\"}}") catch oom();
+    jsonPut(&out);
+    out.clearRetainingCapacity();
+    out.print(gpa, "{{\"name\":\"", .{}) catch oom();
+    jsonEsc(&out, i.path);
+    out.print(gpa, "\",\"cat\":\"task\",\"ph\":\"B\",\"ts\":{d},\"pid\":1,\"tid\":{d}}}", .{ jsonUs(), i.serial }) catch oom();
+    jsonPut(&out);
+}
+
+/// A span edge: `ph` B or E; `what` "task" or "wait" (with the kind).
+fn jsonEvent(ph: []const u8, tid: u64, what: []const u8, kind: u32, end: []const u8) void {
+    if (json_trace == null) return;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(gpa);
+    if (std.mem.eql(u8, what, "wait")) {
+        out.print(gpa, "{{\"name\":\"wait kind {d}\",\"cat\":\"wait\",\"ph\":\"{s}\",\"ts\":{d},\"pid\":1,\"tid\":{d}}}", .{ kind, ph, jsonUs(), tid }) catch oom();
+    } else {
+        out.print(gpa, "{{\"cat\":\"task\",\"ph\":\"{s}\",\"ts\":{d},\"pid\":1,\"tid\":{d},\"args\":{{\"end\":\"{s}\"}}}}", .{ ph, jsonUs(), tid, end }) catch oom();
+    }
+    jsonPut(&out);
+}
+
+/// A trace line as an instant event on its task's track (`tN ...`), else on track 0.
+fn jsonNote(comptime fmt: []const u8, args: anytype) void {
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(gpa);
+    text.print(gpa, fmt, args) catch oom();
+    var tid: u64 = 0;
+    if (text.items.len > 1 and text.items[0] == 't') {
+        const end = std.mem.indexOfScalar(u8, text.items, ' ') orelse text.items.len;
+        tid = std.fmt.parseInt(u64, text.items[1..end], 10) catch 0;
+    }
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(gpa);
+    out.appendSlice(gpa, "{\"name\":\"") catch oom();
+    jsonEsc(&out, text.items);
+    out.print(gpa, "\",\"cat\":\"trace\",\"ph\":\"i\",\"s\":\"t\",\"ts\":{d},\"pid\":1,\"tid\":{d}}}", .{ jsonUs(), tid }) catch oom();
+    jsonPut(&out);
 }

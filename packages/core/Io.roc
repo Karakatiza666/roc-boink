@@ -33,8 +33,10 @@ Io(s) :: {
 
 	Header : { name : Str, value : Str }
 
-	## Left out: `method` GET, no `headers`, no `body`, `timeout_ms` 30 s (0: none).
-	Request : { url : Str, method ?: Str, headers ?: List(Io.Header), body ?: List(U8), timeout_ms ?: U64 }
+	## Left out: `method` GET, no `headers`, no `body`, `timeout_ms` 30 s (0: none),
+	## `max_bytes` the host's limit (desktop: 256 MiB). A response body over
+	## `max_bytes` fails the request with `HttpErr(Network("BodyTooLarge"))`.
+	Request : { url : Str, method ?: Str, headers ?: List(Io.Header), body ?: List(U8), timeout_ms ?: U64, max_bytes ?: U64 }
 
 	## A 4xx or 5xx is a response too.
 	Response : { status : U16, headers : List(Io.Header), body : List(U8) }
@@ -158,13 +160,19 @@ Io(s) :: {
 	## the request.
 	request! : Io(s), Io.Request => Try(Io.Response, Io.HttpErr)
 	request! = |io, req| {
-		headers = req.?headers ?? []
+		limit = match req.?max_bytes {
+			Ok(n) => [{ name: "shp-max-bytes", value: n.to_str() }]
+			Err(_) => []
+		}
+		headers = (req.?headers ?? []).concat(limit)
 		head = Str.join_with(headers.map(|h| "${h.name}\t${h.value}"), "\n")
 		r = (io.call!)(1, req.?timeout_ms ?? 30_000, "${req.?method ?? "GET"} ${req.url}\n${head}", req.?body ?? [])
 		match r.status {
 			0 => Err(HttpErr(Network(r.text)))
 			1 => Err(HttpErr(Timeout))
 			2 => Err(Canceled)
+			# Denied by `restrict` (no HTTP status is below 100).
+			3 => Err(HttpErr(Network(r.text)))
 			status => Ok({ status, headers: header_list(r.text), body: r.body })
 		}
 	}
@@ -237,6 +245,33 @@ Io(s) :: {
 		{}
 	}
 
+	# ------------------------------------------------------------ capabilities
+
+	## What a narrowed `Io` may do (`restrict`): `net` HTTP and WebSockets,
+	## `stdio` standard input and output and `exit!`, `files` the file system,
+	## `processes` child processes, `desktop` the clipboard, opening URLs,
+	## notifications, environment variables. Time, the model and starting tasks
+	## are always allowed.
+	Allow : { net : Bool, stdio : Bool, files : Bool, processes : Bool, desktop : Bool }
+
+	## An `Io` that can do only what `allow` says: a denied operation answers
+	## status 3 (`denied: <kind>`) without reaching the host, and the tasks it
+	## starts inherit the restriction. Give a library the narrowed `Io`, so it
+	## cannot read files or start programs it has no business with. This is
+	## attenuation, not a sandbox: code that is handed the full `Io` keeps it.
+	restrict : Io(s), Io.Allow -> Io(s)
+	restrict = |io, allow| {
+		call!: |kind, n, text, bytes|
+			if allowed(allow, kind) {
+				(io.call!)(kind, n, text, bytes)
+			} else {
+				{ status: 3, num: 0, text: "denied: ${kind.to_str()}", body: [] }
+			},
+		write!: io.write!,
+		model!: io.model!,
+		start!: |key, child!| (io.start!)(key, |c| child!(Io.restrict(c, allow))),
+	}
+
 	# ------------------------------------------------------------ tests
 
 	## For tests, with no host: HTTP answers from `script` (first entry with
@@ -294,6 +329,30 @@ finish! = |io, result|
 			{}
 		}
 	}
+
+# The kind groups of `restrict` (DESIGN.md 5.3): 1, 19 to 28 net; 10, 11, 15
+# stdio; 30 to 39 files; 40 to 47 desktop; 50 to 59 processes; the rest
+# (time, keys, the model, tasks) always.
+allowed : Io.Allow, U32 -> Bool
+allowed = |allow, kind|
+	if kind == 1 or (kind >= 19 and kind <= 28) {
+		allow.net
+	} else if kind == 10 or kind == 11 or kind == 15 {
+		allow.stdio
+	} else if kind >= 30 and kind <= 39 {
+		allow.files
+	} else if kind >= 40 and kind <= 47 {
+		allow.desktop
+	} else if kind >= 50 and kind <= 59 {
+		allow.processes
+	} else {
+		Bool.True
+	}
+
+expect {
+	none = { net: Bool.False, stdio: Bool.False, files: Bool.False, processes: Bool.False, desktop: Bool.False }
+	!allowed(none, 1) and !allowed(none, 30) and !allowed(none, 50) and allowed(none, 2) and allowed({ ..none, files: Bool.True }, 31)
+}
 
 # The env of the task's block, from `Await` kind 99.
 env_of! : Await => List(U64)

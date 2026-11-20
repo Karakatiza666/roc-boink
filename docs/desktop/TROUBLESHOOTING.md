@@ -206,10 +206,10 @@ broken promise: gate: after the "click" write an each item or a focus part was =
 A gated `Dvui.each` or `Dvui.focus` skipped a part that `==` called equal. The part's text differs only in `0.0` against `-0.0`, or the lens breaks a law ([CONCEPTS.md](CONCEPTS.md#lens-laws)). Use `each_any` or `focus_any` there, or fix the lens.
 
 ```
-broken promise: quiet handler: the "input" handler (on_at, on_input_at, on_click_at or on_select) wrote a list that an each shows: ...
+broken promise: quiet handler: the "input" handler (a .quiet() hint, or on_select) wrote a list that an each shows: ...
 ```
 
-A handler marked `.quiet()` changed a list. Remove the hint. (The message still uses the old names of the hints: on the desktop it means `.quiet()`.) The same goes for `.keeps_items()` ("shape handler: ... changed the item ... that stays in an each").
+A handler marked `.quiet()` changed a list. Remove the hint. The same goes for `.keeps_items()` ("shape handler: the ... handler (a .keeps_items() hint) changed the item ... that stays in an each").
 
 ### "use each_computed"
 
@@ -217,7 +217,7 @@ A handler marked `.quiet()` changed a list. Remove the hint. (The message still 
 each: a Ctx item handler's item was lost: the list lens computes its list (a filter), use each_computed
 ```
 
-The lens of a `Dvui.each` filters or sorts, and an effectful item handler ran: `on_click_run`, `on_*_with`, or a task node in the row, which starts through one. **Fix:** `Lift.each_eq_computed(lens, key, item)` (import `core.Lift`), with a setter that puts the visible items back by key ([COOKBOOK.md](COOKBOOK.md#components-with-lenses-focus-each-filtered-lists)). Plain `Dvui.each` is only for a list that is stored in a field.
+The lens of a `Dvui.each_any` (or a `Lift.each`, `Html.each`) filters or sorts, and an effectful item handler ran (`on_click_run`, `on_*_with`, or a task node in the row, which starts through one). **Fix:** use `Dvui.each` (it keeps every item write in place) with `Lens.filtered` ([COOKBOOK.md](COOKBOOK.md#components-with-lenses-focus-each-filtered-lists)); on the web, `Html.each_computed`. `each_any` is only for a list that is stored in a field. A positional setter does not crash there: it silently reorders the hidden items.
 
 ### A task does not run, or its writes do not show
 
@@ -233,7 +233,9 @@ The lens of a `Dvui.each` filters or sorts, and an effectful item handler ran: `
 task failed [chat socket > typing alice]: HttpErr(Timeout)
 ```
 
-A task returned an `Err` other than `Canceled`. The path is the task's names and keys. The app runs on. Put errors that the user should see into the model, and return `Ok({})`.
+A task returned an `Err` other than `Canceled`. The path is the task's names and keys; a task node inside an element with a `Dvui.id` starts with it (`[#search load roc]`). The app runs on. Put errors that the user should see into the model: `Dvui.task_or(name, task!, on_err)` does it for a task node (`on_err` gets the error and writes it, nothing is printed).
+
+**Where these lines go.** An app started from a launcher has no visible standard error, so the host also appends every such line (task failures, crashes, the watchdog, busy tasks, fatal errors) with its time to `$XDG_STATE_HOME/<app>/log` (default `~/.local/state/<app>/log`; `<app>` is the executable's name or `SHP_APP_NAME`). Over 1 MiB it moves to `log.1` at the next start. `SHP_LOG=0` turns it off; test runs (`--shp-test`, `--script`, `--input`) write none. On a fatal error the host writes `crash-<ms>.txt` next to the log: the message, the last 50 host events (task starts, waits, writes, ends) and the live tasks with their paths, and says where on standard error. Attach both to a bug report.
 
 ```
 [host] task crashed: <message> (live allocations N)
@@ -246,6 +248,8 @@ A `crash` or a stack overflow in a task. The task tree up to its root is abandon
 - A long pure computation in a task blocks the one Roc thread. Put `io.yield!()?` in its loop: the frame renders, and the loop goes on (R13).
 - A loop around `io.when!` whose own write keeps its condition true runs once per frame (R10). It does not freeze the UI, but it does burn CPU. Make the condition false after the write (as `slots!` does by promoting a `Queued` row).
 - A canceled task that keeps running for 100 ms, or waits 100 more times, is abandoned by the watchdog (`watchdog: runs without a wait`).
+- A loop that calls nothing (`while True { ... }` with no `io.` call in it) cannot be stopped at a host call. Run with `--shp-check`: after 5 s without a host call the task is abandoned as a crash, `task crashed [path]: ran 5 s without a host call (a pure loop; the --shp-check stop)`, and the app goes on. Without the flag the app stays frozen (the stop is a timer signal, kept to check runs).
+- To see where the time goes, `--shp-trace=trace.json` and open the file in [Perfetto](https://ui.perfetto.dev): one track per task, its waits as spans.
 
 ### Leaks and the exit check (`SHP_CHECK`)
 
@@ -282,5 +286,7 @@ This repo pins one nightly. Use `tools/roc/roc` (`scripts/fetch-tools.sh` downlo
 - **`desktop-run needs DVUI: pass -Ddesktop`**: the window build needs `-Ddesktop`. `desktop-test` works without it (headless host).
 - **"failed to start filesystem watching" / `inotify_init1 failed`**: `roc run` (`roc file.roc`) watches source files, and your user's inotify instances are used up by other processes (editors, leftover `roc` runs). Use `roc build` and run the binary, or `zig build desktop-run`, which does not watch. Or close the processes that hold the instances (`ls -l /proc/*/fd 2>/dev/null | grep -c inotify`), or raise `fs.inotify.max_user_instances`.
 - **Wayland: the app aborts with `GLib-GIO-ERROR ... 'antialiasing'` (exit code 134)**: the libdecor GTK plugin crashes on some GNOME setups. Set `SHP_VIDEO=x11` (XWayland), or put a cairo-only libdecor plugin directory in `SHP_LIBDECOR_DIR` (or `libdecor/` next to the binary). `SHP_VIDEO=wayland` without the cairo plugin gives a window without a title bar on GNOME. The host keeps `SDL_VIDEO_DRIVER` and `LIBDECOR_PLUGIN_DIR` when you set them.
-- **HTTPS to a self-signed server**: `SHP_CA_FILE=/abs/path/cert.pem` adds a PEM file (an absolute path) to the system CA bundle.
+- **HTTPS to a self-signed server**: `SHP_CA_FILE=cert.pem` adds a PEM file to the system CA bundle (a relative path is taken from the working directory at the start). A file that cannot be read prints `[host] SHP_CA_FILE=...: cannot read ...` at the start, and TLS connections then fail with `CertificateBundleLoadFailure`.
+- **`File.pick_open!` gives `FileIo("no file chooser ...")`**: in a window the chooser is the desktop portal (or `zenity` when there is no portal); install `xdg-desktop-portal` and a backend (GTK, GNOME or KDE), or `zenity`. Headless (`--shp-run`, tests) there is no chooser: set `SHP_CHOOSER=/a/path` (or `dismiss`).
+- **`Desktop.open!` or `notify!` gives `OpenFailed`**: they run `xdg-open` and `notify-send` (`xdg-utils`, `libnotify-bin`). `OpenFailed("exit code N")` is the program's exit code.
 - **The window is slow to show changes from a task**: it should not be, because a write from a task draws in the same loop turn. Run with `SHP_TRACE_LOOP=1` (each turn and wait) or `SHP_LOG_DISPATCH=1` (each event record) and report it.

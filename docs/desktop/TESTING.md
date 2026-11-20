@@ -322,6 +322,35 @@ WebSockets in the simulation talk to a scripted peer:
 | `expect sent URL "text"`, `expect sent URL close CODE`, `expect sent URL none` | the oldest unchecked thing the app sent to URL |
 | `expect conns N` | connections not released yet |
 
+Files, programs and the desktop (`pf.File`, `pf.Process`, `pf.Clipboard`, `pf.Desktop`).
+In the simulation they never touch the machine; in `real` they are the real thing:
+
+| Line | Does |
+|---|---|
+| `file PATH "content"`, `file PATH none` | (sim) the virtual file system, before or after `sim`; a change wakes the watches on it or on its directory |
+| `expect file PATH "content"`, `expect file PATH none` | (sim) what the app wrote (or deleted) |
+| `process PROGRAM CODE "stdout" [MS]` | (sim) `Process.run!`/`spawn!` of PROGRAM exits with CODE after MS ms, with that output (one rule per run, the last one stays) |
+| `chooser "PATH"`, `chooser dismiss` | (sim) the answer of the next file chooser |
+| `env NAME "value"` | an environment variable for `Desktop.env!` (both hosts; over the real environment) |
+| `clipboard "text"`, `expect clipboard "text"` | the clipboard (sim, and the headless real host) |
+
+`Desktop.open!` and `notify!` are trace lines in the simulation (`open URL`). Headless real
+runs answer a chooser with `SHP_CHOOSER` (a path, or `dismiss`). An example with all of them:
+`tests/desktop/sched/notes.txt` (for `examples/desktop/notes.roc`).
+
+### Random events (monkey mode)
+
+`monkey SEED STEPS [MS]` fires STEPS random events: each picks a live element that has a
+`click`, `input`, `change` or `submit` handler and fires it with random data (a short text,
+true or false, a number); in the simulation the clock then moves 0 to MS ms (default 300).
+After every event the usual checks run (the render law, the engine and tree checks, inline
+`expect`s, task failures), so it finds the event sequences your scripts did not think of.
+Each event prints `  monkey N: click button#save ""`; the first failure stops the run and
+names the step. The same SEED gives the same events, so `monkey SEED N` with the failing N
+replays it. `--shp-monkey SEED STEPS` adds it after every script of a `--shp-test` run (with
+`--shp-seeds`, the same events in every seed). Set up what the app needs first (`route`,
+`file`, `process`), or the random clicks just hit network errors (which is a test too).
+
 ## 4. Flags
 
 All the platform's own flags start with `--shp-`, so they never collide with your app's arguments.
@@ -335,9 +364,11 @@ Everything after `--` goes to `init!` untouched.
 | `--shp-update` | write the `--shp-golden` file, and the `expect rects/styles` goldens |
 | `--shp-report FILE.json` | a JSON report (below) |
 | `--shp-timeout SEC` | the time limit of each run (default 120) |
+| `--shp-monkey SEED STEPS` | after each script, STEPS random events with the checks after each (above) |
 | `--shp-run` | the app headless on the real host, no window (tool mode) |
 | `--shp-check` | the render law after every turn and an exit check (live allocations, tasks, threads, fds) |
 | `--shp-trace` | the task trace on standard error (real mode and window) |
+| `--shp-trace=FILE.json` | the real host's trace as Chrome trace events: open FILE.json in [Perfetto](https://ui.perfetto.dev) or `chrome://tracing`; a track per task (named by its path), a span per task's life and per wait (`wait kind N`, the kinds of DESIGN.md 5.3), the other trace lines as instants |
 | `--shp-version`, `--shp-help` | |
 
 The older spellings still work: `--script FILE` (one run, no child process), `--run`, `--smoke`,
@@ -367,7 +398,12 @@ a seed's run differs from the first run.
 
 ## 5. What a test cannot see yet
 
-- `Io.scripted` (in `roc test`) drops writes. It checks what a task *returns*, not what it *did*.
-  To test writes, use `--shp-test`.
+- `Io.scripted` runs a task's logic with no host, but only from a small effectful program
+  (`tests/desktop/scripted/`, run by `zig build test`), not from an `expect`: a task is
+  effectful, and an `expect` cannot call it. It drops writes, so it checks what a task
+  *returns*, not what it *did*. To test writes, use `--shp-test`. Pure logic (named
+  handlers, a component's actions, a lens with `Lens.lawful`) is tested with `expect`.
 - A window step in the headless build fails with a message that names the window build.
-- Typed tests in Roc (a `pf.Sim` module) are planned (improve-C T3), not built.
+- Typed tests in Roc (a `pf.Sim` module, improve-C T3) are not built: a test script covers the
+  same ground, and a typed one needs a second app entry point in the platform (DESIGN.md
+  "Batch 3C").

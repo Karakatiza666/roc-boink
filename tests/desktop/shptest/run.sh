@@ -9,6 +9,8 @@
 # - Failing scripts (exit 1) whose messages must name the problem: an ambiguous selector
 #   (ambiguous.txt), a typo with its nearest match (miss.txt, misstext.txt), a model
 #   mismatch (model.txt), a window step in the headless build (window.txt).
+# - Batch 3C: --shp-monkey (300 random events after the search test, seeds 0 to 3, the same
+#   driver lines in every seed): exit 0.
 # - Usage errors: exit 2.
 # Every run has a time limit (the runner's --shp-timeout and timeout(1)).
 set -u
@@ -69,6 +71,8 @@ run model 1 --shp-test "$HERE/model.txt" && has model 'model does not contain "q
 run window 1 --shp-test "$HERE/window.txt" && has window 'run it with the window build'
 # Two files, one failing: exit 1 and a summary line; a report for both.
 run two 1 --shp-test "$HERE/route.txt" "$HERE/model.txt" --shp-report "$DIR/two.json" && has two '2 file(s), 1 failed'
+run monkey 0 --shp-test examples/desktop/search.test.txt --shp-monkey 7 300 --shp-seeds 0..3 && has monkey 'monkey 7 300' && has monkey '  monkey 299: ' && echo "[shp-test] --shp-monkey 7 300 after search.test.txt, seeds 0 to 3: $(tail -1 "$DIR/monkey.out")"
+run monkeyzero 2 --shp-test "$HERE/route.txt" --shp-monkey 1 0
 run unknown 2 --shp-tset "$HERE/route.txt" && echo "[shp-test] an unknown --shp- flag: exit 2"
 run noseeds 2 --shp-test "$HERE/route.txt" --shp-seeds 5..2
 run help 0 --shp-help && has help '--shp-test FILE...'
@@ -77,4 +81,4 @@ if [ $fails -ne 0 ]; then
 	echo "[shp-test] $fails failure(s)"
 	exit 1
 fi
-echo "[shp-test] all passed: the search test at seeds 0 to 20 with golden and report, a routed real-mode test, 5 failing scripts with their messages, usage errors"
+echo "[shp-test] all passed: the search test at seeds 0 to 20 with golden and report, a routed real-mode test, 5 failing scripts with their messages, monkey mode, usage errors"

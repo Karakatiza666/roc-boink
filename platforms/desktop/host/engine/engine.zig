@@ -648,11 +648,19 @@ pub fn Engine(comptime Sink: type) type {
                 return;
             }
             const gated = sl.gated and gateOn();
-            if (gated and partEqual(sl.diff)) {
-                // The list is equal to its old value: no keys call, no item visited.
-                for (blk(i).slots[si].kids.items) |id| gateSkip(id);
-                return;
-            }
+            // A wide gate (`each_policy`, `each_with_eq`: an item can change other items)
+            // gives two Bools when the list changed: the kept items are compared after an
+            // item write too.
+            const wide = if (gated) w: {
+                const first = callDiff(sl.diff, &.{});
+                defer first.decref(&roc.host);
+                if (first.len() == 0) {
+                    // The list is equal to its old value: no keys call, no item visited.
+                    for (blk(i).slots[si].kids.items) |id| gateSkip(id);
+                    return;
+                }
+                break :w first.len() >= 2;
+            } else false;
             const keys = callKeys(sl.keys);
             defer dropKeys(keys);
             const ks = keys.items();
@@ -671,7 +679,7 @@ pub fn Engine(comptime Sink: type) type {
 
             // A gated list after a write from outside its items: which kept items changed.
             // After an item write the other items cannot have changed (4.6).
-            const mask: ?BoolList = if (gated and hot == null) blk: {
+            const mask: ?BoolList = if (gated and (hot == null or wide)) blk: {
                 const map = gpa.alloc(u64, ks.len) catch oom();
                 defer gpa.free(map);
                 for (plan.m4n, map) |m, *x| x.* = if (m == keyed.NO_MATCH) std.math.maxInt(u64) else m;
@@ -708,7 +716,13 @@ pub fn Engine(comptime Sink: type) type {
                 if (all or inFan(fan, sel_old, i, si, new_keys[n])) {
                     refreshBlock(id, null);
                 } else if (hot) |h| {
-                    if (std.mem.eql(u8, new_keys[n], h)) refreshBlock(id, on.? + 1);
+                    if (std.mem.eql(u8, new_keys[n], h)) {
+                        refreshBlock(id, on.? + 1);
+                    } else if (mask) |bits| {
+                        // A wide gate after an item write: the other items that changed.
+                        const b = bits.items();
+                        if (n >= b.len or b[n]) refreshBlock(id, null) else gateSkip(id);
+                    }
                 } else if (WRITE == .shape) {
                     DBG_SKIP = true;
                 } else if (mask) |bits| {
@@ -731,12 +745,14 @@ pub fn Engine(comptime Sink: type) type {
         /// the end of the sink's root.
         pub fn start(sink: *Sink, flags: []const u8) void {
             SINK = sink;
+            compile.misplaced = &misplaced;
             DBG_EVENT = "init";
             MODEL = abi.roc_init(roc.str(flags));
             const root = addTemplates(abi.roc_view());
             EPOCH = 1;
             STAT_CALLS = 0;
             _ = mountBlock(root, NONE, .root, "", 0, NONE);
+            flushReport();
         }
 
         /// Run handler `hi` of block handle `bh` with event data `ev`. False when the
@@ -980,6 +996,7 @@ pub fn Engine(comptime Sink: type) type {
             DBG_SKIP = false;
             refreshBlock(0, 0);
             if (CHECK and (write == .quiet or DBG_SKIP)) verify();
+            flushReport();
         }
 
         /// The static render of the current model (`View.render`), for the render law.
@@ -1023,6 +1040,8 @@ pub fn Engine(comptime Sink: type) type {
             STEP_BYTES.deinit(gpa);
             SEL_OLD.deinit(gpa);
             REPORT.deinit(gpa);
+            PRINTED.deinit(gpa);
+            PRINTED = .empty;
         }
 
         // -------------------------------------------------------------------
@@ -1039,6 +1058,33 @@ pub fn Engine(comptime Sink: type) type {
         var DBG_EVENT: []const u8 = "";
         /// Broken promises since `takeReport`, one line each.
         var REPORT: std.ArrayList(u8) = .empty;
+
+        /// Set by a host whose driver never takes the report (a run without
+        /// `--shp-check`): each new report line goes to standard error instead, the
+        /// first time it is seen, at most `PRINT_MAX` lines. The checks run in every
+        /// build (`CHECK`), so a release run is loud about broken promises too: a wrong
+        /// `.quiet()`/`.keeps_items()` hint, duplicate keys, a misplaced item action.
+        pub var print_reports: bool = false;
+        const PRINT_MAX = 20;
+        var PRINTED: std.ArrayList(u64) = .empty;
+
+        fn flushReport() void {
+            if (!print_reports or REPORT.items.len == 0) return;
+            defer REPORT.clearRetainingCapacity();
+            var it = std.mem.splitScalar(u8, REPORT.items, '\n');
+            while (it.next()) |line| {
+                if (line.len == 0) continue;
+                if (PRINTED.items.len > PRINT_MAX) return;
+                const h = std.hash.Wyhash.hash(0, line);
+                if (std.mem.indexOfScalar(u64, PRINTED.items, h) != null) continue;
+                if (PRINTED.items.len == PRINT_MAX) {
+                    std.debug.print("[host] check: more reports are not shown (run with --shp-check)\n", .{});
+                } else if (PRINTED.items.len < PRINT_MAX) {
+                    std.debug.print("[host] {s}\n", .{line});
+                }
+                PRINTED.append(gpa, h) catch oom();
+            }
+        }
 
         /// The broken promises reported since the last call (valid until the next refresh).
         pub fn takeReport(out: *std.ArrayList(u8)) void {
@@ -1070,6 +1116,17 @@ pub fn Engine(comptime Sink: type) type {
             return true;
         }
 
+        /// An item action outside its list (`compile.MISPLACED`): a report line, at
+        /// startup (or when a switch branch first shows), in every build.
+        fn misplaced(event: []const u8, what: []const u8) void {
+            if (!CHECK) return;
+            say("check: ");
+            say(what);
+            say(" (event ");
+            sayQ(event);
+            say(") is not in an each item (on_select: an each_sel item), so it does nothing\n");
+        }
+
         fn dbgKeys(ks: []const RocStr) void {
             if (ks.len < 2) return;
             const view = gpa.alloc([]const u8, ks.len) catch oom();
@@ -1092,7 +1149,7 @@ pub fn Engine(comptime Sink: type) type {
                 .quiet => {
                     say("quiet handler: the ");
                     sayQ(DBG_EVENT);
-                    say(" handler (on_at, on_input_at, on_click_at or on_select) wrote a list that an each shows: ");
+                    say(" handler (a .quiet() hint, or on_select) wrote a list that an each shows: ");
                 },
                 .keyed => |k| {
                     say("focus_keyed: a write in scope ");
@@ -1104,7 +1161,7 @@ pub fn Engine(comptime Sink: type) type {
                 .shape => |k| {
                     say("shape handler: the ");
                     sayQ(DBG_EVENT);
-                    say(" handler (on_shape or on_click_shape) changed the item ");
+                    say(" handler (a .keeps_items() hint) changed the item ");
                     sayQ(k);
                     say(" that stays in an each: ");
                 },

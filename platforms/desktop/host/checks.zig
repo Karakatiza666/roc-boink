@@ -32,8 +32,17 @@ pub fn isTextSel(sel: []const u8) bool {
     return std.mem.startsWith(u8, sel, TEXT_SEL);
 }
 
+/// Batch 3B: the prefix of an accessible-name selector (`click name "Save"`): the
+/// nodes whose accessible name (`Dvui.a11y`, or a `field`'s caption) is exactly that.
+pub const NAME_SEL = "\x01name:";
+
+pub fn isNameSel(sel: []const u8) bool {
+    return std.mem.startsWith(u8, sel, NAME_SEL);
+}
+
 /// A selector as the script wrote it.
 pub fn selName(sel: []const u8, buf: []u8) []const u8 {
+    if (isNameSel(sel)) return std.fmt.bufPrint(buf, "name \"{s}\"", .{sel[NAME_SEL.len..]}) catch sel[NAME_SEL.len..];
     if (!isTextSel(sel)) return sel;
     return std.fmt.bufPrint(buf, "text \"{s}\"", .{sel[TEXT_SEL.len..]}) catch sel[TEXT_SEL.len..];
 }
@@ -51,11 +60,12 @@ pub fn interactionArity(cmd: []const u8) ?usize {
 /// `VERB text "..." REST`: the words with one text selector in place of the two;
 /// otherwise `w` as it is. `sel` holds the selector, `ww` the words.
 pub fn rewriteText(w: []const []const u8, sel: *std.ArrayList(u8), ww: *[16][]const u8) []const []const u8 {
-    if (w.len < 3 or !std.mem.eql(u8, w[1], "text")) return w;
+    const by_name = w.len >= 3 and std.mem.eql(u8, w[1], "name");
+    if (w.len < 3 or !(std.mem.eql(u8, w[1], "text") or by_name)) return w;
     const a = interactionArity(w[0]) orelse return w;
     if (w.len != a + 1) return w;
     sel.clearRetainingCapacity();
-    sel.appendSlice(gpa, TEXT_SEL) catch oom();
+    sel.appendSlice(gpa, if (by_name) NAME_SEL else TEXT_SEL) catch oom();
     sel.appendSlice(gpa, w[2]) catch oom();
     ww[0] = w[0];
     ww[1] = sel.items;
@@ -65,10 +75,20 @@ pub fn rewriteText(w: []const []const u8, sel: *std.ArrayList(u8), ww: *[16][]co
 
 /// The matches of a selector (CSS-like or text) in document order.
 pub fn select(t: *Tree, sel: []const u8, list: *std.ArrayList(u32)) void {
+    if (isNameSel(sel)) return nameMatches(t, 0, sel[NAME_SEL.len..], list);
     if (!isTextSel(sel)) return t.select(sel, list);
     var txt: std.ArrayList(u8) = .empty;
     defer txt.deinit(gpa);
     textMatches(t, 0, sel[TEXT_SEL.len..], &txt, list);
+}
+
+fn nameMatches(t: *Tree, h: u32, want: []const u8, list: *std.ArrayList(u32)) void {
+    const n = t.node(h);
+    if (h != 0 and n.pkind == .element) {
+        if (t.accessibleName(h)) |nm| if (std.mem.eql(u8, nm, want)) list.append(gpa, h) catch oom();
+    }
+    var c = n.first;
+    while (c != NONE) : (c = t.node(c).next) nameMatches(t, c, want, list);
 }
 
 fn textMatches(t: *Tree, h: u32, want: []const u8, txt: *std.ArrayList(u8), list: *std.ArrayList(u32)) void {

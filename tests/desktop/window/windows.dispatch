@@ -1,7 +1,10 @@
 click button#open_prefs
 input text_input#prefs_name Ada
+keydown key ctrl+s
 close window#prefs
 click button#open_prefs
 click button#prefs_done
+keydown key ctrl+b
+keydown key ctrl+b
 close window#main
 click button#quit

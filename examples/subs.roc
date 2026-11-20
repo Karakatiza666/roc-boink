@@ -17,7 +17,7 @@ Item : { id : Str, ticks : U64 }
 Model : { items : List(Item), on : Bool, mode : Str, shown : U64, branch : U64 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { items: [{ id: "a", ticks: 0 }, { id: "b", ticks: 0 }], on: Bool.True, mode: "a", shown: 0, branch: 0 }
+init! = |_flags, _ctx| { items: [{ id: "a", ticks: 0 }, { id: "b", ticks: 0 }], on: True, mode: "a", shown: 0, branch: 0 }
 
 items_lens : Lens(Model, List(Item))
 items_lens = Lens.new(|m| m.items, |m, f| { ..m, items: f(m.items) })

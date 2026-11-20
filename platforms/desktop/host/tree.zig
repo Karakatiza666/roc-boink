@@ -82,6 +82,19 @@ pub const Kind = enum(u8) {
     text_link,
     radio_group,
     progress,
+    // Batch 3B (`widgets.zig`): tables, drawing, reorder, toasts, form fields.
+    table,
+    /// The header row of a `table` (its `th` children are the column titles).
+    table_head,
+    th,
+    /// A row of a `table`: one cell per drawn child, sized by the table's columns.
+    tr,
+    canvas,
+    plot,
+    reorder,
+    toasts,
+    /// A caption and an input (`Dvui.field`), walked as a column.
+    field,
 };
 
 const tag_kinds = std.StaticStringMap(Kind).initComptime(.{
@@ -98,6 +111,10 @@ const tag_kinds = std.StaticStringMap(Kind).initComptime(.{
     .{ "menu_item", .menu_item },   .{ "context_menu", .context_menu }, .{ "tabs", .tabs },
     .{ "tab", .tab },               .{ "split", .split },         .{ "span", .span },
     .{ "text_link", .text_link },   .{ "radio_group", .radio_group }, .{ "progress", .progress },
+    // Batch 3B.
+    .{ "table", .table },           .{ "table_head", .table_head }, .{ "th", .th },
+    .{ "tr", .tr },                 .{ "canvas", .canvas },       .{ "plot", .plot },
+    .{ "reorder", .reorder },       .{ "toasts", .toasts },       .{ "field", .field },
 });
 
 pub fn kindOfTag(tag: []const u8) Kind {
@@ -367,11 +384,83 @@ pub const Tree = struct {
             t.markDirty(h, .{ .state = true, .paint = true });
             return;
         }
+        // Batch 3B: a packed `style` hole (`Dvui.style_of`): the node's style goes back
+        // to its static props and its other holes, then the lines apply.
+        if (std.mem.eql(u8, name, "style")) {
+            t.restyle(h);
+            t.markDirty(h, .{ .layout = true, .paint = true });
+            return;
+        }
         switch (props.apply(&n.style, name, v.bytes.items)) {
             .ok => |d| t.markDirty(h, propDirty(d)),
             .unknown => t.check("<{s}>: unknown prop {s}", .{ t.tagOf(h), name }),
             .bad => t.check("<{s}> {s}: bad value \"{s}\"", .{ t.tagOf(h), name, bytes }),
         }
+    }
+
+    /// Rebuild the style of `h` (batch 3B): the prototype's static props, then every
+    /// prop hole in attribute order, a `style` hole as its `name\tvalue` lines. A hole
+    /// not written yet (empty) that does not parse is skipped silently; a bad line of a
+    /// `style` hole is a check line.
+    fn restyle(t: *Tree, h: u32) void {
+        const n = t.node(h);
+        const p = t.protoOf(h);
+        n.style = p.style;
+        for (p.attrs, 0..) |a, k| {
+            if (a.code == compile.STATIC or a.code == compile.BOOL or a.code == compile.STYLE) continue;
+            if (props.isState(a.name)) continue;
+            const bytes = n.vals[k].bytes.items;
+            if (!std.mem.eql(u8, a.name, "style")) {
+                if (bytes.len > 0) _ = props.apply(&n.style, a.name, bytes);
+                continue;
+            }
+            var it = std.mem.splitScalar(u8, bytes, '\n');
+            while (it.next()) |line| {
+                if (line.len == 0) continue;
+                const tab = std.mem.indexOfScalar(u8, line, '\t') orelse {
+                    t.check("<{s}> style: bad line \"{s}\"", .{ t.tagOf(h), line });
+                    continue;
+                };
+                const pn = line[0..tab];
+                switch (props.apply(&n.style, pn, line[tab + 1 ..])) {
+                    .ok => {},
+                    .unknown => t.check("<{s}> style: unknown prop {s}", .{ t.tagOf(h), pn }),
+                    .bad => t.check("<{s}> style {s}: bad value \"{s}\"", .{ t.tagOf(h), pn, line[tab + 1 ..] }),
+                }
+            }
+        }
+    }
+
+    /// Batch 3B: the accessible name of `h`: its `a11y` prop, else the caption of the
+    /// nearest `field` around it when `h` is that field's first focusable widget.
+    pub fn accessibleName(t: *const Tree, h: u32) ?[]const u8 {
+        const n = &t.nodes.items[h];
+        if (n.style.a11y) |a| return a;
+        if (!focusableKind(n.kind)) return null;
+        var at = n.parent;
+        while (at != NONE and at != 0) : (at = t.nodes.items[at].parent) {
+            const f = &t.nodes.items[at];
+            if (f.kind != .field) continue;
+            return if (t.firstFocusable(at) == h) f.style.caption else null;
+        }
+        return null;
+    }
+
+    fn focusableKind(k: Kind) bool {
+        return switch (k) {
+            .button, .text_input, .text_area, .checkbox, .slider, .select, .radio_group => true,
+            else => false,
+        };
+    }
+
+    fn firstFocusable(t: *const Tree, h: u32) u32 {
+        var c = t.nodes.items[h].first;
+        while (c != NONE) : (c = t.nodes.items[c].next) {
+            if (focusableKind(t.nodes.items[c].kind)) return c;
+            const d = t.firstFocusable(c);
+            if (d != NONE) return d;
+        }
+        return NONE;
     }
 
     pub fn on(t: *Tree, h: u32, event: []const u8, block: u32, index: u32) void {

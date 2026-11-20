@@ -9,6 +9,7 @@ import Prop
 import Color
 import Style
 import Theme
+import Icon
 
 ## The desktop frontend (layer 3): the vocabulary of what DVUI renders
 ## (docs/gpu/DESIGN.md 4.9). A namespace of functions, as `Html` is. A widget is
@@ -114,6 +115,8 @@ Dvui :: [].{
 		accepts_edit = |_| {}
 		accepts_submit : TextInput -> {}
 		accepts_submit = |_| {}
+		accepts_suggest : TextInput -> {}
+		accepts_suggest = |_| {}
 		accepts_focus : TextInput -> {}
 		accepts_focus = |_| {}
 	}
@@ -178,6 +181,8 @@ Dvui :: [].{
 		accepts_box = |_| {}
 		accepts_paint : Image -> {}
 		accepts_paint = |_| {}
+		accepts_fit : Image -> {}
+		accepts_fit = |_| {}
 	}
 
 	## Batch 2A. The marker of `dialog`, `popover`, `expander`: a box of children
@@ -245,6 +250,30 @@ Dvui :: [].{
 		accepts_paint = |_| {}
 	}
 
+	## Batch 3B. The marker of `table`: a box with a header row and rows of cells.
+	Table := [].{
+		accepts_box : Table -> {}
+		accepts_box = |_| {}
+		accepts_paint : Table -> {}
+		accepts_paint = |_| {}
+		accepts_font : Table -> {}
+		accepts_font = |_| {}
+		accepts_children : Table -> {}
+		accepts_children = |_| {}
+		accepts_sort : Table -> {}
+		accepts_sort = |_| {}
+	}
+
+	## Batch 3B. The marker of `canvas` and `plot`: a box that draws and takes pointer events.
+	Canvas := [].{
+		accepts_box : Canvas -> {}
+		accepts_box = |_| {}
+		accepts_paint : Canvas -> {}
+		accepts_paint = |_| {}
+		accepts_pointer : Canvas -> {}
+		accepts_pointer = |_| {}
+	}
+
 	## The marker of the prop of `hover`, `pressed`, `focused`: a color only (`bg`, `fg`, `border`).
 	State := [].{
 		accepts_paint : State -> {}
@@ -287,6 +316,38 @@ Dvui :: [].{
 	Cursor : [Default, Pointer, Text, Move, NotAllowed, Wait, Crosshair]
 
 	KeyEvent : { key : Str, code : Str, ctrl : Bool, shift : Bool, alt : Bool, meta : Bool, repeat : Bool }
+
+	## Batch 3B. How an image fills a box of another shape: `Contain` (whole image,
+	## aspect kept), `Cover` (box filled, aspect kept, cropped), `Fill` (stretched),
+	## `None` (natural size, cropped).
+	Fit : [Contain, Cover, Fill, None]
+
+	## Batch 3B. The direction of a `table` sort (`on_sort`).
+	SortDir : [Asc, Desc]
+
+	## Batch 3B. A column of a `table`: its header, its width (`Px`, `Fill`, `Fit`,
+	## `Pct`) and the view of its cell (of a row's item).
+	Column(a) : { title : Str, width : Style.Size, cell : View(a) }
+
+	## Batch 3B. A shape of a `canvas`, in logical pixels from the canvas's top left
+	## (retained: drawn from the last value of the canvas's hole, no Roc call per frame).
+	Shape : [
+		Rect({ x : F64, y : F64, w : F64, h : F64, fill : Color }),
+		Frame({ x : F64, y : F64, w : F64, h : F64, width : F64, color : Color }),
+		Line({ x1 : F64, y1 : F64, x2 : F64, y2 : F64, width : F64, color : Color }),
+		Circle({ x : F64, y : F64, r : F64, fill : Color }),
+		Polyline({ points : List((F64, F64)), width : F64, color : Color }),
+		## Filled; the points go round a convex shape.
+		Polygon({ points : List((F64, F64)), fill : Color }),
+		Label({ x : F64, y : F64, text : Str, color : Color }),
+	]
+
+	## Batch 3B. A pointer event in a `canvas`, in its coordinates (`on_pointer`).
+	## `Move` comes only while a button is held (a drag); `button` 1 left, 2 right, 3 middle.
+	Pointer : { x : F64, y : F64, phase : [Down, Move, Up, Wheel(F64)], button : U8 }
+
+	## Batch 3B. A line of a `plot`.
+	Series : { label : Str, points : List((F64, F64)), color : Color }
 
 	## Batch 2A. Where a `popover` opens, next to its anchor.
 	Placement : [Above, Below, Start, End]
@@ -580,10 +641,16 @@ Dvui :: [].{
 	image : Str, List(Prop(s, Dvui.Image)) -> View(s)
 	image = |src, props| View.node("image", flat(props).prepend(Static("src", src)), [])
 
-	## A built-in vector icon by name (DVUI's entypo set: "check", "cross", "plus", ...).
+	## A built-in vector icon (DVUI's entypo set: `Check`, `Cross`, `Plus`, ...; batch 3B:
+	## a typed name, so a misspelled icon is a compile error).
 	## Its size is the node's height (default: the line height), its color `fg`.
-	icon : Str, List(Prop(s, Dvui.Image)) -> View(s)
-	icon = |name, props| View.node("icon", flat(props).prepend(Static("name", name)), [])
+	icon : Icon, List(Prop(s, Dvui.Image)) -> View(s)
+	icon = |i, props| View.node("icon", flat(props).prepend(Static("name", i.name())), [])
+
+	## An icon by a name known only at run time ("check", "add-user"); an unknown
+	## name draws nothing and is a check line.
+	icon_named : Str, List(Prop(s, Dvui.Image)) -> View(s)
+	icon_named = |name, props| View.node("icon", flat(props).prepend(Static("name", name)), [])
 
 	value_of : (s -> Str) -> Prop(s, w) where [w.accepts_edit : w -> {}]
 	value_of = |f| Prop.one(Hole(12, "value", View.str_fn(f)))
@@ -932,19 +999,184 @@ Dvui :: [].{
 	progress_of : (s -> F64), List(Prop(s, Dvui.Progress)) -> View(s)
 	progress_of = |f, props| View.node("progress", flat(props).prepend(Hole(11, "fraction", View.str_fn(|s| f(s).to_str()))), [])
 
+	# ---- batch 3B: model-dependent styles, grids and tables, canvas, drops, a11y ----
+
+	## A style computed from the model: one packed hole (`Style.pack`), so a node
+	## costs one cell however many props the style sets. On a change the host goes
+	## back to the node's static props and its other holes, then applies the style.
+	## For a look that follows the theme, use tokens (no hole) instead.
+	style_of : (s -> Style) -> Prop(s, w) where [w.accepts_box : w -> {}, w.accepts_paint : w -> {}]
+	style_of = |f| Prop.one(Hole(11, "style", View.str_fn(|m| Style.pack(f(m).to_wire()))))
+
+	## `styled` that also reads the model: `f` runs five times per refresh of the hole
+	## (the five status points of `Style.sampled`).
+	styled_of : (s, Style.Status -> Style) -> Prop(s, w) where [w.accepts_box : w -> {}, w.accepts_paint : w -> {}]
+	styled_of = |f| Prop.one(Hole(11, "style", View.str_fn(|m| Style.pack(Style.sampled(|st| f(m, st))))))
+
+	## One of two styles by a condition (a selected row): both are encoded once, when
+	## the view is built; the hole only picks one of the two strings.
+	style_if : (s -> Bool), Style, Style -> Prop(s, w) where [w.accepts_box : w -> {}, w.accepts_paint : w -> {}]
+	style_if = |cond, yes, no| {
+		a = Style.pack(yes.to_wire())
+		b = Style.pack(no.to_wire())
+		Prop.one(Hole(11, "style", View.str_fn(|m| if cond(m) a else b)))
+	}
+
+	## A grid with one size per column (`Px`, `Fill`, `Fit`, `Pct`): `Fit` columns are
+	## as wide as their widest cell (measured in the last frame), `Fill` columns share
+	## what is left. Children fill the cells row by row; `align` places a cell's
+	## content on the y axis and `justify` (Start, Center, End) on the x axis.
+	grid_cols : List(Dvui.Size), List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
+	grid_cols = |sizes, props, children|
+		View.node(
+			"grid",
+			flat(props).prepend(Static("col_sizes", Str.join_with(sizes.map(Style.size_wire), " "))).prepend(Static("cols", sizes.len().to_str())),
+			children,
+		)
+
+	## A table: a header row of the columns' titles, then one row per item of the list
+	## behind `lens`, keyed (a keyed `each`, gated by `==`). The rows are in a scroll
+	## that culls them when there are 64 or more (only the visible rows are walked).
+	## A click on a header is `on_sort` with the column and a direction (the host
+	## flips it on a second click); the model sorts its list.
+	table : List(Prop(s, Dvui.Table)), Lens(s, List(a)), (a -> Str), List(Dvui.Column(a)) -> View(s) where [a.is_eq : a, a -> Bool]
+	table = |props, lens, key, cols| {
+		head = View.node("table_head", [], cols.map(|c| View.node("th", [], [View.text(c.title)])))
+		tr_view = View.node("tr", [], cols.map(|c| c.cell))
+		body = View.node("scroll", [Static("axis", "y"), Static("width", "fill"), Static("height", "fill")], [View.node("column", [], [Lift.each_eq(lens, key, tr_view)])])
+		View.node("table", flat(props).prepend(Static("col_sizes", Str.join_with(cols.map(|c| Style.size_wire(c.width)), " "))), [head, body])
+	}
+
+	## A click on the header of column `i` (from 0): sort by it in that direction.
+	on_sort : (U64, Dvui.SortDir, s -> s) -> Prop(s, w) where [w.accepts_sort : w -> {}]
+	on_sort = |k|
+		Prop.one(
+			On(
+				"sort",
+				0,
+				Pure(
+					|s, _, _, ev|
+						match ev.split_on("\t") {
+							[i, d] => k(U64.from_str(i) ?? 0, if d == "desc" Desc else Asc, s)
+							_ => s
+						},
+				),
+			),
+		)
+
+	## Retained drawing: the shapes of the model, drawn every frame from the hole's
+	## last value (the hole runs only when the model changes).
+	canvas : List(Prop(s, Dvui.Canvas)), (s -> List(Dvui.Shape)) -> View(s)
+	canvas = |props, shapes| View.node("canvas", flat(props).append(Hole(11, "shapes", View.str_fn(|m| Str.join_with(shapes(m).map(shape_wire), "\n")))), [])
+
+	## A pointer press, drag, release or wheel in a `canvas` or `plot`.
+	on_pointer : (Dvui.Pointer, s -> s) -> Prop(s, w) where [w.accepts_pointer : w -> {}]
+	on_pointer = |k| Prop.one(On("pointer", 0, Pure(|s, _, _, ev| k(pointer_event(ev), s))))
+
+	## Lines of points with axes (DVUI's plot): `Dvui.plot([], |m| [{ label: "cpu", points: m.cpu, color: Token(Primary) }])`.
+	plot : List(Prop(s, Dvui.Canvas)), (s -> List(Dvui.Series)) -> View(s)
+	plot = |props, series| View.node("plot", flat(props).append(Hole(11, "series", View.str_fn(|m| Str.join_with(series(m).map(series_wire), "\n")))), [])
+
+	## Files dropped on this node (from a file manager): their paths. The innermost
+	## node with `on_files` under the drop point gets them.
+	on_files : (List(Str), s -> s) -> Prop(s, w) where [w.accepts_box : w -> {}]
+	on_files = |k| Prop.one(On("files", 0, Pure(|s, _, _, ev| k(ev.split_on("\n").keep_if(|p| p != ""), s))))
+
+	## Files dropped anywhere on the window of this node that no `on_files` node took.
+	on_files_dropped : (List(Str), s -> s) -> View(s)
+	on_files_dropped = |k| Sub("window", "files", On("files", 0, Pure(|s, _, _, ev| k(ev.split_on("\n").keep_if(|p| p != ""), s))))
+
+	## The system's color scheme: once when this node mounts, then on every change
+	## (`Light` when the system says nothing). For looks prefer `theme_auto`.
+	on_scheme : ([Light, Dark], s -> s) -> View(s)
+	on_scheme = |k| Sub("window", "scheme", On("scheme", 0, Pure(|s, _, _, ev| k(if ev == "dark" Dark else Light, s))))
+
+	## The accessible name of the node (screen readers through DVUI's AccessKit) and a
+	## test locator (`click name "Save"` in scripts).
+	a11y : Str -> Prop(s, w)
+	a11y = |name| Prop.static("a11y", name)
+
+	## A form field: `caption` (muted text) above `input`. The caption is also the accessible name
+	## of the first focusable widget inside `input` (unless it has its own `a11y`).
+	field : Str, View(s) -> View(s)
+	field = |caption, input| View.node("field", [Static("caption", caption), Static("gap", "2")], [View.node("label", [Static("fg", "@text_muted")], [View.text(caption)]), input])
+
+	## How the image fills its box (default `Contain`).
+	fit : Dvui.Fit -> Prop(s, w) where [w.accepts_fit : w -> {}]
+	fit = |f|
+		Prop.static(
+			"fit",
+			match f {
+				Contain => "contain"
+				Cover => "cover"
+				Fill => "fill"
+				None => "none"
+			},
+		)
+
+	## The line height as a factor of the font's (1.0 is the font's own).
+	line_height : F64 -> Prop(s, w) where [w.accepts_font : w -> {}]
+	line_height = |f| Prop.static("line_height", f.to_str())
+
+	## Suggestions under a `text_input` while it has the focus (a combo box): picking
+	## one sets the input's text (an `input` event) and runs `on_suggest`.
+	suggest_of : (s -> List(Str)) -> Prop(s, w) where [w.accepts_suggest : w -> {}]
+	suggest_of = |f| Prop.one(Hole(11, "suggest", View.str_fn(|m| Str.join_with(f(m).map(|x| x.replace_each("\n", " ")), "\n"))))
+
+	on_suggest : (Str, s -> s) -> Prop(s, w) where [w.accepts_suggest : w -> {}]
+	on_suggest = |k| Prop.one(On("suggest", 0, Pure(|s, _, _, ev| k(ev, s))))
+
+	## A keyed list whose items the user drags to new places (by the handle at each
+	## item's start): the host sends the move and the list behind `lens` is written.
+	reorder : List(Prop(s, Dvui.Container)), Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	reorder = |props, lens, key, item| {
+		moved = |s, _, _, ev|
+			match ev.split_on("\t") {
+				[f, t] => lens.modify(s, |l| move_item(l, U64.from_str(f) ?? 0, U64.from_str(t) ?? 0))
+				_ => s
+			}
+		View.node("reorder", flat(props).append(On("reorder", 0, Pure(moved))), [Lift.each_eq(lens, key, item)])
+	}
+
+	## Notifications in a corner of the window, over everything: one per item of the
+	## list behind `lens` (the model owns them; a `task` can remove one after a delay).
+	toasts : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	toasts = |lens, key, item| View.node("toasts", [], [Lift.each_eq(lens, key, item)])
+
 	# ---- structure: the core combinators, as in `Html` ----
 
-	## A keyed list, gated by `==` (`Lift.each_eq`): after a plain write, an
-	## unchanged list costs one compare and no keys call, and a changed list
-	## refreshes only the items that are new or not `==` to their old value.
-	## So plain handlers are cheap; `.quiet()` and `.keeps_items()` are hints for
-	## very large lists. Signed zero: an item that changes only from `0.0` to
-	## `-0.0` keeps its old text; use `each_any` where that matters.
+	## A keyed list, gated by `==` (`Lift.each_eq_computed`): after a plain
+	## write, an unchanged list costs one compare and no keys call, and a
+	## changed list refreshes only the items that are new or not `==` to their
+	## old value. So plain handlers are cheap; `.quiet()` and `.keeps_items()`
+	## are hints for very large lists. Signed zero: an item that changes only
+	## from `0.0` to `-0.0` keeps its old text; use `each_any` where that matters.
+	##
+	## The list may be stored (a field) or computed by the lens (a filter,
+	## `Lens.filtered`): every item write, also from a `Ctx` handler or a task
+	## node in the row, keeps the list's length and order, so any lawful lens
+	## round-trips. (The gate keeps the model from before each write, so the
+	## take-out protocol of `Lift.each` would save no copy here.)
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
-	each = |lens, key, item| Lift.each_eq(lens, key, item)
+	each = |lens, key, item| Lift.each_eq_computed(lens, key, item)
+
+	## The same as `each` (`Lift.each_eq_computed`): the name `Html` and `Lift`
+	## use for a list that the lens computes, such as `Lens.filtered`.
+	each_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	each_computed = |lens, key, item| Lift.each_eq_computed(lens, key, item)
+
+	## `each` with a parent policy (child proposes, parent decides,
+	## `Lift.each_policy`): `policy(key, model)` runs after every write from
+	## inside the item with that key (a handler, a reply, a task write, its
+	## removal). It may change other items: the host compares every kept item
+	## after an item write.
+	each_policy : Lens(s, List(a)), (a -> Str), (Str, s -> s), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	each_policy = |lens, key, policy, item| Lift.each_policy(lens, key, policy, item)
 
 	## `each` without the gate, for items without `==` (a function inside):
-	## every item refreshes after a write from outside the list.
+	## every item refreshes after a write from outside the list. The list must
+	## be stored in a field: a `Ctx` item handler takes its item out of the
+	## list while it runs (`Lift.each`), which a filtering lens cannot undo.
 	each_any : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
 	each_any = |lens, key, item| Lift.each(lens, key, item)
 
@@ -957,6 +1189,22 @@ Dvui :: [].{
 	focus_any : Lens(s, a), View(a) -> View(s)
 	focus_any = |lens, child| Lift.focus(lens, child)
 
+	## `focus` with a parent policy (child proposes, parent decides,
+	## `Lift.focus_policy`): after every write from inside the child (a
+	## handler, a reply, a task write) the parent runs `policy` on the whole
+	## model. It can derive a summary, clamp, veto (reset a draft to its
+	## committed value) or route a request field the child set. The child
+	## stays typed on its own part.
+	focus_policy : Lens(s, a), (s -> s), View(a) -> View(s)
+	focus_policy = |lens, policy, child| Lift.focus_policy(lens, policy, child)
+
+	## A read-only view of a value derived from the model (`Lift.memo`): a
+	## chart or a summary that refreshes only when `project(model)` is not
+	## `==` to its old value. A handler or a subscription inside crashes when
+	## the view is built: a write through a projection would be lost.
+	memo : (s -> k), View(k) -> View(s) where [k.is_eq : k, k -> Bool]
+	memo = |project, child| Lift.memo(project, child)
+
 	## Show `child` on the `Ok` part, and nothing on `Err` (`Lift.focus_try`):
 	## for state that is a `Try` or, with a lens to one case, a tag union.
 	focus_try : Lens(s, Try(a, e)), View(a) -> View(s)
@@ -968,8 +1216,12 @@ Dvui :: [].{
 	switch : (s -> Str), (Str -> View(s)) -> View(s)
 	switch = |f, branch| View.switch(f, branch)
 
-	focus_keyed : Str, Lens(s, a), View(a) -> View(s)
-	focus_keyed = |key, lens, child| Lift.focus_keyed(key, lens, child)
+	## Pick a branch by a value of a tag union (`View.switch_on`):
+	## `Dvui.switch_on(|m| page_id(m.page), [HomeId, CountersId], page_view)`.
+	## A typo in a case is a type error, unlike a `switch` key string. A value
+	## missing from `cases` shows nothing.
+	switch_on : (s -> k), List(k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]
+	switch_on = |f, cases, branch| View.switch_on(f, cases, branch)
 
 	each_sel : Lens(s, List(a)), (a -> Str), Lens(s, Str), View(Lift.Sel(a)) -> View(s)
 	each_sel = |lens, key, sel, item| Lift.each_sel(lens, key, sel, item)
@@ -980,17 +1232,44 @@ Dvui :: [].{
 	focus_shared : Lens({ shared : b, ..r }, a), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
 	focus_shared = |local, child| Lift.focus_shared(local, child)
 
-	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
-	each_with = |lens, key, sh, item| Lift.each_with(lens, key, sh, item)
+	## A keyed list whose items also read and write the shared state behind
+	## `sh` (`Lift.each_with_eq`): gated by `==` on the list and on the shared
+	## state. When the shared state changed, after any plain write (also from
+	## an item), every item refreshes; else only the items that changed. A
+	## `.quiet()` or `.keeps_items()` hint promises the write changes no
+	## shared state either.
+	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
+	each_with = |lens, key, sh, item| Lift.each_with_eq(lens, key, sh, item)
 
-	each_shared : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
-	each_shared = |lens, key, item| Lift.each_shared(lens, key, item)
+	## `each_with` with the `shared` field of the model.
+	each_shared : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r }) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
+	each_shared = |lens, key, item| Lift.each_shared_eq(lens, key, item)
 
 	# ---- tasks: the core task nodes ----
 
 	## A task that runs while this node is mounted (`View.task`).
 	task : Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
 	task = |name, task!| View.task(name, task!)
+
+	## `task`, but an error other than `Canceled` goes into the model through
+	## `on_err` (and is not printed): an app started from a launcher has no
+	## visible standard error. The handler's type includes `Canceled` (a row
+	## cannot exclude it); it is never called with it.
+	task_or : Str, (Io(s) => Try({}, [Canceled, ..e])), ([Canceled, ..e], s -> s) -> View(s)
+	task_or = |name, task!, on_err|
+		View.task(
+			name,
+			|io| {
+				match task!(io) {
+					Ok({}) => Ok({})
+					Err(Canceled) => Err(Canceled)
+					Err(e) => {
+						io.write!(|s| on_err(e, s))
+						Ok({})
+					}
+				}
+			},
+		)
 
 	## A task restarted when `key(model)` changes (`View.task_of`).
 	task_of : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
@@ -1034,6 +1313,58 @@ Dvui :: [].{
 				),
 			),
 		)
+}
+
+# Batch 3B: move item `from` to before index `before` (indices of the old list).
+move_item : List(a), U64, U64 -> List(a)
+move_item = |l, from, before|
+	match l.get(from) {
+		Err(_) => l
+		Ok(x) => {
+			rest = l.drop_at(from)
+			at = if before > from before - 1 else before
+			rest.take_first(at).append(x).concat(rest.drop_first(at))
+		}
+	}
+
+# A color on the shapes wire: `-` for Default (spaces split the fields).
+cw : Color -> Str
+cw = |c| {
+	w = c.to_wire()
+	if w == "" "-" else w
+}
+
+points_wire : List((F64, F64)) -> Str
+points_wire = |ps| Str.join_with(ps.map(|(x, y)| "${x.to_str()} ${y.to_str()}"), " ")
+
+# One shape per line: a letter, numbers and colors split by spaces (text last).
+shape_wire : Dvui.Shape -> Str
+shape_wire = |sh|
+	match sh {
+		Rect(r) => "R ${r.x.to_str()} ${r.y.to_str()} ${r.w.to_str()} ${r.h.to_str()} ${cw(r.fill)}"
+		Frame(r) => "F ${r.x.to_str()} ${r.y.to_str()} ${r.w.to_str()} ${r.h.to_str()} ${r.width.to_str()} ${cw(r.color)}"
+		Line(l) => "L ${l.x1.to_str()} ${l.y1.to_str()} ${l.x2.to_str()} ${l.y2.to_str()} ${l.width.to_str()} ${cw(l.color)}"
+		Circle(c) => "C ${c.x.to_str()} ${c.y.to_str()} ${c.r.to_str()} ${cw(c.fill)}"
+		Polyline(p) => "P ${p.width.to_str()} ${cw(p.color)} ${points_wire(p.points)}"
+		Polygon(p) => "G ${cw(p.fill)} ${points_wire(p.points)}"
+		Label(t) => "T ${t.x.to_str()} ${t.y.to_str()} ${cw(t.color)} ${t.text.replace_each("\n", " ")}"
+	}
+
+series_wire : Dvui.Series -> Str
+series_wire = |s| "${cw(s.color)}\t${s.label.replace_each("\t", " ").replace_each("\n", " ")}\t${points_wire(s.points)}"
+
+# `phase x y button` (phase down, move, up, or wheel:DY).
+pointer_event : Str -> Dvui.Pointer
+pointer_event = |ev| {
+	parts = ev.split_on(" ")
+	num = |i| F64.from_str(parts.get(i) ?? "") ?? 0
+	ph = parts.get(0) ?? ""
+	phase =
+		if ph == "down" Down
+		else if ph == "up" Up
+		else if ph.starts_with("wheel:") Wheel(F64.from_str(ph.drop_prefix("wheel:")) ?? 0)
+		else Move
+	{ x: num(1), y: num(2), phase, button: U8.from_str(parts.get(3) ?? "") ?? 0 }
 }
 
 # The core attributes of a widget's props (the types are erased here, once).
@@ -1184,7 +1515,7 @@ expect Color.to_wire(Rgb(255, 0, 16)) == "#ff0010ff"
 
 expect View.render(Dvui.column([Dvui.pad(8), Dvui.hover(Dvui.bg(Token(Primary)))], [Dvui.text("hi")]), {}) == "<column pad=\"8\" hover:bg=\"@primary\">hi</column>"
 
-expect View.render(Dvui.row([Dvui.equal({}), Dvui.justify(Evenly), Dvui.pad_xy(8, 4)], [Dvui.icon("check", [])]), {}) == "<row equal=\"\" justify=\"evenly\" pad=\"8 4 8 4\"><icon name=\"check\"></icon></row>"
+expect View.render(Dvui.row([Dvui.equal({}), Dvui.justify(Evenly), Dvui.pad_xy(8, 4)], [Dvui.icon(Check, [])]), {}) == "<row equal=\"\" justify=\"evenly\" pad=\"8 4 8 4\"><icon name=\"check\"></icon></row>"
 
 expect View.render(Dvui.stack([], [Dvui.label([Dvui.anchor(BottomRight), Dvui.tooltip("t")], [Dvui.text("x")])]), {}) == "<stack><label anchor=\"1 1\" tooltip=\"t\">x</label></stack>"
 
@@ -1262,3 +1593,16 @@ expect View.render(Dvui.label([], [Dvui.text("a "), Dvui.span([Dvui.weight(Bold)
 expect View.render(Dvui.label([], [Dvui.link("c", |m| m)]), {}) == "<label><text_link>c</text_link></label>"
 
 expect View.render(Dvui.column([], [Dvui.radio_group([Dvui.selected_of(|m| m)], [Dvui.option("x", "X")]), Dvui.progress_of(|_| 0.5, []), Dvui.expander("More", [], [])]), "x") == "<column><radio_group selected=\"x\"><option key=\"x\">X</option></radio_group><progress fraction=\"0.5\"></progress><expander title=\"More\"></expander></column>"
+
+# Batch 3B: model-dependent styles, grid columns, tables, canvas, plots, drops, a11y.
+expect View.render(Dvui.column([Dvui.style_of(|m| Style.new.pad(m))], []), 4) == "<column style=\"pad\t4\"></column>"
+expect View.render(Dvui.button([Dvui.style_if(|m| m, Style.new.bg(Token(Primary)), Style.new)], []), Bool.True) == "<button style=\"bg\t@primary\"></button>"
+expect View.render(Dvui.button([Dvui.styled_of(|m, st| Style.new.radius(m).bg(if st.hovered Token(PrimaryHover) else Token(Primary)))], []), 3) == "<button style=\"bg\t@primary\nradius\t3\nhover:bg\t@primary_hover\"></button>"
+expect View.render(Dvui.grid_cols([Px(80), Fill, Fit, Pct(20)], [], []), {}) == "<grid cols=\"4\" col_sizes=\"80 fill fit 20%\"></grid>"
+expect move_item([1, 2, 3, 4], 0, 3) == [2, 3, 1, 4] and move_item([1, 2, 3, 4], 3, 0) == [4, 1, 2, 3] and move_item([1, 2, 3], 1, 3) == [1, 3, 2]
+expect View.render(Dvui.canvas([], |m| [Rect({ x: 1, y: 2, w: 3, h: 4, fill: Token(Primary) }), Polyline({ points: m, width: 2, color: Default })]), [(0, 0), (5, 5)]) == "<canvas shapes=\"R 1 2 3 4 @primary\nP 2 - 0 0 5 5\"></canvas>"
+expect pointer_event("wheel:-1 3 4 0") == { x: 3, y: 4, phase: Wheel(-1), button: 0 } and pointer_event("down 1.5 2 1").phase == Down
+expect View.render(Dvui.field("Email", Dvui.text_input([Dvui.a11y("mail")])), {}) == "<field caption=\"Email\" gap=\"2\"><label fg=\"@text_muted\">Email</label><text_input a11y=\"mail\"></text_input></field>"
+expect View.render(Dvui.image("a.png", [Dvui.fit(Cover)]), {}) == "<image src=\"a.png\" fit=\"cover\"></image>"
+expect View.render(Dvui.plot([], |_| [{ label: "a", points: [(0, 1)], color: 0x102030 }]), {}) == "<plot series=\"#102030ff\ta\t0 1\"></plot>"
+

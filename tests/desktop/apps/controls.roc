@@ -47,8 +47,8 @@ view =
 					Dvui.row(
 						[Dvui.gap(8)],
 						[
-							Dvui.icon("check", [Dvui.id("ic")]),
-							Dvui.icon("add-user", [Dvui.id("ic2"), Dvui.height(Px(24))]),
+							Dvui.icon(Check, [Dvui.id("ic")]),
+							Dvui.icon(AddUser, [Dvui.id("ic2"), Dvui.height(Px(24))]),
 							Dvui.image("examples/desktop/assets/dot.png", [Dvui.id("img")]),
 						],
 					),

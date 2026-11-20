@@ -136,4 +136,11 @@ Prop(s, w) := List(Attr(s)).{
 
 	weight : Prop(s, w), Style.Weight -> Prop(s, w) where [w.accepts_font : w -> {}]
 	weight = |p, wt| if (wt == Inherit) p else p.plus(Prop.static("weight", Style.weight_wire(wt)))
+
+	## Batch 3B: the `{}` flags as methods: `Dvui.font_size(14).italic()`.
+	italic : Prop(s, w) -> Prop(s, w) where [w.accepts_font : w -> {}]
+	italic = |p| p.plus(Prop.static("italic", ""))
+
+	equal : Prop(s, w) -> Prop(s, w) where [w.accepts_children : w -> {}]
+	equal = |p| p.plus(Prop.static("equal", ""))
 }

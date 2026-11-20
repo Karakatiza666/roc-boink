@@ -42,7 +42,7 @@ Late : { id : Str, n : I64 }
 Model : { groups : List(Group), sel : Str, names : List(Name), box_blurs : U64, r : Try(I64, [None]), left : List(Late), right : List(Late), flip : Bool, form : Bool, saved : U64 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { groups: ["g1", "g2", "g3"].map(new_group), sel: "g3", names: [("n1", "a"), ("n2", "b"), ("n3", "c")].map(|(id, name)| { id, name, blurs: 0 }), box_blurs: 0, r: Ok(5), left: [{ id: "a", n: 0 }], right: [], flip: Bool.False, form: Bool.True, saved: 0 }
+init! = |_flags, _ctx| { groups: ["g1", "g2", "g3"].map(new_group), sel: "g3", names: [("n1", "a"), ("n2", "b"), ("n3", "c")].map(|(id, name)| { id, name, blurs: 0 }), box_blurs: 0, r: Ok(5), left: [{ id: "a", n: 0 }], right: [], flip: False, form: True, saved: 0 }
 
 new_group : Str -> Group
 new_group = |id| { id, entries: [{ id: "${id}a" }, { id: "${id}b" }], pick: "${id}a" }
@@ -161,7 +161,7 @@ view =
 						on_click_with(
 							|m, ctx| {
 								ctx.after!(50, |x| { ..x, saved: x.saved + 1 })
-								{ ..m, form: Bool.False }
+								{ ..m, form: False }
 							},
 						),
 					],

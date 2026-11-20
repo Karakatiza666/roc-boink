@@ -772,11 +772,19 @@ fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
         return;
     }
     const gated = GATES and sl.gated and gateOn();
-    if (gated and partEqual(sl.diff)) {
-        // The list is equal to its old value: no keys call, no item visited.
-        for (blk(i).slots[si].kids.items) |id| gateSkip(id);
-        return;
-    }
+    // A wide gate (`each_policy`, `each_with_eq`: an item can change other items)
+    // gives two Bools when the list changed: the kept items are compared after an
+    // item write too.
+    const wide = if (gated) w: {
+        const first = callDiff(sl.diff, &.{});
+        defer first.decref(ROC_HOST);
+        if (first.len() == 0) {
+            // The list is equal to its old value: no keys call, no item visited.
+            for (blk(i).slots[si].kids.items) |id| gateSkip(id);
+            return;
+        }
+        break :w first.len() >= 2;
+    } else false;
     const keys = callKeys(sl.keys);
     defer abi.roc_drop_keys(keys);
     const ks = keys.items();
@@ -795,7 +803,7 @@ fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
 
     // A gated list after a write from outside its items: which kept items changed.
     // After an item write the other items cannot have changed (4.6).
-    const mask: ?BoolList = if (gated and hot == null) blk: {
+    const mask: ?BoolList = if (gated and (hot == null or wide)) blk: {
         const map = gpa.alloc(u64, ks.len) catch trap();
         defer gpa.free(map);
         for (plan.m4n, map) |m, *x| x.* = if (m == keyed.NO_MATCH) std.math.maxInt(u64) else m;
@@ -838,7 +846,13 @@ fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
         if (all or inFan(fan, sel_old, i, si, new_keys[n])) {
             refreshBlock(id, null);
         } else if (hot) |h| {
-            if (std.mem.eql(u8, new_keys[n], h)) refreshBlock(id, on.? + 1);
+            if (std.mem.eql(u8, new_keys[n], h)) {
+                refreshBlock(id, on.? + 1);
+            } else if (mask) |bits| {
+                // A wide gate after an item write: the other items that changed.
+                const b = bits.items();
+                if (n >= b.len or b[n]) refreshBlock(id, null) else gateSkip(id);
+            }
         } else if (WRITE == .shape) {
             if (DEBUG) DBG_SKIP = true;
         } else if (mask) |bits| {
@@ -1558,7 +1572,7 @@ fn stale(why: Why, what: []const u8, old: []const u8, new: []const u8) void {
         .quiet => {
             say("quiet handler: the ");
             sayQ(DBG_EVENT);
-            say(" handler (on_at, on_input_at, on_click_at or on_select) wrote a list that an each shows: ");
+            say(" handler (.quiet(), on_at, on_input_at, on_click_at or on_select) wrote a list that an each shows: ");
         },
         .keyed => |k| {
             say("focus_keyed: a write in scope ");
@@ -1570,7 +1584,7 @@ fn stale(why: Why, what: []const u8, old: []const u8, new: []const u8) void {
         .shape => |k| {
             say("shape handler: the ");
             sayQ(DBG_EVENT);
-            say(" handler (on_shape or on_click_shape) changed the item ");
+            say(" handler (.keeps_items(), on_shape or on_click_shape) changed the item ");
             sayQ(k);
             say(" that stays in an each: ");
         },

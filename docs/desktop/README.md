@@ -44,7 +44,7 @@ view =
 | Page | For |
 |---|---|
 | [FIRST_HOUR.md](FIRST_HOUR.md) | A guided path through the 9 concepts you need, one small app that grows step by step |
-| [COOKBOOK.md](COOKBOOK.md) | Recipes: parallel fetch, debounced search, bounded concurrency, form checks, sockets, CLI tools, styling, components, shared state, tests |
+| [COOKBOOK.md](COOKBOOK.md) | Recipes: parallel fetch, debounced search, bounded concurrency, form checks, sockets, CLI tools, styling, components, shared state, files and programs, timers, errors users see, tests |
 | [CONCEPTS.md](CONCEPTS.md) | The reference: owners, keys, cancellation, the rules R1 to R18, the render law, gates and hints, lens laws |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Compile errors, check failures, crashes, compiler bugs, window problems |
 | [TESTING.md](TESTING.md) | `--shp-test`: test scripts, the simulation host, seeds, the JSON report |
@@ -81,7 +81,7 @@ zig-out/desktop/search --shp-run -- http://...      # headless, no window (tool 
 zig-out/desktop/search --shp-help                   # all --shp-* flags
 ```
 
-Your own app can live anywhere. Its header must point at `platforms/desktop/main.roc`, `packages/core/main.roc` and `packages/dvui/main.roc` with paths relative to the app file. There is no released desktop platform bundle yet: apps build from this checkout.
+Your own app can live anywhere. Its header must point at `platforms/desktop/main.roc`, `packages/core/main.roc` and `packages/dvui/main.roc` with paths relative to the app file. To build apps without this checkout, use the SDK archive ([Release](#release)).
 
 **Wayland.** On some GNOME setups the libdecor GTK plugin aborts the process. So on Wayland the host does this:
 
@@ -106,21 +106,55 @@ The examples in `examples/desktop/`:
 | `chat.roc` | Two WebSockets with reconnect and backoff, typing timers |
 | `ticker.roc` | One socket per row, shared state, a `sync!` task that follows the model |
 | `lines.roc`, `stdio.roc` | Tool mode: stdin to HTTP to stdout, `io.exit!` |
+| `notes.roc` | Files (chooser, atomic autosave, a watch), `Process.run!`, the clipboard, `Desktop.open!`, `Timer.every!`, `task_or` |
+| `lookup.roc` | The cookbook's "Testing a task" (`lookup.test.txt`, run in CI) |
 
 ## The layers
 
 ```
  your app.roc ──▶ packages/dvui  (Dvui, Prop, Style, Color, Theme)  ──▶ packages/core
      │                                                                    ▲ (View, Lift, Lens, Ctx, Io, Remote, TestHost)
-     └──▶ platforms/desktop  (Task, WebSocket, Args; the Zig host) ───────┘
+     └──▶ platforms/desktop  (Task, WebSocket, File, Process, Timer, ...; the Zig host) ┘
 ```
 
 | Layer | Path | Release name | Header alias | You use |
 |---|---|---|---|---|
 | core | `packages/core/` | `shpadoinkle` | `core` | `View`, `Lens`, `Lift`, `Io` (tasks), `Remote`, `Ctx` (handlers that start tasks), `TestHost` (pure tests) |
 | frontend | `packages/dvui/` | `shpadoinkle-dvui` | `dvui` | `Dvui` (windows, layout, widgets, events, `each`/`focus`/`show`/`switch`, task nodes), `Prop`, `Style`, `Color`, `Theme` |
-| platform | `platforms/desktop/` | `shpadoinkle-desktop` | `pf` | `Task` (`spawn!`, `scope!`, `all!`, `race!`, `timeout!`), `WebSocket`, `Args`; the Zig host with DVUI, fibers, HTTP(S), stdio |
+| platform | `platforms/desktop/` | `shpadoinkle-desktop` | `pf` | `Task` (`spawn!`, `scope!`, `all!`, `race!`, `timeout!`), `WebSocket`, `Args`, `File`, `Process`, `Timer`, `Clipboard`, `Desktop`; the Zig host with DVUI, fibers, HTTP(S), stdio |
 
 The app, `dvui` and the platform must name the same `core`, so they all see one `View`, `Ctx` and `Io` type. The same core runs the web block platform (`packages/html`, `platforms/shpadoinkle`). A view that uses only core moves between the two. A `Dvui` view does not.
 
 The design and its reasons are in [docs/gpu/DESIGN.md](../gpu/DESIGN.md). Sections 4 and 5 hold the API and the rules.
+
+## Platform resources
+
+Besides HTTP (`io.request!`), stdio and WebSockets, tasks reach the machine through these modules. Each takes the task's `Io`; every wait is a cancellation point; what a call starts (a watch, a child process) belongs to the task and ends with it.
+
+| Module | Functions |
+|---|---|
+| `pf.File` | `read!`, `read_max!`, `read_text!`, `write!`/`write_text!` (atomic), `list!`, `delete!`, `make_dir!`, `watch!`, `pick_open!`, `pick_save!`, `pick_dir!` (the system's chooser), `data_dir!` |
+| `pf.Process` | `run!` (bounded output; canceling kills the child), `spawn!` (a `Proc`: `read_line!`, `write!`, `close_stdin!`, `wait!`, `kill!`; owned by its scope) |
+| `pf.Timer` | `every!` (no drift, late ticks skipped), `debounce!`, `monotonic!` |
+| `pf.Clipboard` | `text!`, `set_text!` |
+| `pf.Desktop` | `open!` (a URL or file in its default app), `notify!`, `env!` |
+| `core.Io` | `Io.restrict` (an `Io` limited to some groups of operations, for library code), `Request.max_bytes` |
+
+Recipes: [COOKBOOK.md](COOKBOOK.md#files-other-programs-the-clipboard). Paths are strings, not capability handles: a grant-based file API (a directory handle that can only reach below it) was considered and left for later (docs/gpu/DESIGN.md "Batch 3C"); `Io.restrict` covers the case of a library that should not touch files at all.
+
+## Release
+
+Release path B: the platform carries a prebuilt, stripped host, so **`roc build app.roc` alone makes the executable** (no Zig and no checkout). The executable needs only the system's glibc (2.31 or newer, x86_64); SDL3 and DVUI are inside it. X11 or Wayland libraries are loaded at run time.
+
+```sh
+scripts/package-desktop.sh sdk 0.1.0        # dist/desktop-0.1.0/shpadoinkle-desktop-0.1.0.tar.gz
+scripts/package-desktop.sh smoke            # the SDK unpacked elsewhere builds and runs its examples
+tools/zig/zig build desktop-release-smoke -Ddesktop   # the same as a build step
+scripts/package-desktop.sh app examples/desktop/notes.roc   # one app as a tarball
+```
+
+- **The SDK archive** holds `shpadoinkle-desktop/` (the platform: Roc modules and `targets/x64glibc/` with `libhost.a`, `libSDL3.a`, the C start file and glibc stub libraries), `shpadoinkle-desktop-headless/` (the same without the window, for command-line tools: 2 MB executables instead of 10 MB), `shpadoinkle/` and `shpadoinkle-dvui/` (the packages), `examples/` with headers pointing at those folders, and `THIRD_PARTY_LICENSES.md` (DVUI, SDL3, stb, tls-records, Zig's runtime, the Roc builtins). Unpack it and `cd examples && roc build counter.roc && ./counter`.
+- **An app tarball** (`app`): `bin/<app>` (stripped), the app's `assets/` folder next to it (a font given by a relative path is also looked for next to the executable; an image path is read from the working directory only, so start the app from `bin/` or give absolute paths), `share/applications/<app>.desktop`, an icon (`APP_ICON=icon.png`), the licenses.
+- `zig build desktop-release [-Ddesktop]` builds only the prebuilt hosts (`zig-out/desktop-release/`).
+- In this checkout the platform stays on path A (`output: Archive`, linked by `zig build`): the package script rewrites the target for the release.
+- `scripts/api-check.sh [REF]` checks the examples of an earlier release (a tag) against the working tree; a failure is a breaking change (bump `VERSION` in `platforms/desktop/host/main.zig`, add a CHANGELOG line).

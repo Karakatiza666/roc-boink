@@ -14,18 +14,18 @@ import dvui.Dvui
 Model : { lines : List(Str), eof : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { lines: [], eof: Bool.False }
+init! = |_args, _ctx| { lines: [], eof: False }
 
 stdin! : Io(Model) => Try({}, [Canceled])
 stdin! = |io| {
-	while Bool.True {
+	while True {
 		match io.read_line!() {
 			Ok(line) => {
 				io.print!(line.with_ascii_uppercased())
 				io.write!(|m| { ..m, lines: m.lines.append(line) })
 			}
 			Err(Eof) => {
-				io.write!(|m| { ..m, eof: Bool.True })
+				io.write!(|m| { ..m, eof: True })
 				return Ok({})
 			}
 			Err(Canceled) => return Err(Canceled)

@@ -8,7 +8,6 @@ import dvui.Dvui
 import core.View
 import core.Ctx
 import core.Lens
-import core.Lift
 
 # The desktop engine's list test (phase 7, tests/desktop/scripts/lists.txt): keyed
 # moves (reverse, sort, rotate, last to front), a filter (an `each` over a filtered
@@ -50,8 +49,9 @@ view =
 						],
 					),
 					Dvui.text_input([Dvui.id("query"), Dvui.value_of(|m| m.query), Dvui.on_input(|v, m| { ..m, query: v })]),
-					# `Dvui.each` (`Lift.each_eq`) over a list the lens computes: `each_eq_computed`.
-					Dvui.column([Dvui.id("list")], [Lift.each_eq_computed(visible_lens, |i| i.id, item)]),
+					# `Dvui.each` over a list the lens computes (`Lens.filtered`): every item
+					# write, also a task starter's, stays in place (batch 3A, follow-up 6).
+					Dvui.column([Dvui.id("list")], [Dvui.each(visible_lens, |i| i.id, item)]),
 					Dvui.switch(|m| m.filter, |f| Dvui.label([Dvui.id("mode")], [Dvui.text("showing ${f}")])),
 					Dvui.label([Dvui.id("ticks")], [Dvui.text_of(|m| m.ticks.to_str())]),
 					Dvui.every(1000, |_, m| { ..m, ticks: m.ticks + 1 }),
@@ -85,21 +85,12 @@ shown = |filter, i|
 visible : Model -> List(Item)
 visible = |m| m.items.keep_if(|i| shown(m.filter, i))
 
-# The visible items. A write puts the visible items back by key and drops the visible
-# items whose key is gone (a remove); hidden items keep their places. Enough for an
-# `each_computed`: an item write keeps the visible list's length and order, also the
-# core's write-back of an item after an effectful handler (a task starter), which keeps
-# the item in its place (F1, docs/gpu/improve-A-model.md 4.1; the regression test is
-# tests/desktop/scripts/lists.txt). A plain `each` takes the item out of the list during
-# that handler, which this setter cannot undo (it would drop the item).
+# The visible items (`Lens.filtered`): a write merges the visible list back by key, so
+# hidden items keep their places. `Dvui.each` writes an item back in place after an
+# effectful handler (a task starter), so the merge round-trips (F1, docs/gpu/improve-A-model.md 4.1; the
+# regression test is the end of tests/desktop/scripts/lists.txt).
 visible_lens : Lens(Model, List(Item))
-visible_lens = Lens.new(
-	visible,
-	|m, f| {
-		after = f(visible(m))
-		{ ..m, items: m.items.keep_oks(|i| if shown(m.filter, i) after.find_first(|a| a.id == i.id) else Ok(i)) }
-	},
-)
+visible_lens = Lens.filtered(Lens.new(|m| m.items, |m, f| { ..m, items: f(m.items) }), |m, i| shown(m.filter, i), |i| i.id)
 
 rotate : Model -> Model
 rotate = |m|

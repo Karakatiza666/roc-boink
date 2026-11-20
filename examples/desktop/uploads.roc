@@ -37,7 +37,7 @@ part = 262_144
 ## Fill the free slots, oldest first, as long as the model allows it.
 slots! : Io(Model) => Try({}, [Canceled])
 slots! = |io| {
-	while Bool.True {
+	while True {
 		io.when!(|m| if (m.items.count_if(|it| it.status == Running) < 3 and m.items.any(|it| it.status == Queued)) Ok({}) else Err(Full))?
 		io.write!(|m| { ..m, items: start_first(m.items) })
 	}

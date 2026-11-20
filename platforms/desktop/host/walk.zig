@@ -108,10 +108,15 @@ pub const Ctx = struct {
     font: ?dvui.Font = null,
     /// The nearest window's theme tokens (frame arena).
     tokens: []const Token = &.{},
+    /// Batch 3B: the `table` whose rows (`tr`) are below (their column widths).
+    table: u32 = NONE,
+    /// Batch 3B: the x gravity of a grid or table cell's child (not inherited).
+    cell_x: ?f32 = null,
 };
 
 /// A container's style for its current state (last frame's hover, focus and press).
-const State = struct { bg: ?dvui.Color = null, fg: ?dvui.Color = null, border: ?props.Border = null };
+/// Batch 3B: radius and shadow too.
+const State = struct { bg: ?dvui.Color = null, fg: ?dvui.Color = null, border: ?props.Border = null, radius: ?f32 = null, shadow: ?props.Shadow = null };
 
 fn rgba(v: [4]u8) dvui.Color {
     return .{ .r = v[0], .g = v[1], .b = v[2], .a = v[3] };
@@ -312,6 +317,9 @@ pub const Walker = struct {
     theme_dark: ?bool = null,
     /// `SHP_SCALE`: DVUI's `content_scale` of child windows (the host sets the main one).
     scale: f32 = 1,
+    /// Batch 3B: window subscription records made outside a frame (dropped files),
+    /// run with the next frame's records (gpa-owned `data` and `line`).
+    pending_subs: std.ArrayList(Record) = .empty,
 
     pub fn init(gpa: std.mem.Allocator, tree: *Tree) Walker {
         return .{ .gpa = gpa, .tree = tree, .arena = .init(gpa) };
@@ -321,6 +329,11 @@ pub const Walker = struct {
         w.queue.deinit(w.gpa);
         for (w.synthetic.items) |s| w.gpa.free(s.data);
         w.synthetic.deinit(w.gpa);
+        for (w.pending_subs.items) |r| {
+            w.gpa.free(r.data);
+            w.gpa.free(r.line);
+        }
+        w.pending_subs.deinit(w.gpa);
         w.log.deinit(w.gpa);
         w.ran.deinit(w.gpa);
         w.seen.deinit(w.gpa);
@@ -454,12 +467,13 @@ pub const Walker = struct {
     }
 
     pub fn fontOf(s: *const props.Style, ctx: Ctx) ?dvui.Font {
-        if (s.font == null and s.font_size == null and s.bold == null and !s.italic) return ctx.font;
+        if (s.font == null and s.font_size == null and s.bold == null and !s.italic and s.line_height == null) return ctx.font;
         var f = ctx.font orelse dvui.Font.theme(.body);
         if (s.font) |fam| f = f.withFamily(windows.family(fam));
         if (s.font_size) |sz| f = f.withSize(sz);
         if (s.bold) |b| f = f.withWeight(if (b) .bold else .normal);
         if (s.italic) f = f.withStyle(.italic);
+        if (s.line_height) |lh| f.line_height_factor = lh;
         return f;
     }
 
@@ -471,7 +485,7 @@ pub const Walker = struct {
     }
 
     fn isSet(sp: *const props.StateProps) bool {
-        return sp.bg != .none or sp.fg != .none or sp.border != null;
+        return sp.bg != .none or sp.fg != .none or sp.border != null or sp.radius != null or sp.shadow != null or sp.opacity != null;
     }
 
     /// The node draws its own disabled look (`disabled:` props) now: no gray, no
@@ -491,8 +505,25 @@ pub const Walker = struct {
             if (resolve(sp.bg, toks)) |c| st.bg = c;
             if (resolve(sp.fg, toks)) |c| st.fg = c;
             if (sp.border) |b| st.border = b;
+            if (sp.radius) |r| st.radius = r;
+            if (sp.shadow) |sh| st.shadow = sh;
         }
         return st;
+    }
+
+    /// Batch 3B: the `opacity` of the node's state in effect (last frame's hover,
+    /// focus, press, disabled; the last wins), else its own.
+    fn stateOpacity(n: *const Node) f32 {
+        const s = &n.style;
+        var o = s.opacity;
+        const conds = [4]bool{ n.flags.hovered, n.flags.focused, n.flags.pressed, n.flags.disabled };
+        const sps = [4]*const props.StateProps{ &s.hover, &s.focused, &s.pressed, &s.disabled };
+        for (conds, sps) |on, sp| {
+            if (on) if (sp.opacity) |v| {
+                o = v;
+            };
+        }
+        return o;
     }
 
     /// Apply a state style. A state border of another width keeps the border box:
@@ -515,6 +546,10 @@ pub const Walker = struct {
             }
             o.border = .all(b.px);
             if (resolve(b.color, toks)) |c| o.color_border = .{ .color = c };
+        }
+        if (st.radius) |r| o.corners = .all(r);
+        if (st.shadow) |sh| {
+            if (resolve(sh.color, toks)) |c| o.box_shadow = .{ .color = c, .offset = .{ .x = sh.x, .y = sh.y }, .fade = sh.blur, .alpha = 1 };
         }
     }
 
@@ -539,6 +574,7 @@ pub const Walker = struct {
             .fg = fg orelse resolve(s.fg, ctx.tokens) orelse ctx.fg,
             .font = fontOf(s, ctx),
             .tokens = ctx.tokens,
+            .table = ctx.table,
         };
     }
 
@@ -566,8 +602,19 @@ pub const Walker = struct {
         var max: dvui.Options.MaxSize = .{ .w = dvui.max_float_safe, .h = dvui.max_float_safe };
         var has_min = false;
         var has_max = false;
-        switch (s.width) {
-            .fit => {},
+        // Batch 3B: a percent of the parent's content rect (this frame's, which DVUI
+        // gave the parent from last frame's sizes).
+        const pr = if (s.width == .pct or s.height == .pct) dvui.parentGet().data().contentRect() else dvui.Rect{};
+        const wpx: props.Size = switch (s.width) {
+            .pct => |p| .{ .px = pr.w * p / 100 },
+            else => s.width,
+        };
+        const hpx: props.Size = switch (s.height) {
+            .pct => |p| .{ .px = pr.h * p / 100 },
+            else => s.height,
+        };
+        switch (wpx) {
+            .fit, .pct => {},
             .fill => ex_h = true,
             .px => |v| {
                 min.w = @max(0, v - frame_w);
@@ -577,8 +624,8 @@ pub const Walker = struct {
                 set_w = true;
             },
         }
-        switch (s.height) {
-            .fit => {},
+        switch (hpx) {
+            .fit, .pct => {},
             .fill => ex_v = true,
             .px => |v| {
                 min.h = @max(0, v - frame_h);
@@ -635,6 +682,8 @@ pub const Walker = struct {
                 if (g) |gv| {
                     if (ctx.dir == .vertical) o.gravity_x = gv else o.gravity_y = gv;
                 }
+                // Batch 3B: the one child of a grid cell, placed on x by the grid's `justify`.
+                if (ctx.cell_x) |gx| o.gravity_x = gx;
             },
             // A child of a stack sits at its anchor (default top left).
             .stack => {
@@ -664,6 +713,8 @@ pub const Walker = struct {
             if (resolve(sh.color, ctx.tokens)) |c| o.box_shadow = .{ .color = c, .offset = .{ .x = sh.x, .y = sh.y }, .fade = sh.blur, .alpha = 1 };
         }
         if (n.flags.disabled) o.tab_index = 0 else if (s.tab_index) |t| o.tab_index = t;
+        // Batch 3B: the accessible name (`a11y`, or the caption of the `field` around).
+        if (w.tree.accessibleName(h)) |name| o.label = .{ .text = name };
         if (ownDisabled(n)) applyState(&o, stateOf(s, false, false, false, true, ctx.tokens), ctx.tokens, n.kind);
         if (w.track) {
             const wd = w.arena.allocator().create(dvui.WidgetData) catch oom();
@@ -683,7 +734,8 @@ pub const Walker = struct {
         w.stats.walked += 1;
         // `opacity` over the node's subtree; a disabled widget other than a button
         // (DVUI grays that one itself) at half alpha.
-        const prev_alpha: ?f32 = if (n.style.opacity < 100) dvui.alpha(n.style.opacity / 100) else null;
+        const op = stateOpacity(n);
+        const prev_alpha: ?f32 = if (op < 100) dvui.alpha(op / 100) else null;
         defer if (prev_alpha) |a| dvui.alphaSet(a);
         const gray_alpha: ?f32 = if (n.flags.disabled and n.kind != .button and !ownDisabled(n)) dvui.alpha(0.5) else null;
         defer if (gray_alpha) |a| dvui.alphaSet(a);
@@ -691,6 +743,8 @@ pub const Walker = struct {
             .anchor, .sub, .task, .option, .root => {},
             // Batch 2A (`widgets.zig`).
             .image, .icon, .dialog, .popover, .overlay_body, .expander, .menu_bar, .menu, .menu_item, .context_menu, .tabs, .tab, .split, .span, .text_link, .radio_group, .progress => widgets.walk(w, h, ctx),
+            // Batch 3B (`widgets.zig`).
+            .table, .table_head, .th, .tr, .canvas, .plot, .reorder, .toasts => widgets.walk(w, h, ctx),
             .window => {
                 // A window other than the main one is a child OS window (6.13).
                 if (windows.hoist(w, h)) return;
@@ -699,7 +753,7 @@ pub const Walker = struct {
                 windows.loadFaces(w, h);
                 w.walkContainer(h, cc);
             },
-            .column, .row, .flow, .stack, .grid, .unknown => w.walkContainer(h, ctx),
+            .column, .row, .flow, .stack, .grid, .unknown, .field => w.walkContainer(h, ctx),
             // Host scroll state; a long list inside is culled (batch 2A, `cull.zig`).
             .scroll => cull.scroll(w, h, ctx),
             .spacer => {
@@ -834,6 +888,20 @@ pub const Walker = struct {
             d.options.border = .all(b.px);
             if (resolve(b.color, ctx.tokens)) |c| d.options.color_border = .{ .color = c };
         }
+        // Batch 3B: radius and shadow of the state in effect.
+        if (!own) {
+            const st = stateOf(s, bw.hovered(), focus, bw.pressed(), false, ctx.tokens);
+            if (st.radius) |r| d.options.corners = .all(r);
+            if (st.shadow) |sh| if (resolve(sh.color, ctx.tokens)) |c| {
+                d.options.box_shadow = .{ .color = c, .offset = .{ .x = sh.x, .y = sh.y }, .fade = sh.blur, .alpha = 1 };
+            };
+        }
+        // `opacity` of a state follows the button's own hover and press (next frame).
+        n.flags.pressed = bw.pressed();
+        // The style facts of a test run: the options as drawn (with the state's look).
+        if (w.track) if (w.seen.get(h)) |sn| {
+            sn.wd.options = d.options;
+        };
         bw.drawBackground();
         var cc = childCtx(n, ctx, .horizontal, null);
         cc.align_items = .center;
@@ -868,6 +936,9 @@ pub const Walker = struct {
         var wd: *dvui.WidgetData = undefined;
         switch (n.kind) {
             .flow => {
+                // DVUI's flex box places lines at the start or the center only (batch 3B:
+                // decided, a check line rather than per-line measuring in the host).
+                if (s.justify != .start and s.justify != .center and w.last_dirty.layout) w.tree.check("<flow> justify {s}: a flow takes start or center only", .{@tagName(s.justify)});
                 cw = .{ .flex = undefined };
                 cw.flex.init(@src(), .{
                     .justify_content = if (s.justify == .center) .center else .start,
@@ -896,7 +967,7 @@ pub const Walker = struct {
         w.saw_focus = false;
         switch (n.kind) {
             .flow, .stack => w.walkPlain(h, cc),
-            .grid => w.walkGrid(h, cc),
+            .grid => if (s.col_sizes != null or s.justify == .center or s.justify == .end) widgets.gridCols(w, h, cc) else w.walkGrid(h, cc),
             else => w.walkSeq(h, cc),
         }
         const within = w.saw_focus;
@@ -1048,10 +1119,29 @@ pub const Walker = struct {
             n.flags.value_dirty = false;
             if (syncValue(&te, n.value.items)) w.stats.splices += 1;
         }
-        te.processEvents();
-        te.draw();
-        const changed = te.text_changed;
-        const enter = te.enter_pressed and !multi;
+        // Batch 3B: suggestions (`suggest_of`) in DVUI's suggestion menu: it takes the
+        // entry's events (arrows, Enter on a choice); a choice sets the text.
+        const sugs = n.style.suggest orelse "";
+        var chosen: ?[]const u8 = null;
+        if (sugs.len > 0 and !multi) {
+            const sug = dvui.suggestion(&te, .{ .open_on_focus = false });
+            te.draw();
+            if (sug.dropped()) {
+                var it = std.mem.splitScalar(u8, sugs, '\n');
+                while (it.next()) |entry| {
+                    if (sug.addChoiceLabel(entry)) {
+                        te.textSet(entry, false);
+                        chosen = w.arena.allocator().dupe(u8, entry) catch oom();
+                    }
+                }
+            }
+            sug.deinit();
+        } else {
+            te.processEvents();
+            te.draw();
+        }
+        const changed = te.text_changed or chosen != null;
+        const enter = te.enter_pressed and !multi and chosen == null;
         te.deinit();
         // A disabled entry still shows its text; the user's edits are not sent (and the
         // buffer goes back to the cell's value).
@@ -1063,6 +1153,7 @@ pub const Walker = struct {
             return;
         }
         if (changed and !n.flags.composing) w.push(h, "input", n.edit.items);
+        if (chosen) |c| if (w.tree.handlerOf(h, "suggest") != null) w.push(h, "suggest", c);
         if (enter) w.push(h, "submit", "");
     }
 
@@ -1091,6 +1182,15 @@ pub const Walker = struct {
             w.queue.append(w.gpa, .{ .node = s.node, .block = hd.block, .handler = hd.index, .event = s.event, .data = a.dupe(u8, s.data) catch oom(), .line = line }) catch oom();
         }
         w.synthetic.clearRetainingCapacity();
+        for (w.pending_subs.items) |r| {
+            var c = r;
+            c.data = a.dupe(u8, r.data) catch oom();
+            c.line = a.dupe(u8, r.line) catch oom();
+            w.gpa.free(r.data);
+            w.gpa.free(r.line);
+            w.queue.append(w.gpa, c) catch oom();
+        }
+        w.pending_subs.clearRetainingCapacity();
         var ran: usize = 0;
         for (w.queue.items) |r| {
             if (if (r.sub) E.fire(r.block, r.handler, r.data) else E.dispatch(r.block, r.handler, r.data)) {

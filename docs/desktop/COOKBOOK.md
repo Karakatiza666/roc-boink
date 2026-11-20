@@ -13,6 +13,10 @@ Recipes for desktop apps. Each one is a complete app that type-checks against th
 | [Styling: `Style`, `styled`, themes](#styling-style-styled-themes) | `todos.roc`, `signup.roc` |
 | [Components with lenses: `focus`, `each`, filtered lists](#components-with-lenses-focus-each-filtered-lists) | `todos.roc`, `tests/desktop/apps/lists.roc` |
 | [Shared state](#shared-state) | `ticker.roc` |
+| [Files, other programs, the clipboard](#files-other-programs-the-clipboard) | `notes.roc` |
+| [Timers that do not drift, debounce, throttle](#timers-that-do-not-drift-debounce-throttle) | `notes.roc` |
+| [Errors the user sees](#errors-the-user-sees) | `notes.roc` |
+| [A library gets a narrower `Io`](#a-library-gets-a-narrower-io) | `tests/desktop/apps/fsprobe.roc` |
 | [Testing a task](#testing-a-task) | `search.roc`, `search.test.txt` |
 
 Which tool to use for an effect:
@@ -222,7 +226,7 @@ init! = |_args, _ctx| { jobs: [], next: 0 }
 ## oldest `Queued`. `when!` sleeps until a write makes its function `Ok`.
 slots! : Io(Model) => Try({}, [Canceled])
 slots! = |io| {
-	while Bool.True {
+	while True {
 		io.when!(|m| if (m.jobs.count_if(|j| j.status == Running) < 3 and m.jobs.any(|j| j.status == Queued)) Ok({}) else Err(Full))?
 		io.write!(|m| { ..m, jobs: start_first(m.jobs) })
 	}
@@ -455,7 +459,7 @@ socket! : Io(Model) => Try({}, [Canceled])
 socket! = |io| {
 	url = io.read!(|m| m.url)
 	var $backoff = 500.U64
-	while Bool.True {
+	while True {
 		ended = Task.scope!(
 			io,
 			|s| {
@@ -485,7 +489,7 @@ socket! = |io| {
 ## Receive until the connection ends; give how it ended.
 pump! : Io(Model), WebSocket.Conn => WebSocket.Error
 pump! = |io, conn| {
-	while Bool.True {
+	while True {
 		match conn.receive!() {
 			Ok((_, Text(text))) => io.write!(|m| { ..m, messages: m.messages.append(text) })
 			Ok((_, Binary(_))) => {}
@@ -499,7 +503,7 @@ pump! = |io, conn| {
 sync! : Io(Model), WebSocket.Conn => Try({}, [Canceled])
 sync! = |io, conn| {
 	var $joined = []
-	while Bool.True {
+	while True {
 		have = $joined
 		wanted = io.when!(|m| if (m.wanted == have) Err(Same) else Ok(m.wanted))?
 		for r in have.drop_if(|r| wanted.contains(r)) {
@@ -579,7 +583,7 @@ fetch! = |io, url| {
 main! : Io(Model) => Try({}, [Canceled])
 main! = |io| {
 	var $flight = []
-	var $more = Bool.True
+	var $more = True
 	while $more or !$flight.is_empty() {
 		if $flight.len() >= 8 or !$more {
 			match $flight {
@@ -597,7 +601,7 @@ main! = |io| {
 					io.write!(|m| { ..m, read: m.read + 1 })
 				}
 				Err(Eof) => {
-					$more = Bool.False
+					$more = False
 				}
 				Err(Canceled) => return Err(Canceled)
 			}
@@ -652,7 +656,7 @@ import dvui.Theme
 Model : { dark : Bool, busy : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { dark: Bool.False, busy: Bool.False }
+init! = |_args, _ctx| { dark: False, busy: False }
 
 ## A `Style` is plain data: a constant, shared by any widget kinds.
 card : Style
@@ -723,7 +727,6 @@ app [Model, init!, view] {
 import core.View
 import core.Ctx
 import core.Lens
-import core.Lift
 import dvui.Dvui
 
 ## A component: a namespace with its state type, its actions and its view.
@@ -754,8 +757,8 @@ init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
 	left: Stepper.init(1),
 	right: Stepper.init(10),
-	tasks: [{ id: "a", title: "write docs", done: Bool.False }, { id: "b", title: "ship", done: Bool.True }],
-	only_open: Bool.False,
+	tasks: [{ id: "a", title: "write docs", done: False }, { id: "b", title: "ship", done: True }],
+	only_open: False,
 }
 
 left_lens : Lens(Model, Stepper.State)
@@ -768,28 +771,10 @@ right_lens = Lens.new(|m| m.right, |m, f| { ..m, right: f(m.right) })
 tasks_lens : Lens(Model, List(Chore))
 tasks_lens = Lens.new(|m| m.tasks, |m, f| { ..m, tasks: f(m.tasks) })
 
-## A computed list (a filter). The setter puts the visible items back by key
-## and drops the visible keys that are gone; hidden items stay as they were.
+## A computed list (a filter). A write merges the visible items back by key;
+## hidden items keep their places.
 visible_lens : Lens(Model, List(Chore))
-visible_lens = Lens.new(
-	visible,
-	|m, f| {
-		before = visible(m)
-		after = f(before)
-		kept = m.tasks.keep_oks(
-			|t|
-				match after.find_first(|a| a.id == t.id) {
-					Ok(a) => Ok(a)
-					Err(_) => if (before.any(|b| b.id == t.id)) Err(Gone) else Ok(t)
-				},
-		)
-		added = after.drop_if(|a| m.tasks.any(|t| t.id == a.id))
-		{ ..m, tasks: kept.concat(added) }
-	},
-)
-
-visible : Model -> List(Chore)
-visible = |m| if (m.only_open) m.tasks.drop_if(|t| t.done) else m.tasks
+visible_lens = Lens.filtered(tasks_lens, |m, t| !(m.only_open and t.done), |t| t.id)
 
 task_row : View(Chore)
 task_row =
@@ -815,8 +800,8 @@ view =
 					Dvui.focus(right_lens, Stepper.ui),
 					Dvui.text_of(|m| "sum: ${(m.left.value + m.right.value).to_str()}"),
 					Dvui.checkbox([Dvui.checked_of(|m| m.only_open), Dvui.on_toggle(|b, m| { ..m, only_open: b })], [Dvui.text("only open")]),
-					# The filtered list: the `_computed` each keeps any lawful lens round-tripping.
-					Lift.each_eq_computed(visible_lens, |t| t.id, task_row),
+					# The filtered list: `Dvui.each` keeps every item write in place.
+					Dvui.each(visible_lens, |t| t.id, task_row),
 					Dvui.text_of(|m| "all: ${Str.join_with(m.tasks.map(|t| t.title), ", ")}"),
 					# The stored list: plain each.
 					Dvui.each(tasks_lens, |t| t.id, task_row),
@@ -826,11 +811,12 @@ view =
 	)
 ```
 
-- A component is a namespace (`Stepper :: [].{ ... }`) with its state type, its constructors and a view of its state. `Dvui.focus(lens, Stepper.ui)` mounts it. Do not name the view `view`, since that shadows the app's `view`.
-- `Dvui.each` and `Dvui.focus` need `==` on the part (they skip parts that did not change). For a part with a function or a `Remote` inside, use `Dvui.each_any` or `Dvui.focus_any`.
-- **A list that the lens computes** (a filter, a sort) needs the `_computed` each: `Lift.each_eq_computed(lens, key, item)`, or `Lift.each_computed` without the gate. `Dvui` has no wrapper for it yet, so import `core.Lift`. Under plain `Dvui.each`, an effectful item handler (`on_click_run`, `on_*_with`, and also a task node in the row, which starts through one) takes its item out of the list and puts it back. A by-key filtered setter loses the item there, and the app crashes with "... use each_computed". A positional setter does not crash: it silently reorders the hidden items.
-- The filtered lens's setter puts the visible items back by key, drops the visible keys that are gone, and keeps the hidden items.
-- A tag-union part: `Dvui.focus_try(lens, view)` shows `view` on the `Ok` part.
+- A component is a namespace (`Stepper :: [].{ ... }`) with its state type, its constructors, its actions and a view of its state. `Dvui.focus(lens, Stepper.ui)` mounts it. Do not name the view `view`, since that shadows the app's `view`. A bigger component goes in its own type module (`Counter.roc` next to the app, `import Counter`): `examples/desktop/pages/` has one, mounted twice.
+- Actions are plain named functions (`Counter.inc`), and so are an app's non-trivial handlers (`add`, `cap`): `expect Counter.inc(Counter.init("a")).count == 1` tests them with no view and no host. `Lens.lawful(lens, sample, f)` checks a hand-written lens in an `expect`.
+- `Dvui.each` and `Dvui.focus` need `==` on the part (they skip parts that did not change). `Remote` has `==`. For a part with a function inside, use `Dvui.each_any` or `Dvui.focus_any`.
+- **A list that the lens computes** (a filter): `Lens.filtered(items_lens, keep, key)` with plain `Dvui.each` (or its other name, `Dvui.each_computed`). Every item write, also from `on_click_run`, `on_*_with` or a task node in the row, stays in place, so the merge keeps the hidden items where they were. (`Dvui.each_any` takes the item out of the list while a `Ctx` handler or a task node of the row starts: keep its list in a field.)
+- A tag-union part: `Dvui.focus_try(lens, view)` shows `view` on the `Ok` part; `Lens.case` makes the lens to one case, and `Dvui.switch_on` picks a page by a tag (`examples/desktop/pages/`).
+- **The parent decides:** `Dvui.focus_policy(lens, policy, view)` runs `policy` on the parent after every write from inside the child, to clamp, veto (reset a draft to its committed value) or route a request field. `Dvui.each_policy` is the list form ([CONCEPTS.md](CONCEPTS.md#parent-policies)).
 
 ## Shared state
 
@@ -920,6 +906,173 @@ view =
 - `Dvui.each_with(lens, key, shared_lens, item)` and `Dvui.focus_with` / `focus_shared` are the general forms.
 - In an item task, `io.focus(Lens.local({}))` writes the item alone (`ticker.roc`'s `feed!`).
 - More: [docs/SHPADOINKLE_SHARED_STATE.md](../SHPADOINKLE_SHARED_STATE.md) (composables, written for the web, and the same on the desktop).
+
+## Files, other programs, the clipboard
+
+The platform modules `pf.File`, `pf.Process`, `pf.Clipboard` and `pf.Desktop` take the task's `Io`, like `pf.WebSocket`. Every wait is a cancellation point, and what a call starts belongs to the task: canceling it ends a watch, kills a child process (SIGTERM, SIGKILL after 2 s), and leaves the old file when a write had not finished. Disk work runs on host threads, so a frame never waits for a slow disk.
+
+These are excerpts of `examples/desktop/notes.roc` (the whole app type-checks and has a test script, `tests/desktop/sched/notes.txt`).
+
+```roc
+## Open: the system's chooser (the desktop portal); the follow! task of the new path reads it.
+open! : Io(Model) => Try({}, NotesErr)
+open! = |io| {
+	picked = File.pick_open!(io, "Open a note", [{ label: "Text", extensions: ["txt", "md"] }]) ? |e| NotesFile(e)
+	match picked {
+		Picked(path) => io.write!(|m| { ..m, path, status: "opened" })
+		Dismissed => io.write!(|m| { ..m, status: "nothing opened" })
+	}
+	Ok({})
+}
+
+## Autosave: `on_input_latest` cancels this task in its sleep at the next key (the debounce).
+## The write is atomic: a temporary file, synced, then renamed over the old one.
+autosave! : Str, Io(Model) => Try({}, NotesErr)
+autosave! = |text, io| {
+	io.sleep!(1_000)?
+	path = io.read!(|m| m.path)
+	if path != "" {
+		File.write_text!(io, path, text) ? |e| NotesFile(e)
+		io.write!(|m| { ..m, saved: text, status: "saved" })
+	}
+	Ok({})
+}
+
+## Follow the open file: read it, then reload it when another program changes it.
+## `Dvui.task_of(|m| m.path, ...)` runs it: a new path ends the old watch, no handle needed.
+follow! : Str, Io(Model) => Try({}, NotesErr)
+follow! = |path, io| {
+	if path == "" {
+		return Ok({})
+	}
+	first = File.read_text!(io, path) ? |e| NotesFile(e)
+	io.write!(|m| { ..m, text: first, saved: first })
+	result = File.watch!(
+		io,
+		path,
+		|change, c|
+			match change {
+				Modified(_) | Created(_) => {
+					text = File.read_text!(c, path) ? |e| NotesFile(e)
+					# Our own save shows up here too: same text, nothing to do.
+					c.write!(|m| if (text == m.saved) m else if (m.text == m.saved) { ..m, text, saved: text, status: "reloaded" } else { ..m, status: "changed on disk" })
+					Ok({})
+				}
+				Removed(_) => {
+					c.write!(|m| { ..m, status: "removed on disk" })
+					Ok({})
+				}
+				Overflow => Ok({})
+			},
+	)
+	match result {
+		Ok({}) => Ok({})
+		Err(Canceled) => Err(Canceled)
+		Err(WatchErr(f)) => Err(NotesFile(f))
+		Err(NotesFile(f)) => Err(NotesFile(f))
+	}
+}
+
+## Another program: its output, a non-zero exit code is an `Output` too.
+count! : Io(Model) => Try({}, NotesErr)
+count! = |io| {
+	text = io.read!(|m| m.text)
+	out = Process.run!(io, { program: "wc", args: ["-w"], stdin: text.to_utf8() }) ? |e| NotesProcess(e)
+	io.write!(|m| { ..m, words: "${Process.text(out).trim()} words" })
+	Ok({})
+}
+
+copy! : Io(Model) => Try({}, NotesErr)
+copy! = |io| {
+	Clipboard.set_text!(io, io.read!(|m| m.text))
+	io.write!(|m| { ..m, status: "copied" })
+	Ok({})
+}
+```
+
+- **Paths** are plain strings, relative to the working directory or absolute; `~` is not expanded (`Desktop.env!(io, "HOME")`). `File.data_dir!(io)` is the app's own directory (`$XDG_DATA_HOME/<app>`, created): settings and recent files go there.
+- **Limits**: `File.read!` refuses more than 256 MiB (`TooLarge`; `read_max!` sets another limit); `Process.run!` kills a child whose output passes `max_output` (16 MiB by default).
+- **A long-running program**: `Process.spawn!` gives a `Proc` that the task reads line by line (`read_line!`), writes to (`write!`, `close_stdin!`) and waits for (`wait!`). It belongs to the scope that spawned it: wrap it in a `Task.scope!` and the scope's end kills it. A child that writes much faster than the task reads is paused (1 MiB buffered), not buffered without end.
+- **The desktop**: `Desktop.open!(io, url_or_path)` (`xdg-open`), `Desktop.notify!(io, title, body)` (`notify-send`), `Desktop.env!(io, name)`.
+- **Tests**: in the simulation, `file`, `process`, `chooser` and `clipboard` lines script all of it ([TESTING.md](TESTING.md#time-network-and-hosts)); nothing touches the machine.
+- File drops onto the window are `Dvui.on_files` / `on_files_dropped` (paths); read them with `File.read!`.
+
+## Timers that do not drift, debounce, throttle
+
+| You want | Use |
+|---|---|
+| A model write per tick (a clock face) | `Dvui.every(ms, \|t, m\| ...)` |
+| Work per tick (polling, sampling) | `Timer.every!(io, ms, tick!)` in a task node |
+| Wait until the input settles | `on_input_latest` with a sleep (above), or `Timer.debounce!(io, key, ms, task!)` |
+| Measure time | `Timer.monotonic!(io)` (never jumps with the wall clock); `io.now!()` is the wall clock |
+
+`while True { io.sleep!(1000)?; work }` drifts: each tick's work adds to the period. `Timer.every!` schedules tick n at start + n × ms on the monotonic clock, and a tick late by a whole period is skipped, not queued:
+
+```roc
+clock! : Io(Model) => Try({}, NotesErr)
+clock! = |io|
+	Timer.every!(
+		io,
+		1_000,
+		|n, c| {
+			c.write!(|m| { ..m, seconds: n })
+			Ok({})
+		},
+	)
+```
+
+Throttle (at most one run per period, the first wins) is a few lines over the same clock:
+
+```roc
+## Run `task!` unless the last run started less than `ms` ago (the model keeps the time).
+throttled! : Io(Model), U64, (Io(Model) => Try({}, NotesErr)) => Try({}, NotesErr)
+throttled! = |io, ms, task!| {
+	now = Timer.monotonic!(io)
+	if now - io.read!(|m| m.last_run) < ms {
+		return Ok({})
+	}
+	io.write!(|m| { ..m, last_run: now })
+	task!(io)
+}
+```
+
+## Errors the user sees
+
+A task's error goes to standard error by default, and a desktop app started from a launcher has none to show. Two ways to put it in front of the user:
+
+```roc
+## A task node: `task_or` writes an error other than `Canceled` into the model.
+Dvui.task_or("clock", clock!, |err, m| { ..m, status: "error: ${Str.inspect(err)}" }),
+
+## A task a click starts: the same wrapper, by hand.
+reported : (Io(Model) => Try({}, NotesErr)) -> (Io(Model) => Try({}, NotesErr))
+reported = |task!| |io|
+	match task!(io) {
+		Err(Canceled) => Err(Canceled)
+		Err(e) => {
+			io.write!(|m| on_err(e, m))
+			Ok({})
+		}
+		Ok({}) => Ok({})
+	}
+
+Dvui.button([Dvui.on_click_run(|m| m, reported(open!))], [Dvui.text("Open")]),
+```
+
+Everything the host prints for the user (task failures, crashes) also goes to the app's log file, `~/.local/state/<app>/log`, and a fatal error writes a crash report next to it ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#errors-and-crashes-in-tasks)). A task node inside an element with a `Dvui.id` is named by it in those lines (`[#search load roc]`), so give the panels of a screen ids.
+
+## A library gets a narrower `Io`
+
+`Io.restrict(io, allow)` gives an `Io` that can do only what `allow` says. Hand it to code that has no business with files or programs. A denied call fails at once without reaching the host (HTTP: `HttpErr(Network("denied: 1"))`; files and programs: their `FileIo`/`ProcessIo` error), and the tasks it starts inherit the restriction. Time, the model and starting tasks are always allowed. It is attenuation inside one program, not a sandbox: code that holds the full `Io` keeps it.
+
+```roc
+## A plugin that may only use the network.
+net_only : Io.Allow
+net_only = { net: Bool.True, stdio: Bool.False, files: Bool.False, processes: Bool.False, desktop: Bool.False }
+
+run_plugin! : Io(Model) => Try({}, [Canceled, PluginErr(Str)])
+run_plugin! = |io| plugin_main!(Io.restrict(io, net_only))
+```
 
 ## Testing a task
 

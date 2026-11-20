@@ -17,6 +17,6 @@ n24 label#hack_bold font=Hack/10/bold/normal
 n26 label#hack_italic font=Hack/10/normal/italic
 n28 row
 n29 label#hover_role bg=#6fa2fbff fg=#18181cff pad=4,4,4,4
-n31 label#press_role bg=#cd7573ff fg=#e6e6e6ff pad=4,4,4,4
+n31 label#press_role bg=#8d3434ff fg=#e6e6e6ff pad=4,4,4,4
 n33 button#quit radius=5 pad=6,6,6,6
 n34 text "Quit"

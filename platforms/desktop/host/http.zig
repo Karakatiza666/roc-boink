@@ -30,15 +30,18 @@ pub const Options = struct {
     stack_size: usize = 1 << 20,
     /// Load the system CA bundle (`/etc/ssl/certs/...`, by `Certificate.Bundle.rescan`).
     system_ca: bool = true,
-    /// An extra PEM file of trusted certificates (absolute path), e.g. `SHP_CA_FILE`.
+    /// An extra PEM file of trusted certificates (absolute; `fromEnv` makes `SHP_CA_FILE` absolute).
     ca_file: ?[]const u8 = null,
     /// A response body over this fails the request with `BodyTooLarge` (status 0).
     max_body: usize = 256 << 20,
 
-    /// The defaults, with `ca_file` from the environment variable `SHP_CA_FILE`.
+    /// The defaults, with `ca_file` from the environment variable `SHP_CA_FILE`. A relative
+    /// path is taken from the working directory (made absolute here, once); a path that
+    /// does not resolve is reported on standard error, and the first HTTPS request then
+    /// fails with `CertificateBundleLoadFailure`.
     pub fn fromEnv() Options {
         var o: Options = .{};
-        if (std.c.getenv("SHP_CA_FILE")) |p| o.ca_file = std.mem.span(p);
+        if (std.c.getenv("SHP_CA_FILE")) |p| o.ca_file = absolutePath(std.mem.span(p));
         return o;
     }
 };
@@ -50,6 +53,9 @@ pub const Request = struct {
     body: []const u8 = &.{},
     /// 0: no timeout. Counted from `submit`, including the time queued.
     timeout_ms: u64 = 30_000,
+    /// A smaller body limit than `Options.max_body` (0: that one). The kind-1 text gives it
+    /// as the pseudo header `shp-max-bytes` (`Io.Request.max_bytes`), which is not sent.
+    max_body: usize = 0,
 
     /// Parse the kind-1 text of `Io.call!` (DESIGN.md 5.3): `"METHOD URL\nname\tvalue\n..."`.
     /// `headers` is filled from `header_buf` (slices of `text`); too many headers is an error.
@@ -58,14 +64,19 @@ pub const Request = struct {
         const first = lines.first();
         const sp = std.mem.indexOfScalar(u8, first, ' ') orelse return error.BadRequestLine;
         var n: usize = 0;
+        var max_body: usize = 0;
         while (lines.next()) |line| {
             if (line.len == 0) continue;
             const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.BadHeader;
+            if (std.mem.eql(u8, line[0..tab], "shp-max-bytes")) {
+                max_body = std.fmt.parseInt(usize, line[tab + 1 ..], 10) catch return error.BadHeader;
+                continue;
+            }
             if (n == header_buf.len) return error.TooManyHeaders;
             header_buf[n] = .{ .name = line[0..tab], .value = line[tab + 1 ..] };
             n += 1;
         }
-        return .{ .method = first[0..sp], .url = first[sp + 1 ..], .headers = header_buf[0..n], .body = body, .timeout_ms = timeout_ms };
+        return .{ .method = first[0..sp], .url = first[sp + 1 ..], .headers = header_buf[0..n], .body = body, .timeout_ms = timeout_ms, .max_body = max_body };
     }
 };
 
@@ -81,6 +92,7 @@ const Op = struct {
     extra: []const Header,
     body: []u8,
     deadline_ns: u64, // 0: none
+    max_body: usize = 0, // 0: `Options.max_body`
     cancel: completion.Cancel = .{},
     state: enum { queued, running } = .queued,
     future: Io.Future(void) = undefined,
@@ -178,6 +190,7 @@ pub const Http = struct {
             } else try extra.append(a, .{ .name = name, .value = value });
         }
         op.extra = extra.items;
+        op.max_body = req.max_body;
         if (req.timeout_ms != 0) op.deadline_ns = nowNs() + req.timeout_ms * std.time.ns_per_ms;
 
         h.lock.lock();
@@ -353,7 +366,8 @@ pub const Http = struct {
         var transfer_buf: [64]u8 = undefined;
         var decompress: std.http.Decompress = undefined;
         const reader = response.readerDecompressing(&transfer_buf, &decompress, decompress_buf);
-        const body = reader.allocRemaining(gpa, .limited(h.opts.max_body)) catch |err| switch (err) {
+        const limit = if (op.max_body != 0) @min(op.max_body, h.opts.max_body) else h.opts.max_body;
+        const body = reader.allocRemaining(gpa, .limited(limit)) catch |err| switch (err) {
             error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
             error.StreamTooLong => return error.BodyTooLarge,
             else => |e| return e,
@@ -422,6 +436,28 @@ fn methodFromString(s: []const u8) ?std.http.Method {
     var buf: [16]u8 = undefined;
     if (s.len > buf.len) return null;
     return std.meta.stringToEnum(std.http.Method, std.ascii.upperString(&buf, s));
+}
+
+var ca_path_buf: [4096]u8 = undefined;
+
+/// `path` made absolute against the working directory (`SHP_CA_FILE`).
+fn absolutePath(path: []const u8) []const u8 {
+    if (path.len > 0 and path[0] == '/') return path;
+    var cwd: [4096]u8 = undefined;
+    const rc = std.os.linux.getcwd(&cwd, cwd.len);
+    if (std.os.linux.errno(rc) != .SUCCESS) {
+        std.debug.print("[host] SHP_CA_FILE={s}: relative, and the working directory is unknown\n", .{path});
+        return path;
+    }
+    const dir = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&cwd)), 0);
+    const full = std.fmt.bufPrint(&ca_path_buf, "{s}/{s}", .{ dir, path }) catch {
+        std.debug.print("[host] SHP_CA_FILE={s}: path too long\n", .{path});
+        return path;
+    };
+    const z = std.fmt.bufPrintSentinel(&cwd, "{s}", .{full}, 0) catch return full;
+    if (std.os.linux.errno(std.os.linux.faccessat(std.os.linux.AT.FDCWD, z.ptr, std.os.linux.R_OK, 0)) != .SUCCESS)
+        std.debug.print("[host] SHP_CA_FILE={s}: cannot read {s}\n", .{ path, full });
+    return full;
 }
 
 pub fn nowNs() u64 {

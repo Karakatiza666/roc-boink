@@ -35,6 +35,7 @@ const tree_mod = @import("tree.zig");
 const props = @import("props.zig");
 const walk = @import("walk.zig");
 const compile = @import("engine/compile.zig");
+const widgets = @import("widgets.zig");
 
 const Walker = walk.Walker;
 const NONE = tree_mod.NONE;
@@ -333,7 +334,10 @@ fn walkChild(w: *Walker, h: u32) void {
     // As the main window: the theme's window fill under everything.
     dvui.windowRectPixels().fill(.{}, .{ .color = .{ .color = dvui.themeGet().color(.window, .fill) }, .fade = 0 });
     w.win.walking = h;
+    // Batch 3B: key subscriptions of nodes in this window get this window's keys.
+    widgets.childKeys(w, h, true);
     w.walkNode(h, .{});
+    widgets.childKeys(w, h, false);
     w.win.walking = NONE;
     if (w.win.shot_node == h) if (w.win.shoot) |f| {
         dvui.currentWindow().endRendering(.{});

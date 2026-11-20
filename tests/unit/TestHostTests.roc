@@ -1,4 +1,5 @@
 import core.Lens
+import core.Lift
 import core.TestHost
 import core.View
 import html.Html
@@ -277,4 +278,93 @@ expect {
 	h = TestHost.start(Html.el("div", [Html.on_click(flip)], [Html.each_eq(xs, |_| "k", item)]), model).fire_on("div", 0, "click", "")
 	h2 = TestHost.start(Html.el("div", [Html.on_click(flip)], [Html.each(xs, |_| "k", item)]), model).fire_on("div", 0, "click", "")
 	Bool.not(h.lawful()) and h2.lawful() and h2.html() != h.html()
+}
+
+# ---- batch 3A: policies, memo, switch_on, Lens.case, each_with_eq ----
+
+# focus_policy: the parent vetoes a change above 3 by resetting the draft to the accepted value.
+expect {
+	card_lens = Lens.new(|m| m.card, |m, f| { ..m, card: f(m.card) })
+	review = |m| if m.card <= 3 { ..m, ok: m.card } else { ..m, card: m.ok }
+	part : View(I64)
+	part = Html.el("b", [Html.on_click(|n| n + 2)], [Html.text_of(|n| n.to_str())])
+	view = Html.el("div", [], [Html.focus_policy(card_lens, review, part), Html.text_of(|m| "ok ${m.ok.to_str()}")])
+	h1 = TestHost.start(view, { card: 0, ok: 0 }).fire_on("b", 0, "click", "")
+	h2 = h1.fire_on("b", 0, "click", "")
+	h1.model() == { card: 2, ok: 2 } and h2.model() == { card: 2, ok: 2 } and h1.lawful() and h2.lawful()
+}
+
+# each_policy: the policy marks the row with the most clicks; the other rows refresh
+# (item handlers write at the list), and a removal runs the policy with its key.
+expect {
+	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+	best = |k, m| {
+		top = m.rows.fold(0, |acc, r| if r.n > acc r.n else acc)
+		{ ..m, rows: m.rows.map(|r| { ..r, best: r.n == top and top > 0 }), log: m.log.append(k) }
+	}
+	row = Html.el("p", [Html.class_of(|r| if r.best "best" else ""), Html.on_click(|r| { ..r, n: r.n + 1 }), Html.remove_if("dblclick", |_, _| Bool.True)], [Html.text_of(|r| r.id)])
+	view = Html.el("div", [], [Html.each_policy(rows, |r| r.id, best, row)])
+	m0 = { rows: ["a", "b", "c"].map(|id| { id, n: 0, best: Bool.False }), log: [] }
+	h1 = TestHost.start(view, m0).fire_on("p", 0, "click", "")
+	h2 = h1.fire_on("p", 1, "click", "").fire_on("p", 1, "click", "")
+	h3 = h2.fire_on("p", 2, "dblclick", "")
+	h1.lawful() and h2.lawful() and h3.lawful() and h2.html() == "<div><p class=\"\">a</p><p class=\"best\">b</p><p class=\"\">c</p></div>" and h3.model().log == ["a", "b", "b", "c"]
+}
+
+# each_policy: a write from an item that is not a handler (a subscription in the
+# row) runs the policy too, and the wide gate refreshes the sibling it changed.
+expect {
+	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+	only = |k, m| { ..m, rows: m.rows.map(|r| { ..r, on: r.id == k }) }
+	row = Html.el("p", [Html.class_of(|r| if r.on "on" else "")], [Html.text_of(|r| r.id), Html.on_port("tick", |_, r| r)])
+	view = Html.el("div", [], [Html.each_policy(rows, |r| r.id, only, row)])
+	m0 = { rows: [{ id: "a", on: Bool.True }, { id: "b", on: Bool.False }] }
+	h = TestHost.start(view, m0).fire_on("port", 1, "port", "")
+	h.model().rows == [{ id: "a", on: Bool.False }, { id: "b", on: Bool.True }] and h.lawful()
+}
+
+# each_with_eq: an item writes the shared state; every item shows it. A write
+# elsewhere that changes neither the list nor the shared state calls no item hole.
+expect {
+	items = Lens.new(|m| m.items, |m, f| { ..m, items: f(m.items) })
+	sh = Lens.new(|m| m.sh, |m, f| { ..m, sh: f(m.sh) })
+	row = Html.el("p", [Html.on_click(|p| Lens.map_shared(p, |c| c + 1))], [Html.text_of(|p| "${p.local} ${p.shared.to_str()}")])
+	view = Html.el("div", [Html.on_dblclick(|m| { ..m, other: m.other + 1 })], [Lift.each_with_eq(items, |x| x, sh, row), Html.text_of(|m| m.other.to_str())])
+	h1 = TestHost.start(view, { items: ["a", "b"], sh: 0.I64, other: 0.I64 }).fire_on("p", 0, "click", "")
+	h2 = h1.fire_on("div", 0, "dblclick", "")
+	h1.lawful() and h1.html() == "<div><p>a 1</p><p>b 1</p>0</div>" and h2.lawful() and h2.evals() == 1
+}
+
+# memo: the child refreshes only when the projection changed.
+expect {
+	view = Html.el("div", [Html.on_click(|m| { ..m, other: m.other + 1 }), Html.on_dblclick(|m| { ..m, xs: m.xs.append("z") })], [Html.memo(|m| m.xs.len(), Html.text_of(|n| "${n.to_str()} items"))])
+	h1 = TestHost.start(view, { xs: ["a"], other: 0 }).fire_on("div", 0, "click", "")
+	h2 = h1.fire_on("div", 0, "dblclick", "")
+	h1.evals() == 0 and h2.evals() == 1 and h2.html() == "<div>2 items</div>" and h2.lawful()
+}
+
+# switch_on over a tag union, with Lens.case and focus_try for the case's state.
+expect {
+	Page : [Home, Count(I64), About]
+	page_lens : Lens({ page : Page }, Page)
+	page_lens = Lens.new(|m| m.page, |m, f| { ..m, page: f(m.page) })
+	count = page_lens.compose(Lens.case(|p| match p { Count(n) => Is(n), other => Isnt(other) }, |n| Count(n)))
+	kind = |p| match p { Home => HomeId Count(_) => CountId About => AboutId }
+	counter : View(I64)
+	counter = Html.el("b", [Html.on_click(|n| n + 1)], [Html.text_of(|n| n.to_str())])
+	page_view = |id| match id { HomeId => Html.text("home") CountId => Html.focus_try(count, counter) AboutId => Html.text("about") }
+	view = Html.el("div", [Html.on_dblclick(|_| { page: Count(5) })], [Html.switch_on(|m| kind(m.page), [HomeId, CountId, AboutId], page_view)])
+	h1 = TestHost.start(view, { page: Home }).fire_on("div", 0, "dblclick", "")
+	h2 = h1.fire_on("b", 0, "click", "")
+	h1.html() == "<div><b>5</b></div>" and h2.model() == { page: Count(6) } and h2.lawful()
+}
+
+# Lens.find: a stable lens to the row with an id, for focus_try (or Io.focus).
+expect {
+	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+	b = rows.compose(Lens.find(|r| r.id == "b"))
+	part = Html.el("i", [Html.on_click(|r| { ..r, n: r.n + 1 })], [Html.text_of(|r| r.n.to_str())])
+	view = Html.el("div", [], [Html.focus_try(b, part)])
+	h = TestHost.start(view, { rows: [{ id: "a", n: 0 }, { id: "b", n: 0 }] }).fire_on("i", 0, "click", "")
+	h.model().rows == [{ id: "a", n: 0 }, { id: "b", n: 1 }] and h.lawful()
 }

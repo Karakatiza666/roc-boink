@@ -20,7 +20,7 @@ Row : { id : Str, n : I64, tags : List(Str), tn : U64, open : Bool, pings : U64 
 Model : { rows : List(Row), sel : Str, next : U64, on : Bool, mode : Str, a : I64, b : I64, note : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { rows: [0, 1, 2].map(new_row), sel: "", next: 3, on: Bool.True, mode: "a", a: 0, b: 0, note: "" }
+init! = |_flags, _ctx| { rows: [0, 1, 2].map(new_row), sel: "", next: 3, on: True, mode: "a", a: 0, b: 0, note: "" }
 
 new_row : U64 -> Row
 new_row = |i| { id: "r${i.to_str()}", n: 0, tags: ["t${i.to_str()}", "u${i.to_str()}"], tn: 0, open: i % 2 == 0, pings: 0 }

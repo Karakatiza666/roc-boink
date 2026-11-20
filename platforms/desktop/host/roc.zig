@@ -78,7 +78,8 @@ export fn roc_crashed(b: [*]const u8, l: usize) callconv(.c) void {
         guard.abandon(.crash);
     }
     std.debug.print("[host] crashed on the main stack: {s} (live allocations {d})\n", .{ b[0..l], live });
-    guard.fatal("roc_crashed on the main stack");
+    var buf: [600]u8 = undefined;
+    guard.fatal(std.fmt.bufPrint(&buf, "roc_crashed on the main stack: {s}", .{b[0..@min(l, 512)]}) catch "roc_crashed on the main stack");
 }
 
 // The context the glue's helpers take (decref, fromSlice, callable_fn_ptr).

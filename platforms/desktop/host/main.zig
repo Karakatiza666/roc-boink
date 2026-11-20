@@ -249,6 +249,8 @@ fn runHeadless(args: []const []const u8) u8 {
     const Tree = tree_mod.Tree;
     const E = engine_mod.Engine(Tree);
     var tree = Tree.init(gpa) catch roc.guard.fatal("out of memory");
+    // Nothing takes the engine's report here: it prints new lines itself.
+    E.print_reports = true;
     E.start(&tree, flags);
     tasks.setCheckLaw(check);
     tasks.enableReal(&tree);
@@ -311,16 +313,20 @@ const help =
     \\  --shp-update                  write the --shp-golden FILE (and expect rects/styles goldens)
     \\  --shp-report FILE.json        one JSON record per file, run and step
     \\  --shp-timeout SEC             wall-time limit of each run (default 120)
+    \\  --shp-monkey SEED STEPS       after each script, STEPS random events (checks after each)
     \\  --shp-run                     the app headless on the real host (tool mode), no window
     \\  --shp-check                   the render law after every turn and the exit check (SHP_CHECK=1)
     \\  --shp-trace                   the task trace on standard error (SHP_TRACE=1)
+    \\  --shp-trace=FILE.json         the real host's task trace as Chrome trace events (Perfetto)
     \\  --shp-version                 the platform version and its Roc nightly
     \\  --shp-help                    this text
     \\  --                            everything after it goes to init! untouched
     \\
     \\Older spellings: --smoke [args], --script FILE, --run [args], --input FILE [args] (window).
     \\Environment: SHP_SIM_SEED, SHP_CHECK, SHP_TRACE, SHP_GOLDEN_WRITE, SHP_CA_FILE,
-    \\SHP_VIDEO, SHP_LOG_DISPATCH. Exit code of --shp-test: 0 all passed, 1 a failure, 2 usage.
+    \\SHP_VIDEO, SHP_LOG_DISPATCH, SHP_LOG (0: no log file), SHP_APP_NAME, SHP_CHOOSER.
+    \\Log file: $XDG_STATE_HOME/<app>/log (crash-<ms>.txt next to it on a fatal error).
+    \\Exit code of --shp-test: 0 all passed, 1 a failure, 2 usage.
     \\Script language: docs/desktop/TESTING.md.
     \\
 ;
@@ -394,6 +400,14 @@ fn runShp(args: []const []const u8) u8 {
             const v = value(args, &i, flag) orelse return 2;
             o.timeout_s = std.fmt.parseInt(u64, v, 10) catch return usageError("--shp-timeout: seconds, got {s}", .{v});
             if (o.timeout_s == 0) return usageError("--shp-timeout: at least 1 s", .{});
+        } else if (eq(u8, flag, "monkey")) {
+            // Batch 3C: random events after each script (script.zig `monkey`).
+            const sv = value(args, &i, flag) orelse return 2;
+            const nv = value(args, &i, flag) orelse return 2;
+            const sd = std.fmt.parseInt(u64, sv, 10) catch return usageError("--shp-monkey SEED STEPS: SEED is a number, got {s}", .{sv});
+            const st = std.fmt.parseInt(u64, nv, 10) catch return usageError("--shp-monkey SEED STEPS: STEPS is a number, got {s}", .{nv});
+            if (st == 0 or st > 10_000) return usageError("--shp-monkey: 1 to 10000 steps", .{});
+            o.monkey = .{ sd, st };
         } else if (eq(u8, flag, "run")) {
             run_mode = true;
         } else if (eq(u8, flag, "check")) {
@@ -401,6 +415,10 @@ fn runShp(args: []const []const u8) u8 {
         } else if (eq(u8, flag, "trace")) {
             _ = setenv("SHP_TRACE", "1", 1);
             tasks.trace_flag = true;
+        } else if (std.mem.startsWith(u8, flag, "trace=")) {
+            // Batch 3C: the real host's trace as Chrome trace events (Perfetto).
+            if (flag.len == "trace=".len) return usageError("--shp-trace=FILE.json needs a file", .{});
+            tasks.json_trace_path = flag["trace=".len..];
         } else if (eq(u8, flag, "help")) {
             writeAll(1, help);
             return 0;
@@ -412,11 +430,13 @@ fn runShp(args: []const []const u8) u8 {
     }
     if (testing and run_mode) return usageError("--shp-test and --shp-run are two modes: pick one", .{});
     if (testing) {
+        // Tests write no log file (applog.zig).
+        _ = setenv("SHP_LOG", "0", 1);
         o.files = files.items;
         o.app_args = app.items;
         return runner.run(o);
     }
-    if (o.seeds != null or o.golden != null or o.update or o.report != null) return usageError("--shp-seeds, --shp-golden, --shp-update and --shp-report go with --shp-test", .{});
+    if (o.seeds != null or o.golden != null or o.update or o.report != null or o.monkey != null) return usageError("--shp-seeds, --shp-golden, --shp-update, --shp-report and --shp-monkey go with --shp-test", .{});
     if (run_mode) return runHeadless(app.items);
     return runWindow(app.items);
 }
@@ -435,6 +455,10 @@ pub fn run(args: []const []const u8) u8 {
         if (std.mem.eql(u8, a, "--")) break;
         if (std.mem.startsWith(u8, a, "--shp-")) return runShp(args);
     }
+    // Test modes write no log file (applog.zig).
+    for (args) |a| if (std.mem.eql(u8, a, "--script") or std.mem.eql(u8, a, "--input")) {
+        _ = setenv("SHP_LOG", "0", 1);
+    };
     if (args.len > 0 and std.mem.eql(u8, args[0], "--smoke")) return smoke(args[1..]);
     if (args.len == 2 and std.mem.eql(u8, args[0], "--script")) return script.run(args[1]);
     if (args.len > 0 and std.mem.eql(u8, args[0], "--run")) return runHeadless(args[1..]);

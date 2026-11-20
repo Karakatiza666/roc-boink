@@ -102,7 +102,7 @@ view =
 	)
 
 new_todo : U64, Str -> Todo
-new_todo = |id, title| { id: "t${id.to_str()}", title, done: Bool.False, editing: Bool.False, draft: "" }
+new_todo = |id, title| { id: "t${id.to_str()}", title, done: False, editing: False, draft: "" }
 
 todos_lens : Lens(Model, List(Todo))
 todos_lens = Lens.new(|m| m.todos, |m, f| { ..m, todos: f(m.todos) })
@@ -168,14 +168,14 @@ item_class : Todo -> Str
 item_class = |t| Str.join_with([if t.done "completed" else "", if t.editing "editing" else ""].keep_if(|c| !c.is_empty()), " ")
 
 commit : Todo -> Todo
-commit = |t| if t.editing { ..t, title: t.draft.trim(), editing: Bool.False } else t
+commit = |t| if t.editing { ..t, title: t.draft.trim(), editing: False } else t
 
 edit_key : Str, Todo -> Todo
 edit_key = |key, t|
 	if key == "Enter" {
 		commit(t)
 	} else if key == "Escape" {
-		{ ..t, editing: Bool.False, draft: t.title }
+		{ ..t, editing: False, draft: t.title }
 	} else {
 		t
 	}
@@ -195,7 +195,7 @@ todo_item =
 						[Html.class("toggle"), Html.attr("type", "checkbox"), Html.bool_of("checked", |t| t.done), Html.on("change", |v, t| { ..t, done: v == "true" })],
 						[],
 					),
-					Html.el("label", [Html.on_dblclick(|t| { ..t, editing: Bool.True, draft: t.title })], [Html.text_of(|t| t.title)]),
+					Html.el("label", [Html.on_dblclick(|t| { ..t, editing: True, draft: t.title })], [Html.text_of(|t| t.title)]),
 					Html.el("button", [Html.class("destroy"), Html.on_click_remove({})], []),
 				],
 			),

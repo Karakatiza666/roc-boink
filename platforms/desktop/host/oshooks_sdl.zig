@@ -1,0 +1,133 @@
+//! The window host's desktop services for `tasks.zig` (DESIGN.md "Batch 3C"): the
+//! system clipboard and the file choosers, both SDL3's. The headless host has none
+//! (`tasks.os_hooks` stays empty: a clipboard of its own, `SHP_CHOOSER`).
+//!
+//! - **Clipboard**: `SDL_GetClipboardText`/`SDL_SetClipboardText` on the UI thread
+//!   (kinds 40 and 41 never wait).
+//! - **Choosers** (kind 35): `SDL_ShowOpenFileDialog`, `SDL_ShowSaveFileDialog`,
+//!   `SDL_ShowOpenFolderDialog` (on Linux the desktop portal over D-Bus, else zenity).
+//!   SDL calls back on some thread once the user answers: the callback posts one
+//!   completion to the waiting task (200 and the path, 7 dismissed, 6 and SDL's error)
+//!   through the completion queue, which wakes the window. A canceled task's answer
+//!   arrives later and is dropped as stale; the dialog itself stays until the user
+//!   closes it (SDL has no call to close a dialog).
+const std = @import("std");
+const dvui = @import("dvui");
+const completion = @import("completion.zig");
+const tasks = @import("tasks.zig");
+
+const c = dvui.backend.c;
+const gpa = std.heap.c_allocator;
+
+var window: ?*c.SDL_Window = null;
+
+/// Install the hooks (the window loop, before `tasks.enableReal`).
+pub fn install(w: *c.SDL_Window) void {
+    window = w;
+    tasks.os_hooks = .{ .clipboard_get = &clipboardGet, .clipboard_set = &clipboardSet, .choose = &choose };
+}
+
+pub fn uninstall() void {
+    window = null;
+    tasks.os_hooks = .{};
+}
+
+fn clipboardGet() ?[]u8 {
+    if (!c.SDL_HasClipboardText()) return null;
+    const p = c.SDL_GetClipboardText() orelse return null;
+    defer c.SDL_free(p);
+    const s = std.mem.span(@as([*:0]const u8, @ptrCast(p)));
+    if (s.len == 0) return null;
+    return gpa.dupe(u8, s) catch null;
+}
+
+fn clipboardSet(text: [:0]const u8) void {
+    _ = c.SDL_SetClipboardText(text.ptr);
+}
+
+/// One open dialog: its answer's waiter and the filter strings SDL reads until it calls back.
+const Pending = struct {
+    queue: *completion.Queue,
+    waiter: completion.Waiter,
+    strings: std.ArrayList([:0]u8) = .empty,
+    filters: std.ArrayList(c.SDL_DialogFileFilter) = .empty,
+
+    fn free(p: *Pending) void {
+        for (p.strings.items) |s| gpa.free(s);
+        p.strings.deinit(gpa);
+        p.filters.deinit(gpa);
+        gpa.destroy(p);
+    }
+
+    fn dupe(p: *Pending, s: []const u8) ![*:0]const u8 {
+        const z = try gpa.dupeSentinel(u8, s, 0);
+        try p.strings.append(gpa, z);
+        return z.ptr;
+    }
+};
+
+/// `spec`: `title\0default\0label\0ext,ext\0...` (kind 35). `what`: 0 open, 1 save, 2 dir.
+fn choose(queue: *completion.Queue, waiter: completion.Waiter, what: u64, spec: []const u8) bool {
+    const p = gpa.create(Pending) catch return false;
+    p.* = .{ .queue = queue, .waiter = waiter };
+    build(p, what, spec) catch {
+        p.free();
+        return false;
+    };
+    return true;
+}
+
+fn build(p: *Pending, what: u64, spec: []const u8) !void {
+    var it = std.mem.splitScalar(u8, spec, 0);
+    const title = it.next() orelse "";
+    const default = it.next() orelse "";
+    while (it.next()) |label| {
+        const exts = it.next() orelse "";
+        // SDL's pattern: `txt;md` (`*` for any).
+        var pat: std.ArrayList(u8) = .empty;
+        defer pat.deinit(gpa);
+        var ei = std.mem.splitScalar(u8, exts, ',');
+        while (ei.next()) |e| {
+            const t = std.mem.trim(u8, e, " .");
+            if (t.len == 0) continue;
+            if (pat.items.len > 0) try pat.append(gpa, ';');
+            try pat.appendSlice(gpa, t);
+        }
+        if (pat.items.len == 0) try pat.append(gpa, '*');
+        try p.filters.append(gpa, .{ .name = try p.dupe(label), .pattern = try p.dupe(pat.items) });
+    }
+    const def: ?[*:0]const u8 = if (default.len > 0) try p.dupe(default) else null;
+    const props = c.SDL_CreateProperties();
+    if (props == 0) return error.NoProperties;
+    defer c.SDL_DestroyProperties(props);
+    if (title.len > 0) _ = c.SDL_SetStringProperty(props, c.SDL_PROP_FILE_DIALOG_TITLE_STRING, try p.dupe(title));
+    if (def) |d| _ = c.SDL_SetStringProperty(props, c.SDL_PROP_FILE_DIALOG_LOCATION_STRING, d);
+    if (window) |w| _ = c.SDL_SetPointerProperty(props, c.SDL_PROP_FILE_DIALOG_WINDOW_POINTER, w);
+    if (p.filters.items.len > 0) {
+        _ = c.SDL_SetPointerProperty(props, c.SDL_PROP_FILE_DIALOG_FILTERS_POINTER, p.filters.items.ptr);
+        _ = c.SDL_SetNumberProperty(props, c.SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, @intCast(p.filters.items.len));
+    }
+    const kind: c.SDL_FileDialogType = switch (what) {
+        1 => c.SDL_FILEDIALOG_SAVEFILE,
+        2 => c.SDL_FILEDIALOG_OPENFOLDER,
+        else => c.SDL_FILEDIALOG_OPENFILE,
+    };
+    c.SDL_ShowFileDialogWithProperties(kind, &answered, p, props);
+}
+
+fn answered(userdata: ?*anyopaque, filelist: [*c]const [*c]const u8, filter: c_int) callconv(.c) void {
+    _ = filter;
+    const p: *Pending = @ptrCast(@alignCast(userdata.?));
+    defer p.free();
+    if (filelist == null) {
+        const e = c.SDL_GetError();
+        const msg = if (e != null) std.mem.span(@as([*:0]const u8, @ptrCast(e))) else "file chooser failed";
+        p.queue.postOrStatus(p.waiter, 6, 0, msg, "");
+        return;
+    }
+    if (filelist[0] == null) {
+        p.queue.postOrStatus(p.waiter, 7, 0, "", "");
+        return;
+    }
+    p.queue.postOrStatus(p.waiter, 200, 0, std.mem.span(@as([*:0]const u8, @ptrCast(filelist[0]))), "");
+}

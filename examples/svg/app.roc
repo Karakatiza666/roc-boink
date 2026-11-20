@@ -19,7 +19,7 @@ Point : { id : Str, x : I64, y : I64, r : I64 }
 Model : { points : List(Point), next : U64, line : Bool, grad : Bool, shape : Str, name : Str, a : I64 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { points: [0, 1, 2].map(new_point), next: 3, line: Bool.True, grad: Bool.True, shape: "circle", name: "Ada", a: 0 }
+init! = |_flags, _ctx| { points: [0, 1, 2].map(new_point), next: 3, line: True, grad: True, shape: "circle", name: "Ada", a: 0 }
 
 new_point : U64 -> Point
 new_point = |i| {

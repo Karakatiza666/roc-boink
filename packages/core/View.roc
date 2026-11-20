@@ -35,7 +35,9 @@ View(s) := [
 	## Key hole and the branch for each key. The host keeps one template for each key.
 	Switch(Out.Text(s), (Str -> View(s))),
 
-	## A `focus_keyed` scope. Scopes with a different key are disjoint.
+	## A keyed scope (`Html.focus_keyed`, deprecated): scopes with a different
+	## key are disjoint. `Lift`/`Dvui` have no `focus_keyed`: a gated `focus`
+	## (`focus_eq`) skips an unchanged part with no promise to keep.
 	Keyed(Str, View(s)),
 
 	## A gated scope (`Lift.each_eq`, `Lift.focus_eq`): its child, an `Each` or
@@ -111,6 +113,32 @@ View(s) := [
 	## Pick a branch by key. `branch` runs one time for each key.
 	switch : (s -> Str), (Str -> View(s)) -> View(s)
 	switch = |f, branch| Switch(View.str_fn(f), branch)
+
+	## Pick a branch by a value with `==`, typically a tag of a union:
+	## `switch_on(|m| m.page, [Home, Counters, About], page_view)`. A typo in
+	## a case is a type error, unlike a `switch` key string. `cases` lists the
+	## values; the branch of a value is built one time, when it first shows.
+	## A value missing from `cases` shows nothing.
+	switch_on : (s -> k), List(k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]
+	switch_on = |f, cases, branch|
+		Switch(
+			|s, _, _| {
+				v = f(s)
+				match cases.find_first_index(|c| c == v) {
+					Ok(i) => i.to_str()
+					Err(_) => ""
+				}
+			},
+			|key|
+				match U64.from_str(key) {
+					Ok(i) =>
+						match cases.get(i) {
+							Ok(k) => branch(k)
+							Err(_) => Text("")
+						}
+					Err(_) => Text("")
+				},
+		)
 
 	## A text hole from a function of the model.
 	str_fn : (s -> Str) -> Out.Text(s)
@@ -302,4 +330,19 @@ expect {
 expect {
 	row = View.el("tr", [], [View.el("td", [], [View.text_of(|m| m)])])
 	View.render(View.node("table", [], [row]), "x") == "<table><tr><td>x</td></tr></table>"
+}
+
+# `switch_on` picks the branch of the value's place in `cases`; a missing value shows nothing.
+expect {
+	view : View({ page : [Home, About, Gone] })
+	view = View.switch_on(
+		|m| m.page,
+		[Home, About],
+		|p| match p {
+			Home => View.text("home")
+			About => View.text("about")
+			Gone => View.text("gone")
+		},
+	)
+	View.render(view, { page: About }) == "about" and View.render(view, { page: Home }) == "home" and View.render(view, { page: Gone }) == ""
 }

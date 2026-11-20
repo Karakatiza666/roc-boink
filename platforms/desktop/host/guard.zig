@@ -37,6 +37,9 @@ pub const Reason = enum {
     watchdog,
     /// An ancestor of a crashed task (R14: the tree is abandoned up to its root).
     child_crashed,
+    /// Batch 3C: the pure-loop stop (`startPureLoopStop`): Roc code ran for the limit
+    /// without one host call.
+    pure_loop,
 };
 
 pub const canary_margin: usize = 64 * 1024;
@@ -66,6 +69,7 @@ pub fn setAbandonHook(hook: *const fn (Reason) noreturn) void {
 pub fn enterFiber(s: fiber.Stack) void {
     running = s;
     in_host = 0;
+    fiber_entries +%= 1;
 }
 pub fn leaveFiber() void {
     running = null;
@@ -117,7 +121,14 @@ pub fn abandon(why: Reason) noreturn {
     hook(why);
 }
 
+/// Called with the message before a fatal exit (batch 3C: the crash file, `applog.zig`).
+pub var on_fatal: ?*const fn (msg: []const u8) void = null;
+
 pub fn fatal(msg: []const u8) noreturn {
+    if (on_fatal) |f| {
+        on_fatal = null;
+        f(msg);
+    }
     writeErr("[host] FATAL: ");
     writeErr(msg);
     writeErr("\n");
@@ -181,4 +192,104 @@ fn onSegv(sig: linux.SIG, info: *const linux.siginfo_t, uctx_raw: ?*anyopaque) c
 
 fn abandonTrampoline() callconv(.c) noreturn {
     abandon(.guard_hit);
+}
+
+// ---------------------------------------------------------------- pure-loop stop (batch 3C)
+//
+// The busy detector (R15) acts at a host call, so Roc code that calls nothing
+// (`while Bool.True {}` in a task) freezes the app with no message (phase 11 notes).
+// With `--shp-check` (SHP_CHECK=1) the real host arms a 1 s timer signal: when the
+// same fiber has run for `limit_s` ticks with no hosted call, no fiber switch and no
+// host code on it, the handler rewrites the saved context as the guard-hit path does
+// and the task is abandoned as a crash (R14) with the reason `pure_loop`. Check runs
+// only: a timer signal interrupts system calls of the other threads' code paths that
+// do not retry, and an abandoned task leaks its Roc memory.
+
+/// Hosted calls made on a task (the scheduler's `hostTick` counts them).
+pub threadlocal var task_calls: u64 = 0;
+threadlocal var fiber_entries: u64 = 0;
+var alarm_tid: i32 = 0;
+var alarm_limit: u32 = 5;
+var alarm_ticks: u32 = 0;
+var alarm_seen: [2]u64 = .{ 0, 0 };
+var alarm_on = false;
+/// Tasks stopped by it (for tests).
+pub var pure_loop_stops: usize = 0;
+
+/// Arm the pure-loop stop on the calling (UI) thread: a task that runs `limit_s`
+/// seconds without a host call is abandoned.
+pub fn startPureLoopStop(limit_s: u32) void {
+    if (alarm_on) return;
+    install();
+    alarm_tid = linux.gettid();
+    alarm_limit = @max(limit_s, 1);
+    alarm_ticks = 0;
+    const act: linux.Sigaction = .{
+        .handler = .{ .sigaction = &onAlarm },
+        .mask = linux.sigemptyset(),
+        .flags = linux.SA.SIGINFO | linux.SA.ONSTACK | linux.SA.RESTART,
+    };
+    if (linux.errno(linux.sigaction(.ALRM, &act, null)) != .SUCCESS) return;
+    setTimer(1);
+    alarm_on = true;
+}
+
+pub fn stopPureLoopStop() void {
+    if (!alarm_on) return;
+    setTimer(0);
+    const ign: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.IGN }, .mask = linux.sigemptyset(), .flags = 0 };
+    _ = linux.sigaction(.ALRM, &ign, null);
+    alarm_on = false;
+}
+
+/// `struct sigevent` with SIGEV_THREAD_ID: the timer signal goes to one thread only,
+/// so no other thread's system call is interrupted.
+const SigEvent = extern struct { value: u64 = 0, signo: i32, notify: i32, tid: i32, pad: [44]u8 = @splat(0) };
+var alarm_timer: i32 = -1;
+
+/// A 1 s timer signal to the UI thread (`sec` 0: delete it).
+fn setTimer(sec: i64) void {
+    if (sec == 0) {
+        if (alarm_timer >= 0) _ = linux.syscall1(.timer_delete, @as(usize, @intCast(alarm_timer)));
+        alarm_timer = -1;
+        return;
+    }
+    var ev: SigEvent = .{ .signo = @intFromEnum(linux.SIG.ALRM), .notify = 4, .tid = alarm_tid };
+    var id: i32 = -1;
+    if (linux.errno(linux.syscall3(.timer_create, @intFromEnum(linux.CLOCK.MONOTONIC), @intFromPtr(&ev), @intFromPtr(&id))) != .SUCCESS) return;
+    alarm_timer = id;
+    const spec: linux.itimerspec = .{ .it_interval = .{ .sec = sec, .nsec = 0 }, .it_value = .{ .sec = sec, .nsec = 0 } };
+    _ = linux.syscall4(.timer_settime, @as(usize, @intCast(id)), 0, @intFromPtr(&spec), 0);
+}
+
+fn onAlarm(sig: linux.SIG, info: *const linux.siginfo_t, uctx_raw: ?*anyopaque) callconv(.c) void {
+    _ = sig;
+    _ = info;
+    // A process-directed signal may land on any thread: hand it to the UI thread.
+    if (linux.gettid() != alarm_tid) {
+        _ = linux.tgkill(linux.getpid(), alarm_tid, .ALRM);
+        return;
+    }
+    if (running == null or in_host != 0) {
+        alarm_ticks = 0;
+        return;
+    }
+    const now_seen: [2]u64 = .{ task_calls, fiber_entries };
+    if (now_seen[0] != alarm_seen[0] or now_seen[1] != alarm_seen[1]) {
+        alarm_seen = now_seen;
+        alarm_ticks = 0;
+        return;
+    }
+    alarm_ticks += 1;
+    if (alarm_ticks < alarm_limit) return;
+    alarm_ticks = 0;
+    pure_loop_stops += 1;
+    const uc: *UContext = @ptrCast(@alignCast(uctx_raw.?));
+    const t = (@intFromPtr(&abandon_stack) + abandon_stack.len) & ~@as(usize, 15);
+    uc.gregs[REG_RSP] = t - 8;
+    uc.gregs[REG_RIP] = @intFromPtr(&pureLoopTrampoline);
+}
+
+fn pureLoopTrampoline() callconv(.c) noreturn {
+    abandon(.pure_loop);
 }

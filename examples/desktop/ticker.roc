@@ -53,7 +53,7 @@ ws_base = |http|
 	}
 
 exchange : Str, Str -> Exchange
-exchange = |name, base| { name, base, on: Bool.True, status: "off", quotes: [] }
+exchange = |name, base| { name, base, on: True, status: "off", quotes: [] }
 
 Part : Lens.Shared(Exchange, Syms)
 
@@ -93,7 +93,7 @@ feed! = |io| {
 	me = io.focus(Lens.local({}))
 	base = io.read!(|p| p.local.base)
 	var $backoff = 500.U64
-	while Bool.True {
+	while True {
 		ended = Task.scope!(
 			io,
 			|s| {
@@ -126,7 +126,7 @@ feed! = |io| {
 sync! : Io(Part), Str, WebSocket.Conn => Try({}, [Canceled])
 sync! = |io, base, conn| {
 	var $subscribed = []
-	while Bool.True {
+	while True {
 		have = $subscribed
 		wanted = io.when!(|p| if (p.shared.symbols == have) Err(Same) else Ok(p.shared.symbols))?
 		added = wanted.drop_if(|s| have.contains(s))
@@ -146,7 +146,7 @@ sync! = |io, base, conn| {
 
 pump! : Io(Exchange), WebSocket.Conn => WebSocket.Error
 pump! = |io, conn| {
-	while Bool.True {
+	while True {
 		match conn.receive!() {
 			Ok((_, Text(line))) =>
 				match parse_quote(line) {

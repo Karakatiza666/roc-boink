@@ -17,7 +17,7 @@ Moment : { id : Str, level : I64, at : I64 }
 Model : { level : I64, now : I64, moments : List(Moment), paused : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { level: 0, now: 0, moments: [], paused: Bool.False }
+init! = |_flags, _ctx| { level: 0, now: 0, moments: [], paused: False }
 
 moments_lens : Lens(Model, List(Moment))
 moments_lens = Lens.new(|m| m.moments, |m, f| { ..m, moments: f(m.moments) })

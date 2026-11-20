@@ -53,7 +53,7 @@ expect themes 4
 expect restyled 5
 expect law
 # Bad props: one check line each, when the page mounts (a negative test).
-checks "<label>: unknown prop hover:radius\n<label> opacity: bad value \"150\"\n<label>: unknown prop pressed:width\n<label> font: bad value \"\""
+checks "<label>: unknown prop hover:pad\n<label> opacity: bad value \"150\"\n<label>: unknown prop pressed:width\n<label> font: bad value \"\""
 click #go_bad
 expect count #b1 1
 click #go_column

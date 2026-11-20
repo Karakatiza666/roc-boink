@@ -81,9 +81,15 @@ WebSocket :: [].{
 		buffered_amount!: |c| c.buffered_amount!(),
 	}
 
-	## Open a connection, owned by the current scope of the running task.
+	## Open a connection, owned by the current scope of the running task. Refused
+	## when `io` was narrowed by `Io.restrict` without `net`.
 	connect! : Io(s), Ws.ConnectRequest => Try(Ws.Opened(WebSocket.Conn), WebSocket.Error)
-	connect! = |_io, req| {
+	connect! = |io, req| {
+		# Kind 19 is the network probe: an `Io.restrict` without `net` denies it.
+		probe = io.op!(19, 0, "", [])
+		if probe.status != 200 {
+			return Err(Refused(probe.text))
+		}
 		protocols = Str.join_with(req.?protocols ?? [], ",")
 		headers = Str.join_with((req.?headers ?? []).map(|(n, v)| "${n}\t${v}"), "\n")
 		r = Host.ws!(20, 0, req.?max_message ?? 16_777_216, "${req.url}\n${protocols}\n${headers}".to_utf8())

@@ -97,7 +97,7 @@ add = |m| {
 	if title == "" {
 		m
 	} else {
-		todo = { id: "t${m.next.to_str()}", title, done: Bool.False }
+		todo = { id: "t${m.next.to_str()}", title, done: False }
 		{ ..m, todos: m.todos.append(todo), draft: "", next: m.next + 1 }
 	}
 }
@@ -183,7 +183,7 @@ add = |m| {
 	if title == "" {
 		m
 	} else {
-		todo = { id: "t${m.next.to_str()}", title, done: Bool.False }
+		todo = { id: "t${m.next.to_str()}", title, done: False }
 		{ ..m, todos: m.todos.append(todo), draft: "", next: m.next + 1 }
 	}
 }
@@ -247,7 +247,8 @@ view =
 ```
 
 - `counter`'s handlers are `I64 -> I64`. Through `goal_lens` they change `m.goal`, and nothing else.
-- Mount the same component twice with two lenses, and it works on two parts. See "Components" in the cookbook for a component with its own state type.
+- Mount the same component twice with two lenses, and it works on two parts. See "Components" in the cookbook for a component with its own state type, and `examples/desktop/pages/` for one in its own module (`Counter.roc`).
+- A handler is a plain function, so give a non-trivial one a name and test it with no view: `expect add({ todos: [], draft: "milk", next: 0, goal: 3 }).todos.len() == 1`. `roc test examples/desktop/first.roc` runs the expects.
 - `Dvui.focus` redraws the part only when it changed (`==`). For a part without `==` use `Dvui.focus_any`.
 
 ## Step 4. Data that loads: `load` and `Remote`
@@ -324,7 +325,7 @@ add = |m| {
 	if title == "" {
 		m
 	} else {
-		todo = { id: "t${m.next.to_str()}", title, done: Bool.False }
+		todo = { id: "t${m.next.to_str()}", title, done: False }
 		{ ..m, todos: m.todos.append(todo), draft: "", next: m.next + 1 }
 	}
 }
@@ -427,7 +428,7 @@ init! = |args, _ctx| {
 	goal: 3,
 	hints: Idle,
 	left: 0,
-	saving: Bool.False,
+	saving: False,
 	status: "",
 }
 
@@ -452,7 +453,7 @@ hints! = |draft, io|
 ## model says what runs.
 tick! : Io(Model) => Try({}, [Canceled])
 tick! = |io| {
-	while Bool.True {
+	while True {
 		io.sleep!(1_000)?
 		io.write!(|m| { ..m, left: m.left - 1 })
 	}
@@ -462,7 +463,7 @@ tick! = |io| {
 ## defer clears it however the task ends (done, canceled, crashed).
 save! : Io(Model) => Try({}, [Canceled])
 save! = |io| {
-	io.defer!(|m| { ..m, saving: Bool.False })
+	io.defer!(|m| { ..m, saving: False })
 	(api, todos) = io.read!(|m| (m.api, m.todos))
 	body = Str.join_with(todos.map(|t| t.title), "\n")
 	status =
@@ -495,7 +496,7 @@ add = |m| {
 	if title == "" {
 		m
 	} else {
-		todo = { id: "t${m.next.to_str()}", title, done: Bool.False }
+		todo = { id: "t${m.next.to_str()}", title, done: False }
 		{ ..m, todos: m.todos.append(todo), draft: "", next: m.next + 1 }
 	}
 }
@@ -567,7 +568,7 @@ view =
 						[Dvui.gap(8), Dvui.align(Center)],
 						[
 							Dvui.button(
-								[Dvui.disabled_of(|m| m.saving), Dvui.on_click_run(|m| { ..m, saving: Bool.True, status: "saving..." }, save!)],
+								[Dvui.disabled_of(|m| m.saving), Dvui.on_click_run(|m| { ..m, saving: True, status: "saving..." }, save!)],
 								[Dvui.text("Save")],
 							),
 							Dvui.text_of(|m| m.status),
@@ -603,5 +604,5 @@ A task's type is `Io(Model) => Try({}, [Canceled])` (or with more error tags). I
 ## Where next
 
 - [COOKBOOK.md](COOKBOOK.md): many requests at once, a queue, form checks, WebSockets, a CLI tool, styling, components, shared state, tests.
-- [CONCEPTS.md](CONCEPTS.md): who owns a task, what cancels it, which writes are dropped.
+- [CONCEPTS.md](CONCEPTS.md): who owns a task, what cancels it, which writes are dropped; filtered lists, parent policies, tag-union pages, components.
 - [TESTING.md](TESTING.md): test the search of step 4 with virtual time and scripted HTTP answers.

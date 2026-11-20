@@ -18,7 +18,7 @@ Row : { id : Str, n : I64 }
 Model : { rows : List(Row), next : U64, nest : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |flags, _ctx| { rows: [0, 1, 2].map(|i| new_row(i, flags)), next: 3, nest: Bool.False }
+init! = |flags, _ctx| { rows: [0, 1, 2].map(|i| new_row(i, flags)), next: 3, nest: False }
 
 new_row : U64, Str -> Row
 new_row = |i, tag| { id: "r${i.to_str()}${tag}", n: 0 }

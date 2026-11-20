@@ -835,6 +835,21 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 15 | exit | `num` code | 200 (the caller is then canceled) | no |
 | 16 | digest | `text` `SHA-1`/`SHA-256`/`SHA-384`/`SHA-512`; `body` bytes | `body` the hash | no |
 | 17 | take a key | `text` key | 200: the task with that key in the key table of the running task's owner is canceled, and the running task is entered under the key (`ctx.latest!`, `io.latest!`) | no |
+| 18 | monotonic clock (batch 3C, `Timer.monotonic!`) | — | `num` ms on `CLOCK_MONOTONIC` (the virtual clock in the simulation) | no |
+| 19 | network probe (batch 3C) | — | 200 (`Io.restrict` without `net` answers 3: `WebSocket.connect!` asks it first) | no |
+| 30 | read a file (`pf.File`) | `text` path, `num` max bytes (0: 256 MiB) | 200 and `body`; 4 not found, 5 denied, 6 other (`text`), 8 too large | yes |
+| 31 | atomic write | `text` path, `body` | 200 (temp file, fsync, rename, directory fsync; a cancel before the rename keeps the old file) | yes |
+| 32 | list a directory | `text` path | 200, `body` `KIND\tSIZE\tMTIME_MS\tNAME\n`..., sorted | yes |
+| 33, 34 | open a watch; its next change | 33: `text` path → `num` id (owned by the innermost scope); 34: `num` id | 34: 200 `text` `c\|m\|r\tNAME`, `o\t` overflow; 3 gone | 34 |
+| 35 | file chooser | `num` 0 open, 1 save, 2 directory; `text` `title\0default\0label\0exts...` | 200 path, 7 dismissed | yes |
+| 36, 37, 38 | data directory; delete; make a directory | `text` path | 200 (36: `text` the directory) | 37, 38 |
+| 40, 41 | clipboard text; set it | 41: `text` | 40: 200 `text`, 7 empty | no |
+| 45, 46 | open in the default app; notify | `text` URL or path; `title\0body` | 200, `num` the program's exit code | yes |
+| 47 | environment variable | `text` name | 200 `text`, 7 not set | no |
+| 50 | run a child to its end (`pf.Process`) | `text` `cwd\0program\0args...`, `body` stdin, `num` max output | 200, `num` exit code \| stdout length << 32, `body` stdout ++ stderr; 8 too large | yes |
+| 51 | spawn a child | as 50 (no stdin) | 200, `num` id (owned by the innermost scope) | no |
+| 52, 55 | its next stdout line; its exit | `num` id | 52: 200 `body`, 0 end; 55: 200 `num` code | yes |
+| 53, 54, 56 | write its stdin; close it; SIGTERM | `num` id (53: `body`) | 200, 3 gone | no |
 
 A `Ctx` task reaches these kinds through its `Await` (`Io.of_task`, 4.1): the platform's `Await.wait!`
 answers kind 100 + k with `Host.call!` kind k, packing num and text into the body, and kind 99 with the
@@ -1305,20 +1320,29 @@ Path B (a prebuilt `libhost.a` so `roc build` alone makes the executable) is the
 
 ### 9.3 Steps and options (`build.zig`)
 
+The step names as `build.zig` has them (refreshed in batch 3A; the design round's `desktop-apps`,
+`desktop-sim`, `desktop-net` and `desktop-window` became the steps below). `scripts/ci.sh` runs them.
+
 | Step | Does |
 |---|---|
-| `desktop-smoke` | No DVUI: build `examples/desktop/counter.roc` to `app.a`, link a host that calls `roc_init` and `roc_view` and prints the op list; compare with the expected list |
-| `desktop-apps` | Every `examples/desktop/*.roc` to `zig-out/desktop/<opt>/<name>` |
-| `desktop-test` | Roc expects of `packages/dvui` and `tests/unit/desktop/`; the scripted Roc programs; host Zig unit tests; fiber-platform modes; headless DVUI scripts of every example, with the law |
-| `desktop-sim` | Simulation scripts, seeds 1 to 20 |
-| `desktop-net` | Local-server tests (needs `python3`, `openssl`); `-Ddesktop-tsan` adds the TSan wire build |
-| `desktop-window` | One example in an SDL window under X11 with a scripted input file, 5 s |
-| `test`, `e2e-shp` (existing) | Must stay green after every core change. **Size table** for core changes: `zig build apps -Dopt=size`, then the `.wasm` sizes in `build/size/` of TodoMVC, jsbench, stress and the sum of all apps, before and after (`docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md` step rule) |
+| `desktop-check` | `tests/desktop/check.sh`: `roc check` of every `examples/desktop/*.roc` and `*/app.roc`, `roc test` of `packages/dvui`, `tests/unit/desktop`, the platform and the examples with expects, the typed-prop cases of `tests/desktop/typing`, every example built at `--opt=speed` |
+| `desktop-smoke` | No DVUI: build `examples/desktop/counter.roc`, link a host that calls `roc_init` and `roc_view` and prints the op list; compare with the expected list |
+| `desktop-test-fiber` | Fibers, guard, canary and the generic spawn ABI: unit tests and the fiber test platform |
+| `desktop-test-net` | Completion queue, HTTP(S), WebSockets, stdio: unit tests and wire tests against local servers (`python3`, `openssl`); `-Ddesktop-tsan` adds the TSan wire build |
+| `desktop-test-engine` | No DVUI: the engine fork, the tree sink, the render law, scripted events (`tests/desktop/scripts/<app>.txt`) at `--opt=speed` and `dev` |
+| `desktop-test-sched` | The scheduler in the simulation host: `tests/desktop/sched/<app>.txt` against `<app>.expected` at seed 0, the same steps at seeds 1 to 20; the `--shp-test` runner tests |
+| `desktop-test-real` | The real host (wall clock, HTTP pool, stdio threads) against the local servers (`tests/desktop/real/run.sh`) |
+| `desktop-hello` | DVUI on its testing backend: two frames and a click (`-Ddesktop`) |
+| `desktop-test-dvui` | The DVUI walk and dispatch on the testing backend: the scripts, rect and style goldens (`-Ddesktop`) |
+| `desktop-test` | Build `-Dapp` and run its test script `-Dscript` with `--shp-test` (flags after `--`); the window host with `-Ddesktop`, else headless |
+| `desktop-test-window` | Apps in SDL windows under X11 (and Wayland) with scripted input files (`-Ddesktop`, needs `DISPLAY`) |
+| `desktop-run` | Build one app with the window host and run it: `-Dapp=examples/desktop/todos.roc [-- args]` (`-Ddesktop`) |
+| `test`, `e2e-shp`, `release` | Web side: roc expects, Zig unit tests and node harnesses; the browser suite; the release bundles. Must stay green after every core change. **Size table** for core changes: every web example at `--opt=size` (`scripts/roc-build-app.sh` flags), before and after |
 
-Options: `-Ddesktop` (fetch and build DVUI), `-Dopt=speed|size|dev` (existing, Roc), `-Ddesktop-optimize`
-(Zig host, default ReleaseSafe), `-Ddesktop-tsan`, `-Ddesktop-check` (law and debug checks, default on in
-tests and Debug). Every step: `TMPDIR=<worktree>/.tmp/tmp`, run under `systemd-run --user --scope --quiet
--p MemoryMax=16G -p MemorySwapMax=0 timeout 600`.
+Options: `-Ddesktop` (fetch and build DVUI), `-Dopt=speed|size|dev` (Roc, web apps), `-Ddesktop-optimize`
+(Zig host: debug, safe, fast, small; default safe), `-Ddesktop-tsan`, `-Dapp`, `-Dscript`, `-Dfreetype`.
+Every step: `TMPDIR=<repo>/.tmp/tmp`, run under `systemd-run --user --scope --quiet -p MemoryMax=16G
+-p MemorySwapMax=0 timeout 600`.
 
 ---
 
@@ -3116,3 +3140,350 @@ these edits are additive.
   but the window driver fails on any check line); per-glyph snapping makes HiDPI text widths differ by a
   few percent (DVUI's `snap_to_pixels`); `flow` justify End/Between/Evenly and `grid` x-alignment are
   unchanged (still DVUI's `start|center`, no check line); the cairo libdecor plugin.
+
+### Batch 3B: styles from the model, tables, canvas, drops, a11y
+
+The remaining "later"/"next" items of `docs/gpu/improve-B-style-widgets.md` (B2 later, B4 table/canvas/
+fit, B6 grid columns and percent, B7 presets/toggle-free items, ranked items 9 to 14) and the open items
+of batches 1B, 2A and 2B in this area. Parts A and C ran at the same time; the shared files (`Dvui.roc`,
+`build.zig`, `script.zig`, `checks.zig`) got additive edits only.
+
+- **Files.** `packages/dvui/{Dvui,Style,Theme,Prop,main}.roc`, new `packages/dvui/Icon.roc` (333 tags,
+  generated by new `scripts/gen-dvui-icons.py` from DVUI's `src/icons/entypo.zig`);
+  `platforms/desktop/host/widgets.zig` (grid columns, table, canvas, plot, reorder, toasts, drops, image
+  fit, `on_scheme`, child-window key subscriptions), `walk.zig` (state radius/shadow/opacity, `Pct`,
+  `line_height`, accessible names, suggestions, the flow justify check line, pending window
+  subscriptions), `props.zig`, `tree.zig` (9 kinds, the packed `style` hole, `accessibleName`),
+  `cull.zig` (Tab), `windows.zig` (child key subscriptions), `loop.zig` (file drops, driver commands),
+  `script.zig` (`drop`), `checks.zig` (`name "..."` selectors); `build.zig` (`extras` in
+  `desktop-test-dvui`, `widgets` in `desktop-test-window`); tests: `tests/desktop/apps/extras.roc`,
+  `scripts/extras.txt`, `goldens/extras-{styles,grid,table,forms}.rects`,
+  `goldens/extras-{styles,styles2,hover}.styles`, `tests/desktop/window/widgets.{txt,dispatch}`,
+  `tests/desktop/apps/windows.roc` and `window/windows.{txt,dispatch}`, six typing cases
+  (`bad_{fit_on_label,sort_on_column,pointer_on_button,suggest_on_checkbox,icon_name,style_of_on_span}`);
+  example: `examples/desktop/widgets.roc` (a "Data" tab; ids for the window test; `theme_auto`).
+- **Model-dependent styles: one packed hole.** `style_of(m -> Style)`, `styled_of((m, Status) -> Style)`,
+  `style_if(cond, yes, no)` write one `style` hole whose value is `name\tvalue` lines (`Style.pack`);
+  `style_if` encodes both styles once at build time (the hole only picks a string). On a change the host
+  rebuilds the node's style from the prototype's static props and its other holes, then applies the
+  lines (`Tree.restyle`); a bad line is a check line. State props now take `radius`, `shadow`, `opacity`
+  too (paint only); the typed `hover(..)` still takes only `State` props (bg, fg, border), so a radius
+  in a state comes through `styled`/`styled_of` sampling.
+- **Grid columns, x-alignment, table (decided: host code).** `grid_cols([Px(60), Fill, Fit, Pct(20)], ..)`:
+  `Fit` columns are as wide as their widest cell of the last frame (measured, one settle frame),
+  `Fill` shares the rest, `Pct` of the content width. A plain `grid` with `justify(Center|End)` uses
+  the same walk and places each cell's child on x. `table(props, lens, key, columns)`: a header of
+  sort buttons (`on_sort(col, Asc|Desc, m)`; a second click flips; the model sorts), then the rows
+  as a keyed `each` in a `scroll`, so 64+ rows are culled by `cull.zig` (100 rows: at most 30 walked).
+  Header titles count for `Fit` widths (with room for the sort arrow). Not DVUI's `GridWidget`: its
+  column sizing is per-frame and fixed-width; ours keeps rows in the tree and culling unchanged.
+- **Flow justify End/Between/Evenly (decided: check line).** DVUI's flex box places lines at start or
+  center; `<flow> justify end: a flow takes start or center only` once per layout change.
+- **Canvas, plot.** `canvas(props, m -> List(Shape))`: Rect, Frame, Line, Circle, Polyline, Polygon
+  (convex), Label, retained (drawn from the hole's last value each frame, no Roc call), clipped;
+  `on_pointer` gets Down/Move/Up/Wheel with button, logical coordinates; moves only while pressed, the
+  last one per frame. `plot(props, m -> List(Series))` over DVUI's plot (no legend: labels are not drawn).
+- **File drops.** DVUI's SDL backend ignores `SDL_EVENT_DROP_FILE`; `loop.zig` adds an SDL event watch
+  that collects DROP_BEGIN..COMPLETE (paths and the point), and after the frame's events hands them
+  to `widgets.dropFiles`: the innermost walked node with `on_files` under the point, else the window's
+  `on_files_dropped` subscription (child OS windows by SDL window id). Tested with real SDL drop events
+  pushed by the window driver (`drop SEL "paths"`) and headless; no manual drag from a file manager.
+- **Accessible names.** `a11y("Save")` and `field(caption, input)` (the caption names the first
+  focusable widget inside) set DVUI's `Options.label`, which DVUI's AccessKit layer reads. Test
+  selectors `click name "Save"` (headless and window). **Not verified with a screen reader:** the
+  builds keep `.accesskit = .off` (enabling it pulls DVUI's prebuilt AccessKit C library as a lazy
+  dependency); `-Daccesskit` is a build-option change away.
+- **Smaller items.** `Pct(n)` sizes (of the parent's content rect of this frame); `fit(Contain|Cover|
+  Fill|None)` on images (Cover crops through the uv rect); `line_height`; typed `Icon` (`icon(Check,..)`,
+  `icon_named` for run-time names); `Prop.italic()`/`.equal()` and the same `Style` fields; style
+  presets `Style.primary|secondary|danger|quiet` (status functions) and `card|badge|heading`;
+  `suggest_of`/`on_suggest` (a combo box on DVUI's suggestion menu: Down + Enter picks);
+  `reorder(props, lens, key, item)` (DVUI's reorder widget with a handle per row; the move is applied
+  to the list behind the lens); `toasts(lens, key, item)` (a floating column 12 px from the bottom
+  right; the model removes them, e.g. `on_click_remove`); `on_scheme` (once at mount, then on change).
+- **Theme.** Hover and press shades of primary and danger now move away from their text color (were
+  always toward the text seed, which made light text on `DangerPress` of `Theme.dark` 1.9:1);
+  `Theme.validate` checks the text of primary and danger fills on their hover and press shades (3:1).
+- **Batch 2 open items.** Window driver `pick`, `slide`, `hover`, `drag` (four moves, one per frame),
+  `drop`, and `checks "..."` (expected check lines); `close SEL` on a window without `on_close`. Tab
+  through a culled list: when the focus lands on an item outside the viewport, the scroll moves to show
+  it, so the next item is walked (80 rows: Tab reaches row 69, shift+Tab back). Key subscriptions of a
+  child OS window get that window's keys only (`windows.roc`: Ctrl+S in the child runs the child's
+  shortcut, not the main one's). A child window without `on_close`: the WM close leaves it open with
+  the check line (window test). Screenshots: `.tmp/screens/widgets-panes.png` (Panes tab after a tab
+  pick), `widgets-data.png` (table, drawn canvas, plot, field, reordered list, presets, badge).
+- **Style facts of buttons.** The test dump now records a button's options as drawn (with its state's
+  look), so a hover radius shows (`extras-hover.styles` `radius=12`); no other golden changed.
+- **Re-baselined.** `tests/desktop/goldens/windows-dark.styles` (`press_role` = `DangerPress` of
+  `Theme.dark`: the new shade), `tests/desktop/scripts/todos.txt` and `window/todos.txt` (the dark
+  theme's `danger_hover`/`danger_press`), `tests/desktop/scripts/layout.txt` and `apps/layout.roc` (the
+  bad-prop page used `hover:radius`, which is valid now; it uses `hover:pad`), `window/windows.dispatch`
+  (the new key records).
+- **Tests.** `roc test packages/dvui` and `tests/unit/desktop`; `tests/desktop/check.sh` (16 examples,
+  20 typing cases); `desktop-test-dvui -Ddesktop` (extras: 173 events at speed and dev); `desktop-test-window
+  -Ddesktop` (all passed; widgets: 24 events, idle 1 s with the Data tab shown: 0 frames, 0 ticks);
+  `desktop-test-engine`.
+- **Not done.** Animations (DVUI animations ask for frames while running; nothing in the examples
+  needs them, and idle CPU must stay 0: left out); `image_of`, bytes images, tree, colour picker, range
+  slider, toggle switch; AccessKit on in the builds; column resize and per-column alignment in tables.
+
+### Batch 3A: the rest of improve-A, follow-ups 1 to 7
+
+The remaining improve-A items not marked "no" (P2 to P4) and `docs/gpu/followups.md` 1 to 7. A first
+agent was stopped mid-way; its uncommitted work was reviewed, kept where sound and finished (see the end).
+
+- **Files.** `packages/core/{Lens,Lift,Remote,Template,TestHost,View}.roc`, `packages/html/Html.roc`, the
+  scope section of `packages/dvui/Dvui.roc`, `platforms/desktop/host/engine/{engine,compile}.zig`,
+  `platforms/shpadoinkle/host/host.zig` (gates flavor, messages), one line each in
+  `platforms/desktop/main.roc` (`Template.lower_checked`), `platforms/desktop/host/{main,loop}.zig`
+  (`E.print_reports`); new `examples/desktop/pages/{app,Counter}.roc` with `tests/desktop/scripts/pages.txt`
+  (in `desktop-test-engine` and `desktop-test-dvui`); `tests/desktop/check.sh` (also `examples/desktop/*/app.roc`);
+  `tests/desktop/apps/lists.roc` and the end of `tests/desktop/scripts/lists.txt`; `tests/unit/TestHostTests.roc`
+  (7 expects); `tests/desktop/sched/ticker.expected`; docs/desktop CONCEPTS, COOKBOOK, FIRST_HOUR, TESTING,
+  TROUBLESHOOTING ("use each_computed"); this file's 9.3.
+- **Lenses** (`Lens.roc`, 9 new expects): `filtered(items, keep, key)` (keyed merge: hidden items keep their
+  places, a gone key leaves its place, kept places take the kept items in their new order, a new item goes right
+  after its predecessor in the new visible list), `find(p)` (`Lens(List(a), Try(a, [Missing]))`), `case(split,
+  wrap)` (a prism for `focus_try`; a write that leaves the case crashes), `put`, `lawful(lens, sample, f)` (the three
+  laws on one sample), `map_local`/`map_shared` for `Lens.Shared` parts. `lists.roc`'s 20-line setter is now
+  `Lens.filtered(...)`.
+- **Policies.** `Lift.focus_policy(lens, policy, view)`: `focus` through a lens whose `over` runs `policy` on the
+  parent after the child's write (so after handlers, replies and task writes; in place). `Lift.each_policy(lens,
+  key, policy, item)`: `policy(key, model)` after every write from an item, also `on_list`, its removal and a
+  `Ctx` handler's write-back (the item stays in place, `item_read`/`item_write`, so filtered lenses work). A policy
+  may change sibling items, so it is gated with a **wide** gate: the first diff call answers `[True, True]`
+  (not `[True]`) when the list changed, and both hosts and `TestHost` then compute the mask after an item write
+  too and refresh the kept items whose bit is set (`reconcile`: `wide`). Without the gate engine (the web's
+  default flavor) every item handler is marked `on_list` (mode bit 1, `up_all`), so the whole list refreshes.
+  Limit: a handler of a nested `each` inside the row refreshes only that row on the web default flavor. Wrappers:
+  `Html.focus_policy`/`each_policy`, `Dvui.focus_policy`/`each_policy`. Example: `examples/desktop/pages/`
+  (`cap` vetoes a change that makes the two counters' sum exceed 5).
+- **`memo`** (`Lift.memo(project, view)`, `Html.memo`, `Dvui.memo`): `focus_eq` through a read-only lens. A
+  handler or a subscription directly in the view crashes when the view is built (`writer_in`); a write through it
+  from a `switch` branch crashes when it runs. Not in `View` (it needs `Lens`; `View` cannot import it).
+- **`switch_on(f, cases, branch)`** (`View`, `Html`, `Dvui`): a `Switch` keyed by the index of `f(model)` in
+  `cases` (`==`); a value missing from `cases` shows nothing. `Dvui.switch_on` with `Lens.case` and
+  `focus_try` in `pages/app.roc`.
+- **Shared state.** `Lift.each_with_eq`/`each_shared_eq`: a wide gate on the list and on the shared state
+  (shared state changed: every item refreshes, also after an item write; else only the changed items) instead of
+  the `Str.inspect` fingerprint. `Dvui.each_with`/`each_shared` are these now (with `where` clauses on `==`);
+  `Html.each_with_eq`/`each_shared_eq` are opt-in (gates flavor); `Html.each_shared` is unchanged. Effect:
+  `tests/desktop/sched/ticker.expected` re-baselined, hole counts only, every one down (mount 11 → 10, typing
+  11 → 3, the on/off click 7 → 3).
+- **Follow-up 1:** `Dvui.each_computed` (= `Dvui.each`, both `Lift.each_eq_computed`). `Dvui.each` keeps every item
+  write in place: with the gate the model before a write is held anyway, so the take-out protocol of `Lift.each`
+  would save no copy; a filtered lens (also `Lens.filtered`) round-trips under plain `Dvui.each`. `Dvui.each_any`
+  stays `Lift.each` (stored lists only).
+- **Follow-up 2:** `Remote` derives `is_eq` (`is_eq : _`, an expect).
+- **Follow-up 3:** `Lift.focus_keyed` and `Dvui.focus_keyed` are gone (no app used the `Dvui` one; the gated
+  `focus` replaces it). `Html.focus_keyed` stays, deprecated (Html is released), as `Keyed(key, Lift.focus(..))`.
+- **Follow-up 4:** the engine's broken-promise lines say "(a .quiet() hint, or on_select)" and "(a .keeps_items()
+  hint)"; the web host names both the methods and the old `Html` names (`tests/e2e/promises_test.roc`).
+- **Follow-up 5:** TESTING.md 5 says `Io.scripted` runs from an effectful program, not an `expect`.
+- **Follow-up 6, decided: no web-side change, desktop fixed by `Dvui.each`.** Task nodes in the rows of a
+  take-out `each` (`Lift.each`, `Html.each`, `Dvui.each_any`) over a filtered lens start through take/put: a
+  by-key setter crashes ("use each_computed"); `Lens.filtered` reorders hidden items when a visible item
+  before a hidden one starts a task. Routing task starts through the in-place path in `lift`
+  (`Sub(..) => lift_attr(a, { ..z, take!: shared_take(z.get), put: over_put(z.over) })`) works (checked on the
+  desktop: the new end of `lists.txt` passes with it under `Lift.each_eq`, and fails without it with
+  `a|d|b|e`), but costs every web app with a lift at `--opt=size`: TodoMVC +487 B, subs +425 B, stress
+  +5,778 B (a closure per lift instance); a variant without the record update still +409 / +1,952 B. Over the
+  budget, so not done. A startup check is not possible (the lens is opaque; Batch 1 size follow-up). The docs say
+  to use `Dvui.each`/`Html.each_computed` for computed lists; the new `lists.txt` section is the regression test of
+  `Dvui.each` (toggle b, filter "active" so a hidden b sits between a and d, start a's task, back to "all":
+  `a b d e`).
+- **Follow-up 7:** 9.3 lists the steps of `build.zig`.
+- **Loud checks.** (1) *An item action outside its list* (`remove_if`, `on_list`, `on_select` outside an
+  `each`/`each_sel`): `Template.lower_checked` (the desktop platform's `view_for_host`, also for `switch`
+  branches) lowers it to op 15 (`a` the event, `b` the function); `compile.zig` calls `compile.misplaced`,
+  and the engine reports `check: remove_if (event "click") is not in an each item ...` in every build
+  (checked by hand: `--script` fails the mount with it, `--run` prints it). `Template.lower` (the web) emits
+  nothing: the attribute lowerer is a parameter of `lower_node` (`LowerAttr`), so the web apps carry no code for
+  it; measured, an op of its own in `lower` cost every web app 95 to 340 B, and the web check host's report 150 B
+  more. (2) *Duplicate keys and wrong hints in release builds*: the desktop engine runs its checks in every build
+  (`CHECK`), and a run that nobody takes the report from (`--run`, a window without `SHP_CHECK`) prints each new
+  line to stderr once, at most 20 (`print_reports`, `flushReport`). So the desktop checks every hinted write, not
+  every 64th. The web release host keeps no check (its size is the point of the release flavor). Tests: a
+  `compile.zig` unit test, the `Template` expect of `lower_checked`.
+- **Components.** The convention (a type module `Name :: [].{ Model, init, actions, ui }`, actions as named
+  functions tested by `expect`, the view not named `view`, the alias/nominal name crash) is in CONCEPTS
+  ("Components"), COOKBOOK and FIRST_HOUR (named handlers with `expect`), with `examples/desktop/pages/`
+  (`Counter.roc`: 2 expects; `app.roc`: 3 expects of `go_counters`, `cap`, `Lens.lawful`).
+- **`True`/`False`** in every example and in the desktop docs.
+- **Not done.** The typed outbox (`Lift.Ask`, P4 "only if request fields prove error-prone": nothing in the repo
+  needs it; the request-field pattern with `focus_policy` is documented); the web parts of the loud checks and
+  follow-up 6 (size, above).
+- **Web sizes** (`--opt=size`, the 24 apps, flags of `scripts/roc-build-app.sh`, against
+  `.tmp/fu/sizes/final.txt`; now `.tmp/b3a2/sizes/t2.txt`; the tree includes part C's `Io.roc` changes):
+  every app is smaller (-104 to -400 B) but `gates` (+24 B). Passing the attribute lowerer to `lower_node`
+  shrank the lowering. Host objects: check 94,595 → 94,625 B (the message texts), release 73,072 B
+  unchanged, gates 99,178 → 99,448 B (the wide gate), gates-release 76,616 → 76,794 B.
+
+| app | before (fu final) | now | diff |
+|---|---|---|---|
+| await | 101892 | 101730 | -162 |
+| blocks | 107860 | 107460 | -400 |
+| calculator_shp | 94023 | 93865 | -158 |
+| copies | 107817 | 107682 | -135 |
+| counter | 79001 | 78791 | -210 |
+| debounce | 82050 | 81834 | -216 |
+| fetch | 101259 | 101043 | -216 |
+| gates | 95071 | 95095 | +24 |
+| hydrate | 99144 | 98893 | -251 |
+| jsbench | 96740 | 96560 | -180 |
+| keyboard | 89059 | 88843 | -216 |
+| modal | 80905 | 80689 | -216 |
+| navigation | 107384 | 107272 | -112 |
+| ports | 81821 | 81605 | -216 |
+| promises | 100443 | 100257 | -186 |
+| review | 167012 | 166857 | -155 |
+| shared | 95912 | 95754 | -158 |
+| stress | 145410 | 145204 | -206 |
+| subs | 96963 | 96730 | -233 |
+| svg | 98113 | 97848 | -265 |
+| tables | 92270 | 92082 | -188 |
+| tasks | 142780 | 142616 | -164 |
+| time | 89573 | 89469 | -104 |
+| todomvc | 127487 | 127172 | -315 |
+| upload | 101351 | 101135 | -216 |
+
+- **Tests.** `roc test`: core 44, html 38, dvui 101, platform 56, tests/unit 90, tests/unit/desktop 111, examples/desktop/pages 128 (all pass); `zig build test` passes; `tests/desktop/check.sh` (`desktop-check`: 16 examples, 20 typing cases); `desktop-test-engine` (counter, todos, signup, lists 28 events, gates, pages, at speed and dev); `e2e-shp` via the ci.sh shim (pass, 354 s); `desktop-test-real` (all passed); `compile.zig` unit tests (desktop 6, web 13). `desktop-test-sched` and `desktop-test-dvui -Ddesktop` stop at another part's in-progress work (sched `rules` and `lists`: part C's task names `[#rows job]`; dvui: part B's new `extras` goldens), so their apps were run one by one with the same host objects: sched search, signup, scopes, crash, mirrors, dashboard, uploads, checks, chat, ticker equal at seeds 0 to 20 (rules and lists differ only in C's task names); dvui counter, todos, signup, lists, gates, pages, textsync, styled, overlays, controls, cull pass.
+- **From the stopped agent.** Kept: `Lens.filtered`/`find`/`case`/`put`/`lawful`/`map_local`/`map_shared`,
+  `focus_policy`/`each_policy` with the wide gate in both hosts and `TestHost`, `memo`, `switch_on`,
+  `each_with_eq`, the gated `Dvui.each_with`/`each_shared`, `Dvui.each = each_eq_computed` and `each_computed`,
+  `Remote.is_eq`, the `focus_keyed` removal, the engine messages, `print_reports`, the `True`/`False` edits,
+  `lists.roc` on `Lens.filtered`, the TestHost expects. Fixed: three expects duplicated in `Lens.roc`; the
+  `filtered` doc. Redone: the misplaced-action check (the first version put a `check : Bool` in the lowering
+  stubs and never wired `lower_checked` into the platform; the report printed an empty function name; the web
+  compiler and host had a report for an op the web never gets). Added: `pages`, the `lists.txt` F1 case,
+  `Html.each_with_eq`/`each_shared_eq`, the docs, 9.3, the size work.
+
+### Batch 3C: effects, tooling, release (improve-C P2/P3, phase 17)
+
+The remaining improve-C items not marked "no" (`docs/gpu/improve-C-effects-tooling.md` 5, 6, 7, 9,
+10, items 5 to 7 and 9 to 17 of its ranked list), phase 17's release path B, and follow-ups 8
+and 9. A first agent wrote most of the resource layer and was stopped before verifying it; this
+pass verified it, fixed what was wrong and did the rest.
+
+- **Files.** Platform modules `platforms/desktop/{File,Process,Timer,Clipboard,Desktop}.roc`
+  (exposed by `main.roc`); host `jobs.zig` (a worker pool for disk work and child processes),
+  `watch.zig` (one inotify thread for every watch), `applog.zig` (log and crash files),
+  `oshooks_sdl.zig` (the window host's clipboard and choosers); `tasks.zig` (kinds 18, 19,
+  30 to 56 on both hosts, the simulation's virtual files, children, choosers; named paths;
+  the JSON trace; the log hooks), `guard.zig` (the pure-loop stop, `on_fatal`), `sched.zig`
+  (`task_calls`), `roc.zig` (the main-stack crash message reaches the crash file), `main.zig`
+  (`--shp-trace=FILE.json`, `--shp-monkey`, `SHP_LOG=0` in test modes), `runner.zig`,
+  `script.zig` (`monkey`), `loop.zig` (two lines: install the SDL hooks), `http.zig`
+  (`max_bytes`, `SHP_CA_FILE`); `packages/core/Io.roc` (additive: `Io.restrict`, `Allow`,
+  `Request.max_bytes`); `packages/dvui/Dvui.roc` (additive: `task_or`). Tests:
+  `tests/desktop/apps/{fsprobe,pureloop}.roc`, `tests/desktop/real/fsprobe.expected`,
+  `tests/desktop/sched/notes.{txt,expected}`, run.sh additions in `real/` and `shptest/`.
+  Examples: `examples/desktop/notes.roc`, `lookup.{roc,test.txt}`. Release: `build.zig`
+  (`desktop-release`, `desktop-release-smoke`), `scripts/package-desktop.sh`,
+  `scripts/api-check.sh`, `scripts/cookbook-files.py`, `SECURITY.md`. Docs: `docs/desktop/`
+  README (resources, release), COOKBOOK (4 recipes), TESTING, TROUBLESHOOTING; 5.3 above.
+- **Kept from the stopped agent (verified by `desktop-test-real` and new sim tests):** the five
+  modules, kinds 18/19/30-56 in `tasks.zig` with simulation support, `jobs.zig` (fork with raw
+  syscalls only in the child, `close_range` above fd 3, own process group, pidfd waits, SIGTERM
+  then SIGKILL after 2 s, stdout+stderr bounded together, an exec error through a CLOEXEC pipe,
+  a spawned child's pump that stops reading at 1 MiB), `watch.zig` (file watches through the
+  directory, so an atomic save is one `Modified`; a polling fallback when no inotify instance
+  is left, which is this machine's state), `Io.restrict`, `max_bytes`, the `SHP_CA_FILE` fix,
+  `task_or`, `fsprobe.roc`. **Fixed:** `file` lines worked only after `sim`, but task nodes
+  start at `sim` (now before or after it); the predecessor declared `tasks.os_hooks` but no
+  window implementation existed (written: `oshooks_sdl.zig`). **Redone:** nothing else.
+- **Finding (fixed): the law never ran per turn in real check runs.** Both hosts called
+  `tasks.setCheckLaw(check)` and then `enableReal`, which resets `real` (`real = .{}`) and so
+  cleared `check_law`: `SHP_CHECK=1 --run` and window `--input` runs checked the law only where
+  the driver did. `setCheckLaw` now survives `enableReal` (`check_wanted`). Every suite passes
+  with the law really on.
+- **API as built (deviations from the doc's 5.3 sketch).** `File.watch!(io, path, on_change!)`
+  runs a callback per change inside its own `Task.scope!` instead of `next_change!` (the watch
+  is then owned by that scope, so a `task_of` keyed by the path ends the old watch with no
+  handle). `File.Err` has `TooLarge(U64)`; `read_max!`, `delete!`, `make_dir!`, `pick_dir!` were
+  added; `data_dir!` returns a `Try` (it creates the directory). `Clipboard.text!` is
+  `Try(Str, [Empty])`. `Desktop.open!`/`notify!` return `Try({}, [OpenFailed(Str), Canceled])`
+  (they wait for `xdg-open`/`notify-send`, which can be missing). `Process.Cmd` has
+  `max_output ?: U64`; `Proc` has `close_stdin!` and `kill!`. A denied `Io.restrict` call is
+  status 3 (`denied: <kind>`); `Io.request!` maps it to `HttpErr(Network(..))`, so the error
+  types did not grow. Kind 19 (a probe) lets `WebSocket.connect!` honour a restriction.
+- **Choosers.** In a window SDL3's file dialogs (`SDL_ShowFileDialogWithProperties`: the desktop
+  portal over D-Bus, else zenity; DVUI's SDL build compiles SDL's unix dialog sources); the
+  answer comes back as a completion, so a canceled task's late answer is dropped as stale. Not
+  covered by an automated test (the portal dialog is interactive). Headless: `SHP_CHOOSER`.
+  **Clipboard** in a window: SDL's; proven by the release smoke (Copy then Paste in the notes
+  app, in an X11 window, through the path-B binary).
+- **Named task paths.** A task node's path starts with the `id` of the nearest element around it
+  (`[#search load roc]`); `nearestId` walks the tree from the subscription's node. Handler-started
+  tasks keep `on click` (the handler's node is not known to the task layer). Two sched goldens
+  changed only in those names (`rules`, `lists`).
+- **Log and crash files** (`applog.zig`): every line the host prints for the user (task
+  failures, crashes, the watchdog, busy tasks, fatal errors) also goes to
+  `$XDG_STATE_HOME/<app>/log` with the UTC time, rotated to `log.1` past 1 MiB at the start;
+  `guard.fatal` writes `crash-<ms>.txt` (message, the last 50 trace events from a ring kept in
+  real mode, the live tasks), fixed buffers and raw syscalls only. Real mode only; `SHP_LOG=0`
+  and the test modes turn it off; the fd is closed before the exit check counts fds.
+- **`--shp-trace=FILE.json`**: Chrome trace events (Perfetto): `thread_name` per task (its
+  path), B/E spans per task life and per waiting kind (`wait kind N`), every trace line as an
+  instant on its task's track. The real test parses it (99 events, 4 task spans, 44 waits for
+  `tool`).
+- **Pure-loop stop** (`guard.zig`, check runs only): a `timer_create` with `SIGEV_THREAD_ID`
+  sends SIGALRM to the UI thread every second (no other thread's system call is interrupted);
+  when the same fiber ran 5 ticks with no hosted call (`task_calls`), no fiber switch and no host
+  code, the handler rewrites the saved context like the guard-hit path and the task is
+  abandoned with the new reason `pure_loop` (R14 line, then the app goes on). Its doc said
+  "the check build": there is no separate check build of the desktop host, so it is armed by
+  `--shp-check`/`SHP_CHECK=1`. Test: `pureloop.roc` (6 s).
+- **Timers.** `Timer.every!` (tick n at start + n x ms on kind 18, late ticks skipped),
+  `debounce!` (`io.latest!` plus a sleep), `monotonic!`. Throttle is a cookbook recipe.
+- **Monkey mode.** `monkey SEED STEPS [MS]` in scripts and `--shp-monkey SEED STEPS` after each
+  script: random `click`/`input`/`change`/`submit` on live elements with that handler, random
+  data, the simulation clock moved 0 to MS ms, the usual checks after each, at most 10,000
+  steps. The same events in every `--shp-seeds` run (the seeds vary same-time timer order).
+  300 events after `search.test.txt` and `notes.txt` pass.
+- **Release path B** (`zig build desktop-release [-Ddesktop]`, `scripts/package-desktop.sh`).
+  Roc's x64glibc linking takes the platform's `inputs` in order: `["crt1.o", "libhost.a", app,
+  "libSDL3.a", "libc_nonshared.a", "libm.so.6", "libpthread.so.0", "libdl.so.2", "libc.so.6"]`
+  with no `output:` gives a dynamically linked PIE (Roc's lld). The C files are Zig's for glibc
+  2.31 (taken from `zig cc --verbose`; 2.31 still has `libpthread`/`libdl`, both needed). The
+  hosts are static libraries with `bundle_compiler_rt`, stripped, ReleaseSafe. Two findings:
+  SDL's archive and Zig's crt files carry debug info (and the build machine's paths), and
+  `roc build` has no strip option, so the script rebuilds those archives without debug
+  sections (binutils; Zig's member paths need a small ar reader). Results: window executables
+  9.6 MB, headless 2.2 MB, needing only libc/libm/libpthread/libdl; the SDK archive 6.0 MB; the
+  notes app tarball 4.0 MB. **The smoke** (`desktop-release-smoke`, also in `ci.sh`) unpacks the
+  SDK in a fresh folder, `roc build`s stdio, counter, notes and lines (headless flavor) there,
+  runs stdio and lines with `--shp-run` (output, exit check), counter `--smoke`, checks no
+  debug info and no build path, and with a display runs counter and notes in X11 windows.
+  The checkout's platform stays path A (`output: Archive`); the script rewrites the target.
+  **Not done:** URL bundles of the desktop platform (`roc bundle` with ~45 MB of host archives,
+  a hosted URL and a clean container) — the SDK archive with relative paths is the release
+  artifact for now; an AppImage.
+- **Embedded assets: not done in the platform.** `Dvui.font_bytes`/`image_bytes` need area B's
+  attribute and loaders (`windows.zig`, `widgets.zig`), and binary data is not a valid template
+  attribute string (it would need base64 at view build). The app tarball ships `assets/` next
+  to the binary instead: fonts are found there (2B), but **images are read from the working
+  directory only** (`widgets.readFile`): for area B.
+- **Small items.** `Io.Request.max_bytes` (the pseudo header `shp-max-bytes`, never sent);
+  `SHP_CA_FILE` relative paths made absolute at the start with a clear line when unreadable
+  (follow-up 8); the cookbook's `lookup` test exists and runs in `desktop-test-sched`, and
+  `scripts/cookbook-files.py check` keeps the two cookbook blocks equal to the files (follow-up
+  9); `SECURITY.md`; `scripts/api-check.sh [REF]` (`roc check` of REF's examples against the
+  working tree, each also checked at REF as a baseline). **Finding:** against HEAD it reports
+  `examples/desktop/widgets.roc` broken by this batch's typed `Dvui.icon` (area B): a breaking
+  change to note in the CHANGELOG.
+- **Decided not to do.** T3 (`pf.Sim`, typed Roc tests run by the simulation host): a typed test
+  needs a second app entry point beside `init!`/`view` (a platform `requires` change that every
+  app would carry) and assertion reporting from fibers; test scripts and monkey mode cover the
+  ground, so it stays P3. File-system grants as handles (ranked item 17): no for now. Paths
+  stay strings; a grant API needs handle types through every file call and choosers that return
+  grants, and buys little before third-party packages exist; `Io.restrict` (by kind group)
+  covers "this library must not touch files". The `on_window_focus`, `on_appearance` and
+  `on_quit` subscriptions: view nodes in `walk.zig`/`loop.zig` (area B's files; B's own notes
+  list `on_scheme` as open). The SDL chooser has no automated test (above).
+- **Tests run** (all pass): `desktop-test-real` (fsprobe, the log file, the JSON trace, pureloop
+  and the crash file, plus every earlier case), `desktop-test-sched` (notes at seeds 0 to 20 and
+  both opts, the cookbook lookup, monkey runs in the runner tests), `desktop-test-net`,
+  `desktop-test-engine`, `desktop-test` (notes with `--shp-seeds 0..5 --shp-monkey 3 200`),
+  `desktop-check` (`tests/desktop/check.sh`), `desktop-test-window -Ddesktop`,
+  `desktop-test-dvui -Ddesktop`, `zig build release`, `desktop-release-smoke -Ddesktop`.

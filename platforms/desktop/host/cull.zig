@@ -20,7 +20,10 @@
 //!   tasks; their dirty flags are cleared without a walk. DVUI forgets the state of
 //!   widgets it did not see (a caret, a hover fade); text, checks and focus by node are
 //!   the host's. The focused widget keeps DVUI's focus id while culled: keys reach no
-//!   widget until it is scrolled back, and Tab moves among the walked widgets only.
+//!   widget until it is scrolled back.
+//! - **Tab** (batch 3B): when the focus moves onto an item outside the viewport (Tab
+//!   onto the overscan item), the viewport scrolls to show it, so the item after it is
+//!   walked and the next Tab reaches it: Tab walks a culled list to its end.
 const std = @import("std");
 const dvui = @import("dvui");
 const tree_mod = @import("tree.zig");
@@ -63,6 +66,8 @@ pub const List = struct {
     first: usize = 0,
     last: usize = 0,
     walked: usize = 0,
+    /// Batch 3B: the item that held the keyboard focus in the last frame (NONE: none).
+    focus: u32 = NONE,
 
     fn deinit(l: *List, gpa: Allocator) void {
         l.items.deinit(gpa);
@@ -342,11 +347,16 @@ fn walkList(w: *Walker, h: u32, cc: Ctx) void {
     l.origin = (lead_at - inner_at) / @max(lrs.s, 0.0001);
     var changed = false;
     var buf: [16]u8 = undefined;
+    var focus_i: ?usize = null;
     for (first..last + 1) |i| {
         const it = items[i];
         var c2 = cc;
         c2.margin = if (i > first and gap > 0) (if (dir == .vertical) dvui.Rect{ .y = gap } else dvui.Rect{ .x = gap }) else .{};
+        const saw = w.saw_focus;
+        w.saw_focus = false;
         w.walkNode(it, c2);
+        if (w.saw_focus) focus_i = i;
+        w.saw_focus = saw or w.saw_focus;
         const tag = std.fmt.bufPrint(&buf, "n{d}", .{it}) catch unreachable;
         if (dvui.tagGet(tag)) |td| {
             const s = @max(td.rect.h, 0) / @max(lrs.s, 0.0001);
@@ -370,6 +380,21 @@ fn walkList(w: *Walker, h: u32, cc: Ctx) void {
     l.first = first;
     l.last = last;
     l.walked = last + 1 - first;
+    // Batch 3B: the focus moved to an item (Tab onto the overscan item past the
+    // viewport): scroll it into view, so the next item is walked and Tab goes on.
+    if (focus_i) |fi| {
+        if (items[fi] != l.focus and len > 0) {
+            const top = pos[fi];
+            const bottom = pos[fi + 1] - gap;
+            var ns = start;
+            if (top < start) ns = top else if (bottom > start + len) ns = bottom - len;
+            if (ns != start) {
+                if (dir == .vertical) sc.si.viewport.y = @max(0, ns + l.origin) else sc.si.viewport.x = @max(0, ns + l.origin);
+                dvui.refresh(null, @src(), null);
+            }
+        }
+        l.focus = items[fi];
+    } else l.focus = NONE;
     if (changed) {
         l.sums_dirty = true;
         dvui.refresh(null, @src(), null);

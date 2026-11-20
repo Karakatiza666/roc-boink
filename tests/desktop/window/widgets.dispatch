@@ -1,0 +1,25 @@
+change radio_group#color b
+change slider#level 40
+change slider#level 57
+change slider#level 75
+change slider#level 75
+change tabs#tabs panes
+change split#split 0.3949
+change split#split 0.4420
+change split#split 0.4891
+change split#split 0.5362
+change split#split 0.5362
+change tabs#tabs data
+input text_input#city Li
+input text_input#city Lisbon
+suggest text_input#city Lisbon
+files column#drop /home/x/a.txt
+/home/x/b.png
+pointer canvas#sketch down 20.0 30.0 1
+pointer canvas#sketch move 45.0 42.5 0
+pointer canvas#sketch move 70.0 55.0 0
+pointer canvas#sketch move 95.0 67.5 0
+pointer canvas#sketch move 120.0 80.0 0
+pointer canvas#sketch move 120.0 80.0 0
+pointer canvas#sketch up 120.0 80.0 1
+reorder reorder#steps 0	3

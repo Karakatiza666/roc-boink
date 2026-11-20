@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Desktop platform: files, processes, timers, errors users see, release (batch 3C)
+
+- New platform modules: `pf.File` (read, atomic write, list, watch, the system's file choosers,
+  the app's data directory), `pf.Process` (`run!`, `spawn!`), `pf.Timer` (`every!` without
+  drift, `debounce!`, `monotonic!`), `pf.Clipboard`, `pf.Desktop` (`open!`, `notify!`, `env!`).
+- `core.Io`: `Io.restrict` (an `Io` limited to groups of operations) and `Request.max_bytes`.
+  `Dvui.task_or` writes a task node's error into the model.
+- Errors users can see: a log file (`~/.local/state/<app>/log`) and a crash report on a fatal
+  error; task paths named by the nearest `Dvui.id`; `--shp-trace=FILE.json` (Perfetto); with
+  `--shp-check` a task stuck in a loop with no host call is stopped after 5 s.
+- Tests: `monkey` and `--shp-monkey` (random events with the checks after each); script lines
+  for virtual files, children, choosers, the clipboard and environment variables.
+- Release path B: `scripts/package-desktop.sh sdk` makes an SDK archive whose platform carries
+  a prebuilt host, so `roc build app.roc` alone makes the executable; `app` packages one app.
+  `scripts/api-check.sh` checks an earlier release's examples. `SECURITY.md`.
+- `SHP_CA_FILE` may be a relative path.
+- Effect on apps: none required. Breaking in this batch elsewhere: `Dvui.icon` takes a typed
+  icon name (area B), found by `scripts/api-check.sh HEAD`.
+
 ### Roc nightly 2026-11-15-f25da45
 
 The compiler pin moves from nightly `2026-11-18-a520eed` to the older `2026-11-15-f25da45` (`.roc-version`; every package and platform header: `roc: "nightly-2026-11-15-f25da45"`; `scripts/fetch-tools.sh` follows `.roc-version`). a520eed has regressions that f25da45 does not have (docs/gpu/roc-compiler-bugs.md, bugs 1 to 5). Effect on apps: use nightly f25da45; a520eed prints a `roc version mismatch` warning. With f25da45:

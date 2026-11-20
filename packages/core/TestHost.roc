@@ -9,7 +9,7 @@ import Await
 # Mount builds a live tree with one cell for each hole. A handler writes the
 # model, then only the scopes it can reach are refreshed.
 
-# One step of a scope path: an `each` item by key, or a `focus_keyed` scope.
+# One step of a scope path: an `each` item by key, or a keyed scope (`Html.focus_keyed`).
 Step : [Item(Str), Key(Str)]
 
 # Counters: holes called, DOM writes made.
@@ -371,7 +371,7 @@ refresh = |live, model, env, path, origin, w, g, st|
 				)
 				(LEach(keys, item, items, lsel2), st1)
 			} else {
-				refresh_each({ keys, item, lsel: lsel2, fan, hot, w, gate: Err(NoGate) }, olds, model, env, path, origin, g, st0)
+				refresh_each({ keys, item, lsel: lsel2, fan, hot, w, gate: Err(NoGate), wide: Bool.False }, olds, model, env, path, origin, g, st0)
 			}
 		}
 		LShow(f, tmpl, cur) => {
@@ -421,17 +421,29 @@ refresh = |live, model, env, path, origin, w, g, st|
 			if !g.on {
 				(lc2, st1) = refresh(lc, model, env, path, origin, w, g, st)
 				(LGate(d, lc2), st1)
-			} else if d(g.old, model, env, 0, []).is_empty() {
-				# The part is equal to its old value: nothing in it changed.
-				(live, st)
 			} else {
+				first = d(g.old, model, env, 0, [])
+				if first.is_empty() {
+					# The part is equal to its old value: nothing in it changed.
+					(live, st)
+				} else {
+					refresh_gated(d, first.len() >= 2, lc, model, env, path, origin, w, g, st)
+				}
+			}
+	}
+
+# A gated scope whose part changed. `wide` (two Bools from the first call: an
+# `each_policy` or `each_with_eq`, whose items can change other items): the kept
+# items are compared after an item write too.
+refresh_gated : Out.Diff(s), Bool, Live(s), s, List(U64), List(Step), List(Step), Write, Gating(s), Stats -> (Live(s), Stats)
+refresh_gated = |d, wide, lc, model, env, path, origin, w, g, st|
 				match lc {
 					LEach(keys, item, olds, NoSel) => {
 						hot = match next_step(path, origin) {
 							Ok(Item(k)) => Ok(k)
 							_ => Err(All)
 						}
-						(lc2, st1) = refresh_each({ keys, item, lsel: NoSel, fan: [], hot, w, gate: Ok(d) }, olds, model, env, path, origin, g, st)
+						(lc2, st1) = refresh_each({ keys, item, lsel: NoSel, fan: [], hot, w, gate: Ok(d), wide }, olds, model, env, path, origin, g, st)
 						(LGate(d, lc2), st1)
 					}
 					_ => {
@@ -439,12 +451,10 @@ refresh = |live, model, env, path, origin, w, g, st|
 						(LGate(d, lc2), st1)
 					}
 				}
-			}
-	}
 
 # An `each` in a refresh: hot item key (or all), selection, the selected keys that changed, and the write kind.
 # `gate`: the gate of a gated list whose part changed.
-EachRefresh(s) : { keys : Out.Keys(s), item : View(s), lsel : LSel(s), fan : List(Str), hot : Try(Str, [All]), w : Write, gate : Try(Out.Diff(s), [NoGate]) }
+EachRefresh(s) : { keys : Out.Keys(s), item : View(s), lsel : LSel(s), fan : List(Str), hot : Try(Str, [All]), w : Write, gate : Try(Out.Diff(s), [NoGate]), wide : Bool }
 
 # Keyed reconcile of an `each`, then refresh of the items the rule selects.
 refresh_each : EachRefresh(s), List((Str, Live(s))), s, List(U64), List(Step), List(Step), Gating(s), Stats -> (Live(s), Stats)
@@ -454,7 +464,7 @@ refresh_each = |e, olds, model, env, path, origin, g, st| {
 	# A gated list after a write from outside its items: which kept items
 	# changed. After an item write the other items cannot have changed (4.6).
 	mask = match e.gate {
-		Ok(d) if e.hot == Err(All) => Ok(d(g.old, model, env, 0, ks.map(|k| old_at.get(k) ?? U64.highest)))
+		Ok(d) if e.hot == Err(All) or e.wide => Ok(d(g.old, model, env, 0, ks.map(|k| old_at.get(k) ?? U64.highest)))
 		_ => Err(NoGate)
 	}
 	changed = |n|
@@ -480,7 +490,7 @@ refresh_each = |e, olds, model, env, path, origin, g, st| {
 					if e.fan.contains(k) {
 						(li2, s2) = refresh(li, model, ienv, ipath, [], e.w, ig, s1)
 						(acc.append((k, li2)), ks1.append(oi), s2)
-					} else if e.hot == Ok(k) or (e.hot == Err(All) and e.w != Shape and changed(acc.len())) {
+					} else if e.hot == Ok(k) or ((e.hot == Err(All) or e.wide) and e.w != Shape and changed(acc.len())) {
 						# A shape write did not change the kept items.
 						(li2, s2) = refresh(li, model, ienv, ipath, origin, e.w, ig, s1)
 						(acc.append((k, li2)), ks1.append(oi), s2)

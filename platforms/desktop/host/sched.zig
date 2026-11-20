@@ -586,6 +586,7 @@ pub fn Sched(comptime R: type) type {
         /// touched, as the canary).
         pub fn hostTick(s: *Self) void {
             const me = s.current orelse return;
+            guard.task_calls +%= 1;
             if (!me.canceled) {
                 me.run_hosts += 1;
                 const busy = if (s.budget_units != 0)

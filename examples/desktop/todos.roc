@@ -23,7 +23,7 @@ init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| init
 
 init : Model
-init = { todos: [], draft: "", next_id: 0, dark: Bool.False }
+init = { todos: [], draft: "", next_id: 0, dark: False }
 
 view : View(Model)
 view =
@@ -87,6 +87,6 @@ add = |m| {
 	if title.is_empty() {
 		m
 	} else {
-		{ ..m, todos: m.todos.append({ id: "t${m.next_id.to_str()}", title, done: Bool.False }), draft: "", next_id: m.next_id + 1 }
+		{ ..m, todos: m.todos.append({ id: "t${m.next_id.to_str()}", title, done: False }), draft: "", next_id: m.next_id + 1 }
 	}
 }

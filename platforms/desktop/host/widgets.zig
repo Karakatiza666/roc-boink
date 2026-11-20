@@ -42,6 +42,7 @@ const tree_mod = @import("tree.zig");
 const props = @import("props.zig");
 const walk_mod = @import("walk.zig");
 const cull = @import("cull.zig");
+const windows_mod = @import("windows.zig");
 
 const Walker = walk_mod.Walker;
 const Ctx = walk_mod.Ctx;
@@ -69,6 +70,8 @@ pub const State = struct {
     sliders: std.AutoHashMapUnmanaged(u32, *dvui.WidgetData) = .empty,
     /// Culled scrolls and lists.
     cull: cull.State = .{},
+    /// Batch 3B: grid columns, tables, schemes sent, canvases.
+    b3: State3 = .{},
 
     pub fn deinit(s: *State, gpa: Allocator) void {
         s.open.deinit(gpa);
@@ -81,6 +84,7 @@ pub const State = struct {
         s.images.deinit(gpa);
         s.sliders.deinit(gpa);
         s.cull.deinit(gpa);
+        s.b3.deinit(gpa);
     }
 };
 
@@ -88,7 +92,7 @@ pub const State = struct {
 pub fn beginWalk(w: *Walker) void {
     w.wid.sliders.clearRetainingCapacity();
     cull.beginWalk(w);
-    keySubs(w, .before);
+    keySubs(w, .before, NONE);
 }
 
 // ---------------------------------------------------------------- helpers
@@ -176,6 +180,15 @@ pub fn walk(w: *Walker, h: u32, ctx: Ctx) void {
         // Outside a label: a column of runs (a span) or a clickable label (a link).
         .overlay_body, .span, .tab => w.walkContainer(h, ctx),
         .text_link => link(w, h, ctx),
+        // Batch 3B.
+        .table => table(w, h, ctx),
+        .table_head => tableHead(w, h, ctx),
+        .tr => tableRow(w, h, ctx),
+        .th => w.walkContainer(h, ctx),
+        .canvas => canvas(w, h, ctx),
+        .plot => plot(w, h, ctx),
+        .reorder => reorder(w, h, ctx),
+        .toasts => toasts(w, h, ctx),
         else => {},
     }
 }
@@ -552,7 +565,7 @@ fn image(w: *Walker, h: u32, ctx: Ctx) void {
     const o = w.options(h, ctx);
     const path = n.style.src orelse "";
     if (imageBytes(w, path)) |bytes| {
-        _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = bytes, .name = path } }, .shrink = .ratio }, o);
+        imageFit(bytes, path, n.style.fit, o);
     } else _ = dvui.spacer(@src(), o);
 }
 
@@ -786,7 +799,23 @@ const KeySub = struct { node: u32, block: u32, index: u32, spec: ?Spec, text: []
 
 /// After the walk: key presses that no widget took go to the shortcuts.
 pub fn afterWalk(w: *Walker) void {
-    keySubs(w, .after);
+    keySubs(w, .after, NONE);
+    schemeSubs(w);
+}
+
+/// Batch 3B: the key subscriptions of child OS window `win`, in its own frame
+/// (windows.zig, around the child's walk).
+pub fn childKeys(w: *Walker, win: u32, before: bool) void {
+    keySubs(w, if (before) .before else .after, win);
+}
+
+/// The window whose key events a subscription node gets: its nearest window when
+/// that is a child OS window, else the main one (NONE).
+fn keyWin(w: *Walker, node: u32) u32 {
+    if (!windows_mod.os_windows) return NONE;
+    const wn = windowNodeOf(w, node);
+    if (wn == NONE or wn == w.win.main) return NONE;
+    return if (w.win.children.contains(wn)) wn else NONE;
 }
 
 /// Key presses to the key subscriptions, in two passes. **Before the walk** a press
@@ -796,7 +825,7 @@ pub fn afterWalk(w: *Walker) void {
 /// `ctrl+s` would never reach a shortcut while one has the focus. **After the walk**
 /// a press that no widget took goes to the matching `shortcut`s, else to the
 /// `on_key_down` subscriptions. Tab and modifier keys never.
-fn keySubs(w: *Walker, phase: enum { before, after }) void {
+fn keySubs(w: *Walker, phase: enum { before, after }, win: u32) void {
     if (w.tree.subs.count() == 0) return;
     var any_key = false;
     for (dvui.events()) |*e| {
@@ -809,6 +838,8 @@ fn keySubs(w: *Walker, phase: enum { before, after }) void {
     while (it.next()) |e| {
         const rec = e.value_ptr.*;
         if (rec.task) continue;
+        // Batch 3B: only the subscriptions of the window whose events these are.
+        if (keyWin(w, rec.node) != win) continue;
         const key = e.key_ptr.*;
         const block: u32 = @intCast(key >> 32);
         const index: u32 = @truncate(key);
@@ -878,6 +909,662 @@ fn queueSub(w: *Walker, s: KeySub, data: []const u8) void {
     const a = w.arena.allocator();
     const line = std.fmt.allocPrint(a, "keydown key {s}", .{data}) catch oom();
     w.queue.append(w.gpa, .{ .node = s.node, .block = s.block, .handler = s.index, .event = "keydown", .data = a.dupe(u8, data) catch oom(), .line = line, .sub = true }) catch oom();
+}
+
+// ---------------------------------------------------------------- batch 3B
+
+/// Column widths of a `grid_cols` grid or a `table` (by node): the natural width of
+/// each column's cells measured in the last frame (for `Fit`), the widths of this
+/// frame, and a table's sort state.
+pub const Cols = struct {
+    gen: u32,
+    /// The widest cell per column, last frame (logical px) and this frame.
+    nat: std.ArrayList(f32) = .empty,
+    cur: std.ArrayList(f32) = .empty,
+    /// This frame's widths; `fit[i]`: the column is `Fit` (a min width, no max).
+    widths: std.ArrayList(f32) = .empty,
+    fit: std.ArrayList(bool) = .empty,
+    sort_col: ?usize = null,
+    sort_desc: bool = false,
+
+    fn deinit(c: *Cols, gpa: Allocator) void {
+        c.nat.deinit(gpa);
+        c.cur.deinit(gpa);
+        c.widths.deinit(gpa);
+        c.fit.deinit(gpa);
+    }
+};
+
+/// Host state of the batch 3B widgets (in `State.b3`).
+pub const State3 = struct {
+    cols: std.AutoHashMapUnmanaged(u32, *Cols) = .empty,
+    /// The last scheme sent to each `on_scheme` subscription (by block << 32 | index).
+    scheme_sent: std.AutoHashMapUnmanaged(u64, bool) = .empty,
+    /// Canvases held by the pointer: the last move sent per node.
+    canvas_drag: std.AutoHashMapUnmanaged(u32, Slot(bool)) = .empty,
+
+    pub fn deinit(s: *State3, gpa: Allocator) void {
+        var it = s.cols.valueIterator();
+        while (it.next()) |v| {
+            v.*.deinit(gpa);
+            gpa.destroy(v.*);
+        }
+        s.cols.deinit(gpa);
+        s.scheme_sent.deinit(gpa);
+        s.canvas_drag.deinit(gpa);
+    }
+};
+
+fn colsOf(w: *Walker, h: u32) *Cols {
+    const gen = w.tree.node(h).gen;
+    const gop = w.wid.b3.cols.getOrPut(w.gpa, h) catch oom();
+    if (!gop.found_existing) {
+        gop.value_ptr.* = w.gpa.create(Cols) catch oom();
+        gop.value_ptr.*.* = .{ .gen = gen };
+    } else if (gop.value_ptr.*.gen != gen) {
+        gop.value_ptr.*.deinit(w.gpa);
+        gop.value_ptr.*.* = .{ .gen = gen };
+    }
+    return gop.value_ptr.*;
+}
+
+/// This frame's column widths from the sizes (`col_sizes`, else `n` equal `Fill`s),
+/// the content width `avail` and the gap: `Px` as given, `Pct` of `avail`, `Fit` the
+/// widest cell of the last frame, `Fill` an equal share of the rest.
+fn layoutCols(w: *Walker, c: *Cols, sizes: ?[]const u8, n_default: usize, avail: f32, gap: f32) void {
+    var list: [64]props.Size = undefined;
+    var n: usize = 0;
+    if (sizes) |src| {
+        var it = std.mem.tokenizeScalar(u8, src, ' ');
+        while (it.next()) |x| {
+            if (n == list.len) break;
+            list[n] = props.size(x) orelse .fill;
+            n += 1;
+        }
+    } else {
+        n = @min(@max(n_default, 1), list.len);
+        @memset(list[0..n], .fill);
+    }
+    c.widths.resize(w.gpa, n) catch oom();
+    c.fit.resize(w.gpa, n) catch oom();
+    if (c.nat.items.len != n) {
+        c.nat.resize(w.gpa, n) catch oom();
+        @memset(c.nat.items, 0);
+    }
+    c.cur.resize(w.gpa, n) catch oom();
+    @memset(c.cur.items, 0);
+    var fixed: f32 = 0;
+    var fills: f32 = 0;
+    for (list[0..n], 0..) |sz, i| {
+        c.fit.items[i] = sz == .fit;
+        const v: f32 = switch (sz) {
+            .px => |p| p,
+            .pct => |p| avail * p / 100,
+            .fit => c.nat.items[i],
+            .fill => blk: {
+                fills += 1;
+                break :blk 0;
+            },
+        };
+        c.widths.items[i] = v;
+        fixed += v;
+    }
+    const gaps = gap * @as(f32, @floatFromInt(n -| 1));
+    const share = if (fills > 0) @max(0, avail - fixed - gaps) / fills else 0;
+    for (list[0..n], 0..) |sz, i| {
+        if (sz == .fill) c.widths.items[i] = share;
+    }
+}
+
+/// After the cells: the measured widths become next frame's; a change asks for a frame.
+fn settleCols(c: *Cols) void {
+    var changed = false;
+    for (c.cur.items, 0..) |v, i| {
+        if (c.fit.items[i] and @abs(v - c.nat.items[i]) > 0.25) {
+            c.nat.items[i] = v;
+            changed = true;
+        }
+    }
+    if (changed) dvui.refresh(null, @src(), null);
+}
+
+/// One cell: a box of the column's width (a min width only for `Fit`), the child in
+/// it placed by `gx` on x, its natural width measured for the column.
+fn cell(w: *Walker, c: *Cols, i: usize, kid: u32, cc: Ctx, margin: dvui.Rect, gx: ?f32, id: usize) void {
+    const wd = if (i < c.widths.items.len) c.widths.items[i] else 0;
+    const fit = i < c.fit.items.len and c.fit.items[i];
+    var cb: dvui.BoxWidget = undefined;
+    cb.init(@src(), .{ .dir = .horizontal }, .{
+        .name = "Cell",
+        .id_extra = id,
+        .margin = margin,
+        .expand = .vertical,
+        .min_size_content = .{ .w = wd },
+        .max_size_content = if (fit) null else .{ .w = wd, .h = dvui.max_float_safe },
+    });
+    const scale = cb.data().contentRectScale().s;
+    var c2 = cc;
+    c2.dir = .horizontal;
+    c2.margin = .{};
+    c2.cell_x = gx;
+    w.walkNode(kid, c2);
+    var buf: [16]u8 = undefined;
+    // Its min size (what it asks for, whatever room it got; logical px).
+    if (dvui.tagGet(std.fmt.bufPrint(&buf, "n{d}", .{kid}) catch unreachable)) |td| {
+        const ms = if (dvui.minSizeGet(td.id)) |m| m.w else td.rect.w / @max(scale, 0.0001);
+        if (i < c.cur.items.len) c.cur.items[i] = @max(c.cur.items[i], ms);
+    }
+    cb.deinit();
+}
+
+fn gapX(k: usize, gap: f32) dvui.Rect {
+    return if (k > 0 and gap > 0) .{ .x = gap } else .{};
+}
+
+/// A grid with per-column sizes (`grid_cols`), or a grid whose cells are placed on x
+/// by `justify` (Center, End): rows of cells sized by `layoutCols`. Called inside the
+/// grid's box (walk.zig `walkContainer`).
+pub fn gridCols(w: *Walker, h: u32, cc: Ctx) void {
+    const n = w.tree.node(h);
+    const s = &n.style;
+    const c = colsOf(w, h);
+    const avail = dvui.parentGet().data().contentRect().w;
+    layoutCols(w, c, s.col_sizes, s.cols, avail, s.gap);
+    const cols = @max(c.widths.items.len, 1);
+    const gx: ?f32 = switch (s.justify) {
+        .center => 0.5,
+        .end => 1,
+        else => null,
+    };
+    var kids: std.ArrayList(u32) = .empty;
+    const a = w.arena.allocator();
+    var ch = n.first;
+    while (ch != NONE) : (ch = w.tree.node(ch).next) {
+        if (Walker.drawn(w.tree.node(ch).kind)) kids.append(a, ch) catch oom() else w.walkNode(ch, cc);
+    }
+    const rows = (kids.items.len + cols - 1) / cols;
+    for (0..rows) |r| {
+        var row: dvui.BoxWidget = undefined;
+        row.init(@src(), .{ .dir = .horizontal }, .{ .name = "GridRow", .id_extra = r, .margin = if (r > 0) .{ .y = s.gap } else .{} });
+        for (0..cols) |k| {
+            const i = r * cols + k;
+            if (i >= kids.items.len) break;
+            cell(w, c, k, kids.items[i], cc, gapX(k, s.gap), gx, k);
+        }
+        row.deinit();
+    }
+    settleCols(c);
+}
+
+/// A table: a vertical box (the node's look, expanding by default), the header row,
+/// then the rows' scroll; every `tr` below lays out its cells with this frame's widths.
+fn table(w: *Walker, h: u32, ctx: Ctx) void {
+    const n = w.tree.node(h);
+    var o = w.options(h, ctx);
+    // A table is as wide as its parent unless sized (and as tall, unless sized).
+    if (n.style.width == .fit) o.expand = if (n.style.height == .fit or o.expand == .vertical or o.expand == .both) .both else .horizontal;
+    var b: dvui.BoxWidget = undefined;
+    b.init(@src(), .{ .dir = .vertical }, o);
+    b.drawBackground();
+    const c = colsOf(w, h);
+    // The rows' scroll bar takes some width: the header and the rows use the same.
+    const avail = @max(0, b.data().contentRect().w - 12);
+    layoutCols(w, c, n.style.col_sizes, 1, avail, n.style.gap);
+    var cc = Walker.childCtx(n, ctx, .vertical, null);
+    cc.table = h;
+    var ch = n.first;
+    while (ch != NONE) : (ch = w.tree.node(ch).next) w.walkNode(ch, cc);
+    b.deinit();
+    settleCols(c);
+}
+
+fn tableCols(w: *Walker, ctx: Ctx) ?*Cols {
+    if (ctx.table == NONE) return null;
+    const c = w.wid.b3.cols.get(ctx.table) orelse return null;
+    return if (c.gen == w.tree.node(ctx.table).gen) c else null;
+}
+
+/// The header row: one button per `th`, with the sort arrow; a click is a `sort`
+/// record of the table (`i\tasc|desc`, a second click on the same column flips it).
+fn tableHead(w: *Walker, h: u32, ctx: Ctx) void {
+    const c = tableCols(w, ctx) orelse return w.walkContainer(h, ctx);
+    const tnode = w.tree.node(ctx.table);
+    var row: dvui.BoxWidget = undefined;
+    var o = w.options(h, ctx);
+    o.expand = .horizontal;
+    row.init(@src(), .{ .dir = .horizontal }, o);
+    row.drawBackground();
+    var k: usize = 0;
+    var ch = w.tree.node(h).first;
+    while (ch != NONE) : (ch = w.tree.node(ch).next) {
+        if (w.tree.node(ch).kind != .th) {
+            clearTree(w, ch);
+            continue;
+        }
+        const wd = if (k < c.widths.items.len) c.widths.items[k] else 0;
+        const title = w.joined(ch);
+        clearTree(w, ch);
+        var bo: dvui.Options = .{
+            .tag = tagName(w, ch),
+            .id_extra = ch,
+            .margin = gapX(k, tnode.style.gap),
+            .min_size_content = .{ .w = @max(0, wd - 8) },
+            .max_size_content = .{ .w = @max(0, wd - 8), .h = dvui.max_float_safe },
+            .padding = .{ .x = 4, .y = 2, .w = 4, .h = 2 },
+            .corners = .all(0),
+        };
+        trackOpt(w, ch, &bo);
+        var bw: dvui.ButtonWidget = undefined;
+        bw.init(@src(), .{}, bo);
+        bw.processEvents();
+        bw.drawBackground();
+        const arrow: []const u8 = if (c.sort_col == k) (if (c.sort_desc) " \u{25BC}" else " \u{25B2}") else "";
+        const hfont = (ctx.font orelse dvui.Font.theme(.body)).withWeight(.bold);
+        dvui.label(@src(), "{s}{s}", .{ title, arrow }, .{ .id_extra = ch, .margin = .{}, .padding = .{}, .font = hfont });
+        // A `Fit` column is at least as wide as its title with a sort arrow (the
+        // width does not jump on a sort), padding included.
+        if (k < c.cur.items.len) {
+            const tw = hfont.textSize(title).w + hfont.textSize(" \u{25BC}").w + 8;
+            c.cur.items[k] = @max(c.cur.items[k], tw);
+        }
+        const clicked = bw.clicked();
+        bw.deinit();
+        if (clicked) {
+            c.sort_desc = c.sort_col == k and !c.sort_desc;
+            c.sort_col = k;
+            w.push(ctx.table, "sort", std.fmt.allocPrint(w.arena.allocator(), "{d}\t{s}", .{ k, if (c.sort_desc) "desc" else "asc" }) catch oom());
+        }
+        k += 1;
+    }
+    row.deinit();
+}
+
+/// A row of a table: its cells with the table's column widths.
+fn tableRow(w: *Walker, h: u32, ctx: Ctx) void {
+    const c = tableCols(w, ctx) orelse return w.walkContainer(h, ctx);
+    const n = w.tree.node(h);
+    const tnode = w.tree.node(ctx.table);
+    var o = w.options(h, ctx);
+    o.expand = .horizontal;
+    var row: dvui.BoxWidget = undefined;
+    row.init(@src(), .{ .dir = .horizontal }, o);
+    row.drawBackground();
+    const cc = Walker.childCtx(n, ctx, .horizontal, null);
+    var k: usize = 0;
+    var ch = n.first;
+    while (ch != NONE) : (ch = w.tree.node(ch).next) {
+        if (!Walker.drawn(w.tree.node(ch).kind)) {
+            w.walkNode(ch, cc);
+            continue;
+        }
+        cell(w, c, k, ch, cc, gapX(k, tnode.style.gap), null, k);
+        k += 1;
+    }
+    row.deinit();
+}
+
+/// A number of the shapes wire.
+fn f32Of(s: ?[]const u8) ?f32 {
+    return std.fmt.parseFloat(f32, s orelse return null) catch null;
+}
+
+/// A color of the shapes wire (`-`: the text color).
+fn shapeColor(s: ?[]const u8, ctx: Ctx) dvui.Color {
+    const v = s orelse "-";
+    if (!std.mem.eql(u8, v, "-")) {
+        if (props.color(v)) |pc| if (Walker.resolve(pc, ctx.tokens)) |c| return c;
+    }
+    return ctx.fg orelse dvui.themeGet().text;
+}
+
+/// A canvas: a box (the node's look; 200 x 120 unless sized) whose shapes are drawn
+/// from the `shapes` value (parsed in the frame; a bad line is skipped and reported
+/// once per change), clipped to it, and the pointer's presses, drags (while a button
+/// is held), releases and wheel turns as `pointer` records (`phase x y button`).
+fn canvas(w: *Walker, h: u32, ctx: Ctx) void {
+    const n = w.tree.node(h);
+    var o = w.options(h, ctx);
+    if (o.min_size_content == null) o.min_size_content = .{ .w = 200, .h = 120 };
+    var b: dvui.BoxWidget = undefined;
+    b.init(@src(), .{ .dir = .vertical }, o);
+    b.drawBackground();
+    const rs = b.data().contentRectScale();
+    const prev = dvui.clip(rs.r);
+    const cc = Walker.childCtx(n, ctx, .vertical, null);
+    const lifo = dvui.currentWindow().lifo();
+    var bad: ?[]const u8 = null;
+    var lines = std.mem.splitScalar(u8, n.style.shapes, '\n');
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        if (!drawShape(line, rs, cc, lifo)) bad = bad orelse line;
+    }
+    if (bad) |l| if (w.last_dirty.paint) w.tree.check("<canvas> shapes: bad shape \"{s}\"", .{l});
+    dvui.clipSet(prev);
+    pointerEvents(w, h, b.data(), rs);
+    b.deinit();
+}
+
+fn pt(rs: dvui.RectScale, x: f32, y: f32) dvui.Point.Physical {
+    return .{ .x = rs.r.x + x * rs.s, .y = rs.r.y + y * rs.s };
+}
+
+fn drawShape(line: []const u8, rs: dvui.RectScale, ctx: Ctx, lifo: Allocator) bool {
+    var it = std.mem.tokenizeScalar(u8, line, ' ');
+    const kind = it.next() orelse return false;
+    const k = kind[0];
+    switch (k) {
+        'R', 'F' => {
+            var v: [4]f32 = undefined;
+            for (&v) |*x| x.* = f32Of(it.next()) orelse return false;
+            const width: f32 = if (k == 'F') f32Of(it.next()) orelse return false else 0;
+            const col = shapeColor(it.next(), ctx);
+            const r: dvui.Rect.Physical = .{ .x = rs.r.x + v[0] * rs.s, .y = rs.r.y + v[1] * rs.s, .w = v[2] * rs.s, .h = v[3] * rs.s };
+            if (k == 'R') r.fill(.{}, .{ .color = .{ .color = col }, .fade = 1 }) else r.stroke(.{}, .{ .thickness = width * rs.s, .color = .{ .color = col } });
+        },
+        'L' => {
+            var v: [5]f32 = undefined;
+            for (&v) |*x| x.* = f32Of(it.next()) orelse return false;
+            const col = shapeColor(it.next(), ctx);
+            var p = dvui.Path.Builder.init(lifo);
+            defer p.deinit();
+            p.addPoint(pt(rs, v[0], v[1]));
+            p.addPoint(pt(rs, v[2], v[3]));
+            p.build().stroke(.{ .thickness = v[4] * rs.s, .color = .{ .color = col }, .endcap_style = .square });
+        },
+        'C' => {
+            var v: [3]f32 = undefined;
+            for (&v) |*x| x.* = f32Of(it.next()) orelse return false;
+            const col = shapeColor(it.next(), ctx);
+            var p = dvui.Path.Builder.init(lifo);
+            defer p.deinit();
+            p.addArc(pt(rs, v[0], v[1]), v[2] * rs.s, std.math.pi * 2, 0, true);
+            p.build().fillConvex(.{ .color = .{ .color = col }, .fade = 1 });
+        },
+        'P', 'G' => {
+            const width: f32 = if (k == 'P') f32Of(it.next()) orelse return false else 0;
+            const col = shapeColor(it.next(), ctx);
+            var p = dvui.Path.Builder.init(lifo);
+            defer p.deinit();
+            var count: usize = 0;
+            while (it.next()) |xs| {
+                const x = f32Of(xs) orelse return false;
+                const y = f32Of(it.next()) orelse return false;
+                p.addPoint(pt(rs, x, y));
+                count += 1;
+            }
+            // Fewer than two points draw nothing (a line being drawn), not an error.
+            if (count < 2) return true;
+            if (k == 'P') p.build().stroke(.{ .thickness = width * rs.s, .color = .{ .color = col } }) else p.build().fillConvex(.{ .color = .{ .color = col }, .fade = 1 });
+        },
+        'T' => {
+            const x = f32Of(it.next()) orelse return false;
+            const y = f32Of(it.next()) orelse return false;
+            const col = shapeColor(it.next(), ctx);
+            const text = it.rest();
+            dvui.renderText(.{ .font = ctx.font orelse dvui.Font.theme(.body), .text = text, .rs = rs, .p = pt(rs, x, y), .color = col }) catch {};
+        },
+        else => return false,
+    }
+    return true;
+}
+
+/// Pointer records of a canvas or a plot (`on_pointer`): a press in the rect captures
+/// the mouse, moves are sent while captured (the last one of a frame), the release
+/// ends it; a wheel turn over the rect.
+fn pointerEvents(w: *Walker, h: u32, wd: *dvui.WidgetData, rs: dvui.RectScale) void {
+    if (w.tree.handlerOf(h, "pointer") == null) return;
+    const a = w.arena.allocator();
+    var last_move: ?dvui.Point.Physical = null;
+    for (dvui.events()) |*e| {
+        if (e.evt != .mouse or !dvui.eventMatchSimple(e, wd)) continue;
+        const me = e.evt.mouse;
+        const lx = (me.p.x - rs.r.x) / rs.s;
+        const ly = (me.p.y - rs.r.y) / rs.s;
+        const btn: u8 = switch (me.button) {
+            .left => 1,
+            .right => 2,
+            .middle => 3,
+            else => 0,
+        };
+        switch (me.action) {
+            .press => {
+                e.handle(@src(), wd);
+                dvui.captureMouse(wd, e.num);
+                w.push(h, "pointer", std.fmt.allocPrint(a, "down {d:.1} {d:.1} {d}", .{ lx, ly, btn }) catch oom());
+            },
+            .release => if (dvui.captured(wd.id)) {
+                e.handle(@src(), wd);
+                dvui.captureMouse(null, e.num);
+                if (last_move) |_| w.push(h, "pointer", std.fmt.allocPrint(a, "move {d:.1} {d:.1} 0", .{ lx, ly }) catch oom());
+                last_move = null;
+                w.push(h, "pointer", std.fmt.allocPrint(a, "up {d:.1} {d:.1} {d}", .{ lx, ly, btn }) catch oom());
+            },
+            .motion => if (dvui.captured(wd.id)) {
+                e.handle(@src(), wd);
+                last_move = me.p;
+            },
+            .wheel_y => |dy| {
+                e.handle(@src(), wd);
+                w.push(h, "pointer", std.fmt.allocPrint(a, "wheel:{d:.2} {d:.1} {d:.1} 0", .{ dy, lx, ly }) catch oom());
+            },
+            else => {},
+        }
+    }
+    if (last_move) |p| w.push(h, "pointer", std.fmt.allocPrint(a, "move {d:.1} {d:.1} 0", .{ (p.x - rs.r.x) / rs.s, (p.y - rs.r.y) / rs.s }) catch oom());
+}
+
+/// A plot: DVUI's plot with one line per series (`color\tlabel\tx y x y ...`).
+fn plot(w: *Walker, h: u32, ctx: Ctx) void {
+    const n = w.tree.node(h);
+    var o = w.options(h, ctx);
+    if (o.min_size_content == null) o.min_size_content = .{ .w = 240, .h = 140 };
+    const cc = Walker.childCtx(n, ctx, .vertical, null);
+    var p = dvui.plot(@src(), .{ .border_thick = 1 }, o);
+    var lines = std.mem.splitScalar(u8, n.style.series, '\n');
+    while (lines.next()) |line| {
+        var parts = std.mem.splitScalar(u8, line, '\t');
+        const col = shapeColor(parts.next(), cc);
+        _ = parts.next(); // the label (not drawn by DVUI's plot)
+        var it = std.mem.tokenizeScalar(u8, parts.rest(), ' ');
+        var s = p.line();
+        while (it.next()) |xs| {
+            const x = std.fmt.parseFloat(f64, xs) catch break;
+            const y = std.fmt.parseFloat(f64, it.next() orelse break) catch break;
+            s.point(x, y);
+        }
+        s.stroke(1.5, col);
+        s.deinit();
+    }
+    const rs = p.box.data().contentRectScale();
+    pointerEvents(w, h, p.box.data(), rs);
+    p.deinit();
+}
+
+/// A reorder list: DVUI's reorder widget; each drawn child in a reorderable with a
+/// drag handle (tag `n<child>d`) at its start; a drop is a `reorder` record
+/// (`from\tbefore`, indices of the drawn children).
+fn reorder(w: *Walker, h: u32, ctx: Ctx) void {
+    const n = w.tree.node(h);
+    var ro: dvui.ReorderWidget = undefined;
+    ro.init(@src(), .{}, w.options(h, ctx));
+    ro.processEvents();
+    // The reorder widget gives every child its whole rect: a column inside lays them out.
+    var col: dvui.BoxWidget = undefined;
+    col.init(@src(), .{ .dir = .vertical }, .{ .expand = .both, .margin = .{}, .padding = .{} });
+    var cc = Walker.childCtx(n, ctx, .vertical, null);
+    cc.margin = .{};
+    var removed: ?usize = null;
+    var before: ?usize = null;
+    var k: usize = 0;
+    var ch = n.first;
+    while (ch != NONE) : (ch = w.tree.node(ch).next) {
+        if (!Walker.drawn(w.tree.node(ch).kind)) {
+            w.walkNode(ch, cc);
+            continue;
+        }
+        const r = ro.reorderable(@src(), .{}, .{ .id_extra = ch, .expand = .horizontal, .margin = if (k > 0 and n.style.gap > 0) .{ .y = n.style.gap } else .{} });
+        if (r.removed()) removed = k else if (r.insertBefore()) before = k;
+        var row: dvui.BoxWidget = undefined;
+        row.init(@src(), .{ .dir = .horizontal }, .{ .id_extra = ch, .expand = .horizontal, .margin = .{} });
+        var buf: [24]u8 = undefined;
+        const htag = w.arena.allocator().dupe(u8, std.fmt.bufPrint(&buf, "n{d}d", .{ch}) catch unreachable) catch oom();
+        _ = dvui.ReorderWidget.draggable(@src(), .{ .reorderable = r }, .{ .id_extra = ch, .tag = htag, .gravity_y = 0.5, .min_size_content = .{ .w = 12, .h = 12 }, .margin = .{ .w = 4 } });
+        var c2 = cc;
+        c2.dir = .horizontal;
+        w.walkNode(ch, c2);
+        row.deinit();
+        r.deinit();
+        k += 1;
+    }
+    if (ro.needFinalSlot()) {
+        const r = ro.reorderable(@src(), .{ .last_slot = true }, .{ .id_extra = k + 1 });
+        if (r.insertBefore()) before = k;
+        r.deinit();
+    }
+    col.deinit();
+    ro.deinit();
+    if (removed) |f| if (before) |t| {
+        if (t != f and t != f + 1) w.push(h, "reorder", std.fmt.allocPrint(w.arena.allocator(), "{d}\t{d}", .{ f, t }) catch oom());
+    };
+}
+
+/// Toasts: a column of the children in a floating layer at the bottom right of the
+/// window, above everything (nothing when there are none).
+fn toasts(w: *Walker, h: u32, ctx: Ctx) void {
+    const n = w.tree.node(h);
+    var any = false;
+    var ch = n.first;
+    while (ch != NONE) : (ch = w.tree.node(ch).next) {
+        if (Walker.drawn(w.tree.node(ch).kind)) any = true;
+    }
+    var cc = Walker.childCtx(n, ctx, .vertical, null);
+    cc.margin = .{};
+    if (!any) {
+        ch = n.first;
+        while (ch != NONE) : (ch = w.tree.node(ch).next) w.walkNode(ch, cc);
+        return;
+    }
+    const wr = dvui.windowRectPixels();
+    const m = 12 * dvui.windowNaturalScale();
+    var fl: dvui.FloatingWidget = undefined;
+    fl.init(@src(), .{ .from = .{ .x = wr.x + wr.w - m, .y = wr.y + wr.h - m }, .from_gravity_x = 0, .from_gravity_y = 0 }, .{ .id_extra = h });
+    var b: dvui.BoxWidget = undefined;
+    var o = floatingOpts(w, h, ctx);
+    o.expand = null;
+    b.init(@src(), .{ .dir = .vertical }, o);
+    var k: usize = 0;
+    ch = n.first;
+    while (ch != NONE) : (ch = w.tree.node(ch).next) {
+        var c2 = cc;
+        if (Walker.drawn(w.tree.node(ch).kind)) {
+            if (k > 0) c2.margin = .{ .y = @max(n.style.gap, 6) };
+            k += 1;
+        }
+        w.walkNode(ch, c2);
+    }
+    b.deinit();
+    fl.deinit();
+}
+
+/// The nearest `window` node around `h` (NONE: none).
+pub fn windowNodeOf(w: *Walker, h: u32) u32 {
+    var p = h;
+    while (p != NONE and p != 0) : (p = w.tree.node(p).parent) {
+        if (w.tree.node(p).kind == .window) return p;
+    }
+    return NONE;
+}
+
+/// Window subscriptions (`Sub("window", name, ..)`) of the window `win` (NONE: any):
+/// each gets a record with `data` (`fire`).
+fn windowSubs(w: *Walker, name: []const u8, win: u32, data: []const u8, only_new: ?bool) void {
+    const a = w.arena.allocator();
+    var it = w.tree.subs.iterator();
+    while (it.next()) |e| {
+        const rec = e.value_ptr.*;
+        if (rec.task or !std.mem.eql(u8, rec.arg, name)) continue;
+        if (win != NONE and windowNodeOf(w, rec.node) != win) continue;
+        const key = e.key_ptr.*;
+        if (only_new) |v| {
+            const gop = w.wid.b3.scheme_sent.getOrPut(w.gpa, key) catch oom();
+            if (gop.found_existing and gop.value_ptr.* == v) continue;
+            gop.value_ptr.* = v;
+        }
+        const line = std.fmt.allocPrint(a, "{s} window {s}", .{ name, data }) catch oom();
+        w.queue.append(w.gpa, .{ .node = rec.node, .block = @intCast(key >> 32), .handler = @truncate(key), .event = name, .data = a.dupe(u8, data) catch oom(), .line = line, .sub = true }) catch oom();
+    }
+}
+
+/// `on_scheme` subscriptions that have not seen the current scheme (after a walk).
+fn schemeSubs(w: *Walker) void {
+    if (w.tree.subs.count() == 0) return;
+    const dark = w.dark orelse false;
+    windowSubs(w, "scheme", NONE, if (dark) "dark" else "light", dark);
+}
+
+/// Files dropped at `p` (physical, in the main window or a child window's own
+/// coordinates: `win` its window node, NONE for the main one): the innermost walked
+/// node with `on_files` under the point gets a `files` record (paths joined by
+/// newlines), else the window's `on_files_dropped` subscriptions. False: nobody took them.
+pub fn dropFiles(w: *Walker, win_dvui: *dvui.Window, win: u32, p: dvui.Point.Physical, paths: []const u8) bool {
+    var best: u32 = NONE;
+    var depth_best: usize = 0;
+    for (w.tree.nodes.items, 0..) |*nd, i| {
+        const hh: u32 = @intCast(i);
+        if (!nd.live or nd.kind == .root or w.tree.handlerOf(hh, "files") == null) continue;
+        const wn = windowNodeOf(w, hh);
+        if (win != NONE and wn != win) continue;
+        var buf: [16]u8 = undefined;
+        const td = win_dvui.tags.get(std.fmt.bufPrint(&buf, "n{d}", .{hh}) catch unreachable) orelse continue;
+        if (!td.visible or !td.rect.contains(p)) continue;
+        var d: usize = 0;
+        var q = nd.parent;
+        while (q != NONE and q != 0) : (q = w.tree.node(q).parent) d += 1;
+        if (best == NONE or d > depth_best) {
+            best = hh;
+            depth_best = d;
+        }
+    }
+    if (best != NONE) {
+        w.inject(best, "files", paths);
+        return true;
+    }
+    const before = w.queue.items.len;
+    windowSubs(w, "files", if (win == NONE) windows_mod.mainWindow(w.tree) else win, paths, null);
+    // Subscriptions run with the next frame's records: keep them as synthetic results.
+    const queued = w.queue.items[before..];
+    for (queued) |r| w.pending_subs.append(w.gpa, .{ .node = r.node, .block = r.block, .handler = r.handler, .event = "files", .data = w.gpa.dupe(u8, r.data) catch oom(), .line = w.gpa.dupe(u8, r.line) catch oom(), .sub = true }) catch oom();
+    w.queue.shrinkRetainingCapacity(before);
+    return queued.len > 0;
+}
+
+/// The image's fit (`fit`): `contain` keeps the aspect inside the box, `fill`
+/// stretches, `none` crops at the natural size, `cover` fills the box and crops the
+/// image's middle (DVUI has no cover: the uv rect is cut to the box's aspect).
+fn imageFit(bytes: []const u8, path: []const u8, fit: props.Fit, o: dvui.Options) void {
+    const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = bytes, .name = path } };
+    switch (fit) {
+        .contain => _ = dvui.image(@src(), .{ .source = src, .shrink = .ratio }, o),
+        .fill => _ = dvui.image(@src(), .{ .source = src, .shrink = .both }, o),
+        .none => _ = dvui.image(@src(), .{ .source = src, .shrink = .none }, o),
+        .cover => {
+            const isz = dvui.imageSize(src) catch dvui.Size{ .w = 1, .h = 1 };
+            const box = o.min_size_content orelse isz;
+            var uv: dvui.Rect = .{ .w = 1, .h = 1 };
+            if (isz.w > 0 and isz.h > 0 and box.w > 0 and box.h > 0) {
+                const ia = isz.w / isz.h;
+                const ba = box.w / box.h;
+                if (ia > ba) {
+                    uv.w = ba / ia;
+                    uv.x = (1 - uv.w) / 2;
+                } else {
+                    uv.h = ia / ba;
+                    uv.y = (1 - uv.h) / 2;
+                }
+            }
+            _ = dvui.image(@src(), .{ .source = src, .shrink = .both, .uv = uv }, o);
+        },
+    }
 }
 
 // ---------------------------------------------------------------- files

@@ -14,7 +14,7 @@ import core.Ctx
 Model : { last_key : Str, keys_seen : U64, escapes : U64, input_key : Str, submits : U64, listening : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { last_key: "", keys_seen: 0, escapes: 0, input_key: "", submits: 0, listening: Bool.True }
+init! = |_flags, _ctx| { last_key: "", keys_seen: 0, escapes: 0, input_key: "", submits: 0, listening: True }
 
 describe : Html.KeyEvent -> Str
 describe = |e| {
@@ -41,6 +41,6 @@ view =
 			el("button", [attr("id", "listen"), on_click(|m| { ..m, listening: !m.listening })], [text_of(|m| if m.listening "Stop listening" else "Listen")]),
 			listening(on_key_down(|e, m| { ..m, last_key: describe(e) })),
 			listening(on_key_down(|_, m| { ..m, keys_seen: m.keys_seen + 1 })),
-			listening(keyboard("keydown", ["Escape"], Bool.True, |_, m| { ..m, escapes: m.escapes + 1 })),
+			listening(keyboard("keydown", ["Escape"], True, |_, m| { ..m, escapes: m.escapes + 1 })),
 		],
 	)

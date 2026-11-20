@@ -2,6 +2,10 @@
 ## runs, its result, its error. `View.load` keeps one up to date.
 Remote(a, e) := [Idle, Loading, Ready(a), Failed(e)].{
 
+	## Derived `==` (when `a` and `e` have it): a part that holds a `Remote`
+	## can use a gated `each`/`focus`, and `m.hits == Loading` reads well.
+	is_eq : _
+
 	## The value, if it is there.
 	ready : Remote(a, e) -> Try(a, [NotReady])
 	ready = |r|
@@ -9,4 +13,12 @@ Remote(a, e) := [Idle, Loading, Ready(a), Failed(e)].{
 			Ready(v) => Ok(v)
 			_ => Err(NotReady)
 		}
+}
+
+expect {
+	a : Remote(Str, [Oops])
+	a = Ready("x")
+	b : Remote(Str, [Oops])
+	b = Loading
+	a == Ready("x") and a != b and b == Loading
 }

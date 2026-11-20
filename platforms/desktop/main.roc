@@ -8,7 +8,7 @@ platform ""
 		[Model : model] for init! : Str, Ctx(Model) => Model,
 		view : View(Model)
 	}
-	exposes [Args, Task, WebSocket]
+	exposes [Args, Clipboard, Desktop, File, Process, Task, Timer, WebSocket]
 	packages {
 		# The core package (layer 2). Apps add this same path (or the same URL
 		# in a release), so the app, `packages/dvui` and the platform see one
@@ -62,14 +62,19 @@ import core.Await
 import core.Template
 import Host
 import Args
+import Clipboard
+import Desktop
+import File
+import Process
 import Task
+import Timer
 import WebSocket
 
 init_for_host! : Str => Box(Model)
 init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
 
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| Template.lower(view, ctx_for)
+view_for_host = |{}| Template.lower_checked(view, ctx_for)
 
 render_for_host : Box(Model) -> Str
 render_for_host = |b| View.render(view, Box.unbox(b))

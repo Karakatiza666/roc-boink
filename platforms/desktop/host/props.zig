@@ -17,7 +17,8 @@
 //! identity (tests, DVUI tag), not style.
 const std = @import("std");
 
-pub const Size = union(enum) { fit, fill, px: f32 };
+/// `pct`: percent of the parent's content size (batch 3B).
+pub const Size = union(enum) { fit, fill, px: f32, pct: f32 };
 pub const Color = union(enum) { none, rgba: [4]u8, token: []const u8 };
 pub const Align = enum { start, center, end, stretch };
 pub const Justify = enum { start, center, end, between, evenly };
@@ -25,7 +26,8 @@ pub const Wrap = enum { clip, ellipsis, words };
 pub const Axis = enum { y, x, xy };
 pub const Border = struct { px: f32, color: Color };
 pub const Shadow = struct { x: f32, y: f32, blur: f32, color: Color };
-pub const StateProps = struct { bg: Color = .none, fg: Color = .none, border: ?Border = null };
+/// Batch 3B: `radius`, `shadow` and `opacity` too (paint only, no relayout).
+pub const StateProps = struct { bg: Color = .none, fg: Color = .none, border: ?Border = null, radius: ?f32 = null, shadow: ?Shadow = null, opacity: ?f32 = null };
 /// The pointer over a node (`cursor`, batch 2B).
 pub const Cursor = enum { default, pointer, text, move, not_allowed, wait, crosshair };
 
@@ -96,7 +98,25 @@ pub const Style = struct {
     /// `text_align`: the label's text in its rect, 0 left, 0.5 center, 1 right.
     text_align: f32 = 0,
     cursor: ?Cursor = null,
+    // Batch 3B.
+    /// `grid_cols`, `table`: one size per column ("120 fill fit 50%").
+    col_sizes: ?[]const u8 = null,
+    /// A canvas's shapes, one per line (Dvui.roc `shape_wire`).
+    shapes: []const u8 = "",
+    /// A plot's series, one per line (`color\tlabel\tx y x y ...`).
+    series: []const u8 = "",
+    /// The accessible name (`Options.label`) and the test locator `name "..."`.
+    a11y: ?[]const u8 = null,
+    /// A `field`'s caption: the accessible name of its first focusable widget.
+    caption: ?[]const u8 = null,
+    fit: Fit = .contain,
+    line_height: ?f32 = null,
+    /// A text input's suggestions, one per line (`suggest_of`).
+    suggest: ?[]const u8 = null,
 };
+
+/// How an image fills its box (batch 3B).
+pub const Fit = enum { contain, cover, fill, none };
 
 /// What a prop change invalidates.
 pub const Dirty = packed struct(u8) {
@@ -132,6 +152,10 @@ fn num64(s: []const u8) ?f64 {
 pub fn size(s: []const u8) ?Size {
     if (std.mem.eql(u8, s, "fill")) return .fill;
     if (std.mem.eql(u8, s, "fit")) return .fit;
+    if (s.len > 1 and s[s.len - 1] == '%') {
+        const p = num(s[0 .. s.len - 1]) orelse return null;
+        return if (p >= 0 and p <= 100) .{ .pct = p } else null;
+    }
     const v = num(s) orelse return null;
     return if (v >= 0) .{ .px = v } else null;
 }
@@ -175,6 +199,19 @@ fn alignOf(s: []const u8) ?Align {
 fn border(s: []const u8) ?Border {
     const sp = std.mem.indexOfScalar(u8, s, ' ') orelse return null;
     return .{ .px = num(s[0..sp]) orelse return null, .color = color(s[sp + 1 ..]) orelse return null };
+}
+
+/// `x y blur color` (`shadow`).
+fn shadow(v: []const u8) ?Shadow {
+    var it = std.mem.splitScalar(u8, v, ' ');
+    var p: [3]f32 = undefined;
+    for (&p) |*x| x.* = num(it.next() orelse return null) orelse return null;
+    return .{ .x = p[0], .y = p[1], .blur = p[2], .color = color(it.rest()) orelse return null };
+}
+
+fn opacityOf(v: []const u8) ?f32 {
+    const o = num(v) orelse return null;
+    return if (o < 0 or o > 100) null else o;
 }
 
 fn flag(s: []const u8) ?bool {
@@ -338,18 +375,13 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
         }.f },
         .{ "shadow", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
-                var it = std.mem.splitScalar(u8, v, ' ');
-                var p: [3]f32 = undefined;
-                for (&p) |*x| x.* = num(it.next() orelse return null) orelse return null;
-                s.shadow = .{ .x = p[0], .y = p[1], .blur = p[2], .color = color(it.rest()) orelse return null };
+                s.shadow = shadow(v) orelse return null;
                 return P;
             }
         }.f },
         .{ "opacity", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
-                const o = num(v) orelse return null;
-                if (o < 0 or o > 100) return null;
-                s.opacity = o;
+                s.opacity = opacityOf(v) orelse return null;
                 return P;
             }
         }.f },
@@ -512,6 +544,61 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
                 return N;
             }
         }.f },
+        // Batch 3B.
+        .{ "col_sizes", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                var it = std.mem.tokenizeScalar(u8, v, ' ');
+                var n: usize = 0;
+                while (it.next()) |x| : (n += 1) _ = size(x) orelse return null;
+                if (n == 0) return null;
+                s.col_sizes = v;
+                return L;
+            }
+        }.f },
+        .{ "shapes", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.shapes = v;
+                return P;
+            }
+        }.f },
+        .{ "series", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.series = v;
+                return P;
+            }
+        }.f },
+        .{ "a11y", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.a11y = v;
+                return N;
+            }
+        }.f },
+        .{ "caption", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.caption = v;
+                return N;
+            }
+        }.f },
+        .{ "fit", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.fit = std.meta.stringToEnum(Fit, v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "line_height", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                const x = num(v) orelse return null;
+                if (!(x > 0 and x <= 10)) return null;
+                s.line_height = x;
+                return L;
+            }
+        }.f },
+        .{ "suggest", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.suggest = v;
+                return P;
+            }
+        }.f },
         // Batch 2A.
         .{ "open", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
@@ -552,6 +639,12 @@ fn applyState(st: *Style, state: []const u8, name: []const u8, value: []const u8
         sp.fg = color(value) orelse return .bad;
     } else if (std.mem.eql(u8, name, "border")) {
         sp.border = border(value) orelse return .bad;
+    } else if (std.mem.eql(u8, name, "radius")) {
+        sp.radius = num(value) orelse return .bad;
+    } else if (std.mem.eql(u8, name, "shadow")) {
+        sp.shadow = shadow(value) orelse return .bad;
+    } else if (std.mem.eql(u8, name, "opacity")) {
+        sp.opacity = opacityOf(value) orelse return .bad;
     } else return .unknown;
     return .{ .ok = P };
 }
@@ -586,7 +679,13 @@ test "sizes, colors, pad, state props" {
     try tt.expectEqualStrings("primary", s.hover.bg.token);
     _ = apply(&s, "focused:border", "2 @focus");
     try tt.expectEqual(@as(f32, 2), s.focused.border.?.px);
-    try tt.expectEqual(Result.unknown, apply(&s, "hover:radius", "2"));
+    // Batch 3B: radius, shadow and opacity in a state.
+    try tt.expectEqual(Result{ .ok = P }, apply(&s, "hover:radius", "2"));
+    try tt.expectEqual(@as(f32, 2), s.hover.radius.?);
+    try tt.expectEqual(Result{ .ok = P }, apply(&s, "pressed:opacity", "60"));
+    try tt.expectEqual(Result.unknown, apply(&s, "hover:pad", "2"));
+    try tt.expectEqual(Size{ .pct = 50 }, size("50%").?);
+    try tt.expect(size("150%") == null);
     try tt.expectEqual(Result{ .ok = P }, apply(&s, "disabled:fg", "@text_muted"));
     try tt.expectEqualStrings("text_muted", s.disabled.fg.token);
     // "" is no color: a `bg_of` hole that returns `Default` clears the fill.
@@ -638,6 +737,16 @@ test "every prop name of packages/dvui/Dvui.roc has a parser" {
         .{ "open", "true" }, .{ "open", "false" }, .{ "placement", "above" }, .{ "accel", "Ctrl+S" },
         .{ "fraction", "0.25" },
     };
+    // Batch 3B.
+    const cases3b = [_][2][]const u8{
+        .{ "col_sizes", "120 fill fit 20%" }, .{ "shapes", "R 1 2 3 4 @primary" }, .{ "series", "-\ta\t0 1" },
+        .{ "a11y", "Save" }, .{ "caption", "Email" }, .{ "fit", "cover" }, .{ "line_height", "1.5" },
+        .{ "suggest", "a\nb" }, .{ "width", "50%" }, .{ "hover:shadow", "0 2 4 @text" },
+    };
+    for (cases3b) |c| {
+        var s = Style{};
+        try tt.expect(apply(&s, c[0], c[1]) != .unknown and apply(&s, c[0], c[1]) != .bad);
+    }
     for (cases2a) |c| {
         var s = Style{};
         try tt.expect(apply(&s, c[0], c[1]) != .unknown and apply(&s, c[0], c[1]) != .bad);

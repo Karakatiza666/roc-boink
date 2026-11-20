@@ -84,6 +84,12 @@
 //!     expect walk_us MAX           the last `bench` average under MAX us (only in a non-Debug build)
 //!     until MS expect ...          (real host, phase 12) run the loop until the expectation holds,
 //!                                  at most MS ms of wall time
+//!     drop SEL "path\npath"       (batch 3B) files dropped on the node's center (`on_files`, else
+//!                                  the window's `on_files_dropped`); `name "..."` selects by
+//!                                  accessible name like `text "..."`
+//!     monkey SEED STEPS [MS]       (batch 3C) STEPS random events (click, input, change, submit on
+//!                                  random elements with that handler, random data), the clock
+//!                                  0 to MS ms on after each in the simulation; checks after each
 //!     checks "line\nline"          the tree check lines the next step must report (a negative test);
 //!                                  any other check line fails the step as usual
 //!
@@ -436,9 +442,78 @@ const Run = struct {
             return;
         }
         if (eq(u8, cmd, "until")) return r.until(w, t.nth);
+        if (eq(u8, cmd, "monkey")) return r.monkey(w);
         if (tasks.command(r.tree, w)) return r.afterStep();
         if (eq(u8, cmd, "expect")) return r.expect(w[1..], t.nth);
         r.fail("unknown command {s}", .{cmd});
+    }
+
+    /// `monkey SEED STEPS [MS]` (batch 3C, improve-C 1.6): STEPS random events from a
+    /// seeded generator. Each picks a live element with a `click`, `input`, `change` or
+    /// `submit` handler and fires it with random data (text of 0 to 8 characters,
+    /// true/false, a number 0 to 100); in the simulation the clock then moves 0 to MS ms
+    /// (default 300). After every event the usual checks run (the law, the engine and tree
+    /// checks, inline expects, task failures): the first failure stops it and names the
+    /// step and the event, so `monkey SEED N` with a smaller N replays up to it. Each
+    /// event prints one `  monkey N: EVENT TAG#ID "DATA"` line.
+    fn monkey(r: *Run, w: []const []const u8) void {
+        if (w.len != 3 and w.len != 4) return r.fail("usage: monkey SEED STEPS [MS]", .{});
+        const seed = std.fmt.parseInt(u64, w[1], 10) catch return r.fail("monkey: SEED is a number", .{});
+        const n = std.fmt.parseInt(u32, w[2], 10) catch return r.fail("monkey: STEPS is a number", .{});
+        if (n > 10_000) return r.fail("monkey: at most 10000 steps", .{});
+        const max_ms = if (w.len == 4) std.fmt.parseInt(u64, w[3], 10) catch return r.fail("monkey: MS is a number", .{}) else 300;
+        var prng = std.Random.DefaultPrng.init(seed);
+        const rnd = prng.random();
+        const Cand = struct { h: u32, ev: []const u8 };
+        var cands: std.ArrayList(Cand) = .empty;
+        defer cands.deinit(gpa);
+        var data: std.ArrayList(u8) = .empty;
+        defer data.deinit(gpa);
+        const alphabet = "abc xyz019-";
+        var k: u32 = 0;
+        while (k < n) : (k += 1) {
+            cands.clearRetainingCapacity();
+            for (r.tree.nodes.items, 0..) |*nd, h| {
+                if (!nd.live or nd.pkind != .element) continue;
+                for (nd.handlers.items) |hd| {
+                    for ([_][]const u8{ "click", "input", "change", "submit" }) |ev| if (std.mem.eql(u8, hd.event, ev)) {
+                        cands.append(gpa, .{ .h = @intCast(h), .ev = ev }) catch roc.guard.fatal("out of memory");
+                    };
+                }
+            }
+            if (cands.items.len == 0) {
+                print("  monkey {d}: no element with a handler left\n", .{k});
+                return;
+            }
+            const c = cands.items[rnd.uintLessThan(usize, cands.items.len)];
+            data.clearRetainingCapacity();
+            if (std.mem.eql(u8, c.ev, "input")) {
+                const len = rnd.uintAtMost(usize, 8);
+                for (0..len) |_| data.append(gpa, alphabet[rnd.uintLessThan(usize, alphabet.len)]) catch roc.guard.fatal("out of memory");
+                const nd = r.tree.node(c.h);
+                nd.edit.clearRetainingCapacity();
+                nd.edit.appendSlice(gpa, data.items) catch roc.guard.fatal("out of memory");
+            } else if (std.mem.eql(u8, c.ev, "change")) {
+                if (r.tree.node(c.h).kind == .slider or rnd.boolean()) data.print(gpa, "{d}", .{rnd.uintAtMost(u32, 100)}) catch roc.guard.fatal("out of memory") else data.appendSlice(gpa, if (r.tree.node(c.h).flags.checked) "false" else "true") catch roc.guard.fatal("out of memory");
+            }
+            const id = r.tree.attrOf(c.h, "id") orelse "";
+            print("  monkey {d}: {s} {s}{s}{s} \"{s}\"\n", .{ k, c.ev, r.tree.tagOf(c.h), if (id.len > 0) "#" else "", id, data.items });
+            r.fire(c.h, c.ev, data.items);
+            if (r.failed) {
+                print("  (monkey {s} {d}: failed at step {d})\n", .{ w[1], n, k });
+                return;
+            }
+            if (tasks.mode == .sim and max_ms > 0) {
+                var buf: [24]u8 = undefined;
+                const ms_txt = std.fmt.bufPrint(&buf, "{d}", .{rnd.uintAtMost(u64, max_ms)}) catch "0";
+                _ = tasks.command(r.tree, &.{ "advance", ms_txt });
+                r.afterStep();
+                if (r.failed) {
+                    print("  (monkey {s} {d}: failed after step {d})\n", .{ w[1], n, k });
+                    return;
+                }
+            }
+        }
     }
 
     /// `until MS expect ...` (real host): run the loop until the expectation holds,
@@ -610,6 +685,9 @@ fn exitIoCheck(r: *Run, fds0: usize) void {
     if (threads != 1 or fds != fds0) r.fail("IO threads or fds left at exit: threads {d}, fds {d} (start {d})", .{ threads, fds, fds0 });
 }
 
+/// `--shp-monkey SEED STEPS` (the runner sets it in each run's process).
+pub var monkey_after: ?[2]u64 = null;
+
 pub fn run(path: []const u8) u8 {
     defer flush();
     const src = readFile(path) orelse {
@@ -667,6 +745,18 @@ pub fn run(path: []const u8) u8 {
         // keeps what ran.
         flush();
     }
+    // `--shp-monkey SEED STEPS` (batch 3C): random events after the script's own steps.
+    if (monkey_after) |m| if (!r.failed) {
+        var sb: [24]u8 = undefined;
+        var nb: [24]u8 = undefined;
+        const ws = [_][]const u8{ "monkey", std.fmt.bufPrint(&sb, "{d}", .{m[0]}) catch "0", std.fmt.bufPrint(&nb, "{d}", .{m[1]}) catch "0" };
+        r.line = n + 1;
+        r.text = "(--shp-monkey)";
+        r.monkey(&ws);
+        if (!r.failed) print("ok {d}: monkey {s} {s}\n", .{ n + 1, ws[1], ws[2] });
+        tasks.takeTrace(&out);
+        flush();
+    };
 
     const events = r.events;
     r.marked.deinit(gpa);
@@ -1428,6 +1518,19 @@ const Dv = if (!use_dvui) struct {
                     clickTag(r, std.fmt.bufPrint(&buf, "n{d}o{d}", .{ h, k }) catch unreachable, .left);
                 } else clickTag(r, std.fmt.bufPrint(&buf, "n{d}", .{found}) catch unreachable, .left);
                 require(r, h, "change");
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "drop")) {
+                // Batch 3B: files dropped at the center of the node (`on_files`, else the
+                // window's `on_files_dropped`), as the window host's SDL drop events.
+                if (w.len != 3) return usage(r, "drop SEL \"path\npath\" [@n]");
+                const h = r.pick(w[1], nth) orelse return true;
+                begin(r);
+                const rect = rectOf(r, h) orelse return true;
+                if (!widgets.dropFiles(&walker, dvui.currentWindow(), NONE, rect.center(), w[2])) r.fail("nobody took the dropped files", .{});
+                dvui.refresh(null, @src(), null);
+                settle(r);
                 finish(r);
                 return true;
             }

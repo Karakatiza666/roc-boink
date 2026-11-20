@@ -70,12 +70,11 @@ fire every every "2"
 expect text #ticks "2"
 expect blocks 7
 expect law
-# F1 (docs/gpu/improve-A-model.md 4.1): an effectful item handler (here the task starter)
-# of the last visible item of a filtered list, with a hidden item after it. The list is
-# an `each_eq_computed`, so the core reads the item and writes it back in its place, the
-# hidden item keeps its place and the filtered lens can be the simple by-key one (the
-# swap-drop-append-swap take/put of a plain `each` through the old positional setter
-# gave "a" "b" "e" "d"; through the by-key setter it drops the item).
+# F1 (docs/gpu/improve-A-model.md 4.1): the task starter of the last visible item of a
+# filtered list (`Lens.filtered`), with a hidden item after it. `Dvui.each` reads the
+# item and writes it back in its place (batch 3A, follow-up 6), so the hidden item keeps
+# its place (the swap-drop-append-swap take/put of `Lift.each` through the old positional
+# setter gave "a" "b" "e" "d").
 click #active
 expect texts "row.item label" "a" "b" "d"
 fire task task "" @2
@@ -83,4 +82,15 @@ expect started 3
 click #all
 expect texts "row.item label" "a" "b" "d" "e"
 expect checked "row.item checkbox" true @3
+expect law
+# A visible item before a hidden one that is not the last: b done, so "active" shows a
+# and d. The take-out take/put of `Lift.each` for a's task starter, through the keyed
+# merge, gives "a" "d" "b" "e" (b jumps after d; checked); in place the order is kept.
+toggle "row.item checkbox" @1
+click #active
+expect texts "row.item label" "a" "d"
+fire task task "" @0
+expect started 4
+click #all
+expect texts "row.item label" "a" "b" "d" "e"
 expect law

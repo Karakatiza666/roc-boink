@@ -3,7 +3,7 @@
 # HTTP pool, stdin and stdout threads, the completion queue) against the local servers
 # of tests/desktop/net/servers.py, plain and TLS, with the routes of routes.json.
 #
-#   run.sh STDIO LINES DASHBOARD SEARCH UPLOADS CHECKS SIGNUP TOOL CHAT TICKER WSPROBE   (linked app binaries)
+#   run.sh STDIO LINES DASHBOARD SEARCH UPLOADS CHECKS SIGNUP TOOL CHAT TICKER WSPROBE FSPROBE PURELOOP   (linked app binaries)
 #
 # - stdio.roc and lines.roc as CLI programs (`--run`, no window): stdin from a file,
 #   stdout compared with the golden (base URLs replaced by @BASE@/@SBASE@), exit code
@@ -26,6 +26,15 @@
 # - tests/desktop/apps/wsprobe.roc (`--run`, ws:// and wss://): every WebSocket kind
 #   against the echo path, stdout compared with wsprobe.expected; its close!(1000) and
 #   two scope ends (1001) show in /wsstats too.
+# - tests/desktop/apps/fsprobe.roc (`--run`, batch 3C): files, a watch, child processes (a
+#   canceled run and a scope end kill their child), timers, env, open and notify through fake
+#   programs on PATH, the clipboard, a headless chooser, Io.restrict, HTTP max_bytes; stdout
+#   compared with fsprobe.expected, and the exit check (threads 1, fds as at the start).
+# - Batch 3C errors users can see: tool's task failure also lands in its log file
+#   ($XDG_STATE_HOME/<app>/log); `--shp-trace=FILE.json` writes a Chrome trace that parses,
+#   with a span per task; tests/desktop/apps/pureloop.roc: a task in a pure loop is stopped
+#   after 5 s under --shp-check and the app goes on; a hole crash on the main stack writes a
+#   crash file (message, last events, live tasks).
 # Every process has a time limit; the servers are killed at the end.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -33,7 +42,9 @@ ROOT=$(cd "$HERE/../../.." && pwd)
 DIR=$ROOT/.tmp/real-test.$$
 mkdir -p "$DIR" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
-STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8 CHAT=$9 TICKER=${10} WSPROBE=${11}
+STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8 CHAT=$9 TICKER=${10} WSPROBE=${11} FSPROBE=${12} PURELOOP=${13}
+# Log files (applog.zig) of every --run go here, not to the user's ~/.local/state.
+export XDG_STATE_HOME="$DIR/state"
 PIDS=""
 cleanup() {
 	for p in $PIDS; do kill "$p" 2>/dev/null; done
@@ -154,6 +165,74 @@ elif [ $ms -gt 2500 ]; then
 else
 	echo "[real] tool --run: exit 3 with 3 tasks running, output equals the golden, $(grep -cx tick "$DIR/tool.err") ticks, $ms ms"
 	grep '^\[host\] exit check' "$DIR/tool.err" | sed 's/^/[real]   /'
+fi
+
+# Batch 3C: the log file got tool's task failure.
+if grep -q 'task failed \[fails\]: Oops("on purpose")' "$DIR/state/$(basename "$TOOL")/log" 2>/dev/null; then
+	echo "[real] tool: the task failure is in its log file"
+else
+	bad "tool: no task failure line in $DIR/state/$(basename "$TOOL")/log"
+fi
+
+# Batch 3C: --shp-trace=FILE.json (Chrome trace events) of the same run.
+(sleep 0.3; cat "$HERE/tool.in") | timeout 30 "$TOOL" --shp-run --shp-trace="$DIR/tool.json" > /dev/null 2> "$DIR/tool-json.err"
+if python3 -I -c '
+import json, sys
+t = json.load(open(sys.argv[1]))["traceEvents"]
+b = [e for e in t if e.get("ph") == "B" and e.get("cat") == "task"]
+e = [e for e in t if e.get("ph") == "E" and e.get("cat") == "task"]
+w = [e for e in t if e.get("cat") == "wait"]
+names = {x["name"] for x in b}
+assert {"main", "ticker", "never", "fails"} <= names, names
+assert len(e) == len(b), (len(b), len(e))
+assert len(w) > 10
+print(len(t), len(b), len(w))
+' "$DIR/tool.json" > "$DIR/tool-json.txt" 2>&1; then
+	echo "[real] tool --shp-trace=FILE.json: events, task spans, wait spans: $(cat "$DIR/tool-json.txt")"
+else
+	bad "tool --shp-trace=FILE.json: $(tail -3 "$DIR/tool-json.txt")"
+fi
+
+# Batch 3C: the pure-loop stop (--shp-check) and the crash file.
+SHP_CHECK=1 timeout 30 "$PURELOOP" --run > "$DIR/pureloop.out" 2> "$DIR/pureloop.err"
+code=$?
+if [ $code -ne 0 ] || ! grep -qx 'alive after the stop' "$DIR/pureloop.out" || ! grep -q 'task crashed \[spin\]: ran 5 s without a host call' "$DIR/pureloop.err" || ! grep -q 'exit check: code 0' "$DIR/pureloop.err"; then
+	bad "pureloop: exit $code"
+	cat "$DIR/pureloop.out" "$DIR/pureloop.err" | head -20
+else
+	echo "[real] pureloop --run: the spinning task stopped after 5 s, the app went on, exit 0"
+	grep '^\[host\] exit check' "$DIR/pureloop.err" | sed 's/^/[real]   /'
+fi
+timeout 30 "$PURELOOP" --run crash > "$DIR/crash.out" 2> "$DIR/crash.err"
+code=$?
+crashfile=$(ls "$DIR/state/$(basename "$PURELOOP")"/crash-*.txt 2>/dev/null | head -1)
+if [ $code -ne 3 ] || [ -z "$crashfile" ] || ! grep -q 'a hole crashed on purpose' "$crashfile" || ! grep -q '^  t1 \[spin\]' "$crashfile" || ! grep -q 'FATAL: roc_crashed' "$DIR/state/$(basename "$PURELOOP")/log"; then
+	bad "pureloop crash: exit $code, crash file '${crashfile}'"
+	cat "$DIR/crash.err" | head -10
+	[ -n "$crashfile" ] && cat "$crashfile"
+else
+	echo "[real] pureloop crash: exit 3, crash file with the message, $(grep -c '^  t[0-9]' "$crashfile") event/task lines, log line"
+fi
+
+# Batch 3C: files, processes, timers, desktop, Io.restrict, max_bytes.
+mkdir -p "$DIR/fsprobe-work" "$DIR/bin"
+printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/xdg-open"
+printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
+chmod +x "$DIR/bin/xdg-open" "$DIR/bin/notify-send"
+t0=$(date +%s%N)
+PATH="$DIR/bin:$PATH" XDG_DATA_HOME="$DIR/xdg-data" SHP_APP_NAME=fsprobe SHP_CHOOSER=/picked/file.txt SHP_CHECK=1 \
+	timeout 60 "$FSPROBE" --run "$DIR/fsprobe-work" "$BASE" > "$DIR/fsprobe.out" 2> "$DIR/fsprobe.err"
+code=$?
+ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+if [ $code -ne 0 ]; then
+	bad "fsprobe: exit code $code"
+	cat "$DIR/fsprobe.out" "$DIR/fsprobe.err" | head -40
+elif ! cmp -s "$DIR/fsprobe.out" "$HERE/fsprobe.expected"; then
+	bad "fsprobe: standard output differs"
+	diff "$HERE/fsprobe.expected" "$DIR/fsprobe.out"
+else
+	echo "[real] fsprobe --run: output equals the golden, exit 0, $ms ms"
+	grep '^\[host\] exit check' "$DIR/fsprobe.err" | sed 's/^/[real]   /'
 fi
 
 a0=$(aborted)

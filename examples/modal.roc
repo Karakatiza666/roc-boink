@@ -15,7 +15,7 @@ import core.Ctx
 Model : { opened : U64, confirmed : U64, open : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { opened: 0, confirmed: 0, open: Bool.False }
+init! = |_flags, _ctx| { opened: 0, confirmed: 0, open: False }
 
 view : View(Model)
 view =
@@ -30,7 +30,7 @@ view =
 					on_click_with(
 						|m, ctx| {
 							ctx.show_modal!("#confirm")
-							{ ..m, opened: m.opened + 1, open: Bool.True }
+							{ ..m, opened: m.opened + 1, open: True }
 						},
 					),
 				],
@@ -49,7 +49,7 @@ view =
 							on_click_with(
 								|m, ctx| {
 									ctx.close_modal!("#confirm")
-									{ ..m, confirmed: m.confirmed + 1, open: Bool.False }
+									{ ..m, confirmed: m.confirmed + 1, open: False }
 								},
 							),
 						],
@@ -62,7 +62,7 @@ view =
 							on_click_with(
 								|m, ctx| {
 									ctx.close_modal!("#confirm")
-									{ ..m, open: Bool.False }
+									{ ..m, open: False }
 								},
 							),
 						],

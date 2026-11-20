@@ -34,7 +34,7 @@ one! = |io, url| {
 main_task! : Io(Model) => Try({}, [Canceled])
 main_task! = |io| {
 	var $flight = []
-	var $more = Bool.True
+	var $more = True
 	while $more or !$flight.is_empty() {
 		# Print the oldest when the window is full or the input is done.
 		if $flight.len() >= window or !$more {
@@ -53,7 +53,7 @@ main_task! = |io| {
 					io.write!(|m| { ..m, read: m.read + 1, last: line })
 				}
 				Err(Eof) => {
-					$more = Bool.False
+					$more = False
 				}
 				Err(Canceled) => return Err(Canceled)
 			}

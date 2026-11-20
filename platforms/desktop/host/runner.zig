@@ -36,6 +36,11 @@ pub const Opts = struct {
     timeout_s: u64 = 120,
     /// After `--`: the window runner passes them to `init!` (headless scripts use `args`).
     app_args: []const []const u8 = &.{},
+    /// `--shp-monkey SEED STEPS` (batch 3C): after each script, STEPS random events from
+    /// SEED (`monkey` in script.zig). The same events in every run of `--shp-seeds` (the
+    /// seeds vary the order of same-time timers; the driver lines must still agree);
+    /// another SEED is another event sequence.
+    monkey: ?[2]u64 = null,
 };
 
 const Mode = enum { engine, sim, real, window };
@@ -155,6 +160,7 @@ fn runChild(path: []const u8, mode: Mode, seed: ?u64, o: Opts) Run {
         _ = linux.close(fds[0]);
         _ = linux.close(fds[1]);
         tasks.seed_override = seed;
+        if (o.monkey) |m| script.monkey_after = m;
         const code: u8 = switch (mode) {
             .window => blk: {
                 const root = @import("root");

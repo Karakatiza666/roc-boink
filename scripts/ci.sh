@@ -26,6 +26,9 @@
 #                      -Dscript=examples/desktop/search.test.txt -- --shp-seeds 0..20 (an app
 #                      author's command, in the window build)
 #   desktop-test-window zig build desktop-test-window -Ddesktop (skipped without DISPLAY)
+#   desktop-release-smoke zig build desktop-release-smoke -Ddesktop: the SDK archive (release
+#                      path B) unpacked elsewhere builds and runs examples with roc alone
+#                      (its window checks only with DISPLAY)
 #
 # Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 1800),
 # CI_JOBS (zig build -jN; default: Zig's own, since the desktop steps chain their Roc builds
@@ -60,7 +63,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test e2e-shp release desktop-check desktop-smoke desktop-test-fiber desktop-test-net desktop-test-engine desktop-test-sched desktop-test-real desktop-hello desktop-test-dvui desktop-test desktop-test-window"
+STEPS="pins fmt test e2e-shp release desktop-check desktop-smoke desktop-test-fiber desktop-test-net desktop-test-engine desktop-test-sched desktop-test-real desktop-hello desktop-test-dvui desktop-test desktop-test-window desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -194,6 +197,7 @@ if [ -n "${DISPLAY:-}" ]; then
 else
 	skip desktop-test-window "no DISPLAY"
 fi
+capped desktop-release-smoke "${Z[@]}" desktop-release-smoke -Ddesktop
 
 echo "[ci] results: $RESULTS"
 if [ $FAILS -ne 0 ]; then

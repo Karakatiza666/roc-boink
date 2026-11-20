@@ -259,7 +259,7 @@ bad_page =
 	Dvui.column(
 		[Dvui.id("bads")],
 		[
-			Dvui.label([Dvui.id("b1"), Prop.static("hover:radius", "2")], [Dvui.text("hover:radius")]),
+			Dvui.label([Dvui.id("b1"), Prop.static("hover:pad", "2")], [Dvui.text("hover:pad")]),
 			Dvui.label([Dvui.id("b2"), Dvui.opacity(150)], [Dvui.text("opacity 150")]),
 			Dvui.label([Dvui.id("b3"), Prop.static("pressed:width", "3")], [Dvui.text("pressed:width")]),
 			Dvui.label([Dvui.id("b4"), Dvui.font("")], [Dvui.text("empty font")]),

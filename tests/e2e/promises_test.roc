@@ -23,14 +23,14 @@ main! = |_args| {
 	# A quiet handler (on_click_at) that writes the list an each shows.
 	page.find("#quiet").click!()?
 	expect_eq!(page, "app.promises.length", "2", QuietCount)?
-	expect_eq!(page, "app.promises.at(-1)", "broken promise: quiet handler: the \"click\" handler (on_at, on_input_at, on_click_at or on_select) wrote a list that an each shows: the item count of an each changed from \"2\" to \"3\"", Quiet)?
+	expect_eq!(page, "app.promises.at(-1)", "broken promise: quiet handler: the \"click\" handler (.quiet(), on_at, on_input_at, on_click_at or on_select) wrote a list that an each shows: the item count of an each changed from \"2\" to \"3\"", Quiet)?
 	page.find("#reset").click!()?
 	expect_eq!(page, "app.promises.length", "2", ResetClean2)?
 
 	# A shape handler (on_click_shape) that changes an item that stays in the list.
 	page.find("#shape").click!()?
 	expect_eq!(page, "app.promises.length", "3", ShapeCount)?
-	expect_eq!(page, "app.promises.at(-1)", "broken promise: shape handler: the \"click\" handler (on_shape or on_click_shape) changed the item \"k1\" that stays in an each: a hole changed from \"k1\" to \"k1 changed\"", Shape)?
+	expect_eq!(page, "app.promises.at(-1)", "broken promise: shape handler: the \"click\" handler (.keeps_items(), on_shape or on_click_shape) changed the item \"k1\" that stays in an each: a hole changed from \"k1\" to \"k1 changed\"", Shape)?
 	page.find("#reset").click!()?
 	expect_eq!(page, "app.promises.length", "3", ResetClean3)?
 

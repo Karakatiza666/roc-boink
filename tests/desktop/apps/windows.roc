@@ -1,7 +1,7 @@
 app [Model, init!, view] {
-	pf: platform "../../../platforms/desktop/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
+	pf: platform "../../../platforms/desktop/main.roc",
 }
 
 import dvui.Dvui
@@ -19,10 +19,13 @@ import core.Ctx
 # Headless (tests/desktop/scripts/windows.txt, DVUI's testing backend: no OS windows,
 # the child is walked in place) and in a real window (tests/desktop/window/windows.txt).
 # The font paths are relative: the tests run it in DVUI's src/fonts directory.
-Model : { running : Bool, prefs : Bool, closes : U64, prefs_closes : U64, name : Str }
+# Batch 3B: Ctrl+S inside the child window is the child's shortcut (key subscriptions of
+# a child OS window get that window's keys); Ctrl+B in the main window mounts a bare child
+# window without `on_close`: a user close leaves it open (a check line says so).
+Model : { running : Bool, prefs : Bool, closes : U64, prefs_closes : U64, name : Str, bare : Bool, child_saves : U64, main_saves : U64 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { running: Bool.True, prefs: Bool.False, closes: 0, prefs_closes: 0, name: "" }
+init! = |_args, _ctx| { running: Bool.True, prefs: Bool.False, closes: 0, prefs_closes: 0, name: "", bare: Bool.False, child_saves: 0, main_saves: 0 }
 
 view : View(Model)
 view =
@@ -73,6 +76,9 @@ view =
 							],
 						),
 						Dvui.show(|m| m.prefs, prefs_window),
+						Dvui.show(|m| m.bare, bare_window),
+						Dvui.shortcut([Ctrl], B, |m| { ..m, bare: !m.bare }),
+						Dvui.shortcut([Ctrl], S, |m| { ..m, main_saves: m.main_saves + 1 }),
 					],
 				),
 			],
@@ -96,7 +102,15 @@ prefs_window =
 					Dvui.label([Dvui.id("prefs_title"), Dvui.weight(Bold)], [Dvui.text("Preferences")]),
 					Dvui.text_input([Dvui.id("prefs_name"), Dvui.width(Fill), Dvui.placeholder("Your name"), Dvui.value_of(|m| m.name), Dvui.on_input(|v, m| { ..m, name: v })]),
 					Dvui.button([Dvui.id("prefs_done"), Dvui.on_click(|m| { ..m, prefs: Bool.False })], [Dvui.text("Done")]),
+					Dvui.shortcut([Ctrl], S, |m| { ..m, child_saves: m.child_saves + 1 }),
 				],
 			),
 		],
+	)
+
+bare_window : View(Model)
+bare_window =
+	Dvui.window(
+		[Dvui.id("bare"), Dvui.title("Bare"), Dvui.size(240, 120)],
+		[Dvui.label([Dvui.id("bare_text"), Dvui.pad(10)], [Dvui.text("No on_close: closing does nothing")])],
 	)

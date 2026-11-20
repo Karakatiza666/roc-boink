@@ -62,9 +62,24 @@
 //!     close                        a window close request, as the window manager sends it
 //!     close SEL [@n]               (batch 2B) a close request of that window node's OS window
 //!                                  (main or child); its `on_close` must dispatch `close`
+//!                                  (batch 3B: a window without `on_close` just gets the request)
 //!     quit                         an SDL quit (as SIGTERM gives): ends the run even with `on_close`
 //!     scheme light|dark            the system color scheme changes (overrides SDL's)
 //!     expect windows N             open OS windows (the main one and the child windows)
+//!
+//! Batch 3B (as `script.zig`; points are window pixels from the tag rect's corner, negative
+//! from the far edge):
+//!
+//!     hover SEL [@n]               the pointer moved over the node
+//!     drag SEL X0 Y0 X1 Y1 [@n]    a left press at the first point, four moves, the release at
+//!                                  the second (one per frame)
+//!     slide SEL NUMBER [@n]        a drag of the slider's knob to the value; `change` must run
+//!     pick SEL KEY [@n]            a select: open it, click the option; tabs and radio groups:
+//!                                  a click on the tab or option; `change` must run
+//!     drop SEL "path\npath" [@n]   real SDL drop events (begin, a file each, complete) at the
+//!                                  node's center (`on_files`, else `on_files_dropped`)
+//!     checks "line\nline"          tree check lines the run expects (a negative test): each
+//!                                  must come before the next `expect` line; others still fail
 //!     args "..."                   (first line) the init flags; `--shp-test` passes them to init!
 //!
 //! As in the headless driver (`checks.zig`, `--shp-test`): `text "..."` in place of SEL, the
@@ -84,6 +99,10 @@ const hosted = @import("hosted.zig");
 const checks = @import("checks.zig");
 /// Child OS windows, the color scheme, the scale (batch 2B).
 const windows = @import("windows.zig");
+/// Slider points, file drops (batch 3B).
+const widgets = @import("widgets.zig");
+/// The clipboard and the file choosers for tasks (batch 3C).
+const oshooks = @import("oshooks_sdl.zig");
 
 const Sdl = dvui.backend;
 const c = Sdl.c;
@@ -296,9 +315,105 @@ fn takeChecks() void {
     E.takeReport(&rep);
     if (rep.items.len > 0) checkLine("engine check: {s}", .{rep.items});
     if (st.tree.checks.items.len > 0) {
-        checkLine("tree check: {s}", .{st.tree.checks.items});
+        if (!expectedChecks(st.tree.checks.items)) checkLine("tree check: {s}", .{st.tree.checks.items});
         st.tree.checks.clearRetainingCapacity();
     }
+}
+
+/// Batch 3B, `checks "..."` of the input: true when every line of `got` is an armed
+/// expected check line (each is then taken off the list and reported as expected).
+fn expectedChecks(got: []const u8) bool {
+    const in = st.input orelse return false;
+    if (in.want_checks.items.len == 0) return false;
+    var it = std.mem.splitScalar(u8, std.mem.trimEnd(u8, got, "\n"), '\n');
+    while (it.next()) |l| {
+        if (!in.hasCheck(l)) return false;
+    }
+    it = std.mem.splitScalar(u8, std.mem.trimEnd(u8, got, "\n"), '\n');
+    while (it.next()) |l| {
+        in.takeCheck(l);
+        std.debug.print("[host] expected tree check: {s}\n", .{l});
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- file drops (batch 3B)
+
+/// Files dropped on a window. DVUI's SDL backend ignores `SDL_EVENT_DROP_FILE`, so an
+/// event watch (called by SDL as it queues each event: the X11 and Wayland drops come
+/// in the main thread's event poll, the input driver's from its own `SDL_PushEvent`)
+/// collects one drop's paths from `DROP_BEGIN` to `DROP_COMPLETE`; `takeDrops` hands
+/// them to the walker after the frame's events (widgets.zig `dropFiles`: the innermost
+/// node with `on_files` under the point, else the window's `on_files_dropped`).
+const Drop = struct { window: c.SDL_WindowID = 0, x: f32 = 0, y: f32 = 0, paths: std.ArrayList(u8) = .empty };
+var drop_cur: ?Drop = null;
+var drops_ready: std.ArrayList(Drop) = .empty;
+
+fn dropWatch(_: ?*anyopaque, ev: [*c]c.SDL_Event) callconv(.c) bool {
+    const e: *c.SDL_Event = @ptrCast(ev);
+    switch (e.type) {
+        c.SDL_EVENT_DROP_BEGIN => {
+            if (drop_cur) |*d| d.paths.deinit(gpa);
+            drop_cur = .{ .window = e.drop.windowID };
+        },
+        c.SDL_EVENT_DROP_FILE => {
+            if (drop_cur == null) drop_cur = .{ .window = e.drop.windowID };
+            const d = &drop_cur.?;
+            if (e.drop.data != null) {
+                d.paths.appendSlice(gpa, std.mem.span(@as([*:0]const u8, @ptrCast(e.drop.data)))) catch oom();
+                d.paths.append(gpa, '\n') catch oom();
+            }
+            d.x = e.drop.x;
+            d.y = e.drop.y;
+        },
+        c.SDL_EVENT_DROP_COMPLETE => if (drop_cur) |d0| {
+            var d = d0;
+            if (e.drop.x != 0 or e.drop.y != 0) {
+                d.x = e.drop.x;
+                d.y = e.drop.y;
+            }
+            drop_cur = null;
+            if (d.paths.items.len > 0) drops_ready.append(gpa, d) catch oom() else d.paths.deinit(gpa);
+        },
+        else => {},
+    }
+    return true;
+}
+
+/// After the frame's SDL events, before the walk: the completed drops to their nodes.
+fn takeDrops() void {
+    for (drops_ready.items) |*d| {
+        defer d.paths.deinit(gpa);
+        const paths = std.mem.trimEnd(u8, d.paths.items, "\n");
+        var dw: *dvui.Window = &st.win;
+        var node: u32 = NONE;
+        var sdlw: *c.SDL_Window = st.back.window;
+        if (d.window != c.SDL_GetWindowID(st.back.window)) {
+            var it = st.walker.win.children.iterator();
+            while (it.next()) |e| if (e.value_ptr.*.dvui_win) |cw| {
+                const be: *Sdl = cw.backend.impl;
+                if (c.SDL_GetWindowID(be.window) == d.window) {
+                    dw = cw;
+                    node = e.key_ptr.*;
+                    sdlw = be.window;
+                    break;
+                }
+            };
+        }
+        // SDL gives window coordinates; the tag rects are physical pixels.
+        var ww: c_int = 0;
+        var wh: c_int = 0;
+        var pw: c_int = 0;
+        var ph: c_int = 0;
+        _ = c.SDL_GetWindowSize(sdlw, &ww, &wh);
+        _ = c.SDL_GetWindowSizeInPixels(sdlw, &pw, &ph);
+        const s: f32 = if (ww > 0) @as(f32, @floatFromInt(pw)) / @as(f32, @floatFromInt(ww)) else 1;
+        if (!widgets.dropFiles(&st.walker, dw, node, .{ .x = d.x * s, .y = d.y * s }, paths)) {
+            if (st.check) std.debug.print("[host] dropped files: no on_files node and no on_files_dropped took them\n", .{});
+        }
+        dvui.refresh(null, @src(), null);
+    }
+    drops_ready.clearRetainingCapacity();
 }
 
 /// 6.3 steps 2 and 3: completions, timers and fibers, while tasks stay runnable (at
@@ -329,6 +444,7 @@ fn frame() u32 {
     const nstime = st.win.beginWait(st.interrupted);
     st.win.begin(nstime) catch fatal("DVUI begin failed");
     st.back.addAllEvents(&st.win) catch fatal("DVUI events failed");
+    takeDrops();
     if (st.input) |in| in.inject();
     // The system color scheme, every frame (SDL caches it; a change is an SDL event,
     // so it wakes the loop): `theme_auto` and the base theme follow it live.
@@ -457,6 +573,8 @@ pub fn run(args_in: []const []const u8) u8 {
     // init! and the mount.
     const flags = std.mem.join(gpa, "\n", args) catch oom();
     defer gpa.free(flags);
+    // Without --shp-check nobody takes the engine's report: it prints new lines itself.
+    E.print_reports = !st.check;
     E.start(&st.tree, flags);
 
     var size: dvui.Size = .{ .w = 640, .h = 480 };
@@ -488,6 +606,8 @@ pub fn run(args_in: []const []const u8) u8 {
     };
     st.win = dvui.Window.init(@src(), gpa, st.back.backend(), .{}) catch fatal("DVUI window init failed");
     st.win.open_flag = &st.open;
+    // Batch 3B: file drops (DVUI's SDL backend ignores them).
+    _ = c.SDL_AddEventWatch(&dropWatch, null);
     // Without vsync, DVUI's own cap keeps animations (hover fades, a held key) from
     // drawing as fast as the CPU can (waitTime spaces back-to-back frames).
     st.win.max_fps = 60;
@@ -504,6 +624,8 @@ pub fn run(args_in: []const []const u8) u8 {
 
     // The real host, woken by the window.
     tasks.setWaker(.{ .ctx = &st.win, .wake = &wakeWindow });
+    oshooks.install(st.back.window);
+    defer oshooks.uninstall();
     tasks.setCheckLaw(st.check);
     tasks.enableReal(&st.tree);
     takeChecks();
@@ -557,6 +679,11 @@ pub fn run(args_in: []const []const u8) u8 {
     tasks.deinit();
     hosted.dropStarted();
     st.walker.deinit();
+    c.SDL_RemoveEventWatch(&dropWatch, null);
+    for (drops_ready.items) |*d| d.paths.deinit(gpa);
+    drops_ready.deinit(gpa);
+    if (drop_cur) |*d| d.paths.deinit(gpa);
+    drop_cur = null;
     st.win.deinit();
     st.back.deinit();
     st.threaded.deinit();
@@ -661,7 +788,22 @@ const Action = union(enum) {
     close_win: u32,
     /// An SDL quit (as a signal gives).
     quit,
+    // Batch 3B.
+    /// The pointer over the node's center.
+    hover: u32,
+    /// A left press, a move, a release at a point of the node (`Pt`).
+    down: Pt,
+    move: Pt,
+    up: Pt,
+    /// A click on DVUI tag `n<h>o<k>` (a select's option in its open menu).
+    click_tag: struct { h: u32, k: u32 },
+    /// SDL drop events at the node's center.
+    drop: struct { h: u32, paths: []const u8 },
 };
+
+/// A point of node `h`: (x, y) window pixels from its tag rect's corner (negative from
+/// the far edge), or a slider's knob at `slider` (0..1).
+const Pt = struct { h: u32, x: f32 = 0, y: f32 = 0, slider: ?f64 = null };
 
 const Input = struct {
     src: []u8,
@@ -676,7 +818,7 @@ const Input = struct {
     /// Actions tried again because their widget was not visible yet.
     retries: usize = 0,
     /// The actions of the current event step, one per quiet frame.
-    actions: [4]Action = undefined,
+    actions: [8]Action = undefined,
     n_actions: usize = 0,
     at: usize = 0,
     /// The action of the last frame was injected; wait for a quiet frame.
@@ -701,6 +843,8 @@ const Input = struct {
     idle_ms: u64 = 0,
     /// The DVUI window of the last pointed node: keys and text go there (batch 2B).
     tw: ?*dvui.Window = null,
+    /// Batch 3B, `checks "..."`: the expected tree check lines not seen yet.
+    want_checks: std.ArrayList([]const u8) = .empty,
 
     fn load(path: []const u8) ?Input {
         const z = gpa.dupeSentinel(u8, path, 0) catch oom();
@@ -734,6 +878,8 @@ const Input = struct {
         in.lines.deinit(gpa);
         in.step_log.deinit(gpa);
         in.all_log.deinit(gpa);
+        for (in.want_checks.items) |l| gpa.free(l);
+        in.want_checks.deinit(gpa);
         gpa.free(in.src);
     }
 
@@ -797,6 +943,41 @@ const Input = struct {
         return true;
     }
 
+    /// The action's widget is not there or not visible yet: try again next frame, until
+    /// the step's deadline.
+    fn notYet(in: *Input, h: u32, what: []const u8) void {
+        if (roc.sched.now() >= in.deadline) {
+            in.fail("node {d} ({s}): {s}", .{ h, st.tree.tagOf(h), what });
+        } else {
+            in.at -= 1;
+            in.injected = false;
+            in.retries += 1;
+            dvui.refresh(null, @src(), null);
+        }
+    }
+
+    /// Batch 3B: the pointer to a point of a node (`Pt`); false (tried again) while it
+    /// is not there.
+    fn pointTo(in: *Input, p: Pt) bool {
+        var buf: [16]u8 = undefined;
+        const tw = windows.windowOf(&st.walker, p.h, &st.win);
+        in.tw = tw;
+        const at: dvui.Point.Physical = if (p.slider) |f| widgets.sliderPoint(&st.walker, p.h, f) orelse {
+            in.notYet(p.h, "the slider was not walked");
+            return false;
+        } else blk: {
+            const td = tw.tags.get(tagOf(p.h, &buf));
+            if (td == null or !td.?.visible) {
+                in.notYet(p.h, "has no visible DVUI widget");
+                return false;
+            }
+            const r = td.?.rect;
+            break :blk .{ .x = if (p.x < 0) r.x + r.w + p.x else r.x + p.x, .y = if (p.y < 0) r.y + r.h + p.y else r.y + p.y };
+        };
+        _ = tw.addEventMouseMotion(.{ .pt = at }) catch {};
+        return true;
+    }
+
     fn click(in: *const Input) void {
         _ = in.win().addEventMouseButton(.left, .press) catch {};
         _ = in.win().addEventMouseButton(.left, .release) catch {};
@@ -854,7 +1035,83 @@ const Input = struct {
                 ev.type = c.SDL_EVENT_QUIT;
                 _ = c.SDL_PushEvent(&ev);
             },
+            .hover => |h| _ = in.pointAt(h),
+            .down => |p| if (in.pointTo(p)) {
+                _ = in.win().addEventMouseButton(.left, .press) catch {};
+            },
+            .move => |p| _ = in.pointTo(p),
+            .up => |p| if (in.pointTo(p)) {
+                _ = in.win().addEventMouseButton(.left, .release) catch {};
+            },
+            .click_tag => |t| {
+                var buf: [32]u8 = undefined;
+                const tw = windows.windowOf(&st.walker, t.h, &st.win);
+                in.tw = tw;
+                const tag = std.fmt.bufPrint(&buf, "n{d}o{d}", .{ t.h, t.k }) catch unreachable;
+                const td = tw.tags.get(tag);
+                if (td == null or !td.?.visible) return in.notYet(t.h, "its option is not shown");
+                _ = tw.addEventMouseMotion(.{ .pt = td.?.rect.center() }) catch {};
+                in.click();
+            },
+            .drop => |d| {
+                var buf: [16]u8 = undefined;
+                const tw = windows.windowOf(&st.walker, d.h, &st.win);
+                const td = tw.tags.get(tagOf(d.h, &buf));
+                if (td == null or !td.?.visible) return in.notYet(d.h, "has no visible DVUI widget");
+                // Physical pixels back to window coordinates, as SDL gives them.
+                const be: *Sdl = tw.backend.impl;
+                var ww: c_int = 0;
+                var wh: c_int = 0;
+                var pw: c_int = 0;
+                var ph: c_int = 0;
+                _ = c.SDL_GetWindowSize(be.window, &ww, &wh);
+                _ = c.SDL_GetWindowSizeInPixels(be.window, &pw, &ph);
+                const s: f32 = if (ww > 0) @as(f32, @floatFromInt(pw)) / @as(f32, @floatFromInt(ww)) else 1;
+                const at = td.?.rect.center();
+                const id = c.SDL_GetWindowID(be.window);
+                var ev = std.mem.zeroes(c.SDL_Event);
+                ev.type = c.SDL_EVENT_DROP_BEGIN;
+                ev.drop.windowID = id;
+                _ = c.SDL_PushEvent(&ev);
+                var it = std.mem.splitScalar(u8, d.paths, '\n');
+                while (it.next()) |path| {
+                    if (path.len == 0) continue;
+                    const z = gpa.dupeSentinel(u8, path, 0) catch oom();
+                    defer gpa.free(z);
+                    ev = std.mem.zeroes(c.SDL_Event);
+                    ev.type = c.SDL_EVENT_DROP_FILE;
+                    ev.drop.windowID = id;
+                    ev.drop.x = at.x / s;
+                    ev.drop.y = at.y / s;
+                    ev.drop.data = z.ptr;
+                    // The watch copies the path while SDL queues the event.
+                    _ = c.SDL_PushEvent(&ev);
+                    // The queued copy must not keep a pointer to freed memory.
+                    _ = c.SDL_FlushEvent(c.SDL_EVENT_DROP_FILE);
+                }
+                ev = std.mem.zeroes(c.SDL_Event);
+                ev.type = c.SDL_EVENT_DROP_COMPLETE;
+                ev.drop.windowID = id;
+                ev.drop.x = at.x / s;
+                ev.drop.y = at.y / s;
+                _ = c.SDL_PushEvent(&ev);
+                // One more frame (this one's events are taken): the pushed events go in.
+                dvui.refresh(null, @src(), null);
+            },
         }
+    }
+
+    fn hasCheck(in: *const Input, line: []const u8) bool {
+        for (in.want_checks.items) |l| if (std.mem.eql(u8, l, line)) return true;
+        return false;
+    }
+
+    fn takeCheck(in: *Input, line: []const u8) void {
+        for (in.want_checks.items, 0..) |l, i| if (std.mem.eql(u8, l, line)) {
+            gpa.free(l);
+            _ = in.want_checks.orderedRemove(i);
+            return;
+        };
     }
 
     /// The driver has an action for the next frame (or a screenshot to take).
@@ -1040,6 +1297,9 @@ const Input = struct {
         // Batch 2B: a close request of a window node's OS window (the main one or a
         // child); its `on_close` must run.
         if (eq(u8, cmd, "close") and w.len == 2) {
+            // Batch 3B: a window without `on_close` (it must stay open; a check line).
+            const any = in.pick(w[1], nth, false) orelse return;
+            if (st.tree.node(any).kind == .window and st.tree.handlerOf(any, "close") == null) return in.event(NONE, "", &.{.{ .close_win = any }});
             const h = in.target(w[1], nth, "close") orelse return;
             return in.event(h, "close", &.{.{ .close_win = h }});
         }
@@ -1047,6 +1307,71 @@ const Input = struct {
             st.scheme = eq(u8, w[1], "dark");
             dvui.refresh(&st.win, @src(), null);
             return in.event(NONE, "", &.{.{ .text = "" }});
+        }
+        // Batch 3B.
+        if (eq(u8, cmd, "hover") and w.len == 2) {
+            const h = in.pick(w[1], nth, false) orelse return;
+            return in.event(NONE, "", &.{.{ .hover = h }});
+        }
+        if (eq(u8, cmd, "drag") and w.len == 6) {
+            const h = in.pick(w[1], nth, false) orelse return;
+            var v: [4]f32 = undefined;
+            for (&v, w[2..6]) |*x, t| x.* = std.fmt.parseFloat(f32, t) catch return in.fail("not a number: {s}", .{t});
+            // As the headless `drag`: four moves, one per frame.
+            var acts: [6]Action = undefined;
+            acts[0] = .{ .down = .{ .h = h, .x = v[0], .y = v[1] } };
+            for (1..5) |k| {
+                const t: f32 = @as(f32, @floatFromInt(k)) / 4;
+                acts[k] = .{ .move = .{ .h = h, .x = v[0] + (v[2] - v[0]) * t, .y = v[1] + (v[3] - v[1]) * t } };
+            }
+            acts[5] = .{ .up = .{ .h = h, .x = v[2], .y = v[3] } };
+            return in.event(NONE, "", &acts);
+        }
+        if (eq(u8, cmd, "slide") and w.len == 3) {
+            const h = in.target(w[1], nth, "change") orelse return;
+            const n = st.tree.node(h);
+            if (n.kind != .slider) return in.fail("{s} is not a slider", .{w[1]});
+            const want = std.fmt.parseFloat(f64, w[2]) catch return in.fail("not a number: {s}", .{w[2]});
+            const span = n.style.hi - n.style.lo;
+            if (span <= 0) return in.fail("the slider has no range", .{});
+            const f0 = (n.number - n.style.lo) / span;
+            const f1 = (want - n.style.lo) / span;
+            return in.event(h, "change", &.{
+                .{ .down = .{ .h = h, .slider = f0 } },
+                .{ .move = .{ .h = h, .slider = (f0 + f1) / 2 } },
+                .{ .move = .{ .h = h, .slider = f1 } },
+                .{ .up = .{ .h = h, .slider = f1 } },
+            });
+        }
+        if (eq(u8, cmd, "pick") and w.len == 3) {
+            const h = in.target(w[1], nth, "change") orelse return;
+            const kind = st.tree.node(h).kind;
+            if (kind != .select and kind != .tabs and kind != .radio_group) return in.fail("{s} is not a select, tabs or radio group", .{w[1]});
+            var k: u32 = 0;
+            var found: u32 = NONE;
+            var ch = st.tree.node(h).first;
+            while (ch != NONE) : (ch = st.tree.node(ch).next) {
+                const ck = st.tree.node(ch).kind;
+                if (ck != .option and ck != .tab) continue;
+                if (eq(u8, st.tree.node(ch).style.key orelse "", w[2])) {
+                    found = ch;
+                    break;
+                }
+                k += 1;
+            }
+            if (found == NONE) return in.fail("{s} has no option or tab with key \"{s}\"", .{ w[1], w[2] });
+            if (kind == .select) return in.event(h, "change", &.{ .{ .click = h }, .{ .click_tag = .{ .h = h, .k = k } } });
+            return in.event(h, "change", &.{.{ .click = found }});
+        }
+        if (eq(u8, cmd, "drop") and w.len == 3) {
+            const h = in.pick(w[1], nth, false) orelse return;
+            const own = st.tree.handlerOf(h, "files") != null;
+            return in.event(if (own) h else NONE, if (own) "files" else "", &.{.{ .drop = .{ .h = h, .paths = w[2] } }});
+        }
+        if (eq(u8, cmd, "checks") and w.len == 2) {
+            var it = std.mem.splitScalar(u8, w[1], '\n');
+            while (it.next()) |l| if (l.len > 0) in.want_checks.append(gpa, gpa.dupe(u8, l) catch oom()) catch oom();
+            return in.ok();
         }
         if (eq(u8, cmd, "quit") and w.len == 1) {
             in.ok();
@@ -1103,6 +1428,7 @@ const Input = struct {
             return;
         }
         if (eq(u8, cmd, "expect") and w.len >= 2) {
+            if (in.want_checks.items.len > 0) return in.fail("expected tree check line did not come: {s}", .{in.want_checks.items[0]});
             if (in.check(w[1..], false)) in.ok();
             return;
         }

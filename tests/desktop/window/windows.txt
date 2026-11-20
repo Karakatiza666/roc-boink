@@ -14,6 +14,10 @@ until 3000 expect windows 2
 expect title "Windows (prefs open)"
 type #prefs_name "Ada"
 expect text #echo "Ada"
+# Batch 3B: Ctrl+S in the child window runs the child's shortcut, not the main one's.
+key ctrl+s
+expect model "child_saves: 1"
+expect model "main_saves: 0"
 screenshot "@SCREENS@/windows-child.png" #prefs
 # The window manager's close of the child: its on_close unmounts it.
 close #prefs
@@ -23,6 +27,19 @@ expect model "prefs_closes: 1"
 click #open_prefs
 until 3000 expect windows 2
 click #prefs_done
+until 3000 expect windows 1
+# Batch 3B: a child window without on_close (Ctrl+B in the main window mounts it): the
+# window manager's close leaves it open, with a check line; Ctrl+B again unmounts it.
+hover #closes
+key ctrl+b
+until 3000 expect windows 2
+checks "<window> Bare: closed by the user without on_close; it stays open while mounted"
+close #bare
+wait 200
+expect windows 2
+expect text #bare_text "No on_close: closing does nothing"
+hover #closes
+key ctrl+b
 until 3000 expect windows 1
 # The main window's close: on_close counts it, the window stays.
 close #main

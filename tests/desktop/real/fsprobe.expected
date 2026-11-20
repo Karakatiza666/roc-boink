@@ -1,0 +1,25 @@
+data_dir ok
+read hello
+read hello again
+list f:a.txt:11:t d:sub:-:t
+missing NotFound
+limit TooLarge(4)
+delete ok
+watch created new.txt, modified w.txt, removed new.txt (ended)
+file watch modified w.txt
+run code 3 out in put err err
+run cwd ok
+run missing NotFound(no-such-program-shp)
+run bound TooLarge(1000)
+run canceled timed out, child gone
+spawn got hi | two | eof | exit 5
+spawn scope end: child gone
+every 5 ticks on time
+debounce ran 1
+env HOME unset
+open ok notify ok: https://example.com/doc | Saved notes.txt
+clipboard empty then copied
+chooser /picked/file.txt
+restrict denied: 30, denied: 50, denied: 1, denied: 19
+restrict child denied
+max_bytes 1: BodyTooLarge, 2: 12

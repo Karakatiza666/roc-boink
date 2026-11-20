@@ -35,6 +35,13 @@ pub const ATTR: u8 = 11;
 pub const PROP: u8 = 12;
 pub const BOOL: u8 = 13;
 pub const STYLE: u8 = 14;
+/// An item action outside its list (`remove_if`, `on_list`, `on_select` outside an
+/// `each`/`each_sel`, from `Template.lower_checked`): `a` the event, `b` the function. It does nothing; the compiler
+/// tells `misplaced` (set by the host) one time per op, in every build.
+pub const MISPLACED: u8 = 15;
+
+/// Called for each MISPLACED op: the event and the function name.
+pub var misplaced: ?*const fn (event: []const u8, what: []const u8) void = null;
 pub const ON: u8 = 20;
 pub const ON_UP: u8 = 21;
 pub const ON_AT: u8 = 22;
@@ -278,7 +285,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             var nattrs: u32 = 0;
             for (start..end) |k| {
                 const a = &c.ops[k];
-                if (a.code == STATIC) {
+                if (a.code == MISPLACED) {
+                    if (misplaced) |f| f(c.str(k, "a"), c.str(k, "b"));
+                    continue;
+                } else if (a.code == STATIC) {
                     try b.attrs.append(gpa, .{ .code = STATIC, .name = &a.a, .value = &a.b, .hole = NONE });
                 } else if (holeKind(a.code)) |hk| {
                     try b.attrs.append(gpa, .{ .code = a.code, .name = &a.a, .value = c.empty, .hole = @intCast(b.holes.items.len) });
@@ -446,4 +456,23 @@ test "a gate before an each makes it a gated each slot; before another node, a g
     try tt.expect(!tm.slots[2].gated);
     // Anchors: the column, then one anchor for each slot.
     try tt.expectEqual(@as(usize, 4), tm.protos.len);
+}
+
+var t_misplaced: [64]u8 = undefined;
+var t_misplaced_len: usize = 0;
+fn tMisplaced(event: []const u8, what: []const u8) void {
+    const s = std.fmt.bufPrint(&t_misplaced, "{s} {s}", .{ what, event }) catch unreachable;
+    t_misplaced_len = s.len;
+}
+
+test "an item action outside its list is no attribute; the host hook is told" {
+    var out = Out{};
+    defer out.deinit();
+    misplaced = &tMisplaced;
+    defer misplaced = null;
+    const r = try run(&out, &.{ el("button", 0), op(MISPLACED, "click", "remove_if", 0), op(ON, "click", "", 2) });
+    const tm = out.list.items[r];
+    try tt.expectEqualStrings("remove_if click", t_misplaced[0..t_misplaced_len]);
+    try tt.expectEqual(@as(u32, 0), tm.protos[0].attr_len);
+    try tt.expectEqual(@as(usize, 1), tm.handlers.len);
 }

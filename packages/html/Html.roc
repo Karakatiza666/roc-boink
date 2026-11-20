@@ -151,9 +151,12 @@ Html :: [].{
 	focus : Lens(s, a), View(a) -> View(s)
 	focus = |lens, child| Lift.focus(lens, child)
 
-	## A `focus` that states it is disjoint from sibling scopes with a different key.
+	## A `focus` that states it is disjoint from sibling scopes with a different
+	## key. Deprecated: `focus_eq` (gates flavor) skips an unchanged part with
+	## no promise to keep; a wrong key here leaves the view stale in release
+	## builds. Kept until the next breaking release.
 	focus_keyed : Str, Lens(s, a), View(a) -> View(s)
-	focus_keyed = |key, lens, child| Lift.focus_keyed(key, lens, child)
+	focus_keyed = |key, lens, child| Keyed(key, Lift.focus(lens, child))
 
 	## A keyed list. Each item reads only its own item.
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
@@ -182,10 +185,29 @@ Html :: [].{
 	each_eq = |lens, key, item| Lift.each_eq(lens, key, item)
 
 	## `focus` with an equality gate (`Lift.focus_eq`): after a full write the
-	## part refreshes only when it changed. No promise to keep, unlike
-	## `focus_keyed`. Opt-in for now, and on the gates flavor, as `each_eq`.
+	## part refreshes only when it changed. No promise to keep (it replaces
+	## `focus_keyed`). Opt-in for now, and on the gates flavor, as `each_eq`.
 	focus_eq : Lens(s, a), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
 	focus_eq = |lens, child| Lift.focus_eq(lens, child)
+
+	## `focus` with a parent policy (`Lift.focus_policy`): after every write
+	## from inside the child the parent runs `policy` on the whole model
+	## (derive, clamp, veto by resetting a draft, route a request field).
+	focus_policy : Lens(s, a), (s -> s), View(a) -> View(s)
+	focus_policy = |lens, policy, child| Lift.focus_policy(lens, policy, child)
+
+	## `each` with a parent policy (`Lift.each_policy`): `policy(key, model)`
+	## after every write from inside the item with that key. Item handlers
+	## refresh every item on the default flavor; replies to an item's `Ctx`
+	## refresh the other items only on the gates flavor (`each_eq`).
+	each_policy : Lens(s, List(a)), (a -> Str), (Str, s -> s), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	each_policy = |lens, key, policy, item| Lift.each_policy(lens, key, policy, item)
+
+	## A read-only view of a value derived from the model (`Lift.memo`): it
+	## refreshes only when `project(model)` changed. No handlers inside. On
+	## the gates flavor (`focus_eq`); elsewhere it refreshes as a `focus`.
+	memo : (s -> k), View(k) -> View(s) where [k.is_eq : k, k -> Bool]
+	memo = |project, child| Lift.memo(project, child)
 
 	## A keyed list with a selection, as `createSelector` in Solid. `sel` is the
 	## selected key ("" for none). An item reads its own item and whether it is
@@ -220,6 +242,17 @@ Html :: [].{
 	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
 	each_with = |lens, key, sh, item| Lift.each_with(lens, key, sh, item)
 
+	## `each_shared` gated by `==` on the list and the shared state
+	## (`Lift.each_shared_eq`) instead of a `Str.inspect` fingerprint: an
+	## unchanged list and shared state cost two compares. Opt-in, on the gates
+	## flavor, as `each_eq`.
+	each_shared_eq : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r }) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
+	each_shared_eq = |lens, key, item| Lift.each_shared_eq(lens, key, item)
+
+	## `each_with` gated by `==` (`Lift.each_with_eq`). Gates flavor.
+	each_with_eq : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
+	each_with_eq = |lens, key, sh, item| Lift.each_with_eq(lens, key, sh, item)
+
 	## Show `child` only when `f` is true.
 	show : (s -> Bool), View(s) -> View(s)
 	show = |f, child| View.show(f, child)
@@ -227,6 +260,11 @@ Html :: [].{
 	## Pick a branch by key. `branch` runs one time for each key.
 	switch : (s -> Str), (Str -> View(s)) -> View(s)
 	switch = |f, branch| View.switch(f, branch)
+
+	## Pick a branch by a value of a tag union (`View.switch_on`): a typo in a
+	## case is a type error. A value missing from `cases` shows nothing.
+	switch_on : (s -> k), List(k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]
+	switch_on = |f, cases, branch| View.switch_on(f, cases, branch)
 
 	## liftMC: show `child` on the `Ok` part, and nothing on `Err`.
 	focus_try : Lens(s, Try(a, e)), View(a) -> View(s)
