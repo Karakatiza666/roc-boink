@@ -1,0 +1,611 @@
+//! Template compiler shared by the block host (platforms/shpadoinkle, the web) and the
+//! desktop engine (platforms/desktop; docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.2,
+//! docs/gpu/DESIGN.md 6.10). It reads the flat ops of packages/core/Template.roc one
+//! time and gives templates: node refs, holes, handlers, slots and subscriptions. The
+//! op codes, slots, holes, handler grouping, modes and gates are the same for both;
+//! the output is chosen at compile time (`Options.output`), so neither host carries
+//! the other's code:
+//!
+//! `.html` (the web): an HTML string and node paths. `refs` are node paths from the
+//! top of the fragment, as words: the path length, then the steps. `first` and `last`
+//! are the refs of the first and last top-level nodes. `lead` is 1 + the slot whose
+//! anchor is the first top-level node, or 0. The HTML matches the static backend
+//! (packages/core/View.roc). Adjacent static texts are one DOM node; the children of a
+//! void tag are skipped; style holes of an element go last (one `style` group).
+//!
+//! `.tree` (the desktop): **node prototypes** for a retained tree.
+//! - Every node of a template is a prototype, numbered in pre-order. A node's ref is
+//!   its prototype index, so a block's nodes are `base + 0 .. base + protos.len`.
+//! - Kinds: an element (its tag, its attributes in op order), static text, a text
+//!   hole (a text node whose text is a cell), an anchor (a slot: `each`, `show`,
+//!   `switch`, `keyed`; its children go before it) and a subscription (zero size;
+//!   kind `"task"` is a task node). Subscriptions are nodes here, so task nodes have
+//!   a place in document order (`TestHost.tasks`).
+//! - Attributes stay in op order with their kind (static, or a hole kind), so the
+//!   canonical dump prints them as `View.open_tag` does. A hole knows its attribute
+//!   index. No style group: each style hole is its own attribute.
+//! - Static texts are not joined and the children of an HTML void tag are kept: the
+//!   tree is not parsed HTML, and `View.render` prints both that way.
+//! - An item action outside its list (MISPLACED) is told to `misplaced`.
+//!
+//! Both: a template always has at least one top-level node (an empty one gets an anchor).
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+// Op codes, as in Template.roc.
+pub const EL: u8 = 1;
+pub const TEXT: u8 = 2;
+pub const TEXT_OF: u8 = 3;
+pub const EACH: u8 = 4;
+pub const SHOW: u8 = 5;
+pub const SWITCH: u8 = 6;
+pub const KEYED: u8 = 7;
+pub const SUB: u8 = 8;
+pub const EACH_SEL: u8 = 9;
+pub const STATIC: u8 = 10;
+pub const ATTR: u8 = 11;
+pub const PROP: u8 = 12;
+pub const BOOL: u8 = 13;
+pub const STYLE: u8 = 14;
+/// An item action outside its list (`remove_if`, `on_list`, `on_select` outside an
+/// `each`/`each_sel`, from `Template.lower_checked`): `a` the event, `b` the function. It does nothing; the
+/// tree compiler tells `misplaced` (set by the host) one time per op, in every build.
+/// The HTML compiler ignores it.
+pub const MISPLACED: u8 = 15;
+
+/// Called for each MISPLACED op (`.tree` output): the event and the function name.
+pub var misplaced: ?*const fn (event: []const u8, what: []const u8) void = null;
+pub const ON: u8 = 20;
+pub const ON_UP: u8 = 21;
+pub const ON_AT: u8 = 22;
+pub const ON_SELECT: u8 = 23;
+pub const ON_SHAPE: u8 = 24;
+
+// Hole kinds and slot kinds.
+pub const HOLE_TEXT: u8 = 0;
+pub const HOLE_ATTR: u8 = 1;
+pub const HOLE_PROP: u8 = 2;
+pub const HOLE_BOOL: u8 = 3;
+pub const HOLE_STYLE: u8 = 4;
+pub const SLOT_EACH: u8 = 0;
+pub const SLOT_SHOW: u8 = 1;
+pub const SLOT_SWITCH: u8 = 2;
+pub const SLOT_KEYED: u8 = 3;
+pub const SLOT_EACH_SEL: u8 = 4;
+/// An `each_shared`: op EACH_SEL with `n` 1. Its `text` gives the fingerprint of the shared state.
+pub const SLOT_EACH_DEPS: u8 = 5;
+/// A gated part (`Lift.focus_eq`): op EACH_SEL with `n` 2 + its gate number before a node that is not an
+/// `each`. One child block, refreshed after a full write only when `diff` says the part
+/// changed. A gate before an `each` is not a slot of its own: it makes that each slot
+/// `gated` with the gate's `diff` (`Lift.each_eq`).
+pub const SLOT_GATE: u8 = 6;
+/// The least `n` of an EACH_SEL op that is a gate (`n` - GATE_N is its number in `gates`).
+pub const GATE_N: u32 = 2;
+
+// Handler modes (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 4.6). UP: the origin is
+// the scope of the list around the item. QUIET: the write changes no list an
+// `each` shows, so the refresh skips the items that are not on the origin path.
+// SHAPE: the write changes no item that stays in a list, so the refresh
+// reconciles the lists and skips the kept items that are not on the origin path.
+pub const MODE_UP: u8 = 1;
+pub const MODE_QUIET: u8 = 2;
+pub const MODE_SHAPE: u8 = 4;
+
+pub const NONE: u32 = 0xFFFF_FFFF;
+
+/// `.tree` output: the kind of a node prototype.
+pub const ProtoKind = enum(u8) { element, text, hole_text, anchor, sub };
+
+/// What a sink gets for a template (`Sink.template`, `.tree` output): its prototypes
+/// without the Roc types. Slices borrow the template ops, which live for the whole run.
+pub const AttrDesc = struct { code: u8, name: []const u8, value: []const u8 };
+pub const ProtoDesc = struct { kind: ProtoKind, parent: u32, name: []const u8, arg: []const u8, attrs: []const AttrDesc };
+
+// The mode of one handler op: the code minus 20 (codes 20 to 27).
+fn modeOf(code: u8) u8 {
+    return code - ON;
+}
+
+fn holeKind(code: u8) ?u8 {
+    return switch (code) {
+        ATTR => HOLE_ATTR,
+        PROP => HOLE_PROP,
+        BOOL => HOLE_BOOL,
+        STYLE => HOLE_STYLE,
+        else => null,
+    };
+}
+
+const ANCHOR = "<!---->";
+
+const VOID = [_][]const u8{ "area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" };
+
+pub fn isVoid(tag: []const u8) bool {
+    for (VOID) |v| if (std.mem.eql(u8, v, tag)) return true;
+    return false;
+}
+
+pub const Output = enum { html, tree };
+
+pub const Options = struct {
+    output: Output,
+    /// false (the web hosts without the gate engine): a gate op is skipped and its child
+    /// compiles in its place, so a gated each or part refreshes as an ungated one (a
+    /// gate only ever skips refreshes, so this is the same page). `gates` is ignored then.
+    gates: bool = true,
+};
+
+/// `Op` has the fields code, n, a, b (type `S`) and text, keys, act, branch (type `F`).
+/// `gates` are the gates of the ops (`Template.gates_of`): op EACH_SEL with `n` 2 + k uses gates[k].
+/// `strOf` gives the bytes of an `S`. Ops must live as long as the templates.
+pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime strOf: fn (*const S) []const u8, comptime opts: Options) type {
+    const html = opts.output == .html;
+    const use_gates = opts.gates;
+    return struct {
+        /// A hole on a node ref. A boolean hole gives "" for false. HTML: the style
+        /// holes of an element come last, one after the other. Tree: `attr` is the
+        /// attribute index within the node (NONE for a text hole).
+        pub const Hole = if (html)
+            struct { kind: u8, ref: u32, name: *const S, f: F }
+        else
+            struct { kind: u8, ref: u32, name: *const S, f: F, attr: u32 };
+        /// All handlers of one element for one event: `acts[off..off+len]`, run in order.
+        /// `mode`: MODE_UP when one of them writes the list around its item, MODE_QUIET
+        /// (MODE_SHAPE) when all of them are quiet (shape) and have the same origin.
+        pub const Handler = struct { ref: u32, event: *const S, off: u32, len: u32, mode: u8 };
+        /// A dynamic child at an anchor (a comment, or an anchor node). `child` is the template index
+        /// of the item, part or keyed scope. `text` is the flag of a show, the key
+        /// of a switch, or the selected key of an each with a selection. Fields a
+        /// kind does not use hold a stub.
+        /// `gated`: an `each` with a gate, or a SLOT_GATE; `diff` is the gate.
+        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false };
+        /// A subscription. Tree: `ref` is its zero-size node.
+        pub const Sub = if (html)
+            struct { kind: *const S, arg: *const S, act: F }
+        else
+            struct { ref: u32, kind: *const S, arg: *const S, act: F };
+
+        /// A node prototype (tree). `name`: the tag of an element, the text of a static text,
+        /// the kind of a subscription; `arg`: the argument of a subscription.
+        /// `attr_off`/`attr_len`: the element's attributes in `Template.attrs`.
+        pub const Proto = struct { kind: ProtoKind, parent: u32, name: *const S, arg: *const S, attr_off: u32 = 0, attr_len: u32 = 0 };
+        /// An attribute in op order (tree): `code` STATIC (`value` is the value) or a hole
+        /// code ATTR, PROP, BOOL, STYLE (`hole` is its index in `holes`).
+        pub const Attr = struct { code: u8, name: *const S, value: *const S, hole: u32 };
+
+        pub const Template = if (html) struct {
+            html: []u8,
+            refs: []u32,
+            nrefs: u32,
+            first: u32,
+            last: u32,
+            lead: u32,
+            holes: []Hole,
+            handlers: []Handler,
+            acts: []F,
+            slots: []Slot,
+            subs: []Sub,
+        } else struct {
+            protos: []Proto,
+            attrs: []Attr,
+            /// Top-level nodes: `first` and `last` (prototype indexes).
+            first: u32,
+            last: u32,
+            /// 1 + the slot whose anchor is the first top-level node, or 0.
+            lead: u32,
+            holes: []Hole,
+            handlers: []Handler,
+            acts: []F,
+            slots: []Slot,
+            subs: []Sub,
+
+            pub fn nrefs(t: *const @This()) u32 {
+                return @intCast(t.protos.len);
+            }
+
+            pub fn deinit(t: *const @This(), gpa: Allocator) void {
+                inline for (.{ "protos", "attrs", "holes", "handlers", "acts", "slots", "subs" }) |f| gpa.free(@field(t, f));
+            }
+
+            /// The prototypes as a sink sees them. The caller frees `descs` and `attrs`.
+            pub fn describe(t: *const @This(), gpa: Allocator) Allocator.Error!struct { descs: []ProtoDesc, attrs: []AttrDesc } {
+                const attrs = try gpa.alloc(AttrDesc, t.attrs.len);
+                errdefer gpa.free(attrs);
+                for (t.attrs, attrs) |a, *d| d.* = .{ .code = a.code, .name = strOf(a.name), .value = strOf(a.value) };
+                const descs = try gpa.alloc(ProtoDesc, t.protos.len);
+                for (t.protos, descs) |p, *d| d.* = .{ .kind = p.kind, .parent = p.parent, .name = strOf(p.name), .arg = strOf(p.arg), .attrs = attrs[p.attr_off..][0..p.attr_len] };
+                return .{ .descs = descs, .attrs = attrs };
+            }
+        };
+
+        const Builder = if (html) struct {
+            html: std.ArrayList(u8) = .empty,
+            refs: std.ArrayList(u32) = .empty,
+            nrefs: u32 = 0,
+            holes: std.ArrayList(Hole) = .empty,
+            handlers: std.ArrayList(Handler) = .empty,
+            acts: std.ArrayList(F) = .empty,
+            slots: std.ArrayList(Slot) = .empty,
+            subs: std.ArrayList(Sub) = .empty,
+            path: std.ArrayList(u32) = .empty,
+        } else struct {
+            protos: std.ArrayList(Proto) = .empty,
+            attrs: std.ArrayList(Attr) = .empty,
+            holes: std.ArrayList(Hole) = .empty,
+            handlers: std.ArrayList(Handler) = .empty,
+            acts: std.ArrayList(F) = .empty,
+            slots: std.ArrayList(Slot) = .empty,
+            subs: std.ArrayList(Sub) = .empty,
+        };
+
+        // HTML: DOM nodes so far in a child list, and whether the last one is static
+        // text. Tree: the parent prototype of the child list.
+        const Walk = if (html) struct { n: u32 = 0, text: bool = false } else struct { parent: u32 };
+
+        gpa: Allocator,
+        ops: []const Op,
+        gates: []const F,
+        /// Adds a finished template and gives its index.
+        sink: *anyopaque,
+        add: *const fn (*anyopaque, Template) Allocator.Error!u32,
+        /// Tree: a stub `S` ("") for prototypes without a name.
+        empty: if (html) void else *const S,
+
+        const Self = @This();
+
+        /// Compile the one root node of `ops`. Child templates are added first.
+        /// The tree output also takes `empty`, a stub `S` ("").
+        pub const compile = if (html) compileHtml else compileTree;
+
+        fn compileHtml(gpa: Allocator, ops: []const Op, gates: []const F, sink: *anyopaque, add: *const fn (*anyopaque, Template) Allocator.Error!u32) Allocator.Error!u32 {
+            var c = Self{ .gpa = gpa, .ops = ops, .gates = gates, .sink = sink, .add = add, .empty = {} };
+            var p: usize = 0;
+            return c.template(&p);
+        }
+
+        fn compileTree(gpa: Allocator, ops: []const Op, gates: []const F, empty: *const S, sink: *anyopaque, add: *const fn (*anyopaque, Template) Allocator.Error!u32) Allocator.Error!u32 {
+            var c = Self{ .gpa = gpa, .ops = ops, .gates = gates, .sink = sink, .add = add, .empty = empty };
+            var p: usize = 0;
+            return c.template(&p);
+        }
+
+        fn str(c: *Self, i: usize, comptime field: []const u8) []const u8 {
+            return strOf(&@field(c.ops[i], field));
+        }
+
+        // One template from the node at `p.*`.
+        fn template(c: *Self, p: *usize) Allocator.Error!u32 {
+            if (!html) return c.treeTemplate(p);
+            const gpa = c.gpa;
+            var b = Builder{};
+            defer b.path.deinit(gpa);
+            var w = Walk{};
+            try c.node(&b, &w, p);
+            // A template has at least one top-level node, so a block always has a DOM range.
+            const count = if (w.n == 0) blk: {
+                try b.html.appendSlice(gpa, ANCHOR);
+                break :blk 1;
+            } else w.n;
+            const first = try c.refOf(&b, &.{0});
+            const last = try c.refOf(&b, &.{count - 1});
+            var lead: u32 = 0;
+            for (b.slots.items, 0..) |sl, i| {
+                if (pathIs(b.refs.items, sl.ref, &.{0})) {
+                    lead = @intCast(i + 1);
+                    break;
+                }
+            }
+            return c.add(c.sink, .{
+                .html = try b.html.toOwnedSlice(gpa),
+                .refs = try b.refs.toOwnedSlice(gpa),
+                .nrefs = b.nrefs,
+                .first = first,
+                .last = last,
+                .lead = lead,
+                .holes = try b.holes.toOwnedSlice(gpa),
+                .handlers = try b.handlers.toOwnedSlice(gpa),
+                .acts = try b.acts.toOwnedSlice(gpa),
+                .slots = try b.slots.toOwnedSlice(gpa),
+                .subs = try b.subs.toOwnedSlice(gpa),
+            });
+        }
+
+        fn treeTemplate(c: *Self, p: *usize) Allocator.Error!u32 {
+            const gpa = c.gpa;
+            var b = Builder{};
+            var w = Walk{ .parent = NONE };
+            try c.node(&b, &w, p);
+            if (b.protos.items.len == 0) try b.protos.append(gpa, .{ .kind = .anchor, .parent = NONE, .name = c.empty, .arg = c.empty });
+            var first: u32 = NONE;
+            var last: u32 = 0;
+            for (b.protos.items, 0..) |pr, k| {
+                if (pr.parent != NONE) continue;
+                if (first == NONE) first = @intCast(k);
+                last = @intCast(k);
+            }
+            var lead: u32 = 0;
+            for (b.slots.items, 0..) |sl, k| {
+                if (sl.ref == first) {
+                    lead = @intCast(k + 1);
+                    break;
+                }
+            }
+            return c.add(c.sink, .{
+                .protos = try b.protos.toOwnedSlice(gpa),
+                .attrs = try b.attrs.toOwnedSlice(gpa),
+                .first = first,
+                .last = last,
+                .lead = lead,
+                .holes = try b.holes.toOwnedSlice(gpa),
+                .handlers = try b.handlers.toOwnedSlice(gpa),
+                .acts = try b.acts.toOwnedSlice(gpa),
+                .slots = try b.slots.toOwnedSlice(gpa),
+                .subs = try b.subs.toOwnedSlice(gpa),
+            });
+        }
+
+        // HTML: the ref of the node at `path`. One ref for each node.
+        fn refOf(c: *Self, b: *Builder, path: []const u32) Allocator.Error!u32 {
+            var at: usize = 0;
+            var r: u32 = 0;
+            while (at < b.refs.items.len) : (r += 1) {
+                const len = b.refs.items[at];
+                if (std.mem.eql(u32, b.refs.items[at + 1 .. at + 1 + len], path)) return r;
+                at += 1 + len;
+            }
+            try b.refs.append(c.gpa, @intCast(path.len));
+            try b.refs.appendSlice(c.gpa, path);
+            b.nrefs += 1;
+            return b.nrefs - 1;
+        }
+
+        fn pathIs(refs: []const u32, ref: u32, path: []const u32) bool {
+            var at: usize = 0;
+            var r: u32 = 0;
+            while (r < ref) : (r += 1) at += 1 + refs[at];
+            return std.mem.eql(u32, refs[at + 1 .. at + 1 + refs[at]], path);
+        }
+
+        // HTML: the ref of the next node of the current child list.
+        fn here(c: *Self, b: *Builder, w: *const Walk) Allocator.Error!u32 {
+            try b.path.append(c.gpa, w.n);
+            defer _ = b.path.pop();
+            return c.refOf(b, b.path.items);
+        }
+
+        // Tree: a new prototype.
+        fn proto(c: *Self, b: *Builder, pr: Proto) Allocator.Error!u32 {
+            try b.protos.append(c.gpa, pr);
+            return @intCast(b.protos.items.len - 1);
+        }
+
+        // HTML: skip the node at `p.*` (the children of a void element).
+        fn skip(c: *Self, p: *usize) void {
+            const o = &c.ops[p.*];
+            p.* += 1;
+            switch (o.code) {
+                EL => {
+                    while (p.* < c.ops.len and c.ops[p.*].code >= STATIC) p.* += 1;
+                    for (0..o.n) |_| c.skip(p);
+                },
+                EACH, EACH_SEL, SHOW, KEYED => c.skip(p),
+                else => {},
+            }
+        }
+
+        fn node(c: *Self, b: *Builder, w: *Walk, p: *usize) Allocator.Error!void {
+            const gpa = c.gpa;
+            const i = p.*;
+            const o = &c.ops[i];
+            p.* += 1;
+            // Without the gate engine a gate is transparent: its child takes its place.
+            if (!use_gates and o.code == EACH_SEL and o.n >= GATE_N) return c.node(b, w, p);
+            switch (o.code) {
+                // HTML: the parser joins adjacent static text into one node. Empty text gives no node.
+                TEXT => {
+                    const t = c.str(i, "a");
+                    if (t.len == 0) return;
+                    if (html) {
+                        try escape(gpa, &b.html, t, false);
+                        if (!w.text) w.n += 1;
+                        w.text = true;
+                    } else {
+                        _ = try c.proto(b, .{ .kind = .text, .parent = w.parent, .name = &o.a, .arg = c.empty });
+                    }
+                },
+                // HTML: a text hole is a comment in the template; the host puts a text node in
+                // its place. Tree: a text node with a text cell.
+                TEXT_OF => {
+                    if (html) {
+                        const r = try c.here(b, w);
+                        try b.html.appendSlice(gpa, ANCHOR);
+                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text });
+                        w.* = .{ .n = w.n + 1 };
+                    } else {
+                        const r = try c.proto(b, .{ .kind = .hole_text, .parent = w.parent, .name = c.empty, .arg = c.empty });
+                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text, .attr = NONE });
+                    }
+                },
+                EL => {
+                    try c.element(b, w, i, p);
+                    if (html) w.* = .{ .n = w.n + 1 };
+                },
+                EACH, EACH_SEL, SHOW, KEYED, SWITCH => {
+                    const r = if (html) r: {
+                        const r = try c.here(b, w);
+                        try b.html.appendSlice(gpa, ANCHOR);
+                        break :r r;
+                    } else try c.proto(b, .{ .kind = .anchor, .parent = w.parent, .name = c.empty, .arg = c.empty });
+                    if (use_gates and o.code == EACH_SEL and o.n >= GATE_N) {
+                        if (o.n - GATE_N >= c.gates.len) return error.OutOfMemory; // malformed: the host traps on it
+                        const diff = c.gates[o.n - GATE_N];
+                        // A gate and the each after it are one gated each slot; a gate before
+                        // any other node is a gated part with its own child template.
+                        if (p.* < c.ops.len and c.ops[p.*].code == EACH) {
+                            const e = &c.ops[p.*];
+                            p.* += 1;
+                            const child = try c.template(p);
+                            try b.slots.append(gpa, .{ .kind = SLOT_EACH, .ref = r, .text = e.text, .keys = e.keys, .child = child, .key = &e.a, .branch = e.branch, .diff = diff, .gated = true });
+                        } else {
+                            const child = try c.template(p);
+                            try b.slots.append(gpa, .{ .kind = SLOT_GATE, .ref = r, .text = o.text, .keys = o.keys, .child = child, .key = &o.a, .branch = o.branch, .diff = diff, .gated = true });
+                        }
+                        if (html) w.* = .{ .n = w.n + 1 };
+                        return;
+                    }
+                    const kind: u8 = switch (o.code) {
+                        EACH => SLOT_EACH,
+                        EACH_SEL => if (o.n == 1) SLOT_EACH_DEPS else SLOT_EACH_SEL,
+                        SHOW => SLOT_SHOW,
+                        KEYED => SLOT_KEYED,
+                        else => SLOT_SWITCH,
+                    };
+                    const child = if (o.code == SWITCH) 0 else try c.template(p);
+                    try b.slots.append(gpa, .{ .kind = kind, .ref = r, .text = o.text, .keys = o.keys, .child = child, .key = &o.a, .branch = o.branch, .diff = o.branch });
+                    if (html) w.* = .{ .n = w.n + 1 };
+                },
+                // HTML: a subscription is not a DOM node. Tree: a zero-size node, so it has a
+                // place in document order.
+                SUB => if (html) {
+                    try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act });
+                } else {
+                    const r = try c.proto(b, .{ .kind = .sub, .parent = w.parent, .name = &o.a, .arg = &o.b });
+                    try b.subs.append(gpa, .{ .ref = r, .kind = &o.a, .arg = &o.b, .act = o.act });
+                },
+                else => {},
+            }
+        }
+
+        // The element: HTML, the open tag with static attributes, holes and handlers, the
+        // children and the close tag; tree, the element with its attributes (op order),
+        // handlers and children.
+        fn element(c: *Self, b: *Builder, w: *const Walk, i: usize, p: *usize) Allocator.Error!void {
+            const gpa = c.gpa;
+            const tag = c.str(i, "a");
+            const start = p.*;
+            while (p.* < c.ops.len and c.ops[p.*].code >= STATIC) p.* += 1;
+            const attrs = .{ .start = start, .end = p.* };
+            // HTML: an element without holes or handlers needs no ref.
+            var dynamic = !html;
+            const r = if (html) r: {
+                try b.html.append(gpa, '<');
+                try b.html.appendSlice(gpa, tag);
+                for (attrs.start..attrs.end) |k| {
+                    const a = &c.ops[k];
+                    if (a.code == STATIC) {
+                        try b.html.append(gpa, ' ');
+                        try b.html.appendSlice(gpa, c.str(k, "a"));
+                        try b.html.appendSlice(gpa, "=\"");
+                        try escape(gpa, &b.html, c.str(k, "b"), true);
+                        try b.html.append(gpa, '"');
+                    } else dynamic = true;
+                }
+                try b.html.append(gpa, '>');
+                break :r if (dynamic) try c.here(b, w) else 0;
+            } else try c.proto(b, .{ .kind = .element, .parent = w.parent, .name = &c.ops[i].a, .arg = c.empty, .attr_off = @intCast(b.attrs.items.len) });
+            if (dynamic) {
+                if (html) {
+                    // Style holes go last, so the style holes of an element are one group.
+                    for ([_]bool{ false, true }) |style| {
+                        for (attrs.start..attrs.end) |k| {
+                            const a = &c.ops[k];
+                            const kind: u8 = switch (a.code) {
+                                ATTR => HOLE_ATTR,
+                                PROP => HOLE_PROP,
+                                BOOL => HOLE_BOOL,
+                                STYLE => HOLE_STYLE,
+                                else => continue,
+                            };
+                            if ((kind == HOLE_STYLE) != style) continue;
+                            try b.holes.append(gpa, .{ .kind = kind, .ref = r, .name = &a.a, .f = a.text });
+                        }
+                    }
+                } else {
+                    // Attributes in op order; each hole knows its attribute index.
+                    var nattrs: u32 = 0;
+                    for (attrs.start..attrs.end) |k| {
+                        const a = &c.ops[k];
+                        if (a.code == MISPLACED) {
+                            if (misplaced) |f| f(c.str(k, "a"), c.str(k, "b"));
+                            continue;
+                        } else if (a.code == STATIC) {
+                            try b.attrs.append(gpa, .{ .code = STATIC, .name = &a.a, .value = &a.b, .hole = NONE });
+                        } else if (holeKind(a.code)) |hk| {
+                            try b.attrs.append(gpa, .{ .code = a.code, .name = &a.a, .value = c.empty, .hole = @intCast(b.holes.items.len) });
+                            try b.holes.append(gpa, .{ .kind = hk, .ref = r, .name = &a.a, .f = a.text, .attr = nattrs });
+                        } else continue;
+                        nattrs += 1;
+                    }
+                    b.protos.items[r].attr_len = nattrs;
+                }
+                // Handlers of one event are one handler, at the place of its first one.
+                for (attrs.start..attrs.end) |k| {
+                    if (!isAct(c.ops[k].code)) continue;
+                    const event = c.str(k, "a");
+                    const seen = for (attrs.start..k) |j| {
+                        if (isAct(c.ops[j].code) and std.mem.eql(u8, c.str(j, "a"), event)) break true;
+                    } else false;
+                    if (seen) continue;
+                    var h = Handler{ .ref = r, .event = &c.ops[k].a, .off = @intCast(b.acts.items.len), .len = 0, .mode = 0 };
+                    var all: u8 = MODE_UP | MODE_QUIET | MODE_SHAPE;
+                    for (k..attrs.end) |j| {
+                        if (!isAct(c.ops[j].code) or !std.mem.eql(u8, c.str(j, "a"), event)) continue;
+                        try b.acts.append(gpa, c.ops[j].act);
+                        h.len += 1;
+                        const m = modeOf(c.ops[j].code);
+                        h.mode |= m & MODE_UP;
+                        all &= m;
+                    }
+                    // Quiet (shape) only when all are quiet (shape) and all have the same origin (all up or none up).
+                    const one_origin = (all & MODE_UP) == (h.mode & MODE_UP);
+                    if (one_origin) h.mode |= all & (MODE_QUIET | MODE_SHAPE);
+                    try b.handlers.append(gpa, h);
+                }
+            }
+            const n = c.ops[i].n;
+            if (!html) {
+                // Tree: void tags keep their children (`View.render` prints them).
+                var cw = Walk{ .parent = r };
+                for (0..n) |_| {
+                    if (p.* >= c.ops.len) return error.OutOfMemory; // malformed: the host traps on it
+                    try c.node(b, &cw, p);
+                }
+                return;
+            }
+            if (isVoid(tag)) {
+                for (0..n) |_| c.skip(p);
+                return;
+            }
+            try b.path.append(gpa, w.n);
+            var cw = Walk{};
+            for (0..n) |_| try c.node(b, &cw, p);
+            _ = b.path.pop();
+            try b.html.appendSlice(gpa, "</");
+            try b.html.appendSlice(gpa, tag);
+            try b.html.append(gpa, '>');
+        }
+
+        fn isAct(code: u8) bool {
+            return code >= ON and code <= ON + (MODE_UP | MODE_QUIET | MODE_SHAPE);
+        }
+    };
+}
+
+/// Escape text as Html.escape_text does, and `"` too for an attribute value.
+fn escape(gpa: Allocator, out: *std.ArrayList(u8), t: []const u8, attr: bool) Allocator.Error!void {
+    for (t) |ch| {
+        switch (ch) {
+            '&' => try out.appendSlice(gpa, "&amp;"),
+            '<' => try out.appendSlice(gpa, "&lt;"),
+            '>' => try out.appendSlice(gpa, "&gt;"),
+            '"' => if (attr) try out.appendSlice(gpa, "&quot;") else try out.append(gpa, ch),
+            else => try out.append(gpa, ch),
+        }
+    }
+}
+
+test {
+    _ = @import("compile_html_test.zig");
+    _ = @import("compile_tree_test.zig");
+}

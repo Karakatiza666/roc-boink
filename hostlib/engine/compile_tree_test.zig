@@ -1,0 +1,173 @@
+//! Tests of the node prototype (desktop engine) output of the shared template compiler (compile.zig), moved from platforms/desktop/host/engine/compile.zig.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const compile = @import("compile.zig");
+const Compiler = compile.Compiler;
+const EL = compile.EL;
+const TEXT = compile.TEXT;
+const TEXT_OF = compile.TEXT_OF;
+const EACH = compile.EACH;
+const SHOW = compile.SHOW;
+const SUB = compile.SUB;
+const EACH_SEL = compile.EACH_SEL;
+const STATIC = compile.STATIC;
+const ATTR = compile.ATTR;
+const STYLE = compile.STYLE;
+const ON = compile.ON;
+const ON_AT = compile.ON_AT;
+const ON_SHAPE = compile.ON_SHAPE;
+const MISPLACED = compile.MISPLACED;
+const HOLE_STYLE = compile.HOLE_STYLE;
+const SLOT_EACH = compile.SLOT_EACH;
+const SLOT_GATE = compile.SLOT_GATE;
+const GATE_N = compile.GATE_N;
+const MODE_QUIET = compile.MODE_QUIET;
+const MODE_SHAPE = compile.MODE_SHAPE;
+const NONE = compile.NONE;
+const ProtoKind = compile.ProtoKind;
+
+// ---------------------------------------------------------------------------
+// Tests, on the build machine. A function is a number here.
+// ---------------------------------------------------------------------------
+
+const tt = std.testing;
+const TS = struct { s: []const u8 };
+const TOp = struct { code: u8, n: u32 = 0, a: TS = .{ .s = "" }, b: TS = .{ .s = "" }, text: u32 = 0, keys: u32 = 0, act: u32 = 0, branch: u32 = 0 };
+/// The gates of the test ops: gate k is the number 70 + k.
+const TGATES = [_]u32{ 70, 71 };
+fn tstr(s: *const TS) []const u8 {
+    return s.s;
+}
+const C = Compiler(TOp, TS, u32, tstr, .{ .output = .tree });
+const EMPTY = TS{ .s = "" };
+
+const Out = struct {
+    list: std.ArrayList(C.Template) = .empty,
+    fn add(ctx: *anyopaque, tm: C.Template) Allocator.Error!u32 {
+        const o: *Out = @ptrCast(@alignCast(ctx));
+        try o.list.append(tt.allocator, tm);
+        return @intCast(o.list.items.len - 1);
+    }
+    fn deinit(o: *Out) void {
+        for (o.list.items) |*tm| tm.deinit(tt.allocator);
+        o.list.deinit(tt.allocator);
+    }
+};
+
+fn el(tag: []const u8, n: u32) TOp {
+    return .{ .code = EL, .a = .{ .s = tag }, .n = n };
+}
+fn op(code: u8, a: []const u8, b: []const u8, f: u32) TOp {
+    return .{ .code = code, .a = .{ .s = a }, .b = .{ .s = b }, .text = f, .keys = f, .act = f, .branch = f };
+}
+
+fn run(out: *Out, ops: []const TOp) !u32 {
+    return C.compile(tt.allocator, ops, &TGATES, &EMPTY, out, Out.add);
+}
+
+test "prototypes in pre-order; attributes in op order; a text hole is a node" {
+    var out = Out{};
+    defer out.deinit();
+    const r = try run(&out, &.{ el("p", 4), op(STATIC, "class", "a", 0), op(STYLE, "color", "", 5), op(ATTR, "title", "", 6), op(TEXT, "x", "", 0), op(TEXT, "", "", 0), op(TEXT_OF, "", "", 7), el("b", 0) });
+    const tm = out.list.items[r];
+    try tt.expectEqual(@as(usize, 4), tm.protos.len);
+    try tt.expectEqual(ProtoKind.element, tm.protos[0].kind);
+    try tt.expectEqual(NONE, tm.protos[0].parent);
+    try tt.expectEqual(ProtoKind.text, tm.protos[1].kind);
+    try tt.expectEqual(ProtoKind.hole_text, tm.protos[2].kind);
+    try tt.expectEqual(@as(u32, 0), tm.protos[3].parent);
+    try tt.expectEqual(@as(u32, 3), tm.protos[0].attr_len);
+    try tt.expectEqual(STATIC, tm.attrs[0].code);
+    try tt.expectEqual(STYLE, tm.attrs[1].code);
+    try tt.expectEqual(@as(usize, 3), tm.holes.len);
+    try tt.expectEqual(@as(u32, 1), tm.holes[0].attr);
+    try tt.expectEqual(HOLE_STYLE, tm.holes[0].kind);
+    try tt.expectEqual(@as(u32, 2), tm.holes[1].attr);
+    try tt.expectEqual(@as(u32, 2), tm.holes[2].ref);
+    try tt.expectEqual(NONE, tm.holes[2].attr);
+    try tt.expectEqual(@as(u32, 0), tm.first);
+    try tt.expectEqual(@as(u32, 0), tm.last);
+}
+
+test "a template without nodes gets one anchor" {
+    var out = Out{};
+    defer out.deinit();
+    const r = try run(&out, &.{op(TEXT, "", "", 0)});
+    const tm = out.list.items[r];
+    try tt.expectEqual(@as(usize, 1), tm.protos.len);
+    try tt.expectEqual(ProtoKind.anchor, tm.protos[0].kind);
+}
+
+test "each: an anchor slot with the item as a child template; a lead slot" {
+    var out = Out{};
+    defer out.deinit();
+    const r = try run(&out, &.{ el("column", 1), op(EACH, "", "", 3), el("row", 1), op(TEXT_OF, "", "", 4) });
+    const tm = out.list.items[r];
+    try tt.expectEqual(@as(usize, 2), out.list.items.len);
+    try tt.expectEqual(ProtoKind.anchor, tm.protos[1].kind);
+    try tt.expectEqual(@as(u32, 1), tm.slots[0].ref);
+    try tt.expectEqual(@as(u32, 0), tm.slots[0].child);
+    try tt.expectEqual(@as(u32, 0), tm.lead);
+    const top = try run(&out, &.{ op(SHOW, "", "", 1), el("b", 0) });
+    try tt.expectEqual(@as(u32, 1), out.list.items[top].lead);
+}
+
+test "subscriptions are zero-size nodes; handlers of one event are one handler" {
+    var out = Out{};
+    defer out.deinit();
+    const r = try run(&out, &.{ el("text_input", 1), op(ON_AT, "input", "", 1), op(ON, "keydown", "", 2), op(ON_SHAPE, "submit", "", 3), op(ON, "keydown", "", 4), op(SUB, "task", "load k", 9) });
+    const tm = out.list.items[r];
+    try tt.expectEqual(@as(usize, 2), tm.protos.len);
+    try tt.expectEqual(ProtoKind.sub, tm.protos[1].kind);
+    try tt.expectEqual(@as(u32, 1), tm.subs[0].ref);
+    try tt.expectEqualStrings("load k", tm.subs[0].arg.s);
+    try tt.expectEqual(@as(usize, 3), tm.handlers.len);
+    try tt.expectEqual(MODE_QUIET, tm.handlers[0].mode);
+    try tt.expectEqualSlices(u32, &.{ 2, 4 }, tm.acts[tm.handlers[1].off..][0..tm.handlers[1].len]);
+    try tt.expectEqual(MODE_SHAPE, tm.handlers[2].mode);
+    try tt.expectEqual(@as(u32, 0), tm.protos[0].attr_len);
+}
+
+test "a gate before an each makes it a gated each slot; before another node, a gated part" {
+    var out = Out{};
+    defer out.deinit();
+    var gate = op(EACH_SEL, "", "", 0);
+    gate.n = GATE_N;
+    var gate2 = gate;
+    gate2.n = GATE_N + 1;
+    const r = try run(&out, &.{ el("column", 3), gate, op(EACH, "", "", 3), el("row", 0), gate2, el("p", 1), op(TEXT_OF, "", "", 4), op(EACH, "", "", 5), el("b", 0) });
+    const tm = out.list.items[r];
+    try tt.expectEqual(@as(usize, 3), tm.slots.len);
+    try tt.expectEqual(SLOT_EACH, tm.slots[0].kind);
+    try tt.expect(tm.slots[0].gated);
+    try tt.expectEqual(@as(u32, 70), tm.slots[0].diff);
+    try tt.expectEqual(@as(u32, 3), tm.slots[0].keys);
+    try tt.expectEqual(SLOT_GATE, tm.slots[1].kind);
+    try tt.expect(tm.slots[1].gated);
+    try tt.expectEqual(@as(u32, 71), tm.slots[1].diff);
+    try tt.expectEqual(@as(usize, 1), out.list.items[tm.slots[1].child].holes.len);
+    try tt.expectEqual(SLOT_EACH, tm.slots[2].kind);
+    try tt.expect(!tm.slots[2].gated);
+    // Anchors: the column, then one anchor for each slot.
+    try tt.expectEqual(@as(usize, 4), tm.protos.len);
+}
+
+var t_misplaced: [64]u8 = undefined;
+var t_misplaced_len: usize = 0;
+fn tMisplaced(event: []const u8, what: []const u8) void {
+    const s = std.fmt.bufPrint(&t_misplaced, "{s} {s}", .{ what, event }) catch unreachable;
+    t_misplaced_len = s.len;
+}
+
+test "an item action outside its list is no attribute; the host hook is told" {
+    var out = Out{};
+    defer out.deinit();
+    compile.misplaced = &tMisplaced;
+    defer compile.misplaced = null;
+    const r = try run(&out, &.{ el("button", 0), op(MISPLACED, "click", "remove_if", 0), op(ON, "click", "", 2) });
+    const tm = out.list.items[r];
+    try tt.expectEqualStrings("remove_if click", t_misplaced[0..t_misplaced_len]);
+    try tt.expectEqual(@as(u32, 0), tm.protos[0].attr_len);
+    try tt.expectEqual(@as(usize, 1), tm.handlers.len);
+}

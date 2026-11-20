@@ -161,18 +161,9 @@ pub fn build(b: *std.Build) void {
     const native = b.graph.host;
     const hostlib_native = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = native });
     hostlib_native.addImport("build_options", options_live.createModule());
-    const keyed_test = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/shpadoinkle/host/keyed.zig"),
-        .target = native,
-        .imports = &.{.{ .name = "hostlib", .module = hostlib_native }},
-    }) });
-    const compile_test = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/shpadoinkle/host/compile.zig"),
-        .target = native,
-    }) });
-    test_step.dependOn(&b.addRunArtifact(compile_test).step);
+    // hostlib's tests include the shared engine's (hostlib/engine/: the template compiler
+    // with both outputs, the keyed plan, the LIS).
     const hostlib_test = b.addTest(.{ .root_module = hostlib_native });
-    test_step.dependOn(&b.addRunArtifact(keyed_test).step);
     test_step.dependOn(&b.addRunArtifact(hostlib_test).step);
     const harness = b.addSystemCommand(&.{ "node", "--test", "tests/check_*.mjs" });
     harness.setCwd(b.path("reference/joy"));
@@ -483,11 +474,13 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     // The host is compiled once into an object; each app is only linked (`zig cc`).
     const engine_step = b.step("desktop-test-engine", "Engine fork, tree sink, render law, scripted events: unit tests and the app scripts at --opt speed and dev");
     var engine_last: *std.Build.Step = engine_step;
-    for ([_][]const u8{ "engine/compile.zig", "engine/keyed.zig", "props.zig", "tree.zig" }) |f| {
-        const t = b.addRunArtifact(b.addTest(.{ .name = b.fmt("engine-unit-{s}", .{std.fs.path.stem(f)}), .root_module = b.createModule(.{
-            .root_source_file = b.path(b.fmt("platforms/desktop/host/{s}", .{f})),
+    // The shared engine's tests (hostlib/engine/: compile, keyed, LIS), then the tree's.
+    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/desktop/host/props.zig", "platforms/desktop/host/tree.zig" }) |f| {
+        const t = b.addRunArtifact(b.addTest(.{ .name = if (std.mem.startsWith(u8, f, "hostlib/")) "engine-unit-shared" else b.fmt("engine-unit-{s}", .{std.fs.path.stem(f)}), .root_module = b.createModule(.{
+            .root_source_file = b.path(f),
             .target = target,
             .optimize = desktop_optimize,
+            .imports = &.{.{ .name = "shp_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }},
         }) }));
         t.has_side_effects = true;
         if (engine_last != engine_step) t.step.dependOn(engine_last);
@@ -621,8 +614,12 @@ fn addDesktopRelease(b: *std.Build, desktop: bool, target: std.Build.ResolvedTar
 
 /// Phase 13: the desktop host's WebSockets (`ws.zig`, `transport.zig`) import the
 /// `tls_records` package (a path dependency, never fetched).
+/// The modules every desktop host build imports: the TLS record layer and the engine
+/// shared with the block host (hostlib/engine/, as module `shp_engine`; the target and
+/// optimize mode are the host's).
 fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("tls_records", b.dependency("tls_records", .{}).module("tls_records"));
+    m.addImport("shp_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
 }
 
 fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {

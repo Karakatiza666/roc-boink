@@ -1098,9 +1098,10 @@ for upstream in `tls-options.md` Appendix A.
 
 ### 6.10 The tree, the walk and the dispatch
 
-The engine is a fork of the block host's engine (`platforms/shpadoinkle/host/host.zig`, `compile.zig`,
-`keyed.zig`) for 64-bit, with its 11 DOM op call sites replaced by a `TreeSink`. Extraction into a shared
-`hostlib/engine/` comes later, behind the full web suite.
+The engine is the block host's engine, shared by both hosts in `hostlib/engine/` (`engine.zig`,
+`compile.zig`, `keyed.zig`, `lis.zig`; phase 18, implementation notes "Phase 18 (part 3): shared
+engine"). The desktop instantiates it for 64-bit with its output going to a `TreeSink` instead of the
+DOM op stream, and its templates compiled to node prototypes instead of HTML.
 
 | Sink call | Tree |
 |---|---|
@@ -1329,7 +1330,7 @@ The step names as `build.zig` has them (refreshed in batch 3A; the design round'
 | `desktop-smoke` | No DVUI: build `examples/desktop/counter.roc`, link a host that calls `roc_init` and `roc_view` and prints the op list; compare with the expected list |
 | `desktop-test-fiber` | Fibers, guard, canary and the generic spawn ABI: unit tests and the fiber test platform |
 | `desktop-test-net` | Completion queue, HTTP(S), WebSockets, stdio: unit tests and wire tests against local servers (`python3`, `openssl`); `-Ddesktop-tsan` adds the TSan wire build |
-| `desktop-test-engine` | No DVUI: the engine fork, the tree sink, the render law, scripted events (`tests/desktop/scripts/<app>.txt`) at `--opt=speed` and `dev` |
+| `desktop-test-engine` | No DVUI: the shared engine's unit tests (`hostlib/engine/`), the tree sink, the render law, scripted events (`tests/desktop/scripts/<app>.txt`) at `--opt=speed` and `dev` |
 | `desktop-test-sched` | The scheduler in the simulation host: `tests/desktop/sched/<app>.txt` against `<app>.expected` at seed 0, the same steps at seeds 1 to 20; the `--shp-test` runner tests |
 | `desktop-test-real` | The real host (wall clock, HTTP pool, stdio threads) against the local servers (`tests/desktop/real/run.sh`) |
 | `desktop-hello` | DVUI on its testing backend: two frames and a click (`-Ddesktop`) |
@@ -1649,7 +1650,8 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
 - Status: the `Io` part, the `"task"` subscriptions and the `Html` task handlers and task nodes are done
   (implementation notes, "Phase 18 (part): Html task handlers"), and so are `pf.Task` over JSPI tasks,
   `pf.WebSocket` over the browser's, and the rules R1, R12 and R13 on the web, R9 and R15 in part
-  (implementation notes, "Phase 18 (part 2): web Task, WebSocket"). Left: the engine extraction into `hostlib/engine/`.
+  (implementation notes, "Phase 18 (part 2): web Task, WebSocket"), and the engine is shared by both
+  hosts in `hostlib/engine/` (implementation notes, "Phase 18 (part 3): shared engine"). Phase 18 is done.
 
 ---
 
@@ -3697,3 +3699,74 @@ Core and the desktop are unchanged.
   starter word in `roc_task` and the WROTE effect (about 250 B). `roc_spawn`, `roc_take` and the
   `Task`/`WebSocket` Roc code link only into apps that import them. `runtime.js` grows by about
   12.5 KB of source (unminified): the task tree, the WebSocket runtime and the rules.
+
+### Phase 18 (part 3): shared engine
+
+The desktop engine was a fork of the block host's (phase 7). Now both hosts build one source,
+`hostlib/engine/`, behind comptime parameters, with no change in the web hosts' code size.
+
+- **Files.** New `hostlib/engine/`: `engine.zig` (`Engine(H)`: templates and switch branches,
+  blocks and handles, the env, mount, refresh, keyed reconcile, gates with the wide gate, the
+  hints, the debug check with its broken-promise lines, `runActs` (dispatch), `writeFrom`,
+  `refreshAll`), `compile.zig` (one compiler, `Options.output` `.html` or `.tree`, `gates`),
+  `keyed.zig` (moved from `platforms/shpadoinkle/host/`), `lis.zig` (moved from `hostlib/`;
+  `hostlib.lis` is still exported for the Joy host), `root.zig`, and the compiler tests
+  `compile_html_test.zig` and `compile_tree_test.zig` (the two hosts' tests, moved unchanged but
+  for imports and the `Compiler(...)` options). Deleted: `platforms/shpadoinkle/host/{compile,keyed}.zig`,
+  `platforms/desktop/host/engine/{compile,keyed,lis}.zig`. `platforms/shpadoinkle/host/host.zig`
+  keeps its effects, replies, JSPI tasks, the model before a gated write and the capture check, and
+  gives the engine its parameters (`Web`); `platforms/desktop/host/engine/engine.zig` is the desktop's
+  `Engine(Sink)` around the shared core (`Core`): the Roc ABI of `roc.zig`, the sink calls, R9's
+  `KEEP_BEFORE` and `GATE_OK`, the scheduler's API (task writes, anchors, envs, `on_free`), report
+  printing, misplaced item actions, `deinit`.
+- **Parameters** (the doc comment of `hostlib/engine/engine.zig`): the Roc types and helpers (the
+  model is a `usize` on wasm32 and a box natively), errors, options (`gates`, `debug`,
+  `check_default`, `style_groups`, `mount_writes_false`, the words of three broken-promise lines,
+  which differ between the hosts), output calls and hooks. The web hooks are `inline` and the
+  desktop ones that do nothing are empty, so neither host carries the other's code.
+- **Size: 0 B of code.** The rule that made it so: a hook gets the block index and reads
+  `blk`/`handleOf`/`firstNode`/`lastNode` itself, so the op stream's pushes stay in the order of the
+  old code (passing computed values moved loads before the `ops.op` call: +3 to +12 B in
+  `runHole`, `mountBlock`, `freeBlock`, `removeBlock`, `callDiff`). The handler grouping of the
+  compiler is written once inside the one `element` function (as a separate function, even
+  `inline`, LLVM laid it out differently: +5 B in `node`); `runActs` is `inline` (+3 B in the check
+  hosts' `runAct` otherwise). Checked per function on the host objects (code and data sections equal
+  in all four flavours), then on the apps. The objects themselves grow 2.3 to 3.0 KB: only the
+  linking metadata (longer symbol names), which the app link drops.
+
+  `--opt=size`, bytes; HEAD b563177, then this change; `.tmp/engine-x/sizes/{before,after}.txt`:
+
+  | App | check before | after | release before | after |
+  |---|---|---|---|---|
+  | counter | 79,076 | 79,075 | 53,034 | 53,033 |
+  | todomvc | 127,520 | 127,519 | 97,574 | 97,573 |
+  | gates (gates flavour) | 95,422 | 95,421 | 66,949 | 66,948 |
+  | counter on the gates flavour | 81,536 | 81,535 | 54,970 | 54,969 |
+  | todomvc on the gates flavour | 129,981 | 129,980 | 99,510 | 99,509 |
+  | structured | 170,926 | 170,925 | 142,051 | 142,050 |
+  | review | 167,496 | 167,495 | 136,070 | 136,069 |
+
+  Every one of the 29 web apps (and the two extra gates-flavour builds) is 1 B smaller on both
+  hosts: the code section, one LEB of a relocated constant; nothing else changed.
+- **Desktop behaviour.** The desktop now runs the web's code where they differed only in form:
+  `gateSkip` marks a skipped block also with `CHECK` off (it is only read by `verify`, which runs
+  only with `CHECK`), duplicate keys are checked inside `dbgKeys`, numbers in report lines come from
+  `numText`, a mount drops the keys before calling the watched hole of an `each_sel`, `writeFrom` is
+  `noinline`. No golden or script changed.
+- **Not shared:** the write paths around the engine (web: `keepBefore`/`dropBefore`, replies,
+  `roc_access`, task stacks; desktop: `KEEP_BEFORE`, task writes in two halves, `taskAnchor`,
+  `envOf`), the entry points (`start`, the `dispatch`/`fire` wrappers), the web's capture check and
+  the desktop's report printing and `deinit`. They read and write different state on each platform.
+- **Build.** The web hosts get the engine through `hostlib` (`lib.engine`). The desktop builds it
+  as module `shp_engine` (added in `addTls`, which every desktop host module calls; the target is the
+  host's); `desktop-test-engine` runs its tests as `engine-unit-shared`, then `props` and `tree`.
+  `zig build test` runs them in `hostlib`'s test (the separate `compile.zig` and `keyed.zig` test
+  binaries are gone).
+- **Lines.** Before: web `host.zig` 2,240, `compile.zig` 622, `keyed.zig` 175, `hostlib/lis.zig` 59;
+  desktop `engine.zig` 1,275, `compile.zig` 478, `keyed.zig` 176, `lis.zig` 60: 5,085. After:
+  `hostlib/engine/` 2,364 (of which tests 448), web `host.zig` 1,416, desktop `engine.zig` 505: 4,285
+  (-800; the engine logic, about 1,000 lines, is now in one place).
+- **Tests.** `zig build test` passes. The full `scripts/ci.sh` (`CI_TIMEOUT=600`) passes all 17 steps,
+  including `e2e-shp` and every desktop suite; `fmt` stays advisory, as before. Results are in
+  `.tmp/engine-x/ci.tsv`. The shared engine's unit tests are 29: HTML compiler 13, tree compiler 6,
+  keyed 6, LIS 4.

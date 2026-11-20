@@ -30,7 +30,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const props = @import("props.zig");
-const compile = @import("engine/compile.zig");
+const compile = @import("shp_engine").compile;
 
 pub const NONE = compile.NONE;
 

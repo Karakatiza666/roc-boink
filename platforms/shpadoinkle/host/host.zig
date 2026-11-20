@@ -1,17 +1,20 @@
 //! Block host for the Shpadoinkle platform (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 6 and 8.2).
 //! The view is lowered to ops (packages/core/Template.roc) and compiled
-//! one time into templates (compile.zig).
+//! one time into templates (hostlib/engine/compile.zig, HTML output).
 //! A block is one mounted template: node handles, one cell for each hole, and
 //! the child blocks of its slots. A handler writes the model in place. Then
 //! the host calls the holes of the dirty scopes again (rule 6.6) and writes
 //! only the cells that changed. JS applies the ops by node handle (www/runtime.js).
+//! The engine is the one the desktop host uses too (hostlib/engine/engine.zig);
+//! this file gives it its web parameters (`Web`: wasm32 Roc ABI, DOM op stream,
+//! style groups, the gate and check options) and has the rest of the block host:
+//! effects, replies, tasks over JSPI, the model before a gated write, the capture check.
 
 const std = @import("std");
 const abi = @import("roc_platform_abi.zig");
 const lib = @import("hostlib");
 const ops = @import("ops.zig");
-const keyed = @import("keyed.zig");
-const compile = @import("compile.zig");
+const compile = lib.engine.compile;
 /// The debug check of the conventions (docs 6.7). False in the release host.
 const DEBUG = @import("shp_options").debug;
 /// The gate engine (`Lift.each_eq`, `focus_eq`): only in the gates hosts (platforms/shpadoinkle/
@@ -41,9 +44,8 @@ const Op = mem.ListElem(@FieldType(RocTemplate, "ops"));
 const KeyList = @typeInfo(@TypeOf(abi.roc_drop_keys)).@"fn".param_types[0].?;
 // The one argument of a boxed hole, handler or subscription (Template.Call), and of all replies.
 const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
-// The argument of a gate (Template.Pair) and its result.
+// The argument of a gate (Template.Pair).
 const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
-const BoolList = abi.RocListWith(bool, false);
 const ReplyArg = abi.__AnonStruct_b8e8ab7c4654697;
 // Experimental direct-style task (docs 5.3): the reply argument, and the response of a wait.
 const TaskArg = abi.__AnonStruct_64f74e7884c6c089;
@@ -82,215 +84,199 @@ comptime {
     if (mem.ListElem(KeyList) != RocStr) @compileError("keys are not a List(Str)");
 }
 
+const host_ = @This();
+const NONE: u32 = 0xFFFF_FFFF;
 const HOLE_TEXT = compile.HOLE_TEXT;
 const HOLE_ATTR = compile.HOLE_ATTR;
 const HOLE_PROP = compile.HOLE_PROP;
-const HOLE_BOOL = compile.HOLE_BOOL;
-const HOLE_STYLE = compile.HOLE_STYLE;
-const SLOT_EACH = compile.SLOT_EACH;
-const SLOT_SHOW = compile.SLOT_SHOW;
-const SLOT_SWITCH = compile.SLOT_SWITCH;
-const SLOT_KEYED = compile.SLOT_KEYED;
-const SLOT_EACH_SEL = compile.SLOT_EACH_SEL;
-const SLOT_EACH_DEPS = compile.SLOT_EACH_DEPS;
-const SLOT_GATE = compile.SLOT_GATE;
-
-const NONE: u32 = 0xFFFF_FFFF;
 
 inline fn slice(s: *const RocStr) []const u8 {
     const sp = mem.strAt(@intFromPtr(s));
     return @as([*]const u8, @ptrFromInt(sp.p))[0..sp.l];
 }
 
-fn strOf(s: *const RocStr) []const u8 {
-    return slice(s);
-}
-const Compiler = compile.Compiler(Op, RocStr, Callable, strOf, GATES);
-const Tmpl = Compiler.Template;
-const Hole = Compiler.Hole;
-const Slot = Compiler.Slot;
-
 // ---------------------------------------------------------------------------
-// Templates. The Roc op lists are kept for the whole run, so the names in
-// the templates stay valid.
+// The engine (hostlib/engine/engine.zig: templates, blocks, mount, refresh,
+// keyed reconcile, gates, the debug check, dispatch), with its output as the DOM
+// op stream that JS applies by node handle (ops.zig, www/runtime.js).
 // ---------------------------------------------------------------------------
 
-const TInfo = struct {
-    t: *const Tmpl,
-    sent: bool = false,
-    /// Node handle bases of freed blocks of this template, for reuse.
-    free: std.ArrayList(u32) = .empty,
-};
+const Web = struct {
+    pub const RocStr = abi.RocStr;
+    pub const Callable = abi.RocErasedCallable;
+    pub const EnvList = abi.RocListWith(u64, false);
+    pub const KeyList = host_.KeyList;
+    pub const BoolList = abi.RocListWith(bool, false);
+    pub const CallArg = host_.CallArg;
+    pub const PairArg = host_.PairArg;
+    pub const RocTemplate = host_.RocTemplate;
+    pub const Op = host_.Op;
+    /// The model: an opaque Box(Model), as an address.
+    pub const Model = usize;
+    pub const no_model: usize = 0;
+    pub const no_ev = abi.RocStr{ .bytes = null, .capacity_or_alloc_ptr = 0, .length = 0 };
+    pub const roc_host = ROC_HOST;
+    pub const gpa = lib.alloc.allocator;
 
-var TMPLS: std.ArrayList(TInfo) = .empty;
+    pub const output = compile.Output.html;
+    pub const gates = GATES;
+    pub const debug = DEBUG;
+    /// JS turns the check on (`debug_on`, check mode).
+    pub const check_default = false;
+    pub const style_groups = true;
+    /// The DOM starts with every boolean attribute false.
+    pub const mount_writes_false = false;
+    pub const hint_quiet = ".quiet(), on_at, on_input_at, on_click_at or on_select";
+    pub const hint_shape = ".keeps_items(), on_shape or on_click_shape";
+    pub const hint_gate = "each or focus";
 
-fn addTemplate(_: *anyopaque, t: Tmpl) std.mem.Allocator.Error!u32 {
-    if (GATES) for (t.slots) |sl| {
-        HAS_GATE = HAS_GATE or sl.gated;
-    };
-    const p = try gpa.create(Tmpl);
-    p.* = t;
-    try TMPLS.append(gpa, .{ .t = p });
-    return @intCast(TMPLS.items.len - 1);
-}
-
-/// Compile lowered ops. Returns the index of the root template.
-fn addTemplates(t: RocTemplate) u32 {
-    const items = t.ops.items();
-    if (items.len == 0) trap();
-    return Compiler.compile(gpa, items, t.gates.items(), &TMPLS, addTemplate) catch trap();
-}
-
-inline fn tmpl(ti: u32) *const Tmpl {
-    return TMPLS.items[ti].t;
-}
-
-fn sendTemplate(ti: u32) void {
-    const info = &TMPLS.items[ti];
-    if (info.sent) return;
-    info.sent = true;
-    const t = info.t;
-    ops.op(ops.TEMPLATE);
-    ops.push(ti);
-    ops.push(@intCast(@intFromPtr(t.html.ptr)));
-    ops.push(@intCast(t.html.len));
-    ops.push(t.nrefs);
-    for (t.refs) |w| ops.push(w);
-}
-
-// One template for each switch key, shared by all blocks of a template slot.
-const SwitchEntry = struct { tmpl: u32, slot: u32, key: []u8, child: u32 };
-var SWITCH: std.ArrayList(SwitchEntry) = .empty;
-
-fn branchTemplate(ti: u32, si: u32, key: []const u8) u32 {
-    for (SWITCH.items) |e| {
-        if (e.tmpl == ti and e.slot == si and std.mem.eql(u8, e.key, key)) return e.child;
+    pub inline fn box(m: usize) abi.RocBox {
+        return @ptrFromInt(m);
     }
-    const sl = &tmpl(ti).slots[si];
-    var lowered: RocTemplate = undefined;
-    var arg = StrOps.copied(@intFromPtr(key.ptr), key.len);
-    callErased(sl.branch, &lowered, &arg);
-    const child = addTemplates(lowered);
-    SWITCH.append(gpa, .{ .tmpl = ti, .slot = si, .key = gpa.dupe(u8, key) catch trap(), .child = child }) catch trap();
-    return child;
-}
-
-// ---------------------------------------------------------------------------
-// Blocks. A handle is the index plus a generation, so a late event or reply
-// for a removed block is dropped.
-// ---------------------------------------------------------------------------
-
-const Kind = enum(u8) { root, item, part, keyed };
-
-const Cell = struct { text: std.ArrayList(u8) = .empty, flag: bool = false };
-
-const SlotState = struct {
-    kids: std.ArrayList(u32) = .empty,
-    /// The current key of a switch, the selected key of an each with a selection,
-    /// or the fingerprint of the shared state of an `each_shared`.
-    key: std.ArrayList(u8) = .empty,
-};
-
-const Block = struct {
-    gen: u32 = 0,
-    tmpl: u32 = 0,
-    parent: u32 = NONE,
-    kind: Kind = .root,
-    /// Position in the parent `each`: the env entry of this block.
-    index: u32 = 0,
-    /// Item key or `focus_keyed` key.
-    key: std.ArrayList(u8) = .empty,
-    base: u32 = 0,
-    /// Dispatch number of the mount. A block mounted in this dispatch is not refreshed again.
-    epoch: u32 = 0,
-    /// Dispatch number of the last change of `index` (the item moved): gates in it do not apply then.
-    moved: u32 = 0,
-    /// Dispatch number of the last skip of this block by a gate (for the debug check).
-    skipped: u32 = 0,
-    live: bool = false,
-    cells: []Cell = &.{},
-    slots: []SlotState = &.{},
-};
-
-const GEN_SHIFT: u5 = 20;
-const IDX_MASK: u32 = (1 << GEN_SHIFT) - 1;
-
-var BLOCKS: std.ArrayList(Block) = .empty;
-var FREE_BLOCKS: std.ArrayList(u32) = .empty;
-var NEXT_HANDLE: u32 = 1;
-var EPOCH: u32 = 0;
-var LIVE: u32 = 0;
-
-inline fn blk(i: u32) *Block {
-    return &BLOCKS.items[i];
-}
-
-fn handleOf(i: u32) u32 {
-    return i | (blk(i).gen << GEN_SHIFT);
-}
-
-fn newBlock() u32 {
-    if (FREE_BLOCKS.pop()) |i| return i;
-    const i: u32 = @intCast(BLOCKS.items.len);
-    if (i > IDX_MASK) trap();
-    BLOCKS.append(gpa, .{}) catch trap();
-    return i;
-}
-
-fn takeBase(ti: u32) u32 {
-    if (TMPLS.items[ti].free.pop()) |b| return b;
-    const b = NEXT_HANDLE;
-    NEXT_HANDLE += tmpl(ti).nrefs;
-    return b;
-}
-
-/// First DOM node of a block. A lead slot puts its children before its anchor.
-fn firstNode(i: u32) u32 {
-    const b = blk(i);
-    const t = tmpl(b.tmpl);
-    if (t.lead > 0) {
-        const kids = b.slots[t.lead - 1].kids.items;
-        if (kids.len > 0) return firstNode(kids[0]);
+    pub inline fn increfModel(m: usize) void {
+        mem.incref(m);
     }
-    return b.base + t.first;
-}
+    pub const slice = host_.slice;
+    pub fn strOf(s: *const abi.RocStr) []const u8 {
+        return host_.slice(s);
+    }
+    pub inline fn rocStr(key: []const u8) abi.RocStr {
+        return StrOps.copied(@intFromPtr(key.ptr), key.len);
+    }
+    pub inline fn dropStr(s: abi.RocStr) void {
+        abi.roc_drop_str(s);
+    }
+    pub inline fn dropKeys(ks: host_.KeyList) void {
+        abi.roc_drop_keys(ks);
+    }
+    pub const callErased = host_.callErased;
+    pub inline fn oom() noreturn {
+        trap();
+    }
+    pub inline fn fail(comptime _: []const u8) noreturn {
+        trap();
+    }
 
-fn lastNode(i: u32) u32 {
-    const b = blk(i);
-    return b.base + tmpl(b.tmpl).last;
-}
+    pub inline fn lowered(_: host_.RocTemplate) void {}
 
-/// Free a block and its children, and stop their subscriptions. The caller removes the DOM nodes.
-fn freeBlock(i: u32) void {
-    const b = blk(i);
-    for (0..tmpl(b.tmpl).subs.len) |si| {
+    pub fn sendTemplate(ti: u32, t: *const E.Tmpl) void {
+        ops.op(ops.TEMPLATE);
+        ops.push(ti);
+        ops.push(@intCast(@intFromPtr(t.html.ptr)));
+        ops.push(@intCast(t.html.len));
+        ops.push(t.nrefs);
+        for (t.refs) |w| ops.push(w);
+    }
+    pub inline fn clone(ti: u32, base: u32, before: u32) void {
+        ops.op(ops.CLONE);
+        ops.push(ti);
+        ops.push(base);
+        ops.push(before);
+    }
+    pub inline fn writeHole(node: u32, h: *const E.Hole, value: []const u8, flag: bool) void {
+        switch (h.kind) {
+            HOLE_TEXT => {
+                ops.op(ops.TEXT);
+                ops.push(node);
+                ops.pushInline(value);
+            },
+            HOLE_ATTR, HOLE_PROP => {
+                ops.op(if (h.kind == HOLE_ATTR) ops.ATTR else ops.PROP);
+                ops.push(node);
+                ops.pushName(h.name);
+                ops.pushInline(value);
+            },
+            else => {
+                ops.op(ops.BOOL);
+                ops.push(node);
+                ops.pushName(h.name);
+                ops.push(@intFromBool(flag));
+            },
+        }
+    }
+    pub inline fn writeStyle(i: u32, ref: u32, value: *const std.ArrayList(u8)) void {
+        ops.op(ops.ATTR);
+        ops.push(blk(i).base + ref);
+        ops.pushNameBytes("style");
+        ops.pushInline(value.items);
+    }
+    pub inline fn on(i: u32, hd: *const E.Compiler.Handler, k: u32) void {
+        ops.op(ops.ON);
+        ops.push(blk(i).base + hd.ref);
+        ops.pushName(hd.event);
+        ops.push(handleOf(i));
+        ops.push(k);
+    }
+    pub inline fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {
+        ops.op(ops.SUB);
+        ops.push(handleOf(i));
+        ops.push(k);
+        ops.pushName(sb.kind);
+        ops.pushInline(host_.slice(sb.arg));
+    }
+    pub inline fn unsub(i: u32, k: u32) void {
         ops.op(ops.UNSUB);
         ops.push(handleOf(i));
-        ops.push(@intCast(si));
+        ops.push(k);
     }
-    for (b.slots) |*s| {
-        for (s.kids.items) |k| freeBlock(k);
-        s.kids.deinit(gpa);
-        s.key.deinit(gpa);
+    pub inline fn move(id: u32, before: u32) void {
+        ops.op(ops.MOVE);
+        ops.push(E.firstNode(id));
+        ops.push(E.lastNode(id));
+        ops.push(before);
     }
-    for (b.cells) |*c| c.text.deinit(gpa);
-    gpa.free(b.cells);
-    gpa.free(b.slots);
-    b.key.deinit(gpa);
-    TMPLS.items[b.tmpl].free.append(gpa, b.base) catch trap();
-    const gen = (b.gen + 1) & (NONE >> GEN_SHIFT);
-    b.* = .{ .gen = gen };
-    LIVE -= 1;
-    // A slot whose generation wraps is not used again, so an old handle never names a new block.
-    if (gen != 0) FREE_BLOCKS.append(gpa, i) catch trap();
-}
+    pub inline fn remove(i: u32) void {
+        ops.op(ops.REMOVE);
+        ops.push(E.firstNode(i));
+        ops.push(E.lastNode(i));
+    }
 
-fn removeBlock(i: u32) void {
-    ops.op(ops.REMOVE);
-    ops.push(firstNode(i));
-    ops.push(lastNode(i));
-    freeBlock(i);
-}
+    pub inline fn onFree(_: u32) void {}
+    /// A handler's block owns the tasks it starts (5.1). A reply or a task write
+    /// starts none, so their blocks do no harm here.
+    pub inline fn onWriteFrom(bh: u32) void {
+        CUR_OWNER = bh;
+    }
+    pub inline fn gateReady() bool {
+        return BEFORE != 0;
+    }
+    pub inline fn increfBefore() void {
+        mem.incref(BEFORE);
+    }
+    pub inline fn beforeModel() abi.RocBox {
+        return @ptrFromInt(BEFORE);
+    }
+    /// Before the acts of a handler: its scope gets the replies of the Ctx; a full
+    /// write keeps the model before it for the gates.
+    pub inline fn actStart(scope: u32, mode: u8) usize {
+        CUR_SCOPE = scope;
+        keepBefore(mode & (compile.MODE_QUIET | compile.MODE_SHAPE) == 0);
+        return lib.alloc.ROC_BYTES;
+    }
+    pub inline fn actEnd(bytes0: usize) void {
+        STAT_WRITE = lib.alloc.ROC_BYTES - bytes0;
+    }
+    /// No reset of the op list: JS empties it when it applied it (`stat_ops`), so the
+    /// ops of task writes that JS did not apply yet stay before these.
+    pub inline fn refreshed() void {
+        dropBefore();
+        STAT_OPS = ops.count();
+    }
+    pub inline fn checked() void {
+        if (DEBUG and E.CHECK) dbgCapture();
+    }
+};
+
+const E = lib.engine.Engine(Web);
+const blk = E.blk;
+const handleOf = E.handleOf;
+const liveBlock = E.liveBlock;
+const writeFrom = E.writeFrom;
+const envArg = E.envArg;
+const refreshAll = E.refreshAll;
+const say = E.say;
+const sayNum = E.sayNum;
+const sayQ = E.sayQ;
 
 // ---------------------------------------------------------------------------
 // Calls into Roc. Holes, handlers, branches and replies are boxed functions
@@ -306,372 +292,19 @@ fn callErased(f: Callable, ret: *anyopaque, arg: *anyopaque) void {
     payload.callable_fn_ptr(ROC_HOST, @ptrCast(ret), @ptrCast(arg), f.? + abi.roc_erased_callable_capture_offset, null, &ret_desc);
 }
 
-var MODEL: usize = 0;
-
-// The env of the current block: the item indexes of the `each` blocks around it.
-var ENV: std.ArrayList(u64) = .empty;
-var ENV_LIST: EnvList = .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
-var ENV_OK: bool = true;
-
-fn envPush(i: u64) void {
-    ENV.append(gpa, i) catch trap();
-    ENV_OK = false;
-}
-fn envPop() void {
-    _ = ENV.pop();
-    ENV_OK = false;
-}
-
-/// The env as a Roc list, with one reference for the callee.
-fn envArg() EnvList {
-    if (!ENV_OK) {
-        if (ENV_LIST.elements_ptr != null) ENV_LIST.decref(ROC_HOST);
-        ENV_LIST = if (ENV.items.len == 0) .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 } else EnvList.fromSlice(ENV.items, ROC_HOST);
-        ENV_OK = true;
-    }
-    if (ENV_LIST.elements_ptr != null) ENV_LIST.incref(1);
-    return ENV_LIST;
-}
-
-const NO_EV = RocStr{ .bytes = null, .capacity_or_alloc_ptr = 0, .length = 0 };
-
-/// The argument of a hole call: one more reference to the model, which the host keeps.
-fn holeArg() CallArg {
-    mem.incref(MODEL);
-    return .{ .model = @ptrFromInt(MODEL), .env = envArg(), .ev = NO_EV, .block = 0 };
-}
-
-var STAT_CALLS: u32 = 0;
-
-fn callText(f: Callable) RocStr {
-    STAT_CALLS += 1;
-    var arg = holeArg();
-    var s: RocStr = undefined;
-    callErased(f, &s, &arg);
-    return s;
-}
-
-/// A boolean hole gives "" for false.
-fn callFlag(f: Callable) bool {
-    const s = callText(f);
-    const v = s.len() > 0;
-    abi.roc_drop_str(s);
-    return v;
-}
-
-fn callKeys(f: Callable) KeyList {
-    STAT_CALLS += 1;
-    var arg = holeArg();
-    var ks: KeyList = undefined;
-    callErased(f, &ks, &arg);
-    return ks;
-}
-
 // ---------------------------------------------------------------------------
-// Mount
+// The model before a full write, for the gates (only the gates hosts). Apps
+// without a gate keep no model and pay nothing.
 // ---------------------------------------------------------------------------
 
-fn writeHole(i: u32, hi: usize, h: *const Hole, value: []const u8, flag: bool) void {
-    const node = blk(i).base + h.ref;
-    switch (h.kind) {
-        HOLE_TEXT => {
-            ops.op(ops.TEXT);
-            ops.push(node);
-            ops.pushInline(value);
-        },
-        HOLE_ATTR, HOLE_PROP => {
-            ops.op(if (h.kind == HOLE_ATTR) ops.ATTR else ops.PROP);
-            ops.push(node);
-            ops.pushName(h.name);
-            ops.pushInline(value);
-        },
-        else => {
-            ops.op(ops.BOOL);
-            ops.push(node);
-            ops.pushName(h.name);
-            ops.push(@intFromBool(flag));
-        },
-    }
-    _ = hi;
-}
-
-// A style hole changed in the current group of style holes of one element.
-var STYLE_DIRTY: bool = false;
-var STYLE_BUF: std.ArrayList(u8) = .empty;
-
-/// Write the `style` attribute of the element of style hole `hi`, the last of
-/// its group: "name: value" of each style hole of the element, joined by "; ".
-fn writeStyle(i: u32, hi: usize) void {
-    const holes = tmpl(blk(i).tmpl).holes;
-    const ref = holes[hi].ref;
-    var first = hi;
-    while (first > 0 and holes[first - 1].kind == HOLE_STYLE and holes[first - 1].ref == ref) first -= 1;
-    STYLE_BUF.clearRetainingCapacity();
-    for (first..hi + 1) |k| {
-        if (k > first) STYLE_BUF.appendSlice(gpa, "; ") catch trap();
-        STYLE_BUF.appendSlice(gpa, slice(holes[k].name)) catch trap();
-        STYLE_BUF.appendSlice(gpa, ": ") catch trap();
-        STYLE_BUF.appendSlice(gpa, blk(i).cells[k].text.items) catch trap();
-    }
-    ops.op(ops.ATTR);
-    ops.push(blk(i).base + ref);
-    ops.pushNameBytes("style");
-    ops.pushInline(STYLE_BUF.items);
-}
-
-/// Call a hole and update its cell. `force` writes the DOM even when the value is the same (mount).
-fn runHole(i: u32, hi: usize, force: bool) void {
-    const holes = tmpl(blk(i).tmpl).holes;
-    const h = &holes[hi];
-    if (h.kind == HOLE_BOOL) {
-        const v = callFlag(h.f);
-        const cell = &blk(i).cells[hi];
-        if (v != cell.flag or (force and v)) {
-            cell.flag = v;
-            writeHole(i, hi, h, "", v);
-        }
-        return;
-    }
-    const s = callText(h.f);
-    const v = slice(&s);
-    const cell = &blk(i).cells[hi];
-    const changed = force or !std.mem.eql(u8, cell.text.items, v);
-    if (changed) {
-        cell.text.clearRetainingCapacity();
-        cell.text.appendSlice(gpa, v) catch trap();
-    }
-    abi.roc_drop_str(s);
-    if (h.kind == HOLE_STYLE) {
-        // One `style` write for the group, after its last hole.
-        STYLE_DIRTY = STYLE_DIRTY or changed;
-        const last = hi + 1 == holes.len or holes[hi + 1].kind != HOLE_STYLE or holes[hi + 1].ref != h.ref;
-        if (last and STYLE_DIRTY) writeStyle(i, hi);
-        if (last) STYLE_DIRTY = false;
-    } else if (changed) {
-        writeHole(i, hi, h, cell.text.items, false);
-    }
-}
-
-/// Mount template `ti` before node `before` (NONE: at the end of the root).
-fn mountBlock(ti: u32, parent: u32, kind: Kind, key: []const u8, index: u32, before: u32) u32 {
-    sendTemplate(ti);
-    const t = tmpl(ti);
-    const i = newBlock();
-    const cells = gpa.alloc(Cell, t.holes.len) catch trap();
-    @memset(cells, .{});
-    const slots = gpa.alloc(SlotState, t.slots.len) catch trap();
-    @memset(slots, .{});
-    const b = blk(i);
-    b.* = .{ .gen = b.gen, .tmpl = ti, .parent = parent, .kind = kind, .index = index, .base = takeBase(ti), .epoch = EPOCH, .live = true, .cells = cells, .slots = slots };
-    b.key.appendSlice(gpa, key) catch trap();
-    LIVE += 1;
-    ops.op(ops.CLONE);
-    ops.push(ti);
-    ops.push(b.base);
-    ops.push(before);
-    if (kind == .item) envPush(index);
-    defer if (kind == .item) envPop();
-    for (0..t.holes.len) |hi| runHole(i, hi, true);
-    for (t.handlers, 0..) |*hd, k| {
-        ops.op(ops.ON);
-        ops.push(blk(i).base + hd.ref);
-        ops.pushName(hd.event);
-        ops.push(handleOf(i));
-        ops.push(@intCast(k));
-    }
-    for (t.subs, 0..) |*sb, k| {
-        ops.op(ops.SUB);
-        ops.push(handleOf(i));
-        ops.push(@intCast(k));
-        ops.pushName(sb.kind);
-        ops.pushInline(slice(sb.arg));
-    }
-    for (0..t.slots.len) |si| mountSlot(i, @intCast(si));
-    return i;
-}
-
-inline fn anchorOf(i: u32, sl: *const Slot) u32 {
-    return blk(i).base + sl.ref;
-}
-
-inline fn childTemplate(i: u32, sl: *const Slot) u32 {
-    _ = i;
-    return sl.child;
-}
-
-fn appendKid(i: u32, si: u32, kid: u32) void {
-    blk(i).slots[si].kids.append(gpa, kid) catch trap();
-}
-
-fn mountSlot(i: u32, si: u32) void {
-    const ti = blk(i).tmpl;
-    const sl = &tmpl(ti).slots[si];
-    const anchor = anchorOf(i, sl);
-    switch (sl.kind) {
-        SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => {
-            const keys = callKeys(sl.keys);
-            if (DEBUG) dbgKeys(keys.items());
-            const ct = childTemplate(i, sl);
-            for (keys.items(), 0..) |*k, n| appendKid(i, si, mountBlock(ct, i, .item, slice(k), @intCast(n), anchor));
-            abi.roc_drop_keys(keys);
-            _ = watchChanged(i, si, sl);
-        },
-        SLOT_SHOW => {
-            if (callFlag(sl.text)) appendKid(i, si, mountBlock(childTemplate(i, sl), i, .part, "", 0, anchor));
-        },
-        SLOT_SWITCH => {
-            const s = callText(sl.text);
-            const key = slice(&s);
-            blk(i).slots[si].key.appendSlice(gpa, key) catch trap();
-            const ct = branchTemplate(ti, si, key);
-            abi.roc_drop_str(s);
-            appendKid(i, si, mountBlock(ct, i, .part, "", 0, anchor));
-        },
-        SLOT_KEYED => appendKid(i, si, mountBlock(childTemplate(i, sl), i, .keyed, slice(sl.key), 0, anchor)),
-        SLOT_GATE => if (GATES) appendKid(i, si, mountBlock(childTemplate(i, sl), i, .part, "", 0, anchor)),
-        else => {},
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Refresh (rule 6.6). `on` is the number of origin steps the current scope
-// path matches, or null when the path is not a prefix of the origin path.
-// A step is an `each` item (by key) or a `focus_keyed` scope.
-// ---------------------------------------------------------------------------
-
-const Step = struct { kind: Kind, off: u32, len: u32 };
-var STEPS: std.ArrayList(Step) = .empty;
-var STEP_BYTES: std.ArrayList(u8) = .empty;
-
-fn stepKey(s: Step) []const u8 {
-    return STEP_BYTES.items[s.off .. s.off + s.len];
-}
-
-/// The scope path of block `i`, root first.
-fn setOrigin(i: u32) void {
-    STEPS.clearRetainingCapacity();
-    STEP_BYTES.clearRetainingCapacity();
-    var at = i;
-    while (at != NONE) : (at = blk(at).parent) {
-        const b = blk(at);
-        if (b.kind == .item or b.kind == .keyed) {
-            const off: u32 = @intCast(STEP_BYTES.items.len);
-            STEP_BYTES.appendSlice(gpa, b.key.items) catch trap();
-            STEPS.append(gpa, .{ .kind = b.kind, .off = off, .len = @intCast(b.key.items.len) }) catch trap();
-        }
-    }
-    std.mem.reverse(Step, STEPS.items);
-}
-
-/// The next origin step below the current scope, when the scope is on the origin path.
-fn nextStep(on: ?u32) ?Step {
-    const n = on orelse return null;
-    return if (n < STEPS.items.len) STEPS.items[n] else null;
-}
-
-/// The `on` of a child scope with this step.
-fn childOn(on: ?u32, kind: Kind, key: []const u8) ?u32 {
-    const s = nextStep(on) orelse return null;
-    return if (s.kind == kind and std.mem.eql(u8, stepKey(s), key)) on.? + 1 else null;
-}
-
-fn refreshBlock(i: u32, on: ?u32) void {
-    if (blk(i).epoch == EPOCH) return;
-    const ti = blk(i).tmpl;
-    const t = tmpl(ti);
-    const item = blk(i).kind == .item;
-    if (item) envPush(blk(i).index);
-    defer if (item) envPop();
-    // A moved item reads with a new env: a gate compares the old model with the
-    // same env, so no gate in it applies.
-    const moved = GATES and item and blk(i).moved == EPOCH;
-    if (moved) GATE_OFF += 1;
-    defer if (moved) {
-        GATE_OFF -= 1;
-    };
-    for (0..t.holes.len) |hi| runHole(i, hi, false);
-    for (0..t.slots.len) |si| refreshSlot(i, @intCast(si), on);
-}
-
-fn refreshSlot(i: u32, si: u32, on: ?u32) void {
-    const ti = blk(i).tmpl;
-    const sl = &tmpl(ti).slots[si];
-    switch (sl.kind) {
-        SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => reconcile(i, si, sl, on),
-        SLOT_SHOW => {
-            const v = callFlag(sl.text);
-            const kids = blk(i).slots[si].kids.items;
-            if (v and kids.len > 0) {
-                refreshBlock(kids[0], on);
-            } else if (v) {
-                appendKid(i, si, mountBlock(childTemplate(i, sl), i, .part, "", 0, anchorOf(i, sl)));
-            } else if (kids.len > 0) {
-                removeBlock(kids[0]);
-                blk(i).slots[si].kids.clearRetainingCapacity();
-            }
-        },
-        SLOT_SWITCH => {
-            const s = callText(sl.text);
-            const key = slice(&s);
-            const st = &blk(i).slots[si];
-            if (std.mem.eql(u8, st.key.items, key)) {
-                if (st.kids.items.len > 0) refreshBlock(st.kids.items[0], on);
-            } else {
-                if (st.kids.items.len > 0) removeBlock(st.kids.items[0]);
-                const st2 = &blk(i).slots[si];
-                st2.kids.clearRetainingCapacity();
-                st2.key.clearRetainingCapacity();
-                st2.key.appendSlice(gpa, key) catch trap();
-                const ct = branchTemplate(ti, si, key);
-                appendKid(i, si, mountBlock(ct, i, .part, "", 0, anchorOf(i, sl)));
-            }
-            abi.roc_drop_str(s);
-        },
-        SLOT_KEYED => {
-            const kid = blk(i).slots[si].kids.items[0];
-            const key = slice(sl.key);
-            // A sibling keyed scope wrote. The user states the lenses are disjoint.
-            if (nextStep(on)) |s| {
-                if (s.kind == .keyed and !std.mem.eql(u8, stepKey(s), key)) {
-                    if (DEBUG) DBG_SKIP = true;
-                    return;
-                }
-            }
-            refreshBlock(kid, childOn(on, .keyed, key));
-        },
-        SLOT_GATE => if (GATES) {
-            const kid = blk(i).slots[si].kids.items[0];
-            if (gateOn() and partEqual(sl.diff)) {
-                gateSkip(kid);
-                return;
-            }
-            refreshBlock(kid, on);
-        },
-        else => {},
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Gates (docs/gpu/improve-A-model.md 1.4; the desktop engine has the same code).
-// After a full write, with the model from before the write kept in BEFORE, a
-// gated each compares its list in the old and the new model: an equal list is
-// not reconciled (no keys call), and a changed one refreshes only the kept
-// items that changed. A gated part refreshes only when it changed. Not in a
-// moved item (`GATE_OFF`). Apps without a gate keep no model and pay nothing.
-// ---------------------------------------------------------------------------
-
-/// True when some template has a gate: then a full write keeps the model before it.
-var HAS_GATE: bool = false;
 /// The model before the running full write (0: none). Dropped after the refresh.
 var BEFORE: usize = 0;
-/// Moved items around the block being refreshed.
-var GATE_OFF: u32 = 0;
 
 /// Before a write: keep the model as it is, when a gate can use it.
 noinline fn keepBefore(full: bool) void {
-    if (!GATES or !full or !HAS_GATE or BEFORE != 0) return;
-    mem.incref(MODEL);
-    BEFORE = MODEL;
+    if (!GATES or !full or !E.HAS_GATE or BEFORE != 0) return;
+    mem.incref(E.MODEL);
+    BEFORE = E.MODEL;
 }
 
 noinline fn dropBefore() void {
@@ -679,189 +312,6 @@ noinline fn dropBefore() void {
     const b = BEFORE;
     BEFORE = 0;
     abi.roc_drop_model(@ptrFromInt(b));
-}
-
-fn gateOn() bool {
-    return GATES and BEFORE != 0 and WRITE == .full and GATE_OFF == 0;
-}
-
-/// Call gate `f` with the model before and after the write, the env and `map`
-/// (the old index of each new item, or empty). The caller drops the result.
-fn callDiff(f: Callable, map: []const u64) BoolList {
-    mem.incref(BEFORE);
-    mem.incref(MODEL);
-    const m: EnvList = if (map.len == 0) .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 } else EnvList.fromSlice(map, ROC_HOST);
-    var arg = PairArg{ .old = @ptrFromInt(BEFORE), .new = @ptrFromInt(MODEL), .env = envArg(), .map = m };
-    var out: BoolList = undefined;
-    callErased(f, &out, &arg);
-    return out;
-}
-
-/// The part of a gate is equal in the old and the new model.
-fn partEqual(f: Callable) bool {
-    const r = callDiff(f, &.{});
-    defer r.decref(ROC_HOST);
-    return r.len() == 0;
-}
-
-/// A gate skipped block `i`: the debug check verifies it.
-fn gateSkip(i: u32) void {
-    if (!DEBUG or !GATES) return;
-    blk(i).skipped = EPOCH;
-    DBG_SKIP = true;
-}
-
-/// The kind of the last write (rule 4.6). `quiet`: it changed no list an `each`
-/// shows (`on_at`, `on_select`), so the refresh skips the keys holes and the
-/// items off the origin path. `shape`: it changed no item that stays in a list
-/// (`on_shape`), so the refresh reconciles each list and skips the kept items
-/// off the origin path.
-const Write = enum { full, quiet, shape };
-var WRITE: Write = .full;
-
-// The old selected key, while `watchChanged` reports a change of a selection.
-var SEL_OLD: std.ArrayList(u8) = .empty;
-
-/// Call the watched hole of an each: the selected key of an each with a
-/// selection, or the fingerprint of the shared state of an `each_shared`.
-/// Keep the new value. True when it changed: then SEL_OLD has the old value.
-fn watchChanged(i: u32, si: u32, sl: *const Slot) bool {
-    if (sl.kind != SLOT_EACH_SEL and sl.kind != SLOT_EACH_DEPS) return false;
-    const s = callText(sl.text);
-    defer abi.roc_drop_str(s);
-    const st = &blk(i).slots[si];
-    if (std.mem.eql(u8, st.key.items, slice(&s))) return false;
-    SEL_OLD.clearRetainingCapacity();
-    SEL_OLD.appendSlice(gpa, st.key.items) catch trap();
-    st.key.clearRetainingCapacity();
-    st.key.appendSlice(gpa, slice(&s)) catch trap();
-    return true;
-}
-
-/// True when item key `k` is the old or the new selected key. These items refresh fully.
-fn inFan(fan: bool, old: []const u8, i: u32, si: u32, k: []const u8) bool {
-    return fan and (std.mem.eql(u8, k, old) or std.mem.eql(u8, k, blk(i).slots[si].key.items));
-}
-
-/// Keyed reconcile of an `each`: remove gone keys, mount new keys, move the
-/// items that are not on the LIS, then refresh the items the rule selects.
-/// A quiet write did not change the list: only the hot item and the old and
-/// new selected items refresh, and the keys hole is not called. A shape write
-/// did not change the kept items: they refresh only when hot or selected.
-/// When the shared state of an `each_shared` changed, all items refresh, after
-/// any kind of write: the items read it.
-fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
-    const changed = watchChanged(i, si, sl);
-    const all = changed and sl.kind == SLOT_EACH_DEPS;
-    const fan = changed and sl.kind == SLOT_EACH_SEL;
-    // A nested `each_sel` sets SEL_OLD again, so keep the old key of this one.
-    const sel_old: []u8 = if (fan) gpa.dupe(u8, SEL_OLD.items) catch trap() else &.{};
-    defer if (fan) gpa.free(sel_old);
-    // Only the item that holds the write can have changed. Other items read only their own item.
-    const hot: ?[]const u8 = if (nextStep(on)) |s| (if (s.kind == .item) stepKey(s) else null) else null;
-    if (WRITE == .quiet) {
-        if (!fan and !all and hot == null) return;
-        for (blk(i).slots[si].kids.items) |id| {
-            const k = blk(id).key.items;
-            if (all or inFan(fan, sel_old, i, si, k)) {
-                refreshBlock(id, null);
-            } else if (hot) |h| {
-                if (std.mem.eql(u8, k, h)) refreshBlock(id, on.? + 1);
-            }
-        }
-        return;
-    }
-    const gated = GATES and sl.gated and gateOn();
-    // A wide gate (`each_policy`, `each_with_eq`: an item can change other items)
-    // gives two Bools when the list changed: the kept items are compared after an
-    // item write too.
-    const wide = if (gated) w: {
-        const first = callDiff(sl.diff, &.{});
-        defer first.decref(ROC_HOST);
-        if (first.len() == 0) {
-            // The list is equal to its old value: no keys call, no item visited.
-            for (blk(i).slots[si].kids.items) |id| gateSkip(id);
-            return;
-        }
-        break :w first.len() >= 2;
-    } else false;
-    const keys = callKeys(sl.keys);
-    defer abi.roc_drop_keys(keys);
-    const ks = keys.items();
-    if (DEBUG) dbgKeys(ks);
-    const old = blk(i).slots[si].kids.toOwnedSlice(gpa) catch trap();
-    defer gpa.free(old);
-    const old_keys = gpa.alloc([]const u8, old.len) catch trap();
-    defer gpa.free(old_keys);
-    for (old, 0..) |o, j| old_keys[j] = blk(o).key.items;
-    const new_keys = gpa.alloc([]const u8, ks.len) catch trap();
-    defer gpa.free(new_keys);
-    for (ks, 0..) |*k, n| new_keys[n] = slice(k);
-
-    const plan = keyed.plan(gpa, old_keys, new_keys) catch trap();
-    defer plan.deinit(gpa);
-
-    // A gated list after a write from outside its items: which kept items changed.
-    // After an item write the other items cannot have changed (4.6).
-    const mask: ?BoolList = if (gated and (hot == null or wide)) blk: {
-        const map = gpa.alloc(u64, ks.len) catch trap();
-        defer gpa.free(map);
-        for (plan.m4n, map) |m, *x| x.* = if (m == keyed.NO_MATCH) std.math.maxInt(u64) else m;
-        break :blk callDiff(sl.diff, map);
-    } else null;
-    defer if (mask) |m| m.decref(ROC_HOST);
-
-    for (old, 0..) |o, j| {
-        if (!plan.used[j]) removeBlock(o);
-    }
-    const kids = gpa.alloc(u32, ks.len) catch trap();
-    defer gpa.free(kids);
-    const ct = childTemplate(i, sl);
-    var before = anchorOf(i, sl);
-    var k = ks.len;
-    while (k > 0) {
-        k -= 1;
-        const m = plan.m4n[k];
-        var id: u32 = undefined;
-        if (m == keyed.NO_MATCH) {
-            id = mountBlock(ct, i, .item, new_keys[k], @intCast(k), before);
-        } else {
-            id = old[m];
-            if (GATES and blk(id).index != k) blk(id).moved = EPOCH;
-            blk(id).index = @intCast(k);
-            if (!plan.stay[k]) {
-                ops.op(ops.MOVE);
-                ops.push(firstNode(id));
-                ops.push(lastNode(id));
-                ops.push(before);
-            }
-        }
-        kids[k] = id;
-        before = firstNode(id);
-    }
-    const st = &blk(i).slots[si];
-    st.kids.appendSlice(gpa, kids) catch trap();
-    for (kids, 0..) |id, n| {
-        if (plan.m4n[n] == keyed.NO_MATCH) continue;
-        if (all or inFan(fan, sel_old, i, si, new_keys[n])) {
-            refreshBlock(id, null);
-        } else if (hot) |h| {
-            if (std.mem.eql(u8, new_keys[n], h)) {
-                refreshBlock(id, on.? + 1);
-            } else if (mask) |bits| {
-                // A wide gate after an item write: the other items that changed.
-                const b = bits.items();
-                if (n >= b.len or b[n]) refreshBlock(id, null) else gateSkip(id);
-            }
-        } else if (WRITE == .shape) {
-            if (DEBUG) DBG_SKIP = true;
-        } else if (mask) |bits| {
-            const b = bits.items();
-            if (n >= b.len or b[n]) refreshBlock(id, null) else gateSkip(id);
-        } else {
-            refreshBlock(id, null);
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -877,15 +327,15 @@ var STAT_WRITE: usize = 0;
 export fn start(flags_ptr: usize, flags_len: usize) void {
     lib.canary.writeStackCanary();
     lib.roc.LOG_CRASH = true;
-    if (DEBUG) DBG_EVENT = "init";
-    MODEL = @intFromPtr(abi.roc_init(StrOps.fromParts(flags_ptr, flags_len)));
-    const root = addTemplates(abi.roc_view());
+    if (DEBUG) E.DBG_EVENT = "init";
+    E.MODEL = @intFromPtr(abi.roc_init(StrOps.fromParts(flags_ptr, flags_len)));
+    const root = E.addTemplates(abi.roc_view());
     ops.reset();
-    EPOCH = 1;
-    STAT_CALLS = 0;
-    _ = mountBlock(root, NONE, .root, "", 0, NONE);
+    E.EPOCH = 1;
+    E.STAT_CALLS = 0;
+    _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
     STAT_OPS = ops.count();
-    if (DEBUG and DBG_ON) dbgCapture();
+    if (DEBUG and E.CHECK) dbgCapture();
 }
 
 /// Run handler `hi` of block handle `bh` with the event data JS wrote via js_alloc.
@@ -905,28 +355,7 @@ fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
         abi.roc_drop_str(ev);
         return 0;
     };
-    const t = tmpl(blk(i).tmpl);
-    if (n >= (if (sub) t.subs.len else t.handlers.len)) trap();
-    writeFrom(i);
-    // An `on_list` or `on_select` handler writes at the list around its item: the origin is the scope of the list.
-    const mode: u8 = if (sub) 0 else t.handlers[n].mode;
-    if (DEBUG) DBG_EVENT = slice(if (sub) t.subs[n].kind else t.handlers[n].event);
-    if (mode & compile.MODE_UP != 0) setOrigin(listScope(i));
-    const acts: []const Callable = if (sub) (&t.subs[n].act)[0..1] else t.acts[t.handlers[n].off..][0..t.handlers[n].len];
-    // The replies of the Ctx go to the scope of the handler, not to a `show` or `switch` part.
-    const scope = handleOf(scopeOf(i));
-    CUR_SCOPE = scope;
-    keepBefore(mode & (compile.MODE_QUIET | compile.MODE_SHAPE) == 0);
-    const bytes0 = lib.alloc.ROC_BYTES;
-    // The handlers of one event run in order. Each call consumes its argument.
-    // The model goes without an extra reference, so it is written in place.
-    for (acts, 0..) |act, k| {
-        if (k + 1 < acts.len) ev.incref(1);
-        var arg = CallArg{ .model = @ptrFromInt(MODEL), .env = envArg(), .ev = ev, .block = scope };
-        callErased(act, &MODEL, &arg);
-    }
-    STAT_WRITE = lib.alloc.ROC_BYTES - bytes0;
-    refreshAll(if (mode & compile.MODE_QUIET != 0) .quiet else if (mode & compile.MODE_SHAPE != 0) .shape else .full);
+    E.runActs(i, n, ev, sub);
     return 1;
 }
 
@@ -1305,7 +734,7 @@ export fn roc_access(mode: u32, f: Callable) callconv(.c) TaskArg {
     if (mode == 0 and taskLive(id)) {
         if (liveBlock(REPLIES.items[id].block)) |i| {
             writeFrom(i);
-            var arg = TaskArg{ .model = @ptrFromInt(MODEL), .env = envArg() };
+            var arg = TaskArg{ .model = @ptrFromInt(E.MODEL), .env = envArg() };
             applyReply(f, &arg);
             epush(E_WROTE);
         } else abi.decrefErasedCallable(f, ROC_HOST);
@@ -1315,11 +744,11 @@ export fn roc_access(mode: u32, f: Callable) callconv(.c) TaskArg {
     } else abi.decrefErasedCallable(f, ROC_HOST);
     // The env of the block now (the write may have moved or freed it).
     if (liveBlock(REPLIES.items[id].block)) |i| writeFrom(i) else {
-        ENV.clearRetainingCapacity();
-        ENV_OK = false;
+        E.ENV.clearRetainingCapacity();
+        E.ENV_OK = false;
     }
-    mem.incref(MODEL);
-    return .{ .model = @ptrFromInt(MODEL), .env = envArg() };
+    mem.incref(E.MODEL);
+    return .{ .model = @ptrFromInt(E.MODEL), .env = envArg() };
 }
 
 /// kind, number, text a, text b, bytes c, the address of [body ptr, body len]
@@ -1425,7 +854,7 @@ export fn task_saved() usize {
 /// Apply the reply of task `id` (or a defer), as `reply_*` does. Returns 1 when there are ops to apply.
 export fn finish_task(id: u32) u32 {
     const r = takeReply(id, .task) orelse return 0;
-    var arg = TaskArg{ .model = @ptrFromInt(MODEL), .env = envArg() };
+    var arg = TaskArg{ .model = @ptrFromInt(E.MODEL), .env = envArg() };
     applyReply(r.f, &arg);
     return 1;
 }
@@ -1439,64 +868,6 @@ export fn effects_len() usize {
 /// JS calls this after it reads the queue. The fields are inline, so there is nothing to free.
 export fn effects_clear() void {
     EFFECTS.len = 0;
-}
-
-/// Set the env of block `i` and the origin of the write, before a handler or reply runs.
-noinline fn writeFrom(i: u32) void {
-    ENV.clearRetainingCapacity();
-    var at = i;
-    while (at != NONE) : (at = blk(at).parent) {
-        if (blk(at).kind == .item) ENV.append(gpa, blk(at).index) catch trap();
-    }
-    std.mem.reverse(u64, ENV.items);
-    ENV_OK = false;
-    // A handler's block owns the tasks it starts (5.1). A reply or a task write
-    // starts none, so their blocks do no harm here.
-    CUR_OWNER = handleOf(i);
-    setOrigin(i);
-}
-
-/// The nearest item, `focus_keyed` scope or root at or above block `i`. A
-/// `show` or `switch` part adds no env entry and no zoom, so a reply of a
-/// handler in the part has the same target, also after the part goes.
-fn scopeOf(i: u32) u32 {
-    var at = i;
-    while (blk(at).kind == .part) at = blk(at).parent;
-    return at;
-}
-
-/// The block that holds the `each` of the nearest item at or above block `i`.
-fn listScope(i: u32) u32 {
-    var at = i;
-    while (blk(at).kind != .item) : (at = blk(at).parent) {
-        if (blk(at).parent == NONE) return at;
-    }
-    return blk(at).parent;
-}
-
-/// Refresh from the root after a write (rule 4.6).
-fn refreshAll(write: Write) void {
-    ENV.clearRetainingCapacity();
-    ENV_OK = false;
-    // No reset: JS empties the op list when it applied it (`stat_ops`), so the
-    // ops of task writes that JS did not apply yet stay before these.
-    EPOCH += 1;
-    STAT_CALLS = 0;
-    WRITE = write;
-    defer WRITE = .full;
-    if (DEBUG) DBG_SKIP = false;
-    if (GATES) GATE_OFF = 0;
-    refreshBlock(0, 0);
-    dropBefore();
-    STAT_OPS = ops.count();
-    if (DEBUG and DBG_ON and (write == .quiet or DBG_SKIP)) verify();
-    if (DEBUG and DBG_ON) dbgCapture();
-}
-
-fn liveBlock(bh: u32) ?u32 {
-    const i = bh & IDX_MASK;
-    if (i >= BLOCKS.items.len or !blk(i).live or handleOf(i) != bh) return null;
-    return i;
 }
 
 /// Take reply `id`. Returns its function, with the env and origin of its block
@@ -1514,7 +885,7 @@ fn takeReply(id: u32, kind: ReplyKind) ?struct { f: Callable } {
     };
     writeFrom(i);
     // A reply that a reply starts tells the event of the first handler.
-    if (DEBUG) DBG_EVENT = REPLY_EVENT.items[id];
+    if (DEBUG) E.DBG_EVENT = REPLY_EVENT.items[id];
     return .{ .f = r.f };
 }
 
@@ -1614,7 +985,7 @@ export fn reply_str(id: u32, ptr: usize, len: usize) u32 {
 /// Each reply kind sets its own fields (Host.roc).
 fn replyArg() ReplyArg {
     const empty = StrOps.fromParts(0, 0);
-    return .{ .model = @ptrFromInt(MODEL), .env = envArg(), .status = 0, .headers = HeaderList.empty(), .body = bytesFrom(0, 0), .time = 0, .value = empty };
+    return .{ .model = @ptrFromInt(E.MODEL), .env = envArg(), .status = 0, .headers = HeaderList.empty(), .body = bytesFrom(0, 0), .time = 0, .value = empty };
 }
 
 /// Call a reply with its argument (the model and payload), free it, and refresh.
@@ -1622,7 +993,7 @@ fn applyReply(f: Callable, arg: *anyopaque) void {
     // The argument holds the model without an extra reference: keep one for the gates.
     keepBefore(true);
     const bytes0 = lib.alloc.ROC_BYTES;
-    callErased(f, &MODEL, arg);
+    callErased(f, &E.MODEL, arg);
     STAT_WRITE = lib.alloc.ROC_BYTES - bytes0;
     abi.decrefErasedCallable(f, ROC_HOST);
     refreshAll(.full);
@@ -1648,8 +1019,8 @@ var RENDER_BUF: usize = 0;
 /// The static render of the model (`Html.render`), as [len, bytes]. For the render law check.
 export fn render_static() usize {
     if (RENDER_BUF != 0) lib.alloc.hostDealloc(RENDER_BUF);
-    mem.incref(MODEL);
-    const s = abi.roc_render(@ptrFromInt(MODEL));
+    mem.incref(E.MODEL);
+    const s = abi.roc_render(@ptrFromInt(E.MODEL));
     const v = slice(&s);
     RENDER_BUF = lib.alloc.allocOrTrap(4 + v.len, 4);
     mem.wr32(RENDER_BUF, @intCast(v.len));
@@ -1666,7 +1037,7 @@ export fn cmd_len() usize {
 }
 /// Holes called in the last start or dispatch.
 export fn stat_calls() u32 {
-    return STAT_CALLS;
+    return E.STAT_CALLS;
 }
 /// DOM ops in the last start or dispatch.
 /// JS calls this after it applied the ops: it also empties the op list, so the
@@ -1679,199 +1050,16 @@ export fn stat_write() usize {
     return STAT_WRITE;
 }
 export fn live_blocks() u32 {
-    return LIVE;
+    return E.LIVE;
 }
 
 // ---------------------------------------------------------------------------
-// Debug check of the conventions the types do not enforce (docs 4.7): keys of
-// `focus_keyed`, the lens of a quiet handler, the kept items of a shape
-// handler, and unique keys of an `each`. After a quiet refresh or one that
-// skipped a keyed scope or a kept item, `verify` calls each
-// hole again and compares it with its cell. A difference in a skipped scope
-// names the broken promise. Only in the check host, and only when JS turns it
-// on (`debug_on`, check mode). It writes no DOM and keeps the stats.
+// Debug check (the engine's, hostlib/engine/engine.zig): only in the check host,
+// and only when JS turns it on (`debug_on`, check mode). JS reads the broken
+// promises with `debug_report`.
 // ---------------------------------------------------------------------------
 
-var DBG_ON: bool = false;
-/// The refresh skipped a `focus_keyed` sibling or a kept item of a shape write.
-var DBG_SKIP: bool = false;
-/// The event of the last handler.
-var DBG_EVENT: []const u8 = "";
-/// Broken promises of the last update, one line each. JS reads them with `debug_report`.
-var REPORT: std.ArrayList(u8) = .empty;
 var REPORT_BUF: usize = 0;
-
-/// Why the refresh did not visit a scope. `keyed` keeps the writer and the skipped key, `shape` the kept item key.
-const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8, gate };
-
-fn say(v: []const u8) void {
-    REPORT.appendSlice(gpa, v) catch trap();
-}
-
-fn sayNum(v: usize) void {
-    var buf: [20]u8 = undefined;
-    say(numText(&buf, v));
-}
-
-/// A quoted value, cut at 40 bytes.
-fn sayQ(v: []const u8) void {
-    say("\"");
-    say(v[0..@min(v.len, 40)]);
-    if (v.len > 40) say("...");
-    say("\"");
-}
-
-/// Start one line. Only the first broken promise of an update is told.
-fn begin() bool {
-    if (REPORT.items.len > 0) return false;
-    say("broken promise: ");
-    return true;
-}
-
-/// Duplicate keys of an `each`: reconcile matches items by key.
-fn dbgKeys(ks: []const RocStr) void {
-    if (!DBG_ON or ks.len < 2) return;
-    const view = gpa.alloc([]const u8, ks.len) catch trap();
-    defer gpa.free(view);
-    for (ks, 0..) |*k, n| view[n] = slice(k);
-    const d = (keyed.firstDuplicate(gpa, view) catch trap()) orelse return;
-    if (!begin()) return;
-    say("each keys: key ");
-    sayQ(view[d[0]]);
-    say(" is at items ");
-    sayNum(d[0]);
-    say(" and ");
-    sayNum(d[1]);
-    say(". The keys of an each must be unique among its items\n");
-}
-
-/// A cell or slot differs from a fresh call in a scope the refresh skipped for `why`.
-fn stale(why: Why, what: []const u8, old: []const u8, new: []const u8) void {
-    if (!begin()) return;
-    switch (why) {
-        .quiet => {
-            say("quiet handler: the ");
-            sayQ(DBG_EVENT);
-            say(" handler (.quiet(), on_at, on_input_at, on_click_at or on_select) wrote a list that an each shows: ");
-        },
-        .keyed => |k| {
-            say("focus_keyed: a write in scope ");
-            sayQ(k.writer);
-            say(" skipped scope ");
-            sayQ(k.skipped);
-            say(", but it changed. The keys must name disjoint lenses: ");
-        },
-        .shape => |k| {
-            say("shape handler: the ");
-            sayQ(DBG_EVENT);
-            say(" handler (.keeps_items(), on_shape or on_click_shape) changed the item ");
-            sayQ(k);
-            say(" that stays in an each: ");
-        },
-        .gate => if (GATES) {
-            say("gate: after the ");
-            sayQ(DBG_EVENT);
-            say(" write an each item or a focus part was == to its old value, so it was not refreshed, but ");
-        },
-        .none => say("host: a refreshed scope is stale: "),
-    }
-    say(what);
-    say(" changed from ");
-    sayQ(old);
-    say(" to ");
-    sayQ(new);
-    // An `==` that misses a change: 0.0 and -0.0, or a lens that breaks its laws.
-    if (GATES and why == .gate) say(" (0.0 vs -0.0? use each or focus there; or a lens that breaks the lens laws)");
-    say("\n");
-}
-
-fn verify() void {
-    const calls = STAT_CALLS;
-    defer STAT_CALLS = calls;
-    ENV.clearRetainingCapacity();
-    ENV_OK = false;
-    verifyBlock(0, 0, .none);
-}
-
-fn verifyBlock(i: u32, on: ?u32, why0: Why) void {
-    const why: Why = if (GATES and why0 == .none and blk(i).skipped == EPOCH) .gate else why0;
-    const t = tmpl(blk(i).tmpl);
-    const item = blk(i).kind == .item;
-    if (item) envPush(blk(i).index);
-    defer if (item) envPop();
-    for (t.holes, 0..) |*h, hi| {
-        const cell = &blk(i).cells[hi];
-        if (h.kind == HOLE_BOOL) {
-            const v = callFlag(h.f);
-            if (v != cell.flag) stale(why, "a boolean hole", if (cell.flag) "true" else "false", if (v) "true" else "false");
-            continue;
-        }
-        const s = callText(h.f);
-        defer abi.roc_drop_str(s);
-        if (!std.mem.eql(u8, cell.text.items, slice(&s))) stale(why, "a hole", cell.text.items, slice(&s));
-    }
-    for (t.slots, 0..) |*sl, si| verifySlot(i, si, sl, on, why);
-}
-
-fn verifySlot(i: u32, si: usize, sl: *const Slot, on: ?u32, why: Why) void {
-    const st = &blk(i).slots[si];
-    switch (sl.kind) {
-        SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => {
-            // A quiet refresh did not call the keys and skipped the items off the origin path.
-            const qwhy: Why = if (WRITE == .quiet and why == .none) .quiet else why;
-            const keys = callKeys(sl.keys);
-            defer abi.roc_drop_keys(keys);
-            const ks = keys.items();
-            var same = ks.len == st.kids.items.len;
-            if (same) {
-                for (ks, st.kids.items) |*k, kid| same = same and std.mem.eql(u8, slice(k), blk(kid).key.items);
-            }
-            if (!same) {
-                var a: [20]u8 = undefined;
-                var b: [20]u8 = undefined;
-                stale(qwhy, "the item count of an each", numText(&a, st.kids.items.len), numText(&b, ks.len));
-                if (ks.len != st.kids.items.len) return;
-            }
-            if (sl.kind == SLOT_EACH_SEL or sl.kind == SLOT_EACH_DEPS) {
-                const s = callText(sl.text);
-                defer abi.roc_drop_str(s);
-                const what = if (sl.kind == SLOT_EACH_SEL) "the selected key" else "the shared state of an each_shared";
-                if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, what, st.key.items, slice(&s));
-            }
-            const hot: ?[]const u8 = if (nextStep(on)) |s| (if (s.kind == .item) stepKey(s) else null) else null;
-            for (blk(i).slots[si].kids.items) |kid| {
-                const k = blk(kid).key.items;
-                const on_path = if (hot) |h| std.mem.eql(u8, k, h) else false;
-                // A shape refresh skipped the kept items off the origin path.
-                const kwhy: Why = if (on_path) why else if (WRITE == .shape and why == .none) .{ .shape = k } else qwhy;
-                verifyBlock(kid, if (on_path) on.? + 1 else null, kwhy);
-            }
-        },
-        SLOT_SHOW => {
-            const v = callFlag(sl.text);
-            if (v != (st.kids.items.len > 0)) stale(why, "the flag of a show", if (v) "false" else "true", if (v) "true" else "false");
-            // A hidden part is not called: its holes can crash on the new model (`focus_try`).
-            if (v and st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
-        },
-        SLOT_SWITCH => {
-            const s = callText(sl.text);
-            defer abi.roc_drop_str(s);
-            const same = std.mem.eql(u8, st.key.items, slice(&s));
-            if (!same) stale(why, "the key of a switch", st.key.items, slice(&s));
-            if (same and st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
-        },
-        SLOT_KEYED => {
-            const key = slice(sl.key);
-            var kwhy = why;
-            if (nextStep(on)) |s| {
-                if (s.kind == .keyed and !std.mem.eql(u8, stepKey(s), key) and why == .none) kwhy = .{ .keyed = .{ .writer = stepKey(s), .skipped = key } };
-            }
-            verifyBlock(st.kids.items[0], childOn(on, .keyed, key), kwhy);
-        },
-        SLOT_GATE => if (GATES) verifyBlock(st.kids.items[0], on, why),
-        else => {},
-    }
-}
 
 // Model capture (docs 6.7). The host holds the one reference to the model,
 // so after an update no part of the model may have a reference from outside
@@ -1901,7 +1089,7 @@ fn dbgReply(id: u32) void {
         REPLY_EVENT.append(gpa, "") catch trap();
         REPLY_TOLD.append(gpa, false) catch trap();
     }
-    REPLY_EVENT.items[id] = DBG_EVENT;
+    REPLY_EVENT.items[id] = E.DBG_EVENT;
     REPLY_TOLD.items[id] = false;
 }
 
@@ -2012,10 +1200,10 @@ fn refcount(p: usize) isize {
 
 fn dbgCapture() void {
     // A running `Io` task can hold model parts on its saved stack (a `read!` before a wait).
-    if (REPORT.items.len > 0 or heapSpan(MODEL) == 0 or IO_TASKS > 0) return;
+    if (E.REPORT.items.len > 0 or heapSpan(E.MODEL) == 0 or IO_TASKS > 0) return;
     if (dbgDeep()) return;
     TOP_N = 0;
-    for (wordsOf(MODEL)) |w| {
+    for (wordsOf(E.MODEL)) |w| {
         const c = pointerOf(w);
         if (heapSpan(c) == 0) continue;
         if (topIndex(c)) |k| {
@@ -2079,12 +1267,12 @@ fn dbgDeep() bool {
     }
     if (held.n == 0) return false;
     // The model graph in walk order (breadth first), with the references inside the model.
-    const root = heapSpan(MODEL);
+    const root = heapSpan(E.MODEL);
     var parts: std.ArrayList(Part) = .empty;
     defer parts.deinit(gpa);
     var index = PtrMap{};
     defer index.deinit();
-    parts.append(gpa, .{ .span = root, .data = MODEL, .parent = 0, .off = 0, .depth = 0, .refs = 0 }) catch trap();
+    parts.append(gpa, .{ .span = root, .data = E.MODEL, .parent = 0, .off = 0, .depth = 0, .refs = 0 }) catch trap();
     var q: usize = 0;
     while (q < parts.items.len) : (q += 1) {
         const at = parts.items[q];
@@ -2110,7 +1298,7 @@ fn dbgDeep() bool {
         const rc = refcount(part.data);
         if (rc <= part.refs or rc >= 1 << 16) continue;
         REPLY_TOLD.items[id] = true;
-        if (!begin()) return true;
+        if (!E.begin()) return true;
         say("model capture: ");
         sayReply(id);
         say(" holds a part of the model at depth ");
@@ -2184,7 +1372,7 @@ fn tellCapture(p: usize, rc: usize, n: u32) void {
         if (TOLD_OTHER) return;
         TOLD_OTHER = true;
     }
-    if (!begin()) return;
+    if (!E.begin()) return;
     say("model capture: ");
     if (holder) |id| {
         sayReply(id);
@@ -2196,18 +1384,6 @@ fn tellCapture(p: usize, rc: usize, n: u32) void {
     sayNum(n);
     say(" in the model)");
     sayCopies();
-}
-
-fn numText(buf: *[20]u8, v: usize) []const u8 {
-    var n = v;
-    var at: usize = buf.len;
-    while (true) {
-        at -= 1;
-        buf[at] = '0' + @as(u8, @intCast(n % 10));
-        n /= 10;
-        if (n == 0) break;
-    }
-    return buf[at..];
 }
 
 // Exported only by the check host: the release platform does not list them.
@@ -2226,15 +1402,15 @@ fn heapLive() callconv(.c) usize {
 
 /// Turn the debug check on (JS check mode).
 fn debugOn() callconv(.c) void {
-    DBG_ON = true;
+    E.CHECK = true;
 }
 
 /// Broken promises since the last call, as [len, bytes], then cleared. Len 0 when none.
 fn debugReport() callconv(.c) usize {
     if (REPORT_BUF != 0) lib.alloc.hostDealloc(REPORT_BUF);
-    REPORT_BUF = lib.alloc.allocOrTrap(4 + REPORT.items.len, 4);
-    mem.wr32(REPORT_BUF, @intCast(REPORT.items.len));
-    mem.copyBytes(REPORT_BUF + 4, @intFromPtr(REPORT.items.ptr), REPORT.items.len);
-    REPORT.clearRetainingCapacity();
+    REPORT_BUF = lib.alloc.allocOrTrap(4 + E.REPORT.items.len, 4);
+    mem.wr32(REPORT_BUF, @intCast(E.REPORT.items.len));
+    mem.copyBytes(REPORT_BUF + 4, @intFromPtr(E.REPORT.items.ptr), E.REPORT.items.len);
+    E.REPORT.clearRetainingCapacity();
     return REPORT_BUF;
 }

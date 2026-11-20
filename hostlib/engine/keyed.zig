@@ -1,5 +1,4 @@
-//! Forked from platforms/shpadoinkle/host/keyed.zig (desktop engine, phase 7; only the
-//! `lis` import differs). Keyed reconcile plan for an `each`: which old item each new key keeps, and
+//! Keyed reconcile plan for an `each`: which old item each new key keeps, and
 //! which kept items stay in place (one LIS). The rest move.
 
 const std = @import("std");

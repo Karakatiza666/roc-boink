@@ -878,7 +878,7 @@ Cost of the deep capture check (6.7): `stress_test` 13.0 s before, 12.8 s and 12
 | `tests/unit/TodoMvc.roc`, `tests/unit/CtxTyping.roc` | TodoMVC render-law and cost expects; `Ctx` typing check |
 | `platforms/shpadoinkle/` | `main.roc` (contract, `ctx_for`), `Host.roc` (hosted functions), `release.roc` (generated) |
 | `platforms/shpadoinkle/law/check/`, `platforms/shpadoinkle/law/release/` | The `law` package: `Html.render`, or "" in a release build |
-| `platforms/shpadoinkle/host/` | `host.zig`, `compile.zig`, `keyed.zig`, `ops.zig`, `roc_platform_abi.zig` (generated) |
+| `platforms/shpadoinkle/host/` | `host.zig` (the engine's web parameters, effects, tasks, replies), `ops.zig`, `roc_platform_abi.zig` (generated); the engine itself (`engine.zig`, `compile.zig`, `keyed.zig`, `lis.zig`) is in `hostlib/engine/`, shared with the desktop host |
 | `platforms/shpadoinkle/www/` | `runtime.js`, `index.html`, `serve.mjs` (dev server with `/quote`, `/echo`, `/slow`, `/after/<ms>`, `POST /upload`, and `<!--ssr-->` pages) |
 | `examples/` | `counter`, `blocks`, `todomvc/` (with the 15 Joy TodoMVC browser tests), effect apps (`time`, `debounce`, `fetch`, `keyboard`, `ports`, `navigation`, `modal`, `upload`, `subs`), `copies`, `jsbench`, `promises`, `hydrate/`, `svg/` (SVG and MathML parts, hydrated), `await`, `tasks` (concurrent tasks, all waits), `tables`, `review`, `stress` |
 | `tests/e2e/` | Browser tests (one `*_test.roc` for each example, plus `calculator`, `task_logic`), `Browser.roc`, `run.roc` |

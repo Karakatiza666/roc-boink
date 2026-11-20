@@ -8,7 +8,7 @@ import Lens
 ## Template lowering (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 8.2). It walks a
 ## view one time and gives a flat list of ops in pre-order. The host builds
 ## the HTML, node refs, holes, handlers and slots from it
-## (platforms/shpadoinkle/host/compile.zig). Each hole, handler and branch is a boxed
+## (hostlib/engine/compile.zig). Each hole, handler and branch is a boxed
 ## function that the host calls directly. Roc code never calls a boxed
 ## function, so the app has no boxy runtime (8.4).
 Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) -> List(Bool)))) }.{

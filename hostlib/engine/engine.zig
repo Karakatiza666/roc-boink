@@ -1,0 +1,1054 @@
+//! The engine shared by the block host (platforms/shpadoinkle/host/host.zig, the web)
+//! and the desktop engine (platforms/desktop/host/engine/engine.zig): rule 6.6 and 4.6
+//! of docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, docs/gpu/DESIGN.md 6.10.
+//!
+//! Templates are compiled once (`compile.zig`). A block is one mounted template: node
+//! handles, one cell for each hole, and the child blocks of its slots. Handles carry a
+//! generation, so a late event or reply for a removed block is dropped. A handler
+//! writes the model in place; then the engine calls the holes of the dirty scopes again
+//! and writes only the cells that changed. Keyed reconcile with one LIS (`keyed.zig`),
+//! handler modes (`up`, `quiet`, `shape`), the equality gates of `each_eq`/`focus_eq`
+//! with the wide gate (docs/gpu/improve-A-model.md 1.4) and the debug check of the
+//! conventions (unique keys, quiet and shape hints, `focus_keyed`, gates).
+//!
+//! Everything a host differs in comes from the comptime parameter `H`, so a host pays
+//! only for its own code (the web hosts' size must not grow):
+//!
+//! - Roc: `RocStr`, `Callable`, `EnvList`, `KeyList`, `BoolList`, `CallArg`, `PairArg`,
+//!   `RocTemplate`, `Op`, `Model` (the model handle: `usize` on wasm32, a box natively),
+//!   `no_model`, `no_ev`, `roc_host`, `gpa`; `box`, `increfModel`, `slice` (inline),
+//!   `strOf` (for the compiler), `rocStr`, `dropStr`, `dropKeys`, `callErased`.
+//! - Errors: `oom()`, `fail(msg)` (both noreturn).
+//! - Options: `output` (compile.Output), `gates` (the gate engine; false compiles a gate
+//!   as its child), `debug` (the debug check is compiled in), `check_default` (`CHECK`
+//!   at start), `style_groups` (the style holes of an element are one `style` write),
+//!   `mount_writes_false` (a mount writes a false boolean hole), `empty_str` (`.tree`
+//!   only: a stub string), `hint_quiet`, `hint_shape`, `hint_gate` (the words of the
+//!   broken-promise lines).
+//! - Output, by block index `i` (a block's nodes are `blk(i).base + ref`; the host reads
+//!   `blk`, `handleOf`, `firstNode`, `lastNode` itself, so the op stream keeps its order):
+//!   `sendTemplate(ti, t)` once before the first clone, `clone(ti, base, before)`,
+//!   `writeHole(node, hole, value, flag)`, `writeStyle(i, ref, buf)` (style groups only),
+//!   `on(i, handler, k)`, `sub(i, sub, k)`, `unsub(i, k)`, `move(i, before)` and
+//!   `remove(i)` (the node range `firstNode(i)`..`lastNode(i)`). `before` NONE is the end
+//!   of the root.
+//! - Hooks: `lowered(t)` (a lowered template, which the host may keep), `onFree(i)` (a
+//!   block is about to be freed), `onWriteFrom(handle)` (the block of a write),
+//!   `gateReady()` (the model before this write is kept), `increfBefore()` and
+//!   `beforeModel()` (that model, for a gate call), `actStart(scope, mode)` and
+//!   `actEnd(token)` around the acts of a handler, `refreshed()` after a refresh,
+//!   `checked()` after its check. The write paths around `runActs` (keeping the model
+//!   before a write, replies, task writes) are the host's.
+//!
+//! Hooks that are empty or inline cost nothing; the web build of this file is the same
+//! code, byte for byte in size, as the block host's engine before the extraction.
+//!
+//! The state is container-level: one engine per process.
+
+const std = @import("std");
+pub const compile = @import("compile.zig");
+pub const keyed = @import("keyed.zig");
+
+pub const NONE = compile.NONE;
+
+pub fn Engine(comptime H: type) type {
+    return struct {
+        const gpa = H.gpa;
+        const RocStr = H.RocStr;
+        const Callable = H.Callable;
+        const EnvList = H.EnvList;
+        const KeyList = H.KeyList;
+        const BoolList = H.BoolList;
+        const CallArg = H.CallArg;
+        const PairArg = H.PairArg;
+        const RocTemplate = H.RocTemplate;
+        const Model = H.Model;
+        const DEBUG = H.debug;
+        const GATES = H.gates;
+        const slice = H.slice;
+
+        const HOLE_TEXT = compile.HOLE_TEXT;
+        const HOLE_BOOL = compile.HOLE_BOOL;
+        const HOLE_STYLE = compile.HOLE_STYLE;
+        const SLOT_EACH = compile.SLOT_EACH;
+        const SLOT_SHOW = compile.SLOT_SHOW;
+        const SLOT_SWITCH = compile.SLOT_SWITCH;
+        const SLOT_KEYED = compile.SLOT_KEYED;
+        const SLOT_EACH_SEL = compile.SLOT_EACH_SEL;
+        const SLOT_EACH_DEPS = compile.SLOT_EACH_DEPS;
+        const SLOT_GATE = compile.SLOT_GATE;
+
+        pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES });
+        pub const Tmpl = Compiler.Template;
+        pub const Hole = Compiler.Hole;
+        pub const Slot = Compiler.Slot;
+
+        // -------------------------------------------------------------------
+        // Templates. The Roc op lists are kept for the whole run, so the names in
+        // the templates stay valid.
+        // -------------------------------------------------------------------
+
+        pub const TInfo = struct {
+            t: *Tmpl,
+            sent: bool = false,
+            /// Node handle bases of freed blocks of this template, for reuse.
+            free: std.ArrayList(u32) = .empty,
+        };
+
+        pub var TMPLS: std.ArrayList(TInfo) = .empty;
+
+        fn addTemplate(_: *anyopaque, t: Tmpl) std.mem.Allocator.Error!u32 {
+            if (GATES) for (t.slots) |sl| {
+                HAS_GATE = HAS_GATE or sl.gated;
+            };
+            const p = try gpa.create(Tmpl);
+            p.* = t;
+            try TMPLS.append(gpa, .{ .t = p });
+            return @intCast(TMPLS.items.len - 1);
+        }
+
+        /// Compile lowered ops. Returns the index of the root template.
+        pub fn addTemplates(t: RocTemplate) u32 {
+            H.lowered(t);
+            const items = t.ops.items();
+            if (items.len == 0) H.fail("engine: a template without ops");
+            return (if (H.output == .html)
+                Compiler.compile(gpa, items, t.gates.items(), &TMPLS, addTemplate)
+            else
+                Compiler.compile(gpa, items, t.gates.items(), H.empty_str, &TMPLS, addTemplate)) catch H.fail("engine: a malformed template");
+        }
+
+        pub inline fn tmpl(ti: u32) *const Tmpl {
+            return TMPLS.items[ti].t;
+        }
+
+        fn nrefsOf(t: *const Tmpl) u32 {
+            return if (H.output == .html) t.nrefs else t.nrefs();
+        }
+
+        fn sendTemplate(ti: u32) void {
+            const info = &TMPLS.items[ti];
+            if (info.sent) return;
+            info.sent = true;
+            H.sendTemplate(ti, info.t);
+        }
+
+        // One template for each switch key, shared by all blocks of a template slot.
+        pub const SwitchEntry = struct { tmpl: u32, slot: u32, key: []u8, child: u32 };
+        pub var SWITCH: std.ArrayList(SwitchEntry) = .empty;
+
+        fn branchTemplate(ti: u32, si: u32, key: []const u8) u32 {
+            for (SWITCH.items) |e| {
+                if (e.tmpl == ti and e.slot == si and std.mem.eql(u8, e.key, key)) return e.child;
+            }
+            const sl = &tmpl(ti).slots[si];
+            var lowered: RocTemplate = undefined;
+            var arg = H.rocStr(key);
+            H.callErased(sl.branch, &lowered, &arg);
+            const child = addTemplates(lowered);
+            SWITCH.append(gpa, .{ .tmpl = ti, .slot = si, .key = gpa.dupe(u8, key) catch H.oom(), .child = child }) catch H.oom();
+            return child;
+        }
+
+        // -------------------------------------------------------------------
+        // Blocks. A handle is the index plus a generation, so a late event or reply
+        // for a removed block is dropped.
+        // -------------------------------------------------------------------
+
+        pub const Kind = enum(u8) { root, item, part, keyed };
+
+        const Cell = struct { text: std.ArrayList(u8) = .empty, flag: bool = false };
+
+        const SlotState = struct {
+            kids: std.ArrayList(u32) = .empty,
+            /// The current key of a switch, the selected key of an each with a selection,
+            /// or the fingerprint of the shared state of an `each_shared`.
+            key: std.ArrayList(u8) = .empty,
+        };
+
+        pub const Block = struct {
+            gen: u32 = 0,
+            tmpl: u32 = 0,
+            parent: u32 = NONE,
+            kind: Kind = .root,
+            /// Position in the parent `each`: the env entry of this block.
+            index: u32 = 0,
+            /// Item key or `focus_keyed` key.
+            key: std.ArrayList(u8) = .empty,
+            base: u32 = 0,
+            /// Refresh number of the mount. A block mounted in this refresh is not refreshed again.
+            epoch: u32 = 0,
+            /// Refresh number of the last change of `index` (the item moved): gates in it do not apply then.
+            moved: u32 = 0,
+            /// Refresh number of the last skip of this block by a gate (for the debug check).
+            skipped: u32 = 0,
+            live: bool = false,
+            cells: []Cell = &.{},
+            slots: []SlotState = &.{},
+        };
+
+        const GEN_SHIFT: u5 = 20;
+        pub const IDX_MASK: u32 = (1 << GEN_SHIFT) - 1;
+
+        pub var BLOCKS: std.ArrayList(Block) = .empty;
+        pub var FREE_BLOCKS: std.ArrayList(u32) = .empty;
+        /// Node handle 0 is the root container (the sink's, or the DOM root's).
+        var NEXT_HANDLE: u32 = 1;
+        pub var EPOCH: u32 = 0;
+        pub var LIVE: u32 = 0;
+
+        pub inline fn blk(i: u32) *Block {
+            return &BLOCKS.items[i];
+        }
+
+        pub fn handleOf(i: u32) u32 {
+            return i | (blk(i).gen << GEN_SHIFT);
+        }
+
+        fn newBlock() u32 {
+            if (FREE_BLOCKS.pop()) |i| return i;
+            const i: u32 = @intCast(BLOCKS.items.len);
+            if (i > IDX_MASK) H.fail("engine: too many blocks");
+            BLOCKS.append(gpa, .{}) catch H.oom();
+            return i;
+        }
+
+        fn takeBase(ti: u32) u32 {
+            if (TMPLS.items[ti].free.pop()) |b| return b;
+            const b = NEXT_HANDLE;
+            NEXT_HANDLE += nrefsOf(tmpl(ti));
+            return b;
+        }
+
+        /// First node of a block. A lead slot puts its children before its anchor.
+        pub fn firstNode(i: u32) u32 {
+            const b = blk(i);
+            const t = tmpl(b.tmpl);
+            if (t.lead > 0) {
+                const kids = b.slots[t.lead - 1].kids.items;
+                if (kids.len > 0) return firstNode(kids[0]);
+            }
+            return b.base + t.first;
+        }
+
+        pub fn lastNode(i: u32) u32 {
+            const b = blk(i);
+            return b.base + tmpl(b.tmpl).last;
+        }
+
+        /// Free a block and its children, and stop their subscriptions. The caller removes the nodes.
+        fn freeBlock(i: u32) void {
+            H.onFree(i);
+            const b = blk(i);
+            for (0..tmpl(b.tmpl).subs.len) |si| H.unsub(i, @intCast(si));
+            for (b.slots) |*s| {
+                for (s.kids.items) |k| freeBlock(k);
+                s.kids.deinit(gpa);
+                s.key.deinit(gpa);
+            }
+            for (b.cells) |*c| c.text.deinit(gpa);
+            gpa.free(b.cells);
+            gpa.free(b.slots);
+            b.key.deinit(gpa);
+            TMPLS.items[b.tmpl].free.append(gpa, b.base) catch H.oom();
+            const gen = (b.gen + 1) & (NONE >> GEN_SHIFT);
+            b.* = .{ .gen = gen };
+            LIVE -= 1;
+            // A slot whose generation wraps is not used again, so an old handle never names a new block.
+            if (gen != 0) FREE_BLOCKS.append(gpa, i) catch H.oom();
+        }
+
+        pub fn removeBlock(i: u32) void {
+            H.remove(i);
+            freeBlock(i);
+        }
+
+        // -------------------------------------------------------------------
+        // Calls into Roc. Holes, handlers and branches are boxed functions that
+        // the host calls directly (Template.roc). The host borrows the function.
+        // The callee consumes its one argument, so the host adds a reference to the
+        // model when it keeps it.
+        // -------------------------------------------------------------------
+
+        pub var MODEL: Model = H.no_model;
+
+        // The env of the current block: the item indexes of the `each` blocks around it.
+        pub var ENV: std.ArrayList(u64) = .empty;
+        pub var ENV_LIST: EnvList = .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
+        pub var ENV_OK: bool = true;
+
+        fn envPush(i: u64) void {
+            ENV.append(gpa, i) catch H.oom();
+            ENV_OK = false;
+        }
+        fn envPop() void {
+            _ = ENV.pop();
+            ENV_OK = false;
+        }
+
+        /// The env as a Roc list, with one reference for the callee.
+        pub fn envArg() EnvList {
+            if (!ENV_OK) {
+                if (ENV_LIST.elements_ptr != null) ENV_LIST.decref(H.roc_host);
+                ENV_LIST = if (ENV.items.len == 0) .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 } else EnvList.fromSlice(ENV.items, H.roc_host);
+                ENV_OK = true;
+            }
+            if (ENV_LIST.elements_ptr != null) ENV_LIST.incref(1);
+            return ENV_LIST;
+        }
+
+        /// The argument of a hole call: one more reference to the model, which the host keeps.
+        fn holeArg() CallArg {
+            H.increfModel(MODEL);
+            return .{ .model = H.box(MODEL), .env = envArg(), .ev = H.no_ev, .block = 0 };
+        }
+
+        /// Holes and keys holes called in the last mount or refresh (`TestHost.evals`
+        /// counts the same). The debug check does not count.
+        pub var STAT_CALLS: u32 = 0;
+
+        fn callText(f: Callable) RocStr {
+            STAT_CALLS += 1;
+            var arg = holeArg();
+            var s: RocStr = undefined;
+            H.callErased(f, &s, &arg);
+            return s;
+        }
+
+        /// A boolean hole gives "" for false.
+        fn callFlag(f: Callable) bool {
+            const s = callText(f);
+            const v = s.len() > 0;
+            H.dropStr(s);
+            return v;
+        }
+
+        fn callKeys(f: Callable) KeyList {
+            STAT_CALLS += 1;
+            var arg = holeArg();
+            var ks: KeyList = undefined;
+            H.callErased(f, &ks, &arg);
+            return ks;
+        }
+
+        // -------------------------------------------------------------------
+        // Mount
+        // -------------------------------------------------------------------
+
+        fn writeHole(i: u32, h: *const Hole, value: []const u8, flag: bool) void {
+            H.writeHole(blk(i).base + h.ref, h, value, flag);
+        }
+
+        // A style hole changed in the current group of style holes of one element.
+        var STYLE_DIRTY: bool = false;
+        var STYLE_BUF: std.ArrayList(u8) = .empty;
+
+        /// Write the `style` attribute of the element of style hole `hi`, the last of
+        /// its group: "name: value" of each style hole of the element, joined by "; ".
+        fn writeStyle(i: u32, hi: usize) void {
+            const holes = tmpl(blk(i).tmpl).holes;
+            const ref = holes[hi].ref;
+            var first = hi;
+            while (first > 0 and holes[first - 1].kind == HOLE_STYLE and holes[first - 1].ref == ref) first -= 1;
+            STYLE_BUF.clearRetainingCapacity();
+            for (first..hi + 1) |k| {
+                if (k > first) STYLE_BUF.appendSlice(gpa, "; ") catch H.oom();
+                STYLE_BUF.appendSlice(gpa, slice(holes[k].name)) catch H.oom();
+                STYLE_BUF.appendSlice(gpa, ": ") catch H.oom();
+                STYLE_BUF.appendSlice(gpa, blk(i).cells[k].text.items) catch H.oom();
+            }
+            H.writeStyle(i, ref, &STYLE_BUF);
+        }
+
+        /// Call a hole and update its cell. `force` writes the output even when the value is the same (mount).
+        fn runHole(i: u32, hi: usize, force: bool) void {
+            const holes = tmpl(blk(i).tmpl).holes;
+            const h = &holes[hi];
+            if (h.kind == HOLE_BOOL) {
+                const v = callFlag(h.f);
+                const cell = &blk(i).cells[hi];
+                if (v != cell.flag or (force and (H.mount_writes_false or v))) {
+                    cell.flag = v;
+                    writeHole(i, h, "", v);
+                }
+                return;
+            }
+            const s = callText(h.f);
+            const v = slice(&s);
+            const cell = &blk(i).cells[hi];
+            const changed = force or !std.mem.eql(u8, cell.text.items, v);
+            if (changed) {
+                cell.text.clearRetainingCapacity();
+                cell.text.appendSlice(gpa, v) catch H.oom();
+            }
+            H.dropStr(s);
+            if (H.style_groups and h.kind == HOLE_STYLE) {
+                // One `style` write for the group, after its last hole.
+                STYLE_DIRTY = STYLE_DIRTY or changed;
+                const last = hi + 1 == holes.len or holes[hi + 1].kind != HOLE_STYLE or holes[hi + 1].ref != h.ref;
+                if (last and STYLE_DIRTY) writeStyle(i, hi);
+                if (last) STYLE_DIRTY = false;
+            } else if (changed) {
+                writeHole(i, h, cell.text.items, false);
+            }
+        }
+
+        /// Mount template `ti` before node `before` (NONE: at the end of the root).
+        pub fn mountBlock(ti: u32, parent: u32, kind: Kind, key: []const u8, index: u32, before: u32) u32 {
+            sendTemplate(ti);
+            const t = tmpl(ti);
+            const i = newBlock();
+            const cells = gpa.alloc(Cell, t.holes.len) catch H.oom();
+            @memset(cells, .{});
+            const slots = gpa.alloc(SlotState, t.slots.len) catch H.oom();
+            @memset(slots, .{});
+            const b = blk(i);
+            b.* = .{ .gen = b.gen, .tmpl = ti, .parent = parent, .kind = kind, .index = index, .base = takeBase(ti), .epoch = EPOCH, .live = true, .cells = cells, .slots = slots };
+            b.key.appendSlice(gpa, key) catch H.oom();
+            LIVE += 1;
+            H.clone(ti, b.base, before);
+            if (kind == .item) envPush(index);
+            defer if (kind == .item) envPop();
+            for (0..t.holes.len) |hi| runHole(i, hi, true);
+            for (t.handlers, 0..) |*hd, k| H.on(i, hd, @intCast(k));
+            for (t.subs, 0..) |*sb, k| H.sub(i, sb, @intCast(k));
+            for (0..t.slots.len) |si| mountSlot(i, @intCast(si));
+            return i;
+        }
+
+        inline fn anchorOf(i: u32, sl: *const Slot) u32 {
+            return blk(i).base + sl.ref;
+        }
+
+        fn appendKid(i: u32, si: u32, kid: u32) void {
+            blk(i).slots[si].kids.append(gpa, kid) catch H.oom();
+        }
+
+        fn mountSlot(i: u32, si: u32) void {
+            const ti = blk(i).tmpl;
+            const sl = &tmpl(ti).slots[si];
+            const anchor = anchorOf(i, sl);
+            switch (sl.kind) {
+                SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => {
+                    const keys = callKeys(sl.keys);
+                    if (DEBUG) dbgKeys(keys.items());
+                    for (keys.items(), 0..) |*k, n| appendKid(i, si, mountBlock(sl.child, i, .item, slice(k), @intCast(n), anchor));
+                    H.dropKeys(keys);
+                    _ = watchChanged(i, si, sl);
+                },
+                SLOT_SHOW => {
+                    if (callFlag(sl.text)) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor));
+                },
+                SLOT_SWITCH => {
+                    const s = callText(sl.text);
+                    const key = slice(&s);
+                    blk(i).slots[si].key.appendSlice(gpa, key) catch H.oom();
+                    const ct = branchTemplate(ti, si, key);
+                    H.dropStr(s);
+                    appendKid(i, si, mountBlock(ct, i, .part, "", 0, anchor));
+                },
+                SLOT_KEYED => appendKid(i, si, mountBlock(sl.child, i, .keyed, slice(sl.key), 0, anchor)),
+                SLOT_GATE => if (GATES) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor)),
+                else => {},
+            }
+        }
+
+        // -------------------------------------------------------------------
+        // Refresh (rule 6.6). `on` is the number of origin steps the current scope
+        // path matches, or null when the path is not a prefix of the origin path.
+        // A step is an `each` item (by key) or a `focus_keyed` scope.
+        // -------------------------------------------------------------------
+
+        const Step = struct { kind: Kind, off: u32, len: u32 };
+        pub var STEPS: std.ArrayList(Step) = .empty;
+        pub var STEP_BYTES: std.ArrayList(u8) = .empty;
+
+        fn stepKey(s: Step) []const u8 {
+            return STEP_BYTES.items[s.off .. s.off + s.len];
+        }
+
+        /// The scope path of block `i`, root first.
+        fn setOrigin(i: u32) void {
+            STEPS.clearRetainingCapacity();
+            STEP_BYTES.clearRetainingCapacity();
+            var at = i;
+            while (at != NONE) : (at = blk(at).parent) {
+                const b = blk(at);
+                if (b.kind == .item or b.kind == .keyed) {
+                    const off: u32 = @intCast(STEP_BYTES.items.len);
+                    STEP_BYTES.appendSlice(gpa, b.key.items) catch H.oom();
+                    STEPS.append(gpa, .{ .kind = b.kind, .off = off, .len = @intCast(b.key.items.len) }) catch H.oom();
+                }
+            }
+            std.mem.reverse(Step, STEPS.items);
+        }
+
+        /// The next origin step below the current scope, when the scope is on the origin path.
+        fn nextStep(on: ?u32) ?Step {
+            const n = on orelse return null;
+            return if (n < STEPS.items.len) STEPS.items[n] else null;
+        }
+
+        /// The `on` of a child scope with this step.
+        fn childOn(on: ?u32, kind: Kind, key: []const u8) ?u32 {
+            const s = nextStep(on) orelse return null;
+            return if (s.kind == kind and std.mem.eql(u8, stepKey(s), key)) on.? + 1 else null;
+        }
+
+        fn refreshBlock(i: u32, on: ?u32) void {
+            if (blk(i).epoch == EPOCH) return;
+            const ti = blk(i).tmpl;
+            const t = tmpl(ti);
+            const item = blk(i).kind == .item;
+            if (item) envPush(blk(i).index);
+            defer if (item) envPop();
+            // A moved item reads with a new env: a gate compares the old model with the
+            // same env, so no gate in it applies.
+            const moved = GATES and item and blk(i).moved == EPOCH;
+            if (moved) GATE_OFF += 1;
+            defer if (moved) {
+                GATE_OFF -= 1;
+            };
+            for (0..t.holes.len) |hi| runHole(i, hi, false);
+            for (0..t.slots.len) |si| refreshSlot(i, @intCast(si), on);
+        }
+
+        fn refreshSlot(i: u32, si: u32, on: ?u32) void {
+            const ti = blk(i).tmpl;
+            const sl = &tmpl(ti).slots[si];
+            switch (sl.kind) {
+                SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => reconcile(i, si, sl, on),
+                SLOT_SHOW => {
+                    const v = callFlag(sl.text);
+                    const kids = blk(i).slots[si].kids.items;
+                    if (v and kids.len > 0) {
+                        refreshBlock(kids[0], on);
+                    } else if (v) {
+                        appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchorOf(i, sl)));
+                    } else if (kids.len > 0) {
+                        removeBlock(kids[0]);
+                        blk(i).slots[si].kids.clearRetainingCapacity();
+                    }
+                },
+                SLOT_SWITCH => {
+                    const s = callText(sl.text);
+                    const key = slice(&s);
+                    const st = &blk(i).slots[si];
+                    if (std.mem.eql(u8, st.key.items, key)) {
+                        if (st.kids.items.len > 0) refreshBlock(st.kids.items[0], on);
+                    } else {
+                        if (st.kids.items.len > 0) removeBlock(st.kids.items[0]);
+                        const st2 = &blk(i).slots[si];
+                        st2.kids.clearRetainingCapacity();
+                        st2.key.clearRetainingCapacity();
+                        st2.key.appendSlice(gpa, key) catch H.oom();
+                        const ct = branchTemplate(ti, si, key);
+                        appendKid(i, si, mountBlock(ct, i, .part, "", 0, anchorOf(i, sl)));
+                    }
+                    H.dropStr(s);
+                },
+                SLOT_KEYED => {
+                    const kid = blk(i).slots[si].kids.items[0];
+                    const key = slice(sl.key);
+                    // A sibling keyed scope wrote. The user states the lenses are disjoint.
+                    if (nextStep(on)) |s| {
+                        if (s.kind == .keyed and !std.mem.eql(u8, stepKey(s), key)) {
+                            if (DEBUG) DBG_SKIP = true;
+                            return;
+                        }
+                    }
+                    refreshBlock(kid, childOn(on, .keyed, key));
+                },
+                SLOT_GATE => if (GATES) {
+                    const kid = blk(i).slots[si].kids.items[0];
+                    if (gateOn() and partEqual(sl.diff)) {
+                        gateSkip(kid);
+                        return;
+                    }
+                    refreshBlock(kid, on);
+                },
+                else => {},
+            }
+        }
+
+        // -------------------------------------------------------------------
+        // Gates (docs/gpu/improve-A-model.md 1.4). After a full write, with the model
+        // from before the write kept by the host (`H.gateReady`, `H.beforeRef`), a gated
+        // each compares its list in the old and the new model: an equal list is not
+        // reconciled (no keys call), and a changed one refreshes only the kept items that
+        // changed. A gated part refreshes only when it changed. Not in a moved item
+        // (`GATE_OFF`). Apps without a gate keep no model and pay nothing.
+        // -------------------------------------------------------------------
+
+        /// True when some template has a gate: then a full write keeps the model before it.
+        pub var HAS_GATE: bool = false;
+        /// Moved items around the block being refreshed.
+        pub var GATE_OFF: u32 = 0;
+
+        fn gateOn() bool {
+            return GATES and H.gateReady() and WRITE == .full and GATE_OFF == 0;
+        }
+
+        /// Call gate `f` with the model before and after the write, the env and `map`
+        /// (the old index of each new item, or empty). The caller drops the result.
+        fn callDiff(f: Callable, map: []const u64) BoolList {
+            H.increfBefore();
+            H.increfModel(MODEL);
+            const m: EnvList = if (map.len == 0) .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 } else EnvList.fromSlice(map, H.roc_host);
+            var arg = PairArg{ .old = H.beforeModel(), .new = H.box(MODEL), .env = envArg(), .map = m };
+            var out: BoolList = undefined;
+            H.callErased(f, &out, &arg);
+            return out;
+        }
+
+        /// The part of a gate is equal in the old and the new model.
+        fn partEqual(f: Callable) bool {
+            const r = callDiff(f, &.{});
+            defer r.decref(H.roc_host);
+            return r.len() == 0;
+        }
+
+        /// A gate skipped block `i`: the debug check verifies it (`.gate`).
+        fn gateSkip(i: u32) void {
+            if (!DEBUG or !GATES) return;
+            blk(i).skipped = EPOCH;
+            DBG_SKIP = true;
+        }
+
+        /// The kind of the last write (rule 4.6). `quiet`: it changed no list an `each`
+        /// shows (`on_at`, `on_select`), so the refresh skips the keys holes and the
+        /// items off the origin path. `shape`: it changed no item that stays in a list
+        /// (`on_shape`), so the refresh reconciles each list and skips the kept items
+        /// off the origin path.
+        pub const Write = enum { full, quiet, shape };
+        pub var WRITE: Write = .full;
+
+        // The old selected key, while `watchChanged` reports a change of a selection.
+        pub var SEL_OLD: std.ArrayList(u8) = .empty;
+
+        /// Call the watched hole of an each: the selected key of an each with a
+        /// selection, or the fingerprint of the shared state of an `each_shared`.
+        /// Keep the new value. True when it changed: then SEL_OLD has the old value.
+        fn watchChanged(i: u32, si: u32, sl: *const Slot) bool {
+            if (sl.kind != SLOT_EACH_SEL and sl.kind != SLOT_EACH_DEPS) return false;
+            const s = callText(sl.text);
+            defer H.dropStr(s);
+            const st = &blk(i).slots[si];
+            if (std.mem.eql(u8, st.key.items, slice(&s))) return false;
+            SEL_OLD.clearRetainingCapacity();
+            SEL_OLD.appendSlice(gpa, st.key.items) catch H.oom();
+            st.key.clearRetainingCapacity();
+            st.key.appendSlice(gpa, slice(&s)) catch H.oom();
+            return true;
+        }
+
+        /// True when item key `k` is the old or the new selected key. These items refresh fully.
+        fn inFan(fan: bool, old: []const u8, i: u32, si: u32, k: []const u8) bool {
+            return fan and (std.mem.eql(u8, k, old) or std.mem.eql(u8, k, blk(i).slots[si].key.items));
+        }
+
+        /// Keyed reconcile of an `each`: remove gone keys, mount new keys, move the
+        /// items that are not on the LIS, then refresh the items the rule selects.
+        /// A quiet write did not change the list: only the hot item and the old and
+        /// new selected items refresh, and the keys hole is not called. A shape write
+        /// did not change the kept items: they refresh only when hot or selected.
+        /// When the shared state of an `each_shared` changed, all items refresh, after
+        /// any kind of write: the items read it.
+        fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
+            const changed = watchChanged(i, si, sl);
+            const all = changed and sl.kind == SLOT_EACH_DEPS;
+            const fan = changed and sl.kind == SLOT_EACH_SEL;
+            // A nested `each_sel` sets SEL_OLD again, so keep the old key of this one.
+            const sel_old: []u8 = if (fan) gpa.dupe(u8, SEL_OLD.items) catch H.oom() else &.{};
+            defer if (fan) gpa.free(sel_old);
+            // Only the item that holds the write can have changed. Other items read only their own item.
+            const hot: ?[]const u8 = if (nextStep(on)) |s| (if (s.kind == .item) stepKey(s) else null) else null;
+            if (WRITE == .quiet) {
+                if (!fan and !all and hot == null) return;
+                for (blk(i).slots[si].kids.items) |id| {
+                    const k = blk(id).key.items;
+                    if (all or inFan(fan, sel_old, i, si, k)) {
+                        refreshBlock(id, null);
+                    } else if (hot) |h| {
+                        if (std.mem.eql(u8, k, h)) refreshBlock(id, on.? + 1);
+                    }
+                }
+                return;
+            }
+            const gated = GATES and sl.gated and gateOn();
+            // A wide gate (`each_policy`, `each_with_eq`: an item can change other items)
+            // gives two Bools when the list changed: the kept items are compared after an
+            // item write too.
+            const wide = if (gated) w: {
+                const first = callDiff(sl.diff, &.{});
+                defer first.decref(H.roc_host);
+                if (first.len() == 0) {
+                    // The list is equal to its old value: no keys call, no item visited.
+                    for (blk(i).slots[si].kids.items) |id| gateSkip(id);
+                    return;
+                }
+                break :w first.len() >= 2;
+            } else false;
+            const keys = callKeys(sl.keys);
+            defer H.dropKeys(keys);
+            const ks = keys.items();
+            if (DEBUG) dbgKeys(ks);
+            const old = blk(i).slots[si].kids.toOwnedSlice(gpa) catch H.oom();
+            defer gpa.free(old);
+            const old_keys = gpa.alloc([]const u8, old.len) catch H.oom();
+            defer gpa.free(old_keys);
+            for (old, 0..) |o, j| old_keys[j] = blk(o).key.items;
+            const new_keys = gpa.alloc([]const u8, ks.len) catch H.oom();
+            defer gpa.free(new_keys);
+            for (ks, 0..) |*k, n| new_keys[n] = slice(k);
+
+            const plan = keyed.plan(gpa, old_keys, new_keys) catch H.oom();
+            defer plan.deinit(gpa);
+
+            // A gated list after a write from outside its items: which kept items changed.
+            // After an item write the other items cannot have changed (4.6).
+            const mask: ?BoolList = if (gated and (hot == null or wide)) blk: {
+                const map = gpa.alloc(u64, ks.len) catch H.oom();
+                defer gpa.free(map);
+                for (plan.m4n, map) |m, *x| x.* = if (m == keyed.NO_MATCH) std.math.maxInt(u64) else m;
+                break :blk callDiff(sl.diff, map);
+            } else null;
+            defer if (mask) |m| m.decref(H.roc_host);
+
+            for (old, 0..) |o, j| {
+                if (!plan.used[j]) removeBlock(o);
+            }
+            const kids = gpa.alloc(u32, ks.len) catch H.oom();
+            defer gpa.free(kids);
+            const ct = sl.child;
+            var before = anchorOf(i, sl);
+            var k = ks.len;
+            while (k > 0) {
+                k -= 1;
+                const m = plan.m4n[k];
+                var id: u32 = undefined;
+                if (m == keyed.NO_MATCH) {
+                    id = mountBlock(ct, i, .item, new_keys[k], @intCast(k), before);
+                } else {
+                    id = old[m];
+                    if (GATES and blk(id).index != k) blk(id).moved = EPOCH;
+                    blk(id).index = @intCast(k);
+                    if (!plan.stay[k]) H.move(id, before);
+                }
+                kids[k] = id;
+                before = firstNode(id);
+            }
+            const st = &blk(i).slots[si];
+            st.kids.appendSlice(gpa, kids) catch H.oom();
+            for (kids, 0..) |id, n| {
+                if (plan.m4n[n] == keyed.NO_MATCH) continue;
+                if (all or inFan(fan, sel_old, i, si, new_keys[n])) {
+                    refreshBlock(id, null);
+                } else if (hot) |h| {
+                    if (std.mem.eql(u8, new_keys[n], h)) {
+                        refreshBlock(id, on.? + 1);
+                    } else if (mask) |bits| {
+                        // A wide gate after an item write: the other items that changed.
+                        const b = bits.items();
+                        if (n >= b.len or b[n]) refreshBlock(id, null) else gateSkip(id);
+                    }
+                } else if (WRITE == .shape) {
+                    if (DEBUG) DBG_SKIP = true;
+                } else if (mask) |bits| {
+                    const b = bits.items();
+                    if (n >= b.len or b[n]) refreshBlock(id, null) else gateSkip(id);
+                } else {
+                    refreshBlock(id, null);
+                }
+            }
+        }
+
+        // -------------------------------------------------------------------
+        // Dispatch and the write paths
+        // -------------------------------------------------------------------
+
+        /// Run handler (or subscription, `sub`) `n` of live block `i` with event data `ev`
+        /// (consumed), then refresh. The host checked the block and set up its side of
+        /// the write (`H.actStart`, `H.actEnd` run around the acts).
+        pub inline fn runActs(i: u32, n: u32, ev: RocStr, sub: bool) void {
+            const t = tmpl(blk(i).tmpl);
+            if (n >= (if (sub) t.subs.len else t.handlers.len)) H.fail("engine: no such handler");
+            writeFrom(i);
+            // An `on_list` or `on_select` handler writes at the list around its item: the origin is the scope of the list.
+            const mode: u8 = if (sub) 0 else t.handlers[n].mode;
+            if (DEBUG) DBG_EVENT = slice(if (sub) t.subs[n].kind else t.handlers[n].event);
+            if (mode & compile.MODE_UP != 0) setOrigin(listScope(i));
+            const acts: []const Callable = if (sub) (&t.subs[n].act)[0..1] else t.acts[t.handlers[n].off..][0..t.handlers[n].len];
+            // The replies of the Ctx go to the scope of the handler, not to a `show` or `switch` part.
+            const scope = handleOf(scopeOf(i));
+            const token = H.actStart(scope, mode);
+            // The handlers of one event run in order. Each call consumes its argument.
+            // The model goes without an extra reference, so it is written in place.
+            for (acts, 0..) |act, k| {
+                if (k + 1 < acts.len) ev.incref(1);
+                var arg = CallArg{ .model = H.box(MODEL), .env = envArg(), .ev = ev, .block = scope };
+                H.callErased(act, @ptrCast(&MODEL), &arg);
+            }
+            H.actEnd(token);
+            refreshAll(if (mode & compile.MODE_QUIET != 0) .quiet else if (mode & compile.MODE_SHAPE != 0) .shape else .full);
+        }
+
+        /// Set the env of block `i` and the origin of the write, before a handler, a
+        /// reply or a task write runs.
+        pub noinline fn writeFrom(i: u32) void {
+            ENV.clearRetainingCapacity();
+            var at = i;
+            while (at != NONE) : (at = blk(at).parent) {
+                if (blk(at).kind == .item) ENV.append(gpa, blk(at).index) catch H.oom();
+            }
+            std.mem.reverse(u64, ENV.items);
+            ENV_OK = false;
+            H.onWriteFrom(handleOf(i));
+            setOrigin(i);
+        }
+
+        /// The nearest item, `focus_keyed` scope or root at or above block `i`. A
+        /// `show` or `switch` part adds no env entry and no zoom, so a reply of a
+        /// handler in the part has the same target, also after the part goes.
+        pub fn scopeOf(i: u32) u32 {
+            var at = i;
+            while (blk(at).kind == .part) at = blk(at).parent;
+            return at;
+        }
+
+        /// The block that holds the `each` of the nearest item at or above block `i`.
+        pub fn listScope(i: u32) u32 {
+            var at = i;
+            while (blk(at).kind != .item) : (at = blk(at).parent) {
+                if (blk(at).parent == NONE) return at;
+            }
+            return blk(at).parent;
+        }
+
+        /// Refresh from the root after a write (rule 4.6).
+        pub fn refreshAll(write: Write) void {
+            ENV.clearRetainingCapacity();
+            ENV_OK = false;
+            EPOCH += 1;
+            STAT_CALLS = 0;
+            WRITE = write;
+            defer WRITE = .full;
+            if (DEBUG) DBG_SKIP = false;
+            if (GATES) GATE_OFF = 0;
+            refreshBlock(0, 0);
+            H.refreshed();
+            if (DEBUG and CHECK and (write == .quiet or DBG_SKIP)) verify();
+            H.checked();
+        }
+
+        /// The block of handle `bh` if it is still mounted.
+        pub fn liveBlock(bh: u32) ?u32 {
+            const i = bh & IDX_MASK;
+            if (i >= BLOCKS.items.len or !blk(i).live or handleOf(i) != bh) return null;
+            return i;
+        }
+
+        // -------------------------------------------------------------------
+        // Debug check of the conventions the types do not enforce (docs 4.7): keys of
+        // `focus_keyed`, the lens of a quiet handler, the kept items of a shape
+        // handler, and unique keys of an `each`. After a quiet refresh or one that
+        // skipped a keyed scope, a kept item or a gated scope, `verify` calls each
+        // hole again and compares it with its cell. A difference in a skipped scope
+        // names the broken promise. Compiled in when `H.debug`, run while `CHECK`.
+        // It writes no output and keeps the stats.
+        // -------------------------------------------------------------------
+
+        /// Run the debug check after each refresh.
+        pub var CHECK: bool = H.check_default;
+        /// The refresh skipped a `focus_keyed` sibling, a kept item of a shape write or a gated scope.
+        pub var DBG_SKIP: bool = false;
+        /// The event of the last handler.
+        pub var DBG_EVENT: []const u8 = "";
+        /// Broken promises of the last update, one line each.
+        pub var REPORT: std.ArrayList(u8) = .empty;
+
+        /// Why the refresh did not visit a scope. `keyed` keeps the writer and the skipped key, `shape` the kept item key.
+        const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8, gate };
+
+        pub fn say(v: []const u8) void {
+            REPORT.appendSlice(gpa, v) catch H.oom();
+        }
+
+        pub fn sayNum(v: usize) void {
+            var buf: [20]u8 = undefined;
+            say(numText(&buf, v));
+        }
+
+        /// A quoted value, cut at 40 bytes.
+        pub fn sayQ(v: []const u8) void {
+            say("\"");
+            say(v[0..@min(v.len, 40)]);
+            if (v.len > 40) say("...");
+            say("\"");
+        }
+
+        pub fn numText(buf: *[20]u8, v: usize) []const u8 {
+            var n = v;
+            var at: usize = buf.len;
+            while (true) {
+                at -= 1;
+                buf[at] = '0' + @as(u8, @intCast(n % 10));
+                n /= 10;
+                if (n == 0) break;
+            }
+            return buf[at..];
+        }
+
+        /// Start one line. Only the first broken promise of an update is told.
+        pub fn begin() bool {
+            if (REPORT.items.len > 0) return false;
+            say("broken promise: ");
+            return true;
+        }
+
+        /// Duplicate keys of an `each`: reconcile matches items by key.
+        fn dbgKeys(ks: []const RocStr) void {
+            if (!CHECK or ks.len < 2) return;
+            const view = gpa.alloc([]const u8, ks.len) catch H.oom();
+            defer gpa.free(view);
+            for (ks, 0..) |*k, n| view[n] = slice(k);
+            const d = (keyed.firstDuplicate(gpa, view) catch H.oom()) orelse return;
+            if (!begin()) return;
+            say("each keys: key ");
+            sayQ(view[d[0]]);
+            say(" is at items ");
+            sayNum(d[0]);
+            say(" and ");
+            sayNum(d[1]);
+            say(". The keys of an each must be unique among its items\n");
+        }
+
+        /// A cell or slot differs from a fresh call in a scope the refresh skipped for `why`.
+        fn stale(why: Why, what: []const u8, old: []const u8, new: []const u8) void {
+            if (!begin()) return;
+            switch (why) {
+                .quiet => {
+                    say("quiet handler: the ");
+                    sayQ(DBG_EVENT);
+                    say(" handler (" ++ H.hint_quiet ++ ") wrote a list that an each shows: ");
+                },
+                .keyed => |k| {
+                    say("focus_keyed: a write in scope ");
+                    sayQ(k.writer);
+                    say(" skipped scope ");
+                    sayQ(k.skipped);
+                    say(", but it changed. The keys must name disjoint lenses: ");
+                },
+                .shape => |k| {
+                    say("shape handler: the ");
+                    sayQ(DBG_EVENT);
+                    say(" handler (" ++ H.hint_shape ++ ") changed the item ");
+                    sayQ(k);
+                    say(" that stays in an each: ");
+                },
+                .gate => if (GATES) {
+                    say("gate: after the ");
+                    sayQ(DBG_EVENT);
+                    say(" write an each item or a focus part was == to its old value, so it was not refreshed, but ");
+                },
+                .none => say("host: a refreshed scope is stale: "),
+            }
+            say(what);
+            say(" changed from ");
+            sayQ(old);
+            say(" to ");
+            sayQ(new);
+            // An `==` that misses a change: 0.0 and -0.0, or a lens that breaks its laws.
+            if (GATES and why == .gate) say(" (0.0 vs -0.0? use " ++ H.hint_gate ++ " there; or a lens that breaks the lens laws)");
+            say("\n");
+        }
+
+        fn verify() void {
+            const calls = STAT_CALLS;
+            defer STAT_CALLS = calls;
+            ENV.clearRetainingCapacity();
+            ENV_OK = false;
+            verifyBlock(0, 0, .none);
+        }
+
+        fn verifyBlock(i: u32, on: ?u32, why0: Why) void {
+            const why: Why = if (GATES and why0 == .none and blk(i).skipped == EPOCH) .gate else why0;
+            const t = tmpl(blk(i).tmpl);
+            const item = blk(i).kind == .item;
+            if (item) envPush(blk(i).index);
+            defer if (item) envPop();
+            for (t.holes, 0..) |*h, hi| {
+                const cell = &blk(i).cells[hi];
+                if (h.kind == HOLE_BOOL) {
+                    const v = callFlag(h.f);
+                    if (v != cell.flag) stale(why, "a boolean hole", if (cell.flag) "true" else "false", if (v) "true" else "false");
+                    continue;
+                }
+                const s = callText(h.f);
+                defer H.dropStr(s);
+                if (!std.mem.eql(u8, cell.text.items, slice(&s))) stale(why, "a hole", cell.text.items, slice(&s));
+            }
+            for (t.slots, 0..) |*sl, si| verifySlot(i, si, sl, on, why);
+        }
+
+        fn verifySlot(i: u32, si: usize, sl: *const Slot, on: ?u32, why: Why) void {
+            const st = &blk(i).slots[si];
+            switch (sl.kind) {
+                SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => {
+                    // A quiet refresh did not call the keys and skipped the items off the origin path.
+                    const qwhy: Why = if (WRITE == .quiet and why == .none) .quiet else why;
+                    const keys = callKeys(sl.keys);
+                    defer H.dropKeys(keys);
+                    const ks = keys.items();
+                    var same = ks.len == st.kids.items.len;
+                    if (same) {
+                        for (ks, st.kids.items) |*k, kid| same = same and std.mem.eql(u8, slice(k), blk(kid).key.items);
+                    }
+                    if (!same) {
+                        var a: [20]u8 = undefined;
+                        var b: [20]u8 = undefined;
+                        stale(qwhy, "the item count of an each", numText(&a, st.kids.items.len), numText(&b, ks.len));
+                        if (ks.len != st.kids.items.len) return;
+                    }
+                    if (sl.kind == SLOT_EACH_SEL or sl.kind == SLOT_EACH_DEPS) {
+                        const s = callText(sl.text);
+                        defer H.dropStr(s);
+                        const what = if (sl.kind == SLOT_EACH_SEL) "the selected key" else "the shared state of an each_shared";
+                        if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, what, st.key.items, slice(&s));
+                    }
+                    const hot: ?[]const u8 = if (nextStep(on)) |s| (if (s.kind == .item) stepKey(s) else null) else null;
+                    for (blk(i).slots[si].kids.items) |kid| {
+                        const k = blk(kid).key.items;
+                        const on_path = if (hot) |h| std.mem.eql(u8, k, h) else false;
+                        // A shape refresh skipped the kept items off the origin path.
+                        const kwhy: Why = if (on_path) why else if (WRITE == .shape and why == .none) .{ .shape = k } else qwhy;
+                        verifyBlock(kid, if (on_path) on.? + 1 else null, kwhy);
+                    }
+                },
+                SLOT_SHOW => {
+                    const v = callFlag(sl.text);
+                    if (v != (st.kids.items.len > 0)) stale(why, "the flag of a show", if (v) "false" else "true", if (v) "true" else "false");
+                    // A hidden part is not called: its holes can crash on the new model (`focus_try`).
+                    if (v and st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
+                },
+                SLOT_SWITCH => {
+                    const s = callText(sl.text);
+                    defer H.dropStr(s);
+                    const same = std.mem.eql(u8, st.key.items, slice(&s));
+                    if (!same) stale(why, "the key of a switch", st.key.items, slice(&s));
+                    if (same and st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
+                },
+                SLOT_KEYED => {
+                    const key = slice(sl.key);
+                    var kwhy = why;
+                    if (nextStep(on)) |s| {
+                        if (s.kind == .keyed and !std.mem.eql(u8, stepKey(s), key) and why == .none) kwhy = .{ .keyed = .{ .writer = stepKey(s), .skipped = key } };
+                    }
+                    verifyBlock(st.kids.items[0], childOn(on, .keyed, key), kwhy);
+                },
+                SLOT_GATE => if (GATES) verifyBlock(st.kids.items[0], on, why),
+                else => {},
+            }
+        }
+    };
+}

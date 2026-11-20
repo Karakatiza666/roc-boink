@@ -34,7 +34,7 @@ const dvui = @import("dvui");
 const tree_mod = @import("tree.zig");
 const props = @import("props.zig");
 const walk = @import("walk.zig");
-const compile = @import("engine/compile.zig");
+const compile = @import("shp_engine").compile;
 const widgets = @import("widgets.zig");
 
 const Walker = walk.Walker;

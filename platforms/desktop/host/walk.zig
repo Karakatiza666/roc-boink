@@ -1196,7 +1196,7 @@ pub const Walker = struct {
             if (if (r.sub) E.fire(r.block, r.handler, r.data) else E.dispatch(r.block, r.handler, r.data)) {
                 ran += 1;
                 w.stats.dispatched += 1;
-                w.calls += E.STAT_CALLS;
+                w.calls += E.Core.STAT_CALLS;
                 w.ran.append(w.gpa, .{ r.node, r.event }) catch oom();
                 w.log.print(w.gpa, "{s}\n", .{r.line}) catch oom();
             } else {

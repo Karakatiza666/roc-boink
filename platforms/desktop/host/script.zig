@@ -624,7 +624,7 @@ const Run = struct {
             defer list.deinit(gpa);
             return r.expectNum("count", w[2], list.items.len);
         }
-        if (eq(u8, what, "calls") and w.len == 2) return r.expectNum("hole calls of the last step", w[1], if (use_dvui) Dv.walker.calls else E.STAT_CALLS);
+        if (eq(u8, what, "calls") and w.len == 2) return r.expectNum("hole calls of the last step", w[1], if (use_dvui) Dv.walker.calls else E.Core.STAT_CALLS);
         if (use_dvui and Dv.expect(r, w, nth)) return;
         if (eq(u8, what, "started") and w.len == 2) return r.expectNum("tasks started", w[1], hosted.started.items.len);
         if (eq(u8, what, "blocks") and w.len == 2) return r.expectNum("live blocks", w[1], E.liveBlocks());
@@ -715,7 +715,7 @@ pub fn run(path: []const u8) u8 {
     r.text = "(mount)";
     if (use_dvui) Dv.open(&r);
     r.afterStep();
-    print("mount: {d} hole calls, {d} tree ops, {d} blocks, {d} nodes\n", .{ E.STAT_CALLS, tree.ops, E.liveBlocks(), tree.liveCount() });
+    print("mount: {d} hole calls, {d} tree ops, {d} blocks, {d} nodes\n", .{ E.Core.STAT_CALLS, tree.ops, E.liveBlocks(), tree.liveCount() });
 
     var lines = std.mem.splitScalar(u8, src, '\n');
     var n: usize = 0;
@@ -738,7 +738,7 @@ pub fn run(path: []const u8) u8 {
         r.nth_given = t.given;
         r.step(&t);
         if (r.failed) break;
-        const calls = if (use_dvui) Dv.walker.calls else E.STAT_CALLS;
+        const calls = if (use_dvui) Dv.walker.calls else E.Core.STAT_CALLS;
         if (r.events > events) print("ok {d}: {s} ({d} hole calls, {d} tree ops)\n", .{ n, r.text, calls, tree.ops }) else print("ok {d}: {s}\n", .{ n, r.text });
         tasks.takeTrace(&out);
         // Each step's lines go out at once: a crash or a kill (the runner's time limit)
@@ -1240,7 +1240,7 @@ const Dv = if (!use_dvui) struct {
                     r.fail("the block of the subscription is gone", .{});
                     return true;
                 }
-                walker.calls = E.STAT_CALLS;
+                walker.calls = E.Core.STAT_CALLS;
                 r.events += 1;
                 dvui.refresh(null, @src(), null);
                 settle(r);
