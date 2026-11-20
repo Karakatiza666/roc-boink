@@ -1,0 +1,16 @@
+.{
+    .name = .taffy,
+    .version = "0.15.0",
+    .fingerprint = 0x1fce935f899956d2,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "test",
+        "bench",
+        "README.md",
+        "LICENSE",
+    },
+}
