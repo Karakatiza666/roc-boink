@@ -1,0 +1,10 @@
+# HiDPI on a 1x display (batch 2B): SHP_SCALE=2 doubles DVUI's content scale, so every
+# logical pixel is 2x2 physical pixels; props stay logical (the same layout, twice the
+# size). The clicks find their widgets through the scaled tag rects.
+scheme light
+screenshot "@SCREENS@/windows-hidpi.png"
+click #open_prefs
+until 3000 expect windows 2
+close #prefs
+until 3000 expect windows 1
+quit

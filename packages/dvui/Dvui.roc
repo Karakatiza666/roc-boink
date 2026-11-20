@@ -98,6 +98,8 @@ Dvui :: [].{
 		accepts_font = |_| {}
 		accepts_focus : Button -> {}
 		accepts_focus = |_| {}
+		accepts_hover : Button -> {}
+		accepts_hover = |_| {}
 	}
 
 	## The marker of `text_input`.
@@ -178,6 +180,71 @@ Dvui :: [].{
 		accepts_paint = |_| {}
 	}
 
+	## Batch 2A. The marker of `dialog`, `popover`, `expander`: a box of children
+	## that opens and closes (`open_of`, `on_open`, `on_dismiss`, `placement`).
+	Overlay := [].{
+		accepts_box : Overlay -> {}
+		accepts_box = |_| {}
+		accepts_paint : Overlay -> {}
+		accepts_paint = |_| {}
+		accepts_children : Overlay -> {}
+		accepts_children = |_| {}
+		accepts_font : Overlay -> {}
+		accepts_font = |_| {}
+		accepts_overlay : Overlay -> {}
+		accepts_overlay = |_| {}
+	}
+
+	## Batch 2A. The marker of `menu_item`.
+	MenuItem := [].{
+		accepts_box : MenuItem -> {}
+		accepts_box = |_| {}
+		accepts_paint : MenuItem -> {}
+		accepts_paint = |_| {}
+		accepts_click : MenuItem -> {}
+		accepts_click = |_| {}
+		accepts_font : MenuItem -> {}
+		accepts_font = |_| {}
+		accepts_focus : MenuItem -> {}
+		accepts_focus = |_| {}
+		accepts_menu : MenuItem -> {}
+		accepts_menu = |_| {}
+	}
+
+	## Batch 2A. The marker of `tabs` (the strip and the box around the content).
+	Tabs := [].{
+		accepts_box : Tabs -> {}
+		accepts_box = |_| {}
+		accepts_paint : Tabs -> {}
+		accepts_paint = |_| {}
+		accepts_font : Tabs -> {}
+		accepts_font = |_| {}
+	}
+
+	## Batch 2A. The marker of `split`.
+	Split := [].{
+		accepts_box : Split -> {}
+		accepts_box = |_| {}
+		accepts_split : Split -> {}
+		accepts_split = |_| {}
+	}
+
+	## Batch 2A. The marker of `span` (a run of a `label`): color and font only.
+	Span := [].{
+		accepts_paint : Span -> {}
+		accepts_paint = |_| {}
+		accepts_font : Span -> {}
+		accepts_font = |_| {}
+	}
+
+	## Batch 2A. The marker of `progress`, `progress_of`.
+	Progress := [].{
+		accepts_box : Progress -> {}
+		accepts_box = |_| {}
+		accepts_paint : Progress -> {}
+		accepts_paint = |_| {}
+	}
+
 	## The marker of the prop of `hover`, `pressed`, `focused`: a color only (`bg`, `fg`, `border`).
 	State := [].{
 		accepts_paint : State -> {}
@@ -206,7 +273,35 @@ Dvui :: [].{
 
 	Axis : [Vertical, Horizontal, Both]
 
+	## Where a label's text sits in a label wider than it (`text_align`).
+	TextAlign : [Left, Center, Right]
+
+	## `Sans` and `Mono` are the theme's body and monospace fonts, `Serif` DVUI's
+	## Vera Serif; `Family` any family the window knows (`font_face`).
+	FontFamily : [Sans, Serif, Mono, Family(Str)]
+
+	## A face of a `font_face` file.
+	FontVariant : [Regular, Bold, Italic, BoldItalic]
+
+	## The pointer over a node (`cursor`). A button shows `Pointer` by itself.
+	Cursor : [Default, Pointer, Text, Move, NotAllowed, Wait, Crosshair]
+
 	KeyEvent : { key : Str, code : Str, ctrl : Bool, shift : Bool, alt : Bool, meta : Bool, repeat : Bool }
+
+	## Batch 2A. Where a `popover` opens, next to its anchor.
+	Placement : [Above, Below, Start, End]
+
+	## Batch 2A. A modifier of a `shortcut`.
+	Mod : [Ctrl, Shift, Alt, Cmd]
+
+	## Batch 2A. A key of a `shortcut` (a misspelled key is a compile error).
+	Key : [
+		A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+		Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+		F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+		Enter, Escape, Space, Backspace, Delete, Insert, Home, End, PageUp, PageDown,
+		Up, Down, Left, Right, Minus, Equal, Comma, Period, Slash,
+	]
 
 	# ---- windows ----
 
@@ -232,6 +327,27 @@ Dvui :: [].{
 	## Load a font file (path relative to the executable) under a family name.
 	font_face : Str, Str -> Prop(s, w) where [w.accepts_window : w -> {}]
 	font_face = |family, path| Prop.static("font_face", "${family}\t${path}")
+
+	## One face of a family from a file: `font_face_variant("Hack", Bold, "fonts/Hack-Bold.ttf")`.
+	## With a bold or italic file of its own a family has real faces; without, DVUI
+	## thickens the regular face for bold and draws it upright for italic.
+	font_face_variant : Str, Dvui.FontVariant, Str -> Prop(s, w) where [w.accepts_window : w -> {}]
+	font_face_variant = |family, variant, path| {
+		v =
+			match variant {
+				Regular => "regular"
+				Bold => "bold"
+				Italic => "italic"
+				BoldItalic => "bold_italic"
+			}
+		Prop.static("font_face", "${family}\t${path}\t${v}")
+	}
+
+	## Follow the system's light or dark preference: `light` while it prefers light
+	## (or says nothing), `dark` while it prefers dark. A change of the system setting
+	## restyles the window live, with no Roc call (the host picks the theme).
+	theme_auto : Theme, Theme -> Prop(s, w) where [w.accepts_window : w -> {}]
+	theme_auto = |light, dark| Prop.many([Static("theme", light.to_wire()), Static("theme_dark", dark.to_wire())])
 
 	## The window's theme: every role of `Color.Role` derived from six seeds
 	## (`Theme.light`, `Theme.dark`, or a record of seeds). Tokens in the window
@@ -375,6 +491,47 @@ Dvui :: [].{
 
 	wrap : Dvui.Wrap -> Prop(s, w) where [w.accepts_text_flow : w -> {}]
 	wrap = |wr| Prop.static("wrap", wrap_str(wr))
+
+	## The text's place in a label wider than it (a `Fill` or `Px` width).
+	text_align : Dvui.TextAlign -> Prop(s, w) where [w.accepts_text_flow : w -> {}]
+	text_align = |a|
+		Prop.static(
+			"text_align",
+			match a {
+				Left => "left"
+				Center => "center"
+				Right => "right"
+			},
+		)
+
+	## A font family by role: `font_family(Mono)` for logs and numbers.
+	font_family : Dvui.FontFamily -> Prop(s, w) where [w.accepts_font : w -> {}]
+	font_family = |f|
+		Prop.static(
+			"font",
+			match f {
+				Sans => "@sans"
+				Serif => "@serif"
+				Mono => "@mono"
+				Family(name) => name
+			},
+		)
+
+	## The pointer while it is over this node (the innermost node that sets one wins).
+	cursor : Dvui.Cursor -> Prop(s, w)
+	cursor = |c|
+		Prop.static(
+			"cursor",
+			match c {
+				Default => "default"
+				Pointer => "pointer"
+				Text => "text"
+				Move => "move"
+				NotAllowed => "not_allowed"
+				Wait => "wait"
+				Crosshair => "crosshair"
+			},
+		)
 
 	## The user can select and copy the text of this label.
 	selectable : {} -> Prop(s, w) where [w.accepts_text_flow : w -> {}]
@@ -661,6 +818,120 @@ Dvui :: [].{
 	on_with : Str, (Str, s, Ctx(s) => s) -> Prop(s, w)
 	on_with = |event, h!| Prop.one(On(event, 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx))))
 
+	# ---- overlays, menus, tabs, panes, rich text (batch 2A) ----
+
+	## A modal dialog over the window: the window under it is grayed and takes no
+	## input. Mount it with `show` (the model owns whether it is open); Escape or a
+	## click on the gray area sends `on_dismiss`.
+	## `Dvui.show(|m| m.confirm, Dvui.dialog([Dvui.on_dismiss(|m| { ..m, confirm: Bool.False })], [..]))`
+	dialog : List(Prop(s, Dvui.Overlay)), List(View(s)) -> View(s)
+	dialog = |props, children| View.node("dialog", flat(props), children)
+
+	## Escape, or a click outside the dialog or the open popover.
+	on_dismiss : (s -> s) -> Prop(s, w) where [w.accepts_overlay : w -> {}]
+	on_dismiss = |k| Prop.one(On("dismiss", 0, Pure(|s, _, _, _| k(s))))
+
+	## A floating box next to `anchor`. With `open_of` the model owns whether it is
+	## open (`on_dismiss` for Escape and clicks outside); without, it opens while
+	## the pointer rests on the anchor (and on the box), as a rich tooltip.
+	popover : List(Prop(s, Dvui.Overlay)), View(s), List(View(s)) -> View(s)
+	popover = |props, target, content| View.node("popover", flat(props), [target, View.node("overlay_body", [], content)])
+
+	## Whether a `popover` or `expander` is open: the model owns it.
+	open_of : (s -> Bool) -> Prop(s, w) where [w.accepts_overlay : w -> {}]
+	open_of = |f| Prop.one(Hole(11, "open", View.str_fn(|m| if f(m) "true" else "false")))
+
+	## The user opened (True) or closed (False) an `expander`, or a hover `popover`
+	## opened or closed.
+	on_open : (Bool, s -> s) -> Prop(s, w) where [w.accepts_overlay : w -> {}]
+	on_open = |k| Prop.one(On("open", 0, Pure(|s, _, _, ev| k(ev == "true", s))))
+
+	## Where a `popover` opens (default `Below`).
+	placement : Dvui.Placement -> Prop(s, w) where [w.accepts_overlay : w -> {}]
+	placement = |p|
+		Prop.static(
+			"placement",
+			match p {
+				Above => "above"
+				Below => "below"
+				Start => "start"
+				End => "end"
+			},
+		)
+
+	## A header that opens and closes its children. Without `open_of` it starts
+	## closed and the host keeps its state.
+	expander : Str, List(Prop(s, Dvui.Overlay)), List(View(s)) -> View(s)
+	expander = |title_text, props, children| View.node("expander", flat(props).prepend(Static("title", title_text)), children)
+
+	## A menu bar: `menu`s and `menu_item`s side by side.
+	menu_bar : List(View(s)) -> View(s)
+	menu_bar = |items| View.node("menu_bar", [], items)
+
+	## A menu entry that opens its items (`menu_item`, `menu`, `separator`) in a
+	## floating menu; inside a menu it is a submenu. Keyboard navigation is DVUI's.
+	menu : Str, List(View(s)) -> View(s)
+	menu = |title_text, items| View.node("menu", [Static("title", title_text)], items)
+
+	## An item of a menu: `on_click` runs and the whole menu chain closes.
+	menu_item : List(Prop(s, Dvui.MenuItem)), List(View(s)) -> View(s)
+	menu_item = |props, children| View.node("menu_item", flat(props), children)
+
+	## The key hint drawn at the end of a `menu_item` ("Ctrl+S"); pair it with a `shortcut`.
+	accel : Str -> Prop(s, w) where [w.accepts_menu : w -> {}]
+	accel = |t| Prop.static("accel", t)
+
+	## `target` with a menu of `items` that opens on a right click (or a long press).
+	context_menu : List(View(s)), View(s) -> View(s)
+	context_menu = |items, target| View.node("context_menu", [], [target, View.node("overlay_body", [], items)])
+
+	## A tab strip over the content of the selected tab. The model owns the
+	## selection (`selected`, `pick`); the content is a `switch`, so a hidden tab
+	## is unmounted (its tasks are canceled).
+	tabs : List(Prop(s, Dvui.Tabs)), (s -> Str), (Str, s -> s), List({ key : Str, title : Str, content : View(s) }) -> View(s)
+	tabs = |props, selected, pick, list| {
+		var $strip = []
+		for t in list {
+			$strip = $strip.append(View.node("tab", [Static("key", t.key)], [View.text(t.title)]))
+		}
+		attrs = flat(props).concat([Hole(12, "selected", View.str_fn(selected)), On("change", 0, Pure(|s, _, _, ev| pick(ev, s)))])
+		View.node("tabs", attrs, $strip.append(View.switch(selected, |k| tab_content(list, k))))
+	}
+
+	## Two panes with a handle between them: `Horizontal` side by side, `Vertical`
+	## one above the other. Without `ratio_of` the host keeps the ratio.
+	split : Dvui.Axis, List(Prop(s, Dvui.Split)), View(s), View(s) -> View(s)
+	split = |axis, props, first, second| View.node("split", flat(props).prepend(Static("axis", axis_str(axis))), [first, second])
+
+	## The first pane's share, 0 to 1 (live state, as a slider's value).
+	ratio_of : (s -> F64) -> Prop(s, w) where [w.accepts_split : w -> {}]
+	ratio_of = |f| Prop.one(Hole(12, "value", View.str_fn(|s| f(s).to_str())))
+
+	## The user dragged the handle: the new ratio (at most once per frame).
+	on_split : (F64, s -> s) -> Prop(s, w) where [w.accepts_split : w -> {}]
+	on_split = |k| Prop.one(On("change", 0, Pure(|s, _, _, ev| k(F64.from_str(ev) ?? 0.5, s))))
+
+	## A run of text with its own color and font, inside a `label`.
+	span : List(Prop(s, Dvui.Span)), List(View(s)) -> View(s)
+	span = |props, children| View.node("span", flat(props), children)
+
+	## Clickable text inside a `label` (underlined, in the theme's focus color).
+	link : Str, (s -> s) -> View(s)
+	link = |caption, k| View.node("text_link", [On("click", 0, Pure(|s, _, _, _| k(s)))], [View.text(caption)])
+
+	## Radio buttons, one per `option`; the same props as `select`
+	## (`selected_of`, `on_pick`).
+	radio_group : List(Prop(s, Dvui.Select)), List(View(s)) -> View(s)
+	radio_group = |props, options| View.node("radio_group", flat(props), options)
+
+	## A progress bar, 0 to 1.
+	progress : F64, List(Prop(s, Dvui.Progress)) -> View(s)
+	progress = |fraction, props| View.node("progress", flat(props).prepend(Static("fraction", fraction.to_str())), [])
+
+	## A progress bar that reads the model.
+	progress_of : (s -> F64), List(Prop(s, Dvui.Progress)) -> View(s)
+	progress_of = |f, props| View.node("progress", flat(props).prepend(Hole(11, "fraction", View.str_fn(|s| f(s).to_str()))), [])
+
 	# ---- structure: the core combinators, as in `Html` ----
 
 	## A keyed list, gated by `==` (`Lift.each_eq`): after a plain write, an
@@ -739,10 +1010,11 @@ Dvui :: [].{
 	on_key_down : (Dvui.KeyEvent, s -> s) -> View(s)
 	on_key_down = |k| Sub("key", "keydown\n0", On("keydown", 0, Pure(|s, _, _, ev| k(key_event(ev), s))))
 
-	## A keyboard shortcut, as "ctrl+s", "ctrl+shift+z", "f5", "escape". It fires
-	## even while a text input has focus, unless the input takes that key.
-	shortcut : Str, (s -> s) -> View(s)
-	shortcut = |keys, k| Sub("key", "shortcut\n${keys}", On("keydown", 0, Pure(|s, _, _, _| k(s))))
+	## A keyboard shortcut: `Dvui.shortcut([Ctrl], S, save)`, `Dvui.shortcut([], Escape, close)`.
+	## The modifiers must match exactly. It fires even while a text input has
+	## focus, unless the input takes that key (typing, arrows, the clipboard keys).
+	shortcut : List(Dvui.Mod), Dvui.Key, (s -> s) -> View(s)
+	shortcut = |mods, key, k| Sub("key", "shortcut\n${shortcut_wire(mods, key)}", On("keydown", 0, Pure(|s, _, _, _| k(s))))
 
 	## The size of the window around this node, in logical pixels.
 	on_resize : (U32, U32, s -> s) -> View(s)
@@ -781,6 +1053,93 @@ state_props = |state, p|
 				},
 		),
 	)
+
+# The content of the tab with key `k` (`tabs`), or nothing.
+tab_content : List({ key : Str, title : Str, content : View(s) }), Str -> View(s)
+tab_content = |list, k|
+	match list.find_first(|t| t.key == k) {
+		Ok(t) => t.content
+		Err(_) => View.text("")
+	}
+
+# "ctrl+shift+s": the modifiers in a fixed order, then the DVUI key name.
+shortcut_wire : List(Dvui.Mod), Dvui.Key -> Str
+shortcut_wire = |mods, key| {
+	m = |md, name| if mods.contains(md) "${name}+" else ""
+	"${m(Ctrl, "ctrl")}${m(Shift, "shift")}${m(Alt, "alt")}${m(Cmd, "cmd")}${key_name(key)}"
+}
+
+key_name : Dvui.Key -> Str
+key_name = |k|
+	match k {
+		A => "a"
+		B => "b"
+		C => "c"
+		D => "d"
+		E => "e"
+		F => "f"
+		G => "g"
+		H => "h"
+		I => "i"
+		J => "j"
+		K => "k"
+		L => "l"
+		M => "m"
+		N => "n"
+		O => "o"
+		P => "p"
+		Q => "q"
+		R => "r"
+		S => "s"
+		T => "t"
+		U => "u"
+		V => "v"
+		W => "w"
+		X => "x"
+		Y => "y"
+		Z => "z"
+		Digit0 => "zero"
+		Digit1 => "one"
+		Digit2 => "two"
+		Digit3 => "three"
+		Digit4 => "four"
+		Digit5 => "five"
+		Digit6 => "six"
+		Digit7 => "seven"
+		Digit8 => "eight"
+		Digit9 => "nine"
+		F1 => "f1"
+		F2 => "f2"
+		F3 => "f3"
+		F4 => "f4"
+		F5 => "f5"
+		F6 => "f6"
+		F7 => "f7"
+		F8 => "f8"
+		F9 => "f9"
+		F10 => "f10"
+		F11 => "f11"
+		F12 => "f12"
+		Enter => "enter"
+		Escape => "escape"
+		Space => "space"
+		Backspace => "backspace"
+		Delete => "delete"
+		Insert => "insert"
+		Home => "home"
+		End => "end"
+		PageUp => "page_up"
+		PageDown => "page_down"
+		Up => "up"
+		Down => "down"
+		Left => "left"
+		Right => "right"
+		Minus => "minus"
+		Equal => "equal"
+		Comma => "comma"
+		Period => "period"
+		Slash => "slash"
+	}
 
 anchor_str : Dvui.Anchor -> Str
 anchor_str = |a|
@@ -857,7 +1216,7 @@ expect View.render(Dvui.text_input([Dvui.password({}), Dvui.placeholder("p"), Dv
 expect View.render(Dvui.image("a.png", [Dvui.opacity(50)]), {}) == "<image src=\"a.png\" opacity=\"50\"></image>"
 
 # Subscriptions and task nodes print nothing.
-expect View.render(Dvui.column([], [Dvui.every(1000, |_, m| m), Dvui.shortcut("ctrl+s", |m| m), Dvui.task("t", |_| Ok({}))]), {}) == "<column></column>"
+expect View.render(Dvui.column([], [Dvui.every(1000, |_, m| m), Dvui.shortcut([Ctrl], S, |m| m), Dvui.task("t", |_| Ok({}))]), {}) == "<column></column>"
 
 expect key_event("a\tKeyA\t5") == { key: "a", code: "KeyA", ctrl: Bool.True, shift: Bool.False, alt: Bool.True, meta: Bool.False, repeat: Bool.False }
 
@@ -881,3 +1240,25 @@ expect {
 	)
 	modes == [6, 99]
 }
+expect View.render(Dvui.window([Dvui.theme_auto(Theme.light, Theme.dark)], []), {}).contains("theme_dark=\"surface=#18181cff;")
+expect View.render(Dvui.label([Dvui.text_align(Center), Dvui.font_family(Mono), Dvui.cursor(Pointer)], []), {}) == "<label text_align=\"center\" font=\"@mono\" cursor=\"pointer\"></label>"
+expect View.render(Dvui.window([Dvui.font_face_variant("Hack", BoldItalic, "h.ttf")], []), {}) == "<window font_face=\"Hack\th.ttf\tbold_italic\"></window>"
+
+# Batch 2A: overlays, menus, tabs, panes, rich text, typed shortcuts.
+expect shortcut_wire([Shift, Ctrl], Digit1) == "ctrl+shift+one" and shortcut_wire([], Escape) == "escape"
+
+expect View.render(Dvui.show(|m| m, Dvui.dialog([Dvui.pad(12), Dvui.on_dismiss(|m| m)], [Dvui.text("sure?")])), Bool.True) == "<dialog pad=\"12\">sure?</dialog>"
+
+expect View.render(Dvui.popover([Dvui.open_of(|m| m), Dvui.placement(Above)], Dvui.text("a"), [Dvui.text("b")]), Bool.False) == "<popover open=\"false\" placement=\"above\">a<overlay_body>b</overlay_body></popover>"
+
+expect View.render(Dvui.menu_bar([Dvui.menu("File", [Dvui.menu_item([Dvui.accel("Ctrl+S")], [Dvui.text("Save")])])]), {}) == "<menu_bar><menu title=\"File\"><menu_item accel=\"Ctrl+S\">Save</menu_item></menu></menu_bar>"
+
+expect View.render(Dvui.tabs([], |m| m, |k, _| k, [{ key: "a", title: "A", content: Dvui.text("one") }, { key: "b", title: "B", content: Dvui.text("two") }]), "b") == "<tabs selected=\"b\"><tab key=\"a\">A</tab><tab key=\"b\">B</tab>two</tabs>"
+
+expect View.render(Dvui.split(Horizontal, [Dvui.ratio_of(|m| m)], Dvui.text("l"), Dvui.text("r")), 0.25) == "<split axis=\"x\" value=\"0.25\">lr</split>"
+
+expect View.render(Dvui.label([], [Dvui.text("a "), Dvui.span([Dvui.weight(Bold)], [Dvui.text("b")])]), {}) == "<label>a <span weight=\"700\">b</span></label>"
+
+expect View.render(Dvui.label([], [Dvui.link("c", |m| m)]), {}) == "<label><text_link>c</text_link></label>"
+
+expect View.render(Dvui.column([], [Dvui.radio_group([Dvui.selected_of(|m| m)], [Dvui.option("x", "X")]), Dvui.progress_of(|_| 0.5, []), Dvui.expander("More", [], [])]), "x") == "<column><radio_group selected=\"x\"><option key=\"x\">X</option></radio_group><progress fraction=\"0.5\"></progress><expander title=\"More\"></expander></column>"

@@ -1,0 +1,20 @@
+theme dark=false fill=#ffffffff text=#000000ff border=#999999ff focus=#3584e4ff control=#e0e0e0ff highlight=#3584e4ff err=#e01b24ff control_text=-
+n1 window
+n2 column#page pad=4,4,4,4
+n3 label#rich
+n10 radio_group#radio
+n11 option radius=2 pad=6,6,6,6
+n13 option radius=2 pad=6,6,6,6
+n15 option radius=2 pad=6,6,6,6
+n17 select#sel radius=5
+n24 slider#level pad=2,2,2,2
+n25 progress#bar pad=2,2,2,2
+n26 row
+n27 icon#ic
+n28 icon#ic2
+n29 image#img
+n30 text_input#name border=1 radius=5
+n31 button#hb radius=5 pad=6,6,6,6
+n32 text "Hover"
+n33 label#log
+n35 label#counts

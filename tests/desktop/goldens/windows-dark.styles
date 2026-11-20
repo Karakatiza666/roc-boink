@@ -1,0 +1,22 @@
+theme dark=true fill=#18181cff text=#e6e6e6ff border=#4b4b4eff focus=#5a96ffff control=#36363aff highlight=#5a96ffff err=#c3423fff control_text=#e6e6e6ff
+n2 window#main
+n3 column#page pad=8,8,8,8
+n4 row
+n5 button#open_prefs radius=5 pad=6,6,6,6
+n6 text "Preferences"
+n7 label#closes
+n9 label#echo fg=#8d8d8eff
+n11 label#al_left bg=#2d2d30ff
+n13 label#al_center bg=#2d2d30ff text_align=0.5
+n15 label#al_right bg=#2d2d30ff text_align=1
+n17 label#mono font=Vera Sans Mono/10/normal/normal
+n19 label#serif font=Vera Serif/10/normal/normal
+n21 row
+n22 label#hack font=Hack/10/normal/normal
+n24 label#hack_bold font=Hack/10/bold/normal
+n26 label#hack_italic font=Hack/10/normal/italic
+n28 row
+n29 label#hover_role bg=#6fa2fbff fg=#18181cff pad=4,4,4,4
+n31 label#press_role bg=#cd7573ff fg=#e6e6e6ff pad=4,4,4,4
+n33 button#quit radius=5 pad=6,6,6,6
+n34 text "Quit"

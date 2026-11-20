@@ -36,6 +36,16 @@ Color := [
 		WarningText,
 		Danger,
 		DangerText,
+		## State shades (hover and press fills), derived like Terrocotta's state layers;
+		## built-in widgets use them too (the host's DVUI theme).
+		SurfaceHover,
+		SurfacePress,
+		ControlHover,
+		ControlPress,
+		PrimaryHover,
+		PrimaryPress,
+		DangerHover,
+		DangerPress,
 		Custom(Str),
 	]
 
@@ -93,8 +103,27 @@ Color := [
 			WarningText => "warning_text"
 			Danger => "danger"
 			DangerText => "danger_text"
+			SurfaceHover => "surface_hover"
+			SurfacePress => "surface_press"
+			ControlHover => "control_hover"
+			ControlPress => "control_press"
+			PrimaryHover => "primary_hover"
+			PrimaryPress => "primary_press"
+			DangerHover => "danger_hover"
+			DangerPress => "danger_press"
 			Custom(name) => "x_${name}"
 		}
+
+	## The WCAG 2 contrast ratio of two opaque colors (1 to 21; 4.5 is the minimum
+	## for body text). Tokens and `Default` count as mid gray.
+	contrast : Color, Color -> F64
+	contrast = |a, b| {
+		la = rel_luminance(a)
+		lb = rel_luminance(b)
+		hi = if (la > lb) la else lb
+		lo = if (la > lb) lb else la
+		(hi + 0.05) / (lo + 0.05)
+	}
 
 	## Mix toward `to` by `amount` / 255 (opaque colors; tokens are returned unchanged).
 	mix : Color, Color, U8 -> Color
@@ -108,6 +137,21 @@ Color := [
 ch : U8, U8, U8 -> U8
 ch = |a, b, t| ((a.to_u32() * (255 - t.to_u32()) + b.to_u32() * t.to_u32()) // 255).to_u8_wrap()
 
+# WCAG relative luminance of an sRGB color.
+rel_luminance : Color -> F64
+rel_luminance = |c|
+	match c {
+		Rgb(r, g, b) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+		Rgba(r, g, b, _) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+		_ => 0.2
+	}
+
+lin : U8 -> F64
+lin = |v| {
+	x = v.to_f64() / 255.0
+	if (x <= 0.04045) x / 12.92 else F64.pow((x + 0.055) / 1.055, 2.4)
+}
+
 hex2 : U8 -> Str
 hex2 = |b| {
 	digits = "0123456789abcdef".to_utf8()
@@ -117,3 +161,5 @@ hex2 = |b| {
 expect Color.to_wire(0x2864dc) == "#2864dcff"
 expect Color.to_wire(Token(PrimaryWeak)) == "@primary_weak"
 expect Color.mix(0x000000, 0xffffff, 255) == 0xffffff
+expect Color.contrast(0x000000, 0xffffff) > 20.9
+expect Color.contrast(0x777777, 0x777777) < 1.01

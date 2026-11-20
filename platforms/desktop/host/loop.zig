@@ -57,8 +57,14 @@
 //!     idle MS [MAX_CPU_MS]         MS ms with nothing to do: the process's CPU time over
 //!                                  them (`/proc/self/stat` utime+stime, and getrusage) must
 //!                                  stay under MAX_CPU_MS (default MS/50: 2 %)
-//!     screenshot "PATH"            the next frame as a PNG (SDL render readback)
+//!     screenshot "PATH" [SEL]      the next frame as a PNG (SDL render readback); of window
+//!                                  node SEL's OS window (a child window) when given
 //!     close                        a window close request, as the window manager sends it
+//!     close SEL [@n]               (batch 2B) a close request of that window node's OS window
+//!                                  (main or child); its `on_close` must dispatch `close`
+//!     quit                         an SDL quit (as SIGTERM gives): ends the run even with `on_close`
+//!     scheme light|dark            the system color scheme changes (overrides SDL's)
+//!     expect windows N             open OS windows (the main one and the child windows)
 //!     args "..."                   (first line) the init flags; `--shp-test` passes them to init!
 //!
 //! As in the headless driver (`checks.zig`, `--shp-test`): `text "..."` in place of SEL, the
@@ -76,6 +82,8 @@ const completion = @import("completion.zig");
 const hosted = @import("hosted.zig");
 /// Text selectors, the exactly-one rule, `expect model|requests|counters` (`--shp-test`).
 const checks = @import("checks.zig");
+/// Child OS windows, the color scheme, the scale (batch 2B).
+const windows = @import("windows.zig");
 
 const Sdl = dvui.backend;
 const c = Sdl.c;
@@ -248,6 +256,12 @@ const State = struct {
     /// `screenshot`: the PNG path of the next frame.
     shot: ?[]u8 = null,
     input: ?*Input = null,
+    /// An SDL quit (SIGTERM, SIGINT) came: the window closes even with `on_close`.
+    quit: bool = false,
+    /// `scheme light|dark` of the input driver: overrides the system's.
+    scheme: ?bool = null,
+    /// Main-window close requests given to `on_close`.
+    main_closes: u64 = 0,
 };
 
 var st: State = undefined;
@@ -316,6 +330,9 @@ fn frame() u32 {
     st.win.begin(nstime) catch fatal("DVUI begin failed");
     st.back.addAllEvents(&st.win) catch fatal("DVUI events failed");
     if (st.input) |in| in.inject();
+    // The system color scheme, every frame (SDL caches it; a change is an SDL event,
+    // so it wakes the loop): `theme_auto` and the base theme follow it live.
+    st.walker.dark = st.scheme orelse windows.schemeFromEnv() orelse if (st.back.preferredColorScheme()) |p| p == .dark else null;
     // DVUI's window draws no background of its own (the SDL backend clears to
     // transparent black): the theme's window fill under everything (a window's
     // `surface` token, or DVUI's base theme).
@@ -331,6 +348,9 @@ fn frame() u32 {
     if (st.log_dispatch and st.walker.log.items.len > 0) std.debug.print("{s}", .{st.walker.log.items});
     st.walker.clearLog();
     if (ran > 0 or st.tree.dirty) dvui.refresh(null, @src(), null);
+    for (dvui.events()) |*e| if (e.evt == .app and e.evt.app.action == .quit) {
+        st.quit = true;
+    };
     // The main window's title, only when it changed (6.13).
     if (firstWindow(&st.tree)) |w| {
         const t = w.style.title orelse "";
@@ -341,25 +361,48 @@ fn frame() u32 {
         }
     }
     if (st.shot) |path| {
-        st.win.endRendering(.{});
-        screenshot(path);
+        if (st.walker.win.shot_node == NONE) {
+            st.win.endRendering(.{});
+            screenshot(&st.back, path);
+        } else {
+            // Taken in the child's walk, unless it has no OS window.
+            if (!st.walker.win.shot_done) std.debug.print("[host] screenshot: node {d} has no OS window\n", .{st.walker.win.shot_node});
+            st.walker.win.shot_node = NONE;
+            st.walker.win.shot_done = false;
+        }
         gpa.free(path);
         st.shot = null;
     }
     const end_micros = st.win.end(.{}) catch fatal("DVUI end failed");
     st.frames += 1;
     st.wants_frame = end_micros != null and end_micros.? == 0;
+    // A user close of the main window with `on_close`: the model decides (6.13); the
+    // app ends when no window is mounted any more. An SDL quit (a signal) still exits.
+    if (!st.open and !st.quit) {
+        const m = windows.mainWindow(&st.tree);
+        if (m != NONE and st.tree.handlerOf(m, "close") != null) {
+            st.open = true;
+            st.main_closes += 1;
+            st.walker.inject(m, "close", "");
+            dvui.refresh(&st.win, @src(), null);
+            st.wants_frame = true;
+        }
+    }
     return st.win.waitTime(end_micros);
 }
 
+fn shootChild(back: *anyopaque, path: []const u8) void {
+    screenshot(@ptrCast(@alignCast(back)), path);
+}
+
 /// The frame drawn so far (after `endRendering`) as a PNG at `path`.
-fn screenshot(path: []const u8) void {
-    const ps = st.back.pixelSize();
+fn screenshot(back: *Sdl, path: []const u8) void {
+    const ps = back.pixelSize();
     const w: u32 = @intFromFloat(ps.w);
     const h: u32 = @intFromFloat(ps.h);
     const pixels = gpa.alloc(u8, @as(usize, w) * h * 4) catch oom();
     defer gpa.free(pixels);
-    st.back.readPixels(.{ .x = 0, .y = 0, .w = ps.w, .h = ps.h }, pixels.ptr) catch {
+    back.readPixels(.{ .x = 0, .y = 0, .w = ps.w, .h = ps.h }, pixels.ptr) catch {
         std.debug.print("[host] screenshot: render readback failed\n", .{});
         return;
     };
@@ -425,6 +468,9 @@ pub fn run(args_in: []const []const u8) u8 {
     }
 
     st.threaded = .init_single_threaded;
+    // A close request of the last window is not a quit: the main window's `on_close`
+    // decides; SDL_EVENT_QUIT then only comes from a signal.
+    _ = c.SDL_SetHint(c.SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
     st.back = Sdl.initWindow(.{
         .io = st.threaded.io(),
         .size = size,
@@ -445,9 +491,16 @@ pub fn run(args_in: []const []const u8) u8 {
     // Without vsync, DVUI's own cap keeps animations (hover fades, a held key) from
     // drawing as fast as the CPU can (waitTime spaces back-to-back frames).
     st.win.max_fps = 60;
+    // Props are logical pixels; DVUI scales by the window's pixel density.
+    // `SHP_SCALE` multiplies it (a HiDPI run on a 1x display).
+    const scale = windows.scaleFromEnv();
+    st.win.content_scale = scale;
+    // A child window may have more: DVUI's limit is 5 (a fork-bomb guard).
+    dvui.OsWindowWidget.max_os_windows = 32;
     st.walker = walk_mod.Walker.init(gpa, &st.tree);
+    st.walker.scale = scale;
     st.title.appendSlice(gpa, title) catch oom();
-    if (st.check or input_path != null) std.debug.print("[host] window {d}x{d} \"{s}\", video {s} (SDL {s})\n", .{ size.w, size.h, title, video, cstr(c.SDL_GetCurrentVideoDriver()) });
+    if (st.check or input_path != null) std.debug.print("[host] window {d}x{d} \"{s}\", video {s} (SDL {s}), scale {d} (content {d}), scheme {s}\n", .{ size.w, size.h, title, video, cstr(c.SDL_GetCurrentVideoDriver()), scale, st.back.contentScale(), if (st.back.preferredColorScheme()) |p| @tagName(p) else "unknown" });
 
     // The real host, woken by the window.
     tasks.setWaker(.{ .ctx = &st.win, .wake = &wakeWindow });
@@ -472,6 +525,8 @@ pub fn run(args_in: []const []const u8) u8 {
         if (st.interrupted or st.tree.dirty or due or want_input) {
             dvui_us = frame();
             dvui_at = if (dvui_us == std.math.maxInt(u32)) null else roc.sched.now() + @as(u64, dvui_us) * 1000;
+            // The model unmounted every window (an `on_close` that closes): the app ends.
+            if (windows.mainWindow(&st.tree) == NONE) break;
         }
         var wait_us: u32 = if (dvui_at) |t| usUntil(t, roc.sched.now()) else std.math.maxInt(u32);
         if (tasks.waitBound()) |ns| wait_us = @min(wait_us, @as(u32, @intCast(@min((ns + 999) / 1000, std.math.maxInt(u32) - 1))));
@@ -602,6 +657,10 @@ const Action = union(enum) {
     text: []const u8,
     /// The window close request.
     close,
+    /// A close request of a window node's OS window (batch 2B).
+    close_win: u32,
+    /// An SDL quit (as a signal gives).
+    quit,
 };
 
 const Input = struct {
@@ -640,6 +699,8 @@ const Input = struct {
     idle_events: u64 = 0,
     idle_max_ms: u64 = 0,
     idle_ms: u64 = 0,
+    /// The DVUI window of the last pointed node: keys and text go there (batch 2B).
+    tw: ?*dvui.Window = null,
 
     fn load(path: []const u8) ?Input {
         const z = gpa.dupeSentinel(u8, path, 0) catch oom();
@@ -684,12 +745,14 @@ const Input = struct {
         in.stop();
     }
 
-    /// End the run: a close request in the next frame.
+    /// End the run: a close request in the next frame (a quit when the main window has
+    /// `on_close`: the model could keep it open).
     fn stop(in: *Input) void {
         in.done = true;
         in.n_actions = 1;
         in.at = 0;
-        in.actions[0] = .close;
+        const m = windows.mainWindow(&st.tree);
+        in.actions[0] = if (m != NONE and st.tree.handlerOf(m, "close") != null) .quit else .close;
         in.injected = false;
         in.timed = .none;
     }
@@ -700,8 +763,14 @@ const Input = struct {
 
     fn focused(h: u32) bool {
         var buf: [16]u8 = undefined;
-        const td = dvui.tagGet(tagOf(h, &buf)) orelse return false;
-        return dvui.focusedWidgetId() == td.id;
+        const dw = windows.windowOf(&st.walker, h, &st.win);
+        const td = dw.tags.get(tagOf(h, &buf)) orelse return false;
+        const sw = dw.subwindows.focused() orelse return false;
+        return sw.focused_widget_id == td.id;
+    }
+
+    fn win(in: *const Input) *dvui.Window {
+        return in.tw orelse &st.win;
     }
 
     /// The pointer to the center of the node's widget (last frame's tag rect). False
@@ -709,7 +778,10 @@ const Input = struct {
     /// after it opens): the action is tried again next frame, until the step's deadline.
     fn pointAt(in: *Input, h: u32) bool {
         var buf: [16]u8 = undefined;
-        const td = dvui.tagGet(tagOf(h, &buf));
+        // The node's own window: the main one or a child OS window.
+        const tw = windows.windowOf(&st.walker, h, &st.win);
+        in.tw = tw;
+        const td = tw.tags.get(tagOf(h, &buf));
         if (td == null or !td.?.visible) {
             if (roc.sched.now() >= in.deadline) {
                 in.fail("node {d} ({s}) {s}", .{ h, st.tree.tagOf(h), if (td == null) "has no DVUI widget (not walked)" else "is not visible" });
@@ -721,13 +793,13 @@ const Input = struct {
             }
             return false;
         }
-        _ = st.win.addEventMouseMotion(.{ .pt = td.?.rect.center() }) catch {};
+        _ = tw.addEventMouseMotion(.{ .pt = td.?.rect.center() }) catch {};
         return true;
     }
 
-    fn click() void {
-        _ = st.win.addEventMouseButton(.left, .press) catch {};
-        _ = st.win.addEventMouseButton(.left, .release) catch {};
+    fn click(in: *const Input) void {
+        _ = in.win().addEventMouseButton(.left, .press) catch {};
+        _ = in.win().addEventMouseButton(.left, .release) catch {};
     }
 
     fn key(in: *Input, name: []const u8) void {
@@ -740,8 +812,8 @@ const Input = struct {
             if (eq(u8, m, "ctrl")) mod |= @intFromEnum(dvui.enums.Mod.lcontrol) else if (eq(u8, m, "shift")) mod |= @intFromEnum(dvui.enums.Mod.lshift) else if (eq(u8, m, "alt")) mod |= @intFromEnum(dvui.enums.Mod.lalt) else return in.fail("unknown modifier {s}", .{m});
         }
         const code = std.meta.stringToEnum(dvui.enums.Key, rest) orelse return in.fail("unknown key {s}", .{rest});
-        _ = st.win.addEventKey(.{ .code = code, .mod = @enumFromInt(mod), .action = .down }) catch {};
-        _ = st.win.addEventKey(.{ .code = code, .mod = @enumFromInt(mod), .action = .up }) catch {};
+        _ = in.win().addEventKey(.{ .code = code, .mod = @enumFromInt(mod), .action = .down }) catch {};
+        _ = in.win().addEventKey(.{ .code = code, .mod = @enumFromInt(mod), .action = .up }) catch {};
     }
 
     /// In the frame, after the SDL events, before the walk: the next action, if the
@@ -757,16 +829,29 @@ const Input = struct {
         in.at += 1;
         in.injected = true;
         switch (a) {
-            .click => |h| if (in.pointAt(h)) click(),
+            .click => |h| if (in.pointAt(h)) in.click(),
             .focus => |h| if (!focused(h)) {
-                if (in.pointAt(h)) click();
+                if (in.pointAt(h)) in.click();
             },
             .key => |k| in.key(k),
-            .text => |t| _ = st.win.addEventText(.{ .text = t }) catch {},
+            .text => |t| _ = in.win().addEventText(.{ .text = t }) catch {},
             .close => {
                 var ev = std.mem.zeroes(c.SDL_Event);
                 ev.type = c.SDL_EVENT_WINDOW_CLOSE_REQUESTED;
                 ev.window.windowID = c.SDL_GetWindowID(st.back.window);
+                _ = c.SDL_PushEvent(&ev);
+            },
+            // The event the SDL backend makes of SDL_EVENT_WINDOW_CLOSE_REQUESTED, into
+            // that window's DVUI window in this frame.
+            .close_win => |h| {
+                const dw: ?*dvui.Window = if (h == windows.mainWindow(&st.tree)) &st.win else if (st.walker.win.child(h)) |ch| ch.dvui_win else null;
+                if (dw) |x| {
+                    _ = x.addEventWindow(.{ .action = .close }) catch {};
+                } else in.fail("node {d} has no OS window", .{h});
+            },
+            .quit => {
+                var ev = std.mem.zeroes(c.SDL_Event);
+                ev.type = c.SDL_EVENT_QUIT;
                 _ = c.SDL_PushEvent(&ev);
             },
         }
@@ -952,6 +1037,24 @@ const Input = struct {
         }
         if (eq(u8, cmd, "key") and w.len == 2) return in.event(NONE, "", &.{.{ .key = w[1] }});
         if (eq(u8, cmd, "write") and w.len == 2) return in.event(NONE, "", &.{.{ .text = w[1] }});
+        // Batch 2B: a close request of a window node's OS window (the main one or a
+        // child); its `on_close` must run.
+        if (eq(u8, cmd, "close") and w.len == 2) {
+            const h = in.target(w[1], nth, "close") orelse return;
+            return in.event(h, "close", &.{.{ .close_win = h }});
+        }
+        if (eq(u8, cmd, "scheme") and w.len == 2 and (eq(u8, w[1], "light") or eq(u8, w[1], "dark"))) {
+            st.scheme = eq(u8, w[1], "dark");
+            dvui.refresh(&st.win, @src(), null);
+            return in.event(NONE, "", &.{.{ .text = "" }});
+        }
+        if (eq(u8, cmd, "quit") and w.len == 1) {
+            in.ok();
+            say("input done: {d} events\n", .{in.events});
+            in.stop();
+            in.actions[0] = .quit;
+            return;
+        }
         if (eq(u8, cmd, "close") and w.len == 1) {
             in.ok();
             say("input done: {d} events\n", .{in.events});
@@ -977,8 +1080,17 @@ const Input = struct {
             in.idle_events = st.woke_by_event;
             return;
         }
-        if (eq(u8, cmd, "screenshot") and w.len == 2) {
+        if (eq(u8, cmd, "screenshot") and (w.len == 2 or w.len == 3)) {
             st.shot = gpa.dupe(u8, w[1]) catch oom();
+            // `screenshot "PATH" SEL`: the OS window of window node SEL (a child window).
+            if (w.len == 3) {
+                const h = in.pick(w[2], nth, false) orelse return;
+                if (h != windows.mainWindow(&st.tree)) {
+                    st.walker.win.shot_node = h;
+                    st.walker.win.shot_path = st.shot.?;
+                    st.walker.win.shoot = &shootChild;
+                }
+            }
             in.timed = .shot;
             dvui.refresh(&st.win, @src(), null);
             in.ok();
@@ -1079,6 +1191,13 @@ const Input = struct {
             if (k != w.len) same = false;
             if (same) return true;
             if (!probing) in.fail("dispatched:\n{s}", .{in.step_log.items});
+            return false;
+        }
+        if (eq(u8, what, "windows") and w.len == 2) {
+            const want = std.fmt.parseInt(usize, w[1], 10) catch 0;
+            const got = windows.openCount(&st.walker);
+            if (got == want) return true;
+            if (!probing) in.fail("open OS windows: expected {d}, got {d}", .{ want, got });
             return false;
         }
         if (eq(u8, what, "title") and w.len == 2) {

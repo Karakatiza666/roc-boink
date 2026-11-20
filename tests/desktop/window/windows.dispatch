@@ -1,0 +1,7 @@
+click button#open_prefs
+input text_input#prefs_name Ada
+close window#prefs
+click button#open_prefs
+click button#prefs_done
+close window#main
+click button#quit

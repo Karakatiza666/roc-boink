@@ -26,6 +26,11 @@ pub const Axis = enum { y, x, xy };
 pub const Border = struct { px: f32, color: Color };
 pub const Shadow = struct { x: f32, y: f32, blur: f32, color: Color };
 pub const StateProps = struct { bg: Color = .none, fg: Color = .none, border: ?Border = null };
+/// The pointer over a node (`cursor`, batch 2B).
+pub const Cursor = enum { default, pointer, text, move, not_allowed, wait, crosshair };
+
+/// Where a popover opens next to its anchor (batch 2A).
+pub const Placement = enum { below, above, start, end };
 
 pub const Style = struct {
     width: Size = .fit,
@@ -75,8 +80,22 @@ pub const Style = struct {
     min_size: ?[2]f32 = null,
     /// `name=color;...` as written; the walk builds the window's `dvui.Theme` from it.
     theme: ?[]const u8 = null,
-    /// `family\tpath`.
+    /// Batch 2A: a popover's or an expander's open state from the model (null: host state).
+    open: ?bool = null,
+    placement: Placement = .below,
+    /// The key hint of a menu item.
+    accel: ?[]const u8 = null,
+    /// A progress bar's value, 0 to 1.
+    fraction: f32 = 0,
+    /// `family\tpath` or `family\tpath\tbold|italic|bold_italic` (the walk reads every
+    /// `font_face` attribute of a window, `windows.zig`).
     font_face: ?[]const u8 = null,
+    /// Batch 2B. The dark theme of `theme_auto`: used instead of `theme` while the
+    /// system prefers dark.
+    theme_dark: ?[]const u8 = null,
+    /// `text_align`: the label's text in its rect, 0 left, 0.5 center, 1 right.
+    text_align: f32 = 0,
+    cursor: ?Cursor = null,
 };
 
 /// What a prop change invalidates.
@@ -160,6 +179,15 @@ fn border(s: []const u8) ?Border {
 
 fn flag(s: []const u8) ?bool {
     return if (s.len == 0) true else null;
+}
+
+/// The face of a `font_face` file: `{ bold, italic }` (batch 2B).
+pub fn fontVariant(s: []const u8) ?[2]bool {
+    if (std.mem.eql(u8, s, "regular")) return .{ false, false };
+    if (std.mem.eql(u8, s, "bold")) return .{ true, false };
+    if (std.mem.eql(u8, s, "italic")) return .{ false, true };
+    if (std.mem.eql(u8, s, "bold_italic")) return .{ true, true };
+    return null;
 }
 
 fn theme(s: []const u8) bool {
@@ -458,8 +486,57 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
             fn f(s: *Style, v: []const u8) ?Dirty {
                 const tab = std.mem.indexOfScalar(u8, v, '\t') orelse return null;
                 if (tab == 0 or tab >= 50 or tab + 1 == v.len) return null;
+                if (std.mem.indexOfScalarPos(u8, v, tab + 1, '\t')) |t2| {
+                    if (fontVariant(v[t2 + 1 ..]) == null or t2 == tab + 1) return null;
+                }
                 s.font_face = v;
                 return L;
+            }
+        }.f },
+        .{ "theme_dark", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                if (!theme(v)) return null;
+                s.theme_dark = v;
+                return L;
+            }
+        }.f },
+        .{ "text_align", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.text_align = if (std.mem.eql(u8, v, "left")) 0 else if (std.mem.eql(u8, v, "center")) 0.5 else if (std.mem.eql(u8, v, "right")) 1 else return null;
+                return P;
+            }
+        }.f },
+        .{ "cursor", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.cursor = std.meta.stringToEnum(Cursor, v) orelse return null;
+                return N;
+            }
+        }.f },
+        // Batch 2A.
+        .{ "open", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.open = if (std.mem.eql(u8, v, "true")) true else if (std.mem.eql(u8, v, "false")) false else return null;
+                return P;
+            }
+        }.f },
+        .{ "placement", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.placement = std.meta.stringToEnum(Placement, v) orelse return null;
+                return P;
+            }
+        }.f },
+        .{ "accel", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.accel = v;
+                return L;
+            }
+        }.f },
+        .{ "fraction", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                const x = num(v) orelse return null;
+                if (!(x >= 0 and x <= 1)) return null;
+                s.fraction = x;
+                return P;
             }
         }.f },
     });
@@ -552,7 +629,19 @@ test "every prop name of packages/dvui/Dvui.roc has a parser" {
         .{ "weight", "400" },            .{ "width", "120" },           .{ "wrap", "words" },
         .{ "hover:bg", "@primary" },     .{ "pressed:fg", "#ffffffff" }, .{ "focused:border", "2 @focus" },
         .{ "disabled:bg", "@control" },  .{ "bg", "" },
+        // Batch 2B.
+        .{ "theme_dark", "text=#ffffffff" }, .{ "text_align", "center" }, .{ "cursor", "pointer" },
+        .{ "font_face", "Hack\thack/Hack-Bold.ttf\tbold" }, .{ "font", "@mono" },
     };
+    // Batch 2A.
+    const cases2a = [_][2][]const u8{
+        .{ "open", "true" }, .{ "open", "false" }, .{ "placement", "above" }, .{ "accel", "Ctrl+S" },
+        .{ "fraction", "0.25" },
+    };
+    for (cases2a) |c| {
+        var s = Style{};
+        try tt.expect(apply(&s, c[0], c[1]) != .unknown and apply(&s, c[0], c[1]) != .bad);
+    }
     for (cases) |c| {
         var s = Style{};
         tt.expect(apply(&s, c[0], c[1]) != .unknown and apply(&s, c[0], c[1]) != .bad) catch |e| {

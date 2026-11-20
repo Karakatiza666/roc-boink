@@ -45,6 +45,11 @@ const std = @import("std");
 const dvui = @import("dvui");
 const tree_mod = @import("tree.zig");
 const props = @import("props.zig");
+/// Child OS windows, per-window themes, the color scheme, `font_face` files (batch 2B).
+const windows = @import("windows.zig");
+/// Widgets 2, keys, the IME guard (batch 2A); culled scrolls.
+const widgets = @import("widgets.zig");
+const cull = @import("cull.zig");
 
 const Tree = tree_mod.Tree;
 const Node = tree_mod.Node;
@@ -61,6 +66,8 @@ pub const Record = struct {
     data: []const u8,
     /// `event tag#id data`, frame arena (the dispatch log).
     line: []const u8,
+    /// Batch 2A: a key subscription (`engine.fire(block, handler, data)`).
+    sub: bool = false,
 };
 
 /// A result made by the script driver instead of a widget (slider, select, a non-DOM
@@ -87,11 +94,11 @@ pub const Token = struct { name: []const u8, color: dvui.Color };
 
 /// What the node's widget was, for the test driver (`track`): DVUI's copy of the
 /// widget data at register (`Options.data_out`, frame arena) and the alpha in effect.
-pub const Seen = struct { wd: *dvui.WidgetData, alpha: f32 };
+pub const Seen = struct { wd: *dvui.WidgetData, alpha: f32, text_align: f32 = 0 };
 
 const Parent = enum { box, flow, stack };
 
-const Ctx = struct {
+pub const Ctx = struct {
     dir: dvui.enums.Direction = .vertical,
     parent: Parent = .box,
     align_items: props.Align = .start,
@@ -122,6 +129,17 @@ pub fn wellKnown(th: *const dvui.Theme, name: []const u8) ?dvui.Color {
     if (eq(u8, name, "danger")) return th.err.fill;
     if (eq(u8, name, "focus")) return th.focus;
     if (eq(u8, name, "selection")) return th.text_select;
+    // Batch 2B: the other roles that have a DVUI theme field.
+    if (eq(u8, name, "primary_text")) return th.highlight.text;
+    if (eq(u8, name, "danger_text")) return th.err.text;
+    if (eq(u8, name, "surface_hover")) return th.fill_hover;
+    if (eq(u8, name, "surface_press")) return th.fill_press;
+    if (eq(u8, name, "control_hover")) return th.control.fill_hover;
+    if (eq(u8, name, "control_press")) return th.control.fill_press;
+    if (eq(u8, name, "primary_hover")) return th.highlight.fill_hover;
+    if (eq(u8, name, "primary_press")) return th.highlight.fill_press;
+    if (eq(u8, name, "danger_hover")) return th.err.fill_hover;
+    if (eq(u8, name, "danger_press")) return th.err.fill_press;
     return null;
 }
 
@@ -224,37 +242,38 @@ pub fn buildTheme(base: *const dvui.Theme, toks: []const Token) dvui.Theme {
             t.control.text_press = null;
         }
     }
+    // Batch 2B: the state shades and the text on primary and danger fills (after the
+    // fills, which clear the derived shades).
+    for (toks) |k| {
+        const eq = std.mem.eql;
+        const c = k.color;
+        if (eq(u8, k.name, "primary_text")) {
+            t.highlight.text = c;
+        } else if (eq(u8, k.name, "danger_text")) {
+            t.err.text = c;
+        } else if (eq(u8, k.name, "surface_hover")) {
+            t.fill_hover = c;
+        } else if (eq(u8, k.name, "surface_press")) {
+            t.fill_press = c;
+        } else if (eq(u8, k.name, "control_hover")) {
+            t.control.fill_hover = c;
+        } else if (eq(u8, k.name, "control_press")) {
+            t.control.fill_press = c;
+        } else if (eq(u8, k.name, "primary_hover")) {
+            t.highlight.fill_hover = c;
+        } else if (eq(u8, k.name, "primary_press")) {
+            t.highlight.fill_press = c;
+        } else if (eq(u8, k.name, "danger_hover")) {
+            t.err.fill_hover = c;
+        } else if (eq(u8, k.name, "danger_press")) {
+            t.err.fill_press = c;
+        }
+    }
     return t;
 }
 
 fn oom() noreturn {
     @panic("walk: out of memory");
-}
-
-/// A whole file, or null (a font file of `font_face`; read once).
-fn readFile(gpa: Allocator, path: []const u8) ?[]u8 {
-    const linux = std.os.linux;
-    const z = gpa.dupeSentinel(u8, path, 0) catch return null;
-    defer gpa.free(z);
-    const rc = linux.open(z, .{ .ACCMODE = .RDONLY }, 0);
-    if (@as(isize, @bitCast(rc)) < 0) return null;
-    const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
-    var buf: std.ArrayList(u8) = .empty;
-    var chunk: [16384]u8 = undefined;
-    while (true) {
-        const n = linux.read(fd, &chunk, chunk.len);
-        if (@as(isize, @bitCast(n)) < 0) {
-            buf.deinit(gpa);
-            return null;
-        }
-        if (n == 0) break;
-        buf.appendSlice(gpa, chunk[0..n]) catch {
-            buf.deinit(gpa);
-            return null;
-        };
-    }
-    return buf.toOwnedSlice(gpa) catch null;
 }
 
 pub const Walker = struct {
@@ -278,10 +297,21 @@ pub const Walker = struct {
     base_theme: ?dvui.Theme = null,
     /// The `theme` value the DVUI theme was built from.
     theme_src: std.ArrayList(u8) = .empty,
-    /// `font_face` families loaded (or tried) so far, gpa-owned.
-    fonts: std.ArrayList([]u8) = .empty,
     /// A focusable widget below the container being walked has the focus.
     saw_focus: bool = false,
+    /// Batch 2B (`windows.zig`): child OS windows, fonts.
+    win: windows.State = .{},
+    /// Batch 2A (`widgets.zig`, `cull.zig`): widget host state, culled scrolls.
+    wid: widgets.State = .{},
+    /// The dirty flags of the node `walkNode` is at, before it cleared them.
+    last_dirty: tree_mod.Dirty = .{},
+    /// The system prefers dark (set by the host before each walk); null: unknown, the
+    /// base theme is the one DVUI started with.
+    dark: ?bool = null,
+    /// The scheme the main window's DVUI theme was built for.
+    theme_dark: ?bool = null,
+    /// `SHP_SCALE`: DVUI's `content_scale` of child windows (the host sets the main one).
+    scale: f32 = 1,
 
     pub fn init(gpa: std.mem.Allocator, tree: *Tree) Walker {
         return .{ .gpa = gpa, .tree = tree, .arena = .init(gpa) };
@@ -295,8 +325,8 @@ pub const Walker = struct {
         w.ran.deinit(w.gpa);
         w.seen.deinit(w.gpa);
         w.theme_src.deinit(w.gpa);
-        for (w.fonts.items) |f| w.gpa.free(f);
-        w.fonts.deinit(w.gpa);
+        w.win.deinit(w.gpa);
+        w.wid.deinit(w.gpa);
         w.arena.deinit();
     }
 
@@ -306,7 +336,7 @@ pub const Walker = struct {
         w.calls = 0;
     }
 
-    fn node(w: *Walker, h: u32) *Node {
+    pub fn node(w: *Walker, h: u32) *Node {
         return w.tree.node(h);
     }
 
@@ -325,11 +355,15 @@ pub const Walker = struct {
         w.seen.clearRetainingCapacity();
         w.stats.frames += 1;
         w.saw_focus = false;
+        windows.begin(w);
+        widgets.beginWalk(w);
         w.applyTheme();
         const root = w.node(0);
         root.dirty = .{};
         var c = root.first;
         while (c != NONE) : (c = w.node(c).next) w.walkNode(c, .{});
+        windows.walkChildren(w);
+        widgets.afterWalk(w);
         w.tree.dirty = false;
     }
 
@@ -340,36 +374,21 @@ pub const Walker = struct {
         while (c != NONE) : (c = w.node(c).next) {
             const n = w.node(c);
             if (n.kind != .window) continue;
-            src = n.style.theme orelse "";
+            src = windows.themeSrc(&n.style, w.dark);
             break;
         }
-        if (std.mem.eql(u8, src, w.theme_src.items)) return;
-        if (w.base_theme == null) w.base_theme = dvui.themeGet();
-        const base = &w.base_theme.?;
-        dvui.themeSet(buildTheme(base, parseTheme(w.arena.allocator(), src, base)));
+        if (std.mem.eql(u8, src, w.theme_src.items) and w.dark == w.theme_dark) return;
+        w.theme_dark = w.dark;
+        const base = windows.baseTheme(w);
+        dvui.themeSet(buildTheme(&base, parseTheme(w.arena.allocator(), src, &base)));
         w.theme_src.clearRetainingCapacity();
         w.theme_src.appendSlice(w.gpa, src) catch oom();
         w.stats.themes += 1;
     }
 
-    /// `font_face` of a window: `dvui.addFont` once per family (a check line when the
-    /// file cannot be read or is not a font).
-    fn loadFont(w: *Walker, spec: []const u8) void {
-        const tab = std.mem.indexOfScalar(u8, spec, '\t') orelse return;
-        const family = spec[0..tab];
-        for (w.fonts.items) |f| if (std.mem.eql(u8, f, family)) return;
-        w.fonts.append(w.gpa, w.gpa.dupe(u8, family) catch oom()) catch oom();
-        const path = spec[tab + 1 ..];
-        const bytes = readFile(w.gpa, path) orelse return w.tree.check("<window> font_face: cannot read \"{s}\"", .{path});
-        dvui.addFont(family, bytes, w.gpa) catch {
-            w.gpa.free(bytes);
-            w.tree.check("<window> font_face: \"{s}\" is not a font", .{path});
-        };
-    }
-
-    fn drawn(k: tree_mod.Kind) bool {
+    pub fn drawn(k: tree_mod.Kind) bool {
         return switch (k) {
-            .anchor, .sub, .task, .option, .image, .icon, .root => false,
+            .anchor, .sub, .task, .option, .root => false,
             else => true,
         };
     }
@@ -393,19 +412,19 @@ pub const Walker = struct {
         }
     }
 
-    fn arenaTag(w: *Walker, h: u32) []const u8 {
+    pub fn arenaTag(w: *Walker, h: u32) []const u8 {
         return std.fmt.allocPrint(w.arena.allocator(), "n{d}", .{h}) catch oom();
     }
 
     /// The text of `h` and its descendants, in the frame arena.
-    fn joined(w: *Walker, h: u32) []const u8 {
+    pub fn joined(w: *Walker, h: u32) []const u8 {
         var list: std.ArrayList(u8) = .empty;
         w.tree.textOf(h, &list);
         defer list.deinit(w.tree.gpa);
         return w.arena.allocator().dupe(u8, list.items) catch oom();
     }
 
-    fn push(w: *Walker, h: u32, event: []const u8, data: []const u8) void {
+    pub fn push(w: *Walker, h: u32, event: []const u8, data: []const u8) void {
         const n = w.node(h);
         if (n.flags.disabled) {
             w.stats.disabled += 1;
@@ -422,7 +441,7 @@ pub const Walker = struct {
         w.queue.append(w.gpa, .{ .node = h, .block = hd.block, .handler = hd.index, .event = event, .data = a.dupe(u8, data) catch oom(), .line = line }) catch oom();
     }
 
-    fn resolve(c: props.Color, toks: []const Token) ?dvui.Color {
+    pub fn resolve(c: props.Color, toks: []const Token) ?dvui.Color {
         switch (c) {
             .none => return null,
             .rgba => |v| return rgba(v),
@@ -434,10 +453,10 @@ pub const Walker = struct {
         }
     }
 
-    fn fontOf(s: *const props.Style, ctx: Ctx) ?dvui.Font {
+    pub fn fontOf(s: *const props.Style, ctx: Ctx) ?dvui.Font {
         if (s.font == null and s.font_size == null and s.bold == null and !s.italic) return ctx.font;
         var f = ctx.font orelse dvui.Font.theme(.body);
-        if (s.font) |fam| f = f.withFamily(fam);
+        if (s.font) |fam| f = f.withFamily(windows.family(fam));
         if (s.font_size) |sz| f = f.withSize(sz);
         if (s.bold) |b| f = f.withWeight(if (b) .bold else .normal);
         if (s.italic) f = f.withStyle(.italic);
@@ -507,11 +526,12 @@ pub const Walker = struct {
             .text_input, .text_area => dvui.TextEntryWidget.defaults,
             .slider => dvui.slider_defaults,
             .checkbox => dvui.checkbox_defaults,
+            .progress => dvui.progress_defaults,
             else => .{},
         };
     }
 
-    fn childCtx(n: *const Node, ctx: Ctx, dir: dvui.enums.Direction, fg: ?dvui.Color) Ctx {
+    pub fn childCtx(n: *const Node, ctx: Ctx, dir: dvui.enums.Direction, fg: ?dvui.Color) Ctx {
         const s = &n.style;
         return .{
             .dir = dir,
@@ -525,7 +545,7 @@ pub const Walker = struct {
     /// Props to `dvui.Options` (round2-ui.md 2.2, 3.3). Margins are 0 except the gap
     /// the parent gives (`ctx.margin`), so DVUI's default widget margins never leak
     /// into the layout. Sizes are border-box. Text has no padding of its own.
-    fn options(w: *Walker, h: u32, ctx: Ctx) dvui.Options {
+    pub fn options(w: *Walker, h: u32, ctx: Ctx) dvui.Options {
         const n = w.node(h);
         const s = &n.style;
         var o: dvui.Options = .{ .id_extra = (@as(usize, n.gen) << 32) | h, .tag = w.arenaTag(h), .margin = ctx.margin };
@@ -648,13 +668,14 @@ pub const Walker = struct {
         if (w.track) {
             const wd = w.arena.allocator().create(dvui.WidgetData) catch oom();
             o.data_out = wd;
-            w.seen.put(w.gpa, h, .{ .wd = wd, .alpha = dvui.currentWindow().alpha }) catch oom();
+            w.seen.put(w.gpa, h, .{ .wd = wd, .alpha = dvui.currentWindow().alpha, .text_align = s.text_align }) catch oom();
         }
         return o;
     }
 
-    fn walkNode(w: *Walker, h: u32, ctx: Ctx) void {
+    pub fn walkNode(w: *Walker, h: u32, ctx: Ctx) void {
         const n = w.node(h);
+        w.last_dirty = n.dirty;
         n.dirty = .{};
         const fresh = n.flags.mounted_now;
         n.flags.mounted_now = false;
@@ -667,26 +688,20 @@ pub const Walker = struct {
         const gray_alpha: ?f32 = if (n.flags.disabled and n.kind != .button and !ownDisabled(n)) dvui.alpha(0.5) else null;
         defer if (gray_alpha) |a| dvui.alphaSet(a);
         switch (n.kind) {
-            .anchor, .sub, .task, .option, .image, .icon, .root => {},
+            .anchor, .sub, .task, .option, .root => {},
+            // Batch 2A (`widgets.zig`).
+            .image, .icon, .dialog, .popover, .overlay_body, .expander, .menu_bar, .menu, .menu_item, .context_menu, .tabs, .tab, .split, .span, .text_link, .radio_group, .progress => widgets.walk(w, h, ctx),
             .window => {
+                // A window other than the main one is a child OS window (6.13).
+                if (windows.hoist(w, h)) return;
                 var cc = ctx;
-                cc.tokens = parseTheme(w.arena.allocator(), n.style.theme orelse "", &dvui.currentWindow().theme);
-                if (n.style.font_face) |ff| w.loadFont(ff);
+                cc.tokens = parseTheme(w.arena.allocator(), windows.themeSrc(&n.style, w.dark), &dvui.currentWindow().theme);
+                windows.loadFaces(w, h);
                 w.walkContainer(h, cc);
             },
             .column, .row, .flow, .stack, .grid, .unknown => w.walkContainer(h, ctx),
-            .scroll => {
-                const o = w.options(h, ctx);
-                const sa = dvui.scrollArea(@src(), .{
-                    .vertical = if (n.style.axis == .x) .none else .auto,
-                    .horizontal = if (n.style.axis == .y) .none else .auto,
-                }, o);
-                var b: dvui.BoxWidget = undefined;
-                b.init(@src(), .{ .dir = .vertical }, .{ .id_extra = h, .expand = .horizontal, .margin = .{} });
-                w.walkSeq(h, childCtx(n, ctx, .vertical, null));
-                b.deinit();
-                sa.deinit();
-            },
+            // Host scroll state; a long list inside is culled (batch 2A, `cull.zig`).
+            .scroll => cull.scroll(w, h, ctx),
             .spacer => {
                 var o = w.options(h, ctx);
                 o.expand = if (ctx.dir == .vertical) .vertical else .horizontal;
@@ -698,7 +713,7 @@ pub const Walker = struct {
                 _ = dvui.separator(@src(), o);
             },
             .text => w.drawText(h, if (n.pkind == .hole_text) n.text.items else w.tree.protoOf(h).name, ctx),
-            .label => {
+            .label => if (!widgets.richLabel(w, h, ctx)) {
                 const s = w.joined(h);
                 w.clearBelow(h);
                 w.drawText(h, s, ctx);
@@ -721,6 +736,7 @@ pub const Walker = struct {
                 var f: f32 = if (span > 0) @floatCast(std.math.clamp((n.number - lo) / span, 0, 1)) else 0;
                 var o = w.options(h, ctx);
                 w.widgetStates(&o, n, ctx.tokens);
+                widgets.trackSlider(w, h, &o);
                 if (dvui.slider(@src(), .{ .fraction = &f }, o)) {
                     var v = lo + @as(f64, f) * span;
                     if (n.style.step) |st| if (st > 0) {
@@ -729,27 +745,8 @@ pub const Walker = struct {
                     w.push(h, "change", std.fmt.allocPrint(w.arena.allocator(), "{d}", .{v}) catch oom());
                 }
             },
-            .select => {
-                n.flags.value_dirty = false;
-                var entries: std.ArrayList([]const u8) = .empty;
-                var keys: std.ArrayList([]const u8) = .empty;
-                const a = w.arena.allocator();
-                var choice: usize = 0;
-                var c = n.first;
-                while (c != NONE) : (c = w.node(c).next) {
-                    if (w.node(c).kind != .option) continue;
-                    const key = w.node(c).style.key orelse "";
-                    if (std.mem.eql(u8, key, n.value.items)) choice = keys.items.len;
-                    keys.append(a, key) catch oom();
-                    entries.append(a, w.joined(c)) catch oom();
-                }
-                w.clearBelow(h);
-                var o = w.options(h, ctx);
-                w.widgetStates(&o, n, ctx.tokens);
-                if (dvui.dropdown(@src(), entries.items, .{ .choice = &choice }, .{}, o) and choice < keys.items.len) {
-                    w.push(h, "change", keys.items[choice]);
-                }
-            },
+            // Batch 2A: every choice tagged (`widgets.select`).
+            .select => widgets.select(w, h, ctx),
         }
         // After the widget: its focus (for `focused:` of containers around it), a
         // tooltip over its rect, and `autofocus` on its first walk.
@@ -759,6 +756,8 @@ pub const Walker = struct {
         if (focusable(n.kind)) {
             const has = if (td) |t| dvui.focusedWidgetId() == t.id else false;
             w.saw_focus = w.saw_focus or has;
+            // Batch 2A: a change of focus is a `focus` record (`on_focus`).
+            if (has != w.node(h).flags.focused and w.tree.handlerOf(h, "focus") != null) w.push(h, "focus", if (has) "true" else "false");
             w.node(h).flags.focused = has;
         }
         if (td) |t| {
@@ -766,12 +765,13 @@ pub const Walker = struct {
                 if (tip.len > 0) dvui.tooltip(@src(), .{ .active_rect = t.rect }, "{s}", .{tip}, .{ .id_extra = h });
             }
             if (fresh and n.style.autofocus) dvui.focusWidget(t.id, null, null);
+            windows.cursor(n, t.rect);
         }
     }
 
     /// `hover:`/`pressed:` colors of a DVUI widget (checkbox, slider, select): its own
     /// hover and press fills; `focused:` from last frame's focus.
-    fn widgetStates(w: *Walker, o: *dvui.Options, n: *const Node, toks: []const Token) void {
+    pub fn widgetStates(w: *Walker, o: *dvui.Options, n: *const Node, toks: []const Token) void {
         _ = w;
         const s = &n.style;
         if (ownDisabled(n)) {
@@ -803,7 +803,7 @@ pub const Walker = struct {
             var tl = dvui.textLayout(@src(), .{ .break_lines = s.wrap == .words }, o);
             tl.addText(str, .{});
             tl.deinit();
-        } else dvui.labelNoFmt(@src(), str, .{ .ellipsize = s.wrap != .clip }, o);
+        } else dvui.labelNoFmt(@src(), str, .{ .ellipsize = s.wrap != .clip, .align_x = s.text_align }, o);
     }
 
     /// A button driven by hand (children inside, centered, in its text color). State
@@ -818,6 +818,11 @@ pub const Walker = struct {
         const own = ownDisabled(n);
         bw.init(@src(), .{ .grayed = n.flags.disabled and !own }, o);
         bw.processEvents();
+        // Batch 2A: a change of hover is a `hover` record (`on_hover` on a button).
+        if (bw.hovered() != n.flags.hovered) {
+            n.flags.hovered = bw.hovered();
+            if (w.tree.handlerOf(h, "hover") != null) w.push(h, "hover", if (n.flags.hovered) "true" else "false");
+        }
         const d = bw.data();
         const focus = bw.focused() and !own;
         if (focus) {
@@ -844,7 +849,7 @@ pub const Walker = struct {
     /// column). A container with a `click` or `hover` handler or state props checks
     /// for a click, hover and press AFTER its children (innermost wins); its state
     /// style is last frame's (hover, press, focus within).
-    fn walkContainer(w: *Walker, h: u32, ctx: Ctx) void {
+    pub fn walkContainer(w: *Walker, h: u32, ctx: Ctx) void {
         const n = w.node(h);
         const s = &n.style;
         var o = w.options(h, ctx);
@@ -949,7 +954,8 @@ pub const Walker = struct {
     /// The children of a column or row (or a button, a scroll): gap margins, and
     /// `justify` as expanding spacers around them (none when a child fills the main
     /// axis or the box is `equal`).
-    fn walkSeq(w: *Walker, h: u32, cc: Ctx) void {
+    pub fn walkSeq(w: *Walker, h: u32, cc: Ctx) void {
+        if (cull.walkSeqHook(w, h, cc)) return;
         const s = &w.node(h).style;
         const dir = cc.dir;
         var count: usize = 0;
@@ -1035,7 +1041,10 @@ pub const Walker = struct {
             .multiline = multi,
             .break_lines = multi,
         }, o);
-        if (n.flags.value_dirty) {
+        // Batch 2A, the IME guard: while composing (a preedit text is selected in the
+        // entry) no value splice and no `input`; the commit sends one `input`.
+        if (widgets.composing(te.data().id)) |c| n.flags.composing = c;
+        if (n.flags.value_dirty and !n.flags.composing) {
             n.flags.value_dirty = false;
             if (syncValue(&te, n.value.items)) w.stats.splices += 1;
         }
@@ -1053,7 +1062,7 @@ pub const Walker = struct {
             }
             return;
         }
-        if (changed) w.push(h, "input", n.edit.items);
+        if (changed and !n.flags.composing) w.push(h, "input", n.edit.items);
         if (enter) w.push(h, "submit", "");
     }
 
@@ -1084,7 +1093,7 @@ pub const Walker = struct {
         w.synthetic.clearRetainingCapacity();
         var ran: usize = 0;
         for (w.queue.items) |r| {
-            if (E.dispatch(r.block, r.handler, r.data)) {
+            if (if (r.sub) E.fire(r.block, r.handler, r.data) else E.dispatch(r.block, r.handler, r.data)) {
                 ran += 1;
                 w.stats.dispatched += 1;
                 w.calls += E.STAT_CALLS;

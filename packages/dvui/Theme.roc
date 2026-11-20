@@ -36,6 +36,7 @@ Theme := {
 	roles = |t| {
 		bg = t.background
 		fg = t.text
+		control = Color.mix(bg, fg, 38)
 		derived = [
 			(Surface, bg),
 			(SurfaceSubtle, Color.mix(bg, fg, 26)),
@@ -44,7 +45,7 @@ Theme := {
 			(TextMuted, Color.mix(fg, bg, 110)),
 			(TextInverse, bg),
 			(Border, Color.mix(bg, fg, 64)),
-			(Control, Color.mix(bg, fg, 38)),
+			(Control, control),
 			(ControlText, fg),
 			(Focus, t.primary),
 			(Selection, Color.mix(bg, t.primary, 90)),
@@ -58,9 +59,43 @@ Theme := {
 			(WarningText, readable(t.warning, bg, fg)),
 			(Danger, t.danger),
 			(DangerText, readable(t.danger, bg, fg)),
+			# State shades: toward the text seed (darker on a light theme, lighter on a dark one).
+			(SurfaceHover, Color.mix(bg, fg, 20)),
+			(SurfacePress, Color.mix(bg, fg, 40)),
+			(ControlHover, Color.mix(control, fg, 30)),
+			(ControlPress, Color.mix(control, fg, 60)),
+			(PrimaryHover, Color.mix(t.primary, fg, 40)),
+			(PrimaryPress, Color.mix(t.primary, fg, 80)),
+			(DangerHover, Color.mix(t.danger, fg, 40)),
+			(DangerPress, Color.mix(t.danger, fg, 80)),
 		]
 		over = derived.map(|(r, c)| (r, t.overrides.find_first(|(o, _)| o == r).map_ok(|(_, oc)| oc) ?? c))
 		over.concat(t.extra.map(|(n, c)| (Custom(n), c)))
+	}
+
+	## The pairs of roles whose contrast is below WCAG's minimum, as messages
+	## (`expect Theme.validate(brand) == []`): body text and text on controls and
+	## primary fills 4.5, muted text, status text and the focus ring 3.
+	validate : Theme -> List(Str)
+	validate = |t| {
+		rs = Theme.roles(t)
+		get = |r| rs.find_first(|(x, _)| x == r).map_ok(|(_, c)| c) ?? Default
+		checks = [
+			(Text, Surface, 4.5),
+			(TextMuted, Surface, 3.0),
+			(ControlText, Control, 4.5),
+			(PrimaryText, Primary, 4.5),
+			(SuccessText, Success, 3.0),
+			(WarningText, Warning, 3.0),
+			(DangerText, Danger, 3.0),
+			(Focus, Surface, 3.0),
+		]
+		checks.keep_oks(
+			|(f, b, min)| {
+				ratio = Color.contrast(get(f), get(b))
+				if (ratio < min) Ok("${Color.role_name(f)} on ${Color.role_name(b)}: contrast ${ratio.to_str()} < ${min.to_str()}") else Err(Fine)
+			},
+		)
 	}
 
 	## The wire value of the `theme` prop (`name=#rrggbbaa;...`).
@@ -68,21 +103,13 @@ Theme := {
 	to_wire = |t| Str.join_with(Theme.roles(t).map(|(r, c)| "${Color.role_name(r)}=${Color.to_wire(c)}"), ";")
 }
 
-# The seed (background or text) that reads better on `fill` (by luma; a sketch of
-# Terrocotta's contrast-ratio choice).
+# The seed (background or text) with the higher WCAG contrast on `fill`
+# (Terrocotta's choice; batch 2B, was a luma distance).
 readable : Color, Color, Color -> Color
-readable = |fill, a, b| if (diff(luma(fill), luma(a)) >= diff(luma(fill), luma(b))) a else b
+readable = |fill, a, b| if (Color.contrast(fill, a) >= Color.contrast(fill, b)) a else b
 
-luma : Color -> U32
-luma = |c|
-	match c {
-		Rgb(r, g, b) => (r.to_u32() * 299 + g.to_u32() * 587 + b.to_u32() * 114) // 1000
-		Rgba(r, g, b, _) => (r.to_u32() * 299 + g.to_u32() * 587 + b.to_u32() * 114) // 1000
-		_ => 128
-	}
-
-diff : U32, U32 -> U32
-diff = |x, y| if (x > y) x - y else y - x
-
-expect Theme.roles(Theme.light).len() == 21
+expect Theme.roles(Theme.light).len() == 29
+expect Theme.validate(Theme.light) == []
+expect Theme.validate(Theme.dark) == []
+expect Theme.validate({ background: 0xffffff, text: 0xdddddd, primary: 0x2864dc }).len() > 0
 expect Theme.to_wire({ background: 0xffffff, text: 0x000000, primary: 0x2864dc, extra: [("brand", 0xff0000)] }).ends_with("x_brand=#ff0000ff")

@@ -14,8 +14,9 @@
 //! tag rect (`n<handle>`, `walk.zig`), and DVUI gets a click, text or keys; frames run
 //! (`walk`, then the records dispatched after the walk) until DVUI settles. A step that
 //! targets a node must make that node's widget dispatch the event (else it fails).
-//! Sliders and selects (`slide`, `pick`) and `fire` on an element inject a synthetic
-//! widget result into the next frame (their DVUI automation is phase 15); `fire` on a
+//! Under DVUI `slide` drags the slider's knob and `pick` opens a select and clicks the
+//! option (tabs and radio groups: a click on the tab or radio) (batch 2A); `fire` on an
+//! element injects a synthetic widget result into the next frame; `fire` on a
 //! subscription calls it outside the frame, as the scheduler and timers will. Without
 //! DVUI (phase 7, `desktop-test-engine`) events go straight into the engine.
 //!
@@ -61,6 +62,26 @@
 //!                                  resolved explicit colors, border, radius, padding, font, shadow, alpha
 //!     expect restyled N            (DVUI) nodes whose style facts changed in the last step
 //!     expect themes N              (DVUI) DVUI themes built from window tokens so far
+//!     scheme light|dark            (DVUI) the system color scheme changes (`theme_auto`, batch 2B;
+//!                                  SHP_COLOR_SCHEME sets the first one, SHP_SCALE=2 a HiDPI run)
+//!
+//! Batch 2A (DVUI; widgets.zig, cull.zig):
+//!
+//!     press|context|hover SEL [@n] a left press and release / a right click / the pointer
+//!                                  moved over the node, with no target check (menus,
+//!                                  expanders, overlays)
+//!     drag SEL X0 Y0 X1 Y1         a left drag between two points of the tag rect (split)
+//!     compose "text"               IME preedit text into the focused entry (not sent)
+//!     scroll SEL PX / wheel SEL N  a scroll's offset set / N wheel ticks over it
+//!     mark_top SEL                 remember a scroll's first visible item and its place
+//!     bench N                      N frames, the average and worst walk + dispatch time
+//!     expect shown SEL true|false  the node was walked (drawn) in the last frame
+//!     expect culled SEL FIRST LAST the long list in scroll SEL walked items FIRST..LAST
+//!     expect walked_max SEL N      ... and at most N of them
+//!     expect offset SEL PX         the scroll offset
+//!     expect top_kept SEL          the marked first item is still at its marked place
+//!     expect offset_kept SEL       the offset is the one at `mark_top`
+//!     expect walk_us MAX           the last `bench` average under MAX us (only in a non-Debug build)
 //!     until MS expect ...          (real host, phase 12) run the loop until the expectation holds,
 //!                                  at most MS ms of wall time
 //!     checks "line\nline"          the tree check lines the next step must report (a negative test);
@@ -100,6 +121,8 @@ const engine_mod = @import("engine/engine.zig");
 pub const use_dvui = if (@hasDecl(@import("root"), "use_dvui")) @import("dvui").backend.kind == .testing else false;
 const dvui = if (use_dvui) @import("dvui") else struct {};
 const walk = if (use_dvui) @import("walk.zig") else struct {};
+/// Batch 2B: the color scheme and the scale from the environment.
+const windows = if (use_dvui) @import("windows.zig") else struct {};
 
 const Tree = tree_mod.Tree;
 const E = engine_mod.Engine(Tree);
@@ -723,11 +746,14 @@ const Dv = if (!use_dvui) struct {
         }
         threaded = .init_single_threaded;
         dvui.io = threaded.io();
-        backend = dvui.backend.init(.{ .allocator = gpa, .size = .cast(size), .size_pixels = size.scale(1, dvui.Size.Physical) });
+        // `SHP_SCALE=2`: a HiDPI run (2x physical pixels; rect goldens are divided by it).
+        const scale = windows.scaleFromEnv();
+        backend = dvui.backend.init(.{ .allocator = gpa, .size = .cast(size), .size_pixels = size.scale(scale, dvui.Size.Physical) });
         window = dvui.Window.init(@src(), gpa, backend.backend(), .{ .color_scheme = .light, .keybinds = .windows }) catch roc.guard.fatal("DVUI window init failed");
         window.begin(0) catch roc.guard.fatal("DVUI begin failed");
         walker = walk.Walker.init(gpa, r.tree);
         walker.track = true;
+        walker.dark = windows.schemeFromEnv();
         opened = true;
         settle(r);
         clean(r);
@@ -814,6 +840,7 @@ const Dv = if (!use_dvui) struct {
             hex(sh.color, o);
         }
         if (seen.alpha < 1) put(o, " alpha={d:.2}", .{seen.alpha});
+        if (seen.text_align != 0) put(o, " text_align={d}", .{seen.text_align});
     }
 
     fn themeLine(o: *std.ArrayList(u8)) void {
@@ -845,8 +872,10 @@ const Dv = if (!use_dvui) struct {
             if (r.tree.attrOf(h, "id")) |id| put(o, "#{s}", .{id});
             switch (what) {
                 .rects => {
+                    // Logical pixels: the same golden at any scale (SHP_SCALE).
                     const rr = seen.wd.borderRectScale().r;
-                    put(o, " {d:.1} {d:.1} {d:.1} {d:.1}", .{ rr.x, rr.y, rr.w, rr.h });
+                    const k = dvui.windowNaturalScale();
+                    put(o, " {d:.1} {d:.1} {d:.1} {d:.1}", .{ rr.x / k, rr.y / k, rr.w / k, rr.h / k });
                 },
                 .styles => facts(seen, o),
             }
@@ -880,6 +909,10 @@ const Dv = if (!use_dvui) struct {
         const want = readFile(path) orelse return r.fail("cannot read golden {s} (SHP_GOLDEN_WRITE=1 writes it)", .{path});
         defer gpa.free(want);
         if (std.mem.eql(u8, want, got)) return;
+        // Batch 2B: at another scale (SHP_SCALE) text is measured at that size, so a
+        // glyph's advance rounds differently (DVUI snaps each advance to a pixel; a
+        // mono line at 2x is 6 % wider): rects within 2 px or 8 %.
+        if (dvui.windowNaturalScale() != 1 and std.mem.endsWith(u8, name, ".rects")) return nearRects(r, name, want, got);
         // The first differing line.
         var a = std.mem.splitScalar(u8, want, '\n');
         var b = std.mem.splitScalar(u8, got, '\n');
@@ -892,6 +925,35 @@ const Dv = if (!use_dvui) struct {
                 return r.fail("golden {s} differs at line {d}:\n  want {s}\n  got  {s}", .{ name, line, x orelse "<end>", y orelse "<end>" });
             }
         }
+    }
+
+    /// `want` and `got` have the same lines but for numbers, which differ by at most
+    /// 2 logical px or 8 %.
+    fn nearRects(r: *Run, name: []const u8, want: []const u8, got: []const u8) void {
+        var a = std.mem.splitScalar(u8, want, '\n');
+        var b = std.mem.splitScalar(u8, got, '\n');
+        var line: usize = 1;
+        var worst: f32 = 0;
+        while (true) : (line += 1) {
+            const x = a.next();
+            const y = b.next();
+            if (x == null and y == null) break;
+            if (x == null or y == null) return r.fail("golden {s} differs at line {d} (scale {d})", .{ name, line, dvui.windowNaturalScale() });
+            var ta = std.mem.tokenizeScalar(u8, x.?, ' ');
+            var tb = std.mem.tokenizeScalar(u8, y.?, ' ');
+            while (true) {
+                const p = ta.next();
+                const q = tb.next();
+                if (p == null and q == null) break;
+                if (p == null or q == null) return r.fail("golden {s} differs at line {d}:\n  want {s}\n  got  {s}", .{ name, line, x.?, y.? });
+                if (std.mem.eql(u8, p.?, q.?)) continue;
+                const u = std.fmt.parseFloat(f32, p.?) catch return r.fail("golden {s} differs at line {d}:\n  want {s}\n  got  {s}", .{ name, line, x.?, y.? });
+                const v = std.fmt.parseFloat(f32, q.?) catch return r.fail("golden {s} differs at line {d}:\n  want {s}\n  got  {s}", .{ name, line, x.?, y.? });
+                worst = @max(worst, @abs(u - v));
+                if (@abs(u - v) > @max(2, 0.08 * @abs(u))) return r.fail("golden {s} differs at line {d} by more than 2 px and 8 % (scale {d}):\n  want {s}\n  got  {s}", .{ name, line, dvui.windowNaturalScale(), x.?, y.? });
+            }
+        }
+        print("{s} at scale {d}: within {d:.1} px\n", .{ name, dvui.windowNaturalScale(), worst });
     }
 
     fn tagOf(h: u32, buf: []u8) []const u8 {
@@ -979,6 +1041,7 @@ const Dv = if (!use_dvui) struct {
     fn step(r: *Run, w: []const []const u8, nth: usize) bool {
         const eq = std.mem.eql;
         const cmd = w[0];
+        if (B2a.step(r, w, nth)) return true;
         if (eq(u8, cmd, "click") or eq(u8, cmd, "toggle")) {
             if (w.len != 2) {
                 r.fail("usage: {s} SEL [@n]", .{cmd});
@@ -1058,6 +1121,19 @@ const Dv = if (!use_dvui) struct {
             finish(r);
             return true;
         }
+        // Batch 2B: the system color scheme changes (as SDL_EVENT_SYSTEM_THEME_CHANGED).
+        if (eq(u8, cmd, "scheme")) {
+            if (w.len != 2 or !(eq(u8, w[1], "light") or eq(u8, w[1], "dark"))) {
+                r.fail("usage: scheme light|dark", .{});
+                return true;
+            }
+            begin(r);
+            walker.dark = eq(u8, w[1], "dark");
+            dvui.refresh(null, @src(), null);
+            settle(r);
+            finish(r);
+            return true;
+        }
         if (eq(u8, cmd, "slide") or eq(u8, cmd, "pick") or eq(u8, cmd, "fire")) {
             const want: usize = if (eq(u8, cmd, "fire")) 4 else 3;
             if (w.len != want) {
@@ -1095,6 +1171,7 @@ const Dv = if (!use_dvui) struct {
     fn expect(r: *Run, w: []const []const u8, nth: usize) bool {
         const eq = std.mem.eql;
         const what = w[0];
+        if (B2a.expect(r, w, nth)) return true;
         if (eq(u8, what, "rects") and w.len == 2) {
             var got: std.ArrayList(u8) = .empty;
             defer got.deinit(gpa);
@@ -1169,4 +1246,311 @@ const Dv = if (!use_dvui) struct {
         }
         return false;
     }
+
+    // ---------------------------------------------- batch 2A: widgets 2 and culling
+
+    /// Driver lines for the widgets of batch 2A and culled lists (`widgets.zig`,
+    /// `cull.zig`). Pointer steps go through DVUI as the others do.
+    const B2a = struct {
+        const widgets = @import("widgets.zig");
+        const cull = @import("cull.zig");
+        var top: struct { item: u32 = NONE, gen: u32 = 0, y: f32 = 0, offset: f32 = 0 } = .{};
+        var bench_ns: u64 = 0;
+        var bench_max: u64 = 0;
+        var bench_frames: u64 = 0;
+
+        fn usage(r: *Run, comptime u: []const u8) bool {
+            r.fail("usage: " ++ u, .{});
+            return true;
+        }
+
+        fn num(r: *Run, s: []const u8) ?f32 {
+            return std.fmt.parseFloat(f32, s) catch {
+                r.fail("not a number: {s}", .{s});
+                return null;
+            };
+        }
+
+        fn rel(rect: dvui.Rect.Physical, dx: f32, dy: f32) dvui.Point.Physical {
+            return .{ .x = if (dx < 0) rect.x + rect.w + dx else rect.x + dx, .y = if (dy < 0) rect.y + rect.h + dy else rect.y + dy };
+        }
+
+        fn clickTag(r: *Run, tag: []const u8, b: dvui.enums.Button) void {
+            const td = dvui.tagGet(tag) orelse return r.fail("no DVUI widget tagged {s} (not shown)", .{tag});
+            _ = dvui.currentWindow().addEventMouseMotion(.{ .pt = td.rect.center() }) catch {};
+            dvui.testing.click(b) catch {};
+            settle(r);
+        }
+
+        fn motion(p: dvui.Point.Physical) void {
+            _ = dvui.currentWindow().addEventMouseMotion(.{ .pt = p }) catch {};
+        }
+
+        fn button(b: dvui.enums.Button, a: dvui.Event.Mouse.Action) void {
+            _ = dvui.currentWindow().addEventMouseButton(b, a) catch {};
+        }
+
+        /// A press at `p0`, the pointer to `p1` in 4 moves (a frame after each), a release.
+        fn dragPath(r: *Run, p0: dvui.Point.Physical, p1: dvui.Point.Physical) void {
+            motion(p0);
+            button(.left, .press);
+            settle(r);
+            for (1..5) |k| {
+                const t: f32 = @as(f32, @floatFromInt(k)) / 4;
+                motion(.{ .x = p0.x + (p1.x - p0.x) * t, .y = p0.y + (p1.y - p0.y) * t });
+                settle(r);
+            }
+            button(.left, .release);
+            settle(r);
+        }
+
+        fn scrollOf(r: *Run, h: u32) ?*cull.Scroll {
+            return cull.scrollState(&walker, h) orelse {
+                r.fail("node {d} ({s}) is not a walked scroll", .{ h, r.tree.tagOf(h) });
+                return null;
+            };
+        }
+
+        fn listOf(r: *Run, sc: *cull.Scroll) ?*cull.List {
+            if (sc.list == NONE) {
+                r.fail("the scroll culls no list (fewer than {d} items)", .{cull.MIN_ITEMS});
+                return null;
+            }
+            return cull.listState(&walker, sc.list) orelse {
+                r.fail("the scroll's list was not walked", .{});
+                return null;
+            };
+        }
+
+        /// The top of item `it` relative to the scroll's viewport (logical), from its tag.
+        fn itemY(r: *Run, sc: *cull.Scroll, l: *cull.List, it: u32) ?f32 {
+            var buf: [16]u8 = undefined;
+            const td = dvui.tagGet(tagOf(it, &buf)) orelse {
+                r.fail("item {d} is not walked (culled)", .{it});
+                return null;
+            };
+            // The tag rect includes the gap margin of every walked item but the first.
+            var y = td.rect.y / sc.scale;
+            if (l.items.items.len > l.first and l.items.items[l.first] != it) y += r.tree.node(sc.list).style.gap;
+            const vp = if (sc.dir == .vertical) sc.si.viewport.y else sc.si.viewport.x;
+            return y - sc.inner.y / sc.scale - vp;
+        }
+
+        fn timedFrame() anyerror!dvui.App.Result {
+            const t0 = roc.sched.now();
+            const res = try frame();
+            const dt = roc.sched.now() - t0;
+            bench_ns += dt;
+            bench_max = @max(bench_max, dt);
+            bench_frames += 1;
+            return res;
+        }
+
+        fn step(r: *Run, w: []const []const u8, nth: usize) bool {
+            const eq = std.mem.eql;
+            const cmd = w[0];
+            if (eq(u8, cmd, "press") or eq(u8, cmd, "context") or eq(u8, cmd, "hover")) {
+                // A left click, a right click, or the pointer over the node; no event required.
+                if (w.len != 2) return usage(r, "press|context|hover SEL [@n]");
+                const h = r.pick(w[1], nth) orelse return true;
+                begin(r);
+                if (!pointAt(r, h)) return true;
+                if (!eq(u8, cmd, "hover")) dvui.testing.click(if (eq(u8, cmd, "press")) .left else .right) catch {};
+                settle(r);
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "drag")) {
+                if (w.len != 6) return usage(r, "drag SEL X0 Y0 X1 Y1 [@n] (from the tag rect's corner; negative: from the far edge)");
+                const h = r.pick(w[1], nth) orelse return true;
+                var v: [4]f32 = undefined;
+                for (&v, w[2..6]) |*x, s| x.* = num(r, s) orelse return true;
+                begin(r);
+                const rect = rectOf(r, h) orelse return true;
+                dragPath(r, rel(rect, v[0], v[1]), rel(rect, v[2], v[3]));
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "slide")) {
+                // A drag of the knob from its place to the value (DVUI's slider, phase 15).
+                if (w.len != 3) return usage(r, "slide SEL NUMBER [@n]");
+                const h = r.target(w[1], nth, "change") orelse return true;
+                const n = r.tree.node(h);
+                if (n.kind != .slider) return false;
+                const want = std.fmt.parseFloat(f64, w[2]) catch {
+                    r.fail("not a number: {s}", .{w[2]});
+                    return true;
+                };
+                const span = n.style.hi - n.style.lo;
+                if (span <= 0) {
+                    r.fail("the slider has no range", .{});
+                    return true;
+                }
+                begin(r);
+                const p0 = widgets.sliderPoint(&walker, h, (n.number - n.style.lo) / span) orelse {
+                    r.fail("node {d} (slider) was not walked", .{h});
+                    return true;
+                };
+                const p1 = widgets.sliderPoint(&walker, h, (want - n.style.lo) / span).?;
+                dragPath(r, p0, p1);
+                require(r, h, "change");
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "pick")) {
+                // A select: open it, click the choice. Tabs and radio groups: click the tab or the option.
+                if (w.len != 3) return usage(r, "pick SEL KEY [@n]");
+                const h = r.target(w[1], nth, "change") orelse return true;
+                const kind = r.tree.node(h).kind;
+                if (kind != .select and kind != .tabs and kind != .radio_group) return false;
+                var k: usize = 0;
+                var found: u32 = NONE;
+                var c = r.tree.node(h).first;
+                while (c != NONE) : (c = r.tree.node(c).next) {
+                    const ck = r.tree.node(c).kind;
+                    if (ck != .option and ck != .tab) continue;
+                    if (eq(u8, r.tree.node(c).style.key orelse "", w[2])) {
+                        found = c;
+                        break;
+                    }
+                    k += 1;
+                }
+                if (found == NONE) {
+                    r.fail("{s} has no option or tab with key \"{s}\"", .{ w[1], w[2] });
+                    return true;
+                }
+                begin(r);
+                var buf: [32]u8 = undefined;
+                if (kind == .select) {
+                    if (!pointAt(r, h)) return true;
+                    dvui.testing.click(.left) catch {};
+                    settle(r);
+                    clickTag(r, std.fmt.bufPrint(&buf, "n{d}o{d}", .{ h, k }) catch unreachable, .left);
+                } else clickTag(r, std.fmt.bufPrint(&buf, "n{d}", .{found}) catch unreachable, .left);
+                require(r, h, "change");
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "compose")) {
+                // IME preedit text (selected) for the focused widget.
+                if (w.len != 2) return usage(r, "compose \"text\"");
+                begin(r);
+                _ = dvui.currentWindow().addEventText(.{ .text = w[1], .selected = true }) catch {};
+                settle(r);
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "scroll")) {
+                if (w.len != 3) return usage(r, "scroll SEL PX [@n]");
+                const h = r.pick(w[1], nth) orelse return true;
+                const px = num(r, w[2]) orelse return true;
+                const sc = scrollOf(r, h) orelse return true;
+                begin(r);
+                if (sc.dir == .vertical) sc.si.viewport.y = px else sc.si.viewport.x = px;
+                dvui.refresh(null, @src(), null);
+                settle(r);
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "wheel")) {
+                if (w.len != 3) return usage(r, "wheel SEL TICKS [@n]");
+                const h = r.pick(w[1], nth) orelse return true;
+                const t = num(r, w[2]) orelse return true;
+                begin(r);
+                if (!pointAt(r, h)) return true;
+                _ = dvui.currentWindow().addEventMouseWheel(t, .vertical, null) catch {};
+                settle(r);
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "mark_top")) {
+                // The first visible item of a culled list and its place in the viewport.
+                if (w.len != 2) return usage(r, "mark_top SEL [@n]");
+                const h = r.pick(w[1], nth) orelse return true;
+                const sc = scrollOf(r, h) orelse return true;
+                const l = listOf(r, sc) orelse return true;
+                const it = l.anchors[0].h;
+                top = .{ .item = it, .gen = r.tree.node(it).gen, .y = itemY(r, sc, l, it) orelse return true, .offset = if (sc.dir == .vertical) sc.si.viewport.y else sc.si.viewport.x };
+                var txt: std.ArrayList(u8) = .empty;
+                defer txt.deinit(gpa);
+                r.tree.textOf(it, &txt);
+                print("mark_top: item n{d} \"{s}\" at {d:.1}\n", .{ it, txt.items, top.y });
+                return true;
+            }
+            if (eq(u8, cmd, "bench")) {
+                // N frames with nothing to do but the walk (each forced by a refresh).
+                if (w.len != 2) return usage(r, "bench N");
+                const n = std.fmt.parseInt(u32, w[1], 10) catch return usage(r, "bench N");
+                bench_ns = 0;
+                bench_max = 0;
+                bench_frames = 0;
+                for (0..n) |_| {
+                    dvui.refresh(null, @src(), null);
+                    _ = dvui.testing.step(timedFrame) catch |e| {
+                        r.fail("frame failed: {s}", .{@errorName(e)});
+                        return true;
+                    };
+                }
+                settle(r);
+                const avg = if (bench_frames > 0) bench_ns / bench_frames else 0;
+                print("bench: {d} frames, walk + dispatch {d} us on average, {d} us at most ({s})\n", .{ bench_frames, avg / 1000, bench_max / 1000, @tagName(@import("builtin").mode) });
+                return true;
+            }
+            return false;
+        }
+
+        fn expect(r: *Run, w: []const []const u8, nth: usize) bool {
+            const eq = std.mem.eql;
+            const what = w[0];
+            if (eq(u8, what, "shown") and w.len == 3) {
+                // The node was walked (drawn) in the last frame.
+                const h = r.pick(w[1], nth) orelse return true;
+                const got = walker.seen.contains(h);
+                if (got != eq(u8, w[2], "true")) r.fail("{s} shown: expected {s}, got {}", .{ w[1], w[2], got });
+                return true;
+            }
+            if ((eq(u8, what, "culled") and w.len == 4) or (eq(u8, what, "walked_max") and w.len == 3) or (eq(u8, what, "offset") and w.len == 3) or (eq(u8, what, "top_kept") and w.len == 2) or (eq(u8, what, "offset_kept") and w.len == 2)) {
+                const h = r.pick(w[1], nth) orelse return true;
+                const sc = scrollOf(r, h) orelse return true;
+                if (eq(u8, what, "offset")) {
+                    const px = num(r, w[2]) orelse return true;
+                    const got = if (sc.dir == .vertical) sc.si.viewport.y else sc.si.viewport.x;
+                    if (@abs(got - px) > 0.5) r.fail("offset of {s}: expected {d}, got {d}", .{ w[1], px, got });
+                    return true;
+                }
+                if (eq(u8, what, "offset_kept")) {
+                    // The scroll offset is the one at `mark_top`.
+                    const got = if (sc.dir == .vertical) sc.si.viewport.y else sc.si.viewport.x;
+                    if (@abs(got - top.offset) > 0.5) r.fail("offset of {s}: {d:.1} at the mark, {d:.1} now", .{ w[1], top.offset, got });
+                    return true;
+                }
+                const l = listOf(r, sc) orelse return true;
+                if (eq(u8, what, "culled")) {
+                    const a = std.fmt.parseInt(usize, w[2], 10) catch return usage(r, "expect culled SEL FIRST LAST");
+                    const b = std.fmt.parseInt(usize, w[3], 10) catch return usage(r, "expect culled SEL FIRST LAST");
+                    if (a != l.first or b != l.last) r.fail("walked items of {s}: expected {d}..{d}, got {d}..{d} of {d}", .{ w[1], a, b, l.first, l.last, l.items.items.len });
+                } else if (eq(u8, what, "walked_max")) {
+                    const m = std.fmt.parseInt(usize, w[2], 10) catch return usage(r, "expect walked_max SEL N");
+                    if (l.walked > m) r.fail("walked items of {s}: {d}, more than {d}", .{ w[1], l.walked, m });
+                } else {
+                    if (top.item == NONE) return usage(r, "mark_top SEL first");
+                    if (!r.tree.node(top.item).live or r.tree.node(top.item).gen != top.gen) {
+                        r.fail("the marked item is gone", .{});
+                        return true;
+                    }
+                    const y = itemY(r, sc, l, top.item) orelse return true;
+                    if (@abs(y - top.y) > 0.5) r.fail("the first visible item moved: from {d:.1} to {d:.1}", .{ top.y, y });
+                }
+                return true;
+            }
+            if (eq(u8, what, "walk_us") and w.len == 2) {
+                // The last `bench`'s average; only checked in an optimized host.
+                const m = std.fmt.parseInt(u64, w[1], 10) catch return usage(r, "expect walk_us MAX");
+                const avg = if (bench_frames > 0) bench_ns / bench_frames / 1000 else 0;
+                if (bench_frames == 0) r.fail("no bench ran", .{}) else if (@import("builtin").mode != .debug and avg > m) r.fail("walk + dispatch {d} us on average, over {d}", .{ avg, m });
+                return true;
+            }
+            return false;
+        }
+    };
 };

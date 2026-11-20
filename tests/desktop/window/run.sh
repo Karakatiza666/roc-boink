@@ -2,7 +2,7 @@
 # zig build desktop-test-window -Ddesktop (phase 14): the real window loop (loop.zig,
 # DVUI's SDL3 backend) with scripted input files (`<app> --input FILE`, see loop.zig).
 #
-#   run.sh COUNTER TODOS DASHBOARD   (linked window apps)
+#   run.sh COUNTER TODOS DASHBOARD WINDOWS FONTS   (linked window apps; DVUI's src/fonts)
 #
 # Under X11 (SDL_VIDEO_DRIVER=x11; XWayland on a Wayland desktop): counter, todos, and
 # dashboard against the local HTTP server (tests/desktop/real/routes.json). Each run
@@ -21,7 +21,7 @@ DIR=$ROOT/.tmp/window-test.$$
 SCREENS=$ROOT/.tmp/screens
 mkdir -p "$DIR" "$SCREENS" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
-COUNTER=$1 TODOS=$2 DASHBOARD=$3
+COUNTER=$1 TODOS=$2 DASHBOARD=$3 WINDOWS=$(realpath "$4") FONTS=$5
 PIDS=""
 cleanup() {
 	for p in $PIDS; do kill "$p" 2>/dev/null; done
@@ -61,7 +61,10 @@ window() {
 	shift 4
 	sed -e "s#@BASE@#$BASE#g" -e "s#@SCREENS@#$SCREENS#g" "$input" > "$DIR/$name.txt"
 	t0=$(date +%s%N)
-	if [ "$video" = x11 ]; then
+	if [ -n "${RUN_IN:-}" ]; then
+		# Batch 2B: in a directory (relative font paths), with extra environment.
+		(cd "$RUN_IN" && env SDL_VIDEO_DRIVER=x11 ${RUN_ENV:-} timeout -k 5 60 "$exe" --input "$DIR/$name.txt" "$@") > "$DIR/$name.out" 2> "$DIR/$name.err"
+	elif [ "$video" = x11 ]; then
 		SDL_VIDEO_DRIVER=x11 timeout -k 5 60 "$exe" --input "$DIR/$name.txt" "$@" > "$DIR/$name.out" 2> "$DIR/$name.err"
 	else
 		SHP_VIDEO=wayland timeout -k 5 60 "$exe" --input "$DIR/$name.txt" "$@" > "$DIR/$name.out" 2> "$DIR/$name.err"
@@ -105,6 +108,15 @@ done
 sleep 0.2
 got=$(($(aborted) - a0))
 if [ "$got" -ne 3 ]; then bad "dashboard: the server saw $got aborted request(s), expected 3"; else echo "[window] dashboard: the server saw $got aborted request(s)"; fi
+
+# Batch 2B: a child OS window, theme_auto switched live, fonts; then HiDPI (SHP_SCALE=2).
+RUN_IN=$FONTS
+RUN_ENV=
+window windows "$WINDOWS" "$HERE/windows.txt" x11
+RUN_ENV=SHP_SCALE=2
+window windows-hidpi "$WINDOWS" "$HERE/windows-hidpi.txt" x11
+RUN_IN=
+RUN_ENV=
 
 if [ -n "${WAYLAND_DISPLAY:-}" ]; then
 	window counter-wayland "$COUNTER" "$HERE/counter-wayland.txt" wayland

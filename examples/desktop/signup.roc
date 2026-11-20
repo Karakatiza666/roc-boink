@@ -37,7 +37,7 @@ view =
 						Dvui.row(
 							[Dvui.gap(8), Dvui.align(Center)],
 							[
-								Dvui.slider(18, 99, [Dvui.id("age"), Dvui.width(Fill), Dvui.number_of(|m| m.age), Dvui.on_slide(|v, m| { ..m, age: v })]),
+								Dvui.slider(18, 99, [Dvui.id("age"), Dvui.width(Px(200)), Dvui.step(1), Dvui.number_of(|m| m.age), Dvui.on_slide(|v, m| { ..m, age: v })]),
 								Dvui.text_of(|m| m.age.to_str()),
 							],
 						),

@@ -65,6 +65,23 @@ pub const Kind = enum(u8) {
     task,
     /// An element with a tag the desktop does not know (a check line).
     unknown,
+    // Batch 2A: overlays, menus, tabs, panes, rich text (`widgets.zig`).
+    dialog,
+    popover,
+    /// The content of a `popover` or a `context_menu` (walked by its parent).
+    overlay_body,
+    expander,
+    menu_bar,
+    menu,
+    menu_item,
+    context_menu,
+    tabs,
+    tab,
+    split,
+    span,
+    text_link,
+    radio_group,
+    progress,
 };
 
 const tag_kinds = std.StaticStringMap(Kind).initComptime(.{
@@ -75,6 +92,12 @@ const tag_kinds = std.StaticStringMap(Kind).initComptime(.{
     .{ "text_area", .text_area },   .{ "checkbox", .checkbox },   .{ "slider", .slider },
     .{ "select", .select },         .{ "option", .option },       .{ "image", .image },
     .{ "icon", .icon },
+    // Batch 2A.
+    .{ "dialog", .dialog },         .{ "popover", .popover },     .{ "overlay_body", .overlay_body },
+    .{ "expander", .expander },     .{ "menu_bar", .menu_bar },   .{ "menu", .menu },
+    .{ "menu_item", .menu_item },   .{ "context_menu", .context_menu }, .{ "tabs", .tabs },
+    .{ "tab", .tab },               .{ "split", .split },         .{ "span", .span },
+    .{ "text_link", .text_link },   .{ "radio_group", .radio_group }, .{ "progress", .progress },
 });
 
 pub fn kindOfTag(tag: []const u8) Kind {
@@ -184,6 +207,11 @@ pub const Tree = struct {
     dirty: bool = false,
     /// Sink calls since `resetStats` (the block host's op count).
     ops: u32 = 0,
+    /// Batch 2A (culling, `cull.zig`): bumped by every `clone`, `move` and `remove`
+    /// (a list's items must be collected again); `move_epoch` by `move` only (a
+    /// reorder keeps the scroll offset instead of the first visible item).
+    struct_epoch: u64 = 0,
+    move_epoch: u64 = 0,
 
     pub fn init(gpa: Allocator) Allocator.Error!Tree {
         var t = Tree{ .gpa = gpa };
@@ -277,6 +305,7 @@ pub const Tree = struct {
     pub fn clone(t: *Tree, ti: u32, base: u32, before: u32) void {
         const gpa = t.gpa;
         t.ops += 1;
+        t.struct_epoch += 1;
         const protos = t.tmpls.items[ti].?.protos;
         const end = base + protos.len;
         if (t.nodes.items.len < end) t.nodes.appendNTimes(gpa, .{}, end - t.nodes.items.len) catch oom();
@@ -376,6 +405,8 @@ pub const Tree = struct {
     /// Move the sibling range `first ..= last` before `before` (NONE: the end of the root).
     pub fn move(t: *Tree, first: u32, last: u32, before: u32) void {
         t.ops += 1;
+        t.struct_epoch += 1;
+        t.move_epoch += 1;
         const from = t.node(first).parent;
         t.unlink(first, last);
         const to = if (before == NONE) 0 else t.node(before).parent;
@@ -387,6 +418,7 @@ pub const Tree = struct {
     /// Remove the sibling range `first ..= last` and free its nodes and their descendants.
     pub fn remove(t: *Tree, first: u32, last: u32) void {
         t.ops += 1;
+        t.struct_epoch += 1;
         const parent = t.node(first).parent;
         t.unlink(first, last);
         var at = first;

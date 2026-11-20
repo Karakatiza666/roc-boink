@@ -713,6 +713,13 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
         .{ .name = "layout", .src = "tests/desktop/apps/layout.roc" },
         // The Dvui rework: status styles, the `disabled:` state, the "" reset; style goldens.
         .{ .name = "styled", .src = "tests/desktop/apps/styled.roc" },
+        // Batch 2B: windows (the child walked in place), theme_auto, fonts, text_align.
+        .{ .name = "windows", .src = "tests/desktop/apps/windows.roc" },
+        // Batch 2A: overlays and panes, controls (rich text, radio, select, slider drags,
+        // keys, focus, IME), culling of a 100k-row list.
+        .{ .name = "overlays", .src = "tests/desktop/apps/overlays.roc" },
+        .{ .name = "controls", .src = "tests/desktop/apps/controls.roc" },
+        .{ .name = "cull", .src = "tests/desktop/apps/cull.roc" },
     };
     var last: *std.Build.Step = &host_lib.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {
@@ -733,10 +740,23 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
             run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.name})));
             run.addArgs(&.{ app.name, opt });
             // layout.roc's `font_face` path is relative: run it among DVUI's fonts.
-            if (std.mem.eql(u8, app.name, "layout")) run.setCwd(dvui_dep.path("src/fonts"));
+            const fonts = std.mem.eql(u8, app.name, "layout") or std.mem.eql(u8, app.name, "windows");
+            if (fonts) run.setCwd(dvui_dep.path("src/fonts"));
             run.has_side_effects = true;
             run.stdio = .inherit;
             last = &run.step;
+            // Batch 2B: HiDPI. The goldens again at 2x physical pixels (rects in logical px).
+            if (fonts and std.mem.eql(u8, opt, "speed")) {
+                const hi = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-dvui] $3 --opt=$4 SHP_SCALE=2\"; SHP_SCALE=2 timeout 120 \"$1\" --script \"$2\"", "sh" });
+                hi.addFileArg(exe);
+                hi.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.name})));
+                hi.addArgs(&.{ app.name, opt });
+                hi.setCwd(dvui_dep.path("src/fonts"));
+                hi.has_side_effects = true;
+                hi.stdio = .inherit;
+                hi.step.dependOn(last);
+                last = &hi.step;
+            }
         }
     }
     step.dependOn(last);
@@ -797,11 +817,14 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         addTestRun(b, dtest_step, exe, name, script_opt);
         return;
     }
+    // Batch 2B: stb_truetype by default (the goldens' font engine, smaller); FreeType
+    // with -Dfreetype for a comparison (docs/gpu/DESIGN.md, "Batch 2B").
+    const freetype = b.option(bool, "freetype", "desktop-run, desktop-test-window: FreeType fonts in the window host (default stb_truetype)") orelse false;
     const dvui_dep = b.lazyDependency("dvui", .{
         .target = target,
         .optimize = optimize,
         .backend = .sdl3,
-        .freetype = false,
+        .freetype = freetype,
         .@"tree-sitter" = false,
         .@"tiny-file-dialogs" = false,
         .accesskit = .off,
@@ -821,10 +844,16 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         else => {},
     };
     const sdl = sdl_lib orelse @panic("DVUI's sdl3 module links no SDL3 library");
+    // -Dfreetype: FreeType's static library, linked by DVUI's module.
+    var ft_lib: ?*std.Build.Step.Compile = null;
+    if (freetype) for (dvui_dep.module("dvui_sdl3").link_objects.items) |lo| switch (lo) {
+        .other_step => |cs| ft_lib = cs,
+        else => {},
+    };
 
     const App = struct { name: []const u8, src: []const u8 };
     const link = struct {
-        fn app(bb: *std.Build, r: []const u8, tag: []const u8, a: App, lib: *std.Build.Step.Compile, s: *std.Build.Step.Compile, after: ?*std.Build.Step) struct { exe: std.Build.LazyPath, build: *std.Build.Step } {
+        fn app(bb: *std.Build, r: []const u8, tag: []const u8, a: App, lib: *std.Build.Step.Compile, s: *std.Build.Step.Compile, ft: ?*std.Build.Step.Compile, after: ?*std.Build.Step) struct { exe: std.Build.LazyPath, build: *std.Build.Step } {
             const build_app = bb.addSystemCommand(&.{ r, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", bb.fmt("{s}-{s}.a", .{ tag, a.name }));
             build_app.addFileArg(bb.path(a.src));
@@ -837,6 +866,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
             cc.addFileArg(lib.getEmittedBin());
             cc.addFileArg(app_a);
             cc.addFileArg(s.getEmittedBin());
+            if (ft) |f| cc.addFileArg(f.getEmittedBin());
             cc.addArgs(&.{ "-lm", "-ldl", "-lpthread" });
             return .{ .exe = exe, .build = &build_app.step };
         }
@@ -845,7 +875,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
     // desktop-run: one app, installed, then run (arguments after `--`).
     {
         const name = std.fs.path.stem(app_opt);
-        const l = link.app(b, roc, "run", .{ .name = name, .src = app_opt }, host_lib, sdl, null);
+        const l = link.app(b, roc, "run", .{ .name = name, .src = app_opt }, host_lib, sdl, ft_lib, null);
         addTestRun(b, dtest_step, l.exe, name, script_opt);
         const install = b.addInstallFileWithDir(l.exe, .{ .custom = "desktop" }, name);
         const run = b.addSystemCommand(&.{"env"});
@@ -862,15 +892,18 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         .{ .name = "counter", .src = "examples/desktop/counter.roc" },
         .{ .name = "todos", .src = "examples/desktop/todos.roc" },
         .{ .name = "dashboard", .src = "examples/desktop/dashboard.roc" },
+        // Batch 2B: a child OS window, theme_auto, fonts (run in DVUI's src/fonts).
+        .{ .name = "windows", .src = "tests/desktop/apps/windows.roc" },
     };
     const run = b.addSystemCommand(&.{ "sh", "tests/desktop/window/run.sh" });
     var last: ?*std.Build.Step = null;
     for (apps) |a| {
-        const l = link.app(b, roc, "window", a, host_lib, sdl, last);
+        const l = link.app(b, roc, "window", a, host_lib, sdl, ft_lib, last);
         last = l.build;
         run.addFileArg(l.exe);
     }
-    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch" }) |f|
+    run.addDirectoryArg(dvui_dep.path("src/fonts"));
+    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch", "windows.txt", "windows-hidpi.txt", "windows.dispatch", "windows-hidpi.dispatch" }) |f|
         run.addFileInput(b.path(b.fmt("tests/desktop/window/{s}", .{f})));
     run.addFileInput(b.path("tests/desktop/net/servers.py"));
     run.addFileInput(b.path("tests/desktop/real/routes.json"));

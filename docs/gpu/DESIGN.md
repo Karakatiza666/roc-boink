@@ -671,6 +671,23 @@ Dvui :: [].{
 	image : Str, List(Prop(s, Dvui.Image)) -> View(s)
 	icon : Str, List(Prop(s, Dvui.Image)) -> View(s)     ## a name of DVUI's entypo set
 	password ({}, submit), placeholder (edit), step (slide)
+	radio_group : List(Prop(s, Dvui.Select)), List(View(s)) -> View(s)   ## `option`s; selected_of, on_pick
+	progress : F64, List(Prop(s, Dvui.Progress)) -> View(s); progress_of : (s -> F64), ..   ## 0..1
+	span : List(Prop(s, Dvui.Span)), List(View(s)) -> View(s)            ## in a label: color and font
+	link : Str, (s -> s) -> View(s)                       ## in a label: clickable text
+
+	# overlays and panes (batch 2A)
+	dialog : List(Prop(s, Dvui.Overlay)), List(View(s)) -> View(s)      ## modal; under `show`
+	popover : List(Prop(s, Dvui.Overlay)), View(s), List(View(s)) -> View(s)   ## anchor, body;
+	                                                      ## open_of: model-owned, else on hover
+	context_menu : List(View(s)), View(s) -> View(s)      ## menu items, target (right click)
+	menu_bar : List(View(s)) -> View(s); menu : Str, List(View(s)) -> View(s)
+	menu_item : List(Prop(s, Dvui.MenuItem)), List(View(s)) -> View(s); accel : Str -> ..   ## menu
+	tabs : List(Prop(s, Dvui.Tabs)), (s -> Str), (Str, s -> s), List({ key : Str, title : Str, content : View(s) }) -> View(s)
+	split : Dvui.Axis, List(Prop(s, Dvui.Split)), View(s), View(s) -> View(s); ratio_of, on_split (split)
+	expander : Str, List(Prop(s, Dvui.Overlay)), List(View(s)) -> View(s)
+	open_of : (s -> Bool) -> ..; on_open : (Bool, s -> s) -> ..; on_dismiss : (s -> s) -> ..;
+	placement : Dvui.Placement -> ..                      ## overlay
 	value_of (kind 12, edit), number_of (12, slide), checked_of (13, check), selected_of (12, pick),
 	disabled_of (13, focus)
 
@@ -714,7 +731,7 @@ Dvui :: [].{
 	# subscriptions (in the window of their node)
 	every : U64, (I64, s -> s) -> View(s)
 	on_key_down : (Dvui.KeyEvent, s -> s) -> View(s)
-	shortcut : Str, (s -> s) -> View(s)                   ## "ctrl+s", "ctrl+shift+z", "escape"
+	shortcut : List(Dvui.Mod), Dvui.Key, (s -> s) -> View(s)   ## shortcut([Ctrl, Shift], Z, redo); exact mods
 	on_resize : (U32, U32, s -> s) -> View(s)
 }
 ```
@@ -2936,3 +2953,166 @@ the new vocabulary. The stub in `.tmp/improve-B/stub/dvui2/` was the starting po
   desktop-check 41 s (with the typing cases), desktop-smoke 49 s, desktop-test-fiber, desktop-test-net 13 s,
   desktop-test-engine 14 s, desktop-test-sched 46 s, desktop-test-real 56 s, desktop-hello,
   desktop-test-dvui 21 s, desktop-test, desktop-test-window 26 s: all steps pass.
+
+### Batch 2A: phase 15 and widgets
+
+Phase 15 (culling, focus and hover events, typed shortcuts, the IME guard, slider and select automation,
+`image`/`icon`) and the new widgets (dialog, popover, context menu, menus, tabs, split pane, expander, rich
+text spans and links, radio group, progress bar). Part B (phase 16) ran at the same time in walk.zig,
+props.zig, script.zig, Dvui.roc and build.zig; both sets of edits are additive.
+
+- **Files.** New `platforms/desktop/host/widgets.zig` (the walk of every new kind, `image`/`icon`, rich
+  labels, `select` through `DropdownWidget`, slider tracking, the IME helper, key subscriptions) and
+  `platforms/desktop/host/cull.zig` (scroll areas and culling). `walk.zig`: the new kinds go to
+  `widgets.walk`, `scroll` to `cull.scroll`, a `walkSeq` hook for culled sequences, `focus` and `hover`
+  records, the composing guard in `walkEntry`, `Record.sub` (key subscriptions dispatched with `E.fire`),
+  a few helpers made `pub`. `tree.zig`: 15 kinds, `struct_epoch`/`move_epoch`. `props.zig`: `open`,
+  `placement`, `accel`, `fraction`. `script.zig`: the driver commands below. `Dvui.roc`: the markers
+  `Overlay`, `MenuItem`, `Tabs`, `Split`, `Span`, `Progress` (and `accepts_hover` on `Button`), the types
+  `Placement`, `Mod`, `Key`, the widgets of 4.9. `build.zig`: `overlays`, `controls`, `cull` in
+  `desktop-test-dvui`. Tests: `tests/desktop/apps/{overlays,controls,cull}.roc`, their scripts, the
+  goldens `overlays-{start,menu,dialog,popover,tabs,split}.rects`, `controls.{rects,styles}`, five typing
+  cases (`bad_{dismiss_on_button,ratio_on_tabs,click_on_span,accel_on_button,shortcut_key}.roc`). Example:
+  `examples/desktop/widgets.roc` (asset `examples/desktop/assets/dot.png`).
+- **Culling.** A scroll whose content (or its only column/row) holds at least 64 children is culled: the
+  host keeps each child's measured main-axis size (by handle, checked against its generation), prefix
+  sums, and an estimate (the mean measured size) for the unmeasured ones; the visible range is a binary
+  search plus one item of overscan on each side, a leading and a trailing spacer stand for the rest.
+  The first frame walks 50 items to measure. Culled items are never unmounted (the tree keeps them; only
+  the walk skips them), and their dirty flags are cleared so the next walk does not see stale work. When
+  a structural change (insert, remove) lands above the viewport, the first visible item keeps its place
+  on screen (`Tree.struct_epoch`); a keyed move (`move_epoch`) keeps the offset instead. 100k rows: about
+  60 us average walk + dispatch, under 190 us worst (ReleaseSafe, testing backend); 17 rows walked.
+- **Focus and Tab.** `on_focus` gets `True`/`False` on focus changes of any focusable widget, `on_hover`
+  on a button's hover changes; Tab order is DVUI's (`tab_index`, `no_tab`). A culled item is not walked, so
+  Tab never reaches it: Tab inside a long list stops at the last walked row (the list does not scroll to
+  the next one).
+- **Keys.** `shortcut([Ctrl, Shift], Z, f)` is typed (`Dvui.Mod`, `Dvui.Key`); the wire string is
+  unchanged (`shortcut\nctrl+shift+z`). Modifiers match exactly. A press with Ctrl/Alt/Cmd or a function
+  key goes to the matching shortcuts *before* the walk unless it is one of DVUI's keybinds (copy, select
+  all, word moves, ...): a focused text entry marks every key handled, so `ctrl+s` would otherwise never
+  reach a shortcut. Other keys go after the walk to shortcuts, then to `on_key_down`, if no widget took
+  them. Tab and modifier keys never. Subscriptions run in node order, main window only.
+- **IME.** While a text entry has preedit text (DVUI's `.selected` text event), no `input` record is sent
+  and no model value is spliced into its buffer; the commit is one `input`.
+- **Overlays.** `dialog`: a modal floating window centered on the window; Escape or a press outside sends
+  `dismiss`. `popover` with `open_of`: model-owned, placed by `placement` at the anchor, Escape or a press
+  outside sends `dismiss`; without `open_of`: a hover popover (DVUI's interactive tooltip), `on_open`
+  gets the host state. `context_menu`: DVUI's context widget and floating menu. `menu_item` clicks close
+  the whole menu chain. `tabs` builds a `switch` over the selected key; `split`'s ratio is host state
+  unless `ratio_of` is given (`on_split` gets 4 decimals). `expander`: host-owned unless `open_of`.
+- **Driver (DVUI testing backend).** `slide` drags the knob (from its center to the value's point);
+  `pick` opens a select and clicks the option, or clicks a tab or radio; `press`, `context`, `hover`,
+  `drag`, `compose`, `scroll`, `wheel`, `mark_top`, `bench`; `expect shown|culled|walked_max|offset|
+  top_kept|offset_kept|walk_us` (script.zig header).
+- **Deviations.** Culling covers any long sequence in a scroll, not only `each`. Images load synchronously
+  on the UI thread into a host cache (not on the I/O thread). The string `shortcut` is gone. Anchor
+  compensation applies one frame after the change. No spinner (it would refresh forever). Hover popovers
+  open only when the pointer's subwindow is the popover's (a menu over the anchor does not open it).
+  `examples/desktop/signup.roc`'s age slider is now 200 px with `step(1)`, so a real knob drag lands on 42.
+- **Open.** The window driver (`loop.zig`) has no `pick`/`slide`/`hover`/`drag` yet (tabs cannot be
+  switched in `desktop-test-window`); a manual IME check (ibus) was not done; Tab does not scroll a culled
+  list; key subscriptions of child windows; culled items' size estimate is the mean, so the offset of a
+  far jump drifts while rows get measured (`expect offset` holds only near measured rows).
+
+### Batch 2B: phase 16, themes, fonts
+
+Phase 16 (child OS windows, per-window themes, fonts, HiDPI) and improve-B items 6 and 7 (system light/dark,
+state-shade roles, the host token table, text alignment, a monospace family, the pointer cursor,
+`Theme.validate`). Part A of the batch (phase 15 and the new widgets) ran at the same time in the same files;
+these edits are additive.
+
+- **Files.** New `platforms/desktop/host/windows.zig` (child windows, per-window themes, the color scheme,
+  `font_face` files and variants, `@sans`/`@mono`/`@serif`, the cursor, `SHP_SCALE`); `walk.zig` (the
+  window case hoists child windows and loads faces through `windows.zig`, `walkNode` public, the scheme in
+  `applyTheme`, the new roles in `wellKnown`/`buildTheme`, `text_align`, the cursor; the old `loadFont` and
+  its file reader moved to `windows.zig`); `props.zig` (`theme_dark`, `text_align`, `cursor`, the
+  `font_face` variant field, `fontVariant`); `loop.zig` (the scheme each frame, main-window `on_close`,
+  exit when no window is mounted, `SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE=0`, `content_scale`, the OS window
+  limit raised to 32; input lines `close SEL`, `quit`, `scheme`, `expect windows`, `screenshot PATH SEL`,
+  events into the node's own DVUI window); `script.zig` (`scheme light|dark`, `SHP_SCALE`,
+  `SHP_COLOR_SCHEME`, logical rect goldens, a `text_align` style fact); `packages/dvui/{Color,Theme,Dvui}.roc`;
+  `build.zig` (`windows` in `desktop-test-dvui` and `desktop-test-window`, two `SHP_SCALE=2` runs,
+  `-Dfreetype`); tests: `tests/desktop/apps/windows.roc`, `scripts/windows.txt`,
+  `goldens/windows-{main.rects,light.styles,dark.styles}`, `window/windows{,-hidpi}.{txt,dispatch}`,
+  `window/run.sh` (two runs in DVUI's `src/fonts`).
+- **Child OS windows (6.13).** The main window is the first `window` child of the root. Any other mounted
+  `window` node, wherever it is (`windows.roc` nests the child in the main tree under `Dvui.show`), is
+  skipped by the walk of its parent (`windows.hoist`) and walked after the main tree inside
+  `dvui.osWindow(.., .{ .id_extra = gen << 32 | handle, .open_flag = &child.open, .theme })`, in the main
+  window's frame; DVUI closes the OS window in the first frame that does not walk it, so it is open exactly
+  while mounted. The open flag lives in a gpa-allocated `windows.Child` (DVUI keeps the pointer for the
+  OS window's life), freed two frames after the window stops being walked. The title goes to the OS
+  window only when it changed; `size`/`min_size` are initial. A user close: with `on_close` a `close`
+  record (synthetic, same frame), without it the window stays and a check line says so. DVUI's limit of 5
+  child windows is raised to 32 (still a fork-bomb guard). On DVUI's testing backend (no child windows)
+  the window is walked in place, as before; the headless test closes it with `fire #prefs close ""`.
+- **Main window close.** `SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE=0`, so a close request is not a quit. With
+  `on_close`, a close request re-opens DVUI's flag and queues `close` for the next frame: the model
+  decides. The app ends when no `window` node is mounted (`Quit` in `windows.roc` unmounts it) or on
+  an SDL quit (SIGTERM, SIGINT: seen in the frame's events, the window closes even with `on_close`).
+  Without `on_close` a close request ends the app as before. The input driver ends a run with a quit
+  when the main window has `on_close` (else the model could keep it open).
+- **Per-window theme.** Each child OS window builds its own `dvui.Theme` from its tokens (`buildTheme` on
+  the scheme's base) when it opens, when its `theme` value changes and when the scheme changes
+  (`dvui.themeSet` inside its frame; counted in `expect themes`). Tokens inside it resolve against its
+  table and its DVUI theme.
+- **System light/dark (`theme_auto`).** `Dvui.theme_auto(light, dark)` writes `theme` and `theme_dark`.
+  The host sets `Walker.dark` before every walk: the input driver's `scheme`, else `SHP_COLOR_SCHEME`,
+  else `SDL_GetSystemTheme()` (SDL caches it; a change is an SDL event, so it wakes the loop and the next
+  frame restyles: live switching with no Roc call). With a known scheme the base theme is DVUI's Adwaita
+  light or dark (what DVUI picks at start); unknown keeps the theme DVUI started with. On this machine
+  SDL reports no preference ("scheme unknown" under X11 and Wayland: the portal's color-scheme is 0), so
+  the tests set the scheme. Not done: `Dvui.on_scheme` (a subscription for app logic).
+- **Roles.** 8 state shades in `Color.Role` and `Theme.roles` (29 roles): `SurfaceHover/Press`,
+  `ControlHover/Press`, `PrimaryHover/Press`, `DangerHover/Press`, mixed toward the text seed (darker on a
+  light theme, lighter on a dark one: 20/40, 30/60 of `Control`, 40/80 of the fill). The host's DVUI theme
+  takes them (`fill_hover`, `control.fill_hover`, `highlight.fill_press`, ...) and `primary_text` →
+  `highlight.text`, `danger_text` → `err.text`, so built-in widgets match; `wellKnown` maps all of them for
+  unthemed tokens. `Color.contrast` (WCAG 2 ratio) and `Theme.validate : Theme -> List(Str)` (text and
+  control text and primary text 4.5; muted, status texts and the focus color 3); `readable` now picks the
+  seed by contrast ratio instead of luma distance, which fixed `Theme.light`'s `warning_text` (white on
+  `0xb77e33` was 3.5:1, now near-black at 5.3:1). `expect Theme.validate(Theme.light) == []` and dark hold.
+- **Fonts.** Every `font_face` attribute of a window loads one file into that window's DVUI font database
+  (fonts are per `dvui.Window`, so a child window loads its own), skipped when the window already has that
+  family, weight and style. `Dvui.font_face_variant(family, Bold|Italic|BoldItalic|Regular, path)` writes
+  `family\tpath\tbold`; the source gets that weight and style (DVUI's `addFont` takes a family only), so a
+  family has real faces: Hack Bold is 8 px per glyph as the regular (monospace), where DVUI's synthetic
+  bold is wider. A relative path is tried from the working directory, then next to the executable (the
+  doc's "relative to the app"). A failed file is reported once. `Dvui.font_family(Sans|Serif|Mono|Family)`
+  writes `@sans`/`@serif`/`@mono`: the theme's body font, Vera Serif, the theme's `font_mono` (Vera Sans
+  Mono with real bold and italic).
+- **FreeType or stb_truetype: stb stays.** Measured with `-Dfreetype` (new option, window host only):
+  the `windows` app links 43.6 MB with FreeType against 40.2 MB with stb (ReleaseSafe, +3.4 MB); the whole
+  window suite passes with either. FreeType hints: crisper stems at 10 px but wider, uneven spacing
+  ("Preferences" grows the button by 6 px, serif text looks smaller), so every text rect would differ from
+  the goldens. stb_truetype keeps one font engine for goldens and windows; FreeType is a build flag away.
+- **HiDPI.** Props are logical pixels; DVUI scales by the window's pixel density (SDL's
+  `HIGH_PIXEL_DENSITY` window and the display's content scale). `SHP_SCALE=2` multiplies DVUI's
+  `content_scale` of every window (a HiDPI run on a 1x display) and, on the testing backend, makes the
+  window 2x physical pixels. Rect goldens are now written in logical pixels (the physical rect divided by
+  the natural scale): unchanged at scale 1; at scale 2 they are compared within 2 px or 8 %, because DVUI
+  snaps each glyph advance to a physical pixel (`layout` within 2.5 px; `windows` within 11.5 px: the
+  25-glyph mono line is 212.5 instead of 201, 5.7 %). Scripted clicks use the scaled tag rects and work.
+- **Text alignment, cursor.** `Dvui.text_align(Left|Center|Right)` → `LabelWidget.align_x` (labels; a
+  `Words` or selectable text layout has no alignment). `Dvui.cursor(..)` on any node (the innermost
+  hovered node that sets one wins); an enabled button shows the pointer by itself (clickable containers
+  already did).
+- **Tests.** `desktop-test-dvui -Ddesktop`: `windows` (5 events: rect and style goldens for alignment,
+  families, real faces, role tokens; `scheme dark` restyles 6 nodes with 0 Roc calls, `expect themes` 1 →
+  2 → 3; the child mounted in place, typing into it, `fire #prefs close`, main `close` kept by the model,
+  Quit unmounts all), the same at `SHP_SCALE=2`, `layout` at `SHP_SCALE=2` against the unchanged layout
+  goldens. `desktop-test-window -Ddesktop`: `windows` (x11, 7 events: a child OS window opens (`expect
+  windows 2`), the title follows, typing in the child, a child screenshot, the WM close of the child runs
+  its `on_close` and the OS window goes (`windows 1`), reopen and Done, the main window's close kept by its
+  `on_close`, idle 1 s 0 frames, Quit ends with code 0; exit check live 0, tasks 0, tree nodes 0) and
+  `windows-hidpi` (SHP_SCALE=2: open and close the child through scaled rects). Screenshots in
+  `.tmp/screens/windows-{light,dark,child,hidpi}.png`.
+- **Re-baselined.** `tests/desktop/scripts/todos.txt` and `tests/desktop/window/todos.txt`: the `theme`
+  attribute strings (8 new roles appended; `warning_text` of `Theme.light` from `#ffffffff` to
+  `#141414ff`, the contrast choice). No layout or styled golden changed (the theme line has no hover
+  colors; rects at scale 1 are byte-identical).
+- **Open.** `on_scheme`; a check-host test of a child window without `on_close` (the check line exists,
+  but the window driver fails on any check line); per-glyph snapping makes HiDPI text widths differ by a
+  few percent (DVUI's `snap_to_pixels`); `flow` justify End/Between/Evenly and `grid` x-alignment are
+  unchanged (still DVUI's `start|center`, no check line); the cairo libdecor plugin.
