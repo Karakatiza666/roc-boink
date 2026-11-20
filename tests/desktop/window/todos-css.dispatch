@@ -1,0 +1,19 @@
+input text_input#new milk
+submit text_input#new
+input text_input#new eggs
+submit text_input#new
+input text_input#new bread
+submit text_input#new
+input text_input#new   
+submit text_input#new
+change checkbox true
+change checkbox true
+change checkbox false
+click button
+click button
+input text_input#new tea
+submit text_input#new
+click button#theme
+click button#theme
+click button
+click button

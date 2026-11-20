@@ -2,7 +2,7 @@
 # zig build desktop-test-window -Ddesktop (phase 14): the real window loop (loop.zig,
 # DVUI's SDL3 backend) with scripted input files (`<app> --input FILE`, see loop.zig).
 #
-#   run.sh COUNTER TODOS DASHBOARD WINDOWS WIDGETS [A11Y]   (linked window apps; A11Y with AccessKit)
+#   run.sh COUNTER TODOS DASHBOARD WINDOWS WIDGETS TODOS_CSS [A11Y]   (linked window apps; A11Y with AccessKit)
 #
 # Under X11 (SDL_VIDEO_DRIVER=x11; XWayland on a Wayland desktop): counter, todos, and
 # dashboard against the local HTTP server (tests/desktop/real/routes.json). Each run
@@ -23,7 +23,7 @@ DIR=$ROOT/.tmp/window-test.$$
 SCREENS=$ROOT/.tmp/screens
 mkdir -p "$DIR" "$SCREENS" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
-COUNTER=$1 TODOS=$2 DASHBOARD=$3 WINDOWS=$(realpath "$4") WIDGETS=$(realpath "$5") A11Y=${6:-}
+COUNTER=$1 TODOS=$2 DASHBOARD=$3 WINDOWS=$(realpath "$4") WIDGETS=$(realpath "$5") TODOS_CSS=$6 A11Y=${7:-}
 PIDS=""
 cleanup() {
 	for p in $PIDS; do kill "$p" 2>/dev/null; done
@@ -101,6 +101,9 @@ window() {
 
 window counter "$COUNTER" "$HERE/counter.txt" x11
 window todos "$TODOS" "$HERE/todos.txt" x11
+# CSS M1: the todos styled by a stylesheet and inline CSS (tests/desktop/apps/todos_css.roc):
+# the same steps, the same dispatch log, idle with the cascade on.
+window todos-css "$TODOS_CSS" "$HERE/todos.txt" x11
 a0=$(aborted)
 window dashboard "$DASHBOARD" "$HERE/dashboard.txt" x11 "$BASE/d"
 i=0

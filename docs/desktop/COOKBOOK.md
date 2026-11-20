@@ -10,7 +10,8 @@ Recipes for desktop apps. Each one is a complete app that type-checks against th
 | [Per-field server checks, then a submit that waits](#per-field-server-checks-then-a-submit-that-waits) | `checks.roc` |
 | [A WebSocket with reconnect and backoff](#a-websocket-with-reconnect-and-backoff) | `chat.roc`, `ticker.roc` |
 | [A CLI tool: stdin to HTTP to stdout](#a-cli-tool-stdin-to-http-to-stdout) | `lines.roc`, `stdio.roc` |
-| [Styling: `Style`, `styled`, themes](#styling-style-styled-themes) | `todos.roc`, `signup.roc` |
+| [Styling with CSS: `class`, `style`, `stylesheet`](#styling-with-css-class-style-stylesheet) | `tests/desktop/apps/todos_css.roc` |
+| [Styling: `Style`, `styled`, themes (typed props, deprecated)](#styling-style-styled-themes) | `todos.roc`, `signup.roc` |
 | [Components with lenses: `focus`, `each`, filtered lists](#components-with-lenses-focus-each-filtered-lists) | `todos.roc`, `tests/desktop/apps/lists.roc` |
 | [Shared state](#shared-state) | `ticker.roc` |
 | [Files, other programs, the clipboard](#files-other-programs-the-clipboard) | `notes.roc` |
@@ -639,7 +640,54 @@ zig-out/desktop/fetch --shp-run < urls.txt > out.txt                            
 - `io.exit!(0)` cancels every task, flushes stdout and stderr, and quits. `print!` never waits. Lines keep their order across tasks.
 - `while $more or !$flight.is_empty()`: the loop condition includes the drain, so the last 8 results are printed.
 
+## Styling with CSS: `class`, `style`, `stylesheet`
+
+The host has a CSS engine (docs/gpu/styling-css.md, milestone M1). A window carries stylesheets, widgets carry classes, and `Dvui.style("...")` adds inline declarations. This is the todos example with its look written as CSS. It produces the same pixels as the typed version: the test goldens are byte for byte the same.
+
+```roc
+## Theme roles are custom properties (`--shp-<role>`): a theme switch needs no restyle.
+sheet : Str
+sheet =
+	\\.bar { display: flex; gap: 8px }
+	\\.bar > text_input { flex: 1 }
+	\\scroll { flex: 1 }
+	\\.list { gap: 4px }
+	\\.todo { gap: 8px; align-items: center; padding: 4px 8px; border-radius: 4px }
+	\\.todo:hover { background: var(--shp-primary-weak) }
+	\\.todo > label { flex: 1; white-space: normal }
+	\\.footer { color: var(--shp-text-muted) }
+
+view : View(Model)
+view =
+	Dvui.window(
+		[Dvui.stylesheet(sheet), Dvui.title("Todos"), Dvui.theme_of(|m| if (m.dark) Theme.dark else Theme.light)],
+		[
+			Dvui.column(
+				[Dvui.style("padding: 16px; gap: 8px; background: var(--shp-surface)")],
+				[
+					Dvui.row([Dvui.class("bar")], [Dvui.text_input([Dvui.id("new")]), Dvui.button([Dvui.id("theme")], [Dvui.text("Theme")])]),
+					Dvui.scroll(Vertical, [], [Dvui.column([Dvui.class("list")], [Dvui.each(todos_lens, |t| t.id, item)])]),
+					Dvui.label([Dvui.class("footer")], [Dvui.text_of(|m| "${left(m).to_str()} left")]),
+				],
+			),
+		],
+	)
+
+item : View(Todo)
+item = Dvui.row([Dvui.class("todo")], [Dvui.checkbox([Dvui.checked_of(|t| t.done)], []), Dvui.label([], [Dvui.text_of(|t| t.title)])])
+```
+
+- **Selectors** are our tags (`row`, `label`, `text_input`, `scroll`) or the HTML names for them (`div`, `span`, `p`, `input`, `button`, `img`, `ul`/`li`), plus classes, ids, attributes, `:hover`/`:active`/`:focus`/`:disabled`/`:checked`, `:first-child`/`:last-child`/`:nth-child()`, `:not`/`:is`/`:where`, and all four combinators. `:has()` parses but matches nothing yet (a check line).
+- **Inline CSS**: `Dvui.style("...")` takes a string literal, also with interpolation (`"width: ${w}px"`). It ranks above every sheet rule, and a sheet's `!important` ranks above it. From the model: `Dvui.style_of(|t| if t.done "text-decoration: line-through" else "")`. Inline CSS is declarations only, so no `{ }`.
+- **Classes from the model**: `Dvui.class_of(|t| if t.done "done" else "")` restyles the node, and its subtree too when a sheet uses that class on an ancestor.
+- **Stylesheets** apply per window, in order. For a dev loop, `Dvui.stylesheet_of(|m| m.css)` re-parses a sheet that changes in the model. For a file, embed it: `import "app.css" as app_css : Str`.
+- **Supported**: `@media` (width, height, `prefers-color-scheme`, `prefers-reduced-motion`, range syntax), `@layer`, `@supports`, `@property`, nesting, custom properties with `var()`, `calc()`/`min()`/`max()`/`clamp()`, and colours as hex, named, `rgb`/`hsl`/`hwb`, `oklab`/`oklch`. The paint properties are background, color, border, radius, box-shadow (the first shadow), opacity, font, text-align, text-decoration and `visibility`. Box and flex properties go to today's layout: padding, gap, width, height, min/max, `display: none`/flex/grid, `flex-direction`, `flex: 1`, align and justify. Under `:hover` and the other state pseudo-classes, the paint changes are sampled: a hover runs no restyle.
+- **Check lines** (on stderr, and checked by test scripts) fire only when unsupported CSS wins on a node, such as `letter-spacing` or a per-side border, or when a Tailwind-like class (`p-4`, `hover:bg-x`) appears in no stylesheet. Each fires once. Plain hook classes such as `todo` never do.
+- **Debugging**: the script command `cascade SEL` prints a node's winning declarations with `sheet:line:col`, which is the devtools Computed pane.
+
 ## Styling: `Style`, `styled`, themes
+
+**Deprecated** (CSS M1): the typed look props (`bg`, `fg`, `pad`, `radius`, `border`, `shadow`, `opacity`, `font_size`, `weight`, `hover`/`pressed`/`focused`/`disabled`, `styled`) and `Style`'s typed fields still work. They now pass through the CSS engine as inline declarations. They will be removed in a later release, so write new code with `class` and a stylesheet, or with `Dvui.style("...")`. Themes (`theme`, `theme_of`, `Theme`) are not deprecated.
 
 ```roc
 app [Model, init!, view] {

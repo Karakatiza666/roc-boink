@@ -466,6 +466,20 @@ Dvui :: [].{
 	theme_of : (s -> Theme) -> Prop(s, w) where [w.accepts_window : w -> {}]
 	theme_of = |f| Prop.one(Hole(11, "theme", View.str_fn(|m| f(m).to_wire())))
 
+	## A stylesheet for the window (CSS M1, docs/gpu/styling-css.md): rules with
+	## selectors over the window's widgets (`row.todo:hover { background:
+	## var(--shp-primary-weak) }`), `@media` (width, `prefers-color-scheme`),
+	## `@layer`, nesting, custom properties. Type selectors are our tags (`row`,
+	## `label`, `text_input`) or HTML names (`div`, `p`, `input`, `button`). Several
+	## sheets apply in order. Embed the file: `import "app.css" as app_css : Str`.
+	stylesheet : Str -> Prop(s, w) where [w.accepts_window : w -> {}]
+	stylesheet = |css| Prop.static("stylesheet", css)
+
+	## A stylesheet from the model (a dev loop that reloads it with `File.watch!`):
+	## a change re-parses it and restyles the window, keeping the model.
+	stylesheet_of : (s -> Str) -> Prop(s, w) where [w.accepts_window : w -> {}]
+	stylesheet_of = |f| Prop.one(Hole(11, "stylesheet", View.str_fn(f)))
+
 	## The OS close button of a `window`.
 	on_close : (s -> s) -> Prop(s, w) where [w.accepts_window : w -> {}]
 	on_close = |k| Prop.one(On("close", 0, Pure(|s, _, _, _| k(s))))
@@ -532,13 +546,22 @@ Dvui :: [].{
 	max_height : U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
 	max_height = |px| Prop.none({}).max_height(px)
 
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	pad : U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
 	pad = |px| Prop.none({}).pad(px)
 
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	pad_xy : U32, U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
 	pad_xy = |x, y| Prop.none({}).pad_xy(x, y)
 
 	## Left, top, right, bottom.
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	pad_each : U32, U32, U32, U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
 	pad_each = |l, t, r, b| Prop.none({}).pad_each(l, t, r, b)
 
@@ -586,12 +609,21 @@ Dvui :: [].{
 	font : Str -> Prop(s, w) where [w.accepts_font : w -> {}]
 	font = |family| Prop.static("font", family)
 
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	font_size : U32 -> Prop(s, w) where [w.accepts_font : w -> {}]
 	font_size = |px| Prop.none({}).font_size(px)
 
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	weight : Dvui.Weight -> Prop(s, w) where [w.accepts_font : w -> {}]
 	weight = |wt| Prop.none({}).weight(wt)
 
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	italic : {} -> Prop(s, w) where [w.accepts_font : w -> {}]
 	italic = |{}| Prop.static("italic", "")
 
@@ -729,37 +761,67 @@ Dvui :: [].{
 	id : Str -> Prop(s, w)
 	id = |name| Prop.static("id", name)
 
-	## Selectors for tests (`.name`). The host ignores it.
+	## Class names, space separated: the hooks of the window's stylesheets
+	## (`Dvui.stylesheet`, CSS M1: `.card { padding: 8px }`) and of test selectors
+	## (`.name`). A class that looks like a Tailwind utility (`p-4`,
+	## `hover:bg-slate-50`) and that no stylesheet of the window mentions is a check
+	## line; plain classes used only as hooks (`todo`) are not.
 	class : Str -> Prop(s, w)
 	class = |names| Prop.static("class", names)
 
+	## Classes from the model (`|t| if t.done "done" else ""`): a change restyles the
+	## node (and its subtree when a sheet uses the class in an ancestor position).
 	class_of : (s -> Str) -> Prop(s, w)
 	class_of = |f| Prop.one(Hole(11, "class", View.str_fn(f)))
 
 	## A color: `Token(Surface)`, `0x2864dc`, `Rgba(0, 0, 0, 80)`, `Default` (none).
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	bg : Color -> Prop(s, w) where [w.accepts_paint : w -> {}]
 	bg = |c| Prop.none({}).bg(c)
 
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	bg_of : (s -> Color) -> Prop(s, w) where [w.accepts_paint : w -> {}]
 	bg_of = |f| Prop.one(Hole(11, "bg", View.str_fn(|s| f(s).to_wire())))
 
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	fg : Color -> Prop(s, w) where [w.accepts_paint : w -> {}]
 	fg = |c| Prop.none({}).fg(c)
 
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	fg_of : (s -> Color) -> Prop(s, w) where [w.accepts_paint : w -> {}]
 	fg_of = |f| Prop.one(Hole(11, "fg", View.str_fn(|s| f(s).to_wire())))
 
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	border : U32, Color -> Prop(s, w) where [w.accepts_paint : w -> {}]
 	border = |px, c| Prop.none({}).border(px, c)
 
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	radius : U32 -> Prop(s, w) where [w.accepts_box : w -> {}]
 	radius = |px| Prop.none({}).radius(px)
 
 	## Offset x, offset y, blur, color.
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	shadow : I32, I32, U32, Color -> Prop(s, w) where [w.accepts_box : w -> {}]
 	shadow = |x, y, blur, c| Prop.none({}).shadow(x, y, blur, c)
 
 	## 0 (invisible) to 100 (opaque), for the node and its children.
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	opacity : U8 -> Prop(s, w) where [w.accepts_box : w -> {}]
 	opacity = |pct| Prop.none({}).opacity(pct)
 
@@ -773,24 +835,41 @@ Dvui :: [].{
 	## A `bg`, `fg` or `border` that applies while the pointer is over the node.
 	## Host state, as CSS `:hover`: no handler runs, the model does not change.
 	## Any other prop here (`Dvui.hover(Dvui.radius(2))`) is a compile error.
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	hover : Prop(s, Dvui.State) -> Prop(s, w) where [w.accepts_paint : w -> {}]
 	hover = |p| state_props("hover", p)
 
 	## While the pointer is down on the node.
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	pressed : Prop(s, Dvui.State) -> Prop(s, w) where [w.accepts_paint : w -> {}]
 	pressed = |p| state_props("pressed", p)
 
 	## While the node has keyboard focus (a container: while focus is inside it).
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	focused : Prop(s, Dvui.State) -> Prop(s, w) where [w.accepts_paint : w -> {}]
 	focused = |p| state_props("focused", p)
 
 	## While the node is disabled (`disabled_of`). A node with a `disabled:`
 	## style is not grayed by the host: the style is its disabled look.
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	disabled : Prop(s, Dvui.State) -> Prop(s, w) where [w.accepts_paint : w -> {}]
 	disabled = |p| state_props("disabled", p)
 
-	## A style value as props (static): `Dvui.style(card)`. Shareable between
-	## widget kinds, unlike a `Prop`.
+	## Inline CSS (CSS M1): `Dvui.style("display: flex; gap: 8px; padding: 4px 8px")`.
+	## A string literal is a `Style` (`Style.from_quote`), so this is CSS
+	## declarations at inline specificity: they beat the window's stylesheets, and
+	## a sheet's `!important` beats them. Colors of the theme are custom properties:
+	## `background: var(--shp-surface)`, `color: var(--shp-text-muted)`. A `Style`
+	## value works too (`Dvui.style(card)`: its typed fields are deprecated, see
+	## `Style`). Shareable between widget kinds, unlike a `Prop`.
 	style : Style -> Prop(s, w) where [w.accepts_box : w -> {}, w.accepts_paint : w -> {}]
 	style = |st| Prop.of_style(st)
 
@@ -801,6 +880,9 @@ Dvui :: [].{
 	## sampled (none, hovered, focused, hovered+pressed, disabled), so a function
 	## that treats two states at once specially is approximated; a state takes
 	## `bg`, `fg` and `border`.
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	styled : (Style.Status -> Style) -> Prop(s, w) where [w.accepts_box : w -> {}, w.accepts_paint : w -> {}]
 	styled = |f| Prop.of_styled(f)
 
@@ -1054,7 +1136,9 @@ Dvui :: [].{
 
 	# ---- batch 3B: model-dependent styles, grids and tables, canvas, drops, a11y ----
 
-	## A style computed from the model: one packed hole (`Style.pack`), so a node
+	## A style computed from the model: inline CSS from a literal per branch
+	## (`Dvui.style_of(|t| if t.done "text-decoration: line-through" else "")`), or
+	## a `Style` (deprecated typed fields). One packed hole (`Style.pack`), so a node
 	## costs one cell however many props the style sets. On a change the host goes
 	## back to the node's static props and its other holes, then applies the style.
 	## For a look that follows the theme, use tokens (no hole) instead.
@@ -1063,11 +1147,17 @@ Dvui :: [].{
 
 	## `styled` that also reads the model: `f` runs five times per refresh of the hole
 	## (the five status points of `Style.sampled`).
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	styled_of : (s, Style.Status -> Style) -> Prop(s, w) where [w.accepts_box : w -> {}, w.accepts_paint : w -> {}]
 	styled_of = |f| Prop.one(Hole(11, "style", View.str_fn(|m| Style.pack(Style.sampled(|st| f(m, st))))))
 
 	## One of two styles by a condition (a selected row): both are encoded once, when
 	## the view is built; the hole only picks one of the two strings.
+	## **Deprecated** (CSS M1): a typed look prop. It keeps working as an inline
+	## declaration, but will be removed: use `class` with a stylesheet
+	## (`Dvui.stylesheet`) or inline CSS (`Dvui.style("...")`).
 	style_if : (s -> Bool), Style, Style -> Prop(s, w) where [w.accepts_box : w -> {}, w.accepts_paint : w -> {}]
 	style_if = |cond, yes, no| {
 		a = Style.pack(yes.to_wire())
@@ -1926,3 +2016,8 @@ expect {
 	out == "<tree_view expanded=\"a\" indent=\"12\"><tree_row key=\"a\" depth=\"0\" branch=\"true\">a</tree_row><tree_row key=\"a/b\" depth=\"1\" branch=\"false\">a/b</tree_row></tree_view>"
 }
 expect View.render(Dvui.image_of(|m| if m Asset.from_bytes("on", []) else Asset.from_bytes("off", []), []), Bool.False) == "<image src=\"off\"></image>"
+# CSS M1: inline CSS from a literal, stylesheets.
+expect View.render(Dvui.column([Dvui.style("gap: 8px; padding: 4px")], []), {}) == "<column css=\"gap: 8px; padding: 4px\"></column>"
+expect View.render(Dvui.label([Dvui.style_of(|m| if m "text-decoration: line-through" else "")], []), Bool.True) == "<label style=\"css\ttext-decoration: line-through\"></label>"
+expect View.render(Dvui.window([Dvui.stylesheet("row { gap: 2px }")], []), {}) == "<window stylesheet=\"row { gap: 2px }\"></window>"
+expect View.render(Dvui.window([Dvui.stylesheet_of(|m| m)], []), ".a { color: red }") == "<window stylesheet=\".a { color: red }\"></window>"

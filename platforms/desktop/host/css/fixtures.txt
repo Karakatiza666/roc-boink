@@ -1,0 +1,853 @@
+# CSS M1 engine fixtures: see fixtures.zig for the format. Values are as the cascade
+# computes them (lengths in px, colors #rrggbbaa, keywords lowercase).
+
+## type, class, id selectors
+css
+row { padding-top: 1px }
+.a { padding-top: 2px }
+#x { padding-top: 3px }
+tree
+window
+  row
+  row.a
+  row.a#x
+  label.a
+expect
+1 padding-top: 1px
+2 padding-top: 2px
+3 padding-top: 3px
+4 padding-top: 2px
+0 padding-top: -
+nocheck
+
+## specificity beats order
+css
+#x { color: red }
+.a.b { color: green }
+.a { color: blue }
+row { color: yellow }
+tree
+window
+  row.a.b#x
+  row.a.b
+  row.a
+  row
+expect
+1 color: #ff0000ff
+2 color: #008000ff
+3 color: #0000ffff
+4 color: #ffff00ff
+
+## later rule wins at equal specificity
+css
+.a { color: red }
+.b { color: blue }
+tree
+row.a.b
+expect
+0 color: #0000ffff
+
+## descendant and child combinators
+css
+column label { padding-top: 1px }
+column > label { padding-left: 2px }
+tree
+window
+  column
+    label
+    row
+      label
+expect
+2 padding-top: 1px
+2 padding-left: 2px
+4 padding-top: 1px
+4 padding-left: -
+
+## sibling combinators
+css
+.a + label { color: red }
+.a ~ label { padding-top: 4px }
+tree
+column
+  label
+  row.a
+  label
+  label
+expect
+1 color: -
+3 color: #ff0000ff
+4 color: -
+3 padding-top: 4px
+4 padding-top: 4px
+1 padding-top: -
+
+## structural pseudo-classes
+css
+label:first-child { padding-top: 1px }
+label:last-child { padding-bottom: 1px }
+label:only-child { color: red }
+label:nth-child(2n) { padding-left: 2px }
+label:nth-child(odd of .b) { padding-right: 3px }
+row:empty { color: blue }
+tree
+column
+  label
+  label.b
+  label.b
+  row
+    label
+  row
+expect
+1 padding-top: 1px
+3 padding-bottom: -
+1 padding-left: -
+2 padding-left: 2px
+2 padding-right: 3px
+3 padding-right: -
+5 color: #ff0000ff
+5 padding-top: 1px
+5 padding-bottom: 1px
+6 color: #0000ffff
+4 color: -
+
+## :root, universal and :not
+css
+:root { font-size: 10px }
+* { padding-top: 1px }
+label:not(.a) { color: red }
+tree
+window
+  label
+  label.a
+expect
+1 color: #ff0000ff
+2 color: -
+0 padding-top: 1px
+2 padding-top: 1px
+
+## :is and :where specificity
+css
+:where(#x) { color: red }
+label { color: blue }
+:is(#y, .c) { padding-top: 1px }
+#y { padding-top: 9px }
+.c { padding-top: 2px }
+tree
+column
+  label#x
+  label.c
+expect
+1 color: #0000ffff
+2 padding-top: 1px
+
+## :has parses, matches nothing before M4, and is reported
+css
+row:has(> .done) { color: red }
+column:has(.deep), .z { padding-top: 5px }
+tree
+column
+  row
+    checkbox.done
+  row.z
+    label
+      span.deep
+expect
+1 color: -
+0 padding-top: -
+3 padding-top: 5px
+check :has() matches nothing
+
+## :hover and :checked
+css
+.a:hover { color: red }
+#c:checked + label { color: blue }
+tree
+column
+  row.a :hover
+  row.a
+  checkbox#c :checked
+  label
+expect
+1 color: #ff0000ff
+2 color: -
+4 color: #0000ffff
+
+## attribute selectors
+css
+[class~="b"] { padding-top: 1px }
+[id^="it"] { padding-left: 2px }
+[id$="em"] { padding-right: 3px }
+[id*="te"] { padding-bottom: 4px }
+[class|="x"] { color: red }
+tree
+column
+  label.a.b
+  label#item
+  label.x-y
+expect
+1 padding-top: 1px
+2 padding-left: 2px
+2 padding-right: 3px
+2 padding-bottom: 4px
+3 color: #ff0000ff
+1 color: -
+
+## selector list: one bad selector drops the rule
+css
+.a, .b:nope { color: red }
+.b { color: blue }
+tree
+column
+  label.a
+  label.b
+expect
+1 color: -
+2 color: #0000ffff
+check selector
+
+## forgiving :is ignores bad arguments
+css
+:is(.a, :nope) { color: red }
+tree
+label.a
+expect
+0 color: #ff0000ff
+
+## pseudo-elements never match an element
+css
+.a::before { color: red }
+.a::placeholder { color: blue }
+tree
+label.a
+expect
+0 color: -
+
+## bad declaration recovery
+css
+.a { color: red; padding-top: banana; padding-left: 3px }
+.a { ; ; margin-top: 1px }
+tree
+label.a
+expect
+0 color: #ff0000ff
+0 padding-top: -
+0 padding-left: 3px
+0 margin-top: 1px
+check padding-top
+
+## unknown property is a check line, the rest applies
+css
+.a { colr: red; color: blue }
+tree
+label.a
+expect
+0 color: #0000ffff
+check colr
+
+## unclosed block recovers at EOF
+css
+.a { color: red
+tree
+label.a
+expect
+0 color: #ff0000ff
+
+## garbage between rules
+css
+@@@ { color: green } .a { color: red } ] .x { } .b { color: blue }
+tree
+column
+  label.a
+  label.b
+expect
+1 color: #ff0000ff
+2 color: #0000ffff
+
+## comments and CDO/CDC
+css
+<!-- .a /* x */ { color: /* y */ red } -->
+tree
+label.a
+expect
+0 color: #ff0000ff
+
+## escapes in class names
+css
+.hover\:bg-x:hover { color: red }
+.w-1\/2 { padding-top: 1px }
+.\31 0 { padding-left: 2px }
+tree
+column
+  label.hover:bg-x :hover
+  label.w-1/2
+  label.10
+expect
+1 color: #ff0000ff
+2 padding-top: 1px
+3 padding-left: 2px
+
+## vendor prefixes are silent
+css
+.a { -webkit-appearance: none; color: red }
+tree
+label.a
+expect
+0 color: #ff0000ff
+nocheck
+
+## !important beats specificity and inline
+css
+.a { color: red !important }
+#x { color: blue }
+tree
+column
+  label.a#x
+  label.a | color: green
+expect
+1 color: #ff0000ff
+2 color: #ff0000ff
+
+## inline beats sheets, inline !important beats sheet !important
+css
+#x { color: blue; padding-top: 1px !important }
+tree
+column
+  label#x | color: green; padding-top: 5px !important
+expect
+1 color: #008000ff
+1 padding-top: 5px
+
+## layers: unlayered beats layered; later layer wins
+css
+@layer a, b;
+@layer b { .x { color: red } }
+@layer a { .x.y { color: blue } }
+.x { padding-top: 1px }
+@layer b { .x { padding-top: 9px } }
+tree
+label.x.y
+expect
+0 color: #ff0000ff
+0 padding-top: 1px
+
+## layers: important reverses order
+css
+@layer a, b;
+@layer a { .x { color: red !important } }
+@layer b { .x { color: blue !important } }
+.x { color: green !important }
+tree
+label.x
+expect
+0 color: #ff0000ff
+
+## nested and anonymous layers
+css
+@layer theme, base, components, utilities;
+@layer utilities { .p-1 { padding-top: 4px } }
+@layer components { .card { padding-top: 8px } }
+@layer { .z { padding-top: 99px } }
+@layer base.reset { label { padding-top: 0px } }
+tree
+column
+  label.card.p-1
+  label.z.card
+  label
+expect
+1 padding-top: 4px
+2 padding-top: 99px
+3 padding-top: 0px
+
+## inheritance of color and font-size, not padding
+css
+column { color: red; font-size: 20px; padding-top: 3px }
+tree
+column
+  row
+    label
+expect
+2 color: #ff0000ff
+2 font-size: 20px
+2 padding-top: -
+
+## inherit, initial, unset
+css
+column { padding-top: 7px; color: red }
+.i { padding-top: inherit }
+.n { color: initial }
+.u { color: unset; padding-top: unset }
+tree
+column
+  label.i
+  label.n
+  label.u
+expect
+1 padding-top: 7px
+2 color: unset
+3 color: #ff0000ff
+3 padding-top: unset
+
+## em and rem
+css
+:root { font-size: 10px }
+column { font-size: 2em; padding-top: 1em }
+label { padding-left: 1rem; font-size: 50% }
+tree
+window
+  column
+    label
+expect
+1 font-size: 20px
+1 padding-top: 20px
+2 padding-left: 10px
+2 font-size: 10px
+
+## viewport units
+env width=1000 height=500
+css
+.a { padding-top: 10vw; padding-left: 10vh; padding-right: 10vmin; padding-bottom: 10vmax }
+tree
+label.a
+expect
+0 padding-top: 100px
+0 padding-left: 50px
+0 padding-right: 50px
+0 padding-bottom: 100px
+
+## calc, min, max, clamp
+css
+.a { padding-top: calc(2px * 3 + 1px); padding-left: min(5px, 3px); padding-right: max(1px, 2px, 0px); padding-bottom: clamp(1px, 10px, 4px) }
+.b { width: calc(50% - 4px); margin-top: calc((1px + 2px) * 2); padding-top: calc(1px - 3px) }
+tree
+column
+  label.a
+  label.b
+expect
+1 padding-top: 7px
+1 padding-left: 3px
+1 padding-right: 2px
+1 padding-bottom: 4px
+2 width: calc(-4px + 50%)
+2 margin-top: 6px
+2 padding-top: 0px
+
+## var with fallback and nesting
+css
+column { --gap: 4px; --c: red }
+.a { padding-top: var(--gap); color: var(--nope, blue) }
+.b { padding-top: var(--nope, var(--gap)); color: var(--c) }
+.c { padding-top: calc(var(--gap) * 2) }
+tree
+column
+  label.a
+  label.b
+  label.c
+expect
+1 padding-top: 4px
+1 color: #0000ffff
+2 padding-top: 4px
+2 color: #ff0000ff
+3 padding-top: 8px
+
+## var: invalid at computed time unsets the property
+css
+column { color: red; --bad: banana }
+.a { color: var(--bad) }
+.b { padding-top: var(--missing) }
+tree
+column
+  label.a
+  label.b
+expect
+1 color: #ff0000ff
+2 padding-top: unset
+
+## var cycles are invalid
+css
+.a { --x: var(--y); --y: var(--x); color: var(--x, red) }
+tree
+label.a
+expect
+0 color: #ff0000ff
+
+## custom properties inherit and can be overridden
+css
+:root { --c: red }
+.b { --c: blue }
+label { color: var(--c) }
+tree
+window
+  column
+    label
+  column.b
+    label
+expect
+2 color: #ff0000ff
+4 color: #0000ffff
+2 --c: red
+
+## empty var fallback
+css
+.a { --e: ; padding-top: var(--e) 3px }
+tree
+label.a
+expect
+0 padding-top: 3px
+
+## @property inherits false and initial value
+css
+@property --o { syntax: "<number>"; inherits: false; initial-value: 0.5 }
+column { --o: 0.25 }
+label { opacity: var(--o) }
+tree
+column
+  label
+expect
+1 opacity: 0.5
+
+## hex colors
+css
+.a { color: #f00 }
+.b { color: #ff000080 }
+.c { color: #0f08 }
+.d { color: #123456 }
+tree
+column
+  label.a
+  label.b
+  label.c
+  label.d
+expect
+1 color: #ff0000ff
+2 color: #ff000080
+3 color: #00ff0088
+4 color: #123456ff
+
+## rgb and hsl
+css
+.a { color: rgb(255 0 0 / 50%) }
+.b { color: rgba(0, 0, 255, 0.5) }
+.c { color: hsl(120 100% 25%) }
+.d { color: hsl(0deg, 100%, 50%, 1) }
+tree
+column
+  label.a
+  label.b
+  label.c
+  label.d
+expect
+1 color: #ff000080
+2 color: #0000ff80
+3 color: #008000ff
+4 color: #ff0000ff
+
+## oklch and named colors
+css
+.a { color: oklch(62.3% 0.214 259.815) }
+.b { color: rebeccapurple }
+.c { color: transparent }
+.d { color: currentColor }
+tree
+column
+  label.a
+  label.b
+  label.c
+  label.d
+expect
+1 color: #2b7fffff
+2 color: #663399ff
+3 color: #00000000
+4 color: currentcolor
+
+## theme roles from window variables keep tokens
+css
+window { --shp-primary: red }
+label { color: var(--shp-text-muted, gray) }
+tree
+window
+  label
+expect
+1 color: #808080ff
+
+## shorthands: padding and margin
+css
+.a { padding: 1px 2px 3px 4px; margin: 5px 6px }
+.b { padding: 1px; padding-left: 9px }
+tree
+column
+  label.a
+  label.b
+expect
+1 padding-top: 1px
+1 padding-right: 2px
+1 padding-bottom: 3px
+1 padding-left: 4px
+1 margin-top: 5px
+1 margin-left: 6px
+2 padding-top: 1px
+2 padding-left: 9px
+
+## shorthand border and radius
+css
+.a { border: 2px solid red; border-radius: 1px 2px 3px 4px }
+.b { border-radius: 8px; border-top: 1px dashed blue }
+tree
+column
+  row.a
+  row.b
+expect
+1 border-left-width: 2px
+1 border-top-color: #ff0000ff
+1 border-top-style: solid
+1 border-top-left-radius: 1px
+1 border-top-right-radius: 2px
+1 border-bottom-right-radius: 3px
+1 border-bottom-left-radius: 4px
+2 border-bottom-left-radius: 8px
+2 border-top-width: 1px
+2 border-top-color: #0000ffff
+2 border-left-width: -
+
+## flex shorthand
+css
+.a { flex: 1 }
+.b { flex: none }
+.c { flex: 2 1 10px }
+tree
+column
+  row.a
+  row.b
+  row.c
+expect
+1 flex-grow: 1
+1 flex-shrink: 1
+1 flex-basis: 0%
+2 flex-grow: 0
+2 flex-shrink: 0
+3 flex-grow: 2
+3 flex-basis: 10px
+
+## gap shorthand and logical properties
+css
+.a { gap: 4px 8px; padding-inline: 3px; margin-block: 2px }
+tree
+row.a
+expect
+0 row-gap: 4px
+0 column-gap: 8px
+0 padding-left: 3px
+0 padding-right: 3px
+0 margin-top: 2px
+0 margin-bottom: 2px
+
+## font shorthand
+css
+.a { font: italic bold 12px/1.5 "Inter", sans-serif }
+tree
+label.a
+expect
+0 font-style: italic
+0 font-weight: 700
+0 font-size: 12px
+0 font-family: "Inter"
+
+## box-shadow
+css
+.a { box-shadow: 0 2px 4px rgb(0 0 0 / 0.5) }
+.b { box-shadow: inset 0 0 1px red, 1px 1px 0 blue }
+tree
+column
+  row.a
+  row.b
+expect
+1 box-shadow: 0 2 4 0 #00000080 x1
+
+## media width and scheme
+env width=500 dark
+css
+.a { color: red }
+@media (min-width: 400px) { .a { padding-top: 1px } }
+@media (width >= 600px) { .a { padding-top: 2px } }
+@media (prefers-color-scheme: dark) { .a { color: white } }
+@media screen and (max-width: 499px) { .a { padding-left: 3px } }
+@media not (prefers-color-scheme: light) { .a { padding-right: 4px } }
+tree
+label.a
+expect
+0 color: #ffffffff
+0 padding-top: 1px
+0 padding-left: -
+0 padding-right: 4px
+
+## media range syntax and lists
+env width=700
+css
+@media (400px <= width < 800px) { .a { padding-top: 1px } }
+@media print, (orientation: landscape) { .a { padding-left: 2px } }
+@media print { .a { padding-right: 3px } }
+tree
+label.a
+expect
+0 padding-top: 1px
+0 padding-left: 2px
+0 padding-right: -
+
+## reduced motion
+env motion
+css
+.a { transition-duration: 200ms }
+@media (prefers-reduced-motion: reduce) { .a { transition-duration: 0s } }
+tree
+label.a
+expect
+0 transition-duration: 0ms
+
+## nesting with & and implicit descendant
+css
+.card {
+  padding-top: 1px;
+  & > label { color: red }
+  .title { color: blue }
+  &:hover { padding-left: 2px }
+  @media (width >= 100px) { padding-right: 3px }
+}
+tree
+row.card :hover
+  label
+  column
+    label.title
+expect
+0 padding-top: 1px
+0 padding-left: 2px
+0 padding-right: 3px
+1 color: #ff0000ff
+3 color: #0000ffff
+
+## nesting specificity uses :is of the parent
+css
+#x, .y { & label { padding-top: 1px } }
+.y label.z { padding-top: 2px }
+tree
+row.y#x
+  label.z
+expect
+1 padding-top: 1px
+
+## @supports
+css
+@supports (display: grid) { .a { padding-top: 1px } }
+@supports (display: banana) { .a { padding-left: 2px } }
+@supports not (display: banana) { .a { padding-right: 3px } }
+@supports selector(:has(a)) { .a { padding-bottom: 4px } }
+tree
+label.a
+expect
+0 padding-top: 1px
+0 padding-left: -
+0 padding-right: 3px
+0 padding-bottom: 4px
+
+## @keyframes skipped, @font-face and @import reported
+css
+@keyframes spin { from { color: red } to { color: blue } }
+@import "x.css";
+@font-face { font-family: X; src: url(x.ttf) }
+.a { color: green }
+tree
+label.a
+expect
+0 color: #008000ff
+check @import
+check @font-face
+
+## display and visibility keywords
+css
+.a { display: none }
+.b { display: flex; flex-direction: column; visibility: hidden }
+.c { display: grid; align-items: center; justify-content: space-between }
+tree
+column
+  row.a
+  row.b
+  row.c
+expect
+1 display: none
+2 display: flex
+2 flex-direction: column
+2 visibility: hidden
+3 display: grid
+3 align-items: center
+3 justify-content: space-between
+
+## case-insensitive properties and keywords
+css
+.a { COLOR: RED; Display: FLEX }
+tree
+row.a
+expect
+0 color: #ff0000ff
+0 display: flex
+
+## opacity and numbers
+css
+.a { opacity: 50% }
+.b { opacity: 0.25 }
+.c { opacity: calc(1 / 4) }
+tree
+column
+  row.a
+  row.b
+  row.c
+expect
+1 opacity: 0.5
+2 opacity: 0.25
+3 opacity: 0.25
+
+## transition shorthand
+css
+.a { transition: color 150ms ease-in, background-color 0.3s }
+tree
+row.a
+expect
+0 transition-duration: 150ms
+
+## percentage and auto lengths
+css
+.a { width: 50%; height: auto; min-width: 0; max-width: none }
+tree
+row.a
+expect
+0 width: 50%
+0 height: auto
+0 min-width: 0px
+0 max-width: none
+
+## unitless zero only
+css
+.a { padding-top: 5; padding-left: 0 }
+tree
+row.a
+expect
+0 padding-top: -
+0 padding-left: 0px
+check padding-top
+
+## duplicate declarations: last valid wins
+css
+.a { color: red; color: banana; color: blue; color: nope }
+tree
+label.a
+expect
+0 color: #0000ffff
+
+## text properties inherit
+css
+column { text-align: center; white-space: nowrap; font-weight: bold; font-style: italic }
+tree
+column
+  label
+expect
+1 text-align: center
+1 white-space: nowrap
+1 font-weight: 700
+1 font-style: italic

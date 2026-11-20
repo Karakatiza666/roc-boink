@@ -134,7 +134,26 @@ pub const Style = struct {
     resizable: bool = false,
     /// `table`: the column widths from the model (`column_widths`), "120 0 80" (0: as sized).
     col_widths: ?[]const u8 = null,
+    // CSS M1 (`style.zig`): set only by the cascade; the typed props never touch them.
+    /// `display: none`: not walked, out of layout.
+    css_display_none: bool = false,
+    /// `visibility: hidden`: laid out, not drawn (alpha 0).
+    css_hidden: bool = false,
+    /// `flex-direction` (`display: block` on a row: a column): the box's direction.
+    flex_dir: ?FlexDir = null,
+    /// `padding` was set, even to 0 (a typed `pad(0)` keeps the widget's own padding).
+    pad_explicit: bool = false,
+    /// Per-corner radii (top left, top right, bottom right, bottom left) when they differ.
+    radii: ?[4]f32 = null,
+    /// `text-decoration-line`.
+    decoration: Decoration = .none,
 };
+
+/// The main axis of a container set by CSS.
+pub const FlexDir = enum { row, column };
+
+/// `text-decoration-line` as DVUI draws it.
+pub const Decoration = enum { none, underline, strike };
 
 /// How an `animate` node's children enter (widgets 3).
 pub const Motion = enum { fade, vertical, horizontal };
@@ -274,6 +293,17 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
             }
         }.f },
         .{ "class", struct {
+            fn f(_: *Style, _: []const u8) ?Dirty {
+                return N;
+            }
+        }.f },
+        // CSS M1: inline CSS and a window's stylesheets (the cascade reads them, `style.zig`).
+        .{ "css", struct {
+            fn f(_: *Style, _: []const u8) ?Dirty {
+                return N;
+            }
+        }.f },
+        .{ "stylesheet", struct {
             fn f(_: *Style, _: []const u8) ?Dirty {
                 return N;
             }
@@ -826,7 +856,7 @@ test "every prop name of packages/dvui/Dvui.roc has a parser" {
     // Batch 2A.
     const cases2a = [_][2][]const u8{
         .{ "open", "true" }, .{ "open", "false" }, .{ "placement", "above" }, .{ "accel", "Ctrl+S" },
-        .{ "fraction", "0.25" },
+        .{ "fraction", "0.25" }, .{ "css", "padding: 4px" }, .{ "stylesheet", "row { gap: 2px }" },
     };
     // Batch 3B.
     const cases3b = [_][2][]const u8{

@@ -4108,3 +4108,108 @@ widgets.txt has a "More" tab pass (focus, tree, range, toggle, animate, column d
 `widgets-more.png`, idle 0 frames after the transitions); widgets.dispatch re-baselined (new
 lines only: the appearance and focus records and the More tab's records). The window driver
 gained `range SEL LO HI`.
+
+### CSS M1: engine core
+
+The host CSS engine of docs/gpu/styling-css.md, milestone M1. Layout stays on today's DVUI
+path, and paint goes to DVUI options.
+
+**Files.** `platforms/desktop/host/css/` is renderer-agnostic: it imports nothing from DVUI or
+the tree.
+- `tokenizer.zig` (CSS Syntax 3)
+- `selector.zig` (Selectors 4 subset and nesting `&`, specificity, right-to-left `Matcher(E)`
+  over an adapter, with `Deps`)
+- `values.zig` (`var()` substitution, `calc`/`min`/`max`/`clamp`, lengths, colours up to
+  oklch)
+- `properties.zig` (longhands with a support level each, shorthands, logical properties,
+  `PV`)
+- `media.zig` (media queries with range syntax, `@supports`)
+- `sheet.zig` (rules, `@layer` ranks, nested `@media`, `@property`, bucketed rules by
+  id/class/tag, error recovery into `sheet:line:col` check lines)
+- `cascade.zig` (matching, sorting, custom properties, then font-size, then the rest)
+- `fixtures.zig` + `fixtures.txt` (62 cases)
+
+The glue is `platforms/desktop/host/style.zig`:
+- the UA sheet
+- HTML element aliases
+- the tree adapter
+- per-window sheets and theme roles as `--shp-<role>` variables (a `theme_token` resolved at
+  draw time, so a theme switch needs no restyle)
+- the restyle queue
+- sharing
+- state sampling
+- the mapping onto `props.Style`
+- diagnostics
+- `dump`
+
+**Cascade.** Sort key is level, then layer, then specificity, then sheet, then order, then
+declaration. The levels, lowest first:
+
+| Level | Declarations |
+|---|---|
+| 0 | UA |
+| 1 | author |
+| 2 | inline |
+| 4 | author `!important` (layers reversed) |
+| 5 | inline `!important` (element-attached beats sheet, Cascade 5) |
+| 6 | UA `!important` |
+
+Typed props and inline CSS are both inline items, ranked by position. A CSS winner carries
+that rank, and the mapping is applied per property group at its winner's rank, interleaved with
+`props.apply` of the typed items. So `Dvui.pad(4)` then `style("padding: 8px")` gives 8, and
+the reverse order gives 4.
+
+**When it runs.** The styler is off until a `css` or `stylesheet` attribute appears (or
+`SHP_CSS_FULL=1`). A node is engaged only when its window has author sheets or it has inline
+CSS. Other nodes keep today's typed path, so apps without CSS cost nothing and keep their
+goldens.
+
+**Hover and other states.** `:hover`/`:active`/`:focus*`/`:disabled` in the subject compound
+are sampled. The paint differences become the `hover:`/`pressed:`/`focused:`/`disabled:`
+state props, as `Dvui.styled` makes them. A hover therefore runs no cascade (`expect restyles
+0`). `:checked` restyles on the flag change.
+
+**Invalidation** (the table in styling-css.md 4.8):
+- class, attribute and `css` changes restyle the node. They go deep only when a sheet uses the
+  class outside the subject.
+- structure changes restyle the parent (`:empty`) and the end children (first/last child).
+  With `+`, `~` or `:nth-*` in a sheet, they restyle all children.
+- media restyles a window when a condition's outcome changes.
+- a sheet change rebuilds the window.
+
+Restyles run in depth rounds, and a child is requeued only when an inherited value changed.
+
+**Sharing.** Within one pass, nodes with the same key share one `Computed`. The key is: parent
+computed, window, prototype, classes, id, flags, selector attributes, and position (positional
+sheets only). There is no sharing for inline CSS, or when a sheet uses sibling combinators or
+another element's state.
+
+**Memory.** The computed arena is compacted when garbage passes 3× the live styles.
+
+**Measured** (`tests/desktop/scripts/css.txt`, `--opt=speed`, the testing backend; mounting
+10,000 rows of `row.item > label`):
+- with a `+` rule in the window's sheets (no sharing): 40,022 restyles in 72 to 77 ms, about
+  1.9 µs each
+- the same window restyled with the `+` sheet removed (sharing): 20,021 restyles, 19,994
+  shared, in 11.8 ms
+- the 41-node CSS demo mounts in 0.2 ms
+
+Idle CPU in a real window with the engine on (`todos-css` in `desktop-test-window`): 0 frames,
+0 ticks over 3 s.
+
+**Tests.**
+- `todos-look` (examples/desktop/todos.roc), `todos-css` (tests/desktop/apps/todos_css.roc,
+  stylesheet and inline CSS) and `todos-full` (todos.roc with `SHP_CSS_FULL=1`) give the same
+  `todos*.rects`/`.styles` goldens byte for byte. The goldens were written at HEAD before any
+  engine change.
+- `css` covers the rest: sheets from the model, `class_of`, `:checked +`, hover sampling,
+  scheme and width media, diagnostics, and the timing.
+
+**Deviations and limits.**
+- `:has()` parses but matches nothing, with a check line (M4).
+- Per-side border widths draw as one width.
+- `font-weight` other than 400/700 draws regular.
+- CSS px font sizes map 1:1 to DVUI sizes.
+- Child OS windows use the main window's media.
+- When a typed prop and inline CSS set parts of the same group on one node, the CSS group
+  applies as a whole at its rank.

@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Desktop: CSS engine (styling M1)
+
+- A CSS engine in the desktop host (docs/gpu/styling-css.md). `Dvui.stylesheet(css)` and
+  `Dvui.stylesheet_of(|m| ...)` attach sheets to a window. `Dvui.class` names are their hooks.
+  `Dvui.style("padding: 8px; gap: 4px")` takes inline CSS from a string literal, with
+  interpolation, and `style_of` takes it from the model. A string literal is now a `Style`
+  (`Style.from_quote`), and `Style.css(text)` builds one from a non-literal string.
+- Supported: selectors (tags or HTML names, classes, ids, attributes, state and structural
+  pseudo-classes, `:is`/`:where`/`:not`, combinators), the cascade with `@layer` and
+  `!important`, nesting, `@media` (width, scheme, reduced motion), `@supports`, `@property`,
+  custom properties with theme roles as `--shp-*`, `calc()`, and colours including oklch. Paint
+  properties go to DVUI. Box and flex properties go to today's layout.
+- Check lines fire only when unsupported CSS wins on a node, or when a Tailwind-like class is
+  in no stylesheet. Script command `cascade SEL` and `expect restyles N` were added.
+- **Deprecated**: the typed look props (`bg`, `fg`, `pad*`, `radius`, `border`, `shadow`,
+  `opacity`, `font_size`, `weight`, `italic`, `hover`/`pressed`/`focused`/`disabled`,
+  `styled`, `styled_of`, `style_if`) and `Style`'s typed fields. They keep working, as inline
+  declarations through the engine, and **will be removed in a later release**. Use `class` with
+  a stylesheet, or CSS strings.
+
 ### Desktop: subscriptions, widgets 3
 
 - Window subscriptions `Dvui.on_window_focus`, `on_appearance` (scheme, reduced motion, scale)

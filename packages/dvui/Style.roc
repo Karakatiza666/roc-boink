@@ -3,12 +3,22 @@ import Color
 ## A style: plain data with no model and no widget type, so it can be a
 ## top-level constant, compared, stored in a model and shared between widget
 ## kinds (a `Prop` cannot be: its widget type is fixed by the first widget).
-## Every field has a default that writes no prop. Build it as a record
-## (`{ pad: Same(16), bg: Token(Surface) }` where a `Style` is expected) or fluently
-## (`Style.new.pad(16).gap(8).bg(Token(Surface))`), and apply it with
-## `Dvui.style(st)` or, per widget status, `Dvui.styled(|status| ...)`.
-## A style is not checked per widget kind: a `gap` on a button is ignored by
-## the host, as it is today with an untyped prop list.
+##
+## **Inline CSS (recommended).** A string literal is a style:
+## `Dvui.style("display: flex; gap: 8px; padding: 4px 8px")`, also with
+## interpolation (`"width: ${w}px"`) and from the model
+## (`Dvui.style_of(|t| if t.done "text-decoration: line-through" else "")`).
+## The declarations are CSS at inline specificity: they beat the window's
+## stylesheets (`Dvui.stylesheet`), and `!important` in a sheet beats them.
+## `Style.css(text)` makes one from a `Str` that is not a literal.
+##
+## **Typed fields (deprecated).** Every field has a default that writes no prop.
+## Build it as a record (`{ pad: Same(16), bg: Token(Surface) }`) or fluently
+## (`Style.new.pad(16).gap(8).bg(Token(Surface))`). The typed fields keep
+## working as inline declarations, in field order, before the `css` text; they
+## will be removed in a later release: prefer `class` with a stylesheet, or a CSS
+## string. A style is not checked per widget kind: a `gap` on a button is
+## ignored by the host.
 Style := {
 	width : Style.Size ?? Fit,
 	height : Style.Size ?? Fit,
@@ -31,7 +41,32 @@ Style := {
 	weight : Style.Weight ?? Inherit,
 	italic : Bool ?? False,
 	equal : Bool ?? False,
+	## Inline CSS declarations (`"gap: 8px; color: var(--shp-text-muted)"`).
+	css : Str ?? "",
 }.{
+
+	## A string literal is inline CSS: `Dvui.style("padding: 8px")`. Line breaks
+	## and tabs become spaces (the host's wire is one line per prop).
+	from_quote : Str -> Try(Style, [BadQuotedBytes(Str)])
+	from_quote = |raw|
+		if raw.contains("{") or raw.contains("}") {
+			Err(BadQuotedBytes("inline CSS is declarations only (`gap: 8px; color: red`), not rules with { }: put rules in a stylesheet (Dvui.stylesheet)"))
+		} else {
+			Ok(Style.css(raw))
+		}
+
+	## An interpolated literal is inline CSS too: `Dvui.style("width: ${w}px")`.
+	from_interpolation : List(Str) -> Try((Iter(Str) -> Style), [InvalidInterpolation(Str)])
+	from_interpolation = |segments|
+		if segments.any(|seg| seg.contains("{") or seg.contains("}")) {
+			Err(InvalidInterpolation("inline CSS is declarations only, not rules with { }"))
+		} else {
+			Str.from_interpolation(segments).map_ok(|join| |vals| Style.css(join(vals)))
+		}
+
+	## Inline CSS from any `Str` (a literal can be passed as a `Style` directly).
+	css : Str -> Style
+	css = |text| { ..Style.new, css: text.replace_each("\n", " ").replace_each("\t", " ").trim() }
 
 	## A length on one axis, border box (padding and border inside). `Pct(n)` is
 	## n percent of the parent's content size in the last frame (DVUI lays out
@@ -204,6 +239,7 @@ Style := {
 		$out = if (s.weight != Inherit) $out.append(("weight", Style.weight_wire(s.weight))) else $out
 		$out = if (s.italic) $out.append(("italic", "")) else $out
 		$out = if (s.equal) $out.append(("equal", "")) else $out
+		$out = if (s.css != "") $out.append(("css", s.css)) else $out
 		$out
 	}
 
@@ -306,3 +342,17 @@ expect Style.new.pad(1) != Style.new and Style.new.pad(1) == Style.new.pad(1)
 expect Style.pack([("bg", "@primary"), ("hover:bg", "@primary_hover")]) == "bg\t@primary\nhover:bg\t@primary_hover"
 expect Style.new.width(Pct(50)).italic().equal().to_wire() == [("width", "50%"), ("italic", ""), ("equal", "")]
 expect Style.sampled(Style.primary).contains(("pressed:bg", "@primary_press"))
+# CSS M1: a string literal is inline CSS (`from_quote`), interpolation too.
+expect {
+	st : Style
+	st = "gap: 8px;\n\tpadding: 4px"
+	st.to_wire() == [("css", "gap: 8px;  padding: 4px")]
+}
+expect {
+	w = "12"
+	st : Style
+	st = "width: ${w}px"
+	st.to_wire() == [("css", "width: 12px")]
+}
+expect Style.new.pad(4).to_wire().concat(Style.css("color: red").to_wire()) == [("pad", "4"), ("css", "color: red")]
+expect { ..Style.new.pad(4), css: "color: red" }.to_wire() == [("pad", "4"), ("css", "color: red")]

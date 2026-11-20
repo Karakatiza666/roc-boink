@@ -475,7 +475,7 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     const engine_step = b.step("desktop-test-engine", "Engine fork, tree sink, render law, scripted events: unit tests and the app scripts at --opt speed and dev");
     var engine_last: *std.Build.Step = engine_step;
     // The shared engine's tests (hostlib/engine/: compile, keyed, LIS), then the tree's.
-    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/desktop/host/props.zig", "platforms/desktop/host/tree.zig" }) |f| {
+    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/desktop/host/props.zig", "platforms/desktop/host/tree.zig", "platforms/desktop/host/style.zig", "platforms/desktop/host/css/root.zig" }) |f| {
         const t = b.addRunArtifact(b.addTest(.{ .name = if (std.mem.startsWith(u8, f, "hostlib/")) "engine-unit-shared" else b.fmt("engine-unit-{s}", .{std.fs.path.stem(f)}), .root_module = b.createModule(.{
             .root_source_file = b.path(f),
             .target = target,
@@ -799,7 +799,13 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
         .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_testing") }},
     }) });
     addTls(b, host_lib.root_module);
-    const apps = [_]struct { name: []const u8, src: []const u8 }{
+    const apps = [_]struct { name: []const u8, src: []const u8, script: ?[]const u8 = null, env: []const u8 = "" }{
+        // CSS M1 (docs/gpu/styling-css.md): todos' look as goldens; the same goldens from
+        // the CSS-styled variant and from typed props forced through the full cascade.
+        .{ .name = "todos-look", .src = "examples/desktop/todos.roc", .script = "todos-look" },
+        .{ .name = "todos-css", .src = "tests/desktop/apps/todos_css.roc", .script = "todos-look" },
+        .{ .name = "todos-full", .src = "examples/desktop/todos.roc", .script = "todos-look", .env = "SHP_CSS_FULL=1" },
+        .{ .name = "css", .src = "tests/desktop/apps/css.roc" },
         // Batch 3B: model styles, grid columns, table, canvas, plot, drops, a11y,
         // reorder, suggestions, toasts, scheme, Tab through a culled list.
         .{ .name = "extras", .src = "tests/desktop/apps/extras.roc" },
@@ -842,10 +848,10 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
             link.addFileArg(host_lib.getEmittedBin());
             link.addFileArg(app_a);
             link.addArg("-lm");
-            const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-dvui] $3 --opt=$4\"; timeout 120 \"$1\" --script \"$2\"", "sh" });
+            const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-dvui] $3 --opt=$4 $5\"; env $5 timeout 120 \"$1\" --script \"$2\"", "sh" });
             run.addFileArg(exe);
-            run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.name})));
-            run.addArgs(&.{ app.name, opt });
+            run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.script orelse app.name})));
+            run.addArgs(&.{ app.name, opt, if (app.env.len > 0) app.env else "SHP_NONE=" });
             // layout.roc and windows.roc embed DVUI's Hack fonts (zig-pkg/, fetched with DVUI).
             const fonts = std.mem.eql(u8, app.name, "layout") or std.mem.eql(u8, app.name, "windows");
             run.has_side_effects = true;
@@ -1008,6 +1014,8 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         .{ .name = "windows", .src = "tests/desktop/apps/windows.roc" },
         // Batch 3B: pick, slide, drag, drop through the window driver; the Panes and Data tabs.
         .{ .name = "widgets", .src = "examples/desktop/widgets.roc" },
+        // CSS M1: the todos styled with a stylesheet and inline CSS.
+        .{ .name = "todos-css", .src = "tests/desktop/apps/todos_css.roc" },
     };
     const run = b.addSystemCommand(&.{ "sh", "tests/desktop/window/run.sh" });
     var last: ?*std.Build.Step = null;
@@ -1023,7 +1031,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         run.addFileArg(l.exe);
         run.addFileInput(b.path("tests/desktop/a11y/atspi.py"));
     }
-    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch", "windows.txt", "windows-hidpi.txt", "windows.dispatch", "windows-hidpi.dispatch", "widgets.txt", "widgets.dispatch", "windows-wayland.txt", "windows-wayland.dispatch", "realinput.py" }) |f|
+    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch", "windows.txt", "windows-hidpi.txt", "windows.dispatch", "windows-hidpi.dispatch", "widgets.txt", "widgets.dispatch", "windows-wayland.txt", "windows-wayland.dispatch", "todos-css.dispatch", "realinput.py" }) |f|
         run.addFileInput(b.path(b.fmt("tests/desktop/window/{s}", .{f})));
     run.addFileInput(b.path("tests/desktop/net/servers.py"));
     run.addFileInput(b.path("tests/desktop/real/routes.json"));

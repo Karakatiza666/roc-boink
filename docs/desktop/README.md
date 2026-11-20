@@ -100,6 +100,7 @@ The examples in `examples/desktop/`:
 |---|---|
 | `counter.roc` | The smallest app |
 | `todos.roc` | `each`, a theme switch, `Style`, write hints |
+| `tests/desktop/apps/todos_css.roc` | the same todos styled with a stylesheet, classes and inline CSS (`Dvui.stylesheet`, `class`, `style("...")`) |
 | `signup.roc` | Form widgets, `styled`, `on_click_run` |
 | `search.roc` | Search as you type: `load` keyed by the query, `on_input_latest`, a test script |
 | `dashboard.roc` | Five requests at once with partial results, `Task.all!`, `Task.timeout!` |

@@ -1,0 +1,25 @@
+theme dark=false fill=#ffffffff text=#141414ff border=#c4c4c4ff focus=#2864dcff control=#dbdbdbff highlight=#2864dcff err=#c3423fff control_text=#141414ff
+n1 window
+n2 column bg=#ffffffff pad=16,16,16,16
+n3 row
+n4 text_input#new border=1 radius=5
+n5 button#theme radius=5 pad=6,6,6,6
+n6 text "Theme"
+n7 scroll
+n8 column
+n12 row radius=4 pad=8,4,8,4
+n13 checkbox radius=2 pad=6,6,6,6
+n14 label
+n16 button radius=5 pad=6,6,6,6
+n17 text "x"
+n18 row bg=#d8e3f8ff radius=4 pad=8,4,8,4
+n19 checkbox radius=2 pad=6,6,6,6
+n20 label
+n22 button radius=5 pad=6,6,6,6
+n23 text "x"
+n24 row radius=4 pad=8,4,8,4
+n25 checkbox radius=2 pad=6,6,6,6
+n26 label
+n28 button radius=5 pad=6,6,6,6
+n29 text "x"
+n10 label fg=#797979ff

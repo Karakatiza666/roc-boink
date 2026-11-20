@@ -61,6 +61,8 @@
 //!     expect styles "FILE"         (DVUI) the same for style facts: the DVUI theme, then per node the
 //!                                  resolved explicit colors, border, radius, padding, font, shadow, alpha
 //!     expect restyled N            (DVUI) nodes whose style facts changed in the last step
+//!     expect restyles N            (DVUI, CSS M1) elements the cascade restyled in the last step
+//!     cascade SEL [@n]             (DVUI, CSS M1) print the node's cascade: winners and sources
 //!     expect themes N              (DVUI) DVUI themes built from window tokens so far
 //!     scheme light|dark            (DVUI) the system color scheme changes (`theme_auto`, batch 2B;
 //!                                  SHP_COLOR_SCHEME sets the first one, SHP_SCALE=2 a HiDPI run)
@@ -858,6 +860,12 @@ const Dv = if (!use_dvui) struct {
         print("dvui: {d} frames, {d} nodes walked, {d} records run, {d} dropped (block gone), {d} dropped (disabled), {d} splices\n", .{
             walker.stats.frames, walker.stats.walked, walker.stats.dispatched, walker.stats.dropped, walker.stats.disabled, walker.stats.splices,
         });
+        // CSS M1: the cascade's work (timing on stderr: it differs between runs).
+        if (walker.styler.on) {
+            const cs = walker.styler.stats;
+            print("css: {d} restyles, {d} cascades, {d} shared, {d} selector tests\n", .{ cs.restyles, cs.cascades, cs.shared, cs.tests });
+            std.debug.print("css: {d:.3} ms in the cascade\n", .{@as(f64, @floatFromInt(cs.ns)) / 1e6});
+        }
         freeSnap();
         _ = window.end(.{}) catch {};
         window.deinit();
@@ -1106,8 +1114,12 @@ const Dv = if (!use_dvui) struct {
         if (!walker.ranOn(h, event)) r.fail("DVUI delivered no \"{s}\" to node {d} ({s}); records run:\n{s}", .{ event, h, r.tree.tagOf(h), walker.log.items });
     }
 
+    /// CSS M1: the styler's restyle count at the start of the step (`expect restyles`).
+    var restyles_at: u64 = 0;
+
     fn begin(r: *Run) void {
         snapshot();
+        restyles_at = walker.styler.stats.restyles;
         walker.clearLog();
         r.tree.ops = 0;
     }
@@ -1133,6 +1145,26 @@ const Dv = if (!use_dvui) struct {
         const cmd = w[0];
         if (B2a.step(r, w, nth)) return true;
         if (W3.step(r, w, nth)) return true;
+        // CSS M1: `cascade SEL [@n]` prints the cascade of the node (matched winners by
+        // property with their source, custom properties, font size): devtools' Computed pane.
+        // CSS M1: `css_stats`: the cascade's last update on stderr (timing differs per run).
+        if (eq(u8, cmd, "css_stats")) {
+            const cs = walker.styler.stats;
+            std.debug.print("css: last update {d} restyles in {d:.3} ms; {d} restyles, {d} cascades, {d} shared so far\n", .{ cs.last_restyles, @as(f64, @floatFromInt(cs.last_ns)) / 1e6, cs.restyles, cs.cascades, cs.shared });
+            return true;
+        }
+        if (eq(u8, cmd, "cascade")) {
+            if (w.len != 2) {
+                r.fail("usage: cascade SEL [@n]", .{});
+                return true;
+            }
+            const h = r.pick(w[1], nth) orelse return true;
+            var dumped: std.ArrayList(u8) = .empty;
+            defer dumped.deinit(gpa);
+            walk.style.dump(walker.styler, h, &dumped);
+            print("{s}", .{dumped.items});
+            return true;
+        }
         if (eq(u8, cmd, "click") or eq(u8, cmd, "toggle")) {
             if (w.len != 2) {
                 r.fail("usage: {s} SEL [@n]", .{cmd});
@@ -1277,6 +1309,16 @@ const Dv = if (!use_dvui) struct {
             themeLine(&got);
             dumpNodes(r, 0, &got, .styles);
             golden(r, w[1], got.items);
+            return true;
+        }
+        // CSS M1: `expect restyles N`: elements the cascade restyled in the last step.
+        if (eq(u8, what, "restyles") and w.len == 2) {
+            const want = std.fmt.parseInt(u64, w[1], 10) catch {
+                r.fail("usage: expect restyles N", .{});
+                return true;
+            };
+            const got = walker.styler.stats.restyles - restyles_at;
+            if (got != want) r.fail("expect restyles: want {d}, got {d}", .{ want, got });
             return true;
         }
         if (eq(u8, what, "restyled") and w.len == 2) {

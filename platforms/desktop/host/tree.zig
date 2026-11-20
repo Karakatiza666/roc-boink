@@ -31,6 +31,9 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const props = @import("props.zig");
 const compile = @import("shp_engine").compile;
+/// CSS M1: the cascade's per-node state and the restyle hooks (`style.zig`).
+const style = @import("style.zig");
+const css_cascade = @import("css/cascade.zig");
 
 pub const NONE = compile.NONE;
 
@@ -214,6 +217,20 @@ pub const Node = struct {
     /// A subscription node: its block handle and subscription index.
     sub_block: u32 = NONE,
     sub_index: u32 = 0,
+    /// CSS M1: the node's computed style and restyle state (`style.zig`).
+    css: NodeCss = .{},
+};
+
+/// The per-node CSS state (`style.zig`).
+pub const NodeCss = struct {
+    /// The cascade's result (null: the node is not cascaded; typed props only).
+    computed: ?*const css_cascade.Computed = null,
+    /// In the styler's restyle queue.
+    queued: bool = false,
+    /// The style came from the cascade (a typed hole rebuilds it there).
+    styled: bool = false,
+    /// Restyle the subtree too.
+    deep: bool = false,
 };
 
 pub const TaskEvent = struct {
@@ -246,6 +263,8 @@ pub const Tree = struct {
     /// reorder keeps the scroll offset instead of the first visible item).
     struct_epoch: u64 = 0,
     move_epoch: u64 = 0,
+    /// CSS M1: the styler (set by the DVUI walk; null in the headless hosts).
+    styler: ?*style.Styler = null,
 
     pub fn init(gpa: Allocator) Allocator.Error!Tree {
         var t = Tree{ .gpa = gpa };
@@ -319,6 +338,7 @@ pub const Tree = struct {
             p.* = .{ .kind = kind, .pkind = d.kind, .parent = d.parent, .name = d.name, .arg = d.arg, .attrs = d.attrs, .style = .{} };
             for (d.attrs) |a| {
                 if (a.code != compile.STATIC) continue;
+                if (t.styler) |st| if (std.mem.eql(u8, a.name, "css") or std.mem.eql(u8, a.name, "stylesheet")) st.turnOn();
                 if (props.isState(a.name)) {
                     t.check("<{s}> {s}: a static widget state (use a hole)", .{ d.name, a.name });
                     continue;
@@ -358,7 +378,9 @@ pub const Tree = struct {
             } else {
                 t.insert(@intCast(base + p.parent), h, NONE);
             }
+            if (t.styler) |st| st.cloned(h);
         }
+        if (t.styler) |st| st.structure(parent);
         t.markDirty(parent, .{ .layout = true });
     }
 
@@ -386,6 +408,7 @@ pub const Tree = struct {
                 n.flags.disabled = flag;
             } else t.check("<{s}>: unknown flag {s}", .{ t.tagOf(h), name });
             t.markDirty(h, .{ .state = true, .paint = true });
+            if (t.styler) |st| if (std.mem.eql(u8, name, "checked")) st.flagChanged(h);
             return;
         }
         v.bytes.clearRetainingCapacity();
@@ -406,6 +429,13 @@ pub const Tree = struct {
         if (std.mem.eql(u8, name, "style")) {
             t.restyle(h);
             t.markDirty(h, .{ .layout = true, .paint = true });
+            if (t.styler) |st| {
+                // CSS M1: a packed style with a `css` line is inline CSS.
+                if (std.mem.startsWith(u8, bytes, "css\t") or std.mem.indexOf(u8, bytes, "\ncss\t") != null) {
+                    st.turnOn();
+                    st.enqueue(h, true);
+                } else st.attrChanged(h, name);
+            }
             return;
         }
         switch (props.apply(&n.style, name, v.bytes.items)) {
@@ -413,6 +443,7 @@ pub const Tree = struct {
             .unknown => t.check("<{s}>: unknown prop {s}", .{ t.tagOf(h), name }),
             .bad => t.check("<{s}> {s}: bad value \"{s}\"", .{ t.tagOf(h), name, bytes }),
         }
+        if (t.styler) |st| st.attrChanged(h, name);
     }
 
     /// Rebuild the style of `h` (batch 3B): the prototype's static props, then every
@@ -521,6 +552,10 @@ pub const Tree = struct {
         t.link(to, first, last, before);
         t.markDirty(from, .{ .layout = true });
         if (to != from) t.markDirty(to, .{ .layout = true });
+        if (t.styler) |st| {
+            st.structure(from);
+            if (to != from) st.structure(to);
+        }
     }
 
     /// Remove the sibling range `first ..= last` and free its nodes and their descendants.
@@ -537,6 +572,7 @@ pub const Tree = struct {
             at = next;
         }
         t.markDirty(parent, .{ .layout = true });
+        if (t.styler) |st| st.structure(parent);
     }
 
     // ------------------------------------------------------------ links

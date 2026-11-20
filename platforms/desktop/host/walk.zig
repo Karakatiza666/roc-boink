@@ -54,6 +54,8 @@ const cull = @import("cull.zig");
 const widgets3 = @import("widgets3.zig");
 /// Window decorations drawn by the host (Wayland without server-side decorations).
 const decor = @import("decor.zig");
+/// CSS M1: the cascade on the tree (stylesheets, inline CSS), run before each walk.
+pub const style = @import("style.zig");
 
 const Tree = tree_mod.Tree;
 const Node = tree_mod.Node;
@@ -326,9 +328,15 @@ pub const Walker = struct {
     pending_subs: std.ArrayList(Record) = .empty,
     /// Widgets 3 (`widgets3.zig`): transitions, trees, window subscriptions.
     w3: widgets3.State = .{},
+    /// CSS M1 (`style.zig`): heap-owned (the tree keeps a pointer to it).
+    styler: *style.Styler,
 
     pub fn init(gpa: std.mem.Allocator, tree: *Tree) Walker {
-        return .{ .gpa = gpa, .tree = tree, .arena = .init(gpa) };
+        const st = gpa.create(style.Styler) catch oom();
+        st.* = style.Styler.init(gpa, tree);
+        st.full = if (std.c.getenv("SHP_CSS_FULL")) |v| v[0] == '1' else false;
+        st.attach();
+        return .{ .gpa = gpa, .tree = tree, .arena = .init(gpa), .styler = st };
     }
 
     pub fn deinit(w: *Walker) void {
@@ -347,6 +355,9 @@ pub const Walker = struct {
         w.win.deinit(w.gpa);
         w.wid.deinit(w.gpa);
         w.w3.deinit(w.gpa);
+        if (w.tree.styler == w.styler) w.tree.styler = null;
+        w.styler.deinit();
+        w.gpa.destroy(w.styler);
         w.arena.deinit();
     }
 
@@ -378,6 +389,9 @@ pub const Walker = struct {
         windows.begin(w);
         widgets.beginWalk(w);
         widgets3.beginWalk(w);
+        // CSS M1: restyle what changed (stylesheets, classes, inline CSS, media).
+        const wr = dvui.windowRect();
+        w.styler.update(.{ .width = wr.w, .height = wr.h, .dark = w.dark orelse dvui.themeGet().dark, .reduced_motion = w.w3.reduced_motion, .scale = dvui.windowNaturalScale() });
         w.applyTheme();
         const root = w.node(0);
         root.dirty = .{};
@@ -478,13 +492,19 @@ pub const Walker = struct {
     }
 
     pub fn fontOf(s: *const props.Style, ctx: Ctx) ?dvui.Font {
-        if (s.font == null and s.font_size == null and s.bold == null and !s.italic and s.line_height == null) return ctx.font;
+        if (s.font == null and s.font_size == null and s.bold == null and !s.italic and s.line_height == null and s.decoration == .none) return ctx.font;
         var f = ctx.font orelse dvui.Font.theme(.body);
         if (s.font) |fam| f = f.withFamily(windows.family(fam));
         if (s.font_size) |sz| f = f.withSize(sz);
         if (s.bold) |b| f = f.withWeight(if (b) .bold else .normal);
         if (s.italic) f = f.withStyle(.italic);
         if (s.line_height) |lh| f.line_height_factor = lh;
+        // CSS M1: `text-decoration-line`.
+        switch (s.decoration) {
+            .none => {},
+            .underline => f.underline = .{},
+            .strike => f.strike = .{},
+        }
         return f;
     }
 
@@ -600,7 +620,7 @@ pub const Walker = struct {
         // widget's defaults (a button's padding, an entry's padding and border).
         const dflt = widgetDefaults(n.kind);
         const text_kind = n.kind == .text or n.kind == .label;
-        const pad_set = s.pad[0] != 0 or s.pad[1] != 0 or s.pad[2] != 0 or s.pad[3] != 0;
+        const pad_set = s.pad[0] != 0 or s.pad[1] != 0 or s.pad[2] != 0 or s.pad[3] != 0 or s.pad_explicit;
         const pad: [4]f32 = if (pad_set or text_kind) s.pad else if (dflt.padding) |p| .{ p.x, p.y, p.w, p.h } else .{ 0, 0, 0, 0 };
         const bpx: f32 = if (s.border) |b| b.px else if (dflt.border) |b| b.x else 0;
         const frame_w = pad[0] + pad[2] + 2 * bpx;
@@ -714,6 +734,8 @@ pub const Walker = struct {
             if (resolve(b.color, ctx.tokens)) |c| o.color_border = .{ .color = c };
         }
         if (s.radius) |r| o.corners = .all(r);
+        // CSS M1: per-corner radii.
+        if (s.radii) |r| o.corners = .{ .tl = .round(r[0]), .tr = .round(r[1]), .br = .round(r[2]), .bl = .round(r[3]) };
         if (resolve(s.bg, ctx.tokens)) |c| {
             o.color_fill = .{ .color = c };
             o.background = true;
@@ -744,6 +766,11 @@ pub const Walker = struct {
         const fresh = n.flags.mounted_now;
         n.flags.mounted_now = false;
         if (!drawn(n.kind)) return;
+        // CSS M1: `display: none` is not walked (its subtree's flags are cleared).
+        if (n.style.css_display_none) {
+            w.clearBelow(h);
+            return;
+        }
         w.stats.walked += 1;
         // `opacity` over the node's subtree; a disabled widget other than a button
         // (DVUI grays that one itself) at half alpha.
@@ -752,6 +779,9 @@ pub const Walker = struct {
         defer if (prev_alpha) |a| dvui.alphaSet(a);
         const gray_alpha: ?f32 = if (n.flags.disabled and n.kind != .button and !ownDisabled(n)) dvui.alpha(0.5) else null;
         defer if (gray_alpha) |a| dvui.alphaSet(a);
+        // CSS M1: `visibility: hidden` takes its space and draws nothing.
+        const hidden_alpha: ?f32 = if (n.style.css_hidden) dvui.alpha(0) else null;
+        defer if (hidden_alpha) |a| dvui.alphaSet(a);
         switch (n.kind) {
             .anchor, .sub, .task, .option, .root => {},
             // Batch 2A (`widgets.zig`).
@@ -956,7 +986,8 @@ pub const Walker = struct {
         widgets3.blendOptions(w, h, &o);
         const clickable = w.tree.handlerOf(h, "click") != null;
         const tracked = clickable or hasStates(s) or w.tree.handlerOf(h, "hover") != null;
-        const dir: dvui.enums.Direction = if (n.kind == .row) .horizontal else .vertical;
+        // CSS M1: `flex-direction` (a row styled as a column, and back).
+        const dir: dvui.enums.Direction = if (s.flex_dir) |fd| (if (fd == .row) .horizontal else .vertical) else if (n.kind == .row) .horizontal else .vertical;
         var cc = childCtx(n, ctx, dir, st.fg);
         if (s.transition > 0) if (o.color_text) |ct| {
             cc.fg = ct.toColor();
@@ -1071,7 +1102,7 @@ pub const Walker = struct {
         var c = w.node(h).first;
         while (c != NONE) : (c = w.node(c).next) {
             const k = w.node(c);
-            if (!drawn(k.kind)) continue;
+            if (!drawn(k.kind) or k.style.css_display_none) continue;
             count += 1;
             if ((if (dir == .vertical) k.style.height else k.style.width) == .fill) fills = true;
         }
@@ -1085,7 +1116,7 @@ pub const Walker = struct {
         var k: usize = 0;
         c = w.node(h).first;
         while (c != NONE) : (c = w.node(c).next) {
-            if (!drawn(w.node(c).kind)) {
+            if (!drawn(w.node(c).kind) or w.node(c).style.css_display_none) {
                 w.walkNode(c, cc);
                 continue;
             }
@@ -1111,7 +1142,7 @@ pub const Walker = struct {
         const a = w.arena.allocator();
         var c = w.node(h).first;
         while (c != NONE) : (c = w.node(c).next) {
-            if (drawn(w.node(c).kind)) kids.append(a, c) catch oom() else w.walkNode(c, cc);
+            if (drawn(w.node(c).kind) and !w.node(c).style.css_display_none) kids.append(a, c) catch oom() else w.walkNode(c, cc);
         }
         var cell = cc;
         cell.dir = .horizontal;
