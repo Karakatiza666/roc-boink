@@ -1,0 +1,33 @@
+n1 window 0.0 0.0 640.0 480.0
+n2 column#page 0.0 0.0 640.0 480.0
+n3 row#nav 4.0 4.0 331.0 20.0
+n4 button#go_column 4.0 4.0 59.0 20.0
+n5 text "column" 8.0 6.0 51.0 16.0
+n6 button#go_row 65.0 4.0 33.0 20.0
+n7 text "row" 69.0 6.0 25.0 16.0
+n8 button#go_flow 100.0 4.0 36.0 20.0
+n9 text "flow" 104.0 6.0 28.0 16.0
+n10 button#go_stack 138.0 4.0 44.0 20.0
+n11 text "stack" 142.0 6.0 36.0 16.0
+n12 button#go_grid 184.0 4.0 36.0 20.0
+n13 text "grid" 188.0 6.0 28.0 16.0
+n14 button#go_text 222.0 4.0 35.0 20.0
+n15 text "text" 226.0 6.0 27.0 16.0
+n16 button#go_style 259.0 4.0 40.0 20.0
+n17 text "style" 263.0 6.0 32.0 16.0
+n18 button#go_bad 301.0 4.0 34.0 20.0
+n19 text "bad" 305.0 6.0 26.0 16.0
+n20 separator 4.0 28.0 632.0 1.0
+n166 column#texts 4.0 33.0 190.0 310.0
+n167 label#inherit 4.0 33.0 181.0 19.0
+n169 label#big 4.0 54.0 127.0 32.0
+n171 column#boldbox 4.0 88.0 133.0 38.0
+n172 label#bold_in 4.0 88.0 133.0 19.0
+n174 label#regular 4.0 107.0 109.0 19.0
+n176 label#italic 4.0 128.0 40.0 20.0
+n178 label#mono 4.0 150.0 140.0 19.0
+n180 label#hack 4.0 171.0 190.0 19.0
+n182 label#clip 4.0 192.0 80.0 19.0
+n184 label#ellipsis 4.0 213.0 80.0 19.0
+n186 label#words 4.0 234.0 120.0 88.0
+n188 label#select 4.0 324.0 122.0 19.0

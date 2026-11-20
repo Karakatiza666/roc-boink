@@ -851,3 +851,216 @@ expect
 1 white-space: nowrap
 1 font-weight: 700
 1 font-style: italic
+
+# ------------------------------------------------------------ CSS M2: Tailwind's CSS
+
+## color-mix in srgb, oklab, oklch; percentages (values checked against Chromium)
+css
+.a { color: color-mix(in srgb, red, blue) }
+.b { color: color-mix(in srgb, red 25%, blue) }
+.c { color: color-mix(in oklab, white, black) }
+.d { color: color-mix(in oklch, red 50%, blue 50%) }
+.e { color: color-mix(in srgb, red 20%, blue 20%) }
+.f { color: color-mix(in srgb-linear, red, blue) }
+.g { color: color-mix(in lab, white, black) }
+.h { color: color-mix(in hsl longer hue, red, blue) }
+tree
+column
+  label.a
+  label.b
+  label.c
+  label.d
+  label.e
+  label.f
+  label.g
+  label.h
+expect
+1 color: #800080ff
+2 color: #4000bfff
+3 color: #636363ff
+4 color: #ba00c2ff
+5 color: #80008066
+6 color: #bc00bcff
+7 color: #777777ff
+8 color: #00ff00ff
+nocheck
+
+## color-mix with transparent (Tailwind's opacity modifiers), premultiplied
+css
+.a { background-color: color-mix(in oklab, oklch(63.7% 0.237 25.331) 20%, transparent) }
+.b { background-color: color-mix(in srgb, #000 50%, transparent) }
+.c { color: red; background-color: color-mix(in oklab, currentcolor 50%, transparent) }
+.d { background-color: color-mix(in oklab, transparent, transparent) }
+tree
+column
+  label.a
+  label.b
+  label.c
+  label.d
+expect
+1 background-color: #fb2c3633
+2 background-color: #00000080
+3 background-color: currentcolor*0.500
+4 background-color: #00000000
+nocheck
+
+## lab(), lch(), color() (values checked against Chromium)
+css
+.a { color: lab(50% 40 59.5) }
+.b { color: lch(50% 72 56) }
+.c { color: color(srgb 1 0.5 0) }
+.d { color: color(srgb-linear 0.2 0.2 0.2 / 50%) }
+.e { color: lab(100 0 0) }
+tree
+column
+  label.a
+  label.b
+  label.c
+  label.d
+  label.e
+expect
+1 color: #bf5700ff
+2 color: #bf5700ff
+3 color: #ff8000ff
+4 color: #7c7c7c80
+5 color: #ffffffff
+nocheck
+
+## @supports color-mix holds (the oklab branch of Tailwind's opacity modifiers wins)
+css
+.a { background-color: #000 }
+@supports (color: color-mix(in lab, red, red)) {
+  .a { background-color: color-mix(in oklab, #000 10%, transparent) }
+}
+@supports (color: frob(1)) { .a { color: red } }
+tree
+label.a
+expect
+0 background-color: #0000001a
+0 color: -
+nocheck
+
+## calc(infinity) (rounded-full), logical border styles, vendor values
+css
+.a { border-radius: calc(infinity * 1px) }
+.b { border-inline-style: dashed; border-block-start-style: solid; border-inline-end-width: 2px }
+.c { display: -webkit-box; display: flex; -webkit-line-clamp: 2 }
+tree
+column
+  row.a
+  row.b
+  row.c
+expect
+1 border-top-left-radius: 10000000px
+2 border-left-style: dashed
+2 border-right-style: dashed
+2 border-top-style: solid
+2 border-bottom-style: -
+2 border-right-width: 2px
+3 display: flex
+nocheck
+
+## box-shadow: Tailwind's layers merged (one colour), a ring keeps its spread
+css
+.sm { box-shadow: 0 0 #0000, 0 0 #0000, 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1) }
+.ring { box-shadow: 0 0 #0000, 0 0 0 2px #2b7fff, 0 0 #0000 }
+.both { box-shadow: 0 0 0 2px #2b7fff, 0 1px 3px 0 rgb(0 0 0 / 0.1) }
+tree
+column
+  row.sm
+  row.ring
+  row.both
+expect
+1 box-shadow: 0 1 3 0 #00000031 x1
+2 box-shadow: 0 0 0 2 #2b7fffff x1
+3 box-shadow: 0 0 0 2 #2b7fffff x2
+nocheck
+
+## accent-color inherits; a color-mix of currentcolor needs a currentcolor
+css
+column { accent-color: color-mix(in srgb, blue, blue) }
+.r { accent-color: red }
+tree
+column
+  label
+  label.r
+expect
+1 accent-color: #0000ffff
+2 accent-color: #ff0000ff
+nocheck
+
+## real Tailwind v4.3.5 output: utilities, theme variables, @property initials
+css
+include tailwind/kitchen.css
+tree
+window
+  column#page.flex.flex-col.p-2.gap-y-1.bg-white.text-slate-800
+    row#bar.flex.flex-row.items-center.justify-between.gap-x-4.px-4.py-1.pt-3.pb-2
+      label.text-xs
+      label.text-lg.font-semibold.italic.underline
+      label.bg-sky-500.text-white
+      label.bg-black/50
+      label.bg-red-500/20
+      label.border-2.border-slate-200.rounded-lg
+      label.border.rounded-full
+      label.shadow-md
+      label.ring-2.ring-primary
+      label.opacity-50
+      label.truncate
+expect
+1 padding-top: 8px
+1 row-gap: 4px
+1 background-color: #ffffffff
+1 color: #1d293dff
+1 display: flex
+1 flex-direction: column
+2 padding-top: 12px
+2 padding-left: 16px
+2 padding-bottom: 8px
+2 column-gap: 16px
+2 justify-content: space-between
+2 align-items: center
+3 font-size: 12px
+3 line-height: 1.3333333333333333
+4 font-size: 18px
+4 font-weight: 600
+4 font-style: italic
+4 text-decoration-line: underline
+5 background-color: #00a6f4ff
+5 color: #ffffffff
+6 background-color: #00000080
+7 background-color: #fb2c3633
+8 border-top-width: 2px
+8 border-top-style: solid
+8 border-top-color: #e2e8f0ff
+8 border-top-left-radius: 8px
+9 border-left-width: 1px
+9 border-top-left-radius: 10000000px
+10 box-shadow: 0 4 6 -1 #00000031 x1
+11 box-shadow: 0 0 0 2 currentcolor x1
+12 opacity: 0.5
+13 white-space: nowrap
+13 text-overflow: ellipsis
+13 overflow-x: hidden
+nocheck
+
+## real Tailwind output: hover, group-hover, the class-driven dark variant, breakpoints
+env width=640
+css
+include tailwind/todos.css
+include tailwind/kitchen.css
+tree
+window.dark
+  row.group.hover:bg-primary-weak :hover
+    button.opacity-0.group-hover:opacity-100
+  label.dark:bg-slate-800
+  label.md:p-8.sm:text-sm
+  row.group
+    button.opacity-0.group-hover:opacity-100
+expect
+2 opacity: 1
+3 background-color: #1d293dff
+4 padding-top: 0px
+4 font-size: 14px
+6 opacity: 0
+nocheck

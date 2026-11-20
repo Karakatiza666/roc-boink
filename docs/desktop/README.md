@@ -101,6 +101,7 @@ The examples in `examples/desktop/`:
 | `counter.roc` | The smallest app |
 | `todos.roc` | `each`, a theme switch, `Style`, write hints |
 | `tests/desktop/apps/todos_css.roc` | the same todos styled with a stylesheet, classes and inline CSS (`Dvui.stylesheet`, `class`, `style("...")`) |
+| `examples/desktop/tailwind/todos.roc` | the todos styled with Tailwind v4 classes: `app.css` (Tailwind and the `shpadoinkle.css` theme preset) generates `tw.css`, compiled in; `--live-css=FILE` reloads it while `tailwindcss --watch` runs (COOKBOOK.md, "Styling with Tailwind") |
 | `signup.roc` | Form widgets, `styled`, `on_click_run` |
 | `search.roc` | Search as you type: `load` keyed by the query, `on_input_latest`, a test script |
 | `dashboard.roc` | Five requests at once with partial results, `Task.all!`, `Task.timeout!` |

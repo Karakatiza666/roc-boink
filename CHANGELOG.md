@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### Desktop: Taffy layout (styling M3)
+
+- A window can be laid out by the Zig port of Taffy (`zig/taffy`): flexbox, grid, block and
+  absolute positioning with CSS's semantics, the typed props keeping their meaning
+  (docs/gpu/DESIGN.md "CSS M3: Taffy layout"). Opt-in: `Dvui.layout(Css)` on a window, or
+  `SHP_LAYOUT=css` for every window; DVUI's own layout stays the default.
+- Layout runs only when something layout-related changed (mount, unmount, a layout prop or
+  CSS winner, a resize, a measured widget's size); idle frames do no layout work. Text is
+  measured with DVUI's fonts; DVUI composite widgets by their recorded min size.
+- CSS margins, insets, `position: absolute`, `flex-basis`, grid templates, areas and
+  placement, `aspect-ratio`, percentages and mixed `calc()` sizes are laid out (their M1/M2
+  check lines are gone in such a window).
+- Tests: every `desktop-test-dvui` script and the window suite also run under
+  `SHP_LAYOUT=css` (goldens in `tests/desktop/goldens/css/`); `expect layouts N` in scripts.
+
+### Desktop: Tailwind (styling M2)
+
+- Tailwind v4 through the general CSS path (docs/gpu/styling-css.md, M2): Tailwind's CLI turns
+  the classes in `.roc` files into CSS, the app compiles it in (`import "tw.css" as tw : Str`,
+  `Dvui.stylesheet(tw)`), and the engine cascades it like any sheet. Example:
+  `examples/desktop/tailwind/` (todos; `todos.html` has the same classes on the web).
+- `packages/dvui/shpadoinkle.css`: a Tailwind preset mapping colours to the theme roles
+  (`bg-primary`, `text-muted`, `border-border`, ...), so theme switches keep working.
+- `scripts/tailwind.sh`: the pinned Tailwind CLI v4.3.5, downloaded on first use into
+  `tools/tailwind/` with a SHA-256 check (Linux, macOS, Windows). `zig build tailwind`
+  regenerates the examples' `tw.css`, `zig build tailwind-check` checks they are current. The
+  release SDK ships the script, the preset and the example.
+- `File.follow_text!`: a file's text now and after every change (the dev loop: `tailwindcss
+  --watch` plus `Dvui.stylesheet_of`, no restart).
+- Engine: `color-mix()` (every space, hue methods, premultiplied alpha; theme roles and
+  `currentcolor` mixed with `transparent`), `lab()`, `lch()`, `color()`, `calc(infinity)`,
+  logical border styles, vendor values dropped silently, same-colour shadow layers merged and
+  shadow spread drawn, `accent-color` (a checked checkbox), `group-hover:` (a hover restyles
+  the group's subtree), `-webkit-line-clamp` reported.
+- Changed: a CSS `font-size` is the em size, drawn at DVUI's cap-height size (x0.729), and a
+  CSS `line-height` is converted the same way, so text matches a browser's; a `label` matches
+  only `p` and `span` (not `b`, `small`, `h1`), and `separator` no longer matches `hr`; a
+  checkbox, slider or toggle ignores `background-color` and `border` (as a native `<input>`).
+
 ### Desktop: CSS engine (styling M1)
 
 - A CSS engine in the desktop host (docs/gpu/styling-css.md). `Dvui.stylesheet(css)` and

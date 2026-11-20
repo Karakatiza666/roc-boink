@@ -107,6 +107,31 @@ File :: [].{
 			},
 		)
 
+	## Read a text file, then read it again after every change: `on_text!` gets
+	## the text at the start and after each change, until it fails or the task
+	## is canceled. A read that fails after a change (the file is being written)
+	## waits for the next change. The dev loop of a Tailwind stylesheet (CSS M2):
+	## `tailwindcss --watch` rewrites `tw.css`, and the app puts the text in its
+	## model behind `Dvui.stylesheet_of`, with no restart.
+	follow_text! : Io(s), Str, (Str, Io(s) => Try({}, [Canceled, WatchErr(File.Err), ..e])) => Try({}, [Canceled, WatchErr(File.Err), ..e])
+	follow_text! = |io, path, on_text!| {
+		first = File.read_text!(io, path) ? |e| WatchErr(e)
+		on_text!(first, io)?
+		File.watch!(
+			io,
+			path,
+			|change, c|
+				match change {
+					Modified(_) | Created(_) | Overflow =>
+						match File.read_text!(c, path) {
+							Ok(text) => on_text!(text, c)
+							Err(_) => Ok({})
+						}
+					Removed(_) => Ok({})
+				},
+		)
+	}
+
 	## Ask the user for a file to open. `Dismissed` when they close the chooser.
 	## In a window this is the system's chooser (the desktop portal when there
 	## is one); headless, the answer is `SHP_CHOOSER` (a path, or `dismiss`).

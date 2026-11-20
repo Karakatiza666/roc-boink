@@ -28,7 +28,7 @@ init = { todos: [], draft: "", next_id: 0, dark: False }
 ## properties (`--shp-*`), so the theme switch needs no restyle.
 sheet : Str
 sheet =
-	\\.bar { display: flex; gap: 8px }
+	\\.bar { display: flex; gap: 8px; align-items: flex-start }
 	\\.bar > text_input { flex: 1 }
 	\\scroll { flex: 1 }
 	\\.list { gap: 4px }

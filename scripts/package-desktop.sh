@@ -190,6 +190,10 @@ sdk() {
 	mkdir -p "$stage/shpadoinkle" "$stage/shpadoinkle-dvui" "$stage/examples"
 	cp packages/core/*.roc "$stage/shpadoinkle/"
 	cp packages/dvui/*.roc "$stage/shpadoinkle-dvui/"
+	# CSS M2: the Tailwind preset, and the pinned Tailwind CLI's fetch script.
+	cp packages/dvui/shpadoinkle.css "$stage/shpadoinkle-dvui/"
+	mkdir -p "$stage/scripts"
+	cp scripts/tailwind.sh "$stage/scripts/"
 	replace "$stage/shpadoinkle-dvui/main.roc" 'core: "../core/main.roc"' 'core: "../shpadoinkle/main.roc"'
 	for flavor in shpadoinkle-desktop shpadoinkle-desktop-headless; do
 		local dir="$stage/$flavor"
@@ -239,6 +243,13 @@ sdk() {
 			replace "$f" 'dvui: "../../packages/dvui/main.roc"' 'dvui: "../shpadoinkle-dvui/main.roc"'
 		fi
 	done
+	# CSS M2: the Tailwind todos (examples/tailwind/: app.css, the generated tw.css, todos.roc).
+	mkdir -p "$stage/examples/tailwind"
+	cp examples/desktop/tailwind/todos.roc examples/desktop/tailwind/app.css examples/desktop/tailwind/tw.css examples/desktop/tailwind/todos.html "$stage/examples/tailwind/"
+	replace "$stage/examples/tailwind/todos.roc" 'pf: platform "../../../platforms/desktop/main.roc"' 'pf: platform "../../shpadoinkle-desktop/main.roc"'
+	replace "$stage/examples/tailwind/todos.roc" 'core: "../../../packages/core/main.roc"' 'core: "../../shpadoinkle/main.roc"'
+	replace "$stage/examples/tailwind/todos.roc" 'dvui: "../../../packages/dvui/main.roc"' 'dvui: "../../shpadoinkle-dvui/main.roc"'
+	replace "$stage/examples/tailwind/app.css" '@import "../../../packages/dvui/shpadoinkle.css";' '@import "../../shpadoinkle-dvui/shpadoinkle.css";'
 	licenses "$stage/THIRD_PARTY_LICENSES.md"
 	fix_stb "$stage/THIRD_PARTY_LICENSES.md"
 	cat > "$stage/README.md" <<EOF
@@ -255,6 +266,13 @@ Roc: $(grep -o 'nightly-[0-9a-z-]*' platforms/desktop/main.roc | head -1). An ap
         core: "<this folder>/shpadoinkle/main.roc",
         dvui: "<this folder>/shpadoinkle-dvui/main.roc",
     }
+
+Tailwind (examples/tailwind/): \`tw.css\` is Tailwind's output, compiled into the app by
+\`import "tw.css" as tw : Str\`. After a class change, regenerate it with the pinned
+Tailwind CLI (downloaded on first use into tools/, SHA-256 checked), then build:
+
+    scripts/tailwind.sh -i examples/tailwind/app.css -o examples/tailwind/tw.css
+    cd examples/tailwind && roc build todos.roc && ./todos
 
 \`shpadoinkle-desktop-headless\` is the same platform without the window (no SDL):
 smaller executables for command-line tools and CI. Guide: docs/desktop/README.md of the

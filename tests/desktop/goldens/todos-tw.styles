@@ -1,0 +1,25 @@
+theme dark=false fill=#ffffffff text=#141414ff border=#c4c4c4ff focus=#2864dcff control=#dbdbdbff highlight=#2864dcff err=#c3423fff control_text=#141414ff
+n1 window font=Vera Sans/11.664/normal/normal
+n2 column bg=#ffffffff pad=16,16,16,16 font=Vera Sans/11.664/normal/normal
+n3 row font=Vera Sans/11.664/normal/normal
+n4 text_input#new bg=#e7e7e7ff border=1:#c4c4c4ff radius=4 font=Vera Sans/11.664/normal/normal
+n5 button#theme bg=#2864dcff fg=#ffffffff radius=6 pad=12,4,12,4 font=Vera Sans/11.664/bold/normal shadow=0,1,3:#00000031
+n6 text "Theme" fg=#ffffffff font=Vera Sans/11.664/bold/normal
+n7 scroll font=Vera Sans/11.664/normal/normal
+n8 column font=Vera Sans/11.664/normal/normal
+n14 row bg=#d8e3f8ff radius=4 pad=8,4,8,4 font=Vera Sans/11.664/normal/normal
+n15 checkbox font=Vera Sans/11.664/normal/normal
+n16 label fg=#141414ff font=Vera Sans/11.664/normal/normal
+n18 button bg=#00000000 fg=#c3423fff radius=4 pad=8,0,8,0 font=Vera Sans/11.664/normal/normal
+n19 text "x" fg=#c3423fff font=Vera Sans/11.664/normal/normal
+n20 row radius=4 pad=8,4,8,4 font=Vera Sans/11.664/normal/normal
+n21 checkbox font=Vera Sans/11.664/normal/normal
+n22 label fg=#797979ff font=Vera Sans/11.664/normal/normal
+n24 button bg=#00000000 fg=#c3423fff radius=4 pad=8,0,8,0 font=Vera Sans/11.664/normal/normal alpha=0.00
+n25 text "x" fg=#c3423fff font=Vera Sans/11.664/normal/normal alpha=0.00
+n26 row radius=4 pad=8,4,8,4 font=Vera Sans/11.664/normal/normal
+n27 checkbox font=Vera Sans/11.664/normal/normal
+n28 label fg=#141414ff font=Vera Sans/11.664/normal/normal
+n30 button bg=#00000000 fg=#c3423fff radius=4 pad=8,0,8,0 font=Vera Sans/11.664/normal/normal alpha=0.00
+n31 text "x" fg=#c3423fff font=Vera Sans/11.664/normal/normal alpha=0.00
+n10 label fg=#797979ff font=Vera Sans/10.205999/normal/normal

@@ -272,13 +272,16 @@ pub fn scroll(w: *Walker, h: u32, ctx: Ctx) void {
         compensate(w, sc, list);
     }
     const o = w.options(h, ctx);
+    // CSS M3: a scroll placed by Taffy: its children at their rects in a content box as
+    // large as they are.
+    const placed = walk_mod.place.container(w, h, ctx) == .placed;
     const sa = dvui.scrollArea(@src(), .{
         .scroll_info = &sc.si,
         .vertical = sc.si.vertical,
         .horizontal = sc.si.horizontal,
     }, o);
     var b: dvui.BoxWidget = undefined;
-    b.init(@src(), .{ .dir = .vertical }, .{ .id_extra = h, .expand = .horizontal, .margin = .{} });
+    b.init(@src(), .{ .dir = .vertical }, .{ .id_extra = h, .expand = .horizontal, .margin = .{}, .min_size_content = if (placed) walk_mod.place.contentExtent(w, h) else null });
     const crs = b.data().contentRectScale();
     sc.inner = .{ .x = crs.r.x, .y = crs.r.y };
     sc.scale = crs.s;
@@ -288,11 +291,18 @@ pub fn scroll(w: *Walker, h: u32, ctx: Ctx) void {
     w.wid.cull.cur = sc;
     if (list == h) {
         walkList(w, h, Walker.childCtx(n, ctx, .vertical, null));
+    } else if (placed) {
+        walk_mod.place.walkKids(w, h, Walker.childCtx(n, ctx, .vertical, null));
     } else w.walkSeq(h, Walker.childCtx(n, ctx, .vertical, null));
     w.wid.cull.target = prev_target;
     w.wid.cull.cur = prev_cur;
     b.deinit();
     sa.deinit();
+    if (placed) if (o.rect) |r| {
+        const pd = o.paddingGet();
+        const bd = o.borderGet();
+        walk_mod.place.scrollGutter(w, h, &sc.si, r.w - pd.x - pd.w - bd.x - bd.w);
+    };
 }
 
 /// `walkSeq` of node `h`: true when `h` is the list being culled (and was walked).

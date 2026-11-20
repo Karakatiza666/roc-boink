@@ -59,8 +59,9 @@ key down
 key enter
 expect text #picked "picked apple"
 expect edit #fruit "apple"
-# Drag to reorder: item "a" by its handle to below "c".
-drag #order 6 8 6 50
+# Drag to reorder: item "a" by its handle to below "c". (The tag rect has the gap margin
+# above it in the DVUI layout, none in the CSS layout: the end point is inside "d" in both.)
+drag #order 6 8 6 44
 expect text #orderis "bcad"
 # Toasts float at the bottom right; a click removes one.
 click #toast

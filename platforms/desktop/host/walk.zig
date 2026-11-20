@@ -56,6 +56,8 @@ const widgets3 = @import("widgets3.zig");
 const decor = @import("decor.zig");
 /// CSS M1: the cascade on the tree (stylesheets, inline CSS), run before each walk.
 pub const style = @import("style.zig");
+/// CSS M3: Taffy layout (`layout.zig`) placed with `Options.rect` in `layout: css` windows.
+pub const place = @import("place.zig");
 
 const Tree = tree_mod.Tree;
 const Node = tree_mod.Node;
@@ -118,6 +120,10 @@ pub const Ctx = struct {
     table: u32 = NONE,
     /// Batch 3B: the x gravity of a grid or table cell's child (not inherited).
     cell_x: ?f32 = null,
+    /// CSS M3: the container that placed this child with Taffy (NONE: DVUI lays it out).
+    lay_parent: u32 = NONE,
+    /// CSS M3: the node is walked inside its placed slot box (`place.walkSlot`).
+    slot: bool = false,
 };
 
 /// A container's style for its current state (last frame's hover, focus and press).
@@ -330,13 +336,15 @@ pub const Walker = struct {
     w3: widgets3.State = .{},
     /// CSS M1 (`style.zig`): heap-owned (the tree keeps a pointer to it).
     styler: *style.Styler,
+    /// CSS M3 (`place.zig`): Taffy layout of `layout: css` windows.
+    place: place.State = .{},
 
     pub fn init(gpa: std.mem.Allocator, tree: *Tree) Walker {
         const st = gpa.create(style.Styler) catch oom();
         st.* = style.Styler.init(gpa, tree);
         st.full = if (std.c.getenv("SHP_CSS_FULL")) |v| v[0] == '1' else false;
         st.attach();
-        return .{ .gpa = gpa, .tree = tree, .arena = .init(gpa), .styler = st };
+        return .{ .gpa = gpa, .tree = tree, .arena = .init(gpa), .styler = st, .place = place.State.init() };
     }
 
     pub fn deinit(w: *Walker) void {
@@ -355,6 +363,7 @@ pub const Walker = struct {
         w.win.deinit(w.gpa);
         w.wid.deinit(w.gpa);
         w.w3.deinit(w.gpa);
+        w.place.deinit(w.gpa);
         if (w.tree.styler == w.styler) w.tree.styler = null;
         w.styler.deinit();
         w.gpa.destroy(w.styler);
@@ -393,6 +402,8 @@ pub const Walker = struct {
         const wr = dvui.windowRect();
         w.styler.update(.{ .width = wr.w, .height = wr.h, .dark = w.dark orelse dvui.themeGet().dark, .reduced_motion = w.w3.reduced_motion, .scale = dvui.windowNaturalScale() });
         w.applyTheme();
+        // CSS M3: what changed since the last layout (before the walk clears the flags).
+        place.beginWalk(w);
         const root = w.node(0);
         root.dirty = .{};
         var c = root.first;
@@ -484,6 +495,12 @@ pub const Walker = struct {
             .none => return null,
             .rgba => |v| return rgba(v),
             .token => |name| {
+                // CSS M2: `primary*0.1`, a role with an alpha factor (`bg-primary/10`).
+                if (std.mem.indexOfScalar(u8, name, '*')) |star| {
+                    const base = resolve(.{ .token = name[0..star] }, toks) orelse return null;
+                    const f = std.fmt.parseFloat(f32, name[star + 1 ..]) catch 1;
+                    return base.opacity(std.math.clamp(f, 0, 1));
+                }
                 for (toks) |t| if (std.mem.eql(u8, t.name, name)) return t.color;
                 // An unthemed token: the DVUI theme's well-known field, else DVUI's default.
                 return wellKnown(&dvui.currentWindow().theme, name);
@@ -580,7 +597,7 @@ pub const Walker = struct {
         }
         if (st.radius) |r| o.corners = .all(r);
         if (st.shadow) |sh| {
-            if (resolve(sh.color, toks)) |c| o.box_shadow = .{ .color = c, .offset = .{ .x = sh.x, .y = sh.y }, .fade = sh.blur, .alpha = 1 };
+            if (resolve(sh.color, toks)) |c| o.box_shadow = .{ .color = c, .offset = .{ .x = sh.x, .y = sh.y }, .fade = sh.blur, .alpha = 1, .shrink = -sh.spread };
         }
     }
 
@@ -743,7 +760,7 @@ pub const Walker = struct {
         if (resolve(s.fg, ctx.tokens) orelse ctx.fg) |c| o.color_text = .{ .color = c };
         if (fontOf(s, ctx)) |f| o.font = f;
         if (s.shadow) |sh| {
-            if (resolve(sh.color, ctx.tokens)) |c| o.box_shadow = .{ .color = c, .offset = .{ .x = sh.x, .y = sh.y }, .fade = sh.blur, .alpha = 1 };
+            if (resolve(sh.color, ctx.tokens)) |c| o.box_shadow = .{ .color = c, .offset = .{ .x = sh.x, .y = sh.y }, .fade = sh.blur, .alpha = 1, .shrink = -sh.spread };
         }
         if (n.flags.disabled) o.tab_index = 0 else if (s.tab_index) |t| o.tab_index = t;
         // Batch 3B: the accessible name (`a11y`, or the caption of the `field` around).
@@ -751,6 +768,8 @@ pub const Walker = struct {
         if (ownDisabled(n)) applyState(&o, stateOf(s, false, false, false, true, ctx.tokens), ctx.tokens, n.kind);
         // Widgets 3: `transition` (containers and buttons blend after their state colors).
         if (!w.w3.defer_blend) widgets3.blendOptions(w, h, &o);
+        // CSS M3: a node placed by Taffy gets its rect.
+        place.options(w, h, ctx, &o);
         if (w.track) {
             const wd = w.arena.allocator().create(dvui.WidgetData) catch oom();
             o.data_out = wd;
@@ -760,6 +779,8 @@ pub const Walker = struct {
     }
 
     pub fn walkNode(w: *Walker, h: u32, ctx: Ctx) void {
+        // CSS M3: a leaf DVUI measures is walked inside a box at its rect.
+        if (!ctx.slot and place.walkSlot(w, h, ctx)) return;
         const n = w.node(h);
         w.last_dirty = n.dirty;
         n.dirty = .{};
@@ -806,12 +827,12 @@ pub const Walker = struct {
             .scroll => cull.scroll(w, h, ctx),
             .spacer => {
                 var o = w.options(h, ctx);
-                o.expand = if (ctx.dir == .vertical) .vertical else .horizontal;
+                if (o.rect == null) o.expand = if (ctx.dir == .vertical) .vertical else .horizontal;
                 _ = dvui.spacer(@src(), o);
             },
             .separator => {
                 var o = w.options(h, ctx);
-                o.expand = if (ctx.dir == .vertical) .horizontal else .vertical;
+                if (o.rect == null) o.expand = if (ctx.dir == .vertical) .horizontal else .vertical;
                 _ = dvui.separator(@src(), o);
             },
             .text => w.drawText(h, if (n.pkind == .hole_text) n.text.items else w.tree.protoOf(h).name, ctx),
@@ -827,6 +848,10 @@ pub const Walker = struct {
                 w.clearBelow(h);
                 var o = w.options(h, ctx);
                 w.widgetStates(&o, n, ctx.tokens);
+                // CSS M2: `accent-color` fills the checked box.
+                if (v) if (resolve(n.style.accent, ctx.tokens)) |c| {
+                    o.color_fill = .{ .color = c };
+                };
                 if (dvui.checkbox(@src(), &v, label, o)) w.push(h, "change", if (v) "true" else "false");
             },
             .text_input, .text_area => w.walkEntry(h, ctx),
@@ -869,6 +894,8 @@ pub const Walker = struct {
             if (fresh and n.style.autofocus) dvui.focusWidget(t.id, null, null);
             windows.cursor(n, t.rect);
         }
+        // CSS M3: a placed leaf's DVUI min size (its measure next layout).
+        place.afterNode(w, h, ctx);
     }
 
     /// `hover:`/`pressed:` colors of a DVUI widget (checkbox, slider, select): its own
@@ -920,12 +947,17 @@ pub const Walker = struct {
         w.widgetStates(&o, n, ctx.tokens);
         var bw: dvui.ButtonWidget = undefined;
         const own = ownDisabled(n);
+        // CSS M3: the button's content laid out by Taffy (placed, or a root of its own).
+        const pm = place.container(w, h, ctx);
+        if (pm == .root) place.beginRoot(w, h, &o);
         bw.init(@src(), .{ .grayed = n.flags.disabled and !own }, o);
+        if (pm == .root) place.layoutRoot(w, h, bw.data());
         bw.processEvents();
         // Batch 2A: a change of hover is a `hover` record (`on_hover` on a button).
         if (bw.hovered() != n.flags.hovered) {
             n.flags.hovered = bw.hovered();
             if (w.tree.handlerOf(h, "hover") != null) w.push(h, "hover", if (n.flags.hovered) "true" else "false");
+            w.styler.hoverChanged(h); // CSS M2: `group-hover:`
         }
         const d = bw.data();
         const focus = bw.focused() and !own;
@@ -943,7 +975,7 @@ pub const Walker = struct {
             const st = stateOf(s, bw.hovered(), focus, bw.pressed(), false, ctx.tokens);
             if (st.radius) |r| d.options.corners = .all(r);
             if (st.shadow) |sh| if (resolve(sh.color, ctx.tokens)) |c| {
-                d.options.box_shadow = .{ .color = c, .offset = .{ .x = sh.x, .y = sh.y }, .fade = sh.blur, .alpha = 1 };
+                d.options.box_shadow = .{ .color = c, .offset = .{ .x = sh.x, .y = sh.y }, .fade = sh.blur, .alpha = 1, .shrink = -sh.spread };
             };
         }
         // Widgets 3: the colors of the state in effect through `transition`.
@@ -958,7 +990,7 @@ pub const Walker = struct {
         var cc = childCtx(n, ctx, .horizontal, null);
         cc.align_items = .center;
         if (bw.style().color_text) |ct| cc.fg = ct.toColor();
-        w.walkSeq(h, cc);
+        if (pm != .dvui) place.walkKids(w, h, cc) else w.walkSeq(h, cc);
         bw.drawFocus();
         const clicked = bw.clicked();
         bw.deinit();
@@ -975,6 +1007,10 @@ pub const Walker = struct {
         w.w3.defer_blend = true;
         var o = w.options(h, ctx);
         w.w3.defer_blend = false;
+        // CSS M3: a window with `layout: css` (or SHP_LAYOUT=css) is laid out by Taffy.
+        const prev_css = if (n.kind == .window) place.enterWindow(w, h) else w.place.css;
+        defer w.place.css = prev_css;
+        const pm = place.container(w, h, ctx);
         if (n.kind == .window) {
             o.expand = .both;
             o.gravity_x = null;
@@ -985,7 +1021,7 @@ pub const Walker = struct {
         // Widgets 3: `transition` from what was drawn to this state's colors.
         widgets3.blendOptions(w, h, &o);
         const clickable = w.tree.handlerOf(h, "click") != null;
-        const tracked = clickable or hasStates(s) or w.tree.handlerOf(h, "hover") != null;
+        const tracked = clickable or hasStates(s) or w.tree.handlerOf(h, "hover") != null or w.styler.tracksHover(h);
         // CSS M1: `flex-direction` (a row styled as a column, and back).
         const dir: dvui.enums.Direction = if (s.flex_dir) |fd| (if (fd == .row) .horizontal else .vertical) else if (n.kind == .row) .horizontal else .vertical;
         var cc = childCtx(n, ctx, dir, st.fg);
@@ -996,7 +1032,15 @@ pub const Walker = struct {
         const flow_lines = n.kind == .flow and (s.justify == .end or s.justify == .between or s.justify == .evenly);
         var cw: union(enum) { box: dvui.BoxWidget, flex: dvui.FlexBoxWidget, over: dvui.OverlayWidget } = undefined;
         var wd: *dvui.WidgetData = undefined;
-        switch (n.kind) {
+        if (pm == .root) place.beginRoot(w, h, &o);
+        if (pm != .dvui) {
+            // Children at their rects: a plain box for every kind.
+            cw = .{ .box = undefined };
+            cw.box.init(@src(), .{ .dir = dir }, o);
+            cw.box.drawBackground();
+            wd = cw.box.data();
+            if (pm == .root) place.layoutRoot(w, h, wd);
+        } else switch (n.kind) {
             .flow => if (flow_lines) {
                 // Widgets 3: lines measured by the host (`widgets3.flowJustify`).
                 cw = .{ .box = undefined };
@@ -1032,7 +1076,7 @@ pub const Walker = struct {
         }
         const saved = w.saw_focus;
         w.saw_focus = false;
-        switch (n.kind) {
+        if (pm != .dvui) place.walkKids(w, h, cc) else switch (n.kind) {
             .flow => if (flow_lines) widgets3.flowJustify(w, h, cc) else w.walkPlain(h, cc),
             .stack => w.walkPlain(h, cc),
             .grid => if (s.col_sizes != null or s.justify == .center or s.justify == .end) widgets.gridCols(w, h, cc) else w.walkGrid(h, cc),
@@ -1050,6 +1094,7 @@ pub const Walker = struct {
             if (hovered != nn.flags.hovered) {
                 nn.flags.hovered = hovered;
                 w.push(h, "hover", if (hovered) "true" else "false");
+                w.styler.hoverChanged(h); // CSS M2: `group-hover:`
                 dvui.refresh(null, @src(), wd.id);
             }
             if (pressed != nn.flags.pressed) {

@@ -1,7 +1,8 @@
 # Styling the desktop with CSS and Tailwind: architecture and plan
 
-Status: design record, 2026-11-20 (HEAD 59a59b9), revised after the user's decisions. Nothing here is
-scheduled yet.
+Status: design record, 2026-11-20 (HEAD 59a59b9), revised after the user's decisions. Implemented
+since: M1 (DESIGN.md "CSS M1: engine core") and M2 (DESIGN.md "CSS M2: Tailwind"; the build flow
+is in docs/desktop/COOKBOOK.md, "Styling with Tailwind").
 
 The question (the user's words): "Currently the styling options are basically proprietary Dvui styling
 options. What if we wanted a desktop experience styled using CSS? ... Styling with CSS is not uncommon for

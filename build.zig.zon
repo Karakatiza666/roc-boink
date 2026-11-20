@@ -16,6 +16,10 @@
         .tls_records = .{
             .path = "zig/tls-records",
         },
+        // CSS M3: the Zig port of Taffy (block, flexbox, grid layout), zig/taffy/README.md.
+        .taffy = .{
+            .path = "zig/taffy",
+        },
     },
     .paths = .{
         "build.zig",

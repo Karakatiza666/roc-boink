@@ -246,6 +246,8 @@ fn popover(w: *Walker, h: u32, ctx: Ctx) void {
     look.margin = .{};
     look.gravity_x = null;
     look.gravity_y = null;
+    // CSS M3: the box floats; the anchor's rect (when Taffy placed it) is not its.
+    look.rect = null;
     look.tag = tagName(w, body);
     look.data_out = null;
     look.id_extra = body;
@@ -366,7 +368,7 @@ fn menu(w: *Walker, h: u32, ctx: Ctx) void {
     const n = w.tree.node(h);
     var o = w.options(h, ctx);
     const in_bar = n.parent != NONE and w.tree.node(n.parent).kind == .menu_bar;
-    if (!in_bar) o.expand = .horizontal;
+    if (!in_bar and o.rect == null) o.expand = .horizontal;
     if (n.flags.disabled) o.tab_index = 0;
     if (dvui.menuItemLabel(@src(), n.style.title orelse "", .{ .submenu = true }, o)) |r| {
         var fw = dvui.floatingMenu(@src(), .{ .from = r }, .{ .id_extra = h });
@@ -382,7 +384,7 @@ fn menuItem(w: *Walker, h: u32, ctx: Ctx) void {
     const n = w.tree.node(h);
     var o = w.options(h, ctx);
     const in_bar = n.parent != NONE and w.tree.node(n.parent).kind == .menu_bar;
-    if (!in_bar and o.expand == null) o.expand = .horizontal;
+    if (!in_bar and o.expand == null and o.rect == null) o.expand = .horizontal;
     var mi = dvui.menuItem(@src(), .{}, o);
     const active = mi.activeRect() != null;
     var row: dvui.BoxWidget = undefined;
@@ -480,7 +482,7 @@ fn split(w: *Walker, h: u32, ctx: Ctx) void {
     var ratio = slot.*;
     const before = ratio;
     var o = w.options(h, ctx);
-    if (n.style.width == .fit and n.style.height == .fit and o.expand == null) o.expand = .both;
+    if (n.style.width == .fit and n.style.height == .fit and o.expand == null and o.rect == null) o.expand = .both;
     const dir: dvui.enums.Direction = if (n.style.axis == .y) .vertical else .horizontal;
     var p = dvui.paned(@src(), .{ .direction = dir, .collapsed_size = 0, .split_ratio = &ratio, .handle_size = 4, .handle_margin = 2 }, o);
     const first = childOf(w, h, null);
@@ -553,7 +555,7 @@ fn radioGroup(w: *Walker, h: u32, ctx: Ctx) void {
 fn progress(w: *Walker, h: u32, ctx: Ctx) void {
     const n = w.tree.node(h);
     var o = w.options(h, ctx);
-    if (n.style.width == .fit and o.expand == null) o.expand = .horizontal;
+    if (n.style.width == .fit and o.expand == null and o.rect == null) o.expand = .horizontal;
     var col: ?dvui.Color = null;
     if (Walker.resolve(n.style.fg, ctx.tokens)) |c| col = c;
     dvui.progress(@src(), .{ .percent = n.style.fraction, .color = col }, o);
@@ -1112,7 +1114,7 @@ fn table(w: *Walker, h: u32, ctx: Ctx) void {
     const n = w.tree.node(h);
     var o = w.options(h, ctx);
     // A table is as wide as its parent unless sized (and as tall, unless sized).
-    if (n.style.width == .fit) o.expand = if (n.style.height == .fit or o.expand == .vertical or o.expand == .both) .both else .horizontal;
+    if (n.style.width == .fit and o.rect == null) o.expand = if (n.style.height == .fit or o.expand == .vertical or o.expand == .both) .both else .horizontal;
     var b: dvui.BoxWidget = undefined;
     b.init(@src(), .{ .dir = .vertical }, o);
     b.drawBackground();

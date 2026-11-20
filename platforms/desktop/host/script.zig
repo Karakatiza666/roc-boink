@@ -62,6 +62,8 @@
 //!                                  resolved explicit colors, border, radius, padding, font, shadow, alpha
 //!     expect restyled N            (DVUI) nodes whose style facts changed in the last step
 //!     expect restyles N            (DVUI, CSS M1) elements the cascade restyled in the last step
+//!     expect layouts N             (DVUI, CSS M3) Taffy root layouts that ran in the last step
+//!                                  (`layouts_max N`: at most N); no check without a CSS window
 //!     cascade SEL [@n]             (DVUI, CSS M1) print the node's cascade: winners and sources
 //!     expect themes N              (DVUI) DVUI themes built from window tokens so far
 //!     scheme light|dark            (DVUI) the system color scheme changes (`theme_auto`, batch 2B;
@@ -866,6 +868,10 @@ const Dv = if (!use_dvui) struct {
             print("css: {d} restyles, {d} cascades, {d} shared, {d} selector tests\n", .{ cs.restyles, cs.cascades, cs.shared, cs.tests });
             std.debug.print("css: {d:.3} ms in the cascade\n", .{@as(f64, @floatFromInt(cs.ns)) / 1e6});
         }
+        // CSS M3: the Taffy layout's work (on stderr: timing).
+        if (walk.place.stats(&walker)) |ls| std.debug.print("layout: {d} runs, {d} nodes laid out, {d} measures, {d:.3} ms in all, {d:.1} us per run, {d:.1} us at most in a frame\n", .{
+            ls.runs, ls.nodes, ls.measures, @as(f64, @floatFromInt(ls.ns)) / 1e6, @as(f64, @floatFromInt(ls.ns)) / 1e3 / @as(f64, @floatFromInt(@max(ls.runs, 1))), @as(f64, @floatFromInt(ls.frame_max_ns)) / 1e3,
+        });
         freeSnap();
         _ = window.end(.{}) catch {};
         window.deinit();
@@ -986,9 +992,18 @@ const Dv = if (!use_dvui) struct {
     /// Compare `got` with the golden file `name` (next to the script), or write it
     /// when SHP_GOLDEN_WRITE is set.
     fn golden(r: *Run, name: []const u8, got: []const u8) void {
-        const path = std.fmt.allocPrint(gpa, "{s}/{s}", .{ r.dir, name }) catch roc.guard.fatal("out of memory");
+        // CSS M3: under SHP_LAYOUT=css the rect goldens are the Taffy layout's, in a `css/`
+        // directory next to the DVUI ones (`../goldens/x.rects` -> `../goldens/css/x.rects`).
+        const css_rects = walker.place.default == .css and std.mem.endsWith(u8, name, ".rects");
+        const cut = if (std.mem.lastIndexOfScalar(u8, name, '/')) |i| i + 1 else 0;
+        const path = if (css_rects)
+            std.fmt.allocPrint(gpa, "{s}/{s}css/{s}", .{ r.dir, name[0..cut], name[cut..] }) catch roc.guard.fatal("out of memory")
+        else
+            std.fmt.allocPrint(gpa, "{s}/{s}", .{ r.dir, name }) catch roc.guard.fatal("out of memory");
         defer gpa.free(path);
-        if (std.c.getenv("SHP_GOLDEN_WRITE") != null) {
+        // Under SHP_LAYOUT=css only the css/ rect goldens are written (the style goldens
+        // are the DVUI layout's and must not change).
+        if (std.c.getenv("SHP_GOLDEN_WRITE") != null and (walker.place.default != .css or css_rects)) {
             const z = gpa.dupeSentinel(u8, path, 0) catch roc.guard.fatal("out of memory");
             defer gpa.free(z);
             const rc = linux.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
@@ -1116,10 +1131,13 @@ const Dv = if (!use_dvui) struct {
 
     /// CSS M1: the styler's restyle count at the start of the step (`expect restyles`).
     var restyles_at: u64 = 0;
+    /// CSS M3: Taffy layouts run at the start of the step (`expect layouts`).
+    var layouts_at: u64 = 0;
 
     fn begin(r: *Run) void {
         snapshot();
         restyles_at = walker.styler.stats.restyles;
+        layouts_at = if (walk.place.stats(&walker)) |st| st.runs else 0;
         walker.clearLog();
         r.tree.ops = 0;
     }
@@ -1319,6 +1337,18 @@ const Dv = if (!use_dvui) struct {
             };
             const got = walker.styler.stats.restyles - restyles_at;
             if (got != want) r.fail("expect restyles: want {d}, got {d}", .{ want, got });
+            return true;
+        }
+        // CSS M3: `expect layouts N` / `expect layouts_max N`: Taffy root layouts that laid
+        // something out in the last step (0 on a paint-only change; any N without Taffy).
+        if ((eq(u8, what, "layouts") or eq(u8, what, "layouts_max")) and w.len == 2) {
+            const want = std.fmt.parseInt(u64, w[1], 10) catch {
+                r.fail("usage: expect layouts N", .{});
+                return true;
+            };
+            const st = walk.place.stats(&walker) orelse return true;
+            const got = st.runs - layouts_at;
+            if (if (eq(u8, what, "layouts")) got != want else got > want) r.fail("expect {s}: want {d}, got {d}", .{ what, want, got });
             return true;
         }
         if (eq(u8, what, "restyled") and w.len == 2) {
@@ -1753,6 +1783,8 @@ const Dv = if (!use_dvui) struct {
                 bench_ns = 0;
                 bench_max = 0;
                 bench_frames = 0;
+                const lay0 = walk.place.stats(&walker);
+                layouts_at = if (lay0) |st| st.runs else 0;
                 for (0..n) |_| {
                     dvui.refresh(null, @src(), null);
                     _ = dvui.testing.step(timedFrame) catch |e| {
@@ -1763,6 +1795,11 @@ const Dv = if (!use_dvui) struct {
                 settle(r);
                 const avg = if (bench_frames > 0) bench_ns / bench_frames else 0;
                 print("bench: {d} frames, walk + dispatch {d} us on average, {d} us at most ({s})\n", .{ bench_frames, avg / 1000, bench_max / 1000, @tagName(@import("builtin").mode) });
+                // CSS M3: the Taffy layout's share in these frames.
+                if (walk.place.stats(&walker)) |st| if (lay0) |s0| {
+                    const ns = st.ns - s0.ns;
+                    print("layout: {d} runs, {d} nodes laid out, {d} measures, {d:.3} ms in all, {d:.1} us per frame\n", .{ st.runs - s0.runs, st.nodes - s0.nodes, st.measures - s0.measures, @as(f64, @floatFromInt(ns)) / 1e6, @as(f64, @floatFromInt(ns)) / 1e3 / @as(f64, @floatFromInt(@max(bench_frames, 1))) });
+                };
                 return true;
             }
             return false;

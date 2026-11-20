@@ -1,0 +1,21 @@
+n2 window#main 0.0 0.0 480.0 360.0
+n3 column#page 0.0 0.0 480.0 360.0
+n4 row 8.0 8.0 169.0 28.0
+n5 button#open_prefs 8.0 8.0 93.0 28.0
+n6 text "Preferences" 14.0 14.0 81.0 16.0
+n7 label#closes 109.0 14.0 60.0 16.0
+n9 label#echo 177.0 14.0 0.0 16.0
+n11 label#al_left 8.0 42.0 300.0 16.0
+n13 label#al_center 8.0 64.0 300.0 16.0
+n15 label#al_right 8.0 86.0 300.0 16.0
+n17 label#mono 8.0 108.0 201.0 16.0
+n19 label#serif 8.0 130.0 157.0 16.0
+n21 row 8.0 152.0 209.0 16.0
+n22 label#hack 8.0 152.0 32.0 16.0
+n24 label#hack_bold 48.0 152.0 72.0 16.0
+n26 label#hack_italic 128.0 152.0 89.0 16.0
+n28 row 8.0 174.0 261.0 28.0
+n29 label#hover_role 8.0 174.0 105.0 24.0
+n31 label#press_role 121.0 174.0 98.0 24.0
+n33 button#quit 227.0 174.0 42.0 28.0
+n34 text "Quit" 233.0 180.0 30.0 16.0

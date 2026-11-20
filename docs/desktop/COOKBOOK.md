@@ -11,6 +11,7 @@ Recipes for desktop apps. Each one is a complete app that type-checks against th
 | [A WebSocket with reconnect and backoff](#a-websocket-with-reconnect-and-backoff) | `chat.roc`, `ticker.roc` |
 | [A CLI tool: stdin to HTTP to stdout](#a-cli-tool-stdin-to-http-to-stdout) | `lines.roc`, `stdio.roc` |
 | [Styling with CSS: `class`, `style`, `stylesheet`](#styling-with-css-class-style-stylesheet) | `tests/desktop/apps/todos_css.roc` |
+| [Styling with Tailwind](#styling-with-tailwind) | `tailwind/todos.roc` |
 | [Styling: `Style`, `styled`, themes (typed props, deprecated)](#styling-style-styled-themes) | `todos.roc`, `signup.roc` |
 | [Components with lenses: `focus`, `each`, filtered lists](#components-with-lenses-focus-each-filtered-lists) | `todos.roc`, `tests/desktop/apps/lists.roc` |
 | [Shared state](#shared-state) | `ticker.roc` |
@@ -684,6 +685,59 @@ item = Dvui.row([Dvui.class("todo")], [Dvui.checkbox([Dvui.checked_of(|t| t.done
 - **Supported**: `@media` (width, height, `prefers-color-scheme`, `prefers-reduced-motion`, range syntax), `@layer`, `@supports`, `@property`, nesting, custom properties with `var()`, `calc()`/`min()`/`max()`/`clamp()`, and colours as hex, named, `rgb`/`hsl`/`hwb`, `oklab`/`oklch`. The paint properties are background, color, border, radius, box-shadow (the first shadow), opacity, font, text-align, text-decoration and `visibility`. Box and flex properties go to today's layout: padding, gap, width, height, min/max, `display: none`/flex/grid, `flex-direction`, `flex: 1`, align and justify. Under `:hover` and the other state pseudo-classes, the paint changes are sampled: a hover runs no restyle.
 - **Check lines** (on stderr, and checked by test scripts) fire only when unsupported CSS wins on a node, such as `letter-spacing` or a per-side border, or when a Tailwind-like class (`p-4`, `hover:bg-x`) appears in no stylesheet. Each fires once. Plain hook classes such as `todo` never do.
 - **Debugging**: the script command `cascade SEL` prints a node's winning declarations with `sheet:line:col`, which is the devtools Computed pane.
+
+## Styling with Tailwind
+
+Tailwind v4's classes work through the same CSS engine as any stylesheet (docs/gpu/styling-css.md, milestone M2): Tailwind's own CLI turns the classes in your `.roc` files into a plain CSS file, the app compiles that file in, and the host parses and cascades it like the CSS above. Nothing in the host knows about Tailwind. The example is `examples/desktop/tailwind/` (`todos.roc`, `app.css`, the generated `tw.css`, and `todos.html`, the same classes on a web page).
+
+**1. The Tailwind input**, `app.css` next to the app:
+
+```css
+@import "tailwindcss" source(none);
+@import "../../../packages/dvui/shpadoinkle.css";   /* the theme bridge */
+@source "./";                                       /* scan this directory's .roc files */
+@custom-variant dark (&:where(.dark, .dark *));     /* optional: `dark:` from a class */
+```
+
+`shpadoinkle.css` (in `packages/dvui/`) maps Tailwind colours to the window theme's roles, which the host writes on every window as `--shp-*` variables: `bg-surface`, `bg-surface-subtle`, `text-text`, `text-muted`, `border-border`, `ring-focus`, `bg-primary`, `text-on-primary`, `bg-primary-weak`, `hover:bg-primary-hover`, `text-danger`, and the rest (the file lists them). They follow `theme`, `theme_of` and `theme_auto` with no rebuild. Opacity modifiers work on them too (`bg-primary/10`). Tailwind's own palette (`bg-slate-50`, `text-red-600`) is there as well. The preset also sets the browser's default text size (16px), so `text-sm` is 14px next to 16px text, as on the web.
+
+**2. Generate `tw.css`** with the pinned Tailwind CLI (v4.3.5, MIT, one executable, no Node). In this checkout, `scripts/tailwind.sh` downloads it on first use into `tools/tailwind/` and checks its SHA-256:
+
+```sh
+scripts/tailwind.sh -i examples/desktop/tailwind/app.css -o examples/desktop/tailwind/tw.css
+zig build tailwind          # the same for every Tailwind example
+zig build tailwind-check    # fails when a checked-in tw.css is stale
+```
+
+`roc build` has no pre-build hook, so run the CLI before `roc build` (a Makefile line, or by hand after a class change). The release SDK ships the same script as `scripts/tailwind.sh`. Only apps that use Tailwind need it, and the generated CSS is checked in, so a plain `roc build` needs nothing extra.
+
+**3. Compile it in and use the classes** (excerpt of `examples/desktop/tailwind/todos.roc`):
+
+```roc
+import "tw.css" as tw : Str
+
+view =
+	Dvui.window([Dvui.stylesheet(tw), Dvui.class_of(|m| if (m.dark) "dark" else ""), Dvui.theme_of(..)], [
+		Dvui.column([Dvui.class("flex flex-col flex-1 p-4 gap-2 bg-surface")], [
+			Dvui.button([Dvui.class("px-3 py-1 rounded-md bg-primary text-on-primary font-bold shadow-sm hover:bg-primary-hover")], [Dvui.text("Theme")]),
+			# A literal `if` choosing between whole class strings: the scanner sees both.
+			Dvui.label([Dvui.class_of(|t| if (t.done) "flex-1 line-through text-muted" else "flex-1 text-text")], [Dvui.text_of(|t| t.title)]),
+		]),
+	])
+```
+
+**The dev loop** (hot reload, no restart, the model survives): run Tailwind in watch mode, and have the app follow the file in dev runs.
+
+```sh
+scripts/tailwind.sh -i examples/desktop/tailwind/app.css -o examples/desktop/tailwind/tw.css --watch &
+./todos --live-css=examples/desktop/tailwind/tw.css
+```
+
+The app keeps the sheet in its model (`Dvui.stylesheet_of(|m| m.css)`, the compiled-in `tw` by default) and a task follows the file: `Dvui.task_of(|m| m.live_css, live_css!)`, where `live_css!` calls `File.follow_text!(io, path, |css, c| { c.write!(|m| { ..m, css }); Ok({}) })`. Every save of a `.roc` file makes Tailwind rewrite `tw.css`, and the window restyles: a parse and a cascade of the window, about a millisecond.
+
+**Dynamic classes.** Tailwind finds classes by scanning the source text, so it only sees whole class names. `"bg-${color}-500"` is never seen and gets no CSS. Write every name in full (a literal `if` or `match` that picks between complete strings), or list the family in `app.css`: `@source inline("bg-{red,green,amber}-500");` (brace expansion works). A class that looks like a Tailwind utility (`p-4`, `hover:bg-x`, anything with `:` or `[`) and is in no stylesheet of its window is a check line (`class "bg-teal-450" on <row#n12> is in no stylesheet`), so a missed name shows up in every test run. Plain hook classes (`todo`, `group`, `dark`) never do.
+
+**What works, and what is reported.** Tailwind's output needs `@layer`, `@property` initial values, nesting, `@supports`, range media (`md:`, `max-md:`), `:where`/`:is`/`:not`, oklch and `color-mix()`, logical properties and `calc(infinity * 1px)`: all are in the engine. Utilities for spacing, sizes, flex, text, colours (the palette, opacity modifiers, arbitrary values), borders, radii, opacity, shadows, rings, `transition-*`, `cursor-*`, `hover:`, `active:`, `focus:`, `disabled:`, `checked:`, `group-hover:`, `peer-checked:`, `dark:`, breakpoints and `accent-*` (the checked colour of a checkbox) map to the widgets. Check lines name what the desktop cannot draw yet, once each, when it wins on a node: font weights other than 400 and 700, `tracking-*`, `uppercase`, transforms, gradients, `backdrop-*`, `animate-*`, `line-clamp-*`, dashed borders, per-side borders (`border-b-2`, `divide-y`), shadow layers of different colours (a ring next to a shadow) and, until the layout milestone, margins, insets and `absolute`. A checkbox, slider or toggle keeps its own look, as an `<input>` does in a browser: `bg-*` and `border-*` do not apply to it, `accent-*` does. `::placeholder` and `::selection` styles match nothing yet.
 
 ## Styling: `Style`, `styled`, themes
 

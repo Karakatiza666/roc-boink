@@ -75,6 +75,9 @@ pub const Sheet = struct {
     /// A selector uses `:has()` (matches nothing before M4: a check line per rule).
     has: bool = false,
     other_states: bool = false,
+    /// CSS M2: `:hover` in a non-subject compound (`group-hover:`, `peer-hover:`): a
+    /// hover change restyles more than the node.
+    other_hover: bool = false,
     /// Check lines from parsing, one per line.
     checks: std.ArrayList(u8) = .empty,
 
@@ -317,6 +320,9 @@ const Parser = struct {
         // Without `var()`, a value that cannot parse is dropped now (CSS: invalid at
         // parse time). With `var()`, it is checked at computed-value time.
         if (!custom and !values.hasVar(val) and props.wide(val) == null and !parsesAtAll(p.a(), target, val)) {
+            // A vendor-prefixed value (`display: -webkit-box`, next to the standard one in
+            // Tailwind's `line-clamp-*`) is dropped silently, as browsers that lack it do.
+            if (vendorValue(val)) return;
             p.bad(t, "bad value");
             return;
         }
@@ -514,6 +520,13 @@ fn dotted(a: std.mem.Allocator, t: []const Token) ![]const u8 {
     return out.items;
 }
 
+fn vendorValue(v: []const Token) bool {
+    for (v) |x| if ((x.kind == .ident or x.kind == .function) and x.text.len > 1 and x.text[0] == '-' and x.text[1] != '-') {
+        for ([_][]const u8{ "-webkit-", "-moz-", "-ms-", "-o-" }) |pre| if (std.ascii.startsWithIgnoreCase(x.text, pre)) return true;
+    };
+    return false;
+}
+
 /// Whether a declaration value parses at all for its property (with a default context).
 fn parsesAtAll(a: std.mem.Allocator, target: props.Target, v: []const Token) bool {
     return switch (target) {
@@ -592,6 +605,7 @@ fn noteSimples(s: *Sheet, cx: sel.Complex) Error!void {
             },
             .state => |st| if (!subject or !st.sampled()) {
                 s.other_states = true;
+                if (!subject and st == .hover) s.other_hover = true;
             },
             .has => s.has = true,
             .is, .where, .not => |l| for (l.*) |ic| {
@@ -600,6 +614,7 @@ fn noteSimples(s: *Sheet, cx: sel.Complex) Error!void {
                     // A state inside an ancestor's `:is()` is another element's state.
                     for (ic.compounds) |icp| for (icp.simples) |y| if (y == .state) {
                         s.other_states = true;
+                        if (y.state == .hover) s.other_hover = true;
                     };
                 }
             },
@@ -724,16 +739,17 @@ test "sheet: rules, nesting, layers, media, supports, recovery, @property" {
     try tt.expectEqual(@as(u16, 2), s.layer_rank.items[2]);
     var by: std.ArrayList(u8) = .empty;
     defer by.deinit(tt.allocator);
-    // Rules: .a, .p-4, row, .card, .card:hover, .card > label, .card@media, .ok, .d:hover, .w-1/2.
-    try tt.expectEqual(@as(usize, 10), s.rules.items.len);
+    // Rules: .a, .p-4, row, .card, .card:hover, .card > label, .card@media, .mix (CSS M2:
+    // color-mix() is supported), .ok, .d:hover, .w-1/2.
+    try tt.expectEqual(@as(usize, 11), s.rules.items.len);
     try tt.expect(s.by_class.get("w-1/2") != null);
-    try tt.expect(s.rules.items[9].decls[0].important);
-    try tt.expect(s.by_class.get("mix") == null);
+    try tt.expect(s.rules.items[10].decls[0].important);
+    try tt.expect(s.by_class.get("mix") != null);
     try tt.expect(s.by_class.get("ok") != null);
     try tt.expectEqual(@as(usize, 1), s.registered.items.len);
     try tt.expect(!s.registered.items[0].inherits);
     // The nested media rule: media index > 0, two-level media stack for `.d:hover`.
     try tt.expect(s.rules.items[6].media != 0);
-    try tt.expectEqual(@as(usize, 2), s.media.items[s.rules.items[8].media].len);
+    try tt.expectEqual(@as(usize, 2), s.media.items[s.rules.items[9].media].len);
     try tt.expect(s.nonsubject_classes.get("card") != null);
 }

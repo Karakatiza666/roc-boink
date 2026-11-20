@@ -1,0 +1,53 @@
+n1 window 0.0 0.0 640.0 480.0
+n2 column#page 0.0 0.0 640.0 480.0
+n3 row#nav 4.0 4.0 331.0 20.0
+n4 button#go_column 4.0 4.0 59.0 20.0
+n5 text "column" 8.0 6.0 51.0 16.0
+n6 button#go_row 65.0 4.0 33.0 20.0
+n7 text "row" 69.0 6.0 25.0 16.0
+n8 button#go_flow 100.0 4.0 36.0 20.0
+n9 text "flow" 104.0 6.0 28.0 16.0
+n10 button#go_stack 138.0 4.0 44.0 20.0
+n11 text "stack" 142.0 6.0 36.0 16.0
+n12 button#go_grid 184.0 4.0 36.0 20.0
+n13 text "grid" 188.0 6.0 28.0 16.0
+n14 button#go_text 222.0 4.0 35.0 20.0
+n15 text "text" 226.0 6.0 27.0 16.0
+n16 button#go_style 259.0 4.0 40.0 20.0
+n17 text "style" 263.0 6.0 32.0 16.0
+n18 button#go_bad 301.0 4.0 34.0 20.0
+n19 text "bad" 305.0 6.0 26.0 16.0
+n20 separator 4.0 28.0 632.0 1.0
+n47 column#rows 4.0 33.0 632.0 194.0
+n48 row#j_start 4.0 33.0 400.0 14.0
+n49 label#j_start_1 4.0 33.0 40.0 14.0
+n51 label#j_start_2 48.0 33.0 60.0 14.0
+n53 label#j_start_3 112.0 33.0 40.0 14.0
+n55 row#j_center 4.0 51.0 400.0 14.0
+n56 label#j_center_1 130.0 51.0 40.0 14.0
+n58 label#j_center_2 174.0 51.0 60.0 14.0
+n60 label#j_center_3 238.0 51.0 40.0 14.0
+n62 row#j_end 4.0 69.0 400.0 14.0
+n63 label#j_end_1 256.0 69.0 40.0 14.0
+n65 label#j_end_2 300.0 69.0 60.0 14.0
+n67 label#j_end_3 364.0 69.0 40.0 14.0
+n69 row#j_between 4.0 87.0 400.0 14.0
+n70 label#j_between_1 4.0 87.0 40.0 14.0
+n72 label#j_between_2 174.0 87.0 60.0 14.0
+n74 label#j_between_3 364.0 87.0 40.0 14.0
+n76 row#j_evenly 4.0 105.0 400.0 14.0
+n77 label#j_evenly_1 67.0 105.0 40.0 14.0
+n79 label#j_evenly_2 174.0 105.0 60.0 14.0
+n81 label#j_evenly_3 301.0 105.0 40.0 14.0
+n83 row#eq 4.0 123.0 400.0 16.0
+n84 label#e1 4.0 123.0 127.0 16.0
+n86 label#e2 141.0 123.0 126.0 16.0
+n88 label#e3 277.0 123.0 127.0 16.0
+n90 row#fillchild 4.0 143.0 400.0 40.0
+n91 label#f1 4.0 143.0 50.0 16.0
+n93 label#f2 58.0 143.0 292.0 40.0
+n95 label#f3 354.0 143.0 50.0 16.0
+n97 row#aligned 4.0 187.0 94.0 40.0
+n98 label#a1 4.0 217.0 30.0 10.0
+n100 label#a2 38.0 197.0 30.0 30.0
+n102 label#a3 72.0 199.0 26.0 16.0

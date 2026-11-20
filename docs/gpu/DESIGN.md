@@ -4213,3 +4213,205 @@ Idle CPU in a real window with the engine on (`todos-css` in `desktop-test-windo
 - Child OS windows use the main window's media.
 - When a typed prop and inline CSS set parts of the same group on one node, the CSS group
   applies as a whole at its rank.
+
+### CSS M2: Tailwind
+
+Milestone M2 of docs/gpu/styling-css.md: Tailwind v4 through the general CSS path.
+Tailwind's own CLI makes plain CSS, the app compiles it in, and the M1 engine parses and
+cascades it like any sheet. Nothing in the host names Tailwind except the unknown-class
+check (`tailwindLike`, M1).
+
+**Pipeline.**
+- `app.css` next to the app: `@import "tailwindcss" source(none)`, the preset
+  `packages/dvui/shpadoinkle.css`, `@source "./"`, optionally
+  `@custom-variant dark (&:where(.dark, .dark *))`.
+- `scripts/tailwind.sh -i app.css -o tw.css`: the pinned standalone CLI (v4.3.5, MIT, one
+  binary, no Node). It is downloaded on first use into `tools/tailwind/4.3.5/`, for
+  linux x64/arm64 (glibc or musl), macOS x64/arm64 or Windows x64, and its SHA-256 is
+  checked against the release's `sha256sums.txt`.
+- The app: `import "tw.css" as tw : Str` and `Dvui.stylesheet(tw)`. The generated
+  `tw.css` is checked in, so `roc build` and every other step need no Tailwind.
+- `zig build tailwind` regenerates every `tw.css` in `tailwind_apps` (build.zig), and
+  `zig build tailwind-check` fails on a stale one. `roc build` has no pre-build hook:
+  SDK users run `scripts/tailwind.sh` (shipped in the SDK with the preset and
+  `examples/tailwind/`).
+- The dev loop: `tailwindcss --watch` plus `File.follow_text!` (new: the text now and
+  after every change) into the model behind `Dvui.stylesheet_of`.
+  `examples/desktop/tailwind/todos.roc --live-css=FILE` does this: no restart, and the
+  model survives.
+
+**Theme bridge.** `shpadoinkle.css` is an `@theme` block: `--color-<role>` (and
+`--color-on-primary`, `--color-muted`, ...) is `var(--shp-<role>)`, so `bg-primary` reaches a
+role through the general `var()` path. It also sets the browser's default 16px on `html`.
+
+**Engine additions** (`css/`; fixtures in `fixtures.txt`, 9 new cases, two on real
+Tailwind output checked in under `css/tailwind/`, included with `include FILE`):
+- `color-mix()` (CSS Color 5) in srgb, srgb-linear, xyz(-d50/-d65), lab, lch, oklab, oklch,
+  hsl and hwb. It handles the hue methods, premultiplied alpha, powerless hues, and
+  percentage normalization with an alpha multiplier. The values match Chromium.
+  `@supports (color: color-mix(...))` now holds, so Tailwind's oklab branch wins.
+- A theme role or `currentcolor` mixed with `transparent` (or with itself): Tailwind's
+  `bg-primary/10`. The role stays a draw-time token, written `primary*0.100`, and the walk
+  multiplies the alpha. `currentcolor` gets a `current_a` value. Mixing a role with another
+  colour is invalid, so it is a check line.
+- `lab()`, `lch()`, `color(srgb|srgb-linear|xyz ...)`.
+- `calc(infinity)` is clamped to 1e7 (`rounded-full`).
+- Logical border styles, `border-inline-start` and the like.
+- Vendor-prefixed values are dropped silently (`display: -webkit-box`).
+- `-webkit-line-clamp` is known and reported.
+- `box-shadow`: visible outer layers of one colour are merged (the widest layer's geometry,
+  alphas composed). Tailwind's `shadow-*` is 2 or 3 black layers, and becomes one shadow with
+  no check line. The spread is drawn (DVUI's negative `shrink`), so a ring
+  (`0 0 0 2px c`) draws. Layers of different colours (a ring next to a shadow) are a check
+  line.
+- `accent-color` is supported: it fills a checked checkbox, and inherits.
+
+**Mapping changes** (style.zig, walk.zig):
+- A CSS `font-size` is an em size. It is drawn at DVUI's cap-height size, times
+  `cap_ratio` 0.729 (Vera/DejaVu Sans; other sans faces are within 3%). A CSS `line-height`
+  is divided by `line_ratio` 1.164. Text now matches Chromium's by eye. The `css*` goldens
+  were re-baselined for this (font sizes and the rects that follow from them). The
+  `todos-*` goldens are unchanged.
+- `label` matches only `p` and `span`. With `b`, `strong` and `small` it got Tailwind's
+  preflight `bolder` and `80%` at once. `separator` no longer matches `hr`, whose preflight
+  `height: 0` hid DVUI's line.
+- A checkbox, slider, range, toggle, colour picker or progress bar ignores
+  `background-color` and `border`, as a native `<input>` does: Tailwind's preflight sets both
+  on every `input`.
+- `group-hover:`. A sheet with `:hover` in a non-subject compound (`Sheet.other_hover`)
+  changes two things:
+  - The walk tracks hover on nodes whose class such a selector names.
+  - A hover change restyles that node's subtree, or its siblings' subtrees with sibling
+    combinators.
+
+  A subject `:hover` alone is still sampled, with no restyle (`css.txt`'s
+  `expect restyles 0` holds).
+- Check lines are keyed by declaration and message, so a shorthand gives one line, not
+  one per longhand.
+
+**Tests.**
+- `zig test css/root.zig`: 71 fixtures, plus unit tests for role mixing and infinity.
+- `desktop-test-dvui`:
+  - `todos-tw` (examples/desktop/tailwind/todos.roc): styles golden, hover and
+    `group-hover`.
+  - `tailwind` (tests/desktop/tailwind/kitchen.roc): about 150 utilities. It has four
+    styles goldens (base, `peer-checked`, hover, dark), and its `checks` line lists exactly
+    the 13 check lines of the unsupported utilities.
+- `desktop-test-window`: `todos-tw` with screenshots (light, hover, dark, reloaded), idle 0
+  frames with a watch running, and hot reload: run.sh appends a rule to the followed
+  copy, and the window restyles with no restart. Then `tw-web.mjs` takes the same states
+  of `todos.html` in headless Chromium (`.tmp/screens/todos-tw-web-*.png`).
+
+**Sizes.**
+- `tw.css` for the todos: 10.1 KB (8.6 KB minified, 2.6 KB gzipped).
+- The kitchen sample: 26.9 KB.
+- The stripped todos window executable is 12.17 MB, against 12.11 MB for the typed
+  `todos` (+61 KB: the sheet, `follow_text!` and the dev-loop code).
+- The CLI: 109 MB per developer machine, never shipped.
+
+**What is reported** (a check line when it wins on a node):
+- font weights other than 400/700;
+- `tracking-*`, `uppercase`;
+- transforms, gradients, `backdrop-*`, `animate-*`, `line-clamp-*`;
+- dashed borders, per-side borders (`border-b-2`, `divide-y`);
+- shadow layers of different colours;
+- the layout approximations of M1 (margins, insets, `absolute`) until the Taffy wiring.
+
+**Deviations and limits.**
+- Layout still comes from DVUI until the Taffy wiring lands. In the comparison with
+  Chromium, the flex column's cross-axis stretch is missing: rows and the input are
+  fit-width, not full-width.
+- `::placeholder` and `::selection` match nothing (M4).
+- `:has()` is a check line (M4).
+- A text entry's padding is DVUI's.
+- `cap_ratio` is one constant for every face.
+- The checked-in `tw.css` must be regenerated after a class change. `tailwind-check` says
+  when it is stale.
+
+### CSS M3: Taffy layout
+
+Milestone M3 of docs/gpu/styling-css.md: the Zig port of Taffy (`zig/taffy`, a path
+dependency like `zig/tls-records`) lays out a window's tree; DVUI only paints and handles
+input at the rects Taffy gives. Opt-in: `Dvui.layout(Css)` on a window, or
+`SHP_LAYOUT=css` for every window without the prop (`Dvui.layout(Dvui)` keeps DVUI's).
+
+**Files.** `host/layout.zig` (no DVUI: the retained layout tree, the style mapping, Taffy's
+tree interface, the measure functions; unit tests in `desktop-test-engine`), `host/place.zig`
+(the DVUI glue: text measure with DVUI's fonts, the walk hooks), small hooks in
+`walk.zig`, `cull.zig`, `widgets.zig` (`o.rect == null` guards), `style.zig` (layout
+dirtiness, the M3 check lines), `script.zig` (`expect layouts`, the bench line, the
+`css/` goldens).
+
+**The layout tree.** One `LNode` per tree node (a slot array by handle, reset when the
+handle's generation changes; unused entries swept every 256 frames): Taffy's cache, the
+unrounded and final layouts, the mapped `taffy.Style` (rebuilt when the node is
+layout-dirty or its parent's mapping key changed), the children in flow (not display
+none, not hidden, not a child OS window, dialog or toasts), the recorded min size of a
+measured leaf, and two memos (`measureRoot`'s answer and `layoutRoot`'s box), cleared
+with the cache.
+
+**Roles.** Containers (window, column, row, flow, stack, grid, field, button, scroll,
+unknown) are Taffy nodes with children. Everything else is a leaf: text (measured exactly:
+`Font.textSize`, greedy word wrap for `wrap: Words`, the widest word as min-content; the
+height is DVUI's: line heights between lines, the last line's text height) or a DVUI
+composite (select, expander, checkbox, image, table, reorder ...: its recorded min size).
+A culled list is a leaf too (DVUI lays out its rows; `cull.zig` keeps working unchanged).
+
+**The mapping.** The typed props keep their DVUI meaning: items at the start (a button
+centres), `Fill` is `flex: 1 1 auto` on the main axis and `align-self: stretch` on the
+cross axis, `equal` is `flex: 1 1 0` with no min size, the typed gap on the main axis
+(both axes for a grid or a flow), `cols`/`col_sizes` as `repeat(n, minmax(0, 1fr))` /
+`auto` / `%` / px tracks, a stack as a 1x1 grid with the anchors as self alignment. The
+computed CSS winners override with their exact values: display, direction, wrap,
+grow/shrink/basis, align/justify (items, self, content, `space-around`, baseline),
+margins, insets, position, sizes with `calc()` (a px+% handle), min/max, aspect-ratio,
+box-sizing, overflow, gaps, grid templates (named lines, `repeat(auto-fill/fit)`),
+auto rows/columns/flow, areas and placement (`span`, names, `a / b`). A box the author's
+CSS made (`display` from a stylesheet or inline) or a child of one, in a parent that sets
+no `align-items`, stretches (CSS's `normal`): Tailwind views lay out as in a browser.
+
+**When layout runs.** `place.beginWalk` scans the tree's dirty paths once per frame:
+a layout-dirty node (mount, unmount, a typed layout prop, a restyle whose layout winners
+differ — `style.zig` marks it even when the typed style is equal, e.g. a flex-basis only),
+a font change below a container, a new scale or theme count (everything) invalidate the
+node's style and the caches up to its root. A window resize is a new root box. A measured
+leaf whose min size changed (by 0.5 px or more) invalidates and asks for one more frame. A
+clean root is two comparisons (no Taffy call): idle frames do no layout work.
+
+**Placement.** Roots: the window, and any container DVUI places (in a composite, a
+popover, a dialog, a culled list's rows). `beginRoot` gives DVUI the root's min size
+(Taffy's `compute_size`), `layoutRoot` lays it out in the border box DVUI gave it. Each
+child of a placed container gets `Options.rect` relative to the parent's content rect,
+margin 0, Taffy's padding and border, no expand, gravity or min/max. A measured leaf is
+walked in a slot box at its rect (the widget fills it with its own padding and border,
+and the box's min size is what is recorded): one extra `BoxWidget` per composite, exact
+sizes for widgets whose tag sits on an inner widget. A scroll placed by Taffy has an
+unbounded main axis (its overflow axis is `scroll`), its inner box takes the children's
+extent as min size, and its scrollbar width is the gutter DVUI drew last frame. Overlays
+(dialogs, popovers, menus, toasts) are separate roots in DVUI's floating windows.
+
+**Tests.** `desktop-test-dvui` runs every app script again with `SHP_LAYOUT=css` (both
+opts); their `.rects` goldens are under `tests/desktop/goldens/css/` (the `.styles`
+goldens are shared: the layout changes no style). `desktop-test-window` runs `run.sh`
+twice, the second time with `SHP_LAYOUT=css` (`<name>-css.txt` inputs where coordinates
+differ: tag rects have no gap margin). `tests/desktop/apps/flexgrid.roc` (a
+`Dvui.layout(Css)` window, so both modes) checks flex grow/shrink/basis, wrap, grid
+templates/areas/spans, absolute insets, percent sizes, wrapped text, 10,000 culled rows,
+no layout while idle (`expect layouts 0`) and a restyle that changes only a flex-basis.
+
+**Cost** (`--opt=speed`, this machine; `layout:` lines of the scripts): todos 19 runs,
+144 us per run, 0.28 ms at most in a frame; widgets3 62 runs, 42 us per run; extras 370
+runs, 23 us per run, 0.53 ms at most in a frame; flexgrid 5 runs, 102 us per run; the
+100k-row culled list 13 us per run, walk + dispatch 57-73 us per frame (DVUI layout
+49-63 us); idle frames 0 runs, 0 us. Idle CPU in the window suite is unchanged (0 ticks).
+
+**Not yet (M3).**
+- Not the default: typed views lay out differently in places (an `equal` row's
+  children fill their slots, a grid's text cells stretch to the column, an explicit
+  height wins over `align(Stretch)`, a `range` is its min size, not 4 px tall) and tag
+  rects lose DVUI's gap margins (window scripts with coordinates near an edge differ).
+- A composite's size comes from DVUI's min size of the last frame: one settle frame
+  after it changes.
+- Inline layout (text runs flowing around boxes), `display: contents`/`table`, `order`,
+  baseline alignment of composites, and the paint of `overflow: hidden` outside a scroll
+  are M4.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Roc side of the desktop platform (docs/gpu/DESIGN.md phase 4): `roc check` of
-# every examples/desktop/*.roc and */app.roc (a warning fails it: roc exits 2), then `roc test` of
+# every examples/desktop/*.roc, */app.roc and tailwind/todos.roc (a warning fails it: roc exits 2), then `roc test` of
 # packages/dvui, tests/unit/desktop, the platform, and every example with expects
 # (their `TestHost.tasks` expects), the typed-prop cases of tests/desktop/typing
 # (each bad_*.roc must fail with its expected message), then `roc build --target=x64glibc --opt=speed` of
@@ -23,7 +23,7 @@ run() {
   fail=1
   return 1
 }
-for src in examples/desktop/*.roc examples/desktop/*/app.roc; do
+for src in examples/desktop/*.roc examples/desktop/*/app.roc examples/desktop/tailwind/todos.roc; do
   run "$roc" check --no-cache "$src" && n=$((n + 1))
 done
 echo "desktop-check: $n examples check clean"
@@ -33,8 +33,8 @@ done
 run bash tests/desktop/typing/check.sh "$roc" && echo "desktop-check: $LAST"
 mkdir -p build/desktop-check
 n=0
-for src in examples/desktop/*.roc examples/desktop/*/app.roc; do
-  case $src in */app.roc) stem=$(basename "$(dirname "$src")");; *) stem=$(basename "$src" .roc);; esac
+for src in examples/desktop/*.roc examples/desktop/*/app.roc examples/desktop/tailwind/todos.roc; do
+  case $src in */app.roc) stem=$(basename "$(dirname "$src")");; */tailwind/todos.roc) stem=todos-tw;; *) stem=$(basename "$src" .roc);; esac
   run "$roc" build --no-cache -j1 --target=x64glibc --opt=speed "--output=build/desktop-check/$stem.a" "$src" && n=$((n + 1))
 done
 echo "desktop-check: $n examples build at --opt=speed"

@@ -2,7 +2,8 @@
 //! `var()` substitution with fallbacks and cycle detection, `calc()`/`min()`/`max()`/
 //! `clamp()`, lengths (px, rem, em, %, viewport units, absolute units), numbers, times,
 //! angles, and colors (hex, named, `rgb[a]()`, `hsl[a]()`, `hwb()`, `oklab()`,
-//! `oklch()`, `transparent`, `currentcolor`, and theme roles).
+//! `oklch()`, `transparent`, `currentcolor`, and theme roles; CSS M2: `lab()`, `lch()`,
+//! `color()`, `color-mix()` in every space, a role or `currentcolor` with an alpha).
 //!
 //! A value is parsed from the token slice of one declaration after substitution.
 //! Colors end as 8-bit sRGB (gamut clipped), or a theme role the host resolves at
@@ -211,6 +212,9 @@ fn unitPx(unit: []const u8, ctx: Ctx) ?f64 {
     return null;
 }
 
+/// What `infinity` in `calc()` becomes.
+pub const huge: f64 = 1e7;
+
 /// A typed calc operand.
 const Q = struct {
     kind: enum { num, len, time, angle },
@@ -333,6 +337,11 @@ const CalcP = struct {
                 const eq = std.ascii.eqlIgnoreCase;
                 if (eq(t.text, "pi")) return .{ .kind = .num, .v = std.math.pi };
                 if (eq(t.text, "e")) return .{ .kind = .num, .v = std.math.e };
+                // `calc(infinity * 1px)` (Tailwind's `rounded-full`): a huge finite
+                // value, so later arithmetic stays finite (CSS clamps it the same way).
+                if (eq(t.text, "infinity")) return .{ .kind = .num, .v = huge };
+                if (eq(t.text, "-infinity")) return .{ .kind = .num, .v = -huge };
+                if (eq(t.text, "nan")) return .{ .kind = .num, .v = 0 };
                 return null;
             },
             else => return null,
@@ -422,7 +431,8 @@ pub fn lengthPct(c: Comp, ctx: Ctx) ?Lp {
             const q = mathFn(c.head.text, c.args, ctx) orelse return null;
             if (q.kind == .num and q.v == 0) return Lp{};
             if (q.kind != .len) return null;
-            return .{ .px = q.v, .pct = q.pct, .has_pct = q.has_pct, .has_px = !q.has_pct or q.v != 0 };
+            const px = std.math.clamp(q.v, -huge, huge);
+            return .{ .px = px, .pct = q.pct, .has_pct = q.has_pct, .has_px = !q.has_pct or px != 0 };
         },
         else => return null,
     }
@@ -463,6 +473,9 @@ pub const Color = union(enum) {
     /// A theme role (`primary_hover`), resolved by the host at draw time.
     token: []const u8,
     current,
+    /// `currentcolor` with an alpha factor (`color-mix(in oklab, currentcolor 50%,
+    /// transparent)`), resolved with the element's `color`.
+    current_a: f64,
 };
 
 fn clamp8(x: f64) u8 {
@@ -580,64 +593,73 @@ pub fn oklabToRgb(L: f64, a: f64, b: f64) [3]f64 {
     };
 }
 
-pub fn color(c: Comp, ctx: Ctx) ?Color {
+/// A color as floats: gamma-encoded sRGB, extended (not clipped, so a mix of
+/// out-of-gamut colors stays exact until the end), and alpha.
+const F4 = [4]f64;
+
+fn hexF(v: [4]u8) F4 {
+    return .{ @as(f64, @floatFromInt(v[0])) / 255, @as(f64, @floatFromInt(v[1])) / 255, @as(f64, @floatFromInt(v[2])) / 255, @as(f64, @floatFromInt(v[3])) / 255 };
+}
+
+/// The color of `c` as floats; null for a role, `currentcolor`, or not a color.
+fn colorF(c: Comp, ctx: Ctx) ?F4 {
     const eq = std.ascii.eqlIgnoreCase;
     switch (c.head.kind) {
-        .theme_token => return .{ .token = c.head.text },
-        .hash => return .{ .rgba = hex(c.head.text) orelse return null },
+        .hash => return hexF(hex(c.head.text) orelse return null),
         .ident => {
-            if (eq(c.head.text, "currentcolor")) return .current;
-            if (eq(c.head.text, "transparent")) return .{ .rgba = .{ 0, 0, 0, 0 } };
+            if (eq(c.head.text, "transparent")) return .{ 0, 0, 0, 0 };
             var buf: [32]u8 = undefined;
             if (c.head.text.len > buf.len) return null;
             const low = std.ascii.lowerString(&buf, c.head.text);
             const v = named.get(low) orelse return null;
-            return .{ .rgba = .{ @intCast(v >> 16), @intCast((v >> 8) & 255), @intCast(v & 255), 255 } };
+            return hexF(.{ @intCast(v >> 16), @intCast((v >> 8) & 255), @intCast(v & 255), 255 });
         },
         .function => {
             if (!c.is_fn) return null;
             const n = c.head.text;
+            if (eq(n, "color-mix")) return switch (mix(null, c.args, ctx) orelse return null) {
+                .f => |f| f,
+                else => null,
+            };
+            if (eq(n, "color")) return colorFn(c.args, ctx);
             const args = colorArgs(c.args) orelse return null;
             const al = alphaOf(args.alpha, ctx) orelse return null;
             if (eq(n, "rgb") or eq(n, "rgba")) {
                 var v: [3]f64 = undefined;
-                for (0..3) |k| v[k] = frac(args.c[k], 255, ctx) orelse return null;
-                return rgbF(v[0], v[1], v[2], al);
+                for (0..3) |k| v[k] = std.math.clamp(frac(args.c[k], 255, ctx) orelse return null, 0, 1);
+                return .{ v[0], v[1], v[2], al };
             }
             if (eq(n, "hsl") or eq(n, "hsla")) {
                 const h = hue(args.c[0], ctx) orelse return null;
                 const s = frac(args.c[1], 100, ctx) orelse return null;
                 const l = frac(args.c[2], 100, ctx) orelse return null;
                 const v = hslToRgb(h, std.math.clamp(s, 0, 1), std.math.clamp(l, 0, 1));
-                return rgbF(v[0], v[1], v[2], al);
+                return .{ v[0], v[1], v[2], al };
             }
             if (eq(n, "hwb")) {
                 const h = hue(args.c[0], ctx) orelse return null;
-                var w = frac(args.c[1], 100, ctx) orelse return null;
-                var bl = frac(args.c[2], 100, ctx) orelse return null;
-                if (w + bl >= 1) {
-                    const g = w / (w + bl);
-                    return rgbF(g, g, g, al);
+                const w = std.math.clamp(frac(args.c[1], 100, ctx) orelse return null, 0, 1);
+                const bl = std.math.clamp(frac(args.c[2], 100, ctx) orelse return null, 0, 1);
+                const v = fromSpace(.hwb, .{ h, w * 100, bl * 100 });
+                return .{ v[0], v[1], v[2], al };
+            }
+            if (eq(n, "oklab") or eq(n, "oklch") or eq(n, "lab") or eq(n, "lch")) {
+                const ok = n.len == 5;
+                const polar = eq(n, "oklch") or eq(n, "lch");
+                // L: 0..1 (oklab) or 0..100 (lab); a/b or C: percentages of 0.4/125 (C: 0.4/150).
+                const l_scale: f64 = if (ok) 1 else 100;
+                const ab_pct: f64 = if (ok) 0.4 else if (polar) 150 else 125;
+                const L = (if (args.c[0].head.kind == .percentage) args.c[0].head.num / 100 * l_scale else if (args.c[0].head.isIdent("none")) 0 else number(args.c[0], ctx)) orelse return null;
+                const x = (if (args.c[1].head.kind == .percentage) args.c[1].head.num / 100 * ab_pct else if (args.c[1].head.isIdent("none")) 0 else number(args.c[1], ctx)) orelse return null;
+                var y: f64 = undefined;
+                if (polar) {
+                    y = hue(args.c[2], ctx) orelse return null;
+                } else {
+                    y = (if (args.c[2].head.kind == .percentage) args.c[2].head.num / 100 * ab_pct else if (args.c[2].head.isIdent("none")) 0 else number(args.c[2], ctx)) orelse return null;
                 }
-                w = std.math.clamp(w, 0, 1);
-                bl = std.math.clamp(bl, 0, 1);
-                var v = hslToRgb(h, 1, 0.5);
-                for (&v) |*x| x.* = x.* * (1 - w - bl) + w;
-                return rgbF(v[0], v[1], v[2], al);
-            }
-            if (eq(n, "oklab")) {
-                const L = frac(args.c[0], 1, ctx) orelse return null;
-                const a = (if (args.c[1].head.kind == .percentage) args.c[1].head.num / 100 * 0.4 else number(args.c[1], ctx)) orelse return null;
-                const b = (if (args.c[2].head.kind == .percentage) args.c[2].head.num / 100 * 0.4 else number(args.c[2], ctx)) orelse return null;
-                const v = oklabToRgb(L, a, b);
-                return rgbF(v[0], v[1], v[2], al);
-            }
-            if (eq(n, "oklch")) {
-                const L = frac(args.c[0], 1, ctx) orelse return null;
-                const C = (if (args.c[1].head.kind == .percentage) args.c[1].head.num / 100 * 0.4 else number(args.c[1], ctx)) orelse return null;
-                const h = (hue(args.c[2], ctx) orelse return null) * std.math.pi / 180;
-                const v = oklabToRgb(L, C * @cos(h), C * @sin(h));
-                return rgbF(v[0], v[1], v[2], al);
+                const space: Space = if (ok) (if (polar) .oklch else .oklab) else (if (polar) .lch else .lab);
+                const v = fromSpace(space, .{ L, x, y });
+                return .{ v[0], v[1], v[2], al };
             }
             return null;
         },
@@ -645,10 +667,413 @@ pub fn color(c: Comp, ctx: Ctx) ?Color {
     }
 }
 
-/// Whether a color function is one the engine knows but evaluates later (M2/M4):
+/// `color(<space> c1 c2 c3 [/ a])` for the rectangular spaces.
+fn colorFn(args: []const Token, ctx: Ctx) ?F4 {
+    var it = Iter{ .toks = args };
+    const sp = it.next() orelse return null;
+    if (sp.head.kind != .ident) return null;
+    const space = spaceOf(sp.head.text) orelse return null;
+    switch (space) {
+        .srgb, .srgb_linear, .xyz_d65, .xyz_d50 => {},
+        else => return null,
+    }
+    const rest = colorArgs(args[it.i..]) orelse return null;
+    const al = alphaOf(rest.alpha, ctx) orelse return null;
+    var v: [3]f64 = undefined;
+    for (0..3) |k| v[k] = frac(rest.c[k], 1, ctx) orelse return null;
+    const s = fromSpace(space, v);
+    return .{ s[0], s[1], s[2], al };
+}
+
+/// The interpolation spaces of `color-mix()` (CSS Color 5).
+pub const Space = enum { srgb, srgb_linear, xyz_d65, xyz_d50, lab, lch, oklab, oklch, hsl, hwb };
+
+fn spaceOf(s: []const u8) ?Space {
+    const eq = std.ascii.eqlIgnoreCase;
+    if (eq(s, "srgb")) return .srgb;
+    if (eq(s, "srgb-linear")) return .srgb_linear;
+    if (eq(s, "xyz") or eq(s, "xyz-d65")) return .xyz_d65;
+    if (eq(s, "xyz-d50")) return .xyz_d50;
+    if (eq(s, "lab")) return .lab;
+    if (eq(s, "lch")) return .lch;
+    if (eq(s, "oklab")) return .oklab;
+    if (eq(s, "oklch")) return .oklch;
+    if (eq(s, "hsl")) return .hsl;
+    if (eq(s, "hwb")) return .hwb;
+    return null;
+}
+
+fn polarSpace(s: Space) bool {
+    return s == .lch or s == .oklch or s == .hsl or s == .hwb;
+}
+
+/// The hue's index in a polar space's coordinates.
+fn hueIndex(s: Space) usize {
+    return if (s == .hsl or s == .hwb) 0 else 2;
+}
+
+fn srgbToLin(x: f64) f64 {
+    const s: f64 = if (x < 0) -1.0 else 1.0;
+    const a = @abs(x);
+    return if (a <= 0.04045) x / 12.92 else s * std.math.pow(f64, (a + 0.055) / 1.055, 2.4);
+}
+
+fn mul3(m: [9]f64, v: [3]f64) [3]f64 {
+    return .{ m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2] };
+}
+
+// CSS Color 4 sample code matrices.
+const lin_to_xyz65 = [9]f64{ 0.41239079926595934, 0.357584339383878, 0.1804807884018343, 0.21263900587151027, 0.715168678767756, 0.07219231536073371, 0.01933081871559182, 0.11919477979462598, 0.9505321522496607 };
+const xyz65_to_lin = [9]f64{ 3.2409699419045226, -1.537383177570094, -0.4986107602930034, -0.9692436362808796, 1.8759675015077202, 0.04155505740717559, 0.05563007969699366, -0.20397695888897652, 1.0569715142428786 };
+const d65_to_d50 = [9]f64{ 1.0479298208405488, 0.022946793341019088, -0.05019222954313557, 0.029627815688159344, 0.990434484573249, -0.01707382502938514, -0.009243058152591178, 0.015055144896577895, 0.7518742899580008 };
+const d50_to_d65 = [9]f64{ 0.9554734527042182, -0.023098536874261423, 0.0632593086610217, -0.028369706963208136, 1.0099954580058226, 0.021041398966943008, 0.012314001688319899, -0.020507696433477912, 1.3303659366080753 };
+const d50_white = [3]f64{ 0.3457 / 0.3585, 1.0, (1.0 - 0.3457 - 0.3585) / 0.3585 };
+const lab_k: f64 = 24389.0 / 27.0;
+const lab_e: f64 = 216.0 / 24389.0;
+
+fn linToOklab(v: [3]f64) [3]f64 {
+    const l = std.math.cbrt(0.4122214708 * v[0] + 0.5363325363 * v[1] + 0.0514459929 * v[2]);
+    const m = std.math.cbrt(0.2119034982 * v[0] + 0.6806995451 * v[1] + 0.1073969566 * v[2]);
+    const s = std.math.cbrt(0.0883024619 * v[0] + 0.2817188376 * v[1] + 0.6299787005 * v[2]);
+    return .{
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    };
+}
+
+fn oklabToLin(L: f64, a: f64, b: f64) [3]f64 {
+    const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+    const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+    const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+    const l = l_ * l_ * l_;
+    const m = m_ * m_ * m_;
+    const s = s_ * s_ * s_;
+    return .{
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+    };
+}
+
+fn xyz50ToLab(v: [3]f64) [3]f64 {
+    var f: [3]f64 = undefined;
+    for (0..3) |k| {
+        const x = v[k] / d50_white[k];
+        f[k] = if (x > lab_e) std.math.cbrt(x) else (lab_k * x + 16) / 116;
+    }
+    return .{ 116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2]) };
+}
+
+fn labToXyz50(v: [3]f64) [3]f64 {
+    const f1 = (v[0] + 16) / 116;
+    const f0 = v[1] / 500 + f1;
+    const f2 = f1 - v[2] / 200;
+    const x = if (f0 * f0 * f0 > lab_e) f0 * f0 * f0 else (116 * f0 - 16) / lab_k;
+    const y = if (v[0] > lab_k * lab_e) f1 * f1 * f1 else v[0] / lab_k;
+    const z = if (f2 * f2 * f2 > lab_e) f2 * f2 * f2 else (116 * f2 - 16) / lab_k;
+    return .{ x * d50_white[0], y * d50_white[1], z * d50_white[2] };
+}
+
+fn toPolar(v: [3]f64) [3]f64 {
+    const c = @sqrt(v[1] * v[1] + v[2] * v[2]);
+    var h = std.math.atan2(v[2], v[1]) * 180 / std.math.pi;
+    if (h < 0) h += 360;
+    return .{ v[0], c, h };
+}
+
+fn fromPolar(v: [3]f64) [3]f64 {
+    const h = v[2] * std.math.pi / 180;
+    return .{ v[0], v[1] * @cos(h), v[1] * @sin(h) };
+}
+
+fn rgbToHsl(v: [3]f64) [3]f64 {
+    const mx = @max(v[0], @max(v[1], v[2]));
+    const mn = @min(v[0], @min(v[1], v[2]));
+    const l = (mx + mn) / 2;
+    const d = mx - mn;
+    var h: f64 = 0;
+    var s: f64 = 0;
+    if (d != 0) {
+        s = if (l == 0 or l == 1) 0 else (mx - l) / @min(l, 1 - l);
+        if (mx == v[0]) h = (v[1] - v[2]) / d + @as(f64, if (v[1] < v[2]) 6 else 0) else if (mx == v[1]) h = (v[2] - v[0]) / d + 2 else h = (v[0] - v[1]) / d + 4;
+        h *= 60;
+    }
+    return .{ h, s * 100, l * 100 };
+}
+
+/// Extended sRGB to `space`'s coordinates.
+pub fn toSpace(space: Space, rgb: [3]f64) [3]f64 {
+    const lin = [3]f64{ srgbToLin(rgb[0]), srgbToLin(rgb[1]), srgbToLin(rgb[2]) };
+    return switch (space) {
+        .srgb => rgb,
+        .srgb_linear => lin,
+        .xyz_d65 => mul3(lin_to_xyz65, lin),
+        .xyz_d50 => mul3(d65_to_d50, mul3(lin_to_xyz65, lin)),
+        .lab => xyz50ToLab(mul3(d65_to_d50, mul3(lin_to_xyz65, lin))),
+        .lch => toPolar(xyz50ToLab(mul3(d65_to_d50, mul3(lin_to_xyz65, lin)))),
+        .oklab => linToOklab(lin),
+        .oklch => toPolar(linToOklab(lin)),
+        .hsl => rgbToHsl(rgb),
+        .hwb => blk: {
+            const h = rgbToHsl(rgb)[0];
+            break :blk .{ h, @min(rgb[0], @min(rgb[1], rgb[2])) * 100, (1 - @max(rgb[0], @max(rgb[1], rgb[2]))) * 100 };
+        },
+    };
+}
+
+/// `space`'s coordinates to extended sRGB.
+pub fn fromSpace(space: Space, v: [3]f64) [3]f64 {
+    const lin: [3]f64 = switch (space) {
+        .srgb => return v,
+        .hsl => return hslToRgb(v[0], std.math.clamp(v[1] / 100, 0, 1), std.math.clamp(v[2] / 100, 0, 1)),
+        .hwb => {
+            var w = std.math.clamp(v[1] / 100, 0, 1);
+            var bl = std.math.clamp(v[2] / 100, 0, 1);
+            if (w + bl >= 1) {
+                const g = w / (w + bl);
+                return .{ g, g, g };
+            }
+            w = std.math.clamp(w, 0, 1);
+            bl = std.math.clamp(bl, 0, 1);
+            var c = hslToRgb(v[0], 1, 0.5);
+            for (&c) |*x| x.* = x.* * (1 - w - bl) + w;
+            return c;
+        },
+        .srgb_linear => v,
+        .xyz_d65 => mul3(xyz65_to_lin, v),
+        .xyz_d50 => mul3(xyz65_to_lin, mul3(d50_to_d65, v)),
+        .lab => mul3(xyz65_to_lin, mul3(d50_to_d65, labToXyz50(v))),
+        .lch => mul3(xyz65_to_lin, mul3(d50_to_d65, labToXyz50(fromPolar(v)))),
+        .oklab => oklabToLin(v[0], v[1], v[2]),
+        .oklch => blk: {
+            const r = fromPolar(v);
+            break :blk oklabToLin(r[0], r[1], r[2]);
+        },
+    };
+    return .{ linToSrgb(lin[0]), linToSrgb(lin[1]), linToSrgb(lin[2]) };
+}
+
+const HueMethod = enum { shorter, longer, increasing, decreasing };
+
+/// One side of a `color-mix()`: a color, or a theme role with an alpha (`currentcolor`
+/// cannot be mixed before draw time).
+const Side = union(enum) { f: F4, token: struct { name: []const u8, alpha: f64 }, current: f64 };
+
+/// A role with an alpha factor is written `name*alpha` (`primary*0.1`): the host
+/// multiplies the role's alpha by it at draw time.
+pub fn tokenAlpha(t: []const u8) struct { name: []const u8, alpha: f64 } {
+    if (std.mem.indexOfScalar(u8, t, '*')) |star| {
+        const al = std.fmt.parseFloat(f64, t[star + 1 ..]) catch 1;
+        return .{ .name = t[0..star], .alpha = al };
+    }
+    return .{ .name = t, .alpha = 1 };
+}
+
+fn sideOf(c: Comp, a: ?std.mem.Allocator, ctx: Ctx) ?Side {
+    if (c.head.kind == .theme_token) return .{ .token = .{ .name = c.head.text, .alpha = 1 } };
+    if (c.is_fn and std.ascii.eqlIgnoreCase(c.head.text, "color-mix")) return mix(a, c.args, ctx);
+    if (c.head.kind == .ident and std.ascii.eqlIgnoreCase(c.head.text, "currentcolor")) return .{ .current = 1 };
+    return .{ .f = colorF(c, ctx) orelse return null };
+}
+
+/// `color-mix(in <space> [<hue> hue], <color> [<p>], <color> [<p>])` (CSS Color 5).
+/// Two colors mix in `space` with premultiplied alpha. A theme role mixes only with
+/// `transparent` or with itself (the result is the role with an alpha factor), which is
+/// what Tailwind's opacity modifiers emit (`bg-primary/10`).
+fn mix(a: ?std.mem.Allocator, args: []const Token, ctx: Ctx) ?Side {
+    const parts = blk: {
+        var out: [3][]const Token = undefined;
+        var n: usize = 0;
+        var depth: usize = 0;
+        var start: usize = 0;
+        for (args, 0..) |t, k| {
+            switch (t.kind) {
+                .function, .lparen => depth += 1,
+                .rparen => depth -|= 1,
+                .comma => if (depth == 0) {
+                    if (n == 3) return null;
+                    out[n] = args[start..k];
+                    n += 1;
+                    start = k + 1;
+                },
+                else => {},
+            }
+        }
+        if (n != 2) return null;
+        out[2] = args[start..];
+        break :blk out;
+    };
+    // The interpolation method.
+    var it = Iter{ .toks = parts[0] };
+    const in_kw = it.next() orelse return null;
+    if (!in_kw.head.isIdent("in")) return null;
+    const sp = it.next() orelse return null;
+    if (sp.head.kind != .ident) return null;
+    const space = spaceOf(sp.head.text) orelse return null;
+    var method: HueMethod = .shorter;
+    if (it.next()) |m| {
+        if (!polarSpace(space)) return null;
+        method = std.meta.stringToEnum(HueMethod, m.head.text) orelse return null;
+        const h = it.next() orelse return null;
+        if (!h.head.isIdent("hue") or !it.done()) return null;
+    }
+    // The two colors and their percentages.
+    var sides: [2]Side = undefined;
+    var pcts: [2]?f64 = .{ null, null };
+    for (0..2) |k| {
+        var ci = Iter{ .toks = parts[k + 1] };
+        var col: ?Side = null;
+        while (ci.next()) |c| {
+            if (c.head.kind == .percentage and pcts[k] == null) {
+                pcts[k] = c.head.num;
+                continue;
+            }
+            if (c.is_fn and pcts[k] == null and col != null and isMathFn(c.head.text)) {
+                const q = mathFn(c.head.text, c.args, ctx) orelse return null;
+                if (q.kind != .len or !q.has_pct or q.v != 0) return null;
+                pcts[k] = q.pct;
+                continue;
+            }
+            if (col != null) return null;
+            col = sideOf(c, a, ctx) orelse return null;
+        }
+        sides[k] = col orelse return null;
+        if (pcts[k]) |p| if (p < 0 or p > 100) return null;
+    }
+    var p1 = pcts[0] orelse if (pcts[1]) |p| 100 - p else 50;
+    var p2 = pcts[1] orelse 100 - p1;
+    const sum = p1 + p2;
+    if (sum <= 0) return null;
+    const mult = @min(sum, 100) / 100;
+    p1 /= sum;
+    p2 /= sum;
+    // Roles and `currentcolor`: only with transparent or with themselves.
+    if (sides[0] != .f or sides[1] != .f) {
+        const al = struct {
+            fn f(s: Side) ?f64 {
+                return switch (s) {
+                    .f => |x| if (x[3] == 0) 0 else null,
+                    .token => |t| t.alpha,
+                    .current => |c| c,
+                };
+            }
+        }.f;
+        const a0 = al(sides[0]) orelse return null;
+        const a1 = al(sides[1]) orelse return null;
+        const alpha = (a0 * p1 + a1 * p2) * mult;
+        const k: usize = if (sides[0] != .f) 0 else 1;
+        const o = sides[1 - k];
+        switch (sides[k]) {
+            .token => |tk| {
+                if (o == .current or (o == .token and !std.mem.eql(u8, o.token.name, tk.name))) return null;
+                return .{ .token = .{ .name = tk.name, .alpha = alpha } };
+            },
+            .current => {
+                if (o == .token) return null;
+                return .{ .current = alpha };
+            },
+            .f => unreachable,
+        }
+    }
+    const c1 = sides[0].f;
+    const c2 = sides[1].f;
+    var x = toSpace(space, .{ c1[0], c1[1], c1[2] });
+    var y = toSpace(space, .{ c2[0], c2[1], c2[2] });
+    const polar = polarSpace(space);
+    const hi = hueIndex(space);
+    // A powerless hue (an achromatic color) takes the other color's hue; a fully
+    // transparent color's components are missing and take the other's.
+    if (polar) {
+        const chroma = struct {
+            fn f(s: Space, v: [3]f64) f64 {
+                return switch (s) {
+                    .hsl => v[1] / 100,
+                    .hwb => 1 - (v[1] + v[2]) / 100,
+                    .lch => v[1] / 150,
+                    else => v[1] / 0.4,
+                };
+            }
+        }.f;
+        const xg = chroma(space, x) < 1e-4;
+        const yg = chroma(space, y) < 1e-4;
+        if (xg and !yg) x[hi] = y[hi];
+        if (yg and !xg) y[hi] = x[hi];
+    }
+    if (c1[3] == 0) x = y;
+    if (c2[3] == 0) y = x;
+    if (polar) {
+        var d = y[hi] - x[hi];
+        switch (method) {
+            .shorter => {
+                if (d > 180) x[hi] += 360 else if (d < -180) y[hi] += 360;
+            },
+            .longer => {
+                if (d > 0 and d < 180) x[hi] += 360 else if (d > -180 and d <= 0) y[hi] += 360;
+            },
+            .increasing => if (d < 0) {
+                y[hi] += 360;
+            },
+            .decreasing => if (d > 0) {
+                x[hi] += 360;
+            },
+        }
+        d = 0;
+    }
+    const alpha = c1[3] * p1 + c2[3] * p2;
+    var r: [3]f64 = undefined;
+    for (0..3) |k| {
+        if (polar and k == hi) {
+            r[k] = x[k] * p1 + y[k] * p2;
+            continue;
+        }
+        const pm = x[k] * c1[3] * p1 + y[k] * c2[3] * p2;
+        r[k] = if (alpha == 0) x[k] * p1 + y[k] * p2 else pm / alpha;
+    }
+    if (polar) r[hi] = @mod(r[hi], 360.0);
+    const s = fromSpace(space, r);
+    return .{ .f = .{ s[0], s[1], s[2], alpha * mult } };
+}
+
+fn isMathFn(n: []const u8) bool {
+    const eq = std.ascii.eqlIgnoreCase;
+    return eq(n, "calc") or eq(n, "min") or eq(n, "max") or eq(n, "clamp");
+}
+
+fn finish(f: F4) Color {
+    return rgbF(f[0], f[1], f[2], f[3]);
+}
+
+/// A color value. A theme role mixed by `color-mix()` needs `a` (its name gets an
+/// alpha factor); without an allocator such a mix is invalid.
+pub fn colorA(a: ?std.mem.Allocator, c: Comp, ctx: Ctx) ?Color {
+    switch (c.head.kind) {
+        .theme_token => return .{ .token = c.head.text },
+        .ident => if (std.ascii.eqlIgnoreCase(c.head.text, "currentcolor")) return .current,
+        .function => if (c.is_fn and std.ascii.eqlIgnoreCase(c.head.text, "color-mix")) {
+            switch (mix(a, c.args, ctx) orelse return null) {
+                .f => |f| return finish(f),
+                .current => |al| return if (al >= 0.9995) .current else .{ .current_a = al },
+                .token => |t| {
+                    if (t.alpha >= 0.9995) return .{ .token = t.name };
+                    const al = a orelse return null;
+                    return .{ .token = std.fmt.allocPrint(al, "{s}*{d:.3}", .{ t.name, t.alpha }) catch return null };
+                },
+            }
+        },
+        else => {},
+    }
+    return finish(colorF(c, ctx) orelse return null);
+}
+
+pub fn color(c: Comp, ctx: Ctx) ?Color {
+    return colorA(null, c, ctx);
+}
+
+/// Whether a color function is one the engine knows but does not evaluate (M4):
 /// for "unsupported" rather than "bad value" diagnostics.
 pub fn laterColorFn(name: []const u8) bool {
-    inline for (.{ "color-mix", "lab", "lch", "color", "light-dark", "contrast-color", "device-cmyk" }) |n| {
+    inline for (.{ "light-dark", "contrast-color", "device-cmyk" }) |n| {
         if (std.ascii.eqlIgnoreCase(name, n)) return true;
     }
     return false;
@@ -751,6 +1176,27 @@ test "lengths, calc, colors, var" {
     const blue = C.rgba(color(try one(a, "oklch(62.3% 0.214 259.815)"), ctx));
     try tt.expectEqual([4]u8{ 0x2b, 0x7f, 0xff, 0xff }, blue);
     try tt.expect(color(try one(a, "rgb(1 2)"), ctx) == null);
+    // CSS M2: a theme role in color-mix() (Tailwind's `bg-primary/10`): the role with an
+    // alpha factor, resolved at draw time; mixed with another color it is invalid.
+    {
+        const mk = struct {
+            fn f(al: std.mem.Allocator, src: []const u8) !Comp {
+                const ts = try tok.tokenize(al, src);
+                for (ts) |*x| if (x.kind == .ident and std.mem.eql(u8, x.text, "ROLE")) {
+                    x.* = .{ .kind = .theme_token, .text = "primary" };
+                };
+                var it2 = Iter{ .toks = ts };
+                return it2.next().?;
+            }
+        }.f;
+        try tt.expectEqualStrings("primary*0.100", colorA(a, try mk(a, "color-mix(in oklab, ROLE 10%, transparent)"), ctx).?.token);
+        try tt.expectEqualStrings("primary", colorA(a, try mk(a, "color-mix(in srgb, ROLE, ROLE)"), ctx).?.token);
+        try tt.expect(colorA(a, try mk(a, "color-mix(in srgb, ROLE, red)"), ctx) == null);
+        try tt.expect(color(try mk(a, "color-mix(in srgb, ROLE 50%, transparent)"), ctx) == null);
+        try tt.expectEqual(@as(f64, 0.5), tokenAlpha("primary*0.5").alpha);
+    }
+    // calc(infinity * 1px): a huge finite length.
+    try tt.expectEqual(huge, lengthPct(try one(a, "calc(infinity * 1px)"), ctx).?.px);
     try tt.expectEqual(Color.current, color(try one(a, "currentColor"), ctx).?);
     // var(): substitution, fallbacks, empty fallback, nested fallbacks, missing.
     const Vars = struct {

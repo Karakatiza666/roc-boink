@@ -242,6 +242,37 @@ pub fn build(b: *std.Build) void {
     b.step("release", "Bundle shpadoinkle, shpadoinkle-html and shpadoinkle-signals into dist/<version>/").dependOn(&release.step);
 
     addDesktop(b, roc);
+    addTailwind(b);
+}
+
+// ==================================================================== Tailwind (CSS M2)
+// docs/gpu/styling-css.md 5.3. Tailwind v4's standalone CLI, pinned and hash-checked by
+// scripts/tailwind.sh, downloaded on first use into tools/tailwind/ (never by another
+// step). Each Tailwind app has an `app.css` (Tailwind, the Shpadoinkle preset
+// packages/dvui/shpadoinkle.css, its `@source`) and a checked-in `tw.css` that the app
+// compiles in, so the other steps (and `roc build`) need no Tailwind.
+//   zig build tailwind          regenerate every tw.css below from its app.css
+//   zig build tailwind-check    fail when a checked-in tw.css is not what Tailwind makes now
+const tailwind_apps = [_][]const u8{ "examples/desktop/tailwind", "tests/desktop/tailwind" };
+
+fn addTailwind(b: *std.Build) void {
+    const gen_step = b.step("tailwind", "Regenerate the Tailwind stylesheets (tw.css) of the Tailwind examples (fetches the pinned Tailwind CLI on first use)");
+    const check_step = b.step("tailwind-check", "Check that each checked-in tw.css is what the pinned Tailwind CLI makes from its app.css and sources");
+    for (tailwind_apps) |dir| {
+        const gen = b.addSystemCommand(&.{ "sh", "scripts/tailwind.sh", "-i", b.fmt("{s}/app.css", .{dir}), "-o", b.fmt("{s}/tw.css", .{dir}) });
+        gen.has_side_effects = true;
+        gen_step.dependOn(&gen.step);
+        const fresh = b.addSystemCommand(&.{ "sh", "-c",
+            \\set -e
+            \\sh scripts/tailwind.sh -i "$1/app.css" -o "$2" 2>/dev/null
+            \\if cmp -s "$2" "$1/tw.css"; then echo "[tailwind] $1/tw.css is current"; else
+            \\  echo "[tailwind] $1/tw.css is stale (run: zig build tailwind)"; diff "$1/tw.css" "$2" | head -20; exit 1; fi
+        , "sh", dir });
+        _ = fresh.addOutputFileArg("tw.css");
+        fresh.has_side_effects = true;
+        fresh.stdio = .inherit;
+        check_step.dependOn(&fresh.step);
+    }
 }
 
 // ==================================================================== desktop platform
@@ -475,12 +506,12 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     const engine_step = b.step("desktop-test-engine", "Engine fork, tree sink, render law, scripted events: unit tests and the app scripts at --opt speed and dev");
     var engine_last: *std.Build.Step = engine_step;
     // The shared engine's tests (hostlib/engine/: compile, keyed, LIS), then the tree's.
-    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/desktop/host/props.zig", "platforms/desktop/host/tree.zig", "platforms/desktop/host/style.zig", "platforms/desktop/host/css/root.zig" }) |f| {
+    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/desktop/host/props.zig", "platforms/desktop/host/tree.zig", "platforms/desktop/host/style.zig", "platforms/desktop/host/css/root.zig", "platforms/desktop/host/layout.zig" }) |f| {
         const t = b.addRunArtifact(b.addTest(.{ .name = if (std.mem.startsWith(u8, f, "hostlib/")) "engine-unit-shared" else b.fmt("engine-unit-{s}", .{std.fs.path.stem(f)}), .root_module = b.createModule(.{
             .root_source_file = b.path(f),
             .target = target,
             .optimize = desktop_optimize,
-            .imports = &.{.{ .name = "shp_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }},
+            .imports = &.{ .{ .name = "shp_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }, .{ .name = "taffy", .module = b.dependency("taffy", .{}).module("taffy") } },
         }) }));
         t.has_side_effects = true;
         if (engine_last != engine_step) t.step.dependOn(engine_last);
@@ -622,6 +653,8 @@ fn addDesktopRelease(b: *std.Build, desktop: bool, target: std.Build.ResolvedTar
 fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("tls_records", b.dependency("tls_records", .{}).module("tls_records"));
     m.addImport("shp_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
+    // CSS M3: the Zig port of Taffy (zig/taffy, a path dependency) for `layout: css`.
+    m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
 }
 
 fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
@@ -806,6 +839,9 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
         .{ .name = "todos-css", .src = "tests/desktop/apps/todos_css.roc", .script = "todos-look" },
         .{ .name = "todos-full", .src = "examples/desktop/todos.roc", .script = "todos-look", .env = "SHP_CSS_FULL=1" },
         .{ .name = "css", .src = "tests/desktop/apps/css.roc" },
+        // CSS M2: Tailwind v4 through the general CSS path (examples/desktop/tailwind/).
+        .{ .name = "todos-tw", .src = "examples/desktop/tailwind/todos.roc" },
+        .{ .name = "tailwind", .src = "tests/desktop/tailwind/kitchen.roc" },
         // Batch 3B: model styles, grid columns, table, canvas, plot, drops, a11y,
         // reorder, suggestions, toasts, scheme, Tab through a culled list.
         .{ .name = "extras", .src = "tests/desktop/apps/extras.roc" },
@@ -827,12 +863,16 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
         .{ .name = "overlays", .src = "tests/desktop/apps/overlays.roc" },
         .{ .name = "controls", .src = "tests/desktop/apps/controls.roc" },
         .{ .name = "cull", .src = "tests/desktop/apps/cull.roc" },
+        // CSS M3: the Taffy layout (flex, grid, absolute, percent, text wrap, 10k culled rows).
+        .{ .name = "flexgrid", .src = "tests/desktop/apps/flexgrid.roc" },
         // Widgets 3: window subscriptions, transitions, tree view, pickers, range, toggle,
         // flow justify, table columns.
         .{ .name = "widgets3", .src = "tests/desktop/apps/widgets3.roc" },
     };
-    // `-Ddvui-only=NAME`: only that app (a quick run while working on it).
+    // `-Ddvui-only=NAME`: only that app (a quick run while working on it). The host
+    // library is installed (zig-out/desktop-dvui/) for linking an app by hand.
     const only = b.option([]const u8, "dvui-only", "desktop-test-dvui: run only this app's script (e.g. widgets3)");
+    if (only != null) step.dependOn(&b.addInstallFileWithDir(host_lib.getEmittedBin(), .{ .custom = "desktop-dvui" }, "libdesktop-host-dvui.a").step);
     var last: *std.Build.Step = &host_lib.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {
         for (apps) |app| {
@@ -857,6 +897,16 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
             run.has_side_effects = true;
             run.stdio = .inherit;
             last = &run.step;
+            // CSS M3: the script again with Taffy laying out (SHP_LAYOUT=css; its .rects
+            // goldens are under tests/desktop/goldens/css/).
+            const css_run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-dvui] $3 --opt=$4 $5 SHP_LAYOUT=css\"; env $5 SHP_LAYOUT=css timeout 120 \"$1\" --script \"$2\"", "sh" });
+            css_run.addFileArg(exe);
+            css_run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.script orelse app.name})));
+            css_run.addArgs(&.{ app.name, opt, if (app.env.len > 0) app.env else "SHP_NONE=" });
+            css_run.has_side_effects = true;
+            css_run.stdio = .inherit;
+            css_run.step.dependOn(last);
+            last = &css_run.step;
             // Batch 2B: HiDPI. The goldens again at 2x physical pixels (rects in logical px).
             if (fonts and std.mem.eql(u8, opt, "speed")) {
                 const hi = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-dvui] $3 --opt=$4 SHP_SCALE=2\"; SHP_SCALE=2 timeout 120 \"$1\" --script \"$2\"", "sh" });
@@ -1016,22 +1066,33 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         .{ .name = "widgets", .src = "examples/desktop/widgets.roc" },
         // CSS M1: the todos styled with a stylesheet and inline CSS.
         .{ .name = "todos-css", .src = "tests/desktop/apps/todos_css.roc" },
+        // CSS M2: the todos styled with Tailwind classes (run.sh's 7th argument).
+        .{ .name = "todos-tw", .src = "examples/desktop/tailwind/todos.roc" },
     };
-    const run = b.addSystemCommand(&.{ "sh", "tests/desktop/window/run.sh" });
+    // CSS M3: run.sh twice, the second time with Taffy laying out (SHP_LAYOUT=css).
+    const runs = [2]*std.Build.Step.Run{ b.addSystemCommand(&.{ "sh", "tests/desktop/window/run.sh" }), b.addSystemCommand(&.{ "env", "SHP_LAYOUT=css", "sh", "tests/desktop/window/run.sh" }) };
+    runs[1].step.dependOn(&runs[0].step);
     var last: ?*std.Build.Step = null;
     for (apps) |a| {
         const l = link.app(b, roc, "window", a, host_lib, sdl, ft_lib, ak_lib, last);
         last = l.build;
-        run.addFileArg(l.exe);
+        for (runs) |run| run.addFileArg(l.exe);
     }
     // Accessibility: tests/desktop/apps/a11y.roc read back over AT-SPI (with AccessKit only).
     if (ak_lib != null) {
         const l = link.app(b, roc, "window", .{ .name = "a11y", .src = "tests/desktop/apps/a11y.roc" }, host_lib, sdl, ft_lib, ak_lib, last);
         last = l.build;
-        run.addFileArg(l.exe);
-        run.addFileInput(b.path("tests/desktop/a11y/atspi.py"));
+        for (runs) |run| {
+            run.addFileArg(l.exe);
+            run.addFileInput(b.path("tests/desktop/a11y/atspi.py"));
+        }
     }
-    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch", "windows.txt", "windows-hidpi.txt", "windows.dispatch", "windows-hidpi.dispatch", "widgets.txt", "widgets.dispatch", "windows-wayland.txt", "windows-wayland.dispatch", "todos-css.dispatch", "realinput.py" }) |f|
+    for (runs) |run| addWindowInputs(b, run);
+    test_step.dependOn(&runs[1].step);
+}
+
+fn addWindowInputs(b: *std.Build, run: *std.Build.Step.Run) void {
+    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch", "windows.txt", "windows-hidpi.txt", "windows.dispatch", "windows-hidpi.dispatch", "widgets.txt", "widgets-css.txt", "widgets.dispatch", "windows-wayland.txt", "windows-wayland.dispatch", "todos-css.dispatch", "todos-tw.txt", "todos-tw.dispatch", "tw-web.mjs", "realinput.py" }) |f|
         run.addFileInput(b.path(b.fmt("tests/desktop/window/{s}", .{f})));
     run.addFileInput(b.path("tests/desktop/net/servers.py"));
     run.addFileInput(b.path("tests/desktop/real/routes.json"));
@@ -1039,7 +1100,6 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         run.addFileInput(b.path(b.fmt("tests/desktop/manual/{s}", .{f})));
     run.has_side_effects = true;
     run.stdio = .inherit;
-    test_step.dependOn(&run.step);
 }
 
 /// `-Daccesskit` (declared once, read by the window host and the release steps).

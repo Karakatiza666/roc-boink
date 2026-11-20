@@ -396,6 +396,11 @@ Dvui :: [].{
 	## Batch 2A. Where a `popover` opens, next to its anchor.
 	Placement : [Above, Below, Start, End]
 
+	## CSS M3. Which engine lays out a window: `Css` (the Zig port of Taffy: flexbox,
+	## grid, block, absolute positioning; docs/gpu/styling-css.md M3) or `Dvui` (DVUI's
+	## own boxes). Without the prop, `SHP_LAYOUT=css` in the environment picks Css.
+	LayoutEngine : [Css, Dvui]
+
 	## Batch 2A. A modifier of a `shortcut`.
 	Mod : [Ctrl, Shift, Alt, Cmd]
 
@@ -421,6 +426,17 @@ Dvui :: [].{
 
 	title_of : (s -> Str) -> Prop(s, w) where [w.accepts_window : w -> {}]
 	title_of = |f| Prop.one(Hole(11, "title", View.str_fn(f)))
+
+	## CSS M3: the window's layout engine (default: DVUI's, or `SHP_LAYOUT=css`).
+	layout : Dvui.LayoutEngine -> Prop(s, w) where [w.accepts_window : w -> {}]
+	layout = |e|
+		Prop.static(
+			"layout",
+			match e {
+				Css => "css"
+				Dvui => "dvui"
+			},
+		)
 
 	## The initial size in logical pixels; the user may resize.
 	size : U32, U32 -> Prop(s, w) where [w.accepts_window : w -> {}]
@@ -1914,6 +1930,7 @@ expect Color.to_wire(Rgba(1, 2, 3, 4)) == "#01020304" and Color.to_wire(Token(Cu
 expect View.render(Dvui.column([Dvui.width(Px(120)), Dvui.height(Fill), Dvui.width_of(|m| m)], []), Fit) == "<column width=\"120\" height=\"fill\" width=\"fit\"></column>"
 
 expect View.render(Dvui.window([Dvui.title_of(|m| m), Dvui.size(320, 200)], []), "T") == "<window title=\"T\" size=\"320 200\"></window>"
+expect View.render(Dvui.window([Dvui.layout(Css)], []), {}) == "<window layout=\"css\"></window>"
 
 expect View.render(Dvui.window([Dvui.theme({ background: 0xffffff, text: 0x000000, primary: Token(Custom("x")) })], []), {}).contains("theme=\"surface=#ffffffff;surface_subtle=")
 

@@ -1,0 +1,45 @@
+theme dark=false fill=#ffffffff text=#000000ff border=#999999ff focus=#3584e4ff control=#e0e0e0ff highlight=#3584e4ff err=#e01b24ff control_text=-
+n1 window font=Vera Sans/11.664/normal/normal
+n2 column#page bg=#ffffffff fg=#1d293dff pad=8,8,8,8 font=Vera Sans/11.664/normal/normal
+n3 row#bar fg=#1d293dff pad=16,12,16,8 font=Vera Sans/11.664/normal/normal
+n4 label#grow fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n6 label fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n8 label fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n10 row fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n11 label fg=#1d293dff pad=24,0,4,0 font=Vera Sans/11.664/normal/normal
+n13 row fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n14 label fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n16 row fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n17 label fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n19 label fg=#1d293dff font=Vera Sans/14.58/normal/normal text_align=0.5
+n21 label fg=#1d293dff font=Vera Sans/17.495998/normal/normal text_align=1
+n23 label fg=#1d293dff font=Vera Sans Mono/9.476999/normal/normal
+n25 row fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n26 label#sky bg=#00a6f4ff fg=#ffffffff font=Vera Sans/11.664/normal/normal
+n28 label#half bg=#00000080 fg=#007a55ff font=Vera Sans/11.664/normal/normal
+n30 label#red20 bg=#fb2c3633 fg=#62748eff font=Vera Sans/11.664/normal/normal
+n32 label#orange bg=#ff8800ff fg=#000000ff font=Vera Sans/11.664/normal/normal
+n34 label#amber bg=#00000000 fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n36 label#current bg=#fb2c36ff fg=#fb2c36ff font=Vera Sans/11.664/normal/normal
+n38 label#role bg=#3584e433 fg=#3584e4ff font=Vera Sans/11.664/normal/normal
+n40 row fg=#1d293dff pad=8,8,8,8 font=Vera Sans/11.664/normal/normal
+n41 label#b2 fg=#1d293dff border=2:#e2e8f0ff radius=8 font=Vera Sans/11.664/normal/normal
+n43 label#pill fg=#1d293dff border=1:#1d293dff radius=10000000 pad=8,0,8,0 font=Vera Sans/11.664/normal/normal
+n45 label#shadow fg=#1d293dff radius=12 font=Vera Sans/11.664/normal/normal shadow=0,4,6:#00000031
+n47 label#shadowlg fg=#1d293dff font=Vera Sans/11.664/normal/normal shadow=0,10,15:#fb2c36c0
+n49 label#ring fg=#1d293dff radius=4 font=Vera Sans/11.664/normal/normal shadow=0,0,0:#3584e4ff
+n51 label#faded fg=#1d293dff font=Vera Sans/11.664/normal/normal alpha=0.50
+n53 row fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n54 button#btn bg=#f1f5f9ff fg=#1d293dff radius=4 pad=12,4,12,4 font=Vera Sans/11.664/normal/normal
+n55 text "button" fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n56 button#off bg=#00000000 fg=#1d293dff radius=4 pad=12,0,12,0 font=Vera Sans/11.664/normal/normal alpha=0.50
+n57 text "disabled" fg=#1d293dff font=Vera Sans/11.664/normal/normal alpha=0.50
+n58 checkbox#peer fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n59 label#peerlabel fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n61 button#dark bg=#00000000 fg=#1d293dff border=1:#e2e8f0ff radius=4 pad=8,0,8,0 font=Vera Sans/11.664/normal/normal
+n62 text "dark" fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n63 text_input#field bg=#00000000 fg=#1d293dff border=1:#e2e8f0ff radius=4 font=Vera Sans/11.664/normal/normal
+n66 separator bg=#999999ff fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n67 button#more bg=#00000000 fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n68 text "more" fg=#1d293dff font=Vera Sans/11.664/normal/normal
+n72 label#invisible fg=#1d293dff font=Vera Sans/11.664/normal/normal alpha=0.00

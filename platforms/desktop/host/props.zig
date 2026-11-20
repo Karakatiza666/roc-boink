@@ -25,11 +25,14 @@ pub const Justify = enum { start, center, end, between, evenly };
 pub const Wrap = enum { clip, ellipsis, words };
 pub const Axis = enum { y, x, xy };
 pub const Border = struct { px: f32, color: Color };
-pub const Shadow = struct { x: f32, y: f32, blur: f32, color: Color };
+/// `spread` (CSS M2): grows the shadow on every side (DVUI's negative `shrink`).
+pub const Shadow = struct { x: f32, y: f32, blur: f32, color: Color, spread: f32 = 0 };
 /// Batch 3B: `radius`, `shadow` and `opacity` too (paint only, no relayout).
 pub const StateProps = struct { bg: Color = .none, fg: Color = .none, border: ?Border = null, radius: ?f32 = null, shadow: ?Shadow = null, opacity: ?f32 = null };
 /// The pointer over a node (`cursor`, batch 2B).
 pub const Cursor = enum { default, pointer, text, move, not_allowed, wait, crosshair };
+/// CSS M3: a window's layout engine (`auto`: `SHP_LAYOUT`, else DVUI's).
+pub const LayoutMode = enum { auto, css, dvui };
 
 /// Where a popover opens next to its anchor (batch 2A).
 pub const Placement = enum { below, above, start, end };
@@ -147,6 +150,10 @@ pub const Style = struct {
     radii: ?[4]f32 = null,
     /// `text-decoration-line`.
     decoration: Decoration = .none,
+    /// CSS M2: `accent-color`, the fill of a checked checkbox or radio.
+    accent: Color = .none,
+    /// CSS M3: `layout` on a window: Taffy (`css`) or DVUI's own layout.
+    layout: LayoutMode = .auto,
 };
 
 /// The main axis of a container set by CSS.
@@ -745,6 +752,13 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
                 if (!(x >= 0 and x <= 1)) return null;
                 s.fraction = x;
                 return P;
+            }
+        }.f },
+        // CSS M3: a window's layout engine.
+        .{ "layout", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.layout = std.meta.stringToEnum(LayoutMode, v) orelse return null;
+                return L;
             }
         }.f },
     });

@@ -93,6 +93,11 @@ pub const Prop = enum(u8) {
     grid_template_rows,
     grid_column,
     grid_row,
+    // CSS M3 (layout.zig): grid areas and implicit tracks.
+    grid_template_areas,
+    grid_auto_flow,
+    grid_auto_rows,
+    grid_auto_columns,
     // Known, drawn later or never (a check line when one wins on a node).
     transform,
     filter,
@@ -118,6 +123,8 @@ pub const Prop = enum(u8) {
     float,
     direction,
     writing_mode,
+    /// CSS M2: `line-clamp` / `-webkit-line-clamp` (Tailwind's `line-clamp-*`).
+    line_clamp,
     // Known and without effect on the desktop.
     tab_size,
     font_feature_settings,
@@ -142,8 +149,8 @@ pub const Support = enum { full, approx, later, ignored };
 
 pub fn support(p: Prop) Support {
     return switch (p) {
-        .position, .box_sizing, .overflow_x, .overflow_y, .flex_wrap, .flex_shrink, .flex_basis, .align_content, .justify_items, .justify_self, .margin_top, .margin_right, .margin_bottom, .margin_left, .top, .right, .bottom, .left, .border_top_style, .border_right_style, .border_bottom_style, .border_left_style, .background_image, .text_overflow, .transition_timing_function, .transition_delay, .z_index, .aspect_ratio, .order, .grid_template_columns, .grid_template_rows, .grid_column, .grid_row, .visibility => .approx,
-        .transform, .filter, .backdrop_filter, .mix_blend_mode, .clip_path, .mask, .letter_spacing, .word_spacing, .text_transform, .text_shadow, .text_indent, .font_variant, .list_style, .content, .outline, .outline_offset, .accent_color, .caret_color, .pointer_events, .user_select, .animation, .float, .direction, .writing_mode => .later,
+        .position, .box_sizing, .overflow_x, .overflow_y, .flex_wrap, .flex_shrink, .flex_basis, .align_content, .justify_items, .justify_self, .margin_top, .margin_right, .margin_bottom, .margin_left, .top, .right, .bottom, .left, .border_top_style, .border_right_style, .border_bottom_style, .border_left_style, .background_image, .text_overflow, .transition_timing_function, .transition_delay, .z_index, .aspect_ratio, .order, .grid_template_columns, .grid_template_rows, .grid_column, .grid_row, .grid_template_areas, .grid_auto_flow, .grid_auto_rows, .grid_auto_columns, .visibility => .approx,
+        .transform, .filter, .backdrop_filter, .mix_blend_mode, .clip_path, .mask, .letter_spacing, .word_spacing, .text_transform, .text_shadow, .text_indent, .font_variant, .list_style, .content, .outline, .outline_offset, .caret_color, .pointer_events, .user_select, .animation, .float, .direction, .writing_mode, .line_clamp => .later,
         .tab_size, .font_feature_settings, .font_variation_settings, .text_size_adjust, .appearance, .vertical_align, .border_collapse, .text_indent_ignored, .scroll_behavior, .resize, .hyphens, .overflow_wrap, .word_break, .text_rendering, .font_smoothing => .ignored,
         else => .full,
     };
@@ -227,7 +234,11 @@ pub const Short = enum {
     border_block_width,
     border_inline_color,
     border_block_color,
+    border_inline_style,
+    border_block_style,
     grid_template,
+    /// CSS M3: `grid-area` (row start / column start / row end / column end).
+    grid_area,
     white_space_collapse,
     text_wrap,
 };
@@ -271,7 +282,10 @@ pub fn shortLonghands(s: Short) []const Prop {
         .border_block_width => &.{ .border_top_width, .border_bottom_width },
         .border_inline_color => &.{ .border_left_color, .border_right_color },
         .border_block_color => &.{ .border_top_color, .border_bottom_color },
+        .border_inline_style => &.{ .border_left_style, .border_right_style },
+        .border_block_style => &.{ .border_top_style, .border_bottom_style },
         .grid_template => &.{ .grid_template_rows, .grid_template_columns },
+        .grid_area => &.{ .grid_row, .grid_column },
         .white_space_collapse, .text_wrap => &.{.white_space},
     };
 }
@@ -289,8 +303,10 @@ const shorts = std.StaticStringMap(Short).initComptime(.{
     .{ "margin-block", .margin_block },       .{ "inset-inline", .inset_inline },     .{ "inset-block", .inset_block },
     .{ "border-inline", .border_inline },     .{ "border-block", .border_block },     .{ "border-inline-width", .border_inline_width },
     .{ "border-block-width", .border_block_width }, .{ "border-inline-color", .border_inline_color }, .{ "border-block-color", .border_block_color },
-    .{ "grid-template", .grid_template },     .{ "white-space-collapse", .white_space_collapse }, .{ "text-wrap", .text_wrap },
-    .{ "text-wrap-mode", .text_wrap },
+    .{ "grid-template", .grid_template },     .{ "grid-area", .grid_area },     .{ "white-space-collapse", .white_space_collapse }, .{ "text-wrap", .text_wrap },
+    .{ "text-wrap-mode", .text_wrap },        .{ "border-inline-style", .border_inline_style }, .{ "border-block-style", .border_block_style },
+    .{ "border-inline-start", .border_left }, .{ "border-inline-end", .border_right }, .{ "border-block-start", .border_top },
+    .{ "border-block-end", .border_bottom },
 });
 
 /// Logical longhands as their physical (left-to-right) property.
@@ -307,13 +323,15 @@ const logical = std.StaticStringMap(Prop).initComptime(.{
     .{ "border-block-start-width", P.border_top_width },  .{ "border-block-end-width", P.border_bottom_width },
     .{ "border-inline-start-color", P.border_left_color }, .{ "border-inline-end-color", P.border_right_color },
     .{ "border-block-start-color", P.border_top_color },  .{ "border-block-end-color", P.border_bottom_color },
+    .{ "border-inline-start-style", P.border_left_style }, .{ "border-inline-end-style", P.border_right_style },
+    .{ "border-block-start-style", P.border_top_style },  .{ "border-block-end-style", P.border_bottom_style },
     .{ "inline-size", P.width },                   .{ "block-size", P.height },
     .{ "min-inline-size", P.min_width },           .{ "min-block-size", P.min_height },
     .{ "max-inline-size", P.max_width },           .{ "max-block-size", P.max_height },
     .{ "text-decoration-line", P.text_decoration_line },
     .{ "-webkit-text-size-adjust", P.text_size_adjust }, .{ "-webkit-font-smoothing", P.font_smoothing },
     .{ "-moz-osx-font-smoothing", P.font_smoothing }, .{ "-webkit-tap-highlight-color", P.appearance },
-    .{ "-webkit-appearance", P.appearance },       .{ "-moz-tab-size", P.tab_size },
+    .{ "-webkit-appearance", P.appearance },       .{ "-webkit-line-clamp", P.line_clamp },       .{ "-moz-tab-size", P.tab_size },
     .{ "rotate", P.transform },                    .{ "scale", P.transform },
     .{ "translate", P.transform },                 .{ "mask-image", P.mask },
     .{ "list-style-type", P.list_style },          .{ "list-style-position", P.list_style },
@@ -476,9 +494,14 @@ pub fn parseLong(a: std.mem.Allocator, p: Prop, toks: []const Token, ctx: values
             return .{ .lp = l };
         },
         .border_top_style, .border_right_style, .border_bottom_style, .border_left_style => return kwIn(a, single(t) orelse return null, &.{ "none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset" }),
+        .accent_color => {
+            const c = single(t) orelse return null;
+            if (c.head.isIdent("auto")) return .{ .kw = "auto" };
+            return .{ .color = values.colorA(a, c, ctx) orelse return null };
+        },
         .border_top_color, .border_right_color, .border_bottom_color, .border_left_color, .background_color, .color => {
             const c = single(t) orelse return null;
-            return .{ .color = values.color(c, ctx) orelse return null };
+            return .{ .color = values.colorA(a, c, ctx) orelse return null };
         },
         .border_top_left_radius, .border_top_right_radius, .border_bottom_right_radius, .border_bottom_left_radius => {
             // `10px 20px` (elliptical): kept as its first radius, approximated.
@@ -590,7 +613,7 @@ pub fn parseLong(a: std.mem.Allocator, p: Prop, toks: []const Token, ctx: values
             const c = it.next() orelse return null;
             return .{ .ms = values.timeOf(c, ctx) orelse return null };
         },
-        .transition_timing_function, .grid_template_columns, .grid_template_rows, .grid_column, .grid_row, .aspect_ratio => {
+        .transition_timing_function, .grid_template_columns, .grid_template_rows, .grid_column, .grid_row, .aspect_ratio, .grid_template_areas, .grid_auto_flow, .grid_auto_rows, .grid_auto_columns => {
             if (single(t)) |c| if (c.head.kind == .ident) return .{ .kw = std.ascii.allocLowerString(a, c.head.text) catch return null };
             return .{ .raw = t };
         },
@@ -598,6 +621,12 @@ pub fn parseLong(a: std.mem.Allocator, p: Prop, toks: []const Token, ctx: values
     }
 }
 
+/// A `box-shadow` list as DVUI can draw it: one outer shadow. Transparent layers
+/// (Tailwind's `0 0 #0000` placeholders) are dropped. Visible outer layers of one
+/// colour (Tailwind's `shadow-*` scales: two or three layers of `rgb(0 0 0 / a)`) are
+/// merged into one: the geometry of the widest layer, with the layers' alphas composed
+/// (`1 - (1 - a1)(1 - a2)`). `count` is the number of layers left after that merge:
+/// more than one (different colours, a ring next to a shadow) is an approximation.
 fn shadowList(a: std.mem.Allocator, t: []const Token, ctx: values.Ctx) ?PV {
     if (single(t)) |c| if (c.head.isIdent("none")) return .{ .shadow = .{ .first = null, .count = 0, .inset = false } };
     const layers = values.splitCommas(a, t) catch return null;
@@ -621,7 +650,7 @@ fn shadowList(a: std.mem.Allocator, t: []const Token, ctx: values.Ctx) ?PV {
                 nl += 1;
                 continue;
             }
-            col = values.color(c, ctx) orelse return null;
+            col = values.colorA(a, c, ctx) orelse return null;
         }
         if (nl < 2) return null;
         // Transparent layers (Tailwind's `0 0 #0000`) draw nothing.
@@ -634,10 +663,34 @@ fn shadowList(a: std.mem.Allocator, t: []const Token, ctx: values.Ctx) ?PV {
             any_inset = true;
             continue;
         }
+        const layer = Shadow{ .x = lens[0], .y = lens[1], .blur = lens[2], .spread = lens[3], .color = col, .inset = false };
+        if (first) |*f| if (sameHue(f.color, col)) {
+            // Merge: compose the alphas, keep the wider layer's geometry.
+            var merged = if (layer.blur + layer.spread > f.blur + f.spread) layer else f.*;
+            if (f.color == .rgba and col == .rgba) {
+                const a1: f32 = @as(f32, @floatFromInt(f.color.rgba[3])) / 255;
+                const a2: f32 = @as(f32, @floatFromInt(col.rgba[3])) / 255;
+                var rgba = col.rgba;
+                rgba[3] = @intFromFloat(@round(std.math.clamp(1 - (1 - a1) * (1 - a2), 0, 1) * 255));
+                merged.color = .{ .rgba = rgba };
+            }
+            f.* = merged;
+            continue;
+        };
         count +|= 1;
-        if (first == null) first = .{ .x = lens[0], .y = lens[1], .blur = lens[2], .spread = lens[3], .color = col, .inset = false };
+        if (first == null) first = layer;
     }
     return .{ .shadow = .{ .first = first, .count = count, .inset = any_inset } };
+}
+
+/// Two shadow colours that differ at most in alpha (or the same role).
+fn sameHue(x: values.Color, y: values.Color) bool {
+    return switch (x) {
+        .rgba => |v| y == .rgba and v[0] == y.rgba[0] and v[1] == y.rgba[1] and v[2] == y.rgba[2],
+        .token => |s| y == .token and std.mem.eql(u8, s, y.token),
+        .current => y == .current,
+        .current_a => |al| y == .current_a and al == y.current_a,
+    };
 }
 
 /// Expand shorthand `s` over `toks` into its longhands. Null: invalid.
@@ -678,7 +731,7 @@ pub fn parseShort(a: std.mem.Allocator, s: Short, toks: []const Token, ctx: valu
             };
             for (lh, 0..) |p, k| add(&out, a, p, vs[map[k]]);
         },
-        .padding_inline, .padding_block, .margin_inline, .margin_block, .inset_inline, .inset_block, .border_inline_width, .border_block_width, .border_inline_color, .border_block_color, .gap, .place_items, .place_content, .place_self, .overflow => {
+        .padding_inline, .padding_block, .margin_inline, .margin_block, .inset_inline, .inset_block, .border_inline_width, .border_block_width, .border_inline_color, .border_block_color, .border_inline_style, .border_block_style, .gap, .place_items, .place_content, .place_self, .overflow => {
             const lh = shortLonghands(s);
             var it = Iter{ .toks = t };
             var vs: [2]PV = undefined;
@@ -709,7 +762,7 @@ pub fn parseShort(a: std.mem.Allocator, s: Short, toks: []const Token, ctx: valu
                     style = .{ .kw = "none" };
                 } else if (parseLong(a, .border_top_width, sub, ctx)) |v| {
                     width = v;
-                } else if (values.color(c, ctx)) |cc| {
+                } else if (values.colorA(a, c, ctx)) |cc| {
                     col = .{ .color = cc };
                 } else return null;
             }
@@ -729,7 +782,7 @@ pub fn parseShort(a: std.mem.Allocator, s: Short, toks: []const Token, ctx: valu
                 start = it.i;
                 _ = sub;
                 if (c.head.isIdent("none")) continue;
-                if (values.color(c, ctx)) |cc| {
+                if (values.colorA(a, c, ctx)) |cc| {
                     col = .{ .color = cc };
                     continue;
                 }
@@ -864,6 +917,40 @@ pub fn parseShort(a: std.mem.Allocator, s: Short, toks: []const Token, ctx: valu
             add(&out, a, .grid_template_rows, .{ .raw = t });
             add(&out, a, .grid_template_columns, .{ .raw = t });
         },
+        // CSS M3: `grid-area: a` or `rs / cs / re / ce` as `grid-row: rs / re` and
+        // `grid-column: cs / ce` (a missing side repeats a name, else `auto`).
+        .grid_area => {
+            var parts: [4][]const Token = .{ &.{}, &.{}, &.{}, &.{} };
+            var k: usize = 0;
+            var start: usize = 0;
+            for (t, 0..) |x, i| if (x.isDelim('/') and k < 3) {
+                parts[k] = values.trim(t[start..i]);
+                k += 1;
+                start = i + 1;
+            };
+            parts[k] = values.trim(t[start..]);
+            const auto_ = &[_]Token{.{ .kind = .ident, .text = "auto" }};
+            const named = struct {
+                fn f(x: []const Token) bool {
+                    return x.len == 1 and x[0].kind == .ident and !x[0].isIdent("auto") and !x[0].isIdent("span");
+                }
+            }.f;
+            const rs = parts[0];
+            const cs = if (k >= 1) parts[1] else if (named(rs)) rs else auto_;
+            const re = if (k >= 2) parts[2] else if (named(rs)) rs else auto_;
+            const ce = if (k >= 3) parts[3] else if (named(cs)) cs else auto_;
+            const join = struct {
+                fn f(al: std.mem.Allocator, x: []const Token, y: []const Token) ?[]const Token {
+                    const o = al.alloc(Token, x.len + y.len + 1) catch return null;
+                    @memcpy(o[0..x.len], x);
+                    o[x.len] = .{ .kind = .delim, .text = "/" };
+                    @memcpy(o[x.len + 1 ..], y);
+                    return o;
+                }
+            }.f;
+            add(&out, a, .grid_row, .{ .raw = join(a, rs, re) orelse return null });
+            add(&out, a, .grid_column, .{ .raw = join(a, cs, ce) orelse return null });
+        },
         .white_space_collapse, .text_wrap => {
             add(&out, a, .white_space, parseLong(a, .white_space, t, ctx) orelse return null);
         },
@@ -881,7 +968,7 @@ test "property names, shorthands" {
     try tt.expectEqual(Target{ .short = .padding }, lookup("padding"));
     try tt.expectEqual(Target{ .long = .padding_left }, lookup("padding-inline-start"));
     try tt.expectEqual(Target.custom, lookup("--tw-shadow"));
-    try tt.expectEqual(Target.vendor, lookup("-webkit-line-clamp"));
+    try tt.expectEqual(Target.vendor, lookup("-webkit-text-stroke"));
     try tt.expectEqual(Target.unknown, lookup("colr"));
     try tt.expectEqualStrings("border-top-left-radius", name(.border_top_left_radius));
     const ctx = values.Ctx{};
@@ -893,8 +980,13 @@ test "property names, shorthands" {
     const f = parseShort(a, .flex, try tok.tokenize(a, "1"), ctx).?;
     try tt.expectEqual(@as(f64, 1), f[0][1].num);
     const sh = parseLong(a, .box_shadow, try tok.tokenize(a, "0 0 #0000, 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)"), ctx).?;
-    try tt.expectEqual(@as(u8, 2), sh.shadow.count);
+    // Tailwind's `shadow-sm`: two black layers merged into one, alphas composed.
+    try tt.expectEqual(@as(u8, 1), sh.shadow.count);
     try tt.expectEqual(@as(f32, 3), sh.shadow.first.?.blur);
+    try tt.expectEqual(@as(u8, 49), sh.shadow.first.?.color.rgba[3]);
+    const ring = parseLong(a, .box_shadow, try tok.tokenize(a, "0 0 0 2px #3b82f6, 0 1px 3px 0 rgb(0 0 0 / 0.1)"), ctx).?;
+    try tt.expectEqual(@as(u8, 2), ring.shadow.count);
+    try tt.expectEqual(@as(f32, 2), ring.shadow.first.?.spread);
     const fo = parseShort(a, .font, try tok.tokenize(a, "italic bold 12px/1.5 \"Hack\", monospace"), ctx).?;
     try tt.expectEqualStrings("Hack", fo[4][1].family);
     try tt.expectEqual(@as(f64, 1.5), fo[3][1].num);

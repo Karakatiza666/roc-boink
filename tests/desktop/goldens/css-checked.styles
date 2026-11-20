@@ -1,7 +1,7 @@
 theme dark=false fill=#ffffffff text=#141414ff border=#c4c4c4ff focus=#2864dcff control=#dbdbdbff highlight=#2864dcff err=#c3423fff control_text=#141414ff
 n1 window
 n2 column#page
-n3 label#title fg=#0000ffff font=Vera Sans/20/bold/normal text_align=0.5
+n3 label#title fg=#0000ffff font=Vera Sans/14.58/bold/normal text_align=0.5
 n5 row#bar
 n6 button#swap radius=3 pad=10,2,10,2
 n7 text "swap"
@@ -14,18 +14,18 @@ n13 text "nosib"
 n14 button#bad radius=3 pad=10,2,10,2
 n15 text "bad"
 n16 checkbox#chk radius=2 pad=6,6,6,6
-n17 label#after fg=#cc0000ff font=Vera Sans/13/normal/normal
-n21 label#ghost fg=#141414ff font=Vera Sans/13/normal/normal alpha=0.00
+n17 label#after fg=#cc0000ff font=Vera Sans/9.476999/normal/normal
+n21 label#ghost fg=#141414ff font=Vera Sans/9.476999/normal/normal alpha=0.00
 n23 row#card bg=#e8e8f0ff border=2:#c4c4c4ff radius=6 pad=8,8,8,8 shadow=0,2,4:#0000004d
-n24 label fg=#141414ff font=Vera Sans/13/normal/normal
+n24 label fg=#141414ff font=Vera Sans/9.476999/normal/normal
 n26 column#vars
-n27 label#accent fg=#00aa00ff font=Vera Sans/13/normal/normal
-n29 label#fallback fg=#c3423fff font=Vera Sans/13/normal/normal
+n27 label#accent fg=#00aa00ff font=Vera Sans/9.476999/normal/normal
+n29 label#fallback fg=#c3423fff font=Vera Sans/9.476999/normal/normal
 n32 scroll
 n33 column#list
 n35 row bg=#fafae0ff pad=4,1,4,1
-n36 label fg=#141414ff font=Vera Sans/13/normal/normal
+n36 label fg=#141414ff font=Vera Sans/9.476999/normal/normal
 n38 row pad=4,1,4,1
-n39 label fg=#141414ff font=Vera Sans/13/normal/normal
+n39 label fg=#141414ff font=Vera Sans/9.476999/normal/normal
 n41 row pad=4,1,4,1
-n42 label fg=#141414ff font=Vera Sans/13/normal/normal
+n42 label fg=#141414ff font=Vera Sans/9.476999/normal/normal

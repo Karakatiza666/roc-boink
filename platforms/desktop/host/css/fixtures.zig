@@ -12,6 +12,9 @@
 //!     check bad selector          `unset` a null value; `check TEXT`: a sheet check line
 //!     nocheck                     contains TEXT; `nocheck`: the sheet has no check lines
 //!
+//! In `css`, a line `include FILE` inserts a checked-in sheet (CSS M2: real Tailwind
+//! v4.3.5 output in `tailwind/`, see `includes`).
+//!
 //! Each node is cascaded with its parent's computed style, as the host does.
 const std = @import("std");
 const tok = @import("tokenizer.zig");
@@ -48,6 +51,7 @@ fn writePV(v: ?PV, out: *std.ArrayList(u8), a: std.mem.Allocator) !void {
             .rgba => |r| try out.print(a, "#{x:0>2}{x:0>2}{x:0>2}{x:0>2}", .{ r[0], r[1], r[2], r[3] }),
             .token => |t| try out.print(a, "@{s}", .{t}),
             .current => try out.appendSlice(a, "currentcolor"),
+            .current_a => |al| try out.print(a, "currentcolor*{d:.3}", .{al}),
         },
         .ms => |ms| try out.print(a, "{d}ms", .{ms}),
         .shadow => |sh| if (sh.first) |f| {
@@ -118,6 +122,13 @@ fn parseTree(a: std.mem.Allocator, src: []const u8) !Tree {
     return t;
 }
 
+/// Sheets a case can `include` (CSS M2): Tailwind v4.3.5's output for
+/// tests/desktop/tailwind/kitchen.roc and examples/desktop/tailwind/todos.roc.
+const includes = [_]struct { []const u8, []const u8 }{
+    .{ "tailwind/kitchen.css", @embedFile("tailwind/kitchen.css") },
+    .{ "tailwind/todos.css", @embedFile("tailwind/todos.css") },
+};
+
 fn parseCases(a: std.mem.Allocator, src: []const u8) ![]Case {
     var out: std.ArrayList(Case) = .empty;
     var lines = std.mem.splitScalar(u8, src, '\n');
@@ -157,6 +168,16 @@ fn parseCases(a: std.mem.Allocator, src: []const u8) ![]Case {
         if (std.mem.eql(u8, kw, "css") or std.mem.eql(u8, kw, "tree") or std.mem.eql(u8, kw, "expect")) {
             try flush(c, section, &buf, a);
             section = if (kw[0] == 'c') .css else if (kw[0] == 't') .tree else .expect;
+            continue;
+        }
+        if (section == .css and std.mem.startsWith(u8, kw, "include ")) {
+            var found = false;
+            for (includes) |inc| if (std.mem.eql(u8, inc[0], kw[8..])) {
+                try buf.appendSlice(a, inc[1]);
+                try buf.append(a, '\n');
+                found = true;
+            };
+            if (!found) return error.UnknownInclude;
             continue;
         }
         try buf.appendSlice(a, l);

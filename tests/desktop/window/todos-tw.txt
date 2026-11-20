@@ -1,0 +1,32 @@
+# CSS M2: examples/desktop/tailwind/todos.roc (Tailwind v4 classes through the general CSS
+# path) in a real window: the todos steps, screenshots (light, a hovered row, dark) for the
+# by-eye comparison with the same classes in Chromium (tw-web.mjs), idle with the cascade
+# on, and the dev loop: run.sh appends a rule to the followed copy of tw.css
+# (`--live-css`) once the dark screenshot is written, and the window restyles with no
+# restart (the todos survive).
+expect count "row.group" 0
+type #new "milk"
+key enter
+type #new "eggs"
+key enter
+type #new "bread"
+key enter
+expect count "row.group" 3
+toggle "row.group checkbox" @1
+expect checked "row.group checkbox" true @1
+expect title "Todos (2)"
+screenshot "@SCREENS@/todos-tw-light.png"
+hover "row.group" @0
+screenshot "@SCREENS@/todos-tw-hover.png"
+hover "label" @3
+click #theme
+expect dispatched "click button#theme"
+# Idle with the cascade on and a file watch running: no frames.
+idle 2000
+screenshot "@SCREENS@/todos-tw-dark.png"
+until 15000 expect model "live-edit"
+screenshot "@SCREENS@/todos-tw-reloaded.png"
+expect count "row.group" 3
+click #theme
+expect law
+close

@@ -1,0 +1,70 @@
+/* Shpadoinkle's Tailwind v4 preset (CSS M2, docs/gpu/styling-css.md 5.3 and 6.3).
+ *
+ * Import it after Tailwind in the app's Tailwind input:
+ *
+ *     @import "tailwindcss";
+ *     @import "<path to packages/dvui>/shpadoinkle.css";
+ *     @source "./";
+ *
+ * It maps Tailwind colours to the window theme's roles. Every role is a custom
+ * property `--shp-<role>` on each window (the host writes them from `Dvui.theme`,
+ * `theme_of` and `theme_auto`). So `bg-primary`, `text-muted`, `border-border` and
+ * `hover:bg-primary-hover` follow a theme switch with no rebuild and no restyle.
+ * Tailwind's own palette (`bg-slate-50`, `text-red-600`) stays available.
+ *
+ * On the web (`packages/html`), define the same `--shp-*` variables on `:root`.
+ * The same class strings then get the same colours there.
+ *
+ * Utilities (role names with `_` written as `-`):
+ *   bg-surface bg-surface-subtle bg-surface-inverse bg-surface-hover bg-surface-press
+ *   text-text text-muted text-inverse (also text-fg)
+ *   border-border ring-focus bg-selection
+ *   bg-control text-on-control bg-control-hover bg-control-press
+ *   bg-primary text-on-primary bg-primary-weak bg-primary-strong bg-primary-hover bg-primary-press
+ *   bg-success text-on-success bg-warning text-on-warning
+ *   bg-danger text-on-danger bg-danger-hover bg-danger-press
+ * Each works with every colour utility (`text-primary`, `border-danger`,
+ * `ring-primary`, `accent-primary`) and with opacity modifiers (`bg-primary/20`).
+ */
+@theme {
+  --color-surface: var(--shp-surface);
+  --color-surface-subtle: var(--shp-surface-subtle);
+  --color-surface-inverse: var(--shp-surface-inverse);
+  --color-surface-hover: var(--shp-surface-hover);
+  --color-surface-press: var(--shp-surface-press);
+  --color-text: var(--shp-text);
+  --color-fg: var(--shp-text);
+  --color-muted: var(--shp-text-muted);
+  --color-text-muted: var(--shp-text-muted);
+  --color-inverse: var(--shp-text-inverse);
+  --color-text-inverse: var(--shp-text-inverse);
+  --color-border: var(--shp-border);
+  --color-focus: var(--shp-focus);
+  --color-selection: var(--shp-selection);
+  --color-control: var(--shp-control);
+  --color-on-control: var(--shp-control-text);
+  --color-control-hover: var(--shp-control-hover);
+  --color-control-press: var(--shp-control-press);
+  --color-primary: var(--shp-primary);
+  --color-on-primary: var(--shp-primary-text);
+  --color-primary-weak: var(--shp-primary-weak);
+  --color-primary-strong: var(--shp-primary-strong);
+  --color-primary-hover: var(--shp-primary-hover);
+  --color-primary-press: var(--shp-primary-press);
+  --color-success: var(--shp-success);
+  --color-on-success: var(--shp-success-text);
+  --color-warning: var(--shp-warning);
+  --color-on-warning: var(--shp-warning-text);
+  --color-danger: var(--shp-danger);
+  --color-on-danger: var(--shp-danger-text);
+  --color-danger-hover: var(--shp-danger-hover);
+  --color-danger-press: var(--shp-danger-press);
+}
+
+/* A browser's default text size, so `text-sm` and friends keep their proportions to
+ * unstyled text (DVUI's own default body size is smaller). */
+@layer base {
+  html, :host {
+    font-size: 16px;
+  }
+}

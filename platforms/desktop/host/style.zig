@@ -71,14 +71,18 @@ fn aliases(k: Kind) []const []const u8 {
     return switch (k) {
         .window => &.{ "html", "body" },
         .column, .row, .flow, .stack, .grid, .field, .tree_view, .tree_row => &.{ "div", "section", "main", "header", "footer", "nav", "article", "aside", "form", "ul", "ol", "li", "fieldset" },
-        .label => &.{ "p", "span", "h1", "h2", "h3", "h4", "h5", "h6", "small", "strong", "em", "b", "i" },
+        // CSS M2: only the neutral text elements. With `small`, `b`, `strong` or `h1` a
+        // label would get Tailwind's preflight `small { font-size: 80% }` and `b, strong
+        // { font-weight: bolder }` (and copied web CSS's heading sizes) all at once.
+        .label => &.{ "p", "span" },
         .text_link => &.{"a"},
         .button, .menu_item, .tab => &.{"button"},
         .text_input, .checkbox, .slider, .range, .toggle, .color_picker => &.{"input"},
         .text_area => &.{"textarea"},
         .image => &.{"img"},
         .icon => &.{"svg"},
-        .separator => &.{"hr"},
+        // CSS M2: no `hr`. Tailwind's preflight `hr { height: 0; border-top-width: 1px }`
+        // would flatten DVUI's own separator line.
         .table_head => &.{"thead"},
         .table => &.{"table"},
         .scroll => &.{"div"},
@@ -132,6 +136,8 @@ const Win = struct {
     positional: bool = false,
     sibling: bool = false,
     other_states: bool = false,
+    /// CSS M2: a sheet has `:hover` outside the subject (`Sheet.other_hover`).
+    other_hover: bool = false,
     authors: usize = 0,
 };
 
@@ -514,6 +520,32 @@ pub const Styler = struct {
         if (n.css.styled or s.full) s.enqueue(h, false);
     }
 
+    /// CSS M2: the hover flag of `h` changed. A sheet with a state in a non-subject
+    /// compound (Tailwind's `group-hover:`, `peer-hover:`) restyles `h`'s subtree, and its
+    /// siblings' with sibling combinators. A `:hover` of the subject alone is sampled
+    /// (no restyle).
+    pub fn hoverChanged(s: *Styler, h: u32) void {
+        if (!s.on) return;
+        const w = s.windowOf(h);
+        const win = s.wins.getPtr(w) orelse return;
+        if (win.authors == 0 or !win.other_hover) return;
+        const p = s.tree.node(h).parent;
+        if (win.sibling and p != NONE and p != 0) s.enqueueChildren(p, true) else s.enqueue(h, true);
+    }
+
+    /// CSS M2: the walk must track the pointer over `h` (a container without its own
+    /// hover look or handler): a sheet's selector has a state in an ancestor or sibling
+    /// compound and names one of `h`'s classes there (`.group`).
+    pub fn tracksHover(s: *Styler, h: u32) bool {
+        if (!s.on) return false;
+        const w = s.windowOf(h);
+        const win = s.wins.getPtr(w) orelse return false;
+        if (win.authors == 0 or !win.other_hover) return false;
+        var it = std.mem.tokenizeAny(u8, classString(s.tree, h), " \t\n");
+        while (it.next()) |c| for (win.ins.items) |in| if (in.sheet.nonsubject_classes.get(c) != null) return true;
+        return false;
+    }
+
     /// The `checked` flag of `h` changed.
     pub fn flagChanged(s: *Styler, h: u32) void {
         if (!s.on) return;
@@ -619,6 +651,7 @@ pub const Styler = struct {
             win.positional = win.positional or r.sheet.positional;
             win.sibling = win.sibling or r.sheet.sibling;
             win.other_states = win.other_states or r.sheet.other_states;
+            win.other_hover = win.other_hover or r.sheet.other_hover;
         }
         for (win.ins.items) |in| {
             var ok: std.ArrayList(bool) = .empty;
@@ -969,6 +1002,9 @@ pub const Styler = struct {
         n.style = st;
         s.diagnose(h, win, comp);
         if (!std.meta.eql(old, n.style)) s.tree.markDirty(h, .{ .layout = true, .paint = true });
+        // CSS M3: a layout property the typed style does not carry (flex-basis, grid
+        // placement, insets ...) changed: Taffy lays out again.
+        if (prev) |p| if (p != comp and layoutWinnersDiffer(p, comp)) s.tree.markDirty(h, .{ .layout = true });
         // Children restyle when inherited things changed.
         const inh = comp.vars != (if (parent) |p| p.vars else comp.vars) or (parent != null and comp.font_px != parent.?.font_px) or hasInherited(comp);
         const was = if (prev) |p| p.vars != comp.vars or p.font_px != comp.font_px or hasInherited(p) else false;
@@ -1040,6 +1076,8 @@ pub const Styler = struct {
                 if (comp.inherited(.white_space)) |w| m.whiteSpace(&st, w.pv, comp.inherited(.text_overflow));
             }
         }
+        // CSS M2: `accent-color` inherits (`accent-primary` on a form colours its checkboxes).
+        if (n.kind == .checkbox and ranks[@intFromEnum(Group.accent)] == null) m.group(&st, .accent);
         return st;
     }
 
@@ -1102,15 +1140,17 @@ pub const Styler = struct {
 
     fn diagnose(s: *Styler, h: u32, win: *const Win, comp: *const Computed) void {
         const n = s.tree.node(h);
+        const taffy = taffyWindow(s.tree, h);
         for (comp.winners) |*w| {
             const v = w.pv orelse continue;
             if (w.sheet != null and w.sheet.? == s.ua) continue;
             const d = w.decl orelse continue;
-            const key = @intFromPtr(d) *% 31 +% @intFromEnum(w.prop);
+            // Once per declaration and message (a shorthand's longhands share one line).
+            const key = @intFromPtr(d) *% 31;
             switch (css.properties.support(w.prop)) {
-                .later => if (!noEffect(v)) s.reportOnce(h, d, w.sheet, "unsupported: {s} is not drawn on the desktop yet", .{css.properties.name(w.prop)}, key),
-                .approx => if (approxNote(w.prop, v, n.kind)) |note| s.reportOnce(h, d, w.sheet, "approximated: {s}", .{note}, key),
-                else => if (fullNote(w.prop, v)) |note| s.reportOnce(h, d, w.sheet, "approximated: {s}", .{note}, key),
+                .later => if (!noEffect(v)) s.reportOnce(h, d, w.sheet, "unsupported: {s} is not drawn on the desktop yet", .{css.properties.name(w.prop)}, key +% std.hash.Wyhash.hash(1, css.properties.name(w.prop))),
+                .approx => if (approxNote(w.prop, v, n.kind, taffy)) |note| s.reportOnce(h, d, w.sheet, "approximated: {s}", .{note}, key +% std.hash.Wyhash.hash(2, note)),
+                else => if (fullNote(w.prop, v, taffy)) |note| s.reportOnce(h, d, w.sheet, "approximated: {s}", .{note}, key +% std.hash.Wyhash.hash(2, note)),
             }
         }
         // Tailwind-like classes no sheet of the window mentions (M2 feeds Tailwind).
@@ -1143,8 +1183,65 @@ fn noEffect(v: PV) bool {
     };
 }
 
+/// CSS M3: Taffy lays out the windows without a `layout` prop (SHP_LAYOUT=css; set by
+/// `place.State.init`). The layout notes "until M3" are not reported in such a window.
+pub var layout_css: bool = false;
+
+/// The window of `h` is laid out by Taffy (its `layout` prop, else `layout_css`).
+fn taffyWindow(t: *Tree, h: u32) bool {
+    var x = h;
+    var guard: usize = 0;
+    while (x != NONE and guard < 100_000) : (guard += 1) {
+        const n = t.node(x);
+        if (n.kind == .window) return switch (n.style.layout) {
+            .auto => layout_css,
+            .css => true,
+            .dvui => false,
+        };
+        x = n.parent;
+    }
+    return layout_css;
+}
+
+/// A note `approxNote`/`fullNote` makes that the Taffy layout resolves.
+fn laidOut(p: Prop, v: PV, taffy: bool) bool {
+    if (!taffy) return false;
+    return switch (p) {
+        .position, .flex_basis, .flex_wrap, .box_sizing, .align_content, .justify_items, .justify_self, .aspect_ratio => true,
+        .margin_top, .margin_right, .margin_bottom, .margin_left, .top, .right, .bottom, .left => true,
+        .grid_template_columns, .grid_template_rows, .grid_column, .grid_row => true,
+        .justify_content, .flex_direction, .width, .height => true,
+        .padding_top, .padding_right, .padding_bottom, .padding_left, .min_width, .min_height, .max_width, .max_height => v == .lp,
+        else => false,
+    };
+}
+
+/// The properties the Taffy layout reads from the computed style (`layout.zig`).
+const layout_props = [_]Prop{
+    .display,         .position,           .box_sizing,            .flex_direction,         .flex_wrap,           .flex_grow,         .flex_shrink,
+    .flex_basis,      .align_items,        .align_self,            .align_content,          .justify_content,     .justify_items,     .justify_self,
+    .row_gap,         .column_gap,         .width,                 .height,                 .min_width,           .min_height,        .max_width,
+    .max_height,      .aspect_ratio,       .margin_top,            .margin_right,           .margin_bottom,       .margin_left,       .padding_top,
+    .padding_right,   .padding_bottom,     .padding_left,          .top,                    .right,               .bottom,            .left,
+    .overflow_x,      .overflow_y,         .grid_template_columns, .grid_template_rows,     .grid_template_areas, .grid_auto_flow,    .grid_auto_rows,
+    .grid_auto_columns, .grid_row,         .grid_column,
+};
+
+/// Two computed styles lay out differently (a winner's value of `layout_props` differs).
+fn layoutWinnersDiffer(a: *const Computed, b: *const Computed) bool {
+    for (layout_props) |p| {
+        const x = a.get(p);
+        const y = b.get(p);
+        if ((x == null) != (y == null)) return true;
+        if (x == null) continue;
+        if (!std.meta.eql(x.?.pv, y.?.pv)) return true;
+    }
+    return false;
+}
+
 /// The note of an approximated property's value, or null when it maps exactly.
-fn approxNote(p: Prop, v: PV, kind: Kind) ?[]const u8 {
+fn approxNote(p: Prop, v: PV, kind: Kind, taffy: bool) ?[]const u8 {
+    if (laidOut(p, v, taffy)) return null;
     const isKw = struct {
         fn f(x: PV, k: []const u8) bool {
             return x.isKw(k);
@@ -1174,10 +1271,11 @@ fn approxNote(p: Prop, v: PV, kind: Kind) ?[]const u8 {
 }
 
 /// Approximations of fully supported properties' values.
-fn fullNote(p: Prop, v: PV) ?[]const u8 {
+fn fullNote(p: Prop, v: PV, taffy: bool) ?[]const u8 {
+    if (laidOut(p, v, taffy)) return null;
     return switch (p) {
         .font_weight => if (v == .num and v.num != 400 and v.num != 700) (if (v.num >= 600) "drawn bold (DVUI has two weights)" else "drawn regular (DVUI has two weights)") else null,
-        .box_shadow => if (v == .shadow and v.shadow.count > 1) "more than one visible shadow layer: drawing the first" else if (v == .shadow and v.shadow.inset) "inset shadows are not drawn" else if (v == .shadow and v.shadow.first != null and v.shadow.first.?.spread != 0) "shadow spread is not drawn" else null,
+        .box_shadow => if (v == .shadow and v.shadow.count > 1) "shadow layers of different colours (or a ring and a shadow): drawing the first" else if (v == .shadow and v.shadow.inset) "inset shadows are not drawn" else if (v == .shadow and v.shadow.first != null and v.shadow.first.?.spread < 0 and v.shadow.first.?.blur == 0) "a negative spread without blur draws nothing" else null,
         .justify_content => if (v.isKw("space-around")) "space-around is laid out as space-evenly until M3" else null,
         .align_items, .align_self => if (v.isKw("baseline") or v.isKw("first") or v.isKw("last")) "baseline is laid out as start" else null,
         .text_align => if (v.isKw("justify")) "justify is drawn as left" else null,
@@ -1228,6 +1326,7 @@ pub const Group = enum(u8) {
     cursor,
     transition,
     visibility,
+    accent,
     none,
 };
 
@@ -1256,9 +1355,20 @@ fn groupOf(p: Prop) Group {
         .cursor => .cursor,
         .transition_property, .transition_duration => .transition,
         .visibility => .visibility,
+        .accent_color => .accent,
         else => .none,
     };
 }
+
+/// CSS M2: a CSS `font-size` is the em size; DVUI's `Font.size` is the height of the
+/// glyph 'M' (`FontCache.em_height`). The ratio is that of Bitstream Vera / DejaVu Sans,
+/// DVUI's bundled default (cap height 1493/2048 em); common sans faces are within 3%
+/// (Inter 0.727, Roboto 0.711, Noto Sans 0.714). The renderer-agnostic engine has no
+/// font metrics, so one constant serves every face.
+pub const cap_ratio: f32 = 0.729;
+/// A CSS `line-height` factor is of the em size; DVUI's `line_height_factor` is of the
+/// font's ascent plus descent (1.164 em for Vera / DejaVu).
+pub const line_ratio: f32 = 1.164;
 
 fn cursorOf(k: []const u8) ?props.Cursor {
     const eq = std.mem.eql;
@@ -1303,9 +1413,35 @@ const Mapper = struct {
             .current => blk: {
                 const fg = m.c.inherited(.color) orelse break :blk .none;
                 const fv = fg.pv orelse break :blk .none;
-                if (fv != .color or fv.color == .current) break :blk .none;
+                if (fv != .color or fv.color == .current or fv.color == .current_a) break :blk .none;
                 break :blk m.color(fv);
             },
+            // CSS M2: `color-mix(.., currentcolor p%, transparent)`.
+            .current_a => |al| m.withAlpha(m.color(.{ .color = .current }), al),
+        };
+    }
+
+    /// `c` with its alpha multiplied by `al` (a role gets the `name*alpha` form that
+    /// the walk resolves at draw time).
+    fn withAlpha(m: Mapper, c: props.Color, al: f64) props.Color {
+        return switch (c) {
+            .none => .none,
+            .rgba => |v| .{ .rgba = .{ v[0], v[1], v[2], @intFromFloat(@round(std.math.clamp(@as(f64, @floatFromInt(v[3])) * al, 0, 255))) } },
+            .token => |t| blk: {
+                const ta = css.values.tokenAlpha(t);
+                break :blk .{ .token = std.fmt.allocPrint(m.s.arena.allocator(), "{s}*{d:.3}", .{ ta.name, ta.alpha * al }) catch oom() };
+            },
+        };
+    }
+
+    /// CSS M2: a checkbox, slider, toggle, colour picker or progress bar draws its native
+    /// look, as an `<input type=checkbox>` does in a browser: `background-color` and
+    /// `border` do not apply (Tailwind's preflight sets both on every `input`). Use
+    /// `accent-color` for the checked colour.
+    fn nativeLook(m: Mapper) bool {
+        return switch (m.s.tree.node(m.h).kind) {
+            .checkbox, .slider, .range, .toggle, .color_picker, .progress => true,
+            else => false,
         };
     }
 
@@ -1443,13 +1579,16 @@ const Mapper = struct {
                 const k = v.kw;
                 st.justify = if (eq(u8, k, "center")) .center else if (eq(u8, k, "end") or eq(u8, k, "flex-end") or eq(u8, k, "right")) .end else if (eq(u8, k, "space-between")) .between else if (eq(u8, k, "space-evenly") or eq(u8, k, "space-around")) .evenly else .start;
             },
-            .bg => st.bg = m.color(m.val(.background_color)),
+            .bg => if (!m.nativeLook()) {
+                st.bg = m.color(m.val(.background_color));
+            },
             .fg => st.fg = blk: {
                 const v = m.val(.color) orelse break :blk .none;
                 if (v == .color and v.color == .current) break :blk .none;
                 break :blk m.color(v);
             },
             .border => {
+                if (m.nativeLook()) return;
                 const style_p = [_]Prop{ .border_top_style, .border_right_style, .border_bottom_style, .border_left_style };
                 const width_p = [_]Prop{ .border_top_width, .border_right_width, .border_bottom_width, .border_left_width };
                 const color_p = [_]Prop{ .border_top_color, .border_right_color, .border_bottom_color, .border_left_color };
@@ -1498,7 +1637,7 @@ const Mapper = struct {
                     st.shadow = null;
                     return;
                 };
-                st.shadow = .{ .x = f.x, .y = f.y, .blur = f.blur, .color = m.color(.{ .color = f.color }) };
+                st.shadow = .{ .x = f.x, .y = f.y, .blur = f.blur, .color = m.color(.{ .color = f.color }), .spread = f.spread };
             },
             .opacity => {
                 const v = m.val(.opacity) orelse {
@@ -1509,10 +1648,10 @@ const Mapper = struct {
             },
             .font => {
                 if (m.has(.font_family)) st.font = if (m.val(.font_family)) |v| familyOf(v) else null;
-                if (m.has(.font_size)) st.font_size = lenPx(m.val(.font_size));
+                if (m.has(.font_size)) st.font_size = if (lenPx(m.val(.font_size))) |px| px * cap_ratio else null;
                 if (m.has(.font_weight)) st.bold = if (m.val(.font_weight)) |v| (v == .num and v.num >= 600) else null;
                 if (m.has(.font_style)) st.italic = if (m.val(.font_style)) |v| v.isKw("italic") or v.isKw("oblique") else false;
-                if (m.has(.line_height)) st.line_height = if (m.val(.line_height)) |v| (if (v == .num and v.num > 0 and v.num <= 10) @as(f32, @floatCast(v.num)) else null) else null;
+                if (m.has(.line_height)) st.line_height = if (m.val(.line_height)) |v| (if (v == .num and v.num > 0 and v.num <= 10) @as(f32, @floatCast(v.num)) / line_ratio else null) else null;
             },
             .text_align => if (m.c.get(.text_align)) |w| m.textAlign(st, w),
             .decoration => {
@@ -1536,6 +1675,7 @@ const Mapper = struct {
                 st.transition = if (none) 0 else @floatCast(std.math.clamp(d, 0, 10_000));
             },
             .visibility => st.css_hidden = if (m.val(.visibility)) |v| !v.isKw("visible") else false,
+            .accent => st.accent = if (m.c.inherited(.accent_color)) |w| m.color(w.pv) else .none,
             .none => {},
         }
     }
@@ -1604,6 +1744,7 @@ pub fn writePV(v: ?PV, out: *std.ArrayList(u8), a: std.mem.Allocator) void {
             .rgba => |r| out.print(a, "#{x:0>2}{x:0>2}{x:0>2}{x:0>2}", .{ r[0], r[1], r[2], r[3] }) catch oom(),
             .token => |t| out.print(a, "@{s}", .{t}) catch oom(),
             .current => out.appendSlice(a, "currentcolor") catch oom(),
+            .current_a => |al| out.print(a, "currentcolor*{d:.3}", .{al}) catch oom(),
         },
         .ms => |ms| out.print(a, "{d}ms", .{ms}) catch oom(),
         .shadow => |sh| if (sh.first) |f| {
@@ -1678,7 +1819,7 @@ test "styler: sheet, inline CSS, typed props in order, states, var(), invalidati
     try tt.expectEqual([4]u8{ 0, 0, 255, 255 }, lab.style.fg.rgba);
     try tt.expect(lab.style.bold.?);
     try tt.expectEqual(@as(f32, 0.5), lab.style.text_align);
-    try tt.expectEqual(@as(f32, 20), lab.style.font_size.?);
+    try tt.expectEqual(@as(f32, 20 * cap_ratio), lab.style.font_size.?);
     try tt.expectEqual(@as(?f32, null), t.node(4).style.font_size);
     // Diagnostics: the unsupported winner, the unknown Tailwind-like class.
     try tt.expect(std.mem.indexOf(u8, t.checks.items, "letter-spacing") != null);
@@ -1691,7 +1832,7 @@ test "styler: sheet, inline CSS, typed props in order, states, var(), invalidati
     // Structure: removing the first label makes the second the first child.
     t.remove(3, 3);
     s.update(.{ .width = 800, .height = 600 });
-    try tt.expectEqual(@as(f32, 20), t.node(4).style.font_size.?);
+    try tt.expectEqual(@as(f32, 20 * cap_ratio), t.node(4).style.font_size.?);
     // Sharing and stats.
     try tt.expect(s.stats.restyles >= 5);
 }

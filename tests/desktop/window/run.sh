@@ -2,7 +2,7 @@
 # zig build desktop-test-window -Ddesktop (phase 14): the real window loop (loop.zig,
 # DVUI's SDL3 backend) with scripted input files (`<app> --input FILE`, see loop.zig).
 #
-#   run.sh COUNTER TODOS DASHBOARD WINDOWS WIDGETS TODOS_CSS [A11Y]   (linked window apps; A11Y with AccessKit)
+#   run.sh COUNTER TODOS DASHBOARD WINDOWS WIDGETS TODOS_CSS TODOS_TW [A11Y]   (linked window apps; A11Y with AccessKit)
 #
 # Under X11 (SDL_VIDEO_DRIVER=x11; XWayland on a Wayland desktop): counter, todos, and
 # dashboard against the local HTTP server (tests/desktop/real/routes.json). Each run
@@ -23,7 +23,7 @@ DIR=$ROOT/.tmp/window-test.$$
 SCREENS=$ROOT/.tmp/screens
 mkdir -p "$DIR" "$SCREENS" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
-COUNTER=$1 TODOS=$2 DASHBOARD=$3 WINDOWS=$(realpath "$4") WIDGETS=$(realpath "$5") TODOS_CSS=$6 A11Y=${7:-}
+COUNTER=$1 TODOS=$2 DASHBOARD=$3 WINDOWS=$(realpath "$4") WIDGETS=$(realpath "$5") TODOS_CSS=$6 TODOS_TW=$7 A11Y=${8:-}
 PIDS=""
 cleanup() {
 	for p in $PIDS; do kill "$p" 2>/dev/null; done
@@ -61,6 +61,9 @@ aborted() {
 window() {
 	name=$1 exe=$2 input=$3 video=$4
 	shift 4
+	# CSS M3: under SHP_LAYOUT=css an input with coordinates for the Taffy layout, when
+	# there is one (<name>-css.txt: tag rects have no gap margin there).
+	if [ "${SHP_LAYOUT:-}" = css ] && [ -f "${input%.txt}-css.txt" ]; then input=${input%.txt}-css.txt; fi
 	sed -e "s#@BASE@#$BASE#g" -e "s#@SCREENS@#$SCREENS#g" "$input" > "$DIR/$name.txt"
 	t0=$(date +%s%N)
 	if [ -n "${RUN_IN:-}" ]; then
@@ -104,6 +107,25 @@ window todos "$TODOS" "$HERE/todos.txt" x11
 # CSS M1: the todos styled by a stylesheet and inline CSS (tests/desktop/apps/todos_css.roc):
 # the same steps, the same dispatch log, idle with the cascade on.
 window todos-css "$TODOS_CSS" "$HERE/todos.txt" x11
+# CSS M2: the Tailwind todos (examples/desktop/tailwind/), screenshots for the comparison
+# with the same classes in Chromium (tw-web.mjs, when Playwright is installed), and the dev
+# loop: the app follows a copy of tw.css (--live-css); once the dark screenshot is
+# written, a rule is appended to the copy, and the window must restyle without a restart.
+cp "$ROOT/examples/desktop/tailwind/tw.css" "$DIR/live.css"
+rm -f "$SCREENS/todos-tw-dark.png"
+(
+	i=0
+	while [ ! -f "$SCREENS/todos-tw-dark.png" ] && [ $i -lt 400 ]; do sleep 0.1; i=$((i + 1)); done
+	sleep 0.5
+	printf '\n/* live-edit */\n.bg-primary { background-color: #c2410c }\n' >> "$DIR/live.css"
+) &
+PIDS="$PIDS $!"
+window todos-tw "$TODOS_TW" "$HERE/todos-tw.txt" x11 "--live-css=$DIR/live.css"
+if [ -x "$ROOT/tools/playwright/node_modules/.bin/playwright" ]; then
+	PLAYWRIGHT_BROWSERS_PATH="$ROOT/tools/ms-playwright" timeout 60 node "$HERE/tw-web.mjs" "$SCREENS" || bad "todos-tw web screenshots (tw-web.mjs)"
+else
+	echo "[window] todos-tw web: Playwright not installed (scripts/fetch-tools.sh), no Chromium screenshots"
+fi
 a0=$(aborted)
 window dashboard "$DASHBOARD" "$HERE/dashboard.txt" x11 "$BASE/d"
 i=0

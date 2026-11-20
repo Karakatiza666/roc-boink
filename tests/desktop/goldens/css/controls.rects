@@ -1,0 +1,19 @@
+n1 window 0.0 0.0 640.0 480.0
+n2 column#page 0.0 0.0 208.0 342.0
+n3 label#rich 4.0 4.0 173.0 16.0
+n10 radio_group#radio 4.0 26.0 76.0 84.0
+n11 option 4.0 26.0 60.0 28.0
+n13 option 4.0 54.0 76.0 28.0
+n15 option 4.0 81.9 64.0 28.0
+n17 select#sel 4.0 116.0 51.0 28.0
+n24 slider#level 4.0 150.0 200.0 24.0
+n25 progress#bar 4.0 180.0 200.0 14.0
+n26 row 4.0 200.0 80.0 24.0
+n27 icon#ic 4.0 200.0 16.0 16.0
+n28 icon#ic2 28.0 200.0 24.0 24.0
+n29 image#img 60.0 200.0 24.0 24.0
+n30 text_input#name 4.0 230.0 182.0 30.0
+n31 button#hb 4.0 266.0 52.0 28.0
+n32 text "Hover" 10.0 272.0 40.0 16.0
+n33 label#log 4.0 300.0 0.0 16.0
+n35 label#counts 4.0 322.0 182.0 16.0
