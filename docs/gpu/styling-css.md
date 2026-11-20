@@ -1,990 +1,913 @@
-# Styling the desktop with CSS: options and a recommendation
+# Styling the desktop with CSS and Tailwind: architecture and plan
 
-Status: design record, 2026-11-20 (HEAD 59a59b9). Nothing here is scheduled.
+Status: design record, 2026-11-20 (HEAD 59a59b9), revised after the user's decisions. Nothing here is
+scheduled yet.
 
 The question (the user's words): "Currently the styling options are basically proprietary Dvui styling
-options. What if we wanted a desktop experience styled using CSS? What are our options, including more
-radical ones? Styling with CSS is not uncommon for desktop apps, and it trumps any proprietary styling in
-DevX."
+options. What if we wanted a desktop experience styled using CSS? ... Styling with CSS is not uncommon for
+desktop apps, and it trumps any proprietary styling in DevX."
 
-The bar (the user's, via the coordinator):
-- Every option must keep some GPU acceleration, as today's path does. Today DVUI tessellates on the CPU and
-  SDL_Renderer rasterizes on the GPU (GL or Vulkan).
-- Options that rasterize and composite entirely on the CPU are out.
-- Performance must be at least comparable to today.
-- A GPU renderer upgrade (`RENDERER-OPTIONS.md`) is optional and separate. This document says how each option
-  would combine with it, but the recommendation does not depend on it.
+**The user's decisions (this revision).**
 
-Evidence labels used below:
-- **[verified]**: read in our source or in a dependency's source at the pinned version, or measured here.
-- **[source]**: from a cited web page (list at the end).
+1. **Layout:** port Taffy to Zig (flexbox and grid, plus block where needed). Its results place DVUI's
+   widgets through `Options.rect`. DVUI keeps painting and input.
+2. **Experience:**
+   - Inline CSS on elements: `Dvui.style("display: flex; gap: 8px")`.
+   - Tailwind classes: `Dvui.class("flex items-center gap-2 hover:bg-slate-50 dark:bg-slate-800")`.
+   - Coverage need not be total.
+3. **Pipeline: Tailwind → CSS → our CSS engine → layout and renderer.**
+   - Tailwind is never a special case resolved straight to style fields. It goes through the general CSS
+     support: selectors, specificity, the cascade, custom properties, pseudo-classes and media queries.
+   - Inline styles are declarations at inline specificity.
+
+**The bar** (unchanged from the first round):
+- Some GPU acceleration, as today: DVUI tessellates on the CPU, and SDL_Renderer rasterizes on GL or Vulkan.
+- No option that rasterizes entirely on the CPU.
+- Performance at least comparable to today.
+- The renderer upgrades in `RENDERER-OPTIONS.md` are optional and independent of this plan.
+
+Evidence labels:
+- **[verified]**: read in our source or a pinned dependency, or run here.
+- **[source]**: a cited page (list at the end).
 - **[inferred]**: reasoning, not checked.
 
-Prototypes for this document are in `.tmp/css-design/` (throwaway, not tracked):
-- `cascade.zig`: the cost of a CSS-subset cascade over a tree shaped like ours, with the results in
-  `results.txt`.
-- `css/Css.roc` with `css/main.roc`: a typed-CSS module in Roc, type-checked and tested with
-  `tools/roc/roc test`.
+Prototypes, all throwaway, in `.tmp/css-design/` (not tracked):
+
+| Path | What it is |
+|---|---|
+| `cascade.zig`, `results.txt` | Cascade cost model (section 4.9) |
+| `css/Css.roc` | A typed-CSS sketch in Roc. Type-checked; it is the appendix's option 2 |
+| `tw-bin/`, `tw3-bin/` | The Tailwind v4.3.5 and v3.4.17 standalone CLIs, downloaded |
+| `tw-sample/` | `.roc` sources with class strings, and the real Tailwind output (`out.css`, `out2.css`, `out-theme.css`, `out3.css`) |
+| `taffy-src/taffy-main/` | Taffy's source (0.15.0, MIT) for line and fixture counts |
 
 ---
 
-## 0. Answer first
+## 1. Summary
 
-| # | Option | Real CSS? | GPU today | DevX | Effort | Verdict |
-|---|---|---|---|---|---|---|
-| 1 | A CSS subset compiled onto today's DVUI path (stylesheet, selectors, cascade in the host) | Selectors, cascade, variables, media, states, the paint properties. Layout is approximate | Same as today | Plain `.css` files, classes on nodes | S–M | **Primary, part 1** |
-| 2 | Typed CSS in Roc (the same engine, rules built in Roc) | Same subset, type-checked | Same | Compile-time errors, no strings | S (on top of 1) | **Primary, part 2** |
-| 3 | A real CSS layout engine (flex and grid) under the DVUI widgets, placed with `Options.rect` | Adds true flexbox and grid | Same | CSS layout as written | M–L | **Primary, part 3** (after 1 and 2) |
-| 4a | Blitz (Stylo + Taffy + Parley + Vello), Rust | Near-browser CSS | wgpu (Vulkan, Metal, D3D12) | Real CSS, but a Rust host part | L | Long-term candidate. Beta, no C API |
-| 4b | Servo embedding | Full browser | GPU (WebRender) | Real web | L | Too heavy for this |
-| 4c | Sciter | Its own CSS dialect, good coverage | Skia on OpenGL, or CPU | CSS with dialect | M | Proprietary binary, Linux GPU path only via Skia/GL |
-| 4d | Ultralight | WebKit CSS | GPU driver mode (we implement it) | Real CSS | M–L | Proprietary, revenue-capped free tier |
-| 4e | litehtml | CSS2 plus some CSS3, partial flex and grid | None of its own; we would draw through DVUI | CSS, but no widgets | M–L | Layout only; weak flex and grid |
-| 4f | RmlUi | RCSS (close to CSS2 plus flexbox, no grid, no flex `gap`) | Our render interface (GL3, Vulkan and others shipped) | HTML/CSS-like | L | Game UI. Weak a11y |
-| 4g | GTK4 CSS | Paint properties only; layout belongs to the widgets | GSK Vulkan or GL | Real CSS for looks | XL (another toolkit) | Same layout gap as option 1, plus a toolkit swap |
-| 4h | Qt Widgets QSS | CSS2-like, paint only | **CPU raster** (QWidget backing store) | | XL | **Out** (CPU) |
-| 4i | Slint | Not CSS (own `.slint` DSL) | Skia, FemtoVG (GPU) or CPU | Not CSS | XL | Out of scope (not CSS) |
-| 4j | System webview (Tauri/wry-style shell) running `packages/html` and the block platform | Full CSS | WebView2 and WKWebView: GPU. WebKitGTK: GPU by default since 2.46, driver-dependent | Best (it is the web) | M | **Strong product option, not a DVUI fix**. Gated by JSPI in WebKitGTK and Linux GPU quality |
-| 5a | One CSS-in-Roc for both `Html` and `Dvui` (option 2 emitting real CSS for the web) | As 2 | As 1 | One style source, two frontends | S on top of 2 | Do it with 2 |
-| 5b | `Html`'s DOM ops rendered natively by Blitz (no browser) | Near-browser | wgpu | Write `Html` once, run natively | L–XL | The most radical. Spike only after Blitz has a C API or we accept a Rust host part |
+```
+ .roc sources ──(literal class strings)──► Tailwind v4 CLI (build time, dev tool, not shipped)
+                                                │
+ app.css (@import "tailwindcss"; @theme ...) ──►│──► tw.css (plain CSS: layers, @property, oklch, color-mix,
+                                                         calc, var, :where/:is/:not, nesting, @media, @supports)
+                                                           │  import "tw.css" as tw : Str (compiled into the app)
+ Dvui.stylesheet(tw)  Dvui.style("gap: 8px")  Dvui.pad(16)  Theme ─► --shp-* custom properties on each window
+                 │             │ inline decls     │ typed props = inline decls
+                 ▼             ▼                  ▼
+ ┌──────────────── host (Zig, renderer-agnostic) ───────────────────────────────────────────────┐
+ │ css/parse: tokenizer, rules, nesting, at-rules ─► Sheet (rules indexed by rightmost key)     │
+ │ css/cascade: match on the retained Tree (tags, classes, ids, attrs, states, position)       │
+ │   origins + @layer + specificity + order + inline + !important ─► winning declarations       │
+ │ css/values: var() + @property initials, calc(), units, colors (oklch, color-mix ...)         │
+ │   ─► ComputedStyle = LayoutStyle (Taffy's Style) + PaintStyle; shared/interned               │
+ │ invalidation: class/attr/state/structure/media/var changes ─► which nodes re-cascade         │
+ └───────────────────────────────────────────────────────────────────────────────────────────────┘
+                 │ LayoutStyle                                   │ PaintStyle
+                 ▼                                               │
+ layout/ (Zig port of Taffy: block, flexbox, grid; measure fns:  │
+   text via dvui.Font, widget intrinsics via dvui.minSizeGet)    │
+   ─► rects, only on layout-dirty frames, only walked nodes      │
+                 │ Options.rect                                  ▼
+ walk.zig ─► dvui.Options { rect, padding, border, corners, color_fill/Gradient, box_shadow, font, ... }
+         ─► DVUI widgets draw and take input ─► SDL_Renderer (GL/Vulkan) on the GPU, as today
+```
 
-**Recommendation.**
+- **The CSS engine** is general. It runs at structural events, not per frame. Hover and focus re-cascade
+  only the nodes whose rules depend on them.
+  - Measured on a model of it: a full cascade of 20,000 todo-list nodes takes 0.30 ms with style sharing
+    and 1.0 ms without (section 4.9).
+- **Tailwind:** the real Tailwind v4 standalone CLI runs at build time and in a `--watch` dev loop, and
+  scans our `.roc` files. The CSS it emits goes through the engine like any stylesheet.
+  - Verified here: v4.3.5, a 109 MB single binary (no Node), MIT. It found every class literal in a `.roc`
+    sample, including strings inside `class_of` lambdas. Output was 12.8 KB unminified (10.8 KB minified)
+    in 19 ms.
+  - Dynamic class names built by interpolation are not seen, the same rule as on the web. A safelist
+    (`@source inline(...)`, brace expansion verified) covers them. A dev check line names any class on a
+    node that no rule mentions.
+  - The same class strings get the same CSS on the web (`packages/html`) from the same CLI run.
+- **Layout:** a Zig port of Taffy 0.15:
+  - Size: `compute/flexbox.rs` is 3,590 lines, `block.rs` 1,951, grid ~8,200, style types ~6,900.
+  - Conformance: Taffy's 6,688 generated XML layout tests (2,760 flex, 2,368 grid, 1,124 block, …; CSS
+    properties as attributes and Chrome's expected boxes) run through our own CSS value parser.
+  - DVUI widgets are placed by `Options.rect`. The source shows it skips DVUI's own layout [verified].
+- **Typed props and `Style`** stay. They become inline declarations (`Dvui.pad(16)` ≡ `style("padding:
+  16px")`).
+- **Theme roles** become `--shp-*` custom properties on each window. A shipped Tailwind `@theme` maps
+  `bg-primary` to them, so theme switches and `theme_auto` keep working.
 
-The primary path is **one CSS engine in the host, fed two ways** (options 1 and 2):
-- **A `.css` text** compiled into the app with `import "app.css" as css : Str`.
-- **A typed `Css` module in Roc** that builds the same rules from today's `Style` record.
+**Milestones** (detail in section 10):
 
-Both run on today's DVUI path, and the existing props become "inline styles". It ships in three phases:
-- M1: selectors, cascade, variables, `prefers-color-scheme`, and the states, onto today's `Style`.
-- M2: the typed module, `class_of` restyles, gradients, per-corner and per-side boxes.
-- M3: true CSS flex and grid under DVUI's widgets through `Options.rect`.
-
-**Fallback:** if M3 (CSS layout under DVUI) proves intractable, use the renderer swap that
-`RENDERER-OPTIONS.md` option 2 already describes, to a Taffy-based engine (GPUI or Blitz). The cascade and
-the computed style carry over unchanged, because they sit below the renderer layer.
-
-**A separate product option** for apps that want the web exactly: `packages/html` in a system webview (4j).
-It needs no DVUI at all and is the cheapest route to full CSS. On Linux, though, it is gated by WebKitGTK's
-JSPI support (our web tasks use JSPI) and by its GPU-driver variability.
+| # | Milestone | Demo | Effort [inferred] |
+|---|---|---|---|
+| M1 | CSS engine core: parser, selectors, cascade, inline style, custom properties, the core values, the paint properties, approximate layout through today's DVUI path | `todos.roc` styled by `style(...)` and a small hand-written sheet; goldens equal to today's | ~1.5–2 batches |
+| M2 | Tailwind through the general path: the v4 features (layers, `@property`, nesting, `@supports`, range media, `:is/:where/:not`, oklch, color-mix, logical properties), build and watch integration, the theme bridge, diagnostics | `todos-tw.roc` with Tailwind classes; the same class strings in an `Html` todomvc page | ~1 batch |
+| M3 | Taffy port (block and flexbox) plus `Options.rect` placement, measure functions, culling | Taffy's flex and block fixtures pass in `zig test`; todos and widgets laid out by Taffy; `.rects` re-baselined once | ~3–4 batches (the pure port can start in parallel with M1) |
+| M4 | Grid port, transitions and `@keyframes` on the motion system, `:has()`, gradients, multiple shadows, the rest | Grid fixtures; a dashboard in `grid` Tailwind classes; `animate-*` | ~3 batches |
 
 ---
 
-## 1. Where we are
+## 2. Where we are (what the plan builds on) [verified]
 
-### 1.1 How a look reaches DVUI today [verified]
+- **The retained tree.**
+  - Every node has `id` and `class` attributes and a parsed `props.Style` (`tree.zig`).
+  - Static props are parsed once per template prototype and copied into each node at `clone`. A hole
+    re-applies one field (`attr`), or rebuilds the style (`restyle`, for the packed `style` hole).
+  - Unknown props and bad values are check lines, never crashes.
+  - Dirty flags `layout`/`paint`/`state` propagate with `subtree`.
+- **The walk** (`walk.zig` `options`) maps `props.Style` to `dvui.Options` every frame.
+  - It resolves theme tokens against the window's table.
+  - It composes host states (hover < focused < pressed < disabled) with no Roc call.
+  - Transitions run in `widgets3.blendOptions`.
+- **Layout today is DVUI's.** A one-pass immediate layout: last frame's min sizes, `expand` weight 1,
+  `gravity`. The host emulates `gap`, `justify`, `grid`/`grid_cols` and flow justify. There is no shrink,
+  basis, real grid tracks or absolute positioning.
+- **The `Options.rect` hook** (`dvui-0.6.0-dev` `src/Options.zig`): "If non-null, child widget is choosing
+  its own place … should not call rectFor or minSizeForChild."
+  - `WidgetData.init` uses the given rect.
+  - `minSizeReportToParent` skips the parent, but the widget still records its own min size for the next
+    frame (`minSizeSetAndRefresh`), which gives a measure function.
+- **Paint that DVUI can draw:**
 
-1. **Roc.** `packages/dvui` builds props (`Dvui.pad(16)`, `.bg(Token(Surface))`) or a `Style` record
-   (`Style.new.pad(16).gap(8)`).
-   - `Style.to_wire` turns a style into `(name, value)` attribute pairs. `styled` samples a status function
-     at five points into `hover:`/`focused:`/`pressed:`/`disabled:` props.
-   - `style_of` makes one packed `style` hole (`name\tvalue` lines).
-   - Typed props: `Prop(s, w)` with phantom widget markers, so a prop on the wrong widget is a compile
-     error (DESIGN 4.9).
-2. **Engine and tree.** Templates arrive at the host. `Tree.template` (`tree.zig`) parses each prototype's
-   static props once into a `props.Style` (`props.apply`, a name table).
-   - `clone` copies that `Style` into every node. A hole changes one field (`attr`), or rebuilds the
-     node's style from the prototype plus its holes (`restyle`, for a `style` hole).
-   - Unknown props and bad values are check lines, never crashes.
-3. **Walk.** Every frame `walk.zig` turns each node's `props.Style` into `dvui.Options`.
-   - That covers `options`, `applyState`, the token resolution against the window's theme table, and the
-     state composition hover < focused < pressed < disabled from host flags, with no Roc call.
-   - `widgets3.blendOptions` runs the transitions.
-4. **Identity.** `id` and `class` are already attributes on every node. The test driver has a selector
-   matcher, `Tree.matches`, with `tag#id.class` compounds and descendant combinators (`tree.zig` 749–812).
-   It is used only by scripts today.
+  | DVUI feature | CSS it maps to |
+  |---|---|
+  | `color_fill` as `ColorOrGradient` | `Gradient.linear` (angle, stops) and `.radial` |
+  | `border: Rect` | per-side widths, one `color_border` |
+  | `corners: CornerRect` | per-corner radii |
+  | `box_shadow` | offset, fade (blur), shrink (negative spread), alpha |
+  | `margin`, `padding` | the same |
+  | `Font` | family, `size` (**the cap-M height**, not the em size: `FontCache.em_height` "height of M"), `line_height_factor`, `normal\|bold`, `normal\|italic`, `underline`, `strike` |
+  | `BlurBackdrop` | `backdrop-filter: blur()` |
+  | `Ninepatch` | `border-image` |
+  | `rotation` | labels and icons only |
+  | window alpha | `opacity` |
 
-So the host already has a retained tree, classes, and a parsed per-node style that the walk maps to
-`dvui.Options`. A stylesheet is "another source of `props.Style` fields, chosen by selectors". The
-architecture is ready for option 1.
+- **`File.watch!`** exists (`watch.zig`) and is used for the dev hot-reload loop.
+- **Assets.** Release apps load nothing from the file system. Bytes come from compile-time `import ... :
+  List(U8)` / `: Str` ("Desktop: embedded assets").
+- **The web frontend** already styles with real CSS: `Html.class`, `class_of`, `style_of` (hole kind 14),
+  and a linked stylesheet (`examples/todomvc/www/style.css`).
 
-### 1.2 What DVUI's `Options` can express (the paint side) [verified, `zig-pkg/dvui-0.6.0-dev-*/src/Options.zig`]
+---
 
-DVUI's `Options` can express more than our `Style` exposes:
+## 3. What app code looks like
 
-| CSS concept | DVUI | Our `Style` today |
-|---|---|---|
-| `background-color` | `color_fill` (+ `_hover`, `_press`) | `bg` |
-| `linear-gradient()`, `radial-gradient()` | `ColorOrGradient` with `Gradient.linear` (angle, stops), `.radial` (shape, extent, position, focal). The source comments map them to CSS (`Gradient.zig`) | no |
-| `color` | `color_text` | `fg` |
-| `border-width` per side | `border: Rect` (4 sides) | one width |
-| `border-color` | `color_border` (one color) | one |
-| `border-radius` per corner | `corners: CornerRect` | one radius |
-| `box-shadow` (one, outer) | `box_shadow`: color, offset, fade (blur), shrink (negative spread), alpha, corners | one `Drop` |
-| `padding`, `margin` | `padding`, `margin` (no collapsing) | `pad`. Margins are used internally for `gap` |
-| `min-*`/`max-*` | `min_size_content`, `max_size_content` | yes |
-| `font-*` | `Font`: family, size, `line_height_factor`, weight `normal \| bold`, style `normal \| italic`, `underline`, `strike` | family, size, bold, italic, line height |
-| `backdrop-filter: blur()` | `BlurBackdrop` (dual-Kawase, cached) | no |
-| `border-image` | `Ninepatch` fill, hover and press | no |
-| `opacity` | window alpha | `opacity` |
-| `transform: rotate()` | `rotation` (labels and icons only) | no |
-
-Missing in DVUI: dashed and dotted borders, per-side border colors, multiple or inset shadows, filters other
-than the backdrop blur, general transforms, letter-spacing, text shaping (no ligatures, complex scripts or
-bidi), and weights other than regular and bold.
-
-### 1.3 DVUI's layout model vs CSS [verified, `BoxWidget.zig`, `WidgetData.zig`; DESIGN 4.9, round2-ui 2.1]
-
-DVUI's layout is immediate mode in one pass:
-- A widget asks its parent for a rect (`parent.rectFor(id, min_size, expand, gravity)`), using **its own min
-  size from the last frame** (`dvui.minSizeGet(id)`), and reports its new min size up at `deinit`.
-- A box packs children in one direction. `expand` shares the free space, each child with weight 1.
-  `gravity` places a child on the cross axis.
-- `FlexBoxWidget` wraps lines, with `justify_content` set to `start | center` only. `OverlayWidget` stacks
-  its children.
-- There is no flex-basis or shrink, no weights other than 1, no grid tracks (our `grid_cols` is host code),
-  and no `position: absolute` (only `stack` + `anchor`). A size settles one frame late (`Pct`, `Fit`
-  columns).
-
-The host emulates the rest:
-- `gap` and `justify` (spacers, `walkSeq`), `grid` and `grid_cols`, and border-box sizes.
-- Flow `justify` End/Between/Evenly (`widgets3.flowJustify`, measured from the frame before).
-
-Not promised (DESIGN 4.9, last line): "CSS. No percent sizes [since added], no weights other than 1, no
-flex-basis or shrink, no absolute position except `stack`, no text shaping."
-
-**The escape hatch exists** [verified]: `Options.rect`.
-- "If non-null, child widget is choosing its own place … should not call rectFor or minSizeForChild."
-  `WidgetData.init` then uses the rect as given (expanding to the parent's content on an `expand` axis).
-- `minSizeReportToParent` is skipped. The widget still records its own min size for the next frame.
-- An external layout engine can therefore place every DVUI widget and still read each widget's intrinsic
-  size from DVUI. That is option 3.
-
-### 1.4 The web frontend [verified]
-
-`packages/html/Html.roc` styles with real CSS:
-- Classes and attributes: `Html.class`, `class_of`, `attr`.
-- Inline properties: `style_of(name, f)`, hole kind 14.
-- A stylesheet linked from the page (`examples/todomvc/www/index.html` → `style.css`, 268 lines).
-
-The engine is shared (`hostlib/engine/`), so the template, hole and keyed-list machinery is identical on
-both hosts. Only the vocabulary differs: `li.todo` on the web, `row.todo` on the desktop.
-
-### 1.5 The same screen today (`examples/desktop/todos.roc`, abridged) [verified]
+### 3.1 Tailwind classes plus inline style (the target experience)
 
 ```roc
+import "tw.css" as tw : Str        # generated by the Tailwind CLI from app.css (section 5)
+
 view =
-	Dvui.window([Dvui.title_of(..), Dvui.size(480, 640), Dvui.theme_of(|m| if (m.dark) Theme.dark else Theme.light)], [
-		Dvui.column([Dvui.style(page)], [
-			Dvui.row([Dvui.gap(8)], [
-				Dvui.text_input([Dvui.id("new"), Dvui.width(Fill), Dvui.placeholder("What needs to be done?"),
+	Dvui.window([Dvui.stylesheet(tw), Dvui.title_of(..), Dvui.size(480, 640), Dvui.theme_auto(Theme.light, Theme.dark)], [
+		Dvui.column([Dvui.class("flex flex-col h-full p-4 gap-2 bg-surface")], [
+			Dvui.row([Dvui.class("flex gap-2")], [
+				Dvui.text_input([Dvui.class("flex-1"), Dvui.placeholder("What needs to be done?"),
 					Dvui.value_of(|m| m.draft), Dvui.on_input(|v, m| { ..m, draft: v }).quiet(),
 					Dvui.on_submit(|_, m| add(m)).keeps_items()]),
-				Dvui.button([Dvui.id("theme"), Dvui.on_click(|m| { ..m, dark: !m.dark })], [Dvui.text("Theme")]),
+				Dvui.button([Dvui.class("px-3 rounded bg-primary text-on-primary hover:bg-primary-hover"),
+					Dvui.on_click(|m| { ..m, dark: !m.dark })], [Dvui.text("Theme")]),
 			]),
-			Dvui.scroll(Vertical, [Dvui.height(Fill)], [Dvui.column([Dvui.gap(4)], [Dvui.each(todos_lens, |t| t.id, item)])]),
-			Dvui.label([Dvui.fg(Token(TextMuted))], [Dvui.text_of(|m| "${left(m).to_str()} left")]),
+			Dvui.scroll(Vertical, [Dvui.class("flex-1")], [
+				Dvui.column([Dvui.class("flex flex-col gap-1")], [Dvui.each(todos_lens, |t| t.id, item)]),
+			]),
+			Dvui.label([Dvui.class("text-sm text-muted")], [Dvui.text_of(|m| "${left(m).to_str()} left")]),
 		]),
 	])
-
-page = Style.new.pad(16).gap(8).bg(Token(Surface))
-row_style = |st| Style.new.gap(8).align(Center).pad_xy(8, 4).radius(4).bg(if st.hovered Token(PrimaryWeak) else Default)
 
 item =
-	Dvui.row([Dvui.class("todo"), Dvui.styled(row_style)], [
+	Dvui.row([Dvui.class("group flex items-center gap-2 px-2 py-1 rounded hover:bg-primary-weak")], [
 		Dvui.checkbox([Dvui.checked_of(|t| t.done), Dvui.on_toggle(|b, t| { ..t, done: b })], []),
-		Dvui.label([Dvui.width(Fill), Dvui.wrap(Words)], [Dvui.text_of(|t| t.title)]),
-		Dvui.button([Dvui.class("remove"), Dvui.on_click_remove({})], [Dvui.text("x")]),
+		Dvui.label([Dvui.class_of(|t| if t.done "flex-1 line-through text-muted" else "flex-1"), Dvui.wrap(Words)],
+			[Dvui.text_of(|t| t.title)]),
+		Dvui.button([Dvui.class("opacity-0 group-hover:opacity-100 text-danger transition-opacity"), Dvui.on_click_remove({})],
+			[Dvui.text("x")]),
 	])
 ```
 
-What the existing styling does well:
-- It is type-checked per widget.
-- It needs no Roc call per hover.
-- Themes are typed seed themes with 29 derived roles, and a switch is one hole.
+### 3.2 Inline style only (no Tailwind, no sheet)
 
-What a CSS user misses:
-- Selectors and the cascade: "every `.todo` row".
-- Familiar property names and units.
-- Copy-paste from the web, and one place for the look instead of looks scattered through view code.
-- Designer-owned files, and hot reload.
+```roc
+Dvui.row([Dvui.style("display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 4px")], [..])
+Dvui.label([Dvui.style_of(|t| if t.done "text-decoration: line-through; color: var(--shp-text-muted)" else "")], [..])
+```
+
+### 3.3 Typed props and `Style` (today's code keeps working)
+
+`examples/desktop/todos.roc` as it is today (`Dvui.style(page)`, `Dvui.styled(row_style)`, `Dvui.gap(8)`)
+compiles and looks the same. Every typed prop is an inline declaration (section 6). Mixing is allowed:
+`[Dvui.class("flex gap-2"), Dvui.width(Fill)]`.
+
+### 3.4 The same classes on the web
+
+```roc
+Html.el("li", [Html.class("group flex items-center gap-2 px-2 py-1 rounded hover:bg-primary-weak")], [..])
+```
+
+One Tailwind run scans both the `Dvui` and the `Html` sources. The browser and our engine read the same
+generated CSS. The type selectors (`li` vs `row`) differ, but Tailwind is class-based, so it does not
+depend on them.
 
 ---
 
-## 2. Option 1: a CSS subset compiled onto today's DVUI path
+## 4. The CSS engine (host, Zig, renderer-agnostic)
 
-### 2.1 The app's side
+Placement: a new `platforms/desktop/host/css/` directory next to `tree.zig`, in the ~12,700-line
+renderer-agnostic part of the host (`RENDERER-OPTIONS.md`). Nothing in it imports DVUI. Only the final
+mapping (4.7) lives in the renderer layer (`walk.zig`).
 
-```css
-/* todos.css: imported at compile time; the theme's roles are custom properties */
-.page            { padding: 16px; gap: 8px; background: var(--surface); }
-.page > row      { gap: 8px; }
-#new             { flex: 1; }
-.todo            { gap: 8px; align-items: center; padding: 4px 8px; border-radius: 4px;
-                   transition: background-color 120ms; }
-.todo:hover      { background: var(--primary-weak); }
-.todo > label    { flex: 1; white-space: normal; }
-.todo .remove    { color: var(--danger); }
-.list            { gap: 4px; }
-.count           { color: var(--text-muted); }
-@media (prefers-color-scheme: dark) {
-  .todo:hover    { background: var(--primary-strong); }
-}
-```
+### 4.1 Parser
 
-```roc
-import "todos.css" as todos_css : Str
+- **Tokenizer:** CSS Syntax Level 3, covering:
+  - identifiers with escapes (`.w-1\/2`, `.grid-cols-\[120px_1fr_auto\]`, `.md\:p-8`, all in real
+    Tailwind output [verified]);
+  - strings, numbers, dimensions, percentages, hashes, functions, `url()`, comments, `<!--`/`-->`.
+- **Rules:**
+  - style rules with selector lists;
+  - **CSS Nesting**: Tailwind v4 nests `@supports` inside a style rule, and `@media` inside `@media`
+    [verified]. `&` is supported.
+  - **At-rules:**
+    - `@layer` (statement and block), `@media`, `@supports`;
+    - `@property` (syntax, inherits, initial-value);
+    - `@keyframes`, `@font-face` (mapped to `Asset` fonts by family name; `src: url()` is a check line);
+    - `@import` (only between sheets the app passes; no file access).
+  - An unknown at-rule is skipped, with a check line.
+- **Error recovery** per spec: a bad declaration drops only itself, a bad selector drops its rule. Each
+  drop is one check line with `sheet:line:col`.
+- **When:** once per sheet value, at mount or when a `stylesheet_of` hole changes. An inline `style`
+  attribute is parsed as a declaration list once per prototype (static) or per hole change.
+- **Output:** a `Sheet`:
+  - rules with selectors compiled to a compact form;
+  - declarations with **pre-parsed values**: a token list plus a fast-path parsed value when there is no
+    `var()`;
+  - a rule index by the rightmost compound's id, else a class, else a tag, else a universal list;
+  - the set of every class and attribute name used in any selector (for invalidation and the
+    unknown-class diagnostic);
+  - the layer order;
+  - the registered properties;
+  - the keyframes.
 
-view =
-	Dvui.window([Dvui.stylesheet(todos_css), Dvui.title_of(..), Dvui.size(480, 640), Dvui.theme_of(..)], [
-		Dvui.column([Dvui.class("page")], [
-			Dvui.row([], [
-				Dvui.text_input([Dvui.id("new"), Dvui.placeholder(".."), Dvui.value_of(..), Dvui.on_input(..).quiet(), Dvui.on_submit(..).keeps_items()]),
-				Dvui.button([Dvui.on_click(|m| { ..m, dark: !m.dark })], [Dvui.text("Theme")]),
-			]),
-			Dvui.scroll(Vertical, [Dvui.height(Fill)], [Dvui.column([Dvui.class("list")], [Dvui.each(todos_lens, |t| t.id, item)])]),
-			Dvui.label([Dvui.class("count")], [Dvui.text_of(..)]),
-		]),
-	])
+### 4.2 Selectors and matching on the retained tree
 
-item = Dvui.row([Dvui.class("todo")], [
-	Dvui.checkbox([Dvui.checked_of(..), Dvui.on_toggle(..)], []),
-	Dvui.label([], [Dvui.text_of(|t| t.title)]),
-	Dvui.button([Dvui.class("remove"), Dvui.on_click_remove({})], [Dvui.text("x")]),
-])
-```
+- **What an element is.** Every element node of the `Tree` matches by:
+  - **type:** our tag names (`window`, `column`, `row`, `flow`, `stack`, `grid`, `scroll`, `label`,
+    `button`, `text_input`, `checkbox`, … from `tree.zig` `kindOfTag`);
+  - `#id`, `.class`;
+  - **attributes:** `[name]`, `[name=v]`, `~=`, `|=`, `^=`, `$=`, `*=` over the node's static and hole
+    attributes. `[hidden]`, `[title]` and `[type=...]` appear in Tailwind's preflight.
+- Text nodes are not elements. Subscription and task nodes are invisible to selectors (they are not
+  `drawn` in the walk).
+- **Combinators:** descendant, `>`, `+`, `~` (`peer-*` uses `~` [verified]).
+- **Pseudo-classes:**
 
-How the pieces fit:
-- **The view has structure and behaviour, the sheet has the look.** Typed props remain and win over the
-  sheet, as inline `style=""` wins in a browser. That is the migration path: existing apps are unchanged.
-- **Files.** The sheet comes from Roc's compile-time file import, so release apps load nothing from the file
-  system, as the assets policy requires ("Desktop: embedded assets"). `Dvui.stylesheet` is a window prop.
-- **Model-dependent sheets.** `Dvui.stylesheet_of(|m| ..)` is one hole: a theme pack, or a user's custom CSS.
-- **Hot reload in development** needs no new host feature. A dev build watches the file with the existing
-  `File.watch!` (`watch.zig`), reads it, and stores the text in the model behind `stylesheet_of`.
-- **Type selectors are our tag names:** `window`, `column`, `row`, `flow`, `stack`, `grid`, `scroll`,
-  `label`, `button`, `text_input`, `checkbox`, ... (`tree.zig` `kindOfTag`). Aliases for HTML names
-  (`input`, `div`) are an open question (section 10).
+  | Kind | Pseudo-classes |
+  |---|---|
+  | State, from host flags | `:hover`, `:active` (pressed), `:focus`, `:focus-visible` (focus reached by keyboard; DVUI knows how focus moved, [inferred]), `:focus-within`, `:disabled` / `:enabled`, `:checked`, `:placeholder-shown` |
+  | Structural | `:root` (the window node of each OS window, where theme variables live), `:first-child`, `:last-child`, `:only-child`, `:nth-child(An+B [of S])`, `:nth-last-child`, `:empty` |
+  | Logical | `:is()`, `:where()`, `:not()` with full selector lists, including complex selectors (Tailwind's custom dark variant emits `:where(.dark, .dark *)` [verified]) |
+  | Relational | `:has()`, M4, limited to descendant and child arguments (Tailwind `has-checked:` emits `:has(:checked)` [verified]) |
+  | Never match | `:host` and `:visited` (`:host` appears in the preflight with `:root`) |
 
-### 2.2 The host's side (design)
+- **Pseudo-elements** (`::before`, `::after`, `::backdrop`, `::placeholder`, `::selection`,
+  `::file-selector-button`) parse but match nothing, except two:
+  - `::placeholder` maps to the entry's placeholder color (M4);
+  - `::selection` maps to the theme selection color (M4).
+  A declaration that wins only through an unsupported pseudo-element is silent: it applies to nothing.
+- **Matching:**
+  - Right to left over the bucket candidates, as browsers do.
+  - A **Bloom filter of ancestor ids, classes and tags**, kept during the cascade walk, rejects most
+    descendant selectors without walking up [inferred: the standard technique; not in the prototype].
 
-A new renderer-agnostic module pair goes next to `tree.zig`:
-- `css.zig`: a tokenizer and parser for the subset, with errors as check lines naming the line and column.
-- `cascade.zig`: rule indexing, matching and computed styles.
+### 4.3 Origins, layers, specificity, the cascade
 
-The output is the **existing `props.Style`**, so the walk, the states, the transitions and the goldens'
-machinery are unchanged.
+Precedence, lowest first. `!important` declarations reverse the origin and layer order, per spec.
 
-1. **Parse once per sheet value** (at mount, and when a `stylesheet_of` hole changes).
-   - Selectors are type, `.class`, `#id`, `*`, compounds, descendant ` ` and child `>`, and lists `,`.
-   - Pseudo-classes are `:hover :focus :focus-within :active :disabled :checked`. Later:
-     `:first-child :last-child :nth-child(an+b) :not()` and the sibling combinators `+` and `~`.
-   - At-rules: `@media (prefers-color-scheme: dark|light)`, `(prefers-reduced-motion)`, and
-     `(min-width|max-width: Npx)` of the window.
-   - Custom properties `--x` and `var(--x, fallback)`.
-   - Each declaration's value is converted to today's wire value once (`16px` → `pad 16`, `#2864dc` →
-     `#2864dcff`, `var(--primary)` → token `@primary`) and then goes through `props.apply` unchanged.
-     A property we cannot express is a check line, once per sheet.
-2. **Index the rules** by the rightmost compound's id, else its first class, else its type, else
-   universal, as browsers do.
-3. **Compute at structural events, not per frame:**
-   - at `clone` (mount);
-   - when a `class`/`id` hole changes (`class_of`);
-   - when an ancestor's classes change (subtree);
-   - when the sheet or the media state changes (window scheme, size breakpoint, reduced motion);
-   - when a keyed `move` changes a node's parent (in practice never: a keyed list keeps its parent).
-   The order is UA defaults (`widgetDefaults`) < sheet in specificity and order < the node's own static
-   props < its prop holes.
-   - This replaces `n.style = p.style` in `clone` and the base of `restyle` with "the cascaded base, then
-     the prototype's props".
-   - Today the prototype's statics are parsed into `Proto.style` once. With a sheet they become a short
-     list of `(name, value)` pairs applied after the cascaded base: a few `props.apply` calls at mount.
-4. **Pseudo-classes on the subject compound cost nothing per frame.**
-   - `.todo:hover { background: .. }` is written into the node's `hover` `StateProps`. The walk already
-     composes `hover < focused < pressed < disabled` from the host flags each frame.
-   - That is exactly the `styled` mechanism today, minus the Roc sampling.
-   - The same limit applies: a state can change `bg`, `fg`, `border`, `radius`, `shadow` and `opacity`
-     (paint). A layout property in a state (`.x:hover { padding: .. }`) is a check line. Browsers allow it,
-     but it would mean relayout on hover.
-5. **Pseudo-classes on an ancestor** (`.todo:hover .remove { opacity: 1 }`): the rule is flagged
-   state-dependent. When the walk flips `hovered`/`focused`/`pressed` on a node that some flagged rule's
-   compound can match, it re-cascades that node's subtree. This is rare, bounded by the subtree, and
-   happens only on a state change (M2).
-6. **Style sharing.**
-   - Computed bases are interned. Nodes with the same parent base, tag, id, classes and state share one
-     base: the "style sharing cache" of browsers.
-   - A keyed `each` of 10,000 rows computes the cascade a handful of times, not 10,000 times (measured in
-     2.4).
-   - Positional selectors (`:nth-child`) defeat sharing and force a re-cascade of the siblings on a splice.
-     They are M2 and documented as costly.
-7. **Inheritance.**
-   - `color`, the `font-*` properties, `line-height`, `text-align` and the custom properties inherit.
-     Today `color` and the font already flow through `Ctx` (`childCtx`, `fontOf`).
-   - Custom properties are stored per computed base, as a small table and its hash.
+1. The **UA sheet**: our widget defaults, written as CSS:
+   - `button { padding: 4px 8px; ... }`, `text_input { ... }`;
+   - `row { display: flex; flex-direction: row }`, `column { display: flex; flex-direction: column }`,
+     `flow { display: flex; flex-wrap: wrap }`, `grid { display: grid }`, `stack`, `scroll`.
+   This replaces `widgetDefaults` and the per-kind layout code.
+2. **Author sheets**, in the order given:
+   - layered rules in `@layer` declaration order. Tailwind declares
+     `properties, theme, base, components, utilities` [verified];
+   - then unlayered rules.
+   Within a layer: specificity `(ids, classes/attrs/pseudo-classes, types)`, then source order.
+   `:where()` adds 0, and `:is()`/`:not()`/`:has()` take their most specific argument.
+3. **Inline declarations** on the node: `Dvui.style(..)`, `style_of`, and every typed prop (section 6).
+   Static ones come first, then holes in attribute order.
+4. **Animations:** a running `@keyframes` value overrides the normal cascade.
+5. `!important` reversal.
+6. **Transitions:** a running transition's value is on top.
 
-**Themes as custom properties.**
-- Every `Color.Role` is predefined as a custom property naming the token: `--surface` → `@surface`,
-  `--primary-weak` → `@primary_weak`, and `Custom("chart")` → `--x-chart`.
-- The value stays a token, so the walk resolves it against the window's theme table each frame. A theme
-  switch is still one hole with zero re-cascade, and per-window themes keep working.
-- A sheet may also define its own literal variables (`--accent: #e0a`).
-- `@media (prefers-color-scheme: dark)` reads the same `Walker.dark` that `theme_auto` uses: the input
-  driver's `scheme`, `SHP_COLOR_SCHEME`, or `SDL_GetSystemTheme()`.
+Inheritance: the CSS inherited properties (`color`, `font-*`, `line-height`, `text-align`, `white-space`,
+`visibility`, `cursor`, `letter-spacing`, custom properties unless `@property ... inherits: false`) come from
+the parent's computed style. The keywords `inherit`, `initial`, `unset`, `revert` and `revert-layer` are
+supported.
 
-### 2.3 What maps, what does not
+### 4.4 Values
 
-| CSS | Maps to | Status |
+- **Custom properties.**
+  - Stored per computed style as a small table plus a hash. They inherit (unless registered with
+    `inherits: false`).
+  - `@property` initial values apply when a property is never set. Tailwind relies on this:
+    `box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), ..., var(--tw-shadow)` needs the
+    unset ones to be `0 0 #0000` [verified in the output].
+  - Tailwind's `@layer properties` fallback sets the same values under a browser-sniffing `@supports`. It
+    evaluates false for us (4.5), which is correct, because we support `@property`.
+- **`var(--x, fallback)`:**
+  - substitution at computed-value time, recursive, with cycle detection;
+  - an empty fallback (`var(--tw-ring-inset, )`, [verified]) and the guaranteed-invalid value;
+  - a declaration invalid at computed-value time becomes `unset`, per spec, with a dev check line.
+- **`calc()`, `min()`, `max()`, `clamp()`:** full arithmetic over lengths, percentages, numbers and times.
+  Tailwind emits `calc(var(--spacing) * 2)`, `calc(1 / 2 * 100%)` and nested `calc` [verified].
+  - A `calc` containing `%` stays symbolic until layout. Taffy's `calc` support is an extension point we
+    keep: Taffy 0.15 has `CompactLength` with a calc tag [verified in `src/style/compact_length.rs`].
+- **Units:**
+  - lengths `px`, `rem` (root font size, 16px default, overridable by `:root { font-size }`), `em`, `%`;
+  - viewport `vw`/`vh`/`vmin`/`vmax`/`dvh`/`svh`/`lvh` (all = the window's logical size);
+  - `ch` and `ex` from the font's metrics;
+  - `pt`, `cm`, `mm`, `in` by the CSS ratios;
+  - times `ms`/`s`; angles `deg`/`rad`/`turn`; `fr` for grid.
+- **Colors:**
+  - `#rgb[a]`, `#rrggbb[aa]`, named colors, `transparent`, `currentcolor`;
+  - `rgb()`/`rgba()`/`hsl()`/`hwb()` in legacy and space-separated syntax;
+  - `lab()`/`lch()`/`oklab()`/`oklch()`;
+  - `color-mix(in <space>, a p%, b)` for the srgb, srgb-linear, oklab, oklch, lab and lch spaces;
+  - relative colors (`rgb(from red r g b)`): M4.
+  - Tailwind v4's whole palette is `oklch(...)`, and opacity modifiers are `color-mix(in oklab, ...)` with
+    a `color-mix(in srgb, ...)` fallback [verified].
+  - Colors convert to sRGB 8-bit with gamut clipping at computed time. DVUI draws sRGB. Wide gamut is lost,
+    as it is in an sRGB browser window.
+- **Theme tokens as colors.**
+  - A role is `var(--shp-primary)`. Its value is a literal color set on each window node from the window's
+    `Theme` (section 6.3), so `color-mix` over it works.
+  - A theme switch changes those custom properties, which re-cascades that window (one full cascade of its
+    nodes: measured ≤ 1 ms for 20,000 list nodes).
+  - This replaces today's draw-time token lookup for CSS-styled nodes. Typed `Token(Primary)` props keep
+    working: the wire `@primary` is read as `var(--shp-primary)`.
+- **Fonts:**
+  - `font-family` lists pick the first family registered in the window (`font_face` assets), with generic
+    names (`sans-serif`, `serif`, `monospace`, `ui-monospace`, `system-ui`) mapped to `@sans`/`@serif`/`@mono`.
+  - `font-weight` 100–900: ≥ 600 is bold. Others snap, with a check line once per value. DVUI has two
+    weights.
+  - **`font-size` is converted from the em size to DVUI's cap-M size** with the face's own ratio (the
+    `em_height` DVUI measures vs its units per em), so `text-sm` (14px) renders at the size a browser
+    would [inferred: verify with a screenshot against Chromium in M1].
+
+### 4.5 `@media` and `@supports`
+
+- **`@media`** is evaluated per OS window.
+  - Media features:
+    - `width`/`height` and their `min-`/`max-` forms, plus the **range syntax** (`(width >= 48rem)`, which
+      Tailwind v4 emits [verified]);
+    - `orientation`, `aspect-ratio`, `resolution` (the window's scale);
+    - `prefers-color-scheme` (the same `Walker.dark` that `theme_auto` uses: the driver's `scheme`, else
+      `SHP_COLOR_SCHEME`, else SDL's system theme);
+    - `prefers-reduced-motion` (the `on_appearance` source: `SHP_REDUCED_MOTION` or the driver);
+    - `prefers-contrast` (no-preference);
+    - `hover: hover` and `pointer: fine` (true on desktop: Tailwind wraps every `hover:` in
+      `@media (hover: hover)` [verified]);
+    - `any-hover`, `any-pointer`.
+  - Media types: `screen` and `all` match, `print` does not.
+  - Combinators: `and`, `or`, `not`, `,`.
+- **`@supports`** answers from what the engine really implements:
+  - `(color: color-mix(in lab, red, red))` → true (Tailwind uses this to choose oklab [verified]);
+  - `(-webkit-hyphens: none)` → false;
+  - `selector(...)`.
+  - The answer table is generated from the property parser itself, so it cannot drift.
+
+### 4.6 Computed style: one struct, two halves
+
+`ComputedStyle` (interned, shared) has two halves:
+- **Layout half: `LayoutStyle`**, the Zig port of Taffy's `Style`:
+  - `display` (`block`, `flex`, `grid`, `none`, `contents`); `position` (`relative`, `absolute`);
+    `inset`; `box_sizing`; `overflow` x/y;
+  - `size`, `min_size`, `max_size`, `aspect_ratio`; `margin` (with `auto`), `padding`, `border` widths;
+  - `flex_direction`, `flex_wrap`, `flex_grow`, `flex_shrink`, `flex_basis`;
+  - `align_items/self/content`, `justify_items/self/content`, `gap`;
+  - `grid_template_rows/columns` (tracks, `repeat()`, `minmax()`, `fr`, named lines), `grid_auto_*`,
+    `grid_row/column` placement.
+- **Paint half: `PaintStyle`:**
+  - background color or gradient;
+  - border colors and styles, corner radii;
+  - box shadows (list), opacity, visibility;
+  - text color, font (family, size, weight, style, line height), `text-align`, `text-decoration-line`,
+    `white-space`, `text-overflow`;
+  - `cursor`, `accent-color`, `caret-color`, `outline`;
+  - transition and animation specs, `pointer-events`.
+- **Logical properties** (`padding-inline`, `padding-block`, `margin-block-start`, `inset-inline`; Tailwind
+  v4 emits them [verified]) resolve left-to-right at computed time (no RTL in DVUI). `direction: rtl` is a
+  check line.
+- `props.Style` and the `props.apply` name table remain the wire format of typed props (section 6). The
+  mapping into `ComputedStyle` is the inline origin.
+
+### 4.7 From computed style to DVUI (renderer layer, `walk.zig`)
+
+| Computed | DVUI | Fidelity |
 |---|---|---|
-| `background`/`background-color` (color, `var()`) | `bg` | M1 |
-| `linear-gradient()`, `radial-gradient()` | DVUI `Gradient` (new `Style` field) | M2 |
-| `color`, `opacity` | `fg`, `opacity` | M1 |
-| `border`, `border-width`, `border-color`, `border-style: solid\|none` | `border` | M1. Per-side widths M2. Dashed, dotted and per-side colors: no |
-| `border-radius` (1–4 values) | `radius` (per corner M2) | M1 (uniform) |
-| `box-shadow` (one, outer) | `shadow` (+ spread → `shrink`) | M1. Multiple and inset: no |
-| `padding` (1–4 values) | `pad` | M1 |
-| `margin` | DVUI `margin` | M2 (no collapsing, and it adds to `gap`) |
-| `width`/`height`: `Npx`, `N%`, `auto`; `min-*`, `max-*` | `Px`, `Pct` (one-frame lag), `Fit` | M1 |
-| `flex: 1` / `flex-grow: 1` | `Fill` on the parent's main axis | M1. `flex-grow` other than 0 or 1, `flex-shrink`, `flex-basis`: check line until M3 |
-| `display: flex; flex-direction: row\|column` | the box's direction (`row`/`column` differ only in `dir`, `walkContainer`) | M2 (the host picks the direction from the style) |
-| `flex-wrap: wrap` | `flow` (`FlexBoxWidget`) | M2 |
-| `display: grid; grid-template-columns: 120px 1fr auto 20%` | `grid_cols` (Px, Fill, Fit, Pct) | M2. `fr` other than 1, rows, areas and spans: M3 |
-| `display: none` | skip the node in the walk | M1 (cheap) |
-| `gap` / `row-gap` / `column-gap` | `gap` | M1 (one value; two values on `flow` only) |
-| `align-items`, `align-self`, `justify-content` (start, center, end, stretch, space-between, space-evenly) | `align`, `align_self`, `justify` | M1. `space-around` is approximated |
-| `position: absolute; inset` | `stack` + `anchor` only | M3 |
-| `overflow: auto\|scroll` | needs a `scroll` widget (kinds are fixed) | No: use `Dvui.scroll` |
-| `font-family`, `font-size`, `font-style`, `line-height`, `text-align` | `font`, `font_size`, `italic`, `line_height`, `text_align` | M1 |
-| `font-weight` | 400 and 700 only (others snap, with a check line) | M1 |
-| `text-decoration: underline\|line-through` | DVUI `Font.underline`, `strike` | M2 |
-| `white-space`, `text-overflow: ellipsis` | `wrap` (Words / Clip / Ellipsis) | M1 |
-| `letter-spacing`, `text-transform`, `text-shadow`, `font-variant` | | No |
-| `cursor` | `cursor` | M1 |
-| `transition: <props> <ms> [timing]` | `transition` (ease-out cubic; colors and opacity) | M1 (duration). Timing functions M2 (DVUI has `easing.zig`) |
-| `@keyframes`, `animation` | | Later. Each needs frames while it runs (`dvui.timer`), and idle must stay at 0 frames when nothing runs |
-| `transform`, `filter` | | No. Only `rotation` on labels and icons |
-| `backdrop-filter: blur()` | `BlurBackdrop` on overlays | M2 |
-| `outline` (focus ring) | the theme's `focus` color | M2 |
-| Selectors `+ ~ :not() :nth-child() :is() :where()`, attribute selectors | | M2 for `:not`, `:nth-child`, `:first-child`, `:last-child`. Others are cheap later |
-| `!important`, `@layer`, `@import`, `@supports`, `@container` | | `!important` M2. The others: no |
+| layout box from Taffy (border box, content box) | `Options.rect` (relative to the parent's content rect), `padding`, `border` | exact (after M3). Until M3, today's DVUI mapping: flex row and column, `gap`, `align`, `justify`, `flex: 1` → `Fill`, `%` → `Pct`; check lines for shrink, basis, weights and grid tracks |
+| `background-color`, gradients | `color_fill` / `Gradient.linear\|radial` | exact for linear and radial. `conic-gradient`: no |
+| border widths, colors, `border-style: solid\|none` | `border: Rect`, `color_border` | per-side widths exact. **One** border color: different side colors are a check line. `dashed`/`dotted`/`double`: drawn solid, with a check line |
+| `border-radius` (4 corners) | `corners: CornerRect` | exact for circular radii. Elliptical (`10px / 20px`): no |
+| `box-shadow` list | `box_shadow` (one) | transparent layers (`0 0 #0000`) are dropped, so Tailwind's 5-layer list usually leaves 1 or 2. M1–M3 draw the strongest outer shadow, and more than one visible layer is a check line ("approximated"). M4: extra shadow rects drawn by the host. `inset`: check line. Rings (`0 0 0 Npx color`) become an outline drawn as a border-like stroke outside the box (M4) |
+| `opacity` | window alpha around the widget | exact |
+| `color`, font properties | `color_text`, `Font` | see 4.4 for weights and the em conversion |
+| `text-decoration-line` | `Font.underline`, `strike` | color and style of the line: no |
+| `white-space`, `text-overflow` | `wrap` (Words/Clip/Ellipsis) | `pre`, `pre-wrap`: M4 |
+| `cursor` | `cursor` | the common keywords |
+| `visibility: hidden` | walked for layout, not drawn | exact |
+| `display: none` | not walked, out of layout | exact |
+| `overflow: hidden` | clip to the box (DVUI clips to the parent by default) | `overflow: auto/scroll` on a non-`scroll` node: check line. Use `Dvui.scroll` (scrolling is a widget) |
+| `transform` | `rotation` on labels and icons; otherwise a check line | translate, scale and skew: no |
+| `filter`, `mix-blend-mode`, `clip-path`, `mask` | | check line |
+| `backdrop-filter: blur()` | `BlurBackdrop` on overlays | M4 |
+| `accent-color` | the checkbox, radio, slider and progress fill color | M2 |
+| `transition-*` | `widgets3` motion: per-property easing over `transition-duration`, `transition-timing-function` (`cubic-bezier()`, `ease*`, `linear`, `steps()` via `easing.zig`) | colors, opacity, and (after M3) lengths through relayout |
+| `@keyframes` + `animation-*` | the motion system: a keyframe track per node, frames via `dvui.timer` while running, 0 frames when none runs; reduced motion sets durations to 0 | properties as for transitions. `animate-spin` (rotate) works on icons only |
 
-**What the CSS subset cannot fix on DVUI's layout** (until M3): weights, shrink and basis, real grid tracks
-and spans, absolute positioning, and the one-frame settle of `%`/`Fit`. Each is a check line ("`flex: 2`:
-DVUI gives every growing child the same share"), never a silent difference.
+### 4.8 Incremental restyle: which change invalidates what
 
-### 2.4 Performance [measured]
+Every computed style records two kinds of flags:
+- what its rules depended on: state flags, position, the classes and attributes used in non-subject
+  compounds, custom properties read;
+- whether the node is "position-sensitive" or "state-sensitive". These bits are set while matching, when a
+  candidate rule's outcome depended on that input.
 
-`.tmp/css-design/cascade.zig` models the design above:
-- a CSS parser with the subset's selectors, custom properties and `var()`;
-- buckets by the rightmost key;
-- right-to-left matching;
-- a sort by specificity;
-- per declaration, a value parse into a style struct;
-- interning, and the sharing cache.
+| Change | Re-cascade | Then |
+|---|---|---|
+| a node's `class`/`id`/attribute (a `class_of` hole, `attr_of`) | the node. Its subtree only if the changed name occurs in some non-subject compound (the Sheet keeps that set: Blink's "invalidation sets") | layout-dirty only if the computed `LayoutStyle` changed; else paint-dirty |
+| a state flag (hover, active, focus, focus-visible, disabled, checked) | only nodes marked state-sensitive for that flag. The subtree when an ancestor compound used it (`group-hover:`). The later siblings for `peer-*` (`~`/`+`) | the same diff rule: `hover:bg-*` is paint only, `hover:p-4` relayouts |
+| insert, remove or move of children (`each` splices) | the new and removed nodes' siblings that are position-sensitive (`:first-child`, `:last-child`, `:nth-child`, `:not(:last-child)`, which Tailwind's `space-y-*` and `divide-y` use [verified]); `:has()` ancestors (M4) | |
+| a media change (scheme, a width breakpoint crossed, reduced motion) | the window's nodes whose rule set depends on that media query (rules record the queries they sit under; a full window re-cascade is the simple version) | |
+| a custom property change (theme switch, an inline `--x`) | the subtree of the node that defines it, but only nodes that read that property (the computed style keeps a small "reads" bitset of hashed names) | |
+| an inline `style`/typed prop hole | the node. Its subtree if it set an inherited property or a custom property | |
+| a sheet change (`stylesheet_of`, dev hot reload) | everything in that window | |
+| a window resize | no re-cascade unless a width/height media query flips. Layout runs (the root size changed) | |
 
-Built with `zig test -OReleaseFast` (Zig 0.17.0), capped at 16 GB with `systemd-run`, on this machine (AMD
-Ryzen with a Radeon 890M). The best of 5 runs, for a **full** cascade of every node:
+**Style sharing.** Interned computed styles are keyed by:
+- the parent's computed style;
+- tag, id, classes and the relevant attributes;
+- the state bits;
+- the position bits (only when the sheet has positional selectors that could match).
 
-| Tree | Nodes | Rules | No sharing | With sharing |
+A sibling with the same key gets the same `ComputedStyle` pointer without matching. This is the browsers'
+style-sharing cache.
+
+### 4.9 Cost [measured on a model; not the final engine]
+
+`.tmp/css-design/cascade.zig` models the core: a parser for a subset, the rightmost-key buckets,
+right-to-left matching, the sort by specificity, a value parse per declaration, interning and the sharing
+cache. Built with `zig test -OReleaseFast`, Zig 0.17.0, capped with `systemd-run` at 16 GB; best of 5 runs;
+this machine:
+
+| Tree | Nodes | Rules | Full cascade, no sharing | With sharing |
 |---|---|---|---|---|
-| Todo list (realistic) | 2,000 | 62 / 512 | 0.10 ms / 0.10 ms | 0.03 ms / 0.03 ms |
-| Todo list | 20,000 | 62 / 512 | 1.00 ms / 1.03 ms | **0.30 ms / 0.30 ms** (19,984 hits) |
-| Random tree, 34 classes, random states (pessimistic) | 20,000 | 62 / 512 | 2.8 ms / 5.5 ms | 2.3 ms / 5.6 ms |
+| todo list | 2,000 | 62 / 512 | 0.10 ms | 0.03 ms |
+| todo list | 20,000 | 62 / 512 | 1.00 / 1.03 ms | **0.30 ms** (19,984 hits, 10 distinct styles) |
+| random tree, 34 classes, random states (pessimistic) | 20,000 | 62 / 512 | 2.8 / 5.5 ms | 2.3 / 5.6 ms |
 
-- Parsing a 17 KB sheet with 512 rules takes 70–140 µs.
-- A random tree with 2–15 candidate rules per node costs 50–300 ns per node uncached.
-- None of this runs per frame:
-  - The cascade runs only at the structural events of 2.2.3.
-  - Hover, focus and press stay host flags composed in the walk, as today, so they add 0 per frame.
-  - A `class_of` toggle on one row re-cascades that row's subtree: about 4 nodes, under a microsecond.
-- Mounting 10,000 rows (`?n=10000`) adds roughly 0.15–0.5 ms once, inside a mount that is far costlier
-  already (blocks, cells) [inferred from the table].
-- The per-frame render cost is exactly today's: the same `dvui.Options`.
-- Memory:
-  - Every node already holds a `props.Style`, so there is no new per-node style.
-  - New is the sheet: rules plus declarations, a few tens of KB for 500 rules.
-  - The interned bases are one `props.Style` each, for each distinct (parent base, tag, classes, state):
-    10 for the todo list, about 1,250 for the random tree.
+- Parsing a 17 KB sheet (512 rules) takes 70–140 µs. Tailwind's output for a small app is 11–13 KB
+  [verified].
+- **Per frame: 0** when nothing changes. Idle stays 0 frames and 0 CPU.
+- **Hover moving over a list:** 2 node re-cascades per change (sub-microsecond), plus an incremental
+  relayout only if a layout property changed.
+- **Mounting 10,000 rows:** the cascade adds ~0.2–1 ms once [inferred from the table].
+- **Mounting a theme switch:** about one full window cascade, ≤ 1 ms for 20,000 list nodes.
+- **The model's gaps:** the real engine adds `var()` substitution, `calc`, color conversion and layers. All
+  of those are per **distinct** computed style, not per node, once sharing hits. Expect the shared numbers
+  to hold and the unshared ones to rise maybe 2× [inferred]. M1's exit check measures the real engine.
+- **Memory:**
+  - The sheet: tens of KB.
+  - One pointer per node to its interned `ComputedStyle`. Interned styles are few: 10 for the todo list.
+  - Layout data per **walked** node (M3): Taffy's per-node `Layout` and cache, a few hundred bytes
+    [inferred]. Culled rows keep only their last measured size, as `cull.zig` does today.
 
-### 2.5 Effort, size, risk
+### 4.10 Diagnostics: never silently wrong
 
-- **Effort** [inferred from comparable batches]:
-  - M1 is ~1,200–1,800 Zig lines: the tokenizer and parser ~600, the cascade and sharing ~400, value
-    conversion ~300, and the `clone`/`restyle` changes ~100. Plus ~60 Roc lines (`stylesheet`,
-    `stylesheet_of`, token custom properties) and tests. About one batch.
-  - M2 is about one batch.
-- **Binary size:** about +40–80 KB on a 9.6 MB stripped counter [inferred: comparable to `decor.zig`'s
-  +32 KB for ~600 lines]. No new dependency.
-- **Risks:**
-  - Users expect browser CSS. Every unsupported property must be a check line, documented in one table.
-    The check host and the window driver already fail tests on check lines.
-  - Two styling surfaces (props and CSS): the docs should lead with one (CSS for looks, props for
-    one-offs).
-  - Layout semantics differ from the web until M3.
-- **Testing:**
-  - The existing `.styles` goldens dump the options as drawn, so a sheet is covered by the same goldens.
-    `todos.roc` rewritten with `todos.css` must give **byte-identical** `.styles` and `.rects` goldens.
-    That is the M1 exit check.
-  - New parser unit tests (`zig test`), cascade unit tests (specificity, order, inheritance, states,
-    `var()`, media), and a `cascade` debug dump line ("node n12 matched `.todo` `.todo:hover`") for app
-    authors.
-- **Typed props vs CSS strings:**
-  - Props stay type-checked at compile time.
-  - CSS text is checked when the host loads the sheet: every unknown property, bad value or unsupported
-    selector is a check line, which a debug build prints and every test run fails on.
-  - Option 2 gives compile-time safety for teams that want it.
-- **Web:**
-  - A sheet that uses only classes, ids and custom properties can be shared with `Html` apps.
-  - Type selectors (`row` vs `div`) and layout semantics (until M3) cannot.
-- **Renderer roadmap:** independent. The cascade produces `props.Style`, so the DVUI SDF fast path
-  (`RENDERER-OPTIONS.md` option 1) changes only how `Rect.fill` draws what the options say. With a
-  GPUI/Blitz-style swap (option 2 there), the cascade stays in the renderer-agnostic layer and feeds the new
-  renderer's style objects.
+Check lines (the existing mechanism: printed by debug builds, failing every test driver run) for:
+
+- **Parse errors:** `tw.css:812:5: bad declaration "colr: red"`.
+- **Unsupported but valid CSS, only when it matters.** A declaration is reported when it **wins the
+  cascade on a real node** and we cannot render it:
+  `unsupported "letter-spacing: 0.05em" on <label.title> (tw.css:640)`, once per (property, value, rule).
+  - Tailwind's preflight is full of declarations for HTML elements and features we ignore
+    (`-webkit-text-size-adjust`, `tab-size`, `font-feature-settings` on `html`). They never apply to our
+    nodes, so they never print.
+  - Vendor-prefixed properties are ignored silently, as in browsers.
+- **Approximations:** `box-shadow: 2 visible layers, drawing 1`, `font-weight: 500 drawn as 400`,
+  `border-style: dashed drawn solid`.
+- **Unknown classes:** `class "bg-teal-450" on <row#n12> is in no stylesheet`, once per class.
+  - This catches typos and dynamic classes the Tailwind scanner never saw (section 5.4).
+  - Classes used only as hooks (`todo`, `remove`) can be listed in an `@source inline(...)`, or silenced
+    with a `shp-` prefix [open question 3].
+- **A `cascade` debug dump** (driver command `cascade SEL`): the matched rules in order, the winning
+  declaration per property, and the computed values. This is the devtools "Computed" pane in text form.
 
 ---
 
-## 3. Option 2: typed CSS in Roc
-
-The same host engine is fed with rules built in Roc, so selectors and properties are checked at compile
-time. The rule body **is today's `Style`**, so there is one property vocabulary and no new names to learn
-for existing users.
-
-Verified sketch (`.tmp/css-design/css/Css.roc`; `tools/roc/roc test .tmp/css-design/css/main.roc` passes,
-16 tests):
-
-```roc
-Css := { rules : List({ sel : Css.Sel, body : Style }) }.{
-	Kind : [Any, Window, Column, Row, Label, Button, TextInput, Checkbox, Scroll]
-	State : [Hover, Focus, Pressed, Disabled]
-	Sel := { steps : List((Css.Step, [Desc, Child])) }.{
-		kind : Css.Kind -> Css.Sel
-		class : Str -> Css.Sel
-		id : Str -> Css.Sel
-		hover : Css.Sel -> Css.Sel          ## .todo:hover
-		disabled : Css.Sel -> Css.Sel
-		child : Css.Sel, Css.Sel -> Css.Sel   ## .todo > label
-		inside : Css.Sel, Css.Sel -> Css.Sel  ## .todo .remove
-		to_str : Css.Sel -> Str
-	}
-	sheet : List({ sel : Css.Sel, body : Style }) -> Css
-	to_wire : Css -> Str                    ## "selector\tname\tvalue" lines, today's wire values
-}
-
-expect {
-	todo = Css.Sel.class("todo")
-	s = Css.sheet([
-		{ sel: todo, body: Style.new.gap(8).pad_xy(8, 4).radius(4) },
-		{ sel: todo.hover(), body: Style.new.bg(Token(PrimaryWeak)) },
-		{ sel: todo.child(Css.Sel.kind(Label)), body: Style.new.width(Fill) },
-	])
-	s.to_wire().contains(".todo:hover\tbg\t@primary_weak")
-}
-# dbg output:  .todo  pad 8 4 8 4 / .todo gap 8 / .todo radius 4 / .todo:hover bg @primary_weak / .todo > label width fill
-```
-
-The todos screen in option 2:
-
-```roc
-sheet : Css
-sheet = {
-	todo = Css.Sel.class("todo")
-	Css.sheet([
-		{ sel: Css.Sel.class("page"), body: Style.new.pad(16).gap(8).bg(Token(Surface)) },
-		{ sel: todo, body: Style.new.gap(8).align(Center).pad_xy(8, 4).radius(4) },
-		{ sel: todo.hover(), body: Style.new.bg(Token(PrimaryWeak)) },
-		{ sel: todo.child(Css.Sel.kind(Label)), body: Style.new.width(Fill).wrap(Words) },
-		{ sel: todo.inside(Css.Sel.class("remove")), body: Style.new.fg(Token(Danger)) },
-	])
-}
-# view: Dvui.window([Dvui.sheet(sheet), ..], ..) and the same class-only view as in 2.1
-```
-
-Compared with option 1:
-- **Pro:** a misspelled property, color role or alignment is a compile error with a "Maybe ... should be"
-  hint, as typed tokens are today. Selectors cannot be malformed. Values are typed (`Px`, `Fill`, `Token`),
-  and a sheet can be computed (`Css.sheet(rules.concat(dark_overrides))`).
-- **Con:**
-  - It is not text that designers can paste, and not shareable with web tools.
-  - `:hover` and the other states only accept what states can take. That is enforceable by type: a
-    `StateStyle` record with only paint fields. Today's `Style` record does not enforce it, so the sketch
-    does not either.
-- **Pro over today's `Style` builder:** the look leaves the view code. One rule styles every `.todo`
-  wherever it is, instead of `Dvui.styled(row_style)` on each node.
-- **Cost:** ~150–300 Roc lines (the module, the media and state variants, `to_wire`, `to_css` for 5a). The
-  host only needs a second entry point that takes pre-parsed `selector\tname\tvalue` lines and skips the
-  value conversion of option 1. Its selector parser is shared.
-- **Compile-time cost:** a sheet is a top-level constant, built at start like the view (one more
-  `Str.join_with` over a few hundred lines) [inferred: negligible next to template lowering].
-
-Both front doors produce the same `Rule` list in the host, so an app can use a `.css` file, a `Css` value,
-or both (for example a typed base sheet plus a user's custom CSS from settings).
-
----
-
-## 4. Option 3: a real CSS layout engine under the DVUI widgets
-
-**Goal.** `display: flex|grid|block`, `flex-grow/shrink/basis`, grid tracks, spans, areas, `fr`, `auto`,
-`minmax()`, `position: absolute`, and `%`, all computed by a CSS layout algorithm. DVUI then draws each
-widget and handles its input at the rect we give it.
-
-**Mechanism** [verified that the hook exists; the rest is design]:
-1. **Layout pass before the walk.** It runs only when something is layout-dirty (the tree's `dirty.layout`
-   with `subtree` propagation already exists), when the window resizes, or when a leaf's intrinsic size
-   changed. It runs over the **walked** nodes only: culled list rows stay out, and `cull.zig` keeps feeding
-   spacers.
-2. **Intrinsic sizes ("measure functions").**
-   - Text uses `dvui.Font.textSize` with the node's font (exact, no frame lag).
-   - Widgets with internal layout (button chrome, checkbox, slider, text entry, select, image) use DVUI's
-     own recorded min size from the last frame (`dvui.minSizeGet(id)`): one settle frame on first show, as
-     today.
-3. **The walk passes `Options.rect`** (relative to the parent's content rect) instead of
-   `expand`/`gravity`/`min_size_content`. DVUI then skips `rectFor` and `minSizeForChild` (`WidgetData.init`,
-   `minSizeReportToParent`).
-   - Our host code for `gap`, `justify`, `grid` and `grid_cols`, and `flowJustify` goes away: the engine
-     does it.
-4. **Boundaries.**
-   - Overlays (dialog, popover, menus, which are DVUI floating windows) are separate layout roots.
-   - A `scroll` is a container whose content box the engine sizes on the scroll axis with an unbounded
-     available size.
-   - Text entries and DVUI's own composite widgets (tabs body, split panes, tables) are leaves, or roots
-     of their own content.
-
-**Engine choices.**
-
-| Engine | Language, license | Algorithms | Fit | Notes |
-|---|---|---|---|---|
-| **Taffy** | Rust, MIT [source] | Block, Flexbox, CSS Grid [source] | Prebuilt static lib with a C ABI, linked like `libaccesskit.a` today | C bindings are "WIP" [source], so we would write a ~300-line C-ABI shim crate. Used by Servo, Blitz, Bevy, Zed (GPUI), Slint, Lapce [source]. A Rust toolchain in our build or a prebuilt per-target archive (no `cargo` on this machine today [verified]) |
-| **Yoga** | C++ with a C API, MIT | Flexbox. Grid is in open PRs (Feb–Apr 2026), not released [source] | Zig compiles C++ | Flexbox only for now. Mature (React Native) |
-| **Clay** | C single header, zlib or MIT [source] | Its own flex-like model, no wrap, no grid | Trivial to link | Not CSS. No |
-| **Our own in Zig** (port of Taffy's flexbox and grid) | Zig, ours | Flexbox and grid as needed | No dependency, our allocator and test style | ~3–5k lines [inferred: Taffy's flexbox and grid modules are of that order]. Taffy's spec fixtures could be reused for conformance [inferred] |
-
-**Feasibility and risks.**
-- **DVUI's immediate mode is not an obstacle**, because `Options.rect` is a supported mode (the "Scroll
-  Canvas" demo uses it) [verified]. The risk is in the details:
-  - widgets that assume they are packed (some size their content from `rectFor`);
-  - `expand` combined with `rect`;
-  - our `equal`, `stack` + `anchor` and `flow` paths;
-  - the culling math, which measures rows by DVUI rects today.
-- **Goldens:** every `.rects` golden would be re-baselined once (sub-pixel differences at least). Use a
-  per-window switch (`layout: css`) during the transition, so both layouts run in the test suite.
-- **Performance:**
-  - Layout runs only on layout-dirty frames, not on hover or paint frames, and only over walked nodes (a
-    culled list of 10k rows lays out ~30 rows plus spacers).
-  - Taffy and Yoga cache per node. A full relayout of a few thousand walked nodes should be well under
-    1 ms [inferred, not measured here: no Rust toolchain]. The M3 spike measures it with
-    `desktop-test-dvui`'s timing.
-  - Today, DVUI does its own layout every frame inside the walk anyway.
-- **Effort:**
-  - With Taffy: a prebuilt lib, the shim, the measure plumbing, the walk changes and the goldens. About 2
-    batches. The build gains a pinned prebuilt Rust archive per target, which the AccessKit precedent
-    covers.
-  - With our own Zig port: about 3 batches, no foreign dependency.
-- **Binary size:** Taffy, about +0.3–1 MB stripped [inferred]. A Zig port is smaller.
-
-**How it composes:**
-- Option 3 is option 1's missing half. The cascade computes `display`, `flex-*` and `grid-*`, and the layout
-  engine consumes them.
-- The renderer is unchanged: the same DVUI widgets, the same SDL_Renderer GPU path.
-- If the renderer is ever swapped (`RENDERER-OPTIONS.md` option 2, GPUI), GPUI already lays out with Taffy,
-  so a Taffy-based M3 means identical layout across that swap.
-
----
-
-## 5. Option 4: existing CSS-styled native engines
-
-Each row: license, size, maturity, platforms, CSS coverage, rendering, a11y and IME, and fit with our host
-boundary. The fit is measured against the retained tree in, event records out, the renderer never calling
-Roc during a frame, and Roc on the main thread (`RENDERER-OPTIONS.md`, "The renderer boundary").
-
-### 4a. Blitz (DioxusLabs): Stylo + Taffy + Parley + Vello
-
-- **What it is** [source]: a modular HTML/CSS engine.
-  - `blitz-dom` (DOM, style resolution with Servo's **Stylo**, layout with **Taffy**, text with **Parley**,
-    events), `blitz-paint` (to AnyRender), a Vello (wgpu) renderer.
-  - `blitz-shell` (winit, **AccessKit**, muda menus). `blitz-html` (html5ever).
-- **Status** [source]: "beta". blitz-html 0.3.0-alpha.4 (May 2026). Dioxus Native 0.8.0-alpha.
-  - The README goals include flexbox, grid, table, block, inline, absolute/fixed, complex selectors, media
-    queries and CSS variables.
-  - Form controls are a goal. There are **no bindings for other languages yet**.
-- **License:** MIT or Apache-2.0, with `stylo_taffy` MPL-2.0 [source]. Stylo itself is MPL-2.0.
-- **Rendering:**
-  - Vello is a GPU compute renderer on wgpu (Vulkan, Metal, D3D12).
-  - `vello_hybrid` (CPU path processing, GPU fine raster) and `vello_cpu` are alternatives [source].
-  - Text is shaped (Parley: ligatures, complex scripts, bidi). That beats DVUI's stb_truetype.
-  - Meets the GPU bar.
-- **Performance:** no published frame-time numbers found [source search came up empty].
-  - Stylo is the Firefox style engine (parallel, with a sharing cache). Taffy is cached.
-  - Expected to be at least comparable to today on dense UIs [inferred]. This needs a spike.
-- **Fit:**
-  - Blitz-dom has a Rust DOM mutation API. Our engine's sink ops (template, clone, attr, text, move,
-    remove) map naturally onto DOM mutations [inferred].
-  - Events come back as DOM events, and form controls are Blitz's own.
-  - But Blitz wants to own the loop (winit), and it is a Rust dependency tree of hundreds of crates:
-    a large build, a toolchain, a prebuilt archive [inferred].
-- **IME and text editing:** Parley has an editor, but IME integration in Blitz's inputs is not documented
-  [source: README silent].
-- **Size:** tens of MB of Rust [inferred: Stylo alone is large].
-- **Verdict:** the most credible "real CSS on the GPU without a browser". This is option 5b's engine.
-  Long-term; not now (beta, no C API, a loop owner, a Rust toolchain).
-
-### 4b. Servo embedding
-
-- **Facts** [source]: `servo` 0.1.0 on crates.io (2026-04-13), with an embedding API around `WebView`,
-  `ServoBuilder` and pixel readback. Later work grafts the accessibility tree into the embedder's.
-  Companion crates reached 0.5 by August 2026.
-- **It is a whole browser:** JS engine (SpiderMonkey), WebRender (GPU), Stylo, Taffy.
-- **Fit:** it would run `packages/html` with our wasm block platform inside it, like a webview. JSPI depends
-  on SpiderMonkey, which has had it since Firefox 153 [source].
-- **Cost:** a full browser's size and build (C++ and Rust, a SpiderMonkey build), MPL-2.0.
-- **Verdict:** no gain over a system webview (4j) for our use, at a much higher build cost.
-
-### 4c. Sciter
-
-- **Facts** [source]:
-  - A proprietary engine with a free binary tier ("use Sciter in binary form as it is published") and paid
-    source access: Indie+ $620 for Windows, macOS and Linux; Business+ $2,720.
-  - A compact single library ("4–8 MB").
-  - Its own CSS dialect: `flow: horizontal|vertical|grid()`, flex units, plus `display: flex` in newer
-    versions.
-- **Rendering** [source]: backends are Direct2D (Windows), CoreGraphics (macOS), Cairo (GTK on Linux), and
-  Skia on OpenGL on all platforms.
-  - **On Linux only the Skia/OpenGL path meets the GPU bar.** The Cairo path is CPU.
-- **Fit:**
-  - Sciter owns the window and loop, and its scripting is JS (Sciter.JS).
-  - A host could drive its DOM through the C API. Our engine's ops map to DOM calls, and its events come
-    back through C callbacks [inferred].
-- **Accessibility:** a11y on Windows (UIA). Linux a11y is not documented [inferred].
-- **Verdict:** a closed-source core is a poor fit for an open SDK. The CSS dialect is not the web's (DevX is
-  "CSS-like").
-
-### 4d. Ultralight
-
-- **Facts** [source]:
-  - WebKit-based HTML/CSS/JS renderer.
-  - Pricing: free under $200K turnover and $200K funding, with no JIT and 60 FPS cap in the free build;
-    Indie $395 per title; Pro $4,500 per title.
-- **Rendering** [source]: CPU mode (SIMD, the default) or a **GPUDriver** we implement (D3D, Metal, OpenGL
-  ...). The GPU driver mode meets the bar.
-- **Fit:** an off-screen view whose rendering we composite. We would implement the GPU driver over SDL_GPU
-  or OpenGL [inferred].
-- **Verdict:** proprietary and revenue-capped. Out for an open SDK whose users ship their own apps.
-
-### 4e. litehtml
-
-- **Facts** [source]:
-  - BSD-3-Clause. "Lightweight HTML rendering engine with CSS2/CSS3 support". Parsing and layout only.
-  - The host implements `document_container` (draw text, images, borders, load fonts).
-  - Grid is partial. Flexbox is only partly documented (downstream projects report "basic flexbox works").
-- **Rendering:** none of its own. We would draw through DVUI's primitives on the GPU (meets the bar).
-- **Fit:**
-  - It is a document engine, with no widgets, no text input and no IME. Our widgets would have to be placed
-    over its boxes.
-  - It answers "CSS layout", not "CSS-styled widgets", and worse than option 3's Taffy.
-- **Verdict:** no.
-
-### 4f. RmlUi
-
-- **Facts** [source]:
-  - MIT. C++. RCSS, which follows CSS2 plus flexbox.
-  - Known gaps: no flex `gap`, no `flex-basis: content`, no CSS grid.
-  - Box shadows, gradients, filters and backdrop-filter since 6.0. Variables in animations, `@font-face`
-    and SDL-backend IME in 6.3. Data bindings.
-- **Rendering:** through a render interface. Shipped backends include GL3, Vulkan, DirectX 11 and 12, and
-  SDL [source]. Meets the bar. The 6.0 effects need the GL3 renderer [source].
-- **Fit:**
-  - RmlUi is retained, so our sink ops would mutate its DOM.
-  - It needs C++ in our build (Zig compiles it) and a C shim [inferred].
-- **Accessibility:** none found [source: releases silent]. That is a regression from today's AccessKit
-  support.
-- **Verdict:** a solid game UI. The missing grid, missing `gap` and missing a11y make it worse than option
-  1 + 3 for desktop apps.
-
-### 4g. GTK4 CSS
-
-- **Facts** [source]:
-  - GTK4 styles widgets with real CSS selectors on "CSS nodes" and supports the paint properties: colors,
-    fonts, text decoration and shadow, `box-shadow`, borders and `border-image`, outline, backgrounds,
-    transitions, `@keyframes` animations, `filter`, `transform`, margin and padding, `min-width`/`height`.
-  - **No `display`, `flex`, `grid`, `width` or `height`, `position`.** Layout belongs to the layout managers
-    (`GtkBoxLayout`, `GtkGridLayout`).
-- **Rendering** [source]: GSK. Vulkan is the default on Wayland since 4.16, NGL elsewhere. There are driver
-  regressions on some hardware (NVIDIA 470, Raspberry Pi). GPU: meets the bar.
-- **Fit:**
-  - A whole toolkit swap, with its own loop and widgets, LGPL.
-  - Even then, CSS covers only the looks. That is the same ceiling as option 1 without option 3.
-  - It also brings native a11y (AT-SPI) and IME, which we already have through DVUI and AccessKit, and GNOME
-    look by default.
-- **Verdict:** no. All the cost of a toolkit swap for the CSS coverage option 1 gives.
-
-### 4h. Qt Widgets QSS
-
-- **Facts:** Qt Style Sheets give CSS2 selectors and the box model for QWidget looks. Layout is QLayout.
-  QWidgets paint with the raster engine into a backing store [inferred from Qt's architecture, well known].
-  QML (GPU scene graph) does not use QSS.
-- **Verdict:** **out.** It is CPU-rasterized for the widget path that QSS styles, it is a toolkit swap, and
-  it is LGPL or commercial.
-
-### 4i. Slint
-
-- **Facts** [source]: GPL-3.0, royalty-free (desktop, with attribution) or commercial. GPU renderers (Skia,
-  FemtoVG) or software. Styling is its own `.slint` language with themes, and layout uses Taffy internally
-  [source: Taffy README].
-- **Verdict:** not CSS. Out of scope.
-
-### 4j. A system webview: the `Html` frontend as-is in a desktop shell
-
-**What it is.** Package `packages/html` plus the block platform's wasm and `runtime.js` (they already run in
-browsers) inside a native window with the OS webview:
-- **WebView2** (Chromium) on Windows.
-- **WKWebView** on macOS.
-- **WebKitGTK** on Linux.
-
-These are the engines Tauri/wry use. A small native shell (Zig, or wry through a C ABI) provides what the
-browser does not.
-
-**DevX.** Full CSS (it is a browser): devtools, the same app code as on the web. The `examples/todomvc` app
-runs unchanged:
-
-```roc
-Html.el("li", [Html.class_of(|t| if t.done "completed" else "")], [
-	Html.el("div", [Html.class("view")], [
-		Html.el("input", [Html.class("toggle"), Html.attr("type", "checkbox"), Html.bool_of("checked", |t| t.done), Html.on("change", toggle)], []),
-		Html.el("label", [], [Html.text_of(|t| t.title)]),
-		Html.el("button", [Html.class("destroy"), Html.on_click_remove({})], []),
-	]),
-])
-```
-
-**What fits and what does not.**
-- **In-browser already:** the UI engine, `Io` tasks, `pf.Task` and `WebSocket` (phase 18, over JSPI and the
-  browser's WebSocket), and HTTP via `fetch`. The model, the view and the DOM patches live in one process.
-  **No IPC per frame or per event.**
-- **Needs IPC to the shell:** stdio, files and `File.watch!`, raw TCP/TLS, native dialogs and menus, child
-  OS windows (one webview each, with shared state through IPC), and CORS-free HTTP (a custom scheme origin
-  hits CORS; the shell proxies) [inferred].
-- **JSPI** is required by our web tasks (`Io`, `Task`, `load`) [verified: phase 18 notes].
-  - WebView2 has had it since Chromium 137 (2025-05). WKWebView should have it with Safari 27 (2026-09)
-    [source; WKWebView = Safari's engine, inferred].
-  - **WebKitGTK: unconfirmed.** The WebKit JSPI bug was still NEW in Dec 2025 even as Safari 27 shipped it.
-    WebKitGTK 2.52 sources contain JSPI gate code, but its release notes do not list it [source].
-  - Without JSPI, task-based apps do not run on Linux. That is the gating risk.
-- **GPU and performance:**
-  - WebView2 and WKWebView are GPU-composited and GPU-rasterized.
-  - WebKitGTK has used Skia with GPU rendering by default since 2.46, and GPU tile workers since 2.48
-    [source]. But Tauri documents Linux graphics workarounds (`WEBKIT_DISABLE_DMABUF_RENDERER=1`, which
-    "degrades renderer performance"; forcing Skia CPU rasterization on 2.52 for some drivers) [source].
-  - So Linux GPU quality varies by driver. It meets the bar where the GPU path works, and falls back to
-    CPU raster where it does not.
-  - Dense UIs are browser-class (fast style and layout, GPU compositing). 10k-row lists need virtualization
-    in the app or `content-visibility: auto`, because our `Html` `each` is not virtualized as `cull.zig` is
-    [inferred].
-  - Startup and memory: a multi-process webview, roughly 100–200 MB RSS and a few hundred ms to first paint
-    [inferred]. Today's host idles at 0 % CPU and 0 frames.
-- **Size:** small binary with the system webview (Tauri apps are a few MB) [inferred]. Bundling Chromium
-  (CEF, Electron) is 100+ MB but removes the WebKitGTK risk.
-- **Accessibility and IME:** the browser's, which are mature.
-- **Testing:** our `.styles` and `.rects` goldens do not apply. Html has its own tests (render law, e2e).
-- **What we lose:** the DVUI desktop host's native widgets, its retained-tree culling, the window driver,
-  and its idle-0 guarantees. The two frontends (`Html` vs `Dvui`) remain separate vocabularies.
-
-**Verdict.** It is a real product option for "a web app on the desktop with full CSS", and cheap: a shell
-plus IPC for host-only I/O, about 1–2 batches [inferred]. **It does not make `Dvui` styled by CSS.** It
-replaces Dvui for apps that choose it. Gate it on JSPI in the WebKitGTK of current distros, which a 30-minute
-spike can check.
-
----
-
-## 6. Option 5: other radical ideas
-
-### 5a. One CSS-in-Roc for both frontends
-
-Option 2's `Css` value gets a second emitter, `to_css : Css -> Str`, real CSS text that an `Html` app puts in
-a `<style>`.
-- Class rules, ids, states (`:hover`) and custom properties map 1:1.
-- Theme roles become `--surface: #...` on `:root`, from `Theme.roles` (already computed in Roc).
-- Type selectors need a mapping: `Kind.Row` → `.shp-row` with `display: flex`, or the app uses classes only.
-
-**What it buys:**
-- One design-token source (a `Theme`) and one class vocabulary across web and desktop.
-- A component library (`card`, `badge`, `primary`) written once.
-
-**What it does not buy:** shared views. `Html.el("li", ..)` and `Dvui.row(..)` are different vocabularies.
-A shared component needs a third, common vocabulary (`Ui.row`, `Ui.button`) that lowers to either. That is a
-larger design, and only worth it if the user wants one app source for both. See question 4.
-
-Cost: ~100 Roc lines on top of option 2. Low risk.
-
-### 5b. `Html`'s DOM ops rendered natively by Blitz, with no browser
-
-**Idea:**
-- The engine's sink ops (template, clone, attr, text, move, remove) already drive two backends: the DOM
-  (web) and our `Tree` (desktop).
-- A third backend could drive **blitz-dom**: the `Html` app runs natively with Stylo CSS, Taffy layout,
-  Parley text and a Vello GPU renderer. No browser, no JSPI (tasks run on our desktop host's fibers, as
-  `Dvui` apps do today), no IPC.
-- Html events (`click`, `input`) map to our event records.
-- This makes `packages/html` a desktop frontend with full CSS.
-
-**Why not now:**
-- Blitz is beta and has no C API (we would write the Rust shim).
-- It wants winit to own the loop, while our host's loop, scheduler, completion queue and fibers must own
-  the main thread. Inverting the loop is the same cost `RENDERER-OPTIONS.md` lists for GPUI.
-- Form controls and IME maturity are unclear.
-- It brings a Rust dependency tree.
-
-**Why it is attractive:**
-- Write the UI once in `Html`, ship it on the web (browser) and on the desktop (native GPU) with **the same
-  stylesheet**.
-- It reuses all 12,700 renderer-agnostic host lines.
-
-**Next step if wanted:** a 2–3 day spike. A Rust static lib wrapping blitz-dom with ~10 C functions, driven
-from a Zig test with the todomvc template ops, rendering one frame to a PNG with Vello. Measure restyle and
-layout for 10k rows.
-
-### 5c. RmlUi or litehtml as the `Html` backend, drawn by DVUI
-
-The same idea as 5b with a C/C++ engine. RmlUi has no grid and no a11y, and litehtml has no inputs. Both are
-worse than 5b. Not recommended.
-
----
-
-## 7. Comparison table
-
-Legend for "Perf": the expected per-frame CPU cost on dense UIs (10k-row culled lists, long text, many
-shadows, 120 Hz scrolling), relative to today.
-
-| Option | CSS fidelity: selectors/cascade, states, variables, media, flex, grid, box/borders/shadows, transitions/animations, fonts/text | Rendering (GPU path) | Perf vs today | Restyle cost | DevX | Typed safety | Web sharing | Effort | Binary size | Risk | Tests (goldens) | A11y / IME |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Today (`Style`, props) | none / states via `styled` / tokens / scheme via `theme_auto` / DVUI approx / `grid_cols` / one radius, shadow / color transitions / 2 weights, no shaping | DVUI CPU tessellation → SDL_Renderer GL/Vulkan | = | hole-level, ~0 | proprietary, typed | compile time | none | – | 9.6 MB counter | – | `.styles`, `.rects` | AccessKit; DVUI IME |
-| **1. CSS subset on DVUI** | yes (subset) / yes, 0 cost per frame / yes / scheme, width, reduced motion / approx (check lines) / approx / mostly (M2: gradients, per-corner, per-side) / transitions, no keyframes / same | same | = (cascade 0 per frame; 0.3 ms per 20k-node full cascade with sharing [measured]) | at mount or class change | CSS files, hot reload in dev | load-time check lines | classes and vars | M1 ~1 batch, M2 ~1 | +40–80 KB [inf] | low | same goldens; M1 byte-identical | unchanged |
-| **2. Typed CSS in Roc** | as 1 | same | = | as 1 | typed rules, one vocabulary with `Style` | compile time | via 5a | +~0.5 batch | ~0 | low | as 1 | unchanged |
-| **3. CSS layout under DVUI** | adds real flex, grid, absolute, % | same | ≈ (layout only on layout-dirty frames, walked nodes only [inferred]) | layout-dirty frames | layout as written | as 1/2 | layout semantics match the web | 2–3 batches | Taffy +0.3–1 MB [inf], Zig port less | medium | `.rects` re-baselined once | unchanged |
-| 4a Blitz | near-browser (Stylo) | Vello on wgpu (Vulkan, Metal, D3D12), shaped text | likely ≥ [inferred, unmeasured] | Stylo incremental | real CSS | strings | full (with 5b) | L | tens of MB [inf] | high (beta, Rust, loop owner) | new goldens | AccessKit; IME unclear |
-| 4b Servo | full | WebRender GPU | browser-class | browser | real web | strings | full | L | very large | high | new | partial |
-| 4c Sciter | own dialect, broad | Skia/GL (Linux GPU), Cairo CPU fallback | browser-class [inf] | engine | CSS-like | strings | partial | M | 4–8 MB | high (closed core) | new | Windows a11y; Linux unknown |
-| 4d Ultralight | WebKit CSS | GPU driver (ours to write) or CPU | browser-class [inf] | engine | real CSS | strings | high | M–L | large | high (license) | new | weak |
-| 4e litehtml | CSS2+, weak flex, partial grid | we draw via DVUI (GPU) | ≈ | engine | CSS, no widgets | strings | partial | M–L | small | high (no inputs) | new | none |
-| 4f RmlUi | RCSS: CSS2 + flex, no grid, no flex gap | GL3, Vulkan, DX, SDL backends | game-class, good [inf] | engine | HTML/CSS-like | strings | partial | L | ~MBs [inf] | medium | new | **none**; IME on SDL |
-| 4g GTK4 CSS | looks only, no layout | GSK Vulkan/GL | toolkit-class | engine | real CSS for looks | strings | partial | XL | system libs | high | new | AT-SPI, IME |
-| 4h Qt QSS | CSS2 looks | **CPU raster (out)** | – | | | | | XL | | | | |
-| 4i Slint | not CSS | Skia/FemtoVG/CPU | | | DSL | typed | none | XL | | | | |
-| **4j System webview + `Html`** | full | WebView2/WKWebView GPU; WebKitGTK GPU by default, driver-dependent (CPU fallback) | browser-class; startup and RSS worse [inf] | browser | **best** (devtools) | strings | **same app** | 1–2 batches [inf] | small (system webview) or 100+ MB (CEF) | medium (JSPI on WebKitGTK, Linux GPU) | Html's tests | browser a11y and IME |
-| 5a CSS-in-Roc for both | as 2 | as 1 | = | as 1 | one token and class source | compile time | **tokens and classes** | +0.3 batch | ~0 | low | as 1 | – |
-| 5b `Html` → Blitz natively | near-browser | Vello/wgpu | likely ≥ [inf] | Stylo | write once, web and native | strings | **same app and sheet** | L–XL | tens of MB | high | new | AccessKit |
-
----
-
-## 8. Recommendation
-
-### Primary: one host CSS engine, two front doors, on today's DVUI path (options 1 + 2, then 3)
-
-**Why this path:**
-- It answers the DevX request directly: `.css` files with selectors, the cascade, variables, media queries
-  and states, for the app type the platform is built for.
-- It keeps everything that works:
-  - the tested engine, scheduler and networking;
-  - typed props, which become inline styles;
-  - themes, which become custom properties with zero-cost switching;
-  - AccessKit, the IME guard, culling, idle at 0 CPU, and the goldens.
-- It costs nothing per frame (measured).
-- It needs no foreign dependency until M3, and M3 can still avoid one (a Zig port).
-- It is independent of the renderer roadmap. DVUI's SDF fast path makes the same options cheaper to draw,
-  and a GPUI or Blitz swap would reuse the cascade.
-
-**Phased plan:**
-
-| Milestone | Content | Exit evidence | Effort [inferred] |
+## 5. Tailwind: where it runs
+
+### 5.1 Facts [verified here unless marked]
+
+- **Tailwind v4.3.5** is the latest release. GitHub's `releases/latest` redirects to the v4.3.5 tag.
+- The **standalone CLI** `tailwindcss-linux-x64`:
+  - 108,967,904 bytes, one dynamically linked ELF (libc only), no Node needed;
+  - `tailwindcss -i in.css -o out.css [--watch] [-m]`, plus `canonicalize`;
+  - **MIT**;
+  - binaries for linux-x64/arm64 (glibc and musl), macos-x64/arm64 and windows-x64, 84–111 MB each, with
+    a `sha256sums.txt` (GitHub release API, published 2026-11-06; the linux-x64 one was downloaded and
+    run).
+- **Scanning `.roc` files works.**
+  - v4 detects sources automatically: it scans the working directory, respecting `.gitignore`. `@source
+    "./dir"` adds paths, and `source(none)` turns auto-detection off.
+  - It extracts class candidates from any text file by a heuristic tokenizer, not by language.
+  - On `tw-sample/app/todos.roc` it emitted **every** Tailwind class in the file, including those inside
+    `Dvui.class_of(|m| if m.done "line-through text-slate-400" else "text-slate-900")`. Only the non-Tailwind
+    words (`todo`, `remove`, `x`) were skipped.
+  - `y = |c| "bg-${c}-500"` produced nothing (expected).
+  - `@source inline("bg-{red,green}-500")` produced `.bg-red-500` and `.bg-green-500` (brace expansion
+    works).
+- **Speed and size.** 19–47 ms for the samples. 12,825 bytes unminified, 10,784 minified, including the
+  preflight (`out.css`, `out.min.css`).
+- **Theme bridge.** `@theme { --color-primary: var(--shp-primary); ... }` produces
+  `.bg-primary { background-color: var(--color-primary) }` and `.hover\:bg-primary-hover:hover` with the
+  `var(--shp-...)` chain kept (`out-theme.css`). Our roles flow through the general `var()` path.
+- **Dark mode.**
+  - The default `dark:` is `@media (prefers-color-scheme: dark)` [verified]. It follows `theme_auto`'s
+    scheme source.
+  - `@custom-variant dark (&:where(.dark, .dark *));` gives a class-driven dark mode instead: put
+    `class_of(|m| if m.dark "dark" else "")` on the window. The output is
+    `.dark\:bg-slate-800:where(.dark, .dark *)` [verified].
+- **CSS features in real v4 output** (from `out.css` and `out2.css`; every one must be in the engine for
+  Tailwind to work):
+  - `@layer` statement and blocks with a declared order (`properties, theme, base, components, utilities`);
+  - `:root, :host`, `*`, `::before`/`::after`/`::backdrop`/`::file-selector-button`, HTML type selectors in
+    the preflight, `abbr:where([title])`;
+  - `@property` with `syntax`, `inherits: false` and `initial-value`, which the shadows and rings rely on;
+  - the `@layer properties` fallback under `@supports ((-webkit-hyphens: none) and (not (margin-trim:
+    block))) or (...)`: `and`, `or`, `not` in `@supports`;
+  - **CSS Nesting**: `@supports (color: color-mix(in lab, red, red)) { ... }` inside a style rule;
+    `@media (hover: hover)` inside `@media (prefers-color-scheme: dark)`;
+  - `@media (width >= 48rem)` (range syntax), `(hover: hover)`, `(prefers-color-scheme: dark)`,
+    `(prefers-reduced-motion: reduce)`;
+  - escaped class selectors: `\/`, `\[`, `\]`, `\:`;
+  - `:where()`, `:is()` (with complex selectors inside), `:not(:last-child)`, `:first-child`, `:hover`,
+    `:focus-visible`, `:disabled`, `:checked`, `:has(:checked)`;
+  - combinators `>`, descendant, and `~` (`peer-checked:`);
+  - `var()` with fallbacks, including an empty fallback and `var()` in fallbacks;
+  - `calc()` with nesting, `var()` and division; `rem`, `px`, `%`, `vh`, `ms`, `fr`, `deg`;
+    `cubic-bezier()`;
+  - colors: `oklch(L% C H)`, `#fff`/`#000`, `rgb(0 0 0 / 0.1)`, `color-mix(in oklab|srgb, c p%,
+    transparent)`, `currentcolor`;
+  - `opacity: 0%` (percent opacity);
+  - logical properties (`padding-inline`, `padding-block`, `margin-block-start/end`) and shorthand
+    `padding`/`margin`/`border-*`;
+  - multi-layer `box-shadow`;
+  - `@keyframes spin { to { transform: rotate(360deg) } }`, `animation: var(--animate-spin)`;
+  - `transition-property/-timing-function/-duration` with `var()`;
+  - grid: `grid-template-columns: 120px 1fr auto`.
+
+### 5.2 The three options
+
+| | (a) Real Tailwind v4 CLI at build time | (b) Tailwind v3 CLI (simpler CSS) | (c) Our own Tailwind-to-CSS generator (Zig at run time, or Roc) |
 |---|---|---|---|
-| **M1: `todos.css`** | `css.zig` (tokenizer, parser, subset), `cascade.zig` (index, match, specificity, inheritance, sharing); `Dvui.stylesheet`, `stylesheet_of`; type, class, id, compound, descendant and child selectors; `:hover :focus :active :disabled` on the subject (into `StateProps`); `--role` custom properties as theme tokens; `var()`; `@media (prefers-color-scheme)`; the M1 rows of the table in 2.3; check lines for the rest | `examples/desktop/todos.roc` restyled by a `todos.css` with the same `.styles`/`.rects` goldens byte for byte; a scheme flip restyles with 0 Roc calls; parser and cascade unit tests; a check-line test for unsupported properties; a cascade timing line in `desktop-test-dvui` (10k mounted rows under 1 ms) | 1 batch, ~1.5k Zig + ~60 Roc lines |
-| **M2: typed and richer** | `Css` module (option 2) with `to_wire` and `to_css` (5a); `class_of` restyles; ancestor-state selectors; `:not :first-child :last-child :nth-child`; gradients, per-corner radius, per-side border widths, `text-decoration`, `margin`, `display: none\|flex` direction, `flex-wrap`, grid columns to `grid_cols`, transition timing functions, `backdrop-filter`; a `cascade` debug dump; dev hot reload recipe (`File.watch!` → `stylesheet_of`) | `widgets.roc` "Data" tab restyled by CSS; typing tests for `Css` (bad property, bad state property); the 5a CSS output used by an `Html` example's tokens | 1 batch |
-| **M3: CSS layout** | A spike first (2–3 days): DVUI widgets placed by `Options.rect` from a flexbox pass for the todos and widgets apps, with the culled scroll. Then the engine: a Zig port of Taffy's flexbox and grid (preferred: no Rust in the build) or a prebuilt Taffy with a C shim; measure functions; a `layout: css` window switch; the old `gap`/`justify`/`grid_cols`/`flowJustify` code retired after the switch becomes the default | Taffy-derived conformance fixtures pass; all `.rects` goldens re-baselined once with a reviewed diff; 10k-row culled scroll at 120 Hz within today's frame time | 2–3 batches |
+| Output | v4 CSS (5.1) | Flat rules: no `@layer` (resolved), no `@property`, no nesting, no oklch or color-mix; `rgb(r g b / var(--tw-*-opacity, 1))`, rem literals, `.space-y-2 > :not([hidden]) ~ :not([hidden])` (`out3.css` [verified]) | CSS text that we choose, run through the same parser and cascade (never special-cased) |
+| Engine work | the most features (5.1), all of which a "general CSS support" claim needs anyway | less: no layers, no `@property`, no nesting, no oklch, no color-mix | the least, until users expect parity |
+| Parity with the web | **exact**: the same CLI run serves `Html` | only if the web also stays on v3 | none: a reimplementation drifts |
+| Status | current (v4 since early 2025; 4.3.5 now) | legacy; the config is JavaScript (the 43 MB v3 binary embeds a JS runtime to load `tailwind.config.js`) [verified size] | ours to maintain: hundreds of utilities and variants plus theme handling, several thousand lines in Tailwind itself [inferred] |
+| Dynamic classes | literal strings only (the documented Tailwind rule), plus a safelist (`@source inline`), plus the unknown-class check line | same | **any** string at run time |
+| Build | a pinned 109 MB dev-only binary per host platform; not shipped in apps or the SDK runtime | 43 MB binary plus a JS config | nothing extra |
 
-**What we gain:**
-- CSS DevX: selectors, cascade, shared sheets, designer-owned files, dev hot reload.
-- Less view noise: no `Dvui.styled(row_style)` on every node.
-- With M3, web-true layout.
-- With 5a, one token and class source for both frontends.
+**Decision: (a), the real Tailwind v4 CLI.**
+- It is the only one that is really "Tailwind → CSS". The user's pipeline rule makes our engine the place
+  where general CSS is implemented, so v4's features are work we want anyway.
+- It gives exact web parity with zero drift. Tailwind's own docs and the IDE plugin work unchanged.
+- It costs us nothing to maintain.
 
-**What we lose or risk:**
-- The text path trades some compile-time checking for load-time check lines (option 2 restores it for
-  those who want it).
-- Two ways to style, which the docs must order.
-- Until M3, layout properties are approximations with check lines.
-- CSS that DVUI cannot draw (dashed borders, multiple shadows, transforms, filters, letter-spacing, shaped
-  text) stays unsupported until a renderer change.
+Not (b): legacy, and still CSS we must parse. Not (c): a maintenance burden and silent divergence from
+Tailwind's real output.
 
-### Fallback
+Run-time-generated class strings are rare in Tailwind practice: the community rule is "never build class
+names dynamically". For them:
+- a literal `if` chooses between complete strings: the scanner finds both (verified);
+- `@source inline("bg-{red,green,amber}-500")` safelists families;
+- the unknown-class check line names anything missed.
 
-If the M3 spike shows that placing DVUI widgets by `Options.rect` breaks too much, the next step is the
-renderer swap that `RENDERER-OPTIONS.md` already describes (option 2: GPUI, which lays out with Taffy and
-has a CSS-shaped style struct), or a Blitz-based renderer layer:
-- Problems that would trigger it: composite widgets, culling, focus and scroll, IME placement.
-- The swap keeps the ~12,700 renderer-agnostic lines plus M1 and M2's cascade: the parsed sheet and the
-  computed styles become the new renderer's style input.
-- That is a larger step, taken for layout fidelity, not as a prerequisite.
+### 5.3 Build integration and the dev loop
 
-### Separately
+- **Input file**, `app.css`, next to the app:
+  ```css
+  @import "tailwindcss" source(none);
+  @source "./";                                   /* the app's .roc files */
+  @import "shpadoinkle-dvui/theme.css";           /* the @theme bridge to --shp-* roles (6.3) */
+  @custom-variant dark (&:where(.dark, .dark *)); /* optional: model-driven dark mode */
+  ```
+- **Release build:** `tailwindcss -i app.css -o tw.css -m`, then `roc build`. The app has
+  `import "tw.css" as tw : Str`, so the CSS is compiled into the binary and nothing is loaded from disk.
+  - `roc build` has no pre-build hook, so the step lives in the repo's `build.zig` for our examples, and in
+    `scripts/package-desktop.sh` for SDK users.
+  - The CLI is a pinned, hash-checked fetch, like the other `zig-pkg` deps, never a system `npm`.
+- **Dev loop (hot reload, no rebuild):**
+  - `tailwindcss -i app.css -o tw.css --watch` regenerates on every `.roc` save.
+  - The dev build of the app reads `tw.css` with `File.watch!` and stores the text in the model behind
+    `Dvui.stylesheet_of(|m| m.css)`.
+  - The host re-parses and re-cascades the window: about 0.1 ms to parse and ≤ 1 ms to re-cascade. Styles
+    change without restarting, and model state survives.
+  - A small `Dev.stylesheet!` helper in the platform packages this pattern. Release builds use the
+    imported constant.
+- **The web:** the same `app.css` with `@source` also covering the `Html` app, or one shared file. The
+  browser gets `tw.css` via `<link>`.
 
-For "a web app on the desktop with full CSS", the system-webview shell (4j) is a valid, cheap, independent
-product. Run its JSPI-on-WebKitGTK spike before promising it on Linux. Option 5b (Html natively on Blitz) is
-the long-term "one app, one stylesheet, web and native" idea, worth a spike once Blitz leaves beta.
+### 5.4 What one stylesheet can and cannot share between web and desktop
 
----
-
-## 9. Verified vs inferred, in one place
-
-**Verified (source read or measured here):**
-- The host pipeline (`props.zig`, `tree.zig` `template`/`clone`/`attr`/`restyle`, `walk.zig` `options`,
-  state composition, the test selector matcher).
-- DVUI's `Options` fields, `Gradient`, `CornerRect`, per-side `border`, `box_shadow`, `BlurBackdrop`,
-  `Font.underline`/`strike`, `rotation` (labels and icons).
-- `Options.rect` skipping `rectFor` and `minSizeReportToParent`.
-- `Html`'s class, attribute and style holes, and the todomvc stylesheet.
-- The cascade timings (2.4).
-- The typed `Css` sketch type-checks and its test passes with the pinned compiler.
-- No `cargo` on this machine.
-
-**From sources (section 11):**
-- Versions and licenses of Blitz, Taffy, Yoga, Clay, litehtml, RmlUi, Sciter, Ultralight, Servo and Slint.
-- GTK4's CSS property list and renderers.
-- JSPI support per browser.
-- WebKitGTK's Skia GPU default and Tauri's Linux graphics workarounds.
-
-**Inferred (not checked):**
-- Every effort estimate and every binary size other than today's.
-- Blitz, Sciter, Ultralight and RmlUi frame costs.
-- Taffy relayout cost on our trees.
-- WKWebView having JSPI with Safari 27.
-- Webview RSS and startup.
-- How cleanly DVUI composite widgets behave under `Options.rect` (the M3 spike's job).
+- **Shared:** every class-based Tailwind utility the engine supports, custom properties (the `--shp-*`
+  bridge exists on both sides: on the web the theme writes them on `:root`), media queries, states.
+- **Not shared:**
+  - type selectors (`li` vs `row`);
+  - HTML-only features: `::before` content, forms' native look, text selection styling until M4;
+  - the unsupported list in 4.7 (desktop check lines tell you).
 
 ---
 
-## 10. Open questions for the user
+## 6. Typed props, `Style`, themes
 
-1. **Selectors' type names:** our tag names (`row`, `column`, `text_input`) or HTML-like aliases (`div`,
-   `input`)? Aliases help web users but blur that `row` and `column` are different widgets.
-2. **Precedence:** should typed props keep winning over the sheet ("inline styles"), or should the sheet win
-   unless a prop is marked important? The first is the web's rule and keeps existing apps unchanged.
-3. **M3 engine:** a Zig port of Taffy's algorithms (no Rust in the build, more of our code) or a prebuilt
-   Taffy with a C shim (less code, a pinned Rust artifact per target like AccessKit)?
-4. **One app for web and desktop:** is a shared component vocabulary (5a's extension) or `Html` running
-   natively (5b) a goal? It changes whether to invest in `Dvui`+CSS long-term or in `Html` everywhere.
-5. **The webview shell (4j):** is it wanted as a separate product option? If so, which Linux distros must
-   it support? That decides the WebKitGTK version, and with it JSPI.
+### 6.1 Typed props are inline declarations
+
+Every typed prop and `Style` field becomes a declaration in the **inline origin**, in order:
+- `Dvui.pad(16)` → `padding: 16px`;
+- `Dvui.width(Fill)` → `flex: 1` on the parent's main axis (or `align-self: stretch` on the cross axis);
+- `Dvui.bg(Token(Primary))` → `background-color: var(--shp-primary)`;
+- `Dvui.hover(Dvui.bg(..))` → a node-scoped `:hover` declaration at inline specificity. CSS has no inline
+  pseudo-classes, so this is our extension. `styled` sampling uses the same mechanism.
+
+The host keeps parsing today's wire names (`props.apply`). A small table turns each into declarations, so
+the Roc side and the 20+ typing tests are unchanged.
+
+Precedence follows the user's rule: inline beats the sheet. `!important` in a sheet beats inline, as in
+browsers.
+
+**What stays recommended:**
+- `class` for looks (Tailwind);
+- `style(..)` for one-offs;
+- typed props for values from the model with compile-time checking (`width_of`, `bg_of`, `style_of` with a
+  `Style`);
+- the typed `Css` module (appendix A, option 2) for teams that want compile-time-checked rules.
+
+**Nothing is retired in M1–M4.** Retiring the typed look props (`bg`, `pad`, ...) in favour of `class`/`style`
+is a later documentation and API choice (open question 1).
+
+### 6.2 Layout props after M3
+
+`Dvui.row` and `Dvui.column` stay as widgets. Their UA-sheet defaults are `display: flex` with a direction,
+and a class or inline style may override them (`row` with `flex-col` is legal CSS). `grid_cols`, `equal`,
+`justify` and `align` become declarations. The host-side emulations (`walkSeq` spacers, `gapMargin`,
+`walkGrid`, `widgets.gridCols`, `widgets3.flowJustify`) are deleted when Taffy places the nodes.
+
+### 6.3 Themes as custom properties
+
+- A window's `theme`/`theme_of`/`theme_auto` writes the 29 roles plus the extras as custom properties on
+  that window node: `--shp-surface`, `--shp-primary`, `--shp-primary-hover`, `--shp-text-muted`, ...,
+  `--shp-x-<name>` for `Custom`.
+- Per-window themes come free: inheritance stops at each window.
+- `packages/dvui/theme.css` (shipped) is a Tailwind `@theme` block mapping `--color-surface`,
+  `--color-primary`, `--color-text-muted`, … to them. Apps get `bg-surface`, `text-muted`, `bg-primary`,
+  `hover:bg-primary-hover`, `ring-focus`, and Tailwind's whole palette besides.
+- The built-in DVUI widget colors still come from the window's DVUI theme (`buildTheme`), so DVUI-drawn
+  parts (a checkbox's mark, a slider's track) match the roles.
 
 ---
 
-## 11. Sources
+## 7. Layout: the Zig port of Taffy, placed with `Options.rect`
 
-- Blitz README and crates: https://github.com/DioxusLabs/blitz (README via
-  https://raw.githubusercontent.com/DioxusLabs/blitz/main/README.md), https://lib.rs/crates/blitz-html,
-  https://docs.rs/dioxus-native/=0.8.0-alpha.3/, https://www.mintlify.com/DioxusLabs/dioxus/platforms/native
-- Taffy: https://github.com/dioxuslabs/taffy (README), https://docs.rs/crate/taffy/0.14.0
+### 7.1 What to port [verified from `taffy-src/taffy-main`, version 0.15.0, MIT]
+
+| Taffy part | Rust lines | Port |
+|---|---|---|
+| `src/compute/flexbox.rs` | 3,590 | M3 |
+| `src/compute/block.rs` | 1,951 | M3 (`display: block`, margins; Tailwind's default for a plain `column` without `flex` would be block) |
+| `src/compute/leaf.rs`, `common/*`, `mod.rs` | ~1,180 | M3 |
+| `src/compute/grid/**` | ~8,170 | M4 |
+| `src/compute/float.rs`, `oof.rs` (out-of-flow) | 891, 974 | `oof` (absolute) in M3; floats: no |
+| `src/style/*` (types, `CompactLength` with calc, alignment, grid types) | 6,936 | the subset needed, M3/M4 |
+| Tree traits, caching (`LayoutPartialTree`, `Cache`) | | redone over our `Tree` handles |
+
+Lines include doc comments and some unit tests. A Rust → Zig port is roughly 1:1 in lines [inferred]. M3
+is ~6–8k Zig lines, M4 ~6k more.
+
+### 7.2 Conformance fixtures [verified]
+
+`tests/xml/**` has **6,688 generated tests**: flex 2,760, grid 2,368, block 1,124, plus blockflex,
+blockgrid, gridflex, float, leaf and contain.
+- They are generated from `test_fixtures/*.html` laid out by Chrome (`scripts/gentest`).
+- Each XML test lists the input tree with CSS properties as attributes
+  (`<div display="grid" grid-template-columns="1fr 1fr" box-sizing="content-box" direction="rtl" ...>`)
+  and the expected boxes (x, y, width, height).
+- Most tests have four variants (border and content box, ltr and rtl).
+
+Our Zig test driver:
+- parses the XML;
+- **runs the attribute values through our own CSS value parser** (one conformance suite for both);
+- lays out with the port;
+- compares with Taffy's tolerance.
+
+`<text>HH</text>` nodes use the fixtures' fixed-size glyph measure. RTL variants are skipped (no RTL).
+Taffy's license is MIT, and the fixtures and the port keep its notice.
+
+### 7.3 Placing DVUI widgets
+
+- **The tree for layout** is the walked subtree of each window:
+  - culled `each` rows are replaced by `cull.zig`'s spacer heights;
+  - overlays (dialog, popover, menus: DVUI floating windows) are separate layout roots;
+  - a `scroll` lays out its content with an unbounded available size on its axis;
+  - composite DVUI widgets (text entry, select, tabs body, split panes, the table's internals) are leaves,
+    or roots of their own content.
+- **Measure functions** for leaves:
+  - **Text:** `dvui.Font.textSize` with the node's font and the available width (exact, same frame;
+    wrapping text gets its height for a width).
+  - **Widgets:** the widget's own min size from DVUI's last frame (`dvui.minSizeGet(id)`; the widget
+    records it even under `Options.rect` [verified]). A widget shown for the first time settles one frame
+    later, as everything does today.
+- **When layout runs:** only when the tree is layout-dirty (existing flags), the window size changed, or a
+  measured leaf size changed. Taffy's per-node cache skips clean subtrees. Paint-only frames (hover color,
+  a transition of a color) run no layout.
+- **The walk** passes each node's rect (relative to the parent's content rect) as `Options.rect`, and its
+  padding, border and corners as today.
+- **What goes:** `expand`, `gravity`, `gap` margins, `justify` spacers, `equal_space`, the host grid code.
+  Focus, input, IME, accessibility (`Options.label`) and the culling logic stay.
+- **A per-window switch** `layout: "css" | "dvui"` keeps both paths runnable while the goldens move. CSS
+  becomes the default at the end of M3.
+- **Risks** [inferred; the M3 spike checks them first, 2–3 days]:
+  - widgets that size internal parts from `rectFor` under a fixed rect;
+  - the scroll area's content size when its child is placed by rect;
+  - DVUI's own `min_size` feedback and Taffy's `min-content` disagreeing by one frame;
+  - HiDPI snapping (DVUI snaps glyph advances to physical pixels, so text measured at layout may differ
+    by a pixel from text drawn);
+  - culling's measured heights.
+- **Cost:**
+  - layout only on layout-dirty frames, over walked nodes only (a 10k-row culled list lays out ~30 rows);
+  - Taffy's flexbox on a few hundred to a few thousand nodes runs in well under a frame budget
+    [inferred; not measured here: no Rust toolchain on this machine]. M3's exit includes a timing line;
+  - today DVUI lays out inside every frame's walk anyway.
+
+---
+
+## 8. What is not supported, and how it is reported
+
+Not supported (check line when it wins on a node; section 4.10):
+- `transform` other than rotation on labels and icons;
+- `filter`, `mix-blend-mode`, `clip-path`, `mask`;
+- `conic-gradient`, elliptical radii, dashed/dotted/double borders, per-side border colors, inset shadows;
+- more than one visible shadow (before M4);
+- `letter-spacing`, `word-spacing`, `text-transform` (could be done in the host for ASCII), `text-shadow`,
+  `text-indent`, `font-variant`, `font-feature-settings`;
+- shaped text (ligatures, complex scripts, bidi; DVUI uses stb_truetype) and `direction: rtl`;
+- `float`, multi-column layout, `table` display (our `table` widget stays), `position: sticky` and `fixed`
+  (fixed = absolute to the window: maybe later);
+- `overflow: auto/scroll` on non-scroll nodes;
+- `::before`/`::after` with `content` (generated content), `counter-*`, `list-style`;
+- `@container` queries, `@scope`, `@font-face src: url()` (fonts come from `Asset`s), `@import url()`;
+- `:visited`, `:target`, `:lang`, `:dir`;
+- relative colors (until M4) and wide gamut (clipped to sRGB);
+- `zoom`, `writing-mode`, `scroll-snap-*`, `scroll-behavior` (DVUI's scrolling), `content-visibility`
+  (culling is automatic).
+
+Supported with a documented approximation (always a check line): font weights other than 400 and 700,
+multi-layer shadows, and `space-around` (once Taffy runs, it is exact).
+
+---
+
+## 9. Testing
+
+- **Unit tests (`zig test`, no DVUI):**
+  - tokenizer and parser, including error recovery and nesting;
+  - selector matching over a fixture tree;
+  - specificity, layers, origins, `!important`, inline;
+  - inheritance, `var()`/`@property`, `calc()`, color conversion (oklch and color-mix golden values
+    computed with a reference implementation [inferred: e.g. the CSS Color 4 sample code]);
+  - media and supports;
+  - every row of the invalidation table (4.8) as "change X → these nodes re-cascaded".
+- **A cascade fixture suite:** a few hundred small cases `(tree, sheet) → computed values`, in a text format
+  like the window driver's.
+  - Seed it from real Tailwind output (`tw-sample/*.css`, checked in as fixtures with the CLI version).
+  - Optionally cross-check against Chromium: our todomvc e2e environment already runs Chromium, so a
+    script can dump `getComputedStyle` for the same tree written as HTML with the same classes
+    [inferred: worth it for the color math and the cascade order].
+- **Layout:** Taffy's 6,688 XML tests (7.2), run in `zig test` (pure, fast). The flex and block subsets
+  are the M3 gate; grid is the M4 gate.
+- **Goldens:**
+  - The existing `.styles` (options as drawn) and `.rects` goldens cover the end-to-end path.
+  - **M1 exit:** `todos.roc` restyled with `style(...)` and a sheet gives byte-identical goldens to today.
+  - **M2:** a `todos-tw.roc` with Tailwind classes gets new goldens, and its window screenshot is compared
+    by eye with the same classes in Chromium (the `Html` todomvc page).
+  - **M3** re-baselines every `.rects` once, with the diff reviewed.
+- **Diagnostics tests:** expected check lines for unsupported properties, approximations and unknown
+  classes, using the window driver's existing `checks "..."` line.
+- **Timing lines** in `desktop-test-dvui`:
+  - full cascade of 10k mounted rows under 1 ms;
+  - a hover change re-cascades ≤ 2 nodes;
+  - layout runs 0 times on paint-only frames.
+
+---
+
+## 10. Phased plan
+
+| # | Milestone | Content | Exit evidence | Effort [inferred] |
+|---|---|---|---|---|
+| **M1** | CSS engine core | `css/` parse (tokenizer, rules, declarations, `@media`, error recovery), selectors (type, class, id, attribute, compound, descendant, child, `:hover :active :focus :focus-visible :disabled :checked :first-child :last-child :not :is :where`), origins, specificity, order, inline style (`Dvui.style`, `style_of`, typed props as inline declarations), inheritance, custom properties with `var()` fallbacks, `calc()`, px/rem/em/%/vw/vh, hex/rgb/hsl colors, the theme as `--shp-*`, `prefers-color-scheme`, width media, the paint properties of 4.7 onto today's `props.Style` and DVUI's existing layout mapping (flex row/column, gap, align, justify, `flex: 1`, padding, sizes), the invalidation of 4.8 for classes, states, structure and theme, sharing, check lines, the `cascade` dump | `todos.roc` (typed props) gives today's goldens byte for byte through the engine; a variant styled by `style(...)` plus a small hand-written sheet gives the same goldens; unit and fixture tests; timing lines (4.9 shapes) | **1.5–2 batches** (~3.5k Zig: parser ~1,000, selectors and matching ~700, cascade, layers and inline ~500, values ~900, mapping ~400) |
+| **M2** | Tailwind via the general path | `@layer`, `@property`, nesting, `@supports`, range media and `hover`/`pointer`/`reduced-motion` media, `:has` stub (check line), `~`/`+`, oklch/oklab/lab/lch, color-mix, logical properties, percent opacity, multi-layer shadow reduction, `accent-color`; `packages/dvui/theme.css` (`@theme` bridge); the pinned CLI in `build.zig` and the packaging script; `Dev.stylesheet!` hot reload; the unknown-class check | `todos-tw.roc` (section 3.1) builds from `app.css` and runs with no check lines; the same classes in an `Html` page in Chromium look the same by eye (screenshots side by side); hot reload of a class change without a restart; Tailwind fixture tests from real v4.3.5 output | **1 batch** |
+| **M3** | Taffy port (block, flexbox, absolute) and `Options.rect` | M3a (can start in parallel with M1: pure Zig, no host dependency): the port and the XML fixture driver. M3b: the 2–3 day placement spike on todos and widgets. M3c: measure functions, culling, overlays, the per-window `layout` switch, deleting the emulations | flex and block fixtures pass (ltr); todos, widgets and the window-driver suite pass on `layout: css`; `.rects` re-baselined with a reviewed diff; layout timing line; idle 0 frames | **3–4 batches** (port 2, integration 1–2) |
+| **M4** | The rest | grid port (fixtures), `@keyframes`/`animation` and full `transition` on the motion system, `:has()`, gradients, extra shadow layers and rings, `::placeholder`/`::selection`, `backdrop-filter`, relative colors, `white-space: pre*` | grid fixtures pass; a dashboard laid out with `grid grid-cols-*`; `animate-spin` on an icon, `animate-pulse`; idle 0 frames after animations end | **~3 batches** |
+
+**Order rationale.** The engine first: everything else feeds it, and M1 is demonstrable without changing
+layout. Tailwind second: it is mostly engine features, and it is the user-visible win. The Taffy port is the
+largest and most independent piece, so M3a can run in parallel from the start. The integration (M3b and
+M3c) waits until the engine produces `LayoutStyle`.
+
+**Gained:**
+- CSS and Tailwind DevX with web-identical class strings and a hot-reload loop;
+- the look out of view code;
+- web-true layout (M3);
+- one theme for both frontends;
+- the host's ad-hoc layout emulations deleted.
+
+**Lost or at risk:**
+- Load-time diagnostics replace compile-time checks for class and CSS strings (typed props and the typed
+  `Css` module keep compile-time checking for those who want it).
+- A 109 MB dev-tool download per developer platform.
+- One re-baseline of every rect golden.
+- The CSS that DVUI cannot draw (section 8) stays out until a renderer change. The renderer is independent:
+  the DVUI SDF fast path in `RENDERER-OPTIONS.md` would draw the same `Options` faster, and the
+  GPUI/Blitz-style swap there would reuse the engine and the port, since both sit below the renderer layer.
+
+---
+
+## 11. Open questions for the user
+
+1. **Typed look props.** Keep them documented as an equal way (inline declarations), or steer docs to
+   `class`/`style` and keep typed props for model-driven values only?
+2. **Element names in selectors.** Ours only (`row`, `text_input`), or also HTML aliases (`div`, `input`) so
+   that copied web CSS with type selectors works? Tailwind does not need aliases.
+3. **Hook classes and the unknown-class check.** Report every unknown class (strict; hooks then go in
+   `@source inline`), or only classes that look like Tailwind utilities (contain `-` or `:`)?
+4. **The CLI fetch.** It is fine to pin and fetch a 109 MB binary per developer platform, isn't it? The
+   alternative is "bring your own `tailwindcss` on PATH", with a version check.
+5. **RTL.** Taffy's fixtures include RTL. It is out of scope for now (DVUI has no bidi text); confirm.
+
+---
+
+## Appendix A. Alternatives considered (first round, condensed)
+
+| Option | CSS | Rendering (GPU) | Perf vs today | Why not chosen |
+|---|---|---|---|---|
+| CSS subset onto today's `Style` only (no Taffy) | partial | same | = | Superseded: M1 is this, and M3 adds real layout |
+| Typed CSS in Roc (`.tmp/css-design/css/Css.roc`, type-checked) | as M1 | same | = | Kept as an optional front door over the same engine (rule bodies are `Style`) |
+| Taffy prebuilt via a C shim | – | – | – | The user chose a Zig port (no Rust in the build). Note: Taffy's C bindings are WIP [source] |
+| Yoga (C++, flexbox; grid only in 2026 PRs) / Clay (not CSS) | – | – | – | no grid / not CSS |
+| Blitz (Stylo + Taffy + Parley + Vello) | near-browser | wgpu | likely ≥, unmeasured | beta, Rust, no C API, wants to own the loop. A long-term option for running `Html` natively |
+| Servo 0.1 embedding | full | WebRender | browser | a whole browser for no gain over a webview |
+| Sciter | own dialect | Skia/GL; Cairo (CPU) on GTK | – | closed core; dialect |
+| Ultralight | WebKit | GPU driver mode (ours to write) | – | proprietary, revenue-capped |
+| litehtml | CSS2+, weak flex | we draw | – | no widgets, no inputs |
+| RmlUi 6.x | RCSS, no grid, no flex gap | GL3/Vulkan/DX backends | – | no a11y |
+| GTK4 CSS | looks only | GSK Vulkan/GL | – | toolkit swap, no CSS layout |
+| Qt Widgets QSS | looks only | **CPU raster** | – | out (CPU) |
+| Slint | not CSS | Skia/FemtoVG | – | not CSS |
+| System webview + `packages/html` | full | WebView2/WKWebView GPU; WebKitGTK GPU by default since 2.46, driver-dependent | browser-class; more RSS and startup | Replaces Dvui rather than styling it. JSPI (our web tasks) is unconfirmed in WebKitGTK. A separate product option |
+
+## Appendix B. Verified vs inferred
+
+**Verified here:**
+- the host pipeline and file references;
+- DVUI's `Options.rect` behaviour, paint fields and font size semantics;
+- the cascade model's timings;
+- the Tailwind v4.3.5 CLI's size, license, help, scanning of `.roc` files, safelist, `@theme` bridge,
+  custom dark variant, and its full output for the samples;
+- the v3.4.17 output and size;
+- Taffy 0.15.0's line counts, fixture counts and the XML format;
+- the typed `Css.roc` sketch type-checks.
+
+**From sources:** Tailwind release assets; Taffy's users and its WIP C bindings; JSPI and WebKitGTK facts;
+the engines in appendix A.
+
+**Inferred:**
+- all effort estimates;
+- the real engine's cost relative to the model;
+- Taffy's run time on our trees;
+- the em-to-cap-height conversion matching browsers;
+- the M3 integration risks;
+- the Bloom filter and invalidation-set efficiency.
+
+## Sources
+
+- Tailwind CSS v4.3.5 release (standalone CLI assets): https://github.com/tailwindlabs/tailwindcss/releases/tag/v4.3.5
+  and its LICENSE (MIT); v3.4.17: https://github.com/tailwindlabs/tailwindcss/releases/tag/v3.4.17
+- Taffy: https://github.com/dioxuslabs/taffy (README: block, flexbox, grid; users; "WIP C bindings"), source
+  archive `main` (Cargo version 0.15.0)
+- Blitz: https://github.com/DioxusLabs/blitz; Servo 0.1.0: https://servo.org/blog/2026/04/13/servo-0.1.0-release/
 - Yoga: https://www.yogalayout.dev/blog/announcing-yoga-3.1, https://github.com/facebook/yoga/releases
-  (CSS Grid PR series, 2026)
-- Clay: https://github.com/nicbarker/clay
-- litehtml: https://github.com/litehtml/litehtml
-- RmlUi: https://github.com/mikke89/RmlUi, https://github.com/mikke89/RmlUi/releases,
-  https://mikke89.github.io/RmlUiDoc/pages/rcss/flexboxes.html
-- Sciter: https://sciter.com/prices/, https://github.com/pravic/rust-sciter,
-  https://docs.rs/sciter-rs/latest/sciter/enum.GFX_LAYER.html, https://docs.sciter.com/docs/intro
-- Ultralight: https://ultralig.ht/pricing, https://docs.ultralig.ht/docs/using-a-custom-gpudriver
-- Servo: https://servo.org/blog/2026/04/13/servo-0.1.0-release/, https://servo.org/blog/2026/04/30/march-in-servo
-- GTK4 CSS: https://docs.gtk.org/gtk4/css-properties.html, https://download.gnome.org/sources/gtk/4.16/gtk-4.16.0.news,
-  https://blog.gtk.org/2024/01/28/new-renderers-for-gtk/
+- RmlUi: https://github.com/mikke89/RmlUi/releases; litehtml: https://github.com/litehtml/litehtml
+- Sciter: https://sciter.com/prices/, https://github.com/pravic/rust-sciter; Ultralight: https://ultralig.ht/pricing,
+  https://docs.ultralig.ht/docs/using-a-custom-gpudriver
+- GTK4 CSS: https://docs.gtk.org/gtk4/css-properties.html, https://download.gnome.org/sources/gtk/4.16/gtk-4.16.0.news
 - Slint license: https://raw.githubusercontent.com/slint-ui/slint/HEAD/LICENSE.md
-- JSPI support: https://web-platform-dx.github.io/web-features-explorer/features/wasm-jspi,
-  https://caniuse.com/wf-wasm-jspi, https://bugs.webkit.org/show_bug.cgi?id=283054
-- WebKitGTK: https://webkitgtk.org/2024/10/04/webkitgtk-2.46.html, https://webkitgtk.org/2025/04/08/webkitgtk-2.48.html,
-  https://webkitgtk.org/2026/03/18/webkitgtk-2.52-highlights.html
-- Tauri on Linux: https://v2.tauri.app/develop/debug/linux-graphics/, https://v2.tauri.app/reference/webview-versions/
-- Vello: https://docs.rs/crate/vello/latest, https://lib.rs/crates/vello_hybrid
+- JSPI: https://web-platform-dx.github.io/web-features-explorer/features/wasm-jspi, https://bugs.webkit.org/show_bug.cgi?id=283054
+- WebKitGTK: https://webkitgtk.org/2024/10/04/webkitgtk-2.46.html, https://webkitgtk.org/2026/03/18/webkitgtk-2.52-highlights.html;
+  Tauri Linux graphics: https://v2.tauri.app/develop/debug/linux-graphics/
