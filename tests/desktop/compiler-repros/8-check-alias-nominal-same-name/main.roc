@@ -1,14 +1,10 @@
-Explorer : U64
+X : U64
 
-Explorer := [].{
-	one : U64
+X := [].{
 	one = 1
 }
 
-shown : U64
-shown = Explorer.one
+y : U64
+y = X.one
 
-main! = |_args| {
-	echo!(shown.to_str())
-	Ok({})
-}
+main! = |_args| Ok({})

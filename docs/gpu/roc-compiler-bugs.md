@@ -20,7 +20,9 @@ nightly; the download is byte-identical to `tools/roc/roc`), its ReleaseSafe bui
 - Bug 6: filed, https://github.com/roc-lang/roc/issues/13250 (also crashes on f25da45 and a87808d;
   the safe build reports no errors). Reduced further: one file and a 4-tuple crash every run, so
   "another module" is not needed any more.
-- Bugs 5, 7 and 8: not filed.
+- Bug 8 (2026-11-20): filed, https://github.com/roc-lang/roc/issues/13285 (still crashes on
+  `nightly-2026-11-19-54c51c9` and a CI build of `main` at 4998816).
+- Bugs 5 and 7: not filed.
 - Bug 9 (2026-11-20): `roc test` monotype panic on f25da45 only; **fixed in a520eed and on `main` at
   3ff1913** (`release-fast-3ff19139`), so not filed.
 
@@ -65,7 +67,7 @@ default).
 | 5 | SIGSEGV in `monotype` | `--opt=speed` | Worked around in `await_for` (calls the host directly; not needed on f25da45) |
 | 6 | `roc check` SIGSEGV, no work recorded | compile-time evaluation | Spike only. [roc#13250](https://github.com/roc-lang/roc/issues/13250) |
 | 7 | `roc test` SIGTRAP on an `expect` in the desktop platform's `main.roc` | | Does not reproduce any more |
-| 8 | `roc check` SIGSEGV in `boxy_lowering`: an alias and a nominal type with the same name | compile-time evaluation | Found by improve-A (F4). App code must not reuse a type name. Not filed |
+| 8 | `roc check` SIGSEGV in `boxy_lowering`: an alias and a nominal type with the same name | compile-time evaluation | Found by improve-A (F4). App code must not reuse a type name. [roc#13285](https://github.com/roc-lang/roc/issues/13285) |
 | 9 | `roc test` panic in `monotype` ("guarded list invalidated"): a top-level expect compares a nominal record constant with `{}` (field defaults) | `roc test`, `--specialize=yes` | f25da45 (the pin) only; fixed in a520eed and `main`. `packages/dvui/Style.roc` compares two built styles instead. Not filed |
 
 ---
@@ -409,27 +411,24 @@ reverted), the same `expect` passes (`All (28) tests passed`). Not reported.
 
 ## 8. `roc check` SIGSEGV in `boxy_lowering`: an alias and a nominal type with the same name
 
-**Upstream:** not filed. Found by improve-A (`docs/gpu/improve-A-model.md`, F4) in
+**Upstream:** https://github.com/roc-lang/roc/issues/13285 (filed 2026-11-20; no duplicate found).
+Found by improve-A (`docs/gpu/improve-A-model.md`, F4) in
 `.tmp/improve-A/stub/apps/crash_dup_name.roc` (a desktop app with `Explorer : {..}` and
-`Explorer := [].{ view : View(Explorer) .. }`), reduced here to 14 lines on the default platform.
+`Explorer := [].{ view : View(Explorer) .. }`), reduced here to 10 lines on the default platform.
 
 **Repro:** `tests/desktop/compiler-repros/8-check-alias-nominal-same-name/main.roc`.
 
 ```roc
-Explorer : U64
+X : U64
 
-Explorer := [].{
-	one : U64
+X := [].{
 	one = 1
 }
 
-shown : U64
-shown = Explorer.one
+y : U64
+y = X.one
 
-main! = |_args| {
-	echo!(shown.to_str())
-	Ok({})
-}
+main! = |_args| Ok({})
 ```
 
 **Command:**
@@ -438,23 +437,33 @@ main! = |_args| {
 roc check --no-cache -j1 tests/desktop/compiler-repros/8-check-alias-nominal-same-name/main.roc
 ```
 
-**Actual (a520eed and f25da45, every run):**
+**Actual (every run, 3 of 3 on each):** `nightly-2026-11-15-f25da45` (the pin), `nightly-2026-11-18-a520eed`,
+`nightly-2026-11-19-54c51c9` (the newest nightly), CI builds of `main` `release-fast-3ff19139` and
+`release-fast-4998816a` (2026-11-20):
 
 ```
 Segmentation fault (SIGSEGV) in the Roc compiler.
+Fault address: 0x8
+
+Work in progress on thread ... (main), outermost first:
   post-check    boxy_lowering
 ```
 
-No diagnostic is printed before the crash. (The unreduced app crashes in `boxy_lowering` on
-a520eed and in `monotype` on f25da45.)
+Exit 139; no diagnostic is printed before the crash. (The unreduced app crashes in `boxy_lowering` on
+a520eed and in `monotype` on f25da45.) The ReleaseSafe nightly `nightly-2026-11-19-54c51c9-safe`
+exits 134 in type-check: "panic: checked artifact invariant violated: local lookup pattern 18 is not
+reached by the checked bodies".
 
-**Expected:** the error the compiler gives when nothing at the top level reads the nominal type:
-"The type Explorer is being redeclared ... But Explorer was already declared", and no crash.
+**Expected:** "The type X is being redeclared ... But X was already declared", and no crash.
 
-**Depends on:** a top-level constant that uses a member of the nominal type (`shown = Explorer.one`;
-also `shown = Explorer.label(["a"])` with a function member). With the same call inside `main!`
-instead, or no use at all, `roc check` reports the redeclaration error properly. Renaming the alias
-(or removing it) makes the file check clean.
+**Depends on:** the alias coming first (nominal first, alias after: the error is reported); the same
+name (renaming the alias checks clean); a top-level constant that uses a member of the nominal type
+(`y : U64` + `y = X.one`, or unannotated `y = X.one + 0`, or a function member `y = X.f(1)`; unannotated
+`y = X.one` and the same definition inside `main!` report the error properly). The alias's type and the
+nominal's backing do not matter.
+
+**Aside (not filed):** while reducing, a headerless file with no `main!` crashes the same way
+(`post-check boxy_lowering`) even when it is just `y : U64` / `y = 1`, so the repro keeps `main!`.
 
 **In this repo:** nothing hits it; app code must not give an alias and a nominal type the same name.
 
