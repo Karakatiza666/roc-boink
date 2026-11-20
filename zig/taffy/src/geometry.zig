@@ -57,6 +57,18 @@ pub fn Size(comptime T: type) type {
         pub fn splat(v: T) Self {
             return .{ .width = v, .height = v };
         }
+        /// The component in an abstract axis (inline = width, block = height).
+        pub fn get(self: Self, axis: AbstractAxis) T {
+            return if (axis == .inline_axis) self.width else self.height;
+        }
+        pub fn set(self: *Self, axis: AbstractAxis, v: T) void {
+            if (axis == .inline_axis) self.width = v else self.height = v;
+        }
+        pub fn with(self: Self, axis: AbstractAxis, v: T) Self {
+            var out = self;
+            out.set(axis, v);
+            return out;
+        }
 
         pub fn getAbs(self: Self, axis: AbsoluteAxis) T {
             return if (axis == .horizontal) self.width else self.height;

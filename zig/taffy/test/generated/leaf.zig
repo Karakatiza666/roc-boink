@@ -191,6 +191,6 @@ break :blk &.{
 };
 };
 
-/// Fixtures not generated (grid layout is milestone M4).
+/// Fixtures the generator could not express.
 pub const skipped: []const []const u8 = &.{
 };

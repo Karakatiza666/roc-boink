@@ -13,6 +13,9 @@ pub const Node = struct {
     expect: [4]f32,
     /// Expected scroll width and height, when the fixture records them.
     scroll: ?[2]f32,
+    /// Expected resolved `grid-template-rows` / `-columns` (Taffy's track-list format).
+    rows: ?[]const u8 = null,
+    columns: ?[]const u8 = null,
 };
 
 pub const Fixture = struct {

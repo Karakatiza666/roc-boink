@@ -7,7 +7,8 @@ For each suite (block, flex, blockflex, leaf, contain, float) it writes
 test/generated/<suite>.zig: a slice of `Fixture` values, each holding the nodes of one test in
 pre-order (parent index, style, Ahem text, expected box). The style parsing mirrors
 `build_style` in Taffy's tests/xml.rs, with a tiny CSS value parser for the value shapes the
-fixtures use. Fixtures that need grid layout (milestone M4) are listed as skipped.
+fixtures use, including grid track lists, `repeat()`, `minmax()` and grid placements. Fixtures
+the generator cannot express are listed as skipped (none at present).
 """
 
 import os
@@ -15,7 +16,7 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-SUITES = ["block", "flex", "blockflex", "leaf", "contain", "float"]
+SUITES = ["block", "flex", "blockflex", "leaf", "contain", "float", "grid", "gridflex", "blockgrid"]
 
 
 class Unsupported(Exception):
@@ -133,10 +134,8 @@ def build_style(a):
     def get(k):
         return a.get(k)
 
-    if any(k.startswith("grid-") for k in a) or get("display") == "grid":
-        raise Unsupported("grid")
     if get("display") is not None:
-        out.append(".display = " + enum(get("display"), {"none": ".none", "flex": ".flex", "block": ".block", "flow-root": ".flow_root"}, "display"))
+        out.append(".display = " + enum(get("display"), {"none": ".none", "flex": ".flex", "block": ".block", "flow-root": ".flow_root", "grid": ".grid"}, "display"))
     if get("direction") is not None:
         out.append(".direction = ." + enum(get("direction"), {"ltr": "ltr", "rtl": "rtl"}, "direction"))
     if get("box-sizing") is not None:
@@ -214,7 +213,178 @@ def build_style(a):
         out.append(".flex_shrink = " + num(get("flex-shrink")))
     if get("flex-basis") is not None:
         out.append(".flex_basis = " + length(get("flex-basis")))
+    for k, f in (("grid-template-rows", "rows"), ("grid-template-columns", "columns")):
+        v = get(k)
+        if v is not None:
+            comps, names = parse_template(v)
+            out.append(".grid_template_%s = &.{ %s }" % (f, ", ".join(comps)))
+            out.append(".grid_template_%s_names = %s" % (f[:-1], names_literal(names)))
+    for k, f in (("grid-auto-rows", "grid_auto_rows"), ("grid-auto-columns", "grid_auto_columns")):
+        v = get(k)
+        if v is not None:
+            toks = Tokens(v)
+            fns = []
+            while not toks.done():
+                fns.append(track_fn(toks))
+            out.append(".%s = &.{ %s }" % (f, ", ".join(fns)))
+    if get("grid-auto-flow") is not None:
+        words = get("grid-auto-flow").split()
+        dense = "dense" in words
+        axis = "column" if "column" in words else "row"
+        out.append(".grid_auto_flow = .%s%s" % (axis, "_dense" if dense else ""))
+    for prop, field in (("grid-row", "grid_row"), ("grid-column", "grid_column")):
+        st, en = get(prop + "-start"), get(prop + "-end")
+        if st is not None or en is not None:
+            out.append(".%s = .{ .start = %s, .end = %s }" % (field, placement(st), placement(en)))
     return out
+
+
+def rle(track_list):
+    """Run-length encode repeated tokens of a track list: `0px 0px 0px` -> `0px*3`."""
+    out = []
+    for tok in track_list.split():
+        if out and out[-1][0] == tok:
+            out[-1][1] += 1
+        else:
+            out.append([tok, 1])
+    return " ".join(t if n == 1 else "%s*%d" % (t, n) for t, n in out)
+
+
+class Tokens:
+    """A tiny CSS tokenizer: idents, dimensions/numbers, ( ) [ ] , and function names."""
+
+    def __init__(self, text):
+        self.toks = re.findall(r"-?[\d.]+(?:e-?\d+)?[a-z%]*|[A-Za-z_-][A-Za-z0-9_-]*\(?|[\[\](),]", text)
+        self.i = 0
+
+    def done(self):
+        return self.i >= len(self.toks)
+
+    def peek(self):
+        return self.toks[self.i] if self.i < len(self.toks) else None
+
+    def next(self):
+        t = self.peek()
+        if t is None:
+            raise Unsupported("unexpected end")
+        self.i += 1
+        return t
+
+    def expect(self, t):
+        if self.next() != t:
+            raise Unsupported("expected " + t)
+
+
+def max_fn(toks):
+    t = toks.next()
+    m = re.fullmatch(r"(-?[\d.]+)(px|%|fr)", t)
+    if m:
+        if m.group(2) == "px":
+            return ".px(%s)" % num(m.group(1))
+        if m.group(2) == "%":
+            return ".percent(%r)" % (float(m.group(1)) / 100.0)
+        return ".fr(%s)" % num(m.group(1))
+    if t in ("auto", "min-content", "max-content"):
+        return {"auto": ".auto", "min-content": ".min_content", "max-content": ".max_content"}[t]
+    if t == "fit-content(":
+        a = toks.next()
+        toks.expect(")")
+        m = re.fullmatch(r"(-?[\d.]+)(px|%)", a)
+        if not m:
+            raise Unsupported("fit-content " + a)
+        if m.group(2) == "px":
+            return ".fitContentPx(%s)" % num(m.group(1))
+        return ".fitContentPercent(%r)" % (float(m.group(1)) / 100.0)
+    raise Unsupported("track " + t)
+
+
+def track_fn(toks):
+    if toks.peek() == "minmax(":
+        toks.next()
+        mn = max_fn(toks)
+        if mn.startswith(".fr") or mn.startswith(".fitContent"):
+            raise Unsupported("minmax min " + mn)
+        toks.expect(",")
+        mx = max_fn(toks)
+        toks.expect(")")
+        return ".minmax(%s, %s)" % (mn, mx)
+    # TrackSizingFunction's constructors share the Length names (`fr`/`fit-content` get an auto min).
+    return max_fn(toks)
+
+
+def line_names(toks):
+    if toks.peek() != "[":
+        return []
+    toks.next()
+    names = []
+    while toks.peek() != "]":
+        names.append(toks.next())
+    toks.next()
+    return names
+
+
+def names_literal(groups):
+    if not any(groups):
+        return "&.{}"
+    return "&.{ %s }" % ", ".join("&.{ %s }" % ", ".join('"%s"' % n for n in g) for g in groups)
+
+
+def track_list(toks, stop):
+    """`[names] track [names] track ... [names]`, up to `stop` (None = end of input)."""
+    tracks, names = [], [line_names(toks)]
+    while toks.peek() != stop:
+        if toks.peek() == "repeat(":
+            toks.next()
+            count = toks.next()
+            toks.expect(",")
+            inner, inner_names = track_list(toks, ")")
+            toks.expect(")")
+            if count in ("auto-fill", "auto-fit"):
+                cnt = "." + count.replace("-", "_")
+            else:
+                cnt = ".{ .count = %d }" % int(count)
+            tracks.append(".{ .repeat = .{ .count = %s, .tracks = &.{ %s }, .line_names = %s } }" % (cnt, ", ".join(inner), names_literal(inner_names)))
+        else:
+            fn = track_fn(toks)
+            tracks.append(fn if stop == ")" else ".{ .single = %s }" % fn)
+        names.append(line_names(toks))
+    if not tracks:
+        raise Unsupported("empty track list")
+    return tracks, names
+
+
+def parse_template(v):
+    toks = Tokens(v)
+    if v.strip() == "none":
+        return [], []
+    return track_list(toks, None)
+
+
+def placement(v):
+    if v is None:
+        return ".auto"
+    words = v.split()
+    span, number, ident = False, None, None
+    for w in words:
+        if w == "auto":
+            if len(words) != 1:
+                raise Unsupported("placement " + v)
+            return ".auto"
+        if w == "span":
+            span = True
+        elif re.fullmatch(r"-?\d+", w):
+            if int(w) == 0:
+                raise Unsupported("placement " + v)
+            number = int(w)
+        else:
+            ident = w
+    if span:
+        if ident is None:
+            return ".{ .span = %d }" % (number or 0)
+        return '.{ .named_span = .{ .name = "%s", .count = %d } }' % (ident, number or 0)
+    if ident is None:
+        return ".{ .line = %d }" % number
+    return '.{ .named_line = .{ .name = "%s", .index = %d } }' % (ident, number or 0)
 
 
 def viewport(v):
@@ -256,9 +426,14 @@ def gen_fixture(path):
                 vertical = "vertical" in (x.get("writing-mode") or "")
         sw, sh = e.get("scroll_width"), e.get("scroll_height")
         scroll = "null" if sw is None or sh is None else ".{ %s, %s }" % (num(sw), num(sh))
+        tracks = ""
+        if e.get("resolved-rows") is not None:
+            tracks += ', .rows = "%s"' % rle(e.get("resolved-rows"))
+        if e.get("resolved-columns") is not None:
+            tracks += ', .columns = "%s"' % rle(e.get("resolved-columns"))
         style = ".{ %s }" % ", ".join(fields) if fields else ".{}"
         nodes.append(
-            "    .{ .parent = %s, .style = %s, .text = %s%s, .expect = .{ %s, %s, %s, %s }, .scroll = %s },"
+            "    .{ .parent = %s, .style = %s, .text = %s%s, .expect = .{ %s, %s, %s, %s }, .scroll = %s%s },"
             % (
                 "null" if parent is None else parent,
                 style,
@@ -266,6 +441,7 @@ def gen_fixture(path):
                 ", .vertical = true" if vertical else "",
                 num(e.get("x")), num(e.get("y")), num(e.get("width")), num(e.get("height")),
                 scroll,
+                tracks,
             )
         )
         for k, ek in zip(kids, ekids):
@@ -293,7 +469,7 @@ def main():
             out.write('const Fixture = @import("../fixture.zig").Fixture;\n\n')
             out.write("pub const fixtures: []const Fixture = blk: {\n@setEvalBranchQuota(100_000_000);\nbreak :blk &.{\n")
             out.write("".join(body))
-            out.write("};\n};\n\n/// Fixtures not generated (grid layout is milestone M4).\n")
+            out.write("};\n};\n\n/// Fixtures the generator could not express.\n")
             out.write("pub const skipped: []const []const u8 = &.{\n")
             for name, why in skipped:
                 out.write('    "%s", // %s\n' % (name, why))

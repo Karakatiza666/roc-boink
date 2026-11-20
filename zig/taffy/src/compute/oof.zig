@@ -275,16 +275,33 @@ pub const OofBoxLayout = struct {
 pub fn layoutOofBox(
     tree: anytype,
     candidate: OofCandidate,
-    area_size: Size(f32),
-    area_offset: Point(f32),
+    area_size_in: Size(f32),
+    area_offset_in: Point(f32),
     direction: style_mod.Direction,
     container_overflow: Point(style_mod.Overflow),
+    grid_owner: ?NodeId,
     root_is_cached: ?*bool,
 ) Error!OofBoxLayout {
     const gpa = tree.allocator();
     const c = common.calcOf(tree);
     const cs = tree.getStyle(candidate.node);
-    // (grid areas: M4)
+    // If the containing block is a grid container, the box is positioned against the grid area
+    // of its grid-placement properties (which falls back to the passed area for `auto`).
+    var area_size = area_size_in;
+    var area_offset = area_offset_in;
+    const T = @typeInfo(@TypeOf(tree)).pointer.child;
+    if (comptime @hasDecl(T, "getDetailedGridInfo")) {
+        if (grid_owner) |owner| if (tree.getDetailedGridInfo(owner)) |info| {
+            const area = info.resolveAbsoluteGridArea(cs.grid_row, cs.grid_column, direction, .{
+                .left = area_offset.x,
+                .right = area_offset.x + area_size.width,
+                .top = area_offset.y,
+                .bottom = area_offset.y + area_size.height,
+            });
+            area_size = .{ .width = area.right - area.left, .height = area.bottom - area.top };
+            area_offset = .{ .x = area.left, .y = area.top };
+        };
+    }
     const area_width = area_size.width;
     const area_height = area_size.height;
     const aspect_ratio = cs.aspect_ratio;
@@ -452,7 +469,6 @@ pub fn performOofLayout(
     hoisted: *std.ArrayList(NodeId),
     unclaimed: *OofCandidates,
 ) Error!Rect(f32) {
-    _ = node;
     const gpa = tree.allocator();
     var absolute_overflow_rect = geo.rect_zero;
     if (direction.isRtl()) {
@@ -476,7 +492,7 @@ pub fn performOofLayout(
         const candidate = worklist.items[index];
         index += 1;
         try hoisted.append(gpa, candidate.node);
-        var box = try layoutOofBox(tree, candidate, area_size, area_offset, direction, container_overflow, null);
+        var box = try layoutOofBox(tree, candidate, area_size, area_offset, direction, container_overflow, node, null);
         defer box.surfaced.deinit(gpa);
         const location = box.layout.location;
         const final_size = box.layout.size;

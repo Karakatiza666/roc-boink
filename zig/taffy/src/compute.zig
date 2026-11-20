@@ -12,6 +12,7 @@ pub const oof = @import("compute/oof.zig");
 pub const block = @import("compute/block.zig");
 pub const flexbox = @import("compute/flexbox.zig");
 pub const float = @import("compute/float.zig");
+pub const grid = @import("compute/grid.zig");
 const Size = geo.Size;
 const Rect = geo.Rect;
 const Point = geo.Point;
@@ -49,7 +50,7 @@ pub fn computeRootLayout(tree: anytype, root: NodeId, available_space: Size(Avai
                 .y = .fromEdge(0, .start),
             },
         };
-        const box = try oof.layoutOofBox(tree, candidate, area_size, geo.point_zero, direction, .{ .x = .visible, .y = .visible }, &root_is_cached);
+        const box = try oof.layoutOofBox(tree, candidate, area_size, geo.point_zero, direction, .{ .x = .visible, .y = .visible }, null, &root_is_cached);
         layout = box.layout;
         candidates = box.surfaced;
     } else {
@@ -190,7 +191,8 @@ pub fn computeChildLayoutDefault(tree: anytype, node: NodeId, inputs: LayoutInpu
         try tree.computeLeafLayout(node, inputs)
     else switch (display) {
         .block => try block.computeBlockLayout(tree, node, inputs, block_ctx),
-        .flow_root, .grid => try block.computeBlockLayout(tree, node, inputs, null),
+        .flow_root => try block.computeBlockLayout(tree, node, inputs, null),
+        .grid => try grid.computeGridLayout(tree, node, inputs),
         .flex => try flexbox.computeFlexboxLayout(tree, node, inputs),
         .none => unreachable,
     };

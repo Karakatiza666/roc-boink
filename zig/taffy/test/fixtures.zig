@@ -11,12 +11,15 @@ const AvailableSpace = taffy.AvailableSpace;
 
 /// Pass counts this port reaches; a suite fails when it passes fewer.
 const expected = .{
-    .block = 1116,
-    .flex = 2736,
+    .block = 1124,
+    .flex = 2760,
     .blockflex = 52,
     .leaf = 60,
     .contain = 32,
-    .float = 184,
+    .float = 192,
+    .grid = 2368,
+    .gridflex = 44,
+    .blockgrid = 56,
 };
 
 const Text = struct {
@@ -86,6 +89,63 @@ fn close(a: f32, b: f32) bool {
     return @abs(a - b) < 0.1;
 }
 
+/// Tokens of an expected track list; `tok*N` (run-length encoding by the generator) repeats.
+const ExpectTokens = struct {
+    it: std.mem.TokenIterator(u8, .scalar),
+    tok: []const u8 = "",
+    left: usize = 0,
+
+    fn next(self: *ExpectTokens) ?[]const u8 {
+        if (self.left == 0) {
+            const t = self.it.next() orelse return null;
+            self.tok = t;
+            self.left = 1;
+            if (std.mem.lastIndexOfScalar(u8, t, '*')) |star| {
+                self.tok = t[0..star];
+                self.left = std.fmt.parseInt(usize, t[star + 1 ..], 10) catch 1;
+            }
+        }
+        self.left -= 1;
+        return self.tok;
+    }
+};
+
+/// Compares two track lists: `[names]` groups exactly, `Npx` sizes within the tolerance.
+fn trackListsMatch(actual: []const u8, expect: []const u8) bool {
+    var a = std.mem.tokenizeScalar(u8, actual, ' ');
+    var e: ExpectTokens = .{ .it = std.mem.tokenizeScalar(u8, expect, ' ') };
+    while (true) {
+        const ta = a.next();
+        const te = e.next();
+        if (ta == null or te == null) return ta == null and te == null;
+        if (std.mem.endsWith(u8, ta.?, "px") and std.mem.endsWith(u8, te.?, "px")) {
+            const va = std.fmt.parseFloat(f32, ta.?[0 .. ta.?.len - 2]) catch return false;
+            const ve = std.fmt.parseFloat(f32, te.?[0 .. te.?.len - 2]) catch return false;
+            if (!close(va, ve)) return false;
+        } else if (!std.mem.eql(u8, ta.?, te.?)) return false;
+    }
+}
+
+fn checkTracks(gpa: std.mem.Allocator, info: *const taffy.grid.DetailedGridInfo, n: anytype) !bool {
+    if (n.rows) |want| {
+        const got = try info.gridTemplateRows(gpa, 1);
+        defer gpa.free(got);
+        if (!trackListsMatch(got, want)) {
+            if (@import("options").verbose) std.debug.print("  rows: got '{s}' want '{s}'\n", .{ got, want });
+            return false;
+        }
+    }
+    if (n.columns) |want| {
+        const got = try info.gridTemplateColumns(gpa, 1);
+        defer gpa.free(got);
+        if (!trackListsMatch(got, want)) {
+            if (@import("options").verbose) std.debug.print("  columns: got '{s}' want '{s}'\n", .{ got, want });
+            return false;
+        }
+    }
+    return true;
+}
+
 /// Lays the fixture out; returns the index of the first mismatching node, or null.
 fn runFixture(gpa: std.mem.Allocator, f: *const Fixture) !?usize {
     var tree = taffy.TaffyTree(Text).init(gpa);
@@ -108,6 +168,11 @@ fn runFixture(gpa: std.mem.Allocator, f: *const Fixture) !?usize {
         if (n.scroll) |s| {
             if (!close(l.scrollWidth(), s[0]) or !close(l.scrollHeight(), s[1])) return i;
         }
+        if (n.style.display == .grid) {
+            if (tree.detailedGridInfo(ids[i])) |info| {
+                if (!try checkTracks(gpa, info, n)) return i;
+            }
+        }
     }
     return null;
 }
@@ -123,7 +188,7 @@ fn runSuite(comptime name: []const u8, suite: type) !void {
             if (verbose) std.debug.print("FAIL {s}/{s} (node {d})\n", .{ name, f.name, bad });
         } else passed += 1;
     }
-    std.debug.print("{s}: {d}/{d} passed, {d} failed, {d} skipped (grid, M4)\n", .{ name, passed, suite.fixtures.len, failed, suite.skipped.len });
+    std.debug.print("{s}: {d}/{d} passed, {d} failed, {d} skipped\n", .{ name, passed, suite.fixtures.len, failed, suite.skipped.len });
     const want: usize = @field(expected, name);
     if (passed < want) {
         std.debug.print("{s}: expected at least {d} passes\n", .{ name, want });
@@ -148,4 +213,13 @@ test "fixtures: contain" {
 }
 test "fixtures: float" {
     try runSuite("float", @import("generated/float.zig"));
+}
+test "fixtures: grid" {
+    try runSuite("grid", @import("generated/grid.zig"));
+}
+test "fixtures: gridflex" {
+    try runSuite("gridflex", @import("generated/gridflex.zig"));
+}
+test "fixtures: blockgrid" {
+    try runSuite("blockgrid", @import("generated/blockgrid.zig"));
 }

@@ -4496,6 +4496,22 @@ break :blk &.{
     .{ .parent = null, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .align_items = .{ .keyword = .start }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null },
     .{ .parent = 0, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .auto, .height = .px(40) }, .aspect_ratio = 2.0 }, .text = null, .expect = .{ 20, 0, 80, 40 }, .scroll = null },
 } },
+.{ .name = "aspect_ratio_flex_column_fill_width_flex__border_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .grid, .direction = .ltr, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null, .rows = "100px", .columns = "100px" },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .auto, .height = .px(50) }, .aspect_ratio = 2.0 }, .text = null, .expect = .{ 0, 0, 100, 50 }, .scroll = null },
+} },
+.{ .name = "aspect_ratio_flex_column_fill_width_flex__border_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .grid, .direction = .rtl, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null, .rows = "100px", .columns = "100px" },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .auto, .height = .px(50) }, .aspect_ratio = 2.0 }, .text = null, .expect = .{ 0, 0, 100, 50 }, .scroll = null },
+} },
+.{ .name = "aspect_ratio_flex_column_fill_width_flex__content_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .grid, .direction = .ltr, .box_sizing = .content_box, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null, .rows = "100px", .columns = "100px" },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .auto, .height = .px(50) }, .aspect_ratio = 2.0 }, .text = null, .expect = .{ 0, 0, 100, 50 }, .scroll = null },
+} },
+.{ .name = "aspect_ratio_flex_column_fill_width_flex__content_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .grid, .direction = .rtl, .box_sizing = .content_box, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null, .rows = "100px", .columns = "100px" },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .auto, .height = .px(50) }, .aspect_ratio = 2.0 }, .text = null, .expect = .{ 0, 0, 100, 50 }, .scroll = null },
+} },
 .{ .name = "aspect_ratio_flex_column_stretch_fill_height__border_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
     .{ .parent = null, .style = .{ .display = .flex, .direction = .ltr, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null },
     .{ .parent = 0, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(40), .height = .auto }, .aspect_ratio = 2.0 }, .text = null, .expect = .{ 0, 0, 40, 20 }, .scroll = null },
@@ -4655,6 +4671,22 @@ break :blk &.{
 .{ .name = "aspect_ratio_flex_row_fill_width__content_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
     .{ .parent = null, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .align_items = .{ .keyword = .start } }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null },
     .{ .parent = 0, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .auto, .height = .px(40) }, .aspect_ratio = 2.0 }, .text = null, .expect = .{ 20, 0, 80, 40 }, .scroll = null },
+} },
+.{ .name = "aspect_ratio_flex_row_fill_width_flex__border_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .grid, .direction = .ltr, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .align_items = .{ .keyword = .start } }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null, .rows = "100px", .columns = "100px" },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .auto, .height = .px(50) }, .aspect_ratio = 2.0 }, .text = null, .expect = .{ 0, 0, 100, 50 }, .scroll = null },
+} },
+.{ .name = "aspect_ratio_flex_row_fill_width_flex__border_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .grid, .direction = .rtl, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .align_items = .{ .keyword = .start } }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null, .rows = "100px", .columns = "100px" },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .auto, .height = .px(50) }, .aspect_ratio = 2.0 }, .text = null, .expect = .{ 0, 0, 100, 50 }, .scroll = null },
+} },
+.{ .name = "aspect_ratio_flex_row_fill_width_flex__content_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .grid, .direction = .ltr, .box_sizing = .content_box, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .align_items = .{ .keyword = .start } }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null, .rows = "100px", .columns = "100px" },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .auto, .height = .px(50) }, .aspect_ratio = 2.0 }, .text = null, .expect = .{ 0, 0, 100, 50 }, .scroll = null },
+} },
+.{ .name = "aspect_ratio_flex_row_fill_width_flex__content_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .grid, .direction = .rtl, .box_sizing = .content_box, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .align_items = .{ .keyword = .start } }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null, .rows = "100px", .columns = "100px" },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .auto, .height = .px(50) }, .aspect_ratio = 2.0 }, .text = null, .expect = .{ 0, 0, 100, 50 }, .scroll = null },
 } },
 .{ .name = "aspect_ratio_flex_row_stretch_fill_height__border_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
     .{ .parent = null, .style = .{ .display = .flex, .direction = .ltr, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) } }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null },
@@ -5792,6 +5824,30 @@ break :blk &.{
     .{ .parent = 1, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(200), .height = .px(200) }, .margin = .{ .left = .px(5), .right = .px(5), .top = .px(5), .bottom = .px(5) } }, .text = null, .expect = .{ 5, 5, 90, 200 }, .scroll = null },
     .{ .parent = 2, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 90, 0, 0, 200 }, .scroll = null },
 } },
+.{ .name = "bevy_issue_10343_grid__border_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .flex, .direction = .ltr, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .justify_content = .{ .keyword = .space_around }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .position = .relative }, .text = null, .expect = .{ 0, 0, 100, 210 }, .scroll = null },
+    .{ .parent = 1, .style = .{ .display = .grid, .direction = .ltr, .position = .relative, .size = .{ .width = .px(200), .height = .px(200) }, .margin = .{ .left = .px(5), .right = .px(5), .top = .px(5), .bottom = .px(5) } }, .text = null, .expect = .{ 5, 5, 90, 200 }, .scroll = null, .rows = "200px", .columns = "90px" },
+    .{ .parent = 2, .style = .{ .direction = .ltr, .position = .relative }, .text = null, .expect = .{ 0, 0, 90, 200 }, .scroll = null },
+} },
+.{ .name = "bevy_issue_10343_grid__border_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .flex, .direction = .rtl, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .justify_content = .{ .keyword = .space_around }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .rtl, .position = .relative }, .text = null, .expect = .{ 0, 0, 100, 210 }, .scroll = null },
+    .{ .parent = 1, .style = .{ .display = .grid, .direction = .rtl, .position = .relative, .size = .{ .width = .px(200), .height = .px(200) }, .margin = .{ .left = .px(5), .right = .px(5), .top = .px(5), .bottom = .px(5) } }, .text = null, .expect = .{ 5, 5, 90, 200 }, .scroll = null, .rows = "200px", .columns = "90px" },
+    .{ .parent = 2, .style = .{ .direction = .rtl, .position = .relative }, .text = null, .expect = .{ 0, 0, 90, 200 }, .scroll = null },
+} },
+.{ .name = "bevy_issue_10343_grid__content_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .flex, .direction = .ltr, .box_sizing = .content_box, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .justify_content = .{ .keyword = .space_around }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 0, 0, 100, 210 }, .scroll = null },
+    .{ .parent = 1, .style = .{ .display = .grid, .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(200), .height = .px(200) }, .margin = .{ .left = .px(5), .right = .px(5), .top = .px(5), .bottom = .px(5) } }, .text = null, .expect = .{ 5, 5, 90, 200 }, .scroll = null, .rows = "200px", .columns = "90px" },
+    .{ .parent = 2, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 0, 0, 90, 200 }, .scroll = null },
+} },
+.{ .name = "bevy_issue_10343_grid__content_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .absolute, .size = .{ .width = .px(100), .height = .px(100) }, .justify_content = .{ .keyword = .space_around }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 100 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 0, 0, 100, 210 }, .scroll = null },
+    .{ .parent = 1, .style = .{ .display = .grid, .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(200), .height = .px(200) }, .margin = .{ .left = .px(5), .right = .px(5), .top = .px(5), .bottom = .px(5) } }, .text = null, .expect = .{ 5, 5, 90, 200 }, .scroll = null, .rows = "200px", .columns = "90px" },
+    .{ .parent = 2, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 0, 0, 90, 200 }, .scroll = null },
+} },
 .{ .name = "bevy_issue_16304__border_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
     .{ .parent = null, .style = .{ .display = .flex, .direction = .ltr, .position = .absolute }, .text = null, .expect = .{ 0, 0, 50, 40 }, .scroll = null },
     .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .position = .relative, .size = .{ .width = .px(50), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 50, 40 }, .scroll = null },
@@ -5819,6 +5875,42 @@ break :blk &.{
     .{ .parent = 1, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .relative, .min_size = .{ .width = .px(50), .height = .auto }, .gap = .{ .width = .px(10), .height = .px(10) }, .flex_wrap = .wrap }, .text = null, .expect = .{ 0, 0, 50, 40 }, .scroll = null },
     .{ .parent = 2, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(40) } }, .text = null, .expect = .{ 30, 0, 20, 40 }, .scroll = null },
     .{ .parent = 2, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(40) } }, .text = null, .expect = .{ 0, 0, 20, 40 }, .scroll = null },
+} },
+.{ .name = "bevy_issue_21240__border_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .grid, .direction = .ltr, .position = .absolute, .padding = .{ .left = .px(8), .right = .px(8), .top = .px(8), .bottom = .px(8) }, .gap = .{ .width = .px(8), .height = .px(8) }, .grid_template_rows = &.{ .{ .single = .px(40) }, .{ .single = .px(40) }, .{ .single = .px(40) } }, .grid_template_row_names = &.{}, .grid_template_columns = &.{ .{ .single = .px(40) }, .{ .single = .px(40) }, .{ .single = .px(40) }, .{ .single = .px(40) } }, .grid_template_column_names = &.{} }, .text = null, .expect = .{ 0, 0, 200, 152 }, .scroll = null, .rows = "40px*3", .columns = "40px*4" },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .position = .relative }, .text = null, .expect = .{ 8, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .position = .relative }, .text = null, .expect = .{ 56, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .position = .relative }, .text = null, .expect = .{ 104, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .position = .relative }, .text = null, .expect = .{ 152, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .position = .relative, .grid_column = .{ .start = .{ .line = 1 }, .end = .{ .line = -1 } } }, .text = null, .expect = .{ 8, 56, 184, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .position = .relative, .grid_column = .{ .start = .{ .line = 1 }, .end = .{ .span = 4 } } }, .text = null, .expect = .{ 8, 104, 184, 40 }, .scroll = null },
+} },
+.{ .name = "bevy_issue_21240__border_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .grid, .direction = .rtl, .position = .absolute, .padding = .{ .left = .px(8), .right = .px(8), .top = .px(8), .bottom = .px(8) }, .gap = .{ .width = .px(8), .height = .px(8) }, .grid_template_rows = &.{ .{ .single = .px(40) }, .{ .single = .px(40) }, .{ .single = .px(40) } }, .grid_template_row_names = &.{}, .grid_template_columns = &.{ .{ .single = .px(40) }, .{ .single = .px(40) }, .{ .single = .px(40) }, .{ .single = .px(40) } }, .grid_template_column_names = &.{} }, .text = null, .expect = .{ 0, 0, 200, 152 }, .scroll = null, .rows = "40px*3", .columns = "40px*4" },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .position = .relative }, .text = null, .expect = .{ 152, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .position = .relative }, .text = null, .expect = .{ 104, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .position = .relative }, .text = null, .expect = .{ 56, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .position = .relative }, .text = null, .expect = .{ 8, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .position = .relative, .grid_column = .{ .start = .{ .line = 1 }, .end = .{ .line = -1 } } }, .text = null, .expect = .{ 8, 56, 184, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .position = .relative, .grid_column = .{ .start = .{ .line = 1 }, .end = .{ .span = 4 } } }, .text = null, .expect = .{ 8, 104, 184, 40 }, .scroll = null },
+} },
+.{ .name = "bevy_issue_21240__content_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .grid, .direction = .ltr, .box_sizing = .content_box, .position = .absolute, .padding = .{ .left = .px(8), .right = .px(8), .top = .px(8), .bottom = .px(8) }, .gap = .{ .width = .px(8), .height = .px(8) }, .grid_template_rows = &.{ .{ .single = .px(40) }, .{ .single = .px(40) }, .{ .single = .px(40) } }, .grid_template_row_names = &.{}, .grid_template_columns = &.{ .{ .single = .px(40) }, .{ .single = .px(40) }, .{ .single = .px(40) }, .{ .single = .px(40) } }, .grid_template_column_names = &.{} }, .text = null, .expect = .{ 0, 0, 200, 152 }, .scroll = null, .rows = "40px*3", .columns = "40px*4" },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 8, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 56, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 104, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 152, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .grid_column = .{ .start = .{ .line = 1 }, .end = .{ .line = -1 } } }, .text = null, .expect = .{ 8, 56, 184, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .grid_column = .{ .start = .{ .line = 1 }, .end = .{ .span = 4 } } }, .text = null, .expect = .{ 8, 104, 184, 40 }, .scroll = null },
+} },
+.{ .name = "bevy_issue_21240__content_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .grid, .direction = .rtl, .box_sizing = .content_box, .position = .absolute, .padding = .{ .left = .px(8), .right = .px(8), .top = .px(8), .bottom = .px(8) }, .gap = .{ .width = .px(8), .height = .px(8) }, .grid_template_rows = &.{ .{ .single = .px(40) }, .{ .single = .px(40) }, .{ .single = .px(40) } }, .grid_template_row_names = &.{}, .grid_template_columns = &.{ .{ .single = .px(40) }, .{ .single = .px(40) }, .{ .single = .px(40) }, .{ .single = .px(40) } }, .grid_template_column_names = &.{} }, .text = null, .expect = .{ 0, 0, 200, 152 }, .scroll = null, .rows = "40px*3", .columns = "40px*4" },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 152, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 104, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 56, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative }, .text = null, .expect = .{ 8, 8, 40, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .grid_column = .{ .start = .{ .line = 1 }, .end = .{ .line = -1 } } }, .text = null, .expect = .{ 8, 56, 184, 40 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .grid_column = .{ .start = .{ .line = 1 }, .end = .{ .span = 4 } } }, .text = null, .expect = .{ 8, 104, 184, 40 }, .scroll = null },
 } },
 .{ .name = "bevy_issue_7976_3_level__border_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
     .{ .parent = null, .style = .{ .direction = .ltr, .position = .absolute, .size = .{ .width = .px(200), .height = .px(200) }, .align_content = .{ .keyword = .start } }, .text = null, .expect = .{ 0, 0, 200, 200 }, .scroll = null },
@@ -7200,6 +7292,98 @@ break :blk &.{
     .{ .parent = 0, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(10), .height = .px(10) }, .align_self = .{ .keyword = .self_start } }, .text = null, .expect = .{ 90, 0, 10, 10 }, .scroll = null },
     .{ .parent = 0, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(10), .height = .px(10) }, .align_self = .{ .keyword = .self_start } }, .text = null, .expect = .{ 0, 10, 10, 10 }, .scroll = null },
 } },
+.{ .name = "flex_column_align_start_shrink_to_fit_excludes_margin__border_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .block, .direction = .ltr, .position = .absolute }, .text = null, .expect = .{ 0, 0, 100, 120 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 30 }, .scroll = null },
+    .{ .parent = 1, .style = .{ .direction = .ltr, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start } }, .text = &.{ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 }, .expect = .{ 20, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 30, 100, 30 }, .scroll = null },
+    .{ .parent = 3, .style = .{ .display = .flex, .direction = .ltr, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start }, .flex_wrap = .wrap }, .text = null, .expect = .{ 20, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 0, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 20, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 40, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 60, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 0, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 20, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 40, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 60, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 0, 20, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 20, 20, 20, 10 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 60, 100, 30 }, .scroll = null },
+    .{ .parent = 15, .style = .{ .display = .block, .direction = .ltr, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start } }, .text = null, .expect = .{ 20, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 16, .style = .{ .direction = .ltr, .position = .relative }, .text = &.{ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 }, .expect = .{ 0, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 90, 100, 30 }, .scroll = null },
+    .{ .parent = 18, .style = .{ .display = .grid, .direction = .ltr, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start } }, .text = null, .expect = .{ 20, 0, 80, 30 }, .scroll = null, .rows = "30px", .columns = "80px" },
+    .{ .parent = 19, .style = .{ .direction = .ltr, .position = .relative }, .text = &.{ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 }, .expect = .{ 0, 0, 80, 30 }, .scroll = null },
+} },
+.{ .name = "flex_column_align_start_shrink_to_fit_excludes_margin__border_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .block, .direction = .rtl, .position = .absolute }, .text = null, .expect = .{ 0, 0, 100, 120 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .rtl, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 30 }, .scroll = null },
+    .{ .parent = 1, .style = .{ .direction = .rtl, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start } }, .text = &.{ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 }, .expect = .{ 20, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .rtl, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 30, 100, 30 }, .scroll = null },
+    .{ .parent = 3, .style = .{ .display = .flex, .direction = .rtl, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start }, .flex_wrap = .wrap }, .text = null, .expect = .{ 20, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 60, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 40, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 20, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 0, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 60, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 40, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 20, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 0, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 60, 20, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 40, 20, 20, 10 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .rtl, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 60, 100, 30 }, .scroll = null },
+    .{ .parent = 15, .style = .{ .display = .block, .direction = .rtl, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start } }, .text = null, .expect = .{ 20, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 16, .style = .{ .direction = .rtl, .position = .relative }, .text = &.{ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 }, .expect = .{ 0, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .rtl, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 90, 100, 30 }, .scroll = null },
+    .{ .parent = 18, .style = .{ .display = .grid, .direction = .rtl, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start } }, .text = null, .expect = .{ 20, 0, 80, 30 }, .scroll = null, .rows = "30px", .columns = "80px" },
+    .{ .parent = 19, .style = .{ .direction = .rtl, .position = .relative }, .text = &.{ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 }, .expect = .{ 0, 0, 80, 30 }, .scroll = null },
+} },
+.{ .name = "flex_column_align_start_shrink_to_fit_excludes_margin__content_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .block, .direction = .ltr, .box_sizing = .content_box, .position = .absolute }, .text = null, .expect = .{ 0, 0, 100, 120 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 30 }, .scroll = null },
+    .{ .parent = 1, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start } }, .text = &.{ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 }, .expect = .{ 20, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 30, 100, 30 }, .scroll = null },
+    .{ .parent = 3, .style = .{ .display = .flex, .direction = .ltr, .box_sizing = .content_box, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start }, .flex_wrap = .wrap }, .text = null, .expect = .{ 20, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 0, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 20, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 40, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 60, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 0, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 20, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 40, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 60, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 0, 20, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 20, 20, 20, 10 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 60, 100, 30 }, .scroll = null },
+    .{ .parent = 15, .style = .{ .display = .block, .direction = .ltr, .box_sizing = .content_box, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start } }, .text = null, .expect = .{ 20, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 16, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative }, .text = &.{ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 }, .expect = .{ 0, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 90, 100, 30 }, .scroll = null },
+    .{ .parent = 18, .style = .{ .display = .grid, .direction = .ltr, .box_sizing = .content_box, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start } }, .text = null, .expect = .{ 20, 0, 80, 30 }, .scroll = null, .rows = "30px", .columns = "80px" },
+    .{ .parent = 19, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative }, .text = &.{ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 }, .expect = .{ 0, 0, 80, 30 }, .scroll = null },
+} },
+.{ .name = "flex_column_align_start_shrink_to_fit_excludes_margin__content_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .block, .direction = .rtl, .box_sizing = .content_box, .position = .absolute }, .text = null, .expect = .{ 0, 0, 100, 120 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 30 }, .scroll = null },
+    .{ .parent = 1, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start } }, .text = &.{ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 }, .expect = .{ 20, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 30, 100, 30 }, .scroll = null },
+    .{ .parent = 3, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start }, .flex_wrap = .wrap }, .text = null, .expect = .{ 20, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 60, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 40, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 20, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 0, 0, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 60, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 40, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 20, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 0, 10, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 60, 20, 20, 10 }, .scroll = null },
+    .{ .parent = 4, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(20), .height = .px(10) }, .flex_shrink = 0 }, .text = null, .expect = .{ 40, 20, 20, 10 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 60, 100, 30 }, .scroll = null },
+    .{ .parent = 15, .style = .{ .display = .block, .direction = .rtl, .box_sizing = .content_box, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start } }, .text = null, .expect = .{ 20, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 16, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative }, .text = &.{ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 }, .expect = .{ 0, 0, 80, 30 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(100), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 90, 100, 30 }, .scroll = null },
+    .{ .parent = 18, .style = .{ .display = .grid, .direction = .rtl, .box_sizing = .content_box, .position = .relative, .margin = .{ .left = .px(20), .right = .zero, .top = .zero, .bottom = .zero }, .align_self = .{ .keyword = .flex_start } }, .text = null, .expect = .{ 20, 0, 80, 30 }, .scroll = null, .rows = "30px", .columns = "80px" },
+    .{ .parent = 19, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative }, .text = &.{ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 }, .expect = .{ 0, 0, 80, 30 }, .scroll = null },
+} },
 .{ .name = "flex_column_intrinsic_height_measures_child_at_max_width__border_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
     .{ .parent = null, .style = .{ .direction = .ltr, .position = .absolute, .size = .{ .width = .px(300), .height = .auto }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 300, 30 }, .scroll = null },
     .{ .parent = 0, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .percent(1.0), .height = .auto }, .max_size = .{ .width = .px(200), .height = .auto }, .flex_grow = 1, .flex_basis = .px(0) }, .text = &.{ 12, 12, 12 }, .expect = .{ 0, 0, 200, 30 }, .scroll = null },
@@ -7335,6 +7519,34 @@ break :blk &.{
     .{ .parent = 2, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(40), .height = .px(60) } }, .text = null, .expect = .{ 0, 10, 40, 60 }, .scroll = null },
     .{ .parent = 2, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(40), .height = .px(50) } }, .text = null, .expect = .{ 40, 80, 40, 50 }, .scroll = null },
     .{ .parent = 2, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(40), .height = .px(40) } }, .text = null, .expect = .{ 40, 40, 40, 40 }, .scroll = null },
+} },
+.{ .name = "flex_container_baseline_column_scroll_container_clamped__border_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .flex, .direction = .ltr, .position = .absolute, .size = .{ .width = .px(200), .height = .px(100) }, .align_items = .{ .keyword = .baseline } }, .text = null, .expect = .{ 0, 0, 200, 100 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .position = .relative, .size = .{ .width = .px(100), .height = .px(50) }, .align_items = .{ .keyword = .flex_start }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 50 }, .scroll = null },
+    .{ .parent = 1, .style = .{ .display = .grid, .direction = .ltr, .overflow = .{ .x = .hidden, .y = .hidden }, .scrollbar_width = 15, .position = .relative, .size = .{ .width = .px(30), .height = .px(10) } }, .text = null, .expect = .{ 0, 0, 30, 10 }, .scroll = .{ 0, 20 }, .rows = "30px", .columns = "30px" },
+    .{ .parent = 2, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(30), .height = .px(30) } }, .text = null, .expect = .{ 0, 0, 30, 30 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .position = .relative, .size = .{ .width = .px(10), .height = .px(10) } }, .text = null, .expect = .{ 100, 0, 10, 10 }, .scroll = null },
+} },
+.{ .name = "flex_container_baseline_column_scroll_container_clamped__border_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .flex, .direction = .rtl, .position = .absolute, .size = .{ .width = .px(200), .height = .px(100) }, .align_items = .{ .keyword = .baseline } }, .text = null, .expect = .{ 0, 0, 200, 100 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .rtl, .position = .relative, .size = .{ .width = .px(100), .height = .px(50) }, .align_items = .{ .keyword = .flex_start }, .flex_direction = .column }, .text = null, .expect = .{ 100, 0, 100, 50 }, .scroll = null },
+    .{ .parent = 1, .style = .{ .display = .grid, .direction = .rtl, .overflow = .{ .x = .hidden, .y = .hidden }, .scrollbar_width = 15, .position = .relative, .size = .{ .width = .px(30), .height = .px(10) } }, .text = null, .expect = .{ 70, 0, 30, 10 }, .scroll = .{ 0, 20 }, .rows = "30px", .columns = "30px" },
+    .{ .parent = 2, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .px(30), .height = .px(30) } }, .text = null, .expect = .{ 0, 0, 30, 30 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .position = .relative, .size = .{ .width = .px(10), .height = .px(10) } }, .text = null, .expect = .{ 90, 0, 10, 10 }, .scroll = null },
+} },
+.{ .name = "flex_container_baseline_column_scroll_container_clamped__content_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .flex, .direction = .ltr, .box_sizing = .content_box, .position = .absolute, .size = .{ .width = .px(200), .height = .px(100) }, .align_items = .{ .keyword = .baseline } }, .text = null, .expect = .{ 0, 0, 200, 100 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(100), .height = .px(50) }, .align_items = .{ .keyword = .flex_start }, .flex_direction = .column }, .text = null, .expect = .{ 0, 0, 100, 50 }, .scroll = null },
+    .{ .parent = 1, .style = .{ .display = .grid, .direction = .ltr, .box_sizing = .content_box, .overflow = .{ .x = .hidden, .y = .hidden }, .scrollbar_width = 15, .position = .relative, .size = .{ .width = .px(30), .height = .px(10) } }, .text = null, .expect = .{ 0, 0, 30, 10 }, .scroll = .{ 0, 20 }, .rows = "30px", .columns = "30px" },
+    .{ .parent = 2, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(30), .height = .px(30) } }, .text = null, .expect = .{ 0, 0, 30, 30 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .ltr, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(10), .height = .px(10) } }, .text = null, .expect = .{ 100, 0, 10, 10 }, .scroll = null },
+} },
+.{ .name = "flex_container_baseline_column_scroll_container_clamped__content_box_rtl", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
+    .{ .parent = null, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .absolute, .size = .{ .width = .px(200), .height = .px(100) }, .align_items = .{ .keyword = .baseline } }, .text = null, .expect = .{ 0, 0, 200, 100 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .display = .flex, .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(100), .height = .px(50) }, .align_items = .{ .keyword = .flex_start }, .flex_direction = .column }, .text = null, .expect = .{ 100, 0, 100, 50 }, .scroll = null },
+    .{ .parent = 1, .style = .{ .display = .grid, .direction = .rtl, .box_sizing = .content_box, .overflow = .{ .x = .hidden, .y = .hidden }, .scrollbar_width = 15, .position = .relative, .size = .{ .width = .px(30), .height = .px(10) } }, .text = null, .expect = .{ 70, 0, 30, 10 }, .scroll = .{ 0, 20 }, .rows = "30px", .columns = "30px" },
+    .{ .parent = 2, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(30), .height = .px(30) } }, .text = null, .expect = .{ 0, 0, 30, 30 }, .scroll = null },
+    .{ .parent = 0, .style = .{ .direction = .rtl, .box_sizing = .content_box, .position = .relative, .size = .{ .width = .px(10), .height = .px(10) } }, .text = null, .expect = .{ 90, 0, 10, 10 }, .scroll = null },
 } },
 .{ .name = "flex_container_baseline_wrap_reverse_multiline__border_box_ltr", .rounding = true, .viewport = .{ .width = .max_content, .height = .max_content }, .nodes = &.{
     .{ .parent = null, .style = .{ .direction = .ltr, .position = .absolute, .size = .{ .width = .px(200), .height = .px(200) }, .align_items = .{ .keyword = .baseline } }, .text = null, .expect = .{ 0, 0, 200, 200 }, .scroll = null },
@@ -15507,30 +15719,6 @@ break :blk &.{
 };
 };
 
-/// Fixtures not generated (grid layout is milestone M4).
+/// Fixtures the generator could not express.
 pub const skipped: []const []const u8 = &.{
-    "aspect_ratio_flex_column_fill_width_flex__border_box_ltr", // grid
-    "aspect_ratio_flex_column_fill_width_flex__border_box_rtl", // grid
-    "aspect_ratio_flex_column_fill_width_flex__content_box_ltr", // grid
-    "aspect_ratio_flex_column_fill_width_flex__content_box_rtl", // grid
-    "aspect_ratio_flex_row_fill_width_flex__border_box_ltr", // grid
-    "aspect_ratio_flex_row_fill_width_flex__border_box_rtl", // grid
-    "aspect_ratio_flex_row_fill_width_flex__content_box_ltr", // grid
-    "aspect_ratio_flex_row_fill_width_flex__content_box_rtl", // grid
-    "bevy_issue_10343_grid__border_box_ltr", // grid
-    "bevy_issue_10343_grid__border_box_rtl", // grid
-    "bevy_issue_10343_grid__content_box_ltr", // grid
-    "bevy_issue_10343_grid__content_box_rtl", // grid
-    "bevy_issue_21240__border_box_ltr", // grid
-    "bevy_issue_21240__border_box_rtl", // grid
-    "bevy_issue_21240__content_box_ltr", // grid
-    "bevy_issue_21240__content_box_rtl", // grid
-    "flex_column_align_start_shrink_to_fit_excludes_margin__border_box_ltr", // grid
-    "flex_column_align_start_shrink_to_fit_excludes_margin__border_box_rtl", // grid
-    "flex_column_align_start_shrink_to_fit_excludes_margin__content_box_ltr", // grid
-    "flex_column_align_start_shrink_to_fit_excludes_margin__content_box_rtl", // grid
-    "flex_container_baseline_column_scroll_container_clamped__border_box_ltr", // grid
-    "flex_container_baseline_column_scroll_container_clamped__border_box_rtl", // grid
-    "flex_container_baseline_column_scroll_container_clamped__content_box_ltr", // grid
-    "flex_container_baseline_column_scroll_container_clamped__content_box_rtl", // grid
 };

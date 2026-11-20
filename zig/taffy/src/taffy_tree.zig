@@ -41,6 +41,7 @@ pub fn TaffyTree(comptime Context: type) type {
             hoisted: std.ArrayList(NodeId) = .empty,
             parent: ?NodeId = null,
             context: ?Context = null,
+            grid_info: ?compute.grid.DetailedGridInfo = null,
         };
 
         gpa: Allocator,
@@ -56,6 +57,7 @@ pub fn TaffyTree(comptime Context: type) type {
                 n.cache.deinit(self.gpa);
                 n.children.deinit(self.gpa);
                 n.hoisted.deinit(self.gpa);
+                if (n.grid_info) |*g| g.deinit(self.gpa);
             }
             self.nodes.deinit(self.gpa);
         }
@@ -134,6 +136,12 @@ pub fn TaffyTree(comptime Context: type) type {
             return if (self.use_rounding) &n.final_layout else &n.unrounded_layout;
         }
 
+        /// Track sizes, line names and item areas of a node last laid out as a grid container.
+        pub fn detailedGridInfo(self: *const Self, node: NodeId) ?*const compute.grid.DetailedGridInfo {
+            if (self.nodes.items[node].grid_info) |*g| return g;
+            return null;
+        }
+
         pub fn unroundedLayout(self: *const Self, node: NodeId) *const Layout {
             return &self.nodes.items[node].unrounded_layout;
         }
@@ -198,6 +206,14 @@ pub fn TaffyTree(comptime Context: type) type {
                 }
                 pub fn hoistedChildId(v: *const V, node: NodeId, i: usize) NodeId {
                     return v.t.nodes.items[node].hoisted.items[i];
+                }
+                pub fn getDetailedGridInfo(v: *const V, node: NodeId) ?*const compute.grid.DetailedGridInfo {
+                    return v.t.detailedGridInfo(node);
+                }
+                pub fn setDetailedGridInfo(v: *V, node: NodeId, info: compute.grid.DetailedGridInfo) void {
+                    const n = &v.t.nodes.items[node];
+                    if (n.grid_info) |*g| g.deinit(v.t.gpa);
+                    n.grid_info = info;
                 }
                 pub fn computeChildLayout(v: *V, node: NodeId, inputs: LayoutInput) Error!LayoutOutput {
                     return compute.computeChildLayoutDefault(v, node, inputs, null);

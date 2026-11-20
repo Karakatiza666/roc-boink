@@ -41,6 +41,13 @@ pub const roundLayout = compute.roundLayout;
 
 pub const TaffyTree = taffy_tree.TaffyTree;
 
+pub const grid = compute.grid;
+pub const DetailedGridInfo = grid.DetailedGridInfo;
+pub const TrackSizingFunction = style.TrackSizingFunction;
+pub const GridTemplateComponent = style.GridTemplateComponent;
+pub const GridPlacement = style.GridPlacement;
+pub const GridAutoFlow = style.GridAutoFlow;
+
 test {
     std.testing.refAllDecls(@This());
     _ = compute.flexbox.balance;

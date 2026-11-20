@@ -11,6 +11,7 @@ const geo = @import("geometry.zig");
 const Size = geo.Size;
 const Rect = geo.Rect;
 const Point = geo.Point;
+const Line = geo.Line;
 
 /// An opaque handle to a `calc()` expression owned by the caller. Resolved through the tree's
 /// optional `resolveCalcValue(handle, basis) f32` (Taffy's `LayoutPartialTree::resolve_calc_value`).
@@ -107,6 +108,64 @@ pub const Length = struct {
     }
     pub fn hasCalc(self: Length) bool {
         return self.tag == .calc or self.tag == .fit_content_calc;
+    }
+    /// A length, a percentage or a plain `calc()` (Taffy's `is_length_percentage_or_calc`).
+    pub fn isLengthPercentageOrCalc(self: Length) bool {
+        return self.tag == .length or self.tag == .percent or self.tag == .calc;
+    }
+    pub fn isMinContent(self: Length) bool {
+        return self.tag == .min_content;
+    }
+    pub fn isMaxContent(self: Length) bool {
+        return self.tag == .max_content;
+    }
+    pub fn isMinOrMaxContent(self: Length) bool {
+        return self.tag == .min_content or self.tag == .max_content;
+    }
+    pub fn isMaxOrFitContent(self: Length) bool {
+        return self.tag == .max_content or self.isFitContent();
+    }
+    pub fn isMaxContentAlike(self: Length) bool {
+        return self.tag == .auto or self.tag == .max_content or self.isFitContent();
+    }
+    /// Track functions: `auto`, or a percentage against an indefinite size.
+    pub fn behavesAsAuto(self: Length, parent_size: ?f32) bool {
+        return self.isAuto() or (parent_size == null and self.usesPercentage());
+    }
+    /// A length, or a percentage / calc against a definite size.
+    pub fn definiteValue(self: Length, parent_size: ?f32, c: Calc) ?f32 {
+        return switch (self.tag) {
+            .length => self.value,
+            .percent => if (parent_size) |p| self.value * p else null,
+            .calc => if (parent_size) |p| c.resolve(self.calc_handle, p) else null,
+            else => null,
+        };
+    }
+    pub fn hasDefiniteValue(self: Length, parent_size: ?f32) bool {
+        return switch (self.tag) {
+            .length => true,
+            .percent, .calc => parent_size != null,
+            else => false,
+        };
+    }
+    /// The argument of `fit-content(…)`.
+    pub fn fitContentLimit(self: Length, parent_size: ?f32, c: Calc) ?f32 {
+        return switch (self.tag) {
+            .fit_content_px => self.value,
+            .fit_content_percent => if (parent_size) |p| self.value * p else null,
+            .fit_content_calc => if (parent_size) |p| c.resolve(self.calc_handle, p) else null,
+            else => null,
+        };
+    }
+    pub fn definiteLimit(self: Length, parent_size: ?f32, c: Calc) ?f32 {
+        return switch (self.tag) {
+            .fit_content_px, .fit_content_percent, .fit_content_calc => self.fitContentLimit(parent_size, c),
+            else => self.definiteValue(parent_size, c),
+        };
+    }
+    /// The flex factor of an `fr` value (0 otherwise).
+    pub fn frValue(self: Length) f32 {
+        return if (self.tag == .fr) self.value else 0;
     }
     pub fn isLengthOrPercentage(self: Length) bool {
         return self.tag == .length or self.tag == .percent;
@@ -265,8 +324,7 @@ pub const Display = enum(u8) {
     block,
     flow_root,
     flex,
-    /// CSS grid. Grid layout is milestone M4; until then grid containers are laid out as
-    /// `flow-root` (see README "Divergences").
+    /// CSS grid (`compute/grid.zig`).
     grid,
     none,
 };
@@ -515,6 +573,113 @@ pub const FloatDirection = enum(u1) {
 
 pub const Clear = enum(u8) { left, right, both, none };
 
+// ---------------------------------------------------------------- Grid
+
+/// A track sizing function: `minmax(min, max)`. A single value `v` is `minmax(v, v)`, except
+/// that `fr` and `fit-content()` have an `auto` minimum (use `TrackSizingFunction.from`).
+pub const TrackSizingFunction = struct {
+    min: Length,
+    max: Length,
+
+    pub const auto: TrackSizingFunction = .{ .min = .auto, .max = .auto };
+    pub const min_content: TrackSizingFunction = .{ .min = .min_content, .max = .min_content };
+    pub const max_content: TrackSizingFunction = .{ .min = .max_content, .max = .max_content };
+    pub const zero: TrackSizingFunction = .{ .min = .zero, .max = .zero };
+
+    /// The track function for a single max-track value (Taffy's `From<MaxTrackSizingFunction>`).
+    pub fn from(max: Length) TrackSizingFunction {
+        const min: Length = if (max.isFr() or max.isFitContent()) .auto else max;
+        return .{ .min = min, .max = max };
+    }
+    pub fn px(v: f32) TrackSizingFunction {
+        return from(.px(v));
+    }
+    pub fn percent(f: f32) TrackSizingFunction {
+        return from(.percent(f));
+    }
+    pub fn fr(v: f32) TrackSizingFunction {
+        return from(.fr(v));
+    }
+    pub fn minmax(min: Length, max: Length) TrackSizingFunction {
+        return .{ .min = min, .max = max };
+    }
+    pub fn fitContentPx(v: f32) TrackSizingFunction {
+        return from(.fitContentPx(v));
+    }
+    pub fn fitContentPercent(f: f32) TrackSizingFunction {
+        return from(.fitContentPercent(f));
+    }
+    pub fn hasFixedComponent(self: TrackSizingFunction) bool {
+        return self.min.isLengthPercentageOrCalc() or self.max.isLengthPercentageOrCalc();
+    }
+};
+
+pub const RepetitionCount = union(enum) {
+    auto_fill,
+    auto_fit,
+    count: u16,
+};
+
+/// `repeat(count, tracks)`. `line_names` is empty or has `tracks.len + 1` groups.
+pub const GridTemplateRepetition = struct {
+    count: RepetitionCount,
+    tracks: []const TrackSizingFunction,
+    line_names: []const []const []const u8 = &.{},
+
+    pub fn trackCount(self: GridTemplateRepetition) u16 {
+        return @intCast(@min(self.tracks.len, std.math.maxInt(u16)));
+    }
+};
+
+pub const GridTemplateComponent = union(enum) {
+    single: TrackSizingFunction,
+    repeat: GridTemplateRepetition,
+
+    pub fn isAutoRepetition(self: GridTemplateComponent) bool {
+        return switch (self) {
+            .single => false,
+            .repeat => |r| r.count != .count,
+        };
+    }
+};
+
+pub const GridAutoFlow = enum(u8) {
+    row,
+    column,
+    row_dense,
+    column_dense,
+
+    pub fn isDense(self: GridAutoFlow) bool {
+        return self == .row_dense or self == .column_dense;
+    }
+    pub fn primaryAxis(self: GridAutoFlow) geo.AbsoluteAxis {
+        return if (self == .row or self == .row_dense) .horizontal else .vertical;
+    }
+};
+
+/// `grid-row-start` etc. Line numbers are 1-based, negative from the end; 0 is invalid (`auto`).
+pub const GridPlacement = union(enum) {
+    auto,
+    line: i16,
+    named_line: struct { name: []const u8, index: i16 = 0 },
+    span: u16,
+    named_span: struct { name: []const u8, count: u16 = 0 },
+};
+
+pub const GridTemplateArea = struct {
+    name: []const u8,
+    row_start: u16,
+    row_end: u16,
+    column_start: u16,
+    column_end: u16,
+};
+
+pub const GridTemplateAreas = struct {
+    areas: []const GridTemplateArea,
+    row_count: u16,
+    column_count: u16,
+};
+
 // ---------------------------------------------------------------- Style
 
 /// The layout style of a node (Taffy's `Style`). Defaults follow Taffy, not CSS: `display` is
@@ -563,7 +728,20 @@ pub const Style = struct {
     flex_grow: f32 = 0,
     flex_shrink: f32 = 1,
 
-    // Grid container and item properties are added with grid layout (M4).
+    // Grid container properties. Slices and names are borrowed: they must outlive the layout
+    // (and the detailed grid info a tree keeps, which refers to the line names).
+    grid_template_rows: []const GridTemplateComponent = &.{},
+    grid_template_columns: []const GridTemplateComponent = &.{},
+    grid_auto_rows: []const TrackSizingFunction = &.{},
+    grid_auto_columns: []const TrackSizingFunction = &.{},
+    grid_auto_flow: GridAutoFlow = .row,
+    grid_template_areas: ?GridTemplateAreas = null,
+    /// Line name groups, one per line (`tracks + 1` groups; a `repeat()` counts as one track).
+    grid_template_column_names: []const []const []const u8 = &.{},
+    grid_template_row_names: []const []const []const u8 = &.{},
+    // Grid item properties
+    grid_row: Line(GridPlacement) = .{ .start = .auto, .end = .auto },
+    grid_column: Line(GridPlacement) = .{ .start = .auto, .end = .auto },
 
     pub const default: Style = .{};
 
