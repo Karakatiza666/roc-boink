@@ -25,3 +25,29 @@ drag #steps 18 8 18 40
 expect model "order: [\"Review\", \"Ship\", \"Write\"]"
 screenshot "@SCREENS@/widgets-data.png"
 idle 1000
+# Widgets 3 (the More tab): window focus and appearance, the tree view, the range slider,
+# the toggle switch, `animate` and transitions, a resizable table; idle after it all.
+pick #tabs more
+window_focus false
+expect text #look "Light, scale 1, in the background"
+window_focus true
+expect text #look "Light, scale 1, focused"
+drag "#files tree_row" 8 9 8 9 @0
+drag "#files tree_row" 60 9 60 9 @2
+expect text #status "Opened src/ui"
+range #span 30 70
+expect text #status "Opened src/ui"
+expect model "lo: 30"
+expect model "hi: 70"
+toggle #wifi
+expect text #status "Wi-Fi off"
+hover #reveal
+click #reveal
+drag "#sizes th" -3 8 40 8 @0
+screenshot "@SCREENS@/widgets-more.png"
+idle 1000
+motion reduce
+expect text #look "Light, scale 1, reduced motion, focused"
+click #reveal
+click #reveal
+idle 500

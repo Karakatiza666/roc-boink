@@ -219,6 +219,15 @@ each: a Ctx item handler's item was lost: the list lens computes its list (a fil
 
 The lens of a `Dvui.each_any` (or a `Lift.each`, `Html.each`) filters or sorts, and an effectful item handler ran (`on_click_run`, `on_*_with`, or a task node in the row, which starts through one). **Fix:** use `Dvui.each` (it keeps every item write in place) with `Lens.filtered` ([COOKBOOK.md](COOKBOOK.md#components-with-lenses-focus-each-filtered-lists)); on the web, `Html.each_computed`. `each_any` is only for a list that is stored in a field. A positional setter does not crash there: it silently reorders the hidden items.
 
+### An image or font does not show
+
+```
+<image> src: no asset "logo" (add it with Desktop.add_assets! in init!)
+<window> font_face: no asset "brand" (add it with Desktop.add_assets! in init!)
+```
+
+The view names an asset that the app did not hand to the platform. Images and fonts are compiled into the app (`import "assets/logo.png" as logo_png : List(U8)`, `Asset.from_bytes("logo", logo_png)`); the host never reads them from disk. Call `Desktop.add_assets!([logo, ...])` in `init!` with every asset the view uses. `"..." is not a font` means the bytes of a `font_face` asset are not a TrueType/OpenType font.
+
 ### A task does not run, or its writes do not show
 
 - **Is its node mounted?** A `Dvui.task` inside a hidden `show`, an inactive `switch` branch or a removed item does not run. In a test, `expect tasks "name key"` (script) or `TestHost.tasks(h)` (expect) lists the mounted task nodes.
@@ -285,7 +294,10 @@ This repo pins one nightly. Use `tools/roc/roc` (`scripts/fetch-tools.sh` downlo
 
 - **`desktop-run needs DVUI: pass -Ddesktop`**: the window build needs `-Ddesktop`. `desktop-test` works without it (headless host).
 - **"failed to start filesystem watching" / `inotify_init1 failed`**: `roc run` (`roc file.roc`) watches source files, and your user's inotify instances are used up by other processes (editors, leftover `roc` runs). Use `roc build` and run the binary, or `zig build desktop-run`, which does not watch. Or close the processes that hold the instances (`ls -l /proc/*/fd 2>/dev/null | grep -c inotify`), or raise `fs.inotify.max_user_instances`.
-- **Wayland: the app aborts with `GLib-GIO-ERROR ... 'antialiasing'` (exit code 134)**: the libdecor GTK plugin crashes on some GNOME setups. Set `SHP_VIDEO=x11` (XWayland), or put a cairo-only libdecor plugin directory in `SHP_LIBDECOR_DIR` (or `libdecor/` next to the binary). `SHP_VIDEO=wayland` without the cairo plugin gives a window without a title bar on GNOME. The host keeps `SDL_VIDEO_DRIVER` and `LIBDECOR_PLUGIN_DIR` when you set them.
+- **Wayland: the title bar looks different from other apps.** On GNOME (and Weston) the compositor draws no title bars, so the host draws its own, in the app's theme. KDE, sway and other compositors that offer server-side decorations draw theirs. The log line (`SHP_CHECK=1`) says which: `video wayland (decorations: app|server|libdecor)`. `SHP_DECOR=app|server|libdecor|none` forces one; `SHP_VIDEO=x11` runs the app through XWayland, with the window manager's title bar.
+- **Wayland: no title bar at all**: the compositor offers server-side decorations but then asked the app to draw them itself. Set `SHP_DECOR=app`.
+- **Wayland with `SHP_DECOR=libdecor`: the app aborts with `GLib-GIO-ERROR ... 'antialiasing'` (exit code 134)**: GTK found GSettings schemas that do not match the system's GTK. The usual cause is a terminal of the VS Code snap: it exports its own `GSETTINGS_SCHEMA_DIR` and `XDG_DATA_DIRS`. Any GTK 3 app started from there aborts the same way. The host restores the variables the snap saved (`*_VSCODE_SNAP_ORIG`) before it loads libdecor. If you still see the error, unset `GSETTINGS_SCHEMA_DIR` and check `XDG_DATA_DIRS`, or don't set `SHP_DECOR`.
+- **Wayland: the window cannot be maximized by a double click on the title bar**: the host's title bar cannot detect it (SDL turns the press into a window move). Use the maximize button, or right-click the bar for the compositor's window menu.
 - **HTTPS to a self-signed server**: `SHP_CA_FILE=cert.pem` adds a PEM file to the system CA bundle (a relative path is taken from the working directory at the start). A file that cannot be read prints `[host] SHP_CA_FILE=...: cannot read ...` at the start, and TLS connections then fail with `CertificateBundleLoadFailure`.
 - **`File.pick_open!` gives `FileIo("no file chooser ...")`**: in a window the chooser is the desktop portal (or `zenity` when there is no portal); install `xdg-desktop-portal` and a backend (GTK, GNOME or KDE), or `zenity`. Headless (`--shp-run`, tests) there is no chooser: set `SHP_CHOOSER=/a/path` (or `dismiss`).
 - **`Desktop.open!` or `notify!` gives `OpenFailed`**: they run `xdg-open` and `notify-send` (`xdg-utils`, `libnotify-bin`). `OpenFailed("exit code N")` is the program's exit code.

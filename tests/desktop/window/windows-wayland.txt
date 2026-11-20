@@ -1,0 +1,39 @@
+# Wayland decorations drawn by the host (decor.zig; run.sh runs it with SHP_DECOR=app
+# when a Wayland display is there): the title bar of the main window and of a child OS
+# window, in the window's theme (light, dark); SDL's hit test (the bar drags, the edges
+# resize, the buttons are the app's); maximize and restore; the bar's close goes through
+# on_close (the child's unmounts it, the main one's counts); minimize last.
+expect decor app
+expect windows 1
+scheme light
+screenshot "@SCREENS@/decor-light.png"
+scheme dark
+screenshot "@SCREENS@/decor-dark.png"
+scheme light
+expect hit 100 12 draggable
+expect hit 100 200 normal
+expect hit -18 18 normal
+expect hit -2 -2 resize_bottom_right
+expect hit 1 150 resize_left
+expect hit 150 1 resize_top
+click #open_prefs
+until 3000 expect windows 2
+screenshot "@SCREENS@/decor-child.png" #prefs
+expect hit 60 12 draggable #prefs
+expect hit -2 100 resize_right #prefs
+decor close #prefs
+until 3000 expect windows 1
+expect model "prefs_closes: 1"
+decor maximize
+until 3000 expect maximized true
+expect hit -2 -2 normal
+expect hit 100 1 draggable
+screenshot "@SCREENS@/decor-maximized.png"
+decor maximize
+until 3000 expect maximized false
+decor close
+until 3000 expect text #closes "closes: 1"
+expect windows 1
+decor minimize
+wait 300
+click #quit

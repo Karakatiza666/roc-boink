@@ -27,8 +27,8 @@
 //!   is `addTextClick` (a `click` record of the link node; tag `n<link>` over its run
 //!   when it fits on one line).
 //! - **radio_group** (`radio` per `option`, tag `n<option>`, a `change` record with
-//!   the key), **progress** (`dvui.progress`), **image** (`dvui.image` of the file,
-//!   read once into a host cache), **icon** (DVUI's entypo set by name).
+//!   the key), **progress** (`dvui.progress`), **image** (`dvui.image` of an embedded
+//!   asset: `src` names bytes the app added with `Desktop.add_assets!`, `assets.zig`), **icon** (DVUI's entypo set by name).
 //! - **select**: DVUI's dropdown with every choice tagged `n<select>o<k>` (the test
 //!   drivers click a choice); **slider**: its content rect is kept for the drivers'
 //!   drags.
@@ -43,6 +43,9 @@ const props = @import("props.zig");
 const walk_mod = @import("walk.zig");
 const cull = @import("cull.zig");
 const windows_mod = @import("windows.zig");
+const assets = @import("assets.zig");
+/// Widgets 3: enter animations (`transition` on dialog and expander), table columns.
+const widgets3 = @import("widgets3.zig");
 
 const Walker = walk_mod.Walker;
 const Ctx = walk_mod.Ctx;
@@ -64,8 +67,8 @@ pub const State = struct {
     open: std.AutoHashMapUnmanaged(u32, Slot(bool)) = .empty,
     /// Split ratios by node.
     ratio: std.AutoHashMapUnmanaged(u32, Slot(f32)) = .empty,
-    /// Image files by path (gpa); null: could not be read (reported once).
-    images: std.StringHashMapUnmanaged(?[]u8) = .empty,
+    /// Image asset names reported missing (gpa keys; reported once each).
+    images: std.StringHashMapUnmanaged(void) = .empty,
     /// Sliders' widget data of the last walk (frame arena), for the test drivers.
     sliders: std.AutoHashMapUnmanaged(u32, *dvui.WidgetData) = .empty,
     /// Culled scrolls and lists.
@@ -77,10 +80,7 @@ pub const State = struct {
         s.open.deinit(gpa);
         s.ratio.deinit(gpa);
         var it = s.images.iterator();
-        while (it.next()) |e| {
-            gpa.free(e.key_ptr.*);
-            if (e.value_ptr.*) |b| gpa.free(b);
-        }
+        while (it.next()) |e| gpa.free(e.key_ptr.*);
         s.images.deinit(gpa);
         s.sliders.deinit(gpa);
         s.cull.deinit(gpa);
@@ -200,7 +200,9 @@ fn dialog(w: *Walker, h: u32, ctx: Ctx) void {
     var fw = dvui.floatingWindow(@src(), .{ .modal = true, .resize = .none }, o);
     var cc = Walker.childCtx(n, ctx, .vertical, null);
     cc.margin = .{};
+    const enter = widgets3.enterBegin(w, h, .alpha);
     w.walkSeq(h, cc);
+    widgets3.enterEnd(enter);
     const rect = fw.data().borderRectScale().r;
     const id = fw.data().id;
     var dismiss = false;
@@ -340,9 +342,11 @@ fn expander(w: *Walker, h: u32, ctx: Ctx) void {
     }
     if (open) {
         var body: dvui.BoxWidget = undefined;
+        const enter = widgets3.enterBegin(w, h, .vertical);
         body.init(@src(), .{ .dir = .vertical }, .{ .id_extra = h, .expand = .horizontal, .margin = .{}, .padding = .{ .x = 20 } });
         w.walkSeq(h, Walker.childCtx(n, ctx, .vertical, null));
         body.deinit();
+        widgets3.enterEnd(enter);
     } else clearChildren(w, h);
     outer.deinit();
 }
@@ -513,9 +517,13 @@ fn radioGroup(w: *Walker, h: u32, ctx: Ctx) void {
     const n = w.tree.node(h);
     n.flags.value_dirty = false;
     var b: dvui.BoxWidget = undefined;
-    b.init(@src(), .{ .dir = .vertical }, w.options(h, ctx));
+    var bo = w.options(h, ctx);
+    // The accessible name goes to the radio group inside (the box has no role).
+    const label = bo.label;
+    bo.label = null;
+    b.init(@src(), .{ .dir = .vertical }, bo);
     b.drawBackground();
-    var g = dvui.radioGroup(@src(), .{}, .{ .id_extra = h });
+    var g = dvui.radioGroup(@src(), .{}, .{ .id_extra = h, .label = label });
     const font = Walker.fontOf(&n.style, ctx);
     const fg = Walker.resolve(n.style.fg, ctx.tokens) orelse ctx.fg;
     var k: usize = 0;
@@ -551,13 +559,15 @@ fn progress(w: *Walker, h: u32, ctx: Ctx) void {
     dvui.progress(@src(), .{ .percent = n.style.fraction, .color = col }, o);
 }
 
-/// The bytes of an image file, read once (a check line when it cannot be read).
-fn imageBytes(w: *Walker, path: []const u8) ?[]u8 {
-    if (w.wid.images.get(path)) |b| return b;
-    const bytes = readFile(w.gpa, path);
-    if (bytes == null) w.tree.check("<image> src: cannot read \"{s}\"", .{path});
-    w.wid.images.put(w.gpa, w.gpa.dupe(u8, path) catch oom(), bytes) catch oom();
-    return bytes;
+/// The bytes of image asset `name` (`Desktop.add_assets!`); a check line, once per
+/// name, when the app did not add it.
+pub fn imageBytes(w: *Walker, name: []const u8) ?[]const u8 {
+    if (assets.get(name)) |b| return b;
+    if (!w.wid.images.contains(name)) {
+        w.tree.check("<image> src: no asset \"{s}\" (add it with Desktop.add_assets! in init!)", .{name});
+        w.wid.images.put(w.gpa, w.gpa.dupe(u8, name) catch oom(), {}) catch oom();
+    }
+    return null;
 }
 
 fn image(w: *Walker, h: u32, ctx: Ctx) void {
@@ -1109,7 +1119,8 @@ fn table(w: *Walker, h: u32, ctx: Ctx) void {
     const c = colsOf(w, h);
     // The rows' scroll bar takes some width: the header and the rows use the same.
     const avail = @max(0, b.data().contentRect().w - 12);
-    layoutCols(w, c, n.style.col_sizes, 1, avail, n.style.gap);
+    // Widgets 3: dragged column widths (host or model) as `Px` sizes.
+    layoutCols(w, c, widgets3.tableSizes(w, h, n.style.col_sizes), 1, avail, n.style.gap);
     var cc = Walker.childCtx(n, ctx, .vertical, null);
     cc.table = h;
     var ch = n.first;
@@ -1144,12 +1155,18 @@ fn tableHead(w: *Walker, h: u32, ctx: Ctx) void {
         const wd = if (k < c.widths.items.len) c.widths.items[k] else 0;
         const title = w.joined(ch);
         clearTree(w, ch);
+        // Widgets 3: a resizable table's cell is a box (tag `n<th>`) of the button and
+        // a 6 px drag handle at its right.
+        const rz = widgets3.resizable(w, ctx.table);
+        var cellbox: dvui.BoxWidget = undefined;
+        if (rz) cellbox.init(@src(), .{ .dir = .horizontal }, .{ .name = "HeadCell", .tag = tagName(w, ch), .id_extra = ch, .margin = gapX(k, tnode.style.gap), .padding = .{}, .min_size_content = .{ .w = wd }, .max_size_content = .{ .w = wd, .h = dvui.max_float_safe } });
+        const bw_w = if (rz) @max(0, wd - 8 - 6) else @max(0, wd - 8);
         var bo: dvui.Options = .{
-            .tag = tagName(w, ch),
+            .tag = if (rz) null else tagName(w, ch),
             .id_extra = ch,
-            .margin = gapX(k, tnode.style.gap),
-            .min_size_content = .{ .w = @max(0, wd - 8) },
-            .max_size_content = .{ .w = @max(0, wd - 8), .h = dvui.max_float_safe },
+            .margin = if (rz) .{} else gapX(k, tnode.style.gap),
+            .min_size_content = .{ .w = bw_w },
+            .max_size_content = .{ .w = bw_w, .h = dvui.max_float_safe },
             .padding = .{ .x = 4, .y = 2, .w = 4, .h = 2 },
             .corners = .all(0),
         };
@@ -1160,15 +1177,19 @@ fn tableHead(w: *Walker, h: u32, ctx: Ctx) void {
         bw.drawBackground();
         const arrow: []const u8 = if (c.sort_col == k) (if (c.sort_desc) " \u{25BC}" else " \u{25B2}") else "";
         const hfont = (ctx.font orelse dvui.Font.theme(.body)).withWeight(.bold);
-        dvui.label(@src(), "{s}{s}", .{ title, arrow }, .{ .id_extra = ch, .margin = .{}, .padding = .{}, .font = hfont });
+        dvui.label(@src(), "{s}{s}", .{ title, arrow }, .{ .id_extra = ch, .margin = .{}, .padding = .{}, .font = hfont, .gravity_x = widgets3.colAlign(w, ctx.table, k) });
         // A `Fit` column is at least as wide as its title with a sort arrow (the
         // width does not jump on a sort), padding included.
         if (k < c.cur.items.len) {
-            const tw = hfont.textSize(title).w + hfont.textSize(" \u{25BC}").w + 8;
+            const tw = hfont.textSize(title).w + hfont.textSize(" \u{25BC}").w + 8 + @as(f32, if (rz) 6 else 0);
             c.cur.items[k] = @max(c.cur.items[k], tw);
         }
         const clicked = bw.clicked();
         bw.deinit();
+        if (rz) {
+            widgets3.colHandle(w, ctx.table, k, wd);
+            cellbox.deinit();
+        }
         if (clicked) {
             c.sort_desc = c.sort_col == k and !c.sort_desc;
             c.sort_col = k;
@@ -1197,7 +1218,7 @@ fn tableRow(w: *Walker, h: u32, ctx: Ctx) void {
             w.walkNode(ch, cc);
             continue;
         }
-        cell(w, c, k, ch, cc, gapX(k, tnode.style.gap), null, k);
+        cell(w, c, k, ch, cc, gapX(k, tnode.style.gap), widgets3.colAlign(w, ctx.table, k), k);
         k += 1;
     }
     row.deinit();
@@ -1565,33 +1586,6 @@ fn imageFit(bytes: []const u8, path: []const u8, fit: props.Fit, o: dvui.Options
             _ = dvui.image(@src(), .{ .source = src, .shrink = .both, .uv = uv }, o);
         },
     }
-}
-
-// ---------------------------------------------------------------- files
-
-fn readFile(gpa: Allocator, path: []const u8) ?[]u8 {
-    const linux = std.os.linux;
-    const z = gpa.dupeSentinel(u8, path, 0) catch return null;
-    defer gpa.free(z);
-    const rc = linux.open(z, .{ .ACCMODE = .RDONLY }, 0);
-    if (@as(isize, @bitCast(rc)) < 0) return null;
-    const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
-    var buf: std.ArrayList(u8) = .empty;
-    var chunk: [16384]u8 = undefined;
-    while (true) {
-        const n = linux.read(fd, &chunk, chunk.len);
-        if (@as(isize, @bitCast(n)) < 0) {
-            buf.deinit(gpa);
-            return null;
-        }
-        if (n == 0) break;
-        buf.appendSlice(gpa, chunk[0..n]) catch {
-            buf.deinit(gpa);
-            return null;
-        };
-    }
-    return buf.toOwnedSlice(gpa) catch null;
 }
 
 test "shortcut specs" {

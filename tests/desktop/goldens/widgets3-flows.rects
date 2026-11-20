@@ -1,0 +1,32 @@
+n1 window 0.0 0.0 640.0 480.0
+n2 column 0.0 0.0 640.0 480.0
+n3 row 8.0 8.0 317.0 28.0
+n4 button#go_subs 8.0 8.0 44.0 28.0
+n5 text "subs" 14.0 14.0 32.0 16.0
+n6 button#go_motion 56.0 8.0 59.0 28.0
+n7 text "motion" 62.0 14.0 47.0 16.0
+n8 button#go_tree 119.0 8.0 39.0 28.0
+n9 text "tree" 125.0 14.0 27.0 16.0
+n10 button#go_pickers 162.0 8.0 62.0 28.0
+n11 text "pickers" 168.0 14.0 50.0 16.0
+n12 button#go_flows 228.0 8.0 47.0 28.0
+n13 text "flows" 234.0 14.0 35.0 16.0
+n14 button#go_table 279.0 8.0 46.0 28.0
+n15 text "table" 285.0 14.0 34.0 16.0
+n972 column#flows 8.0 42.0 300.0 135.8
+n973 flow#fend 8.0 42.0 300.0 24.0
+n974 label 184.0 42.0 60.0 24.0
+n976 label 248.0 42.0 60.0 24.0
+n978 flow#fbetween 8.0 69.9 300.0 24.0
+n979 label 8.0 69.9 60.0 24.0
+n981 label 128.0 69.9 60.0 24.0
+n983 label 248.0 69.9 60.0 24.0
+n985 flow#fevenly 8.0 97.9 300.0 24.0
+n986 label 66.7 97.9 60.0 24.0
+n988 label 189.3 97.9 60.0 24.0
+n990 flow#fwrap 8.0 125.9 300.0 51.9
+n991 label 8.0 125.9 60.0 24.0
+n993 label 88.0 125.9 60.0 24.0
+n995 label 168.0 125.9 60.0 24.0
+n997 label 248.0 125.9 60.0 24.0
+n999 label 8.0 153.8 60.0 24.0

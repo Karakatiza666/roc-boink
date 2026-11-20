@@ -5,6 +5,9 @@ app [Model, init!, view] {
 }
 
 import dvui.Dvui
+import dvui.Asset
+import pf.Desktop
+import "../../../examples/desktop/assets/dot.png" as dot_png : List(U8)
 import core.View
 import core.Ctx
 
@@ -15,7 +18,14 @@ import core.Ctx
 Model : { log : Str, color : Str, choice : Str, level : F64, name : Str, saved : I64, keys : I64, hovered : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { log: "", color: "r", choice: "x", level: 10, name: "", saved: 0, keys: 0, hovered: Bool.False }
+init! = |_args, _ctx| {
+	Desktop.add_assets!([dot])
+	{ log: "", color: "r", choice: "x", level: 10, name: "", saved: 0, keys: 0, hovered: Bool.False }
+}
+
+# An image compiled into the app (an embedded asset; the host never reads a file).
+dot : Asset
+dot = Asset.from_bytes("dot", dot_png)
 
 view : View(Model)
 view =
@@ -49,16 +59,19 @@ view =
 						[
 							Dvui.icon(Check, [Dvui.id("ic")]),
 							Dvui.icon(AddUser, [Dvui.id("ic2"), Dvui.height(Px(24))]),
-							Dvui.image("examples/desktop/assets/dot.png", [Dvui.id("img")]),
+							Dvui.image(dot, [Dvui.id("img")]),
 						],
 					),
-					Dvui.text_input([Dvui.id("name"), Dvui.value_of(|m| m.name), Dvui.on_input(|v, m| { ..m, name: v }), Dvui.on_focus(|b, m| { ..m, log: if b "focus in" else "focus out" })]),
-					Dvui.button([Dvui.id("hb"), Dvui.on_hover(|b, m| { ..m, hovered: b }), Dvui.on_focus(|b, m| { ..m, log: if b "hb focus" else "hb blur" })], [Dvui.text("Hover")]),
+					Dvui.text_input([Dvui.id("name"), Dvui.value_of(|m| m.name), Dvui.on_input(|v, m| { ..m, name: v }), Dvui.on_focus(|b, m| { ..m, log: if (b) "focus in" else "focus out" })]),
+					Dvui.button([Dvui.id("hb"), Dvui.on_hover(|b, m| { ..m, hovered: b }), Dvui.on_focus(|b, m| { ..m, log: if (b) "hb focus" else "hb blur" })], [Dvui.text("Hover")]),
 					Dvui.label([Dvui.id("log")], [Dvui.text_of(|m| m.log)]),
-					Dvui.label([Dvui.id("counts")], [Dvui.text_of(|m| "saved ${m.saved.to_str()} keys ${m.keys.to_str()} hovered ${if m.hovered "yes" else "no"}")]),
+					Dvui.label([Dvui.id("counts")], [Dvui.text_of(|m| "saved ${m.saved.to_str()} keys ${m.keys.to_str()} hovered ${if (m.hovered) "yes" else "no"}")]),
 					Dvui.shortcut([Ctrl], S, |m| { ..m, saved: m.saved + 1 }),
 					Dvui.shortcut([], F5, |m| { ..m, log: "f5" }),
 					Dvui.on_key_down(|e, m| { ..m, keys: m.keys + 1, log: "key ${e.key}" }),
+					# An asset the app never added: a check line and a spacer (last: the
+					# handles of the rects golden stay).
+					Dvui.show(|m| m.name == "missing", Dvui.image(Asset.from_bytes("nowhere", []), [Dvui.id("noimg")])),
 				],
 			),
 		],

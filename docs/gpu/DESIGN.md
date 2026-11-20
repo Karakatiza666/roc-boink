@@ -1167,8 +1167,9 @@ the initial size only; `persist_window_geometry = false`. Close: with `on_close`
 the model decide; main window without it, exit (R17); child window without it, stays open and the check
 host reports it. Each window has its own `dvui.Theme` built from its `theme` tokens (`surface`, `text`,
 `border`, `primary`, `control`, `control_text`, `danger`, `focus`, `selection`); `font_face` loads a file
-once with `dvui.addFont`. Wayland: the host sets `LIBDECOR_PLUGIN_DIR` to a bundled cairo plugin (the
-libdecor-gtk plugin aborts on some GNOME setups); `SDL_VIDEO_DRIVER=x11` is the documented fallback.
+once with `dvui.addFont`. Wayland decorations: the compositor's (xdg-decoration) where it offers them, else
+the host draws a title bar and frame in DVUI (`decor.zig`); libdecor only when asked for (Implementation
+notes, "Desktop: Wayland decorations").
 
 ### 6.14 Checks (debug builds)
 
@@ -2540,6 +2541,8 @@ nothing filed yet). Numbers are that file's.
   there is one; else X11 through XWayland when `DISPLAY` is set; else Wayland with
   `SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0`. `SHP_VIDEO=x11|wayland` forces one; `SHP_VIDEO=wayland`
   without a cairo plugin gives an undecorated window on GNOME (no xdg-decoration there).
+  (Superseded: "Desktop: Wayland decorations" below. The abort came from the VS Code snap's
+  environment, not from GNOME; Wayland is now the default, with decorations on GNOME.)
 - **Scripted input** (`<app> --input FILE [args]`, implies `SHP_CHECK=1`): the loop runs the
   file's lines between real frames. Events go in through DVUI's event API (the path the SDL
   backend's events take) at the center of the node's tag rect from the last frame; an event
@@ -3770,3 +3773,338 @@ The desktop engine was a fork of the block host's (phase 7). Now both hosts buil
   including `e2e-shp` and every desktop suite; `fmt` stays advisory, as before. Results are in
   `.tmp/engine-x/ci.tsv`. The shared engine's unit tests are 29: HTML compiler 13, tree compiler 6,
   keyed 6, LIS 4.
+
+### Desktop: embedded assets, accessibility
+
+The user's two requests: an app's images and fonts come from bytes compiled into it (the
+platform does not load UI assets from the file system), and accessibility through AccessKit.
+
+- **Asset type.** `packages/dvui/Asset.roc`: `Asset :: { name : Str, bytes : List(U8) }` with
+  `from_bytes`, `name`, `bytes`; `is_eq` compares names (a name is the identity) and
+  `to_inspect` prints the name and size, not the bytes (a model may hold an asset, and test
+  scripts' `expect model` reads `Str.inspect`). The bytes come from Roc's compile-time file
+  import, `import "assets/logo.png" as logo_png : List(U8)` (checked with tools/roc/roc; a path
+  may leave the app's folder).
+- **How bytes reach the host: a hosted registration, not the view.** Holes and attributes are
+  strings, and binary data would need base64 in the view (built and lowered at every start, the
+  bytes copied into template strings). Instead the app hands its assets to the platform once:
+  `pf.Desktop.add_assets!(List(a)) where [a.name : a -> Str, a.bytes : a -> List(U8)]` calls
+  `Host.call!` kind 48 per asset (`text` the name, `body` the bytes). The host copies the bytes
+  once into `platforms/desktop/host/assets.zig` (a name -> bytes table, main thread). Kind 48 is
+  handled before the scheduler checks, so it works in `init!` (no task yet), in a task, and in
+  every host mode (record, simulation, real). The view carries only the name:
+  `Dvui.image(asset, props)` is `<image src=NAME>`, `font_face(family, asset)` is
+  `font_face="FAMILY\tNAME[\tVARIANT]"`. The where clause keeps the platform from depending on
+  `packages/dvui` (no third package in the platform header; the release script needs no new
+  rewrite). Considered and not taken: a `requires` field (`assets : List(Asset)`), which every
+  one of the 56 desktop apps would have to define, also the ones without images; assets in
+  `init!`'s return (changes the app contract); base64 attributes (the cost above).
+- **Host.** `widgets.imageBytes(w, name)` (now `pub`) looks the name up in the table; a missing
+  name is one check line per name ("no asset ... add it with Desktop.add_assets! in init!") and
+  a spacer. Fonts: `windows.loadFace` copies the asset into the window's font database (DVUI
+  frees its copy with the window). Deleted: `widgets.readFile`, `windows.readPath`/`readFont`
+  (the working-directory and next-to-the-executable lookups). An asset added again replaces the
+  bytes (new address: DVUI's texture cache, keyed by pointer and length, makes a new texture).
+  A font_face that failed (asset not added yet) is not retried in that window.
+- **Model-dependent images (`image_of`, another agent's item).** Use the same table: the hole
+  returns an asset's name (`|m| m.photo.name()`, or `Asset` values in the model, compared by
+  name), and a task that downloads a picture adds it with `Desktop.add_assets!` (or `Host.call!`
+  kind 48) before writing the name into the model; `widgets.imageBytes` is the lookup.
+- **Migrations.** `examples/desktop/widgets.roc`, `tests/desktop/apps/{controls,extras}.roc`
+  (`examples/desktop/assets/dot.png`), `tests/desktop/apps/{layout,windows}.roc` (DVUI's Hack
+  fonts, imported from `zig-pkg/dvui-<hash>/src/fonts/hack/`: these test apps build only with
+  `-Ddesktop`, which fetches DVUI there; a DVUI bump changes the path, a compile error that names
+  it). The test steps no longer run those apps in DVUI's `src/fonts` (desktop-test-dvui) and the
+  window runs of `windows` and `widgets` run from `/` (`tests/desktop/window/run.sh`, whose
+  FONTS argument is gone). `scripts/package-desktop.sh app` ships no `assets/` folder; the SDK
+  still carries `examples/assets/` (source for the examples' imports, not read at run time). The
+  release smoke builds `widgets` from the SDK, moves `examples/assets` away and runs it from `/`
+  in a window: no check line, and dot.png's orange is in the screenshot.
+- **AccessKit.** `-Daccesskit` (default true; `accessKitOn` in build.zig, read by the window
+  host and `desktop-release`) builds DVUI with `.accesskit = .static`. DVUI's module links
+  AccessKit's prebuilt `libaccesskit.a` (accesskit-c 0.23.0, DVUI's lazy dependency), but our
+  host is a static library, so the final link adds it (`accessKitLib`) with `-lunwind` (Zig's
+  libunwind: AccessKit is Rust). DVUI does the rest: the SDL3 backend opens the window hidden and
+  shows it after the adapter is made in the first `Window.begin`; the adapter is dormant until an
+  assistive technology is announced on the a11y bus, then DVUI builds the tree each frame. The
+  DVUI testing backend never has AccessKit, so `desktop-test-dvui` is unchanged.
+- **Our widgets over AT-SPI** (`tests/desktop/a11y/atspi.py` against `tests/desktop/apps/a11y.roc`,
+  run from `/`): frame named by the window title (new: `st.win.wd.options.label` in `loop.zig`,
+  the child OS windows' in `windows.zig`), push buttons named by their text or `a11y` (an
+  icon-only button), entry with its text and `focused` (autofocus), check box `checked`, slider
+  (value 0.4: DVUI reports the fraction 0..1, not the app's 0..100; setting a value through AT-SPI
+  goes through DVUI's text event, so the fraction scale stays), radio buttons in a panel named by
+  the group's `a11y` (new: the name moved from our outer box, which has no role, to DVUI's radio
+  group), combo box (`select`) named by `a11y` with the selected option as its child label, image
+  named by `a11y`, page tab list with page tabs (`selected`), modal dialog named by `a11y`
+  (`modal`, `focused`). Actions: Save and then the dialog's OK pressed through AT-SPI's Action
+  interface reach the app (AccessKit's click becomes a DVUI pointer press and release). The
+  script turns on `org.a11y.Status.IsEnabled` for the run when it was off and restores it; it
+  exits 77 (a skip) without a session bus, display, a11y bus or python3-gi Atspi.
+  Not done: the tab content is not wrapped in a `tab_panel` node (it would add a box to the
+  layout goldens); a `table` is DVUI's grid (roles `grid`, `row`, `grid_cell`), not checked here;
+  lists (`each`) are plain groups.
+- **Size.** counter, window host, stripped: 9,635,264 B without AccessKit, 11,507,144 B with it
+  (+1,871,880 B, +19 %); no new shared library (`NEEDED` stays libm, libc, ld-linux). In the SDK,
+  `libaccesskit.a` is 44 MB as shipped by accesskit-c and 7.6 MB after `strip --strip-debug`
+  (1.6 MB gzipped); the script strips it, and Zig's `libunwind.a` (`strip_archive`: the smoke's
+  no-debug-info check caught 37 KB of it). SDK archive 6.0 MB -> 7.6 MB; a path-B counter 12 MB.
+- **Tests** (run in an isolated worktree of HEAD 0cc1a02 plus this change only, since other agents
+  were editing the same host files): `roc test packages/dvui` (105), `tests/desktop/check.sh`
+  (16 examples check and build, typing cases), `desktop-test-dvui -Ddesktop` (all 30 runs; the
+  Hack goldens unchanged; new in `controls.txt`: an image of an asset never added gives exactly
+  its check line), `desktop-test-window -Ddesktop` (all runs, `windows` and `widgets` from `/`,
+  and the AT-SPI check), `desktop-release-smoke -Ddesktop` (all passed: path-B builds link
+  AccessKit, `widgets` from `/` without `examples/assets` shows dot.png: 160 pixels of its
+  orange), `zig test platforms/desktop/host/assets.zig`.
+
+### Desktop: Wayland decorations
+
+The request: release apps get proper window decorations on GNOME Wayland, without system libdecor
+plugin requirements beyond what is reasonable. Before this, the host ran on X11 through XWayland on
+GNOME, because the libdecor GTK plugin aborted and no cairo plugin was available (Phase 14, "Video").
+
+**Diagnosis of the GTK plugin abort (option b).** The abort is not caused by our process (no thread,
+fiber or sigaltstack problem). The agents' shells and the tests run from VS Code's snap, which exports
+`GSETTINGS_SCHEMA_DIR=$HOME/snap/code/<rev>/.local/share/glib-2.0/schemas` and puts the snap's own
+`share` directories first in `XDG_DATA_DIRS`. Those GSettings schemas are older than the system's GTK
+3.24.52 (Ubuntu 26.04, GNOME 50). Their `org.gnome.desktop.interface` has no `font-antialiasing`, so
+GTK falls back to `org.gnome.settings-daemon.plugins.xsettings antialiasing`. gnome-settings-daemon 50
+removed that key, and `g_settings_get_enum` aborts. Evidence: `python3 -c 'gi ... Gtk.Settings.get_default()'`
+aborts with the same `GLib-GIO-ERROR` from that shell. With `GSETTINGS_SCHEMA_DIR` unset and
+`XDG_DATA_DIRS` set back to `$XDG_DATA_DIRS_VSCODE_SNAP_ORIG`, both the Python check and the counter
+with the system's `libdecor-gtk.so` run (the counter shows GTK's title bar until its timeout). A user who
+starts the app from the desktop or from a normal terminal never hits this.
+
+**Options.**
+
+| Option | For | Against |
+|---|---|---|
+| (a) Ship libdecor and its cairo plugin | Works with any compositor that has no xdg-decoration | libdecor-0.so plus the plugin, linked against cairo, pango, glib and fontconfig. Either we vendor them (megabytes, a large C build) or we take them as system libraries at run time and fetch their headers at build time. The cairo plugin looks foreign on GNOME and does not follow the app's theme |
+| (b) Fix the GTK plugin abort, use the system's plugin | Native GNOME look | Needs `libdecor-0-0` and `libdecor-0-plugin-1-gtk` on the user's system, which a minimal GNOME install may lack. Loads GTK 3 into the process. Follows the GTK theme, not the app's (an app with its own light or dark theme gets a mismatched bar). The snap environment must be repaired first |
+| (c) Draw the decorations in DVUI | No dependency. One look on every system. The bar uses the window's own theme, light or dark, and follows `theme_auto`. Child OS windows get it for free. SDL3 has everything for move and resize (`SDL_SetWindowHitTest` turns into `xdg_toplevel.move` and `resize`; `SDL_ShowWindowSystemMenu`; minimize, maximize) | Our code (about 450 lines). No drop shadow, and resizing happens on a 5 px band inside the window, because SDL gives no way to set `xdg_surface.set_window_geometry` for an invisible margin. Double-click to maximize is impossible: SDL swallows the press that starts a move |
+| (d) xdg-decoration (server side) first | The compositor's own decorations on KDE, wlroots compositors, Hyprland and COSMIC, with no code | GNOME and Weston do not offer it, so it needs one of (a) to (c) as the fallback |
+
+**Choice: (d), falling back to (c). (b) stays available on request, with the snap environment repaired.**
+SDL already implements (d) when libdecor is not loaded. DVUI's `initSDL` sets
+`SDL_VIDEO_WAYLAND_PREFER_LIBDECOR=1`, which would make libdecor draw even over a compositor that
+offers server-side decorations. So the host sets `SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0` unless libdecor
+is asked for. (c) is the only option that meets "no system plugin" and "the theme follows the app".
+
+**Implementation (`platforms/desktop/host/decor.zig`, new).**
+- `chooseVideo` (called by `loop.zig` before SDL starts, replacing the old video selection):
+  - Driver: a user's `SDL_VIDEO_DRIVER` is kept. `SHP_VIDEO=x11|wayland` picks one. Otherwise
+    Wayland when `WAYLAND_DISPLAY` is set, else X11. XWayland is no longer the default on GNOME.
+  - Decorations on Wayland, in this order:
+    1. `SHP_DECOR=none|app` when set.
+    2. libdecor when asked for (`SHP_DECOR=libdecor`, `LIBDECOR_PLUGIN_DIR` set, or a plugin
+       directory in `SHP_LIBDECOR_DIR` or `libdecor/` next to the binary, as before). In this mode
+       the host first restores every `NAME` that has a `NAME_VSCODE_SNAP_ORIG` (empty means unset).
+    3. `SHP_DECOR=server`.
+    4. Otherwise a probe: one short connection of its own (libwayland-client loaded with `dlopen`,
+       as SDL loads it; `wl_display.get_registry` through `wl_proxy_marshal_array_flags`; one
+       roundtrip) looks for `zxdg_decoration_manager_v1`. If it is there, `server`; if not, `app`.
+       If there is no connection at all and `DISPLAY` is set, X11.
+  - The log line says what was picked, e.g. `video wayland (decorations: app, no xdg-decoration)`.
+- `app` mode:
+  - `walk.zig`'s `.window` branch calls `decor.begin(h, title)` and `decor.end` around the window
+    node's content. Every OS window passes there (main and child), so child windows are decorated
+    with no extra code.
+  - `begin` opens a vertical box over the window with a 1 px frame, then an overlay bar, `BAR_H` =
+    36 logical px. The title is bold and centered, ellipsizes, and dims when the window is not
+    focused. Three round 24 px buttons sit on the right, drawn with `Path` strokes and filled with
+    the theme's `control` colors: minimize, maximize or restore, close. Each button has a DVUI tag
+    `decor_<button>`, an accessible label, and `tab_index = 0` (not a Tab stop).
+  - The bar uses the window's current DVUI theme: the main window's tokens, or the child window's
+    own theme in `windows.walkChild`.
+  - When maximized, the frame and the resize band go away. In fullscreen there is no bar.
+- Hit test:
+  - Each decorated SDL window gets a slot (window id, bar height, left edge of the buttons, in
+    logical px) and `SDL_SetWindowHitTest`. The window is also made borderless
+    (`SDL_SetWindowBordered(false)`). That is a no-op on GNOME, but over an xdg-decoration
+    compositor SDL then asks for client-side mode, and on X11 the window manager's frame goes.
+  - `decor.hit` is pure (unit `test hit`): a 5 px resize band with 15 px corners (not when
+    maximized, fullscreen or not resizable), `draggable` over the bar left of the buttons, else
+    `normal`.
+  - A right click on the bar opens `SDL_ShowWindowSystemMenu`.
+- Close sends `SDL_EVENT_WINDOW_CLOSE_REQUESTED` for that window, the same event the compositor's
+  close makes. So the existing rules apply unchanged: the main window's `on_close` decides; a child's
+  open flag leads to its `close` record; a child without `on_close` stays open with a check line.
+- Size: the `size` and `min_size` props stay the content's size. `decor.grow` adds the bar and the
+  frame (2 px wide, `BAR_H + 2` high) to the main window in `loop.zig` and to child windows in
+  `windows.zig`.
+- On DVUI's testing backend `decor` compiles to nothing (`dvui.backend.kind != .sdl3`), so the
+  `desktop-test-dvui` goldens are unchanged.
+
+**Window driver lines (`loop.zig`).**
+- `decor minimize|maximize|close [SEL]` clicks the button through DVUI's events at its tag rect.
+  It is not an event step: a close arrives one frame later through SDL, so follow it with
+  `until ... expect`.
+- `expect decor MODE` checks which mode was picked.
+- `expect maximized true|false [SEL]` checks the window's maximized state (SDL flags).
+- `expect hit X Y RESULT [SEL]` checks SDL's hit test at a window point (logical px; negative
+  values count from the far edge).
+
+**Tests.**
+- `desktop-test-window` has a new run, `windows-wayland` (`tests/desktop/window/windows-wayland.txt`,
+  with a golden `.dispatch`). It runs when `WAYLAND_DISPLAY` is set, with `SHP_DECOR=app` so that a
+  compositor with server-side decorations also runs it. It covers: the bar in light and dark;
+  hit-test points (bar, content, button, the four edges); a child window's bar and hit test; the
+  child's bar close going through its `on_close`; maximize on the real compositor (`until 3000
+  expect maximized true`), the band gone while maximized, then restore; the main bar's close
+  counted by `on_close`; minimize last. `counter-wayland` now runs with the automatic choice.
+- `desktop-release-smoke` runs the prebuilt, stripped counter natively on Wayland with the bar:
+  hit test, maximize, and close ending the app.
+- Screenshots: `.tmp/screens/decor-light.png`, `decor-dark.png`, `decor-child.png`,
+  `decor-maximized.png`, `decor-hidpi.png`, `decor-counter.png`.
+
+**Real input and the guided check (follow-up).**
+- **The window event log.** `SHP_LOG_WINDOW=1` (`decor.installLog`, an SDL event watch installed
+  in `loop.zig`) prints window and pointer events as `[win]` lines: `mode`, `size` at a window's
+  first frame, and `decor` with the bar's height and button centers whenever they change. Both
+  checks below read this log, not the app's state.
+- **Automated with real input: `tests/desktop/window/realinput.py`, opt-in only.**
+  - There is no xdotool, ydotool or nested compositor here, and on Wayland an app cannot inject
+    input. A libei or RemoteDesktop portal session would need interactive consent.
+  - `/dev/uinput` is writable by the session user through logind's ACL, so a virtual relative
+    mouse drives the real compositor without root.
+  - On Wayland an app does not know where its window is. So the driver waits for the user to put
+    the pointer into the window (that is also the consent), then steers in a closed loop on the
+    `motion` lines. Pointer acceleration does not matter.
+  - Checks: move (the press on the bar does not reach the app, and the pointer ends at the same
+    window point; on X11 also `moved`), resize (`resized`, larger), maximize (`maximized`),
+    minimize (`minimized`, and the pointer no longer reaches the window).
+  - Restore is not driven: after it the pointer is outside the restored window. The scripted
+    `decor maximize` run covers restore on the real compositor.
+  - Safety: it presses only with the focus and the pointer at the target, aborts on `leave` or
+    `blur`, uses small steps, and only the left button, never a key. On every exit path it releases
+    the button and destroys the device, and a 90 s alarm bounds the run.
+  - `run.sh` runs it only with `SHP_REAL_INPUT=1` and a Wayland display, so never by default or in
+    `ci.sh`. It has not been run on the live session: the user may be working there. `--dry-run`
+    runs the same steps against a simulated compositor (acceleration, move and resize grabs,
+    buttons) and prints the planned events.
+  - The dry run found a real ordering bug: after restore the pointer is outside the window. A
+    negative dry run with a compositor that ignores the hit test fails at "move".
+  - `desktop-test-window` runs the dry run every time.
+- **Manual: `tests/desktop/manual/decor.sh [wayland|x11|server|libdecor] [--exe PATH]`**, about a
+  minute.
+  - It builds the counter unless `--exe` is given, and runs it with `SHP_LOG_WINDOW=1`.
+  - Five steps, one instruction at a time, each checked from the events within 30 s: drag the
+    bar, resize, minimize and bring the window back from the dock, maximize and restore, close
+    (`close`, exit code 0).
+  - It prints PASS or FAIL per step and a summary; the exit code is 1 on any failure.
+  - A Wayland move counts when the compositor's grab is seen (the press is not delivered; the
+    pointer leaves and comes back at the same window point). Whether mutter sends exactly that
+    leave and enter is not verified here. Otherwise the script asks the user to confirm.
+  - `decor_check.py --replay` self-tests the checks on `tests/desktop/manual/decor-replay.log`.
+    Its maximize, restore, minimize and close lines are real, from this GNOME session through the
+    `decor` lines; the move, resize and back-from-dock parts are made up and marked so. Every
+    `desktop-test-window` run checks it; a log stripped of the events fails all five steps.
+
+**Verified and inferred.**
+- Verified on this machine (Ubuntu 26.04, GNOME Shell 50.1, Wayland, AMD Radeon 890M):
+  - The automatic choice is `app`. Mutter offers no xdg-decoration.
+  - Bar, theme (light, dark, a child window's own dark theme), title, maximize and restore, and
+    close through `on_close` for the main and a child window all work.
+  - The hit-test results are right. Move and resize by hand are not scripted: they need a real
+    pointer grab. SDL's code path for them is the one checked here (`Wayland_ProcessHitTest` →
+    `xdg_toplevel_move` and `resize`).
+  - Minimize: the request goes out; the script cannot observe it (xdg-shell has no minimized state).
+  - `SHP_SCALE=2`: the bar scales and the hit test follows (`expect hit` passes).
+  - libdecor's GTK plugin works once the snap environment is restored (`SHP_DECOR=libdecor`: the
+    run passes, no abort).
+- Not available here, so inferred from SDL's source:
+  - KDE Plasma, sway, labwc, Hyprland, COSMIC: they offer `zxdg_decoration_manager_v1`, so the
+    probe gives `server` and SDL asks for server-side mode. A compositor that answers
+    `client_side` anyway gives an undecorated window, because SDL falls back only to libdecor;
+    `SHP_DECOR=app` fixes that.
+  - Weston has no xdg-decoration, so it gets `app`, as GNOME does.
+  - No nested compositor (weston, mutter) is installed. The real GNOME session was used.
+- A real HiDPI display (natural scale 2) was not available. The rects come from DVUI in physical
+  pixels and are divided by the natural scale for SDL, so the logic is the same.
+
+**Size.** The stripped release host `libhost.a` grows by 32,312 bytes (7,705,486 → 7,737,798). No new
+dependency, no new `DT_NEEDED`; libwayland-client is `dlopen`ed only for the probe.
+
+**Deviations and limits.**
+- Wayland is now the default on GNOME (before: XWayland).
+- Double-click on the bar does not maximize. Use the maximize button, or the window menu (right
+  click).
+- The bar always shows minimize, maximize and close. GNOME's `button-layout` setting is not read.
+- There is no shadow, and the resize band is inside the window.
+- In a very narrow window, or with `SHP_SCALE` making the content larger than the window, the
+  title ellipsizes to nothing before the buttons move.
+- Not a cairo plugin bundle. (a) is not built; the `SHP_LIBDECOR_DIR` and `libdecor/` hooks remain
+  for anyone who ships one.
+
+### Desktop: subscriptions, widgets 3
+
+**Subscriptions.** Same shape as `on_resize` and `on_scheme`: a `Sub("window", name, ...)` view
+node under a window. After each walk, `widgets3.afterWalk` computes each window's value and queues
+a record only when it changed since that node's last one (by node generation and a hash), so an
+idle window sends nothing and idle CPU stays 0.
+- `on_window_focus(|focused, m| ...)`: SDL's `SDL_WINDOW_INPUT_FOCUS` of the main window and of
+  each open child, read in `loop.syncWindowState` (a focus event already wakes a frame). Records:
+  `focus window true|false`.
+- `on_appearance(|{ scheme, reduced_motion, scale }, m| ...)`: one record for the three; it
+  sends on any change, so it includes `on_scheme`'s changes (that stays for apps that want only
+  the scheme). `scale` is DVUI's natural scale times the content scale. `reduced_motion` comes
+  from `SHP_REDUCED_MOTION=1` or the driver's `motion reduce|full`: no OS setting is read (SDL
+  exposes none; GNOME's `enable-animations` would need GSettings).
+- `on_quit(|reason, m| ...)`: `System` (SDL_EVENT_QUIT: a signal, session end) or `LastWindow`
+  (the main window closed without `on_close`). The record runs before the exit; the app cannot
+  veto it (the exit rules are unchanged; a veto is `on_close`).
+- `on_resize` was already there; window move and online/offline are not done: SDL has no
+  network state, and Wayland gives no window position.
+- Drivers: script `resize W H`, `window_focus true|false [SEL]`, `motion reduce|full`, `quit`,
+  `frames N`; window input `window_focus true|false` (overrides SDL; a scripted run starts
+  focused so the dispatch log does not depend on the desktop), `motion reduce|full`.
+
+**Motion.** `transition(ms)` (paint capability) eases a node's background, text and border
+colors and its opacity between their values, whether a model hole changed them or a state
+(hover, pressed) did: ease-out cubic, per node and color slot, in `widgets3.State.anims`. While
+one runs, the host asks DVUI for a frame in 16 ms with `dvui.timer` (not `refresh`), so the
+real loop draws ~60 fps only while something moves and goes back to 0 frames when it ends (the
+window driver checks: `idle 1000` after a transition, 0 frames). On the testing backend the clock
+moves 100 ms a frame, so a 200 ms transition is observable half way (`widgets3-lamp-half.styles`).
+`animate(motion, ms, props, children)` is a container that enters with a fade or a vertical or
+horizontal grow (DVUI's `AnimateWidget`); `dialog` and an expander's body with `transition` enter
+the same way. Reduced motion makes every duration 0 (also DVUI's own `reduce_motion`). Not done:
+exit animations (a removed node is gone in the same frame).
+
+**Widgets.**
+- `tree_view(props, lens, { key, depth, branch }, item)`: a flat, keyed list of rows (one
+  `tree_row` per item, like `each`), so culling, keys and splices work as for any list; a row's
+  depth and branch say where it is. Expansion is host-owned (by key, kept across rebuilds) unless
+  `expanded_of(|m| keys)` gives it; `on_expand(|key, open, m| ...)` reports toggles. Hidden rows
+  (under a closed branch) get `Flags.hidden` and are skipped by the cull collection, so a 300-row
+  tree draws only what is visible. Selection: `selected_of`, `on_pick`. Not done: keyboard
+  navigation inside the tree (Tab reaches it; arrows do not move the selection).
+- `color_picker` (`color_of`, `on_color`, `with_alpha`): DVUI's HSV picker, its HSV kept in the
+  host so hue survives grey; without `with_alpha` the alpha is forced to 255.
+- `range_slider(lo, hi, props)` (`range_of`, `on_range`, `range_step`): two knobs, the nearer one
+  takes a press, arrows move the focused one. `toggle_switch(props, label)`: a checkbox
+  (`checked_of`, `on_toggle`) drawn as a switch.
+- Flow `justify(End | Between | Evenly)`: the host puts the children in lines by their natural
+  widths from the frame before (each child's DVUI min size, minus the margin given), and gives
+  each line a lead and gaps; a first frame asks for a second. Children move between line boxes
+  when lines change, so their DVUI ids (not the host's state) change then.
+- Tables: `resizable({})` gives each header a 6 px drag handle; widths are the host's unless
+  `column_widths(lens)` puts them in the model (`colresize` record: column and width, min 16 px).
+  `col_align([Start, End, Center])` aligns each column's header and cells.
+- `image_of(|m| asset, props)`: an image whose asset the model picks (`src` hole).
+
+**Typed props.** New markers `TreeView`, `ColorPicker`, `RangeSlider`; new capabilities
+`accepts_tree`, `accepts_color`, `accepts_range`, `accepts_columns` (on `Table`). Negatives in
+tests/desktop/typing/: `bad_expand_on_column`, `bad_color_on_slider`, `bad_range_on_slider`,
+`bad_slide_on_range`, `bad_resizable_on_column`, `bad_transition_on_split`.
+
+**Tests.** tests/desktop/apps/widgets3.roc with tests/desktop/scripts/widgets3.txt (both opts):
+subscriptions, transitions on the virtual clock (styles goldens `widgets3-motion`,
+`-lamp-half`, `-lamp-red`, `-lamp-blue`, `-soft-hover`, `-soft-back`), reduced motion, trees
+(`widgets3-tree.rects`, the culled big tree walks at most 20 rows), pickers, flows, tables
+(`widgets3-flows`, `-pickers`, `-table`, `-table-resized` rects). The window driver's
+widgets.txt has a "More" tab pass (focus, tree, range, toggle, animate, column drag, screenshot
+`widgets-more.png`, idle 0 frames after the transitions); widgets.dispatch re-baselined (new
+lines only: the appearance and focus records and the More tab's records). The window driver
+gained `range SEL LO HI`.

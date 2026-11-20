@@ -18,13 +18,13 @@
 //!   the system prefers dark (`Walker.dark`, set by the host each frame from
 //!   `SDL_GetSystemTheme`, `SHP_COLOR_SCHEME=light|dark`, or the script's `scheme`).
 //!   With a known scheme the base theme is DVUI's Adwaita light or dark.
-//! - **Fonts.** Every `font_face` attribute of a window loads one file into that
-//!   window's DVUI font database (fonts are per `dvui.Window`), once: `family\tpath`
-//!   (regular) or `family\tpath\tbold|italic|bold_italic`, so a family can have real
-//!   bold and italic faces (without one, DVUI thickens the regular face for bold and
-//!   uses it upright for italic). A relative path is tried from the working directory,
-//!   then from the executable's directory. `font("@sans" | "@mono" | "@serif")` names
-//!   the theme's body, monospace and DVUI's serif families.
+//! - **Fonts.** Every `font_face` attribute of a window loads one embedded font asset
+//!   (`Desktop.add_assets!`, `assets.zig`) into that window's DVUI font database (fonts
+//!   are per `dvui.Window`), once: `family\tasset` (regular) or
+//!   `family\tasset\tbold|italic|bold_italic`, so a family can have real bold and italic
+//!   faces (without one, DVUI thickens the regular face for bold and uses it upright for
+//!   italic). Nothing is read from the file system. `font("@sans" | "@mono" | "@serif")`
+//!   names the theme's body, monospace and DVUI's serif families.
 //! - **Scale.** Props are logical pixels; DVUI scales by the window's pixel density
 //!   (SDL's `HIGH_PIXEL_DENSITY` window and display content scale). `SHP_SCALE=2`
 //!   multiplies it (DVUI's `content_scale` in a window; a 2x physical size on the testing
@@ -36,6 +36,9 @@ const props = @import("props.zig");
 const walk = @import("walk.zig");
 const compile = @import("shp_engine").compile;
 const widgets = @import("widgets.zig");
+/// Wayland decorations drawn by the host (a child window's size grows by its title bar).
+const decor = @import("decor.zig");
+const assets = @import("assets.zig");
 
 const Walker = walk.Walker;
 const NONE = tree_mod.NONE;
@@ -187,7 +190,7 @@ pub fn loadFaces(w: *Walker, h: u32) void {
 fn loadFace(w: *Walker, spec: []const u8) void {
     var it = std.mem.splitScalar(u8, spec, '\t');
     const fam = it.next() orelse return;
-    const path = it.next() orelse return;
+    const name = it.next() orelse return;
     const variant = props.fontVariant(it.next() orelse "regular") orelse return;
     const weight: dvui.Font.Weight = if (variant[0]) .bold else .normal;
     const style: dvui.Font.Style = if (variant[1]) .italic else .normal;
@@ -196,14 +199,16 @@ fn loadFace(w: *Walker, spec: []const u8) void {
         if (std.mem.eql(u8, src.familyName(), fam) and src.weight == weight and src.style == style) return;
     }
     for (w.win.failed.items) |f| if (std.mem.eql(u8, f, spec)) return;
-    const bytes = readFont(w.gpa, path) orelse {
+    const src = assets.get(name) orelse {
         w.win.failed.append(w.gpa, w.gpa.dupe(u8, spec) catch oom()) catch oom();
-        return w.tree.check("<window> font_face: cannot read \"{s}\"", .{path});
+        return w.tree.check("<window> font_face: no asset \"{s}\" (add it with Desktop.add_assets! in init!)", .{name});
     };
+    // The window's font database owns (and frees) its copy.
+    const bytes = cw.gpa.dupe(u8, src) catch oom();
     addFace(cw, fam, weight, style, bytes) catch {
-        w.gpa.free(bytes);
+        cw.gpa.free(bytes);
         w.win.failed.append(w.gpa, w.gpa.dupe(u8, spec) catch oom()) catch oom();
-        w.tree.check("<window> font_face: \"{s}\" is not a font", .{path});
+        w.tree.check("<window> font_face: \"{s}\" is not a font", .{name});
     };
 }
 
@@ -215,48 +220,6 @@ fn addFace(cw: *dvui.Window, name: []const u8, weight: dvui.Font.Weight, style: 
     var entry = try dvui.Font.Cache.Entry.init(cw.gpa, source, font, false);
     cw.fonts.cache.put(cw.gpa, font.hash(), entry) catch entry.deinit(cw.gpa, cw.backend);
     cw.fonts.database.appendAssumeCapacity(source);
-}
-
-fn readPath(gpa: std.mem.Allocator, path: []const u8) ?[]u8 {
-    const linux = std.os.linux;
-    const z = gpa.dupeSentinel(u8, path, 0) catch return null;
-    defer gpa.free(z);
-    const rc = linux.open(z, .{ .ACCMODE = .RDONLY }, 0);
-    if (@as(isize, @bitCast(rc)) < 0) return null;
-    const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
-    var buf: std.ArrayList(u8) = .empty;
-    var chunk: [16384]u8 = undefined;
-    while (true) {
-        const n = linux.read(fd, &chunk, chunk.len);
-        if (@as(isize, @bitCast(n)) < 0) {
-            buf.deinit(gpa);
-            return null;
-        }
-        if (n == 0) break;
-        if (buf.items.len + n > 64 << 20) { // not a font
-            buf.deinit(gpa);
-            return null;
-        }
-        buf.appendSlice(gpa, chunk[0..n]) catch {
-            buf.deinit(gpa);
-            return null;
-        };
-    }
-    return buf.toOwnedSlice(gpa) catch null;
-}
-
-/// A font file: the path as given, else (relative) next to the executable.
-fn readFont(gpa: std.mem.Allocator, path: []const u8) ?[]u8 {
-    if (readPath(gpa, path)) |b| return b;
-    if (path.len == 0 or path[0] == '/') return null;
-    var exe: [4096]u8 = undefined;
-    const n = std.os.linux.readlink("/proc/self/exe", &exe, exe.len);
-    if (@as(isize, @bitCast(n)) <= 0) return null;
-    const dir = std.fs.path.dirname(exe[0..n]) orelse return null;
-    const full = std.fmt.allocPrint(gpa, "{s}/{s}", .{ dir, path }) catch return null;
-    defer gpa.free(full);
-    return readPath(gpa, full);
 }
 
 // ------------------------------------------------------------ child windows
@@ -306,8 +269,9 @@ fn walkChild(w: *Walker, h: u32) void {
     const src = themeSrc(&n.style, w.dark);
     const base = baseTheme(w);
     const theme = walk.buildTheme(&base, walk.parseTheme(a, src, &base));
-    const size: ?dvui.Size = if (n.style.size) |s| .{ .w = s[0], .h = s[1] } else null;
-    const min: ?dvui.Size = if (n.style.min_size) |s| .{ .w = s[0], .h = s[1] } else null;
+    // The app-drawn title bar and frame come on top of the content's size (`decor.zig`).
+    const size: ?dvui.Size = if (n.style.size) |s| decor.grow(.{ .w = s[0], .h = s[1] }) else null;
+    const min: ?dvui.Size = if (n.style.min_size) |s| decor.grow(.{ .w = s[0], .h = s[1] }) else null;
     const was_fresh = ch.fresh;
     var ow = dvui.osWindow(@src(), .{ .title = title_z, .size = size, .min_size = min }, .{
         .id_extra = (@as(usize, n.gen) << 32) | h,
@@ -323,6 +287,8 @@ fn walkChild(w: *Walker, h: u32) void {
     if (was_fresh) w.win.opened += 1;
     ch.fresh = false;
     ch.dvui_win = ow.child.dvui_win;
+    // The child window's accessible name (AccessKit's root node): its title.
+    ow.child.dvui_win.wd.options.label = .{ .text = ch.title.items };
     if (was_fresh or ch.theme_dark != w.dark or !std.mem.eql(u8, src, ch.theme_src.items)) {
         dvui.themeSet(theme);
         w.stats.themes += 1;

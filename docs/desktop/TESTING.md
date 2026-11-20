@@ -223,6 +223,56 @@ idle 2000
 close
 ```
 
+**Window decorations** (the title bar the host draws on Wayland, `decor.zig`). Window scripts have
+`decor minimize|maximize|close [SEL]` (a click on the bar's button), `expect decor app|server|libdecor|system|none`,
+`expect maximized true|false [SEL]`, and `expect hit X Y RESULT [SEL]`: SDL's hit test at a window
+point (logical px, negative from the far edge; `normal`, `draggable`, `resize_top`, `resize_bottom_right`, ...).
+A `decor close` arrives one frame later through SDL, as the compositor's close would: follow it with
+`until ... expect`. Moving and resizing by hand need a real pointer grab, which a script cannot do.
+Two more checks cover that:
+
+- **Real input (opt-in, `tests/desktop/window/realinput.py`).** It drives *your* pointer through a
+  virtual mouse (`/dev/uinput`; no root when logind gives your user the device, as on a desktop
+  session). It never runs unless you ask:
+
+  ```
+  SHP_REAL_INPUT=1 zig build desktop-test-window -Ddesktop
+  # or, on a built app:
+  SHP_REAL_INPUT=1 python3 -I tests/desktop/window/realinput.py zig-out/desktop/counter [--x11]
+  ```
+
+  It opens the counter with the host's title bar and waits up to 20 s for you to move the pointer
+  into the window. Then, for about 10 s, it drags the bar (the press must not reach the app, and
+  the pointer must end at the same point of the window), drags the bottom-right corner (`resized`,
+  larger), maximizes with the bar's button (`maximized`), and minimizes (`minimized`; the pointer
+  no longer reaches the window). It presses only while the window has the focus and the pointer is
+  over the target point, and stops at any `leave` or `blur`. It releases the button and removes the
+  device on every exit (failure, Ctrl+C, the 90 s alarm). Do not touch the mouse while it runs.
+  `--dry-run` runs the same steps against a simulated compositor and injects nothing;
+  `desktop-test-window` always runs the dry run.
+- **Guided check (about a minute, `tests/desktop/manual/decor.sh`).** You do each step with your
+  own mouse; the window events check it:
+
+  ```
+  tests/desktop/manual/decor.sh              # Wayland, the host's title bar
+  tests/desktop/manual/decor.sh x11          # X11 (XWayland), the window manager's
+  tests/desktop/manual/decor.sh server       # the compositor's decorations (KDE, sway, ...)
+  tests/desktop/manual/decor.sh libdecor     # the system's libdecor plugin
+  tests/desktop/manual/decor.sh --exe zig-out/desktop/myapp
+  ```
+
+  The steps are: drag the title bar, resize from a corner, minimize and bring the window back from
+  the dock, maximize and restore, close. Each step has 30 s and prints PASS or FAIL. A summary
+  follows, and the exit code is 1 on any failure. Wayland tells an app nothing about its position,
+  so a move there counts when the compositor's grab is seen (the press does not reach the app; the
+  pointer leaves and comes back at the same point of the window). If the grab is not seen, the
+  script asks you to confirm the move.
+
+Both read the host's window events: `SHP_LOG_WINDOW=1` prints them as `[win] ...` lines on
+standard error (`mode`, `size`, `decor` with the button positions, `motion`, `down`, `up`,
+`enter`, `leave`, `focus`, `blur`, `minimized`, `maximized`, `restored`, `moved`, `resized`,
+`close`; window coordinates).
+
 ## 3. The script language
 
 A line is a verb and its words. `# ` (a hash, then a space or the line end) starts a comment;

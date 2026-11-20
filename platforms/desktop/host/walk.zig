@@ -50,6 +50,10 @@ const windows = @import("windows.zig");
 /// Widgets 2, keys, the IME guard (batch 2A); culled scrolls.
 const widgets = @import("widgets.zig");
 const cull = @import("cull.zig");
+/// Subscriptions, transitions, tree view, color picker, range, toggle (widgets 3).
+const widgets3 = @import("widgets3.zig");
+/// Window decorations drawn by the host (Wayland without server-side decorations).
+const decor = @import("decor.zig");
 
 const Tree = tree_mod.Tree;
 const Node = tree_mod.Node;
@@ -320,6 +324,8 @@ pub const Walker = struct {
     /// Batch 3B: window subscription records made outside a frame (dropped files),
     /// run with the next frame's records (gpa-owned `data` and `line`).
     pending_subs: std.ArrayList(Record) = .empty,
+    /// Widgets 3 (`widgets3.zig`): transitions, trees, window subscriptions.
+    w3: widgets3.State = .{},
 
     pub fn init(gpa: std.mem.Allocator, tree: *Tree) Walker {
         return .{ .gpa = gpa, .tree = tree, .arena = .init(gpa) };
@@ -340,6 +346,7 @@ pub const Walker = struct {
         w.theme_src.deinit(w.gpa);
         w.win.deinit(w.gpa);
         w.wid.deinit(w.gpa);
+        w.w3.deinit(w.gpa);
         w.arena.deinit();
     }
 
@@ -370,6 +377,7 @@ pub const Walker = struct {
         w.saw_focus = false;
         windows.begin(w);
         widgets.beginWalk(w);
+        widgets3.beginWalk(w);
         w.applyTheme();
         const root = w.node(0);
         root.dirty = .{};
@@ -377,6 +385,7 @@ pub const Walker = struct {
         while (c != NONE) : (c = w.node(c).next) w.walkNode(c, .{});
         windows.walkChildren(w);
         widgets.afterWalk(w);
+        widgets3.afterWalk(w);
         w.tree.dirty = false;
     }
 
@@ -409,6 +418,8 @@ pub const Walker = struct {
     fn focusable(k: tree_mod.Kind) bool {
         return switch (k) {
             .button, .text_input, .text_area, .checkbox, .slider, .select => true,
+            // Widgets 3.
+            .toggle, .range => true,
             else => false,
         };
     }
@@ -716,6 +727,8 @@ pub const Walker = struct {
         // Batch 3B: the accessible name (`a11y`, or the caption of the `field` around).
         if (w.tree.accessibleName(h)) |name| o.label = .{ .text = name };
         if (ownDisabled(n)) applyState(&o, stateOf(s, false, false, false, true, ctx.tokens), ctx.tokens, n.kind);
+        // Widgets 3: `transition` (containers and buttons blend after their state colors).
+        if (!w.w3.defer_blend) widgets3.blendOptions(w, h, &o);
         if (w.track) {
             const wd = w.arena.allocator().create(dvui.WidgetData) catch oom();
             o.data_out = wd;
@@ -734,7 +747,7 @@ pub const Walker = struct {
         w.stats.walked += 1;
         // `opacity` over the node's subtree; a disabled widget other than a button
         // (DVUI grays that one itself) at half alpha.
-        const op = stateOpacity(n);
+        const op = widgets3.opacity(w, h, stateOpacity(n));
         const prev_alpha: ?f32 = if (op < 100) dvui.alpha(op / 100) else null;
         defer if (prev_alpha) |a| dvui.alphaSet(a);
         const gray_alpha: ?f32 = if (n.flags.disabled and n.kind != .button and !ownDisabled(n)) dvui.alpha(0.5) else null;
@@ -745,13 +758,18 @@ pub const Walker = struct {
             .image, .icon, .dialog, .popover, .overlay_body, .expander, .menu_bar, .menu, .menu_item, .context_menu, .tabs, .tab, .split, .span, .text_link, .radio_group, .progress => widgets.walk(w, h, ctx),
             // Batch 3B (`widgets.zig`).
             .table, .table_head, .th, .tr, .canvas, .plot, .reorder, .toasts => widgets.walk(w, h, ctx),
+            // Widgets 3 (`widgets3.zig`).
+            .tree_view, .tree_row, .color_picker, .range, .toggle, .animate => widgets3.walk(w, h, ctx),
             .window => {
                 // A window other than the main one is a child OS window (6.13).
                 if (windows.hoist(w, h)) return;
                 var cc = ctx;
                 cc.tokens = parseTheme(w.arena.allocator(), windows.themeSrc(&n.style, w.dark), &dvui.currentWindow().theme);
                 windows.loadFaces(w, h);
+                // The app-drawn title bar and frame on Wayland without xdg-decoration (`decor.zig`).
+                var df = decor.begin(h, n.style.title orelse "Shpadoinkle");
                 w.walkContainer(h, cc);
+                decor.end(&df);
             },
             .column, .row, .flow, .stack, .grid, .unknown, .field => w.walkContainer(h, ctx),
             // Host scroll state; a long list inside is culled (batch 2A, `cull.zig`).
@@ -866,7 +884,9 @@ pub const Walker = struct {
     fn walkButton(w: *Walker, h: u32, ctx: Ctx) void {
         const n = w.node(h);
         const s = &n.style;
+        w.w3.defer_blend = true;
         var o = w.options(h, ctx);
+        w.w3.defer_blend = false;
         w.widgetStates(&o, n, ctx.tokens);
         var bw: dvui.ButtonWidget = undefined;
         const own = ownDisabled(n);
@@ -896,6 +916,8 @@ pub const Walker = struct {
                 d.options.box_shadow = .{ .color = c, .offset = .{ .x = sh.x, .y = sh.y }, .fade = sh.blur, .alpha = 1 };
             };
         }
+        // Widgets 3: the colors of the state in effect through `transition`.
+        widgets3.blendButton(w, h, d, bw.hovered(), bw.pressed() and !own);
         // `opacity` of a state follows the button's own hover and press (next frame).
         n.flags.pressed = bw.pressed();
         // The style facts of a test run: the options as drawn (with the state's look).
@@ -920,7 +942,9 @@ pub const Walker = struct {
     pub fn walkContainer(w: *Walker, h: u32, ctx: Ctx) void {
         const n = w.node(h);
         const s = &n.style;
+        w.w3.defer_blend = true;
         var o = w.options(h, ctx);
+        w.w3.defer_blend = false;
         if (n.kind == .window) {
             o.expand = .both;
             o.gravity_x = null;
@@ -928,17 +952,29 @@ pub const Walker = struct {
         }
         const st = stateOf(s, n.flags.hovered, n.flags.focused, n.flags.pressed, n.flags.disabled, ctx.tokens);
         applyState(&o, st, ctx.tokens, n.kind);
+        // Widgets 3: `transition` from what was drawn to this state's colors.
+        widgets3.blendOptions(w, h, &o);
         const clickable = w.tree.handlerOf(h, "click") != null;
         const tracked = clickable or hasStates(s) or w.tree.handlerOf(h, "hover") != null;
         const dir: dvui.enums.Direction = if (n.kind == .row) .horizontal else .vertical;
         var cc = childCtx(n, ctx, dir, st.fg);
+        if (s.transition > 0) if (o.color_text) |ct| {
+            cc.fg = ct.toColor();
+        };
+        // Widgets 3: a flow with justify End, Between or Evenly lays out its lines itself.
+        const flow_lines = n.kind == .flow and (s.justify == .end or s.justify == .between or s.justify == .evenly);
         var cw: union(enum) { box: dvui.BoxWidget, flex: dvui.FlexBoxWidget, over: dvui.OverlayWidget } = undefined;
         var wd: *dvui.WidgetData = undefined;
         switch (n.kind) {
-            .flow => {
-                // DVUI's flex box places lines at the start or the center only (batch 3B:
-                // decided, a check line rather than per-line measuring in the host).
-                if (s.justify != .start and s.justify != .center and w.last_dirty.layout) w.tree.check("<flow> justify {s}: a flow takes start or center only", .{@tagName(s.justify)});
+            .flow => if (flow_lines) {
+                // Widgets 3: lines measured by the host (`widgets3.flowJustify`).
+                cw = .{ .box = undefined };
+                cw.box.init(@src(), .{ .dir = .vertical }, o);
+                cw.box.drawBackground();
+                wd = cw.box.data();
+                cc.dir = .horizontal;
+            } else {
+                // DVUI's flex box places lines at the start or the center.
                 cw = .{ .flex = undefined };
                 cw.flex.init(@src(), .{
                     .justify_content = if (s.justify == .center) .center else .start,
@@ -966,7 +1002,8 @@ pub const Walker = struct {
         const saved = w.saw_focus;
         w.saw_focus = false;
         switch (n.kind) {
-            .flow, .stack => w.walkPlain(h, cc),
+            .flow => if (flow_lines) widgets3.flowJustify(w, h, cc) else w.walkPlain(h, cc),
+            .stack => w.walkPlain(h, cc),
             .grid => if (s.col_sizes != null or s.justify == .center or s.justify == .end) widgets.gridCols(w, h, cc) else w.walkGrid(h, cc),
             else => w.walkSeq(h, cc),
         }

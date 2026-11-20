@@ -1,0 +1,4 @@
+click button#open_prefs
+close window#prefs
+close window#main
+click button#quit

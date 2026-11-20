@@ -83,13 +83,16 @@ zig-out/desktop/search --shp-help                   # all --shp-* flags
 
 Your own app can live anywhere. Its header must point at `platforms/desktop/main.roc`, `packages/core/main.roc` and `packages/dvui/main.roc` with paths relative to the app file. To build apps without this checkout, use the SDK archive ([Release](#release)).
 
-**Wayland.** On some GNOME setups the libdecor GTK plugin aborts the process. So on Wayland the host does this:
+**Wayland.** The window host uses Wayland when `WAYLAND_DISPLAY` is set, else X11. The title bar comes from:
 
-1. It uses a cairo-only libdecor plugin directory when there is one (`SHP_LIBDECOR_DIR`, or `libdecor/` next to the binary).
-2. Otherwise it uses X11 through XWayland when `DISPLAY` is set.
-3. Otherwise it uses Wayland without libdecor. Where the compositor draws no title bars, the window then has none.
+1. The compositor, when it offers server-side decorations (KDE Plasma, sway and other wlroots compositors, Hyprland, COSMIC).
+2. Otherwise, the host itself (GNOME, Weston). It draws a title bar with minimize, maximize and close buttons in the window's own theme, and a thin frame. Drag the bar to move the window. Drag the edges to resize it. Right-click the bar for the compositor's window menu. The close button works like the compositor's close, so `on_close` decides. Child windows get the same bar. `size` is the content's size; the bar comes on top of it.
 
-`SHP_VIDEO=x11` or `SHP_VIDEO=wayland` forces a choice. If you set `SDL_VIDEO_DRIVER` or `LIBDECOR_PLUGIN_DIR` yourself, the host keeps them.
+No libdecor or GTK is needed. Overrides:
+
+- `SHP_DECOR=app|server|none` forces who draws the decorations.
+- `SHP_DECOR=libdecor` uses the system's libdecor plugins, as do `LIBDECOR_PLUGIN_DIR`, `SHP_LIBDECOR_DIR`, or a `libdecor/` plugin directory next to the binary.
+- `SHP_VIDEO=x11` or `SHP_VIDEO=wayland` forces the video driver. A `SDL_VIDEO_DRIVER` you set yourself is kept.
 
 The examples in `examples/desktop/`:
 
@@ -120,7 +123,7 @@ The examples in `examples/desktop/`:
 | Layer | Path | Release name | Header alias | You use |
 |---|---|---|---|---|
 | core | `packages/core/` | `shpadoinkle` | `core` | `View`, `Lens`, `Lift`, `Io` (tasks), `Remote`, `Ctx` (handlers that start tasks), `TestHost` (pure tests) |
-| frontend | `packages/dvui/` | `shpadoinkle-dvui` | `dvui` | `Dvui` (windows, layout, widgets, events, `each`/`focus`/`show`/`switch`, task nodes), `Prop`, `Style`, `Color`, `Theme` |
+| frontend | `packages/dvui/` | `shpadoinkle-dvui` | `dvui` | `Dvui` (windows, layout, widgets, events, `each`/`focus`/`show`/`switch`, task nodes), `Prop`, `Style`, `Color`, `Theme`, `Asset` (an image or font compiled into the app) |
 | platform | `platforms/desktop/` | `shpadoinkle-desktop` | `pf` | `Task` (`spawn!`, `scope!`, `all!`, `race!`, `timeout!`), `WebSocket`, `Args`, `File`, `Process`, `Timer`, `Clipboard`, `Desktop`; the Zig host with DVUI, fibers, HTTP(S), stdio |
 
 The app, `dvui` and the platform must name the same `core`, so they all see one `View`, `Ctx` and `Io` type. The same core runs the web block platform (`packages/html`, `platforms/shpadoinkle`). A view that uses only core moves between the two. A `Dvui` view does not, but its tasks do: `Html` has the same task handlers (`on_click_run`, `on_click_latest`, `on_input_latest`, `on_submit_run`) and task nodes with the same types, so an `Io(Model) => ...` task runs unchanged on the web, `pf.Task` and `pf.WebSocket` included (not files, processes or stdin; the browser's WebSocket has no Ping or Pong and closes a scope's connection with 1000, see `platforms/shpadoinkle/WebSocket.roc`). `examples/chat.roc` is the task code of `examples/desktop/chat.roc` under an `Html` view.
@@ -137,8 +140,30 @@ Besides HTTP (`io.request!`), stdio and WebSockets, tasks reach the machine thro
 | `pf.Process` | `run!` (bounded output; canceling kills the child), `spawn!` (a `Proc`: `read_line!`, `write!`, `close_stdin!`, `wait!`, `kill!`; owned by its scope) |
 | `pf.Timer` | `every!` (no drift, late ticks skipped), `debounce!`, `monotonic!` |
 | `pf.Clipboard` | `text!`, `set_text!` |
-| `pf.Desktop` | `open!` (a URL or file in its default app), `notify!`, `env!` |
+| `pf.Desktop` | `open!` (a URL or file in its default app), `notify!`, `env!`; `add_assets!` (images and fonts compiled into the app, below) |
 | `core.Io` | `Io.restrict` (an `Io` limited to some groups of operations, for library code), `Request.max_bytes` |
+
+**Images and fonts are compiled into the app** (embedded assets): the executable never reads them from the file system, so it runs from any directory and ships as one file. Roc's file import puts the bytes in the binary; the app hands them to the platform once, in `init!`; the view names them by value:
+
+```roc
+import dvui.Asset
+import pf.Desktop
+import "assets/logo.png" as logo_png : List(U8)
+import "assets/Brand.ttf" as brand_ttf : List(U8)
+
+logo = Asset.from_bytes("logo", logo_png)
+brand = Asset.from_bytes("brand", brand_ttf)
+
+init! = |_args, _ctx| {
+    Desktop.add_assets!([logo, brand])
+    { count: 0 }
+}
+# Dvui.image(logo, []), Dvui.window([Dvui.font_face("Brand", brand)], ...)
+```
+
+An asset the view names but the app did not add draws nothing and is a check line. A task may add more at run time (the same name replaces an asset). `pf.File` is for the user's documents, not for the app's own images and fonts.
+
+**Accessibility.** The window host is built with AccessKit (DVUI's adapter: AT-SPI on Linux), so screen readers see the widgets with their roles, names (the text inside, or `Dvui.a11y("name")`, or a `field`'s caption), values and states, and can press buttons. `-Daccesskit=false` builds without it (1.9 MB smaller).
 
 Recipes: [COOKBOOK.md](COOKBOOK.md#files-other-programs-the-clipboard). Paths are strings, not capability handles: a grant-based file API (a directory handle that can only reach below it) was considered and left for later (docs/gpu/DESIGN.md "Batch 3C"); `Io.restrict` covers the case of a library that should not touch files at all.
 
@@ -153,8 +178,8 @@ tools/zig/zig build desktop-release-smoke -Ddesktop   # the same as a build step
 scripts/package-desktop.sh app examples/desktop/notes.roc   # one app as a tarball
 ```
 
-- **The SDK archive** holds `shpadoinkle-desktop/` (the platform: Roc modules and `targets/x64glibc/` with `libhost.a`, `libSDL3.a`, the C start file and glibc stub libraries), `shpadoinkle-desktop-headless/` (the same without the window, for command-line tools: 2 MB executables instead of 10 MB), `shpadoinkle/` and `shpadoinkle-dvui/` (the packages), `examples/` with headers pointing at those folders, and `THIRD_PARTY_LICENSES.md` (DVUI, SDL3, stb, tls-records, Zig's runtime, the Roc builtins). Unpack it and `cd examples && roc build counter.roc && ./counter`.
-- **An app tarball** (`app`): `bin/<app>` (stripped), the app's `assets/` folder next to it (a font given by a relative path is also looked for next to the executable; an image path is read from the working directory only, so start the app from `bin/` or give absolute paths), `share/applications/<app>.desktop`, an icon (`APP_ICON=icon.png`), the licenses.
+- **The SDK archive** holds `shpadoinkle-desktop/` (the platform: Roc modules and `targets/x64glibc/` with `libhost.a`, `libSDL3.a`, the C start file and glibc stub libraries), `shpadoinkle-desktop-headless/` (the same without the window, for command-line tools: 2 MB executables instead of 10 MB), `shpadoinkle/` and `shpadoinkle-dvui/` (the packages), `examples/` with headers pointing at those folders, and `THIRD_PARTY_LICENSES.md` (DVUI, SDL3, stb, AccessKit, tls-records, Zig's runtime, the Roc builtins). With AccessKit (the default) `targets/x64glibc/` also holds `libaccesskit.a` and Zig's `libunwind.a`. Unpack it and `cd examples && roc build counter.roc && ./counter`.
+- **An app tarball** (`app`): `bin/<app>` (stripped; its images and fonts are inside it, no `assets/` folder ships), `share/applications/<app>.desktop`, an icon for the launcher (`APP_ICON=icon.png`, else the app's `assets/icon.png` or `assets/dot.png`), the licenses.
 - `zig build desktop-release [-Ddesktop]` builds only the prebuilt hosts (`zig-out/desktop-release/`).
 - In this checkout the platform stays on path A (`output: Archive`, linked by `zig build`): the package script rewrites the target for the release.
 - `scripts/api-check.sh [REF]` checks the examples of an earlier release (a tag) against the working tree; a failure is a breaking change (bump `VERSION` in `platforms/desktop/host/main.zig`, add a CHANGELOG line).

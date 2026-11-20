@@ -23,13 +23,11 @@
 //! (R17: every task canceled, at most 2 s for their defers, stdio flushed, IO threads
 //! stopped; then the window goes).
 //!
-//! Video (Linux): X11 and Wayland. The libdecor GTK plugin aborts on some GNOME setups
-//! (round1-libraries.md 7), so on Wayland the host prefers a cairo-only plugin directory
-//! (`SHP_LIBDECOR_DIR`, or `libdecor/` next to the binary, given as
-//! `LIBDECOR_PLUGIN_DIR`), else X11 through XWayland when `DISPLAY` is set, else Wayland
-//! without libdecor (no title bar where the compositor has no server-side decorations).
-//! `SHP_VIDEO=x11|wayland` picks one; `SDL_VIDEO_DRIVER` or `LIBDECOR_PLUGIN_DIR` set by
-//! the user are kept as they are.
+//! Video (Linux): Wayland when `WAYLAND_DISPLAY` is set, else X11; `SHP_VIDEO=x11|wayland`
+//! picks one and a user's `SDL_VIDEO_DRIVER` is kept. Decorations (`decor.zig`): the X11
+//! window manager's; on Wayland the compositor's where it offers xdg-decoration, else the
+//! host's own title bar in DVUI (GNOME); libdecor only when asked for (`SHP_DECOR`,
+//! `LIBDECOR_PLUGIN_DIR`, `SHP_LIBDECOR_DIR`).
 //!
 //! Environment: `SHP_CHECK=1` the render law after every turn, check lines are
 //! failures, and the exit check line on standard error (0 live Roc allocations, 0
@@ -65,7 +63,17 @@
 //!                                  (batch 3B: a window without `on_close` just gets the request)
 //!     quit                         an SDL quit (as SIGTERM gives): ends the run even with `on_close`
 //!     scheme light|dark            the system color scheme changes (overrides SDL's)
+//!     window_focus true|false      (widgets 3) the main window's OS focus (overrides SDL's;
+//!                                  a scripted run starts focused)
+//!     motion reduce|full           (widgets 3) reduced motion (overrides SHP_REDUCED_MOTION)
+//!     range SEL LO HI [@n]         (widgets 3) a range slider's knobs dragged to LO, then HI
 //!     expect windows N             open OS windows (the main one and the child windows)
+//!     decor minimize|maximize|close [SEL]   a click on the app-drawn title bar's button of
+//!                                  window node SEL's OS window (`decor.zig`; default main)
+//!     expect decor system|server|app|libdecor|none    who draws the decorations
+//!     expect maximized true|false [SEL]               the OS window's maximized state
+//!     expect hit X Y RESULT [SEL]  SDL's hit test at a window point (logical px, negative
+//!                                  from the far edge): normal, draggable, resize_top, ...
 //!
 //! Batch 3B (as `script.zig`; points are window pixels from the tag rect's corner, negative
 //! from the far edge):
@@ -103,6 +111,10 @@ const windows = @import("windows.zig");
 const widgets = @import("widgets.zig");
 /// The clipboard and the file choosers for tasks (batch 3C).
 const oshooks = @import("oshooks_sdl.zig");
+/// Window focus, appearance and quit subscriptions (widgets 3).
+const widgets3 = @import("widgets3.zig");
+/// Window decorations: the video choice, the app-drawn title bar (Wayland decorations).
+const decor = @import("decor.zig");
 
 const Sdl = dvui.backend;
 const c = Sdl.c;
@@ -159,58 +171,10 @@ fn cstr(p: [*c]const u8) []const u8 {
 
 // ---------------------------------------------------------------- video
 
-extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
-
-fn isDir(path: [*:0]const u8) bool {
-    const rc = linux.open(path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0);
-    if (@as(isize, @bitCast(rc)) < 0) return false;
-    _ = linux.close(@intCast(rc));
-    return true;
-}
-
-/// A directory with libdecor's cairo plugin only: `SHP_LIBDECOR_DIR`, else `libdecor/`
-/// next to the binary.
-fn cairoDir(buf: *[4096]u8) ?[*:0]const u8 {
-    if (envStr("SHP_LIBDECOR_DIR")) |d| {
-        const z = std.mem.printSentinel(buf, "{s}", .{d}, 0) catch return null;
-        return if (isDir(z)) z else null;
-    }
-    var exe: [4096]u8 = undefined;
-    const n = linux.readlink("/proc/self/exe", &exe, exe.len);
-    if (@as(isize, @bitCast(n)) <= 0) return null;
-    const dir = std.fs.path.dirname(exe[0..n]) orelse return null;
-    const z = std.mem.printSentinel(buf, "{s}/libdecor/libdecor-cairo.so", .{dir}, 0) catch return null;
-    const rc = linux.open(z, .{ .ACCMODE = .RDONLY }, 0);
-    if (@as(isize, @bitCast(rc)) < 0) return null;
-    _ = linux.close(@intCast(rc));
-    return std.mem.printSentinel(buf, "{s}/libdecor", .{dir}, 0) catch null;
-}
-
-/// Pick the video driver before SDL starts (see the top of the file). Returns what was
-/// chosen, for the log line.
+/// Pick the video driver and the window decorations before SDL starts (`decor.zig`).
+/// Returns what was chosen, for the log line.
 fn chooseVideo() []const u8 {
-    if (envStr("SDL_VIDEO_DRIVER")) |d| return d;
-    const want = envStr("SHP_VIDEO") orelse "auto";
-    const wayland = envStr("WAYLAND_DISPLAY") != null;
-    const x11 = envStr("DISPLAY") != null;
-    if (std.mem.eql(u8, want, "x11") or (!wayland and x11)) {
-        _ = setenv("SDL_VIDEO_DRIVER", "x11", 1);
-        return "x11";
-    }
-    if (!wayland) return "default";
-    if (envStr("LIBDECOR_PLUGIN_DIR") != null) return "wayland (LIBDECOR_PLUGIN_DIR as set)";
-    var buf: [4096]u8 = undefined;
-    if (cairoDir(&buf)) |d| {
-        _ = setenv("LIBDECOR_PLUGIN_DIR", d, 1);
-        return "wayland (libdecor cairo plugin)";
-    }
-    if (!std.mem.eql(u8, want, "wayland") and x11) {
-        _ = setenv("SDL_VIDEO_DRIVER", "x11", 1);
-        return "x11 (XWayland: no libdecor cairo plugin)";
-    }
-    // No plugin we trust: let the compositor decorate (xdg-decoration) or go without.
-    _ = setenv("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR", "0", 1);
-    return "wayland (libdecor off)";
+    return decor.chooseVideo();
 }
 
 // ---------------------------------------------------------------- CPU time
@@ -279,6 +243,11 @@ const State = struct {
     quit: bool = false,
     /// `scheme light|dark` of the input driver: overrides the system's.
     scheme: ?bool = null,
+    /// Widgets 3, the input driver's `window_focus` and `motion`: override the OS's.
+    focus_override: ?bool = null,
+    motion: ?bool = null,
+    /// `on_quit` already ran.
+    quit_sent: bool = false,
     /// Main-window close requests given to `on_close`.
     main_closes: u64 = 0,
 };
@@ -449,6 +418,7 @@ fn frame() u32 {
     // The system color scheme, every frame (SDL caches it; a change is an SDL event,
     // so it wakes the loop): `theme_auto` and the base theme follow it live.
     st.walker.dark = st.scheme orelse windows.schemeFromEnv() orelse if (st.back.preferredColorScheme()) |p| p == .dark else null;
+    syncWindowState();
     // DVUI's window draws no background of its own (the SDL backend clears to
     // transparent black): the theme's window fill under everything (a window's
     // `surface` token, or DVUI's base theme).
@@ -467,6 +437,8 @@ fn frame() u32 {
     for (dvui.events()) |*e| if (e.evt == .app and e.evt.app.action == .quit) {
         st.quit = true;
     };
+    // Widgets 3: an SDL quit (SIGTERM, SIGINT, the session): `on_quit` runs, then the exit.
+    if (st.quit) quitSubs("system");
     // The main window's title, only when it changed (6.13).
     if (firstWindow(&st.tree)) |w| {
         const t = w.style.title orelse "";
@@ -474,6 +446,7 @@ fn frame() u32 {
             st.title.clearRetainingCapacity();
             st.title.appendSlice(gpa, t) catch oom();
             st.back.title(&st.win, t);
+            st.win.wd.options.label = .{ .text = st.title.items };
         }
     }
     if (st.shot) |path| {
@@ -502,9 +475,42 @@ fn frame() u32 {
             st.walker.inject(m, "close", "");
             dvui.refresh(&st.win, @src(), null);
             st.wants_frame = true;
-        }
+        } else quitSubs("window");
     }
     return st.win.waitTime(end_micros);
+}
+
+/// Widgets 3: the OS input focus of every OS window (`on_window_focus`; SDL's window
+/// flags, read each frame: a focus change is an SDL event, so it wakes the loop) and
+/// reduced motion (`SHP_REDUCED_MOTION=1`, or the input driver's `motion`).
+fn syncWindowState() void {
+    st.walker.w3.reduced_motion = st.motion orelse envOn("SHP_REDUCED_MOTION");
+    const main_focus = (c.SDL_GetWindowFlags(st.back.window) & c.SDL_WINDOW_INPUT_FOCUS) != 0;
+    widgets3.setFocus(&st.walker, windows.mainWindow(&st.tree), st.focus_override orelse main_focus);
+    var it = st.walker.win.children.iterator();
+    while (it.next()) |e| {
+        // Only a child walked in the last frame still has its OS window (DVUI closes
+        // one at the end of the first frame that does not walk it).
+        if (e.value_ptr.*.seen != st.walker.win.frame) continue;
+        const cw = e.value_ptr.*.dvui_win orelse continue;
+        const be: *Sdl = cw.backend.impl;
+        widgets3.setFocus(&st.walker, e.key_ptr.*, (c.SDL_GetWindowFlags(be.window) & c.SDL_WINDOW_INPUT_FOCUS) != 0);
+    }
+}
+
+/// Widgets 3: the app is about to end (`reason`: `system`, `window`): every `on_quit`
+/// runs once (its write is applied; tasks it starts are canceled by the exit as any).
+fn quitSubs(reason: []const u8) void {
+    if (st.quit_sent) return;
+    st.quit_sent = true;
+    if (widgets3.quitSubs(&st.walker, reason) == 0) return;
+    if (st.walker.dispatchQueued(E) > 0) {
+        tasks.afterHandlers();
+        takeChecks();
+    }
+    if (st.input) |in| in.collect();
+    if (st.log_dispatch and st.walker.log.items.len > 0) std.debug.print("{s}", .{st.walker.log.items});
+    st.walker.clearLog();
 }
 
 fn shootChild(back: *anyopaque, path: []const u8) void {
@@ -563,6 +569,9 @@ pub fn run(args_in: []const []const u8) u8 {
     st = .{ .tree = Tree.init(gpa) catch oom() };
     st.check = envOn("SHP_CHECK") or input_path != null;
     st.log_dispatch = envOn("SHP_LOG_DISPATCH");
+    // Widgets 3: a scripted run is focused unless its `window_focus` says otherwise (the
+    // dispatch log must not depend on where the desktop's focus is).
+    if (input_path != null) st.focus_override = true;
     st.trace_loop = envOn("SHP_TRACE_LOOP");
     var input: Input = undefined;
     if (input_path) |p| {
@@ -584,6 +593,8 @@ pub fn run(args_in: []const []const u8) u8 {
         if (w.style.size) |sz| size = .{ .w = sz[0], .h = sz[1] };
         if (w.style.title) |t| title = std.mem.printSentinel(&title_buf, "{s}", .{t}, 0) catch title;
     }
+    // The app-drawn title bar and frame come on top of the content's size (`decor.zig`).
+    size = decor.grow(size);
 
     st.threaded = .init_single_threaded;
     // A close request of the last window is not a quit: the main window's `on_close`
@@ -608,6 +619,8 @@ pub fn run(args_in: []const []const u8) u8 {
     st.win.open_flag = &st.open;
     // Batch 3B: file drops (DVUI's SDL backend ignores them).
     _ = c.SDL_AddEventWatch(&dropWatch, null);
+    // `SHP_LOG_WINDOW=1`: window and pointer events as `[win]` lines (decor.zig).
+    decor.installLog();
     // Without vsync, DVUI's own cap keeps animations (hover fades, a held key) from
     // drawing as fast as the CPU can (waitTime spaces back-to-back frames).
     st.win.max_fps = 60;
@@ -620,6 +633,8 @@ pub fn run(args_in: []const []const u8) u8 {
     st.walker = walk_mod.Walker.init(gpa, &st.tree);
     st.walker.scale = scale;
     st.title.appendSlice(gpa, title) catch oom();
+    // The window's accessible name (AccessKit's root node, AT-SPI's frame): its title.
+    st.win.wd.options.label = .{ .text = st.title.items };
     if (st.check or input_path != null) std.debug.print("[host] window {d}x{d} \"{s}\", video {s} (SDL {s}), scale {d} (content {d}), scheme {s}\n", .{ size.w, size.h, title, video, cstr(c.SDL_GetCurrentVideoDriver()), scale, st.back.contentScale(), if (st.back.preferredColorScheme()) |p| @tagName(p) else "unknown" });
 
     // The real host, woken by the window.
@@ -799,6 +814,8 @@ const Action = union(enum) {
     click_tag: struct { h: u32, k: u32 },
     /// SDL drop events at the node's center.
     drop: struct { h: u32, paths: []const u8 },
+    /// A click on a decoration button of window node `h`'s OS window (`decor.zig`).
+    decor: struct { h: u32, b: decor.Button },
 };
 
 /// A point of node `h`: (x, y) window pixels from its tag rect's corner (negative from
@@ -1053,6 +1070,14 @@ const Input = struct {
                 _ = tw.addEventMouseMotion(.{ .pt = td.?.rect.center() }) catch {};
                 in.click();
             },
+            .decor => |d| {
+                const tw = windows.windowOf(&st.walker, d.h, &st.win);
+                in.tw = tw;
+                const td = tw.tags.get(decor.tagOf(d.b));
+                if (td == null or !td.?.visible) return in.notYet(d.h, "has no decoration button (decorations not drawn by the app)");
+                _ = tw.addEventMouseMotion(.{ .pt = td.?.rect.center() }) catch {};
+                in.click();
+            },
             .drop => |d| {
                 var buf: [16]u8 = undefined;
                 const tw = windows.windowOf(&st.walker, d.h, &st.win);
@@ -1303,8 +1328,28 @@ const Input = struct {
             const h = in.target(w[1], nth, "close") orelse return;
             return in.event(h, "close", &.{.{ .close_win = h }});
         }
+        // Wayland decorations: a click on a decoration button (minimize, maximize, close)
+        // of window node SEL's OS window (default: the main one). A close goes through
+        // SDL as the compositor's would (`close` runs a frame later: follow it with an
+        // `until ... expect`).
+        if (eq(u8, cmd, "decor") and (w.len == 2 or w.len == 3)) {
+            const b = std.meta.stringToEnum(decor.Button, w[1]) orelse return in.fail("not a decoration button: {s}", .{w[1]});
+            const h = if (w.len == 3) in.pick(w[2], nth, false) orelse return else windows.mainWindow(&st.tree);
+            return in.event(NONE, "", &.{.{ .decor = .{ .h = h, .b = b } }});
+        }
         if (eq(u8, cmd, "scheme") and w.len == 2 and (eq(u8, w[1], "light") or eq(u8, w[1], "dark"))) {
             st.scheme = eq(u8, w[1], "dark");
+            dvui.refresh(&st.win, @src(), null);
+            return in.event(NONE, "", &.{.{ .text = "" }});
+        }
+        // Widgets 3: the main window's OS focus and reduced motion, overriding the system's.
+        if (eq(u8, cmd, "window_focus") and w.len == 2 and (eq(u8, w[1], "true") or eq(u8, w[1], "false"))) {
+            st.focus_override = eq(u8, w[1], "true");
+            dvui.refresh(&st.win, @src(), null);
+            return in.event(NONE, "", &.{.{ .text = "" }});
+        }
+        if (eq(u8, cmd, "motion") and w.len == 2 and (eq(u8, w[1], "reduce") or eq(u8, w[1], "full"))) {
+            st.motion = eq(u8, w[1], "reduce");
             dvui.refresh(&st.win, @src(), null);
             return in.event(NONE, "", &.{.{ .text = "" }});
         }
@@ -1341,6 +1386,38 @@ const Input = struct {
                 .{ .move = .{ .h = h, .slider = (f0 + f1) / 2 } },
                 .{ .move = .{ .h = h, .slider = f1 } },
                 .{ .up = .{ .h = h, .slider = f1 } },
+            });
+        }
+        // Widgets 3: a range slider's two knobs dragged to LO, then HI.
+        if (eq(u8, cmd, "range") and w.len == 4) {
+            const h = in.target(w[1], nth, "change") orelse return;
+            const n = st.tree.node(h);
+            if (n.kind != .range) return in.fail("{s} is not a range slider", .{w[1]});
+            const lo = std.fmt.parseFloat(f64, w[2]) catch return in.fail("not a number: {s}", .{w[2]});
+            const hi = std.fmt.parseFloat(f64, w[3]) catch return in.fail("not a number: {s}", .{w[3]});
+            const span = n.style.hi - n.style.lo;
+            if (span <= 0) return in.fail("the range slider has no range", .{});
+            var it = std.mem.tokenizeAny(u8, n.value.items, " \t");
+            const v0 = std.fmt.parseFloat(f64, it.next() orelse "") catch n.style.lo;
+            const v1 = std.fmt.parseFloat(f64, it.next() orelse "") catch n.style.hi;
+            const f = struct {
+                fn of(x: f64, l: f64, sp: f64) f64 {
+                    return (x - l) / sp;
+                }
+            }.of;
+            const a0 = f(v0, n.style.lo, span);
+            const a1 = f(lo, n.style.lo, span);
+            const b0 = f(v1, n.style.lo, span);
+            const b1 = f(hi, n.style.lo, span);
+            return in.event(h, "change", &.{
+                .{ .down = .{ .h = h, .slider = a0 } },
+                .{ .move = .{ .h = h, .slider = (a0 + a1) / 2 } },
+                .{ .move = .{ .h = h, .slider = a1 } },
+                .{ .up = .{ .h = h, .slider = a1 } },
+                .{ .down = .{ .h = h, .slider = b0 } },
+                .{ .move = .{ .h = h, .slider = (b0 + b1) / 2 } },
+                .{ .move = .{ .h = h, .slider = b1 } },
+                .{ .up = .{ .h = h, .slider = b1 } },
             });
         }
         if (eq(u8, cmd, "pick") and w.len == 3) {
@@ -1530,6 +1607,37 @@ const Input = struct {
             const t = cstr(c.SDL_GetWindowTitle(st.back.window));
             if (eq(u8, t, w[1])) return true;
             if (!probing) in.fail("window title: expected \"{s}\", got \"{s}\"", .{ w[1], t });
+            return false;
+        }
+        // Wayland decorations (`decor.zig`): who draws them; the window's maximized
+        // state; SDL's hit test at a window point (logical pixels).
+        if (eq(u8, what, "decor") and w.len == 2) {
+            if (eq(u8, @tagName(decor.mode), w[1])) return true;
+            if (!probing) in.fail("decorations: expected {s}, got {s}", .{ w[1], @tagName(decor.mode) });
+            return false;
+        }
+        if (eq(u8, what, "maximized") and (w.len == 2 or w.len == 3)) {
+            const h = if (w.len == 3) in.pick(w[2], nth, probing) orelse return false else windows.mainWindow(&st.tree);
+            const sw = windows.windowOf(&st.walker, h, &st.win).backend.impl.window;
+            const got = c.SDL_GetWindowFlags(sw) & c.SDL_WINDOW_MAXIMIZED != 0;
+            if (got == eq(u8, w[1], "true")) return true;
+            if (!probing) in.fail("maximized: expected {s}, got {}", .{ w[1], got });
+            return false;
+        }
+        if (eq(u8, what, "hit") and (w.len == 4 or w.len == 5)) {
+            const x = std.fmt.parseFloat(f32, w[1]) catch return false;
+            const y = std.fmt.parseFloat(f32, w[2]) catch return false;
+            const h = if (w.len == 5) in.pick(w[4], nth, probing) orelse return false else windows.mainWindow(&st.tree);
+            const sw = windows.windowOf(&st.walker, h, &st.win).backend.impl.window;
+            var ww: c_int = 0;
+            var wh: c_int = 0;
+            _ = c.SDL_GetWindowSize(sw, &ww, &wh);
+            // Negative: from the far edge.
+            const px = if (x < 0) @as(f32, @floatFromInt(ww)) + x else x;
+            const py = if (y < 0) @as(f32, @floatFromInt(wh)) + y else y;
+            const got = @tagName(decor.hitAt(sw, px, py));
+            if (eq(u8, got, w[3])) return true;
+            if (!probing) in.fail("hit test at {d},{d} of {d}x{d}: expected {s}, got {s}", .{ px, py, ww, wh, w[3], got });
             return false;
         }
         if (!probing) in.fail("unknown expect", .{});

@@ -113,7 +113,31 @@ pub const Style = struct {
     line_height: ?f32 = null,
     /// A text input's suggestions, one per line (`suggest_of`).
     suggest: ?[]const u8 = null,
+    // Desktop: subscriptions, widgets 3.
+    /// `transition`: color and opacity changes of the node move to their new value over
+    /// this many ms (0: at once). On `animate`, `expander` and `dialog`: the enter duration.
+    transition: f32 = 0,
+    /// `animate`: how the children enter.
+    motion: Motion = .fade,
+    /// `tree_row`: the depth (0 for a root) and whether it has children.
+    depth: u16 = 0,
+    branch: bool = false,
+    /// `tree_view`: the expanded keys, one per line, when the model owns them (`expanded_of`).
+    expanded: ?[]const u8 = null,
+    /// `tree_view`: logical px per depth level.
+    indent: f32 = 16,
+    /// `color_picker`: an alpha slider and alpha in the hex entry.
+    alpha: bool = false,
+    /// `table`: the x alignment of each column ("start center end ...").
+    col_align: ?[]const u8 = null,
+    /// `table`: the user can drag the column borders (host-owned widths unless `col_widths`).
+    resizable: bool = false,
+    /// `table`: the column widths from the model (`column_widths`), "120 0 80" (0: as sized).
+    col_widths: ?[]const u8 = null,
 };
+
+/// How an `animate` node's children enter (widgets 3).
+pub const Motion = enum { fade, vertical, horizontal };
 
 /// How an image fills its box (batch 3B).
 pub const Fit = enum { contain, cover, fill, none };
@@ -599,6 +623,73 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
                 return P;
             }
         }.f },
+        // Widgets 3.
+        .{ "transition", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                const x = num(v) orelse return null;
+                if (!(x >= 0 and x <= 10_000)) return null;
+                s.transition = x;
+                return N;
+            }
+        }.f },
+        .{ "motion", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.motion = std.meta.stringToEnum(Motion, v) orelse return null;
+                return N;
+            }
+        }.f },
+        .{ "depth", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.depth = std.fmt.parseInt(u16, v, 10) catch return null;
+                return L;
+            }
+        }.f },
+        .{ "branch", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.branch = if (std.mem.eql(u8, v, "true")) true else if (std.mem.eql(u8, v, "false")) false else return null;
+                return P;
+            }
+        }.f },
+        .{ "expanded", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.expanded = v;
+                return L;
+            }
+        }.f },
+        .{ "indent", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.indent = num(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "alpha", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.alpha = flag(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "col_align", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                var it = std.mem.tokenizeScalar(u8, v, ' ');
+                while (it.next()) |x| _ = std.meta.stringToEnum(Align, x) orelse return null;
+                s.col_align = v;
+                return L;
+            }
+        }.f },
+        .{ "resizable", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.resizable = flag(v) orelse return null;
+                return L;
+            }
+        }.f },
+        .{ "col_widths", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                var it = std.mem.tokenizeScalar(u8, v, ' ');
+                while (it.next()) |x| _ = num(x) orelse return null;
+                s.col_widths = v;
+                return L;
+            }
+        }.f },
         // Batch 2A.
         .{ "open", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
@@ -743,6 +834,16 @@ test "every prop name of packages/dvui/Dvui.roc has a parser" {
         .{ "a11y", "Save" }, .{ "caption", "Email" }, .{ "fit", "cover" }, .{ "line_height", "1.5" },
         .{ "suggest", "a\nb" }, .{ "width", "50%" }, .{ "hover:shadow", "0 2 4 @text" },
     };
+    // Widgets 3.
+    const cases3 = [_][2][]const u8{
+        .{ "transition", "150" }, .{ "motion", "vertical" }, .{ "depth", "2" }, .{ "branch", "true" },
+        .{ "expanded", "a\nb" }, .{ "expanded", "" }, .{ "indent", "12" }, .{ "alpha", "" },
+        .{ "col_align", "start end center" }, .{ "resizable", "" }, .{ "col_widths", "120 0 80.5" },
+    };
+    for (cases3) |c| {
+        var s = Style{};
+        try tt.expect(apply(&s, c[0], c[1]) != .unknown and apply(&s, c[0], c[1]) != .bad);
+    }
     for (cases3b) |c| {
         var s = Style{};
         try tt.expect(apply(&s, c[0], c[1]) != .unknown and apply(&s, c[0], c[1]) != .bad);

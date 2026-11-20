@@ -324,7 +324,7 @@ const help =
     \\
     \\Older spellings: --smoke [args], --script FILE, --run [args], --input FILE [args] (window).
     \\Environment: SHP_SIM_SEED, SHP_CHECK, SHP_TRACE, SHP_GOLDEN_WRITE, SHP_CA_FILE,
-    \\SHP_VIDEO, SHP_LOG_DISPATCH, SHP_LOG (0: no log file), SHP_APP_NAME, SHP_CHOOSER.
+    \\SHP_VIDEO, SHP_DECOR (app|server|libdecor|none), SHP_LOG_DISPATCH, SHP_LOG (0: no log file), SHP_APP_NAME, SHP_CHOOSER.
     \\Log file: $XDG_STATE_HOME/<app>/log (crash-<ms>.txt next to it on a fatal error).
     \\Exit code of --shp-test: 0 all passed, 1 a failure, 2 usage.
     \\Script language: docs/desktop/TESTING.md.

@@ -582,7 +582,7 @@ fn addDesktopRelease(b: *std.Build, desktop: bool, target: std.Build.ResolvedTar
         .freetype = false,
         .@"tree-sitter" = false,
         .@"tiny-file-dialogs" = false,
-        .accesskit = .off,
+        .accesskit = @as(enum { static, off }, if (accessKitOn(b)) .static else .off),
     }) orelse return;
     const window = b.addLibrary(.{ .linkage = .static, .name = "host-window", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/desktop/host/main_dvui.zig"),
@@ -602,6 +602,8 @@ fn addDesktopRelease(b: *std.Build, desktop: bool, target: std.Build.ResolvedTar
     const sdl = sdl_lib orelse @panic("DVUI's sdl3 module links no SDL3 library");
     step.dependOn(&b.addInstallFileWithDir(window.getEmittedBin(), .{ .custom = "desktop-release/window" }, "libhost.a").step);
     step.dependOn(&b.addInstallFileWithDir(sdl.getEmittedBin(), .{ .custom = "desktop-release/window" }, "libSDL3.a").step);
+    // AccessKit's static library (package-desktop.sh strips it and adds Zig's libunwind).
+    if (accessKitLib(dvui_dep, accessKitOn(b))) |ak| step.dependOn(&b.addInstallFileWithDir(ak, .{ .custom = "desktop-release/window" }, "libaccesskit.a").step);
     // The phase 17 exit test: the SDK archive, unpacked elsewhere, builds and runs its
     // examples with `roc build` alone (scripts/package-desktop.sh smoke).
     const smoke = b.addSystemCommand(&.{ "scripts/package-desktop.sh", "smoke" });
@@ -819,10 +821,16 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
         .{ .name = "overlays", .src = "tests/desktop/apps/overlays.roc" },
         .{ .name = "controls", .src = "tests/desktop/apps/controls.roc" },
         .{ .name = "cull", .src = "tests/desktop/apps/cull.roc" },
+        // Widgets 3: window subscriptions, transitions, tree view, pickers, range, toggle,
+        // flow justify, table columns.
+        .{ .name = "widgets3", .src = "tests/desktop/apps/widgets3.roc" },
     };
+    // `-Ddvui-only=NAME`: only that app (a quick run while working on it).
+    const only = b.option([]const u8, "dvui-only", "desktop-test-dvui: run only this app's script (e.g. widgets3)");
     var last: *std.Build.Step = &host_lib.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {
         for (apps) |app| {
+            if (only) |o| if (!std.mem.eql(u8, o, app.name)) continue;
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("dvui-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
@@ -838,9 +846,8 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
             run.addFileArg(exe);
             run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.name})));
             run.addArgs(&.{ app.name, opt });
-            // layout.roc's `font_face` path is relative: run it among DVUI's fonts.
+            // layout.roc and windows.roc embed DVUI's Hack fonts (zig-pkg/, fetched with DVUI).
             const fonts = std.mem.eql(u8, app.name, "layout") or std.mem.eql(u8, app.name, "windows");
-            if (fonts) run.setCwd(dvui_dep.path("src/fonts"));
             run.has_side_effects = true;
             run.stdio = .inherit;
             last = &run.step;
@@ -850,7 +857,6 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
                 hi.addFileArg(exe);
                 hi.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.name})));
                 hi.addArgs(&.{ app.name, opt });
-                hi.setCwd(dvui_dep.path("src/fonts"));
                 hi.has_side_effects = true;
                 hi.stdio = .inherit;
                 hi.step.dependOn(last);
@@ -919,6 +925,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
     // Batch 2B: stb_truetype by default (the goldens' font engine, smaller); FreeType
     // with -Dfreetype for a comparison (docs/gpu/DESIGN.md, "Batch 2B").
     const freetype = b.option(bool, "freetype", "desktop-run, desktop-test-window: FreeType fonts in the window host (default stb_truetype)") orelse false;
+    const accesskit = accessKitOn(b);
     const dvui_dep = b.lazyDependency("dvui", .{
         .target = target,
         .optimize = optimize,
@@ -926,7 +933,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         .freetype = freetype,
         .@"tree-sitter" = false,
         .@"tiny-file-dialogs" = false,
-        .accesskit = .off,
+        .accesskit = @as(enum { static, off }, if (accesskit) .static else .off),
     }) orelse return;
     const host_lib = b.addLibrary(.{ .linkage = .static, .name = "desktop-host-window", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/desktop/host/main_dvui.zig"),
@@ -949,10 +956,11 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         .other_step => |cs| ft_lib = cs,
         else => {},
     };
+    const ak_lib = accessKitLib(dvui_dep, accesskit);
 
     const App = struct { name: []const u8, src: []const u8 };
     const link = struct {
-        fn app(bb: *std.Build, r: []const u8, tag: []const u8, a: App, lib: *std.Build.Step.Compile, s: *std.Build.Step.Compile, ft: ?*std.Build.Step.Compile, after: ?*std.Build.Step) struct { exe: std.Build.LazyPath, build: *std.Build.Step } {
+        fn app(bb: *std.Build, r: []const u8, tag: []const u8, a: App, lib: *std.Build.Step.Compile, s: *std.Build.Step.Compile, ft: ?*std.Build.Step.Compile, ak: ?std.Build.LazyPath, after: ?*std.Build.Step) struct { exe: std.Build.LazyPath, build: *std.Build.Step } {
             const build_app = bb.addSystemCommand(&.{ r, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", bb.fmt("{s}-{s}.a", .{ tag, a.name }));
             build_app.addFileArg(bb.path(a.src));
@@ -966,6 +974,11 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
             cc.addFileArg(app_a);
             cc.addFileArg(s.getEmittedBin());
             if (ft) |f| cc.addFileArg(f.getEmittedBin());
+            // AccessKit is Rust: its unwinder (Zig's libunwind) comes with it.
+            if (ak) |k| {
+                cc.addFileArg(k);
+                cc.addArg("-lunwind");
+            }
             cc.addArgs(&.{ "-lm", "-ldl", "-lpthread" });
             return .{ .exe = exe, .build = &build_app.step };
         }
@@ -974,7 +987,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
     // desktop-run: one app, installed, then run (arguments after `--`).
     {
         const name = std.fs.path.stem(app_opt);
-        const l = link.app(b, roc, "run", .{ .name = name, .src = app_opt }, host_lib, sdl, ft_lib, null);
+        const l = link.app(b, roc, "run", .{ .name = name, .src = app_opt }, host_lib, sdl, ft_lib, ak_lib, null);
         addTestRun(b, dtest_step, l.exe, name, script_opt);
         const install = b.addInstallFileWithDir(l.exe, .{ .custom = "desktop" }, name);
         const run = b.addSystemCommand(&.{"env"});
@@ -991,7 +1004,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         .{ .name = "counter", .src = "examples/desktop/counter.roc" },
         .{ .name = "todos", .src = "examples/desktop/todos.roc" },
         .{ .name = "dashboard", .src = "examples/desktop/dashboard.roc" },
-        // Batch 2B: a child OS window, theme_auto, fonts (run in DVUI's src/fonts).
+        // Batch 2B: a child OS window, theme_auto, fonts (embedded assets).
         .{ .name = "windows", .src = "tests/desktop/apps/windows.roc" },
         // Batch 3B: pick, slide, drag, drop through the window driver; the Panes and Data tabs.
         .{ .name = "widgets", .src = "examples/desktop/widgets.roc" },
@@ -999,18 +1012,44 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
     const run = b.addSystemCommand(&.{ "sh", "tests/desktop/window/run.sh" });
     var last: ?*std.Build.Step = null;
     for (apps) |a| {
-        const l = link.app(b, roc, "window", a, host_lib, sdl, ft_lib, last);
+        const l = link.app(b, roc, "window", a, host_lib, sdl, ft_lib, ak_lib, last);
         last = l.build;
         run.addFileArg(l.exe);
     }
-    run.addDirectoryArg(dvui_dep.path("src/fonts"));
-    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch", "windows.txt", "windows-hidpi.txt", "windows.dispatch", "windows-hidpi.dispatch", "widgets.txt", "widgets.dispatch" }) |f|
+    // Accessibility: tests/desktop/apps/a11y.roc read back over AT-SPI (with AccessKit only).
+    if (ak_lib != null) {
+        const l = link.app(b, roc, "window", .{ .name = "a11y", .src = "tests/desktop/apps/a11y.roc" }, host_lib, sdl, ft_lib, ak_lib, last);
+        last = l.build;
+        run.addFileArg(l.exe);
+        run.addFileInput(b.path("tests/desktop/a11y/atspi.py"));
+    }
+    for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch", "windows.txt", "windows-hidpi.txt", "windows.dispatch", "windows-hidpi.dispatch", "widgets.txt", "widgets.dispatch", "windows-wayland.txt", "windows-wayland.dispatch", "realinput.py" }) |f|
         run.addFileInput(b.path(b.fmt("tests/desktop/window/{s}", .{f})));
     run.addFileInput(b.path("tests/desktop/net/servers.py"));
     run.addFileInput(b.path("tests/desktop/real/routes.json"));
+    for ([_][]const u8{ "decor_check.py", "decor-replay.log" }) |f|
+        run.addFileInput(b.path(b.fmt("tests/desktop/manual/{s}", .{f})));
     run.has_side_effects = true;
     run.stdio = .inherit;
     test_step.dependOn(&run.step);
+}
+
+/// `-Daccesskit` (declared once, read by the window host and the release steps).
+/// Accessibility (DESIGN.md "Desktop: embedded assets, accessibility"): DVUI's AccessKit
+/// adapter (AT-SPI on Linux) from AccessKit's prebuilt static library, a lazy dependency
+/// of DVUI. +1.9 MB in a stripped window executable; -Daccesskit=false leaves it out.
+var accesskit_opt: ?bool = null;
+fn accessKitOn(b: *std.Build) bool {
+    if (accesskit_opt == null) accesskit_opt = b.option(bool, "accesskit", "desktop-run, desktop-test-window, desktop-release: AccessKit (screen readers over AT-SPI) in the window host (default true)") orelse true;
+    return accesskit_opt.?;
+}
+
+/// AccessKit's static library that DVUI's module links (a static host library does not
+/// carry it: the final link adds it), or null without AccessKit.
+fn accessKitLib(dvui_dep: *std.Build.Dependency, on: bool) ?std.Build.LazyPath {
+    if (!on) return null;
+    const ak = dvui_dep.builder.lazyDependency("accesskit", .{}) orelse return null;
+    return ak.path("lib/linux/x86_64/static/libaccesskit.a");
 }
 // ================================================================ end desktop platform
 

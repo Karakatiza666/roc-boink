@@ -5,6 +5,9 @@ app [Model, init!, view] {
 }
 
 import dvui.Dvui
+import dvui.Asset
+import pf.Desktop
+import "../../../examples/desktop/assets/dot.png" as dot_png : List(U8)
 import dvui.Style
 import dvui.Theme
 import core.View
@@ -40,6 +43,7 @@ Model : {
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
+	Desktop.add_assets!([dot])
 	var $rows = []
 	var $i = 0
 	while $i < 100 {
@@ -65,6 +69,10 @@ init! = |_args, _ctx| {
 		tabbed: "",
 	}
 }
+
+# An image compiled into the app (an embedded asset).
+dot : Asset
+dot = Asset.from_bytes("dot", dot_png)
 
 rows_lens : Lens(Model, List(Row))
 rows_lens = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
@@ -206,7 +214,7 @@ forms_page =
 				Dvui.on_suggest(|v, m| { ..m, picked: v }),
 			]),
 			Dvui.label([Dvui.id("picked")], [Dvui.text_of(|m| "picked ${m.picked}")]),
-			Dvui.image("examples/desktop/assets/dot.png", [Dvui.id("cover"), Dvui.width(Px(60)), Dvui.height(Px(20)), Dvui.fit(Cover)]),
+			Dvui.image(dot, [Dvui.id("cover"), Dvui.width(Px(60)), Dvui.height(Px(20)), Dvui.fit(Cover)]),
 			Dvui.reorder([Dvui.id("order"), Dvui.width(Px(160))], order_lens, |s| s, Dvui.label([Dvui.class("ord")], [Dvui.text_of(|s| s)])),
 			Dvui.label([Dvui.id("orderis")], [Dvui.text_of(|m| Str.join_with(m.order, ""))]),
 			Dvui.button([Dvui.id("toast"), Dvui.on_click(|m| { ..m, toasts: m.toasts.append("saved ${m.toasts.len().to_str()}") })], [Dvui.text("Toast")]),

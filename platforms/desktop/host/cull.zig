@@ -180,7 +180,10 @@ fn collect(w: *Walker, l: *List, h: u32) void {
     l.others.clearRetainingCapacity();
     var c = w.tree.node(h).first;
     while (c != NONE) : (c = w.tree.node(c).next) {
-        if (Walker.drawn(w.tree.node(c).kind)) l.items.append(w.gpa, c) catch oom() else l.others.append(w.gpa, c) catch oom();
+        // Widgets 3: a tree row under a collapsed branch is not an item (walked as an
+        // other: it draws nothing).
+        const nd = w.tree.node(c);
+        if (Walker.drawn(nd.kind) and !nd.flags.hidden) l.items.append(w.gpa, c) catch oom() else l.others.append(w.gpa, c) catch oom();
     }
     l.epoch = w.tree.struct_epoch;
     l.sums_dirty = true;

@@ -1493,6 +1493,11 @@ fn waitingKind(kind: u32) bool {
 
 fn callInner(kind: u32, num: u64, a: *Args) Answer {
     if (kind == 0) return answer(0, 0, "", "");
+    // Embedded assets (`Desktop.add_assets!`): any mode, on or off a task (init!).
+    if (kind == 48) {
+        assets_mod.put(a.text(), a.body());
+        return answer(200, 0, "", "");
+    }
     if (mode == .record) guard.fatal("Host.call! with no scheduler running (a script needs `sim`)");
     if (kind == 5) return answer(200, if (mode == .real) wallMs() else vnow / ms, "", "");
     if (kind == 16) return digest(a.text(), a.body());
@@ -2251,6 +2256,8 @@ fn wsReceiveSim(i: *Info, id: u64, within: ?u64) Answer {
 //   40 clipboard text -> 200 text, 7 empty   41 set clipboard `text`
 //   45 open `text` in its default app (`xdg-open`)   46 notify `text` = `title\0body` (`notify-send`)
 //   47 environment variable `text` -> 200 text, 7 not set
+//   48 add embedded asset: `text` name, `body` bytes (`Desktop.add_assets!`, `assets.zig`;
+//   any mode, also off a task)
 //   50 run: text `cwd\0program\0arg\0...`, body stdin, `num` max output -> body stdout ++ stderr,
 //   `num` = exit code (low 32 bits) | stdout length << 32   51 spawn (as 50, no stdin) -> `num` id
 //   (owned by the current scope)   52 read a stdout line of `num` -> body, 0 end   53 write body to
@@ -2277,6 +2284,7 @@ fn wsReceiveSim(i: *Info, id: u64, within: ?u64) Answer {
 // buffer.
 
 const jobs_mod = @import("jobs.zig");
+const assets_mod = @import("assets.zig");
 const watch_mod = @import("watch.zig");
 
 /// Desktop services the window host provides (`oshooks_sdl.zig`); null: the headless ones.

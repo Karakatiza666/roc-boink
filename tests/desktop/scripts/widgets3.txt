@@ -1,0 +1,121 @@
+# Widgets 3 (tests/desktop/apps/widgets3.roc) through DVUI's testing backend.
+# Regenerate the goldens after an intended change with SHP_GOLDEN_WRITE=1, then review.
+#
+# Window subscriptions: each gets its value once at mount, then on every change.
+expect text #size "640x480"
+expect text #focus "+"
+expect text #look "light full 1"
+resize 800 500
+expect dispatched "resize window 800\t500"
+expect text #size "800x500"
+resize 800 500
+expect dispatched
+window_focus false
+expect dispatched "focus window false"
+window_focus true
+expect text #focus "+-+"
+scheme dark
+expect dispatched "appearance window dark\t0\t1"
+motion reduce
+expect text #look "dark reduced 1"
+motion full
+scheme light
+expect text #look "light full 1"
+quit
+expect dispatched "quit window system"
+expect text #quit "system"
+resize 640 480
+#
+# Transitions on DVUI's clock (100 ms a frame on the testing backend; a transition asks
+# for its frames with a 16 ms timer, so a step ends with it running): a 200 ms model
+# color change starts in the frame after the click, is at ease-out(0.5) one frame later,
+# and done the frame after.
+click #go_motion
+expect transitions 0
+expect styles "../goldens/widgets3-motion.styles"
+click #lamp
+expect transitions 1
+frames 1
+expect transitions 1
+expect styles "../goldens/widgets3-lamp-half.styles"
+frames 1
+expect transitions 0
+expect styles "../goldens/widgets3-lamp-red.styles"
+# Reduced motion: the change is at once.
+motion reduce
+click #lamp
+expect transitions 0
+expect styles "../goldens/widgets3-lamp-blue.styles"
+motion full
+# A button's hover color through its transition, and back.
+hover #soft
+frames 3
+expect transitions 0
+expect styles "../goldens/widgets3-soft-hover.styles"
+hover #lamp
+frames 3
+expect styles "../goldens/widgets3-soft-back.styles"
+# animate: the children fade in when mounted (DVUI's AnimateWidget runs to its end).
+click #reveal
+expect text #fader "faded in"
+expect transitions 0
+# An expander with a transition: the body grows in.
+expect shown #inner false
+press #exp
+expect shown #inner true
+expect rects "../goldens/widgets3-motion.rects"
+#
+# Tree view: host-owned expansion (all closed), the selection in the model.
+click #go_tree
+expect shown "#files tree_row" true @0
+expect shown "#files tree_row" false @1
+expect shown "#files tree_row" true @4
+click_at "#files tree_row" 8 9 @0
+expect text #sel "sel  +src"
+expect shown "#files tree_row" true @1
+expect shown "#files tree_row" true @2
+expect shown "#files tree_row" false @3
+click_at "#files tree_row" 24 9 @2
+click_at "#files tree_row" 60 9 @3
+expect text #sel "sel src/ui/view.roc +src+src/ui"
+expect rects "../goldens/widgets3-tree.rects"
+# Closing src hides its whole subtree (src/ui stays open underneath).
+click_at "#files tree_row" 8 9 @0
+expect shown "#files tree_row" false @3
+expect text #sel "sel src/ui/view.roc +src+src/ui-src"
+# Model-owned expansion of a 300-row tree (d1 open): 102 rows shown, culled.
+expect walked_max #big 20
+expect shown "#big tree_row" false @1
+expect shown "#big tree_row" true @4
+click_at "#big tree_row" 8 9 @0
+expect model "opened: [\"d1\", \"d0\"]"
+expect shown "#big tree_row" true @1
+expect walked_max #big 20
+scroll #big 2000
+expect walked_max #big 20
+expect law
+#
+# Color picker, range slider, toggle switch.
+click #go_pickers
+expect text #picked "#2864dcff 20..80 off"
+fire #cp change "#ff000080"
+expect dispatched "change color_picker#cp #ff000080"
+expect text #picked "#ff000080 20..80 off"
+range #rg 30 70
+expect text #picked "#ff000080 30..70 off"
+toggle #sw
+expect text #picked "#ff000080 30..70 on"
+expect rects "../goldens/widgets3-pickers.rects"
+#
+# Flow justify End, Between, Evenly (lines measured by the host), and a wrapping flow.
+click #go_flows
+expect rects "../goldens/widgets3-flows.rects"
+#
+# Tables: drag a header border (host widths; a model's widths), per-column alignment.
+click #go_table
+expect rects "../goldens/widgets3-table.rects"
+drag "#hostcols th" -3 8 137 8 @1
+expect rects "../goldens/widgets3-table-resized.rects"
+drag "#modelcols th" -3 8 57 8 @0
+expect text #widths "60"
+expect law

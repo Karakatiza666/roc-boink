@@ -10,6 +10,7 @@ import Color
 import Style
 import Theme
 import Icon
+import Asset
 
 ## The desktop frontend (layer 3): the vocabulary of what DVUI renders
 ## (docs/gpu/DESIGN.md 4.9). A namespace of functions, as `Html` is. A widget is
@@ -262,6 +263,8 @@ Dvui :: [].{
 		accepts_children = |_| {}
 		accepts_sort : Table -> {}
 		accepts_sort = |_| {}
+		accepts_columns : Table -> {}
+		accepts_columns = |_| {}
 	}
 
 	## Batch 3B. The marker of `canvas` and `plot`: a box that draws and takes pointer events.
@@ -272,6 +275,47 @@ Dvui :: [].{
 		accepts_paint = |_| {}
 		accepts_pointer : Canvas -> {}
 		accepts_pointer = |_| {}
+	}
+
+	## Widgets 3. The marker of `tree_view`: rows that open and close, one selected
+	## (`selected_of`, `on_pick`; `expanded_of`, `on_expand`, `indent`).
+	TreeView := [].{
+		accepts_box : TreeView -> {}
+		accepts_box = |_| {}
+		accepts_paint : TreeView -> {}
+		accepts_paint = |_| {}
+		accepts_font : TreeView -> {}
+		accepts_font = |_| {}
+		accepts_pick : TreeView -> {}
+		accepts_pick = |_| {}
+		accepts_focus : TreeView -> {}
+		accepts_focus = |_| {}
+		accepts_tree : TreeView -> {}
+		accepts_tree = |_| {}
+	}
+
+	## Widgets 3. The marker of `color_picker` (`color_of`, `on_color`, `with_alpha`).
+	ColorPicker := [].{
+		accepts_box : ColorPicker -> {}
+		accepts_box = |_| {}
+		accepts_paint : ColorPicker -> {}
+		accepts_paint = |_| {}
+		accepts_focus : ColorPicker -> {}
+		accepts_focus = |_| {}
+		accepts_color : ColorPicker -> {}
+		accepts_color = |_| {}
+	}
+
+	## Widgets 3. The marker of `range_slider`, a slider with two knobs (`range_of`, `on_range`, `range_step`).
+	RangeSlider := [].{
+		accepts_box : RangeSlider -> {}
+		accepts_box = |_| {}
+		accepts_paint : RangeSlider -> {}
+		accepts_paint = |_| {}
+		accepts_focus : RangeSlider -> {}
+		accepts_focus = |_| {}
+		accepts_range : RangeSlider -> {}
+		accepts_range = |_| {}
 	}
 
 	## The marker of the prop of `hover`, `pressed`, `focused`: a color only (`bg`, `fg`, `border`).
@@ -309,7 +353,7 @@ Dvui :: [].{
 	## Vera Serif; `Family` any family the window knows (`font_face`).
 	FontFamily : [Sans, Serif, Mono, Family(Str)]
 
-	## A face of a `font_face` file.
+	## A face of a `font_face` font.
 	FontVariant : [Regular, Bold, Italic, BoldItalic]
 
 	## The pointer over a node (`cursor`). A button shows `Pointer` by itself.
@@ -385,15 +429,16 @@ Dvui :: [].{
 	min_size : U32, U32 -> Prop(s, w) where [w.accepts_window : w -> {}]
 	min_size = |x, y| Prop.static("min_size", "${x.to_str()} ${y.to_str()}")
 
-	## Load a font file (path relative to the executable) under a family name.
-	font_face : Str, Str -> Prop(s, w) where [w.accepts_window : w -> {}]
-	font_face = |family, path| Prop.static("font_face", "${family}\t${path}")
+	## A font compiled into the app (an `Asset` the app added with
+	## `Desktop.add_assets!`) under a family name: `font_face("Hack", hack)`.
+	font_face : Str, Asset -> Prop(s, w) where [w.accepts_window : w -> {}]
+	font_face = |family, face| Prop.static("font_face", "${family}\t${face.name()}")
 
-	## One face of a family from a file: `font_face_variant("Hack", Bold, "fonts/Hack-Bold.ttf")`.
+	## One face of a family: `font_face_variant("Hack", Bold, hack_bold)`.
 	## With a bold or italic file of its own a family has real faces; without, DVUI
 	## thickens the regular face for bold and draws it upright for italic.
-	font_face_variant : Str, Dvui.FontVariant, Str -> Prop(s, w) where [w.accepts_window : w -> {}]
-	font_face_variant = |family, variant, path| {
+	font_face_variant : Str, Dvui.FontVariant, Asset -> Prop(s, w) where [w.accepts_window : w -> {}]
+	font_face_variant = |family, variant, face| {
 		v =
 			match variant {
 				Regular => "regular"
@@ -401,7 +446,7 @@ Dvui :: [].{
 				Italic => "italic"
 				BoldItalic => "bold_italic"
 			}
-		Prop.static("font_face", "${family}\t${path}\t${v}")
+		Prop.static("font_face", "${family}\t${face.name()}\t${v}")
 	}
 
 	## Follow the system's light or dark preference: `light` while it prefers light
@@ -637,9 +682,17 @@ Dvui :: [].{
 	option : Str, Str -> View(s)
 	option = |key, caption| View.node("option", [Static("key", key)], [View.text(caption)])
 
-	## A raster image file (png, jpg, ...), path relative to the executable.
-	image : Str, List(Prop(s, Dvui.Image)) -> View(s)
-	image = |src, props| View.node("image", flat(props).prepend(Static("src", src)), [])
+	## A raster image compiled into the app (an `Asset` the app added with
+	## `Desktop.add_assets!`): `Dvui.image(logo, [Dvui.width(Px(64))])`.
+	## Only the asset's name is in the view; the host draws the bytes it was given.
+	image : Asset, List(Prop(s, Dvui.Image)) -> View(s)
+	image = |asset, props| View.node("image", flat(props).prepend(Static("src", asset.name())), [])
+
+	## Widgets 3. An image the model picks among the app's assets:
+	## `Dvui.image_of(|m| if m.on lamp_on else lamp_off, [])`. A changed asset is a
+	## changed `src` (the host looks it up again; no new node).
+	image_of : (s -> Asset), List(Prop(s, Dvui.Image)) -> View(s)
+	image_of = |f, props| View.node("image", flat(props).prepend(Hole(11, "src", View.str_fn(|m| f(m).name()))), [])
 
 	## A built-in vector icon (DVUI's entypo set: `Check`, `Cross`, `Plus`, ...; batch 3B:
 	## a typed name, so a misspelled icon is a compile error).
@@ -1313,6 +1366,253 @@ Dvui :: [].{
 				),
 			),
 		)
+
+	# ---- widgets 3: window subscriptions, transitions, tree view, pickers, tables ----
+
+	## The look the system asks for: the color scheme, reduced motion (animations
+	## off) and the window's scale (pixels per logical pixel). `on_scheme` is the
+	## scheme alone.
+	Appearance : { scheme : [Light, Dark], reduced_motion : Bool, scale : F64 }
+
+	## Why the app ends: `System` (an OS quit: SIGTERM, SIGINT, logout) or
+	## `LastWindow` (the main window was closed and has no `on_close`).
+	QuitReason : [System, LastWindow]
+
+	## How the children of `animate` come in.
+	Motion : [Fade, Vertical, Horizontal]
+
+	## The x alignment of a table column (`col_align`).
+	ColumnAlign : [Start, Center, End]
+
+	## How a `tree_view` reads its flat list of items: the key, the depth (0 for a
+	## root) and whether an item has children (the items after it with a greater depth).
+	TreeOf(a) : { key : a -> Str, depth : a -> U32, branch : a -> Bool }
+
+	## The window around this node got (True) or lost (False) the keyboard focus of
+	## the OS: once when this node mounts, then on every change.
+	on_window_focus : (Bool, s -> s) -> View(s)
+	on_window_focus = |k| Sub("window", "focus", On("focus", 0, Pure(|s, _, _, ev| k(ev == "true", s))))
+
+	## The appearance of the window around this node: once when this node mounts,
+	## then on every change (the scheme, reduced motion, a move to a display with
+	## another scale).
+	on_appearance : (Dvui.Appearance, s -> s) -> View(s)
+	on_appearance = |k| Sub("window", "appearance", On("appearance", 0, Pure(|s, _, _, ev| k(appearance_event(ev), s))))
+
+	## The app is about to end: the write is applied, then the app exits as before
+	## (every task is canceled, its `defer!` writes run). It cannot keep the app open:
+	## for the main window's close button use `on_close`.
+	on_quit : (Dvui.QuitReason, s -> s) -> View(s)
+	on_quit = |k| Sub("window", "quit", On("quit", 0, Pure(|s, _, _, ev| k(if ev == "window" LastWindow else System, s))))
+
+	## Changes of the node's colors (`bg`, `fg`, `border`: a hover, a press, a focus,
+	## a model value) and of its opacity move over `ms` milliseconds instead of at
+	## once. On `dialog` and `expander`: the dialog fades in, the body grows in.
+	## Frames are drawn only while something moves; reduced motion makes it instant.
+	transition : U32 -> Prop(s, w) where [w.accepts_paint : w -> {}]
+	transition = |ms| Prop.static("transition", ms.to_str())
+
+	## The children come in (`Fade`, or grow `Vertical`ly or `Horizontal`ly) over
+	## `ms` milliseconds when this node mounts. Mount it again (`show`, `switch`, a
+	## keyed `each`) to play it again; reduced motion shows the children at once.
+	animate : Dvui.Motion, U32, List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
+	animate = |m, ms, props, children| View.node("animate", flat(props).prepend(Static("transition", ms.to_str())).prepend(Static("motion", motion_wire(m))), children)
+
+	## A tree of rows over a flat list (an outline: each item has a depth). Rows under
+	## a closed branch are not drawn, and a long tree is culled as a list in a scroll.
+	## Without `expanded_of` the host keeps which branches are open (all start closed).
+	## `Dvui.tree_view([Dvui.selected_of(|m| m.sel), Dvui.on_pick(|k, m| { ..m, sel: k })], files_lens, { key: |f| f.path, depth: |f| f.depth, branch: |f| f.dir }, row_view)`
+	tree_view : List(Prop(s, Dvui.TreeView)), Lens(s, List(a)), Dvui.TreeOf(a), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	tree_view = |props, lens, t, item| {
+		tree_row = View.node(
+			"tree_row",
+			[
+				Hole(11, "key", View.str_fn(t.key)),
+				Hole(11, "depth", View.str_fn(|a| (t.depth)(a).to_str())),
+				Hole(11, "branch", View.str_fn(|a| if (t.branch)(a) "true" else "false")),
+			],
+			[item],
+		)
+		View.node("tree_view", flat(props), [Lift.each_eq(lens, t.key, tree_row)])
+	}
+
+	## The open branches of a `tree_view` (their keys): the model owns them.
+	expanded_of : (s -> List(Str)) -> Prop(s, w) where [w.accepts_tree : w -> {}]
+	expanded_of = |f| Prop.one(Hole(11, "expanded", View.str_fn(|m| Str.join_with(f(m), "\n"))))
+
+	## The user opened (True) or closed (False) the branch with this key.
+	on_expand : (Str, Bool, s -> s) -> Prop(s, w) where [w.accepts_tree : w -> {}]
+	on_expand = |k|
+		Prop.one(
+			On(
+				"expand",
+				0,
+				Pure(
+					|s, _, _, ev|
+						match ev.split_on("\t") {
+							[key, o] => k(key, o == "true", s)
+							_ => s
+						},
+				),
+			),
+		)
+
+	## Logical pixels per depth level of a `tree_view` (default 16).
+	indent : U32 -> Prop(s, w) where [w.accepts_tree : w -> {}]
+	indent = |px| Prop.static("indent", px.to_str())
+
+	## A color picker: a saturation and value square, a hue slider, red, green and
+	## blue sliders and a hex entry (DVUI's picker).
+	color_picker : List(Prop(s, Dvui.ColorPicker)) -> View(s)
+	color_picker = |props| View.node("color_picker", flat(props), [])
+
+	## The picked color (a token resolves against the window's theme).
+	color_of : (s -> Color) -> Prop(s, w) where [w.accepts_color : w -> {}]
+	color_of = |f| Prop.one(Hole(12, "value", View.str_fn(|m| f(m).to_wire())))
+
+	## The user picked a color (always `Rgba`).
+	on_color : (Color, s -> s) -> Prop(s, w) where [w.accepts_color : w -> {}]
+	on_color = |k| Prop.one(On("change", 0, Pure(|s, _, _, ev| k(color_event(ev), s))))
+
+	## An alpha slider, and alpha in the hex entry.
+	with_alpha : {} -> Prop(s, w) where [w.accepts_color : w -> {}]
+	with_alpha = |{}| Prop.static("alpha", "")
+
+	## A slider with two knobs for a range of values between `lo` and `hi`.
+	range_slider : F64, F64, List(Prop(s, Dvui.RangeSlider)) -> View(s)
+	range_slider = |lo, hi, props| View.node("range", flat(props).prepend(Static("max", hi.to_str())).prepend(Static("min", lo.to_str())), [])
+
+	## The range's two values (live state, as a slider's value).
+	range_of : (s -> (F64, F64)) -> Prop(s, w) where [w.accepts_range : w -> {}]
+	range_of = |f|
+		Prop.one(
+			Hole(
+				12,
+				"value",
+				View.str_fn(
+					|m| {
+						(a, b) = f(m)
+						"${a.to_str()} ${b.to_str()}"
+					},
+				),
+			),
+		)
+
+	## The user moved a knob: the new low and high values (at most once per frame).
+	on_range : (F64, F64, s -> s) -> Prop(s, w) where [w.accepts_range : w -> {}]
+	on_range = |k|
+		Prop.one(
+			On(
+				"change",
+				0,
+				Pure(
+					|s, _, _, ev|
+						match ev.split_on("\t") {
+							[a, b] => k(F64.from_str(a) ?? 0, F64.from_str(b) ?? 0, s)
+							_ => s
+						},
+				),
+			),
+		)
+
+	## Round the range's values to a multiple of `step` (from `lo`).
+	range_step : F64 -> Prop(s, w) where [w.accepts_range : w -> {}]
+	range_step = |n| Prop.static("step", n.to_str())
+
+	## An on/off switch; the same props as `checkbox` (`checked_of`, `on_toggle`).
+	## The children are its label (text only). Its knob slides (`transition` sets how fast).
+	toggle_switch : List(Prop(s, Dvui.Checkbox)), List(View(s)) -> View(s)
+	toggle_switch = |props, children| View.node("toggle", flat(props), children)
+
+	## The x alignment of each column of a `table` (the header and the cells).
+	col_align : List(Dvui.ColumnAlign) -> Prop(s, w) where [w.accepts_columns : w -> {}]
+	col_align = |l|
+		Prop.static(
+			"col_align",
+			Str.join_with(
+				l.map(
+					|a|
+						match a {
+							Start => "start"
+							Center => "center"
+							End => "end"
+						},
+				),
+				" ",
+			),
+		)
+
+	## The user can drag the borders between the header cells: the host keeps the widths.
+	resizable : {} -> Prop(s, w) where [w.accepts_columns : w -> {}]
+	resizable = |{}| Prop.static("resizable", "")
+
+	## The column widths in the model (logical px; 0 or a missing entry: as the
+	## column's size says): a drag of a header border writes the dragged column's width.
+	column_widths : Lens(s, List(U32)) -> Prop(s, w) where [w.accepts_columns : w -> {}]
+	column_widths = |lens|
+		Prop.many(
+			[
+				Hole(11, "col_widths", View.str_fn(|m| Str.join_with(lens.read(m).map(|x| x.to_str()), " "))),
+				On(
+					"colresize",
+					0,
+					Pure(
+						|s, _, _, ev|
+							match ev.split_on("\t") {
+								[i, px] => lens.modify(s, |l| set_width(l, U64.from_str(i) ?? 0, U32.from_str(px) ?? 0))
+								_ => s
+							},
+					),
+				),
+			],
+		)
+}
+
+# Widgets 3: `light|dark\t0|1\tscale` (the host's `appearance` event).
+appearance_event : Str -> Dvui.Appearance
+appearance_event = |ev|
+	match ev.split_on("\t") {
+		[sch, rm, sc] => { scheme: if sch == "dark" Dark else Light, reduced_motion: rm == "1", scale: F64.from_str(sc) ?? 1 }
+		_ => { scheme: Light, reduced_motion: Bool.False, scale: 1 }
+	}
+
+motion_wire : Dvui.Motion -> Str
+motion_wire = |m|
+	match m {
+		Fade => "fade"
+		Vertical => "vertical"
+		Horizontal => "horizontal"
+	}
+
+# Widgets 3: a hex digit's value.
+nibble : U8 -> U8
+nibble = |c|
+	if c >= '0' and c <= '9' {
+		c - '0'
+	} else if c >= 'a' and c <= 'f' {
+		c - 'a' + 10
+	} else if c >= 'A' and c <= 'F' {
+		c - 'A' + 10
+	} else {
+		0
+	}
+
+# Widgets 3: `#rrggbbaa` (the host's `change` of a color picker).
+color_event : Str -> Color
+color_event = |ev|
+	match ev.to_utf8() {
+		['#', r1, r2, g1, g2, b1, b2, a1, a2] => Rgba(nibble(r1) * 16 + nibble(r2), nibble(g1) * 16 + nibble(g2), nibble(b1) * 16 + nibble(b2), nibble(a1) * 16 + nibble(a2))
+		_ => Default
+	}
+
+# Widgets 3: list `l` with item `i` set to `px` (zeros added up to it).
+set_width : List(U32), U64, U32 -> List(U32)
+set_width = |l, i, px| {
+	var $out = l
+	while $out.len() <= i {
+		$out = $out.append(0)
+	}
+	$out.set(i, px) ?? $out
 }
 
 # Batch 3B: move item `from` to before index `before` (indices of the old list).
@@ -1544,7 +1844,7 @@ expect View.render(Dvui.button([Dvui.pressed(Dvui.bg_of(|_| Rgb(1, 1, 1))), Dvui
 
 expect View.render(Dvui.text_input([Dvui.password({}), Dvui.placeholder("p"), Dvui.value_of(|m| m), Dvui.no_tab({}), Dvui.autofocus({})]), "v") == "<text_input password=\"\" placeholder=\"p\" value=\"v\" tab_index=\"0\" autofocus=\"\"></text_input>"
 
-expect View.render(Dvui.image("a.png", [Dvui.opacity(50)]), {}) == "<image src=\"a.png\" opacity=\"50\"></image>"
+expect View.render(Dvui.image(Asset.from_bytes("a", [1]), [Dvui.opacity(50)]), {}) == "<image src=\"a\" opacity=\"50\"></image>"
 
 # Subscriptions and task nodes print nothing.
 expect View.render(Dvui.column([], [Dvui.every(1000, |_, m| m), Dvui.shortcut([Ctrl], S, |m| m), Dvui.task("t", |_| Ok({}))]), {}) == "<column></column>"
@@ -1573,7 +1873,7 @@ expect {
 }
 expect View.render(Dvui.window([Dvui.theme_auto(Theme.light, Theme.dark)], []), {}).contains("theme_dark=\"surface=#18181cff;")
 expect View.render(Dvui.label([Dvui.text_align(Center), Dvui.font_family(Mono), Dvui.cursor(Pointer)], []), {}) == "<label text_align=\"center\" font=\"@mono\" cursor=\"pointer\"></label>"
-expect View.render(Dvui.window([Dvui.font_face_variant("Hack", BoldItalic, "h.ttf")], []), {}) == "<window font_face=\"Hack\th.ttf\tbold_italic\"></window>"
+expect View.render(Dvui.window([Dvui.font_face_variant("Hack", BoldItalic, Asset.from_bytes("h", []))], []), {}) == "<window font_face=\"Hack\th\tbold_italic\"></window>"
 
 # Batch 2A: overlays, menus, tabs, panes, rich text, typed shortcuts.
 expect shortcut_wire([Shift, Ctrl], Digit1) == "ctrl+shift+one" and shortcut_wire([], Escape) == "escape"
@@ -1603,6 +1903,26 @@ expect move_item([1, 2, 3, 4], 0, 3) == [2, 3, 1, 4] and move_item([1, 2, 3, 4],
 expect View.render(Dvui.canvas([], |m| [Rect({ x: 1, y: 2, w: 3, h: 4, fill: Token(Primary) }), Polyline({ points: m, width: 2, color: Default })]), [(0, 0), (5, 5)]) == "<canvas shapes=\"R 1 2 3 4 @primary\nP 2 - 0 0 5 5\"></canvas>"
 expect pointer_event("wheel:-1 3 4 0") == { x: 3, y: 4, phase: Wheel(-1), button: 0 } and pointer_event("down 1.5 2 1").phase == Down
 expect View.render(Dvui.field("Email", Dvui.text_input([Dvui.a11y("mail")])), {}) == "<field caption=\"Email\" gap=\"2\"><label fg=\"@text_muted\">Email</label><text_input a11y=\"mail\"></text_input></field>"
-expect View.render(Dvui.image("a.png", [Dvui.fit(Cover)]), {}) == "<image src=\"a.png\" fit=\"cover\"></image>"
+expect View.render(Dvui.image(Asset.from_bytes("a", []), [Dvui.fit(Cover)]), {}) == "<image src=\"a\" fit=\"cover\"></image>"
 expect View.render(Dvui.plot([], |_| [{ label: "a", points: [(0, 1)], color: 0x102030 }]), {}) == "<plot series=\"#102030ff\ta\t0 1\"></plot>"
 
+
+# Widgets 3: window subscriptions, transitions, tree view, pickers, range, toggle, tables.
+expect View.render(Dvui.column([], [Dvui.on_window_focus(|_, m| m), Dvui.on_appearance(|_, m| m), Dvui.on_quit(|_, m| m)]), {}) == "<column></column>"
+expect appearance_event("dark\t1\t1.5") == { scheme: Dark, reduced_motion: Bool.True, scale: 1.5 } and appearance_event("") == { scheme: Light, reduced_motion: Bool.False, scale: 1 }
+expect View.render(Dvui.button([Dvui.transition(150)], []), {}) == "<button transition=\"150\"></button>"
+expect View.render(Dvui.animate(Vertical, 200, [Dvui.id("a")], [Dvui.text("x")]), {}) == "<animate motion=\"vertical\" transition=\"200\" id=\"a\">x</animate>"
+expect color_event("#ff800040") == Rgba(255, 128, 0, 64) and color_event("red") == Default
+expect set_width([], 2, 50) == [0, 0, 50] and set_width([10, 20], 0, 30) == [30, 20]
+expect View.render(Dvui.color_picker([Dvui.color_of(|m| m), Dvui.with_alpha({})]), Token(Primary)) == "<color_picker value=\"@primary\" alpha=\"\"></color_picker>"
+expect View.render(Dvui.range_slider(0, 10, [Dvui.range_of(|m| m), Dvui.range_step(1)]), (2, 7)) == "<range min=\"0\" max=\"10\" value=\"2 7\" step=\"1\"></range>"
+expect View.render(Dvui.toggle_switch([Dvui.checked_of(|m| m)], [Dvui.text("on")]), Bool.True) == "<toggle checked>on</toggle>"
+expect View.render(Dvui.table([Dvui.col_align([Start, End]), Dvui.resizable({})], Lens.new(|m| m, |m, f| f(m)), |r| r, [{ title: "A", width: Fill, cell: Dvui.text_of(|r| r) }]), ["x"]).starts_with("<table col_sizes=\"fill\" col_align=\"start end\" resizable=\"\">")
+expect {
+	m : { l : List(Str), open : List(Str) }
+	m = { l: ["a", "a/b"], open: ["a"] }
+	lens = Lens.new(|s| s.l, |s, f| { ..s, l: f(s.l) })
+	out = View.render(Dvui.tree_view([Dvui.expanded_of(|s| s.open), Dvui.indent(12)], lens, { key: |k| k, depth: |k| if k.contains("/") 1 else 0, branch: |k| !k.contains("/") }, Dvui.text_of(|k| k)), m)
+	out == "<tree_view expanded=\"a\" indent=\"12\"><tree_row key=\"a\" depth=\"0\" branch=\"true\">a</tree_row><tree_row key=\"a/b\" depth=\"1\" branch=\"false\">a/b</tree_row></tree_view>"
+}
+expect View.render(Dvui.image_of(|m| if m Asset.from_bytes("on", []) else Asset.from_bytes("off", []), []), Bool.False) == "<image src=\"off\"></image>"

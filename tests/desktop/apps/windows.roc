@@ -6,6 +6,13 @@ app [Model, init!, view] {
 
 import dvui.Dvui
 import dvui.Theme
+import dvui.Asset
+import pf.Desktop
+# DVUI's Hack fonts (MIT), compiled into the app. They are in the DVUI package that
+# `zig build -Ddesktop` fetches into zig-pkg/ (the only builds of this test app).
+import "../../../zig-pkg/dvui-0.6.0-dev-AQFJmZgmBAGqbzc6FF8Y97w_IncZTfl3Z1mp13NdLWnb/src/fonts/hack/Hack-Regular.ttf" as hack_regular : List(U8)
+import "../../../zig-pkg/dvui-0.6.0-dev-AQFJmZgmBAGqbzc6FF8Y97w_IncZTfl3Z1mp13NdLWnb/src/fonts/hack/Hack-Bold.ttf" as hack_bold : List(U8)
+import "../../../zig-pkg/dvui-0.6.0-dev-AQFJmZgmBAGqbzc6FF8Y97w_IncZTfl3Z1mp13NdLWnb/src/fonts/hack/Hack-Italic.ttf" as hack_italic : List(U8)
 import core.View
 import core.Ctx
 
@@ -18,14 +25,26 @@ import core.Ctx
 # (`font_face_variant`), the theme's monospace and serif families, `text_align`.
 # Headless (tests/desktop/scripts/windows.txt, DVUI's testing backend: no OS windows,
 # the child is walked in place) and in a real window (tests/desktop/window/windows.txt).
-# The font paths are relative: the tests run it in DVUI's src/fonts directory.
+# The fonts are embedded assets (DVUI's Hack, compiled into the app).
 # Batch 3B: Ctrl+S inside the child window is the child's shortcut (key subscriptions of
 # a child OS window get that window's keys); Ctrl+B in the main window mounts a bare child
 # window without `on_close`: a user close leaves it open (a check line says so).
 Model : { running : Bool, prefs : Bool, closes : U64, prefs_closes : U64, name : Str, bare : Bool, child_saves : U64, main_saves : U64 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { running: Bool.True, prefs: Bool.False, closes: 0, prefs_closes: 0, name: "", bare: Bool.False, child_saves: 0, main_saves: 0 }
+init! = |_args, _ctx| {
+	Desktop.add_assets!([hack, hack_b, hack_i])
+	{ running: Bool.True, prefs: Bool.False, closes: 0, prefs_closes: 0, name: "", bare: Bool.False, child_saves: 0, main_saves: 0 }
+}
+
+hack : Asset
+hack = Asset.from_bytes("hack", hack_regular)
+
+hack_b : Asset
+hack_b = Asset.from_bytes("hack-bold", hack_bold)
+
+hack_i : Asset
+hack_i = Asset.from_bytes("hack-italic", hack_italic)
 
 view : View(Model)
 view =
@@ -37,9 +56,9 @@ view =
 				Dvui.title_of(|m| if (m.prefs) "Windows (prefs open)" else "Windows"),
 				Dvui.size(480, 360),
 				Dvui.theme_auto(Theme.light, Theme.dark),
-				Dvui.font_face("Hack", "hack/Hack-Regular.ttf"),
-				Dvui.font_face_variant("Hack", Bold, "hack/Hack-Bold.ttf"),
-				Dvui.font_face_variant("Hack", Italic, "hack/Hack-Italic.ttf"),
+				Dvui.font_face("Hack", hack),
+				Dvui.font_face_variant("Hack", Bold, hack_b),
+				Dvui.font_face_variant("Hack", Italic, hack_i),
 				Dvui.on_close(|m| { ..m, closes: m.closes + 1 }),
 			],
 			[

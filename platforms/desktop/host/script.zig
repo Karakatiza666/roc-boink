@@ -1132,6 +1132,7 @@ const Dv = if (!use_dvui) struct {
         const eq = std.mem.eql;
         const cmd = w[0];
         if (B2a.step(r, w, nth)) return true;
+        if (W3.step(r, w, nth)) return true;
         if (eq(u8, cmd, "click") or eq(u8, cmd, "toggle")) {
             if (w.len != 2) {
                 r.fail("usage: {s} SEL [@n]", .{cmd});
@@ -1262,6 +1263,7 @@ const Dv = if (!use_dvui) struct {
         const eq = std.mem.eql;
         const what = w[0];
         if (B2a.expect(r, w, nth)) return true;
+        if (W3.expect(r, w, nth)) return true;
         if (eq(u8, what, "rects") and w.len == 2) {
             var got: std.ArrayList(u8) = .empty;
             defer got.deinit(gpa);
@@ -1336,6 +1338,128 @@ const Dv = if (!use_dvui) struct {
         }
         return false;
     }
+
+    // ---------------------------------------------- widgets 3: window subscriptions, transitions
+
+    /// Driver lines of widgets 3 (`widgets3.zig`):
+    ///
+    ///     resize W H                 the window's size changes (logical px; `on_resize`)
+    ///     window_focus true|false [SEL]   the OS focus of the main window (or window node SEL's)
+    ///     motion reduce|full         reduced motion (`on_appearance`, transitions at once)
+    ///     quit                       an SDL quit: every `on_quit` runs with `System`
+    ///     frames N                   N frames without settling (each 100 ms of DVUI's clock:
+    ///                                a transition can be seen half way)
+    ///     range SEL LO HI [@n]       drags of a range's two knobs to LO, then HI; `change` must run
+    ///     expect transitions N       transitions and enter animations unfinished in the last frame
+    const W3 = struct {
+        const widgets3 = @import("widgets3.zig");
+        const widgets = @import("widgets.zig");
+
+        fn usage(r: *Run, comptime u: []const u8) bool {
+            r.fail("usage: " ++ u, .{});
+            return true;
+        }
+
+        fn step(r: *Run, w: []const []const u8, nth: usize) bool {
+            const eq = std.mem.eql;
+            const cmd = w[0];
+            if (eq(u8, cmd, "resize")) {
+                if (w.len != 3) return usage(r, "resize W H");
+                const ww = std.fmt.parseFloat(f32, w[1]) catch return usage(r, "resize W H");
+                const hh = std.fmt.parseFloat(f32, w[2]) catch return usage(r, "resize W H");
+                begin(r);
+                const scale = windows.scaleFromEnv();
+                backend.size = .{ .w = ww, .h = hh };
+                backend.size_pixels = .{ .w = ww * scale, .h = hh * scale };
+                dvui.refresh(null, @src(), null);
+                settle(r);
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "window_focus")) {
+                if ((w.len != 2 and w.len != 3) or !(eq(u8, w[1], "true") or eq(u8, w[1], "false"))) return usage(r, "window_focus true|false [SEL]");
+                const win = if (w.len == 3) r.pick(w[2], nth) orelse return true else @import("windows.zig").mainWindow(r.tree);
+                begin(r);
+                widgets3.setFocus(&walker, win, eq(u8, w[1], "true"));
+                dvui.refresh(null, @src(), null);
+                settle(r);
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "motion")) {
+                if (w.len != 2 or !(eq(u8, w[1], "reduce") or eq(u8, w[1], "full"))) return usage(r, "motion reduce|full");
+                begin(r);
+                walker.w3.reduced_motion = eq(u8, w[1], "reduce");
+                dvui.refresh(null, @src(), null);
+                settle(r);
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "quit")) {
+                if (w.len != 1) return usage(r, "quit");
+                begin(r);
+                if (widgets3.quitSubs(&walker, "system") == 0) {
+                    r.fail("no on_quit subscription", .{});
+                    return true;
+                }
+                // Outside the frame, as the window loop runs them before the exit.
+                _ = walker.dispatchQueued(E);
+                dvui.refresh(null, @src(), null);
+                settle(r);
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "frames")) {
+                if (w.len != 2) return usage(r, "frames N");
+                const k = std.fmt.parseInt(u32, w[1], 10) catch return usage(r, "frames N");
+                begin(r);
+                for (0..@min(k, 1000)) |_| _ = dvui.testing.step(frame) catch |err| {
+                    r.fail("DVUI frame failed: {s}", .{@errorName(err)});
+                    return true;
+                };
+                r.events += walker.ran.items.len;
+                r.afterStep();
+                return true;
+            }
+            if (eq(u8, cmd, "range")) {
+                if (w.len != 4) return usage(r, "range SEL LO HI [@n]");
+                const h = r.target(w[1], nth, "change") orelse return true;
+                const n = r.tree.node(h);
+                if (n.kind != .range) {
+                    r.fail("{s} is not a range", .{w[1]});
+                    return true;
+                }
+                const lo = std.fmt.parseFloat(f64, w[2]) catch return usage(r, "range SEL LO HI [@n]");
+                const hi = std.fmt.parseFloat(f64, w[3]) catch return usage(r, "range SEL LO HI [@n]");
+                begin(r);
+                var it = std.mem.tokenizeAny(u8, n.value.items, " \t");
+                const v0 = std.fmt.parseFloat(f64, it.next() orelse "") catch n.style.lo;
+                const v1 = std.fmt.parseFloat(f64, it.next() orelse "") catch n.style.hi;
+                const a0 = widgets3.rangePoint(&walker, h, v0) orelse {
+                    r.fail("node {d} (range) was not walked", .{h});
+                    return true;
+                };
+                B2a.dragPath(r, a0, widgets3.rangePoint(&walker, h, lo).?);
+                const b0 = widgets3.rangePoint(&walker, h, v1).?;
+                B2a.dragPath(r, b0, widgets3.rangePoint(&walker, h, hi).?);
+                require(r, h, "change");
+                finish(r);
+                return true;
+            }
+            return false;
+        }
+
+        fn expect(r: *Run, w: []const []const u8, nth: usize) bool {
+            _ = nth;
+            const eq = std.mem.eql;
+            if (eq(u8, w[0], "transitions") and w.len == 2) {
+                const want = std.fmt.parseInt(u32, w[1], 10) catch return usage(r, "expect transitions N");
+                if (walker.w3.running != want) r.fail("transitions: expected {d}, got {d}", .{ want, walker.w3.running });
+                return true;
+            }
+            return false;
+        }
+    };
 
     // ---------------------------------------------- batch 2A: widgets 2 and culling
 

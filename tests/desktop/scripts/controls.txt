@@ -53,3 +53,8 @@ expect edit #name "か"
 expect attr #name value "か"
 expect dispatched "input text_input#name か"
 expect law
+# Embedded assets: an image whose asset the app did not add is one check line.
+checks "<image> src: no asset \"nowhere\" (add it with Desktop.add_assets! in init!)"
+type #name "missing"
+expect count image 2
+expect law

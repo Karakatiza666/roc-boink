@@ -1,3 +1,5 @@
+appearance window light	0	1
+focus window true
 change radio_group#color b
 change slider#level 40
 change slider#level 57
@@ -23,3 +25,16 @@ pointer canvas#sketch move 120.0 80.0 0
 pointer canvas#sketch move 120.0 80.0 0
 pointer canvas#sketch up 120.0 80.0 1
 reorder reorder#steps 0	3
+change tabs#tabs more
+focus window false
+focus window true
+change tree_view#files src/ui
+change range#span 25	80
+change range#span 30	80
+change range#span 30	75
+change range#span 30	70
+change toggle#wifi false
+click button#reveal
+appearance window light	1	1
+click button#reveal
+click button#reveal

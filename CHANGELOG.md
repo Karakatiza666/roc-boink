@@ -2,6 +2,64 @@
 
 ## Unreleased
 
+### Desktop: subscriptions, widgets 3
+
+- Window subscriptions `Dvui.on_window_focus`, `on_appearance` (scheme, reduced motion, scale)
+  and `on_quit` (`System` or `LastWindow`; runs before the exit, cannot veto). Each sends only
+  on a change, so idle CPU stays 0.
+- Motion: `Dvui.transition(ms)` eases colors and opacity between model or state changes;
+  `Dvui.animate(Fade | Vertical | Horizontal, ms, props, children)` enters its children, as do
+  dialogs and expander bodies with `transition`. Frames run only while something moves.
+  Reduced motion (`SHP_REDUCED_MOTION=1`, driver `motion reduce`) makes them instant.
+- Widgets: `tree_view` (keyed, culled, host or model expansion, `on_expand`, selection),
+  `color_picker`, `range_slider` (two knobs), `toggle_switch`, `image_of`; flow `justify`
+  End/Between/Evenly; table `resizable` columns (host widths, or `column_widths(lens)`) and
+  `col_align`.
+- Drivers: script `resize`, `window_focus`, `motion`, `quit`, `frames`, `range`,
+  `expect transitions`; window input `window_focus`, `motion`, `range`. A scripted window run
+  starts focused.
+
+### Desktop: Wayland decorations
+
+- The window host now runs natively on Wayland by default, including GNOME (before: XWayland).
+  Decorations come from the compositor where it offers xdg-decoration (KDE, wlroots compositors,
+  Hyprland, COSMIC). Otherwise (GNOME, Weston) the host draws a title bar and frame in DVUI, in the
+  window's own theme, with minimize, maximize or restore, and close. Drag the bar to move, drag
+  the edges to resize, right-click for the window menu. Close goes through `on_close` as any close
+  does. Child OS windows get the same bar, and `size` stays the content's size. No libdecor or GTK
+  is needed; the release host grows by 32 KB.
+- `SHP_DECOR=app|server|libdecor|none` overrides the choice. With libdecor, the host first undoes
+  the VS Code snap's GSettings environment. That environment, not GNOME, made the GTK plugin abort
+  (`GLib-GIO-ERROR ... 'antialiasing'`).
+- Window driver: `decor minimize|maximize|close [SEL]`, `expect decor`, `expect maximized`, and
+  `expect hit X Y RESULT`. `desktop-test-window` and `desktop-release-smoke` check the bar on
+  Wayland.
+- `SHP_LOG_WINDOW=1` prints window and pointer events as `[win]` lines. Two checks use it for what
+  a script cannot do: `tests/desktop/manual/decor.sh`, a guided check of about a minute (move,
+  resize, minimize and restore, maximize and restore, close), and
+  `tests/desktop/window/realinput.py`, which drives your real pointer through `/dev/uinput`
+  (opt-in: `SHP_REAL_INPUT=1`; its dry run is part of `desktop-test-window`).
+
+### Desktop: embedded assets, accessibility
+
+- **Breaking: images and fonts are compiled into the app.** `Dvui.image` takes an `Asset`
+  instead of a path, and `Dvui.font_face`/`font_face_variant` take an `Asset` instead of a font
+  file path. The host no longer reads images or fonts from the file system (no working-directory
+  or next-to-the-executable lookup). New `dvui.Asset` (`Asset.from_bytes(name, bytes)`, with the
+  bytes from Roc's file import, `import "assets/logo.png" as logo_png : List(U8)`) and
+  `pf.Desktop.add_assets!` (called in `init!`; a task may add more, the same name replaces).
+  Migration: import the file, make an `Asset`, add it in `init!`, pass it to `image`/`font_face`
+  (see `examples/desktop/widgets.roc`). A missing asset is a check line, as an unreadable file was.
+  `pf.File` (the user's documents) is unchanged.
+- `scripts/package-desktop.sh app` no longer ships an `assets/` folder next to the binary (the
+  launcher icon still comes from `APP_ICON` or the app's `assets/icon.png`/`dot.png`).
+- **Accessibility: AccessKit in the window host** (on by default, `-Daccesskit=false` to leave it
+  out; +1.9 MB in a stripped window executable). Screen readers see the widgets over AT-SPI: roles,
+  names (a widget's text, `Dvui.a11y`, a `field`'s caption, the window's title), values, checked,
+  selected, modal and focus states, and can press buttons. A radio group takes its `a11y` name. The
+  release SDK carries `libaccesskit.a` and Zig's `libunwind.a`. New check: `desktop-test-window`
+  runs `tests/desktop/apps/a11y.roc` against AT-SPI (`tests/desktop/a11y/atspi.py`).
+
 ### Web: `pf.Task` and `pf.WebSocket` (phase 18, part 2)
 
 - `pf.Task` on the block platform, with the desktop's API and rules: `spawn!`, `await!`,

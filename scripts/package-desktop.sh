@@ -19,15 +19,17 @@
 #       Unpack it anywhere: `roc build examples/counter.roc && ./counter`.
 #   scripts/package-desktop.sh smoke [version]
 #       `sdk`, then the release smoke test in a fresh directory: unpack the archive, `roc
-#       build` stdio, counter and notes against it (path B, the window host) and lines
-#       against the headless flavor, run stdio and lines with `--run` (output and exit
-#       check) and counter with `--smoke`, and check that the window binary links SDL
-#       statically and carries no debug info.
+#       build` stdio, counter, notes and widgets against it (path B, the window host) and
+#       lines against the headless flavor, run stdio and lines with `--run` (output and
+#       exit check) and counter with `--smoke`, check that the window binary links SDL
+#       statically and carries no debug info, and (with a display) run widgets from /
+#       with its assets folder moved away: its embedded image must be on screen.
 #   scripts/package-desktop.sh app APP.roc [out_dir]
-#       One app as a tarball: bin/<app> (stripped, the window host), the app's assets
-#       folder if it has one (relative font paths are also tried next to the executable),
-#       share/applications/<app>.desktop, share/icons/<app>.png (APP_ICON or a default),
-#       THIRD_PARTY_LICENSES.md. Built from the checkout (path A: zig cc host + app).
+#       One app as a tarball: bin/<app> (stripped, the window host; its images and fonts
+#       are compiled in with Roc's file import, so no assets folder ships next to it),
+#       share/applications/<app>.desktop, share/icons/<app>.png (APP_ICON, else the app's
+#       assets/icon.png or assets/dot.png, else none), THIRD_PARTY_LICENSES.md. Built from
+#       the checkout (path A: zig cc host + app).
 #
 # Needs: tools/zig/zig, tools/roc/roc, python3, tar, gzip. Every build runs in a capped
 # scope (systemd-run, MemoryMax=16G, no swap, a time limit); TMPDIR is .tmp/tmp.
@@ -56,6 +58,25 @@ crt_files() {
 		[ -n "$p" ] && [ -f "$p" ] || { echo "package-desktop: $f not in zig's link line" >&2; exit 1; }
 		cp "$p" "$dir/$f"
 	done
+}
+
+# Zig's libunwind for x86_64 glibc $GLIBC into $1 (AccessKit is Rust: it needs an unwinder).
+unwind_lib() {
+	local dir=$1 work="$root/.tmp/desktop-unwind"
+	rm -rf "$work"
+	mkdir -p "$work"
+	printf 'int main(void){return 0;}\n' > "$work/t.c"
+	local p
+	p=$(cd "$work" && cap "$zig" cc -target "x86_64-linux-gnu.$GLIBC" t.c -o t -lunwind --verbose 2>&1 | tr ' ' '\n' | grep '/libunwind\.a$' | head -1)
+	[ -n "$p" ] && [ -f "$p" ] || { echo "package-desktop: libunwind.a not in zig's link line" >&2; exit 1; }
+	cp "$p" "$dir/libunwind.a"
+	rm -rf "$work"
+}
+
+# The window host was built with AccessKit (-Daccesskit, the default) when it calls it.
+has_accesskit() { # libhost.a
+	# (grep without -q: an early exit would kill nm with SIGPIPE, a failure under pipefail.)
+	command -v nm > /dev/null && nm "$1" 2>/dev/null | grep ' U accesskit_unix_adapter_new' > /dev/null
 }
 
 # SDL's archive comes with debug info, and roc has no strip option: rebuild the archive
@@ -130,6 +151,7 @@ licenses() { # out_file
 		section "DVUI (MIT)" "$(ls -d zig-pkg/dvui-*/LICENSE 2>/dev/null | head -1)"
 		section "SDL 3 (zlib)" "$(grep -l 'Sam Lantinga' zig-pkg/*/LICENSE.txt 2>/dev/null | head -1)"
 		section "stb_truetype, stb_image (public domain or MIT, vendored by DVUI)" "$(ls zig-pkg/dvui-*/vendor/stb/stb_truetype.h 2>/dev/null | head -1 | sed 's/x$/x/')"
+		section "AccessKit (MIT or Apache-2.0; accessibility, linked unless built with -Daccesskit=false)" "$(ls zig-pkg/*/AUTHORS 2>/dev/null | xargs -r grep -l 'accesskit-c' 2>/dev/null | head -1 | sed 's#AUTHORS$#LICENSE-MIT#')" "https://github.com/AccessKit/accesskit-c; the Rust crates it links are listed in its Cargo.lock"
 		section "tls-records (the TLS 1.2/1.3 record layer)" "zig/tls-records/LICENSE"
 		section "Zig standard library and compiler_rt (MIT)" "tools/zig/LICENSE"
 		section "Roc builtins (UPL-1.0)" "${ROC_LICENSE:-$root/../roc-up1115/LICENSE}" "the Universal Permissive License 1.0, https://github.com/roc-lang/roc/blob/main/LICENSE; set ROC_LICENSE to a Roc checkout's LICENSE"
@@ -183,6 +205,17 @@ sdk() {
 			cp zig-out/desktop-release/window/libhost.a zig-out/desktop-release/window/libSDL3.a "$dir/targets/x64glibc/"
 			strip_archive "$dir/targets/x64glibc/libSDL3.a"
 			libs='"libhost.a", app, "libSDL3.a",'
+			# Accessibility: AccessKit's prebuilt library (44 MB, 7.6 MB without its debug
+			# info) and the unwinder it needs.
+			if has_accesskit zig-out/desktop-release/window/libhost.a; then
+				[ -f zig-out/desktop-release/window/libaccesskit.a ] || { echo "package-desktop: the window host uses AccessKit but zig-out/desktop-release/window/libaccesskit.a is missing" >&2; exit 1; }
+				cp zig-out/desktop-release/window/libaccesskit.a "$dir/targets/x64glibc/"
+				chmod u+w "$dir/targets/x64glibc/libaccesskit.a"
+				command -v strip > /dev/null && strip --strip-debug "$dir/targets/x64glibc/libaccesskit.a"
+				unwind_lib "$dir/targets/x64glibc"
+				strip_archive "$dir/targets/x64glibc/libunwind.a"
+				libs='"libhost.a", app, "libSDL3.a", "libaccesskit.a", "libunwind.a",'
+			fi
 		else
 			cp zig-out/desktop-release/headless/libhost.a "$dir/targets/x64glibc/"
 		fi
@@ -234,6 +267,47 @@ EOF
 	printf '%s\n' "$out/$name.tar.gz"
 }
 
+# True when PNG $1 has at least $5 pixels within 12 of the color $2 $3 $4.
+png_has_color() {
+	python3 -I - "$@" <<'PY'
+import struct, sys, zlib
+path, r, g, b, need = sys.argv[1], *map(int, sys.argv[2:6])
+d = open(path, "rb").read()
+at, idat, w, h, ct = 8, b"", 0, 0, 0
+while at < len(d):
+    n, = struct.unpack(">I", d[at:at + 4])
+    kind, body = d[at + 4:at + 8], d[at + 8:at + 8 + n]
+    at += 12 + n
+    if kind == b"IHDR":
+        w, h, depth, ct = struct.unpack(">IIBB", body[:10])
+    elif kind == b"IDAT":
+        idat += body
+bpp = {6: 4, 2: 3}[ct]
+raw, stride, prev, p, hits = zlib.decompress(idat), w * bpp, bytearray(w * bpp), 0, 0
+for _ in range(h):
+    f, line = raw[p], bytearray(raw[p + 1:p + 1 + stride])
+    p += 1 + stride
+    for x in range(stride):
+        a = line[x - bpp] if x >= bpp else 0
+        up, ul = prev[x], (prev[x - bpp] if x >= bpp else 0)
+        if f == 1:
+            line[x] = (line[x] + a) & 255
+        elif f == 2:
+            line[x] = (line[x] + up) & 255
+        elif f == 3:
+            line[x] = (line[x] + (a + up) // 2) & 255
+        elif f == 4:
+            pa, pb, pc = abs(up - ul), abs(a - ul), abs(a + up - 2 * ul)
+            line[x] = (line[x] + (a if pa <= pb and pa <= pc else up if pb <= pc else ul)) & 255
+    for x in range(0, stride, bpp):
+        if abs(line[x] - r) <= 12 and abs(line[x + 1] - g) <= 12 and abs(line[x + 2] - b) <= 12:
+            hits += 1
+    prev = line
+print(f"[release-smoke] {path}: {hits} pixels of {r},{g},{b}", file=sys.stderr)
+sys.exit(0 if hits >= need else 1)
+PY
+}
+
 smoke() {
 	local version=${1:-0.0.0-smoke}
 	local archive
@@ -247,7 +321,7 @@ smoke() {
 	local ex="$top/examples"
 	local fails=0
 	bad() { echo "[release-smoke] FAIL: $*"; fails=$((fails + 1)); }
-	for app in stdio counter notes; do
+	for app in stdio counter notes widgets; do
 		if (cd "$ex" && cap "$roc" build --no-cache --opt=speed "$app.roc" > "$dir/$app.build" 2>&1) && [ -x "$ex/$app" ]; then
 			echo "[release-smoke] roc build $app.roc (path B, window host): $(du -h "$ex/$app" | cut -f1)"
 		else
@@ -310,6 +384,33 @@ smoke() {
 			tail -12 "$dir/notes.win"
 		fi
 	fi
+	# Wayland decorations (decor.zig): the prebuilt counter natively on Wayland with the
+	# title bar the host draws where the compositor has no server-side decorations (forced
+	# with SHP_DECOR=app so it runs on any compositor): the bar drags, the edges resize,
+	# its maximize works, its close ends the app. No libdecor or GTK is needed.
+	if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x "$ex/counter" ]; then
+		printf 'expect decor app\nexpect hit 100 12 draggable\nexpect hit -2 -2 resize_bottom_right\nclick button#inc\nexpect text label "1"\ndecor maximize\nuntil 3000 expect maximized true\ndecor maximize\nuntil 3000 expect maximized false\ndecor close\nwait 3000\n' > "$dir/counter-wl.in"
+		if SHP_VIDEO=wayland SHP_DECOR=app SHP_LOG=0 SHP_CHECK=1 timeout 60 "$ex/counter" --input "$dir/counter-wl.in" > "$dir/counter-wl.win" 2>&1 && grep -q 'exit check: code 0' "$dir/counter-wl.win"; then
+			echo "[release-smoke] counter on Wayland: the app-drawn title bar (hit test, maximize, close)"
+		else
+			bad "counter on Wayland (decorations)"
+			tail -12 "$dir/counter-wl.win"
+		fi
+	fi
+	# Embedded assets: the widgets example shows assets/dot.png compiled into it. Run
+	# from / with no assets folder anywhere near: the image must be on screen (its
+	# orange in the screenshot) and no `<image> src: no asset` check line.
+	if [ -n "${DISPLAY:-}" ] && [ -x "$ex/widgets" ]; then
+		mv "$ex/assets" "$ex/assets.moved"
+		printf 'expect count image 1\nscreenshot "%s"\nclose\n' "$dir/widgets.png" > "$dir/widgets.in"
+		if (cd / && SDL_VIDEO_DRIVER=x11 SHP_LOG=0 SHP_CHECK=1 timeout 60 "$ex/widgets" --input "$dir/widgets.in") > "$dir/widgets.win" 2>&1 && grep -q 'exit check: code 0' "$dir/widgets.win" && png_has_color "$dir/widgets.png" 240 180 40 40; then
+			echo "[release-smoke] widgets from /: its embedded image is on screen ($(du -h "$ex/widgets" | cut -f1))"
+		else
+			bad "widgets from / (embedded image)"
+			tail -12 "$dir/widgets.win"
+		fi
+		mv "$ex/assets.moved" "$ex/assets"
+	fi
 	if [ $fails -ne 0 ]; then
 		echo "[release-smoke] $fails failure(s)"
 		return 1
@@ -328,13 +429,18 @@ app() {
 	rm -rf "$stage"
 	mkdir -p "$stage/$name/bin" "$stage/$name/share/applications" "$stage/$name/share/icons"
 	cap "$roc" build --no-cache --target=x64glibc --opt=speed --output="$stage/$name.a" "$src" >&2
-	cap "$zig" cc -s -o "$stage/$name/bin/$name" zig-out/desktop-release/window/libhost.a "$stage/$name.a" zig-out/desktop-release/window/libSDL3.a -lm -ldl -lpthread >&2
+	local ak=()
+	if has_accesskit zig-out/desktop-release/window/libhost.a; then ak=(zig-out/desktop-release/window/libaccesskit.a -lunwind); fi
+	cap "$zig" cc -s -o "$stage/$name/bin/$name" zig-out/desktop-release/window/libhost.a "$stage/$name.a" zig-out/desktop-release/window/libSDL3.a "${ak[@]}" -lm -ldl -lpthread >&2
 	rm -f "$stage/$name.a"
-	local assets
+	# The app's images and fonts are inside the binary (embedded assets); only the
+	# desktop entry's icon is a file, for the launcher.
+	local assets icon=${APP_ICON:-}
 	assets="$(dirname "$src")/assets"
-	[ -d "$assets" ] && cp -r "$assets" "$stage/$name/bin/assets"
-	local icon=${APP_ICON:-}
-	if [ -n "$icon" ]; then cp "$icon" "$stage/$name/share/icons/$name.png"; elif [ -f "$assets/dot.png" ]; then cp "$assets/dot.png" "$stage/$name/share/icons/$name.png"; fi
+	if [ -z "$icon" ]; then
+		for f in "$assets/icon.png" "$assets/dot.png"; do [ -f "$f" ] && { icon=$f; break; }; done
+	fi
+	if [ -n "$icon" ]; then cp "$icon" "$stage/$name/share/icons/$name.png"; fi
 	cat > "$stage/$name/share/applications/$name.desktop" <<EOF
 [Desktop Entry]
 Type=Application

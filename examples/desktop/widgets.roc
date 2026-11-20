@@ -5,8 +5,12 @@ app [Model, init!, view] {
 }
 
 import dvui.Dvui
+import dvui.Asset
+import pf.Desktop
+import "assets/dot.png" as dot_png : List(U8)
 import dvui.Style
 import dvui.Theme
+import dvui.Color
 import core.View
 import core.Ctx
 import core.Lens
@@ -14,12 +18,17 @@ import core.Lens
 # The batch 2A widgets in one window: a menu bar (a submenu, accelerator hints), typed
 # shortcuts, tabs, a split pane with a model-owned ratio, rich text with a link, a radio
 # group, a progress bar driven by a slider, icons and an image, expanders, a popover, a
-# hover popover, a context menu and a modal dialog. Run it from the repository root (the
-# image path is relative): zig build desktop-run -Ddesktop -Dapp=examples/desktop/widgets.roc
+# hover popover, a context menu and a modal dialog. The image is compiled into the app
+# (an embedded asset): zig build desktop-run -Ddesktop -Dapp=examples/desktop/widgets.roc
 # The "Data" tab has the batch 3B widgets: a sortable table, a canvas to draw on with the
 # pointer, a plot, a form field, a combo box, a list to reorder by dragging, a drop
-# target for files, toasts, and the style presets.
+# target for files, toasts, and the style presets. The "More" tab has widgets 3: a tree
+# view, a color picker, a range slider, a toggle switch, a flow justified Between, an
+# `animate` reveal and a transition, a table with resizable, aligned columns; the window
+# focus and appearance subscriptions write the status line there.
 Row : { id : U64, city : Str, people : U64 }
+
+Item : { path : Str, name : Str, depth : U32, dir : Bool }
 
 Model : {
 	tab : Str,
@@ -35,30 +44,63 @@ Model : {
 	city : Str,
 	order : List(Str),
 	toasts : List(Str),
+	files : List(Item),
+	file : Str,
+	paint : Color,
+	lo : F64,
+	hi : F64,
+	wifi : Bool,
+	reveal : Bool,
+	look : Str,
+	focused : Bool,
 }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
-	tab: "home",
-	ratio: 0.35,
-	level: 40,
-	color: "g",
-	confirm: False,
-	pop: False,
-	status: "Ready",
-	saved: 0,
-	rows: [
-		{ id: 1, city: "Lisbon", people: 545 },
-		{ id: 2, city: "Tbilisi", people: 1202 },
-		{ id: 3, city: "Oslo", people: 709 },
-		{ id: 4, city: "Quito", people: 2011 },
-		{ id: 5, city: "Hanoi", people: 8053 },
-	],
-	points: [],
-	city: "",
-	order: ["Write", "Review", "Ship"],
-	toasts: [],
+	Desktop.add_assets!([dot])
+	{
+		tab: "home",
+		ratio: 0.35,
+		level: 40,
+		color: "g",
+		confirm: False,
+		pop: False,
+		status: "Ready",
+		saved: 0,
+		rows: [
+			{ id: 1, city: "Lisbon", people: 545 },
+			{ id: 2, city: "Tbilisi", people: 1202 },
+			{ id: 3, city: "Oslo", people: 709 },
+			{ id: 4, city: "Quito", people: 2011 },
+			{ id: 5, city: "Hanoi", people: 8053 },
+		],
+		points: [],
+		city: "",
+		order: ["Write", "Review", "Ship"],
+		toasts: [],
+		files: [
+			{ path: "src", name: "src", depth: 0, dir: True },
+			{ path: "src/main.roc", name: "main.roc", depth: 1, dir: False },
+			{ path: "src/ui", name: "ui", depth: 1, dir: True },
+			{ path: "src/ui/view.roc", name: "view.roc", depth: 2, dir: False },
+			{ path: "docs", name: "docs", depth: 0, dir: True },
+			{ path: "docs/intro.md", name: "intro.md", depth: 1, dir: False },
+			{ path: "README.md", name: "README.md", depth: 0, dir: False },
+		],
+		file: "",
+		paint: Rgb(40, 100, 220),
+		lo: 20,
+		hi: 80,
+		wifi: True,
+		reveal: False,
+		look: "",
+		focused: True,
+	}
 }
+
+# `assets/dot.png`, compiled into the executable: the app reads no file to show it.
+dot : Asset
+dot = Asset.from_bytes("dot", dot_png)
 
 say : Str -> (Model -> Model)
 say = |t| |m| { ..m, status: t }
@@ -116,7 +158,7 @@ home =
 					Dvui.icon(Check, [Dvui.height(Px(20))]),
 					Dvui.icon(AddUser, [Dvui.height(Px(20))]),
 					Dvui.icon(Cog, [Dvui.height(Px(20))]),
-					Dvui.image("examples/desktop/assets/dot.png", []),
+					Dvui.image(dot, []),
 				],
 			),
 			Dvui.expander("Details", [], [Dvui.label([], [Dvui.text("An expander keeps its open state in the host unless open_of is given.")])]),
@@ -231,6 +273,54 @@ data =
 		],
 	)
 
+more : View(Model)
+more =
+	Dvui.column(
+		[Dvui.gap(8), Dvui.pad(8), Dvui.width(Fill)],
+		[
+			Dvui.label([Dvui.id("look")], [Dvui.text_of(|m| "${m.look}, ${if m.focused "focused" else "in the background"}")]),
+			Dvui.row(
+				[Dvui.gap(12)],
+				[
+					Dvui.tree_view(
+						[Dvui.id("files"), Dvui.width(Px(170)), Dvui.height(Px(150)), Dvui.border(1, Token(Border)), Dvui.selected_of(|m| m.file), Dvui.on_pick(|k, m| { ..m, file: k, status: "Opened ${k}" })],
+						Lens.new(|m| m.files, |m, f| { ..m, files: f(m.files) }),
+						{ key: |i| i.path, depth: |i| i.depth, branch: |i| i.dir },
+						Dvui.row([Dvui.gap(4)], [Dvui.label([], [Dvui.text_of(|i| i.name)])]),
+					),
+					Dvui.color_picker([Dvui.id("paint"), Dvui.color_of(|m| m.paint), Dvui.on_color(|c, m| { ..m, paint: c })]),
+				],
+			),
+			Dvui.row(
+				[Dvui.gap(8), Dvui.align(Center)],
+				[
+					Dvui.range_slider(0, 100, [Dvui.id("span"), Dvui.width(Px(180)), Dvui.range_step(1), Dvui.range_of(|m| (m.lo, m.hi)), Dvui.on_range(|a, b, m| { ..m, lo: a, hi: b })]),
+					Dvui.text_of(|m| "${m.lo.to_str()} to ${m.hi.to_str()}"),
+					Dvui.toggle_switch([Dvui.id("wifi"), Dvui.checked_of(|m| m.wifi), Dvui.on_toggle(|v, m| { ..m, wifi: v, status: if v "Wi-Fi on" else "Wi-Fi off" })], [Dvui.text("Wi-Fi")]),
+				],
+			),
+			Dvui.flow(
+				[Dvui.width(Fill), Dvui.gap(6), Dvui.justify(Between)],
+				[
+					Dvui.label([Dvui.style(Style.badge), Dvui.bg_of(|m| m.paint), Dvui.transition(250)], [Dvui.text("paint")]),
+					Dvui.label([Dvui.style(Style.badge)], [Dvui.text("between")]),
+					Dvui.label([Dvui.style(Style.badge)], [Dvui.text("flow")]),
+				],
+			),
+			Dvui.table(
+				[Dvui.id("sizes"), Dvui.height(Px(90)), Dvui.resizable({}), Dvui.col_align([Start, End])],
+				Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) }),
+				|r| r.id.to_str(),
+				[
+					{ title: "City", width: Px(120), cell: Dvui.text_of(|r| r.city) },
+					{ title: "People (k)", width: Fill, cell: Dvui.text_of(|r| r.people.to_str()) },
+				],
+			),
+			Dvui.button([Dvui.id("reveal"), Dvui.transition(150), Dvui.hover(Dvui.bg(Token(PrimaryWeak))), Dvui.on_click(|m| { ..m, reveal: !m.reveal })], [Dvui.text("Reveal")]),
+			Dvui.show(|m| m.reveal, Dvui.animate(Vertical, 250, [Dvui.style(Style.card)], [Dvui.text("Grown in with animate (instant with reduced motion).")])),
+		],
+	)
+
 panes : View(Model)
 panes =
 	Dvui.split(
@@ -253,13 +343,13 @@ view =
 						[Dvui.id("tabs"), Dvui.width(Fill)],
 						|m| m.tab,
 						|k, m| { ..m, tab: k },
-						[{ key: "home", title: "Home", content: home }, { key: "panes", title: "Panes", content: panes }, { key: "data", title: "Data", content: data }],
+						[{ key: "home", title: "Home", content: home }, { key: "panes", title: "Panes", content: panes }, { key: "data", title: "Data", content: data }, { key: "more", title: "More", content: more }],
 					),
 					Dvui.label([Dvui.id("status"), Dvui.pad(4)], [Dvui.text_of(|m| m.status)]),
 					Dvui.show(
 						|m| m.confirm,
 						Dvui.dialog(
-							[Dvui.pad(16), Dvui.gap(10), Dvui.on_dismiss(|m| { ..m, confirm: False, status: "Kept" })],
+							[Dvui.pad(16), Dvui.gap(10), Dvui.transition(150), Dvui.on_dismiss(|m| { ..m, confirm: False, status: "Kept" })],
 							[
 								Dvui.label([], [Dvui.text("Delete the file?")]),
 								Dvui.row(
@@ -275,6 +365,8 @@ view =
 					Dvui.shortcut([Ctrl], S, save),
 					Dvui.shortcut([Ctrl], D, |m| { ..m, confirm: True }),
 					Dvui.shortcut([], F1, say("No help yet")),
+					Dvui.on_window_focus(|f, m| { ..m, focused: f }),
+					Dvui.on_appearance(|a, m| { ..m, look: "${if a.scheme == Dark "Dark" else "Light"}, scale ${a.scale.to_str()}${if a.reduced_motion ", reduced motion" else ""}" }),
 				],
 			),
 		],

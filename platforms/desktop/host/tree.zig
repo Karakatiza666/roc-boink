@@ -95,6 +95,18 @@ pub const Kind = enum(u8) {
     toasts,
     /// A caption and an input (`Dvui.field`), walked as a column.
     field,
+    // Desktop: subscriptions, widgets 3 (`widgets3.zig`).
+    /// A tree view: its `tree_row` children (a keyed `each`), culled like a scroll.
+    tree_view,
+    /// A row of a tree view: depth, branch and key holes; the item view inside.
+    tree_row,
+    color_picker,
+    /// A slider with two knobs (`range`).
+    range,
+    /// A toggle switch (`checked`, `change` as a checkbox).
+    toggle,
+    /// An enter animation around its children (`Dvui.animate`).
+    animate,
 };
 
 const tag_kinds = std.StaticStringMap(Kind).initComptime(.{
@@ -115,6 +127,9 @@ const tag_kinds = std.StaticStringMap(Kind).initComptime(.{
     .{ "table", .table },           .{ "table_head", .table_head }, .{ "th", .th },
     .{ "tr", .tr },                 .{ "canvas", .canvas },       .{ "plot", .plot },
     .{ "reorder", .reorder },       .{ "toasts", .toasts },       .{ "field", .field },
+    // Widgets 3.
+    .{ "tree_view", .tree_view },   .{ "tree_row", .tree_row },   .{ "color_picker", .color_picker },
+    .{ "range", .range },           .{ "toggle", .toggle },       .{ "animate", .animate },
 });
 
 pub fn kindOfTag(tag: []const u8) Kind {
@@ -134,7 +149,9 @@ pub const Flags = packed struct(u16) {
     mounted_now: bool = false,
     /// Host-only, last frame: the pointer is down on this container (`pressed:` styles).
     pressed: bool = false,
-    _: u8 = 0,
+    /// Widgets 3, host-only: a tree row under a collapsed branch (not walked, not culled).
+    hidden: bool = false,
+    _: u7 = 0,
 };
 
 pub const Dirty = packed struct(u8) {
@@ -449,6 +466,8 @@ pub const Tree = struct {
     fn focusableKind(k: Kind) bool {
         return switch (k) {
             .button, .text_input, .text_area, .checkbox, .slider, .select, .radio_group => true,
+            // Widgets 3.
+            .toggle, .range, .color_picker, .tree_view => true,
             else => false,
         };
     }

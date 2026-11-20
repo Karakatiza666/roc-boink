@@ -1,12 +1,17 @@
 app [Model, init!, view] {
-	pf: platform "../../../platforms/desktop/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
+	pf: platform "../../../platforms/desktop/main.roc",
 }
 
 import dvui.Dvui
 import dvui.Prop
 import dvui.Theme
+import dvui.Asset
+import pf.Desktop
+# DVUI's Hack fonts (MIT), compiled into the app. They are in the DVUI package that
+# `zig build -Ddesktop` fetches into zig-pkg/ (the only builds of this test app).
+import "../../../zig-pkg/dvui-0.6.0-dev-AQFJmZgmBAGqbzc6FF8Y97w_IncZTfl3Z1mp13NdLWnb/src/fonts/hack/Hack-Regular.ttf" as hack_regular : List(U8)
 import core.View
 import core.Ctx
 
@@ -14,12 +19,17 @@ import core.Ctx
 # container kind and one each for text, styles and bad props, chosen by the nav buttons.
 # tests/desktop/scripts/layout.txt compares the border rects of every walked node and
 # the style facts with golden files in tests/desktop/goldens/ at a fixed 640x480.
-# `font_face` loads a file relative to the working directory: the test step runs this
-# app in DVUI's src/fonts directory (hack/Hack-Regular.ttf).
+# `font_face` takes an embedded font asset (Hack, compiled into the app).
 Model : { page : Str, dark : Bool, clicks : I64, name : Str, secret : Str, level : F64, agree : Bool, bad : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { page: "column", dark: Bool.False, clicks: 0, name: "", secret: "", level: 2, agree: Bool.True, bad: Bool.False }
+init! = |_args, _ctx| {
+	Desktop.add_assets!([hack])
+	{ page: "column", dark: Bool.False, clicks: 0, name: "", secret: "", level: 2, agree: Bool.True, bad: Bool.False }
+}
+
+hack : Asset
+hack = Asset.from_bytes("hack", hack_regular)
 
 # Seed themes: the roles are derived; `accent` and `card` are app tokens
 # (`Token(Custom(..))`), and the dark theme pins two derived roles.
@@ -38,7 +48,7 @@ dark = {
 view : View(Model)
 view =
 	Dvui.window(
-		[Dvui.title("Layout"), Dvui.size(640, 480), Dvui.min_size(320, 240), Dvui.theme_of(|m| if (m.dark) dark else light), Dvui.font_face("Hack", "hack/Hack-Regular.ttf")],
+		[Dvui.title("Layout"), Dvui.size(640, 480), Dvui.min_size(320, 240), Dvui.theme_of(|m| if (m.dark) dark else light), Dvui.font_face("Hack", hack)],
 		[
 			Dvui.column(
 				[Dvui.id("page"), Dvui.width(Fill), Dvui.height(Fill), Dvui.pad(4), Dvui.gap(4)],

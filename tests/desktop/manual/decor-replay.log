@@ -1,0 +1,37 @@
+# A self-test of decor_check.py (`decor_check.py --replay`; desktop-test-window runs it).
+# Real `[win]` lines of counter on GNOME Wayland (SHP_LOG_WINDOW=1; maximize, restore,
+# minimize and close through the bar's buttons by the window driver's `decor` lines),
+# plus three made-up parts that real input gives: the Wayland move grab, a resize, and
+# the window coming back from the dock (marked "made up").
+[win] mode app
+[win] shown id=4
+[win] exposed id=4
+[win] size id=4 322 238
+[win] decor id=4 bar=37 minimize=240,19 maximize=270,19 close=300,19
+[win] focus id=4
+[win] moved id=4 0 0
+--- move
+[win] motion id=4 61.0 18.0
+[win] motion id=4 60.0 18.0
+[win] leave id=4
+[win] enter id=4
+[win] motion id=4 60.0 19.0
+--- resize
+[win] motion id=4 320.0 236.0
+[win] leave id=4
+[win] resized id=4 380 270
+--- minimize
+[win] minimized id=4
+[win] blur id=4
+[win] restored id=4
+[win] focus id=4
+--- maximize
+[win] maximized id=4
+[win] resized id=4 2560 1501
+[win] exposed id=4
+[win] decor id=4 bar=36 minimize=2479,18 maximize=2509,18 close=2539,18
+[win] restored id=4
+[win] resized id=4 322 238
+[win] exposed id=4
+--- close
+[win] close id=4

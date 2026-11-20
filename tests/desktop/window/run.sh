@@ -2,7 +2,7 @@
 # zig build desktop-test-window -Ddesktop (phase 14): the real window loop (loop.zig,
 # DVUI's SDL3 backend) with scripted input files (`<app> --input FILE`, see loop.zig).
 #
-#   run.sh COUNTER TODOS DASHBOARD WINDOWS WIDGETS FONTS   (linked window apps; DVUI's src/fonts)
+#   run.sh COUNTER TODOS DASHBOARD WINDOWS WIDGETS [A11Y]   (linked window apps; A11Y with AccessKit)
 #
 # Under X11 (SDL_VIDEO_DRIVER=x11; XWayland on a Wayland desktop): counter, todos, and
 # dashboard against the local HTTP server (tests/desktop/real/routes.json). Each run
@@ -11,8 +11,10 @@
 # dispatch log as the golden <app>.dispatch, close with exit code 0, and pass the exit
 # check (0 live Roc allocations, 0 tasks, 0 tree nodes, 0 misused completions). The
 # dashboard run must abort exactly 3 requests on the server (asia's timeout, Reload
-# mid-round, the close). Then counter once on Wayland when WAYLAND_DISPLAY is set
-# (SHP_VIDEO=wayland: no libdecor GTK plugin, see loop.zig). Screenshots go to
+# mid-round, the close). Then, when WAYLAND_DISPLAY is set, counter on Wayland (the
+# decorations the host picks, decor.zig) and the windows app with the app-drawn title
+# bars (SHP_DECOR=app: hit test, maximize, the bar's close through on_close, the child
+# window's bar, light and dark). Screenshots go to
 # .tmp/screens/. Every process has a time limit; the server is killed at the end.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -21,7 +23,7 @@ DIR=$ROOT/.tmp/window-test.$$
 SCREENS=$ROOT/.tmp/screens
 mkdir -p "$DIR" "$SCREENS" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
-COUNTER=$1 TODOS=$2 DASHBOARD=$3 WINDOWS=$(realpath "$4") WIDGETS=$5 FONTS=$6
+COUNTER=$1 TODOS=$2 DASHBOARD=$3 WINDOWS=$(realpath "$4") WIDGETS=$(realpath "$5") A11Y=${6:-}
 PIDS=""
 cleanup() {
 	for p in $PIDS; do kill "$p" 2>/dev/null; done
@@ -62,8 +64,9 @@ window() {
 	sed -e "s#@BASE@#$BASE#g" -e "s#@SCREENS@#$SCREENS#g" "$input" > "$DIR/$name.txt"
 	t0=$(date +%s%N)
 	if [ -n "${RUN_IN:-}" ]; then
-		# Batch 2B: in a directory (relative font paths), with extra environment.
-		(cd "$RUN_IN" && env SDL_VIDEO_DRIVER=x11 ${RUN_ENV:-} timeout -k 5 60 "$exe" --input "$DIR/$name.txt" "$@") > "$DIR/$name.out" 2> "$DIR/$name.err"
+		# In another directory (the fonts and images are embedded assets), with extra environment.
+		if [ "$video" = x11 ]; then venv=SDL_VIDEO_DRIVER=x11; else venv=SHP_VIDEO=wayland; fi
+		(cd "$RUN_IN" && env $venv ${RUN_ENV:-} timeout -k 5 60 "$exe" --input "$DIR/$name.txt" "$@") > "$DIR/$name.out" 2> "$DIR/$name.err"
 	elif [ "$video" = x11 ]; then
 		SDL_VIDEO_DRIVER=x11 timeout -k 5 60 "$exe" --input "$DIR/$name.txt" "$@" > "$DIR/$name.out" 2> "$DIR/$name.err"
 	else
@@ -110,22 +113,72 @@ got=$(($(aborted) - a0))
 if [ "$got" -ne 3 ]; then bad "dashboard: the server saw $got aborted request(s), expected 3"; else echo "[window] dashboard: the server saw $got aborted request(s)"; fi
 
 # Batch 2B: a child OS window, theme_auto switched live, fonts; then HiDPI (SHP_SCALE=2).
-RUN_IN=$FONTS
+# The fonts are embedded assets: run from / (no file next to the app or in the cwd).
+RUN_IN=/
 RUN_ENV=
 window windows "$WINDOWS" "$HERE/windows.txt" x11
 RUN_ENV=SHP_SCALE=2
 window windows-hidpi "$WINDOWS" "$HERE/windows-hidpi.txt" x11
-RUN_IN=
 RUN_ENV=
 
 # Batch 3B: the window driver's pick, slide, drag, hover and drop on the widgets example
-# (its Panes and Data tabs; run from the repository root for the image path).
+# (its Panes and Data tabs). Its image is an embedded asset: also run from /.
 window widgets "$WIDGETS" "$HERE/widgets.txt" x11
+RUN_IN=
 
 if [ -n "${WAYLAND_DISPLAY:-}" ]; then
 	window counter-wayland "$COUNTER" "$HERE/counter-wayland.txt" wayland
+	# Wayland decorations drawn by the host (decor.zig), forced so that a compositor with
+	# server-side decorations runs them too.
+	RUN_IN=/
+	RUN_ENV=SHP_DECOR=app
+	window windows-wayland "$WINDOWS" "$HERE/windows-wayland.txt" wayland
+	RUN_IN=
+	RUN_ENV=
 else
 	echo "[window] no Wayland display: the Wayland run is skipped"
+fi
+
+# Real input on the decorations (realinput.py): its dry run always (a simulated
+# compositor, nothing injected); the real run moves YOUR pointer through /dev/uinput, so
+# only with SHP_REAL_INPUT=1 (never by default or in CI). It asks you to move the pointer
+# into the test window first.
+if timeout 60 python3 -I "$HERE/realinput.py" --dry-run > "$DIR/realinput-dry.out" 2>&1; then
+	echo "[window] realinput --dry-run: $(tail -1 "$DIR/realinput-dry.out")"
+else
+	bad "realinput --dry-run"
+	tail -8 "$DIR/realinput-dry.out"
+fi
+# The guided check's own checks (tests/desktop/manual/decor_check.py) on a recorded log.
+if python3 -I "$ROOT/tests/desktop/manual/decor_check.py" --replay "$ROOT/tests/desktop/manual/decor-replay.log" > "$DIR/decor-replay.out" 2>&1; then
+	echo "[window] decor_check --replay: $(tail -1 "$DIR/decor-replay.out")"
+else
+	bad "decor_check --replay"
+	cat "$DIR/decor-replay.out"
+fi
+if [ "${SHP_REAL_INPUT:-}" = 1 ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+	if timeout -k 5 120 python3 -I "$HERE/realinput.py" "$COUNTER"; then
+		echo "[window] realinput (wayland, your pointer): passed"
+	else
+		bad "realinput (wayland, your pointer)"
+	fi
+else
+	echo "[window] realinput: skipped (it moves your real pointer: SHP_REAL_INPUT=1 zig build desktop-test-window -Ddesktop)"
+fi
+
+# Accessibility (AccessKit): tests/desktop/apps/a11y.roc read back over AT-SPI from /
+# (names, roles, value, states, focus; Save and OK pressed through AT-SPI actions).
+if [ -n "$A11Y" ]; then
+	timeout -k 5 90 python3 -I "$HERE/../a11y/atspi.py" "$(realpath "$A11Y")" > "$DIR/a11y.out" 2>&1
+	code=$?
+	grep -v 'dbind-WARNING\|^$' "$DIR/a11y.out" | sed 's/^/  /'
+	if [ $code -eq 77 ]; then
+		echo "[window] a11y: AT-SPI not available, skipped"
+	elif [ $code -ne 0 ]; then
+		bad "a11y: AT-SPI check failed (exit $code)"
+	fi
+else
+	echo "[window] a11y: built without AccessKit (-Daccesskit=false), skipped"
 fi
 
 if [ $fails -ne 0 ]; then
