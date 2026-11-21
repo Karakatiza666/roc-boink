@@ -106,7 +106,21 @@ impl Dom {
         let mut i = 0;
         while i < b.len() {
             let top = *stack.last().unwrap();
-            if b[i] != b'<' {
+            let raw = match &self.nodes[top].kind {
+                Kind::Element { tag, .. } if tag == "style" || tag == "script" => Some(tag.clone()),
+                _ => None,
+            };
+            if let Some(tag) = raw {
+                // Raw text (`style`, `script`): as it is up to the end tag, no escapes.
+                let close = format!("</{tag}");
+                let end = html[i..].find(&close).map_or(b.len(), |j| i + j);
+                if end > i {
+                    let t = self.add(Kind::Text(html[i..end].to_string()));
+                    self.append(top, t);
+                }
+                stack.pop();
+                i = if end < b.len() { end + html[end..].find('>').expect("unterminated tag") + 1 } else { end };
+            } else if b[i] != b'<' {
                 let end = html[i..].find('<').map_or(b.len(), |j| i + j);
                 let t = self.add(Kind::Text(unescape(&html[i..end])));
                 self.append(top, t);
@@ -466,6 +480,14 @@ mod tests {
         let mut d = Dom::new();
         let f = d.build("<div class=\"a\" id=\"x\">a &amp; b<!----><input type=\"text\"><br></div>");
         assert_eq!(d.canon(f), "<div class=\"a\" id=\"x\">a &amp; b<input type=\"text\"></input><br></br></div>");
+    }
+
+    #[test]
+    fn raw_text_of_style_and_script() {
+        let mut d = Dom::new();
+        let f = d.build("<style>a > b { content: \"<&amp;>\" }</style><script>if (a < b) {}</script><p>a &lt; b</p>");
+        // As it is in the raw text elements (the canon escapes every text the same way).
+        assert_eq!(d.canon(f), "<style>a &gt; b { content: \"&lt;&amp;amp;&gt;\" }</style><script>if (a &lt; b) {}</script><p>a &lt; b</p>");
     }
 
     #[test]

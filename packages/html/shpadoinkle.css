@@ -1,0 +1,60 @@
+/* Shpadoinkle's Tailwind v4 preset for `packages/html` (web and the Blitz desktop platform;
+ * docs/gpu/blitz-design.md 7.3 and 12, M3). Import it after Tailwind:
+ *
+ *     @import "tailwindcss";
+ *     @import "<path to packages/html>/shpadoinkle.css";
+ *     @source "./";
+ *
+ * The same role utilities as the DVUI preset (packages/dvui/shpadoinkle.css: `bg-surface`,
+ * `text-muted`, `bg-primary`, `hover:bg-primary-hover`, ...), over the same custom properties
+ * `--shp-<role>`, which the app defines: light ones on `:root`, others under a class
+ * (`.dark { --shp-surface: ...; }`) or a media query.
+ *
+ * The difference: `@theme inline`. A utility then reads `var(--shp-surface)` where it is
+ * used, so a theme class anywhere in the tree (or `prefers-color-scheme`) switches the
+ * colours below it. With a plain `@theme`, Tailwind declares `--color-surface:
+ * var(--shp-surface)` on `:root`, where the `var()` is substituted once (CSS custom
+ * properties inherit their computed value, in every browser and in Blitz alike), so a
+ * `.dark` below `:root` would have to declare every `--color-*` again.
+ */
+@theme inline {
+  --color-surface: var(--shp-surface);
+  --color-surface-subtle: var(--shp-surface-subtle);
+  --color-surface-inverse: var(--shp-surface-inverse);
+  --color-surface-hover: var(--shp-surface-hover);
+  --color-surface-press: var(--shp-surface-press);
+  --color-text: var(--shp-text);
+  --color-fg: var(--shp-text);
+  --color-muted: var(--shp-text-muted);
+  --color-text-muted: var(--shp-text-muted);
+  --color-inverse: var(--shp-text-inverse);
+  --color-text-inverse: var(--shp-text-inverse);
+  --color-border: var(--shp-border);
+  --color-focus: var(--shp-focus);
+  --color-selection: var(--shp-selection);
+  --color-control: var(--shp-control);
+  --color-on-control: var(--shp-control-text);
+  --color-control-hover: var(--shp-control-hover);
+  --color-control-press: var(--shp-control-press);
+  --color-primary: var(--shp-primary);
+  --color-on-primary: var(--shp-primary-text);
+  --color-primary-weak: var(--shp-primary-weak);
+  --color-primary-strong: var(--shp-primary-strong);
+  --color-primary-hover: var(--shp-primary-hover);
+  --color-primary-press: var(--shp-primary-press);
+  --color-success: var(--shp-success);
+  --color-on-success: var(--shp-success-text);
+  --color-warning: var(--shp-warning);
+  --color-on-warning: var(--shp-warning-text);
+  --color-danger: var(--shp-danger);
+  --color-on-danger: var(--shp-danger-text);
+  --color-danger-hover: var(--shp-danger-hover);
+  --color-danger-press: var(--shp-danger-press);
+}
+
+/* A browser's default text size. */
+@layer base {
+  html, :host {
+    font-size: 16px;
+  }
+}

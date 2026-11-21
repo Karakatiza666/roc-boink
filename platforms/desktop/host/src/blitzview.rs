@@ -15,13 +15,13 @@
 //! - BOOL `checked` also sets the checkbox state (Blitz parses only "true"/"false").
 //! - REMOVE drops the nodes (the engine never reinserts a removed block: its handles go
 //!   back to the template's free list) and forgets their listeners.
-//! - `<style>`: the engine writes template text escaped (`&lt;`), but `<style>` is raw text
-//!   for html5ever, so the applier unescapes the four escapes there (the meaning the view's
-//!   author wrote; see the M2 notes in blitz-design.md 12 for the web side).
+//! - `<style>` and `<script>`: the engine writes their text raw (no escapes), as html5ever
+//!   reads raw text elements (milestone M3; `View.render` and `runtime.js` agree).
 //!
 //! The render law compares `canon()` of `<body>` with the static render.
 
 use crate::engine::{NONE, Op};
+use crate::fonts::Fonts;
 use crate::shell::{AssetNet, BASE_URL, HostShell};
 use blitz_dom::{BaseDocument, DocumentConfig, LocalName, Node, NodeData, NodeId, QualName, UserAgentStylesheet, local_name, ns};
 use blitz_html::{DocumentHtmlParser, HtmlDocument};
@@ -30,6 +30,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 const VOID: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
+
+/// An HTML void element (no children in the DOM the engine makes).
+pub fn is_void(tag: &str) -> bool {
+    VOID.contains(&tag)
+}
 
 /// The host's additions to Blitz's user-agent sheet.
 const HOST_UA_CSS: &str = "shp-window { display: block; }\n";
@@ -45,8 +50,6 @@ pub struct BlitzView {
     /// Template id -> (the top-level nodes of its parsed fragment, detached; its refs).
     templates: HashMap<u32, (Vec<NodeId>, Vec<Vec<u32>>)>,
     pub listeners: HashMap<NodeId, Vec<Listener>>,
-    /// The focused text field and its value when it got the focus (`change` on commit).
-    pub focus_value: Option<(NodeId, String)>,
     /// The main window's element (`shp-window`), once mounted.
     pub window_el: Option<NodeId>,
     /// The window size the app asked for (`shp-window` `width`/`height`, logical px).
@@ -59,13 +62,6 @@ fn attr_name(name: &str) -> QualName {
     QualName::new(None, ns!(), LocalName::from(name))
 }
 
-fn unescape(t: &str) -> String {
-    if !t.contains('&') {
-        return t.to_string();
-    }
-    t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
-}
-
 fn esc(t: &str) -> String {
     t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
@@ -74,9 +70,10 @@ fn esc_attr(t: &str) -> String {
     esc(t).replace('"', "&quot;")
 }
 
-/// The document config every host document gets (embedded assets, our shell).
-pub fn config(shell: &Arc<HostShell>, w: u32, h: u32, scale: f32) -> DocumentConfig {
+/// The document config every host document gets (embedded assets, our shell, the fonts).
+pub fn config(shell: &Arc<HostShell>, w: u32, h: u32, scale: f32, fonts: Fonts) -> DocumentConfig {
     DocumentConfig {
+        font_ctx: Some(crate::fonts::context(fonts)),
         viewport: Some(Viewport::new((w as f32 * scale) as u32, (h as f32 * scale) as u32, scale, ColorScheme::Light)),
         base_url: Some(BASE_URL.into()),
         ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), UserAgentStylesheet::parse(HOST_UA_CSS)],
@@ -90,8 +87,8 @@ pub fn config(shell: &Arc<HostShell>, w: u32, h: u32, scale: f32) -> DocumentCon
 impl BlitzView {
     /// An empty document (`<html><head></head><body></body></html>`) with a viewport of
     /// `w` x `h` logical px at `scale`.
-    pub fn new(shell: Arc<HostShell>, w: u32, h: u32, scale: f32) -> BlitzView {
-        let doc = HtmlDocument::from_html("<!DOCTYPE html><html><head></head><body></body></html>", config(&shell, w, h, scale));
+    pub fn new(shell: Arc<HostShell>, w: u32, h: u32, scale: f32, fonts: Fonts) -> BlitzView {
+        let doc = HtmlDocument::from_html("<!DOCTYPE html><html><head></head><body></body></html>", config(&shell, w, h, scale, fonts));
         let body = doc.query_selector("body").ok().flatten().expect("the document has a body");
         BlitzView {
             doc,
@@ -100,7 +97,6 @@ impl BlitzView {
             handles: Vec::new(),
             templates: HashMap::new(),
             listeners: HashMap::new(),
-            focus_value: None,
             window_el: None,
             window_size: None,
             dirty: true,
@@ -134,7 +130,7 @@ impl BlitzView {
         self.dirty = true;
         let mut window_attr = false;
         {
-            let BlitzView { doc, body, handles, templates, listeners, focus_value, window_el, .. } = self;
+            let BlitzView { doc, body, handles, templates, listeners, window_el, .. } = self;
             let mut m = doc.mutate();
             let body = *body;
             let node = |handles: &Vec<Option<NodeId>>, h: u32| -> NodeId {
@@ -158,7 +154,6 @@ impl BlitzView {
                                 kids = m.child_ids(c).to_vec();
                             }
                         }
-                        unescape_raw_text(&mut m, &kids);
                         templates.insert(*id, (kids, refs.clone()));
                     }
                     Op::Clone { tmpl, base, before } => {
@@ -256,9 +251,6 @@ impl BlitzView {
                         for n in range(&m.doc, node(handles, *first), node(handles, *last)) {
                             m.remove_and_drop_node_with(n, &mut |d| {
                                 listeners.remove(&d);
-                                if focus_value.as_ref().is_some_and(|f| f.0 == d) {
-                                    *focus_value = None;
-                                }
                                 if *window_el == Some(d) {
                                     *window_el = None;
                                 }
@@ -370,33 +362,12 @@ fn range(doc: &BaseDocument, first: NodeId, last: NodeId) -> Vec<NodeId> {
     kids[a..=b].to_vec()
 }
 
-/// Unescape the text of `<style>` (and `<script>`) elements of a parsed template.
-fn unescape_raw_text(m: &mut blitz_dom::DocumentMutator<'_>, nodes: &[NodeId]) {
-    for &n in nodes {
-        let (raw, kids) = {
-            let node = &m.doc.get_node(n).unwrap();
-            let raw = node.element_data().is_some_and(|e| matches!(&*e.name.local, "style" | "script"));
-            (raw, node.children.to_vec())
-        };
-        if raw {
-            for k in kids {
-                let fixed = m.doc.get_node(k).unwrap().text_data().filter(|t| t.content.contains('&')).map(|t| unescape(&t.content));
-                if let Some(f) = fixed {
-                    m.set_node_text(k, &f);
-                }
-            }
-        } else {
-            unescape_raw_text(m, &kids);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn view() -> BlitzView {
-        BlitzView::new(HostShell::new(), 400, 300, 1.0)
+        BlitzView::new(HostShell::new(), 400, 300, 1.0, Fonts::Bundled)
     }
 
     #[test]
@@ -418,7 +389,7 @@ mod tests {
         let mut v = view();
         v.apply_all(&[
             Op::Template { id: 0, html: "<tr><td>a</td></tr>".into(), refs: vec![vec![0]] },
-            Op::Template { id: 1, html: "<style>a&gt;b{color:red}</style><table><tbody><!----></tbody></table>".into(), refs: vec![vec![1, 0, 0]] },
+            Op::Template { id: 1, html: "<style>a>b{color:red}</style><table><tbody><!----></tbody></table>".into(), refs: vec![vec![1, 0, 0]] },
             Op::Clone { tmpl: 1, base: 0, before: NONE },
             Op::Clone { tmpl: 0, base: 1, before: 0 },
         ]);

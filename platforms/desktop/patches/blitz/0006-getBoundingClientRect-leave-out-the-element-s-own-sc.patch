@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 10:07:07 +0400
+Subject: [PATCH 6/8] getBoundingClientRect: leave out the element's own scroll
+ offset
+
+get_client_bounding_rect subtracted the scroll offset of every box from
+the element up, its own included, so a scrolled container's rect moved
+up by its scroll offset (a 100px box scrolled by 500px reported y - 500).
+An element's scroll offset moves its contents, not its border box.
+---
+ packages/blitz-dom/src/document.rs | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index ee848ac4..97b3e7f6 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -2539,13 +2539,16 @@ impl BaseDocument {
+             return rects.reduce(BoundingRect::union);
+         }
+ 
+-        self.get_node(node_id)?;
++        let node = self.get_node(node_id)?;
+         let (pos, layout) = self.physical_unrounded_geometry(node_id);
+         let size = layout.size;
++        // That position includes the node's own scroll offset, which moves its contents,
++        // not its border box
++        let own_scroll = node.scroll_offset();
+ 
+         Some(BoundingRect {
+-            x: snap_to_layout_unit(pos.x as f64 - self.viewport_scroll().x),
+-            y: snap_to_layout_unit(pos.y as f64 - self.viewport_scroll().y),
++            x: snap_to_layout_unit(pos.x as f64 + own_scroll.x - self.viewport_scroll().x),
++            y: snap_to_layout_unit(pos.y as f64 + own_scroll.y - self.viewport_scroll().y),
+             width: snap_to_layout_unit(size.width as f64),
+             height: snap_to_layout_unit(size.height as f64),
+         })

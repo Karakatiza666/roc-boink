@@ -1,0 +1,12 @@
+# Milestone M3: layout on a real Blitz document (layout.roc), as rect goldens: a flex row
+# with a spacer, a two-column grid, a stack of absolute layers, wrapping text, a scrolling
+# list, the tab pane (the intents of the DVUI layout and flexgrid goldens; their rects are
+# not reusable: another layout engine and font). Then the second tab: only the pane's
+# rects change.
+expect rects goldens/layout.rects
+expect rect #l2 18 135 50 30
+expect rect #cell2 168 49 304 30
+click #tab-b
+expect count #pane-a 0
+expect rects goldens/layout-tab-b.rects
+expect law

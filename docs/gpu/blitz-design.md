@@ -328,20 +328,27 @@ serve embedded assets), `blitz` (the umbrella), Dioxus crates.
 
 | Item | Status [source: Blitz `main` 6636442] | Plan |
 |---|---|---|
-| `submit` DOM event | **missing**: `DomEventData` has no `Submit`; implicit submission goes straight to `NavigationProvider::navigate_to` | patch: dispatch a cancelable `submit` event before navigating. **M2: synthesised in our router** (Enter in a single-line input, a click on a submit button), 12 M2 |
-| `change` event | missing | patch. **M2: derived in our router** (checkbox/radio with `input`; text fields on Enter and on blur after a change) |
-| `placeholder` painting | not painted in the spike | check upstream; patch |
-| `accent-color` | ignored (checkbox painted black) | patch or our CSS |
+| `submit` DOM event | **missing**: `DomEventData` has no `Submit`; implicit submission goes straight to `NavigationProvider::navigate_to` | **M3: patch 0001** (a cancelable `submit` at the form; navigation is its default action). M2 synthesised it in the router |
+| `change` event | missing | **M3: patch 0002** (checkbox/radio after `input`; text fields on blur and Enter when the value changed). M2 derived it in the router |
+| `placeholder` painting | not painted | **M3: patch 0004** |
+| `accent-color` | ignored (checkbox painted with `color`) | **not patchable in Blitz**: Stylo has `accent-color` for Gecko only. Fix in Stylo, then `blitz-paint`; until then give checkboxes a `color` (12 M3) |
+| Hit test ignores overflow clips | a point above a scrolled list hits its hidden rows [measured, M3] | **M3: patch 0008** |
+| `getBoundingClientRect` of a scrolled box | moved by its own scroll offset [measured, M3] | **M3: patch 0006** |
+| `disabled=""` still focusable | `disabled` parsed as a bool [measured, M3] | **M3: patch 0007** |
+| Clicks on disabled controls | dispatched (only the default action is skipped) [measured, M3] | our router drops them; upstream candidate |
 | `<select>` | not in `main` (a PR was opened 2026-10-28) | our `Select` component (8.3) until upstream lands; then drop |
 | IME | preedit, commit, delete-surrounding, cursor area, preedit underline: **present** | M2: headless test (`tests/desktop/m2/ime.txt`) and the manual check `tests/desktop/manual/ime.sh` (fcitx5/ibus) |
-| blitz-shell's IME enable | `set_ime_enabled` enables with **no** capabilities, so winit (Wayland `text_input`) discards every later cursor-area update ("without capability enabled") | our shell enables with the cursor-area capability and an initial area; PR to blitz-shell |
-| Focus on click | a button takes the focus in the **click's** default action (browsers: on mousedown), so a submit button's `submit` comes before the field's `blur` | upstream issue |
+| blitz-shell's IME enable | `set_ime_enabled` enables with **no** capabilities, so winit (Wayland `text_input`) discards every later cursor-area update ("without capability enabled") | our shell enables with the cursor-area capability and an initial area; **M3: patch 0005** for blitz-shell (not used by our host) |
+| Focus on click | a button takes the focus in the **click's** default action (browsers: on mousedown), so a submit button's `submit` comes before the field's `blur` | **M3: patch 0003** (focus on pointerdown) |
 | No-change `resolve` is O(n) | 14–17 ms at 10k rows [measured] | file upstream; host only resolves after changes |
 | blitz-shell's winit→Blitz converters are `pub(crate)` | ~300 lines | copy into our host; PR to make them public |
 | `open_file_dialog` is synchronous | blocks the main thread | we do not use it for `File.choose!` (6.4) |
 
 Pinning: a git rev of Blitz `main` in `Cargo.toml`, our patches as a branch on a fork used only as
 the `[patch]` source until each PR merges; rebase on upstream monthly (Stylo breaks monthly).
+**M3 deviation:** no fork; the patches are files in `platforms/desktop/patches/blitz/` (with a
+note per patch in its `README.md`), applied by `scripts/desktop.sh blitz` to a checkout of the
+pinned rev in `.tmp/desktop/blitz-src`, which the host's `[patch]` section points at.
 
 ---
 
@@ -499,6 +506,11 @@ app-level record of functions. `Window.window` renders in place on the web.
   `@font-face` with `asset:` URLs. On the web the same names resolve to files next to the page.
 - Default font: bundle one UI font (e.g. Inter or Noto Sans, OFL) and set it in the host's UA
   sheet, with system fonts as fallback (CJK, emoji). Tests run with system fonts off (9.1).
+  **M3:** Noto Sans Regular and Bold, Latin subsets (24 KB each, `host/fonts/`, OFL); the
+  harness uses them only, the window adds them to the system fonts (`SHP_FONTS=bundled`: only them).
+- Tailwind role colours under a theme class: `packages/html/shpadoinkle.css` (M3), the role
+  utilities with `@theme inline`, so `bg-surface` reads `var(--shp-surface)` where it is used and
+  `.dark { --shp-*: ... }` anywhere in the tree switches them (web and desktop alike).
 
 ---
 
@@ -729,7 +741,7 @@ scripts in `test`, the CI step `desktop-window`.
   `View.render` escape `<`, `>`, `&` in template text, but html5ever reads `<style>` as raw text,
   so Tailwind's `syntax: "<length>"` reached Stylo as `&lt;length&gt;`. The web has the same bug
   (template `innerHTML`). Fix for the core (later): no escaping inside raw-text elements, in the
-  engine and in `View.render`.
+  engine and in `View.render`. **Fixed in M3** (12 M3).
 - **Router semantics** (`router.rs`): data as `runtime.js`; `submit` and `change` synthesised;
   `focus` gets "true" and, on blur, "false" (the DVUI meaning the html ports use; the web gives
   the value); `key` subscriptions fire with `keyData` and prevent from their static flag;
@@ -754,6 +766,79 @@ scripts in `test`, the CI step `desktop-window`.
 - **Not in M2:** AccessKit (M6), clipboard (M4), the cursor follows Blitz (`set_cursor`), a
   bundled font (system fonts; goldens wait for M3's bundled font), a `SHP_RENDERER=cpu` fallback.
 
+### M3 (2026-11-21)
+
+What exists: the harness in `host/src/uiscript.rs` (`app --shp-ui FILE`; vocabulary in its
+header: `size`/`resize`, `click`, `dblclick`, `hover`, `toggle`, `focus`, `type`, `submit`,
+`key SPEC [N]`, `paste`, `ime ...`, `wheel`/`scroll`, `scheme light|dark`, `wait`, `until MS
+expect ...`, `screenshot`, `dump rects`, and `expect` text, texts, value, checked, attr, noattr,
+count, focus, nofocus, model, model-has, law, dom, title, ime, ime-area, visible, hidden, css,
+selection, rect, scroll, rects FILE, pixels FILE [TOL] [PERMILLE]); `host/src/goldens.rs` (rect
+dumps, PNG compare: a pixel differs above TOL per channel, default 32; at most PERMILLE per mille
+may, default 5; the actual image goes to `.tmp/desktop/ui/actual/`); `host/src/fonts.rs` and
+`host/fonts/` (the bundled font, its licence and how it was made); the Blitz patch set
+`platforms/desktop/patches/blitz/` (8 patches, README); `scripts/desktop.sh blitz`, `ui` over
+`tests/desktop/m2` and `m3`, `bless` (`SHP_BLESS=1` writes goldens);
+`tests/desktop/m3/` (three apps: `forms.roc`, `layout.roc`, `keys.roc`, plus the todos and
+counter examples; 21 scripts with expected outputs; `goldens/`: 9 rect dumps, 10 PNGs);
+`packages/html/shpadoinkle.css`.
+
+- **Results.** 26 harness scripts pass headless (5 of M2, 21 of M3; 375 steps of M3, 194 of
+  them expectations), with the render law after every step on the Blitz DOM and the text DOM, 0
+  live Roc allocations, and every golden equal on a second run. Ported intents: DVUI
+  `scripts/textsync` (typing, the caret across model rewrites, Enter, a model-owned checkbox,
+  innermost click, a disabled button), `signup` (validation, a disabled submit, a submit starting
+  a task), `layout`/`flexgrid`/`overlays`/`css`/`styled`/`todos`/`todos-look` (as rect, pixel and
+  computed-style checks), `window/counter`, `window/todos`, `windows` (a Ctrl shortcut, the colour
+  scheme), `windows-hidpi` (scale 2), `sched/search` (a debounced task in real time).
+- **Deterministic rendering:** the bundled font only (every generic family maps to it; system
+  fonts off), scale 1, 480x640 unless the script says, `vello_cpu`. Rects are client px with one
+  decimal. At scale 2 Taffy snaps to device pixels, so rects differ by half pixels where text sets
+  a height (`layout-2x.rects`).
+- **Blitz patches** (README per patch; applied to `6636442`; none upstream, no PR or issue opened):
+  0001 `submit` (+47 −7), 0002 `change` (+87 −43), 0003 focus on pointerdown (+28 −6), 0004
+  placeholder painting (+42), 0005 blitz-shell IME capability (+8 −1; not used by our host),
+  0006 `getBoundingClientRect` of a scrolled box (+6 −3), 0007 `disabled=""` not focusable
+  (+2 −1), 0008 hit tests respect overflow clips (+14 −10). 0006–0008 are bugs the harness
+  found. `cargo test -p blitz-dom` passes (137); `blitz-shell`, `dioxus-native-dom` and
+  `blitz-vibey-script` check clean.
+- **Router after the patches:** `submit` and `change` are Blitz's; the router prevents a
+  submit's navigation, drops clicks on disabled controls (Blitz dispatches them), keeps the DVUI
+  meaning of `focus` ("true"/"false"), and keeps one desktop extension: Enter in a field outside
+  any form submits that field (the DVUI ports use it). Event order is now the browser's:
+  `pointerdown`, then the field's `change`, `blur`, then `click`, `submit`
+  (`tests/desktop/m2/events` re-blessed).
+- **Raw text fixed in the shared engine:** `compile.zig` writes the text of `style` and
+  `script` unescaped, `View.render` (and `TestHost`'s print) likewise (`View.is_raw_text`),
+  `runtime.js` `build` and the text DOM read raw text up to the end tag; the applier's
+  unescape is gone. The web had the bug in server renders: `examples/hydrate` now has a
+  `<style>` with a `>` selector, and `hydrate_test` checks its text and that it applies.
+  A text hole inside `style` works when it is the element's only child (its anchor comment is
+  read as text and replaced); static text next to a hole there does not.
+- **`accent-color`:** not patchable in Blitz (Stylo: Gecko only); `blitz-paint` paints a checked
+  box in the element's `color`. Use `text-*` with `accent-*`.
+- **Tailwind's `dark` below `:root`:** not a Blitz bug (a custom property inherits its computed
+  value in browsers too). Fixed by a preset: `packages/html/shpadoinkle.css` with `@theme
+  inline`; `examples/desktop/todos.css` uses it and lost its repeated `--color-*` block.
+- **Deviations:** (1) DVUI's `tests/dvui/typing` is a compile-time suite of DVUI's typed props
+  (`bad_*.roc` must fail `roc check`); it has no renderer-independent intent for `packages/html`,
+  whose attributes are untyped. Its name's other meaning, keyboard typing, is what M3 ports
+  (textsync, textedit, textarea, focus, IME). (2) DVUI window intents tied to DVUI widgets or
+  multiple OS windows (`widgets`: slider, picker, split drag, file drop; `windows`: child
+  windows) wait for `packages/ui` (M5) and `shp-window`s (M6); `dashboard` needs real HTTP (M4).
+  (3) No fork; a local patch series (3.3). (4) Pixel goldens use a tolerance (vello_cpu's SIMD
+  paths differ between CPUs); rects carry the exact checks.
+- **For M4:** `HostShell` has no clipboard: Blitz's Ctrl+C/V in text fields call
+  `ShellProvider::{get,set}_clipboard_text`, which do nothing now (the harness's `paste` is
+  `UiEvent::Paste`); M4 should implement both over the `Clipboard` module's backend, with an
+  in-memory clipboard headless (`clipboard "text"` / `expect clipboard` as DVUI). `AssetNet`
+  refuses non-`asset:` URLs, so `<img src=https://...>` stays empty: decide whether
+  `blitz-net`-style fetching goes through our HTTP thread pool. The harness's `wait`/`until`
+  run the real loop (timers, the completion queue), so M4's IO suites can drive local servers
+  (`tests/dvui/net/servers.py`) from `--shp-ui` scripts. `open_file_dialog` stays unused
+  (synchronous); `File.choose!` needs our own dialog thread. Real-mode HTTP, WebSockets, files
+  and processes still answer status 0 (M1).
+
 ## 13. Risks
 
 | Risk | Mitigation |
@@ -761,7 +846,7 @@ scripts in `test`, the CI step `desktop-window`.
 | Blitz is beta; Stylo breaks monthly; winit is a beta pinned exactly | pin a git rev; monthly rebase with the headless suite as the gate; patches kept small and upstreamed |
 | Scheduler port (4.9k lines) regresses R1–R18 behaviour | port against the existing scheduler suites first (M1), before any rendering |
 | Large DOMs: O(n) `resolve` | engine culling (M5); host resolves only after changes; upstream issue |
-| Missing `submit`/`change`/`select`/placeholder | patches in M3; `Select` component in M5 |
+| Missing `submit`/`change`/`select`/placeholder | patched in M3 (`platforms/desktop/patches/blitz`); `Select` component in M5 |
 | compiler-rt or symbol clashes between Roc, Zig, Rust on some target | checked in M0 on Linux and again in M7 per OS; fallback `-fno-stack-check` or a port (2.9) |
 | GPU driver problems on user machines | wgpu GL fallback; `SHP_RENDERER=cpu` |
 | IME on Wayland compositors varies | manual checklist per release; Blitz's IME tests headless |

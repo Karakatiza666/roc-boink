@@ -22,9 +22,9 @@
   sub key "Enter\tEnter\t0" (1 ops)
   submit "ab" (1 ops)
 > click #go
-  submit "ab" (1 ops)
   blur "ab" (1 ops)
   focus "false" (1 ops)
+  submit "ab" (1 ops)
 > click #agree
   change "true" (1 ops)
 > click "#agree-label"
@@ -34,7 +34,7 @@
   dblclick "" (1 ops)
 > key ctrl+Escape
   sub key "Escape\tEscape\t1" (1 ops)
-> expect text #log "resize|focus true|keydown a|keydown b|keydown Tab|change ab|blur ab|focus false|focus true|keydown Enter|doc Enter Enter ctrl=False|submit ab|submit ab|blur ab|focus false|agree true|agree false|dblclick|doc Escape Escape ctrl=True"
+> expect text #log "resize|focus true|keydown a|keydown b|keydown Tab|change ab|blur ab|focus false|focus true|keydown Enter|doc Enter Enter ctrl=False|submit ab|blur ab|focus false|submit ab|agree true|agree false|dblclick|doc Escape Escape ctrl=True"
 > expect count p 4
 > expect hidden #linked
 > hover #hoverme
@@ -52,6 +52,6 @@
   sub every (time) (1 ops)
   sub every (time) (3 ops)
 > expect text #ticks "3"
-> expect text #log "resize|focus true|keydown a|keydown b|keydown Tab|change ab|blur ab|focus false|focus true|keydown Enter|doc Enter Enter ctrl=False|submit ab|submit ab|blur ab|focus false|agree true|agree false|dblclick|doc Escape Escape ctrl=True|enter|down|leave"
+> expect text #log "resize|focus true|keydown a|keydown b|keydown Tab|change ab|blur ab|focus false|focus true|keydown Enter|doc Enter Enter ctrl=False|submit ab|blur ab|focus false|submit ab|agree true|agree false|dblclick|doc Escape Escape ctrl=True|enter|down|leave"
 > expect law
 > exit: blocks 1, live Roc allocations after deinit 0

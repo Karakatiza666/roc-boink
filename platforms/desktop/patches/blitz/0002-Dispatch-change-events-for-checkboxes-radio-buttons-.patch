@@ -1,0 +1,342 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 09:44:02 +0400
+Subject: [PATCH 2/8] Dispatch change events for checkboxes, radio buttons and
+ text fields
+
+A `change` DOM event (DomEventData::Change, bubbles, not cancelable)
+now follows `input` when a checkbox is toggled or a radio button becomes
+checked, and fires when a text field is committed with a value other than
+the one it had when it got the focus: on blur (before `blur`) and on
+Enter (before the implicit submission's `submit`), as in browsers.
+blitz-vibey-script no longer synthesises `change` for checkboxes.
+---
+ packages/blitz-dom/src/document.rs            | 48 ++++++++++++++++++-
+ packages/blitz-dom/src/events/keyboard.rs     |  2 +
+ packages/blitz-dom/src/events/mod.rs          |  3 +-
+ packages/blitz-dom/src/events/pointer.rs      | 22 ++++++++-
+ packages/blitz-traits/src/events.rs           |  9 ++++
+ .../blitz-vibey-script/src/runtime/events.rs  | 36 +-------------
+ .../dioxus-native-dom/src/dioxus_document.rs  | 10 ++--
+ 7 files changed, 87 insertions(+), 43 deletions(-)
+
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index e1e69733..ee848ac4 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -23,7 +23,9 @@ use crate::{
+ use bitflags::bitflags;
+ use blitz_traits::devtools::DevtoolSettings;
+ use blitz_traits::events::EventDispatchSource;
+-use blitz_traits::events::{BlitzFocusEvent, DomEvent, DomEventData, HitResult, UiEvent};
++use blitz_traits::events::{
++    BlitzFocusEvent, BlitzInputEvent, DomEvent, DomEventData, HitResult, UiEvent,
++};
+ use blitz_traits::navigation::{DummyNavigationProvider, NavigationProvider};
+ use blitz_traits::net::{AbortSignal, DummyNetProvider, NetProvider, Request};
+ use blitz_traits::node_id::NodeId;
+@@ -267,6 +269,9 @@ pub struct BaseDocument {
+     pub(crate) last_client_pointer_position: Option<taffy::Point<f32>>,
+     /// The node which is currently focussed (if any)
+     pub(crate) focus_node_id: Option<NodeId>,
++    /// The focussed text input and its value when it was focussed or last committed: a
++    /// `change` event fires when it is committed (blur, Enter) with another value
++    pub(crate) committed_text_input_value: Option<(NodeId, String)>,
+     /// The node which is currently active (if any)
+     pub(crate) active_node_id: Option<NodeId>,
+     /// The node which recieved a mousedown event (if any)
+@@ -494,6 +499,7 @@ impl BaseDocument {
+             hover_node_is_text: false,
+             last_client_pointer_position: None,
+             focus_node_id: None,
++            committed_text_input_value: None,
+             active_node_id: None,
+             mousedown_node_id: None,
+             has_active_animations: false,
+@@ -1817,9 +1823,41 @@ impl BaseDocument {
+         Some(id)
+     }
+ 
++    /// The value of a text input (without an IME preedit in progress)
++    fn text_input_value(&self, node_id: NodeId) -> Option<String> {
++        self.get_node(node_id)?
++            .element_data()?
++            .text_input_data()
++            .map(|input| input.editor.text().to_string())
++    }
++
++    /// Commit the value of the focussed text input `node_id`: queue a `change` event when it
++    /// differs from the value it had when it got the focus (or was last committed)
++    pub(crate) fn commit_text_input_value(&mut self, node_id: NodeId) {
++        let Some((id, value)) = self.committed_text_input_value.take() else {
++            return;
++        };
++        if id != node_id {
++            self.committed_text_input_value = Some((id, value));
++            return;
++        }
++        let Some(now) = self.text_input_value(node_id) else {
++            return;
++        };
++        if now != value {
++            self.queue_ua_event(
++                node_id,
++                DomEventData::Change(BlitzInputEvent { value: now.clone() }),
++            );
++        }
++        self.committed_text_input_value = Some((node_id, now));
++    }
++
+     /// Clear the focussed node, queueing blur and focusout events for it
+     pub fn clear_focus(&mut self) {
+         if let Some(id) = self.focus_node_id {
++            self.commit_text_input_value(id);
++            self.committed_text_input_value = None;
+             let shell_provider = self.shell_provider.clone();
+             self.snapshot_node_and(id, ElementState::FOCUS | ElementState::FOCUSRING, |node| {
+                 node.blur(shell_provider)
+@@ -1861,8 +1899,14 @@ impl BaseDocument {
+ 
+         let shell_provider = self.shell_provider.clone();
+ 
+-        // Remove focus from the old node
++        // Remove focus from the old node, committing its value first
+         let old_focus_node_id = self.focus_node_id;
++        if let Some(id) = old_focus_node_id {
++            self.commit_text_input_value(id);
++        }
++        self.committed_text_input_value = self
++            .text_input_value(focus_node_id)
++            .map(|value| (focus_node_id, value));
+         if let Some(id) = old_focus_node_id {
+             self.snapshot_node_and(id, ElementState::FOCUS | ElementState::FOCUSRING, |node| {
+                 node.blur(shell_provider.clone())
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index d099881e..52d6941e 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -112,6 +112,8 @@ impl BaseDocument {
+                 self.shell_provider.request_redraw();
+             }
+             GeneratedTextInputEvent::Submit => {
++                // Enter commits the value (`change`) before the form is submitted
++                self.commit_text_input_value(node_id);
+                 implicit_form_submission(self, node_id);
+             }
+         }
+diff --git a/packages/blitz-dom/src/events/mod.rs b/packages/blitz-dom/src/events/mod.rs
+index c3c41f1b..038132ad 100644
+--- a/packages/blitz-dom/src/events/mod.rs
++++ b/packages/blitz-dom/src/events/mod.rs
+@@ -94,6 +94,7 @@ fn map_dom_event_to_ui_event(
+         DomEventData::ContextMenu(_) => None,
+         DomEventData::DoubleClick(_) => None,
+         DomEventData::Input(_) => None,
++        DomEventData::Change(_) => None,
+         DomEventData::Submit(_) => None,
+         DomEventData::Wheel(data) => Some(UiEvent::Wheel(data)),
+         DomEventData::Scroll(_) => None,
+@@ -251,7 +252,7 @@ pub(crate) fn handle_dom_event(
+         DomEventData::Ime(event) => {
+             handle_ime_event(doc, event.clone());
+         }
+-        DomEventData::Input(_) => {
++        DomEventData::Input(_) | DomEventData::Change(_) => {
+             // Do nothing (no default action)
+         }
+         DomEventData::Submit(event) => {
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 4e5a6ff2..1dc32d4e 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -643,11 +643,18 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                         node.mark_ancestors_dirty();
+                     });
+                     let value = is_checked.to_string();
+-                    doc.queue_ua_event(node_id, DomEventData::Input(BlitzInputEvent { value }));
++                    doc.queue_ua_event(
++                        node_id,
++                        DomEventData::Input(BlitzInputEvent {
++                            value: value.clone(),
++                        }),
++                    );
++                    doc.queue_ua_event(node_id, DomEventData::Change(BlitzInputEvent { value }));
+                     doc.set_focus_to(node_id);
+                     break 'matched true;
+                 }
+                 local_name!("input") if el.attr(local_name!("type")) == Some("radio") => {
++                    let was_checked = el.checkbox_input_checked() == Some(true);
+                     if let Some(radio_set) = el.attr(local_name!("name")).map(str::to_string) {
+                         BaseDocument::toggle_radio(doc, radio_set, node_id);
+                     } else if el.checkbox_input_checked().is_some() {
+@@ -661,7 +668,18 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+ 
+                     // TODO: make input event conditional on value actually changing
+                     let value = String::from("true");
+-                    doc.queue_ua_event(node_id, DomEventData::Input(BlitzInputEvent { value }));
++                    doc.queue_ua_event(
++                        node_id,
++                        DomEventData::Input(BlitzInputEvent {
++                            value: value.clone(),
++                        }),
++                    );
++                    if !was_checked {
++                        doc.queue_ua_event(
++                            node_id,
++                            DomEventData::Change(BlitzInputEvent { value }),
++                        );
++                    }
+ 
+                     doc.set_focus_to(node_id);
+ 
+diff --git a/packages/blitz-traits/src/events.rs b/packages/blitz-traits/src/events.rs
+index 150b564e..6cb07c5f 100644
+--- a/packages/blitz-traits/src/events.rs
++++ b/packages/blitz-traits/src/events.rs
+@@ -176,6 +176,7 @@ pub enum DomEventKind {
+     KeyDown,
+     KeyUp,
+     Input,
++    Change,
+     Submit,
+     Ime,
+ 
+@@ -228,6 +229,7 @@ impl FromStr for DomEventKind {
+             "keydown" => Ok(Self::KeyDown),
+             "keyup" => Ok(Self::KeyUp),
+             "input" => Ok(Self::Input),
++            "change" => Ok(Self::Change),
+             "submit" => Ok(Self::Submit),
+             "composition" => Ok(Self::Ime),
+ 
+@@ -276,6 +278,9 @@ pub enum DomEventData {
+     KeyDown(BlitzKeyEvent),
+     KeyUp(BlitzKeyEvent),
+     Input(BlitzInputEvent),
++    /// A form control's value was committed: a checkbox or radio button was toggled, or a
++    /// text field whose value changed lost the focus or got an Enter
++    Change(BlitzInputEvent),
+     Submit(BlitzSubmitEvent),
+     Ime(BlitzImeEvent),
+ 
+@@ -332,6 +337,7 @@ impl DomEventData {
+             Self::KeyDown { .. } => "keydown",
+             Self::KeyUp { .. } => "keyup",
+             Self::Input { .. } => "input",
++            Self::Change { .. } => "change",
+             Self::Submit { .. } => "submit",
+             Self::Ime { .. } => "composition",
+ 
+@@ -379,6 +385,7 @@ impl DomEventData {
+             Self::KeyDown { .. } => DomEventKind::KeyDown,
+             Self::KeyUp { .. } => DomEventKind::KeyUp,
+             Self::Input { .. } => DomEventKind::Input,
++            Self::Change { .. } => DomEventKind::Change,
+             Self::Submit { .. } => DomEventKind::Submit,
+             Self::Ime { .. } => DomEventKind::Ime,
+ 
+@@ -427,6 +434,7 @@ impl DomEventData {
+             Self::KeyPress { .. } => true,
+             Self::Ime { .. } => true,
+             Self::Input { .. } => false,
++            Self::Change { .. } => false,
+             Self::Submit { .. } => true,
+ 
+             Self::Focus { .. } => false,
+@@ -474,6 +482,7 @@ impl DomEventData {
+             Self::KeyPress { .. } => true,
+             Self::Ime { .. } => true,
+             Self::Input { .. } => true,
++            Self::Change { .. } => true,
+             Self::Submit { .. } => true,
+ 
+             Self::Focus { .. } => false,
+diff --git a/packages/blitz-vibey-script/src/runtime/events.rs b/packages/blitz-vibey-script/src/runtime/events.rs
+index 2f8ca54d..2b13e360 100644
+--- a/packages/blitz-vibey-script/src/runtime/events.rs
++++ b/packages/blitz-vibey-script/src/runtime/events.rs
+@@ -1,7 +1,7 @@
+ //! Event dispatch, window listeners, and uncaught exception reporting.
+ 
+ use blitz_dom::NodeId;
+-use blitz_traits::events::{DomEvent, DomEventData, EventState};
++use blitz_traits::events::{DomEvent, EventState};
+ use boa_engine::object::JsObject;
+ use boa_engine::{Context, JsError, JsResult, JsString, JsValue, js_string};
+ 
+@@ -151,7 +151,7 @@ impl ScriptRuntime {
+         event_state: &mut EventState,
+     ) -> bool {
+         let name = event.name().to_string();
+-        let mut any_called = self.dispatch_event_inner(
++        let any_called = self.dispatch_event_inner(
+             chain,
+             &name,
+             event.bubbles,
+@@ -169,25 +169,6 @@ impl ScriptRuntime {
+             event_state,
+         );
+ 
+-        // Browsers fire a `change` event after `input` events on checkbox/radio
+-        // inputs. Blitz only generates `input` events, so synthesise the `change`
+-        // event here.
+-        if matches!(event.data, DomEventData::Input(_))
+-            && self.target_is_checkbox_or_radio(event.target)
+-        {
+-            let mut change_state = EventState::default();
+-            any_called |= self.dispatch_event_inner(
+-                chain,
+-                "change",
+-                true,
+-                |ctx, target, context| create_event(ctx, "change", true, false, target, context),
+-                &mut change_state,
+-            );
+-            if change_state.redraw_is_requested() {
+-                event_state.request_redraw();
+-            }
+-        }
+-
+         if any_called {
+             self.run_jobs("event microtasks");
+         }
+@@ -195,19 +176,6 @@ impl ScriptRuntime {
+         any_called
+     }
+ 
+-    fn target_is_checkbox_or_radio(&self, node_id: NodeId) -> bool {
+-        let doc = self.ctx.doc.borrow();
+-        doc.get_node(node_id)
+-            .and_then(|node| node.element_data())
+-            .is_some_and(|element| {
+-                element.name.local == blitz_dom::local_name!("input")
+-                    && matches!(
+-                        element.attr(blitz_dom::local_name!("type")),
+-                        Some("checkbox") | Some("radio")
+-                    )
+-            })
+-    }
+-
+     /// Dispatch an event named `name` along `chain`, using `make_event` to lazily
+     /// construct the JS event object. Returns `true` if any listener was invoked.
+     fn dispatch_event_inner(
+diff --git a/packages/dioxus-native-dom/src/dioxus_document.rs b/packages/dioxus-native-dom/src/dioxus_document.rs
+index 572d1510..ec99da5c 100644
+--- a/packages/dioxus-native-dom/src/dioxus_document.rs
++++ b/packages/dioxus-native-dom/src/dioxus_document.rs
+@@ -351,10 +351,12 @@ impl EventHandler for DioxusEventHandler<'_> {
+                 Some(wrap_event_data(BlitzKeyboardData(kevent.clone())))
+             }
+ 
+-            DomEventData::Input(data) => Some(wrap_event_data(NativeFormData {
+-                value: data.value.clone(),
+-                values: vec![],
+-            })),
++            DomEventData::Input(data) | DomEventData::Change(data) => {
++                Some(wrap_event_data(NativeFormData {
++                    value: data.value.clone(),
++                    values: vec![],
++                }))
++            }
+ 
+             DomEventData::Submit(_) => Some(wrap_event_data(NativeFormData {
+                 value: String::new(),

@@ -1,0 +1,16 @@
+shp-window 0,0 480x640
+  div.flex.flex-col 0,0 480x640
+    form.flex.gap-2 16,16 448x34
+      input#new.flex-1.px-2 16,16 361.6x34
+      button#theme.px-3.py-1 385.6,16 78.4x34 "Theme"
+    div.flex-1.overflow-auto 16,58 448x538
+      div#list.flex.flex-col 16,58 448x68
+        div.group.flex 16,58 448x32
+          input.accent-primary 24,67 14x14
+          span.flex-1.line-through 46,62 377.5x24 "bread"
+          button.remove.px-2 431.5,62 24.5x24 "x"
+        div.group.flex 16,94 448x32
+          input.accent-primary 24,103 14x14
+          span.flex-1.text-text 46,98 377.5x24 "tea"
+          button.remove.px-2 431.5,98 24.5x24 "x"
+    span#left.text-sm.text-muted 16,604 448x20 "1 left"

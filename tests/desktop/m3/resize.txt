@@ -1,0 +1,11 @@
+# Milestone M3: a resize on a real Blitz document (layout.roc), the DVUI flexgrid-wide
+# intent: under 400 px the grid folds into one column (a media query); the window `resize`
+# subscription counts. Rect golden of the narrow layout; back at 480 the rects are the
+# first golden's again.
+expect text #status "picked ; scrolled no; resized 0; saves 0"
+resize 360 640
+expect text #status "picked ; scrolled no; resized 1; saves 0"
+expect rects goldens/layout-narrow.rects
+resize 480 640
+expect rects goldens/layout.rects
+expect law

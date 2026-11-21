@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 09:46:15 +0400
+Subject: [PATCH 4/8] Paint the placeholder of empty text inputs
+
+A text input or textarea with a `placeholder` attribute and no text
+(and no IME preedit) paints the placeholder, laid out once with the
+input's font at scale 1 and painted scaled, in the input's text colour at
+54% opacity (Firefox's `::placeholder` default). One line; `::placeholder`
+styles are not supported.
+---
+ packages/blitz-dom/src/layout/construct.rs | 15 ++++++++++++++
+ packages/blitz-dom/src/node/text.rs        |  4 ++++
+ packages/blitz-paint/src/render.rs         | 23 ++++++++++++++++++++++
+ 3 files changed, 42 insertions(+)
+
+diff --git a/packages/blitz-dom/src/layout/construct.rs b/packages/blitz-dom/src/layout/construct.rs
+index a9c55034..29826273 100644
+--- a/packages/blitz-dom/src/layout/construct.rs
++++ b/packages/blitz-dom/src/layout/construct.rs
+@@ -909,6 +909,20 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
+     } else {
+         node.attr(local_name!("value")).unwrap_or("").to_string()
+     };
++    // The placeholder, laid out at scale 1 (the painter scales it), on one line.
++    let placeholder = node
++        .attr(local_name!("placeholder"))
++        .filter(|text| !text.is_empty())
++        .map(|text| {
++            let mut font_ctx = doc.font_ctx.lock().unwrap();
++            let mut builder = doc
++                .layout_ctx
++                .tree_builder(&mut font_ctx, 1.0, true, &parley_style);
++            builder.push_text(&text.replace(['\n', '\r'], ""));
++            let mut layout = builder.build().0;
++            layout.break_all_lines(None);
++            Box::new(layout)
++        });
+     let is_focussed = node.is_focussed();
+     let element = &mut node.data.downcast_element_mut().unwrap();
+     if !matches!(element.special_data, SpecialElementData::TextInput(_)) {
+@@ -928,6 +942,7 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
+         unreachable!();
+     };
+ 
++    text_input_data.placeholder = placeholder;
+     let editor = &mut text_input_data.editor;
+     editor.set_scale(doc.viewport.scale_f64() as f32);
+     editor.set_width(None);
+diff --git a/packages/blitz-dom/src/node/text.rs b/packages/blitz-dom/src/node/text.rs
+index 04f8a3fa..f4aace1c 100644
+--- a/packages/blitz-dom/src/node/text.rs
++++ b/packages/blitz-dom/src/node/text.rs
+@@ -104,6 +104,9 @@ pub struct TextInputData {
+     /// `final_layout`. Paint draws text from the unrounded origin so that it keeps its sub-pixel
+     /// position while box edges stay snapped. Set by the `writing-mode` layout pass; zero otherwise.
+     pub content_box_subpixel_offset: taffy::Point<f32>,
++    /// The `placeholder` attribute's text laid out in the input's font at scale 1 (painted,
++    /// scaled, while the input is empty), if it has one
++    pub placeholder: Option<Box<parley::Layout<TextBrush>>>,
+ }
+ 
+ // FIXME: Implement Clone for PlainEditor
+@@ -121,6 +124,7 @@ impl TextInputData {
+             is_multiline,
+             scroll_offset: 0.0,
+             content_box_subpixel_offset: taffy::Point::ZERO,
++            placeholder: None,
+         }
+     }
+ 
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+index 88d1dcac..c211630b 100644
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -1119,6 +1119,29 @@ impl ElementCx<'_, '_> {
+                 };
+             }
+ 
++            // Render the placeholder while the input is empty (no text, no IME preedit), in
++            // the text colour at 54% opacity (as Firefox's `::placeholder`), scaled from its
++            // scale-1 layout
++            if let Some(placeholder) = &input_data.placeholder
++                && input_data.editor.raw_text().is_empty()
++            {
++                let color = self.style.get_inherited_text().color.as_srgb_color();
++                let color = color.with_alpha(color.components[3] * 0.54);
++                let mut draw_text_context = self.context.draw_text_context.borrow_mut();
++                crate::text::stroke_text(
++                    scene,
++                    placeholder.lines(),
++                    self.context.dom,
++                    transform * Affine::scale(self.scale),
++                    TextPaintOptions {
++                        scale: 1.0,
++                        brush_override: Some(color),
++                    },
++                    self.node.id,
++                    &mut draw_text_context,
++                );
++            }
++
+             // Render text
+             let mut draw_text_context = self.context.draw_text_context.borrow_mut();
+             crate::text::stroke_text(

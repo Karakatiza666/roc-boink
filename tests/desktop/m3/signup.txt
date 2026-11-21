@@ -1,0 +1,30 @@
+# Milestone M3: the DVUI signup intents (tests/dvui/scripts/signup.txt) on a real Blitz
+# document (forms.roc): a show part for an invalid email, a disabled submit until the form
+# is valid, radio buttons, a submit (Blitz's `submit`, patch 0001) that writes a pending
+# status and starts a task (real mode: a 50 ms sleep, then a write).
+expect attr #send disabled ""
+expect count .error 0
+type #email "ann"
+expect count .error 1
+expect text .error "Not an email"
+type #email "@x.org"
+expect count .error 0
+expect value #email "ann@x.org"
+click #green
+expect text #color "green"
+expect attr #send disabled ""
+toggle #agree
+expect noattr #send disabled
+# A click on the disabled-no-more submit button submits the form.
+click #send
+expect text #status "sending"
+until 2000 expect text #status "sent to ann@x.org (green)"
+# Unticking disables the button again; Enter in the email field still submits (the form
+# has one text field, so Enter submits it implicitly).
+toggle #agree
+expect attr #send disabled ""
+focus #email
+key Enter
+expect text #status "sending"
+until 2000 expect text #status "sent to ann@x.org (green)"
+expect law

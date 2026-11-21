@@ -7,16 +7,22 @@
 //! Data, as `runtime.js` `onEvent` builds it: the key name for key events, `"true"` /
 //! `"false"` for a checkbox or radio, the field value for fields, else `""`.
 //!
-//! Events Blitz does not have, synthesised here (each a candidate upstream patch, 3.3):
+//! `submit` and `change` come from Blitz with our patches (platforms/desktop/patches/blitz,
+//! 0001 and 0002; the focus moves on pointerdown with 0003, so a field's `change` and
+//! `blur` come before a button's `click` and `submit`, as in browsers):
 //!
-//! - `submit`: Enter in a single-line text input, and a click on a submit button (a
-//!   `button` that is not `type=button|reset`, an `input type=submit|image`). It goes to
-//!   the input's form, with the value of the form's first text field; an input outside
-//!   any form gets it itself with its own value (the DVUI `text_input` meaning, which the
-//!   html ports use: `el("input", [Html.on_submit(..)])`).
-//! - `change`: with `input` for a checkbox or radio (Blitz toggles on click, then sends
-//!   `input`); for a text field when it is committed: Enter, or the blur of a field whose
-//!   value differs from the one it had when it got the focus (before `blur`, as browsers).
+//! - `submit` (at a form, from a submit button or Enter in its only text field) gets the
+//!   value of the form's first text field (`runtime.js` `submitData`), and its default
+//!   action (a navigation) is always prevented: a desktop app never loads a page.
+//! - `change` gets the checked state of a checkbox or radio, the value of a text field.
+//!
+//! What the router still adds:
+//!
+//! - No `click` or `dblclick` reaches a disabled form control or its ancestors (Blitz
+//!   dispatches them and skips only the default action; a candidate upstream fix).
+//! - Enter in a single-line text input **outside any form** gives that input a `submit`
+//!   with its own value (the DVUI `text_input` meaning, which the DVUI ports use:
+//!   `el("input", [Html.on_submit(..)])`; a desktop extension, the web has no such event).
 //! - `focus` gets `"true"`, and the field's `focus` handler also runs with `"false"` when
 //!   it loses the focus (the DVUI meaning the html ports rely on; the web gives the field
 //!   value on focus and nothing on blur). `blur` gets the field value.
@@ -45,7 +51,6 @@ pub struct Router<'a> {
     pub listeners: &'a HashMap<NodeId, Vec<Listener>>,
     /// Live subscriptions: (block, index) -> (kind, arg).
     pub subs: &'a HashMap<(u32, u32), (String, String)>,
-    pub focus_value: &'a mut Option<(NodeId, String)>,
     pub out: &'a mut Vec<Pending>,
 }
 
@@ -109,18 +114,11 @@ fn submit_data(d: &BaseDocument, form: NodeId) -> String {
     walk(d, form).unwrap_or_default()
 }
 
-/// A submit button on the chain (the click's target or an ancestor), if any.
-fn submit_button(d: &BaseDocument, chain: &[NodeId]) -> Option<NodeId> {
-    chain.iter().copied().find(|&n| {
+/// A disabled form control at or above `n` (browsers dispatch no click to it or past it).
+fn disabled_control(d: &BaseDocument, chain: &[NodeId]) -> bool {
+    chain.iter().any(|&n| {
         d.get_node(n).unwrap().element_data().is_some_and(|e| {
-            if e.attr(local_name!("disabled")).is_some() {
-                return false;
-            }
-            match &*e.name.local {
-                "button" => !matches!(e.attr(local_name!("type")), Some("button" | "reset")),
-                "input" => matches!(e.attr(local_name!("type")), Some("submit" | "image")),
-                _ => false,
-            }
+            matches!(&*e.name.local, "button" | "input" | "select" | "textarea" | "fieldset") && e.attr(local_name!("disabled")).is_some()
         })
     })
 }
@@ -183,19 +181,6 @@ impl Router<'_> {
         }
         prevent
     }
-
-    fn commit_change(&mut self, d: &BaseDocument, target: NodeId) {
-        let now = value_of(d, target);
-        let changed = match self.focus_value.as_ref() {
-            Some((n, v)) if *n == target => *v != now,
-            _ => false,
-        };
-        if changed {
-            let chain = d.node_chain(target);
-            self.dispatch(&chain, "change", &now);
-            *self.focus_value = Some((target, now));
-        }
-    }
 }
 
 /// Fire the `window` subscriptions for `name` (sorted, so the order is stable).
@@ -226,55 +211,38 @@ impl EventHandler for Router<'_> {
                 }
                 self.fire_window(name, &key);
                 let single_line = d.get_node(target).unwrap().element_data().and_then(|e| e.text_input_data()).is_some_and(|t| !t.is_multiline);
-                if matches!(event.data, DomEventData::KeyDown(_)) && k.key == Key::Named(NamedKey::Enter) && single_line && !st.is_cancelled() {
-                    self.commit_change(d, target);
-                    match form_of(d, target) {
-                        Some(f) => {
-                            let data = submit_data(d, f);
-                            let fchain = d.node_chain(f);
-                            self.dispatch(&fchain, "submit", &data);
-                        }
-                        None => {
-                            let data = value_of(d, target);
-                            self.dispatch(chain, "submit", &data);
-                        }
-                    }
+                // The desktop extension: Enter in a field outside any form submits the field.
+                if matches!(event.data, DomEventData::KeyDown(_)) && k.key == Key::Named(NamedKey::Enter) && single_line && !st.is_cancelled() && form_of(d, target).is_none() {
+                    let data = value_of(d, target);
+                    self.dispatch(chain, "submit", &data);
                 }
             }
             DomEventData::Input(i) => {
-                if is_check(d, target) {
-                    let data = d.get_node(target).unwrap().element_data().and_then(|e| e.checkbox_input_checked()).unwrap_or(false).to_string();
-                    self.dispatch(chain, "input", &data);
-                    self.dispatch(chain, "change", &data);
-                } else {
-                    self.dispatch(chain, "input", &i.value);
-                }
+                let data = if is_check(d, target) { target_data(d, target) } else { i.value.clone() };
+                self.dispatch(chain, "input", &data);
                 self.fire_window(name, "");
             }
+            DomEventData::Change(c) => {
+                let data = if is_check(d, target) { target_data(d, target) } else { c.value.clone() };
+                self.dispatch(chain, "change", &data);
+                self.fire_window(name, "");
+            }
+            DomEventData::Submit(_) => {
+                let data = submit_data(d, target);
+                self.dispatch(chain, "submit", &data);
+                self.fire_window(name, "");
+                st.prevent_default();
+            }
+            // Blitz dispatches clicks to disabled controls (it only skips their default
+            // action); browsers dispatch none.
+            DomEventData::Click(_) | DomEventData::DoubleClick(_) if disabled_control(d, chain) => {}
             DomEventData::Focus(_) => {
-                *self.focus_value = Some((target, value_of(d, target)));
                 self.dispatch(&[target], "focus", "true");
             }
             DomEventData::Blur(_) => {
-                self.commit_change(d, target);
                 let v = target_data(d, target);
                 self.dispatch(&[target], "blur", &v);
                 self.dispatch(&[target], "focus", "false");
-                if self.focus_value.as_ref().is_some_and(|f| f.0 == target) {
-                    *self.focus_value = None;
-                }
-            }
-            DomEventData::Click(_) => {
-                let data = target_data(d, target);
-                self.dispatch(chain, name, &data);
-                self.fire_window(name, "");
-                if !st.is_cancelled() {
-                    if let Some(f) = submit_button(d, chain).and_then(|b| form_of(d, b)) {
-                        let data = submit_data(d, f);
-                        let fchain = d.node_chain(f);
-                        self.dispatch(&fchain, "submit", &data);
-                    }
-                }
             }
             _ => {
                 let data = target_data(d, target);

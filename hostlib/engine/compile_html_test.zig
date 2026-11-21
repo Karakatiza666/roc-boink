@@ -83,6 +83,13 @@ fn run(out: *Out, ops: []const TOp) !u32 {
     return C.compile(tt.allocator, ops, &TGATES, out, Out.add);
 }
 
+test "the text of style and script is raw: not escaped, as the HTML parser reads it" {
+    var out = Out{};
+    defer out.deinit();
+    const r = try run(&out, &.{ el("div", 3), el("style", 1), op(TEXT, "a > b { content: \"<&>\" }", "", 0), el("script", 1), op(TEXT, "if (a < b && c) {}", "", 0), el("p", 1), op(TEXT, "a < b", "", 0) });
+    try tt.expectEqualStrings("<div><style>a > b { content: \"<&>\" }</style><script>if (a < b && c) {}</script><p>a &lt; b</p></div>", out.list.items[r].html);
+}
+
 test "static attributes go in the HTML; a text hole is a comment with a ref" {
     var out = Out{};
     defer out.deinit();

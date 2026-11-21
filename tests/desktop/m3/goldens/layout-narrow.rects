@@ -1,0 +1,57 @@
+div#layout 0,0 360x680.8
+  header 0,0 360x41
+    button#tab-a.on 8,8 53.7x25 "Tab A"
+    button#tab-b 69.7,8 53.9x25 "Tab B"
+    button#menu-btn 131.6,8 55.9x25 "Menu"
+    span.spacer 195.5,20.5 94.4x0
+    button#open 297.9,8 54.1x25 "Open"
+  main#grid 0,41 360x160
+    div#cell1.cell 8,49 344x30 "cell 1"
+    div#cell2.cell 8,87 344x30 "cell 2"
+    div#cell3.cell 8,125 344x30 "cell 3"
+    div#cell4.cell 8,163 344x30 "cell 4"
+  section#stack 8,201 344x60
+    div#l1.layer 8,201 344x60
+    div#l2.layer 18,211 50x30
+  p#wrap 8,269 200x60 "A paragraph long enough "
+  div#scroller 8,337 344x102
+    div.row 9,338 342x20 "row 1"
+    div.row 9,358 342x20 "row 2"
+    div.row 9,378 342x20 "row 3"
+    div.row 9,398 342x20 "row 4"
+    div.row 9,418 342x20 "row 5"
+    div.row 9,438 342x20 "row 6"
+    div.row 9,458 342x20 "row 7"
+    div.row 9,478 342x20 "row 8"
+    div.row 9,498 342x20 "row 9"
+    div.row 9,518 342x20 "row 10"
+    div.row 9,538 342x20 "row 11"
+    div.row 9,558 342x20 "row 12"
+    div.row 9,578 342x20 "row 13"
+    div.row 9,598 342x20 "row 14"
+    div.row 9,618 342x20 "row 15"
+    div.row 9,638 342x20 "row 16"
+    div.row 9,658 342x20 "row 17"
+    div.row 9,678 342x20 "row 18"
+    div.row 9,698 342x20 "row 19"
+    div.row 9,718 342x20 "row 20"
+    div.row 9,738 342x20 "row 21"
+    div.row 9,758 342x20 "row 22"
+    div.row 9,778 342x20 "row 23"
+    div.row 9,798 342x20 "row 24"
+    div.row 9,818 342x20 "row 25"
+    div.row 9,838 342x20 "row 26"
+    div.row 9,858 342x20 "row 27"
+    div.row 9,878 342x20 "row 28"
+    div.row 9,898 342x20 "row 29"
+    div.row 9,918 342x20 "row 30"
+  div#pane 0,439 360x64
+    p#pane-a 8,461 344x20 "The first tab."
+  div#hover.hoverable 8,511 344x28 "Hover me"
+  div#checks 0,547 360x58.8
+    input#check 4,550 20x20
+    label#check-label 27,547 112.2x31 "Checked is green"
+    input#name 0,578 306x22.8
+  div#themed 8,613.8 344x33 "Themed"
+    button#dark 69.6,617.8 49.3x25 "Dark"
+  p#status 0,660.8 360x20 "picked ; scrolled no; re"

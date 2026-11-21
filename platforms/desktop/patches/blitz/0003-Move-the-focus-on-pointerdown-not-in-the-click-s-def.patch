@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 09:46:15 +0400
+Subject: [PATCH 3/8] Move the focus on pointerdown, not in the click's default
+ action
+
+Browsers run the focusing steps on mousedown: the nearest focusable
+element at or above the target takes the focus, and a press on a
+non-focusable area clears it. Blitz did both in the click's default
+action, so a submit button's click (and `submit`) came before the text
+field's `blur` (and `change`). A press whose default action is
+prevented leaves the focus where it is, as in browsers. A click on a
+label also focuses its control when that is focusable (a text field).
+---
+ packages/blitz-dom/src/events/pointer.rs | 34 +++++++++++++++++++-----
+ 1 file changed, 28 insertions(+), 6 deletions(-)
+
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 1dc32d4e..1bc5893a 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -498,6 +498,11 @@ pub(crate) fn handle_pointerdown(
+     match click_target {
+         ClickTarget::Disabled => (),
+         ClickTarget::SelectableText => {
++            // The focus moves on pointerdown, as browsers move it on mousedown: to the
++            // nearest focusable element at or above the target, or away when there is none.
++            // So a field loses the focus (and commits its value) before a button's click.
++            focus_on_pointerdown(doc, actual_target);
++
+             // Handle text selection for non-input elements
+             if let Some((inline_root_id, byte_offset)) = doc.find_text_position(x, y) {
+                 doc.set_text_selection(inline_root_id, byte_offset, inline_root_id, byte_offset);
+@@ -546,6 +551,22 @@ pub(crate) fn handle_pointerdown(
+     }
+ }
+ 
++/// Focus the nearest focusable element at or above `target`, or clear the focus when there
++/// is none (<https://html.spec.whatwg.org/multipage/interaction.html#focus-processing-model>:
++/// a click on a non-focusable area runs the unfocusing steps).
++fn focus_on_pointerdown(doc: &mut BaseDocument, target: NodeId) {
++    let mut at = doc.nearest_non_anonymous_ancestor(target);
++    while let Some(id) = at {
++        let node = &doc.nodes[id];
++        if node.is_focussable() {
++            doc.set_focus_to(id);
++            return;
++        }
++        at = node.parent;
++    }
++    doc.clear_focus();
++}
++
+ /// Runs for every `pointerup`, including one whose default action was prevented: the drag
+ /// under way still ends and the click is still dispatched, as neither is `pointerup`'s
+ /// default action.
+@@ -612,7 +633,9 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+     let double_click_event = event.clone();
+ 
+     let mut maybe_node_id = Some(target);
+-    let matched = 'matched: {
++    // Whether an element on the chain had an activation behaviour (the focus already moved on
++    // pointerdown, so nothing else depends on it)
++    let _matched = 'matched: {
+         while let Some(node_id) = maybe_node_id {
+             let maybe_element = {
+                 let node = &mut doc.nodes[node_id];
+@@ -715,6 +738,10 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                         let target_node = doc.get_node_mut(target_node_id).unwrap();
+                         let syn_event = target_node.synthetic_click_event_data(event.mods);
+                         handle_click(doc, target_node_id, &syn_event);
++                        // The label's control takes the focus (a text field too)
++                        if doc.nodes[target_node_id].is_focussable() {
++                            doc.set_focus_to(target_node_id);
++                        }
+                         break 'matched true;
+                     }
+                 }
+@@ -797,11 +824,6 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+         false
+     };
+ 
+-    // If nothing is matched then clear focus
+-    if !matched {
+-        doc.clear_focus();
+-    }
+-
+     // Dispatch double-click event if this is the second click in quick succession
+     // (click_count was already computed in handle_mousedown)
+     if doc.click_count == 2 {

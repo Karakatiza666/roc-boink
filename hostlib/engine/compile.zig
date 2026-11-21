@@ -121,6 +121,12 @@ const ANCHOR = "<!---->";
 
 const VOID = [_][]const u8{ "area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" };
 
+/// The raw text elements of HTML: the parser reads their text with no character
+/// references (`View.render` and `runtime.js` `build` agree).
+pub fn isRawText(tag: []const u8) bool {
+    return std.mem.eql(u8, tag, "style") or std.mem.eql(u8, tag, "script");
+}
+
 pub fn isVoid(tag: []const u8) bool {
     for (VOID) |v| if (std.mem.eql(u8, v, tag)) return true;
     return false;
@@ -234,6 +240,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             slots: std.ArrayList(Slot) = .empty,
             subs: std.ArrayList(Sub) = .empty,
             path: std.ArrayList(u32) = .empty,
+            /// Inside a raw text element (`style`, `script`): text is written as it is.
+            raw: bool = false,
         } else struct {
             protos: std.ArrayList(Proto) = .empty,
             attrs: std.ArrayList(Attr) = .empty,
@@ -412,7 +420,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     const t = c.str(i, "a");
                     if (t.len == 0) return;
                     if (html) {
-                        try escape(gpa, &b.html, t, false);
+                        // The HTML parser reads the text of `style` and `script` as it is
+                        // (raw text): an escape there would reach the stylesheet as `&lt;`.
+                        if (b.raw) try b.html.appendSlice(gpa, t) else try escape(gpa, &b.html, t, false);
                         if (!w.text) w.n += 1;
                         w.text = true;
                     } else {
@@ -583,8 +593,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 return;
             }
             try b.path.append(gpa, w.n);
+            const was_raw = b.raw;
+            b.raw = isRawText(tag);
             var cw = Walk{};
             for (0..n) |_| try c.node(b, &cw, p);
+            b.raw = was_raw;
             _ = b.path.pop();
             try b.html.appendSlice(gpa, "</");
             try b.html.appendSlice(gpa, tag);

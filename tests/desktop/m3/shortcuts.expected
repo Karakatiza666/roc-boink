@@ -1,0 +1,19 @@
+> start
+> key ctrl+s
+  sub key "s\tKeyS\t1" (1 ops)
+> expect text #saves "saves 1, f2 0"
+> type #a "s"
+  focus "true" (1 ops)
+  sub key "s\tKeyS\t0" (0 ops)
+> expect value #a "s"
+> expect text #saves "saves 1, f2 0"
+> key ctrl+s
+  sub key "s\tKeyS\t1" (1 ops)
+> expect value #a "s"
+> expect text #saves "saves 2, f2 0"
+> key F2
+  sub key "F2\tF2\t0" (1 ops)
+> expect text #saves "saves 2, f2 1"
+> expect value #a "s"
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

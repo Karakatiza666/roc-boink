@@ -86,6 +86,9 @@ view =
 			el("div", [attr("id", "branch")], [switch(|m| m.mode, branch)]),
 			focus_keyed("a", Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) }), el("button", [attr("id", "a"), on_click(|n| n + 1)], [text_of(|n| "a=${n.to_str()}")])),
 			el("span", [attr("id", "ticks")], [text_of(|m| m.ticks.to_str())]),
+			# A style element's text is raw text: the static render and the templates write it
+			# with no escapes, so `>` stays a child combinator in the server HTML too.
+			el("style", [], [text("#top > #ticks { color: rgb(1, 2, 3) } /* a < b && c */")]),
 			every(100000, |_, m| { ..m, ticks: m.ticks + 1 }),
 		],
 	)

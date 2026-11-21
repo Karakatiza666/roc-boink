@@ -1,0 +1,8 @@
+0001-Dispatch-a-cancelable-submit-event-before-submitting.patch
+0002-Dispatch-change-events-for-checkboxes-radio-buttons-.patch
+0003-Move-the-focus-on-pointerdown-not-in-the-click-s-def.patch
+0004-Paint-the-placeholder-of-empty-text-inputs.patch
+0005-blitz-shell-enable-IME-with-the-cursor-area-capabili.patch
+0006-getBoundingClientRect-leave-out-the-element-s-own-sc.patch
+0007-Treat-an-element-with-a-disabled-attribute-as-not-fo.patch
+0008-Hit-testing-a-point-outside-an-overflow-clip-does-no.patch

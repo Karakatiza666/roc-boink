@@ -1,0 +1,33 @@
+div#forms 0,0 480x468.4
+  section#sync 0,0 480x264.8
+    button#inc 8,8 30x23 "+1"
+    span#count 38,8 49.2x23 "count 0"
+    form#f 8,31 464x27.8
+      input#name 8,31 210x22.8
+    p#greet 8,72.8 464x20 "hello"
+    p#submitted 8,106.8 464x0
+    label#agree-label 8,106.8 73.1x31 "I agree"
+      input#agree 12,109.8 20x20
+    div#card 8,137.8 464x47
+      button#inner 20,149.8 48.6x23 "inner"
+    p#clicks 8,198.8 464x20 "row 0 inner 0"
+    button#off 8,232.8 32.1x23 "off"
+  section#signup 0,264.8 480x143.8
+    form#signup-form 8,272.8 464x112.8
+      input#email 8,272.8 210x22.8
+      div#colors 8,300.6 464x29
+        label#red-label 8,300.6 47x29 "red"
+          input#red 12,303.6 18x18
+        label#green-label 55,300.6 63.6x29 "green"
+          input#green 59,303.6 18x18
+        label#blue-label 118.6,300.6 53.8x29 "blue"
+          input#blue 122.6,303.6 18x18
+      textarea#notes 8,329.6 206x50
+      button#send 214,362.6 63.5x23 "Sign up"
+    p#status 8,399.6 464x0
+    p#color 8,399.6 464x0
+  section#focusing 0,408.6 480x59.8
+    label#first-label 8,416.6 242.1x29 "First"
+      input#first 40.1,416.6 210x22.8
+    button#go 250.1,422.4 32.7x23 "Go"
+    p#log 8,459.4 464x0

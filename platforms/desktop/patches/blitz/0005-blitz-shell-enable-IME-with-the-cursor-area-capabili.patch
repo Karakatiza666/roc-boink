@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 09:48:45 +0400
+Subject: [PATCH 5/8] blitz-shell: enable IME with the cursor-area capability
+
+set_ime_enabled enabled IME with no capabilities, so winit (Wayland's
+text-input-v3) dropped every later set_ime_cursor_area update ("without
+capability enabled") and the candidate window stayed at the window's
+corner. Enable it with the cursor-area capability and an initial area;
+Blitz sends the real area right after.
+---
+ packages/blitz-shell/src/lib.rs | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/packages/blitz-shell/src/lib.rs b/packages/blitz-shell/src/lib.rs
+index a41fb529..d6b26465 100644
+--- a/packages/blitz-shell/src/lib.rs
++++ b/packages/blitz-shell/src/lib.rs
+@@ -124,8 +124,15 @@ impl ShellProvider for BlitzShellProvider {
+     }
+     fn set_ime_enabled(&self, is_enabled: bool) {
+         if is_enabled {
++            // The cursor area is a capability: winit (Wayland's text-input) drops every later
++            // `set_ime_cursor_area` update of a capability that was not enabled, so enable it
++            // with an initial area (Blitz sends the real one right after).
++            let data = ImeRequestData::default().with_cursor_area(
++                LogicalPosition::new(0.0, 0.0).into(),
++                LogicalSize::new(1.0, 1.0).into(),
++            );
+             let _ = self.window.request_ime_update(ImeRequest::Enable(
+-                ImeEnableRequest::new(ImeCapabilities::new(), ImeRequestData::default()).unwrap(),
++                ImeEnableRequest::new(ImeCapabilities::new().with_cursor_area(), data).unwrap(),
+             ));
+         } else {
+             let _ = self.window.request_ime_update(ImeRequest::Disable);

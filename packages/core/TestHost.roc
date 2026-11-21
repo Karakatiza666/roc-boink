@@ -550,7 +550,18 @@ print = |live|
 	match live {
 		LText(t) | LHole(_, t) => View.escape_text(t)
 		LEl(tag, las, lcs) => {
-			inner = lcs.fold("", |acc, c| Str.concat(acc, print(c)))
+			raw = View.is_raw_text(tag)
+			inner = lcs.fold(
+				"",
+				|acc, c|
+					Str.concat(
+						acc,
+						match c {
+							LText(t) | LHole(_, t) if raw => t
+							_ => print(c)
+						},
+					),
+			)
 			"${View.open_tag(tag, resolved(las))}${inner}${View.close_tag(tag)}"
 		}
 		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, print(li)))

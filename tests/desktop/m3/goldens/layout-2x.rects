@@ -1,0 +1,57 @@
+div#layout 0,0 480x576.5
+  header 0,0 480x41
+    button#tab-a.on 8,8 53.7x25 "Tab A"
+    button#tab-b 69.7,8 53.9x25 "Tab B"
+    button#menu-btn 131.6,8 55.9x25 "Menu"
+    span.spacer 195.5,20.5 214.4x0
+    button#open 417.9,8 54.1x25 "Open"
+  main#grid 0,41 480x84
+    div#cell1.cell 8,49 152x30 "cell 1"
+    div#cell2.cell 168,49 304x30 "cell 2"
+    div#cell3.cell 8,87 152x30 "cell 3"
+    div#cell4.cell 168,87 304x30 "cell 4"
+  section#stack 8,125 464x60
+    div#l1.layer 8,125 464x60
+    div#l2.layer 18,135 50x30
+  p#wrap 8,193 200x60 "A paragraph long enough "
+  div#scroller 8,261 464x102
+    div.row 9,262 462x20 "row 1"
+    div.row 9,282 462x20 "row 2"
+    div.row 9,302 462x20 "row 3"
+    div.row 9,322 462x20 "row 4"
+    div.row 9,342 462x20 "row 5"
+    div.row 9,362 462x20 "row 6"
+    div.row 9,382 462x20 "row 7"
+    div.row 9,402 462x20 "row 8"
+    div.row 9,422 462x20 "row 9"
+    div.row 9,442 462x20 "row 10"
+    div.row 9,462 462x20 "row 11"
+    div.row 9,482 462x20 "row 12"
+    div.row 9,502 462x20 "row 13"
+    div.row 9,522 462x20 "row 14"
+    div.row 9,542 462x20 "row 15"
+    div.row 9,562 462x20 "row 16"
+    div.row 9,582 462x20 "row 17"
+    div.row 9,602 462x20 "row 18"
+    div.row 9,622 462x20 "row 19"
+    div.row 9,642 462x20 "row 20"
+    div.row 9,662 462x20 "row 21"
+    div.row 9,682 462x20 "row 22"
+    div.row 9,702 462x20 "row 23"
+    div.row 9,722 462x20 "row 24"
+    div.row 9,742 462x20 "row 25"
+    div.row 9,762 462x20 "row 26"
+    div.row 9,782 462x20 "row 27"
+    div.row 9,802 462x20 "row 28"
+    div.row 9,822 462x20 "row 29"
+    div.row 9,842 462x20 "row 30"
+  div#pane 0,363 480x64
+    p#pane-a 8,385 464x20 "The first tab."
+  div#hover.hoverable 8,435 464x28 "Hover me"
+  div#checks 0,471 480x30.5
+    input#check 4,474 20x20
+    label#check-label 27,471 112.2x30.5 "Checked is green"
+    input#name 139.2,474.2 306x22.8
+  div#themed 8,509.5 464x33 "Themed"
+    button#dark 69.6,513.5 49.3x25 "Dark"
+  p#status 0,556.5 480x20 "picked ; scrolled no; re"

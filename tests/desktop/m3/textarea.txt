@@ -1,0 +1,13 @@
+# Milestone M3: a textarea on a real Blitz document (forms.roc): Enter is a new line, not a
+# submit; `change` (patch 0002) when it loses the focus with another value; its placeholder
+# paints while it is empty (patch 0004).
+type #notes "one"
+key Enter
+type #notes "two"
+expect value #notes "one\ntwo"
+expect model-has "notes: \"one"
+expect text #status ""
+click #first
+expect text #log "notes change one\ntwo|focus true"
+expect focus #first
+expect law

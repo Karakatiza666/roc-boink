@@ -1,0 +1,23 @@
+# Milestone M3: focus, blur and change in browser order on a real Blitz document
+# (forms.roc). The focus moves in pointerdown's default action (patch 0003), as browsers
+# move it on mousedown: after the button's `pointerdown` handler, before its `click`; the
+# field's `change` (patch 0002) comes before its `blur`. (The field's `focus` handler also
+# gets "false" on blur: the router's DVUI meaning.) A click on a label focuses its field; a
+# press on a non-focusable area clears the focus; Tab moves it.
+click #first-label
+expect focus #first
+type #first "x"
+click #go
+expect focus #go
+expect text #log "focus true|down|change x|blur x|focus false|click"
+click #first
+key Tab
+expect focus #go
+click #greet
+expect nofocus
+click #first
+type #first "y"
+click #greet
+expect nofocus
+expect text #log "focus true|down|change x|blur x|focus false|click|focus true|blur x|focus false|focus true|change xy|blur xy|focus false"
+expect law

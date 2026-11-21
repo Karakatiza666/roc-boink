@@ -5,18 +5,27 @@
 #                                       with the pinned glue scripts (platforms/desktop/glue/,
 #                                       from the Roc source at the compiler's commit); --check
 #                                       fails when the committed glue is stale
-#   scripts/desktop.sh host             cargo build of the host (build.rs builds the Zig engine),
+#   scripts/desktop.sh blitz            the patched Blitz sources: a checkout of the rev pinned in
+#                                       platforms/desktop/host/Cargo.toml with the patch series of
+#                                       platforms/desktop/patches/blitz applied, in
+#                                       .tmp/desktop/blitz-src (the host's [patch] source); made
+#                                       again when the rev or a patch changes. From cargo's git
+#                                       database when it has the rev, else from GitHub
+#   scripts/desktop.sh host             blitz, then cargo build of the host (build.rs builds the Zig engine),
 #                                       then platforms/desktop/targets/x64glibc/: libhost.a and
 #                                       the glibc start files and link script for `roc build`
 #   scripts/desktop.sh test             host, the engine's Zig unit tests, the Rust unit tests of
 #                                       the host and the scheduler (shp-sched), `roc build` of the
 #                                       M0 apps and their headless scripts against the expected
 #                                       output, the compiler-rt check, the M1 suites: sched,
-#                                       fiberpf and scripted, then the M2 Blitz scripts (ui)
-#   scripts/desktop.sh ui [NAME...]     the M2 scripts (tests/desktop/m2): the apps on a real
-#                                       Blitz document with synthetic input, no window
-#                                       (`--shp-ui`), against NAME.expected; screenshots of the
-#                                       todos app in .tmp/screens/blitz-m2/
+#                                       fiberpf and scripted, then the Blitz scripts (ui)
+#   scripts/desktop.sh ui [NAME...]     the headless harness scripts (tests/desktop/m2, m3): the
+#                                       apps on a real Blitz document with synthetic input, no
+#                                       window (`--shp-ui`, the bundled font), against
+#                                       NAME.expected and their rect and pixel goldens
+#                                       (tests/desktop/m3/goldens); NAME is m3/textsync or
+#                                       textsync; a failing pixel golden leaves the actual image
+#                                       in .tmp/desktop/ui/actual/
 #   scripts/desktop.sh run APP.roc [ARGS...]   build APP and run it in a window
 #   scripts/desktop.sh window [APP.roc] the window smoke check on this display: APP (default
 #                                       examples/desktop/todos.roc) opens, paints, stays idle for
@@ -35,7 +44,8 @@
 #   scripts/desktop.sh crt APP.roc...   the compiler-rt check (after test or bless built the
 #                                       apps): no symbol strong in two of the Roc app and
 #                                       builtins, the Zig engine and Rust
-#   scripts/desktop.sh bless            run the M0 and M2 scripts and write the expected outputs
+#   scripts/desktop.sh bless            run the M0 and Blitz scripts and write the expected outputs
+#                                       and the rect and pixel goldens (SHP_BLESS=1)
 #   scripts/desktop.sh bless-sched NAME...   write tests/desktop/sched/NAME.expected (seed 0)
 #
 # Environment: ROC (default tools/roc/roc), CARGO (default cargo on PATH, else
@@ -62,13 +72,36 @@ APPS=(
 	"tests/desktop/m0/lists.roc tests/desktop/m0/lists.txt tests/desktop/m0/lists.expected"
 )
 
-# The M2 Blitz scripts: NAME app source (script tests/desktop/m2/NAME.txt, output NAME.expected).
+# The Blitz scripts (the headless harness, `--shp-ui`): DIR/NAME and the app source; the
+# script is tests/desktop/DIR/NAME.txt, its output DIR/NAME.expected, its rect and pixel
+# goldens in tests/desktop/DIR/goldens/. M2: the first five; M3: the harness suites.
 UI=(
-	"counter examples/desktop/counter.roc"
-	"lists tests/desktop/m0/lists.roc"
-	"todos examples/desktop/todos.roc"
-	"ime examples/desktop/todos.roc"
-	"events tests/desktop/m2/events.roc"
+	"m2/counter examples/desktop/counter.roc"
+	"m2/lists tests/desktop/m0/lists.roc"
+	"m2/todos examples/desktop/todos.roc"
+	"m2/ime examples/desktop/todos.roc"
+	"m2/events tests/desktop/m2/events.roc"
+	"m3/textsync tests/desktop/m3/forms.roc"
+	"m3/signup tests/desktop/m3/forms.roc"
+	"m3/radio tests/desktop/m3/forms.roc"
+	"m3/textarea tests/desktop/m3/forms.roc"
+	"m3/placeholder tests/desktop/m3/forms.roc"
+	"m3/textedit tests/desktop/m3/forms.roc"
+	"m3/focus tests/desktop/m3/forms.roc"
+	"m3/layout tests/desktop/m3/layout.roc"
+	"m3/resize tests/desktop/m3/layout.roc"
+	"m3/scroll tests/desktop/m3/layout.roc"
+	"m3/overlays tests/desktop/m3/layout.roc"
+	"m3/hidpi tests/desktop/m3/layout.roc"
+	"m3/css tests/desktop/m3/layout.roc"
+	"m3/scheme tests/desktop/m3/layout.roc"
+	"m3/pixels tests/desktop/m3/layout.roc"
+	"m3/shortcuts tests/desktop/m3/keys.roc"
+	"m3/tabbing tests/desktop/m3/keys.roc"
+	"m3/debounce tests/desktop/m3/keys.roc"
+	"m3/counter examples/desktop/counter.roc"
+	"m3/todos examples/desktop/todos.roc"
+	"m3/todos-look examples/desktop/todos.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
@@ -103,7 +136,39 @@ cfile() {
 	readlink -f "$p"
 }
 
+# The patched Blitz sources (platforms/desktop/patches/blitz/README.md).
+BLITZ_URL=https://github.com/DioxusLabs/blitz
+BLITZ_PATCHES=$PF/patches/blitz
+BLITZ_SRC=$OUT/blitz-src
+blitz() {
+	local rev want db
+	rev=$(sed -n 's/^blitz-dom = { git = "[^"]*", rev = "\([0-9a-f]*\)".*/\1/p' "$PF/host/Cargo.toml")
+	[ -n "$rev" ] || { echo "desktop: no Blitz rev in $PF/host/Cargo.toml"; return 1; }
+	want="$rev $(cd "$BLITZ_PATCHES" && cat series $(cat series) | sha256sum | cut -c1-16)"
+	if [ -f "$BLITZ_SRC/.shp-stamp" ] && [ "$(cat "$BLITZ_SRC/.shp-stamp")" = "$want" ]; then return 0; fi
+	if [ ! -d "$BLITZ_SRC/.git" ]; then
+		rm -rf "$BLITZ_SRC"
+		db=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/git/db/blitz-* 2> /dev/null | head -1 || true)
+		if [ -n "$db" ] && git -C "$db" cat-file -e "$rev^{commit}" 2> /dev/null; then
+			git clone -q --shared "$db" "$BLITZ_SRC" 2> /dev/null
+		else
+			git clone -q "$BLITZ_URL" "$BLITZ_SRC"
+		fi
+	fi
+	git -C "$BLITZ_SRC" cat-file -e "$rev^{commit}" 2> /dev/null || git -C "$BLITZ_SRC" fetch -q "$BLITZ_URL" "$rev"
+	git -C "$BLITZ_SRC" checkout -q --detach --force "$rev"
+	git -C "$BLITZ_SRC" clean -q -fdx
+	local p
+	for p in $(cat "$BLITZ_PATCHES/series"); do
+		git -C "$BLITZ_SRC" apply --index "$ROOT/$BLITZ_PATCHES/$p" || { echo "desktop: $p does not apply to Blitz $rev"; return 1; }
+		git -C "$BLITZ_SRC" -c user.name=shp -c user.email=shp@localhost commit -q -m "$p"
+	done
+	echo "$want" > "$BLITZ_SRC/.shp-stamp"
+	echo "desktop: Blitz $rev with $(wc -l < "$BLITZ_PATCHES/series") patches in $BLITZ_SRC"
+}
+
 host() {
+	blitz
 	(cd "$PF/host" && "$CARGO" build --release -j6)
 	mkdir -p "$TARGET"
 	cp "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a"
@@ -301,40 +366,48 @@ scripted() {
 	tests/desktop/scripted/run.sh "$ROC" "$OUT/scripted"
 }
 
-# The M2 scripts on a real Blitz document (no window). Each app is built once per run.
-ui() { # names (default: all); BLESS=1 writes the expected outputs
-	local fails=0 pass=0 names=("$@") built=" "
+# The Blitz scripts on a real Blitz document (no window). Each app is built once per run.
+# NAME is DIR/NAME or a bare NAME (matched against the names in UI, e.g. textsync).
+ui() { # names (default: all); BLESS=1 writes the expected outputs and the goldens
+	local fails=0 pass=0 names=("$@") built=" " list=()
 	if [ ${#names[@]} -eq 0 ]; then
 		for e in "${UI[@]}"; do names+=("${e%% *}"); done
 	fi
-	mkdir -p "$OUT/ui" "$ROOT/.tmp/screens/blitz-m2"
+	mkdir -p "$OUT/ui" "$ROOT/.tmp/screens/blitz-m2" "$ROOT/.tmp/screens/blitz-m3"
 	for name in "${names[@]}"; do
-		local src="" exe got=$OUT/ui/$name.out code=0
-		for e in "${UI[@]}"; do [ "${e%% *}" = "$name" ] && src=${e#* }; done
-		[ -n "$src" ] || { echo "desktop: no M2 script $name"; return 2; }
+		local src="" key="" exe got code=0 env=()
+		for e in "${UI[@]}"; do
+			key=${e%% *}
+			if [ "$key" = "$name" ] || [ "${key#*/}" = "$name" ]; then src=${e#* }; name=$key; break; fi
+		done
+		[ -n "$src" ] || { echo "desktop: no Blitz script $name"; return 2; }
+		got=$OUT/ui/${name//\//-}.out
 		exe=$OUT/bin/$(basename "$src" .roc)
 		if [ "${built#* $src }" = "$built" ]; then
 			exe=$(build_app "$src") || { echo "desktop: FAIL ui $name: $src did not build"; fails=$((fails + 1)); continue; }
 			built="$built$src "
 		fi
-		timeout 60 "$exe" --shp-check --shp-ui "tests/desktop/m2/$name.txt" > "$got" 2> "$got.err" || code=$?
+		[ -n "${BLESS:-}" ] && env=(SHP_BLESS=1)
+		env "${env[@]}" SHP_ACTUAL_DIR="$OUT/ui/actual" timeout 120 "$exe" --shp-check --shp-ui "tests/desktop/$name.txt" > "$got" 2> "$got.err" || code=$?
+		list+=("$name")
 		if [ -n "${BLESS:-}" ]; then
-			cp "$got" "tests/desktop/m2/$name.expected"
-			echo "desktop: wrote tests/desktop/m2/$name.expected (exit $code)"
+			cp "$got" "tests/desktop/$name.expected"
+			echo "desktop: wrote tests/desktop/$name.expected (exit $code)"
+			[ $code -eq 0 ] || { grep FAIL "$got" | head -10; fails=$((fails + 1)); }
 		elif [ $code -ne 0 ]; then
 			echo "desktop: FAIL ui $name (exit $code)"
-			grep FAIL "$got" | head -10
+			grep -A8 FAIL "$got" | head -24
 			tail -5 "$got.err"
 			fails=$((fails + 1))
-		elif ! diff -u "tests/desktop/m2/$name.expected" "$got"; then
-			echo "desktop: FAIL ui $name: the output differs from tests/desktop/m2/$name.expected (scripts/desktop.sh bless rewrites it)"
+		elif ! diff -u "tests/desktop/$name.expected" "$got"; then
+			echo "desktop: FAIL ui $name: the output differs from tests/desktop/$name.expected (scripts/desktop.sh bless rewrites it)"
 			fails=$((fails + 1))
 		else
-			echo "desktop: pass ui $name ($(grep -c '^> ' "$got") steps, $(grep -c '^  ' "$got") events)"
+			echo "desktop: pass ui $name ($(grep -c '^> ' "$got") steps, $(grep -c '^  ' "$got") events, $(grep -c '^> expect \(rects\|pixels\)' "$got") goldens)"
 			pass=$((pass + 1))
 		fi
 	done
-	echo "desktop: ui $pass passed, $fails failed (of ${#names[@]})"
+	echo "desktop: ui $pass passed, $fails failed (of ${#list[@]})"
 	[ $fails -eq 0 ]
 }
 
@@ -378,6 +451,7 @@ bless() {
 
 case ${1:-} in
 glue) shift; glue "$@" ;;
+blitz) blitz ;;
 host) host ;;
 test) test_all ;;
 crt) shift; crt "$@" ;;

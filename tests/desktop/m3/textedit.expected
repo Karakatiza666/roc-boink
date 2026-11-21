@@ -1,0 +1,48 @@
+> start
+> type #email "hello world"
+  input "h" (3 ops)
+  input "he" (1 ops)
+  input "hel" (1 ops)
+  input "hell" (1 ops)
+  input "hello" (1 ops)
+  input "hello " (1 ops)
+  input "hello w" (1 ops)
+  input "hello wo" (1 ops)
+  input "hello wor" (1 ops)
+  input "hello worl" (1 ops)
+  input "hello world" (1 ops)
+> expect selection #email 11 11
+> key Home
+> expect selection #email 0 0
+> key shift+ArrowRight 5
+> expect selection #email 0 5
+> type #email "HELLO"
+  input "H world" (1 ops)
+  input "HE world" (1 ops)
+  input "HEL world" (1 ops)
+  input "HELL world" (1 ops)
+  input "HELLO world" (1 ops)
+> expect value #email "HELLO world"
+> key End
+> key shift+ArrowLeft 5
+> key Backspace
+  input "HELLO " (1 ops)
+> expect value #email "HELLO "
+> key ArrowLeft 3
+> key Delete
+  input "HELO " (1 ops)
+> expect value #email "HELO "
+> expect selection #email 3 3
+> key ctrl+a
+> expect selection #email 0 5
+> paste "ann@x.org"
+  input "ann@x.org" (2 ops)
+> expect value #email "ann@x.org"
+> expect model-has "email: \"ann@x.org\""
+> key ctrl+a
+> key Backspace
+  input "" (1 ops)
+> expect value #email ""
+> expect count .error 0
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

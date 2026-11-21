@@ -1,0 +1,10 @@
+# Milestone M3: the system colour scheme on a real Blitz document (layout.roc), the DVUI
+# windows intent (`scheme light|dark`): `prefers-color-scheme: dark` applies live.
+expect css body background-color "rgb(255, 255, 255)"
+scheme dark
+expect css body background-color "rgb(20, 20, 24)"
+expect css #wrap color "rgb(220, 220, 220)"
+expect pixels goldens/layout-dark.png
+scheme light
+expect css body color "rgb(20, 20, 20)"
+expect law

@@ -1,38 +1,55 @@
-//! The headless Blitz driver (milestone M2; the start of M3's harness, docs/gpu/
-//! blitz-design.md 9.1): the app on a real `blitz-dom` document with no window, driven by
-//! synthetic `UiEvent`s through Blitz's `EventDriver` and our router, so the events the
-//! app gets are the ones a window would deliver (hit testing, focus, the text editor,
-//! IME, checkbox toggling, the synthesised `submit` and `change`).
+//! The headless test harness (milestone M3, docs/gpu/blitz-design.md 9.1; started in M2):
+//! the app on a real `blitz-dom` document with no window, driven by synthetic `UiEvent`s
+//! through Blitz's `EventDriver` and our router, so the events the app gets are the ones a
+//! window would deliver (hit testing, focus, the text editor, IME, checkbox toggling,
+//! `submit` and `change` from our Blitz patches). Deterministic: the bundled font only
+//! (`fonts.rs`, system fonts off), scale 1 and a 480x640 viewport unless the script says
+//! otherwise, `vello_cpu` for pixels.
 //!
 //! ```text
 //! app --shp-ui FILE [--shp-check]
 //! ```
 //!
 //! Lines are tokens as in the task scripts (`script::tokenize`: words, double-quoted
-//! strings, `@n` for the nth match). The first line may be `args "..."`. Commands:
+//! strings, `@n` for the nth match, `# ` comments). The first line may be `args "..."`.
 //!
 //! ```text
-//! size W H [SCALE]           the viewport (logical px; default 480 640 1); a `resize`
+//! size W H [SCALE] | resize W H [SCALE]   the viewport (logical px, default 480 640 1); the
+//!                            app's `window` subscriptions get `resize`
 //! click SEL [@n]             pointer move, down, up at the centre of the element (it must
 //!                            be what the hit test finds there, or one of its children)
 //! dblclick SEL | hover SEL   two clicks; a pointer move
-//! type SEL "text"            click SEL unless it has the focus, then a key press per char
-//! key SPEC                   a key press at the focused element: Enter, Backspace, Tab,
-//!                            a, shift+Tab, ctrl+a, ...
+//! toggle SEL                 a click on a checkbox or radio button (its state must flip)
+//! focus SEL                  a click unless SEL has the focus; then SEL must have it
+//! type SEL "text"            focus SEL, then a key press per character at the caret
+//! submit SEL                 focus SEL, then Enter
+//! key SPEC [N]               N key presses (default 1) at the focused element: Enter,
+//!                            Backspace, Tab, ArrowLeft, a, shift+Tab, ctrl+a, ...
+//! scheme light|dark          the system colour scheme (`prefers-color-scheme`)
+//! paste "text"               a paste into the focused field (Blitz's `UiEvent::Paste`)
 //! ime enable | disable | preedit "text" [CURSOR] | commit "text"
-//! wheel SEL DY               a wheel event over the element (pixels; DY > 0 scrolls down)
-//! wait MS                    run the real loop for MS of wall time (timers, `every`)
-//! expect text SEL "t" | value SEL "t" | checked SEL true|false | attr SEL NAME "v"
-//! expect noattr SEL NAME | count SEL N | focus SEL | nofocus | model "m" | law
-//! expect dom "canon" | title "t" | ime on|off | ime-area | visible SEL | hidden SEL
+//! wheel SEL DY | scroll SEL DY   a wheel event over the element (px; DY > 0 scrolls down)
+//! wait MS                    run the real loop for MS of wall time (timers, `every`, tasks)
+//! until MS expect ...        run the loop until the expectation holds, at most MS
 //! screenshot PATH            the document painted with vello_cpu (PNG)
+//! dump rects                 print the rect dump (no check; for writing tests)
+//! expect text SEL "t" | texts SEL "t"... | value SEL "t" | checked SEL true|false
+//! expect attr SEL NAME "v" | noattr SEL NAME | count SEL N | focus SEL | nofocus
+//! expect model "m" | model-has "part" | law | dom "canon" | title "t" | ime on|off
+//! expect ime-area | visible SEL | hidden SEL | css SEL PROP "value"
+//! expect selection SEL A B   the field's selection (characters; A = B: the caret)
+//! expect rect SEL X Y W H    the element's border box (client px, to 0.5 px)
+//! expect scroll SEL|viewport X Y   the scroll offset (px, to 0.5 px)
+//! expect rects FILE          the rect golden FILE (next to the script; goldens.rs)
+//! expect pixels FILE [TOL] [PERMILLE]   the pixel golden FILE (PNG; goldens.rs)
 //! ```
 //!
 //! SEL is a CSS selector (Blitz's `query_selector_all`). Output: `> LINE` per step, an
 //! indented line per event the engine got (`event "data" (K ops)`), `FAIL ...` lines, and
 //! the exit line. The render law (Blitz DOM and text DOM against `View.render`) is
 //! checked after every step. Steps are limited (`MAX_STEPS`, `MAX_SECONDS`). Exit status
-//! 1 when anything failed.
+//! 1 when anything failed. `SHP_BLESS=1` writes the rect and pixel goldens instead of
+//! comparing them.
 
 use crate::blitzview::BlitzView;
 use crate::engine;
@@ -43,6 +60,7 @@ use crate::tasks;
 use crate::ui;
 use crate::view;
 use blitz_dom::NodeId;
+use blitz_traits::shell::ColorScheme;
 use blitz_traits::events::{
     BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, KeyState, MouseEventButton, MouseEventButtons,
     PointerCoords, PointerDetails, UiEvent,
@@ -59,6 +77,10 @@ struct Run {
     failures: usize,
     out: String,
     log: Vec<String>,
+    /// The script's directory (golden paths are relative to it).
+    dir: std::path::PathBuf,
+    /// `SHP_BLESS=1`: write goldens instead of comparing.
+    bless: bool,
 }
 
 fn b() -> &'static mut BlitzView {
@@ -165,14 +187,19 @@ impl Run {
         }
     }
 
-    fn pick(&mut self, sel: &str, t: &Tokens) -> Option<NodeId> {
+    /// The `nth` element matching `sel`.
+    fn find(&mut self, sel: &str, nth: usize) -> Result<NodeId, String> {
         view::flush();
         match b().query_all(sel) {
-            Ok(list) if t.nth < list.len() => Some(list[t.nth]),
-            Ok(list) => {
-                self.fail(&format!("{} match(es) for {sel}, wanted @{}", list.len(), t.nth));
-                None
-            }
+            Ok(list) if nth < list.len() => Ok(list[nth]),
+            Ok(list) => Err(format!("{} match(es) for {sel}, wanted @{nth}", list.len())),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn pick(&mut self, sel: &str, t: &Tokens) -> Option<NodeId> {
+        match self.find(sel, t.nth) {
+            Ok(n) => Some(n),
             Err(e) => {
                 self.fail(&e);
                 None
@@ -228,12 +255,45 @@ impl Run {
         self.send(evs);
     }
 
+    /// Give `n` (matched by `sel`) the focus with a click unless it has it.
+    fn focus(&mut self, sel: &str, n: NodeId) -> bool {
+        if focused() != Some(n) {
+            let Some((x, y)) = self.centre(sel, n) else { return false };
+            self.click_at(x, y);
+        }
+        if focused() != Some(n) {
+            self.fail(&format!("{sel} did not take the focus"));
+            return false;
+        }
+        true
+    }
+
+    /// One turn of the real loop: due timers, tasks, ops. False once `until` has passed
+    /// (after the turn); else it waited for the next timer or task wake, at most 50 ms.
+    fn pump(&mut self, until: Instant) -> bool {
+        let now = Instant::now();
+        let due = ui::due_timers(now);
+        ui::run(due, &mut self.log);
+        tasks::real_turn(0);
+        view::flush();
+        if now >= until {
+            return false;
+        }
+        let next = ui::next_timer().unwrap_or(until).min(until);
+        let mut ns = next.saturating_duration_since(Instant::now()).as_nanos() as u64;
+        if let Some(bound) = tasks::wait_bound() {
+            ns = ns.min(bound);
+        }
+        tasks::real_turn(ns.min(50_000_000));
+        true
+    }
+
     fn step(&mut self, t: &Tokens) {
         let w = &t.w;
         let cmd = w[0].as_str();
         match (cmd, w.len()) {
             ("args", 2) => {}
-            ("size", 3) | ("size", 4) => {
+            ("size" | "resize", 3) | ("size" | "resize", 4) => {
                 let (Ok(x), Ok(y)) = (w[1].parse::<f32>(), w[2].parse::<f32>()) else { return self.fail("usage: size W H [SCALE]") };
                 let s = w.get(3).and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0);
                 b().set_viewport((x * s) as u32, (y * s) as u32, s);
@@ -258,17 +318,56 @@ impl Run {
             }
             ("type", 3) => {
                 let Some(n) = self.pick(&w[1], t) else { return };
-                if b().doc.get_focussed_node_id() != Some(n) {
-                    let Some((x, y)) = self.centre(&w[1], n) else { return };
-                    self.click_at(x, y);
-                }
-                if b().doc.get_focussed_node_id() != Some(n) {
-                    return self.fail(&format!("{} did not take the focus", w[1]));
+                if !self.focus(&w[1], n) {
+                    return;
                 }
                 for c in w[2].chars() {
                     let s = c.to_string();
                     let (key, code, _) = parse_key(&s).unwrap_or((Key::Character(s.clone()), Code::Unidentified, Modifiers::empty()));
                     self.key(key, code, Modifiers::empty());
+                }
+            }
+            ("focus", 2) => {
+                let Some(n) = self.pick(&w[1], t) else { return };
+                self.focus(&w[1], n);
+            }
+            ("submit", 2) => {
+                let Some(n) = self.pick(&w[1], t) else { return };
+                if self.focus(&w[1], n) {
+                    self.key(Key::Named(keyboard_types::NamedKey::Enter), Code::Enter, Modifiers::empty());
+                }
+            }
+            ("toggle", 2) => {
+                let Some(n) = self.pick(&w[1], t) else { return };
+                let before = b().get(n).element_data().and_then(|e| e.checkbox_input_checked());
+                let Some(before) = before else { return self.fail(&format!("{} is not a checkbox or radio button", w[1])) };
+                let Some((x, y)) = self.centre(&w[1], n) else { return };
+                self.click_at(x, y);
+                let after = b().get(n).element_data().and_then(|e| e.checkbox_input_checked());
+                if after == Some(before) && !(before && b().attr(n, "type").as_deref() == Some("radio")) {
+                    self.fail(&format!("{} did not toggle (still {before})", w[1]));
+                }
+            }
+            ("scheme", 2) if w[1] == "light" || w[1] == "dark" => {
+                let bv = b();
+                let mut vp = bv.doc.viewport().clone();
+                vp.color_scheme = if w[1] == "dark" { ColorScheme::Dark } else { ColorScheme::Light };
+                bv.doc.set_viewport(vp);
+                bv.mark_dirty();
+                self.settle();
+            }
+            ("paste", 2) => self.send(vec![UiEvent::Paste(w[1].clone())]),
+            ("key", 3) => {
+                let Some((key, code, mods)) = parse_key(&w[1]) else { return self.fail(&format!("not a key: {}", w[1])) };
+                let Ok(times) = w[2].parse::<usize>() else { return self.fail("usage: key SPEC [N]") };
+                for _ in 0..times.min(1000) {
+                    self.key(key.clone(), code, mods);
+                }
+            }
+            ("dump", 2) if w[1] == "rects" => {
+                let r = crate::goldens::rects(b());
+                for l in r.lines() {
+                    self.say(&format!("  | {l}"));
                 }
             }
             ("key", 2) => match parse_key(&w[1]) {
@@ -288,7 +387,7 @@ impl Run {
                 };
                 self.send(vec![UiEvent::Ime(ev)]);
             }
-            ("wheel", 3) => {
+            ("wheel" | "scroll", 3) => {
                 let Some(n) = self.pick(&w[1], t) else { return };
                 let Ok(dy) = w[2].parse::<f64>() else { return self.fail("usage: wheel SEL DY") };
                 let Some((x, y)) = self.centre(&w[1], n) else { return };
@@ -308,21 +407,23 @@ impl Run {
             ("wait", 2) => {
                 let Ok(ms) = w[1].parse::<u64>() else { return self.fail("usage: wait MS") };
                 let until = Instant::now() + Duration::from_millis(ms);
+                while self.pump(until) {}
+                self.settle();
+            }
+            ("until", _) if w.len() >= 4 && w[2] == "expect" => {
+                let Ok(ms) = w[1].parse::<u64>() else { return self.fail("usage: until MS expect ...") };
+                let until = Instant::now() + Duration::from_millis(ms);
+                let e: Vec<String> = w[3..].to_vec();
                 loop {
-                    let now = Instant::now();
-                    let due = ui::due_timers(now);
-                    ui::run(due, &mut self.log);
-                    tasks::real_turn(0);
-                    view::flush();
-                    if now >= until {
+                    if self.check(&e, t.nth).is_ok() {
                         break;
                     }
-                    let next = ui::next_timer().unwrap_or(until).min(until);
-                    let mut ns = next.saturating_duration_since(Instant::now()).as_nanos() as u64;
-                    if let Some(bound) = tasks::wait_bound() {
-                        ns = ns.min(bound);
+                    if !self.pump(until) {
+                        if let Err(m) = self.check(&e, t.nth) {
+                            self.fail(&format!("after {ms} ms: {m}"));
+                        }
+                        break;
                     }
-                    tasks::real_turn(ns.min(50_000_000));
                 }
                 self.settle();
             }
@@ -333,121 +434,222 @@ impl Run {
                     Err(e) => self.fail(&format!("screenshot: {e}")),
                 }
             }
-            ("expect", _) => self.expect(t),
+            ("expect", _) => {
+                if t.w.len() < 2 {
+                    return self.fail("expect what?");
+                }
+                let e: Vec<String> = t.w[1..].to_vec();
+                if let Err(m) = self.check(&e, t.nth) {
+                    self.fail(&m);
+                }
+            }
             _ => self.fail(&format!("unknown step {:?}", w.join(" "))),
         }
     }
 
-    fn expect(&mut self, t: &Tokens) {
-        let w = &t.w[1..];
-        if w.is_empty() {
-            return self.fail("expect what?");
-        }
+    /// An expectation (the words after `expect`); Err: what is wrong.
+    fn check(&mut self, w: &[String], nth: usize) -> Result<(), String> {
+        let near = |a: f64, b: f64| (a - b).abs() <= 0.5;
         match (w[0].as_str(), w.len()) {
             ("text", 3) => {
-                let Some(n) = self.pick(&w[1], t) else { return };
+                let n = self.find(&w[1], nth)?;
                 let got = b().text_content(n);
                 if got != w[2] {
-                    self.fail(&format!("text of {}: {got:?}, expected {:?}", w[1], w[2]));
+                    return Err(format!("text of {}: {got:?}, expected {:?}", w[1], w[2]));
+                }
+            }
+            ("texts", _) if w.len() >= 2 => {
+                view::flush();
+                let list = b().query_all(&w[1])?;
+                let got: Vec<String> = list.iter().map(|&n| b().text_content(n)).collect();
+                if got != w[2..] {
+                    return Err(format!("texts of {}: {got:?}, expected {:?}", w[1], &w[2..]));
                 }
             }
             ("value", 3) => {
-                let Some(n) = self.pick(&w[1], t) else { return };
+                let n = self.find(&w[1], nth)?;
                 let got = crate::router::value_of(b().base(), n);
                 if got != w[2] {
-                    self.fail(&format!("value of {}: {got:?}, expected {:?}", w[1], w[2]));
+                    return Err(format!("value of {}: {got:?}, expected {:?}", w[1], w[2]));
                 }
             }
             ("checked", 3) => {
-                let Some(n) = self.pick(&w[1], t) else { return };
+                let n = self.find(&w[1], nth)?;
                 let got = b().get(n).element_data().and_then(|e| e.checkbox_input_checked());
                 if got.map(|g| g.to_string()).as_deref() != Some(w[2].as_str()) {
-                    self.fail(&format!("checked of {}: {got:?}, expected {}", w[1], w[2]));
+                    return Err(format!("checked of {}: {got:?}, expected {}", w[1], w[2]));
                 }
             }
             ("attr", 4) => {
-                let Some(n) = self.pick(&w[1], t) else { return };
+                let n = self.find(&w[1], nth)?;
                 let got = b().attr(n, &w[2]);
                 if got.as_deref() != Some(w[3].as_str()) {
-                    self.fail(&format!("attribute {} of {}: {got:?}, expected {:?}", w[2], w[1], w[3]));
+                    return Err(format!("attribute {} of {}: {got:?}, expected {:?}", w[2], w[1], w[3]));
                 }
             }
             ("noattr", 3) => {
-                let Some(n) = self.pick(&w[1], t) else { return };
+                let n = self.find(&w[1], nth)?;
                 if let Some(v) = b().attr(n, &w[2]) {
-                    self.fail(&format!("{} of {} is {v:?}, expected none", w[2], w[1]));
+                    return Err(format!("{} of {} is {v:?}, expected none", w[2], w[1]));
                 }
             }
             ("count", 3) => {
                 view::flush();
                 let got = b().query_all(&w[1]).map(|l| l.len()).unwrap_or(usize::MAX);
                 if w[2].parse::<usize>().ok() != Some(got) {
-                    self.fail(&format!("count of {}: {got}, expected {}", w[1], w[2]));
+                    return Err(format!("count of {}: {got}, expected {}", w[1], w[2]));
                 }
             }
             ("focus", 2) => {
-                let Some(n) = self.pick(&w[1], t) else { return };
-                let f = b().doc.get_focussed_node_id();
+                let n = self.find(&w[1], nth)?;
+                let f = focused();
                 if f != Some(n) {
                     let what = f.map(|f| describe(b(), f)).unwrap_or_else(|| "nothing".into());
-                    self.fail(&format!("the focus is on {what}, expected {}", w[1]));
+                    return Err(format!("the focus is on {what}, expected {}", w[1]));
                 }
             }
             ("nofocus", 1) => {
-                if let Some(f) = b().doc.get_focussed_node_id() {
-                    let what = describe(b(), f);
-                    self.fail(&format!("the focus is on {what}, expected none"));
+                if let Some(f) = focused() {
+                    return Err(format!("the focus is on {}, expected none", describe(b(), f)));
                 }
             }
             ("hidden", 2) => {
-                let Some(n) = self.pick(&w[1], t) else { return };
+                let n = self.find(&w[1], nth)?;
                 let bv = b();
                 bv.resolve();
                 if let Some(r) = bv.doc.get_client_bounding_rect(n).filter(|r| r.width > 0.0 && r.height > 0.0) {
-                    self.fail(&format!("{} has a box [{:.1},{:.1} {:.1}x{:.1}], expected none", w[1], r.x, r.y, r.width, r.height));
+                    return Err(format!("{} has a box [{:.1},{:.1} {:.1}x{:.1}], expected none", w[1], r.x, r.y, r.width, r.height));
                 }
             }
             ("visible", 2) => {
-                let Some(n) = self.pick(&w[1], t) else { return };
+                let n = self.find(&w[1], nth)?;
+                let before = self.failures;
                 let _ = self.centre(&w[1], n);
+                if self.failures != before {
+                    self.failures = before;
+                    return Err(format!("{} is not visible (see above)", w[1]));
+                }
             }
             ("model", 2) => {
                 let got = engine::inspect();
                 if got != w[1] {
-                    self.fail(&format!("model: {got:?}, expected {:?}", w[1]));
+                    return Err(format!("model: {got:?}, expected {:?}", w[1]));
+                }
+            }
+            ("model-has", 2) => {
+                let got = engine::inspect();
+                if !got.contains(w[1].as_str()) {
+                    return Err(format!("model: {got:?} does not contain {:?}", w[1]));
                 }
             }
             ("dom", 2) => {
                 view::flush();
                 let got = b().canon();
                 if got != w[1] {
-                    self.fail(&format!("dom: {got:?}, expected {:?}", w[1]));
+                    return Err(format!("dom: {got:?}, expected {:?}", w[1]));
                 }
             }
             ("law", 1) => {
                 if let Some((got, want)) = view::law() {
-                    self.fail(&format!("render law: the DOM is {got:?}, the static render is {want:?}"));
+                    return Err(format!("render law: the DOM is {got:?}, the static render is {want:?}"));
                 }
             }
             ("title", 2) => {
                 let got = b().shell.state().title;
                 if got.as_deref() != Some(w[1].as_str()) {
-                    self.fail(&format!("title: {got:?}, expected {:?}", w[1]));
+                    return Err(format!("title: {got:?}, expected {:?}", w[1]));
                 }
             }
             ("ime", 2) => {
                 let on = b().shell.state().ime_enabled;
                 if (w[1] == "on") != on {
-                    self.fail(&format!("IME enabled: {on}, expected {}", w[1]));
+                    return Err(format!("IME enabled: {on}, expected {}", w[1]));
                 }
             }
             ("ime-area", 1) => match b().shell.state().ime_area {
                 Some((_, _, w, h)) if w > 0.0 && h > 0.0 => {}
-                other => self.fail(&format!("IME cursor area: {other:?}, expected a non-empty area")),
+                other => return Err(format!("IME cursor area: {other:?}, expected a non-empty area")),
             },
-            _ => self.fail(&format!("unknown expectation {:?}", w.join(" "))),
+            ("css", 4) => {
+                let n = self.find(&w[1], nth)?;
+                let bv = b();
+                bv.resolve();
+                let got = bv.doc.resolved_style_value(n, &w[2]);
+                if got != w[3] {
+                    return Err(format!("{} of {}: {got:?}, expected {:?}", w[2], w[1], w[3]));
+                }
+            }
+            ("selection", 4) => {
+                let n = self.find(&w[1], nth)?;
+                let (Ok(a), Ok(z)) = (w[2].parse::<usize>(), w[3].parse::<usize>()) else { return Err("usage: expect selection SEL A B".into()) };
+                let Some(input) = b().get(n).element_data().and_then(|e| e.text_input_data()) else { return Err(format!("{} is not a text field", w[1])) };
+                let text = input.editor.raw_text();
+                let r = input.editor.raw_selection().text_range();
+                let chars = |i: usize| text[..i.min(text.len())].chars().count();
+                let got = (chars(r.start), chars(r.end));
+                if got != (a, z) {
+                    return Err(format!("selection of {}: {} {}, expected {a} {z} (text {text:?})", w[1], got.0, got.1));
+                }
+            }
+            ("rect", 6) => {
+                let n = self.find(&w[1], nth)?;
+                let want: Vec<f64> = w[2..].iter().filter_map(|v| v.parse::<f64>().ok()).collect();
+                if want.len() != 4 {
+                    return Err("usage: expect rect SEL X Y W H".into());
+                }
+                let bv = b();
+                bv.resolve();
+                let Some(r) = bv.doc.get_client_bounding_rect(n) else { return Err(format!("{} has no box", w[1])) };
+                if !(near(r.x, want[0]) && near(r.y, want[1]) && near(r.width, want[2]) && near(r.height, want[3])) {
+                    return Err(format!("rect of {}: {:.1} {:.1} {:.1} {:.1}, expected {} {} {} {}", w[1], r.x, r.y, r.width, r.height, w[2], w[3], w[4], w[5]));
+                }
+            }
+            ("scroll", 4) => {
+                let (Ok(x), Ok(y)) = (w[2].parse::<f64>(), w[3].parse::<f64>()) else { return Err("usage: expect scroll SEL|viewport X Y".into()) };
+                let bv = b();
+                bv.resolve();
+                let (gx, gy) = if w[1] == "viewport" {
+                    let s = bv.doc.viewport_scroll();
+                    (s.x, s.y)
+                } else {
+                    let n = self.find(&w[1], nth)?;
+                    let s = b().get(n).scroll_offset();
+                    (s.x, s.y)
+                };
+                if !(near(gx, x) && near(gy, y)) {
+                    return Err(format!("scroll of {}: {gx:.1} {gy:.1}, expected {x} {y}", w[1]));
+                }
+            }
+            ("rects", 2) => {
+                let got = crate::goldens::rects(b());
+                let path = self.dir.join(&w[1]);
+                let note = crate::goldens::check_text(&path, &got, self.bless)?;
+                if !note.is_empty() {
+                    eprintln!("[host] {note}");
+                }
+            }
+            ("pixels", 2..=4) => {
+                let tol = w.get(2).and_then(|v| v.parse::<u8>().ok()).unwrap_or(32);
+                let permille = w.get(3).and_then(|v| v.parse::<u32>().ok()).unwrap_or(5);
+                let (buf, pw, ph) = ui::paint_cpu(b());
+                let path = self.dir.join(&w[1]);
+                let note = crate::goldens::check_pixels(&path, &buf, pw, ph, tol, permille, self.bless)?;
+                if !note.is_empty() {
+                    eprintln!("[host] {note}");
+                }
+            }
+            _ => return Err(format!("unknown expectation {:?}", w.join(" "))),
         }
+        Ok(())
     }
+}
+
+/// The focused element; None when nothing has the focus (Blitz's
+/// `get_focussed_node_id` falls back to the root element, as `document.activeElement`).
+fn focused() -> Option<NodeId> {
+    let bv = b();
+    let root = bv.doc.try_root_element().map(|r| r.id);
+    bv.doc.get_focussed_node_id().filter(|&f| Some(f) != root)
 }
 
 /// `tag#id.class` of a node, for messages.
@@ -477,10 +679,12 @@ pub fn run(path: &str, check: bool) -> i32 {
     let flags = src.lines().next().and_then(tokenize).filter(|t| t.w.len() == 2 && t.w[0] == "args").map(|t| t.w[1].clone()).unwrap_or_default();
     let mut stdout = std::io::stdout().lock();
     engine::init(check);
-    ui::start_blitz(480, 640, 1.0);
+    ui::start_blitz(480, 640, 1.0, crate::fonts::Fonts::Bundled);
     engine::start(&flags);
     tasks::enable_real_with(crate::completion::Waker::headless());
-    let mut r = Run { failures: 0, out: String::new(), log: Vec::new() };
+    let dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let bless = std::env::var_os("SHP_BLESS").is_some_and(|v| v == "1");
+    let mut r = Run { failures: 0, out: String::new(), log: Vec::new(), dir, bless };
     r.say("> start");
     r.settle();
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);

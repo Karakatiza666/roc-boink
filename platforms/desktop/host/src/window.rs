@@ -414,7 +414,7 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     engine::init(check);
     view::v().law_on = check;
     let (w, h) = opts.size.unwrap_or((800.0, 600.0));
-    ui::start_blitz(w as u32, h as u32, 1.0);
+    ui::start_blitz(w as u32, h as u32, 1.0, crate::fonts::Fonts::for_window());
     engine::start(flags);
     view::flush();
     let event_loop = match EventLoop::new() {

@@ -175,6 +175,11 @@ View(s) := [
 	close_tag : Str -> Str
 	close_tag = |tag| if (is_void(tag)) "" else "</${tag}>"
 
+	## Whether the HTML parser reads the text of `tag` as raw text: `style` and
+	## `script`. Their text is printed as it is, with no escapes.
+	is_raw_text : Str -> Bool
+	is_raw_text = |tag| tag == "style" or tag == "script"
+
 	## Escape text for an HTML text node.
 	escape_text : Str -> Str
 	escape_text = |t| t.replace_each("&", "&amp;").replace_each("<", "&lt;").replace_each(">", "&gt;")
@@ -249,7 +254,8 @@ render_at = |node, model, env| {
 		Text(t) => View.escape_text(t)
 		TextOf(_) => View.escape_text(text)
 		El(tag, attrs, cs) => {
-			inner = cs.fold("", |acc, c| Str.concat(acc, render_at(c, model, env)))
+			raw = View.is_raw_text(tag)
+			inner = cs.fold("", |acc, c| Str.concat(acc, if (raw) render_raw(c, model, env) else render_at(c, model, env)))
 			"${View.open_tag(tag, resolve(attrs, texts))}${inner}${View.close_tag(tag)}"
 		}
 		Each(keys, item) | EachBy(_, keys, _, item) =>
@@ -261,6 +267,16 @@ render_at = |node, model, env| {
 		Sub(_, _, _) => ""
 	}
 }
+
+# A child of a raw text element (`style`, `script`): its text as it is, since the HTML
+# parser reads raw text with no character references (the engine writes templates so too).
+render_raw : View(s), s, List(U64) -> Str
+render_raw = |node, model, env|
+	match node {
+		Text(t) => t
+		TextOf(h) => h(model, env, 0)
+		_ => render_at(node, model, env)
+	}
 
 # The holes of a node, in order (a flag is a text hole).
 holes_of : View(s) -> List(Out.Text(s))
@@ -312,6 +328,8 @@ is_void : Str -> Bool
 is_void = |tag| ["area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"].contains(tag)
 
 expect View.render(View.el("p", [Static("class", "a")], [View.text("x < y & \"z\"")]), {}) == "<p class=\"a\">x &lt; y &amp; \"z\"</p>"
+
+expect View.render(View.el("div", [], [View.el("style", [], [View.text("a > b { content: \"<&>\" }")]), View.el("p", [], [View.text("a > b")])]), {}) == "<div><style>a > b { content: \"<&>\" }</style><p>a &gt; b</p></div>"
 
 expect View.render(View.el("input", [Hole(11, "value", View.str_fn(|m| m)), Hole(13, "checked", View.flag_fn(|_| Bool.True))], []), "a\"b") == "<input value=\"a&quot;b\" checked>"
 

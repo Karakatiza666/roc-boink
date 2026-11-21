@@ -1,0 +1,33 @@
+> start
+> click #menu-btn
+  click "" (5 ops)
+> expect count #menu 1
+> expect visible #item-Open
+> click #item-Open
+  click "" (2 ops)
+> expect count #menu 0
+> expect text #status "picked Open; scrolled no; resized 0; saves 0"
+> click #open
+  click "" (4 ops)
+> expect count #dialog 1
+> expect rects goldens/overlays-dialog.rects
+> click #backdrop
+  click "" (1 ops)
+> expect count #dialog 0
+> expect attr #tab-a class "on"
+> click #open
+  click "" (3 ops)
+> key Escape
+  sub key "Escape\tEscape\t0" (1 ops)
+> expect count #dialog 0
+> click #menu-btn
+  click "" (4 ops)
+> key Escape
+  sub key "Escape\tEscape\t0" (1 ops)
+> expect count #menu 0
+> click #tab-b
+  click "" (5 ops)
+> expect attr #tab-b class "on"
+> expect text #pane-b "The second tab, with more text in it."
+> expect law
+> exit: blocks 32, live Roc allocations after deinit 0

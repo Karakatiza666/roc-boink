@@ -1,0 +1,39 @@
+> start
+> expect attr #send disabled ""
+> expect count .error 0
+> type #email "ann"
+  input "a" (3 ops)
+  input "an" (1 ops)
+  input "ann" (1 ops)
+> expect count .error 1
+> expect text .error "Not an email"
+> type #email "@x.org"
+  input "ann@" (1 ops)
+  input "ann@x" (1 ops)
+  input "ann@x." (2 ops)
+  input "ann@x.o" (1 ops)
+  input "ann@x.or" (1 ops)
+  input "ann@x.org" (1 ops)
+> expect count .error 0
+> expect value #email "ann@x.org"
+> click #green
+  change "true" (3 ops)
+> expect text #color "green"
+> expect attr #send disabled ""
+> toggle #agree
+  change "true" (3 ops)
+> expect noattr #send disabled
+> click #send
+  submit "ann@x.org" (1 ops)
+> expect text #status "sending"
+> until 2000 expect text #status "sent to ann@x.org (green)"
+> toggle #agree
+  change "false" (3 ops)
+> expect attr #send disabled ""
+> focus #email
+> key Enter
+  submit "ann@x.org" (1 ops)
+> expect text #status "sending"
+> until 2000 expect text #status "sent to ann@x.org (green)"
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

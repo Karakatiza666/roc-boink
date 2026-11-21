@@ -15,8 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Create the main window's Blitz document (a viewport of `w` x `h` logical px at
 /// `scale`); before `engine::start`, so it gets every op.
-pub fn start_blitz(w: u32, h: u32, scale: f32) {
-    view::v().blitz = Some(BlitzView::new(HostShell::new(), w, h, scale));
+pub fn start_blitz(w: u32, h: u32, scale: f32, fonts: crate::fonts::Fonts) {
+    view::v().blitz = Some(BlitzView::new(HostShell::new(), w, h, scale, fonts));
 }
 
 pub fn blitz() -> &'static mut BlitzView {
@@ -29,10 +29,10 @@ pub fn deliver(ev: UiEvent) -> Vec<Pending> {
     let v = view::v();
     let subs = &v.dom.subs;
     let Some(b) = v.blitz.as_mut() else { return Vec::new() };
-    let BlitzView { doc, listeners, focus_value, .. } = b;
+    let BlitzView { doc, listeners, .. } = b;
     let mut out = Vec::new();
     {
-        let r = Router { listeners, subs, focus_value, out: &mut out };
+        let r = Router { listeners, subs, out: &mut out };
         let mut driver = EventDriver::new(doc, r);
         driver.handle_ui_event(ev);
     }

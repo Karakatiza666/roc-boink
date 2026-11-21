@@ -1,0 +1,32 @@
+> start
+> click #first-label
+  focus "true" (1 ops)
+> expect focus #first
+> type #first "x"
+> click #go
+  pointerdown "" (1 ops)
+  change "x" (1 ops)
+  blur "x" (1 ops)
+  focus "false" (1 ops)
+  click "" (1 ops)
+> expect focus #go
+> expect text #log "focus true|down|change x|blur x|focus false|click"
+> click #first
+  focus "true" (1 ops)
+> key Tab
+  blur "x" (1 ops)
+  focus "false" (1 ops)
+> expect focus #go
+> click #greet
+> expect nofocus
+> click #first
+  focus "true" (1 ops)
+> type #first "y"
+> click #greet
+  change "xy" (1 ops)
+  blur "xy" (1 ops)
+  focus "false" (1 ops)
+> expect nofocus
+> expect text #log "focus true|down|change x|blur x|focus false|click|focus true|blur x|focus false|focus true|change xy|blur xy|focus false"
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

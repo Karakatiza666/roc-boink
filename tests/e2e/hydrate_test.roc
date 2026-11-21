@@ -17,7 +17,7 @@ items_js = "[...document.querySelectorAll('li:not(#none)')].map((l) => [...l.chi
 main! = |_args| {
 	{ browser, page } = Browser.open!("hydrate", "#add")?
 	expect_eq!(page, "app.hydration.hydrated", "true", Hydrated)?
-	expect_eq!(page, "serverNodes.length", "31", ServerNodes)?
+	expect_eq!(page, "serverNodes.length", "32", ServerNodes)?
 	expect_eq!(page, same_js, "true", SameNodes)?
 	# The parser joined "Hello, ", the hole and "!" into one text node. The runtime split it and kept the first part.
 	expect_eq!(page, "serverText === document.getElementById('hello').firstChild", "true", SameText)?
@@ -25,6 +25,10 @@ main! = |_args| {
 	# An empty hole has a text node too, as after a mount.
 	expect_eq!(page, "[...document.getElementById('pair').childNodes].map((n) => n.data).join('|')", "Ada||a|<&>", PairSplit)?
 	expect_eq!(page, items_js, "i0: 0 i1: 0 i2: 0", Items)?
+	# The style element's raw text: served as it is, so its rule applies (an escaped `&gt;`
+	# would be an invalid selector), and no broken promise about the nesting.
+	expect_eq!(page, "document.querySelector('#top > style').textContent", "#top > #ticks { color: rgb(1, 2, 3) } /* a < b && c */", StyleText)?
+	expect_eq!(page, "getComputedStyle(document.getElementById('ticks')).color", "rgb(1, 2, 3)", StyleApplied)?
 
 	# Events on adopted nodes, and blocks that mount, move and go after the adoption.
 	page.find("li:nth-child(2) .inc").click!()?

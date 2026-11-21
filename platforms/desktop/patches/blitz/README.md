@@ -1,0 +1,42 @@
+# Our Blitz patches
+
+The desktop host builds Blitz (`blitz-dom`, `blitz-html`, `blitz-paint`, `blitz-traits`) from the
+git rev pinned in `platforms/desktop/host/Cargo.toml` **with these patches applied**. Nothing is
+vendored: `scripts/desktop.sh blitz` (run by `host`, so by `test` and every `ui` run) checks out
+that rev in `.tmp/desktop/blitz-src` (from cargo's git database when it has it, else from GitHub),
+applies `series` in order with `git apply`, and stamps the checkout with the rev and a hash of the
+patches; the host's `[patch."https://github.com/DioxusLabs/blitz"]` section points at it.
+
+Each patch is one commit, written to be sent upstream as one PR (format `git format-patch`; the
+author line is a placeholder). None is upstream yet; no upstream issue or PR exists for any of
+them (we open none: the user decides). **Upstream versions they apply to:** Blitz `main` at
+`6636442d30ebe29289ebfbb8a3bf53ddfd640a0e` (2026-11-20, `0.3.0-beta.4`). Checked there:
+`cargo check` of `blitz-dom`, `blitz-shell`, `dioxus-native-dom`, `blitz-vibey-script` with no new
+warnings (0001–0005), `cargo test -p blitz-dom` (137 passed, with all eight), and the host's suites.
+
+To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
+with the series as commits), then `git format-patch --zero-commit --no-signature -o
+platforms/desktop/patches/blitz <rev>..HEAD` and keep `series` in order. To move to a newer rev:
+change the rev in `Cargo.toml` (all four crates), run `scripts/desktop.sh blitz`; a patch that no
+longer applies is rebased on the branch, one that went upstream is deleted from `series` with its
+note below. When `series` is empty, delete the `[patch]` section.
+
+| # | Patch | Size | What / why | Drop when |
+|---|---|---|---|---|
+| 0001 | `Dispatch-a-cancelable-submit-event-before-submitting` | +47 −7, 6 files | `DomEventData::Submit` (bubbles, cancelable, carries the submitter). A submit button's activation and implicit submission (Enter in a form's only text field) queue it at the form; the form is submitted (navigation) as its default action. Before, Blitz navigated with no event, so an app could not handle a submit. Also maps it in `dioxus-native-dom`. | upstream has a `submit` event; then the router keeps its `Submit` arm only |
+| 0002 | `Dispatch-change-events-for-checkboxes-radio-buttons` | +87 −43, 7 files | `DomEventData::Change` (bubbles): after `input` when a checkbox toggles or a radio becomes checked; for a text field on commit (blur, Enter) when its value differs from the one it had when it got the focus, before `blur` / the implicit `submit`, as browsers. `blitz-vibey-script` stops synthesising `change` (it would double). | upstream has `change` |
+| 0003 | `Move-the-focus-on-pointerdown-not-in-the-click-s-def` | +28 −6, 1 file | The focus moves in `pointerdown`'s default action (nearest focusable ancestor, else cleared), as browsers on mousedown, not in the click's default action; a prevented pointerdown keeps it. So a field's `change`/`blur` come before a button's `click`/`submit`. A click on a label focuses its control when focusable (a text field). | upstream moves focus on pointerdown |
+| 0004 | `Paint-the-placeholder-of-empty-text-inputs` | +42, 3 files | A text input or textarea with a `placeholder` and no text (no preedit either) paints it: laid out once in `create_text_editor` at scale 1 with the input's font, painted scaled in the text colour at 54% opacity (Firefox's `::placeholder`). One line; no `::placeholder` styles. | upstream paints placeholders |
+| 0005 | `blitz-shell-enable-IME-with-the-cursor-area-capabili` | +8 −1, 1 file | `BlitzShellProvider::set_ime_enabled` enables IME with the cursor-area capability and an initial area; with no capabilities winit (Wayland text-input) drops every later cursor-area update, so the candidate window sits at the window's corner. **Not used by our host** (we have our own shell, `shell.rs`, which does the same); kept for upstream. | upstream fixes it (our host is unaffected either way) |
+| 0006 | `getBoundingClientRect-leave-out-the-element-s-own-sc` | +6 −3, 1 file | `get_client_bounding_rect` subtracted the element's **own** scroll offset (it positions the element's contents, not its box): a list scrolled by 500 px reported its rect 500 px up. Found by the harness (`tests/desktop/m3/scroll.txt`). | upstream fixed |
+| 0007 | `Treat-an-element-with-a-disabled-attribute-as-not-fo` | +2 −1, 1 file | `flush_is_focussable` parsed `disabled` as a bool, so `disabled=""` (the usual form) left an input focusable and Tab went to it. Present means disabled. Found by `tabbing.txt`. | upstream fixed |
+| 0008 | `Hit-testing-a-point-outside-an-overflow-clip-does-no` | +14 −10, 1 file | Hit testing descended into the in-flow children of an `overflow` clip outside its padding box, so a click above a scrolled list hit the rows scrolled out of view there (in a real window too). The clip that line boxes already had now applies to in-flow children (out-of-flow ones keep their hit tests). Found by `scroll.txt`. | upstream fixed |
+
+Not patched (see `docs/gpu/blitz-design.md` 12, M3):
+
+- **`accent-color`**: Stylo ships `accent-color` for Gecko only (`longhands.toml`: `engine = "gecko"`),
+  so Blitz cannot read it; the fix is in Stylo (enable it for Servo), then `blitz-paint`'s checkbox
+  (which paints with `color` today, with a TODO for this). Until then: give checkboxes and radios a
+  `color` (Tailwind: `text-primary` next to `accent-primary`).
+- **Clicks on disabled controls**: Blitz dispatches `click` to a disabled button (it only skips the
+  default action); browsers dispatch none. Our router drops them (`router.rs`); a small upstream fix.

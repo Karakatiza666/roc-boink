@@ -1,0 +1,7 @@
+# Milestone M3: a pixel golden of the layout app (layout.roc) on a real Blitz document,
+# painted by vello_cpu with the bundled font; then with the menu open and a row hovered.
+expect pixels goldens/layout.png
+click #menu-btn
+hover #hover
+expect pixels goldens/layout-menu.png
+expect law

@@ -1,7 +1,8 @@
 # Milestone M2: the event router (tests/desktop/m2/events.roc) on a real Blitz document.
-# The app writes every event it gets into #log ("|" between entries). A click on a button
-# moves the focus in Blitz's default action of the click (browsers move it on mousedown),
-# so the button's `submit` comes before the field's `blur` (blitz-design.md 12, M2).
+# The app writes every event it gets into #log ("|" between entries). The focus moves on
+# pointerdown (our Blitz patch 0003, as browsers do on mousedown), so the field's `blur`
+# comes before the submit button's `submit`; `submit` and `change` are Blitz's own events
+# (patches 0001, 0002).
 size 400 300
 click #name
 expect focus #name
@@ -16,7 +17,7 @@ click "#agree-label"
 expect checked #agree false
 dblclick #dbl
 key ctrl+Escape
-expect text #log "resize|focus true|keydown a|keydown b|keydown Tab|change ab|blur ab|focus false|focus true|keydown Enter|doc Enter Enter ctrl=False|submit ab|submit ab|blur ab|focus false|agree true|agree false|dblclick|doc Escape Escape ctrl=True"
+expect text #log "resize|focus true|keydown a|keydown b|keydown Tab|change ab|blur ab|focus false|focus true|keydown Enter|doc Enter Enter ctrl=False|submit ab|blur ab|focus false|submit ab|agree true|agree false|dblclick|doc Escape Escape ctrl=True"
 expect count p 4
 expect hidden #linked
 hover #hoverme
@@ -27,5 +28,5 @@ expect text #scrolled "scrolled"
 expect text #ticks "0"
 wait 400
 expect text #ticks "3"
-expect text #log "resize|focus true|keydown a|keydown b|keydown Tab|change ab|blur ab|focus false|focus true|keydown Enter|doc Enter Enter ctrl=False|submit ab|submit ab|blur ab|focus false|agree true|agree false|dblclick|doc Escape Escape ctrl=True|enter|down|leave"
+expect text #log "resize|focus true|keydown a|keydown b|keydown Tab|change ab|blur ab|focus false|focus true|keydown Enter|doc Enter Enter ctrl=False|submit ab|blur ab|focus false|submit ab|agree true|agree false|dblclick|doc Escape Escape ctrl=True|enter|down|leave"
 expect law

@@ -1,0 +1,15 @@
+> start
+> type #q "ro"
+  input "r" (2 ops)
+  input "ro" (1 ops)
+> expect text #results "searching (0 done)"
+> type #q "c"
+  input "roc" (1 ops)
+> until 3000 expect text #results "results for roc (1 done)"
+> wait 300
+> expect text #results "results for roc (1 done)"
+> type #q "k"
+  input "rock" (2 ops)
+> until 3000 expect text #results "results for rock (2 done)"
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

@@ -44,3 +44,14 @@ panic = "abort"
 [profile.release]
 panic = "abort"
 debug = false
+
+# Milestone M3: our Blitz patches (platforms/desktop/patches/blitz/, one note per patch in
+# its README.md), applied by `scripts/desktop.sh blitz` (run by `host`) to a checkout of the
+# pinned rev above in .tmp/desktop/blitz-src. Nothing is vendored: the checkout is made from
+# the git source and the patch files. Drop an entry once its patch is upstream and the rev
+# above includes it (all four go when the series is empty).
+[patch."https://github.com/DioxusLabs/blitz"]
+blitz-dom = { path = "../../../.tmp/desktop/blitz-src/packages/blitz-dom" }
+blitz-html = { path = "../../../.tmp/desktop/blitz-src/packages/blitz-html" }
+blitz-paint = { path = "../../../.tmp/desktop/blitz-src/packages/blitz-paint" }
+blitz-traits = { path = "../../../.tmp/desktop/blitz-src/packages/blitz-traits" }

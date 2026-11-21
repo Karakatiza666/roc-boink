@@ -1,0 +1,27 @@
+> start
+> type #new "milk"
+  input "m" (1 ops)
+  input "mi" (1 ops)
+  input "mil" (1 ops)
+  input "milk" (1 ops)
+> key Enter
+  submit "milk" (10 ops)
+> type #new "eggs"
+  input "e" (1 ops)
+  input "eg" (1 ops)
+  input "egg" (1 ops)
+  input "eggs" (1 ops)
+> key Enter
+  submit "eggs" (9 ops)
+> toggle "#list input" @1
+  change "true" (4 ops)
+> expect css "#list button.remove" opacity "0" @0
+> hover "#list > div" @0
+> expect css "#list button.remove" opacity "1" @0
+> expect css "#list span" text-decoration-line "line-through" @1
+> expect pixels goldens/todos-light.png
+> click #theme
+  click "" (1 ops)
+> expect pixels goldens/todos-dark.png
+> expect law
+> exit: blocks 3, live Roc allocations after deinit 0

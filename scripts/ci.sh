@@ -30,12 +30,14 @@
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
 #                      (its window checks only with DISPLAY)
 #   desktop-test       scripts/desktop.sh test: the Blitz desktop platform (platforms/desktop,
-#                      milestones M0 to M2): the Rust host with the Zig engine and Blitz, the
-#                      glue check, the headless app scripts of tests/desktop/m0, the compiler-rt
+#                      milestones M0 to M3): the patched Blitz sources (platforms/desktop/
+#                      patches/blitz), the Rust host with the Zig engine and Blitz, the glue
+#                      check, the headless app scripts of tests/desktop/m0, the compiler-rt
 #                      check, the scheduler's unit tests, the task scripts of tests/desktop/sched
 #                      (seeds 0 to 20, parity with the DVUI goldens), fiberpf, scripted, and the
-#                      M2 scripts of tests/desktop/m2 on real Blitz documents with synthetic
-#                      input, no window (skipped without cargo)
+#                      headless harness suites of tests/desktop/m2 and m3 on real Blitz
+#                      documents with synthetic input, no window: rect and pixel goldens with
+#                      the bundled font (skipped without cargo)
 #   desktop-window     scripts/desktop.sh window: the todos app in a real window on this
 #                      display, closing itself after 3 s idle (first frame, idle CPU and frames
 #                      checked; nothing injected); skipped without DISPLAY or WAYLAND_DISPLAY

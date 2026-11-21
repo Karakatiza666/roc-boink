@@ -1,0 +1,220 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 09:42:21 +0400
+Subject: [PATCH 1/8] Dispatch a cancelable submit event before submitting a
+ form
+
+Form submission (a submit button's activation, implicit submission with
+Enter in a text field) now queues a `submit` DOM event at the form
+(DomEventData::Submit, bubbles, cancelable, carrying the submitter). The
+form is submitted (navigation) as the default action of that event, so an
+event handler can prevent it, as with the DOM's SubmitEvent.
+---
+ packages/blitz-dom/src/events/keyboard.rs        |  9 ++++-----
+ packages/blitz-dom/src/events/mod.rs             |  4 ++++
+ packages/blitz-dom/src/events/pointer.rs         |  4 ++--
+ packages/blitz-dom/src/form.rs                   | 16 ++++++++++++++++
+ packages/blitz-traits/src/events.rs              | 16 ++++++++++++++++
+ .../dioxus-native-dom/src/dioxus_document.rs     |  5 +++++
+ 6 files changed, 47 insertions(+), 7 deletions(-)
+
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index 69ee2dc5..d099881e 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -112,7 +112,6 @@ impl BaseDocument {
+                 self.shell_provider.request_redraw();
+             }
+             GeneratedTextInputEvent::Submit => {
+-                // TODO: Generate submit event that can be handled by script
+                 implicit_form_submission(self, node_id);
+             }
+         }
+@@ -120,14 +119,14 @@ impl BaseDocument {
+ }
+ 
+ /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#field-that-blocks-implicit-submission
+-fn implicit_form_submission(doc: &BaseDocument, text_target: NodeId) {
+-    let Some(form_owner_id) = doc.controls_to_form.get(&text_target) else {
++fn implicit_form_submission(doc: &mut BaseDocument, text_target: NodeId) {
++    let Some(&form_owner_id) = doc.controls_to_form.get(&text_target) else {
+         return;
+     };
+     if doc
+         .controls_to_form
+         .iter()
+-        .filter(|(_control_id, form_id)| *form_id == form_owner_id)
++        .filter(|(_control_id, form_id)| **form_id == form_owner_id)
+         .filter_map(|(control_id, _)| doc.nodes[*control_id].element_data())
+         .filter(|element_data| {
+             element_data.attr(local_name!("type")).is_some_and(|t| {
+@@ -154,5 +153,5 @@ fn implicit_form_submission(doc: &BaseDocument, text_target: NodeId) {
+         return;
+     }
+ 
+-    doc.submit_form(*form_owner_id, *form_owner_id);
++    doc.request_form_submit(form_owner_id, form_owner_id);
+ }
+diff --git a/packages/blitz-dom/src/events/mod.rs b/packages/blitz-dom/src/events/mod.rs
+index b222abe2..c3c41f1b 100644
+--- a/packages/blitz-dom/src/events/mod.rs
++++ b/packages/blitz-dom/src/events/mod.rs
+@@ -94,6 +94,7 @@ fn map_dom_event_to_ui_event(
+         DomEventData::ContextMenu(_) => None,
+         DomEventData::DoubleClick(_) => None,
+         DomEventData::Input(_) => None,
++        DomEventData::Submit(_) => None,
+         DomEventData::Wheel(data) => Some(UiEvent::Wheel(data)),
+         DomEventData::Scroll(_) => None,
+         DomEventData::Focus(_) => None,
+@@ -253,6 +254,9 @@ pub(crate) fn handle_dom_event(
+         DomEventData::Input(_) => {
+             // Do nothing (no default action)
+         }
++        DomEventData::Submit(event) => {
++            doc.submit_form(target_node_id, event.submitter);
++        }
+         DomEventData::ContextMenu(_) => {
+             // TODO: Open context menu
+         }
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index a2853b74..4e5a6ff2 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -729,8 +729,8 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                 local_name!("input") | local_name!("button")
+                     if el.is_submit_button() || el.attr(local_name!("type")) == Some("submit") =>
+                 {
+-                    if let Some(form_owner) = doc.controls_to_form.get(&node_id) {
+-                        doc.submit_form(*form_owner, node_id);
++                    if let Some(&form_owner) = doc.controls_to_form.get(&node_id) {
++                        doc.request_form_submit(form_owner, node_id);
+                     }
+                 }
+                 #[cfg(feature = "file-input")]
+diff --git a/packages/blitz-dom/src/form.rs b/packages/blitz-dom/src/form.rs
+index 9d1c0594..471b807e 100644
+--- a/packages/blitz-dom/src/form.rs
++++ b/packages/blitz-dom/src/form.rs
+@@ -6,6 +6,7 @@ use crate::{
+     traversal::{AncestorTraverser, TreeTraverser},
+ };
+ use blitz_traits::{
++    events::{BlitzSubmitEvent, DomEventData},
+     navigation::NavigationOptions,
+     net::{Body, Entry, EntryValue, FormData, Method},
+ };
+@@ -61,6 +62,21 @@ impl BaseDocument {
+         }
+     }
+ 
++    /// Requests the submission of a form: dispatches a `submit` event at the form, whose
++    /// default action (unless a handler prevents it) submits the form with
++    /// [`submit_form`](Self::submit_form)
++    ///
++    /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm>
++    /// (step 6.3: fire `submit`, cancelable, at the form)
++    pub fn request_form_submit(&mut self, form_id: NodeId, submitter_id: NodeId) {
++        self.queue_ua_event(
++            form_id,
++            DomEventData::Submit(BlitzSubmitEvent {
++                submitter: submitter_id,
++            }),
++        );
++    }
++
+     /// Submits a form with the given form node ID and submitter node ID
+     ///
+     /// # Arguments
+diff --git a/packages/blitz-traits/src/events.rs b/packages/blitz-traits/src/events.rs
+index 68bf29ab..150b564e 100644
+--- a/packages/blitz-traits/src/events.rs
++++ b/packages/blitz-traits/src/events.rs
+@@ -176,6 +176,7 @@ pub enum DomEventKind {
+     KeyDown,
+     KeyUp,
+     Input,
++    Submit,
+     Ime,
+ 
+     Focus,
+@@ -227,6 +228,7 @@ impl FromStr for DomEventKind {
+             "keydown" => Ok(Self::KeyDown),
+             "keyup" => Ok(Self::KeyUp),
+             "input" => Ok(Self::Input),
++            "submit" => Ok(Self::Submit),
+             "composition" => Ok(Self::Ime),
+ 
+             "focus" => Ok(Self::Focus),
+@@ -274,6 +276,7 @@ pub enum DomEventData {
+     KeyDown(BlitzKeyEvent),
+     KeyUp(BlitzKeyEvent),
+     Input(BlitzInputEvent),
++    Submit(BlitzSubmitEvent),
+     Ime(BlitzImeEvent),
+ 
+     Focus(BlitzFocusEvent),
+@@ -329,6 +332,7 @@ impl DomEventData {
+             Self::KeyDown { .. } => "keydown",
+             Self::KeyUp { .. } => "keyup",
+             Self::Input { .. } => "input",
++            Self::Submit { .. } => "submit",
+             Self::Ime { .. } => "composition",
+ 
+             Self::Focus { .. } => "focus",
+@@ -375,6 +379,7 @@ impl DomEventData {
+             Self::KeyDown { .. } => DomEventKind::KeyDown,
+             Self::KeyUp { .. } => DomEventKind::KeyUp,
+             Self::Input { .. } => DomEventKind::Input,
++            Self::Submit { .. } => DomEventKind::Submit,
+             Self::Ime { .. } => DomEventKind::Ime,
+ 
+             Self::Focus { .. } => DomEventKind::Focus,
+@@ -422,6 +427,7 @@ impl DomEventData {
+             Self::KeyPress { .. } => true,
+             Self::Ime { .. } => true,
+             Self::Input { .. } => false,
++            Self::Submit { .. } => true,
+ 
+             Self::Focus { .. } => false,
+             Self::Blur { .. } => false,
+@@ -468,6 +474,7 @@ impl DomEventData {
+             Self::KeyPress { .. } => true,
+             Self::Ime { .. } => true,
+             Self::Input { .. } => true,
++            Self::Submit { .. } => true,
+ 
+             Self::Focus { .. } => false,
+             Self::Blur { .. } => false,
+@@ -807,6 +814,15 @@ pub struct BlitzInputEvent {
+ #[derive(Clone, Debug)]
+ pub struct BlitzFocusEvent;
+ 
++/// A `submit` event, dispatched at a form before it is submitted. Preventing its default
++/// action cancels the submission (the form's navigation).
++#[derive(Clone, Debug)]
++pub struct BlitzSubmitEvent {
++    /// The element that submitted the form (a submit button, or for implicit submission the
++    /// form itself), as the `submitter` of the DOM's `SubmitEvent`
++    pub submitter: NodeId,
++}
++
+ /// Copy of Winit IME event to avoid lower-level Blitz crates depending on winit
+ #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+ pub enum BlitzImeEvent {
+diff --git a/packages/dioxus-native-dom/src/dioxus_document.rs b/packages/dioxus-native-dom/src/dioxus_document.rs
+index c4692bc8..572d1510 100644
+--- a/packages/dioxus-native-dom/src/dioxus_document.rs
++++ b/packages/dioxus-native-dom/src/dioxus_document.rs
+@@ -356,6 +356,11 @@ impl EventHandler for DioxusEventHandler<'_> {
+                 values: vec![],
+             })),
+ 
++            DomEventData::Submit(_) => Some(wrap_event_data(NativeFormData {
++                value: String::new(),
++                values: vec![],
++            })),
++
+             // TODO: Implement IME handling
+             DomEventData::Ime(_) => None,
+ 

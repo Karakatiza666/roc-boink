@@ -1,0 +1,4 @@
+div 8,8 224x26
+  button#decrement 8,8 19.2x26 "-"
+  span#count 27.2,8 14.3x26 "-2"
+  button#increment 41.5,8 23.2x26 "+"

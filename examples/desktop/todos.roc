@@ -19,7 +19,7 @@ import "tw.css" as tw : Str
 # `scripts/tailwind.sh -i examples/desktop/todos.css -o examples/desktop/tw.css`). Blitz
 # (Stylo) applies it as a browser would. The window is the `shp-window` element: its
 # `title`, `width` and `height` are the main window's. The form gives Enter in the field a
-# `submit` (the desktop router synthesises it; Blitz has none).
+# `submit` (Blitz's implicit submission, with our patch 0001 in platforms/desktop/patches).
 #
 # Run it: `scripts/desktop.sh run examples/desktop/todos.roc`.
 Todo : { id : Str, title : Str, done : Bool }

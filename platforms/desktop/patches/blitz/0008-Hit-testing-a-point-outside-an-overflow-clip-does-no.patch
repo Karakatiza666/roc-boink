@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 10:09:02 +0400
+Subject: [PATCH 8/8] Hit testing: a point outside an overflow clip does not
+ hit in-flow children
+
+A scroll container (or any element with overflow other than visible)
+clips its in-flow children to its padding box when painting, but hit
+testing still descended into them, so a click above a scrolled list hit
+the rows scrolled out of view there. Apply the clip that line boxes
+already had to the in-flow children too (out-of-flow children, whose
+containing block may be outside the element, keep their hit tests).
+---
+ packages/blitz-dom/src/node/node.rs | 24 ++++++++++++++----------
+ 1 file changed, 14 insertions(+), 10 deletions(-)
+
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index 77b32c43..8234e121 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -1611,12 +1611,26 @@ impl Node {
+             }
+         }
+ 
++        // Line boxes and in-flow children are clipped to the padding box on axes where
++        // overflow is not visible: a point outside it does not hit them.
++        let clips_point = self.primary_styles().is_some_and(|style| {
++            let x = x - self.scroll_offset().x as f32;
++            let y = y - self.scroll_offset().y as f32;
++            (style.clone_overflow_x() != Overflow::Visible
++                && (x < layout.border.left || x > size.width - layout.border.right))
++                || (style.clone_overflow_y() != Overflow::Visible
++                    && (y < layout.border.top || y > size.height - layout.border.bottom))
++        });
++
+         // Call `.hit()` on each child in turn. If any return `Some` then return that value. Else return `Some(self.id).
+         for child_id in self.paint_children.borrow().iter().flatten().rev() {
+             let Some(child) = self.tree().get(*child_id) else {
+                 continue;
+             };
+             let child_position = child.taffy_position();
++            if clips_point && !child_position.is_out_of_flow() {
++                continue;
++            }
+             let mut child_x = x;
+             let mut child_y = y;
+             if child_position.is_out_of_flow() {
+@@ -1657,16 +1671,6 @@ impl Node {
+             }
+         }
+ 
+-        // Line boxes are clipped to the padding box on axes where overflow is not visible.
+-        let clips_point = self.primary_styles().is_some_and(|style| {
+-            let x = x - self.scroll_offset().x as f32;
+-            let y = y - self.scroll_offset().y as f32;
+-            (style.clone_overflow_x() != Overflow::Visible
+-                && (x < layout.border.left || x > size.width - layout.border.right))
+-                || (style.clone_overflow_y() != Overflow::Visible
+-                    && (y < layout.border.top || y > size.height - layout.border.bottom))
+-        });
+-
+         // Inline children
+         if self.flags.is_inline_root() {
+             let x = x - content_box_offset.x;

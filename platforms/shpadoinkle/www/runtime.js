@@ -91,6 +91,8 @@ const HTML_NS = 'http://www.w3.org/1999/xhtml';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MATH_NS = 'http://www.w3.org/1998/Math/MathML';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
+// Raw text elements: the HTML parser reads their text with no character references.
+const RAW_TEXT = new Set(['style', 'script']);
 const VOID = new Set(['area', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"' };
 const unescape = (t) => (t.includes('&') ? t.replace(/&(amp|lt|gt|quot);/g, (_, e) => ENTITY[e]) : t);
@@ -110,7 +112,7 @@ function childNs(parent) {
 // A fragment from the HTML of a template or of the static render, built with
 // DOM calls: no parser rules, so nesting stays as the view has it. Only the
 // forms the host and `Html.render` write: tags, quoted attributes, the four
-// escapes, and empty comments (anchors). `ns`: the namespace of the top
+// escapes, empty comments (anchors), and raw text in `style` and `script`. `ns`: the namespace of the top
 // elements, from the element the fragment goes in (an `svg` part of a parent
 // template is SVG).
 function build(html, ns = HTML_NS) {
@@ -120,7 +122,15 @@ function build(html, ns = HTML_NS) {
   while (i < html.length) {
     const top = stack[stack.length - 1];
     const into = top.localName === 'template' ? top.content : top;
-    if (html[i] !== '<') {
+    if (RAW_TEXT.has(top.localName) && top.namespaceURI === HTML_NS) {
+      // Raw text (`style`, `script`): as it is up to the end tag, no escapes (the host
+      // and `View.render` write it so, as the HTML parser reads it).
+      const j = html.indexOf(`</${top.localName}`, i);
+      const end = j < 0 ? html.length : j;
+      if (end > i) into.append(html.slice(i, end));
+      stack.pop();
+      i = j < 0 ? end : html.indexOf('>', end) + 1;
+    } else if (html[i] !== '<') {
       const j = html.indexOf('<', i);
       const end = j < 0 ? html.length : j;
       into.append(unescape(html.slice(i, end)));

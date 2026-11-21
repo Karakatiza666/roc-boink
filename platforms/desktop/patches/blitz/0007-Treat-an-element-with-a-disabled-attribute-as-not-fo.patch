@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 10:07:07 +0400
+Subject: [PATCH 7/8] Treat an element with a disabled attribute as not
+ focusable
+
+flush_is_focussable parsed `disabled` as a bool, so `disabled=""` and
+`disabled="disabled"` (the usual forms of the boolean attribute) left the
+element focusable: Tab moved the focus to a disabled input. Any value
+disables it.
+---
+ packages/blitz-dom/src/node/element.rs | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/packages/blitz-dom/src/node/element.rs b/packages/blitz-dom/src/node/element.rs
+index 695c3c3d..dc483151 100644
+--- a/packages/blitz-dom/src/node/element.rs
++++ b/packages/blitz-dom/src/node/element.rs
+@@ -685,7 +685,8 @@ impl ElementData {
+     }
+ 
+     pub fn flush_is_focussable(&mut self) {
+-        let disabled: bool = self.attr_parsed(local_name!("disabled")).unwrap_or(false);
++        // A boolean attribute: present means true, whatever its value (often "")
++        let disabled = self.has_attr(local_name!("disabled"));
+         let tabindex: Option<i32> = self.attr_parsed(local_name!("tabindex"));
+         let contains_sub_document: bool = self.sub_doc_data().is_some();
+ 

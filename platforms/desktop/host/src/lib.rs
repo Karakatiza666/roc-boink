@@ -9,12 +9,15 @@
 //! is live at exit. M1 adds the scheduler (`shp_sched`: fibers on corosensei, the stack
 //! guard) and the task layer (`tasks`, `completion`). M2 adds Blitz: the op applier
 //! (`blitzview`), the event router (`router`), the providers (`shell`), the window loop
-//! (`window`, winit + Vello) and the headless Blitz driver (`uiscript`).
+//! (`window`, winit + Vello) and the headless Blitz driver (`uiscript`). M3 grows that into
+//! the test harness: the bundled font (`fonts`), rect and pixel goldens (`goldens`), the
+//! full input vocabulary, and Blitz with our patches (`platforms/desktop/patches/blitz`).
 //!
 //! ```text
 //! app [ARGS...]                  the app in a window (--shp-size WxH, --shp-check,
 //!                                --shp-exit-after MS, --shp-screenshot PATH)
-//! app --shp-ui FILE [--shp-check]      a Blitz script, no window (uiscript)
+//! app --shp-ui FILE [--shp-check]      a harness script on Blitz, no window (uiscript;
+//!                                      SHP_BLESS=1 writes its goldens)
 //! app --script FILE [--shp-check]      a task script of the DVUI suites (script)
 //! app --shp-script FILE [--shp-check]  an M0 script on the text DOM (headless)
 //! app --shp-headless [ARGS...]         start, print the text DOM, exit
@@ -28,6 +31,8 @@ pub mod roc_platform_abi;
 pub mod blitzview;
 pub mod completion;
 pub mod engine;
+pub mod fonts;
+pub mod goldens;
 pub mod headless;
 pub mod hosted;
 pub mod opdom;
