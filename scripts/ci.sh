@@ -29,6 +29,10 @@
 #   dvui-release-smoke zig build dvui-release-smoke -Ddvui: the SDK archive (release
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
 #                      (its window checks only with DISPLAY)
+#   desktop-test       scripts/desktop.sh test: the Blitz desktop platform (platforms/desktop,
+#                      milestone M0): the Rust host with the Zig engine, the glue check, the
+#                      headless app scripts of tests/desktop/m0, the compiler-rt check
+#                      (skipped without cargo)
 #
 # Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 1800),
 # CI_JOBS (zig build -jN; default: Zig's own, since the dvui-* steps chain their Roc builds
@@ -63,7 +67,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test e2e-shp release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke"
+STEPS="pins fmt test e2e-shp release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -198,6 +202,12 @@ else
 	skip dvui-test-window "no DISPLAY"
 fi
 capped dvui-release-smoke "${Z[@]}" dvui-release-smoke -Ddvui
+# The desktop platform's host is Rust: cargo on PATH or in ~/.cargo/bin (rustup's default).
+if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
+	capped desktop-test env ROC="$ROC" scripts/desktop.sh test
+else
+	skip desktop-test "no cargo (rustup installs it)"
+fi
 
 echo "[ci] results: $RESULTS"
 if [ $FAILS -ne 0 ]; then

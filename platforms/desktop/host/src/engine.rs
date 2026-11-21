@@ -1,0 +1,258 @@
+//! The Rust side of the engine boundary (docs/gpu/blitz-design.md 2.3, 2.4): the C
+//! surface of `libshp_engine.a` (`platforms/desktop/engine/engine.zig`), safe
+//! wrappers, the op reader, and the host's exports `shp_host_on_free` and
+//! `shp_host_log` (`shp_host_fatal` is in `roc`).
+//!
+//! Rules: mutating entries run on the main stack and never reentrantly (the Zig side
+//! checks); the op buffer is read only between an engine call and `clear_ops`, and
+//! everything kept is copied (`OwnedOp`).
+
+use crate::roc;
+use crate::roc_platform_abi::{RocBox, RocErasedCallable, RocHost, RocListWith, RocStr, roc_inspect};
+use std::fmt;
+
+#[allow(dead_code)]
+unsafe extern "C" {
+    fn shp_engine_init(roc_host: *mut RocHost, flags: u32);
+    fn shp_engine_start(flags_ptr: *const u8, flags_len: usize);
+    fn shp_engine_dispatch(block: u32, handler: u32, data_ptr: *const u8, data_len: usize) -> u32;
+    fn shp_engine_fire(block: u32, sub: u32, data_ptr: *const u8, data_len: usize) -> u32;
+    fn shp_engine_write_compute(block: u32, f: RocErasedCallable, out: *mut RocBox) -> bool;
+    fn shp_engine_write_commit(block: u32, out: RocBox) -> bool;
+    fn shp_engine_model(block: u32) -> RocBox;
+    fn shp_engine_env(block: u32) -> RocListWith<u64, false>;
+    fn shp_engine_live(handle: u32) -> bool;
+    fn shp_engine_epoch() -> u32;
+    fn shp_engine_live_blocks() -> u32;
+    fn shp_engine_ops(len: *mut usize) -> *const RawOp;
+    fn shp_engine_arena(len: *mut usize) -> *const u8;
+    fn shp_engine_ops_clear();
+    fn shp_engine_render() -> RocStr;
+    fn shp_engine_check_report(len: *mut usize) -> *const u8;
+    fn shp_engine_deinit();
+}
+
+/// One op record, as `ops.zig` `Op` (36 bytes, align 4).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RawOp {
+    pub code: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub d: u32,
+    pub s1_off: u32,
+    pub s1_len: u32,
+    pub s2_off: u32,
+    pub s2_len: u32,
+}
+const _: () = assert!(std::mem::size_of::<RawOp>() == 36 && std::mem::align_of::<RawOp>() == 4);
+
+pub const TEMPLATE: u32 = 1;
+pub const CLONE: u32 = 2;
+pub const TEXT: u32 = 3;
+pub const ATTR: u32 = 4;
+pub const PROP: u32 = 5;
+pub const BOOL: u32 = 6;
+pub const ON: u32 = 7;
+pub const MOVE: u32 = 8;
+pub const REMOVE: u32 = 9;
+pub const SUB: u32 = 10;
+pub const UNSUB: u32 = 11;
+
+/// `before` for "the end of the root".
+pub const NONE: u32 = 0xFFFF_FFFF;
+
+/// An op with its strings copied out of the engine's arena.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    Template { id: u32, html: String, refs: Vec<Vec<u32>> },
+    Clone { tmpl: u32, base: u32, before: u32 },
+    Text { h: u32, value: String },
+    Attr { h: u32, name: String, value: String },
+    Prop { h: u32, name: String, value: String },
+    Bool { h: u32, name: String, on: bool },
+    On { h: u32, event: String, block: u32, handler: u32 },
+    Move { first: u32, last: u32, before: u32 },
+    Remove { first: u32, last: u32 },
+    Sub { block: u32, index: u32, kind: String, arg: String },
+    Unsub { block: u32, index: u32 },
+}
+
+fn before_text(b: u32) -> String {
+    if b == NONE { "end".into() } else { format!("#{b}") }
+}
+
+impl fmt::Display for Op {
+    /// The text form of the op dumps (`--shp-ops`).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Op::Template { id, html, refs } => {
+                let refs: Vec<String> = refs.iter().map(|p| p.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(".")).collect();
+                write!(f, "TEMPLATE t{id} refs=[{}] html={html:?}", refs.join(" "))
+            }
+            Op::Clone { tmpl, base, before } => write!(f, "CLONE t{tmpl} base=#{base} before={}", before_text(*before)),
+            Op::Text { h, value } => write!(f, "TEXT #{h} {value:?}"),
+            Op::Attr { h, name, value } => write!(f, "ATTR #{h} {name}={value:?}"),
+            Op::Prop { h, name, value } => write!(f, "PROP #{h} {name}={value:?}"),
+            Op::Bool { h, name, on } => write!(f, "BOOL #{h} {name}={on}"),
+            Op::On { h, event, block, handler } => write!(f, "ON #{h} {event} block={block} handler={handler}"),
+            Op::Move { first, last, before } => write!(f, "MOVE #{first}..#{last} before={}", before_text(*before)),
+            Op::Remove { first, last } => write!(f, "REMOVE #{first}..#{last}"),
+            Op::Sub { block, index, kind, arg } => write!(f, "SUB block={block} sub={index} {kind} {arg:?}"),
+            Op::Unsub { block, index } => write!(f, "UNSUB block={block} sub={index}"),
+        }
+    }
+}
+
+/// The paths of a TEMPLATE's refs: per ref its length, then the steps (u32 words).
+fn decode_refs(bytes: &[u8], n: u32) -> Vec<Vec<u32>> {
+    let words: Vec<u32> = bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    let mut refs = Vec::with_capacity(n as usize);
+    let mut i = 0;
+    while refs.len() < n as usize {
+        let len = words[i] as usize;
+        refs.push(words[i + 1..i + 1 + len].to_vec());
+        i += 1 + len;
+    }
+    refs
+}
+
+fn decode(o: &RawOp, arena: &[u8]) -> Op {
+    let s = |off: u32, len: u32| String::from_utf8_lossy(&arena[off as usize..(off + len) as usize]).into_owned();
+    let s1 = || s(o.s1_off, o.s1_len);
+    let s2 = || s(o.s2_off, o.s2_len);
+    match o.code {
+        TEMPLATE => Op::Template { id: o.a, html: s1(), refs: decode_refs(&arena[o.s2_off as usize..(o.s2_off + o.s2_len) as usize], o.b) },
+        CLONE => Op::Clone { tmpl: o.a, base: o.b, before: o.c },
+        TEXT => Op::Text { h: o.a, value: s2() },
+        ATTR => Op::Attr { h: o.a, name: s1(), value: s2() },
+        PROP => Op::Prop { h: o.a, name: s1(), value: s2() },
+        BOOL => Op::Bool { h: o.a, name: s1(), on: o.b != 0 },
+        ON => Op::On { h: o.a, event: s1(), block: o.b, handler: o.c },
+        MOVE => Op::Move { first: o.a, last: o.b, before: o.c },
+        REMOVE => Op::Remove { first: o.a, last: o.b },
+        SUB => Op::Sub { block: o.a, index: o.b, kind: s1(), arg: s2() },
+        UNSUB => Op::Unsub { block: o.a, index: o.b },
+        c => roc::fatal(&format!("engine: unknown op code {c}")),
+    }
+}
+
+/// Flags of `shp_engine_init`.
+pub const FLAG_CHECK: u32 = 1;
+
+/// The engine, once per process. Every method is for the main stack.
+pub struct Engine {
+    _private: (),
+}
+
+impl Engine {
+    pub fn init(check: bool) -> Engine {
+        unsafe { shp_engine_init(roc::host_ptr(), if check { FLAG_CHECK } else { 0 }) };
+        Engine { _private: () }
+    }
+
+    /// `roc_init` with `flags`, the view, the root block. Ops go to the buffer.
+    pub fn start(&mut self, flags: &str) {
+        unsafe { shp_engine_start(flags.as_ptr(), flags.len()) }
+    }
+
+    /// Run a handler; false when its block is gone.
+    pub fn dispatch(&mut self, block: u32, handler: u32, data: &str) -> bool {
+        unsafe { shp_engine_dispatch(block, handler, data.as_ptr(), data.len()) != 0 }
+    }
+
+    /// Fire a subscription; false when its block is gone.
+    pub fn fire(&mut self, block: u32, sub: u32, data: &str) -> bool {
+        unsafe { shp_engine_fire(block, sub, data.as_ptr(), data.len()) != 0 }
+    }
+
+    /// The ops since the last `clear_ops`, copied out; then the buffer is cleared.
+    pub fn take_ops(&mut self) -> Vec<Op> {
+        let mut n = 0usize;
+        let mut alen = 0usize;
+        let out = unsafe {
+            let p = shp_engine_ops(&mut n);
+            let a = shp_engine_arena(&mut alen);
+            let ops: &[RawOp] = if n == 0 { &[] } else { std::slice::from_raw_parts(p, n) };
+            let arena: &[u8] = if alen == 0 { &[] } else { std::slice::from_raw_parts(a, alen) };
+            ops.iter().map(|o| decode(o, arena)).collect()
+        };
+        unsafe { shp_engine_ops_clear() };
+        out
+    }
+
+    /// The static render of the model (`View.render`), for the render law.
+    pub fn render(&mut self) -> String {
+        roc::take_str(unsafe { shp_engine_render() })
+    }
+
+    /// The model as text (`Str.inspect`, the provided `roc_inspect`).
+    pub fn inspect(&mut self) -> String {
+        let m = unsafe { shp_engine_model(0) };
+        roc::take_str(unsafe { roc_inspect(m) })
+    }
+
+    /// The convention check's report lines since the last call.
+    pub fn check_report(&mut self) -> Vec<String> {
+        let mut n = 0usize;
+        let p = unsafe { shp_engine_check_report(&mut n) };
+        if n == 0 {
+            return Vec::new();
+        }
+        let s = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, n) }).into_owned();
+        s.lines().filter(|l| !l.is_empty()).map(String::from).collect()
+    }
+
+    pub fn live_blocks(&self) -> u32 {
+        unsafe { shp_engine_live_blocks() }
+    }
+
+    pub fn epoch(&self) -> u32 {
+        unsafe { shp_engine_epoch() }
+    }
+
+    /// Free everything the engine holds (afterwards no Roc allocation of it is live).
+    pub fn deinit(self) {
+        unsafe { shp_engine_deinit() }
+    }
+}
+
+/// `Host.model!`: the model with one more reference.
+pub fn model_ref(block: u32) -> RocBox {
+    unsafe { shp_engine_model(block) }
+}
+
+/// `Host.env!`: the env of a block, owned by the caller.
+pub fn env_of(block: u32) -> RocListWith<u64, false> {
+    unsafe { shp_engine_env(block) }
+}
+
+/// A block handle is still mounted.
+pub fn live(handle: u32) -> bool {
+    unsafe { shp_engine_live(handle) }
+}
+
+/// A block is about to be freed: cancel the tasks it owns (R7; tasks come in M1).
+/// May call only the engine's read entries.
+#[unsafe(no_mangle)]
+pub extern "C" fn shp_host_on_free(_block: u32) {}
+
+/// A log line from the engine.
+#[unsafe(no_mangle)]
+pub extern "C" fn shp_host_log(ptr: *const u8, len: usize) {
+    if ptr.is_null() || len == 0 {
+        return;
+    }
+    eprintln!("[engine] {}", String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn refs_decode() {
+        let words: Vec<u8> = [1u32, 0, 2, 0, 1].iter().flat_map(|w| w.to_le_bytes()).collect();
+        assert_eq!(decode_refs(&words, 2), vec![vec![0], vec![0, 1]]);
+    }
+}

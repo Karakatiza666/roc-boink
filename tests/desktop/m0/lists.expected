@@ -1,0 +1,92 @@
+> start
+  TEMPLATE t1 refs=[0 0.0 0.1 0.2 0.3 0.4 0.5] html="<main><input id=\"draft\"><button id=\"add\">Add</button><button id=\"reverse\">Reverse</button><button id=\"mode\">Mode</button><!----><!----></main>"
+  CLONE t1 base=#1 before=end
+  ATTR #1 style="color: black"
+  PROP #2 value=""
+  ON #2 input block=0 handler=0
+  ON #3 click block=0 handler=1
+  ON #4 click block=0 handler=2
+  ON #5 click block=0 handler=3
+  TEMPLATE t3 refs=[0.0 0] html="<ul><!----></ul>"
+  CLONE t3 base=#8 before=#6
+  TEMPLATE t2 refs=[0 0.0 0.1.0 0.2] html="<li><input type=\"checkbox\"><span class=\"name\"><!----></span><button class=\"remove\">x</button></li>"
+  CLONE t2 base=#10 before=#8
+  ATTR #10 class="todo"
+  ATTR #10 data-id="i0"
+  TEXT #12 "milk"
+  ON #11 change block=2 handler=0
+  ON #13 click block=2 handler=1
+  CLONE t2 base=#14 before=#8
+  ATTR #14 class="todo"
+  ATTR #14 data-id="i1"
+  TEXT #16 "eggs"
+  ON #15 change block=3 handler=0
+  ON #17 click block=3 handler=1
+> expect count li 2
+> expect attr main style "color: black"
+> input #draft "bread"
+  PROP #2 value="bread"
+> expect attr #draft value "bread"
+> click #add
+  ATTR #1 style="color: red"
+  PROP #2 value=""
+  CLONE t2 base=#18 before=#8
+  ATTR #18 class="todo"
+  ATTR #18 data-id="i2"
+  TEXT #20 "bread"
+  ON #19 change block=4 handler=0
+  ON #21 click block=4 handler=1
+> expect count li 3
+> expect text 'li[data-id=i2] .name' "bread"
+> expect attr #draft value ""
+> expect attr main style "color: red"
+> click #reverse
+  MOVE #14..#14 before=#10
+  MOVE #18..#18 before=#14
+> expect text ul "breadxeggsxmilkx"
+> click 'li[data-id=i1] .remove'
+  ATTR #1 style="color: black"
+  REMOVE #14..#14
+> expect count li 2
+> expect text ul "breadxmilkx"
+> event 'li[data-id=i0] input' change "true"
+  ATTR #10 class="done"
+  BOOL #11 checked=true
+> expect attr li[data-id=i0] class "done"
+> expect attr 'li[data-id=i0] input' checked ""
+> click #mode
+  REMOVE #9..#9
+  TEMPLATE t4 refs=[0.0 0] html="<p id=\"summary\"><!----></p>"
+  CLONE t4 base=#22 before=#6
+  TEXT #22 "2 items"
+> expect count li 0
+> expect text #summary "2 items"
+> click #mode
+  REMOVE #23..#23
+  CLONE t3 base=#8 before=#6
+  CLONE t2 base=#10 before=#8
+  ATTR #10 class="todo"
+  ATTR #10 data-id="i2"
+  TEXT #12 "bread"
+  ON #11 change block=1048578 handler=0
+  ON #13 click block=1048578 handler=1
+  CLONE t2 base=#18 before=#8
+  ATTR #18 class="done"
+  ATTR #18 data-id="i0"
+  BOOL #19 checked=true
+  TEXT #20 "milk"
+  ON #19 change block=1048580 handler=0
+  ON #21 click block=1048580 handler=1
+> expect count li 2
+> expect attr li[data-id=i0] class "done"
+> click 'li[data-id=i0] .remove'
+  REMOVE #18..#18
+> click 'li[data-id=i2] .remove'
+  REMOVE #10..#10
+  TEMPLATE t0 refs=[0] html="<p id=\"empty\">Nothing to do</p>"
+  CLONE t0 base=#24 before=#7
+> expect count li 0
+> expect text #empty "Nothing to do"
+> expect model "{ draft: \"\", items: [], mode: \"list\", next: 3 }"
+> expect law
+> exit: blocks 3, live Roc allocations after deinit 0

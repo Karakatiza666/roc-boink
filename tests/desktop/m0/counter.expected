@@ -1,0 +1,26 @@
+> start
+  TEMPLATE t0 refs=[0.0 0.1.0 0.2 0] html="<div><button id=\"decrement\">-</button><span id=\"count\"><!----></span><button id=\"increment\">+</button></div>"
+  CLONE t0 base=#1 before=end
+  TEXT #2 "0"
+  ON #1 click block=0 handler=0
+  ON #3 click block=0 handler=1
+> expect text #count "0"
+> expect model "{ count: 0 }"
+> click #increment
+  TEXT #2 "1"
+> click #increment
+  TEXT #2 "2"
+> click #increment
+  TEXT #2 "3"
+> expect text #count "3"
+> click #decrement
+  TEXT #2 "2"
+> expect text #count "2"
+> expect model "{ count: 2 }"
+> expect count button 2
+> expect attr button#increment id "increment"
+> expect dom "<div><button id=\"decrement\">-</button><span id=\"count\">2</span><button id=\"increment\">+</button></div>"
+> click span#count
+  (no click handler at span#count)
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

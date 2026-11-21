@@ -157,10 +157,13 @@ The adapter uses **`.html` output, as the web does**, and writes an op buffer li
 - TEMPLATE(ti, html, refs), CLONE(ti, base, before), TEXT(h, value), ATTR(h, name, value),
   PROP(h, name, value), BOOL(h, name, flag), ON(h, event, block, handler), MOVE(first, last, before),
   REMOVE(first, last), SUB(block, sub, kind, arg), UNSUB(block, sub).
-- Native records instead of wasm32 words: `extern struct Op { code: u8, a: u32, b: u32, c: u32, d: u32,
-  ptr: [*]const u8, len: usize }`, plus a byte arena for values. Names and template HTML point into
-  engine memory that lives for the run; values are copied into the arena. Rust reads
-  `shp_engine_ops`, applies, then calls `shp_engine_ops_clear`.
+- Native records instead of wasm32 words: `extern struct Op { code, a, b, c, d, s1_off, s1_len,
+  s2_off, s2_len: u32 }` (36 bytes), plus one byte arena. **Every string (names, values, the
+  template HTML, the TEMPLATE refs as u32 words) is copied into the arena and given as offset and
+  length** [M0: `platforms/desktop/engine/ops.zig`]. Pointers into engine memory were the first plan,
+  but a native small `RocStr` keeps its bytes inline in the struct, so a name's address depends on
+  where the template keeps it; offsets also stay valid when the arena grows. Rust reads
+  `shp_engine_ops` and `shp_engine_arena`, applies, then calls `shp_engine_ops_clear`.
 
 Why `.html` and not the DVUI's `.tree` output: the DOM a template makes is then **byte-identical to
 the browser's** (adjacent static texts joined, void tags without children, one `style` group per
@@ -184,7 +187,8 @@ Why a buffer and not per-op `extern "C"` callbacks:
 4. **Same shape as the web** (`ops.zig` → `runtime.js` `apply`), so the applier is a port of
    `runtime.js`'s `apply` (TEMPLATE, CLONE, …), with the same handle table semantics.
 
-The applier keeps `handle -> (window, NodeId)`. Handle 0 is the main window's `<body>`.
+The applier keeps `handle -> (window, NodeId)`. The root (the main window's `<body>`) has no handle:
+it is `before = NONE` ("the end of the root"); node handles start at 1 [M0].
 
 ### 2.5 Events: Blitz → engine → Roc → ops
 
@@ -249,13 +253,27 @@ cargo:rustc-link-lib=static=shp_engine
 
 - **compiler-rt:** `-fno-compiler-rt` fails to link (`__zig_probe_stack` is Zig-only); with
   `-fcompiler-rt` Zig's compiler-rt symbols are weak and do not clash with Rust's `compiler_builtins`
-  [measured]. M0 must also check the Roc app object's builtins against both (`nm` on the final link).
+  [measured]. **Checked in M0** (`scripts/desktop-crt.py`, part of `scripts/desktop.sh test`): a
+  host-linked `roc build` adds the Roc builtins object (embedded in `roc`, carved out of it for the
+  check) to the app object; its compiler-rt routines are all weak (1374 over the 7 embedded x86-64
+  builds), Zig's are weak (229), and Rust's `compiler_builtins` has 28 strong ones (`__absv*`,
+  `__addv*`, `__subv*`, `__mulv*`, `__neg*`, `__cmp*`/`__ucmp*`, `__parity*`, `__popcount*`,
+  `__ffsti2`) and 130 weak. No global symbol is strong in two producers, so Rust's strong ones win
+  and nothing clashes [measured]. The app objects define only `roc_*` symbols. A future Roc that
+  makes a builtin routine strong would clash with Rust's strong copy: the check fails then.
 - **LTO:** Rust LTO applies to Rust only; the Zig objects are native code. No cross-language LTO
   (Zig 0.17's LLVM and rustc 1.100's LLVM differ); the boundary is coarse (one call per event or
   turn), so nothing is lost.
 - **Prebuilt host for app authors.** The Rust crate builds as a `staticlib`; the Zig archive is
   bundled into it (`static` link kind bundles). The release ships `targets/<target>/libhost.a` per
-  target, and `main.roc` lists `inputs: ["libhost.a", app]`, `output: Executable`, as basic-cli does.
+  target, and `main.roc` lists `inputs: ["Scrt1.o", "crti.o", "libhost.a", app, "crtn.o", "libc.so"]`,
+  `output: Exe` [M0; the compiler rejects `Executable`]. `roc build` links a glibc executable from
+  these inputs only (no `-lc`, no start files of its own; basic-cli has no glibc target, only musl
+  with `crt1.o`, `libunwind.a`, `libc.a`). M0 copies the start files from the build machine and
+  writes `libc.so` as a GNU ld script naming `libc.so.6`, `libc_nonshared.a`, `libm.so.6` and
+  `libgcc_s.so.1` (Rust's std needs the unwinder symbols even with `panic = "abort"`). A release
+  (M6) must ship its own: Zig's glibc stubs and start files are the hermetic route, but Zig makes
+  `crt1.o` (not PIE) while roc links with `-pie`, so it needs `Scrt1.o` built too.
   App authors need neither Zig nor Rust. Final binaries need only libc, libm, libgcc_s at run time
   [measured: `ldd`]; Wayland, X11, xkbcommon, Vulkan/GL and fontconfig are `dlopen`ed.
 - **Targets.** Zig maps the Cargo triple (`x86_64-linux-gnu`, `aarch64-linux-gnu`, `aarch64-macos`,
@@ -459,7 +477,8 @@ records work unchanged. This replaces `ws.zig` and `transport.zig`.
 
 `main.roc` is the DVUI platform's header (same `requires`, `provides`, `hosted`) with
 `view_for_host = Template.lower_checked(view, ctx_for)` and `Html` views. Targets:
-`x64glibc: { inputs: ["libhost.a", app], output: Executable }`, then arm64, macOS, Windows.
+`x64glibc: { inputs: ["Scrt1.o", "crti.o", "libhost.a", app, "crtn.o", "libc.so"], output: Exe }` (2.7),
+then arm64, macOS, Windows.
 
 ### 7.2 One view, two platforms
 
@@ -594,7 +613,39 @@ Each ends with CI green (Linux first). Risky items first.
 
 ---
 
-## 12. Risks
+## 12. Implementation notes
+
+### M0 (2026-11-21)
+
+What exists: `platforms/desktop/` (`main.roc` with the DVUI header and modules, `glue/` with
+`ZigGlue.roc` and `RustGlue.roc` copied verbatim from the Roc source at `f25da45`, `engine/` with
+the native adapter `engine.zig`, the op buffer `ops.zig` and the Zig glue, `host/` with the Rust
+crate), `examples/desktop/counter.roc`, `tests/desktop/m0/` (counter and lists scripts with expected
+output), `scripts/desktop.sh` (`glue [--check]`, `host`, `test`, `crt`, `bless`),
+`scripts/desktop-crt.py`, and the `desktop-test` step of `scripts/ci.sh`.
+
+- **A text DOM for headless tests.** Beyond "ops dumped as text", the host applies the op buffer to
+  `host/src/opdom.rs`, a port of `runtime.js`'s `build`/`apply`/`canon`, and checks the render law
+  (DOM canon = `View.render` canon) after every step, so M0 already tests the op semantics (TEMPLATE
+  paths, CLONE, text holes replacing anchors, MOVE, REMOVE) that the M2 Blitz applier must match.
+  It stays as the engine's renderer-free test bed. Script vocabulary: `click`, `input`, `event`,
+  `expect text|attr|count|model|dom|law`, `dump dom`; selectors `tag#id.class[a=v]`, descendants in
+  single quotes.
+- **`RocHost`.** Rust owns a static `RocHost`; Zig keeps the pointer (`Native.roc_host` is a `var`
+  in the `H` parameter, which the shared engine reads like the web's `const`).
+- **Engine changes:** one, generic: `compile.zig`'s `.html` template got `deinit` (the native host
+  frees everything at exit; the web never calls it).
+- **Not in M0:** `shp_engine_defer_apply` (R8 defers need the scheduler, M1); hosted functions are
+  stubs (`model!`/`env!` read the engine; `call!` answers status 0; `start!`/`write!` drop their box
+  with a note; the task-only ones are fatal); `rust-toolchain.toml` (a pin would make rustup fetch a
+  toolchain; `rust-version = "1.100"` in `Cargo.toml` instead).
+- **Fiber entry.** `shp_engine_write_compute` is not a mutating entry (it only reads the model and
+  the env) and refuses to run while the engine runs; `shp_engine_write_commit` is. M1 must queue a
+  `roc_write` made from the main stack inside `shp_engine_dispatch` (2.5).
+- **Block handles carry a generation** (e.g. `1048578` = generation 1, index 2 after a switch
+  remounted a list): the router stores the handle the ON op gave, never an index.
+
+## 13. Risks
 
 | Risk | Mitigation |
 |---|---|

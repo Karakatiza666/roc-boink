@@ -1,0 +1,32 @@
+# Milestone M0: tests/desktop/m0/lists.roc, headless. Keyed list adds, a reorder (MOVE),
+# an item remove, a checkbox change, a switch and a show, attribute/prop/bool/style holes.
+# The render law is checked after every step. Output: lists.expected.
+expect count li 2
+expect attr main style "color: black"
+input #draft "bread"
+expect attr #draft value "bread"
+click #add
+expect count li 3
+expect text 'li[data-id=i2] .name' "bread"
+expect attr #draft value ""
+expect attr main style "color: red"
+click #reverse
+expect text ul "breadxeggsxmilkx"
+click 'li[data-id=i1] .remove'
+expect count li 2
+expect text ul "breadxmilkx"
+event 'li[data-id=i0] input' change "true"
+expect attr li[data-id=i0] class "done"
+expect attr 'li[data-id=i0] input' checked ""
+click #mode
+expect count li 0
+expect text #summary "2 items"
+click #mode
+expect count li 2
+expect attr li[data-id=i0] class "done"
+click 'li[data-id=i0] .remove'
+click 'li[data-id=i2] .remove'
+expect count li 0
+expect text #empty "Nothing to do"
+expect model "{ draft: \"\", items: [], mode: \"list\", next: 3 }"
+expect law

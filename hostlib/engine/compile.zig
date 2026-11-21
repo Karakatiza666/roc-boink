@@ -186,6 +186,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             acts: []F,
             slots: []Slot,
             subs: []Sub,
+
+            /// For a native host that frees everything at exit (the desktop engine).
+            pub fn deinit(t: *const @This(), gpa: Allocator) void {
+                inline for (.{ "html", "refs", "holes", "handlers", "acts", "slots", "subs" }) |f| gpa.free(@field(t, f));
+            }
         } else struct {
             protos: []Proto,
             attrs: []Attr,

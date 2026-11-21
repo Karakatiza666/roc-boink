@@ -1,0 +1,491 @@
+//! The native adapter of the shared engine for the desktop platform
+//! (docs/gpu/blitz-design.md 2): `hostlib/engine` (module `shp_engine`, the engine the
+//! web host uses too) instantiated for 64-bit native code with `.html` output, built
+//! as the static library `libshp_engine.a` that the Rust host links (`host/build.rs`).
+//!
+//! Split (2.2): the engine calls Roc itself (holes, handlers, branches, gates, task
+//! write boxes) through the ZigGlue types in `roc_platform_abi.zig`; the Rust host owns
+//! the Roc runtime symbols (`roc_alloc` & co.), every hosted function and the
+//! `RocHost` context, whose function pointers it hands over in `shp_engine_init`.
+//!
+//! Output (2.4): an op buffer (`ops.zig`), never a call into Rust per op. The host reads
+//! it after an engine call returned (`shp_engine_ops`, `shp_engine_arena`) and clears it.
+//! Calls into Rust: `shp_host_fatal` (OOM, engine failures, Zig panics),
+//! `shp_host_on_free` (a block is about to be freed) and `shp_host_log` (reports).
+//!
+//! Mutating entries are for the main stack only and are not reentrant: `IN_ENGINE`
+//! turns a reentrant call into `shp_host_fatal` (2.5). `shp_engine_write_compute` is
+//! the one entry that runs on a task's fiber; it touches no engine state but the model.
+const std = @import("std");
+const abi = @import("roc_platform_abi.zig");
+const shared = @import("shp_engine");
+const ops = @import("ops.zig");
+const compile = shared.compile;
+
+const RocStr = abi.RocStr;
+const Callable = abi.RocErasedCallable;
+const EnvList = abi.RocListWith(u64, false);
+const RocTemplate = abi.Template;
+const Op = abi.TemplateOps;
+// The one argument of a boxed hole, handler or subscription (Template.Call).
+const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
+// The argument of a gate (Template.Pair).
+const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
+// The argument of a task's write box (`{ model, env } -> model`).
+const WriteArg = abi.__AnonStruct_64f74e7884c6c089;
+comptime {
+    if (@typeInfo(@TypeOf(abi.roc_view)).@"fn".return_type.? != RocTemplate) @compileError("roc_view does not give a Template");
+    if (@FieldType(RocTemplate, "ops") != abi.RocList(Op)) @compileError("Template.ops is not a list of ops");
+    for (.{ "a", "b" }) |f| if (@FieldType(Op, f) != RocStr) @compileError("op field " ++ f);
+    if (@FieldType(RocTemplate, "gates") != abi.RocList(Callable)) @compileError("Template.gates is not a list of boxed functions");
+    for (.{ "text", "keys", "act", "branch" }) |f| if (@FieldType(Op, f) != Callable) @compileError("op field " ++ f);
+    if (@FieldType(PairArg, "old") != abi.RocBox or @FieldType(PairArg, "new") != abi.RocBox or
+        @FieldType(PairArg, "env") != EnvList or @FieldType(PairArg, "map") != EnvList) @compileError("Template.Pair layout");
+    if (@FieldType(Op, "code") != u8 or @FieldType(Op, "n") != u32) @compileError("op code or n");
+    if (@FieldType(CallArg, "model") != abi.RocBox or @FieldType(CallArg, "env") != EnvList or
+        @FieldType(CallArg, "ev") != RocStr or @FieldType(CallArg, "block") != u32) @compileError("Template.Call layout");
+    if (@FieldType(WriteArg, "env") != EnvList or @FieldType(WriteArg, "model") != abi.RocBox) @compileError("write arg layout");
+    if (@sizeOf(abi.RocHost) != 7 * @sizeOf(usize)) @compileError("RocHost layout");
+}
+
+const NONE = compile.NONE;
+const HOLE_TEXT = compile.HOLE_TEXT;
+const HOLE_ATTR = compile.HOLE_ATTR;
+const HOLE_PROP = compile.HOLE_PROP;
+const gpa = std.heap.c_allocator;
+
+// ---------------------------------------------------------------------------
+// The Rust side
+// ---------------------------------------------------------------------------
+
+extern fn shp_host_fatal(ptr: [*]const u8, len: usize) noreturn;
+extern fn shp_host_on_free(block: u32) void;
+extern fn shp_host_log(ptr: [*]const u8, len: usize) void;
+
+fn fatal(msg: []const u8) noreturn {
+    shp_host_fatal(msg.ptr, msg.len);
+}
+fn panicFatal(msg: []const u8, _: ?usize) noreturn {
+    var buf: [600]u8 = undefined;
+    fatal(std.fmt.bufPrint(&buf, "engine panic: {s}", .{msg[0..@min(msg.len, 512)]}) catch "engine panic");
+}
+/// Zig panics (bounds, overflow, unreachable in ReleaseSafe) go to the host (2.6).
+pub const panic = std.debug.FullPanic(panicFatal);
+
+fn oom() noreturn {
+    fatal("engine: out of memory");
+}
+
+/// The host's `RocHost` (allocator and crash callbacks of the glue helpers). Set by
+/// `shp_engine_init`; both glues assert the layout.
+var ROC_HOST: *abi.RocHost = undefined;
+var INIT = false;
+
+fn str(bytes: []const u8) RocStr {
+    return RocStr.fromSlice(bytes, ROC_HOST);
+}
+
+/// Call boxed function `f` (borrowed) with the argument at `arg` (consumed by the
+/// callee); the result goes to `ret`.
+fn callErased(f: Callable, ret: *anyopaque, arg: *anyopaque) void {
+    const payload: *const abi.RocErasedCallablePayload = @ptrCast(@alignCast(f.?));
+    var ret_desc: ?*const anyopaque = null;
+    payload.callable_fn_ptr(ROC_HOST, @ptrCast(ret), @ptrCast(arg), f.? + abi.roc_erased_callable_capture_offset, null, &ret_desc);
+}
+
+/// A small (inline) empty string.
+const EMPTY_STR = RocStr.empty();
+
+// ---------------------------------------------------------------------------
+// The engine with its native parameters
+// ---------------------------------------------------------------------------
+
+var BUF: ops.Buf = .{};
+
+fn bstr(v: []const u8) ops.Str {
+    return BUF.str(gpa, v) catch oom();
+}
+fn emit(code: u32, n: [4]u32, s1: ops.Str, s2: ops.Str) void {
+    BUF.push(gpa, code, n, s1, s2) catch oom();
+}
+
+const Native = struct {
+    pub const RocStr = abi.RocStr;
+    pub const Callable = abi.RocErasedCallable;
+    pub const EnvList = abi.RocListWith(u64, false);
+    pub const KeyList = abi.RocList(abi.RocStr);
+    pub const BoolList = abi.RocListWith(bool, false);
+    pub const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
+    pub const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
+    pub const RocTemplate = abi.Template;
+    pub const Op = abi.TemplateOps;
+    pub const Model = abi.RocBox;
+    pub const no_model: abi.RocBox = null;
+    pub const no_ev = abi.RocStr.empty();
+    /// A var, set by `shp_engine_init` (the engine reads it as `H.roc_host`).
+    pub var roc_host: *abi.RocHost = undefined;
+    pub const gpa = std.heap.c_allocator;
+
+    /// The web's output: the DOM a template makes is the browser's (2.4).
+    pub const output = compile.Output.html;
+    pub const gates = true;
+    pub const debug = true;
+    /// The check is a runtime flag (`shp_engine_init`, flag 1).
+    pub const check_default = false;
+    pub const style_groups = true;
+    /// The template HTML starts with every boolean attribute false, as on the web.
+    pub const mount_writes_false = false;
+    pub const empty_str = &EMPTY_STR;
+    pub const hint_quiet = ".quiet(), on_at, on_input_at, on_click_at or on_select";
+    pub const hint_shape = ".keeps_items(), on_shape or on_click_shape";
+    pub const hint_gate = "each or focus";
+
+    pub inline fn box(m: abi.RocBox) abi.RocBox {
+        return m;
+    }
+    pub inline fn increfModel(m: abi.RocBox) void {
+        abi.increfBox(m, 1);
+    }
+    pub inline fn slice(s: *const abi.RocStr) []const u8 {
+        return s.asSlice();
+    }
+    pub fn strOf(s: *const abi.RocStr) []const u8 {
+        return s.asSlice();
+    }
+    pub fn rocStr(key: []const u8) abi.RocStr {
+        return str(key);
+    }
+    pub fn dropStr(s: abi.RocStr) void {
+        s.decref(ROC_HOST);
+    }
+    pub fn dropKeys(ks: abi.RocList(abi.RocStr)) void {
+        abi.decrefListOfStr(ks, ROC_HOST);
+    }
+    pub const callErased = file.callErased;
+    pub fn oom() noreturn {
+        fatal("engine: out of memory");
+    }
+    pub fn fail(comptime msg: []const u8) noreturn {
+        fatal(msg);
+    }
+
+    pub fn lowered(t: abi.Template) void {
+        LOWERED.append(std.heap.c_allocator, t) catch file.oom();
+    }
+
+    pub fn sendTemplate(ti: u32, t: *const E.Tmpl) void {
+        emit(ops.TEMPLATE, .{ ti, t.nrefs, 0, 0 }, bstr(t.html), BUF.words(std.heap.c_allocator, t.refs) catch file.oom());
+    }
+    pub fn clone(ti: u32, base: u32, before: u32) void {
+        emit(ops.CLONE, .{ ti, base, before, 0 }, .{}, .{});
+    }
+    pub fn writeHole(node: u32, h: *const E.Hole, value: []const u8, flag: bool) void {
+        switch (h.kind) {
+            HOLE_TEXT => emit(ops.TEXT, .{ node, 0, 0, 0 }, .{}, bstr(value)),
+            HOLE_ATTR, HOLE_PROP => emit(if (h.kind == HOLE_ATTR) ops.ATTR else ops.PROP, .{ node, 0, 0, 0 }, bstr(h.name.asSlice()), bstr(value)),
+            else => emit(ops.BOOL, .{ node, @intFromBool(flag), 0, 0 }, bstr(h.name.asSlice()), .{}),
+        }
+    }
+    pub fn writeStyle(i: u32, ref: u32, value: *const std.ArrayList(u8)) void {
+        emit(ops.ATTR, .{ E.blk(i).base + ref, 0, 0, 0 }, bstr("style"), bstr(value.items));
+    }
+    pub fn on(i: u32, hd: *const E.Compiler.Handler, k: u32) void {
+        emit(ops.ON, .{ E.blk(i).base + hd.ref, E.handleOf(i), k, 0 }, bstr(hd.event.asSlice()), .{});
+    }
+    pub fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {
+        emit(ops.SUB, .{ E.handleOf(i), k, 0, 0 }, bstr(sb.kind.asSlice()), bstr(sb.arg.asSlice()));
+    }
+    pub fn unsub(i: u32, k: u32) void {
+        emit(ops.UNSUB, .{ E.handleOf(i), k, 0, 0 }, .{}, .{});
+    }
+    pub fn move(id: u32, before: u32) void {
+        emit(ops.MOVE, .{ E.firstNode(id), E.lastNode(id), before, 0 }, .{}, .{});
+    }
+    pub fn remove(i: u32) void {
+        emit(ops.REMOVE, .{ E.firstNode(i), E.lastNode(i), 0, 0 }, .{}, .{});
+    }
+
+    /// The host first (it cancels the block's tasks, R7), while the block and its
+    /// parents are intact. The host may call only the read entries here.
+    pub fn onFree(i: u32) void {
+        IN_ON_FREE = true;
+        defer IN_ON_FREE = false;
+        shp_host_on_free(E.handleOf(i));
+    }
+    pub fn onWriteFrom(_: u32) void {}
+    pub fn gateReady() bool {
+        return GATE_OK;
+    }
+    pub fn increfBefore() void {
+        abi.increfBox(BEFORE orelse fatal("engine: a gate without the model before the write"), 1);
+    }
+    pub fn beforeModel() abi.RocBox {
+        return BEFORE;
+    }
+    pub fn actStart(_: u32, _: u8) void {}
+    pub fn actEnd(_: void) void {}
+    pub fn refreshed() void {}
+    pub fn checked() void {
+        GATE_OK = false;
+    }
+};
+
+const file = @This();
+const E = shared.Engine(Native);
+const blk = E.blk;
+const liveBlock = E.liveBlock;
+
+/// Every lowered template (the root and each switch branch), dropped at the end.
+var LOWERED: std.ArrayList(RocTemplate) = .empty;
+
+// ---------------------------------------------------------------------------
+// The model before a write (the gates), as the DVUI engine keeps it
+// ---------------------------------------------------------------------------
+
+var BEFORE: abi.RocBox = null;
+var GATE_OK: bool = false;
+
+fn keepBefore(gate: bool) bool {
+    if (BEFORE != null) return false;
+    if (!(gate and E.HAS_GATE)) return false;
+    abi.increfBox(E.MODEL, 1);
+    BEFORE = E.MODEL;
+    return true;
+}
+
+fn dropBefore() void {
+    const b = BEFORE orelse return;
+    BEFORE = null;
+    abi.roc_drop_model(b);
+}
+
+// ---------------------------------------------------------------------------
+// Reentrancy (2.5)
+// ---------------------------------------------------------------------------
+
+var IN_ENGINE = false;
+var IN_ON_FREE = false;
+
+fn enter(comptime what: []const u8) void {
+    if (!INIT) fatal("engine: " ++ what ++ " before shp_engine_init");
+    if (IN_ENGINE) fatal("engine: " ++ what ++ " called while the engine runs (not reentrant)");
+    IN_ENGINE = true;
+}
+fn leave() void {
+    IN_ENGINE = false;
+}
+
+// ---------------------------------------------------------------------------
+// The C surface (2.3)
+// ---------------------------------------------------------------------------
+
+/// Flag bits of `shp_engine_init`.
+pub const FLAG_CHECK: u32 = 1;
+
+/// Take the host's `RocHost` and the flags (bit 0: the debug convention check).
+export fn shp_engine_init(roc_host: *abi.RocHost, flags: u32) void {
+    if (INIT) fatal("engine: shp_engine_init twice");
+    ROC_HOST = roc_host;
+    Native.roc_host = roc_host;
+    E.CHECK = flags & FLAG_CHECK != 0;
+    INIT = true;
+}
+
+/// `roc_init` with the flags, `roc_view`, compile, mount the root block before the end
+/// of the root. Ops go to the buffer.
+export fn shp_engine_start(flags_ptr: [*]const u8, flags_len: usize) void {
+    enter("shp_engine_start");
+    defer leave();
+    E.DBG_EVENT = "init";
+    E.MODEL = abi.roc_init(str(flags_ptr[0..flags_len]));
+    const root = E.addTemplates(abi.roc_view());
+    E.EPOCH = 1;
+    E.STAT_CALLS = 0;
+    _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+}
+
+/// Run handler `hi` of block handle `bh` with the event data. 1 when it ran (ops may
+/// be in the buffer), 0 when the block is gone (the event is dropped).
+export fn shp_engine_dispatch(bh: u32, hi: u32, data_ptr: [*]const u8, data_len: usize) u32 {
+    enter("shp_engine_dispatch");
+    defer leave();
+    return @intFromBool(runAct(bh, hi, data_ptr[0..data_len], false));
+}
+
+/// Run subscription `si` of block handle `bh` (a timer tick, a key, a task node's start).
+export fn shp_engine_fire(bh: u32, si: u32, data_ptr: [*]const u8, data_len: usize) u32 {
+    enter("shp_engine_fire");
+    defer leave();
+    return @intFromBool(runAct(bh, si, data_ptr[0..data_len], true));
+}
+
+fn runAct(bh: u32, n: u32, ev: []const u8, sub: bool) bool {
+    const i = liveBlock(bh) orelse return false;
+    const t = E.tmpl(blk(i).tmpl);
+    if (n >= (if (sub) t.subs.len else t.handlers.len)) fatal("engine: no such handler");
+    const mode: u8 = if (sub) 0 else t.handlers[n].mode;
+    const full = mode & (compile.MODE_QUIET | compile.MODE_SHAPE) == 0;
+    GATE_OK = keepBefore(full) and full and E.HAS_GATE;
+    defer dropBefore();
+    E.runActs(i, n, str(ev), sub);
+    return true;
+}
+
+/// On a task's fiber: call the task's write box `f` (borrowed) with the model (one
+/// more reference, so a crash leaves the engine's model whole, R14) and the env of
+/// block `bh`. False (nothing called) when the block is gone. Not a mutating entry:
+/// it runs while the main stack is outside the engine (the scheduler's turn).
+export fn shp_engine_write_compute(bh: u32, f: Callable, out: *abi.RocBox) bool {
+    if (IN_ENGINE) fatal("engine: shp_engine_write_compute while the engine runs");
+    _ = liveBlock(bh) orelse return false;
+    var arg = WriteArg{ .env = envList(bh), .model = E.MODEL };
+    abi.increfBox(E.MODEL, 1);
+    out.* = null;
+    callErased(f, @ptrCast(out), &arg);
+    return true;
+}
+
+/// On the main stack, right after `shp_engine_write_compute`: `out` (owned) becomes
+/// the model, then a refresh as after a handler (ops to the buffer). False when the
+/// block went in between (`out` is dropped).
+export fn shp_engine_write_commit(bh: u32, out: abi.RocBox) bool {
+    enter("shp_engine_write_commit");
+    defer leave();
+    const i = liveBlock(bh) orelse {
+        abi.roc_drop_model(out);
+        return false;
+    };
+    const old = E.MODEL;
+    if (E.HAS_GATE and BEFORE == null) {
+        BEFORE = old;
+        GATE_OK = true;
+    } else abi.roc_drop_model(old);
+    defer dropBefore();
+    E.MODEL = out;
+    E.DBG_EVENT = "task write";
+    E.writeFrom(i);
+    E.refreshAll(.full);
+    return true;
+}
+
+/// The model now, with one more reference for the caller (`Host.model!`). A read
+/// entry: allowed from `shp_host_on_free`.
+export fn shp_engine_model(bh: u32) abi.RocBox {
+    _ = bh;
+    abi.increfBox(E.MODEL, 1);
+    return E.MODEL;
+}
+
+/// The env of block `bh` (item indexes, root first), owned by the caller
+/// (`Host.env!`). Empty when the block is gone. A read entry.
+export fn shp_engine_env(bh: u32) EnvList {
+    return envList(bh);
+}
+
+fn envList(bh: u32) EnvList {
+    const i = liveBlock(bh) orelse return EnvList.empty();
+    var buf: [64]u64 = undefined;
+    var n: usize = 0;
+    var at = i;
+    while (at != NONE) : (at = blk(at).parent) {
+        if (blk(at).kind == .item) {
+            if (n == buf.len) fatal("engine: env deeper than 64 items");
+            buf[n] = blk(at).index;
+            n += 1;
+        }
+    }
+    if (n == 0) return EnvList.empty();
+    std.mem.reverse(u64, buf[0..n]);
+    return EnvList.fromSlice(buf[0..n], ROC_HOST);
+}
+
+/// Block handle `bh` is still mounted (stale replies, stale events).
+export fn shp_engine_live(bh: u32) bool {
+    return liveBlock(bh) != null;
+}
+
+/// Bumped by every refresh (`when!` wakeups, R10).
+export fn shp_engine_epoch() u32 {
+    return E.EPOCH;
+}
+
+/// Mounted blocks.
+export fn shp_engine_live_blocks() u32 {
+    return E.LIVE;
+}
+
+/// The op buffer: `len` records. Valid until `shp_engine_ops_clear` or the next
+/// mutating entry.
+export fn shp_engine_ops(len: *usize) [*]const ops.Op {
+    len.* = BUF.ops.items.len;
+    return BUF.ops.items.ptr;
+}
+
+/// The byte arena the ops' strings point into (offsets).
+export fn shp_engine_arena(len: *usize) [*]const u8 {
+    len.* = BUF.arena.items.len;
+    return BUF.arena.items.ptr;
+}
+
+export fn shp_engine_ops_clear() void {
+    if (IN_ENGINE) fatal("engine: shp_engine_ops_clear while the engine runs");
+    BUF.clear();
+}
+
+/// The static render of the model (`View.render`), for the render law. The caller
+/// owns the result.
+export fn shp_engine_render() RocStr {
+    enter("shp_engine_render");
+    defer leave();
+    abi.increfBox(E.MODEL, 1);
+    return abi.roc_render(E.MODEL);
+}
+
+/// The broken promises the convention check reported since the last call (lines),
+/// valid until the next mutating entry; `len` 0 when none. Also clears them.
+export fn shp_engine_check_report(len: *usize) [*]const u8 {
+    if (IN_ENGINE) fatal("engine: shp_engine_check_report while the engine runs");
+    REPORT_OUT.clearRetainingCapacity();
+    REPORT_OUT.appendSlice(gpa, E.REPORT.items) catch oom();
+    E.REPORT.clearRetainingCapacity();
+    len.* = REPORT_OUT.items.len;
+    return REPORT_OUT.items.ptr;
+}
+var REPORT_OUT: std.ArrayList(u8) = .empty;
+
+/// Unmount everything and drop every Roc value the engine holds (the model, the env
+/// list, the lowered templates), so no Roc allocation of the engine is live after it.
+export fn shp_engine_deinit() void {
+    enter("shp_engine_deinit");
+    defer leave();
+    if (E.BLOCKS.items.len > 0 and blk(0).live) E.removeBlock(0);
+    dropBefore();
+    if (E.MODEL != null) abi.roc_drop_model(E.MODEL);
+    E.MODEL = null;
+    if (E.ENV_LIST.elements_ptr != null) E.ENV_LIST.decref(ROC_HOST);
+    E.ENV_LIST = EnvList.empty();
+    E.ENV_OK = false;
+    for (E.TMPLS.items) |*info| {
+        info.t.deinit(gpa);
+        gpa.destroy(info.t);
+        info.free.deinit(gpa);
+    }
+    E.TMPLS.deinit(gpa);
+    for (LOWERED.items) |t| t.decref(ROC_HOST);
+    LOWERED.deinit(gpa);
+    for (E.SWITCH.items) |e| gpa.free(e.key);
+    E.SWITCH.deinit(gpa);
+    E.BLOCKS.deinit(gpa);
+    E.FREE_BLOCKS.deinit(gpa);
+    E.ENV.deinit(gpa);
+    E.STEPS.deinit(gpa);
+    E.STEP_BYTES.deinit(gpa);
+    E.SEL_OLD.deinit(gpa);
+    E.REPORT.deinit(gpa);
+    REPORT_OUT.deinit(gpa);
+    BUF.deinit(gpa);
+}
+
+test {
+    _ = ops;
+}

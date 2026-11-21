@@ -1,0 +1,28 @@
+# The desktop platform's host (docs/gpu/blitz-design.md): Rust, with the Zig engine
+# (`hostlib/engine` + `../engine`) built by build.rs with the repo's pinned Zig and
+# bundled into the static library. `scripts/desktop.sh host` builds it and places
+# `libhost.a` in `../targets/x64glibc/` for `roc build`.
+#
+# Milestone M0: no dependencies yet (Blitz, winit, corosensei come with M1 and M2).
+[package]
+name = "shp-desktop-host"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+build = "build.rs"
+
+[lib]
+name = "host"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+
+# No unwinding ever crosses Zig, Roc or a fiber switch (2.6).
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+debug = false
