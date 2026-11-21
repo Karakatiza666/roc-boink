@@ -1,0 +1,157 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 22:00:00 +0400
+Subject: [PATCH] Count the nodes a resolve visits (feature resolve-stats)
+
+A resolve after a small change should cost about as much as the change,
+not as much as the document, but there was no way to check that other
+than timing it. With the new `resolve-stats` feature,
+`BaseDocument::resolve_stats()` returns how many nodes the last resolve
+visited in box construction (`resolve_layout_children`), how many it
+laid out (layout cache misses in `RunMode::PerformLayout`) and how many
+it rounded. Tests can bound these counts, which, unlike times, do not
+depend on the machine.
+---
+ packages/blitz-dom/Cargo.toml        |  3 +++
+ packages/blitz-dom/src/document.rs   | 25 +++++++++++++++++++++++++
+ packages/blitz-dom/src/layout/mod.rs |  8 ++++++++
+ packages/blitz-dom/src/lib.rs        |  2 ++
+ packages/blitz-dom/src/resolve.rs    |  8 ++++++++
+ 5 files changed, 46 insertions(+)
+
+diff --git a/packages/blitz-dom/Cargo.toml b/packages/blitz-dom/Cargo.toml
+index 07e3d3d9..e3a50bfa 100644
+--- a/packages/blitz-dom/Cargo.toml
++++ b/packages/blitz-dom/Cargo.toml
+@@ -42,6 +42,9 @@ file-input = []
+ scrollbars = []
+ parallel-construct = []
+ log-phase-times = ["debug_timer/enable"]
++# Count the nodes each `resolve` visits in construction, layout and rounding
++# (`BaseDocument::resolve_stats`), for tests of incremental resolves
++resolve-stats = []
+ # Report DOM mutations to a `DevtoolsProvider` (e.g. for a remote inspector)
+ devtools = []
+ 
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 309e14a9..a400a8db 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -194,6 +194,19 @@ pub enum DocumentEvent {
+     },
+ }
+ 
++/// How many nodes a [`BaseDocument::resolve`] visited in the phases whose cost should follow
++/// the size of the change rather than the size of the document (feature `resolve-stats`).
++#[cfg(feature = "resolve-stats")]
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct ResolveStats {
++    /// Nodes visited by box construction (`resolve_layout_children`).
++    pub construct_visits: u32,
++    /// Nodes whose layout algorithm ran in `RunMode::PerformLayout` (layout cache misses).
++    pub laid_out: u32,
++    /// Nodes whose layout was rounded into their final layout.
++    pub rounded: u32,
++}
++
+ pub struct BaseDocument {
+     /// ID of the document
+     id: usize,
+@@ -219,6 +232,9 @@ pub struct BaseDocument {
+     /// every node is treated as damaged on every `resolve`, so the same damage
+     /// pipeline reconstructs and relays out the whole tree.
+     pub(crate) incremental_layout: bool,
++    /// The node counts of the last `resolve` (see [`ResolveStats`]).
++    #[cfg(feature = "resolve-stats")]
++    pub(crate) resolve_stats: ResolveStats,
+     /// How deeply this document is nested within other documents
+     /// (0 for a root document). Used to limit `<iframe>` nesting depth.
+     pub(crate) subdocument_depth: usize,
+@@ -486,6 +502,8 @@ impl BaseDocument {
+             flags: DocumentFlags::empty(),
+             style_threading: config.style_threading,
+             incremental_layout: config.incremental.unwrap_or(true),
++            #[cfg(feature = "resolve-stats")]
++            resolve_stats: ResolveStats::default(),
+             subdocument_depth: config.subdocument_depth,
+             devtool_settings: DevtoolSettings::default(),
+             url: base_url,
+@@ -2269,6 +2287,13 @@ impl BaseDocument {
+         self.incremental_layout = enabled;
+     }
+ 
++    /// How many nodes the last [`Self::resolve`] visited in box construction, layout and
++    /// rounding (feature `resolve-stats`).
++    #[cfg(feature = "resolve-stats")]
++    pub fn resolve_stats(&self) -> ResolveStats {
++        self.resolve_stats
++    }
++
+     pub fn devtools(&self) -> &DevtoolSettings {
+         &self.devtool_settings
+     }
+diff --git a/packages/blitz-dom/src/layout/mod.rs b/packages/blitz-dom/src/layout/mod.rs
+index d8d06839..c3cce191 100644
+--- a/packages/blitz-dom/src/layout/mod.rs
++++ b/packages/blitz-dom/src/layout/mod.rs
+@@ -199,6 +199,10 @@ impl LayoutPassState<'_> {
+         let mut output = self.dispatch_child_layout(node_id, inputs, block_ctx);
+         if inputs.run_mode == RunMode::PerformLayout {
+             compute_oof_layout(self, node_id, &mut output);
++            #[cfg(feature = "resolve-stats")]
++            {
++                self.resolve_stats.laid_out += 1;
++            }
+         }
+         output
+     }
+@@ -857,6 +861,10 @@ impl RoundTree for LayoutPassState<'_> {
+     }
+ 
+     fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
++        #[cfg(feature = "resolve-stats")]
++        {
++            self.resolve_stats.rounded += 1;
++        }
+         *self.node_from_id_mut(node_id).final_layout_mut() = *layout;
+         self.clamp_node_scroll_offset(dom_node_id(node_id));
+     }
+diff --git a/packages/blitz-dom/src/lib.rs b/packages/blitz-dom/src/lib.rs
+index 0bfd1032..96005319 100644
+--- a/packages/blitz-dom/src/lib.rs
++++ b/packages/blitz-dom/src/lib.rs
+@@ -95,6 +95,8 @@ pub use blitz_traits::node_id::NodeId;
+ // `Node::final_layout`)
+ pub use config::{DocumentConfig, StyleThreading};
+ pub use document::{BaseDocument, BoundingRect, DocGuard, DocGuardMut, Document, PlainDocument};
++#[cfg(feature = "resolve-stats")]
++pub use document::ResolveStats;
+ pub use markup5ever::{
+     LocalName, Namespace, NamespaceStaticSet, Prefix, PrefixStaticSet, QualName, local_name,
+     namespace_prefix, namespace_url, ns,
+diff --git a/packages/blitz-dom/src/resolve.rs b/packages/blitz-dom/src/resolve.rs
+index 959c4855..4b8d7ad3 100644
+--- a/packages/blitz-dom/src/resolve.rs
++++ b/packages/blitz-dom/src/resolve.rs
+@@ -70,6 +70,10 @@ impl BaseDocument {
+ 
+         let root_node_id = self.root_element().id;
+         debug_timer!(timer, feature = "log-phase-times");
++        #[cfg(feature = "resolve-stats")]
++        {
++            self.resolve_stats = Default::default();
++        }
+ 
+         // Apply any device changes (viewport resize, zoom, color-scheme, etc)
+         // accumulated since the last resolve as a single device rebuild.
+@@ -261,6 +265,10 @@ impl BaseDocument {
+             if doc.nodes.get(node_id).is_none() {
+                 return;
+             }
++            #[cfg(feature = "resolve-stats")]
++            {
++                doc.resolve_stats.construct_visits += 1;
++            }
+ 
+             let mut damage = doc.nodes[node_id].damage().unwrap_or(ALL_DAMAGE);
+             let _flags = doc.nodes[node_id].flags;

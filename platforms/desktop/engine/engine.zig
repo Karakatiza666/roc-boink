@@ -52,7 +52,41 @@ const NONE = compile.NONE;
 const HOLE_TEXT = compile.HOLE_TEXT;
 const HOLE_ATTR = compile.HOLE_ATTR;
 const HOLE_PROP = compile.HOLE_PROP;
-const gpa = std.heap.c_allocator;
+const gpa = counting;
+
+// ---------------------------------------------------------------------------
+// The engine's heap: glibc's malloc (`c_allocator`), counted (E8's test: the engine's
+// bytes stay flat over thousands of switch keys; `shp_engine_stats`)
+// ---------------------------------------------------------------------------
+
+/// Bytes the engine holds (its templates, blocks, switch entries, op buffer).
+var HEAP_LIVE: usize = 0;
+const counting: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{
+    .alloc = cAlloc,
+    .resize = cResize,
+    .remap = cRemap,
+    .free = cFree,
+} };
+const C = std.heap.c_allocator;
+fn cAlloc(_: *anyopaque, len: usize, a: std.mem.Alignment, ra: usize) ?[*]u8 {
+    const p = C.vtable.alloc(C.ptr, len, a, ra) orelse return null;
+    HEAP_LIVE += len;
+    return p;
+}
+fn cResize(_: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) bool {
+    if (!C.vtable.resize(C.ptr, m, a, n, ra)) return false;
+    HEAP_LIVE = HEAP_LIVE - m.len + n;
+    return true;
+}
+fn cRemap(_: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) ?[*]u8 {
+    const p = C.vtable.remap(C.ptr, m, a, n, ra) orelse return null;
+    HEAP_LIVE = HEAP_LIVE - m.len + n;
+    return p;
+}
+fn cFree(_: *anyopaque, m: []u8, a: std.mem.Alignment, ra: usize) void {
+    HEAP_LIVE -= m.len;
+    C.vtable.free(C.ptr, m, a, ra);
+}
 
 // ---------------------------------------------------------------------------
 // The Rust side
@@ -124,7 +158,7 @@ const Native = struct {
     pub const no_ev = abi.RocStr.empty();
     /// A var, set by `shp_engine_init` (the engine reads it as `H.roc_host`).
     pub var roc_host: *abi.RocHost = undefined;
-    pub const gpa = std.heap.c_allocator;
+    pub const gpa = counting;
 
     /// The web's output: the DOM a template makes is the browser's (2.4).
     pub const output = compile.Output.html;
@@ -170,11 +204,25 @@ const Native = struct {
     }
 
     pub fn lowered(t: abi.Template) void {
-        LOWERED.append(std.heap.c_allocator, t) catch file.oom();
+        LOWERED.append(counting, t) catch file.oom();
+    }
+    /// The engine freed a switch branch no block used (E8): its templates are gone, so
+    /// its Roc op list (the names they pointed into) goes too, not at exit. No `opsGen`:
+    /// the engine frees at once, which is safe here because `emit` copies every string
+    /// (the HTML of TEMPLATE, hole and event names) into the op buffer's arena.
+    pub fn dropLowered(t: abi.Template) void {
+        for (LOWERED.items, 0..) |x, k| {
+            if (x.ops.elements_ptr == t.ops.elements_ptr and x.gates.elements_ptr == t.gates.elements_ptr) {
+                _ = LOWERED.swapRemove(k);
+                t.decref(ROC_HOST);
+                return;
+            }
+        }
+        fatal("engine: dropLowered of an op list that is not kept");
     }
 
     pub fn sendTemplate(ti: u32, t: *const E.Tmpl) void {
-        emit(ops.TEMPLATE, .{ ti, t.nrefs, 0, 0 }, bstr(t.html), BUF.words(std.heap.c_allocator, t.refs) catch file.oom());
+        emit(ops.TEMPLATE, .{ ti, t.nrefs, 0, 0 }, bstr(t.html), BUF.words(counting, t.refs) catch file.oom());
     }
     pub fn clone(ti: u32, base: u32, before: u32) void {
         emit(ops.CLONE, .{ ti, base, before, 0 }, .{}, .{});
@@ -493,6 +541,13 @@ export fn shp_engine_live_blocks() u32 {
     return E.LIVE;
 }
 
+/// The switch template cache's counters (E8) and the engine's heap: live templates,
+/// compiles of switch branches, entries looked at by switch lookups, entries no block
+/// uses, bytes the engine holds.
+export fn shp_engine_stats(out: *[5]u64) void {
+    out.* = .{ E.LIVE_TMPLS, E.STAT_COMPILES, E.STAT_PROBES, E.N_UNUSED, HEAP_LIVE };
+}
+
 /// The op buffer: `len` records. Valid until `shp_engine_ops_clear` or the next
 /// mutating entry.
 export fn shp_engine_ops(len: *usize) [*]const ops.Op {
@@ -552,16 +607,11 @@ export fn shp_engine_deinit() void {
     if (E.ENV_LIST.elements_ptr != null) E.ENV_LIST.decref(ROC_HOST);
     E.ENV_LIST = EnvList.empty();
     E.ENV_OK = false;
-    for (E.TMPLS.items) |*info| {
-        info.t.deinit(gpa);
-        gpa.destroy(info.t);
-        info.free.deinit(gpa);
-    }
-    E.TMPLS.deinit(gpa);
+    // Every template not freed yet, the switch entries with their keys and template lists,
+    // the free lists and the hash buckets (the shared engine, E8). The Roc op lists are ours.
+    E.freeAllTemplates();
     for (LOWERED.items) |t| t.decref(ROC_HOST);
     LOWERED.deinit(gpa);
-    for (E.SWITCH.items) |e| gpa.free(e.key);
-    E.SWITCH.deinit(gpa);
     E.BLOCKS.deinit(gpa);
     E.FREE_BLOCKS.deinit(gpa);
     E.ENV.deinit(gpa);

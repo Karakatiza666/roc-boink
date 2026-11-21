@@ -888,7 +888,7 @@ The cost of one update:
 |---|---|
 | Virtual DOM (Joy) | The whole view: build the tree and diff it |
 | This design today | The holes of the dirty scopes (by write origin and mode, 4.6), one keys call for each list it refreshes, derived values computed again in each hole that uses them |
-| This design after the planned steps | The holes whose read paths meet the write set, each derived value computed again once when one of its inputs is written, one keys call for each list it refreshes. Desktop: plus a resolve of all mounted nodes |
+| This design after the planned steps | The holes whose read paths meet the write set, each derived value computed again once when one of its inputs is written, one keys call for each list it refreshes. Desktop: plus a resolve of the changed elements and of the children of each element on their path (D1, perf pass) |
 | Solid, Svelte 5 | The signals written and the effects that depend on them |
 
 The design is the compiled-template family (Svelte, Solid templates, ivi), made fit for one immutable model by writes in place (4.8). After the planned steps it is close to Svelte 5 for root writes; the rows below are where it is not.
@@ -913,10 +913,10 @@ The design is the compiled-template family (Svelte, Solid templates, ivi), made 
 
 | # | Limit | Cost, example | Note |
 |---|---|---|---|
-| D1 | The resolve after a change costs as much as the mounted document, not as much as the change | `resolve` (Stylo restyle, Taffy layout, Parley text) walks the document: about 0.3 ms at 1k rows, 14 to 17 ms at 10k rows, also when nothing changed [measured, `docs/gpu/blitz-design.md` 8.4]. Culling limits the rows an `each_window` mounts, but one typed character still resolves every mounted node | Fix upstream: an incremental resolve in Blitz |
-| D2 | Culling covers only `each_window` lists, with a fixed row height first | A large DOM that is not such a list (a long document, a wide table, a tree, nested lists, a large `switch` branch) is mounted and resolved in full | Measured row heights are a later step (8.4) |
+| D1 | The resolve after a change costs as much as the change's path and its siblings, not the mounted document (**fixed in the perf pass**, 2026-11-21) | Before: `resolve` walked the document (rounding and box construction visited every node): 11 to 12 ms at 10k rows with no change, 13 to 16 ms after one change [measured, `tests/desktop/perf`]. After: a resolve with no change is O(1) (under 1 µs at every size); one text, class or `style` change in a list of 10k rows 1.9 to 2.2 ms, of 2k rows 0.3 to 0.5 ms; an unculled 10k-row list's wheel step 0.16 ms (was 17.4) [measured]. What is left: one pass over the children of each element on the path (Taffy's algorithm over cached layouts, about 100 ns per child; style and damage scans; construction damage goes to every ancestor), and an insert rounds the rows it moves again (4 to 6 ms at 10k flat rows) | Blitz patches 0016 to 0018 (`platforms/desktop/patches/blitz`, upstream-first, not sent), counter test `resolve_visits_follow_the_change` and `incremental_matches_fresh` (`platforms/desktop/host/src/perf.rs`); `docs/gpu/blitz-design.md` 12, Perf pass |
+| D2 | Culling covers only `each_window` lists, with a fixed row height first | A large DOM that is not such a list (a long document, a wide table, a tree, nested lists, a large `switch` branch) is mounted in full: about 190 ms and the memory of every node at 10k rows. After D1 its unchanged off-screen parts cost nothing in a resolve; what grows with it: the per-sibling passes of D1, paint's visit of every child of a visible container (1.3 to 1.7 ms at 10k rows, culled by box), tables (a cell's content change rebuilds and lays out the table: 30 ms at 10k rows of 3 cells) and the AccessKit tree, built whole each frame while an assistive technology listens [measured, perf pass] | A content-visibility skip would help only the mount after D1 and needs size estimates Blitz lacks: not done. Measured row heights are a later step (8.4) and change the shared `Lift` code |
 | D3 | A full CSS engine for each element | Each node has Stylo computed styles, a Taffy node and Parley text layout: more memory and work for each node than a native retained toolkit [inferred] | Accepted for a DOM byte-identical to the browser's and one render law for both platforms (`docs/gpu/blitz-design.md` 2.4) |
-| D4 | Style holes are joined into one `style` attribute | A change of one property writes the whole string (`writeStyle`, `platforms/desktop/engine/engine.zig:189` [source]), and Stylo parses the whole inline style again [inferred] | Small next to D1. Possible: one op for each property |
+| D4 | Style holes are joined into one `style` attribute | A change of one property writes the whole string (`writeStyle`, `platforms/desktop/engine/engine.zig:189` [source]), and Stylo parses the whole inline style again. It costs what a class change costs: 1.8 to 2.1 ms against 1.9 to 2.2 ms at 10k rows, 0.03 to 0.06 ms at 200 [measured, perf pass]: the restyle and relayout dominate, not the parse | **Accepted** (perf pass): one op per property needs the shared engine to say which style hole changed |
 | D5 | Strings are copied two times: engine to op arena, arena to `blitz-dom` | Small next to the Roc calls and the resolve [inferred] | Accepted for the op buffer's reasons (`docs/gpu/blitz-design.md` 2.4) |
 | D6 | Roc code, the op applier, `resolve` and the Vello scene build share the main thread | A slow resolve (D1) delays input and the next handler | Inherent to Blitz's single-document model |
 
@@ -925,7 +925,7 @@ The design is the compiled-template family (Svelte, Solid templates, ivi), made 
 | Order | Row | Why |
 |---|---|---|
 | 1 | E8 | Memory that grew without bound in a long session with `{#key}` or a `switch` on ids. Done |
-| 2 | D1, D2 | The only rows that miss a 60 fps frame at sizes apps reach (10k nodes) |
+| 2 | D1, D2 | The only rows that missed a 60 fps frame at sizes apps reach (10k nodes). D1 done (a change at 10k rows resolves in about 2 ms, was 13 to 16 ms); what still grows with the document is in D2 |
 | 3 | E3 | Root writes to some rows of a large list: O(n), and a list copy with gates |
 | 4 | E2 | Hand-written views and replies stay on the scope rule |
 

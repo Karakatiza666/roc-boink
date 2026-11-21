@@ -53,7 +53,16 @@ def fail(msg):
 
 
 def nodes_of(app):
-    return A.walk(app)
+    # A walk that races an update of the tree (a list box closing while it is walked) meets
+    # a child that is gone ("The application no longer exists"): walk again, a few times.
+    for k in range(10):
+        try:
+            return A.walk(app)
+        except Exception as e:  # noqa: BLE001
+            print(f"[a11y] walk {k}: {e}", flush=True)
+            if k == 9:
+                raise
+            time.sleep(0.1)
 
 
 def find(nodes, role, name=None, contains=None):

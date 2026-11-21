@@ -75,14 +75,21 @@ pub struct WinAttrs {
     pub resizable: bool,
 }
 
+/// A template's HTML parsed in a document: its top-level nodes (the prototype each CLONE
+/// copies) and the detached nodes that hold them, dropped when the id gets another template.
+struct Proto {
+    kids: Vec<NodeId>,
+    holders: Vec<NodeId>,
+}
+
 /// One window's document.
 pub struct BlitzView {
     pub doc: HtmlDocument,
     pub shell: Arc<HostShell>,
     pub body: NodeId,
     pub listeners: HashMap<NodeId, Vec<Listener>>,
-    /// Template id -> the top-level nodes of its fragment parsed in this document (detached).
-    protos: HashMap<u32, Vec<NodeId>>,
+    /// Template id -> the fragment parsed in this document (detached).
+    protos: HashMap<u32, Proto>,
     /// This window's `shp-window` element: (the window whose document holds it, node).
     pub el: Option<(usize, NodeId)>,
     /// What the element asks for.
@@ -166,6 +173,19 @@ impl BlitzView {
 
     pub fn base(&self) -> &BaseDocument {
         &self.doc
+    }
+
+    /// Template `id` was sent again: the engine freed the template that had this id and
+    /// compiled another one into it (a switch branch no block used, E8). Drop the old
+    /// prototype, so the next CLONE parses the new HTML.
+    fn forget_proto(&mut self, id: u32) {
+        let Some(p) = self.protos.remove(&id) else { return };
+        let mut m = self.doc.mutate();
+        for n in p.holders {
+            if m.doc.get_node(n).is_some() {
+                m.remove_and_drop_node_with(n, &mut |_| {});
+            }
+        }
     }
 
     /// Ops were applied since the last call.
@@ -314,7 +334,11 @@ impl Blitz {
         while i < ops.len() {
             match &ops[i] {
                 Op::Template { id, html, refs } => {
-                    self.templates.insert(*id, (html.clone(), refs.clone(), html.contains("<shp-window")));
+                    if self.templates.insert(*id, (html.clone(), refs.clone(), html.contains("<shp-window"))).is_some() {
+                        for v in self.wins.iter_mut().flatten() {
+                            v.forget_proto(*id);
+                        }
+                    }
                     i += 1;
                     continue;
                 }
@@ -396,14 +420,16 @@ impl Blitz {
                         let t = m.create_element(QualName::new(None, ns!(html), local_name!("template")), Vec::new());
                         DocumentHtmlParser::parse_inner_html_into_mutator(&mut m, t, html);
                         let mut kids: Vec<NodeId> = m.child_ids(t).to_vec();
-                        if kids.is_empty() {
-                            if let Some(c) = m.try_template_contents(t) {
+                        let mut holders = vec![t];
+                        if let Some(c) = m.try_template_contents(t) {
+                            holders.push(c);
+                            if kids.is_empty() {
                                 kids = m.child_ids(c).to_vec();
                             }
                         }
-                        protos.insert(*tmpl, kids);
+                        protos.insert(*tmpl, Proto { kids, holders });
                     }
-                    let kids = protos[tmpl].clone();
+                    let kids = protos[tmpl].kids.clone();
                     let clones: Vec<NodeId> = kids.iter().map(|&c| m.deep_clone_node(c)).collect();
                     for (r, path) in refs.iter().enumerate() {
                         let mut n = clones[path[0] as usize];
@@ -756,6 +782,29 @@ mod tests {
         assert_eq!(v.canon(), "<style>a&gt;b{color:red}</style><table><tbody><tr><td>a</td></tr></tbody></table>");
         let s = v.main().query_all("style").unwrap()[0];
         assert_eq!(v.main().text_content(s), "a>b{color:red}");
+    }
+
+    /// The engine frees an unused switch branch's template and compiles another into its id
+    /// (E8): the id is sent again, and the next clone makes the new HTML, not the old
+    /// prototype; the old prototype's nodes are dropped.
+    #[test]
+    fn template_id_sent_again() {
+        let mut v = view();
+        v.apply_all(&[
+            Op::Template { id: 0, html: "<b>old</b>".into(), refs: vec![vec![0]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+            Op::Remove { first: 0, last: 0 },
+        ]);
+        let nodes = v.main().doc.tree().len();
+        v.apply_all(&[
+            Op::Template { id: 0, html: "<i>new</i><u><!----></u>".into(), refs: vec![vec![0], vec![1], vec![1, 0]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+            Op::Text { h: 2, value: "x".into() },
+        ]);
+        assert_eq!(v.canon(), "<i>new</i><u>x</u>");
+        v.apply_all(&[Op::Remove { first: 0, last: 1 }]);
+        // The old prototype (<b>, its text, the holder) went; the new one stays.
+        assert!(v.main().doc.tree().len() <= nodes + 2, "{} nodes, {nodes} before", v.main().doc.tree().len());
     }
 
     #[test]

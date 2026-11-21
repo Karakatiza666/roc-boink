@@ -12,7 +12,11 @@ author line is a placeholder). None is upstream yet; no upstream issue or PR exi
 them (we open none: the user decides). **Upstream versions they apply to:** Blitz `main` at
 `6636442d30ebe29289ebfbb8a3bf53ddfd640a0e` (2026-11-20, `0.3.0-beta.4`). Checked there:
 `cargo check` of `blitz-dom`, `blitz-shell`, `dioxus-native-dom`, `blitz-vibey-script` with no new
-warnings (0001–0005), `cargo test -p blitz-dom` (137 passed, with all eight; with 0009 see M5 in `docs/gpu/blitz-design.md` 12), and the host's suites.
+warnings (0001–0005), `cargo test -p blitz-dom` (137 passed, with all eight; with 0009 see M5 in `docs/gpu/blitz-design.md` 12), and the host's suites. 0015–0018 (performance pass, `docs/gpu/blitz-design.md` 12 "Perf pass"):
+`cargo test -p blitz-dom --no-default-features --features svg,woff,accessibility` 130 passed and
+the same 2 failed as without them (they need system fonts), `cargo check` with `writing-mode` and
+`resolve-stats` with no new warnings, and the host's suites with `perf.rs`
+(`incremental_matches_fresh`: incremental resolves equal resolves from scratch).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
 with the series as commits), then `git format-patch --zero-commit --no-signature -o
@@ -37,6 +41,10 @@ note below. When `series` is empty, delete the `[patch]` section.
 | 0012 | `Name-elements-from-their-content-label-title-or-plac` | +79 −1, 1 file | Accessible names (accname, common cases): a button input's `value`, a form control's `<label>` (`for` or around it), the text of the name-from-content roles, else `title`, else `placeholder`; `aria-label`/`aria-labelledby` still win. accesskit_consumer names a node from labelled-by nodes only when they have the Label role, and Blitz labels with text runs, so buttons, links, options, cells were unnamed. The document node gets the Document role (the tree had two windows). | upstream names elements |
 | 0013 | `Give-text-runs-their-character-lengths` | +10 −1, 1 file | Text runs carry `character_lengths`. Without them the first AT-SPI `GetText` (any screen reader) panicked in accesskit_consumer on the adapter's thread, which aborts the app (`panic = "abort"`). Found by `tests/desktop/a11y`. | upstream fixed |
 | 0014 | `Give-text-fields-a-text-run-with-their-text-and-sele` | +33 −1, 1 file | A text input or textarea gets a text run child with the editor's text (id: the field's with bit 62 set) and the field the editor's selection, so AccessKit offers Text and EditableText (AT-SPI) for it; before, what was typed could not be read. | upstream represents editor text |
+| 0015 | `Count-the-nodes-a-resolve-visits-feature-resolve-sta` | +46, 5 files | Performance pass (D1): with the new `resolve-stats` feature, `BaseDocument::resolve_stats()` gives how many nodes the last resolve visited in box construction, laid out (layout cache misses in `PerformLayout`) and rounded. The host enables it for its counter tests (`perf.rs`: counts, not times, so CI does not depend on the machine). | upstream has resolve counters, or the host's tests time instead |
+| 0016 | `Skip-subtrees-with-no-construction-damage-in-resolve` | +13 −2, 1 file | `resolve_layout_children` recursed into every node on each resolve (1.8 ms with no change at 10,000 flex rows, 50,000 nodes). `propagate_damage_flags` stores the union of a subtree's damage on its element, so an element with no construction damage is skipped with its subtree. Anonymous boxes and the document node (which the propagation does not reach) are still visited. | upstream skips clean subtrees in construction |
+| 0017 | `Round-only-the-layout-that-changed` | +138 −3, 5 files | `taffy::round_layout` visited every box after each layout pass (10 ms with no change at 10,000 rows, as long after a change of one row). A Blitz copy of it (`layout/round.rs`, non-`writing-mode` build) skips a subtree whose root's layout did not change since its last rounding (`LayoutData::layout_changed`: set when its algorithm runs in `PerformLayout`, by `set_unrounded_layout` with a new value and by `unrounded_layout_mut`) and whose parent did not move (`LayoutData::rounded_parent_pos`). Visited boxes round exactly as Taffy's. | upstream rounds incrementally (or Taffy gets a skip hook) |
+| 0018 | `Keep-the-rounded-layout-of-subtrees-moved-by-whole-p` | +10 −3, 1 file | On top of 0017: a subtree whose parent moved by whole pixels in both axes keeps its rounded layout too (rounding commutes with an integral shift; the shifted f32 sums may differ by ulps, which only matters for an edge within an ulp of a half pixel). Inserting a 20 px row in 10,000 rows in 100 groups rounds 156 boxes instead of 15,105. A fractional shift still rounds again. | with 0017; drop alone if upstream wants bit-exact rounding of shifted subtrees |
 
 Not patched (see `docs/gpu/blitz-design.md` 12, M3):
 
@@ -54,5 +62,15 @@ Not patched (see `docs/gpu/blitz-design.md` 12, M3):
   translate(-50%, -50%)` dialog paints centred, but hit testing finds its buttons elsewhere (a
   click on the painted OK button hit the backdrop). Not investigated further; `packages/ui`
   centres the dialog by its width (`--ui-dialog-width`) instead.
+- **Resolve costs left after 0016–0018** (performance pass): a change still costs one pass over
+  the children of every element on its path (Taffy's block, flex or grid algorithm over their
+  cached layouts, the style traversal, damage propagation, construction, transforms, the paint
+  tree): about 2 ms for a change in a list of 10,000 siblings. Construction damage
+  (`CONSTRUCT_BOX`) propagates to every ancestor (`propagate_damage_flags` forwards all bits), so
+  each ancestor collects its layout children again, and one with anonymous blocks (inline content
+  beside blocks) deallocates and rebuilds them, with their inline layouts. A table cell's content
+  change rebuilds and lays out the whole table (30 ms at 10,000 rows of 3 cells). The
+  `writing-mode` build rounds every box (`physicalise_and_round_layout`; 0017 does the default
+  build). Each is a larger upstream change than these patches.
 - **Clicks on disabled controls**: Blitz dispatches `click` to a disabled button (it only skips the
   default action); browsers dispatch none. Our router drops them (`router.rs`); a small upstream fix.

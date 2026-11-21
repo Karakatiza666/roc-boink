@@ -12,3 +12,7 @@
 0012-Name-elements-from-their-content-label-title-or-plac.patch
 0013-Give-text-runs-their-character-lengths.patch
 0014-Give-text-fields-a-text-run-with-their-text-and-sele.patch
+0015-Count-the-nodes-a-resolve-visits-feature-resolve-sta.patch
+0016-Skip-subtrees-with-no-construction-damage-in-resolve.patch
+0017-Round-only-the-layout-that-changed.patch
+0018-Keep-the-rounded-layout-of-subtrees-moved-by-whole-p.patch

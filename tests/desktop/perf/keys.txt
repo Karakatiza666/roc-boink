@@ -1,0 +1,37 @@
+# Performance pass, E8 on the desktop (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.1; the web's
+# test is tests/e2e/keys_test.roc): examples/desktop/switch_keys.roc, a `View.remount`
+# part and a `View.switch` on a counter. 3000 new keys must not grow the live templates,
+# the engine's heap or the live Roc allocations: the remount keeps one template, the switch
+# frees the branches no block uses past 16, with their Roc op lists (the adapter's
+# `dropLowered`; without it each freed branch keeps its op list until exit). Then each of
+# 2000 rows has a switch on its own value, and a shift gives each row the value of the next: 2000 lookups
+# that find a cached branch (a few entries looked at for each), one new compile. The
+# render law holds after every step.
+#
+# The engine frees everything at exit (`freeAllTemplates` and the adapter's own lists).
+exit-heap 0
+# A new key remounts the part: the input loses its text. The switch shows the key.
+type #in "x"
+expect value #in "x"
+click #bump
+expect value #in ""
+expect text #k "1"
+expect text #s "1"
+# Warm up (the unused branches the engine keeps, the buffers), then 3000 keys.
+repeat 300 click #bump
+mark warm
+repeat 1000 click #bump
+repeat 1000 click #bump
+repeat 1000 click #bump
+expect text #s "3301"
+expect delta warm tmpls 0 0
+expect delta warm roc -64 64
+expect delta warm heap -32768 32768
+# 2000 rows, each with a switch on its value; a shift: 2000 lookups, one compile.
+click #rows
+expect count "#list i" 2000
+mark rows
+click #shift
+expect text "#list li:last-child i" "2000"
+expect delta rows compiles 1 1
+expect delta rows probes 0 8000

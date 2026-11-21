@@ -25,6 +25,7 @@ unsafe extern "C" {
     fn shp_engine_live(handle: u32) -> bool;
     fn shp_engine_epoch() -> u32;
     fn shp_engine_live_blocks() -> u32;
+    fn shp_engine_stats(out: *mut [u64; 5]);
     fn shp_engine_act(block: *mut u32, sub: *mut u32, index: *mut u32, ev_len: *mut usize) -> *const u8;
     fn shp_engine_anchor(block: u32) -> u32;
     fn shp_engine_first_node(block: u32) -> u32;
@@ -282,6 +283,27 @@ pub fn check_report() -> Vec<String> {
 
 pub fn live_blocks() -> u32 {
     unsafe { shp_engine_live_blocks() }
+}
+
+/// The engine's switch template cache and heap (E8): what `shp_engine_stats` reports.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stats {
+    /// Templates in use (the root's and the switch branches').
+    pub tmpls: u64,
+    /// Switch branches compiled.
+    pub compiles: u64,
+    /// Switch entries looked at by lookups.
+    pub probes: u64,
+    /// Switch entries no block uses (kept up to 16).
+    pub unused: u64,
+    /// Bytes the engine holds.
+    pub heap: u64,
+}
+
+pub fn stats() -> Stats {
+    let mut o = [0u64; 5];
+    unsafe { shp_engine_stats(&mut o) };
+    Stats { tmpls: o[0], compiles: o[1], probes: o[2], unused: o[3], heap: o[4] }
 }
 
 /// Bumped by every refresh (`when!` wakeups, R10).

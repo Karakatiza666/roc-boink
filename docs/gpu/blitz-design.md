@@ -23,7 +23,7 @@ Evidence labels: **[measured]** run here; **[source]** read in the named code or
 | Fibers | **corosensei**, 256 KiB stacks with a guard page, `panic = "abort"`, abandon with `force_reset` [measured in `zlink/`] (4) |
 | IO | Threads, no tokio: `ureq` 3 + `rustls` for HTTP(S), `tungstenite` + `rustls` for WebSockets, one completion queue woken through winit's `EventLoopProxy` (6) |
 | Platform API | The web platform's `Task` and `WebSocket` plus the DVUI platform's `Args`, `Clipboard`, `Desktop`, `File`, `Process`, `Timer`, and a new `Window` module (7) |
-| Large lists | `resolve` is O(children) even when nothing changed (14–17 ms at 10k rows [measured]): culling in the engine is required, and the host resolves only after changes (8.4) |
+| Large lists | `resolve` was O(children) even when nothing changed (14–17 ms at 10k rows [measured]): culling in the engine, and the host resolves only after changes (8.4). Since the perf pass (12) a resolve costs the change's path and its siblings (patches 0016–0018) |
 | Tests | Engine tests stay in Zig. The host is tested from Rust: headless `blitz-dom` rect goldens, `vello_cpu` pixel goldens with a bundled font, a scripted input driver with today's script vocabulary, AT-SPI through `atspi.py` (9) |
 
 ---
@@ -340,7 +340,7 @@ serve embedded assets), `blitz` (the umbrella), Dioxus crates.
 | IME | preedit, commit, delete-surrounding, cursor area, preedit underline: **present** | M2: headless test (`tests/desktop/m2/ime.txt`) and the manual check `tests/desktop/manual/ime.sh` (fcitx5/ibus) |
 | blitz-shell's IME enable | `set_ime_enabled` enables with **no** capabilities, so winit (Wayland `text_input`) discards every later cursor-area update ("without capability enabled") | our shell enables with the cursor-area capability and an initial area; **M3: patch 0005** for blitz-shell (not used by our host) |
 | Focus on click | a button takes the focus in the **click's** default action (browsers: on mousedown), so a submit button's `submit` comes before the field's `blur` | **M3: patch 0003** (focus on pointerdown) |
-| No-change `resolve` is O(n) | 14–17 ms at 10k rows [measured] | file upstream; host only resolves after changes |
+| No-change `resolve` is O(n) | 14–17 ms at 10k rows [measured] | host only resolves after changes; **perf pass: patches 0016–0018** (construction and rounding skip unchanged subtrees; a no-change resolve is O(1), a change costs its path's siblings, 12 Perf pass) |
 | blitz-shell's winit→Blitz converters are `pub(crate)` | ~300 lines | copy into our host; PR to make them public |
 | `open_file_dialog` is synchronous | blocks the main thread | we do not use it for `File.choose!` (6.4) |
 
@@ -587,6 +587,10 @@ window's bounds (OS-level popup windows) are out of scope for v1.
    `(len - end) * row_px`. The host reports the scroll container's offset and height with a
    subscription (`scroll` events are in Blitz), the engine moves the window, reusing blocks by key.
    Fixed row height first; measured heights later. Target: 100k items with a resolve under 2 ms.
+3. **Perf pass (12):** Blitz's construction and rounding skip unchanged subtrees (patches
+   0016–0018): a resolve with no change is O(1), and one after a change costs the elements on its
+   path and their siblings (about 2 ms among 10,000 siblings, 0.16 ms for a wheel step of an
+   unculled 10,000-row list, was 17 ms). Culling still bounds the mount and the per-sibling passes.
 
 ---
 
@@ -1307,13 +1311,160 @@ isolated from the user's session, the macOS and Windows accessibility checks
   too, so `ui m5/biglist` and `m5/biglist-focus` fail ("each keys: key "1" is at items 1 and
   16"); splitKey should require digits before the space, or Lift should use another prefix.
 
+### Perf pass (2026-11-21)
+
+Steps D1 and D2 of the scheduled performance pass (`docs/gpu/PERF-PASS.md`;
+`docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1). D1: the resolve after a change should cost about as
+much as the change, not the mounted document. D2: what is left for a large DOM that is not an
+`each_window` list.
+
+- **Where the cost was** [measured: `log-phase-times` and timers around Taffy's passes, 10,000
+  flex rows, 50,000 nodes, release build]. Not in Stylo and not in Blitz's damage pipeline: the
+  style traversal follows Stylo's dirty-descendant bits, `propagate_damage_flags`, the transform
+  pass, the paint-tree build and the damage clearing already skip clean subtrees, and Taffy's
+  layout cache hits at the root when nothing changed (5 µs). Two passes walked the whole tree on
+  every resolve: **`taffy::round_layout`** (10 ms of the 11.6 ms with no change; it visits every
+  box, and Blitz has no incremental version) and **`resolve_layout_children`** (1.8 ms; its
+  "no construction damage" branch recursed into every child anyway). A change of one row added
+  1 ms of Taffy's block algorithm over the list's 10,000 cached children. The host side needed
+  nothing: the op applier writes through `DocumentMutator`, which already marks only the nodes
+  an op touches.
+- **Patches** (`platforms/desktop/patches/blitz`, notes in its README; upstream-first, none
+  sent): **0015** `resolve-stats` (+46: `BaseDocument::resolve_stats()`, how many nodes the last
+  resolve constructed, laid out and rounded; the host enables the feature for its tests),
+  **0016** construction skips an element with no construction damage in its subtree's damage
+  union (+13 −2), **0017** a Blitz `round_layout` (`layout/round.rs`) that skips a subtree whose
+  root's layout did not change since its last rounding (`LayoutData::layout_changed`, set by a
+  layout run in `PerformLayout`, by `set_unrounded_layout` with a new value and by
+  `unrounded_layout_mut`) and whose parent did not move (`rounded_parent_pos`); visited boxes
+  round exactly as Taffy's (+138 −3), **0018** also keeps the rounding of a subtree whose parent
+  moved by whole pixels (+10 −3: a row of integral height inserted above).
+- **Tests** (`platforms/desktop/host/src/perf.rs`, run with the host's unit tests).
+  `resolve_visits_follow_the_change`: 10,000 rows in 100 groups (50,428 nodes); a resolve with no
+  change constructs at most 2 nodes and lays out and rounds none; a change of one row's text,
+  class or a row inserted visits at most 400 in each phase (measured: 210 construction visits,
+  6 or 7 laid out, 6 or 7 rounded, 156 rounded for the insert). Without 0016 and 0017 the
+  no-change resolve constructs 30,207 nodes and rounds 30,206 (fails); without 0017 it still
+  rounds 30,206; without 0018 the insert rounds 15,105 (fails). `incremental_matches_fresh`: 4
+  times 3 random runs (default; `SHP_PERF_SEEDS` more; 180 runs passed once) of 40 bursts of
+  text, class, `display: none`, `style`, insert, remove and move updates on lists, documents,
+  tables and grouped lists, half with rows of a fractional height: after each resolve every
+  element's box and every text equal those of a new document given the same ops in one batch,
+  and every 8th step the painted pixels too. It fails with a broken skip (a variant of 0016
+  that skipped the document node left inserted rows unlaid out at step 0).
+- **Benchmark.** `tests/desktop/perf/run.sh` (`perf::tests::resolve_bench`: documents built with
+  the op applier, median of 15 updates, 3 runs) and `tests/desktop/perf/biglist.sh` (`bench
+  wheel` on `examples/biglist`, 40 one-row wheel steps, 2 runs); `scripts/desktop.sh perf` runs
+  both. Resolve per update, ms, median (the spread of the medians over the runs):
+
+  | Case | Before | After |
+  |---|---|---|
+  | List 200 rows (1,023 nodes): none / text / class / style / insert | 0.05–0.07 / 0.10–0.14 / 0.11–0.16 / 0.10–0.14 / 0.12–0.17 | 0.000 / 0.04–0.06 / 0.04–0.07 / 0.03–0.06 / 0.05–0.09 |
+  | List 2,000 (10,023 nodes) | 0.46–0.55 / 0.71–0.85 / 0.71–0.86 / 0.69–0.92 / 0.71–0.91 | 0.000 / 0.29–0.46 / 0.30–0.47 / 0.26–0.39 / 0.38–0.72 |
+  | List 10,000 (50,023 nodes) | 10.6–11.8 / 12.8–13.9 / 12.9–14.5 / 14.0–16.2 / 13.0–16.1 | 0.000 / 1.9–2.2 / 1.9–2.2 / 1.8–2.1 / 4.1–6.4 |
+  | Document 10,000 paragraphs (60,024 nodes) | 0.48–0.58 / 2.4–2.9 / 2.5–2.7 / 2.7–3.0 / 2.5–2.7 | 0.000 / 2.6–4.3 / 2.8–3.1 / 2.1–2.4 / 2.7–3.1 |
+  | Table 10,000 rows of 3 cells (70,027 nodes) | 2.3–2.7 / 32–33 / 58–65 / 29–33 / 29–32 | 0.000 / 30–34 / 68–70 / 33–34 / 34–40 |
+  | biglist culled, 100k rows (63 blocks), wheel step: resolve / paint | 0.28–0.39 / 0.84–1.06 | 0.27 / 0.83–0.98 |
+  | biglist `plain` 10,000 rows mounted: resolve / paint | 17.4 / 18.7–19.1 | 0.16–0.21 / 1.3–1.7 |
+  | biglist `plain` 1,000 rows: resolve / paint | 0.41–0.43 / 1.1 | 0.02 / 0.8 |
+
+  (The machine was shared with another session's builds: the spreads are wide; the shape of the
+  numbers is the result.) `paint` of the harness includes a resolve with no change, so the
+  unculled paint fell from 19 ms to 1.5 ms with it. A no-change resolve is now O(1) at every
+  size, and an unculled 10,000-row list scrolls with a cheaper resolve (0.16 ms: the status
+  text) than the culled one (0.27 ms: it mounts and unmounts rows each step).
+- **What is left of D1.** A change costs one pass over the children of each element on its path:
+  Taffy's block, flex or grid algorithm over their cached layouts (about 100 ns per child), the
+  style traversal's and the damage passes' child scans, construction (`CONSTRUCT_BOX` goes to
+  every ancestor, so each collects its layout children again), the transform and paint-tree
+  passes. About 2 ms for a change among 10,000 siblings, 0.3 ms among 2,000. Inserting into a
+  list rounds again the following rows (their location changed) and, with a fractional row
+  height, their subtrees (4–6 ms at 10,000 flat rows). Not patched (upstream design work; the
+  patches README lists them): construction damage propagated to all ancestors (with inline
+  content beside blocks an ancestor rebuilds its anonymous blocks and their inline layouts), a
+  table cell's content change rebuilding and laying out the whole table (30 ms at 10,000 rows),
+  the `writing-mode` build's full rounding pass.
+- **What is left of D2.** After D1 an unchanged off-screen subtree costs nothing in a resolve
+  (cache hit, no construction, no rounding); paint culls each child by its box but still visits
+  every child of a visible container (1.3–1.7 ms for 10,000 rows). What still grows with the
+  document: the mount (about 190 ms and all the memory for 10,000 rows: style, inline layout of
+  every text, layout), the per-sibling passes above, tables, and the AccessKit tree, which
+  `a11y.rs` builds whole each frame while an assistive technology listens. `each_window` stays
+  the answer for long uniform lists.
+- **E8 on the desktop** (the shared engine's bounded, hashed switch cache, ecdc97f). (a) The
+  adapter (`platforms/desktop/engine/engine.zig`) gets `dropLowered`: a freed switch branch's Roc
+  op list leaves `LOWERED` and is dropped at once, not at exit. No `opsGen`: the engine frees a
+  branch in the call that unmounts it, which is safe because `emit` copies every string (the
+  TEMPLATE HTML, hole, event and subscription names) into the op buffer's arena. (b) **A bug
+  E8 exposed in the applier:** a freed template's id is used again for the next compile and
+  sent again, but `blitzview` kept the parsed prototype of the first HTML under that id, so a
+  clone made the old DOM and its ref paths failed (`desktop-a11y`'s widgets app died when its
+  select closed). A TEMPLATE for a known id now drops the old prototype (`forget_proto`, unit
+  test `template_id_sent_again`). (c) The engine's heap is counted (the adapter's allocator
+  wraps glibc's malloc) and `shp_engine_stats` reports it with `LIVE_TMPLS`, `STAT_COMPILES`,
+  `STAT_PROBES` and `N_UNUSED`; the harness gets `repeat N LINE...`, `mark NAME` and `expect
+  delta NAME FIELD MIN MAX`. (d) `shp_engine_deinit` freed every template slot, also the freed
+  ones (no template since E8), and leaked each switch entry's template list; it now calls the
+  shared `freeAllTemplates()` (3a85019) and drops `LOWERED` itself. The harness line
+  `exit-heap MAX` checks the engine's heap after deinit: 0 bytes in `perf/keys`. Apps with
+  style holes keep 135–137 B: the shared engine's private `STYLE_BUF` (the joined `style`
+  attribute) is never freed. (e) Test
+  `tests/desktop/perf/keys.txt` on `examples/desktop/switch_keys.roc` (a copy of
+  `examples/keys.roc`): after a warm-up of 300 keys, 3000 new keys leave the live templates at
+  20, the live Roc allocations at 31 and the engine's heap at 14,631 B (+36 B); a shift of 2000
+  rows each with a switch on its value compiles 1 branch and looks at 3,593 entries (1.8 per
+  lookup). Without `dropLowered` the Roc allocations grow by 3,000 and the engine's heap by
+  182 KB (the test fails). (f) `desktop-a11y` then failed on widgets in most runs with "The application no longer
+  exists" while the app was alive: the walk after pressing option Apple raced the update that
+  removes the list box (a child counted, then gone). `check.py`'s `nodes_of` walks again on such
+  an error (at most 10 times, each retry printed); one retry has always been enough.
+- **Deviations.** (1) The benchmark is a Rust unit test that drives the op applier with the ops
+  the engine emits (exact and fast to iterate), not a Roc app; the real engine's numbers come
+  from the biglist `bench wheel` scripts. (2) No host change: the brief expected the applier to
+  mark the changed nodes, which `DocumentMutator` already does. (3) The counter test needs a
+  test-support patch (0015) in the series. (4) 0018 is exact only up to f32 rounding: a shifted
+  sum may differ from a fresh one by ulps, which changes a rounded edge only within an ulp of a
+  half pixel; it is a separate patch so that it can be dropped alone. (5) **D2: no
+  content-visibility skip.** After D1 off-screen subtrees no longer cost in the resolve, so a
+  skip would help the mount only, and it needs size estimates (`contain-intrinsic-size`) and
+  invalidation that Blitz does not have: a larger upstream feature. Measured row heights for
+  `each_window` are not done either: they change the shared engine's `Lift` code (not desktop
+  files). (6) **D4 not done**, recorded as accepted: a `style` attribute write costs what a class
+  change costs (1.8–2.1 ms against 1.9–2.2 ms at 10,000 rows; 0.03–0.06 ms at 200), the
+  restyle and relayout of the element's path, not Stylo's parse of the short declaration block;
+  one op per property needs the shared engine to say which style hole changed (`writeStyle`
+  gets the joined string).
+
+### Next phase of the shared engine (2026-11-22, design only)
+
+`docs/SHPADOINKLE_WRITES.md` ("a write says what it touched") is the design of the next phase
+of the shared engine and of `Lift`, `Html` and shpc. Nothing of it is built or measured. It
+covers steps 3 to 5 of `docs/gpu/PERF-PASS.md` (E3, E2 and the cheap engine rows); the desktop
+rows D3 to D6 stay in the perf pass. What it means for this host:
+
+- **Read and write sets on the desktop.** Only the web host is built with the sets of shpc M4
+  today (`build.zig:85-96`). Step W1 adds the option to the desktop engine build, so that a hole
+  whose labels miss the write is not called.
+- **Label scopes.** Op 7 gets `n` 1 (a label scope) and `n` 2 (a label table). Until the
+  desktop host has sets it must treat `n` 1 as a plain scope, not as a `focus_keyed` scope
+  (WRITES 3.1).
+- **Edit reports.** A handler that edits a list reports the edit through `Ctx.say!` kind 9
+  while it runs (WRITES 3.4). The desktop host passes that kind to the engine before the
+  refresh of the write (step W5). A host that drops it stays correct and does a shape refresh.
+- **Gates.** The desktop builds the engine with gates, and `each_eq` is the default of its
+  lists. With labels and reports most writes are narrow, so step W6 measures the desktop with
+  gates off and decides the default (the old model and the list copy of E3).
+- **Not covered.** D4 (one op for each style property) needs the engine to say which style
+  hole changed; the write labels do not give that. Large computed lists and `each_window` keep
+  their keys call.
+
 ## 13. Risks
 
 | Risk | Mitigation |
 |---|---|
 | Blitz is beta; Stylo breaks monthly; winit is a beta pinned exactly | pin a git rev; monthly rebase with the headless suite as the gate; patches kept small and upstreamed |
 | Scheduler port (4.9k lines) regresses R1–R18 behaviour | port against the existing scheduler suites first (M1), before any rendering |
-| Large DOMs: O(n) `resolve` | engine culling (M5); host resolves only after changes; upstream issue. What stays after culling (each change resolves every mounted node; DOMs that are not `each_window` lists): `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1, D1 to D6 |
+| Large DOMs: O(n) `resolve` | engine culling (M5); host resolves only after changes; perf pass (12): incremental construction and rounding (patches 0016–0018), so a change costs its path's siblings. What stays (per-sibling passes, the mount, tables): `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1, D1 to D6. The engine side of an update (which holes run, the keys call): `docs/SHPADOINKLE_WRITES.md` |
 | Missing `submit`/`change`/`select`/placeholder | patched in M3 (`platforms/desktop/patches/blitz`); `Select` component in M5 |
 | compiler-rt or symbol clashes between Roc, Zig, Rust on some target | checked in M0 on Linux and again in M7 per OS; fallback `-fno-stack-check` or a port (2.9) |
 | GPU driver problems on user machines | wgpu GL fallback; `SHP_RENDERER=cpu` |

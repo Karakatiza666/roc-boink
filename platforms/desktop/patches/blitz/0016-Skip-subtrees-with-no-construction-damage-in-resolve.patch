@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 22:10:00 +0400
+Subject: [PATCH] Skip subtrees with no construction damage in
+ resolve_layout_children
+
+`resolve_layout_children` recursed into every node of the layout tree on
+each resolve, even when nothing changed: on a document of 10,000 flex
+rows (50,000 nodes) it took 1.8 ms per resolve with no change at all.
+
+`propagate_damage_flags` stores on each element the union of its
+subtree's damage, so an element with no CONSTRUCT_BOX, CONSTRUCT_FC or
+CONSTRUCT_DESCENDENT damage has nothing to construct below it and its
+layout children are current: return without visiting them. Anonymous
+boxes are still always visited (damage marking walks the DOM parent
+chain, which bypasses them), as in the other incremental passes, and so
+is the document node, which the propagation (from the root element) does
+not reach.
+---
+ packages/blitz-dom/src/resolve.rs | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/packages/blitz-dom/src/resolve.rs b/packages/blitz-dom/src/resolve.rs
+index 4b8d7ad3..8d2f64d7 100644
+--- a/packages/blitz-dom/src/resolve.rs
++++ b/packages/blitz-dom/src/resolve.rs
+@@ -30,7 +30,7 @@ use crate::{
+         damage::{ALL_DAMAGE, CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC},
+         inline::build_inline_layout_into,
+     },
+-    node::TextBrush,
++    node::{NodeData, TextBrush},
+ };
+ 
+ impl BaseDocument {
+@@ -309,7 +309,18 @@ impl BaseDocument {
+                 damage.remove(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+                 // damage.insert(RestyleDamage::RELAYOUT | RestyleDamage::REPAINT);
+             } else {
+-                //if damage.contains(CONSTRUCT_DESCENDENT) {
++                // `propagate_damage_flags` stored the union of the subtree's damage on this
++                // element, so with no construction damage here nothing below needs construction
++                // and the layout children are current. Anonymous boxes are never skipped:
++                // damage marking walks the DOM parent chain, which bypasses them. Nor is the
++                // document node, which the propagation (from the root element) does not reach.
++                let node = &doc.nodes[node_id];
++                if !damage.contains(CONSTRUCT_DESCENDENT)
++                    && !node.is_anonymous()
++                    && !matches!(node.data, NodeData::Document(_))
++                {
++                    return;
++                }
+                 let layout_children = doc.nodes[node_id].layout_children.borrow_mut().take();
+                 if let Some(layout_children) = layout_children {
+                     for child_id in layout_children.iter().copied() {

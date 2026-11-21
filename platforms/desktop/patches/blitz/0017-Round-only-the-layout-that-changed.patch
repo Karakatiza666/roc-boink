@@ -1,0 +1,251 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 22:20:00 +0400
+Subject: [PATCH] Round only the layout that changed
+
+`taffy::round_layout` visits every node after each layout pass, even
+when the pass laid out a few boxes or none (a layout cache hit at the
+root): on a document of 10,000 flex rows (50,000 nodes) it took 10 ms per
+resolve with no change, and as long after a change of one row.
+
+Rounding is in absolute coordinates, so a node's rounded layout depends
+only on its unrounded layout and the unrounded absolute position of its
+parent. Round with a Blitz version of `round_layout` (for the default,
+non-`writing-mode` build) that skips a subtree when its root's layout
+did not change since it was last rounded and its parent is where it
+was then:
+
+- `LayoutData::layout_changed` is set when the node's layout algorithm
+  runs in `RunMode::PerformLayout` (a cache miss, so every ancestor of a
+  node laid out again is marked too), when `set_unrounded_layout` sets a
+  different value, and by `Node::unrounded_layout_mut` (the direct
+  writes of inline layout); rounding clears it.
+- `LayoutData::rounded_parent_pos` is the parent's unrounded absolute
+  position at the node's last rounding (NaN before the first).
+
+Every node that is visited is rounded exactly as `taffy::round_layout`
+rounds it. The `writing-mode` build keeps its full pass
+(`physicalise_and_round_layout`).
+---
+ packages/blitz-dom/src/layout/mod.rs   |   9 +-
+ packages/blitz-dom/src/layout/round.rs | 111 +++++++++++++++++++++++++
+ packages/blitz-dom/src/node/element.rs |  13 +++
+ packages/blitz-dom/src/node/node.rs    |   6 +-
+ packages/blitz-dom/src/resolve.rs      |   2 +-
+ 5 files changed, 138 insertions(+), 3 deletions(-)
+ create mode 100644 packages/blitz-dom/src/layout/round.rs
+
+diff --git a/packages/blitz-dom/src/layout/mod.rs b/packages/blitz-dom/src/layout/mod.rs
+index c3cce191..0974ca47 100644
+--- a/packages/blitz-dom/src/layout/mod.rs
++++ b/packages/blitz-dom/src/layout/mod.rs
+@@ -29,6 +29,8 @@ pub(crate) mod inline;
+ pub(crate) mod list;
+ pub(crate) mod paint_tree;
+ pub(crate) mod replaced;
++#[cfg(not(feature = "writing-mode"))]
++pub(crate) mod round;
+ pub(crate) mod table;
+ pub(crate) mod text_transform;
+ #[cfg(feature = "writing-mode")]
+@@ -203,6 +205,7 @@ impl LayoutPassState<'_> {
+             {
+                 self.resolve_stats.laid_out += 1;
+             }
++            self.node_from_id_mut(node_id).layout_data_mut().layout_changed = true;
+         }
+         output
+     }
+@@ -676,7 +679,11 @@ impl LayoutPartialTree for LayoutPassState<'_> {
+     }
+ 
+     fn set_unrounded_layout(&mut self, node_id: NodeId, layout: &Layout) {
+-        *self.node_from_id_mut(node_id).unrounded_layout_mut() = *layout;
++        let data = self.node_from_id_mut(node_id).layout_data_mut();
++        if data.unrounded_layout != *layout {
++            data.unrounded_layout = *layout;
++            data.layout_changed = true;
++        }
+     }
+ 
+     fn resolve_calc_value(&self, calc_ptr: *const (), parent_size: f32) -> f32 {
+diff --git a/packages/blitz-dom/src/layout/round.rs b/packages/blitz-dom/src/layout/round.rs
+new file mode 100644
+index 00000000..12b389f5
+--- /dev/null
++++ b/packages/blitz-dom/src/layout/round.rs
+@@ -0,0 +1,111 @@
++//! Rounding of the layout, skipping the subtrees that did not change.
++//!
++//! `taffy::round_layout` visits every node after each layout pass, even when the pass laid out a
++//! few boxes, or none (a layout cache hit at the root). Rounding is in absolute coordinates: a
++//! node's rounded layout depends only on its unrounded layout and the unrounded absolute
++//! position of its parent. So a node keeps the rounded layouts of its whole subtree when:
++//!
++//! - its `unrounded_layout` did not change and its layout algorithm did not run since it was
++//!   last rounded (`LayoutData::layout_changed` is clear: a layout cache hit, so nothing below it
++//!   was laid out again either), and
++//! - its parent is at the unrounded absolute position it had then
++//!   (`LayoutData::rounded_parent_pos`).
++//!
++//! `layout_changed` is set by `set_unrounded_layout` when the value differs, by
++//! `Node::unrounded_layout_mut` (the direct writes of inline layout), and when the node's layout
++//! algorithm runs in `RunMode::PerformLayout`. The algorithm of every ancestor of a node laid out
++//! again ran too (each was a cache miss), so their flags lead rounding down to it.
++//!
++//! Every other node is rounded as `taffy::round_layout` rounds it.
++
++use taffy::{Layout, NodeId, RoundTree, TraversePartialTree};
++
++use super::LayoutPassState;
++
++#[inline(always)]
++fn round(value: f32) -> f32 {
++    (value + 0.5).floor()
++}
++
++impl LayoutPassState<'_> {
++    /// Round the layout of the tree rooted at `root` (see the module docs).
++    pub(crate) fn round_layout(&mut self, root: NodeId) {
++        self.round_layout_inner(root, 0.0, 0.0);
++    }
++
++    fn round_layout_inner(&mut self, node_id: NodeId, parent_x: f32, parent_y: f32) {
++        let data = self.node_from_id(node_id).layout_data();
++        if !data.layout_changed
++            && data.rounded_parent_pos.x == parent_x
++            && data.rounded_parent_pos.y == parent_y
++        {
++            return;
++        }
++
++        let unrounded = data.unrounded_layout;
++        let x = parent_x + unrounded.location.x;
++        let y = parent_y + unrounded.location.y;
++        self.set_final_layout(node_id, &round_box(&unrounded, parent_x, parent_y, x, y));
++        let data = self.node_from_id_mut(node_id).layout_data_mut();
++        data.layout_changed = false;
++        data.rounded_parent_pos = taffy::Point {
++            x: parent_x,
++            y: parent_y,
++        };
++
++        // In-flow children; out-of-flow boxes are visited from their containing block's hoisted
++        // list, relative to which their `location` is (as in `taffy::round_layout`).
++        for index in 0..self.child_count(node_id) {
++            let child = self.get_child_id(node_id, index);
++            if !self.is_out_of_flow(child) {
++                self.round_layout_inner(child, x, y);
++            }
++        }
++        for index in 0..self.hoisted_child_count(node_id) {
++            let child = self.get_hoisted_child_id(node_id, index);
++            self.round_layout_inner(child, x, y);
++        }
++    }
++}
++
++/// The rounded layout of a box at unrounded absolute position (`x`, `y`) whose parent is at
++/// (`parent_x`, `parent_y`): what `taffy::round_layout` computes for it.
++fn round_box(unrounded: &Layout, parent_x: f32, parent_y: f32, x: f32, y: f32) -> Layout {
++    let u = unrounded;
++    let mut layout = *u;
++    layout.location.x = round(x) - round(parent_x);
++    layout.location.y = round(y) - round(parent_y);
++    layout.size.width = round(x + u.size.width) - round(x);
++    layout.size.height = round(y + u.size.height) - round(y);
++    layout.scrollbar_size.width = round(u.scrollbar_size.width);
++    layout.scrollbar_size.height = round(u.scrollbar_size.height);
++    layout.border.left = round(x + u.border.left) - round(x);
++    layout.border.right = round(x + u.size.width) - round(x + u.size.width - u.border.right);
++    layout.border.top = round(y + u.border.top) - round(y);
++    layout.border.bottom = round(y + u.size.height) - round(y + u.size.height - u.border.bottom);
++    layout.padding.left = round(x + u.padding.left) - round(x);
++    layout.padding.right = round(x + u.size.width) - round(x + u.size.width - u.padding.right);
++    layout.padding.top = round(y + u.padding.top) - round(y);
++    layout.padding.bottom = round(y + u.size.height) - round(y + u.size.height - u.padding.bottom);
++
++    let rect = u.scrollable_overflow_rect.rect();
++    let round_edge = |offset: f32, edge: f32| {
++        let rounded = round(offset + edge) - round(offset);
++        // Keep left/top -0.0; `ScrollableOverflow::new` only re-packs right/bottom signs.
++        if rounded == 0.0 {
++            rounded.copysign(edge)
++        } else {
++            rounded
++        }
++    };
++    layout.scrollable_overflow_rect = taffy::ScrollableOverflow::new(
++        taffy::Rect {
++            left: round_edge(x, rect.left),
++            right: round_edge(x, rect.right),
++            top: round_edge(y, rect.top),
++            bottom: round_edge(y, rect.bottom),
++        },
++        u.scrollable_overflow_rect.is_reversed(),
++    );
++    layout
++}
+diff --git a/packages/blitz-dom/src/node/element.rs b/packages/blitz-dom/src/node/element.rs
+index dc483151..00d03bbd 100644
+--- a/packages/blitz-dom/src/node/element.rs
++++ b/packages/blitz-dom/src/node/element.rs
+@@ -149,6 +149,14 @@ pub struct LayoutData {
+     pub final_layout: Layout,
+     pub scroll_offset: crate::Point<f64>,
+     pub scrollable_overflow: KurboRect,
++    /// The node's layout changed since the last rounding pass: its layout algorithm ran (a
++    /// cache miss in `RunMode::PerformLayout`) or its `unrounded_layout` was set to a new value.
++    /// Rounding visits the subtrees of such nodes and clears it (see `layout::round`).
++    pub layout_changed: bool,
++    /// The unrounded absolute position of the node's parent when the node was last rounded (NaN
++    /// before the first rounding). Rounding is in absolute coordinates, so an unchanged subtree
++    /// whose parent did not move keeps its rounded layout.
++    pub rounded_parent_pos: taffy::Point<f32>,
+     /// The writing mode this node's layout algorithm ran in (the root takes it from `<body>`),
+     /// recorded by the layout pass for CSSOM geometry lookups.
+     #[cfg(feature = "writing-mode")]
+@@ -163,6 +171,11 @@ impl LayoutData {
+             final_layout: Layout::new(),
+             scroll_offset: crate::Point::ZERO,
+             scrollable_overflow: KurboRect::ZERO,
++            layout_changed: false,
++            rounded_parent_pos: taffy::Point {
++                x: f32::NAN,
++                y: f32::NAN,
++            },
+             #[cfg(feature = "writing-mode")]
+             writing_mode: stylo_taffy::WritingMode::empty(),
+         }
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index 8234e121..7b5a99ff 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -280,9 +280,13 @@ impl Node {
+         &self.layout_data().unrounded_layout
+     }
+ 
++    /// Mutable access to the unrounded layout. Marks the layout as changed, so that the next
++    /// rounding pass rounds this node again (see `layout::round`).
+     #[inline]
+     pub fn unrounded_layout_mut(&mut self) -> &mut Layout {
+-        &mut self.layout_data_mut().unrounded_layout
++        let data = self.layout_data_mut();
++        data.layout_changed = true;
++        &mut data.unrounded_layout
+     }
+ 
+     #[inline]
+diff --git a/packages/blitz-dom/src/resolve.rs b/packages/blitz-dom/src/resolve.rs
+index 8d2f64d7..a15b6e38 100644
+--- a/packages/blitz-dom/src/resolve.rs
++++ b/packages/blitz-dom/src/resolve.rs
+@@ -480,7 +480,7 @@ impl BaseDocument {
+         #[cfg(feature = "writing-mode")]
+         state.physicalise_and_round_layout(root_element_id);
+         #[cfg(not(feature = "writing-mode"))]
+-        taffy::round_layout(&mut state, root_element_id);
++        state.round_layout(root_element_id);
+ 
+         // println!("\n\n");
+         // taffy::print_tree(self, root_node_id)

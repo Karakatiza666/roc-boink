@@ -82,6 +82,13 @@
 #   scripts/desktop.sh crt APP.roc...   the compiler-rt check (after test or bless built the
 #                                       apps): no symbol strong in two of the Roc app and
 #                                       builtins, the Zig engine and Rust
+#   scripts/desktop.sh perf             the performance pass's benchmarks (docs/gpu/PERF-PASS.md,
+#                                       D1 and D2): host, then tests/desktop/perf/run.sh (resolve
+#                                       times per update of lists, documents and tables built from
+#                                       ops, 1k to 50k nodes) and tests/desktop/perf/biglist.sh
+#                                       (`bench wheel` on examples/biglist, culled and not). Times
+#                                       only, no pass or fail; not part of `test` (its counter
+#                                       tests are: the host's unit tests, perf.rs)
 #   scripts/desktop.sh bless            run the M0 and Blitz scripts and write the expected outputs
 #                                       and the rect and pixel goldens (SHP_BLESS=1)
 #   scripts/desktop.sh bless-sched NAME...   write tests/desktop/sched/NAME.expected (seed 0)
@@ -173,6 +180,7 @@ UI=(
 	"m5/biglist examples/biglist/desktop.roc"
 	"m5/biglist-focus examples/biglist/desktop.roc"
 	"m5/biglist-look examples/biglist/desktop.roc"
+	"perf/keys examples/desktop/switch_keys.roc"
 	"m5/ui-select examples/widgets/desktop.roc"
 	"m5/ui-menu examples/widgets/desktop.roc"
 	"m5/ui-dialog examples/widgets/desktop.roc"
@@ -930,6 +938,7 @@ scripted) scripted ;;
 real) shift; host > /dev/null; real ;;
 net) net ;;
 ui) shift; host > /dev/null; ui "$@" ;;
+perf) host > /dev/null; tests/desktop/perf/run.sh; ROC="$ROC" tests/desktop/perf/biglist.sh ;;
 run) shift; host > /dev/null; run_app "$@" ;;
 window) shift; host > /dev/null; window_check "$@" ;;
 windows) host > /dev/null; windows_check ;;

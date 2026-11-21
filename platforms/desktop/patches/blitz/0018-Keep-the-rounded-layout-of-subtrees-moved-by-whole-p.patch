@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 22:30:00 +0400
+Subject: [PATCH] Keep the rounded layout of subtrees moved by whole pixels
+
+With the previous patch, a box inserted above many others still rounds
+every box it pushes down again, with all their descendants: their
+parent's unrounded position changed. When it changed by whole pixels in
+both axes (a row of an integral height inserted or removed above them),
+the rounded edges of an unchanged subtree move by the same amount, and
+its rounded layouts, which are relative to their parents, stay. Skip
+such subtrees too: inserting one row of 20 px in a list of 10,000 rows
+in 100 groups rounds 156 boxes instead of 15,105.
+
+Rounding commutes with a shift by a whole number exactly; the shifted
+f32 sums can differ by a few ulps, which can only change an edge that is
+within an ulp of a half pixel. A shift by a fraction of a pixel still
+rounds the subtree again.
+---
+ packages/blitz-dom/src/layout/round.rs | 13 ++++++++++---
+ 1 file changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/packages/blitz-dom/src/layout/round.rs b/packages/blitz-dom/src/layout/round.rs
+index 12b389f5..246768dc 100644
+--- a/packages/blitz-dom/src/layout/round.rs
++++ b/packages/blitz-dom/src/layout/round.rs
+@@ -9,7 +9,11 @@
+ //!   last rounded (`LayoutData::layout_changed` is clear: a layout cache hit, so nothing below it
+ //!   was laid out again either), and
+ //! - its parent is at the unrounded absolute position it had then
+-//!   (`LayoutData::rounded_parent_pos`).
++//!   (`LayoutData::rounded_parent_pos`), or moved by whole pixels: rounding commutes with a
++//!   shift by a whole number, so the rounded layouts, which are relative to the parent, stay
++//!   (up to the f32 rounding of the shifted sums, a few ulps, which can only matter for an edge
++//!   within an ulp of a half pixel). So a row inserted above many others does not round
++//!   again the boxes it pushes down by its height.
+ //!
+ //! `layout_changed` is set by `set_unrounded_layout` when the value differs, by
+ //! `Node::unrounded_layout_mut` (the direct writes of inline layout), and when the node's layout
+@@ -35,9 +39,12 @@ impl LayoutPassState<'_> {
+ 
+     fn round_layout_inner(&mut self, node_id: NodeId, parent_x: f32, parent_y: f32) {
+         let data = self.node_from_id(node_id).layout_data();
++        // A parent moved by whole pixels moves the rounded edges of an unchanged subtree by
++        // the same amount: their rounded layouts, all relative to their parents, stay. (NaN,
++        // before the first rounding, is not a whole number.)
+         if !data.layout_changed
+-            && data.rounded_parent_pos.x == parent_x
+-            && data.rounded_parent_pos.y == parent_y
++            && (parent_x - data.rounded_parent_pos.x).fract() == 0.0
++            && (parent_y - data.rounded_parent_pos.y).fract() == 0.0
+         {
+             return;
+         }

@@ -54,6 +54,9 @@ pub mod headless;
 pub mod hosted;
 pub mod hostio;
 pub mod opdom;
+/// The resolve benchmark and its regression tests (performance pass D1, D2).
+#[cfg(test)]
+pub mod perf;
 pub mod quit;
 pub mod reentry;
 pub mod roc;

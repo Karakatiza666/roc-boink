@@ -22,8 +22,10 @@ crate-type = ["staticlib"]
 [dependencies]
 shp-sched = { path = "../sched" }
 # Blitz `main` at 6636442 (2026-11-20): no blitz-shell, no blitz-net (3.1). No
-# `file-input` (7.3), no `custom-widget`, no ICU case mapping.
-blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e", default-features = false, features = ["accessibility", "system-fonts", "svg", "woff"] }
+# `file-input` (7.3), no `custom-widget`, no ICU case mapping. Performance pass D1:
+# `resolve-stats` (our patch 0015) counts the nodes each resolve visits, for the host's
+# regression tests (`perf.rs`); a few integer increments per visited node.
+blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e", default-features = false, features = ["accessibility", "system-fonts", "svg", "woff", "resolve-stats"] }
 blitz-html = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e" }
 blitz-paint = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e" }
 blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e" }

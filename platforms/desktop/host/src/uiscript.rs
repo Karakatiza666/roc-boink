@@ -57,6 +57,15 @@
 //!                            the app (`exit` line) and another window stays (M6)
 //! quit                       the app-level quit (Cmd+Q on macOS): the main window's
 //!                            close, whichever window is current (M7)
+//! repeat N LINE...           the rest of the line N times (at most 5000; perf pass, E8);
+//!                            prints `repeated N times` instead of the iterations' events
+//! mark NAME                  note the engine's counters (`engine::stats`: live templates,
+//!                            switch compiles and probes, unused entries, engine heap bytes)
+//!                            and the live Roc allocations
+//! exit-heap MAX              at exit, after the engine's deinit, at most MAX bytes of its
+//!                            heap may be left (perf pass, E8)
+//! expect delta NAME FIELD MIN MAX   FIELD (tmpls, compiles, probes, unused, heap, roc) grew
+//!                            by MIN to MAX since `mark NAME` (values on stderr, `[stats]`)
 //! expect windows N           N windows are open (M6)
 //! expect title SEL "t"       the title of the window SEL shows (M6)
 //! expect winsize SEL W H     the size of the window SEL shows (logical px) (M6)
@@ -84,6 +93,7 @@ use crate::ui;
 use crate::view;
 use blitz_dom::NodeId;
 use blitz_traits::shell::ColorScheme;
+use std::collections::HashMap;
 use blitz_traits::events::{
     BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, KeyState, MouseEventButton, MouseEventButtons,
     PointerCoords, PointerDetails, UiEvent,
@@ -97,6 +107,10 @@ const MAX_STEPS: usize = 10_000;
 const MAX_SECONDS: u64 = 120;
 
 struct Run {
+    /// `exit-heap MAX`: the engine's heap after its deinit, checked at exit.
+    exit_heap: Option<u64>,
+    /// `mark NAME`: the engine's counters and the live Roc allocations then (E8).
+    marks: HashMap<String, (engine::Stats, isize)>,
     failures: usize,
     out: String,
     log: Vec<String>,
@@ -623,6 +637,36 @@ impl Run {
                 }
                 self.settle();
             }
+            // E8 (perf pass): `repeat N LINE...` runs the rest of the line N times (at most
+            // 5000, stopping at a failure); `mark NAME` notes the engine's counters.
+            ("repeat", n) if n >= 3 => {
+                let Ok(k) = w[1].parse::<usize>() else { return self.fail("usage: repeat N LINE...") };
+                if k > 5000 {
+                    return self.fail("repeat: at most 5000");
+                }
+                let inner = Tokens { w: w[2..].to_vec(), nth: t.nth, given: t.given };
+                let (before, at) = (self.failures, self.out.len());
+                for _ in 0..k {
+                    self.step(&inner);
+                    if self.failures > before {
+                        break;
+                    }
+                }
+                // The iterations' event lines only when one failed; else a count.
+                if self.failures == before {
+                    self.out.truncate(at);
+                    self.say(&format!("  repeated {k} times"));
+                }
+            }
+            ("exit-heap", 2) => match w[1].parse::<u64>() {
+                Ok(m) => self.exit_heap = Some(m),
+                Err(_) => self.fail("usage: exit-heap MAX"),
+            },
+            ("mark", 2) => {
+                let s = engine::stats();
+                eprintln!("[stats] mark {}: {s:?}, live Roc allocations {}", w[1], roc::live());
+                self.marks.insert(w[1].clone(), (s, roc::live()));
+            }
             ("screenshot", 2) => {
                 let (buf, pw, ph) = ui::paint_cpu(b());
                 match ui::write_png(&w[1], &buf, pw, ph) {
@@ -663,6 +707,24 @@ impl Run {
     fn check_in(&mut self, w: &[String], nth: usize) -> Result<(), String> {
         let near = |a: f64, b: f64| (a - b).abs() <= 0.5;
         match (w[0].as_str(), w.len()) {
+            ("delta", 5) => {
+                let Some(&(m, roc0)) = self.marks.get(&w[1]) else { return Err(format!("no mark {}", w[1])) };
+                let (Ok(lo), Ok(hi)) = (w[3].parse::<i64>(), w[4].parse::<i64>()) else { return Err("usage: expect delta NAME FIELD MIN MAX".into()) };
+                let s = engine::stats();
+                let got = match w[2].as_str() {
+                    "tmpls" => s.tmpls as i64 - m.tmpls as i64,
+                    "compiles" => s.compiles as i64 - m.compiles as i64,
+                    "probes" => s.probes as i64 - m.probes as i64,
+                    "unused" => s.unused as i64 - m.unused as i64,
+                    "heap" => s.heap as i64 - m.heap as i64,
+                    "roc" => (roc::live() - roc0) as i64,
+                    f => return Err(format!("expect delta: no counter {f} (tmpls, compiles, probes, unused, heap, roc)")),
+                };
+                eprintln!("[stats] delta {} {}: {got} (now {s:?}, live Roc allocations {})", w[1], w[2], roc::live());
+                if got < lo || got > hi {
+                    return Err(format!("{} since mark {}: {got}, expected {lo} to {hi}", w[2], w[1]));
+                }
+            }
             ("text", 3) => {
                 let n = self.find(&w[1], nth)?;
                 let got = b().text_content(n);
@@ -937,7 +999,7 @@ pub fn run(path: &str, check: bool) -> i32 {
     tasks::enable_real_with(crate::completion::Waker::headless());
     let dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let bless = std::env::var_os("SHP_BLESS").is_some_and(|v| v == "1");
-    let mut r = Run { failures: 0, out: String::new(), log: Vec::new(), dir, bless, main_gone: false };
+    let mut r = Run { exit_heap: None, marks: HashMap::new(), failures: 0, out: String::new(), log: Vec::new(), dir, bless, main_gone: false };
     r.say("> start");
     r.settle();
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
@@ -981,6 +1043,15 @@ pub fn run(path: &str, check: bool) -> i32 {
     view::v().blitz = None;
     engine::deinit();
     tasks::deinit();
+    // `exit-heap MAX`: at most MAX bytes of the engine's counted heap are left after its
+    // deinit (perf pass, E8).
+    let heap = engine::stats().heap;
+    if let Some(max) = r.exit_heap {
+        if heap > max {
+            r.say(&format!("FAIL engine heap after deinit: {heap} bytes, at most {max} expected"));
+            failures += 1;
+        }
+    }
     let live = roc::live();
     r.say(&format!("> exit: blocks {blocks}, live Roc allocations after deinit {live}"));
     if live != 0 {
