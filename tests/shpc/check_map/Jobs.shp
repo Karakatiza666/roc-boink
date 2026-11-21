@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Ctx
+
+Job : { id : U64, title : Str, done : Bool }
+
+Model : { jobs : List(Job) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { jobs: [{ id: 1, title: "a", done: Bool.False }] }
+</script>
+
+<ul>
+	{#each jobs as job (job.id)}
+		<li>{job.id + "x"}<input type="checkbox" bind:checked={job.title} /></li>
+	{/each}
+</ul>

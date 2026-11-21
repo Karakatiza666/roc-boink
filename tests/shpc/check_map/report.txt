@@ -1,0 +1,62 @@
+── ✗ too many args ─────────────────────────────────────────────── app.roc:18:22
+
+This function expects 2 arguments, but it got 3 instead.
+
+init! = |flags, ctx| Jobs.init!(flags, ctx, note)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+This function has the type:
+
+    Str, Ctx(Jobs.Model) => Jobs.Model
+
+── ✗ type mismatch ────────────────────────────────────────────── Jobs.shp:16:17
+
+This string literal is being used where a non-string type is needed.
+
+<li>{job.id + "x"}<input type="checkbox" bind:checked={job.title} /></li>
+              ^^^
+
+The type was determined to be:
+
+    U64
+
+── ✗ type mismatch ────────────────────────────────────────────── Jobs.shp:16:58
+
+The first argument being passed to this function has the wrong type.
+
+<li>{job.id + "x"}<input type="checkbox" bind:checked={job.title} /></li>
+                                                       ^^^^^^^^^
+
+This argument has the type:
+
+    Str
+
+But shp_flag needs the first argument to be:
+
+    Bool
+
+── ✗ type mismatch ────────────────────────────────────────────── Jobs.shp:16:58
+
+<li>{job.id + "x"}<input type="checkbox" bind:checked={job.title} /></li>
+                                                       ^
+
+shpc wrote the code below for this `bind:checked (change), item` (.shpc/app/Jobs.roc:76:48):
+
+The type of the field title is incompatible.
+
+shp_over_0(m, env, d, |job| { ..job, title: event == "true" })
+                                            ^^^^^^^^^^^^^^^
+
+You are trying to update the title field to be the type:
+
+    Bool
+
+But the job record needs it to be
+
+    Str
+
+Note: You cannot change the type of a record field with the record update
+syntax. You can do that by create a new record, copying over the unchanged
+fields, then transforming title to be the new type.
+
+── 4 errors and 0 warnings ───────────────────────────────────────────── app.roc

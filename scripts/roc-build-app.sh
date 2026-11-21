@@ -51,21 +51,24 @@ elif [ "$flavor" = release ]; then
     extra=(--replace-dep ./platforms/shpadoinkle/main.roc ./platforms/shpadoinkle/release.roc)
   fi
 fi
-# Templates (layer 4, docs/SHPC_DESIGN.md): an app directory with .shp files gets
-# them compiled to Foo.roc next to each Foo.shp first. zig build sets SHPC.
+# Templates (layer 4, docs/SHPC_DESIGN.md): an app directory with .shp files is
+# built by shpc, which compiles the templates into a copy of the app
+# (<app dir>/.shpc/<app>/), runs roc build there and maps roc's errors back to the
+# .shp and .roc files (docs/SHPC_DESIGN.md 6). zig build sets SHPC.
 app_dir=$(dirname "$src")
+build=("$roc" build)
 if [ "$app_dir" != examples ] && compgen -G "$app_dir/*.shp" >/dev/null; then
   shpc=${SHPC:-zig-out/bin/shpc}
   if [ ! -x "$shpc" ]; then
     echo "$app_dir has .shp templates: run zig build shpc first" >&2
     exit 1
   fi
-  "$shpc" build "$app_dir" || { echo "shpc failed for $app_dir" >&2; exit 1; }
+  build=("$shpc" build --roc="$roc")
 fi
 mkdir -p "$(dirname "$out")"
 rm -f "$out"
 # The stack size must match STACK_SIZE in reference/joy/host/host.zig.
-output=$("$roc" build --opt="$opt" --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576 \
+output=$("${build[@]}" --opt="$opt" --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576 \
   --no-cache "${extra[@]}" --output="$out" "$src" 2>&1)
 summary=$(printf '%s\n' "$output" | grep -E '[0-9]+ errors? and [0-9]+ warnings?' | tail -1)
 errors=$(printf '%s\n' "$summary" | grep -oE '^[^0-9]*[0-9]+' | grep -oE '[0-9]+$')

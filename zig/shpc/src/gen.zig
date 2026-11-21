@@ -7,7 +7,7 @@ const diagm = @import("diag.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.5.0";
+pub const version = "0.6.0";
 
 const E = error{ Reported, OutOfMemory };
 

@@ -1,9 +1,13 @@
 //! shpc: the Shpadoinkle template compiler (docs/SHPC_DESIGN.md).
 //!
-//!   shpc build [--check] <dir or .shp>...   write Foo.roc and Foo.roc.map next to each Foo.shp
+//!   shpc check|build|test|run [--roc=<roc>] [roc options] [app.roc] [app args]
+//!       compile the app directory's templates into <app dir>/.shpc/<app>/ with
+//!       the app's other modules, run roc on that copy, and report its errors at
+//!       the .shp and .roc files they come from (6, 5.9). `run` checks first, then
+//!       runs `roc run` with the terminal. No templates in the directory: plain roc.
+//!   shpc gen [--check] <dir or .shp>...     write Foo.roc and Foo.roc.map next to each Foo.shp
 //!                                           (--check: fail on a stale file, write nothing)
 //!   shpc emit <file.shp>                    print the generated Roc to stdout
-//!   shpc check <app.roc> [roc]              roc check, with locations in generated files mapped to .shp
 
 const std = @import("std");
 const Io = std.Io;
@@ -14,15 +18,16 @@ pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
 
 const usage =
-    \\usage: shpc build [--check] <dir or .shp>...
+    \\usage: shpc check|build|test|run [--roc=<roc>] [roc options] [app.roc] [app args]
+    \\       shpc gen [--check] <dir or .shp>...
     \\       shpc emit <file.shp>
-    \\       shpc check <app.roc> [roc]
     \\
 ;
 
 const Ctx = struct {
     a: std.mem.Allocator,
     io: Io,
+    env: *std.process.Environ.Map,
     err: std.ArrayList(u8) = .empty,
 };
 
@@ -30,13 +35,19 @@ pub fn main(init: std.process.Init) !u8 {
     const a = init.arena.allocator();
     const io = init.io;
     const args = try init.minimal.args.toSlice(a);
-    var ctx: Ctx = .{ .a = a, .io = io };
+    var ctx: Ctx = .{ .a = a, .io = io, .env = init.environ_map };
     const code = run(&ctx, args) catch |e| blk: {
         try ctx.err.print(a, "shpc: {s}\n", .{@errorName(e)});
         break :blk 2;
     };
-    if (ctx.err.items.len > 0) try Io.File.stderr().writeStreamingAll(io, ctx.err.items);
+    flushErr(&ctx);
     return code;
+}
+
+fn flushErr(ctx: *Ctx) void {
+    if (ctx.err.items.len == 0) return;
+    Io.File.stderr().writeStreamingAll(ctx.io, ctx.err.items) catch {};
+    ctx.err.clearRetainingCapacity();
 }
 
 fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
@@ -50,64 +61,79 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         try Io.File.stdout().writeStreamingAll(ctx.io, r.roc);
         return 0;
     }
-    if (std.mem.eql(u8, cmd, "build")) {
-        var check_only = false;
-        var failed = false;
-        var stale: u32 = 0;
-        for (args[2..]) |p| {
-            if (std.mem.eql(u8, p, "--check")) {
-                check_only = true;
-                continue;
-            }
-        }
-        for (args[2..]) |p| {
-            if (std.mem.eql(u8, p, "--check")) continue;
-            var files: std.ArrayList([]const u8) = .empty;
-            if (std.mem.endsWith(u8, p, ".shp")) {
-                try files.append(ctx.a, p);
-            } else {
-                var dir = Io.Dir.cwd().openDir(ctx.io, p, .{ .iterate = true }) catch {
-                    try ctx.err.print(ctx.a, "shpc: cannot open {s}\n", .{p});
-                    return 2;
-                };
-                defer dir.close(ctx.io);
-                var it = dir.iterate();
-                while (try it.next(ctx.io)) |e| {
-                    if (e.kind == .file or e.kind == .sym_link) if (std.mem.endsWith(u8, e.name, ".shp"))
-                        try files.append(ctx.a, try std.fs.path.join(ctx.a, &.{ p, e.name }));
-                }
-                std.mem.sort([]const u8, files.items, {}, lessStr);
-            }
-            for (files.items) |f| {
-                const r = try compileFile(ctx, f) orelse {
-                    failed = true;
-                    continue;
-                };
-                const base = f[0 .. f.len - 4];
-                const roc_path = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{base});
-                const map_path = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{base});
-                const old = Io.Dir.cwd().readFileAlloc(ctx.io, roc_path, ctx.a, .limited(64 << 20)) catch null;
-                const old_map = Io.Dir.cwd().readFileAlloc(ctx.io, map_path, ctx.a, .limited(64 << 20)) catch null;
-                const fresh = old != null and std.mem.eql(u8, old.?, r.roc) and old_map != null and std.mem.eql(u8, old_map.?, r.map);
-                if (fresh) continue;
-                if (check_only) {
-                    try ctx.err.print(ctx.a, "shpc: {s} is stale: run shpc build\n", .{roc_path});
-                    stale += 1;
-                    continue;
-                }
-                try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = roc_path, .data = r.roc });
-                try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = map_path, .data = r.map });
-                try gitignore(ctx, std.fs.path.dirname(f) orelse ".", std.fs.path.basename(base));
-            }
-        }
-        if (failed) return 1;
-        return if (stale > 0) 1 else 0;
-    }
-    if (std.mem.eql(u8, cmd, "check") and (args.len == 3 or args.len == 4)) {
-        return check(ctx, args[2], if (args.len == 4) args[3] else "roc");
+    if (std.mem.eql(u8, cmd, "gen")) return genCmd(ctx, args[2..]);
+    for ([_][]const u8{ "check", "build", "test", "run" }) |sub| {
+        if (std.mem.eql(u8, cmd, sub)) return rocCmd(ctx, sub, args[2..]);
     }
     try ctx.err.appendSlice(ctx.a, usage);
     return 2;
+}
+
+fn genCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
+    var check_only = false;
+    var failed = false;
+    var stale: u32 = 0;
+    for (args) |p| {
+        if (std.mem.eql(u8, p, "--check")) check_only = true;
+    }
+    for (args) |p| {
+        if (std.mem.eql(u8, p, "--check")) continue;
+        var files: std.ArrayList([]const u8) = .empty;
+        if (std.mem.endsWith(u8, p, ".shp")) {
+            try files.append(ctx.a, p);
+        } else {
+            files = try shpFiles(ctx, p) orelse return 2;
+        }
+        for (files.items) |f| {
+            const r = try compileFile(ctx, f) orelse {
+                failed = true;
+                continue;
+            };
+            const base = f[0 .. f.len - 4];
+            const roc_path = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{base});
+            const map_path = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{base});
+            const fresh = try sameFile(ctx, roc_path, r.roc) and try sameFile(ctx, map_path, r.map);
+            if (fresh) continue;
+            if (check_only) {
+                try ctx.err.print(ctx.a, "shpc: {s} is stale: run shpc gen\n", .{roc_path});
+                stale += 1;
+                continue;
+            }
+            try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = roc_path, .data = r.roc });
+            try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = map_path, .data = r.map });
+            try gitignore(ctx, std.fs.path.dirname(f) orelse ".", std.fs.path.basename(base));
+        }
+    }
+    if (failed) return 1;
+    return if (stale > 0) 1 else 0;
+}
+
+/// The `.shp` files of a directory (not its subdirectories), sorted.
+fn shpFiles(ctx: *Ctx, dir_path: []const u8) !?std.ArrayList([]const u8) {
+    var files: std.ArrayList([]const u8) = .empty;
+    var dir = Io.Dir.cwd().openDir(ctx.io, dir_path, .{ .iterate = true }) catch {
+        try ctx.err.print(ctx.a, "shpc: cannot open {s}\n", .{dir_path});
+        return null;
+    };
+    defer dir.close(ctx.io);
+    var it = dir.iterate();
+    while (try it.next(ctx.io)) |e| {
+        if (e.kind == .file or e.kind == .sym_link) if (std.mem.endsWith(u8, e.name, ".shp"))
+            try files.append(ctx.a, if (std.mem.eql(u8, dir_path, ".")) try ctx.a.dupe(u8, e.name) else try std.fs.path.join(ctx.a, &.{ dir_path, e.name }));
+    }
+    std.mem.sort([]const u8, files.items, {}, lessStr);
+    return files;
+}
+
+fn sameFile(ctx: *Ctx, path: []const u8, data: []const u8) !bool {
+    const old = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(64 << 20)) catch return false;
+    return std.mem.eql(u8, old, data);
+}
+
+/// Write `path` only when its bytes differ, so roc's cache and mtimes stay.
+fn writeIfChanged(ctx: *Ctx, path: []const u8, data: []const u8) !void {
+    if (try sameFile(ctx, path, data)) return;
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = data });
 }
 
 fn lessStr(_: void, x: []const u8, y: []const u8) bool {
@@ -180,12 +206,287 @@ fn gitignore(ctx: *Ctx, dir: []const u8, module: []const u8) !void {
     try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = o.items });
 }
 
-// ---- shpc check (P9) ----
+// ---- shpc check|build|test|run: stage, roc, map the report back (P9, 6) ----
+
+/// The copy of an app that roc compiles: `<app dir>/.shpc/<app>/` holds the
+/// generated module of each template and a copy of each other `.roc` file of the
+/// app directory. The copy is two directories deeper, so each relative path in
+/// the app header and in `import "file"` gets `../../` (lines stay where they are).
+const Stage = struct {
+    dir: []const u8, // as a path from the working directory (or absolute)
+    abs: []const u8,
+    app_abs: []const u8,
+    cwd: []const u8,
+    /// Generated modules: `Foo.roc` -> the `.shp` path as the user names it.
+    shp: std.StringHashMapUnmanaged([]const u8) = .empty,
+};
+
+fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
+    var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
+    var pass: std.ArrayList([]const u8) = .empty;
+    var app_at: ?usize = null;
+    var tail: []const []const u8 = &.{};
+    var k: usize = 0;
+    while (k < args.len) : (k += 1) {
+        const x: []const u8 = args[k];
+        if (std.mem.startsWith(u8, x, "--roc=")) {
+            roc = x["--roc=".len..];
+            continue;
+        }
+        if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < args.len) {
+            try pass.appendSlice(ctx.a, &.{ x, args[k + 1], args[k + 2] });
+            k += 2;
+            continue;
+        }
+        if (app_at == null and x.len > 0 and x[0] != '-' and std.mem.endsWith(u8, x, ".roc")) {
+            app_at = pass.items.len;
+            try pass.append(ctx.a, x);
+            // `roc run app.roc a b`: the words after the file are the app's.
+            if (std.mem.eql(u8, sub, "run")) {
+                var t: std.ArrayList([]const u8) = .empty;
+                for (args[k + 1 ..]) |w| try t.append(ctx.a, w);
+                tail = t.items;
+                break;
+            }
+            continue;
+        }
+        try pass.append(ctx.a, x);
+    }
+    if (app_at == null) {
+        app_at = pass.items.len;
+        try pass.append(ctx.a, "main.roc");
+    }
+    const app = pass.items[app_at.?];
+    const app_dir = std.fs.path.dirname(app) orelse ".";
+
+    const shps = try shpFiles(ctx, app_dir) orelse return 2;
+    if (shps.items.len == 0) {
+        // No templates: plain roc, with the terminal.
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(ctx.a, &.{ roc, sub });
+        try argv.appendSlice(ctx.a, pass.items);
+        try argv.appendSlice(ctx.a, tail);
+        return spawnInherit(ctx, argv.items);
+    }
+
+    var st = try stage(ctx, app_dir, std.fs.path.stem(app), shps.items) orelse return 1;
+    flushErr(ctx);
+    pass.items[app_at.?] = try std.fs.path.join(ctx.a, &.{ st.dir, std.fs.path.basename(app) });
+
+    // `run`: check first, so the errors are mapped; then roc runs the app with the terminal.
+    const first = if (std.mem.eql(u8, sub, "run")) "check" else sub;
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(ctx.a, &.{ roc, first });
+    if (std.mem.eql(u8, sub, "run")) {
+        try appendCheckOptions(ctx, &argv, pass.items);
+    } else {
+        try argv.appendSlice(ctx.a, pass.items);
+    }
+    const res = std.process.run(ctx.a, ctx.io, .{ .argv = argv.items }) catch |e| {
+        try ctx.err.print(ctx.a, "shpc: cannot run {s}: {s}\n", .{ roc, @errorName(e) });
+        return 2;
+    };
+    try Io.File.stdout().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stdout));
+    try Io.File.stderr().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stderr));
+    const code: u8 = switch (res.term) {
+        .exited => |c| c,
+        else => 1,
+    };
+    if (!std.mem.eql(u8, sub, "run")) return code;
+    // roc check exits 2 for warnings only; roc run runs the app then too.
+    if (code != 0 and code != 2) return code;
+    var run_argv: std.ArrayList([]const u8) = .empty;
+    try run_argv.appendSlice(ctx.a, &.{ roc, "run" });
+    try run_argv.appendSlice(ctx.a, pass.items);
+    try run_argv.appendSlice(ctx.a, tail);
+    return spawnInherit(ctx, run_argv.items);
+}
+
+/// The options of `roc run` that `roc check` takes too: the dependency
+/// replacements, the cache and job flags, and the file.
+fn appendCheckOptions(ctx: *Ctx, argv: *std.ArrayList([]const u8), pass: []const []const u8) !void {
+    var k: usize = 0;
+    while (k < pass.len) : (k += 1) {
+        const x = pass[k];
+        if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < pass.len) {
+            try argv.appendSlice(ctx.a, pass[k .. k + 3]);
+            k += 2;
+        } else if (x.len == 0 or x[0] != '-' or std.mem.eql(u8, x, "--no-cache") or
+            std.mem.startsWith(u8, x, "--jobs") or std.mem.startsWith(u8, x, "-j") or
+            std.mem.startsWith(u8, x, "--max-"))
+        {
+            try argv.append(ctx.a, x);
+        }
+    }
+}
+
+fn spawnInherit(ctx: *Ctx, argv: []const []const u8) !u8 {
+    flushErr(ctx);
+    var child = std.process.spawn(ctx.io, .{ .argv = argv }) catch |e| {
+        try ctx.err.print(ctx.a, "shpc: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
+        return 2;
+    };
+    const term = try child.wait(ctx.io);
+    return switch (term) {
+        .exited => |c| c,
+        else => 1,
+    };
+}
+
+fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, shps: []const []const u8) !?Stage {
+    const io = ctx.io;
+    const cwd = Io.Dir.cwd();
+    const top = try std.fs.path.join(ctx.a, &.{ app_dir, ".shpc" });
+    const dir = try std.fs.path.join(ctx.a, &.{ top, name });
+    try cwd.createDirPath(io, dir);
+    // The directory ignores itself, so no .gitignore of the user changes.
+    try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ top, ".gitignore" }), "*\n");
+    // One shpc at a time per app: a second waits here. The lock goes with the process.
+    const lock_path = try std.fmt.allocPrint(ctx.a, "{s}/{s}.lock", .{ top, name });
+    _ = try cwd.createFile(io, lock_path, .{ .lock = .exclusive, .truncate = false });
+
+    const cwd_abs = try std.process.currentPathAlloc(io, ctx.a);
+    var st: Stage = .{
+        .dir = dir,
+        .abs = try std.fs.path.resolveAlloc(ctx.a, &.{ cwd_abs, dir }),
+        .app_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ cwd_abs, app_dir }),
+        .cwd = cwd_abs,
+    };
+    var keep: std.StringHashMapUnmanaged(void) = .empty;
+    var failed = false;
+    for (shps) |f| {
+        const r = try compileFile(ctx, f) orelse {
+            failed = true;
+            continue;
+        };
+        const mod = std.fs.path.stem(f);
+        const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
+        const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
+        try keep.put(ctx.a, roc_name, {});
+        try keep.put(ctx.a, map_name, {});
+        try st.shp.put(ctx.a, roc_name, f);
+    }
+    if (failed) return null;
+    var src_dir = try cwd.openDir(io, app_dir, .{ .iterate = true });
+    defer src_dir.close(io);
+    var it = src_dir.iterate();
+    while (try it.next(io)) |e| {
+        if (!(e.kind == .file or e.kind == .sym_link) or !std.mem.endsWith(u8, e.name, ".roc")) continue;
+        // `Foo.roc` next to `Foo.shp` is an old `shpc gen` output: the copy has the fresh one.
+        if (st.shp.contains(e.name)) continue;
+        const name_copy = try ctx.a.dupe(u8, e.name);
+        const src = try src_dir.readFileAlloc(io, e.name, ctx.a, .limited(64 << 20));
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, name_copy }), try deepen(ctx.a, src));
+        try keep.put(ctx.a, name_copy, {});
+    }
+    // Remove what an earlier run left (a template or module since deleted).
+    var out_dir = try cwd.openDir(io, dir, .{ .iterate = true });
+    defer out_dir.close(io);
+    var old: std.ArrayList([]const u8) = .empty;
+    var it2 = out_dir.iterate();
+    while (try it2.next(io)) |e| {
+        if (e.kind == .file and !keep.contains(e.name)) try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
+    }
+    for (old.items) |n| out_dir.deleteFile(io, n) catch {};
+    return st;
+}
+
+/// The app's source for its copy two directories deeper: each relative path in
+/// the app header and in an `import "file"` line gets `../../`.
+pub fn deepen(a: std.mem.Allocator, src: []const u8) ![]u8 {
+    var o: std.ArrayList(u8) = .empty;
+    // The header record: from the first `{` after a leading `app` to its `}`.
+    var h0: usize = 0;
+    var h1: usize = 0;
+    {
+        var p: usize = 0;
+        while (p < src.len) {
+            if (src[p] == '#') {
+                p = std.mem.indexOfScalarPos(u8, src, p, '\n') orelse src.len;
+            } else if (std.ascii.isWhitespace(src[p])) {
+                p += 1;
+            } else break;
+        }
+        if (std.mem.startsWith(u8, src[p..], "app") and p + 3 < src.len and !isIdent(src[p + 3])) {
+            if (std.mem.indexOfScalarPos(u8, src, p, '{')) |b| {
+                var depth: u32 = 0;
+                var q = b;
+                while (q < src.len) : (q += 1) switch (src[q]) {
+                    '"' => q = std.mem.indexOfScalarPos(u8, src, q + 1, '"') orelse src.len,
+                    '#' => q = std.mem.indexOfScalarPos(u8, src, q, '\n') orelse src.len,
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if (depth == 0) break;
+                    },
+                    else => {},
+                };
+                h0 = b;
+                h1 = q;
+            }
+        }
+    }
+    var p: usize = 0;
+    var line_start = true;
+    while (p < src.len) {
+        const c = src[p];
+        if (c == '#') {
+            const e = std.mem.indexOfScalarPos(u8, src, p, '\n') orelse src.len;
+            try o.appendSlice(a, src[p..e]);
+            p = e;
+            continue;
+        }
+        if (line_start) {
+            var q = p;
+            while (q < src.len and (src[q] == ' ' or src[q] == '\t')) q += 1;
+            if (std.mem.startsWith(u8, src[q..], "import") and q + 6 < src.len and !isIdent(src[q + 6])) {
+                var r = q + 6;
+                while (r < src.len and (src[r] == ' ' or src[r] == '\t')) r += 1;
+                if (r < src.len and src[r] == '"') {
+                    try o.appendSlice(a, src[p..r]);
+                    p = try copyPath(a, &o, src, r);
+                    line_start = false;
+                    continue;
+                }
+            }
+        }
+        line_start = c == '\n';
+        if (c == '"' and p > h0 and p < h1) {
+            p = try copyPath(a, &o, src, p);
+            continue;
+        }
+        if (c == '"') {
+            const e = std.mem.indexOfScalarPos(u8, src, p + 1, '"') orelse src.len - 1;
+            try o.appendSlice(a, src[p .. e + 1]);
+            p = e + 1;
+            continue;
+        }
+        try o.append(a, c);
+        p += 1;
+    }
+    return o.toOwnedSlice(a);
+}
+
+fn isIdent(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or c == '_' or c == '!';
+}
+
+/// Copy the string literal at `p`, with `../../` before a relative path.
+fn copyPath(a: std.mem.Allocator, o: *std.ArrayList(u8), src: []const u8, p: usize) !usize {
+    const e = std.mem.indexOfScalarPos(u8, src, p + 1, '"') orelse return src.len;
+    const s = src[p + 1 .. e];
+    try o.append(a, '"');
+    if (s.len > 0 and s[0] != '/' and std.mem.indexOf(u8, s, "://") == null) try o.appendSlice(a, "../../");
+    try o.appendSlice(a, s);
+    try o.append(a, '"');
+    return e + 1;
+}
 
 const MapLine = struct { gen_line: u32, gen_col: u32, src_line: u32, src_col: u32, len: u32 };
 
-fn loadMap(ctx: *Ctx, roc_path: []const u8) !?[]MapLine {
-    const map_path = try std.fmt.allocPrint(ctx.a, "{s}.map", .{roc_path});
+fn loadMap(ctx: *Ctx, map_path: []const u8) !?[]MapLine {
     const text = Io.Dir.cwd().readFileAlloc(ctx.io, map_path, ctx.a, .limited(64 << 20)) catch return null;
     var out: std.ArrayList(MapLine) = .empty;
     var it = std.mem.tokenizeScalar(u8, text, '\n');
@@ -199,55 +500,261 @@ fn loadMap(ctx: *Ctx, roc_path: []const u8) !?[]MapLine {
     return try out.toOwnedSlice(ctx.a);
 }
 
-fn lookup(m: []const MapLine, line: u32, col: u32) ?struct { line: u32, col: u32 } {
+const Pos = struct { line: u32, col: u32, end: u32 };
+
+fn lookup(m: []const MapLine, line: u32, col: u32) ?Pos {
     for (m) |e| if (e.gen_line == line and col >= e.gen_col and col < e.gen_col + @max(e.len, 1))
-        return .{ .line = e.src_line, .col = e.src_col + (col - e.gen_col) };
+        return .{ .line = e.src_line, .col = e.src_col + (col - e.gen_col), .end = e.src_col + e.len };
     return null;
 }
 
-/// Run `roc check app.roc`; after each report header that points into a
-/// generated file, add the `.shp` location and line.
-fn check(ctx: *Ctx, app: []const u8, roc: []const u8) !u8 {
-    const res = try std.process.run(ctx.a, ctx.io, .{ .argv = &.{ roc, "check", app } });
-    const text = try std.mem.concat(ctx.a, u8, &.{ res.stdout, res.stderr });
-    const dir = std.fs.path.dirname(app) orelse ".";
+/// Line `n` (1-based) of `text`.
+fn lineOf(text: []const u8, n: u32) []const u8 {
+    var ls: usize = 0;
+    var k: u32 = 1;
+    while (k < n) : (k += 1) ls = (std.mem.indexOfScalarPos(u8, text, ls, '\n') orelse return "") + 1;
+    const le = std.mem.indexOfScalarPos(u8, text, ls, '\n') orelse text.len;
+    return text[ls..le];
+}
+
+const dash = "\u{2500}"; // ─
+
+/// A report header ends with its location: `── ✗ title ──── path.roc:12:3`
+/// (the summary line ends with a path alone).
+const Header = struct { loc_start: usize, file: []const u8, line: ?u32, col: u32 };
+
+fn header(line: []const u8) ?Header {
+    if (!std.mem.startsWith(u8, line, dash ++ dash ++ " ")) return null;
+    const t = std.mem.trimEnd(u8, line, " \r");
+    const s = (std.mem.lastIndexOfScalar(u8, t, ' ') orelse return null) + 1;
+    const loc = t[s..];
+    const roc_at = std.mem.lastIndexOf(u8, loc, ".roc") orelse return null;
+    const file = loc[0 .. roc_at + 4];
+    if (roc_at + 4 == loc.len) return .{ .loc_start = s, .file = file, .line = null, .col = 0 };
+    var nums = std.mem.tokenizeScalar(u8, loc[roc_at + 4 ..], ':');
+    const l = std.fmt.parseInt(u32, nums.next() orelse return null, 10) catch return null;
+    const c = std.fmt.parseInt(u32, nums.next() orelse return null, 10) catch return null;
+    return .{ .loc_start = s, .file = file, .line = l, .col = c };
+}
+
+/// The header with `loc` in place of its location, the dashes before it
+/// lengthened or shortened so the line keeps its width.
+fn reheader(a: std.mem.Allocator, line: []const u8, h: Header, loc: []const u8) ![]u8 {
+    const old_len = std.mem.trimEnd(u8, line, " \r").len - h.loc_start;
+    var cut = h.loc_start - 1; // the space before the location
+    var n: usize = 0;
+    while (cut >= dash.len and std.mem.eql(u8, line[cut - dash.len .. cut], dash)) : (n += 1) cut -= dash.len;
+    const want: usize = @intCast(@max(2, @as(i64, @intCast(n)) + @as(i64, @intCast(old_len)) - @as(i64, @intCast(loc.len))));
     var o: std.ArrayList(u8) = .empty;
+    try o.appendSlice(a, line[0..cut]);
+    for (0..want) |_| try o.appendSlice(a, dash);
+    try o.append(a, ' ');
+    try o.appendSlice(a, loc);
+    return o.toOwnedSlice(a);
+}
+
+/// The path to show for a file of the app, absolute or from the working
+/// directory as roc showed it.
+fn shown(ctx: *Ctx, st: *const Stage, abs: []const u8, rel: bool) ![]const u8 {
+    if (!rel) return abs;
+    return std.fs.path.relativeAlloc(ctx.a, st.cwd, null, st.cwd, abs);
+}
+
+fn isCaretLine(l: []const u8) bool {
+    const t = std.mem.trim(u8, l, " \t");
+    if (t.len == 0) return false;
+    for (t) |c| if (c != '^') return false;
+    return true;
+}
+
+/// The report of roc on the copy, told at the user's files: a location in a
+/// generated module becomes the `.shp` location, with the template line and a
+/// caret in place of the generated line; a location in a copied module, the
+/// module itself. Code shpc wrote has no map entry: the template part it was
+/// written for, with roc's excerpt of the generated code.
+fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
+    var lines: std.ArrayList([]const u8) = .empty;
     var it = std.mem.splitScalar(u8, text, '\n');
-    var first = true;
-    while (it.next()) |line| {
-        if (!first) try o.append(ctx.a, '\n');
-        first = false;
-        try o.appendSlice(ctx.a, line);
-        // `── ● title ──── Foo.roc:12:3`
-        const at = std.mem.lastIndexOf(u8, line, ".roc:") orelse continue;
-        var s = at;
-        while (s > 0 and line[s - 1] != ' ') s -= 1;
-        const file = line[s .. at + 4];
-        var nums = std.mem.tokenizeScalar(u8, line[at + 5 ..], ':');
-        const l = std.fmt.parseInt(u32, nums.next() orelse continue, 10) catch continue;
-        const c = std.fmt.parseInt(u32, std.mem.trimEnd(u8, nums.next() orelse continue, " "), 10) catch continue;
-        const roc_path = if (std.fs.path.isAbsolute(file)) file else try std.fs.path.join(ctx.a, &.{ dir, std.fs.path.basename(file) });
-        const m = try loadMap(ctx, roc_path) orelse continue;
-        const shp_path = try std.fmt.allocPrint(ctx.a, "{s}.shp", .{roc_path[0 .. roc_path.len - 4]});
-        const shp = Io.Dir.cwd().readFileAlloc(ctx.io, shp_path, ctx.a, .limited(16 << 20)) catch continue;
-        if (lookup(m, l, c)) |p| {
-            var ls: usize = 0;
-            var k: u32 = 1;
-            while (k < p.line) : (k += 1) ls = (std.mem.indexOfScalarPos(u8, shp, ls, '\n') orelse break) + 1;
-            const le = std.mem.indexOfScalarPos(u8, shp, ls, '\n') orelse shp.len;
-            try o.print(ctx.a, "\n  in {s}:{d}:{d}\n\n  {d} | {s}\n  ", .{ std.fs.path.basename(shp_path), p.line, p.col, p.line, shp[ls..le] });
-            try o.appendNTimes(ctx.a, ' ', std.fmt.count("{d} | ", .{p.line}));
-            for (shp[ls..@min(ls + p.col - 1, le)]) |ch| try o.append(ctx.a, if (ch == '\t') '\t' else ' ');
-            try o.append(ctx.a, '^');
+    while (it.next()) |l| try lines.append(ctx.a, l);
+    const ls = lines.items;
+    var o: std.ArrayList(u8) = .empty;
+    var k: usize = 0;
+    while (k < ls.len) : (k += 1) {
+        if (k > 0) try o.append(ctx.a, '\n');
+        const line = ls[k];
+        const h = header(line) orelse {
+            try o.appendSlice(ctx.a, try unstage(ctx, st, line));
+            continue;
+        };
+        const rel = !std.fs.path.isAbsolute(h.file);
+        const abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, h.file });
+        const in_stage = std.mem.startsWith(u8, abs, st.abs) and abs.len > st.abs.len and abs[st.abs.len] == '/';
+        if (!in_stage) {
+            try o.appendSlice(ctx.a, line);
+            continue;
+        }
+        const base = abs[st.abs.len + 1 ..];
+        const orig_abs = try std.fs.path.join(ctx.a, &.{ st.app_abs, base });
+        const shp = st.shp.get(base) orelse {
+            // A copied module, or the summary line: the user's file.
+            const loc = if (h.line) |l|
+                try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, orig_abs, rel), l, h.col })
+            else
+                try shown(ctx, st, orig_abs, rel);
+            try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, loc));
+            continue;
+        };
+        const gl = h.line orelse {
+            try o.appendSlice(ctx.a, line);
+            continue;
+        };
+        const map = try loadMap(ctx, try std.fmt.allocPrint(ctx.a, "{s}.map", .{abs})) orelse &.{};
+        const gen_src = Io.Dir.cwd().readFileAlloc(ctx.io, abs, ctx.a, .limited(64 << 20)) catch "";
+        // Text of the template: the map. Code shpc wrote: the `# Foo.shp:L:C what`
+        // comment above it names the template part it was written for.
+        var wrote: ?[]const u8 = null;
+        const p = lookup(map, gl, h.col) orelse blk: {
+            const c = wroteFor(gen_src, gl) orelse {
+                try o.appendSlice(ctx.a, line);
+                try o.print(ctx.a, "\n\nIn code that shpc wrote for {s}, not text of the template: an shpc bug, or an error the template caused there. The generated module is {s}.", .{ shp, try shown(ctx, st, abs, rel) });
+                continue;
+            };
+            wrote = c.what;
+            break :blk Pos{ .line = c.line, .col = c.col, .end = c.col + 1 };
+        };
+        const shp_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, shp });
+        try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, shp_abs, rel), p.line, p.col })));
+        const shp_src = Io.Dir.cwd().readFileAlloc(ctx.io, shp, ctx.a, .limited(16 << 20)) catch continue;
+        const s_full = lineOf(shp_src, p.line);
+        const s_line = std.mem.trimStart(u8, s_full, " \t");
+        const s_ind = s_full.len - s_line.len;
+        const at = (p.col - 1) -| @as(u32, @intCast(s_ind));
+        var ex: std.ArrayList(u8) = .empty;
+        try ex.appendSlice(ctx.a, std.mem.trimEnd(u8, s_line, " \r"));
+        try ex.append(ctx.a, '\n');
+        for (s_line[0..@min(at, s_line.len)]) |ch| try ex.append(ctx.a, if (ch == '\t') '\t' else ' ');
+        if (wrote) |what| {
+            // Keep roc's excerpt of the generated code, under the template line.
+            try ex.append(ctx.a, '^');
+            try o.print(ctx.a, "\n\n{s}\n\nshpc wrote the code below for this `{s}` ({s}:{d}:{d}):", .{ ex.items, what, try shown(ctx, st, abs, rel), gl, h.col });
+            continue;
+        }
+        // Roc's excerpt: the generated line (indent dropped) and its carets.
+        const g_line = std.mem.trim(u8, lineOf(gen_src, gl), " \t\r");
+        var j = k + 1;
+        while (j + 1 < ls.len and header(ls[j]) == null) : (j += 1) {
+            if (std.mem.eql(u8, std.mem.trimEnd(u8, ls[j], " \r"), g_line) and isCaretLine(ls[j + 1])) break;
+        } else j = ls.len;
+        var carets: usize = 1;
+        if (j < ls.len) carets = std.mem.count(u8, ls[j + 1], "^");
+        carets = @max(1, @min(carets, p.end -| p.col));
+        try ex.appendNTimes(ctx.a, '^', carets);
+        if (j < ls.len) {
+            // Copy the lines up to the excerpt, then the template line in its place.
+            for (ls[k + 1 .. j]) |l2| {
+                try o.append(ctx.a, '\n');
+                try o.appendSlice(ctx.a, try unstage(ctx, st, l2));
+            }
+            try o.append(ctx.a, '\n');
+            try o.appendSlice(ctx.a, ex.items);
+            k = j + 1;
         } else {
-            try o.print(ctx.a, "\n  in code that shpc wrote ({s}:{d}:{d}), not from {s}: an shpc bug, or an error a template caused there", .{ std.fs.path.basename(roc_path), l, c, std.fs.path.basename(shp_path) });
+            try o.print(ctx.a, "\n\n{s}", .{ex.items});
         }
     }
-    try Io.File.stdout().writeStreamingAll(ctx.io, o.items);
-    return switch (res.term) {
-        .exited => |code| code,
-        else => 1,
-    };
+    return o.toOwnedSlice(ctx.a);
+}
+
+/// The `# Foo.shp:L:C what` comment above line `n` of a generated module, in
+/// the same top-level definition.
+fn wroteFor(gen_src: []const u8, n: u32) ?struct { line: u32, col: u32, what: []const u8 } {
+    var k = n;
+    while (k > 1) {
+        k -= 1;
+        const l = lineOf(gen_src, k);
+        const t = std.mem.trimStart(u8, l, " \t");
+        if (std.mem.startsWith(u8, t, "# ")) {
+            const sp = std.mem.indexOfScalarPos(u8, t, 2, ' ') orelse t.len;
+            const loc = t[2..sp];
+            const at = std.mem.indexOf(u8, loc, ".shp:") orelse continue;
+            var nums = std.mem.tokenizeScalar(u8, loc[at + 5 ..], ':');
+            const line = std.fmt.parseInt(u32, nums.next() orelse continue, 10) catch continue;
+            const col = std.fmt.parseInt(u32, nums.next() orelse continue, 10) catch continue;
+            return .{ .line = line, .col = col, .what = std.mem.trim(u8, t[sp..], " \r") };
+        }
+        // A line at column 1 that is not a comment starts the definition.
+        if (l.len > 0 and l[0] != ' ' and l[0] != '\t') return null;
+    }
+    return null;
+}
+
+/// A line that names a file of the copy names the user's file.
+fn unstage(ctx: *Ctx, st: *const Stage, line: []const u8) ![]const u8 {
+    const rel = try std.fs.path.relativeAlloc(ctx.a, st.cwd, null, st.cwd, st.abs);
+    const rel_app = try std.fs.path.relativeAlloc(ctx.a, st.cwd, null, st.cwd, st.app_abs);
+    var l = line;
+    for ([_][2][]const u8{ .{ st.abs, st.app_abs }, .{ rel, rel_app } }) |pr| {
+        if (pr[0].len == 0) continue;
+        const from = try std.mem.concat(ctx.a, u8, &.{ pr[0], "/" });
+        const to = if (pr[1].len == 0) "" else try std.mem.concat(ctx.a, u8, &.{ pr[1], "/" });
+        if (std.mem.indexOf(u8, l, from) != null) l = try std.mem.replaceOwned(u8, ctx.a, l, from, to);
+    }
+    return l;
+}
+
+test "deepen: header paths and file imports get ../../, URLs and other strings stay" {
+    const a = std.testing.allocator;
+    const src =
+        \\# app
+        \\app [main!] {
+        \\    pf: platform "../../platforms/x/main.roc",
+        \\    cli: "https://example.com/abc.tar.zst",
+        \\    abs: "/opt/p/main.roc",
+        \\}
+        \\
+        \\import "tw.css" as tw : Str
+        \\  import  "a/b.png" as png : List(U8)
+        \\import Foo
+        \\x = "../not/a/path"
+        \\
+    ;
+    const want =
+        \\# app
+        \\app [main!] {
+        \\    pf: platform "../../../../platforms/x/main.roc",
+        \\    cli: "https://example.com/abc.tar.zst",
+        \\    abs: "/opt/p/main.roc",
+        \\}
+        \\
+        \\import "../../tw.css" as tw : Str
+        \\  import  "../../a/b.png" as png : List(U8)
+        \\import Foo
+        \\x = "../not/a/path"
+        \\
+    ;
+    const got = try deepen(a, src);
+    defer a.free(got);
+    try std.testing.expectEqualStrings(want, got);
+}
+
+test "header and reheader keep the width" {
+    const a = std.testing.allocator;
+    const line = "── ✗ type mismatch ─────────────────── ex/.shpc/app/TodoMvc.roc:137:26";
+    const h = header(line).?;
+    try std.testing.expectEqualStrings("ex/.shpc/app/TodoMvc.roc", h.file);
+    try std.testing.expectEqual(@as(?u32, 137), h.line);
+    try std.testing.expectEqual(@as(u32, 26), h.col);
+    const r = try reheader(a, line, h, "ex/TodoMvc.shp:77:52");
+    defer a.free(r);
+    const width = std.unicode.utf8CountCodepoints;
+    try std.testing.expectEqual(try width(line), try width(r));
+    try std.testing.expect(std.mem.endsWith(u8, r, "─── ex/TodoMvc.shp:77:52"));
+    try std.testing.expect(std.mem.startsWith(u8, r, "── ✗ type mismatch ───"));
+    const r2 = try reheader(a, line, h, "a/very/long/path/to/the/template/file/TodoMvc.shp:77:52");
+    defer a.free(r2);
+    try std.testing.expect(std.mem.endsWith(u8, r2, "── a/very/long/path/to/the/template/file/TodoMvc.shp:77:52"));
+    const s = header("── 1 error and 0 warnings ──── ex/.shpc/app/app.roc").?;
+    try std.testing.expect(s.line == null);
 }
 
 test {

@@ -379,7 +379,19 @@ Output is deterministic and uses tabs. The code shpc writes does not change unde
 
 ### 5.9 Line map and P9
 
-`Foo.roc.map` has one line per copied run: generated line and column, source line and column, length. Script lines map one to one (module script: column minus one tab). `shpc check app.roc` runs `roc check`, finds each `path:line:col` of a generated file in the report header, maps it, and puts the `.shp` line with its caret under the message in place of the generated excerpt. A location in generated code with no map entry (the code shpc wrote itself) is reported as an shpc bug with both locations.
+`Foo.roc.map` has one line per copied run: generated line and column, source line and column, length. Script lines map one to one (module script: column minus one tab).
+
+`shpc check|build|test|run app.roc` (section 6) runs roc on the staged copy of the app and rewrites its report, header by header (`── ✗ title ──── path:line:col`, the dashes adjusted so the line keeps its width):
+
+| Location in the report | Becomes |
+|---|---|
+| Copied user text of a generated module (a map entry) | `Foo.shp:line:col`; roc's excerpt of the generated line and its carets are replaced by the template line and carets at the mapped column |
+| Code shpc wrote (no map entry) under a `# Foo.shp:line:col what` comment of the same definition | `Foo.shp:line:col` of that comment with the template line and a caret, then `shpc wrote the code below for this \`what\` (.shpc/app/Foo.roc:l:c):` and roc's message with its excerpt of the generated code. Example: `bind:checked={job.title}` reports both the hole (`shp_flag` wants a `Bool`) and the field update shpc wrote for the change event |
+| Code shpc wrote with no such comment | stays at the staged file, with a sentence that it is code shpc wrote (an shpc bug, or an error the template caused there) |
+| A copied `.roc` module of the app, and the summary line | the user's file, same line and column (the copy keeps the lines) |
+| Any other mention of the staged directory | the app directory |
+
+The golden case `check_map` (section 8) checks one report of each kind.
 
 ### 5.10 The op list (M4, release-ops flavor)
 
@@ -459,10 +471,11 @@ E4 (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.1) stays: a toggle of one todo still 
 | Part | Rule |
 |---|---|
 | Source | `zig/shpc/` (`lex.zig` P4, `parse.zig` P1 to P3, `gen.zig` P5 to P8, `main.zig` the commands and P9), a native tool built by `zig build shpc` into `zig-out/bin/shpc`. `zig/shpc/build.zig` builds it alone (`zig build`, `zig build test`) |
-| When it runs | `scripts/roc-build-app.sh` runs `shpc build <app dir>` first when the app's directory (not `examples/` itself) has `.shp` files. `zig build` makes every app step depend on `shpc` and passes its path in `SHPC` |
-| Generated files | `Foo.roc` and `Foo.roc.map` next to `Foo.shp`. shpc keeps them in a marked block of that directory's `.gitignore` (Q3, decided) |
-| Freshness | `shpc build` writes only when the output differs from the files on disk; `shpc build --check` fails on a stale file and writes nothing (CI). The header's source hash tells a reader which `.shp` made the file |
-| Commands | `shpc build [--check] <dir or .shp>...`, `shpc emit <file.shp>` (stdout), `shpc check <app.roc> [roc]`; later `shpc watch` |
+| When it runs | shpc builds the app: `shpc build [--roc=<roc>] [roc build options] app.roc` compiles the templates of the app directory, runs `roc build` and maps the report back (5.9), in one command; `check`, `test` and `run` likewise. `scripts/roc-build-app.sh` builds an app whose directory (not `examples/` itself) has `.shp` files this way, with the same options as for roc. `zig build` makes every app step depend on `shpc` and passes its path in `SHPC` |
+| Staged copy | `<app dir>/.shpc/<app>/`: the generated `Foo.roc` and `Foo.roc.map` of each `Foo.shp`, and a copy of each other `.roc` file of the app directory (not subdirectories) in which each relative path of the app header and of `import "file"` gets `../../` (the copy is two directories deeper; lines stay). roc runs on the copy from the user's working directory, so `--output`, `--replace-dep` and the default output name mean what they mean for roc. `.shpc/.gitignore` ignores the directory, so no `.gitignore` of the user changes. A lock file (`.shpc/<app>.lock`) lets one shpc at a time use a copy; files are written only when their bytes change, and files of deleted templates or modules are removed. The copy stays after the run, for reading the generated code |
+| Command options | `--roc=<path>` (else `$ROC`, else `roc`); every other word goes to roc, the app file replaced by its copy. `run` runs `roc check` first (mapped), then `roc run` with the terminal (the app's words after the file). An app directory without `.shp` files: plain roc with the terminal |
+| In place | `shpc gen [--check] <dir or .shp>...` writes `Foo.roc` and `Foo.roc.map` next to `Foo.shp` (for an editor or a reader), in a marked block of that directory's `.gitignore` (Q3); it writes only when the output differs; `--check` fails on a stale file and writes nothing. The header's source hash tells a reader which `.shp` made the file. `shpc emit <file.shp>` prints the module |
+| As a Talon script | The same two steps, `shpc gen .` then `roc build app.roc`, fit a `tln run` script, but roc's errors then point into the generated files (a step has no pipe to map them). `shpc build app.roc` is the one step that does both and maps; its `roc` is found on `PATH` (the Talon proxy after `tln setup`) or given with `--roc` |
 
 ## 7. shpc messages
 
@@ -483,8 +496,8 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 | Level | What | Gate |
 |---|---|---|
 | Unit (Zig) | P4 scanner (paths, binders, strings with `${}`, puns, match arms, lambda scope), expression end, record fields | `zig build shpc-test` |
-| Golden | `tests/shpc/<case>/`: one `Foo.shp` (or a link to one) and the expected `Foo.roc` and `Foo.roc.map`, or `messages.txt` for a template shpc must reject. A case may hold several `.shp` files; each has its golden. Cases: `todomvc` (links `examples/todomvc_shp/TodoMvc.shp`), `features` (`{:else if}`, `{#key}`, `{@const}`, `style:`, mixed attribute text, `{#each}{:else}`, a nested `{#each}`, sequences and `if` in handlers, entities, white space), `m2` (`Shop.shp` and the component `Counter.shp`: snippets with path and value arguments, a component at the root and in an item, `{#key as}`, an index, a `Ctx` handler, `{@render Plain.view at plain}`), `m3` (`Clock.shp`: every kind of subscription, task nodes with a name and with a key, a `Ctx` handler and a port in an item), `m4` (`Board.shp`: an `{#each}` over a derived index list, with item writes, `drop`, a filter field write and `{:else}`), `err_*` (unclosed tag, block mismatch, name clash, each source, statement, reserved name, an outer field in a `select=` item, a recursive snippet, a `Ctx` handler in a component, a subscription without its argument, an index with `keep_if`) | `zig build shpc-test` (`scripts/shpc-test.sh`) |
-| Compile | `roc check` of each golden case with an `app.roc` (`features`, `m2`) and of each `examples/<app>/` with `.shp` files | `zig build shpc-test` |
+| Golden | `tests/shpc/<case>/`: one `Foo.shp` (or a link to one) and the expected `Foo.roc` and `Foo.roc.map`, or `messages.txt` for a template shpc must reject, or `report.txt`, the report of `shpc check app.roc` in a copy of the case (5.9). A case may hold several `.shp` files; each has its golden. Cases: `todomvc` (links `examples/todomvc_shp/TodoMvc.shp`), `features` (`{:else if}`, `{#key}`, `{@const}`, `style:`, mixed attribute text, `{#each}{:else}`, a nested `{#each}`, sequences and `if` in handlers, entities, white space), `m2` (`Shop.shp` and the component `Counter.shp`: snippets with path and value arguments, a component at the root and in an item, `{#key as}`, an index, a `Ctx` handler, `{@render Plain.view at plain}`), `m3` (`Clock.shp`: every kind of subscription, task nodes with a name and with a key, a `Ctx` handler and a port in an item), `m4` (`Board.shp`: an `{#each}` over a derived index list, with item writes, `drop`, a filter field write and `{:else}`), `err_*` (unclosed tag, block mismatch, name clash, each source, statement, reserved name, an outer field in a `select=` item, a recursive snippet, a `Ctx` handler in a component, a subscription without its argument, an index with `keep_if`), `check_map` (`report.txt`: a hole error in `Jobs.shp`, the field update shpc wrote for a `bind:checked`, an error in `app.roc`, which also reads `note.txt` through `import "note.txt"`) | `zig build shpc-test` (`scripts/shpc-test.sh`) |
+| Compile | `roc check` of each golden case with an `app.roc` (`features`, `m2`, `m3`, `m4`), and `shpc check` of each `examples/<app>/` with `.shp` files | `zig build shpc-test` |
 | Test host | `roc test` of a case `app.roc` with expects: `m2` fires events on `core.TestHost` (component writes at the root and in an item, snippet aliases, `{#key as}`, index, the plain view), `m3` fires subscriptions (timer, window, URL, a port in an item) and counts the task nodes; both check the model, the HTML and the render law. A `Ctx` handler cannot run in an `expect` (it is effectful): the browser tests cover those | `zig build shpc-test` |
 | Browser | TodoMVC template against the TodoMVC suite; jsbench and stress templates against `tests/e2e/jsbench_test.roc` and `stress_test.roc`; later copies | `zig build e2e-shpc` |
 | Promises | The check host is the oracle for inferred modes and fingerprints: any broken promise line fails a browser test (`TodoPage.close!`) | as now |
@@ -507,11 +520,11 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 |---|---|
 | Q1: an item writes an outer field; does a block outside the list that reads it (another `{#if}` branch) refresh? The `each_shared` rule refreshes the item, its ancestors and the list | M1 test app; if not, a mode bit "origin: root" (glue change) |
 | Q2: the fingerprint of a large outer field (a list) costs its `Str.inspect` at each refresh | shpc warns when the field type is a `List`; the user can use `{#key}` |
-| Q3: generated files next to the source and a managed `.gitignore` block, or a separate folder | decided in M1: next to the source, with the managed block (Roc imports resolve in the app folder) |
+| Q3: generated files next to the source and a managed `.gitignore` block, or a separate folder | decided in M1: next to the source, with the managed block (Roc imports resolve in the app folder). Changed after M4: shpc builds the app from a staged copy (`.shpc/<app>/`, section 6), so a build needs no generated file next to the source; `shpc gen` still writes them there for an editor |
 | Q4: model type in another module (`import Types exposing [Model]`) | shpc reads that file's alias with the same P3 scan |
 | Q5: multi-line expressions in attributes | copied line by line; map per line |
 | Q6: golden 1.7 KB over the probe | measure the `EachBy` fingerprint against `Switch`, and `shp_str` instances |
-| Q7: editor support | no language server in M1; `shpc check` maps errors. Later a `.shp` grammar for highlighting |
+| Q7: editor support | no language server in M1; `shpc check` and `shpc build` map errors (5.9). Later a `.shp` grammar for highlighting |
 | Desktop (`Dvui`) | The IR is shared, but element names and props differ. Not in M1 |
 | Q8: what stays coarse after M4 | Listed in `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1. For shpc: read sets are lost at function calls and `model` (E1); derived fields are computed from nothing again (E4); the `EachBy` fingerprint stays (E7); `{#key e}` as `Switch(e, \|_\| ...)` compiles one template for each key value and the host never frees it (E8) |
 

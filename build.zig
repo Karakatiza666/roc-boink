@@ -114,8 +114,9 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(host_step);
 
     // shpc (layer 4, docs/SHPC_DESIGN.md): the template compiler, a native tool. Every
-    // app build depends on it: scripts/roc-build-app.sh runs `shpc build` on an app
-    // directory with .shp files, and finds shpc through SHPC.
+    // app build depends on it: scripts/roc-build-app.sh builds an app whose directory
+    // has .shp files with `shpc build` (templates into a copy, roc build on it, errors
+    // mapped back), and finds shpc through SHPC.
     const shpc_exe = b.addExecutable(.{ .name = "shpc", .root_module = b.createModule(.{
         .root_source_file = b.path("zig/shpc/src/main.zig"),
         .target = b.graph.host,

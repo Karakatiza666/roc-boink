@@ -4,12 +4,16 @@
 # tests/shpc/<case>/ holds .shp files (or links to them) and either
 #   Foo.roc and Foo.roc.map for each Foo.shp: the output, compared byte for byte
 #   (then, with an app.roc, `roc check`, and `roc test` when it has expects), or
-#   messages.txt: shpc must fail on the (one) .shp with exactly these messages.
-# Then `roc check` of each examples/<app>/ that has .shp files.
+#   messages.txt: shpc must fail on the (one) .shp with exactly these messages, or
+#   report.txt: `shpc check app.roc` in a copy of the case reports exactly this
+#   (roc's errors mapped back to the .shp and .roc files, docs/SHPC_DESIGN.md 5.9).
+# Then `shpc check` of each examples/<app>/ that has .shp files.
 # Run from the repo root. Writes only under .tmp/shpc-test/.
 set -u
 shpc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 roc=$2
+# A path to roc holds in the case copies too (report.txt cases run there).
+case $roc in */*) roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc") ;; esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 work=$root/.tmp/shpc-test
@@ -35,7 +39,16 @@ for case in tests/shpc/*/; do
   base=$(basename "$shp" .shp)
   mkdir -p "$work/$name"
   cp -L "$case"*.shp "$work/$name/"
-  if [ -f "$case/messages.txt" ]; then
+  if [ -f "$case/report.txt" ]; then
+    # The copy is as deep as the case, so the app header's paths hold.
+    cp -L "$case"* "$work/$name/"
+    got=$(cd "$work/$name" && timeout 300 "$shpc" check --roc="$roc" app.roc 2>&1)
+    status=$?
+    if [ $status -ne 1 ]; then echo "FAIL $name: exit $status, want 1"; printf '%s\n' "$got" | head -20; fail=1; continue; fi
+    if ! diff -u "$case/report.txt" <(printf '%s\n' "$got") >"$work/$name.diff"; then
+      echo "FAIL $name: report differs"; cat "$work/$name.diff"; fail=1; continue
+    fi
+  elif [ -f "$case/messages.txt" ]; then
     got=$(cd "$work/$name" && timeout 20 "$shpc" emit "$base.shp" 2>&1 >/dev/null)
     status=$?
     if [ $status -ne 1 ]; then echo "FAIL $name: exit $status, want 1"; fail=1; continue; fi
@@ -46,7 +59,7 @@ for case in tests/shpc/*/; do
     ok=1
     for one in "$case"*.shp; do
       b=$(basename "$one" .shp)
-      if ! (cd "$work/$name" && timeout 20 "$shpc" build "$b.shp"); then echo "FAIL $name: shpc failed on $b.shp"; ok=0; fail=1; continue; fi
+      if ! (cd "$work/$name" && timeout 20 "$shpc" gen "$b.shp"); then echo "FAIL $name: shpc failed on $b.shp"; ok=0; fail=1; continue; fi
       for f in "$b.roc" "$b.roc.map"; do
         if ! diff -u "$case/$f" "$work/$name/$f" >"$work/$name.diff"; then
           echo "FAIL $name: $f differs"; head -60 "$work/$name.diff"; ok=0; fail=1
@@ -68,10 +81,14 @@ for case in tests/shpc/*/; do
   fi
   echo "PASS $name"
 done
-# The .shp examples compile.
+# The .shp examples compile: shpc check stages each app and runs roc check on it.
 for dir in examples/*/; do
   compgen -G "$dir*.shp" >/dev/null || continue
-  if ! timeout 20 "$shpc" build "$dir"; then echo "FAIL $dir: shpc failed"; fail=1; continue; fi
-  roc_check "${dir}app.roc"
+  out=$(timeout 300 "$shpc" check --roc="$roc" "${dir}app.roc" 2>&1)
+  if printf '%s\n' "$out" | grep -q '^No errors found'; then
+    echo "PASS shpc check ${dir}app.roc"
+  else
+    echo "FAIL shpc check ${dir}app.roc"; printf '%s\n' "$out" | head -40; fail=1
+  fi
 done
 exit $fail
