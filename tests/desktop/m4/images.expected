@@ -1,0 +1,7 @@
+> start
+> expect refused "https://example.com/logo.png"
+> expect rect #remote 8 71 0 0
+> until 2000 expect attr #data src "asset:dot.svg"
+> wait 50
+> expect rect #data 8 130 40 20
+> exit: blocks 1, live Roc allocations after deinit 0

@@ -29,12 +29,17 @@ pub fn deliver(ev: UiEvent) -> Vec<Pending> {
     let v = view::v();
     let subs = &v.dom.subs;
     let Some(b) = v.blitz.as_mut() else { return Vec::new() };
-    let BlitzView { doc, listeners, .. } = b;
+    let BlitzView { doc, listeners, shell, .. } = b;
     let mut out = Vec::new();
     {
         let r = Router { listeners, subs, out: &mut out };
         let mut driver = EventDriver::new(doc, r);
         driver.handle_ui_event(ev);
+    }
+    // A paste the event asked for (Ctrl+V): the clipboard's text, at once.
+    for text in shell.take_pastes() {
+        let r = Router { listeners, subs, out: &mut out };
+        EventDriver::new(doc, r).handle_ui_event(UiEvent::Paste(text));
     }
     out
 }

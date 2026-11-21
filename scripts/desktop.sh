@@ -18,8 +18,9 @@
 #                                       the host and the scheduler (shp-sched), `roc build` of the
 #                                       M0 apps and their headless scripts against the expected
 #                                       output, the compiler-rt check, the M1 suites: sched,
-#                                       fiberpf and scripted, then the Blitz scripts (ui)
-#   scripts/desktop.sh ui [NAME...]     the headless harness scripts (tests/desktop/m2, m3): the
+#                                       fiberpf and scripted, then the Blitz scripts (ui), then
+#                                       the real IO suites (net, real)
+#   scripts/desktop.sh ui [NAME...]     the headless harness scripts (tests/desktop/m2, m3, m4): the
 #                                       apps on a real Blitz document with synthetic input, no
 #                                       window (`--shp-ui`, the bundled font), against
 #                                       NAME.expected and their rect and pixel goldens
@@ -41,6 +42,14 @@
 #                                       --opt speed and dev
 #   scripts/desktop.sh scripted         task logic under `Io.scripted` with no host
 #                                       (tests/desktop/scripted, the DVUI suite's programs)
+#   scripts/desktop.sh real             the real IO suite (milestone M4, tests/desktop/real/run.sh):
+#                                       the CLI ports (tests/desktop/real/apps: stdio, lines, tool,
+#                                       fsprobe, wsprobe) with --shp-run and the task scripts of
+#                                       the sched apps with `real` against the local servers of
+#                                       tests/dvui/net/servers.py (HTTP, HTTPS, ws, wss)
+#   scripts/desktop.sh net              the wire tests of the HTTP and WebSocket clients (cargo
+#                                       test of hostio::net_tests, tests/desktop/net/run.sh)
+#                                       against the same local servers
 #   scripts/desktop.sh crt APP.roc...   the compiler-rt check (after test or bless built the
 #                                       apps): no symbol strong in two of the Roc app and
 #                                       builtins, the Zig engine and Rust
@@ -74,7 +83,8 @@ APPS=(
 
 # The Blitz scripts (the headless harness, `--shp-ui`): DIR/NAME and the app source; the
 # script is tests/desktop/DIR/NAME.txt, its output DIR/NAME.expected, its rect and pixel
-# goldens in tests/desktop/DIR/goldens/. M2: the first five; M3: the harness suites.
+# goldens in tests/desktop/DIR/goldens/. M2: the first five; M3: the harness suites; M4:
+# the clipboard of text fields, remote images refused and images from data.
 UI=(
 	"m2/counter examples/desktop/counter.roc"
 	"m2/lists tests/desktop/m0/lists.roc"
@@ -102,6 +112,8 @@ UI=(
 	"m3/counter examples/desktop/counter.roc"
 	"m3/todos examples/desktop/todos.roc"
 	"m3/todos-look examples/desktop/todos.roc"
+	"m4/clipboard tests/desktop/m3/forms.roc"
+	"m4/images tests/desktop/m4/images.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
@@ -253,6 +265,8 @@ test_all() {
 	fiberpf || fails=$((fails + 1))
 	scripted || fails=$((fails + 1))
 	ui || fails=$((fails + 1))
+	net || fails=$((fails + 1))
+	real || fails=$((fails + 1))
 	[ $fails -eq 0 ] && echo "desktop: all passed"
 	[ $fails -eq 0 ]
 }
@@ -366,6 +380,27 @@ scripted() {
 	tests/desktop/scripted/run.sh "$ROC" "$OUT/scripted"
 }
 
+# Milestone M4: the real IO suite. The CLI ports and the sched apps, built into one directory.
+REAL_APPS=(stdio lines tool fsprobe wsprobe)
+REAL_SCHED=(dashboard search uploads checks signup chat ticker)
+real() {
+	local dir=$OUT/real/bin a
+	mkdir -p "$dir"
+	for a in "${REAL_APPS[@]}"; do
+		rm -f "$dir/$a"
+		"$ROC" build --output="$dir/$a" "tests/desktop/real/apps/$a.roc" > "$OUT/real/build-$a.log" 2>&1 || { cat "$OUT/real/build-$a.log"; echo "desktop: FAIL real: $a did not build"; return 1; }
+	done
+	for a in "${REAL_SCHED[@]}"; do
+		rm -f "$dir/$a"
+		"$ROC" build --output="$dir/$a" "tests/desktop/sched/apps/$a.roc" > "$OUT/real/build-$a.log" 2>&1 || { cat "$OUT/real/build-$a.log"; echo "desktop: FAIL real: $a did not build"; return 1; }
+	done
+	sh tests/desktop/real/run.sh "$dir"
+}
+
+net() {
+	sh tests/desktop/net/run.sh "$CARGO"
+}
+
 # The Blitz scripts on a real Blitz document (no window). Each app is built once per run.
 # NAME is DIR/NAME or a bare NAME (matched against the names in UI, e.g. textsync).
 ui() { # names (default: all); BLESS=1 writes the expected outputs and the goldens
@@ -460,6 +495,8 @@ sched) shift; host > /dev/null; sched "$@" ;;
 bless-sched) shift; host > /dev/null; bless_sched "$@" ;;
 fiberpf) fiberpf ;;
 scripted) scripted ;;
+real) shift; host > /dev/null; real ;;
+net) net ;;
 ui) shift; host > /dev/null; ui "$@" ;;
 run) shift; host > /dev/null; run_app "$@" ;;
 window) shift; host > /dev/null; window_check "$@" ;;

@@ -1,0 +1,14 @@
+args "@BASE@/s"
+# Milestone M4: the harness (`--shp-ui`, a real Blitz document, keys typed into the field)
+# against the local HTTP server: tests/desktop/sched/apps/search.roc debounces the query
+# (250 ms, each key cancels the waiting task), the request goes out over the HTTP pool,
+# `until` runs the real loop while the answer comes back; a 503 lands in the model.
+type #query "roc"
+expect text label "searching..."
+until 3000 expect text label "roc-lang"
+key Backspace 3
+expect value #query ""
+expect text label ""
+type #query "x"
+until 3000 expect text label "error: Status(503)"
+expect running 0

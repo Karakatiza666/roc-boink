@@ -1,17 +1,18 @@
 //! Our implementations of Blitz's provider traits (docs/gpu/blitz-design.md 3.2):
 //!
 //! - `HostShell` (`ShellProvider`): redraw requests, the cursor, the window title, IME
-//!   enable and cursor area. With a window it forwards to winit; headless it only
+//!   enable and cursor area, the clipboard of copy and paste in text fields (M4). With a window it forwards to winit; headless it only
 //!   records, so the tests read what Blitz asked for (the IME state above all).
 //! - `AssetNet` (`NetProvider`): `asset:` and relative URLs served synchronously from
 //!   the app's embedded assets (`Desktop.add_assets!`, call kind 48); anything else is
-//!   refused (no file system, no network from CSS) [decided: embedded only].
+//!   refused (no file system, no network from HTML or CSS) [decided: embedded only; M4:
+//!   remote `<img>` URLs are not downloaded either, each refusal is reported once].
 //!
 //! Blitz needs `Send + Sync` providers; everything here is used from the main thread,
 //! the locks only make the types `Sync`.
 
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
-use blitz_traits::shell::ShellProvider;
+use blitz_traits::shell::{ClipboardError, ShellProvider};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -44,6 +45,9 @@ pub struct HostShell {
     window: Mutex<Option<Arc<dyn Window>>>,
     redraw: AtomicBool,
     state: Mutex<ShellState>,
+    /// Clipboard text Blitz asked for (a paste), delivered as `UiEvent::Paste` right after
+    /// the event that asked (`ui::deliver`).
+    pastes: Mutex<Vec<String>>,
 }
 
 impl HostShell {
@@ -70,6 +74,11 @@ impl HostShell {
 
     pub fn state(&self) -> ShellState {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The pastes Blitz asked for since the last call.
+    pub fn take_pastes(&self) -> Vec<String> {
+        std::mem::take(&mut *self.pastes.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// A redraw was requested since the last call.
@@ -135,6 +144,24 @@ impl ShellProvider for HostShell {
         }
     }
 
+    /// Ctrl+V in a text field (M4): the clipboard of `hostio::desktop` (the system's in a
+    /// window, the app's own headless), delivered as a paste after this event.
+    fn request_clipboard_text(&self) -> Result<(), ClipboardError> {
+        match crate::hostio::desktop::clipboard_text() {
+            Some(t) => {
+                self.pastes.lock().unwrap_or_else(|e| e.into_inner()).push(t);
+                Ok(())
+            }
+            None => Err(ClipboardError),
+        }
+    }
+
+    /// Ctrl+C and Ctrl+X in a text field.
+    fn set_clipboard_text(&self, text: String) -> Result<(), ClipboardError> {
+        crate::hostio::desktop::set_clipboard_text(&text);
+        Ok(())
+    }
+
     fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
         log_ime(&format!("request cursor_area {x:.0},{y:.0} {width:.0}x{height:.0}"));
         self.state.lock().unwrap_or_else(|e| e.into_inner()).ime_area = Some((x, y, width, height));
@@ -171,6 +198,36 @@ pub fn asset_name(url: &blitz_traits::net::Url) -> Option<String> {
     Some(p.to_string())
 }
 
+/// URLs refused so far (each is reported once).
+static REFUSED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+
+/// The refusal of a URL that is not an embedded asset, once per URL, on standard error
+/// (`SHP_QUIET_ASSETS=1` silences it). The platform never downloads `http(s)` URLs of
+/// `<img>`, CSS `url()` or `<link>` at run time [decided, M4]: content is embedded.
+fn refused(url: &blitz_traits::net::Url) {
+    let u = url.to_string();
+    let first = REFUSED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(u.clone());
+    if !first || std::env::var_os("SHP_QUIET_ASSETS").is_some_and(|v| v != "0") {
+        return;
+    }
+    if matches!(url.scheme(), "http" | "https") {
+        eprintln!(
+            "[host] not loaded: {u} (the desktop platform downloads no remote URLs for <img>, CSS url() or <link>; embed the file and add it with Desktop.add_assets!, then use asset:NAME; bytes the app fetched itself can be added the same way from a task)"
+        );
+    } else if url.scheme() == "asset" {
+        eprintln!("[host] not loaded: {u} (no embedded asset of that name: add it with Desktop.add_assets!)");
+    } else {
+        eprintln!("[host] not loaded: {u} (only embedded assets, asset:NAME, are served: add the file with Desktop.add_assets!)");
+    }
+}
+
+/// The refusals reported so far (tests).
+pub fn refused_urls() -> Vec<String> {
+    let mut v: Vec<String> = REFUSED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.iter().cloned().collect()).unwrap_or_default();
+    v.sort();
+    v
+}
+
 pub struct AssetNet;
 
 impl NetProvider for AssetNet {
@@ -179,7 +236,7 @@ impl NetProvider for AssetNet {
         match asset_name(&request.url).and_then(|n| asset(&n)) {
             Some(bytes) => handler.bytes(url, Bytes::from(bytes)),
             None => {
-                eprintln!("[host] no embedded asset for {url} (Desktop.add_assets! serves asset: URLs only)");
+                refused(&request.url);
                 handler.error(url, "not an embedded asset".into());
             }
         }

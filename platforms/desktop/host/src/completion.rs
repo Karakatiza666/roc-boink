@@ -2,8 +2,8 @@
 //! threads push the result of a wait here, from any thread; the main loop drains it
 //! once per turn and wakes the waiting tasks. A push wakes the loop through its
 //! `Waker` (the headless driver's condition variable now; winit's
-//! `EventLoopProxy::send_event` in M2). Milestone M1 has the queue and the waker;
-//! the producers (HTTP, WebSockets, files, processes) come in M4.
+//! `EventLoopProxy::wake_up` in the window). The producers are the IO threads of
+//! `hostio` (M4: HTTP, WebSockets, files, processes, stdin, dialogs).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};

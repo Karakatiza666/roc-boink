@@ -12,6 +12,9 @@
 //! (`window`, winit + Vello) and the headless Blitz driver (`uiscript`). M3 grows that into
 //! the test harness: the bundled font (`fonts`), rect and pixel goldens (`goldens`), the
 //! full input vocabulary, and Blitz with our patches (`platforms/desktop/patches/blitz`).
+//! M4 makes the IO real (`hostio`: HTTP(S), WebSockets, files, processes, stdio, the
+//! clipboard, file dialogs on threads feeding the completion queue) and adds the headless
+//! real runner (`run`).
 //!
 //! ```text
 //! app [ARGS...]                  the app in a window (--shp-size WxH, --shp-check,
@@ -21,6 +24,8 @@
 //! app --script FILE [--shp-check]      a task script of the DVUI suites (script)
 //! app --shp-script FILE [--shp-check]  an M0 script on the text DOM (headless)
 //! app --shp-headless [ARGS...]         start, print the text DOM, exit
+//! app --shp-run [ARGS...]              the real host with no window until idle or
+//!                                      `exit!` (run; CLI and tool-mode apps)
 //! ```
 
 #![allow(clippy::missing_safety_doc)]
@@ -35,9 +40,11 @@ pub mod fonts;
 pub mod goldens;
 pub mod headless;
 pub mod hosted;
+pub mod hostio;
 pub mod opdom;
 pub mod roc;
 pub mod router;
+pub mod run;
 pub mod script;
 pub mod shell;
 pub mod tasks;
@@ -77,6 +84,13 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
         };
         let check = args.iter().any(|a| a == "--shp-check");
         return uiscript::run(path, check);
+    }
+    // The headless real runner (M4): `--shp-run` anywhere, or `--run` first (DVUI's
+    // spelling). The other arguments go to `init!`.
+    if args.iter().skip(1).any(|a| a == "--shp-run") || args.get(1).is_some_and(|a| a == "--run") {
+        let check = args.iter().any(|a| a == "--shp-check");
+        let rest: Vec<String> = args.iter().skip(1).filter(|a| !matches!(a.as_str(), "--shp-run" | "--run" | "--shp-check")).cloned().collect();
+        return run::run(&rest, check);
     }
     if args.iter().any(|a| a == "--shp-script" || a == "--shp-headless") {
         return headless::run(args.into_iter().filter(|a| a != "--shp-headless").collect());

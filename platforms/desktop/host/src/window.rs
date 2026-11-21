@@ -425,7 +425,9 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         }
     };
     let proxy = event_loop.create_proxy();
-    tasks::enable_real_with(Waker::Func(Arc::new(move || proxy.wake_up())));
+    // The system clipboard and file dialogs; prints through the writer thread (R16).
+    crate::hostio::desktop::use_system_clipboard();
+    tasks::enable_real_as(Waker::Func(Arc::new(move || proxy.wake_up())), true, true);
     let code = Arc::new(std::sync::Mutex::new(0));
     let app = App {
         opts,

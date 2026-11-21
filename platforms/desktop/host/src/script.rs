@@ -10,6 +10,7 @@
 //!     click SEL | toggle SEL | submit SEL | type SEL "text" | fire SEL EVENT "data"
 //!     expect text SEL "t" | texts SEL "t"... | attr SEL NAME "v" | checked SEL true|false
 //!     expect count SEL N | law | tasks "arg"... | model "m" | blocks N | dom "canon"
+//!     until MS expect ...   (real mode) run the loop until the expectation holds, at most MS
 //!     and the task layer's (`tasks::command`: sim, advance, route, ws, file, ...)
 //!
 //! SEL is CSS-like (`tag`, `#id`, `.class`, `[name=value]`, descendants), on the html
@@ -236,6 +237,29 @@ impl Run {
                 }
             }
             "expect" if self.expect(t) => {}
+            // M4: `until MS expect ...` (real mode): run the loop until the expectation
+            // holds, at most MS of wall time (the DVUI driver's `until`).
+            "until" if w.len() >= 3 && w[2] == "expect" => {
+                let Ok(ms) = w[1].parse::<u64>() else { return self.fail("usage: until MS expect ...") };
+                if tasks::mode() != tasks::Mode::Real {
+                    return self.fail("until needs `real` first");
+                }
+                let inner = Tokens { w: w[2..].to_vec(), nth: t.nth, given: t.given };
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+                loop {
+                    let mark = self.out.len();
+                    self.step(&inner);
+                    if !self.failed || std::time::Instant::now() >= deadline {
+                        if self.failed {
+                            self.out.push_str(&format!("  (after {ms} ms)\n"));
+                        }
+                        break;
+                    }
+                    self.failed = false;
+                    self.out.truncate(mark);
+                    tasks::run_for(10_000_000);
+                }
+            }
             _ => {
                 if tasks::command(w) {
                     self.after_step();

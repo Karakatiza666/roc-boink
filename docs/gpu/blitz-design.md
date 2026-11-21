@@ -320,7 +320,7 @@ serve embedded assets), `blitz` (the umbrella), Dioxus crates.
 | Trait | Our implementation |
 |---|---|
 | `ShellProvider` | per window: `request_redraw`, `set_cursor`, `set_window_title`, `set_ime_enabled` / `set_ime_cursor_area` → `Window::request_ime_update`, clipboard (6.4), `open_file_dialog` (7.3) |
-| `NetProvider` | `asset:` URLs and relative URLs served from the app's embedded assets, synchronously; anything else refused (no file system, no network from CSS) [decided: embedded only] |
+| `NetProvider` | `asset:` URLs and relative URLs served from the app's embedded assets, synchronously; anything else refused (no file system, no network from CSS) [decided: embedded only]. **M4:** remote `http(s)` URLs of `<img>`, CSS `url()` and `<link>` are never downloaded at run time either [decided]; each refusal is reported once on standard error with the URL and how to embed it (6.5) |
 | `NavigationProvider` | a link click (`<a href>` with an `http(s)` URL) becomes `Desktop.open!`-style hand-off only if the app opts in; form navigation is ignored (submit comes as an event, 3.3) |
 | `EventHandler` | the router of 2.5 |
 
@@ -469,6 +469,33 @@ records work unchanged. This replaces `ws.zig` and `transport.zig`.
   `event_loop.set_clipboard` and `fetch_data_transfer`) [source], else `arboard`.
 - File dialogs: `rfd`'s `AsyncFileDialog` (xdg-desktop-portal on Linux) driven to completion on an
   IO thread with `pollster`; the result is a completion. Never a modal call on the main thread.
+
+**As built (M4, see 12 M4):** a pool of up to 64 worker threads started on demand (not 4: each
+HTTP request blocks one), the existing completion queue (`completion.rs`, a mutex and a
+condition variable plus the waker), a `Cancel` handle per operation (a flag and a hook that shuts a
+socket down or kills a process group); a file watch on raw inotify with a polling fallback, not
+`notify`; the clipboard on `arboard`, not winit's data transfer; rfd's blocking `FileDialog` on a
+thread of its own.
+
+### 6.5 Images and the network [decided, M4]
+
+The platform never downloads a remote URL for `<img>`, CSS `url()` or `<link>` at run time. The
+asset provider (`shell::AssetNet`) serves `asset:NAME` (and relative URLs) from the app's embedded
+assets and refuses everything else; a refusal is reported once per URL on standard error, naming
+the URL and pointing to `Desktop.add_assets!` (`SHP_QUIET_ASSETS=1` silences it; the harness reads
+the list with `expect refused URL`). Reasons: no tracking or network traffic the app did not ask
+for, the same rendering offline, deterministic tests.
+
+- **Images from data** need no new API: a task that got image bytes at run time (its own
+  `io.request!`, a file) calls `Desktop.add_assets!` with them (call kind 48 works from a task)
+  and then writes the `src` as `asset:NAME`; the attribute change makes Blitz load it
+  (`tests/desktop/m4/images`). A small `Image.from_bytes` helper in `packages/html` (like DVUI's
+  `Asset`) would remove the hand-written `name`/`bytes` type; not needed for M4.
+- **A possible future option, not built:** downloads at build time. A build step like
+  `scripts/tailwind.sh` reads a list of pinned URLs, each with a SHA-256, fetches the ones whose
+  hash does not match the cached file, checks the hash and writes them where the app's
+  `import "..." as x : List(U8)` finds them, so they are embedded and registered as assets like
+  any other file. The web platform could use the same list to copy the files next to the page.
 
 ---
 
@@ -838,6 +865,77 @@ counter examples; 21 scripts with expected outputs; `goldens/`: 9 rect dumps, 10
   (`tests/dvui/net/servers.py`) from `--shp-ui` scripts. `open_file_dialog` stays unused
   (synchronous); `File.choose!` needs our own dialog thread. Real-mode HTTP, WebSockets, files
   and processes still answer status 0 (M1).
+
+### M4 (2026-11-21)
+
+What exists: `host/src/hostio/` (the IO layer: `pool`, `http`, `ws`, `files`, `procs`, `watch`,
+`stdio`, `desktop`, `tls`, and the wire tests `net_tests`), the real kinds wired into
+`tasks.rs` (`io_wait` for operations with one completion, `ready_wait` for receive-type waits:
+WebSocket receive, stdin lines, a child's lines and exit, watch changes), `host/src/run.rs`
+(`app --shp-run [ARGS]`: the headless real runner with the DVUI exit check), `until MS expect` in
+the task script driver, the task layer's lines (`clipboard`, `expect clipboard|running|conns`)
+and `expect refused URL` in the harness, the clipboard in `HostShell` (Blitz's Ctrl+C, X, V);
+`tests/desktop/real/` (the CLI ports `apps/{stdio,lines,tool,fsprobe,wsprobe}.roc`, the DVUI
+real-host scripts on the sched apps, `search-ui.txt`, `run.sh`), `tests/desktop/net/run.sh`,
+`tests/desktop/m4/` (`clipboard`, `images`); `scripts/desktop.sh real|net`, both in `test`.
+
+- **Results.** Real suite 22 checks (`tests/desktop/real/run.sh`): stdio, lines (with empty
+  input), tool (`exit!(3)` with three tasks running, R17 within 2.5 s), fsprobe, wsprobe over ws://
+  and wss:// with every output equal to the DVUI golden, the exit check (0 live allocations, 0
+  tasks, one thread, the fds of the start, 0 misused completions); the dashboard, search,
+  uploads, checks, signup, chat and ticker scripts in real mode (chat and ticker over ws:// and
+  wss://), the server's counts of aborted requests (3, 1, 1: cancellation shuts the socket down)
+  and of the Close codes the apps sent (1001 for every scope end, wsprobe's 1000, none for the
+  sockets the server closed), search-ui on Blitz. Wire tests 7 (`net_tests`: methods, headers,
+  large, chunked and gzip bodies, redirect, `max_bytes`; 5 HTTPS requests at once; cancel in
+  flight, timeout, network errors; 3 WebSockets x 1000 messages with HTTP at once; backpressure
+  over 3000 messages and a canceled receive that loses nothing; fragments, Pings both ways,
+  keepalive, Pong timeout, a 1 MB message; closing handshakes both ways, close-code and
+  control-frame checks, refusal, a masked server frame (1002), `max_message` (1009)). Harness
+  scripts +2 (`m4/clipboard`, `m4/images`). The roc-websocket feature records (`WebSocket.ops`)
+  are what wsprobe drives: every kind and status matches the DVUI adapter's golden.
+- **What is real:** kinds 1 (HTTP(S), ureq 3 + rustls/ring, system roots or the compiled-in
+  Mozilla set, plus `SHP_CA_FILE`), 10 and 11 (stdin reader, stdout/stderr writer thread in
+  `--shp-run` and the window, R16), 16 (digests), 20 to 28 (tungstenite 0.30, one thread per
+  connection, non-blocking after the handshake, `poll` on the socket and an eventfd), 30 to 38
+  (files, atomic write, watch), 35 (chooser), 40/41 (clipboard), 45/46 (xdg-open, notify-send),
+  50 to 56 (processes in their own group, SIGTERM then SIGKILL after 2 s, a pidfd to reap at
+  once). Status 0 "milestone M4" answers are gone. R6/R7: a canceled wait cancels its operation;
+  a task that ends in a wait (abandoned) cancels it too. R17: `tasks::shutdown` cancels the tasks,
+  then `hostio::stop` closes the connections left (1001), kills children, flushes output and
+  joins every thread (connection threads get until 1.8 s to finish their closing handshakes).
+- **Decisions.** Remote images: 6.5 [decided by the user]. Clipboard: `arboard` (X11, Wayland
+  data-control, else XWayland's) in a window, opened at first use; the app's own in-memory
+  clipboard everywhere else (`--shp-run`, the script drivers, the harness), so no test touches
+  the user's clipboard; one clipboard for kinds 40/41 and text fields. winit 0.31's data
+  transfer was not used: it is asynchronous through window events, while kind 40 and Blitz's
+  `ShellProvider` want an answer now. Dialogs: rfd (xdg portal, zenity fallback) on a thread of
+  its own, never joined (a dialog cannot be interrupted; a canceled one's answer is dropped);
+  `SHP_CHOOSER` answers in tests and headless; manual check only.
+- **Deviations.** (1) A peer's Close is echoed by tungstenite at once, not after the app read the
+  messages still queued (DVUI); nothing the suites see. (2) tungstenite fails a handshake when a
+  subprotocol was offered and the server picked none (browsers accept it). (3) Every HTTP request
+  has its own ureq `Agent` (shared connector, so the TLS configuration is built once) so a cancel
+  can shut exactly its socket down: no keep-alive between requests; the timeout counts from the
+  start of the exchange, not from the submit. (4) The watch is raw inotify plus the DVUI polling
+  fallback (needed: this machine's inotify instances run out), not `notify`; changes are a diff
+  of the directory listing (size, mtime, inode), so both paths mean the same. (5) The test TLS
+  certificate is a CA plus a leaf: rustls refuses a self-signed CA certificate as a server's own
+  (DVUI's single certificate). (6) Not ported: `pureloop` (the pure-loop stop is a scheduler
+  timer signal, R15, not IO), DVUI's log file, `--shp-trace=FILE.json` and crash file, and the
+  KeyUpdate case (it tested DVUI's own TLS records; rustls handles KeyUpdate). (7) The script
+  drivers print synchronously (their own output is on stdout); only `--shp-run` and the window
+  use the writer thread. (8) `SHP_WS_KEEPALIVE_MS` sets the keepalive and Pong timeout (default
+  30 s; the wire tests use 300 ms).
+- **Fixes on the way.** The simulation's WebSocket `by` codes were swapped (Us 0, Peer 1);
+  `WebSocket.roc` and DVUI use Peer 0, Us 1, Transport 2. The simulation's clipboard is now the
+  same in-memory clipboard.
+- **For M5.** Lists: `each_window` culling in the engine (web too) is still the open item of 8.4;
+  the harness can measure it (`resolve` time per step) once the engine has it, and the scroll
+  subscription it needs is in Blitz (`scroll` events). Components (8.3): Blitz still has no
+  `<select>`, so `Select` is first; dialogs and menus are in-window layers (native popups stay
+  out of v1); the clipboard and `File.pick_*` exist for the components that need them (a table's
+  copy, a colour picker's hex field).
 
 ## 13. Risks
 

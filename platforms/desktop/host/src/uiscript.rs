@@ -41,6 +41,9 @@
 //! expect rect SEL X Y W H    the element's border box (client px, to 0.5 px)
 //! expect scroll SEL|viewport X Y   the scroll offset (px, to 0.5 px)
 //! expect rects FILE          the rect golden FILE (next to the script; goldens.rs)
+//! expect refused URL        the asset provider refused URL (not embedded; never fetched)
+//! expect clipboard "t" | running N | conns N   the task layer's (M4); `clipboard "t"`
+//!                            sets the in-memory clipboard Ctrl+V pastes from
 //! expect pixels FILE [TOL] [PERMILLE]   the pixel golden FILE (PNG; goldens.rs)
 //! ```
 //!
@@ -443,6 +446,14 @@ impl Run {
                     self.fail(&m);
                 }
             }
+            // The task layer's lines (M4): `clipboard "text"`, `expect clipboard "text"`,
+            // `expect running N`, `expect conns N`, `route ...`.
+            _ if tasks::command(w) => {
+                if let Some(m) = tasks::take_failure() {
+                    self.fail(&m);
+                }
+                self.settle();
+            }
             _ => self.fail(&format!("unknown step {:?}", w.join(" "))),
         }
     }
@@ -638,7 +649,26 @@ impl Run {
                     eprintln!("[host] {note}");
                 }
             }
-            _ => return Err(format!("unknown expectation {:?}", w.join(" "))),
+            // M4: a URL the asset provider refused (not embedded; never downloaded).
+            ("refused", 2) => {
+                view::flush();
+                b().resolve();
+                let got = crate::shell::refused_urls();
+                if !got.contains(&w[1]) {
+                    return Err(format!("{} was not refused (refused: {got:?})", w[1]));
+                }
+            }
+            // The task layer's expectations (`running`, `conns`, `clipboard`; M4).
+            _ => {
+                let mut line = vec!["expect".to_string()];
+                line.extend(w.iter().cloned());
+                if !tasks::command(&line) {
+                    return Err(format!("unknown expectation {:?}", w.join(" ")));
+                }
+                if let Some(m) = tasks::take_failure() {
+                    return Err(m);
+                }
+            }
         }
         Ok(())
     }

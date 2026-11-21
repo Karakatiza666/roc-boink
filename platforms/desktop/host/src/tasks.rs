@@ -46,9 +46,12 @@
 //! - **Real mode** (`real` in a script, `--shp-run`, later the window loop): the wall
 //!   clock, the R13 budget in time (8 ms), the watchdog and busy detector in time, the
 //!   completion queue (`completion.rs`) drained each turn, `wait_bound` for the loop.
-//!   Milestone M1 has timers, `when!`, children, stdout and stderr, `exit!`, the clock
-//!   and the environment there; HTTP, WebSockets, files and processes are M4 (status 0
-//!   with a message) except a script's `route` lines, which answer requests in both modes.
+//!   Milestone M4 makes the IO real (`hostio`): HTTP(S), WebSockets, files, watches,
+//!   processes, stdin and stdout, the clipboard, the chooser, open and notify. An
+//!   operation with one completion waits in `io_wait`, a receive-type wait (a socket's
+//!   messages, stdin lines, a child's lines and exit, watch changes) in `ready_wait`; a
+//!   canceled wait cancels its operation. A script's `route` lines still answer requests
+//!   in both modes (no network then).
 //! - **Record mode** (a script with neither): `Host.start!` keeps the box; `sim` or
 //!   `real` starts the recorded tasks.
 //!
@@ -79,6 +82,7 @@
 
 use crate::completion::{self, Completion};
 use crate::engine;
+use crate::hostio::{self, Cancel};
 use crate::roc::{self, host};
 use crate::roc_platform_abi::{AnonStruct9106d6e78a7e5106 as Answer, RocBox, RocErasedCallable, RocListWith, RocStr, incref_box, roc_drop_model};
 use crate::view;
@@ -88,6 +92,7 @@ use shp_sched::sched::{self, Body, Defer, Task, TaskId};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 type Bytes = RocListWith<u8, false>;
 const NONE: u32 = engine::NONE;
@@ -167,6 +172,9 @@ struct Pending {
     task: TaskId,
     seq: u32,
     done: Option<Completion>,
+    /// The operation in flight (M4): canceled when the task's wait is canceled or the
+    /// task ends in it (abandoned).
+    cancel: Option<Arc<Cancel>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -191,8 +199,8 @@ enum By {
 impl By {
     fn code(self) -> u8 {
         match self {
-            By::Us => 0,
-            By::Peer => 1,
+            By::Peer => 0,
+            By::Us => 1,
             By::Transport => 2,
         }
     }
@@ -305,6 +313,9 @@ struct State {
     queue: Option<completion::Queue>,
     pending: Vec<Pending>,
     misuse: u64,
+    /// Prints go through the writer thread (`--shp-run`, the window; R16), not straight
+    /// to stdout (the script drivers, whose own output is on stdout).
+    async_print: bool,
     // WebSockets (simulation).
     ws_rules: Vec<WsRule>,
     sim_conns: Vec<SimConn>,
@@ -313,7 +324,6 @@ struct State {
     conns_held: usize,
     // Files, processes, desktop (simulation).
     res_next: u64,
-    clip: String,
     env_vars: Vec<(String, String)>,
     sim_files: Vec<SimFile>,
     sim_procs: Vec<SimProc>,
@@ -368,13 +378,13 @@ impl State {
             queue: None,
             pending: Vec::new(),
             misuse: 0,
+            async_print: false,
             ws_rules: Vec::new(),
             sim_conns: Vec::new(),
             sim_next: 1,
             sim_sent: Vec::new(),
             conns_held: 0,
             res_next: 1,
-            clip: String::new(),
             env_vars: Vec::new(),
             sim_files: Vec::new(),
             sim_procs: Vec::new(),
@@ -592,13 +602,23 @@ fn start_recorded() {
 }
 
 /// Start the real host on the mounted app: the wall clock, the time budget (R13), the
-/// watchdog and busy detector in time (R15), the completion queue with `waker`.
+/// watchdog and busy detector in time (R15), the completion queue with `waker`, the IO
+/// threads (`hostio`; headless: the in-memory clipboard, no dialogs).
 pub fn enable_real_with(waker: completion::Waker) {
+    enable_real_as(waker, false, false);
+}
+
+/// `enable_real_with` for the window (`window`: the system clipboard and dialogs) and
+/// `--shp-run` (`async_print`: prints through the writer thread, R16).
+pub fn enable_real_as(waker: completion::Waker, window: bool, async_print: bool) {
     let s = ts();
     s.mode = Mode::Real;
     s.t0 = sched::now();
     s.real_trace = std::env::var("SHP_TRACE").is_ok_and(|v| !v.is_empty() && v != "0");
-    s.queue = Some(completion::Queue::new(waker));
+    s.async_print = async_print;
+    let q = completion::Queue::new(waker);
+    hostio::start(q.clone(), window);
+    s.queue = Some(q);
     init_sched(stack_config());
     let sc = sched::st();
     sc.budget_units = 0;
@@ -610,6 +630,16 @@ pub fn enable_real_with(waker: completion::Waker) {
 fn enable_real() {
     enable_real_with(completion::Waker::headless());
     real_settle();
+}
+
+/// The counters of the run so far.
+pub fn counts() -> Counters {
+    ts().counts
+}
+
+/// Completions that answered a wait they did not belong to (always 0).
+pub fn misuse() -> u64 {
+    ts().misuse
 }
 
 /// The code of `io.exit!`, if it was called.
@@ -740,7 +770,6 @@ fn drain() {
 
 /// Park until the pending wait of `i` is answered or canceled; the completion, or None
 /// when canceled. (Real mode; the M4 IO kinds register their waits through it.)
-#[allow(dead_code)]
 fn await_completion(i: *mut Info) -> Option<Completion> {
     let ok = sched::end_wait();
     let id = inf(i).id;
@@ -769,11 +798,77 @@ fn await_completion(i: *mut Info) -> Option<Completion> {
 }
 
 /// Register a wait for a completion of the running task (real mode); its waiter.
-#[allow(dead_code)]
 fn register_wait(i: *mut Info, seq: u32) -> completion::Waiter {
     let id = inf(i).id;
-    ts().pending.push(Pending { task: id, seq, done: None });
+    ts().pending.push(Pending { task: id, seq, done: None, cancel: None });
     completion::Waiter { task: id, seq }
+}
+
+/// Real mode: start an operation that ends with one completion (`start` gets its waiter
+/// and gives its cancel handle) and wait for it. None when the task was canceled (the
+/// operation is canceled then too).
+fn io_wait(i: *mut Info, start: impl FnOnce(completion::Waiter) -> Arc<Cancel>) -> Option<Completion> {
+    let seq = sched::begin_wait()?;
+    let w = register_wait(i, seq);
+    let c = start(w);
+    if let Some(p) = ts().pending.iter_mut().find(|p| p.task == w.task) {
+        p.cancel = Some(c.clone());
+    }
+    let r = await_completion(i);
+    if r.is_none() {
+        c.cancel();
+    }
+    r
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ready {
+    Ready,
+    Timeout,
+    Canceled,
+}
+
+/// Real mode, a receive-type wait: `arm` registers the waiter with the resource unless
+/// its answer is there already (then at once `Ready`); the resource posts a `ready`
+/// completion when something arrives. `deadline` (ns on the scheduler's clock) bounds it.
+/// The caller looks at the resource again after `Ready`.
+fn ready_wait(i: *mut Info, deadline: Option<u64>, arm: impl FnOnce(completion::Waiter) -> bool, disarm: impl FnOnce(completion::Waiter)) -> Ready {
+    let Some(seq) = sched::begin_wait() else { return Ready::Canceled };
+    let id = inf(i).id;
+    let w = completion::Waiter { task: id, seq };
+    if let Some(d) = deadline {
+        if d <= sched::now() {
+            return Ready::Timeout;
+        }
+    }
+    if !arm(w) {
+        return Ready::Ready;
+    }
+    ts().pending.push(Pending { task: id, seq, done: None, cancel: None });
+    if let Some(d) = deadline {
+        sched::timer_in(d.saturating_sub(sched::now()), seq);
+    }
+    let ok = sched::end_wait();
+    let s = ts();
+    let done = match s.pending.iter().position(|p| p.task == id) {
+        Some(k) => s.pending.swap_remove(k).done.is_some(),
+        None => false,
+    };
+    disarm(w);
+    if !ok {
+        if done {
+            ts().counts.stale += 1;
+        }
+        return Ready::Canceled;
+    }
+    if done {
+        ts().counts.applied += 1;
+        return Ready::Ready;
+    }
+    match deadline {
+        Some(d) if sched::now() >= d => Ready::Timeout,
+        _ => Ready::Ready,
+    }
 }
 
 /// After a driver step (an event): start mounted task nodes and run turns until no
@@ -833,6 +928,11 @@ pub fn shutdown() -> bool {
             let left = ts().live.len();
             if left > 0 {
                 eprintln!("[host] exit: {left} task(s) did not end within 2 s");
+            }
+            // The IO threads: connections finish their closing handshakes, children are
+            // killed, output is flushed, every thread is joined.
+            if !hostio::stop(std::time::Duration::from_secs(2)) {
+                eprintln!("[host] exit: an IO thread did not end within 2 s");
             }
             left == 0 && sched::st().pool.in_use == 0 && sched::live() == 0
         }
@@ -1253,8 +1353,12 @@ fn on_end(t: *mut Task) {
     unsafe { (*t).info = std::ptr::null_mut() };
     ts().counts.ended += 1;
     let task_id = unsafe { (*t).id };
-    // A task abandoned in an IO wait: its wait goes.
+    // A task abandoned in an IO wait: its wait goes, and the operation is canceled.
+    let gone: Vec<Arc<Cancel>> = ts().pending.iter().filter(|p| p.task == task_id).filter_map(|p| p.cancel.clone()).collect();
     ts().pending.retain(|p| p.task != task_id);
+    for c in gone {
+        c.cancel();
+    }
     let (state, why) = unsafe { ((*t).state, (*t).why) };
     let ii = inf(i);
     if state == sched::State::Crashed {
@@ -1449,7 +1553,7 @@ pub fn cancel_key_of(block: u32, key: &str) {
 /// that waits releases them before it parks, so an abandoned task leaks nothing.
 pub struct Args {
     text: RocStr,
-    body: Bytes,
+    pub(crate) body: Bytes,
     released: bool,
 }
 
@@ -1492,6 +1596,44 @@ fn wall_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// Print a line of kind 11 in real mode: through the writer thread (R16) when the
+/// host runs one, else at once.
+fn print_out(stderr: bool, text: &str) {
+    if ts().async_print {
+        hostio::stdio::print(stderr, text);
+    } else {
+        print_real(stderr, text);
+    }
+}
+
+/// Kind 16: the digest of the bytes (`SHA-1`, `SHA-256`, `SHA-384`, `SHA-512`).
+fn digest(alg: &str, bytes: &[u8]) -> Answer {
+    use sha2::Digest;
+    let out: Vec<u8> = match alg {
+        "SHA-1" => sha1::Sha1::digest(bytes).to_vec(),
+        "SHA-256" => sha2::Sha256::digest(bytes).to_vec(),
+        "SHA-384" => sha2::Sha384::digest(bytes).to_vec(),
+        "SHA-512" => sha2::Sha512::digest(bytes).to_vec(),
+        _ => return answer(0, 0, b"unknown digest", b""),
+    };
+    answer(200, out.len() as u64, b"", &out)
+}
+
+/// Kind 10 in real mode: the next line of standard input (a receive-type wait).
+fn read_stdin(i: *mut Info) -> Answer {
+    loop {
+        match hostio::stdio::read_line() {
+            hostio::stdio::Line::Line(l) => return answer(200, 0, &l, b""),
+            hostio::stdio::Line::Eof => return answer(0, 0, b"", b""),
+            hostio::stdio::Line::Empty => {}
+        }
+        if ready_wait(i, None, hostio::stdio::arm, hostio::stdio::disarm) == Ready::Canceled {
+            note(format!("t{} read_line: canceled", inf(i).serial));
+            return wait_status(false);
+        }
+    }
+}
+
 /// Print a line of kind 11 (or the host's own) in real mode.
 fn print_real(stderr: bool, text: &str) {
     use std::io::Write;
@@ -1521,7 +1663,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
     }
     match kind {
         5 => return answer(200, if m == Mode::Real { wall_ms() } else { vms() }, b"", b""),
-        16 => return answer(0, 0, b"digests are milestone M4", b""),
+        16 => return digest(&a.text(), a.body.as_slice()),
         18 => return answer(200, if m == Mode::Real { sched::now() / MS } else { vms() }, b"", b""),
         19 => return answer(200, 0, b"", b""),
         47 => {
@@ -1536,7 +1678,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         // Off a task: only the kinds that never wait.
         if kind == 11 {
             if m == Mode::Real {
-                print_real(num == 2, &a.text());
+                print_out(num == 2, &a.text());
             } else {
                 note(format!("{} \"{}\"", if num == 2 { "eprint" } else { "print" }, a.text()));
             }
@@ -1588,7 +1730,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         10 => {
             a.release();
             if m == Mode::Real {
-                return answer(0, 0, b"standard input is milestone M4", b"");
+                return read_stdin(i);
             }
             note(format!("t{serial} read_line: no stdin in the simulation"));
             answer(0, 0, b"", b"")
@@ -1596,7 +1738,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         11 => {
             if !inf(i).canceled {
                 if m == Mode::Real {
-                    print_real(num == 2, &a.text());
+                    print_out(num == 2, &a.text());
                 } else {
                     note(format!("t{serial} {} \"{}\"", if num == 2 { "eprint" } else { "print" }, a.text()));
                 }
@@ -1613,7 +1755,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
             note(format!("t{serial} failed: {}", a.text()));
             if m == Mode::Real {
                 // R12: one line on standard error.
-                print_real(true, &format!("task failed [{}]: {}", inf(i).path, a.text()));
+                print_out(true, &format!("task failed [{}]: {}", inf(i).path, a.text()));
             }
             answer(200, 0, b"", b"")
         }
@@ -1634,8 +1776,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         }
         30..=41 | 45 | 46 | 50..=56 => {
             if m == Mode::Real {
-                a.release();
-                return answer(0, 0, b"files, processes and desktop services are milestone M4", b"");
+                return real_res_call(i, kind, num, a);
             }
             res_call(i, kind, num, a)
         }
@@ -1698,13 +1839,14 @@ fn route_for(line: &str) -> Option<(u16, String, u64)> {
 }
 
 /// Kind 1: the script's `route` for "METHOD URL", after its delay (or the timeout first,
-/// status 1). No route: a network error after 0 ms in the simulation; in real mode HTTP
-/// is milestone M4 (status 0).
+/// status 1). No route: a network error after 0 ms in the simulation; in real mode the
+/// request goes out (`hostio::http`).
 fn request(i: *mut Info, timeout_ms: u64, a: &mut Args) -> Answer {
     let serial = inf(i).serial;
     let text = a.text();
+    let body = a.body();
     let line = text.split('\n').next().unwrap_or("").to_string();
-    a.release(); // `line` is a copy: the wait may never end (R15)
+    a.release(); // copies: the wait may never end (R15)
     let route = route_for(&line);
     if mode() == Mode::Real {
         if inf(i).canceled {
@@ -1713,8 +1855,17 @@ fn request(i: *mut Info, timeout_ms: u64, a: &mut Args) -> Answer {
         }
         log_request(&line);
         if route.is_none() {
-            note(format!("t{serial} request {line}: HTTP is milestone M4"));
-            return answer(0, 0, b"HTTP is milestone M4 (a script's route lines answer in real mode)", b"");
+            note(format!("t{serial} request {line}"));
+            return match io_wait(i, |w| hostio::http::submit(w, &text, body, timeout_ms)) {
+                None => {
+                    note(format!("t{serial} response canceled"));
+                    wait_status(false)
+                }
+                Some(c) => {
+                    note(format!("t{serial} response {}", c.status));
+                    answer(c.status, c.num, &c.text, &c.body)
+                }
+            };
         }
         note(format!("t{serial} request {line} (routed)"));
     } else {
@@ -1747,7 +1898,8 @@ fn request(i: *mut Info, timeout_ms: u64, a: &mut Args) -> Answer {
 // the task is canceled or abandoned. Connections go to a scripted peer (`ws URL ...`
 // lines): connect answers by the URL's rules (accept, refuse, fail; after MS), messages
 // and closes come from the peer when a script line says so, what the app sends is
-// recorded for `expect sent`. The peer echoes a Close at once. Real WebSockets are M4.
+// recorded for `expect sent`. The peer echoes a Close at once. The real ones are
+// `ws_call_real` (`hostio::ws`).
 
 fn ws_command(w: &[String]) -> bool {
     if w[0] == "expect" && w.len() == 3 && w[1] == "conns" {
@@ -1913,6 +2065,24 @@ fn expect_sent(url: &str, w: &[String]) {
 /// A scope ended (`sched` `release_conn`): Close 1001 (R6, 5.1).
 fn release_conn(t: *mut Task, id: u64) {
     let label = unsafe { (*t).label };
+    if mode() == Mode::Real {
+        if id & TAG_WATCH != 0 {
+            note(format!("t{label} watch w{} released (scope end)", id & !TAG_MASK));
+            hostio::watch::remove(id & !TAG_MASK);
+        } else if id & TAG_PROC != 0 {
+            note(format!("t{label} process p{} released (scope end)", id & !TAG_MASK));
+            hostio::procs::release(id & !TAG_MASK);
+        } else {
+            let s = ts();
+            s.conns_held = s.conns_held.saturating_sub(1);
+            if hostio::ws::release(id) {
+                note(format!("t{label} ws c{id} close 1001 (scope end)"));
+            } else {
+                note(format!("t{label} ws c{id} released (scope end)"));
+            }
+        }
+        return;
+    }
     if id & TAG_MASK != 0 {
         release_res(label, id);
         return;
@@ -1955,8 +2125,7 @@ pub fn ws_call(kind: u32, conn: u64, num: u64, a: &mut Args) -> Answer {
         guard::fatal("Host.ws! with no scheduler running (a script needs `sim` or `real`)");
     }
     if mode() == Mode::Real {
-        a.release();
-        return answer(0, 0, b"WebSockets are milestone M4", b"");
+        return ws_call_real(kind, conn, num, a);
     }
     let i = current_info();
     if !sched::on_task() && matches!(kind, 20 | 23 | 24) {
@@ -2035,6 +2204,104 @@ pub fn ws_call(kind: u32, conn: u64, num: u64, a: &mut Args) -> Answer {
             }
             answer(200, 0, b"", b"")
         }
+        _ => answer(0, 0, b"unknown WebSocket operation", b""),
+    }
+}
+
+fn res_answer(r: hostio::ws::Res) -> Answer {
+    match r {
+        Ok(n) => answer(200, n, b"", b""),
+        Err((st, num, text, body)) => answer(st, num, &text, &body),
+    }
+}
+
+/// `Host.ws!` on the real host (`hostio::ws`).
+fn ws_call_real(kind: u32, conn: u64, num: u64, a: &mut Args) -> Answer {
+    let i = current_info();
+    if !sched::on_task() && matches!(kind, 20 | 23 | 24) {
+        a.release();
+        guard::fatal(if kind == 20 { "WebSocket.connect! waits: call it in a task" } else { "WebSocket.receive! waits: call it in a task" });
+    }
+    let who = i.map(|x| inf(x).serial).unwrap_or(0);
+    match kind {
+        20 => {
+            let t = i.unwrap();
+            inf(t).busy_turns = 0;
+            let body = a.body();
+            a.release();
+            if inf(t).canceled {
+                sched::begin_wait();
+                return wait_status(false);
+            }
+            // "url\nprotocols,csv\nname\tvalue\n...".
+            let text = String::from_utf8_lossy(&body).into_owned();
+            let mut lines = text.split('\n');
+            let url = lines.next().unwrap_or("").to_string();
+            let protocols = lines.next().unwrap_or("").to_string();
+            let mut headers = Vec::new();
+            for l in lines {
+                if l.is_empty() {
+                    continue;
+                }
+                match l.split_once('\t') {
+                    Some((n, v)) => headers.push((n.to_string(), v.to_string())),
+                    None => return answer(0, 0, b"BadHeader", b""),
+                }
+            }
+            note(format!("t{who} ws connect {url}"));
+            let mut id = 0;
+            let r = io_wait(t, |w| {
+                let (n, c) = hostio::ws::connect(w, &url, &protocols, headers, num);
+                id = n;
+                c
+            });
+            match r {
+                None => {
+                    hostio::ws::release(id);
+                    note(format!("t{who} ws connect: canceled"));
+                    wait_status(false)
+                }
+                Some(c) if c.status == 200 => {
+                    sched::add_conn(c.num);
+                    ts().conns_held += 1;
+                    note(format!("t{who} ws c{} open", c.num));
+                    answer(200, c.num, &c.text, b"")
+                }
+                Some(c) => {
+                    note(format!("t{who} ws connect: status {} {}", c.status, String::from_utf8_lossy(&c.text)));
+                    answer(c.status, c.num, &c.text, &c.body)
+                }
+            }
+        }
+        23 | 24 => {
+            a.release();
+            let t = i.unwrap();
+            inf(t).busy_turns = 0;
+            let deadline = (kind == 24).then(|| sched::now().saturating_add(num.saturating_mul(MS)));
+            loop {
+                match hostio::ws::try_receive(conn) {
+                    hostio::ws::Recv::Message(text, data) => return message_answer(text, &data),
+                    hostio::ws::Recv::Closed(cl) => {
+                        let e = hostio::ws::closed_err(&cl);
+                        return answer(e.0, e.1, &e.2, &e.3);
+                    }
+                    hostio::ws::Recv::Gone => return stale_closed(),
+                    hostio::ws::Recv::Empty => {}
+                }
+                match ready_wait(t, deadline, |w| hostio::ws::arm(conn, w), |w| hostio::ws::disarm(conn, w)) {
+                    Ready::Ready => {}
+                    Ready::Timeout => return answer(7, 0, b"", b""),
+                    Ready::Canceled => {
+                        note(format!("t{who} ws c{conn} receive: canceled"));
+                        return wait_status(false);
+                    }
+                }
+            }
+        }
+        21 | 22 => res_answer(hostio::ws::send(conn, kind == 21, a.body())),
+        25 => res_answer(hostio::ws::close(conn, u16::try_from(num).unwrap_or(0), &a.body())),
+        26 | 27 => res_answer(hostio::ws::ping(conn, kind == 27, a.body())),
+        28 => res_answer(hostio::ws::buffered(conn)),
         _ => answer(0, 0, b"unknown WebSocket operation", b""),
     }
 }
@@ -2155,7 +2422,8 @@ fn ws_receive_sim(i: *mut Info, id: u64, within: Option<u64>) -> Answer {
 // simulation: a virtual file system and scripted children (script lines in the module
 // comment). Statuses: 200 done, 2 canceled, 4 not found, 6 failed, 7 empty or dismissed,
 // 8 too large. A watch or a spawned child belongs to the innermost scope of the task that
-// made it (released at the scope's end like a WebSocket). The real ones are M4.
+// made it (released at the scope's end like a WebSocket). The real ones are
+// `real_res_call` (`hostio`).
 
 fn release_res(label: u32, id: u64) {
     if id & TAG_WATCH != 0 {
@@ -2188,6 +2456,147 @@ fn env_value(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
+fn file_answer(r: (u16, u64, Vec<u8>, Vec<u8>)) -> Answer {
+    answer(r.0, r.1, &r.2, &r.3)
+}
+
+fn done_answer(r: Option<Completion>) -> Answer {
+    match r {
+        None => wait_status(false),
+        Some(c) => answer(c.status, c.num, &c.text, &c.body),
+    }
+}
+
+/// Files, processes and the desktop on the real host (`hostio`).
+fn real_res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
+    let serial = inf(i).serial;
+    let text = a.text();
+    let body = a.body();
+    a.release();
+    let waits = matches!(kind, 30 | 31 | 32 | 35 | 37 | 38 | 45 | 46 | 50);
+    if waits {
+        inf(i).busy_turns = 0;
+        if inf(i).canceled {
+            sched::begin_wait();
+            return wait_status(false);
+        }
+    }
+    match kind {
+        30 | 31 | 32 | 37 | 38 => {
+            let op = match kind {
+                30 => hostio::files::Op::Read,
+                31 => hostio::files::Op::Write,
+                32 => hostio::files::Op::List,
+                37 => hostio::files::Op::Delete,
+                _ => hostio::files::Op::MakeDir,
+            };
+            note(format!("t{serial} file {op:?} {text}"));
+            done_answer(io_wait(i, |w| hostio::files::submit(w, op, text, body, num)))
+        }
+        33 => {
+            if inf(i).canceled {
+                return answer(2, 0, b"", b"");
+            }
+            match hostio::watch::open(&text) {
+                Ok(n) => {
+                    let id = TAG_WATCH | n;
+                    sched::add_conn(id);
+                    note(format!("t{serial} watch w{n} {text}"));
+                    answer(200, id, b"", b"")
+                }
+                Err(e) => file_answer(e),
+            }
+        }
+        34 => {
+            let n = num & !TAG_MASK;
+            inf(i).busy_turns = 0;
+            loop {
+                match hostio::watch::next(n) {
+                    hostio::watch::Next::Change(k, name) => return answer(200, 0, format!("{}\t{name}", k as char).as_bytes(), b""),
+                    hostio::watch::Next::Overflow => return answer(200, 0, b"o\t", b""),
+                    hostio::watch::Next::Gone => return answer(3, 0, b"", b""),
+                    hostio::watch::Next::Empty => {}
+                }
+                if ready_wait(i, None, |w| hostio::watch::arm(n, w), |w| hostio::watch::disarm(n, w)) == Ready::Canceled {
+                    return wait_status(false);
+                }
+            }
+        }
+        35 => {
+            note(format!("t{serial} chooser"));
+            done_answer(io_wait(i, |w| hostio::desktop::choose(w, num, &text)))
+        }
+        36 => file_answer(hostio::files::data_dir()),
+        40 => match hostio::desktop::clipboard_text() {
+            Some(t) => answer(200, 0, t.as_bytes(), b""),
+            None => answer(7, 0, b"", b""),
+        },
+        41 => {
+            if !inf(i).canceled {
+                hostio::desktop::set_clipboard_text(&text);
+            }
+            answer(200, 0, b"", b"")
+        }
+        45 | 46 => done_answer(io_wait(i, |w| hostio::desktop::launch(w, kind == 46, &text))),
+        50 => match hostio::procs::command(&text) {
+            Err(e) => file_answer(e),
+            Ok((cwd, argv)) => {
+                note(format!("t{serial} run {}", argv[0]));
+                done_answer(io_wait(i, |w| hostio::procs::submit_run(w, cwd, argv, body, num)))
+            }
+        },
+        51 => {
+            if inf(i).canceled {
+                return answer(2, 0, b"", b"");
+            }
+            match hostio::procs::command(&text).and_then(|(cwd, argv)| hostio::procs::spawn(&cwd, &argv)) {
+                Ok(n) => {
+                    let id = TAG_PROC | n;
+                    sched::add_conn(id);
+                    note(format!("t{serial} spawn p{n}"));
+                    answer(200, id, b"", b"")
+                }
+                Err(e) => file_answer(e),
+            }
+        }
+        52 | 55 => {
+            let n = num & !TAG_MASK;
+            inf(i).busy_turns = 0;
+            loop {
+                if kind == 52 {
+                    match hostio::procs::read_line(n) {
+                        hostio::procs::Line::Line(l) => return answer(200, 0, b"", &l),
+                        hostio::procs::Line::Eof => return answer(0, 0, b"", b""),
+                        hostio::procs::Line::Empty => {}
+                    }
+                } else {
+                    match hostio::procs::exit_of(n) {
+                        Err(()) => return answer(3, 0, b"", b""),
+                        Ok(Some(code)) => return answer(200, code as u32 as u64, b"", b""),
+                        Ok(None) => {}
+                    }
+                }
+                if ready_wait(i, None, |w| hostio::procs::arm(n, kind == 52, w), |w| hostio::procs::disarm(n, w)) == Ready::Canceled {
+                    return wait_status(false);
+                }
+            }
+        }
+        53 | 54 | 56 => {
+            if inf(i).canceled {
+                return answer(2, 0, b"", b"");
+            }
+            let n = num & !TAG_MASK;
+            let ok = match kind {
+                53 => hostio::procs::write(n, &body),
+                54 => hostio::procs::close_stdin(n),
+                _ => hostio::procs::kill(n),
+            };
+            answer(if ok { 200 } else { 3 }, 0, b"", b"")
+        }
+        _ => answer(0, 0, b"unknown host operation", b""),
+    }
+}
+
 fn res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
     match kind {
         30 | 31 | 32 | 37 | 38 => file_call(i, kind, num, a),
@@ -2195,16 +2604,16 @@ fn res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
         34 => watch_next(i, num, a),
         35 => chooser(i, a),
         36 => answer(200, 0, b"/sim/data", b""),
-        40 => {
-            let c = ts().clip.clone();
-            if c.is_empty() { answer(7, 0, b"", b"") } else { answer(200, 0, c.as_bytes(), b"") }
-        }
+        40 => match hostio::desktop::clipboard_text() {
+            Some(c) => answer(200, 0, c.as_bytes(), b""),
+            None => answer(7, 0, b"", b""),
+        },
         41 => {
             if inf(i).canceled {
                 return answer(200, 0, b"", b"");
             }
             note(format!("t{} clipboard set", inf(i).serial));
-            ts().clip = a.text();
+            hostio::desktop::set_clipboard_text(&a.text());
             answer(200, 0, b"", b"")
         }
         45 | 46 => {
@@ -2574,12 +2983,13 @@ fn res_command(w: &[String]) -> bool {
         return true;
     }
     if cmd == "clipboard" && w.len() == 2 {
-        ts().clip = w[1].clone();
+        hostio::desktop::set_clipboard_text(&w[1]);
         return true;
     }
     if cmd == "expect" && w.len() == 3 && w[1] == "clipboard" {
-        if ts().clip != w[2] {
-            fail(format!("clipboard: expected \"{}\", got \"{}\"", w[2], ts().clip));
+        let got = hostio::desktop::clipboard_text().unwrap_or_default();
+        if got != w[2] {
+            fail(format!("clipboard: expected \"{}\", got \"{got}\"", w[2]));
         }
         return true;
     }

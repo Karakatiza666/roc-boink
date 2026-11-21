@@ -1,0 +1,28 @@
+args "@WSBASE@/c"
+# Milestone M4: the DVUI real-host script on tests/desktop/sched/apps/chat.roc (the
+# html port of examples/dvui/chat.roc), run by tests/desktop/real/run.sh. The DVUI note:
+# examples/dvui/chat.roc on the real host (phase 13) against servers.py's scripted
+# peer (ws_routes.json), over ws:// and wss:// (run.sh runs it with both bases): the
+# history over HTTP(S) and two sockets at once, a peer's typing event and its 3 s timer,
+# sends from handlers, the server closing the chat socket (4000) and the reconnect
+# after 0.5 s. At the exit both sockets close with 1001 (run.sh asks the server).
+real
+until 5000 expect text label "alice: hello\nbob: yo"
+until 5000 expect conns 2
+expect text main "readyalice: hello\nbob: yoSend"
+# Our first key tells the others; the peer answers that bob types.
+type input "hi"
+until 2000 expect text main "readyalice: hello\nbob: yobob is typing...Send"
+click button
+until 2000 expect text label "alice: hello\nbob: yo\nme: hi"
+# The server closes the chat socket: the loop reconnects after 0.5 s.
+type input "/kick"
+click button
+until 400 expect conns 1
+until 3000 expect conns 2
+type input "back"
+click button
+until 2000 expect text label "alice: hello\nbob: yo\nme: hi\nme: back"
+# bob's typing ends 3 s after his last event.
+until 5000 expect text main "readyalice: hello\nbob: yo\nme: hi\nme: backSend"
+expect running 3

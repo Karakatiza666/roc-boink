@@ -1,0 +1,272 @@
+#!/bin/sh
+# The desktop platform's real IO (milestone M4, docs/gpu/blitz-design.md 6; the port of
+# tests/dvui/real/run.sh): the Rust host in real mode (HTTP pool, WebSocket threads, files,
+# processes, the stdin and stdout threads, the completion queue) against the local servers
+# of tests/dvui/net/servers.py, plain and TLS, with the routes of tests/dvui/real/routes.json
+# and ws_routes.json. No external network.
+#
+#   run.sh BINDIR    BINDIR holds the linked apps: stdio lines tool fsprobe wsprobe (the html
+#                    ports in tests/desktop/real/apps) and dashboard search uploads checks
+#                    signup chat ticker (tests/desktop/sched/apps)
+#
+# - stdio and lines as CLI programs (`--shp-run`, no window): stdin from a file, stdout
+#   compared with the DVUI golden (base URLs replaced by @BASE@/@SBASE@), exit code 0, and
+#   the exit check of SHP_CHECK=1 (0 live Roc allocations, 0 tasks, one thread, the fds of
+#   the start, 0 misused completions; else exit 70).
+# - tool: stdin arrives 300 ms late (a ticker task runs meanwhile), digest and clock kinds,
+#   `exit!(3)` with three tasks still running (R17: exit code 3, the line after exit!
+#   dropped, within 2.5 s), a task error line on stderr (R12).
+# - fsprobe: files, a watch (inotify, or polling when no instance is left), child processes
+#   (a canceled run and a scope end kill their child), timers, env, open and notify through
+#   fake programs on PATH, the in-memory clipboard, a headless chooser (SHP_CHOOSER),
+#   Io.restrict, HTTP max_bytes.
+# - dashboard, search, uploads, checks, signup: task scripts (`--script`, the text DOM) with
+#   `real` and `until`; the driver checks the law after every step and 0 live allocations at
+#   the end. Canceling in flight: the server counts the requests whose client went away; the
+#   dashboard run must abort exactly 3 (asia's timeout, Reload mid-round, the exit), checks 1
+#   (typing cancels a check in its request), uploads 1 (Cancel all).
+# - search-ui: the harness (`--shp-ui`: a real Blitz document, keys typed into the field)
+#   against the same server: debounce, the request over the HTTP pool, a 503.
+# - chat and ticker: task scripts against servers.py in ws mode with the scripted peers of
+#   ws_routes.json, over ws:// and wss://; wsprobe (`--shp-run`): every WebSocket kind
+#   against the echo path (the roc-websocket feature records of `WebSocket.ops`). After the
+#   three, the server's /wsstats must list exactly the Close codes the apps sent: 1001 for
+#   every socket whose scope ended, wsprobe's 1000, nothing for the sockets the server closed.
+#
+# TLS: a test CA and a leaf certificate for 127.0.0.1 made now (rustls refuses a CA
+# certificate as a server's own, so the DVUI suite's single self-signed one does not do);
+# SHP_CA_FILE names the CA. Every process has a time limit; the servers are killed at the end.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
+BIN=$1
+DIR=$ROOT/.tmp/desktop-real.$$
+mkdir -p "$DIR" "$ROOT/.tmp/tmp"
+export TMPDIR="$ROOT/.tmp/tmp"
+DV=$ROOT/tests/dvui/real
+PIDS=""
+cleanup() {
+	for p in $PIDS; do kill "$p" 2>/dev/null; done
+	wait 2>/dev/null
+	rm -rf "$DIR"
+}
+trap cleanup EXIT INT TERM
+
+ossl() { timeout 30 openssl "$@" > /dev/null 2>&1 || { echo "[real] openssl $1 failed"; exit 1; }; }
+ossl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=shp-test-ca \
+	-addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+	-keyout "$DIR/ca.key" -out "$DIR/ca.pem"
+ossl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=localhost -keyout "$DIR/key.pem" -out "$DIR/leaf.csr"
+printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' > "$DIR/leaf.ext"
+ossl x509 -req -in "$DIR/leaf.csr" -CA "$DIR/ca.pem" -CAkey "$DIR/ca.key" -CAcreateserial -days 2 -extfile "$DIR/leaf.ext" -out "$DIR/cert.pem"
+
+SERVERS=$ROOT/tests/dvui/net/servers.py
+timeout 300 python3 -I "$SERVERS" http "$DIR/http.port" --routes "$DV/routes.json" &
+PIDS="$PIDS $!"
+timeout 300 python3 -I "$SERVERS" http "$DIR/https.port" "$DIR/cert.pem" "$DIR/key.pem" --routes "$DV/routes.json" &
+PIDS="$PIDS $!"
+timeout 300 python3 -I "$SERVERS" ws "$DIR/ws.port" --routes "$DV/ws_routes.json" &
+PIDS="$PIDS $!"
+timeout 300 python3 -I "$SERVERS" ws "$DIR/wss.port" "$DIR/cert.pem" "$DIR/key.pem" --routes "$DV/ws_routes.json" &
+PIDS="$PIDS $!"
+for f in http https ws wss; do
+	i=0
+	while [ ! -f "$DIR/$f.port" ]; do
+		i=$((i + 1))
+		[ $i -gt 100 ] && { echo "[real] server $f did not start"; exit 1; }
+		sleep 0.1
+	done
+done
+BASE=http://127.0.0.1:$(cat "$DIR/http.port")
+SBASE=https://127.0.0.1:$(cat "$DIR/https.port")
+WSBASE=http://127.0.0.1:$(cat "$DIR/ws.port")
+WSSBASE=https://127.0.0.1:$(cat "$DIR/wss.port")
+export SHP_CA_FILE="$DIR/ca.pem"
+
+fails=0
+passes=0
+bad() {
+	echo "[real] FAIL: $*"
+	fails=$((fails + 1))
+}
+good() {
+	echo "[real] $*"
+	passes=$((passes + 1))
+}
+
+# The server's count of requests whose client went away.
+aborted() {
+	python3 -I -c 'import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1] + "/stats", timeout=5).read().decode().split("=")[1])' "$BASE"
+}
+
+# Wait (up to 3 s) until the abort count reaches `want`, then compare.
+expect_aborts() { # name before want
+	i=0
+	while [ $(($(aborted) - $2)) -lt "$3" ] && [ $i -lt 30 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	sleep 0.2
+	got=$(($(aborted) - $2))
+	if [ "$got" -ne "$3" ]; then bad "$1: the server saw $got aborted request(s), expected $3"; else good "$1: the server saw $got aborted request(s)"; fi
+}
+
+# A CLI program: stdin from IN (placeholders replaced), stdout compared with GOLDEN.
+cli() { # name exe in golden
+	sed -e "s#@BASE@#$BASE#g" -e "s#@SBASE@#$SBASE#g" "$3" > "$DIR/$1.in"
+	t0=$(date +%s%N)
+	SHP_CHECK=1 timeout 60 "$2" --shp-run < "$DIR/$1.in" > "$DIR/$1.out" 2> "$DIR/$1.err"
+	code=$?
+	t1=$(date +%s%N)
+	sed -e "s#$BASE#@BASE@#g" -e "s#$SBASE#@SBASE@#g" "$DIR/$1.out" > "$DIR/$1.norm"
+	if [ $code -ne 0 ]; then
+		bad "$1: exit code $code"
+		cat "$DIR/$1.err"
+	elif ! cmp -s "$DIR/$1.norm" "$4"; then
+		bad "$1: standard output differs from $4"
+		diff "$4" "$DIR/$1.norm" | head -30
+	else
+		good "$1 --shp-run: output equals the golden, exit 0, $(( (t1 - t0) / 1000000 )) ms"
+		grep '^\[host\] exit check' "$DIR/$1.err" | sed 's/^/[real]   /'
+	fi
+}
+
+# A task script (placeholders replaced) with `real`: every step must pass.
+script() { # name exe [tag]
+	tag=${3:-}
+	sed -e "s#@BASE@#$BASE#g" -e "s#@SBASE@#$SBASE#g" -e "s#@WSBASE@#${WS_BASE:-}#g" "$HERE/$1.txt" > "$DIR/$1$tag.txt"
+	t0=$(date +%s%N)
+	timeout 60 "$2" --script "$DIR/$1$tag.txt" > "$DIR/$1$tag.out" 2> "$DIR/$1$tag.err"
+	code=$?
+	t1=$(date +%s%N)
+	if [ $code -ne 0 ]; then
+		bad "$1$tag: script exit code $code"
+		sed -e "s#$BASE#@BASE@#g" "$DIR/$1$tag.out" | tail -20
+		head -20 "$DIR/$1$tag.err"
+	else
+		good "$1$tag: $(tail -1 "$DIR/$1$tag.out") ($(( (t1 - t0) / 1000000 )) ms)"
+	fi
+}
+
+cli stdio "$BIN/stdio" "$DV/stdio.in" "$DV/stdio.expected"
+cli lines "$BIN/lines" "$DV/lines.in" "$DV/lines.expected"
+# Empty input: the program still ends with exit 0 and prints nothing.
+SHP_CHECK=1 timeout 30 "$BIN/lines" --shp-run < /dev/null > "$DIR/empty.out" 2> "$DIR/empty.err"
+code=$?
+if [ $code -ne 0 ] || [ -s "$DIR/empty.out" ]; then bad "lines with empty input: exit $code"; cat "$DIR/empty.err"; else good "lines --shp-run with empty input: exit 0, no output"; fi
+
+# Tool mode: exit!(3) while other tasks run.
+t0=$(date +%s%N)
+(sleep 0.3; cat "$DV/tool.in") | SHP_CHECK=1 timeout 30 "$BIN/tool" --shp-run > "$DIR/tool.out" 2> "$DIR/tool.err"
+code=$?
+ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+if [ $code -ne 3 ]; then
+	bad "tool: exit code $code, expected 3"
+	grep -v '^tick$' "$DIR/tool.err" | head -20
+elif ! cmp -s "$DIR/tool.out" "$DV/tool.expected"; then
+	bad "tool: standard output differs"
+	diff "$DV/tool.expected" "$DIR/tool.out"
+elif ! grep -qx 'task failed \[fails\]: Oops("on purpose")' "$DIR/tool.err" || ! grep -qx tick "$DIR/tool.err"; then
+	bad "tool: standard error lacks the task error line or the ticks"
+	head -20 "$DIR/tool.err"
+elif [ $ms -gt 2500 ]; then
+	bad "tool: took $ms ms"
+else
+	good "tool --shp-run: exit 3 with 3 tasks running, output equals the golden, $(grep -cx tick "$DIR/tool.err") ticks, $ms ms"
+	grep '^\[host\] exit check' "$DIR/tool.err" | sed 's/^/[real]   /'
+fi
+
+# Files, processes, timers, desktop, Io.restrict, max_bytes.
+mkdir -p "$DIR/fsprobe-work" "$DIR/bin"
+printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/xdg-open"
+printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
+chmod +x "$DIR/bin/xdg-open" "$DIR/bin/notify-send"
+t0=$(date +%s%N)
+PATH="$DIR/bin:$PATH" XDG_DATA_HOME="$DIR/xdg-data" SHP_APP_NAME=fsprobe SHP_CHOOSER=/picked/file.txt SHP_CHECK=1 \
+	timeout 60 "$BIN/fsprobe" --shp-run "$DIR/fsprobe-work" "$BASE" > "$DIR/fsprobe.out" 2> "$DIR/fsprobe.err"
+code=$?
+ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+if [ $code -ne 0 ]; then
+	bad "fsprobe: exit code $code"
+	cat "$DIR/fsprobe.out" "$DIR/fsprobe.err" | head -40
+elif ! cmp -s "$DIR/fsprobe.out" "$DV/fsprobe.expected"; then
+	bad "fsprobe: standard output differs"
+	diff "$DV/fsprobe.expected" "$DIR/fsprobe.out"
+else
+	good "fsprobe --shp-run: output equals the golden, exit 0, $ms ms"
+	grep '^\[host\] exit check' "$DIR/fsprobe.err" | sed 's/^/[real]   /'
+fi
+
+a0=$(aborted)
+script dashboard "$BIN/dashboard"
+expect_aborts dashboard "$a0" 3
+script search "$BIN/search"
+a0=$(aborted)
+script uploads "$BIN/uploads"
+expect_aborts uploads "$a0" 1
+a0=$(aborted)
+script checks "$BIN/checks"
+expect_aborts checks "$a0" 1
+script signup "$BIN/signup"
+
+# The harness (a real Blitz document, typed keys) against the same server.
+sed -e "s#@BASE@#$BASE#g" "$HERE/search-ui.txt" > "$DIR/search-ui.txt"
+timeout 60 "$BIN/search" --shp-check --shp-ui "$DIR/search-ui.txt" > "$DIR/search-ui.out" 2> "$DIR/search-ui.err"
+code=$?
+if [ $code -ne 0 ]; then
+	bad "search-ui: exit code $code"
+	grep -B2 -A3 FAIL "$DIR/search-ui.out" | head -20
+	tail -5 "$DIR/search-ui.err"
+else
+	good "search-ui (--shp-ui): $(grep -c '^> ' "$DIR/search-ui.out") steps, $(tail -1 "$DIR/search-ui.out" | sed 's/^> //')"
+fi
+
+# The Close codes the server received, sorted (it records them after the closing handshake).
+wsstats() { # base
+	python3 -I -c 'import sys, urllib.request, ssl; c = ssl.create_default_context(cafile=sys.argv[2]); print("".join(sorted(urllib.request.urlopen(sys.argv[1] + "/wsstats", timeout=5, context=c if sys.argv[1].startswith("https") else None).read().decode().splitlines(True))), end="")' "$1" "$DIR/ca.pem"
+}
+
+WANT_CLOSES='/c/ws/chat 1001
+/c/ws/presence 1001
+/echo 1000
+/echo 1001
+/echo 1001
+/t/binance/ws 1001
+/t/coinbase/ws 1001
+/t/kraken/ws 1001
+/t/kraken/ws 1001'
+for tls in plain tls; do
+	if [ $tls = plain ]; then WS_BASE=$WSBASE; else WS_BASE=$WSSBASE; fi
+	script chat "$BIN/chat" "-$tls"
+	script ticker "$BIN/ticker" "-$tls"
+	t0=$(date +%s%N)
+	wsurl=$(echo "$WS_BASE" | sed -e 's#^http:#ws:#' -e 's#^https:#wss:#')
+	SHP_CHECK=1 timeout 60 "$BIN/wsprobe" --shp-run "$wsurl" > "$DIR/wsprobe-$tls.out" 2> "$DIR/wsprobe-$tls.err"
+	code=$?
+	t1=$(date +%s%N)
+	if [ $code -ne 0 ]; then
+		bad "wsprobe ($tls): exit code $code"
+		cat "$DIR/wsprobe-$tls.out" "$DIR/wsprobe-$tls.err" | head -30
+	elif ! cmp -s "$DIR/wsprobe-$tls.out" "$DV/wsprobe.expected"; then
+		bad "wsprobe ($tls): standard output differs"
+		diff "$DV/wsprobe.expected" "$DIR/wsprobe-$tls.out"
+	else
+		good "wsprobe --shp-run ($tls): output equals the golden, exit 0, $(( (t1 - t0) / 1000000 )) ms"
+		grep '^\[host\] exit check' "$DIR/wsprobe-$tls.err" | sed 's/^/[real]   /'
+	fi
+	sleep 0.3
+	got=$(wsstats "$WS_BASE")
+	if [ "$got" != "$WANT_CLOSES" ]; then
+		bad "ws ($tls): the server saw these Close codes:"
+		echo "$got"
+	else
+		good "ws ($tls): the server saw 1001 from every socket whose scope ended (kraken off, wsprobe's two scopes, 5 at the exits), wsprobe's 1000, none from the sockets it closed"
+	fi
+done
+
+if [ $fails -ne 0 ]; then
+	echo "[real] $passes passed, $fails failed"
+	exit 1
+fi
+echo "[real] all $passes checks passed"
+exit 0
