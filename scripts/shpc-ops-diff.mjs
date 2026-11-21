@@ -1,0 +1,75 @@
+// The release-ops platform flavor against the release flavor (docs/SHPC_DESIGN.md 5.10):
+// the same actions on both builds of each template app, then the DOM and the host
+// counters (`app.stats`: hole calls, DOM ops, write bytes) must be equal after each step.
+// Usage: node shpc-ops-diff.mjs <release url> <release-ops url>. Prints one line per app.
+// ES modules ignore NODE_PATH: the script gets the Playwright module path from the environment.
+const { chromium } = await import(process.env.SHP_PLAYWRIGHT);
+
+const [relUrl, opsUrl] = process.argv.slice(2);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const snap = (page) => page.evaluate(() => JSON.stringify([document.body.innerHTML, app.stats.calls, app.stats.ops, app.stats.write]));
+
+// Each step is a function of a page; it runs on both pages, then they are compared.
+const click = (sel, k = 0) => (p) => p.evaluate(([s, k]) => document.querySelectorAll(s)[k].click(), [sel, k]);
+const type = (sel, text) => async (p) => { await p.fill(sel, text); await p.press(sel, 'Enter'); };
+const port = (name, v) => (p) => p.evaluate(([n, v]) => app.sendPort(n, v), [name, v]);
+const wait = (ms) => () => sleep(ms);
+
+// Random clicks with a fixed seed, on buttons and tags that start no effect (timers would
+// fire at different times on the two pages), and port messages.
+function fuzz(n) {
+  let seed = 7;
+  const rnd = (m) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff), seed % m);
+  const steps = [];
+  for (let i = 0; i < n; i++) {
+    const r = rnd(1 << 20);
+    steps.push((p) => p.evaluate((r) => {
+      const bs = [...document.querySelectorAll('button, b.tag')].filter((b) => !/^(slow|fx|nap)$/.test(b.className));
+      bs[r % bs.length].click();
+    }, r));
+    if (rnd(10) === 0) steps.push(port('ping', 'x'));
+  }
+  return steps;
+}
+
+const apps = {
+  todomvc: ['.new-todo', [
+    type('.new-todo', 'one'), type('.new-todo', 'two'), type('.new-todo', ' three '),
+    click('.toggle', 1), click('a[href="#/active"]'), click('a[href="#/completed"]'), click('a[href="#/"]'),
+    click('.toggle-all'), click('.toggle-all'), click('.destroy', 0), click('.toggle', 0), click('.clear-completed'),
+  ]],
+  jsbench: ['#run', [
+    click('#run'), click('a.lbl', 1), click('a.lbl', 3), click('#update'), click('#swaprows'),
+    click('#add'), click('a.remove', 2), click('#swaprows'), click('#clear'), click('#run'),
+  ]],
+  stress: ['#add', [
+    ...fuzz(300),
+    // Effects and a task, then wait for all their replies on both pages.
+    click('li .slow', 0), click('li .fx', 0), click('li .nap', 0), wait(400),
+    click('#clear'),
+  ]],
+};
+
+const browser = await chromium.launch();
+let bad = 0;
+for (const [name, [ready, steps]] of Object.entries(apps)) {
+  const pages = [];
+  for (const base of [relUrl, opsUrl]) {
+    const page = await browser.newPage();
+    page.on('pageerror', (e) => console.log(`${name}: page error: ${e.message}`));
+    await page.goto(`${base}/${name}/`);
+    await page.waitForSelector(ready);
+    pages.push(page);
+  }
+  let fail = (await snap(pages[0])) !== (await snap(pages[1])) ? 'at load' : null;
+  for (let k = 0; k < steps.length && !fail; k++) {
+    for (const p of pages) await steps[k](p);
+    const [a, b] = [await snap(pages[0]), await snap(pages[1])];
+    if (a !== b) fail = `after step ${k + 1}: release ${a.slice(-80)} | release-ops ${b.slice(-80)}`;
+  }
+  console.log(fail ? `FAIL ${name}: ${fail}` : `PASS ${name}: ${steps.length} steps, same DOM and counters`);
+  if (fail) bad++;
+  for (const p of pages) await p.close();
+}
+await browser.close();
+process.exit(bad ? 1 : 0);

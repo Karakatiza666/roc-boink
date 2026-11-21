@@ -1,4 +1,4 @@
-app [Model, init!, view] {
+app [Model, init!, view, ops] {
 	pf: platform "../../platforms/shpadoinkle/main.roc",
 	random: "https://github.com/niclas-ahden/roc-prng/releases/download/0.4.0/C3JpBYoPwC9SN5aweoh1Dux2K3iy4vfMTdAsWooE1HF5.tar.zst",
 	core: "../../packages/core/main.roc",
@@ -7,6 +7,7 @@ app [Model, init!, view] {
 
 import core.View
 import core.Ctx
+import core.Template
 import random.Random
 import Bench
 
@@ -20,3 +21,7 @@ init! = |_flags, _ctx| { rows: [], selected: "", next_id: 1, seed: Random.seed(4
 
 view : View(Model)
 view = Bench.view
+
+# The op list for the release-ops platform flavor (scripts/roc-build-app.sh).
+ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops = Bench.ops

@@ -6,6 +6,7 @@ app [Model, init!, view] {
 
 import core.View
 import core.Ctx
+import core.Template
 import core.TestHost
 import Clock
 
@@ -40,4 +41,26 @@ expect {
 expect {
 	h = TestHost.start(view, start)
 	h.count("task") == 2
+}
+
+# The op list shpc emits (`Clock.ops`, for the release-ops platform flavor) is the one
+# `Template.lower` makes from the view: codes, counts and texts, also in switch branches.
+shape : Template(Model), U64 -> List(Str)
+shape = |t, depth|
+	Template.ops_of(t).fold(
+		[],
+		|acc, o| {
+			line = "${o.code.to_str()} ${o.n.to_str()} ${o.a} ${o.b}"
+			if o.code == 6 and depth < 4 {
+				br = Box.unbox(o.branch)
+				["0", "1", "2", "x"].fold(acc.append(line), |a2, k| a2.concat(shape(br(k), depth + 1)))
+			} else {
+				acc.append(line)
+			}
+		},
+	)
+
+expect {
+	cx = |_| Ctx.none({})
+	shape(Clock.ops(cx), 0) == shape(Template.lower(view, cx), 0)
 }

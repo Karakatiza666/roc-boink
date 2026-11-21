@@ -7,7 +7,7 @@ const diagm = @import("diag.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.2.0";
+pub const version = "0.3.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -184,15 +184,28 @@ const Helper = struct { comment: []const u8, text: Buf };
 
 // ---- the view IR (5.7) ----
 
+/// A handler: its event, mode, arm and table.
+const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool };
+
+/// An attribute of an element.
+const AttrIR = union(enum) {
+    static: struct { name: []const u8, lit: []const u8 }, // `lit`: a Roc string literal
+    hole: struct { kind: u8, name: []const u8, idx: u32 },
+    on: HRef,
+};
+
 const VNode = union(enum) {
-    el: struct { tag: []const u8, attrs: []const []const u8, kids: []VNode },
-    text: []const u8, // a rendered `View.text("...")`
+    el: struct { tag: []const u8, attrs: []const AttrIR, kids: []VNode },
+    text: []const u8, // a Roc string literal: `View.text(<it>)`
     text_of: u32,
     show: struct { hole: u32, kid: *VNode },
     each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode },
     switch_: struct { hole: u32, branches: []VNode },
     key: struct { hole: u32, kid: *VNode },
-    raw: Buf, // a component call or a plain Roc view
+    raw: Buf, // a plain Roc view, lowered at run time in the op list
+    comp: struct { view: Buf, ops: Buf }, // a component use: `Tag.view(...)`, `Tag.ops(...)`
+    /// A subscription; with `key`, a task node under a `Switch` on the key hole.
+    sub: struct { kind: []const u8, arg: []const u8, on: HRef, key: ?u32 },
 };
 
 const reserved = [_][]const u8{ "model", "event", "ctx", "m", "env", "d", "ev" };
@@ -257,6 +270,12 @@ pub const Gen = struct {
     used_str: bool = false,
     used_flag: bool = false,
     used_join: bool = false,
+    // The op list (5.10): spec lists, switch branch tables, components and plain views in it.
+    spec_lists: std.ArrayList([]const []const u8) = .empty,
+    branch_tables: std.ArrayList(BranchT) = .empty,
+    comp_ops: std.ArrayList([]const u8) = .empty,
+    raw_ops: std.ArrayList([]const u8) = .empty,
+    op_cx: bool = false, // the op list uses the Ctx maker
     c_counter: u32 = 0,
 
     fn fail(g: *Gen, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) E {
@@ -940,7 +959,12 @@ pub const Gen = struct {
             first = false;
         }
         try ccall.s(g.a, if (first) "})" else " })");
-        return .{ .raw = ccall };
+        // The op list: the same arguments, then the Ctx maker and the stubs.
+        var ops: Buf = .{};
+        try ops.f(g.a, "{s}.ops{s}", .{ tag, ccall.text.items[tag.len + ".view".len ..] });
+        ops.text.items.len -= 1;
+        try ops.s(g.a, ", shp_cx, shp_st)");
+        return .{ .comp = .{ .view = ccall, .ops = ops } };
     }
 
     // ---- subscriptions and tasks (4.7) ----
@@ -984,22 +1008,28 @@ pub const Gen = struct {
         // The event the host gives the handler: the port name, the window event, else the kind.
         const event = if (std.mem.eql(u8, kind, "port") or std.mem.eql(u8, kind, "window")) arg.? else kind;
         const h = try g.handler(at, event);
-        var b: Buf = .{};
         if (std.mem.eql(u8, kind, "task")) {
-            if (!std.mem.startsWith(u8, h, "shp_on_with(")) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<shp:task>` starts the task: `on={{ctx.run!(...)}}`.", .{});
+            if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<shp:task>` starts the task: `on={{ctx.run!(...)}}`.", .{});
             const name = arg orelse "";
             if (key) |e| {
                 const kh = try g.simpleHole(e.span.start, "<shp:task> key", "shp_str", e);
-                try b.f(g.a, "Switch({s}, |shp_key| Sub(\"task\", {s}, {s}))", .{ try g.tRef(kh), try g.strLit(try g.print("{s} ${{shp_key}}", .{name})), h });
-                // The literal above has an interpolation: undo the escape of `$`.
-                const t = b.text.items;
-                if (std.mem.indexOf(u8, t, "\\${shp_key}")) |i| {
-                    std.mem.copyForwards(u8, t[i..], t[i + 1 ..]);
-                    b.text.items.len -= 1;
-                }
-            } else try b.f(g.a, "Sub(\"task\", {s}, {s})", .{ try g.strLit(try g.print("{s} ", .{name})), h });
-        } else try b.f(g.a, "Sub(\"{s}\", {s}, {s})", .{ kind, try g.strLit(arg orelse ""), h });
-        return .{ .raw = b };
+                // The argument "name key": the key comes from the `Switch`.
+                return .{ .sub = .{ .kind = kind, .arg = try g.strLit(name), .on = h, .key = kh } };
+            }
+            return .{ .sub = .{ .kind = kind, .arg = try g.strLit(try g.print("{s} ", .{name})), .on = h, .key = null } };
+        }
+        return .{ .sub = .{ .kind = kind, .arg = try g.strLit(arg orelse ""), .on = h, .key = null } };
+    }
+
+    /// `Sub("port", "ping", shp_on(...))`, or the task node under its key.
+    fn subText(g: *Gen, x: @FieldType(VNode, "sub")) ![]const u8 {
+        const h = try g.hrefText(x.on);
+        if (x.key) |kh| {
+            // `"name ${shp_key}"`: the literal of the name, then the key.
+            const name_lit = x.arg[0 .. x.arg.len - 1];
+            return g.print("Switch({s}, |shp_key| Sub(\"task\", {s} ${{shp_key}}\", {s}))", .{ try g.tRef(kh), name_lit, h });
+        }
+        return g.print("Sub(\"{s}\", {s}, {s})", .{ x.kind, x.arg, h });
     }
 
     // ---- P7/P8: code of holes and handlers ----
@@ -1415,7 +1445,7 @@ pub const Gen = struct {
         return .{ .mode = 4, .word = "shape" };
     }
 
-    fn handler(g: *Gen, at: *const parse.Attr, event: []const u8) E![]const u8 {
+    fn handler(g: *Gen, at: *const parse.Attr, event: []const u8) E!HRef {
         const before = g.scope.items.len;
         try g.scope.append(g.a, .{ .name = "event", .kind = .event });
         try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
@@ -1446,17 +1476,31 @@ pub const Gen = struct {
         if (with) {
             try g.addImport("import core.Ctx");
             const idx = try g.addArm(&g.acts_with, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-            return g.print("shp_on_with(\"{s}\", {d}, {d})", .{ event, mode, idx });
+            return .{ .event = event, .mode = mode, .idx = idx, .with = true };
         }
         const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-        if (g.component) return g.print("shp_on(scope, props, \"{s}\", {d}, {d})", .{ event, mode, idx });
-        return g.print("shp_on(\"{s}\", {d}, {d})", .{ event, mode, idx });
+        return .{ .event = event, .mode = mode, .idx = idx, .with = false };
+    }
+
+    /// `shp_on("click", 0, 5)`: the attribute of a handler in the view.
+    fn hrefText(g: *Gen, h: HRef) ![]const u8 {
+        if (h.with) return g.print("shp_on_with(\"{s}\", {d}, {d})", .{ h.event, h.mode, h.idx });
+        if (g.component) return g.print("shp_on(scope, props, \"{s}\", {d}, {d})", .{ h.event, h.mode, h.idx });
+        return g.print("shp_on(\"{s}\", {d}, {d})", .{ h.event, h.mode, h.idx });
+    }
+
+    fn attrText(g: *Gen, at: AttrIR) ![]const u8 {
+        return switch (at) {
+            .static => |x| g.print("Static(\"{s}\", {s})", .{ x.name, x.lit }),
+            .hole => |x| g.print("Hole({d}, \"{s}\", {s})", .{ x.kind, x.name, try g.tRef(x.idx) }),
+            .on => |h| g.hrefText(h),
+        };
     }
 
     // ---- lowering ----
 
-    fn lowerAttrs(g: *Gen, el: *const parse.Element) E![]const []const u8 {
-        var out: std.ArrayList([]const u8) = .empty;
+    fn lowerAttrs(g: *Gen, el: *const parse.Element) E![]const AttrIR {
+        var out: std.ArrayList(AttrIR) = .empty;
         const tag = el.tag.text(g.src);
         var class_done = false;
         var has_class_dir = false;
@@ -1469,7 +1513,7 @@ pub const Gen = struct {
                 .on => {
                     if (at.base.len == 0) return g.fail(at.name.start, "HANDLER", "`on={{...}}` is the handler of a subscription (`<shp:port>`, ...): on an element, name the event (`onclick`).", .{});
                     try g.checkHandlerValue(at);
-                    try out.append(g.a, try g.handler(at, at.base));
+                    try out.append(g.a, .{ .on = try g.handler(at, at.base) });
                 },
                 .bind => {
                     try g.checkHandlerValue(at);
@@ -1477,12 +1521,12 @@ pub const Gen = struct {
                     const what = try g.print("bind:{s}", .{at.base});
                     if (std.mem.eql(u8, at.base, "value")) {
                         const h = try g.simpleHole(e.span.start, what, "shp_str", e);
-                        try out.append(g.a, try g.print("Hole(12, \"value\", {s})", .{try g.tRef(h)}));
-                        try out.append(g.a, try g.handler(at, "input"));
+                        try out.append(g.a, .{ .hole = .{ .kind = 12, .name = "value", .idx = h } });
+                        try out.append(g.a, .{ .on = try g.handler(at, "input") });
                     } else {
                         const h = try g.simpleHole(e.span.start, what, "shp_flag", e);
-                        try out.append(g.a, try g.print("Hole(13, \"checked\", {s})", .{try g.tRef(h)}));
-                        try out.append(g.a, try g.handler(at, "change"));
+                        try out.append(g.a, .{ .hole = .{ .kind = 13, .name = "checked", .idx = h } });
+                        try out.append(g.a, .{ .on = try g.handler(at, "change") });
                     }
                 },
                 .style => {
@@ -1491,7 +1535,7 @@ pub const Gen = struct {
                         else => return g.fail(at.name.start, "STYLE", "`style:{s}` needs an expression: `style:{s}={{e}}`.", .{ at.base, at.base }),
                     };
                     const h = try g.simpleHole(e.span.start, name, "shp_str", e);
-                    try out.append(g.a, try g.print("Hole(14, \"{s}\", {s})", .{ at.base, try g.tRef(h) }));
+                    try out.append(g.a, .{ .hole = .{ .kind = 14, .name = at.base, .idx = h } });
                 },
                 .class, .plain => {
                     const is_class = at.kind == .class or std.mem.eql(u8, name, "class");
@@ -1502,8 +1546,8 @@ pub const Gen = struct {
                         continue;
                     }
                     switch (at.value) {
-                        .none => try out.append(g.a, try g.print("Static(\"{s}\", \"\")", .{name})),
-                        .text => |t| try out.append(g.a, try g.print("Static(\"{s}\", {s})", .{ name, try g.strLit(try decode(g.a, t.text(g.src))) })),
+                        .none => try out.append(g.a, .{ .static = .{ .name = name, .lit = "\"\"" } }),
+                        .text => |t| try out.append(g.a, .{ .static = .{ .name = name, .lit = try g.strLit(try decode(g.a, t.text(g.src))) } }),
                         .expr => |e| {
                             var kind: u8 = 11;
                             var w: []const u8 = "shp_str";
@@ -1514,7 +1558,7 @@ pub const Gen = struct {
                                 w = "shp_flag";
                             }
                             const h = try g.simpleHole(e.span.start, name, w, e);
-                            try out.append(g.a, try g.print("Hole({d}, \"{s}\", {s})", .{ kind, name, try g.tRef(h) }));
+                            try out.append(g.a, .{ .hole = .{ .kind = kind, .name = name, .idx = h } });
                         },
                         .mixed => |parts| {
                             var codes: std.ArrayList(Code) = .empty;
@@ -1535,7 +1579,7 @@ pub const Gen = struct {
                                 if (p == .expr) break p.expr.span.start;
                             } else at.name.start;
                             const h = try g.textHole(loc, name, codes.items, r);
-                            try out.append(g.a, try g.print("Hole(11, \"{s}\", {s})", .{ name, try g.tRef(h) }));
+                            try out.append(g.a, .{ .hole = .{ .kind = 11, .name = name, .idx = h } });
                         },
                     }
                 },
@@ -1545,7 +1589,7 @@ pub const Gen = struct {
     }
 
     /// One `class` hole from `class="..."` and the `class:x={c}` directives.
-    fn classHole(g: *Gen, el: *const parse.Element) E![]const u8 {
+    fn classHole(g: *Gen, el: *const parse.Element) E!AttrIR {
         var codes: std.ArrayList(Code) = .empty;
         var r: Buf = .{};
         var what: std.ArrayList(u8) = .empty;
@@ -1592,7 +1636,7 @@ pub const Gen = struct {
         }
         try r.s(g.a, "])");
         const h = try g.textHole(loc.?, what.items, codes.items, r);
-        return g.print("Hole(11, \"class\", {s})", .{try g.tRef(h)});
+        return .{ .hole = .{ .kind = 11, .name = "class", .idx = h } };
     }
 
     fn strLit(g: *Gen, s: []const u8) ![]const u8 {
@@ -1647,7 +1691,7 @@ pub const Gen = struct {
                 }
                 var s = try decode(g.a, raw);
                 if (!pre) s = try collapse(g.a, s);
-                try out.append(g.a, .{ .text = try g.print("View.text({s})", .{try g.strLit(s)}) });
+                try out.append(g.a, .{ .text = try g.strLit(s) });
             },
             .expr => |e| {
                 const h = try g.simpleHole(e.span.start, "text", "shp_str", e);
@@ -1677,7 +1721,7 @@ pub const Gen = struct {
                     const h = try g.textHole(x.arms[0].cond.span.start, "{#if}", codes.items, r);
                     var branches: std.ArrayList(VNode) = .empty;
                     for (x.arms) |arm| try branches.append(g.a, try g.single(try g.lower(arm.body, pre), x.open, "an `{#if}` branch with `{:else}`"));
-                    if (x.else_) |el| try branches.append(g.a, try g.single(try g.lower(el, pre), x.open, "an `{:else}` branch")) else try branches.append(g.a, .{ .text = "View.text(\"\")" });
+                    if (x.else_) |el| try branches.append(g.a, try g.single(try g.lower(el, pre), x.open, "an `{:else}` branch")) else try branches.append(g.a, .{ .text = "\"\"" });
                     try out.append(g.a, .{ .switch_ = .{ .hole = h, .branches = try branches.toOwnedSlice(g.a) } });
                 }
             },
@@ -1791,7 +1835,7 @@ pub const Gen = struct {
 
     fn single(g: *Gen, nodes: []VNode, pos: u32, what: []const u8) E!VNode {
         if (nodes.len == 1) return nodes[0];
-        if (nodes.len == 0) return .{ .text = "View.text(\"\")" };
+        if (nodes.len == 0) return .{ .text = "\"\"" };
         return g.fail(pos, "ONE ROOT", "The body of {s} must be one element or block (version 1).", .{what});
     }
 
@@ -1840,7 +1884,7 @@ pub const Gen = struct {
                 }
                 try o.s(g.a, "\t\t},\n)");
             },
-            .text, .text_of, .raw => unreachable,
+            .text, .text_of, .raw, .comp, .sub => unreachable,
         }
     }
 
@@ -1870,10 +1914,10 @@ pub const Gen = struct {
         }
     }
 
-    fn attrList(g: *Gen, o: *Buf, attrs: []const []const u8) !void {
+    fn attrList(g: *Gen, o: *Buf, attrs: []const AttrIR) !void {
         for (attrs, 0..) |at, i| {
             if (i > 0) try o.s(g.a, ", ");
-            try o.s(g.a, at);
+            try o.s(g.a, try g.attrText(at));
         }
     }
 
@@ -1889,7 +1933,7 @@ pub const Gen = struct {
                 }
                 try o.s(g.a, "])");
             },
-            .text => |t| try o.s(g.a, t),
+            .text => |t| try o.f(g.a, "View.text({s})", .{t}),
             .text_of => |h| try o.f(g.a, "TextOf({s})", .{try g.tRef(h)}),
             .show => |s| {
                 try o.f(g.a, "Show({s}, ", .{try g.tRef(s.hole)});
@@ -1907,6 +1951,8 @@ pub const Gen = struct {
                 try o.s(g.a, ")");
             },
             .raw => |b| try o.buf(g.a, b),
+            .comp => |c| try o.buf(g.a, c.view),
+            .sub => |x| try o.s(g.a, try g.subText(x)),
             .switch_ => unreachable,
         }
     }
@@ -1967,6 +2013,7 @@ pub const Gen = struct {
             if (!inList(imports.items, im)) try imports.append(a, im);
         };
         for (g.imports.items) |im| if (!inList(imports.items, im)) try imports.append(a, im);
+        for ([_][]const u8{ "import core.Ctx", "import core.Template" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
         for (imports.items) |im| try o.ln(a, 0, im);
         var private: ?usize = null;
         var module: ?usize = null;
@@ -1998,6 +2045,14 @@ pub const Gen = struct {
             try o.ln(a, 1, "## The component on a part of a root model: `scope` reads and writes the part (`get`, `over`), `step` is the env entries above it, `modes` masks the write modes; `props` holds a function for each prop.");
         } else try o.ln(a, 1, try g.print("view : View({s})", .{g.model}));
         try o.ln(a, 1, "view = shp_view");
+        try o.ln(a, 0, "");
+        if (g.component) {
+            try o.ln(a, 1, "## The view as template ops, for the op list of a parent (the release-ops platform flavor).");
+        } else {
+            try o.ln(a, 1, "## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.");
+            try o.ln(a, 1, try g.print("ops : (U32 -> Ctx({s})) -> Template({s})", .{ g.model, g.model }));
+        }
+        try o.ln(a, 1, "ops = shp_template");
         try o.ln(a, 0, "}");
 
         // Helpers.
@@ -2206,6 +2261,8 @@ pub const Gen = struct {
         try g.emitTree(&tb, root);
         try o.lines(a, 1, tb);
 
+        try g.emitOps(&o, root);
+
         // Line map: generated line and column, source line and column, length.
         var m: std.ArrayList(u8) = .empty;
         try m.print(a, "# shpc line map: {s} -> {s}.roc (generated line col, source line col, length)\n", .{ g.opts.file, g.opts.module });
@@ -2214,6 +2271,300 @@ pub const Gen = struct {
             try m.print(a, "{d} {d} {d} {d} {d}\n", .{ e.gen_line, e.gen_col, lc.line, lc.col, e.len });
         }
         return .{ .roc = o.text.items, .map = m.items };
+    }
+
+    // ---- P8: the op list (5.10) ----
+    //
+    // The ops as constant lists of plain records (`shp_spec_K`) and one loop
+    // (`shp_list`) that adds the boxed hole and handler functions by index.
+    // Measured (5.10): ops built one by one in code cost about 250 bytes each
+    // (a record and four stub boxes); one string decoded at run time pulls in
+    // `Str.split_on` and costs more than it saves. Each table (`shp_texts`,
+    // `shp_keys`, `shp_acts`) has one call site, in `shp_tb`, `shp_kb`, `shp_ab`:
+    // with three call sites LLVM inlined the whole match three times.
+
+    /// A branch table of a `Switch` op: its lists by key, or a task node under its key.
+    const BranchT = union(enum) {
+        keyed: u32, // spec list id, for any key (`{#key}`)
+        arms: []const u32, // spec list ids for keys "0", "1", ...
+        task: struct { name_lit: []const u8, act: u32 }, // `<shp:task key>`
+    };
+
+    /// A new spec list; its id is taken before its branches', so the root list is 0.
+    fn specList(g: *Gen, nodes: []const VNode) E!u32 {
+        const id: u32 = @intCast(g.spec_lists.items.len);
+        try g.spec_lists.append(g.a, &.{});
+        var out: std.ArrayList([]const u8) = .empty;
+        for (nodes) |n| try g.specOf(&out, n);
+        g.spec_lists.items[id] = out.items;
+        return id;
+    }
+
+    /// One op spec: a plain record. `a` and `b` are Roc string literals.
+    fn spec(g: *Gen, c: u32, n: u64, a: []const u8, b: []const u8, i: u64, j: u64) ![]const u8 {
+        return g.print("{{ c: {d}, n: {d}, a: {s}, b: {s}, i: {d}, j: {d} }}", .{ c, n, a, b, i, j });
+    }
+
+    fn handlerSpec(g: *Gen, h: HRef, c: u32, a: []const u8, b: []const u8) ![]const u8 {
+        if (h.with) g.op_cx = true;
+        return g.spec(c, 0, a, b, h.idx, if (h.with) 1 else 0);
+    }
+
+    fn isRowNode(n: VNode) bool {
+        return switch (n) {
+            .el => |el| std.mem.eql(u8, el.tag, "tr"),
+            .each => |e| isRowNode(e.kid.*),
+            .show => |x| isRowNode(x.kid.*),
+            else => false,
+        };
+    }
+
+    fn isBlankNode(n: VNode) bool {
+        return switch (n) {
+            .text => |t| std.mem.trim(u8, t[1 .. t.len - 1], " ").len == 0,
+            .sub => true,
+            else => false,
+        };
+    }
+
+    /// The children of a `table` as `View.el` makes them: runs of rows go in a `tbody`.
+    fn tableKids(g: *Gen, kids: []VNode) ![]VNode {
+        var out: std.ArrayList(VNode) = .empty;
+        var run: std.ArrayList(VNode) = .empty;
+        for (kids) |k| {
+            if (isRowNode(k) or (run.items.len > 0 and isBlankNode(k))) {
+                try run.append(g.a, k);
+            } else {
+                if (run.items.len > 0) try out.append(g.a, .{ .el = .{ .tag = "tbody", .attrs = &.{}, .kids = try run.toOwnedSlice(g.a) } });
+                try out.append(g.a, k);
+            }
+        }
+        if (run.items.len > 0) try out.append(g.a, .{ .el = .{ .tag = "tbody", .attrs = &.{}, .kids = try run.toOwnedSlice(g.a) } });
+        return out.toOwnedSlice(g.a);
+    }
+
+    /// The op specs of `n` in pre-order, as `Template.lower` makes the ops.
+    /// Codes as `Template.Op`, and 100 a component's ops, 101 a plain view.
+    fn specOf(g: *Gen, out: *std.ArrayList([]const u8), n: VNode) E!void {
+        const e = "\"\"";
+        switch (n) {
+            .el => |el| {
+                const kids = if (std.mem.eql(u8, el.tag, "table")) try g.tableKids(el.kids) else el.kids;
+                try out.append(g.a, try g.spec(1, kids.len, try g.print("\"{s}\"", .{el.tag}), e, 0, 0));
+                for (el.attrs) |at| try out.append(g.a, switch (at) {
+                    .static => |x| try g.spec(10, 0, try g.print("\"{s}\"", .{x.name}), x.lit, 0, 0),
+                    .hole => |x| try g.spec(x.kind, 0, try g.print("\"{s}\"", .{x.name}), e, x.idx, 0),
+                    .on => |h| try g.handlerSpec(h, 20 + @as(u32, h.mode), try g.print("\"{s}\"", .{h.event}), e),
+                });
+                for (kids) |k| try g.specOf(out, k);
+            },
+            .text => |t| try out.append(g.a, try g.spec(2, 0, t, e, 0, 0)),
+            .text_of => |h| try out.append(g.a, try g.spec(3, 0, e, e, h, 0)),
+            .show => |x| {
+                try out.append(g.a, try g.spec(5, 0, e, e, x.hole, 0));
+                try g.specOf(out, x.kid.*);
+            },
+            .each => |ea| {
+                if (ea.by) |by| try out.append(g.a, try g.spec(9, by.kind, e, e, ea.keys, by.hole)) else try out.append(g.a, try g.spec(4, 0, e, e, ea.keys, 0));
+                try g.specOf(out, ea.kid.*);
+            },
+            .key => |k| {
+                const id = try g.specList(&.{k.kid.*});
+                try g.branch_tables.append(g.a, .{ .keyed = id });
+                try out.append(g.a, try g.spec(6, 0, e, e, k.hole, g.branch_tables.items.len - 1));
+            },
+            .switch_ => |sw| {
+                var ids: std.ArrayList(u32) = .empty;
+                for (sw.branches) |br| try ids.append(g.a, try g.specList(&.{br}));
+                try g.branch_tables.append(g.a, .{ .arms = ids.items });
+                try out.append(g.a, try g.spec(6, 0, e, e, sw.hole, g.branch_tables.items.len - 1));
+            },
+            .sub => |x| if (x.key) |kh| {
+                g.op_cx = true;
+                try g.branch_tables.append(g.a, .{ .task = .{ .name_lit = x.arg, .act = x.on.idx } });
+                try out.append(g.a, try g.spec(6, 0, e, e, kh, g.branch_tables.items.len - 1));
+            } else {
+                try out.append(g.a, try g.handlerSpec(x.on, 8, try g.print("\"{s}\"", .{x.kind}), x.arg));
+            },
+            .comp => |c| {
+                g.op_cx = true;
+                try g.comp_ops.append(g.a, c.ops.text.items);
+                try out.append(g.a, try g.spec(100, 0, e, e, g.comp_ops.items.len - 1, 0));
+            },
+            .raw => |b| {
+                g.op_cx = true;
+                try g.raw_ops.append(g.a, b.text.items);
+                try out.append(g.a, try g.spec(101, 0, e, e, g.raw_ops.items.len - 1, 0));
+            },
+        }
+    }
+
+    fn emitOps(g: *Gen, o: *Out, root: VNode) !void {
+        const a = g.a;
+        _ = try g.specList(&.{root});
+        const C = g.component;
+        const M = g.model;
+        const sp = if (C) "scope, props, " else "";
+        const any_with = g.acts_with.items.len > 0;
+        try o.ln(a, 0, "");
+        try o.ln(a, 0, "# ---- template ops (docs/SHPC_DESIGN.md 5.10) ----");
+        try o.ln(a, 0, "# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as");
+        try o.ln(a, 0, "# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number");
+        try o.ln(a, 0, "# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).");
+        const ty = "List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })";
+        for (g.spec_lists.items, 0..) |list, k| {
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, try g.print("shp_spec_{d} : {s}", .{ k, ty }));
+            try o.ln(a, 0, try g.print("shp_spec_{d} = [", .{k}));
+            for (list) |sx| try o.ln(a, 1, try g.print("{s},", .{sx}));
+            try o.ln(a, 0, "]");
+        }
+        if (g.branch_tables.items.len > 0) {
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, "# The op list of a switch branch: table, key.");
+            if (!C) try o.ln(a, 0, try g.print("shp_branch : U64, Str -> {s}", .{ty}));
+            var uses_key = false;
+            for (g.branch_tables.items) |bt| if (bt != .keyed) {
+                uses_key = true;
+            };
+            try o.ln(a, 0, try g.print("shp_branch = |shp_bt, {s}|", .{if (uses_key) "shp_key" else "_shp_key"}));
+            try o.ln(a, 1, "match shp_bt {");
+            for (g.branch_tables.items, 0..) |bt, k| switch (bt) {
+                .keyed => |id| try o.ln(a, 2, try g.print("{d} => shp_spec_{d}", .{ k, id })),
+                .arms => |ids| {
+                    var line: std.ArrayList(u8) = .empty;
+                    try line.print(a, "{d} => ", .{k});
+                    for (ids, 0..) |id, i| {
+                        if (i + 1 == ids.len) try line.print(a, "shp_spec_{d}", .{id}) else try line.print(a, "if (shp_key == \"{d}\") shp_spec_{d} else ", .{ i, id });
+                    }
+                    try o.ln(a, 2, line.items);
+                },
+                .task => |t| try o.ln(a, 2, try g.print("{d} => [{{ c: 8, n: 0, a: \"task\", b: \"{s} ${{shp_key}}\", i: {d}, j: 1 }}]", .{ k, t.name_lit[1 .. t.name_lit.len - 1], t.act })),
+            };
+            try o.ln(a, 2, "_ => []");
+            try o.ln(a, 1, "}");
+        }
+        if (g.comp_ops.items.len > 0) {
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, "# The ops of the components used here.");
+            try o.ln(a, 0, try g.print("shp_comp = |{s}shp_n, shp_cx, shp_st|", .{sp}));
+            try o.ln(a, 1, "match shp_n {");
+            for (g.comp_ops.items, 0..) |c, k| try o.ln(a, 2, try g.print("{d} => {s}", .{ k, c }));
+            try o.ln(a, 2, "_ => []");
+            try o.ln(a, 1, "}");
+        }
+        if (g.raw_ops.items.len > 0) {
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, "# The plain views used here, lowered at run time.");
+            try o.ln(a, 0, try g.print("shp_raw : U64, (U32 -> Ctx({s})) -> Template({s})", .{ M, M }));
+            try o.ln(a, 0, "shp_raw = |shp_n, shp_cx|");
+            try o.ln(a, 1, "match shp_n {");
+            for (g.raw_ops.items, 0..) |r, k| try o.ln(a, 2, try g.print("{d} => Template.lower({s}, shp_cx)", .{ k, r }));
+            try o.ln(a, 2, "_ => Template.{ ops: [], gates: [] }");
+            try o.ln(a, 1, "}");
+        }
+        // The stubs, made one time for each op list.
+        try o.ln(a, 0, "");
+        try o.ln(a, 0, "shp_stubs = |{}| { text: Box.box(|_| \"\"), keys: Box.box(|_| []), act: Box.box(|shp_c| shp_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }");
+        // The box functions.
+        if (g.texts.items.len > 0) {
+            try o.ln(a, 0, "");
+            if (!C) try o.ln(a, 0, try g.print("shp_tb : U64 -> Box((Template.Call({s}) -> Str))", .{M}));
+            try o.ln(a, 0, try g.print("shp_tb = |{s}shp_i| Box.box(|shp_c| shp_texts(shp_i, {s}Box.unbox(shp_c.model), shp_c.env, 0))", .{ sp, sp }));
+        }
+        if (g.keys.items.len > 0) {
+            try o.ln(a, 0, "");
+            if (!C) try o.ln(a, 0, try g.print("shp_kb : U64 -> Box((Template.Call({s}) -> List(Str)))", .{M}));
+            try o.ln(a, 0, try g.print("shp_kb = |{s}shp_i| Box.box(|shp_c| shp_keys(shp_i, {s}Box.unbox(shp_c.model), shp_c.env, 0))", .{ sp, sp }));
+        }
+        if (g.acts.items.len > 0) {
+            try o.ln(a, 0, "");
+            if (!C) try o.ln(a, 0, try g.print("shp_ab : U64 -> Box((Template.Call({s}) => Box({s})))", .{ M, M }));
+            try o.ln(a, 0, try g.print("shp_ab = |{s}shp_i| Box.box(|shp_c| Box.box(shp_acts(shp_i, {s}Box.unbox(shp_c.model), shp_c.env, 0, shp_c.ev)))", .{ sp, sp }));
+        }
+        // One op from its spec.
+        const cx = if (any_with or g.branch_tables.items.len > 0) "shp_cx" else "_shp_cx";
+        try o.ln(a, 0, "");
+        try o.ln(a, 0, try g.print("shp_op = |{s}shp_o, {s}, shp_st| {{", .{ sp, cx }));
+        try o.ln(a, 1, "shp_code = shp_o.c");
+        try o.ln(a, 1, "match shp_code {");
+        // One box function for each table, so each table has one call site (no inlined copies).
+        const tb = try g.print("shp_tb({s}shp_o.i)", .{sp});
+        if (g.texts.items.len > 0) {
+            try o.ln(a, 2, try g.print("3 | 5 | 11 | 12 | 13 | 14 => {{ code: shp_code, n: 0, a: shp_o.a, b: \"\", text: {s}, keys: shp_st.keys, act: shp_st.act, branch: shp_st.branch }}", .{tb}));
+        }
+        if (g.keys.items.len > 0) {
+            const kb = try g.print("shp_kb({s}shp_o.i)", .{sp});
+            try o.ln(a, 2, try g.print("4 => {{ code: 4, n: 0, a: \"\", b: \"\", text: shp_st.text, keys: {s}, act: shp_st.act, branch: shp_st.branch }}", .{kb}));
+            try o.ln(a, 2, try g.print("9 => {{ code: 9, n: shp_o.n, a: \"\", b: \"\", text: shp_tb({s}shp_o.j), keys: {s}, act: shp_st.act, branch: shp_st.branch }}", .{ sp, kb }));
+        }
+        if (g.branch_tables.items.len > 0) {
+            const br = if (C)
+                "Template.{ ops: shp_list(scope, props, shp_branch(shp_o.j, shp_key), shp_cx, shp_st), gates: [] }"
+            else if (g.raw_ops.items.len > 0)
+                "shp_tmpl(shp_branch(shp_o.j, shp_key), shp_cx, shp_st)"
+            else
+                "Template.{ ops: shp_list(shp_branch(shp_o.j, shp_key), shp_cx, shp_st), gates: [] }";
+            try o.ln(a, 2, try g.print("6 => {{ code: 6, n: 0, a: \"\", b: \"\", text: {s}, keys: shp_st.keys, act: shp_st.act, branch: Box.box(|shp_key| {s}) }}", .{ tb, br }));
+        }
+        if (g.acts.items.len > 0 or any_with) {
+            const ab = try g.print("shp_ab({s}shp_o.i)", .{sp});
+            const wb = "Box.box(|shp_c| Box.box(shp_acts_with!(shp_o.i, Box.unbox(shp_c.model), shp_c.env, 0, shp_c.ev, shp_cx(shp_c.block))))";
+            const act = if (!any_with) ab else if (g.acts.items.len == 0) wb else try g.print("if (shp_o.j == 1) {s} else {s}", .{ wb, ab });
+            const code = if (C) "if (shp_code >= 20) 20 + U8.bitwise_and(shp_code - 20, scope.modes) else shp_code" else "shp_code";
+            try o.ln(a, 2, try g.print("8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => {{ code: {s}, n: 0, a: shp_o.a, b: shp_o.b, text: shp_st.text, keys: shp_st.keys, act: {s}, branch: shp_st.branch }}", .{ code, act }));
+        }
+        try o.ln(a, 2, "_ => { code: shp_code, n: shp_o.n, a: shp_o.a, b: shp_o.b, text: shp_st.text, keys: shp_st.keys, act: shp_st.act, branch: shp_st.branch }");
+        try o.ln(a, 1, "}");
+        try o.ln(a, 0, "}");
+        // The loop.
+        const has_comp = g.comp_ops.items.len > 0;
+        const has_raw = g.raw_ops.items.len > 0;
+        try o.ln(a, 0, "");
+        if (has_raw) {
+            // A plain view brings its gates: fold ops and gates, renumbering its gate ops.
+            try o.ln(a, 0, try g.print("shp_tmpl : List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _ -> Template({s})", .{ M, M }));
+            try o.ln(a, 0, "shp_tmpl = |shp_spec, shp_cx, shp_st| {");
+            try o.ln(a, 1, "shp_acc = shp_spec.fold(");
+            try o.ln(a, 2, "{ ops: [], gates: [] },");
+            try o.ln(a, 2, "|shp_a, shp_o|");
+            try o.ln(a, 3, "if (shp_o.c == 101) {");
+            try o.ln(a, 4, "shp_lt = shp_raw(shp_o.i, shp_cx)");
+            try o.ln(a, 4, "shp_base = shp_a.gates.len().to_u32_wrap()");
+            try o.ln(a, 4, "shp_ops = Template.ops_of(shp_lt).map(|shp_p| if (shp_p.code == 9 and shp_p.n >= 2) { ..shp_p, n: shp_p.n + shp_base } else shp_p)");
+            try o.ln(a, 4, "{ ops: shp_a.ops.concat(shp_ops), gates: shp_a.gates.concat(Template.gates_of(shp_lt)) }");
+            if (has_comp) {
+                try o.ln(a, 3, "} else if (shp_o.c == 100) {");
+                try o.ln(a, 4, "{ ops: shp_a.ops.concat(shp_comp(shp_o.i, shp_cx, shp_st)), gates: shp_a.gates }");
+            }
+            try o.ln(a, 3, "} else {");
+            try o.ln(a, 4, "{ ops: shp_a.ops.append(shp_op(shp_o, shp_cx, shp_st)), gates: shp_a.gates }");
+            try o.ln(a, 3, "},");
+            try o.ln(a, 1, ")");
+            try o.ln(a, 1, "Template.{ ops: shp_acc.ops, gates: shp_acc.gates }");
+            try o.ln(a, 0, "}");
+            try o.ln(a, 0, "");
+
+        } else {
+            if (!C) try o.ln(a, 0, try g.print("shp_list : List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _ -> List(Template.Op({s}))", .{ M, M }));
+            if (has_comp) {
+                try o.ln(a, 0, try g.print("shp_list = |{s}shp_spec, shp_cx, shp_st|", .{sp}));
+                try o.ln(a, 1, try g.print("shp_spec.fold([], |shp_a, shp_o| if (shp_o.c == 100) shp_a.concat(shp_comp({s}shp_o.i, shp_cx, shp_st)) else shp_a.append(shp_op({s}shp_o, shp_cx, shp_st)))", .{ sp, sp }));
+            } else {
+                try o.ln(a, 0, try g.print("shp_list = |{s}shp_spec, shp_cx, shp_st| shp_spec.map(|shp_o| shp_op({s}shp_o, shp_cx, shp_st))", .{ sp, sp }));
+            }
+        }
+        try o.ln(a, 0, "");
+        if (C) {
+            try o.ln(a, 0, "shp_template = |scope, props, shp_cx, shp_st| shp_list(scope, props, shp_spec_0, shp_cx, shp_st)");
+        } else {
+            try o.ln(a, 0, try g.print("shp_template : (U32 -> Ctx({s})) -> Template({s})", .{ M, M }));
+            if (has_raw) {
+                try o.ln(a, 0, "shp_template = |shp_cx| shp_tmpl(shp_spec_0, shp_cx, shp_stubs({}))");
+            } else {
+                try o.ln(a, 0, "shp_template = |shp_cx| Template.{ ops: shp_list(shp_spec_0, shp_cx, shp_stubs({})), gates: [] }");
+            }
+        }
     }
 
     /// The model with the list of `info` changed by `op` (`.update(...)`).
@@ -2255,7 +2606,7 @@ pub const Gen = struct {
 
 fn isFlat(n: VNode) bool {
     return switch (n) {
-        .text, .text_of, .raw => true,
+        .text, .text_of, .raw, .comp, .sub => true,
         .el => |el| blk: {
             var non_text: usize = 0;
             for (el.kids) |kid| {

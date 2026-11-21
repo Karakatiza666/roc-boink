@@ -1,4 +1,4 @@
-app [Model, init!, view] {
+app [Model, init!, view, ops] {
 	pf: platform "../../platforms/shpadoinkle/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
@@ -6,6 +6,7 @@ app [Model, init!, view] {
 
 import core.View
 import core.Ctx
+import core.Template
 import Stress
 
 # The block host review app (examples/stress.roc) from a template: Stress.shp,
@@ -18,3 +19,7 @@ init! = |flags, ctx| Stress.init!(flags, ctx)
 
 view : View(Model)
 view = Stress.view
+
+# The op list for the release-ops platform flavor (scripts/roc-build-app.sh).
+ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops = Stress.ops

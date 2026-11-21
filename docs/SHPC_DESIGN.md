@@ -379,6 +379,31 @@ Output is deterministic and uses tabs. The code shpc writes does not change unde
 
 `Foo.roc.map` has one line per copied run: generated line and column, source line and column, length. Script lines map one to one (module script: column minus one tab). `shpc check app.roc` runs `roc check`, finds each `path:line:col` of a generated file in the report header, maps it, and puts the `.shp` line with its caret under the message in place of the generated excerpt. A location in generated code with no map entry (the code shpc wrote itself) is reported as an shpc bug with both locations.
 
+### 5.10 The op list (M4, release-ops flavor)
+
+Each generated module also exports `ops`, the view as template ops (`Template(Model)`, a list of `Template.Op` in pre-order). A component exports `ops = |scope, props, cx, st| ...`, a list for its parent. `Template.lower` makes the same list at run time from the `View`. The flavor `release-ops` of the platform takes `ops` from the app in place of `Template.lower(view)`, and has no static render, so the `View` tree is not built in it. `scripts/roc-build-app.sh <roc> <opt> <app> <out> release-ops` makes the flavor (`platforms/shpadoinkle/release-ops.roc`) from `release.roc`. The app root exposes `ops = Foo.ops` (the other flavors ignore it). The check host keeps `Template.lower(view)`, because the render law needs the `View`.
+
+| Part | Form |
+|---|---|
+| Specs | `shp_spec_K : List({ c, n, a, b, i, j })`: constant lists of plain records, one for the root (`K` 0) and one for each switch branch. `c` the op code, `n`, `a`, `b` as in `Template.Op`, `i` the hole, keys or handler number, `j` the watched hole of an each, the branch table of a switch, or 1 for a handler with a `Ctx`. 100: the ops of a component, 101: a plain view (`Template.lower` at run time, its gate numbers moved) |
+| Loop | `shp_list` maps each spec to an op: `shp_op` adds the boxed functions by index (`shp_tb`, `shp_kb`, `shp_ab`, and the `Ctx` handler box) and the stubs (`shp_stubs`, made one time for each list) |
+| Branches | `shp_branch(table, key)` gives the spec list of a switch branch; the branch box runs the loop on it when the host asks for the key. A task node under a key gets its argument `"name ${key}"` there |
+| `table` | runs of rows in a `tbody`, as `View.el` does |
+
+Measured forms (release platform, `--opt=speed`, bytes):
+
+| Form | TodoMVC | jsbench | stress |
+|---|---|---|---|
+| release (`Template.lower(view)`) | 120,915 | 81,635 | 142,763 |
+| one op record built in code for each op | 127,202 | 99,223 | 178,420 |
+| specs as one string, decoded at run time | 110,594 | 81,496 | 145,298 |
+| specs as constant records, one call site for each table, no `View` (now) | 106,287 | 77,251 | 139,735 |
+| L3 (hand-written) | 142,028 | 80,389 | 178,817 |
+
+Findings: an op built in code costs about 250 bytes (a record and four stub boxes). A string decoded at run time is static data, but `Str.split_on` and its helpers cost about 4 KB, and Roc evaluates `decode(constant)` at compile time and builds the result in code anyway, unless the call depends on an argument. With three call sites of `shp_texts` (text, watched and switch holes), LLVM inlined the whole match three times (7 KB in jsbench); one box function for each table fixed it. The `View` tree is built for the static render even in a release build (the release `Law.render` ignores it, but the call keeps it); the flavor drops the call.
+
+Check: `scripts/shpc-ops-diff.sh <roc> <opt> <port>` builds the three template apps in both release flavors, runs the same steps on both (TodoMVC 12, jsbench 10, stress 363: seeded random clicks, port messages, effects, a task) and compares the DOM and the host counters (hole calls, DOM ops, write bytes) after each step. Run of 2026-11-21: all equal. The golden cases with an `app.roc` (`features`, `m2`, `m3`) also check in `roc test` that `Foo.ops` gives the ops of `Template.lower(view)`: codes, counts, texts, and the switch branches for some keys; `m2` covers components and a plain view.
+
 ## 6. Build
 
 | Part | Rule |
@@ -423,7 +448,7 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 | M1 (done) | shpc version 1: P1 to P9; elements, text, attributes, `class:`, `style:`, `bind:`, handlers with mode inference, `{#if}`, `{#each}` with outer fields, `{#key}`, `{@const}` | emits the golden (section 11 lists the changes from the hand-written one); TodoMVC `.shp`: 15 of 15 browser tests pass (`zig build e2e-shpc`), 120,915 bytes |
 | M2 (done) | Components on a structural scope record, snippets, `{@render}` of L3 views, `{#each ..., i}`, `{#each ... select=}`, `{#key as}`, `Ctx` handlers at the root | jsbench as `.shp` (`examples/jsbench_shp`): `jsbench_test` passes with the hole counts of L3 (3.1); 81,635 bytes against 80,389 for L3 (3) |
 | M3 (done) | `Ctx` handlers in items (the handler at the root type, its `Ctx` zoomed to the item, no `lift_act_with`), subscriptions (`<shp:port>`, `every`, `window`, `url`) and task nodes (`<shp:task>`, with a key) | stress as `.shp` (`examples/stress_shp`): `stress_test` passes (3.1); 142,763 bytes against 178,817 for L3 (3) |
-| M4 | Svelte 5 direction: read and write sets to the host (a hole skips a write with no common path), derived values as generated cached fields (also an `{#each}` over a derived index list), the op list emitted in place of `Template.lower` (8 KB, layers doc 5.4) | hole counts fall for root writes; size table |
+| M4 | Svelte 5 direction: the op list emitted in place of `Template.lower` (done, release-ops flavor, 5.10); read and write sets to the host (a hole skips a write with no common path); derived values cached in the host (also an `{#each}` over a derived index list) | hole counts fall for root writes; size table (5.10: TodoMVC 106,287, jsbench 77,251, stress 139,735 with release-ops) |
 
 ## 10. Open questions
 
@@ -437,6 +462,7 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 | Q6: golden 1.7 KB over the probe | measure the `EachBy` fingerprint against `Switch`, and `shp_str` instances |
 | Q7: editor support | no language server in M1; `shpc check` maps errors. Later a `.shp` grammar for highlighting |
 | Desktop (`Dvui`) | The IR is shared, but element names and props differ. Not in M1 |
+| Q8: what stays coarse after M4 | Listed in `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1. For shpc: read sets are lost at function calls and `model` (E1); derived fields are computed from nothing again (E4); the `EachBy` fingerprint stays (E7); `{#key e}` as `Switch(e, \|_\| ...)` compiles one template for each key value and the host never frees it (E8) |
 
 ## 11. Changes from design pass 1 (M1)
 
