@@ -116,7 +116,8 @@ const BindKind = union(enum) {
     index: u32, // each id
     selected: u32, // each id with `select=`
     event,
-    ctx,
+    /// The handler's `Ctx`: of the root (null) or zoomed to the item of an each.
+    ctx: ?u32,
     prop: []const u8, // component prop
     /// `{@const}`, `{#key e as k}`, a snippet argument that is not a path.
     /// `each_from`: the eaches entered after this index read its fields
@@ -161,6 +162,7 @@ const EachInfo = struct {
     used_drop: bool = false,
     used_sel: bool = false,
     used_select: bool = false,
+    used_zoom: bool = false, // a `Ctx` handler in the item: `shp_zoom_K`
     item_type: ?[]const u8 = null,
     list_type: ?[]const u8 = null,
 };
@@ -344,6 +346,11 @@ pub const Gen = struct {
     }
 
     // ---- resolve ----
+
+    fn innermostEach(g: *Gen) ?u32 {
+        const st = g.each_stack.items;
+        return if (st.len == 0) null else st[st.len - 1];
+    }
 
     fn resolveIn(g: *Gen, name: []const u8, scope_len: usize) ?BindKind {
         var k = scope_len;
@@ -754,11 +761,10 @@ pub const Gen = struct {
                             if (at.kind == .bind) try g.note(g.exprCode(at.value.expr), at.value.expr.span.start);
                             const before = g.scope.items.len;
                             try g.scope.append(g.a, .{ .name = "event", .kind = .event });
-                            try g.scope.append(g.a, .{ .name = "ctx", .kind = .ctx });
+                            try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
                             const stmts = try g.handlerStmts(at);
                             if (try g.needsCtx(stmts)) {
-                                if (g.each_stack.items.len > 0) return g.fail(at.value.expr.span.start, "VERSION 3", "A handler with a `Ctx` (an effect, or `ctx`) in an `{{#each}}` item comes in version 3.", .{});
-                                if (g.component) return g.fail(at.value.expr.span.start, "VERSION 3", "A handler with a `Ctx` in a component comes in version 3: replies write the root model.", .{});
+                                if (g.component) return g.fail(at.value.expr.span.start, "COMPONENT", "A handler with a `Ctx` (an effect, or `ctx`) in a component: not yet, the handlers of a component are pure for now.", .{});
                             }
                             try g.noteStmts(stmts, at.value.expr.span.start);
                             g.scope.shrinkRetainingCapacity(before);
@@ -937,6 +943,65 @@ pub const Gen = struct {
         return .{ .raw = ccall };
     }
 
+    // ---- subscriptions and tasks (4.7) ----
+
+    const sub_kinds = [_][]const u8{ "port", "every", "window", "url", "task" };
+
+    /// `<shp:port name="ping" on={...} />` and the other kinds: a `Sub`.
+    fn lowerSub(g: *Gen, el: *const parse.Element) E!VNode {
+        const tag = el.tag.text(g.src);
+        const kind = tag[4..];
+        if (!inList(&sub_kinds, kind)) return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are `<shp:port>`, `<shp:every>`, `<shp:window>`, `<shp:url>` and `<shp:task>`.", .{tag});
+        for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
+            return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
+        var on: ?*const parse.Attr = null;
+        var arg: ?[]const u8 = null;
+        var key: ?parse.Expr = null;
+        // The attribute that gives the argument, for each kind.
+        const arg_name: ?[]const u8 = if (std.mem.eql(u8, kind, "port")) "name" else if (std.mem.eql(u8, kind, "every")) "ms" else if (std.mem.eql(u8, kind, "window")) "event" else if (std.mem.eql(u8, kind, "task")) "name" else null;
+        for (el.attrs) |*at| {
+            const name = at.name.text(g.src);
+            if (at.kind == .on and at.base.len == 0) {
+                on = at;
+            } else if (at.kind == .plain and std.mem.eql(u8, kind, "task") and std.mem.eql(u8, name, "key")) {
+                key = switch (at.value) {
+                    .expr => |e| e,
+                    else => return g.fail(at.name.start, "SUBSCRIPTION", "`key={{e}}` takes an expression: the task restarts when it changes.", .{}),
+                };
+            } else if (at.kind == .plain and arg_name != null and std.mem.eql(u8, name, arg_name.?)) {
+                arg = switch (at.value) {
+                    .text => |t| t.text(g.src),
+                    else => return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` of `<{s}>` is static text: `{s}=\"...\"`.", .{ name, tag, name }),
+                };
+            } else return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` on `<{s}>`: it takes {s}`on={{...}}`.", .{ name, tag, if (std.mem.eql(u8, kind, "task")) "`name=\"...\"`, `key={e}` and " else if (arg_name) |an| try g.print("`{s}=\"...\"` and ", .{an}) else "" });
+        }
+        const at = on orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs a handler: `on={{...}}`.", .{tag});
+        if (arg_name != null and arg == null and !std.mem.eql(u8, kind, "task"))
+            return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs `{s}=\"...\"`.", .{ tag, arg_name.? });
+        if (std.mem.eql(u8, kind, "every")) _ = std.fmt.parseInt(u64, arg.?, 10) catch
+            return g.fail(el.open, "SUBSCRIPTION", "`ms` of `<shp:every>` is a whole number of milliseconds.", .{});
+        try g.checkHandlerValue(at);
+        // The event the host gives the handler: the port name, the window event, else the kind.
+        const event = if (std.mem.eql(u8, kind, "port") or std.mem.eql(u8, kind, "window")) arg.? else kind;
+        const h = try g.handler(at, event);
+        var b: Buf = .{};
+        if (std.mem.eql(u8, kind, "task")) {
+            if (!std.mem.startsWith(u8, h, "shp_on_with(")) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<shp:task>` starts the task: `on={{ctx.run!(...)}}`.", .{});
+            const name = arg orelse "";
+            if (key) |e| {
+                const kh = try g.simpleHole(e.span.start, "<shp:task> key", "shp_str", e);
+                try b.f(g.a, "Switch({s}, |shp_key| Sub(\"task\", {s}, {s}))", .{ try g.tRef(kh), try g.strLit(try g.print("{s} ${{shp_key}}", .{name})), h });
+                // The literal above has an interpolation: undo the escape of `$`.
+                const t = b.text.items;
+                if (std.mem.indexOf(u8, t, "\\${shp_key}")) |i| {
+                    std.mem.copyForwards(u8, t[i..], t[i + 1 ..]);
+                    b.text.items.len -= 1;
+                }
+            } else try b.f(g.a, "Sub(\"task\", {s}, {s})", .{ try g.strLit(try g.print("{s} ", .{name})), h });
+        } else try b.f(g.a, "Sub(\"{s}\", {s}, {s})", .{ kind, try g.strLit(arg orelse ""), h });
+        return .{ .raw = b };
+    }
+
     // ---- P7/P8: code of holes and handlers ----
 
     const Bound = struct { name: []const u8, kind: BindKind };
@@ -945,7 +1010,6 @@ pub const Gen = struct {
         for (try g.uses(c)) |u| {
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
             const b = g.resolveIn(u.name, scope_len) orelse continue;
-            if (b == .ctx) continue; // the handler's parameter
             if (b == .const_) try g.addBound(out, b.const_.code, b.const_.scope_len, exclude);
             for (out.items) |o| {
                 if (std.mem.eql(u8, o.name, u.name)) break;
@@ -994,7 +1058,15 @@ pub const Gen = struct {
                     const p = try g.placeIn(al.root, al.path, al.scope_len) orelse unreachable;
                     try line.s(g.a, try g.readPlace(p, mv));
                 },
-                .ctx, .barrier => unreachable,
+                .ctx => |each| {
+                    g.uses_ctx = true;
+                    if (each) |id| {
+                        g.eaches.items[id].used_zoom = true;
+                        g.markEnv();
+                        try line.f(g.a, "Ctx.zoom(shp_ctx, shp_zoom_{d}, d)", .{id});
+                    } else try line.s(g.a, "shp_ctx");
+                },
+                .barrier => unreachable,
             }
             try out.append(g.a, line);
         }
@@ -1247,7 +1319,6 @@ pub const Gen = struct {
             .effect => |c| {
                 const bs = try g.bindings(&.{c}, null);
                 try blk.lines.appendSlice(g.a, try g.prelude(bs, mv));
-                g.uses_ctx = true;
                 blk.result = try g.codeBuf(c);
             },
             .if_ => |x| {
@@ -1347,7 +1418,7 @@ pub const Gen = struct {
     fn handler(g: *Gen, at: *const parse.Attr, event: []const u8) E![]const u8 {
         const before = g.scope.items.len;
         try g.scope.append(g.a, .{ .name = "event", .kind = .event });
-        try g.scope.append(g.a, .{ .name = "ctx", .kind = .ctx });
+        try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
         const stmts = try g.handlerStmts(at);
         const with = try g.needsCtx(stmts);
@@ -1396,6 +1467,7 @@ pub const Gen = struct {
             const name = at.name.text(g.src);
             switch (at.kind) {
                 .on => {
+                    if (at.base.len == 0) return g.fail(at.name.start, "HANDLER", "`on={{...}}` is the handler of a subscription (`<shp:port>`, ...): on an element, name the event (`onclick`).", .{});
                     try g.checkHandlerValue(at);
                     try out.append(g.a, try g.handler(at, at.base));
                 },
@@ -1552,6 +1624,10 @@ pub const Gen = struct {
                 const tag = el.tag.text(g.src);
                 if (isComponentTag(tag)) {
                     try out.append(g.a, try g.lowerComponent(el));
+                    continue;
+                }
+                if (std.mem.startsWith(u8, tag, "shp:")) {
+                    try out.append(g.a, try g.lowerSub(el));
                     continue;
                 }
                 const attrs = try g.lowerAttrs(el);
@@ -1950,7 +2026,8 @@ pub const Gen = struct {
         // Each accessors. The selection helpers use the item accessor; a
         // nested accessor uses the outer one.
         for (g.eaches.items) |*info| {
-            if (info.used_sel or info.used_select) info.used_item = true;
+            if (info.used_sel or info.used_select or info.used_zoom) info.used_item = true;
+            if (info.used_zoom) info.used_over = true;
         }
         var k: usize = g.eaches.items.len;
         while (k > 0) {
@@ -2008,13 +2085,30 @@ pub const Gen = struct {
                     sep = true;
                 }
                 if (info.used_select) {
-                    if (sep) try o.ln(a, 0, "");
+                    sep = true;
+                    try o.ln(a, 0, "");
                     if (!g.component) try o.ln(a, 0, try g.print("shp_select_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
                     try o.ln(a, 0, try g.print("shp_select_{d} = |{s}m, env, d| {{", .{ id, sa }));
                     try o.ln(a, 1, try g.print("{s} = shp_item_{d}({s}m, env, d)", .{ info.item_name, id, sa }));
                     try o.lines(a, 1, try g.writePlace("m", sel, try g.wrapped("shp_str", kc), false));
                     try o.ln(a, 0, "}");
                 }
+            }
+            if (info.used_zoom) {
+                // The zoom of `Ctx.zoom`: replies and task writes of a `Ctx`
+                // handler in the item go to the item, found with the env at reply time.
+                try o.ln(a, 0, "");
+                if (info.item_type) |t| try o.ln(a, 0, try g.print("shp_zoom_{d} : Ctx.Zoom({s}, {s})", .{ id, g.model, t }));
+                try o.ln(a, 0, try g.print("shp_zoom_{d} = {{", .{id}));
+                try o.ln(a, 1, try g.print("get: shp_item_{d},", .{id}));
+                try o.ln(a, 1, try g.print("over: shp_over_{d},", .{id}));
+                try o.ln(a, 1, try g.print("take!: |shp_s, env, d, shp_k!| shp_k!(shp_s, shp_item_{d}(shp_s, env, d)),", .{id}));
+                try o.ln(a, 1, try g.print("put: |shp_s, env, d, shp_a| shp_over_{d}(shp_s, env, d, |_| shp_a),", .{id}));
+                try o.ln(a, 1, "step: 0,");
+                try o.ln(a, 1, "list: Err(Pass),");
+                try o.ln(a, 1, "drop: Err(Pass),");
+                try o.ln(a, 1, "select: Err(Pass),");
+                try o.ln(a, 0, "}");
             }
         }
 
@@ -2064,7 +2158,7 @@ pub const Gen = struct {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- handlers with a Ctx ----");
             const sig = try g.print("U64, {s}, List(U64), U64, Str, Ctx({s}) => {s}", .{ g.model, g.model, g.model });
-            const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@intFromEnum(Table.acts_with)]) "ev" else "_ev", if (g.uses_ctx) "ctx" else "_ctx" });
+            const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@intFromEnum(Table.acts_with)]) "ev" else "_ev", if (g.uses_ctx) "shp_ctx" else "_shp_ctx" });
             try g.table_(&o, "shp_acts_with!", sig, ps, g.acts_with.items, "handler");
         }
 

@@ -314,7 +314,8 @@ pub const Parser = struct {
         } else if (std.mem.startsWith(u8, full, "style:")) {
             kind = .style;
             base = full[6..];
-        } else if (std.mem.startsWith(u8, full, "on") and full.len > 2 and std.ascii.isLower(full[2])) {
+        } else if (std.mem.startsWith(u8, full, "on") and (full.len == 2 or std.ascii.isLower(full[2]))) {
+            // `on={...}` alone: the handler of a `<shp:...>` subscription.
             kind = .on;
             base = full[2..];
         }

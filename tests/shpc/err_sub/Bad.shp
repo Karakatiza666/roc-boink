@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { n : I64 }
+</script>
+
+<main>
+	<shp:port on={n = n + 1} />
+	<p>{n}</p>
+</main>

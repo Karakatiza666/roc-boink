@@ -1,0 +1,7 @@
+── ● SUBSCRIPTION ── Bad.shp:6:2
+
+6 | 	<shp:port on={n = n + 1} />
+    	^
+
+`<shp:port>` needs `name="..."`.
+

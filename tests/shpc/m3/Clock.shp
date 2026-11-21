@@ -1,0 +1,43 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+Item : { id : U64, n : I64 }
+
+Model : { items : List(Item), now : I64, resizes : U64, url : Str, query : Str, polls : U64, found : Str }
+
+poll! : Io(Model) => Try({}, [Canceled])
+poll! = |io| {
+	io.write!(|mo| { ..mo, polls: mo.polls + 1 })
+	Ok({})
+}
+
+search! : Str, Io(Model) => Try({}, [Canceled])
+search! = |q, io| {
+	io.write!(|mo| { ..mo, found: "results for ${q}" })
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { items: [{ id: 1, n: 0 }, { id: 2, n: 10 }], now: 0, resizes: 0, url: "/", query: "", polls: 0, found: "" }
+</script>
+
+<main>
+	<shp:every ms="1000" on={now = I64.from_str(event) ?? now} />
+	<shp:window event="resize" on={resizes = resizes + 1} />
+	<shp:url on={url = event} />
+	<shp:task name="poll" on={ctx.run!(poll!)} />
+	<shp:task key={query} on={ctx.run!(|io| search!(query, io))} />
+	<p>{now} {resizes} {url} {polls} {found}</p>
+	<ul>
+		{#each items as it (it.id)}
+			<li>
+				{it.n}
+				<button onclick={ctx.after!(10, |x| { ..x, n: x.n + 1 }); it.n = it.n + 5}>later</button>
+				<shp:port name="tick" on={it.n = it.n + (I64.from_str(event) ?? 0)} />
+			</li>
+		{/each}
+	</ul>
+</main>

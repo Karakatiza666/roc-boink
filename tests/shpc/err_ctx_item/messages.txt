@@ -1,6 +1,0 @@
-── ● VERSION 3 ── Bad.shp:9:16
-
-9 | 		<li onclick={ctx.after!(100, |m| m); row.label = "x"}>{row.label}</li>
-    		             ^
-
-A handler with a `Ctx` (an effect, or `ctx`) in an `{#each}` item comes in version 3.

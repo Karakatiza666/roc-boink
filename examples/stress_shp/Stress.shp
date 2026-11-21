@@ -1,0 +1,113 @@
+<script lang="roc">
+import core.Ctx
+import core.Await
+
+# The model and the functions of examples/stress.roc. The rows are an
+# `{#each ... select={sel}}` whose item is a `{#key}` on the parity of `n`, with
+# effects, a task and a port subscription in each item; a second plain
+# `{#each}` over the same rows; a port subscription in a `{:else}` branch.
+Row : { id : Str, n : I64, tags : List(Str), tn : U64, open : Bool, pings : U64 }
+
+Model : { rows : List(Row), sel : Str, next : U64, on : Bool, mode : Str, a : I64, b : I64, note : Str }
+
+new_row : U64 -> Row
+new_row = |k| { id: "r${k.to_str()}", n: 0, tags: ["t${k.to_str()}", "u${k.to_str()}"], tn: 0, open: k % 2 == 0, pings: 0 }
+
+add : Model -> Model
+add = |mo| { ..mo, rows: mo.rows.append(new_row(mo.next)), next: mo.next + 1 }
+
+add_front : Model -> Model
+add_front = |mo| { ..mo, rows: [new_row(mo.next)].concat(mo.rows), next: mo.next + 1 }
+
+move_top : List(Row), U64 -> List(Row)
+move_top = |xs, k|
+	match xs.get(k) {
+		Ok(x) => [x].concat(xs.drop_at(k))
+		Err(_) => xs
+	}
+
+# The next row's key after `cur`, for a quiet root write of the selection.
+sel_next : Str, List(Row) -> Str
+sel_next = |cur, rs| {
+	ids = rs.map(|r| r.id)
+	match ids.find_first_index(|k| k == cur) {
+		Ok(at) => ids.get((at + 1) % ids.len()) ?? ""
+		Err(_) => ids.first() ?? ""
+	}
+}
+
+# Effects with replies to the item: HTTP, a debounce (a new one drops the old reply), a digest.
+fx! : Ctx(Row), Str => {}
+fx! = |cx, id| {
+	cx.get!("/quote", |res| |r| { ..r, n: r.n + (if res.is_ok() 1000 else 2000) })
+	cx.debounce!("d-${id}", 20, |r| { ..r, n: r.n + 7 })
+	cx.digest!(Sha256, id.to_utf8(), |h| |r| { ..r, n: r.n + h.len().to_i64_wrap() })
+}
+
+# A direct-style task of the item.
+nap! : Await => (Row -> Row)
+nap! = |aw| {
+	aw.sleep!(20)
+	|r| { ..r, n: r.n + 3 }
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [0, 1, 2].map(new_row), sel: "", next: 3, on: Bool.True, mode: "a", a: 0, b: 0, note: "" }
+</script>
+
+<div>
+	<button id="add" onclick={model = add(model)}>add</button>
+	<button id="front" onclick={model = add_front(model)}>front</button>
+	<button id="rev" onclick={rows = rows.rev()}>rev</button>
+	<button id="rotate" onclick={rows = rows.take_last(1).concat(rows.drop_last(1))}>rotate</button>
+	<button id="drop" onclick={rows = rows.drop_first(1)}>drop</button>
+	<button id="clear" onclick={rows = []; sel = ""}>clear</button>
+	<button id="toggle" onclick={on = !on}>toggle</button>
+	<button id="mode" onclick={mode = if mode == "a" "b" else "a"}>mode</button>
+	<button id="selnext" onclick={sel = sel_next(sel, rows)}>selnext</button>
+	<ul>
+		{#each rows as row (row.id) select={sel}}
+			{#key (if row.n % 2 == 0 "even" else "odd") as parity}
+				<li class={if selected "sel ${parity}" else parity}>
+					{row.id}:{row.n}:{row.pings}
+					<button class="inc" onclick={row.n = row.n + 1}>+</button>
+					<button class="del" onclick={drop(row)}>x</button>
+					<button class="pick" onclick={select}>pick</button>
+					<button class="open" onclick={row.open = !row.open}>open</button>
+					<button class="slow" onclick={ctx.after!(30, |r| { ..r, n: r.n + 100 })}>slow</button>
+					<button class="fx" onclick={fx!(ctx, row.id)}>fx</button>
+					<button class="nap" onclick={ctx.spawn!(nap!)}>nap</button>
+					<span>
+						{#if row.open}<i>open</i>{/if}
+						<span>
+							{#each row.tags as tag (tag)}
+								<b class="tag" onclick={drop(tag)}>{tag}</b>
+							{/each}
+						</span>
+						<button class="addtag" onclick={row.tags = row.tags.append("${row.id}-${row.tn.to_str()}"); row.tn = row.tn + 1}>+tag</button>
+						<button class="ten" onclick={row.n = row.n + 10}>+10</button>
+					</span>
+					<shp:port name="ping" on={row.pings = row.pings + 1} />
+				</li>
+			{/key}
+		{/each}
+	</ul>
+	{#if on}
+		<div id="plain">
+			{#each rows as r, i (r.id)}
+				<p>{r.id}<button class="top" onclick={rows = move_top(rows, i)}>top</button></p>
+			{/each}
+		</div>
+	{/if}
+	{#if mode == "a"}
+		<i>mode a</i>
+	{:else}
+		<em>mode b {rows.len()}<shp:port name="ping" on={a = a + 1} /></em>
+	{/if}
+	<button id="a" onclick={a = a + 1}>a={a}</button>
+	<button id="b" onclick={b = b + 1}>b={b}</button>
+	<input id="note" oninput={note = event} />
+	<p id="sel">{sel}</p>
+</div>

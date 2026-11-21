@@ -155,11 +155,14 @@ shp_acts = |shp_i, m, _env, _d, ev|
 
 # ---- handlers with a Ctx ----
 shp_acts_with! : U64, Model, List(U64), U64, Str, Ctx(Model) => Model
-shp_acts_with! = |shp_i, m, _env, _d, _ev, ctx|
+shp_acts_with! = |shp_i, m, _env, _d, _ev, shp_ctx|
 	match shp_i {
 		# Shop.shp:36:19 click, quiet
 		0 => {
-			ctx.after!(1000, |s| { ..s, flash: "" })
+			{
+				ctx = shp_ctx
+				ctx.after!(1000, |s| { ..s, flash: "" })
+			}
 			{ ..m, flash: "saved" }
 		}
 		_ => crash "shpc: no handler ${shp_i.to_str()} in Shop.shp"

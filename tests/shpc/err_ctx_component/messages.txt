@@ -1,0 +1,7 @@
+── ● COMPONENT ── Bad.shp:5:18
+
+5 | <button onclick={ctx.after!(100, |s| s); count = count + 1}>{count}</button>
+                     ^
+
+A handler with a `Ctx` (an effect, or `ctx`) in a component: not yet, the handlers of a component are pure for now.
+
