@@ -870,6 +870,65 @@ Cost of the deep capture check (6.7): `stress_test` 13.0 s before, 12.8 s and 12
 | Not ported: pointer events, `stopPropagation`, stack canary check, random, local storage, focus effects | Joy has them |
 | Open measurement: hydrated mount against cloned mount on a large page | |
 
+### 8.1 Performance limits after the planned steps
+
+Review of 2026-11-21. The question: with all planned steps done, where is an update still coarser than in Solid or Svelte 5, and where can its cost grow? The rows below stay true after:
+
+| Planned step | Where |
+|---|---|
+| shpc M2 to M4: read and write sets in the host (a hole skips a write with no common path), derived values as generated cached fields, `{#each}` over a derived index list, the op list emitted in place of `Template.lower` | `docs/SHPC_DESIGN.md` 9 |
+| Equality gates (`each_eq`, `focus_eq`), gate snapshots coalesced for each frame turn | `docs/gpu/improve-A-model.md` 1.4, 4 |
+| Desktop: resolve only after changes, culling in the engine (`each_window`) | `docs/gpu/blitz-design.md` 8.4 |
+
+Evidence labels as in `docs/gpu/blitz-design.md`: **[measured]**, **[source]** (read in the named code), **[inferred]** (reasoning, not checked).
+
+The cost of one update:
+
+| System | What one update costs |
+|---|---|
+| Virtual DOM (Joy) | The whole view: build the tree and diff it |
+| This design today | The holes of the dirty scopes (by write origin and mode, 4.6), one keys call for each list it refreshes, derived values computed again in each hole that uses them |
+| This design after the planned steps | The holes whose read paths meet the write set, each derived value computed again once when one of its inputs is written, one keys call for each list it refreshes. Desktop: plus a resolve of all mounted nodes |
+| Solid, Svelte 5 | The signals written and the effects that depend on them |
+
+The design is the compiled-template family (Svelte, Solid templates, ivi), made fit for one immutable model by writes in place (4.8). After the planned steps it is close to Svelte 5 for root writes; the rows below are where it is not.
+
+#### Engine and Roc code (web and desktop)
+
+| # | Limit | Cost, example | Note |
+|---|---|---|---|
+| E1 | Read and write sets are static and conservative. A name passed to a function reads its whole path (`visible(filter, todo)` reads all of `todo`). `model` reads and writes everything. `xs.op(...)` reads all of `xs`. `[*]` makes all items of a list one path | Holes refresh that did not have to. Never a wrong page | [source: `docs/SHPC_DESIGN.md` 5.5]. A summary of what each `<script>` function reads would need shpc to parse Roc bodies, which P3 does not do on purpose |
+| E2 | Code with no write set keeps the scope rule (4.6): L3 views (plain Roc combinators), `Ctx` replies, subscriptions, task writes | A root write with no mode calls every hole of the view: TodoMVC "toggle all" 412 holes [measured, 7.1]. Replies and subscriptions are never quiet or shape (8) | Generated handlers could give their replies a write set; not planned. L3 cannot have one without a model type that tracks writes |
+| E3 | A root write that changes some items is O(n) | `todos = todos.map(...)` writes `todos[*]`, so every item hole that reads a written field refreshes: jsbench "update every 10th row" visits all 1,000 rows. With `each_eq` an equal item is not refreshed, but the gate compares every item (`==` has no pointer shortcut: 3.3 ns per item [measured]) and keeps the old list, so the write copies it (73 µs at 10k items, 1.4 ms at 100k [measured, improve-A 1.4]). A Solid store write touches only the rows it writes | A write marker with the changed keys was rejected (4.6: a key list back from Roc). Use an item handler for an edit of one item |
+| E4 | Derived values are computed from nothing again | A cached field `left = todos.keep_if(...).len()` is O(n) after each toggle of one todo [inferred]. An `{#each}` over a derived index list computes the list and its keys again, O(n), after each write to its source | The same as a Solid memo or Svelte `$derived`. Only incremental computation (a fold over the changes) avoids it |
+| E5 | Each refresh of a list calls its keys hole: a `List(Str)` of all n keys, allocated by Roc and compared by the host, also for a shape write | Append one row to 1,000: 1,001 keys made and compared [source: 4.6, shape writes]. A quiet write skips it | Solid `<For>` is O(n) too, but compares references and allocates nothing. Possible: keys kept by the host and a shape write that gives the changed index range (glue change) |
+| E6 | Hole values are strings | Each call formats its value (`to_str` of a number) and the host compares bytes, also when the value did not change. Up to 23 bytes (11 on wasm32) a `RocStr` is inline, with no allocation [source] | Accepted: one value type keeps one box worker (4.2) |
+| E7 | The fingerprint of an `EachBy` (outer fields that items read or write) is `Str.inspect` of those fields at each refresh of the list | O(size) of the fields; a `List` field is the worst case (`docs/SHPC_DESIGN.md` Q2) | After M4 the host knows the write set, so it could skip the fingerprint when no outer field was written [inferred]; not planned |
+| E8 | **The `switch` template cache never shrinks, and a lookup is a linear scan** | `branchTemplate` (`hostlib/engine/engine.zig:140`) scans every entry and compiles one template for each new key, kept until exit. shpc lowers `{#key e}` to `Switch(e, \|_\| ...)` (`docs/SHPC_DESIGN.md` 4.3), so a key with many values (an id, a counter) compiles the same branch again for each value: memory grows with the number of distinct keys, and each lookup is O(entries) [source] | A real defect, not only a coarse rule. Fix: `{#key}` as a remount that keeps one template (the branch does not read the key); for `switch`, a hash map and freeing the entries no live block uses |
+| E9 | Write modes are promises | A wrong `quiet` or `shape` hint in hand-written L3 code leaves the page stale in a release build. Only the check host sees it, and only on the paths that tests run (4.7) | shpc infers modes that are right by construction (`docs/SHPC_DESIGN.md` 5.6), so templates do not have this risk |
+| E10 | Writes in place need unique references | One more reference (a capture, a destructured record, a kept old model) makes an O(1) write a copy of the part, with no message in a release build | The capture check (6.7) and `copies_test` (7.4) see only what tests run. This comes with Roc's memory model |
+| E11 | One thread runs all Roc code | Holes, handlers and the compute of task writes run on the main thread. Tasks are fibers with an 8 ms budget (`docs/gpu/blitz-design.md` 5.2), so a long pure computation with no wait delays the frame [source] | No parallel Roc. Move heavy work behind a hosted function on an IO thread |
+
+#### Desktop (Blitz)
+
+| # | Limit | Cost, example | Note |
+|---|---|---|---|
+| D1 | The resolve after a change costs as much as the mounted document, not as much as the change | `resolve` (Stylo restyle, Taffy layout, Parley text) walks the document: about 0.3 ms at 1k rows, 14 to 17 ms at 10k rows, also when nothing changed [measured, `docs/gpu/blitz-design.md` 8.4]. Culling limits the rows an `each_window` mounts, but one typed character still resolves every mounted node | Fix upstream: an incremental resolve in Blitz |
+| D2 | Culling covers only `each_window` lists, with a fixed row height first | A large DOM that is not such a list (a long document, a wide table, a tree, nested lists, a large `switch` branch) is mounted and resolved in full | Measured row heights are a later step (8.4) |
+| D3 | A full CSS engine for each element | Each node has Stylo computed styles, a Taffy node and Parley text layout: more memory and work for each node than a native retained toolkit [inferred] | Accepted for a DOM byte-identical to the browser's and one render law for both platforms (`docs/gpu/blitz-design.md` 2.4) |
+| D4 | Style holes are joined into one `style` attribute | A change of one property writes the whole string (`writeStyle`, `platforms/desktop/engine/engine.zig:189` [source]), and Stylo parses the whole inline style again [inferred] | Small next to D1. Possible: one op for each property |
+| D5 | Strings are copied two times: engine to op arena, arena to `blitz-dom` | Small next to the Roc calls and the resolve [inferred] | Accepted for the op buffer's reasons (`docs/gpu/blitz-design.md` 2.4) |
+| D6 | Roc code, the op applier, `resolve` and the Vello scene build share the main thread | A slow resolve (D1) delays input and the next handler | Inherent to Blitz's single-document model |
+
+#### Where to look first
+
+| Order | Row | Why |
+|---|---|---|
+| 1 | E8 | Memory that grows without bound in a long session with `{#key}` or a `switch` on ids |
+| 2 | D1, D2 | The only rows that miss a 60 fps frame at sizes apps reach (10k nodes) |
+| 3 | E3 | Root writes to some rows of a large list: O(n), and a list copy with gates |
+| 4 | E2 | Hand-written views and replies stay on the scope rule |
+
 ## 9. Repository layout
 
 | Path | Content |
