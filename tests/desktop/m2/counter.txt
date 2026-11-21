@@ -1,0 +1,18 @@
+# Milestone M2 (docs/gpu/blitz-design.md 11): examples/desktop/counter.roc on a real Blitz
+# document, no window: clicks are pointer events at the buttons' boxes (hit tested by
+# Blitz), the router records the click handlers, the engine runs them after the driver.
+# Run by `scripts/desktop.sh test`; the output must equal counter.expected.
+size 320 200
+expect text #count "0"
+click #increment
+click #increment
+click #increment
+expect text #count "3"
+click #decrement
+expect text #count "2"
+expect model "{ count: 2 }"
+click #count
+expect dom "<div><button id=\"decrement\">-</button><span id=\"count\">2</span><button id=\"increment\">+</button></div>"
+key Tab
+expect focus #decrement
+expect law

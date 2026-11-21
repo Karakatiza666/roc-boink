@@ -254,7 +254,7 @@ pub fn run(args: Vec<String>) -> i32 {
         None => {
             let d = dom().canon(dom().root);
             r.say(&format!("  dom {d:?}"));
-            eprintln!("[host] desktop platform: headless only (no window before M2)");
+            eprintln!("[host] --shp-headless: the text DOM only, no window");
         }
     }
 

@@ -790,6 +790,19 @@ pub fn after_event() {
     if mode() == Mode::Real { real_settle() } else { settle() }
 }
 
+/// After the window loop dispatched an event (M2): apply the writes queued by its
+/// handlers and wake the `when!` waiters of a model write. No turn runs here: the loop
+/// runs one with `real_turn` (tasks never starve the window).
+pub fn after_dispatch() {
+    apply_queued();
+    if mode() == Mode::Record {
+        return;
+    }
+    if engine::epoch() != ts().woke_epoch {
+        after_write();
+    }
+}
+
 /// The failure since the last call, if any.
 pub fn take_failure() -> Option<String> {
     ts().failure.take()
@@ -1497,8 +1510,9 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
     if kind == 0 {
         return answer(0, 0, b"", b"");
     }
-    // Embedded assets (`Desktop.add_assets!`): kept for M2's NetProvider; any mode.
+    // Embedded assets (`Desktop.add_assets!`): served to Blitz by `shell::AssetNet`; any mode.
     if kind == 48 {
+        crate::shell::add_asset(&a.text(), a.body());
         return answer(200, 0, b"", b"");
     }
     let m = mode();

@@ -1,0 +1,66 @@
+/* The Tailwind input of todos.roc (milestone M2, docs/gpu/blitz-design.md 7.3). Regenerate
+ * tw.css after a class change:
+ *
+ *     scripts/tailwind.sh -i examples/desktop/todos.css -o examples/desktop/tw.css
+ *
+ * The same preset as the DVUI example (packages/dvui/shpadoinkle.css maps the theme roles
+ * to `--shp-*` custom properties); here the app defines them itself, light on :root and
+ * dark under `.dark`, which the view puts on its column while `m.dark` is set. A custom
+ * property's var() is substituted where it is declared, so the preset's `--color-*` (declared
+ * on :root) keep the light values below `.dark`; `.dark` declares them again. */
+@import "tailwindcss" source(none);
+@import "../../packages/dvui/shpadoinkle.css";
+@source "./todos.roc";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --shp-surface: #ffffff; --shp-surface-subtle: #e7e7e7; --shp-surface-inverse: #626262;
+  --shp-text: #141414; --shp-text-muted: #797979; --shp-text-inverse: #ffffff;
+  --shp-border: #c4c4c4; --shp-control: #dbdbdb; --shp-control-text: #141414;
+  --shp-focus: #2864dc; --shp-selection: #b3c8f2;
+  --shp-primary: #2864dc; --shp-primary-text: #ffffff; --shp-primary-weak: #d8e3f8;
+  --shp-primary-strong: #255bc7; --shp-primary-hover: #2457bc; --shp-primary-press: #214a9d;
+  --shp-danger: #c3423f; --shp-danger-text: #ffffff;
+}
+.dark {
+  --shp-surface: #18181c; --shp-surface-subtle: #2d2d30; --shp-surface-inverse: #a1a1a2;
+  --shp-text: #e6e6e6; --shp-text-muted: #8d8d8e; --shp-text-inverse: #18181c;
+  --shp-border: #4b4b4e; --shp-control: #36363a; --shp-control-text: #e6e6e6;
+  --shp-focus: #5a96ff; --shp-selection: #2f446c;
+  --shp-primary: #5a96ff; --shp-primary-text: #18181c; --shp-primary-weak: #232e44;
+  --shp-primary-strong: #689efc; --shp-primary-hover: #6fa2fb; --shp-primary-press: #85aff7;
+  --shp-danger: #c3423f; --shp-danger-text: #e6e6e6;
+  /* The preset's mapping again, so it reads the dark roles here. */
+  --color-surface: var(--shp-surface);
+  --color-surface-subtle: var(--shp-surface-subtle);
+  --color-surface-inverse: var(--shp-surface-inverse);
+  --color-surface-hover: var(--shp-surface-hover);
+  --color-surface-press: var(--shp-surface-press);
+  --color-text: var(--shp-text);
+  --color-fg: var(--shp-text);
+  --color-muted: var(--shp-text-muted);
+  --color-text-muted: var(--shp-text-muted);
+  --color-inverse: var(--shp-text-inverse);
+  --color-text-inverse: var(--shp-text-inverse);
+  --color-border: var(--shp-border);
+  --color-focus: var(--shp-focus);
+  --color-selection: var(--shp-selection);
+  --color-control: var(--shp-control);
+  --color-on-control: var(--shp-control-text);
+  --color-control-hover: var(--shp-control-hover);
+  --color-control-press: var(--shp-control-press);
+  --color-primary: var(--shp-primary);
+  --color-on-primary: var(--shp-primary-text);
+  --color-primary-weak: var(--shp-primary-weak);
+  --color-primary-strong: var(--shp-primary-strong);
+  --color-primary-hover: var(--shp-primary-hover);
+  --color-primary-press: var(--shp-primary-press);
+  --color-success: var(--shp-success);
+  --color-on-success: var(--shp-success-text);
+  --color-warning: var(--shp-warning);
+  --color-on-warning: var(--shp-warning-text);
+  --color-danger: var(--shp-danger);
+  --color-on-danger: var(--shp-danger-text);
+  --color-danger-hover: var(--shp-danger-hover);
+  --color-danger-press: var(--shp-danger-press);
+}

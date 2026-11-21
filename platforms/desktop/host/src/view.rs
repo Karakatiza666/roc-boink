@@ -1,11 +1,15 @@
-//! The host's view of the app (headless until M2): the text DOM (`opdom`) the engine's
-//! op buffer is applied to, the live subscriptions, the task nodes waiting for their
-//! starter, the render law and the names of task nodes. One per process, on the main
-//! stack only (the engine's mutating entries are main-stack only too).
+//! The host's view of the app: the text DOM (`opdom`) the engine's op buffer is applied
+//! to, and from milestone M2 the Blitz document of the main window (`blitzview`) beside
+//! it; the live subscriptions (and the host timers of `every`), the task nodes waiting
+//! for their starter, the render law and the names of task nodes. One per process, on
+//! the main stack only (the engine's mutating entries are main-stack only too).
 
+use crate::blitzview::BlitzView;
 use crate::engine::{self, Op};
 use crate::opdom::Dom;
 use std::cell::UnsafeCell;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 pub struct View {
     pub dom: Dom,
@@ -17,6 +21,12 @@ pub struct View {
     pub print_ops: bool,
     /// The ops of the last flushes, as text, when `print_ops` is set.
     pub op_lines: Vec<String>,
+    /// The Blitz document (the window loop and the `--shp-ui` driver; M2).
+    pub blitz: Option<BlitzView>,
+    /// Check the render law (`law`); the window loop turns it on with `--shp-check` only.
+    pub law_on: bool,
+    /// The `every` subscriptions: (block, index) -> (period, next time).
+    pub every: HashMap<(u32, u32), (Duration, Instant)>,
 }
 
 struct Global(UnsafeCell<Option<View>>);
@@ -29,16 +39,32 @@ pub fn v() -> &'static mut View {
     unsafe {
         let s = &mut *VIEW.0.get();
         if s.is_none() {
-            *s = Some(View { dom: Dom::new(), starts: Vec::new(), applied: 0, print_ops: false, op_lines: Vec::new() });
+            *s = Some(View {
+                dom: Dom::new(),
+                starts: Vec::new(),
+                applied: 0,
+                print_ops: false,
+                op_lines: Vec::new(),
+                blitz: None,
+                law_on: true,
+                every: HashMap::new(),
+            });
         }
         s.as_mut().unwrap()
     }
 }
 
-/// Apply the ops of the engine calls since the last flush to the DOM.
+/// Apply the ops of the engine calls since the last flush to the DOM (and the Blitz
+/// document, in one batch).
 pub fn flush() {
     let ops: Vec<Op> = engine::take_ops();
+    if ops.is_empty() {
+        return;
+    }
     let v = v();
+    if let Some(b) = v.blitz.as_mut() {
+        b.apply_all(&ops);
+    }
     for op in &ops {
         if v.print_ops {
             v.op_lines.push(format!("  {op}"));
@@ -47,7 +73,14 @@ pub fn flush() {
         v.applied += 1;
         match op {
             Op::Sub { block, index, kind, .. } if kind == "task" => v.starts.push((*block, *index)),
-            Op::Unsub { block, index } => v.starts.retain(|s| s != &(*block, *index)),
+            Op::Sub { block, index, kind, arg } if kind == "every" => {
+                let period = crate::ui::every_period(arg);
+                v.every.insert((*block, *index), (period, Instant::now() + period));
+            }
+            Op::Unsub { block, index } => {
+                v.starts.retain(|s| s != &(*block, *index));
+                v.every.remove(&(*block, *index));
+            }
             _ => {}
         }
     }
@@ -70,13 +103,26 @@ pub fn task_starts_pending() -> bool {
 }
 
 /// The render law: None when the DOM equals `View.render` of the model, else (dom, render).
+/// Both DOMs are checked: the text DOM and, when there is one, the Blitz document.
 pub fn law() -> Option<(String, String)> {
     flush();
+    if !v().law_on {
+        return None;
+    }
     let want_html = engine::render();
     let v = v();
     let want = v.dom.canon_html(&want_html);
     let got = v.dom.canon(v.dom.root);
-    if want == got { None } else { Some((got, want)) }
+    if want != got {
+        return Some((got, want));
+    }
+    if let Some(b) = v.blitz.as_ref() {
+        let got = b.canon();
+        if want != got {
+            return Some((format!("(blitz) {got}"), want));
+        }
+    }
+    None
 }
 
 /// The `id` of the nearest element at or around the first node of `block` (a task node's

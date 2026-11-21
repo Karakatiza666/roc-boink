@@ -4,7 +4,7 @@
 ## engine shared with the web (`hostlib/engine`, adapter in `engine/`). The app
 ## contract is the block platform's: `init!` gets the command-line arguments
 ## (joined by newlines) and a `Ctx`, `view` is built once.
-## Milestone M0: the engine runs headless (op buffer, no window yet).
+## Milestone M2: Blitz renders the view in a winit window (Vello on wgpu).
 ## Apps import it as `pf`.
 platform ""
 	requires {

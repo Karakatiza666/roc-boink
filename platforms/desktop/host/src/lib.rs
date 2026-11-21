@@ -5,26 +5,41 @@
 //! holes and handlers itself and writes an op buffer that the host applies.
 //!
 //! Milestones M0 and M1: headless. `main` starts the app, applies the op buffer to a
-//! small text DOM (`opdom`, `view`; Blitz comes in M2), runs a test script and checks
-//! that no Roc allocation is live at exit. M1 adds the scheduler (`shp_sched`: fibers on
-//! corosensei, the stack guard) and the task layer (`tasks`, `completion`): `--script
-//! FILE` runs a task script of the DVUI suites (`script`), `--shp-script FILE` an M0
-//! script (`headless`).
+//! small text DOM (`opdom`, `view`), runs a test script and checks that no Roc allocation
+//! is live at exit. M1 adds the scheduler (`shp_sched`: fibers on corosensei, the stack
+//! guard) and the task layer (`tasks`, `completion`). M2 adds Blitz: the op applier
+//! (`blitzview`), the event router (`router`), the providers (`shell`), the window loop
+//! (`window`, winit + Vello) and the headless Blitz driver (`uiscript`).
+//!
+//! ```text
+//! app [ARGS...]                  the app in a window (--shp-size WxH, --shp-check,
+//!                                --shp-exit-after MS, --shp-screenshot PATH)
+//! app --shp-ui FILE [--shp-check]      a Blitz script, no window (uiscript)
+//! app --script FILE [--shp-check]      a task script of the DVUI suites (script)
+//! app --shp-script FILE [--shp-check]  an M0 script on the text DOM (headless)
+//! app --shp-headless [ARGS...]         start, print the text DOM, exit
+//! ```
 
 #![allow(clippy::missing_safety_doc)]
 
 #[allow(non_camel_case_types, non_snake_case, unsafe_op_in_unsafe_fn, clippy::all)]
 pub mod roc_platform_abi;
 
+pub mod blitzview;
 pub mod completion;
 pub mod engine;
 pub mod headless;
 pub mod hosted;
 pub mod opdom;
 pub mod roc;
+pub mod router;
 pub mod script;
+pub mod shell;
 pub mod tasks;
+pub mod ui;
+pub mod uiscript;
 pub mod view;
+pub mod window;
 
 #[cfg(not(test))]
 use std::ffi::{CStr, c_char, c_int};
@@ -50,5 +65,39 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
         let check = args.iter().any(|a| a == "--shp-check");
         return script::run(path, check);
     }
-    headless::run(args)
+    if let Some(k) = args.iter().position(|a| a == "--shp-ui") {
+        let Some(path) = args.get(k + 1) else {
+            eprintln!("[host] --shp-ui needs a file");
+            return 2;
+        };
+        let check = args.iter().any(|a| a == "--shp-check");
+        return uiscript::run(path, check);
+    }
+    if args.iter().any(|a| a == "--shp-script" || a == "--shp-headless") {
+        return headless::run(args.into_iter().filter(|a| a != "--shp-headless").collect());
+    }
+    // The window: the host's options, the rest are the app's flags.
+    let mut opts = window::Options::default();
+    let mut check = false;
+    let mut flags = Vec::new();
+    let mut it = args.into_iter().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--shp-check" => check = true,
+            "--shp-size" => {
+                let v = it.next().unwrap_or_default();
+                match v.split_once('x').and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?))) {
+                    Some(s) => opts.size = Some(s),
+                    None => {
+                        eprintln!("[host] --shp-size takes WxH, not {v:?}");
+                        return 2;
+                    }
+                }
+            }
+            "--shp-exit-after" => opts.exit_after = it.next().and_then(|v| v.parse().ok()),
+            "--shp-screenshot" => opts.screenshot = it.next(),
+            _ => flags.push(a),
+        }
+    }
+    window::run(&flags.join("\n"), check, opts)
 }

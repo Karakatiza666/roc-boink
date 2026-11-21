@@ -328,12 +328,14 @@ serve embedded assets), `blitz` (the umbrella), Dioxus crates.
 
 | Item | Status [source: Blitz `main` 6636442] | Plan |
 |---|---|---|
-| `submit` DOM event | **missing**: `DomEventData` has no `Submit`; implicit submission goes straight to `NavigationProvider::navigate_to` | patch: dispatch a cancelable `submit` event before navigating (blocks `Html.on_submit`) |
-| `change` event | missing | patch, or derive `change` in the router on blur/toggle |
+| `submit` DOM event | **missing**: `DomEventData` has no `Submit`; implicit submission goes straight to `NavigationProvider::navigate_to` | patch: dispatch a cancelable `submit` event before navigating. **M2: synthesised in our router** (Enter in a single-line input, a click on a submit button), 12 M2 |
+| `change` event | missing | patch. **M2: derived in our router** (checkbox/radio with `input`; text fields on Enter and on blur after a change) |
 | `placeholder` painting | not painted in the spike | check upstream; patch |
 | `accent-color` | ignored (checkbox painted black) | patch or our CSS |
 | `<select>` | not in `main` (a PR was opened 2026-10-28) | our `Select` component (8.3) until upstream lands; then drop |
-| IME | preedit, commit, delete-surrounding, cursor area, preedit underline: **present** | manual test with fcitx5/ibus in M2 |
+| IME | preedit, commit, delete-surrounding, cursor area, preedit underline: **present** | M2: headless test (`tests/desktop/m2/ime.txt`) and the manual check `tests/desktop/manual/ime.sh` (fcitx5/ibus) |
+| blitz-shell's IME enable | `set_ime_enabled` enables with **no** capabilities, so winit (Wayland `text_input`) discards every later cursor-area update ("without capability enabled") | our shell enables with the cursor-area capability and an initial area; PR to blitz-shell |
+| Focus on click | a button takes the focus in the **click's** default action (browsers: on mousedown), so a submit button's `submit` comes before the field's `blur` | upstream issue |
 | No-change `resolve` is O(n) | 14–17 ms at 10k rows [measured] | file upstream; host only resolves after changes |
 | blitz-shell's winit→Blitz converters are `pub(crate)` | ~300 lines | copy into our host; PR to make them public |
 | `open_file_dialog` is synchronous | blocks the main thread | we do not use it for `File.choose!` (6.4) |
@@ -692,6 +694,65 @@ goldens, `run.sh`, plus `search-real.txt`), `tests/desktop/fiberpf/` (Rust host 
   Blitz applier's sibling (same flush/start/law hooks); the html ports show `on("focus")` and
   `change` on checkboxes/selects/ranges must be delivered by the Blitz event router with DVUI's data
   ("true"/"false", the value); `Html.every` subscriptions need a host timer (unused by the suites).
+
+### M2 (2026-11-21)
+
+What exists: the Blitz dependencies in `host/Cargo.toml` (git rev `6636442` of `main`; blitz-dom
+without `file-input`, `custom-widget`, ICU), `host/src/blitzview.rs` (the op applier), `router.rs`
+(the event router), `shell.rs` (`ShellProvider` and the embedded-asset `NetProvider`),
+`window.rs` (winit loop, Vello), `ui.rs` (what the window and the headless driver share:
+`deliver`, `run`, `every` timers, `vello_cpu` paint), `uiscript.rs` (`app --shp-ui FILE`, the
+headless Blitz driver); `examples/desktop/todos.roc` (+ `todos.css`, the generated `tw.css`);
+`tests/desktop/m2/` (scripts and expected output for counter, lists, todos, ime, events, and
+`events.roc`), `tests/desktop/manual/ime.sh`; `scripts/desktop.sh ui|run|window`, the `ui`
+scripts in `test`, the CI step `desktop-window`.
+
+- **Results.** 5 Blitz scripts pass with the render law after every step against the Blitz DOM
+  and the text DOM (`--shp-check`), 0 live Roc allocations, no nodes left in `<body>`; 3 applier
+  unit tests. Window [measured, release]: first frame 125 ms (Wayland), 145 ms (X11/XWayland) for
+  the todos app; idle 3 s after it: 20 ms CPU / 2 frames (Wayland), 0 ms / 1 frame (X11).
+  Screenshots: `.tmp/screens/blitz-m2/todos.png` (`vello_cpu`, from `todos.txt`),
+  `todos-dark.png`, `todos-window.png` (the window's document, `--shp-screenshot`).
+- **The text DOM stays.** `view::flush` applies every batch to `opdom` and to Blitz; the law
+  compares both with `View.render` (the M0/M1 suites use only `opdom`, unchanged). The Blitz
+  document exists only in the window and in `--shp-ui`, created before `engine::start` so it
+  gets every op.
+- **Applier details.** Templates are parsed into a detached `<template>` by blitz-html's sink
+  (`DocumentHtmlParser::parse_inner_html_into_mutator`), so `<tr>` and friends parse as in the
+  browser; refs are walked by hand (`node_at_path` takes `u8` steps). REMOVE drops the nodes
+  (`remove_and_drop_node_with`) and their listeners: a removed block never comes back (its
+  handles go to the template's free list). PROP `value` keeps the editor when it already holds
+  the value (caret, IME composition), BOOL `checked` also sets Blitz's checkbox state (its
+  `set_attribute` parses only "true"/"false"). The canon skips children of void elements
+  (Blitz gives `input type=submit` a text child).
+- **`<style>` text is unescaped by the applier.** The engine (`compile.zig` `escape`) and
+  `View.render` escape `<`, `>`, `&` in template text, but html5ever reads `<style>` as raw text,
+  so Tailwind's `syntax: "<length>"` reached Stylo as `&lt;length&gt;`. The web has the same bug
+  (template `innerHTML`). Fix for the core (later): no escaping inside raw-text elements, in the
+  engine and in `View.render`.
+- **Router semantics** (`router.rs`): data as `runtime.js`; `submit` and `change` synthesised;
+  `focus` gets "true" and, on blur, "false" (the DVUI meaning the html ports use; the web gives
+  the value); `key` subscriptions fire with `keyData` and prevent from their static flag;
+  `window` subscriptions get events reaching the document plus `resize`/`focus`/`blur` of the
+  window; `every` is a host timer in `view` (fired by the loop; `wait` in scripts); `port` and
+  `url` subscriptions do nothing on the desktop. Blitz has no `<select>` and no range input, so
+  their `change` cannot come yet (the sched ports deliver it by script on the text DOM).
+- **Loop.** `run_app` with an `ApplicationHandler` wrapper that keeps the exit status;
+  `about_to_wait` runs one turn (`ui::run` of the recorded events and due timers,
+  `tasks::after_dispatch`, `tasks::real_turn(0)`, flush) and redraws only when ops were applied
+  or Blitz asked (`HostShell::take_redraw`). The law runs in the window only with `--shp-check`.
+  `--shp-exit-after MS` is the idle check (frames and CPU of MS after the first frame).
+- **Stylesheets.** `<style>` in the view (Tailwind output imported as `Str`), `style`
+  attributes, and `<link rel=stylesheet href=NAME>` served from `Desktop.add_assets!` (base URL
+  `asset:///`; `events.roc` checks it). Tailwind's `dark` variant on an element below `:root`
+  needs the preset's `--color-*` declared again under `.dark` (a custom property's `var()` is
+  substituted where it is declared): `examples/desktop/todos.css` does it; the DVUI host avoided
+  it by writing the roles on each window root.
+- **`shp-window` (minimal).** The first top-level `shp-window` of a cloned block is the main
+  window: its `title` (live), `width` and `height` (at creation) are used; `<title>` also sets
+  the title (Blitz). Content outside it, more windows, `on_close`, the `Window` module: M6.
+- **Not in M2:** AccessKit (M6), clipboard (M4), the cursor follows Blitz (`set_cursor`), a
+  bundled font (system fonts; goldens wait for M3's bundled font), a `SHP_RENDERER=cpu` fallback.
 
 ## 13. Risks
 

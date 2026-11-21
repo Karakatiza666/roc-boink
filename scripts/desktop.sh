@@ -11,8 +11,19 @@
 #   scripts/desktop.sh test             host, the engine's Zig unit tests, the Rust unit tests of
 #                                       the host and the scheduler (shp-sched), `roc build` of the
 #                                       M0 apps and their headless scripts against the expected
-#                                       output, the compiler-rt check, then the M1 suites: sched,
-#                                       fiberpf and scripted
+#                                       output, the compiler-rt check, the M1 suites: sched,
+#                                       fiberpf and scripted, then the M2 Blitz scripts (ui)
+#   scripts/desktop.sh ui [NAME...]     the M2 scripts (tests/desktop/m2): the apps on a real
+#                                       Blitz document with synthetic input, no window
+#                                       (`--shp-ui`), against NAME.expected; screenshots of the
+#                                       todos app in .tmp/screens/blitz-m2/
+#   scripts/desktop.sh run APP.roc [ARGS...]   build APP and run it in a window
+#   scripts/desktop.sh window [APP.roc] the window smoke check on this display: APP (default
+#                                       examples/desktop/todos.roc) opens, paints, stays idle for
+#                                       3 s (CPU and frames reported) and closes itself; a
+#                                       screenshot of the window's document. Not part of `test`
+#                                       (it needs a display: CI step desktop-window); nothing is
+#                                       injected
 #   scripts/desktop.sh sched [NAME...]  the task scripts (tests/desktop/sched, ports of the DVUI
 #                                       scheduler suite): seeds 0 to 20 and parity with the DVUI
 #                                       goldens (tests/desktop/sched/run.sh); all when no NAME
@@ -24,7 +35,7 @@
 #   scripts/desktop.sh crt APP.roc...   the compiler-rt check (after test or bless built the
 #                                       apps): no symbol strong in two of the Roc app and
 #                                       builtins, the Zig engine and Rust
-#   scripts/desktop.sh bless            run the scripts and write the expected outputs
+#   scripts/desktop.sh bless            run the M0 and M2 scripts and write the expected outputs
 #   scripts/desktop.sh bless-sched NAME...   write tests/desktop/sched/NAME.expected (seed 0)
 #
 # Environment: ROC (default tools/roc/roc), CARGO (default cargo on PATH, else
@@ -49,6 +60,15 @@ OUT=$ROOT/.tmp/desktop
 APPS=(
 	"examples/desktop/counter.roc tests/desktop/m0/counter.txt tests/desktop/m0/counter.expected"
 	"tests/desktop/m0/lists.roc tests/desktop/m0/lists.txt tests/desktop/m0/lists.expected"
+)
+
+# The M2 Blitz scripts: NAME app source (script tests/desktop/m2/NAME.txt, output NAME.expected).
+UI=(
+	"counter examples/desktop/counter.roc"
+	"lists tests/desktop/m0/lists.roc"
+	"todos examples/desktop/todos.roc"
+	"ime examples/desktop/todos.roc"
+	"events tests/desktop/m2/events.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
@@ -167,6 +187,7 @@ test_all() {
 	sched || fails=$((fails + 1))
 	fiberpf || fails=$((fails + 1))
 	scripted || fails=$((fails + 1))
+	ui || fails=$((fails + 1))
 	[ $fails -eq 0 ] && echo "desktop: all passed"
 	[ $fails -eq 0 ]
 }
@@ -280,6 +301,69 @@ scripted() {
 	tests/desktop/scripted/run.sh "$ROC" "$OUT/scripted"
 }
 
+# The M2 scripts on a real Blitz document (no window). Each app is built once per run.
+ui() { # names (default: all); BLESS=1 writes the expected outputs
+	local fails=0 pass=0 names=("$@") built=" "
+	if [ ${#names[@]} -eq 0 ]; then
+		for e in "${UI[@]}"; do names+=("${e%% *}"); done
+	fi
+	mkdir -p "$OUT/ui" "$ROOT/.tmp/screens/blitz-m2"
+	for name in "${names[@]}"; do
+		local src="" exe got=$OUT/ui/$name.out code=0
+		for e in "${UI[@]}"; do [ "${e%% *}" = "$name" ] && src=${e#* }; done
+		[ -n "$src" ] || { echo "desktop: no M2 script $name"; return 2; }
+		exe=$OUT/bin/$(basename "$src" .roc)
+		if [ "${built#* $src }" = "$built" ]; then
+			exe=$(build_app "$src") || { echo "desktop: FAIL ui $name: $src did not build"; fails=$((fails + 1)); continue; }
+			built="$built$src "
+		fi
+		timeout 60 "$exe" --shp-check --shp-ui "tests/desktop/m2/$name.txt" > "$got" 2> "$got.err" || code=$?
+		if [ -n "${BLESS:-}" ]; then
+			cp "$got" "tests/desktop/m2/$name.expected"
+			echo "desktop: wrote tests/desktop/m2/$name.expected (exit $code)"
+		elif [ $code -ne 0 ]; then
+			echo "desktop: FAIL ui $name (exit $code)"
+			grep FAIL "$got" | head -10
+			tail -5 "$got.err"
+			fails=$((fails + 1))
+		elif ! diff -u "tests/desktop/m2/$name.expected" "$got"; then
+			echo "desktop: FAIL ui $name: the output differs from tests/desktop/m2/$name.expected (scripts/desktop.sh bless rewrites it)"
+			fails=$((fails + 1))
+		else
+			echo "desktop: pass ui $name ($(grep -c '^> ' "$got") steps, $(grep -c '^  ' "$got") events)"
+			pass=$((pass + 1))
+		fi
+	done
+	echo "desktop: ui $pass passed, $fails failed (of ${#names[@]})"
+	[ $fails -eq 0 ]
+}
+
+run_app() { # src args...
+	local exe
+	exe=$(build_app "$1") || return 1
+	shift
+	"$exe" "$@"
+}
+
+# The window smoke check: open, first frame, 3 s idle, close (self-closing, no input).
+window_check() {
+	local src=${1:-examples/desktop/todos.roc} exe log=$OUT/window.log code=0
+	exe=$(build_app "$src") || return 1
+	mkdir -p "$ROOT/.tmp/screens/blitz-m2"
+	timeout 60 "$exe" --shp-check --shp-exit-after 3000 --shp-screenshot "$ROOT/.tmp/screens/blitz-m2/$(basename "$src" .roc)-window.png" > "$log" 2>&1 || code=$?
+	cat "$log"
+	[ $code -eq 0 ] || { echo "desktop: FAIL window $src (exit $code)"; return 1; }
+	# Idle: at most 150 ms of CPU and 5 frames in the 3 s after the first frame.
+	local cpu frames
+	cpu=$(sed -n 's/.*idle 3000 ms after the first frame: \([0-9]*\) ms CPU, \([0-9]*\) frames.*/\1/p' "$log")
+	frames=$(sed -n 's/.*idle 3000 ms after the first frame: \([0-9]*\) ms CPU, \([0-9]*\) frames.*/\2/p' "$log")
+	if [ -z "$cpu" ] || [ "$cpu" -gt 150 ] || [ "$frames" -gt 5 ]; then
+		echo "desktop: FAIL window $src: not idle (CPU ${cpu:-?} ms, ${frames:-?} frames in 3 s)"
+		return 1
+	fi
+	echo "desktop: window $src ok (idle: $cpu ms CPU, $frames frames in 3 s)"
+}
+
 bless() {
 	host
 	for entry in "${APPS[@]}"; do
@@ -289,6 +373,7 @@ bless() {
 		timeout 60 "$exe" --shp-check --shp-script "$2" > "$3" || echo "desktop: $1 exited $? (check $3)"
 		echo "desktop: wrote $3"
 	done
+	BLESS=1 ui
 }
 
 case ${1:-} in
@@ -301,5 +386,8 @@ sched) shift; host > /dev/null; sched "$@" ;;
 bless-sched) shift; host > /dev/null; bless_sched "$@" ;;
 fiberpf) fiberpf ;;
 scripted) scripted ;;
+ui) shift; host > /dev/null; ui "$@" ;;
+run) shift; host > /dev/null; run_app "$@" ;;
+window) shift; host > /dev/null; window_check "$@" ;;
 *) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

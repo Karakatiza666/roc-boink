@@ -1,0 +1,110 @@
+app [Model, init!, view] {
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/desktop/main.roc",
+}
+
+import html.Html exposing [attr, class, el, text, text_of]
+import core.View
+import core.Ctx
+import core.Lens
+import "tw.css" as tw : Str
+
+# The todo list styled with Tailwind v4 on the desktop platform (milestone M2,
+# docs/gpu/blitz-design.md 7.3): the DVUI example (examples/dvui/tailwind/todos.roc) written
+# against `packages/html`, the web's frontend, so the same view runs in a browser.
+#
+# The stylesheet is a `<style>` element in the view with Tailwind's output compiled in
+# (`import "tw.css" as tw : Str`; regenerate it with
+# `scripts/tailwind.sh -i examples/desktop/todos.css -o examples/desktop/tw.css`). Blitz
+# (Stylo) applies it as a browser would. The window is the `shp-window` element: its
+# `title`, `width` and `height` are the main window's. The form gives Enter in the field a
+# `submit` (the desktop router synthesises it; Blitz has none).
+#
+# Run it: `scripts/desktop.sh run examples/desktop/todos.roc`.
+Todo : { id : Str, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, next_id : U64, dark : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { todos: [], draft: "", next_id: 0, dark: False }
+
+view : View(Model)
+view =
+	el(
+		"shp-window",
+		[Html.attr_of("title", |m| "Todos (${left(m).to_str()})"), attr("width", "480"), attr("height", "640")],
+		[
+			el("style", [], [text(tw)]),
+			el(
+				"div",
+				[Html.class_of(|m| if (m.dark) "dark ${column}" else column)],
+				[
+					el(
+						"form",
+						[class("flex gap-2"), Html.on_submit(|_, m| add(m))],
+						[
+							el(
+								"input",
+								[
+									attr("id", "new"),
+									class("flex-1 px-2 py-1 rounded border border-border bg-surface-subtle dark:bg-slate-800"),
+									attr("placeholder", "What needs to be done?"),
+									Html.prop_of("value", |m| m.draft),
+									Html.on_input(|v, m| { ..m, draft: v }),
+								],
+								[],
+							),
+							el(
+								"button",
+								[
+									attr("id", "theme"),
+									attr("type", "button"),
+									class("px-3 py-1 rounded-md bg-primary text-on-primary font-bold shadow-sm hover:bg-primary-hover"),
+									Html.on_click(|m| { ..m, dark: !m.dark }),
+								],
+								[text("Theme")],
+							),
+						],
+					),
+					el(
+						"div",
+						[class("flex-1 overflow-auto")],
+						[el("div", [attr("id", "list"), class("flex flex-col gap-1")], [Html.each(todos_lens, |t| t.id, item)])],
+					),
+					el("span", [attr("id", "left"), class("text-sm text-muted")], [text_of(|m| "${left(m).to_str()} left")]),
+				],
+			),
+		],
+	)
+
+column : Str
+column = "flex flex-col h-screen p-4 gap-2 bg-surface text-text"
+
+item : View(Todo)
+item =
+	el(
+		"div",
+		[class("group flex items-center gap-2 px-2 py-1 rounded hover:bg-primary-weak dark:hover:bg-slate-700"), Html.attr_of("data-id", |t| t.id)],
+		[
+			el("input", [attr("type", "checkbox"), class("accent-primary"), Html.bool_of("checked", |t| t.done), Html.on("change", |v, t| { ..t, done: v == "true" })], []),
+			el("span", [Html.class_of(|t| if (t.done) "flex-1 line-through text-muted" else "flex-1 text-text")], [text_of(|t| t.title)]),
+			el("button", [attr("type", "button"), class("remove px-2 rounded text-danger opacity-0 group-hover:opacity-100 hover:bg-danger/10"), Html.on_click_remove({})], [text("x")]),
+		],
+	)
+
+todos_lens : Lens(Model, List(Todo))
+todos_lens = Lens.new(|m| m.todos, |m, f| { ..m, todos: f(m.todos) })
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+
+add : Model -> Model
+add = |m| {
+	title = m.draft.trim()
+	if title.is_empty() {
+		m
+	} else {
+		{ ..m, todos: m.todos.append({ id: "t${m.next_id.to_str()}", title, done: False }), draft: "", next_id: m.next_id + 1 }
+	}
+}

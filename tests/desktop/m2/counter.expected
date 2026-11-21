@@ -1,0 +1,20 @@
+> start
+> size 320 200
+> expect text #count "0"
+> click #increment
+  click "" (1 ops)
+> click #increment
+  click "" (1 ops)
+> click #increment
+  click "" (1 ops)
+> expect text #count "3"
+> click #decrement
+  click "" (1 ops)
+> expect text #count "2"
+> expect model "{ count: 2 }"
+> click #count
+> expect dom "<div><button id=\"decrement\">-</button><span id=\"count\">2</span><button id=\"increment\">+</button></div>"
+> key Tab
+> expect focus #decrement
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

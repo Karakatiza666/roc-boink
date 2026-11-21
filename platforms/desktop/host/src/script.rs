@@ -30,14 +30,14 @@ use std::sync::atomic::Ordering;
 
 const MAX_STEPS: usize = 10_000;
 
-struct Tokens {
-    w: Vec<String>,
-    nth: usize,
-    given: bool,
+pub(crate) struct Tokens {
+    pub(crate) w: Vec<String>,
+    pub(crate) nth: usize,
+    pub(crate) given: bool,
 }
 
 /// Split a line into tokens; None on a syntax error.
-fn tokenize(line: &str) -> Option<Tokens> {
+pub(crate) fn tokenize(line: &str) -> Option<Tokens> {
     let b = line.as_bytes();
     let mut t = Tokens { w: Vec::new(), nth: 0, given: false };
     let mut i = 0;

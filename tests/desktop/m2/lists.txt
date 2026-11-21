@@ -1,0 +1,49 @@
+# Milestone M2: tests/desktop/m0/lists.roc on a real Blitz document, no window. Typing is
+# key presses into Blitz's text editor (its `input` events carry the value), checkboxes
+# are clicked (Blitz toggles them; the router adds `change` with "true"/"false"), Enter
+# in the field commits a `change`, the keyed list moves and removes real Blitz nodes.
+# The render law (Blitz DOM = View.render) is checked after every step.
+size 400 400
+expect count li 2
+expect attr main style "color: black"
+type #draft "bread"
+expect value #draft "bread"
+expect attr #draft value "bread"
+expect focus #draft
+click #add
+expect count li 3
+expect text "li[data-id=i2] .name" "bread"
+expect value #draft ""
+expect attr #draft value ""
+expect attr main style "color: red"
+click #reverse
+expect text ul "breadxeggsxmilkx"
+click "li[data-id=i1] .remove"
+expect count li 2
+expect text ul "breadxmilkx"
+click "li[data-id=i0] input"
+expect checked "li[data-id=i0] input" true
+expect attr li[data-id=i0] class "done"
+expect attr "li[data-id=i0] input" checked ""
+click "li[data-id=i0] input"
+expect checked "li[data-id=i0] input" false
+expect attr li[data-id=i0] class "todo"
+expect noattr "li[data-id=i0] input" checked
+click #mode
+expect count li 0
+expect text #summary "2 items"
+click #mode
+expect count li 2
+type #draft "jam"
+key Backspace
+key m
+expect value #draft "jam"
+click #add
+expect text ul "breadxmilkxjamx"
+click "li[data-id=i0] .remove"
+click "li[data-id=i2] .remove"
+click "li[data-id=i3] .remove"
+expect count li 0
+expect text #empty "Nothing to do"
+expect model "{ draft: \"\", items: [], mode: \"list\", next: 4 }"
+expect law

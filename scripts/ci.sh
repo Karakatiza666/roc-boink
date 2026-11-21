@@ -30,11 +30,15 @@
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
 #                      (its window checks only with DISPLAY)
 #   desktop-test       scripts/desktop.sh test: the Blitz desktop platform (platforms/desktop,
-#                      milestones M0 and M1): the Rust host with the Zig engine, the glue
-#                      check, the headless app scripts of tests/desktop/m0, the compiler-rt
+#                      milestones M0 to M2): the Rust host with the Zig engine and Blitz, the
+#                      glue check, the headless app scripts of tests/desktop/m0, the compiler-rt
 #                      check, the scheduler's unit tests, the task scripts of tests/desktop/sched
-#                      (seeds 0 to 20, parity with the DVUI goldens), fiberpf and scripted
-#                      (skipped without cargo)
+#                      (seeds 0 to 20, parity with the DVUI goldens), fiberpf, scripted, and the
+#                      M2 scripts of tests/desktop/m2 on real Blitz documents with synthetic
+#                      input, no window (skipped without cargo)
+#   desktop-window     scripts/desktop.sh window: the todos app in a real window on this
+#                      display, closing itself after 3 s idle (first frame, idle CPU and frames
+#                      checked; nothing injected); skipped without DISPLAY or WAYLAND_DISPLAY
 #
 # Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 1800),
 # CI_JOBS (zig build -jN; default: Zig's own, since the dvui-* steps chain their Roc builds
@@ -69,7 +73,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test e2e-shp release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test"
+STEPS="pins fmt test e2e-shp release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -207,8 +211,14 @@ capped dvui-release-smoke "${Z[@]}" dvui-release-smoke -Ddvui
 # The desktop platform's host is Rust: cargo on PATH or in ~/.cargo/bin (rustup's default).
 if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	capped desktop-test env ROC="$ROC" scripts/desktop.sh test
+	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+		capped desktop-window env ROC="$ROC" scripts/desktop.sh window
+	else
+		skip desktop-window "no DISPLAY or WAYLAND_DISPLAY"
+	fi
 else
 	skip desktop-test "no cargo (rustup installs it)"
+	skip desktop-window "no cargo (rustup installs it)"
 fi
 
 echo "[ci] results: $RESULTS"

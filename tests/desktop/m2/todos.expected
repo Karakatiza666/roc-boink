@@ -1,0 +1,53 @@
+> start
+> size 480 640
+> expect title "Todos (0)"
+> expect text #left "0 left"
+> type #new "milk"
+  input "m" (1 ops)
+  input "mi" (1 ops)
+  input "mil" (1 ops)
+  input "milk" (1 ops)
+> key Enter
+  submit "milk" (10 ops)
+> type #new "eggs"
+  input "e" (1 ops)
+  input "eg" (1 ops)
+  input "egg" (1 ops)
+  input "eggs" (1 ops)
+> key Enter
+  submit "eggs" (9 ops)
+> click #theme
+  click "" (1 ops)
+> click #theme
+  click "" (1 ops)
+> type #new "bread"
+  input "b" (1 ops)
+  input "br" (1 ops)
+  input "bre" (1 ops)
+  input "brea" (1 ops)
+  input "bread" (1 ops)
+> key Enter
+  submit "bread" (9 ops)
+> expect count "#list > div" 3
+> expect value #new ""
+> expect text #list "milkxeggsxbreadx"
+> click "#list > div:nth-child(2) input"
+  change "true" (4 ops)
+> expect checked "#list > div:nth-child(2) input" true
+> expect attr "#list > div:nth-child(2) span" class "flex-1 line-through text-muted"
+> expect text #left "2 left"
+> expect title "Todos (2)"
+> hover "#list > div:nth-child(1)"
+> screenshot .tmp/screens/blitz-m2/todos.png
+> click #theme
+  click "" (1 ops)
+> expect attr "shp-window > div" class "dark flex flex-col h-screen p-4 gap-2 bg-surface text-text"
+> screenshot .tmp/screens/blitz-m2/todos-dark.png
+> click #theme
+  click "" (1 ops)
+> click "#list > div:nth-child(3) .remove"
+  click "" (3 ops)
+> expect count "#list > div" 2
+> expect text #left "1 left"
+> expect law
+> exit: blocks 3, live Roc allocations after deinit 0

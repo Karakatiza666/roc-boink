@@ -1,0 +1,34 @@
+# Milestone M2: IME through Blitz, headless (examples/desktop/todos.roc). winit's
+# `Ime` events become Blitz `UiEvent::Ime` 1:1 (window.rs); here they are synthesised.
+# Blitz edits the focused input's editor: preedit text is not the value (no `input`),
+# a commit is. Blitz asks the shell to enable IME and to place the candidate window
+# when a text input has the focus (`ShellProvider::set_ime_enabled`,
+# `set_ime_cursor_area`); the window forwards both to winit (`Window::request_ime_update`).
+size 480 640
+expect ime off
+click #new
+expect focus #new
+expect ime on
+expect ime-area
+type #new "mil"
+ime enable
+ime preedit "にほん" 9
+expect value #new "mil"
+ime preedit "日本" 6
+ime commit "日本"
+expect value #new "mil日本"
+expect attr #new value "mil日本"
+ime preedit "ご" 3
+ime preedit "" 0
+ime commit ""
+expect value #new "mil日本"
+key Backspace
+expect value #new "mil日"
+key Enter
+expect text "#list > div span" "mil日"
+expect value #new ""
+expect title "Todos (1)"
+click #theme
+expect ime off
+ime disable
+expect law

@@ -1,0 +1,288 @@
+//! The event router (docs/gpu/blitz-design.md 2.5): Blitz's `EventDriver` calls our
+//! `EventHandler` for every DOM event while it holds the document; the router only
+//! **records** `(block, handler, data)` for the listeners (`ON` ops) on the event's
+//! chain, and the subscriptions an event feeds. Dispatch to the engine happens after
+//! the driver has returned (`ui::run`), with no Blitz borrow, on the main stack.
+//!
+//! Data, as `runtime.js` `onEvent` builds it: the key name for key events, `"true"` /
+//! `"false"` for a checkbox or radio, the field value for fields, else `""`.
+//!
+//! Events Blitz does not have, synthesised here (each a candidate upstream patch, 3.3):
+//!
+//! - `submit`: Enter in a single-line text input, and a click on a submit button (a
+//!   `button` that is not `type=button|reset`, an `input type=submit|image`). It goes to
+//!   the input's form, with the value of the form's first text field; an input outside
+//!   any form gets it itself with its own value (the DVUI `text_input` meaning, which the
+//!   html ports use: `el("input", [Html.on_submit(..)])`).
+//! - `change`: with `input` for a checkbox or radio (Blitz toggles on click, then sends
+//!   `input`); for a text field when it is committed: Enter, or the blur of a field whose
+//!   value differs from the one it had when it got the focus (before `blur`, as browsers).
+//! - `focus` gets `"true"`, and the field's `focus` handler also runs with `"false"` when
+//!   it loses the focus (the DVUI meaning the html ports rely on; the web gives the field
+//!   value on focus and nothing on blur). `blur` gets the field value.
+//!
+//! Subscriptions fed here: `key` (document key events: `key\tcode\tflags`, the `prevent`
+//! flag prevents Blitz's default from static data, so no Roc runs inside the driver) and
+//! `window` (an event of that name reaching the document: the key name or `""`).
+//!
+//! `SHP_DEBUG_EVENTS=1` prints every DOM event Blitz hands the router, with its chain.
+
+use blitz_dom::{BaseDocument, Document, EventHandler, NodeId, local_name};
+use blitz_traits::events::{BlitzKeyEvent, DomEvent, DomEventData, EventState};
+use keyboard_types::{Key, Modifiers, NamedKey};
+use std::collections::HashMap;
+
+use crate::blitzview::Listener;
+
+/// A recorded event: a handler to dispatch or a subscription to fire.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pending {
+    Dispatch { event: String, block: u32, handler: u32, data: String },
+    Fire { kind: String, block: u32, sub: u32, data: String },
+}
+
+pub struct Router<'a> {
+    pub listeners: &'a HashMap<NodeId, Vec<Listener>>,
+    /// Live subscriptions: (block, index) -> (kind, arg).
+    pub subs: &'a HashMap<(u32, u32), (String, String)>,
+    pub focus_value: &'a mut Option<(NodeId, String)>,
+    pub out: &'a mut Vec<Pending>,
+}
+
+const TEXT_TYPES: [&str; 7] = ["text", "search", "email", "url", "tel", "password", "number"];
+
+fn is_check(d: &BaseDocument, n: NodeId) -> bool {
+    d.get_node(n).unwrap().element_data().is_some_and(|e| &*e.name.local == "input" && matches!(e.attr(local_name!("type")), Some("checkbox" | "radio")))
+}
+
+/// The value of a field: the editor's text for a text input (without an IME preedit in
+/// progress: the composition is not the value until it is committed), else its `value`
+/// attribute.
+pub fn value_of(d: &BaseDocument, n: NodeId) -> String {
+    let Some(e) = d.get_node(n).unwrap().element_data() else { return String::new() };
+    if let Some(t) = e.text_input_data() {
+        return t.editor.text().to_string();
+    }
+    e.attr(local_name!("value")).unwrap_or("").to_string()
+}
+
+/// The data of a non-key event at `target` (`runtime.js`): checked state, field value, or "".
+fn target_data(d: &BaseDocument, target: NodeId) -> String {
+    let Some(e) = d.get_node(target).unwrap().element_data() else { return String::new() };
+    if is_check(d, target) {
+        return e.checkbox_input_checked().unwrap_or(false).to_string();
+    }
+    if e.text_input_data().is_some() || matches!(&*e.name.local, "input" | "textarea" | "button" | "select" | "option" | "output" | "data") {
+        return value_of(d, target);
+    }
+    String::new()
+}
+
+/// The nearest `form` at or above `n`.
+fn form_of(d: &BaseDocument, n: NodeId) -> Option<NodeId> {
+    let mut at = Some(n);
+    while let Some(id) = at {
+        if d.get_node(id).unwrap().element_data().is_some_and(|e| &*e.name.local == "form") {
+            return Some(id);
+        }
+        at = d.get_node(id).unwrap().parent;
+    }
+    None
+}
+
+/// The value of the first text field of a form ("" when it has none).
+fn submit_data(d: &BaseDocument, form: NodeId) -> String {
+    fn walk(d: &BaseDocument, n: NodeId) -> Option<String> {
+        for &c in d.get_node(n).unwrap().children.iter() {
+            if let Some(e) = d.get_node(c).unwrap().element_data() {
+                let text_input = &*e.name.local == "input" && e.attr(local_name!("type")).is_none_or(|t| TEXT_TYPES.contains(&t));
+                if &*e.name.local == "textarea" || text_input {
+                    return Some(value_of(d, c));
+                }
+            }
+            if let Some(v) = walk(d, c) {
+                return Some(v);
+            }
+        }
+        None
+    }
+    walk(d, form).unwrap_or_default()
+}
+
+/// A submit button on the chain (the click's target or an ancestor), if any.
+fn submit_button(d: &BaseDocument, chain: &[NodeId]) -> Option<NodeId> {
+    chain.iter().copied().find(|&n| {
+        d.get_node(n).unwrap().element_data().is_some_and(|e| {
+            if e.attr(local_name!("disabled")).is_some() {
+                return false;
+            }
+            match &*e.name.local {
+                "button" => !matches!(e.attr(local_name!("type")), Some("button" | "reset")),
+                "input" => matches!(e.attr(local_name!("type")), Some("submit" | "image")),
+                _ => false,
+            }
+        })
+    })
+}
+
+/// The key name (`KeyboardEvent.key`).
+pub fn key_name(k: &BlitzKeyEvent) -> String {
+    k.key.to_string()
+}
+
+/// `key\tcode\tflags` (1 ctrl, 2 shift, 4 alt, 8 meta, 16 repeat), as `runtime.js` `keyData`.
+pub fn key_data(k: &BlitzKeyEvent) -> String {
+    let m = k.modifiers;
+    let flags = (m.contains(Modifiers::CONTROL) as u32)
+        | (m.contains(Modifiers::SHIFT) as u32) << 1
+        | (m.contains(Modifiers::ALT) as u32) << 2
+        | (m.contains(Modifiers::META) as u32) << 3
+        | (k.is_auto_repeating as u32) << 4;
+    format!("{}\t{}\t{flags}", k.key, k.code)
+}
+
+impl Router<'_> {
+    /// Record the handlers for `event` on `chain` (nearest first) with `data`.
+    fn dispatch(&mut self, chain: &[NodeId], event: &str, data: &str) {
+        for n in chain {
+            if let Some(ls) = self.listeners.get(n) {
+                for (e, b, h) in ls {
+                    if e == event {
+                        self.out.push(Pending::Dispatch { event: event.to_string(), block: *b, handler: *h, data: data.to_string() });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fire the subscriptions of `kind` whose arg is `name` (`window`).
+    fn fire_window(&mut self, name: &str, data: &str) {
+        fire_window_subs(self.subs, self.out, name, data);
+    }
+
+    /// The `key` subscriptions for a key event; true when one of them prevents the default.
+    fn key_subs(&mut self, name: &str, k: &BlitzKeyEvent) -> bool {
+        let key = key_name(k);
+        let mut prevent = false;
+        let mut hits: Vec<(u32, u32)> = Vec::new();
+        for (&(b, i), (kind, arg)) in self.subs.iter() {
+            if kind != "key" {
+                continue;
+            }
+            let mut parts = arg.split('\n');
+            let (Some(ev), Some(p)) = (parts.next(), parts.next()) else { continue };
+            let keys: Vec<&str> = parts.collect();
+            if ev == name && (keys.is_empty() || keys.contains(&key.as_str())) {
+                hits.push((b, i));
+                prevent |= p == "1";
+            }
+        }
+        hits.sort();
+        for (b, i) in hits {
+            self.out.push(Pending::Fire { kind: "key".into(), block: b, sub: i, data: key_data(k) });
+        }
+        prevent
+    }
+
+    fn commit_change(&mut self, d: &BaseDocument, target: NodeId) {
+        let now = value_of(d, target);
+        let changed = match self.focus_value.as_ref() {
+            Some((n, v)) if *n == target => *v != now,
+            _ => false,
+        };
+        if changed {
+            let chain = d.node_chain(target);
+            self.dispatch(&chain, "change", &now);
+            *self.focus_value = Some((target, now));
+        }
+    }
+}
+
+/// Fire the `window` subscriptions for `name` (sorted, so the order is stable).
+pub fn fire_window_subs(subs: &HashMap<(u32, u32), (String, String)>, out: &mut Vec<Pending>, name: &str, data: &str) {
+    let mut hits: Vec<(u32, u32)> = subs.iter().filter(|(_, (k, a))| k == "window" && a == name).map(|(&k, _)| k).collect();
+    hits.sort();
+    for (b, i) in hits {
+        out.push(Pending::Fire { kind: "window".into(), block: b, sub: i, data: data.to_string() });
+    }
+}
+
+impl EventHandler for Router<'_> {
+    fn handle_event(&mut self, chain: &[NodeId], event: &mut DomEvent, doc: &mut dyn Document, st: &mut EventState) {
+        let guard = doc.inner();
+        let d: &BaseDocument = &guard;
+        let target = event.target;
+        let name = event.name();
+        static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *DEBUG.get_or_init(|| std::env::var_os("SHP_DEBUG_EVENTS").is_some()) {
+            eprintln!("[router] {name} at {target:?} chain {chain:?}");
+        }
+        match &event.data {
+            DomEventData::KeyDown(k) | DomEventData::KeyUp(k) | DomEventData::KeyPress(k) => {
+                let key = key_name(k);
+                self.dispatch(chain, name, &key);
+                if self.key_subs(name, k) {
+                    st.prevent_default();
+                }
+                self.fire_window(name, &key);
+                let single_line = d.get_node(target).unwrap().element_data().and_then(|e| e.text_input_data()).is_some_and(|t| !t.is_multiline);
+                if matches!(event.data, DomEventData::KeyDown(_)) && k.key == Key::Named(NamedKey::Enter) && single_line && !st.is_cancelled() {
+                    self.commit_change(d, target);
+                    match form_of(d, target) {
+                        Some(f) => {
+                            let data = submit_data(d, f);
+                            let fchain = d.node_chain(f);
+                            self.dispatch(&fchain, "submit", &data);
+                        }
+                        None => {
+                            let data = value_of(d, target);
+                            self.dispatch(chain, "submit", &data);
+                        }
+                    }
+                }
+            }
+            DomEventData::Input(i) => {
+                if is_check(d, target) {
+                    let data = d.get_node(target).unwrap().element_data().and_then(|e| e.checkbox_input_checked()).unwrap_or(false).to_string();
+                    self.dispatch(chain, "input", &data);
+                    self.dispatch(chain, "change", &data);
+                } else {
+                    self.dispatch(chain, "input", &i.value);
+                }
+                self.fire_window(name, "");
+            }
+            DomEventData::Focus(_) => {
+                *self.focus_value = Some((target, value_of(d, target)));
+                self.dispatch(&[target], "focus", "true");
+            }
+            DomEventData::Blur(_) => {
+                self.commit_change(d, target);
+                let v = target_data(d, target);
+                self.dispatch(&[target], "blur", &v);
+                self.dispatch(&[target], "focus", "false");
+                if self.focus_value.as_ref().is_some_and(|f| f.0 == target) {
+                    *self.focus_value = None;
+                }
+            }
+            DomEventData::Click(_) => {
+                let data = target_data(d, target);
+                self.dispatch(chain, name, &data);
+                self.fire_window(name, "");
+                if !st.is_cancelled() {
+                    if let Some(f) = submit_button(d, chain).and_then(|b| form_of(d, b)) {
+                        let data = submit_data(d, f);
+                        let fchain = d.node_chain(f);
+                        self.dispatch(&fchain, "submit", &data);
+                    }
+                }
+            }
+            _ => {
+                let data = target_data(d, target);
+                self.dispatch(chain, name, &data);
+                if event.bubbles {
+                    self.fire_window(name, "");
+                }
+            }
+        }
+    }
+}
