@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 14:00:00 +0400
+Subject: [PATCH] Name elements from their content, label, title or placeholder
+
+Assistive technologies got no name for most elements: AccessKit's
+consumer names a node from its labelled-by nodes only when they have the
+Label role, and Blitz labels elements with their text runs, so buttons,
+links, options, tree items, cells and headings were unnamed, and form
+controls ignored their <label>. Compute the name as accname does for the
+common cases (https://www.w3.org/TR/accname-1.2/): the value of a button
+input; the text of a form control's <label> (for= its id, or around it);
+the text of the roles named from content; else the title attribute, else
+the placeholder. aria-label and aria-labelledby still win. The document
+node gets the Document role: the window node above it is the tree's root,
+so the tree had two windows.
+---
+ packages/blitz-dom/src/accessibility.rs | 80 ++++++++++++++++++++++++-
+ 1 file changed, 79 insertions(+), 1 deletion(-)
+
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index 2334fa5c..656709f2 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -117,7 +117,8 @@ impl BaseDocument {
+ 
+         let mut builder = AccessKitNode::default();
+         if node.parent.is_none() {
+-            builder.set_role(Role::Window)
++            // The document node: the window node above it is the tree's root.
++            builder.set_role(Role::Document)
+         } else if let Some(element_data) = node.element_data() {
+             let name = element_data.name.local.to_string();
+             let role_attr = element_data.attr(local_name!("role"));
+@@ -247,6 +248,8 @@ impl BaseDocument {
+ 
+             if let Some(aria_label) = element_data.attr(local_name!("aria-label")) {
+                 builder.set_label(aria_label);
++            } else if let Some(label) = self.accessible_name(node, &name, role) {
++                builder.set_label(label);
+             }
+             if let Some(aria_description) = element_data.attr(local_name!("aria-description")) {
+                 builder.set_description(aria_description);
+@@ -277,6 +280,81 @@ impl BaseDocument {
+     }
+ }
+ 
++impl BaseDocument {
++    /// The accessible name of an element without `aria-label` (aria-labelledby is
++    /// applied later and wins): the `value` of a button input, the text of its `<label>`
++    /// for another form control (`for` its id, or around it), its text for the roles
++    /// named from content (https://www.w3.org/TR/accname-1.2/#step2F); else its `title`,
++    /// else its `placeholder`.
++    fn accessible_name(&self, node: &BlitzDomNode, tag: &str, role: Role) -> Option<String> {
++        let mut text = FlatText::default();
++        let button_input = tag == "input"
++            && matches!(node.attr(local_name!("type")), Some("button" | "submit" | "reset"));
++        if button_input {
++            if let Some(v) = node.attr(local_name!("value")) {
++                text.push(v);
++            }
++        } else if matches!(tag, "input" | "textarea" | "select") {
++            let by_for = node
++                .attr(local_name!("id"))
++                .filter(|id| !id.is_empty() && !id.contains(['"', '\\']))
++                .and_then(|id| self.query_selector(&format!("label[for=\"{id}\"]")).ok().flatten());
++            let around = || {
++                let mut at = node.parent;
++                while let Some(p) = at {
++                    let n = &self.nodes[p];
++                    if n.element_data().is_some_and(|e| &*e.name.local == "label") {
++                        return Some(p);
++                    }
++                    at = n.parent;
++                }
++                None
++            };
++            if let Some(label) = by_for.or_else(around) {
++                self.nodes[label].write_flat_text_content(&mut text);
++            }
++        } else if name_from_content(role) {
++            node.write_flat_text_content(&mut text);
++        }
++        if text.text.is_empty() {
++            for fallback in [local_name!("title"), local_name!("placeholder")] {
++                if let Some(v) = node.attr(fallback).filter(|v| !v.trim_ascii().is_empty()) {
++                    text.push(v);
++                    break;
++                }
++            }
++        }
++        (!text.text.is_empty()).then_some(text.text)
++    }
++}
++
++/// The roles whose name comes from their content (https://www.w3.org/TR/wai-aria-1.2/#namefromcontent).
++fn name_from_content(role: Role) -> bool {
++    matches!(
++        role,
++        Role::Button
++            | Role::DefaultButton
++            | Role::CheckBox
++            | Role::RadioButton
++            | Role::Switch
++            | Role::Link
++            | Role::MenuItem
++            | Role::MenuItemCheckBox
++            | Role::MenuItemRadio
++            | Role::ListBoxOption
++            | Role::Tab
++            | Role::TreeItem
++            | Role::Cell
++            | Role::GridCell
++            | Role::ColumnHeader
++            | Role::RowHeader
++            | Role::Heading
++            | Role::Tooltip
++            | Role::Label
++            | Role::DisclosureTriangle
++    )
++}
++
+ impl BlitzDomNode {
+     // https://www.w3.org/TR/wai-aria-1.2/#tree_exclusion
+     fn is_hidden_from_accessibility_tree(&self) -> bool {
+-- 
+2.53.0
+

@@ -1662,6 +1662,11 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         crate::ui::request_focus(a.text(), num == 1);
         return answer(200, 0, b"", b"");
     }
+    // `Window.focus!` (M6): raise the window showing the first match of a selector.
+    if kind == 57 {
+        let ok = crate::ui::request_raise(&a.text());
+        return answer(if ok { 200 } else { 7 }, 0, b"", b"");
+    }
     let m = mode();
     if m == Mode::Record {
         guard::fatal("Host.call! with no scheduler running (a script needs `sim`)");

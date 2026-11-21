@@ -14,7 +14,8 @@
 //! full input vocabulary, and Blitz with our patches (`platforms/desktop/patches/blitz`).
 //! M4 makes the IO real (`hostio`: HTTP(S), WebSockets, files, processes, stdio, the
 //! clipboard, file dialogs on threads feeding the completion queue) and adds the headless
-//! real runner (`run`).
+//! real runner (`run`). M6 adds several windows (one Blitz document and OS window each:
+//! `blitzview::Blitz`, `window`) and accessibility (`a11y`: an AccessKit adapter per window).
 //!
 //! ```text
 //! app [ARGS...]                  the app in a window (--shp-size WxH, --shp-check,
@@ -33,6 +34,7 @@
 #[allow(non_camel_case_types, non_snake_case, unsafe_op_in_unsafe_fn, clippy::all)]
 pub mod roc_platform_abi;
 
+pub mod a11y;
 pub mod blitzview;
 pub mod completion;
 pub mod engine;

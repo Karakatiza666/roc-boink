@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 14:00:00 +0400
+Subject: [PATCH] Map more ARIA states and roles to AccessKit
+
+Assistive technologies saw none of the state that ARIA widgets declare:
+aria-checked and aria-pressed (a toggled state), aria-valuenow,
+aria-valuemin, aria-valuemax and aria-valuetext (a slider's value),
+aria-sort (a sortable column header), aria-modal (a modal dialog) and
+aria-activedescendant (the active option of a combobox or listbox) were
+not read, and role="table", "cell", "switch", "searchbox" and "separator"
+gave an unknown role. Map each to its AccessKit property or role
+(https://www.w3.org/TR/wai-aria-1.2/, https://www.w3.org/TR/core-aam-1.2/).
+---
+ packages/blitz-dom/src/accessibility.rs | 72 ++++++++++++++++++++++++-
+ 1 file changed, 71 insertions(+), 1 deletion(-)
+
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index 80e032cc..f234a64f 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -1,7 +1,9 @@
+ use crate::{
+     BaseDocument, ElementData, Node as BlitzDomNode, NodeData, NodeId as BlitzDomNodeId, local_name,
+ };
+-use accesskit::{Node as AccessKitNode, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
++use accesskit::{
++    Node as AccessKitNode, NodeId, Role, SortDirection, Toggled, TreeId, TreeInfo, TreeUpdate,
++};
+ use style::properties::longhands::visibility;
+ use stylo_taffy::CopyStyleGetters;
+ 
+@@ -149,6 +151,59 @@ impl BaseDocument {
+                 builder.set_selected(aria_selected);
+             }
+ 
++            // https://www.w3.org/TR/wai-aria-1.2/#aria-checked and #aria-pressed
++            if let Some(toggled) = element_data
++                .attr(local_name!("aria-checked"))
++                .or_else(|| element_data.attr(local_name!("aria-pressed")))
++                .and_then(toggled_from_aria)
++            {
++                builder.set_toggled(toggled);
++            }
++
++            // https://www.w3.org/TR/wai-aria-1.2/#aria-valuenow and friends
++            let number = |name: &str| {
++                element_data
++                    .attrs()
++                    .iter()
++                    .find(|a| &*a.name.local == name)
++                    .and_then(|a| a.value.trim().parse::<f64>().ok())
++                    .filter(|v| v.is_finite())
++            };
++            if let Some(now) = number("aria-valuenow") {
++                builder.set_numeric_value(now);
++            }
++            if let Some(min) = number("aria-valuemin") {
++                builder.set_min_numeric_value(min);
++            }
++            if let Some(max) = number("aria-valuemax") {
++                builder.set_max_numeric_value(max);
++            }
++            if let Some(text) = element_data.attr(local_name!("aria-valuetext")) {
++                builder.set_value(text);
++            }
++
++            // https://www.w3.org/TR/wai-aria-1.2/#aria-sort
++            match element_data.attr(local_name!("aria-sort")) {
++                Some("ascending") => builder.set_sort_direction(SortDirection::Ascending),
++                Some("descending") => builder.set_sort_direction(SortDirection::Descending),
++                Some("other") => builder.set_sort_direction(SortDirection::Other),
++                _ => {}
++            }
++
++            // https://www.w3.org/TR/wai-aria-1.2/#aria-modal
++            if element_data.attr(local_name!("aria-modal")) == Some("true") {
++                builder.set_modal();
++            }
++
++            // https://www.w3.org/TR/wai-aria-1.2/#aria-activedescendant: the first
++            // element with that id.
++            if let Some(active) = element_data
++                .attr(local_name!("aria-activedescendant"))
++                .and_then(|id| self.referenced_dom_ids_to_node_ids(id).next())
++            {
++                builder.set_active_descendant(NodeId(active.as_u64()));
++            }
++
+             if let Some(aria_label) = element_data.attr(local_name!("aria-label")) {
+                 builder.set_label(aria_label);
+             }
+@@ -256,6 +311,7 @@ fn role_from_name(name: &str) -> Option<Role> {
+         "alert" => Some(Role::Alert),
+         "alertdialog" => Some(Role::AlertDialog),
+         "button" => Some(Role::Button),
++        "cell" => Some(Role::Cell),
+         "checkbox" => Some(Role::CheckBox),
+         "dialog" => Some(Role::Dialog),
+         "gridcell" => Some(Role::GridCell),
+@@ -271,7 +327,10 @@ fn role_from_name(name: &str) -> Option<Role> {
+         "scrollbar" => Some(Role::ScrollBar),
+         "slider" => Some(Role::Slider),
+         "spinbutton" => Some(Role::SpinButton),
++        "searchbox" => Some(Role::SearchInput),
++        "separator" => Some(Role::Splitter),
+         "status" => Some(Role::Status),
++        "switch" => Some(Role::Switch),
+         "tab" => Some(Role::Tab),
+         "tabpanel" => Some(Role::TabPanel),
+         "textbox" => Some(Role::TextInput),
+@@ -284,6 +343,7 @@ fn role_from_name(name: &str) -> Option<Role> {
+         "menu" => Some(Role::Menu),
+         "menubar" => Some(Role::MenuBar),
+         "radiogroup" => Some(Role::RadioGroup),
++        "table" => Some(Role::Table),
+         "tablist" => Some(Role::TabList),
+         "tree" => Some(Role::Tree),
+         "treegrid" => Some(Role::TreeGrid),
+@@ -315,6 +375,16 @@ fn role_from_name(name: &str) -> Option<Role> {
+     }
+ }
+ 
++/// `aria-checked` and `aria-pressed` values.
++fn toggled_from_aria(value: &str) -> Option<Toggled> {
++    match value {
++        "true" => Some(Toggled::True),
++        "false" => Some(Toggled::False),
++        "mixed" => Some(Toggled::Mixed),
++        _ => None,
++    }
++}
++
+ fn default_level_for_tag(name: &str) -> Option<usize> {
+     // Accesskit levels are 0-based, while ARIA levels are 1-based
+     // See https://docs.rs/accesskit/latest/accesskit/struct.Node.html#method.level
+-- 
+2.53.0
+

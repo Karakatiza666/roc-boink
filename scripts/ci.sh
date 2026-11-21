@@ -30,7 +30,7 @@
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
 #                      (its window checks only with DISPLAY)
 #   desktop-test       scripts/desktop.sh test: the Blitz desktop platform (platforms/desktop,
-#                      milestones M0 to M5): the patched Blitz sources (platforms/desktop/
+#                      milestones M0 to M6): the patched Blitz sources (platforms/desktop/
 #                      patches/blitz), the Rust host with the Zig engine and Blitz, the glue
 #                      check, the headless app scripts of tests/desktop/m0, the compiler-rt
 #                      check, the scheduler's unit tests, the task scripts of tests/desktop/sched
@@ -45,6 +45,16 @@
 #   desktop-window     scripts/desktop.sh window: the todos app in a real window on this
 #                      display, closing itself after 3 s idle (first frame, idle CPU and frames
 #                      checked; nothing injected); skipped without DISPLAY or WAYLAND_DISPLAY
+#   desktop-windows    scripts/desktop.sh windows: one view, three OS windows (main,
+#                      preferences, bare) with their titles and sizes, closing themselves
+#                      (M6); skipped without a display
+#   desktop-a11y       scripts/desktop.sh a11y: counter, todos, widgets and windows read and
+#                      acted on over AT-SPI (tests/desktop/a11y) in a private D-Bus session
+#                      (the user's session and settings untouched); skipped without a
+#                      display, an AT-SPI bus launcher or python3-gi Atspi (exit 77)
+#   desktop-release-smoke  scripts/package-desktop.sh smoke: the desktop SDK (prebuilt
+#                      dist host, hermetic C runtime) unpacked elsewhere builds and runs its
+#                      examples with roc alone on PATH (M6)
 #
 # Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 1800),
 # CI_JOBS (zig build -jN; default: Zig's own, since the dvui-* steps chain their Roc builds
@@ -79,7 +89,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test e2e-shp release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window"
+STEPS="pins fmt test e2e-shp release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-a11y desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -222,9 +232,34 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	else
 		skip desktop-window "no DISPLAY or WAYLAND_DISPLAY"
 	fi
+	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+		capped desktop-windows env ROC="$ROC" scripts/desktop.sh windows
+	else
+		skip desktop-windows "no DISPLAY or WAYLAND_DISPLAY"
+	fi
+	# Exit 77 is a skip (no display, no AT-SPI bus launcher, no python3-gi Atspi).
+	if wanted desktop-a11y; then
+		t0=$(date +%s)
+		echo "[ci] desktop-a11y: scripts/desktop.sh a11y" > "$OUT/desktop-a11y.log"
+		systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$TIMEOUT" env ROC="$ROC" scripts/desktop.sh a11y >> "$OUT/desktop-a11y.log" 2>&1
+		code=$?
+		secs=$(($(date +%s) - t0))
+		case $code in
+		0) record desktop-a11y pass "$secs" "$(grep -o 'AT-SPI: [a-z]* [0-9]* nodes.*windows [0-9]* nodes' "$OUT/desktop-a11y.log" | head -1)" ;;
+		77) record desktop-a11y skip "$secs" "$(grep -o 'skip: .*' "$OUT/desktop-a11y.log" | head -1)" ;;
+		*)
+			record desktop-a11y fail "$secs" "exit $code; log .tmp/ci/desktop-a11y.log"
+			tail -n 15 "$OUT/desktop-a11y.log" | sed 's/^/[ci]   /'
+			;;
+		esac
+	fi
+	capped desktop-release-smoke env ROC="$ROC" scripts/package-desktop.sh smoke
 else
 	skip desktop-test "no cargo (rustup installs it)"
 	skip desktop-window "no cargo (rustup installs it)"
+	skip desktop-windows "no cargo (rustup installs it)"
+	skip desktop-a11y "no cargo (rustup installs it)"
+	skip desktop-release-smoke "no cargo (rustup installs it)"
 fi
 
 echo "[ci] results: $RESULTS"

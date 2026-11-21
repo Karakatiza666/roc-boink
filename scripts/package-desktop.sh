@@ -1,0 +1,304 @@
+#!/usr/bin/env bash
+# The desktop platform's release SDK (docs/gpu/blitz-design.md 2.7 and 10, milestone M6).
+#
+# The SDK carries a prebuilt host, so an app author needs `roc` only: no Rust, no Zig, no
+# checkout. `libhost.a` is the Rust host with the Zig engine bundled, built with the `dist`
+# profile (opt-level "s", fat LTO, panic=abort; platforms/desktop/host/Cargo.toml); the C
+# runtime is hermetic (Zig's PIE start file, glibc 2.31 stub libraries, LLVM's libunwind:
+# scripts/desktop.sh crt_files). Executables run on any x86_64 Linux with glibc 2.31 or
+# newer and need only libc, libm, libpthread, libdl and librt at run time; Wayland, X11,
+# xkbcommon, Vulkan or GL and fontconfig are loaded when there.
+#
+#   scripts/package-desktop.sh sdk [VERSION] [OUT_DIR]
+#       dist/desktop-VERSION/shpadoinkle-desktop-sdk-VERSION-x86_64-linux.tar.gz, laid out as
+#       the repository, so the examples' headers work unchanged:
+#         platforms/desktop/     the platform: its Roc modules and targets/x64glibc
+#                                (libhost.a, Scrt1.o, libunwind.a, the libc stubs)
+#         packages/core, packages/html, packages/ui   the Roc packages (with their CSS)
+#         examples/desktop/      counter, todos (Tailwind), windows; examples/widgets
+#         THIRD_PARTY_LICENSES.md, README.md
+#       SKIP_BUILD=1 reuses the last dist build.
+#   scripts/package-desktop.sh smoke [VERSION]
+#       sdk, then the release smoke test in a fresh directory with roc alone on PATH (PATH
+#       is a directory holding roc only: no cargo, rustc, zig, cc or ld): unpack the archive, `roc build` counter, todos and windows
+#       against it, run the counter's M0 script (tests/desktop/m0) and a harness script of
+#       todos on Blitz against the expected output, check what the executables need at run
+#       time (NEEDED: libc, libm, libpthread, libdl, librt only), that they carry no debug
+#       info and no build-machine path; with a display, the windows example opens its three
+#       OS windows and closes itself. Prints the sizes.
+#   scripts/package-desktop.sh sizes
+#       the size of libhost.a (release and dist profiles) and of the counter linked with
+#       each, unstripped and stripped (the numbers in blitz-design.md 12, M6).
+#
+# Needs: the repo's tools/zig/zig and tools/roc/roc, cargo (~/.cargo/bin), python3, tar,
+# binutils (strip, readelf). Every build runs in a capped scope (systemd-run, MemoryMax=16G,
+# no swap, a time limit); TMPDIR is .tmp/tmp.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+export TMPDIR=$ROOT/.tmp/tmp
+mkdir -p "$TMPDIR"
+ROC=${ROC:-$ROOT/tools/roc/roc}
+case $ROC in /*) ;; *) ROC=$ROOT/$ROC ;; esac
+CARGO=${CARGO:-$(command -v cargo || echo "$HOME/.cargo/bin/cargo")}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/.tmp/desktop/target}
+PF=platforms/desktop
+REL=$ROOT/.tmp/desktop-release
+cap() { systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout "${CAP_TIMEOUT:-1800}" "$@"; }
+# The C runtime files (scripts/desktop.sh crt_files makes them in the target directory).
+CRT_FILES="Scrt1.o libunwind.a libc_nonshared.a libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libld.so.2 libc.so.6"
+
+# The host with the dist profile; source paths remapped so no build-machine path is in it.
+dist_host() {
+	cap env CARGO="$CARGO" scripts/desktop.sh blitz >&2
+	local remap="--remap-path-prefix=$ROOT=/shpadoinkle --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup"
+	(cd "$PF/host" && CARGO_ENCODED_RUSTFLAGS=$(printf '%s' "$remap" | tr ' ' '\037') cap "$CARGO" build --profile dist -j6 >&2)
+	# The development host and C runtime (desktop.sh host) give the C runtime files.
+	cap env CARGO="$CARGO" scripts/desktop.sh host >&2
+}
+
+# Strip the debug info of every member of an archive (Zig's and std's objects carry it).
+strip_archive() { # lib.a
+	local lib=$1 work=$REL/strip
+	rm -rf "$work"
+	mkdir -p "$work"
+	python3 -I - "$lib" "$work" <<'PY'
+import os, sys
+lib, out = sys.argv[1:]
+data = open(lib, "rb").read()
+assert data[:8] == b"!<arch>\n", "not an ar archive"
+at, longnames, n = 8, b"", 0
+while at + 60 <= len(data):
+    hdr = data[at:at + 60]
+    name = hdr[:16].decode().rstrip()
+    size = int(hdr[48:58].decode().strip())
+    body = data[at + 60:at + 60 + size]
+    at += 60 + size + (size & 1)
+    if name == "//":
+        longnames = body
+        continue
+    if name in ("/", "/SYM64/"):
+        continue
+    if name.startswith("/") and name[1:].isdigit():
+        off = int(name[1:])
+        name = longnames[off:longnames.index(b"\n", off)].decode()
+    name = os.path.basename(name.rstrip("/"))
+    n += 1
+    open(os.path.join(out, "%05d_%s" % (n, name)), "wb").write(body)
+PY
+	strip --strip-debug "$work"/*
+	rm -f "$lib"
+	(cd "$work" && ar rcs "$lib" ./*)
+	rm -rf "$work"
+}
+
+licenses() { # out
+	local out=$1
+	{
+		echo "# Third-party licenses"
+		echo
+		echo "A Shpadoinkle desktop executable contains code from the projects below. The Rust"
+		echo "crates (with their licenses as their authors declare them) are listed from"
+		echo "\`cargo metadata\` of the host; their full license texts are in each crate's source."
+		echo
+		echo "## Rust crates linked into libhost.a"
+		echo
+		echo "| Crate | Version | License |"
+		echo "|---|---|---|"
+		(cd "$PF/host" && "$CARGO" metadata --format-version 1 --offline 2> /dev/null) | python3 -I -c '
+import json, sys
+m = json.load(sys.stdin)
+ids = set()
+res = m.get("resolve") or {}
+for n in res.get("nodes", []):
+    ids.add(n["id"])
+for p in sorted(m["packages"], key=lambda p: (p["name"], p["version"])):
+    if p["id"] in ids and p["name"] not in ("shp-desktop-host", "shp-sched"):
+        print("| %s | %s | %s |" % (p["name"], p["version"], p.get("license") or "see the crate"))
+'
+		echo
+		echo "## Noto Sans (SIL Open Font License 1.1; the bundled UI font, Latin subsets)"
+		echo
+		echo '```'
+		cat "$PF/host/fonts/OFL.txt"
+		echo '```'
+		echo
+		echo "## Zig standard library and compiler_rt (MIT; the engine is Zig)"
+		echo
+		echo '```'
+		cat tools/zig/LICENSE 2> /dev/null || echo "MIT License, Copyright (c) Zig contributors"
+		echo '```'
+		echo
+		echo "## LLVM libunwind (Apache-2.0 WITH LLVM-exception; targets/x64glibc/libunwind.a, built by Zig)"
+		echo
+		echo "## glibc stub libraries (targets/x64glibc/*.so.*): symbol tables made by Zig, no glibc code; the"
+		echo "## executable uses the system's glibc (LGPL-2.1-or-later) at run time."
+		echo
+		echo "## Roc builtins (UPL-1.0): https://github.com/roc-lang/roc/blob/main/LICENSE"
+	} > "$out"
+}
+
+sdk() {
+	local version=${1:-0.0.1} out=${2:-dist/desktop-${1:-0.0.1}}
+	local name="shpadoinkle-desktop-sdk-$version-x86_64-linux"
+	local stage="$REL/$name"
+	[ -n "${SKIP_BUILD:-}" ] || dist_host
+	[ -f "$CARGO_TARGET_DIR/dist/libhost.a" ] || { echo "package-desktop: no dist build ($CARGO_TARGET_DIR/dist/libhost.a)" >&2; exit 1; }
+	rm -rf "$stage"
+	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/packages" "$stage/examples/desktop" "$stage/examples/widgets"
+	cp "$PF"/*.roc "$stage/$PF/"
+	cp "$CARGO_TARGET_DIR/dist/libhost.a" "$stage/$PF/targets/x64glibc/libhost.a"
+	chmod u+w "$stage/$PF/targets/x64glibc/libhost.a"
+	strip_archive "$stage/$PF/targets/x64glibc/libhost.a"
+	for f in $CRT_FILES; do cp "$PF/targets/x64glibc/$f" "$stage/$PF/targets/x64glibc/"; done
+	for p in core html ui; do
+		mkdir -p "$stage/packages/$p"
+		cp packages/$p/*.roc "$stage/packages/$p/"
+		cp packages/$p/*.css "$stage/packages/$p/" 2> /dev/null || true
+	done
+	# TestHost and test-only modules stay: the packages' own expects use them.
+	cp examples/desktop/counter.roc examples/desktop/todos.roc examples/desktop/todos.css examples/desktop/tw.css examples/desktop/windows.roc "$stage/examples/desktop/"
+	cp examples/widgets/Widgets.roc examples/widgets/desktop.roc "$stage/examples/widgets/"
+	licenses "$stage/THIRD_PARTY_LICENSES.md"
+	cat > "$stage/README.md" <<EOF
+# Shpadoinkle desktop $version (x86_64 Linux, glibc 2.31 or newer)
+
+Roc apps with \`packages/html\` views, rendered by Blitz (Stylo, Taffy, Parley, Vello on
+wgpu), several windows, accessibility over AT-SPI, and IO on threads (HTTP(S),
+WebSockets, files, processes). You need \`roc\` only
+($(grep -o 'nightly-[0-9a-z-]*' $PF/main.roc | head -1)); the host is prebuilt.
+
+    cd examples/desktop
+    roc build counter.roc && ./counter
+    roc build windows.roc && ./windows prefs bare      # three windows
+    cd ../widgets && roc build desktop.roc && ./desktop
+
+An app's header (paths relative to the app):
+
+    app [Model, init!, view] {
+        core: "<sdk>/packages/core/main.roc",
+        html: "<sdk>/packages/html/main.roc",
+        pf: platform "<sdk>/platforms/desktop/main.roc",
+    }
+
+Executables need libc, libm, libpthread, libdl and librt at run time; Wayland or X11,
+Vulkan or OpenGL, fontconfig and AT-SPI are used when present. \`roc build\` keeps
+symbols: \`strip\` an executable before shipping it. The host's options:
+\`--shp-size WxH\`, \`--shp-check\` (render law and convention checks), \`--shp-run\` (no
+window: command-line tools), \`--shp-ui FILE\` (the headless test harness). Licenses of
+the code inside an executable: THIRD_PARTY_LICENSES.md.
+EOF
+	mkdir -p "$out"
+	out=$(cd "$out" && pwd)
+	tar -C "$REL" -czf "$out/$name.tar.gz" "$name"
+	echo "[package-desktop] $out/$name.tar.gz ($(du -h "$out/$name.tar.gz" | cut -f1)); libhost.a $(du -h "$stage/$PF/targets/x64glibc/libhost.a" | cut -f1)" >&2
+	printf '%s\n' "$out/$name.tar.gz"
+}
+
+smoke() {
+	local version=${1:-0.0.0-smoke}
+	local archive
+	archive=$(sdk "$version" "$REL/dist")
+	local dir=$REL/smoke.$$
+	rm -rf "$dir"
+	mkdir -p "$dir/bin"
+	[ -n "${KEEP:-}" ] || trap 'rm -rf "$dir"' RETURN
+	tar -C "$dir" -xzf "$archive"
+	local top="$dir/shpadoinkle-desktop-sdk-$version-x86_64-linux"
+	local fails=0
+	bad() { echo "[release-smoke] FAIL: $*"; fails=$((fails + 1)); }
+	# roc alone: PATH has roc and nothing else (no cargo, rustc, zig, cc or ld).
+	ln -s "$ROC" "$dir/bin/roc"
+	local path="$dir/bin"
+	local app exe
+	for app in examples/desktop/counter examples/desktop/todos examples/desktop/windows; do
+		exe=$top/$app
+		if (cd "$(dirname "$exe")" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" roc build --opt=speed "$(basename "$app").roc" > "$dir/$(basename "$app").build" 2>&1) && [ -x "$exe" ]; then
+			echo "[release-smoke] roc build $app.roc: $(du -h "$exe" | cut -f1) ($(strip -o "$exe.stripped" "$exe" && du -h "$exe.stripped" | cut -f1) stripped)"
+		else
+			bad "roc build $app.roc"
+			tail -15 "$dir/$(basename "$app").build"
+		fi
+	done
+	exe=$top/examples/desktop/counter
+	if [ -x "$exe" ]; then
+		local got=$dir/counter.out
+		if (cd / && timeout 60 "$exe" --shp-check --shp-script "$ROOT/tests/desktop/m0/counter.txt" > "$got" 2> "$got.err") && diff -u tests/desktop/m0/counter.expected "$got" > /dev/null; then
+			echo "[release-smoke] counter: the M0 script's output equals tests/desktop/m0/counter.expected"
+		else
+			bad "counter: the M0 script"
+			diff -u tests/desktop/m0/counter.expected "$got" | head -20
+			tail -5 "$got.err"
+		fi
+		local need
+		need=$(readelf -d "$exe" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort | tr '\n' ' ')
+		local n
+		for n in $need; do
+			case $n in libc.so.6 | libm.so.6 | libpthread.so.0 | libdl.so.2 | librt.so.1 | ld-linux-x86-64.so.2) ;; *) bad "counter needs $n at run time" ;; esac
+		done
+		echo "[release-smoke] counter needs: $need"
+		local dsize
+		dsize=$(readelf -S -W "$exe" | awk '$2 == ".debug_info" { print $6 }')
+		if [ -n "$dsize" ] && [ "$((16#$dsize))" -ne 0 ]; then bad "counter has debug info ($((16#$dsize)) bytes of .debug_info)"; fi
+		if grep -aq "$ROOT" "$exe"; then bad "counter contains the build machine's path $ROOT"; fi
+		if grep -aq "$HOME/.cargo" "$exe"; then bad "counter contains the build machine's path $HOME/.cargo"; fi
+		local maxver
+		maxver=$(objdump -T "$exe" 2> /dev/null | grep -o 'GLIBC_[0-9.]*' | sort -t. -k1,1 -k2,2n -k3,3n -u | tail -1)
+		echo "[release-smoke] counter: newest glibc symbol version $maxver"
+	fi
+	exe=$top/examples/desktop/todos
+	if [ -x "$exe" ]; then
+		local got=$dir/todos.out
+		# (From the checkout: the script writes its screenshots to .tmp/screens.)
+		if (cd "$ROOT" && timeout 120 "$exe" --shp-check --shp-ui "$ROOT/tests/desktop/m2/todos.txt" > "$got" 2> "$got.err") && diff -u tests/desktop/m2/todos.expected "$got" > /dev/null; then
+			echo "[release-smoke] todos: the harness script tests/desktop/m2/todos.txt on Blitz passes"
+		else
+			bad "todos: tests/desktop/m2/todos.txt"
+			diff -u tests/desktop/m2/todos.expected "$got" | head -20
+			tail -5 "$got.err"
+		fi
+	fi
+	exe=$top/examples/desktop/windows
+	if [ -x "$exe" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+		local log=$dir/windows.log
+		if (cd / && timeout 60 "$exe" prefs bare --shp-check --shp-exit-after 1000 > "$log" 2>&1) && grep -q 'window 2: "Bare"' "$log"; then
+			echo "[release-smoke] windows: three OS windows opened, idle, closed ($(grep -o 'first frame at [0-9]* ms' "$log"))"
+		else
+			bad "windows in a window"
+			tail -8 "$log"
+		fi
+	fi
+	if [ $fails -ne 0 ]; then
+		echo "[release-smoke] $fails failure(s)"
+		return 1
+	fi
+	echo "[release-smoke] all passed: $(basename "$archive") ($(du -h "$archive" | cut -f1)) builds and runs its examples with roc alone"
+}
+
+sizes() {
+	local lib exe w
+	w=$REL/sizes
+	rm -rf "$w"
+	mkdir -p "$w"
+	for prof in release dist; do
+		lib=$CARGO_TARGET_DIR/$prof/libhost.a
+		[ -f "$lib" ] || { echo "sizes: no $lib"; continue; }
+		cp "$lib" "$w/libhost-$prof.a"
+		chmod u+w "$w/libhost-$prof.a"
+		echo "libhost.a ($prof): $(stat -c %s "$lib") bytes"
+		strip_archive "$w/libhost-$prof.a"
+		echo "libhost.a ($prof, debug info stripped): $(stat -c %s "$w/libhost-$prof.a") bytes"
+	done
+}
+
+cmd=${1:-}
+shift || true
+case $cmd in
+sdk) sdk "$@" ;;
+smoke) smoke "$@" ;;
+sizes) sizes ;;
+*)
+	sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+	exit 2
+	;;
+esac

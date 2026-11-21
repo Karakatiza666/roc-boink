@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 14:00:00 +0400
+Subject: [PATCH] Expose native control state, actions and bounds in the
+ AccessKit tree
+
+A checked checkbox or radio button was not reported as checked, a text
+field had no value, a disabled form control was not disabled, no node
+offered an action (so an assistive technology could neither press a
+button nor move the focus) and no node had bounds (so a screen reader
+could not highlight or hit-test it).
+
+Report a checkbox's or radio button's checkedness as its toggled state,
+a text input's or textarea's text as its value, the disabled attribute of
+form controls; offer Focus on focusable nodes, Click on the roles whose
+default action is a click (buttons, checkboxes, radio buttons, switches,
+links, menu items, options, tabs, tree items, summary, color wells) and
+Increment/Decrement on sliders, spin buttons and scroll bars; and give
+every element its border box in physical pixels from the window's
+top-left corner. Handling the actions is the embedder's job (an action
+request carries the node id).
+---
+ packages/blitz-dom/src/accessibility.rs | 64 ++++++++++++++++++++++++-
+ 1 file changed, 63 insertions(+), 1 deletion(-)
+
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index f234a64f..2334fa5c 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -2,7 +2,8 @@ use crate::{
+     BaseDocument, ElementData, Node as BlitzDomNode, NodeData, NodeId as BlitzDomNodeId, local_name,
+ };
+ use accesskit::{
+-    Node as AccessKitNode, NodeId, Role, SortDirection, Toggled, TreeId, TreeInfo, TreeUpdate,
++    Action, Node as AccessKitNode, NodeId, Rect, Role, SortDirection, Toggled, TreeId, TreeInfo,
++    TreeUpdate,
+ };
+ use style::properties::longhands::visibility;
+ use stylo_taffy::CopyStyleGetters;
+@@ -130,6 +131,46 @@ impl BaseDocument {
+ 
+             builder.set_role(role);
+ 
++            // The state of native controls: a checkbox's or radio button's checkedness, a
++            // text field's value, a disabled form control.
++            if let Some(checked) = element_data.checkbox_input_checked() {
++                builder.set_toggled(if checked { Toggled::True } else { Toggled::False });
++            }
++            if let Some(input) = element_data.text_input_data() {
++                builder.set_value(input.editor.text().to_string());
++            }
++            if element_data.attr(local_name!("disabled")).is_some()
++                && matches!(
++                    name.as_str(),
++                    "button" | "input" | "select" | "textarea" | "option" | "fieldset"
++                )
++            {
++                builder.set_disabled();
++            }
++
++            // What an assistive technology can do with the node.
++            if node.is_focussable() {
++                builder.add_action(Action::Focus);
++            }
++            if is_clickable(role) && !builder.is_disabled() {
++                builder.add_action(Action::Click);
++            }
++            if matches!(role, Role::Slider | Role::SpinButton | Role::ScrollBar) {
++                builder.add_action(Action::Increment);
++                builder.add_action(Action::Decrement);
++            }
++
++            // The border box in physical pixels from the window's top-left corner.
++            if let Some(r) = self.get_client_bounding_rect(node.id) {
++                let s = self.viewport.scale_f64();
++                builder.set_bounds(Rect::new(
++                    r.x * s,
++                    r.y * s,
++                    (r.x + r.width) * s,
++                    (r.y + r.height) * s,
++                ));
++            }
++
+             // https://www.w3.org/TR/wai-aria-1.2/#tree_exclusion
+             if element_data.attr(local_name!("aria-hidden")) == Some("true") {
+                 builder.set_hidden();
+@@ -375,6 +416,27 @@ fn role_from_name(name: &str) -> Option<Role> {
+     }
+ }
+ 
++/// Roles whose default action is a click.
++fn is_clickable(role: Role) -> bool {
++    matches!(
++        role,
++        Role::Button
++            | Role::DefaultButton
++            | Role::CheckBox
++            | Role::RadioButton
++            | Role::Switch
++            | Role::Link
++            | Role::MenuItem
++            | Role::MenuItemCheckBox
++            | Role::MenuItemRadio
++            | Role::ListBoxOption
++            | Role::Tab
++            | Role::TreeItem
++            | Role::DisclosureTriangle
++            | Role::ColorWell
++    )
++}
++
+ /// `aria-checked` and `aria-pressed` values.
+ fn toggled_from_aria(value: &str) -> Option<Toggled> {
+     match value {
+-- 
+2.53.0
+

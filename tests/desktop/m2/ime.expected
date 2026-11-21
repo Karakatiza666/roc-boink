@@ -26,7 +26,7 @@
   input "mil日" (1 ops)
 > expect value #new "mil日"
 > key Enter
-  submit "mil日" (10 ops)
+  submit "mil日" (12 ops)
 > expect text "#list > div span" "mil日"
 > expect value #new ""
 > expect title "Todos (1)"

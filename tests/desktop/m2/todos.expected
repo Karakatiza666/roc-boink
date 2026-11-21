@@ -8,14 +8,14 @@
   input "mil" (1 ops)
   input "milk" (1 ops)
 > key Enter
-  submit "milk" (10 ops)
+  submit "milk" (12 ops)
 > type #new "eggs"
   input "e" (1 ops)
   input "eg" (1 ops)
   input "egg" (1 ops)
   input "eggs" (1 ops)
 > key Enter
-  submit "eggs" (9 ops)
+  submit "eggs" (11 ops)
 > click #theme
   click "" (1 ops)
 > click #theme
@@ -27,7 +27,7 @@
   input "brea" (1 ops)
   input "bread" (1 ops)
 > key Enter
-  submit "bread" (9 ops)
+  submit "bread" (11 ops)
 > expect count "#list > div" 3
 > expect value #new ""
 > expect text #list "milkxeggsxbreadx"

@@ -4,7 +4,7 @@
 //! for their starter, the render law and the names of task nodes. One per process, on
 //! the main stack only (the engine's mutating entries are main-stack only too).
 
-use crate::blitzview::BlitzView;
+use crate::blitzview::Blitz;
 use crate::engine::{self, Op};
 use crate::opdom::Dom;
 use std::cell::UnsafeCell;
@@ -21,8 +21,9 @@ pub struct View {
     pub print_ops: bool,
     /// The ops of the last flushes, as text, when `print_ops` is set.
     pub op_lines: Vec<String>,
-    /// The Blitz document (the window loop and the `--shp-ui` driver; M2).
-    pub blitz: Option<BlitzView>,
+    /// The Blitz documents, one per window (the window loop and the `--shp-ui` driver; M2,
+    /// several windows from M6).
+    pub blitz: Option<Blitz>,
     /// Check the render law (`law`); the window loop turns it on with `--shp-check` only.
     pub law_on: bool,
     /// The `every` subscriptions: (block, index) -> (period, next time).

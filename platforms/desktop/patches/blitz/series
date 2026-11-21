@@ -7,3 +7,8 @@
 0007-Treat-an-element-with-a-disabled-attribute-as-not-fo.patch
 0008-Hit-testing-a-point-outside-an-overflow-clip-does-no.patch
 0009-Activate-buttons-checkboxes-and-radio-buttons-from-t.patch
+0010-Map-more-ARIA-states-and-roles-to-AccessKit.patch
+0011-Expose-native-control-state-actions-and-bounds-in-th.patch
+0012-Name-elements-from-their-content-label-title-or-plac.patch
+0013-Give-text-runs-their-character-lengths.patch
+0014-Give-text-fields-a-text-run-with-their-text-and-sele.patch

@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 14:00:00 +0400
+Subject: [PATCH] Give text runs their character lengths
+
+AccessKit's text model needs the UTF-8 length of each character of a
+text run. Blitz's text runs had none, so the first platform text query
+(AT-SPI GetText on the document, from any screen reader) panicked in
+accesskit_consumer ("index out of range") on the adapter's thread.
+---
+ packages/blitz-dom/src/accessibility.rs | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index 656709f2..d0cf01b3 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -270,7 +270,16 @@ impl BaseDocument {
+             builder.set_html_tag(name);
+         } else if node.is_text_node() {
+             builder.set_role(Role::TextRun);
+-            builder.set_value(node.text_content());
++            let text = node.text_content();
++            // AccessKit's text model needs the UTF-8 length of each character of a text
++            // run: without them a platform text query (AT-SPI GetText) panics in
++            // accesskit_consumer.
++            builder.set_character_lengths(
++                text.chars()
++                    .map(|c| c.len_utf8() as u8)
++                    .collect::<Vec<u8>>(),
++            );
++            builder.set_value(text);
+             parent.push_labelled_by(id)
+         }
+ 
+-- 
+2.53.0
+

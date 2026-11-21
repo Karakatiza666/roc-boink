@@ -25,7 +25,7 @@
 > key ArrowDown
   keydown "ArrowDown" (3 ops)
 > key Enter
-  keydown "Enter" (6 ops)
+  keydown "Enter" (7 ops)
 > expect count #fruit-list 0
 > expect text #fruit-button "Cherry"
 > expect text #status "fruit cherry; volume 40; color #3366cc; file ; "
@@ -50,7 +50,7 @@
 > key End
   keydown "End" (3 ops)
 > key " "
-  keydown " " (6 ops)
+  keydown " " (7 ops)
 > expect text #fruit-button "Plum"
 > click #fruit-button
   click "" (41 ops)
@@ -59,7 +59,7 @@
 > expect attr #fruit-button aria-activedescendant "fruit-opt-banana"
 > click #fruit-opt-apple
   mouseenter "" (3 ops)
-  click "" (4 ops)
+  click "" (5 ops)
   click "" (4 ops)
 > expect count #fruit-list 0
 > expect text #fruit-button "Apple"

@@ -1,13 +1,28 @@
-//! The op applier on a `blitz-dom` document (docs/gpu/blitz-design.md 2.4): the engine's
-//! op buffer applied to Blitz, a port of `runtime.js`'s `apply` with the same handle
-//! table semantics as the text DOM (`opdom`, which stays beside it as the engine's
+//! The op applier on `blitz-dom` documents (docs/gpu/blitz-design.md 2.4, 5.3): the
+//! engine's op buffer applied to Blitz, a port of `runtime.js`'s `apply` with the same
+//! handle table semantics as the text DOM (`opdom`, which stays beside it as the engine's
 //! renderer-free test bed; `view::flush` feeds both).
 //!
-//! - TEMPLATE: the HTML is parsed once per document by blitz-html's html5ever sink into
-//!   a detached `<template>` element; its top-level children are the prototype.
+//! **One document per window** (milestone M6). `Blitz` holds the windows' documents
+//! (`BlitzView`, index 0 is the main window) and one handle table for all of them: a
+//! handle is `(window, NodeId)`, since Blitz node ids are per document. An op lands in
+//! the document of the handle it names (CLONE and MOVE: of `before`; the end of the
+//! root, `before = NONE`, is the main window's `<body>`).
+//!
+//! - **Windows** are `shp-window` elements (`Window.window` in `platforms/desktop`).
+//!   The first one mounted in the main document is the main window: its content stays in
+//!   place. Every other one gets a new document: its element stays where the view put
+//!   it (it is the window's attribute holder, never painted), and its only child, the
+//!   anchor of the `View.show` slot that `Window.window` wraps the content in, moves to
+//!   the new document's `<body>`, so every block the engine clones before that anchor
+//!   lands in the window. Removing the element closes the window (and the windows inside
+//!   it); removing the main window's element ends the app (the window loop's rule).
+//! - TEMPLATE: the HTML is kept and parsed once per document that clones it (blitz-html's
+//!   html5ever sink into a detached `<template>` element; its top-level children are the
+//!   prototype).
 //! - CLONE: `deep_clone_node` of each top-level child, refs resolved as paths from the
 //!   fragment (the first step picks the top-level child), inserted before the `before`
-//!   handle or at the end of `<body>` (the root has no handle).
+//!   handle or at the end of the main `<body>`.
 //! - TEXT on a comment (a text hole starts as `<!---->`) replaces it with a text node.
 //! - PROP `value` on a text input keeps the editor (its caret and an IME composition in
 //!   progress) when the value is already the editor's committed text, as `runtime.js` only
@@ -18,12 +33,14 @@
 //! - `<style>` and `<script>`: the engine writes their text raw (no escapes), as html5ever
 //!   reads raw text elements (milestone M3; `View.render` and `runtime.js` agree).
 //!
-//! The render law compares `canon()` of `<body>` with the static render.
+//! The render law compares `canon()` of the main `<body>` with the static render; a
+//! secondary window's element gets its document's `<body>` as its content there, so the
+//! law sees the view the engine made, whatever window each part is shown in.
 
 use crate::engine::{NONE, Op};
 use crate::fonts::Fonts;
 use crate::shell::{AssetNet, BASE_URL, HostShell};
-use blitz_dom::{BaseDocument, DocumentConfig, LocalName, Node, NodeData, NodeId, QualName, UserAgentStylesheet, local_name, ns};
+use blitz_dom::{BaseDocument, DocumentConfig, DocumentMutator, LocalName, Node, NodeData, NodeId, QualName, UserAgentStylesheet, local_name, ns};
 use blitz_html::{DocumentHtmlParser, HtmlDocument};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use std::collections::HashMap;
@@ -39,23 +56,61 @@ pub fn is_void(tag: &str) -> bool {
 /// The host's additions to Blitz's user-agent sheet.
 const HOST_UA_CSS: &str = "shp-window { display: block; }\n";
 
+/// The size of a secondary window that names none (logical px).
+pub const DEFAULT_CHILD_SIZE: (f64, f64) = (480.0, 360.0);
+
 /// A handler a node listens with: (event, block handle, handler index).
 pub type Listener = (String, u32, u32);
 
+/// What a `shp-window` element asks of its OS window (logical px). Read again whenever
+/// one of its attributes changes; the window loop applies what differs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WinAttrs {
+    pub title: Option<String>,
+    pub size: Option<(f64, f64)>,
+    pub min: Option<(f64, f64)>,
+    pub max: Option<(f64, f64)>,
+    /// The outer position (X11 and Windows; Wayland lets the compositor place windows).
+    pub pos: Option<(f64, f64)>,
+    pub resizable: bool,
+}
+
+/// One window's document.
 pub struct BlitzView {
     pub doc: HtmlDocument,
     pub shell: Arc<HostShell>,
     pub body: NodeId,
-    handles: Vec<Option<NodeId>>,
-    /// Template id -> (the top-level nodes of its parsed fragment, detached; its refs).
-    templates: HashMap<u32, (Vec<NodeId>, Vec<Vec<u32>>)>,
     pub listeners: HashMap<NodeId, Vec<Listener>>,
-    /// The main window's element (`shp-window`), once mounted.
-    pub window_el: Option<NodeId>,
-    /// The window size the app asked for (`shp-window` `width`/`height`, logical px).
+    /// Template id -> the top-level nodes of its fragment parsed in this document (detached).
+    protos: HashMap<u32, Vec<NodeId>>,
+    /// This window's `shp-window` element: (the window whose document holds it, node).
+    pub el: Option<(usize, NodeId)>,
+    /// What the element asks for.
+    pub attrs: WinAttrs,
+    /// The window size the app asked for at creation (the main window's, M2).
     pub window_size: Option<(f64, f64)>,
     /// Ops were applied since the last `take_dirty`.
     dirty: bool,
+}
+
+/// Every window's document and the handle table they share.
+pub struct Blitz {
+    pub wins: Vec<Option<BlitzView>>,
+    handles: Vec<Option<(usize, NodeId)>>,
+    /// Template id -> (HTML, refs, has a `shp-window`).
+    templates: HashMap<u32, (String, Vec<Vec<u32>>, bool)>,
+    /// `shp-window` elements: (window of the document holding it, node) -> its window.
+    win_of_el: HashMap<(usize, NodeId), usize>,
+    fonts: Fonts,
+    /// Windows made since the last `take_opened` (the window loop opens OS windows).
+    opened: Vec<usize>,
+    /// Windows closed since the last `take_closed`.
+    closed: Vec<usize>,
+    /// Windows whose element's attributes changed since the last `take_changed`.
+    changed: Vec<usize>,
+    /// The main window had an element, and lost it (the app ends in a window).
+    pub main_gone: bool,
+    warned_static: bool,
 }
 
 fn attr_name(name: &str) -> QualName {
@@ -84,6 +139,12 @@ pub fn config(shell: &Arc<HostShell>, w: u32, h: u32, scale: f32, fonts: Fonts) 
     }
 }
 
+fn parse_pair(v: Option<&str>) -> Option<(f64, f64)> {
+    let v = v?;
+    let (a, b) = v.split_once(|c| c == 'x' || c == ' ' || c == ',')?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+}
+
 impl BlitzView {
     /// An empty document (`<html><head></head><body></body></html>`) with a viewport of
     /// `w` x `h` logical px at `scale`.
@@ -94,10 +155,10 @@ impl BlitzView {
             doc,
             shell,
             body,
-            handles: Vec::new(),
-            templates: HashMap::new(),
             listeners: HashMap::new(),
-            window_el: None,
+            protos: HashMap::new(),
+            el: None,
+            attrs: WinAttrs { resizable: true, ..Default::default() },
             window_size: None,
             dirty: true,
         }
@@ -116,216 +177,8 @@ impl BlitzView {
         self.dirty = true;
     }
 
-    /// The node of a handle.
-    pub fn node_of(&self, h: u32) -> Option<NodeId> {
-        self.handles.get(h as usize).copied().flatten()
-    }
-
-    /// Apply a batch of ops in one `mutate()` (the mutator's drop processes `<style>`
-    /// elements and form owners once), then load what they linked (stylesheets).
-    pub fn apply_all(&mut self, ops: &[Op]) {
-        if ops.is_empty() {
-            return;
-        }
-        self.dirty = true;
-        let mut window_attr = false;
-        {
-            let BlitzView { doc, body, handles, templates, listeners, window_el, .. } = self;
-            let mut m = doc.mutate();
-            let body = *body;
-            let node = |handles: &Vec<Option<NodeId>>, h: u32| -> NodeId {
-                handles.get(h as usize).copied().flatten().unwrap_or_else(|| crate::roc::fatal(&format!("blitz applier: no node for handle {h}")))
-            };
-            let set_handle = |handles: &mut Vec<Option<NodeId>>, h: u32, n: NodeId| {
-                let h = h as usize;
-                if handles.len() <= h {
-                    handles.resize(h + 1, None);
-                }
-                handles[h] = Some(n);
-            };
-            for op in ops {
-                match op {
-                    Op::Template { id, html, refs } => {
-                        let t = m.create_element(QualName::new(None, ns!(html), local_name!("template")), Vec::new());
-                        DocumentHtmlParser::parse_inner_html_into_mutator(&mut m, t, html);
-                        let mut kids: Vec<NodeId> = m.child_ids(t).to_vec();
-                        if kids.is_empty() {
-                            if let Some(c) = m.try_template_contents(t) {
-                                kids = m.child_ids(c).to_vec();
-                            }
-                        }
-                        templates.insert(*id, (kids, refs.clone()));
-                    }
-                    Op::Clone { tmpl, base, before } => {
-                        let (kids, refs) = templates.get(tmpl).cloned().unwrap_or_else(|| crate::roc::fatal(&format!("blitz applier: no template {tmpl}")));
-                        let clones: Vec<NodeId> = kids.iter().map(|&k| m.deep_clone_node(k)).collect();
-                        for (r, path) in refs.iter().enumerate() {
-                            let mut n = clones[path[0] as usize];
-                            for &ix in &path[1..] {
-                                n = m.doc.get_node(n).unwrap().children[ix as usize];
-                            }
-                            set_handle(handles, base + r as u32, n);
-                        }
-                        if *before == NONE {
-                            m.append_children(body, &clones);
-                        } else {
-                            let b = node(handles, *before);
-                            m.insert_nodes_before(b, &clones);
-                        }
-                        // The main window is a top-level `shp-window` of a block (5.3).
-                        if window_el.is_none() {
-                            let w = clones.iter().copied().find(|&c| m.element_name(c).is_some_and(|q| &*q.local == "shp-window"));
-                            if let Some(w) = w {
-                                *window_el = Some(w);
-                                window_attr = true;
-                            }
-                        }
-                    }
-                    Op::Text { h, value } => {
-                        let n = node(handles, *h);
-                        match &m.doc.get_node(n).unwrap().data {
-                            NodeData::Comment { .. } => {
-                                let t = m.create_text_node(value);
-                                if m.doc.get_node(n).unwrap().parent.is_some() {
-                                    m.insert_nodes_before(n, &[t]);
-                                }
-                                m.remove_and_drop_node_with(n, &mut |d| {
-                                    listeners.remove(&d);
-                                });
-                                set_handle(handles, *h, t);
-                            }
-                            NodeData::Text(_) => m.set_node_text(n, value),
-                            _ => crate::roc::fatal("blitz applier: TEXT on an element"),
-                        }
-                    }
-                    Op::Attr { h, name, value } => {
-                        let n = node(handles, *h);
-                        m.set_attribute(n, attr_name(name), value);
-                        if Some(n) == *window_el {
-                            window_attr = true;
-                        }
-                    }
-                    Op::Prop { h, name, value } => {
-                        let n = node(handles, *h);
-                        let keep_editor = name == "value"
-                            && m.doc.get_node(n).unwrap().element_data().and_then(|e| e.text_input_data()).is_some_and(|t| t.editor.text() == value.as_str());
-                        if keep_editor {
-                            if let Some(el) = m.doc.get_node_mut(n).unwrap().element_data_mut() {
-                                el.attrs.set(attr_name(name), value);
-                            }
-                        } else {
-                            m.set_attribute(n, attr_name(name), value);
-                        }
-                    }
-                    Op::Bool { h, name, on } => {
-                        let n = node(handles, *h);
-                        if *on {
-                            m.set_attribute(n, attr_name(name), "");
-                        } else {
-                            m.clear_attribute(n, attr_name(name));
-                        }
-                        if name == "checked" {
-                            if let Some(el) = m.doc.get_node_mut(n).unwrap().element_data_mut() {
-                                if el.checkbox_input_checked().is_some() {
-                                    el.set_checkbox_input_checked(*on);
-                                }
-                            }
-                        }
-                    }
-                    Op::On { h, event, block, handler } => {
-                        let n = node(handles, *h);
-                        let l = listeners.entry(n).or_default();
-                        l.retain(|(e, _, _)| e != event);
-                        l.push((event.clone(), *block, *handler));
-                    }
-                    Op::Move { first, last, before } => {
-                        let list = range(&m.doc, node(handles, *first), node(handles, *last));
-                        if *before == NONE {
-                            m.append_children(body, &list);
-                        } else {
-                            let b = node(handles, *before);
-                            m.insert_nodes_before(b, &list);
-                        }
-                    }
-                    Op::Remove { first, last } => {
-                        for n in range(&m.doc, node(handles, *first), node(handles, *last)) {
-                            m.remove_and_drop_node_with(n, &mut |d| {
-                                listeners.remove(&d);
-                                if *window_el == Some(d) {
-                                    *window_el = None;
-                                }
-                            });
-                        }
-                    }
-                    Op::Sub { .. } | Op::Unsub { .. } => {}
-                }
-            }
-        }
-        // Linked stylesheets and fonts were fetched synchronously from the embedded assets;
-        // install them now.
-        self.doc.handle_messages();
-        if window_attr {
-            self.read_window_attrs();
-        }
-    }
-
-    /// `shp-window`'s `title`, `width`, `height` (the main window, 5.3).
-    fn read_window_attrs(&mut self) {
-        let Some(w) = self.window_el else { return };
-        let Some(el) = self.doc.get_node(w).and_then(|n| n.element_data()) else { return };
-        let title = el.attr(local_name!("title")).map(str::to_string);
-        let width = el.attr(local_name!("width")).and_then(|v| v.parse::<f64>().ok());
-        let height = el.attr(local_name!("height")).and_then(|v| v.parse::<f64>().ok());
-        if let (Some(w), Some(h)) = (width, height) {
-            self.window_size = Some((w, h));
-        }
-        if let Some(t) = title {
-            self.shell.set_title(&t);
-        }
-    }
-
-    // ------------------------------------------------------------ reading the DOM
-
-    /// The canonical form of `<body>` (`runtime.js` `canon`): comments dropped, adjacent
-    /// texts joined, attributes sorted; the children Blitz adds to void elements (the
-    /// label text of `<input type=submit>`) are not part of the DOM the engine made.
-    pub fn canon(&self) -> String {
-        self.canon_of(self.body)
-    }
-
-    pub fn canon_of(&self, n: NodeId) -> String {
-        let mut out = String::new();
-        let mut text = String::new();
-        let node = &self.doc.get_node(n).unwrap();
-        for &c in node.children.iter() {
-            let cn = &self.doc.get_node(c).unwrap();
-            match &cn.data {
-                NodeData::Text(t) => text.push_str(&t.content),
-                NodeData::Element(el) => {
-                    out.push_str(&esc(&text));
-                    text.clear();
-                    let tag = el.name.local.to_string();
-                    let mut a: Vec<String> = el.attrs().iter().map(|at| format!("{}=\"{}\"", at.name.local, esc_attr(&at.value))).collect();
-                    a.sort();
-                    let mut open = vec![tag.clone()];
-                    open.extend(a);
-                    let inner = if VOID.contains(&tag.as_str()) { String::new() } else { self.canon_of(c) };
-                    out.push_str(&format!("<{}>{inner}</{tag}>", open.join(" ")));
-                }
-                _ => {}
-            }
-        }
-        out.push_str(&esc(&text));
-        out
-    }
-
-    /// The elements matching a CSS selector, in document order.
-    pub fn query_all(&self, sel: &str) -> Result<Vec<NodeId>, String> {
-        self.doc.query_selector_all(sel).map(|v| v.to_vec()).map_err(|_| format!("not a selector: {sel}"))
-    }
-
     pub fn get(&self, n: NodeId) -> &Node {
-        &self.doc.get_node(n).unwrap()
+        self.doc.get_node(n).unwrap()
     }
 
     pub fn text_content(&self, n: NodeId) -> String {
@@ -340,6 +193,11 @@ impl BlitzView {
         self.doc.get_node(n).unwrap().element_data().map(|e| e.name.local.to_string())
     }
 
+    /// The elements matching a CSS selector, in document order.
+    pub fn query_all(&self, sel: &str) -> Result<Vec<NodeId>, String> {
+        self.doc.query_selector_all(sel).map(|v| v.to_vec()).map_err(|_| format!("not a selector: {sel}"))
+    }
+
     /// Resolve style and layout now (before reading rects or hit testing).
     pub fn resolve(&mut self) {
         self.doc.handle_messages();
@@ -350,6 +208,508 @@ impl BlitzView {
         let scheme = self.doc.viewport().color_scheme;
         self.doc.set_viewport(Viewport::new(w, h, scale, scheme));
         self.dirty = true;
+    }
+
+    /// The viewport in logical px.
+    pub fn logical_size(&self) -> (f64, f64) {
+        let vp = self.doc.viewport();
+        let s = vp.scale_f64();
+        (vp.window_size.0 as f64 / s, vp.window_size.1 as f64 / s)
+    }
+}
+
+/// The document an op writes to (None: an op with no node).
+fn target(handles: &[Option<(usize, NodeId)>], op: &Op) -> Option<usize> {
+    let doc = |h: u32| -> usize {
+        match handles.get(h as usize).copied().flatten() {
+            Some((w, _)) => w,
+            None => crate::roc::fatal(&format!("blitz applier: no node for handle {h}")),
+        }
+    };
+    match op {
+        Op::Template { .. } | Op::Sub { .. } | Op::Unsub { .. } => None,
+        Op::Clone { before, .. } | Op::Move { before, .. } => Some(if *before == NONE { 0 } else { doc(*before) }),
+        Op::Text { h, .. } | Op::Attr { h, .. } | Op::Prop { h, .. } | Op::Bool { h, .. } | Op::On { h, .. } => Some(doc(*h)),
+        Op::Remove { first, .. } => Some(doc(*first)),
+    }
+}
+
+/// A window element found in a clone: (document, element, the clone's base handle, refs).
+type Found = (usize, NodeId, u32, usize);
+
+impl Blitz {
+    /// The main window's document, with a viewport of `w` x `h` logical px at `scale`.
+    pub fn new(w: u32, h: u32, scale: f32, fonts: Fonts) -> Blitz {
+        Blitz {
+            wins: vec![Some(BlitzView::new(HostShell::new(), w, h, scale, fonts))],
+            handles: Vec::new(),
+            templates: HashMap::new(),
+            win_of_el: HashMap::new(),
+            fonts,
+            opened: Vec::new(),
+            closed: Vec::new(),
+            changed: Vec::new(),
+            main_gone: false,
+            warned_static: false,
+        }
+    }
+
+    /// The main window's document.
+    pub fn main(&mut self) -> &mut BlitzView {
+        self.wins[0].as_mut().expect("the main document")
+    }
+
+    pub fn win(&mut self, k: usize) -> Option<&mut BlitzView> {
+        self.wins.get_mut(k).and_then(|w| w.as_mut())
+    }
+
+    /// The open windows' indexes, the main one first.
+    pub fn open(&self) -> Vec<usize> {
+        self.wins.iter().enumerate().filter(|(_, w)| w.is_some()).map(|(k, _)| k).collect()
+    }
+
+    pub fn take_opened(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.opened)
+    }
+
+    pub fn take_closed(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.closed)
+    }
+
+    pub fn take_changed(&mut self) -> Vec<usize> {
+        let mut v = std::mem::take(&mut self.changed);
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    /// The node of a handle and its window.
+    pub fn node_of(&self, h: u32) -> Option<(usize, NodeId)> {
+        self.handles.get(h as usize).copied().flatten()
+    }
+
+    /// The window of a `shp-window` element (in the document of window `doc`).
+    pub fn window_of_element(&self, doc: usize, n: NodeId) -> Option<usize> {
+        self.win_of_el.get(&(doc, n)).copied()
+    }
+
+    /// Any document changed since the last call (and forget it).
+    pub fn take_dirty(&mut self) -> bool {
+        let mut any = false;
+        for w in self.wins.iter_mut().flatten() {
+            any |= w.take_dirty();
+        }
+        any
+    }
+
+    /// Apply a batch of ops: runs of ops on one document in one `mutate()` each (the
+    /// mutator's drop processes `<style>` elements and form owners), then the documents
+    /// load what they linked (stylesheets).
+    pub fn apply_all(&mut self, ops: &[Op]) {
+        if ops.is_empty() {
+            return;
+        }
+        let mut i = 0;
+        let mut touched: Vec<usize> = Vec::new();
+        while i < ops.len() {
+            match &ops[i] {
+                Op::Template { id, html, refs } => {
+                    self.templates.insert(*id, (html.clone(), refs.clone(), html.contains("<shp-window")));
+                    i += 1;
+                    continue;
+                }
+                Op::Sub { .. } | Op::Unsub { .. } => {
+                    i += 1;
+                    continue;
+                }
+                _ => {}
+            }
+            let k = target(&self.handles, &ops[i]).unwrap_or(0);
+            if !touched.contains(&k) {
+                touched.push(k);
+            }
+            let (next, found, gone) = self.apply_run(k, ops, i);
+            i = next;
+            for w in gone {
+                self.close_window(w);
+            }
+            for f in found {
+                self.open_window(f);
+            }
+        }
+        for k in touched {
+            if let Some(v) = self.win(k) {
+                // Linked stylesheets and fonts were fetched synchronously from the embedded
+                // assets; install them now.
+                v.doc.handle_messages();
+            }
+        }
+        let changed = self.changed.clone();
+        for k in changed {
+            self.read_window_attrs(k);
+        }
+    }
+
+    /// Apply ops from `start` while they write to document `k`. Returns the next op, the
+    /// window elements a clone made (the run ends after that clone, so the content cloned
+    /// next finds the window's anchor in its new document) and the windows whose element
+    /// was removed.
+    fn apply_run(&mut self, k: usize, ops: &[Op], start: usize) -> (usize, Vec<Found>, Vec<usize>) {
+        let Blitz { wins, handles, templates, win_of_el, changed, .. } = self;
+        let Some(view) = wins.get_mut(k).and_then(|w| w.as_mut()) else {
+            crate::roc::fatal(&format!("blitz applier: an op for window {k}, which is closed"));
+        };
+        view.dirty = true;
+        let BlitzView { doc, body, listeners, protos, .. } = view;
+        let body = *body;
+        let mut m = doc.mutate();
+        let mut found: Vec<Found> = Vec::new();
+        let mut gone: Vec<usize> = Vec::new();
+        let node = |handles: &Vec<Option<(usize, NodeId)>>, h: u32| -> NodeId {
+            match handles.get(h as usize).copied().flatten() {
+                Some((w, n)) if w == k => n,
+                Some((w, _)) => crate::roc::fatal(&format!("blitz applier: handle {h} is in window {w}, the op is for window {k}")),
+                None => crate::roc::fatal(&format!("blitz applier: no node for handle {h}")),
+            }
+        };
+        let set_handle = |handles: &mut Vec<Option<(usize, NodeId)>>, h: u32, n: NodeId| {
+            let h = h as usize;
+            if handles.len() <= h {
+                handles.resize(h + 1, None);
+            }
+            handles[h] = Some((k, n));
+        };
+        let mut i = start;
+        while i < ops.len() {
+            let op = &ops[i];
+            match target(handles, op) {
+                Some(t) if t != k => break,
+                None if !matches!(op, Op::Sub { .. } | Op::Unsub { .. }) => break,
+                _ => {}
+            }
+            i += 1;
+            match op {
+                Op::Template { .. } | Op::Sub { .. } | Op::Unsub { .. } => {}
+                Op::Clone { tmpl, base, before } => {
+                    let Some((html, refs, has_window)) = templates.get(tmpl) else { crate::roc::fatal(&format!("blitz applier: no template {tmpl}")) };
+                    if !protos.contains_key(tmpl) {
+                        let t = m.create_element(QualName::new(None, ns!(html), local_name!("template")), Vec::new());
+                        DocumentHtmlParser::parse_inner_html_into_mutator(&mut m, t, html);
+                        let mut kids: Vec<NodeId> = m.child_ids(t).to_vec();
+                        if kids.is_empty() {
+                            if let Some(c) = m.try_template_contents(t) {
+                                kids = m.child_ids(c).to_vec();
+                            }
+                        }
+                        protos.insert(*tmpl, kids);
+                    }
+                    let kids = protos[tmpl].clone();
+                    let clones: Vec<NodeId> = kids.iter().map(|&c| m.deep_clone_node(c)).collect();
+                    for (r, path) in refs.iter().enumerate() {
+                        let mut n = clones[path[0] as usize];
+                        for &ix in &path[1..] {
+                            n = m.doc.get_node(n).unwrap().children[ix as usize];
+                        }
+                        set_handle(handles, base + r as u32, n);
+                    }
+                    if *before == NONE {
+                        m.append_children(body, &clones);
+                    } else {
+                        let b = node(handles, *before);
+                        m.insert_nodes_before(b, &clones);
+                    }
+                    if *has_window {
+                        let mut stack: Vec<NodeId> = clones.iter().rev().copied().collect();
+                        while let Some(n) = stack.pop() {
+                            if m.element_name(n).is_some_and(|q| &*q.local == "shp-window") {
+                                found.push((k, n, *base, refs.len()));
+                            }
+                            for &c in m.doc.get_node(n).unwrap().children.iter().rev() {
+                                stack.push(c);
+                            }
+                        }
+                        if !found.is_empty() {
+                            break;
+                        }
+                    }
+                }
+                Op::Text { h, value } => {
+                    let n = node(handles, *h);
+                    match &m.doc.get_node(n).unwrap().data {
+                        NodeData::Comment { .. } => {
+                            let t = m.create_text_node(value);
+                            if m.doc.get_node(n).unwrap().parent.is_some() {
+                                m.insert_nodes_before(n, &[t]);
+                            }
+                            m.remove_and_drop_node_with(n, &mut |d| {
+                                listeners.remove(&d);
+                            });
+                            set_handle(handles, *h, t);
+                        }
+                        NodeData::Text(_) => m.set_node_text(n, value),
+                        _ => crate::roc::fatal("blitz applier: TEXT on an element"),
+                    }
+                }
+                Op::Attr { h, name, value } => {
+                    let n = node(handles, *h);
+                    m.set_attribute(n, attr_name(name), value);
+                    if let Some(&w) = win_of_el.get(&(k, n)) {
+                        changed.push(w);
+                    }
+                }
+                Op::Prop { h, name, value } => {
+                    let n = node(handles, *h);
+                    let keep_editor = name == "value"
+                        && m.doc.get_node(n).unwrap().element_data().and_then(|e| e.text_input_data()).is_some_and(|t| t.editor.text() == value.as_str());
+                    if keep_editor {
+                        if let Some(el) = m.doc.get_node_mut(n).unwrap().element_data_mut() {
+                            el.attrs.set(attr_name(name), value);
+                        }
+                    } else {
+                        m.set_attribute(n, attr_name(name), value);
+                    }
+                }
+                Op::Bool { h, name, on } => {
+                    let n = node(handles, *h);
+                    if *on {
+                        m.set_attribute(n, attr_name(name), "");
+                    } else {
+                        m.clear_attribute(n, attr_name(name));
+                    }
+                    if name == "checked" {
+                        if let Some(el) = m.doc.get_node_mut(n).unwrap().element_data_mut() {
+                            if el.checkbox_input_checked().is_some() {
+                                el.set_checkbox_input_checked(*on);
+                            }
+                        }
+                    }
+                    if let Some(&w) = win_of_el.get(&(k, n)) {
+                        changed.push(w);
+                    }
+                }
+                Op::On { h, event, block, handler } => {
+                    let n = node(handles, *h);
+                    let l = listeners.entry(n).or_default();
+                    l.retain(|(e, _, _)| e != event);
+                    l.push((event.clone(), *block, *handler));
+                }
+                Op::Move { first, last, before } => {
+                    let list = range(m.doc, node(handles, *first), node(handles, *last));
+                    if *before == NONE {
+                        m.append_children(body, &list);
+                    } else {
+                        let b = node(handles, *before);
+                        m.insert_nodes_before(b, &list);
+                    }
+                }
+                Op::Remove { first, last } => {
+                    for n in range(m.doc, node(handles, *first), node(handles, *last)) {
+                        remove(&mut m, n, k, listeners, win_of_el, &mut gone);
+                    }
+                }
+            }
+        }
+        (i, found, gone)
+    }
+
+    /// A `shp-window` element was cloned into window `d`'s document: the main window's
+    /// element, or a new window with its own document (5.3).
+    fn open_window(&mut self, (d, el, base, nrefs): Found) {
+        if d == 0 && self.wins[0].as_ref().is_some_and(|w| w.el.is_none()) {
+            self.win_of_el.insert((0, el), 0);
+            self.main().el = Some((0, el));
+            self.read_window_attrs(0);
+            let a = self.main().attrs.clone();
+            self.main().window_size = a.size;
+            return;
+        }
+        let Some(parent) = self.win(d) else { return };
+        let scale = parent.doc.viewport().scale();
+        let scheme = parent.doc.viewport().color_scheme;
+        let attrs = read_attrs(parent, el);
+        let (w, h) = attrs.size.unwrap_or(DEFAULT_CHILD_SIZE);
+        let kids: Vec<NodeId> = parent.get(el).children.to_vec();
+        let k = self.wins.len();
+        let mut view = BlitzView::new(HostShell::new(), w as u32, h as u32, scale, self.fonts);
+        view.doc.viewport_mut().color_scheme = scheme;
+        view.el = Some((d, el));
+        view.window_size = attrs.size;
+        if let Some(t) = &attrs.title {
+            view.shell.set_title(t);
+        }
+        view.attrs = attrs;
+        let mut moved: Vec<(NodeId, NodeId)> = Vec::new();
+        {
+            let body = view.body;
+            let mut m = view.doc.mutate();
+            for &c in &kids {
+                if matches!(self.wins[d].as_ref().unwrap().get(c).data, NodeData::Comment { .. }) {
+                    let a = m.create_comment_node("");
+                    m.append_children(body, &[a]);
+                    moved.push((c, a));
+                } else if !self.warned_static {
+                    self.warned_static = true;
+                    eprintln!("[host] a shp-window has content of its own, not in a slot: make it with Window.window (it stays unpainted)");
+                }
+            }
+        }
+        for h in base as usize..(base as usize + nrefs).min(self.handles.len()) {
+            if let Some((hw, hn)) = self.handles[h] {
+                if hw == d {
+                    if let Some(&(_, a)) = moved.iter().find(|(c, _)| *c == hn) {
+                        self.handles[h] = Some((k, a));
+                    }
+                }
+            }
+        }
+        {
+            let parent = self.wins[d].as_mut().unwrap();
+            let mut m = parent.doc.mutate();
+            for (c, _) in &moved {
+                m.remove_and_drop_node_with(*c, &mut |_| {});
+            }
+        }
+        self.wins.push(Some(view));
+        self.win_of_el.insert((d, el), k);
+        self.opened.push(k);
+    }
+
+    /// Window `k`'s element was removed: close it and the windows inside it. The main
+    /// window keeps its document (content outside any window stays there).
+    fn close_window(&mut self, k: usize) {
+        self.win_of_el.retain(|_, w| *w != k);
+        if k == 0 {
+            if let Some(m) = self.wins[0].as_mut() {
+                m.el = None;
+            }
+            self.main_gone = true;
+            return;
+        }
+        if self.wins.get(k).is_none_or(|w| w.is_none()) {
+            return;
+        }
+        // Windows whose element is in this document go with it.
+        let inner: Vec<usize> = self.win_of_el.iter().filter(|((d, _), _)| *d == k).map(|(_, &w)| w).collect();
+        for w in inner {
+            self.close_window(w);
+        }
+        if let Some(v) = self.wins[k].take() {
+            v.shell.detach();
+        }
+        self.closed.push(k);
+    }
+
+    /// Read window `k`'s element's attributes (title, size, limits, position, resizable).
+    fn read_window_attrs(&mut self, k: usize) {
+        let Some((d, el)) = self.win(k).and_then(|v| v.el) else { return };
+        let Some(holder) = self.win(d) else { return };
+        let a = read_attrs(holder, el);
+        let Some(v) = self.win(k) else { return };
+        if let Some(t) = &a.title {
+            if v.attrs.title.as_ref() != Some(t) {
+                v.shell.set_title(t);
+            }
+        }
+        if v.attrs != a {
+            v.attrs = a;
+            if !self.changed.contains(&k) {
+                self.changed.push(k);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ reading the DOM
+
+    /// The canonical form of the main `<body>` (`runtime.js` `canon`): comments dropped,
+    /// adjacent texts joined, attributes sorted; the children Blitz adds to void elements
+    /// (the label text of `<input type=submit>`) are not part of the DOM the engine made;
+    /// a secondary window's element holds its document's `<body>`.
+    pub fn canon(&self) -> String {
+        match self.wins[0].as_ref() {
+            Some(v) => self.canon_of(0, v.body),
+            None => String::new(),
+        }
+    }
+
+    pub fn canon_of(&self, k: usize, n: NodeId) -> String {
+        let Some(v) = self.wins.get(k).and_then(|w| w.as_ref()) else { return String::new() };
+        let mut out = String::new();
+        let mut text = String::new();
+        let node = v.doc.get_node(n).unwrap();
+        for &c in node.children.iter() {
+            let cn = v.doc.get_node(c).unwrap();
+            match &cn.data {
+                NodeData::Text(t) => text.push_str(&t.content),
+                NodeData::Element(el) => {
+                    out.push_str(&esc(&text));
+                    text.clear();
+                    let tag = el.name.local.to_string();
+                    let mut a: Vec<String> = el.attrs().iter().map(|at| format!("{}=\"{}\"", at.name.local, esc_attr(&at.value))).collect();
+                    a.sort();
+                    let mut open = vec![tag.clone()];
+                    open.extend(a);
+                    let inner = match self.win_of_el.get(&(k, c)) {
+                        Some(&w) if w != 0 => match self.wins.get(w).and_then(|x| x.as_ref()) {
+                            Some(wv) => self.canon_of(w, wv.body),
+                            None => String::new(),
+                        },
+                        _ if VOID.contains(&tag.as_str()) => String::new(),
+                        _ => self.canon_of(k, c),
+                    };
+                    out.push_str(&format!("<{}>{inner}</{tag}>", open.join(" ")));
+                }
+                _ => {}
+            }
+        }
+        out.push_str(&esc(&text));
+        out
+    }
+
+    /// The elements matching a CSS selector in every open window (the main window first),
+    /// each in document order.
+    pub fn query_all(&self, sel: &str) -> Result<Vec<(usize, NodeId)>, String> {
+        let mut out = Vec::new();
+        for (k, w) in self.wins.iter().enumerate() {
+            if let Some(v) = w {
+                out.extend(v.query_all(sel)?.into_iter().map(|n| (k, n)));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The window an element is shown in: its document's, or for a `shp-window`
+    /// element, the window it makes.
+    pub fn window_shown(&self, k: usize, n: NodeId) -> usize {
+        self.win_of_el.get(&(k, n)).copied().unwrap_or(k)
+    }
+}
+
+/// Remove `n` from window `k`'s document; note the windows whose element goes with it.
+fn remove(m: &mut DocumentMutator, n: NodeId, k: usize, listeners: &mut HashMap<NodeId, Vec<Listener>>, win_of_el: &HashMap<(usize, NodeId), usize>, gone: &mut Vec<usize>) {
+    m.remove_and_drop_node_with(n, &mut |d| {
+        listeners.remove(&d);
+        if let Some(&w) = win_of_el.get(&(k, d)) {
+            gone.push(w);
+        }
+    });
+}
+
+/// A `shp-window` element's attributes.
+fn read_attrs(v: &BlitzView, el: NodeId) -> WinAttrs {
+    let Some(e) = v.doc.get_node(el).and_then(|n| n.element_data()) else { return WinAttrs::default() };
+    let num = |name: &str| e.attrs().iter().find(|a| &*a.name.local == name).and_then(|a| a.value.trim().parse::<f64>().ok());
+    let get = |name: &str| e.attrs().iter().find(|a| &*a.name.local == name).map(|a| a.value.clone());
+    let pair = |a: &str, b: &str| match (num(a), num(b)) {
+        (Some(x), Some(y)) => Some((x, y)),
+        _ => None,
+    };
+    WinAttrs {
+        title: get("title"),
+        size: pair("width", "height").or_else(|| parse_pair(get("size").as_deref())),
+        min: pair("min-width", "min-height"),
+        max: pair("max-width", "max-height"),
+        pos: pair("x", "y"),
+        resizable: get("resizable").is_none_or(|v| v != "false"),
     }
 }
 
@@ -366,8 +726,8 @@ fn range(doc: &BaseDocument, first: NodeId, last: NodeId) -> Vec<NodeId> {
 mod tests {
     use super::*;
 
-    fn view() -> BlitzView {
-        BlitzView::new(HostShell::new(), 400, 300, 1.0, Fonts::Bundled)
+    fn view() -> Blitz {
+        Blitz::new(400, 300, 1.0, Fonts::Bundled)
     }
 
     #[test]
@@ -394,8 +754,8 @@ mod tests {
             Op::Clone { tmpl: 0, base: 1, before: 0 },
         ]);
         assert_eq!(v.canon(), "<style>a&gt;b{color:red}</style><table><tbody><tr><td>a</td></tr></tbody></table>");
-        let s = v.query_all("style").unwrap()[0];
-        assert_eq!(v.text_content(s), "a>b{color:red}");
+        let s = v.main().query_all("style").unwrap()[0];
+        assert_eq!(v.main().text_content(s), "a>b{color:red}");
     }
 
     #[test]
@@ -408,9 +768,50 @@ mod tests {
             Op::Move { first: 2, last: 2, before: 1 },
         ]);
         assert_eq!(v.canon(), "<input checked=\"\" type=\"checkbox\"></input><i>2</i><b>1</b>");
-        let n = v.node_of(0).unwrap();
-        assert_eq!(v.get(n).element_data().unwrap().checkbox_input_checked(), Some(true));
+        let (_, n) = v.node_of(0).unwrap();
+        assert_eq!(v.main().get(n).element_data().unwrap().checkbox_input_checked(), Some(true));
         v.apply_all(&[Op::Bool { h: 0, name: "checked".into(), on: false }]);
-        assert_eq!(v.get(n).element_data().unwrap().checkbox_input_checked(), Some(false));
+        assert_eq!(v.main().get(n).element_data().unwrap().checkbox_input_checked(), Some(false));
+    }
+
+    /// Two windows: the first `shp-window` is the main one (content in place); the second
+    /// gets a document of its own, and the content cloned before its anchor lands there.
+    /// Removing its element closes it; the law's canon puts its body back in place.
+    #[test]
+    fn secondary_window() {
+        let mut v = view();
+        v.apply_all(&[
+            Op::Template {
+                id: 0,
+                html: "<shp-window title=\"Main\"><p>m</p></shp-window><shp-window title=\"Two\" width=\"300\" height=\"200\"><!----></shp-window>".into(),
+                refs: vec![vec![0], vec![1], vec![1, 0]],
+            },
+            Op::Template { id: 1, html: "<b id=\"x\"><!----></b>".into(), refs: vec![vec![0], vec![0, 0]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+            Op::Clone { tmpl: 1, base: 3, before: 2 },
+            Op::Text { h: 4, value: "hi".into() },
+        ]);
+        assert_eq!(v.open(), vec![0, 1]);
+        assert_eq!(v.take_opened(), vec![1]);
+        assert_eq!(v.main().attrs.title.as_deref(), Some("Main"));
+        let two = v.win(1).unwrap();
+        assert_eq!(two.attrs.size, Some((300.0, 200.0)));
+        assert_eq!(two.logical_size(), (300.0, 200.0));
+        assert_eq!(two.query_all("#x").unwrap().len(), 1);
+        assert_eq!(v.main().query_all("#x").unwrap().len(), 0);
+        assert_eq!(
+            v.canon(),
+            "<shp-window title=\"Main\"><p>m</p></shp-window><shp-window height=\"200\" title=\"Two\" width=\"300\"><b id=\"x\">hi</b></shp-window>"
+        );
+        let _ = v.take_changed();
+        v.apply_all(&[Op::Attr { h: 1, name: "title".into(), value: "Deux".into() }]);
+        assert_eq!(v.take_changed(), vec![1]);
+        assert_eq!(v.win(1).unwrap().shell.state().title.as_deref(), Some("Deux"));
+        v.apply_all(&[Op::Remove { first: 1, last: 1 }]);
+        assert_eq!(v.take_closed(), vec![1]);
+        assert_eq!(v.open(), vec![0]);
+        assert!(!v.main_gone);
+        v.apply_all(&[Op::Remove { first: 0, last: 0 }]);
+        assert!(v.main_gone);
     }
 }

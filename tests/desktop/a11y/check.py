@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""Accessibility of the desktop platform (Blitz) over AT-SPI (milestone M6,
+docs/gpu/blitz-design.md 9.2). Reuses the helpers of tests/dvui/a11y/atspi.py.
+
+    check.py BIN_DIR [--dump]
+
+BIN_DIR holds the apps, built against the desktop platform: counter
+(examples/desktop/counter.roc), todos (examples/desktop/todos.roc), widgets
+(examples/widgets/desktop.roc) and windows (examples/desktop/windows.roc). Each app
+runs in a real window on this display (self-closing: `--shp-exit-after`, and killed at
+the end of its check), and the script reads its accessible tree from the AT-SPI bus:
+roles, names, states, values and text, then acts through AT-SPI (Action `click`,
+EditableText `SetTextContents`, Value `SetCurrentValue`) and reads the result.
+
+**Run it through run.sh only**: it must be inside a private D-Bus session
+(`dbus-run-session`, `GSETTINGS_BACKEND=memory`), so turning AT-SPI on
+(org.a11y.Status IsEnabled, which AccessKit waits for) never reaches the user's
+session or settings. It refuses to run otherwise (SHP_PRIVATE_BUS=1).
+
+Exit 0 when every check passes, 1 on a failure, 77 when AT-SPI is not available.
+"""
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "tests", "dvui", "a11y"))
+
+if os.environ.get("SHP_PRIVATE_BUS") != "1":
+    print("[a11y] refusing to run outside a private D-Bus session (use tests/desktop/a11y/run.sh)")
+    sys.exit(2)
+
+try:
+    import atspi as A  # tests/dvui/a11y/atspi.py: walk, states, text_of, value_of, find_app, press, dump
+    from gi.repository import Atspi
+except SystemExit:
+    raise
+except Exception as e:  # noqa: BLE001
+    print(f"[a11y] skip: no python3-gi Atspi ({e})")
+    sys.exit(77)
+
+FAILS = []
+COUNTS = {}
+SHOW = "--dump" in sys.argv
+
+
+def fail(msg):
+    FAILS.append(msg)
+    print(f"[a11y] FAIL: {msg}")
+
+
+def nodes_of(app):
+    return A.walk(app)
+
+
+def find(nodes, role, name=None, contains=None):
+    for _, acc, r, n in nodes:
+        if r == role and (name is None or n == name) and (contains is None or contains in n):
+            return acc
+    return None
+
+
+def need(nodes, role, name, what=None):
+    acc = find(nodes, role, name)
+    if acc is None:
+        fail(f"{what or ''}no {role} named {name!r}")
+    return acc
+
+
+def until(app, test, limit=8.0):
+    """Walk the app's tree until `test(nodes)` is true, at most `limit` s."""
+    deadline = time.time() + limit
+    nodes = []
+    while time.time() < deadline:
+        nodes = nodes_of(app)
+        try:
+            if test(nodes):
+                return nodes, True
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(0.2)
+    return nodes, False
+
+
+def has_state(acc, st):
+    return acc is not None and st in A.states(acc)
+
+
+def doc_text(nodes):
+    for _, acc, r, _ in nodes:
+        if r == "document frame":
+            return A.text_of(acc) or ""
+    return ""
+
+
+class App:
+    def __init__(self, exe, args, log):
+        self.log = open(log, "w")
+        env = dict(os.environ, SHP_QUIET_ASSETS="1")
+        # Self-closing: at most 40 s after the first frame, whatever happens here.
+        self.proc = subprocess.Popen([exe, *args, "--shp-exit-after", "40000"], cwd="/", env=env, stdout=self.log, stderr=subprocess.STDOUT)
+        self.app = A.find_app(self.proc.pid, 15)
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
+        self.log.close()
+
+
+def check_counter(bin_dir, tmp):
+    a = App(os.path.join(bin_dir, "counter"), [], os.path.join(tmp, "counter.log"))
+    try:
+        if a.app is None:
+            return fail("counter: not on the AT-SPI bus in 15 s")
+        nodes, ok = until(a.app, lambda ns: find(ns, "push button", "+") is not None)
+        if SHOW:
+            A.dump(nodes)
+        COUNTS["counter"] = len(nodes)
+        need(nodes, "frame", "Shpadoinkle", "counter: ")
+        plus = need(nodes, "push button", "+", "counter: ")
+        need(nodes, "push button", "-", "counter: ")
+        if plus is not None and not has_state(plus, "focusable"):
+            fail("counter: + is not focusable")
+        if "0" not in doc_text(nodes):
+            fail(f"counter: the document text {doc_text(nodes)!r} has no 0")
+        for _ in range(2):
+            A.press(plus, FAILS, "+")
+            time.sleep(0.15)
+        _, ok = until(a.app, lambda ns: "2" in doc_text(ns))
+        if not ok:
+            fail(f"counter: two presses of + over AT-SPI: document text {doc_text(nodes_of(a.app))!r}, want 2")
+    finally:
+        a.close()
+
+
+def check_todos(bin_dir, tmp):
+    a = App(os.path.join(bin_dir, "todos"), ["milk", "eggs"], os.path.join(tmp, "todos.log"))
+    try:
+        if a.app is None:
+            return fail("todos: not on the AT-SPI bus in 15 s")
+        nodes, _ = until(a.app, lambda ns: find(ns, "check box", "milk") is not None)
+        if SHOW:
+            A.dump(nodes)
+        COUNTS["todos"] = len(nodes)
+        need(nodes, "frame", "Todos (2)", "todos: ")
+        need(nodes, "form", "", "todos: ")
+        entry = need(nodes, "entry", "What needs to be done?", "todos: ")
+        need(nodes, "push button", "Theme", "todos: ")
+        milk = need(nodes, "check box", "milk", "todos: ")
+        need(nodes, "check box", "eggs", "todos: ")
+        remove = need(nodes, "push button", "Remove eggs", "todos: ")
+        if milk is not None:
+            if not has_state(milk, "checkable") or has_state(milk, "checked"):
+                fail(f"todos: check box milk: {sorted(A.states(milk))}, want checkable and not checked")
+            A.press(milk, FAILS, "milk")
+            nodes, ok = until(a.app, lambda ns: has_state(find(ns, "check box", "milk"), "checked") and find(ns, "frame", "Todos (1)") is not None)
+            if not ok:
+                fail("todos: pressing check box milk over AT-SPI: not checked, or the title is not 'Todos (1)'")
+        if entry is not None:
+            try:
+                Atspi.EditableText.set_text_contents(entry, "bread")
+            except Exception as e:  # noqa: BLE001
+                fail(f"todos: entry: no EditableText ({e})")
+            _, ok = until(a.app, lambda ns: A.text_of(find(ns, "entry", "What needs to be done?")) == "bread" or (find(ns, "entry") is not None and "bread" in (A.text_of(find(ns, "entry")) or "")))
+            if not ok:
+                fail(f"todos: entry text after SetTextContents: {A.text_of(find(nodes_of(a.app), 'entry'))!r}, want 'bread'")
+        if remove is not None:
+            A.press(remove, FAILS, "Remove eggs")
+            _, ok = until(a.app, lambda ns: find(ns, "check box", "eggs") is None and find(ns, "frame", "Todos (0)") is not None)
+            if not ok:
+                fail("todos: pressing Remove eggs over AT-SPI did not remove it")
+    finally:
+        a.close()
+
+
+def check_widgets(bin_dir, tmp):
+    a = App(os.path.join(bin_dir, "widgets"), [], os.path.join(tmp, "widgets.log"))
+    try:
+        if a.app is None:
+            return fail("widgets: not on the AT-SPI bus in 15 s")
+        nodes, _ = until(a.app, lambda ns: find(ns, "slider", "Volume") is not None)
+        if SHOW:
+            A.dump(nodes)
+        COUNTS["widgets"] = len(nodes)
+        combo = need(nodes, "combo box", "Pear", "widgets: select: ")
+        if combo is not None and find(nodes, "list box") is not None:
+            fail("widgets: the select's list box is there before it was opened")
+        vol = need(nodes, "slider", "Volume", "widgets: ")
+        if vol is not None:
+            if A.value_of(vol) != 40:
+                fail(f"widgets: slider Volume: value {A.value_of(vol)}, want 40")
+            try:
+                lo, hi = Atspi.Value.get_minimum_value(vol), Atspi.Value.get_maximum_value(vol)
+                if (lo, hi) != (0, 100):
+                    fail(f"widgets: slider Volume: range {lo}..{hi}, want 0..100")
+                Atspi.Value.set_current_value(vol, 55)
+            except Exception as e:  # noqa: BLE001
+                fail(f"widgets: slider Volume: Value interface ({e})")
+            _, ok = until(a.app, lambda ns: A.value_of(find(ns, "slider", "Volume")) == 55 and "volume 55" in doc_text(ns))
+            if not ok:
+                fail(f"widgets: SetCurrentValue 55 on Volume: value {A.value_of(find(nodes_of(a.app), 'slider', 'Volume'))}")
+        need(nodes, "slider", "Hue", "widgets: ")
+        need(nodes, "entry", "Hex colour", "widgets: ")
+        need(nodes, "push button", "File", "widgets: menu: ")
+        tree = need(nodes, "tree", "Files", "widgets: ")
+        src = need(nodes, "tree item", "src", "widgets: ")
+        if tree is not None and not has_state(tree, "focusable"):
+            fail("widgets: tree Files is not focusable")
+        # (accesskit_unix 0.24 reports no expanded/expandable state and no sort direction:
+        # aria-expanded and aria-sort are in the AccessKit tree, not on AT-SPI.)
+        if src is not None and not has_state(src, "selectable"):
+            fail(f"widgets: tree item src: {sorted(A.states(src))}, want selectable")
+        need(nodes, "table", None, "widgets: ")
+        need(nodes, "column header", "Name", "widgets: ")
+        need(nodes, "table cell", "Ada 0", "widgets: ")
+        sep = need(nodes, "separator", "Resize Name", "widgets: ")
+        if sep is not None and A.value_of(sep) != 180:
+            fail(f"widgets: separator Resize Name: value {A.value_of(sep)}, want 180 (aria-valuenow)")
+        # Sorting by City over AT-SPI: the first row's city becomes Baku.
+        city = find(nodes, "push button", "City")
+        if city is not None:
+            A.press(city, FAILS, "City")
+
+            def first_city(ns):
+                cells = [n for _, _, r, n in ns if r == "table cell"]
+                return cells[2] if len(cells) >= 3 else None
+            _, ok = until(a.app, lambda ns: first_city(ns) == "Baku")
+            if not ok:
+                fail(f"widgets: pressing column header City did not sort (first city {first_city(nodes_of(a.app))!r})")
+        # The select: press opens the listbox, its options are there, the chosen one selected.
+        if combo is not None:
+            A.press(combo, FAILS, "select")
+            nodes, ok = until(a.app, lambda ns: find(ns, "list box") is not None)
+            if not ok:
+                fail("widgets: pressing the select over AT-SPI did not open its list box")
+            pear = find(nodes, "list item", "Pear") or find(nodes, "option", "Pear")
+            apple = find(nodes, "list item", "Apple") or find(nodes, "option", "Apple")
+            if pear is None or apple is None:
+                roles = sorted({r for _, _, r, _ in nodes})
+                fail(f"widgets: the list box has no options Pear and Apple (roles: {roles})")
+            else:
+                if not has_state(pear, "selected"):
+                    fail(f"widgets: option Pear: {sorted(A.states(pear))}, want selected")
+                A.press(apple, FAILS, "Apple")
+                _, ok = until(a.app, lambda ns: find(ns, "combo box", "Apple") is not None and find(ns, "list box") is None)
+                if not ok:
+                    fail("widgets: pressing option Apple over AT-SPI did not choose it")
+        # The dialog: modal.
+        rename = find(nodes_of(a.app), "push button", "Rename…")
+        if rename is None:
+            fail("widgets: no push button Rename…")
+        else:
+            A.press(rename, FAILS, "Rename…")
+            nodes, ok = until(a.app, lambda ns: find(ns, "dialog") is not None)
+            dlg = find(nodes, "dialog")
+            if not ok or dlg is None:
+                fail("widgets: pressing Rename… over AT-SPI opened no dialog")
+            elif not has_state(dlg, "modal"):
+                fail(f"widgets: dialog {dlg.get_name()!r}: {sorted(A.states(dlg))}, want modal")
+    finally:
+        a.close()
+
+
+def check_windows(bin_dir, tmp):
+    a = App(os.path.join(bin_dir, "windows"), ["prefs", "bare"], os.path.join(tmp, "windows.log"))
+    try:
+        if a.app is None:
+            return fail("windows: not on the AT-SPI bus in 15 s")
+        nodes, ok = until(a.app, lambda ns: len([1 for d, _, r, _ in ns if r == "frame" and d == 1]) == 3 and find(ns, "push button", "Done") is not None)
+        if SHOW:
+            A.dump(nodes)
+        COUNTS["windows"] = len(nodes)
+        frames = sorted(n for d, _, r, n in nodes if r == "frame" and d == 1)
+        if frames != ["Bare", "Preferences", "Windows (prefs open)"]:
+            fail(f"windows: frames {frames}, want Bare, Preferences, Windows (prefs open)")
+        done = need(nodes, "push button", "Done", "windows: ")
+        need(nodes, "entry", None, "windows: ")
+        if done is not None:
+            A.press(done, FAILS, "Done")
+            _, ok = until(a.app, lambda ns: find(ns, "frame", "Preferences") is None and find(ns, "frame", "Windows") is not None)
+            if not ok:
+                fail(f"windows: Done over AT-SPI did not close Preferences (frames {sorted(n for d, _, r, n in nodes_of(a.app) if r == 'frame' and d == 1)})")
+        quit_ = find(nodes_of(a.app), "push button", "Quit")
+        if quit_ is None:
+            fail("windows: no push button Quit")
+        else:
+            A.press(quit_, FAILS, "Quit")
+            try:
+                code = a.proc.wait(timeout=10)
+                if code != 0:
+                    fail(f"windows: Quit: exit {code}")
+            except subprocess.TimeoutExpired:
+                fail("windows: Quit over AT-SPI did not end the app (the main window unmounted)")
+    finally:
+        a.close()
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 2
+    bin_dir = sys.argv[1]
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        print("[a11y] skip: no display")
+        return 77
+    if A.is_enabled() is None:
+        print("[a11y] skip: no AT-SPI bus (org.a11y.Bus)")
+        return 77
+    A.set_enabled(True)  # the private session's bus only (run.sh)
+    # The private session's a11y bus, for libatspi here and AccessKit in the apps (both
+    # read AT_SPI_BUS_ADDRESS first; libatspi would otherwise try the X root window's
+    # AT_SPI_BUS property, which names the user's bus).
+    r = A.gdbus("--method", "org.a11y.Bus.GetAddress")
+    addr = r.stdout.strip().strip("(),").strip("'") if r.returncode == 0 else ""
+    if not addr:
+        print("[a11y] skip: the private a11y bus has no address")
+        return 77
+    os.environ["AT_SPI_BUS_ADDRESS"] = addr
+    Atspi.init()
+    tmp = os.path.join(os.environ.get("TMPDIR", "/nonexistent"), "a11y-desktop")
+    os.makedirs(tmp, exist_ok=True)
+    for check in (check_counter, check_todos, check_widgets, check_windows):
+        check(bin_dir, tmp)
+    if FAILS:
+        print(f"[a11y] {len(FAILS)} failure(s); app logs in {tmp}")
+        return 1
+    print(
+        "[a11y] AT-SPI: "
+        + ", ".join(f"{k} {v} nodes" for k, v in COUNTS.items())
+        + "; roles, names, states (focusable, checkable/checked, selectable/selected, modal, editable), values (slider, separator),"
+        " text; click on buttons, check box, column header, combobox, option; SetTextContents on an entry;"
+        " SetCurrentValue on a slider; three windows as frames, one closed and the app quit over AT-SPI"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

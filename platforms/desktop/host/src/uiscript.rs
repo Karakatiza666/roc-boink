@@ -51,7 +51,19 @@
 //! expect clipboard "t" | running N | conns N   the task layer's (M4); `clipboard "t"`
 //!                            sets the in-memory clipboard Ctrl+V pastes from
 //! expect pixels FILE [TOL] [PERMILLE]   the pixel golden FILE (PNG; goldens.rs)
+//! close [SEL]                the window manager's close of the window SEL shows (a
+//!                            `shp-window` element names its window; default: the main
+//!                            one): its `on_close` runs; without one the main window ends
+//!                            the app (`exit` line) and another window stays (M6)
+//! expect windows N           N windows are open (M6)
+//! expect title SEL "t"       the title of the window SEL shows (M6)
+//! expect winsize SEL W H     the size of the window SEL shows (logical px) (M6)
 //! ```
+//!
+//! Several windows (M6): each has its own document. A selector is looked up in every
+//! open window, the main one first; the window of the element found becomes the current
+//! one, and the steps without a selector (`key`, `paste`, `ime`, `size`, `scheme`,
+//! `screenshot`, `dump rects`, `expect rects|pixels|focus|nofocus|ime`) go to it.
 //!
 //! SEL is a CSS selector (Blitz's `query_selector_all`). Output: `> LINE` per step, an
 //! indented line per event the engine got (`event "data" (K ops)`), `FAIL ...` lines, and
@@ -90,10 +102,30 @@ struct Run {
     dir: std::path::PathBuf,
     /// `SHP_BLESS=1`: write goldens instead of comparing.
     bless: bool,
+    /// The main window's element was unmounted (reported once).
+    main_gone: bool,
 }
 
+/// The current window (the window of the last element a selector found).
+static CUR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn cur() -> usize {
+    CUR.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn set_cur(k: usize) {
+    CUR.store(k, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The current window's document (the main one when the current window has closed).
 fn b() -> &'static mut BlitzView {
-    ui::blitz()
+    match ui::win(cur()) {
+        Some(v) => v,
+        None => {
+            set_cur(0);
+            ui::blitz()
+        }
+    }
 }
 
 fn coords(b: &BlitzView, x: f32, y: f32) -> PointerCoords {
@@ -173,8 +205,9 @@ impl Run {
     fn send(&mut self, events: Vec<UiEvent>) {
         for ev in events {
             b().resolve();
-            let pending: Vec<Pending> = ui::deliver(ev);
-            ui::run(pending, &mut self.log);
+            let k = cur();
+            let pending: Vec<Pending> = ui::deliver(k, ev);
+            ui::run(k, pending, &mut self.log);
         }
         self.settle();
     }
@@ -185,6 +218,7 @@ impl Run {
         for l in std::mem::take(&mut self.log) {
             self.say(&l);
         }
+        self.note_windows();
         if let Some(m) = tasks::take_failure() {
             self.fail(&format!("tasks: {m}"));
         }
@@ -217,8 +251,8 @@ impl Run {
             };
             let t0 = Instant::now();
             for e in [UiEvent::PointerMove(pointer(bv, x, y, MouseEventButtons::empty())), UiEvent::Wheel(ev)] {
-                let pending: Vec<Pending> = ui::deliver(e);
-                ui::run(pending, &mut self.log);
+                let pending: Vec<Pending> = ui::deliver(cur(), e);
+                ui::run(cur(), pending, &mut self.log);
             }
             tasks::after_event();
             view::flush();
@@ -244,13 +278,56 @@ impl Run {
         self.settle();
     }
 
-    /// The `nth` element matching `sel`.
+    /// The `nth` element matching `sel` in any window; its window becomes the current one.
     fn find(&mut self, sel: &str, nth: usize) -> Result<NodeId, String> {
         view::flush();
-        match b().query_all(sel) {
-            Ok(list) if nth < list.len() => Ok(list[nth]),
+        match ui::all().query_all(sel) {
+            Ok(list) if nth < list.len() => {
+                set_cur(list[nth].0);
+                Ok(list[nth].1)
+            }
             Ok(list) => Err(format!("{} match(es) for {sel}, wanted @{nth}", list.len())),
             Err(e) => Err(e),
+        }
+    }
+
+    /// The window that the element `sel` matches shows (a `shp-window` element: its window).
+    fn find_window(&mut self, sel: &str, nth: usize) -> Result<usize, String> {
+        let n = self.find(sel, nth)?;
+        Ok(ui::all().window_shown(cur(), n))
+    }
+
+    /// The windows opened and closed since the last call, as output lines.
+    fn note_windows(&mut self) {
+        let all = ui::all();
+        let opened = all.take_opened();
+        for k in all.take_closed() {
+            self.say(&format!("  window {k} closed"));
+        }
+        // A secondary window's document takes the size its element asks for (the main
+        // window's size is the script's `size`); in a window the OS resize does it.
+        for k in all.take_changed() {
+            if k == 0 {
+                continue;
+            }
+            if let Some(v) = all.win(k) {
+                if let Some((w, h)) = v.attrs.size {
+                    if v.logical_size() != (w, h) {
+                        let s = v.doc.viewport().scale();
+                        v.set_viewport((w * s as f64) as u32, (h * s as f64) as u32, s);
+                    }
+                }
+            }
+        }
+        for k in opened {
+            let Some(v) = all.win(k) else { continue };
+            let (w, h) = v.logical_size();
+            let t = v.attrs.title.clone().unwrap_or_default();
+            self.say(&format!("  window {k} opened {t:?} {w}x{h}"));
+        }
+        if all.main_gone && !self.main_gone {
+            self.main_gone = true;
+            self.say("  the main window's element is gone (a window would exit)");
         }
     }
 
@@ -330,7 +407,7 @@ impl Run {
     fn pump(&mut self, until: Instant) -> bool {
         let now = Instant::now();
         let due = ui::due_timers(now);
-        ui::run(due, &mut self.log);
+        ui::run(0, due, &mut self.log);
         tasks::real_turn(0);
         view::flush();
         if now >= until {
@@ -350,13 +427,31 @@ impl Run {
         let cmd = w[0].as_str();
         match (cmd, w.len()) {
             ("args", 2) => {}
+            ("close", 1) | ("close", 2) => {
+                let k = if w.len() == 2 {
+                    match self.find_window(&w[1], t.nth) {
+                        Ok(k) => k,
+                        Err(e) => return self.fail(&e),
+                    }
+                } else {
+                    0
+                };
+                match ui::close_request(k) {
+                    ui::Close::Handler(p) => {
+                        ui::run(k, p, &mut self.log);
+                        self.settle();
+                    }
+                    ui::Close::Exit => self.say("  exit (the main window closed)"),
+                    ui::Close::Stays => self.say(&format!("  window {k} stays (no on_close)")),
+                }
+            }
             ("size" | "resize", 3) | ("size" | "resize", 4) => {
                 let (Ok(x), Ok(y)) = (w[1].parse::<f32>(), w[2].parse::<f32>()) else { return self.fail("usage: size W H [SCALE]") };
                 let s = w.get(3).and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0);
                 b().set_viewport((x * s) as u32, (y * s) as u32, s);
                 // As the window does on a resize: the `window` subscriptions to `resize`.
-                let p = ui::window_event("resize", "");
-                ui::run(p, &mut self.log);
+                let p = ui::window_event(cur(), "resize", "");
+                ui::run(cur(), p, &mut self.log);
                 self.settle();
             }
             ("click", 2) | ("dblclick", 2) => {
@@ -545,8 +640,16 @@ impl Run {
         }
     }
 
-    /// An expectation (the words after `expect`); Err: what is wrong.
+    /// An expectation (the words after `expect`); Err: what is wrong. It leaves the
+    /// current window as it was (only the steps that act choose it).
     fn check(&mut self, w: &[String], nth: usize) -> Result<(), String> {
+        let saved = cur();
+        let r = self.check_in(w, nth);
+        set_cur(saved);
+        r
+    }
+
+    fn check_in(&mut self, w: &[String], nth: usize) -> Result<(), String> {
         let near = |a: f64, b: f64| (a - b).abs() <= 0.5;
         match (w[0].as_str(), w.len()) {
             ("text", 3) => {
@@ -558,8 +661,9 @@ impl Run {
             }
             ("texts", _) if w.len() >= 2 => {
                 view::flush();
-                let list = b().query_all(&w[1])?;
-                let got: Vec<String> = list.iter().map(|&n| b().text_content(n)).collect();
+                let all = ui::all();
+                let list = all.query_all(&w[1])?;
+                let got: Vec<String> = list.iter().map(|&(k, n)| all.win(k).unwrap().text_content(n)).collect();
                 if got != w[2..] {
                     return Err(format!("texts of {}: {got:?}, expected {:?}", w[1], &w[2..]));
                 }
@@ -593,7 +697,7 @@ impl Run {
             }
             ("count", 3) => {
                 view::flush();
-                let got = b().query_all(&w[1]).map(|l| l.len()).unwrap_or(usize::MAX);
+                let got = ui::all().query_all(&w[1]).map(|l| l.len()).unwrap_or(usize::MAX);
                 if w[2].parse::<usize>().ok() != Some(got) {
                     return Err(format!("count of {}: {got}, expected {}", w[1], w[2]));
                 }
@@ -642,7 +746,7 @@ impl Run {
             }
             ("dom", 2) => {
                 view::flush();
-                let got = b().canon();
+                let got = ui::all().canon();
                 if got != w[1] {
                     return Err(format!("dom: {got:?}, expected {:?}", w[1]));
                 }
@@ -652,8 +756,29 @@ impl Run {
                     return Err(format!("render law: the DOM is {got:?}, the static render is {want:?}"));
                 }
             }
+            ("windows", 2) => {
+                view::flush();
+                let got = ui::all().open().len() - usize::from(self.main_gone);
+                if w[1].parse::<usize>().ok() != Some(got) {
+                    return Err(format!("{got} window(s) open, expected {}", w[1]));
+                }
+            }
+            ("title", 3) => {
+                let k = self.find_window(&w[1], nth)?;
+                let got = ui::win(k).and_then(|v| v.shell.state().title);
+                if got.as_deref() != Some(w[2].as_str()) {
+                    return Err(format!("title of the window of {}: {got:?}, expected {:?}", w[1], w[2]));
+                }
+            }
+            ("winsize", 4) => {
+                let k = self.find_window(&w[1], nth)?;
+                let got = ui::win(k).map(|v| v.logical_size()).unwrap_or_default();
+                if (w[2].parse::<f64>().ok(), w[3].parse::<f64>().ok()) != (Some(got.0), Some(got.1)) {
+                    return Err(format!("size of the window of {}: {}x{}, expected {}x{}", w[1], got.0, got.1, w[2], w[3]));
+                }
+            }
             ("title", 2) => {
-                let got = b().shell.state().title;
+                let got = ui::blitz().shell.state().title;
                 if got.as_deref() != Some(w[1].as_str()) {
                     return Err(format!("title: {got:?}, expected {:?}", w[1]));
                 }
@@ -801,7 +926,7 @@ pub fn run(path: &str, check: bool) -> i32 {
     tasks::enable_real_with(crate::completion::Waker::headless());
     let dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let bless = std::env::var_os("SHP_BLESS").is_some_and(|v| v == "1");
-    let mut r = Run { failures: 0, out: String::new(), log: Vec::new(), dir, bless };
+    let mut r = Run { failures: 0, out: String::new(), log: Vec::new(), dir, bless, main_gone: false };
     r.say("> start");
     r.settle();
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
@@ -832,9 +957,14 @@ pub fn run(path: &str, check: bool) -> i32 {
     let blocks = engine::live_blocks();
     engine::unmount();
     view::flush();
-    let left = b().canon();
+    let left = ui::all().canon();
     if !left.is_empty() {
         r.say(&format!("FAIL nodes left in <body> after unmount: {left:?}"));
+        failures += 1;
+    }
+    let open = ui::all().open();
+    if open.len() > 1 {
+        r.say(&format!("FAIL windows open after unmount: {open:?}"));
         failures += 1;
     }
     view::v().blitz = None;

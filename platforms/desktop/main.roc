@@ -11,7 +11,7 @@ platform ""
 		[Model : model] for init! : Str, Ctx(Model) => Model,
 		view : View(Model)
 	}
-	exposes [Args, Clipboard, Desktop, File, Process, Task, Timer, WebSocket]
+	exposes [Args, Clipboard, Desktop, File, Process, Task, Timer, WebSocket, Window]
 	packages {
 		# The core package (layer 2). Apps add this same path (or the same URL
 		# in a release), so the app, `packages/html` and the platform see one
@@ -51,10 +51,13 @@ platform ""
 	}
 	targets: {
 		inputs_dir: "targets/",
-		# The host (`libhost.a`: the Rust host with the Zig engine bundled) and
-		# the glibc start files; made by `scripts/desktop.sh host`.
+		# The host (`libhost.a`: the Rust host with the Zig engine bundled) and a
+		# hermetic C runtime: Zig's PIE start file, glibc 2.31 stub libraries and
+		# LLVM's libunwind (made by `scripts/desktop.sh host`, shipped prebuilt by
+		# `scripts/package-desktop.sh`). The executable runs on any x86_64 Linux
+		# with glibc 2.31 or newer.
 		x64glibc: {
-			inputs: ["Scrt1.o", "crti.o", "libhost.a", app, "crtn.o", "libc.so"],
+			inputs: ["Scrt1.o", "libhost.a", app, "libunwind.a", "libc_nonshared.a", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", "libld.so.2", "libc.so.6"],
 			output: Exe,
 		},
 	}
@@ -74,6 +77,7 @@ import Process
 import Task
 import Timer
 import WebSocket
+import Window
 
 init_for_host! : Str => Box(Model)
 init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))

@@ -424,6 +424,11 @@ the new document's `<body>`. Every block cloned before that anchor lands in that
 outside any `shp-window` goes to the main window (the first `shp-window`, else a default window).
 `close` on a `shp-window` dispatches its `on_close` handler; with none, closing the main window
 exits (R17). On the web, `shp-window` is an unknown element rendered in place.
+**Built in M6 (12, M6):** as above, with one handle table `(window, NodeId)` for all documents;
+unmounting a window closes it, unmounting the main window's `shp-window` ends the app; a
+secondary window without `on_close` stays open; the window attributes (title, size, limits,
+position, resizable) are live; `Window.close!`/`set_title!` were not needed (attributes and
+unmounting do it).
 
 ### 5.4 Idle and IME
 
@@ -612,6 +617,7 @@ window's bounds (OS-level popup windows) are out of scope for v1.
   first-frame and idle checks (`idle 3000 60`).
 - **Accessibility**: `tests/dvui/a11y/atspi.py` reused against the real window over AT-SPI (needs a
   session bus and `at-spi2-registryd`), checking roles and names from Blitz's AccessKit tree.
+  **M6:** `tests/desktop/a11y` (its helpers imported from `atspi.py`), in a private D-Bus session.
 - **IME**: manual check list (fcitx5, ibus) per release.
 
 ### 9.3 Porting the existing intents
@@ -653,7 +659,7 @@ Each ends with CI green (Linux first). Risky items first.
 | **M3** | **Headless test harness.** Rect/pixel goldens, script driver, Blitz patches for `submit`/`change`/placeholder as PRs | 20+ desktop scripts from `tests/dvui/typing` and `window` intents pass headless in CI |
 | **M4** | **IO.** HTTP(S) (ureq + rustls), WebSockets (tungstenite), files, processes, stdio, clipboard, dialogs | `tests/dvui/real` and `net` intents pass (local test servers); roc-websocket conformance passes |
 | **M5** | **Lists and components.** `each_window` culling in the engine (web too), `packages/ui` components (menu, dialog, select, tooltip, table, tree) | 100k-row list scrolls with resolve < 2 ms; component scripts pass on desktop and in the web e2e suite |
-| **M6** | **Multi-window, a11y, packaging.** More `shp-window`s, AccessKit adapter, AT-SPI test, release bundle with prebuilt `libhost.a`, bundled font, size profile | `atspi.py` checks pass; a fresh machine runs a released app with only libc; binary size and first-frame numbers recorded |
+| **M6** | **Multi-window, a11y, packaging.** (done, 12 M6) More `shp-window`s, AccessKit adapter, AT-SPI test, release bundle with prebuilt `libhost.a`, bundled font, size profile | `atspi.py` checks pass; a fresh machine runs a released app with only libc; binary size and first-frame numbers recorded |
 | **M7** | **macOS, then Windows.** CI runners per OS, engine via Zig per target, fibers on AArch64/Windows | the M3 headless suite passes on each OS; the window smoke test runs on each |
 
 ---
@@ -1023,6 +1029,117 @@ harness lines `bench wheel SEL DY N`, `pointer SEL FX FY`, `drag SEL FX FY TX TY
   `aria-expanded`/`aria-level`, `table`/`row`/`columnheader` + `aria-sort`); Blitz's AccessKit
   mapping (`accessibility.rs`) should be checked for these roles and for `aria-activedescendant`
   with the AT-SPI script (`tests/dvui/a11y/atspi.py`), the spacers are `aria-hidden`.
+
+### M6 (2026-11-21)
+
+What exists: several windows (`host/src/blitzview.rs`: `Blitz`, one document per window and one
+handle table; `window.rs`: one OS window, renderer and AccessKit adapter per document; `ui.rs`:
+events, subscriptions and focus per window, `close_request`), the `Window` module
+(`platforms/desktop/Window.roc`, exposed by `main.roc`), accessibility (`host/src/a11y.rs`,
+Blitz patches 0010 to 0014), the harness lines `close [SEL]`, `expect windows N`, `expect title
+SEL "t"`, `expect winsize SEL W H`, `examples/desktop/windows.roc` with
+`tests/desktop/m6/windows.txt`, `tests/desktop/a11y/` (`check.py`, `run.sh`), the release SDK
+`scripts/package-desktop.sh` (`sdk`, `smoke`, `sizes`), the `dist` profile, a hermetic C runtime
+(`scripts/desktop.sh crt_files`), `scripts/desktop.sh windows|a11y`, and the CI steps
+`desktop-windows`, `desktop-a11y`, `desktop-release-smoke`.
+
+- **Windows.** A handle is `(window, NodeId)`; an op goes to the document of the handle it
+  names (CLONE/MOVE: `before`; the end of the root is the main `<body>`), in runs of one
+  `mutate()` per document. The first `shp-window` cloned into the main document is the main
+  window (content stays in place); every other one gets a document, its slot anchor moves to
+  that document's `<body>` (the run ends after such a clone, so the content cloned next lands
+  there), and its element stays where the view put it as the attribute holder. Removing an
+  element closes its window and the windows inside it; the main window's element gone ends the
+  app (exit 0); the window manager's close runs `on_close`, else ends the app (main) or does
+  nothing (others, with one warning; DVUI's behaviour). Attributes are live: `title`, `size` or
+  `width`/`height`, `min-width`/`min-height`, `max-width`/`max-height`, `x`/`y` (ignored by
+  Wayland compositors), `resizable`. The render law puts each window's `<body>` in place of its
+  element's content, so `View.render` and the text DOM are unchanged. **The engine and the
+  shared packages needed no change.** Each window is a document of its own, so a window's
+  stylesheets go inside its content (CSS outside it does not reach it; on the web the one page
+  has them all).
+- **Events per window.** winit's `WindowId` picks the document; pointer state is per window;
+  the `key` and `window` subscriptions of a block fire for events of the window its first node
+  is in (Ctrl+S in a child window runs the child's shortcut, DVUI batch 3B).
+- **Focus with several windows (decision).** `Ctx.focus!(selector)` looks in the window whose
+  event runs first, then in the others (the main one first); a match in another window gets the
+  focus there and that OS window is raised (`focus_window`). `Window.focus!(selector)` (call
+  kind 57) raises the window showing the first match (a `shp-window` id names its window). No
+  shared-file change: the selector stays a selector.
+- **Accessibility.** One `accesskit_xplat` adapter per OS window, made before the window is
+  shown (macOS/Windows need that), dormant until an assistive technology asks; the tree is sent
+  after each frame. The host names the window node by its title, adds Click to every node with a
+  `click` handler and SetValue to text fields, and runs action requests in the turn: Click (a
+  `click` at the node, default action included), Focus, Increment/Decrement (arrow keys),
+  SetValue text (value + `input`), SetValue number (arrow keys until `aria-valuenow` is the
+  value). Patches: 0010 ARIA states and roles (`aria-checked`/`-pressed`, `aria-value*`,
+  `aria-sort`, `aria-modal`, `aria-activedescendant`; `table`, `cell`, `switch`, `searchbox`,
+  `separator`), 0011 native state, actions and bounds, 0012 accessible names (accesskit_consumer
+  names a node from labelled-by nodes only when they are Labels, so Blitz's text-run labels left
+  every button unnamed), 0013 character lengths of text runs (without them any screen reader's
+  first GetText **panicked the app**), 0014 a text run for a text field's editor text (Text and
+  EditableText on AT-SPI). `cargo test -p blitz-dom` (without system fonts: 130 pass, the same 2
+  fail at 0009 as at 0014, they need system fonts). `packages/ui`'s select is named by its
+  chosen label (`aria-label`), the todos example's checkboxes and remove buttons by their todo.
+- **AT-SPI check** (`tests/desktop/a11y/run.sh`): counter, todos (`todos milk eggs`), widgets,
+  windows in real windows; 158 nodes; roles, names, states (focusable, checkable/checked,
+  selectable/selected, modal, editable), values (slider, separator, min/max), text; presses
+  (buttons, check box, column header sorts, combobox opens, option chooses, dialog opens modal),
+  SetTextContents on an entry, SetCurrentValue on a slider; three windows as three frames, one
+  closed and the app quit over AT-SPI. **It runs in a private D-Bus session with
+  `GSETTINGS_BACKEND=memory`**: turning AT-SPI on (`org.a11y.Status IsEnabled`) through the
+  user's bus is a session-wide setting change, and the a11y bus launcher stores it in GSettings
+  (dconf) even on a private bus; `run.sh` fails if the user's dconf file changed.
+- **Packaging.** `scripts/package-desktop.sh sdk` builds the host with the `dist` profile
+  (opt-level "s", fat LTO, one codegen unit, opt-level 3 for fearless_simd, vello, vello_cpu,
+  taffy, harfrust, skrifa, parley, shp-sched; source paths remapped), strips the archive's debug
+  info, and lays the SDK out as the repository (`platforms/desktop` with `targets/x64glibc`,
+  `packages/core|html|ui`, `examples/desktop`, `examples/widgets`), so headers need no
+  rewriting. The C runtime is now hermetic for development and release alike: Zig's `Scrt1.o`
+  and glibc 2.31 stubs (`libc.so.6`, `libm.so.6`, `libpthread.so.0`, `libdl.so.2`, `librt.so.1`,
+  `libld.so.2`, `libc_nonshared.a`) and LLVM's `libunwind.a` (no `libgcc_s`, no crti/crtn, no
+  file from the build machine's C library). Executables need libc, libm, libpthread, libdl,
+  librt only; the newest glibc symbol they use is 2.30. `smoke` unpacks the archive and builds
+  counter, todos and windows with `PATH` holding `roc` only, runs the counter's M0 script and
+  todos' harness script against their expected output, checks NEEDED, debug info and
+  build-machine paths, and opens the windows example with a display.
+- **Sizes** (x86_64, Blitz 6636442 with 14 patches):
+
+  | | `libhost.a` | counter | counter, stripped |
+  |---|---|---|---|
+  | M5 (release profile, no AccessKit) | 180.1 MB | 39 MB | – |
+  | M6 release profile (AccessKit, accesskit_unix + zbus) | 205.2 MB | 47.6 MB | 29.7 MB |
+  | M6 `dist` profile | 61.2 MB | 27.9 MB | 19.4 MB |
+  | M6 `dist`, archive debug info stripped (the SDK) | 53.7 MB | 23 MB | 19 MB |
+
+  The SDK archive is 13 MB (gzip). The `dist` build takes about 3.5 min and 2.5 GB.
+  `opt-level = "z"` gives nothing over "s" (61.7 MB archive). Feature trimming measured, not
+  done: wgpu builds only Vulkan and GL on Linux (dx12/metal/webgpu are cfg'd out; GL is the
+  fallback the design keeps); the image codecs (png, jpeg, gif, webp: about 0.25 MB) and resvg
+  (tiny-skia, usvg: about 0.6 MB) come from `anyrender_svg`'s default features through
+  `blitz-paint`'s `svg`, and woff2 (brotli, 0.17 MB) from `blitz-dom`'s `woff`: trimming them
+  needs patches to Blitz's manifests for about 5% of the stripped binary. The largest parts are
+  Stylo (1.9 MB of code), core/alloc/std, naga (0.8 MB), wgpu, harfrust, AccessKit + zbus
+  (0.85 MB), winit's Wayland and X11 backends.
+- **Deviations.** (1) No `Window.close!`/`set_title!`: unmounting closes, `title_of` sets the
+  title (the model owns window state; DVUI did the same). (2) Each OS window has its own
+  `VelloWindowRenderer`, so its own wgpu device: three windows took 880 ms to the first frame on
+  Wayland (330 ms on X11) against 125 ms for one; a shared device is the fix (anyrender_vello
+  has none yet). (3) accesskit_unix 0.24 maps no expanded/expandable state, sort direction or
+  active descendant to AT-SPI: they are in the AccessKit tree (patch 0010), the AT-SPI check
+  cannot see them; only AT-SPI's `click` action is reachable (Increment/Decrement are not AT-SPI
+  actions; SetCurrentValue is used instead). (4) The `aria-hidden` spacers of culled lists still
+  appear on AT-SPI as unknown nodes (AccessKit's hidden flag is not filtered by the adapter).
+  (5) `roc build` does not strip: the SDK README says to `strip` before shipping.
+- **For M7 (macOS, then Windows).** `accesskit_xplat` has macOS and Windows adapters, made
+  before the window is visible as M6 already does; winit's live-resize loops call the turn
+  re-entrantly (5.2), now with several windows. The hermetic C runtime is Linux-only: macOS links
+  with the SDK's `libSystem` (Zig ships the stubs) and Windows needs an MSVC CRT story; `main.roc`
+  needs a target per OS. fibers (`shp-sched`) are x86_64 Linux mmap code: corosensei covers
+  AArch64 and Windows, the guard-page handler does not. The window tests need a per-OS
+  equivalent of AT-SPI (macOS NSAccessibility via `osascript`/AX API, Windows UIA) to keep the
+  a11y check. `CloseRequested` on macOS also comes from Cmd+Q (app-level), which should map to
+  the main window's close.
 
 ## 13. Risks
 

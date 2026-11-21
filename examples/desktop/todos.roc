@@ -27,7 +27,12 @@ Todo : { id : Str, title : Str, done : Bool }
 Model : { todos : List(Todo), draft : Str, next_id : U64, dark : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { todos: [], draft: "", next_id: 0, dark: False }
+init! = |args, _ctx| {
+	# Each argument is a todo to start with (`todos milk eggs`; the accessibility check).
+	titles = args.split_on("\n").keep_if(|t| !t.trim().is_empty())
+	todos = titles.map_with_index(|t, i| { id: "t${i.to_str()}", title: t, done: False })
+	{ todos, draft: "", next_id: titles.len(), dark: False }
+}
 
 view : View(Model)
 view =
@@ -87,9 +92,9 @@ item =
 		"div",
 		[class("group flex items-center gap-2 px-2 py-1 rounded hover:bg-primary-weak dark:hover:bg-slate-700"), Html.attr_of("data-id", |t| t.id)],
 		[
-			el("input", [attr("type", "checkbox"), class("accent-primary"), Html.bool_of("checked", |t| t.done), Html.on("change", |v, t| { ..t, done: v == "true" })], []),
+			el("input", [attr("type", "checkbox"), class("accent-primary"), Html.attr_of("aria-label", |t| t.title), Html.bool_of("checked", |t| t.done), Html.on("change", |v, t| { ..t, done: v == "true" })], []),
 			el("span", [Html.class_of(|t| if (t.done) "flex-1 line-through text-muted" else "flex-1 text-text")], [text_of(|t| t.title)]),
-			el("button", [attr("type", "button"), class("remove px-2 rounded text-danger opacity-0 group-hover:opacity-100 hover:bg-danger/10"), Html.on_click_remove({})], [text("x")]),
+			el("button", [attr("type", "button"), class("remove px-2 rounded text-danger opacity-0 group-hover:opacity-100 hover:bg-danger/10"), Html.attr_of("aria-label", |t| "Remove ${t.title}"), Html.on_click_remove({})], [text("x")]),
 		],
 	)
 

@@ -1,22 +1,33 @@
-//! The window (docs/gpu/blitz-design.md 5): winit 0.31 with our own `ApplicationHandler`
-//! (no `blitz-shell`), Vello on wgpu, the main window's Blitz document from `ui`.
+//! The windows (docs/gpu/blitz-design.md 5): winit 0.31 with our own `ApplicationHandler`
+//! (no `blitz-shell`), Vello on wgpu, one OS window per window document of `ui` (the
+//! main one, and one per secondary `shp-window`, milestone M6).
 //!
 //! One loop turn (5.2):
 //!
 //! - `window_event`: convert the winit event to a Blitz `UiEvent` (the converters are
-//!   blitz-shell's, which are `pub(crate)` there), run the `EventDriver` with the router,
-//!   which records; resize, scale, theme, close, focus.
-//! - `proxy_wake_up`: nothing (an IO completion; the turn drains the queue).
+//!   blitz-shell's, which are `pub(crate)` there) and run the `EventDriver` of the
+//!   window's document with the router, which records; resize, scale, theme, close, focus.
+//! - `proxy_wake_up`: nothing (an IO completion or an AccessKit request; the turn drains
+//!   the queues).
 //! - `about_to_wait`: the turn: dispatch the recorded events (Roc handlers on the main
-//!   stack), the due `every` timers, the task writes, one scheduler turn
-//!   (`tasks::real_turn`: completions, timers, fibers under the 8 ms budget), apply the ops;
-//!   `request_redraw` only when ops were applied or Blitz asked for it; then
-//!   `ControlFlow::Poll` while tasks are runnable, `WaitUntil` the next timer, else `Wait`.
-//! - `RedrawRequested`: resolve and paint; no Roc.
+//!   stack), the due `every` timers, AccessKit actions, the task writes, one scheduler
+//!   turn (`tasks::real_turn`: completions, timers, fibers under the 8 ms budget), apply
+//!   the ops; then open the windows the view mounted, close the ones it unmounted, apply
+//!   changed window attributes (title, size, limits, position, resizable), raise the ones
+//!   a focus move went to; `request_redraw` only where ops were applied or Blitz asked
+//!   for it; then `ControlFlow::Poll` while tasks are runnable, `WaitUntil` the next
+//!   timer, else `Wait`.
+//! - `RedrawRequested`: resolve and paint that window; send its AccessKit tree; no Roc.
+//!
+//! Closing: the window manager's close runs the window's `on_close` (`ui::close_request`);
+//! without one, the main window ends the app and another window stays. Unmounting a
+//! window closes it; unmounting the main window's `shp-window` ends the app (exit 0).
 //!
 //! Idle is zero CPU: no turn and no frame without input, a timer or a completion.
-//! Client-side decorations on Wayland come from winit (`wayland-csd-adwaita`).
+//! Client-side decorations on Wayland come from winit (`wayland-csd-adwaita`), per window.
 
+use crate::a11y::{self, A11y};
+use crate::blitzview::{DEFAULT_CHILD_SIZE, WinAttrs};
 use crate::completion::Waker;
 use crate::engine;
 use crate::roc;
@@ -32,10 +43,11 @@ use blitz_traits::events::{
 };
 use blitz_traits::shell::ColorScheme;
 use keyboard_types::{Code, Key, Modifiers, NamedKey};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, Size};
 use winit::event::{ButtonSource, ElementState, Ime, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as WinitKey, ModifiersState, PhysicalKey};
@@ -44,30 +56,45 @@ use winit::window::{Theme, Window, WindowAttributes, WindowId};
 /// Window options from the command line.
 #[derive(Default, Clone)]
 pub struct Options {
-    /// `--shp-size WxH`: the window size (logical px) unless `shp-window` sets one.
+    /// `--shp-size WxH`: the main window's size (logical px) unless `shp-window` sets one.
     pub size: Option<(f64, f64)>,
     /// `--shp-exit-after MS`: close MS after the first frame and report the frames and the
-    /// CPU time of that idle period (the idle check; nothing is injected).
+    /// CPU time of that idle period, and every window's title and size (the idle check;
+    /// nothing is injected).
     pub exit_after: Option<u64>,
-    /// `--shp-screenshot PATH`: after the first frame, paint the window's document with
-    /// `vello_cpu` at the window's size and scale into a PNG.
+    /// `--shp-screenshot PATH`: after the first frame, paint the main window's document
+    /// with `vello_cpu` at the window's size and scale into a PNG.
     pub screenshot: Option<String>,
+}
+
+/// One OS window and what belongs to it.
+struct OsWin {
+    window: Arc<dyn Window>,
+    renderer: VelloWindowRenderer,
+    pointer: PhysicalPosition<f64>,
+    buttons: MouseEventButtons,
+    /// The attributes applied to the OS window.
+    applied: WinAttrs,
+    a11y: Option<A11y>,
+    frames: u64,
 }
 
 struct App {
     opts: Options,
     t0: Instant,
-    window: Option<Arc<dyn Window>>,
-    renderer: VelloWindowRenderer,
-    pending: Vec<Pending>,
+    started: bool,
+    /// Window index (`ui`'s) -> its OS window.
+    wins: HashMap<usize, OsWin>,
+    ids: HashMap<WindowId, usize>,
+    pending: Vec<(usize, Vec<Pending>)>,
     mods: ModifiersState,
-    pointer: PhysicalPosition<f64>,
-    buttons: MouseEventButtons,
     frames: u64,
     first_frame: Option<Instant>,
     idle_from: Option<(Instant, f64, u64)>,
     log: Vec<String>,
     exit: Option<i32>,
+    /// Wakes the loop from the AccessKit thread.
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 /// Process CPU time (user + system), ms.
@@ -115,25 +142,25 @@ fn ime_to_blitz(e: Ime) -> BlitzImeEvent {
     }
 }
 
+fn logical(p: (f64, f64)) -> Size {
+    LogicalSize::new(p.0, p.1).into()
+}
+
 impl App {
-    fn scale(&self) -> f64 {
-        self.window.as_ref().map_or(1.0, |w| w.scale_factor())
-    }
-
-    fn coords(&self, p: PhysicalPosition<f64>) -> PointerCoords {
-        let s = self.scale();
+    fn coords(&self, k: usize, p: PhysicalPosition<f64>) -> PointerCoords {
+        let s = self.wins.get(&k).map_or(1.0, |w| w.window.scale_factor());
         let (x, y) = ((p.x / s) as f32, (p.y / s) as f32);
-        let scroll = ui::blitz().doc.viewport_scroll();
-        PointerCoords { screen_x: x, screen_y: y, client_x: x, client_y: y, page_x: x + scroll.x as f32, page_y: y + scroll.y as f32 }
+        let (sx, sy) = ui::win(k).map(|v| v.doc.viewport_scroll()).map_or((0.0, 0.0), |p| (p.x, p.y));
+        PointerCoords { screen_x: x, screen_y: y, client_x: x, client_y: y, page_x: x + sx as f32, page_y: y + sy as f32 }
     }
 
-    fn pointer_event(&self, p: PhysicalPosition<f64>, button: MouseEventButton) -> BlitzPointerEvent {
+    fn pointer_event(&self, k: usize, p: PhysicalPosition<f64>, button: MouseEventButton) -> BlitzPointerEvent {
         BlitzPointerEvent {
             id: BlitzPointerId::Mouse,
             is_primary: true,
-            coords: self.coords(p),
+            coords: self.coords(k, p),
             button,
-            buttons: self.buttons,
+            buttons: self.wins.get(&k).map_or(MouseEventButtons::empty(), |w| w.buttons),
             mods: kbt_mods(self.mods),
             details: PointerDetails::default(),
             element: Default::default(),
@@ -141,37 +168,161 @@ impl App {
         }
     }
 
-    fn ui(&mut self, ev: UiEvent) {
-        let p = ui::deliver(ev);
-        self.pending.extend(p);
+    fn ui(&mut self, k: usize, ev: UiEvent) {
+        let p = ui::deliver(k, ev);
+        self.push(k, p);
     }
 
-    fn set_viewport(&mut self) {
-        let Some(w) = self.window.clone() else { return };
-        let size = w.surface_size();
+    fn push(&mut self, k: usize, p: Vec<Pending>) {
+        if !p.is_empty() {
+            self.pending.push((k, p));
+        }
+    }
+
+    /// Open the OS window of window `k` (its document exists).
+    fn open_os(&mut self, el: &dyn ActiveEventLoop, k: usize) {
+        if self.wins.contains_key(&k) {
+            return;
+        }
+        let Some(v) = ui::win(k) else { return };
+        let attrs = v.attrs.clone();
+        let size = if k == 0 { v.window_size.or(self.opts.size).unwrap_or((800.0, 600.0)) } else { attrs.size.unwrap_or(DEFAULT_CHILD_SIZE) };
+        let title = v.shell.state().title.unwrap_or_else(|| "Shpadoinkle".into());
+        // Hidden until the AccessKit adapter exists (macOS and Windows need that order).
+        let mut wa = WindowAttributes::default().with_title(title).with_surface_size(logical(size)).with_resizable(attrs.resizable).with_visible(false);
+        if let Some(m) = attrs.min {
+            wa = wa.with_min_surface_size(logical(m));
+        }
+        if let Some(m) = attrs.max {
+            wa = wa.with_max_surface_size(logical(m));
+        }
+        if let Some((x, y)) = attrs.pos {
+            wa = wa.with_position(LogicalPosition::new(x, y));
+        }
+        let window: Arc<dyn Window> = match el.create_window(wa) {
+            Ok(w) => Arc::from(w),
+            Err(e) => {
+                eprintln!("[host] cannot create window {k}: {e}");
+                if k == 0 {
+                    self.exit = Some(1);
+                    el.exit();
+                }
+                return;
+            }
+        };
+        let a11y = if a11y::enabled() { A11y::new(k, window.as_ref(), self.wake.clone()) } else { None };
+        window.set_visible(true);
+        let Some(v) = ui::win(k) else { return };
+        v.shell.attach(window.clone());
+        if v.shell.state().ime_enabled {
+            use blitz_traits::shell::ShellProvider;
+            v.shell.set_ime_enabled(true);
+        }
+        let surface = window.surface_size();
+        v.set_viewport(surface.width.max(1), surface.height.max(1), window.scale_factor() as f32);
+        if let Some(theme) = window.theme() {
+            v.doc.viewport_mut().color_scheme = if theme == Theme::Dark { ColorScheme::Dark } else { ColorScheme::Light };
+        }
+        let mut renderer = VelloWindowRenderer::new();
+        renderer.resume(Arc::new(window.clone()), surface.width, surface.height, || {});
+        renderer.complete_resume();
+        self.ids.insert(window.id(), k);
+        window.request_redraw();
+        eprintln!("[host] window {k}: opened {:?} {}x{} (logical {}x{})", v.shell.state().title.unwrap_or_default(), surface.width, surface.height, size.0, size.1);
+        self.wins.insert(k, OsWin { window, renderer, pointer: PhysicalPosition::new(0.0, 0.0), buttons: MouseEventButtons::empty(), applied: attrs, a11y, frames: 0 });
+    }
+
+    /// Close the OS window of window `k` (its element was unmounted).
+    fn close_os(&mut self, k: usize) {
+        if let Some(mut w) = self.wins.remove(&k) {
+            self.ids.remove(&w.window.id());
+            // The adapter and the renderer go before the window they belong to.
+            w.a11y = None;
+            w.renderer.suspend();
+            eprintln!("[host] window {k}: closed");
+        }
+    }
+
+    /// Bring the OS windows in line with the documents (5.3).
+    fn sync_windows(&mut self, el: &dyn ActiveEventLoop) {
+        let Some(all) = view::v().blitz.as_mut() else { return };
+        let opened = all.take_opened();
+        let closed = all.take_closed();
+        let changed = all.take_changed();
+        for k in closed {
+            self.close_os(k);
+        }
+        for k in opened {
+            self.open_os(el, k);
+        }
+        for k in changed {
+            let (Some(v), Some(w)) = (ui::win(k), self.wins.get_mut(&k)) else { continue };
+            let a = v.attrs.clone();
+            if a.size != w.applied.size {
+                if let Some(s) = a.size {
+                    let _ = w.window.request_surface_size(logical(s));
+                }
+            }
+            if a.min != w.applied.min {
+                w.window.set_min_surface_size(a.min.map(logical));
+            }
+            if a.max != w.applied.max {
+                w.window.set_max_surface_size(a.max.map(logical));
+            }
+            if a.resizable != w.applied.resizable {
+                w.window.set_resizable(a.resizable);
+            }
+            if a.pos != w.applied.pos {
+                if let Some((x, y)) = a.pos {
+                    w.window.set_outer_position(LogicalPosition::new(x, y).into());
+                }
+            }
+            w.applied = a;
+        }
+        for k in ui::raise_requests() {
+            if let Some(w) = self.wins.get(&k) {
+                w.window.focus_window();
+            }
+        }
+    }
+
+    fn set_viewport(&mut self, k: usize) {
+        let Some(w) = self.wins.get_mut(&k) else { return };
+        let size = w.window.surface_size();
         if size.width == 0 || size.height == 0 {
             return;
         }
-        ui::blitz().set_viewport(size.width, size.height, w.scale_factor() as f32);
-        self.renderer.set_size(size.width, size.height);
-        w.request_redraw();
+        if let Some(v) = ui::win(k) {
+            v.set_viewport(size.width, size.height, w.window.scale_factor() as f32);
+        }
+        w.renderer.set_size(size.width, size.height);
+        w.window.request_redraw();
     }
 
-    fn redraw(&mut self) {
-        let Some(w) = self.window.clone() else { return };
-        if self.renderer.is_pending() && !self.renderer.complete_resume() {
-            w.request_redraw();
+    fn redraw(&mut self, k: usize) {
+        let Some(w) = self.wins.get_mut(&k) else { return };
+        if w.renderer.is_pending() && !w.renderer.complete_resume() {
+            w.window.request_redraw();
             return;
         }
-        let b = ui::blitz();
+        let Some(b) = ui::win(k) else { return };
         b.resolve();
         let (width, height) = b.doc.viewport().window_size;
         let scale = b.doc.viewport().scale_f64();
-        let base: &mut blitz_dom::BaseDocument = &mut b.doc;
-        self.renderer.render(|scene| blitz_paint::paint_scene(scene, base, scale, width, height, 0, 0));
+        {
+            let base: &mut blitz_dom::BaseDocument = &mut b.doc;
+            w.renderer.render(|scene| blitz_paint::paint_scene(scene, base, scale, width, height, 0, 0));
+        }
         b.doc.clear_changes();
+        if let Some(a) = w.a11y.as_mut() {
+            a.update(b, &w.window.title());
+        }
+        w.frames += 1;
         self.frames += 1;
-        if self.first_frame.is_none() {
+        if b.doc.is_animating() {
+            w.window.request_redraw();
+        }
+        if k == 0 && self.first_frame.is_none() {
             let now = Instant::now();
             self.first_frame = Some(now);
             eprintln!("[host] window: first frame at {:.0} ms ({width}x{height} @{scale})", (now - self.t0).as_secs_f64() * 1e3);
@@ -183,17 +334,50 @@ impl App {
                 }
             }
         }
-        if b.doc.is_animating() {
-            w.request_redraw();
+    }
+
+    /// AccessKit's requests since the last turn.
+    fn a11y_events(&mut self) {
+        for (k, e) in a11y::take_events() {
+            match e {
+                accesskit_xplat::WindowEvent::InitialTreeRequested => {
+                    if let Some(w) = self.wins.get_mut(&k) {
+                        let title = w.window.title();
+                        if let Some(a) = w.a11y.as_mut() {
+                            a.active = true;
+                            if let Some(v) = ui::win(k) {
+                                v.resolve();
+                                a.update(v, &title);
+                            }
+                        }
+                    }
+                }
+                accesskit_xplat::WindowEvent::AccessibilityDeactivated => {
+                    if let Some(a) = self.wins.get_mut(&k).and_then(|w| w.a11y.as_mut()) {
+                        a.active = false;
+                    }
+                }
+                accesskit_xplat::WindowEvent::ActionRequested(req) => {
+                    if std::env::var_os("SHP_LOG_EVENTS").is_some() {
+                        eprintln!("[host] a11y window {k}: {:?} on {:?}", req.action, req.target_node);
+                    }
+                    a11y::run_action(k, &req, &mut self.log);
+                    if let Some(w) = self.wins.get(&k) {
+                        w.window.request_redraw();
+                    }
+                }
+            }
         }
     }
 
     /// The loop turn (5.2), after the events of this wakeup.
     fn turn(&mut self, el: &dyn ActiveEventLoop) {
-        let pending = std::mem::take(&mut self.pending);
-        ui::run(pending, &mut self.log);
+        for (k, p) in std::mem::take(&mut self.pending) {
+            ui::run(k, p, &mut self.log);
+        }
         let due = ui::due_timers(Instant::now());
-        ui::run(due, &mut self.log);
+        ui::run(0, due, &mut self.log);
+        self.a11y_events();
         tasks::after_dispatch();
         tasks::real_turn(0);
         view::flush();
@@ -211,15 +395,23 @@ impl App {
         } else {
             self.log.clear();
         }
-        let b = ui::blitz();
-        let changed = b.take_dirty() | b.shell.take_redraw();
-        if changed {
-            if let Some(w) = &self.window {
-                w.request_redraw();
+        self.sync_windows(el);
+        for (&k, w) in self.wins.iter() {
+            if let Some(v) = ui::win(k) {
+                if v.take_dirty() | v.shell.take_redraw() {
+                    w.window.request_redraw();
+                }
             }
         }
         if let Some(code) = tasks::exit_code() {
             self.exit = Some(code as i32);
+            el.exit();
+            return;
+        }
+        // Unmounting the main window's `shp-window` ends the app.
+        if view::v().blitz.as_ref().is_some_and(|b| b.main_gone && b.wins[0].as_ref().is_some_and(|m| m.el.is_none())) {
+            eprintln!("[host] the main window was unmounted: exit");
+            self.exit.get_or_insert(0);
             el.exit();
             return;
         }
@@ -234,6 +426,14 @@ impl App {
                         self.frames - f0,
                         self.frames
                     );
+                    let mut ks: Vec<usize> = self.wins.keys().copied().collect();
+                    ks.sort();
+                    for k in ks {
+                        let w = &self.wins[&k];
+                        let s = w.window.surface_size().to_logical::<f64>(w.window.scale_factor());
+                        let title = ui::win(k).and_then(|v| v.shell.state().title).unwrap_or_default();
+                        eprintln!("[host] window {k}: {title:?} {}x{} logical, {} frames", s.width.round(), s.height.round(), w.frames);
+                    }
                     self.exit = Some(0);
                     el.exit();
                     return;
@@ -260,41 +460,22 @@ impl App {
 
 impl ApplicationHandler for App {
     fn can_create_surfaces(&mut self, el: &dyn ActiveEventLoop) {
-        if self.window.is_some() {
+        if self.started {
             return;
         }
-        let b = ui::blitz();
-        let (w, h) = b.window_size.or(self.opts.size).unwrap_or((800.0, 600.0));
-        let title = b.shell.state().title.unwrap_or_else(|| "Shpadoinkle".into());
-        let attrs = WindowAttributes::default().with_title(title).with_surface_size(LogicalSize::new(w, h));
-        let window: Arc<dyn Window> = match el.create_window(attrs) {
-            Ok(w) => Arc::from(w),
-            Err(e) => {
-                eprintln!("[host] cannot create a window: {e}");
-                self.exit = Some(1);
-                el.exit();
-                return;
-            }
-        };
-        b.shell.attach(window.clone());
-        let st = b.shell.state();
-        if st.ime_enabled {
-            use blitz_traits::shell::ShellProvider;
-            b.shell.set_ime_enabled(true);
+        self.started = true;
+        // The windows the first view mounted (the main one first).
+        let open = ui::all().open();
+        let _ = ui::all().take_opened();
+        for k in open {
+            self.open_os(el, k);
         }
-        let size = window.surface_size();
-        b.set_viewport(size.width, size.height, window.scale_factor() as f32);
-        if let Some(theme) = window.theme() {
-            b.doc.viewport_mut().color_scheme = if theme == Theme::Dark { ColorScheme::Dark } else { ColorScheme::Light };
-        }
-        self.renderer.resume(Arc::new(window.clone()), size.width, size.height, || {});
-        self.renderer.complete_resume();
-        self.window = Some(window.clone());
-        window.request_redraw();
     }
 
     fn destroy_surfaces(&mut self, _el: &dyn ActiveEventLoop) {
-        self.renderer.suspend();
+        for w in self.wins.values_mut() {
+            w.renderer.suspend();
+        }
     }
 
     fn proxy_wake_up(&mut self, _el: &dyn ActiveEventLoop) {}
@@ -303,42 +484,54 @@ impl ApplicationHandler for App {
         self.turn(el);
     }
 
-    fn window_event(&mut self, el: &dyn ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, el: &dyn ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(&k) = self.ids.get(&id) else { return };
+        if let Some(w) = self.wins.get_mut(&k) {
+            if let Some(a) = w.a11y.as_mut() {
+                a.window_event(w.window.as_ref(), &event);
+            }
+        }
         match event {
-            WindowEvent::CloseRequested => {
-                // R17: closing the main window exits.
-                self.exit.get_or_insert(0);
-                el.exit();
-            }
-            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::CloseRequested => match ui::close_request(k) {
+                ui::Close::Handler(p) => self.push(k, p),
+                // R17: closing the main window without on_close exits.
+                ui::Close::Exit => {
+                    self.exit.get_or_insert(0);
+                    el.exit();
+                }
+                ui::Close::Stays => {}
+            },
+            WindowEvent::RedrawRequested => self.redraw(k),
             WindowEvent::SurfaceResized(_) => {
-                self.set_viewport();
-                let p = ui::window_event("resize", "");
-                self.pending.extend(p);
+                self.set_viewport(k);
+                let p = ui::window_event(k, "resize", "");
+                self.push(k, p);
             }
-            WindowEvent::ScaleFactorChanged { .. } => self.set_viewport(),
+            WindowEvent::ScaleFactorChanged { .. } => self.set_viewport(k),
             WindowEvent::ThemeChanged(theme) => {
-                ui::blitz().doc.viewport_mut().color_scheme = if theme == Theme::Dark { ColorScheme::Dark } else { ColorScheme::Light };
-                ui::blitz().mark_dirty();
+                if let Some(v) = ui::win(k) {
+                    v.doc.viewport_mut().color_scheme = if theme == Theme::Dark { ColorScheme::Dark } else { ColorScheme::Light };
+                    v.mark_dirty();
+                }
             }
             WindowEvent::Focused(on) => {
-                let p = ui::window_event(if on { "focus" } else { "blur" }, "");
-                self.pending.extend(p);
+                let p = ui::window_event(k, if on { "focus" } else { "blur" }, "");
+                self.push(k, p);
             }
             WindowEvent::Occluded(false) => {
-                if let Some(w) = &self.window {
-                    w.request_redraw();
+                if let Some(w) = self.wins.get(&k) {
+                    w.window.request_redraw();
                 }
             }
             WindowEvent::Ime(e) => {
                 if crate::shell::LOG_IME.load(std::sync::atomic::Ordering::Relaxed) {
                     eprintln!("[ime] event {e:?}");
                 }
-                self.ui(UiEvent::Ime(ime_to_blitz(e)));
+                self.ui(k, UiEvent::Ime(ime_to_blitz(e)));
             }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
-                let k = BlitzKeyEvent {
+                let ke = BlitzKeyEvent {
                     key: kbt_key(&event.logical_key),
                     code: match event.physical_key {
                         PhysicalKey::Code(c) => c,
@@ -351,32 +544,36 @@ impl ApplicationHandler for App {
                     state: if event.state.is_pressed() { KeyState::Pressed } else { KeyState::Released },
                     text: event.text.clone(),
                 };
-                self.ui(if event.state.is_pressed() { UiEvent::KeyDown(k) } else { UiEvent::KeyUp(k) });
+                self.ui(k, if event.state.is_pressed() { UiEvent::KeyDown(ke) } else { UiEvent::KeyUp(ke) });
             }
             WindowEvent::PointerMoved { position, .. } => {
-                self.pointer = position;
-                let e = self.pointer_event(position, MouseEventButton::Main);
-                self.ui(UiEvent::PointerMove(e));
+                if let Some(w) = self.wins.get_mut(&k) {
+                    w.pointer = position;
+                }
+                let e = self.pointer_event(k, position, MouseEventButton::Main);
+                self.ui(k, UiEvent::PointerMove(e));
             }
             WindowEvent::PointerLeft { position, .. } => {
-                let p = position.unwrap_or(self.pointer);
-                let e = self.pointer_event(p, MouseEventButton::Main);
-                self.ui(UiEvent::PointerLeave(e));
+                let p = position.unwrap_or_else(|| self.wins.get(&k).map_or(PhysicalPosition::new(0.0, 0.0), |w| w.pointer));
+                let e = self.pointer_event(k, p, MouseEventButton::Main);
+                self.ui(k, UiEvent::PointerLeave(e));
             }
             WindowEvent::PointerButton { button, state, position, .. } => {
-                self.pointer = position;
                 let b = match &button {
                     ButtonSource::Mouse(MouseButton::Left) => MouseEventButton::Main,
                     ButtonSource::Mouse(MouseButton::Right) => MouseEventButton::Secondary,
                     ButtonSource::Mouse(_) => MouseEventButton::Auxiliary,
                     _ => MouseEventButton::Main,
                 };
-                match state {
-                    ElementState::Pressed => self.buttons |= b.into(),
-                    ElementState::Released => self.buttons.remove(b.into()),
+                if let Some(w) = self.wins.get_mut(&k) {
+                    w.pointer = position;
+                    match state {
+                        ElementState::Pressed => w.buttons |= b.into(),
+                        ElementState::Released => w.buttons.remove(b.into()),
+                    }
                 }
-                let e = self.pointer_event(position, b);
-                self.ui(if state == ElementState::Pressed { UiEvent::PointerDown(e) } else { UiEvent::PointerUp(e) });
+                let e = self.pointer_event(k, position, b);
+                self.ui(k, if state == ElementState::Pressed { UiEvent::PointerDown(e) } else { UiEvent::PointerUp(e) });
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let delta = match delta {
@@ -384,6 +581,7 @@ impl ApplicationHandler for App {
                     winit::event::MouseScrollDelta::PixelDelta(p) => BlitzWheelDelta::Pixels(p.x, p.y),
                     _ => return,
                 };
+                let pointer = self.wins.get(&k).map_or(PhysicalPosition::new(0.0, 0.0), |w| w.pointer);
                 let e = BlitzWheelEvent {
                     delta,
                     phase: match phase {
@@ -393,19 +591,20 @@ impl ApplicationHandler for App {
                         winit::event::TouchPhase::Cancelled => BlitzWheelPhase::Cancelled,
                     },
                     source: BlitzWheelSource::Unknown,
-                    coords: self.coords(self.pointer),
-                    buttons: self.buttons,
+                    coords: self.coords(k, pointer),
+                    buttons: self.wins.get(&k).map_or(MouseEventButtons::empty(), |w| w.buttons),
                     mods: kbt_mods(self.mods),
                     element: Default::default(),
                 };
-                self.ui(UiEvent::Wheel(e));
+                self.ui(k, UiEvent::Wheel(e));
             }
             _ => {}
         }
     }
 }
 
-/// Run the app in a window until it closes or calls `exit!`; the exit status.
+/// Run the app in its windows until the main one closes or the app calls `exit!`; the
+/// exit status.
 pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     let t0 = Instant::now();
     if std::env::var_os("SHP_LOG_IME").is_some_and(|v| v != "0") {
@@ -425,6 +624,7 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         }
     };
     let proxy = event_loop.create_proxy();
+    let proxy2 = proxy.clone();
     // The system clipboard and file dialogs; prints through the writer thread (R16).
     crate::hostio::desktop::use_system_clipboard();
     tasks::enable_real_as(Waker::Func(Arc::new(move || proxy.wake_up())), true, true);
@@ -432,17 +632,17 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     let app = App {
         opts,
         t0,
-        window: None,
-        renderer: VelloWindowRenderer::new(),
+        started: false,
+        wins: HashMap::new(),
+        ids: HashMap::new(),
         pending: Vec::new(),
         mods: ModifiersState::default(),
-        pointer: PhysicalPosition::new(0.0, 0.0),
-        buttons: MouseEventButtons::empty(),
         frames: 0,
         first_frame: None,
         idle_from: None,
         log: Vec::new(),
         exit: None,
+        wake: Arc::new(move || proxy2.wake_up()),
     };
     let holder = ExitHolder { app, code: code.clone() };
     if let Err(e) = event_loop.run_app(holder) {
@@ -456,8 +656,12 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     }
     engine::unmount();
     view::flush();
-    if let Some(b) = view::v().blitz.as_ref() {
-        b.shell.detach();
+    if let Some(b) = view::v().blitz.as_mut() {
+        for k in b.open() {
+            if let Some(v) = b.win(k) {
+                v.shell.detach();
+            }
+        }
     }
     view::v().blitz = None;
     engine::deinit();
@@ -480,9 +684,14 @@ struct ExitHolder {
 
 impl Drop for ExitHolder {
     fn drop(&mut self) {
-        // The renderer and the window go before the document they painted.
-        self.app.renderer.suspend();
-        self.app.window = None;
+        // The adapters, renderers and windows go before the documents they painted.
+        let ks: Vec<usize> = self.app.wins.keys().copied().collect();
+        for k in ks {
+            if let Some(mut w) = self.app.wins.remove(&k) {
+                w.a11y = None;
+                w.renderer.suspend();
+            }
+        }
         *self.code.lock().unwrap_or_else(|e| e.into_inner()) = self.app.exit.unwrap_or(0);
     }
 }

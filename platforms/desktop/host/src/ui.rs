@@ -1,34 +1,67 @@
 //! What the window loop and the headless Blitz driver share (docs/gpu/blitz-design.md
-//! 5.2): the Blitz document of the main window (in `view`), handing a `UiEvent` to
-//! Blitz's `EventDriver` with the router (records only), running what was recorded
+//! 5.2): the Blitz documents of the windows (in `view`), handing a `UiEvent` of one window
+//! to Blitz's `EventDriver` with the router (records only), running what was recorded
 //! through the engine, the host timers of `every` subscriptions, and painting with
 //! `vello_cpu` for screenshots.
+//!
+//! Several windows (M6): an event belongs to the window it happened in. A handler's
+//! `Ctx.focus!` looks in that window first, then in the others (the main one first), and
+//! a match in another window raises it (`raise_requests`). The `key` and `window`
+//! subscriptions of a block fire for events of the window the block is shown in.
 
-use crate::blitzview::BlitzView;
+use crate::blitzview::{Blitz, BlitzView};
 use crate::engine;
 use crate::router::{self, Pending, Router};
-use crate::shell::HostShell;
 use crate::view;
 use blitz_dom::EventDriver;
 use blitz_traits::events::UiEvent;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Create the main window's Blitz document (a viewport of `w` x `h` logical px at
 /// `scale`); before `engine::start`, so it gets every op.
 pub fn start_blitz(w: u32, h: u32, scale: f32, fonts: crate::fonts::Fonts) {
-    view::v().blitz = Some(BlitzView::new(HostShell::new(), w, h, scale, fonts));
+    view::v().blitz = Some(Blitz::new(w, h, scale, fonts));
 }
 
-pub fn blitz() -> &'static mut BlitzView {
+/// Every window's document.
+pub fn all() -> &'static mut Blitz {
     view::v().blitz.as_mut().unwrap_or_else(|| crate::roc::fatal("ui: no Blitz document"))
 }
 
-/// Hand one event to Blitz; what the router recorded (no Roc ran).
-pub fn deliver(ev: UiEvent) -> Vec<Pending> {
-    view::flush();
+/// The main window's document.
+pub fn blitz() -> &'static mut BlitzView {
+    all().main()
+}
+
+/// Window `k`'s document (None once it closed).
+pub fn win(k: usize) -> Option<&'static mut BlitzView> {
+    view::v().blitz.as_mut().and_then(|b| b.win(k))
+}
+
+/// The window a block is shown in (its first node's), the main one when it has none.
+pub fn block_window(b: &Blitz, block: u32) -> usize {
+    engine::first_node(block).and_then(|h| b.node_of(h)).map_or(0, |(k, _)| k)
+}
+
+/// The live subscriptions of blocks shown in window `k` (all of them with one window).
+fn subs_of(k: usize) -> Option<HashMap<(u32, u32), (String, String)>> {
     let v = view::v();
-    let subs = &v.dom.subs;
-    let Some(b) = v.blitz.as_mut() else { return Vec::new() };
+    let b = v.blitz.as_ref()?;
+    if b.open().len() <= 1 {
+        return None;
+    }
+    Some(v.dom.subs.iter().filter(|((blk, _), _)| block_window(b, *blk) == k).map(|(a, c)| (*a, c.clone())).collect())
+}
+
+/// Hand one event of window `k` to Blitz; what the router recorded (no Roc ran).
+pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
+    view::flush();
+    let own = subs_of(k);
+    let v = view::v();
+    let subs = own.as_ref().unwrap_or(&v.dom.subs);
+    let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return Vec::new() };
     let BlitzView { doc, listeners, shell, .. } = b;
     let mut out = Vec::new();
     {
@@ -44,16 +77,37 @@ pub fn deliver(ev: UiEvent) -> Vec<Pending> {
     out
 }
 
-/// The `window` subscriptions for a window-level event (`resize`, `focus`, `blur`).
-pub fn window_event(name: &str, data: &str) -> Vec<Pending> {
+/// Hand a DOM event at a node of window `k` to Blitz (AccessKit actions); what the
+/// router recorded.
+pub fn deliver_dom(k: usize, ev: blitz_traits::events::DomEvent) -> Vec<Pending> {
+    view::flush();
+    let own = subs_of(k);
+    let v = view::v();
+    let subs = own.as_ref().unwrap_or(&v.dom.subs);
+    let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return Vec::new() };
+    let BlitzView { doc, listeners, .. } = b;
     let mut out = Vec::new();
-    router::fire_window_subs(&view::v().dom.subs, &mut out, name, data);
+    let r = Router { listeners, subs, out: &mut out };
+    EventDriver::new(doc, r).handle_dom_event(ev);
     out
 }
 
-/// Run recorded events through the engine in order, applying the ops after each; a
-/// line per event in `log` (event, data, ops applied).
-pub fn run(pending: Vec<Pending>, log: &mut Vec<String>) {
+/// The `window` subscriptions of window `k` for a window-level event (`resize`, `focus`, `blur`).
+pub fn window_event(k: usize, name: &str, data: &str) -> Vec<Pending> {
+    let own = subs_of(k);
+    let v = view::v();
+    let mut out = Vec::new();
+    router::fire_window_subs(own.as_ref().unwrap_or(&v.dom.subs), &mut out, name, data);
+    out
+}
+
+/// The window whose event runs now (`Ctx.focus!` looks there first).
+static ACTING: AtomicUsize = AtomicUsize::new(0);
+
+/// Run recorded events of window `k` through the engine in order, applying the ops after
+/// each; a line per event in `log` (event, data, ops applied).
+pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
+    ACTING.store(k, Ordering::Relaxed);
     let mut queue: std::collections::VecDeque<Pending> = pending.into();
     // A focus move a handler asked for (`Ctx.focus!`) dispatches focus events; a bound
     // keeps two handlers that focus each other from running forever.
@@ -78,8 +132,8 @@ pub fn run(pending: Vec<Pending>, log: &mut Vec<String>) {
         if moves < 16 {
             let more = apply_focus(log);
             moves += 1;
-            for (k, m) in more.into_iter().enumerate() {
-                queue.insert(k, m);
+            for (i, m) in more.into_iter().enumerate() {
+                queue.insert(i, m);
             }
         }
     }
@@ -87,14 +141,51 @@ pub fn run(pending: Vec<Pending>, log: &mut Vec<String>) {
     if moves == 0 {
         let more = apply_focus(log);
         if !more.is_empty() {
-            run(more, log);
+            let w = ACTING.load(Ordering::Relaxed);
+            run(w, more, log);
         }
+    }
+}
+
+/// What a close request on a window (the window manager's close button) does.
+pub enum Close {
+    /// The window's `shp-window` has an `on_close` handler: run it (the model decides;
+    /// unmounting the window closes it, unmounting the main one ends the app).
+    Handler(Vec<Pending>),
+    /// The main window with no handler: the app ends (R17).
+    Exit,
+    /// A secondary window with no handler stays open while it is mounted.
+    Stays,
+}
+
+/// The window manager asks to close window `k`.
+pub fn close_request(k: usize) -> Close {
+    view::flush();
+    let Some(all) = view::v().blitz.as_mut() else { return Close::Exit };
+    let el = all.win(k).and_then(|v| v.el);
+    let Some((d, n)) = el else { return if k == 0 { Close::Exit } else { Close::Stays } };
+    let handlers: Vec<Pending> = all
+        .win(d)
+        .and_then(|v| v.listeners.get(&n))
+        .map(|ls| ls.iter().filter(|(e, _, _)| e == "close").map(|(e, b, h)| Pending::Dispatch { event: e.clone(), block: *b, handler: *h, data: String::new() }).collect())
+        .unwrap_or_default();
+    if !handlers.is_empty() {
+        Close::Handler(handlers)
+    } else if k == 0 {
+        Close::Exit
+    } else {
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, Ordering::Relaxed) {
+            eprintln!("[host] a window was closed by the user, but its shp-window has no on_close: it stays open while it is mounted (Window.on_close)");
+        }
+        Close::Stays
     }
 }
 
 // ---------------------------------------------------------------- focus (`Ctx.focus!`)
 
 static FOCUS: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+static RAISE: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
 /// `Ctx.focus!` / `focus_last!` (`Host.call!` kind 49): move the focus to the first
 /// (last) element matching `sel` once the update that asked is applied (`run`).
@@ -102,28 +193,75 @@ pub fn request_focus(sel: String, last: bool) {
     FOCUS.lock().unwrap().push((sel, last));
 }
 
+/// `Window.focus!` (`Host.call!` kind 57): raise the window that shows the first element
+/// matching `sel` (a `shp-window` element names its window). False when none matches.
+pub fn request_raise(sel: &str) -> bool {
+    // No flush: a handler may call it while the engine runs; the documents are as the
+    // last flush left them.
+    let Some(b) = view::v().blitz.as_ref() else { return false };
+    let Ok(list) = b.query_all(sel) else { return false };
+    let Some(&(k, n)) = list.first() else { return false };
+    RAISE.lock().unwrap().push(b.window_shown(k, n));
+    true
+}
+
+/// The windows to raise (`Ctx.focus!` into another window, `Window.focus!`).
+pub fn raise_requests() -> Vec<usize> {
+    std::mem::take(&mut *RAISE.lock().unwrap())
+}
+
+/// Give node `n` of window `k` the focus (an AccessKit Focus action); the focus events
+/// it dispatched.
+pub fn focus_node(k: usize, n: blitz_dom::NodeId) -> Vec<Pending> {
+    view::flush();
+    let own = subs_of(k);
+    let v = view::v();
+    let subs = own.as_ref().unwrap_or(&v.dom.subs);
+    let mut out = Vec::new();
+    let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return out };
+    if b.doc.get_focussed_node_id() == Some(n) {
+        return out;
+    }
+    b.doc.set_focus_to(n);
+    let BlitzView { doc, listeners, .. } = b;
+    let r = Router { listeners, subs, out: &mut out };
+    EventDriver::new(doc, r).flush_pending_events();
+    out
+}
+
 /// Move the focus as asked and record the focus events it dispatches (Blitz queues
 /// blur, focusout, focus, focusin on the document; the driver hands them to the router).
 fn apply_focus(log: &mut Vec<String>) -> Vec<Pending> {
     let reqs: Vec<(String, bool)> = std::mem::take(&mut *FOCUS.lock().unwrap());
     let mut out = Vec::new();
+    let acting = ACTING.load(Ordering::Relaxed);
     for (sel, last) in reqs {
         view::flush();
-        let v = view::v();
-        let Some(b) = v.blitz.as_mut() else { continue };
-        let found = match b.query_all(&sel) {
-            Ok(list) => if last { list.last().copied() } else { list.first().copied() },
+        let Some(all) = view::v().blitz.as_ref() else { continue };
+        let found = match all.query_all(&sel) {
+            Ok(list) => {
+                // The acting window first, then the others in order.
+                let here: Vec<(usize, blitz_dom::NodeId)> = list.iter().copied().filter(|(k, _)| *k == acting).collect();
+                let pool = if here.is_empty() { list } else { here };
+                if last { pool.last().copied() } else { pool.first().copied() }
+            }
             Err(e) => {
                 log.push(format!("  focus {sel:?}: {e}"));
                 None
             }
         };
-        let Some(n) = found else { continue };
+        let Some((k, n)) = found else { continue };
+        if k != acting {
+            RAISE.lock().unwrap().push(k);
+        }
+        let own = subs_of(k);
+        let v = view::v();
+        let subs = own.as_ref().unwrap_or(&v.dom.subs);
+        let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { continue };
         if b.doc.get_focussed_node_id() == Some(n) {
             continue;
         }
         b.doc.set_focus_to(n);
-        let subs = &v.dom.subs;
         let BlitzView { doc, listeners, .. } = b;
         let r = Router { listeners, subs, out: &mut out };
         EventDriver::new(doc, r).flush_pending_events();

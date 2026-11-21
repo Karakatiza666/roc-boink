@@ -5,14 +5,14 @@
   input "mil" (1 ops)
   input "milk" (1 ops)
 > key Enter
-  submit "milk" (10 ops)
+  submit "milk" (12 ops)
 > type #new "eggs"
   input "e" (1 ops)
   input "eg" (1 ops)
   input "egg" (1 ops)
   input "eggs" (1 ops)
 > key Enter
-  submit "eggs" (9 ops)
+  submit "eggs" (11 ops)
 > toggle "#list input" @1
   change "true" (4 ops)
 > expect css "#list button.remove" opacity "0" @0

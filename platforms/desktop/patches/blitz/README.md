@@ -1,6 +1,6 @@
 # Our Blitz patches
 
-The desktop host builds Blitz (`blitz-dom`, `blitz-html`, `blitz-paint`, `blitz-traits`) from the
+The desktop host builds Blitz (`blitz-dom`, `blitz-html`, `blitz-paint`, `blitz-traits`, `accesskit_xplat`) from the
 git rev pinned in `platforms/desktop/host/Cargo.toml` **with these patches applied**. Nothing is
 vendored: `scripts/desktop.sh blitz` (run by `host`, so by `test` and every `ui` run) checks out
 that rev in `.tmp/desktop/blitz-src` (from cargo's git database when it has it, else from GitHub),
@@ -17,7 +17,7 @@ warnings (0001–0005), `cargo test -p blitz-dom` (137 passed, with all eight; w
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
 with the series as commits), then `git format-patch --zero-commit --no-signature -o
 platforms/desktop/patches/blitz <rev>..HEAD` and keep `series` in order. To move to a newer rev:
-change the rev in `Cargo.toml` (all four crates), run `scripts/desktop.sh blitz`; a patch that no
+change the rev in `Cargo.toml` (all five crates), run `scripts/desktop.sh blitz`; a patch that no
 longer applies is rebased on the branch, one that went upstream is deleted from `series` with its
 note below. When `series` is empty, delete the `[patch]` section.
 
@@ -32,6 +32,11 @@ note below. When `series` is empty, delete the `[patch]` section.
 | 0007 | `Treat-an-element-with-a-disabled-attribute-as-not-fo` | +2 −1, 1 file | `flush_is_focussable` parsed `disabled` as a bool, so `disabled=""` (the usual form) left an input focusable and Tab went to it. Present means disabled. Found by `tabbing.txt`. | upstream fixed |
 | 0008 | `Hit-testing-a-point-outside-an-overflow-clip-does-no` | +14 −10, 1 file | Hit testing descended into the in-flow children of an `overflow` clip outside its padding box, so a click above a scrolled list hit the rows scrolled out of view there (in a real window too). The clip that line boxes already had now applies to in-flow children (out-of-flow ones keep their hit tests). Found by `scroll.txt`. | upstream fixed |
 | 0009 | `Activate-buttons-checkboxes-and-radio-buttons-from-t` | +65 −4, 3 files | Keyboard activation (M5): Enter on keydown clicks a focused button (`button`, `input type=button|submit|reset|image`), Space on keyup clicks a button, checkbox or radio button whose Space keydown was on it (no Ctrl/Alt/Meta), through the click's default action (submit, toggle). Before, a focused button ignored Enter and Space, so keyboard users could not press one. Found by `tests/desktop/m5/ui-menu.txt` (Enter on the menu button) and `ui-dialog.txt`. | upstream activates controls from the keyboard |
+| 0010 | `Map-more-ARIA-states-and-roles-to-AccessKit` | +71 −1, 1 file | Accessibility (M6): `aria-checked`/`aria-pressed` (toggled), `aria-valuenow`/`-valuemin`/`-valuemax`/`-valuetext`, `aria-sort`, `aria-modal`, `aria-activedescendant` (the first element with that id), and the roles `table`, `cell`, `switch`, `searchbox`, `separator`. Before, none was read, so ARIA widgets (`packages/ui`: select, slider, dialog, table) had no state for assistive technologies. | upstream maps them |
+| 0011 | `Expose-native-control-state-actions-and-bounds-in-th` | +63 −1, 1 file | A checkbox's/radio's checkedness (toggled), a text field's value, `disabled` on form controls; the actions Focus (focusable nodes), Click (buttons, checkboxes, radios, switches, links, menu items, options, tabs, tree items, summary, colour wells) and Increment/Decrement (sliders, spin buttons, scroll bars); every element's border box as bounds (physical px from the window's corner). Before, an assistive technology could not press a button or see a checked box. | upstream exposes them |
+| 0012 | `Name-elements-from-their-content-label-title-or-plac` | +79 −1, 1 file | Accessible names (accname, common cases): a button input's `value`, a form control's `<label>` (`for` or around it), the text of the name-from-content roles, else `title`, else `placeholder`; `aria-label`/`aria-labelledby` still win. accesskit_consumer names a node from labelled-by nodes only when they have the Label role, and Blitz labels with text runs, so buttons, links, options, cells were unnamed. The document node gets the Document role (the tree had two windows). | upstream names elements |
+| 0013 | `Give-text-runs-their-character-lengths` | +10 −1, 1 file | Text runs carry `character_lengths`. Without them the first AT-SPI `GetText` (any screen reader) panicked in accesskit_consumer on the adapter's thread, which aborts the app (`panic = "abort"`). Found by `tests/desktop/a11y`. | upstream fixed |
+| 0014 | `Give-text-fields-a-text-run-with-their-text-and-sele` | +33 −1, 1 file | A text input or textarea gets a text run child with the editor's text (id: the field's with bit 62 set) and the field the editor's selection, so AccessKit offers Text and EditableText (AT-SPI) for it; before, what was typed could not be read. | upstream represents editor text |
 
 Not patched (see `docs/gpu/blitz-design.md` 12, M3):
 

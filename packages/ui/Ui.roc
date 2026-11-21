@@ -66,6 +66,9 @@ Ui :: [].{
 						attr("tabindex", "0"),
 						attr("aria-haspopup", "listbox"),
 						attr("aria-controls", "${id}-list"),
+						# A select-only combobox has no text of its own to be named by
+						# (accname): it is named by the chosen label (milestone M6, AT-SPI).
+						Html.attr_of("aria-label", label),
 						Html.attr_of("aria-expanded", |m| bool_str(st(m).open)),
 						Html.attr_of("aria-activedescendant", |m| if (st(m).open) "${id}-opt-${st(m).active}" else ""),
 						Html.on_click(|m| lens.modify(m, |s| { ..s, open: !s.open, active: s.value })),

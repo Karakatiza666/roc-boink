@@ -9,7 +9,7 @@
   input "milk" (1 ops)
 > expect attr #new value "milk"
 > key Enter
-  submit "milk" (10 ops)
+  submit "milk" (12 ops)
 > expect count "#list > div" 1
 > expect value #new ""
 > type #new "eggs"
@@ -18,7 +18,7 @@
   input "egg" (1 ops)
   input "eggs" (1 ops)
 > submit #new
-  submit "eggs" (9 ops)
+  submit "eggs" (11 ops)
 > type #new "bread"
   input "b" (1 ops)
   input "br" (1 ops)
@@ -26,7 +26,7 @@
   input "brea" (1 ops)
   input "bread" (1 ops)
 > key Enter
-  submit "bread" (9 ops)
+  submit "bread" (11 ops)
 > type #new "  "
   input " " (1 ops)
   input "  " (1 ops)
@@ -62,7 +62,7 @@
   input "  te" (1 ops)
   input "  tea" (1 ops)
 > key Enter
-  submit "  tea" (9 ops)
+  submit "  tea" (11 ops)
 > expect texts "#list span" "bread" "tea"
 > expect title "Todos (1)"
 > expect rects goldens/todos-removed.rects

@@ -34,6 +34,16 @@
 #                                       screenshot of the window's document. Not part of `test`
 #                                       (it needs a display: CI step desktop-window); nothing is
 #                                       injected
+#   scripts/desktop.sh windows          the multi-window check on this display (M6): the windows
+#                                       test app with three OS windows (main, preferences,
+#                                       bare) opens, paints, idles 1.5 s and closes itself;
+#                                       every window's title and size reported and checked
+#   scripts/desktop.sh a11y             the AT-SPI check (M6, tests/desktop/a11y): counter,
+#                                       todos, widgets and windows in real windows on this
+#                                       display, read and acted on over AT-SPI in a private
+#                                       D-Bus session (the user's session and settings are
+#                                       never touched); skipped (exit 77) without a display,
+#                                       dbus-run-session or python3-gi Atspi
 #   scripts/desktop.sh sched [NAME...]  the task scripts (tests/desktop/sched, ports of the DVUI
 #                                       scheduler suite): seeds 0 to 20 and parity with the DVUI
 #                                       goldens (tests/desktop/sched/run.sh); all when no NAME
@@ -124,6 +134,7 @@ UI=(
 	"m5/ui-tree examples/widgets/desktop.roc"
 	"m5/ui-table examples/widgets/desktop.roc"
 	"m5/ui-look examples/widgets/desktop.roc"
+	"m6/windows examples/desktop/windows.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
@@ -147,15 +158,6 @@ glue() {
 		cp "$dir/rust/roc_platform_abi.rs" "$PF/host/src/roc_platform_abi.rs"
 		echo "desktop: wrote $PF/engine/roc_platform_abi.zig and $PF/host/src/roc_platform_abi.rs"
 	fi
-}
-
-# The path of a C runtime file on this machine (from the C compiler, else the usual place).
-cfile() {
-	local p=""
-	if command -v cc > /dev/null; then p=$(cc -print-file-name="$1"); fi
-	case $p in /*) ;; *) p=/usr/lib/x86_64-linux-gnu/$1 ;; esac
-	[ -e "$p" ] || { echo "desktop: no $1 on this machine (install the C library's development files)" >&2; return 1; }
-	readlink -f "$p"
 }
 
 # The patched Blitz sources (platforms/desktop/patches/blitz/README.md).
@@ -189,19 +191,42 @@ blitz() {
 	echo "desktop: Blitz $rev with $(wc -l < "$BLITZ_PATCHES/series") patches in $BLITZ_SRC"
 }
 
+# The C runtime an app links with (milestone M6, hermetic): Zig's start file and glibc
+# $GLIBC stub libraries (the symbols and versions of that glibc, no code; the executable
+# uses the system's glibc at run time, any x86_64 glibc >= $GLIBC) and LLVM's libunwind
+# (Rust's std calls the unwinder for backtraces even with panic=abort), found in Zig's
+# verbose link line of an empty PIE program. Nothing comes from the build machine's C
+# library. Made once per Zig and GLIBC (a stamp in $TARGET).
+GLIBC=2.31
+CRT_FILES="Scrt1.o libunwind.a libc_nonshared.a libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libld.so.2 libc.so.6"
+crt_files() { # dir
+	local dir=$1 work=$OUT/crt line f p stamp
+	stamp="zig $(tools/zig/zig version) glibc $GLIBC"
+	if [ -f "$dir/.crt-stamp" ] && [ "$(cat "$dir/.crt-stamp")" = "$stamp" ]; then return 0; fi
+	rm -rf "$work"
+	mkdir -p "$work" "$dir"
+	printf 'int main(void){return 0;}\n' > "$work/t.c"
+	line=$(cd "$work" && "$ROOT/tools/zig/zig" cc -target "x86_64-linux-gnu.$GLIBC" -fPIE -pie t.c -o t -lm -lpthread -ldl -lrt -lunwind --verbose 2>&1 | tr ' ' '\n')
+	for f in $CRT_FILES; do
+		p=$(printf '%s\n' "$line" | grep "/$f\$" | head -1)
+		[ -n "$p" ] && [ -f "$p" ] || { echo "desktop: $f is not in zig's link line" >&2; return 1; }
+		cp "$p" "$dir/$f"
+		chmod u+w "$dir/$f"
+	done
+	# Zig builds the archives and the start file with debug info (and the build machine's paths).
+	if command -v strip > /dev/null; then strip --strip-debug "$dir/Scrt1.o" "$dir/libunwind.a" "$dir/libc_nonshared.a" 2> /dev/null || true; fi
+	rm -f "$dir/crti.o" "$dir/crtn.o" "$dir/libc.so"
+	rm -rf "$work"
+	echo "$stamp" > "$dir/.crt-stamp"
+}
+
 host() {
 	blitz
 	(cd "$PF/host" && "$CARGO" build --release -j6)
 	mkdir -p "$TARGET"
 	cp "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a"
-	# roc links a glibc executable from the inputs in main.roc only (no -lc): the start
-	# files and a link script for libc, libm and libgcc_s (Rust's std needs the unwinder
-	# symbols even with panic=abort). From this machine; a release would ship its own.
-	for f in Scrt1.o crti.o crtn.o; do cp "$(cfile $f)" "$TARGET/$f"; done
-	cat > "$TARGET/libc.so" <<-EOF
-		/* Made by scripts/desktop.sh host: the C runtime of the host, from the build machine. */
-		GROUP ( $(cfile libc.so.6) $(cfile libc_nonshared.a) $(cfile libm.so.6) $(cfile libgcc_s.so.1) AS_NEEDED ( /lib64/ld-linux-x86-64.so.2 ) )
-	EOF
+	# roc links a glibc executable from the inputs in main.roc only (no -lc).
+	crt_files "$TARGET"
 	echo "desktop: $TARGET ready"
 }
 
@@ -463,6 +488,33 @@ run_app() { # src args...
 	"$exe" "$@"
 }
 
+# Milestone M6: three OS windows from one view (examples/desktop/windows.roc with its
+# `prefs` and `bare` arguments): each opens with its title and size, the app idles, and
+# closes itself (nothing injected).
+windows_check() {
+	local exe log=$OUT/windows.log code=0
+	exe=$(build_app examples/desktop/windows.roc) || return 1
+	timeout 60 "$exe" prefs bare --shp-check --shp-exit-after 1500 > "$log" 2>&1 || code=$?
+	cat "$log"
+	[ $code -eq 0 ] || { echo "desktop: FAIL windows (exit $code)"; return 1; }
+	local want
+	for want in 'window 0: "Windows (prefs open)" 420x320' 'window 1: "Preferences" 300x200' 'window 2: "Bare" 240x120'; do
+		grep -qF "$want" "$log" || { echo "desktop: FAIL windows: no line with $want"; return 1; }
+	done
+	echo "desktop: windows ok (three OS windows with their titles and sizes)"
+}
+
+# Milestone M6: the AT-SPI check (tests/desktop/a11y/run.sh) on four apps.
+a11y() {
+	local dir=$OUT/a11y-bin a
+	mkdir -p "$dir"
+	for a in examples/desktop/counter.roc:counter examples/desktop/todos.roc:todos examples/widgets/desktop.roc:widgets examples/desktop/windows.roc:windows; do
+		rm -f "$dir/${a#*:}"
+		"$ROC" build --output="$dir/${a#*:}" "${a%:*}" > "$OUT/a11y-build-${a#*:}.log" 2>&1 || { cat "$OUT/a11y-build-${a#*:}.log"; echo "desktop: FAIL a11y: ${a%:*} did not build"; return 1; }
+	done
+	sh tests/desktop/a11y/run.sh "$dir"
+}
+
 # The window smoke check: open, first frame, 3 s idle, close (self-closing, no input).
 window_check() {
 	local src=${1:-examples/desktop/todos.roc} exe log=$OUT/window.log code=0
@@ -510,5 +562,7 @@ net) net ;;
 ui) shift; host > /dev/null; ui "$@" ;;
 run) shift; host > /dev/null; run_app "$@" ;;
 window) shift; host > /dev/null; window_check "$@" ;;
+windows) host > /dev/null; windows_check ;;
+a11y) host > /dev/null; a11y ;;
 *) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

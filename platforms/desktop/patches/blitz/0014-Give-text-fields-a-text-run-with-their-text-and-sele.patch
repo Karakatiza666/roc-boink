@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 14:00:00 +0400
+Subject: [PATCH] Give text fields a text run with their text and selection
+
+A text field's text lives in its editor, not in DOM text nodes, so its
+AccessKit node had no text run: AccessKit offered no text and no editable
+text for it (AT-SPI Text and EditableText), and a screen reader could not
+read what was typed. Give each text input and textarea a text run child
+with the editor's text (its id is the field's with bit 62 set, which no
+DOM node id has) and the field the editor's selection.
+---
+ packages/blitz-dom/src/accessibility.rs | 34 ++++++++++++++++++++++++-
+ 1 file changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index d0cf01b3..d3298128 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -8,6 +8,9 @@ use accesskit::{
+ use style::properties::longhands::visibility;
+ use stylo_taffy::CopyStyleGetters;
+ 
++/// The bit that makes a text field's text run id from the field's node id.
++const TEXT_FIELD_RUN: u64 = 1 << 62;
++
+ impl BaseDocument {
+     pub fn build_accessibility_tree(&self) -> TreeUpdate {
+         let mut nodes = std::collections::HashMap::new();
+@@ -31,7 +34,36 @@ impl BaseDocument {
+                 .and_then(|parent_id| nodes.get_mut(&parent_id))
+                 .map(|(_, parent)| parent)
+                 .unwrap_or(&mut window);
+-            let (id, builder) = self.build_accessibility_node(node, parent);
++            let (id, mut builder) = self.build_accessibility_node(node, parent);
++
++            // A text field's text is the editor's, not in the DOM: give it a text run (an
++            // id no DOM node has), so AccessKit offers its text and editable text, with
++            // the editor's selection.
++            if let Some(input) = node.element_data().and_then(|e| e.text_input_data()) {
++                let text = input.editor.raw_text();
++                let run_id = NodeId(node_id.as_u64() | TEXT_FIELD_RUN);
++                let mut run = AccessKitNode::new(Role::TextRun);
++                run.set_character_lengths(
++                    text.chars()
++                        .map(|c| c.len_utf8() as u8)
++                        .collect::<Vec<u8>>(),
++                );
++                run.set_value(text);
++                let range = input.editor.raw_selection().text_range();
++                let chars = |i: usize| text[..i.min(text.len())].chars().count();
++                builder.set_text_selection(accesskit::TextSelection {
++                    anchor: accesskit::TextPosition {
++                        node: run_id,
++                        character_index: chars(range.start),
++                    },
++                    focus: accesskit::TextPosition {
++                        node: run_id,
++                        character_index: chars(range.end),
++                    },
++                });
++                builder.push_child(run_id);
++                nodes.insert(BlitzDomNodeId::from_u64(run_id.0), (run_id, run));
++            }
+ 
+             if node.attr(local_name!("aria-labelledby")).is_some() {
+                 labelled_by_nodes.push(node_id);
+-- 
+2.53.0
+

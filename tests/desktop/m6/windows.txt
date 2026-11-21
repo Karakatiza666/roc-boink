@@ -1,0 +1,57 @@
+# Milestone M6: several windows on Blitz documents, no OS windows (examples/desktop/
+# windows.roc; the intents of tests/dvui/window/windows.txt). Each window has its own
+# document; a selector finds an element in any window and makes its window the current
+# one (the keys go there).
+expect windows 1
+expect title "Windows"
+click #open_prefs
+expect windows 2
+expect title "Windows (prefs open)"
+expect title #prefs "Preferences"
+expect winsize #prefs 300 200
+expect count #prefs_name 1
+# The render law sees the window's document in place of the shp-window's content.
+expect law
+type #prefs_name "Ada"
+expect text #echo "Ada"
+# Ctrl+S in the child window runs the child's shortcut, not the main one's.
+key ctrl+s
+expect model-has "child_saves: 1"
+expect model-has "main_saves: 0"
+click #open_prefs
+key ctrl+s
+expect model-has "main_saves: 1"
+expect model-has "child_saves: 1"
+# A size from the model resizes the window.
+click #prefs_wide
+expect winsize #prefs 400 200
+# Focus into another window: Ctx.focus! finds the element there.
+click #edit_name
+expect focus #prefs_name
+click #raise
+expect text #raised "raised: yes"
+# The window manager's close of the child: its on_close unmounts it.
+close #prefs
+expect windows 1
+expect model-has "prefs_closes: 1"
+expect count #prefs_name 0
+# Open it again, close it from inside (Done).
+click #open_prefs
+expect windows 2
+click #prefs_done
+expect windows 1
+# A window without on_close: the window manager's close leaves it open.
+click #toggle_bare
+expect windows 2
+expect text #bare_text "No on_close: closing does nothing"
+close #bare
+expect windows 2
+click #toggle_bare
+expect windows 1
+# The main window's close: on_close counts it, the window stays.
+close
+expect text #closes "closes: 1"
+expect windows 1
+# Quit unmounts the main window (a window ends the app here).
+click #quit
+expect windows 0
