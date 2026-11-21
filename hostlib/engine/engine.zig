@@ -674,20 +674,6 @@ pub fn Engine(comptime H: type) type {
             return true;
         }
 
-        /// An indexed key of an `each` over a derived index list (docs/SHPC_DESIGN.md 5.12):
-        /// "\x01<index> <key>". The item's env entry is the index into the source list,
-        /// not its position, so the item reads and writes its source element. Gives the
-        /// key, and sets `at.*` to the index (left as it is for a plain key).
-        pub noinline fn splitKey(k: []const u8, at: *u32) []const u8 {
-            if (k.len == 0 or k[0] != 1) return k;
-            var v: u32 = 0;
-            var p: usize = 1;
-            while (p < k.len and k[p] != ' ') : (p += 1) v = v *% 10 +% (k[p] -% '0');
-            if (p == k.len) return k;
-            at.* = v;
-            return k[p + 1 ..];
-        }
-
         /// True when item key `k` is the old or the new selected key. These items refresh fully.
         fn inFan(fan: bool, old: []const u8, i: u32, si: u32, k: []const u8) bool {
             return fan and (std.mem.eql(u8, k, old) or std.mem.eql(u8, k, blk(i).slots[si].key.items));
@@ -1120,4 +1106,35 @@ pub fn Engine(comptime H: type) type {
             }
         }
     };
+}
+
+/// An indexed key of an `each` over a derived index list (docs/SHPC_DESIGN.md 5.12):
+/// "\x01<index> <key>". The item's env entry is the index into the source list,
+/// not its position, so the item reads and writes its source element. Gives the
+/// key, and sets `at.*` to the index (left as it is for a plain key). A key with
+/// \x01 and no digits before the space is plain: Lift.each_window's fillers
+/// ("\x01gap N", "\x01fill J").
+pub noinline fn splitKey(k: []const u8, at: *u32) []const u8 {
+    if (k.len == 0 or k[0] != 1) return k;
+    var v: u32 = 0;
+    var p: usize = 1;
+    while (p < k.len and k[p] != ' ') : (p += 1) {
+        const d = k[p] -% '0';
+        if (d > 9) return k;
+        v = v *% 10 +% d;
+    }
+    if (p == 1 or p == k.len) return k;
+    at.* = v;
+    return k[p + 1 ..];
+}
+
+test "splitKey: an indexed key gives its source index; Lift's filler keys stay plain" {
+    var at: u32 = 7;
+    try std.testing.expectEqualStrings("k9", splitKey("\x0112 k9", &at));
+    try std.testing.expectEqual(@as(u32, 12), at);
+    at = 7;
+    for ([_][]const u8{ "\x01gap 3", "\x01fill 2", "\x01 x", "\x0112", "plain", "" }) |k| {
+        try std.testing.expectEqualStrings(k, splitKey(k, &at));
+        try std.testing.expectEqual(@as(u32, 7), at);
+    }
 }
