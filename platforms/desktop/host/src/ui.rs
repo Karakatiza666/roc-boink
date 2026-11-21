@@ -54,7 +54,11 @@ pub fn window_event(name: &str, data: &str) -> Vec<Pending> {
 /// Run recorded events through the engine in order, applying the ops after each; a
 /// line per event in `log` (event, data, ops applied).
 pub fn run(pending: Vec<Pending>, log: &mut Vec<String>) {
-    for p in pending {
+    let mut queue: std::collections::VecDeque<Pending> = pending.into();
+    // A focus move a handler asked for (`Ctx.focus!`) dispatches focus events; a bound
+    // keeps two handlers that focus each other from running forever.
+    let mut moves = 0;
+    while let Some(p) = queue.pop_front() {
         let ops0 = view::v().applied;
         let (line, live) = match &p {
             Pending::Dispatch { event, block, handler, data } => (format!("{event} {data:?}"), engine::dispatch(*block, *handler, data)),
@@ -71,7 +75,60 @@ pub fn run(pending: Vec<Pending>, log: &mut Vec<String>) {
         } else {
             log.push(format!("  {line} (the block is gone)"));
         }
+        if moves < 16 {
+            let more = apply_focus(log);
+            moves += 1;
+            for (k, m) in more.into_iter().enumerate() {
+                queue.insert(k, m);
+            }
+        }
     }
+    // A focus asked for outside an event (a task's write).
+    if moves == 0 {
+        let more = apply_focus(log);
+        if !more.is_empty() {
+            run(more, log);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- focus (`Ctx.focus!`)
+
+static FOCUS: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+
+/// `Ctx.focus!` / `focus_last!` (`Host.call!` kind 49): move the focus to the first
+/// (last) element matching `sel` once the update that asked is applied (`run`).
+pub fn request_focus(sel: String, last: bool) {
+    FOCUS.lock().unwrap().push((sel, last));
+}
+
+/// Move the focus as asked and record the focus events it dispatches (Blitz queues
+/// blur, focusout, focus, focusin on the document; the driver hands them to the router).
+fn apply_focus(log: &mut Vec<String>) -> Vec<Pending> {
+    let reqs: Vec<(String, bool)> = std::mem::take(&mut *FOCUS.lock().unwrap());
+    let mut out = Vec::new();
+    for (sel, last) in reqs {
+        view::flush();
+        let v = view::v();
+        let Some(b) = v.blitz.as_mut() else { continue };
+        let found = match b.query_all(&sel) {
+            Ok(list) => if last { list.last().copied() } else { list.first().copied() },
+            Err(e) => {
+                log.push(format!("  focus {sel:?}: {e}"));
+                None
+            }
+        };
+        let Some(n) = found else { continue };
+        if b.doc.get_focussed_node_id() == Some(n) {
+            continue;
+        }
+        b.doc.set_focus_to(n);
+        let subs = &v.dom.subs;
+        let BlitzView { doc, listeners, .. } = b;
+        let r = Router { listeners, subs, out: &mut out };
+        EventDriver::new(doc, r).flush_pending_events();
+    }
+    out
 }
 
 // ---------------------------------------------------------------- every

@@ -1,0 +1,56 @@
+> start
+> size 640 720
+> expect rects goldens/ui-closed.rects
+> expect pixels goldens/ui-closed.png
+> screenshot .tmp/screens/blitz-m5/ui-closed.png
+> click #fruit-button
+  click "" (44 ops)
+> key ArrowDown
+  keydown "ArrowDown" (3 ops)
+> expect pixels goldens/ui-select.png
+> screenshot .tmp/screens/blitz-m5/ui-select.png
+> key Escape
+  keydown "Escape" (4 ops)
+> click #file-button
+  click "" (20 ops)
+> key ArrowDown
+  keydown "ArrowDown" (3 ops)
+> expect pixels goldens/ui-menu.png
+> screenshot .tmp/screens/blitz-m5/ui-menu.png
+> key Escape
+  keydown "Escape" (3 ops)
+> click #files-node-src
+  click "" (4 ops)
+> key ArrowRight
+  keydown "ArrowRight" (24 ops)
+> key ArrowRight
+  keydown "ArrowRight" (3 ops)
+> click #people-sort-1
+  click "" (82 ops)
+> click #people-sort-1
+  click "" (90 ops)
+> pointer #volume 0.75 0.5
+  pointerdown "158 82 150 10 200 20" (8 ops)
+  pointerup "158 82 158 82 640 720" (1 ops)
+> expect rects goldens/ui-tree-table.rects
+> expect pixels goldens/ui-tree-table.png
+> screenshot .tmp/screens/blitz-m5/ui-tree-table.png
+> click #open-dialog
+  click "" (10 ops)
+> type #dlg-name "Report"
+  keydown "R" (0 ops)
+  input "R" (1 ops)
+  keydown "e" (0 ops)
+  input "Re" (1 ops)
+  keydown "p" (0 ops)
+  input "Rep" (1 ops)
+  keydown "o" (0 ops)
+  input "Repo" (1 ops)
+  keydown "r" (0 ops)
+  input "Repor" (1 ops)
+  keydown "t" (0 ops)
+  input "Report" (1 ops)
+> expect rects goldens/ui-dialog.rects
+> expect pixels goldens/ui-dialog.png
+> screenshot .tmp/screens/blitz-m5/ui-dialog.png
+> exit: blocks 30, live Roc allocations after deinit 0

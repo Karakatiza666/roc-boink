@@ -1,0 +1,43 @@
+size 640 720
+# Milestone M5, packages/ui: `Ui.slider` (Blitz paints no <input type=range>), a
+# `role=slider` of 0 to 100 by 5, and the colour picker's two sliders and hex field
+# (examples/widgets). Pointer down, drag (a window-wide layer follows the pointer), keys.
+expect attr #volume role "slider"
+expect attr #volume aria-valuenow "40"
+pointer #volume 0.75 0.5
+expect attr #volume aria-valuenow "75"
+expect focus #volume
+key ArrowLeft
+expect text #volume-out "70"
+key PageUp
+expect text #volume-out "100"
+key ArrowRight
+expect text #volume-out "100"
+key Home
+expect text #volume-out "0"
+key End
+expect text #volume-out "100"
+drag #volume 0.5 0.5 0.1 0.5
+expect text #volume-out "10"
+expect count .ui-drag-layer 0
+drag #volume 0.2 0.5 2.0 0.5
+expect text #volume-out "100"
+# The colour picker: the area's top right is full saturation and brightness of the hue.
+pointer #color-area 1.0 0.0
+expect value #color-hex "#0055ff"
+expect attr #color-area aria-valuetext "saturation 100%, brightness 100%"
+key ArrowDown 50
+expect value #color-hex "#002b80"
+drag #color-hue 0.0 0.5 0.33 0.5
+expect attr #color-hue aria-valuenow "119"
+expect value #color-hex "#028000"
+key PageUp
+expect attr #color-hue aria-valuenow "129"
+focus #color-hex
+key ctrl+a
+type #color-hex "#ff88"
+expect value #color-hex "#ff88"
+expect attr #color-hue aria-valuenow "129"
+type #color-hex "00"
+expect attr #color-hue aria-valuenow "32"
+expect text #status "fruit pear; volume 100; color #ff8800; file ; "

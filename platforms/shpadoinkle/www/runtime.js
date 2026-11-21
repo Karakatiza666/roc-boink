@@ -208,6 +208,19 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // Port listeners: name -> Set of "block:index". JS handlers of outgoing ports: name -> function.
   const ports = new Map();
   const outPorts = new Map();
+  // `Ctx.focus!` and `focus_last!` ("first SELECTOR" or "last SELECTOR"): after the
+  // update that asked, in a task of its own, so the rest of the key press that asked
+  // (keypress, which a browser sends to the element focused by then) does not reach it:
+  // Enter on a menu item that gives the focus back to its menu button must not click it.
+  outPorts.set('shp.focus', (v) => {
+    const i = v.indexOf(' ');
+    let all = [];
+    try {
+      all = root.querySelectorAll(v.slice(i + 1));
+    } catch {}
+    const el = v.startsWith('last') ? all[all.length - 1] : all[0];
+    if (el) setTimeout(() => el.focus(), 0);
+  });
   // Files picked in file inputs, by id. The bytes stay in JS.
   const files = new Map();
   let nextFile = 1;
@@ -1391,14 +1404,29 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     // A form with a submit handler does not load a page.
     if (type === 'submit') e.preventDefault();
     // Event data: the key name, the checked state of a checkbox, the value of a
-    // field, or for a submit the value of the form's first text field.
+    // field, for a submit the value of the form's first text field, for a scroll
+    // "TOP HEIGHT" of the box (px; `Html.each_window`).
     const t = e.target;
-    const data = type === 'submit' ? submitData(t) : t && t.type === 'file' ? fileData(t) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t && t.value != null ? String(t.value) : '';
+    const data = type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type.startsWith('pointer') ? pointerData(e, t) : t && t.type === 'file' ? fileData(t) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t && t.value != null ? String(t.value) : '';
     for (const [block, handler] of found) {
       const t0 = performance.now();
       const [p, l] = writeStr(data);
       if (guarded(() => x.dispatch(block, handler, p, l))) apply(t0);
     }
+  }
+
+  // A pointer event: "CX CY OX OY W H", the client point, the point in the target's
+  // border box and its size (px, rounded; `packages/ui` sliders and pickers).
+  function pointerData(e, t) {
+    const r = t && t.getBoundingClientRect ? t.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+    const R = Math.round;
+    return `${R(e.clientX)} ${R(e.clientY)} ${R(e.clientX - r.left)} ${R(e.clientY - r.top)} ${R(r.width)} ${R(r.height)}`;
+  }
+
+  // The scroll offset and the client height of a scroll box (the document's for the page).
+  function scrollData(t) {
+    const b = t && t.nodeType === 9 ? t.scrollingElement : t;
+    return b && b.scrollTop != null ? `${Math.round(b.scrollTop)} ${b.clientHeight}` : '';
   }
 
   // The value of the first text field (an `input` that takes text, or a `textarea`) of a form.

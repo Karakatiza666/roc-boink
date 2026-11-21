@@ -1,0 +1,31 @@
+size 640 720
+# Milestone M5, packages/ui: how the components look (rect and pixel goldens, vello_cpu, the
+# bundled font): closed, then the select and the menu open, the dialog, the tree expanded,
+# the table sorted.
+expect rects goldens/ui-closed.rects
+expect pixels goldens/ui-closed.png
+screenshot .tmp/screens/blitz-m5/ui-closed.png
+click #fruit-button
+key ArrowDown
+expect pixels goldens/ui-select.png
+screenshot .tmp/screens/blitz-m5/ui-select.png
+key Escape
+click #file-button
+key ArrowDown
+expect pixels goldens/ui-menu.png
+screenshot .tmp/screens/blitz-m5/ui-menu.png
+key Escape
+click #files-node-src
+key ArrowRight
+key ArrowRight
+click #people-sort-1
+click #people-sort-1
+pointer #volume 0.75 0.5
+expect rects goldens/ui-tree-table.rects
+expect pixels goldens/ui-tree-table.png
+screenshot .tmp/screens/blitz-m5/ui-tree-table.png
+click #open-dialog
+type #dlg-name "Report"
+expect rects goldens/ui-dialog.rects
+expect pixels goldens/ui-dialog.png
+screenshot .tmp/screens/blitz-m5/ui-dialog.png

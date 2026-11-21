@@ -114,6 +114,16 @@ UI=(
 	"m3/todos-look examples/desktop/todos.roc"
 	"m4/clipboard tests/desktop/m3/forms.roc"
 	"m4/images tests/desktop/m4/images.roc"
+	"m5/biglist examples/biglist/desktop.roc"
+	"m5/biglist-focus examples/biglist/desktop.roc"
+	"m5/biglist-look examples/biglist/desktop.roc"
+	"m5/ui-select examples/widgets/desktop.roc"
+	"m5/ui-menu examples/widgets/desktop.roc"
+	"m5/ui-dialog examples/widgets/desktop.roc"
+	"m5/ui-slider examples/widgets/desktop.roc"
+	"m5/ui-tree examples/widgets/desktop.roc"
+	"m5/ui-table examples/widgets/desktop.roc"
+	"m5/ui-look examples/widgets/desktop.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,

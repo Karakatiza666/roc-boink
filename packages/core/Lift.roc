@@ -233,7 +233,260 @@ Lift :: [].{
 		z = { get, over, take!: shared_take(get), put: over_put(over), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass) }
 		Show(View.flag_fn(|s| lens.read(s).is_ok()), lift(child, z))
 	}
+
+	## The window of an `each_window` (docs/gpu/blitz-design.md 8.4), kept in the
+	## model so that the static render, and so the render law, see the rows that
+	## are mounted. `top` and `height`: the scroll offset and the height of the
+	## scroll box in px (the list's scroll handler writes them); `row`: the height
+	## of a row in px, known or estimated; `overscan`: rows mounted past each edge
+	## of the viewport; `focus` and `focus_at`: the key and the index of the row
+	## that holds the focus ("" for none). That row stays mounted while it is
+	## scrolled out, so its focus, caret and typed text survive. `stripe`: the
+	## spacers add zero-height elements so that the row at index `i` of the list
+	## is the sibling at a place equal to `i + 1` modulo `stripe`, as if every row
+	## were mounted: `:nth-child(An+B)` (`odd`, `even`, Tailwind `odd:`/`even:`)
+	## holds for each `A` that divides `stripe` (2 by default; 6 for 2 and 3).
+	Window : { top : U64, height : U64, row : U64, overscan : U64, stripe : U64, focus : Str, focus_at : U64 }
+
+	## A window for rows of `row` px in a box about `height` px high, before the
+	## first scroll event says how high the box is.
+	window : U64, U64 -> Lift.Window
+	window = |row, height| { top: 0, height, row, overscan: 4, stripe: 2, focus: "", focus_at: 0 }
+
+	## A keyed list that mounts only the rows in the window behind `win`, plus
+	## the overscan, between a top and a bottom spacer sized from the row height.
+	## It gives the children to put in a scroll box: the top spacer, the rows, the
+	## bottom spacer. `spacer` makes a spacer from a text hole that gives its
+	## height ("120px"); an `Html` spacer is a `div`, or a `tr` in a table. The
+	## scroll box's handler writes `top` and `height` (`window_scroll`). Rows
+	## keep their blocks while they stay in the window: a scroll mounts the rows
+	## that come in and removes the rows that leave, and changes no other row.
+	## The row that holds the focus stays mounted (with a gap spacer between it and
+	## the window) when it scrolls out, while its index in the list is unchanged.
+	## The item's handlers read their item in place, as in `each_computed`.
+	each_window : Lens(s, List(a)), (a -> Str), Lens(s, Lift.Window), (Out.Text(s) -> View(s)), View(a) -> List(View(s))
+	each_window = |lens, key, win, spacer, item| {
+		plan = |s| win_plan(lens.read(s), win.read(s), key)
+		# The index in the list of the row at place `k` of the window.
+		row_at = |s, env, d|
+			match win_role(plan(s), item_at(env, d)) {
+				Row(i) => i
+				_ => crash "each_window: a spacer is not a row"
+			}
+		z = {
+			get: |s, env, d| item_at(lens.read(s), row_at(s, env, d)),
+			over: |s, env, d, f| {
+				i = row_at(s, env, d)
+				lens.modify(s, |xs| update_at(xs, i, f))
+			},
+			take!: |s, env, d, k!| k!(s, item_at(lens.read(s), row_at(s, env, d))),
+			put: |s, env, d, a| {
+				i = row_at(s, env, d)
+				lens.modify(s, |xs| update_at(xs, i, |_| a))
+			},
+			step: 1,
+			list: Ok(
+				|s, env, d, f| {
+					i = row_at(s, env, d)
+					lens.modify(s, |xs| f(i, xs))
+				},
+			),
+			drop: Ok(
+				|s, env, d, p| {
+					i = row_at(s, env, d)
+					lens.modify(s, |xs| drop_if(xs, i, p))
+				},
+			),
+			select: Err(Pass),
+		}
+		# The row that holds the focus: focusin pins it, focusout unpins it. Both
+		# change no row that stays in the window (mode 4).
+		pin = On(
+			"focusin",
+			4,
+			Pure(
+				|s, env, d, _| {
+					i = row_at(s, env, d)
+					k = key(item_at(lens.read(s), i))
+					win.modify(s, |w| { ..w, focus: k, focus_at: i })
+				},
+			),
+		)
+		unpin = On(
+			"focusout",
+			4,
+			Pure(
+				|s, env, d, _| {
+					i = row_at(s, env, d)
+					win.modify(s, |w| if (w.focus_at == i) { ..w, focus: "" } else w)
+				},
+			),
+		)
+		row_view = with_attrs(lift(item, z), [pin, unpin])
+		gap_px = |s, env, d|
+			match win_role(plan(s), item_at(env, d)) {
+				Gap(n) => "${(n * win.read(s).row).to_str()}px"
+				_ => "0px"
+			}
+		place = |s, env, d|
+			match win_role(plan(s), item_at(env, d)) {
+				Row(_) => "r"
+				_ => "g"
+			}
+		rows = Each(
+			|s, _, _| win_keys(lens.read(s), plan(s), key),
+			Switch(place, |k| if (k == "g") spacer(gap_px) else row_view),
+		)
+		first = |p|
+			match p.pin {
+				Above(i) => i
+				_ => p.start
+			}
+		top = |s, _, _| "${(first(plan(s)) * win.read(s).row).to_str()}px"
+		# Zero-height elements after the top spacer: with them the top spacer
+		# counts as `t` siblings, `t` equal to the first mounted index modulo the
+		# stripe (`win_fill`).
+		fillers = Each(|s, _, _| win_fill_keys(win_fill(first(plan(s)), win.read(s).stripe)), spacer(|_, _, _| "0px"))
+		bottom = |s, _, _| {
+			p = plan(s)
+			after = match p.pin {
+				Below(i) => p.len - i - 1
+				_ => p.len - p.end
+			}
+			"${(after * win.read(s).row).to_str()}px"
+		}
+		[spacer(top), fillers, rows, spacer(bottom)]
+	}
+
+	## The scroll handler of the box around an `each_window`: the event data is
+	## "TOP HEIGHT" (the box's scroll offset and client height in px, both
+	## platforms). It changes no row that stays in a list (mode 4).
+	window_scroll : Lens(s, Lift.Window) -> Attr(s)
+	window_scroll = |win|
+		On(
+			"scroll",
+			4,
+			Pure(
+				|s, _, _, ev| {
+					match ev.split_on(" ") {
+						[t, h] =>
+							match (U64.from_str(t), U64.from_str(h)) {
+								(Ok(top), Ok(height)) if height > 0 => win.modify(s, |w| { ..w, top, height })
+								(Ok(top), _) => win.modify(s, |w| { ..w, top })
+								_ => s
+							}
+						_ => s
+					}
+				},
+			),
+		)
 }
+
+# The rows an `each_window` mounts: `start` to `end` of a list of `len`, and the
+# row that holds the focus when it is outside them.
+WinPlan : { len : U64, start : U64, end : U64, stripe : U64, pin : [NoPin, Above(U64), Below(U64)] }
+
+win_plan : List(a), Lift.Window, (a -> Str) -> WinPlan
+win_plan = |xs, w, key| {
+	len = xs.len()
+	row = if (w.row == 0) 1 else w.row
+	first = w.top // row
+	shown = (w.height + row - 1) // row + 1
+	start = U64.min(first.minus_saturated(w.overscan), len)
+	end = U64.min(first + shown + w.overscan, len)
+	at = w.focus_at
+	pin =
+		if w.focus == "" or (at >= start and at < end) {
+			NoPin
+		} else {
+			match xs.get(at) {
+				Ok(x) if key(x) == w.focus => if (at < start) Above(at) else Below(at)
+				_ => NoPin
+			}
+		}
+	{ len, start, end, stripe: w.stripe, pin }
+}
+
+# What is at place `k` of the mounted rows: row `i` of the list, a gap of `n` rows
+# between the focused row and the window (one element with the height), or a
+# zero-height filler after a gap, so the gap counts as `win_gap_count` siblings.
+win_role : WinPlan, U64 -> [Row(U64), Gap(U64), Fill]
+win_role = |p, k|
+	match p.pin {
+		NoPin => Row(p.start + k)
+		Above(i) => {
+			gap = p.start - i - 1
+			g = win_gap_count(gap, p.stripe)
+			if k == 0 {
+				Row(i)
+			} else if k <= g {
+				if (k == 1) Gap(gap) else Fill
+			} else {
+				Row(p.start + k - 1 - g)
+			}
+		}
+		Below(i) => {
+			gap = i - p.end
+			g = win_gap_count(gap, p.stripe)
+			m = p.end - p.start
+			if k < m {
+				Row(p.start + k)
+			} else if k < m + g {
+				if (k == m) Gap(gap) else Fill
+			} else {
+				Row(i)
+			}
+		}
+	}
+
+# Sibling parity (`Lift.Window.stripe`): a spacer for `n` rows counts as a number of
+# elements equal to `n` modulo the stripe, so every mounted row keeps the sibling
+# place of its index in the whole list. A gap of `n` rows: `n` modulo the stripe
+# elements, at least one when `n` > 0. The top spacer is one element plus
+# `win_fill(first, stripe)` fillers.
+win_gap_count : U64, U64 -> U64
+win_gap_count = |n, stripe| {
+	st = if (stripe == 0) 1 else stripe
+	if (n == 0) 0 else (n - 1) % st + 1
+}
+
+win_fill : U64, U64 -> U64
+win_fill = |first, stripe| {
+	st = if (stripe == 0) 1 else stripe
+	(first + st - 1) % st
+}
+
+win_fill_keys : U64 -> List(Str)
+win_fill_keys = |n| (0.U64..<n).iter().map(|i| i.to_str()).collect()
+
+# The keys of the mounted places. A gap's key holds its size, so a scroll that
+# changes the gap mounts a new spacer and keeps every row.
+win_keys : List(a), WinPlan, (a -> Str) -> List(Str)
+win_keys = |xs, p, key| {
+	keys = xs.sublist({ start: p.start, len: p.end - p.start }).map(key)
+	gap_keys = |n| {
+		g = win_gap_count(n, p.stripe)
+		if g == 0 {
+			[]
+		} else {
+			fill = (1.U64..<g).iter().map(|j| "\u(1)fill ${j.to_str()}").collect()
+			["\u(1)gap ${n.to_str()}"].concat(fill)
+		}
+	}
+	match p.pin {
+		NoPin => keys
+		Above(i) => [key(item_at(xs, i))].concat(gap_keys(p.start - i - 1)).concat(keys)
+		Below(i) => keys.concat(gap_keys(i - p.end)).append(key(item_at(xs, i)))
+	}
+}
+
+# Add attributes to the root element of a view (a row's focus handlers).
+with_attrs : View(s), List(Attr(s)) -> View(s)
+with_attrs = |v, extra|
+	match v {
+		El(tag, attrs, cs) => El(tag, attrs.concat(extra), cs)
+		_ => v
+	}
 
 # A zoom is how a child scope reads and writes its part of the parent.
 # `step` is the env entries it uses: 0 for `focus`, 1 for `each`.

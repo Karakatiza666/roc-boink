@@ -560,6 +560,8 @@ scrollbars behind `blitz-paint/scrollbars`. Props (`Html.prop_of("value")`, `che
 
 ### 8.3 Components we write (Roc + CSS, in a `packages/html` companion `packages/ui`)
 
+**M5 wrote select, menu, dialog, slider, colour picker, tree and table (12, M5).**
+
 Menu and context menu (absolutely positioned layer, keyboard navigation, outside-click closes),
 dialog/modal (fixed overlay, focus trap; the web's `show_modal` maps to it on desktop), select and
 combobox (until Blitz's `<select>` lands), tooltip, tabs, table with sticky header, tree view,
@@ -567,6 +569,8 @@ colour picker (gradients + pointer events), toast. They work on the web too. Pop
 window's bounds (OS-level popup windows) are out of scope for v1.
 
 ### 8.4 Large lists: culling in the engine
+
+**Done in M5, with the window in the model instead of the engine (12, M5).**
 
 `resolve` costs ~14–17 ms for 10k rows **even with no change** and ~0.3 ms for 1k [measured], so:
 
@@ -937,13 +941,96 @@ real-host scripts on the sched apps, `search-ui.txt`, `run.sh`), `tests/desktop/
   out of v1); the clipboard and `File.pick_*` exist for the components that need them (a table's
   copy, a colour picker's hex field).
 
+### M5 (2026-11-21)
+
+What exists: list culling `Lift.each_window` / `Html.each_window` (`packages/core/Lift.roc`,
+`packages/html/Html.roc`), the components package `packages/ui` (`Ui.roc`, `ui.css`), the effect
+`Ctx.focus!` / `Ctx.focus_last!`, event data for `scroll` and `pointer*`, Blitz patch 0009,
+`examples/biglist` (100k rows; plain CSS and Tailwind stripes) and `examples/widgets`, the
+harness lines `bench wheel SEL DY N`, `pointer SEL FX FY`, `drag SEL FX FY TX TY`,
+`tests/desktop/m5/` (10 scripts, goldens `biglist-look`, `ui-closed`, `ui-select`, `ui-menu`,
+`ui-tree-table`, `ui-dialog`), `tests/e2e/biglist_test.roc` and `widgets_test.roc`.
+
+- **Culling design: the window is model state, not engine state** (deviation from 8.4, which put
+  it in the engine). `Html.each_window(attrs, lens, key, win_lens, row_view)` renders a scroll
+  container whose children are a top spacer, the rows `start..end` (visible rows plus an overscan
+  of 4 each side) and a bottom spacer, all from the model: `Lift.Window = { top, height, row,
+  overscan, stripe, focus, focus_at }` sits behind a lens like any other state, and the container's
+  `scroll` handler (data "TOP HEIGHT", write mode 4, so the rows that stay are not refreshed)
+  writes `top` and `height`. Why: the render law (live DOM == `View.render(model)`) and SSR keep
+  holding (the window is part of the model, so a render from the model gives the same rows), the
+  TestHost tests it like any view, and the Zig engine needed **no change**: rows are an `Each`
+  with keys, so a scroll by one row is one insert and one remove (7 writes in TestHost: the row,
+  two spacer heights, the fillers), and kept rows keep their nodes, focus and typed text. Row
+  handlers see the absolute index (`item_at` with the window's start added), so `update_at` writes
+  the right item. Fixed row height (`row` px) only; measured heights are not done.
+- **Focus.** A row that holds the focus stays mounted while it scrolls out (`focusin` / `focusout`
+  record its key and index): it is placed at its true position with a gap spacer between it and
+  the window (`Above` / `Below`), so Tab from it goes to the next row and its caret and text stay.
+  The pin is dropped when the focused key is no longer at that index (the list changed).
+- **Parity (`:nth-child`, Tailwind `even:` / `odd:`).** A row's sibling position must follow its
+  list index, not its place among mounted rows. The window keeps it: the top spacer is followed by
+  `win_fill(start, stripe)` zero-height filler elements, so the spacer plus fillers count
+  `1 + (start mod stripe)` elements and row `i` is always child `i + 1 + k*stripe`; the focus gap
+  is padded the same way. With the default `stripe: 2`, `nth-child(even|odd)` and Tailwind
+  `even:`/`odd:` work with no markup; `stripe: 6` makes every `nth-child(An+B)` with A dividing 6
+  (2n, 3n+1, 6n) right; in general A must divide `stripe` (A = 4 needs `stripe: 4` or 12).
+  Limits: `nth-last-child` / `nth-last-of-type` are not kept (the bottom spacer is one element);
+  siblings before the list shift it as they would an unwindowed list; `nth-of-type` needs the
+  spacer tag to be the row tag (`Html.window_rows` takes it; `each_window` uses `div`). Tests:
+  TestHost (stripes 2 and 6, scrolls 10/30/70/250 px, both pins), harness (`biglist.txt`: 1, 3, 5
+  row scrolls, logical rows checked by colour, plain CSS and Tailwind), e2e (`biglist_test`: the
+  same in Chromium). A mutant with no fillers fails 5 TestHost tests.
+- **Numbers** (`bench wheel`, vello_cpu, 640x720, median per wheel step). 100k rows culled:
+  event 0.53–0.65 ms (0.4 ms of it is the example's O(n) status line, 0.10 ms at 10k), `resolve`
+  0.18–0.37 ms (max 0.66), paint 0.64–0.69 ms, 63 blocks. Unculled 10k: `resolve` 14.6 ms (p90 16,
+  max 20), paint 15.5 ms, 10,002 blocks; 1k: 0.30 ms. Target (resolve < 2 ms at 100k) met. Web:
+  100k rows, scrollHeight 2,400,000 px, a few dozen rows in the DOM.
+- **Components** (`packages/ui`, Roc + plain CSS, `--ui-*` custom properties, restylable with
+  Tailwind; same code on web and desktop): `select` (WAI-ARIA select-only combobox:
+  `aria-activedescendant`, arrows, Home/End, PageUp/Down, typeahead, Enter/Space, Escape, outside
+  click), `menu` (menu button: Enter/Space/ArrowDown open and focus, wrap, Escape/Tab close and
+  give the focus back), `dialog` (modal: backdrop, focus guards that wrap Tab both ways, Escape,
+  the focus back to the opener), `slider` (role slider, pointer down/drag, arrows, PageUp/Down,
+  Home/End, step), `color_picker` (saturation/value area and hue bar with pointer and keys, hex
+  field with a draft), `tree` (role tree: arrows expand/collapse/move, Home/End, Enter selects),
+  `table` (sortable headers with `aria-sort`, resizable columns by drag and keys, culled body
+  through `window_rows`, `aria-rowcount`). Blitz has no `<select>` and does not paint or operate
+  `<input type=range>` (only its accessibility role), so both are components. Glyph arrows are
+  CSS triangles: the bundled font has no ▾▸▲▼.
+- **New effect `Ctx.focus!(ctx, selector)` / `focus_last!`.** Components move the focus after
+  an update. Web: the out port `shp.focus` in `runtime.js` focuses in a task of its own
+  (`setTimeout 0`: a microtask let the rest of the key press, `keypress`/click from Enter, reach
+  the newly focused button). Desktop: host call 49 queues it; `ui::run` applies it after the
+  pending event and flushes the resulting focus/blur through the router.
+- **Event data** (both hosts): `scroll` gives "TOP HEIGHT" (scrollTop, clientHeight), `pointer*`
+  give "CX CY OX OY W H" (client point, point in the target's border box, box size; rounded).
+  `m2/events`, `m3/focus`, `m3/scroll` re-blessed for it.
+- **Blitz.** Patch 0009 (keyboard activation: Enter clicks a focused button on keydown, Space on
+  keyup after a Space keydown on the same control; buttons, checkboxes, radios). Found, not
+  patched (patches README): a `position: fixed` box inside a z-indexed fixed layer is hoisted to
+  the root stacking context, so the layer hides it from hit testing; a transformed fixed box is
+  hit-tested away from where it paints. `packages/ui` avoids both (dialog and backdrop are fixed
+  siblings; the dialog is centred by width). Blitz's `clientHeight` of a bordered scroller is
+  the border box height (240 for a 240 px box with a border).
+- **Results.** Harness: 38 scripts pass (`scripts/desktop.sh ui`), 10 new in m5. TestHost: 13
+  Html expects (5 windowing, parity), 8 Ui expects (`zig build test` runs `packages/ui` now). e2e:
+  `biglist_test`, `widgets_test` pass in Chromium with real keyboard and mouse.
+- **For M6.** Multiple windows: the components keep everything in-window (no OS popups), so a
+  second window is only the host's; `Ctx.focus!` names a selector, not a window. Accessibility:
+  every component sets WAI-ARIA roles and states (`combobox`, `listbox`/`option`, `menu`/
+  `menuitem`, `dialog` + `aria-modal`, `slider` + `aria-value*`, `tree`/`treeitem` +
+  `aria-expanded`/`aria-level`, `table`/`row`/`columnheader` + `aria-sort`); Blitz's AccessKit
+  mapping (`accessibility.rs`) should be checked for these roles and for `aria-activedescendant`
+  with the AT-SPI script (`tests/dvui/a11y/atspi.py`), the spacers are `aria-hidden`.
+
 ## 13. Risks
 
 | Risk | Mitigation |
 |---|---|
 | Blitz is beta; Stylo breaks monthly; winit is a beta pinned exactly | pin a git rev; monthly rebase with the headless suite as the gate; patches kept small and upstreamed |
 | Scheduler port (4.9k lines) regresses R1–R18 behaviour | port against the existing scheduler suites first (M1), before any rendering |
-| Large DOMs: O(n) `resolve` | engine culling (M5); host resolves only after changes; upstream issue |
+| Large DOMs: O(n) `resolve` | engine culling (M5); host resolves only after changes; upstream issue. What stays after culling (each change resolves every mounted node; DOMs that are not `each_window` lists): `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1, D1 to D6 |
 | Missing `submit`/`change`/`select`/placeholder | patched in M3 (`platforms/desktop/patches/blitz`); `Select` component in M5 |
 | compiler-rt or symbol clashes between Roc, Zig, Rust on some target | checked in M0 on Linux and again in M7 per OS; fallback `-fno-stack-check` or a port (2.9) |
 | GPU driver problems on user machines | wgpu GL fallback; `SHP_RENDERER=cpu` |

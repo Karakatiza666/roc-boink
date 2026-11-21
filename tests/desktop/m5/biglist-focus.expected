@@ -1,0 +1,72 @@
+> start
+> args "100000"
+> type "#r6 .note" "hello"
+  focusin "" (1 ops)
+  input "h" (1 ops)
+  input "he" (1 ops)
+  input "hel" (1 ops)
+  input "hell" (1 ops)
+  input "hello" (1 ops)
+> expect focus "#r6 .note"
+> expect text #status "100000 rows; 0 done; focus 6"
+> wheel #list 2400
+  scroll "2400 240" (210 ops)
+> expect count "#r6" 1
+> expect count "#list > .row" 20
+> expect focus "#r6 .note"
+> expect rect #r6 9 -2231 462 24
+> expect css #r6 background-color "rgb(255, 255, 255)"
+> expect css #r97 background-color "rgb(220, 232, 255)"
+> type "#r6 .note" " world"
+  input "hello " (1 ops)
+  input "hello w" (1 ops)
+  input "hello wo" (1 ops)
+  input "hello wor" (1 ops)
+  input "hello worl" (1 ops)
+  input "hello world" (1 ops)
+> expect value "#r6 .note" "hello world"
+> expect selection "#r6 .note" 11 11
+> wheel #list -2300
+  scroll "100 240" (202 ops)
+> expect focus "#r6 .note"
+> expect value "#r6 .note" "hello world"
+> expect rect #r6 9 69 462 24
+> wheel #list 2300
+  scroll "2400 240" (213 ops)
+> type "#r101 .note" "far"
+  focusout "hello world" (4 ops)
+  focusin "" (1 ops)
+  input "f" (1 ops)
+  input "fa" (1 ops)
+  input "far" (1 ops)
+> expect text #status "100000 rows; 0 done; focus 101"
+> wheel #list -2400
+  scroll "0 240" (176 ops)
+> expect count "#r101" 1
+> expect focus "#r101 .note"
+> expect rect #r101 9 2449 462 24
+> expect css #r101 background-color "rgb(220, 232, 255)"
+> type "#r101 .note" "!"
+  input "far!" (1 ops)
+> expect value "#r101 .note" "far!"
+> wheel #list 2300
+  scroll "2300 240" (200 ops)
+> expect rect #r101 9 149 462 24
+> wheel #list -2300
+  scroll "0 240" (178 ops)
+> type "#r6 .note" ""
+  focusout "far!" (5 ops)
+  focusin "hello world" (1 ops)
+> key Tab
+  focusout "hello world" (1 ops)
+  focusin "false" (1 ops)
+> expect focus "#r7 .done"
+> expect text #status "100000 rows; 0 done; focus 7"
+> wheel #list 2400
+  scroll "2400 240" (213 ops)
+> expect count "#r6" 0
+> expect count "#r7" 1
+> wheel #list -2400
+  scroll "0 240" (165 ops)
+> expect value "#r6 .note" "hello world"
+> exit: blocks 55, live Roc allocations after deinit 0

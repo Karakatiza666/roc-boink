@@ -1,0 +1,6 @@
+/* The Tailwind input of BigList.roc (the `#tw` list). Regenerate tw.css after a class change:
+ *
+ *     scripts/tailwind.sh -i examples/biglist/biglist.css -o examples/biglist/tw.css
+ */
+@import "tailwindcss" source(none);
+@source "./BigList.roc";

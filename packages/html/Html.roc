@@ -342,6 +342,40 @@ Html :: [].{
 	each_with_eq : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
 	each_with_eq = |lens, key, sh, item| Lift.each_with_eq(lens, key, sh, item)
 
+	## The window of an `each_window` (`Lift.Window`): scroll offset, box height,
+	## row height and overscan in px and rows, and the row that holds the focus.
+	## Keep it in the model, one for each windowed list.
+	ListWindow : Lift.Window
+
+	## A window for rows of `row` px in a box about `height` px high (the first
+	## scroll event gives the real height). Overscan: 4 rows past each edge.
+	list_window : U64, U64 -> Html.ListWindow
+	list_window = |row, height| Lift.window(row, height)
+
+	## A long keyed list that mounts only the rows its scroll box shows, plus an
+	## overscan, between two spacers (docs/gpu/blitz-design.md 8.4): a `div` with
+	## `attrs` (give it a height and `overflow-y: auto`) whose scroll handler
+	## moves the window behind `win`. Rows that stay in the window keep their
+	## blocks; the focused row stays mounted while it is scrolled out. Rows should
+	## be `win.row` px high (an estimate works: the spacers are then approximate).
+	## The item's root should be an element (it gets the focus handlers).
+	each_window : List(Attr(s)), Lens(s, List(a)), (a -> Str), Lens(s, Html.ListWindow), View(a) -> View(s)
+	each_window = |attrs, lens, key, win, item|
+		View.el("div", attrs.append(Html.on_window_scroll(win)), Html.window_rows(lens, key, win, "div", item))
+
+	## The children of an `each_window` for a scroll box of your own (a table:
+	## `Html.window_rows(lens, key, win, "tr", row)` in a `tbody`, with
+	## `on_window_scroll` on the box around the table): a top spacer, the rows,
+	## a bottom spacer. The spacers are `spacer_tag` elements with class
+	## `shp-spacer` and `aria-hidden`.
+	window_rows : Lens(s, List(a)), (a -> Str), Lens(s, Html.ListWindow), Str, View(a) -> List(View(s))
+	window_rows = |lens, key, win, spacer_tag, item|
+		Lift.each_window(lens, key, win, |h| View.node(spacer_tag, [Static("class", "shp-spacer"), Static("aria-hidden", "true"), Hole(14, "height", h)], []), item)
+
+	## The scroll handler of the box around `window_rows`.
+	on_window_scroll : Lens(s, Html.ListWindow) -> Attr(s)
+	on_window_scroll = |win| Lift.window_scroll(win)
+
 	## Show `child` only when `f` is true.
 	show : (s -> Bool), View(s) -> View(s)
 	show = |f, child| View.show(f, child)
@@ -485,4 +519,125 @@ expect {
 	)
 	h = TestHost.start(view, { q: "a", r: Idle })
 	h.tasks() == ["clock ", " a", " la"] and h.lawful() and Html.render(view, { q: "a", r: Idle }) == "<p></p>"
+}
+
+# `each_window` (docs/gpu/blitz-design.md 8.4): 100 rows of 10 px in a 30 px box with an
+# overscan of 2. The rows mounted, the spacers, keyed reuse on a scroll, the focused row
+# pinned while scrolled out, and the render law after each step.
+WinModel : { rows : List(Str), win : Html.ListWindow, typed : Str }
+
+win_view : View(WinModel)
+win_view =
+	Html.each_window(
+		[Html.attr("id", "box")],
+		Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) }),
+		|r| r,
+		Lens.new(|m| m.win, |m, f| { ..m, win: f(m.win) }),
+		Html.el("p", [Html.attr_of("id", |r| r)], [Html.text_of(|r| r)]),
+	)
+
+win_start : {} -> TestHost(WinModel)
+win_start = |{}| TestHost.start(win_view, { rows: (0.U64..<100).iter().map(|i| "r${i.to_str()}").collect(), win: { ..Html.list_window(10, 30), overscan: 2 }, typed: "" })
+
+# The ids of the mounted rows, and the spacer heights.
+win_rows : TestHost(WinModel) -> Str
+win_rows = |h| {
+	parts = TestHost.html(h).split_on("<p id=\"")
+	ids = parts.drop_first(1).map(|p| p.split_on("\"").first() ?? "")
+	Str.join_with(ids, " ")
+}
+
+win_spacers : TestHost(WinModel) -> Str
+win_spacers = |h| {
+	parts = TestHost.html(h).split_on("height: ")
+	Str.join_with(parts.drop_first(1).map(|p| p.split_on("\"").first() ?? ""), " ")
+}
+
+expect {
+	h0 = win_start({})
+	h1 = TestHost.fire_on(h0, "#box", 0, "scroll", "200 30")
+	h2 = TestHost.fire_on(h1, "#box", 0, "scroll", "210 30")
+	win_rows(h0) == "r0 r1 r2 r3 r4 r5"
+	and win_spacers(h0) == "0px 0px 940px"
+	and h0.lawful()
+	and win_rows(h1) == "r18 r19 r20 r21 r22 r23 r24 r25"
+	and win_spacers(h1) == "180px 0px 740px"
+	and h1.lawful()
+	and win_rows(h2) == "r19 r20 r21 r22 r23 r24 r25 r26"
+	and win_spacers(h2) == "190px 730px"
+	and h2.lawful()
+}
+
+# A scroll by one row removes one row and one filler, mounts one row (its place, id and
+# text holes) and writes the two spacers: 7 hole calls with the two keys holes, 7 writes. The kept rows are not
+# refreshed (the scroll handler keeps items) and their holes are not called again.
+expect {
+	h1 = TestHost.fire_on(win_start({}), "#box", 0, "scroll", "200 30")
+	h2 = TestHost.fire_on(h1, "#box", 0, "scroll", "210 30")
+	TestHost.writes(h2) == 7 and TestHost.evals(h2) == 7
+}
+
+# The focused row stays mounted when it scrolls out above or below, with a gap spacer
+# between it and the window; focusout unpins it.
+expect {
+	h1 = TestHost.fire_on(win_start({}), "#box", 0, "scroll", "200 30")
+	h2 = TestHost.fire_on(h1, "#r20", 0, "focusin", "")
+	h3 = TestHost.fire_on(h2, "#box", 0, "scroll", "600 30")
+	h4 = TestHost.fire_on(h3, "#box", 0, "scroll", "0 30")
+	h5 = TestHost.fire_on(h4, "#r20", 0, "focusout", "")
+	h2.model().win.focus == "r20"
+	and win_rows(h3) == "r20 r58 r59 r60 r61 r62 r63 r64 r65"
+	and win_spacers(h3) == "200px 0px 370px 340px"
+	and h3.lawful()
+	and win_rows(h4) == "r0 r1 r2 r3 r4 r5 r20"
+	and win_spacers(h4) == "0px 0px 140px 0px 790px"
+	and h4.lawful()
+	and win_rows(h5) == "r0 r1 r2 r3 r4 r5"
+	and win_spacers(h5) == "0px 0px 940px"
+	and h5.lawful()
+}
+
+# An item handler writes its own row (the index in the list, not the place in the window).
+expect {
+	item = Html.el("p", [Html.attr_of("id", |r| r), Html.on_click(|r| "${r}!")], [Html.text_of(|r| r)])
+	view : View(WinModel)
+	view = Html.each_window([Html.attr("id", "box")], Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) }), |r| r, Lens.new(|m| m.win, |m, f| { ..m, win: f(m.win) }), item)
+	h0 = TestHost.start(view, win_start({}).model())
+	h1 = TestHost.fire_on(TestHost.fire_on(h0, "#box", 0, "scroll", "500 30"), "#r52", 0, "click", "")
+	(h1.model().rows.get(52) ?? "") == "r52!" and h1.lawful()
+}
+
+# Sibling parity (`ListWindow.stripe`): each mounted row is the child of the box at a
+# place equal to its index in the list + 1, modulo the stripe, as if all rows were
+# mounted, after scrolls by odd numbers of rows and with the focused row pinned.
+win_parity : TestHost(WinModel), U64 -> Bool
+win_parity = |h, stripe| {
+	tags = TestHost.html(h).split_on("<").drop_first(2).keep_if(|t| !t.starts_with("/"))
+	tags.map_with_index(
+		|t, j|
+			if t.starts_with("p id=\"r") {
+				n = U64.from_str(t.drop_prefix("p id=\"r").split_on("\"").first() ?? "") ?? 0
+				(j + 1 + stripe - (n + 1) % stripe) % stripe == 0
+			} else {
+				Bool.True
+			},
+	)
+	.all(|ok| ok)
+}
+
+expect {
+	go = |h, ev| TestHost.fire_on(h, "#box", 0, "scroll", ev)
+	h0 = win_start({})
+	steps = [h0, go(h0, "10 30"), go(h0, "30 30"), go(h0, "70 30"), go(h0, "250 30")]
+	pinned = go(TestHost.fire_on(go(h0, "200 30"), "#r21", 0, "focusin", ""), "530 30")
+	below = go(TestHost.fire_on(go(h0, "200 30"), "#r21", 0, "focusin", ""), "30 30")
+	steps.all(|h| win_parity(h, 2) and h.lawful()) and win_parity(pinned, 2) and win_parity(below, 2) and pinned.lawful() and below.lawful()
+}
+
+# With a stripe of 6, `nth-child(3n)` and `nth-child(2n)` hold too.
+expect {
+	h0 = TestHost.start(win_view, { ..win_start({}).model(), win: { ..Html.list_window(10, 30), overscan: 2, stripe: 6 } })
+	hs = ["10 30", "40 30", "70 30", "130 30", "250 30"].map(|ev| TestHost.fire_on(h0, "#box", 0, "scroll", ev))
+	pinned = TestHost.fire_on(TestHost.fire_on(hs.first() ?? h0, "#r3", 0, "focusin", ""), "#box", 0, "scroll", "530 30")
+	hs.all(|h| win_parity(h, 6) and h.lawful()) and win_parity(pinned, 6) and pinned.lawful()
 }

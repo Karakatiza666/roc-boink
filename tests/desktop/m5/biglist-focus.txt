@@ -1,0 +1,46 @@
+args "100000"
+# Milestone M5: the focused row of a culled list (`Html.each_window`) stays mounted while it
+# is scrolled out (at its place, after a gap spacer), so its node, the focus, the caret and
+# the typed text survive; Tab moves on from it; it keeps its stripe.
+type "#r6 .note" "hello"
+expect focus "#r6 .note"
+expect text #status "100000 rows; 0 done; focus 6"
+wheel #list 2400
+expect count "#r6" 1
+expect count "#list > .row" 20
+expect focus "#r6 .note"
+expect rect #r6 9 -2231 462 24
+expect css #r6 background-color "rgb(255, 255, 255)"
+expect css #r97 background-color "rgb(220, 232, 255)"
+type "#r6 .note" " world"
+expect value "#r6 .note" "hello world"
+expect selection "#r6 .note" 11 11
+# Back: the row is in the window again, with its node and text.
+wheel #list -2300
+expect focus "#r6 .note"
+expect value "#r6 .note" "hello world"
+expect rect #r6 9 69 462 24
+# Below the window: a row focused far down, then the box scrolled back to the top.
+wheel #list 2300
+type "#r101 .note" "far"
+expect text #status "100000 rows; 0 done; focus 101"
+wheel #list -2400
+expect count "#r101" 1
+expect focus "#r101 .note"
+expect rect #r101 9 2449 462 24
+expect css #r101 background-color "rgb(220, 232, 255)"
+type "#r101 .note" "!"
+expect value "#r101 .note" "far!"
+wheel #list 2300
+expect rect #r101 9 149 462 24
+wheel #list -2300
+type "#r6 .note" ""
+key Tab
+expect focus "#r7 .done"
+expect text #status "100000 rows; 0 done; focus 7"
+# A row the focus left is unpinned: scrolled out, it unmounts; its text is in the model.
+wheel #list 2400
+expect count "#r6" 0
+expect count "#r7" 1
+wheel #list -2400
+expect value "#r6 .note" "hello world"

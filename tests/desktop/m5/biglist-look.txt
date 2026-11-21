@@ -1,0 +1,7 @@
+args "100000"
+# Milestone M5: the culled list scrolled by an odd number of rows (rect and pixel goldens):
+# spacers, rows and stripes where a fully mounted list would put them.
+wheel #list 3000
+wheel #tw 72
+expect rects goldens/biglist-look.rects
+expect pixels goldens/biglist-look.png

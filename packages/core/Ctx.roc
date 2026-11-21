@@ -170,6 +170,18 @@ Ctx(s) := {
 	close_modal! : Ctx(s), Str => {}
 	close_modal! = |ctx, selector| say!(ctx, 8, selector, "")
 
+	## Move the keyboard focus to the first element that matches `selector`,
+	## after this update is on screen (a dialog's first field, a menu that just
+	## opened, the button that opened it). Nothing when none matches. Both
+	## platforms (milestone M5, `packages/ui`).
+	focus! : Ctx(s), Str => {}
+	focus! = |ctx, selector| say!(ctx, 9, selector, "first")
+
+	## `focus!` on the last element that matches `selector` (a focus trap's
+	## wrap from the first field back to the last one).
+	focus_last! : Ctx(s), Str => {}
+	focus_last! = |ctx, selector| say!(ctx, 9, selector, "last")
+
 	## Experimental (docs 11.8): run `task!` after this handler, in direct
 	## style. It can wait in place (`aw.fetch!(url)`). Its result is the write,
 	## applied to the model when the task ends. Needs JSPI in the browser.

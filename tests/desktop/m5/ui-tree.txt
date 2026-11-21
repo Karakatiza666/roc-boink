@@ -1,0 +1,37 @@
+size 640 720
+# Milestone M5, packages/ui: `Ui.tree`, the WAI-ARIA tree view (examples/widgets): the
+# focus stays on the `role=tree`; Up/Down over the shown nodes, Right expands or enters,
+# Left collapses or goes to the parent, Home/End, Enter selects; the arrow's click expands.
+expect attr #files role "tree"
+expect texts "#files [role=treeitem]" "src" "docs" "LICENSE"
+expect attr #files-node-src aria-expanded "false"
+expect attr #files-node-license aria-expanded ""
+click #files-node-src
+expect focus #files
+expect attr #files aria-activedescendant "files-node-src"
+key ArrowRight
+expect attr #files-node-src aria-expanded "true"
+expect texts "#files [role=treeitem]" "src" "main.roc" "lib" "docs" "LICENSE"
+expect attr #files-node-lib aria-level "2"
+key ArrowRight
+expect attr #files aria-activedescendant "files-node-main"
+key ArrowDown
+key ArrowRight
+key ArrowRight
+expect attr #files aria-activedescendant "files-node-util"
+expect attr #files-node-util aria-level "3"
+key Enter
+expect attr #files-node-util aria-selected "true"
+expect text #status "fruit pear; volume 40; color #3366cc; file util; "
+key ArrowLeft
+expect attr #files aria-activedescendant "files-node-lib"
+key ArrowLeft
+expect count #files-node-util 0
+key End
+expect attr #files aria-activedescendant "files-node-license"
+key Home
+key ArrowLeft
+expect texts "#files [role=treeitem]" "src" "docs" "LICENSE"
+click "#files-node-docs .ui-tree-twisty"
+expect texts "#files [role=treeitem]" "src" "docs" "README.md" "LICENSE"
+expect text #status "fruit pear; volume 40; color #3366cc; file docs; "

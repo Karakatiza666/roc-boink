@@ -1,0 +1,70 @@
+> start
+> args "100000"
+> expect count "#list > .row" 15
+> expect rect #r0 9 25 462 24
+> expect rect #r14 9 361 462 24
+> expect text "#list > .row:nth-child(3) .label" "Row 0"
+> expect css #r0 background-color "rgb(255, 255, 255)"
+> expect css #r1 background-color "rgb(220, 232, 255)"
+> wheel #list 120
+  scroll "120 240" (54 ops)
+> expect count "#list > .row" 19
+> expect count "#r0" 0
+> expect rect #r5 9 25 462 24
+> expect css #r1 background-color "rgb(220, 232, 255)"
+> expect css #r2 background-color "rgb(255, 255, 255)"
+> expect css #r5 background-color "rgb(220, 232, 255)"
+> wheel #list 24
+  scroll "144 240" (15 ops)
+> expect count "#r1" 0
+> expect css #r2 background-color "rgb(255, 255, 255)"
+> expect css #r3 background-color "rgb(220, 232, 255)"
+> expect css #r6 background-color "rgb(255, 255, 255)"
+> wheel #list 72
+  scroll "216 240" (36 ops)
+> expect rect #r9 9 25 462 24
+> expect css #r5 background-color "rgb(220, 232, 255)"
+> expect css #r9 background-color "rgb(220, 232, 255)"
+> expect css #r10 background-color "rgb(255, 255, 255)"
+> wheel #list 1000000
+  scroll "1000216 240" (211 ops)
+> expect css #r41672 background-color "rgb(255, 255, 255)"
+> expect css #r41673 background-color "rgb(220, 232, 255)"
+> wheel #list 100000000
+  scroll "2399762 240" (163 ops)
+> expect text "#r99999 .label" "Row 99999"
+> expect rect #r99999 9 239 462 24
+> expect css #r99999 background-color "rgb(220, 232, 255)"
+> wheel #list -100000000
+  scroll "0 240" (166 ops)
+> expect rect #r0 9 25 462 24
+> expect css #t0 background-color "oklch(0.962 0.059 95.617)"
+> expect css #t1 background-color "oklch(0.951 0.026 236.824)"
+> wheel #tw 120
+  scroll "120 120" (34 ops)
+> wheel #tw 24
+  scroll "144 120" (11 ops)
+> expect count "#t1" 0
+> expect css #t2 background-color "oklch(0.962 0.059 95.617)"
+> expect css #t7 background-color "oklch(0.951 0.026 236.824)"
+> wheel #tw 72
+  scroll "216 120" (24 ops)
+> expect count "#t4" 0
+> expect css #t9 background-color "oklch(0.951 0.026 236.824)"
+> expect css #t10 background-color "oklch(0.962 0.059 95.617)"
+> wheel #list 2400
+  scroll "2400 240" (207 ops)
+> toggle "#r103 .done"
+  focusin "false" (1 ops)
+  change "true" (3 ops)
+> expect checked "#r103 .done" true
+> expect attr #r103 class "row done"
+> expect text #status "100000 rows; 1 done; focus 103"
+> wheel #list -2400
+  scroll "0 240" (177 ops)
+> wheel #list 2400
+  scroll "2400 240" (199 ops)
+> expect checked "#r103 .done" true
+> wheel #list -2400
+  scroll "0 240" (176 ops)
+> exit: blocks 68, live Roc allocations after deinit 0

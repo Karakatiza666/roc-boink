@@ -1657,6 +1657,11 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         crate::shell::add_asset(&a.text(), a.body());
         return answer(200, 0, b"", b"");
     }
+    // `Ctx.focus!` (M5): `num` 1 for the last match; applied after the update (`ui::run`).
+    if kind == 49 {
+        crate::ui::request_focus(a.text(), num == 1);
+        return answer(200, 0, b"", b"");
+    }
     let m = mode();
     if m == Mode::Record {
         guard::fatal("Host.call! with no scheduler running (a script needs `sim`)");

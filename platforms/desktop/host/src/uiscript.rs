@@ -19,6 +19,10 @@
 //! click SEL [@n]             pointer move, down, up at the centre of the element (it must
 //!                            be what the hit test finds there, or one of its children)
 //! dblclick SEL | hover SEL   two clicks; a pointer move
+//! pointer SEL FX FY          pointer down and up at a point of the element's box (FX, FY:
+//!                            fractions of its width and height; no hit check) (M5)
+//! drag SEL FX FY TX TY       pointer down at (FX, FY) of the box, four moves to (TX, TY) of
+//!                            the same box (fractions, may be outside 0..1), up (M5)
 //! toggle SEL                 a click on a checkbox or radio button (its state must flip)
 //! focus SEL                  a click unless SEL has the focus; then SEL must have it
 //! type SEL "text"            focus SEL, then a key press per character at the caret
@@ -30,6 +34,8 @@
 //! ime enable | disable | preedit "text" [CURSOR] | commit "text"
 //! wheel SEL DY | scroll SEL DY   a wheel event over the element (px; DY > 0 scrolls down)
 //! wait MS                    run the real loop for MS of wall time (timers, `every`, tasks)
+//! bench wheel SEL DY N       N wheel frames over SEL (events and ops, resolve, a vello_cpu
+//!                            paint each); times to stderr as `[bench]` lines (M5)
 //! until MS expect ...        run the loop until the expectation holds, at most MS
 //! screenshot PATH            the document painted with vello_cpu (PNG)
 //! dump rects                 print the rect dump (no check; for writing tests)
@@ -188,6 +194,54 @@ impl Run {
         if let Some((got, want)) = view::law() {
             self.fail(&format!("render law: the DOM is {got:?}, the static render is {want:?}"));
         }
+    }
+
+    /// `bench wheel SEL DY N` (milestone M5): N wheel steps of DY px over the element at
+    /// (x, y), each one a frame as the window makes it: the events through Blitz and the
+    /// engine and the ops applied (`event`), `resolve` (style and layout), then a paint of
+    /// the viewport with vello_cpu (`paint`, which resolves again: a resolve with no change).
+    /// The times go to stderr (`[bench]` lines: median, p90 and max in ms), so the output
+    /// stays deterministic; stdout gets the step count. No render law between the steps.
+    fn bench_wheel(&mut self, sel: &str, x: f32, y: f32, dy: f64, count: usize) {
+        let (mut ev_t, mut res_t, mut paint_t) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..count {
+            let bv = b();
+            let ev = BlitzWheelEvent {
+                delta: BlitzWheelDelta::Pixels(0.0, -dy),
+                phase: Default::default(),
+                source: Default::default(),
+                coords: coords(bv, x, y),
+                buttons: MouseEventButtons::empty(),
+                mods: Modifiers::default(),
+                element: Default::default(),
+            };
+            let t0 = Instant::now();
+            for e in [UiEvent::PointerMove(pointer(bv, x, y, MouseEventButtons::empty())), UiEvent::Wheel(ev)] {
+                let pending: Vec<Pending> = ui::deliver(e);
+                ui::run(pending, &mut self.log);
+            }
+            tasks::after_event();
+            view::flush();
+            let t1 = Instant::now();
+            b().resolve();
+            let t2 = Instant::now();
+            let _ = ui::paint_cpu(b());
+            let t3 = Instant::now();
+            ev_t.push((t1 - t0).as_secs_f64() * 1e3);
+            res_t.push((t2 - t1).as_secs_f64() * 1e3);
+            paint_t.push((t3 - t2).as_secs_f64() * 1e3);
+        }
+        self.log.clear();
+        fn stats(v: &mut [f64]) -> String {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let at = |q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
+            if v.is_empty() { return "-".into() }
+            format!("median {:.2} p90 {:.2} max {:.2}", at(0.5), at(0.9), at(1.0))
+        }
+        let blocks = engine::live_blocks();
+        eprintln!("[bench] wheel {sel} {dy} x{count}: event {}; resolve {}; paint {} (ms); {blocks} blocks", stats(&mut ev_t), stats(&mut res_t), stats(&mut paint_t));
+        self.say(&format!("  bench: {count} steps"));
+        self.settle();
     }
 
     /// The `nth` element matching `sel`.
@@ -406,6 +460,39 @@ impl Run {
                     element: Default::default(),
                 };
                 self.send(vec![UiEvent::PointerMove(pointer(bv, x, y, MouseEventButtons::empty())), UiEvent::Wheel(ev)]);
+            }
+            ("pointer", 4) | ("drag", 6) => {
+                let Some(n) = self.pick(&w[1], t) else { return };
+                let f: Vec<f32> = w[2..].iter().filter_map(|v| v.parse::<f32>().ok()).collect();
+                if f.len() != w.len() - 2 {
+                    return self.fail("usage: pointer SEL FX FY | drag SEL FX FY TX TY (fractions of the box)");
+                }
+                let bv = b();
+                bv.resolve();
+                let Some(r) = bv.doc.get_client_bounding_rect(n) else { return self.fail(&format!("{} has no box", w[1])) };
+                let at = |fx: f32, fy: f32| (r.x as f32 + fx * r.width as f32, r.y as f32 + fy * r.height as f32);
+                let (x0, y0) = at(f[0], f[1]);
+                let mut evs = vec![
+                    UiEvent::PointerMove(pointer(bv, x0, y0, MouseEventButtons::empty())),
+                    UiEvent::PointerDown(pointer(bv, x0, y0, MouseEventButtons::from(MouseEventButton::Main))),
+                ];
+                let (mut x1, mut y1) = (x0, y0);
+                if f.len() == 4 {
+                    (x1, y1) = at(f[2], f[3]);
+                    for k in 1..=4 {
+                        let q = k as f32 / 4.0;
+                        evs.push(UiEvent::PointerMove(pointer(bv, x0 + (x1 - x0) * q, y0 + (y1 - y0) * q, MouseEventButtons::from(MouseEventButton::Main))));
+                    }
+                }
+                evs.push(UiEvent::PointerUp(pointer(bv, x1, y1, MouseEventButtons::empty())));
+                // One event at a time, as `send`: what a pointerdown mounts (a drag layer) gets the moves.
+                self.send(evs);
+            }
+            ("bench", 5) if w[1] == "wheel" => {
+                let Some(n) = self.pick(&w[2], t) else { return };
+                let (Ok(dy), Ok(count)) = (w[3].parse::<f64>(), w[4].parse::<usize>()) else { return self.fail("usage: bench wheel SEL DY N") };
+                let Some((x, y)) = self.centre(&w[2], n) else { return };
+                self.bench_wheel(&w[2], x, y, dy, count.min(10_000));
             }
             ("wait", 2) => {
                 let Ok(ms) = w[1].parse::<u64>() else { return self.fail("usage: wait MS") };

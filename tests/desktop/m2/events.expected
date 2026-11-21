@@ -40,11 +40,11 @@
 > hover #hoverme
   mouseenter "" (1 ops)
 > click #hoverme
-  pointerdown "" (1 ops)
+  pointerdown "170 57 22 17 45 33" (1 ops)
 > hover #dbl
   mouseleave "" (1 ops)
 > wheel #box 120
-  scroll "" (1 ops)
+  scroll "120 40" (1 ops)
 > expect text #scrolled "scrolled"
 > expect text #ticks "0"
 > wait 400

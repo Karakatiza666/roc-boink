@@ -12,7 +12,7 @@ author line is a placeholder). None is upstream yet; no upstream issue or PR exi
 them (we open none: the user decides). **Upstream versions they apply to:** Blitz `main` at
 `6636442d30ebe29289ebfbb8a3bf53ddfd640a0e` (2026-11-20, `0.3.0-beta.4`). Checked there:
 `cargo check` of `blitz-dom`, `blitz-shell`, `dioxus-native-dom`, `blitz-vibey-script` with no new
-warnings (0001–0005), `cargo test -p blitz-dom` (137 passed, with all eight), and the host's suites.
+warnings (0001–0005), `cargo test -p blitz-dom` (137 passed, with all eight; with 0009 see M5 in `docs/gpu/blitz-design.md` 12), and the host's suites.
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
 with the series as commits), then `git format-patch --zero-commit --no-signature -o
@@ -31,6 +31,7 @@ note below. When `series` is empty, delete the `[patch]` section.
 | 0006 | `getBoundingClientRect-leave-out-the-element-s-own-sc` | +6 −3, 1 file | `get_client_bounding_rect` subtracted the element's **own** scroll offset (it positions the element's contents, not its box): a list scrolled by 500 px reported its rect 500 px up. Found by the harness (`tests/desktop/m3/scroll.txt`). | upstream fixed |
 | 0007 | `Treat-an-element-with-a-disabled-attribute-as-not-fo` | +2 −1, 1 file | `flush_is_focussable` parsed `disabled` as a bool, so `disabled=""` (the usual form) left an input focusable and Tab went to it. Present means disabled. Found by `tabbing.txt`. | upstream fixed |
 | 0008 | `Hit-testing-a-point-outside-an-overflow-clip-does-no` | +14 −10, 1 file | Hit testing descended into the in-flow children of an `overflow` clip outside its padding box, so a click above a scrolled list hit the rows scrolled out of view there (in a real window too). The clip that line boxes already had now applies to in-flow children (out-of-flow ones keep their hit tests). Found by `scroll.txt`. | upstream fixed |
+| 0009 | `Activate-buttons-checkboxes-and-radio-buttons-from-t` | +65 −4, 3 files | Keyboard activation (M5): Enter on keydown clicks a focused button (`button`, `input type=button|submit|reset|image`), Space on keyup clicks a button, checkbox or radio button whose Space keydown was on it (no Ctrl/Alt/Meta), through the click's default action (submit, toggle). Before, a focused button ignored Enter and Space, so keyboard users could not press one. Found by `tests/desktop/m5/ui-menu.txt` (Enter on the menu button) and `ui-dialog.txt`. | upstream activates controls from the keyboard |
 
 Not patched (see `docs/gpu/blitz-design.md` 12, M3):
 
@@ -38,5 +39,15 @@ Not patched (see `docs/gpu/blitz-design.md` 12, M3):
   so Blitz cannot read it; the fix is in Stylo (enable it for Servo), then `blitz-paint`'s checkbox
   (which paints with `color` today, with a TODO for this). Until then: give checkboxes and radios a
   `color` (Tailwind: `text-primary` next to `accent-primary`).
+- **Fixed boxes inside a z-indexed fixed box** (M5): Blitz hoists a `position: fixed` box into the
+  stacking context of its containing block (the viewport, so the root's), not of its nearest
+  ancestor stacking context. A `position: fixed; z-index: 20` layer with a fixed backdrop (z-index
+  10) inside is then hit (and painted) as one unit above the backdrop: a click on the backdrop hits
+  the layer. Not a small patch (paint-tree ownership of out-of-flow boxes, `layout/paint_tree.rs`);
+  `packages/ui` avoids the shape (the dialog's backdrop and box are siblings, no wrapping layer).
+- **A transformed fixed box** (M5): a `position: fixed; top: 50%; left: 50%; transform:
+  translate(-50%, -50%)` dialog paints centred, but hit testing finds its buttons elsewhere (a
+  click on the painted OK button hit the backdrop). Not investigated further; `packages/ui`
+  centres the dialog by its width (`--ui-dialog-width`) instead.
 - **Clicks on disabled controls**: Blitz dispatches `click` to a disabled button (it only skips the
   default action); browsers dispatch none. Our router drops them (`router.rs`); a small upstream fix.

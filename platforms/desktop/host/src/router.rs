@@ -84,6 +84,13 @@ fn target_data(d: &BaseDocument, target: NodeId) -> String {
 }
 
 /// The nearest `form` at or above `n`.
+/// The data of a pointer event at (`x`, `y`) client px: "CX CY OX OY W H" (`runtime.js`).
+fn pointer_data(d: &BaseDocument, target: NodeId, x: f32, y: f32) -> String {
+    let r = d.get_client_bounding_rect(target);
+    let (rx, ry, w, h) = r.map(|r| (r.x, r.y, r.width, r.height)).unwrap_or((0.0, 0.0, 0.0, 0.0));
+    format!("{} {} {} {} {} {}", x.round() as i64, y.round() as i64, (x as f64 - rx).round() as i64, (y as f64 - ry).round() as i64, w.round() as i64, h.round() as i64)
+}
+
 fn form_of(d: &BaseDocument, n: NodeId) -> Option<NodeId> {
     let mut at = Some(n);
     while let Some(id) = at {
@@ -236,6 +243,21 @@ impl EventHandler for Router<'_> {
             // Blitz dispatches clicks to disabled controls (it only skips their default
             // action); browsers dispatch none.
             DomEventData::Click(_) | DomEventData::DoubleClick(_) if disabled_control(d, chain) => {}
+            // `scroll` does not bubble; its data is "TOP HEIGHT" of the box (px), as `runtime.js`
+            // (`Html.each_window`).
+            DomEventData::Scroll(e) => {
+                let data = format!("{} {}", e.scroll_top.max(0.0).round() as i64, e.client_height.max(0));
+                self.dispatch(&[target], "scroll", &data);
+            }
+            // Pointer events (M5, `packages/ui`): "CX CY OX OY W H", the client point, the
+            // point in the target's border box and that box's size (px, rounded), as `runtime.js`.
+            DomEventData::PointerDown(p) | DomEventData::PointerMove(p) | DomEventData::PointerUp(p) => {
+                let data = pointer_data(d, target, p.coords.client_x, p.coords.client_y);
+                self.dispatch(chain, name, &data);
+                if event.bubbles {
+                    self.fire_window(name, "");
+                }
+            }
             DomEventData::Focus(_) => {
                 self.dispatch(&[target], "focus", "true");
             }

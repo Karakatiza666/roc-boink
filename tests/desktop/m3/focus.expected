@@ -4,7 +4,7 @@
 > expect focus #first
 > type #first "x"
 > click #go
-  pointerdown "" (1 ops)
+  pointerdown "266 434 16 12 33 23" (1 ops)
   change "x" (1 ops)
   blur "x" (1 ops)
   focus "false" (1 ops)

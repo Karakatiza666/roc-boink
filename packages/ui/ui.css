@@ -1,0 +1,114 @@
+/* Shpadoinkle UI (packages/ui, Ui.css): the components' stylesheet. Plain CSS that both
+ * the browsers and Blitz (the desktop) apply. Restyle with the custom properties below
+ * (on :root, or on any ancestor: a `.dark` class, a Tailwind `@theme`), or with rules on
+ * the `ui-*` classes after this sheet. */
+:root {
+  --ui-font-size: 14px;
+  --ui-fg: #1d1d1f;
+  --ui-muted: #6e6e73;
+  --ui-bg: #ffffff;
+  --ui-subtle: #f2f2f4;
+  --ui-border: #b9b9c0;
+  --ui-accent: #2864dc;
+  --ui-accent-fg: #ffffff;
+  --ui-hover: #e3ebfb;
+  --ui-selected: #c9d8f6;
+  --ui-focus: #2864dc;
+  --ui-dim: rgba(0, 0, 0, 0.4);
+  --ui-radius: 4px;
+  --ui-row: 28px;
+  --ui-pad: 6px;
+  --ui-track: #d4d4da;
+  --ui-thumb: 16px;
+  --ui-dialog-width: 340px;
+}
+
+.ui-select, .ui-menu { position: relative; display: inline-block; font-size: var(--ui-font-size); color: var(--ui-fg); }
+.ui-select-button, .ui-menu-button {
+  display: flex; align-items: center; gap: 8px; min-width: 140px; height: var(--ui-row); box-sizing: border-box;
+  padding: 0 var(--ui-pad); border: 1px solid var(--ui-border); border-radius: var(--ui-radius);
+  background: var(--ui-bg); color: var(--ui-fg); font-size: var(--ui-font-size); cursor: default;
+}
+.ui-menu-button { min-width: 0; }
+.ui-select-value { flex: 1; }
+/* Carets and arrows are CSS triangles (no glyphs: the desktop's bundled font has none). */
+.ui-caret { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--ui-muted); }
+.ui-select-button:focus, .ui-menu-button:focus, .ui-tree:focus, .ui-slider:focus, .ui-color-area:focus,
+.ui-color-hue:focus, .ui-col-resize:focus, .ui-th-button:focus { outline: 2px solid var(--ui-focus); outline-offset: 1px; }
+.ui-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 10; }
+.ui-dim { background: var(--ui-dim); }
+.ui-listbox, .ui-menu-list {
+  position: absolute; top: 100%; left: 0; z-index: 11; min-width: 100%; box-sizing: border-box;
+  margin: 2px 0 0 0; padding: 4px 0; list-style: none; background: var(--ui-bg);
+  border: 1px solid var(--ui-border); border-radius: var(--ui-radius); outline: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+.ui-option, .ui-menuitem { padding: 0 10px; height: 24px; line-height: 24px; white-space: nowrap; }
+.ui-option[aria-selected="true"] { font-weight: bold; }
+.ui-option.ui-active, .ui-menuitem.ui-active { background: var(--ui-accent); color: var(--ui-accent-fg); }
+
+/* The dialog's backdrop and box are siblings, both fixed (no wrapping positioned layer: Blitz
+ * puts fixed boxes in the root stacking context, so a z-indexed layer would hide the backdrop
+ * from hit testing; platforms/desktop/patches/blitz/README.md). Centred by its width, not by a
+ * transform: Blitz hit-tests a transformed fixed box away from where it paints it. */
+.ui-backdrop.ui-dim { z-index: 20; }
+.ui-dialog {
+  position: fixed; top: 20%; left: calc(50% - var(--ui-dialog-width) / 2); width: var(--ui-dialog-width);
+  z-index: 21; max-width: 100%; box-sizing: border-box; padding: 16px;
+  background: var(--ui-bg); color: var(--ui-fg); border-radius: 8px; font-size: var(--ui-font-size);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3); outline: none;
+}
+.ui-dialog-title { margin: 0 0 12px 0; font-size: 18px; }
+.ui-focus-guard { display: block; width: 0; height: 0; overflow: hidden; outline: none; }
+
+.ui-slider {
+  --ui-p: 0%;
+  position: relative; width: 200px; height: 20px; box-sizing: border-box; border-radius: 10px;
+  background: linear-gradient(to right, var(--ui-accent) 0%, var(--ui-accent) var(--ui-p), var(--ui-track) var(--ui-p), var(--ui-track) 100%);
+  background-size: 100% 6px; background-position: 0 50%; background-repeat: no-repeat;
+}
+.ui-slider::after, .ui-color-hue::after, .ui-color-area::after {
+  content: ""; position: absolute; box-sizing: border-box; width: var(--ui-thumb); height: var(--ui-thumb);
+  border-radius: 50%; border: 2px solid var(--ui-bg); box-shadow: 0 0 0 1px var(--ui-border);
+}
+.ui-slider::after { top: 2px; left: calc(var(--ui-p) - 8px); background: var(--ui-accent); }
+
+.ui-color { display: flex; flex-direction: column; gap: 8px; width: 220px; font-size: var(--ui-font-size); }
+.ui-color-area {
+  --ui-x: 0%; --ui-y: 0%;
+  position: relative; height: 140px; border-radius: var(--ui-radius);
+  background-image: linear-gradient(to top, #000000, rgba(0, 0, 0, 0)), linear-gradient(to right, #ffffff, rgba(255, 255, 255, 0));
+}
+.ui-color-area::after { left: calc(var(--ui-x) - 8px); top: calc(var(--ui-y) - 8px); background: transparent; }
+.ui-color-hue {
+  --ui-p: 0%;
+  position: relative; height: 14px; border-radius: 7px;
+  background: linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+}
+.ui-color-hue::after { top: -1px; left: calc(var(--ui-p) - 8px); background: transparent; }
+.ui-color-row { display: flex; gap: 8px; align-items: center; }
+.ui-color-swatch { width: 28px; height: 28px; border-radius: var(--ui-radius); border: 1px solid var(--ui-border); }
+.ui-color-hex { width: 90px; height: 24px; box-sizing: border-box; font-size: var(--ui-font-size); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); padding: 0 4px; }
+
+.ui-drag-layer { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 30; }
+
+.ui-tree { margin: 0; padding: 4px 0; list-style: none; font-size: var(--ui-font-size); color: var(--ui-fg); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); background: var(--ui-bg); }
+.ui-treeitem { display: flex; align-items: center; gap: 4px; height: 24px; padding-right: 8px; white-space: nowrap; }
+.ui-treeitem.ui-selected { background: var(--ui-selected); }
+.ui-treeitem.ui-active { outline: 1px dashed var(--ui-focus); outline-offset: -1px; }
+.ui-tree-twisty { display: inline-block; width: 0; height: 0; margin: 0 4px; border: 4px solid transparent; }
+.ui-tree-twisty.ui-closed { border-left: 5px solid var(--ui-muted); border-right-width: 0; }
+.ui-tree-twisty.ui-open { border-top: 5px solid var(--ui-muted); border-bottom-width: 0; }
+
+.ui-table { --ui-cols: 100px; display: flex; flex-direction: column; font-size: var(--ui-font-size); color: var(--ui-fg); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); background: var(--ui-bg); }
+.ui-tr { display: grid; grid-template-columns: var(--ui-cols); height: var(--ui-row); box-sizing: border-box; align-items: center; }
+.ui-table-body > .ui-tr:nth-child(even) { background: var(--ui-subtle); }
+.ui-thead { background: var(--ui-subtle); border-bottom: 1px solid var(--ui-border); font-weight: bold; }
+.ui-th { position: relative; display: flex; align-items: center; height: 100%; min-width: 0; }
+.ui-th-button { flex: 1; display: flex; gap: 4px; align-items: center; height: 100%; padding: 0 var(--ui-pad); border: 0; background: transparent; color: var(--ui-fg); font: inherit; font-weight: bold; text-align: left; }
+.ui-sort { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; }
+.ui-sort.ui-asc { border-bottom: 5px solid var(--ui-muted); }
+.ui-sort.ui-desc { border-top: 5px solid var(--ui-muted); }
+.ui-col-resize { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; border-right: 1px solid var(--ui-border); box-sizing: border-box; }
+.ui-td { padding: 0 var(--ui-pad); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.ui-table-body { overflow-y: auto; height: 200px; overflow-anchor: none; }

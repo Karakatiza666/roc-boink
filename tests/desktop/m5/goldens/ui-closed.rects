@@ -1,0 +1,94 @@
+div#widgets 0,0 640x550
+  p#status 8,8 624x18 "fruit pear; volume 40; c"
+  div.row 8,34 624x28
+    div#fruit.ui-select 8,34 140x28
+      div#fruit-button.ui-select-button 8,34 140x28
+        span.ui-select-value 15,38.5 110x19 "Pear"
+        span.ui-caret 133,45.5 8x5
+    div#file.ui-menu 160,34 52.4x28
+      button#file-button.ui-menu-button 160,34 52.4x28 "File"
+        span.ui-caret 197.4,45.5 8x5
+    button#open-dialog 224.4,34 79.2x23 "Rename…"
+  div.row 8,72 624x20
+    div 8,72 200x20
+      div#volume.ui-slider 8,72 200x20
+    span#volume-out 220,72 16x19 "40"
+  div.row 8,102 624x200
+    div#color.ui-color 8,102 220x200
+      div#color-area.ui-color-area 8,102 220x140
+      div#color-hue.ui-color-hue 8,250 220x14
+      div.ui-color-row 8,272 220x30
+        div#color-swatch.ui-color-swatch 8,272 30x30
+        input#color-hex.ui-color-hex 46,275 90x24
+    ul#files.ui-tree 240,102 182x82
+      li#files-node-src.ui-treeitem 241,107 180x24
+        span.ui-tree-twisty.ui-closed 249,115 5x8
+        span.ui-tree-label 262,109.5 18.9x19 "src"
+      li#files-node-docs.ui-treeitem 241,131 180x24
+        span.ui-tree-twisty.ui-closed 249,139 5x8
+        span.ui-tree-label 262,133.5 30.5x19 "docs"
+      li#files-node-license.ui-treeitem 241,155 180x24
+        span.ui-tree-twisty 249,163 8x8
+        span.ui-tree-label 265,157.5 54.8x19 "LICENSE"
+  div#people.ui-table 8,312 462x230
+    div.ui-tr.ui-thead 9,313 460x28
+      div.ui-th 9,313 180x27
+        button#people-sort-0.ui-th-button 9,313 180x27 "Name"
+          span.ui-sort 60.9,326.5 8x0
+        span#people-resize-0.ui-col-resize 183,313 6x27
+      div.ui-th 189,313 80x27
+        button#people-sort-1.ui-th-button 189,313 80x27 "Age"
+          span.ui-sort 225.8,326.5 8x0
+        span#people-resize-1.ui-col-resize 263,313 6x27
+      div.ui-th 269,313 120x27
+        button#people-sort-2.ui-th-button 269,313 120x27 "City"
+          span.ui-sort 306.2,326.5 8x0
+        span#people-resize-2.ui-col-resize 383,313 6x27
+    div#people-body.ui-table-body 9,341 460x200
+      div.shp-spacer 9,341 460x0
+      div.shp-spacer 9,341 460x0
+      div.ui-tr 9,341 460x28
+        div.ui-td 9,345.5 180x19 "Ada 0"
+        div.ui-td 189,345.5 80x19 "20"
+        div.ui-td 269,345.5 120x19 "Oslo"
+      div.ui-tr 9,369 460x28
+        div.ui-td 9,373.5 180x19 "Brian 1"
+        div.ui-td 189,373.5 80x19 "27"
+        div.ui-td 269,373.5 120x19 "Lima"
+      div.ui-tr 9,397 460x28
+        div.ui-td 9,401.5 180x19 "Chen 2"
+        div.ui-td 189,401.5 80x19 "34"
+        div.ui-td 269,401.5 120x19 "Pune"
+      div.ui-tr 9,425 460x28
+        div.ui-td 9,429.5 180x19 "Dora 3"
+        div.ui-td 189,429.5 80x19 "41"
+        div.ui-td 269,429.5 120x19 "Kyiv"
+      div.ui-tr 9,453 460x28
+        div.ui-td 9,457.5 180x19 "Emil 4"
+        div.ui-td 189,457.5 80x19 "48"
+        div.ui-td 269,457.5 120x19 "Baku"
+      div.ui-tr 9,481 460x28
+        div.ui-td 9,485.5 180x19 "Fay 5"
+        div.ui-td 189,485.5 80x19 "55"
+        div.ui-td 269,485.5 120x19 "Oslo"
+      div.ui-tr 9,509 460x28
+        div.ui-td 9,513.5 180x19 "Goran 6"
+        div.ui-td 189,513.5 80x19 "62"
+        div.ui-td 269,513.5 120x19 "Lima"
+      div.ui-tr 9,537 460x28
+        div.ui-td 9,541.5 180x19 "Hana 7"
+        div.ui-td 189,541.5 80x19 "69"
+        div.ui-td 269,541.5 120x19 "Pune"
+      div.ui-tr 9,565 460x28
+        div.ui-td 9,569.5 180x19 "Ada 8"
+        div.ui-td 189,569.5 80x19 "26"
+        div.ui-td 269,569.5 120x19 "Kyiv"
+      div.ui-tr 9,593 460x28
+        div.ui-td 9,597.5 180x19 "Brian 9"
+        div.ui-td 189,597.5 80x19 "33"
+        div.ui-td 269,597.5 120x19 "Baku"
+      div.ui-tr 9,621 460x28
+        div.ui-td 9,625.5 180x19 "Chen 10"
+        div.ui-td 189,625.5 80x19 "40"
+        div.ui-td 269,625.5 120x19 "Oslo"
+      div.shp-spacer 9,649 460x27692

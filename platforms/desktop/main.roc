@@ -123,11 +123,16 @@ ctx_for = |block| {
 					),
 				)
 		},
-	say!: |kind, a, _|
+	say!: |kind, a, b|
 		match kind {
 			1 => Host.cancel_key!(block, a)
 			2 => {
 				_ = Host.call!(11, 2, a, [])
+				{}
+			}
+			# `Ctx.focus!` (milestone M5): the host moves the focus after the update.
+			9 => {
+				_ = Host.call!(49, if (b == "last") 1 else 0, a, [])
 				{}
 			}
 			# Navigation, ports and modals have no desktop meaning.

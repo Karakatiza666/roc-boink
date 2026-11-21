@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 12:17:41 +0400
+Subject: [PATCH] Activate buttons, checkboxes and radio buttons from the
+ keyboard
+
+A focused button did nothing on Enter or Space, and a focused checkbox or
+radio button did nothing on Space: Blitz had no keyboard activation
+behaviour, so keyboard users could not press a button. As browsers do,
+Enter on keydown clicks a button (button, input type=button, submit,
+reset, image), and Space clicks a button, a checkbox or a radio button
+on keyup when its keydown was on the same control (a keyup alone, after
+the focus moved there, does nothing), unless Ctrl, Alt or Meta is held.
+The synthetic click goes through the click's default action (submit,
+toggle), as a pointer click does.
+---
+ packages/blitz-dom/src/document.rs        |  3 ++
+ packages/blitz-dom/src/events/keyboard.rs | 58 ++++++++++++++++++++++-
+ packages/blitz-dom/src/events/mod.rs      |  8 ++--
+ 3 files changed, 65 insertions(+), 4 deletions(-)
+
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 97b3e7f6..309e14a9 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -269,6 +269,8 @@ pub struct BaseDocument {
+     pub(crate) last_client_pointer_position: Option<taffy::Point<f32>>,
+     /// The node which is currently focussed (if any)
+     pub(crate) focus_node_id: Option<NodeId>,
++    /// The control a Space keydown started to activate: its keyup clicks it (if still focused)
++    pub(crate) space_activation: Option<NodeId>,
+     /// The focussed text input and its value when it was focussed or last committed: a
+     /// `change` event fires when it is committed (blur, Enter) with another value
+     pub(crate) committed_text_input_value: Option<(NodeId, String)>,
+@@ -499,6 +501,7 @@ impl BaseDocument {
+             hover_node_is_text: false,
+             last_client_pointer_position: None,
+             focus_node_id: None,
++            space_activation: None,
+             committed_text_input_value: None,
+             active_node_id: None,
+             mousedown_node_id: None,
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index 52d6941e..efcc3c35 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -2,7 +2,10 @@ use crate::{BaseDocument, node::GeneratedTextInputEvent, util::ACTION_MOD};
+ use blitz_traits::node_id::NodeId;
+ use blitz_traits::{
+     SmolStr,
+-    events::{BlitzInputEvent, BlitzKeyEvent, DomEventData},
++    events::{
++        BlitzInputEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, DomEventData, PointerCoords,
++        MouseEventButton, MouseEventButtons,
++    },
+ };
+ use keyboard_types::{Key, Modifiers, NamedKey};
+ use markup5ever::local_name;
+@@ -88,6 +91,59 @@ pub(crate) fn handle_key_or_input_event(
+     }
+ }
+ 
++/// Keyboard activation of a focused control (HTML "activation behavior"): Enter on keydown
++/// clicks a button (`button`, `input type=button|submit|reset|image`); Space on keyup clicks a
++/// button, a checkbox or a radio button whose Space keydown started the activation (a keyup
++/// alone, after the focus moved to the control, does nothing, as in browsers). The click is
++/// a synthetic one, so the click's own default action (submit, toggle) follows as for a
++/// pointer click.
++pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, event: &BlitzKeyEvent, keyup: bool) {
++    if doc.focus_node_id != Some(target) {
++        return;
++    }
++    let Some(element) = doc.nodes[target].element_data() else {
++        return;
++    };
++    if element.attr(local_name!("disabled")).is_some() {
++        return;
++    }
++    let input_type = element.attr(local_name!("type"));
++    let is_button = element.name.local == local_name!("button")
++        || (element.name.local == local_name!("input")
++            && matches!(input_type, Some("button" | "submit" | "reset" | "image")));
++    let is_check = element.name.local == local_name!("input")
++        && matches!(input_type, Some("checkbox" | "radio"));
++    let space = event.key == Key::Character(" ".into());
++    if event.modifiers.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META) {
++        return;
++    }
++    let activate = match keyup {
++        false => {
++            // Space starts an activation that its keyup on the same control completes
++            if space && (is_button || is_check) {
++                doc.space_activation = Some(target);
++            }
++            event.key == Key::Named(NamedKey::Enter) && is_button
++        }
++        true => space && doc.space_activation.take() == Some(target),
++    };
++    if !activate {
++        return;
++    }
++    let click = BlitzPointerEvent {
++        id: BlitzPointerId::Mouse,
++        is_primary: true,
++        coords: PointerCoords { page_x: 0.0, page_y: 0.0, screen_x: 0.0, screen_y: 0.0, client_x: 0.0, client_y: 0.0 },
++        button: MouseEventButton::Main,
++        buttons: MouseEventButtons::empty(),
++        mods: event.modifiers,
++        details: Default::default(),
++        element: Default::default(),
++        active_pointers: Default::default(),
++    };
++    doc.queue_ua_event(target, DomEventData::Click(click));
++}
++
+ impl BaseDocument {
+     pub(crate) fn apply_generated_text_input_event(
+         &mut self,
+diff --git a/packages/blitz-dom/src/events/mod.rs b/packages/blitz-dom/src/events/mod.rs
+index 038132ad..a5d92c76 100644
+--- a/packages/blitz-dom/src/events/mod.rs
++++ b/packages/blitz-dom/src/events/mod.rs
+@@ -8,7 +8,7 @@ use crate::util::Point;
+ use blitz_traits::events::{DomEvent, DomEventData, PointerCoords, UiEvent};
+ pub use driver::{EventDriver, EventHandler, NoopEventHandler};
+ pub(crate) use ime::handle_ime_event;
+-use keyboard::{KeyboardOrTextInputEvent, handle_key_or_input_event};
++use keyboard::{KeyboardOrTextInputEvent, handle_activation_key, handle_key_or_input_event};
+ pub(crate) use pointer::DragMode;
+ use pointer::{
+     handle_click, handle_pointerdown, handle_pointermove, handle_pointerup, record_pointerdown,
+@@ -230,6 +230,7 @@ pub(crate) fn handle_dom_event(
+             handle_click(doc, target_node_id, event);
+         }
+         DomEventData::KeyDown(event) => {
++            handle_activation_key(doc, target_node_id, event, false);
+             handle_key_or_input_event(
+                 doc,
+                 target_node_id,
+@@ -239,8 +240,9 @@ pub(crate) fn handle_dom_event(
+         DomEventData::KeyPress(_) => {
+             // Do nothing (no default action)
+         }
+-        DomEventData::KeyUp(_) => {
+-            // Do nothing (no default action)
++        DomEventData::KeyUp(event) => {
++            // Space activates a button, a checkbox or a radio button when it is released
++            handle_activation_key(doc, target_node_id, event, true);
+         }
+         DomEventData::AppleStandardKeybinding(event) => {
+             handle_key_or_input_event(

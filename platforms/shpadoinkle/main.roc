@@ -107,7 +107,9 @@ ctx_for = |block| {
 			5 => Host.replace_url!(a)
 			6 => Host.port!(a, b)
 			7 => Host.show_modal!(a)
-			_ => Host.close_modal!(a)
+			8 => Host.close_modal!(a)
+			# `Ctx.focus!`: a port of runtime.js itself, `b` "first" or "last".
+			_ => Host.port!("shp.focus", "${b} ${a}")
 		},
 	# `Io` tasks (`ctx.run!`, `ctx.latest!`, task nodes): the host applies a
 	# write of the running task now (phase 18, docs/gpu/DESIGN.md).

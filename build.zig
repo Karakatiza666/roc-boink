@@ -180,6 +180,10 @@ pub fn build(b: *std.Build) void {
     const roc_test_core = b.addSystemCommand(&.{ roc, "test", "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
     test_step.dependOn(&roc_test_core.step);
+    // The components package (packages/ui, the desktop platform's milestone M5; web too).
+    const roc_test_ui = b.addSystemCommand(&.{ roc, "test", "packages/ui/main.roc" });
+    roc_test_ui.has_side_effects = true;
+    test_step.dependOn(&roc_test_ui.step);
     // Task logic under `Io.scripted` (no host): build, run, compare with <name>.expected.
     const scripted = b.addSystemCommand(&.{ "tests/dvui/scripted/run.sh", roc, "build/scripted" });
     scripted.has_side_effects = true;

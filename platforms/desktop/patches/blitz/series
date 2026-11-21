@@ -6,3 +6,4 @@
 0006-getBoundingClientRect-leave-out-the-element-s-own-sc.patch
 0007-Treat-an-element-with-a-disabled-attribute-as-not-fo.patch
 0008-Hit-testing-a-point-outside-an-overflow-clip-does-no.patch
+0009-Activate-buttons-checkboxes-and-radio-buttons-from-t.patch
