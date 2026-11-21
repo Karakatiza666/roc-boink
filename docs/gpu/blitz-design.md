@@ -1,0 +1,608 @@
+# The desktop platform on Blitz: design
+
+Status: design, 2026-11-21. Implementation agents build from this file. Measurements are in
+`blitz-spike.md` (the spike is under `.tmp/blitz-spike/`).
+
+Evidence labels: **[measured]** run here; **[source]** read in the named code or docs;
+**[inferred]** reasoning, not checked; **[decided]** a decision by the user.
+
+---
+
+## 0. Decisions at a glance
+
+| Question | Decision |
+|---|---|
+| Renderer | `blitz-dom` (Stylo, Taffy, Parley) + `blitz-paint` + Vello on wgpu; AccessKit on [decided] |
+| Frontend | `packages/html`, the web's frontend, unchanged in its API. Desktop-only things are platform modules and one custom element (`shp-window`) [decided] |
+| Host language | **Rust** for everything except the engine [decided] |
+| Engine | **The one Zig engine `hostlib/engine`, linked into the Rust host as a static library**, with a new native adapter (`H`) that writes an op buffer [decided; the integration is designed in 2 and prototyped in `zlink/`] |
+| Roc calls | The engine keeps its own Roc calls (holes, handlers, branches, gates, task write compute and commit) in Zig. Rust owns the Roc runtime symbols, every hosted function, and the calls of task bodies (2.3) |
+| Engine → DOM | **An op buffer**, not per-op callbacks. Zig never calls Rust to touch the DOM; Rust applies the buffer to `blitz-dom` on the main stack after the engine returns (2.4) |
+| Blitz version | `main`, pinned to a git rev with `[patch.crates-io]`/git deps; our fixes are small patches meant for upstream PRs. No `blitz-shell`, no `blitz-net` (3.1) |
+| Windowing | **winit 0.31** (the version Blitz pins), our own `ApplicationHandler`; CSD on Wayland through winit's `sctk-adwaita` (5) |
+| Fibers | **corosensei**, 256 KiB stacks with a guard page, `panic = "abort"`, abandon with `force_reset` [measured in `zlink/`] (4) |
+| IO | Threads, no tokio: `ureq` 3 + `rustls` for HTTP(S), `tungstenite` + `rustls` for WebSockets, one completion queue woken through winit's `EventLoopProxy` (6) |
+| Platform API | The web platform's `Task` and `WebSocket` plus the DVUI platform's `Args`, `Clipboard`, `Desktop`, `File`, `Process`, `Timer`, and a new `Window` module (7) |
+| Large lists | `resolve` is O(children) even when nothing changed (14–17 ms at 10k rows [measured]): culling in the engine is required, and the host resolves only after changes (8.4) |
+| Tests | Engine tests stay in Zig. The host is tested from Rust: headless `blitz-dom` rect goldens, `vello_cpu` pixel goldens with a bundled font, a scripted input driver with today's script vocabulary, AT-SPI through `atspi.py` (9) |
+
+---
+
+## 1. Architecture
+
+```
+                 app.roc  (init!, view : View(Model) from packages/html)
+                    |  packages/core (View, Ctx, Io, Template)   platform .roc modules
+                    v
+  +---------------- Roc code (one thread: the main thread; tasks on fibers) ----------------+
+  |  provided: roc_init, roc_view, roc_render, roc_inspect, roc_drop_*                      |
+  |  hosted:   roc_call, roc_write, roc_model, roc_env, roc_start, roc_cancel_key,           |
+  |            roc_spawn, roc_join, roc_take, roc_first, roc_scope_open/close, roc_ws        |
+  +---------^-----------------------------------------^-------------------------------------+
+            | holes, handlers, branches, gates,       | task bodies, take thunks
+            | task-write boxes (callErased)           | (RustGlue call helpers)
+  +---------+-----------------+        C ABI        +-+---------------------------------------+
+  | libshp_engine.a  (Zig)    | <-----------------> | desktop host  (Rust, staticlib)          |
+  |  hostlib/engine (shared   |  shp_engine_* (~16) |  roc runtime symbols, hosted functions   |
+  |  with the web host)       |  shp_host_*   (3)   |  scheduler + corosensei fibers           |
+  |  native adapter H:        |                     |  completion queue, IO threads            |
+  |  op buffer, Roc glue      |  op buffer (read    |  op applier -> blitz-dom documents       |
+  |  (ZigGlue)                |  by Rust after each |  event router (EventHandler)             |
+  +---------------------------+  engine call)       |  winit loop, Vello/wgpu, AccessKit       |
+                                                    +------------------------------------------+
+```
+
+One loop turn on the main thread (5.2 has the details):
+
+1. winit delivers window events. The host converts them to Blitz `UiEvent`s and runs Blitz's
+   `EventDriver` with our `EventHandler`, which **records** `(block, handler, data)` and calls no Roc.
+2. `about_to_wait`: drain the completion queue and due timers; dispatch the recorded events through
+   the engine (Roc handlers on the main stack); resume runnable fibers (8 ms budget, R13).
+3. Apply the op buffer to the `blitz-dom` documents in one `mutate()` per document; fire `task`
+   subscriptions; `resolve` the documents that changed; `request_redraw`.
+4. `RedrawRequested`: `paint_scene` into Vello and present.
+5. `ControlFlow::WaitUntil(next timer)` or `Wait`. An IO completion wakes the loop through
+   `EventLoopProxy::wake_up()`. Idle is zero CPU [measured: 0–10 ms over 3 s].
+
+---
+
+## 2. The engine: one Zig engine inside the Rust host
+
+### 2.1 Where the engine calls Roc today [source: `hostlib/engine/engine.zig`]
+
+`Engine(H)` reaches Roc only through `H`:
+
+| Call | Where | What |
+|---|---|---|
+| `H.callErased(hole, &str, &CallArg)` | refresh of a block's cells | a text, attr, prop, bool or style hole: `Template.Call(Model) -> Str` |
+| `H.callErased(keys, &list, &CallArg)` | `each`, `keyed` reconcile | the item keys |
+| `H.callErased(act, &model, &CallArg)` | `runActs` (dispatch) | a handler: the new model box |
+| `H.callErased(branch, &tmpl, &key)` | `switch` | the template of a branch (compiled once per key) |
+| `H.callErased(gate, &bools, &PairArg)` | gated parts | `each_eq`/`focus_eq` gates |
+| `H.box`, `H.increfModel`, `H.rocStr`, `H.dropStr`, `H.dropKeys`, `H.roc_host` | throughout | refcounts and strings |
+
+Plus the host side of the engine (the web's `host.zig`, the DVUI `engine/engine.zig`) calls
+`roc_init`, `roc_view`, `roc_render`, keeps the model before a write for the gates, and computes and
+commits task writes (`taskWriteCompute` on the task's fiber, then the refresh on the main stack
+through `callOnMain`, DVUI `tasks.zig:1396`).
+
+### 2.2 The split: the Roc ABI of the engine stays in Zig
+
+Two options were possible:
+
+- **A. The engine calls back into Rust for every Roc call** (`H.callErased` is an `extern "C"` into
+  Rust, which calls the erased callable). Every hole read during a refresh crosses the boundary twice.
+  It buys nothing: calling an erased callable is a function pointer call with a `RocHost` pointer
+  (`roc.zig` `callErased`, 6 lines), and Zig already has typed glue for it.
+- **B. The engine calls Roc itself** with ZigGlue-generated types; Rust owns everything else.
+
+**Pick B.** The engine's Roc surface is the Template ABI (ops, `Call`, `Pair`, model boxes), which only
+the engine reads. Rust never needs those layouts. Both glues are generated from the same platform
+`main.roc` by the same compiler, so they agree by construction:
+
+- `platforms/desktop/engine/roc_platform_abi.zig` from `ZigGlue.roc` (as today for the web and DVUI hosts),
+- `platforms/desktop/host/src/roc_platform_abi.rs` from `RustGlue.roc` (basic-cli 0.28.x does this).
+
+Glue scripts must come from the pinned compiler's source (`roc-up1115` is
+`f25da45`, matching `tools/roc/roc`); `zig-out/roc-src` is from 2026-10-11 and its erased-callable
+payload differs (2 words, not 4) [measured: grep of both `RustGlue.roc` files]. Pin the glue script
+next to the compiler and regenerate both glues in one build step.
+
+Symbol ownership:
+
+| Symbols | Defined by |
+|---|---|
+| `roc_alloc`, `roc_realloc`, `roc_dealloc`, `roc_dbg`, `roc_expect_failed`, `roc_crashed` | Rust |
+| hosted functions (`roc_call`, `roc_write`, …) | Rust |
+| provided functions (`roc_init`, `roc_view`, `roc_render`, `roc_inspect`, `roc_drop_*`) | the app object; called by Zig (`init`, `view`, `render`, drops of template values) and by Rust (`inspect`, drops of its own values) |
+| `shp_engine_*` | Zig |
+| `shp_host_fatal`, `shp_host_on_free`, `shp_host_log` | Rust |
+
+The `RocHost` context (allocator and crash callbacks used by glue helpers) is a Rust static; Zig gets
+its address in `shp_engine_init` and treats it as the ZigGlue `RocHost` (same `extern struct`
+layout; both glues assert size and offsets).
+
+### 2.3 The C surface
+
+Zig exports (mutating entries are main-stack only and not reentrant; the adapter asserts both):
+
+| Function | Role |
+|---|---|
+| `shp_engine_init(roc_host, flags)` | debug and check flags |
+| `shp_engine_start(flags_ptr, flags_len)` | `roc_init`, `roc_view`, compile, mount the root block; ops in the buffer |
+| `shp_engine_dispatch(block, handler, data_ptr, data_len) -> u32` | `runActs` (Roc handlers); 1 if ops were written |
+| `shp_engine_fire(block, sub, data_ptr, data_len) -> u32` | a subscription fires |
+| `shp_engine_write_compute(block, box, *out) -> bool` | **on the task's fiber**: run the task's write box (a crash abandons the task, R14) |
+| `shp_engine_write_commit(block, out)` | on the main stack (`callOnMain`): install the model, refresh, ops |
+| `shp_engine_defer_apply(anchor, box)` | R8 defers, main stack |
+| `shp_engine_model(block) -> RocBox`, `shp_engine_env(block) -> RocList(u64)` | `Host.model!`, `Host.env!` (read only; safe from `shp_host_on_free`) |
+| `shp_engine_live(handle) -> bool`, `shp_engine_epoch() -> u32` | stale replies; `when!` wakeups (R10) |
+| `shp_engine_ops(*len) -> *const Op`, `shp_engine_ops_clear()` | the op buffer |
+| `shp_engine_render() -> RocStr`, `shp_engine_check_report(...)` | the render law check and the convention check (debug builds) |
+| `shp_engine_deinit()` | free everything (0 live Roc allocations at exit) |
+
+Rust exports: `shp_host_fatal(msg, len) -> !` (OOM, `H.fail`, Zig panics),
+`shp_host_on_free(block)` (a block is about to be freed: cancel the tasks it owns, R7; keep the R9
+snapshot), `shp_host_log(ptr, len)`.
+
+About 16 + 3 functions. Size estimates [inferred, from the web `Web` adapter (~250 lines of `H`),
+the DVUI `engine/engine.zig` (505 lines) and `ops.zig` (61)]: **Zig native adapter 500–700 lines**,
+**Rust side of the boundary 300–400 lines** (FFI declarations, safe wrappers, the op reader), plus the
+op applier (2.4) and event router (2.5), which are new code in any design.
+
+### 2.4 Engine → DOM: an op buffer, applied by Rust
+
+The adapter uses **`.html` output, as the web does**, and writes an op buffer like `ops.zig`:
+
+- TEMPLATE(ti, html, refs), CLONE(ti, base, before), TEXT(h, value), ATTR(h, name, value),
+  PROP(h, name, value), BOOL(h, name, flag), ON(h, event, block, handler), MOVE(first, last, before),
+  REMOVE(first, last), SUB(block, sub, kind, arg), UNSUB(block, sub).
+- Native records instead of wasm32 words: `extern struct Op { code: u8, a: u32, b: u32, c: u32, d: u32,
+  ptr: [*]const u8, len: usize }`, plus a byte arena for values. Names and template HTML point into
+  engine memory that lives for the run; values are copied into the arena. Rust reads
+  `shp_engine_ops`, applies, then calls `shp_engine_ops_clear`.
+
+Why `.html` and not the DVUI's `.tree` output: the DOM a template makes is then **byte-identical to
+the browser's** (adjacent static texts joined, void tags without children, one `style` group per
+element). Blitz parses the template HTML with html5ever, as the browser does, so the web and the
+desktop share the render law and the e2e expectations. `DocumentMutator` has exactly the operations
+the applier needs [measured in the spike]: `deep_clone_node`, `node_at_path` (refs are paths, the
+same scheme Dioxus uses), `set_node_text`, `set_attribute`, `insert_nodes_before`, `remove_node`.
+The template's HTML is parsed once per document into a detached fragment (via
+`HtmlParserProvider`, or blitz-html's parser into a `<template>` element).
+
+Why a buffer and not per-op `extern "C"` callbacks:
+
+1. **Fibers.** Task writes refresh on the main stack already, but the write *compute* runs on a
+   fiber; a buffer guarantees that no Blitz or Stylo code ever runs on a fiber stack (rule 4 of
+   STACK-OPTIONS 8.2), whatever the engine does.
+2. **Borrowing.** Rust never holds a `blitz-dom` borrow across a call into Zig: the applier runs
+   after the engine has returned. There is no callback that needs `&mut BaseDocument` from a
+   global while another borrow is live.
+3. **Batching.** One `doc.mutate()` per turn per document; `DocumentMutator::flush` processes
+   `<style>` elements and form owners once.
+4. **Same shape as the web** (`ops.zig` → `runtime.js` `apply`), so the applier is a port of
+   `runtime.js`'s `apply` (TEMPLATE, CLONE, …), with the same handle table semantics.
+
+The applier keeps `handle -> (window, NodeId)`. Handle 0 is the main window's `<body>`.
+
+### 2.5 Events: Blitz → engine → Roc → ops
+
+```
+winit event -> UiEvent -> EventDriver::new(&mut doc, Router).handle_ui_event(..)   [doc borrowed]
+                 Router::handle_event(chain, event, ..): for node in chain, look up ON entries
+                 (node, event name) -> push (block, handler, data) to PENDING; return
+          <- driver dropped, doc borrow released
+for (block, handler, data) in PENDING: shp_engine_dispatch(..)                       [no doc borrow]
+apply op buffer to documents                                                           [doc borrowed]
+```
+
+- `data` is built exactly as `runtime.js` `onEvent` builds it: the key name for key events,
+  `"true"`/`"false"` for checkbox and radio, the field value, the first text field for `submit`, the
+  file descriptor for file inputs; subscriptions use `keyData` (`key\tcode\tflags`).
+- Bubbling follows `runtime.js`: walk `chain` from the target up to the root; a non-bubbling event
+  is for its target only.
+- `preventDefault` is decided by the host from static data (the `key` subscription's `prevent` flag,
+  `submit` always), so no Roc call happens inside the driver.
+- Dispatch is deferred to after the driver, so Roc handlers run with no Blitz borrow, on the main
+  stack. A handler's writes refresh before any task it started runs (R4) because tasks run later in
+  the turn.
+
+**Re-entrancy.** The engine is not reentrant. Paths that could re-enter it:
+
+| Path | Rule |
+|---|---|
+| A handler (inside `shp_engine_dispatch`) calls a hosted function | `roc_start`, `roc_cancel_key`, `roc_call` non-waiting kinds only enqueue or answer; none calls a mutating engine entry. `roc_write` from the main stack while the engine runs acts is queued and committed after `runActs` returns (assert in debug) |
+| `shp_host_on_free` during a refresh | may call only read entries (`shp_engine_env`, `shp_engine_model`) |
+| A fiber calls `roc_write` | compute on the fiber, commit via `callOnMain` (the fiber switches to the main stack, which is not inside the engine: fibers only run from the scheduler's turn) |
+| A native dialog pumping the loop | dialogs run on IO threads (6.4), never on the main thread |
+
+The adapter keeps a Zig-side `in_engine` flag and calls `shp_host_fatal` on a violation.
+
+### 2.6 Memory, panics, errors across the boundary
+
+- **One allocator family.** Roc memory: Rust's `roc_alloc` on glibc `malloc` (as DVUI's `roc.zig`).
+  Engine memory: Zig `std.heap.c_allocator` (also `malloc`). Rust: the system allocator. Ownership
+  never crosses implicitly: Roc values follow the glue's ownership rules (hosted arguments owned by
+  the callee, provided results owned by the caller); engine buffers are read by Rust only between an
+  engine call and `shp_engine_ops_clear`; Rust copies what it keeps.
+- **Panics.** Rust: `panic = "abort"` in every profile, a panic hook that logs the running task's
+  path. Zig: `pub const panic = std.debug.FullPanic(fatal)` routes bounds and safety panics to
+  `shp_host_fatal` [measured in `zlink/`]; `H.oom` and `H.fail` call it too. No unwinding ever
+  crosses Zig, Roc or a fiber switch.
+- **Engine build mode.** `ReleaseSafe` for the engine (bounds checks are cheap next to Roc calls);
+  the debug convention checks stay a runtime flag as today.
+- **Roc crashes** keep R14: `roc_crashed` on a fiber abandons the task; on the main stack (a hole, a
+  handler, a defer, a commit) it is fatal.
+
+### 2.7 Build and linking
+
+**Recommendation: `build.rs` runs the pinned `tools/zig/zig`** to build `libshp_engine.a` for the
+Cargo target, from the repo's `hostlib/engine` and `platforms/desktop/engine/`. Reasons: the engine
+changes together with the web host and the core package; a checked-in binary would drift and need a
+second CI path. `zlink/build.rs` (40 lines) is the prototype [measured]:
+
+```
+zig build-lib -static -fPIC -fcompiler-rt -lc -OReleaseSafe -target <zig triple> -femit-bin=$OUT_DIR/libshp_engine.a
+cargo:rustc-link-lib=static=shp_engine
+```
+
+- **compiler-rt:** `-fno-compiler-rt` fails to link (`__zig_probe_stack` is Zig-only); with
+  `-fcompiler-rt` Zig's compiler-rt symbols are weak and do not clash with Rust's `compiler_builtins`
+  [measured]. M0 must also check the Roc app object's builtins against both (`nm` on the final link).
+- **LTO:** Rust LTO applies to Rust only; the Zig objects are native code. No cross-language LTO
+  (Zig 0.17's LLVM and rustc 1.100's LLVM differ); the boundary is coarse (one call per event or
+  turn), so nothing is lost.
+- **Prebuilt host for app authors.** The Rust crate builds as a `staticlib`; the Zig archive is
+  bundled into it (`static` link kind bundles). The release ships `targets/<target>/libhost.a` per
+  target, and `main.roc` lists `inputs: ["libhost.a", app]`, `output: Executable`, as basic-cli does.
+  App authors need neither Zig nor Rust. Final binaries need only libc, libm, libgcc_s at run time
+  [measured: `ldd`]; Wayland, X11, xkbcommon, Vulkan/GL and fontconfig are `dlopen`ed.
+- **Targets.** Zig maps the Cargo triple (`x86_64-linux-gnu`, `aarch64-linux-gnu`, `aarch64-macos`,
+  `x86_64-macos`, `x86_64-windows-gnu`/`-msvc`). Zig cross-compiles the engine anywhere; Rust needs
+  each target's std and a linker, and macOS needs an SDK. **Build each OS's host on its own CI runner**
+  (Linux x64/arm64, macOS arm64 with x64 via `--target`, Windows x64 MSVC) rather than cross-building
+  Rust from Linux. Windows: build the engine with `-target x86_64-windows-msvc` to match the Rust
+  MSVC target's CRT.
+- **Developers** of the platform need Rust (stable, pinned with `rust-toolchain.toml`) and the
+  repo's `tools/zig/zig`. One command: `cargo build -p shp-desktop-host` (build.rs finds Zig through
+  `SHP_ZIG` or the repo path).
+
+### 2.8 Tests of the engine
+
+The engine tests stay in Zig (`compile_html_test.zig`, `compile_tree_test.zig`, `keyed.zig`,
+`lis.zig`, run by `zig build test`). The native adapter gets Zig unit tests of its op encoding. The
+desktop host's Rust tests drive the engine through the C surface with real compiled Roc test apps
+(9.2). The web and desktop share one engine, so there is nothing to keep in sync.
+
+### 2.9 When a Rust port would be justified
+
+No evidence found that it is needed. A port becomes the better choice only if one of these shows up
+during M0–M2: the Roc app object and two compiler-rt copies cannot be reconciled on some target;
+`build.rs` + Zig cannot produce a library for a target we ship (e.g. Windows MSVC CRT mismatches);
+or the adapter needs fine-grained synchronous DOM queries from inside the engine (it does not
+today: the engine never reads the DOM). Cost of a port if it comes to that [inferred]: ~2.4k Zig
+lines → ~2.5–3k Rust, plus porting `compile_*_test.zig` as conformance fixtures.
+
+---
+
+## 3. Blitz: what we use, what we patch
+
+### 3.1 Crates
+
+`blitz-dom` (features `accessibility`, `system-fonts`, `svg`, `woff`; not `file-input` unless we
+route it, 7.3), `blitz-html` (template and `<style>` parsing), `blitz-paint`, `blitz-traits`,
+`anyrender`, `anyrender_vello` (GPU), `anyrender_vello_cpu` (tests), `accesskit_xplat` (the adapter
+Blitz uses without `blitz-shell`), `fontique` with `fontconfig-dlopen` [measured: needed to build
+without pkg-config]. Not used: `blitz-shell` (we own the loop), `blitz-net` (reqwest + tokio; we
+serve embedded assets), `blitz` (the umbrella), Dioxus crates.
+
+### 3.2 Our implementations of Blitz traits
+
+| Trait | Our implementation |
+|---|---|
+| `ShellProvider` | per window: `request_redraw`, `set_cursor`, `set_window_title`, `set_ime_enabled` / `set_ime_cursor_area` → `Window::request_ime_update`, clipboard (6.4), `open_file_dialog` (7.3) |
+| `NetProvider` | `asset:` URLs and relative URLs served from the app's embedded assets, synchronously; anything else refused (no file system, no network from CSS) [decided: embedded only] |
+| `NavigationProvider` | a link click (`<a href>` with an `http(s)` URL) becomes `Desktop.open!`-style hand-off only if the app opts in; form navigation is ignored (submit comes as an event, 3.3) |
+| `EventHandler` | the router of 2.5 |
+
+### 3.3 Patches to carry (each a small upstream PR) and gaps found
+
+| Item | Status [source: Blitz `main` 6636442] | Plan |
+|---|---|---|
+| `submit` DOM event | **missing**: `DomEventData` has no `Submit`; implicit submission goes straight to `NavigationProvider::navigate_to` | patch: dispatch a cancelable `submit` event before navigating (blocks `Html.on_submit`) |
+| `change` event | missing | patch, or derive `change` in the router on blur/toggle |
+| `placeholder` painting | not painted in the spike | check upstream; patch |
+| `accent-color` | ignored (checkbox painted black) | patch or our CSS |
+| `<select>` | not in `main` (a PR was opened 2026-10-28) | our `Select` component (8.3) until upstream lands; then drop |
+| IME | preedit, commit, delete-surrounding, cursor area, preedit underline: **present** | manual test with fcitx5/ibus in M2 |
+| No-change `resolve` is O(n) | 14–17 ms at 10k rows [measured] | file upstream; host only resolves after changes |
+| blitz-shell's winit→Blitz converters are `pub(crate)` | ~300 lines | copy into our host; PR to make them public |
+| `open_file_dialog` is synchronous | blocks the main thread | we do not use it for `File.choose!` (6.4) |
+
+Pinning: a git rev of Blitz `main` in `Cargo.toml`, our patches as a branch on a fork used only as
+the `[patch]` source until each PR merges; rebase on upstream monthly (Stylo breaks monthly).
+
+---
+
+## 4. Fibers in Rust
+
+**corosensei** (Wasmtime's coroutine crate: x86_64, AArch64, RISC-V, Windows fibers handled) for the
+switch; the scheduler is a port of `sched.zig` + `tasks.zig` + `guard.zig` (4.9k Zig lines) to Rust.
+
+- One `Coroutine<(), Wake, ()>` per task, `DefaultStack` of 256 KiB with a guard page, pooled (as
+  `fiber.zig`'s `Pool`). A Roc call in a hosted function suspends with `yielder.suspend(..)` in the
+  middle of Roc frames; the spike suspended a fiber inside Zig frames that called back into Rust
+  [measured].
+- **Abandon** (R14 crash, guard hit, watchdog R15): the main stack calls `force_reset()` and drops
+  the coroutine; no destructors run on the dead stack, which is what Roc needs (its heap leaks, as
+  today) [measured: `force_reset` then drop, with `panic = "abort"`].
+- **Stack overflow** in a task: corosensei's trap support lets a `SIGSEGV` handler on the guard page
+  switch back to the parent [inferred from corosensei's Wasmtime use; verify in M1]. Until then, a
+  stack overflow on a fiber is fatal (a regression from DVUI, listed in M1's exit criteria).
+- **Safety rules** (STACK-OPTIONS 8.2): `panic = "abort"`; fibers always return to the turn that
+  resumed them; no reentrancy into the engine or the scheduler (guard flags, as `guard.zig`); no
+  Blitz, winit, wgpu or AccessKit call from a fiber stack (only Roc, our scheduler, and the engine's
+  `write_compute`). `callOnMain` runs engine commits and anything else that must not run on a fiber.
+- The **thread-local current-task** pointer stands in for `sched.current`; hosted functions find
+  their task through it, as today.
+- `Host.spawn!`/`take!`/`first!`/`join!`, scopes, defers, keys, `when!`, the 8 ms budget and the
+  watchdog keep DESIGN.md R1–R18 exactly. The port is checked by the existing scheduler suites
+  (`tests/dvui/sched` 27 files, `fiberpf`, `scripted`), which are Roc apps with expected traces.
+
+The scheduler stays in Rust, not in the Zig library, because it is desktop-only (the web runs tasks
+with JSPI), its waits end in Rust IO, and `fiber.zig` is x86_64-Linux-only. Keeping it in Zig would
+save the port but leave the hottest concurrency path split across two languages.
+
+---
+
+## 5. Event loop and windowing
+
+### 5.1 winit, not SDL3
+
+- Blitz's events, IME types and the `ShellProvider` calls are modelled on winit; blitz-shell's
+  converters are ~300 lines we copy. With SDL3 we would write all of them plus a wgpu surface from
+  SDL's window handle and lose sctk-adwaita.
+- winit 0.31 gives `EventLoopProxy::wake_up()` (thread-safe, coalescing) → `proxy_wake_up`, and
+  `ControlFlow::WaitUntil(deadline)` for timers [source: winit docs; used by blitz-shell].
+- Wayland decorations: winit's default feature `wayland-csd-adwaita` draws CSD via sctk-adwaita
+  when the compositor has no xdg-decoration (GNOME) [source: winit-wayland features]. Use
+  `wayland-csd-adwaita-skrifa` to reuse skrifa. This replaces `decor.zig`.
+- Risk: winit 0.31 is a beta pinned exactly by Blitz (`=0.31.0-beta.4`). We follow Blitz's pin.
+
+### 5.2 The loop
+
+We use `EventLoop::run_app` with our `ApplicationHandler` (not `pump_app_events`): it is the
+portable path, and the scheduler runs inside callbacks under the 8.2 rules.
+
+| Callback | Work |
+|---|---|
+| `window_event` | convert, run the `EventDriver` with the router (records only), handle resize/scale/close/IME/focus; `request_redraw` if Blitz state changed (hover, caret) |
+| `proxy_wake_up` | nothing but note "completions pending" |
+| `about_to_wait` | the turn: completions → timers → dispatch recorded events → fibers (8 ms budget, repeat while runnable up to 16 ms) → apply ops → subscriptions (`task` starts) → `resolve` changed documents → `request_redraw` → choose `ControlFlow` (`Poll` if fibers remain runnable, `WaitUntil` next timer / caret blink / animation, else `Wait`) |
+| `RedrawRequested` | `paint_scene` + present for that window; no Roc |
+
+Never call Roc from `RedrawRequested`, `can_create_surfaces` or `destroy_surfaces`. On macOS and
+Windows, live resize and menu tracking run nested loops that keep calling our handler; the turn is
+an ordinary function call there (fibers always return to the turn), so it stays correct.
+
+### 5.3 Multiple windows
+
+A window is an element of the view: `<shp-window title=… width=… height=…>` made by the new `Window`
+module (7.1). Each OS window has its own `BaseDocument` (Blitz node ids are per document).
+`Window.window(attrs, content)` wraps `content` in a slot (`Html.show(always_true, content)`), so a
+`shp-window` element's only child in its template is the slot anchor; the applier creates the
+window and its document when it clones a `shp-window`, and moves the anchor (a comment node) into
+the new document's `<body>`. Every block cloned before that anchor lands in that document. Content
+outside any `shp-window` goes to the main window (the first `shp-window`, else a default window).
+`close` on a `shp-window` dispatches its `on_close` handler; with none, closing the main window
+exits (R17). On the web, `shp-window` is an unknown element rendered in place.
+
+### 5.4 Idle and IME
+
+Idle: no turn and no frame without input, a timer or a completion [measured: 0–10 ms CPU over 3 s,
+1–2 frames]. IME: section 6 of `blitz-spike.md`: winit `Ime` → `UiEvent::Ime`, Blitz edits the focused
+input; Blitz calls our `ShellProvider` to enable IME and place the candidate window.
+
+---
+
+## 6. IO
+
+### 6.1 Threads and the completion queue
+
+- A small pool of IO threads (default 4) for blocking work: HTTP requests, file operations,
+  process waits, dialogs. Each WebSocket gets its own reader thread plus a writer channel.
+- Completions go into one MPSC queue (`std::sync::mpsc` or `crossbeam-channel`), then
+  `proxy.wake_up()`. The main thread drains them in FIFO order (R5) and copies bytes into Roc `Str`
+  and `List` there. IO threads never touch Roc memory.
+- Cancellation: each in-flight job has an `Arc<AtomicBool>` plus, for sockets, a shutdown of the
+  underlying `TcpStream` from the main thread.
+- **No tokio.** ureq and tungstenite are blocking and need no runtime; accesskit_unix uses its own
+  `async-io` thread. tokio would only be justified for thousands of concurrent sockets.
+
+### 6.2 HTTP(S)
+
+`ureq` 3 with `rustls` (provider `ring`: builds with `cc`, no cmake or nasm) and root certificates
+from `rustls-native-certs` with `webpki-roots` as the fallback. Timeouts map to status 1 as today.
+This replaces `http.zig` and `tls-records`.
+
+### 6.3 WebSockets
+
+`tungstenite` 0.30 over a `rustls` stream (`rustls::StreamOwned`), one thread per connection doing
+blocking reads with a read timeout so it can see shutdown and send pings; writes go through a
+channel the thread services between reads (or a cloned socket for the writer). The `Host.ws!` kinds
+and statuses stay the DVUI ones (DESIGN.md 5.3), so `WebSocket.roc` and roc-websocket's feature
+records work unchanged. This replaces `ws.zig` and `transport.zig`.
+
+### 6.4 Files, processes, stdio, clipboard, dialogs
+
+- Files and processes: `std::fs`, `std::process` on IO threads; `File.watch` on `notify` (inotify).
+- stdio: a writer thread keeps R16 ordering; stdin reader thread as today.
+- Clipboard: winit 0.31's data-transfer API (the `parley_code_editor` example in Blitz uses
+  `event_loop.set_clipboard` and `fetch_data_transfer`) [source], else `arboard`.
+- File dialogs: `rfd`'s `AsyncFileDialog` (xdg-desktop-portal on Linux) driven to completion on an
+  IO thread with `pollster`; the result is a completion. Never a modal call on the main thread.
+
+---
+
+## 7. The platform API
+
+### 7.1 Modules
+
+| Module | Source | Notes |
+|---|---|---|
+| `Host` (private) | DVUI `Host.roc` | the same hosted set: `call!`, `write!`, `model!`, `env!`, `start!`, `cancel_key!`, `spawn!`, `join!`, `take!`, `first!`, `scope_open!`, `scope_close!`, `ws!` |
+| `Task` | web/DVUI `Task.roc` | same API as the web (`spawn!`, `await!`, `scope!`, `all!`, `race!`, `timeout!`) |
+| `WebSocket` | DVUI `WebSocket.roc` | roc-websocket's feature records, same as the web |
+| `Args`, `Clipboard`, `Desktop`, `File`, `Process`, `Timer` | DVUI modules | kinds unchanged; `Desktop.add_assets!` stays and feeds the `NetProvider` |
+| `Window` (new) | – | `window : List(Attr(s)), View(s) -> View(s)` (`title`, `width`, `height`, `resizable`, `on_close`), `close!`, `set_title!` via call kinds |
+
+`main.roc` is the DVUI platform's header (same `requires`, `provides`, `hosted`) with
+`view_for_host = Template.lower_checked(view, ctx_for)` and `Html` views. Targets:
+`x64glibc: { inputs: ["libhost.a", app], output: Executable }`, then arm64, macOS, Windows.
+
+### 7.2 One view, two platforms
+
+Views are written against `packages/html` and `packages/core` only. A shared `App.roc` holds
+`Model`, `init!`, `view`; `web.roc` and `desktop.roc` are three-line app headers naming the
+platform. Platform-specific effects go through `Ctx`/`Io` (HTTP, timers, tasks work on both);
+desktop-only calls (`File`, `Process`) are used from tasks in the desktop app file or behind an
+app-level record of functions. `Window.window` renders in place on the web.
+
+### 7.3 CSS, Tailwind, assets
+
+- Stylesheets are `<style>` elements in the view (`Html.el("style", [], [Html.text(css)])`) with
+  `import "tw.css" as tw : Str`: identical on web and desktop, and Stylo handles them [measured:
+  Tailwind v4 output renders]. Tailwind runs with the pinned CLI over the `.roc` sources as today.
+- Images and fonts: `Desktop.add_assets!` (embedded bytes) and `asset:name` URLs in `src`/`url()`;
+  `@font-face` with `asset:` URLs. On the web the same names resolve to files next to the page.
+- Default font: bundle one UI font (e.g. Inter or Noto Sans, OFL) and set it in the host's UA
+  sheet, with system fonts as fallback (CJK, emoji). Tests run with system fonts off (9.1).
+
+---
+
+## 8. HTML frontend on Blitz: coverage and gaps
+
+### 8.1 Events
+
+Present in Blitz [source: `DomEventData`]: pointer*, mouse*, touch*, `click`, `dblclick`,
+`contextmenu`, `wheel`, `scroll`, `keydown`/`keyup`/`keypress`, `input`, IME (`composition`),
+`focus`/`blur`/`focusin`/`focusout`. Missing: `submit`, `change` (3.3). Window-level sources
+(`Html.on_window`, the `key` subscription, `every`) are host subscriptions, as in `runtime.js`
+`startSub`.
+
+### 8.2 Controls, focus, scrolling
+
+`input` (text, password, checkbox, radio, file), `textarea`, `button`, `label`, `details`, forms;
+focus with Tab (`focus_next_node`); `overflow: auto/scroll` scrolling with wheel and drag; overlay
+scrollbars behind `blitz-paint/scrollbars`. Props (`Html.prop_of("value")`, `checked`) map to
+`set_attribute` plus the text-input value update Blitz does for `value` [source: `mutator.rs`, "Update text input value"].
+
+### 8.3 Components we write (Roc + CSS, in a `packages/html` companion `packages/ui`)
+
+Menu and context menu (absolutely positioned layer, keyboard navigation, outside-click closes),
+dialog/modal (fixed overlay, focus trap; the web's `show_modal` maps to it on desktop), select and
+combobox (until Blitz's `<select>` lands), tooltip, tabs, table with sticky header, tree view,
+colour picker (gradients + pointer events), toast. They work on the web too. Popups beyond the
+window's bounds (OS-level popup windows) are out of scope for v1.
+
+### 8.4 Large lists: culling in the engine
+
+`resolve` costs ~14–17 ms for 10k rows **even with no change** and ~0.3 ms for 1k [measured], so:
+
+1. The host resolves a document only when ops were applied, input changed Blitz state, or an
+   animation runs.
+2. **Spacer-based culling in the engine**, shared with the web: a new `each` variant
+   (`Html.each_window(lens, key, row_px, view)`) mounts only the items in the visible window plus an
+   overscan, with a top and a bottom spacer element sized `start * row_px` and
+   `(len - end) * row_px`. The host reports the scroll container's offset and height with a
+   subscription (`scroll` events are in Blitz), the engine moves the window, reusing blocks by key.
+   Fixed row height first; measured heights later. Target: 100k items with a resolve under 2 ms.
+
+---
+
+## 9. Testing
+
+### 9.1 Headless host tests (Rust, `cargo test`, no display)
+
+- A test harness like Blitz's `blitz-test-harness`: build the host's documents with no window,
+  drive the real engine and a compiled Roc test app, `resolve`, read rects with
+  `get_client_bounding_rect` [measured in the spike], paint with `anyrender_vello_cpu` to RGBA.
+- **Rect goldens**: per element `tag#handle [x,y w×h]` (the spike's `todos-rects.txt` format).
+  Deterministic: system fonts off, the bundled font only, scale 1, fixed viewport.
+- **Pixel goldens**: PNG compare with a small per-channel tolerance; few of them (paint regressions),
+  rects carry most checks.
+- **Scripted input**: the script vocabulary of `loop.zig`/`script.zig` (`click SEL`, `type SEL
+  "text"`, `key ctrl+a`, `toggle`, `submit`, `focus`, `expect text|attr|checked|count|texts|law`,
+  `until`, `wait`, `idle MS MAX_CPU`, `screenshot`), with selectors resolved by Blitz's
+  `query_selector`, events synthesized as `UiEvent`s (the spike's click/type/IME), and every step
+  bounded (step and time limits).
+- **Render law** every turn in check mode: serialize the document's body and compare with
+  `roc_render` (the web's law check).
+- **Scheduler suites**: `tests/dvui/sched`, `fiberpf`, `scripted` ported to the Rust host's
+  simulation mode (virtual clock, seeded ordering), same expected outputs.
+
+### 9.2 Window tests (display)
+
+- `tests/desktop/window`: the scripted driver in a real window (Xvfb or a headless Weston/Mutter),
+  first-frame and idle checks (`idle 3000 60`).
+- **Accessibility**: `tests/dvui/a11y/atspi.py` reused against the real window over AT-SPI (needs a
+  session bus and `at-spi2-registryd`), checking roles and names from Blitz's AccessKit tree.
+- **IME**: manual check list (fcitx5, ibus) per release.
+
+### 9.3 Porting the existing intents
+
+The e2e tests (`tests/e2e/*_test.roc`, Playwright on the web) and the DVUI suites (`window` 24,
+`typing` 28, `apps` 21, `goldens` 95, `real` 18, `net` 3 files) become desktop scripts where the
+intent is renderer-independent (counts, texts, task behaviour, IO). DVUI rect goldens are not
+reusable (different layout engine and fonts); regenerate them on the desktop and compare with
+Chromium by eye once.
+
+---
+
+## 10. Packaging, size, startup
+
+- Size [measured, stripped]: window binary **15.6 MB** with `opt-level = "s"` + fat LTO (24.1 MB at
+  opt 3 without LTO). Expect +1–3 MB for the host's own code, AccessKit, rustls, the bundled font
+  [inferred]. Use the `small` profile for releases, with `opt-level = 3` overrides for
+  `vello_cpu`/`taffy`/`skrifa`/`harfrust` as Blitz's `tiny` profile does.
+- Startup [measured]: first presented frame at **130–167 ms** (Wayland and X11), of which wgpu
+  device+surface is ~30 ms and the window ~60–90 ms; the document itself is ready at 17 ms. Building
+  the document before the window opens overlaps nothing today; M6 can try building it on a thread
+  while the window and device come up.
+- Run-time dependencies: libc, libm, libgcc_s only; everything else `dlopen`ed [measured]. Linux
+  needs a Vulkan or GL driver (wgpu falls back to GL); document a `SHP_RENDERER=cpu` fallback using
+  `VelloCpuWindowRenderer` (softbuffer) for machines without GPU drivers.
+- Build time for platform developers: ~2–3 min clean, seconds incremental [measured].
+
+---
+
+## 11. Milestones
+
+Each ends with CI green (Linux first). Risky items first.
+
+| # | Milestone | Exit criteria |
+|---|---|---|
+| **M0** | **Skeleton and linking.** `platforms/desktop` with `main.roc` (DVUI header, Html views), RustGlue + ZigGlue generated from it, Rust `staticlib` host with `roc_alloc` & co., `build.rs` building `libshp_engine.a` with the native adapter (op buffer only, no DOM yet), `roc build` of a counter app linking `libhost.a` | counter app builds and runs headless: `start`, a scripted dispatch, ops dumped as text; `nm` shows no duplicate strong compiler-rt symbols among Roc, Zig and Rust; 0 live Roc allocations at exit |
+| **M1** | **Fibers and the scheduler port.** corosensei tasks, `Host.*` hosted functions, timers, `Task`, the simulation clock; stack-overflow trap | `tests/dvui/sched`, `fiberpf`, `scripted` pass on the Rust host with the same expected output; abandon/crash/watchdog cases pass |
+| **M2** | **Blitz applier and window.** Op applier (TEMPLATE…UNSUB) on `blitz-dom`, event router, winit loop, Vello, `ShellProvider` with IME, `shp-window` main window | todos and counter examples run in a window on Wayland and X11; render law holds every turn; IME manual check with fcitx5; idle CPU check |
+| **M3** | **Headless test harness.** Rect/pixel goldens, script driver, Blitz patches for `submit`/`change`/placeholder as PRs | 20+ desktop scripts from `tests/dvui/typing` and `window` intents pass headless in CI |
+| **M4** | **IO.** HTTP(S) (ureq + rustls), WebSockets (tungstenite), files, processes, stdio, clipboard, dialogs | `tests/dvui/real` and `net` intents pass (local test servers); roc-websocket conformance passes |
+| **M5** | **Lists and components.** `each_window` culling in the engine (web too), `packages/ui` components (menu, dialog, select, tooltip, table, tree) | 100k-row list scrolls with resolve < 2 ms; component scripts pass on desktop and in the web e2e suite |
+| **M6** | **Multi-window, a11y, packaging.** More `shp-window`s, AccessKit adapter, AT-SPI test, release bundle with prebuilt `libhost.a`, bundled font, size profile | `atspi.py` checks pass; a fresh machine runs a released app with only libc; binary size and first-frame numbers recorded |
+| **M7** | **macOS, then Windows.** CI runners per OS, engine via Zig per target, fibers on AArch64/Windows | the M3 headless suite passes on each OS; the window smoke test runs on each |
+
+---
+
+## 12. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Blitz is beta; Stylo breaks monthly; winit is a beta pinned exactly | pin a git rev; monthly rebase with the headless suite as the gate; patches kept small and upstreamed |
+| Scheduler port (4.9k lines) regresses R1–R18 behaviour | port against the existing scheduler suites first (M1), before any rendering |
+| Large DOMs: O(n) `resolve` | engine culling (M5); host resolves only after changes; upstream issue |
+| Missing `submit`/`change`/`select`/placeholder | patches in M3; `Select` component in M5 |
+| compiler-rt or symbol clashes between Roc, Zig, Rust on some target | checked in M0 on Linux and again in M7 per OS; fallback `-fno-stack-check` or a port (2.9) |
+| GPU driver problems on user machines | wgpu GL fallback; `SHP_RENDERER=cpu` |
+| IME on Wayland compositors varies | manual checklist per release; Blitz's IME tests headless |
+| Accessibility tree quality of Blitz | AT-SPI checks in M6; fixes upstream |
