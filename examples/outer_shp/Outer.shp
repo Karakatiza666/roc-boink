@@ -1,0 +1,28 @@
+<script lang="roc">
+import core.Ctx
+
+Row : { id : Str, label : Str }
+
+Model : { rows : List(Row), marks : List(Str), note : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	rows: (0.U64..<100).iter().map(|i| { id: i.to_str(), label: "row ${i.to_str()}" }).collect(),
+	marks: (0.U64..<10000).iter().map(|i| "m${i.to_str()}").collect(),
+	note: "",
+}
+</script>
+
+<main>
+	<input id="note" bind:value={note} />
+	<p id="echo">{note}</p>
+	<button id="mark" onclick={marks = marks.append("7")}>Mark</button>
+	<button id="unmark" onclick={marks = marks.drop_last(1)}>Unmark</button>
+	<ul id="rows">
+		{#each rows as row (row.id)}
+			<li>{row.label}<b>{if marks.contains(row.id) "*" else ""}</b></li>
+		{/each}
+	</ul>
+</main>

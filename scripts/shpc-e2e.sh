@@ -3,9 +3,10 @@
 # an inferred write mode fails a test (docs/SHPC_DESIGN.md 3.1):
 #   examples/todomvc/tests/ against the TodoMVC template examples/todomvc_shp,
 #   tests/e2e/jsbench_test.roc against the jsbench template examples/jsbench_shp,
-#   tests/e2e/stress_test.roc against the stress template examples/stress_shp.
+#   tests/e2e/stress_test.roc against the stress template examples/stress_shp,
+#   tests/e2e/outer_test.roc against examples/outer_shp (a list with a fingerprint).
 # Usage: shpc-e2e.sh <roc> <opt> <port> [ops]. The apps are built as
-# build/shpc-<opt>/{todomvc,jsbench,stress}.wasm and served under /todomvc/, ...
+# build/shpc-<opt>/{todomvc,jsbench,stress,outer_shp}.wasm and served under /todomvc/, ...
 # `ops`: on the ops flavor of the check host (scripts/roc-build-app.sh), into
 # build/shpc-check-ops-<opt>/: the host gets the template's op list with its read and write
 # sets (docs/SHPC_DESIGN.md 5.11), and the debug check verifies each skipped hole.
@@ -27,6 +28,8 @@ out=build/$dir
 for app in todomvc jsbench stress; do
   scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_shp/app.roc" "$out/$app.wasm" $flavor || exit 1
 done
+# Its own name, as `zig build apps` gives it, so e2e-shp runs the test too (without sets).
+scripts/roc-build-app.sh "$roc" "$opt" examples/outer_shp/app.roc "$out/outer_shp.wasm" $flavor || exit 1
 export PATH="$(dirname "$roc"):$pw:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$dir"
 # The template calls 15 holes for an add, not 16: its list is a derived index list,
@@ -36,6 +39,8 @@ export TODOMVC_ADD_CALLS=15
 # With the read sets (ops): a select calls the selected key hole and the class hole
 # of the old and the new row, not their id and label holes (docs/SHPC_DESIGN.md 5.11).
 [ "$flavor" = ops ] && export JSBENCH_SELECT_CALLS=3
+# With the read sets: a write of `note` skips the fingerprint of the rows (8.1, E7).
+[ "$flavor" = ops ] && export OUTER_NOTE_CALLS=2
 node platforms/shpadoinkle/www/serve.mjs "$port" "$dir" >/dev/null 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
@@ -45,7 +50,7 @@ for _ in $(seq 100); do
   sleep 0.1
 done
 pass=0 fail=0
-for t in examples/todomvc/tests/*_test.roc tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc; do
+for t in examples/todomvc/tests/*_test.roc tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc; do
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then
     pass=$((pass + 1)); echo "PASS $t"
   else
