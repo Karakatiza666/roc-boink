@@ -63,7 +63,8 @@
 //!                            switch compiles and probes, unused entries, engine heap bytes)
 //!                            and the live Roc allocations
 //! exit-heap MAX              at exit, after the engine's deinit, at most MAX bytes of its
-//!                            heap may be left (perf pass, E8)
+//!                            heap may be left (perf pass, E8); default 0, so every script
+//!                            checks that the engine frees all it allocated
 //! expect delta NAME FIELD MIN MAX   FIELD (tmpls, compiles, probes, unused, heap, roc) grew
 //!                            by MIN to MAX since `mark NAME` (values on stderr, `[stats]`)
 //! expect windows N           N windows are open (M6)
@@ -107,7 +108,7 @@ const MAX_STEPS: usize = 10_000;
 const MAX_SECONDS: u64 = 120;
 
 struct Run {
-    /// `exit-heap MAX`: the engine's heap after its deinit, checked at exit.
+    /// `exit-heap MAX`: the engine's heap after its deinit, checked at exit (default 0).
     exit_heap: Option<u64>,
     /// `mark NAME`: the engine's counters and the live Roc allocations then (E8).
     marks: HashMap<String, (engine::Stats, isize)>,
@@ -999,7 +1000,7 @@ pub fn run(path: &str, check: bool) -> i32 {
     tasks::enable_real_with(crate::completion::Waker::headless());
     let dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let bless = std::env::var_os("SHP_BLESS").is_some_and(|v| v == "1");
-    let mut r = Run { exit_heap: None, marks: HashMap::new(), failures: 0, out: String::new(), log: Vec::new(), dir, bless, main_gone: false };
+    let mut r = Run { exit_heap: Some(0), marks: HashMap::new(), failures: 0, out: String::new(), log: Vec::new(), dir, bless, main_gone: false };
     r.say("> start");
     r.settle();
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
