@@ -1,0 +1,38 @@
+--- a/platforms/dvui/main.roc
++++ b/platforms/dvui/main.roc
+@@ -177,31 +177,10 @@
+ # directly, not through `io_for(block)`: that `Io` here crashes the compiler at
+ # `--opt=speed` (nightly-2026-11-18, post-check monotype; DESIGN.md phase 5 notes).
+ await_for : U32 -> Await
+-await_for = |block|
+-	Await.new(
+-		|kind, n, a, b, c|
+-			if kind == 99 {
+-				{ status: 200, body: Host.env!(block).fold([], |acc, i| acc.concat(le_bytes(i, 8))) }
+-			} else if kind >= 100 {
+-				r = Host.call!(kind - 100, n, a, c)
+-				text = r.text.to_utf8()
+-				{ status: r.status, body: r.body.concat(text).concat(le_bytes(r.num, 8)).concat(le_bytes(text.len(), 4)) }
+-			} else {
+-				match kind {
+-					1 => {
+-						r = Host.call!(1, 0, "${a} ${b}\n", c)
+-						{ status: if (r.status == 2) 0 else r.status, body: r.body }
+-					}
+-					2 => {
+-						_ = Host.call!(2, n, "", [])
+-						{ status: 200, body: [] }
+-					}
+-					3 => { status: 200, body: Host.call!(16, 0, a, c).body }
+-					5 => { status: 200, body: Host.call!(5, 0, "", []).num.to_i64_wrap().to_str().to_utf8() }
+-					_ => { status: 0, body: [] }
+-				}
+-			},
+-	)
++await_for = |block| {
++	io = io_for(block)
++	Await.new(|kind, n, a, _, c| { status: io.op!(kind, n, a, c).status, body: [] })
++}
+ 
+ # The `n` low bytes of `x`, little endian.
+ le_bytes : U64, U64 -> List(U8)

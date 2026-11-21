@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Keep the cookbook's file examples and the files equal (docs/gpu/followups.md 9).
 
-A fenced block in docs/desktop/COOKBOOK.md whose preceding text names a file as
-"The script, `examples/desktop/X`" or that follows the heading "## Testing a task"
+A fenced block in docs/dvui/COOKBOOK.md whose preceding text names a file as
+"The script, `examples/dvui/X`" or that follows the heading "## Testing a task"
 (the Roc app) must equal that file. `cookbook-files.py check` fails on a difference;
 `cookbook-files.py write` writes the files from the cookbook.
 """
@@ -11,12 +11,12 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DOC = os.path.join(ROOT, "docs", "desktop", "COOKBOOK.md")
+DOC = os.path.join(ROOT, "docs", "dvui", "COOKBOOK.md")
 
 # (heading or text before the block, the file it is)
 PAIRS = [
-    ("## Testing a task", "examples/desktop/lookup.roc"),
-    ("The script, `examples/desktop/lookup.test.txt`:", "examples/desktop/lookup.test.txt"),
+    ("## Testing a task", "examples/dvui/lookup.roc"),
+    ("The script, `examples/dvui/lookup.test.txt`:", "examples/dvui/lookup.test.txt"),
 ]
 
 
@@ -42,7 +42,7 @@ def main():
             continue
         got = open(path, encoding="utf-8").read() if os.path.exists(path) else None
         if got != want:
-            print(f"{rel} differs from its block in docs/desktop/COOKBOOK.md (scripts/cookbook-files.py write)")
+            print(f"{rel} differs from its block in docs/dvui/COOKBOOK.md (scripts/cookbook-files.py write)")
             bad += 1
         else:
             print(f"{rel} equals its cookbook block")

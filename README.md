@@ -1,10 +1,15 @@
 # roc-shpadoinkle
 
+> **Frozen: the DVUI desktop platform.** As of 2026-11-21 the DVUI platform (`platforms/dvui`, `packages/dvui`, `docs/dvui`) gets bug fixes only, no new features. The web platform is not affected.
+> It is superseded by the Blitz-based `desktop` platform, which is in development.
+> It is kept as a working reference and fallback until the new platform reaches parity.
+> What was left to do: [docs/gpu/DVUI-FROZEN.md](docs/gpu/DVUI-FROZEN.md).
+
 The [Shpadoinkle](https://shpadoinkle.org/concepts) UI model in [Roc](https://roc-lang.org) for the browser. A view is a pure function of one model, and an event handler is a continuation (`Model -> Model`). There is no `Msg` type and no `update` function to write.
 
 Two ways to run it: as a library on the Joy platform (`Cont`), and on the Shpadoinkle block platform (`platforms/shpadoinkle/`), which updates only the DOM nodes that changed.
 
-For native Linux desktop apps (a GPU UI drawn with DVUI, plus tasks, HTTP(S), stdio and WebSockets), see [docs/desktop/README.md](docs/desktop/README.md). The design is in [docs/ROC_SHPADOINKLE_WITH_SIGNALS.md](docs/ROC_SHPADOINKLE_WITH_SIGNALS.md), and the layers in [docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md](docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md).
+For native Linux desktop apps (a GPU UI drawn with DVUI, plus tasks, HTTP(S), stdio and WebSockets), see [docs/dvui/README.md](docs/dvui/README.md); that platform is frozen (below). The design is in [docs/ROC_SHPADOINKLE_WITH_SIGNALS.md](docs/ROC_SHPADOINKLE_WITH_SIGNALS.md), and the layers in [docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md](docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md).
 
 The block platform has three layers, each its own Roc package:
 
@@ -112,7 +117,7 @@ State that many components use lives in the `shared` field of the model. A compo
 
 ### Tasks
 
-A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. `Html` has the same task handlers as the desktop's `Dvui`, with the same types, so the code ports unchanged ([docs/desktop/CONCEPTS.md](docs/desktop/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](docs/gpu/DESIGN.md) 5.1 and 5.2 give the rules):
+A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. `Html` has the same task handlers as the desktop's `Dvui`, with the same types, so the code ports unchanged ([docs/dvui/CONCEPTS.md](docs/dvui/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](docs/gpu/DESIGN.md) 5.1 and 5.2 give the rules):
 
 | Handler | Meaning |
 |---|---|
@@ -157,7 +162,7 @@ Task.scope!(io, |s| {
 })
 ```
 
-`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured.roc`, `examples/sockets.roc`, `examples/chat.roc` (the task code of `examples/desktop/chat.roc`, unchanged).
+`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured.roc`, `examples/sockets.roc`, `examples/chat.roc` (the task code of `examples/dvui/chat.roc`, unchanged).
 
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
 

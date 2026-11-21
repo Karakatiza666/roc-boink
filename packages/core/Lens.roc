@@ -29,7 +29,7 @@
 ##   keeps the length and the order of the visible list (an item edit), drops
 ##   one item (`on_click_remove`), or is the whole new list (`on_list`), so a
 ##   setter that puts the visible items back by key and drops the visible keys
-##   that are gone is enough (tests/desktop/apps/lists.roc).
+##   that are gone is enough (tests/dvui/apps/lists.roc).
 Lens(s, a) := { get : s -> a, over : s, (a -> a) -> s }.{
 	new : (s -> a), (s, (a -> a) -> s) -> Lens(s, a)
 	new = |get, over| { get, over }

@@ -4,7 +4,7 @@ tools/
 # Zig build
 .zig-cache/
 zig-out/
-# Fetched Zig packages (DVUI and its dependencies, zig build -Ddesktop)
+# Fetched Zig packages (DVUI and its dependencies, zig build -Ddvui)
 zig-pkg/
 
 # Build outputs

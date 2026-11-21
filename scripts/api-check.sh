@@ -2,11 +2,11 @@
 # API stability check (docs/gpu/improve-C-effects-tooling.md 9.5, Terrocotta's bump check):
 # `roc check` the examples of an earlier release against the packages and platforms of
 # the working tree. An example that checked then and fails now is a breaking change: it
-# needs a version bump (VERSION in platforms/desktop/host/main.zig) and a CHANGELOG line.
+# needs a version bump (VERSION in platforms/dvui/host/main.zig) and a CHANGELOG line.
 #
 #   scripts/api-check.sh [REF]     REF: a tag or commit (default: the newest tag, else HEAD)
 #
-# The old examples (examples/desktop/*.roc and examples/*.roc at REF, from `git archive`)
+# The old examples (examples/dvui/*.roc and examples/*.roc at REF, from `git archive`)
 # go to .tmp/api-check/REF/ with their headers pointing at this tree's platforms/ and
 # packages/. Each is checked at REF too (same headers, REF's own packages), so an example
 # that was already broken there is not counted. Exit code: 0 compatible, 1 breaking
@@ -24,19 +24,25 @@ rm -rf "$work"
 mkdir -p "$work/old" "$work/new"
 # REF's whole tree (for the baseline) and its examples placed in this tree's layout.
 git archive "$ref" | tar -x -C "$work/old"
-mkdir -p "$work/new/examples/desktop"
-cp "$work"/old/examples/desktop/*.roc "$work/new/examples/desktop/" 2>/dev/null || true
+# Before 2026-11-21 the DVUI platform was platforms/desktop with examples/desktop: an older
+# REF's examples come from there and their platform headers are moved to platforms/dvui.
+src=examples/dvui
+[ -d "$work/old/examples/dvui" ] || src=examples/desktop
+mkdir -p "$work/new/examples/dvui"
+cp "$work"/old/$src/*.roc "$work/new/examples/dvui/" 2>/dev/null || true
 cp "$work"/old/examples/*.roc "$work/new/examples/" 2>/dev/null || true
 # Headers: the platform and package paths point at this tree (Roc wants relative paths).
-for f in "$work"/new/examples/desktop/*.roc "$work"/new/examples/*.roc; do
+for f in "$work"/new/examples/dvui/*.roc "$work"/new/examples/*.roc; do
 	[ -f "$f" ] || continue
-	python3 -I - "$f" "$root" <<'PY'
+	python3 -I - "$f" "$root" "$src" <<'PY'
 import os, re, sys
-f, root = sys.argv[1:]
+f, root, src = sys.argv[1:]
 d = os.path.dirname(f)
 old_dir = os.path.join(root, os.path.relpath(d, os.path.join(os.path.dirname(f).split("/new/")[0], "new")))
 def fix(m):
     target = os.path.normpath(os.path.join(old_dir, m.group(2)))
+    if src == "examples/desktop":
+        target = target.replace(os.sep + "platforms" + os.sep + "desktop", os.sep + "platforms" + os.sep + "dvui")
     return m.group(1) + os.path.relpath(target, d) + '"'
 s = open(f).read()
 s = re.sub(r'((?:platform\s+)?")(\.\.[^"]*?/(?:platforms|packages)/[^"]*)"', fix, s)
@@ -54,11 +60,12 @@ check() { # file -> 0 when `roc check` finds no errors
 
 broken=()
 checked=0
-for f in "$work"/new/examples/desktop/*.roc "$work"/new/examples/*.roc; do
+for f in "$work"/new/examples/dvui/*.roc "$work"/new/examples/*.roc; do
 	[ -f "$f" ] || continue
 	rel=${f#"$work"/new/}
 	# The baseline: the same example in REF's own tree.
-	if ! check "$work/old/$rel"; then
+	old_rel=${rel/#examples\/dvui\//$src/}
+	if ! check "$work/old/$old_rel"; then
 		echo "[api-check] skip $rel (does not check at $ref either)"
 		continue
 	fi
@@ -71,7 +78,7 @@ for f in "$work"/new/examples/desktop/*.roc "$work"/new/examples/*.roc; do
 	fi
 done
 if [ ${#broken[@]} -gt 0 ]; then
-	echo "[api-check] ${#broken[@]} of $checked example(s) of $ref break: a breaking change. Bump VERSION (platforms/desktop/host/main.zig) and add a CHANGELOG line."
+	echo "[api-check] ${#broken[@]} of $checked example(s) of $ref break: a breaking change. Bump VERSION (platforms/dvui/host/main.zig) and add a CHANGELOG line."
 	exit 1
 fi
 echo "[api-check] all $checked example(s) of $ref check against the working tree: compatible"

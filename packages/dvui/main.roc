@@ -1,6 +1,6 @@
 ## Shpadoinkle DVUI (layer 3): the desktop frontend. Windows, containers,
 ## layout and style props, widgets and typed events that the desktop platform
-## (`platforms/desktop`) renders with DVUI, plus the core structure
+## (`platforms/dvui`) renders with DVUI, plus the core structure
 ## combinators and task nodes, re-exported (docs/gpu/DESIGN.md 4.9).
 ## `Dvui` is the vocabulary, `Prop` the typed prop of a widget kind, `Style`
 ## a shareable look, `Color` and `Theme` typed colors and seed themes, `Icon`

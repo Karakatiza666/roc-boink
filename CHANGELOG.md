@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### DVUI platform: renamed and frozen (breaking paths)
+
+- The DVUI desktop platform is frozen as of 2026-11-21: bug fixes only, no new features.
+  It is superseded by the Blitz-based `desktop` platform (in development) and kept as a
+  working reference and fallback until that reaches parity. What was left to do:
+  docs/gpu/DVUI-FROZEN.md.
+- **Breaking (paths)**: `platforms/desktop` is now `platforms/dvui`, and likewise
+  `examples/dvui`, `tests/dvui`, `tests/unit/dvui` and `docs/dvui` (`packages/dvui` is
+  unchanged). An app header changes `platforms/desktop/main.roc` to `platforms/dvui/main.roc`.
+  Entries below this one keep the old paths.
+- **Breaking (build)**: the `desktop-*` build steps are `dvui-*` (`desktop-test-dvui` is
+  `dvui-test-walk`), `-Ddesktop` is `-Ddvui` (also `-Ddvui-optimize`, `-Ddvui-tsan`), apps
+  install to `zig-out/dvui/`, the prebuilt hosts to `zig-out/dvui-release/`.
+  `scripts/package-desktop.sh` is `scripts/package-dvui.sh`; the SDK archive is
+  `shpadoinkle-dvui-sdk-<version>.tar.gz` with the platform in `shpadoinkle-dvui-platform/`
+  (and `shpadoinkle-dvui-platform-headless/`). The CI steps in `scripts/ci.sh` are renamed
+  the same way. `scripts/api-check.sh` still reads older refs' `examples/desktop`.
+
 ### Desktop: the CSS layout is the default (breaking)
 
 - **Breaking**: every window is laid out by the Taffy port (CSS flexbox, grid, block,

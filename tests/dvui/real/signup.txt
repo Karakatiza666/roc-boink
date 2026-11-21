@@ -1,0 +1,11 @@
+args "@BASE@/api"
+# `on_click_run` (examples/dvui/signup.roc) on the real host (phase 12): the click starts
+# an `Io` task, its request goes to the local server, its `io.write!` writes the status.
+real
+type #name "Ann"
+type #email "ann@x.org"
+toggle #agree
+click #submit
+expect text window "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSign upsending"
+until 3000 expect text window "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSign upsent: 201"
+expect running 0

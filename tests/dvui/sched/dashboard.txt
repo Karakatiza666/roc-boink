@@ -1,0 +1,27 @@
+args "http://a.test"
+# examples/dvui/dashboard.roc (phase 11): Task.all! over five panels, each
+# with its own Task.timeout!; every panel writes its part when it ends (partial
+# results), the total comes when all have ended. HTTP is the script's routes;
+# oceania has none (a network error).
+route GET http://a.test/eu 200 "12" 120
+route GET http://a.test/us 503 "" 40
+route GET http://a.test/asia 200 "30" 6000
+route GET http://a.test/africa 200 "x" 10
+sim
+expect text label "http://a.test/eu: ...\nhttp://a.test/us: ...\nhttp://a.test/asia: ...\nhttp://a.test/africa: ...\nhttp://a.test/oceania: failed (HttpErr(Network(\"no route\")))"
+advance 50
+advance 100
+expect text label "http://a.test/eu: 12\nhttp://a.test/us: failed (Status(503))\nhttp://a.test/asia: ...\nhttp://a.test/africa: failed (not a number)\nhttp://a.test/oceania: failed (HttpErr(Network(\"no route\")))"
+expect running 4
+# asia times out at 5 s; then the total.
+advance 4850
+expect text label "http://a.test/eu: 12\nhttp://a.test/us: failed (Status(503))\nhttp://a.test/asia: failed (timed out)\nhttp://a.test/africa: failed (not a number)\nhttp://a.test/oceania: failed (HttpErr(Network(\"no route\")))"
+expect running 0
+# Reload cancels a running round with its requests and starts a new one.
+click #reload
+advance 60
+click #reload
+advance 130
+expect running 4
+advance 5000
+expect running 0

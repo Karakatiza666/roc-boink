@@ -1,0 +1,96 @@
+# Keyed moves, a filter, a switch, removes, task nodes and a timer subscription
+# (tests/dvui/apps/lists.roc) through the engine (phase 7). The law is checked after
+# every event.
+expect texts "row.item label" "c" "a" "e" "b" "d"
+expect task_log "+row " "+row " "+row " "+row " "+row " "+ "
+expect tasks "row " "row " "row " "row " "row " " "
+mark row.item
+# Keyed moves: each is a splice of the item's node range; no item mounts again.
+click #sort
+expect texts "row.item label" "a" "b" "c" "d" "e"
+expect kept row.item
+click #reverse
+expect texts "row.item label" "e" "d" "c" "b" "a"
+expect kept row.item
+click #rotate
+expect texts "row.item label" "d" "c" "b" "a" "e"
+click #front
+click #front
+expect texts "row.item label" "a" "e" "d" "c" "b"
+expect kept row.item
+expect task_log
+# A filter: items leave the list (their task nodes are freed) and come back (mounted again).
+toggle "row.item checkbox" @1
+toggle "row.item checkbox" @3
+click #active
+expect texts "row.item label" "a" "d" "b"
+expect text #mode "showing active"
+expect attr window title "3 of 5"
+expect task_log "-row " "-row "
+click #done
+expect texts "row.item label" "e" "c"
+expect task_log "-row " "-row " "-row " "+row " "+row "
+expect text #mode "showing done"
+click #all
+expect texts "row.item label" "a" "e" "d" "c" "b"
+expect checked "row.item checkbox" true @1
+click #sort
+expect texts "row.item label" "a" "b" "c" "d" "e"
+expect task_log "+row " "+row " "+row "
+# A remove through the filtered lens.
+click "row.item button.remove" @2
+expect texts "row.item label" "a" "b" "d" "e"
+expect attr window title "4 of 4"
+expect task_log "-row "
+# task_of: a new key frees the old task node and mounts a new one.
+type #query "ro"
+expect task_log "- " "+ ro"
+type #query "roc"
+expect task_log "- ro" "+ roc"
+type #query "roc"
+expect task_log
+# show: the sync task node mounts and goes with its part.
+click #sync
+expect tasks "row " "row " "row " "row " " roc" "sync "
+expect task_log "+sync "
+click #sync
+expect task_log "-sync "
+# A task node's starter (what the scheduler calls on mount) starts its task.
+expect started 0
+fire task task "" @0
+expect started 1
+expect task_log
+expect count task 5
+expect tasks "row " "row " "row " "row " " roc"
+fire task task "" @4
+expect started 2
+# The timer subscription.
+fire every every "1"
+fire every every "2"
+expect text #ticks "2"
+expect blocks 7
+expect law
+# F1 (docs/gpu/improve-A-model.md 4.1): the task starter of the last visible item of a
+# filtered list (`Lens.filtered`), with a hidden item after it. `Dvui.each` reads the
+# item and writes it back in its place (batch 3A, follow-up 6), so the hidden item keeps
+# its place (the swap-drop-append-swap take/put of `Lift.each` through the old positional
+# setter gave "a" "b" "e" "d").
+click #active
+expect texts "row.item label" "a" "b" "d"
+fire task task "" @2
+expect started 3
+click #all
+expect texts "row.item label" "a" "b" "d" "e"
+expect checked "row.item checkbox" true @3
+expect law
+# A visible item before a hidden one that is not the last: b done, so "active" shows a
+# and d. The take-out take/put of `Lift.each` for a's task starter, through the keyed
+# merge, gives "a" "d" "b" "e" (b jumps after d; checked); in place the order is kept.
+toggle "row.item checkbox" @1
+click #active
+expect texts "row.item label" "a" "d"
+fire task task "" @0
+expect started 4
+click #all
+expect texts "row.item label" "a" "b" "d" "e"
+expect law

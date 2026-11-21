@@ -4,7 +4,7 @@
     .fingerprint = 0x6e16e6a6f4783d60,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
-        // Lazy: fetched only by the desktop steps with -Ddesktop (docs/gpu/DESIGN.md 9.1).
+        // Lazy: fetched only by the desktop steps with -Ddvui (docs/gpu/DESIGN.md 9.1).
         // Web builds (`zig build`, `test`, `apps`, `e2e`) never fetch it.
         .dvui = .{
             .url = "git+https://github.com/david-vanderson/dvui#9fa2a3f1f24f1c65a90864d9fca76c85c200d685",

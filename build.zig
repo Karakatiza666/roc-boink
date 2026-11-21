@@ -154,7 +154,7 @@ pub fn build(b: *std.Build) void {
     roc_test_core.has_side_effects = true;
     test_step.dependOn(&roc_test_core.step);
     // Task logic under `Io.scripted` (no host): build, run, compare with <name>.expected.
-    const scripted = b.addSystemCommand(&.{ "tests/desktop/scripted/run.sh", roc, "build/scripted" });
+    const scripted = b.addSystemCommand(&.{ "tests/dvui/scripted/run.sh", roc, "build/scripted" });
     scripted.has_side_effects = true;
     test_step.dependOn(&scripted.step);
     // Zig unit tests of the shared host code and the block host, on the build machine.
@@ -241,7 +241,7 @@ pub fn build(b: *std.Build) void {
     release.step.dependOn(host_step);
     b.step("release", "Bundle shpadoinkle, shpadoinkle-html and shpadoinkle-signals into dist/<version>/").dependOn(&release.step);
 
-    addDesktop(b, roc);
+    addDvui(b, roc);
     addTailwind(b);
 }
 
@@ -251,9 +251,9 @@ pub fn build(b: *std.Build) void {
 // step). Each Tailwind app has an `app.css` (Tailwind, the Shpadoinkle preset
 // packages/dvui/shpadoinkle.css, its `@source`) and a checked-in `tw.css` that the app
 // compiles in, so the other steps (and `roc build`) need no Tailwind.
-//   zig build tailwind          regenerate every tw.css below from its app.css
-//   zig build tailwind-check    fail when a checked-in tw.css is not what Tailwind makes now
-const tailwind_apps = [_][]const u8{ "examples/desktop/tailwind", "tests/desktop/tailwind" };
+//   zig build tailwind                regenerate every tw.css below from its app.css
+//   zig build tailwind-check          fail when a checked-in tw.css is not what Tailwind makes now
+const tailwind_apps = [_][]const u8{ "examples/dvui/tailwind", "tests/dvui/tailwind" };
 
 fn addTailwind(b: *std.Build) void {
     const gen_step = b.step("tailwind", "Regenerate the Tailwind stylesheets (tw.css) of the Tailwind examples (fetches the pinned Tailwind CLI on first use)");
@@ -275,35 +275,36 @@ fn addTailwind(b: *std.Build) void {
     }
 }
 
-// ==================================================================== desktop platform
-// The GPU desktop platform (docs/gpu/DESIGN.md 9). Everything desktop lives in this
+// ==================================================================== dvui platform
+// The DVUI desktop platform, platforms/dvui (docs/gpu/DESIGN.md 9). Frozen since
+// 2026-11-21 (docs/gpu/DVUI-FROZEN.md): bug fixes only. Everything DVUI lives in this
 // block. DVUI is a lazy dependency (build.zig.zon): it is fetched only when a DVUI
-// step runs with -Ddesktop; the web steps never fetch it.
-//   zig build desktop-hello -Ddesktop   DVUI's testing backend: two frames, a click (phase 0)
-//   zig build desktop-test-net          completion queue, HTTP(S), WebSockets, stdio (phases 12-13,
-//                                       Zig side): unit tests, then wire tests on local servers
-//   zig build desktop-test-fiber        fibers, guard, canary, generic spawn ABI (phase 6):
-//                                       Zig unit tests (debug, safe), then the fiber
-//                                       test platform's modes at --opt speed and dev
-//   zig build desktop-check             the Roc side (phase 4): `roc check` of every
-//                                       examples/desktop/*.roc (no warnings), `roc test` of
-//                                       packages/dvui, tests/unit/desktop, the platform, examples
-//   zig build desktop-smoke             native link smoke (phase 5), no DVUI: counter.roc's
-//                                       op list against tests/desktop/smoke/counter.ops
-//   zig build desktop-test-engine       engine fork, retained tree, render law, scripted
-//                                       events (phase 7), no DVUI: tests/desktop/scripts/*.txt
-//   zig build desktop-test-sched        scheduler I and II (phases 10, 11), no DVUI: tests/desktop/sched/*.txt
-//   zig build desktop-test-real         the real host (phase 12), no DVUI: HTTP, stdio, the completion
-//                                       queue, exit; apps against local servers (tests/desktop/real/)
-//                                       in the simulation host, golden task traces, seeds 0 to 20
-//   zig build desktop-test-dvui -Ddesktop   the same scripts through the DVUI walk and
-//                                       dispatch on DVUI's testing backend, plus textsync (phase 8)
-//   zig build desktop-run -Ddesktop -Dapp=examples/desktop/todos.roc [-- args]
-//                                       one app in a real window (SDL3, phase 14)
-//   zig build desktop-test-window -Ddesktop   counter, todos, dashboard in windows with
-//                                       scripted input (tests/desktop/window/, phase 14)
-// Options: -Ddesktop, -Ddesktop-optimize (Zig host: debug, safe, fast, small; default safe),
-// -Ddesktop-tsan (desktop-test-net under ThreadSanitizer, DESIGN.md 8.4).
+// step runs with -Ddvui; the web steps never fetch it.
+//   zig build dvui-hello -Ddvui       DVUI's testing backend: two frames, a click (phase 0)
+//   zig build dvui-test-net           completion queue, HTTP(S), WebSockets, stdio (phases 12-13,
+//                                     Zig side): unit tests, then wire tests on local servers
+//   zig build dvui-test-fiber         fibers, guard, canary, generic spawn ABI (phase 6):
+//                                     Zig unit tests (debug, safe), then the fiber
+//                                     test platform's modes at --opt speed and dev
+//   zig build dvui-check              the Roc side (phase 4): `roc check` of every
+//                                     examples/dvui/*.roc (no warnings), `roc test` of
+//                                     packages/dvui, tests/unit/dvui, the platform, examples
+//   zig build dvui-smoke              native link smoke (phase 5), no DVUI: counter.roc's
+//                                     op list against tests/dvui/smoke/counter.ops
+//   zig build dvui-test-engine        engine fork, retained tree, render law, scripted
+//                                     events (phase 7), no DVUI: tests/dvui/scripts/*.txt
+//   zig build dvui-test-sched         scheduler I and II (phases 10, 11), no DVUI: tests/dvui/sched/*.txt
+//   zig build dvui-test-real          the real host (phase 12), no DVUI: HTTP, stdio, the completion
+//                                     queue, exit; apps against local servers (tests/dvui/real/)
+//                                     in the simulation host, golden task traces, seeds 0 to 20
+//   zig build dvui-test-walk -Ddvui   the same scripts through the DVUI walk and
+//                                     dispatch on DVUI's testing backend, plus textsync (phase 8)
+//   zig build dvui-run -Ddvui -Dapp=examples/dvui/todos.roc [-- args]
+//                                     one app in a real window (SDL3, phase 14)
+//   zig build dvui-test-window -Ddvui counter, todos, dashboard in windows with
+//                                     scripted input (tests/dvui/window/, phase 14)
+// Options: -Ddvui, -Ddvui-optimize (Zig host: debug, safe, fast, small; default safe),
+// -Ddvui-tsan (dvui-test-net under ThreadSanitizer, DESIGN.md 8.4).
 
 // Every `roc build` of an app below names its archive after the step, the app and the
 // --opt (`engine-counter-speed.a`), never a shared `app.a`. A Run step with
@@ -312,35 +313,35 @@ fn addTailwind(b: *std.Build) void {
 // with the same flags got the same `o/<digest>/app.a`: under `-j1` every build of a chain
 // ran before the links, and each binary linked the last app built (DESIGN.md "Batch 1:
 // integration").
-/// The desktop platform's Roc files: every app build lists them as inputs.
-const desktop_platform_files = [_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc", "File.roc", "Process.roc", "Timer.roc", "Clipboard.roc", "Desktop.roc" };
+/// The DVUI platform's Roc files: every app build lists them as inputs.
+const dvui_platform_files = [_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc", "File.roc", "Process.roc", "Timer.roc", "Clipboard.roc", "Desktop.roc" };
 
-fn addDesktop(b: *std.Build, roc: []const u8) void {
-    const desktop = b.option(bool, "desktop", "Fetch and build DVUI for the desktop steps") orelse false;
-    const desktop_optimize = b.option(std.builtin.OptimizeMode, "desktop-optimize", "Optimize mode of the desktop host (debug, safe, fast, small; default safe)") orelse .safe;
-    const desktop_tsan = b.option(bool, "desktop-tsan", "Build desktop-test-net with ThreadSanitizer") orelse false;
+fn addDvui(b: *std.Build, roc: []const u8) void {
+    const with_dvui = b.option(bool, "dvui", "Fetch and build DVUI for the dvui-* steps") orelse false;
+    const dvui_optimize = b.option(std.builtin.OptimizeMode, "dvui-optimize", "Optimize mode of the DVUI host (debug, safe, fast, small; default safe)") orelse .safe;
+    const dvui_tsan = b.option(bool, "dvui-tsan", "Build dvui-test-net with ThreadSanitizer") orelse false;
     const target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu });
 
     // Phase 4: the Roc side. No Zig, no DVUI.
-    const check_run = b.addSystemCommand(&.{ "tests/desktop/check.sh", roc });
+    const check_run = b.addSystemCommand(&.{ "tests/dvui/check.sh", roc });
     check_run.has_side_effects = true;
-    b.step("desktop-check", "roc check and roc test of the desktop Roc side (examples, packages/dvui, tests/unit/desktop, the platform), examples built at --opt=speed").dependOn(&check_run.step);
+    b.step("dvui-check", "roc check and roc test of the DVUI Roc side (examples, packages/dvui, tests/unit/dvui, the platform), examples built at --opt=speed").dependOn(&check_run.step);
 
     // Phase 5: native link smoke. No DVUI: the host prints the counter's template ops,
     // its hole values and its render, and checks that no Roc allocation is live at exit.
     // One build per Roc --opt, each compared with the same golden file.
-    const smoke_step = b.step("desktop-smoke", "Link examples/desktop/counter.roc with the desktop host; compare its op list with tests/desktop/smoke/counter.ops");
+    const smoke_step = b.step("dvui-smoke", "Link examples/dvui/counter.roc with the desktop host; compare its op list with tests/dvui/smoke/counter.ops");
     var smoke_last: *std.Build.Step = smoke_step;
     for ([_][]const u8{ "speed", "dev", "size" }) |opt| {
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("smoke-counter-{s}.a", .{opt}));
-        build_app.addFileArg(b.path("examples/desktop/counter.roc"));
-        for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        build_app.addFileArg(b.path("examples/dvui/counter.roc"));
+        for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
         build_app.has_side_effects = true;
         const host_mod = b.createModule(.{
-            .root_source_file = b.path("platforms/desktop/host/main.zig"),
+            .root_source_file = b.path("platforms/dvui/host/main.zig"),
             .target = target,
-            .optimize = desktop_optimize,
+            .optimize = dvui_optimize,
             .link_libc = true,
         });
         addTls(b, host_mod);
@@ -348,7 +349,7 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
         const exe = b.addExecutable(.{ .name = b.fmt("counter-smoke-{s}", .{opt}), .root_module = host_mod });
         const run = b.addSystemCommand(&.{ "sh", "-c", "timeout 60 \"$1\" --smoke > \"$3\"; c=$?; diff -u \"$2\" \"$3\" || exit 1; exit $c", "sh" });
         run.addArtifactArg(exe);
-        run.addFileArg(b.path("tests/desktop/smoke/counter.ops"));
+        run.addFileArg(b.path("tests/dvui/smoke/counter.ops"));
         _ = run.addOutputFileArg("counter.ops");
         run.has_side_effects = true;
         if (smoke_last != smoke_step) run.step.dependOn(smoke_last);
@@ -357,21 +358,21 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     smoke_step.dependOn(smoke_last);
 
     // Phase 0: a headless DVUI frame.
-    const hello_step = b.step("desktop-hello", "DVUI on its testing backend: two frames and a click (needs -Ddesktop)");
-    if (!desktop) {
-        hello_step.dependOn(&b.addFail("desktop-hello needs DVUI: pass -Ddesktop").step);
+    const hello_step = b.step("dvui-hello", "DVUI on its testing backend: two frames and a click (needs -Ddvui)");
+    if (!with_dvui) {
+        hello_step.dependOn(&b.addFail("dvui-hello needs DVUI: pass -Ddvui").step);
     } else if (b.lazyDependency("dvui", .{
         .target = target,
-        .optimize = desktop_optimize,
+        .optimize = dvui_optimize,
         .backend = .testing,
         .@"tree-sitter" = false,
         .@"tiny-file-dialogs" = false,
         .accesskit = .off,
     })) |dvui_dep| {
         const t = b.addTest(.{ .root_module = b.createModule(.{
-            .root_source_file = b.path("platforms/desktop/host/hello.zig"),
+            .root_source_file = b.path("platforms/dvui/host/hello.zig"),
             .target = target,
-            .optimize = desktop_optimize,
+            .optimize = dvui_optimize,
             .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_testing") }},
         }) });
         const run = b.addRunArtifact(t);
@@ -380,13 +381,13 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     }
 
     // Phase 6: the fiber layer. No DVUI.
-    const fiber_step = b.step("desktop-test-fiber", "Fibers, guard, canary and the generic spawn ABI: unit tests and the fiber test platform");
+    const fiber_step = b.step("dvui-test-fiber", "Fibers, guard, canary and the generic spawn ABI: unit tests and the fiber test platform");
     var last: *std.Build.Step = fiber_step; // runs one after the other (timings, memory)
     for ([_]std.builtin.OptimizeMode{ .Debug, .ReleaseSafe }) |mode| {
         const t = b.addTest(.{
             .name = b.fmt("sched-{t}", .{mode}),
             .root_module = b.createModule(.{
-                .root_source_file = b.path("platforms/desktop/host/sched.zig"),
+                .root_source_file = b.path("platforms/dvui/host/sched.zig"),
                 .target = target,
                 .optimize = mode,
                 .link_libc = true,
@@ -398,30 +399,30 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
         last = &run.step;
     }
     const sched_mod = b.createModule(.{
-        .root_source_file = b.path("platforms/desktop/host/sched.zig"),
+        .root_source_file = b.path("platforms/dvui/host/sched.zig"),
         .target = target,
-        .optimize = desktop_optimize,
+        .optimize = dvui_optimize,
         .link_libc = true,
     });
     // The app: app.roc, its platform pf/, and Big.roc (mode 3, 16 KiB frames) generated
     // by genbig.py, staged in one directory.
-    const gen_big = b.addSystemCommand(&.{ "python3", "tests/desktop/fiberpf/genbig.py", "1024" });
+    const gen_big = b.addSystemCommand(&.{ "python3", "tests/dvui/fiberpf/genbig.py", "1024" });
     const big = gen_big.addOutputFileArg("Big.roc");
     const stage = b.addWriteFiles();
-    _ = stage.addCopyFile(b.path("tests/desktop/fiberpf/app.roc"), "app.roc");
-    _ = stage.addCopyDirectory(b.path("tests/desktop/fiberpf/pf"), "pf", .{});
+    _ = stage.addCopyFile(b.path("tests/dvui/fiberpf/app.roc"), "app.roc");
+    _ = stage.addCopyDirectory(b.path("tests/dvui/fiberpf/pf"), "pf", .{});
     _ = stage.addCopyFile(big, "Big.roc");
     for ([_][]const u8{ "speed", "dev" }) |opt| {
         const build_app = b.addSystemCommand(&.{ roc, "build", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
         build_app.addFileArg(stage.getDirectory().path(b, "app.roc"));
-        build_app.addFileInput(b.path("tests/desktop/fiberpf/pf/main.roc"));
-        build_app.addFileInput(b.path("tests/desktop/fiberpf/pf/Host.roc"));
-        build_app.addFileInput(b.path("tests/desktop/fiberpf/pf/Task.roc"));
+        build_app.addFileInput(b.path("tests/dvui/fiberpf/pf/main.roc"));
+        build_app.addFileInput(b.path("tests/dvui/fiberpf/pf/Host.roc"));
+        build_app.addFileInput(b.path("tests/dvui/fiberpf/pf/Task.roc"));
         const host_mod = b.createModule(.{
-            .root_source_file = b.path("tests/desktop/fiberpf/host.zig"),
+            .root_source_file = b.path("tests/dvui/fiberpf/host.zig"),
             .target = target,
-            .optimize = desktop_optimize,
+            .optimize = dvui_optimize,
             .link_libc = true,
             .imports = &.{.{ .name = "sched", .module = sched_mod }},
         });
@@ -460,8 +461,8 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     fiber_step.dependOn(last);
 
     // Phases 12-13 (Zig side): completion queue, HTTP, transports, WebSockets, stdio. No DVUI,
-    // no Roc. Unit tests, then the wire tests against local servers (tests/desktop/net/run.sh).
-    const net_step = b.step("desktop-test-net", "Completion queue, HTTP(S), WebSockets, stdio: unit tests and wire tests against local servers");
+    // no Roc. Unit tests, then the wire tests against local servers (tests/dvui/net/run.sh).
+    const net_step = b.step("dvui-test-net", "Completion queue, HTTP(S), WebSockets, stdio: unit tests and wire tests against local servers");
     // tls-records: a path dependency (zig/tls-records), never fetched. Its unit tests run
     // here too; its wire checks are `zig build wire` in zig/tls-records.
     const tls_dep = b.dependency("tls_records", .{});
@@ -469,29 +470,29 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     const tls_unit = b.addRunArtifact(b.addTest(.{ .name = "tls-records-unit", .root_module = b.createModule(.{
         .root_source_file = tls_dep.path("src/root.zig"),
         .target = target,
-        .optimize = desktop_optimize,
+        .optimize = dvui_optimize,
     }) }));
     const net_mod = b.createModule(.{
-        .root_source_file = b.path("platforms/desktop/host/net.zig"),
+        .root_source_file = b.path("platforms/dvui/host/net.zig"),
         .target = target,
-        .optimize = desktop_optimize,
+        .optimize = dvui_optimize,
         .link_libc = true,
-        .sanitize_thread = desktop_tsan,
+        .sanitize_thread = dvui_tsan,
         .imports = &.{.{ .name = "tls_records", .module = tls_records }},
     });
     const net_unit = b.addRunArtifact(b.addTest(.{ .name = "net-unit", .root_module = net_mod }));
     net_unit.has_side_effects = true;
     const net_wire = b.addTest(.{ .name = "net-wire", .root_module = b.createModule(.{
-        .root_source_file = b.path("tests/desktop/net/net_test.zig"),
+        .root_source_file = b.path("tests/dvui/net/net_test.zig"),
         .target = target,
-        .optimize = desktop_optimize,
+        .optimize = dvui_optimize,
         .link_libc = true,
-        .sanitize_thread = desktop_tsan,
+        .sanitize_thread = dvui_tsan,
         .imports = &.{.{ .name = "net", .module = net_mod }},
     }) });
-    const net_run = b.addSystemCommand(&.{ "sh", "tests/desktop/net/run.sh" });
+    const net_run = b.addSystemCommand(&.{ "sh", "tests/dvui/net/run.sh" });
     net_run.addArtifactArg(net_wire);
-    net_run.addFileInput(b.path("tests/desktop/net/servers.py"));
+    net_run.addFileInput(b.path("tests/dvui/net/servers.py"));
     net_run.has_side_effects = true;
     net_run.stdio = .inherit;
     net_run.step.dependOn(&net_unit.step);
@@ -499,55 +500,55 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     net_step.dependOn(&net_run.step);
 
     // Phase 7: the engine fork, the retained tree, the render law, the scripted event
-    // driver. No DVUI. Zig unit tests; then each app (examples/desktop counter, todos,
-    // signup; tests/desktop/apps/lists.roc) at --opt speed and dev runs its script
-    // tests/desktop/scripts/<app>.txt (the law after every event, 0 live at the end).
+    // driver. No DVUI. Zig unit tests; then each app (examples/dvui counter, todos,
+    // signup; tests/dvui/apps/lists.roc) at --opt speed and dev runs its script
+    // tests/dvui/scripts/<app>.txt (the law after every event, 0 live at the end).
     // The host is compiled once into an object; each app is only linked (`zig cc`).
-    const engine_step = b.step("desktop-test-engine", "Engine fork, tree sink, render law, scripted events: unit tests and the app scripts at --opt speed and dev");
+    const engine_step = b.step("dvui-test-engine", "Engine fork, tree sink, render law, scripted events: unit tests and the app scripts at --opt speed and dev");
     var engine_last: *std.Build.Step = engine_step;
     // The shared engine's tests (hostlib/engine/: compile, keyed, LIS), then the tree's.
-    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/desktop/host/props.zig", "platforms/desktop/host/tree.zig", "platforms/desktop/host/style.zig", "platforms/desktop/host/css/root.zig", "platforms/desktop/host/layout.zig" }) |f| {
+    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig" }) |f| {
         const t = b.addRunArtifact(b.addTest(.{ .name = if (std.mem.startsWith(u8, f, "hostlib/")) "engine-unit-shared" else b.fmt("engine-unit-{s}", .{std.fs.path.stem(f)}), .root_module = b.createModule(.{
             .root_source_file = b.path(f),
             .target = target,
-            .optimize = desktop_optimize,
+            .optimize = dvui_optimize,
             .imports = &.{ .{ .name = "shp_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }, .{ .name = "taffy", .module = b.dependency("taffy", .{}).module("taffy") } },
         }) }));
         t.has_side_effects = true;
         if (engine_last != engine_step) t.step.dependOn(engine_last);
         engine_last = &t.step;
     }
-    const host_obj = b.addObject(.{ .name = "desktop-host", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/desktop/host/main.zig"),
+    const host_obj = b.addObject(.{ .name = "dvui-host", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
-        .optimize = desktop_optimize,
+        .optimize = dvui_optimize,
         .link_libc = true,
     }) });
     addTls(b, host_obj.root_module);
     const engine_apps = [_]struct { name: []const u8, src: []const u8 }{
-        .{ .name = "counter", .src = "examples/desktop/counter.roc" },
-        .{ .name = "todos", .src = "examples/desktop/todos.roc" },
-        .{ .name = "signup", .src = "examples/desktop/signup.roc" },
-        .{ .name = "lists", .src = "tests/desktop/apps/lists.roc" },
-        .{ .name = "gates", .src = "tests/desktop/apps/gates.roc" },
+        .{ .name = "counter", .src = "examples/dvui/counter.roc" },
+        .{ .name = "todos", .src = "examples/dvui/todos.roc" },
+        .{ .name = "signup", .src = "examples/dvui/signup.roc" },
+        .{ .name = "lists", .src = "tests/dvui/apps/lists.roc" },
+        .{ .name = "gates", .src = "tests/dvui/apps/gates.roc" },
         // Batch 3A: switch_on, Lens.case, a component module, focus_policy.
-        .{ .name = "pages", .src = "examples/desktop/pages/app.roc" },
+        .{ .name = "pages", .src = "examples/dvui/pages/app.roc" },
     };
     for ([_][]const u8{ "speed", "dev" }) |opt| {
         for (engine_apps) |app| {
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("engine-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
-            for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+            for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
             build_app.has_side_effects = true;
             build_app.step.dependOn(engine_last);
             const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
             const exe = link.addOutputFileArg(b.fmt("{s}-{s}", .{ app.name, opt }));
             link.addFileArg(host_obj.getEmittedBin());
             link.addFileArg(app_a);
-            const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-engine] $3 --opt=$4\"; timeout 60 \"$1\" --script \"$2\"", "sh" });
+            const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-engine] $3 --opt=$4\"; timeout 60 \"$1\" --script \"$2\"", "sh" });
             run.addFileArg(exe);
-            run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.name})));
+            run.addFileArg(b.path(b.fmt("tests/dvui/scripts/{s}.txt", .{app.name})));
             run.addArgs(&.{ app.name, opt });
             run.has_side_effects = true;
             run.stdio = .inherit;
@@ -557,46 +558,46 @@ fn addDesktop(b: *std.Build, roc: []const u8) void {
     engine_step.dependOn(engine_last);
 
     // Phase 8: the DVUI walk and the dispatch after it, on DVUI's testing backend (no
-    // window, no GPU). The same scripts as desktop-test-engine plus textsync.txt, now
+    // window, no GPU). The same scripts as dvui-test-engine plus textsync.txt, now
     // clicking, typing and pressing keys into real DVUI widgets; the law after every
     // step, 0 live at the end. The host (main_dvui.zig + DVUI, stb_truetype fonts) is
     // compiled once into a static library; each app is only linked (`zig cc`).
-    addDesktopTestDvui(b, roc, desktop, target, desktop_optimize);
+    addDvuiTestWalk(b, roc, with_dvui, target, dvui_optimize);
 
     // Phase 10: the scheduler in the simulation host (virtual clock, seeded order of
     // same-time completions). No DVUI. sched.zig unit tests; then each app at --opt
-    // speed and dev runs tests/desktop/sched/<app>.txt: the output must equal
+    // speed and dev runs tests/dvui/sched/<app>.txt: the output must equal
     // <app>.expected (the task trace) at seed 0, and the steps must equal it at seeds
-    // 1 to 20 (tests/desktop/sched/run.sh).
-    addDesktopTestSched(b, roc, target, desktop_optimize);
+    // 1 to 20 (tests/dvui/sched/run.sh).
+    addDvuiTestSched(b, roc, target, dvui_optimize);
 
     // Phase 12: the real host (wall clock, HTTP pool, stdio threads, completion queue)
     // against the local servers: tool-mode apps with `--run`, scripts with `real`
-    // (tests/desktop/real/run.sh).
-    addDesktopTestReal(b, roc, target, desktop_optimize);
+    // (tests/dvui/real/run.sh).
+    addDvuiTestReal(b, roc, target, dvui_optimize);
 
-    // Phase 14: the real window loop (DVUI's SDL3 backend; loop.zig). `desktop-run`
-    // builds one app (`-Dapp=examples/desktop/todos.roc`, arguments after `--`) to
-    // zig-out/desktop/<name> and runs it in a window; `desktop-test-window` runs counter,
+    // Phase 14: the real window loop (DVUI's SDL3 backend; loop.zig). `dvui-run`
+    // builds one app (`-Dapp=examples/dvui/todos.roc`, arguments after `--`) to
+    // zig-out/dvui/<name> and runs it in a window; `dvui-test-window` runs counter,
     // todos and dashboard with scripted input under X11 (and counter once on Wayland).
-    addDesktopWindow(b, roc, desktop, target, desktop_optimize);
+    addDvuiWindow(b, roc, with_dvui, target, dvui_optimize);
 
     // Phase 17 / batch 3C: release path B (a prebuilt host, so `roc build` alone makes
-    // the executable). Used by scripts/package-desktop.sh.
-    addDesktopRelease(b, desktop, target);
+    // the executable). Used by scripts/package-dvui.sh.
+    addDvuiRelease(b, with_dvui, target);
 }
 
-/// `desktop-release`: the prebuilt hosts of release path B (DESIGN.md "Batch 3C"), stripped,
-/// ReleaseSafe, compiler_rt bundled: zig-out/desktop-release/headless/libhost.a (no DVUI:
-/// tool mode, tests) and, with -Ddesktop, zig-out/desktop-release/window/{libhost.a,libSDL3.a}
-/// (the window host and the SDL3 it links). scripts/package-desktop.sh puts them with the
+/// `dvui-release`: the prebuilt hosts of release path B (DESIGN.md "Batch 3C"), stripped,
+/// ReleaseSafe, compiler_rt bundled: zig-out/dvui-release/headless/libhost.a (no DVUI:
+/// tool mode, tests) and, with -Ddvui, zig-out/dvui-release/window/{libhost.a,libSDL3.a}
+/// (the window host and the SDL3 it links). scripts/package-dvui.sh puts them with the
 /// C runtime files into the platform's targets/x64glibc/.
-fn addDesktopRelease(b: *std.Build, desktop: bool, target: std.Build.ResolvedTarget) void {
-    const step = b.step("desktop-release", "Release path B: the prebuilt desktop hosts (stripped) in zig-out/desktop-release/ (window host with -Ddesktop); scripts/package-desktop.sh bundles them");
-    const smoke_step = b.step("desktop-release-smoke", "The desktop SDK archive (release path B) unpacked in a fresh folder: roc build of examples with the prebuilt host, runs, window checks (needs -Ddesktop)");
-    if (!desktop) smoke_step.dependOn(&b.addFail("desktop-release-smoke needs the window host: pass -Ddesktop").step);
+fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarget) void {
+    const step = b.step("dvui-release", "Release path B: the prebuilt desktop hosts (stripped) in zig-out/dvui-release/ (window host with -Ddvui); scripts/package-dvui.sh bundles them");
+    const smoke_step = b.step("dvui-release-smoke", "The desktop SDK archive (release path B) unpacked in a fresh folder: roc build of examples with the prebuilt host, runs, window checks (needs -Ddvui)");
+    if (!with_dvui) smoke_step.dependOn(&b.addFail("dvui-release-smoke needs the window host: pass -Ddvui").step);
     const headless = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/desktop/host/main.zig"),
+        .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
         .optimize = .ReleaseSafe,
         .link_libc = true,
@@ -604,8 +605,8 @@ fn addDesktopRelease(b: *std.Build, desktop: bool, target: std.Build.ResolvedTar
     }) });
     headless.bundle_compiler_rt = true;
     addTls(b, headless.root_module);
-    step.dependOn(&b.addInstallFileWithDir(headless.getEmittedBin(), .{ .custom = "desktop-release/headless" }, "libhost.a").step);
-    if (!desktop) return;
+    step.dependOn(&b.addInstallFileWithDir(headless.getEmittedBin(), .{ .custom = "dvui-release/headless" }, "libhost.a").step);
+    if (!with_dvui) return;
     const dvui_dep = b.lazyDependency("dvui", .{
         .target = target,
         .optimize = std.builtin.OptimizeMode.ReleaseSafe,
@@ -616,7 +617,7 @@ fn addDesktopRelease(b: *std.Build, desktop: bool, target: std.Build.ResolvedTar
         .accesskit = @as(enum { static, off }, if (accessKitOn(b)) .static else .off),
     }) orelse return;
     const window = b.addLibrary(.{ .linkage = .static, .name = "host-window", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/desktop/host/main_dvui.zig"),
+        .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
         .target = target,
         .optimize = .ReleaseSafe,
         .link_libc = true,
@@ -631,13 +632,13 @@ fn addDesktopRelease(b: *std.Build, desktop: bool, target: std.Build.ResolvedTar
         else => {},
     };
     const sdl = sdl_lib orelse @panic("DVUI's sdl3 module links no SDL3 library");
-    step.dependOn(&b.addInstallFileWithDir(window.getEmittedBin(), .{ .custom = "desktop-release/window" }, "libhost.a").step);
-    step.dependOn(&b.addInstallFileWithDir(sdl.getEmittedBin(), .{ .custom = "desktop-release/window" }, "libSDL3.a").step);
-    // AccessKit's static library (package-desktop.sh strips it and adds Zig's libunwind).
-    if (accessKitLib(dvui_dep, accessKitOn(b))) |ak| step.dependOn(&b.addInstallFileWithDir(ak, .{ .custom = "desktop-release/window" }, "libaccesskit.a").step);
+    step.dependOn(&b.addInstallFileWithDir(window.getEmittedBin(), .{ .custom = "dvui-release/window" }, "libhost.a").step);
+    step.dependOn(&b.addInstallFileWithDir(sdl.getEmittedBin(), .{ .custom = "dvui-release/window" }, "libSDL3.a").step);
+    // AccessKit's static library (package-dvui.sh strips it and adds Zig's libunwind).
+    if (accessKitLib(dvui_dep, accessKitOn(b))) |ak| step.dependOn(&b.addInstallFileWithDir(ak, .{ .custom = "dvui-release/window" }, "libaccesskit.a").step);
     // The phase 17 exit test: the SDK archive, unpacked elsewhere, builds and runs its
-    // examples with `roc build` alone (scripts/package-desktop.sh smoke).
-    const smoke = b.addSystemCommand(&.{ "scripts/package-desktop.sh", "smoke" });
+    // examples with `roc build` alone (scripts/package-dvui.sh smoke).
+    const smoke = b.addSystemCommand(&.{ "scripts/package-dvui.sh", "smoke" });
     smoke.setEnvironmentVariable("SKIP_BUILD", "1");
     smoke.has_side_effects = true;
     smoke.stdio = .inherit;
@@ -657,10 +658,10 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
 }
 
-fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("desktop-test-real", "The real host: HTTP, stdio, completion queue, Ctx reply effects, exit; apps at --opt speed against local servers (python3, openssl)");
-    const host_obj = b.addObject(.{ .name = "desktop-host-real", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/desktop/host/main.zig"),
+fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const step = b.step("dvui-test-real", "The real host: HTTP, stdio, completion queue, Ctx reply effects, exit; apps at --opt speed against local servers (python3, openssl)");
+    const host_obj = b.addObject(.{ .name = "dvui-host-real", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -668,29 +669,29 @@ fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.Resolved
     addTls(b, host_obj.root_module);
     // The order run.sh takes them in.
     const apps = [_]struct { name: []const u8, src: []const u8 }{
-        .{ .name = "stdio", .src = "examples/desktop/stdio.roc" },
-        .{ .name = "lines", .src = "examples/desktop/lines.roc" },
-        .{ .name = "dashboard", .src = "examples/desktop/dashboard.roc" },
-        .{ .name = "search", .src = "examples/desktop/search.roc" },
-        .{ .name = "uploads", .src = "examples/desktop/uploads.roc" },
-        .{ .name = "checks", .src = "examples/desktop/checks.roc" },
-        .{ .name = "signup", .src = "examples/desktop/signup.roc" },
-        .{ .name = "tool", .src = "tests/desktop/apps/tool.roc" },
+        .{ .name = "stdio", .src = "examples/dvui/stdio.roc" },
+        .{ .name = "lines", .src = "examples/dvui/lines.roc" },
+        .{ .name = "dashboard", .src = "examples/dvui/dashboard.roc" },
+        .{ .name = "search", .src = "examples/dvui/search.roc" },
+        .{ .name = "uploads", .src = "examples/dvui/uploads.roc" },
+        .{ .name = "checks", .src = "examples/dvui/checks.roc" },
+        .{ .name = "signup", .src = "examples/dvui/signup.roc" },
+        .{ .name = "tool", .src = "tests/dvui/apps/tool.roc" },
         // Phase 13: WebSockets (ws:// and wss://) against servers.py's scripted peers.
-        .{ .name = "chat", .src = "examples/desktop/chat.roc" },
-        .{ .name = "ticker", .src = "examples/desktop/ticker.roc" },
-        .{ .name = "wsprobe", .src = "tests/desktop/apps/wsprobe.roc" },
+        .{ .name = "chat", .src = "examples/dvui/chat.roc" },
+        .{ .name = "ticker", .src = "examples/dvui/ticker.roc" },
+        .{ .name = "wsprobe", .src = "tests/dvui/apps/wsprobe.roc" },
         // Batch 3C: files, processes, timers, desktop, Io.restrict, max_bytes.
-        .{ .name = "fsprobe", .src = "tests/desktop/apps/fsprobe.roc" },
-        .{ .name = "pureloop", .src = "tests/desktop/apps/pureloop.roc" },
+        .{ .name = "fsprobe", .src = "tests/dvui/apps/fsprobe.roc" },
+        .{ .name = "pureloop", .src = "tests/dvui/apps/pureloop.roc" },
     };
-    const run = b.addSystemCommand(&.{ "sh", "tests/desktop/real/run.sh" });
+    const run = b.addSystemCommand(&.{ "sh", "tests/dvui/real/run.sh" });
     var last: *std.Build.Step = &host_obj.step;
     for (apps) |app| {
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("real-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(app.src));
-        for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
         build_app.has_side_effects = true;
         // One Roc build at a time (memory).
         build_app.step.dependOn(last);
@@ -701,45 +702,45 @@ fn addDesktopTestReal(b: *std.Build, roc: []const u8, target: std.Build.Resolved
         link.addFileArg(app_a);
     }
     for ([_][]const u8{ "run.sh", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "dashboard.txt", "search.txt", "uploads.txt", "checks.txt", "signup.txt", "ws_routes.json", "chat.txt", "ticker.txt", "wsprobe.expected", "fsprobe.expected" }) |f|
-        run.addFileInput(b.path(b.fmt("tests/desktop/real/{s}", .{f})));
-    run.addFileInput(b.path("tests/desktop/net/servers.py"));
+        run.addFileInput(b.path(b.fmt("tests/dvui/real/{s}", .{f})));
+    run.addFileInput(b.path("tests/dvui/net/servers.py"));
     run.has_side_effects = true;
     run.stdio = .inherit;
     step.dependOn(&run.step);
 }
 
-fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("desktop-test-sched", "Scheduler I and II in the simulation host: sched.zig unit tests and the task scripts with golden traces at --opt speed and dev, seeds 0 to 20");
+fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const step = b.step("dvui-test-sched", "Scheduler I and II in the simulation host: sched.zig unit tests and the task scripts with golden traces at --opt speed and dev, seeds 0 to 20");
     const unit = b.addRunArtifact(b.addTest(.{ .name = "sched-unit", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/desktop/host/sched.zig"),
+        .root_source_file = b.path("platforms/dvui/host/sched.zig"),
         .target = target,
         .optimize = optimize,
     }) }));
     unit.has_side_effects = true;
-    const host_obj = b.addObject(.{ .name = "desktop-host-sched", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/desktop/host/main.zig"),
+    const host_obj = b.addObject(.{ .name = "dvui-host-sched", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
     }) });
     addTls(b, host_obj.root_module);
     const apps = [_]struct { name: []const u8, src: []const u8 }{
-        .{ .name = "rules", .src = "tests/desktop/apps/rules.roc" },
-        .{ .name = "search", .src = "examples/desktop/search.roc" },
-        .{ .name = "lists", .src = "tests/desktop/apps/lists.roc" },
-        .{ .name = "signup", .src = "examples/desktop/signup.roc" },
+        .{ .name = "rules", .src = "tests/dvui/apps/rules.roc" },
+        .{ .name = "search", .src = "examples/dvui/search.roc" },
+        .{ .name = "lists", .src = "tests/dvui/apps/lists.roc" },
+        .{ .name = "signup", .src = "examples/dvui/signup.roc" },
         // Phase 11: scopes, spawn/await, all!/race!/timeout!, crashes, the watchdog.
-        .{ .name = "scopes", .src = "tests/desktop/apps/scopes.roc" },
-        .{ .name = "crash", .src = "tests/desktop/apps/scopes.roc" },
-        .{ .name = "mirrors", .src = "examples/desktop/mirrors.roc" },
-        .{ .name = "dashboard", .src = "examples/desktop/dashboard.roc" },
-        .{ .name = "uploads", .src = "examples/desktop/uploads.roc" },
-        .{ .name = "checks", .src = "examples/desktop/checks.roc" },
+        .{ .name = "scopes", .src = "tests/dvui/apps/scopes.roc" },
+        .{ .name = "crash", .src = "tests/dvui/apps/scopes.roc" },
+        .{ .name = "mirrors", .src = "examples/dvui/mirrors.roc" },
+        .{ .name = "dashboard", .src = "examples/dvui/dashboard.roc" },
+        .{ .name = "uploads", .src = "examples/dvui/uploads.roc" },
+        .{ .name = "checks", .src = "examples/dvui/checks.roc" },
         // Phase 13: WebSockets against the scripted peer.
-        .{ .name = "chat", .src = "examples/desktop/chat.roc" },
-        .{ .name = "ticker", .src = "examples/desktop/ticker.roc" },
+        .{ .name = "chat", .src = "examples/dvui/chat.roc" },
+        .{ .name = "ticker", .src = "examples/dvui/ticker.roc" },
         // Batch 3C: files, a chooser, a child, the clipboard, a watch, timers (simulated).
-        .{ .name = "notes", .src = "examples/desktop/notes.roc" },
+        .{ .name = "notes", .src = "examples/dvui/notes.roc" },
     };
     var last: *std.Build.Step = &unit.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {
@@ -747,31 +748,31 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("sched-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
-            for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+            for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
             build_app.has_side_effects = true;
             build_app.step.dependOn(last);
             const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
             const exe = link.addOutputFileArg(b.fmt("{s}-{s}", .{ app.name, opt }));
             link.addFileArg(host_obj.getEmittedBin());
             link.addFileArg(app_a);
-            const run = b.addSystemCommand(&.{ "sh", "tests/desktop/sched/run.sh" });
+            const run = b.addSystemCommand(&.{ "sh", "tests/dvui/sched/run.sh" });
             run.addFileArg(exe);
-            run.addFileArg(b.path(b.fmt("tests/desktop/sched/{s}.txt", .{app.name})));
-            run.addFileArg(b.path(b.fmt("tests/desktop/sched/{s}.expected", .{app.name})));
+            run.addFileArg(b.path(b.fmt("tests/dvui/sched/{s}.txt", .{app.name})));
+            run.addFileArg(b.path(b.fmt("tests/dvui/sched/{s}.expected", .{app.name})));
             run.addArgs(&.{ app.name, opt });
-            run.addFileInput(b.path("tests/desktop/sched/run.sh"));
+            run.addFileInput(b.path("tests/dvui/sched/run.sh"));
             run.has_side_effects = true;
             run.stdio = .inherit;
             last = &run.step;
             // The app-facing runner (`--shp-test`, improve-C T1) on the search example:
             // seeds, golden, JSON report, a routed real-mode test, failing scripts.
             if (std.mem.eql(u8, app.name, "search") and std.mem.eql(u8, opt, "speed")) {
-                const shp = b.addSystemCommand(&.{ "sh", "tests/desktop/shptest/run.sh" });
+                const shp = b.addSystemCommand(&.{ "sh", "tests/dvui/shptest/run.sh" });
                 shp.addFileArg(exe);
                 for ([_][]const u8{ "run.sh", "ambiguous.txt", "miss.txt", "misstext.txt", "model.txt", "window.txt", "route.txt" }) |f|
-                    shp.addFileInput(b.path(b.fmt("tests/desktop/shptest/{s}", .{f})));
-                shp.addFileInput(b.path("examples/desktop/search.test.txt"));
-                shp.addFileInput(b.path("examples/desktop/search.test.expected"));
+                    shp.addFileInput(b.path(b.fmt("tests/dvui/shptest/{s}", .{f})));
+                shp.addFileInput(b.path("examples/dvui/search.test.txt"));
+                shp.addFileInput(b.path("examples/dvui/search.test.expected"));
                 shp.has_side_effects = true;
                 shp.stdio = .inherit;
                 shp.step.dependOn(last);
@@ -780,18 +781,18 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
         }
     }
     // The cookbook's "Testing a task" (docs/gpu/followups.md 9): its two blocks equal
-    // examples/desktop/lookup.{roc,test.txt}, and the script passes at seeds 0 to 20.
+    // examples/dvui/lookup.{roc,test.txt}, and the script passes at seeds 0 to 20.
     {
         const same = b.addSystemCommand(&.{ "python3", "-I", "scripts/cookbook-files.py", "check" });
-        same.addFileInput(b.path("docs/desktop/COOKBOOK.md"));
-        same.addFileInput(b.path("examples/desktop/lookup.roc"));
-        same.addFileInput(b.path("examples/desktop/lookup.test.txt"));
+        same.addFileInput(b.path("docs/dvui/COOKBOOK.md"));
+        same.addFileInput(b.path("examples/dvui/lookup.roc"));
+        same.addFileInput(b.path("examples/dvui/lookup.test.txt"));
         same.has_side_effects = true;
         same.step.dependOn(last);
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", "sched-lookup-speed.a");
-        build_app.addFileArg(b.path("examples/desktop/lookup.roc"));
-        for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        build_app.addFileArg(b.path("examples/dvui/lookup.roc"));
+        for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
         build_app.has_side_effects = true;
         build_app.step.dependOn(&same.step);
         const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
@@ -800,8 +801,8 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
         link.addFileArg(app_a);
         const run = b.addSystemCommand(&.{ "timeout", "300" });
         run.addFileArg(exe);
-        run.addArgs(&.{ "--shp-test", "examples/desktop/lookup.test.txt", "--shp-seeds", "0..20", "--shp-timeout", "60" });
-        run.addFileInput(b.path("examples/desktop/lookup.test.txt"));
+        run.addArgs(&.{ "--shp-test", "examples/dvui/lookup.test.txt", "--shp-seeds", "0..20", "--shp-timeout", "60" });
+        run.addFileInput(b.path("examples/dvui/lookup.test.txt"));
         run.has_side_effects = true;
         run.stdio = .inherit;
         last = &run.step;
@@ -809,10 +810,10 @@ fn addDesktopTestSched(b: *std.Build, roc: []const u8, target: std.Build.Resolve
     step.dependOn(last);
 }
 
-fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("desktop-test-dvui", "DVUI walk and dispatch on the testing backend: the app scripts at --opt speed and dev (needs -Ddesktop)");
-    if (!desktop) {
-        step.dependOn(&b.addFail("desktop-test-dvui needs DVUI: pass -Ddesktop").step);
+fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const step = b.step("dvui-test-walk", "DVUI walk and dispatch on the testing backend: the app scripts at --opt speed and dev (needs -Ddvui)");
+    if (!with_dvui) {
+        step.dependOn(&b.addFail("dvui-test-walk needs DVUI: pass -Ddvui").step);
         return;
     }
     const dvui_dep = b.lazyDependency("dvui", .{
@@ -824,8 +825,8 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
         .@"tiny-file-dialogs" = false,
         .accesskit = .off,
     }) orelse return;
-    const host_lib = b.addLibrary(.{ .linkage = .static, .name = "desktop-host-dvui", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/desktop/host/main_dvui.zig"),
+    const host_lib = b.addLibrary(.{ .linkage = .static, .name = "dvui-host-walk", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -835,44 +836,44 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
     const apps = [_]struct { name: []const u8, src: []const u8, script: ?[]const u8 = null, env: []const u8 = "" }{
         // CSS M1 (docs/gpu/styling-css.md): todos' look as goldens; the same goldens from
         // the CSS-styled variant and from typed props forced through the full cascade.
-        .{ .name = "todos-look", .src = "examples/desktop/todos.roc", .script = "todos-look" },
-        .{ .name = "todos-css", .src = "tests/desktop/apps/todos_css.roc", .script = "todos-look" },
-        .{ .name = "todos-full", .src = "examples/desktop/todos.roc", .script = "todos-look", .env = "SHP_CSS_FULL=1" },
-        .{ .name = "css", .src = "tests/desktop/apps/css.roc" },
-        // CSS M2: Tailwind v4 through the general CSS path (examples/desktop/tailwind/).
-        .{ .name = "todos-tw", .src = "examples/desktop/tailwind/todos.roc" },
-        .{ .name = "tailwind", .src = "tests/desktop/tailwind/kitchen.roc" },
+        .{ .name = "todos-look", .src = "examples/dvui/todos.roc", .script = "todos-look" },
+        .{ .name = "todos-css", .src = "tests/dvui/apps/todos_css.roc", .script = "todos-look" },
+        .{ .name = "todos-full", .src = "examples/dvui/todos.roc", .script = "todos-look", .env = "SHP_CSS_FULL=1" },
+        .{ .name = "css", .src = "tests/dvui/apps/css.roc" },
+        // CSS M2: Tailwind v4 through the general CSS path (examples/dvui/tailwind/).
+        .{ .name = "todos-tw", .src = "examples/dvui/tailwind/todos.roc" },
+        .{ .name = "tailwind", .src = "tests/dvui/tailwind/kitchen.roc" },
         // Batch 3B: model styles, grid columns, table, canvas, plot, drops, a11y,
         // reorder, suggestions, toasts, scheme, Tab through a culled list.
-        .{ .name = "extras", .src = "tests/desktop/apps/extras.roc" },
-        .{ .name = "counter", .src = "examples/desktop/counter.roc" },
-        .{ .name = "todos", .src = "examples/desktop/todos.roc" },
-        .{ .name = "signup", .src = "examples/desktop/signup.roc" },
-        .{ .name = "lists", .src = "tests/desktop/apps/lists.roc" },
-        .{ .name = "gates", .src = "tests/desktop/apps/gates.roc" },
-        .{ .name = "pages", .src = "examples/desktop/pages/app.roc" },
-        .{ .name = "textsync", .src = "tests/desktop/apps/textsync.roc" },
-        // Phase 9: props, layout and styling; rect and style goldens in tests/desktop/goldens/.
-        .{ .name = "layout", .src = "tests/desktop/apps/layout.roc" },
+        .{ .name = "extras", .src = "tests/dvui/apps/extras.roc" },
+        .{ .name = "counter", .src = "examples/dvui/counter.roc" },
+        .{ .name = "todos", .src = "examples/dvui/todos.roc" },
+        .{ .name = "signup", .src = "examples/dvui/signup.roc" },
+        .{ .name = "lists", .src = "tests/dvui/apps/lists.roc" },
+        .{ .name = "gates", .src = "tests/dvui/apps/gates.roc" },
+        .{ .name = "pages", .src = "examples/dvui/pages/app.roc" },
+        .{ .name = "textsync", .src = "tests/dvui/apps/textsync.roc" },
+        // Phase 9: props, layout and styling; rect and style goldens in tests/dvui/goldens/.
+        .{ .name = "layout", .src = "tests/dvui/apps/layout.roc" },
         // The Dvui rework: status styles, the `disabled:` state, the "" reset; style goldens.
-        .{ .name = "styled", .src = "tests/desktop/apps/styled.roc" },
+        .{ .name = "styled", .src = "tests/dvui/apps/styled.roc" },
         // Batch 2B: windows (the child walked in place), theme_auto, fonts, text_align.
-        .{ .name = "windows", .src = "tests/desktop/apps/windows.roc" },
+        .{ .name = "windows", .src = "tests/dvui/apps/windows.roc" },
         // Batch 2A: overlays and panes, controls (rich text, radio, select, slider drags,
         // keys, focus, IME), culling of a 100k-row list.
-        .{ .name = "overlays", .src = "tests/desktop/apps/overlays.roc" },
-        .{ .name = "controls", .src = "tests/desktop/apps/controls.roc" },
-        .{ .name = "cull", .src = "tests/desktop/apps/cull.roc" },
+        .{ .name = "overlays", .src = "tests/dvui/apps/overlays.roc" },
+        .{ .name = "controls", .src = "tests/dvui/apps/controls.roc" },
+        .{ .name = "cull", .src = "tests/dvui/apps/cull.roc" },
         // CSS M3: the Taffy layout (flex, grid, absolute, percent, text wrap, 10k culled rows).
-        .{ .name = "flexgrid", .src = "tests/desktop/apps/flexgrid.roc" },
+        .{ .name = "flexgrid", .src = "tests/dvui/apps/flexgrid.roc" },
         // Widgets 3: window subscriptions, transitions, tree view, pickers, range, toggle,
         // flow justify, table columns.
-        .{ .name = "widgets3", .src = "tests/desktop/apps/widgets3.roc" },
+        .{ .name = "widgets3", .src = "tests/dvui/apps/widgets3.roc" },
     };
     // `-Ddvui-only=NAME`: only that app (a quick run while working on it). The host
-    // library is installed (zig-out/desktop-dvui/) for linking an app by hand.
-    const only = b.option([]const u8, "dvui-only", "desktop-test-dvui: run only this app's script (e.g. widgets3)");
-    if (only != null) step.dependOn(&b.addInstallFileWithDir(host_lib.getEmittedBin(), .{ .custom = "desktop-dvui" }, "libdesktop-host-dvui.a").step);
+    // library is installed (zig-out/dvui-walk/) for linking an app by hand.
+    const only = b.option([]const u8, "dvui-only", "dvui-test-walk: run only this app's script (e.g. widgets3)");
+    if (only != null) step.dependOn(&b.addInstallFileWithDir(host_lib.getEmittedBin(), .{ .custom = "dvui-walk" }, "libdvui-host-walk.a").step);
     var last: *std.Build.Step = &host_lib.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {
         for (apps) |app| {
@@ -880,7 +881,7 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
             const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("dvui-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(app.src));
-            for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+            for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
             build_app.has_side_effects = true;
             build_app.step.dependOn(last);
             const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
@@ -888,9 +889,9 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
             link.addFileArg(host_lib.getEmittedBin());
             link.addFileArg(app_a);
             link.addArg("-lm");
-            const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-dvui] $3 --opt=$4 $5\"; env $5 timeout 120 \"$1\" --script \"$2\"", "sh" });
+            const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] $3 --opt=$4 $5\"; env $5 timeout 120 \"$1\" --script \"$2\"", "sh" });
             run.addFileArg(exe);
-            run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.script orelse app.name})));
+            run.addFileArg(b.path(b.fmt("tests/dvui/scripts/{s}.txt", .{app.script orelse app.name})));
             run.addArgs(&.{ app.name, opt, if (app.env.len > 0) app.env else "SHP_NONE=" });
             // layout.roc and windows.roc embed DVUI's Hack fonts (zig-pkg/, fetched with DVUI).
             const fonts = std.mem.eql(u8, app.name, "layout") or std.mem.eql(u8, app.name, "windows");
@@ -898,10 +899,10 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
             run.stdio = .inherit;
             last = &run.step;
             // The script again with the deprecated DVUI layout (SHP_LAYOUT=dvui; its .rects
-            // goldens are under tests/desktop/goldens/dvui/), for the deprecation period.
-            const dvui_run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-dvui] $3 --opt=$4 $5 SHP_LAYOUT=dvui\"; env $5 SHP_LAYOUT=dvui timeout 120 \"$1\" --script \"$2\"", "sh" });
+            // goldens are under tests/dvui/goldens/dvui/), for the deprecation period.
+            const dvui_run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] $3 --opt=$4 $5 SHP_LAYOUT=dvui\"; env $5 SHP_LAYOUT=dvui timeout 120 \"$1\" --script \"$2\"", "sh" });
             dvui_run.addFileArg(exe);
-            dvui_run.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.script orelse app.name})));
+            dvui_run.addFileArg(b.path(b.fmt("tests/dvui/scripts/{s}.txt", .{app.script orelse app.name})));
             dvui_run.addArgs(&.{ app.name, opt, if (app.env.len > 0) app.env else "SHP_NONE=" });
             dvui_run.has_side_effects = true;
             dvui_run.stdio = .inherit;
@@ -909,9 +910,9 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
             last = &dvui_run.step;
             // Batch 2B: HiDPI. The goldens again at 2x physical pixels (rects in logical px).
             if (fonts and std.mem.eql(u8, opt, "speed")) {
-                const hi = b.addSystemCommand(&.{ "sh", "-c", "echo \"[desktop-test-dvui] $3 --opt=$4 SHP_SCALE=2\"; SHP_SCALE=2 timeout 120 \"$1\" --script \"$2\"", "sh" });
+                const hi = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] $3 --opt=$4 SHP_SCALE=2\"; SHP_SCALE=2 timeout 120 \"$1\" --script \"$2\"", "sh" });
                 hi.addFileArg(exe);
-                hi.addFileArg(b.path(b.fmt("tests/desktop/scripts/{s}.txt", .{app.name})));
+                hi.addFileArg(b.path(b.fmt("tests/dvui/scripts/{s}.txt", .{app.name})));
                 hi.addArgs(&.{ app.name, opt });
                 hi.has_side_effects = true;
                 hi.stdio = .inherit;
@@ -925,23 +926,23 @@ fn addDesktopTestDvui(b: *std.Build, roc: []const u8, desktop: bool, target: std
 /// The window host: `main_dvui.zig` on DVUI's SDL3 backend, compiled once into a static
 /// library (stb_truetype fonts, as the testing build: all of DVUI's C code is inside it);
 /// SDL3 (built from source by DVUI's dependency) is linked as its own static library.
-fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const run_step = b.step("desktop-run", "Build one desktop app with the window host and run it in a window: -Dapp=examples/desktop/todos.roc [-- args] (needs -Ddesktop)");
-    const test_step = b.step("desktop-test-window", "The real window loop: counter, todos and dashboard with scripted input under X11, counter on Wayland; dispatch logs, law, idle CPU, screenshots in .tmp/screens (needs -Ddesktop and a display)");
-    const app_opt = b.option([]const u8, "app", "desktop-run, desktop-test: the app's .roc file (default examples/desktop/counter.roc)") orelse "examples/desktop/counter.roc";
-    // desktop-test (improve-C T1, docs/desktop/TESTING.md): an app author's test run.
+fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const run_step = b.step("dvui-run", "Build one desktop app with the window host and run it in a window: -Dapp=examples/dvui/todos.roc [-- args] (needs -Ddvui)");
+    const test_step = b.step("dvui-test-window", "The real window loop: counter, todos and dashboard with scripted input under X11, counter on Wayland; dispatch logs, law, idle CPU, screenshots in .tmp/screens (needs -Ddvui and a display)");
+    const app_opt = b.option([]const u8, "app", "dvui-run, dvui-test: the app's .roc file (default examples/dvui/counter.roc)") orelse "examples/dvui/counter.roc";
+    // dvui-test (improve-C T1, docs/dvui/TESTING.md): an app author's test run.
     // `-Dapp=<app.roc> -Dscript=<file> [-- more --shp-* flags]`: the app is built and
-    // installed to zig-out/desktop/<name>, then `<name> --shp-test <file>` runs. With
-    // -Ddesktop the window host (window scripts run in a window), else the headless host.
-    const dtest_step = b.step("desktop-test", "Build -Dapp and run its test script -Dscript with --shp-test (extra flags after --); the window host with -Ddesktop, else headless");
-    const script_opt = b.option([]const u8, "script", "desktop-test: the test script for --shp-test");
+    // installed to zig-out/dvui/<name>, then `<name> --shp-test <file>` runs. With
+    // -Ddvui the window host (window scripts run in a window), else the headless host.
+    const dtest_step = b.step("dvui-test", "Build -Dapp and run its test script -Dscript with --shp-test (extra flags after --); the window host with -Ddvui, else headless");
+    const script_opt = b.option([]const u8, "script", "dvui-test: the test script for --shp-test");
     const addTestRun = struct {
         fn f(bb: *std.Build, s: *std.Build.Step, exe: std.Build.LazyPath, name: []const u8, script: ?[]const u8) void {
             const sc = script orelse {
-                s.dependOn(&bb.addFail("desktop-test needs -Dscript=<file> (and -Dapp=<app.roc>)").step);
+                s.dependOn(&bb.addFail("dvui-test needs -Dscript=<file> (and -Dapp=<app.roc>)").step);
                 return;
             };
-            const install = bb.addInstallFileWithDir(exe, .{ .custom = "desktop" }, name);
+            const install = bb.addInstallFileWithDir(exe, .{ .custom = "dvui" }, name);
             const run = bb.addSystemCommand(&.{"env"});
             run.addFileArg(exe);
             run.addArg("--shp-test");
@@ -953,12 +954,12 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
             s.dependOn(&run.step);
         }
     }.f;
-    if (!desktop) {
-        run_step.dependOn(&b.addFail("desktop-run needs DVUI: pass -Ddesktop").step);
-        test_step.dependOn(&b.addFail("desktop-test-window needs DVUI: pass -Ddesktop").step);
-        // desktop-test without DVUI: the headless host (main.zig), linked with the app.
-        const host_obj = b.addObject(.{ .name = "desktop-host-test", .root_module = b.createModule(.{
-            .root_source_file = b.path("platforms/desktop/host/main.zig"),
+    if (!with_dvui) {
+        run_step.dependOn(&b.addFail("dvui-run needs DVUI: pass -Ddvui").step);
+        test_step.dependOn(&b.addFail("dvui-test-window needs DVUI: pass -Ddvui").step);
+        // dvui-test without DVUI: the headless host (main.zig), linked with the app.
+        const host_obj = b.addObject(.{ .name = "dvui-host-test", .root_module = b.createModule(.{
+            .root_source_file = b.path("platforms/dvui/host/main.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = true,
@@ -968,7 +969,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("test-{s}.a", .{name}));
         build_app.addFileArg(b.path(app_opt));
-        for (desktop_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/desktop/{s}", .{f})));
+        for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
         build_app.has_side_effects = true;
         build_app.step.dependOn(&host_obj.step);
         const cc = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
@@ -980,7 +981,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
     }
     // Batch 2B: stb_truetype by default (the goldens' font engine, smaller); FreeType
     // with -Dfreetype for a comparison (docs/gpu/DESIGN.md, "Batch 2B").
-    const freetype = b.option(bool, "freetype", "desktop-run, desktop-test-window: FreeType fonts in the window host (default stb_truetype)") orelse false;
+    const freetype = b.option(bool, "freetype", "dvui-run, dvui-test-window: FreeType fonts in the window host (default stb_truetype)") orelse false;
     const accesskit = accessKitOn(b);
     const dvui_dep = b.lazyDependency("dvui", .{
         .target = target,
@@ -991,8 +992,8 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         .@"tiny-file-dialogs" = false,
         .accesskit = @as(enum { static, off }, if (accesskit) .static else .off),
     }) orelse return;
-    const host_lib = b.addLibrary(.{ .linkage = .static, .name = "desktop-host-window", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/desktop/host/main_dvui.zig"),
+    const host_lib = b.addLibrary(.{ .linkage = .static, .name = "dvui-host-window", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -1020,7 +1021,7 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
             const build_app = bb.addSystemCommand(&.{ r, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", bb.fmt("{s}-{s}.a", .{ tag, a.name }));
             build_app.addFileArg(bb.path(a.src));
-            for (desktop_platform_files) |f| build_app.addFileInput(bb.path(bb.fmt("platforms/desktop/{s}", .{f})));
+            for (dvui_platform_files) |f| build_app.addFileInput(bb.path(bb.fmt("platforms/dvui/{s}", .{f})));
             build_app.has_side_effects = true;
             // One Roc build at a time (memory), after the host library.
             build_app.step.dependOn(after orelse &lib.step);
@@ -1040,12 +1041,12 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         }
     };
 
-    // desktop-run: one app, installed, then run (arguments after `--`).
+    // dvui-run: one app, installed, then run (arguments after `--`).
     {
         const name = std.fs.path.stem(app_opt);
         const l = link.app(b, roc, "run", .{ .name = name, .src = app_opt }, host_lib, sdl, ft_lib, ak_lib, null);
         addTestRun(b, dtest_step, l.exe, name, script_opt);
-        const install = b.addInstallFileWithDir(l.exe, .{ .custom = "desktop" }, name);
+        const install = b.addInstallFileWithDir(l.exe, .{ .custom = "dvui" }, name);
         const run = b.addSystemCommand(&.{"env"});
         run.addFileArg(l.exe);
         run.step.dependOn(&install.step);
@@ -1055,22 +1056,22 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         run_step.dependOn(&run.step);
     }
 
-    // desktop-test-window: tests/desktop/window/run.sh with the linked apps.
+    // dvui-test-window: tests/dvui/window/run.sh with the linked apps.
     const apps = [_]App{
-        .{ .name = "counter", .src = "examples/desktop/counter.roc" },
-        .{ .name = "todos", .src = "examples/desktop/todos.roc" },
-        .{ .name = "dashboard", .src = "examples/desktop/dashboard.roc" },
+        .{ .name = "counter", .src = "examples/dvui/counter.roc" },
+        .{ .name = "todos", .src = "examples/dvui/todos.roc" },
+        .{ .name = "dashboard", .src = "examples/dvui/dashboard.roc" },
         // Batch 2B: a child OS window, theme_auto, fonts (embedded assets).
-        .{ .name = "windows", .src = "tests/desktop/apps/windows.roc" },
+        .{ .name = "windows", .src = "tests/dvui/apps/windows.roc" },
         // Batch 3B: pick, slide, drag, drop through the window driver; the Panes and Data tabs.
-        .{ .name = "widgets", .src = "examples/desktop/widgets.roc" },
+        .{ .name = "widgets", .src = "examples/dvui/widgets.roc" },
         // CSS M1: the todos styled with a stylesheet and inline CSS.
-        .{ .name = "todos-css", .src = "tests/desktop/apps/todos_css.roc" },
+        .{ .name = "todos-css", .src = "tests/dvui/apps/todos_css.roc" },
         // CSS M2: the todos styled with Tailwind classes (run.sh's 7th argument).
-        .{ .name = "todos-tw", .src = "examples/desktop/tailwind/todos.roc" },
+        .{ .name = "todos-tw", .src = "examples/dvui/tailwind/todos.roc" },
     };
     // run.sh twice, the second time with the deprecated DVUI layout (SHP_LAYOUT=dvui).
-    const runs = [2]*std.Build.Step.Run{ b.addSystemCommand(&.{ "sh", "tests/desktop/window/run.sh" }), b.addSystemCommand(&.{ "env", "SHP_LAYOUT=dvui", "sh", "tests/desktop/window/run.sh" }) };
+    const runs = [2]*std.Build.Step.Run{ b.addSystemCommand(&.{ "sh", "tests/dvui/window/run.sh" }), b.addSystemCommand(&.{ "env", "SHP_LAYOUT=dvui", "sh", "tests/dvui/window/run.sh" }) };
     runs[1].step.dependOn(&runs[0].step);
     var last: ?*std.Build.Step = null;
     for (apps) |a| {
@@ -1078,13 +1079,13 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
         last = l.build;
         for (runs) |run| run.addFileArg(l.exe);
     }
-    // Accessibility: tests/desktop/apps/a11y.roc read back over AT-SPI (with AccessKit only).
+    // Accessibility: tests/dvui/apps/a11y.roc read back over AT-SPI (with AccessKit only).
     if (ak_lib != null) {
-        const l = link.app(b, roc, "window", .{ .name = "a11y", .src = "tests/desktop/apps/a11y.roc" }, host_lib, sdl, ft_lib, ak_lib, last);
+        const l = link.app(b, roc, "window", .{ .name = "a11y", .src = "tests/dvui/apps/a11y.roc" }, host_lib, sdl, ft_lib, ak_lib, last);
         last = l.build;
         for (runs) |run| {
             run.addFileArg(l.exe);
-            run.addFileInput(b.path("tests/desktop/a11y/atspi.py"));
+            run.addFileInput(b.path("tests/dvui/a11y/atspi.py"));
         }
     }
     for (runs) |run| addWindowInputs(b, run);
@@ -1093,11 +1094,11 @@ fn addDesktopWindow(b: *std.Build, roc: []const u8, desktop: bool, target: std.B
 
 fn addWindowInputs(b: *std.Build, run: *std.Build.Step.Run) void {
     for ([_][]const u8{ "run.sh", "counter.txt", "todos.txt", "dashboard.txt", "counter-wayland.txt", "counter.dispatch", "todos.dispatch", "dashboard.dispatch", "counter-wayland.dispatch", "windows.txt", "windows-hidpi.txt", "windows.dispatch", "windows-hidpi.dispatch", "widgets.txt", "widgets-dvui.txt", "widgets.dispatch", "windows-wayland.txt", "windows-wayland.dispatch", "todos-css.dispatch", "todos-tw.txt", "todos-tw.dispatch", "tw-web.mjs", "realinput.py" }) |f|
-        run.addFileInput(b.path(b.fmt("tests/desktop/window/{s}", .{f})));
-    run.addFileInput(b.path("tests/desktop/net/servers.py"));
-    run.addFileInput(b.path("tests/desktop/real/routes.json"));
+        run.addFileInput(b.path(b.fmt("tests/dvui/window/{s}", .{f})));
+    run.addFileInput(b.path("tests/dvui/net/servers.py"));
+    run.addFileInput(b.path("tests/dvui/real/routes.json"));
     for ([_][]const u8{ "decor_check.py", "decor-replay.log" }) |f|
-        run.addFileInput(b.path(b.fmt("tests/desktop/manual/{s}", .{f})));
+        run.addFileInput(b.path(b.fmt("tests/dvui/manual/{s}", .{f})));
     run.has_side_effects = true;
     run.stdio = .inherit;
 }
@@ -1108,7 +1109,7 @@ fn addWindowInputs(b: *std.Build, run: *std.Build.Step.Run) void {
 /// of DVUI. +1.9 MB in a stripped window executable; -Daccesskit=false leaves it out.
 var accesskit_opt: ?bool = null;
 fn accessKitOn(b: *std.Build) bool {
-    if (accesskit_opt == null) accesskit_opt = b.option(bool, "accesskit", "desktop-run, desktop-test-window, desktop-release: AccessKit (screen readers over AT-SPI) in the window host (default true)") orelse true;
+    if (accesskit_opt == null) accesskit_opt = b.option(bool, "accesskit", "dvui-run, dvui-test-window, dvui-release: AccessKit (screen readers over AT-SPI) in the window host (default true)") orelse true;
     return accesskit_opt.?;
 }
 
@@ -1119,7 +1120,7 @@ fn accessKitLib(dvui_dep: *std.Build.Dependency, on: bool) ?std.Build.LazyPath {
     const ak = dvui_dep.builder.lazyDependency("accesskit", .{}) orelse return null;
     return ak.path("lib/linux/x86_64/static/libaccesskit.a");
 }
-// ================================================================ end desktop platform
+// ================================================================ end dvui platform
 
 fn addShpE2e(b: *std.Build, roc: []const u8, opt: []const u8, port: []const u8, apps_step: *std.Build.Step) *std.Build.Step.Run {
     const run = b.addSystemCommand(&.{ "scripts/e2e-shp.sh", roc, opt, port });

@@ -1,4 +1,4 @@
-# Chat on the web (examples/chat.roc, the task code of examples/desktop/chat.roc;
+# Chat on the web (examples/chat.roc, the task code of examples/dvui/chat.roc;
 # docs/gpu/DESIGN.md, phase 18 part 2): two websockets and an HTTP history at the
 # same time, sends from handlers, a broadcast back, "is typing" from a restartable
 # timer, and a reconnect after the server closes the chat socket.

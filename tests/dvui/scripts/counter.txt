@@ -1,0 +1,19 @@
+# The counter (examples/dvui/counter.roc), driven through the engine (phase 7).
+# The law (tree dump == View.render) is checked after the mount and after every event.
+expect html "<window title=\"Counter\" size=\"320 200\"><row pad=\"16\" gap=\"8\" align=\"center\"><button id=\"dec\">-</button><label font_size=\"24\" weight=\"700\">0</label><button id=\"inc\">+</button></row></window>"
+expect text label "0"
+click button#inc
+# TestHost: one hole (the label) per click (tests/unit/dvui/Counter.roc, evals 1).
+expect calls 1
+click button#inc
+click button#dec
+expect calls 1
+expect text label "1"
+click #dec
+click #dec
+click #dec
+expect text label "-2"
+expect count button 2
+expect blocks 1
+expect started 0
+expect law

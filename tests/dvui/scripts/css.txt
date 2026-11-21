@@ -1,0 +1,52 @@
+# CSS M1 (tests/dvui/apps/css.roc, docs/gpu/styling-css.md): stylesheets, inline CSS,
+# layers, nesting, custom properties and the invalidation table (4.8) through DVUI. Goldens
+# in tests/dvui/goldens/css*.{rects,styles}.
+expect rects "../goldens/css.rects"
+expect styles "../goldens/css.styles"
+cascade #title
+cascade #card
+cascade #accent
+# A sheet from the model (`stylesheet_of`): parsed again, the window restyled.
+click #swap
+expect styles "../goldens/css-swap.styles"
+click #swap
+hover #title
+expect styles "../goldens/css.styles"
+# `class_of` on the page: the page restyles; its colors reach the children in the walk.
+click #dark
+expect styles "../goldens/css-dark-class.styles"
+click #dark
+# `#chk:checked + .after`: the flag restyles the checkbox's siblings.
+toggle #chk
+expect styles "../goldens/css-checked.styles"
+toggle #chk
+# `.card:hover` is sampled: the hover look with no cascade.
+hover #card
+expect restyles 0
+expect styles "../goldens/css-hover.styles"
+hover #title
+# Media: the color scheme, then a width breakpoint (`@media (width >= 600px)` nested in `.bar`).
+scheme dark
+expect styles "../goldens/css-scheme-dark.styles"
+scheme light
+resize 640 640
+expect rects "../goldens/css-wide.rects"
+resize 480 640
+expect rects "../goldens/css.rects"
+# Diagnostics: an unsupported winner, an approximation, an unknown Tailwind-like class
+# (each once).
+checks "css: \"font-weight: 500\" on <label#badlabel.bad.bg-teal-450>: approximated: drawn regular (DVUI has two weights) (stylesheet1:19:29)\ncss: \"letter-spacing: 2px\" on <label#badlabel.bad.bg-teal-450>: unsupported: letter-spacing is not drawn on the desktop yet (stylesheet1:19:8)\ncss: class \"bg-teal-450\" on <label#badlabel.bad.bg-teal-450> is in no stylesheet"
+click #bad
+click #bad
+# Mounting one label in a window whose sheet has a sibling combinator (`+`): its siblings
+# and their subtrees restyle (4.8, structure row).
+click #bad
+expect restyles 26
+# 10,000 rows mounted with a sibling combinator in the window's sheets: no sharing.
+click #more
+css_stats
+# The same restyle with sharing (the `+` sheet gone): one cascade per distinct style.
+click #nosib
+css_stats
+expect count row.item 10000
+expect law

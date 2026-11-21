@@ -1,0 +1,36 @@
+# Culling (tests/dvui/apps/cull.roc): 100,000 keyed rows (20 or 40 px) in a 400 px scroll.
+# Only the visible rows (plus one on each side) are walked.
+expect walked_max #list 40
+expect culled #list 0 16
+bench 30
+expect walk_us 2000
+# Scrolled far down: still a screenful walked (the offset then follows the first visible
+# row while the rows around it get measured).
+scroll #list 1000000
+expect walked_max #list 40
+bench 30
+expect walk_us 2000
+# Inserts and removes above the viewport keep the first visible row in place.
+mark_top #list
+click #ins
+expect top_kept #list
+click #ins
+expect top_kept #list
+click #del
+expect top_kept #list
+# A click on a visible row changes its height; the rows above keep their place.
+mark_top #list
+click text "row 39192"
+expect top_kept #list
+# Back near the top: the first rows again.
+scroll #list 0
+expect culled #list 0 16
+# A keyed move (the last row to the front) keeps the offset (following the first visible
+# row would scroll by one row). Near the top every row above is measured, so no estimate
+# changes either.
+scroll #list 200
+mark_top #list
+click #move
+expect offset_kept #list
+expect offset #list 200
+expect law

@@ -1,5 +1,5 @@
 //! The engine shared by the block host (platforms/shpadoinkle/host/host.zig, the web)
-//! and the desktop engine (platforms/desktop/host/engine/engine.zig): rule 6.6 and 4.6
+//! and the desktop engine (platforms/dvui/host/engine/engine.zig): rule 6.6 and 4.6
 //! of docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, docs/gpu/DESIGN.md 6.10.
 //!
 //! Templates are compiled once (`compile.zig`). A block is one mounted template: node

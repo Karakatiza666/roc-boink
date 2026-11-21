@@ -6,7 +6,7 @@
 #   scripts/ci.sh [--roc PATH] [--only a,b] [--skip a,b] [--results FILE] [--list]
 #
 # Steps, in order (names for --only/--skip):
-#   pins               every `roc:` pin in a .roc header (git ls-files), the desktop host's
+#   pins               every `roc:` pin in a .roc header (git ls-files), the DVUI host's
 #                      ROC_NIGHTLY and `roc version` equal .roc-version
 #   fmt                `roc fmt --check` of packages/, platforms/, examples/ (advisory: a
 #                      failure is reported as "warn" and does not fail the run; the tree is
@@ -15,23 +15,23 @@
 #   e2e-shp            zig build e2e-shp        (headless Chromium; skipped without Playwright;
 #                      `roc FILE.roc` runs through a build-then-exec shim, no inotify needed)
 #   release            zig build release        (dist/<version>/, gitignored)
-#   desktop-check      zig build desktop-check  (roc check/test/build of the desktop Roc side)
-#   desktop-smoke      zig build desktop-smoke
-#   desktop-test-fiber zig build desktop-test-fiber
-#   desktop-test-net   zig build desktop-test-net
-#   desktop-test-engine, desktop-test-sched (with the --shp-test runner tests), desktop-test-real
-#   desktop-hello      zig build desktop-hello -Ddesktop
-#   desktop-test-dvui  zig build desktop-test-dvui -Ddesktop
-#   desktop-test       zig build desktop-test -Ddesktop -Dapp=examples/desktop/search.roc
-#                      -Dscript=examples/desktop/search.test.txt -- --shp-seeds 0..20 (an app
+#   dvui-check         zig build dvui-check  (roc check/test/build of the DVUI Roc side)
+#   dvui-smoke         zig build dvui-smoke
+#   dvui-test-fiber    zig build dvui-test-fiber
+#   dvui-test-net      zig build dvui-test-net
+#   dvui-test-engine, dvui-test-sched (with the --shp-test runner tests), dvui-test-real
+#   dvui-hello         zig build dvui-hello -Ddvui
+#   dvui-test-walk     zig build dvui-test-walk -Ddvui
+#   dvui-test          zig build dvui-test -Ddvui -Dapp=examples/dvui/search.roc
+#                      -Dscript=examples/dvui/search.test.txt -- --shp-seeds 0..20 (an app
 #                      author's command, in the window build)
-#   desktop-test-window zig build desktop-test-window -Ddesktop (skipped without DISPLAY)
-#   desktop-release-smoke zig build desktop-release-smoke -Ddesktop: the SDK archive (release
+#   dvui-test-window   zig build dvui-test-window -Ddvui (skipped without DISPLAY)
+#   dvui-release-smoke zig build dvui-release-smoke -Ddvui: the SDK archive (release
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
 #                      (its window checks only with DISPLAY)
 #
 # Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 1800),
-# CI_JOBS (zig build -jN; default: Zig's own, since the desktop steps chain their Roc builds
+# CI_JOBS (zig build -jN; default: Zig's own, since the dvui-* steps chain their Roc builds
 # one at a time themselves). One zig build runs at a time. Logs and results go to
 # .tmp/ci/ (TMPDIR=.tmp/tmp). Run from anywhere; it works in the repo root it lives in.
 set -u
@@ -63,7 +63,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test e2e-shp release desktop-check desktop-smoke desktop-test-fiber desktop-test-net desktop-test-engine desktop-test-sched desktop-test-real desktop-hello desktop-test-dvui desktop-test desktop-test-window desktop-release-smoke"
+STEPS="pins fmt test e2e-shp release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -124,8 +124,8 @@ pins() {
 			[ "$p" = "$want" ] || bad="$bad $f($p)"
 		done
 	done
-	hz=$(grep -o 'ROC_NIGHTLY = "[^"]*"' platforms/desktop/host/main.zig | sed 's/.*"\(.*\)"/\1/')
-	[ "$hz" = "$want" ] || bad="$bad platforms/desktop/host/main.zig(ROC_NIGHTLY=$hz)"
+	hz=$(grep -o 'ROC_NIGHTLY = "[^"]*"' platforms/dvui/host/main.zig | sed 's/.*"\(.*\)"/\1/')
+	[ "$hz" = "$want" ] || bad="$bad platforms/dvui/host/main.zig(ROC_NIGHTLY=$hz)"
 	got=$("$ROC" version 2>/dev/null | grep -o 'nightly-[0-9a-z-]*' | head -1)
 	[ "$got" = "$want" ] || bad="$bad $ROC(version $got)"
 	if [ -z "$bad" ]; then
@@ -182,22 +182,22 @@ else
 	skip e2e-shp "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
 capped release "${Z[@]}" release
-capped desktop-check "${Z[@]}" desktop-check
-capped desktop-smoke "${Z[@]}" desktop-smoke
-capped desktop-test-fiber "${Z[@]}" desktop-test-fiber
-capped desktop-test-net "${Z[@]}" desktop-test-net
-capped desktop-test-engine "${Z[@]}" desktop-test-engine
-capped desktop-test-sched "${Z[@]}" desktop-test-sched
-capped desktop-test-real "${Z[@]}" desktop-test-real
-capped desktop-hello "${Z[@]}" desktop-hello -Ddesktop
-capped desktop-test-dvui "${Z[@]}" desktop-test-dvui -Ddesktop
-capped desktop-test "${Z[@]}" desktop-test -Ddesktop -Dapp=examples/desktop/search.roc -Dscript=examples/desktop/search.test.txt -- --shp-seeds 0..20
+capped dvui-check "${Z[@]}" dvui-check
+capped dvui-smoke "${Z[@]}" dvui-smoke
+capped dvui-test-fiber "${Z[@]}" dvui-test-fiber
+capped dvui-test-net "${Z[@]}" dvui-test-net
+capped dvui-test-engine "${Z[@]}" dvui-test-engine
+capped dvui-test-sched "${Z[@]}" dvui-test-sched
+capped dvui-test-real "${Z[@]}" dvui-test-real
+capped dvui-hello "${Z[@]}" dvui-hello -Ddvui
+capped dvui-test-walk "${Z[@]}" dvui-test-walk -Ddvui
+capped dvui-test "${Z[@]}" dvui-test -Ddvui -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt -- --shp-seeds 0..20
 if [ -n "${DISPLAY:-}" ]; then
-	capped desktop-test-window "${Z[@]}" desktop-test-window -Ddesktop
+	capped dvui-test-window "${Z[@]}" dvui-test-window -Ddvui
 else
-	skip desktop-test-window "no DISPLAY"
+	skip dvui-test-window "no DISPLAY"
 fi
-capped desktop-release-smoke "${Z[@]}" desktop-release-smoke -Ddesktop
+capped dvui-release-smoke "${Z[@]}" dvui-release-smoke -Ddvui
 
 echo "[ci] results: $RESULTS"
 if [ $FAILS -ne 0 ]; then

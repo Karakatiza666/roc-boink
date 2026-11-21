@@ -1,5 +1,5 @@
 //! The engine shared by the block host (platforms/shpadoinkle/host/host.zig) and the
-//! desktop engine (platforms/desktop/host/engine/engine.zig): the template compiler,
+//! desktop engine (platforms/dvui/host/engine/engine.zig): the template compiler,
 //! the keyed reconcile plan with its LIS, and the engine itself. Each host instantiates
 //! it with its own comptime parameters (the Roc ABI, the output, the options), so
 //! neither carries the other's code. The web hosts get it through `hostlib`

@@ -1,5 +1,5 @@
 //! Template compiler shared by the block host (platforms/shpadoinkle, the web) and the
-//! desktop engine (platforms/desktop; docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.2,
+//! desktop engine (platforms/dvui; docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.2,
 //! docs/gpu/DESIGN.md 6.10). It reads the flat ops of packages/core/Template.roc one
 //! time and gives templates: node refs, holes, handlers, slots and subscriptions. The
 //! op codes, slots, holes, handler grouping, modes and gates are the same for both;

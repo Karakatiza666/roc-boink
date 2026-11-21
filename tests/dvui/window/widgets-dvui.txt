@@ -1,0 +1,54 @@
+# The widgets example in a real window (batch 3B; examples/dvui/widgets.roc): the window
+# driver's pick (radio, tabs), slide, drag (split, canvas, reorder), hover and SDL file
+# drops; screenshots of the Panes and Data tabs; idle CPU with every widget shown.
+pick #color b
+expect text #status "Color b"
+slide #level 75
+expect model "level: 75"
+hover #status
+pick #tabs panes
+expect model "tab: \"panes\""
+screenshot "@SCREENS@/widgets-panes.png"
+drag #split 196 100 300 100
+expect model "ratio: 0.5362"
+pick #tabs data
+type #city "Li"
+key down
+key enter
+expect text #status "Picked Lisbon"
+drop #drop "/home/x/a.txt\n/home/x/b.png"
+expect text #status "Dropped /home/x/a.txt, /home/x/b.png"
+drag #sketch 20 30 120 80
+expect model "points: [(20"
+# The deprecated DVUI layout (run.sh under SHP_LAYOUT=dvui; widgets.txt otherwise): the
+# tag rect includes the row gap on the left (12 px): the handle is at 12..24.
+drag #steps 18 8 18 40
+expect model "order: [\"Review\", \"Ship\", \"Write\"]"
+screenshot "@SCREENS@/widgets-data.png"
+idle 1000
+# Widgets 3 (the More tab): window focus and appearance, the tree view, the range slider,
+# the toggle switch, `animate` and transitions, a resizable table; idle after it all.
+pick #tabs more
+window_focus false
+expect text #look "Light, scale 1, in the background"
+window_focus true
+expect text #look "Light, scale 1, focused"
+drag "#files tree_row" 8 9 8 9 @0
+drag "#files tree_row" 60 9 60 9 @2
+expect text #status "Opened src/ui"
+range #span 30 70
+expect text #status "Opened src/ui"
+expect model "lo: 30"
+expect model "hi: 70"
+toggle #wifi
+expect text #status "Wi-Fi off"
+hover #reveal
+click #reveal
+drag "#sizes th" -3 8 40 8 @0
+screenshot "@SCREENS@/widgets-more.png"
+idle 1000
+motion reduce
+expect text #look "Light, scale 1, reduced motion, focused"
+click #reveal
+click #reveal
+idle 500

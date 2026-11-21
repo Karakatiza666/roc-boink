@@ -16,7 +16,7 @@
 #    .tmp/nightly-compat/NIGHTLY/tree, moves every pin there to NIGHTLY (.roc-version, the
 #    `roc:` of every .roc header, the desktop host's ROC_NIGHTLY), and runs scripts/ci.sh
 #    in the copy with the new compiler (each step capped there). The real tree is not touched.
-# 3. Runs tests/desktop/compiler-repros (docs/gpu/roc-compiler-bugs.md) with the pinned and the
+# 3. Runs tests/dvui/compiler-repros (docs/gpu/roc-compiler-bugs.md) with the pinned and the
 #    new compiler, each capped (MemoryMax 16G, 300 s): 1, 2, 3, 4, 5 and 8. Repro 6 (a
 #    compile-time stack overflow of deep recursion) is a stress case and is never run here.
 # 4. Prints a table per step and per repro, pinned against new, and names the regressions
@@ -96,7 +96,7 @@ copy() {
 	ln -s "$ROOT/tools" "$1/tools"
 	printf '%s\n' "$2" > "$1/.roc-version"
 	find "$1" -name '*.roc' -not -path "$1/tools/*" -exec sed -i "s/roc: *\"nightly-[0-9a-z-]*\"/roc: \"$2\"/" {} +
-	sed -i "s/ROC_NIGHTLY = \"nightly-[0-9a-z-]*\"/ROC_NIGHTLY = \"$2\"/" "$1/platforms/desktop/host/main.zig"
+	sed -i "s/ROC_NIGHTLY = \"nightly-[0-9a-z-]*\"/ROC_NIGHTLY = \"$2\"/" "$1/platforms/dvui/host/main.zig"
 }
 
 NEW_RESULTS=$W/results-new.tsv
@@ -118,7 +118,7 @@ if [ $MATRIX -eq 1 ]; then
 fi
 
 # ---------------------------------------------------------------- 3. the compiler repros
-R=tests/desktop/compiler-repros
+R=tests/dvui/compiler-repros
 RW=$W/repros
 mkdir -p "$RW"
 # repro NUM LABEL ROC: one line "status<TAB>detail"
@@ -147,7 +147,7 @@ repro() {
 			printf 'error\tthe patch does not apply\n'
 			return
 		fi
-		cap 300 "$roc" build --no-cache -j1 --opt=speed --target=x64glibc --output="$out.a" "$RW/t5-$tag/examples/desktop/counter.roc" >> "$log" 2>&1 || code=$?
+		cap 300 "$roc" build --no-cache -j1 --opt=speed --target=x64glibc --output="$out.a" "$RW/t5-$tag/examples/dvui/counter.roc" >> "$log" 2>&1 || code=$?
 		;;
 	8) cap 300 "$roc" check --no-cache -j1 $R/8-check-alias-nominal-same-name/main.roc > "$log" 2>&1 || code=$? ;;
 	esac

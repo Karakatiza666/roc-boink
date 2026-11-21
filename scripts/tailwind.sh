@@ -10,7 +10,7 @@
 # plain text that the app compiles in (`import "tw.css" as tw : Str`), so `roc build`
 # needs nothing from here.
 #
-# `zig build tailwind` runs this for the examples (examples/desktop/tailwind/), and
+# `zig build tailwind` runs this for the examples (examples/dvui/tailwind/), and
 # `zig build tailwind-check` checks that their checked-in tw.css is current.
 # TAILWINDCSS=/path/to/tailwindcss uses another binary (it must print v$VERSION).
 set -eu

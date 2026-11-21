@@ -568,7 +568,7 @@ expect {
 # F1 (docs/gpu/improve-A-model.md, 4.1): in an `each_computed` an effectful item
 # handler reads its item in place and writes it back with `update_at`, so a
 # filtered lens round-trips and hidden items keep their places. Here the
-# positional setter of tests/desktop/apps/lists.roc before the fix, with a hidden
+# positional setter of tests/dvui/apps/lists.roc before the fix, with a hidden
 # item after the last visible one: the swap-drop-append-swap protocol of `each`
 # gave "abdc" for item b or c.
 expect {

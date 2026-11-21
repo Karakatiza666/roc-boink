@@ -13,7 +13,7 @@ import core.Ctx
 import core.Lens
 
 # Equality gates on the web (tests/e2e/gates_test.roc; the desktop twin is
-# tests/desktop/apps/gates.roc): the gated part (`focus_eq`) refreshes only when it
+# tests/dvui/apps/gates.roc): the gated part (`focus_eq`) refreshes only when it
 # changed; the gated list (`each_eq`) skips an unchanged list (no keys call) and
 # refreshes only the kept items that changed; a gated list inside an item that moved
 # in the same write is not gated (its env changed).

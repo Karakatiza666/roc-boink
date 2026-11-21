@@ -1,4 +1,4 @@
-//! Tests of the node prototype (desktop engine) output of the shared template compiler (compile.zig), moved from platforms/desktop/host/engine/compile.zig.
+//! Tests of the node prototype (desktop engine) output of the shared template compiler (compile.zig), moved from platforms/dvui/host/engine/compile.zig.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

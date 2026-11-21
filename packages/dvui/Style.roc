@@ -272,7 +272,7 @@ Style := {
 			.concat(delta("disabled", base, f({ ..none, disabled: True }).to_wire()))
 	}
 
-	# ---- wire values (the host's parser contract, platforms/desktop/host/props.zig) ----
+	# ---- wire values (the host's parser contract, platforms/dvui/host/props.zig) ----
 
 	size_wire : Style.Size -> Str
 	size_wire = |sz|
