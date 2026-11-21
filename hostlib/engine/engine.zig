@@ -86,12 +86,16 @@ pub fn Engine(comptime H: type) type {
         pub const Slot = Compiler.Slot;
 
         // -------------------------------------------------------------------
-        // Templates. The Roc op lists are kept for the whole run, so the names in
-        // the templates stay valid.
+        // Templates. A template's names point into its Roc op list, which stays as
+        // long as the template: the root's for the whole run, a switch branch's until
+        // the engine frees the branch (E8, `freeEntry`; `H.dropLowered`).
         // -------------------------------------------------------------------
 
         pub const TInfo = struct {
+            /// Undefined when `freed`.
             t: *Tmpl,
+            /// The engine freed this template (E8); its index waits in FREE_TMPLS.
+            freed: bool = false,
             sent: bool = false,
             /// Node handle bases of freed blocks of this template, for reuse.
             free: std.ArrayList(u32) = .empty,
@@ -325,9 +329,40 @@ pub fn Engine(comptime H: type) type {
             info.free.deinit(gpa);
             info.t.deinit(gpa);
             gpa.destroy(info.t);
-            info.* = .{ .t = undefined };
+            info.* = .{ .t = undefined, .freed = true };
             FREE_TMPLS.append(gpa, ti) catch H.oom();
             LIVE_TMPLS -= 1;
+        }
+
+        /// Whether TMPLS slot `ti` holds a template (false after the engine freed it).
+        pub fn templateLive(ti: u32) bool {
+            return !TMPLS.items[ti].freed;
+        }
+
+        /// For a host that frees everything at exit, after it removed every block: free
+        /// the templates and the switch entries with their lists. The Roc op lists stay
+        /// the host's (`H.lowered`, `H.dropLowered`).
+        pub fn freeAllTemplates() void {
+            for (TMPLS.items) |*info| {
+                if (!info.freed) {
+                    info.t.deinit(gpa);
+                    gpa.destroy(info.t);
+                }
+                info.free.deinit(gpa);
+            }
+            TMPLS.clearAndFree(gpa);
+            FREE_TMPLS.clearAndFree(gpa);
+            LIVE_TMPLS = 0;
+            for (SWITCH.items) |e| if (e.child != NONE) {
+                gpa.free(e.key);
+                gpa.free(e.tmpls);
+            };
+            SWITCH.clearAndFree(gpa);
+            FREE_ENTRIES.clearAndFree(gpa);
+            gpa.free(BUCKETS);
+            BUCKETS = &.{};
+            FREE_BASES.clearAndFree(gpa);
+            N_UNUSED = 0;
         }
 
         // -------------------------------------------------------------------

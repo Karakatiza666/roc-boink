@@ -431,16 +431,10 @@ pub fn Engine(comptime Sink: type) type {
             if (Core.ENV_LIST.elements_ptr != null) Core.ENV_LIST.decref(&roc.host);
             Core.ENV_LIST = EnvList.empty();
             Core.ENV_OK = false;
-            for (Core.TMPLS.items) |*info| {
-                info.t.deinit(gpa);
-                gpa.destroy(info.t);
-                info.free.deinit(gpa);
-            }
-            Core.TMPLS.deinit(gpa);
+            // The engine may have freed some templates (E8): it frees the rest.
+            Core.freeAllTemplates();
             for (LOWERED.items) |t| t.decref(&roc.host);
             LOWERED.deinit(gpa);
-            for (Core.SWITCH.items) |e| gpa.free(e.key);
-            Core.SWITCH.deinit(gpa);
             Core.BLOCKS.deinit(gpa);
             Core.FREE_BLOCKS.deinit(gpa);
             Core.ENV.deinit(gpa);
