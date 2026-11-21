@@ -340,8 +340,9 @@ pub fn Engine(comptime H: type) type {
         }
 
         /// For a host that frees everything at exit, after it removed every block: free
-        /// the templates and the switch entries with their lists. The Roc op lists stay
-        /// the host's (`H.lowered`, `H.dropLowered`).
+        /// the templates, the switch entries with their lists, and the engine's private
+        /// scratch (the joined style value). The Roc op lists stay the host's
+        /// (`H.lowered`, `H.dropLowered`).
         pub fn freeAllTemplates() void {
             for (TMPLS.items) |*info| {
                 if (!info.freed) {
@@ -363,6 +364,7 @@ pub fn Engine(comptime H: type) type {
             BUCKETS = &.{};
             FREE_BASES.clearAndFree(gpa);
             N_UNUSED = 0;
+            STYLE_BUF.clearAndFree(gpa);
         }
 
         // -------------------------------------------------------------------
