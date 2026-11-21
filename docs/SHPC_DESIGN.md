@@ -402,7 +402,35 @@ Measured forms (release platform, `--opt=speed`, bytes):
 
 Findings: an op built in code costs about 250 bytes (a record and four stub boxes). A string decoded at run time is static data, but `Str.split_on` and its helpers cost about 4 KB, and Roc evaluates `decode(constant)` at compile time and builds the result in code anyway, unless the call depends on an argument. With three call sites of `shp_texts` (text, watched and switch holes), LLVM inlined the whole match three times (7 KB in jsbench); one box function for each table fixed it. The `View` tree is built for the static render even in a release build (the release `Law.render` ignores it, but the call keeps it); the flavor drops the call.
 
-Check: `scripts/shpc-ops-diff.sh <roc> <opt> <port>` builds the three template apps in both release flavors, runs the same steps on both (TodoMVC 12, jsbench 10, stress 363: seeded random clicks, port messages, effects, a task) and compares the DOM and the host counters (hole calls, DOM ops, write bytes) after each step. Run of 2026-11-21: all equal. The golden cases with an `app.roc` (`features`, `m2`, `m3`) also check in `roc test` that `Foo.ops` gives the ops of `Template.lower(view)`: codes, counts, texts, and the switch branches for some keys; `m2` covers components and a plain view.
+Check: `scripts/shpc-ops-diff.sh <roc> <opt> <port>` builds the three template apps in both release flavors, runs the same steps on both (TodoMVC 12, jsbench 10, stress 363: seeded random clicks, port messages, effects, a task) and compares the DOM and the host counters (DOM ops, write bytes) after each step; hole calls may only fall (5.11). Run of 2026-11-21: all equal.
+
+With the sets (5.11) and the sets host, release-ops is 107,285 (TodoMVC), 78,227 (jsbench, under L3's 80,367) and 143,305 (stress). After M5 of the desktop work the release-ops baseline moved: shpc 0.3.0 (the table above) now gives stress 142,021. The golden cases with an `app.roc` (`features`, `m2`, `m3`) also check in `roc test` that `Foo.ops` gives the ops of `Template.lower(view)`: codes, counts, texts, and the switch branches for some keys; `m2` covers components and a plain view.
+
+### 5.11 Read and write sets (M4)
+
+shpc knows which root fields each hole reads and each handler writes, so it states them to the host, and a hole that reads no written field is not called (the Svelte 5 direction: a write reaches only its readers).
+
+| Part | Form |
+|---|---|
+| Field bits | field `k` of the model record (in declaration order) is bit `k`; a model with more than 64 fields gives "all" for the fields from the 65th |
+| Read set of a hole | the fields its bindings read (an item or index: the root field of its list, through outer items; the selected key: the list and the selection field; a snippet path argument: its place; a `{@const}`: what its code reads), and the lists of the eaches around it (an item reads with the env, which moves only when they change). A binding of `model` or a prop, or a hole in a component (it reads through its scope): all |
+| Each | the keys hole reads its list and what the key expression reads; the watched hole (`select=`, outer fields) its fields |
+| Write set of a handler | the root fields of the places its statements write (`x = ...`, `drop`, `select`: the selection field); `model = ...`, a handler in a component: all. Effects write nothing now; their replies and task writes come later, with all |
+| In the op | `b` of the hole, each, switch and handler ops, as decimal numbers split by a space; "" for all (`Template.Op` doc in packages/core/Template.roc) |
+
+The host (`hostlib/engine`, comptime option `sets`): after a handler, `DEPS` is its write set (all after a reply, a task write or a subscription). A hole, show flag or switch key whose read set misses `DEPS` is not called (its block's children still refresh), a watched hole is not called, and an each whose keys miss `DEPS` refreshes as after a quiet write (no keys call, only the hot and the selected items). Mount calls every hole. With the debug check, an update that skipped a hole is verified like a quiet one, and a stale cell is reported as a broken promise: `read set: after the "input" handler, whose write set the template states, a hole changed from ...`.
+
+Only two hosts read the sets: build.zig makes `targets/sets/` (check) and `targets/sets-release/` (release) next to the four others, and the `ops` and `release-ops` flavors of scripts/roc-build-app.sh link them. In the other hosts the sets are zero-size and the code is compiled out: the L3 jsbench release build is 80,367 bytes (80,389 before). Cost in the sets host: 1,458 bytes of host code (release host 78,017, sets-release host 79,475); the sets in the specs, about 50 bytes for stress.
+
+Measured (release vs release-ops, `scripts/shpc-ops-diff.sh`, same DOM, DOM ops and write bytes after each step; hole calls summed over the steps):
+
+| App | Steps | Hole calls, release | release-ops | |
+|---|---|---|---|---|
+| TodoMVC | 12 | 229 | 172 | -25% |
+| jsbench | 10 | 12,027 | 12,020 | create and append dominate; a select calls 3 holes, not 7 |
+| stress | 363 | 6,236 | 4,387 | -30% |
+
+Checks: `scripts/shpc-e2e.sh <roc> <opt> <port> ops` runs the browser tests on the `ops` flavor (the check host with sets; `JSBENCH_SELECT_CALLS=3`): 17 of 17 pass, and the stress fuzz runs under the debug check. A mutant whose holes all claim to read only field 0 fails all 17 (broken promises and stale DOM). The hostlib unit test `read and write sets` covers the decoding.
 
 ## 6. Build
 
@@ -448,7 +476,7 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 | M1 (done) | shpc version 1: P1 to P9; elements, text, attributes, `class:`, `style:`, `bind:`, handlers with mode inference, `{#if}`, `{#each}` with outer fields, `{#key}`, `{@const}` | emits the golden (section 11 lists the changes from the hand-written one); TodoMVC `.shp`: 15 of 15 browser tests pass (`zig build e2e-shpc`), 120,915 bytes |
 | M2 (done) | Components on a structural scope record, snippets, `{@render}` of L3 views, `{#each ..., i}`, `{#each ... select=}`, `{#key as}`, `Ctx` handlers at the root | jsbench as `.shp` (`examples/jsbench_shp`): `jsbench_test` passes with the hole counts of L3 (3.1); 81,635 bytes against 80,389 for L3 (3) |
 | M3 (done) | `Ctx` handlers in items (the handler at the root type, its `Ctx` zoomed to the item, no `lift_act_with`), subscriptions (`<shp:port>`, `every`, `window`, `url`) and task nodes (`<shp:task>`, with a key) | stress as `.shp` (`examples/stress_shp`): `stress_test` passes (3.1); 142,763 bytes against 178,817 for L3 (3) |
-| M4 | Svelte 5 direction: the op list emitted in place of `Template.lower` (done, release-ops flavor, 5.10); read and write sets to the host (a hole skips a write with no common path); derived values cached in the host (also an `{#each}` over a derived index list) | hole counts fall for root writes; size table (5.10: TodoMVC 106,287, jsbench 77,251, stress 139,735 with release-ops) |
+| M4 | Svelte 5 direction: the op list emitted in place of `Template.lower` (done, release-ops flavor, 5.10); read and write sets to the host (done, 5.11: the `ops` and `release-ops` flavors, a hole skips a write with no common field, hole calls -25% TodoMVC, -30% stress); derived values cached in the host (also an `{#each}` over a derived index list) | hole counts fall for root writes; size table (5.10: TodoMVC 106,287, jsbench 77,251, stress 139,735 with release-ops) |
 
 ## 10. Open questions
 

@@ -7,6 +7,7 @@ app [main!] {
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
 }
 
+import pf.Env
 import playwright.Playwright exposing [assert!]
 import Browser
 
@@ -32,7 +33,9 @@ main! = |_args| {
 	page.find("tbody > tr:nth-of-type(4) a.lbl").click!()?
 	expect_eq!(page, "[...document.querySelectorAll('tr.danger')].map((r) => r.firstChild.textContent).join(',')", "4", SelectMoves)?
 	# Only the old and the new row refresh: the selected key hole and 3 holes in each row. Two class writes.
-	expect_eq!(page, "app.stats.calls", "7", SelectCalls)?
+	# With the read sets of the template (scripts/shpc-e2e.sh ops): only the class hole of each row, 3 calls.
+	select_calls = Env.var_str!("JSBENCH_SELECT_CALLS") ?? "7"
+	expect_eq!(page, "app.stats.calls", select_calls, SelectCalls)?
 	expect_eq!(page, "app.stats.ops", "2", SelectOps)?
 
 	# Update every 10th row: rows 1 and 11 change, row 2 does not.

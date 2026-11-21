@@ -1,13 +1,16 @@
 // The release-ops platform flavor against the release flavor (docs/SHPC_DESIGN.md 5.10):
 // the same actions on both builds of each template app, then the DOM and the host
-// counters (`app.stats`: hole calls, DOM ops, write bytes) must be equal after each step.
+// counters (`app.stats`: DOM ops, write bytes) must be equal after each step. Hole calls
+// may only fall: release-ops has the read and write sets of the template (5.11), so it
+// skips holes that read no written field. Prints the hole calls of both, summed.
 // Usage: node shpc-ops-diff.mjs <release url> <release-ops url>. Prints one line per app.
 // ES modules ignore NODE_PATH: the script gets the Playwright module path from the environment.
 const { chromium } = await import(process.env.SHP_PLAYWRIGHT);
 
 const [relUrl, opsUrl] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const snap = (page) => page.evaluate(() => JSON.stringify([document.body.innerHTML, app.stats.calls, app.stats.ops, app.stats.write]));
+const snap = (page) => page.evaluate(() => JSON.stringify([document.body.innerHTML, app.stats.ops, app.stats.write]));
+const calls = (page) => page.evaluate(() => app.stats.calls);
 
 // Each step is a function of a page; it runs on both pages, then they are compared.
 const click = (sel, k = 0) => (p) => p.evaluate(([s, k]) => document.querySelectorAll(s)[k].click(), [sel, k]);
@@ -62,12 +65,17 @@ for (const [name, [ready, steps]] of Object.entries(apps)) {
     pages.push(page);
   }
   let fail = (await snap(pages[0])) !== (await snap(pages[1])) ? 'at load' : null;
+  const sum = [0, 0];
   for (let k = 0; k < steps.length && !fail; k++) {
     for (const p of pages) await steps[k](p);
     const [a, b] = [await snap(pages[0]), await snap(pages[1])];
+    const [ca, cb] = [await calls(pages[0]), await calls(pages[1])];
+    sum[0] += ca;
+    sum[1] += cb;
     if (a !== b) fail = `after step ${k + 1}: release ${a.slice(-80)} | release-ops ${b.slice(-80)}`;
+    else if (cb > ca) fail = `after step ${k + 1}: release-ops called ${cb} holes, release ${ca}`;
   }
-  console.log(fail ? `FAIL ${name}: ${fail}` : `PASS ${name}: ${steps.length} steps, same DOM and counters`);
+  console.log(fail ? `FAIL ${name}: ${fail}` : `PASS ${name}: ${steps.length} steps, same DOM and counters; hole calls ${sum[0]} -> ${sum[1]}`);
   if (fail) bad++;
   for (const p of pages) await p.close();
 }

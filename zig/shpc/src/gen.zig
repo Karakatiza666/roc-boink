@@ -7,7 +7,7 @@ const diagm = @import("diag.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.3.0";
+pub const version = "0.4.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -171,6 +171,8 @@ const Table = enum(u3) { texts, keys, acts, acts_with, helper, none };
 const n_tables = 6;
 
 const Arm = struct {
+    /// The read set of a hole (5.11): a bit for each model field it reads; ALL_FIELDS: unknown.
+    deps: u64 = 0,
     loc: u32,
     what: []const u8,
     also: std.ArrayList(u32) = .empty,
@@ -185,7 +187,10 @@ const Helper = struct { comment: []const u8, text: Buf };
 // ---- the view IR (5.7) ----
 
 /// A handler: its event, mode, arm and table.
-const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool };
+const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS };
+
+/// A read or write set with every field (also: more than 64 fields, or unknown).
+const ALL_FIELDS: u64 = 0xFFFF_FFFF_FFFF_FFFF;
 
 /// An attribute of an element.
 const AttrIR = union(enum) {
@@ -277,6 +282,7 @@ pub const Gen = struct {
     raw_ops: std.ArrayList([]const u8) = .empty,
     op_cx: bool = false, // the op list uses the Ctx maker
     c_counter: u32 = 0,
+    next_deps: u64 = ALL_FIELDS, // the read set of the next arm (`addArm`)
 
     fn fail(g: *Gen, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) E {
         return g.diag.report(pos, title, fmt, args);
@@ -1127,17 +1133,82 @@ pub const Gen = struct {
             try key.append(g.a, '\n');
         }
         try key.appendSlice(g.a, result.text.items);
+        const deps = g.next_deps;
+        g.next_deps = ALL_FIELDS;
         if (dedup) for (table.items, 0..) |*arm, k| if (std.mem.eql(u8, arm.key, key.items)) {
             try arm.also.append(g.a, loc);
+            arm.deps |= deps;
             return @intCast(k);
         };
-        try table.append(g.a, .{ .loc = loc, .what = what, .lines = lines, .result = result, .key = key.items });
+        try table.append(g.a, .{ .loc = loc, .what = what, .lines = lines, .result = result, .key = key.items, .deps = deps });
         return @intCast(table.items.len - 1);
+    }
+
+    // ---- read and write sets (5.11) ----
+
+    fn fieldBit(g: *Gen, name: []const u8) u64 {
+        for (g.fields, 0..) |fl, k| if (std.mem.eql(u8, fl.name, name)) {
+            return if (k < 64) @as(u64, 1) << @intCast(k) else ALL_FIELDS;
+        };
+        return ALL_FIELDS;
+    }
+
+    /// The root fields under a place: its root field, or the list of its item, up to the root.
+    fn placeBits(g: *Gen, p: Place) u64 {
+        return switch (p.root) {
+            .field => |f| g.fieldBit(f),
+            .item => |k| g.placeBits(g.eaches.items[k].src),
+            .model => ALL_FIELDS,
+        };
+    }
+
+    /// The lists around the current node: an item reads with the env, which changes only when they do.
+    fn enclosingBits(g: *Gen) u64 {
+        var m: u64 = 0;
+        for (g.each_stack.items) |id| m |= g.placeBits(g.eaches.items[id].src);
+        return m;
+    }
+
+    fn boundBits(g: *Gen, bs: []const Bound) E!u64 {
+        var m: u64 = 0;
+        for (bs) |b| m |= switch (b.kind) {
+            .field => |f| g.fieldBit(f),
+            .model, .prop => ALL_FIELDS,
+            .item, .index => |id| g.placeBits(g.eaches.items[id].src),
+            .selected => |id| g.placeBits(g.eaches.items[id].src) | g.placeBits(g.eaches.items[id].sel.?),
+            .alias => |al| if (try g.placeIn(al.root, al.path, al.scope_len)) |pl| g.placeBits(pl) else ALL_FIELDS,
+            // A constant's own reads are in the list already (`addBound`).
+            .const_, .event, .ctx, .barrier => 0,
+        };
+        return m;
+    }
+
+    /// The read set of a hole with bindings `bs` here; a component's holes read through its scope.
+    fn readSet(g: *Gen, bs: []const Bound) E!u64 {
+        if (g.component) return ALL_FIELDS;
+        return (try g.boundBits(bs)) | g.enclosingBits();
+    }
+
+    /// The write set of a handler: the root fields of the places it writes.
+    fn writeSet(g: *Gen, stmts: []const Stmt) E!u64 {
+        if (g.component) return ALL_FIELDS;
+        var w: Written = .{};
+        try g.written(stmts, &w);
+        if (w.all) return ALL_FIELDS;
+        var m: u64 = 0;
+        for (w.places.items) |p| m |= g.placeBits(p);
+        if (w.select) {
+            const id = g.each_stack.items[g.each_stack.items.len - 1];
+            m |= g.placeBits(g.eaches.items[id].sel.?);
+        }
+        return m;
     }
 
     fn textHole(g: *Gen, loc: u32, what: []const u8, codes: []const Code, result: Buf) E!u32 {
         g.table = .texts;
-        const lines = try g.prelude(try g.bindings(codes, null), "m");
+        const bs = try g.bindings(codes, null);
+        const lines = try g.prelude(bs, "m");
+        g.next_deps = try g.readSet(bs);
         return g.addArm(&g.texts, true, loc, what, lines, result);
     }
 
@@ -1476,10 +1547,10 @@ pub const Gen = struct {
         if (with) {
             try g.addImport("import core.Ctx");
             const idx = try g.addArm(&g.acts_with, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-            return .{ .event = event, .mode = mode, .idx = idx, .with = true };
+            return .{ .event = event, .mode = mode, .idx = idx, .with = true, .deps = try g.writeSet(stmts) };
         }
         const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-        return .{ .event = event, .mode = mode, .idx = idx, .with = false };
+        return .{ .event = event, .mode = mode, .idx = idx, .with = false, .deps = try g.writeSet(stmts) };
     }
 
     /// `shp_on("click", 0, 5)`: the attribute of a handler in the view.
@@ -1779,6 +1850,7 @@ pub const Gen = struct {
             g.table = .texts;
             const r = try Buf.of(g.a, try g.readPlace(sel, "m"));
             const what = try g.print("{{#each}} select: {s}", .{ea.select.?.span.text(g.src)});
+            g.next_deps = if (g.component) ALL_FIELDS else g.placeBits(sel) | g.enclosingBits();
             by = .{ .kind = 0, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
         } else if (info.outer.items.len > 0) {
             // Fingerprint of the outer fields.
@@ -1796,6 +1868,9 @@ pub const Gen = struct {
                 try r.s(g.a, "))");
             }
             const what = try g.print("{{#each}} outer fields: {s}", .{try std.mem.join(g.a, ", ", o)});
+            var od: u64 = g.enclosingBits();
+            for (o) |fname| od |= g.fieldBit(fname);
+            g.next_deps = if (g.component) ALL_FIELDS else od;
             by = .{ .kind = 1, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
         }
         // Keys hole.
@@ -1811,6 +1886,7 @@ pub const Gen = struct {
         try kr.buf(g.a, try g.wrapped("shp_str", kc));
         try kr.s(g.a, ")");
         const tag_text = g.src[ea.open..ea.tag_end];
+        g.next_deps = if (g.component) ALL_FIELDS else (try g.boundBits(kb)) | g.placeBits(info.src) | g.enclosingBits();
         const keys = try g.addArm(&g.keys, false, ea.open, tag_text, klines, kr);
         // Item.
         const before = try g.pushItemScope(id);
@@ -1824,6 +1900,7 @@ pub const Gen = struct {
             var r: Buf = .{};
             g.used_flag = true;
             try r.f(g.a, "shp_flag({s}.is_empty())", .{try g.listExpr(id, "m")});
+            g.next_deps = if (g.component) ALL_FIELDS else g.placeBits(info.src) | g.enclosingBits();
             const h = try g.addArm(&g.texts, true, ea.open, "{#each} {:else}", &.{}, r);
             for (try g.lower(el, pre)) |e2| {
                 const p = try g.a.create(VNode);
@@ -2310,6 +2387,24 @@ pub const Gen = struct {
         return g.spec(c, 0, a, b, h.idx, if (h.with) 1 else 0);
     }
 
+    /// The `b` of a hole or handler op: its read or write sets as decimal numbers split
+    /// by a space (5.11). "" when one of them is unknown: the host takes all fields.
+    fn setsLit(g: *Gen, sets: []const u64) ![]const u8 {
+        for (sets) |x| if (x == ALL_FIELDS) return "\"\"";
+        var b: std.ArrayList(u8) = .empty;
+        try b.append(g.a, '"');
+        for (sets, 0..) |x, k| {
+            if (k > 0) try b.append(g.a, ' ');
+            try b.print(g.a, "{d}", .{x});
+        }
+        try b.append(g.a, '"');
+        return b.items;
+    }
+
+    fn holeSets(g: *Gen, idx: u32) ![]const u8 {
+        return g.setsLit(&.{g.texts.items[idx].deps});
+    }
+
     fn isRowNode(n: VNode) bool {
         return switch (n) {
             .el => |el| std.mem.eql(u8, el.tag, "tr"),
@@ -2353,31 +2448,34 @@ pub const Gen = struct {
                 try out.append(g.a, try g.spec(1, kids.len, try g.print("\"{s}\"", .{el.tag}), e, 0, 0));
                 for (el.attrs) |at| try out.append(g.a, switch (at) {
                     .static => |x| try g.spec(10, 0, try g.print("\"{s}\"", .{x.name}), x.lit, 0, 0),
-                    .hole => |x| try g.spec(x.kind, 0, try g.print("\"{s}\"", .{x.name}), e, x.idx, 0),
-                    .on => |h| try g.handlerSpec(h, 20 + @as(u32, h.mode), try g.print("\"{s}\"", .{h.event}), e),
+                    .hole => |x| try g.spec(x.kind, 0, try g.print("\"{s}\"", .{x.name}), try g.holeSets(x.idx), x.idx, 0),
+                    .on => |h| try g.handlerSpec(h, 20 + @as(u32, h.mode), try g.print("\"{s}\"", .{h.event}), try g.setsLit(&.{h.deps})),
                 });
                 for (kids) |k| try g.specOf(out, k);
             },
             .text => |t| try out.append(g.a, try g.spec(2, 0, t, e, 0, 0)),
-            .text_of => |h| try out.append(g.a, try g.spec(3, 0, e, e, h, 0)),
+            .text_of => |h| try out.append(g.a, try g.spec(3, 0, e, try g.holeSets(h), h, 0)),
             .show => |x| {
-                try out.append(g.a, try g.spec(5, 0, e, e, x.hole, 0));
+                try out.append(g.a, try g.spec(5, 0, e, try g.holeSets(x.hole), x.hole, 0));
                 try g.specOf(out, x.kid.*);
             },
             .each => |ea| {
-                if (ea.by) |by| try out.append(g.a, try g.spec(9, by.kind, e, e, ea.keys, by.hole)) else try out.append(g.a, try g.spec(4, 0, e, e, ea.keys, 0));
+                const kd = g.keys.items[ea.keys].deps;
+                if (ea.by) |by| {
+                    try out.append(g.a, try g.spec(9, by.kind, e, try g.setsLit(&.{ kd, g.texts.items[by.hole].deps }), ea.keys, by.hole));
+                } else try out.append(g.a, try g.spec(4, 0, e, try g.setsLit(&.{kd}), ea.keys, 0));
                 try g.specOf(out, ea.kid.*);
             },
             .key => |k| {
                 const id = try g.specList(&.{k.kid.*});
                 try g.branch_tables.append(g.a, .{ .keyed = id });
-                try out.append(g.a, try g.spec(6, 0, e, e, k.hole, g.branch_tables.items.len - 1));
+                try out.append(g.a, try g.spec(6, 0, e, try g.holeSets(k.hole), k.hole, g.branch_tables.items.len - 1));
             },
             .switch_ => |sw| {
                 var ids: std.ArrayList(u32) = .empty;
                 for (sw.branches) |br| try ids.append(g.a, try g.specList(&.{br}));
                 try g.branch_tables.append(g.a, .{ .arms = ids.items });
-                try out.append(g.a, try g.spec(6, 0, e, e, sw.hole, g.branch_tables.items.len - 1));
+                try out.append(g.a, try g.spec(6, 0, e, try g.holeSets(sw.hole), sw.hole, g.branch_tables.items.len - 1));
             },
             .sub => |x| if (x.key) |kh| {
                 g.op_cx = true;
@@ -2491,12 +2589,12 @@ pub const Gen = struct {
         // One box function for each table, so each table has one call site (no inlined copies).
         const tb = try g.print("shp_tb({s}shp_o.i)", .{sp});
         if (g.texts.items.len > 0) {
-            try o.ln(a, 2, try g.print("3 | 5 | 11 | 12 | 13 | 14 => {{ code: shp_code, n: 0, a: shp_o.a, b: \"\", text: {s}, keys: shp_st.keys, act: shp_st.act, branch: shp_st.branch }}", .{tb}));
+            try o.ln(a, 2, try g.print("3 | 5 | 11 | 12 | 13 | 14 => {{ code: shp_code, n: 0, a: shp_o.a, b: shp_o.b, text: {s}, keys: shp_st.keys, act: shp_st.act, branch: shp_st.branch }}", .{tb}));
         }
         if (g.keys.items.len > 0) {
             const kb = try g.print("shp_kb({s}shp_o.i)", .{sp});
-            try o.ln(a, 2, try g.print("4 => {{ code: 4, n: 0, a: \"\", b: \"\", text: shp_st.text, keys: {s}, act: shp_st.act, branch: shp_st.branch }}", .{kb}));
-            try o.ln(a, 2, try g.print("9 => {{ code: 9, n: shp_o.n, a: \"\", b: \"\", text: shp_tb({s}shp_o.j), keys: {s}, act: shp_st.act, branch: shp_st.branch }}", .{ sp, kb }));
+            try o.ln(a, 2, try g.print("4 => {{ code: 4, n: 0, a: \"\", b: shp_o.b, text: shp_st.text, keys: {s}, act: shp_st.act, branch: shp_st.branch }}", .{kb}));
+            try o.ln(a, 2, try g.print("9 => {{ code: 9, n: shp_o.n, a: \"\", b: shp_o.b, text: shp_tb({s}shp_o.j), keys: {s}, act: shp_st.act, branch: shp_st.branch }}", .{ sp, kb }));
         }
         if (g.branch_tables.items.len > 0) {
             const br = if (C)
@@ -2505,7 +2603,7 @@ pub const Gen = struct {
                 "shp_tmpl(shp_branch(shp_o.j, shp_key), shp_cx, shp_st)"
             else
                 "Template.{ ops: shp_list(shp_branch(shp_o.j, shp_key), shp_cx, shp_st), gates: [] }";
-            try o.ln(a, 2, try g.print("6 => {{ code: 6, n: 0, a: \"\", b: \"\", text: {s}, keys: shp_st.keys, act: shp_st.act, branch: Box.box(|shp_key| {s}) }}", .{ tb, br }));
+            try o.ln(a, 2, try g.print("6 => {{ code: 6, n: 0, a: \"\", b: shp_o.b, text: {s}, keys: shp_st.keys, act: shp_st.act, branch: Box.box(|shp_key| {s}) }}", .{ tb, br }));
         }
         if (g.acts.items.len > 0 or any_with) {
             const ab = try g.print("shp_ab({s}shp_o.i)", .{sp});

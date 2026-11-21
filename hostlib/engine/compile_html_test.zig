@@ -280,3 +280,12 @@ test "without the gate engine a gate is transparent: its child compiles in its p
     try tt.expectEqual(tm2.holes.len, tm.holes.len);
     try tt.expectEqual(out2.list.items.len, out.list.items.len);
 }
+
+test "read and write sets: decimal field bits in b, empty or malformed is all fields" {
+    try std.testing.expectEqual(@as(u64, 5), compile.depsOf("5 12", 0));
+    try std.testing.expectEqual(@as(u64, 12), compile.depsOf("5 12", 1));
+    try std.testing.expectEqual(compile.ALL, compile.depsOf("5", 1));
+    try std.testing.expectEqual(compile.ALL, compile.depsOf("", 0));
+    try std.testing.expectEqual(compile.ALL, compile.depsOf("x1", 0));
+    try std.testing.expectEqual(@as(u64, 9223372036854775808), compile.depsOf("9223372036854775808", 0));
+}

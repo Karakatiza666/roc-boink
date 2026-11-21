@@ -39,6 +39,13 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## codes are 20 to 27. Each, each with a watched hole, a gate, show and keyed
 	## have one child node after them. Codes 10 and up are attributes. Fields an
 	## op does not use hold a stub.
+	##
+	## Read and write sets (docs/SHPC_DESIGN.md 5.11): a template compiler may put
+	## them in the `b` of a hole (3, 5, 6, 11 to 14: the model fields it reads), an
+	## each (4, 9: the fields its keys read, then those of its watched hole) and a
+	## handler (20 to 27: the fields it writes), as decimal numbers with a bit for
+	## each root field, split by a space. A host built with sets does not call a
+	## hole that reads no field the handler wrote. "" (as `lower` makes it): all.
 	Op(s) : { code : U8, n : U32, a : Str, b : Str, text : Box((Template.Call(s) -> Str)), keys : Box((Template.Call(s) -> List(Str))), act : Box((Template.Call(s) => Box(s))), branch : Box((Str -> Template(s))) }
 
 	## The argument of a gate call (code 9, `n` 2 and up): the model before and after

@@ -94,6 +94,35 @@ pub const MODE_SHAPE: u8 = 4;
 
 pub const NONE: u32 = 0xFFFF_FFFF;
 
+/// Read and write sets (docs/SHPC_DESIGN.md 5.11): a bit for each field of the root
+/// model. A template compiler puts them in the `b` of a hole or handler op as decimal
+/// numbers split by a space (an `each` with a watched hole: the keys, then the watched
+/// hole). An empty `b` (`Template.lower`) is ALL: the hole may read, the handler may
+/// write, any field.
+pub const ALL: u64 = 0xFFFF_FFFF_FFFF_FFFF;
+
+/// Field `k` of the sets in `b`, or ALL.
+pub noinline fn depsOf(b: []const u8, k: usize) u64 {
+    // One pass, no std.fmt.parseInt: its overflow check needs __multi3, which the wasm hosts do not link.
+    var n: usize = 0;
+    var v: u64 = 0;
+    var digits = false;
+    for (b) |ch| {
+        if (ch == ' ') {
+            if (n == k) break;
+            n += 1;
+            v = 0;
+            digits = false;
+        } else if (ch < '0' or ch > '9' or v > (ALL - 9) / 10) {
+            return ALL;
+        } else {
+            v = v * 10 + (ch - '0');
+            digits = true;
+        }
+    }
+    return if (n == k and digits) v else ALL;
+}
+
 /// `.tree` output: the kind of a node prototype.
 pub const ProtoKind = enum(u8) { element, text, hole_text, anchor, sub };
 
@@ -140,6 +169,8 @@ pub const Options = struct {
     /// compiles in its place, so a gated each or part refreshes as an ungated one (a
     /// gate only ever skips refreshes, so this is the same page). `gates` is ignored then.
     gates: bool = true,
+    /// Read the read and write sets in `b` (5.11). false: every hole and handler has ALL.
+    sets: bool = false,
 };
 
 /// `Op` has the fields code, n, a, b (type `S`) and text, keys, act, branch (type `F`).
@@ -148,24 +179,28 @@ pub const Options = struct {
 pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime strOf: fn (*const S) []const u8, comptime opts: Options) type {
     const html = opts.output == .html;
     const use_gates = opts.gates;
+    const use_sets = opts.sets;
     return struct {
         /// A hole on a node ref. A boolean hole gives "" for false. HTML: the style
         /// holes of an element come last, one after the other. Tree: `attr` is the
         /// attribute index within the node (NONE for a text hole).
+        /// `deps`: the fields the hole reads (ALL: unknown).
         pub const Hole = if (html)
-            struct { kind: u8, ref: u32, name: *const S, f: F }
+            struct { kind: u8, ref: u32, name: *const S, f: F, deps: Deps = all_deps }
         else
-            struct { kind: u8, ref: u32, name: *const S, f: F, attr: u32 };
+            struct { kind: u8, ref: u32, name: *const S, f: F, attr: u32, deps: Deps = all_deps };
         /// All handlers of one element for one event: `acts[off..off+len]`, run in order.
         /// `mode`: MODE_UP when one of them writes the list around its item, MODE_QUIET
         /// (MODE_SHAPE) when all of them are quiet (shape) and have the same origin.
-        pub const Handler = struct { ref: u32, event: *const S, off: u32, len: u32, mode: u8 };
+        /// `deps`: the fields they write (ALL: unknown).
+        pub const Handler = struct { ref: u32, event: *const S, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {} };
         /// A dynamic child at an anchor (a comment, or an anchor node). `child` is the template index
         /// of the item, part or keyed scope. `text` is the flag of a show, the key
         /// of a switch, or the selected key of an each with a selection. Fields a
         /// kind does not use hold a stub.
         /// `gated`: an `each` with a gate, or a SLOT_GATE; `diff` is the gate.
-        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false };
+        /// `deps`: the fields `text` reads, `keys_deps` the fields `keys` reads (ALL: unknown).
+        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps };
         /// A subscription. Tree: `ref` is its zero-size node.
         pub const Sub = if (html)
             struct { kind: *const S, arg: *const S, act: F }
@@ -179,6 +214,15 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// An attribute in op order (tree): `code` STATIC (`value` is the value) or a hole
         /// code ATTR, PROP, BOOL, STYLE (`hole` is its index in `holes`).
         pub const Attr = struct { code: u8, name: *const S, value: *const S, hole: u32 };
+
+        /// A read or write set: zero-size in a host without sets.
+        pub const Deps = if (use_sets) u64 else void;
+        const all_deps: Deps = if (use_sets) ALL else {};
+
+        /// The sets in `b` when the host reads them.
+        inline fn depsIf(b: []const u8, k: usize) Deps {
+            return if (use_sets) depsOf(b, k) else {};
+        }
 
         pub const Template = if (html) struct {
             html: []u8,
@@ -435,11 +479,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     if (html) {
                         const r = try c.here(b, w);
                         try b.html.appendSlice(gpa, ANCHOR);
-                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text });
+                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text, .deps = depsIf(c.str(i, "b"), 0) });
                         w.* = .{ .n = w.n + 1 };
                     } else {
                         const r = try c.proto(b, .{ .kind = .hole_text, .parent = w.parent, .name = c.empty, .arg = c.empty });
-                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text, .attr = NONE });
+                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text, .attr = NONE, .deps = depsIf(c.str(i, "b"), 0) });
                     }
                 },
                 EL => {
@@ -461,7 +505,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             const e = &c.ops[p.*];
                             p.* += 1;
                             const child = try c.template(p);
-                            try b.slots.append(gpa, .{ .kind = SLOT_EACH, .ref = r, .text = e.text, .keys = e.keys, .child = child, .key = &e.a, .branch = e.branch, .diff = diff, .gated = true });
+                            try b.slots.append(gpa, .{ .kind = SLOT_EACH, .ref = r, .text = e.text, .keys = e.keys, .child = child, .key = &e.a, .branch = e.branch, .diff = diff, .gated = true, .keys_deps = depsIf(strOf(&e.b), 0) });
                         } else {
                             const child = try c.template(p);
                             try b.slots.append(gpa, .{ .kind = SLOT_GATE, .ref = r, .text = o.text, .keys = o.keys, .child = child, .key = &o.a, .branch = o.branch, .diff = diff, .gated = true });
@@ -477,7 +521,21 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         else => SLOT_SWITCH,
                     };
                     const child = if (o.code == SWITCH) 0 else try c.template(p);
-                    try b.slots.append(gpa, .{ .kind = kind, .ref = r, .text = o.text, .keys = o.keys, .child = child, .key = &o.a, .branch = o.branch, .diff = o.branch });
+                    // The sets: an each has its keys first, then its watched hole; a show or switch its hole.
+                    const ob = c.str(i, "b");
+                    const is_each = o.code == EACH or o.code == EACH_SEL;
+                    try b.slots.append(gpa, .{
+                        .kind = kind,
+                        .ref = r,
+                        .text = o.text,
+                        .keys = o.keys,
+                        .child = child,
+                        .key = &o.a,
+                        .branch = o.branch,
+                        .diff = o.branch,
+                        .deps = depsIf(ob, if (is_each) 1 else 0),
+                        .keys_deps = if (is_each) depsIf(ob, 0) else all_deps,
+                    });
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
                 // HTML: a subscription is not a DOM node. Tree: a zero-size node, so it has a
@@ -533,7 +591,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                                 else => continue,
                             };
                             if ((kind == HOLE_STYLE) != style) continue;
-                            try b.holes.append(gpa, .{ .kind = kind, .ref = r, .name = &a.a, .f = a.text });
+                            try b.holes.append(gpa, .{ .kind = kind, .ref = r, .name = &a.a, .f = a.text, .deps = depsIf(c.str(k, "b"), 0) });
                         }
                     }
                 } else {
@@ -548,7 +606,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             try b.attrs.append(gpa, .{ .code = STATIC, .name = &a.a, .value = &a.b, .hole = NONE });
                         } else if (holeKind(a.code)) |hk| {
                             try b.attrs.append(gpa, .{ .code = a.code, .name = &a.a, .value = c.empty, .hole = @intCast(b.holes.items.len) });
-                            try b.holes.append(gpa, .{ .kind = hk, .ref = r, .name = &a.a, .f = a.text, .attr = nattrs });
+                            try b.holes.append(gpa, .{ .kind = hk, .ref = r, .name = &a.a, .f = a.text, .attr = nattrs, .deps = depsIf(c.str(k, "b"), 0) });
                         } else continue;
                         nattrs += 1;
                     }
@@ -568,6 +626,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         if (!isAct(c.ops[j].code) or !std.mem.eql(u8, c.str(j, "a"), event)) continue;
                         try b.acts.append(gpa, c.ops[j].act);
                         h.len += 1;
+                        if (use_sets) h.deps |= depsIf(c.str(j, "b"), 0);
                         const m = modeOf(c.ops[j].code);
                         h.mode |= m & MODE_UP;
                         all &= m;

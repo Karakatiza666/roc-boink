@@ -22,6 +22,8 @@ const DEBUG = @import("shp_options").debug;
 /// ungated one, and carry none of the code below (docs/gpu/DESIGN.md, "Batch 1: size and copy
 /// follow-up").
 const GATES = @import("shp_options").gates;
+/// The read and write sets of a template (docs/SHPC_DESIGN.md 5.11): only the hosts of the ops flavors.
+const SETS = @import("shp_options").sets;
 
 comptime {
     _ = lib.exports;
@@ -120,6 +122,7 @@ const Web = struct {
 
     pub const output = compile.Output.html;
     pub const gates = GATES;
+    pub const sets = SETS;
     pub const debug = DEBUG;
     /// JS turns the check on (`debug_on`, check mode).
     pub const check_default = false;

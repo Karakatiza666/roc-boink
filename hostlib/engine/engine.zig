@@ -78,7 +78,9 @@ pub fn Engine(comptime H: type) type {
         const SLOT_EACH_DEPS = compile.SLOT_EACH_DEPS;
         const SLOT_GATE = compile.SLOT_GATE;
 
-        pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES });
+        /// The read and write sets of a template (docs/SHPC_DESIGN.md 5.11); a host without `sets` has none.
+        const SETS = @hasDecl(H, "sets") and H.sets;
+        pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS });
         pub const Tmpl = Compiler.Template;
         pub const Hole = Compiler.Hole;
         pub const Slot = Compiler.Slot;
@@ -364,7 +366,11 @@ pub fn Engine(comptime H: type) type {
         fn runHole(i: u32, hi: usize, force: bool) void {
             const holes = tmpl(blk(i).tmpl).holes;
             const h = &holes[hi];
+            // The hole reads no field the write wrote (read and write sets): its value is the same.
+            const skip = SETS and !force and h.deps & DEPS == 0;
+            if (DEBUG and skip) DBG_SKIP = true;
             if (h.kind == HOLE_BOOL) {
+                if (skip) return;
                 const v = callFlag(h.f);
                 const cell = &blk(i).cells[hi];
                 if (v != cell.flag or (force and (H.mount_writes_false or v))) {
@@ -373,15 +379,18 @@ pub fn Engine(comptime H: type) type {
                 }
                 return;
             }
-            const s = callText(h.f);
-            const v = slice(&s);
             const cell = &blk(i).cells[hi];
-            const changed = force or !std.mem.eql(u8, cell.text.items, v);
-            if (changed) {
-                cell.text.clearRetainingCapacity();
-                cell.text.appendSlice(gpa, v) catch H.oom();
+            var changed = false;
+            if (!skip) {
+                const s = callText(h.f);
+                const v = slice(&s);
+                changed = force or !std.mem.eql(u8, cell.text.items, v);
+                if (changed) {
+                    cell.text.clearRetainingCapacity();
+                    cell.text.appendSlice(gpa, v) catch H.oom();
+                }
+                H.dropStr(s);
             }
-            H.dropStr(s);
             if (H.style_groups and h.kind == HOLE_STYLE) {
                 // One `style` write for the group, after its last hole.
                 STYLE_DIRTY = STYLE_DIRTY or changed;
@@ -519,8 +528,14 @@ pub fn Engine(comptime H: type) type {
             switch (sl.kind) {
                 SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => reconcile(i, si, sl, on),
                 SLOT_SHOW => {
-                    const v = callFlag(sl.text);
                     const kids = blk(i).slots[si].kids.items;
+                    if (SETS and sl.deps & DEPS == 0) {
+                        // The flag reads no written field: the part stays as it is.
+                        if (DEBUG) DBG_SKIP = true;
+                        if (kids.len > 0) refreshBlock(kids[0], on);
+                        return;
+                    }
+                    const v = callFlag(sl.text);
                     if (v and kids.len > 0) {
                         refreshBlock(kids[0], on);
                     } else if (v) {
@@ -531,6 +546,13 @@ pub fn Engine(comptime H: type) type {
                     }
                 },
                 SLOT_SWITCH => {
+                    if (SETS and sl.deps & DEPS == 0) {
+                        // The key reads no written field: the branch stays.
+                        if (DEBUG) DBG_SKIP = true;
+                        const kids = blk(i).slots[si].kids.items;
+                        if (kids.len > 0) refreshBlock(kids[0], on);
+                        return;
+                    }
                     const s = callText(sl.text);
                     const key = slice(&s);
                     const st = &blk(i).slots[si];
@@ -623,6 +645,11 @@ pub fn Engine(comptime H: type) type {
         pub const Write = enum { full, quiet, shape };
         pub var WRITE: Write = .full;
 
+        /// The fields the write of this refresh wrote (read and write sets, docs/SHPC_DESIGN.md
+        /// 5.11): a hole, flag, key or keys hole whose read set misses them is not called.
+        /// ALL for a reply, a task write, a subscription and a template without sets.
+        pub var DEPS: u64 = compile.ALL;
+
         // The old selected key, while `watchChanged` reports a change of a selection.
         pub var SEL_OLD: std.ArrayList(u8) = .empty;
 
@@ -631,6 +658,7 @@ pub fn Engine(comptime H: type) type {
         /// Keep the new value. True when it changed: then SEL_OLD has the old value.
         fn watchChanged(i: u32, si: u32, sl: *const Slot) bool {
             if (sl.kind != SLOT_EACH_SEL and sl.kind != SLOT_EACH_DEPS) return false;
+            if (SETS and sl.deps & DEPS == 0) return false;
             const s = callText(sl.text);
             defer H.dropStr(s);
             const st = &blk(i).slots[si];
@@ -663,7 +691,10 @@ pub fn Engine(comptime H: type) type {
             defer if (fan) gpa.free(sel_old);
             // Only the item that holds the write can have changed. Other items read only their own item.
             const hot: ?[]const u8 = if (nextStep(on)) |s| (if (s.kind == .item) stepKey(s) else null) else null;
-            if (WRITE == .quiet) {
+            // The keys read no written field: the list is the same, as after a quiet write.
+            const same_list = SETS and sl.keys_deps & DEPS == 0;
+            if (DEBUG and same_list) DBG_SKIP = true;
+            if (WRITE == .quiet or same_list) {
                 if (!fan and !all and hot == null) return;
                 for (blk(i).slots[si].kids.items) |id| {
                     const k = blk(id).key.items;
@@ -776,6 +807,8 @@ pub fn Engine(comptime H: type) type {
             writeFrom(i);
             // An `on_list` or `on_select` handler writes at the list around its item: the origin is the scope of the list.
             const mode: u8 = if (sub) 0 else t.handlers[n].mode;
+            // The fields the handlers write (a subscription: unknown).
+            const deps: u64 = if (!SETS or sub) compile.ALL else t.handlers[n].deps;
             if (DEBUG) DBG_EVENT = slice(if (sub) t.subs[n].kind else t.handlers[n].event);
             if (mode & compile.MODE_UP != 0) setOrigin(listScope(i));
             const acts: []const Callable = if (sub) (&t.subs[n].act)[0..1] else t.acts[t.handlers[n].off..][0..t.handlers[n].len];
@@ -790,6 +823,7 @@ pub fn Engine(comptime H: type) type {
                 H.callErased(act, @ptrCast(&MODEL), &arg);
             }
             H.actEnd(token);
+            if (SETS) DEPS = deps;
             refreshAll(if (mode & compile.MODE_QUIET != 0) .quiet else if (mode & compile.MODE_SHAPE != 0) .shape else .full);
         }
 
@@ -833,6 +867,9 @@ pub fn Engine(comptime H: type) type {
             STAT_CALLS = 0;
             WRITE = write;
             defer WRITE = .full;
+            defer if (SETS) {
+                DEPS = compile.ALL;
+            };
             if (DEBUG) DBG_SKIP = false;
             if (GATES) GATE_OFF = 0;
             refreshBlock(0, 0);
@@ -868,7 +905,7 @@ pub fn Engine(comptime H: type) type {
         pub var REPORT: std.ArrayList(u8) = .empty;
 
         /// Why the refresh did not visit a scope. `keyed` keeps the writer and the skipped key, `shape` the kept item key.
-        const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8, gate };
+        const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8, gate, deps };
 
         pub fn say(v: []const u8) void {
             REPORT.appendSlice(gpa, v) catch H.oom();
@@ -951,6 +988,11 @@ pub fn Engine(comptime H: type) type {
                     sayQ(DBG_EVENT);
                     say(" write an each item or a focus part was == to its old value, so it was not refreshed, but ");
                 },
+                .deps => {
+                    say("read set: after the ");
+                    sayQ(DBG_EVENT);
+                    say(" handler, whose write set the template states, ");
+                },
                 .none => say("host: a refreshed scope is stale: "),
             }
             say(what);
@@ -968,7 +1010,7 @@ pub fn Engine(comptime H: type) type {
             defer STAT_CALLS = calls;
             ENV.clearRetainingCapacity();
             ENV_OK = false;
-            verifyBlock(0, 0, .none);
+            verifyBlock(0, 0, if (SETS and DEPS != compile.ALL) .deps else .none);
         }
 
         fn verifyBlock(i: u32, on: ?u32, why0: Why) void {

@@ -18,6 +18,7 @@ platforms/desktop/targets/
 platforms/desktop/host/target/
 platforms/shpadoinkle/release.roc
 platforms/shpadoinkle/release-ops.roc
+platforms/shpadoinkle/ops.roc
 platforms/shpadoinkle/gates.roc
 platforms/shpadoinkle/gates-release.roc
 

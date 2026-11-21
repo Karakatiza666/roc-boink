@@ -82,13 +82,18 @@ pub fn build(b: *std.Build) void {
     // gates.roc (made here from main.roc; gates-release.roc is its release build): a host
     // without the engine compiles a gate as its child, so the gate code costs only the apps
     // that use it (docs/gpu/DESIGN.md, "Batch 1: size and copy follow-up").
+    // Two more, the check and the release host with the read and write sets of a template
+    // (docs/SHPC_DESIGN.md 5.11), for the `ops` and `release-ops` flavors that
+    // scripts/roc-build-app.sh makes: other hosts compile the sets out.
     const place_shp = b.addUpdateSourceFiles();
-    for ([_][2]bool{ .{ true, false }, .{ false, false }, .{ true, true }, .{ false, true } }) |flavor| {
+    for ([_][3]bool{ .{ true, false, false }, .{ false, false, false }, .{ true, true, false }, .{ false, true, false }, .{ true, false, true }, .{ false, false, true } }) |flavor| {
         const debug = flavor[0];
         const gates = flavor[1];
+        const sets = flavor[2];
         const shp_options = b.addOptions();
         shp_options.addOption(bool, "debug", debug);
         shp_options.addOption(bool, "gates", gates);
+        shp_options.addOption(bool, "sets", sets);
         const shp_mod = b.createModule(.{
             .root_source_file = b.path("platforms/shpadoinkle/host/host.zig"),
             .target = wasm,
@@ -100,7 +105,7 @@ pub fn build(b: *std.Build) void {
         const shp_host = b.addObject(.{ .name = "host", .root_module = shp_mod });
         shp_host.link_function_sections = true;
         shp_host.link_data_sections = true;
-        place_shp.addCopyFileToSource(shp_host.getEmittedBin(), b.fmt("platforms/shpadoinkle/targets/{s}wasm32/host.wasm", .{shpTargets(debug, gates)}));
+        place_shp.addCopyFileToSource(shp_host.getEmittedBin(), b.fmt("platforms/shpadoinkle/targets/{s}wasm32/host.wasm", .{if (sets) (if (debug) "sets/" else "sets-release/") else shpTargets(debug, gates)}));
     }
     place_shp.addBytesToSource(platformFlavor(b, false, false), "platforms/shpadoinkle/release.roc");
     place_shp.addBytesToSource(platformFlavor(b, true, true), "platforms/shpadoinkle/gates.roc");

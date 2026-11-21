@@ -4,12 +4,17 @@
 #   examples/todomvc/tests/ against the TodoMVC template examples/todomvc_shp,
 #   tests/e2e/jsbench_test.roc against the jsbench template examples/jsbench_shp,
 #   tests/e2e/stress_test.roc against the stress template examples/stress_shp.
-# Usage: shpc-e2e.sh <roc> <opt> <port>. The apps are built as
+# Usage: shpc-e2e.sh <roc> <opt> <port> [ops]. The apps are built as
 # build/shpc-<opt>/{todomvc,jsbench,stress}.wasm and served under /todomvc/, ...
+# `ops`: on the ops flavor of the check host (scripts/roc-build-app.sh), into
+# build/shpc-check-ops-<opt>/: the host gets the template's op list with its read and write
+# sets (docs/SHPC_DESIGN.md 5.11), and the debug check verifies each skipped hole.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-opt=$2 port=$3
+opt=$2 port=$3 flavor=${4:-}
+dir=shpc-$opt
+[ "$flavor" = ops ] && dir=shpc-check-ops-$opt
 cd "$root"
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
@@ -18,16 +23,19 @@ if [ ! -x "$pw/playwright" ]; then
   echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2
   exit 1
 fi
-out=build/shpc-$opt
-scripts/roc-build-app.sh "$roc" "$opt" examples/todomvc_shp/app.roc "$out/todomvc.wasm" || exit 1
-scripts/roc-build-app.sh "$roc" "$opt" examples/jsbench_shp/app.roc "$out/jsbench.wasm" || exit 1
-scripts/roc-build-app.sh "$roc" "$opt" examples/stress_shp/app.roc "$out/stress.wasm" || exit 1
+out=build/$dir
+for app in todomvc jsbench stress; do
+  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_shp/app.roc" "$out/$app.wasm" $flavor || exit 1
+done
 export PATH="$(dirname "$roc"):$pw:$PATH"
-export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="shpc-$opt"
+export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$dir"
 # The template calls 17 holes for an add, not 16: each todo has one more hole,
 # the `{#if visible(filter, todo)}` flag (docs/SHPC_DESIGN.md 3.1).
 export TODOMVC_ADD_CALLS=17
-node platforms/shpadoinkle/www/serve.mjs "$port" "shpc-$opt" >/dev/null 2>&1 &
+# With the read sets (ops): a select calls the selected key hole and the class hole
+# of the old and the new row, not their id and label holes (docs/SHPC_DESIGN.md 5.11).
+[ "$flavor" = ops ] && export JSBENCH_SELECT_CALLS=3
+node platforms/shpadoinkle/www/serve.mjs "$port" "$dir" >/dev/null 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 for _ in $(seq 100); do
