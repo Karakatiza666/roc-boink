@@ -5,7 +5,8 @@
 //! The thread owns the socket: DNS, TCP, TLS, the opening handshake, frames, Pong answers
 //! (tungstenite's), keepalive Pings, the closing handshake and a bounded inbound queue of
 //! whole messages. After the handshake the socket is non-blocking and the thread waits in
-//! `poll` on it and on an eventfd that the main thread writes after it queued something.
+//! `poll` on it and on a `Wake` (an eventfd on Linux; `os.rs`) that the main thread pokes
+//! after it queued something.
 //!
 //! The main thread only touches `Shared` under its lock: sends, closes, Pings and Pongs
 //! are queued (never wait); `receive` takes a queued message, or registers its waiter and
@@ -25,7 +26,6 @@ use crate::completion::{Queue, Waiter};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -89,7 +89,7 @@ pub struct Conn {
     id: u64,
     max: u64,
     sh: Mutex<Shared>,
-    wake: OwnedFd,
+    wake: super::os::Wake,
     /// A clone of the socket, to shut it down from the main thread (cancel, stop).
     sock: Mutex<Option<TcpStream>>,
     q: Queue,
@@ -101,8 +101,7 @@ impl Conn {
     }
 
     fn poke(&self) {
-        let one: u64 = 1;
-        unsafe { libc::write(self.wake.as_raw_fd(), &one as *const u64 as *const libc::c_void, 8) };
+        self.wake.poke();
     }
 
     fn shutdown(&self) {
@@ -147,15 +146,11 @@ pub fn sendable_code(code: u16) -> bool {
 /// protocol, 5 refused, 0 network error). The id is known now; the handle cancels.
 pub fn connect(w: Waiter, url: &str, protocols: &str, headers: Vec<(String, String)>, max: u64) -> (u64, Arc<Cancel>) {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
-    if fd < 0 {
-        crate::roc::fatal("hostio: eventfd failed");
-    }
     let conn = Arc::new(Conn {
         id,
         max: if max == 0 { DEFAULT_MAX_MESSAGE } else { max },
         sh: Mutex::new(Shared::default()),
-        wake: unsafe { OwnedFd::from_raw_fd(fd) },
+        wake: super::os::Wake::new(),
         sock: Mutex::new(None),
         q: super::queue(),
     });
@@ -534,7 +529,6 @@ fn thread_main(conn: Arc<Conn>, w: Waiter, url: String, protocols: String, heade
 
 /// The connection's loop until its end (closure, and the socket is done or timed out).
 fn run(conn: &Conn, ws: &mut WebSocket<Stream>) {
-    let sock: RawFd = ws.get_ref().tcp().as_raw_fd();
     let mut last_rx = Instant::now();
     let mut ping_at: Option<Instant> = None;
     let mut close_at: Option<Instant> = None;
@@ -691,19 +685,7 @@ fn run(conn: &Conn, ws: &mut WebSocket<Stream>) {
             let sh = conn.lock();
             sh.inbox.len() >= MAX_QUEUE_MESSAGES || sh.inbox_bytes >= MAX_QUEUE_BYTES
         };
-        let mut ev = 0;
-        if !full {
-            ev |= libc::POLLIN;
-        }
-        if want_write {
-            ev |= libc::POLLOUT;
-        }
-        let mut fds = [libc::pollfd { fd: sock, events: ev, revents: 0 }, libc::pollfd { fd: conn.wake.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
-        unsafe { libc::poll(fds.as_mut_ptr(), 2, ms.max(0)) };
-        if fds[1].revents != 0 {
-            let mut v: u64 = 0;
-            unsafe { libc::read(conn.wake.as_raw_fd(), &mut v as *mut u64 as *mut libc::c_void, 8) };
-        }
+        super::os::wait_socket(ws.get_ref().tcp(), !full, want_write, &conn.wake, ms.max(0));
     }
 }
 

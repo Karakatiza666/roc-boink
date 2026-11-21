@@ -1,0 +1,277 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sat, 21 Nov 2026 18:56:33 +0400
+Subject: [PATCH] Share the wgpu device and the vello renderer between window
+ renderers
+
+---
+ src/lib.rs             |   2 +-
+ src/window_renderer.rs | 144 +++++++++++++++++++++++++++++++++--------
+ 2 files changed, 117 insertions(+), 29 deletions(-)
+
+diff --git a/src/lib.rs b/src/lib.rs
+index 757ddaa..19815ba 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -9,7 +9,7 @@ mod window_renderer;
+ pub use image_renderer::VelloImageRenderer;
+ pub use scene::VelloScenePainter;
+ pub use wgpu_context::DeviceHandle;
+-pub use window_renderer::{VelloRendererOptions, VelloWindowRenderer};
++pub use window_renderer::{VelloRendererOptions, VelloSharedContext, VelloWindowRenderer};
+ 
+ pub use wgpu;
+ 
+diff --git a/src/window_renderer.rs b/src/window_renderer.rs
+index fa54f08..bca2924 100644
+--- a/src/window_renderer.rs
++++ b/src/window_renderer.rs
+@@ -5,7 +5,9 @@ use debug_timer::debug_timer;
+ use futures_channel::oneshot;
+ use peniko::{Color, ImageData};
+ use rustc_hash::FxHashMap;
++use std::cell::RefCell;
+ use std::future::Future;
++use std::rc::Rc;
+ use std::sync::Arc;
+ use vello::{
+     AaConfig, AaSupport, RenderParams, Renderer as VelloRenderer, RendererOptions,
+@@ -37,10 +39,41 @@ fn spawn_init<F: Future<Output = ()>>(f: F) {
+ }
+ 
+ struct ActiveRenderState {
+-    renderer: VelloRenderer,
++    /// The renderer's own vello `Renderer`, or the one it shares with the other window
++    /// renderers of a [`VelloSharedContext`] on the same device.
++    renderer: Rc<RefCell<VelloRenderer>>,
+     render_surface: SurfaceRenderer<'static>,
+ }
+ 
++/// GPU state that several [`VelloWindowRenderer`]s can share: one wgpu `Instance`, and per
++/// device one `DeviceHandle` and one vello `Renderer` (its compiled pipelines). A window
++/// renderer made with [`VelloWindowRenderer::with_shared_context`] creates a device and a
++/// vello renderer only when no window renderer of the context made one yet that can
++/// present to its surface; otherwise its resume costs a surface. Not `Send`: the windows
++/// of an app render on one thread.
++#[derive(Clone, Default)]
++pub struct VelloSharedContext {
++    inner: Rc<RefCell<SharedState>>,
++}
++
++#[derive(Default)]
++struct SharedState {
++    /// Made from the first window renderer's options (features, limits).
++    wgpu_context: Option<Rc<RefCell<WGPUContext>>>,
++    devices: Vec<(DeviceHandle, Rc<RefCell<VelloRenderer>>)>,
++}
++
++impl VelloSharedContext {
++    pub fn new() -> Self {
++        Self::default()
++    }
++
++    /// Devices (and vello renderers) made so far.
++    pub fn device_count(&self) -> usize {
++        self.inner.borrow().devices.len()
++    }
++}
++
+ /// Result of a successful asynchronous resume; both the active state and the
+ /// `WGPUContext` are returned so the renderer can reclaim the context.
+ struct InitOutput {
+@@ -161,7 +194,9 @@ pub struct VelloWindowRenderer {
+     render_state: RenderState,
+     window_handle: Option<Arc<dyn WindowHandle>>,
+ 
+-    wgpu_context: WGPUContext,
++    /// Its own, or the shared context's.
++    wgpu_context: Rc<RefCell<WGPUContext>>,
++    shared: Option<VelloSharedContext>,
+     scene: VelloScene,
+     config: VelloRendererOptions,
+ 
+@@ -179,7 +214,29 @@ impl VelloWindowRenderer {
+         let config = config.into();
+         Self {
+             render_state: RenderState::Suspended,
+-            wgpu_context: build_wgpu_context(&config),
++            wgpu_context: Rc::new(RefCell::new(build_wgpu_context(&config))),
++            shared: None,
++            config,
++            window_handle: None,
++            scene: VelloScene::new(),
++            texture_handles: FxHashMap::default(),
++        }
++    }
++
++    /// A window renderer that shares its instance, device and vello renderer with the
++    /// other window renderers of `shared` (see [`VelloSharedContext`]).
++    pub fn with_shared_context(config: impl Into<VelloRendererOptions>, shared: &VelloSharedContext) -> Self {
++        let config = config.into();
++        let wgpu_context = shared
++            .inner
++            .borrow_mut()
++            .wgpu_context
++            .get_or_insert_with(|| Rc::new(RefCell::new(build_wgpu_context(&config))))
++            .clone();
++        Self {
++            render_state: RenderState::Suspended,
++            wgpu_context,
++            shared: Some(shared.clone()),
+             config,
+             window_handle: None,
+             scene: VelloScene::new(),
+@@ -207,7 +264,7 @@ impl RenderContext for VelloWindowRenderer {
+         if let Ok(texture) = resource.downcast::<Texture>() {
+             let id = ResourceId::new();
+             self.texture_handles
+-                .insert(id, active.renderer.register_texture(*texture));
++                .insert(id, active.renderer.borrow_mut().register_texture(*texture));
+             Ok(id)
+         } else {
+             Err(anyrender::RegisterResourceErrorKind::UnsupportedResourceKind.into())
+@@ -220,7 +277,7 @@ impl RenderContext for VelloWindowRenderer {
+         };
+ 
+         if let Some(handle) = self.texture_handles.remove(&resource_id) {
+-            active.renderer.unregister_texture(handle);
++            active.renderer.borrow_mut().unregister_texture(handle);
+         }
+     }
+ 
+@@ -278,11 +335,12 @@ impl WindowRenderer for VelloWindowRenderer {
+ 
+         let surface = self
+             .wgpu_context
++            .borrow()
+             .create_surface(window_handle)
+             .expect("Error creating surface");
+-        let instance = self.wgpu_context.instance.clone();
+-        let extra_features = self.wgpu_context.extra_features();
+-        let override_limits = self.wgpu_context.override_limits();
++        let instance = self.wgpu_context.borrow().instance.clone();
++        let extra_features = self.wgpu_context.borrow().extra_features();
++        let override_limits = self.wgpu_context.borrow().override_limits();
+         let mut composite_alpha_mode = match self.config.composite_alpha_mode {
+             anyrender::CompositeAlphaMode::Auto => CompositeAlphaMode::Auto,
+             anyrender::CompositeAlphaMode::Opaque => CompositeAlphaMode::Opaque,
+@@ -301,9 +359,22 @@ impl WindowRenderer for VelloWindowRenderer {
+         };
+         let pipeline_cache = self.config.pipeline_cache.clone();
+         let desired_maximum_frame_latency = self.config.desired_maximum_frame_latency;
+-        let existing_device_handle = self
+-            .wgpu_context
+-            .find_compatible_device_handle(Some(&surface));
++        // A shared context: the device (and vello renderer) of an earlier window renderer
++        // that can present to this surface.
++        let shared = self.shared.clone();
++        let shared_device = shared.as_ref().and_then(|sh| {
++            sh.inner
++                .borrow()
++                .devices
++                .iter()
++                .find(|(d, _)| d.adapter.is_surface_supported(&surface))
++                .map(|(d, r)| (d.clone(), r.clone()))
++        });
++        let existing_device_handle = match &shared_device {
++            Some((d, _)) => Some(d.clone()),
++            None if shared.is_some() => None,
++            None => self.wgpu_context.borrow_mut().find_compatible_device_handle(Some(&surface)),
++        };
+ 
+         spawn_init(async move {
+             let device_handle = match existing_device_handle {
+@@ -382,16 +453,30 @@ impl WindowRenderer for VelloWindowRenderer {
+             )
+             .expect("Error creating SurfaceRenderer");
+ 
+-            let renderer = VelloRenderer::new(
+-                render_surface.device(),
+-                RendererOptions {
+-                    antialiasing_support: AaSupport::all(),
+-                    use_cpu: false,
+-                    num_init_threads: DEFAULT_THREADS,
+-                    pipeline_cache,
+-                },
+-            )
+-            .unwrap();
++            let renderer = match shared_device {
++                Some((_, renderer)) => renderer,
++                None => {
++                    let renderer = Rc::new(RefCell::new(
++                        VelloRenderer::new(
++                            render_surface.device(),
++                            RendererOptions {
++                                antialiasing_support: AaSupport::all(),
++                                use_cpu: false,
++                                num_init_threads: DEFAULT_THREADS,
++                                pipeline_cache,
++                            },
++                        )
++                        .unwrap(),
++                    ));
++                    if let Some(sh) = &shared {
++                        sh.inner
++                            .borrow_mut()
++                            .devices
++                            .push((render_surface.device_handle.clone(), renderer.clone()));
++                    }
++                    renderer
++                }
++            };
+ 
+             let _ = sender.send(InitOutput {
+                 active: ActiveRenderState {
+@@ -409,8 +494,11 @@ impl WindowRenderer for VelloWindowRenderer {
+             RenderState::Suspended => false,
+             RenderState::Pending { receiver } => match receiver.try_recv() {
+                 Ok(Some(InitOutput { active })) => {
+-                    let device_handle = active.render_surface.device_handle.clone();
+-                    self.wgpu_context.device_pool.push(device_handle);
++                    // A shared context keeps its devices itself.
++                    if self.shared.is_none() {
++                        let device_handle = active.render_surface.device_handle.clone();
++                        self.wgpu_context.borrow_mut().device_pool.push(device_handle);
++                    }
+                     self.render_state = RenderState::Active(active);
+                     true
+                 }
+@@ -423,7 +511,7 @@ impl WindowRenderer for VelloWindowRenderer {
+         if let RenderState::Active(active) = &mut self.render_state {
+             // Unregister all textures on suspend
+             for (_id, handle) in self.texture_handles.drain() {
+-                active.renderer.unregister_texture(handle);
++                active.renderer.borrow_mut().unregister_texture(handle);
+             }
+         }
+         self.render_state = RenderState::Suspended;
+@@ -441,13 +529,14 @@ impl WindowRenderer for VelloWindowRenderer {
+         };
+ 
+         let render_surface = &mut state.render_surface;
++        let mut renderer = state.renderer.borrow_mut();
+ 
+         debug_timer!(timer, feature = "log_frame_times");
+ 
+         // Regenerate the vello scene
+         draw_fn(&mut VelloScenePainter {
+             inner: &mut self.scene,
+-            renderer: Some(&mut state.renderer),
++            renderer: Some(&mut renderer),
+             device_handle: Some(&render_surface.device_handle),
+             texture_handles: Some(&mut self.texture_handles),
+             pattern_scenes: Default::default(),
+@@ -468,11 +557,10 @@ impl WindowRenderer for VelloWindowRenderer {
+         };
+ 
+         for handle in self.texture_handles.values() {
+-            state.renderer.mark_override_image_dirty(handle);
++            renderer.mark_override_image_dirty(handle);
+         }
+ 
+-        state
+-            .renderer
++        renderer
+             .render_to_texture(
+                 render_surface.device(),
+                 render_surface.queue(),

@@ -111,13 +111,16 @@ expect_aborts() { # name before want
 	if [ "$got" -ne "$3" ]; then bad "$1: the server saw $got aborted request(s), expected $3"; else good "$1: the server saw $got aborted request(s)"; fi
 }
 
+# The clock in ns (GNU date; macOS's date has no %N, M7).
+now_ns() { case $(date +%N) in *N) python3 -c 'import time; print(time.time_ns())' ;; *) date +%s%N ;; esac; }
+
 # A CLI program: stdin from IN (placeholders replaced), stdout compared with GOLDEN.
 cli() { # name exe in golden
 	sed -e "s#@BASE@#$BASE#g" -e "s#@SBASE@#$SBASE#g" "$3" > "$DIR/$1.in"
-	t0=$(date +%s%N)
+	t0=$(now_ns)
 	SHP_CHECK=1 timeout 60 "$2" --shp-run < "$DIR/$1.in" > "$DIR/$1.out" 2> "$DIR/$1.err"
 	code=$?
-	t1=$(date +%s%N)
+	t1=$(now_ns)
 	sed -e "s#$BASE#@BASE@#g" -e "s#$SBASE#@SBASE@#g" "$DIR/$1.out" > "$DIR/$1.norm"
 	if [ $code -ne 0 ]; then
 		bad "$1: exit code $code"
@@ -135,10 +138,10 @@ cli() { # name exe in golden
 script() { # name exe [tag]
 	tag=${3:-}
 	sed -e "s#@BASE@#$BASE#g" -e "s#@SBASE@#$SBASE#g" -e "s#@WSBASE@#${WS_BASE:-}#g" "$HERE/$1.txt" > "$DIR/$1$tag.txt"
-	t0=$(date +%s%N)
+	t0=$(now_ns)
 	timeout 60 "$2" --script "$DIR/$1$tag.txt" > "$DIR/$1$tag.out" 2> "$DIR/$1$tag.err"
 	code=$?
-	t1=$(date +%s%N)
+	t1=$(now_ns)
 	if [ $code -ne 0 ]; then
 		bad "$1$tag: script exit code $code"
 		sed -e "s#$BASE#@BASE@#g" "$DIR/$1$tag.out" | tail -20
@@ -156,7 +159,7 @@ code=$?
 if [ $code -ne 0 ] || [ -s "$DIR/empty.out" ]; then bad "lines with empty input: exit $code"; cat "$DIR/empty.err"; else good "lines --shp-run with empty input: exit 0, no output"; fi
 
 # Tool mode: exit!(3) while other tasks run.
-t0=$(date +%s%N)
+t0=$(now_ns)
 (sleep 0.3; cat "$DV/tool.in") | SHP_CHECK=1 timeout 30 "$BIN/tool" --shp-run > "$DIR/tool.out" 2> "$DIR/tool.err"
 code=$?
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))
@@ -181,7 +184,7 @@ mkdir -p "$DIR/fsprobe-work" "$DIR/bin"
 printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/xdg-open"
 printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
 chmod +x "$DIR/bin/xdg-open" "$DIR/bin/notify-send"
-t0=$(date +%s%N)
+t0=$(now_ns)
 PATH="$DIR/bin:$PATH" XDG_DATA_HOME="$DIR/xdg-data" SHP_APP_NAME=fsprobe SHP_CHOOSER=/picked/file.txt SHP_CHECK=1 \
 	timeout 60 "$BIN/fsprobe" --shp-run "$DIR/fsprobe-work" "$BASE" > "$DIR/fsprobe.out" 2> "$DIR/fsprobe.err"
 code=$?
@@ -239,11 +242,11 @@ for tls in plain tls; do
 	if [ $tls = plain ]; then WS_BASE=$WSBASE; else WS_BASE=$WSSBASE; fi
 	script chat "$BIN/chat" "-$tls"
 	script ticker "$BIN/ticker" "-$tls"
-	t0=$(date +%s%N)
+	t0=$(now_ns)
 	wsurl=$(echo "$WS_BASE" | sed -e 's#^http:#ws:#' -e 's#^https:#wss:#')
 	SHP_CHECK=1 timeout 60 "$BIN/wsprobe" --shp-run "$wsurl" > "$DIR/wsprobe-$tls.out" 2> "$DIR/wsprobe-$tls.err"
 	code=$?
-	t1=$(date +%s%N)
+	t1=$(now_ns)
 	if [ $code -ne 0 ]; then
 		bad "wsprobe ($tls): exit code $code"
 		cat "$DIR/wsprobe-$tls.out" "$DIR/wsprobe-$tls.err" | head -30

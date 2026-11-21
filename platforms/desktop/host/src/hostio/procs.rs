@@ -13,12 +13,19 @@
 //!   with nothing to give, the waiter is kept and the pump posts `ready` when there is, so
 //!   a canceled read loses nothing. `release` (the scope ended) kills it as a canceled
 //!   `run` does; stderr goes to the app's.
+//!
+//! Unix (milestone M7): the wakeups are `os::Wake` (an eventfd on Linux, a pipe on macOS);
+//! macOS has no pidfd, so the exit is noticed by `try_wait` every few ms (the code path
+//! Linux takes on kernels before 5.3). Windows has its own module (`procs_portable.rs`).
 
 use super::{Cancel, post, status};
 use crate::completion::{Queue, Waiter};
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use super::os::Wake;
+#[cfg(target_os = "linux")]
+use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -33,24 +40,6 @@ pub const PROC_BUFFER: usize = 1 << 20;
 pub const KILL_GRACE: Duration = Duration::from_secs(2);
 
 pub type Answer = (u16, u64, Vec<u8>, Vec<u8>);
-
-fn eventfd() -> OwnedFd {
-    let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
-    if fd < 0 {
-        crate::roc::fatal("hostio: eventfd failed");
-    }
-    unsafe { OwnedFd::from_raw_fd(fd) }
-}
-
-fn poke(fd: RawFd) {
-    let one: u64 = 1;
-    unsafe { libc::write(fd, &one as *const u64 as *const libc::c_void, 8) };
-}
-
-fn drain(fd: RawFd) {
-    let mut v: u64 = 0;
-    unsafe { libc::read(fd, &mut v as *mut u64 as *mut libc::c_void, 8) };
-}
 
 fn nonblock(fd: RawFd) {
     unsafe {
@@ -81,9 +70,16 @@ fn spawn_err(program: &str, e: &std::io::Error) -> Answer {
 }
 
 /// A pollable fd that becomes readable when process `pid` exits (Linux 5.3+).
+#[cfg(target_os = "linux")]
 fn pidfd_of(pid: u32) -> Option<OwnedFd> {
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::c_int, 0) } as RawFd;
     if fd >= 0 { Some(unsafe { OwnedFd::from_raw_fd(fd) }) } else { None }
+}
+
+/// No pidfd outside Linux: the callers poll `try_wait`.
+#[cfg(not(target_os = "linux"))]
+fn pidfd_of(_pid: u32) -> Option<OwnedFd> {
+    None
 }
 
 fn exit_code(st: std::process::ExitStatus) -> i32 {
@@ -115,11 +111,12 @@ pub fn run(cwd: &str, argv: &[String], stdin: Vec<u8>, max: u64, c: &Cancel) -> 
         Err(e) => return spawn_err(&argv[0], &e),
     };
     let pid = child.id();
-    let wake = eventfd();
-    let wfd = wake.as_raw_fd();
+    let wake = Arc::new(Wake::new());
+    let wfd = wake.fd();
+    let w2 = wake.clone();
     c.on_cancel(move || {
         signal_group(pid, libc::SIGTERM);
-        poke(wfd);
+        w2.poke();
     });
     let mut out_pipe = child.stdout.take();
     let mut err_pipe = child.stderr.take();
@@ -208,7 +205,7 @@ pub fn run(cwd: &str, argv: &[String], stdin: Vec<u8>, max: u64, c: &Cancel) -> 
                         Err(_) => in_pipe = None,
                     }
                 }
-                _ => drain(wfd),
+                _ => wake.drain(),
             }
         }
     }
@@ -242,7 +239,7 @@ pub fn run(cwd: &str, argv: &[String], stdin: Vec<u8>, max: u64, c: &Cancel) -> 
                 let mut fds = [libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: wfd, events: libc::POLLIN, revents: 0 }];
                 unsafe { libc::poll(fds.as_mut_ptr(), 2, ms) };
                 if fds[1].revents != 0 {
-                    drain(wfd);
+                    wake.drain();
                 }
             }
             None => std::thread::sleep(Duration::from_millis(1)),
@@ -280,7 +277,7 @@ struct PShared {
 struct Proc {
     pid: u32,
     sh: Mutex<PShared>,
-    wake: OwnedFd,
+    wake: Wake,
     q: Queue,
 }
 
@@ -315,7 +312,7 @@ pub fn spawn(cwd: &str, argv: &[String]) -> Result<u64, Answer> {
     }
     let child = cmd.spawn().map_err(|e| spawn_err(&argv[0], &e))?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let p = Arc::new(Proc { pid: child.id(), sh: Mutex::new(PShared::default()), wake: eventfd(), q: super::queue() });
+    let p = Arc::new(Proc { pid: child.id(), sh: Mutex::new(PShared::default()), wake: Wake::new(), q: super::queue() });
     procs().get_or_insert_with(HashMap::new).insert(id, p.clone());
     super::spawn_thread(&format!("shp-proc-{id}"), move || pump(p, child));
     Ok(id)
@@ -367,7 +364,7 @@ fn pump(p: Arc<Proc>, mut child: Child) {
             fds.push(libc::pollfd { fd: inp.as_ref().unwrap().as_raw_fd(), events: libc::POLLOUT, revents: 0 });
             who.push(b'i');
         }
-        fds.push(libc::pollfd { fd: p.wake.as_raw_fd(), events: libc::POLLIN, revents: 0 });
+        fds.push(libc::pollfd { fd: p.wake.fd(), events: libc::POLLIN, revents: 0 });
         who.push(b'w');
         if let Some(fd) = &pidfd {
             if p.lock().exited.is_none() {
@@ -419,7 +416,7 @@ fn pump(p: Arc<Proc>, mut child: Child) {
                         }
                     }
                 }
-                b'w' => drain(p.wake.as_raw_fd()),
+                b'w' => p.wake.drain(),
                 _ => {}
             }
         }
@@ -440,7 +437,7 @@ pub fn read_line(id: u64) -> Line {
         let mut l: Vec<u8> = sh.buf.drain(..=k).collect();
         l.pop();
         drop(sh);
-        poke(p.wake.as_raw_fd());
+        p.wake.poke();
         return Line::Line(l);
     }
     if sh.eof {
@@ -486,7 +483,7 @@ pub fn write(id: u64, bytes: &[u8]) -> bool {
     }
     sh.stdin.extend_from_slice(bytes);
     drop(sh);
-    poke(p.wake.as_raw_fd());
+    p.wake.poke();
     true
 }
 
@@ -494,7 +491,7 @@ pub fn write(id: u64, bytes: &[u8]) -> bool {
 pub fn close_stdin(id: u64) -> bool {
     let Some(p) = get(id) else { return false };
     p.lock().close_stdin = true;
-    poke(p.wake.as_raw_fd());
+    p.wake.poke();
     true
 }
 
@@ -516,7 +513,7 @@ pub fn release(id: u64) {
     }
     p.notify(&mut sh);
     drop(sh);
-    poke(p.wake.as_raw_fd());
+    p.wake.poke();
 }
 
 /// R17: every child left is killed.
@@ -529,7 +526,7 @@ pub fn stop_all() {
             signal_group(p.pid, libc::SIGKILL);
         }
         drop(sh);
-        poke(p.wake.as_raw_fd());
+        p.wake.poke();
     }
 }
 

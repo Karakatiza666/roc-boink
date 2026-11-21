@@ -244,10 +244,28 @@ pub struct Sched {
     pub measure_depth: bool,
 }
 
+/// The monotonic clock, ns.
+#[cfg(unix)]
 pub fn now() -> u64 {
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
     ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
+}
+
+/// The monotonic clock, ns (QueryPerformanceCounter).
+#[cfg(windows)]
+pub fn now() -> u64 {
+    use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+    static FREQ: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let f = *FREQ.get_or_init(|| {
+        let mut f = 0i64;
+        unsafe { QueryPerformanceFrequency(&mut f) };
+        f.max(1) as u64
+    });
+    let mut c = 0i64;
+    unsafe { QueryPerformanceCounter(&mut c) };
+    let c = c as u64;
+    (c / f) * 1_000_000_000 + (c % f) * 1_000_000_000 / f
 }
 
 const MS: u64 = 1_000_000;

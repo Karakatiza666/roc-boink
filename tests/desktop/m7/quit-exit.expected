@@ -1,0 +1,7 @@
+> start
+> click #increment
+  click "" (1 ops)
+> expect text #count "1"
+> quit
+  exit (quit: the main window closed)
+> exit: blocks 1, live Roc allocations after deinit 0

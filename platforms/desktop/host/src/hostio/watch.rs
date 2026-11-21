@@ -12,7 +12,9 @@
 //!
 //! **Polling fallback.** When the system has no inotify instance left (the per-user
 //! limit is used up by other programs) the thread lists every watched directory each
-//! `POLL_MS`, with the same meaning; changes between two lists are merged.
+//! `POLL_MS`, with the same meaning; changes between two lists are merged. Off Linux
+//! (macOS, Windows: milestone M7) polling is the only mode: no FSEvents or
+//! ReadDirectoryChangesW yet, so a change shows within `POLL_MS`.
 //!
 //! Changes queue per watch (at most `MAX_QUEUED`, then one `overflow`; a change equal to
 //! the last queued one is dropped). `next` is a receive-type wait (a canceled wait loses
@@ -21,10 +23,12 @@
 use super::{post, status};
 use crate::completion::{Queue, Waiter};
 use std::collections::{HashMap, VecDeque};
+#[cfg(target_os = "linux")]
 use std::ffi::CString;
+#[cfg(target_os = "linux")]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+#[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -50,9 +54,13 @@ struct W {
     waiter: Option<Waiter>,
 }
 
+/// No inotify outside Linux: the watches poll there (milestone M7).
+#[cfg(not(target_os = "linux"))]
+type OwnedFd = std::convert::Infallible;
+
 struct Watcher {
     ifd: Option<OwnedFd>,
-    efd: OwnedFd,
+    efd: super::os::Wake,
     ws: Mutex<Vec<W>>,
     stopping: AtomicBool,
     q: Queue,
@@ -63,8 +71,7 @@ impl Watcher {
         self.ws.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn poke(&self) {
-        let one: u64 = 1;
-        unsafe { libc::write(self.efd.as_raw_fd(), &one as *const u64 as *const libc::c_void, 8) };
+        self.efd.poke();
     }
 }
 
@@ -85,12 +92,19 @@ fn scan(dir: &Path, only: &Option<String>) -> HashMap<String, Stamp> {
             }
         }
         if let Ok(md) = std::fs::symlink_metadata(e.path()) {
-            m.insert(name, Stamp { size: md.len(), mtime_ns: md.mtime() as i128 * 1_000_000_000 + md.mtime_nsec() as i128, ino: md.ino() });
+            let (mtime_ns, ino) = super::os::stamp(&md);
+            m.insert(name, Stamp { size: md.len(), mtime_ns, ino });
         }
     }
     m
 }
 
+#[cfg(not(target_os = "linux"))]
+fn add_watch(_ifd: &Option<OwnedFd>, _dir: &Path) -> i32 {
+    -1
+}
+
+#[cfg(target_os = "linux")]
 fn add_watch(ifd: &Option<OwnedFd>, dir: &Path) -> i32 {
     let Some(fd) = ifd else { return -1 };
     let Ok(c) = CString::new(dir.as_os_str().as_bytes()) else { return -1 };
@@ -132,62 +146,86 @@ fn watcher() -> Arc<Watcher> {
     if let Some(w) = g.as_ref() {
         return w.clone();
     }
-    let ifd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
-    let ifd = if ifd >= 0 { Some(unsafe { OwnedFd::from_raw_fd(ifd) }) } else { None };
+    let ifd = inotify();
     if ifd.is_none() && std::env::var_os("SHP_TRACE").is_some() {
-        eprintln!("[host] watch: no inotify instance left; polling every {POLL_MS} ms");
+        eprintln!("[host] watch: no inotify instance; polling every {POLL_MS} ms");
     }
-    let efd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
-    if efd < 0 {
-        crate::roc::fatal("hostio: eventfd failed");
-    }
-    let w = Arc::new(Watcher { ifd, efd: unsafe { OwnedFd::from_raw_fd(efd) }, ws: Mutex::new(Vec::new()), stopping: AtomicBool::new(false), q: super::queue() });
+    let w = Arc::new(Watcher { ifd, efd: super::os::Wake::new(), ws: Mutex::new(Vec::new()), stopping: AtomicBool::new(false), q: super::queue() });
     let w2 = w.clone();
     super::spawn_thread("shp-watch", move || thread_main(w2));
     *g = Some(w.clone());
     w
 }
 
+#[cfg(target_os = "linux")]
+fn inotify() -> Option<OwnedFd> {
+    let ifd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+    if ifd >= 0 { Some(unsafe { OwnedFd::from_raw_fd(ifd) }) } else { None }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn inotify() -> Option<OwnedFd> {
+    None
+}
+
+/// Wait for a poke, an inotify event or the poll period.
+#[cfg(target_os = "linux")]
+fn wait(w: &Watcher) {
+    let mut fds = vec![libc::pollfd { fd: w.efd.fd(), events: libc::POLLIN, revents: 0 }];
+    if let Some(i) = &w.ifd {
+        fds.push(libc::pollfd { fd: i.as_raw_fd(), events: libc::POLLIN, revents: 0 });
+    }
+    let ms = if w.ifd.is_some() { -1 } else { POLL_MS };
+    unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
+    if fds[0].revents != 0 {
+        w.efd.drain();
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn wait(w: &Watcher) {
+    w.efd.wait(POLL_MS);
+}
+
+/// The watch descriptors with events since the last call; None for all of them (an
+/// overflow, or polling).
+#[cfg(target_os = "linux")]
+fn events(w: &Watcher, buf: &mut [u8]) -> Option<Vec<i32>> {
+    let i = w.ifd.as_ref()?;
+    let mut wds = Vec::new();
+    let mut all = false;
+    loop {
+        let n = unsafe { libc::read(i.as_raw_fd(), buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
+        if n <= 0 {
+            break;
+        }
+        let mut off = 0usize;
+        while off + std::mem::size_of::<libc::inotify_event>() <= n as usize {
+            let ev = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(off) as *const libc::inotify_event) };
+            if ev.mask & libc::IN_Q_OVERFLOW != 0 {
+                all = true;
+            }
+            wds.push(ev.wd);
+            off += std::mem::size_of::<libc::inotify_event>() + ev.len as usize;
+        }
+    }
+    if all { None } else { Some(wds) }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn events(_w: &Watcher, _buf: &mut [u8]) -> Option<Vec<i32>> {
+    None
+}
+
 fn thread_main(w: Arc<Watcher>) {
     let mut buf = vec![0u8; 16 << 10];
     loop {
-        let mut fds = vec![libc::pollfd { fd: w.efd.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
-        if let Some(i) = &w.ifd {
-            fds.push(libc::pollfd { fd: i.as_raw_fd(), events: libc::POLLIN, revents: 0 });
-        }
-        let ms = if w.ifd.is_some() { -1 } else { POLL_MS };
-        unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
+        wait(&w);
         if w.stopping.load(Ordering::Acquire) {
             return;
         }
-        if fds[0].revents != 0 {
-            let mut v: u64 = 0;
-            unsafe { libc::read(w.efd.as_raw_fd(), &mut v as *mut u64 as *mut libc::c_void, 8) };
-        }
         // The directories with events (all of them when polling or after an overflow).
-        let mut dirty: Option<Vec<i32>> = None;
-        if let Some(i) = &w.ifd {
-            let mut wds = Vec::new();
-            let mut all = false;
-            loop {
-                let n = unsafe { libc::read(i.as_raw_fd(), buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
-                if n <= 0 {
-                    break;
-                }
-                let mut off = 0usize;
-                while off + std::mem::size_of::<libc::inotify_event>() <= n as usize {
-                    let ev = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(off) as *const libc::inotify_event) };
-                    if ev.mask & libc::IN_Q_OVERFLOW != 0 {
-                        all = true;
-                    }
-                    wds.push(ev.wd);
-                    off += std::mem::size_of::<libc::inotify_event>() + ev.len as usize;
-                }
-            }
-            if !all {
-                dirty = Some(wds);
-            }
-        }
+        let dirty: Option<Vec<i32>> = events(&w, &mut buf);
         let mut ws = w.lock();
         for x in ws.iter_mut() {
             if let Some(d) = &dirty {
@@ -283,6 +321,7 @@ pub fn remove(id: u64) {
     if let Some(wt) = x.waiter {
         post(&w.q, wt, status::OK, 0, Vec::new(), Vec::new());
     }
+    #[cfg(target_os = "linux")]
     if x.wd >= 0 && !ws.iter().any(|o| o.wd == x.wd) {
         if let Some(i) = &w.ifd {
             unsafe { libc::inotify_rm_watch(i.as_raw_fd(), x.wd) };

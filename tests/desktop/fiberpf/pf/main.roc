@@ -15,6 +15,11 @@ platform ""
 	targets: {
 		inputs_dir: "targets/",
 		x64glibc: { inputs: [app], output: Archive },
+		# Milestone M7: the other hosts' targets (scripts/desktop.sh fiberpf builds the
+		# app for the target of the machine it runs on).
+		arm64glibc: { inputs: [app], output: Archive },
+		arm64mac: { inputs: [app], output: Archive },
+		x64mac: { inputs: [app], output: Archive },
 	}
 
 import Host

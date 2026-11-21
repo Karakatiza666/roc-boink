@@ -182,6 +182,12 @@ pub fn close_request(k: usize) -> Close {
     }
 }
 
+/// The app-level quit (Cmd+Q, the Dock's Quit and logout on macOS; `quit.rs`; the
+/// harness's `quit`): the main window's close, whichever window has the focus.
+pub fn quit_request() -> Close {
+    close_request(0)
+}
+
 // ---------------------------------------------------------------- focus (`Ctx.focus!`)
 
 static FOCUS: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());

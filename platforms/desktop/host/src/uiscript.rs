@@ -55,6 +55,8 @@
 //!                            `shp-window` element names its window; default: the main
 //!                            one): its `on_close` runs; without one the main window ends
 //!                            the app (`exit` line) and another window stays (M6)
+//! quit                       the app-level quit (Cmd+Q on macOS): the main window's
+//!                            close, whichever window is current (M7)
 //! expect windows N           N windows are open (M6)
 //! expect title SEL "t"       the title of the window SEL shows (M6)
 //! expect winsize SEL W H     the size of the window SEL shows (logical px) (M6)
@@ -445,6 +447,15 @@ impl Run {
                     ui::Close::Stays => self.say(&format!("  window {k} stays (no on_close)")),
                 }
             }
+            // Milestone M7: the app-level quit (Cmd+Q on macOS) closes the main window.
+            ("quit", 1) => match ui::quit_request() {
+                ui::Close::Handler(p) => {
+                    ui::run(0, p, &mut self.log);
+                    self.settle();
+                }
+                ui::Close::Exit => self.say("  exit (quit: the main window closed)"),
+                ui::Close::Stays => self.say("  the main window stays"),
+            },
             ("size" | "resize", 3) | ("size" | "resize", 4) => {
                 let (Ok(x), Ok(y)) = (w[1].parse::<f32>(), w[2].parse::<f32>()) else { return self.fail("usage: size W H [SCALE]") };
                 let s = w.get(3).and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0);

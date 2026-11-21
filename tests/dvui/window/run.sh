@@ -25,10 +25,15 @@ mkdir -p "$DIR" "$SCREENS" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
 COUNTER=$1 TODOS=$2 DASHBOARD=$3 WINDOWS=$(realpath "$4") WIDGETS=$(realpath "$5") TODOS_CSS=$6 TODOS_TW=$7 A11Y=${8:-}
 PIDS=""
+# The user's dconf database must not change during the step (the a11y check once turned
+# AT-SPI on through the user's session bus, which the bus launcher stores there).
+DCONF=${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user
+dconf_stamp() { if [ -f "$DCONF" ]; then echo "$(stat -c '%Y.%y' "$DCONF") $(sha256sum < "$DCONF" | cut -c1-64)"; else echo none; fi; }
+DCONF_BEFORE=$(dconf_stamp)
 cleanup() {
 	for p in $PIDS; do kill "$p" 2>/dev/null; done
 	wait 2>/dev/null
-	rm -rf "$DIR"
+	rm -rf "$DIR" "$ROOT/.tmp/a11y-dvui.$$"
 }
 trap cleanup EXIT INT TERM
 
@@ -192,9 +197,12 @@ else
 fi
 
 # Accessibility (AccessKit): tests/dvui/apps/a11y.roc read back over AT-SPI from /
-# (names, roles, value, states, focus; Save and OK pressed through AT-SPI actions).
+# (names, roles, value, states, focus; Save and OK pressed through AT-SPI actions), in a
+# private D-Bus session with a private HOME (tests/dvui/a11y/private-session.sh).
 if [ -n "$A11Y" ]; then
-	timeout -k 5 90 python3 -I "$HERE/../a11y/atspi.py" "$(realpath "$A11Y")" > "$DIR/a11y.out" 2>&1
+	# In a private session (private-session.sh): AT-SPI is turned on there, never on the
+	# user's session bus, and the user's dconf database must be unchanged afterwards.
+	timeout -k 5 90 sh "$HERE/../a11y/private-session.sh" "$ROOT/.tmp/a11y-dvui.$$" python3 -I -B "$HERE/../a11y/atspi.py" "$(realpath "$A11Y")" > "$DIR/a11y.out" 2>&1
 	code=$?
 	grep -v 'dbind-WARNING\|^$' "$DIR/a11y.out" | sed 's/^/  /'
 	if [ $code -eq 77 ]; then
@@ -205,6 +213,9 @@ if [ -n "$A11Y" ]; then
 else
 	echo "[window] a11y: built without AccessKit (-Daccesskit=false), skipped"
 fi
+
+DCONF_AFTER=$(dconf_stamp)
+if [ "$DCONF_BEFORE" != "$DCONF_AFTER" ]; then bad "the user's dconf database ($DCONF) changed during the step: $DCONF_BEFORE -> $DCONF_AFTER"; fi
 
 if [ $fails -ne 0 ]; then
 	echo "[window] $fails failure(s)"

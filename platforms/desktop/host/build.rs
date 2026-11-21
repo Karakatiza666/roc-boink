@@ -14,22 +14,34 @@ fn main() {
     let repo = manifest.join("../../..").canonicalize().expect("repo root");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let zig = env::var("SHP_ZIG").map(PathBuf::from).unwrap_or_else(|_| repo.join("tools/zig/zig"));
+    // Milestone M7: one engine per Cargo target. Windows is the gnullvm target (UCRT,
+    // LLVM's libunwind, compiler-rt: what Zig's mingw and `roc build --target=x64mingw`
+    // use; docs/gpu/blitz-design.md 12, M7); macOS at Rust's deployment target floor
+    // that Zig supports (11.0, `MACOSX_DEPLOYMENT_TARGET` overrides).
+    let mac = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "11.0".into());
     let target = match env::var("TARGET").unwrap().as_str() {
-        "x86_64-unknown-linux-gnu" => "x86_64-linux-gnu",
-        "aarch64-unknown-linux-gnu" => "aarch64-linux-gnu",
-        "x86_64-pc-windows-gnu" => "x86_64-windows-gnu",
-        "x86_64-pc-windows-msvc" => "x86_64-windows-msvc",
-        "aarch64-apple-darwin" => "aarch64-macos",
-        "x86_64-apple-darwin" => "x86_64-macos",
+        "x86_64-unknown-linux-gnu" => "x86_64-linux-gnu".to_string(),
+        "aarch64-unknown-linux-gnu" => "aarch64-linux-gnu".to_string(),
+        "x86_64-pc-windows-gnullvm" | "x86_64-pc-windows-gnu" => "x86_64-windows-gnu".to_string(),
+        "aarch64-pc-windows-gnullvm" => "aarch64-windows-gnu".to_string(),
+        "x86_64-pc-windows-msvc" => "x86_64-windows-msvc".to_string(),
+        "aarch64-apple-darwin" => format!("aarch64-macos.{mac}"),
+        "x86_64-apple-darwin" => format!("x86_64-macos.{mac}"),
         t => panic!("no Zig target for {t}"),
     };
     let mode = env::var("SHP_ZIG_MODE").unwrap_or_else(|_| "ReleaseSafe".into());
     let adapter = repo.join("platforms/desktop/engine/engine.zig");
     let engine = repo.join("hostlib/engine/root.zig");
+    // compiler-rt (M7): on ELF and COFF Zig's routines are weak and the engine needs
+    // `__zig_probe_stack` from them. On Mach-O Zig defines them strong, as Rust's
+    // `compiler_builtins` does 28 of them: two strong definitions (the per-target
+    // compiler-rt check, `scripts/desktop.sh cross`). macOS has compiler-rt in libSystem
+    // and stack probes in `___chkstk_darwin`, so the engine goes without Zig's there.
+    let crt = if target.contains("macos") { "-fno-compiler-rt" } else { "-fcompiler-rt" };
     let status = Command::new(&zig)
-        .args(["build-lib", "-static", "-fPIC", "-fcompiler-rt", "-fno-ubsan-rt", "-lc"])
+        .args(["build-lib", "-static", "-fPIC", crt, "-fno-ubsan-rt", "-lc"])
         .arg(format!("-O{mode}"))
-        .args(["-target", target])
+        .args(["-target", &target])
         .args(["--name", "shp_engine"])
         .arg(format!("-femit-bin={}", out.join("libshp_engine.a").display()))
         .args(["--dep", "shp_engine"])
@@ -47,4 +59,5 @@ fn main() {
     }
     println!("cargo:rerun-if-env-changed=SHP_ZIG");
     println!("cargo:rerun-if-env-changed=SHP_ZIG_MODE");
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
 }

@@ -660,7 +660,7 @@ Each ends with CI green (Linux first). Risky items first.
 | **M4** | **IO.** HTTP(S) (ureq + rustls), WebSockets (tungstenite), files, processes, stdio, clipboard, dialogs | `tests/dvui/real` and `net` intents pass (local test servers); roc-websocket conformance passes |
 | **M5** | **Lists and components.** `each_window` culling in the engine (web too), `packages/ui` components (menu, dialog, select, tooltip, table, tree) | 100k-row list scrolls with resolve < 2 ms; component scripts pass on desktop and in the web e2e suite |
 | **M6** | **Multi-window, a11y, packaging.** (done, 12 M6) More `shp-window`s, AccessKit adapter, AT-SPI test, release bundle with prebuilt `libhost.a`, bundled font, size profile | `atspi.py` checks pass; a fresh machine runs a released app with only libc; binary size and first-frame numbers recorded |
-| **M7** | **macOS, then Windows.** CI runners per OS, engine via Zig per target, fibers on AArch64/Windows | the M3 headless suite passes on each OS; the window smoke test runs on each |
+| **M7** | **macOS, then Windows.** (portable part done on Linux, 12 M7: cross builds, per-OS fibers and IO, one GPU device; the per-OS runs wait for a machine) CI runners per OS, engine via Zig per target, fibers on AArch64/Windows | the M3 headless suite passes on each OS; the window smoke test runs on each |
 
 ---
 
@@ -1140,6 +1140,172 @@ SEL "t"`, `expect winsize SEL W H`, `examples/desktop/windows.roc` with
   equivalent of AT-SPI (macOS NSAccessibility via `osascript`/AX API, Windows UIA) to keep the
   a11y check. `CloseRequested` on macOS also comes from Cmd+Q (app-level), which should map to
   the main window's close.
+
+### M7 (2026-11-21)
+
+Done on Linux only: there is no Mac, Windows machine or runner. Everything portable is built and
+tested on Linux; the host is cross-built for Windows, AArch64 Linux and macOS from Linux; the
+runs that need each OS wait as one command each in `tests/desktop/README-os.md`.
+
+What exists: per-OS code in the scheduler (`sched/src/fiber.rs`: stacks with `mmap` on Unix,
+`VirtualAlloc` with a guard region on Windows; `guard.rs`: the guard handler as `SIGSEGV`/`SIGBUS`
+on Linux and macOS, a vectored exception handler on Windows; `sched.rs`: the clock), the host's
+OS layer (`hostio/os.rs`: the wake primitive, socket waits, file stamps; `hostio/procs_portable.rs`:
+processes on Windows), the app-level quit (`quit.rs`), the no-reentrancy gate (`reentry.rs`),
+`main.roc` targets `arm64glibc`, `x64mingw`, `arm64mac`, `x64mac`, the cross toolchain
+(`platforms/desktop/cross/`: `zigcc.sh`, `macsyms.py`), `scripts/desktop.sh cross` and
+`windows-bundle`, one GPU device for all windows (`patches/anyrender/0001`), the a11y check
+isolated from the user's session, the macOS and Windows accessibility checks
+(`tests/desktop/macos/`, `tests/desktop/windows/`), the harness line `quit` with
+`tests/desktop/m7/quit.txt` and `quit-exit.txt`, and the CI step `desktop-cross`.
+
+- **Targets and ABI (decision).** Windows is `x86_64-pc-windows-gnullvm`: UCRT, LLVM's libunwind
+  and compiler-rt, the same runtime as Zig's `x86_64-windows-gnu` (which builds the engine) and as
+  roc's `x64mingw` link (lld-link with Zig's mingw files). MSVC would need Microsoft's CRT and SDK
+  (a download under Microsoft's licence, no cross linker story from Linux) and a second runtime
+  next to Zig's; gnullvm needs `rustup target add` only. The executable needs only system DLLs
+  (kernel32, user32, the `api-ms-win-crt-*` UCRT forwarders, …); nothing to ship. macOS is
+  `aarch64-apple-darwin` and `x86_64-apple-darwin` with deployment target 11.0. **arm64 Windows
+  is not done**: corosensei has no AArch64 Windows support (no trap-handler registers and no TEB
+  stack fields there), so the fibers need work beyond a cfg; `aarch64-pc-windows-gnullvm` is
+  mapped in `build.rs` and `zigcc.sh` for when it has.
+- **Linking per OS.** `main.roc` lists every input per target. Linux AArch64 takes the same
+  hermetic glibc 2.31 files as x86_64 (`crt_files DIR aarch64`). Windows: `crt2.obj` (the mingw
+  start file: `mainCRTStartup`, `atexit`), `libhost.a`, the app, `unwind.lib`, `libmingw32.lib`,
+  Zig's `zigc.lib` and `compiler_rt.lib`, and the import libraries of the system DLLs and UCRT
+  forwarders; `scripts/desktop.sh` copies them from the link line Zig prints for a test program
+  (`mingw_files`), as `crt_files` does on Linux. macOS: `libhost.a`, the app, and the `.tbd`
+  stubs of `libobjc`, `libiconv` and AppKit, ApplicationServices, Carbon, CoreFoundation,
+  CoreGraphics, CoreText, CoreVideo, Foundation, Metal, QuartzCore, Security; roc links
+  `libSystem` from its own embedded stub; `scripts/desktop.sh host` on a Mac copies the others
+  from the SDK (`xcrun --show-sdk-path`), never shipped and never downloaded here.
+- **compiler-rt per target.** The crt check (`scripts/desktop-crt.py`) reads ELF, COFF and Mach-O
+  through `llvm-nm` (rustup's `llvm-tools`) and passes on all five targets. On Mach-O Zig's
+  compiler-rt routines are **strong** (228 of them; ELF and COFF have them weak) and clashed with
+  Rust's 28 strong ones, so `build.rs` builds the engine with `-fno-compiler-rt` on macOS (the
+  routines come from Rust's compiler_builtins); Zig still calls `___zig_probe_stack` on x86_64
+  macOS, which `lib.rs` aliases to libSystem's `___chkstk_darwin` (same contract).
+- **Cross builds** (`scripts/desktop.sh cross`, CI `desktop-cross`): Zig is the C compiler,
+  archiver and linker for every target through `cross/zigcc.sh` (linked as `<target>-cc` and
+  `-ar`; it drops or maps the flags rustc and cc-rs pass that Zig rejects or that name a
+  library Zig's runtime lacks). Per target: the scheduler's unit-test binary is linked (it waits
+  for a run on that OS), `libhost.a` is built, the counter is linked by `roc build --target=`,
+  and the crt check runs. Results:
+
+  | target | `libhost.a` | counter | crt |
+  |---|---|---|---|
+  | x86_64-pc-windows-gnullvm (`x64mingw`) | 159 MB | `counter.exe` linked, 35 MB, PE32+ x86-64 | pass |
+  | aarch64-unknown-linux-gnu (`arm64glibc`) | 190 MB | linked, 45 MB, ELF AArch64 | pass |
+  | aarch64-apple-darwin (`arm64mac`) | 98 MB | link stops at libobjc and the frameworks | pass |
+  | x86_64-apple-darwin (`x64mac`) | 102 MB | link stops at libobjc and the frameworks | pass |
+
+  For macOS `cross/macsyms.py` classes every undefined symbol of `libhost.a` against roc's
+  libSystem stub: arm64 831 external symbols, 260 in libSystem, 571 in libobjc and the frameworks
+  (among them Security's `SSL*`, `CMS*`, `Authorization*`, from the `security-framework`
+  crate that `rustls-native-certs` uses for the system roots), 0 other; x86_64 833, 261, 572, 0. So the Mach-O executable needs exactly the SDK's
+  stubs. The Windows build takes about 1:45 and 2.3 GB.
+- **Fibers per OS** (`shp-sched`): Linux keeps its behaviour (same mmap with `MAP_NORESERVE`,
+  `MADV_DONTNEED` trim, `mincore` depth; all suites unchanged). macOS uses `MADV_FREE` and catches
+  `SIGBUS` as well as `SIGSEGV` (a guard hit on Apple is either). Windows reserves the stack with
+  `VirtualAlloc`, commits the top 64 KiB, and keeps `PAGE_GUARD` pages below the committed part as
+  Windows' own stacks do (the stack grows on demand); the fault-to-abandon path is a vectored
+  exception handler that takes `EXCEPTION_STACK_OVERFLOW` or an access violation in the guard on
+  the fiber thread and redirects the context to the abandon trampoline (corosensei's trap
+  support; x86_64 registers). The TEB stack fields are switched with the fiber
+  (`teb_fields`/`update_teb_fields`). Unit tests run on Linux; the Windows and macOS test binaries
+  are linked, **not run**.
+- **Host OS layer.** The wake (Linux `eventfd`, other Unix a non-blocking pipe, Windows a
+  loopback UDP socket connected to itself, waited with `WSAPoll`), file stamps (mtime and
+  inode; on Windows mtime only, so a rename over a file with the same mtime and size is not
+  seen), socket waits for the WebSocket client. File watches use inotify on Linux and polling
+  (`POLL_MS` = 100 ms) elsewhere (no FSEvents/ReadDirectoryChangesW yet). **Processes on
+  Windows** (`procs_portable.rs`, same API) run on std threads: no process groups and no grace
+  period, so cancel is `TerminateProcess` of the child only (grandchildren survive). It is
+  compiled into the Linux unit tests too (its tests run there).
+- **The app-level quit** (`quit.rs`): on macOS Cmd+Q, the Dock's Quit and logout terminate the
+  application; winit 0.31 installs no application delegate, so AppKit would end the process
+  without the main window's `on_close` (R17). The host installs a delegate whose
+  `applicationShouldTerminate:` cancels and requests a quit; the next turn treats it as the
+  window manager's close of the main window (its `on_close`, else the app ends with exit 0). The
+  harness line `quit` drives the same path on Linux (`m7/quit`: windows example with two
+  windows, `on_close` runs twice and the app stays; `m7/quit-exit`: the counter ends). The
+  delegate itself is cross-compiled, **not run**.
+- **Reentrancy with several windows** (`reentry.rs`): winit 0.31 already serializes handler calls
+  (AppKit queues, Win32 buffers, and winit panics on true re-entry), so live resize does not
+  re-enter us. The host states the rule anyway: every `window_event` and `about_to_wait` goes
+  through one gate for all windows; an entry made inside another one is deferred in order to the
+  end of the outermost one and nested turn requests coalesce. Unit-tested on Linux (interleaved
+  events of two windows, turns); the exit report counts deferred entries (0 so far).
+- **One GPU device for all windows** (`patches/anyrender/0001`, upstream-first, applied by
+  `scripts/desktop.sh blitz` to the crates.io crate with its SHA-256 checked):
+  `VelloSharedContext` shares the wgpu instance and, per adapter that can present to the
+  surface, one device and one vello renderer (compiled pipelines). Measured on this machine
+  (`SHP_LOG_TIMING=1`, five runs each, the same build with `SHP_SHARED_GPU=0` as "before"; the
+  last window's first frame for the windows example's three windows):
+
+  | | 3 windows, before | 3 windows, shared | 1 window, before | 1 window, shared |
+  |---|---|---|---|---|
+  | Wayland | 371–418 ms (median 375) | 273–331 ms (median 294) | 139–171 ms | 152–181 ms |
+  | X11 | 279–365 ms (median 289) | 183–201 ms (median 188) | 118–141 ms | 108–145 ms |
+
+  The renderer of a second and third window now takes 7–11 ms (Wayland) or 2–4 ms (X11) against
+  30–80 ms each before; one window is unchanged within noise. (M6 recorded 880 ms for three
+  windows on Wayland: that build also created each window's adapter and instance; the
+  measurement here splits the remaining time.) **What is left on Wayland is window creation**:
+  `create_window` takes 165–200 ms per window there (X11: a few ms), most likely sctk-adwaita's
+  client-side decorations, which run `dbus-send` (a portal color-scheme query with a 100 ms reply
+  timeout) and `fc-match` for every window. Not changed (winit's default CSD; a fix belongs in
+  sctk-adwaita: query once per process).
+- **dconf finding.** The user saw `org.gnome.desktop.interface toolkit-accessibility` and dconf
+  changed after CI runs. strace of the M6 `desktop-a11y` step showed **no write to dconf from that
+  step**, but it was not isolated enough: winit's `dbus-send` color-scheme query activated
+  xdg-desktop-portal, the document portal (which ran `fusermount3` on the user's
+  `/run/user/1000/doc`), xdg-desktop-portal-gnome and gnome-control-center's shortcuts provider
+  on the private bus, and the AT-SPI bus socket was made in the user's runtime directory. The
+  writer is most likely the DVUI step `dvui-test-window` (`tests/dvui/window/run.sh` →
+  `tests/dvui/a11y/atspi.py`): it sets `org.a11y.Status IsEnabled` on the **user's** session bus
+  and restores it, and the bus launcher persists both to GSettings (dconf); a run killed in
+  between leaves it on. **Confirmed in the M7 CI run:** `~/.config/dconf/user` was written at
+  19:32:05.66, the last moment of `dvui-test-window` (its log's last write 19:32:05.70), and not
+  by any later step (`desktop-a11y` ran after it with the dconf check passing). Both checks now run in the same private
+  session, `tests/dvui/a11y/private-session.sh` (shared; the DVUI fix counts as a bug fix of the
+  frozen platform): `env -i` with a private HOME, XDG directories and runtime directory, a bus
+  config whose only service is the AT-SPI launcher (no portals can start),
+  `GSETTINGS_BACKEND=memory`, no display for the bus, and a failure when the user's dconf file's
+  mtime or SHA-256 changed. `check.py` and `atspi.py` refuse to run outside it (`atspi.py` also
+  refuses to set `IsEnabled`), `tests/dvui/window/run.sh` also checks dconf over the whole step,
+  and Python runs with `-B` (the import of `atspi.py` rewrote the tracked `.pyc`). Under strace
+  only the private bus, launcher and registry ran and no file outside `.tmp` was written.
+- **dvui-test-window flake.** Its `todos (x11)` and `todos-tw` failures in the first M7 CI run
+  were key presses from the live desktop (`input text_input#new a`, `m`, a space: none is in
+  the scripts) reaching the newly focused X11 test window; the step passed on reruns. A scripted
+  DVUI run (`--input`) now drops SDL's key and text events (`platforms/dvui/host/loop.zig`
+  `scriptedKeyFilter`; its keys come from the script through DVUI's event API, the pointer stays
+  live for `realinput.py`).
+- **Scripts per OS.** `scripts/desktop.sh` runs under macOS's bash 3.2 and BSD tools: the target
+  from `uname`, `shasum` for `sha256sum`, a perl `timeout` shim on PATH, no `find -printf`, no
+  `date +%N`, no empty arrays under `set -u`; `a11y` on macOS runs the AX check. Windows has no
+  shell path: `scripts/desktop.sh windows-bundle` cross-builds every harness app and zips them with
+  the scripts, expected outputs, goldens, the scheduler's tests and `run.ps1` / `uia-check.ps1`.
+- **Unverified (needs each OS).** Everything that runs on macOS or Windows: the fibers and guard,
+  the harness suite and goldens (Vello CPU raster and the bundled font should match, the pixel
+  goldens' tolerance is untested across OSes), window smoke, AccessKit's macOS and Windows
+  adapters with our patches, the quit delegate, rfd's dialogs (modal on macOS: they block the
+  loop while open, as winit allows), clipboard, processes, polling watches, and the AArch64 Linux
+  binaries.
+- **Deviations.** (1) gnullvm, not MSVC (above). (2) No arm64 Windows (corosensei). (3) Windows
+  processes without groups or grace. (4) Watches poll off Linux. (5) `-fno-compiler-rt` and the
+  `___chkstk_darwin` alias on macOS. (6) No CI runners per OS (the milestone's exit criteria
+  "suite passes on each OS" are open): cross builds in CI instead, per-OS runs documented. (7)
+  Wayland window creation stays at about 170 ms per window (sctk-adwaita). (8) roc's lld-link
+  line makes console-subsystem executables, so a Windows app opens a console next to its window
+  (what the test bundle needs for stdout; a shipped GUI app wants `/subsystem:windows`, which
+  `main.roc` cannot ask roc for yet).
+- **Also found** (outside the platform, not changed): since ba7bdff the engine's `splitKey`
+  (`hostlib/engine/engine.zig`) reads any key starting with `\x01` as an indexed key, but
+  `packages/core/Lift.roc`'s culled-list keys (`"\u(1)gap N"`, `"\u(1)fill J"`) start with it
+  too, so `ui m5/biglist` and `m5/biglist-focus` fail ("each keys: key "1" is at items 1 and
+  16"); splitKey should require digits before the space, or Lift should use another prefix.
 
 ## 13. Risks
 

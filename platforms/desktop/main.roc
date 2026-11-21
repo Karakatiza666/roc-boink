@@ -60,6 +60,31 @@ platform ""
 			inputs: ["Scrt1.o", "libhost.a", app, "libunwind.a", "libc_nonshared.a", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", "libld.so.2", "libc.so.6"],
 			output: Exe,
 		},
+		# Milestone M7. The same C runtime for AArch64 Linux (Zig's aarch64 glibc 2.31
+		# stubs and libunwind; cross-built by `scripts/desktop.sh cross`).
+		arm64glibc: {
+			inputs: ["Scrt1.o", "libhost.a", app, "libunwind.a", "libc_nonshared.a", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", "libld.so.2", "libc.so.6"],
+			output: Exe,
+		},
+		# Windows (MinGW, UCRT): the host is Rust's x86_64-pc-windows-gnullvm build; the C
+		# runtime is Zig's mingw-w64 (crt2.obj, libmingw32, Zig's libc parts, compiler-rt,
+		# LLVM's libunwind) and the import libraries of the system DLLs the host calls,
+		# all made by Zig (`scripts/desktop.sh cross`, or `host` on Windows).
+		x64mingw: {
+			inputs: ["crt2.obj", "libhost.a", app, "unwind.lib", "libmingw32.lib", "zigc.lib", "compiler_rt.lib", "kernel32.lib", "user32.lib", "shell32.lib", "gdi32.lib", "advapi32.lib", "opengl32.lib", "bcrypt.lib", "ntdll.lib", "userenv.lib", "ws2_32.lib", "dbghelp.lib", "api-ms-win-core-synch-l1-2-0.lib", "api-ms-win-crt-conio-l1-1-0.lib", "api-ms-win-crt-convert-l1-1-0.lib", "api-ms-win-crt-environment-l1-1-0.lib", "api-ms-win-crt-filesystem-l1-1-0.lib", "api-ms-win-crt-heap-l1-1-0.lib", "api-ms-win-crt-locale-l1-1-0.lib", "api-ms-win-crt-math-l1-1-0.lib", "api-ms-win-crt-multibyte-l1-1-0.lib", "api-ms-win-crt-private-l1-1-0.lib", "api-ms-win-crt-process-l1-1-0.lib", "api-ms-win-crt-runtime-l1-1-0.lib", "api-ms-win-crt-stdio-l1-1-0.lib", "api-ms-win-crt-string-l1-1-0.lib", "api-ms-win-crt-time-l1-1-0.lib", "api-ms-win-crt-utility-l1-1-0.lib"],
+			output: Exe,
+		},
+		# macOS: roc links with its own libSystem stub; the host also needs libobjc and
+		# these frameworks, whose .tbd stubs come from the Mac's own SDK (copied by
+		# `scripts/desktop.sh host` on macOS; never downloaded, never shipped).
+		arm64mac: {
+			inputs: ["libhost.a", app, "libobjc.tbd", "libiconv.tbd", "AppKit.tbd", "ApplicationServices.tbd", "Carbon.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "CoreText.tbd", "CoreVideo.tbd", "Foundation.tbd", "Metal.tbd", "QuartzCore.tbd", "Security.tbd"],
+			output: Exe,
+		},
+		x64mac: {
+			inputs: ["libhost.a", app, "libobjc.tbd", "libiconv.tbd", "AppKit.tbd", "ApplicationServices.tbd", "Carbon.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "CoreText.tbd", "CoreVideo.tbd", "Foundation.tbd", "Metal.tbd", "QuartzCore.tbd", "Security.tbd"],
+			output: Exe,
+		},
 	}
 
 import core.View

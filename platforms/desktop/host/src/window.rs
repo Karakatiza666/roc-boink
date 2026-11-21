@@ -31,12 +31,13 @@ use crate::blitzview::{DEFAULT_CHILD_SIZE, WinAttrs};
 use crate::completion::Waker;
 use crate::engine;
 use crate::roc;
+use crate::reentry::{Deferred, Gate};
 use crate::router::Pending;
 use crate::tasks;
 use crate::ui;
 use crate::view;
 use anyrender::WindowRenderer;
-use anyrender_vello::VelloWindowRenderer;
+use anyrender_vello::{VelloRendererOptions, VelloSharedContext, VelloWindowRenderer};
 use blitz_traits::events::{
     BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource, KeyState,
     MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
@@ -95,6 +96,9 @@ struct App {
     exit: Option<i32>,
     /// Wakes the loop from the AccessKit thread.
     wake: Arc<dyn Fn() + Send + Sync>,
+    /// One wgpu device and vello renderer for every window (M7; patches/anyrender 0001);
+    /// None with `SHP_SHARED_GPU=0` (one each, as before).
+    gpu: Option<VelloSharedContext>,
 }
 
 /// Process CPU time (user + system), ms.
@@ -199,6 +203,7 @@ impl App {
         if let Some((x, y)) = attrs.pos {
             wa = wa.with_position(LogicalPosition::new(x, y));
         }
+        let tw = Instant::now();
         let window: Arc<dyn Window> = match el.create_window(wa) {
             Ok(w) => Arc::from(w),
             Err(e) => {
@@ -210,8 +215,14 @@ impl App {
                 return;
             }
         };
+        let tw1 = tw.elapsed();
         let a11y = if a11y::enabled() { A11y::new(k, window.as_ref(), self.wake.clone()) } else { None };
+        let tw2 = tw.elapsed();
         window.set_visible(true);
+        let tw3 = tw.elapsed();
+        if std::env::var_os("SHP_LOG_TIMING").is_some() {
+            eprintln!("[host] window {k}: created in {:.0} ms, a11y {:.0} ms, shown {:.0} ms", tw1.as_secs_f64() * 1e3, (tw2 - tw1).as_secs_f64() * 1e3, (tw3 - tw2).as_secs_f64() * 1e3);
+        }
         let Some(v) = ui::win(k) else { return };
         v.shell.attach(window.clone());
         if v.shell.state().ime_enabled {
@@ -223,9 +234,16 @@ impl App {
         if let Some(theme) = window.theme() {
             v.doc.viewport_mut().color_scheme = if theme == Theme::Dark { ColorScheme::Dark } else { ColorScheme::Light };
         }
-        let mut renderer = VelloWindowRenderer::new();
+        let tr = Instant::now();
+        let mut renderer = match &self.gpu {
+            Some(g) => VelloWindowRenderer::with_shared_context(VelloRendererOptions::default(), g),
+            None => VelloWindowRenderer::new(),
+        };
         renderer.resume(Arc::new(window.clone()), surface.width, surface.height, || {});
         renderer.complete_resume();
+        if std::env::var_os("SHP_LOG_TIMING").is_some() {
+            eprintln!("[host] window {k}: renderer ready in {:.0} ms (at {:.0} ms)", tr.elapsed().as_secs_f64() * 1e3, self.t0.elapsed().as_secs_f64() * 1e3);
+        }
         self.ids.insert(window.id(), k);
         window.request_redraw();
         eprintln!("[host] window {k}: opened {:?} {}x{} (logical {}x{})", v.shell.state().title.unwrap_or_default(), surface.width, surface.height, size.0, size.1);
@@ -319,6 +337,9 @@ impl App {
         }
         w.frames += 1;
         self.frames += 1;
+        if w.frames == 1 && std::env::var_os("SHP_LOG_TIMING").is_some() {
+            eprintln!("[host] window {k}: first frame at {:.0} ms", self.t0.elapsed().as_secs_f64() * 1e3);
+        }
         if b.doc.is_animating() {
             w.window.request_redraw();
         }
@@ -333,6 +354,19 @@ impl App {
                     Err(e) => eprintln!("[host] screenshot failed: {e}"),
                 }
             }
+        }
+    }
+
+    /// The window manager's close of window `k` (or the app-level quit, for the main one).
+    fn close_requested(&mut self, el: &dyn ActiveEventLoop, k: usize) {
+        match ui::close_request(k) {
+            ui::Close::Handler(p) => self.push(k, p),
+            // R17: closing the main window without on_close exits.
+            ui::Close::Exit => {
+                self.exit.get_or_insert(0);
+                el.exit();
+            }
+            ui::Close::Stays => {}
         }
     }
 
@@ -372,6 +406,10 @@ impl App {
 
     /// The loop turn (5.2), after the events of this wakeup.
     fn turn(&mut self, el: &dyn ActiveEventLoop) {
+        // The app-level quit (Cmd+Q on macOS, quit.rs): the main window's close.
+        if crate::quit::take() {
+            self.close_requested(el, 0);
+        }
         for (k, p) in std::mem::take(&mut self.pending) {
             ui::run(k, p, &mut self.log);
         }
@@ -492,15 +530,7 @@ impl ApplicationHandler for App {
             }
         }
         match event {
-            WindowEvent::CloseRequested => match ui::close_request(k) {
-                ui::Close::Handler(p) => self.push(k, p),
-                // R17: closing the main window without on_close exits.
-                ui::Close::Exit => {
-                    self.exit.get_or_insert(0);
-                    el.exit();
-                }
-                ui::Close::Stays => {}
-            },
+            WindowEvent::CloseRequested => self.close_requested(el, k),
             WindowEvent::RedrawRequested => self.redraw(k),
             WindowEvent::SurfaceResized(_) => {
                 self.set_viewport(k);
@@ -625,6 +655,8 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     };
     let proxy = event_loop.create_proxy();
     let proxy2 = proxy.clone();
+    let proxy3 = proxy.clone();
+    crate::quit::install(Arc::new(move || proxy3.wake_up()));
     // The system clipboard and file dialogs; prints through the writer thread (R16).
     crate::hostio::desktop::use_system_clipboard();
     tasks::enable_real_as(Waker::Func(Arc::new(move || proxy.wake_up())), true, true);
@@ -643,8 +675,9 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         log: Vec::new(),
         exit: None,
         wake: Arc::new(move || proxy2.wake_up()),
+        gpu: if std::env::var_os("SHP_SHARED_GPU").is_some_and(|v| v == "0") { None } else { Some(VelloSharedContext::new()) },
     };
-    let holder = ExitHolder { app, code: code.clone() };
+    let holder = ExitHolder { app, code: code.clone(), gate: Gate::default() };
     if let Err(e) = event_loop.run_app(holder) {
         eprintln!("[host] event loop: {e}");
         return 1;
@@ -676,10 +709,24 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     status
 }
 
-/// Keeps the exit status when winit drops the app at the end of `run_app`.
+/// Keeps the exit status when winit drops the app at the end of `run_app`, and holds the
+/// no-reentrancy gate (`reentry.rs`, 5.2) every call into the app goes through.
 struct ExitHolder {
     app: App,
     code: Arc<std::sync::Mutex<i32>>,
+    gate: Gate<(WindowId, WindowEvent)>,
+}
+
+impl ExitHolder {
+    /// After an entry's own work: what nested entries deferred meanwhile.
+    fn drain(&mut self, el: &dyn ActiveEventLoop) {
+        while let Some(d) = self.gate.next() {
+            match d {
+                Deferred::Event((id, e)) => self.app.window_event(el, id, e),
+                Deferred::Turn => self.app.about_to_wait(el),
+            }
+        }
+    }
 }
 
 impl Drop for ExitHolder {
@@ -693,6 +740,9 @@ impl Drop for ExitHolder {
             }
         }
         *self.code.lock().unwrap_or_else(|e| e.into_inner()) = self.app.exit.unwrap_or(0);
+        if self.gate.nested > 0 {
+            eprintln!("[host] {} re-entrant calls into the app were deferred to the end of the call they came in", self.gate.nested);
+        }
     }
 }
 
@@ -707,9 +757,15 @@ impl ApplicationHandler for ExitHolder {
         self.app.proxy_wake_up(el)
     }
     fn about_to_wait(&mut self, el: &dyn ActiveEventLoop) {
-        self.app.about_to_wait(el)
+        if self.gate.turn() {
+            self.app.about_to_wait(el);
+            self.drain(el);
+        }
     }
     fn window_event(&mut self, el: &dyn ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        self.app.window_event(el, id, event)
+        if let Some((id, event)) = self.gate.event((id, event)) {
+            self.app.window_event(el, id, event);
+            self.drain(el);
+        }
     }
 }

@@ -30,7 +30,7 @@
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
 #                      (its window checks only with DISPLAY)
 #   desktop-test       scripts/desktop.sh test: the Blitz desktop platform (platforms/desktop,
-#                      milestones M0 to M6): the patched Blitz sources (platforms/desktop/
+#                      milestones M0 to M7): the patched Blitz sources (platforms/desktop/
 #                      patches/blitz), the Rust host with the Zig engine and Blitz, the glue
 #                      check, the headless app scripts of tests/desktop/m0, the compiler-rt
 #                      check, the scheduler's unit tests, the task scripts of tests/desktop/sched
@@ -51,7 +51,15 @@
 #   desktop-a11y       scripts/desktop.sh a11y: counter, todos, widgets and windows read and
 #                      acted on over AT-SPI (tests/desktop/a11y) in a private D-Bus session
 #                      (the user's session and settings untouched); skipped without a
-#                      display, an AT-SPI bus launcher or python3-gi Atspi (exit 77)
+#                      display, an AT-SPI bus launcher or python3-gi Atspi (exit 77); fails
+#                      when the user's dconf database changed during the step (M7)
+#   desktop-cross      scripts/desktop.sh cross: the host cross-built from Linux with Zig as
+#                      C compiler and linker (M7) for x86_64 Windows (gnullvm), AArch64
+#                      Linux and both macOS: the scheduler's unit tests linked, libhost.a,
+#                      the counter linked by `roc build --target=` (macOS: up to the SDK's
+#                      frameworks, every other symbol accounted for) and the compiler-rt
+#                      check per target; a target rustup lacks is skipped, all missing is
+#                      a skip (exit 77)
 #   desktop-release-smoke  scripts/package-desktop.sh smoke: the desktop SDK (prebuilt
 #                      dist host, hermetic C runtime) unpacked elsewhere builds and runs its
 #                      examples with roc alone on PATH (M6)
@@ -89,7 +97,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test e2e-shp release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-a11y desktop-release-smoke"
+STEPS="pins fmt test e2e-shp release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -253,12 +261,29 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 			;;
 		esac
 	fi
+	# Exit 77 is a skip (no cross target installed: rustup target add).
+	if wanted desktop-cross; then
+		t0=$(date +%s)
+		echo "[ci] desktop-cross: scripts/desktop.sh cross" > "$OUT/desktop-cross.log"
+		systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$TIMEOUT" env ROC="$ROC" scripts/desktop.sh cross >> "$OUT/desktop-cross.log" 2>&1
+		code=$?
+		secs=$(($(date +%s) - t0))
+		case $code in
+		0) record desktop-cross pass "$secs" "$(grep -o 'cross [0-9]* built, [0-9]* skipped' "$OUT/desktop-cross.log" | tail -1)" ;;
+		77) record desktop-cross skip "$secs" "no cross target installed (rustup target add)" ;;
+		*)
+			record desktop-cross fail "$secs" "exit $code; log .tmp/ci/desktop-cross.log"
+			tail -n 15 "$OUT/desktop-cross.log" | sed 's/^/[ci]   /'
+			;;
+		esac
+	fi
 	capped desktop-release-smoke env ROC="$ROC" scripts/package-desktop.sh smoke
 else
 	skip desktop-test "no cargo (rustup installs it)"
 	skip desktop-window "no cargo (rustup installs it)"
 	skip desktop-windows "no cargo (rustup installs it)"
 	skip desktop-a11y "no cargo (rustup installs it)"
+	skip desktop-cross "no cargo (rustup installs it)"
 	skip desktop-release-smoke "no cargo (rustup installs it)"
 fi
 

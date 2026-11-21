@@ -23,8 +23,18 @@ pub mod files;
 pub mod http;
 #[cfg(test)]
 mod net_tests;
+pub mod os;
 pub mod pool;
+#[cfg(unix)]
 pub mod procs;
+// Milestone M7: Windows runs children on std threads (procs_portable.rs); the module is
+// also built and unit-tested on Linux.
+#[cfg(windows)]
+#[path = "procs_portable.rs"]
+pub mod procs;
+#[cfg(all(test, unix))]
+#[allow(dead_code)]
+mod procs_portable;
 pub mod stdio;
 pub mod tls;
 pub mod watch;

@@ -10,7 +10,6 @@
 use super::{Cancel, kind_name, post, status};
 use crate::completion::Waiter;
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::MetadataExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -148,7 +147,7 @@ fn list(path: &str) -> Answer {
         } else {
             'o'
         };
-        let ms = m.mtime() * 1000 + m.mtime_nsec() / 1_000_000;
+        let ms = super::os::mtime_ms(&m);
         rows.push((name.clone(), format!("{k}\t{}\t{ms}\t{name}\n", if k == 'f' { m.len() } else { 0 })));
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));

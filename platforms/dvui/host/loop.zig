@@ -318,6 +318,15 @@ const Drop = struct { window: c.SDL_WindowID = 0, x: f32 = 0, y: f32 = 0, paths:
 var drop_cur: ?Drop = null;
 var drops_ready: std.ArrayList(Drop) = .empty;
 
+/// The event filter of a scripted run (`--input`): drops the desktop's key and text events.
+fn scriptedKeyFilter(_: ?*anyopaque, ev: [*c]c.SDL_Event) callconv(.c) bool {
+    const e: *c.SDL_Event = @ptrCast(ev);
+    return switch (e.type) {
+        c.SDL_EVENT_KEY_DOWN, c.SDL_EVENT_KEY_UP, c.SDL_EVENT_TEXT_INPUT, c.SDL_EVENT_TEXT_EDITING, c.SDL_EVENT_TEXT_EDITING_CANDIDATES => false,
+        else => true,
+    };
+}
+
 fn dropWatch(_: ?*anyopaque, ev: [*c]c.SDL_Event) callconv(.c) bool {
     const e: *c.SDL_Event = @ptrCast(ev);
     switch (e.type) {
@@ -619,6 +628,12 @@ pub fn run(args_in: []const []const u8) u8 {
     st.win.open_flag = &st.open;
     // Batch 3B: file drops (DVUI's SDL backend ignores them).
     _ = c.SDL_AddEventWatch(&dropWatch, null);
+    // A scripted run takes no keyboard input from the desktop: its keys and text come from
+    // the script (DVUI's event API, never SDL's queue), and a key typed elsewhere on a live
+    // desktop reached the newly focused test window and its dispatch log (2026-11-21:
+    // `input text_input#new a` after a submit in dvui-test-window). The pointer stays live
+    // (realinput.py drives it).
+    if (input_path != null) c.SDL_SetEventFilter(&scriptedKeyFilter, null);
     // `SHP_LOG_WINDOW=1`: window and pointer events as `[win]` lines (decor.zig).
     decor.installLog();
     // Without vsync, DVUI's own cap keeps animations (hover fades, a held key) from

@@ -16,6 +16,9 @@
 //! clipboard, file dialogs on threads feeding the completion queue) and adds the headless
 //! real runner (`run`). M6 adds several windows (one Blitz document and OS window each:
 //! `blitzview::Blitz`, `window`) and accessibility (`a11y`: an AccessKit adapter per window).
+//! M7 makes the host build for macOS, Windows and AArch64 Linux (`hostio::os`, the Windows
+//! `procs`, the app-level quit `quit`, the no-reentrancy gate `reentry`; the stacks and
+//! the guard per OS are in `shp_sched`).
 //!
 //! ```text
 //! app [ARGS...]                  the app in a window (--shp-size WxH, --shp-check,
@@ -31,6 +34,13 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+// Milestone M7: the engine is built without Zig's compiler-rt on macOS (its routines are
+// strong on Mach-O and clash with Rust's; build.rs). On x86_64 Zig still calls its stack
+// probe, whose contract (size in rax, probe each page down from rsp, rsp unchanged) is
+// libSystem's `___chkstk_darwin`'s.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+std::arch::global_asm!(".globl ___zig_probe_stack", ".p2align 4", "___zig_probe_stack:", "jmp ___chkstk_darwin");
+
 #[allow(non_camel_case_types, non_snake_case, unsafe_op_in_unsafe_fn, clippy::all)]
 pub mod roc_platform_abi;
 
@@ -44,6 +54,8 @@ pub mod headless;
 pub mod hosted;
 pub mod hostio;
 pub mod opdom;
+pub mod quit;
+pub mod reentry;
 pub mod roc;
 pub mod router;
 pub mod run;

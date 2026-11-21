@@ -10,10 +10,16 @@
 #                                       platforms/desktop/patches/blitz applied, in
 #                                       .tmp/desktop/blitz-src (the host's [patch] source); made
 #                                       again when the rev or a patch changes. From cargo's git
-#                                       database when it has the rev, else from GitHub
+#                                       database when it has the rev, else from GitHub; also
+#                                       anyrender_vello 0.16.0 with platforms/desktop/patches/
+#                                       anyrender (M7: one GPU device for all windows) in
+#                                       .tmp/desktop/anyrender-src
 #   scripts/desktop.sh host             blitz, then cargo build of the host (build.rs builds the Zig engine),
-#                                       then platforms/desktop/targets/x64glibc/: libhost.a and
-#                                       the glibc start files and link script for `roc build`
+#                                       then platforms/desktop/targets/<this machine's target>/
+#                                       (x64glibc, arm64glibc, arm64mac or x64mac): libhost.a
+#                                       and, on Linux, the glibc start files for `roc build`;
+#                                       on macOS the SDK's .tbd stubs of libobjc and the
+#                                       frameworks (xcrun; M7)
 #   scripts/desktop.sh test             host, the engine's Zig unit tests, the Rust unit tests of
 #                                       the host and the scheduler (shp-sched), `roc build` of the
 #                                       M0 apps and their headless scripts against the expected
@@ -41,9 +47,22 @@
 #   scripts/desktop.sh a11y             the AT-SPI check (M6, tests/desktop/a11y): counter,
 #                                       todos, widgets and windows in real windows on this
 #                                       display, read and acted on over AT-SPI in a private
-#                                       D-Bus session (the user's session and settings are
-#                                       never touched); skipped (exit 77) without a display,
-#                                       dbus-run-session or python3-gi Atspi
+#                                       D-Bus session with a private HOME and memory GSettings
+#                                       (the user's session and settings are never touched;
+#                                       M7: fails when the user's dconf database changed);
+#                                       skipped (exit 77) without a display, dbus-run-session
+#                                       or python3-gi Atspi. On macOS: counter and windows over
+#                                       the Accessibility API (tests/desktop/macos/ax-check.sh)
+#   scripts/desktop.sh cross [TARGET...]   M7: the host cross-built from Linux (Zig as C
+#                                       compiler and linker) for x86_64-pc-windows-gnullvm,
+#                                       aarch64-unknown-linux-gnu, aarch64-apple-darwin and
+#                                       x86_64-apple-darwin: the scheduler's unit tests linked,
+#                                       libhost.a, the counter linked (macOS: up to the SDK's
+#                                       frameworks), the compiler-rt check; exit 77 when no
+#                                       target is installed (rustup target add)
+#   scripts/desktop.sh windows-bundle   M7: cross x86_64-pc-windows-gnullvm, then the Windows
+#                                       test bundle .tmp/desktop/shp-desktop-windows-tests.zip
+#                                       (tests/desktop/README-os.md)
 #   scripts/desktop.sh sched [NAME...]  the task scripts (tests/desktop/sched, ports of the DVUI
 #                                       scheduler suite): seeds 0 to 20 and parity with the DVUI
 #                                       goldens (tests/desktop/sched/run.sh); all when no NAME
@@ -69,6 +88,9 @@
 #
 # Environment: ROC (default tools/roc/roc), CARGO (default cargo on PATH, else
 # ~/.cargo/bin/cargo), CARGO_TARGET_DIR (default .tmp/desktop/target), TMPDIR (.tmp/tmp).
+# Runs under bash 3.2 and BSD tools (macOS) as under Linux (M7); Windows runs bundles
+# made here (windows-bundle). Environment for timing: SHP_LOG_TIMING=1 logs each window's
+# creation, renderer and first frame; SHP_SHARED_GPU=0 gives each window its own device.
 # Heavy steps are meant to run inside a memory-capped scope (scripts/ci.sh step
 # desktop-test does that):
 #   systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 600 scripts/desktop.sh test
@@ -83,8 +105,32 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/.tmp/desktop/target}
 CARGO=${CARGO:-$(command -v cargo || echo "$HOME/.cargo/bin/cargo")}
 export PATH=$(dirname "$CARGO"):$PATH
 PF=platforms/desktop
-TARGET=$PF/targets/x64glibc
 OUT=$ROOT/.tmp/desktop
+# Milestone M7: this machine's OS and the Roc target its host builds for (Linux x64 and
+# AArch64, macOS arm64 and x64). Under bash 3.2 (macOS) and GNU or BSD tools; Windows
+# runs the binaries cross-built here (tests/desktop/README-os.md, tests/desktop/windows/).
+OS=$(uname -s)
+case "$OS-$(uname -m)" in
+Linux-x86_64) NATIVE=x86_64-unknown-linux-gnu RT=x64glibc ;;
+Linux-aarch64) NATIVE=aarch64-unknown-linux-gnu RT=arm64glibc ;;
+Darwin-arm64) NATIVE=aarch64-apple-darwin RT=arm64mac ;;
+Darwin-x86_64) NATIVE=x86_64-apple-darwin RT=x64mac ;;
+*) NATIVE= RT= ;;
+esac
+TARGET=$PF/targets/${RT:-x64glibc}
+if command -v sha256sum > /dev/null; then SHA256=sha256sum; else SHA256="shasum -a 256"; fi
+# macOS has no `timeout`: a shim on PATH (for the test scripts too) with perl's alarm
+# (whole seconds; exit 142 on expiry, not 124).
+if ! command -v timeout > /dev/null; then
+	mkdir -p "$OUT/shim"
+	printf '%s\n' '#!/bin/sh' 't=${1%s}; shift' 'exec perl -e '"'"'alarm shift; exec @ARGV or die "exec: $!"'"'"' "$t" "$@"' > "$OUT/shim/timeout"
+	chmod +x "$OUT/shim/timeout"
+	export PATH=$OUT/shim:$PATH
+fi
+# The newest file named $2 under $1 (find -printf is GNU-only).
+newest() { python3 -I -c 'import os,sys
+best = max((os.path.getmtime(os.path.join(d, f)), os.path.join(d, f)) for d, _, fs in os.walk(sys.argv[1]) for f in fs if f == sys.argv[2])
+print(best[1])' "$1" "$2"; }
 # The M0 apps and their scripts: app source, script, expected output.
 APPS=(
 	"examples/desktop/counter.roc tests/desktop/m0/counter.txt tests/desktop/m0/counter.expected"
@@ -135,6 +181,8 @@ UI=(
 	"m5/ui-table examples/widgets/desktop.roc"
 	"m5/ui-look examples/widgets/desktop.roc"
 	"m6/windows examples/desktop/windows.roc"
+	"m7/quit examples/desktop/windows.roc"
+	"m7/quit-exit examples/desktop/counter.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
@@ -165,10 +213,11 @@ BLITZ_URL=https://github.com/DioxusLabs/blitz
 BLITZ_PATCHES=$PF/patches/blitz
 BLITZ_SRC=$OUT/blitz-src
 blitz() {
+	anyrender || return 1
 	local rev want db
 	rev=$(sed -n 's/^blitz-dom = { git = "[^"]*", rev = "\([0-9a-f]*\)".*/\1/p' "$PF/host/Cargo.toml")
 	[ -n "$rev" ] || { echo "desktop: no Blitz rev in $PF/host/Cargo.toml"; return 1; }
-	want="$rev $(cd "$BLITZ_PATCHES" && cat series $(cat series) | sha256sum | cut -c1-16)"
+	want="$rev $(cd "$BLITZ_PATCHES" && cat series $(cat series) | $SHA256 | cut -c1-16)"
 	if [ -f "$BLITZ_SRC/.shp-stamp" ] && [ "$(cat "$BLITZ_SRC/.shp-stamp")" = "$want" ]; then return 0; fi
 	if [ ! -d "$BLITZ_SRC/.git" ]; then
 		rm -rf "$BLITZ_SRC"
@@ -191,6 +240,36 @@ blitz() {
 	echo "desktop: Blitz $rev with $(wc -l < "$BLITZ_PATCHES/series") patches in $BLITZ_SRC"
 }
 
+# Milestone M7: the patched anyrender_vello (platforms/desktop/patches/anyrender/README.md):
+# the crates.io crate named in `source` (cargo's cache, else static.crates.io; SHA-256
+# checked), the series applied, in .tmp/desktop/anyrender-src (the host's [patch.crates-io]).
+ANYRENDER_PATCHES=$PF/patches/anyrender
+ANYRENDER_SRC=$OUT/anyrender-src/anyrender_vello
+anyrender() {
+	local name ver sum want crate p dl=$OUT/anyrender-src/download
+	read -r name ver sum < "$ANYRENDER_PATCHES/source"
+	want="$name $ver $(cd "$ANYRENDER_PATCHES" && cat series $(cat series) | $SHA256 | cut -c1-16)"
+	if [ -f "$ANYRENDER_SRC/.shp-stamp" ] && [ "$(cat "$ANYRENDER_SRC/.shp-stamp")" = "$want" ]; then return 0; fi
+	crate=$(ls "${CARGO_HOME:-$HOME/.cargo}"/registry/cache/*/"$name-$ver.crate" 2> /dev/null | head -1 || true)
+	if [ -z "$crate" ]; then
+		mkdir -p "$dl"
+		crate=$dl/$name-$ver.crate
+		curl -sSfL -o "$crate" "https://static.crates.io/crates/$name/$name-$ver.crate" || { echo "desktop: cannot download $name $ver"; return 1; }
+	fi
+	[ "$($SHA256 < "$crate" | cut -c1-64)" = "$sum" ] || { echo "desktop: $crate does not have the SHA-256 in $ANYRENDER_PATCHES/source"; return 1; }
+	rm -rf "$ANYRENDER_SRC" "$OUT/anyrender-src/$name-$ver"
+	mkdir -p "$OUT/anyrender-src"
+	tar -xzf "$crate" -C "$OUT/anyrender-src"
+	mv "$OUT/anyrender-src/$name-$ver" "$ANYRENDER_SRC"
+	# A repository of its own: `git apply` inside this checkout's tree would skip the files.
+	git -C "$ANYRENDER_SRC" init -q
+	for p in $(cat "$ANYRENDER_PATCHES/series"); do
+		git -C "$ANYRENDER_SRC" apply "$ROOT/$ANYRENDER_PATCHES/$p" || { echo "desktop: $p does not apply to $name $ver"; return 1; }
+	done
+	echo "$want" > "$ANYRENDER_SRC/.shp-stamp"
+	echo "desktop: $name $ver with $(wc -l < "$ANYRENDER_PATCHES/series") patches in $ANYRENDER_SRC"
+}
+
 # The C runtime an app links with (milestone M6, hermetic): Zig's start file and glibc
 # $GLIBC stub libraries (the symbols and versions of that glibc, no code; the executable
 # uses the system's glibc at run time, any x86_64 glibc >= $GLIBC) and LLVM's libunwind
@@ -199,14 +278,15 @@ blitz() {
 # library. Made once per Zig and GLIBC (a stamp in $TARGET).
 GLIBC=2.31
 CRT_FILES="Scrt1.o libunwind.a libc_nonshared.a libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libld.so.2 libc.so.6"
-crt_files() { # dir
-	local dir=$1 work=$OUT/crt line f p stamp
-	stamp="zig $(tools/zig/zig version) glibc $GLIBC"
+crt_files() { # dir [zig arch: x86_64 (default) or aarch64]
+	local dir=$1 arch=${2:-x86_64} work=$OUT/crt line f p stamp
+	stamp="zig $(tools/zig/zig version) glibc $GLIBC $arch"
+	[ "$arch" = x86_64 ] && stamp="zig $(tools/zig/zig version) glibc $GLIBC"
 	if [ -f "$dir/.crt-stamp" ] && [ "$(cat "$dir/.crt-stamp")" = "$stamp" ]; then return 0; fi
 	rm -rf "$work"
 	mkdir -p "$work" "$dir"
 	printf 'int main(void){return 0;}\n' > "$work/t.c"
-	line=$(cd "$work" && "$ROOT/tools/zig/zig" cc -target "x86_64-linux-gnu.$GLIBC" -fPIE -pie t.c -o t -lm -lpthread -ldl -lrt -lunwind --verbose 2>&1 | tr ' ' '\n')
+	line=$(cd "$work" && "$ROOT/tools/zig/zig" cc -target "$arch-linux-gnu.$GLIBC" -fPIE -pie t.c -o t -lm -lpthread -ldl -lrt -lunwind --verbose 2>&1 | tr ' ' '\n')
 	for f in $CRT_FILES; do
 		p=$(printf '%s\n' "$line" | grep "/$f\$" | head -1)
 		[ -n "$p" ] && [ -f "$p" ] || { echo "desktop: $f is not in zig's link line" >&2; return 1; }
@@ -214,20 +294,298 @@ crt_files() { # dir
 		chmod u+w "$dir/$f"
 	done
 	# Zig builds the archives and the start file with debug info (and the build machine's paths).
-	if command -v strip > /dev/null; then strip --strip-debug "$dir/Scrt1.o" "$dir/libunwind.a" "$dir/libc_nonshared.a" 2> /dev/null || true; fi
+	if [ "$arch" = x86_64 ] && command -v strip > /dev/null; then strip --strip-debug "$dir/Scrt1.o" "$dir/libunwind.a" "$dir/libc_nonshared.a" 2> /dev/null || true; fi
+	if [ "$arch" != x86_64 ] && [ -x "$LLVM_BIN/llvm-strip" ]; then "$LLVM_BIN/llvm-strip" --strip-debug "$dir/Scrt1.o" "$dir/libunwind.a" "$dir/libc_nonshared.a" 2> /dev/null || true; fi
 	rm -f "$dir/crti.o" "$dir/crtn.o" "$dir/libc.so"
 	rm -rf "$work"
 	echo "$stamp" > "$dir/.crt-stamp"
 }
 
+# Milestone M7: cross builds from Linux (docs/gpu/blitz-design.md 12, M7). Zig is the C
+# compiler and linker of every target (platforms/desktop/cross/zigcc.sh, linked as
+# <target>-cc and -ar into $OUT/cross/bin); Rust needs only `rustup target add`.
+CROSS_TARGETS=${SHP_CROSS_TARGETS:-x86_64-pc-windows-gnullvm aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu}
+LLVM_BIN=$(ls -d "$(rustc --print sysroot 2> /dev/null)"/lib/rustlib/*/bin 2> /dev/null | head -1)
+roc_target_of() {
+	case $1 in
+	x86_64-unknown-linux-gnu) echo x64glibc ;;
+	aarch64-unknown-linux-gnu) echo arm64glibc ;;
+	x86_64-pc-windows-gnullvm) echo x64mingw ;;
+	aarch64-apple-darwin) echo arm64mac ;;
+	x86_64-apple-darwin) echo x64mac ;;
+	*) return 1 ;;
+	esac
+}
+crt_format_of() {
+	case $1 in
+	x86_64-unknown-linux-gnu) echo elf-x86_64 ;;
+	aarch64-unknown-linux-gnu) echo elf-aarch64 ;;
+	x86_64-pc-windows-*) echo coff-x86_64 ;;
+	aarch64-apple-darwin) echo macho-arm64 ;;
+	x86_64-apple-darwin) echo macho-x86_64 ;;
+	esac
+}
+target_installed() { [ -d "$(rustc --print sysroot)/lib/rustlib/$1/lib" ]; }
+# Run "$@" with cargo and cc-rs pointed at Zig for target $1.
+with_cross() {
+	local t=$1 u T
+	shift
+	u=$(echo "$t" | tr - _)
+	T=$(echo "$t" | tr a-z- A-Z_)
+	mkdir -p "$OUT/cross/bin"
+	ln -sf "$ROOT/$PF/cross/zigcc.sh" "$OUT/cross/bin/$t-cc"
+	ln -sf "$ROOT/$PF/cross/zigcc.sh" "$OUT/cross/bin/$t-ar"
+	env "CC_$u=$OUT/cross/bin/$t-cc" "AR_$u=$OUT/cross/bin/$t-ar" "CARGO_TARGET_${T}_LINKER=$OUT/cross/bin/$t-cc" \
+		SHP_ZIG="$ROOT/tools/zig/zig" ZIG_GLOBAL_CACHE_DIR="$OUT/cross/zig-global" ZIG_LOCAL_CACHE_DIR="$OUT/cross/zig-local" \
+		MACOSX_DEPLOYMENT_TARGET=11.0 CARGO_TARGET_DIR="$OUT/cross-target" "$@"
+}
+
+# The MinGW C runtime and import libraries of x64mingw (main.roc) from Zig's link line of
+# a program that names the host's system libraries (rustc --print native-static-libs).
+WIN_LIBS="kernel32 user32 shell32 gdi32 advapi32 opengl32 bcrypt ntdll userenv ws2_32 dbghelp api-ms-win-core-synch-l1-2-0"
+mingw_files() { # dir
+	local dir=$1 work=$OUT/cross/mingw line f stamp args=()
+	stamp="zig $(tools/zig/zig version) $WIN_LIBS"
+	if [ -f "$dir/.crt-stamp" ] && [ "$(cat "$dir/.crt-stamp")" = "$stamp" ]; then return 0; fi
+	rm -rf "$work"
+	mkdir -p "$work" "$dir"
+	printf 'int main(void){return 0;}\n' > "$work/t.c"
+	for f in $WIN_LIBS; do args+=("-l$f"); done
+	line=$(cd "$work" && ZIG_GLOBAL_CACHE_DIR="$OUT/cross/zig-global" ZIG_LOCAL_CACHE_DIR="$work/zl" "$ROOT/tools/zig/zig" cc -target x86_64-windows-gnu t.c -o t.exe "${args[@]}" -lunwind --verbose 2>&1 | grep '^lld-link' | tr ' ' '\n')
+	for f in $(printf '%s\n' "$line" | grep -E '/(crt2\.obj|[^/]*\.lib)$' | grep -v '/ubsan_rt.lib$' | grep -v "/t.lib$"); do
+		case $f in /*) ;; *) f=$work/$f ;; esac
+		[ -f "$f" ] || f=$ROOT/${f#"$work"/}
+		cp "$f" "$dir/"
+	done
+	[ -f "$dir/crt2.obj" ] && [ -f "$dir/libmingw32.lib" ] || { echo "desktop: no MinGW runtime in zig's link line" >&2; return 1; }
+	rm -rf "$work"
+	echo "$stamp" > "$dir/.crt-stamp"
+}
+
+# Is $1 an executable of target $2 (by its header)?
+exe_kind() { # file target
+	python3 -I - "$1" "$2" <<-'PY'
+		import struct, sys
+		d = open(sys.argv[1], 'rb').read(4096)
+		t = sys.argv[2]
+		if t.endswith('windows-gnullvm'):
+		    ok = d[:2] == b'MZ' and d[struct.unpack_from('<I', d, 0x3c)[0]:][:6] == b'PE\0\0\x64\x86'
+		elif t.startswith('aarch64-unknown-linux'):
+		    ok = d[:4] == b'\x7fELF' and struct.unpack_from('<H', d, 18)[0] == 183
+		else:
+		    ok = False
+		sys.exit(0 if ok else 1)
+	PY
+}
+
+# A copy of the platform two levels below the repository (so its package paths hold), in
+# which the macOS targets link with libhost.a alone (no SDK here), every other target as
+# main.roc has it; its targets/ are the platform's. Apps are copied next to it.
+cross_platform() { # dir
+	local dir=$1
+	rm -rf "$dir"
+	mkdir -p "$dir"
+	cp "$PF"/*.roc "$dir/"
+	ln -s "$ROOT/$PF/targets" "$dir/targets"
+	python3 -I - "$dir/main.roc" <<-'PY'
+		import re, sys
+		p = sys.argv[1]
+		s = open(p).read()
+		s = re.sub(r'((?:x64|arm64)mac): \{\s*inputs: \[[^\]]*\]', r'\1: {\n\t\t\tinputs: ["libhost.a", app]', s)
+		open(p, 'w').write(s)
+	PY
+}
+
+cross_app() { # dir src [key] -> prints the copied app's path
+	# In apps/KEY/ with the files next to it (its modules, imported CSS).
+	local key=${3:-$(basename "$2" .roc)} d
+	d=$1/apps/$key
+	rm -rf "$d"
+	mkdir -p "$d"
+	find "$(dirname "$2")" -maxdepth 1 -type f ! -name '*.expected' -exec cp {} "$d/" \;
+	sed -e 's#platform "[^"]*"#platform "../../main.roc"#' -e 's#"\(\.\./\)*packages/#"../../../../packages/#g' "$2" > "$d/$(basename "$2")"
+	echo "$d/$(basename "$2")"
+}
+
+# The compiler-rt check of a cross target (as `crt`): the app object of target $2 from
+# the Archive copy of the platform, the target's libhost.a and engine.
+cross_crt() { # rust target, roc target, app sources...
+	local t=$1 rt=$2 dir=$ROOT/.tmp/desktop-crt-x engine args=() nmb=nm
+	shift 2
+	rm -rf "$dir"
+	mkdir -p "$dir/targets/$rt"
+	cp "$PF"/*.roc "$dir/"
+	python3 -I - "$dir/main.roc" "$rt" <<-'PY'
+		import re, sys
+		p, rt = sys.argv[1], sys.argv[2]
+		s = open(p).read()
+		s = re.sub(rt + r': \{\s*inputs: \[[^\]]*\],\s*output: Exe,\s*\}', rt + ': { inputs: [app], output: Archive }', s)
+		open(p, 'w').write(s)
+	PY
+	for src in "$@"; do
+		local app
+		app=$(cross_app "$dir" "$src")
+		"$ROC" build --target="$rt" --output="$dir/$(basename "$src" .roc).a" "$app" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; return 1; }
+		args+=(--app "$dir/$(basename "$src" .roc).a")
+	done
+	engine=$(newest "$OUT/cross-target/$t/release/build" libshp_engine.a)
+	[ -n "$LLVM_BIN" ] && nmb=$LLVM_BIN/llvm-nm
+	python3 -I scripts/desktop-crt.py --roc "$ROC" --format "$(crt_format_of "$t")" --nm "$nmb" --host "$OUT/cross-target/$t/release/libhost.a" --engine "$engine" "${args[@]}"
+}
+
+# `scripts/desktop.sh cross [TARGET...]`: per target, the scheduler's unit tests linked
+# (shp-sched; the binary waits in $OUT/cross/<target>/ for a run on that OS), the host's
+# static library (platforms/desktop/targets/<roc target>/libhost.a), the counter example
+# linked by `roc build --target=...` where the toolchain allows it (Windows, AArch64
+# Linux), and the compiler-rt check. macOS stops at the final Mach-O link: it needs
+# libobjc and the frameworks of Apple's SDK, which is not downloaded; the step checks
+# that every symbol left undefined is one of theirs. A target rustup has not installed is
+# skipped (exit 77 when all were).
+cross() {
+	local fails=0 done=0 skipped=0 t rt
+	local targets=("$@")
+	[ ${#targets[@]} -eq 0 ] && targets=($CROSS_TARGETS)
+	blitz
+	mkdir -p "$OUT/cross"
+	for t in "${targets[@]}"; do
+		rt=$(roc_target_of "$t") || { echo "desktop: cross: no Roc target for $t"; fails=$((fails + 1)); continue; }
+		if ! target_installed "$t"; then
+			echo "desktop: cross $t: skipped (rustup target add $t)"
+			skipped=$((skipped + 1))
+			continue
+		fi
+		local out=$OUT/cross/$t log=$OUT/cross/$t.log
+		mkdir -p "$out"
+		: > "$log"
+		echo "desktop: cross $t ($rt)"
+		# 1. The scheduler's unit tests, linked for the target.
+		if ! (cd "$PF/sched" && with_cross "$t" "$CARGO" test --release -j6 --no-run --target "$t" --message-format=json) > "$out/sched-build.json" 2>> "$log"; then
+			echo "desktop: FAIL cross $t: shp-sched tests did not build"; tail -20 "$log"; fails=$((fails + 1)); continue
+		fi
+		local tests
+		tests=$(python3 -I -c 'import json,sys
+for l in open(sys.argv[1]):
+    try: m = json.loads(l)
+    except ValueError: continue
+    if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"] == "shp_sched": print(m["executable"])' "$out/sched-build.json" | tail -1)
+		case $tests in
+		*.exe) cp "$tests" "$out/shp-sched-tests.exe" ;;
+		?*) cp "$tests" "$out/shp-sched-tests" ;;
+		esac
+		# 2. The host's static library (build.rs builds the Zig engine for the target).
+		if ! (cd "$PF/host" && with_cross "$t" "$CARGO" build --release -j6 --target "$t") >> "$log" 2>&1; then
+			echo "desktop: FAIL cross $t: the host did not build"; grep -E '^error' -A5 "$log" | head -30; fails=$((fails + 1)); continue
+		fi
+		mkdir -p "$PF/targets/$rt"
+		cp "$OUT/cross-target/$t/release/libhost.a" "$PF/targets/$rt/libhost.a"
+		echo "  host: $PF/targets/$rt/libhost.a ($(du -m "$PF/targets/$rt/libhost.a" | cut -f1) MB), shp-sched tests: $(ls "$out" | grep shp-sched-tests || echo none)"
+		# 3. The C runtime and an app.
+		local dir=$ROOT/.tmp/desktop-cross app exe=$out/counter
+		case $t in
+		*windows*) mingw_files "$PF/targets/$rt" || { fails=$((fails + 1)); continue; }; exe=$out/counter.exe ;;
+		aarch64-unknown-linux-gnu) crt_files "$PF/targets/$rt" aarch64 || { fails=$((fails + 1)); continue; } ;;
+		esac
+		cross_platform "$dir"
+		app=$(cross_app "$dir" examples/desktop/counter.roc)
+		rm -f "$exe"
+		if "$ROC" build --target="$rt" --output="$exe" "$app" > "$out/roc-build.log" 2>&1; then
+			if exe_kind "$exe" "$t"; then
+				echo "  counter: linked, $(du -m "$exe" | cut -f1) MB: $exe"
+			else
+				echo "desktop: FAIL cross $t: $exe is not an executable of $t"; fails=$((fails + 1)); continue
+			fi
+		else
+			case $t in
+			*apple-darwin)
+				# Without the SDK the link stops at libobjc and the frameworks; nothing else
+				# may be missing (macsyms.py classes every external symbol of libhost.a).
+				local syms
+				if ! grep -q 'undefined symbol: _objc_' "$out/roc-build.log" || ! syms=$(python3 -I "$PF/cross/macsyms.py" "$LLVM_BIN/llvm-nm" "$ROC" "$PF/targets/$rt/libhost.a"); then
+					echo "desktop: FAIL cross $t: the link failed for another reason"; printf '%s\n' "${syms:-}"; tail -20 "$out/roc-build.log"; fails=$((fails + 1)); continue
+				fi
+				echo "  counter: the Mach-O link stops where the SDK starts, as expected: $syms"
+				;;
+			*) echo "desktop: FAIL cross $t: roc build --target=$rt failed"; tail -20 "$out/roc-build.log"; fails=$((fails + 1)); continue ;;
+			esac
+		fi
+		# 4. compiler-rt and symbol clashes on this target.
+		if cross_crt "$t" "$rt" examples/desktop/counter.roc > "$out/crt.log" 2>&1; then
+			sed 's/^/  /' "$out/crt.log"
+		else
+			echo "desktop: FAIL cross $t: the compiler-rt check"; cat "$out/crt.log"; fails=$((fails + 1)); continue
+		fi
+		done=$((done + 1))
+	done
+	echo "desktop: cross $done built, $skipped skipped, $fails failed (of ${#targets[@]})"
+	[ $fails -eq 0 ] || return 1
+	[ $done -gt 0 ] || return 77
+}
+
+# `scripts/desktop.sh windows-bundle`: the Windows test bundle (M7), cross-built here for a
+# run on a Windows machine (tests/desktop/README-os.md): every app of the Blitz scripts
+# (`roc build --target=x64mingw`), the scripts with their expected outputs and goldens,
+# the scheduler's unit tests, tests/desktop/windows/run.ps1 (the harness scripts, the
+# window smoke checks) and uia-check.ps1 (UI Automation), zipped in
+# .tmp/desktop/shp-desktop-windows-tests.zip.
+windows_bundle() {
+	local t=x86_64-pc-windows-gnullvm rt=x64mingw b=$OUT/windows-bundle dir=$ROOT/.tmp/desktop-cross e src name app built=" "
+	cross "$t" || return $?
+	rm -rf "$b"
+	mkdir -p "$b/bin" "$b/tests/desktop"
+	cp "$OUT/cross/$t/shp-sched-tests.exe" "$b/bin/"
+	cp tests/desktop/windows/run.ps1 tests/desktop/windows/uia-check.ps1 "$b/"
+	: > "$b/ui.list"
+	for e in "${UI[@]}"; do
+		name=${e%% *} src=${e#* }
+		app=$(basename "$(dirname "$src")")-$(basename "$src" .roc)
+		case $src in examples/desktop/*) app=$(basename "$src" .roc) ;; esac
+		if [ "${built#* $src }" = "$built" ]; then
+			"$ROC" build --target=$rt --output="$b/bin/$app.exe" "$(cross_app "$dir" "$src" "$app")" > "$OUT/cross/bundle-$app.log" 2>&1 || { tail -20 "$OUT/cross/bundle-$app.log"; echo "desktop: FAIL windows-bundle: $src did not build"; return 1; }
+			built="$built$src "
+		fi
+		mkdir -p "$b/tests/desktop/$(dirname "$name")"
+		cp "tests/desktop/$name.txt" "tests/desktop/$name.expected" "$b/tests/desktop/$(dirname "$name")/"
+		echo "$name $app" >> "$b/ui.list"
+	done
+	for e in tests/desktop/m*/goldens; do mkdir -p "$b/$e" && cp -R "$e/." "$b/$e/"; done
+	python3 -I - "$b" "$OUT/shp-desktop-windows-tests.zip" <<-'PY'
+		import os, sys, zipfile
+		root, out = sys.argv[1], sys.argv[2]
+		with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+		    for d, _, fs in os.walk(root):
+		        for f in fs:
+		            p = os.path.join(d, f)
+		            z.write(p, os.path.join('shp-desktop-windows-tests', os.path.relpath(p, root)))
+	PY
+	echo "desktop: windows-bundle: $(ls "$b/bin" | wc -l | tr -d ' ') executables, $(wc -l < "$b/ui.list" | tr -d ' ') harness scripts: $OUT/shp-desktop-windows-tests.zip ($(du -m "$OUT/shp-desktop-windows-tests.zip" | cut -f1) MB)"
+}
+
 host() {
+	[ -n "$RT" ] || { echo "desktop: no host target for $OS $(uname -m)"; return 1; }
 	blitz
 	(cd "$PF/host" && "$CARGO" build --release -j6)
 	mkdir -p "$TARGET"
 	cp "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a"
+	case $OS in
 	# roc links a glibc executable from the inputs in main.roc only (no -lc).
-	crt_files "$TARGET"
+	Linux) crt_files "$TARGET" "$(uname -m)" ;;
+	# roc links with its own libSystem stub; libobjc and the frameworks come from this
+	# Mac's SDK (main.roc's arm64mac/x64mac inputs; never shipped).
+	Darwin) mac_sdk_stubs "$TARGET" ;;
+	esac
 	echo "desktop: $TARGET ready"
+}
+
+# The .tbd stubs of libobjc, libiconv and the frameworks the host links (rustc
+# --print native-static-libs on aarch64-apple-darwin), from the SDK of this Mac.
+MAC_FRAMEWORKS="AppKit ApplicationServices Carbon CoreFoundation CoreGraphics CoreText CoreVideo Foundation Metal QuartzCore Security"
+mac_sdk_stubs() { # dir
+	local dir=$1 sdk f
+	sdk=$(xcrun --sdk macosx --show-sdk-path 2> /dev/null) || { echo "desktop: no macOS SDK (xcode-select --install)"; return 1; }
+	cp "$sdk/usr/lib/libobjc.tbd" "$sdk/usr/lib/libiconv.tbd" "$dir/"
+	for f in $MAC_FRAMEWORKS; do
+		cp "$sdk/System/Library/Frameworks/$f.framework/$f.tbd" "$dir/$f.tbd" || { echo "desktop: $f.tbd is not in $sdk"; return 1; }
+	done
 }
 
 build_app() { # src -> prints the binary path
@@ -246,13 +604,13 @@ build_app() { # src -> prints the binary path
 crt() { # app sources...; the linked binaries are $OUT/bin/<name>
 	local dir=$ROOT/.tmp/desktop-crt engine args=()
 	rm -rf "$dir"
-	mkdir -p "$dir/targets/x64glibc"
+	mkdir -p "$dir/targets/$RT"
 	cp "$PF"/*.roc "$dir/"
-	python3 -I - "$dir/main.roc" <<-'PY'
+	python3 -I - "$dir/main.roc" "$RT" <<-'PY'
 		import re, sys
-		p = sys.argv[1]
+		p, rt = sys.argv[1], sys.argv[2]
 		s = open(p).read()
-		s = re.sub(r'x64glibc: \{[^}]*\}', 'x64glibc: { inputs: [app], output: Archive }', s, flags=re.S)
+		s = re.sub(rt + r': \{[^}]*\}', rt + ': { inputs: [app], output: Archive }', s, flags=re.S)
 		open(p, 'w').write(s)
 	PY
 	for src in "$@"; do
@@ -262,8 +620,11 @@ crt() { # app sources...; the linked binaries are $OUT/bin/<name>
 		"$ROC" build --output="$dir/$name.a" "$dir/$name.roc" > "$dir/$name.log" 2>&1 || { cat "$dir/$name.log"; return 1; }
 		args+=(--app "$dir/$name.a" --bin "$OUT/bin/$name")
 	done
-	engine=$(find "$CARGO_TARGET_DIR/release/build" -name libshp_engine.a -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)
-	python3 -I scripts/desktop-crt.py --roc "$ROC" --host "$CARGO_TARGET_DIR/release/libhost.a" --engine "$engine" "${args[@]}"
+	engine=$(newest "$CARGO_TARGET_DIR/release/build" libshp_engine.a)
+	local fmt nmb=nm
+	fmt=$(crt_format_of "$NATIVE")
+	case $fmt in elf-x86_64) ;; *) nmb=$LLVM_BIN/llvm-nm ;; esac
+	python3 -I scripts/desktop-crt.py --roc "$ROC" --format "$fmt" --nm "$nmb" --host "$CARGO_TARGET_DIR/release/libhost.a" --engine "$engine" "${args[@]}"
 }
 
 test_all() {
@@ -387,7 +748,7 @@ fiberpf() {
 	cp -r tests/desktop/fiberpf/pf "$dir/stage/"
 	python3 -I tests/desktop/fiberpf/genbig.py 1024 "$dir/stage/Big.roc"
 	for opt in speed dev; do
-		"$ROC" build --target=x64glibc --opt=$opt --output="$dir/app-$opt.a" "$dir/stage/app.roc" > "$dir/build-$opt.log" 2>&1 || { cat "$dir/build-$opt.log"; return 1; }
+		"$ROC" build --target="$RT" --opt=$opt --output="$dir/app-$opt.a" "$dir/stage/app.roc" > "$dir/build-$opt.log" 2>&1 || { cat "$dir/build-$opt.log"; return 1; }
 		(cd tests/desktop/fiberpf/host && FIBERPF_APP="$dir/app-$opt.a" CARGO_TARGET_DIR="$dir/target-$opt" "$CARGO" build --release -j6 -q)
 		local exe=$dir/target-$opt/release/fiberpf
 		local seven=0 host4096=3
@@ -458,7 +819,8 @@ ui() { # names (default: all); BLESS=1 writes the expected outputs and the golde
 			built="$built$src "
 		fi
 		[ -n "${BLESS:-}" ] && env=(SHP_BLESS=1)
-		env "${env[@]}" SHP_ACTUAL_DIR="$OUT/ui/actual" timeout 120 "$exe" --shp-check --shp-ui "tests/desktop/$name.txt" > "$got" 2> "$got.err" || code=$?
+		# ${a[@]+...}: an empty array under set -u is an error in bash 3.2 (macOS).
+		env ${env[@]+"${env[@]}"} SHP_ACTUAL_DIR="$OUT/ui/actual" timeout 120 "$exe" --shp-check --shp-ui "tests/desktop/$name.txt" > "$got" 2> "$got.err" || code=$?
 		list+=("$name")
 		if [ -n "${BLESS:-}" ]; then
 			cp "$got" "tests/desktop/$name.expected"
@@ -504,10 +866,18 @@ windows_check() {
 	echo "desktop: windows ok (three OS windows with their titles and sizes)"
 }
 
-# Milestone M6: the AT-SPI check (tests/desktop/a11y/run.sh) on four apps.
+# Milestone M6: the AT-SPI check (tests/desktop/a11y/run.sh) on four apps. On macOS (M7)
+# the Accessibility check of tests/desktop/macos/ax-check.sh on counter and windows.
 a11y() {
 	local dir=$OUT/a11y-bin a
 	mkdir -p "$dir"
+	if [ "$OS" = Darwin ]; then
+		for a in counter windows; do
+			"$ROC" build --output="$dir/$a" "examples/desktop/$a.roc" > "$OUT/a11y-build-$a.log" 2>&1 || { cat "$OUT/a11y-build-$a.log"; echo "desktop: FAIL a11y: $a did not build"; return 1; }
+		done
+		sh tests/desktop/macos/ax-check.sh "$dir"
+		return
+	fi
 	for a in examples/desktop/counter.roc:counter examples/desktop/todos.roc:todos examples/widgets/desktop.roc:widgets examples/desktop/windows.roc:windows; do
 		rm -f "$dir/${a#*:}"
 		"$ROC" build --output="$dir/${a#*:}" "${a%:*}" > "$OUT/a11y-build-${a#*:}.log" 2>&1 || { cat "$OUT/a11y-build-${a#*:}.log"; echo "desktop: FAIL a11y: ${a%:*} did not build"; return 1; }
@@ -564,5 +934,7 @@ run) shift; host > /dev/null; run_app "$@" ;;
 window) shift; host > /dev/null; window_check "$@" ;;
 windows) host > /dev/null; windows_check ;;
 a11y) host > /dev/null; a11y ;;
+cross) shift; cross "$@" ;;
+windows-bundle) windows_bundle ;;
 *) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

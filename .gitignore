@@ -27,3 +27,5 @@ platforms/shpadoinkle/gates-release.roc
 
 # Release bundles (scripts/release.sh)
 dist/
+# Python bytecode (the two tracked .pyc under tests/dvui predate this; scripts run python3 -B)
+__pycache__/

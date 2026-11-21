@@ -60,6 +60,18 @@ arboard = { version = "3.6", default-features = false, features = ["wayland-data
 # thread; never a modal call on the main thread.
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 
+# Milestone M7: the wakeups of the IO threads on Windows (hostio/os.rs: a loopback socket
+# and WSAPoll).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
+
+# Milestone M7: the application delegate on macOS (quit.rs: Cmd+Q is the main window's
+# close), with the objc2 versions winit 0.31 uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+
 # No unwinding ever crosses Zig, Roc or a fiber switch (2.6).
 [profile.dev]
 panic = "abort"
@@ -105,3 +117,9 @@ blitz-html = { path = "../../../.tmp/desktop/blitz-src/packages/blitz-html" }
 blitz-paint = { path = "../../../.tmp/desktop/blitz-src/packages/blitz-paint" }
 blitz-traits = { path = "../../../.tmp/desktop/blitz-src/packages/blitz-traits" }
 accesskit_xplat = { path = "../../../.tmp/desktop/blitz-src/packages/accesskit_xplat" }
+
+# Milestone M7: anyrender_vello with our patches (platforms/desktop/patches/anyrender/: one
+# wgpu device and vello renderer for all windows), unpacked from the crates.io crate and
+# patched by `scripts/desktop.sh blitz` in .tmp/desktop/anyrender-src.
+[patch.crates-io]
+anyrender_vello = { path = "../../../.tmp/desktop/anyrender-src/anyrender_vello" }

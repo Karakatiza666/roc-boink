@@ -12,10 +12,11 @@ the end of its check), and the script reads its accessible tree from the AT-SPI 
 roles, names, states, values and text, then acts through AT-SPI (Action `click`,
 EditableText `SetTextContents`, Value `SetCurrentValue`) and reads the result.
 
-**Run it through run.sh only**: it must be inside a private D-Bus session
-(`dbus-run-session`, `GSETTINGS_BACKEND=memory`), so turning AT-SPI on
-(org.a11y.Status IsEnabled, which AccessKit waits for) never reaches the user's
-session or settings. It refuses to run otherwise (SHP_PRIVATE_BUS=1).
+**Run it through run.sh only**: it must be inside a private D-Bus session whose
+only service is the AT-SPI bus launcher, with a private HOME, XDG_RUNTIME_DIR and
+`GSETTINGS_BACKEND=memory`, so turning AT-SPI on (org.a11y.Status IsEnabled, which
+AccessKit waits for) never reaches the user's session, settings or files. It refuses
+to run otherwise (SHP_PRIVATE_BUS=1 and HOME equal to SHP_A11Y_HOME).
 
 Exit 0 when every check passes, 1 on a failure, 77 when AT-SPI is not available.
 """
@@ -28,8 +29,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tests", "dvui", "a11y"))
 
-if os.environ.get("SHP_PRIVATE_BUS") != "1":
-    print("[a11y] refusing to run outside a private D-Bus session (use tests/desktop/a11y/run.sh)")
+if os.environ.get("SHP_PRIVATE_BUS") != "1" or not os.environ.get("SHP_A11Y_HOME") or os.environ.get("HOME") != os.environ.get("SHP_A11Y_HOME"):
+    print("[a11y] refusing to run outside a private D-Bus session with a private HOME (use tests/desktop/a11y/run.sh)")
     sys.exit(2)
 
 try:

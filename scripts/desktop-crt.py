@@ -11,9 +11,16 @@ and weak definitions of compiler-rt routines and fails when any global symbol is
 more than one producer.
 
 The Roc builtins object is not kept by `roc build`; it is embedded in the `roc` binary, so it
-is carved out of it (every x86-64 relocatable ELF object that defines `roc_builtins_str_split`).
+is carved out of it (every relocatable object of the target's format and architecture that
+defines `roc_builtins_str_split`).
 
-    desktop-crt.py --roc ROC --host libhost.a --engine libshp_engine.a [--app APP.a ...] [--bin EXE ...]
+Milestone M7: `--format` names the target's object format (elf-x86_64, the default;
+elf-aarch64, coff-x86_64, macho-x86_64, macho-arm64) and `--nm` an nm that reads it (LLVM's
+llvm-nm for COFF and Mach-O, from rustup's llvm-tools). Mach-O names carry one more leading
+underscore, which is dropped before matching.
+
+    desktop-crt.py --roc ROC --host libhost.a --engine libshp_engine.a [--format F] [--nm NM]
+                   [--app APP.a ...] [--bin EXE ...]
 """
 import argparse, os, re, struct, subprocess, sys, tempfile
 
@@ -22,40 +29,114 @@ STRONG = set('TDBR')
 WEAK = set('WV')
 
 
+NM = 'nm'
+MACHO = False
+
+
 def nm(path):
     """(member, type, name) of every defined global symbol."""
-    out = subprocess.run(['nm', '-A', '--defined-only', '-g', path], capture_output=True, text=True).stdout
+    out = subprocess.run([NM, '-A', '--defined-only', '-g', path], capture_output=True, text=True).stdout
     rows = []
     for line in out.splitlines():
         parts = line.split()
-        if len(parts) != 3:
+        if len(parts) == 3:
+            # GNU nm: "archive:member:address" (or "object:address"), the type, the name.
+            where = parts[0].rsplit(':', 1)[0]
+        elif len(parts) == 4:
+            # llvm-nm: "archive:member:" "address" type name.
+            where = parts[0].rstrip(':')
+            parts = parts[1:]
+        else:
             continue
-        # "archive:member:address" (or "object:address"), the type, the name.
-        where = parts[0].rsplit(':', 1)[0]
-        rows.append((where, parts[1], parts[2]))
+        name = parts[2]
+        if MACHO and name.startswith('_'):
+            name = name[1:]
+        rows.append((where, parts[1], name))
     return rows
 
 
-def carve_builtins(roc, out_dir):
+def macho_size(data, i):
+    """The length of the 64-bit Mach-O object at `i` (the end of its furthest data)."""
+    ncmds, sizeofcmds = struct.unpack_from('<II', data, i + 16)
+    end = 32 + sizeofcmds
+    off = i + 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from('<II', data, off)
+        if size < 8 or off + size > len(data):
+            return 0
+        if cmd == 0x19:  # LC_SEGMENT_64
+            fileoff, filesize = struct.unpack_from('<QQ', data, off + 40)
+            end = max(end, fileoff + filesize)
+            nsects = struct.unpack_from('<I', data, off + 64)[0]
+            for k in range(nsects):
+                sec = off + 72 + k * 80
+                reloff, nreloc = struct.unpack_from('<II', data, sec + 56)
+                end = max(end, reloff + nreloc * 8)
+        elif cmd == 0x2:  # LC_SYMTAB
+            symoff, nsyms, stroff, strsize = struct.unpack_from('<IIII', data, off + 8)
+            end = max(end, symoff + nsyms * 16, stroff + strsize)
+        off += size
+    return end
+
+
+def coff_size(data, i):
+    """The length of the COFF object at `i`, or 0 when the header is not plausible."""
+    nsec, _, symptr, nsyms, opt, _ = struct.unpack_from('<HIIIHH', data, i + 2)
+    if opt != 0 or not (0 < nsec < 2000) or symptr < 20 or nsyms == 0 or i + symptr + nsyms * 18 + 4 > len(data):
+        return 0
+    if data[i + 20:i + 21] != b'.':
+        return 0
+    strsize = struct.unpack_from('<I', data, i + symptr + nsyms * 18)[0]
+    end = symptr + nsyms * 18 + strsize
+    return end if end < (256 << 20) else 0
+
+
+FORMATS = {
+    'elf-x86_64': ('elf', 62),
+    'elf-aarch64': ('elf', 183),
+    'coff-x86_64': ('coff', 0x8664),
+    'macho-x86_64': ('macho', 0x01000007),
+    'macho-arm64': ('macho', 0x0100000C),
+}
+
+
+def carve_builtins(roc, out_dir, fmt='elf-x86_64'):
+    kind, machine = FORMATS[fmt]
     data = open(roc, 'rb').read()
     objs = []
+    magic = b'\x7fELF\x02\x01\x01' if kind == 'elf' else b'\xcf\xfa\xed\xfe' if kind == 'macho' else struct.pack('<H', machine)
     i = 0
+    n = 0
     while True:
-        i = data.find(b'\x7fELF\x02\x01\x01', i + 1)
+        i = data.find(magic, i + 1)
         if i < 0:
             break
-        e_type, e_machine = struct.unpack_from('<HH', data, i + 16)
-        if e_type != 1 or e_machine != 62:
-            continue
-        e_shoff = struct.unpack_from('<Q', data, i + 0x28)[0]
-        e_shentsize, e_shnum = struct.unpack_from('<HH', data, i + 0x3A)
-        size = e_shoff + e_shentsize * e_shnum
+        size = 0
+        if kind == 'elf':
+            e_type, e_machine = struct.unpack_from('<HH', data, i + 16)
+            if e_type != 1 or e_machine != machine:
+                continue
+            e_shoff = struct.unpack_from('<Q', data, i + 0x28)[0]
+            e_shentsize, e_shnum = struct.unpack_from('<HH', data, i + 0x3A)
+            size = e_shoff + e_shentsize * e_shnum
+        elif kind == 'macho':
+            cpu, _, ftype = struct.unpack_from('<iIi', data, i + 4)
+            if ftype != 1 or (cpu & 0xffffffff) != machine:
+                continue
+            size = macho_size(data, i)
+        else:
+            if i + 20 > len(data):
+                continue
+            size = coff_size(data, i)
+            if size and b'roc_builtins_str_split' not in data[i:i + size]:
+                continue
         if size <= 64 or i + size > len(data):
             continue
-        p = os.path.join(out_dir, f'roc-embedded-{len(objs)}.o')
+        p = os.path.join(out_dir, f'roc-embedded-{n}.o')
+        n += 1
         with open(p, 'wb') as f:
             f.write(data[i:i + size])
-        if any(n == 'roc_builtins_str_split' and t == 'T' for _, t, n in nm(p)):
+        if any(nm_name == 'roc_builtins_str_split' and t == 'T' for _, t, nm_name in nm(p)):
             objs.append(p)
         else:
             os.remove(p)
@@ -76,7 +157,12 @@ def main():
     ap.add_argument('--engine', required=True)
     ap.add_argument('--app', action='append', default=[])
     ap.add_argument('--bin', action='append', default=[])
+    ap.add_argument('--format', default='elf-x86_64', choices=sorted(FORMATS))
+    ap.add_argument('--nm', default='nm')
     a = ap.parse_args()
+    global NM, MACHO
+    NM = a.nm
+    MACHO = a.format.startswith('macho')
 
     zig_rows = nm(a.engine)
     zig_members = {m.split(':', 1)[1] if ':' in m else m for m, _, _ in zig_rows}
@@ -84,7 +170,7 @@ def main():
     # libhost.a bundles the Zig archive's members: those are Zig's, the rest Rust's.
     rust_rows = [r for r in host_rows if r[0].split(':', 1)[-1] not in zig_members]
     with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
-        builtins = carve_builtins(a.roc, tmp)
+        builtins = carve_builtins(a.roc, tmp, a.format)
         if not builtins:
             print('crt: FAIL no Roc builtins object found in', a.roc)
             return 1
@@ -111,14 +197,14 @@ def main():
                     fails += 1
                     print(f'crt: FAIL strong in both {x} and {y}: {" ".join(dup[:20])}{" ..." if len(dup) > 20 else ""}')
         for exe in a.bin:
-            rows = subprocess.run(['nm', exe], capture_output=True, text=True).stdout.split('\n')
+            rows = subprocess.run([NM, exe], capture_output=True, text=True).stdout.split('\n')
             crt = [l.split() for l in rows if len(l.split()) == 3 and CRT.match(l.split()[2])]
             kinds = {}
             for _, t, _ in crt:
                 kinds[t] = kinds.get(t, 0) + 1
             print(f'crt: {os.path.basename(exe)}: linked; compiler-rt routines in the binary by nm type: {dict(sorted(kinds.items()))}')
         if fails == 0:
-            print('crt: pass: no global symbol is strong in two of the Roc app/builtins, the Zig engine and Rust')
+            print(f'crt: pass ({a.format}): no global symbol is strong in two of the Roc app/builtins, the Zig engine and Rust')
         return 1 if fails else 0
 
 

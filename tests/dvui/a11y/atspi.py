@@ -18,6 +18,15 @@ AccessKit's Linux adapter stays dormant until an assistive technology is announc
 the a11y bus (org.a11y.Status IsEnabled or ScreenReaderEnabled). The script turns
 IsEnabled on for the run if it was off and restores it at the end. Every wait has a
 time limit; the app is killed if it is still running at the end.
+
+**Only in a private session** (tests/dvui/a11y/private-session.sh, which
+tests/dvui/window/run.sh uses): IsEnabled is a session-wide setting that the a11y bus
+launcher stores in GSettings (dconf), so turning it on through the user's session bus
+changed their desktop settings (and left them changed when a run was killed). main()
+refuses to run unless SHP_PRIVATE_BUS=1 and HOME is SHP_A11Y_HOME (the private session
+sets both). Importing this file (tests/desktop/a11y/check.py does) changes nothing.
+
+    sh tests/dvui/a11y/private-session.sh .tmp/a11y-dvui python3 -I -B tests/dvui/a11y/atspi.py EXE
 """
 import os
 import shutil
@@ -58,6 +67,8 @@ def is_enabled():
 
 
 def set_enabled(on):
+    if not private_session():
+        raise RuntimeError("org.a11y.Status IsEnabled is only set inside a private session (private-session.sh)")
     gdbus("--method", "org.freedesktop.DBus.Properties.Set", "org.a11y.Status", "IsEnabled", f"<{'true' if on else 'false'}>")
 
 
@@ -226,9 +237,18 @@ def check(exe, show, fails):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def private_session():
+    """True inside private-session.sh's session (a private bus and HOME)."""
+    home = os.environ.get("SHP_A11Y_HOME")
+    return os.environ.get("SHP_PRIVATE_BUS") == "1" and bool(home) and os.environ.get("HOME") == home
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
+        return 2
+    if not private_session():
+        print("[a11y] refusing to run outside a private D-Bus session with a private HOME: turning AT-SPI on would change the user's session settings (use tests/dvui/a11y/private-session.sh)")
         return 2
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS") or not os.environ.get("DISPLAY"):
         print("[a11y] skip: no session bus or no X display")
