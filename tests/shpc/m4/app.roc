@@ -1,0 +1,89 @@
+app [Model, init!, view] {
+	pf: platform "../../../platforms/shpadoinkle/main.roc",
+	core: "../../../packages/core/main.roc",
+	html: "../../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import core.TestHost
+import Board
+
+# Compile check of the golden Board.roc, and expects on the test host
+# (scripts/shpc-test.sh runs `roc check` and `roc test`): an `{#each}` over a
+# derived index list (docs/SHPC_DESIGN.md 5.12).
+Model : Board.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Board.init!(flags, ctx)
+
+view : View(Model)
+view = Board.view
+
+start : Model
+start = { jobs: [{ id: 1, title: "a", done: Bool.False }, { id: 2, title: "b", done: Bool.True }, { id: 3, title: "c", done: Bool.False }], show_done: Bool.False, flips: 0 }
+
+titles : TestHost(Model) -> List(Str)
+titles = |h| h.html().split_on("<li").drop_first(1).map(|li| li.split_first(">").map_ok(|p| p.after.split_first("<").map_ok(|q| q.before) ?? "") ?? "")
+
+# Only the kept items show, in source order.
+expect {
+	h = TestHost.start(view, start)
+	titles(h) == ["a", "c"] and h.lawful()
+}
+
+# A handler in the second shown item writes its source item (index 2), not item 1:
+# the item's env holds its index in the source list. The toggled item leaves the list.
+expect {
+	h = TestHost.start(view, start).fire_on("button.toggle", 1, "click", "")
+	h.model().jobs.map(|j| j.done) == [Bool.False, Bool.True, Bool.True] and titles(h) == ["a"] and h.lawful()
+}
+
+# `drop` in a kept item removes its source item.
+expect {
+	h = TestHost.start(view, start).fire_on("button.drop", 1, "click", "")
+	h.model().jobs.map(|j| j.id) == [1, 2] and titles(h) == ["a"] and h.lawful()
+}
+
+# A write to a field the filter reads changes the list; the items keep their keys.
+expect {
+	h = TestHost.start(view, start).fire_on("button.flip", 0, "click", "")
+	titles(h) == ["a", "b", "c"] and h.lawful()
+}
+
+# After a flip, a handler in the third shown item writes source item 2.
+expect {
+	h = TestHost.start(view, start).fire_on("button.flip", 0, "click", "").fire_on("button.toggle", 2, "click", "")
+	h.model().jobs.map(|j| j.done) == [Bool.False, Bool.True, Bool.True] and titles(h) == ["a", "b", "c"] and h.lawful()
+}
+
+# No kept item: the `{:else}` part.
+expect {
+	h = TestHost.start(view, start).fire_on("button.toggle", 0, "click", "").fire_on("button.toggle", 0, "click", "")
+	titles(h) == ["none"] and h.lawful()
+}
+
+# The op list shpc emits (`Board.ops`, for the release-ops platform flavor) is the one
+# `Template.lower` makes from the view: codes, counts and texts, also in switch branches.
+shape : Template(Model), U64 -> List(Str)
+shape = |t, depth|
+	Template.ops_of(t).fold(
+		[],
+		|acc, o| {
+			# `b` of a hole, each, switch or handler: shpc puts its read or write sets there (5.11).
+			b = if o.code == 10 or o.code == 8 o.b else ""
+			line = "${o.code.to_str()} ${o.n.to_str()} ${o.a} ${b}"
+			if o.code == 6 and depth < 4 {
+				br = Box.unbox(o.branch)
+				["0", "1", "2", "x"].fold(acc.append(line), |a2, k| a2.concat(shape(br(k), depth + 1)))
+			} else {
+				acc.append(line)
+			}
+		},
+	)
+
+expect {
+	cx = |_| Ctx.none({})
+	shape(Board.ops(cx), 0) == shape(Template.lower(view, cx), 0)
+}

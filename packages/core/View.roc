@@ -180,6 +180,20 @@ View(s) := [
 	is_raw_text : Str -> Bool
 	is_raw_text = |tag| tag == "style" or tag == "script"
 
+	## The env entry of the item with key `k` at position `i`: `i`, or the index into the
+	## source list of an indexed key "\u(01)<index> <key>" (an `{#each}` over a derived
+	## index list, docs/SHPC_DESIGN.md 5.12; the hosts read it the same way).
+	item_at : Str, U64 -> U64
+	item_at = |k, i|
+		if k.starts_with("\u(01)") {
+			match k.drop_prefix("\u(01)").split_first(" ") {
+				Ok({ before, after: _ }) => U64.from_str(before) ?? i
+				Err(NotFound) => i
+			}
+		} else {
+			i
+		}
+
 	## Escape text for an HTML text node.
 	escape_text : Str -> Str
 	escape_text = |t| t.replace_each("&", "&amp;").replace_each("<", "&lt;").replace_each(">", "&gt;")
@@ -260,7 +274,7 @@ render_at = |node, model, env| {
 		}
 		Each(keys, item) | EachBy(_, keys, _, item) =>
 		# The accumulator is a plain string, so each concat appends in place.
-			keys(model, env, 0).fold_with_index("", |out, _, i| Str.concat(out, render_at(item, model, env.append(i))))
+			keys(model, env, 0).fold_with_index("", |out, k, i| Str.concat(out, render_at(item, model, env.append(View.item_at(k, i)))))
 		Show(_, c) => if (text != "") render_at(c, model, env) else ""
 		Switch(_, branch) => render_at(branch(text), model, env)
 		Keyed(_, c) | Gate(_, c) => render_at(c, model, env)

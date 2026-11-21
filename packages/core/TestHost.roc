@@ -260,7 +260,7 @@ mount_each = |keys, item, lsel, model, env, path, st| {
 	(items, st1) = ks.fold(
 		([], { ..st, evals: st.evals + 1 }),
 		|(acc, s1), k| {
-			(li, s2) = mount(item, model, env.append(acc.len()), path.append(Item(k)), s1)
+			(li, s2) = mount(item, model, env.append(View.item_at(k, acc.len())), path.append(Item(k)), s1)
 			(acc.append((k, li)), s2)
 		},
 	)
@@ -356,7 +356,7 @@ refresh = |live, model, env, path, origin, w, g, st|
 				(items, st1) = olds.fold(
 					([], st0),
 					|(acc, s1), (k, li)| {
-						ienv = env.append(acc.len())
+						ienv = env.append(View.item_at(k, acc.len()))
 						ipath = path.append(Item(k))
 						if fan.contains(k) {
 							(li2, s2) = refresh(li, model, ienv, ipath, [], w, g, s1)
@@ -477,7 +477,7 @@ refresh_each = |e, olds, model, env, path, origin, g, st| {
 	(items, kept, st1) = ks.fold(
 		([], [], { ..st, evals: st.evals + 1 }),
 		|(acc, ks1, s1), k| {
-			ienv = env.append(acc.len())
+			ienv = env.append(View.item_at(k, acc.len()))
 			ipath = path.append(Item(k))
 			match old_at.get(k) {
 				Ok(oi) => {
@@ -631,7 +631,7 @@ walk = |live, env, path, chain, acc|
 			lcs.fold({ n: acc.n + 1, out: acc.out.concat(own) }, |a2, c| walk(c, env, path, me, a2))
 		}
 		LEach(_, _, items, _) =>
-			items.fold({ w: acc, i: 0 }, |st, (k, li)| { w: walk(li, env.append(st.i), path.append(Item(k)), chain, st.w), i: st.i + 1 }).w
+			items.fold({ w: acc, i: 0 }, |st, (k, li)| { w: walk(li, env.append(View.item_at(k, st.i)), path.append(Item(k)), chain, st.w), i: st.i + 1 }).w
 		LShow(_, _, cur) => cur.fold(acc, |a2, c| walk(c, env, path, chain, a2))
 		LSwitch(_, _, _, _, lc) | LGate(_, lc) => walk(lc, env, path, chain, acc)
 		LKeyed(key, lc) => walk(lc, env, path.append(Key(key)), chain, acc)

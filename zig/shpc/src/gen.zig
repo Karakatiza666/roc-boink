@@ -7,7 +7,7 @@ const diagm = @import("diag.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.4.0";
+pub const version = "0.5.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -154,6 +154,8 @@ const EachInfo = struct {
     item_name: []const u8,
     index_name: ?[]const u8 = null,
     src: Place,
+    /// `{#each xs.keep_if(f) ...}`: `f`. The keys hole gives indexed keys (5.12).
+    keep: ?Code = null,
     sel: ?Place = null, // `select={path}`
     outer: std.ArrayList([]const u8) = .empty,
     outer_pos: std.ArrayList(u32) = .empty, // the first read of each outer field
@@ -634,14 +636,30 @@ pub const Gen = struct {
         g.each_counter += 1;
         if (id < g.eaches.items.len) return id; // pass 2: already analysed
         if (ea.key == null) return g.fail(ea.open, "EACH", "`{{#each}}` needs a key: `{{#each todos as todo (todo.id)}}`.", .{});
-        const bad = "`{{#each {s}}}`: the source must be a field path, so a write can find the item. Use `{{#if}}` in the item.";
-        const sp = try g.asPath(g.src, ea.src.toks) orelse return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
+        const bad = "`{{#each {s}}}`: the source must be a field path, so a write can find the item, or a path with `.keep_if(f)`.";
+        // A derived index list (5.12): `path.keep_if(f)` at the end of the source.
+        var src_toks: []const lex.Tok = ea.src.toks;
+        var keep: ?Code = null;
+        const nt = src_toks.len;
+        if (nt >= 4 and src_toks[nt - 1].kind == .rparen) {
+            var k: usize = 1;
+            while (k + 2 < nt) : (k += 1) {
+                if (src_toks[k].kind == .dot and isWord(g.src, src_toks[k + 1], "keep_if") and src_toks[k + 2].kind == .lparen and lex.matching(src_toks, k + 2) == nt - 1) {
+                    if (k + 3 == nt - 1) return g.fail(src_toks[k + 1].start, "EACH SOURCE", "`keep_if` needs a function: `todos.keep_if(|t| !t.done)`.", .{});
+                    keep = codeOf(g.src, src_toks[k + 3 .. nt - 1], true);
+                    src_toks = src_toks[0..k];
+                    break;
+                }
+            }
+        }
+        const sp = try g.asPath(g.src, src_toks) orelse return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
         const src = try g.place(sp.root, sp.path) orelse return g.fail(ea.src.span.start, "EACH SOURCE", "`{s}` is not a model field or an item.", .{sp.root});
         if (src.root == .model) return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
         const item_name = ea.item.text(g.src);
         try g.templateName(item_name, ea.item.start, "item");
-        var info: EachInfo = .{ .node = ea, .depth = @intCast(g.each_stack.items.len), .item_name = item_name, .src = src };
+        var info: EachInfo = .{ .node = ea, .depth = @intCast(g.each_stack.items.len), .item_name = item_name, .src = src, .keep = keep };
         if (ea.index) |ix| {
+            if (keep != null) return g.fail(ix.start, "EACH", "An index with `keep_if`: the item's env holds its index in the source list, not its place among the kept items. Drop the index, or use a field of the item.", .{});
             try g.templateName(ix.text(g.src), ix.start, "index");
             info.index_name = ix.text(g.src);
         }
@@ -814,6 +832,11 @@ pub const Gen = struct {
             },
             .each => |*ea| {
                 const id = try g.pushEach(ea);
+                // The filter of a derived index list reads at the list: a write to its fields changes the list (not quiet).
+                if (g.eaches.items[id].keep) |pc| {
+                    try g.note(pc, pc.start);
+                    for (try g.uses(pc)) |u| if (g.resolve(u.name)) |b| if (b == .field) try g.key_fields.append(g.a, b.field);
+                }
                 if (ea.else_) |el| try g.analyse(el);
                 if (ea.select) |se| try g.note(g.exprCode(se), se.span.start);
                 const before = try g.pushItemScope(id);
@@ -1202,6 +1225,17 @@ pub const Gen = struct {
             m |= g.placeBits(g.eaches.items[id].sel.?);
         }
         return m;
+    }
+
+    /// The prelude `lines` and `shp_keep = f`, the filter of a derived index list.
+    fn withKeep(g: *Gen, lines: []Buf, pc: Code) E![]Buf {
+        var out: std.ArrayList(Buf) = .empty;
+        try out.appendSlice(g.a, lines);
+        var l: Buf = .{};
+        try l.s(g.a, "shp_keep = ");
+        try l.copy(g.a, pc.buf, pc.start, pc.end, pc.mapped);
+        try out.append(g.a, l);
+        return out.toOwnedSlice(g.a);
     }
 
     fn textHole(g: *Gen, loc: u32, what: []const u8, codes: []const Code, result: Buf) E!u32 {
@@ -1878,13 +1912,21 @@ pub const Gen = struct {
         const list = try g.listExpr(id, "m");
         const kc = g.exprCode(ea.key.?);
         try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
-        const kb = try g.bindings(&.{kc}, info.item_name);
+        const kb = if (info.keep) |pc| try g.bindings(&.{ kc, pc }, info.item_name) else try g.bindings(&.{kc}, info.item_name);
         g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
-        const klines = try g.prelude(kb, "m");
+        var klines = try g.prelude(kb, "m");
         var kr: Buf = .{};
-        try kr.f(g.a, "{s}.map(|{s}| ", .{ list, info.item_name });
-        try kr.buf(g.a, try g.wrapped("shp_str", kc));
-        try kr.s(g.a, ")");
+        if (info.keep) |pc| {
+            // Indexed keys "\u(01)<index> <key>" of the kept items: the host puts the source index in the env (5.12).
+            klines = try g.withKeep(klines, pc);
+            try kr.f(g.a, "{s}.fold_with_index([], |shp_acc, {s}, shp_at| if (shp_keep({s})) shp_acc.append(Str.concat(\"\\u(01)${{shp_at.to_str()}} \", ", .{ list, info.item_name, info.item_name });
+            try kr.buf(g.a, try g.wrapped("shp_str", kc));
+            try kr.s(g.a, ")) else shp_acc)");
+        } else {
+            try kr.f(g.a, "{s}.map(|{s}| ", .{ list, info.item_name });
+            try kr.buf(g.a, try g.wrapped("shp_str", kc));
+            try kr.s(g.a, ")");
+        }
         const tag_text = g.src[ea.open..ea.tag_end];
         g.next_deps = if (g.component) ALL_FIELDS else (try g.boundBits(kb)) | g.placeBits(info.src) | g.enclosingBits();
         const keys = try g.addArm(&g.keys, false, ea.open, tag_text, klines, kr);
@@ -1899,9 +1941,19 @@ pub const Gen = struct {
             g.table = .texts;
             var r: Buf = .{};
             g.used_flag = true;
-            try r.f(g.a, "shp_flag({s}.is_empty())", .{try g.listExpr(id, "m")});
-            g.next_deps = if (g.component) ALL_FIELDS else g.placeBits(info.src) | g.enclosingBits();
-            const h = try g.addArm(&g.texts, true, ea.open, "{#each} {:else}", &.{}, r);
+            var elines: []const Buf = &.{};
+            var edeps: u64 = g.placeBits(info.src) | g.enclosingBits();
+            if (info.keep) |pc| {
+                // No kept item.
+                const pb = try g.bindings(&.{pc}, null);
+                edeps |= try g.boundBits(pb);
+                elines = try g.withKeep(try g.prelude(pb, "m"), pc);
+                try r.f(g.a, "shp_flag(!({s}.any(shp_keep)))", .{try g.listExpr(id, "m")});
+            } else {
+                try r.f(g.a, "shp_flag({s}.is_empty())", .{try g.listExpr(id, "m")});
+            }
+            g.next_deps = if (g.component) ALL_FIELDS else edeps;
+            const h = try g.addArm(&g.texts, true, ea.open, "{#each} {:else}", elines, r);
             for (try g.lower(el, pre)) |e2| {
                 const p = try g.a.create(VNode);
                 p.* = e2;

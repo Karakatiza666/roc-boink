@@ -57,19 +57,17 @@ init! = |flags, _ctx| {
 			<input id="toggle-all" class="toggle-all" type="checkbox" checked={todos.all(|t| t.done)} onchange={todos = todos.map(|t| { ..t, done: event == "true" })} />
 			<label for="toggle-all">Mark all as complete</label>
 			<ul class="todo-list">
-				{#each todos as todo (todo.id)}
-					{#if visible(filter, todo)}
-						<li class:completed={todo.done} class:editing={todo.editing}>
-							<div class="view">
-								<input class="toggle" type="checkbox" bind:checked={todo.done} />
-								<label ondblclick={todo = { ..todo, editing: Bool.True, draft: todo.title }}>{todo.title}</label>
-								<button class="destroy" onclick={drop(todo)}></button>
-							</div>
-							{#if todo.editing}
-								<input class="edit" bind:value={todo.draft} onkeydown={todo = edit_key(event, todo)} onkeydown={if event == "Enter" and todo.draft.trim().is_empty() { drop(todo) }} onblur={todo = commit(todo)} />
-							{/if}
-						</li>
-					{/if}
+				{#each todos.keep_if(|t| visible(filter, t)) as todo (todo.id)}
+					<li class:completed={todo.done} class:editing={todo.editing}>
+						<div class="view">
+							<input class="toggle" type="checkbox" bind:checked={todo.done} />
+							<label ondblclick={todo = { ..todo, editing: Bool.True, draft: todo.title }}>{todo.title}</label>
+							<button class="destroy" onclick={drop(todo)}></button>
+						</div>
+						{#if todo.editing}
+							<input class="edit" bind:value={todo.draft} onkeydown={todo = edit_key(event, todo)} onkeydown={if event == "Enter" and todo.draft.trim().is_empty() { drop(todo) }} onblur={todo = commit(todo)} />
+						{/if}
+					</li>
 				{/each}
 			</ul>
 		</section>

@@ -29,9 +29,10 @@ for app in todomvc jsbench stress; do
 done
 export PATH="$(dirname "$roc"):$pw:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$dir"
-# The template calls 17 holes for an add, not 16: each todo has one more hole,
-# the `{#if visible(filter, todo)}` flag (docs/SHPC_DESIGN.md 3.1).
-export TODOMVC_ADD_CALLS=17
+# The template calls 15 holes for an add, not 16: its list is a derived index list,
+# `todos.keep_if(|t| visible(filter, t))` (docs/SHPC_DESIGN.md 5.12), so the each has
+# no watched hole for the filter.
+export TODOMVC_ADD_CALLS=15
 # With the read sets (ops): a select calls the selected key hole and the class hole
 # of the old and the new row, not their id and label holes (docs/SHPC_DESIGN.md 5.11).
 [ "$flavor" = ops ] && export JSBENCH_SELECT_CALLS=3

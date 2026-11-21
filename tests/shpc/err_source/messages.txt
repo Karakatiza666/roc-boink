@@ -1,7 +1,7 @@
 ── ● EACH SOURCE ── Bad.shp:7:9
 
-7 | 	{#each todos.keep_if(|t| t.done) as todo (todo.id)}
+7 | 	{#each todos.sort_with(|x, y| Str.compare(x.id, y.id)) as todo (todo.id)}
     	       ^
 
-`{#each todos.keep_if(|t| t.done)}`: the source must be a field path, so a write can find the item. Use `{#if}` in the item.
+`{#each todos.sort_with(|x, y| Str.compare(x.id, y.id))}`: the source must be a field path, so a write can find the item, or a path with `.keep_if(f)`.
 

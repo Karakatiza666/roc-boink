@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+
+Job : { id : U64, title : Str, done : Bool }
+
+Model : { jobs : List(Job), show_done : Bool, flips : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { jobs: [{ id: 1, title: "a", done: Bool.False }, { id: 2, title: "b", done: Bool.True }, { id: 3, title: "c", done: Bool.False }], show_done: Bool.False, flips: 0 }
+</script>
+
+<main>
+	<button class="flip" onclick={show_done = !show_done}>{flips}</button>
+	<button class="count" onclick={flips = flips + 1}>count</button>
+	<ul>
+		{#each jobs.keep_if(|j| show_done or !j.done) as job (job.id)}
+			<li class:done={job.done}>{job.title}<button class="toggle" onclick={job = { ..job, done: !job.done }}>x</button><button class="drop" onclick={drop(job)}>-</button></li>
+		{:else}
+			<li>none</li>
+		{/each}
+	</ul>
+</main>

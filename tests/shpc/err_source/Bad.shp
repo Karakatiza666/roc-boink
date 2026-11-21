@@ -4,7 +4,7 @@ Model : { todos : List(Todo) }
 </script>
 
 <ul>
-	{#each todos.keep_if(|t| t.done) as todo (todo.id)}
+	{#each todos.sort_with(|x, y| Str.compare(x.id, y.id)) as todo (todo.id)}
 		<li>{todo.id}</li>
 	{/each}
 </ul>

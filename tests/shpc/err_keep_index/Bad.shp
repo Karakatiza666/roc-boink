@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { xs : List(Str), on : Bool }
+</script>
+
+<ul>
+	{#each xs.keep_if(|x| on or x != "") as x, i (x)}
+		<li>{i}</li>
+	{/each}
+</ul>

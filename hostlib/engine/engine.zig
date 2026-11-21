@@ -441,7 +441,11 @@ pub fn Engine(comptime H: type) type {
                 SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => {
                     const keys = callKeys(sl.keys);
                     if (DEBUG) dbgKeys(keys.items());
-                    for (keys.items(), 0..) |*k, n| appendKid(i, si, mountBlock(sl.child, i, .item, slice(k), @intCast(n), anchor));
+                    for (keys.items(), 0..) |*k, n| {
+                        var at: u32 = @intCast(n);
+                        const key = splitKey(slice(k), &at);
+                        appendKid(i, si, mountBlock(sl.child, i, .item, key, at, anchor));
+                    }
                     H.dropKeys(keys);
                     _ = watchChanged(i, si, sl);
                 },
@@ -670,6 +674,20 @@ pub fn Engine(comptime H: type) type {
             return true;
         }
 
+        /// An indexed key of an `each` over a derived index list (docs/SHPC_DESIGN.md 5.12):
+        /// "\x01<index> <key>". The item's env entry is the index into the source list,
+        /// not its position, so the item reads and writes its source element. Gives the
+        /// key, and sets `at.*` to the index (left as it is for a plain key).
+        pub noinline fn splitKey(k: []const u8, at: *u32) []const u8 {
+            if (k.len == 0 or k[0] != 1) return k;
+            var v: u32 = 0;
+            var p: usize = 1;
+            while (p < k.len and k[p] != ' ') : (p += 1) v = v *% 10 +% (k[p] -% '0');
+            if (p == k.len) return k;
+            at.* = v;
+            return k[p + 1 ..];
+        }
+
         /// True when item key `k` is the old or the new selected key. These items refresh fully.
         fn inFan(fan: bool, old: []const u8, i: u32, si: u32, k: []const u8) bool {
             return fan and (std.mem.eql(u8, k, old) or std.mem.eql(u8, k, blk(i).slots[si].key.items));
@@ -731,7 +749,8 @@ pub fn Engine(comptime H: type) type {
             for (old, 0..) |o, j| old_keys[j] = blk(o).key.items;
             const new_keys = gpa.alloc([]const u8, ks.len) catch H.oom();
             defer gpa.free(new_keys);
-            for (ks, 0..) |*k, n| new_keys[n] = slice(k);
+            var dummy: u32 = 0;
+            for (ks, 0..) |*k, n| new_keys[n] = splitKey(slice(k), &dummy);
 
             const plan = keyed.plan(gpa, old_keys, new_keys) catch H.oom();
             defer plan.deinit(gpa);
@@ -758,12 +777,15 @@ pub fn Engine(comptime H: type) type {
                 k -= 1;
                 const m = plan.m4n[k];
                 var id: u32 = undefined;
+                // The env entry of the item: its position, or its source index (an indexed key).
+                var at: u32 = @intCast(k);
+                _ = splitKey(slice(&ks[k]), &at);
                 if (m == keyed.NO_MATCH) {
-                    id = mountBlock(ct, i, .item, new_keys[k], @intCast(k), before);
+                    id = mountBlock(ct, i, .item, new_keys[k], at, before);
                 } else {
                     id = old[m];
-                    if (GATES and blk(id).index != k) blk(id).moved = EPOCH;
-                    blk(id).index = @intCast(k);
+                    if (GATES and blk(id).index != at) blk(id).moved = EPOCH;
+                    blk(id).index = at;
                     if (!plan.stay[k]) H.move(id, before);
                 }
                 kids[k] = id;
@@ -948,7 +970,8 @@ pub fn Engine(comptime H: type) type {
             if (!CHECK or ks.len < 2) return;
             const view = gpa.alloc([]const u8, ks.len) catch H.oom();
             defer gpa.free(view);
-            for (ks, 0..) |*k, n| view[n] = slice(k);
+            var dummy: u32 = 0;
+            for (ks, 0..) |*k, n| view[n] = splitKey(slice(k), &dummy);
             const d = (keyed.firstDuplicate(gpa, view) catch H.oom()) orelse return;
             if (!begin()) return;
             say("each keys: key ");
@@ -1044,7 +1067,11 @@ pub fn Engine(comptime H: type) type {
                     const ks = keys.items();
                     var same = ks.len == st.kids.items.len;
                     if (same) {
-                        for (ks, st.kids.items) |*k, kid| same = same and std.mem.eql(u8, slice(k), blk(kid).key.items);
+                        for (ks, st.kids.items, 0..) |*k, kid, n| {
+                            var at: u32 = @intCast(n);
+                            const key = splitKey(slice(k), &at);
+                            same = same and std.mem.eql(u8, key, blk(kid).key.items) and blk(kid).index == at;
+                        }
                     }
                     if (!same) {
                         var a: [20]u8 = undefined;
