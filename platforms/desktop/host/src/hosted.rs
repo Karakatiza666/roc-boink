@@ -2,119 +2,140 @@
 //! C signatures of the generated glue (`roc_platform_abi.rs`). Arguments are owned by
 //! the callee; results are owned by Roc.
 //!
-//! Milestone M0 has no scheduler yet: `model!` and `env!` read the engine; the task
-//! functions (`start!` and the waits) come with the corosensei scheduler in M1, so
-//! here they say so once and drop what they were given. The functions only a running
-//! task can call (`spawn!`, `join!`, `take!`, `first!`, scopes, `ws!`) cannot be
-//! reached without one and are fatal.
+//! Milestone M1: the task layer (`tasks`) behind every one. Each starts with `enter()`:
+//! the stack canary and the `in_host` mark (`guard::enter_host`, so a guard hit in host
+//! code is fatal, not an abandon), then the watchdog and busy detector (R15), which may
+//! abandon the running task before any host state is touched. `roc_call` and `roc_ws`
+//! hand their arguments over as `tasks::Args`, so a kind that waits drops them before
+//! it parks (an abandoned task then holds no Roc memory of the call).
 
 use crate::engine;
 use crate::roc::{self, host};
-use crate::roc_platform_abi::{AnonStruct9106d6e78a7e5106 as CallResult, RocBox, RocErasedCallable, RocListWith, RocStr, decref_erased_callable};
-use std::cell::RefCell;
-use std::collections::BTreeSet;
+use crate::roc_platform_abi::{AnonStruct9106d6e78a7e5106 as Answer, RocBox, RocErasedCallable, RocListWith, RocStr};
+use crate::tasks::{self, Args, Mode};
+use shp_sched::guard;
 
-thread_local! {
-    static SAID: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+/// The entry of a hosted function.
+fn enter() {
+    guard::enter_host();
+    tasks::tick();
 }
 
-/// One line per distinct message.
-fn say_once(msg: String) {
-    SAID.with(|s| {
-        if s.borrow_mut().insert(msg.clone()) {
-            eprintln!("[host] {msg}");
-        }
-    });
+fn leave() {
+    guard::leave_host();
 }
 
-fn no_task(what: &str) -> ! {
-    roc::fatal(&format!("{what} outside a task (the scheduler comes in milestone M1)"))
-}
-
-fn empty_result(status: u16) -> CallResult {
-    CallResult { num: 0, body: RocListWith::empty(), text: RocStr::empty(), status }
-}
-
-/// `Host.call!`: every core `Io` operation, by kind. None in M0: status 0.
+/// `Host.call!`: every core `Io` operation, by kind (5.3).
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_call(kind: u32, _num: u64, text: RocStr, body: RocListWith<u8, false>) -> CallResult {
-    unsafe {
-        text.decref(host());
-        body.decref(host());
-    }
-    say_once(format!("Host.call! kind {kind} is not in milestone M0 (status 0)"));
-    empty_result(0)
+pub extern "C" fn roc_call(kind: u32, num: u64, text: RocStr, body: RocListWith<u8, false>) -> Answer {
+    enter();
+    let mut a = Args::new(text, body);
+    let r = tasks::call(kind, num, &mut a);
+    a.release();
+    leave();
+    r
 }
 
-/// `Host.write!`: a write of a task or of `Ctx.access!`. M1.
+/// `Host.write!`: a write of a task (mode 0 now, mode 1 `defer!`) or of `Ctx.access!`.
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_write(_block: u32, _mode: u32, f: RocErasedCallable) {
-    unsafe { decref_erased_callable(f, host()) };
-    say_once("Host.write! is not in milestone M0 (dropped)".into());
+pub extern "C" fn roc_write(block: u32, mode: u32, f: RocErasedCallable) {
+    enter();
+    tasks::write(block, mode, f);
+    leave();
 }
 
-/// `Host.model!`: the model now, one more reference.
+/// `Host.model!`: the model now (or the R9 snapshot), one more reference.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_model(block: u32) -> RocBox {
-    engine::model_ref(block)
+    enter();
+    let m = if tasks::mode() == Mode::Record { engine::model_ref(block) } else { tasks::model(block) };
+    leave();
+    m
 }
 
-/// `Host.env!`: the env of the block.
+/// `Host.env!`: the env of the block (or the R9 snapshot's).
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_env(block: u32) -> RocListWith<u64, false> {
-    engine::env_of(block)
+    enter();
+    let e = if tasks::mode() == Mode::Record { engine::env_of(block) } else { tasks::env(block) };
+    leave();
+    e
 }
 
-/// `Host.start!`: start a task. M1: dropped.
+/// `Host.start!`: start a task (recorded until `sim`/`real` in a script).
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_start(_block: u32, key: RocStr, task: RocErasedCallable) {
-    unsafe {
-        key.decref(host());
-        decref_erased_callable(task, host());
-    }
-    say_once("Host.start! is not in milestone M0 (the task is dropped)".into());
+pub extern "C" fn roc_start(block: u32, key: RocStr, task: RocErasedCallable) {
+    enter();
+    let k = roc::take_str(key);
+    tasks::start_task(block, &k, task);
+    leave();
 }
 
-/// `Host.cancel_key!`: nothing runs under a key in M0.
+/// `Host.cancel_key!`: cancel the task under a key of the block's anchor (R11).
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_cancel_key(_block: u32, key: RocStr) {
-    unsafe { key.decref(host()) };
+pub extern "C" fn roc_cancel_key(block: u32, key: RocStr) {
+    enter();
+    let k = roc::take_str(key);
+    tasks::cancel_key_of(block, &k);
+    leave();
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_spawn(f: RocErasedCallable) -> u64 {
-    unsafe { decref_erased_callable(f, host()) };
-    no_task("Host.spawn!")
+    enter();
+    let id = tasks::spawn_child(f);
+    leave();
+    id
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_join(_id: u64) -> u16 {
-    no_task("Host.join!")
+pub extern "C" fn roc_join(id: u64) -> u16 {
+    enter();
+    let r = tasks::join_child(id);
+    leave();
+    r
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_take(_id: u64) -> RocErasedCallable {
-    no_task("Host.take!")
+pub extern "C" fn roc_take(id: u64) -> RocErasedCallable {
+    enter();
+    let f = tasks::take_child(id);
+    leave();
+    f
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_first(ids: RocListWith<u64, false>) -> u64 {
+    enter();
+    let v: Vec<u64> = ids.as_slice().to_vec();
     unsafe { ids.decref(host()) };
-    no_task("Host.first!")
+    let k = tasks::first_of(&v);
+    leave();
+    k
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_scope_open() -> u64 {
-    no_task("Host.scope_open!")
+    enter();
+    let id = tasks::scope_open();
+    leave();
+    id
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_scope_close(_id: u64) {
-    no_task("Host.scope_close!")
+pub extern "C" fn roc_scope_close(id: u64) {
+    enter();
+    tasks::scope_close(id);
+    leave();
 }
 
+/// `Host.ws!` (kinds 20 to 28): the scripted peer in the simulation; real WebSockets are M4.
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_ws(_kind: u32, _a: u64, _b: u64, body: RocListWith<u8, false>) -> CallResult {
-    unsafe { body.decref(host()) };
-    no_task("Host.ws!")
+pub extern "C" fn roc_ws(kind: u32, conn: u64, num: u64, body: RocListWith<u8, false>) -> Answer {
+    enter();
+    let mut a = Args::new(RocStr::empty(), body);
+    let r = tasks::ws_call(kind, conn, num, &mut a);
+    a.release();
+    leave();
+    r
 }

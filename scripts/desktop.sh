@@ -8,13 +8,24 @@
 #   scripts/desktop.sh host             cargo build of the host (build.rs builds the Zig engine),
 #                                       then platforms/desktop/targets/x64glibc/: libhost.a and
 #                                       the glibc start files and link script for `roc build`
-#   scripts/desktop.sh test             host, the engine's Zig unit tests, the host's Rust unit
-#                                       tests, `roc build` of the M0 apps, their headless scripts
-#                                       against the expected output, and the compiler-rt check
+#   scripts/desktop.sh test             host, the engine's Zig unit tests, the Rust unit tests of
+#                                       the host and the scheduler (shp-sched), `roc build` of the
+#                                       M0 apps and their headless scripts against the expected
+#                                       output, the compiler-rt check, then the M1 suites: sched,
+#                                       fiberpf and scripted
+#   scripts/desktop.sh sched [NAME...]  the task scripts (tests/desktop/sched, ports of the DVUI
+#                                       scheduler suite): seeds 0 to 20 and parity with the DVUI
+#                                       goldens (tests/desktop/sched/run.sh); all when no NAME
+#   scripts/desktop.sh fiberpf          the fiber test platform (tests/desktop/fiberpf): stack
+#                                       overflow on a fiber, crash isolation, the canary, at
+#                                       --opt speed and dev
+#   scripts/desktop.sh scripted         task logic under `Io.scripted` with no host
+#                                       (tests/desktop/scripted, the DVUI suite's programs)
 #   scripts/desktop.sh crt APP.roc...   the compiler-rt check (after test or bless built the
 #                                       apps): no symbol strong in two of the Roc app and
 #                                       builtins, the Zig engine and Rust
 #   scripts/desktop.sh bless            run the scripts and write the expected outputs
+#   scripts/desktop.sh bless-sched NAME...   write tests/desktop/sched/NAME.expected (seed 0)
 #
 # Environment: ROC (default tools/roc/roc), CARGO (default cargo on PATH, else
 # ~/.cargo/bin/cargo), CARGO_TARGET_DIR (default .tmp/desktop/target), TMPDIR (.tmp/tmp).
@@ -39,6 +50,11 @@ APPS=(
 	"examples/desktop/counter.roc tests/desktop/m0/counter.txt tests/desktop/m0/counter.expected"
 	"tests/desktop/m0/lists.roc tests/desktop/m0/lists.txt tests/desktop/m0/lists.expected"
 )
+
+# The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
+# the DVUI suite's golden tests/dvui/sched/NAME.expected) or NAME:APP when the app is
+# tests/desktop/sched/apps/APP.roc of another name.
+SCHED=(rules search lists signup scopes crash:scopes mirrors dashboard uploads checks chat ticker notes)
 
 glue() {
 	local dir=$OUT/glue
@@ -124,6 +140,8 @@ test_all() {
 	tools/zig/zig test "$PF/engine/ops.zig" --cache-dir "$OUT/zig-cache" --global-cache-dir "$OUT/zig-global-cache"
 	echo "desktop: cargo test of the host"
 	(cd "$PF/host" && "$CARGO" test --release -j6)
+	echo "desktop: cargo test of the scheduler (shp-sched)"
+	(cd "$PF/sched" && "$CARGO" test --release -j6)
 	glue --check
 	local fails=0 srcs=()
 	for entry in "${APPS[@]}"; do
@@ -146,8 +164,120 @@ test_all() {
 		fi
 	done
 	crt "${srcs[@]}" || fails=$((fails + 1))
+	sched || fails=$((fails + 1))
+	fiberpf || fails=$((fails + 1))
+	scripted || fails=$((fails + 1))
 	[ $fails -eq 0 ] && echo "desktop: all passed"
 	[ $fails -eq 0 ]
+}
+
+sched_exe() { # app name -> prints the binary path (built once per run)
+	local app=$1 exe=$OUT/sched/bin/$1
+	mkdir -p "$OUT/sched/bin"
+	if [ ! -x "$exe" ] || [ -z "${SCHED_BUILT:-}" ] || ! grep -qx "$app" "$SCHED_BUILT"; then
+		rm -f "$exe"
+		"$ROC" build --output="$exe" "tests/desktop/sched/apps/$app.roc" > "$OUT/sched/build-$app.log" 2>&1 || { cat "$OUT/sched/build-$app.log" >&2; return 1; }
+		[ -n "${SCHED_BUILT:-}" ] && echo "$app" >> "$SCHED_BUILT"
+	fi
+	echo "$exe"
+}
+
+sched() { # names (default: all)
+	local names=("$@") fails=0 pass=0
+	[ ${#names[@]} -eq 0 ] && names=("${SCHED[@]}")
+	export SCHED_BUILT=$OUT/sched/built.$$
+	mkdir -p "$OUT/sched"
+	: > "$SCHED_BUILT"
+	for entry in "${names[@]}"; do
+		local name=${entry%%:*} app=${entry#*:}
+		if [ "$name" = "$entry" ]; then
+			app=$name
+			for e in "${SCHED[@]}"; do [ "${e%%:*}" = "$name" ] && app=${e#*:}; done
+		fi
+		local exe
+		if ! exe=$(sched_exe "$app"); then
+			echo "desktop: FAIL sched $name: the app did not build"
+			fails=$((fails + 1))
+			continue
+		fi
+		if sh tests/desktop/sched/run.sh "$exe" "tests/desktop/sched/$name.txt" "tests/desktop/sched/$name.expected" "$name" "tests/dvui/sched/$name.expected"; then
+			pass=$((pass + 1))
+		else
+			fails=$((fails + 1))
+		fi
+	done
+	if [ $# -eq 0 ]; then
+		# Real mode (wall clock, timers, routed requests): steps only, no trace in the output.
+		local exe got=$OUT/sched/search-real.out code=0
+		exe=$(sched_exe search) || return 1
+		timeout 60 "$exe" --script tests/desktop/sched/search-real.txt > "$got" 2> "$got.err" || code=$?
+		if [ $code -eq 0 ] && cmp -s "$got" tests/desktop/sched/search-real.expected; then
+			echo "search-real: real mode, output equal"
+			pass=$((pass + 1))
+		else
+			echo "desktop: FAIL sched search-real (exit $code)"
+			diff tests/desktop/sched/search-real.expected "$got" | head -20
+			head -10 "$got.err"
+			fails=$((fails + 1))
+		fi
+		names+=(search-real)
+	fi
+	rm -f "$SCHED_BUILT"
+	echo "desktop: sched $pass passed, $fails failed (of ${#names[@]})"
+	[ $fails -eq 0 ]
+}
+
+bless_sched() {
+	export SCHED_BUILT=$OUT/sched/built.$$
+	mkdir -p "$OUT/sched"
+	: > "$SCHED_BUILT"
+	for name in "$@"; do
+		local app=$name exe
+		for e in "${SCHED[@]}"; do [ "${e%%:*}" = "$name" ] && app=${e#*:}; done
+		exe=$(sched_exe "$app")
+		SHP_SIM_SEED=0 timeout 60 "$exe" --script "tests/desktop/sched/$name.txt" > "tests/desktop/sched/$name.expected" || echo "desktop: $name exited $? (check tests/desktop/sched/$name.expected)"
+		echo "desktop: wrote tests/desktop/sched/$name.expected"
+	done
+	rm -f "$SCHED_BUILT"
+}
+
+# The fiber test platform (tests/desktop/fiberpf, a port of tests/dvui/fiberpf): the Roc
+# app at --opt speed and dev, a Rust host on shp-sched per build, then the runs of the
+# DVUI suite with their expected exit codes (3: the host's controlled fatal exit).
+fiberpf() {
+	local dir=$OUT/fiberpf fails=0 runs=0
+	rm -rf "$dir/stage"
+	mkdir -p "$dir/stage"
+	cp tests/desktop/fiberpf/app.roc "$dir/stage/"
+	cp -r tests/desktop/fiberpf/pf "$dir/stage/"
+	python3 -I tests/desktop/fiberpf/genbig.py 1024 "$dir/stage/Big.roc"
+	for opt in speed dev; do
+		"$ROC" build --target=x64glibc --opt=$opt --output="$dir/app-$opt.a" "$dir/stage/app.roc" > "$dir/build-$opt.log" 2>&1 || { cat "$dir/build-$opt.log"; return 1; }
+		(cd tests/desktop/fiberpf/host && FIBERPF_APP="$dir/app-$opt.a" CARGO_TARGET_DIR="$dir/target-$opt" "$CARGO" build --release -j6 -q)
+		local exe=$dir/target-$opt/release/fiberpf
+		local seven=0 host4096=3
+		[ $opt = speed ] && seven=200
+		# Without the canary, where an overflow lands depends on the frame layout: with a
+		# 4 MiB stack it lands inside malloc (in_host set: the controlled fatal exit 3) at
+		# --opt speed, in Roc code (the task is abandoned, exit 0) at --opt dev on this host.
+		[ $opt = dev ] && host4096="0|3"
+		for spec in "1 1 0:0" "4 1 0:0" "6 1 0:0" "7 1 $seven:0" "2 1 0:0" "2 0 0:0" "3 1 0:0" "3 0 0:0" "5 1 0:0" "5 1 0:0" "5 1 0:0" "5 0 0 4096:$host4096" "5 0 0:0|3"; do
+			local args=${spec%%:*} want=${spec#*:} code=0
+			runs=$((runs + 1))
+			timeout 60 "$exe" $args > "$dir/out" 2>&1 || code=$?
+			if ! echo "$code" | grep -qxE "$want"; then
+				echo "desktop: FAIL fiberpf --opt=$opt $args: exit $code, expected $want"
+				tail -5 "$dir/out"
+				fails=$((fails + 1))
+			fi
+		done
+	done
+	echo "desktop: fiberpf $((runs - fails)) of $runs runs passed"
+	[ $fails -eq 0 ]
+}
+
+scripted() {
+	tests/desktop/scripted/run.sh "$ROC" "$OUT/scripted"
 }
 
 bless() {
@@ -167,5 +297,9 @@ host) host ;;
 test) test_all ;;
 crt) shift; crt "$@" ;;
 bless) bless ;;
+sched) shift; host > /dev/null; sched "$@" ;;
+bless-sched) shift; host > /dev/null; bless_sched "$@" ;;
+fiberpf) fiberpf ;;
+scripted) scripted ;;
 *) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

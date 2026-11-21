@@ -1,0 +1,42 @@
+args "http://a.test"
+# tests/desktop/sched/apps/checks.roc (from examples/dvui/checks.roc, phase 11): per-field server checks as row tasks
+# keyed by the value (typing cancels a check by data), and submit, which waits
+# with when! until no field is checking. HTTP is the script's routes.
+route GET http://a.test/validate/username?v=al 200 "taken" 100
+route GET http://a.test/validate/username?v=ali 200 "ok" 100
+route GET http://a.test/validate/email?v=a@b.c 200 "ok" 50
+route GET http://a.test/validate/invite?v=x 200 "ok" 150
+route POST http://a.test/signup 201 "" 30
+sim
+# Blur checks the field; typing during the check cancels it (in its request).
+type "div.field input" "al" @0
+fire "div.field input" focus "false" @0
+expect texts div.field "checking..." "" ""
+advance 50
+type "div.field input" "ali" @0
+expect texts div.field "" "" ""
+expect running 0
+advance 100
+fire "div.field input" focus "false" @0
+advance 100
+expect texts div.field "ok" "" ""
+# Submit with an empty field: it is invalid at once, nothing is posted, and the
+# defer puts the submit state back to Idle.
+click button
+expect texts div.field "ok" "required" "required"
+expect text main "okrequiredrequiredSubmitIdle"
+# Fill the rest; submit asks for both checks and waits until they end.
+type "div.field input" "a@b.c" @1
+type "div.field input" "x" @2
+click button
+expect texts div.field "ok" "checking..." "checking..."
+expect text main "okchecking...checking...SubmitWaiting"
+advance 50
+expect texts div.field "ok" "ok" "checking..."
+expect text main "okokchecking...SubmitWaiting"
+advance 100
+expect texts div.field "ok" "ok" "ok"
+expect text main "okokokSubmitPosting"
+advance 30
+expect text main "okokokSubmitSent"
+expect running 0

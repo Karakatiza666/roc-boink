@@ -223,7 +223,10 @@ const Native = struct {
         return BEFORE;
     }
     pub fn actStart(_: u32, _: u8) void {}
-    pub fn actEnd(_: void) void {}
+    /// The acts ran: a `Host.start!` from the refresh after them has no acting handler.
+    pub fn actEnd(_: void) void {
+        ACT = null;
+    }
     pub fn refreshed() void {}
     pub fn checked() void {
         GATE_OK = false;
@@ -244,10 +247,14 @@ var LOWERED: std.ArrayList(RocTemplate) = .empty;
 
 var BEFORE: abi.RocBox = null;
 var GATE_OK: bool = false;
+/// Keep the model as it was before each write while set (R9: the host snapshots the
+/// part of a freed block from it). The host sets it while a task reads through an
+/// item block (`shp_engine_keep_before`).
+var KEEP_BEFORE: bool = false;
 
 fn keepBefore(gate: bool) bool {
     if (BEFORE != null) return false;
-    if (!(gate and E.HAS_GATE)) return false;
+    if (!KEEP_BEFORE and !(gate and E.HAS_GATE)) return false;
     abi.increfBox(E.MODEL, 1);
     BEFORE = E.MODEL;
     return true;
@@ -323,6 +330,9 @@ fn runAct(bh: u32, n: u32, ev: []const u8, sub: bool) bool {
     const i = liveBlock(bh) orelse return false;
     const t = E.tmpl(blk(i).tmpl);
     if (n >= (if (sub) t.subs.len else t.handlers.len)) fatal("engine: no such handler");
+    const before = ACT;
+    ACT = .{ .block = bh, .sub = sub, .index = n, .event = if (sub) t.subs[n].arg.asSlice() else t.handlers[n].event.asSlice() };
+    defer ACT = before;
     const mode: u8 = if (sub) 0 else t.handlers[n].mode;
     const full = mode & (compile.MODE_QUIET | compile.MODE_SHAPE) == 0;
     GATE_OK = keepBefore(full) and full and E.HAS_GATE;
@@ -356,9 +366,9 @@ export fn shp_engine_write_commit(bh: u32, out: abi.RocBox) bool {
         return false;
     };
     const old = E.MODEL;
-    if (E.HAS_GATE and BEFORE == null) {
+    if ((KEEP_BEFORE or E.HAS_GATE) and BEFORE == null) {
         BEFORE = old;
-        GATE_OK = true;
+        GATE_OK = E.HAS_GATE;
     } else abi.roc_drop_model(old);
     defer dropBefore();
     E.MODEL = out;
@@ -366,6 +376,75 @@ export fn shp_engine_write_commit(bh: u32, out: abi.RocBox) bool {
     E.writeFrom(i);
     E.refreshAll(.full);
     return true;
+}
+
+/// On the main stack, outside the engine: apply write box `f` (borrowed, `{ model, env }
+/// -> model`) through block `bh` now and refresh as after a handler (R3): an R8 defer
+/// at the end of a task's scope, or a write made on the main stack (a handler's
+/// `access!`, queued by the host until the handler's engine call returned). False (and
+/// nothing called) when the block is gone.
+export fn shp_engine_defer_apply(bh: u32, f: Callable) bool {
+    enter("shp_engine_defer_apply");
+    defer leave();
+    const i = liveBlock(bh) orelse return false;
+    GATE_OK = keepBefore(true) and E.HAS_GATE;
+    defer dropBefore();
+    var arg = WriteArg{ .env = envList(bh), .model = E.MODEL };
+    var out: abi.RocBox = null;
+    callErased(f, @ptrCast(&out), &arg);
+    E.MODEL = out;
+    E.DBG_EVENT = "task write";
+    E.writeFrom(i);
+    E.refreshAll(.full);
+    return true;
+}
+
+/// The handler or subscription whose acts run now (a read entry): block handle,
+/// whether it is a subscription, its index, and its event (a handler's event name, or
+/// a subscription's argument: "name key" of a task node). Null when none runs:
+/// `Host.start!` then belongs to the running task's owner, or to the root at init.
+export fn shp_engine_act(block: *u32, sub: *u32, index: *u32, ev_len: *usize) ?[*]const u8 {
+    const a = ACT orelse return null;
+    block.* = a.block;
+    sub.* = @intFromBool(a.sub);
+    index.* = a.index;
+    ev_len.* = a.event.len;
+    return a.event.ptr;
+}
+const Act = struct { block: u32, sub: bool, index: u32, event: []const u8 };
+var ACT: ?Act = null;
+
+/// The anchor of live block `bh` (DESIGN.md 5.1): its nearest `each` item block at or
+/// above it, or the root block; NONE when `bh` is gone. A read entry.
+export fn shp_engine_anchor(bh: u32) u32 {
+    var at = liveBlock(bh) orelse return NONE;
+    while (blk(at).kind != .item and blk(at).parent != NONE) at = blk(at).parent;
+    return E.handleOf(at);
+}
+
+/// The first node handle of live block `bh` (NONE when gone), for task names. A read entry.
+export fn shp_engine_first_node(bh: u32) u32 {
+    const i = liveBlock(bh) orelse return NONE;
+    return E.firstNode(i);
+}
+
+/// The engine runs now (a hosted function called from a hole, a handler or a commit):
+/// a write made then is queued by the host and applied after the engine returned.
+export fn shp_engine_running() bool {
+    return IN_ENGINE;
+}
+
+/// R9: keep the model before each write while `on` (see `KEEP_BEFORE`).
+export fn shp_engine_keep_before(on: bool) void {
+    KEEP_BEFORE = on;
+}
+
+/// The model before the running write when kept, else the model now, with one more
+/// reference for the caller. A read entry (the host calls it from `shp_host_on_free`).
+export fn shp_engine_before_model() abi.RocBox {
+    const m = BEFORE orelse E.MODEL;
+    abi.increfBox(m, 1);
+    return m;
 }
 
 /// The model now, with one more reference for the caller (`Host.model!`). A read
@@ -455,6 +534,14 @@ var REPORT_OUT: std.ArrayList(u8) = .empty;
 
 /// Unmount everything and drop every Roc value the engine holds (the model, the env
 /// list, the lowered templates), so no Roc allocation of the engine is live after it.
+/// Unmount the root block (its REMOVE ops go to the buffer), before `shp_engine_deinit`:
+/// the host applies them and checks that its DOM is empty.
+export fn shp_engine_unmount() void {
+    enter("shp_engine_unmount");
+    defer leave();
+    if (E.BLOCKS.items.len > 0 and blk(0).live) E.removeBlock(0);
+}
+
 export fn shp_engine_deinit() void {
     enter("shp_engine_deinit");
     defer leave();

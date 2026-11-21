@@ -28,9 +28,11 @@
 //! the ops it caused. Steps are limited (`MAX_STEPS`, `MAX_SECONDS`). Exit status 1
 //! when an expectation, the render law or the leak check failed.
 
-use crate::engine::{Engine, Op};
+use crate::engine;
 use crate::opdom::Dom;
 use crate::roc;
+use crate::tasks;
+use crate::view;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -38,8 +40,6 @@ const MAX_STEPS: usize = 10_000;
 const MAX_SECONDS: u64 = 60;
 
 struct Run {
-    engine: Engine,
-    dom: Dom,
     failures: usize,
     out: std::io::StdoutLock<'static>,
 }
@@ -58,22 +58,19 @@ impl Run {
     /// Apply the ops of the last engine call, print them, check the render law and
     /// print the convention report.
     fn settle(&mut self) {
-        let ops: Vec<Op> = self.engine.take_ops();
-        for op in &ops {
-            self.say(&format!("  {op}"));
-            self.dom.apply(op);
+        tasks::after_event();
+        view::flush();
+        for line in std::mem::take(&mut view::v().op_lines) {
+            self.say(&line);
         }
-        for line in self.engine.check_report() {
+        for line in engine::check_report() {
             self.say(&format!("  check: {line}"));
         }
         self.law();
     }
 
     fn law(&mut self) {
-        let want_html = self.engine.render();
-        let want = self.dom.canon_html(&want_html);
-        let got = self.dom.canon(self.dom.root);
-        if want != got {
+        if let Some((got, want)) = view::law() {
             self.fail(&format!("render law: the DOM is {got:?}, the static render is {want:?}"));
         }
     }
@@ -81,16 +78,16 @@ impl Run {
     /// Dispatch `event` at the element of `sel` with `data`, as `runtime.js` does:
     /// the handlers from the target up, each followed by applying its ops.
     fn event(&mut self, sel: &str, event: &str, data: &str) {
-        let Some(target) = self.dom.query(sel) else {
+        let Some(target) = dom().query(sel) else {
             self.fail(&format!("no element matches {sel:?}"));
             return;
         };
-        let found = self.dom.handlers_for(target, event, true);
+        let found = dom().handlers_for(target, event, true);
         if found.is_empty() {
             self.say(&format!("  (no {event} handler at {sel})"));
         }
         for (block, handler) in found {
-            if !self.engine.dispatch(block, handler, data) {
+            if !engine::dispatch(block, handler, data) {
                 self.say(&format!("  (block {block} is gone)"));
             }
             self.settle();
@@ -113,7 +110,7 @@ impl Run {
             "expect" => self.expect(rest),
             "dump" => match rest.trim() {
                 "dom" => {
-                    let d = self.dom.canon(self.dom.root);
+                    let d = dom().canon(dom().root);
                     self.say(&format!("  dom {d:?}"));
                 }
                 other => self.fail(&format!("unknown dump {other:?}")),
@@ -128,9 +125,9 @@ impl Run {
             "text" => {
                 let (sel, text) = split_sel(rest);
                 let want = unquote(text);
-                match self.dom.query(sel) {
+                match dom().query(sel) {
                     Some(n) => {
-                        let got = self.dom.text_content(n);
+                        let got = dom().text_content(n);
                         if got != want {
                             self.fail(&format!("text of {sel}: {got:?}, expected {want:?}"));
                         }
@@ -142,28 +139,28 @@ impl Run {
                 let (sel, rest) = split_sel(rest);
                 let (name, text) = split_word(rest);
                 let want = unquote(text);
-                let got = self.dom.query(sel).and_then(|n| self.dom.attr(n, name));
+                let got = dom().query(sel).and_then(|n| dom().attr(n, name));
                 if got.as_deref() != Some(want.as_str()) {
                     self.fail(&format!("attribute {name} of {sel}: {got:?}, expected {want:?}"));
                 }
             }
             "count" => {
                 let (sel, n) = split_sel(rest);
-                let got = self.dom.query_all(sel).len();
+                let got = dom().query_all(sel).len();
                 if n.trim().parse::<usize>().ok() != Some(got) {
                     self.fail(&format!("count of {sel}: {got}, expected {}", n.trim()));
                 }
             }
             "model" => {
                 let want = unquote(rest);
-                let got = self.engine.inspect();
+                let got = engine::inspect();
                 if got != want {
                     self.fail(&format!("model: {got:?}, expected {want:?}"));
                 }
             }
             "dom" => {
                 let want = unquote(rest);
-                let got = self.dom.canon(self.dom.root);
+                let got = dom().canon(dom().root);
                 if got != want {
                     self.fail(&format!("dom: {got:?}, expected {want:?}"));
                 }
@@ -172,6 +169,10 @@ impl Run {
             other => self.fail(&format!("unknown expectation {other:?}")),
         }
     }
+}
+
+fn dom() -> &'static mut Dom {
+    &mut view::v().dom
 }
 
 /// A selector: one word, or several in single quotes (`'li .name'`).
@@ -226,9 +227,11 @@ pub fn run(args: Vec<String>) -> i32 {
         None => None,
     };
 
-    let mut r = Run { engine: Engine::init(check), dom: Dom::new(), failures: 0, out: std::io::stdout().lock() };
+    engine::init(check);
+    view::v().print_ops = true;
+    let mut r = Run { failures: 0, out: std::io::stdout().lock() };
     r.say("> start");
-    r.engine.start(&flags.join("\n"));
+    engine::start(&flags.join("\n"));
     r.settle();
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
     match steps {
@@ -249,16 +252,21 @@ pub fn run(args: Vec<String>) -> i32 {
             }
         }
         None => {
-            let d = r.dom.canon(r.dom.root);
+            let d = dom().canon(dom().root);
             r.say(&format!("  dom {d:?}"));
-            eprintln!("[host] desktop platform, milestone M0: headless only (no window yet)");
+            eprintln!("[host] desktop platform: headless only (no window before M2)");
         }
     }
 
-    let Run { engine, dom, failures, mut out } = r;
-    let blocks = engine.live_blocks();
-    engine.deinit();
-    drop(dom);
+    let Run { failures, mut out } = r;
+    let blocks = engine::live_blocks();
+    let mut failures = failures;
+    if !tasks::shutdown() {
+        let _ = writeln!(out, "FAIL tasks left at exit");
+        failures += 1;
+    }
+    engine::deinit();
+    tasks::deinit();
     let live = roc::live();
     let _ = writeln!(out, "> exit: blocks {blocks}, live Roc allocations after deinit {live}");
     let mut failed = failures;

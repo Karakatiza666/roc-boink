@@ -19,17 +19,25 @@ unsafe extern "C" {
     fn shp_engine_fire(block: u32, sub: u32, data_ptr: *const u8, data_len: usize) -> u32;
     fn shp_engine_write_compute(block: u32, f: RocErasedCallable, out: *mut RocBox) -> bool;
     fn shp_engine_write_commit(block: u32, out: RocBox) -> bool;
+    fn shp_engine_defer_apply(block: u32, f: RocErasedCallable) -> bool;
     fn shp_engine_model(block: u32) -> RocBox;
     fn shp_engine_env(block: u32) -> RocListWith<u64, false>;
     fn shp_engine_live(handle: u32) -> bool;
     fn shp_engine_epoch() -> u32;
     fn shp_engine_live_blocks() -> u32;
+    fn shp_engine_act(block: *mut u32, sub: *mut u32, index: *mut u32, ev_len: *mut usize) -> *const u8;
+    fn shp_engine_anchor(block: u32) -> u32;
+    fn shp_engine_first_node(block: u32) -> u32;
+    fn shp_engine_running() -> bool;
+    fn shp_engine_keep_before(on: bool);
+    fn shp_engine_before_model() -> RocBox;
     fn shp_engine_ops(len: *mut usize) -> *const RawOp;
     fn shp_engine_arena(len: *mut usize) -> *const u8;
     fn shp_engine_ops_clear();
     fn shp_engine_render() -> RocStr;
     fn shp_engine_check_report(len: *mut usize) -> *const u8;
     fn shp_engine_deinit();
+    fn shp_engine_unmount();
 }
 
 /// One op record, as `ops.zig` `Op` (36 bytes, align 4).
@@ -141,86 +149,159 @@ fn decode(o: &RawOp, arena: &[u8]) -> Op {
 /// Flags of `shp_engine_init`.
 pub const FLAG_CHECK: u32 = 1;
 
-/// The engine, once per process. Every method is for the main stack.
-pub struct Engine {
-    _private: (),
+// The engine, once per process. Mutating entries are for the main stack, never
+// reentrant (the Zig side checks): `start`, `dispatch`, `fire`, `write_commit`,
+// `defer_apply`, `render`, `deinit`. The rest are read entries.
+
+pub fn init(check: bool) {
+    unsafe { shp_engine_init(roc::host_ptr(), if check { FLAG_CHECK } else { 0 }) };
 }
 
-impl Engine {
-    pub fn init(check: bool) -> Engine {
-        unsafe { shp_engine_init(roc::host_ptr(), if check { FLAG_CHECK } else { 0 }) };
-        Engine { _private: () }
-    }
+/// `roc_init` with `flags`, the view, the root block. Ops go to the buffer.
+pub fn start(flags: &str) {
+    unsafe { shp_engine_start(flags.as_ptr(), flags.len()) }
+}
 
-    /// `roc_init` with `flags`, the view, the root block. Ops go to the buffer.
-    pub fn start(&mut self, flags: &str) {
-        unsafe { shp_engine_start(flags.as_ptr(), flags.len()) }
-    }
+/// Run a handler; false when its block is gone.
+pub fn dispatch(block: u32, handler: u32, data: &str) -> bool {
+    unsafe { shp_engine_dispatch(block, handler, data.as_ptr(), data.len()) != 0 }
+}
 
-    /// Run a handler; false when its block is gone.
-    pub fn dispatch(&mut self, block: u32, handler: u32, data: &str) -> bool {
-        unsafe { shp_engine_dispatch(block, handler, data.as_ptr(), data.len()) != 0 }
-    }
+/// Fire a subscription (a task node's starter, a timer, a key); false when its block is gone.
+pub fn fire(block: u32, sub: u32, data: &str) -> bool {
+    unsafe { shp_engine_fire(block, sub, data.as_ptr(), data.len()) != 0 }
+}
 
-    /// Fire a subscription; false when its block is gone.
-    pub fn fire(&mut self, block: u32, sub: u32, data: &str) -> bool {
-        unsafe { shp_engine_fire(block, sub, data.as_ptr(), data.len()) != 0 }
-    }
+/// On a task's fiber: run the task's write box (borrowed) on the model and the env of
+/// `block`; the new model, or None when the block is gone (nothing called).
+pub fn write_compute(block: u32, f: RocErasedCallable) -> Option<RocBox> {
+    let mut out: RocBox = std::ptr::null_mut();
+    if unsafe { shp_engine_write_compute(block, f, &mut out) } { Some(out) } else { None }
+}
 
-    /// The ops since the last `clear_ops`, copied out; then the buffer is cleared.
-    pub fn take_ops(&mut self) -> Vec<Op> {
-        let mut n = 0usize;
-        let mut alen = 0usize;
-        let out = unsafe {
-            let p = shp_engine_ops(&mut n);
-            let a = shp_engine_arena(&mut alen);
-            let ops: &[RawOp] = if n == 0 { &[] } else { std::slice::from_raw_parts(p, n) };
-            let arena: &[u8] = if alen == 0 { &[] } else { std::slice::from_raw_parts(a, alen) };
-            ops.iter().map(|o| decode(o, arena)).collect()
-        };
-        unsafe { shp_engine_ops_clear() };
-        out
-    }
+/// On the main stack, right after `write_compute`: install `out` (owned) and refresh.
+pub fn write_commit(block: u32, out: RocBox) -> bool {
+    unsafe { shp_engine_write_commit(block, out) }
+}
 
-    /// The static render of the model (`View.render`), for the render law.
-    pub fn render(&mut self) -> String {
-        roc::take_str(unsafe { shp_engine_render() })
-    }
+/// On the main stack, outside the engine: apply write box `f` (borrowed) through
+/// `block` now (R8 defers, main-stack writes); false when the block is gone.
+pub fn defer_apply(block: u32, f: RocErasedCallable) -> bool {
+    unsafe { shp_engine_defer_apply(block, f) }
+}
 
-    /// The model as text (`Str.inspect`, the provided `roc_inspect`).
-    pub fn inspect(&mut self) -> String {
-        let m = unsafe { shp_engine_model(0) };
-        roc::take_str(unsafe { roc_inspect(m) })
-    }
+/// The handler or subscription whose acts run now.
+pub struct Act {
+    pub block: u32,
+    pub sub: bool,
+    pub index: u32,
+    pub event: String,
+}
 
-    /// The convention check's report lines since the last call.
-    pub fn check_report(&mut self) -> Vec<String> {
-        let mut n = 0usize;
-        let p = unsafe { shp_engine_check_report(&mut n) };
-        if n == 0 {
-            return Vec::new();
-        }
-        let s = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, n) }).into_owned();
-        s.lines().filter(|l| !l.is_empty()).map(String::from).collect()
+pub fn act() -> Option<Act> {
+    let (mut block, mut sub, mut index, mut len) = (0u32, 0u32, 0u32, 0usize);
+    let p = unsafe { shp_engine_act(&mut block, &mut sub, &mut index, &mut len) };
+    if p.is_null() {
+        return None;
     }
+    let event = if len == 0 { String::new() } else { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, len) }).into_owned() };
+    Some(Act { block, sub: sub != 0, index, event })
+}
 
-    pub fn live_blocks(&self) -> u32 {
-        unsafe { shp_engine_live_blocks() }
-    }
+/// The anchor of a live block (its nearest `each` item block or the root), None when gone.
+pub fn anchor(block: u32) -> Option<u32> {
+    let a = unsafe { shp_engine_anchor(block) };
+    if a == NONE { None } else { Some(a) }
+}
 
-    pub fn epoch(&self) -> u32 {
-        unsafe { shp_engine_epoch() }
-    }
+/// The first node handle of a live block.
+pub fn first_node(block: u32) -> Option<u32> {
+    let n = unsafe { shp_engine_first_node(block) };
+    if n == NONE { None } else { Some(n) }
+}
 
-    /// Free everything the engine holds (afterwards no Roc allocation of it is live).
-    pub fn deinit(self) {
-        unsafe { shp_engine_deinit() }
+/// The engine runs now (a hosted function called from a hole, a handler or a commit).
+pub fn running() -> bool {
+    unsafe { shp_engine_running() }
+}
+
+/// R9: keep the model before each write.
+pub fn keep_before(on: bool) {
+    unsafe { shp_engine_keep_before(on) }
+}
+
+/// The model before the running write (or now), one more reference.
+pub fn before_model() -> RocBox {
+    unsafe { shp_engine_before_model() }
+}
+
+/// The env of a block as a Vec (empty when the block is gone or has no items around it).
+pub fn env_vec(block: u32) -> Vec<u64> {
+    let l = unsafe { shp_engine_env(block) };
+    let v = l.as_slice().to_vec();
+    unsafe { l.decref(roc::host()) };
+    v
+}
+
+/// The ops since the last `take_ops`, copied out; then the buffer is cleared.
+pub fn take_ops() -> Vec<Op> {
+    let mut n = 0usize;
+    let mut alen = 0usize;
+    let out = unsafe {
+        let p = shp_engine_ops(&mut n);
+        let a = shp_engine_arena(&mut alen);
+        let ops: &[RawOp] = if n == 0 { &[] } else { std::slice::from_raw_parts(p, n) };
+        let arena: &[u8] = if alen == 0 { &[] } else { std::slice::from_raw_parts(a, alen) };
+        ops.iter().map(|o| decode(o, arena)).collect()
+    };
+    unsafe { shp_engine_ops_clear() };
+    out
+}
+
+/// The static render of the model (`View.render`), for the render law.
+pub fn render() -> String {
+    roc::take_str(unsafe { shp_engine_render() })
+}
+
+/// The model as text (`Str.inspect`, the provided `roc_inspect`).
+pub fn inspect() -> String {
+    let m = unsafe { shp_engine_model(0) };
+    roc::take_str(unsafe { roc_inspect(m) })
+}
+
+/// The convention check's report lines since the last call.
+pub fn check_report() -> Vec<String> {
+    let mut n = 0usize;
+    let p = unsafe { shp_engine_check_report(&mut n) };
+    if n == 0 {
+        return Vec::new();
     }
+    let s = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, n) }).into_owned();
+    s.lines().filter(|l| !l.is_empty()).map(String::from).collect()
+}
+
+pub fn live_blocks() -> u32 {
+    unsafe { shp_engine_live_blocks() }
+}
+
+/// Bumped by every refresh (`when!` wakeups, R10).
+pub fn epoch() -> u32 {
+    unsafe { shp_engine_epoch() }
+}
+
+/// Unmount the root block: its ops go to the buffer (call before `deinit`).
+pub fn unmount() {
+    unsafe { shp_engine_unmount() }
+}
+
+/// Free everything the engine holds (afterwards no Roc allocation of it is live).
+pub fn deinit() {
+    unsafe { shp_engine_deinit() }
 }
 
 /// `Host.model!`: the model with one more reference.
-pub fn model_ref(block: u32) -> RocBox {
-    unsafe { shp_engine_model(block) }
+pub fn model_ref(_block: u32) -> RocBox {
+    unsafe { shp_engine_model(0) }
 }
 
 /// `Host.env!`: the env of a block, owned by the caller.
@@ -233,10 +314,12 @@ pub fn live(handle: u32) -> bool {
     unsafe { shp_engine_live(handle) }
 }
 
-/// A block is about to be freed: cancel the tasks it owns (R7; tasks come in M1).
-/// May call only the engine's read entries.
+/// A block is about to be freed: cancel the tasks it owns (R7) and keep the R9
+/// snapshot. May call only the engine's read entries.
 #[unsafe(no_mangle)]
-pub extern "C" fn shp_host_on_free(_block: u32) {}
+pub extern "C" fn shp_host_on_free(block: u32) {
+    crate::tasks::on_free(block);
+}
 
 /// A log line from the engine.
 #[unsafe(no_mangle)]

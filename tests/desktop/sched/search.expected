@@ -1,0 +1,107 @@
+mount: 2 blocks, 12 nodes
+ok 1: args "http://a.test"
+ok 5: sim
+  @0 t1 start [task]
+  @0 t1 write
+  @0 t1 write
+  @0 t1 write
+  @0 t1 end
+ok 6: route GET http://a.test/?q=r 200 "rust\nruby" 40
+ok 7: route GET http://a.test/?q=ro 200 "roc\nrocket" 40
+ok 8: route GET http://a.test/?q=roc 200 "roc-lang" 120
+ok 9: route GET http://a.test/?q=x 503 "" 10
+ok 10: expect tasks " "
+ok 12: type #query "r" (7 ops)
+  @0 t2 start [r]
+  @0 t2 write
+  @0 t2 sleep 250
+ok 13: expect tasks " r"
+ok 14: advance 100
+ok 15: type #query "ro" (6 ops)
+  @100 t2 cancel (node gone)
+  @100 t3 start [ro]
+  @100 t2 sleep: canceled
+  @100 t2 write dropped (canceled)
+  @100 t2 end (canceled)
+  @100 t3 write
+  @100 t3 sleep 250
+ok 16: advance 100
+ok 17: expect text label "searching..."
+ok 19: advance 160
+  @350 t3 request GET http://a.test/?q=ro
+ok 20: type #query "roc" (6 ops)
+  @360 t3 cancel (node gone)
+  @360 t4 start [roc]
+  @360 t3 response canceled
+  @360 t3 write dropped (canceled)
+  @360 t3 end (canceled)
+  @360 t4 write
+  @360 t4 sleep 250
+ok 21: advance 249
+ok 22: expect text label "searching..."
+ok 23: advance 1
+  @610 t4 request GET http://a.test/?q=roc
+ok 24: advance 120
+  @730 t4 response 200
+  @730 t4 write
+  @730 t4 write
+  @730 t4 end
+ok 25: expect text label "roc-lang"
+ok 27: type #query "x" (7 ops)
+  @730 t5 start [x]
+  @730 t5 write
+  @730 t5 sleep 250
+ok 28: advance 260
+  @980 t5 request GET http://a.test/?q=x
+  @990 t5 response 503
+  @990 t5 write
+  @990 t5 write
+  @990 t5 end
+ok 29: expect text label "error: Status(503)"
+ok 31: type #query "" (7 ops)
+  @990 t6 start [task]
+  @990 t6 write
+  @990 t6 write
+  @990 t6 write
+  @990 t6 end
+ok 32: expect text label ""
+ok 34: type input "ro" @1 (1 ops)
+  @990 cancel key search
+  @990 t7 start [on input]
+  @990 t7 take key search
+  @990 t7 sleep 250
+ok 35: advance 100
+ok 36: type input "r" @1 (1 ops)
+  @1090 cancel key search
+  @1090 t7 cancel (key)
+  @1090 t8 start [on input]
+  @1090 t7 sleep: canceled
+  @1090 t7 write dropped (canceled)
+  @1090 t7 end (canceled)
+  @1090 t8 take key search
+  @1090 t8 sleep 250
+ok 37: advance 300
+  @1340 t8 request GET http://a.test/?q=r
+  @1380 t8 response 200
+  @1380 t8 write
+  @1380 t8 write
+  @1380 t8 end
+ok 38: expect text label @1 "rust\nruby"
+ok 39: type input "ro" @1 (1 ops)
+  @1390 cancel key search
+  @1390 t9 start [on input]
+  @1390 t9 take key search
+  @1390 t9 sleep 250
+ok 40: advance 260
+  @1640 t9 request GET http://a.test/?q=ro
+ok 41: click button (0 ops)
+  @1650 cancel key search
+  @1650 t9 cancel (key)
+  @1650 t9 response canceled
+  @1650 t9 write dropped (canceled)
+  @1650 t9 end (canceled)
+ok 42: advance 100
+ok 43: expect text label @1 "rust\nruby"
+ok 44: expect running 0
+  @1750 exit: 9 task(s) started, 0 left, 0 fiber stack(s) in use
+passed: 9 events, law after each; live 0, tree nodes left 0

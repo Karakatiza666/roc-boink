@@ -1,0 +1,54 @@
+mount: 8 blocks, 59 nodes
+ok 4: sim
+  @0 t1 start [#list row]
+  @0 t2 start [#list row]
+  @0 t3 start [#list row]
+  @0 t4 start [#list row]
+  @0 t5 start [#list row]
+  @0 t6 start [#main task]
+  @0 t1 write
+  @0 t1 end
+  @0 t2 write
+  @0 t2 end
+  @0 t3 write
+  @0 t3 end
+  @0 t4 write
+  @0 t4 end
+  @0 t5 write
+  @0 t5 end
+  @0 t6 write
+  @0 t6 end
+ok 5: expect running 0
+ok 7: toggle "div.item input" @1 (1 ops)
+ok 8: click #done (11 ops)
+ok 9: click #all (22 ops)
+  @0 t7 start [#list row]
+  @0 t8 start [#list row]
+  @0 t9 start [#list row]
+  @0 t10 start [#list row]
+  @0 t7 write
+  @0 t7 end
+  @0 t8 write
+  @0 t8 end
+  @0 t9 write
+  @0 t9 end
+  @0 t10 write
+  @0 t10 end
+ok 11: type #query "ro" (6 ops)
+  @0 t11 start [#main ro]
+  @0 t11 write
+  @0 t11 end
+ok 12: type #query "roc" (6 ops)
+  @0 t12 start [#main roc]
+  @0 t12 write
+  @0 t12 end
+ok 13: type #query "roc" (0 ops)
+ok 14: click #sync (3 ops)
+  @0 t13 start [#main sync]
+  @0 t13 write
+  @0 t13 end
+ok 15: click #sync (2 ops)
+ok 16: click "div.item button.remove" @0 (2 ops)
+ok 17: expect running 0
+  @0 exit: 13 task(s) started, 0 left, 0 fiber stack(s) in use
+passed: 9 events, law after each; live 0, tree nodes left 0

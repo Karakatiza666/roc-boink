@@ -1,0 +1,121 @@
+mount: 1 blocks, 43 nodes
+ok 4: sim
+ok 8: click #bystander (0 ops)
+  @0 t1 start [on click]
+  @0 t1 sleep 50
+ok 9: click #crashy (0 ops)
+  @0 t2 start [on click]
+  @0 t3 start [on click > spawn]
+  @0 t4 start [on click > spawn]
+  @0 t3 sleep 1000
+  @0 t4 sleep 10
+ok 10: advance 10
+  @10 t4 crashed: boom in a child
+  @10 t3 cancel (parent crashed)
+  @10 t2 defer applied
+  @10 t2 abandoned (a child crashed)
+  @10 t3 sleep: canceled
+  @10 t3 defer applied
+  @10 t3 end (canceled)
+ok 11: expect running 1
+ok 12: advance 40
+  @50 t1 write
+  @50 t1 write
+  @50 t1 end
+ok 13: expect text #log "crash root defer|sibling defer|bystander"
+ok 14: expect running 0
+ok 15: expect abandoned 2
+ok 16: click #clear (1 ops)
+ok 18: click #bad_write (2 ops)
+  @50 t5 start [on click]
+  @50 t5 write
+  @50 t5 defer applied
+  @50 t5 crashed: boom in a write
+ok 19: expect text #log "before|write crash defer"
+ok 20: expect running 0
+ok 21: expect abandoned 3
+ok 22: click #clear (1 ops)
+ok 24: click #overflow (1 ops)
+  @50 t6 start [on click]
+  @50 t6 defer applied
+  @50 t6 crashed: stack overflow
+ok 25: expect text #log "overflow defer"
+ok 26: expect running 0
+ok 27: expect abandoned 4
+ok 28: click #clear (1 ops)
+ok 31: click #stubborn (0 ops)
+  @50 cancel key stubborn
+  @50 t7 start [on click]
+  @50 t7 take key stubborn
+  @50 t7 sleep 10
+ok 32: advance 30
+  @60 t7 sleep 10
+  @70 t7 sleep 10
+  @80 t7 sleep 10
+ok 33: click #stop_stubborn (1 ops)
+  @80 cancel key stubborn
+  @80 t7 cancel (key)
+  @80 t7 sleep: canceled
+  @80 t7 sleep 10
+  @80 t7 sleep: canceled
+  @80 t7 defer applied
+  @80 t7 abandoned (watchdog)
+ok 34: expect text #log "stubborn defer"
+ok 35: expect running 0
+ok 36: expect abandoned 5
+ok 37: click #clear (1 ops)
+ok 39: click #spin (1 ops)
+  @80 t8 start [on click]
+  @80 t8 cancel (watchdog: runs without a wait)
+  @80 t8 defer applied
+  @80 t8 abandoned (watchdog)
+ok 40: expect text #log "spin defer"
+ok 41: expect running 0
+ok 42: expect abandoned 6
+ok 44: click #await (0 ops)
+  @80 t9 start [on click]
+  @80 t10 start [on click > spawn]
+  @80 t11 start [on click > spawn]
+  @80 t10 sleep 20
+  @80 t11 sleep 10
+ok 45: advance 30
+  @90 t11 end
+  @100 t10 end
+  @100 t9 await t10: done
+  @100 t9 await t11: done
+  @100 t9 await t10: done
+  @100 t9 write
+  @100 t9 write
+  @100 t9 end
+ok 46: expect text #log "spin defer|await aba"
+ok 49: click #jobs (14 ops)
+  @110 t12 start [job]
+  @110 t13 start [job]
+  @110 t14 start [job]
+  @110 t12 sleep 10
+  @110 t13 sleep 10
+  @110 t14 sleep 10
+ok 50: expect running 3
+ok 51: advance 10
+  @120 t12 sleep 10
+  @120 t13 defer applied
+  @120 t13 crashed: boom in a row
+  @120 t14 sleep 10
+ok 52: expect texts div.job "a running" "bad stopped" "c running"
+ok 53: expect running 2
+ok 54: expect abandoned 7
+ok 55: advance 10
+  @130 t12 write
+  @130 t12 cancel (node gone)
+  @130 t12 write dropped (canceled)
+  @130 t12 defer applied
+  @130 t12 end (canceled)
+  @130 t14 write
+  @130 t14 cancel (node gone)
+  @130 t14 write dropped (canceled)
+  @130 t14 defer applied
+  @130 t14 end (canceled)
+ok 56: expect texts div.job "a done" "bad stopped" "c done"
+ok 57: expect running 0
+  @130 exit: 14 task(s) started, 0 left, 0 fiber stack(s) in use
+passed: 13 events, law after each; live (the leak of 7 abandoned task(s) allowed), tree nodes left 0

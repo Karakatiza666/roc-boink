@@ -356,8 +356,8 @@ switch; the scheduler is a port of `sched.zig` + `tasks.zig` + `guard.zig` (4.9k
   the coroutine; no destructors run on the dead stack, which is what Roc needs (its heap leaks, as
   today) [measured: `force_reset` then drop, with `panic = "abort"`].
 - **Stack overflow** in a task: corosensei's trap support lets a `SIGSEGV` handler on the guard page
-  switch back to the parent [inferred from corosensei's Wasmtime use; verify in M1]. Until then, a
-  stack overflow on a fiber is fatal (a regression from DVUI, listed in M1's exit criteria).
+  switch back to the parent [measured in M1: a guard hit in Roc code abandons only that task; see
+  12, M1].
 - **Safety rules** (STACK-OPTIONS 8.2): `panic = "abort"`; fibers always return to the turn that
   resumed them; no reentrancy into the engine or the scheduler (guard flags, as `guard.zig`); no
   Blitz, winit, wgpu or AccessKit call from a fiber stack (only Roc, our scheduler, and the engine's
@@ -644,6 +644,54 @@ output), `scripts/desktop.sh` (`glue [--check]`, `host`, `test`, `crt`, `bless`)
   `roc_write` made from the main stack inside `shp_engine_dispatch` (2.5).
 - **Block handles carry a generation** (e.g. `1048578` = generation 1, index 2 after a switch
   remounted a list): the router stores the handle the ON op gave, never an index.
+
+### M1 (2026-11-21)
+
+What exists: `platforms/desktop/sched/` (crate `shp-sched`: `fiber.rs` mmap stacks with a guard and
+a pool, `guard.rs` the SIGSEGV handler, canary and `in_host` mark, `sched.rs` the port of
+`sched.zig` with its 13 unit tests), the host's task layer `host/src/tasks.rs` (port of the
+simulation, record and real parts of `tasks.zig`), `completion.rs` (queue + waker), `view.rs`
+(DOM, task-node starts, render law), `script.rs` (the DVUI script driver: `--script FILE`),
+real `hosted.rs`; `tests/desktop/sched/` (the 12 DVUI scheduler apps with html views, 13 scripts,
+goldens, `run.sh`, plus `search-real.txt`), `tests/desktop/fiberpf/` (Rust host on `shp-sched`),
+`tests/desktop/scripted/`; `scripts/desktop.sh sched|fiberpf|scripted|bless-sched`, all in `test`.
+
+- **Results.** All 13 sched scripts: seed 0 equals the golden, seeds 1–20 equal its steps, and the
+  golden equals the DVUI suite's after removing step texts, the mount line and per-step counts
+  (`run.sh` checks this parity on every run): every trace line, step number and end line is DVUI's.
+  fiberpf: 26 runs (speed and dev); scripted: 3 programs.
+- **Stack overflow trap: works.** corosensei's `CoroutineTrapHandler` from our SIGSEGV handler (on a
+  64 KiB sigaltstack, fiber thread only) redirects a guard-page fault in Roc code to
+  `Ret::Abandoned(GuardHit)`: only that task ends (`crashed: stack overflow`), siblings run, nothing
+  else leaks (fiberpf modes 2 and 3, crash.txt `#overflow`). A fault while `in_host` is set (malloc,
+  a hosted function) is the controlled fatal exit 3, as DVUI. With the canary off and a 4 MiB stack
+  the fault lands in malloc at `--opt speed` (exit 3, as DVUI) but in Roc code at `--opt dev` (exit 0);
+  the test accepts both there.
+- **Deviations from section 4.** Stacks are 8 MiB (`SHP_TASK_STACK_MB`) with a 256 KiB guard, mapped
+  `MAP_NORESERVE` and trimmed with `MADV_DONTNEED` on release, not 256 KiB `DefaultStack`s: DVUI
+  parity (deep Roc recursion in tasks). The scheduler is a separate crate so fiberpf and unit tests
+  use it without the engine. No thread-local current task: one global scheduler, main thread only.
+- **Engine exports added:** `shp_engine_defer_apply`, `shp_engine_act` (the acting handler or
+  subscription: a task's owner and path), `shp_engine_anchor`, `shp_engine_first_node`,
+  `shp_engine_running`, `shp_engine_keep_before` / `shp_engine_before_model` (R9 snapshots),
+  `shp_engine_unmount` (the end check applies the root's REMOVE ops); `runAct` keeps the act.
+- **Writes.** On a fiber: `write_compute` there (a crash in it abandons the task), `write_commit` via
+  `call_on_main`. On the main stack inside an engine call (`Ctx.access!` in a handler): queued and
+  applied with `defer_apply` right after that call. Task nodes: the SUB op of kind `task` is
+  started (`shp_engine_fire`) after its ops were applied.
+- **Task names** use the nearest `id` from the block's first DOM node up (no task node in the DOM);
+  ports put ids where DVUI's ancestors had them (lists: `main#main`).
+- **Real mode is minimal:** wall clock, timers, the 8 ms budget, watchdog and busy detector in time,
+  the completion queue drained per turn, `wait_bound` for the M2 loop, stdout/stderr, `exit!`, env,
+  routed requests. HTTP, WebSockets, files, processes are M4 (status 0 with a message); the
+  simulation has all of them (scripted peer, virtual files, processes, chooser, clipboard).
+- **Not ported:** DVUI's driver commands tied to its tree or widgets (`mark`/`kept`, `monkey`,
+  `until`, `checks`, text selectors, `task_log`); none is used by the suites.
+- **For M2:** the window loop calls `tasks::real_turn(max_ns)` with `wait_bound()` and gives
+  `enable_real_with` a `completion::Waker::Func` over winit's `EventLoopProxy`; `view.rs` becomes the
+  Blitz applier's sibling (same flush/start/law hooks); the html ports show `on("focus")` and
+  `change` on checkboxes/selects/ranges must be delivered by the Blitz event router with DVUI's data
+  ("true"/"false", the value); `Html.every` subscriptions need a host timer (unused by the suites).
 
 ## 13. Risks
 

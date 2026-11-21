@@ -1,0 +1,244 @@
+mount: 1 blocks, 10 nodes
+ok 1: args "https://chat.test"
+ok 9: ws wss://chat.test/ws/chat accept 50
+ok 10: ws wss://chat.test/ws/presence accept 80
+ok 11: route GET https://chat.test/api/history?limit=50 200 "alice\thello\nbob\tyo" 150
+ok 12: sim
+  @0 t1 start [history]
+  @0 t2 start [chat socket]
+  @0 t3 start [presence socket]
+  @0 t1 request GET https://chat.test/api/history?limit=50
+  @0 t2 scope s2 open
+  @0 t2 ws connect wss://chat.test/ws/chat
+  @0 t3 scope s4 open
+  @0 t3 ws connect wss://chat.test/ws/presence
+ok 13: expect conns 0
+ok 14: expect text main "connectingSend"
+ok 15: advance 100
+  @50 t2 ws c1 open
+  @50 t2 write
+  @50 t2 ws c1 receive: wait
+  @80 t3 ws c2 open
+  @80 t3 write
+  @80 t3 scope s5 open
+  @80 t4 start [presence socket > spawn]
+  @80 t3 ws c2 receive: wait
+  @80 t4 sleep 20000
+ok 17: expect conns 2
+ok 18: ws wss://chat.test/ws/chat send "carol\tfirst"
+  @100 ws c1 peer send "carol	first"
+  @100 t2 ws c1 receive "carol	first"
+  @100 t2 write
+  @100 t2 ws c1 receive: wait
+ok 19: expect text label "carol: first"
+ok 20: advance 50
+  @150 t1 response 200
+  @150 t1 write
+  @150 t1 write
+  @150 t1 end
+ok 22: expect text label "alice: hello\nbob: yo\ncarol: first"
+ok 23: expect text main "readyalice: hello\nbob: yo\ncarol: firstSend"
+ok 25: ws wss://chat.test/ws/presence send "typing\tbob"
+  @150 ws c2 peer send "typing	bob"
+  @150 t3 ws c2 receive "typing	bob"
+  @150 t3 write
+  @150 t5 start [presence socket > run]
+  @150 t3 ws c2 receive: wait
+  @150 t5 take key typing bob
+  @150 t5 sleep 3000
+ok 26: expect text main "readyalice: hello\nbob: yo\ncarol: firstbob is typing...Send"
+ok 27: advance 2000
+ok 28: ws wss://chat.test/ws/presence send "typing\tbob"
+  @2150 ws c2 peer send "typing	bob"
+  @2150 t3 ws c2 receive "typing	bob"
+  @2150 t3 write
+  @2150 t6 start [presence socket > run]
+  @2150 t3 ws c2 receive: wait
+  @2150 t6 take key typing bob
+  @2150 t5 cancel (key)
+  @2150 t6 sleep 3000
+  @2150 t5 sleep: canceled
+  @2150 t5 write dropped (canceled)
+  @2150 t5 end (canceled)
+ok 29: ws wss://chat.test/ws/presence send "typing\tdave"
+  @2150 ws c2 peer send "typing	dave"
+  @2150 t3 ws c2 receive "typing	dave"
+  @2150 t3 write
+  @2150 t7 start [presence socket > run]
+  @2150 t3 ws c2 receive: wait
+  @2150 t7 take key typing dave
+  @2150 t7 sleep 3000
+ok 30: expect text main "readyalice: hello\nbob: yo\ncarol: firstbob, dave are typing...Send"
+ok 31: advance 2999
+ok 32: expect text main "readyalice: hello\nbob: yo\ncarol: firstbob, dave are typing...Send"
+ok 33: advance 1
+  @5150 t6 write
+  @5150 t6 write
+  @5150 t6 end
+  @5150 t7 write
+  @5150 t7 write
+  @5150 t7 end
+ok 34: expect text main "readyalice: hello\nbob: yo\ncarol: firstSend"
+ok 36: type input "he" (1 ops)
+  @5150 t0 ws c2 send "typing	me"
+  @5150 cancel key me typing
+  @5150 t8 start [on input]
+  @5150 t8 take key me typing
+  @5150 t8 sleep 2000
+ok 37: expect sent wss://chat.test/ws/presence "typing\tme"
+ok 38: type input "hel" (1 ops)
+  @5150 cancel key me typing
+  @5150 t8 cancel (key)
+  @5150 t9 start [on input]
+  @5150 t8 sleep: canceled
+  @5150 t8 write dropped (canceled)
+  @5150 t8 end (canceled)
+  @5150 t9 take key me typing
+  @5150 t9 sleep 2000
+ok 39: expect sent wss://chat.test/ws/presence none
+ok 40: advance 2000
+  @7150 t9 write
+  @7150 t9 write
+  @7150 t9 end
+ok 41: type input "hell" (1 ops)
+  @7150 t0 ws c2 send "typing	me"
+  @7150 cancel key me typing
+  @7150 t10 start [on input]
+  @7150 t10 take key me typing
+  @7150 t10 sleep 2000
+ok 42: expect sent wss://chat.test/ws/presence "typing\tme"
+ok 44: click button (1 ops)
+  @7150 t0 ws c1 send "hell"
+ok 45: expect sent wss://chat.test/ws/chat "hell"
+ok 46: expect sent wss://chat.test/ws/chat none
+ok 47: expect text main "readyalice: hello\nbob: yo\ncarol: firstSend"
+ok 48: ws wss://chat.test/ws/chat send "me\thell"
+  @7150 ws c1 peer send "me	hell"
+  @7150 t2 ws c1 receive "me	hell"
+  @7150 t2 write
+  @7150 t2 ws c1 receive: wait
+ok 49: expect text label "alice: hello\nbob: yo\ncarol: first\nme: hell"
+ok 51: advance 20000
+  @9150 t10 write
+  @9150 t10 write
+  @9150 t10 end
+  @20080 t4 ws c2 send "alive"
+  @20080 t4 sleep 20000
+ok 52: expect sent wss://chat.test/ws/presence "alive"
+ok 55: ws wss://chat.test/ws/chat close 4000 "bye"
+  @27150 ws c1 peer close 4000
+  @27150 t2 ws c1 receive: closed 4000 by peer
+  @27150 t2 write
+  @27150 t2 ws c1 released (scope end)
+  @27150 t2 scope s2 closed
+  @27150 t2 sleep 500
+ok 56: expect conns 1
+ok 57: type input "lost" (1 ops)
+  @27150 t0 ws c2 send "typing	me"
+  @27150 cancel key me typing
+  @27150 t11 start [on input]
+  @27150 t11 take key me typing
+  @27150 t11 sleep 2000
+ok 58: expect sent wss://chat.test/ws/presence "typing\tme"
+ok 59: click button (1 ops)
+ok 60: expect text main "offline: not sentalice: hello\nbob: yo\ncarol: first\nme: hellSend"
+ok 61: advance 549
+  @27650 t2 scope s6 open
+  @27650 t2 ws connect wss://chat.test/ws/chat
+ok 62: expect conns 1
+ok 63: advance 1
+  @27700 t2 ws c3 open
+  @27700 t2 write
+  @27700 t2 ws c3 receive: wait
+ok 64: expect conns 2
+ok 65: ws wss://chat.test/ws/chat send "erin\tback"
+  @27700 ws c3 peer send "erin	back"
+  @27700 t2 ws c3 receive "erin	back"
+  @27700 t2 write
+  @27700 t2 ws c3 receive: wait
+ok 66: expect text label "alice: hello\nbob: yo\ncarol: first\nme: hell\nerin: back"
+ok 70: ws wss://chat.test/ws/presence send "typing\tbob"
+  @27700 ws c2 peer send "typing	bob"
+  @27700 t3 ws c2 receive "typing	bob"
+  @27700 t3 write
+  @27700 t12 start [presence socket > run]
+  @27700 t3 ws c2 receive: wait
+  @27700 t12 take key typing bob
+  @27700 t12 sleep 3000
+ok 71: ws wss://chat.test/ws/presence refuse "HTTP 503"
+ok 72: ws wss://chat.test/ws/presence refuse "HTTP 503"
+ok 73: ws wss://chat.test/ws/presence accept 10
+ok 74: ws wss://chat.test/ws/presence drop
+  @27700 ws c2 peer drop
+  @27700 t3 ws c2 receive: closed 1006 by transport
+  @27700 t4 cancel (scope end)
+  @27700 t4 sleep: canceled
+  @27700 t4 end (canceled)
+  @27700 t3 scope s5 closed
+  @27700 t3 write
+  @27700 t3 ws c2 released (scope end)
+  @27700 t3 scope s4 closed
+  @27700 t3 sleep 500
+ok 75: expect conns 1
+ok 76: expect text label "alice: hello\nbob: yo\ncarol: first\nme: hell\nerin: back"
+ok 77: advance 500
+  @28200 t3 scope s7 open
+  @28200 t3 ws connect wss://chat.test/ws/presence
+  @28200 frame (turn 2)
+  @28200 t3 ws connect: refused "HTTP 503"
+  @28200 t3 scope s7 closed
+  @28200 t3 sleep 1000
+ok 78: advance 1000
+  @29150 t11 write
+  @29150 t11 write
+  @29150 t11 end
+  @29200 t3 scope s8 open
+  @29200 t3 ws connect wss://chat.test/ws/presence
+  @29200 frame (turn 2)
+  @29200 t3 ws connect: refused "HTTP 503"
+  @29200 t3 scope s8 closed
+  @29200 t3 sleep 2000
+ok 79: expect conns 1
+ok 80: advance 2009
+  @30700 t12 write
+  @30700 t12 write
+  @30700 t12 end
+  @31200 t3 scope s9 open
+  @31200 t3 ws connect wss://chat.test/ws/presence
+ok 81: expect conns 1
+ok 82: advance 1
+  @31210 t3 ws c4 open
+  @31210 t3 write
+  @31210 t3 scope s10 open
+  @31210 t13 start [presence socket > spawn]
+  @31210 t3 ws c4 receive: wait
+  @31210 t13 sleep 20000
+ok 83: expect conns 2
+ok 85: advance 19999
+ok 86: expect sent wss://chat.test/ws/presence none
+ok 87: advance 1
+  @51210 t13 ws c4 send "alive"
+  @51210 t13 sleep 20000
+ok 88: expect sent wss://chat.test/ws/presence "alive"
+ok 90: expect running 3
+  @51210 exit: cancel 3 task(s)
+  @51210 t2 cancel (exit)
+  @51210 t13 cancel (parent canceled)
+  @51210 t3 cancel (exit)
+  @51210 t2 ws c3 receive: canceled
+  @51210 t2 write dropped (canceled)
+  @51210 t2 ws c3 close 1001 (scope end)
+  @51210 t2 scope s6 closed
+  @51210 t2 write dropped (canceled)
+  @51210 t2 end (canceled)
+  @51210 t13 sleep: canceled
+  @51210 t13 end (canceled)
+  @51210 t3 ws c4 receive: canceled
+  @51210 t3 scope s10 closed
+  @51210 t3 write dropped (canceled)
+  @51210 t3 ws c4 close 1001 (scope end)
+  @51210 t3 scope s9 closed
+  @51210 t3 write dropped (canceled)
+  @51210 t3 end (canceled)
+  @51210 exit: 13 task(s) started, 0 left, 0 fiber stack(s) in use
+passed: 6 events, law after each; live 0, tree nodes left 0

@@ -8,9 +8,12 @@
 //! - **Threads.** Roc runs on the main thread only (tasks on fibers of it, M1); the
 //!   counters are atomics only so the statics are `Sync`.
 //! - **`roc_crashed`.** Fatal on the main stack (a hole, a handler, a commit). On a
-//!   fiber it will abandon the task (R14, M1).
+//!   fiber it abandons the task (R14): the message is kept for the task's end line.
+//! - **The guard** (`shp_sched::guard`): the allocator entries are host code on a fiber
+//!   (`enter_host`, which runs the canary first).
 
-use crate::roc_platform_abi::{RocHost, RocStr};
+use crate::roc_platform_abi::{RocErasedCallable, RocErasedCallablePayload, RocHost, RocStr, ROC_ERASED_CALLABLE_CAPTURE_OFFSET, decref_erased_callable, incref_erased_callable};
+use shp_sched::guard;
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -35,24 +38,32 @@ pub fn live() -> isize {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> NonNull<c_void> {
+    guard::enter_host();
     // glibc's malloc aligns to 16, the largest alignment Roc asks for on x86_64 and AArch64.
     if alignment > 16 {
         fatal("roc_alloc: alignment > 16");
     }
     LIVE.fetch_add(1, Ordering::Relaxed);
     TOTAL.fetch_add(1, Ordering::Relaxed);
-    NonNull::new(unsafe { malloc(length.max(1)) }).unwrap_or_else(|| fatal("out of memory"))
+    let p = NonNull::new(unsafe { malloc(length.max(1)) }).unwrap_or_else(|| fatal("out of memory"));
+    guard::leave_host();
+    p
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_dealloc(ptr: *mut c_void, _alignment: usize) {
+    guard::enter_host();
     LIVE.fetch_sub(1, Ordering::Relaxed);
     unsafe { free(ptr) }
+    guard::leave_host();
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_realloc(ptr: *mut c_void, new_length: usize, _alignment: usize) -> NonNull<c_void> {
-    NonNull::new(unsafe { realloc(ptr, new_length.max(1)) }).unwrap_or_else(|| fatal("out of memory"))
+    guard::enter_host();
+    let p = NonNull::new(unsafe { realloc(ptr, new_length.max(1)) }).unwrap_or_else(|| fatal("out of memory"));
+    guard::leave_host();
+    p
 }
 
 #[unsafe(no_mangle)]
@@ -68,8 +79,22 @@ pub extern "C" fn roc_expect_failed(bytes: *const u8, len: usize) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
+    if guard::on_fiber() {
+        // R14: the task is abandoned; `tasks` prints the line with its path.
+        CRASH_MSG.with(|m| *m.borrow_mut() = text(bytes, len).into_owned());
+        guard::abandon(guard::Reason::Crash);
+    }
     eprintln!("[host] crashed on the main stack: {} (live allocations {})", text(bytes, len), live());
     fatal("roc_crashed on the main stack");
+}
+
+thread_local! {
+    static CRASH_MSG: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// The message of the last `roc_crashed` on a fiber.
+pub fn crash_msg() -> String {
+    CRASH_MSG.with(|m| m.borrow().clone())
 }
 
 fn text<'a>(bytes: *const u8, len: usize) -> std::borrow::Cow<'a, str> {
@@ -79,17 +104,16 @@ fn text<'a>(bytes: *const u8, len: usize) -> std::borrow::Cow<'a, str> {
     String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(bytes, len) })
 }
 
-/// Print and abort. No unwinding (`panic = "abort"`), so it is safe on any stack.
+/// Print and exit with status 3. No unwinding (`panic = "abort"`), so it is safe on
+/// any stack.
 pub fn fatal(msg: &str) -> ! {
-    eprintln!("[host] fatal: {msg}");
-    std::process::abort()
+    guard::fatal(msg)
 }
 
 /// The engine's way to die: OOM, an engine failure (`H.fail`), a Zig panic.
 #[unsafe(no_mangle)]
 pub extern "C" fn shp_host_fatal(ptr: *const u8, len: usize) -> ! {
-    eprintln!("[host] fatal in engine: {}", text(ptr, len));
-    std::process::abort()
+    guard::fatal(&format!("in engine: {}", text(ptr, len)))
 }
 
 // The context the glue helpers take (`RocStr::from_slice`, decref, the erased call).
@@ -149,3 +173,34 @@ pub fn new_str(s: &str) -> RocStr {
 }
 
 const _: () = assert!(std::mem::size_of::<RocHost>() == 7 * std::mem::size_of::<usize>());
+
+/// Call the boxed function `f` (borrowed) with the argument at `arg` (consumed by the
+/// callee); the result goes to `ret`.
+pub unsafe fn call_erased(f: RocErasedCallable, ret: *mut u8, arg: *const u8) {
+    unsafe {
+        let payload = f as *const RocErasedCallablePayload;
+        let mut ret_desc: *const c_void = std::ptr::null();
+        ((*payload).callable_fn_ptr)(host_ptr(), ret, arg, f.add(ROC_ERASED_CALLABLE_CAPTURE_OFFSET), std::ptr::null_mut(), &mut ret_desc);
+    }
+}
+
+/// The scheduler's glue: erased callables called with `{}`.
+pub mod glue {
+    use super::*;
+    unsafe fn call_unit(f: *mut u8, ret: *mut u8) {
+        let unit = 0u8;
+        unsafe { call_erased(f, ret, &unit) }
+    }
+    unsafe fn incref(f: *mut u8) {
+        unsafe { incref_erased_callable(f, 1) }
+    }
+    unsafe fn decref(f: *mut u8) {
+        unsafe { decref_erased_callable(f, host()) }
+    }
+    pub const GLUE: shp_sched::sched::Glue = shp_sched::sched::Glue { call_unit, incref, decref };
+}
+
+/// Drop one reference of an erased callable.
+pub fn decref_fn(f: RocErasedCallable) {
+    unsafe { decref_erased_callable(f, host()) }
+}

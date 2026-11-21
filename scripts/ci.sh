@@ -30,8 +30,10 @@
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
 #                      (its window checks only with DISPLAY)
 #   desktop-test       scripts/desktop.sh test: the Blitz desktop platform (platforms/desktop,
-#                      milestone M0): the Rust host with the Zig engine, the glue check, the
-#                      headless app scripts of tests/desktop/m0, the compiler-rt check
+#                      milestones M0 and M1): the Rust host with the Zig engine, the glue
+#                      check, the headless app scripts of tests/desktop/m0, the compiler-rt
+#                      check, the scheduler's unit tests, the task scripts of tests/desktop/sched
+#                      (seeds 0 to 20, parity with the DVUI goldens), fiberpf and scripted
 #                      (skipped without cargo)
 #
 # Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 1800),

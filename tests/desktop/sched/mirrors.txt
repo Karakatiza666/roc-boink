@@ -1,0 +1,30 @@
+args "http://a.test"
+# tests/desktop/sched/apps/mirrors.roc (from examples/dvui/mirrors.roc, phase 11): nested Task.all!/race!/timeout! in
+# the simulation host. Each package races two mirrors (the second starts 50 ms
+# later) under a 2 s timeout; the notice races a constant. HTTP is the script's routes.
+route GET http://a.test/a/roc 200 "a10" 100
+route GET http://a.test/b/roc 200 "b10" 30
+route GET http://a.test/a/zig 200 "a20" 20
+route GET http://a.test/b/zig 200 "b20" 20
+route GET http://a.test/a/dvui 200 "a30" 3000
+route GET http://a.test/b/dvui 200 "b30" 3000
+route GET http://a.test/notice 200 "hello" 10
+sim
+expect text label "loading..."
+# zig: mirror a wins at 20 ms (b is canceled in its sleep); roc: b wins at 80 ms
+# (a is canceled in its request).
+advance 100
+expect text label "loading..."
+# dvui times out at 2 s: both of its requests are canceled.
+advance 1900
+expect text label "roc: b10\nzig: a20\ndvui: timed out"
+expect running 0
+# Reload in the middle of a load: the whole tree is canceled, a new one starts.
+click #reload
+advance 50
+click #reload
+advance 10
+expect text label "loading..."
+advance 2000
+expect text label "roc: b10\nzig: a20\ndvui: timed out"
+expect running 0

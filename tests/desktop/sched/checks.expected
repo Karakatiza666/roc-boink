@@ -1,0 +1,79 @@
+mount: 4 blocks, 18 nodes
+ok 1: args "http://a.test"
+ok 5: route GET http://a.test/validate/username?v=al 200 "taken" 100
+ok 6: route GET http://a.test/validate/username?v=ali 200 "ok" 100
+ok 7: route GET http://a.test/validate/email?v=a@b.c 200 "ok" 50
+ok 8: route GET http://a.test/validate/invite?v=x 200 "ok" 150
+ok 9: route POST http://a.test/signup 201 "" 30
+ok 10: sim
+ok 12: type "div.field input" "al" @0 (1 ops)
+ok 13: fire "div.field input" focus "false" @0 (6 ops)
+  @0 t1 start [al]
+  @0 t1 request GET http://a.test/validate/username?v=al
+ok 14: expect texts div.field "checking..." "" ""
+ok 15: advance 50
+ok 16: type "div.field input" "ali" @0 (4 ops)
+  @50 t1 cancel (node gone)
+  @50 t1 response canceled
+  @50 t1 write dropped (canceled)
+  @50 t1 end (canceled)
+ok 17: expect texts div.field "" "" ""
+ok 18: expect running 0
+ok 19: advance 100
+ok 20: fire "div.field input" focus "false" @0 (5 ops)
+  @150 t2 start [ali]
+  @150 t2 request GET http://a.test/validate/username?v=ali
+ok 21: advance 100
+  @250 t2 response 200
+  @250 t2 write
+  @250 t2 cancel (node gone)
+  @250 t2 write dropped (canceled)
+  @250 t2 end (canceled)
+ok 22: expect texts div.field "ok" "" ""
+ok 25: click button (4 ops)
+  @250 t3 start [on click]
+  @250 t3 write
+  @250 t3 defer applied
+  @250 t3 end
+ok 26: expect texts div.field "ok" "required" "required"
+ok 27: expect text main "okrequiredrequiredSubmitIdle"
+ok 29: type "div.field input" "a@b.c" @1 (2 ops)
+ok 30: type "div.field input" "x" @2 (2 ops)
+ok 31: click button (11 ops)
+  @250 t4 start [on click]
+  @250 t5 start [a@b.c]
+  @250 t6 start [x]
+  @250 t4 when: park
+  @250 t5 request GET http://a.test/validate/email?v=a@b.c
+  @250 t6 request GET http://a.test/validate/invite?v=x
+ok 32: expect texts div.field "ok" "checking..." "checking..."
+ok 33: expect text main "okchecking...checking...SubmitWaiting"
+ok 34: advance 50
+  @300 t5 response 200
+  @300 t5 write
+  @300 t5 cancel (node gone)
+  @300 t5 write dropped (canceled)
+  @300 t5 end (canceled)
+  @300 t4 when: park
+ok 35: expect texts div.field "ok" "ok" "checking..."
+ok 36: expect text main "okokchecking...SubmitWaiting"
+ok 37: advance 100
+  @400 t6 response 200
+  @400 t6 write
+  @400 t6 cancel (node gone)
+  @400 t6 write dropped (canceled)
+  @400 t6 end (canceled)
+  @400 t4 write
+  @400 t4 request POST http://a.test/signup
+ok 38: expect texts div.field "ok" "ok" "ok"
+ok 39: expect text main "okokokSubmitPosting"
+ok 40: advance 30
+  @430 t4 response 201
+  @430 t4 write
+  @430 t4 write
+  @430 t4 defer applied
+  @430 t4 end
+ok 41: expect text main "okokokSubmitSent"
+ok 42: expect running 0
+  @430 exit: 6 task(s) started, 0 left, 0 fiber stack(s) in use
+passed: 8 events, law after each; live 0, tree nodes left 0

@@ -1,0 +1,20 @@
+mount: 2 blocks, 12 nodes
+ok 1: args "http://a.test"
+ok 6: real
+ok 7: route GET http://a.test/?q=roc 200 "roc-lang" 50
+ok 8: type #query "roc" (7 ops)
+ok 9: expect text label "searching..."
+ok 10: expect running 1
+ok 11: wait 1500
+ok 12: expect text label "roc-lang"
+ok 13: expect running 0
+ok 15: type #query "ro" (7 ops)
+ok 16: wait 50
+ok 17: type #query "" (6 ops)
+ok 18: expect text label ""
+ok 19: expect running 0
+ok 21: type input "roc" @1 (1 ops)
+ok 22: expect running 1
+ok 23: click button (0 ops)
+ok 24: expect running 0
+passed: 5 events, law after each; live 0, tree nodes left 0

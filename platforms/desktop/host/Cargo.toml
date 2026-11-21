@@ -3,7 +3,7 @@
 # bundled into the static library. `scripts/desktop.sh host` builds it and places
 # `libhost.a` in `../targets/x64glibc/` for `roc build`.
 #
-# Milestone M0: no dependencies yet (Blitz, winit, corosensei come with M1 and M2).
+# Milestone M1: the scheduler (`../sched`, corosensei); Blitz and winit come with M2.
 [package]
 name = "shp-desktop-host"
 version = "0.0.0"
@@ -18,6 +18,7 @@ path = "src/lib.rs"
 crate-type = ["staticlib"]
 
 [dependencies]
+shp-sched = { path = "../sched" }
 
 # No unwinding ever crosses Zig, Roc or a fiber switch (2.6).
 [profile.dev]

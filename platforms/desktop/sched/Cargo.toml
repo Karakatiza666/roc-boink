@@ -1,0 +1,24 @@
+# The desktop platform's fibers and scheduler (docs/gpu/blitz-design.md 4): corosensei
+# coroutines on pooled stacks with a guard, the SIGSEGV guard handler and the canary,
+# and the task scheduler (a port of the DVUI host's sched.zig). Roc-agnostic: the host
+# (`../host`) and the fiber test platform (`tests/desktop/fiberpf/host`) link it.
+[package]
+name = "shp-sched"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+name = "shp_sched"
+path = "src/lib.rs"
+
+[dependencies]
+corosensei = { version = "0.3.4", default-features = false }
+libc = "0.2"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

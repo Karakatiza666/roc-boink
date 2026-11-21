@@ -177,6 +177,21 @@ impl Dom {
         }
     }
 
+    /// The node of a handle, if it has one.
+    pub fn node_of(&self, h: u32) -> Option<usize> {
+        match self.handles.get(h as usize) {
+            Some(&n) if n != usize::MAX => Some(n),
+            _ => None,
+        }
+    }
+
+    /// The document-order position of every node under the root.
+    pub fn order(&self) -> HashMap<usize, usize> {
+        let mut all = Vec::new();
+        self.walk(self.root, &mut all);
+        all.into_iter().enumerate().map(|(k, n)| (n, k)).collect()
+    }
+
     fn set_handle(&mut self, h: u32, n: usize) {
         let h = h as usize;
         if self.handles.len() <= h {
