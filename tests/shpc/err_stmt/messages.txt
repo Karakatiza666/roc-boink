@@ -3,5 +3,5 @@
 8 | 		<li onclick={todo.done}>{todo.id}</li>
     		             ^
 
-`todo.done`: a handler is statements (`path = expr`, `drop(x)`, `model = expr`, `if`).
+`todo.done`: a handler is statements (`path = expr`, `drop(x)`, `select`, `model = expr`, `if`, an effect call `f!(...)`).
 

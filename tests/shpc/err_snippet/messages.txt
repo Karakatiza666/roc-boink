@@ -1,0 +1,6 @@
+── ● RENDER ── Bad.shp:6:19
+
+6 | 	<div>{n}{@render tree(n + 1)}</div>
+    	                 ^
+
+`tree` renders itself: snippets cannot be recursive (they are expanded in place).

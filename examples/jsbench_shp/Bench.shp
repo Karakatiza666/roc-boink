@@ -1,0 +1,117 @@
+<script lang="roc">
+import random.Random
+
+# The model and the functions of examples/jsbench.roc: same rows, labels,
+# seed and ids. The selection is the row key ("" for none).
+Row : { id : U64, label : Str }
+
+Model : { rows : List(Row), selected : Str, next_id : U64, seed : Random.Seed }
+
+create : Model, U64 -> Model
+create = |m, count| {
+	(rows, seed) = build(count, m.next_id, m.seed)
+	{ rows, selected: "", next_id: m.next_id + count, seed }
+}
+
+append : Model -> Model
+append = |m| {
+	(rows, seed) = build(1000, m.next_id, m.seed)
+	{ ..m, rows: m.rows.concat(rows), next_id: m.next_id + 1000, seed }
+}
+
+update_10th : Model -> Model
+update_10th = |m| { ..m, rows: m.rows.map_with_index(|r, i| if i % 10 == 0 { ..r, label: "${r.label} !!!" } else r) }
+
+swap : Model -> Model
+swap = |m|
+	if m.rows.len() > 998 {
+		match m.rows.swap(1, 998) {
+			Ok(rs) => { ..m, rows: rs }
+			Err(_) => crash "swap"
+		}
+	} else {
+		m
+	}
+
+clear : Model -> Model
+clear = |m| { ..m, rows: [], selected: "" }
+
+build : U64, U64, Random.Seed -> (List(Row), Random.Seed)
+build = |count, start_id, seed0|
+	(0..<count).iter().fold(
+		(List.with_capacity(count), seed0),
+		|(rows, s), i| {
+			(label, s1) = make_label(s)
+			(rows.append({ id: start_id + i, label }), s1)
+		},
+	)
+
+make_label : Random.Seed -> (Str, Random.Seed)
+make_label = |seed0| {
+	(adjective, seed1) = pick(adjectives, seed0)
+	(colour, seed2) = pick(colours, seed1)
+	(noun, seed3) = pick(nouns, seed2)
+	("${adjective} ${colour} ${noun}", seed3)
+}
+
+pick : List(Str), Random.Seed -> (Str, Random.Seed)
+pick = |words, seed0| {
+	(index, seed1) = seed0.u64_below(words.len())
+	(words.get(index) ?? "", seed1)
+}
+
+adjectives : List(Str)
+adjectives = ["pretty", "large", "big", "small", "tall", "short", "long", "handsome", "plain", "quaint", "clean", "elegant", "easy", "angry", "crazy", "helpful", "mushy", "odd", "unsightly", "adorable", "important", "inexpensive", "cheap", "expensive", "fancy"]
+
+colours : List(Str)
+colours = ["red", "yellow", "blue", "green", "pink", "brown", "purple", "brown", "white", "black", "orange"]
+
+nouns : List(Str)
+nouns = ["table", "chair", "house", "bbq", "desk", "car", "pony", "cookie", "sandwich", "burger", "pizza", "mouse", "keyboard"]
+</script>
+
+
+<div id="main">
+	<div class="container">
+		<div class="jumbotron">
+			<div class="row">
+				<div class="col-md-6"><h1>Shpadoinkle</h1></div>
+				<div class="col-md-6">
+					<div class="row">
+						<div class="col-sm-6 smallpad">
+							<button type="button" class="btn btn-primary btn-block" id="run" onclick={model = create(model, 1000)}>Create 1,000 rows</button>
+						</div>
+						<div class="col-sm-6 smallpad">
+							<button type="button" class="btn btn-primary btn-block" id="runlots" onclick={model = create(model, 10000)}>Create 10,000 rows</button>
+						</div>
+						<div class="col-sm-6 smallpad">
+							<button type="button" class="btn btn-primary btn-block" id="add" onclick|shape={model = append(model)}>Append 1,000 rows</button>
+						</div>
+						<div class="col-sm-6 smallpad">
+							<button type="button" class="btn btn-primary btn-block" id="update" onclick={model = update_10th(model)}>Update every 10th row</button>
+						</div>
+						<div class="col-sm-6 smallpad">
+							<button type="button" class="btn btn-primary btn-block" id="clear" onclick={model = clear(model)}>Clear</button>
+						</div>
+						<div class="col-sm-6 smallpad">
+							<button type="button" class="btn btn-primary btn-block" id="swaprows" onclick|shape={model = swap(model)}>Swap Rows</button>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+		<table class="table table-hover table-striped test-data">
+			<tbody id="tbody">
+				{#each rows as row (row.id) select={selected}}
+					<tr class:danger={selected}>
+						<td class="col-md-1">{row.id}</td>
+						<td class="col-md-4"><a class="lbl" onclick={select}>{row.label}</a></td>
+						<td class="col-md-1"><a class="remove" onclick={drop(row)}><span class="remove glyphicon glyphicon-remove" aria-hidden="true"></span></a></td>
+						<td class="col-md-6"></td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+		<span class="preloadicon glyphicon glyphicon-remove" aria-hidden="true"></span>
+	</div>
+</div>

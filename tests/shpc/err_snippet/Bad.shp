@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { depth : U64 }
+</script>
+
+{#snippet tree(n)}
+	<div>{n}{@render tree(n + 1)}</div>
+{/snippet}
+
+<main>{@render tree(depth)}</main>

@@ -26,6 +26,8 @@ pub const Node = union(enum) {
     each: Each,
     key: Key,
     const_: Const,
+    snippet: Snippet,
+    render: Render,
 };
 
 pub const Element = struct {
@@ -46,8 +48,13 @@ pub const Each = struct {
     else_: ?[]Node,
     open: u32, // offset of `{#each`
     tag_end: u32, // offset after the closing `}` of the block tag
+    select: ?Expr, // `select={path}`: the field that holds the selected key
 };
-pub const Key = struct { e: Expr, body: []Node, open: u32 };
+pub const Key = struct { e: Expr, as_: ?Span, body: []Node, open: u32 };
+/// `{#snippet name(a, b)}...{/snippet}`: expanded at each `{@render name(...)}`.
+pub const Snippet = struct { name: Span, params: []Span, body: []Node, open: u32 };
+/// `{@render e}`: a snippet call `name(args)`, or a plain Roc view `M.view` (`at path`).
+pub const Render = struct { e: Expr, open: u32 };
 pub const Const = struct { name: Span, e: Expr, open: u32 };
 
 pub const AttrKind = enum { plain, bind, class, style, on };
@@ -73,6 +80,7 @@ pub const Script = struct {
     body: Span, // between `>` and `</script>`
     module: bool,
     model: []const u8,
+    component: bool,
 };
 
 pub const File = struct {
@@ -195,15 +203,16 @@ pub const Parser = struct {
         var module = false;
         var model: []const u8 = "Model";
         var lang_ok = false;
+        var component = false;
         var it = std.mem.tokenizeAny(u8, attrs, " \t\r\n");
         while (it.next()) |a| {
-            if (std.mem.eql(u8, a, "module")) module = true else if (std.mem.eql(u8, a, "lang=\"roc\"")) lang_ok = true else if (std.mem.startsWith(u8, a, "model=\"") and a.len > 8) model = a[7 .. a.len - 1] else return ps.fail(open, "SCRIPT", "Unknown attribute `{s}`: a script takes `lang=\"roc\"`, `module` and `model=\"Name\"`.", .{a});
+            if (std.mem.eql(u8, a, "module")) module = true else if (std.mem.eql(u8, a, "component")) component = true else if (std.mem.eql(u8, a, "lang=\"roc\"")) lang_ok = true else if (std.mem.startsWith(u8, a, "model=\"") and a.len > 8) model = a[7 .. a.len - 1] else return ps.fail(open, "SCRIPT", "Unknown attribute `{s}`: a script takes `lang=\"roc\"`, `module`, `component` and `model=\"Name\"`.", .{a});
         }
         if (!lang_ok) return ps.fail(open, "SCRIPT", "A script needs `lang=\"roc\"`.", .{});
         const end = std.mem.indexOfPos(u8, src, gt, "</script>") orelse return ps.fail(open, "UNCLOSED TAG", "`<script>` has no `</script>`.", .{});
         for (ps.scripts.items) |s| if (s.module == module)
             return ps.fail(open, "SCRIPT", "A second `<script{s}>`: one of each kind.", .{if (module) " module" else ""});
-        try ps.scripts.append(ps.gpa, .{ .body = .{ .start = @intCast(gt + 1), .end = @intCast(end) }, .module = module, .model = model });
+        try ps.scripts.append(ps.gpa, .{ .body = .{ .start = @intCast(gt + 1), .end = @intCast(end) }, .module = module, .model = model, .component = component });
         ps.p = end + "</script>".len;
     }
 
@@ -400,12 +409,21 @@ pub const Parser = struct {
                 k += 2;
             }
             var key: ?Expr = null;
-            if (k < whole.toks.len) {
-                if (whole.toks[k].kind != .lparen) return ps.fail(whole.toks[k].start, "EACH", "Expected the key in parentheses: `(todo.id)`.", .{});
+            if (k < whole.toks.len and whole.toks[k].kind == .lparen) {
                 const close = lex.matching(whole.toks, k) orelse return ps.fail(whole.toks[k].start, "EACH", "Unclosed key.", .{});
-                if (close != whole.toks.len - 1) return ps.fail(whole.toks[close + 1].start, "EACH", "Unexpected text after the key.", .{});
                 key = .{ .span = trimSpan(ps.src, whole.toks[k].end, whole.toks[close].start), .toks = whole.toks[k + 1 .. close] };
+                k = close + 1;
             }
+            var select: ?Expr = null;
+            if (k + 3 < whole.toks.len and whole.toks[k].kind == .lower and std.mem.eql(u8, ps.src[whole.toks[k].start..whole.toks[k].end], "select") and
+                whole.toks[k + 1].kind == .eq and whole.toks[k + 2].kind == .lbrace)
+            {
+                const close = lex.matching(whole.toks, k + 2) orelse return ps.fail(whole.toks[k].start, "EACH", "Unclosed `select={{...}}`.", .{});
+                if (close == k + 3) return ps.fail(whole.toks[k].start, "EACH", "`select={{}}` needs the field that holds the selected key.", .{});
+                select = .{ .span = trimSpan(ps.src, whole.toks[k + 2].end, whole.toks[close].start), .toks = whole.toks[k + 3 .. close] };
+                k = close + 1;
+            }
+            if (k < whole.toks.len) return ps.fail(whole.toks[k].start, "EACH", "Unexpected text: `{{#each list as item (key)}}`, optionally `select={{field}}` after the key.", .{});
             ps.p = tag_end + 1;
             const body = try ps.nodesUntil(.block);
             var else_: ?[]Node = null;
@@ -416,20 +434,51 @@ pub const Parser = struct {
                 else_ = try ps.nodesUntil(.block);
             }
             try ps.closeBlock("each", open);
-            return .{ .each = .{ .src = src_e, .item = item, .index = index, .key = key, .body = body, .else_ = else_, .open = @intCast(open), .tag_end = tag_end + 1 } };
+            return .{ .each = .{ .src = src_e, .item = item, .index = index, .key = key, .body = body, .else_ = else_, .open = @intCast(open), .tag_end = tag_end + 1, .select = select } };
         } else if (std.mem.eql(u8, w, "key")) {
-            const e = try ps.hole(ps.p);
+            var e = try ps.hole(ps.p);
+            // `{#key e as k}`: `k` is the value of `e`, constant in the block.
+            var as_: ?Span = null;
+            const n = e.toks.len;
+            if (n >= 3 and e.toks[n - 1].kind == .lower and e.toks[n - 2].kind == .lower and
+                std.mem.eql(u8, ps.src[e.toks[n - 2].start..e.toks[n - 2].end], "as") and depthAt(e.toks, n - 2) == 0)
+            {
+                as_ = .{ .start = e.toks[n - 1].start, .end = e.toks[n - 1].end };
+                e = .{ .span = trimSpan(ps.src, e.span.start, e.toks[n - 2].start), .toks = e.toks[0 .. n - 2] };
+            }
             const body = try ps.nodesUntil(.block);
             try ps.closeBlock("key", open);
-            return .{ .key = .{ .e = e, .body = body, .open = @intCast(open) } };
+            return .{ .key = .{ .e = e, .as_ = as_, .body = body, .open = @intCast(open) } };
+        } else if (std.mem.eql(u8, w, "snippet")) {
+            const head = try ps.exprTo(ps.p, '}');
+            const t = head.toks;
+            if (t.len < 3 or t[0].kind != .lower or t[1].kind != .lparen or t[t.len - 1].kind != .rparen)
+                return ps.fail(open, "SNIPPET", "Expected `{{#snippet name(param, ...)}}`.", .{});
+            var params: std.ArrayList(Span) = .empty;
+            var k: usize = 2;
+            while (k < t.len - 1) : (k += 1) {
+                if (t[k].kind == .comma) continue;
+                if (t[k].kind != .lower) return ps.fail(t[k].start, "SNIPPET", "A snippet parameter is a name.", .{});
+                try params.append(ps.gpa, .{ .start = t[k].start, .end = t[k].end });
+            }
+            ps.p = head.span.end;
+            while (ps.src[ps.p] != '}') ps.p += 1;
+            ps.p += 1;
+            const body = try ps.nodesUntil(.block);
+            try ps.closeBlock("snippet", open);
+            return .{ .snippet = .{ .name = .{ .start = t[0].start, .end = t[0].end }, .params = try params.toOwnedSlice(ps.gpa), .body = body, .open = @intCast(open) } };
         }
-        return ps.fail(open, "UNKNOWN BLOCK", "`{{#{s}}}`: the blocks are `{{#if}}`, `{{#each}}` and `{{#key}}`.", .{w});
+        return ps.fail(open, "UNKNOWN BLOCK", "`{{#{s}}}`: the blocks are `{{#if}}`, `{{#each}}`, `{{#key}}` and `{{#snippet}}`.", .{w});
     }
 
     fn atTag(ps: *Parser) !Node {
         const open = ps.p;
         const w = ps.word();
-        if (!std.mem.eql(u8, w, "const")) return ps.fail(open, "UNKNOWN TAG", "`{{@{s}}}`: version 1 has `{{@const x = e}}`.", .{w});
+        if (std.mem.eql(u8, w, "render")) {
+            const e = try ps.hole(ps.p);
+            return .{ .render = .{ .e = e, .open = @intCast(open) } };
+        }
+        if (!std.mem.eql(u8, w, "const")) return ps.fail(open, "UNKNOWN TAG", "`{{@{s}}}`: the tags are `{{@const x = e}}` and `{{@render ...}}`.", .{w});
         while (ps.p < ps.src.len and ps.src[ps.p] == ' ') ps.p += 1;
         const ns = ps.p;
         while (ps.p < ps.src.len and (std.ascii.isAlphanumeric(ps.src[ps.p]) or ps.src[ps.p] == '_')) ps.p += 1;

@@ -1,0 +1,22 @@
+app [Model, init!, view] {
+	pf: platform "../../platforms/shpadoinkle/main.roc",
+	random: "https://github.com/niclas-ahden/roc-prng/releases/download/0.4.0/C3JpBYoPwC9SN5aweoh1Dux2K3iy4vfMTdAsWooE1HF5.tar.zst",
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import random.Random
+import Bench
+
+# The js-framework-benchmark table app (examples/jsbench.roc) from a template:
+# Bench.shp, compiled by shpc (zig/shpc/) to Bench.roc (docs/SHPC_DESIGN.md).
+# The rows are `{#each ... select={selected}}`, the `each_sel` of layer 3.
+Model : Bench.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [], selected: "", next_id: 1, seed: Random.seed(42) }
+
+view : View(Model)
+view = Bench.view

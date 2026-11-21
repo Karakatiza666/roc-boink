@@ -1,0 +1,51 @@
+<script lang="roc">
+import core.Ctx
+import Counter
+import Plain
+
+Item : { id : U64, name : Str, tally : Counter.Model }
+
+Model : { items : List(Item), filter : Str, flash : Str, total : Counter.Model, plain : Plain.Model }
+
+shown : Str, Item -> Bool
+shown = |f, it| f.is_empty() or it.name.contains(f)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	items: [{ id: 1, name: "apple", tally: { count: 0, step: 1 } }],
+	filter: "",
+	flash: "",
+	total: { count: 0, step: 5 },
+	plain: { n: 0 },
+}
+</script>
+
+{#snippet field(label, value)}
+	<label>{label} <input value={value} oninput={value = event} /></label>
+{/snippet}
+
+{#snippet badge(text)}
+	<em class="badge">{text}</em>
+{/snippet}
+
+<main>
+	{@render field("Filter", filter)}
+	{@render field("Flash", flash)}
+	<button onclick={ctx.after!(1000, |s| { ..s, flash: "" }); flash = "saved"}>Save</button>
+	<Counter state={total} label="Total" />
+	{#key filter as f}
+		<p>Filter: {f}</p>
+	{/key}
+	<ol>
+		{#each items as item, i (item.id)}
+			<li class:even={i % 2 == 0}>
+				{i + 1}. {item.name}
+				{@render badge(item.name.to_utf8().len())}
+				<Counter state={item.tally} label={item.name} />
+			</li>
+		{/each}
+	</ol>
+	{@render Plain.view at plain}
+</main>

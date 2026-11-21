@@ -7,7 +7,7 @@ const diagm = @import("diag.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.1.0";
+pub const version = "0.2.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -60,12 +60,6 @@ const Out = struct {
     map: std.ArrayList(MapEntry) = .empty,
     line: u32 = 1,
 
-    fn raw(o: *Out, a: Allocator, str: []const u8) !void {
-        for (str) |c| if (c == '\n') {
-            o.line += 1;
-        };
-        try o.text.appendSlice(a, str);
-    }
     /// Write `b` line by line, each non-empty line after `indent` tabs.
     fn lines(o: *Out, a: Allocator, indent: usize, b: Buf) !void {
         const t = b.text.items;
@@ -108,6 +102,8 @@ const Stmt = union(enum) {
     write: struct { target: Target, rhs: Code },
     model: Code,
     drop: Target,
+    select: u32, // position
+    effect: Code, // an expression statement with an effect (`ctx.get!(...)`)
     if_: struct { cond: Code, then: []Stmt, else_: ?[]Stmt },
 };
 
@@ -117,29 +113,60 @@ const BindKind = union(enum) {
     field: []const u8,
     model,
     item: u32, // each id
+    index: u32, // each id
+    selected: u32, // each id with `select=`
     event,
-    const_: struct { code: Code, scope_len: usize },
+    ctx,
+    prop: []const u8, // component prop
+    /// `{@const}`, `{#key e as k}`, a snippet argument that is not a path.
+    /// `each_from`: the eaches entered after this index read its fields
+    /// (null: none, for `{#key as}`, whose block remounts when `e` changes).
+    const_: struct { code: Code, scope_len: usize, each_from: ?usize },
+    /// A snippet argument that is a path: reads and writes go to the path.
+    alias: struct { root: []const u8, path: []const []const u8, scope_len: usize },
+    /// The start of a snippet body: names below it are not visible (lexical scope).
+    barrier,
 };
 
 const Binding = struct { name: []const u8, kind: BindKind };
 
-const SrcRoot = union(enum) { field: []const u8, item: u32 };
+/// A place in the model: a field, an item or the model, then a path.
+const Place = struct {
+    root: union(enum) { field: []const u8, item: u32, model },
+    path: []const []const u8,
+
+    fn eql(x: Place, y: Place) bool {
+        const same_root = switch (x.root) {
+            .field => |f| y.root == .field and std.mem.eql(u8, y.root.field, f),
+            .item => |k| y.root == .item and y.root.item == k,
+            .model => y.root == .model,
+        };
+        if (!same_root or x.path.len != y.path.len) return false;
+        for (x.path, y.path) |p, q| if (!std.mem.eql(u8, p, q)) return false;
+        return true;
+    }
+};
 
 const EachInfo = struct {
     node: *const parse.Each,
     depth: u32,
     item_name: []const u8,
-    root: SrcRoot,
-    path: []const []const u8, // after the root
+    index_name: ?[]const u8 = null,
+    src: Place,
+    sel: ?Place = null, // `select={path}`
     outer: std.ArrayList([]const u8) = .empty,
+    outer_pos: std.ArrayList(u32) = .empty, // the first read of each outer field
     used_item: bool = false,
     used_over: bool = false,
     used_drop: bool = false,
+    used_sel: bool = false,
+    used_select: bool = false,
     item_type: ?[]const u8 = null,
     list_type: ?[]const u8 = null,
 };
 
-const Table = enum { texts, keys, acts };
+const Table = enum(u3) { texts, keys, acts, acts_with, helper, none };
+const n_tables = 6;
 
 const Arm = struct {
     loc: u32,
@@ -150,6 +177,9 @@ const Arm = struct {
     key: []const u8,
 };
 
+/// A top-level definition shpc writes for a component use or a selection list.
+const Helper = struct { comment: []const u8, text: Buf };
+
 // ---- the view IR (5.7) ----
 
 const VNode = union(enum) {
@@ -157,17 +187,14 @@ const VNode = union(enum) {
     text: []const u8, // a rendered `View.text("...")`
     text_of: u32,
     show: struct { hole: u32, kid: *VNode },
-    each: struct { keys: u32, fp: ?u32, kid: *VNode },
+    each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode },
     switch_: struct { hole: u32, branches: []VNode },
     key: struct { hole: u32, kid: *VNode },
+    raw: Buf, // a component call or a plain Roc view
 };
 
-const reserved = [_][]const u8{ "model", "event", "ctx", "m", "env", "d", "ev", "i", "c", "f", "mode" };
-
-fn isReserved(n: []const u8) bool {
-    for (reserved) |r| if (std.mem.eql(u8, r, n)) return true;
-    return false;
-}
+const reserved = [_][]const u8{ "model", "event", "ctx", "m", "env", "d", "ev" };
+const reserved_component = [_][]const u8{ "scope", "props" };
 
 const bool_attrs = [_][]const u8{ "checked", "disabled", "selected", "hidden", "readonly", "required", "multiple", "autofocus", "open", "novalidate", "inert" };
 
@@ -178,12 +205,19 @@ fn isBoolAttr(n: []const u8) bool {
 
 const shape_ops = [_][]const u8{ "append", "prepend", "concat", "keep_if", "drop_if", "drop_at", "drop_first", "drop_last", "sort_with", "sort_by" };
 
+fn inList(list: []const []const u8, s: []const u8) bool {
+    for (list) |x| if (std.mem.eql(u8, x, s)) return true;
+    return false;
+}
+
 pub const Options = struct {
     file: []const u8, // TodoMvc.shp
     module: []const u8, // TodoMvc
 };
 
 pub const Output = struct { roc: []const u8, map: []const u8 };
+
+const NamePos = struct { name: []const u8, pos: u32 };
 
 pub const Gen = struct {
     a: Allocator,
@@ -192,20 +226,32 @@ pub const Gen = struct {
     diag: *Diag,
     model: []const u8 = "Model",
     fields: []parse.Field = &.{},
+    props: []parse.Field = &.{},
     aliases: []parse.Alias = &.{},
+    component: bool = false,
     scope: std.ArrayList(Binding) = .empty,
     each_stack: std.ArrayList(u32) = .empty,
     eaches: std.ArrayList(EachInfo) = .empty,
     each_counter: u32 = 0,
+    comp_counter: u32 = 0,
+    snippets: []const *const parse.Snippet = &.{},
+    snip_stack: std.ArrayList([]const u8) = .empty,
     source_fields: std.ArrayList([]const u8) = .empty,
     key_fields: std.ArrayList([]const u8) = .empty,
     over_fields: std.ArrayList([]const u8) = .empty,
     texts: std.ArrayList(Arm) = .empty,
     keys: std.ArrayList(Arm) = .empty,
     acts: std.ArrayList(Arm) = .empty,
-    table: Table = .texts,
-    uses_env: [3]bool = .{ false, false, false },
-    uses_ev: bool = false,
+    acts_with: std.ArrayList(Arm) = .empty,
+    helpers: std.ArrayList(Helper) = .empty,
+    imports: std.ArrayList([]const u8) = .empty,
+    names: std.ArrayList(NamePos) = .empty, // template names, checked against script names
+    table: Table = .none,
+    uses_env: [n_tables]bool = @splat(false),
+    uses_scope: [n_tables]bool = @splat(false),
+    uses_props: [n_tables]bool = @splat(false),
+    uses_ev: [n_tables]bool = @splat(false),
+    uses_ctx: bool = false,
     used_str: bool = false,
     used_flag: bool = false,
     used_join: bool = false,
@@ -233,6 +279,70 @@ pub const Gen = struct {
         return g.fieldType(name) != null;
     }
 
+    fn isProp(g: *Gen, name: []const u8) bool {
+        for (g.props) |p| if (std.mem.eql(u8, p.name, name)) return true;
+        return false;
+    }
+
+    fn isReserved(g: *Gen, n: []const u8) bool {
+        if (inList(&reserved, n)) return true;
+        return g.component and inList(&reserved_component, n);
+    }
+
+    fn addImport(g: *Gen, im: []const u8) !void {
+        if (!inList(g.imports.items, im)) try g.imports.append(g.a, im);
+    }
+
+    // ---- usage of the generated parameters, per table ----
+
+    fn markEnv(g: *Gen) void {
+        g.uses_env[@intFromEnum(g.table)] = true;
+    }
+    fn markScope(g: *Gen) void {
+        g.uses_scope[@intFromEnum(g.table)] = true;
+    }
+    fn markProps(g: *Gen) void {
+        g.uses_props[@intFromEnum(g.table)] = true;
+    }
+    fn resetHelper(g: *Gen) void {
+        const k = @intFromEnum(Table.helper);
+        g.uses_env[k] = false;
+        g.uses_scope[k] = false;
+        g.uses_props[k] = false;
+        g.uses_ev[k] = false;
+    }
+
+    /// `scope, ` before the arguments of an accessor in a component.
+    fn sargs(g: *Gen) []const u8 {
+        if (!g.component) return "";
+        g.markScope();
+        return "scope, ";
+    }
+
+    /// The part the template reads: the model, or `(scope.get)(m, env, d)` in a component.
+    fn rootGet(g: *Gen, mv: []const u8) ![]const u8 {
+        if (!g.component) return mv;
+        g.markScope();
+        g.markEnv();
+        return g.print("(scope.get)({s}, env, d)", .{mv});
+    }
+
+    fn envIdx(g: *Gen, depth: u32) ![]const u8 {
+        g.markEnv();
+        if (g.component) {
+            g.markScope();
+            return if (depth == 0) "env.get(d + scope.step) ?? 0" else g.print("env.get(d + scope.step + {d}) ?? 0", .{depth});
+        }
+        return if (depth == 0) "env.get(d) ?? 0" else g.print("env.get(d + {d}) ?? 0", .{depth});
+    }
+
+    fn tRef(g: *Gen, i: u32) ![]const u8 {
+        return if (g.component) g.print("shp_t(scope, props, {d})", .{i}) else g.print("shp_t({d})", .{i});
+    }
+    fn kRef(g: *Gen, i: u32) ![]const u8 {
+        return if (g.component) g.print("shp_k(scope, props, {d})", .{i}) else g.print("shp_k({d})", .{i});
+    }
+
     // ---- resolve ----
 
     fn resolveIn(g: *Gen, name: []const u8, scope_len: usize) ?BindKind {
@@ -240,15 +350,53 @@ pub const Gen = struct {
         while (k > 0) {
             k -= 1;
             const b = g.scope.items[k];
+            if (b.kind == .barrier) break;
             if (std.mem.eql(u8, b.name, name)) return b.kind;
         }
         if (std.mem.eql(u8, name, "model")) return .model;
         if (g.isField(name)) return .{ .field = name };
+        if (g.isProp(name)) return .{ .prop = name };
         return null;
     }
 
     fn resolve(g: *Gen, name: []const u8) ?BindKind {
         return g.resolveIn(name, g.scope.items.len);
+    }
+
+    fn concatPath(g: *Gen, x: []const []const u8, y: []const []const u8) ![]const []const u8 {
+        if (x.len == 0) return y;
+        if (y.len == 0) return x;
+        const out = try g.a.alloc([]const u8, x.len + y.len);
+        @memcpy(out[0..x.len], x);
+        @memcpy(out[x.len..], y);
+        return out;
+    }
+
+    /// The place `name.path` names, through snippet aliases.
+    fn placeIn(g: *Gen, name: []const u8, path: []const []const u8, scope_len: usize) !?Place {
+        const b = g.resolveIn(name, scope_len) orelse return null;
+        return switch (b) {
+            .field => |fname| .{ .root = .{ .field = fname }, .path = path },
+            .item => |k| .{ .root = .{ .item = k }, .path = path },
+            .model => if (path.len == 0) .{ .root = .model, .path = &.{} } else if (g.isField(path[0])) .{ .root = .{ .field = path[0] }, .path = path[1..] } else null,
+            .alias => |al| try g.placeIn(al.root, try g.concatPath(al.path, path), al.scope_len),
+            else => null,
+        };
+    }
+
+    fn place(g: *Gen, name: []const u8, path: []const []const u8) !?Place {
+        return g.placeIn(name, path, g.scope.items.len);
+    }
+
+    fn readPlace(g: *Gen, p: Place, mv: []const u8) ![]const u8 {
+        var o: std.ArrayList(u8) = .empty;
+        switch (p.root) {
+            .field => |fname| try o.print(g.a, "{s}.{s}", .{ try g.rootGet(mv), fname }),
+            .item => |k| try o.appendSlice(g.a, try g.itemCall(k, mv)),
+            .model => try o.appendSlice(g.a, try g.rootGet(mv)),
+        }
+        for (p.path) |seg| try o.print(g.a, ".{s}", .{seg});
+        return o.items;
     }
 
     fn uses(g: *Gen, c: Code) ![]lex.Use {
@@ -265,7 +413,6 @@ pub const Gen = struct {
         return .{ .buf = text, .start = 0, .end = @intCast(text.len), .toks = toks, .mapped = false };
     }
 
-    /// The position in the file to report for a use in `c`.
     fn usePos(c: Code, u: lex.Use, fallback: u32) u32 {
         return if (c.mapped) u.start else fallback;
     }
@@ -278,6 +425,18 @@ pub const Gen = struct {
 
     fn isWord(buf: []const u8, t: lex.Tok, w: []const u8) bool {
         return t.kind == .lower and std.mem.eql(u8, buf[t.start..t.end], w);
+    }
+
+    /// `name(.field)*`: the root name and the path, or null.
+    fn asPath(g: *Gen, buf: []const u8, toks: []const lex.Tok) !?struct { root: []const u8, path: []const []const u8 } {
+        if (toks.len == 0 or toks.len % 2 == 0 or toks[0].kind != .lower or toks[0].effect) return null;
+        var path: std.ArrayList([]const u8) = .empty;
+        var k: usize = 1;
+        while (k < toks.len) : (k += 2) {
+            if (toks[k].kind != .dot or toks[k + 1].kind != .lower) return null;
+            try path.append(g.a, buf[toks[k + 1].start..toks[k + 1].end]);
+        }
+        return .{ .root = buf[toks[0].start..toks[0].end], .path = try path.toOwnedSlice(g.a) };
     }
 
     fn parseStmts(g: *Gen, buf: []const u8, toks: []const lex.Tok, mapped: bool, pos: u32) E![]Stmt {
@@ -316,6 +475,7 @@ pub const Gen = struct {
             }
             return .{ .if_ = .{ .cond = cond, .then = then, .else_ = else_ } };
         }
+        if (toks.len == 1 and isWord(buf, toks[0], "select")) return .{ .select = pos };
         if (toks.len == 4 and isWord(buf, toks[0], "drop") and toks[1].kind == .lparen and toks[2].kind == .lower and toks[3].kind == .rparen) {
             return .{ .drop = .{ .root = buf[toks[2].start..toks[2].end], .path = &.{}, .pos = if (mapped) toks[2].start else pos } };
         }
@@ -329,20 +489,14 @@ pub const Gen = struct {
             }
             return .{ .write = .{ .target = t, .rhs = rhs } };
         }
-        return g.fail(pos, "STATEMENT", "`{s}`: a handler is statements (`path = expr`, `drop(x)`, `model = expr`, `if`).", .{codeOf(buf, toks, mapped).text()});
+        for (toks) |t| if (t.kind == .lower and t.effect) return .{ .effect = codeOf(buf, toks, mapped) };
+        return g.fail(pos, "STATEMENT", "`{s}`: a handler is statements (`path = expr`, `drop(x)`, `select`, `model = expr`, `if`, an effect call `f!(...)`).", .{codeOf(buf, toks, mapped).text()});
     }
 
     fn target(g: *Gen, buf: []const u8, toks: []const lex.Tok, mapped: bool, pos: u32) E!Target {
-        if (toks.len == 0 or toks.len % 2 == 0 or toks[0].kind != .lower)
-            return g.fail(pos, "STATEMENT", "The left side of `=` must be a path: `todo.done = ...`.", .{});
-        var path: std.ArrayList([]const u8) = .empty;
-        var k: usize = 1;
-        while (k < toks.len) : (k += 2) {
-            if (toks[k].kind != .dot or toks[k + 1].kind != .lower)
-                return g.fail(if (mapped) toks[k].start else pos, "STATEMENT", "The left side of `=` must be a path: `todo.done = ...`.", .{});
-            try path.append(g.a, buf[toks[k + 1].start..toks[k + 1].end]);
-        }
-        return .{ .root = buf[toks[0].start..toks[0].end], .path = try path.toOwnedSlice(g.a), .pos = if (mapped) toks[0].start else pos };
+        const p = try g.asPath(buf, toks) orelse
+            return g.fail(if (mapped and toks.len > 0) toks[0].start else pos, "STATEMENT", "The left side of `=` must be a path: `todo.done = ...`.", .{});
+        return .{ .root = p.root, .path = p.path, .pos = if (mapped) toks[0].start else pos };
     }
 
     /// The statements of a handler attribute (`on...` or `bind:`).
@@ -365,29 +519,50 @@ pub const Gen = struct {
             return g.fail(at.name.start, "BIND", "`bind:{s}`: version 1 has `bind:value` and `bind:checked`.", .{at.base});
     }
 
-    // ---- P5/P6: analyse ----
-
-    /// Note the uses of `c` in the current scope: outer fields of the
-    /// enclosing eaches, unknown reserved names.
-    fn note(g: *Gen, c: Code, pos: u32) E!void {
-        for (try g.uses(c)) |u| try g.noteName(u.name, usePos(c, u, pos));
+    /// A handler that gets a `Ctx`: an effect statement, or a use of `ctx`.
+    fn needsCtx(g: *Gen, stmts: []const Stmt) E!bool {
+        for (stmts) |st| switch (st) {
+            .effect => return true,
+            .write => |w| if (try g.usesName(w.rhs, "ctx")) return true,
+            .model => |c| if (try g.usesName(c, "ctx")) return true,
+            .if_ => |x| {
+                if (try g.usesName(x.cond, "ctx")) return true;
+                if (try g.needsCtx(x.then)) return true;
+                if (x.else_) |el| if (try g.needsCtx(el)) return true;
+            },
+            else => {},
+        };
+        return false;
     }
 
-    fn noteName(g: *Gen, name: []const u8, pos: u32) E!void {
-        const b = g.resolve(name) orelse {
-            if (isReserved(name)) return g.fail(pos, "RESERVED NAME", "`{s}` is a name of the generated code: it is not bound here.", .{name});
+    // ---- P5/P6: analyse ----
+
+    fn note(g: *Gen, c: Code, pos: u32) E!void {
+        for (try g.uses(c)) |u| try g.noteName(u.name, usePos(c, u, pos), g.scope.items.len, 0);
+    }
+
+    /// A use of `name`: a field read inside an `{#each}` (from `each_from` on)
+    /// is an outer field of that each; reserved names must be bound.
+    fn noteName(g: *Gen, name: []const u8, pos: u32, scope_len: usize, each_from: usize) E!void {
+        const b = g.resolveIn(name, scope_len) orelse {
+            if (g.isReserved(name)) return g.fail(pos, "RESERVED NAME", "`{s}` is a name of the generated code: it is not bound here.", .{name});
             return;
         };
         switch (b) {
-            .model => if (g.each_stack.items.len > 0)
+            .model => if (g.each_stack.items.len > each_from)
                 return g.fail(pos, "MODEL IN AN ITEM", "`model` in an `{{#each}}` item reads everything: name the fields it uses.", .{}),
-            .field => |fname| for (g.each_stack.items) |id| {
+            .field => |fname| for (g.each_stack.items[@min(each_from, g.each_stack.items.len)..]) |id| {
                 const info = &g.eaches.items[id];
-                if (info.root == .field and std.mem.eql(u8, info.root.field, fname)) continue;
-                for (info.outer.items) |o| {
-                    if (std.mem.eql(u8, o, fname)) break;
-                } else try info.outer.append(g.a, fname);
+                if (info.src.root == .field and std.mem.eql(u8, info.src.root.field, fname)) continue;
+                if (!inList(info.outer.items, fname)) {
+                    try info.outer.append(g.a, fname);
+                    try info.outer_pos.append(g.a, pos);
+                }
             },
+            .const_ => |c| if (c.each_from) |ef| {
+                for (try g.uses(c.code)) |u| try g.noteName(u.name, usePos(c.code, u, pos), c.scope_len, @max(ef, each_from));
+            },
+            .alias => |al| try g.noteName(al.root, pos, al.scope_len, each_from),
             else => {},
         }
     }
@@ -395,14 +570,19 @@ pub const Gen = struct {
     fn noteStmts(g: *Gen, stmts: []const Stmt, pos: u32) E!void {
         for (stmts) |st| switch (st) {
             .write => |w| {
-                try g.noteName(w.target.root, w.target.pos);
+                try g.noteName(w.target.root, w.target.pos, g.scope.items.len, 0);
                 try g.note(w.rhs, pos);
             },
             .model => |c| {
                 if (g.each_stack.items.len > 0) return g.fail(pos, "MODEL IN AN ITEM", "`model = ...` in an `{{#each}}` item: write a field or the item.", .{});
                 try g.note(c, pos);
             },
-            .drop => |t| try g.noteName(t.root, t.pos),
+            .drop => |t| try g.noteName(t.root, t.pos, g.scope.items.len, 0),
+            .select => |p| {
+                const ok = g.each_stack.items.len > 0 and g.eaches.items[g.each_stack.items[g.each_stack.items.len - 1]].sel != null;
+                if (!ok) return g.fail(p, "SELECT", "`select` is for an item of an `{{#each ... select={{field}}}}`.", .{});
+            },
+            .effect => |c| try g.note(c, pos),
             .if_ => |x| {
                 try g.note(x.cond, pos);
                 try g.noteStmts(x.then, pos);
@@ -411,48 +591,68 @@ pub const Gen = struct {
         };
     }
 
+    fn templateName(g: *Gen, name: []const u8, pos: u32, what: []const u8) E!void {
+        if (g.isField(name) or g.isReserved(name) or g.resolve(name) != null)
+            return g.fail(pos, "NAME CLASH", "`{s}` is already bound here: name the {s} differently.", .{ name, what });
+        try g.names.append(g.a, .{ .name = name, .pos = pos });
+    }
+
     fn pushEach(g: *Gen, ea: *const parse.Each) E!u32 {
         const id = g.each_counter;
         g.each_counter += 1;
         if (id < g.eaches.items.len) return id; // pass 2: already analysed
-        if (ea.index) |ix| return g.fail(ix.start, "VERSION 2", "`{{#each ..., {s}}}`: the index comes in version 2.", .{ix.text(g.src)});
         if (ea.key == null) return g.fail(ea.open, "EACH", "`{{#each}}` needs a key: `{{#each todos as todo (todo.id)}}`.", .{});
-        const st = ea.src.toks;
-        if (st.len % 2 == 0 or st[0].kind != .lower) return g.fail(ea.src.span.start, "EACH SOURCE", "`{{#each {s}}}`: the source must be a field path, so a write can find the item. Use `{{#if}}` in the item.", .{ea.src.span.text(g.src)});
-        var path: std.ArrayList([]const u8) = .empty;
-        var k: usize = 1;
-        while (k < st.len) : (k += 2) {
-            if (st[k].kind != .dot or st[k + 1].kind != .lower)
-                return g.fail(ea.src.span.start, "EACH SOURCE", "`{{#each {s}}}`: the source must be a field path, so a write can find the item. Use `{{#if}}` in the item.", .{ea.src.span.text(g.src)});
-            try path.append(g.a, g.src[st[k + 1].start..st[k + 1].end]);
-        }
-        const rname = g.src[st[0].start..st[0].end];
-        const root: SrcRoot = switch (g.resolve(rname) orelse return g.fail(st[0].start, "EACH SOURCE", "`{s}` is not a model field or an item.", .{rname})) {
-            .field => |fname| .{ .field = fname },
-            .item => |j| .{ .item = j },
-            else => return g.fail(st[0].start, "EACH SOURCE", "`{s}`: the source must start at a model field or an item.", .{rname}),
-        };
+        const bad = "`{{#each {s}}}`: the source must be a field path, so a write can find the item. Use `{{#if}}` in the item.";
+        const sp = try g.asPath(g.src, ea.src.toks) orelse return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
+        const src = try g.place(sp.root, sp.path) orelse return g.fail(ea.src.span.start, "EACH SOURCE", "`{s}` is not a model field or an item.", .{sp.root});
+        if (src.root == .model) return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
         const item_name = ea.item.text(g.src);
-        if (g.isField(item_name) or isReserved(item_name) or g.resolve(item_name) != null)
-            return g.fail(ea.item.start, "NAME CLASH", "`{s}` is already bound here: name the item differently.", .{item_name});
-        var info: EachInfo = .{ .node = ea, .depth = @intCast(g.each_stack.items.len), .item_name = item_name, .root = root, .path = try path.toOwnedSlice(g.a) };
+        try g.templateName(item_name, ea.item.start, "item");
+        var info: EachInfo = .{ .node = ea, .depth = @intCast(g.each_stack.items.len), .item_name = item_name, .src = src };
+        if (ea.index) |ix| {
+            try g.templateName(ix.text(g.src), ix.start, "index");
+            info.index_name = ix.text(g.src);
+        }
+        if (ea.select) |se| {
+            const pp = try g.asPath(g.src, se.toks) orelse return g.fail(se.span.start, "SELECT", "`select={{...}}` takes the field that holds the selected key.", .{});
+            info.sel = try g.place(pp.root, pp.path) orelse return g.fail(se.span.start, "SELECT", "`{s}` is not a model field or an item.", .{pp.root});
+            if (std.mem.eql(u8, item_name, "selected")) return g.fail(ea.item.start, "NAME CLASH", "In an `{{#each ... select=}}`, `selected` is the item's flag: name the item differently.", .{});
+            // The key may use only the item: the selection helpers bind only it.
+            for (try g.uses(g.exprCode(ea.key.?))) |u| {
+                if (std.mem.eql(u8, u.name, item_name)) continue;
+                if (g.resolve(u.name) != null) return g.fail(u.start, "SELECT", "The key of an `{{#each ... select=}}` may read only its item.", .{});
+            }
+        }
         // Types, when the script declares them.
-        var ty: ?[]const u8 = switch (root) {
+        var ty: ?[]const u8 = switch (src.root) {
             .field => |fname| g.fieldType(fname),
             .item => |j| g.eaches.items[j].item_type,
+            .model => null,
         };
-        for (info.path) |seg| ty = if (ty) |t| try g.fieldOfType(t, seg) else null;
+        for (src.path) |seg| ty = if (ty) |t| try g.fieldOfType(t, seg) else null;
         info.list_type = ty;
         if (ty) |t| {
             if (std.mem.startsWith(u8, t, "List(") and t[t.len - 1] == ')') info.item_type = t[5 .. t.len - 1];
         }
-        if (root == .field) {
-            for (g.source_fields.items) |sf| {
-                if (std.mem.eql(u8, sf, root.field)) break;
-            } else try g.source_fields.append(g.a, root.field);
-        }
+        if (src.root == .field and !inList(g.source_fields.items, src.root.field)) try g.source_fields.append(g.a, src.root.field);
         try g.eaches.append(g.a, info);
         return id;
+    }
+
+    /// Push the names an item sees: the item, its index, `selected`.
+    fn pushItemScope(g: *Gen, id: u32) !usize {
+        const info = g.eaches.items[id];
+        const before = g.scope.items.len;
+        try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
+        if (info.index_name) |ix| try g.scope.append(g.a, .{ .name = ix, .kind = .{ .index = id } });
+        if (info.sel != null) try g.scope.append(g.a, .{ .name = "selected", .kind = .{ .selected = id } });
+        try g.each_stack.append(g.a, id);
+        return before;
+    }
+
+    fn popItemScope(g: *Gen, before: usize) void {
+        _ = g.each_stack.pop();
+        g.scope.shrinkRetainingCapacity(before);
     }
 
     fn fieldOfType(g: *Gen, ty: []const u8, field: []const u8) !?[]const u8 {
@@ -465,20 +665,103 @@ pub const Gen = struct {
         return null;
     }
 
+    fn findSnippet(g: *Gen, name: []const u8) ?*const parse.Snippet {
+        for (g.snippets) |s| if (std.mem.eql(u8, s.name.text(g.src), name)) return s;
+        return null;
+    }
+
+    const RenderKind = union(enum) {
+        snippet: struct { snip: *const parse.Snippet, args: []const []const lex.Tok },
+        raw: struct { code: Code, at: ?Place },
+    };
+
+    fn renderKind(g: *Gen, r: parse.Render) E!RenderKind {
+        const t = r.e.toks;
+        if (t.len >= 3 and t[0].kind == .lower and t[1].kind == .lparen and lex.matching(t, 1) == t.len - 1) {
+            const name = g.src[t[0].start..t[0].end];
+            if (g.findSnippet(name)) |snip| {
+                var args: std.ArrayList([]const lex.Tok) = .empty;
+                var k: usize = 2;
+                while (k < t.len - 1) {
+                    const end = lex.findTop(t[0 .. t.len - 1], k, .comma) orelse t.len - 1;
+                    if (end > k) try args.append(g.a, t[k..end]);
+                    k = end + 1;
+                }
+                if (args.items.len != snip.params.len)
+                    return g.fail(r.e.span.start, "RENDER", "`{s}` takes {d} arguments, not {d}.", .{ name, snip.params.len, args.items.len });
+                return .{ .snippet = .{ .snip = snip, .args = args.items } };
+            }
+        }
+        // A plain Roc view: `{@render Foo.view}` or `{@render Foo.view at path}`.
+        if (g.component or g.each_stack.items.len > 0)
+            return g.fail(r.e.span.start, "RENDER", "A plain Roc view goes at the top level of an app template (version 2): not in an `{{#each}}` or a component.", .{});
+        var view_end = t.len;
+        var at: ?Place = null;
+        for (t, 0..) |tok, k| if (isWord(g.src, tok, "at") and k > 0) {
+            const pp = try g.asPath(g.src, t[k + 1 ..]) orelse return g.fail(tok.start, "RENDER", "`at` takes a field path.", .{});
+            at = try g.place(pp.root, pp.path) orelse return g.fail(tok.start, "RENDER", "`{s}` is not a model field.", .{pp.root});
+            if (at.?.root != .field) return g.fail(tok.start, "RENDER", "`at` takes a field path of the model.", .{});
+            view_end = k;
+            break;
+        };
+        if (view_end == 0) return g.fail(r.e.span.start, "RENDER", "Expected `{{@render name(args)}}` or `{{@render Module.view at path}}`.", .{});
+        const code = codeOf(g.src, t[0..view_end], true);
+        for (try g.uses(code)) |u| if (g.resolve(u.name) != null)
+            return g.fail(u.start, "RENDER", "A plain Roc view is built one time: it cannot read `{s}`. Use `at path` to give it a part of the model.", .{u.name});
+        return .{ .raw = .{ .code = code, .at = at } };
+    }
+
+    /// Push the arguments of a snippet call; returns the scope length to restore.
+    fn pushSnippet(g: *Gen, snip: *const parse.Snippet, args: []const []const lex.Tok, pos: u32) E!usize {
+        const name = snip.name.text(g.src);
+        if (inList(g.snip_stack.items, name)) return g.fail(pos, "RENDER", "`{s}` renders itself: snippets cannot be recursive (they are expanded in place).", .{name});
+        try g.snip_stack.append(g.a, name);
+        const len0 = g.scope.items.len;
+        var binds: std.ArrayList(Binding) = .empty;
+        for (snip.params, args) |param, arg| {
+            const pname = param.text(g.src);
+            if (try g.asPath(g.src, arg)) |pp| {
+                if (try g.place(pp.root, pp.path) != null) {
+                    try binds.append(g.a, .{ .name = pname, .kind = .{ .alias = .{ .root = pp.root, .path = pp.path, .scope_len = len0 } } });
+                    continue;
+                }
+            }
+            try binds.append(g.a, .{ .name = pname, .kind = .{ .const_ = .{ .code = codeOf(g.src, arg, true), .scope_len = len0, .each_from = g.each_stack.items.len } } });
+        }
+        try g.scope.append(g.a, .{ .name = "", .kind = .barrier });
+        try g.scope.appendSlice(g.a, binds.items);
+        return len0;
+    }
+
+    fn popSnippet(g: *Gen, len0: usize) void {
+        g.scope.shrinkRetainingCapacity(len0);
+        _ = g.snip_stack.pop();
+    }
+
     fn analyse(g: *Gen, nodes: []const parse.Node) E!void {
         const saved = g.scope.items.len;
         defer g.scope.shrinkRetainingCapacity(saved);
         for (nodes) |*n| switch (n.*) {
             .element => |*el| {
+                if (isComponentTag(el.tag.text(g.src))) {
+                    try g.analyseComponent(el);
+                    continue;
+                }
                 for (el.attrs) |*at| {
                     switch (at.kind) {
                         .on, .bind => {
                             try g.checkHandlerValue(at);
                             if (at.kind == .bind) try g.note(g.exprCode(at.value.expr), at.value.expr.span.start);
+                            const before = g.scope.items.len;
                             try g.scope.append(g.a, .{ .name = "event", .kind = .event });
+                            try g.scope.append(g.a, .{ .name = "ctx", .kind = .ctx });
                             const stmts = try g.handlerStmts(at);
+                            if (try g.needsCtx(stmts)) {
+                                if (g.each_stack.items.len > 0) return g.fail(at.value.expr.span.start, "VERSION 3", "A handler with a `Ctx` (an effect, or `ctx`) in an `{{#each}}` item comes in version 3.", .{});
+                                if (g.component) return g.fail(at.value.expr.span.start, "VERSION 3", "A handler with a `Ctx` in a component comes in version 3: replies write the root model.", .{});
+                            }
                             try g.noteStmts(stmts, at.value.expr.span.start);
-                            g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
+                            g.scope.shrinkRetainingCapacity(before);
                         },
                         else => switch (at.value) {
                             .expr => |e| try g.note(g.exprCode(e), e.span.start),
@@ -489,7 +772,7 @@ pub const Gen = struct {
                 }
                 try g.analyse(el.kids);
             },
-            .text => {},
+            .text, .snippet => {},
             .expr => |e| try g.note(g.exprCode(e), e.span.start),
             .if_ => |x| {
                 for (x.arms) |arm| {
@@ -501,27 +784,157 @@ pub const Gen = struct {
             .each => |*ea| {
                 const id = try g.pushEach(ea);
                 if (ea.else_) |el| try g.analyse(el);
-                try g.scope.append(g.a, .{ .name = g.eaches.items[id].item_name, .kind = .{ .item = id } });
-                try g.each_stack.append(g.a, id);
+                if (ea.select) |se| try g.note(g.exprCode(se), se.span.start);
+                const before = try g.pushItemScope(id);
                 const kc = g.exprCode(ea.key.?);
                 try g.note(kc, kc.start);
                 for (try g.uses(kc)) |u| if (g.resolve(u.name)) |b| if (b == .field) try g.key_fields.append(g.a, b.field);
                 try g.analyse(ea.body);
-                _ = g.each_stack.pop();
-                g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
+                g.popItemScope(before);
             },
             .key => |k| {
                 try g.note(g.exprCode(k.e), k.e.span.start);
+                if (k.as_) |as_| {
+                    try g.templateName(as_.text(g.src), as_.start, "key");
+                    try g.scope.append(g.a, .{ .name = as_.text(g.src), .kind = .{ .const_ = .{ .code = g.exprCode(k.e), .scope_len = g.scope.items.len, .each_from = null } } });
+                }
                 try g.analyse(k.body);
+                if (k.as_ != null) g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
             },
             .const_ => |c| {
                 const name = c.name.text(g.src);
-                if (g.isField(name) or isReserved(name) or g.resolve(name) != null)
-                    return g.fail(c.name.start, "NAME CLASH", "`{s}` is already bound here: name the constant differently.", .{name});
+                try g.templateName(name, c.name.start, "constant");
                 try g.note(g.exprCode(c.e), c.e.span.start);
-                try g.scope.append(g.a, .{ .name = name, .kind = .{ .const_ = .{ .code = g.exprCode(c.e), .scope_len = g.scope.items.len } } });
+                try g.scope.append(g.a, .{ .name = name, .kind = .{ .const_ = .{ .code = g.exprCode(c.e), .scope_len = g.scope.items.len, .each_from = g.each_stack.items.len } } });
+            },
+            .render => |r| switch (try g.renderKind(r)) {
+                .snippet => |sn| {
+                    for (sn.args) |arg| try g.note(codeOf(g.src, arg, true), arg[0].start);
+                    const len0 = try g.pushSnippet(sn.snip, sn.args, r.e.span.start);
+                    for (sn.snip.params) |p| try g.names.append(g.a, .{ .name = p.text(g.src), .pos = p.start });
+                    try g.analyse(sn.snip.body);
+                    g.popSnippet(len0);
+                },
+                .raw => {},
             },
         };
+    }
+
+    // ---- components (use site) ----
+
+    fn isComponentTag(tag: []const u8) bool {
+        return tag.len > 0 and std.ascii.isUpper(tag[0]);
+    }
+
+    fn componentState(g: *Gen, el: *const parse.Element) E!?Place {
+        for (el.attrs) |at| if (at.kind == .plain and std.mem.eql(u8, at.name.text(g.src), "state")) {
+            const e = switch (at.value) {
+                .expr => |e| e,
+                else => return g.fail(at.name.start, "COMPONENT", "`state={{path}}` takes a path in braces.", .{}),
+            };
+            const pp = try g.asPath(g.src, e.toks) orelse return g.fail(e.span.start, "COMPONENT", "`state` takes a path: the part of the model the component reads and writes.", .{});
+            return try g.place(pp.root, pp.path) orelse return g.fail(e.span.start, "COMPONENT", "`{s}` is not a model field or an item.", .{pp.root});
+        };
+        return null;
+    }
+
+    fn analyseComponent(g: *Gen, el: *const parse.Element) E!void {
+        if (el.kids.len > 0) for (el.kids) |k| {
+            if (k != .text or !isWs(k.text.text(g.src))) return g.fail(el.open, "COMPONENT", "A component has no children in version 2: give it data with `state` and props.", .{});
+        };
+        for (el.attrs) |at| {
+            if (at.kind != .plain) return g.fail(at.name.start, "COMPONENT", "`{s}` on a component: a component takes `state={{path}}` and props (`name=\"text\"`, `name={{expr}}`).", .{at.name.text(g.src)});
+            const name = at.name.text(g.src);
+            if (std.mem.eql(u8, name, "state")) {
+                const e = at.value.expr;
+                const pp = try g.asPath(g.src, e.toks) orelse return g.fail(e.span.start, "COMPONENT", "`state` takes a path.", .{});
+                try g.noteName(pp.root, e.span.start, g.scope.items.len, 0);
+            } else switch (at.value) {
+                .expr => |e| try g.note(g.exprCode(e), e.span.start),
+                .mixed => return g.fail(at.name.start, "COMPONENT", "A prop is `name=\"text\"` or `name={{expr}}`.", .{}),
+                else => {},
+            }
+        }
+        _ = try g.componentState(el);
+    }
+
+    /// `Child.view(shp_scope_N, { label: shp_prop_N_label })` and the helpers it needs.
+    fn lowerComponent(g: *Gen, el: *const parse.Element) E!VNode {
+        const tag = el.tag.text(g.src);
+        const n = g.comp_counter;
+        g.comp_counter += 1;
+        try g.addImport(try g.print("import {s}", .{tag}));
+        const loc = try g.locStr(el.open);
+        const p = try g.componentState(el);
+        // The scope: get, over, step, modes. The modes are those a handler of
+        // this template could have at the use site (5.6): in an item, only the
+        // `up` bit (an item write is mode 0 or 1); at the root, no `quiet` when
+        // the state holds a list an each shows or a key reads.
+        const depth: u32 = @intCast(g.each_stack.items.len);
+        var modes: u8 = 7;
+        if (depth > 0) {
+            modes = 1;
+        } else if (p) |pl| switch (pl.root) {
+            .field => |fname| if (inList(g.source_fields.items, fname) or inList(g.key_fields.items, fname)) {
+                modes = 5;
+            },
+            .model => modes = 5,
+            .item => modes = 1,
+        };
+        var t: Buf = .{};
+        const fn_head = if (g.component) "|scope| " else "";
+        try t.f(g.a, "shp_scope_{d} = {s}{{ get: ", .{ n, fn_head });
+        g.table = .helper;
+        if (p) |pl| {
+            g.resetHelper();
+            const body = try g.readPlace(pl, "m");
+            const envs = if (g.uses_env[@intFromEnum(Table.helper)]) "env, d" else "_env, _d";
+            try t.f(g.a, "|m, {s}| {s}, over: ", .{ envs, body });
+            g.resetHelper();
+            const wbody = try g.overPlace("m", pl);
+            const envs2 = if (g.uses_env[@intFromEnum(Table.helper)]) "env, d" else "_env, _d";
+            try t.f(g.a, "|m, {s}, shp_f| {s}", .{ envs2, wbody });
+        } else {
+            try t.s(g.a, "|_, _, _| {}, over: |m, _, _, _| m");
+        }
+        const step = if (g.component) (if (depth == 0) "scope.step" else try g.print("scope.step + {d}", .{depth})) else try g.print("{d}", .{depth});
+        const modes_s = if (g.component) (if (modes == 7) "scope.modes" else try g.print("scope.modes.bitwise_and({d})", .{modes})) else try g.print("{d}", .{modes});
+        try t.f(g.a, ", step: {s}, modes: {s} }}", .{ step, modes_s });
+        try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> state", .{ loc, tag }), .text = t });
+        // Props: one function for each.
+        var ccall: Buf = .{};
+        try ccall.f(g.a, "{s}.view(shp_scope_{d}{s}, {{", .{ tag, n, if (g.component) "(scope)" else "" });
+        var first = true;
+        for (el.attrs) |at| {
+            const name = at.name.text(g.src);
+            if (std.mem.eql(u8, name, "state")) continue;
+            var pt: Buf = .{};
+            const head = if (g.component) "|scope, props| " else "";
+            try pt.f(g.a, "shp_prop_{d}_{s} = {s}", .{ n, name, head });
+            switch (at.value) {
+                .none => try pt.s(g.a, "|_, _, _| Bool.True"),
+                .text => |tx| try pt.f(g.a, "|_, _, _| {s}", .{try g.strLit(try decode(g.a, tx.text(g.src)))}),
+                .expr => |e| {
+                    g.table = .helper;
+                    g.resetHelper();
+                    const c = g.exprCode(e);
+                    const lines = try g.prelude(try g.bindings(&.{c}, null), "m");
+                    const k = @intFromEnum(Table.helper);
+                    const used_m = lines.len > 0;
+                    try pt.f(g.a, "|{s}, {s}| ", .{ if (used_m) "m" else "_m", if (g.uses_env[k]) "env, d" else "_env, _d" });
+                    var blk: Block = .{};
+                    try blk.lines.appendSlice(g.a, lines);
+                    blk.result = try g.codeBuf(c);
+                    try pt.buf(g.a, try g.asExpr(blk));
+                },
+                .mixed => unreachable,
+            }
+            try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> {s}", .{ try g.locStr(at.name.start), tag, name }), .text = pt });
+            try ccall.f(g.a, "{s} {s}: shp_prop_{d}_{s}{s}", .{ if (first) "" else ",", name, n, name, if (g.component) "(scope, props)" else "" });
+            first = false;
+        }
+        try ccall.s(g.a, if (first) "})" else " })");
+        return .{ .raw = ccall };
     }
 
     // ---- P7/P8: code of holes and handlers ----
@@ -532,6 +945,7 @@ pub const Gen = struct {
         for (try g.uses(c)) |u| {
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
             const b = g.resolveIn(u.name, scope_len) orelse continue;
+            if (b == .ctx) continue; // the handler's parameter
             if (b == .const_) try g.addBound(out, b.const_.code, b.const_.scope_len, exclude);
             for (out.items) |o| {
                 if (std.mem.eql(u8, o.name, u.name)) break;
@@ -545,14 +959,10 @@ pub const Gen = struct {
         return out.toOwnedSlice(g.a);
     }
 
-    fn markEnv(g: *Gen) void {
-        g.uses_env[@intFromEnum(g.table)] = true;
-    }
-
     fn itemCall(g: *Gen, id: u32, mv: []const u8) ![]const u8 {
         g.eaches.items[id].used_item = true;
         g.markEnv();
-        return g.print("shp_item_{d}({s}, env, d)", .{ id, mv });
+        return g.print("shp_item_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
     }
 
     fn prelude(g: *Gen, bs: []const Bound, mv: []const u8) E![]Buf {
@@ -561,14 +971,30 @@ pub const Gen = struct {
             var line: Buf = .{};
             try line.f(g.a, "{s} = ", .{b.name});
             switch (b.kind) {
-                .field => |fname| try line.f(g.a, "{s}.{s}", .{ mv, fname }),
-                .model => try line.s(g.a, mv),
+                .field => |fname| try line.f(g.a, "{s}.{s}", .{ try g.rootGet(mv), fname }),
+                .model => try line.s(g.a, try g.rootGet(mv)),
                 .item => |id| try line.s(g.a, try g.itemCall(id, mv)),
+                .index => |id| try line.s(g.a, try g.envIdx(g.eaches.items[id].depth)),
+                .selected => |id| {
+                    g.eaches.items[id].used_sel = true;
+                    g.markEnv();
+                    try line.f(g.a, "shp_sel_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
+                },
                 .event => {
-                    g.uses_ev = true;
+                    g.uses_ev[@intFromEnum(g.table)] = true;
                     try line.s(g.a, "ev");
                 },
+                .prop => |name| {
+                    g.markProps();
+                    g.markEnv();
+                    try line.f(g.a, "(props.{s})({s}, env, d)", .{ name, mv });
+                },
                 .const_ => |c| try line.copy(g.a, c.code.buf, c.code.start, c.code.end, c.code.mapped),
+                .alias => |al| {
+                    const p = try g.placeIn(al.root, al.path, al.scope_len) orelse unreachable;
+                    try line.s(g.a, try g.readPlace(p, mv));
+                },
+                .ctx, .barrier => unreachable,
             }
             try out.append(g.a, line);
         }
@@ -607,7 +1033,6 @@ pub const Gen = struct {
         return @intCast(table.items.len - 1);
     }
 
-    /// A text hole from expressions `codes`, its result built by `result`.
     fn textHole(g: *Gen, loc: u32, what: []const u8, codes: []const Code, result: Buf) E!u32 {
         g.table = .texts;
         const lines = try g.prelude(try g.bindings(codes, null), "m");
@@ -667,12 +1092,107 @@ pub const Gen = struct {
         return o;
     }
 
+    /// `{ ..m, f: rhs }`, or through the scope in a component.
+    fn rootSet(g: *Gen, mv: []const u8, field: []const u8, rhs: Buf) !Buf {
+        var o: Buf = .{};
+        if (g.component) {
+            g.markScope();
+            g.markEnv();
+            try o.f(g.a, "(scope.over)({s}, env, d, |shp_s| {{ ..shp_s, {s}: ", .{ mv, field });
+            try o.buf(g.a, rhs);
+            try o.s(g.a, " })");
+        } else {
+            try o.f(g.a, "{{ ..{s}, {s}: ", .{ mv, field });
+            try o.buf(g.a, rhs);
+            try o.s(g.a, " }");
+        }
+        return o;
+    }
+
+    /// `shp_over_f(m, fun)` (`shp_over_f(scope, m, env, d, fun)` in a component).
+    fn overField(g: *Gen, mv: []const u8, field: []const u8, fun: Buf) !Buf {
+        if (!inList(g.over_fields.items, field)) try g.over_fields.append(g.a, field);
+        var o: Buf = .{};
+        if (g.component) {
+            g.markScope();
+            g.markEnv();
+            try o.f(g.a, "shp_over_{s}(scope, {s}, env, d, ", .{ field, mv });
+        } else try o.f(g.a, "shp_over_{s}({s}, ", .{ field, mv });
+        try o.buf(g.a, fun);
+        try o.s(g.a, ")");
+        return o;
+    }
+
+    /// The model after writing `rhs` to place `p`. `rhs_uses_root`: `rhs`
+    /// reads the old value by the root's own name (`todos = todos.append(x)`).
+    fn writePlace(g: *Gen, mv: []const u8, p: Place, rhs: Buf, rhs_uses_root: bool) E!Buf {
+        switch (p.root) {
+            .model => {
+                if (!g.component) return rhs;
+                g.markScope();
+                g.markEnv();
+                var o: Buf = .{};
+                try o.f(g.a, "(scope.over)({s}, env, d, |_| ", .{mv});
+                try o.buf(g.a, rhs);
+                try o.s(g.a, ")");
+                return o;
+            },
+            .field => |fname| {
+                if (p.path.len == 0 and !rhs_uses_root) return g.rootSet(mv, fname, rhs);
+                var fun: Buf = .{};
+                try fun.f(g.a, "|{s}| ", .{fname});
+                try fun.buf(g.a, try g.pathUpdate(fname, p.path, rhs));
+                return g.overField(mv, fname, fun);
+            },
+            .item => |id| {
+                const x = g.eaches.items[id].item_name;
+                g.eaches.items[id].used_over = true;
+                g.markEnv();
+                var o: Buf = .{};
+                const param = if (p.path.len > 0 or rhs_uses_root) x else "_";
+                try o.f(g.a, "shp_over_{d}({s}{s}, env, d, |{s}| ", .{ id, g.sargs(), mv, param });
+                try o.buf(g.a, try g.pathUpdate(x, p.path, rhs));
+                try o.s(g.a, ")");
+                return o;
+            },
+        }
+    }
+
+    /// `over` of a component scope: the model with `shp_f` applied at place `p`.
+    fn overPlace(g: *Gen, mv: []const u8, p: Place) E![]const u8 {
+        switch (p.root) {
+            .field => |fname| if (p.path.len == 0) return (try g.overField(mv, fname, try Buf.of(g.a, "shp_f"))).text.items,
+            .item => |id| if (p.path.len == 0) {
+                g.eaches.items[id].used_over = true;
+                g.markEnv();
+                return g.print("shp_over_{d}({s}{s}, env, d, shp_f)", .{ id, g.sargs(), mv });
+            },
+            .model => return g.print("shp_f({s})", .{mv}),
+        }
+        const root_name = switch (p.root) {
+            .field => |fname| fname,
+            .item => |id| g.eaches.items[id].item_name,
+            .model => unreachable,
+        };
+        var old: std.ArrayList(u8) = .empty;
+        try old.appendSlice(g.a, root_name);
+        for (p.path) |seg| try old.print(g.a, ".{s}", .{seg});
+        return (try g.writePlace(mv, p, try Buf.of(g.a, try g.print("shp_f({s})", .{old.items})), true)).text.items;
+    }
+
     fn renderStmts(g: *Gen, stmts: []const Stmt, mv0: []const u8) E!Block {
         var mv = mv0;
         var blk: Block = .{};
-        for (stmts[0 .. stmts.len - 1], 1..) |st, k| {
+        var n: u32 = 0;
+        for (stmts[0 .. stmts.len - 1]) |st| {
             const one = try g.renderStmt(st, mv);
-            const name = try g.print("shp_m{d}", .{k});
+            if (st == .effect) {
+                // An effect writes nothing: its lines, no new model name.
+                if (one.lines.items.len == 0) try blk.lines.append(g.a, one.result) else try blk.lines.append(g.a, try g.asExpr(one));
+                continue;
+            }
+            n += 1;
+            const name = try g.print("shp_m{d}", .{n});
             var line: Buf = .{};
             try line.f(g.a, "{s} = ", .{name});
             try line.buf(g.a, try g.asExpr(one));
@@ -680,6 +1200,11 @@ pub const Gen = struct {
             mv = name;
         }
         const last = try g.renderStmt(stmts[stmts.len - 1], mv);
+        if (stmts[stmts.len - 1] == .effect) {
+            if (last.lines.items.len == 0) try blk.lines.append(g.a, last.result) else try blk.lines.append(g.a, try g.asExpr(last));
+            try blk.result.s(g.a, mv);
+            return blk;
+        }
         try blk.lines.appendSlice(g.a, last.lines.items);
         blk.result = last.result;
         return blk;
@@ -690,54 +1215,43 @@ pub const Gen = struct {
         switch (st) {
             .write => |w| {
                 const t = w.target;
-                const b = g.resolve(t.root) orelse return g.fail(t.pos, "WRITE", "`{s}` is not a model field or an item: a handler writes those.", .{t.root});
-                const rhs = try g.codeBuf(w.rhs);
-                switch (b) {
-                    .field => |fname| {
-                        const reads_old = t.path.len > 0 or try g.usesName(w.rhs, fname);
-                        const bs = try g.bindings(&.{w.rhs}, fname);
-                        try blk.lines.appendSlice(g.a, try g.prelude(bs, mv));
-                        if (reads_old) {
-                            for (g.over_fields.items) |o| {
-                                if (std.mem.eql(u8, o, fname)) break;
-                            } else try g.over_fields.append(g.a, fname);
-                            try blk.result.f(g.a, "shp_over_{s}({s}, |{s}| ", .{ fname, mv, fname });
-                            try blk.result.buf(g.a, try g.pathUpdate(fname, t.path, rhs));
-                            try blk.result.s(g.a, ")");
-                        } else {
-                            try blk.result.f(g.a, "{{ ..{s}, {s}: ", .{ mv, fname });
-                            try blk.result.buf(g.a, rhs);
-                            try blk.result.s(g.a, " }");
-                        }
-                    },
-                    .item => |id| {
-                        const x = g.eaches.items[id].item_name;
-                        g.eaches.items[id].used_over = true;
-                        g.markEnv();
-                        const bs = try g.bindings(&.{w.rhs}, x);
-                        try blk.lines.appendSlice(g.a, try g.prelude(bs, mv));
-                        const param = if (t.path.len > 0 or try g.usesName(w.rhs, x)) x else "_";
-                        try blk.result.f(g.a, "shp_over_{d}({s}, env, d, |{s}| ", .{ id, mv, param });
-                        try blk.result.buf(g.a, try g.pathUpdate(x, t.path, rhs));
-                        try blk.result.s(g.a, ")");
-                    },
-                    else => return g.fail(t.pos, "WRITE", "`{s}` is not a model field or an item: a handler writes those.", .{t.root}),
-                }
+                const direct = g.resolve(t.root) orelse return g.fail(t.pos, "WRITE", "`{s}` is not a model field or an item: a handler writes those.", .{t.root});
+                const p = try g.place(t.root, t.path) orelse return g.fail(t.pos, "WRITE", "`{s}` is not a model field or an item: a handler writes those.", .{t.root});
+                const is_alias = direct == .alias;
+                const exclude: ?[]const u8 = if (is_alias) null else t.root;
+                const rhs_uses = !is_alias and try g.usesName(w.rhs, t.root);
+                const bs = try g.bindings(&.{w.rhs}, exclude);
+                try blk.lines.appendSlice(g.a, try g.prelude(bs, mv));
+                blk.result = try g.writePlace(mv, p, try g.codeBuf(w.rhs), rhs_uses);
             },
             .model => |c| {
                 const bs = try g.bindings(&.{c}, null);
                 try blk.lines.appendSlice(g.a, try g.prelude(bs, mv));
-                blk.result = try g.codeBuf(c);
+                blk.result = try g.writePlace(mv, .{ .root = .model, .path = &.{} }, try g.codeBuf(c), false);
             },
             .drop => |t| {
-                const b = g.resolve(t.root) orelse return g.fail(t.pos, "DROP", "`drop({s})`: `{s}` is not an `{{#each}}` item.", .{ t.root, t.root });
-                if (b != .item) return g.fail(t.pos, "DROP", "`drop({s})`: `{s}` is not an `{{#each}}` item.", .{ t.root, t.root });
-                g.eaches.items[b.item].used_drop = true;
+                const p = try g.place(t.root, &.{});
+                if (p == null or p.?.root != .item or p.?.path.len != 0)
+                    return g.fail(t.pos, "DROP", "`drop({s})`: `{s}` is not an `{{#each}}` item.", .{ t.root, t.root });
+                const id = p.?.root.item;
+                g.eaches.items[id].used_drop = true;
                 g.markEnv();
-                try blk.result.f(g.a, "shp_drop_{d}({s}, env, d)", .{ b.item, mv });
+                try blk.result.f(g.a, "shp_drop_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
+            },
+            .select => {
+                const id = g.each_stack.items[g.each_stack.items.len - 1];
+                g.eaches.items[id].used_select = true;
+                g.markEnv();
+                try blk.result.f(g.a, "shp_select_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
+            },
+            .effect => |c| {
+                const bs = try g.bindings(&.{c}, null);
+                try blk.lines.appendSlice(g.a, try g.prelude(bs, mv));
+                g.uses_ctx = true;
+                blk.result = try g.codeBuf(c);
             },
             .if_ => |x| {
-                const cname = if (g.c_counter == 0) "c" else try g.print("shp_c{d}", .{g.c_counter});
+                const cname = if (g.c_counter == 0) "shp_c" else try g.print("shp_c{d}", .{g.c_counter});
                 g.c_counter += 1;
                 const bs = try g.bindings(&.{x.cond}, null);
                 var cb: Block = .{};
@@ -773,77 +1287,71 @@ pub const Gen = struct {
 
     const ModeInfo = struct { mode: u8, word: []const u8 };
 
-    fn written(g: *Gen, stmts: []const Stmt, out: *std.ArrayList(Target), all: *bool) E!void {
+    const Written = struct { places: std.ArrayList(Place) = .empty, all: bool = false, select: bool = false };
+
+    fn written(g: *Gen, stmts: []const Stmt, out: *Written) E!void {
         for (stmts) |st| switch (st) {
-            .write => |w| try out.append(g.a, w.target),
-            .model => all.* = true,
-            .drop => |t| try out.append(g.a, t),
+            .write => |w| if (try g.place(w.target.root, w.target.path)) |p| try out.places.append(g.a, p),
+            .model => out.all = true,
+            .drop => |t| if (try g.place(t.root, &.{})) |p| try out.places.append(g.a, p),
+            .select => out.select = true,
+            .effect => {},
             .if_ => |x| {
-                try g.written(x.then, out, all);
-                if (x.else_) |el| try g.written(el, out, all);
+                try g.written(x.then, out);
+                if (x.else_) |el| try g.written(el, out);
             },
         };
     }
 
-    fn inList(list: []const []const u8, s: []const u8) bool {
-        for (list) |x| if (std.mem.eql(u8, x, s)) return true;
-        return false;
-    }
-
     /// The write mode of a handler (5.6).
-    fn inferMode(g: *Gen, stmts: []const Stmt) E!ModeInfo {
-        var ts: std.ArrayList(Target) = .empty;
-        var all = false;
-        try g.written(stmts, &ts, &all);
+    fn inferMode(g: *Gen, stmts: []const Stmt, pos: u32) E!ModeInfo {
+        var w: Written = .{};
+        try g.written(stmts, &w);
+        if (w.select) {
+            if (stmts.len != 1) return g.fail(pos, "SELECT", "`select` is a handler of its own: it writes the selection, with mode 3.", .{});
+            return .{ .mode = 3, .word = "select" };
+        }
         if (g.each_stack.items.len > 0) {
-            const id = g.each_stack.items[g.each_stack.items.len - 1];
-            const info = g.eaches.items[id];
-            for (ts.items) |t| {
-                const b = g.resolve(t.root) orelse continue;
-                const same_root = switch (info.root) {
-                    .field => |fname| b == .field and std.mem.eql(u8, b.field, fname),
-                    .item => |j| b == .item and b.item == j,
-                };
-                if (same_root and t.path.len == info.path.len) {
-                    for (t.path, info.path) |p, q| {
-                        if (!std.mem.eql(u8, p, q)) break;
-                    } else return .{ .mode = 1, .word = "list" };
-                }
-            }
+            const info = g.eaches.items[g.each_stack.items[g.each_stack.items.len - 1]];
+            for (w.places.items) |p| if (p.eql(info.src)) return .{ .mode = 1, .word = "list" };
             return .{ .mode = 0, .word = "item" };
         }
-        if (all) return .{ .mode = 0, .word = "full" };
+        if (w.all) return .{ .mode = 0, .word = "full" };
         var quiet = true;
-        for (ts.items) |t| {
-            const b = g.resolve(t.root) orelse continue;
-            if (b != .field) continue;
-            if (inList(g.source_fields.items, b.field) or inList(g.key_fields.items, b.field)) quiet = false;
-        }
+        for (w.places.items) |p| switch (p.root) {
+            .field => |fname| if (inList(g.source_fields.items, fname) or inList(g.key_fields.items, fname)) {
+                quiet = false;
+            },
+            else => quiet = false,
+        };
         if (quiet) return .{ .mode = 2, .word = "quiet" };
         // Shape: every statement is `xs = xs.op(args)`, xs an each source.
         for (stmts) |st| {
             if (st != .write) return .{ .mode = 0, .word = "full" };
-            const w = st.write;
-            if (w.target.path.len != 0 or !inList(g.source_fields.items, w.target.root)) return .{ .mode = 0, .word = "full" };
-            const t = w.rhs.toks;
-            const buf = w.rhs.buf;
-            if (t.len < 5 or !isWord(buf, t[0], w.target.root) or t[1].kind != .dot or t[2].kind != .lower or t[3].kind != .lparen)
+            const wr = st.write;
+            if (wr.target.path.len != 0 or !inList(g.source_fields.items, wr.target.root)) return .{ .mode = 0, .word = "full" };
+            const t = wr.rhs.toks;
+            const buf = wr.rhs.buf;
+            if (t.len < 5 or !isWord(buf, t[0], wr.target.root) or t[1].kind != .dot or t[2].kind != .lower or t[3].kind != .lparen)
                 return .{ .mode = 0, .word = "full" };
             if (!inList(&shape_ops, buf[t[2].start..t[2].end])) return .{ .mode = 0, .word = "full" };
             if (lex.matching(t, 3) != t.len - 1) return .{ .mode = 0, .word = "full" };
             if (t.len > 5) {
-                const args = codeOf(buf, t[4 .. t.len - 1], w.rhs.mapped);
-                if (try g.usesName(args, w.target.root)) return .{ .mode = 0, .word = "full" };
+                const args = codeOf(buf, t[4 .. t.len - 1], wr.rhs.mapped);
+                if (try g.usesName(args, wr.target.root)) return .{ .mode = 0, .word = "full" };
             }
         }
         return .{ .mode = 4, .word = "shape" };
     }
 
     fn handler(g: *Gen, at: *const parse.Attr, event: []const u8) E![]const u8 {
+        const before = g.scope.items.len;
         try g.scope.append(g.a, .{ .name = "event", .kind = .event });
-        defer g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
+        try g.scope.append(g.a, .{ .name = "ctx", .kind = .ctx });
+        defer g.scope.shrinkRetainingCapacity(before);
         const stmts = try g.handlerStmts(at);
-        g.table = .acts;
+        const with = try g.needsCtx(stmts);
+        g.table = if (with) .acts_with else .acts;
         g.c_counter = 0;
         const blk = try g.renderStmts(stmts, "m");
         var mode: u8 = undefined;
@@ -851,7 +1359,7 @@ pub const Gen = struct {
         const directive = if (at.kind == .bind) try g.print("bind:{s} ({s})", .{ at.base, event }) else event;
         switch (at.mode) {
             .none => {
-                const mi = try g.inferMode(stmts);
+                const mi = try g.inferMode(stmts, at.value.expr.span.start);
                 mode = mi.mode;
                 what = try g.print("{s}, {s}", .{ directive, mi.word });
             },
@@ -864,7 +1372,13 @@ pub const Gen = struct {
                 what = try g.print("{s}|{s}", .{ directive, @tagName(at.mode) });
             },
         }
+        if (with) {
+            try g.addImport("import core.Ctx");
+            const idx = try g.addArm(&g.acts_with, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
+            return g.print("shp_on_with(\"{s}\", {d}, {d})", .{ event, mode, idx });
+        }
         const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
+        if (g.component) return g.print("shp_on(scope, props, \"{s}\", {d}, {d})", .{ event, mode, idx });
         return g.print("shp_on(\"{s}\", {d}, {d})", .{ event, mode, idx });
     }
 
@@ -891,11 +1405,11 @@ pub const Gen = struct {
                     const what = try g.print("bind:{s}", .{at.base});
                     if (std.mem.eql(u8, at.base, "value")) {
                         const h = try g.simpleHole(e.span.start, what, "shp_str", e);
-                        try out.append(g.a, try g.print("Hole(12, \"value\", shp_t({d}))", .{h}));
+                        try out.append(g.a, try g.print("Hole(12, \"value\", {s})", .{try g.tRef(h)}));
                         try out.append(g.a, try g.handler(at, "input"));
                     } else {
                         const h = try g.simpleHole(e.span.start, what, "shp_flag", e);
-                        try out.append(g.a, try g.print("Hole(13, \"checked\", shp_t({d}))", .{h}));
+                        try out.append(g.a, try g.print("Hole(13, \"checked\", {s})", .{try g.tRef(h)}));
                         try out.append(g.a, try g.handler(at, "change"));
                     }
                 },
@@ -905,7 +1419,7 @@ pub const Gen = struct {
                         else => return g.fail(at.name.start, "STYLE", "`style:{s}` needs an expression: `style:{s}={{e}}`.", .{ at.base, at.base }),
                     };
                     const h = try g.simpleHole(e.span.start, name, "shp_str", e);
-                    try out.append(g.a, try g.print("Hole(14, \"{s}\", shp_t({d}))", .{ at.base, h }));
+                    try out.append(g.a, try g.print("Hole(14, \"{s}\", {s})", .{ at.base, try g.tRef(h) }));
                 },
                 .class, .plain => {
                     const is_class = at.kind == .class or std.mem.eql(u8, name, "class");
@@ -928,7 +1442,7 @@ pub const Gen = struct {
                                 w = "shp_flag";
                             }
                             const h = try g.simpleHole(e.span.start, name, w, e);
-                            try out.append(g.a, try g.print("Hole({d}, \"{s}\", shp_t({d}))", .{ kind, name, h }));
+                            try out.append(g.a, try g.print("Hole({d}, \"{s}\", {s})", .{ kind, name, try g.tRef(h) }));
                         },
                         .mixed => |parts| {
                             var codes: std.ArrayList(Code) = .empty;
@@ -949,7 +1463,7 @@ pub const Gen = struct {
                                 if (p == .expr) break p.expr.span.start;
                             } else at.name.start;
                             const h = try g.textHole(loc, name, codes.items, r);
-                            try out.append(g.a, try g.print("Hole(11, \"{s}\", shp_t({d}))", .{ name, h }));
+                            try out.append(g.a, try g.print("Hole(11, \"{s}\", {s})", .{ name, try g.tRef(h) }));
                         },
                     }
                 },
@@ -1006,7 +1520,7 @@ pub const Gen = struct {
         }
         try r.s(g.a, "])");
         const h = try g.textHole(loc.?, what.items, codes.items, r);
-        return g.print("Hole(11, \"class\", shp_t({d}))", .{h});
+        return g.print("Hole(11, \"class\", {s})", .{try g.tRef(h)});
     }
 
     fn strLit(g: *Gen, s: []const u8) ![]const u8 {
@@ -1035,8 +1549,12 @@ pub const Gen = struct {
         defer g.scope.shrinkRetainingCapacity(saved);
         for (nodes) |*n| switch (n.*) {
             .element => |*el| {
-                const attrs = try g.lowerAttrs(el);
                 const tag = el.tag.text(g.src);
+                if (isComponentTag(tag)) {
+                    try out.append(g.a, try g.lowerComponent(el));
+                    continue;
+                }
+                const attrs = try g.lowerAttrs(el);
                 const kids = try g.lower(el.kids, pre or std.mem.eql(u8, tag, "pre") or std.mem.eql(u8, tag, "textarea"));
                 try out.append(g.a, .{ .el = .{ .tag = tag, .attrs = attrs, .kids = kids } });
             },
@@ -1087,74 +1605,112 @@ pub const Gen = struct {
                     try out.append(g.a, .{ .switch_ = .{ .hole = h, .branches = try branches.toOwnedSlice(g.a) } });
                 }
             },
-            .each => |*ea| {
-                const id = try g.pushEach(ea);
-                const info = &g.eaches.items[id];
-                // Fingerprint of the outer fields.
-                var fp: ?u32 = null;
-                if (info.outer.items.len > 0) {
-                    var r: Buf = .{};
-                    const o = info.outer.items;
-                    if (o.len == 1 and std.mem.eql(u8, g.fieldType(o[0]) orelse "", "Str")) {
-                        try r.f(g.a, "m.{s}", .{o[0]});
-                    } else if (o.len == 1) {
-                        try r.f(g.a, "Str.inspect(m.{s})", .{o[0]});
-                    } else {
-                        try r.s(g.a, "Str.inspect((");
-                        for (o, 0..) |fname, i| try r.f(g.a, "{s}m.{s}", .{ if (i > 0) ", " else "", fname });
-                        try r.s(g.a, "))");
-                    }
-                    const what = try g.print("{{#each}} outer fields: {s}", .{try std.mem.join(g.a, ", ", o)});
-                    g.table = .texts;
-                    fp = try g.addArm(&g.texts, true, ea.open, what, &.{}, r);
-                }
-                // Keys hole.
-                g.table = .keys;
-                const list = try g.listExpr(id, "m");
-                const kc = g.exprCode(ea.key.?);
-                try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
-                const kb = try g.bindings(&.{kc}, info.item_name);
-                g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
-                const klines = try g.prelude(kb, "m");
-                var kr: Buf = .{};
-                try kr.f(g.a, "{s}.map(|{s}| ", .{ list, info.item_name });
-                try kr.buf(g.a, try g.wrapped("shp_str", kc));
-                try kr.s(g.a, ")");
-                const tag_text = g.src[ea.open..ea.tag_end];
-                const keys = try g.addArm(&g.keys, false, ea.open, tag_text, klines, kr);
-                // Item.
-                try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
-                try g.each_stack.append(g.a, id);
-                const body = try g.lower(ea.body, pre);
-                _ = g.each_stack.pop();
-                g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
-                const kid = try g.a.create(VNode);
-                kid.* = try g.single(body, ea.open, "an `{#each}` item");
-                try out.append(g.a, .{ .each = .{ .keys = keys, .fp = fp, .kid = kid } });
-                if (ea.else_) |el| {
-                    g.table = .texts;
-                    var r: Buf = .{};
-                    g.used_flag = true;
-                    try r.f(g.a, "shp_flag({s}.is_empty())", .{try g.listExpr(id, "m")});
-                    const h = try g.addArm(&g.texts, true, ea.open, "{#each} {:else}", &.{}, r);
-                    for (try g.lower(el, pre)) |e2| {
-                        const p = try g.a.create(VNode);
-                        p.* = e2;
-                        try out.append(g.a, .{ .show = .{ .hole = h, .kid = p } });
-                    }
-                }
-            },
+            .each => |*ea| try g.lowerEach(&out, ea, pre),
             .key => |kb| {
                 const h = try g.simpleHole(kb.e.span.start, "{#key}", "shp_str", kb.e);
+                if (kb.as_) |as_| try g.scope.append(g.a, .{ .name = as_.text(g.src), .kind = .{ .const_ = .{ .code = g.exprCode(kb.e), .scope_len = g.scope.items.len, .each_from = null } } });
                 const kid = try g.a.create(VNode);
                 kid.* = try g.single(try g.lower(kb.body, pre), kb.open, "a `{#key}` block");
+                if (kb.as_ != null) g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
                 try out.append(g.a, .{ .key = .{ .hole = h, .kid = kid } });
             },
             .const_ => |c| {
-                try g.scope.append(g.a, .{ .name = c.name.text(g.src), .kind = .{ .const_ = .{ .code = g.exprCode(c.e), .scope_len = g.scope.items.len } } });
+                try g.scope.append(g.a, .{ .name = c.name.text(g.src), .kind = .{ .const_ = .{ .code = g.exprCode(c.e), .scope_len = g.scope.items.len, .each_from = g.each_stack.items.len } } });
+            },
+            .snippet => {},
+            .render => |r| switch (try g.renderKind(r)) {
+                .snippet => |sn| {
+                    const len0 = try g.pushSnippet(sn.snip, sn.args, r.e.span.start);
+                    try out.appendSlice(g.a, try g.lower(sn.snip.body, pre));
+                    g.popSnippet(len0);
+                },
+                .raw => |rw| {
+                    var b: Buf = .{};
+                    if (rw.at) |p| {
+                        try g.addImport("import core.Lift");
+                        try g.addImport("import core.Lens");
+                        var path: std.ArrayList(u8) = .empty;
+                        try path.appendSlice(g.a, p.root.field);
+                        for (p.path) |seg| try path.print(g.a, ".{s}", .{seg});
+                        try b.f(g.a, "Lift.focus(Lens.new(|m| m.{s}, |m, shp_g| ", .{path.items});
+                        var full: std.ArrayList([]const u8) = .empty;
+                        try full.append(g.a, p.root.field);
+                        try full.appendSlice(g.a, p.path);
+                        try b.buf(g.a, try g.pathUpdate("m", full.items, try Buf.of(g.a, try g.print("shp_g(m.{s})", .{path.items}))));
+                        try b.s(g.a, "), ");
+                        try b.buf(g.a, try g.codeBuf(rw.code));
+                        try b.s(g.a, ")");
+                    } else try b.buf(g.a, try g.codeBuf(rw.code));
+                    try out.append(g.a, .{ .raw = b });
+                },
             },
         };
         return out.toOwnedSlice(g.a);
+    }
+
+    fn lowerEach(g: *Gen, out: *std.ArrayList(VNode), ea: *const parse.Each, pre: bool) E!void {
+        const id = try g.pushEach(ea);
+        const info = &g.eaches.items[id];
+        var by: @FieldType(@FieldType(VNode, "each"), "by") = null;
+        if (info.sel) |sel| {
+            // `each_sel`: the selected key hole; the items may not read outer fields.
+            if (info.outer.items.len > 0)
+                return g.fail(info.outer_pos.items[0], "SELECT", "An item of an `{{#each ... select=}}` reads `{s}`, a field outside the item: the host refreshes only the old and the new selected item. Without `select=`, the items refresh when `{s}` changes.", .{ info.outer.items[0], info.outer.items[0] });
+            g.table = .texts;
+            const r = try Buf.of(g.a, try g.readPlace(sel, "m"));
+            const what = try g.print("{{#each}} select: {s}", .{ea.select.?.span.text(g.src)});
+            by = .{ .kind = 0, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
+        } else if (info.outer.items.len > 0) {
+            // Fingerprint of the outer fields.
+            g.table = .texts;
+            var r: Buf = .{};
+            const o = info.outer.items;
+            const base = try g.rootGet("m");
+            if (o.len == 1 and std.mem.eql(u8, g.fieldType(o[0]) orelse "", "Str")) {
+                try r.f(g.a, "{s}.{s}", .{ base, o[0] });
+            } else if (o.len == 1) {
+                try r.f(g.a, "Str.inspect({s}.{s})", .{ base, o[0] });
+            } else {
+                try r.s(g.a, "Str.inspect((");
+                for (o, 0..) |fname, i| try r.f(g.a, "{s}{s}.{s}", .{ if (i > 0) ", " else "", base, fname });
+                try r.s(g.a, "))");
+            }
+            const what = try g.print("{{#each}} outer fields: {s}", .{try std.mem.join(g.a, ", ", o)});
+            by = .{ .kind = 1, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
+        }
+        // Keys hole.
+        g.table = .keys;
+        const list = try g.listExpr(id, "m");
+        const kc = g.exprCode(ea.key.?);
+        try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
+        const kb = try g.bindings(&.{kc}, info.item_name);
+        g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
+        const klines = try g.prelude(kb, "m");
+        var kr: Buf = .{};
+        try kr.f(g.a, "{s}.map(|{s}| ", .{ list, info.item_name });
+        try kr.buf(g.a, try g.wrapped("shp_str", kc));
+        try kr.s(g.a, ")");
+        const tag_text = g.src[ea.open..ea.tag_end];
+        const keys = try g.addArm(&g.keys, false, ea.open, tag_text, klines, kr);
+        // Item.
+        const before = try g.pushItemScope(id);
+        const body = try g.lower(ea.body, pre);
+        g.popItemScope(before);
+        const kid = try g.a.create(VNode);
+        kid.* = try g.single(body, ea.open, "an `{#each}` item");
+        try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = kid } });
+        if (ea.else_) |el| {
+            g.table = .texts;
+            var r: Buf = .{};
+            g.used_flag = true;
+            try r.f(g.a, "shp_flag({s}.is_empty())", .{try g.listExpr(id, "m")});
+            const h = try g.addArm(&g.texts, true, ea.open, "{#each} {:else}", &.{}, r);
+            for (try g.lower(el, pre)) |e2| {
+                const p = try g.a.create(VNode);
+                p.* = e2;
+                try out.append(g.a, .{ .show = .{ .hole = h, .kid = p } });
+            }
+        }
     }
 
     fn single(g: *Gen, nodes: []VNode, pos: u32, what: []const u8) E!VNode {
@@ -1165,19 +1721,12 @@ pub const Gen = struct {
 
     /// The list of each `id` read from `mv`: `m.todos`, `shp_item_0(m, env, d).tags`.
     fn listExpr(g: *Gen, id: u32, mv: []const u8) ![]const u8 {
-        const info = g.eaches.items[id];
-        var o: std.ArrayList(u8) = .empty;
-        switch (info.root) {
-            .field => |fname| try o.print(g.a, "{s}.{s}", .{ mv, fname }),
-            .item => |j| try o.appendSlice(g.a, try g.itemCall(j, mv)),
-        }
-        for (info.path) |p| try o.print(g.a, ".{s}", .{p});
-        return o.items;
+        return g.readPlace(g.eaches.items[id].src, mv);
     }
 
     // ---- P8: emit ----
 
-    fn emitTree(g: *Gen, o: *Buf, n: VNode) error{OutOfMemory}!void {
+    fn emitTree(g: *Gen, o: *Buf, n: VNode) E!void {
         if (isFlat(n)) return g.flat(o, n);
         switch (n) {
             .el => |el| {
@@ -1192,13 +1741,13 @@ pub const Gen = struct {
                 }
                 try o.s(g.a, "\t],\n)");
             },
-            .show => |s| try g.call(o, "Show", &.{try g.print("shp_t({d})", .{s.hole})}, s.kid.*),
-            .each => |e| if (e.fp) |fp|
-                try g.call(o, "EachBy", &.{ "1", try g.print("shp_k({d})", .{e.keys}), try g.print("shp_t({d})", .{fp}) }, e.kid.*)
+            .show => |s| try g.call(o, "Show", &.{try g.tRef(s.hole)}, s.kid.*),
+            .each => |e| if (e.by) |by|
+                try g.call(o, "EachBy", &.{ try g.print("{d}", .{by.kind}), try g.kRef(e.keys), try g.tRef(by.hole) }, e.kid.*)
             else
-                try g.call(o, "Each", &.{try g.print("shp_k({d})", .{e.keys})}, e.kid.*),
+                try g.call(o, "Each", &.{try g.kRef(e.keys)}, e.kid.*),
             .key => |k| {
-                try o.f(g.a, "Switch(\n\tshp_t({d}),\n\t|_|\n", .{k.hole});
+                try o.f(g.a, "Switch(\n\t{s},\n\t|_|\n", .{try g.tRef(k.hole)});
                 var kb: Buf = .{};
                 try g.emitTree(&kb, k.kid.*);
                 try kb.s(g.a, ",");
@@ -1206,7 +1755,7 @@ pub const Gen = struct {
                 try o.s(g.a, ")");
             },
             .switch_ => |sw| {
-                try o.f(g.a, "Switch(\n\tshp_t({d}),\n\t|shp_key|\n", .{sw.hole});
+                try o.f(g.a, "Switch(\n\t{s},\n\t|shp_key|\n", .{try g.tRef(sw.hole)});
                 for (sw.branches, 0..) |br, i| {
                     if (i == 0) try o.s(g.a, "\t\tif shp_key == \"0\" {\n") else if (i + 1 < sw.branches.len) try o.f(g.a, "\t\t}} else if shp_key == \"{d}\" {{\n", .{i}) else try o.s(g.a, "\t\t} else {\n");
                     var kb: Buf = .{};
@@ -1215,30 +1764,29 @@ pub const Gen = struct {
                 }
                 try o.s(g.a, "\t\t},\n)");
             },
-            .text, .text_of => unreachable,
+            .text, .text_of, .raw => unreachable,
         }
     }
 
-    fn call(g: *Gen, o: *Buf, name: []const u8, args: []const []const u8, kid: VNode) error{OutOfMemory}!void {
+    fn call(g: *Gen, o: *Buf, name: []const u8, args: []const []const u8, kid: VNode) E!void {
         try o.f(g.a, "{s}(\n", .{name});
         for (args) |x| try o.f(g.a, "\t{s},\n", .{x});
         var kb: Buf = .{};
         try g.emitTree(&kb, kid);
         try kb.s(g.a, ",");
-        try g.indented2(o, kb);
+        try g.indentedN(o, kb, 1);
         try o.s(g.a, ")");
     }
 
-    fn indented2(g: *Gen, o: *Buf, b: Buf) !void {
-        return g.indentedN(o, b, 1);
-    }
-
+    /// Append `b` with `n` more tabs on each non-empty line (keeping its runs), then a newline.
     fn indentedN(g: *Gen, o: *Buf, b: Buf, n: usize) !void {
         const t = b.text.items;
         var p: usize = 0;
         while (true) {
             const nl = std.mem.indexOfScalarPos(u8, t, p, '\n') orelse t.len;
             if (nl > p) try o.text.appendNTimes(g.a, '\t', n);
+            const base: u32 = @intCast(o.text.items.len);
+            for (b.runs.items) |r| if (r.at >= p and r.at < nl) try o.runs.append(g.a, .{ .at = base + (r.at - @as(u32, @intCast(p))), .src = r.src, .len = r.len });
             try o.s(g.a, t[p..nl]);
             try o.s(g.a, "\n");
             if (nl >= t.len) break;
@@ -1253,7 +1801,7 @@ pub const Gen = struct {
         }
     }
 
-    fn flat(g: *Gen, o: *Buf, n: VNode) error{OutOfMemory}!void {
+    fn flat(g: *Gen, o: *Buf, n: VNode) E!void {
         switch (n) {
             .el => |el| {
                 try o.f(g.a, "View.el(\"{s}\", [", .{el.tag});
@@ -1266,22 +1814,23 @@ pub const Gen = struct {
                 try o.s(g.a, "])");
             },
             .text => |t| try o.s(g.a, t),
-            .text_of => |h| try o.f(g.a, "TextOf(shp_t({d}))", .{h}),
+            .text_of => |h| try o.f(g.a, "TextOf({s})", .{try g.tRef(h)}),
             .show => |s| {
-                try o.f(g.a, "Show(shp_t({d}), ", .{s.hole});
+                try o.f(g.a, "Show({s}, ", .{try g.tRef(s.hole)});
                 try g.flat(o, s.kid.*);
                 try o.s(g.a, ")");
             },
             .each => |e| {
-                if (e.fp) |fp| try o.f(g.a, "EachBy(1, shp_k({d}), shp_t({d}), ", .{ e.keys, fp }) else try o.f(g.a, "Each(shp_k({d}), ", .{e.keys});
+                if (e.by) |by| try o.f(g.a, "EachBy({d}, {s}, {s}, ", .{ by.kind, try g.kRef(e.keys), try g.tRef(by.hole) }) else try o.f(g.a, "Each({s}, ", .{try g.kRef(e.keys)});
                 try g.flat(o, e.kid.*);
                 try o.s(g.a, ")");
             },
             .key => |k| {
-                try o.f(g.a, "Switch(shp_t({d}), |_| ", .{k.hole});
+                try o.f(g.a, "Switch({s}, |_| ", .{try g.tRef(k.hole)});
                 try g.flat(o, k.kid.*);
                 try o.s(g.a, ")");
             },
+            .raw => |b| try o.buf(g.a, b),
             .switch_ => unreachable,
         }
     }
@@ -1312,8 +1861,26 @@ pub const Gen = struct {
         try o.lines(g.a, indent, b);
     }
 
+    /// The parameters of a match function: `shp_i, m, env, d` (with `_` for unused ones).
+    fn params(g: *Gen, t: Table) ![]const u8 {
+        const k = @intFromEnum(t);
+        const env = if (g.uses_env[k]) "env, d" else "_env, _d";
+        if (!g.component) return g.print("shp_i, m, {s}", .{env});
+        return g.print("shp_i, {s}, {s}, m, {s}", .{ if (g.uses_scope[k]) "scope" else "_scope", if (g.uses_props[k]) "props" else "_props", env });
+    }
+
+    fn table_(g: *Gen, o: *Out, name: []const u8, sig: ?[]const u8, ps: []const u8, arms: []const Arm, what: []const u8) !void {
+        if (sig) |s| try o.ln(g.a, 0, try g.print("{s} : {s}", .{ name, s }));
+        try o.ln(g.a, 0, try g.print("{s} = |{s}|", .{ name, ps }));
+        try o.ln(g.a, 1, "match shp_i {");
+        try g.emitArms(o, arms);
+        try o.ln(g.a, 2, try g.print("_ => crash \"shpc: no {s} ${{shp_i.to_str()}} in {s}\"", .{ what, g.opts.file }));
+        try o.ln(g.a, 1, "}");
+    }
+
     pub fn emit(g: *Gen, root: VNode, scripts: []const parse.Script, infos: []const parse.ScriptInfo) !Output {
         const a = g.a;
+        g.table = .none;
         var o: Out = .{};
         const hash = std.hash.Wyhash.hash(0, g.src);
         try o.ln(a, 0, try g.print("## Generated by shpc from {s}. Do not edit: edit {s}.", .{ g.opts.file, g.opts.file }));
@@ -1323,6 +1890,7 @@ pub const Gen = struct {
         for (infos) |inf| for (inf.imports) |im| {
             if (!inList(imports.items, im)) try imports.append(a, im);
         };
+        for (g.imports.items) |im| if (!inList(imports.items, im)) try imports.append(a, im);
         for (imports.items) |im| try o.ln(a, 0, im);
         var private: ?usize = null;
         var module: ?usize = null;
@@ -1350,7 +1918,9 @@ pub const Gen = struct {
             if (inf.copy.end > inf.copy.start) try g.emitCopy(&o, inf.copy, 1);
             try o.ln(a, 0, "");
         }
-        try o.ln(a, 1, try g.print("view : View({s})", .{g.model}));
+        if (g.component) {
+            try o.ln(a, 1, "## The component on a part of a root model: `scope` reads and writes the part (`get`, `over`), `step` is the env entries above it, `modes` masks the write modes; `props` holds a function for each prop.");
+        } else try o.ln(a, 1, try g.print("view : View({s})", .{g.model}));
         try o.ln(a, 1, "view = shp_view");
         try o.ln(a, 0, "}");
 
@@ -1377,42 +1947,74 @@ pub const Gen = struct {
             }
         }
 
-        // Each accessors. Mark dependencies (a nested accessor uses the outer one).
+        // Each accessors. The selection helpers use the item accessor; a
+        // nested accessor uses the outer one.
+        for (g.eaches.items) |*info| {
+            if (info.used_sel or info.used_select) info.used_item = true;
+        }
         var k: usize = g.eaches.items.len;
         while (k > 0) {
             k -= 1;
             const info = g.eaches.items[k];
-            if (info.root == .item and (info.used_item or info.used_over or info.used_drop)) {
-                const j = info.root.item;
+            if (info.src.root == .item and (info.used_item or info.used_over or info.used_drop)) {
+                const j = info.src.root.item;
                 if (info.used_item) g.eaches.items[j].used_item = true;
                 if (info.used_over or info.used_drop) g.eaches.items[j].used_over = true;
             }
+            if (info.used_select) if (info.sel) |sel| if (sel.root == .item) {
+                g.eaches.items[sel.root.item].used_over = true;
+            };
         }
+        const sa = if (g.component) "scope, " else "";
         for (g.eaches.items, 0..) |info, id| {
             if (!(info.used_item or info.used_over or info.used_drop)) continue;
             const loc = try g.locStr(info.node.open);
             const crash_ = try g.print("crash \"shpc: stale each index ({s})\"", .{loc});
-            const idx = if (info.depth == 0) "env.get(d) ?? 0" else try g.print("env.get(d + {d}) ?? 0", .{info.depth});
+            const idx = try g.envIdx(info.depth);
             try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("# ---- {s}, {s}, depth {d} ----", .{ g.src[info.node.open..info.node.tag_end], loc, info.depth }));
             var sep = false;
             if (info.used_item) {
-                if (info.item_type) |t| try o.ln(a, 0, try g.print("shp_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, t }));
-                try o.ln(a, 0, try g.print("shp_item_{d} = |m, env, d| {s}.get({s}) ?? {s}", .{ id, try g.listExpr(@intCast(id), "m"), idx, crash_ }));
+                if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("shp_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
+                try o.ln(a, 0, try g.print("shp_item_{d} = |{s}m, env, d| {s}.get({s}) ?? {s}", .{ id, sa, try g.listExpr(@intCast(id), "m"), idx, crash_ }));
                 sep = true;
             }
             if (info.used_over) {
                 if (sep) try o.ln(a, 0, "");
-                if (info.item_type) |t| try o.ln(a, 0, try g.print("shp_over_{d} : {s}, List(U64), U64, ({s} -> {s}) -> {s}", .{ id, g.model, t, t, g.model }));
-                const upd = try g.print(".update({s}, f) ?? {s}", .{ idx, crash_ });
-                try o.ln(a, 0, try g.print("shp_over_{d} = |m, env, d, f| {s}", .{ id, try g.listWrite(info, upd) }));
+                if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("shp_over_{d} : {s}, List(U64), U64, ({s} -> {s}) -> {s}", .{ id, g.model, info.item_type.?, info.item_type.?, g.model }));
+                const upd = try g.print(".update({s}, shp_f) ?? {s}", .{ idx, crash_ });
+                try o.ln(a, 0, try g.print("shp_over_{d} = |{s}m, env, d, shp_f| {s}", .{ id, sa, try g.listWrite(info, upd) }));
                 sep = true;
             }
             if (info.used_drop) {
                 if (sep) try o.ln(a, 0, "");
-                try o.ln(a, 0, try g.print("shp_drop_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
+                if (!g.component) try o.ln(a, 0, try g.print("shp_drop_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
                 const upd = try g.print(".drop_at({s})", .{idx});
-                try o.ln(a, 0, try g.print("shp_drop_{d} = |m, env, d| {s}", .{ id, try g.listWrite(info, upd) }));
+                try o.ln(a, 0, try g.print("shp_drop_{d} = |{s}m, env, d| {s}", .{ id, sa, try g.listWrite(info, upd) }));
+                sep = true;
+            }
+            if (info.used_sel or info.used_select) {
+                const kc = g.exprCode(info.node.key.?);
+                const sel = info.sel.?;
+                if (info.used_sel) {
+                    if (sep) try o.ln(a, 0, "");
+                    if (!g.component) try o.ln(a, 0, try g.print("shp_sel_{d} : {s}, List(U64), U64 -> Bool", .{ id, g.model }));
+                    try o.ln(a, 0, try g.print("shp_sel_{d} = |{s}m, env, d| {{", .{ id, sa }));
+                    try o.ln(a, 1, try g.print("{s} = shp_item_{d}({s}m, env, d)", .{ info.item_name, id, sa }));
+                    var b = try g.wrapped("shp_str", kc);
+                    try b.f(a, " == {s}", .{try g.readPlace(sel, "m")});
+                    try o.lines(a, 1, b);
+                    try o.ln(a, 0, "}");
+                    sep = true;
+                }
+                if (info.used_select) {
+                    if (sep) try o.ln(a, 0, "");
+                    if (!g.component) try o.ln(a, 0, try g.print("shp_select_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
+                    try o.ln(a, 0, try g.print("shp_select_{d} = |{s}m, env, d| {{", .{ id, sa }));
+                    try o.ln(a, 1, try g.print("{s} = shp_item_{d}({s}m, env, d)", .{ info.item_name, id, sa }));
+                    try o.lines(a, 1, try g.writePlace("m", sel, try g.wrapped("shp_str", kc), false));
+                    try o.ln(a, 0, "}");
+                }
             }
         }
 
@@ -1421,65 +2023,91 @@ pub const Gen = struct {
             try o.ln(a, 0, "# ---- root field writes that read the old value ----");
             for (g.over_fields.items, 0..) |fname, i| {
                 if (i > 0) try o.ln(a, 0, "");
-                if (g.fieldType(fname)) |t| try o.ln(a, 0, try g.print("shp_over_{s} : {s}, ({s} -> {s}) -> {s}", .{ fname, g.model, t, t, g.model }));
-                try o.ln(a, 0, try g.print("shp_over_{s} = |m, f| {{ ..m, {s}: f(m.{s}) }}", .{ fname, fname, fname }));
+                if (g.component) {
+                    try o.ln(a, 0, try g.print("shp_over_{s} = |scope, m, env, d, shp_f| (scope.over)(m, env, d, |shp_s| {{ ..shp_s, {s}: shp_f(shp_s.{s}) }})", .{ fname, fname, fname }));
+                } else {
+                    if (g.fieldType(fname)) |t| try o.ln(a, 0, try g.print("shp_over_{s} : {s}, ({s} -> {s}) -> {s}", .{ fname, g.model, t, t, g.model }));
+                    try o.ln(a, 0, try g.print("shp_over_{s} = |m, shp_f| {{ ..m, {s}: shp_f(m.{s}) }}", .{ fname, fname, fname }));
+                }
             }
         }
 
-        const env_t = if (g.uses_env[0]) "env, d" else "_env, _d";
-        const env_k = if (g.uses_env[1]) "env, d" else "_env, _d";
-        const env_a = if (g.uses_env[2]) "env, d" else "_env, _d";
+        if (g.helpers.items.len > 0) {
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, "# ---- components ----");
+            for (g.helpers.items, 0..) |h, i| {
+                if (i > 0) try o.ln(a, 0, "");
+                try o.ln(a, 0, h.comment);
+                try o.lines(a, 0, h.text);
+            }
+        }
+
+        const sig_t: ?[]const u8 = if (g.component) null else try g.print("U64, {s}, List(U64), U64 -> Str", .{g.model});
+        const sig_k: ?[]const u8 = if (g.component) null else try g.print("U64, {s}, List(U64), U64 -> List(Str)", .{g.model});
         if (g.texts.items.len > 0 or g.keys.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- holes ----");
         }
-        if (g.texts.items.len > 0) {
-            try o.ln(a, 0, try g.print("shp_texts : U64, {s}, List(U64), U64 -> Str", .{g.model}));
-            try o.ln(a, 0, try g.print("shp_texts = |i, m, {s}|", .{env_t}));
-            try o.ln(a, 1, "match i {");
-            try g.emitArms(&o, g.texts.items);
-            try o.ln(a, 2, try g.print("_ => crash \"shpc: no text hole ${{i.to_str()}} in {s}\"", .{g.opts.file}));
-            try o.ln(a, 1, "}");
-        }
+        if (g.texts.items.len > 0) try g.table_(&o, "shp_texts", sig_t, try g.params(.texts), g.texts.items, "text hole");
         if (g.keys.items.len > 0) {
             if (g.texts.items.len > 0) try o.ln(a, 0, "");
-            try o.ln(a, 0, try g.print("shp_keys : U64, {s}, List(U64), U64 -> List(Str)", .{g.model}));
-            try o.ln(a, 0, try g.print("shp_keys = |i, m, {s}|", .{env_k}));
-            try o.ln(a, 1, "match i {");
-            try g.emitArms(&o, g.keys.items);
-            try o.ln(a, 2, try g.print("_ => crash \"shpc: no keys hole ${{i.to_str()}} in {s}\"", .{g.opts.file}));
-            try o.ln(a, 1, "}");
+            try g.table_(&o, "shp_keys", sig_k, try g.params(.keys), g.keys.items, "keys hole");
         }
         if (g.acts.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- handlers ----");
-            try o.ln(a, 0, try g.print("shp_acts : U64, {s}, List(U64), U64, Str -> {s}", .{ g.model, g.model }));
-            try o.ln(a, 0, try g.print("shp_acts = |i, m, {s}, {s}|", .{ env_a, if (g.uses_ev) "ev" else "_ev" }));
-            try o.ln(a, 1, "match i {");
-            try g.emitArms(&o, g.acts.items);
-            try o.ln(a, 2, try g.print("_ => crash \"shpc: no handler ${{i.to_str()}} in {s}\"", .{g.opts.file}));
-            try o.ln(a, 1, "}");
+            const sig: ?[]const u8 = if (g.component) null else try g.print("U64, {s}, List(U64), U64, Str -> {s}", .{ g.model, g.model });
+            const ps = try g.print("{s}, {s}", .{ try g.params(.acts), if (g.uses_ev[@intFromEnum(Table.acts)]) "ev" else "_ev" });
+            try g.table_(&o, "shp_acts", sig, ps, g.acts.items, "handler");
+        }
+        if (g.acts_with.items.len > 0) {
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, "# ---- handlers with a Ctx ----");
+            const sig = try g.print("U64, {s}, List(U64), U64, Str, Ctx({s}) => {s}", .{ g.model, g.model, g.model });
+            const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@intFromEnum(Table.acts_with)]) "ev" else "_ev", if (g.uses_ctx) "ctx" else "_ctx" });
+            try g.table_(&o, "shp_acts_with!", sig, ps, g.acts_with.items, "handler");
         }
 
         try o.ln(a, 0, "");
         try o.ln(a, 0, "# ---- tree ----");
-        if (g.texts.items.len > 0) {
-            try o.ln(a, 0, try g.print("shp_t : U64 -> ({s}, List(U64), U64 -> Str)", .{g.model}));
-            try o.ln(a, 0, "shp_t = |i| |m, env, d| shp_texts(i, m, env, d)");
-            try o.ln(a, 0, "");
+        if (g.component) {
+            if (g.texts.items.len > 0) {
+                try o.ln(a, 0, "shp_t = |scope, props, shp_i| |m, env, d| shp_texts(shp_i, scope, props, m, env, d)");
+                try o.ln(a, 0, "");
+            }
+            if (g.keys.items.len > 0) {
+                try o.ln(a, 0, "shp_k = |scope, props, shp_i| |m, env, d| shp_keys(shp_i, scope, props, m, env, d)");
+                try o.ln(a, 0, "");
+            }
+            if (g.acts.items.len > 0) {
+                try o.ln(a, 0, "shp_on = |scope, props, shp_event, shp_mode, shp_i| On(shp_event, U8.bitwise_and(shp_mode, scope.modes), Pure(|m, env, d, ev| shp_acts(shp_i, scope, props, m, env, d, ev)))");
+                try o.ln(a, 0, "");
+            }
+            try o.ln(a, 0, "shp_view = |scope, props|");
+        } else {
+            if (g.texts.items.len > 0) {
+                try o.ln(a, 0, try g.print("shp_t : U64 -> ({s}, List(U64), U64 -> Str)", .{g.model}));
+                try o.ln(a, 0, "shp_t = |shp_i| |m, env, d| shp_texts(shp_i, m, env, d)");
+                try o.ln(a, 0, "");
+            }
+            if (g.keys.items.len > 0) {
+                try o.ln(a, 0, try g.print("shp_k : U64 -> ({s}, List(U64), U64 -> List(Str))", .{g.model}));
+                try o.ln(a, 0, "shp_k = |shp_i| |m, env, d| shp_keys(shp_i, m, env, d)");
+                try o.ln(a, 0, "");
+            }
+            if (g.acts.items.len > 0) {
+                try o.ln(a, 0, try g.print("shp_on : Str, U8, U64 -> Attr({s})", .{g.model}));
+                try o.ln(a, 0, "shp_on = |shp_event, shp_mode, shp_i| On(shp_event, shp_mode, Pure(|m, env, d, ev| shp_acts(shp_i, m, env, d, ev)))");
+                try o.ln(a, 0, "");
+            }
+            if (g.acts_with.items.len > 0) {
+                try o.ln(a, 0, try g.print("shp_on_with : Str, U8, U64 -> Attr({s})", .{g.model}));
+                try o.ln(a, 0, "shp_on_with = |shp_event, shp_mode, shp_i| On(shp_event, shp_mode, With(|m, env, d, ev, ctx| shp_acts_with!(shp_i, m, env, d, ev, ctx)))");
+                try o.ln(a, 0, "");
+            }
+            try o.ln(a, 0, try g.print("shp_view : View({s})", .{g.model}));
+            try o.ln(a, 0, "shp_view =");
         }
-        if (g.keys.items.len > 0) {
-            try o.ln(a, 0, try g.print("shp_k : U64 -> ({s}, List(U64), U64 -> List(Str))", .{g.model}));
-            try o.ln(a, 0, "shp_k = |i| |m, env, d| shp_keys(i, m, env, d)");
-            try o.ln(a, 0, "");
-        }
-        if (g.acts.items.len > 0) {
-            try o.ln(a, 0, try g.print("shp_on : Str, U8, U64 -> Attr({s})", .{g.model}));
-            try o.ln(a, 0, "shp_on = |event, mode, i| On(event, mode, Pure(|m, env, d, ev| shp_acts(i, m, env, d, ev)))");
-            try o.ln(a, 0, "");
-        }
-        try o.ln(a, 0, try g.print("shp_view : View({s})", .{g.model}));
-        try o.ln(a, 0, "shp_view =");
         var tb: Buf = .{};
         try g.emitTree(&tb, root);
         try o.lines(a, 1, tb);
@@ -1496,39 +2124,44 @@ pub const Gen = struct {
 
     /// The model with the list of `info` changed by `op` (`.update(...)`).
     fn listWrite(g: *Gen, info: EachInfo, op: []const u8) ![]const u8 {
-        switch (info.root) {
+        const sa = if (g.component) "scope, " else "";
+        switch (info.src.root) {
             .field => |fname| {
-                // { ..m, f: { ..m.f, a: m.f.a<op> } }
-                var cur = try g.print("m.{s}", .{fname});
+                // { ..m, f: { ..m.f, a: m.f.a<op> } }, through the scope in a component.
+                const base = if (g.component) "shp_s" else "m";
+                var cur = try g.print("{s}.{s}", .{ base, fname });
                 var pre: std.ArrayList(u8) = .empty;
                 var post: std.ArrayList(u8) = .empty;
-                try pre.print(g.a, "{{ ..m, {s}: ", .{fname});
+                try pre.print(g.a, "{{ ..{s}, {s}: ", .{ base, fname });
                 try post.appendSlice(g.a, " }");
-                for (info.path) |p| {
+                for (info.src.path) |p| {
                     try pre.print(g.a, "{{ ..{s}, {s}: ", .{ cur, p });
                     try post.appendSlice(g.a, " }");
                     cur = try g.print("{s}.{s}", .{ cur, p });
                 }
-                return g.print("{s}{s}{s}{s}", .{ pre.items, cur, op, post.items });
+                const body = try g.print("{s}{s}{s}{s}", .{ pre.items, cur, op, post.items });
+                if (g.component) return g.print("(scope.over)(m, env, d, |shp_s| {s})", .{body});
+                return body;
             },
             .item => |j| {
                 var cur: []const u8 = "shp_x";
                 var pre: std.ArrayList(u8) = .empty;
                 var post: std.ArrayList(u8) = .empty;
-                for (info.path) |p| {
+                for (info.src.path) |p| {
                     try pre.print(g.a, "{{ ..{s}, {s}: ", .{ cur, p });
                     try post.appendSlice(g.a, " }");
                     cur = try g.print("{s}.{s}", .{ cur, p });
                 }
-                return g.print("shp_over_{d}(m, env, d, |shp_x| {s}{s}{s}{s})", .{ j, pre.items, cur, op, post.items });
+                return g.print("shp_over_{d}({s}m, env, d, |shp_x| {s}{s}{s}{s})", .{ j, sa, pre.items, cur, op, post.items });
             },
+            .model => unreachable,
         }
     }
 };
 
 fn isFlat(n: VNode) bool {
     return switch (n) {
-        .text, .text_of => true,
+        .text, .text_of, .raw => true,
         .el => |el| blk: {
             var non_text: usize = 0;
             for (el.kids) |kid| {
@@ -1598,6 +2231,26 @@ fn collapse(a: Allocator, s: []const u8) ![]const u8 {
     return o.items;
 }
 
+fn collectSnippets(a: Allocator, nodes: []const parse.Node, out: *std.ArrayList(*const parse.Snippet)) !void {
+    for (nodes) |*n| switch (n.*) {
+        .snippet => |*s| {
+            try out.append(a, s);
+            try collectSnippets(a, s.body, out);
+        },
+        .element => |el| try collectSnippets(a, el.kids, out),
+        .if_ => |x| {
+            for (x.arms) |arm| try collectSnippets(a, arm.body, out);
+            if (x.else_) |el| try collectSnippets(a, el, out);
+        },
+        .each => |x| {
+            try collectSnippets(a, x.body, out);
+            if (x.else_) |el| try collectSnippets(a, el, out);
+        },
+        .key => |x| try collectSnippets(a, x.body, out),
+        else => {},
+    };
+}
+
 /// Compile one `.shp` source. Errors are in `diag`.
 pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Output {
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = diag };
@@ -1610,6 +2263,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
         if (!s.module) {
             private = k;
             g.model = s.model;
+            g.component = s.component;
         }
     }
     const pk = private orelse return diag.report(0, "NO MODEL", "There is no `<script lang=\"roc\">` with the model type `Model`.", .{});
@@ -1621,17 +2275,29 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
             break;
         }
     } else return diag.report(file.scripts[pk].body.start, "NO MODEL", "`<script>` has no type alias `{s} : {{ ... }}`.", .{g.model});
+    if (g.component) for (pinfo.aliases) |al| if (std.mem.eql(u8, al.name, "Props")) {
+        g.props = (try parse.recordFields(a, al.body)) orelse return diag.report(file.scripts[pk].body.start, "PROPS", "`Props` is not a record type.", .{});
+        for (g.props) |p| if (g.isField(p.name)) return diag.report(file.scripts[pk].body.start, "NAME CLASH", "`{s}` is a field of `{s}` and of `Props`: rename one.", .{ p.name, g.model });
+    };
     // Name clashes (4.4).
     for (infos.items) |inf| for (inf.names) |n| {
         const name = n.text(src);
         if (g.isField(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a field of `{s}` and a definition in `<script>`: rename one.", .{ name, g.model });
-        if (isReserved(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a name of the generated code: rename it.", .{name});
+        if (g.isProp(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a prop and a definition in `<script>`: rename one.", .{name});
+        if (g.isReserved(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a name of the generated code: rename it.", .{name});
         if (std.mem.startsWith(u8, name, "shp_")) return diag.report(n.start, "NAME CLASH", "Names starting with `shp_` are for the generated code.", .{});
     };
-    // One root node.
+    var snippets: std.ArrayList(*const parse.Snippet) = .empty;
+    try collectSnippets(a, file.nodes, &snippets);
+    for (snippets.items, 0..) |s, i| for (snippets.items[0..i]) |t| {
+        if (std.mem.eql(u8, s.name.text(src), t.name.text(src))) return diag.report(s.name.start, "SNIPPET", "A second snippet `{s}` (the first is at {f}).", .{ s.name.text(src), diag.loc(t.name.start) });
+    };
+    g.snippets = snippets.items;
+    // One root node (snippet definitions aside).
     var roots: std.ArrayList(*const parse.Node) = .empty;
     for (file.nodes) |*n| {
         if (n.* == .text and Gen.isWs(n.text.text(src))) continue;
+        if (n.* == .snippet) continue;
         try roots.append(a, n);
     }
     if (roots.items.len != 1) return diag.report(if (roots.items.len > 1) nodeStart(roots.items[1].*) else 0, "ONE ROOT", "The markup must have one root element (version 1).", .{});
@@ -1641,9 +2307,9 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     g.each_counter = 0;
     const lowered = try g.lower(root_nodes, false);
     if (lowered.len != 1) return diag.report(nodeStart(root_nodes[0]), "ONE ROOT", "The markup must have one root element (version 1).", .{});
-    // A name clash between items and script names.
-    for (g.eaches.items) |info| for (infos.items) |inf| for (inf.names) |n| {
-        if (std.mem.eql(u8, n.text(src), info.item_name)) return diag.report(info.node.item.start, "NAME CLASH", "`{s}` is an item and a definition in `<script>` ({f}): rename one.", .{ info.item_name, diag.loc(n.start) });
+    // A template name (item, index, constant, key, snippet parameter) that a script also defines.
+    for (g.names.items) |np| for (infos.items) |inf| for (inf.names) |n| {
+        if (std.mem.eql(u8, n.text(src), np.name)) return diag.report(np.pos, "NAME CLASH", "`{s}` is a name in the template and a definition in `<script>` ({f}): rename one.", .{ np.name, diag.loc(n.start) });
     };
     return g.emit(lowered[0], file.scripts, infos.items);
 }
@@ -1657,5 +2323,7 @@ fn nodeStart(n: parse.Node) u32 {
         .each => |x| x.open,
         .key => |x| x.open,
         .const_ => |x| x.open,
+        .snippet => |x| x.open,
+        .render => |x| x.open,
     };
 }

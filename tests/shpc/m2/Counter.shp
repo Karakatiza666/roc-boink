@@ -1,0 +1,14 @@
+<script lang="roc" component>
+# A component: it reads and writes a part of the root model, `{ count, step }`,
+# and gets the prop `label`.
+Model : { count : I64, step : I64 }
+
+Props : { label : Str }
+</script>
+
+<span class="counter">
+	<button class="dec" onclick={count = count - step}>-</button>
+	<b>{label}: {count}</b>
+	<button class="inc" onclick={count = count + step}>+</button>
+	<input value={step} oninput={step = I64.from_str(event) ?? step} />
+</span>

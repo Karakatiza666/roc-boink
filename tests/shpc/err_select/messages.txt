@@ -1,0 +1,6 @@
+── ● SELECT ── Bad.shp:9:45
+
+9 | 		<li class:on={selected} onclick={select}>{prefix}{row.label}</li>
+    		                                          ^
+
+An item of an `{#each ... select=}` reads `prefix`, a field outside the item: the host refreshes only the old and the new selected item. Without `select=`, the items refresh when `prefix` changes.

@@ -1,0 +1,11 @@
+<script lang="roc">
+Row : { id : U64, label : Str }
+
+Model : { rows : List(Row) }
+</script>
+
+<ul>
+	{#each rows as row (row.id)}
+		<li onclick={ctx.after!(100, |m| m); row.label = "x"}>{row.label}</li>
+	{/each}
+</ul>
