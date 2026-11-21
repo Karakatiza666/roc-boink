@@ -1,7 +1,7 @@
-# Scheduled: performance pass on the limits of ROC_SHPADOINKLE_WITH_SIGNALS.md 8.1
+# Performance pass on the limits of ROC_SHPADOINKLE_WITH_SIGNALS.md 8.1 (done)
 
-Status: scheduled 2026-11-21 by the user. Starts after the planned Blitz desktop milestones (M5 to M7 of
-`docs/gpu/blitz-design.md`) are done. Source: `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1, "Performance
+Status: done 2026-11-22 (see "Outcome" below). Scheduled 2026-11-21 by the user, to start after the planned Blitz desktop milestones (M5 to M7 of
+`docs/gpu/blitz-design.md`) were done. Source: `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1, "Performance
 limits after the planned steps".
 
 ## Order
@@ -23,3 +23,17 @@ limits after the planned steps".
    others as accepted, with the reason.
 
 Each step: measured before and after, a test that fails without the fix, full CI green, and 8.1 updated.
+
+## Outcome
+
+All steps are done. Details and numbers are in the rows of 8.1.
+
+| Step | Commits | Result |
+|---|---|---|
+| 1. E8 | ecdc97f, 3a85019, 928cd7b (engine, shpc); 853403d, f845a86 (desktop) | Fixed. `{#key}` remounts one template. The switch cache is hashed and keeps at most 16 unused entries. 3000 key changes leave live templates and memory flat on web and desktop. The desktop frees branch op lists (`dropLowered`) and checks that the engine heap is 0 after exit in every ui script. |
+| 2. D1, D2 | 853403d | D1 fixed with Blitz patches 0015 to 0018. At 10k rows, the resolve after a change went from 13 to 16 ms to about 2 ms, and the no-change resolve from 11 ms to under 1 µs. D2 is reworded to what still grows with the document: mount, per-sibling passes, tables, paint of visible containers, AccessKit. D4 accepted. |
+| 3. E3 | a631722 | Accepted: O(changed) would need the key list that 4.6 rejected. Every 10th row at 10k rows: 30,002 hole calls, about 7.5 ms. |
+| 4. E2 | a631722 | Template subscriptions refresh with their handler's mode and write set (stress, release-ops: 4,387 to 4,071 hole calls). The rest is accepted. |
+| 5. Other rows | 2cd6547 | E7 already had its fix since shpc M4 and now has a test (examples/outer_shp, tests/e2e/outer_test.roc: 1.8 ms to under 0.1 ms per keystroke). E1, E4, E5, E9, E10, E11 accepted (E6 was already). D3, D5, D6 stay accepted. |
+
+Open: the desktop engine is built without read and write sets (`sets`), so desktop subscriptions and EachBy fingerprints still refresh all fields. Turning sets on for the desktop is a separate decision; examples/outer_shp is a ready probe.
