@@ -7,7 +7,7 @@ const diagm = @import("diag.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.7.0";
+pub const version = "0.8.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -2416,7 +2416,7 @@ pub const Gen = struct {
     const BranchT = union(enum) {
         keyed: u32, // spec list id, for any key (`{#key}`)
         arms: []const u32, // spec list ids for keys "0", "1", ...
-        task: struct { name_lit: []const u8, act: u32 }, // `<shp:task key>`
+        task: struct { name_lit: []const u8, act: u32, n: u64 }, // `<shp:task key>`
     };
 
     /// A new spec list; its id is taken before its branches', so the root list is 0.
@@ -2432,6 +2432,15 @@ pub const Gen = struct {
     /// One op spec: a plain record. `a` and `b` are Roc string literals.
     fn spec(g: *Gen, c: u32, n: u64, a: []const u8, b: []const u8, i: u64, j: u64) ![]const u8 {
         return g.print("{{ c: {d}, n: {d}, a: {s}, b: {s}, i: {d}, j: {d} }}", .{ c, n, a, b, i, j });
+    }
+
+    /// The `n` of a subscription op: its handler's mode in bits 0 to 2, and when its write
+    /// set fits in 28 bits, bit 3 and the set in bits 4 and up (E2; the host's `Sub`). In
+    /// a component 0: its modes depend on the use site (`scope.modes`), its sets are all.
+    fn subN(g: *Gen, h: HRef) u64 {
+        if (g.component) return 0;
+        const sets: u64 = if (h.deps >> 28 == 0) 8 | h.deps << 4 else 0;
+        return h.mode | sets;
     }
 
     fn handlerSpec(g: *Gen, h: HRef, c: u32, a: []const u8, b: []const u8) ![]const u8 {
@@ -2532,10 +2541,11 @@ pub const Gen = struct {
             },
             .sub => |x| if (x.key) |kh| {
                 g.op_cx = true;
-                try g.branch_tables.append(g.a, .{ .task = .{ .name_lit = x.arg, .act = x.on.idx } });
+                try g.branch_tables.append(g.a, .{ .task = .{ .name_lit = x.arg, .act = x.on.idx, .n = g.subN(x.on) } });
                 try out.append(g.a, try g.spec(6, 0, e, e, kh, g.branch_tables.items.len - 1));
             } else {
-                try out.append(g.a, try g.handlerSpec(x.on, 8, try g.print("\"{s}\"", .{x.kind}), x.arg));
+                if (x.on.with) g.op_cx = true;
+                try out.append(g.a, try g.spec(8, g.subN(x.on), try g.print("\"{s}\"", .{x.kind}), x.arg, x.on.idx, if (x.on.with) 1 else 0));
             },
             .comp => |c| {
                 g.op_cx = true;
@@ -2590,7 +2600,7 @@ pub const Gen = struct {
                     }
                     try o.ln(a, 2, line.items);
                 },
-                .task => |t| try o.ln(a, 2, try g.print("{d} => [{{ c: 8, n: 0, a: \"task\", b: \"{s} ${{shp_key}}\", i: {d}, j: 1 }}]", .{ k, t.name_lit[1 .. t.name_lit.len - 1], t.act })),
+                .task => |t| try o.ln(a, 2, try g.print("{d} => [{{ c: 8, n: {d}, a: \"task\", b: \"{s} ${{shp_key}}\", i: {d}, j: 1 }}]", .{ k, t.n, t.name_lit[1 .. t.name_lit.len - 1], t.act })),
             };
             try o.ln(a, 2, "_ => []");
             try o.ln(a, 1, "}");
@@ -2663,7 +2673,7 @@ pub const Gen = struct {
             const wb = "Box.box(|shp_c| Box.box(shp_acts_with!(shp_o.i, Box.unbox(shp_c.model), shp_c.env, 0, shp_c.ev, shp_cx(shp_c.block))))";
             const act = if (!any_with) ab else if (g.acts.items.len == 0) wb else try g.print("if (shp_o.j == 1) {s} else {s}", .{ wb, ab });
             const code = if (C) "if (shp_code >= 20) 20 + U8.bitwise_and(shp_code - 20, scope.modes) else shp_code" else "shp_code";
-            try o.ln(a, 2, try g.print("8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => {{ code: {s}, n: 0, a: shp_o.a, b: shp_o.b, text: shp_st.text, keys: shp_st.keys, act: {s}, branch: shp_st.branch }}", .{ code, act }));
+            try o.ln(a, 2, try g.print("8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => {{ code: {s}, n: shp_o.n, a: shp_o.a, b: shp_o.b, text: shp_st.text, keys: shp_st.keys, act: {s}, branch: shp_st.branch }}", .{ code, act }));
         }
         try o.ln(a, 2, "_ => { code: shp_code, n: shp_o.n, a: shp_o.a, b: shp_o.b, text: shp_st.text, keys: shp_st.keys, act: shp_st.act, branch: shp_st.branch }");
         try o.ln(a, 1, "}");

@@ -23,7 +23,8 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## the key, `branch` the template of a key; `n` 1: `View.remount`, whose branch does
 	## not read the key, so the host compiles it one time and remounts it when the
 	## key changes), 7 keyed (`a` key), 8 subscription
-	## (`a` kind, `b` argument, `act`), 0 nothing (a subscription without a
+	## (`a` kind, `b` argument, `act`; `n` the handler's mode in bits 0 to 2, and from
+	## shpc with bit 3 set, its write set in bits 4 and up), 0 nothing (a subscription without a
 	## handler; a host skips it), 9 each with a watched hole (`keys`; `n` 0: `text`
 	## gives the selected key; `n` 1: `text` gives the fingerprint of the shared
 	## state of an `each_shared`; `n` 2 and up: a gate, `gates[n - 2]` compares
@@ -122,7 +123,8 @@ lower_node = |root, ctx, st, la| {
 			# A subscription is not a DOM node.
 			Sub(kind, arg, a) =>
 				match a {
-					On(_, _, h) => op_with(8, kind, arg, { text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch })
+					# `n`: the handler's mode, as a handler's code has it (E2).
+					On(_, mode, h) => { code: 8, n: mode.to_u32(), a: kind, b: arg, text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch }
 					_ => op(st, 0, 0, "", "")
 				}
 		}
@@ -260,6 +262,13 @@ expect {
 	checked = Template.ops_of(Template.lower_checked(view, |_| Ctx.none({}))).map(|o| (o.code, o.n, o.a, o.b))
 	codes(view) == [(1, 2, "p", ""), (20, 0, "keydown", ""), (8, 0, "every", "10"), (4, 0, "", ""), (1, 0, "b", ""), (20, 0, "click", ""), (21, 0, "input", "")]
 		and checked == [(1, 2, "p", ""), (15, 0, "click", "remove_if"), (20, 0, "keydown", ""), (8, 0, "every", "10"), (4, 0, "", ""), (1, 0, "b", ""), (20, 0, "click", ""), (21, 0, "input", "")]
+}
+
+# A subscription's op has its handler's mode in `n` (E2), as a handler's code has it.
+expect {
+	view : View({ n : U64 })
+	view = View.el("p", [], [Sub("every", "10", On("every", 2, Pure(|m, _, _, _| { ..m, n: m.n + 1 })))])
+	Template.ops_of(Template.lower(view, |_| Ctx.none({}))).map(|o| (o.code, o.n, o.a)) == [(1, 1, "p"), (8, 2, "every")]
 }
 
 # A switch branch is lowered when the host asks for its key.

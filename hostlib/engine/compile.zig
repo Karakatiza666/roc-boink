@@ -204,10 +204,12 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// template for every key, remounted when the key changes.
         pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps };
         /// A subscription. Tree: `ref` is its zero-size node.
+        /// `mode` and `deps`: those of its handler, from the op's `n` (bits 0 to 2 the mode;
+        /// bit 3 set: the write set in bits 4 and up), as for a handler (E2).
         pub const Sub = if (html)
-            struct { kind: *const S, arg: *const S, act: F }
+            struct { kind: *const S, arg: *const S, act: F, mode: u8 = 0, deps: Deps = all_deps }
         else
-            struct { ref: u32, kind: *const S, arg: *const S, act: F };
+            struct { ref: u32, kind: *const S, arg: *const S, act: F, mode: u8 = 0, deps: Deps = all_deps };
 
         /// A node prototype (tree). `name`: the tag of an element, the text of a static text,
         /// the kind of a subscription; `arg`: the argument of a subscription.
@@ -543,11 +545,15 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 },
                 // HTML: a subscription is not a DOM node. Tree: a zero-size node, so it has a
                 // place in document order.
-                SUB => if (html) {
-                    try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act });
-                } else {
-                    const r = try c.proto(b, .{ .kind = .sub, .parent = w.parent, .name = &o.a, .arg = &o.b });
-                    try b.subs.append(gpa, .{ .ref = r, .kind = &o.a, .arg = &o.b, .act = o.act });
+                SUB => {
+                    const mode: u8 = @intCast(o.n & 7);
+                    const deps: Deps = if (use_sets) (if (o.n & 8 != 0) o.n >> 4 else ALL) else {};
+                    if (html) {
+                        try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps });
+                    } else {
+                        const r = try c.proto(b, .{ .kind = .sub, .parent = w.parent, .name = &o.a, .arg = &o.b });
+                        try b.subs.append(gpa, .{ .ref = r, .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps });
+                    }
                 },
                 else => {},
             }

@@ -1037,9 +1037,9 @@ pub fn Engine(comptime H: type) type {
             if (n >= (if (sub) t.subs.len else t.handlers.len)) H.fail("engine: no such handler");
             writeFrom(i);
             // An `on_list` or `on_select` handler writes at the list around its item: the origin is the scope of the list.
-            const mode: u8 = if (sub) 0 else t.handlers[n].mode;
-            // The fields the handlers write (a subscription: unknown).
-            const deps: u64 = if (!SETS or sub) compile.ALL else t.handlers[n].deps;
+            // A subscription has its handler's mode and write set too (E2).
+            const mode: u8 = if (sub) t.subs[n].mode else t.handlers[n].mode;
+            const deps: u64 = if (!SETS) compile.ALL else if (sub) t.subs[n].deps else t.handlers[n].deps;
             if (DEBUG) DBG_EVENT = slice(if (sub) t.subs[n].kind else t.handlers[n].event);
             if (mode & compile.MODE_UP != 0) setOrigin(listScope(i));
             const acts: []const Callable = if (sub) (&t.subs[n].act)[0..1] else t.acts[t.handlers[n].off..][0..t.handlers[n].len];

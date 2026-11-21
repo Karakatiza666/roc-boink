@@ -289,3 +289,21 @@ test "read and write sets: decimal field bits in b, empty or malformed is all fi
     try std.testing.expectEqual(compile.ALL, compile.depsOf("x1", 0));
     try std.testing.expectEqual(@as(u64, 9223372036854775808), compile.depsOf("9223372036854775808", 0));
 }
+
+const CS = Compiler(TOp, TS, u32, tstr, .{ .output = .html, .gates = false, .sets = true });
+const OutS = OutOf(CS);
+
+test "a subscription has its handler's mode in n bits 0 to 2, and with bit 3 its write set from bit 4 (E2)" {
+    var out = OutS{};
+    defer out.deinit();
+    var every = op(SUB, "every", "10", 9);
+    every.n = 2 | 8 | (5 << 4);
+    var port = op(SUB, "port", "ping", 8);
+    port.n = 1;
+    const r = try CS.compile(tt.allocator, &.{ el("p", 2), every, port }, &TGATES, &out, OutS.add);
+    const subs = out.list.items[r].subs;
+    try tt.expectEqual(@as(u8, 2), subs[0].mode);
+    try tt.expectEqual(@as(u64, 5), subs[0].deps);
+    try tt.expectEqual(@as(u8, 1), subs[1].mode);
+    try tt.expectEqual(compile.ALL, subs[1].deps);
+}
