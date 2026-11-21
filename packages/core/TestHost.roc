@@ -237,7 +237,7 @@ mount = |node, model, env, path, st|
 				(LShow(f, c, []), st1)
 			}
 		}
-		Switch(k, branch) => {
+		Switch(_, k, branch) => {
 			key = Out.str(k, model, env)
 			tmpl = branch(key)
 			(lc, st1) = mount(tmpl, model, env, path, { ..st, evals: st.evals + 1 })

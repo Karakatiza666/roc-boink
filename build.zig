@@ -1206,7 +1206,7 @@ fn platformFlavor(b: *std.Build, debug: bool, gates: bool) []const u8 {
     const reps = [_][2][]const u8{
         .{ "inputs_dir: \"targets/\"", dir },
         .{ "law: \"./law/check/main.roc\"", "law: \"./law/release/main.roc\"" },
-        .{ "\"debug_on\", \"debug_report\", \"heap_live\", ", "" },
+        .{ "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", ", "" },
         .{ "\t\t\"roc_drop_hole\": drop_hole_for_host,\n", "\t\t\"roc_drop_diff\": drop_diff_for_host,\n\t\t\"roc_drop_hole\": drop_hole_for_host,\n" },
         .{ "# drop_diff_for_host (gates flavor)\n", "drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}\ndrop_diff_for_host = |_| {}\n" },
     };

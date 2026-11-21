@@ -161,6 +161,13 @@ const Web = struct {
     }
 
     pub inline fn lowered(_: host_.RocTemplate) void {}
+    /// A freed switch branch (E8): its op list.
+    pub fn dropLowered(t: host_.RocTemplate) void {
+        t.decref(ROC_HOST);
+    }
+    pub inline fn opsGen() u32 {
+        return ops.GEN;
+    }
 
     pub fn sendTemplate(ti: u32, t: *const E.Tmpl) void {
         ops.op(ops.TEMPLATE);
@@ -1055,6 +1062,18 @@ export fn stat_write() usize {
 export fn live_blocks() u32 {
     return E.LIVE;
 }
+/// Templates not freed (the root's, and the switch branches the engine keeps, E8). Check host.
+fn liveTemplates() callconv(.c) u32 {
+    return E.LIVE_TMPLS;
+}
+/// Switch branches compiled so far. Check host.
+fn statCompiles() callconv(.c) u32 {
+    return E.STAT_COMPILES;
+}
+/// Switch cache entries looked at by lookups so far. Check host.
+fn statProbes() callconv(.c) u32 {
+    return E.STAT_PROBES;
+}
 
 // ---------------------------------------------------------------------------
 // Debug check (the engine's, hostlib/engine/engine.zig): only in the check host,
@@ -1395,6 +1414,9 @@ comptime {
         @export(&debugOn, .{ .name = "debug_on" });
         @export(&debugReport, .{ .name = "debug_report" });
         @export(&heapLive, .{ .name = "heap_live" });
+        @export(&liveTemplates, .{ .name = "live_templates" });
+        @export(&statCompiles, .{ .name = "stat_compiles" });
+        @export(&statProbes, .{ .name = "stat_probes" });
     }
 }
 

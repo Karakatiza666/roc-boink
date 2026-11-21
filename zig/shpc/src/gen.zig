@@ -7,7 +7,7 @@ const diagm = @import("diag.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.6.0";
+pub const version = "0.7.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -1056,7 +1056,7 @@ pub const Gen = struct {
         if (x.key) |kh| {
             // `"name ${shp_key}"`: the literal of the name, then the key.
             const name_lit = x.arg[0 .. x.arg.len - 1];
-            return g.print("Switch({s}, |shp_key| Sub(\"task\", {s} ${{shp_key}}\", {s}))", .{ try g.tRef(kh), name_lit, h });
+            return g.print("Switch(0, {s}, |shp_key| Sub(\"task\", {s} ${{shp_key}}\", {s}))", .{ try g.tRef(kh), name_lit, h });
         }
         return g.print("Sub(\"{s}\", {s}, {s})", .{ x.kind, x.arg, h });
     }
@@ -1996,7 +1996,7 @@ pub const Gen = struct {
             else
                 try g.call(o, "Each", &.{try g.kRef(e.keys)}, e.kid.*),
             .key => |k| {
-                try o.f(g.a, "Switch(\n\t{s},\n\t|_|\n", .{try g.tRef(k.hole)});
+                try o.f(g.a, "Switch(\n\t1,\n\t{s},\n\t|_|\n", .{try g.tRef(k.hole)});
                 var kb: Buf = .{};
                 try g.emitTree(&kb, k.kid.*);
                 try kb.s(g.a, ",");
@@ -2004,7 +2004,7 @@ pub const Gen = struct {
                 try o.s(g.a, ")");
             },
             .switch_ => |sw| {
-                try o.f(g.a, "Switch(\n\t{s},\n\t|shp_key|\n", .{try g.tRef(sw.hole)});
+                try o.f(g.a, "Switch(\n\t0,\n\t{s},\n\t|shp_key|\n", .{try g.tRef(sw.hole)});
                 for (sw.branches, 0..) |br, i| {
                     if (i == 0) try o.s(g.a, "\t\tif shp_key == \"0\" {\n") else if (i + 1 < sw.branches.len) try o.f(g.a, "\t\t}} else if shp_key == \"{d}\" {{\n", .{i}) else try o.s(g.a, "\t\t} else {\n");
                     var kb: Buf = .{};
@@ -2075,7 +2075,7 @@ pub const Gen = struct {
                 try o.s(g.a, ")");
             },
             .key => |k| {
-                try o.f(g.a, "Switch({s}, |_| ", .{try g.tRef(k.hole)});
+                try o.f(g.a, "Switch(1, {s}, |_| ", .{try g.tRef(k.hole)});
                 try g.flat(o, k.kid.*);
                 try o.s(g.a, ")");
             },
@@ -2521,7 +2521,8 @@ pub const Gen = struct {
             .key => |k| {
                 const id = try g.specList(&.{k.kid.*});
                 try g.branch_tables.append(g.a, .{ .keyed = id });
-                try out.append(g.a, try g.spec(6, 0, e, try g.holeSets(k.hole), k.hole, g.branch_tables.items.len - 1));
+                // `n` 1: the branch does not read the key, the host compiles it one time (E8).
+                try out.append(g.a, try g.spec(6, 1, e, try g.holeSets(k.hole), k.hole, g.branch_tables.items.len - 1));
             },
             .switch_ => |sw| {
                 var ids: std.ArrayList(u32) = .empty;
@@ -2655,7 +2656,7 @@ pub const Gen = struct {
                 "shp_tmpl(shp_branch(shp_o.j, shp_key), shp_cx, shp_st)"
             else
                 "Template.{ ops: shp_list(shp_branch(shp_o.j, shp_key), shp_cx, shp_st), gates: [] }";
-            try o.ln(a, 2, try g.print("6 => {{ code: 6, n: 0, a: \"\", b: shp_o.b, text: {s}, keys: shp_st.keys, act: shp_st.act, branch: Box.box(|shp_key| {s}) }}", .{ tb, br }));
+            try o.ln(a, 2, try g.print("6 => {{ code: 6, n: shp_o.n, a: \"\", b: shp_o.b, text: {s}, keys: shp_st.keys, act: shp_st.act, branch: Box.box(|shp_key| {s}) }}", .{ tb, br }));
         }
         if (g.acts.items.len > 0 or any_with) {
             const ab = try g.print("shp_ab({s}shp_o.i)", .{sp});

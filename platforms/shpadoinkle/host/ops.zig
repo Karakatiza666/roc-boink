@@ -26,9 +26,14 @@ pub const UNSUB: u32 = 11;
 pub var CMDS = wordbuf.WordBuf{};
 var COUNT: u32 = 0;
 
+/// Counts the resets: an op list from before a reset was applied by JS (E8 frees
+/// a switch branch's template, whose HTML a TEMPLATE op names, only then).
+pub var GEN: u32 = 0;
+
 pub fn reset() void {
     CMDS.len = 0;
     COUNT = 0;
+    GEN +%= 1;
 }
 
 /// DOM ops since the last reset. TEMPLATE, SUB and UNSUB are not DOM ops.

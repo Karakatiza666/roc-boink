@@ -20,7 +20,9 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## One node or attribute. Codes, with the fields they use:
 	## 1 element (`a` tag, `n` children), 2 static text (`a`), 3 text hole (`text`),
 	## 4 each (`keys`), 5 show (`text` gives "" for false), 6 switch (`text` gives
-	## the key, `branch` the template of a key), 7 keyed (`a` key), 8 subscription
+	## the key, `branch` the template of a key; `n` 1: `View.remount`, whose branch does
+	## not read the key, so the host compiles it one time and remounts it when the
+	## key changes), 7 keyed (`a` key), 8 subscription
 	## (`a` kind, `b` argument, `act`), 0 nothing (a subscription without a
 	## handler; a host skips it), 9 each with a watched hole (`keys`; `n` 0: `text`
 	## gives the selected key; `n` 1: `text` gives the fingerprint of the shared
@@ -112,7 +114,8 @@ lower_node = |root, ctx, st, la| {
 			Each(keys, _) => op_with(4, "", "", { text: st.text, keys: keys_box(keys), act: st.act, branch: st.branch })
 			EachBy(kind, keys, watch, _) => { code: 9, n: kind.to_u32(), a: "", b: "", text: text_box(watch), keys: keys_box(keys), act: st.act, branch: st.branch }
 			Show(f, _) => op_with(5, "", "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch })
-			Switch(k, br) => op_with(6, "", "", { text: text_box(k), keys: st.keys, act: st.act, branch: branch_box(br, ctx, la) })
+			# `n` 1 (`View.remount`): the branch does not read the key; the host compiles it one time.
+			Switch(n, k, br) => { code: 6, n: n.to_u32(), a: "", b: "", text: text_box(k), keys: st.keys, act: st.act, branch: branch_box(br, ctx, la) }
 			Keyed(key, _) => op(st, 7, 0, key, "")
 			# A gate: code 9 with `n` 2 + its number in `gates`, then its child.
 			Gate(_, _) => op(st, 9, 2 + $gates.len().to_u32_wrap(), "", "")
@@ -269,6 +272,17 @@ expect {
 		Err(_) => []
 	}
 	b == ["i", "x"]
+}
+
+# `View.remount` is a switch with `n` 1 whose branch gives the same part for every key.
+expect {
+	view : View(Str)
+	view = View.remount(|m| m, View.el("i", [], [View.text_of(|m| m)]))
+	t = Template.lower(view, |_| Ctx.none({}))
+	match Template.ops_of(t).first() {
+		Ok(o) => o.code == 6 and o.n == 1 and Template.ops_of((Box.unbox(o.branch))("a")).map(|x| x.code) == Template.ops_of((Box.unbox(o.branch))("b")).map(|x| x.code)
+		Err(_) => Bool.False
+	}
 }
 
 # each_sel gives code 9 with its item after it. In the item, `Select` gives code 23. A quiet handler (mode 2) gives code 22.

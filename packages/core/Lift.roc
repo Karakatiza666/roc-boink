@@ -335,7 +335,7 @@ Lift :: [].{
 			}
 		rows = Each(
 			|s, _, _| win_keys(lens.read(s), plan(s), key),
-			Switch(place, |k| if (k == "g") spacer(gap_px) else row_view),
+			Switch(0, place, |k| if (k == "g") spacer(gap_px) else row_view),
 		)
 		first = |p|
 			match p.pin {
@@ -580,7 +580,7 @@ up_all = |node|
 		Each(k, c) => Each(k, up_all(c))
 		EachBy(n, k, w, c) => EachBy(n, k, w, up_all(c))
 		Show(f, c) => Show(f, up_all(c))
-		Switch(k, br) => Switch(k, |key| up_all(br(key)))
+		Switch(n, k, br) => Switch(n, k, |key| up_all(br(key)))
 		Keyed(key, c) => Keyed(key, up_all(c))
 		Gate(g, c) => Gate(g, up_all(c))
 		_ => node
@@ -794,7 +794,7 @@ lift = |node, z|
 		Each(keys, item) => Each(lift_keys(keys, z), lift(item, z))
 		EachBy(k, keys, sel, item) => EachBy(k, lift_keys(keys, z), lift_text(sel, z), lift(item, z))
 		Show(f, c) => Show(lift_text(f, z), lift(c, z))
-		Switch(k, branch) => Switch(lift_text(k, z), |key| lift(branch(key), z))
+		Switch(n, k, branch) => Switch(n, lift_text(k, z), |key| lift(branch(key), z))
 		Keyed(key, c) => Keyed(key, lift(c, z))
 		Gate(g, c) => Gate(lift_diff(g, z), lift(c, z))
 		Sub(kind, arg, a) => Sub(kind, arg, lift_attr(a, z))

@@ -32,8 +32,11 @@ View(s) := [
 	## Flag hole ("" is false) and the part to show when it is true.
 	Show(Out.Text(s), View(s)),
 
-	## Key hole and the branch for each key. The host keeps one template for each key.
-	Switch(Out.Text(s), (Str -> View(s))),
+	## Kind, key hole and the branch for each key. Kind 0: the host keeps one
+	## template for each key. Kind 1 (`View.remount`, `{#key e}` of a template):
+	## the branch does not read the key, so the host keeps one template and
+	## remounts it when the key changes. One variant for both, as `EachBy`.
+	Switch(U8, Out.Text(s), (Str -> View(s))),
 
 	## A keyed scope (`Html.focus_keyed`, deprecated): scopes with a different
 	## key are disjoint. `Lift`/`Dvui` have no `focus_keyed`: a gated `focus`
@@ -86,7 +89,7 @@ View(s) := [
 	## It is a `switch` on the key over a task node, so a new key replaces the
 	## node: the old task's block is freed (canceling it), then the new one mounts.
 	task_of : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
-	task_of = |key, task!| Switch(View.str_fn(key), |k| task_node("", k, |io| task!(k, io)))
+	task_of = |key, task!| Switch(0, View.str_fn(key), |k| task_node("", k, |io| task!(k, io)))
 
 	## Keep the part behind `lens` loaded from `key(model)`: `Loading` when the
 	## key changes, then `Ready` or `Failed`. A stale load is canceled, so it
@@ -112,7 +115,13 @@ View(s) := [
 
 	## Pick a branch by key. `branch` runs one time for each key.
 	switch : (s -> Str), (Str -> View(s)) -> View(s)
-	switch = |f, branch| Switch(View.str_fn(f), branch)
+	switch = |f, branch| Switch(0, View.str_fn(f), branch)
+
+	## Remount `child` when the key changes: its state (inputs, focus, tasks,
+	## subscriptions) starts again. `child` does not see the key, so one template
+	## serves every key (a `switch` keeps one template for each key it saw).
+	remount : (s -> Str), View(s) -> View(s)
+	remount = |f, child| Switch(1, View.str_fn(f), |_| child)
 
 	## Pick a branch by a value with `==`, typically a tag of a union:
 	## `switch_on(|m| m.page, [Home, Counters, About], page_view)`. A typo in
@@ -122,6 +131,7 @@ View(s) := [
 	switch_on : (s -> k), List(k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]
 	switch_on = |f, cases, branch|
 		Switch(
+			0,
 			|s, _, _| {
 				v = f(s)
 				match cases.find_first_index(|c| c == v) {
@@ -276,7 +286,7 @@ render_at = |node, model, env| {
 		# The accumulator is a plain string, so each concat appends in place.
 			keys(model, env, 0).fold_with_index("", |out, k, i| Str.concat(out, render_at(item, model, env.append(View.item_at(k, i)))))
 		Show(_, c) => if (text != "") render_at(c, model, env) else ""
-		Switch(_, branch) => render_at(branch(text), model, env)
+		Switch(_, _, branch) => render_at(branch(text), model, env)
 		Keyed(_, c) | Gate(_, c) => render_at(c, model, env)
 		Sub(_, _, _) => ""
 	}
@@ -296,7 +306,7 @@ render_raw = |node, model, env|
 holes_of : View(s) -> List(Out.Text(s))
 holes_of = |node|
 	match node {
-		TextOf(h) | Switch(h, _) | Show(h, _) => [h]
+		TextOf(h) | Switch(_, h, _) | Show(h, _) => [h]
 		El(_, attrs, _) =>
 			attrs.fold(
 				[],

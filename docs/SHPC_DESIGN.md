@@ -144,7 +144,7 @@ M2 adds `examples/jsbench_shp` (`Bench.shp`, the rows as `{#each rows as row (ro
 | `{#each p as x, i (key)}` | `i` is `env.get(d + depth) ?? 0` | 2 (done) |
 | `{#each p as x (key) select={f}}` | `EachBy(0, keys, f, item)` (L3 `each_sel`): in the item, `selected` is `key == f`, and the statement `select` writes `f = key` with mode 3. Items may read only the item, its index and `selected`: a select refreshes only the old and the new selected item | 2 (done) |
 | `{#each ...}{:else}...{/each}` | `Show` of the empty case after the list | 1 |
-| `{#key e}...{/key}` | `Switch(e, \|_\| ...)`: remount on change | 1 |
+| `{#key e}...{/key}` | `Switch(1, e, \|_\| ...)` (`View.remount`): remount on change, one template for every key (op 6 with `n` 1; E8 of the signals doc 8.1) | 1 |
 | `{#key e as k}` | `k` is a constant for `e` in the block (a prelude line `k = e`); no fingerprint, since the block remounts when `e` changes | 2 (done) |
 | `{@const x = e}` | a prelude line in each later expression of the block | 1 |
 | `<Child state={p} label="x" />` | `Child.view(shp_scope_N, { label: shp_prop_N_label })`: a structural scope record (4.6) | 2 (done) |
@@ -236,7 +236,7 @@ A `<shp:...>` element is a subscription: it runs while its block is mounted (a `
 | `<shp:window event="resize" on={...} />` | `Sub("window", "resize", On("resize", ...))` | the key name of a key event, else "" |
 | `<shp:url on={...} />` | `Sub("url", "", On("url", ...))` | the new URL |
 | `<shp:task name="poll" on={ctx.run!(poll!)} />` | `Sub("task", "poll ", On("task", mode, With(...)))`: the host calls the handler when the node mounts and cancels the task when its block goes | |
-| `<shp:task key={query} on={ctx.run!(\|io\| search!(query, io))} />` | `Switch(key, \|shp_key\| Sub("task", " ${shp_key}", ...))`: a new key frees the old node (canceling its task) and mounts a new one | |
+| `<shp:task key={query} on={ctx.run!(\|io\| search!(query, io))} />` | `Switch(0, key, \|shp_key\| Sub("task", " ${shp_key}", ...))`: a new key frees the old node (canceling its task) and mounts a new one | |
 
 The mode of a handler is inferred as for an element handler (5.6). In an item, the handler writes the item, and a `Ctx` in it is the item's (4.3). A component has no subscriptions with a `Ctx` handler (version 3).
 
@@ -526,7 +526,7 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 | Q6: golden 1.7 KB over the probe | measure the `EachBy` fingerprint against `Switch`, and `shp_str` instances |
 | Q7: editor support | no language server in M1; `shpc check` and `shpc build` map errors (5.9). Later a `.shp` grammar for highlighting |
 | Desktop (`Dvui`) | The IR is shared, but element names and props differ. Not in M1 |
-| Q8: what stays coarse after M4 | Listed in `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1. For shpc: read sets are lost at function calls and `model` (E1); derived fields are computed from nothing again (E4); the `EachBy` fingerprint stays (E7); `{#key e}` as `Switch(e, \|_\| ...)` compiles one template for each key value and the host never frees it (E8) |
+| Q8: what stays coarse after M4 | Listed in `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1. For shpc: read sets are lost at function calls and `model` (E1); derived fields are computed from nothing again (E4); the `EachBy` fingerprint stays (E7); `{#key e}` compiled one template for each key value and the host never freed it (E8, fixed after M4: `Switch(1, ...)`, one template, and the host frees unused switch branches) |
 
 ## 11. Changes from design pass 1 (M1)
 

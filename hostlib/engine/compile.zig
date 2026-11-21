@@ -200,7 +200,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// kind does not use hold a stub.
         /// `gated`: an `each` with a gate, or a SLOT_GATE; `diff` is the gate.
         /// `deps`: the fields `text` reads, `keys_deps` the fields `keys` reads (ALL: unknown).
-        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps };
+        /// `once`: a switch whose branch does not read the key (`Key`, op 6 with `n` 1): one
+        /// template for every key, remounted when the key changes.
+        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps };
         /// A subscription. Tree: `ref` is its zero-size node.
         pub const Sub = if (html)
             struct { kind: *const S, arg: *const S, act: F }
@@ -533,6 +535,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .key = &o.a,
                         .branch = o.branch,
                         .diff = o.branch,
+                        .once = o.code == SWITCH and o.n == 1,
                         .deps = depsIf(ob, if (is_each) 1 else 0),
                         .keys_deps = if (is_each) depsIf(ob, 0) else all_deps,
                     });

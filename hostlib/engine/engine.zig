@@ -95,9 +95,19 @@ pub fn Engine(comptime H: type) type {
             sent: bool = false,
             /// Node handle bases of freed blocks of this template, for reuse.
             free: std.ArrayList(u32) = .empty,
+            /// Live blocks of this template.
+            live: u32 = 0,
+            /// The switch entry whose branch this template is, or NONE.
+            entry: u32 = NONE,
         };
 
         pub var TMPLS: std.ArrayList(TInfo) = .empty;
+        /// Indexes of freed templates, for the next compile.
+        var FREE_TMPLS: std.ArrayList(u32) = .empty;
+        /// Templates in use (not freed): the root's and the switch branches' (E8).
+        pub var LIVE_TMPLS: u32 = 0;
+        /// The templates the current compile made, when a switch branch compiles.
+        var CREATED: ?*std.ArrayList(u32) = null;
 
         fn addTemplate(_: *anyopaque, t: Tmpl) std.mem.Allocator.Error!u32 {
             if (GATES) for (t.slots) |sl| {
@@ -105,8 +115,14 @@ pub fn Engine(comptime H: type) type {
             };
             const p = try gpa.create(Tmpl);
             p.* = t;
-            try TMPLS.append(gpa, .{ .t = p });
-            return @intCast(TMPLS.items.len - 1);
+            const ti: u32 = if (FREE_TMPLS.pop()) |f| f else blk: {
+                try TMPLS.append(gpa, undefined);
+                break :blk @intCast(TMPLS.items.len - 1);
+            };
+            TMPLS.items[ti] = .{ .t = p };
+            LIVE_TMPLS += 1;
+            if (CREATED) |c| try c.append(gpa, ti);
+            return ti;
         }
 
         /// Compile lowered ops. Returns the index of the root template.
@@ -135,21 +151,183 @@ pub fn Engine(comptime H: type) type {
             H.sendTemplate(ti, info.t);
         }
 
-        // One template for each switch key, shared by all blocks of a template slot.
-        pub const SwitchEntry = struct { tmpl: u32, slot: u32, key: []u8, child: u32 };
+        // Switch branches (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.1, E8). One entry for each
+        // template slot and key, shared by all blocks of the slot, found by hash; a `Key`
+        // slot (`once`) has one entry for every key. An entry whose branch no live block
+        // uses stays (a toggle between a few keys compiles each branch one time); past
+        // UNUSED_MAX unused entries the oldest is freed: its templates, the entries of
+        // the switches in them, and its Roc op list. Only an entry that went unused in
+        // an earlier op list is freed: the web host reads a template's HTML when it
+        // applies the op list that sends it.
+        pub const SwitchEntry = struct {
+            tmpl: u32 = NONE,
+            slot: u32 = 0,
+            key: []u8 = &.{},
+            child: u32 = NONE,
+            /// The templates its compile made (the branch and its parts).
+            tmpls: []u32 = &.{},
+            lowered: RocTemplate = undefined,
+            unused: bool = false,
+            /// When it went unused: a count, and the host's op list (`opsGen`).
+            tick: u32 = 0,
+            gen: u32 = 0,
+            /// The next entry + 1 in its bucket.
+            next: u32 = 0,
+        };
         pub var SWITCH: std.ArrayList(SwitchEntry) = .empty;
+        var FREE_ENTRIES: std.ArrayList(u32) = .empty;
+        /// Hash buckets over SWITCH: the first entry + 1 (0: none), then `next`. As many
+        /// buckets as entries at most (std's hash maps cost 13 KB of wasm).
+        var BUCKETS: []u32 = &.{};
 
-        fn branchTemplate(ti: u32, si: u32, key: []const u8) u32 {
-            for (SWITCH.items) |e| {
-                if (e.tmpl == ti and e.slot == si and std.mem.eql(u8, e.key, key)) return e.child;
+        fn hashOf(ti: u32, si: u32, key: []const u8) u32 {
+            var h: u32 = 2166136261 ^ ti *% 16777619 ^ si *% 2246822519;
+            for (key) |c| h = (h ^ c) *% 16777619;
+            return h;
+        }
+
+        fn bucketOf(e: *const SwitchEntry) *u32 {
+            return &BUCKETS[hashOf(e.tmpl, e.slot, e.key) & (BUCKETS.len - 1)];
+        }
+
+        fn findEntry(ti: u32, si: u32, key: []const u8) ?u32 {
+            if (BUCKETS.len == 0) return null;
+            var v = BUCKETS[hashOf(ti, si, key) & (BUCKETS.len - 1)];
+            while (v != 0) : (v = SWITCH.items[v - 1].next) {
+                if (DEBUG) STAT_PROBES += 1;
+                const e = &SWITCH.items[v - 1];
+                if (e.tmpl == ti and e.slot == si and std.mem.eql(u8, e.key, key)) return v - 1;
             }
+            return null;
+        }
+
+        /// Link entry `id`; with more entries than buckets, twice the buckets first.
+        fn link(id: u32) void {
+            if (SWITCH.items.len > BUCKETS.len) {
+                gpa.free(BUCKETS);
+                BUCKETS = gpa.alloc(u32, @max(16, BUCKETS.len * 2)) catch H.oom();
+                @memset(BUCKETS, 0);
+                for (SWITCH.items, 0..) |*x, k| if (x.child != NONE and k != id) {
+                    const b = bucketOf(x);
+                    x.next = b.*;
+                    b.* = @intCast(k + 1);
+                };
+            }
+            const e = &SWITCH.items[id];
+            const b = bucketOf(e);
+            e.next = b.*;
+            b.* = id + 1;
+        }
+
+        fn unlink(id: u32) void {
+            var p = bucketOf(&SWITCH.items[id]);
+            while (p.* != id + 1) p = &SWITCH.items[p.* - 1].next;
+            p.* = SWITCH.items[id].next;
+        }
+        pub var N_UNUSED: u32 = 0;
+        pub const UNUSED_MAX = 16;
+        var TICK: u32 = 0;
+        /// Branch compiles, and entries a lookup looked at (debug), for the lookup cost check.
+        pub var STAT_COMPILES: u32 = 0;
+        pub var STAT_PROBES: u32 = 0;
+
+        fn branchTemplate(ti: u32, si: u32, key_in: []const u8) u32 {
             const sl = &tmpl(ti).slots[si];
+            const key = if (sl.once) "" else key_in;
+            if (findEntry(ti, si, key)) |e| return SWITCH.items[e].child;
+            evict();
             var lowered: RocTemplate = undefined;
             var arg = H.rocStr(key);
             H.callErased(sl.branch, &lowered, &arg);
+            var made: std.ArrayList(u32) = .empty;
+            CREATED = &made;
             const child = addTemplates(lowered);
-            SWITCH.append(gpa, .{ .tmpl = ti, .slot = si, .key = gpa.dupe(u8, key) catch H.oom(), .child = child }) catch H.oom();
+            CREATED = null;
+            STAT_COMPILES += 1;
+            const id: u32 = FREE_ENTRIES.pop() orelse blk: {
+                SWITCH.append(gpa, .{}) catch H.oom();
+                break :blk @intCast(SWITCH.items.len - 1);
+            };
+            const e = &SWITCH.items[id];
+            e.* = .{ .tmpl = ti, .slot = si, .key = gpa.dupe(u8, key) catch H.oom(), .child = child, .tmpls = made.toOwnedSlice(gpa) catch H.oom(), .lowered = lowered };
+            TMPLS.items[child].entry = id;
+            link(id);
             return child;
+        }
+
+        /// A block of template `ti` mounts (`up`) or is freed.
+        fn useTemplate(ti: u32, up: bool) void {
+            const info = &TMPLS.items[ti];
+            if (up) {
+                info.live += 1;
+                if (info.live == 1 and info.entry != NONE) {
+                    const e = &SWITCH.items[info.entry];
+                    if (e.unused) {
+                        e.unused = false;
+                        N_UNUSED -= 1;
+                    }
+                }
+                return;
+            }
+            info.live -= 1;
+            if (info.live != 0 or info.entry == NONE) return;
+            const e = &SWITCH.items[info.entry];
+            e.unused = true;
+            TICK +%= 1;
+            e.tick = TICK;
+            if (@hasDecl(H, "opsGen")) e.gen = H.opsGen();
+            N_UNUSED += 1;
+            evict();
+        }
+
+        /// Free the oldest unused entries past UNUSED_MAX, of those from an earlier op list.
+        noinline fn evict() void {
+            while (N_UNUSED > UNUSED_MAX) {
+                var best: u32 = NONE;
+                var tick: u32 = NONE;
+                for (SWITCH.items, 0..) |x, k| {
+                    if (x.child != NONE and x.unused and x.tick < tick and (!@hasDecl(H, "opsGen") or x.gen != H.opsGen())) {
+                        best = @intCast(k);
+                        tick = x.tick;
+                    }
+                }
+                if (best == NONE) return;
+                freeEntry(best);
+            }
+        }
+
+        /// Free switch entry `id` (no live block uses it), the entries of the
+        /// switches in its templates, its templates and its Roc op list.
+        noinline fn freeEntry(id: u32) void {
+            unlink(id);
+            const e = SWITCH.items[id];
+            if (e.unused) N_UNUSED -= 1;
+            SWITCH.items[id] = .{};
+            FREE_ENTRIES.append(gpa, id) catch H.oom();
+            for (e.tmpls) |t| {
+                // A switch in this branch: its entries go too (their blocks are gone).
+                for (SWITCH.items, 0..) |x, k| if (x.child != NONE and x.tmpl == t) freeEntry(@intCast(k));
+            }
+            for (e.tmpls) |t| freeTemplate(t);
+            gpa.free(e.tmpls);
+            gpa.free(e.key);
+            if (@hasDecl(H, "dropLowered")) H.dropLowered(e.lowered);
+        }
+
+        /// Node handle bases of freed templates: their node count, the base.
+        const FreeBase = struct { n: u32, base: u32 };
+        var FREE_BASES: std.ArrayList(FreeBase) = .empty;
+
+        fn freeTemplate(ti: u32) void {
+            const info = &TMPLS.items[ti];
+            const n = nrefsOf(info.t);
+            for (info.free.items) |b| FREE_BASES.append(gpa, .{ .n = n, .base = b }) catch H.oom();
+            info.free.deinit(gpa);
+            info.t.deinit(gpa);
+            gpa.destroy(info.t);
+            info.* = .{ .t = undefined };
+            FREE_TMPLS.append(gpa, ti) catch H.oom();
+            LIVE_TMPLS -= 1;
         }
 
         // -------------------------------------------------------------------
@@ -217,8 +395,14 @@ pub fn Engine(comptime H: type) type {
 
         fn takeBase(ti: u32) u32 {
             if (TMPLS.items[ti].free.pop()) |b| return b;
+            const n = nrefsOf(tmpl(ti));
+            // A freed template's bases: few, since at most UNUSED_MAX branches wait unused.
+            for (FREE_BASES.items, 0..) |f, k| if (f.n == n) {
+                _ = FREE_BASES.swapRemove(k);
+                return f.base;
+            };
             const b = NEXT_HANDLE;
-            NEXT_HANDLE += nrefsOf(tmpl(ti));
+            NEXT_HANDLE += n;
             return b;
         }
 
@@ -253,6 +437,7 @@ pub fn Engine(comptime H: type) type {
             gpa.free(b.slots);
             b.key.deinit(gpa);
             TMPLS.items[b.tmpl].free.append(gpa, b.base) catch H.oom();
+            useTemplate(b.tmpl, false);
             const gen = (b.gen + 1) & (NONE >> GEN_SHIFT);
             b.* = .{ .gen = gen };
             LIVE -= 1;
@@ -415,6 +600,7 @@ pub fn Engine(comptime H: type) type {
             b.* = .{ .gen = b.gen, .tmpl = ti, .parent = parent, .kind = kind, .index = index, .base = takeBase(ti), .epoch = EPOCH, .live = true, .cells = cells, .slots = slots };
             b.key.appendSlice(gpa, key) catch H.oom();
             LIVE += 1;
+            useTemplate(ti, true);
             H.clone(ti, b.base, before);
             if (kind == .item) envPush(index);
             defer if (kind == .item) envPop();
