@@ -4,6 +4,7 @@ app [main!] {
 }
 
 import TodoPage
+import pf.Env
 import playwright.Playwright exposing [assert!]
 
 main! = |_args| {
@@ -19,8 +20,10 @@ main! = |_args| {
 	assert!(page.find(TodoPage.label(2)).has_text("Walk the dog")) ? |e| NewestTodoShouldBeLast(Str.inspect(e))
 	assert!(page.find(".todo-count").has_text("2 items left")) ? |e| CountShouldBePlural(Str.inspect(e))
 	# The add is a shape write: 11 root holes, the keys hole and the 4 holes of the new todo. The kept todo is not visited.
+	# The TodoMVC template (examples/todomvc_shp) has one more hole for each todo: TODOMVC_ADD_CALLS=17 (scripts/shpc-e2e.sh).
+	want = Env.var_str!("TODOMVC_ADD_CALLS") ?? "16"
 	calls = page.evaluate!("String(app.stats.calls)")?
-	(if calls == "16" Ok({}) else Err(AddShouldSkipKeptTodos(calls)))?
+	(if calls == want Ok({}) else Err(AddShouldSkipKeptTodos(calls)))?
 
 	TodoPage.close!(browser, page)
 }

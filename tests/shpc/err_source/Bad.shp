@@ -1,0 +1,10 @@
+<script lang="roc">
+Todo : { id : Str, done : Bool }
+Model : { todos : List(Todo) }
+</script>
+
+<ul>
+	{#each todos.keep_if(|t| t.done) as todo (todo.id)}
+		<li>{todo.id}</li>
+	{/each}
+</ul>

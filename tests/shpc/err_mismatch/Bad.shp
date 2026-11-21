@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { items : List(Str), on : Bool }
+</script>
+
+<ul>
+	{#each items as item (item)}
+		{#if on}
+			<li>{item}</li>
+		{/each}
+	{/if}
+</ul>

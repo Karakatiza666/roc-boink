@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { filter : Str }
+
+filter : Str -> Str
+filter = |s| s
+</script>
+
+<p>{filter}</p>

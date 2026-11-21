@@ -1,0 +1,7 @@
+── ● RESERVED NAME ── Bad.shp:5:5
+
+5 | <p>{m.count}</p>
+        ^
+
+`m` is a name of the generated code: it is not bound here.
+

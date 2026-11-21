@@ -20,6 +20,17 @@ if [ "$flavor" = release ]; then
     extra=(--replace-dep ./platforms/shpadoinkle/main.roc ./platforms/shpadoinkle/release.roc)
   fi
 fi
+# Templates (layer 4, docs/SHPC_DESIGN.md): an app directory with .shp files gets
+# them compiled to Foo.roc next to each Foo.shp first. zig build sets SHPC.
+app_dir=$(dirname "$src")
+if [ "$app_dir" != examples ] && compgen -G "$app_dir/*.shp" >/dev/null; then
+  shpc=${SHPC:-zig-out/bin/shpc}
+  if [ ! -x "$shpc" ]; then
+    echo "$app_dir has .shp templates: run zig build shpc first" >&2
+    exit 1
+  fi
+  "$shpc" build "$app_dir" || { echo "shpc failed for $app_dir" >&2; exit 1; }
+fi
 mkdir -p "$(dirname "$out")"
 rm -f "$out"
 # The stack size must match STACK_SIZE in reference/joy/host/host.zig.

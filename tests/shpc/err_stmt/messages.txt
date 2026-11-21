@@ -1,0 +1,7 @@
+── ● STATEMENT ── Bad.shp:8:16
+
+8 | 		<li onclick={todo.done}>{todo.id}</li>
+    		             ^
+
+`todo.done`: a handler is statements (`path = expr`, `drop(x)`, `model = expr`, `if`).
+

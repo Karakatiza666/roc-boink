@@ -1,0 +1,5 @@
+<script lang="roc">
+Model : { count : U64 }
+</script>
+
+<p>{m.count}</p>

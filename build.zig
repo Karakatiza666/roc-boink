@@ -10,6 +10,9 @@
 //!   zig build e2e       both browser suites, Joy then Shpadoinkle (Playwright, headless Chromium)
 //!   zig build e2e-shp   only the Shpadoinkle browser suite
 //!   zig build bench     js-framework-benchmark operations on both hosts (not part of e2e)
+//!   zig build shpc      the template compiler (zig/shpc, docs/SHPC_DESIGN.md) into zig-out/bin/shpc
+//!   zig build shpc-test its unit tests, tests/shpc/ goldens, roc check of the .shp examples
+//!   zig build e2e-shpc  the TodoMVC browser tests against the TodoMVC template
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dshp-release (Shpadoinkle examples without the render law check; e2e-shp needs the check),
 //! -De2e-port=<port>, -De2e-shp-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release).
@@ -104,6 +107,30 @@ pub fn build(b: *std.Build) void {
     place_shp.addBytesToSource(platformFlavor(b, false, true), "platforms/shpadoinkle/gates-release.roc");
     host_step.dependOn(&place_shp.step);
     b.getInstallStep().dependOn(host_step);
+
+    // shpc (layer 4, docs/SHPC_DESIGN.md): the template compiler, a native tool. Every
+    // app build depends on it: scripts/roc-build-app.sh runs `shpc build` on an app
+    // directory with .shp files, and finds shpc through SHPC.
+    const shpc_exe = b.addExecutable(.{ .name = "shpc", .root_module = b.createModule(.{
+        .root_source_file = b.path("zig/shpc/src/main.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    }) });
+    const shpc_install = b.addInstallArtifact(shpc_exe, .{});
+    shpc_step = &shpc_install.step;
+    // The default install prefix: the scripts run from the repo root.
+    shpc_path = "zig-out/bin/shpc";
+    b.step("shpc", "Build the template compiler into zig-out/bin/shpc").dependOn(&shpc_install.step);
+    {
+        // Unit tests (scanner, markup, script scan), then tests/shpc/ (golden outputs,
+        // messages) and `roc check` of the .shp examples.
+        const shpc_unit = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/shpc/src/main.zig"), .target = b.graph.host }) });
+        const golden = b.addSystemCommand(&.{ "scripts/shpc-test.sh", shpc_path, roc });
+        golden.has_side_effects = true;
+        golden.step.dependOn(&shpc_install.step);
+        golden.step.dependOn(&b.addRunArtifact(shpc_unit).step);
+        b.step("shpc-test", "shpc unit tests, tests/shpc/ goldens and messages, roc check of the .shp examples").dependOn(&golden.step);
+    }
 
     // Apps. The lists come from the directories, so new apps need no edit here.
     const apps_step = b.step("apps", "Build every app to wasm");
@@ -222,6 +249,16 @@ pub fn build(b: *std.Build) void {
     e2e_step.dependOn(&e2e.step);
     e2e_step.dependOn(&e2e_shp.step);
     b.step("e2e-shp", "Run only the Shpadoinkle browser suite").dependOn(&addShpE2e(b, roc, opt, e2e_shp_port, apps_step).step);
+    {
+        // The TodoMVC suite (examples/todomvc/tests/) against examples/todomvc_shp, the
+        // TodoMVC template (docs/SHPC_DESIGN.md 3.1), on the check host.
+        const run = b.addSystemCommand(&.{ "scripts/shpc-e2e.sh", roc, opt, e2e_shp_port });
+        run.has_side_effects = true;
+        run.step.dependOn(host_step);
+        run.step.dependOn(&shpc_install.step);
+        run.setEnvironmentVariable("SHPC", shpc_path);
+        b.step("e2e-shpc", "Run the TodoMVC browser tests against the TodoMVC template (examples/todomvc_shp)").dependOn(&run.step);
+    }
 
     // Benchmark: the same ports as the browser suites, so never at the same time as e2e.
     const bench = b.addSystemCommand(&.{ "scripts/bench.sh", opt, e2e_port, e2e_shp_port });
@@ -1108,6 +1145,9 @@ fn addWindowInputs(b: *std.Build, run: *std.Build.Step.Run) void {
 /// adapter (AT-SPI on Linux) from AccessKit's prebuilt static library, a lazy dependency
 /// of DVUI. +1.9 MB in a stripped window executable; -Daccesskit=false leaves it out.
 var accesskit_opt: ?bool = null;
+// The shpc install step and path, for `addApp` (set in `build`).
+var shpc_step: ?*std.Build.Step = null;
+var shpc_path: []const u8 = "zig-out/bin/shpc";
 fn accessKitOn(b: *std.Build) bool {
     if (accesskit_opt == null) accesskit_opt = b.option(bool, "accesskit", "dvui-run, dvui-test-window, dvui-release: AccessKit (screen readers over AT-SPI) in the window host (default true)") orelse true;
     return accesskit_opt.?;
@@ -1133,6 +1173,8 @@ fn addApp(b: *std.Build, apps_step: *std.Build.Step, host_step: *std.Build.Step,
     const run = b.addSystemCommand(&.{ "scripts/roc-build-app.sh", roc, opt, src, out, flavor });
     run.has_side_effects = true;
     run.step.dependOn(host_step);
+    if (shpc_step) |s| run.step.dependOn(s);
+    run.setEnvironmentVariable("SHPC", shpc_path);
     apps_step.dependOn(&run.step);
     return run;
 }

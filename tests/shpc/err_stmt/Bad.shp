@@ -1,0 +1,10 @@
+<script lang="roc">
+Todo : { id : Str, done : Bool }
+Model : { todos : List(Todo) }
+</script>
+
+<ul>
+	{#each todos as todo (todo.id)}
+		<li onclick={todo.done}>{todo.id}</li>
+	{/each}
+</ul>

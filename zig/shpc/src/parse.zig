@@ -1,0 +1,585 @@
+//! P1 split, P2 markup, P3 script scan (docs/SHPC_DESIGN.md 5.1, 5.2).
+
+const std = @import("std");
+const lex = @import("lex.zig");
+const Diag = @import("diag.zig").Diag;
+
+pub const Span = struct {
+    start: u32,
+    end: u32,
+    pub fn text(s: Span, src: []const u8) []const u8 {
+        return src[s.start..s.end];
+    }
+};
+
+/// An expression of the template: its span (no braces) and its tokens.
+pub const Expr = struct {
+    span: Span,
+    toks: []lex.Tok,
+};
+
+pub const Node = union(enum) {
+    element: Element,
+    text: Span, // raw static text, entities not decoded
+    expr: Expr, // {e}
+    if_: If,
+    each: Each,
+    key: Key,
+    const_: Const,
+};
+
+pub const Element = struct {
+    tag: Span,
+    attrs: []Attr,
+    kids: []Node,
+    open: u32, // offset of `<`
+};
+
+pub const Arm = struct { cond: Expr, body: []Node };
+pub const If = struct { arms: []Arm, else_: ?[]Node, open: u32 };
+pub const Each = struct {
+    src: Expr,
+    item: Span,
+    index: ?Span,
+    key: ?Expr,
+    body: []Node,
+    else_: ?[]Node,
+    open: u32, // offset of `{#each`
+    tag_end: u32, // offset after the closing `}` of the block tag
+};
+pub const Key = struct { e: Expr, body: []Node, open: u32 };
+pub const Const = struct { name: Span, e: Expr, open: u32 };
+
+pub const AttrKind = enum { plain, bind, class, style, on };
+pub const Mode = enum { none, shape, quiet, full };
+
+pub const Part = union(enum) { text: Span, expr: Expr };
+pub const Value = union(enum) {
+    none,
+    text: Span, // raw, entities not decoded
+    expr: Expr,
+    mixed: []Part,
+};
+
+pub const Attr = struct {
+    name: Span, // the whole name (`class:completed`, `onkeydown|shape`)
+    kind: AttrKind,
+    base: []const u8, // `completed` of `class:completed`, `keydown` of `onkeydown`, `value` of `bind:value`
+    mode: Mode,
+    value: Value,
+};
+
+pub const Script = struct {
+    body: Span, // between `>` and `</script>`
+    module: bool,
+    model: []const u8,
+};
+
+pub const File = struct {
+    scripts: []Script,
+    nodes: []Node,
+};
+
+const void_elements = [_][]const u8{ "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" };
+
+fn isVoid(tag: []const u8) bool {
+    for (void_elements) |v| if (std.mem.eql(u8, v, tag)) return true;
+    return false;
+}
+
+pub const Parser = struct {
+    src: []const u8,
+    gpa: std.mem.Allocator,
+    diag: *Diag,
+    p: usize = 0,
+    scripts: std.ArrayList(Script) = .empty,
+
+    fn fail(ps: *Parser, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) error{ Reported, OutOfMemory } {
+        return ps.diag.report(pos, title, fmt, args);
+    }
+
+    fn startsWith(ps: *Parser, s: []const u8) bool {
+        return std.mem.startsWith(u8, ps.src[ps.p..], s);
+    }
+
+    pub fn parseFile(ps: *Parser) !File {
+        const nodes = try ps.nodesUntil(.root);
+        return .{ .scripts = try ps.scripts.toOwnedSlice(ps.gpa), .nodes = nodes };
+    }
+
+    const Stop = union(enum) { root, element: []const u8, block };
+
+    /// Nodes up to the end (root), `</tag>` (element) or a `{:` / `{/` tag (block).
+    fn nodesUntil(ps: *Parser, stop: Stop) error{ Reported, OutOfMemory }![]Node {
+        var out: std.ArrayList(Node) = .empty;
+        const src = ps.src;
+        while (ps.p < src.len) {
+            if (ps.startsWith("<!--")) {
+                const e = std.mem.indexOfPos(u8, src, ps.p, "-->") orelse return ps.fail(ps.p, "UNCLOSED COMMENT", "This comment has no `-->`.", .{});
+                ps.p = e + 3;
+            } else if (ps.startsWith("</")) {
+                const start = ps.p;
+                const name_start = ps.p + 2;
+                var q = name_start;
+                while (q < src.len and src[q] != '>' and !std.ascii.isWhitespace(src[q])) q += 1;
+                const name = src[name_start..q];
+                switch (stop) {
+                    .element => |tag| {
+                        if (!std.mem.eql(u8, tag, name))
+                            return ps.fail(start, "TAG MISMATCH", "`</{s}>` is here, but `<{s}>` from {f} has no `</{s}>`.", .{ name, tag, ps.diag.loc(ps.diag.open_hint), tag });
+                        while (q < src.len and src[q] != '>') q += 1;
+                        ps.p = q + 1;
+                        return out.toOwnedSlice(ps.gpa);
+                    },
+                    else => return ps.fail(start, "UNEXPECTED CLOSING TAG", "`</{s}>` has no open `<{s}>` in this block.", .{ name, name }),
+                }
+            } else if (ps.startsWith("<script")) {
+                if (stop != .root) return ps.fail(ps.p, "SCRIPT", "A `<script>` goes at the top level of the file.", .{});
+                try ps.script();
+            } else if (src[ps.p] == '<' and ps.p + 1 < src.len and std.ascii.isAlphabetic(src[ps.p + 1])) {
+                try out.append(ps.gpa, .{ .element = try ps.element() });
+            } else if (src[ps.p] == '{') {
+                if (ps.p + 1 < src.len and (src[ps.p + 1] == ':' or src[ps.p + 1] == '/')) {
+                    if (stop != .block) {
+                        const what = if (src[ps.p + 1] == ':') "`{:...}` outside a block" else "a block close with no open block";
+                        return ps.fail(ps.p, "BLOCK MISMATCH", "This is {s}.", .{what});
+                    }
+                    return out.toOwnedSlice(ps.gpa);
+                } else if (ps.p + 1 < src.len and src[ps.p + 1] == '#') {
+                    try out.append(ps.gpa, try ps.block());
+                } else if (ps.p + 1 < src.len and src[ps.p + 1] == '@') {
+                    try out.append(ps.gpa, try ps.atTag());
+                } else {
+                    const e = try ps.hole(ps.p + 1);
+                    try out.append(ps.gpa, .{ .expr = e });
+                }
+            } else {
+                const start = ps.p;
+                while (ps.p < src.len and src[ps.p] != '<' and src[ps.p] != '{') ps.p += 1;
+                try out.append(ps.gpa, .{ .text = .{ .start = @intCast(start), .end = @intCast(ps.p) } });
+            }
+        }
+        switch (stop) {
+            .root => return out.toOwnedSlice(ps.gpa),
+            .element => |tag| return ps.fail(ps.diag.open_hint, "UNCLOSED TAG", "`<{s}>` has no `</{s}>`.", .{ tag, tag }),
+            .block => return ps.fail(ps.diag.open_hint, "UNCLOSED BLOCK", "This block has no close.", .{}),
+        }
+    }
+
+    /// `{e}` from `start` (after `{`): the expression up to its unbalanced `}`.
+    fn hole(ps: *Parser, start: usize) !Expr {
+        const e = try ps.exprTo(start, '}');
+        ps.p = e.span.end + 1;
+        return e;
+    }
+
+    fn exprTo(ps: *Parser, start: usize, closer: u8) !Expr {
+        var ep: u32 = 0;
+        const r = lex.lexUntilCloser(ps.gpa, ps.src, start, ps.src.len, &ep) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.UnclosedString => return ps.fail(ep, "UNCLOSED STRING", "This string has no closing quote.", .{}),
+            else => return ps.fail(start - 1, "UNCLOSED EXPRESSION", "This expression has no closing `{c}`.", .{closer}),
+        };
+        if (r.end >= ps.src.len or ps.src[r.end] != closer)
+            return ps.fail(if (r.end < ps.src.len) r.end else start - 1, "UNBALANCED EXPRESSION", "Expected `{c}` here.", .{closer});
+        const s = trimSpan(ps.src, start, r.end);
+        if (s.start == s.end) return ps.fail(start - 1, "EMPTY EXPRESSION", "There is no expression in these braces.", .{});
+        return .{ .span = s, .toks = r.toks };
+    }
+
+    fn script(ps: *Parser) !void {
+        const src = ps.src;
+        const open = ps.p;
+        const gt = std.mem.indexOfScalarPos(u8, src, ps.p, '>') orelse return ps.fail(open, "UNCLOSED TAG", "`<script` has no `>`.", .{});
+        const attrs = src[ps.p + 7 .. gt];
+        var module = false;
+        var model: []const u8 = "Model";
+        var lang_ok = false;
+        var it = std.mem.tokenizeAny(u8, attrs, " \t\r\n");
+        while (it.next()) |a| {
+            if (std.mem.eql(u8, a, "module")) module = true else if (std.mem.eql(u8, a, "lang=\"roc\"")) lang_ok = true else if (std.mem.startsWith(u8, a, "model=\"") and a.len > 8) model = a[7 .. a.len - 1] else return ps.fail(open, "SCRIPT", "Unknown attribute `{s}`: a script takes `lang=\"roc\"`, `module` and `model=\"Name\"`.", .{a});
+        }
+        if (!lang_ok) return ps.fail(open, "SCRIPT", "A script needs `lang=\"roc\"`.", .{});
+        const end = std.mem.indexOfPos(u8, src, gt, "</script>") orelse return ps.fail(open, "UNCLOSED TAG", "`<script>` has no `</script>`.", .{});
+        for (ps.scripts.items) |s| if (s.module == module)
+            return ps.fail(open, "SCRIPT", "A second `<script{s}>`: one of each kind.", .{if (module) " module" else ""});
+        try ps.scripts.append(ps.gpa, .{ .body = .{ .start = @intCast(gt + 1), .end = @intCast(end) }, .module = module, .model = model });
+        ps.p = end + "</script>".len;
+    }
+
+    fn element(ps: *Parser) !Element {
+        const src = ps.src;
+        const open = ps.p;
+        var q = ps.p + 1;
+        while (q < src.len and (std.ascii.isAlphanumeric(src[q]) or src[q] == '-' or src[q] == ':')) q += 1;
+        const tag: Span = .{ .start = @intCast(ps.p + 1), .end = @intCast(q) };
+        ps.p = q;
+        var attrs: std.ArrayList(Attr) = .empty;
+        var self_close = false;
+        while (true) {
+            while (ps.p < src.len and std.ascii.isWhitespace(src[ps.p])) ps.p += 1;
+            if (ps.p >= src.len) return ps.fail(open, "UNCLOSED TAG", "This tag has no `>`.", .{});
+            if (ps.startsWith("/>")) {
+                self_close = true;
+                ps.p += 2;
+                break;
+            }
+            if (src[ps.p] == '>') {
+                ps.p += 1;
+                break;
+            }
+            try attrs.append(ps.gpa, try ps.attr());
+        }
+        const tag_text = tag.text(src);
+        var kids: []Node = &.{};
+        if (!self_close and !isVoid(tag_text)) {
+            const saved = ps.diag.open_hint;
+            ps.diag.open_hint = @intCast(open);
+            kids = try ps.nodesUntil(.{ .element = tag_text });
+            ps.diag.open_hint = saved;
+        }
+        return .{ .tag = tag, .attrs = try attrs.toOwnedSlice(ps.gpa), .kids = kids, .open = @intCast(open) };
+    }
+
+    fn attr(ps: *Parser) !Attr {
+        const src = ps.src;
+        const start = ps.p;
+        while (ps.p < src.len and !std.ascii.isWhitespace(src[ps.p]) and src[ps.p] != '=' and src[ps.p] != '>' and !ps.startsWith("/>")) ps.p += 1;
+        const name: Span = .{ .start = @intCast(start), .end = @intCast(ps.p) };
+        if (name.start == name.end) return ps.fail(start, "ATTRIBUTE", "Expected an attribute name here.", .{});
+        var value: Value = .none;
+        if (ps.p < src.len and src[ps.p] == '=') {
+            ps.p += 1;
+            if (ps.p >= src.len) return ps.fail(start, "ATTRIBUTE", "This attribute has no value.", .{});
+            const c = src[ps.p];
+            if (c == '{') {
+                value = .{ .expr = try ps.hole(ps.p + 1) };
+            } else if (c == '"' or c == '\'') {
+                const q0 = ps.p + 1;
+                var parts: std.ArrayList(Part) = .empty;
+                var q = q0;
+                var piece = q0;
+                while (q < src.len and src[q] != c) {
+                    if (src[q] == '{') {
+                        if (q > piece) try parts.append(ps.gpa, .{ .text = .{ .start = @intCast(piece), .end = @intCast(q) } });
+                        const e = try ps.exprTo(q + 1, '}');
+                        try parts.append(ps.gpa, .{ .expr = e });
+                        q = e.span.end;
+                        while (src[q] != '}') q += 1;
+                        q += 1;
+                        piece = q;
+                    } else q += 1;
+                }
+                if (q >= src.len) return ps.fail(start, "ATTRIBUTE", "This attribute value has no closing quote.", .{});
+                if (q > piece) try parts.append(ps.gpa, .{ .text = .{ .start = @intCast(piece), .end = @intCast(q) } });
+                ps.p = q + 1;
+                if (parts.items.len == 0) {
+                    value = .{ .text = .{ .start = @intCast(q0), .end = @intCast(q0) } };
+                } else if (parts.items.len == 1 and parts.items[0] == .text) {
+                    value = .{ .text = parts.items[0].text };
+                } else if (parts.items.len == 1) {
+                    value = .{ .expr = parts.items[0].expr };
+                } else value = .{ .mixed = try parts.toOwnedSlice(ps.gpa) };
+            } else {
+                const q0 = ps.p;
+                while (ps.p < src.len and !std.ascii.isWhitespace(src[ps.p]) and src[ps.p] != '>' and !ps.startsWith("/>")) ps.p += 1;
+                value = .{ .text = .{ .start = @intCast(q0), .end = @intCast(ps.p) } };
+            }
+        }
+        // Kind, base name and mode.
+        var full = name.text(src);
+        var mode: Mode = .none;
+        if (std.mem.indexOfScalar(u8, full, '|')) |bar| {
+            const m = full[bar + 1 ..];
+            mode = if (std.mem.eql(u8, m, "shape")) .shape else if (std.mem.eql(u8, m, "quiet")) .quiet else if (std.mem.eql(u8, m, "full")) .full else return ps.fail(start + bar, "MODIFIER", "Unknown modifier `|{s}`: use `|shape`, `|quiet` or `|full`.", .{m});
+            full = full[0..bar];
+        }
+        var kind: AttrKind = .plain;
+        var base = full;
+        if (std.mem.startsWith(u8, full, "bind:")) {
+            kind = .bind;
+            base = full[5..];
+        } else if (std.mem.startsWith(u8, full, "class:")) {
+            kind = .class;
+            base = full[6..];
+        } else if (std.mem.startsWith(u8, full, "style:")) {
+            kind = .style;
+            base = full[6..];
+        } else if (std.mem.startsWith(u8, full, "on") and full.len > 2 and std.ascii.isLower(full[2])) {
+            kind = .on;
+            base = full[2..];
+        }
+        if (mode != .none and kind != .on) return ps.fail(start, "MODIFIER", "Only a handler (`on...`) takes a mode modifier.", .{});
+        return .{ .name = name, .kind = kind, .base = base, .mode = mode, .value = value };
+    }
+
+    /// The word after `{#`, `{:`, `{/`, `{@` at `ps.p`, with `ps.p` moved past it.
+    fn word(ps: *Parser) []const u8 {
+        const s = ps.p + 2;
+        var q = s;
+        while (q < ps.src.len and std.ascii.isAlphabetic(ps.src[q])) q += 1;
+        ps.p = q;
+        return ps.src[s..q];
+    }
+
+    fn expectClose(ps: *Parser, what: []const u8) !void {
+        while (ps.p < ps.src.len and std.ascii.isWhitespace(ps.src[ps.p])) ps.p += 1;
+        if (ps.p >= ps.src.len or ps.src[ps.p] != '}') return ps.fail(ps.p, "BLOCK TAG", "Expected `}}` to end `{s}`.", .{what});
+        ps.p += 1;
+    }
+
+    /// At a `{:` or `{/` tag: its word. Leaves `ps.p` at the tag.
+    fn peekTag(ps: *Parser) struct { sym: u8, word: []const u8, at: usize } {
+        const at = ps.p;
+        const sym = ps.src[ps.p + 1];
+        const w = ps.word();
+        ps.p = at;
+        return .{ .sym = sym, .word = w, .at = at };
+    }
+
+    fn closeBlock(ps: *Parser, name: []const u8, open: usize) !void {
+        const t = ps.peekTag();
+        if (t.sym != '/' or !std.mem.eql(u8, t.word, name))
+            return ps.fail(t.at, "BLOCK MISMATCH", "`{{{c}{s}}}` where `{{/{s}}}` should close `{{#{s}}}` from {f}.", .{ t.sym, t.word, name, name, ps.diag.loc(open) });
+        _ = ps.word();
+        try ps.expectClose(name);
+    }
+
+    fn block(ps: *Parser) error{ Reported, OutOfMemory }!Node {
+        const open = ps.p;
+        const w = ps.word();
+        const saved = ps.diag.open_hint;
+        ps.diag.open_hint = @intCast(open);
+        defer ps.diag.open_hint = saved;
+        if (std.mem.eql(u8, w, "if")) {
+            var arms: std.ArrayList(Arm) = .empty;
+            var cond = try ps.hole(ps.p);
+            var else_: ?[]Node = null;
+            while (true) {
+                const body = try ps.nodesUntil(.block);
+                try arms.append(ps.gpa, .{ .cond = cond, .body = body });
+                const t = ps.peekTag();
+                if (t.sym == ':' and std.mem.eql(u8, t.word, "else")) {
+                    _ = ps.word();
+                    var q = ps.p;
+                    while (q < ps.src.len and (ps.src[q] == ' ' or ps.src[q] == '\t')) q += 1;
+                    if (std.mem.startsWith(u8, ps.src[q..], "if ")) {
+                        cond = try ps.hole(q + 2);
+                        continue;
+                    }
+                    try ps.expectClose("{:else}");
+                    else_ = try ps.nodesUntil(.block);
+                }
+                try ps.closeBlock("if", open);
+                break;
+            }
+            return .{ .if_ = .{ .arms = try arms.toOwnedSlice(ps.gpa), .else_ = else_, .open = @intCast(open) } };
+        } else if (std.mem.eql(u8, w, "each")) {
+            // {#each SRC as NAME[, I] (KEY)}
+            const whole = try ps.exprTo(ps.p, '}');
+            const tag_end = whole.span.end;
+            var as_i: ?usize = null;
+            for (whole.toks, 0..) |t, k| {
+                if (t.kind == .lower and std.mem.eql(u8, ps.src[t.start..t.end], "as") and depthAt(whole.toks, k) == 0) {
+                    as_i = k;
+                    break;
+                }
+            }
+            const ai = as_i orelse return ps.fail(open, "EACH", "`{{#each}}` needs `as`: `{{#each todos as todo (todo.id)}}`.", .{});
+            if (ai == 0) return ps.fail(open, "EACH", "`{{#each}}` has no list before `as`.", .{});
+            const src_toks = whole.toks[0..ai];
+            const src_e: Expr = .{ .span = trimSpan(ps.src, whole.span.start, whole.toks[ai].start), .toks = src_toks };
+            var k = ai + 1;
+            if (k >= whole.toks.len or whole.toks[k].kind != .lower) return ps.fail(whole.toks[ai].start, "EACH", "Expected the item name after `as`.", .{});
+            const item: Span = .{ .start = whole.toks[k].start, .end = whole.toks[k].end };
+            k += 1;
+            var index: ?Span = null;
+            if (k < whole.toks.len and whole.toks[k].kind == .comma) {
+                if (k + 1 >= whole.toks.len or whole.toks[k + 1].kind != .lower) return ps.fail(whole.toks[k].start, "EACH", "Expected the index name after `,`.", .{});
+                index = .{ .start = whole.toks[k + 1].start, .end = whole.toks[k + 1].end };
+                k += 2;
+            }
+            var key: ?Expr = null;
+            if (k < whole.toks.len) {
+                if (whole.toks[k].kind != .lparen) return ps.fail(whole.toks[k].start, "EACH", "Expected the key in parentheses: `(todo.id)`.", .{});
+                const close = lex.matching(whole.toks, k) orelse return ps.fail(whole.toks[k].start, "EACH", "Unclosed key.", .{});
+                if (close != whole.toks.len - 1) return ps.fail(whole.toks[close + 1].start, "EACH", "Unexpected text after the key.", .{});
+                key = .{ .span = trimSpan(ps.src, whole.toks[k].end, whole.toks[close].start), .toks = whole.toks[k + 1 .. close] };
+            }
+            ps.p = tag_end + 1;
+            const body = try ps.nodesUntil(.block);
+            var else_: ?[]Node = null;
+            const t = ps.peekTag();
+            if (t.sym == ':' and std.mem.eql(u8, t.word, "else")) {
+                _ = ps.word();
+                try ps.expectClose("{:else}");
+                else_ = try ps.nodesUntil(.block);
+            }
+            try ps.closeBlock("each", open);
+            return .{ .each = .{ .src = src_e, .item = item, .index = index, .key = key, .body = body, .else_ = else_, .open = @intCast(open), .tag_end = tag_end + 1 } };
+        } else if (std.mem.eql(u8, w, "key")) {
+            const e = try ps.hole(ps.p);
+            const body = try ps.nodesUntil(.block);
+            try ps.closeBlock("key", open);
+            return .{ .key = .{ .e = e, .body = body, .open = @intCast(open) } };
+        }
+        return ps.fail(open, "UNKNOWN BLOCK", "`{{#{s}}}`: the blocks are `{{#if}}`, `{{#each}}` and `{{#key}}`.", .{w});
+    }
+
+    fn atTag(ps: *Parser) !Node {
+        const open = ps.p;
+        const w = ps.word();
+        if (!std.mem.eql(u8, w, "const")) return ps.fail(open, "UNKNOWN TAG", "`{{@{s}}}`: version 1 has `{{@const x = e}}`.", .{w});
+        while (ps.p < ps.src.len and ps.src[ps.p] == ' ') ps.p += 1;
+        const ns = ps.p;
+        while (ps.p < ps.src.len and (std.ascii.isAlphanumeric(ps.src[ps.p]) or ps.src[ps.p] == '_')) ps.p += 1;
+        const name: Span = .{ .start = @intCast(ns), .end = @intCast(ps.p) };
+        while (ps.p < ps.src.len and ps.src[ps.p] == ' ') ps.p += 1;
+        if (name.start == name.end or ps.p >= ps.src.len or ps.src[ps.p] != '=')
+            return ps.fail(open, "CONST", "Expected `{{@const name = expression}}`.", .{});
+        const e = try ps.hole(ps.p + 1);
+        return .{ .const_ = .{ .name = name, .e = e, .open = @intCast(open) } };
+    }
+};
+
+fn depthAt(toks: []const lex.Tok, k: usize) usize {
+    var d: usize = 0;
+    for (toks[0..k]) |t| switch (t.kind) {
+        .lparen, .lbrack, .lbrace => d += 1,
+        .rparen, .rbrack, .rbrace => d -|= 1,
+        else => {},
+    };
+    return d;
+}
+
+pub fn trimSpan(src: []const u8, start: usize, end: usize) Span {
+    var s = start;
+    var e = end;
+    while (s < e and std.ascii.isWhitespace(src[s])) s += 1;
+    while (e > s and std.ascii.isWhitespace(src[e - 1])) e -= 1;
+    return .{ .start = @intCast(s), .end = @intCast(e) };
+}
+
+// ---- P3: script scan ----
+
+pub const Alias = struct {
+    name: []const u8, // `Todo`, `Pair(a)`
+    body: []const u8, // the type text after `:`
+};
+
+pub const Field = struct { name: []const u8, ty: []const u8 };
+
+pub const ScriptInfo = struct {
+    imports: [][]const u8, // `import ...` lines
+    aliases: []Alias,
+    names: []Span, // top-level value names (offsets in the file)
+    first_line: u32, // byte offset of the first copied line (after imports and blank lines)
+    copy: Span, // the copied text (no imports at the start, no blank lines at the ends)
+};
+
+/// Scan the column-0 lines of a script. Imports must come first.
+pub fn scanScript(gpa: std.mem.Allocator, src: []const u8, body: Span) !ScriptInfo {
+    var imports: std.ArrayList([]const u8) = .empty;
+    var aliases: std.ArrayList(Alias) = .empty;
+    var names: std.ArrayList(Span) = .empty;
+    var p: usize = body.start;
+    // Skip the rest of the `<script>` line.
+    if (std.mem.indexOfScalarPos(u8, src[0..body.end], p, '\n')) |nl| {
+        if (std.mem.trim(u8, src[p..nl], " \t\r").len == 0) p = nl + 1;
+    }
+    var copy_start: ?usize = null;
+    var last_nonblank_end: usize = p;
+    while (p < body.end) {
+        const nl = std.mem.indexOfScalarPos(u8, src[0..body.end], p, '\n') orelse body.end;
+        const line = src[p..nl];
+        const blank = std.mem.trim(u8, line, " \t\r").len == 0;
+        if (copy_start == null and std.mem.startsWith(u8, line, "import ")) {
+            try imports.append(gpa, std.mem.trimEnd(u8, line, " \t\r"));
+        } else if (copy_start == null and blank) {
+            // leading blank line
+        } else {
+            if (copy_start == null) copy_start = p;
+            if (!blank) last_nonblank_end = nl;
+            if (line.len > 0 and (std.ascii.isAlphabetic(line[0]) or line[0] == '_')) {
+                var q: usize = 0;
+                while (q < line.len and (std.ascii.isAlphanumeric(line[q]) or line[q] == '_' or line[q] == '!')) q += 1;
+                const name = line[0..q];
+                if (std.ascii.isUpper(line[0])) {
+                    // `Name :` or `Name(a) :` is an alias; `:=` and `::` are nominal.
+                    var r = q;
+                    if (r < line.len and line[r] == '(') {
+                        while (r < line.len and line[r] != ')') r += 1;
+                        r += 1;
+                    }
+                    const head = line[0..r];
+                    const rest = std.mem.trimStart(u8, line[r..], " ");
+                    if (rest.len > 0 and rest[0] == ':' and !(rest.len > 1 and (rest[1] == '=' or rest[1] == ':'))) {
+                        // The body runs to the next column-0 line.
+                        var e = nl;
+                        while (e < body.end) {
+                            const n2 = std.mem.indexOfScalarPos(u8, src[0..body.end], e + 1, '\n') orelse body.end;
+                            if (e + 1 < body.end and (src[e + 1] == ' ' or src[e + 1] == '\t')) e = n2 else break;
+                        }
+                        const start_body = @intFromPtr(rest.ptr) - @intFromPtr(src.ptr) + 1;
+                        try aliases.append(gpa, .{ .name = head, .body = std.mem.trim(u8, src[start_body..@min(e, body.end)], " \t\r\n") });
+                    }
+                } else if (!std.mem.eql(u8, name, "expect") and !std.mem.eql(u8, name, "import")) {
+                    const off = p;
+                    try names.append(gpa, .{ .start = @intCast(off), .end = @intCast(off + q) });
+                }
+            }
+        }
+        p = nl + 1;
+    }
+    const cs = copy_start orelse body.end;
+    // Deduplicate names (`f :` and `f =`).
+    var uniq: std.ArrayList(Span) = .empty;
+    outer: for (names.items) |n| {
+        for (uniq.items) |u| if (std.mem.eql(u8, u.text(src), n.text(src))) continue :outer;
+        try uniq.append(gpa, n);
+    }
+    return .{
+        .imports = try imports.toOwnedSlice(gpa),
+        .aliases = try aliases.toOwnedSlice(gpa),
+        .names = try uniq.toOwnedSlice(gpa),
+        .first_line = @intCast(cs),
+        .copy = .{ .start = @intCast(cs), .end = @intCast(@max(cs, last_nonblank_end)) },
+    };
+}
+
+/// The fields of a record type text `{ a : T, b : U }`, or null.
+pub fn recordFields(gpa: std.mem.Allocator, ty: []const u8) !?[]Field {
+    const t = std.mem.trim(u8, ty, " \t\r\n");
+    if (t.len < 2 or t[0] != '{' or t[t.len - 1] != '}') return null;
+    var out: std.ArrayList(Field) = .empty;
+    const inner = t[1 .. t.len - 1];
+    var depth: usize = 0;
+    var start: usize = 0;
+    var k: usize = 0;
+    while (k <= inner.len) : (k += 1) {
+        const c: u8 = if (k < inner.len) inner[k] else ',';
+        switch (c) {
+            '(', '[', '{' => depth += 1,
+            ')', ']', '}' => depth -|= 1,
+            ',' => if (depth == 0) {
+                const part = std.mem.trim(u8, inner[start..k], " \t\r\n");
+                start = k + 1;
+                if (part.len == 0) continue;
+                const colon = std.mem.indexOfScalar(u8, part, ':') orelse return null;
+                try out.append(gpa, .{ .name = std.mem.trim(u8, part[0..colon], " \t"), .ty = std.mem.trim(u8, part[colon + 1 ..], " \t\r\n") });
+            },
+            else => {},
+        }
+    }
+    return try out.toOwnedSlice(gpa);
+}
+
+test "record fields" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const f = (try recordFields(arena.allocator(), "{ todos : List(Todo), pair : (Str, U64), r : { a : Str } }")).?;
+    try std.testing.expectEqual(@as(usize, 3), f.len);
+    try std.testing.expectEqualStrings("List(Todo)", f[0].ty);
+    try std.testing.expectEqualStrings("(Str, U64)", f[1].ty);
+    try std.testing.expectEqualStrings("{ a : Str }", f[2].ty);
+}

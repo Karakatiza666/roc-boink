@@ -1,0 +1,7 @@
+── ● BLOCK MISMATCH ── Bad.shp:9:3
+
+9 | 		{/each}
+    		^
+
+`{/each}` where `{/if}` should close `{#if}` from Bad.shp:7:3.
+

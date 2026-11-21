@@ -1,0 +1,7 @@
+<script lang="roc">
+Model : { items : List(Str) }
+</script>
+
+<ul>
+	<li>one
+</ul>

@@ -1,0 +1,7 @@
+── ● TAG MISMATCH ── Bad.shp:7:1
+
+7 | </ul>
+    ^
+
+`</ul>` is here, but `<li>` from Bad.shp:6:2 has no `</li>`.
+
