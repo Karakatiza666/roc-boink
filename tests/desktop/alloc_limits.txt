@@ -20,10 +20,10 @@ m3/todos.toggle 6 568
 m3/todos.remove 5 416
 
 # examples/biglist/desktop.roc, 100,000 rows in `each_window`: a scroll by 5 rows, then by
-# 1. The 6.4 MB are the app's `status` hole: `m.rows.keep_if(|r| r.done).len()` copies
-# the 100,000 rows (64 bytes each) on every refresh that calls it.
-m5/biglist.scroll 12 6401156
-m5/biglist.scroll-row 10 6401148
+# 1. Was 12 calls / 6,401,156 bytes and 10 / 6,401,148: the app's `status` hole copied the
+# 100,000 rows with keep_if(...).len() on every refresh; it counts them with count_if now.
+m5/biglist.scroll 11 1140
+m5/biglist.scroll-row 9 1132
 
 # examples/desktop/switch_keys.roc: a new key after 3,300 (remount and switch), the mount
 # of 2,000 rows each with a switch, the shift of their values.

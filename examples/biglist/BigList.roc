@@ -66,7 +66,7 @@ key = |r| r.id.to_str()
 
 status : BigList.Model -> Str
 status = |m| {
-	done = m.rows.keep_if(|r| r.done).len()
+	done = m.rows.count_if(|r| r.done)
 	focus = if (m.win.focus == "") "-" else m.win.focus
 	"${m.rows.len().to_str()} rows; ${done.to_str()} done; focus ${focus}"
 }
