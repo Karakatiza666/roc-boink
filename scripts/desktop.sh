@@ -232,6 +232,7 @@ UI=(
 	"queue/fixed tests/desktop/queue/shapes.roc"
 	"queue/disabled tests/desktop/queue/shapes.roc"
 	"queue/fieldset tests/desktop/queue/fieldset.roc"
+	"queue/clips tests/desktop/queue/clips.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,

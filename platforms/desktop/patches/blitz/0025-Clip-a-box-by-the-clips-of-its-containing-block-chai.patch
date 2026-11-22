@@ -1,0 +1,1156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sun, 22 Nov 2026 20:36:29 +0400
+Subject: [PATCH 25/27] Clip a box by the clips of its containing-block chain
+ when painting
+
+Blitz pushed an overflow clip as a layer around the contents of the box
+that clips, so a box was clipped by the clips of the boxes that paint it.
+A browser clips a box by the boxes on its containing-block chain that clip
+their contents (CSS Overflow 3: a box's overflow clip applies to its
+descendants except those whose containing block is its ancestor or the
+viewport). The two differ wherever the paint tree leaves that chain: a
+`position: fixed` backdrop inside a small fixed layer that clips was cut
+to the layer (the layer's stacking context paints it), and a z-indexed box
+inside a static box that clips escaped the clip (the root's stacking
+context paints it).
+
+Overflow clips are no longer nested by the painting recursion. The painter
+keeps the stack of layers it pushed (`clips::ClipStack`): overflow clips,
+each named by the box that clips, and effects (opacity, filters, masks,
+clip paths, blending, the `clip` property). Before it paints a box it pops
+and pushes clips until the clips in force are exactly the box's chain
+(`blitz_dom::next_clip`, from the box's containing block up); in-flow
+children share their parent's and cost nothing. An effect applies to all
+its box paints, so clips below it stay in force inside it: a box that
+paints an adopted box pops the clips above the enclosing effect before it
+pushes an effect, and they are pushed again inside where needed. The
+visible region used for culling follows the same chain. A box that clips
+and is not painted yet when a box lifted past it needs its clip (z-index
+-1) is placed as its painter places hoisted children.
+
+`Node::content_clip_axes` and `Node::clips_contents` are the rule of which
+boxes clip, shared with hit testing.
+---
+ packages/blitz-dom/src/layout/paint_tree.rs |  92 ++++-
+ packages/blitz-dom/src/lib.rs               |   4 +-
+ packages/blitz-paint/src/clips.rs           | 172 +++++++++
+ packages/blitz-paint/src/lib.rs             |   1 +
+ packages/blitz-paint/src/render.rs          | 378 +++++++++++++++-----
+ tests/blitz-tests/tests/all.rs              |   1 +
+ tests/blitz-tests/tests/clip_chain.rs       | 167 +++++++++
+ 7 files changed, 716 insertions(+), 99 deletions(-)
+ create mode 100644 packages/blitz-paint/src/clips.rs
+ create mode 100644 tests/blitz-tests/tests/clip_chain.rs
+
+diff --git a/packages/blitz-dom/src/layout/paint_tree.rs b/packages/blitz-dom/src/layout/paint_tree.rs
+index dae1b5a8..76768111 100644
+--- a/packages/blitz-dom/src/layout/paint_tree.rs
++++ b/packages/blitz-dom/src/layout/paint_tree.rs
+@@ -15,8 +15,16 @@
+ //! an absolute box inside an `opacity` group), that stacking context paints
+ //! the box instead. The box is *adopted*: its layout parent's pass lists it
+ //! for the stacking context (see [`BaseDocument::stacking_context_between`]),
+-//! and its containing block skips it. Clips are not adjusted: an adopted box
+-//! is clipped by the clips of the stacking context that paints it.
++//! and its containing block skips it.
++//!
++//! Clips do not follow the paint tree either. A box is clipped by the boxes on
++//! its containing-block chain that clip their contents (CSS Overflow 3: a
++//! box's overflow clip applies to its descendants except those whose
++//! containing block is an ancestor of it or the viewport), so an adopted box
++//! escapes the clips between its containing block and the stacking context
++//! that paints it, and a z-indexed box lifted past a static box that clips is
++//! still clipped by it. [`next_clip`] walks that chain for painting and hit
++//! testing.
+ 
+ use blitz_traits::node_id::NodeId;
+ use std::cell::Cell;
+@@ -116,6 +124,40 @@ fn offset_from_root(tree: &NodeTree, node_id: NodeId) -> Point<f32> {
+     position
+ }
+ 
++/// What [`next_clip`] finds on a containing-block chain.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum ClipStep {
++    /// The chain reached the box it was asked to stop at.
++    Stop,
++    /// A box that clips its contents.
++    Clip(NodeId),
++    /// The top of the chain: no box clips.
++    Root,
++}
++
++/// The first box from `start` up the containing-block chain
++/// ([`Node::containing_block`]) that is `stop` or clips its contents
++/// ([`Node::clips_contents`]). The clips of a box are those of the boxes that
++/// clip on its chain from its containing block up: a painter or hit test asks
++/// from a box's containing block, stopping at the box it descends from, whose
++/// clips it knows.
++pub fn next_clip(tree: &NodeTree, start: Option<NodeId>, stop: NodeId) -> ClipStep {
++    let mut current = start;
++    while let Some(id) = current {
++        if id == stop {
++            return ClipStep::Stop;
++        }
++        let Some(node) = tree.get(id) else {
++            break;
++        };
++        if node.clips_contents() {
++            return ClipStep::Clip(id);
++        }
++        current = node.containing_block();
++    }
++    ClipStep::Root
++}
++
+ /// A child with a z_index that is hoisted up to it's containing Stacking Context for paint purposes
+ #[derive(Debug, Clone)]
+ pub struct HoistedPaintChild {
+@@ -624,6 +666,52 @@ impl BaseDocument {
+ }
+ 
+ impl Node {
++    /// The axes `(x, y)` on which this box clips its contents to its padding
++    /// box: where `overflow` is not `visible`, and both for `contain: paint`,
++    /// replaced elements, sub-documents and text inputs. The root element
++    /// never clips (its overflow applies to the viewport). Painting clips both
++    /// axes when either clips.
++    pub fn content_clip_axes(&self) -> (bool, bool) {
++        use style::values::computed::{Contain, Overflow};
++        use style::values::specified::box_::DisplayOutside;
++
++        let Some(style) = self.primary_styles() else {
++            return (false, false);
++        };
++        if self
++            .parent
++            .and_then(|id| self.tree().get(id))
++            .is_some_and(|parent| matches!(parent.data, crate::node::NodeData::Document(_)))
++        {
++            return (false, false);
++        }
++        let box_style = style.get_box();
++        let contain_paint = box_style.slow_clone_contain().contains(Contain::PAINT) && {
++            let display = style.clone_display();
++            let is_internal_table_box_other_than_cell = display.outside()
++                == DisplayOutside::InternalTable
++                && display.inside() != DisplayInside::TableCell;
++            !display.is_inline_flow() && !is_internal_table_box_other_than_cell
++        };
++        let replaced = self.element_data().is_some_and(|e| {
++            e.raster_image_data().is_some()
++                || e.sub_doc_data().is_some()
++                || e.text_input_data().is_some()
++        });
++        let both = contain_paint || replaced;
++        (
++            both || !matches!(box_style.overflow_x, Overflow::Visible),
++            both || !matches!(box_style.overflow_y, Overflow::Visible),
++        )
++    }
++
++    /// Whether this box clips its contents on either axis (see
++    /// [`Self::content_clip_axes`]).
++    pub fn clips_contents(&self) -> bool {
++        let (x, y) = self.content_clip_axes();
++        x || y
++    }
++
+     /// Whether this node paints its positioned descendants itself (CSS 2.1
+     /// Appendix E step 8) rather than leaving them to an ancestor: positioned
+     /// boxes, and boxes that clip their contents. Stacking-context roots are
+diff --git a/packages/blitz-dom/src/lib.rs b/packages/blitz-dom/src/lib.rs
+index 96005319..16e2c1a7 100644
+--- a/packages/blitz-dom/src/lib.rs
++++ b/packages/blitz-dom/src/lib.rs
+@@ -84,7 +84,9 @@ pub mod util;
+ mod accessibility;
+ 
+ pub use crate::layout::LayoutPassState;
+-pub use crate::layout::paint_tree::{HoistedPaintChild, StackingContext, hoisted_child_position};
++pub use crate::layout::paint_tree::{
++    ClipStep, HoistedPaintChild, StackingContext, hoisted_child_position, next_clip,
++};
+ pub use crate::layout::replaced::IntrinsicSizes;
+ pub use crate::layout::text_transform::{full_size_kana, full_width};
+ #[cfg(feature = "custom-widget")]
+diff --git a/packages/blitz-paint/src/clips.rs b/packages/blitz-paint/src/clips.rs
+new file mode 100644
+index 00000000..4835fd39
+--- /dev/null
++++ b/packages/blitz-paint/src/clips.rs
+@@ -0,0 +1,172 @@
++//! Overflow clips by the containing-block chain.
++//!
++//! A box is clipped by the boxes on its containing-block chain that clip their
++//! contents (see `blitz_dom::next_clip`), as browsers build their clip trees.
++//! The paint tree does not follow that chain: a stacking context paints the
++//! out-of-flow boxes it adopts from an ancestor containing block, which escape
++//! the clips in between, and lifts z-indexed boxes past static boxes that clip
++//! them. So overflow clips are not layers nested by the painting recursion.
++//! The painter keeps the stack of the layers it pushed, overflow clips (each
++//! named by the box that clips) and effects (opacity, filters, masks, clip
++//! paths, blending, the `clip` property), and before it paints a box it pops
++//! and pushes clips until the clips in force are exactly that box's chain.
++//!
++//! An effect applies to everything its box paints, so the clips below an
++//! effect stay in force inside it. Before an effect is pushed, the clips are
++//! set to the box's own chain, which every box it paints shares, unless it
++//! paints an adopted box (`NodeFlags::PAINTS_ADOPTED_BOXES`): then every clip
++//! above the enclosing effect is popped first, and pushed again inside the
++//! effect where needed (an adopted box's chain is a prefix of its painter's).
++
++use std::cell::RefCell;
++use std::collections::HashMap;
++
++use anyrender::{NonUniformRoundedRect, PaintScene};
++use blitz_dom::NodeId;
++use kurbo::{Affine, Rect};
++use peniko::BlendMode;
++
++use crate::layers::LayerManager;
++
++/// A box that clips its contents, with its clip as the painter pushes it.
++pub(crate) struct ClipNode {
++    /// The next box up its containing-block chain that clips.
++    pub(crate) parent: Option<NodeId>,
++    pub(crate) transform: Affine,
++    pub(crate) shape: NonUniformRoundedRect,
++    /// The visible region under this clip and those of its chain, as a
++    /// rectangle in screen coordinates (the viewport narrowed by each), for
++    /// culling.
++    pub(crate) rect: Rect,
++}
++
++/// The clips a box is painted under: the innermost box of its chain (`None`:
++/// no clip), and the visible region under them (see [`ClipNode::rect`]).
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct ClipRef {
++    pub(crate) id: Option<NodeId>,
++    pub(crate) rect: Rect,
++}
++
++enum Pushed {
++    /// An overflow clip, `pushed` unless the layer limit was reached.
++    Clip { owner: NodeId, pushed: bool },
++    Effect,
++}
++
++/// The clips of one scene (see the module docs).
++#[derive(Default)]
++pub(crate) struct ClipStack {
++    nodes: RefCell<HashMap<NodeId, ClipNode>>,
++    stack: RefCell<Vec<Pushed>>,
++}
++
++impl ClipStack {
++    pub(crate) fn insert(&self, id: NodeId, node: ClipNode) {
++        self.nodes.borrow_mut().insert(id, node);
++    }
++
++    pub(crate) fn rect(&self, id: NodeId) -> Option<Rect> {
++        self.nodes.borrow().get(&id).map(|node| node.rect)
++    }
++
++    /// The innermost clip in force. The clips in force always form one chain,
++    /// so this names all of them.
++    fn innermost(&self) -> Option<NodeId> {
++        self.stack.borrow().iter().rev().find_map(|entry| match entry {
++            Pushed::Clip { owner, .. } => Some(*owner),
++            Pushed::Effect => None,
++        })
++    }
++
++    /// Pop and push clips until those in force are `target` and its chain.
++    pub(crate) fn set(
++        &self,
++        scene: &mut impl PaintScene,
++        layers: &LayerManager,
++        target: Option<NodeId>,
++    ) {
++        if self.innermost() == target {
++            return;
++        }
++        let nodes = self.nodes.borrow();
++        let mut chain = Vec::new();
++        let mut current = target;
++        while let Some(id) = current {
++            chain.push(id);
++            current = nodes.get(&id).and_then(|node| node.parent);
++        }
++        chain.reverse();
++
++        let mut stack = self.stack.borrow_mut();
++        let in_force: Vec<NodeId> = stack
++            .iter()
++            .filter_map(|entry| match entry {
++                Pushed::Clip { owner, .. } => Some(*owner),
++                Pushed::Effect => None,
++            })
++            .collect();
++        let keep = in_force
++            .iter()
++            .zip(&chain)
++            .take_while(|(a, b)| a == b)
++            .count();
++        let mut count = in_force.len();
++        while count > keep {
++            let Some(Pushed::Clip { pushed, .. }) = stack.last() else {
++                // A clip below an effect: the effect's rule above keeps this
++                // from happening; if it does, the box is clipped by more.
++                debug_assert!(false, "a clip below an effect is not in the chain");
++                break;
++            };
++            layers.maybe_pop_layer(scene, *pushed);
++            stack.pop();
++            count -= 1;
++        }
++        for &id in &chain[keep..] {
++            let Some(node) = nodes.get(&id) else {
++                continue;
++            };
++            let pushed = layers.maybe_push_layer(
++                scene,
++                true,
++                BlendMode::default(),
++                1.0,
++                node.transform,
++                &node.shape,
++                None,
++                None,
++            );
++            stack.push(Pushed::Clip { owner: id, pushed });
++        }
++    }
++
++    /// Pop the clips above the innermost effect (or all): before an effect is
++    /// pushed for a box that paints an adopted box, and when it is popped.
++    pub(crate) fn floor(&self, scene: &mut impl PaintScene, layers: &LayerManager) {
++        let mut stack = self.stack.borrow_mut();
++        while let Some(Pushed::Clip { pushed, .. }) = stack.last() {
++            layers.maybe_pop_layer(scene, *pushed);
++            stack.pop();
++        }
++    }
++
++    /// Note an effect layer the caller just pushed.
++    pub(crate) fn push_effect(&self) {
++        self.stack.borrow_mut().push(Pushed::Effect);
++    }
++
++    /// Pop the clips pushed inside the innermost effect and forget the effect:
++    /// before the caller pops its layer.
++    pub(crate) fn pop_effect(&self, scene: &mut impl PaintScene, layers: &LayerManager) {
++        self.floor(scene, layers);
++        let popped = self.stack.borrow_mut().pop();
++        debug_assert!(matches!(popped, Some(Pushed::Effect)));
++    }
++
++    /// Pop every clip: at the end of the scene, when no effect is open.
++    pub(crate) fn clear(&self, scene: &mut impl PaintScene, layers: &LayerManager) {
++        self.floor(scene, layers);
++        debug_assert!(self.stack.borrow().is_empty());
++    }
++}
+diff --git a/packages/blitz-paint/src/lib.rs b/packages/blitz-paint/src/lib.rs
+index 8f0366c8..48d94926 100644
+--- a/packages/blitz-paint/src/lib.rs
++++ b/packages/blitz-paint/src/lib.rs
+@@ -4,6 +4,7 @@
+ #![allow(clippy::collapsible_if)]
+ 
+ mod blend;
++mod clips;
+ mod color;
+ mod debug_overlay;
+ mod filters;
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+index b0c23241..034ede9b 100644
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -12,6 +12,7 @@ use std::sync::Arc;
+ 
+ use super::kurbo_css::CssBox;
+ use crate::blend::convert_blend_mode;
++use crate::clips::{ClipNode, ClipRef, ClipStack};
+ use crate::color::{Color, ToColorColor};
+ use crate::debug_overlay::render_debug_overlay;
+ use crate::filters::convert_filters;
+@@ -25,7 +26,7 @@ use blitz_dom::node::{
+     ListItemLayout, ListItemLayoutPosition, Marker, NodeData, RasterImageData, TextInputData,
+     TextNodeData,
+ };
+-use blitz_dom::{BaseDocument, ElementData, Node, NodeId, local_name};
++use blitz_dom::{BaseDocument, ClipStep, ElementData, Node, NodeId, local_name};
+ use blitz_traits::devtools::DevtoolSettings;
+ 
+ use style::values::computed::{BorderCornerRadius, ColorOrAuto};
+@@ -34,11 +35,7 @@ use style::{
+         ComputedValues, generated::longhands::visibility::computed_value::T as StyloVisibility,
+         style_structs::Font,
+     },
+-    values::{
+-        computed::{CSSPixelLength, Contain, Overflow},
+-        specified::box_::{DisplayInside, DisplayOutside},
+-        specified::image::ImageRendering,
+-    },
++    values::{computed::CSSPixelLength, specified::image::ImageRendering},
+ };
+ 
+ use kurbo::{self, Affine, Insets, Point, Rect, Shape, Size, Stroke, Vec2};
+@@ -130,6 +127,8 @@ pub struct BlitzDomPainter<'dom, 'a> {
+     #[cfg(feature = "scrollbars")]
+     pub(crate) scrollbar_drag_target: Option<blitz_dom::node::ScrollbarRef>,
+     pub(crate) layer_manager: LayerManager,
++    /// The overflow clips in force and those of the boxes painted so far (see `crate::clips`)
++    pub(crate) clips: ClipStack,
+     /// Reusable scratch allocations shared by all text layouts painted for this document.
+     pub(crate) draw_text_context: RefCell<DrawTextContext>,
+     /// Cached selection ranges for O(1) lookup: node_id -> (start_offset, end_offset)
+@@ -190,6 +189,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+             #[cfg(feature = "scrollbars")]
+             scrollbar_drag_target: dom.scrollbar_drag_target(),
+             layer_manager,
++            clips: ClipStack::default(),
+             draw_text_context: RefCell::new(DrawTextContext::default()),
+             selection_ranges,
+             custom_widget_scenes,
+@@ -258,8 +258,12 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+                 x: self.initial_x - (viewport_scroll.x * self.scale),
+                 y: self.initial_y - (viewport_scroll.y * self.scale),
+             }),
+-            viewport_clip_rect,
++            ClipRef {
++                id: None,
++                rect: viewport_clip_rect,
++            },
+         );
++        self.clips.clear(scene, &self.layer_manager);
+ 
+         // Render debug overlay
+         if self.dom.devtools().highlight_hover {
+@@ -308,6 +312,193 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         })
+     }
+ 
++    /// The clips of `child`, painted by `painter_id` (whose contents are painted with
++    /// `painter_transform` under `painter_clip`): those on its containing-block chain
++    /// (see `crate::clips`).
++    fn clip_target(
++        &self,
++        child: &Node,
++        painter_id: NodeId,
++        painter_transform: Affine,
++        painter_clip: ClipRef,
++    ) -> ClipRef {
++        let containing_block = child.containing_block();
++        if containing_block == Some(painter_id) {
++            return painter_clip;
++        }
++        self.clip_on_chain(containing_block, painter_id, painter_transform, painter_clip)
++    }
++
++    /// The clips of a box whose containing block is `start` (see [`Self::clip_target`]).
++    fn clip_on_chain(
++        &self,
++        start: Option<NodeId>,
++        painter_id: NodeId,
++        painter_transform: Affine,
++        painter_clip: ClipRef,
++    ) -> ClipRef {
++        let tree = self.dom.as_ref().tree();
++        match blitz_dom::next_clip(tree, start, painter_id) {
++            ClipStep::Stop => painter_clip,
++            ClipStep::Root => ClipRef {
++                id: None,
++                rect: Rect::new(0.0, 0.0, self.width as f64, self.height as f64),
++            },
++            ClipStep::Clip(id) => {
++                if let Some(rect) = self.clips.rect(id) {
++                    return ClipRef { id: Some(id), rect };
++                }
++                // A box between the child and its painter that has not been painted yet (a
++                // z-indexed box lifted past a static box that clips, painted before it). No
++                // transformed box lies between them (it would be the stacking context), so the
++                // box is placed as the painter would place a hoisted child.
++                let node = &tree[id];
++                let parent = self.clip_on_chain(
++                    node.containing_block(),
++                    painter_id,
++                    painter_transform,
++                    painter_clip,
++                );
++                let offset = blitz_dom::hoisted_child_position(tree, painter_id, id);
++                let transform = self.node_transform(
++                    node,
++                    painter_transform.pre_translate(Vec2 {
++                        x: offset.x as f64 * self.scale,
++                        y: offset.y as f64 * self.scale,
++                    }),
++                );
++                let Some(styles) = node.primary_styles() else {
++                    return parent;
++                };
++                let frame = create_css_rect(&styles, node.final_layout(), self.scale);
++                self.add_clip_node(id, node, &frame, parent, transform)
++            }
++        }
++    }
++
++    /// Record the clip of `node` (which clips its contents), painted with `transform` under
++    /// `parent`, and return the clips of its contents.
++    fn add_clip_node(
++        &self,
++        id: NodeId,
++        node: &Node,
++        frame: &CssBox,
++        parent: ClipRef,
++        transform: Affine,
++    ) -> ClipRef {
++        let is_text_input = node
++            .element_data()
++            .and_then(|el| el.text_input_data())
++            .is_some();
++        let shape = if is_text_input {
++            frame.text_input_clip_shape()
++        } else {
++            frame.padding_box_shape()
++        };
++        let screen_transform = Affine::translate(Vec2 {
++            x: -self.initial_x,
++            y: -self.initial_y,
++        }) * transform;
++        let rect = parent
++            .rect
++            .intersect(screen_transform.transform_rect_bbox(shape.bounding_box()));
++        self.clips.insert(
++            id,
++            ClipNode {
++                parent: parent.id,
++                transform,
++                shape,
++                rect,
++            },
++        );
++        ClipRef { id: Some(id), rect }
++    }
++
++    /// Set the clips in force for pushing an effect layer of a box painted under `clip` (see
++    /// `crate::clips`): all above the enclosing effect popped when the box paints an adopted
++    /// box, else the box's own.
++    fn enter_effect(&self, scene: &mut impl PaintScene, node: &Node, clip: ClipRef) {
++        if node.flags.paints_adopted_boxes() {
++            self.clips.floor(scene, &self.layer_manager);
++        } else {
++            self.clips.set(scene, &self.layer_manager, clip.id);
++        }
++    }
++
++    /// [`LayerManager::maybe_with_layer`] for an effect layer of `node`, painted under `clip`.
++    #[allow(clippy::too_many_arguments)]
++    fn with_effect_layer<S: PaintScene>(
++        &self,
++        scene: &mut S,
++        node: &Node,
++        clip: ClipRef,
++        condition: bool,
++        blend_mode: BlendMode,
++        opacity: f32,
++        transform: Affine,
++        shape: &impl Shape,
++        filter: Option<Arc<anyrender::Filter>>,
++        backdrop_filter: Option<Arc<anyrender::Filter>>,
++        paint_layer: impl FnOnce(&mut S),
++    ) {
++        let pushed = self.push_effect_layer(
++            scene,
++            node,
++            clip,
++            condition,
++            blend_mode,
++            opacity,
++            transform,
++            shape,
++            filter,
++            backdrop_filter,
++        );
++        paint_layer(scene);
++        self.pop_effect_layer(scene, pushed);
++    }
++
++    /// Push an effect layer of `node` (see [`Self::with_effect_layer`]).
++    #[allow(clippy::too_many_arguments)]
++    fn push_effect_layer(
++        &self,
++        scene: &mut impl PaintScene,
++        node: &Node,
++        clip: ClipRef,
++        condition: bool,
++        blend_mode: BlendMode,
++        opacity: f32,
++        transform: Affine,
++        shape: &impl Shape,
++        filter: Option<Arc<anyrender::Filter>>,
++        backdrop_filter: Option<Arc<anyrender::Filter>>,
++    ) -> bool {
++        if condition {
++            self.enter_effect(scene, node, clip);
++        }
++        let pushed = self.layer_manager.maybe_push_layer(
++            scene,
++            condition,
++            blend_mode,
++            opacity,
++            transform,
++            shape,
++            filter,
++            backdrop_filter,
++        );
++        if pushed {
++            self.clips.push_effect();
++        }
++        pushed
++    }
++
++    /// Pop an effect layer pushed by [`Self::push_effect_layer`].
++    fn pop_effect_layer(&self, scene: &mut impl PaintScene, pushed: bool) {
++        if pushed {
++            self.clips.pop_effect(scene, &self.layer_manager);
++        }
++        self.layer_manager.maybe_pop_layer(scene, pushed);
++    }
++
+     /// Paint an SVG image as its own isolated group, so blend modes inside the image
+     /// composite with the image's own content rather than the page behind it.
+     #[cfg(feature = "svg")]
+@@ -336,23 +527,9 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         );
+     }
+ 
+-    fn should_clip_node(&self, node: &Node, styles: &ComputedValues) -> bool {
+-        let box_style = styles.get_box();
+-        let contain_paint = box_style.slow_clone_contain().contains(Contain::PAINT) && {
+-            let display = styles.clone_display();
+-            let is_internal_table_box_other_than_cell = display.outside()
+-                == DisplayOutside::InternalTable
+-                && display.inside() != DisplayInside::TableCell;
+-            !display.is_inline_flow() && !is_internal_table_box_other_than_cell
+-        };
+-        let element = node.element_data();
+-        self.root_element_id != Some(node.id)
+-            && (element.and_then(|e| e.raster_image_data()).is_some()
+-                || element.and_then(|e| e.sub_doc_data()).is_some()
+-                || element.and_then(|e| e.text_input_data()).is_some()
+-                || contain_paint
+-                || !matches!(box_style.overflow_x, Overflow::Visible)
+-                || !matches!(box_style.overflow_y, Overflow::Visible))
++    /// Whether this element clips its contents (`blitz_dom`'s rule, shared with hit testing).
++    fn should_clip_node(&self, node: &Node) -> bool {
++        node.clips_contents()
+     }
+ 
+     fn draw_text_mask(
+@@ -383,7 +560,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         };
+         let pushed = self.layer_manager.maybe_push_layer(
+             scene,
+-            self.should_clip_node(node, &styles),
++            self.should_clip_node(node),
+             BlendMode::default(),
+             1.0,
+             transform,
+@@ -444,9 +621,10 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         scene: &mut impl PaintScene,
+         node_id: NodeId,
+         parent_style_transform: Affine,
+-        clip_rect: Rect,
++        clip: ClipRef,
+     ) {
+         let node = &self.dom.as_ref().tree()[node_id];
++        let clip_rect = clip.rect;
+ 
+         // Early return if the element is hidden
+         if matches!(node.taffy_display(), taffy::Display::None) {
+@@ -478,11 +656,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         }
+         let has_opacity = opacity < 1.0;
+ 
+-        let should_clip = self.should_clip_node(node, &styles);
+-        let is_text_input = node
+-            .element_data()
+-            .and_then(|el| el.text_input_data())
+-            .is_some();
++        let should_clip = self.should_clip_node(node);
+ 
+         // Apply padding/border offset to inline root
+         let taffy::Layout {
+@@ -516,8 +690,9 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         let screen_bbox = screen_transform.transform_rect_bbox(overflow.union(border_box));
+ 
+         // Cull elements that fall entirely outside the current clip rectangle. In addition to
+-        // the viewport, `clip_rect` is narrowed by any ancestor scrollport (see below), so this
+-        // also culls elements scrolled out of view inside a clipping/scrolling container.
++        // the viewport, `clip_rect` is narrowed by the scrollports on the element's
++        // containing-block chain (see below), so this also culls elements scrolled out of view
++        // inside a clipping/scrolling container.
+         // Not an element that paints an out-of-flow box adopted from an ancestor containing
+         // block (see `blitz_dom::layout::paint_tree`): its overflow does not cover that box.
+         if !node.flags.paints_adopted_boxes()
+@@ -563,19 +738,14 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+ 
+         let mut cx = self.element_cx(node, *node.final_layout(), transform, custom_widget_scene);
+ 
+-        // If this element clips its overflow it establishes a scrollport: narrow the clip
+-        // rectangle passed to descendants to the visible (clipped) region so that content
+-        // scrolled out of view is culled rather than drawn and clipped away. The box used
+-        // here matches the clip applied to the content below.
+-        let child_clip_rect = if should_clip {
+-            let clip_box = if is_text_input {
+-                cx.frame.text_input_clip_shape()
+-            } else {
+-                cx.frame.padding_box_shape()
+-            };
+-            clip_rect.intersect(screen_transform.transform_rect_bbox(clip_box.bounding_box()))
++        // If this element clips its overflow it establishes a scrollport: its contents are
++        // painted under its clip as well as its own (see `crate::clips`), and the visible
++        // region passed to them is narrowed to the clipped region so that content scrolled out
++        // of view is culled rather than drawn and clipped away.
++        let content_clip = if should_clip {
++            self.add_clip_node(node_id, node, &cx.frame, clip, cx.transform)
+         } else {
+-            clip_rect
++            clip
+         };
+ 
+         // Compute clip-path (if any) and wrap all rendering in a clip layer
+@@ -591,8 +761,10 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         if css_clip_rect.is_some_and(|rect| rect.is_zero_area()) {
+             return;
+         }
+-        let css_clip_layer_pushed = self.layer_manager.maybe_push_layer(
++        let css_clip_layer_pushed = self.push_effect_layer(
+             scene,
++            node,
++            clip,
+             css_clip_rect.is_some(),
+             BlendMode::default(),
+             1.0,
+@@ -606,8 +778,10 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         // descendants are not clipped to the element's border box.
+         let blend = convert_blend_mode(effects.mix_blend_mode);
+         let isolate = styles.get_box().isolation == Isolation::Isolate;
+-        let blend_layer_pushed = self.layer_manager.maybe_push_layer(
++        let blend_layer_pushed = self.push_effect_layer(
+             scene,
++            node,
++            clip,
+             isolate || blend != BlendMode::default(),
+             blend,
+             if isolate { 1.0 - f32::EPSILON } else { 1.0 },
+@@ -624,14 +798,17 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+ 
+         let paints_own_box = !node.is_inline_with_only_block_children();
+ 
++        self.clips.set(scene, &self.layer_manager, clip.id);
+         cx.draw_outline(scene);
+         if paints_own_box {
+             cx.draw_outset_box_shadow(scene);
+         }
+ 
+         // clip-path clip ayer
+-        self.layer_manager.maybe_with_layer(
++        self.with_effect_layer(
+             scene,
++            node,
++            clip,
+             has_clip_path,
+             BlendMode::default(),
+             1.0,
+@@ -642,7 +819,13 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+             |scene| {
+                 // If the element has a CSS `mask`, then push an isolation layer for the
+                 // masked content. The mask is applied when the layer is popped below.
++                if cx.has_css_mask() {
++                    self.enter_effect(scene, node, clip);
++                }
+                 let mask_layer_pushed = cx.maybe_push_css_mask_layer(scene);
++                if mask_layer_pushed {
++                    self.clips.push_effect();
++                }
+                 // `cx.transform` is mutated to apply scroll offsets while drawing content.
+                 // Save it so that the mask can be drawn untransformed by scroll offsets.
+                 let unscrolled_transform = cx.transform;
+@@ -673,8 +856,10 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+ 
+                 // Opacity/Filter layer if box has opacity or a filter.
+                 // Clipped to border-box as it needs to include the background and borders.
+-                self.layer_manager.maybe_with_layer(
++                self.with_effect_layer(
+                     scene,
++                    node,
++                    clip,
+                     has_opacity || filter.is_some() || backdrop_filter.is_some(),
+                     BlendMode::default(),
+                     opacity,
+@@ -683,6 +868,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+                     filter,
+                     backdrop_filter,
+                     |scene| {
++                        self.clips.set(scene, &self.layer_manager, clip.id);
+                         if paints_own_box {
+                             cx.draw_background(scene);
+                             cx.draw_inset_box_shadow(scene);
+@@ -694,49 +880,35 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+                         }
+                         cx.stroke_devtools(scene);
+ 
+-                        // TODO: allow layers with opacity to be unclipped (overflow: visible)
+-                        let clip = if is_text_input {
+-                            &cx.frame.text_input_clip_shape()
+-                        } else {
+-                            &cx.frame.padding_box_shape()
++                        // The contents, under this box's clip if it clips them. Each child
++                        // sets the clips of its own chain.
++                        self.clips
++                            .set(scene, &self.layer_manager, content_clip.id);
++
++                        // Now that background has been drawn, offset pos and cx in order to draw our contents scrolled
++                        let content_position = Point {
++                            x: content_position.x - node.scroll_offset().x,
++                            y: content_position.y - node.scroll_offset().y,
+                         };
+ 
+-                        // Clip layer if box requires clipping. Opacity set to 1.0
+-                        self.layer_manager.maybe_with_layer(
+-                            scene,
+-                            should_clip,
+-                            BlendMode::default(),
+-                            1.0, // opacity
+-                            cx.transform,
+-                            clip,
+-                            None,
+-                            None,
+-                            |scene| {
+-                                // Now that background has been drawn, offset pos and cx in order to draw our contents scrolled
+-                                let content_position = Point {
+-                                    x: content_position.x - node.scroll_offset().x,
+-                                    y: content_position.y - node.scroll_offset().y,
+-                                };
+-
+-                                cx.transform = self.scrolled_transform(node, cx.transform);
+-                                cx.draw_image(scene);
+-                                #[cfg(feature = "svg")]
+-                                cx.draw_svg(scene);
+-                                #[cfg(feature = "custom-widget")]
+-                                cx.draw_custom_widget(scene);
+-                                cx.draw_sub_document(scene);
+-                                cx.draw_input(scene);
+-                                cx.draw_text_input_text(scene, content_position);
+-                                cx.draw_inline_layout(scene, content_position);
+-                                cx.draw_marker(scene, content_position);
+-                                cx.draw_children(scene, cx.transform, child_clip_rect);
+-                            },
+-                        );
++                        cx.transform = self.scrolled_transform(node, cx.transform);
++                        cx.draw_image(scene);
++                        #[cfg(feature = "svg")]
++                        cx.draw_svg(scene);
++                        #[cfg(feature = "custom-widget")]
++                        cx.draw_custom_widget(scene);
++                        cx.draw_sub_document(scene);
++                        cx.draw_input(scene);
++                        cx.draw_text_input_text(scene, content_position);
++                        cx.draw_inline_layout(scene, content_position);
++                        cx.draw_marker(scene, content_position);
++                        cx.draw_children(scene, cx.transform, content_clip);
+ 
+                         // Overlay scrollbars, drawn unscrolled above the
+                         // clipped content.
+                         #[cfg(feature = "scrollbars")]
+                         {
++                            self.clips.set(scene, &self.layer_manager, clip.id);
+                             cx.transform = unscrolled_transform;
+                             cx.draw_scrollbars(scene);
+                         }
+@@ -745,14 +917,15 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+ 
+                 // Apply the CSS `mask` (if any) to the content drawn above
+                 cx.transform = unscrolled_transform;
++                if mask_layer_pushed {
++                    self.clips.pop_effect(scene, &self.layer_manager);
++                }
+                 cx.maybe_pop_css_mask_layer(scene, mask_layer_pushed);
+             },
+         );
+ 
+-        self.layer_manager
+-            .maybe_pop_layer(scene, blend_layer_pushed);
+-        self.layer_manager
+-            .maybe_pop_layer(scene, css_clip_layer_pushed);
++        self.pop_effect_layer(scene, blend_layer_pushed);
++        self.pop_effect_layer(scene, css_clip_layer_pushed);
+     }
+ 
+     fn render_node(
+@@ -760,13 +933,13 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         scene: &mut impl PaintScene,
+         node_id: NodeId,
+         parent_style_transform: Affine,
+-        clip_rect: Rect,
++        clip: ClipRef,
+     ) {
+         let node = &self.dom.as_ref().tree()[node_id];
+ 
+         match &node.data {
+             NodeData::Element(_) | NodeData::AnonymousBlock(_) => {
+-                self.render_element(scene, node_id, parent_style_transform, clip_rect)
++                self.render_element(scene, node_id, parent_style_transform, clip)
+             }
+             NodeData::Text(TextNodeData { .. }) => {
+                 // Text nodes should never be rendered directly
+@@ -1221,12 +1394,25 @@ impl ElementCx<'_, '_> {
+         }
+     }
+ 
++    /// Paint this element's children, with `parent_style_transform` (its scrolled transform),
++    /// each under the clips of its own containing-block chain; `content_clip` is the clips of
++    /// this element's contents (see `crate::clips`).
+     fn draw_children(
+         &self,
+         scene: &mut impl PaintScene,
+         parent_style_transform: Affine,
+-        clip_rect: Rect,
++        content_clip: ClipRef,
+     ) {
++        let tree = self.context.dom.as_ref().tree();
++        let child_clip = |child_id: NodeId| {
++            self.context.clip_target(
++                &tree[child_id],
++                self.node.id,
++                parent_style_transform,
++                content_clip,
++            )
++        };
++
+         // Negative z_index hoisted nodes
+ 
+         if let Some(hoisted) = &self.node.stacking_context {
+@@ -1240,7 +1426,7 @@ impl ElementCx<'_, '_> {
+                     scene,
+                     hoisted_child.node_id,
+                     parent_style_transform.pre_translate(pos),
+-                    clip_rect,
++                    child_clip(hoisted_child.node_id),
+                 );
+             }
+         }
+@@ -1252,7 +1438,7 @@ impl ElementCx<'_, '_> {
+                 // the viewport and do not scroll with it, so cancel out the viewport
+                 // scroll (applied in `paint_scene`). A fixed box contained by a
+                 // transformed ancestor scrolls with it like any out-of-flow box.
+-                let child = &self.context.dom.as_ref().tree()[*child_id];
++                let child = &tree[*child_id];
+                 let child_transform = if child.taffy_position() == taffy::Position::Fixed
+                     && Some(self.node.id) == self.context.root_element_id
+                 {
+@@ -1269,7 +1455,7 @@ impl ElementCx<'_, '_> {
+                 } else {
+                     parent_style_transform
+                 };
+-                self.render_node(scene, *child_id, child_transform, clip_rect);
++                self.render_node(scene, *child_id, child_transform, child_clip(*child_id));
+             }
+         }
+ 
+@@ -1285,7 +1471,7 @@ impl ElementCx<'_, '_> {
+                     scene,
+                     hoisted_child.node_id,
+                     parent_style_transform.pre_translate(pos),
+-                    clip_rect,
++                    child_clip(hoisted_child.node_id),
+                 );
+             }
+         }
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 726b5bbd..2a92663e 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -115,3 +115,4 @@ fn all_test_files_are_included() {
+         }
+     }
+ }
++mod clip_chain;
+diff --git a/tests/blitz-tests/tests/clip_chain.rs b/tests/blitz-tests/tests/clip_chain.rs
+new file mode 100644
+index 00000000..a06ad7fd
+--- /dev/null
++++ b/tests/blitz-tests/tests/clip_chain.rs
+@@ -0,0 +1,167 @@
++//! A box is clipped by the boxes on its containing-block chain that clip their
++//! contents (CSS Overflow 3), not by those of the boxes that paint it: an
++//! out-of-flow box escapes the clips between its containing block and the
++//! stacking context that paints it, and a z-indexed box lifted to its stacking
++//! context past a static box that clips is still clipped by it.
++
++use anyrender::render_to_buffer;
++use anyrender_vello_cpu::VelloCpuImageRenderer;
++use blitz_paint::paint_scene;
++use blitz_test_harness::{Harness, HarnessOptions};
++
++const WHITE: [u8; 3] = [255, 255, 255];
++const BLACK: [u8; 3] = [0, 0, 0];
++const BLUE: [u8; 3] = [0, 0, 255];
++
++fn harness(html: &str) -> Harness {
++    Harness::from_html_with(
++        html,
++        HarnessOptions {
++            width: 200,
++            height: 200,
++            ..Default::default()
++        },
++    )
++}
++
++/// The pixels of the document painted at 200x200, RGBA.
++fn render(harness: &mut Harness) -> Vec<u8> {
++    let mut doc = harness.base_mut();
++    render_to_buffer::<VelloCpuImageRenderer, _>(
++        |scene| paint_scene(scene, &mut doc, 1.0, 200, 200, 0, 0),
++        200,
++        200,
++    )
++}
++
++fn at(buffer: &[u8], x: usize, y: usize) -> [u8; 3] {
++    let idx = (y * 200 + x) * 4;
++    [buffer[idx], buffer[idx + 1], buffer[idx + 2]]
++}
++
++fn pixel(html: &str, x: usize, y: usize) -> [u8; 3] {
++    at(&render(&mut harness(html)), x, y)
++}
++
++/// A fixed backdrop inside a small fixed, z-indexed layer that clips: the
++/// backdrop's containing block is the viewport, so the layer's clip does not
++/// apply to it, though the layer's stacking context paints it.
++const LAYER: &str = r#"<html style="background:#ffffff"><body style="margin:0">
++    <div id="layer" style="position:fixed; left:50px; top:50px; width:40px; height:40px; z-index:1; overflow:hidden; background:#00ff00">
++        <div id="backdrop" style="position:fixed; inset:0; background:#0000ff;"></div>
++    </div>
++</body></html>"#;
++
++#[test]
++fn fixed_backdrop_escapes_its_layers_clip() {
++    assert_eq!(pixel(LAYER, 10, 10), BLUE);
++    assert_eq!(pixel(LAYER, 190, 190), BLUE);
++    assert_eq!(pixel(LAYER, 70, 70), BLUE);
++}
++
++/// A z-indexed box inside a static box that clips: the root's stacking
++/// context paints it, but it is clipped by the static box. With z-index -1 it
++/// is painted before the static box.
++fn z_indexed(z_index: i32) -> String {
++    format!(
++        r#"<html style="background:#ffffff"><body style="margin:0">
++    <div id="clip" style="overflow:hidden; width:50px; height:50px;">
++        <div id="rel" style="position:relative; z-index:{z_index}; width:100px; height:100px; background:#000000;"></div>
++    </div>
++</body></html>"#
++    )
++}
++
++#[test]
++fn z_indexed_box_is_clipped_by_a_static_ancestor() {
++    for z_index in [1, -1] {
++        let html = z_indexed(z_index);
++        assert_eq!(pixel(&html, 30, 30), BLACK, "z-index {z_index}");
++        assert_eq!(pixel(&html, 80, 80), WHITE, "z-index {z_index}");
++    }
++}
++
++/// An absolute box adopted by a stacking context (`isolation: isolate`)
++/// below a static box that clips, all inside its containing block: the clip
++/// between them does not apply.
++const ESCAPES_STATIC_CLIP: &str = r#"<html style="background:#ffffff"><body style="margin:0">
++    <div style="position:relative; width:200px; height:200px;">
++        <div style="overflow:hidden; width:20px; height:20px;">
++            <div style="isolation:isolate;">
++                <div id="abs" style="position:absolute; left:10px; top:10px; width:100px; height:100px; background:#000000;"></div>
++            </div>
++        </div>
++    </div>
++</body></html>"#;
++
++#[test]
++fn adopted_box_escapes_a_clip_below_its_containing_block() {
++    assert_eq!(pixel(ESCAPES_STATIC_CLIP, 50, 50), BLACK);
++    assert_eq!(pixel(ESCAPES_STATIC_CLIP, 105, 105), BLACK);
++}
++
++/// A clip on the containing-block chain above the containing block applies;
++/// the clip of the stacking context that adopted the box does not.
++const CLIP_ON_CHAIN: &str = r#"<html style="background:#ffffff"><body style="margin:0">
++    <div style="overflow:hidden; width:100px; height:100px;">
++        <div style="position:relative; width:100px; height:100px;">
++            <div style="isolation:isolate; overflow:hidden; width:20px; height:20px;">
++                <div id="abs" style="position:absolute; left:10px; top:10px; width:200px; height:200px; background:#000000;"></div>
++            </div>
++        </div>
++    </div>
++</body></html>"#;
++
++#[test]
++fn clip_on_the_containing_block_chain_applies() {
++    assert_eq!(pixel(CLIP_ON_CHAIN, 50, 50), BLACK);
++    assert_eq!(pixel(CLIP_ON_CHAIN, 150, 150), WHITE);
++    assert_eq!(pixel(CLIP_ON_CHAIN, 5, 5), WHITE);
++}
++
++/// A fixed box whose containing block is a transformed box, adopted by a
++/// layer that clips: placed by the transform, clipped by the box that clips
++/// the transformed box, not by the layer.
++const TRANSFORM_ON_CHAIN: &str = r#"<html style="background:#ffffff"><body style="margin:0">
++    <div style="overflow:hidden; width:100px; height:100px;">
++        <div style="transform:translate(10px, 10px); width:100px; height:100px;">
++            <div style="isolation:isolate; overflow:hidden; width:20px; height:20px;">
++                <div id="fixed" style="position:fixed; left:0; top:0; width:200px; height:200px; background:#000000;"></div>
++            </div>
++        </div>
++    </div>
++</body></html>"#;
++
++#[test]
++fn transform_on_the_containing_block_chain() {
++    assert_eq!(pixel(TRANSFORM_ON_CHAIN, 50, 50), BLACK);
++    assert_eq!(pixel(TRANSFORM_ON_CHAIN, 5, 5), WHITE);
++    assert_eq!(pixel(TRANSFORM_ON_CHAIN, 150, 150), WHITE);
++}
++
++/// An absolute box adopted by a layer that clips, in a scroll container that
++/// contains its containing block: it scrolls with the container and is clipped
++/// by it, not by the layer.
++const SCROLL_ON_CHAIN: &str = r#"<html style="background:#ffffff"><body style="margin:0">
++    <div id="scroller" style="overflow:auto; width:100px; height:100px;">
++        <div style="position:relative; width:100px; height:300px;">
++            <div style="isolation:isolate; overflow:hidden; width:20px; height:20px;">
++                <div id="abs" style="position:absolute; left:0; top:50px; width:100px; height:100px; background:#000000;"></div>
++            </div>
++        </div>
++    </div>
++</body></html>"#;
++
++#[test]
++fn scroll_container_on_the_containing_block_chain() {
++    let mut harness = harness(SCROLL_ON_CHAIN);
++    let scroller = harness.node("#scroller");
++    harness.base_mut().scroll_node_by(scroller, 0.0, -30.0);
++    harness.pump();
++    assert_eq!(harness.base().get_node(scroller).unwrap().scroll_offset().y, 30.0);
++    // The box: 20..120 after the scroll; the scroll container clips at 100.
++    let buffer = render(&mut harness);
++    assert_eq!(at(&buffer, 50, 25), BLACK);
++    assert_eq!(at(&buffer, 50, 15), WHITE);
++    assert_eq!(at(&buffer, 50, 110), WHITE);
++}

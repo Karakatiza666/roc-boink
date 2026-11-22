@@ -30,7 +30,13 @@ failed (`inline_svg_restyle`), with the 11 new tests; `cargo test -p blitz-dom
 --no-default-features --features svg,woff,accessibility` 131 passed and the same 1 failed as
 without them (`hover_styles_apply_and_clear`; these counts are with the `fontique` line below);
 `cargo check` of the same crates with no new warnings (`blitz-paint`'s unused `Intrinsic` under
-`blitz-shell` is upstream's). Not checked with `rustfmt` (not installed here).
+`blitz-shell` is upstream's). 0025–0027 (desktop work queue Q2b and Q2c,
+`docs/gpu/blitz-design.md` 12): `cargo test -p blitz-tests --test all` 424 passed and the same 2
+failed (`inline_svg_restyle`), with the 13 new tests of `clip_chain`; `cargo test -p blitz-dom
+--no-default-features --features svg,woff,accessibility` 131 passed and the same 1 failed;
+`cargo test -p blitz-paint` 12 passed; `cargo check` of `blitz-dom` (with
+`writing-mode,resolve-stats`), `blitz-paint`, `blitz-shell`, `dioxus-native-dom`,
+`blitz-vibey-script` with no new warnings. Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
 with the series as commits; step 2 of "Updating the pin" makes one), then `git format-patch --zero-commit --no-signature -o
@@ -48,7 +54,10 @@ earlier ones' lines as context. Rebase them in `series` order. The chains are 00
 0020's `Node::is_root_element_box`). 0022 is independent in code, but its line in
 `tests/blitz-tests/tests/all.rs` has 0019's as context. 0023 edits lines of 0007
 (`flush_is_focussable`), 0011 (the disabled flag in `accessibility.rs`) and 0022
-(`is_in_disabled_form_control`).
+(`is_in_disabled_form_control`). 0019 → 0025 → 0026 → 0027 (clips: 0025 edits 0019's module
+docs in `paint_tree.rs` and its cull in `render_element`, and reads its
+`PAINTS_ADOPTED_BOXES`; 0026 replaces 0008's `clips_point` in `hit_inner` and edits 0019's and
+0020's lines there; 0027 edits 0025's effect layers; all three add to `clip_chain.rs`).
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -76,6 +85,9 @@ earlier ones' lines as context. Rebase them in `series` order. The chains are 00
 | 0022 | no click on disabled controls | Q2 | `queue/disabled`, `m3/textsync` (measured); blitz-tests `disabled_click` | low |
 | 0023 | disabled `fieldset` | Q2d | `queue/fieldset` (measured); blitz-tests `fieldset_disabled` | medium |
 | 0024 | no comment or unknown-role nodes in the AccessKit tree | Q3 | a11y check (widgets; measured); blitz-tests `accessibility_generic` | low |
+| 0025 | paint clips by the containing-block chain | Q2b | `queue/clips` (measured); blitz-tests `clip_chain` | high |
+| 0026 | hit-test clips by the containing-block chain | Q2b | `queue/clips` (measured); blitz-tests `clip_chain` | medium |
+| 0027 | opacity group not clipped to its border box | Q2c | `queue/clips` (measured: its pixel goldens); blitz-tests `clip_chain` | medium |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
@@ -137,7 +149,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
    - `cargo check -p blitz-shell -p dioxus-native-dom -p blitz-vibey-script`: the host does not
      build these crates, but 0001, 0002 and 0005 change them.
    - `cargo test -p blitz-tests --test all`: 400 passed at `6636442` with the series, 2 failed
-     (`inline_svg_restyle`, with and without our patches); it runs the tests of 0019–0022.
+     (`inline_svg_restyle`, with and without our patches); it runs the tests of 0019–0022
+     (424 passed with 0023–0027).
      Fontconfig as in "Overview" above.
 10. **Test the host**: `scripts/desktop.sh test`. It builds the host (fails to compile if 0001,
     0002 or 0015 is missing or changed shape), runs the host's unit tests (including
@@ -345,6 +358,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   contexts; see "Not patched").
 - **Drop when:** upstream fixed.
 - **Look for:** `hit_inner` skips in-flow children when the point is outside an overflow clip.
+  0026 generalises this check (every clip of a child's containing-block chain); rebase 0008 and
+  0026 together.
 
 ### 0009 Activate buttons, checkboxes and radio buttons from the keyboard
 
@@ -614,12 +629,10 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Drop when:** upstream paints out-of-flow boxes in their nearest stacking context.
 - **Look for:** in `paint_tree.rs`, out-of-flow boxes no longer owned by their containing block
   alone (a check for a stacking context between the box and its containing block).
-- **Limits:** clips are not adjusted: an adopted box is clipped by the clips of the stacking
-  context that paints it (a browser clips it by those of its containing-block chain only), so a
-  fixed backdrop inside an `overflow: hidden` layer smaller than the viewport is cut to the
-  layer. Blitz clips an opacity group to its border box (upstream TODO in `render_element`), so
-  an adopted box outside it is not painted. The flag's walk is conservative: an ancestor of an
-  adopting stacking context may be flagged too (only hit testing and culling cost).
+- **Limits:** clips were not adjusted here (an adopted box was clipped by the clips of the
+  stacking context that paints it) and an opacity group was clipped to its border box: 0025–0027
+  fix both. The flag's walk is conservative: an ancestor of an adopting stacking context may be
+  flagged too (only hit testing, culling and, since 0025, a few clip layers pushed again cost).
 
 ### 0020 Keep fixed boxes in the viewport when the document scrolls
 
@@ -807,6 +820,121 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Look for:** the `unwrap_or(Role::Unknown)` in `build_accessibility_node`; a `Comment` test
   in `build_accessibility_tree`.
 
+### 0025 Clip a box by the clips of its containing-block chain when painting
+
+- **File:** `0025-Clip-a-box-by-the-clips-of-its-containing-block-chai.patch` (+716 −99, 7
+  files; the code +548 −99, much of it `render_element` reshaped and docs; the rest its test).
+- **Milestone:** desktop work queue Q2b.
+- **What / why:** Blitz pushed an overflow clip as a layer around the contents of the box that
+  clips, so a box was clipped by the clips of the boxes that paint it. A browser clips a box by
+  the boxes on its containing-block chain that clip their contents (CSS Overflow 3; the clip
+  trees of Chromium and Gecko). They differ wherever the paint tree leaves that chain: since
+  0019 a fixed backdrop in a small fixed layer that clips was cut to the layer, and a z-indexed
+  box in a static box that clips escaped the clip (the root's stacking context paints it; also
+  before 0019). Now the painter keeps a stack of the layers it pushed (`blitz-paint`'s new
+  `clips.rs`, `ClipStack`): overflow clips, each named by the box that clips, and effects
+  (opacity, filters, masks, clip paths, blending, the `clip` property). Before it paints a box it
+  pops and pushes clips until the clips in force are exactly the box's chain
+  (`blitz_dom::next_clip` from the box's containing block, stopping at the painter, whose
+  contents' clips it knows); a child laid out against its painter shares them at no cost. An
+  effect applies to all its box paints, so the clips below it stay in force inside it: a box
+  with `PAINTS_ADOPTED_BOXES` pops the clips above the enclosing effect before pushing an effect,
+  and they are pushed again inside where needed (an adopted box's chain is a prefix of its
+  painter's, so nothing else needs this). The visible region used for culling follows the same
+  chain (`ClipRef`). A box that clips and is not painted yet when a box lifted past it needs its
+  clip (z-index −1) is placed as its painter places hoisted children (no transform can lie
+  between them). `Node::content_clip_axes` / `clips_contents` (new, `paint_tree.rs`) are the one
+  rule of which boxes clip, used by painting (`should_clip_node`) and hit testing (0026).
+- **Without it:** a fixed backdrop or dropdown inside a small layer that clips is cut to the
+  layer; a `relative z-10` box inside an `overflow-hidden` card overflows the card.
+- **Touches:** `blitz-dom/src/layout/paint_tree.rs` (module docs; new `ClipStep`, `next_clip`,
+  `Node::content_clip_axes`, `Node::clips_contents`), `blitz-dom/src/lib.rs` (exports).
+  `blitz-paint/src/clips.rs` (new), `lib.rs`. `blitz-paint/src/render.rs` (`BlitzDomPainter`
+  field `clips`; `paint_scene`; new `clip_target`, `clip_on_chain`, `add_clip_node`,
+  `enter_effect`, `with_effect_layer`, `push_effect_layer`, `pop_effect_layer`;
+  `should_clip_node`; `render_element`: the clip argument, the content clip, every effect layer
+  and the overflow clip layer; `render_node`; `draw_children`).
+  `tests/blitz-tests/tests/clip_chain.rs` (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/clips.txt` on `queue/clips.roc` (the pixel goldens
+  `clips.png`, `clips-layer.png`). **Measured** (2026-11-23, without 0025–0027): the backdrop
+  is cut to the layer (117,500 pixels of `clips-layer.png` differ), the z-indexed box overflows
+  its clip. blitz-tests `clip_chain` (6 paint tests, all fail without it: the layer's backdrop,
+  the z-indexed box with z-index 1 and −1, an adopted box below a static clip, and a clip, a
+  transform and a scroll container on the containing-block chain).
+- **Rebase risk:** high. `render_element` is upstream's busiest paint function; every new layer
+  upstream adds there must be pushed through `push_effect_layer` (or it would trap clips under
+  it), and a new place that draws must set the clips first.
+- **Drop when:** upstream clips by the containing-block chain (a clip tree or clip chains).
+- **Look for:** `render_element` no longer pushing the overflow clip around `draw_children`; a
+  per-item clip (chain) in `blitz-paint`.
+- **Limits:** the clip region is unchanged: the padding box (rounded) on both axes when either
+  clips (hit testing clips per axis). Body's `overflow` is not propagated to the viewport by
+  Blitz, so a `body { overflow: hidden }` clips at the body's box, and now also the z-indexed
+  boxes inside it. Splitting a clip layer around an escaping box (pop, paint it, push again)
+  splits Vello's clip group, so a later `mix-blend-mode` sibling blends only with what was
+  painted since (Vello clip layers isolate their content anyway).
+
+### 0026 Hit testing: clip a box by the clips of its containing-block chain
+
+- **File:** `0026-Hit-testing-clip-a-box-by-the-clips-of-its-containin.patch` (+236 −31, 3
+  files; the code +168 −31).
+- **Milestone:** desktop work queue Q2b.
+- **What / why:** Hit testing clipped only line boxes and in-flow children (0008); out-of-flow
+  children and z-indexed boxes were never clipped, so a point outside a box that clips hit an
+  absolute box it contains (a `relative overflow-hidden` card's cut-off dropdown, a carousel's
+  hidden slides) or a z-indexed box inside it, where nothing is painted. A box is now hit only
+  where the point is inside every clip of its containing-block chain, the rule painting follows
+  (0025): `hit_inner` carries `clipped` (the point is outside a clip of this node); a child laid
+  out against the node shares the node's contents' answer; for any other child `HitClips` walks
+  the chain (`next_clip`) and maps the point into each box that clips once per hit test
+  (`point_in`, down the containing-block chain as hit testing places boxes, a fixed box against
+  the viewport kept in place). A clipped node is still tested for the adopted boxes it paints.
+  The clip is the padding box on the axes of `content_clip_axes`, so `contain: paint`, images
+  and text inputs clip hits too, and the root element does not.
+- **Without it:** clicks land on clipped, invisible parts of absolute and z-indexed boxes.
+- **Touches:** `blitz-dom/src/node/node.rs` (`hit`, `hit_inner`: the early return, the
+  scrollbar and self tests, the three child loops, the inline test; new `to_hit_coordinates`,
+  `clips_hit_point`, `HitClips`). `blitz-dom/src/document.rs` (`hit_with_scrollbar`).
+  `tests/blitz-tests/tests/clip_chain.rs`.
+- **Covered by:** `tests/desktop/queue/clips.txt` (the `pointer` lines outside each clip).
+  **Measured** (2026-11-23, without 0026–0027): the z-indexed box and the absolute box in a
+  positioned box that clips log clicks outside their clips. blitz-tests `clip_chain` (4 hit
+  tests; 3 fail without it, `fixed_backdrop_is_hit_outside_its_layers_clip` guards 0019's hits).
+- **Rebase risk:** medium. `hit_inner` is under upstream work (0008, 0019, 0020 edit it too).
+- **Drop when:** upstream hit-tests with the clips of the containing-block chain.
+- **Look for:** `HitClips`; out-of-flow children tested against the clips of their chain.
+
+### 0027 Paint an opacity group without clipping it to its border box
+
+- **File:** `0027-Paint-an-opacity-group-without-clipping-it-to-its-bo.patch` (+131 −12, 4
+  files; the code +54 −10).
+- **Milestone:** desktop work queue Q2c.
+- **What / why:** The layer of an `opacity` (or `filter`) group was clipped to the border box
+  (an upstream TODO), so what the group paints outside its box was lost: in-flow overflow, and
+  the boxes its stacking context adopts (0019) outside it. A browser applies opacity and filters
+  to all the group paints. The layer now covers the border box, the scrollable overflow and the
+  boxes the stacking context lifts (`hoisted_content_bbox`), within the visible region under
+  the clips in force; for a box with `PAINTS_ADOPTED_BOXES`, the whole visible region (in
+  scene coordinates, as the blend layer already did). The clips are set to the effect's base
+  (0025) before the bounds are taken. A backdrop filter keeps the border box (it filters the
+  backdrop there).
+- **Without it:** an absolute box escaping an opacity group, or content overflowing it, is not
+  painted.
+- **Touches:** `blitz-paint/src/render.rs` (`render_element`, the opacity/filter layer),
+  `blitz-paint/src/clips.rs` (`innermost_rect`). `tests/blitz-tests/tests/clip_chain.rs`,
+  `fixed_in_stacking_context.rs` (a comment).
+- **Covered by:** `tests/desktop/queue/clips.txt`: the escaped box in the pixel goldens.
+  **Measured** (2026-11-23, without 0027): 3,600 pixels of each golden differ (the box is
+  missing). blitz-tests `clip_chain` (3 tests; 2 fail without it, the third guards that a group
+  inside a clip stays clipped).
+- **Rebase risk:** medium (the same lines as 0025).
+- **Drop when:** upstream's TODO in `render_element` ("allow layers with opacity to be
+  unclipped") is done.
+- **Look for:** the opacity layer's shape no longer `effect_layer_clip` of the border box.
+- **Limits:** outlines and outer box shadows are still drawn before (outside) the opacity,
+  clip-path and mask layers, as upstream does: an `opacity: 0.5` element's shadow is painted at
+  full opacity (a browser applies the opacity to it).
+
 ## Not patched
 
 See `docs/gpu/blitz-design.md` 12, M3.
@@ -815,12 +943,10 @@ See `docs/gpu/blitz-design.md` 12, M3.
   so Blitz cannot read it; the fix is in Stylo (enable it for Servo), then `blitz-paint`'s checkbox
   (which paints with `color` today, with a TODO for this). Until then: give checkboxes and radios a
   `color` (Tailwind: `text-primary` next to `accent-primary`).
-- **Clips of out-of-flow boxes** (Q1, after 0019): Blitz clips a box by the clips of the box that
-  paints it, where a browser clips an out-of-flow box only by the clips on its containing-block
-  chain. An absolute box whose containing block is outside an `overflow: hidden` box is still
-  clipped by it (before 0019 too); 0019's adopted boxes are clipped by their stacking context.
-  Hit testing never clips out-of-flow children. The fix is per-item clip chains in `blitz-paint`,
-  a larger change. Blitz also clips an `opacity` group to its border box (a TODO upstream).
+- **Body overflow propagation**: Blitz does not apply the `body`'s `overflow` to the viewport
+  (CSS Overflow 3, when the root's is `visible`), so `body { overflow: hidden }` clips at the
+  body's box; since 0025 that includes the z-indexed boxes inside it. No app here sets it.
+- **Opacity on outlines and shadows** (after 0027): see 0027's limits.
 - **Resolve costs left after 0016–0018** (performance pass): a change still costs one pass over
   the children of every element on its path (Taffy's block, flex or grid algorithm over their
   cached layouts, the style traversal, damage propagation, construction, transforms, the paint

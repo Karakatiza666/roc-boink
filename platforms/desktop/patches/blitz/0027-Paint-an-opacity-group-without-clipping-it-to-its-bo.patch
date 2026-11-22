@@ -1,0 +1,216 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sun, 22 Nov 2026 20:40:43 +0400
+Subject: [PATCH 27/27] Paint an opacity group without clipping it to its
+ border box
+
+The layer of an `opacity` (or `filter`) group was clipped to the box's
+border box (a TODO upstream), so whatever the group paints outside its box
+was lost: in-flow content overflowing it, and the out-of-flow boxes its
+stacking context adopts (an absolute box placed outside the group, a fixed
+box over the viewport). A browser applies opacity and filters to all the
+group paints.
+
+The layer now covers the box's border box, its scrollable overflow and the
+boxes its stacking context lifts (`hoisted_content_bbox`), within the
+visible region under the clips in force; for a box that paints an adopted
+box, the whole visible region. The clips are set to the effect's base (see
+`clips`) before the bounds are taken. A backdrop filter keeps the border
+box: it filters the backdrop there.
+---
+ packages/blitz-paint/src/clips.rs             |  5 ++
+ packages/blitz-paint/src/render.rs            | 59 +++++++++++---
+ tests/blitz-tests/tests/clip_chain.rs         | 76 +++++++++++++++++++
+ .../tests/fixed_in_stacking_context.rs        |  3 +-
+ 4 files changed, 131 insertions(+), 12 deletions(-)
+
+diff --git a/packages/blitz-paint/src/clips.rs b/packages/blitz-paint/src/clips.rs
+index 4835fd39..5c5da21e 100644
+--- a/packages/blitz-paint/src/clips.rs
++++ b/packages/blitz-paint/src/clips.rs
+@@ -79,6 +79,11 @@ impl ClipStack {
+         })
+     }
+ 
++    /// The visible region under the clips in force, if any.
++    pub(crate) fn innermost_rect(&self) -> Option<Rect> {
++        self.innermost().and_then(|id| self.rect(id))
++    }
++
+     /// Pop and push clips until those in force are `target` and its chain.
+     pub(crate) fn set(
+         &self,
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+index 034ede9b..65d066fd 100644
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -848,22 +848,61 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+                     .map(|f| f.expansion_rect())
+                     .unwrap_or(Rect::ZERO);
+ 
+-                let mut effect_layer_clip = border_box;
+-                effect_layer_clip.x0 += filter_expansion_area.x0;
+-                effect_layer_clip.y0 += filter_expansion_area.y0;
+-                effect_layer_clip.x1 += filter_expansion_area.x1;
+-                effect_layer_clip.y1 += filter_expansion_area.y1;
+-
+-                // Opacity/Filter layer if box has opacity or a filter.
+-                // Clipped to border-box as it needs to include the background and borders.
++                let expand = |mut rect: Rect| {
++                    rect.x0 += filter_expansion_area.x0;
++                    rect.y0 += filter_expansion_area.y0;
++                    rect.x1 += filter_expansion_area.x1;
++                    rect.y1 += filter_expansion_area.y1;
++                    rect
++                };
++
++                // Opacity/Filter layer if box has opacity or a filter. Opacity and filters
++                // apply to all the box paints, not clipped to its border box (CSS Color 4,
++                // Filter Effects 1): the layer covers the box's border box, its overflow and
++                // the boxes its stacking context lifts, and, if it paints an adopted box
++                // (outside all of these), the visible region; within the visible region
++                // under the clips in force. A backdrop filter applies within the border box.
++                let has_effect_layer =
++                    has_opacity || filter.is_some() || backdrop_filter.is_some();
++                if has_effect_layer {
++                    self.enter_effect(scene, node, clip);
++                }
++                let (effect_layer_transform, effect_layer_clip) = if backdrop_filter.is_some() {
++                    (cx.transform, expand(border_box))
++                } else {
++                    let visible = self
++                        .clips
++                        .innermost_rect()
++                        .unwrap_or(Rect::new(0.0, 0.0, self.width as f64, self.height as f64))
++                        + Vec2::new(self.initial_x, self.initial_y);
++                    let bounds = if node.flags.paints_adopted_boxes() {
++                        visible
++                    } else {
++                        let mut content = overflow.union(border_box);
++                        if let Some(sc) = &node.stacking_context {
++                            let hoisted = sc.hoisted_content_bbox(node.tree(), node.id, self.scale);
++                            content = content.union(Rect::new(
++                                hoisted.left as f64 * self.scale,
++                                hoisted.top as f64 * self.scale,
++                                hoisted.right as f64 * self.scale,
++                                hoisted.bottom as f64 * self.scale,
++                            ));
++                        }
++                        cx.transform
++                            .transform_rect_bbox(expand(content))
++                            .intersect(visible)
++                    };
++                    (Affine::IDENTITY, bounds)
++                };
++
+                 self.with_effect_layer(
+                     scene,
+                     node,
+                     clip,
+-                    has_opacity || filter.is_some() || backdrop_filter.is_some(),
++                    has_effect_layer,
+                     BlendMode::default(),
+                     opacity,
+-                    cx.transform,
++                    effect_layer_transform,
+                     &effect_layer_clip,
+                     filter,
+                     backdrop_filter,
+diff --git a/tests/blitz-tests/tests/clip_chain.rs b/tests/blitz-tests/tests/clip_chain.rs
+index 3f451fa3..95a29889 100644
+--- a/tests/blitz-tests/tests/clip_chain.rs
++++ b/tests/blitz-tests/tests/clip_chain.rs
+@@ -233,3 +233,79 @@ fn hits_follow_the_containing_block_chain() {
+     assert!(!hits(&scroll, 50.0, 15.0, "#abs"));
+     assert!(!hits(&scroll, 50.0, 110.0, "#abs"));
+ }
++
++/// Opacity 0.5 of black over white.
++fn is_half_grey([r, g, b]: [u8; 3]) -> bool {
++    (100..=160).contains(&r) && r == g && g == b
++}
++
++/// Opacity applies to all an opacity group paints, not clipped to its border
++/// box: an absolute box it adopts outside the box, a fixed box escaping the
++/// group's own overflow clip, in-flow content overflowing the box.
++const ABS_OUTSIDE_OPACITY: &str = r#"<html style="background:#ffffff"><body style="margin:0">
++    <div style="position:relative; width:200px; height:200px;">
++        <div style="opacity:0.5; width:50px; height:50px; background:#000000">
++            <div id="abs" style="position:absolute; left:100px; top:100px; width:50px; height:50px; background:#000000;"></div>
++        </div>
++    </div>
++</body></html>"#;
++
++const FIXED_OUTSIDE_CLIPPING_OPACITY: &str = r#"<html style="background:#ffffff"><body style="margin:0">
++    <div style="opacity:0.5; width:50px; height:50px; overflow:hidden; background:#000000">
++        <div id="fixed" style="position:fixed; left:100px; top:100px; width:50px; height:50px; background:#000000;"></div>
++    </div>
++</body></html>"#;
++
++const OVERFLOW_OUTSIDE_OPACITY: &str = r#"<html style="background:#ffffff"><body style="margin:0">
++    <div style="opacity:0.5; width:100px; height:20px;">
++        <div style="width:100px; height:100px; background:#000000"></div>
++    </div>
++</body></html>"#;
++
++#[test]
++fn opacity_group_is_not_clipped_to_its_border_box() {
++    for (name, html, x, y) in [
++        ("absolute", ABS_OUTSIDE_OPACITY, 120, 120),
++        ("fixed", FIXED_OUTSIDE_CLIPPING_OPACITY, 120, 120),
++        ("overflow", OVERFLOW_OUTSIDE_OPACITY, 50, 60),
++    ] {
++        let p = pixel(html, x, y);
++        assert!(is_half_grey(p), "{name}: expected grey from opacity 0.5, got {p:?}");
++        assert!(is_half_grey(pixel(html, 10, 10)), "{name}: the box itself");
++    }
++}
++
++/// An absolute box adopted by an opacity group below a static box that clips:
++/// it escapes the clip, which the group's own content keeps, and gets the
++/// group's opacity.
++const OPACITY_BELOW_STATIC_CLIP: &str = r#"<html style="background:#ffffff"><body style="margin:0">
++    <div style="position:relative; width:200px; height:200px;">
++        <div style="overflow:hidden; width:20px; height:20px;">
++            <div style="opacity:0.5;">
++                <div style="width:100px; height:100px; background:#000000"></div>
++                <div id="abs" style="position:absolute; left:40px; top:40px; width:100px; height:100px; background:#000000;"></div>
++            </div>
++        </div>
++    </div>
++</body></html>"#;
++
++#[test]
++fn adopted_box_escapes_a_clip_below_its_opacity_group() {
++    let buffer = render(&mut harness(OPACITY_BELOW_STATIC_CLIP));
++    assert!(is_half_grey(at(&buffer, 10, 10)), "the group's own content");
++    assert_eq!(at(&buffer, 30, 30), WHITE, "the group's own content is clipped");
++    assert!(is_half_grey(at(&buffer, 100, 100)), "the adopted box");
++}
++
++/// An opacity group inside a box that clips stays clipped by it.
++const OPACITY_IN_CLIP: &str = r#"<html style="background:#ffffff"><body style="margin:0">
++    <div style="overflow:hidden; width:50px; height:50px;">
++        <div style="opacity:0.5; width:100px; height:100px; background:#000000"></div>
++    </div>
++</body></html>"#;
++
++#[test]
++fn opacity_group_inside_a_clip_is_clipped() {
++    assert!(is_half_grey(pixel(OPACITY_IN_CLIP, 25, 25)));
++    assert_eq!(pixel(OPACITY_IN_CLIP, 80, 80), WHITE);
++}
+diff --git a/tests/blitz-tests/tests/fixed_in_stacking_context.rs b/tests/blitz-tests/tests/fixed_in_stacking_context.rs
+index 0f6e2a4a..9d27b631 100644
+--- a/tests/blitz-tests/tests/fixed_in_stacking_context.rs
++++ b/tests/blitz-tests/tests/fixed_in_stacking_context.rs
+@@ -116,8 +116,7 @@ fn fixed_box_does_not_escape_its_layer() {
+ }
+ 
+ /// An absolute box whose containing block is above an opacity group paints in
+-/// the group. (Blitz clips an opacity group to its border box, so the group
+-/// covers the box here.)
++/// the group (also outside the group's box: `clip_chain`).
+ const ABS_IN_OPACITY: &str = r#"<html><body style="margin:0">
+     <div style="position:relative; width:200px; height:200px; background:#ffffff">
+         <div style="opacity:0.5; height:200px">

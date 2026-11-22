@@ -1,0 +1,38 @@
+> start
+> size 400 300
+> pointer #escaped 0.5 0.5
+  click "" (1 ops)
+> expect text #log "escaped"
+> pointer #c-box 0.3 0.3
+  click "" (1 ops)
+> pointer #c-box 0.6 0.6
+> expect text #log "escaped|c-box"
+> pointer #t-box 0.3 0.3
+  click "" (1 ops)
+> pointer #t-box 0.8 0.8
+> expect text #log "escaped|c-box|t-box"
+> wheel #s-scroll 40
+> expect scroll #s-scroll 0 40
+> pointer #s-box 0.5 0.1
+  click "" (1 ops)
+> pointer #s-box 0.5 0.9
+> expect text #log "escaped|c-box|t-box|s-box"
+> pointer #z-box 0.2 0.2
+  click "" (1 ops)
+> pointer #z-box 0.6 0.6
+> expect text #log "escaped|c-box|t-box|s-box|z-box"
+> pointer #d-box 0.1 0.1
+  click "" (1 ops)
+> pointer #d-box 0.6 0.6
+> expect text #log "escaped|c-box|t-box|s-box|z-box|d-box"
+> expect pixels goldens/clips.png
+> click #open-layer
+  click "" (3 ops)
+> expect count #layer 1
+> expect pixels goldens/clips-layer.png
+> pointer #layer-backdrop 0.05 0.95
+  click "" (2 ops)
+> expect count #layer 0
+> expect text #log "escaped|c-box|t-box|s-box|z-box|d-box|backdrop"
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

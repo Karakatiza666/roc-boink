@@ -22,3 +22,6 @@
 0022-Dispatch-no-click-to-a-disabled-form-control-or-insi.patch
 0023-Disable-the-form-controls-inside-a-disabled-fieldset.patch
 0024-Leave-comments-out-of-the-AccessKit-tree-elements-wi.patch
+0025-Clip-a-box-by-the-clips-of-its-containing-block-chai.patch
+0026-Hit-testing-clip-a-box-by-the-clips-of-its-containin.patch
+0027-Paint-an-opacity-group-without-clipping-it-to-its-bo.patch

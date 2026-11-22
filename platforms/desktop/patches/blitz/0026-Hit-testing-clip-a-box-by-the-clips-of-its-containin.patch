@@ -1,0 +1,449 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sun, 22 Nov 2026 20:39:10 +0400
+Subject: [PATCH 26/27] Hit testing: clip a box by the clips of its
+ containing-block chain
+
+Hit testing clipped only line boxes and in-flow children to the padding
+box of an `overflow` box; out-of-flow children and z-indexed boxes lifted
+to a stacking context were never clipped. So a point outside a box that
+clips still hit an absolute box it contains (a carousel's hidden slides,
+a dropdown's overflow cut away by its `relative overflow-hidden` card) or
+a z-indexed box inside it, where nothing of them is painted.
+
+A box is now hit only where the point is inside every clip of its
+containing-block chain, the rule painting follows (see the previous
+patch): `hit_inner` carries whether the point is outside a clip of the
+node (`clipped`), a child laid out against the node shares the node's
+contents' answer, and for any other child `HitClips` walks the chain
+(`next_clip`), mapping the point into each box that clips once per hit
+test. A node outside its clips is still tested for the adopted boxes it
+paints, which escape some of them. The clip of a box is its padding box on
+the axes where `Node::content_clip_axes` says it clips, so `contain:
+paint`, replaced elements and text inputs clip hits as they clip painting,
+and the root element does not.
+---
+ packages/blitz-dom/src/document.rs    |  12 +-
+ packages/blitz-dom/src/node/node.rs   | 187 ++++++++++++++++++++++----
+ tests/blitz-tests/tests/clip_chain.rs |  68 ++++++++++
+ 3 files changed, 236 insertions(+), 31 deletions(-)
+
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 5689cda7..a675b782 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -2084,9 +2084,15 @@ impl BaseDocument {
+             return (None, None);
+         }
+         let mut scrollbar = None;
+-        let hit = self
+-            .root_element()
+-            .hit_inner(x, y, self.viewport().scale_f64(), &mut scrollbar);
++        let root = self.root_element();
++        let hit = root.hit_inner(
++            x,
++            y,
++            self.viewport().scale_f64(),
++            &mut scrollbar,
++            &mut crate::node::HitClips::new(root.id, x, y),
++            false,
++        );
+         (hit, scrollbar)
+     }
+ 
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index e80aa566..02366435 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -19,7 +19,6 @@ use std::sync::Arc;
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use style::computed_values::flex_direction::T as FlexDirection;
+ use style::computed_values::isolation::T as Isolation;
+-use style::computed_values::overflow_x::T as Overflow;
+ use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
+ use style::dom::OpaqueNode;
+ use style::invalidation::element::restyle_hints::RestyleHint;
+@@ -1478,23 +1477,36 @@ impl Node {
+     /// TODO: z-index
+     /// (If multiple children are positioned at the position then a random one will be recursed into)
+     pub fn hit(&self, x: f32, y: f32, scale: f64) -> Option<HitResult> {
+-        self.hit_inner(x, y, scale, &mut None)
++        self.hit_inner(x, y, scale, &mut None, &mut HitClips::new(self.id, x, y), false)
+     }
+ 
+     /// [`hit`](Self::hit), also resolving the innermost overlay scrollbar
+     /// thumb under the point into `scrollbar` during the same descent (so
+     /// thumb hit-testing shares the exact coordinate handling — transforms
+     /// included — of every other hit test).
++    ///
++    /// A point outside a clip of a box's containing-block chain does not hit
++    /// it (see `layout::paint_tree::next_clip`), as painting clips it:
++    /// `clipped` says so for this node, `clips` answers it for the others.
+     pub(crate) fn hit_inner(
+         &self,
+         x: f32,
+         y: f32,
+         scale: f64,
+         scrollbar: &mut Option<crate::node::ScrollbarRef>,
++        clips: &mut HitClips,
++        clipped: bool,
+     ) -> Option<HitResult> {
+         use style::computed_values::pointer_events::T as PointerEvents;
+         use style::computed_values::visibility::T as Visibility;
+ 
++        // Outside a clip of this box: only an adopted box it paints, which escapes
++        // clips this box has, can be hit (see `layout::paint_tree`).
++        let paints_adopted = self.flags.paints_adopted_boxes();
++        if clipped && !paints_adopted {
++            return None;
++        }
++
+         // Don't hit on visbility:hidden elements
+         if let Some(style) = self.primary_styles() {
+             if matches!(
+@@ -1511,14 +1523,7 @@ impl Node {
+             .primary_styles()
+             .is_some_and(|style| style.clone_pointer_events() == PointerEvents::None);
+ 
+-        let mut x = x - self.final_layout().location.x + self.scroll_offset().x as f32;
+-        let mut y = y - self.final_layout().location.y + self.scroll_offset().y as f32;
+-
+-        if let Some(t) = self.transform().as_deref() {
+-            let p = t.inverse() * kurbo::Point::new(x as f64 * scale, y as f64 * scale);
+-            x = (p.x / scale) as f32;
+-            y = (p.y / scale) as f32;
+-        }
++        let (x, y) = self.to_hit_coordinates(x, y, scale);
+ 
+         let size = self.final_layout().size;
+         let matches_self = !(x < self.scroll_offset().x as f32
+@@ -1562,7 +1567,6 @@ impl Node {
+ 
+         // A node painting an adopted box (see `layout::paint_tree`) may paint
+         // outside all of the rects below: test what it paints wherever the point is.
+-        let paints_adopted = self.flags.paints_adopted_boxes();
+         let matches_hoisted_content = paints_adopted
+             || match &self.stacking_context {
+                 Some(sc) => {
+@@ -1590,6 +1594,7 @@ impl Node {
+         // Descendants overwrite, so the innermost scroll container's thumb
+         // wins. Thumb coords are border-box relative (unscrolled).
+         if matches_self
++            && !clipped
+             && let Some(sb) = self.scrollbar_at_local(
+                 (x - self.scroll_offset().x as f32) as f64,
+                 (y - self.scroll_offset().y as f32) as f64,
+@@ -1613,6 +1618,11 @@ impl Node {
+             taffy::Point { x: 0.0, y: 0.0 }
+         };
+ 
++        // This box's contents (line boxes, and children whose containing block it
++        // is) are clipped to its padding box on the axes where it clips: a point
++        // outside it does not hit them.
++        let content_clipped = clipped || self.clips_hit_point(x, y);
++
+         // Positive z_index hoisted children
+         if matches_hoisted_content {
+             if let Some(hoisted) = &self.stacking_context {
+@@ -1620,34 +1630,29 @@ impl Node {
+                     let Some(child) = self.tree().get(hoisted_child.node_id) else {
+                         continue;
+                     };
++                    let child_clipped = clips.clips_child(child, self.id, content_clipped, scale);
++                    if child_clipped && !child.flags.paints_adopted_boxes() {
++                        continue;
++                    }
+                     let pos = hoisted_child.position(self.tree(), self.id);
+                     let x = x - pos.x;
+                     let y = y - pos.y;
+-                    if let Some(hit) = child.hit_inner(x, y, scale, scrollbar) {
++                    if let Some(hit) = child.hit_inner(x, y, scale, scrollbar, clips, child_clipped)
++                    {
+                         return Some(hit);
+                     }
+                 }
+             }
+         }
+ 
+-        // Line boxes and in-flow children are clipped to the padding box on axes where
+-        // overflow is not visible: a point outside it does not hit them.
+-        let clips_point = self.primary_styles().is_some_and(|style| {
+-            let x = x - self.scroll_offset().x as f32;
+-            let y = y - self.scroll_offset().y as f32;
+-            (style.clone_overflow_x() != Overflow::Visible
+-                && (x < layout.border.left || x > size.width - layout.border.right))
+-                || (style.clone_overflow_y() != Overflow::Visible
+-                    && (y < layout.border.top || y > size.height - layout.border.bottom))
+-        });
+-
+         // Call `.hit()` on each child in turn. If any return `Some` then return that value. Else return `Some(self.id).
+         for child_id in self.paint_children.borrow().iter().flatten().rev() {
+             let Some(child) = self.tree().get(*child_id) else {
+                 continue;
+             };
+             let child_position = child.taffy_position();
+-            if clips_point && !child_position.is_out_of_flow() {
++            let child_clipped = clips.clips_child(child, self.id, content_clipped, scale);
++            if child_clipped && !child.flags.paints_adopted_boxes() {
+                 continue;
+             }
+             let mut child_x = x;
+@@ -1669,7 +1674,9 @@ impl Node {
+                 child_x -= viewport_scroll.x as f32;
+                 child_y -= viewport_scroll.y as f32;
+             }
+-            if let Some(hit) = child.hit_inner(child_x, child_y, scale, scrollbar) {
++            if let Some(hit) =
++                child.hit_inner(child_x, child_y, scale, scrollbar, clips, child_clipped)
++            {
+                 return Some(hit);
+             }
+         }
+@@ -1681,10 +1688,15 @@ impl Node {
+                     let Some(child) = self.tree().get(hoisted_child.node_id) else {
+                         continue;
+                     };
++                    let child_clipped = clips.clips_child(child, self.id, content_clipped, scale);
++                    if child_clipped && !child.flags.paints_adopted_boxes() {
++                        continue;
++                    }
+                     let pos = hoisted_child.position(self.tree(), self.id);
+                     let x = x - pos.x;
+                     let y = y - pos.y;
+-                    if let Some(hit) = child.hit_inner(x, y, scale, scrollbar) {
++                    if let Some(hit) = child.hit_inner(x, y, scale, scrollbar, clips, child_clipped)
++                    {
+                         return Some(hit);
+                     }
+                 }
+@@ -1701,7 +1713,7 @@ impl Node {
+                 let scale = layout.scale();
+                 let y = y - ild.block_offset;
+ 
+-                if !clips_point
++                if !content_clipped
+                     && let Some((cluster, _side)) =
+                         Cluster::from_point_exact(layout, x * scale, y * scale)
+                 {
+@@ -1723,7 +1735,7 @@ impl Node {
+         }
+ 
+         // Self (this node)
+-        if matches_self && !pointer_events_none {
++        if matches_self && !pointer_events_none && !clipped {
+             return Some(HitResult {
+                 node_id: self.id,
+                 x: x - content_box_offset.x,
+@@ -1735,6 +1747,36 @@ impl Node {
+         None
+     }
+ 
++    /// The coordinates hit testing works in for this node (its unscrolled
++    /// content space), from those of the box it is laid out in.
++    fn to_hit_coordinates(&self, x: f32, y: f32, scale: f64) -> (f32, f32) {
++        let mut x = x - self.final_layout().location.x + self.scroll_offset().x as f32;
++        let mut y = y - self.final_layout().location.y + self.scroll_offset().y as f32;
++
++        if let Some(t) = self.transform().as_deref() {
++            let p = t.inverse() * kurbo::Point::new(x as f64 * scale, y as f64 * scale);
++            x = (p.x / scale) as f32;
++            y = (p.y / scale) as f32;
++        }
++        (x, y)
++    }
++
++    /// Whether this box's clip ([`Self::content_clip_axes`]: the padding box on
++    /// the axes where it clips) leaves out the point `(x, y)` in its hit-test
++    /// coordinates.
++    fn clips_hit_point(&self, x: f32, y: f32) -> bool {
++        let (clip_x, clip_y) = self.content_clip_axes();
++        if !clip_x && !clip_y {
++            return false;
++        }
++        let layout = self.final_layout();
++        let size = layout.size;
++        let x = x - self.scroll_offset().x as f32;
++        let y = y - self.scroll_offset().y as f32;
++        (clip_x && (x < layout.border.left || x > size.width - layout.border.right))
++            || (clip_y && (y < layout.border.top || y > size.height - layout.border.bottom))
++    }
++
+     /// Find the inline root ancestor of this node (or self if this is an inline root).
+     /// Returns None if no inline root ancestor exists.
+     pub fn inline_root_ancestor(&self) -> Option<&Node> {
+@@ -2328,3 +2370,92 @@ mod test {
+         );
+     }
+ }
++
++/// The clips of one hit test: whether its point lies inside the clip of each
++/// box asked about (see `Node::hit_inner`).
++pub(crate) struct HitClips {
++    /// The node the hit test started at, and the point it was given (in the
++    /// coordinates of the box that node is laid out in).
++    origin: NodeId,
++    point: (f32, f32),
++    inside: Vec<(NodeId, bool)>,
++}
++
++impl HitClips {
++    pub(crate) fn new(origin: NodeId, x: f32, y: f32) -> Self {
++        Self {
++            origin,
++            point: (x, y),
++            inside: Vec::new(),
++        }
++    }
++
++    /// Whether a clip of the containing-block chain of `child`, tested from
++    /// `painter_id` (whose contents the point is outside a clip of when
++    /// `painter_content_clipped`), leaves out the point.
++    pub(crate) fn clips_child(
++        &mut self,
++        child: &Node,
++        painter_id: NodeId,
++        painter_content_clipped: bool,
++        scale: f64,
++    ) -> bool {
++        use crate::layout::paint_tree::{ClipStep, next_clip};
++
++        let tree = child.tree();
++        let mut start = child.containing_block();
++        if start == Some(painter_id) {
++            return painter_content_clipped;
++        }
++        loop {
++            match next_clip(tree, start, painter_id) {
++                ClipStep::Stop => return painter_content_clipped,
++                ClipStep::Root => return false,
++                ClipStep::Clip(id) => {
++                    if !self.inside(tree, id, scale) {
++                        return true;
++                    }
++                    start = tree.get(id).and_then(|node| node.containing_block());
++                }
++            }
++        }
++    }
++
++    /// Whether the point lies inside the clip of the box `id` (not its chain).
++    fn inside(&mut self, tree: &crate::NodeTree, id: NodeId, scale: f64) -> bool {
++        if let Some(&(_, inside)) = self.inside.iter().find(|(node, _)| *node == id) {
++            return inside;
++        }
++        let inside = match (tree.get(id), self.point_in(tree, id, scale)) {
++            (Some(node), Some((x, y))) => !node.clips_hit_point(x, y),
++            _ => true,
++        };
++        self.inside.push((id, inside));
++        inside
++    }
++
++    /// The point in the hit-test coordinates of the box `id`, mapped down its
++    /// containing-block chain as hit testing and painting place boxes (a fixed
++    /// box against the viewport kept in place).
++    fn point_in(&self, tree: &crate::NodeTree, id: NodeId, scale: f64) -> Option<(f32, f32)> {
++        let node = tree.get(id)?;
++        let (x, y) = if id == self.origin {
++            self.point
++        } else {
++            match node.containing_block().and_then(|cb| tree.get(cb)) {
++                Some(cb) if !matches!(cb.data, NodeData::Document(_)) => {
++                    let (mut x, mut y) = self.point_in(tree, cb.id, scale)?;
++                    if node.taffy_position() == taffy::Position::Fixed && cb.is_root_element_box()
++                    {
++                        let viewport_scroll = tree.viewport_scroll();
++                        x -= cb.scroll_offset().x as f32 + viewport_scroll.x as f32;
++                        y -= cb.scroll_offset().y as f32 + viewport_scroll.y as f32;
++                    }
++                    (x, y)
++                }
++                _ => self.point,
++            }
++        };
++        Some(node.to_hit_coordinates(x, y, scale))
++    }
++}
+diff --git a/tests/blitz-tests/tests/clip_chain.rs b/tests/blitz-tests/tests/clip_chain.rs
+index a06ad7fd..3f451fa3 100644
+--- a/tests/blitz-tests/tests/clip_chain.rs
++++ b/tests/blitz-tests/tests/clip_chain.rs
+@@ -43,6 +43,17 @@ fn pixel(html: &str, x: usize, y: usize) -> [u8; 3] {
+     at(&render(&mut harness(html)), x, y)
+ }
+ 
++/// Whether the hit at (x, y) is `selector` or inside it.
++fn hits(harness: &Harness, x: f32, y: f32, selector: &str) -> bool {
++    let Some(hit) = harness.hit(x, y).map(|hit| hit.node_id) else {
++        return false;
++    };
++    let target = harness.node(selector);
++    let doc = harness.base();
++    std::iter::successors(Some(hit), |&id| doc.get_node(id).and_then(|n| n.parent))
++        .any(|id| id == target)
++}
++
+ /// A fixed backdrop inside a small fixed, z-indexed layer that clips: the
+ /// backdrop's containing block is the viewport, so the layer's clip does not
+ /// apply to it, though the layer's stacking context paints it.
+@@ -165,3 +176,60 @@ fn scroll_container_on_the_containing_block_chain() {
+     assert_eq!(at(&buffer, 50, 15), WHITE);
+     assert_eq!(at(&buffer, 50, 110), WHITE);
+ }
++
++#[test]
++fn fixed_backdrop_is_hit_outside_its_layers_clip() {
++    let harness = harness(LAYER);
++    assert!(hits(&harness, 10.0, 10.0, "#backdrop"));
++    assert!(hits(&harness, 190.0, 190.0, "#backdrop"));
++}
++
++#[test]
++fn z_indexed_box_is_not_hit_outside_a_static_clip() {
++    let harness1 = harness(&z_indexed(1));
++    assert!(hits(&harness1, 30.0, 30.0, "#rel"));
++    assert!(!hits(&harness1, 80.0, 80.0, "#rel"));
++    // Under the static box, which is hit inside its own box.
++    let harness2 = harness(&z_indexed(-1));
++    assert!(hits(&harness2, 30.0, 30.0, "#clip"));
++    assert!(!hits(&harness2, 80.0, 80.0, "#rel"));
++}
++
++/// An absolute box in a positioned box that clips (its containing block).
++const ABS_IN_CLIP: &str = r#"<html style="background:#ffffff"><body style="margin:0">
++    <div id="clip" style="position:relative; overflow:hidden; width:50px; height:50px;">
++        <div id="abs" style="position:absolute; left:20px; top:20px; width:100px; height:100px; background:#000000;"></div>
++    </div>
++</body></html>"#;
++
++#[test]
++fn absolute_box_is_not_hit_outside_its_containing_blocks_clip() {
++    assert_eq!(pixel(ABS_IN_CLIP, 30, 30), BLACK);
++    assert_eq!(pixel(ABS_IN_CLIP, 100, 100), WHITE);
++    let harness = harness(ABS_IN_CLIP);
++    assert!(hits(&harness, 30.0, 30.0, "#abs"));
++    assert!(!hits(&harness, 100.0, 100.0, "#abs"));
++}
++
++#[test]
++fn hits_follow_the_containing_block_chain() {
++    let escapes = harness(ESCAPES_STATIC_CLIP);
++    assert!(hits(&escapes, 50.0, 50.0, "#abs"));
++
++    let clip = harness(CLIP_ON_CHAIN);
++    assert!(hits(&clip, 50.0, 50.0, "#abs"));
++    assert!(!hits(&clip, 150.0, 150.0, "#abs"));
++
++    let transform = harness(TRANSFORM_ON_CHAIN);
++    assert!(hits(&transform, 50.0, 50.0, "#fixed"));
++    assert!(!hits(&transform, 5.0, 5.0, "#fixed"));
++    assert!(!hits(&transform, 150.0, 150.0, "#fixed"));
++
++    let mut scroll = harness(SCROLL_ON_CHAIN);
++    let scroller = scroll.node("#scroller");
++    scroll.base_mut().scroll_node_by(scroller, 0.0, -30.0);
++    scroll.pump();
++    assert!(hits(&scroll, 50.0, 25.0, "#abs"));
++    assert!(!hits(&scroll, 50.0, 15.0, "#abs"));
++    assert!(!hits(&scroll, 50.0, 110.0, "#abs"));
++}
