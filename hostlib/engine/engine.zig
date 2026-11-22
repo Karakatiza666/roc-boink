@@ -898,8 +898,11 @@ pub fn Engine(comptime H: type) type {
         /// 5.11): a hole, flag, key or keys hole whose read set misses them is not called.
         /// ALL for a reply, a task write, a subscription and a template without sets.
         pub var DEPS: u64 = compile.ALL;
-        /// The write bits of the handler whose acts run: a reply or a task that they
-        /// start keeps them, so its write refreshes what the handler's would (W2).
+        /// The write set (paths, not read bits) of the replies and tasks that the running
+        /// acts start: the label scope of the handler (`Handler.reply`), or all. A host
+        /// keeps it with each pending reply and makes the mask when the reply is applied
+        /// (`Compiler.writeMask`), so a read path that a branch brought in the meantime
+        /// is woken too (W2).
         pub var ACT_DEPS: u64 = compile.ALL;
 
         // The old selected key, while `watchChanged` reports a change of a selection.
@@ -1072,7 +1075,7 @@ pub fn Engine(comptime H: type) type {
             // The replies of the Ctx go to the scope of the handler, not to a `show` or `switch` part.
             const scope = handleOf(scopeOf(i));
             // Its replies and task writes write in its label scope (its zoom), or all.
-            if (SETS) ACT_DEPS = if (sub) compile.ALL else Compiler.writeMask(t.handlers[n].reply);
+            if (SETS) ACT_DEPS = if (sub) compile.ALL else t.handlers[n].reply;
             const token = H.actStart(scope, mode);
             // The handlers of one event run in order. Each call consumes its argument.
             // The model goes without an extra reference, so it is written in place.

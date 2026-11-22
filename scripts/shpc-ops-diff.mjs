@@ -16,7 +16,6 @@ const calls = (page) => page.evaluate(() => app.stats.calls);
 const click = (sel, k = 0) => (p) => p.evaluate(([s, k]) => document.querySelectorAll(s)[k].click(), [sel, k]);
 const type = (sel, text) => async (p) => { await p.fill(sel, text); await p.press(sel, 'Enter'); };
 const port = (name, v) => (p) => p.evaluate(([n, v]) => app.sendPort(n, v), [name, v]);
-const wait = (ms) => () => sleep(ms);
 
 // Random clicks with a fixed seed, on buttons and tags that start no effect (timers would
 // fire at different times on the two pages), and port messages.
@@ -47,15 +46,20 @@ const apps = {
   ]],
   stress: ['#add', [
     ...fuzz(300),
-    // Effects and a task, then wait for all their replies on both pages.
-    click('li .slow', 0), click('li .fx', 0), click('li .nap', 0), wait(400),
+    // Effects and a task, then all their replies, in one step: a snapshot between the
+    // clicks could see a reply on one page and not yet on the other.
+    async (p) => { for (const c of ['slow', 'fx', 'nap']) await click(`li .${c}`, 0)(p); await sleep(400); },
     click('#clear'),
   ]],
 };
 
 const browser = await chromium.launch();
 let bad = 0;
-for (const [name, [ready, steps]] of Object.entries(apps)) {
+// SHP_DIFF_APPS: the apps to step (default all); SHP_DIFF_MAX: `name=calls ...`, the most hole
+// calls the release-ops page may make in all (scripts/l3-sets.sh, the W2 gate).
+const only = (process.env.SHP_DIFF_APPS ?? '').split(' ').filter(Boolean);
+const most = Object.fromEntries((process.env.SHP_DIFF_MAX ?? '').split(' ').filter(Boolean).map((kv) => kv.split('=')).map(([k, v]) => [k, Number(v)]));
+for (const [name, [ready, steps]] of Object.entries(apps).filter(([n]) => only.length === 0 || only.includes(n))) {
   const pages = [];
   for (const base of [relUrl, opsUrl]) {
     const page = await browser.newPage();
@@ -75,6 +79,7 @@ for (const [name, [ready, steps]] of Object.entries(apps)) {
     if (a !== b) fail = `after step ${k + 1}: release ${a.slice(-80)} | release-ops ${b.slice(-80)}`;
     else if (cb > ca) fail = `after step ${k + 1}: release-ops called ${cb} holes, release ${ca}`;
   }
+  if (!fail && most[name] !== undefined && sum[1] > most[name]) fail = `release-ops called ${sum[1]} holes in all, the limit is ${most[name]}`;
   console.log(fail ? `FAIL ${name}: ${fail}` : `PASS ${name}: ${steps.length} steps, same DOM and counters; hole calls ${sum[0]} -> ${sum[1]}`);
   if (fail) bad++;
   for (const p of pages) await p.close();

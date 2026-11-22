@@ -436,8 +436,8 @@ const E_WROTE: u32 = 18;
 const ReplyKind = enum(u8) { http, time, bytes, str, task_fn, task };
 /// A task also has an owner (its block, or NONE once canceled: then its waits
 /// give status 2 and its writes are dropped), and `io` once it read or wrote the model.
-/// `deps`: the write bits of the handler that started it (`E.ACT_DEPS`), for its refresh
-/// (a host with sets; nothing on the others).
+/// `deps`: the write set of the handler that started it (`E.ACT_DEPS`, paths), made a mask
+/// when the reply is applied (a host with sets; nothing on the others).
 const Deps = if (SETS) u64 else void;
 const ALL_DEPS: Deps = if (SETS) std.math.maxInt(u64) else {};
 const Reply = struct { block: u32, f: Callable, kind: ReplyKind, owner: u32 = NONE, io: bool = false, deps: Deps = ALL_DEPS };
@@ -1027,7 +1027,7 @@ fn replyArg() ReplyArg {
 }
 
 /// Call a reply with its argument (the model and payload), free it, and refresh.
-/// `deps`: the write bits the reply keeps from its handler; a reply it starts keeps them too.
+/// `deps`: the write set the reply keeps from its handler; a reply it starts keeps it too.
 fn applyReply(f: Callable, arg: *anyopaque, deps: Deps) void {
     // The argument holds the model without an extra reference: keep one for the gates.
     keepBefore(true);
@@ -1039,7 +1039,8 @@ fn applyReply(f: Callable, arg: *anyopaque, deps: Deps) void {
     if (SETS) E.ACT_DEPS = outer;
     STAT_WRITE = lib.alloc.ROC_BYTES - bytes0;
     abi.decrefErasedCallable(f, ROC_HOST);
-    if (SETS) E.DEPS = deps;
+    // The mask now, not at the handler: a branch may have brought a read path since (W1, Late templates).
+    if (SETS) E.DEPS = E.Compiler.writeMask(deps);
     refreshAll(.full);
 }
 

@@ -2,7 +2,8 @@
 # Browser.allocs! and TodoPage.allocs!): `<build>/<scenario> <calls> <bytes>`, the Roc
 # allocation calls and requested bytes of one update on the check host, from the start
 # of its handler to the end of its refresh. <build> is JOY_OPT: the e2e-shp build
-# (speed, size: the L3 apps) or a shpc-e2e build directory (the templates; check-ops:
+# (speed, size: the L3 apps; l3-sets: the L3 apps on the check host with sets,
+# scripts/l3-sets.sh) or a shpc-e2e build directory (the templates; check-ops:
 # with read sets). A count over its limit fails the test, and so does a missing line.
 # ALLOC_RECORD=1 prints the lines of a run instead ("alloc-limit ...").
 # Change a limit only in a commit that says why (a compiler nightly, a design step).
@@ -64,3 +65,13 @@ shpc-check-ops-size/jsbench.append 3003 154132
 shpc-check-ops-size/outer.note 1 44
 shpc-check-ops-size/stress.add 25 1024
 shpc-check-ops-size/stress.inc 9 328
+
+l3-sets-speed/todomvc.add 5 224
+l3-sets-speed/todomvc.toggle 7 328
+l3-sets-speed/stress.add 53 3264
+l3-sets-speed/stress.inc 132 29568
+
+l3-sets-size/todomvc.add 5 224
+l3-sets-size/todomvc.toggle 7 328
+l3-sets-size/stress.add 53 3264
+l3-sets-size/stress.inc 132 29568
