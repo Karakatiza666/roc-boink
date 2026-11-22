@@ -1778,6 +1778,24 @@ gets its labels with no `ops` flavor.
   keeps is an app whose scope says less than its reply writes (as the web's stress mutant);
   the host mutants (ALL, 0) were run once, above.
 
+### Desktop work queue (2026-11-23)
+
+The desktop items that are not steps of the shared queue (`docs/SHPADOINKLE_WRITES.md`, "Work
+queue"). They come from the gaps recorded in the milestone notes above. The desktop session works
+them in this order, in parallel with the shared queue; the desktop parts of the shared steps (W5
+edit reports, W6 gates, dev mode D3 and D4) come first whenever their shared step lands. Each item:
+a test that fails before the fix, the desktop CI steps green, and a note here.
+
+| # | Item | Why | Source |
+|---|---|---|---|
+| Q1 | Hit testing of fixed boxes as in browsers: a fixed box inside a z-indexed fixed layer, and a transformed fixed box (`translate(-50%, -50%)`) | One render law: the same CSS must behave the same on web and desktop. `packages/ui` only avoids these shapes today | M5 notes; patches README "Not patched" |
+| Q2 | No `click` on disabled controls in Blitz itself (browsers dispatch none) | The router drops them today; behaviour belongs in the DOM layer, as for the other events of the patch series | patches README "Not patched" |
+| Q3 | Accessibility gaps: `aria-hidden` nodes (the culled-list spacers) still on AT-SPI; accesskit_unix does not map expanded, sort direction or active descendant; 0010's `aria-sort` and `aria-activedescendant` untested | Screen-reader users see junk nodes and miss widget state in `packages/ui` | M6 deviations (3), (4); patches README coverage |
+| Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched" |
+| Q5 | Large documents after D1: a table cell change rebuilds the whole table (30 ms at 10k rows), the first mount costs about 190 ms at 10k rows, AccessKit rebuilds its whole tree each frame while a screen reader listens | What still grows with the document (8.1 D2) | Perf pass notes |
+| Q6 | Wayland window creation 165 to 200 ms per window (sctk-adwaita runs `dbus-send` and `fc-match` for each window) | Multi-window startup; the rest of the first frame is now shared | M7 notes |
+| Q7 | macOS and Windows runs of M7 (`tests/desktop/README-os.md`), and the console window of Windows executables | Deferred by the user (2026-11-22: ignore for now) | M7 notes |
+
 ## 13. Risks
 
 | Risk | Mitigation |
