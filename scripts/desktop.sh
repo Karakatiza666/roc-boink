@@ -25,7 +25,8 @@
 #                                       M0 apps and their headless scripts against the expected
 #                                       output, the compiler-rt check, the M1 suites: sched,
 #                                       fiberpf and scripted, then the Blitz scripts (ui), the
-#                                       sets and dev mode (sets, dev), then the real IO suites
+#                                       sets, the allocation gate's mutant and dev mode (sets,
+#                                       allocs, dev), then the real IO suites
 #                                       (net, real)
 #   scripts/desktop.sh ui [NAME...]     the headless harness scripts (tests/desktop/m2, m3, m4): the
 #                                       apps on a real Blitz document with synthetic input, no
@@ -40,8 +41,18 @@
 #                                       each step of tests/desktop/sets/todomvc.txt, fewer hole
 #                                       calls with the sets, and the mutant with wrong read
 #                                       sets caught by the debug check
+#   scripts/desktop.sh allocs           the allocation gate (docs/SHPC_DESIGN.md 12.3): the
+#                                       `allocs NAME` lines of the harness scripts check the
+#                                       last update's Roc allocation calls and bytes against
+#                                       tests/desktop/alloc_limits.txt (in ui and sets); this
+#                                       step shows that a mutant of todos with one more copy
+#                                       per update fails its limits. ALLOC_RECORD=1: run the
+#                                       scripts with `allocs` lines and print the measured
+#                                       lines (`alloc-limit KEY CALLS BYTES`) instead
+#   scripts/desktop.sh ops              write platforms/desktop/ops.roc (the `ops` flavor)
+#                                       and print its path (scripts/package-desktop.sh)
 #   scripts/desktop.sh dev [--window]   dev mode level 1 (host/src/dev.rs), headless: the
-#                                       state round trip, SIGTERM, the error overlay
+#                                       state round trip, SIGTERM, the quit file, the error overlay
 #                                       (tests/desktop/dev/*.txt) and the loop of `shpc dev`
 #                                       imitated (tests/desktop/dev/run.sh --selftest);
 #                                       --window: the loop in real windows (needs a display)
@@ -59,7 +70,10 @@
 #   scripts/desktop.sh windows          the multi-window check on this display (M6): the windows
 #                                       test app with three OS windows (main, preferences,
 #                                       bare) opens, paints, idles 1.5 s and closes itself;
-#                                       every window's title and size reported and checked
+#                                       every window's title and size reported and checked;
+#                                       the three share one GPU device and vello renderer
+#                                       (anyrender patches 0001, 0002), and with
+#                                       SHP_SHARED_GPU=0 make three of each
 #   scripts/desktop.sh a11y             the AT-SPI check (M6, tests/desktop/a11y): counter,
 #                                       todos, widgets and windows in real windows on this
 #                                       display, read and acted on over AT-SPI in a private
@@ -197,6 +211,7 @@ UI=(
 	"m5/biglist-focus examples/biglist/desktop.roc"
 	"m5/biglist-look examples/biglist/desktop.roc"
 	"perf/keys examples/desktop/switch_keys.roc"
+	"m5/space tests/desktop/m3/forms.roc"
 	"m5/ui-select examples/widgets/desktop.roc"
 	"m5/ui-menu examples/widgets/desktop.roc"
 	"m5/ui-dialog examples/widgets/desktop.roc"
@@ -638,7 +653,7 @@ ops_flavor() {
 shpc_bin() {
 	if [ -n "${SHPC:-}" ]; then echo "$SHPC"; return; fi
 	if [ -x zig-out/bin/shpc ]; then echo "$ROOT/zig-out/bin/shpc"; return; fi
-	(cd zig/shpc && "$ROOT/tools/zig/zig" build --prefix "$OUT/shpc" --cache-dir "$OUT/shpc/cache" --global-cache-dir "$OUT/zig-global-cache") >&2 || return 1
+	(cd zig/shpc && ZIG_GLOBAL_CACHE_DIR="$OUT/zig-global-cache" "$ROOT/tools/zig/zig" build --prefix "$OUT/shpc" --cache-dir "$OUT/shpc/cache") >&2 || return 1
 	echo "$OUT/shpc/bin/shpc"
 }
 
@@ -742,6 +757,7 @@ test_all() {
 	scripted || fails=$((fails + 1))
 	ui || fails=$((fails + 1))
 	sets || fails=$((fails + 1))
+	allocs || fails=$((fails + 1))
 	dev_test || fails=$((fails + 1))
 	net || fails=$((fails + 1))
 	real || fails=$((fails + 1))
@@ -938,7 +954,7 @@ sets() {
 	for f in ops view; do
 		exe=$(SHP_FLAVOR=$f build_app "$app") || { echo "desktop: FAIL sets: $app did not build ($f)"; return 1; }
 		code=0
-		SHP_UI_TRACE="$dir/$f.trace" timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/$f.out" 2> "$dir/$f.err" || code=$?
+		SHP_ALLOC_TAG=$f SHP_UI_TRACE="$dir/$f.trace" timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/$f.out" 2> "$dir/$f.err" || code=$?
 		if [ $code -ne 0 ]; then
 			echo "desktop: FAIL sets: the $f flavor (exit $code)"
 			grep -A3 FAIL "$dir/$f.out" | head -20
@@ -967,7 +983,7 @@ sets() {
 	cp examples/desktop/todomvc_shp/TodoMvc.shp tests/desktop/sets/mutant.roc "$m/"
 	exe=$(build_app "$m/mutant.roc") || { echo "desktop: FAIL sets: the mutant did not build"; return 1; }
 	code=0
-	timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/mutant.out" 2> "$dir/mutant.err" || code=$?
+	SHP_ALLOC_TAG=ops timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/mutant.out" 2> "$dir/mutant.err" || code=$?
 	if [ $code -ne 0 ] && grep -q 'FAIL check: broken promise: read set' "$dir/mutant.out"; then
 		echo "desktop: sets: the mutant with wrong read sets fails: $(grep -m1 'FAIL check: broken promise: read set' "$dir/mutant.out" | sed 's/^FAIL check: //' | cut -c1-150)"
 	else
@@ -987,6 +1003,41 @@ sets() {
 		echo "desktop: sets: known, until W1: op 7 n 1 (a label scope) is a focus_keyed scope in the shared engine: $(grep -m1 'FAIL check:' "$dir/labels.out" | sed 's/^FAIL check: //' | cut -c1-140)"
 	fi
 	[ $fails -eq 0 ]
+}
+
+# The allocation gate on the desktop (docs/SHPC_DESIGN.md 12.3; docs/gpu/blitz-design.md
+# 12, "Allocation gate, patch tests, SDK ops flavor, dev quit file"). The harness line
+# `allocs NAME` checks the Roc allocation calls and requested bytes of the last update
+# against tests/desktop/alloc_limits.txt; ui and sets run the scripts that have such lines.
+# Here: a mutant of examples/desktop/todos.roc whose `left` copies the list first (one more
+# allocation in each update that calls it) must fail m3/todos on its limits alone.
+# ALLOC_RECORD=1: run the scripts with `allocs` lines and print their measured lines.
+ALLOC_UI=(m3/todos m5/biglist perf/keys)
+allocs() {
+	local n
+	if [ "${ALLOC_RECORD:-}" = 1 ]; then
+		ui "${ALLOC_UI[@]}" > "$OUT/allocs-record-ui.log" 2>&1 || echo "desktop: allocs: ui failed (see $OUT/allocs-record-ui.log)" >&2
+		sets > "$OUT/allocs-record-sets.log" 2>&1 || echo "desktop: allocs: sets failed (see $OUT/allocs-record-sets.log)" >&2
+		for n in "${ALLOC_UI[@]}"; do grep -h '^alloc-limit ' "$OUT/ui/${n//\//-}.out.err"; done
+		grep -h '^alloc-limit ' "$OUT/sets/ops.err" "$OUT/sets/view.err"
+		return 0
+	fi
+	local m=$OUT/allocs-mutant exe code=0
+	rm -rf "$m"
+	mkdir -p "$m"
+	# One directory deeper than examples/desktop: the package paths get one more `../`.
+	sed -e 's#"\.\./\.\./#"../../../#g' -e 's/^left = |m| m\.todos\.keep_if/left = |m| m.todos.map(|t| t).keep_if/' examples/desktop/todos.roc > "$m/todos.roc"
+	cp examples/desktop/tw.css "$m/"
+	grep -q 'map(|t| t)' "$m/todos.roc" || { echo "desktop: FAIL allocs: the mutant was not made (examples/desktop/todos.roc changed)"; return 1; }
+	exe=$(build_app "$m/todos.roc") || { echo "desktop: FAIL allocs: the mutant did not build"; return 1; }
+	timeout 120 "$exe" --shp-check --shp-ui tests/desktop/m3/todos.txt > "$m/todos.out" 2> "$m/todos.err" || code=$?
+	if [ $code -ne 0 ] && grep -q '^FAIL allocs ' "$m/todos.out" && [ "$(grep -c '^FAIL' "$m/todos.out")" = "$(grep -c '^FAIL allocs ' "$m/todos.out")" ]; then
+		echo "desktop: allocs: the mutant with one more copy per update fails on its allocation limits alone: $(grep -m1 '^FAIL allocs ' "$m/todos.out" | sed 's/^FAIL //' | cut -c1-160)"
+	else
+		echo "desktop: FAIL allocs: the mutant with one more copy per update was not caught by the limits alone (exit $code)"
+		grep FAIL "$m/todos.out" | head -5
+		return 1
+	fi
 }
 
 # Dev mode level 1 on the desktop (docs/gpu/blitz-design.md 12, "Sets and dev mode";
@@ -1035,7 +1086,27 @@ dev_test() {
 	if [ $code -ne 0 ] || [ $t -ge 50 ] || ! grep -q '^> SIGTERM: dev state written' "$dir/sigterm.out" || ! grep -qx 'window main_window - - 520 410' "$st" 2> /dev/null; then
 		echo "desktop: FAIL dev sigterm (exit $code after $t s)"; tail -5 "$dir/sigterm.out"; tail -5 "$dir/sigterm.err"; fails=$((fails + 1))
 	fi
-	[ $fails -eq 0 ] && echo "desktop: dev: state round trip, SIGTERM (exit 0 after ${t} s, state written), error overlay: pass"
+	# The quit file (the fallback for Windows, which has no SIGTERM): dev-state.quit next to
+	# the state file ends the app as SIGTERM does, and the host deletes it once the state is
+	# written. A stale one at the start is deleted and ignored.
+	local qs=$dir/quit/dev-state tq
+	mkdir -p "$dir/quit"
+	echo stale > "$qs.quit"
+	t0=$(date +%s)
+	SHP_DEV_STATE="$qs" timeout 90 "$exe" --shp-check --shp-ui tests/desktop/dev/sigterm.txt > "$dir/quit.out" 2> "$dir/quit.err" &
+	pid=$!
+	t=0
+	while ! grep -q '^> size 520 410' "$dir/quit.out" 2> /dev/null && [ $t -lt 300 ]; do sleep 0.1; t=$((t + 1)); done
+	sleep 0.3
+	if [ -e "$qs.quit" ]; then echo "desktop: FAIL dev quit: the stale quit file was not removed at the start"; fails=$((fails + 1)); fi
+	: > "$qs.quit"
+	code=0
+	wait "$pid" || code=$?
+	tq=$(($(date +%s) - t0))
+	if [ $code -ne 0 ] || [ $tq -ge 50 ] || ! grep -q '^> quit file: dev state written' "$dir/quit.out" || ! grep -qx 'window main_window - - 520 410' "$qs" 2> /dev/null || [ -e "$qs.quit" ]; then
+		echo "desktop: FAIL dev quit file (exit $code after $tq s)"; tail -5 "$dir/quit.out"; tail -5 "$dir/quit.err"; ls -l "$dir/quit"; fails=$((fails + 1))
+	fi
+	[ $fails -eq 0 ] && echo "desktop: dev: state round trip, SIGTERM (exit 0 after ${t} s, state written), the quit file (exit 0 after ${tq} s, state written, file removed), error overlay: pass"
 	bash tests/desktop/dev/run.sh --selftest > "$dir/selftest.log" 2>&1 || { echo "desktop: FAIL dev: the shpc dev loop (tests/desktop/dev/run.sh --selftest)"; tail -30 "$dir/selftest.log"; fails=$((fails + 1)); }
 	[ $fails -eq 0 ] && tail -1 "$dir/selftest.log"
 	[ $fails -eq 0 ]
@@ -1061,7 +1132,15 @@ windows_check() {
 	for want in 'window 0: "Windows (prefs open)" 420x320' 'window 1: "Preferences" 300x200' 'window 2: "Bare" 240x120'; do
 		grep -qF "$want" "$log" || { echo "desktop: FAIL windows: no line with $want"; return 1; }
 	done
-	echo "desktop: windows ok (three OS windows with their titles and sizes)"
+	# One GPU device and one vello renderer for the three windows (anyrender patch 0001,
+	# counted by 0002); with SHP_SHARED_GPU=0 one of each per window.
+	grep -qF 'gpu: 1 devices, 1 vello renderers for 3 windows (shared)' "$log" || { echo "desktop: FAIL windows: the three windows do not share one device: $(grep -o 'gpu: .*' "$log" || echo 'no gpu line')"; return 1; }
+	local log0=$OUT/windows-unshared.log
+	code=0
+	SHP_SHARED_GPU=0 timeout 60 "$exe" prefs bare --shp-check --shp-exit-after 1500 > "$log0" 2>&1 || code=$?
+	[ $code -eq 0 ] || { cat "$log0"; echo "desktop: FAIL windows with SHP_SHARED_GPU=0 (exit $code)"; return 1; }
+	grep -qF 'gpu: 3 devices, 3 vello renderers for 3 windows (SHP_SHARED_GPU=0)' "$log0" || { echo "desktop: FAIL windows: SHP_SHARED_GPU=0 did not make one device per window: $(grep -o 'gpu: .*' "$log0" || echo 'no gpu line')"; return 1; }
+	echo "desktop: windows ok (three OS windows with their titles and sizes; $(grep -o 'gpu: [0-9]* devices' "$log") for three windows, $(grep -o '[0-9]* devices' "$log0") with SHP_SHARED_GPU=0)"
 }
 
 # Milestone M6: the AT-SPI check (tests/desktop/a11y/run.sh) on four apps. On macOS (M7)
@@ -1132,6 +1211,8 @@ perf) host > /dev/null; tests/desktop/perf/run.sh; ROC="$ROC" tests/desktop/perf
 run) shift; host > /dev/null; run_app "$@" ;;
 build) shift; host > /dev/null; build_app "$@" ;;
 sets) host > /dev/null; sets ;;
+allocs) host > /dev/null; allocs ;;
+ops) ops_flavor && echo "$ROOT/$PF/ops.roc" ;;
 dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then bash tests/desktop/dev/run.sh --selftest --window; else dev_test; fi ;;
 window) shift; host > /dev/null; window_check "$@" ;;
 windows) host > /dev/null; windows_check ;;

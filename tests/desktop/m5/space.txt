@@ -1,0 +1,45 @@
+# Patch 0009, the Space path (keyboard activation, platforms/desktop/patches/blitz): on
+# forms.roc, Space activates a focused button, checkbox or radio button on its keyup when
+# its keydown was on the same element, through the click's default action (toggle, check);
+# not with Ctrl, and not when the focus moved between the keydown and the keyup. The Enter
+# path is covered by m5/ui-menu and m5/ui-dialog.
+#
+# A button: the pointer gives it the focus (0003), then Space clicks it.
+click #inc
+expect text #count "count 1"
+expect focus #inc
+key Space
+expect text #count "count 2"
+key ctrl+Space
+expect text #count "count 2"
+# A checkbox: Space toggles it (and its `change` fires, 0002); Ctrl+Space does not.
+click #agree
+expect checked #agree true
+key Space
+expect checked #agree false
+key ctrl+Space
+expect checked #agree false
+# Keydown on the checkbox, the focus moves to the next button, keyup there: no activation.
+keydown Space
+key Tab
+expect focus #inner
+keyup Space
+expect checked #agree false
+expect text #clicks "row 0 inner 0"
+# A button inside a clickable card: Space clicks it, the click bubbles.
+key Space
+expect text #clicks "row 1 inner 1"
+# Radio buttons: Space checks the focused one; Ctrl+Space does not.
+click #red
+expect checked #red true
+key Tab
+expect focus #green
+key ctrl+Space
+expect checked #green false
+expect checked #red true
+key Space
+expect checked #green true
+expect checked #red false
+expect text #color "green"
+expect text #log "agree true|agree false|red true|green true"
+expect law

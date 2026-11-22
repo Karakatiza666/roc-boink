@@ -23,15 +23,19 @@ mark warm
 repeat 1000 click #bump
 repeat 1000 click #bump
 repeat 1000 click #bump
+# The allocation gate (tests/desktop/alloc_limits.txt): a new key (the last of the 3000).
+allocs bump
 expect text #s "3301"
 expect delta warm tmpls 0 0
 expect delta warm roc -64 64
 expect delta warm heap -32768 32768
 # 2000 rows, each with a switch on its value; a shift: 2000 lookups, one compile.
 click #rows
+allocs rows
 expect count "#list i" 2000
 mark rows
 click #shift
+allocs shift
 expect text "#list li:last-child i" "2000"
 expect delta rows compiles 1 1
 expect delta rows probes 0 8000

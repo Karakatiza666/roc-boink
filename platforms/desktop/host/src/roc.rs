@@ -4,7 +4,13 @@
 //! address in `shp_engine_init`), and `shp_host_fatal`, the one way to die.
 //!
 //! - **Allocator.** glibc's `malloc` family, as the engine's `c_allocator`. `LIVE`
-//!   counts the Roc allocations not freed (0 at exit, M0's exit criterion).
+//!   counts the Roc allocations not freed (0 at exit, M0's exit criterion). `ALLOC_CALLS`
+//!   and `ALLOC_BYTES` count Roc's allocation calls and requested bytes: every allocation
+//!   and every reallocation. (The web's `ROC_ALLOCS` and `ROC_BYTES`, `hostlib/alloc.zig`,
+//!   count only reallocations that move; whether glibc's `realloc` moves depends on the
+//!   heap's layout, which differs with the environment and the arguments, so here every
+//!   request counts and the numbers are the same in every run.) The engine reads them
+//!   around an update (the allocation gate, docs/SHPC_DESIGN.md 12.3; `shp_host_roc_allocs`).
 //! - **Threads.** Roc runs on the main thread only (tasks on fibers of it, M1); the
 //!   counters are atomics only so the statics are `Sync`.
 //! - **`roc_crashed`.** Fatal on the main stack (a hole, a handler, a commit). On a
@@ -17,7 +23,7 @@ use shp_sched::guard;
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, AtomicUsize, Ordering};
 
 unsafe extern "C" {
     fn malloc(n: usize) -> *mut c_void;
@@ -29,6 +35,10 @@ unsafe extern "C" {
 pub static LIVE: AtomicIsize = AtomicIsize::new(0);
 /// Roc allocations made.
 pub static TOTAL: AtomicUsize = AtomicUsize::new(0);
+/// Roc allocation calls since the start: allocations and reallocations.
+pub static ALLOC_CALLS: AtomicU64 = AtomicU64::new(0);
+/// Bytes those calls asked for.
+pub static ALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
 /// Inline `expect`s that failed.
 pub static EXPECTS_FAILED: AtomicUsize = AtomicUsize::new(0);
 
@@ -45,6 +55,8 @@ pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> NonNull<c_void> 
     }
     LIVE.fetch_add(1, Ordering::Relaxed);
     TOTAL.fetch_add(1, Ordering::Relaxed);
+    ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
+    ALLOC_BYTES.fetch_add(length as u64, Ordering::Relaxed);
     let p = NonNull::new(unsafe { malloc(length.max(1)) }).unwrap_or_else(|| fatal("out of memory"));
     guard::leave_host();
     p
@@ -62,8 +74,18 @@ pub extern "C" fn roc_dealloc(ptr: *mut c_void, _alignment: usize) {
 pub extern "C" fn roc_realloc(ptr: *mut c_void, new_length: usize, _alignment: usize) -> NonNull<c_void> {
     guard::enter_host();
     let p = NonNull::new(unsafe { realloc(ptr, new_length.max(1)) }).unwrap_or_else(|| fatal("out of memory"));
+    // Every request, moved or not (glibc's choice depends on the heap's layout).
+    ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
+    ALLOC_BYTES.fetch_add(new_length as u64, Ordering::Relaxed);
     guard::leave_host();
     p
+}
+
+/// The engine's read of the allocation counters (`engine.zig` `updateStart`, `updateEnd`):
+/// Roc's allocation calls and requested bytes since the start.
+#[unsafe(no_mangle)]
+pub extern "C" fn shp_host_roc_allocs(out: *mut [u64; 2]) {
+    unsafe { *out = [ALLOC_CALLS.load(Ordering::Relaxed), ALLOC_BYTES.load(Ordering::Relaxed)] };
 }
 
 #[unsafe(no_mangle)]

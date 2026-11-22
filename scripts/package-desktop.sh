@@ -12,17 +12,26 @@
 #   scripts/package-desktop.sh sdk [VERSION] [OUT_DIR]
 #       dist/desktop-VERSION/shpadoinkle-desktop-sdk-VERSION-x86_64-linux.tar.gz, laid out as
 #       the repository, so the examples' headers work unchanged:
-#         platforms/desktop/     the platform: its Roc modules and targets/x64glibc
+#         platforms/desktop/     the platform: its Roc modules, ops.roc (the `ops` flavor,
+#                                made by scripts/desktop.sh ops) and targets/x64glibc
 #                                (libhost.a, Scrt1.o, libunwind.a, the libc stubs)
+#         bin/shpc               the template compiler (zig/shpc, static, x86_64 baseline)
+#         bin/shp-build          builds an app as scripts/desktop.sh build does: shpc for a
+#                                directory with .shp templates, the `ops` flavor for an app
+#                                that exposes `ops` (platforms/desktop/sdk/shp-build)
 #         packages/core, packages/html, packages/ui   the Roc packages (with their CSS)
-#         examples/desktop/      counter, todos (Tailwind), windows; examples/widgets
+#         examples/desktop/      counter, todos (Tailwind), windows, todomvc_shp (TodoMVC
+#                                from a template); examples/widgets
 #         THIRD_PARTY_LICENSES.md, README.md
 #       SKIP_BUILD=1 reuses the last dist build.
 #   scripts/package-desktop.sh smoke [VERSION]
 #       sdk, then the release smoke test in a fresh directory with roc alone on PATH (PATH
 #       is a directory holding roc only: no cargo, rustc, zig, cc or ld): unpack the archive, `roc build` counter, todos and windows
 #       against it, run the counter's M0 script (tests/desktop/m0) and a harness script of
-#       todos on Blitz against the expected output, check what the executables need at run
+#       todos on Blitz against the expected output; bin/shp-build of todomvc_shp (shpc and the
+#       `ops` flavor) and of its plain flavor (SHP_FLAVOR=view), both run with the sets
+#       script (tests/desktop/sets/todomvc.txt) under the debug check: the ops flavor calls
+#       fewer holes; check what the executables need at run
 #       time (NEEDED: libc, libm, libpthread, libdl, librt only), that they carry no debug
 #       info and no build-machine path; with a display, the windows example opens its three
 #       OS windows and closes itself. Prints the sizes.
@@ -55,6 +64,16 @@ dist_host() {
 	(cd "$PF/host" && CARGO_ENCODED_RUSTFLAGS=$(printf '%s' "$remap" | tr ' ' '\037') cap "$CARGO" build --profile dist -j6 >&2)
 	# The development host and C runtime (desktop.sh host) give the C runtime files.
 	cap env CARGO="$CARGO" scripts/desktop.sh host >&2
+	shpc_dist || exit 1
+}
+
+# shpc for the SDK: static (no libc), the x86_64 baseline CPU, ReleaseSafe, symbols
+# stripped. Built from zig/shpc into $REL/shpc with its own cache.
+shpc_dist() {
+	rm -rf "$REL/shpc"
+	(cd zig/shpc && cap env ZIG_GLOBAL_CACHE_DIR="$ROOT/.tmp/desktop/zig-global-cache" "$ROOT/tools/zig/zig" build -Doptimize=ReleaseSafe \
+		-Dtarget=x86_64-linux -Dcpu=baseline --prefix "$REL/shpc" --cache-dir "$REL/shpc-cache" >&2) || { echo "package-desktop: shpc did not build" >&2; return 1; }
+	strip "$REL/shpc/bin/shpc"
 }
 
 # Strip the debug info of every member of an archive (Zig's and std's objects carry it).
@@ -105,7 +124,7 @@ licenses() { # out
 		echo
 		echo "| Crate | Version | License |"
 		echo "|---|---|---|"
-		(cd "$PF/host" && "$CARGO" metadata --format-version 1 --offline 2> /dev/null) | python3 -I -c '
+		(cd "$PF/host" && "$CARGO" metadata --format-version 1 --offline --filter-platform x86_64-unknown-linux-gnu 2> /dev/null) | python3 -I -c '
 import json, sys
 m = json.load(sys.stdin)
 ids = set()
@@ -144,9 +163,13 @@ sdk() {
 	local stage="$REL/$name"
 	[ -n "${SKIP_BUILD:-}" ] || dist_host
 	[ -f "$CARGO_TARGET_DIR/dist/libhost.a" ] || { echo "package-desktop: no dist build ($CARGO_TARGET_DIR/dist/libhost.a)" >&2; exit 1; }
+	[ -x "$REL/shpc/bin/shpc" ] || shpc_dist || exit 1
 	rm -rf "$stage"
-	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/packages" "$stage/examples/desktop" "$stage/examples/widgets"
+	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/packages" "$stage/examples/desktop/todomvc_shp" "$stage/examples/widgets" "$stage/bin"
+	# The `ops` flavor of the platform (gitignored; made from main.roc).
+	scripts/desktop.sh ops > /dev/null
 	cp "$PF"/*.roc "$stage/$PF/"
+	cp "$REL/shpc/bin/shpc" "$PF/sdk/shp-build" "$stage/bin/"
 	cp "$CARGO_TARGET_DIR/dist/libhost.a" "$stage/$PF/targets/x64glibc/libhost.a"
 	chmod u+w "$stage/$PF/targets/x64glibc/libhost.a"
 	strip_archive "$stage/$PF/targets/x64glibc/libhost.a"
@@ -158,6 +181,7 @@ sdk() {
 	done
 	# TestHost and test-only modules stay: the packages' own expects use them.
 	cp examples/desktop/counter.roc examples/desktop/todos.roc examples/desktop/todos.css examples/desktop/tw.css examples/desktop/windows.roc "$stage/examples/desktop/"
+	cp examples/desktop/todomvc_shp/app.roc examples/desktop/todomvc_shp/TodoMvc.shp "$stage/examples/desktop/todomvc_shp/"
 	cp examples/widgets/Widgets.roc examples/widgets/desktop.roc "$stage/examples/widgets/"
 	licenses "$stage/THIRD_PARTY_LICENSES.md"
 	cat > "$stage/README.md" <<EOF
@@ -172,6 +196,15 @@ WebSockets, files, processes). You need \`roc\` only
     roc build counter.roc && ./counter
     roc build windows.roc && ./windows prefs bare      # three windows
     cd ../widgets && roc build desktop.roc && ./desktop
+    cd ../desktop/todomvc_shp && ../../../bin/shp-build app.roc && ./app   # a template app
+
+Template apps (\`.shp\` files next to the app, docs: the Shpadoinkle repository's
+docs/SHPC_DESIGN.md) are built with \`bin/shp-build APP.roc [roc build options]\`: it runs
+\`bin/shpc\` (the template compiler, prebuilt) and, for an app that exposes \`ops\`, the
+\`ops\` flavor of the platform (\`platforms/desktop/ops.roc\`: the op list with the
+templates' read and write sets, so an update calls only the holes that read what it
+wrote). \`SHP_FLAVOR=view bin/shp-build ...\` builds the plain flavor. An app without
+templates or \`ops\` is built by \`roc build\` as usual.
 
 An app's header (paths relative to the app):
 
@@ -258,6 +291,38 @@ smoke() {
 			tail -5 "$got.err"
 		fi
 	fi
+	# A template app with the ops flavor (bin/shp-build: bin/shpc and platforms/desktop/ops.roc),
+	# then its plain flavor; both run the sets script under the debug check. The ops flavor
+	# skips the holes its read sets rule out, so it calls fewer.
+	local tdir=$top/examples/desktop/todomvc_shp f calls_ops= calls_view=
+	for f in ops view; do
+		exe=$tdir/app-$f
+		if (cd "$tdir" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" SHP_FLAVOR=$f "$top/bin/shp-build" app.roc --output="$exe" > "$dir/todomvc_shp-$f.build" 2>&1) && [ -x "$exe" ]; then
+			echo "[release-smoke] bin/shp-build examples/desktop/todomvc_shp/app.roc ($f flavor): $(du -h "$exe" | cut -f1)"
+		else
+			bad "bin/shp-build todomvc_shp ($f flavor)"
+			tail -15 "$dir/todomvc_shp-$f.build"
+			continue
+		fi
+		local got=$dir/todomvc_shp-$f.out code=0
+		(cd "$ROOT" && cap env SHP_ALLOC_TAG=$f SHP_UI_TRACE="$dir/todomvc_shp-$f.trace" timeout 120 "$exe" --shp-check --shp-ui "$ROOT/tests/desktop/sets/todomvc.txt" > "$got" 2> "$got.err") || code=$?
+		if [ $code -ne 0 ]; then
+			bad "todomvc_shp ($f flavor): tests/desktop/sets/todomvc.txt (exit $code)"
+			grep -A3 FAIL "$got" | head -12
+			continue
+		fi
+		local c
+		c=$(awk '/^calls /{s+=$2} END{print s+0}' "$dir/todomvc_shp-$f.trace")
+		if [ $f = ops ]; then calls_ops=$c; else calls_view=$c; fi
+	done
+	if [ -n "$calls_ops" ] && [ -n "$calls_view" ]; then
+		if [ "$calls_ops" -lt "$calls_view" ]; then
+			echo "[release-smoke] todomvc_shp: the sets script passes on both flavors (and their allocation limits); hole calls $calls_ops with the ops flavor, $calls_view without"
+		else
+			bad "todomvc_shp: the ops flavor calls $calls_ops holes, the plain one $calls_view (the ops flavor was not used)"
+		fi
+	fi
+	if grep -aq "$ROOT" "$top/bin/shpc"; then bad "bin/shpc contains the build machine's path $ROOT"; fi
 	exe=$top/examples/desktop/windows
 	if [ -x "$exe" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
 		local log=$dir/windows.log

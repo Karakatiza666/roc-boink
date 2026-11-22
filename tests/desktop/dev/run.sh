@@ -3,7 +3,7 @@
 # the desktop host's half of dev mode (platforms/desktop/host/src/dev.rs) can be tested
 # before shpc has its half (docs/gpu/blitz-design.md 12, "Sets and dev mode").
 #
-#   tests/desktop/dev/run.sh [--max-builds N] [--max-seconds S] APP.roc [APP ARGS...]
+#   tests/desktop/dev/run.sh [--max-builds N] [--max-seconds S] [--quit-file] APP.roc [APP ARGS...]
 #   tests/desktop/dev/run.sh --selftest [--window]
 #
 # The loop: build APP (scripts/desktop.sh build: shpc for a template directory, the `ops`
@@ -14,7 +14,10 @@
 # with SHP_DEV_STATE=<app dir>/.shpc/<app>/dev-state. Then it polls the app directory's
 # files (not subdirectories) every 0.5 s and builds again after a change. It ends at the
 # first change after N builds (default 1000) or after S seconds (default 3600), SIGTERMs
-# the app and waits for it.
+# the app and waits for it. --quit-file: a restart ends the running app with the quit file
+# (dev-state.quit next to the state file, what `shpc dev` does on Windows, which has no
+# SIGTERM) in place of SIGTERM; the host writes its state and deletes the file; 5 s, then
+# SIGKILL. The end of the loop still sends SIGTERM.
 # The app's output goes to <app dir>/.shpc/<app>/app.log, the loop's lines to stdout.
 #
 # --selftest: the loop on a copy of examples/desktop/windows.roc in .tmp/desktop/dev-loop/,
@@ -22,6 +25,8 @@
 # or with --window in real windows (needs a display). It breaks the app (a build error: the
 # overlay is shown in the running app), fixes it (a good build: the old app writes its
 # state on SIGTERM and exits 0, the new one restores the windows and removes the overlay).
+# With --window the restart uses the quit file (--quit-file) and the end SIGTERM, so a real
+# window takes both.
 # Exit 0 when every check holds, 77 when --window has no display.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -32,11 +37,12 @@ mkdir -p "$TMPDIR"
 log() { echo "[dev] $*"; }
 
 loop() {
-	local max_builds=1000 max_seconds=3600
+	local max_builds=1000 max_seconds=3600 quit_file=0
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--max-builds) max_builds=$2; shift 2 ;;
 		--max-seconds) max_seconds=$2; shift 2 ;;
+		--quit-file) quit_file=1; shift ;;
 		*) break ;;
 		esac
 	done
@@ -50,15 +56,24 @@ loop() {
 	err=$sdir/dev-error
 	mkdir -p "$sdir"
 	start=$(date +%s)
-	stop_app() {
+	stop_app() { # [file]: end the app with the quit file, else SIGTERM
 		[ -n "$pid" ] || return 0
 		if kill -0 "$pid" 2> /dev/null; then
-			kill -TERM "$pid" 2> /dev/null
+			local how=SIGTERM
+			if [ "${1:-}" = file ]; then
+				how="the quit file"
+				: > "$state.quit"
+			else
+				kill -TERM "$pid" 2> /dev/null
+			fi
 			local t=0
 			while kill -0 "$pid" 2> /dev/null && [ $t -lt 50 ]; do sleep 0.1; t=$((t + 1)); done
 			if kill -0 "$pid" 2> /dev/null; then
-				log "the app did not end within 5 s of SIGTERM: SIGKILL"
+				log "the app did not end within 5 s of $how: SIGKILL"
 				kill -KILL "$pid" 2> /dev/null
+			fi
+			if [ "$how" != SIGTERM ]; then
+				if [ -e "$state.quit" ]; then log "the quit file is still there after the app ended"; rm -f "$state.quit"; else log "the app ended on the quit file and deleted it"; fi
 			fi
 		fi
 		local code=0
@@ -80,7 +95,7 @@ loop() {
 				n=$((n + 1))
 				cp "$exe" "$sdir/app.$n"
 				: > "$err"
-				stop_app
+				if [ $quit_file = 1 ]; then stop_app file; else stop_app; fi
 				log "start build $n"
 				SHP_DEV_STATE=$state "$sdir/app.$n" "$@" >> "$sdir/app.log" 2>&1 &
 				pid=$!
@@ -140,7 +155,9 @@ selftest() {
 		mkdir -p "$sdir"
 		printf '%s\n' 'window main_window - - 520 380' 'window prefs - - 330 210' > "$sdir/dev-state"
 	fi
-	loop --max-builds 3 --max-seconds 240 "$app" "${args[@]}" > "$looplog" 2>&1 &
+	local qf=()
+	[ $window = 1 ] && qf=(--quit-file)
+	loop --max-builds 3 --max-seconds 240 ${qf[@]+"${qf[@]}"} "$app" "${args[@]}" > "$looplog" 2>&1 &
 	local lp=$!
 	wait_for "$sdir/app.log" 120 '\[host\] dev: state' || fails=$((fails + 1))
 	[ $window = 1 ] && { wait_for "$sdir/app.log" 30 'first frame' || fails=$((fails + 1)); }
@@ -156,6 +173,10 @@ selftest() {
 	sed 's/^css = "body { margin: 0;/css = "body { margin: 0; padding: 0;/' "$w/good.roc" > "$app"
 	wait_for "$looplog" 120 'start build 2' || fails=$((fails + 1))
 	wait_for "$looplog" 10 'ended \(exit 0\)' || fails=$((fails + 1))
+	if [ $window = 1 ]; then
+		wait_for "$looplog" 10 'ended on the quit file and deleted it' || fails=$((fails + 1))
+		wait_for "$sdir/app.log" 10 'dev: .*dev-state.quit appeared' || fails=$((fails + 1))
+	fi
 	wait_for "$sdir/app.log" 30 'dev: window main_window restored' || fails=$((fails + 1))
 	wait_for "$sdir/app.log" 10 'dev: window prefs restored' || fails=$((fails + 1))
 	[ -s "$sdir/dev-error" ] && { echo "[dev] FAIL: dev-error is not empty after a good build"; fails=$((fails + 1)); }
@@ -172,7 +193,7 @@ selftest() {
 	# 3. The next change ends the loop (--max-builds 3), which ends the app.
 	cp "$w/good.roc" "$app"
 	wait "$lp"
-	grep -c 'ended (exit 0)' "$looplog" | grep -qx 2 || { echo "[dev] FAIL: not every app ended with exit 0 on SIGTERM"; fails=$((fails + 1)); }
+	grep -c 'ended (exit 0)' "$looplog" | grep -qx 2 || { echo "[dev] FAIL: not every app ended with exit 0 on SIGTERM (or the quit file)"; fails=$((fails + 1)); }
 	echo "[dev] the loop:"
 	sed 's/^/[dev]   /' "$looplog"
 	echo "[dev] the app's lines:"

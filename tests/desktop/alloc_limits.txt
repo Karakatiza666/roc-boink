@@ -1,0 +1,50 @@
+# Allocation limits of the desktop harness scenarios (docs/SHPC_DESIGN.md 12.3, the web's
+# tests/e2e/alloc_limits.txt; read by the harness line `allocs NAME`,
+# platforms/desktop/host/src/uiscript.rs): `KEY CALLS BYTES`, the Roc allocation calls
+# (allocations and reallocations, moved or not: glibc's choice to move depends on the
+# heap's layout, so the web's "reallocations that move" would vary between runs here) and
+# the requested bytes of the last update of
+# the step before the `allocs` line, from the start of its handler or write to the end of
+# its refresh, the debug check not included (platforms/desktop/engine/engine.zig). KEY is
+# `[FLAVOR/]SCRIPT.NAME`: SCRIPT the script's path under tests/desktop without `.txt`,
+# FLAVOR the build of the sets test (ops: the template's op list with the read sets;
+# view: the plain platform). A count over its limit fails the script, and so does a
+# missing line. `ALLOC_RECORD=1 scripts/desktop.sh allocs` prints the measured lines.
+# Change a limit only in a commit that says why (a compiler nightly, a design step).
+# Recorded 2026-11-22, roc nightly 2026-11-15 (tools/roc/roc), the desktop host's release
+# profile, from a tree with the shpc session's uncommitted W1 edits to hostlib/engine.
+
+# examples/desktop/todos.roc (L3): the add of a third todo, a toggle, a remove.
+m3/todos.add 6 456
+m3/todos.toggle 6 568
+m3/todos.remove 5 416
+
+# examples/biglist/desktop.roc, 100,000 rows in `each_window`: a scroll by 5 rows, then by
+# 1. The 6.4 MB are the app's `status` hole: `m.rows.keep_if(|r| r.done).len()` copies
+# the 100,000 rows (64 bytes each) on every refresh that calls it.
+m5/biglist.scroll 12 6401156
+m5/biglist.scroll-row 10 6401148
+
+# examples/desktop/switch_keys.roc: a new key after 3,300 (remount and switch), the mount
+# of 2,000 rows each with a switch, the shift of their values.
+perf/keys.bump 8 1232
+perf/keys.rows 14003 1824072
+perf/keys.shift 2008 80920
+
+# examples/desktop/todomvc_shp (the TodoMVC template), tests/desktop/sets/todomvc.txt.
+# ops: the op list with the read and write sets.
+ops/sets/todomvc.add 10 1336
+ops/sets/todomvc.toggle 9 1408
+ops/sets/todomvc.filter 8 1224
+ops/sets/todomvc.edit-key 9 1408
+ops/sets/todomvc.clear 3 272
+ops/sets/todomvc.toggle-all 11 1024
+ops/sets/todomvc.destroy 3 176
+# view: the plain platform (`Template.lower_checked(view)`, every set "all").
+view/sets/todomvc.add 10 1336
+view/sets/todomvc.toggle 12 1528
+view/sets/todomvc.filter 16 1544
+view/sets/todomvc.edit-key 12 1528
+view/sets/todomvc.clear 6 392
+view/sets/todomvc.toggle-all 14 1144
+view/sets/todomvc.destroy 6 296

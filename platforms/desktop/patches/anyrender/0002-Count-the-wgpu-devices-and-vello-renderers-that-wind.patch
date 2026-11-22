@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sun, 22 Nov 2026 07:07:37 +0400
+Subject: [PATCH] Count the wgpu devices and vello renderers that window
+ renderers make
+
+window_gpu_counts() returns how many devices and vello renderers the window renderers of
+the process made so far, shared or not, so that a test can check that the windows of one
+VelloSharedContext make one of each.
+---
+ src/lib.rs             |  2 +-
+ src/window_renderer.rs | 34 ++++++++++++++++++++++++++--------
+ 2 files changed, 27 insertions(+), 9 deletions(-)
+
+diff --git a/src/lib.rs b/src/lib.rs
+index 19815ba..659ab0b 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -9,7 +9,7 @@ mod window_renderer;
+ pub use image_renderer::VelloImageRenderer;
+ pub use scene::VelloScenePainter;
+ pub use wgpu_context::DeviceHandle;
+-pub use window_renderer::{VelloRendererOptions, VelloSharedContext, VelloWindowRenderer};
++pub use window_renderer::{VelloRendererOptions, VelloSharedContext, VelloWindowRenderer, window_gpu_counts};
+ 
+ pub use wgpu;
+ 
+diff --git a/src/window_renderer.rs b/src/window_renderer.rs
+index bca2924..c697582 100644
+--- a/src/window_renderer.rs
++++ b/src/window_renderer.rs
+@@ -9,6 +9,7 @@ use std::cell::RefCell;
+ use std::future::Future;
+ use std::rc::Rc;
+ use std::sync::Arc;
++use std::sync::atomic::{AtomicUsize, Ordering};
+ use vello::{
+     AaConfig, AaSupport, RenderParams, Renderer as VelloRenderer, RendererOptions,
+     Scene as VelloScene,
+@@ -45,6 +46,18 @@ struct ActiveRenderState {
+     render_surface: SurfaceRenderer<'static>,
+ }
+ 
++/// wgpu devices that window renderers of this process made.
++static DEVICES_MADE: AtomicUsize = AtomicUsize::new(0);
++/// vello `Renderer`s (compiled pipelines) that window renderers of this process made.
++static RENDERERS_MADE: AtomicUsize = AtomicUsize::new(0);
++
++/// How many wgpu devices and vello renderers the window renderers of this process have
++/// made so far, shared or not: a test can check that the windows of one
++/// [`VelloSharedContext`] make one of each.
++pub fn window_gpu_counts() -> (usize, usize) {
++    (DEVICES_MADE.load(Ordering::Relaxed), RENDERERS_MADE.load(Ordering::Relaxed))
++}
++
+ /// GPU state that several [`VelloWindowRenderer`]s can share: one wgpu `Instance`, and per
+ /// device one `DeviceHandle` and one vello `Renderer` (its compiled pipelines). A window
+ /// renderer made with [`VelloWindowRenderer::with_shared_context`] creates a device and a
+@@ -379,14 +392,18 @@ impl WindowRenderer for VelloWindowRenderer {
+         spawn_init(async move {
+             let device_handle = match existing_device_handle {
+                 Some(device_handle) => device_handle,
+-                None => DeviceHandle::new_from_compatible_surface(
+-                    instance,
+-                    Some(&surface),
+-                    extra_features,
+-                    override_limits,
+-                )
+-                .await
+-                .expect("Error creating DeviceHandle"),
++                None => {
++                    let d = DeviceHandle::new_from_compatible_surface(
++                        instance,
++                        Some(&surface),
++                        extra_features,
++                        override_limits,
++                    )
++                    .await
++                    .expect("Error creating DeviceHandle");
++                    DEVICES_MADE.fetch_add(1, Ordering::Relaxed);
++                    d
++                }
+             };
+ 
+             let adapter = &device_handle.adapter;
+@@ -468,6 +485,7 @@ impl WindowRenderer for VelloWindowRenderer {
+                         )
+                         .unwrap(),
+                     ));
++                    RENDERERS_MADE.fetch_add(1, Ordering::Relaxed);
+                     if let Some(sh) = &shared {
+                         sh.inner
+                             .borrow_mut()

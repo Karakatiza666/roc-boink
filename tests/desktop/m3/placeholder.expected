@@ -2,6 +2,9 @@
 > size 480 400
 > expect rects goldens/forms.rects
 > expect pixels goldens/placeholder-empty.png
+> expect ink #name 120
+> expect ink #email 240
+> expect ink #notes 80
 > type #name "ada"
   input "a" (2 ops)
   input "Ad" (2 ops)
@@ -12,6 +15,7 @@
 > key Backspace
   input "" (2 ops)
 > expect value #email ""
+> expect ink #email 240
 > focus #notes
 > ime enable
 > ime preedit "あ" 3

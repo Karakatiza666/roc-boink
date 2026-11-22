@@ -1571,6 +1571,142 @@ hosts"; labels and the label table are W1's, not done here), and dev mode level 
   in the interface). (7) The headless harness has no window positions, so its records have
   `-`. (8) The test loop polls with GNU `ls --time-style` (Linux).
 
+### Allocation gate, patch tests, SDK ops flavor, dev quit file (2026-11-22)
+
+Four follow-ups: the allocation gate of the queue (item 2, `docs/SHPC_DESIGN.md` 12.3) on
+the desktop, tests for the patches that had none (Blitz 0004, 0009's Space path, anyrender
+0001), the `ops` flavor in the release SDK, and a quit fallback for dev mode on Windows.
+
+- **Allocation gate.** The desktop's Roc allocator is the Rust host's (`roc.rs`
+  `roc_alloc`, `roc_realloc`; the engine's Roc strings go through the same functions via
+  `RocHost`), not `hostlib/alloc.zig`. It now counts `ALLOC_CALLS` (each allocation and
+  each reallocation) and `ALLOC_BYTES` (the bytes they ask for). Unlike the web, a
+  reallocation counts whether it moves or not: glibc's `realloc` moves depending on the
+  heap's layout, which changes with the environment (a first version that counted only
+  moves gave the plain TodoMVC add 9 calls in the tree and 10 in the SDK smoke, from
+  another directory). Counting requests, the counts are equal across environments (checked:
+  the same `[alloc]` lines from `/` with a 3,000-byte extra environment variable).
+  The engine adapter reads them through `shp_host_roc_allocs` at the start of an update
+  (`runAct`, after the event's Roc string is made; `shp_engine_write_compute`, the task
+  write box on its fiber; `shp_engine_defer_apply`) and at `refreshed`, before the debug
+  check (which calls holes again), and reports the last update's calls and bytes and the
+  number of updates measured in `shp_engine_stats` (10 fields now). The harness line
+  `allocs NAME` compares the last update of the step before with the line
+  `[FLAVOR/]SCRIPT.NAME CALLS BYTES` of `tests/desktop/alloc_limits.txt` (the nearest
+  `alloc_limits.txt` above the script, or `SHP_ALLOC_LIMITS`; FLAVOR from `SHP_ALLOC_TAG`,
+  which `scripts/desktop.sh sets` sets to `ops` or `view`). Over a limit fails, so does a
+  missing line or a step that made no update; `ALLOC_RECORD=1` prints `alloc-limit` lines
+  instead (`ALLOC_RECORD=1 scripts/desktop.sh allocs` runs the scripts and prints them all).
+  The values always go to stderr (`[alloc]`), so the expected outputs stay as they were but
+  for the `> allocs NAME` lines.
+- **Limits as committed** (exact counts, as the web's; reruns gave the same):
+
+  | Scenario | Calls | Bytes |
+  |---|---|---|
+  | `m3/todos` (todos, L3): add a third todo / toggle / remove | 6 / 6 / 5 | 456 / 568 / 416 |
+  | `m5/biglist` (100,000 rows): scroll 5 rows / 1 row | 12 / 10 | 6,401,156 / 6,401,148 |
+  | `perf/keys`: a new key / mount 2,000 rows / shift them | 8 / 14,003 / 2,008 | 1,232 / 1,824,072 / 80,920 |
+  | `sets/todomvc`, ops flavor: add / toggle / filter / edit key / clear / toggle all / destroy | 10 / 9 / 8 / 9 / 3 / 11 / 3 | 1,336 / 1,408 / 1,224 / 1,408 / 272 / 1,024 / 176 |
+  | `sets/todomvc`, plain flavor: the same steps | 10 / 12 / 16 / 12 / 6 / 14 / 6 | 1,336 / 1,528 / 1,544 / 1,528 / 392 / 1,144 / 296 |
+
+  What they show: the template with the read sets allocates less than the plain platform in
+  every step but the add (equal; the filter: 8 calls against 16), the TodoMVC numbers are of
+  the web's order (L3 add 5 / 224 there, 6 / 456 here with another app). **Finding:** a biglist
+  scroll asks for 6.4 MB: the app's `status` hole (`examples/biglist/BigList.roc`) computes
+  `m.rows.keep_if(|r| r.done).len()`, which copies the 100,000 rows (64 bytes each) on every
+  refresh that calls it; a count that does not build a list would not. Not changed here
+  (`examples/biglist` is shared with the web); the limit keeps it from growing.
+- **Mutant.** `scripts/desktop.sh allocs` (in `test`) builds a copy of `examples/desktop/
+  todos.roc` whose `left` is `m.todos.map(|t| t).keep_if(...)` (one more list copy where
+  `left` is called) and runs `m3/todos` on it: it fails on its limits alone
+  (`allocs add: 8 allocation calls, 824 bytes; the limit of m3/todos.add is 6 calls, 456
+  bytes`), and no other line fails.
+- **0004 (placeholders).** New expectation `expect ink SEL MIN [MAX]`: the pixels of the
+  element's content box (border box less border and padding, painted with vello_cpu) that
+  differ by more than 32 from the box's most common colour. `m3/placeholder` checks
+  `#name` >= 120, `#email` >= 240, `#notes` >= 80 while empty and `#email` >= 240 after its
+  text is deleted (measured 250, 495, 168, 520 with the patch; half, so that a caret, about
+  20-32 pixels, does not pass).
+- **0009 (Space).** The harness gets `keydown SPEC` and `keyup SPEC` (one event each) and
+  the key name `Space`. `tests/desktop/m5/space.txt` (in `ui`, on `m3/forms.roc`): Space on
+  a button (`#inc`; `#inner`, whose click bubbles to its card), on a checkbox (`#agree`, its
+  `change` fires) and on a radio button reached with Tab (`#green`); Ctrl+Space activates
+  none of them; a keydown on the checkbox and its keyup on the next button activate neither.
+- **Remove-the-patch check** (one build with 0004 and 0009 both left out of `series`, then
+  `series` restored and the host rebuilt; the two tests touch disjoint code): the four `ink`
+  lines of `m3/placeholder` fail (0, 0, 0 and 32 pixels: the caret) while its pixel golden
+  `placeholder-empty.png` still passes (5 per mille of 480x400 is 960 pixels, the
+  placeholders are 913: the README's suspicion confirmed); `m5/space` fails 10 lines (Space
+  does nothing; Ctrl+Space and the moved focus look the same then, so they guard the other
+  side).
+- **anyrender 0001 (one device).** New anyrender patch **0002** (+27 −9): process-wide
+  counters of the wgpu devices and vello renderers that window renderers make,
+  `anyrender_vello::window_gpu_counts()`; `VelloSharedContext::device_count` (0001) cannot
+  see the unshared path. The host prints `gpu: N devices, M vello renderers for K windows`
+  when `--shp-exit-after` ends it; `scripts/desktop.sh windows` (CI `desktop-windows`)
+  requires 1 and 1 for its three windows, then runs again with `SHP_SHARED_GPU=0` and
+  requires 3 and 3 (measured on Wayland: exactly that).
+- **The SDK ships the ops flavor.** `scripts/package-desktop.sh sdk` adds
+  `platforms/desktop/ops.roc` (made by the new `scripts/desktop.sh ops`, the same
+  `ops_flavor` as `build`), `bin/shpc` (zig/shpc built static for the x86_64 baseline CPU,
+  ReleaseSafe, stripped;
+  1.2 MB) and `bin/shp-build APP.roc [roc build options]`
+  (`platforms/desktop/sdk/shp-build`, POSIX sh with builtins only, so PATH needs roc alone):
+  shpc for a directory with `.shp` files, `--replace-dep <sdk>/platforms/desktop/main.roc
+  <sdk>/platforms/desktop/ops.roc` for an app that exposes `ops` (`SHP_FLAVOR=view` for the
+  plain platform), else `roc build`; absolute paths work for `--replace-dep` (checked: the
+  build calls 540 holes on the sets script, the ops flavor's count). The SDK also has
+  `examples/desktop/todomvc_shp`, and its README says how to build a template app. `smoke`
+  builds it from the unpacked SDK with roc alone on PATH in both flavors and runs the sets
+  script under the debug check on each (with the allocation limits): both pass, 540 hole
+  calls with the ops flavor and 743 without (the numbers of `scripts/desktop.sh sets`). Also
+  fixed in passing: the SDK's THIRD_PARTY_LICENSES.md had an empty crate table (`cargo
+  metadata --offline` failed on crates of other platforms, `accesskit_ios`, and the error
+  went to /dev/null); it now runs with `--filter-platform x86_64-unknown-linux-gnu` (439
+  rows). `shpc_bin` in `scripts/desktop.sh` passed `--global-cache-dir` to `zig build`, which
+  Zig 0.17 does not take; it sets `ZIG_GLOBAL_CACHE_DIR` now (the SDK's shpc build found it).
+- **Dev mode quit file.** For Windows, which has no SIGTERM: when `dev-state.quit` (the
+  state file's name plus `.quit`) appears next to the state file, the host does what SIGTERM
+  does: the loop's turn writes the state, the app ends through the normal shutdown with exit
+  0. The `shp-dev` thread checks for the file at each poll of `dev-error` (200 ms). After the
+  state is written the host deletes the file, so its disappearance tells `shpc dev` that the
+  state is on disk (the exit follows); a quit file present at start is stale and deleted. It
+  works on every OS. The interface table of "Sets and dev mode" gets one row:
+
+  | Part | As built |
+  |---|---|
+  | Quit file | `<state>.quit` (`dev-state.quit`) appears: as SIGTERM (state written, exit 0), detected within 200 ms; the host deletes it after writing the state; a stale one at start is deleted. stderr: `[host] dev: FILE appeared: quitting as on SIGTERM`, `[host] dev: removed FILE`. On Windows `shpc dev` creates the file, waits for the process (5 s), then kills it |
+
+  Tests: `scripts/desktop.sh dev` (headless): a stale quit file is removed at start, a new
+  one during `wait 60000` ends the script (`> quit file: dev state written`, exit 0 in about
+  1 s, the state written, the file gone). `tests/desktop/dev/run.sh` has `--quit-file` (a
+  restart ends the app with the file; the loop's end still sends SIGTERM); `--selftest
+  --window` (CI `desktop-dev-window`) uses it, so a real window takes the quit file on the
+  restart and SIGTERM at the end.
+- **CI** (`scripts/ci.sh`, `CI_TIMEOUT=900`): all 23 steps passed. pins 0 s, test 100 s,
+  e2e-shp 481 s, release 1 s, dvui-check 65 s, dvui-smoke 56 s, dvui-test-fiber 1 s,
+  dvui-test-net 13 s, dvui-test-engine 67 s, dvui-test-sched 112 s, dvui-test-real 119 s,
+  dvui-hello 0 s, dvui-test-walk 176 s, dvui-test 103 s, dvui-test-window 106 s,
+  dvui-release-smoke 91 s, desktop-test 211 s (ui 43 of 43, sets, the allocs mutant, dev),
+  desktop-window 6 s, desktop-windows 6 s (1 device; 3 with `SHP_SHARED_GPU=0`),
+  desktop-dev-window 8 s (the restart on the quit file), desktop-a11y 17 s, desktop-cross
+  97 s (4 targets), desktop-release-smoke 121 s.
+- **Deviations.** (1) Limits are recorded on a tree that holds the shpc session's
+  uncommitted W1 edits to `hostlib/engine` (the desktop engine builds the shared engine from
+  the working tree); W1 changes which holes an update calls, so its commit may need new
+  ops-flavor limits (a limit changes only in a commit that says why). The label scope probe
+  of `sets` passes on that tree ("op 7 n 1 acts as a plain scope"). (2a) A reallocation counts whether it moves or not (above), unlike the web's counter.
+  (2) A limits file with a
+  harness line (`allocs NAME`), not inline `expect allocs <= N`: one file, as the web's, and
+  the sets script runs on two flavors with different counts. (3) "The last update" of a step
+  (as the web's), not the sum of the step's updates; a step whose input fires two handlers is
+  measured on the second. (4) One build with 0004 and 0009 removed together, not one each.
+  (5) The device count needs a patch of its own (anyrender 0002, test support). (6) The SDK
+  gets a prebuilt `shpc` and a shell script next to `roc`; the "roc alone" rule now means roc
+  and the SDK's own bin/. `bin/shpc` is built from the working tree's `zig/shpc` (the shpc
+  session's uncommitted `gen.zig` edits included). (7) The quit file is checked by polling,
+  not with a file watcher, as `dev-error` is.
+
 ## 13. Risks
 
 | Risk | Mitigation |

@@ -25,7 +25,7 @@ unsafe extern "C" {
     fn shp_engine_live(handle: u32) -> bool;
     fn shp_engine_epoch() -> u32;
     fn shp_engine_live_blocks() -> u32;
-    fn shp_engine_stats(out: *mut [u64; 7]);
+    fn shp_engine_stats(out: *mut [u64; 10]);
     fn shp_engine_act(block: *mut u32, sub: *mut u32, index: *mut u32, ev_len: *mut usize) -> *const u8;
     fn shp_engine_anchor(block: u32) -> u32;
     fn shp_engine_first_node(block: u32) -> u32;
@@ -303,12 +303,20 @@ pub struct Stats {
     pub calls: u64,
     /// The engine reads the read and write sets of a template (`SHP_ENGINE_SETS`, build.rs).
     pub sets: bool,
+    /// Roc's allocation calls of the last update, from the start of its handler or write
+    /// to the end of its refresh, the debug check not included (the allocation gate,
+    /// docs/SHPC_DESIGN.md 12.3).
+    pub allocs: u64,
+    /// The bytes those calls asked for.
+    pub alloc_bytes: u64,
+    /// Updates measured since the start.
+    pub updates: u64,
 }
 
 pub fn stats() -> Stats {
-    let mut o = [0u64; 7];
+    let mut o = [0u64; 10];
     unsafe { shp_engine_stats(&mut o) };
-    Stats { tmpls: o[0], compiles: o[1], probes: o[2], unused: o[3], heap: o[4], calls: o[5], sets: o[6] != 0 }
+    Stats { tmpls: o[0], compiles: o[1], probes: o[2], unused: o[3], heap: o[4], calls: o[5], sets: o[6] != 0, allocs: o[7], alloc_bytes: o[8], updates: o[9] }
 }
 
 /// Bumped by every refresh (`when!` wakeups, R10).

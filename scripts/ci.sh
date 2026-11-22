@@ -37,8 +37,10 @@
 #                      (seeds 0 to 20, parity with the DVUI goldens), fiberpf, scripted, and the
 #                      headless harness suites of tests/desktop/m2 to m5 on real Blitz
 #                      documents with synthetic input, no window: rect and pixel goldens with
-#                      the bundled font; the read and write sets (tests/desktop/sets) and dev
-#                      mode headless (tests/desktop/dev); M4's real IO: the HTTP and WebSocket wire tests
+#                      the bundled font, with the allocation gate's limits per update
+#                      (tests/desktop/alloc_limits.txt) and its mutant; the read and write
+#                      sets (tests/desktop/sets) and dev mode headless (tests/desktop/dev,
+#                      SIGTERM and the quit file); M4's real IO: the HTTP and WebSocket wire tests
 #                      (tests/desktop/net) and the real suite (tests/desktop/real: CLI apps
 #                      with --shp-run, task scripts in real mode) against the local servers of
 #                      tests/dvui/net/servers.py, plain and TLS, no external network (needs
@@ -48,11 +50,13 @@
 #                      checked; nothing injected); skipped without DISPLAY or WAYLAND_DISPLAY
 #   desktop-windows    scripts/desktop.sh windows: one view, three OS windows (main,
 #                      preferences, bare) with their titles and sizes, closing themselves
-#                      (M6); skipped without a display
+#                      (M6), on one GPU device and vello renderer (three with
+#                      SHP_SHARED_GPU=0); skipped without a display
 #   desktop-dev-window scripts/desktop.sh dev --window: dev mode level 1 in real windows
 #                      (tests/desktop/dev/run.sh --selftest --window: the loop of `shpc dev`
 #                      imitated; a build error shown in the running app, a good build ends
-#                      it with SIGTERM, the next opens its windows at the sizes kept);
+#                      it with the quit file, the next opens its windows at the sizes kept,
+#                      the loop's end ends it with SIGTERM);
 #                      skipped without a display
 #   desktop-a11y       scripts/desktop.sh a11y: counter, todos, widgets and windows read and
 #                      acted on over AT-SPI (tests/desktop/a11y) in a private D-Bus session
@@ -68,7 +72,8 @@
 #                      a skip (exit 77)
 #   desktop-release-smoke  scripts/package-desktop.sh smoke: the desktop SDK (prebuilt
 #                      dist host, hermetic C runtime) unpacked elsewhere builds and runs its
-#                      examples with roc alone on PATH (M6)
+#                      examples with roc alone on PATH (M6), the TodoMVC template with the
+#                      SDK's shpc and the `ops` flavor too
 #
 # Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 1800),
 # CI_JOBS (zig build -jN; default: Zig's own, since the dvui-* steps chain their Roc builds

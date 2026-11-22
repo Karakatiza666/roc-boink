@@ -1,0 +1,54 @@
+#!/bin/sh
+# shp-build APP.roc [roc build options]: build a Shpadoinkle desktop app with the SDK
+# (scripts/package-desktop.sh puts this file in the SDK's bin/; docs/gpu/blitz-design.md
+# 12, "Allocation gate, patch tests, SDK ops flavor, dev quit file").
+#
+# What scripts/desktop.sh build does in the repository, with the SDK's files:
+# - an app whose directory has .shp templates is built by the SDK's bin/shpc (the
+#   template compiler: it writes the templates' Roc modules into APP_DIR/.shpc/ and runs
+#   roc on that copy, its errors reported at the .shp lines);
+# - an app whose header exposes `ops` (a template app, or ops written by hand) gets the
+#   `ops` flavor of the platform: platforms/desktop/ops.roc in place of main.roc (the op
+#   list with the template's read and write sets, in place of Template.lower_checked);
+#   SHP_FLAVOR=view builds it on the plain platform;
+# - anything else is `roc build`.
+# The binary goes next to the app (APP_DIR/NAME) unless an --output= option is given.
+# Needs roc on PATH (or ROC=path) and nothing else: only shell builtins are used here.
+set -eu
+[ $# -ge 1 ] || { echo "usage: shp-build APP.roc [roc build options]" >&2; exit 2; }
+app=$1
+shift
+case $0 in */*) bin=${0%/*} ;; *) bin=. ;; esac
+sdk=$(cd "$bin/.." && pwd -P)
+case $app in */*) dir=${app%/*} ;; *) dir=. ;; esac
+dir=$(cd "$dir" && pwd -P)
+name=${app##*/}
+name=${name%.roc}
+ROC=${ROC:-roc}
+out=
+for a in "$@"; do
+	case $a in --output=*) out=1 ;; esac
+done
+[ -n "$out" ] || set -- "$@" --output="$dir/$name"
+# The header's exposes list: `app [Model, init!, ops, view] {`.
+ops=
+while IFS= read -r line || [ -n "$line" ]; do
+	case $line in
+	"app ["*)
+		case ${line%%]*}] in *"[ops,"* | *" ops,"* | *" ops]"* | *"[ops]"*) ops=1 ;; esac
+		break
+		;;
+	esac
+done < "$dir/$name.roc"
+if [ -n "$ops" ] && [ "${SHP_FLAVOR:-ops}" = ops ]; then
+	set -- --replace-dep "$sdk/platforms/desktop/main.roc" "$sdk/platforms/desktop/ops.roc" "$@"
+fi
+shp=
+for f in "$dir"/*.shp; do
+	[ -e "$f" ] && shp=1
+	break
+done
+if [ -n "$shp" ]; then
+	exec "$sdk/bin/shpc" build --roc="$ROC" "$@" "$dir/$name.roc"
+fi
+exec "$ROC" build "$@" "$dir/$name.roc"

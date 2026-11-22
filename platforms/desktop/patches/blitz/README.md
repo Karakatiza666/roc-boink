@@ -39,12 +39,12 @@ earlier ones' lines as context. Rebase them in `series` order. The chains are 00
 | 0001 | `submit` event | M3 | host build; `m2/events`, `m3/signup`, `m3/todos` | medium |
 | 0002 | `change` event | M3 | host build; `m2/events`, `m3/focus`, `m3/radio`, `m3/textarea`, `m3/todos` | high |
 | 0003 | focus on pointerdown | M3 | `m2/events`, `m3/focus` | medium |
-| 0004 | placeholder painting | M3 | **not confirmed** (`m3/placeholder` probably passes without it) | medium |
+| 0004 | placeholder painting | M3 | `m3/placeholder` (`expect ink`; measured: fails without it) | medium |
 | 0005 | blitz-shell IME capability | M3 | no automated test | low |
 | 0006 | `getBoundingClientRect` scroll | M3 | `m3/scroll` | low |
 | 0007 | `disabled=""` not focusable | M3 | `m3/tabbing` | low |
 | 0008 | hit test respects overflow clip | M3 | `m3/scroll` | medium |
-| 0009 | keyboard activation | M5 | `m5/ui-menu`, `m5/ui-dialog` (Enter only) | low |
+| 0009 | keyboard activation | M5 | `m5/ui-menu`, `m5/ui-dialog` (Enter), `m5/space` (Space; measured: fails without it) | low |
 | 0010 | ARIA states and roles | M6 | a11y check (widgets) | medium |
 | 0011 | native state, actions, bounds | M6 | a11y check (counter, todos) | medium |
 | 0012 | accessible names | M6 | a11y check (all four apps) | medium |
@@ -115,10 +115,10 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
     after a conflict in 0016–0018 also run it once with `SHP_PERF_SEEDS=20`), and runs every
     harness script.
 11. **With a display**: `scripts/desktop.sh windows` and `scripts/desktop.sh a11y` (0010–0014 and
-    the anyrender patch).
-12. **By hand**, for what no test checks: 0004 (`scripts/desktop.sh run tests/desktop/m3/forms.roc`:
-    the empty fields show their placeholders), 0009's Space path (Space on a focused button or
-    checkbox clicks it), and 0005 only if someone uses `blitz-shell`.
+    the anyrender patches).
+12. **By hand**, for what no test checks: 0005, only if someone uses `blitz-shell`. (0004 and
+    0009's Space path have tests since 2026-11-22: `m3/placeholder`'s `expect ink` lines and
+    `m5/space`.)
 13. **Optional**: `scripts/desktop.sh perf`, compared with the table in `docs/gpu/blitz-design.md`
     12 "Perf pass".
 14. **Update this README**: the "Upstream versions" sentence (rev, date, version, test counts),
@@ -232,11 +232,14 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Touches:** `blitz-dom/src/layout/construct.rs` (`create_text_editor`).
   `blitz-dom/src/node/text.rs` (`TextInputData` field `placeholder`; `TextInputData::new`).
   `blitz-paint/src/render.rs` (`ElementCx::draw_text_input_text`).
-- **Covered by:** **not confirmed.** `tests/desktop/m3/placeholder.txt` compares pixel goldens
-  (`goldens/placeholder-empty.png`, `-typed`, `-preedit`, 480x400) with the default tolerance:
-  at most 5 per mille, 960 pixels, may differ by more than 32. The placeholder text in
-  `placeholder-empty.png` is about 913 such pixels (counted inside the three fields), so that
-  golden probably still passes without the patch. Check by hand (step 12 of "Updating the pin").
+- **Covered by:** `tests/desktop/m3/placeholder.txt`, the lines `expect ink #name 120`,
+  `#email 240`, `#notes 80` on the empty fields and `#email 240` after its text is deleted
+  again (`expect ink SEL MIN`: pixels of the element's content box that differ by more than 32
+  from the box's most common colour; measured with the patch 250, 495, 168 and 520, the last
+  with the caret; without it 0, 0, 0 and 32, the caret). **Measured** (2026-11-22, a build with
+  0004 and 0009 left out of `series`): the four `ink` lines fail and the pixel golden
+  `placeholder-empty.png` still passes (its tolerance, 5 per mille of 480x400 = 960 pixels, is
+  larger than the placeholders' 913), so the goldens alone do not cover this patch.
 - **Rebase risk:** medium. `draw_text_input_text` and `create_text_editor` change with
   upstream's text and IME work.
 - **Drop when:** upstream paints placeholders.
@@ -328,9 +331,14 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `blitz-dom/src/events/keyboard.rs` (new `handle_activation_key`; imports).
   `blitz-dom/src/events/mod.rs` (`handle_dom_event`: the `KeyDown` and `KeyUp` arms call it).
 - **Covered by:** `tests/desktop/m5/ui-menu.txt` (found by it: `key Enter` on `#file-button`
-  opens the menu) and `tests/desktop/m5/ui-dialog.txt` (`key Enter` on `#open-dialog`). Enter
-  only: **no automated test for the Space path** (no script presses Space on a button,
-  checkbox or radio).
+  opens the menu) and `tests/desktop/m5/ui-dialog.txt` (`key Enter` on `#open-dialog`): the
+  Enter path. `tests/desktop/m5/space.txt` (on `tests/desktop/m3/forms.roc`): the Space path,
+  Space on a button (`#inc`, and `#inner` whose click bubbles to its card), a checkbox
+  (`#agree`, its `change` fires) and a radio button (`#green` after Tab); Ctrl+Space activates
+  none; a keydown on the checkbox and the keyup on the next button (the harness lines
+  `keydown` and `keyup`, Tab between) activate neither. **Measured** (2026-11-22, a build with
+  0004 and 0009 left out of `series`): 10 of its lines fail (Space does nothing). Its Ctrl and
+  moved-focus lines check the other side: that the patch does not activate too much.
 - **Rebase risk:** low. Most of it is a new function; the hooks are two lines in
   `handle_dom_event`.
 - **Drop when:** upstream activates controls from the keyboard.

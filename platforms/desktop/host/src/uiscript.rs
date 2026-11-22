@@ -28,7 +28,9 @@
 //! type SEL "text"            focus SEL, then a key press per character at the caret
 //! submit SEL                 focus SEL, then Enter
 //! key SPEC [N]               N key presses (default 1) at the focused element: Enter,
-//!                            Backspace, Tab, ArrowLeft, a, shift+Tab, ctrl+a, ...
+//!                            Backspace, Tab, ArrowLeft, a, Space, shift+Tab, ctrl+a, ...
+//! keydown SPEC | keyup SPEC  only the key's down or up event, at the focused element (the
+//!                            focus may move in between: patch 0009's Space activation)
 //! scheme light|dark          the system colour scheme (`prefers-color-scheme`)
 //! paste "text"               a paste into the focused field (Blitz's `UiEvent::Paste`)
 //! ime enable | disable | preedit "text" [CURSOR] | commit "text"
@@ -51,6 +53,9 @@
 //! expect clipboard "t" | running N | conns N   the task layer's (M4); `clipboard "t"`
 //!                            sets the in-memory clipboard Ctrl+V pastes from
 //! expect pixels FILE [TOL] [PERMILLE]   the pixel golden FILE (PNG; goldens.rs)
+//! expect ink SEL MIN [MAX]   MIN to MAX pixels (device px, vello_cpu) of the element's
+//!                            content box differ by more than 32 from the box's most common
+//!                            colour, its background (a placeholder painted, patch 0004)
 //! close [SEL]                the window manager's close of the window SEL shows (a
 //!                            `shp-window` element names its window; default: the main
 //!                            one): its `on_close` runs; without one the main window ends
@@ -68,9 +73,19 @@
 //! expect delta NAME FIELD MIN MAX   FIELD (tmpls, compiles, probes, unused, heap, calls:
 //!                            hole and keys calls, roc) grew by MIN to MAX since `mark NAME`
 //!                            (values on stderr, `[stats]`)
+//! allocs NAME                the allocation gate (docs/SHPC_DESIGN.md 12.3): Roc's
+//!                            allocation calls and requested bytes of the last update of
+//!                            the step before must be within the limits of key
+//!                            `[TAG/]SCRIPT.NAME` in the limits file (SCRIPT: the script's
+//!                            path from the file's directory, no `.txt`; TAG:
+//!                            `SHP_ALLOC_TAG`, the flavor). The file is `SHP_ALLOC_LIMITS`,
+//!                            else the nearest `alloc_limits.txt` at or above the script's
+//!                            directory (tests/desktop/alloc_limits.txt). Over a limit, no
+//!                            line or no update in that step fails. `ALLOC_RECORD=1` checks
+//!                            nothing and prints `alloc-limit KEY CALLS BYTES` to stderr
 //! dev save | dev error "t"  dev mode (`SHP_DEV_STATE` set, dev.rs): write the state file
 //!                            as SIGTERM does; write the error file as a failed build does
-//!                            ("" empties it). A SIGTERM ends the script after the step
+//!                            ("" empties it). A SIGTERM (or the quit file, dev.rs) ends the script after the step
 //!                            running then (a `wait` stops at once), with the state written
 //! expect windows N           N windows are open (M6)
 //! expect title SEL "t"       the title of the window SEL shows (M6)
@@ -127,6 +142,53 @@ struct Run {
     bless: bool,
     /// The main window's element was unmounted (reported once).
     main_gone: bool,
+    /// The engine's update count at the start of the last step that is not `allocs`.
+    updates0: u64,
+    /// The script's path (the allocation gate's keys).
+    script: std::path::PathBuf,
+    /// The allocation limits file (read at the first `allocs` line).
+    limits: Option<Result<AllocLimits, String>>,
+}
+
+/// The allocation limits file of the harness (`allocs NAME`): `KEY CALLS BYTES` lines,
+/// `#` comments.
+struct AllocLimits {
+    path: std::path::PathBuf,
+    /// The script's key prefix: `[TAG/]SCRIPT`.
+    prefix: String,
+    lines: HashMap<String, (u64, u64)>,
+}
+
+impl AllocLimits {
+    fn load(script: &std::path::Path) -> Result<AllocLimits, String> {
+        let script = std::fs::canonicalize(script).map_err(|e| format!("allocs: {}: {e}", script.display()))?;
+        let path = match std::env::var_os("SHP_ALLOC_LIMITS").filter(|v| !v.is_empty()) {
+            Some(p) => std::path::PathBuf::from(p),
+            None => script.ancestors().skip(1).map(|d| d.join("alloc_limits.txt")).find(|p| p.is_file()).ok_or("allocs: no alloc_limits.txt at or above the script's directory (SHP_ALLOC_LIMITS names one)")?,
+        };
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("allocs: {}: {e}", path.display()))?;
+        let mut lines = HashMap::new();
+        for (i, l) in text.lines().enumerate() {
+            let l = l.split('#').next().unwrap_or("").trim();
+            if l.is_empty() {
+                continue;
+            }
+            let w: Vec<&str> = l.split_whitespace().collect();
+            match (w.len(), w.get(1).and_then(|v| v.parse::<u64>().ok()), w.get(2).and_then(|v| v.parse::<u64>().ok())) {
+                (3, Some(c), Some(b)) => {
+                    lines.insert(w[0].to_string(), (c, b));
+                }
+                _ => return Err(format!("allocs: {} line {}: expected `KEY CALLS BYTES`", path.display(), i + 1)),
+            }
+        }
+        let base = std::fs::canonicalize(&path).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
+        let rel = script.strip_prefix(&base).unwrap_or(&script).with_extension("");
+        let mut prefix = rel.to_string_lossy().replace('\\', "/");
+        if let Some(tag) = std::env::var("SHP_ALLOC_TAG").ok().filter(|t| !t.is_empty()) {
+            prefix = format!("{tag}/{prefix}");
+        }
+        Ok(AllocLimits { path, prefix, lines })
+    }
 }
 
 /// The current window (the window of the last element a selector found).
@@ -184,7 +246,13 @@ fn parse_key(spec: &str) -> Option<(Key, Code, Modifiers)> {
             _ => return None,
         };
     }
-    let key = if last.chars().count() == 1 { Key::Character(last.to_string()) } else { Key::from_str(last).ok()? };
+    let key = if last.chars().count() == 1 {
+        Key::Character(last.to_string())
+    } else if *last == "Space" {
+        Key::Character(" ".into())
+    } else {
+        Key::from_str(last).ok()?
+    };
     let code = match &key {
         Key::Character(c) => {
             let ch = c.chars().next().unwrap_or(' ');
@@ -221,6 +289,39 @@ impl Run {
         self.failures += 1;
         self.say(&format!("FAIL {msg}"));
         eprintln!("[host] FAIL {msg}");
+    }
+
+    /// `allocs NAME`: the last update of the step before against its limits (or recorded).
+    fn allocs(&mut self, name: &str) {
+        let s = engine::stats();
+        if s.updates == self.updates0 {
+            return self.fail(&format!("allocs {name}: the step before made no update"));
+        }
+        if self.limits.is_none() {
+            self.limits = Some(AllocLimits::load(&self.script));
+        }
+        let l = match self.limits.as_ref().unwrap() {
+            Ok(l) => l,
+            Err(e) => {
+                let e = e.clone();
+                return self.fail(&e);
+            }
+        };
+        let key = format!("{}.{name}", l.prefix);
+        let limit = l.lines.get(&key).copied();
+        eprintln!("[alloc] {key}: {} calls, {} bytes (limit {})", s.allocs, s.alloc_bytes, limit.map_or("none".into(), |(c, b)| format!("{c} {b}")));
+        if std::env::var_os("ALLOC_RECORD").is_some_and(|v| v == "1") {
+            eprintln!("alloc-limit {key} {} {}", s.allocs, s.alloc_bytes);
+            return;
+        }
+        let path = l.path.display().to_string();
+        match limit {
+            None => self.fail(&format!("allocs {name}: no line {key} in {path} (ALLOC_RECORD=1 prints it: {key} {} {})", s.allocs, s.alloc_bytes)),
+            Some((c, b)) if s.allocs > c || s.alloc_bytes > b => {
+                self.fail(&format!("allocs {name}: {} allocation calls, {} bytes; the limit of {key} is {c} calls, {b} bytes ({path})", s.allocs, s.alloc_bytes))
+            }
+            Some(_) => {}
+        }
     }
 
     /// Hand events to Blitz one at a time, running what each recorded before the next
@@ -697,6 +798,12 @@ impl Run {
                     self.fail(&format!("dev error: {e}"));
                 }
             }
+            ("allocs", 2) => self.allocs(&w[1]),
+            ("keydown", 2) | ("keyup", 2) => {
+                let Some((key, code, mods)) = parse_key(&w[1]) else { return self.fail(&format!("bad key {:?}", w[1])) };
+                let ev = if cmd == "keydown" { UiEvent::KeyDown(key_event(key, code, mods, KeyState::Pressed)) } else { UiEvent::KeyUp(key_event(key, code, mods, KeyState::Released)) };
+                self.send(vec![ev]);
+            }
             ("exit-heap", 2) => match w[1].parse::<u64>() {
                 Ok(m) => self.exit_heap = Some(m),
                 Err(_) => self.fail("usage: exit-heap MAX"),
@@ -974,6 +1081,56 @@ impl Run {
                     eprintln!("[host] {note}");
                 }
             }
+            // Patch 0004 (placeholders): the pixels of the content box that are not its
+            // background (the box's most common colour). An empty field without a painted
+            // placeholder has none.
+            ("ink", 3..=4) => {
+                let n = self.find(&w[1], nth)?;
+                let (Ok(lo), hi) = (w[2].parse::<u64>(), w.get(3).map(|v| v.parse::<u64>())) else { return Err("usage: expect ink SEL MIN [MAX]".into()) };
+                let hi = match hi {
+                    None => u64::MAX,
+                    Some(Ok(h)) => h,
+                    Some(Err(_)) => return Err("usage: expect ink SEL MIN [MAX]".into()),
+                };
+                let bv = b();
+                bv.resolve();
+                let r = bv.doc.get_client_bounding_rect(n).ok_or_else(|| format!("{} has no box", w[1]))?;
+                let lay = bv.get(n).final_layout();
+                let (l, t) = ((lay.border.left + lay.padding.left) as f64, (lay.border.top + lay.padding.top) as f64);
+                let (rt, bt) = ((lay.border.right + lay.padding.right) as f64, (lay.border.bottom + lay.padding.bottom) as f64);
+                let scale = bv.doc.viewport().scale() as f64;
+                let (buf, pw, ph) = ui::paint_cpu(bv);
+                let x0 = ((r.x + l) * scale).ceil().max(0.0) as u32;
+                let y0 = ((r.y + t) * scale).ceil().max(0.0) as u32;
+                let x1 = (((r.x + r.width - rt) * scale).floor().max(0.0) as u32).min(pw);
+                let y1 = (((r.y + r.height - bt) * scale).floor().max(0.0) as u32).min(ph);
+                if x1 <= x0 || y1 <= y0 {
+                    return Err(format!("{} has an empty content box on screen", w[1]));
+                }
+                let px = |x: u32, y: u32| -> [u8; 4] {
+                    let i = ((y * pw + x) * 4) as usize;
+                    [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+                };
+                let mut counts: HashMap<[u8; 4], u64> = HashMap::new();
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        *counts.entry(px(x, y)).or_default() += 1;
+                    }
+                }
+                let bg = counts.iter().max_by_key(|(_, c)| **c).map(|(p, _)| *p).unwrap_or_default();
+                let mut ink = 0u64;
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        if px(x, y).iter().zip(bg.iter()).any(|(a, b)| a.abs_diff(*b) > 32) {
+                            ink += 1;
+                        }
+                    }
+                }
+                eprintln!("[host] ink {}: {ink} of {} pixels (background {bg:?})", w[1], (x1 - x0) * (y1 - y0));
+                if ink < lo || ink > hi {
+                    return Err(format!("ink of {}: {ink} pixels differ from its background {bg:?}, expected {lo} to {}", w[1], if hi == u64::MAX { "any".into() } else { hi.to_string() }));
+                }
+            }
             // M4: a URL the asset provider refused (not embedded; never downloaded).
             ("refused", 2) => {
                 view::flush();
@@ -1039,7 +1196,19 @@ pub fn run(path: &str, check: bool) -> i32 {
     tasks::enable_real_with(crate::completion::Waker::headless());
     let dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let bless = std::env::var_os("SHP_BLESS").is_some_and(|v| v == "1");
-    let mut r = Run { exit_heap: Some(0), marks: HashMap::new(), failures: 0, out: String::new(), log: Vec::new(), dir, bless, main_gone: false };
+    let mut r = Run {
+        exit_heap: Some(0),
+        marks: HashMap::new(),
+        failures: 0,
+        out: String::new(),
+        log: Vec::new(),
+        dir,
+        bless,
+        main_gone: false,
+        updates0: 0,
+        script: std::path::PathBuf::from(path),
+        limits: None,
+    };
     r.say("> start");
     r.settle();
     // Dev mode (dev.rs): the main window's size from the state file (after the first
@@ -1072,6 +1241,9 @@ pub fn run(path: &str, check: bool) -> i32 {
             break;
         }
         r.say(&format!("> {}", line.trim()));
+        if t.w[0] != "allocs" {
+            r.updates0 = engine::stats().updates;
+        }
         r.step(&t);
         if let Some(f) = trace.as_mut() {
             view::flush();
@@ -1084,9 +1256,10 @@ pub fn run(path: &str, check: bool) -> i32 {
         // Dev mode: SIGTERM writes the state and ends the script; the shutdown below runs
         // as at the end of the script (exit 0 unless a step failed).
         if crate::dev::take_term() {
+            let why = if crate::dev::quit_seen() { "quit file" } else { "SIGTERM" };
             match crate::dev::save(&crate::dev::docs_geos()) {
-                Ok(()) => r.say("> SIGTERM: dev state written"),
-                Err(e) => r.fail(&format!("SIGTERM: cannot write the dev state: {e}")),
+                Ok(()) => r.say(&format!("> {why}: dev state written")),
+                Err(e) => r.fail(&format!("{why}: cannot write the dev state: {e}")),
             }
             break;
         }

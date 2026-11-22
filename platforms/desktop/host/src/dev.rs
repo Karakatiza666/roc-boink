@@ -18,6 +18,13 @@
 //! - **SIGTERM.** The handler only sets a flag and pokes a wakeup (async-signal-safe);
 //!   the watch thread wakes the loop, and the loop's turn writes the state file and
 //!   ends the app through the normal shutdown, exit 0. No Roc runs on the signal.
+//! - **The quit file** (the fallback where there is no SIGTERM: Windows; it works on
+//!   every OS). When a file named as the state file plus `.quit` (`dev-state.quit`)
+//!   appears next to it, the host does what SIGTERM does: the loop's turn writes the
+//!   state and the app ends through the normal shutdown, exit 0. The watch thread looks
+//!   for it at each poll (`POLL_MS`). After writing the state the host deletes the quit
+//!   file, so its going away tells shpc that the state is written; the process exit
+//!   follows. A quit file that is there when the app starts is stale: deleted, ignored.
 //! - **Errors.** The watch thread polls the stamp of `dev-error` (`POLL_MS`); when it
 //!   changed, the loop reads it. Text in it is shown over every window as an element the
 //!   host adds to each window's document next to `<body>` (`blitzview` `set_overlay`):
@@ -50,6 +57,8 @@ pub struct Geo {
 struct Dev {
     state: PathBuf,
     error: PathBuf,
+    /// `<state>.quit`: its appearance ends the app as SIGTERM does.
+    quit: PathBuf,
     restore: HashMap<String, Geo>,
 }
 
@@ -58,6 +67,8 @@ static DEV: OnceLock<Dev> = OnceLock::new();
 static TERM: AtomicBool = AtomicBool::new(false);
 /// The stamp of `dev-error` changed since the loop last read it (set by the watch thread).
 static ERROR_CHANGED: AtomicBool = AtomicBool::new(true);
+/// The quit file was seen: SIGTERM's path runs, and `save` deletes the file.
+static QUIT: AtomicBool = AtomicBool::new(false);
 /// The watch thread should end.
 static STOP: AtomicBool = AtomicBool::new(false);
 /// The handler's wakeup: the watch thread waits on it.
@@ -111,12 +122,19 @@ pub fn parse(text: &str) -> Vec<Geo> {
 pub fn init() -> bool {
     let Some(state) = std::env::var_os("SHP_DEV_STATE").filter(|v| !v.is_empty()).map(PathBuf::from) else { return false };
     let error = state.parent().unwrap_or(Path::new(".")).join("dev-error");
+    let mut quit = state.clone().into_os_string();
+    quit.push(".quit");
+    let quit = PathBuf::from(quit);
+    if quit.exists() {
+        let _ = std::fs::remove_file(&quit);
+        eprintln!("[host] dev: removed a stale {}", quit.display());
+    }
     let text = std::fs::read_to_string(&state).unwrap_or_default();
     let restore: HashMap<String, Geo> = parse(&text).into_iter().map(|g| (g.key.clone(), g)).collect();
     let _ = WAKE.set(crate::hostio::os::Wake::new());
     install_term();
-    eprintln!("[host] dev: state {} ({} windows), errors from {}", state.display(), restore.len(), error.display());
-    let _ = DEV.set(Dev { state, error, restore });
+    eprintln!("[host] dev: state {} ({} windows), errors from {}, quit file {}", state.display(), restore.len(), error.display(), quit.display());
+    let _ = DEV.set(Dev { state, error, quit, restore });
     true
 }
 
@@ -147,11 +165,12 @@ fn install_term() {
 #[cfg(not(unix))]
 fn install_term() {}
 
-/// Start the watch thread: it wakes the loop with `wake` on SIGTERM and when the stamp
-/// of `dev-error` changed. Nothing when dev mode is off.
+/// Start the watch thread: it wakes the loop with `wake` on SIGTERM, when the stamp
+/// of `dev-error` changed and when the quit file appeared. Nothing when dev mode is off.
 pub fn watch(wake: Arc<dyn Fn() + Send + Sync>) {
     let Some(d) = DEV.get() else { return };
     let path = d.error.clone();
+    let quit = d.quit.clone();
     let t = std::thread::Builder::new()
         .name("shp-dev".into())
         .spawn(move || {
@@ -173,7 +192,14 @@ pub fn watch(wake: Arc<dyn Fn() + Send + Sync>) {
                 if changed {
                     ERROR_CHANGED.store(true, Ordering::SeqCst);
                 }
-                if changed || (poked && TERM.load(Ordering::SeqCst)) {
+                // The quit file: as SIGTERM (once).
+                let quit_now = !QUIT.load(Ordering::SeqCst) && quit.exists();
+                if quit_now {
+                    eprintln!("[host] dev: {} appeared: quitting as on SIGTERM", quit.display());
+                    QUIT.store(true, Ordering::SeqCst);
+                    TERM.store(true, Ordering::SeqCst);
+                }
+                if changed || quit_now || (poked && TERM.load(Ordering::SeqCst)) {
                     wake();
                 }
             }
@@ -183,6 +209,7 @@ pub fn watch(wake: Arc<dyn Fn() + Send + Sync>) {
 }
 
 /// End the watch thread (before the process ends, so the exit checks see one thread).
+/// A quit file still there (the state could not be written) is deleted.
 pub fn stop() {
     let t = THREAD.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(t) = t {
@@ -192,6 +219,24 @@ pub fn stop() {
         }
         let _ = t.join();
     }
+    remove_quit();
+}
+
+/// Delete the quit file once it was seen (after the state is written).
+fn remove_quit() {
+    if let Some(d) = DEV.get() {
+        if QUIT.swap(false, Ordering::SeqCst) {
+            match std::fs::remove_file(&d.quit) {
+                Ok(()) => eprintln!("[host] dev: removed {}", d.quit.display()),
+                Err(e) => eprintln!("[host] dev: cannot remove {}: {e}", d.quit.display()),
+            }
+        }
+    }
+}
+
+/// The quit file was seen and the state not written yet (the harness says which).
+pub fn quit_seen() -> bool {
+    QUIT.load(Ordering::SeqCst)
 }
 
 /// (mtime, inode, length) of a file; None when it is missing.
@@ -245,6 +290,8 @@ pub fn save(geos: &[Geo]) -> std::io::Result<()> {
     std::fs::write(&tmp, format(geos))?;
     std::fs::rename(&tmp, &d.state)?;
     eprintln!("[host] dev: wrote {} ({} windows)", d.state.display(), geos.len());
+    // A quit by file: the file goes after the state is written (shpc waits for that).
+    remove_quit();
     Ok(())
 }
 

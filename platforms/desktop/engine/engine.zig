@@ -11,7 +11,8 @@
 //! Output (2.4): an op buffer (`ops.zig`), never a call into Rust per op. The host reads
 //! it after an engine call returned (`shp_engine_ops`, `shp_engine_arena`) and clears it.
 //! Calls into Rust: `shp_host_fatal` (OOM, engine failures, Zig panics),
-//! `shp_host_on_free` (a block is about to be freed) and `shp_host_log` (reports).
+//! `shp_host_on_free` (a block is about to be freed), `shp_host_log` (reports) and
+//! `shp_host_roc_allocs` (Roc's allocation counters, for the allocation gate).
 //!
 //! Mutating entries are for the main stack only and are not reentrant: `IN_ENGINE`
 //! turns a reentrant call into `shp_host_fatal` (2.5). `shp_engine_write_compute` is
@@ -97,6 +98,7 @@ fn cFree(_: *anyopaque, m: []u8, a: std.mem.Alignment, ra: usize) void {
 extern fn shp_host_fatal(ptr: [*]const u8, len: usize) noreturn;
 extern fn shp_host_on_free(block: u32) void;
 extern fn shp_host_log(ptr: [*]const u8, len: usize) void;
+extern fn shp_host_roc_allocs(out: *[2]u64) void;
 
 fn fatal(msg: []const u8) noreturn {
     shp_host_fatal(msg.ptr, msg.len);
@@ -286,6 +288,7 @@ const Native = struct {
     /// are not counted): the running total of `shp_engine_stats`.
     pub fn refreshed() void {
         TOTAL_CALLS += E.STAT_CALLS;
+        updateEnd();
     }
     pub fn checked() void {
         GATE_OK = false;
@@ -299,6 +302,37 @@ const liveBlock = E.liveBlock;
 
 /// Hole and keys calls since the start, the mount included (`shp_engine_stats`).
 var TOTAL_CALLS: u64 = 0;
+
+// ---------------------------------------------------------------------------
+// The allocation gate (docs/SHPC_DESIGN.md 12.3, as the web's check host): Roc's
+// allocation calls and requested bytes of the last update, from the start of its
+// handler (`runAct`), task write (`shp_engine_write_compute`) or deferred write
+// (`shp_engine_defer_apply`) to the end of its refresh (`refreshed`), before the debug
+// check, which calls holes again. The counters are the Rust host's (`roc.rs`).
+// ---------------------------------------------------------------------------
+
+/// The counters at the start of the update that runs now; null between updates.
+var UPD: ?[2]u64 = null;
+var STAT_ALLOCS: u64 = 0;
+var STAT_ALLOC_BYTES: u64 = 0;
+/// Updates measured since the start (the harness checks that a step made one).
+var STAT_UPDATES: u64 = 0;
+
+fn updateStart() void {
+    var c: [2]u64 = undefined;
+    shp_host_roc_allocs(&c);
+    UPD = c;
+}
+
+fn updateEnd() void {
+    const s = UPD orelse return;
+    var c: [2]u64 = undefined;
+    shp_host_roc_allocs(&c);
+    STAT_ALLOCS = c[0] - s[0];
+    STAT_ALLOC_BYTES = c[1] - s[1];
+    STAT_UPDATES += 1;
+    UPD = null;
+}
 
 /// Every lowered template (the root and each switch branch), dropped at the end.
 var LOWERED: std.ArrayList(RocTemplate) = .empty;
@@ -400,7 +434,10 @@ fn runAct(bh: u32, n: u32, ev: []const u8, sub: bool) bool {
     const full = mode & (compile.MODE_QUIET | compile.MODE_SHAPE) == 0;
     GATE_OK = keepBefore(full) and full and E.HAS_GATE;
     defer dropBefore();
-    E.runActs(i, n, str(ev), sub);
+    // The event's Roc string is the host's, not the update's (as on the web).
+    const e = str(ev);
+    updateStart();
+    E.runActs(i, n, e, sub);
     return true;
 }
 
@@ -414,6 +451,7 @@ export fn shp_engine_write_compute(bh: u32, f: Callable, out: *abi.RocBox) bool 
     var arg = WriteArg{ .env = envList(bh), .model = E.MODEL };
     abi.increfBox(E.MODEL, 1);
     out.* = null;
+    updateStart();
     callErased(f, @ptrCast(out), &arg);
     return true;
 }
@@ -426,6 +464,7 @@ export fn shp_engine_write_commit(bh: u32, out: abi.RocBox) bool {
     defer leave();
     const i = liveBlock(bh) orelse {
         abi.roc_drop_model(out);
+        UPD = null;
         return false;
     };
     const old = E.MODEL;
@@ -454,6 +493,7 @@ export fn shp_engine_defer_apply(bh: u32, f: Callable) bool {
     defer dropBefore();
     var arg = WriteArg{ .env = envList(bh), .model = E.MODEL };
     var out: abi.RocBox = null;
+    updateStart();
     callErased(f, @ptrCast(&out), &arg);
     E.MODEL = out;
     E.DBG_EVENT = "task write";
@@ -559,9 +599,10 @@ export fn shp_engine_live_blocks() u32 {
 /// The switch template cache's counters (E8), the engine's heap and the hole calls:
 /// live templates, compiles of switch branches, entries looked at by switch lookups,
 /// entries no block uses, bytes the engine holds, hole and keys calls since the start
-/// (the mount included, the debug check not), whether the engine reads the sets (1).
-export fn shp_engine_stats(out: *[7]u64) void {
-    out.* = .{ E.LIVE_TMPLS, E.STAT_COMPILES, E.STAT_PROBES, E.N_UNUSED, HEAP_LIVE, TOTAL_CALLS, @intFromBool(Native.sets) };
+/// (the mount included, the debug check not), whether the engine reads the sets (1),
+/// Roc's allocation calls and requested bytes of the last update, updates measured.
+export fn shp_engine_stats(out: *[10]u64) void {
+    out.* = .{ E.LIVE_TMPLS, E.STAT_COMPILES, E.STAT_PROBES, E.N_UNUSED, HEAP_LIVE, TOTAL_CALLS, @intFromBool(Native.sets), STAT_ALLOCS, STAT_ALLOC_BYTES, STAT_UPDATES };
 }
 
 /// The op buffer: `len` records. Valid until `shp_engine_ops_clear` or the next

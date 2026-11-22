@@ -5,11 +5,19 @@
 size 480 400
 expect rects goldens/forms.rects
 expect pixels goldens/placeholder-empty.png
+# The placeholders are painted: pixels in each empty field that are not its background
+# (measured 250, 495 and 168; without patch 0004 there are none, and the golden's
+# tolerance, 960 pixels, would not see that). Half the measured counts, so that a caret
+# (about 20 pixels) does not pass for a placeholder.
+expect ink #name 120
+expect ink #email 240
+expect ink #notes 80
 type #name "ada"
 type #email "a"
 expect pixels goldens/placeholder-typed.png
 key Backspace
 expect value #email ""
+expect ink #email 240
 focus #notes
 ime enable
 ime preedit "あ" 3

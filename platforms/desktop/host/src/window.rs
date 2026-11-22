@@ -516,6 +516,11 @@ impl App {
                         let title = ui::win(k).and_then(|v| v.shell.state().title).unwrap_or_default();
                         eprintln!("[host] window {k}: {title:?} {}x{} logical, {} frames", s.width.round(), s.height.round(), w.frames);
                     }
+                    // The GPU devices and vello renderers the window renderers made
+                    // (anyrender patch 0002): one of each for all windows when shared
+                    // (patch 0001), one per window with SHP_SHARED_GPU=0.
+                    let (devices, renderers) = anyrender_vello::window_gpu_counts();
+                    eprintln!("[host] gpu: {devices} devices, {renderers} vello renderers for {} windows ({})", self.wins.len(), if self.gpu.is_some() { "shared" } else { "SHP_SHARED_GPU=0" });
                     self.exit = Some(0);
                     el.exit();
                     return;

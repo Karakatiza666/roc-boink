@@ -27,6 +27,7 @@
   input "bread" (1 ops)
 > key Enter
   submit "bread" (11 ops)
+> allocs add
 > type #new "  "
   input " " (1 ops)
   input "  " (1 ops)
@@ -38,6 +39,7 @@
 > expect title "Todos (3)"
 > toggle "#list input" @0
   change "true" (4 ops)
+> allocs toggle
 > expect checked "#list input" true @0
 > expect text #left "2 left"
 > expect title "Todos (2)"
@@ -50,6 +52,7 @@
 > hover "#list > div" @1
 > click "#list button.remove" @1
   click "" (3 ops)
+> allocs remove
 > expect count "#list > div" 2
 > expect texts "#list span" "milk" "bread"
 > hover "#list > div" @0
