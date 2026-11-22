@@ -1,0 +1,360 @@
+--- a/packages/core/Template.roc
++++ b/packages/core/Template.roc
+@@ -75,6 +75,7 @@
+ 
+ 	ops_of : Template(s) -> List(Template.Op(s))
+ 	ops_of = |t| t.ops
++
+ }
+ 
+ Act(s) : [Pure(Out.Fn(s)), With(Ctx.Act(s))]
+@@ -124,7 +125,7 @@
+ 			Sub(kind, arg, a) =>
+ 				match a {
+ 					# `n`: the handler's mode, as a handler's code has it (E2).
+-					On(_, mode, h) => { code: 8, n: mode.to_u32(), a: kind, b: arg, text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch }
++					On(_, mode, _, h) => { code: 8, n: mode.to_u32(), a: kind, b: arg, text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch }
+ 					_ => op(st, 0, 0, "", "")
+ 				}
+ 		}
+@@ -158,7 +159,7 @@
+ 		# Codes 11 to 14: the hole kind is the code.
+ 		Hole(k, n, f) => a.append(op_with(k, n, "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch }))
+ 		# Codes 20 to 23: the handler mode is the code minus 20.
+-		On(e, m, h) => a.append(op_with(20 + m, e, "", { text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch }))
++		On(e, m, l, h) => a.append(op_with(20 + m, e, l, { text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch }))
+ 		_ => a
+ 	}
+ 
+@@ -252,11 +253,11 @@
+ expect {
+ 	lens = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+ 	remove = RemoveIf("click", |_, _, _, _| Bool.True)
+-	every = Sub("every", "10", On("every", 0, Pure(|m, _, _, _| { ..m, n: m.n + 1 })))
++	every = Sub("every", "10", On("every", 0, "", Pure(|m, _, _, _| { ..m, n: m.n + 1 })))
+ 	item = View.el("b", [RemoveIf("click", |_, _, _, _| Bool.True), OnList("input", |_, _, xs| xs)], [])
+ 	view = View.el(
+ 		"p",
+-		[remove, On("keydown", 0, Pure(|m, _, _, _| m))],
++		[remove, On("keydown", 0, "", Pure(|m, _, _, _| m))],
+ 		[every, Lift.each(lens, |x| x, item)],
+ 	)
+ 	checked = Template.ops_of(Template.lower_checked(view, |_| Ctx.none({}))).map(|o| (o.code, o.n, o.a, o.b))
+@@ -267,7 +268,7 @@
+ # A subscription's op has its handler's mode in `n` (E2), as a handler's code has it.
+ expect {
+ 	view : View({ n : U64 })
+-	view = View.el("p", [], [Sub("every", "10", On("every", 2, Pure(|m, _, _, _| { ..m, n: m.n + 1 })))])
++	view = View.el("p", [], [Sub("every", "10", On("every", 2, "", Pure(|m, _, _, _| { ..m, n: m.n + 1 })))])
+ 	Template.ops_of(Template.lower(view, |_| Ctx.none({}))).map(|o| (o.code, o.n, o.a)) == [(1, 1, "p"), (8, 2, "every")]
+ }
+ 
+@@ -300,7 +301,7 @@
+ 	sel = Lens.new(|m| m.sel, |m, f| { ..m, sel: f(m.sel) })
+ 	row : View(Lift.Sel(Str))
+ 	row = View.el("b", [Select("click")], [])
+-	view = View.el("p", [On("input", 2, Pure(|m, _, _, v| sel.modify(m, |_| v)))], [Lift.each_sel(rows, |r| r, sel, row)])
++	view = View.el("p", [On("input", 2, "", Pure(|m, _, _, v| sel.modify(m, |_| v)))], [Lift.each_sel(rows, |r| r, sel, row)])
+ 	codes(view) == [(1, 1, "p", ""), (22, 0, "input", ""), (9, 0, "", ""), (1, 0, "b", ""), (23, 0, "click", "")]
+ }
+ 
+@@ -308,7 +309,7 @@
+ expect {
+ 	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+ 	view : View({ rows : List(Str) })
+-	view = View.el("p", [On("click", 4, Pure(|m, _, _, _| m))], [Lift.each(rows, |r| r, View.el("b", [On("keydown", 4, Pure(|r, _, _, _| r))], []))])
++	view = View.el("p", [On("click", 4, "", Pure(|m, _, _, _| m))], [Lift.each(rows, |r| r, View.el("b", [On("keydown", 4, "", Pure(|r, _, _, _| r))], []))])
+ 	codes(view) == [(1, 1, "p", ""), (24, 0, "click", ""), (4, 0, "", ""), (1, 0, "b", ""), (24, 0, "keydown", "")]
+ }
+ 
+@@ -337,7 +338,7 @@
+ # Handler hints set mode bits: `quiet` 2, `keeps_items` 4, both 6. On a non-handler they do nothing.
+ expect {
+ 	on : Str -> Attr({ rows : List(Str) })
+-	on = |e| On(e, 0, Pure(|m, _, _, _| m))
++	on = |e| On(e, 0, "", Pure(|m, _, _, _| m))
+ 	id : Attr({ rows : List(Str) })
+ 	id = Static("id", "x")
+ 	view = View.el("p", [on("click").quiet(), on("keydown").keeps_items(), on("input").quiet().keeps_items(), id.quiet()], [])
+--- a/packages/core/TestHost.roc
++++ b/packages/core/TestHost.roc
+@@ -186,8 +186,8 @@
+ 			} else {
+ 				(LDyn(n, f, Out.str(f, model, env)), hole)
+ 			}
+-		On(e, m, Pure(k)) => (LOn(e, { up: m.bitwise_and(1) != 0, write: write_of(m) }, k), st)
+-		On(e, _, With(k)) => (LOnWith(e, k), st)
++		On(e, m, _, Pure(k)) => (LOn(e, { up: m.bitwise_and(1) != 0, write: write_of(m) }, k), st)
++		On(e, _, _, With(k)) => (LOnWith(e, k), st)
+ 		RemoveIf(e, _) | OnList(e, _) | Select(e) => (LNoop(e), st)
+ 	}
+ }
+@@ -639,8 +639,8 @@
+ 			event = if (kind == "window") arg else kind
+ 			me = chain.append({ tag: kind, id: "", classes: [] })
+ 			act = match a {
+-				On(_, _, Pure(k)) => Pure(k)
+-				On(_, _, With(k)) => WithCtx(k)
++				On(_, _, _, Pure(k)) => Pure(k)
++				On(_, _, _, With(k)) => WithCtx(k)
+ 				_ => Noop
+ 			}
+ 			{ n: acc.n + 1, out: acc.out.append({ elem: acc.n, chain: me, event, env, path, write: Full, act }) }
+--- a/packages/core/Lift.roc
++++ b/packages/core/Lift.roc
+@@ -304,6 +304,7 @@
+ 		pin = On(
+ 			"focusin",
+ 			4,
++			"",
+ 			Pure(
+ 				|s, env, d, _| {
+ 					i = row_at(s, env, d)
+@@ -315,6 +316,7 @@
+ 		unpin = On(
+ 			"focusout",
+ 			4,
++			"",
+ 			Pure(
+ 				|s, env, d, _| {
+ 					i = row_at(s, env, d)
+@@ -366,6 +368,7 @@
+ 		On(
+ 			"scroll",
+ 			4,
++			"",
+ 			Pure(
+ 				|s, _, _, ev| {
+ 					match ev.split_on(" ") {
+@@ -571,7 +574,7 @@
+ 				attrs.map(
+ 					|a|
+ 						match a {
+-							On(e, m, h) => On(e, m.bitwise_or(1), h)
++							On(e, m, l, h) => On(e, m.bitwise_or(1), l, h)
+ 							_ => a
+ 						},
+ 				),
+@@ -765,21 +768,21 @@
+ 	match attr {
+ 		Static(n, v) => Static(n, v)
+ 		Hole(k, n, h) => Hole(k, n, lift_text(h, z))
+-		On(e, m, Pure(k)) => On(e, m, Pure(lift_fn(k, z)))
+-		On(e, m, With(k)) => On(e, m, With(lift_act_with(k, z)))
++		On(e, m, l, Pure(k)) => On(e, m, l, Pure(lift_fn(k, z)))
++		On(e, m, l, With(k)) => On(e, m, l, With(lift_act_with(k, z)))
+ 		RemoveIf(e, p) =>
+ 			match z.drop {
+-				Ok(dw) => On(e, 0, Pure(|s, env, d, ev| dw(s, env, d, |x| p(x, env, d + z.step, ev))))
++				Ok(dw) => On(e, 0, "", Pure(|s, env, d, ev| dw(s, env, d, |x| p(x, env, d + z.step, ev))))
+ 				Err(Pass) => RemoveIf(e, |s, env, d, ev| p((z.get)(s, env, d), env, d + z.step, ev))
+ 			}
+ 		OnList(e, f) =>
+ 			match z.list {
+-				Ok(lw) => On(e, 1, Pure(|s, env, d, ev| lw(s, env, d, |i, xs| f(ev, i, xs))))
++				Ok(lw) => On(e, 1, "", Pure(|s, env, d, ev| lw(s, env, d, |i, xs| f(ev, i, xs))))
+ 				Err(Pass) => crash "on_list is not in the item template of an each (each_sel and each_shared have none)"
+ 			}
+ 		Select(e) =>
+ 			match z.select {
+-				Ok(sw) => On(e, 3, Pure(|s, env, d, _| sw(s, env, d)))
++				Ok(sw) => On(e, 3, "", Pure(|s, env, d, _| sw(s, env, d)))
+ 				Err(Pass) => Select(e)
+ 			}
+ 	}
+--- a/packages/core/View.roc
++++ b/packages/core/View.roc
+@@ -248,6 +248,7 @@
+ 		On(
+ 			"task",
+ 			0,
++			"",
+ 			With(
+ 				|s, _, _, _, ctx| {
+ 					ctx.run!(task!)
+@@ -340,7 +341,7 @@
+ 						}
+ 					{ out, t: st.t + 1 }
+ 				}
+-				On(_, _, _) | RemoveIf(_, _) | OnList(_, _) | Select(_) => st
++				On(_, _, _, _) | RemoveIf(_, _) | OnList(_, _) | Select(_) => st
+ 			},
+ 	).out
+ }
+--- a/packages/core/Attr.roc
++++ b/packages/core/Attr.roc
+@@ -23,7 +23,7 @@
+ 	## Event names are a contract between a frontend and its platform.
+ 	## The function is `Pure(Out.Fn(s))`, or `With(Ctx.Act(s))` for a handler
+ 	## that gets a Ctx. One variant for both: each variant costs code in each lift.
+-	On(Str, U8, [Pure(Out.Fn(s)), With(Ctx.Act(s))]),
++	On(Str, U8, Str, [Pure(Out.Fn(s)), With(Ctx.Act(s))]),
+ 
+ 	## Remove the nearest `each` item when the test is true.
+ 	RemoveIf(Str, Out.Pred(s)),
+@@ -60,6 +60,6 @@
+ with_mode : Attr(s), U8 -> Attr(s)
+ with_mode = |a, bit|
+ 	match a {
+-		On(e, m, f) => On(e, m.bitwise_or(bit), f)
++		On(e, m, l, f) => On(e, m.bitwise_or(bit), l, f)
+ 		_ => a
+ 	}
+--- a/packages/html/Html.roc
++++ b/packages/html/Html.roc
+@@ -57,16 +57,16 @@
+ 
+ 	## A handler for `event`. It gets the event data (input value, key name).
+ 	on : Str, (Str, s -> s) -> Attr(s)
+-	on = |event, k| On(event, 0, Pure(|s, _, _, ev| k(ev, s)))
++	on = |event, k| On(event, 0, "", Pure(|s, _, _, ev| k(ev, s)))
+ 
+ 	on_click : (s -> s) -> Attr(s)
+-	on_click = |k| On("click", 0, Pure(|s, _, _, _| k(s)))
++	on_click = |k| On("click", 0, "", Pure(|s, _, _, _| k(s)))
+ 
+ 	on_dblclick : (s -> s) -> Attr(s)
+-	on_dblclick = |k| On("dblclick", 0, Pure(|s, _, _, _| k(s)))
++	on_dblclick = |k| On("dblclick", 0, "", Pure(|s, _, _, _| k(s)))
+ 
+ 	on_blur : (s -> s) -> Attr(s)
+-	on_blur = |k| On("blur", 0, Pure(|s, _, _, _| k(s)))
++	on_blur = |k| On("blur", 0, "", Pure(|s, _, _, _| k(s)))
+ 
+ 	## The handler gets the new value of the field.
+ 	on_input : (Str, s -> s) -> Attr(s)
+@@ -78,16 +78,17 @@
+ 
+ 	## A handler that can start effects through the Ctx.
+ 	on_with : Str, (Str, s, Ctx(s) => s) -> Attr(s)
+-	on_with = |event, h!| On(event, 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx)))
++	on_with = |event, h!| On(event, 0, "", With(|s, _, _, ev, ctx| h!(ev, s, ctx)))
+ 
+ 	on_click_with : (s, Ctx(s) => s) -> Attr(s)
+-	on_click_with = |h!| On("click", 0, With(|s, _, _, _, ctx| h!(s, ctx)))
++	on_click_with = |h!| On("click", 0, "", With(|s, _, _, _, ctx| h!(s, ctx)))
+ 
+ 	## Experimental (docs 11.8): a click starts a direct-style task (`Ctx.spawn!`).
+ 	on_click_await : (Await => (s -> s)) -> Attr(s)
+ 	on_click_await = |task!| On(
+ 		"click",
+ 		0,
++		"",
+ 		With(
+ 			|s, _, _, _, ctx| {
+ 				ctx.spawn!(task!)
+@@ -112,6 +113,7 @@
+ 	on_click_run = |pending, task!| On(
+ 		"click",
+ 		0,
++		"",
+ 		With(
+ 			|s, _, _, _, ctx| {
+ 				ctx.run!(task!)
+@@ -125,6 +127,7 @@
+ 	on_click_latest = |key, pending, task!| On(
+ 		"click",
+ 		0,
++		"",
+ 		With(
+ 			|s, _, _, _, ctx| {
+ 				ctx.latest!(key, task!)
+@@ -140,6 +143,7 @@
+ 	on_input_latest = |key, pending, task!| On(
+ 		"input",
+ 		0,
++		"",
+ 		With(
+ 			|s, _, _, ev, ctx| {
+ 				ctx.latest!(key, |io| task!(ev, io))
+@@ -159,6 +163,7 @@
+ 	on_submit_run = |pending, task!| On(
+ 		"submit",
+ 		0,
++		"",
+ 		With(
+ 			|s, _, _, ev, ctx| {
+ 				ctx.run!(|io| task!(ev, io))
+@@ -206,7 +211,7 @@
+ 	## `Html.on(event, |v, m| lens.modify(m, |a| k(v, a))).quiet()` (`Attr.quiet`),
+ 	## which is the form to prefer; with `each_eq` lists the hint is rarely needed.
+ 	on_at : Lens(s, a), Str, (Str, a -> a) -> Attr(s)
+-	on_at = |lens, event, k| On(event, 2, Pure(|s, _, _, ev| lens.modify(s, |a| k(ev, a))))
++	on_at = |lens, event, k| On(event, 2, "", Pure(|s, _, _, ev| lens.modify(s, |a| k(ev, a))))
+ 
+ 	## `on_input` that writes only the part behind `lens` (see `on_at`).
+ 	on_input_at : Lens(s, a), (Str, a -> a) -> Attr(s)
+@@ -222,11 +227,11 @@
+ 	## does not call the holes of the kept items (4.6). The same as
+ 	## `Html.on(event, k).keeps_items()` (`Attr.keeps_items`), the form to prefer.
+ 	on_shape : Str, (Str, s -> s) -> Attr(s)
+-	on_shape = |event, k| On(event, 4, Pure(|s, _, _, ev| k(ev, s)))
++	on_shape = |event, k| On(event, 4, "", Pure(|s, _, _, ev| k(ev, s)))
+ 
+ 	## `on_click` that changes no item that stays in a list (see `on_shape`).
+ 	on_click_shape : (s -> s) -> Attr(s)
+-	on_click_shape = |k| On("click", 4, Pure(|s, _, _, _| k(s)))
++	on_click_shape = |k| On("click", 4, "", Pure(|s, _, _, _| k(s)))
+ 
+ 	## In an item of an `each_sel`: on `event`, make this item the selected one.
+ 	## Only the old and the new selected item refresh.
+@@ -402,18 +407,18 @@
+ 
+ 	## Run `k` each `ms` milliseconds while this node is mounted. `k` gets the time in ms since the Unix epoch.
+ 	every : U64, (I64, s -> s) -> View(s)
+-	every = |ms, k| Sub("every", ms.to_str(), On("every", 0, Pure(|s, _, _, ev| k(I64.from_str(ev) ?? 0, s))))
++	every = |ms, k| Sub("every", ms.to_str(), On("every", 0, "", Pure(|s, _, _, ev| k(I64.from_str(ev) ?? 0, s))))
+ 
+ 	## Listen to `event` on the window while this node is mounted. `k` gets the key name of a key event, else "".
+ 	on_window : Str, (Str, s -> s) -> View(s)
+-	on_window = |event, k| Sub("window", event, On(event, 0, Pure(|s, _, _, ev| k(ev, s))))
++	on_window = |event, k| Sub("window", event, On(event, 0, "", Pure(|s, _, _, ev| k(ev, s))))
+ 
+ 	## A document key subscription for `event` ("keydown" or "keyup"). An empty
+ 	## `keys` list matches all keys. With `prevent`, the browser default of a matched key does not run.
+ 	keyboard : Str, List(Str), Bool, (Html.KeyEvent, s -> s) -> View(s)
+ 	keyboard = |event, keys, prevent, k| {
+ 		arg = Str.join_with([event, if prevent "1" else "0"].concat(keys), "\n")
+-		Sub("key", arg, On(event, 0, Pure(|s, _, _, ev| k(key_event(ev), s))))
++		Sub("key", arg, On(event, 0, "", Pure(|s, _, _, ev| k(key_event(ev), s))))
+ 	}
+ 
+ 	## All keydown events of the document.
+@@ -422,23 +427,23 @@
+ 
+ 	## Values that JS sends to port `name` (`app.sendPort`).
+ 	on_port : Str, (Str, s -> s) -> View(s)
+-	on_port = |name, k| Sub("port", name, On(name, 0, Pure(|s, _, _, ev| k(ev, s))))
++	on_port = |name, k| Sub("port", name, On(name, 0, "", Pure(|s, _, _, ev| k(ev, s))))
+ 
+ 	## Like `on_port`, with a Ctx.
+ 	on_port_with : Str, (Str, s, Ctx(s) => s) -> View(s)
+-	on_port_with = |name, h!| Sub("port", name, On(name, 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx))))
++	on_port_with = |name, h!| Sub("port", name, On(name, 0, "", With(|s, _, _, ev, ctx| h!(ev, s, ctx))))
+ 
+ 	## Back and forward in the browser history. `k` gets the new URL (path, query and fragment).
+ 	on_url_change : (Str, s -> s) -> View(s)
+-	on_url_change = |k| Sub("url", "", On("url", 0, Pure(|s, _, _, ev| k(ev, s))))
++	on_url_change = |k| Sub("url", "", On("url", 0, "", Pure(|s, _, _, ev| k(ev, s))))
+ 
+ 	## The file picked in a file input.
+ 	on_file : (Html.FileInfo, s -> s) -> Attr(s)
+-	on_file = |k| On("change", 0, Pure(|s, _, _, ev| k(file_info(ev), s)))
++	on_file = |k| On("change", 0, "", Pure(|s, _, _, ev| k(file_info(ev), s)))
+ 
+ 	## Like `on_file`, with a Ctx.
+ 	on_file_with : (Html.FileInfo, s, Ctx(s) => s) -> Attr(s)
+-	on_file_with = |h!| On("change", 0, With(|s, _, _, ev, ctx| h!(file_info(ev), s, ctx)))
++	on_file_with = |h!| On("change", 0, "", With(|s, _, _, ev, ctx| h!(file_info(ev), s, ctx)))
+ 
+ 	## Static backend: the reference meaning of a view (`View.render`).
+ 	render : View(s), s -> Str
+@@ -485,7 +490,7 @@
+ expect {
+ 	shape = |a|
+ 		match a {
+-			On(e, m, With(_)) => "${e}:${m.to_str()}:with"
++			On(e, m, _, With(_)) => "${e}:${m.to_str()}:with"
+ 			_ => "other"
+ 		}
+ 	ok = |_| Ok({})

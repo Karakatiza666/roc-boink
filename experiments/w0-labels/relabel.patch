@@ -1,0 +1,28 @@
+--- a/packages/core/Template.roc
++++ b/packages/core/Template.roc
+@@ -75,6 +75,25 @@
+ 
+ 	ops_of : Template(s) -> List(Template.Op(s))
+ 	ops_of = |t| t.ops
++
++	## W0 PROBE (not to commit): set the `b` of each op to `f(path, index, op)`, also
++	## in switch branches (path "/<key>" for each level).
++	relabel : Template(s), (Str, U64, Template.Op(s) -> Str) -> Template(s)
++	relabel = |t, f| relabel_at(t, "", f)
++
++	relabel_at : Template(s), Str, (Str, U64, Template.Op(s) -> Str) -> Template(s)
++	relabel_at = |t, path, f| {
++		ops = t.ops.map_with_index(|o, i| {
++			b = f(path, i, o)
++			if o.code == 6 {
++				br = Box.unbox(o.branch)
++				{ ..o, b, branch: Box.box(|k| relabel_at(br(k), "${path}/${k}", f)) }
++			} else {
++				{ ..o, b }
++			}
++		})
++		{ ops, gates: t.gates }
++	}
+ }
+ 
+ Act(s) : [Pure(Out.Fn(s)), With(Ctx.Act(s))]
