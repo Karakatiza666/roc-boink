@@ -9,7 +9,8 @@
 //!
 //! `submit` and `change` come from Blitz with our patches (platforms/desktop/patches/blitz,
 //! 0001 and 0002; the focus moves on pointerdown with 0003, so a field's `change` and
-//! `blur` come before a button's `click` and `submit`, as in browsers):
+//! `blur` come before a button's `click` and `submit`, as in browsers; no `click` reaches a
+//! disabled form control or what is inside it with 0022):
 //!
 //! - `submit` (at a form, from a submit button or Enter in its only text field) gets the
 //!   value of the form's first text field (`runtime.js` `submitData`), and its default
@@ -18,8 +19,6 @@
 //!
 //! What the router still adds:
 //!
-//! - No `click` or `dblclick` reaches a disabled form control or its ancestors (Blitz
-//!   dispatches them and skips only the default action; a candidate upstream fix).
 //! - Enter in a single-line text input **outside any form** gives that input a `submit`
 //!   with its own value (the DVUI `text_input` meaning, which the DVUI ports use:
 //!   `el("input", [Html.on_submit(..)])`; a desktop extension, the web has no such event).
@@ -119,15 +118,6 @@ fn submit_data(d: &BaseDocument, form: NodeId) -> String {
         None
     }
     walk(d, form).unwrap_or_default()
-}
-
-/// A disabled form control at or above `n` (browsers dispatch no click to it or past it).
-fn disabled_control(d: &BaseDocument, chain: &[NodeId]) -> bool {
-    chain.iter().any(|&n| {
-        d.get_node(n).unwrap().element_data().is_some_and(|e| {
-            matches!(&*e.name.local, "button" | "input" | "select" | "textarea" | "fieldset") && e.attr(local_name!("disabled")).is_some()
-        })
-    })
 }
 
 /// The key name (`KeyboardEvent.key`).
@@ -240,9 +230,6 @@ impl EventHandler for Router<'_> {
                 self.fire_window(name, "");
                 st.prevent_default();
             }
-            // Blitz dispatches clicks to disabled controls (it only skips their default
-            // action); browsers dispatch none.
-            DomEventData::Click(_) | DomEventData::DoubleClick(_) if disabled_control(d, chain) => {}
             // `scroll` does not bubble; its data is "TOP HEIGHT" of the box (px), as `runtime.js`
             // (`Html.each_window`).
             DomEventData::Scroll(e) => {

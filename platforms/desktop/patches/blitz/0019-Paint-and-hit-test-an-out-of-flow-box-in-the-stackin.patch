@@ -1,0 +1,652 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sun, 22 Nov 2026 18:33:56 +0400
+Subject: [PATCH] Paint and hit-test an out-of-flow box in the stacking context
+ it is in
+
+An out-of-flow box was painted and hit-tested by its containing block. It
+belongs to its nearest ancestor stacking context (CSS 2.1 Appendix E), so
+when a stacking context lies between the box and its containing block the
+box left it: a `position: fixed` backdrop inside a fixed, z-indexed modal
+layer was hoisted to the root's stacking context, where the layer covered
+it (a click on the backdrop hit the layer) and its z-index competed with
+the layer's siblings; an absolute box inside an `opacity` group painted
+without the group's opacity.
+
+Such a box is now adopted by the nearest stacking context between it and
+its containing block (`BaseDocument::stacking_context_between`): its
+layout parent's pass lists it for that stacking context (z-index 0 at its
+positioned paint level in tree order, other z-indices in its z-sorted
+list) and its containing block skips it. Its offset from the stacking
+context is the difference of the two boxes' offsets from the root
+(`hoisted_child_position`), as no transformed box lies between them.
+Nodes that paint an adopted box get `NodeFlags::PAINTS_ADOPTED_BOXES`:
+their overflow does not cover the box, so hit testing and paint culling
+do not stop at their bounds.
+
+Clips are unchanged: an adopted box is clipped by the clips of the
+stacking context that paints it, where a browser clips it only by those
+of its containing block chain.
+---
+ packages/blitz-dom/src/layout/paint_tree.rs   | 204 +++++++++++++++++-
+ packages/blitz-dom/src/node/node.rs           |  52 +++--
+ packages/blitz-paint/src/render.rs            |  11 +-
+ tests/blitz-tests/tests/all.rs                |   1 +
+ .../tests/fixed_in_stacking_context.rs        | 156 ++++++++++++++
+ 5 files changed, 391 insertions(+), 33 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/fixed_in_stacking_context.rs
+
+diff --git a/packages/blitz-dom/src/layout/paint_tree.rs b/packages/blitz-dom/src/layout/paint_tree.rs
+index 0d127b30..033ddd2d 100644
+--- a/packages/blitz-dom/src/layout/paint_tree.rs
++++ b/packages/blitz-dom/src/layout/paint_tree.rs
+@@ -7,6 +7,16 @@
+ //! its stacking-context root) is derived at use time from `final_layout()` and
+ //! memoised per geometry generation, so replaying a cached list for a clean
+ //! subtree can never paint or hit-test a box where layout no longer puts it.
++//!
++//! An out-of-flow box is laid out against its containing block and normally
++//! painted by it too. But it belongs to its nearest ancestor stacking context
++//! (CSS 2.1 Appendix E): when a stacking context lies between the box and its
++//! containing block (a `position: fixed` box inside a fixed, z-indexed layer;
++//! an absolute box inside an `opacity` group), that stacking context paints
++//! the box instead. The box is *adopted*: its layout parent's pass lists it
++//! for the stacking context (see [`BaseDocument::stacking_context_between`]),
++//! and its containing block skips it. Clips are not adjusted: an adopted box
++//! is clipped by the clips of the stacking context that paints it.
+ 
+ use blitz_traits::node_id::NodeId;
+ use std::cell::Cell;
+@@ -15,6 +25,7 @@ use stylo_taffy::CopyStyleGetters;
+ use thin_vec::ThinVec;
+ 
+ use crate::layout::damage::ALL_DAMAGE;
++use crate::node::NodeFlags;
+ use crate::tree::NodeTree;
+ use crate::{BaseDocument, Node};
+ use style::properties::generated::longhands::position::computed_value::T as Position;
+@@ -31,6 +42,12 @@ use taffy::{Point, Rect};
+ /// Walks `Node::containing_block` (the out-of-flow containing block for boxes
+ /// hoisted by Taffy, otherwise `layout_parent`, which is set for every layout
+ /// child by `resolve_layout_children`, anonymous blocks included).
++///
++/// When `sc_root_id` is not on that chain (it adopted the child, or a box on
++/// the child's chain, from an ancestor containing block), the offset is the
++/// difference of the two boxes' offsets from the root. No transformed box lies
++/// on either chain below their common part, as a transformed box is the
++/// containing block of every positioned descendant.
+ pub fn hoisted_child_position(tree: &NodeTree, sc_root_id: NodeId, child_id: NodeId) -> Point<f32> {
+     let child = &tree[child_id];
+     let mut position = Point::ZERO;
+@@ -63,6 +80,39 @@ pub fn hoisted_child_position(tree: &NodeTree, sc_root_id: NodeId, child_id: Nod
+         position.y += location.y - scroll_offset.y as f32;
+         current = node.containing_block();
+     }
++    if current.is_none() {
++        // `position` now holds the child's offset from the root; take away the
++        // stacking-context root's own.
++        let root_offset = offset_from_root(tree, sc_root_id);
++        position.x -= root_offset.x;
++        position.y -= root_offset.y;
++    }
++    position
++}
++
++/// The offset of the content box origin of `node_id` (scrolled) from the
++/// root, as hit testing and painting place it: `location - scroll_offset` of
++/// it and every box on its containing-block chain, a fixed box against the
++/// viewport kept in place (as in [`hoisted_child_position`]).
++fn offset_from_root(tree: &NodeTree, node_id: NodeId) -> Point<f32> {
++    let mut position = Point::ZERO;
++    let mut current = Some(node_id);
++    while let Some(node) = current.and_then(|id| tree.get(id)) {
++        let location = node.final_layout().location;
++        let scroll_offset = *node.scroll_offset();
++        position.x += location.x - scroll_offset.x as f32;
++        position.y += location.y - scroll_offset.y as f32;
++        current = node.containing_block();
++        if node.taffy_position() == taffy::Position::Fixed
++            && let Some(cb) = current.and_then(|id| tree.get(id))
++            && cb.containing_block().is_none()
++        {
++            let cb_scroll = *cb.scroll_offset();
++            let viewport_scroll = tree.viewport_scroll();
++            position.x += cb_scroll.x as f32 + viewport_scroll.x as f32;
++            position.y += cb_scroll.y as f32 + viewport_scroll.y as f32;
++        }
++    }
+     position
+ }
+ 
+@@ -71,6 +121,11 @@ pub fn hoisted_child_position(tree: &NodeTree, sc_root_id: NodeId, child_id: Nod
+ pub struct HoistedPaintChild {
+     pub node_id: NodeId,
+     pub z_index: i32,
++    /// Whether this is an out-of-flow box adopted from an ancestor containing
++    /// block (see the module docs). With z-index 0 it is not lifted into the
++    /// paint lists of positioned boxes on the way, only into those of the
++    /// stacking context that adopted it.
++    pub adopted: bool,
+     /// `(geometry generation, offset from the stacking-context root)`, see
+     /// [`Self::position`]. Generation `0` is never current.
+     position: Cell<(u64, Point<f32>)>,
+@@ -81,10 +136,18 @@ impl HoistedPaintChild {
+         Self {
+             node_id,
+             z_index,
++            adopted: false,
+             position: Cell::new((0, Point::ZERO)),
+         }
+     }
+ 
++    fn adopted(node_id: NodeId, z_index: i32) -> Self {
++        Self {
++            adopted: true,
++            ..Self::new(node_id, z_index)
++        }
++    }
++
+     /// The child's offset from the border box of its stacking-context root
+     /// (`sc_root_id`), excluding the child's own `final_layout().location`.
+     /// Computed at most once per geometry generation.
+@@ -304,6 +367,8 @@ impl BaseDocument {
+                     self.nodes
+                         .get(id)
+                         .is_some_and(|n| n.layout_parent.get() != Some(node_id))
++                        // A stacking context below this node paints it
++                        && self.stacking_context_between(id, node_id).is_none()
+                 })
+                 .map(|id| {
+                     let anchor = self
+@@ -316,12 +381,26 @@ impl BaseDocument {
+             hoisted_past_parent.sort_by_key(|&(anchor, _)| anchor);
+             let mut next_hoisted = 0;
+ 
+-            let is_layer_root =
+-                stacking_context.is_none() || self.nodes[node_id].is_paint_layer_root();
++            let is_sc_root = stacking_context.is_none();
++            let is_layer_root = is_sc_root || self.nodes[node_id].is_paint_layer_root();
+             let keyed_base = self.scratch.keyed_children.len();
+ 
+             for (index, &child_id) in children.iter().enumerate() {
+-                if owned_here(self, child_id) {
++                // An out-of-flow child laid out against an ancestor beyond a stacking
++                // context (at or above this node) is painted by that stacking context
++                let adopted = !owned_here(self, child_id)
++                    && self.nodes[child_id]
++                        .oof_containing_block
++                        .get()
++                        .is_some_and(|cb| self.stacking_context_between(child_id, cb).is_some());
++                if adopted {
++                    let first_entry = entries.len();
++                    self.build_out_of_flow(child_id, true, &mut entries);
++                    let paint_order = node_to_paint_order(&self.nodes[child_id], false);
++                    if is_sc_root {
++                        self.take_adopted(&mut entries, first_entry, paint_order);
++                    }
++                } else if owned_here(self, child_id) {
+                     let is_sc_root = self.nodes[child_id].is_stacking_context_root(is_flex_or_grid);
+                     let first_entry = entries.len();
+                     self.build_paint_tree_impl(
+@@ -351,11 +430,12 @@ impl BaseDocument {
+ 
+                     // Positioned descendants lifted out of the static boxes of
+                     // this child's subtree join this node's positioned paint
+-                    // level, in tree order after the child.
++                    // level, in tree order after the child. Adopted boxes go on
++                    // to the stacking context that adopted them.
+                     if is_layer_root && entries.len() > first_entry {
+                         let subtree_entries: ThinVec<_> = entries.drain(first_entry..).collect();
+                         for entry in subtree_entries {
+-                            if entry.z_index == 0 {
++                            if entry.z_index == 0 && (is_sc_root || !entry.adopted) {
+                                 self.scratch
+                                     .keyed_children
+                                     .push(((2, paint_order.1), entry.node_id));
+@@ -369,12 +449,17 @@ impl BaseDocument {
+                 while let Some(&(anchor, hoisted_id)) = hoisted_past_parent.get(next_hoisted)
+                     && anchor == index
+                 {
+-                    self.attach_hoisted_past_parent(hoisted_id, is_flex_or_grid, &mut entries);
++                    self.attach_hoisted_past_parent(
++                        hoisted_id,
++                        is_flex_or_grid,
++                        is_sc_root,
++                        &mut entries,
++                    );
+                     next_hoisted += 1;
+                 }
+             }
+             for &(_, hoisted_id) in &hoisted_past_parent[next_hoisted..] {
+-                self.attach_hoisted_past_parent(hoisted_id, is_flex_or_grid, &mut entries);
++                self.attach_hoisted_past_parent(hoisted_id, is_flex_or_grid, is_sc_root, &mut entries);
+             }
+ 
+             self.scratch.keyed_children[keyed_base..].sort_by_key(|&(paint_order, _)| paint_order);
+@@ -397,7 +482,24 @@ impl BaseDocument {
+             *node.layout_children.borrow_mut() = Some(children);
+         }
+ 
++        // Whether this node paints an adopted box, or paints a node that does
++        let paints_adopted = {
++            let node = &self.nodes[node_id];
++            let flagged = |id: &NodeId| {
++                self.nodes
++                    .get(*id)
++                    .is_some_and(|n| n.flags.paints_adopted_boxes())
++            };
++            entries.iter().any(|e| e.adopted || flagged(&e.node_id))
++                || node
++                    .paint_children
++                    .borrow()
++                    .iter()
++                    .flatten()
++                    .any(|id| flagged(id) || self.nodes.get(*id).is_some_and(|n| n.is_adopted_by(node_id)))
++        };
+         let node = &mut self.nodes[node_id];
++        node.flags.set(NodeFlags::PAINTS_ADOPTED_BOXES, paints_adopted);
+         if let Some(stacking_context) = stacking_context {
+             node.stacking_context = None;
+             stacking_context.extend(entries.iter().cloned());
+@@ -426,10 +528,34 @@ impl BaseDocument {
+     /// the enclosing stacking context like any other z-indexed positioned
+     /// child, the rest join `paint_children` at the same paint level as other
+     /// positioned boxes (the caller's stable sort keeps tree order).
++    /// `is_sc_root`: the containing block is a stacking-context root, which
++    /// takes the boxes adopted in the subtree.
+     fn attach_hoisted_past_parent(
+         &mut self,
+         child_id: NodeId,
+         is_flex_or_grid: bool,
++        is_sc_root: bool,
++        entries: &mut ThinVec<HoistedPaintChild>,
++    ) {
++        let first_entry = entries.len();
++        self.build_out_of_flow(child_id, false, entries);
++        if self.nodes[child_id].z_index() == 0 {
++            let paint_order = node_to_paint_order(&self.nodes[child_id], is_flex_or_grid);
++            self.scratch.keyed_children.push((paint_order, child_id));
++        }
++        if is_sc_root {
++            let paint_order = node_to_paint_order(&self.nodes[child_id], is_flex_or_grid);
++            self.take_adopted(entries, first_entry, paint_order);
++        }
++    }
++
++    /// Build the paint lists of the out-of-flow box `child_id` and add its
++    /// entry to `entries` when it goes to a stacking context: always when
++    /// `adopted`, else when it has a z-index.
++    fn build_out_of_flow(
++        &mut self,
++        child_id: NodeId,
++        adopted: bool,
+         entries: &mut ThinVec<HoistedPaintChild>,
+     ) {
+         self.build_paint_tree_impl(
+@@ -441,13 +567,60 @@ impl BaseDocument {
+         );
+ 
+         let z_index = self.nodes[child_id].z_index();
+-        if z_index != 0 {
++        if adopted {
++            entries.push(HoistedPaintChild::adopted(child_id, z_index));
++        } else if z_index != 0 {
+             entries.push(HoistedPaintChild::new(child_id, z_index));
+-        } else {
+-            let paint_order = node_to_paint_order(&self.nodes[child_id], is_flex_or_grid);
+-            self.scratch.keyed_children.push((paint_order, child_id));
+         }
+     }
++
++    /// At a stacking-context root: move the adopted boxes with z-index 0 among
++    /// `entries[first_entry..]` (collected from one child's subtree) to this
++    /// node's positioned paint level, in tree order after that child.
++    fn take_adopted(
++        &mut self,
++        entries: &mut ThinVec<HoistedPaintChild>,
++        first_entry: usize,
++        paint_order: (i32, i32),
++    ) {
++        let mut index = first_entry;
++        while index < entries.len() {
++            if entries[index].adopted && entries[index].z_index == 0 {
++                let entry = entries.remove(index);
++                self.scratch
++                    .keyed_children
++                    .push(((2, paint_order.1), entry.node_id));
++            } else {
++                index += 1;
++            }
++        }
++    }
++
++    /// The nearest stacking-context root strictly between the out-of-flow box
++    /// `child_id` and its containing block `cb_id` on the layout-parent chain:
++    /// the stacking context the box is painted in (CSS 2.1 Appendix E), when
++    /// that is not its containing block's. `None` when there is none (or the
++    /// chain does not reach `cb_id`).
++    pub(crate) fn stacking_context_between(&self, child_id: NodeId, cb_id: NodeId) -> Option<NodeId> {
++        let mut current = self.nodes.get(child_id)?.layout_parent.get();
++        while let Some(id) = current {
++            if id == cb_id {
++                return None;
++            }
++            let node = self.nodes.get(id)?;
++            let parent = node.layout_parent.get();
++            let is_flex_or_grid_item = parent
++                .and_then(|parent| self.nodes.get(parent)?.display_style())
++                .is_some_and(|display| {
++                    matches!(display.inside(), DisplayInside::Flex | DisplayInside::Grid)
++                });
++            if node.is_stacking_context_root(is_flex_or_grid_item) {
++                return Some(id);
++            }
++            current = parent;
++        }
++        None
++    }
+ }
+ 
+ impl Node {
+@@ -473,6 +646,15 @@ impl Node {
+             })
+     }
+ 
++    /// Whether this out-of-flow box is in the paint lists of `painter_id`
++    /// although its containing block is another box: adopted (see the module
++    /// docs).
++    fn is_adopted_by(&self, painter_id: NodeId) -> bool {
++        self.oof_containing_block
++            .get()
++            .is_some_and(|cb| cb != painter_id)
++    }
++
+     /// Whether this is a `position: relative` or `sticky` box.
+     fn is_in_flow_positioned(&self) -> bool {
+         self.primary_styles().is_some_and(|style| {
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index 7b5a99ff..a40d178c 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -62,6 +62,12 @@ bitflags! {
+         const IS_IN_DOCUMENT = 0b00000100;
+         /// Whether the node is an inline box whose in-flow content is block-level only
+         const IS_INLINE_WITH_ONLY_BLOCK_CHILDREN = 0b00001000;
++        /// Whether the node, or a node in its paint lists (recursively), paints an
++        /// out-of-flow box adopted from an ancestor containing block by a stacking
++        /// context below it (see `layout::paint_tree`). Such a box lies outside the
++        /// node's own overflow, so hit testing and culling do not stop at its bounds.
++        /// Set by the paint-tree pass.
++        const PAINTS_ADOPTED_BOXES = 0b00010000;
+     }
+ }
+ 
+@@ -81,6 +87,11 @@ impl NodeFlags {
+         self.contains(Self::IS_IN_DOCUMENT)
+     }
+ 
++    #[inline(always)]
++    pub fn paints_adopted_boxes(&self) -> bool {
++        self.contains(Self::PAINTS_ADOPTED_BOXES)
++    }
++
+     #[inline(always)]
+     pub fn reset_construction_flags(&mut self) {
+         self.remove(Self::IS_INLINE_ROOT);
+@@ -1549,15 +1560,19 @@ impl Node {
+             || y < overflow_rect.top() + client_y
+             || y > overflow_rect.bottom() + client_y);
+ 
+-        let matches_hoisted_content = match &self.stacking_context {
+-            Some(sc) => {
++        // A node painting an adopted box (see `layout::paint_tree`) may paint
++        // outside all of the rects below: test what it paints wherever the point is.
++        let paints_adopted = self.flags.paints_adopted_boxes();
++        let matches_hoisted_content = paints_adopted
++            || match &self.stacking_context {
++                Some(sc) => {
+                 // Both the point (after the scroll adjustment above) and the
+                 // bbox are in this node's unscrolled content coordinates.
+-                let bbox = sc.hoisted_content_bbox(self.tree(), self.id, scale);
+-                x >= bbox.left && x <= bbox.right && y >= bbox.top && y <= bbox.bottom
+-            }
+-            None => false,
+-        };
++                    let bbox = sc.hoisted_content_bbox(self.tree(), self.id, scale);
++                    x >= bbox.left && x <= bbox.right && y >= bbox.top && y <= bbox.bottom
++                }
++                None => false,
++            };
+ 
+         // `scrollable_overflow` is stored in device (scaled) pixels, whereas the
+         // coordinates here are in CSS pixels, so unscale it before comparing.
+@@ -1637,21 +1652,22 @@ impl Node {
+             }
+             let mut child_x = x;
+             let mut child_y = y;
+-            if child_position.is_out_of_flow() {
++            // A child laid out against another box: a positioned box lifted past
++            // static ancestors, or an out-of-flow box adopted by this stacking
++            // context (fixed boxes kept in the viewport, as below)
++            if let Some(offset) = child.lifted_paint_offset(self.id) {
++                child_x -= offset.x;
++                child_y -= offset.y;
++            } else if child_position == taffy::Position::Fixed && self.containing_block().is_none() {
+                 // Fixed-position children of the root element are positioned
+                 // against the viewport and do not scroll with it. (A fixed box
+                 // whose containing block is a transformed ancestor scrolls with
+                 // that ancestor like any other out-of-flow box.)
+-                if child_position == taffy::Position::Fixed && self.containing_block().is_none() {
+-                    child_x -= self.scroll_offset().x as f32;
+-                    child_y -= self.scroll_offset().y as f32;
+-                    let viewport_scroll = self.tree().viewport_scroll();
+-                    child_x -= viewport_scroll.x as f32;
+-                    child_y -= viewport_scroll.y as f32;
+-                }
+-            } else if let Some(offset) = child.lifted_paint_offset(self.id) {
+-                child_x -= offset.x;
+-                child_y -= offset.y;
++                child_x -= self.scroll_offset().x as f32;
++                child_y -= self.scroll_offset().y as f32;
++                let viewport_scroll = self.tree().viewport_scroll();
++                child_x -= viewport_scroll.x as f32;
++                child_y -= viewport_scroll.y as f32;
+             }
+             if let Some(hit) = child.hit_inner(child_x, child_y, scale, scrollbar) {
+                 return Some(hit);
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+index c211630b..b0c23241 100644
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -518,10 +518,13 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         // Cull elements that fall entirely outside the current clip rectangle. In addition to
+         // the viewport, `clip_rect` is narrowed by any ancestor scrollport (see below), so this
+         // also culls elements scrolled out of view inside a clipping/scrolling container.
+-        if screen_bbox.x1 < clip_rect.x0
+-            || screen_bbox.x0 > clip_rect.x1
+-            || screen_bbox.y1 < clip_rect.y0
+-            || screen_bbox.y0 > clip_rect.y1
++        // Not an element that paints an out-of-flow box adopted from an ancestor containing
++        // block (see `blitz_dom::layout::paint_tree`): its overflow does not cover that box.
++        if !node.flags.paints_adopted_boxes()
++            && (screen_bbox.x1 < clip_rect.x0
++                || screen_bbox.x0 > clip_rect.x1
++                || screen_bbox.y1 < clip_rect.y0
++                || screen_bbox.y0 > clip_rect.y1)
+         {
+             return;
+         }
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index a210b9b1..a494f583 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -25,6 +25,7 @@ mod device_coalescing;
+ mod dir_attribute;
+ mod display_contents;
+ mod event_queue;
++mod fixed_in_stacking_context;
+ mod flex_grid_order;
+ mod focus_redraw;
+ mod focus_within;
+diff --git a/tests/blitz-tests/tests/fixed_in_stacking_context.rs b/tests/blitz-tests/tests/fixed_in_stacking_context.rs
+new file mode 100644
+index 00000000..0f6e2a4a
+--- /dev/null
++++ b/tests/blitz-tests/tests/fixed_in_stacking_context.rs
+@@ -0,0 +1,156 @@
++//! An out-of-flow box is laid out against its containing block but painted,
++//! and hit-tested, in its nearest ancestor stacking context (CSS 2.1 Appendix
++//! E). When a stacking context lies between the box and its containing block,
++//! the box stays inside that stacking context.
++
++use anyrender::render_to_buffer;
++use anyrender_vello_cpu::VelloCpuImageRenderer;
++use blitz_dom::DocumentConfig;
++use blitz_html::{HtmlDocument, HtmlProvider};
++use blitz_paint::paint_scene;
++use blitz_test_harness::{Harness, HarnessOptions};
++use blitz_traits::shell::{ColorScheme, Viewport};
++use std::sync::Arc;
++
++fn harness(html: &str) -> Harness {
++    Harness::from_html_with(
++        html,
++        HarnessOptions {
++            width: 200,
++            height: 200,
++            ..Default::default()
++        },
++    )
++}
++
++fn pixel(html: &str, x: usize, y: usize) -> [u8; 3] {
++    let mut doc = HtmlDocument::from_html(
++        html,
++        DocumentConfig {
++            viewport: Some(Viewport::new(200, 200, 1.0, ColorScheme::Light)),
++            html_parser_provider: Some(Arc::new(HtmlProvider) as _),
++            ..Default::default()
++        },
++    );
++    doc.resolve(0.0);
++    let buffer = render_to_buffer::<VelloCpuImageRenderer, _>(
++        |scene| paint_scene(scene, &mut doc, 1.0, 200, 200, 0, 0),
++        200,
++        200,
++    );
++    let idx = (y * 200 + x) * 4;
++    [buffer[idx], buffer[idx + 1], buffer[idx + 2]]
++}
++
++/// Whether the hit at (x, y) is `selector` or inside it.
++fn hits(harness: &Harness, x: f32, y: f32, selector: &str) -> bool {
++    let Some(hit) = harness.hit(x, y).map(|hit| hit.node_id) else {
++        return false;
++    };
++    let target = harness.node(selector);
++    let doc = harness.base();
++    std::iter::successors(Some(hit), |&id| doc.get_node(id).and_then(|n| n.parent))
++        .any(|id| id == target)
++}
++
++/// A modal layer: a fixed, z-indexed wrapper over the page (a stacking
++/// context) holding a fixed backdrop (z-index 10) and a fixed box (z-index
++/// 11). The containing block of both is the viewport, not the layer.
++const LAYER: &str = r#"<html><body style="margin:0">
++    <button id="under" style="width:200px; height:200px; margin:0">under</button>
++    <div id="layer" style="position:fixed; inset:0; z-index:20;">
++        <div id="backdrop" style="position:fixed; inset:0; z-index:10; background:#0000ff;"></div>
++        <div id="box" style="position:fixed; left:50px; top:50px; width:100px; height:100px; z-index:11; background:#ff0000;"></div>
++    </div>
++</body></html>"#;
++
++#[test]
++fn fixed_boxes_inside_a_fixed_layer_are_hit() {
++    let harness = harness(LAYER);
++    assert!(hits(&harness, 10.0, 10.0, "#backdrop"));
++    assert!(hits(&harness, 100.0, 100.0, "#box"));
++}
++
++#[test]
++fn fixed_boxes_inside_a_fixed_layer_paint() {
++    assert_eq!(pixel(LAYER, 10, 10), [0, 0, 255]);
++    assert_eq!(pixel(LAYER, 100, 100), [255, 0, 0]);
++}
++
++/// A small layer (z-index 1) whose children have z-index auto: a fixed
++/// backdrop over the viewport and an absolute box contained by the layer.
++/// Both paint in the layer, in tree order (the box above the backdrop), and
++/// so above the later positioned sibling of the layer (z-index auto). Neither
++/// lies inside the layer's own box.
++const LAYER_AUTO: &str = r#"<html><body style="margin:0">
++    <div id="layer" style="position:fixed; left:20px; top:20px; width:10px; height:10px; z-index:1;">
++        <div id="backdrop" style="position:fixed; inset:0; background:#0000ff;"></div>
++        <div id="box" style="position:absolute; left:30px; top:30px; width:100px; height:100px; background:#ff0000;"></div>
++    </div>
++    <div id="cover" style="position:relative; width:200px; height:200px; background:#00ff00;"></div>
++</body></html>"#;
++
++#[test]
++fn z_index_auto_boxes_paint_in_tree_order_in_the_layer() {
++    let harness = harness(LAYER_AUTO);
++    assert!(hits(&harness, 190.0, 190.0, "#backdrop"));
++    assert!(hits(&harness, 100.0, 100.0, "#box"));
++    assert_eq!(pixel(LAYER_AUTO, 190, 190), [0, 0, 255]);
++    assert_eq!(pixel(LAYER_AUTO, 100, 100), [255, 0, 0]);
++}
++
++/// A fixed box keeps its z-index inside its layer: a sibling of the layer
++/// with a higher z-index covers it, whatever the box's own z-index.
++const LAYER_BELOW_SIBLING: &str = r#"<html><body style="margin:0">
++    <div id="layer" style="position:fixed; z-index:5; top:0; left:0;">
++        <div id="box" style="position:fixed; left:50px; top:50px; width:100px; height:100px; z-index:100; background:#ff0000;"></div>
++    </div>
++    <div id="cover" style="position:fixed; left:0; top:0; width:200px; height:200px; z-index:6; background:#00ff00;"></div>
++</body></html>"#;
++
++#[test]
++fn fixed_box_does_not_escape_its_layer() {
++    let harness = harness(LAYER_BELOW_SIBLING);
++    assert!(hits(&harness, 100.0, 100.0, "#cover"));
++    assert_eq!(pixel(LAYER_BELOW_SIBLING, 100, 100), [0, 255, 0]);
++}
++
++/// An absolute box whose containing block is above an opacity group paints in
++/// the group. (Blitz clips an opacity group to its border box, so the group
++/// covers the box here.)
++const ABS_IN_OPACITY: &str = r#"<html><body style="margin:0">
++    <div style="position:relative; width:200px; height:200px; background:#ffffff">
++        <div style="opacity:0.5; height:200px">
++            <div id="abs" style="position:absolute; left:0; top:0; width:100px; height:100px; background:#000000;"></div>
++        </div>
++    </div>
++</body></html>"#;
++
++#[test]
++fn absolute_box_paints_in_an_opacity_group() {
++    let [r, g, b] = pixel(ABS_IN_OPACITY, 50, 50);
++    assert!(
++        (100..=160).contains(&r) && r == g && g == b,
++        "expected grey from opacity 0.5, got {r},{g},{b}"
++    );
++    assert!(hits(&harness(ABS_IN_OPACITY), 50.0, 50.0, "#abs"));
++}
++
++/// A dialog centred with `top: 50%; left: 50%; transform: translate(-50%, -50%)`
++/// is hit where it paints.
++const CENTRED: &str = r#"<html><body style="margin:0">
++    <div id="backdrop" style="position:fixed; inset:0; z-index:20; background:#0000ff;"></div>
++    <div id="dialog" style="position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); width:100px; height:60px; z-index:21; background:#ff0000;">
++        <button id="ok" style="display:block; width:40px; height:20px; margin:0; margin-left:60px; margin-top:40px; border:0; padding:0; background:#00ff00">ok</button>
++    </div>
++</body></html>"#;
++
++#[test]
++fn translated_fixed_box_is_hit_where_it_paints() {
++    // Dialog: 50..150 x 70..130. OK button: 110..150 x 110..130.
++    assert_eq!(pixel(CENTRED, 60, 80), [255, 0, 0]);
++    assert_eq!(pixel(CENTRED, 130, 120), [0, 255, 0]);
++    let harness = harness(CENTRED);
++    assert!(hits(&harness, 60.0, 80.0, "#dialog"));
++    assert!(hits(&harness, 130.0, 120.0, "#ok"));
++}

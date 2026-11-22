@@ -1,0 +1,43 @@
+> start
+> size 400 300
+> click #open-layer
+  click "" (4 ops)
+> expect count #layer 1
+> expect visible #layer-ok
+> click #layer-ok
+  click "" (2 ops)
+> expect count #layer 0
+> expect text #log "layer ok"
+> click #open-layer
+  click "" (3 ops)
+> pointer #layer-backdrop 0.95 0.95
+  click "" (2 ops)
+> expect count #layer 0
+> expect text #log "layer ok|layer backdrop"
+> click #open-centred
+  click "" (5 ops)
+> expect rect #centred 78 97.5 244 105
+> expect visible #centred-ok
+> click #centred-ok
+  click "" (2 ops)
+> expect count #centred 0
+> click #open-centred
+  click "" (4 ops)
+> click #centred-cancel
+  click "" (2 ops)
+> expect text #log "layer ok|layer backdrop|centred ok|centred cancel"
+> click #open-centred
+  click "" (4 ops)
+> pointer #centred-backdrop 0.05 0.95
+  click "" (2 ops)
+> expect count #centred 0
+> expect text #log "layer ok|layer backdrop|centred ok|centred cancel|centred backdrop"
+> wheel #tall 300
+> expect scroll viewport 0 300
+> expect rect #bar 0 0 400 32
+> click #bar-btn
+  click "" (1 ops)
+> expect text #log "layer ok|layer backdrop|centred ok|centred cancel|centred backdrop|bar"
+> expect pixels goldens/fixed-scrolled.png
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

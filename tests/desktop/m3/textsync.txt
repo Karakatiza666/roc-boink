@@ -41,7 +41,7 @@ click #inner
 expect text #clicks "row 1 inner 1"
 click #card
 expect text #clicks "row 2 inner 1"
-# 7. A disabled button gets no click (Blitz dispatches it; the router drops it).
+# 7. A disabled button gets no click (Blitz patch 0022; tests/desktop/queue/disabled.txt).
 click #off
 expect text #count "count 1"
 expect law

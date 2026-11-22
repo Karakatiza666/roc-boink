@@ -226,6 +226,8 @@ UI=(
 	"m6/windows examples/desktop/windows.roc"
 	"m7/quit examples/desktop/windows.roc"
 	"m7/quit-exit examples/desktop/counter.roc"
+	"queue/fixed tests/desktop/queue/shapes.roc"
+	"queue/disabled tests/desktop/queue/shapes.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,

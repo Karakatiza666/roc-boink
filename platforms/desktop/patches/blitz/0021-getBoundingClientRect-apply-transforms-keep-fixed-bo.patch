@@ -1,0 +1,275 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sun, 22 Nov 2026 18:40:14 +0400
+Subject: [PATCH] getBoundingClientRect: apply transforms, keep fixed boxes in
+ the viewport
+
+`get_client_bounding_rect` summed the boxes' offsets on the
+containing-block chain and ignored every CSS transform, so a dialog
+centred with `top: 50%; left: 50%; transform: translate(-50%, -50%)`
+reported its box (and its buttons') half its size down and right of
+where it paints and is hit. Anything aiming at the rect (a pointer at
+its centre, a popup placed beside it, the AccessKit bounds, the pointer
+event offsets) missed. CSSOM View defines the rect as the bounding box
+of the border box with transforms applied.
+
+New `BaseDocument::border_box_to_document`: the map from a node's border
+box to the document, composing the offsets between the transformed boxes
+on its containing-block chain with their transforms (stored in device
+pixels; their translation is scaled back to CSS pixels).
+`get_client_bounding_rect` and the inline fragment rects (so
+`node_client_rects`) give the bounding box of the mapped rect; without
+transforms the result is the same as before.
+
+A fixed box contained by the root element stays in the viewport, as
+painting and hit testing keep it: its rect no longer moves up by the
+viewport scroll.
+---
+ packages/blitz-dom/src/document.rs            | 114 ++++++++++++++----
+ tests/blitz-tests/tests/all.rs                |   1 +
+ .../tests/bounding_rect_transform.rs          |  84 +++++++++++++
+ 3 files changed, 176 insertions(+), 23 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/bounding_rect_transform.rs
+
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index a400a8db..5689cda7 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -2559,7 +2559,76 @@ impl BaseDocument {
+         (pos, *self.nodes[node_id].unrounded_layout())
+     }
+ 
+-    /// Computes the size and position of the `Node` relative to the viewport
++    /// The document position of `node_id`'s border box corner, ignoring transforms: the
++    /// offsets of the boxes on its containing-block chain. A fixed box positioned against
++    /// the viewport stays in the viewport (painting and hit testing cancel the scroll for
++    /// it, see `layout::paint_tree::hoisted_child_position`), and so does what it contains.
++    fn border_box_origin(&self, node_id: NodeId) -> kurbo::Vec2 {
++        let (pos, _) = self.physical_unrounded_geometry(node_id);
++        let node = &self.nodes[node_id];
++        // That position includes the node's own scroll offset, which moves its contents,
++        // not its border box
++        let own_scroll = node.scroll_offset();
++        let mut origin =
++            kurbo::Vec2::new(pos.x as f64 + own_scroll.x, pos.y as f64 + own_scroll.y);
++        let mut current = Some(node);
++        while let Some(node) = current {
++            let containing_block = node.containing_block().map(|id| &self.nodes[id]);
++            if node.taffy_position() == taffy::Position::Fixed
++                && let Some(cb) = containing_block
++                && cb.is_root_element_box()
++            {
++                let cb_scroll = cb.scroll_offset();
++                let viewport_scroll = self.viewport_scroll();
++                origin += kurbo::Vec2::new(
++                    cb_scroll.x + viewport_scroll.x,
++                    cb_scroll.y + viewport_scroll.y,
++                );
++                break;
++            }
++            current = containing_block;
++        }
++        origin
++    }
++
++    /// The map from `node_id`'s border box (CSS px, its corner at the origin) to document
++    /// coordinates: the offsets of the boxes on its containing-block chain, and the CSS
++    /// transforms of the node and of the transformed boxes on that chain (CSSOM View: the
++    /// border box with transforms applied).
++    pub fn border_box_to_document(&self, node_id: NodeId) -> kurbo::Affine {
++        let scale = self.viewport.scale_f64();
++        let mut previous_origin = self.border_box_origin(node_id);
++        let mut inner = kurbo::Affine::IDENTITY;
++        let mut current = self.get_node(node_id);
++        while let Some(node) = current {
++            if let Some(transform) = node.transform().as_deref() {
++                // Stored in device pixels (its translation scaled): back to CSS pixels
++                let [a, b, c, d, e, f] = transform.as_coeffs();
++                let transform = kurbo::Affine::new([a, b, c, d, e / scale, f / scale]);
++                let origin = self.border_box_origin(node.id);
++                inner = transform * kurbo::Affine::translate(previous_origin - origin) * inner;
++                previous_origin = origin;
++            }
++            current = node.containing_block().map(|id| &self.nodes[id]);
++        }
++        kurbo::Affine::translate(previous_origin) * inner
++    }
++
++    /// The viewport-relative bounding box of `rect` (CSS px) mapped to the document by
++    /// `to_document`.
++    fn client_bounding_box(&self, to_document: kurbo::Affine, rect: kurbo::Rect) -> BoundingRect {
++        let bbox = to_document.transform_rect_bbox(rect);
++        let viewport_scroll = self.viewport_scroll();
++        BoundingRect {
++            x: snap_to_layout_unit(bbox.x0 - viewport_scroll.x),
++            y: snap_to_layout_unit(bbox.y0 - viewport_scroll.y),
++            width: snap_to_layout_unit(bbox.width()),
++            height: snap_to_layout_unit(bbox.height()),
++        }
++    }
++
++    /// Computes the size and position of the `Node` relative to the viewport: the bounding
++    /// box of its border box with transforms applied (CSSOM View `getBoundingClientRect`)
+     pub fn get_client_bounding_rect(&self, node_id: NodeId) -> Option<BoundingRect> {
+         // Non-atomic inline elements have no layout box of their own: return
+         // the union of their per-line-box fragment rects.
+@@ -2567,19 +2636,13 @@ impl BaseDocument {
+             return rects.reduce(BoundingRect::union);
+         }
+ 
+-        let node = self.get_node(node_id)?;
+-        let (pos, layout) = self.physical_unrounded_geometry(node_id);
++        self.get_node(node_id)?;
++        let (_, layout) = self.physical_unrounded_geometry(node_id);
+         let size = layout.size;
+-        // That position includes the node's own scroll offset, which moves its contents,
+-        // not its border box
+-        let own_scroll = node.scroll_offset();
+-
+-        Some(BoundingRect {
+-            x: snap_to_layout_unit(pos.x as f64 + own_scroll.x - self.viewport_scroll().x),
+-            y: snap_to_layout_unit(pos.y as f64 + own_scroll.y - self.viewport_scroll().y),
+-            width: snap_to_layout_unit(size.width as f64),
+-            height: snap_to_layout_unit(size.height as f64),
+-        })
++        Some(self.client_bounding_box(
++            self.border_box_to_document(node_id),
++            kurbo::Rect::new(0.0, 0.0, size.width as f64, size.height as f64),
++        ))
+     }
+ 
+     /// CSSOM View's `offsetLeft`/`offsetTop`/`offsetWidth`/`offsetHeight` as a single rect:
+@@ -2668,16 +2731,21 @@ impl BaseDocument {
+         let fragments = node.inline_fragment_boxes()?;
+         let inline_root = node.inline_root_ancestor()?;
+ 
+-        // Fragment boxes are relative to the inline root's border box.
+-        let (root_pos, _) = self.physical_unrounded_geometry(inline_root.id);
+-        let origin_x = root_pos.x as f64 - self.viewport_scroll().x;
+-        let origin_y = root_pos.y as f64 - self.viewport_scroll().y;
+-
+-        Some(fragments.map(move |rect| BoundingRect {
+-            x: snap_to_layout_unit(origin_x + rect.left as f64),
+-            y: snap_to_layout_unit(origin_y + rect.top as f64),
+-            width: snap_to_layout_unit((rect.right - rect.left) as f64),
+-            height: snap_to_layout_unit((rect.bottom - rect.top) as f64),
++        // Fragment boxes are relative to the inline root's border box, moved by its scroll
++        // offset with its contents.
++        let to_document = self.border_box_to_document(inline_root.id);
++        let scroll = *inline_root.scroll_offset();
++
++        Some(fragments.map(move |rect| {
++            self.client_bounding_box(
++                to_document,
++                kurbo::Rect::new(
++                    rect.left as f64 - scroll.x,
++                    rect.top as f64 - scroll.y,
++                    rect.right as f64 - scroll.x,
++                    rect.bottom as f64 - scroll.y,
++                ),
++            )
+         }))
+     }
+ 
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 9271af03..1433c9e8 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -14,6 +14,7 @@ mod anonymous_block_transform;
+ mod autofocus_attribute;
+ mod background_size;
+ mod br_trailing_line;
++mod bounding_rect_transform;
+ mod button_alignment;
+ mod checked_attribute;
+ mod clipboard;
+diff --git a/tests/blitz-tests/tests/bounding_rect_transform.rs b/tests/blitz-tests/tests/bounding_rect_transform.rs
+new file mode 100644
+index 00000000..16f36745
+--- /dev/null
++++ b/tests/blitz-tests/tests/bounding_rect_transform.rs
+@@ -0,0 +1,84 @@
++//! `getBoundingClientRect` is the bounding box of the border box with the
++//! transforms of the element and its ancestors applied (CSSOM View), where
++//! the element paints and is hit.
++
++use blitz_test_harness::{Harness, HarnessOptions};
++
++fn harness(html: &str) -> Harness {
++    Harness::from_html_with(
++        html,
++        HarnessOptions {
++            width: 200,
++            height: 200,
++            ..Default::default()
++        },
++    )
++}
++
++fn rect(harness: &Harness, selector: &str) -> (f64, f64, f64, f64) {
++    let r = harness
++        .base()
++        .get_client_bounding_rect(harness.node(selector))
++        .unwrap();
++    (r.x, r.y, r.width, r.height)
++}
++
++#[test]
++fn a_translated_fixed_box_and_its_child() {
++    // The dialog paints at 50..150 x 70..130, its button at 110..150 x 110..130.
++    let harness = harness(
++        r#"<html><body style="margin:0">
++        <div id="dialog" style="position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); width:100px; height:60px;">
++            <div id="ok" style="width:40px; height:20px; margin-left:60px; margin-top:40px;"></div>
++        </div>
++    </body></html>"#,
++    );
++    assert_eq!(rect(&harness, "#dialog"), (50.0, 70.0, 100.0, 60.0));
++    assert_eq!(rect(&harness, "#ok"), (110.0, 110.0, 40.0, 20.0));
++    let ok = harness.node("#ok");
++    assert_eq!(harness.hit_node(130.0, 120.0), ok);
++}
++
++#[test]
++fn a_rotated_box_gives_its_bounding_box() {
++    let harness = harness(
++        r#"<html><body style="margin:0">
++        <div id="box" style="margin:50px; width:100px; height:20px; transform:rotate(90deg);"></div>
++    </body></html>"#,
++    );
++    // Rotated about its centre (100, 60): 90..110 x 10..110
++    let (x, y, w, h) = rect(&harness, "#box");
++    assert!((x - 90.0).abs() < 0.05 && (y - 10.0).abs() < 0.05, "{x} {y}");
++    assert!((w - 20.0).abs() < 0.05 && (h - 100.0).abs() < 0.05, "{w} {h}");
++}
++
++#[test]
++fn a_scaled_ancestor_scales_a_descendant() {
++    let harness = harness(
++        r#"<html><body style="margin:0">
++        <div style="display:flow-root; width:100px; height:100px; transform:scale(2); transform-origin:0 0;">
++            <div id="inner" style="margin-left:10px; margin-top:20px; width:30px; height:10px;"></div>
++        </div>
++    </body></html>"#,
++    );
++    assert_eq!(rect(&harness, "#inner"), (20.0, 40.0, 60.0, 20.0));
++}
++
++#[test]
++fn a_fixed_box_stays_in_a_scrolled_viewport() {
++    let mut harness = harness(
++        r#"<html><body style="margin:0">
++        <div style="height:1000px"></div>
++        <div id="fixed" style="position:fixed; left:10px; top:20px; width:30px; height:40px;"></div>
++        <div id="flow" style="height:10px"></div>
++    </body></html>"#,
++    );
++    let before = rect(&harness, "#flow");
++    harness.wheel_at(100.0, 100.0, 0.0, -300.0);
++    harness.pump();
++    let scroll = harness.base().viewport_scroll().y;
++    assert!(scroll > 0.0, "the document scrolled");
++    assert_eq!(rect(&harness, "#fixed"), (10.0, 20.0, 30.0, 40.0));
++    let after = rect(&harness, "#flow");
++    assert_eq!(after.1, before.1 - scroll, "an in-flow box moves with the scroll");
++}

@@ -1,0 +1,23 @@
+size 400 300
+# Desktop work queue Q2 (docs/gpu/blitz-design.md 12): no `click` on a disabled form
+# control or inside one, as in browsers (Blitz patch 0022; before it Blitz dispatched the
+# click and the router dropped it). The same markup behaves this way in Chromium.
+#
+# The disabled button, its own text, and the card around it: no handler runs.
+click #off
+expect text #log ""
+click #off-text
+expect text #log ""
+dblclick #off
+expect text #log ""
+# A disabled checkbox: no click, no toggle, no change.
+click #off-check
+expect checked #off-check false
+expect text #log ""
+# An enabled button in the same card: its click bubbles to the card.
+click #on
+expect text #log "on|card"
+# The card itself.
+pointer #card 0.98 0.5
+expect text #log "on|card|card"
+expect law

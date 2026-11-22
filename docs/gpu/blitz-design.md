@@ -335,7 +335,7 @@ serve embedded assets), `blitz` (the umbrella), Dioxus crates.
 | Hit test ignores overflow clips | a point above a scrolled list hits its hidden rows [measured, M3] | **M3: patch 0008** |
 | `getBoundingClientRect` of a scrolled box | moved by its own scroll offset [measured, M3] | **M3: patch 0006** |
 | `disabled=""` still focusable | `disabled` parsed as a bool [measured, M3] | **M3: patch 0007** |
-| Clicks on disabled controls | dispatched (only the default action is skipped) [measured, M3] | our router drops them; upstream candidate |
+| Clicks on disabled controls | dispatched (only the default action is skipped) [measured, M3] | patch 0022 (Q2): no click on a disabled control or inside one; the router's workaround is gone |
 | `<select>` | not in `main` (a PR was opened 2026-10-28) | our `Select` component (8.3) until upstream lands; then drop |
 | IME | preedit, commit, delete-surrounding, cursor area, preedit underline: **present** | M2: headless test (`tests/desktop/m2/ime.txt`) and the manual check `tests/desktop/manual/ime.sh` (fcitx5/ibus) |
 | blitz-shell's IME enable | `set_ime_enabled` enables with **no** capabilities, so winit (Wayland `text_input`) discards every later cursor-area update ("without capability enabled") | our shell enables with the cursor-area capability and an initial area; **M3: patch 0005** for blitz-shell (not used by our host) |
@@ -1788,13 +1788,80 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 
 | # | Item | Why | Source |
 |---|---|---|---|
-| Q1 | Hit testing of fixed boxes as in browsers: a fixed box inside a z-indexed fixed layer, and a transformed fixed box (`translate(-50%, -50%)`) | One render law: the same CSS must behave the same on web and desktop. `packages/ui` only avoids these shapes today | M5 notes; patches README "Not patched" |
-| Q2 | No `click` on disabled controls in Blitz itself (browsers dispatch none) | The router drops them today; behaviour belongs in the DOM layer, as for the other events of the patch series | patches README "Not patched" |
+| Q1 | Hit testing of fixed boxes as in browsers: a fixed box inside a z-indexed fixed layer, and a transformed fixed box (`translate(-50%, -50%)`) | One render law: the same CSS must behave the same on web and desktop. `packages/ui` only avoids these shapes today | M5 notes; patches README "Not patched". **Done** (2026-11-23): Blitz patches 0019–0021, `tests/desktop/queue/fixed.txt`; see "Q1 and Q2" below |
+| Q2 | No `click` on disabled controls in Blitz itself (browsers dispatch none) | The router drops them today; behaviour belongs in the DOM layer, as for the other events of the patch series | patches README "Not patched". **Done** (2026-11-23): Blitz patch 0022, the router's workaround removed, `tests/desktop/queue/disabled.txt`; see "Q1 and Q2" below |
+| Q2a | `packages/ui` drops its two fixed-box workarounds: the dialog's backdrop and box become one fixed z-indexed layer, and the dialog centres with `transform: translate(-50%, -50%)` for any width | They existed only for the Blitz bugs Q1 fixed; the same component CSS then reads as in a browser, on web and desktop | "Q1 and Q2" below |
+| Q2b | Clips of an out-of-flow box: a browser clips it only by the clips on its containing-block chain; since 0019 the clips of the stacking context that paints it apply (a fixed backdrop inside a small `overflow: hidden` layer is cut to the layer). Needs per-item clip chains in blitz-paint | One render law | "Q1 and Q2" below; patches README "Not patched" |
+| Q2c | An opacity group is clipped to its border box (an upstream TODO), so an adopted box outside it is not painted | One render law | "Q1 and Q2" below |
+| Q2d | A disabled `fieldset` disables its controls (Blitz does not model it; the removed router workaround did) | HTML behaviour; no app uses `fieldset` yet | "Q1 and Q2" below |
 | Q3 | Accessibility gaps: `aria-hidden` nodes (the culled-list spacers) still on AT-SPI; accesskit_unix does not map expanded, sort direction or active descendant; 0010's `aria-sort` and `aria-activedescendant` untested | Screen-reader users see junk nodes and miss widget state in `packages/ui` | M6 deviations (3), (4); patches README coverage |
 | Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched" |
 | Q5 | Large documents after D1: a table cell change rebuilds the whole table (30 ms at 10k rows), the first mount costs about 190 ms at 10k rows, AccessKit rebuilds its whole tree each frame while a screen reader listens | What still grows with the document (8.1 D2) | Perf pass notes |
 | Q6 | Wayland window creation 165 to 200 ms per window (sctk-adwaita runs `dbus-send` and `fc-match` for each window) | Multi-window startup; the rest of the first frame is now shared | M7 notes |
 | Q7 | macOS and Windows runs of M7 (`tests/desktop/README-os.md`), and the console window of Windows executables | Deferred by the user (2026-11-22: ignore for now) | M7 notes |
+
+### Q1 and Q2: fixed boxes, transformed rects, disabled clicks (2026-11-23)
+
+Desktop work queue items Q1 and Q2. Four Blitz patches (`platforms/desktop/patches/blitz`,
+README sections 0019–0022), a test app `tests/desktop/queue/shapes.roc` with the harness
+scripts `queue/fixed.txt` (a pixel golden) and `queue/disabled.txt`, and 15 tests in Blitz's
+own `tests/blitz-tests` carried in the patches.
+
+- **Root cause of Q1 (a), the fixed box in a z-indexed fixed layer.** Blitz paints (and hit
+  tests) an out-of-flow box with its containing block. CSS 2.1 Appendix E paints it in its
+  nearest ancestor stacking context. The two differ when a stacking context lies between the box
+  and its containing block: a fixed backdrop in a fixed layer (containing block: the viewport)
+  went to the root's stacking context, under the layer, which took its clicks; its z-index
+  competed with the layer's siblings; an absolute box in an `opacity` group painted without the
+  opacity. **Fix (0019):** that stacking context adopts the box. Ownership: the containing block
+  places the box (layout), the nearest stacking context between the box and its containing block
+  paints it, or the containing block when there is none. The box's layout parent lists it for
+  that stacking context during the paint-tree pass (z-index 0 at the positioned level in tree
+  order, others in the z-sorted list), its containing block skips it, and its offset is the
+  difference of the two boxes' offsets from the root: no transformed box can lie between them,
+  as a transformed box is the containing block of every positioned descendant. Hit testing walks
+  the same lists in reverse paint order, so it follows; a flag on the nodes that paint an adopted
+  box keeps hit testing and the paint cull from stopping at their bounds (the box is outside
+  their overflow). Size: +234 −33 of code.
+- **Root cause of Q1 (b), the transformed fixed box.** Hit testing was right: it applies the
+  inverse transform (a test in `fixed_in_stacking_context` proves it). `getBoundingClientRect`
+  ignored transforms, so the dialog's buttons were reported half the dialog's size down and
+  right; the harness aims its clicks at that rect, and so do AccessKit bounds, pointer event
+  offsets and any popup placed by a rect. **Fix (0021):** the rect is the bounding box of the
+  border box with the transforms of the box and its containing-block chain applied (CSSOM View).
+- **Found on the way (0020).** Blitz tested "contained by the root element" as "has no
+  containing block", but the root element's layout parent is the document node. So on a
+  scrolled page every fixed box was hit at its unscrolled place and a z-indexed fixed box
+  scrolled away when painted. Fixed with `Node::is_root_element_box`; 0021 keeps a fixed box's
+  rect in the viewport the same way. One upstream test encoded the old behaviour (client
+  coordinates to the hit test) and is corrected in the patch.
+- **Q2 (0022).** `handle_pointerup` queues no `click` for a target that is, or is inside, a
+  disabled `button`/`input`/`select`/`textarea` (`BaseDocument::is_in_disabled_form_control`),
+  so no activation behaviour and no `dblclick`; pointer events still go out. With 0007 a
+  disabled control cannot take the focus, so 0009's Enter/Space activation cannot reach it;
+  0009 now uses the same test, which matters only for a control disabled while focused. The
+  router's `disabled_control` arm is gone. Deviation: the router also treated anything inside a
+  disabled `fieldset` as disabled; Blitz does not model `fieldset` disabling (patches README,
+  "Not patched").
+- **Tests.** `queue/fixed`: the layer's OK button is visible and clickable, a click on its
+  backdrop closes it; the centred dialog's rect and its buttons' clicks; a fixed bar after the
+  document scrolled 300 px (rect, click, pixel golden). `queue/disabled`: a disabled button, its
+  text, a double click and a disabled checkbox give no click (nor to the clickable card around
+  them); the enabled button's click bubbles. Removing patches from `series` (2026-11-23):
+  without 0022, `queue/disabled` and `m3/textsync` fail; without 0021, the rect and every click
+  in the centred dialog; without 0020 and 0021, the pixel golden; without 0019–0022, the layer's
+  lines. The web e2e has no case of these shapes; the same markup in Chromium behaves as the
+  scripts expect (CSS 2.1 Appendix E, CSSOM View, HTML's disabled controls).
+- **`packages/ui` workarounds that could now go** (not changed here): the dialog's backdrop and
+  box could sit in one fixed, z-indexed layer (`ui.css`: the comment on `.ui-backdrop.ui-dim`
+  and the separate `z-index: 20` / `21`); the dialog could be centred with `top: 50%; left: 50%;
+  transform: translate(-50%, -50%)` instead of `--ui-dialog-width` and `left: calc(50% -
+  var(--ui-dialog-width) / 2)`, so a dialog of any width is centred.
+- **Left (patches README, "Not patched").** Clips: Blitz clips a box by the clips of the box that
+  paints it, where a browser clips an out-of-flow box only by those of its containing-block
+  chain, so an adopted fixed box in a small `overflow: hidden` layer is cut to the layer (a
+  per-item clip chain in `blitz-paint` would fix this and the older cases). Blitz clips an
+  opacity group to its border box.
 
 ## 13. Risks
 

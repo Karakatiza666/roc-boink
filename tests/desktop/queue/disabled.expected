@@ -1,0 +1,20 @@
+> start
+> size 400 300
+> click #off
+> expect text #log ""
+> click #off-text
+> expect text #log ""
+> dblclick #off
+> expect text #log ""
+> click #off-check
+> expect checked #off-check false
+> expect text #log ""
+> click #on
+  click "" (1 ops)
+  click "" (1 ops)
+> expect text #log "on|card"
+> pointer #card 0.98 0.5
+  click "" (1 ops)
+> expect text #log "on|card|card"
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

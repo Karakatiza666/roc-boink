@@ -16,3 +16,7 @@
 0016-Skip-subtrees-with-no-construction-damage-in-resolve.patch
 0017-Round-only-the-layout-that-changed.patch
 0018-Keep-the-rounded-layout-of-subtrees-moved-by-whole-p.patch
+0019-Paint-and-hit-test-an-out-of-flow-box-in-the-stackin.patch
+0020-Keep-fixed-boxes-in-the-viewport-when-the-document-s.patch
+0021-getBoundingClientRect-apply-transforms-keep-fixed-bo.patch
+0022-Dispatch-no-click-to-a-disabled-form-control-or-insi.patch

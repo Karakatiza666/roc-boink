@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sun, 22 Nov 2026 18:38:38 +0400
+Subject: [PATCH] Keep fixed boxes in the viewport when the document scrolls
+
+Painting and hit testing cancel the viewport scroll for a fixed box
+contained by the root element, but they recognised the root element as
+the box with no containing block (`containing_block().is_none()`). The
+root element's layout parent is the document node, so it has one: a
+z-indexed fixed box scrolled away with the document when painted, and
+every fixed box was hit at its unscrolled place (a click on a fixed
+header of a scrolled page missed it).
+
+`Node::is_root_element_box` (its containing block is the document node,
+or it has none) now decides it, in `hoisted_child_position`, in the
+offset of an adopted box from the root and in `Node::hit_inner`. The
+paint of z-auto fixed children already used the root element's id.
+
+`fixed_boxes_scroll_only_with_a_non_viewport_containing_block` passed
+client coordinates to the hit test after a viewport scroll, which only
+matched while fixed boxes were hit unscrolled; hit testing takes page
+coordinates (as pointer events give them), so it now adds the scroll.
+---
+ packages/blitz-dom/src/layout/paint_tree.rs   |  4 +-
+ packages/blitz-dom/src/node/node.rs           | 11 +++-
+ tests/blitz-tests/tests/all.rs                |  1 +
+ .../tests/fixed_viewport_scroll.rs            | 65 +++++++++++++++++++
+ .../tests/paint_tree_incremental.rs           |  5 +-
+ 5 files changed, 81 insertions(+), 5 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/fixed_viewport_scroll.rs
+
+diff --git a/packages/blitz-dom/src/layout/paint_tree.rs b/packages/blitz-dom/src/layout/paint_tree.rs
+index 033ddd2d..dae1b5a8 100644
+--- a/packages/blitz-dom/src/layout/paint_tree.rs
++++ b/packages/blitz-dom/src/layout/paint_tree.rs
+@@ -59,7 +59,7 @@ pub fn hoisted_child_position(tree: &NodeTree, sc_root_id: NodeId, child_id: Nod
+     // A fixed box contained by a transformed ancestor scrolls with it.
+     if child.taffy_position() == taffy::Position::Fixed
+         && let Some(cb) = current.and_then(|id| tree.get(id))
+-        && cb.containing_block().is_none()
++        && cb.is_root_element_box()
+     {
+         let scroll_offset = *cb.scroll_offset();
+         let viewport_scroll = tree.viewport_scroll();
+@@ -105,7 +105,7 @@ fn offset_from_root(tree: &NodeTree, node_id: NodeId) -> Point<f32> {
+         current = node.containing_block();
+         if node.taffy_position() == taffy::Position::Fixed
+             && let Some(cb) = current.and_then(|id| tree.get(id))
+-            && cb.containing_block().is_none()
++            && cb.is_root_element_box()
+         {
+             let cb_scroll = *cb.scroll_offset();
+             let viewport_scroll = tree.viewport_scroll();
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index a40d178c..18a4cb3a 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -1658,7 +1658,7 @@ impl Node {
+             if let Some(offset) = child.lifted_paint_offset(self.id) {
+                 child_x -= offset.x;
+                 child_y -= offset.y;
+-            } else if child_position == taffy::Position::Fixed && self.containing_block().is_none() {
++            } else if child_position == taffy::Position::Fixed && self.is_root_element_box() {
+                 // Fixed-position children of the root element are positioned
+                 // against the viewport and do not scroll with it. (A fixed box
+                 // whose containing block is a transformed ancestor scrolls with
+@@ -1815,6 +1815,15 @@ impl Node {
+             .or_else(|| self.layout_parent.get())
+     }
+ 
++    /// Whether this is the root element's box: its containing block is the document node
++    /// (or it has none). A fixed box contained by it is positioned against the viewport
++    /// and does not scroll with the document.
++    pub fn is_root_element_box(&self) -> bool {
++        self.containing_block()
++            .and_then(|id| self.tree().get(id))
++            .is_none_or(|cb| matches!(cb.data, NodeData::Document(_)))
++    }
++
+     /// Computes the Document-relative coordinates of the `Node`
+     pub fn absolute_position(&self, x: f32, y: f32) -> crate::util::Point<f32> {
+         let x = x + self.final_layout().location.x - self.scroll_offset().x as f32;
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index a494f583..9271af03 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -26,6 +26,7 @@ mod dir_attribute;
+ mod display_contents;
+ mod event_queue;
+ mod fixed_in_stacking_context;
++mod fixed_viewport_scroll;
+ mod flex_grid_order;
+ mod focus_redraw;
+ mod focus_within;
+diff --git a/tests/blitz-tests/tests/fixed_viewport_scroll.rs b/tests/blitz-tests/tests/fixed_viewport_scroll.rs
+new file mode 100644
+index 00000000..81e76283
+--- /dev/null
++++ b/tests/blitz-tests/tests/fixed_viewport_scroll.rs
+@@ -0,0 +1,65 @@
++//! A fixed box contained by the root element is positioned against the
++//! viewport: when the document scrolls it stays where it was, for painting
++//! and for hit testing (in page coordinates, as pointer events give them).
++
++use anyrender::render_to_buffer;
++use anyrender_vello_cpu::VelloCpuImageRenderer;
++use blitz_paint::paint_scene;
++use blitz_test_harness::{Harness, HarnessOptions};
++
++fn scrolled(body: &str) -> (Harness, f32) {
++    let html = format!(
++        r#"<html><body style="margin:0"><div style="height:1000px"></div>{body}</body></html>"#
++    );
++    let mut harness = Harness::from_html_with(
++        &html,
++        HarnessOptions {
++            width: 200,
++            height: 200,
++            ..Default::default()
++        },
++    );
++    harness.wheel_at(100.0, 100.0, 0.0, -300.0);
++    harness.pump();
++    let scroll = harness.base().viewport_scroll().y as f32;
++    assert!(scroll > 0.0, "the document scrolled");
++    (harness, scroll)
++}
++
++fn pixel(harness: &mut Harness, x: usize, y: usize) -> [u8; 3] {
++    let mut doc = harness.base_mut();
++    let buffer = render_to_buffer::<VelloCpuImageRenderer, _>(
++        |scene| paint_scene(scene, &mut *doc, 1.0, 200, 200, 0, 0),
++        200,
++        200,
++    );
++    let idx = (y * 200 + x) * 4;
++    [buffer[idx], buffer[idx + 1], buffer[idx + 2]]
++}
++
++const BOX: &str = "position:fixed; left:50px; top:50px; width:100px; height:100px; background:#ff0000;";
++
++#[test]
++fn fixed_box_stays_in_a_scrolled_viewport() {
++    let (mut harness, scroll) = scrolled(&format!(r#"<div id="f" style="{BOX}"></div>"#));
++    assert_eq!(harness.hit_node(100.0, 100.0 + scroll), harness.node("#f"));
++    assert_eq!(pixel(&mut harness, 100, 100), [255, 0, 0]);
++}
++
++#[test]
++fn z_indexed_fixed_box_stays_in_a_scrolled_viewport() {
++    let (mut harness, scroll) =
++        scrolled(&format!(r#"<div id="f" style="{BOX} z-index:1;"></div>"#));
++    assert_eq!(harness.hit_node(100.0, 100.0 + scroll), harness.node("#f"));
++    assert_eq!(pixel(&mut harness, 100, 100), [255, 0, 0]);
++}
++
++#[test]
++fn fixed_box_inside_a_fixed_layer_stays_in_a_scrolled_viewport() {
++    let (mut harness, scroll) = scrolled(&format!(
++        r#"<div id="layer" style="position:fixed; inset:0; z-index:20;"><div id="f" style="{BOX} z-index:1;"></div></div>"#
++    ));
++    assert_eq!(harness.hit_node(100.0, 100.0 + scroll), harness.node("#f"));
++    assert_eq!(harness.hit_node(10.0, 10.0 + scroll), harness.node("#layer"));
++    assert_eq!(pixel(&mut harness, 100, 100), [255, 0, 0]);
++}
+diff --git a/tests/blitz-tests/tests/paint_tree_incremental.rs b/tests/blitz-tests/tests/paint_tree_incremental.rs
+index f84e7c52..bff39c9f 100644
+--- a/tests/blitz-tests/tests/paint_tree_incremental.rs
++++ b/tests/blitz-tests/tests/paint_tree_incremental.rs
+@@ -652,14 +652,15 @@ fn fixed_boxes_scroll_only_with_a_non_viewport_containing_block() {
+             "z-index fixed scrolled with its CB ({incremental})"
+         );
+ 
++        // Hit testing takes page coordinates: the viewport scroll added
+         doc.set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 30.0 });
+         assert_eq!(
+-            hit(&doc, 20.0, 60.0),
++            hit(&doc, 20.0, 90.0),
+             g0,
+             "z-auto fixed under viewport scroll ({incremental})"
+         );
+         assert_eq!(
+-            hit(&doc, 60.0, 60.0),
++            hit(&doc, 60.0, 90.0),
+             g1,
+             "z-index fixed under viewport scroll ({incremental})"
+         );

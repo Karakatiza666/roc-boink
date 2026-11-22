@@ -18,7 +18,13 @@ warnings (0001–0005), `cargo test -p blitz-dom` (137 passed, with all eight; w
 `cargo test -p blitz-dom --no-default-features --features svg,woff,accessibility` 130 passed and
 the same 2 failed as without them (they need system fonts), `cargo check` with `writing-mode` and
 `resolve-stats` with no new warnings, and the host's suites with `perf.rs`
-(`incremental_matches_fresh`: incremental resolves equal resolves from scratch).
+(`incremental_matches_fresh`: incremental resolves equal resolves from scratch). 0019–0022
+(desktop work queue Q1 and Q2, `docs/gpu/blitz-design.md` 12): `cargo test -p blitz-tests --test
+all` 400 passed and the same 2 failed as without them (`inline_svg_restyle`), with the 15 new
+tests (each fails without its patch); `cargo test -p blitz-dom --no-default-features --features
+svg,woff,accessibility` 130 passed, the same 2 failed; `cargo check` of `blitz-dom` (with
+`writing-mode,resolve-stats`), `blitz-paint`, `blitz-shell`, `dioxus-native-dom`,
+`blitz-vibey-script` with no new warnings.
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
 with the series as commits; step 2 of "Updating the pin" makes one), then `git format-patch --zero-commit --no-signature -o
@@ -31,8 +37,10 @@ went upstream is deleted from `series` with its note below. When `series` is emp
 
 The patches stack: later ones were written on top of earlier ones and their diffs carry the
 earlier ones' lines as context. Rebase them in `series` order. The chains are 0001 → 0002 → 0003
-(events), 0010 → 0014 (all in `accessibility.rs`) and 0015 → 0017 → 0018 (0017's context has
-0015's counter lines).
+(events), 0010 → 0014 (all in `accessibility.rs`), 0015 → 0017 → 0018 (0017's context has
+0015's counter lines) and 0019 → 0020 → 0021 (0020 edits 0019's `offset_from_root`; 0021 uses
+0020's `Node::is_root_element_box`). 0022 is independent in code, but its line in
+`tests/blitz-tests/tests/all.rs` has 0019's as context.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -54,12 +62,21 @@ earlier ones' lines as context. Rebase them in `series` order. The chains are 00
 | 0016 | skip clean subtrees in construction | Perf pass | `perf::tests::resolve_visits_follow_the_change`, `incremental_matches_fresh` | medium |
 | 0017 | round only what changed | Perf pass | `perf::tests::resolve_visits_follow_the_change`, `incremental_matches_fresh` | high |
 | 0018 | keep rounding after whole-pixel moves | Perf pass | `perf::tests::resolve_visits_follow_the_change`, `incremental_matches_fresh` | low |
+| 0019 | out-of-flow boxes in their stacking context | Q1 | `queue/fixed` (measured); blitz-tests `fixed_in_stacking_context` | high |
+| 0020 | fixed boxes stay in a scrolled viewport | Q1 | `queue/fixed` (measured: its pixel golden); blitz-tests `fixed_viewport_scroll` | low |
+| 0021 | `getBoundingClientRect` with transforms | Q1 | `queue/fixed` (measured); blitz-tests `bounding_rect_transform` | medium |
+| 0022 | no click on disabled controls | Q2 | `queue/disabled`, `m3/textsync` (measured); blitz-tests `disabled_click` | low |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
 The a11y check is `tests/desktop/a11y/check.py`, run only through `scripts/desktop.sh a11y`
 (needs a display; CI step `desktop-a11y`). "Host build" means the host does not compile without
-the patch, because it uses an item the patch adds.
+the patch, because it uses an item the patch adds. "blitz-tests" are Blitz's own integration
+tests (`tests/blitz-tests`, one binary `all`) that a patch adds; run them in the dev checkout
+with `cargo test -j6 -p blitz-tests --test all NAME` (they need fontconfig: pkg-config, or for
+the run only a line `fontique = { version = "0.13.0", features = ["fontconfig-dlopen"] }` in
+`packages/blitz-dom/Cargo.toml`, not committed; the same line lets `cargo check` of the default
+features build without pkg-config).
 
 How "Covered by" was found (2026-11-22): by reading the tests and grepping for what they use.
 Where a test is marked "found by it" or "measured", it failed before the patch existed or without
@@ -109,6 +126,9 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
    - `cargo check -p blitz-dom --features writing-mode,resolve-stats`: no new warnings.
    - `cargo check -p blitz-shell -p dioxus-native-dom -p blitz-vibey-script`: the host does not
      build these crates, but 0001, 0002 and 0005 change them.
+   - `cargo test -p blitz-tests --test all`: 400 passed at `6636442` with the series, 2 failed
+     (`inline_svg_restyle`, with and without our patches); it runs the tests of 0019–0022.
+     Fontconfig as in "Overview" above.
 10. **Test the host**: `scripts/desktop.sh test`. It builds the host (fails to compile if 0001,
     0002 or 0015 is missing or changed shape), runs the host's unit tests (including
     `perf::tests::resolve_visits_follow_the_change` and `perf::tests::incremental_matches_fresh`;
@@ -539,6 +559,158 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Drop when:** with 0017; drop alone if upstream wants bit-exact rounding of shifted subtrees.
 - **Look for:** nothing separate: it goes with 0017.
 
+### 0019 Paint and hit-test an out-of-flow box in the stacking context it is in
+
+- **File:** `0019-Paint-and-hit-test-an-out-of-flow-box-in-the-stackin.patch` (+391 −33, 5 files;
+  the code +234 −33, the rest its test).
+- **Milestone:** desktop work queue Q1.
+- **What / why:** An out-of-flow box was painted and hit-tested by its containing block. CSS 2.1
+  Appendix E paints it in its nearest ancestor stacking context, so where a stacking context lies
+  between the box and its containing block the box left it: a `position: fixed` backdrop inside
+  a fixed, z-indexed modal layer was hoisted to the root's stacking context, under the layer (a
+  click on the backdrop hit the layer) and competing with the layer's siblings by its own
+  z-index; an absolute box inside an `opacity` group painted without the opacity. Now that
+  stacking context *adopts* the box (`BaseDocument::stacking_context_between`): its layout
+  parent's pass lists it for the stacking context (z-index 0 at the positioned paint level in
+  tree order, other z-indices in its z-sorted list; `HoistedPaintChild::adopted` keeps a z-index-0
+  entry from being lifted into a positioned box on the way) and the containing block skips it.
+  Its offset is the difference of the two boxes' offsets from the root (`hoisted_child_position`,
+  new `offset_from_root`): no transformed box lies between them, as a transformed box contains
+  every positioned descendant. A node that paints an adopted box, or paints one that does, gets
+  `NodeFlags::PAINTS_ADOPTED_BOXES`; the box lies outside its overflow, so `hit_inner` and the
+  paint cull (`blitz-paint` `render_element`) do not stop at its bounds. `hit_inner` places an
+  out-of-flow paint child by `lifted_paint_offset` when its containing block is not the painter.
+- **Without it:** the modal layer shape (fixed z-indexed layer, fixed backdrop and box inside)
+  takes every click on its backdrop and box; a fixed child's z-index escapes its layer.
+- **Touches:** `blitz-dom/src/layout/paint_tree.rs` (module docs; `hoisted_child_position`; new
+  `offset_from_root`; `HoistedPaintChild` field `adopted`; `build_paint_tree_impl`: the adopted
+  branch of the children loop, the containing block's filter, the layer-root lift, the flag;
+  `attach_hoisted_past_parent`; new `build_out_of_flow`, `take_adopted`,
+  `stacking_context_between`, `Node::is_adopted_by`). `blitz-dom/src/node/node.rs` (`NodeFlags`
+  bit `PAINTS_ADOPTED_BOXES` and `paints_adopted_boxes`; `hit_inner`: the early-out and the
+  out-of-flow child offset). `blitz-paint/src/render.rs` (`render_element`, the cull).
+  `tests/blitz-tests/tests/fixed_in_stacking_context.rs` (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/fixed.txt` on `tests/desktop/queue/shapes.roc` (`expect
+  visible #layer-ok`, a click on it and a `pointer` on `#layer-backdrop`). **Measured**
+  (2026-11-23, a build without 0019–0022): they fail (the centre of `#layer-ok` hits `div#layer`).
+  blitz-tests `fixed_in_stacking_context` (7 tests; 4 fail without it: the layer's hits, a fixed
+  box above its layer's sibling, the opacity group).
+- **Rebase risk:** high. `build_paint_tree_impl` and `hit_inner` are under active upstream work
+  (incremental paint tree, stacking contexts), and the adopted entries must replay through
+  `sc_contribution_cache` like any other.
+- **Drop when:** upstream paints out-of-flow boxes in their nearest stacking context.
+- **Look for:** in `paint_tree.rs`, out-of-flow boxes no longer owned by their containing block
+  alone (a check for a stacking context between the box and its containing block).
+- **Limits:** clips are not adjusted: an adopted box is clipped by the clips of the stacking
+  context that paints it (a browser clips it by those of its containing-block chain only), so a
+  fixed backdrop inside an `overflow: hidden` layer smaller than the viewport is cut to the
+  layer. Blitz clips an opacity group to its border box (upstream TODO in `render_element`), so
+  an adopted box outside it is not painted. The flag's walk is conservative: an ancestor of an
+  adopting stacking context may be flagged too (only hit testing and culling cost).
+
+### 0020 Keep fixed boxes in the viewport when the document scrolls
+
+- **File:** `0020-Keep-fixed-boxes-in-the-viewport-when-the-document-s.patch` (+81 −5, 5 files;
+  the code +12 −3).
+- **Milestone:** desktop work queue Q1 (found while testing 0019).
+- **What / why:** Painting and hit testing cancel the viewport scroll for a fixed box contained by
+  the root element, but they recognised the root element as the box without a containing block;
+  its layout parent is the document node. So a z-indexed fixed box scrolled away with the
+  document when painted, and every fixed box was hit at its unscrolled place: on a scrolled
+  page a click on a fixed header missed it. New `Node::is_root_element_box` (its containing block
+  is the document node, or it has none) decides it in `hoisted_child_position`, 0019's
+  `offset_from_root` and `hit_inner`. Upstream's
+  `fixed_boxes_scroll_only_with_a_non_viewport_containing_block` passed client coordinates to
+  the hit test after a viewport scroll (which matched the old behaviour only); hit testing takes
+  page coordinates, as pointer events give them, so the test adds the scroll.
+- **Without it:** on a scrolled page, z-indexed fixed boxes scroll away and fixed boxes are hit
+  where they would be unscrolled.
+- **Touches:** `blitz-dom/src/node/node.rs` (new `Node::is_root_element_box`; `hit_inner`).
+  `blitz-dom/src/layout/paint_tree.rs` (`hoisted_child_position`, `offset_from_root`).
+  `tests/blitz-tests/tests/fixed_viewport_scroll.rs` (new), `paint_tree_incremental.rs`
+  (the last two assertions of the test above), `all.rs`.
+- **Covered by:** `tests/desktop/queue/fixed.txt`: the pixel golden `goldens/fixed-scrolled.png`
+  (the blue bar at the top after `wheel #tall 300`). **Measured** (2026-11-23, without 0020 and
+  0021): the golden fails (12,023 pixels differ: the bar scrolled away); the click on `#bar-btn`
+  passes there only because 0021's old rect and the old hit test are wrong by the same scroll.
+  blitz-tests `fixed_viewport_scroll` (3 tests, all fail without it).
+- **Rebase risk:** low. Four call sites of one predicate.
+- **Drop when:** upstream keeps fixed boxes in a scrolled viewport for hit testing and z-indexed
+  painting.
+- **Look for:** the root-element test in `hoisted_child_position` and `hit_inner` no longer
+  `containing_block().is_none()`. `blitz-paint`'s `debug_overlay.rs` has the same test (not
+  changed: a debug overlay).
+
+### 0021 getBoundingClientRect: apply transforms, keep fixed boxes in the viewport
+
+- **File:** `0021-getBoundingClientRect-apply-transforms-keep-fixed-bo.patch` (+176 −23, 3
+  files; the code +91 −23).
+- **Milestone:** desktop work queue Q1 (the "transformed fixed box" of M5).
+- **What / why:** `get_client_bounding_rect` summed the offsets on the containing-block chain and
+  ignored CSS transforms: a dialog centred with `top: 50%; left: 50%; transform:
+  translate(-50%, -50%)` reported its box and its buttons' half its size down and right of
+  where it paints. Hit testing was right (it applies transforms); everything that aims at the
+  rect missed: the harness's click at an element's centre (the M5 symptom: "a click on the
+  painted OK button hit the backdrop"), AccessKit bounds, pointer event offsets (`OX OY`), a
+  popup placed beside an element. CSSOM View defines the rect as the bounding box of the border
+  box with transforms applied. New `BaseDocument::border_box_to_document` composes the offsets
+  between the transformed boxes on the chain with their transforms (stored in device pixels:
+  the translation is scaled back to CSS pixels); `get_client_bounding_rect` and the inline
+  fragment rects (`node_client_rects`) give the bounding box of the mapped rect. Without
+  transforms the result is unchanged. A fixed box contained by the root element stays in the
+  viewport (as painting and hit testing keep it, 0020): its rect no longer moves up by the
+  viewport scroll.
+- **Without it:** a transformed element's (or a transformed element's descendant's) rect is
+  off; a fixed box's rect moves with the viewport scroll.
+- **Touches:** `blitz-dom/src/document.rs` (new `border_box_origin`, `border_box_to_document`,
+  `client_bounding_box`; `get_client_bounding_rect`; `inline_fragment_rects`).
+  `tests/blitz-tests/tests/bounding_rect_transform.rs` (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/fixed.txt` (`expect rect #centred 78 97.5 244 105`, the
+  clicks on `#centred-ok` and `#centred-cancel`, `expect rect #bar 0 0 400 32` after the
+  scroll). **Measured** (2026-11-23, without 0021): the rect is `200 150` (untransformed) and
+  the centre of `#centred-ok` hits `div#centred-backdrop`. blitz-tests `bounding_rect_transform`
+  (4 tests, all fail without it).
+- **Rebase risk:** medium. `get_client_bounding_rect` and `physical_unrounded_geometry` (which
+  it uses, both builds) change with upstream's writing-mode work.
+- **Drop when:** upstream's `get_client_bounding_rect` applies transforms.
+- **Look for:** transforms in `get_client_bounding_rect`.
+
+### 0022 Dispatch no click to a disabled form control or inside one
+
+- **File:** `0022-Dispatch-no-click-to-a-disabled-form-control-or-insi.patch` (+153 −5, 5 files;
+  the code +28 −5).
+- **Milestone:** desktop work queue Q2.
+- **What / why:** Blitz dispatched `click` to a disabled button and to what is inside it (it only
+  skipped the default action), so an app's click handler ran; browsers dispatch none (HTML: a
+  disabled form control prevents click events queued on the user interaction task source from
+  being dispatched on it; browsers apply it to its descendants too). New
+  `BaseDocument::is_in_disabled_form_control`: the target or an ancestor is a `button`, `input`,
+  `select` or `textarea` with a `disabled` attribute (what `:disabled` matches, the same set as
+  0007's focusability). `handle_pointerup` queues no click for such a target, so no activation
+  behaviour and no `dblclick`; pointer events are still dispatched, as in browsers. 0009's
+  keyboard activation uses the same test (before: the target's own attribute; a focused control
+  cannot be disabled with 0007, unless it was disabled after it got the focus). This replaces
+  the router's workaround (`router.rs` dropped `click`/`dblclick` on such a chain), removed.
+- **Without it:** a disabled button's click handler (and its ancestors') runs.
+- **Touches:** `blitz-dom/src/form.rs` (new `BaseDocument::is_in_disabled_form_control`).
+  `blitz-dom/src/events/pointer.rs` (`handle_pointerup`). `blitz-dom/src/events/keyboard.rs`
+  (`handle_activation_key`, from 0009). `tests/blitz-tests/tests/disabled_click.rs` (new),
+  `all.rs`.
+- **Covered by:** `tests/desktop/queue/disabled.txt` (the disabled button, its text, a double
+  click, a disabled checkbox; the clickable card around them) and `tests/desktop/m3/textsync.txt`
+  step 7. **Measured** (2026-11-23, without 0022): both fail (`off|card` logged; `count 101`).
+  blitz-tests `disabled_click` (4 tests; 3 fail without it, the fourth guards the keyboard
+  path).
+- **Rebase risk:** low. One condition in `handle_pointerup`, one helper.
+- **Drop when:** upstream suppresses clicks on disabled controls.
+- **Look for:** a disabled check before `queue_ua_event(target, DomEventData::Click(..))` in
+  `handle_pointerup`. If upstream has it and the router still had a workaround, nothing would
+  double; with neither, `queue/disabled` fails.
+- **Not covered:** a control inside a disabled `fieldset` is not disabled in Blitz (not for
+  `:disabled` or focus either), so it still gets clicks. The router's workaround treated every
+  element inside a disabled `fieldset` as disabled, which browsers do not; no app here uses
+  `fieldset`.
+
 ## Not patched
 
 See `docs/gpu/blitz-design.md` 12, M3.
@@ -547,16 +719,12 @@ See `docs/gpu/blitz-design.md` 12, M3.
   so Blitz cannot read it; the fix is in Stylo (enable it for Servo), then `blitz-paint`'s checkbox
   (which paints with `color` today, with a TODO for this). Until then: give checkboxes and radios a
   `color` (Tailwind: `text-primary` next to `accent-primary`).
-- **Fixed boxes inside a z-indexed fixed box** (M5): Blitz hoists a `position: fixed` box into the
-  stacking context of its containing block (the viewport, so the root's), not of its nearest
-  ancestor stacking context. A `position: fixed; z-index: 20` layer with a fixed backdrop (z-index
-  10) inside is then hit (and painted) as one unit above the backdrop: a click on the backdrop hits
-  the layer. Not a small patch (paint-tree ownership of out-of-flow boxes, `layout/paint_tree.rs`);
-  `packages/ui` avoids the shape (the dialog's backdrop and box are siblings, no wrapping layer).
-- **A transformed fixed box** (M5): a `position: fixed; top: 50%; left: 50%; transform:
-  translate(-50%, -50%)` dialog paints centred, but hit testing finds its buttons elsewhere (a
-  click on the painted OK button hit the backdrop). Not investigated further; `packages/ui`
-  centres the dialog by its width (`--ui-dialog-width`) instead.
+- **Clips of out-of-flow boxes** (Q1, after 0019): Blitz clips a box by the clips of the box that
+  paints it, where a browser clips an out-of-flow box only by the clips on its containing-block
+  chain. An absolute box whose containing block is outside an `overflow: hidden` box is still
+  clipped by it (before 0019 too); 0019's adopted boxes are clipped by their stacking context.
+  Hit testing never clips out-of-flow children. The fix is per-item clip chains in `blitz-paint`,
+  a larger change. Blitz also clips an `opacity` group to its border box (a TODO upstream).
 - **Resolve costs left after 0016–0018** (performance pass): a change still costs one pass over
   the children of every element on its path (Taffy's block, flex or grid algorithm over their
   cached layouts, the style traversal, damage propagation, construction, transforms, the paint
@@ -567,5 +735,6 @@ See `docs/gpu/blitz-design.md` 12, M3.
   change rebuilds and lays out the whole table (30 ms at 10,000 rows of 3 cells). The
   `writing-mode` build rounds every box (`physicalise_and_round_layout`; 0017 does the default
   build). Each is a larger upstream change than these patches.
-- **Clicks on disabled controls**: Blitz dispatches `click` to a disabled button (it only skips the
-  default action); browsers dispatch none. Our router drops them (`router.rs`); a small upstream fix.
+- **Disabled `fieldset`** (Q2): Blitz disables only `button`, `input`, `select` and `textarea`
+  with their own `disabled` attribute, not the controls inside a disabled `fieldset` (`:disabled`,
+  focus, clicks; 0007 and 0022 follow Blitz's set).

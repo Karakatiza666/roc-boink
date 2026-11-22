@@ -1,0 +1,242 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sun, 22 Nov 2026 18:42:16 +0400
+Subject: [PATCH] Dispatch no click to a disabled form control or inside one
+
+Blitz dispatched `click` to a disabled button (and to what is inside it,
+such as its text): only the default action was skipped, so an app's
+click handler ran, and a click on a disabled checkbox reached handlers
+too. Browsers dispatch no click there (HTML: a disabled form control
+prevents click events queued on the user interaction task source from
+being dispatched on it; browsers do the same for clicks on its
+descendants). Pointer events are still dispatched, as in browsers.
+
+New `BaseDocument::is_in_disabled_form_control`: the target, or an
+ancestor, is a `button`, `input`, `select` or `textarea` with a
+`disabled` attribute (what `:disabled` matches). `handle_pointerup`
+queues no click for such a target, so no activation behaviour and no
+`dblclick` follow; keyboard activation (Enter, Space) uses the same
+test instead of the target's own `disabled` attribute.
+
+Not covered: a control inside a disabled `fieldset` is not disabled in
+Blitz (not for `:disabled` or focus either), so it still gets clicks.
+---
+ packages/blitz-dom/src/events/keyboard.rs |   6 +-
+ packages/blitz-dom/src/events/pointer.rs  |   7 +-
+ packages/blitz-dom/src/form.rs            |  20 ++++
+ tests/blitz-tests/tests/all.rs            |   1 +
+ tests/blitz-tests/tests/disabled_click.rs | 124 ++++++++++++++++++++++
+ 5 files changed, 153 insertions(+), 5 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/disabled_click.rs
+
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index efcc3c35..fbff2f8e 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -101,12 +101,12 @@ pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, even
+     if doc.focus_node_id != Some(target) {
+         return;
+     }
++    if doc.is_in_disabled_form_control(target) {
++        return;
++    }
+     let Some(element) = doc.nodes[target].element_data() else {
+         return;
+     };
+-    if element.attr(local_name!("disabled")).is_some() {
+-        return;
+-    }
+     let input_type = element.attr(local_name!("type"));
+     let is_button = element.name.local == local_name!("button")
+         || (element.name.local == local_name!("input")
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 1bc5893a..984ee469 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -618,8 +618,11 @@ pub(crate) fn handle_pointerup(
+         }
+     }
+ 
+-    // Dispatch a click event
+-    if do_click && event.button == MouseEventButton::Main {
++    // Dispatch a click event, but not to a disabled form control (nor inside one)
++    if do_click
++        && event.button == MouseEventButton::Main
++        && !doc.is_in_disabled_form_control(target)
++    {
+         doc.queue_ua_event(target, DomEventData::Click(event.clone()));
+     }
+ 
+diff --git a/packages/blitz-dom/src/form.rs b/packages/blitz-dom/src/form.rs
+index 471b807e..0324d82f 100644
+--- a/packages/blitz-dom/src/form.rs
++++ b/packages/blitz-dom/src/form.rs
+@@ -28,6 +28,26 @@ const DEFAULT_ENCODE_SET: percent_encoding::AsciiSet = percent_encoding::CONTROL
+     .add(b'}');
+ 
+ impl BaseDocument {
++    /// Whether `node_id` is a disabled form control (a `button`, `input`, `select` or
++    /// `textarea` with a `disabled` attribute, as `:disabled` matches) or inside one.
++    /// Browsers dispatch no `click` to such a target, so neither its activation behaviour
++    /// (HTML: a disabled form control prevents click events queued on the user
++    /// interaction task source from being dispatched on it; browsers apply it to clicks on
++    /// its descendants as well). Pointer events are still dispatched.
++    pub fn is_in_disabled_form_control(&self, node_id: NodeId) -> bool {
++        let mut current = self.get_node(node_id);
++        while let Some(node) = current {
++            if node
++                .element_data()
++                .is_some_and(|el| el.can_be_disabled() && el.has_attr(local_name!("disabled")))
++            {
++                return true;
++            }
++            current = node.parent.and_then(|id| self.get_node(id));
++        }
++        false
++    }
++
+     /// Resets the form owner for a given node by either using an explicit form attribute
+     /// or finding the nearest ancestor form element
+     ///
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 1433c9e8..44ae1f3b 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -24,6 +24,7 @@ mod detached_attribute;
+ mod details_element;
+ mod device_coalescing;
+ mod dir_attribute;
++mod disabled_click;
+ mod display_contents;
+ mod event_queue;
+ mod fixed_in_stacking_context;
+diff --git a/tests/blitz-tests/tests/disabled_click.rs b/tests/blitz-tests/tests/disabled_click.rs
+new file mode 100644
+index 00000000..50468354
+--- /dev/null
++++ b/tests/blitz-tests/tests/disabled_click.rs
+@@ -0,0 +1,124 @@
++//! No `click` (so no activation behaviour, no `dblclick`) is dispatched to a
++//! disabled form control or inside one, as in browsers; pointer events still
++//! are.
++
++use blitz_dom::{QualName, local_name, ns};
++use blitz_test_harness::{Harness, HarnessOptions, key_event, mouse_pointer_event, pointer_event};
++use blitz_traits::events::{
++    BlitzPointerId, KeyState, MouseEventButton, MouseEventButtons, UiEvent,
++};
++use keyboard_types::{Key, Modifiers, NamedKey};
++
++const PAGE: &str = r#"<html><body style="margin:0">
++    <div id="card" style="padding:20px">
++        <button id="off" disabled style="display:block; width:100px; height:30px"><span id="label">off</span></button>
++    </div>
++    <input id="box" type="checkbox" disabled style="display:block; width:20px; height:20px; margin:0">
++    <button id="on" style="display:block; width:100px; height:30px">on</button>
++</body></html>"#;
++
++fn harness() -> Harness {
++    Harness::from_html_with(
++        PAGE,
++        HarnessOptions {
++            width: 200,
++            height: 200,
++            ..Default::default()
++        },
++    )
++}
++
++fn click_at(harness: &mut Harness, x: f32, y: f32) -> Vec<String> {
++    let up = pointer_event(
++        BlitzPointerId::Mouse,
++        x,
++        y,
++        MouseEventButton::Main,
++        MouseEventButtons::empty(),
++        Modifiers::default(),
++    );
++    let events = harness.dispatch_recorded([
++        UiEvent::PointerDown(mouse_pointer_event(x, y)),
++        UiEvent::PointerUp(up),
++    ]);
++    harness.pump();
++    events
++}
++
++fn has(events: &[String], name: &str) -> bool {
++    events.iter().any(|event| event == name)
++}
++
++#[test]
++fn a_disabled_button_and_its_content_get_no_click() {
++    let mut harness = harness();
++    let (x, y) = harness.center_of("#off");
++    let events = click_at(&mut harness, x, y);
++    assert!(has(&events, "pointerdown") && has(&events, "pointerup"), "{events:?}");
++    assert!(!has(&events, "click"), "{events:?}");
++    // The span inside the button (its text) is inside a disabled control too
++    let (x, y) = harness.center_of("#label");
++    assert!(!has(&click_at(&mut harness, x, y), "click"));
++    // A double click gives no dblclick either
++    let events = [click_at(&mut harness, x, y), click_at(&mut harness, x, y)].concat();
++    assert!(!has(&events, "click") && !has(&events, "dblclick"), "{events:?}");
++}
++
++#[test]
++fn a_disabled_checkbox_gets_no_click_and_does_not_toggle() {
++    let mut harness = harness();
++    let (x, y) = harness.center_of("#box");
++    let events = click_at(&mut harness, x, y);
++    assert!(
++        !has(&events, "click") && !has(&events, "input") && !has(&events, "change"),
++        "{events:?}"
++    );
++    let checked = harness
++        .base()
++        .get_node(harness.node("#box"))
++        .and_then(|node| node.element_data()?.checkbox_input_checked());
++    assert_eq!(checked, Some(false));
++}
++
++#[test]
++fn an_enabled_button_gets_its_click() {
++    let mut harness = harness();
++    let (x, y) = harness.center_of("#on");
++    assert!(has(&click_at(&mut harness, x, y), "click"));
++    // and loses it once disabled
++    let on = harness.node("#on");
++    harness.base_mut().mutate().set_attribute(
++        on,
++        QualName::new(None, ns!(), local_name!("disabled")),
++        "",
++    );
++    harness.pump();
++    assert!(!has(&click_at(&mut harness, x, y), "click"));
++}
++
++#[test]
++fn a_focused_button_disabled_since_gets_no_click_from_enter() {
++    let mut harness = harness();
++    let on = harness.node("#on");
++    harness.base_mut().set_focus_to(on);
++    let enter = || {
++        [KeyState::Pressed, KeyState::Released].map(|state| {
++            let event = key_event(Key::Named(NamedKey::Enter), state, Modifiers::default());
++            match state {
++                KeyState::Pressed => UiEvent::KeyDown(event),
++                KeyState::Released => UiEvent::KeyUp(event),
++            }
++        })
++    };
++    let events = harness.dispatch_recorded(enter());
++    assert!(has(&events, "click"), "{events:?}");
++    harness.base_mut().mutate().set_attribute(
++        on,
++        QualName::new(None, ns!(), local_name!("disabled")),
++        "",
++    );
++    harness.pump();
++    harness.base_mut().set_focus_to(on);
++    let events = harness.dispatch_recorded(enter());
++    assert!(!has(&events, "click"), "{events:?}");
++}
