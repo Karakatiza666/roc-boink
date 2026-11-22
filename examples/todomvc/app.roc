@@ -1,17 +1,22 @@
-app [Model, init!, view] {
-	pf: platform "../../platforms/shpadoinkle/main.roc",
+app [Model, init!, ops, view] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/shpadoinkle/main.roc",
 }
 
 import html.Html
 import core.View
 import core.Lens
 import core.Ctx
+import core.Template
 
 # TodoMVC on the block host. The view is the one in tests/unit/TodoMvc.roc,
 # where the test backend checks it, with one change: the checkboxes listen to
-# `change` and set the state (the Joy TodoMVC tests send `change`).
+# `change` and set the state (the Joy TodoMVC tests send `change`). The parts that
+# read or write one field are in a label scope (`Html.scope`), and the root handlers
+# say what they write (`.writes`), so a host with read sets skips the holes a write
+# does not reach (docs/SHPADOINKLE_WRITES.md 3.1). `ops` is the view lowered as it is,
+# for the platform flavors that take an op list (scripts/roc-build-app.sh).
 Todo : { id : Str, title : Str, done : Bool, editing : Bool, draft : Str }
 
 Model : { todos : List(Todo), draft : Str, filter : Str, next_id : U64 }
@@ -35,67 +40,87 @@ view =
 				[Html.class("header")],
 				[
 					Html.el("h1", [], [Html.text("todos")]),
-					Html.el(
-						"input",
-						[
-							Html.class("new-todo"),
-							Html.attr("placeholder", "What needs to be done?"),
-							Html.prop_of("value", |m| m.draft),
-							# Typing changes no list, so the refresh skips the todo items.
-							Html.on_input_at(draft_lens, |v, _| v),
-							# An add keeps the todos it does not add, so the refresh skips them.
-							Html.on_shape("keydown", add_key),
-						],
-						[],
-					),
-				],
-			),
-			Html.show(
-				|m| !m.todos.is_empty(),
-				Html.el(
-					"section",
-					[Html.class("main")],
-					[
+					Html.scope(
+						"draft",
 						Html.el(
 							"input",
 							[
-								Html.attr("id", "toggle-all"),
-								Html.class("toggle-all"),
-								Html.attr("type", "checkbox"),
-								Html.bool_of("checked", all_done),
-								Html.on("change", set_all),
+								Html.class("new-todo"),
+								Html.attr("placeholder", "What needs to be done?"),
+								Html.prop_of("value", |m| m.draft),
+								# Typing changes no list, so the refresh skips the todo items.
+								Html.on_input_at(draft_lens, |v, _| v),
+								# An add keeps the todos it does not add, so the refresh skips them.
+								Html.on_shape("keydown", add_key).writes("draft /todos /next_id"),
 							],
 							[],
 						),
-						Html.el("label", [Html.attr("for", "toggle-all")], [Html.text("Mark all as complete")]),
-						Html.el("ul", [Html.class("todo-list")], [Html.switch(|m| m.filter, todo_list)]),
-					],
+					),
+				],
+			),
+			# The section reads the todos; its parts that read the filter say so (`/filter`, a path from the root).
+			Html.scope(
+				"todos",
+				Html.show(
+					|m| !m.todos.is_empty(),
+					Html.el(
+						"section",
+						[Html.class("main")],
+						[
+							Html.scope(
+								"todos",
+								Html.el(
+									"input",
+									[
+										Html.attr("id", "toggle-all"),
+										Html.class("toggle-all"),
+										Html.attr("type", "checkbox"),
+										Html.bool_of("checked", all_done),
+										Html.on("change", set_all),
+									],
+									[],
+								),
+							),
+							Html.el("label", [Html.attr("for", "toggle-all")], [Html.text("Mark all as complete")]),
+							Html.el("ul", [Html.class("todo-list")], [Html.scope("/filter", Html.switch(|m| m.filter, todo_list))]),
+						],
+					),
 				),
 			),
-			Html.show(
-				|m| !m.todos.is_empty(),
-				Html.el(
-					"footer",
-					[Html.class("footer")],
-					[
-						Html.el(
-							"span",
-							[Html.class("todo-count")],
-							[
-								Html.el("strong", [], [Html.text_of(|m| left(m).to_str())]),
-								Html.text_of(|m| if left(m) == 1 " item left" else " items left"),
-							],
-						),
-						Html.el(
-							"ul",
-							[Html.class("filters")],
-							[filter_link("all", "#/", "All"), filter_link("active", "#/active", "Active"), filter_link("completed", "#/completed", "Completed")],
-						),
-						Html.show(
-							|m| m.todos.any(|t| t.done),
-							Html.el("button", [Html.class("clear-completed"), Html.on_click_shape(clear_completed)], [Html.text("Clear completed")]),
-						),
-					],
+			# The section reads the todos; its parts that read the filter say so (`/filter`, a path from the root).
+			Html.scope(
+				"todos",
+				Html.show(
+					|m| !m.todos.is_empty(),
+					Html.el(
+						"footer",
+						[Html.class("footer")],
+						[
+							Html.scope(
+								"todos",
+								Html.el(
+									"span",
+									[Html.class("todo-count")],
+									[
+										Html.el("strong", [], [Html.text_of(|m| left(m).to_str())]),
+										Html.text_of(|m| if (left(m) == 1) " item left" else " items left"),
+									],
+								),
+							),
+							Html.el(
+								"ul",
+								[Html.class("filters")],
+								[filter_link("all", "#/", "All"), filter_link("active", "#/active", "Active"), filter_link("completed", "#/completed", "Completed")],
+							),
+							Html.scope(
+								"todos",
+								Html.show(
+									|m| m.todos.any(|t| t.done),
+									Html.el("button", [Html.class("clear-completed"), Html.on_click_shape(clear_completed)], [Html.text("Clear completed")]),
+								),
+							),
+						],
+					),
 				),
 			),
 		],
@@ -142,10 +167,13 @@ filter_link = |key, href, label|
 		"li",
 		[],
 		[
-			Html.el(
-				"a",
-				[Html.attr("href", href), Html.class_of(|m| if m.filter == key "selected" else ""), Html.on_click_at(filter_lens, |_| key)],
-				[Html.text(label)],
+			Html.scope(
+				"/filter",
+				Html.el(
+					"a",
+					[Html.attr("href", href), Html.class_of(|m| if (m.filter == key) "selected" else ""), Html.on_click_at(filter_lens, |_| key)],
+					[Html.text(label)],
+				),
 			),
 		],
 	)
@@ -161,14 +189,14 @@ todo_list = |filter| {
 		} else {
 			todo_item
 		}
-	Html.each(todos_lens, |t| t.id, item)
+	Html.scope("/todos", Html.each(todos_lens, |t| t.id, item))
 }
 
 item_class : Todo -> Str
-item_class = |t| Str.join_with([if t.done "completed" else "", if t.editing "editing" else ""].keep_if(|c| !c.is_empty()), " ")
+item_class = |t| Str.join_with([if (t.done) "completed" else "", if (t.editing) "editing" else ""].keep_if(|c| !c.is_empty()), " ")
 
 commit : Todo -> Todo
-commit = |t| if t.editing { ..t, title: t.draft.trim(), editing: False } else t
+commit = |t| if (t.editing) { ..t, title: t.draft.trim(), editing: False } else t
 
 edit_key : Str, Todo -> Todo
 edit_key = |key, t|
@@ -217,3 +245,6 @@ todo_item =
 			),
 		],
 	)
+
+ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops = |cx| Template.lower(view, cx)

@@ -33,6 +33,17 @@ Lift :: [].{
 	focus : Lens(s, a), View(a) -> View(s)
 	focus = |lens, child| lift(child, lens_zoom(lens))
 
+	## A label scope (docs/SHPADOINKLE_WRITES.md 3.1): `labels` (paths of the model
+	## split by a space, relative to the scope around it) name what `child` reads and
+	## writes. A host with read sets skips its holes after a write that misses them,
+	## and its handlers without `Attr.writes` write them. A promise, which the check
+	## host verifies: `child` reads and writes only under `labels`.
+	## `scope("todos", focus(todos, text_of(...)))`. A `Keyed` whose key starts with
+	## byte 1, so it costs no code of its own; a host without sets treats it as a plain
+	## scope (not as a `focus_keyed` one).
+	scope : Str, View(s) -> View(s)
+	scope = |labels, child| Keyed("\u(1)${labels}", child)
+
 	## `focus` with a parent policy (child proposes, parent decides): after
 	## every write from inside the child (a handler, a reply, a task write) the
 	## parent runs `policy` on the whole model. It can derive a summary, clamp

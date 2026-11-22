@@ -26,6 +26,7 @@ main! = |_args| {
 		Err(NoteCalls(calls, want))
 	}?
 	Browser.allocs!(page, "outer.note")?
+	Browser.labels!(page, "outer")?
 
 	page.find("#mark").click!()?
 	mark_is!(page, "*", Marked)?

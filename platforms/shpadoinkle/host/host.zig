@@ -213,7 +213,8 @@ const Web = struct {
     pub inline fn on(i: u32, hd: *const E.Compiler.Handler, k: u32) void {
         ops.op(ops.ON);
         ops.push(blk(i).base + hd.ref);
-        ops.pushName(hd.event);
+        // The event alone: write labels may follow it in the op (W2).
+        ops.pushNameBytes(hd.name);
         ops.push(handleOf(i));
         ops.push(k);
     }
@@ -435,7 +436,11 @@ const E_WROTE: u32 = 18;
 const ReplyKind = enum(u8) { http, time, bytes, str, task_fn, task };
 /// A task also has an owner (its block, or NONE once canceled: then its waits
 /// give status 2 and its writes are dropped), and `io` once it read or wrote the model.
-const Reply = struct { block: u32, f: Callable, kind: ReplyKind, owner: u32 = NONE, io: bool = false };
+/// `deps`: the write bits of the handler that started it (`E.ACT_DEPS`), for its refresh
+/// (a host with sets; nothing on the others).
+const Deps = if (SETS) u64 else void;
+const ALL_DEPS: Deps = if (SETS) std.math.maxInt(u64) else {};
+const Reply = struct { block: u32, f: Callable, kind: ReplyKind, owner: u32 = NONE, io: bool = false, deps: Deps = ALL_DEPS };
 var REPLIES: std.ArrayList(Reply) = .empty;
 var FREE_REPLIES: std.ArrayList(u32) = .empty;
 var EFFECTS = lib.wordbuf.WordBuf{};
@@ -479,7 +484,7 @@ fn eHeaders(hs: HeaderList) void {
 
 /// Keep a reply and push the head of its entry: code, reply id. Returns the id.
 fn eReply(code: u32, block: u32, f: Callable, kind: ReplyKind) u32 {
-    const r = Reply{ .block = block, .f = f, .kind = kind };
+    const r = Reply{ .block = block, .f = f, .kind = kind, .deps = if (SETS) E.ACT_DEPS else {} };
     const id: u32 = if (FREE_REPLIES.pop()) |free| blk: {
         REPLIES.items[free] = r;
         break :blk free;
@@ -767,11 +772,12 @@ export fn roc_access(mode: u32, f: Callable) callconv(.c) TaskArg {
         if (liveBlock(REPLIES.items[id].block)) |i| {
             writeFrom(i);
             var arg = TaskArg{ .model = @ptrFromInt(E.MODEL), .env = envArg() };
-            applyReply(f, &arg);
+            applyReply(f, &arg, REPLIES.items[id].deps);
             epush(E_WROTE);
         } else abi.decrefErasedCallable(f, ROC_HOST);
     } else if (mode == 1) {
-        _ = eReply(E_DEFER, REPLIES.items[id].block, f, .task);
+        const d = eReply(E_DEFER, REPLIES.items[id].block, f, .task);
+        REPLIES.items[d].deps = REPLIES.items[id].deps;
         epush(id);
     } else abi.decrefErasedCallable(f, ROC_HOST);
     // The env of the block now (the write may have moved or freed it).
@@ -887,7 +893,7 @@ export fn task_saved() usize {
 export fn finish_task(id: u32) u32 {
     const r = takeReply(id, .task) orelse return 0;
     var arg = TaskArg{ .model = @ptrFromInt(E.MODEL), .env = envArg() };
-    applyReply(r.f, &arg);
+    applyReply(r.f, &arg, r.deps);
     return 1;
 }
 
@@ -904,7 +910,7 @@ export fn effects_clear() void {
 
 /// Take reply `id`. Returns its function, with the env and origin of its block
 /// set for the write, or null when the block is gone: then the reply is dropped.
-fn takeReply(id: u32, kind: ReplyKind) ?struct { f: Callable } {
+fn takeReply(id: u32, kind: ReplyKind) ?struct { f: Callable, deps: Deps } {
     if (id >= REPLIES.items.len) trap();
     const r = REPLIES.items[id];
     if (r.f == null or r.kind != kind) trap();
@@ -918,7 +924,7 @@ fn takeReply(id: u32, kind: ReplyKind) ?struct { f: Callable } {
     writeFrom(i);
     // A reply that a reply starts tells the event of the first handler.
     if (DEBUG) E.DBG_EVENT = REPLY_EVENT.items[id];
-    return .{ .f = r.f };
+    return .{ .f = r.f, .deps = r.deps };
 }
 
 /// A List(U8) over the js_alloc block at `ptr`, which it takes.
@@ -974,7 +980,7 @@ export fn reply_http(id: u32, status: u32, hp: usize, hl: usize, bp: usize, bl: 
     arg.status = @truncate(status);
     arg.headers = headerList(hp, hl);
     arg.body = body;
-    applyReply(r.f, &arg);
+    applyReply(r.f, &arg, r.deps);
     return 1;
 }
 
@@ -983,7 +989,7 @@ export fn reply_time(id: u32, now: f64) u32 {
     const r = takeReply(id, .time) orelse return 0;
     var arg = replyArg();
     arg.time = @intFromFloat(now);
-    applyReply(r.f, &arg);
+    applyReply(r.f, &arg, r.deps);
     return 1;
 }
 
@@ -996,7 +1002,7 @@ export fn reply_bytes(id: u32, ptr: usize, len: usize) u32 {
     };
     var arg = replyArg();
     arg.body = bytes;
-    applyReply(r.f, &arg);
+    applyReply(r.f, &arg, r.deps);
     return 1;
 }
 
@@ -1009,7 +1015,7 @@ export fn reply_str(id: u32, ptr: usize, len: usize) u32 {
     };
     var arg = replyArg();
     arg.value = v;
-    applyReply(r.f, &arg);
+    applyReply(r.f, &arg, r.deps);
     return 1;
 }
 
@@ -1021,14 +1027,19 @@ fn replyArg() ReplyArg {
 }
 
 /// Call a reply with its argument (the model and payload), free it, and refresh.
-fn applyReply(f: Callable, arg: *anyopaque) void {
+/// `deps`: the write bits the reply keeps from its handler; a reply it starts keeps them too.
+fn applyReply(f: Callable, arg: *anyopaque, deps: Deps) void {
     // The argument holds the model without an extra reference: keep one for the gates.
     keepBefore(true);
     if (DEBUG) updateStart();
     const bytes0 = lib.alloc.ROC_BYTES;
+    const outer = if (SETS) E.ACT_DEPS else {};
+    if (SETS) E.ACT_DEPS = deps;
     callErased(f, &E.MODEL, arg);
+    if (SETS) E.ACT_DEPS = outer;
     STAT_WRITE = lib.alloc.ROC_BYTES - bytes0;
     abi.decrefErasedCallable(f, ROC_HOST);
+    if (SETS) E.DEPS = deps;
     refreshAll(.full);
 }
 
@@ -1442,7 +1453,14 @@ comptime {
         @export(&statProbes, .{ .name = "stat_probes" });
         @export(&statAllocs, .{ .name = "stat_allocs" });
         @export(&statAllocBytes, .{ .name = "stat_alloc_bytes" });
+        @export(&statAll, .{ .name = "stat_all" });
     }
+}
+
+/// The "all" report, field `k` of `E.allReport` (0 holes, 1 holes that read all,
+/// 2 handlers, 3 handlers that write all; docs/SHPADOINKLE_WRITES.md 3.2).
+fn statAll(k: u32) callconv(.c) u32 {
+    return E.allReport()[k & 3];
 }
 
 /// Roc allocation calls of the last update (check host; docs/SHPC_DESIGN.md 12.3).

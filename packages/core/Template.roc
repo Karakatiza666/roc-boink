@@ -350,3 +350,14 @@ expect {
 	view = View.el("p", [], [View.task("sock", |_| Ok({})), View.task_of(|m| m.q, |_, _| Ok({})), View.text("x")])
 	codes(view) == [(1, 3, "p", ""), (8, 0, "task", "sock "), (6, 0, "", ""), (2, 0, "x", "")]
 }
+
+# A label scope (W2) is a `Keyed` whose key is byte 1 then the labels: op 7, `n` 0. A
+# handler's write labels follow its event after a space (`Attr.writes`); its mode stays.
+expect {
+	on : Str -> Attr({ n : U64 })
+	on = |e| On(e, 0, Pure(|m, _, _, _| m))
+	id : Attr({ n : U64 })
+	id = Static("id", "x")
+	view = Lift.scope("todos filter", View.el("p", [on("click").writes("n"), on("input").quiet().writes("a b"), id.writes("n")], []))
+	codes(view) == [(7, 0, "\u(1)todos filter", ""), (1, 0, "p", ""), (20, 0, "click n", ""), (22, 0, "input a b", ""), (10, 0, "id", "x")]
+}

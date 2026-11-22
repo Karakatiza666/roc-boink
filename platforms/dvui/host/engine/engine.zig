@@ -165,7 +165,7 @@ pub fn Engine(comptime Sink: type) type {
                 }
             }
             pub fn on(i: u32, hd: *const Core.Compiler.Handler, k: u32) void {
-                SINK.on(blk(i).base + hd.ref, hd.event.asSlice(), handleOf(i), k);
+                SINK.on(blk(i).base + hd.ref, hd.name, handleOf(i), k);
             }
             pub fn sub(i: u32, sb: *const Core.Compiler.Sub, k: u32) void {
                 SINK.sub(blk(i).base + sb.ref, handleOf(i), k, sb.kind.asSlice(), sb.arg.asSlice());
@@ -241,7 +241,7 @@ pub fn Engine(comptime Sink: type) type {
         fn runAct(bh: u32, n: u32, ev_bytes: []const u8, sub: bool) bool {
             const i = liveBlock(bh) orelse return false;
             const before = ACT;
-            ACT = .{ .block = bh, .sub = sub, .index = n, .event = strOf(if (sub) Core.tmpl(blk(i).tmpl).subs[n].arg else Core.tmpl(blk(i).tmpl).handlers[n].event) };
+            ACT = .{ .block = bh, .sub = sub, .index = n, .event = if (sub) strOf(Core.tmpl(blk(i).tmpl).subs[n].arg) else Core.tmpl(blk(i).tmpl).handlers[n].name };
             defer ACT = before;
             const t = Core.tmpl(blk(i).tmpl);
             if (n >= (if (sub) t.subs.len else t.handlers.len)) trap("engine: no such handler");

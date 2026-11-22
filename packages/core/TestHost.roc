@@ -186,13 +186,18 @@ mount_attr = |a, model, env, st| {
 			} else {
 				(LDyn(n, f, Out.str(f, model, env)), hole)
 			}
-		On(e, m, Pure(k)) => (LOn(e, { up: m.bitwise_and(1) != 0, write: write_of(m) }, k), st)
-		On(e, _, With(k)) => (LOnWith(e, k), st)
+		# The event alone: write labels may follow it after a space (`Attr.writes`).
+		On(e, m, Pure(k)) => (LOn(event_of(e), { up: m.bitwise_and(1) != 0, write: write_of(m) }, k), st)
+		On(e, _, With(k)) => (LOnWith(event_of(e), k), st)
 		RemoveIf(e, _) | OnList(e, _) | Select(e) => (LNoop(e), st)
 	}
 }
 
 # The write kind of handler mode `m` (`Attr.On`).
+# The event of a handler: the text before its write labels (`Attr.writes`).
+event_of : Str -> Str
+event_of = |e| e.split_on(" ").first() ?? e
+
 write_of : U8 -> Write
 write_of = |m| if (m.bitwise_and(2) != 0) Quiet else if (m.bitwise_and(4) != 0) Shape else Full
 
@@ -243,6 +248,8 @@ mount = |node, model, env, path, st|
 			(lc, st1) = mount(tmpl, model, env, path, { ..st, evals: st.evals + 1 })
 			(LSwitch(k, branch, [(key, tmpl)], key, lc), st1)
 		}
+		# A label scope (`Lift.scope`, key from byte 1) is a plain scope: its child alone.
+		Keyed(key, c) if key.starts_with("\u(1)") => mount(c, model, env, path, st)
 		Keyed(key, c) => {
 			(lc, st1) = mount(c, model, env, path.append(Key(key)), st)
 			(LKeyed(key, lc), st1)

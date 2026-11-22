@@ -88,6 +88,8 @@ pub const GATE_N: u32 = 2;
 // `each` shows, so the refresh skips the items that are not on the origin path.
 // SHAPE: the write changes no item that stays in a list, so the refresh
 // reconciles the lists and skips the kept items that are not on the origin path.
+/// `sideSets` for a handler: no each op.
+const NONE_AT: usize = std.math.maxInt(usize) - 1;
 pub const MODE_UP: u8 = 1;
 pub const MODE_QUIET: u8 = 2;
 pub const MODE_SHAPE: u8 = 4;
@@ -108,6 +110,19 @@ pub const ALL: u64 = 0xFFFF_FFFF_FFFF_FFFF;
 /// Op KEYED with this `n`: a label table (`a`: the names of the mask bits of the ops
 /// under it). One child; no node and no slot.
 pub const LABEL_TABLE: u32 = 2;
+
+/// Op KEYED with this `n`: a label scope (`a`: its labels, split by a space). The same as
+/// op KEYED with `n` 0 whose `a` starts with byte LABEL_MARK (`Lift.scope`, so a view
+/// needs no code of its own for it). One child; no node and no slot; the sets under it
+/// are relative to its labels.
+pub const LABEL_SCOPE: u32 = 1;
+pub const LABEL_MARK: u8 = 1;
+
+/// The event of a handler op's `a`: the text before the first space (its write labels follow).
+pub fn eventOf(a: []const u8) []const u8 {
+    for (a, 0..) |ch, at| if (ch == ' ') return a[0..at];
+    return a;
+}
 
 /// Token `k` of `b` (split by a space), or "". A plain loop: `std.mem.splitScalar`
 /// costs 1.1 KB of wasm.
@@ -134,6 +149,17 @@ pub fn overlaps(x: []const u8, y: []const u8) bool {
     const short = if (x.len <= y.len) x else y;
     const long = if (x.len <= y.len) y else x;
     return sameUpTo(long, short) and (long.len == short.len or long[short.len] == '.');
+}
+
+/// Path `name` is one of the labels of `scope` or a path under one (at a dot): under that
+/// scope it names that label, not a path joined to it (`scope("todos filter", scope("todos", ...))`).
+fn inScope(scope: []const u8, name: []const u8) bool {
+    var k: usize = 0;
+    while (true) : (k += 1) {
+        const t = tokenOf(scope, k);
+        if (t.len == 0) return false;
+        if (sameUpTo(name, t) and (name.len == t.len or name[t.len] == '.')) return true;
+    }
 }
 
 /// Field `k` of the sets in `b`, or ALL.
@@ -228,7 +254,12 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// `mode`: MODE_UP when one of them writes the list around its item, MODE_QUIET
         /// (MODE_SHAPE) when all of them are quiet (shape) and have the same origin.
         /// `deps`: the set of paths they write (`writeMask` gives its read bits; ALL: unknown).
-        pub const Handler = struct { ref: u32, event: *const S, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {} };
+        /// `name`: the event, without the write labels that follow it after a space
+        /// (`"input draft"`, docs/SHPADOINKLE_WRITES.md 3.1); `event` is the op's whole text.
+        /// `reply`: the write set of its replies and task writes: the labels of the label
+        /// scope around it (its zoom, docs/SHPADOINKLE_WRITES.md 3.5), or all. Not `deps`: a
+        /// template's write set covers the handler's own statements only.
+        pub const Handler = struct { ref: u32, event: *const S, name: []const u8, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {}, reply: Deps = if (use_sets) ALL else {} };
         /// A dynamic child at an anchor (a comment, or an anchor node). `child` is the template index
         /// of the item, part or keyed scope. `text` is the flag of a show, the key
         /// of a switch, or the selected key of an each with a selection. Fields a
@@ -345,8 +376,16 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         empty: if (html) void else *const S,
         /// The label table around the current op: names split by a space ("": none).
         table: []const u8 = "",
-        /// Under a label scope: every set is all (W1 does not join scopes).
+        /// The labels of the label scope around the current op, full paths split by a
+        /// space ("": none). An empty token names them; a name joins to each of them.
+        scope: []const u8 = "",
+        /// Under an op KEYED of a kind the host does not know: every set is all.
         opaque_: bool = false,
+        /// Under a pair scope (`rows|sel`): its two sides, joined to the scopes around it.
+        /// The `each` op at `pair_at` reads its keys from the first and its selection
+        /// from the second; a select handler writes the second, an `on_list` the first.
+        pair: [2][]const u8 = .{ "", "" },
+        pair_at: usize = std.math.maxInt(usize),
 
         const Self = @This();
 
@@ -390,11 +429,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         }
 
         /// The read bits that write set `w` wakes: those of the kept read paths that a
-        /// path of `w` overlaps (read paths compiled after the handler too). ALL for a
-        /// write of all; the shared last bit when read paths went past the table.
+        /// path of `w` overlaps (read paths compiled after the handler too), and the last
+        /// bit, which a hole with no labels (ALL) has: it may read what `w` wrote, also
+        /// when no labelled hole reads it. ALL for a write of all; 0 for a write of nothing.
         pub fn writeMask(w: u64) u64 {
             if (w & OVERFLOW != 0) return ALL;
-            var m: u64 = if (NREAD > MAXP) OVERFLOW else 0;
+            if (w == 0) return 0;
+            var m: u64 = OVERFLOW;
             for (PATH[0..NPATHS], BIT[0..NPATHS]) |r, bt| {
                 if (bt == NO_BIT) continue;
                 var x = w;
@@ -412,6 +453,18 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             NREAD = 0;
         }
 
+        /// Token `k` of `b` read in side `k` of the pair scope when op `at` is the each
+        /// right under it (or `at` is NONE_AT and a pair is open: side `k` of the handler's
+        /// kind); else as `sets`.
+        fn sideSets(c: *Self, b: []const u8, k: usize, at: usize, read: bool) Deps {
+            if (!use_sets) return {};
+            if ((at != c.pair_at and at != NONE_AT) or c.pair[k].len == 0) return c.sets(b, k, read);
+            const outer = c.scope;
+            defer c.scope = outer;
+            c.scope = c.pair[k];
+            return c.setOf(tokenOf(b, if (at == NONE_AT) 0 else k), ALL, read);
+        }
+
         /// The set of token `k` of `b`: read bits (`read`), or a write set.
         fn sets(c: *Self, b: []const u8, k: usize, read: bool) Deps {
             if (!use_sets) return {};
@@ -419,22 +472,96 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         }
 
         /// The set of token `t`, or with `t` "" of `mask` (a subscription's): a mask is
-        /// over the label table, each bit the name at its place; a name is a path.
+        /// over the label table, each bit the name at its place; a name is a path; each
+        /// relative to the label scope. An empty token is the scope's labels, or all.
         noinline fn setOf(c: *Self, t: []const u8, mask_in: u64, read: bool) u64 {
             if (c.opaque_) return ALL;
-            var mask = mask_in;
-            if (t.len > 0) {
-                if (t[0] < '0' or t[0] > '9') return pathSet(c.gpa, t, read);
-                mask = depsOf(t, 0);
-            }
-            if (mask == ALL or c.table.len == 0) return ALL;
+            if (t.len > 0 and (t[0] < '0' or t[0] > '9')) return c.underScope(t, read);
+            const mask = if (t.len > 0) depsOf(t, 0) else mask_in;
+            if (mask == ALL) return c.underScope("", read);
+            if (c.table.len == 0) return ALL;
             var m: u64 = 0;
-            while (mask != 0) : (mask &= mask - 1) {
-                const name = tokenOf(c.table, @ctz(mask));
+            var x = mask;
+            while (x != 0) : (x &= x - 1) {
+                const name = tokenOf(c.table, @ctz(x));
                 if (name.len == 0) return ALL;
-                m |= pathSet(c.gpa, name, read);
+                m |= c.underScope(name, read);
             }
             return m;
+        }
+
+        /// The write set of the labels after a handler's event: each name under the scope.
+        fn labelsSet(c: *Self, labels: []const u8) u64 {
+            var m: u64 = 0;
+            var k: usize = 0;
+            while (tokenOf(labels, k).len > 0) : (k += 1) m |= c.setOf(tokenOf(labels, k), ALL, false);
+            return m;
+        }
+
+        /// Path `name` under the label scope: each scope label joined with it at a dot
+        /// (wider than one label, never wrong). "" is the scope labels themselves, or all
+        /// outside any scope.
+        fn underScope(c: *Self, name: []const u8, read: bool) u64 {
+            // `/path`: a path from the root, whatever the scope (`/` alone: all).
+            if (name.len > 0 and name[0] == '/') return if (name.len == 1) ALL else pathSet(c.gpa, name[1..], read);
+            if (c.scope.len == 0) return if (name.len == 0) ALL else pathSet(c.gpa, name, read);
+            if (name.len > 0 and inScope(c.scope, name)) return pathSet(c.gpa, name, read);
+            var buf: [256]u8 = undefined;
+            var m: u64 = 0;
+            var k: usize = 0;
+            while (true) : (k += 1) {
+                const l = tokenOf(c.scope, k);
+                if (l.len == 0) break;
+                if (name.len == 0) {
+                    m |= pathSet(c.gpa, l, read);
+                } else {
+                    if (l.len + 1 + name.len > buf.len) return ALL;
+                    @memcpy(buf[0..l.len], l);
+                    buf[l.len] = '.';
+                    @memcpy(buf[l.len + 1 ..][0..name.len], name);
+                    m |= pathSet(c.gpa, buf[0 .. l.len + 1 + name.len], read);
+                }
+            }
+            return m;
+        }
+
+        /// The labels of a scope in scope `outer`: each label of `inner` (split by a
+        /// space) that names an outer label (`inScope`) as it is, each other one joined to
+        /// each outer label. The caller frees it when it is not `inner`.
+        fn joinScope(c: *Self, outer: []const u8, inner: []const u8) []const u8 {
+            if (outer.len == 0 and std.mem.indexOfScalar(u8, inner, '/') == null) return inner;
+            var out: std.ArrayList(u8) = .empty;
+            var j: usize = 0;
+            while (tokenOf(inner, j).len > 0) : (j += 1) {
+                const l = tokenOf(inner, j);
+                // `/path` is a path from the root; `/` alone is the root: no scope (all).
+                if (l[0] == '/') {
+                    if (l.len == 1) {
+                        out.deinit(c.gpa);
+                        return "";
+                    }
+                    if (out.items.len > 0) out.append(c.gpa, ' ') catch @trap();
+                    out.appendSlice(c.gpa, l[1..]) catch @trap();
+                    continue;
+                }
+                if (outer.len == 0) {
+                    if (out.items.len > 0) out.append(c.gpa, ' ') catch @trap();
+                    out.appendSlice(c.gpa, l) catch @trap();
+                    continue;
+                }
+                var k: usize = 0;
+                while (tokenOf(outer, k).len > 0) : (k += 1) {
+                    if (out.items.len > 0) out.append(c.gpa, ' ') catch @trap();
+                    if (inScope(outer, l)) {
+                        out.appendSlice(c.gpa, l) catch @trap();
+                        break;
+                    }
+                    out.appendSlice(c.gpa, tokenOf(outer, k)) catch @trap();
+                    out.append(c.gpa, '.') catch @trap();
+                    out.appendSlice(c.gpa, l) catch @trap();
+                }
+            }
+            return out.toOwnedSlice(c.gpa) catch @trap();
         }
 
         /// Compile the one root node of `ops`. Child templates are added first.
@@ -582,22 +709,56 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             const i = p.*;
             const o = &c.ops[i];
             p.* += 1;
+            // A gate around the each of a pair scope: the pair goes to the each.
+            if (use_sets and c.pair_at == i and o.code == EACH_SEL and o.n >= GATE_N) c.pair_at = p.*;
             // Without the gate engine a gate is transparent: its child takes its place.
             if (!use_gates and o.code == EACH_SEL and o.n >= GATE_N) return c.node(b, w, p);
-            // Op KEYED with `n` not 0 is no `focus_keyed` scope and makes no slot: a label
-            // table (its child compiles with the names of its masks), or a label scope
-            // (`n` 1, step W2: the sets under it are relative to its labels, which this
-            // host does not join yet, so they are all), or a kind it does not know (the same).
-            if (o.code == KEYED and o.n != 0) {
-                const saved = .{ c.table, c.opaque_ };
+            // Op KEYED with `n` not 0, or `n` 0 with the label mark, is no `focus_keyed` scope
+            // and makes no slot: a label table (its child compiles with the names of its
+            // masks), a label scope (`n` 1 or the mark: the sets under it are relative to its
+            // labels, a pair with `|`), or a kind it does not know (its sets are all).
+            const ka = if (o.code == KEYED) c.str(i, "a") else "";
+            const marked = o.code == KEYED and o.n == 0 and ka.len > 0 and ka[0] == LABEL_MARK;
+            if (o.code == KEYED and (o.n != 0 or marked)) {
+                // Without sets a label scope is only its child: nothing to keep.
+                if (!use_sets and (o.n == LABEL_SCOPE or marked or o.n == LABEL_TABLE)) return c.node(b, w, p);
+                const saved = .{ c.table, c.opaque_, c.scope, c.pair, c.pair_at };
+                var owned: [3]?[]const u8 = .{ null, null, null };
                 if (o.n == LABEL_TABLE) {
-                    c.table = c.str(i, "a");
+                    c.table = ka;
+                } else if (o.n == LABEL_SCOPE or marked) {
+                    const labels = if (marked) ka[1..] else ka;
+                    c.pair = .{ "", "" };
+                    c.pair_at = std.math.maxInt(usize);
+                    if (use_sets and labels.len > 0) {
+                        if (std.mem.indexOfScalar(u8, labels, '|')) |bar| {
+                            // A pair: each side joined to the scope around it; the scope is both.
+                            const sides = [2][]const u8{ labels[0..bar], labels[bar + 1 ..] };
+                            for (sides, 0..) |side, k| {
+                                const j = c.joinScope(c.scope, side);
+                                if (j.ptr != side.ptr) owned[k] = j;
+                                c.pair[k] = j;
+                            }
+                            const both = std.mem.concat(c.gpa, u8, &.{ c.pair[0], " ", c.pair[1] }) catch @trap();
+                            owned[2] = both;
+                            c.scope = both;
+                            c.pair_at = p.*;
+                        } else {
+                            const j = c.joinScope(c.scope, labels);
+                            if (j.ptr != labels.ptr) owned[0] = j;
+                            c.scope = j;
+                        }
+                    }
                 } else {
                     c.opaque_ = true;
                 }
                 defer {
                     c.table = saved[0];
                     c.opaque_ = saved[1];
+                    c.scope = saved[2];
+                    c.pair = saved[3];
+                    c.pair_at = saved[4];
+                    for (owned) |j| if (j) |x| c.gpa.free(x);
                 }
                 return c.node(b, w, p);
             }
@@ -663,7 +824,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         KEYED => SLOT_KEYED,
                         else => SLOT_SWITCH,
                     };
+                    // An each other than the one of the pair scope: its items are outside the pair.
+                    const pair = c.pair;
+                    if (use_sets and i != c.pair_at and o.code != SWITCH and o.code != SHOW) c.pair = .{ "", "" };
                     const child = if (o.code == SWITCH) 0 else try c.template(p);
+                    if (use_sets) c.pair = pair;
                     // The sets: an each has its keys first, then its watched hole; a show or switch its hole.
                     const ob = c.str(i, "b");
                     const is_each = o.code == EACH or o.code == EACH_SEL;
@@ -677,8 +842,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .branch = o.branch,
                         .diff = o.branch,
                         .once = o.code == SWITCH and o.n == 1,
-                        .deps = c.sets(ob, if (is_each) 1 else 0, true),
-                        .keys_deps = if (is_each) c.sets(ob, 0, true) else all_deps,
+                        .deps = if (is_each) c.sideSets(ob, 1, i, true) else c.sets(ob, 0, true),
+                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else all_deps,
                     });
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
@@ -763,18 +928,27 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 // Handlers of one event are one handler, at the place of its first one.
                 for (attrs.start..attrs.end) |k| {
                     if (!isAct(c.ops[k].code)) continue;
-                    const event = c.str(k, "a");
+                    const event = eventOf(c.str(k, "a"));
                     const seen = for (attrs.start..k) |j| {
-                        if (isAct(c.ops[j].code) and std.mem.eql(u8, c.str(j, "a"), event)) break true;
+                        if (isAct(c.ops[j].code) and std.mem.eql(u8, eventOf(c.str(j, "a")), event)) break true;
                     } else false;
                     if (seen) continue;
-                    var h = Handler{ .ref = r, .event = &c.ops[k].a, .off = @intCast(b.acts.items.len), .len = 0, .mode = 0 };
+                    var h = Handler{ .ref = r, .event = &c.ops[k].a, .name = event, .off = @intCast(b.acts.items.len), .len = 0, .mode = 0 };
+                    if (use_sets and c.scope.len > 0 and !c.opaque_) h.reply = c.underScope("", false);
                     var all: u8 = MODE_UP | MODE_QUIET | MODE_SHAPE;
                     for (k..attrs.end) |j| {
-                        if (!isAct(c.ops[j].code) or !std.mem.eql(u8, c.str(j, "a"), event)) continue;
+                        const ja = c.str(j, "a");
+                        if (!isAct(c.ops[j].code) or !std.mem.eql(u8, eventOf(ja), event)) continue;
                         try b.acts.append(gpa, c.ops[j].act);
                         h.len += 1;
-                        if (use_sets) h.deps |= c.sets(c.str(j, "b"), 0, false);
+                        // Its write labels: the names after the event (`.writes(...)`), else the `b` of the op.
+                        // Under a pair, a select (mode 3) writes the selection, an `on_list` (mode 1) the list.
+                        const side: usize = switch (c.ops[j].code) {
+                            ON + 3 => 1,
+                            ON + 1 => 0,
+                            else => 2,
+                        };
+                        if (use_sets) h.deps |= if (ja.len > event.len) c.labelsSet(ja[event.len + 1 ..]) else if (side < 2 and c.pair[side].len > 0) c.sideSets(c.str(j, "b"), side, NONE_AT, false) else c.sets(c.str(j, "b"), 0, false);
                         const m = modeOf(c.ops[j].code);
                         h.mode |= m & MODE_UP;
                         all &= m;

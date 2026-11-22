@@ -38,6 +38,7 @@ main! = |_args| {
 	expect_eq!(page, "app.stats.calls", select_calls, SelectCalls)?
 	expect_eq!(page, "app.stats.ops", "2", SelectOps)?
 	Browser.allocs!(page, "jsbench.select")?
+	Browser.labels!(page, "jsbench")?
 
 	# Update every 10th row: rows 1 and 11 change, row 2 does not.
 	page.find("#update").click!()?

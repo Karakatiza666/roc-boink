@@ -90,6 +90,14 @@ TodoPage :: [].{
 	toggle : U64 -> Str
 	toggle = |n| "${row(n)} .toggle"
 
+	## The "all" report (docs/SHPADOINKLE_WRITES.md 3.2): prints how many holes read
+	## all and how many handlers write all, over the templates the check host has
+	## mounted, so the user sees where a label scope would pay. Without sets all are all.
+	labels! = |page, name| {
+		got = page.evaluate!("(s => s(1) + ' of ' + s(0) + ' holes read all, ' + s(3) + ' of ' + s(2) + ' handlers write all')(app.exports.stat_all)")?
+		Stdout.line!("labels ${name}: ${got}")
+	}
+
 	## The allocation gate (docs/SHPC_DESIGN.md 12.3), as `Browser.allocs!` in
 	## tests/e2e/Browser.roc: the Roc allocation calls and bytes of the last update
 	## must not be over the limit of `<JOY_OPT>/<scenario>` in tests/e2e/alloc_limits.txt.

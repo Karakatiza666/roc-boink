@@ -54,6 +54,20 @@ Attr(s) := [
 	## `Html.on_click_shape(f)` is `Html.on_click(f).keeps_items()`.
 	keeps_items : Attr(s) -> Attr(s)
 	keeps_items = |a| with_mode(a, 4)
+
+	## The places a handler writes, as labels (docs/SHPADOINKLE_WRITES.md 3.1):
+	## paths of the model split by a space, relative to the `Lift.scope` around it.
+	## `on_keydown(add).writes("draft todos")`. A host with read sets then skips the
+	## holes whose labels these miss; without labels a handler writes its scope, or
+	## all at the root. A promise: the check host reports a hole that a write
+	## changed but its labels missed. The labels follow the event after a space;
+	## the host splits them off. On an attribute that is not a handler it does nothing.
+	writes : Attr(s), Str -> Attr(s)
+	writes = |a, labels|
+		match a {
+			On(e, m, f) => On("${e} ${labels}", m, f)
+			_ => a
+		}
 }
 
 # Set a mode bit of a handler. The op code is 20 + the mode, so codes stay in 20 to 27.

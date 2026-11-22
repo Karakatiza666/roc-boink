@@ -240,6 +240,12 @@ Html :: [].{
 	focus : Lens(s, a), View(a) -> View(s)
 	focus = |lens, child| Lift.focus(lens, child)
 
+	## A label scope: `labels` (paths of the model, relative to the scope around it)
+	## name what `child` reads and writes, so a host with read sets skips its holes
+	## after writes elsewhere (docs/SHPADOINKLE_WRITES.md 3.1). `Lift.scope`.
+	scope : Str, View(s) -> View(s)
+	scope = |labels, child| Lift.scope(labels, child)
+
 	## A `focus` that states it is disjoint from sibling scopes with a different
 	## key. Deprecated: `focus_eq` (gates flavor) skips an unchanged part with
 	## no promise to keep; a wrong key here leaves the view stale in release
@@ -640,4 +646,22 @@ expect {
 	hs = ["10 30", "40 30", "70 30", "130 30", "250 30"].map(|ev| TestHost.fire_on(h0, "#box", 0, "scroll", ev))
 	pinned = TestHost.fire_on(TestHost.fire_on(hs.first() ?? h0, "#r3", 0, "focusin", ""), "#box", 0, "scroll", "530 30")
 	hs.all(|h| win_parity(h, 6) and h.lawful()) and win_parity(pinned, 6) and pinned.lawful()
+}
+
+# A label scope is a plain scope for a host without sets: scopes `settings` and
+# `settings.theme` side by side both refresh after a write in one of them (W2 gate),
+# and a handler with write labels fires on its event alone.
+expect {
+	view : View({ theme : Str, size : U64 })
+	view = Html.el(
+		"div",
+		[],
+		[
+			Html.scope("settings", Html.el("button", [Html.attr("id", "b"), Html.on_click(|m| { ..m, theme: "dark", size: m.size + 1 }).writes("theme size")], [Html.text_of(|m| m.size.to_str())])),
+			Html.scope("settings.theme", Html.el("p", [], [Html.text_of(|m| m.theme)])),
+		],
+	)
+	h0 = TestHost.start(view, { theme: "light", size: 1 })
+	h1 = TestHost.fire_on(h0, "#b", 0, "click", "")
+	h1.html() == "<div><button id=\"b\">2</button><p>dark</p></div>" and h1.lawful()
 }

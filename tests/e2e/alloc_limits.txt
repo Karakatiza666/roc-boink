@@ -7,6 +7,9 @@
 # ALLOC_RECORD=1 prints the lines of a run instead ("alloc-limit ...").
 # Change a limit only in a commit that says why (a compiler nightly, a design step).
 # Recorded 2026-11-22, roc nightly 2026-11-15.
+# W2 (2026-11-22): stress.inc 110 26312 -> 132 29568 (speed, size). The inc changes the
+# key of the row switch, so the step compiles the "odd" branch for the first time, and the
+# branch of examples/stress.roc now has 11 label scopes (Html.scope) to build and lower.
 
 speed/todomvc.add 5 224
 speed/todomvc.toggle 7 328
@@ -15,7 +18,7 @@ speed/jsbench.swap 2 12056
 speed/jsbench.append 5003 278132
 speed/outer.note 11 166074
 speed/stress.add 53 3264
-speed/stress.inc 110 26312
+speed/stress.inc 132 29568
 
 size/todomvc.add 5 224
 size/todomvc.toggle 7 328
@@ -24,7 +27,7 @@ size/jsbench.swap 2 12056
 size/jsbench.append 5003 278132
 size/outer.note 11 166074
 size/stress.add 53 3264
-size/stress.inc 110 26312
+size/stress.inc 132 29568
 
 shpc-speed/todomvc.add 8 320
 shpc-speed/todomvc.toggle 10 424

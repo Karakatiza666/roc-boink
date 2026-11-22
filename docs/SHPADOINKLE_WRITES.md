@@ -1,6 +1,6 @@
 # Shpadoinkle, next phase: a write says what it touched
 
-Status: design, 2026-11-22, revised after an independent review against roc-signals (section 11). Nothing here is built or measured. Base: shpc M4, the limits E1 to E11, and the reading of roc-signals at `e23f5c6`. Every step has a probe or a measurement as its first gate, as shpc M0 had.
+Status: design, 2026-11-22, revised after an independent review against roc-signals (section 11). W0 to W2 are built and measured (section 7); the rest is design. Base: shpc M4, the limits E1 to E11, and the reading of roc-signals at `e23f5c6`. Every step has a probe or a measurement as its first gate, as shpc M0 had.
 
 | Short name | Document |
 |---|---|
@@ -12,13 +12,13 @@ Evidence labels: **[source]** read in the named code or doc, **[inferred]** reas
 
 ## Work queue
 
-This is the one queue of next work for the shared engine, `Lift`, `Html`, shpc and the hosts. Take the items in this order; each names its design and its gate. Nothing is started. The perf pass (`docs/gpu/PERF-PASS.md`) keeps only its desktop rows D3 to D6; they are not in this queue.
+This is the one queue of next work for the shared engine, `Lift`, `Html`, shpc and the hosts. Take the items in this order; each names its design and its gate. Items 1 and 2 and steps W1 and W2 are done (2026-11-22); the rest is not started. The perf pass (`docs/gpu/PERF-PASS.md`) keeps only its desktop rows D3 to D6; they are not in this queue.
 
 | # | Item | Design | Gate | Needs |
 |---|---|---|---|---|
 | 1 | W0: the probe by hand, and the size of a `Str` field in `Attr.On`. Done 2026-11-22: hole calls -23 % (TodoMVC) and -39 % (stress), the field +1,872 bytes, so labels go ahead and travel in the event name (section 7, `experiments/w0-labels/`) | Section 7 | Hole calls fall by 10 % or more | - |
 | 2 | Allocation counters in the check host, and a committed limit for each scenario with a hole count gate. Done 2026-11-22: `stat_allocs`, `stat_alloc_bytes`, `tests/e2e/alloc_limits.txt` (shpc doc 12.3) | shpc doc 12.3 | The limits of the state before W1 are committed and pass | - |
-| 3 | W1 to W6: labels, scopes, shpc paths, `=` marks, edit reports, sets as the default. W1 done 2026-11-22 (its size gate missed and accepted, section 7) | Section 7 | The row of each step, plus the allocation limits of item 2 | 1, 2 |
+| 3 | W1 to W6: labels, scopes, shpc paths, `=` marks, edit reports, sets as the default. W1 done 2026-11-22 (its size gate missed and accepted, section 7). W2 done 2026-11-22 with `Html.scope` in place of `Lens.named` (the user's choice after a size probe; section 7) | Section 7 | The row of each step, plus the allocation limits of item 2 | 1, 2 |
 | 4 | D1 to D4: dev mode (`shpc dev`): reload after a build for L3 and templates on every host, markup without a build for templates, then the probe for a kept model | shpc doc 12.1 | Its rows there | W1 (the label table is spec data). D1 alone needs nothing and may come earlier |
 | 5 | L1 to L3: the grammar and the language server (`shpc lsp`) | shpc doc 12.2 | Its rows there | W3 (`shpc explain` as data) for hover; L1 and L2 need nothing |
 
@@ -42,7 +42,7 @@ So the phase is one idea: **the read and write sets of M4 become the main way th
 |---|---|
 | The core idea stays out of the way | No new state kind, no handler type change, no context types, no change to the user's model type |
 | Nothing breaks before the cleanup | Until step W6, an app that uses none of this builds and runs as now. W6 removes forms, with aliases for one release |
-| Fewer concepts than now, and far fewer than roc-signals | L3 gains two functions (`Lens.named`, `on_edit`), `.quiet()` becomes `.writes(...)`, and `Html` loses the 6 forms of section 5 |
+| Fewer concepts than now, and far fewer than roc-signals | L3 gains `Html.scope`, `.writes(...)` and `on_edit` (`Lens.named` was the plan; W2 replaced it, 3.2), `.quiet()` becomes `.writes(...)`, and `Html` loses the 6 forms of section 5 |
 | L3 gets a part of what shpc got in M4 | Only holes under a `focus` of a named lens can be skipped; a plain root hole (`text_of(\|m\| ...)`) stays "all". So the 25 % to 30 % of shpc doc 5.11 does not carry over to L3. W0 measures what does |
 | A promise always has a check | Templates: exact by construction, with no promise. L3: two promises (labels fit, `on_shape`), both checked by the check host (3.6), and only there: a wrong label in a release build is a stale page |
 | Size | The release hosts without sets stay as they are until the sets cost is measured: 1,458 bytes of host code (shpc doc 5.11) plus the names |
@@ -58,10 +58,10 @@ A label is a dotted path of field names: `draft`, `todos`, `settings.theme`. Two
 | Source | Label |
 |---|---|
 | L4, shpc | The path shpc already resolves (shpc doc 5.5), kept to the depth it knows: `todos.done`, not only `todos` |
-| L3, a named lens | `lens.named("todos")`. A composed lens joins the names: `settings` then `theme` is `settings.theme`. An unnamed lens under a named one keeps the outer name, because it reaches only inside that part |
-| L3, an `each` | The label of its list lens. Its items have that label; a named lens in the item view adds its name (`todos.done`). The rule that an item reads only its item stays (signals doc 4.6). The keys read the whole list, because the key function is opaque |
-| L3, an `each_sel` | The each op has the label of the list and then the label of the selection lens, the layout of M4. A select handler (op 23) writes the second; an `on_list` (op 21) writes the first |
-| L3, an unnamed lens at the root, a plain `text_of(\|m\| ...)` or `on_click(\|m\| ...)` at the root | all, as now |
+| L3, a label scope (W2) | `Html.scope("todos", view)`: the labels of all that `view` reads and writes, relative to the scope around it (`scope("settings", ... scope("theme", ...))` is `settings.theme`). Its holes, lists and the handlers without `.writes` get them. The design first put the name on the lens (`lens.named("todos")`); W0-style measurement in W2 found that a `Str` in `Lens` costs 14.9 KB in the L3 TodoMVC (23.6 KB in stress) with no lens named, so the user chose the scope |
+| L3, an `each` | The labels of the scope around it, for its keys and its items. The rule that an item reads only its item stays (signals doc 4.6). The keys read the whole list, because the key function is opaque |
+| L3, an `each_sel` | A pair scope around it: `scope("rows|sel", each_sel(...))`. Its keys read the left side, its selected-key hole the right; a select handler writes the right side, an `on_list` the left; the items read both unless a scope in them says less (W2, `examples/stress.roc`) |
+| L3, a part not in a scope, a plain `text_of(\|m\| ...)` or `on_click(\|m\| ...)` at the root | all, as now |
 | A component or a plain view placed at a path (`<Child bind:x={p}>`, `{@render Plain.view at plain}`) | the path of its place (today: all, shpc doc 5.11) |
 
 How the labels travel:
@@ -70,9 +70,9 @@ How the labels travel:
 |---|---|
 | Token | The `b` of a hole, each, switch and handler op is a list of tokens split by a space. A token that starts with a digit is a mask, a decimal number as in M4, over the label table around the op. Any other token is a name. "" is all |
 | Label table | Op 7 with `n` 2: `a` is the names of the mask bits, in bit order. It has one child and makes no node and no slot. shpc puts one around the root of every template it writes, branch templates too (one constant in the module) |
-| Label scope | Op 7 with `n` 1: `a` is the labels of the part. With a `\|`, it is a pair: the labels of the part, then those of its shared state (`cart\|session`, section 5). All that is under it is relative to it: a name, a table, an inner scope. A name joins to every label of the scope (`done` under `todos filter` is `todos.done filter.done`: wider, never wrong). Directly under a pair, `@local` and `@shared` pick a side; `@shared` with no pair around is the field `shared`, which is what `Lens.shared({})` reads there. A host without sets must test `n` and treat this scope as a plain scope: the skip rule of `focus_keyed` (`n` 0) would skip `settings.theme` next to `settings` |
+| Label scope | Op 7 with `n` 1: `a` is the labels of the part. With a `\|`, it is a pair: the labels of the part, then those of its shared state (`cart\|session`, section 5). All that is under it is relative to it: a name, a table, an inner scope. A name joins to every label of the scope (`done` under `todos filter` is `todos.done filter.done`: wider, never wrong), except a name that is one of the scope's labels or a path under one: it stays as it is (`todos` under `todos filter` is `todos`; W2, so a wide scope around a `show` can hold narrower scopes). A name that starts with `/` is a path from the root in any scope (`/filter`; `/` alone is the root, all). L3 writes it as op 7 with `n` 0 and `a` byte 1 then the labels (`Lift.scope`), which the hosts read as `n` 1. Directly under a pair, `@local` and `@shared` pick a side; `@shared` with no pair around is the field `shared`, which is what `Lens.shared({})` reads there. A host without sets must test `n` and treat this scope as a plain scope: the skip rule of `focus_keyed` (`n` 0) would skip `settings.theme` next to `settings` |
 | Other tokens | `*` in a handler: all other places. `=` in front of a list label: the stored list itself (3.3) |
-| Handler | Its write labels follow its event name after a space: `On("input draft", mode, function)`. `Template.lower` keeps the event as it is; `compile.zig` splits it at the first space, the event before it and the labels after it in place of `b` (W0: a `Str` field in `Attr.On` cost 1,872 bytes in the L3 TodoMVC). `on_at(lens, ...)` appends the lens's name. Under a label scope it is relative to the scope; no labels is the label of the scope |
+| Handler | Its write labels follow its event name after a space: `On("input draft", mode, function)`. `Template.lower` keeps the event as it is; `compile.zig` splits it at the first space, the event before it and the labels after it in place of `b` (W0: a `Str` field in `Attr.On` cost 1,872 bytes in the L3 TodoMVC). `.writes(labels)` (`Attr.writes`) appends them. Under a label scope they are relative to the scope; no labels is the labels of the scope, or all at the root. The hosts get the event alone (`Handler.name`), also TestHost. A reply or a task write that a handler starts has the labels of the scope around the handler, or all (W2, web host) |
 | Host | `hostlib/engine/compile.zig`, shared by web, desktop and dvui, resolves every token to a full path and interns the paths (built in W1: `pathSet`, `writeMask`). Each distinct read path gets a bit. A write path gets the bits of every read path it overlaps. More than 63 paths in one app: the read paths past them share the last bit, and a write of one of them is a write of all; coarser but never wrong. The refresh test of M4 (`h.deps & DEPS`) does not change |
 | Late templates | A `switch` branch compiles when its key first shows, so it can bring a new read path after a handler was compiled. A handler keeps the set of paths it writes, not a mask; `writeMask` makes the mask at each write from the read paths kept by then (W1: at most 63 short path compares for each written path, and less code than a mask kept up to date) |
 
@@ -81,7 +81,7 @@ Who writes which token:
 | Producer | Tokens | Count |
 |---|---|---|
 | shpc | Masks, and one table for each template. The ops keep their M4 form; a bit is now a path at its known depth, not a root field. More than 64 paths in one template: shpc folds the deepest into their prefixes, and `shpc explain` says so | One short number for each hole |
-| `Lift` and `Template.lower` | Names | One for each `focus` of a named lens, each `each`, and each handler with labels. Never one for a hole |
+| `Lift` and `Template.lower` | Names | One label scope (op 7, `n` 0, `a` byte 1 then the labels: `Lift.scope` costs no code of its own) for each `Html.scope`, and labels after the event of each handler with `.writes`. Never one for a hole |
 
 | Choice | Reason |
 |---|---|
@@ -99,24 +99,25 @@ Size check in W0 (done): the `Str` in `On` is moved in each `lift` instance and 
 L3:
 
 ```roc
-draft = Lens.new(|m| m.draft, |m, f| { ..m, draft: f(m.draft) }).named("draft")
-todos = Lens.new(|m| m.todos, |m, f| { ..m, todos: f(m.todos) }).named("todos")
-
 view = el("div", [], [
-	el("input", [prop_of(...), on_input_at(draft, |ev, _| ev)], []),   # writes: draft
-	focus(todos, text_of(|ts| "${left(ts)} left")),                    # reads: todos
-	el("ul", [], [each(todos, |t| t.id, todo_item)]),                  # reads: todos
+	el("input", [prop_of(...), on_input_at(draft, |ev, _| ev).writes("draft")], []),   # writes: draft
+	scope("todos", el("span", [], [text_of(|m| "${left(m)} left")])),                  # reads: todos
+	el("ul", [], [scope("todos", each(todos, |t| t.id, todo_item))]),                  # reads: todos
 ])
 ```
 
+(As built in W2: `examples/todomvc/app.roc`, `examples/stress.roc`.)
+
 | Point | Rule |
 |---|---|
-| What is new | `.named(...)` on lenses that exist. Naming is for each lens: an unnamed one behaves as now |
-| A handler with no lens | `on_keydown(\|ev, m\| add(ev, m)).writes("draft todos")`: the labels of a handler that writes two fields, or that is written without a lens. `on_at(lens, e, k)` is `on(e, ...).writes(name of lens)`. A promise, checked as a name is (3.6) |
-| Which lenses to name | The root fields that change often or are read in many places. Lenses under them inherit the name |
-| The name | The field name, by convention. A wrong or missing name is never a compile error (3.6 has the check) |
-| Typing in the field | Skips the holes under a `focus` of another named lens. The plain root holes are "all" and still run, as in today's quiet write (11 holes, signals doc 7.1). To skip them, their views go under a `focus`; a hole that reads two fields cannot |
-| The limit | A name is a string: `Lens.new(\|m\| m.todos, ...).named("draft")` compiles. Only the check host finds it |
+| What is new | `Html.scope(labels, view)` (`Lift.scope`) around a part of a view, and `.writes(labels)` on a handler (`Attr.writes`). Lenses do not change |
+| A handler with no labels | In a scope, it writes the scope's labels; at the root, all. `on_keydown(\|ev, m\| add(ev, m)).writes("draft todos")` names what it writes. A promise, checked as a scope is (3.6) |
+| What to put in a scope | A part that reads and writes one field, or a few: a list, a count, a group of controls. A node whose children read other fields cannot be in a scope with its children: a scope labels all under it (a `show` on `todos.is_empty()` whose child reads `filter`) |
+| The labels | The field names, by convention. A wrong label is never a compile error (3.6 has the check) |
+| Typing in the field | Skips the holes in scopes of other fields. The holes outside any scope are "all" and still run |
+| Other root fields | A part in a scope that also reads or writes another root field names it from the root: `scope("draft", input [..., on_keydown(add).writes("draft /todos /next_id")])`, `scope("todos", show(..., [scope("/filter", switch(...))]))` |
+| A `switch` | Its branches compile alone, when their key first shows: the scope around a switch covers its key; a branch puts its own scopes inside (`scope("/rows sel", el("li", ...))` in `examples/stress.roc`). Without them a branch reads and writes all |
+| The limit | A label is a string: `scope("draft", focus(todos, ...))` compiles. Only the check host finds it |
 
 L4: nothing. shpc writes the labels from the expressions.
 
@@ -347,6 +348,8 @@ Each step: a probe or a measurement first, a test that fails without it, and the
 W0 result (2026-11-22, `experiments/w0-labels/`, its README has the tables): the L3 TodoMVC and stress with the labels a named-lens view would give, written by hand as M4 masks, on the sets host. TodoMVC: 218 -> 167 hole calls over the 12 steps of `scripts/shpc-ops-diff.mjs` (-23 %), an add 16 -> 13. Stress: 5,706 -> 3,498 over its 363 steps (-39 %). Same DOM and counters after each step; the 15 TodoMVC tests and `stress_test.roc` pass on the check host with sets, and one wrong label fails `stress_test` with a broken promise. Left at all: the TodoMVC `switch` on the filter (its branches read the whole model) and the stress mode branch, and subscriptions. The `Str` field in `Attr.On`: +1,872 bytes (TodoMVC), +1,776 (stress), +252 (jsbench) at `--opt=size`. So L3 gets labels, and they travel in the event name (3.1).
 
 W1 result (2026-11-22): built as in 3.1, with two changes from the text above. A write keeps its path set and gets its mask at each write (Late templates). Op 7 with any `n` other than 0 is no `focus_keyed` scope: `n` 2 is the table, and a label scope (`n` 1, or a kind the host does not know) is a plain scope whose sets are all until W2 joins scope labels (the desktop's `tests/desktop/sets/labels.roc` found that every op 7 was a `focus_keyed` scope). shpc 0.9.0 puts the table (`shp_labels`, the root fields) around the root of each template, branch and task lists too; a component gets none (its sets are all). Gates: `scripts/shpc-ops-diff.sh` gives the hole calls of M4 (TodoMVC 200 -> 149, jsbench 12,027 -> 12,020, stress 6,202 -> 4,071) with the same DOM; the read paths of stress are its 8 root fields (shpc writes no names yet); the unit tests in `hostlib/engine/compile_html_test.zig` include a branch that brings a read path after the handler was compiled, overlap at a dot, a label scope, and more than 63 paths. **The size gate is missed**: +1,388 bytes (TodoMVC, jsbench) and +1,599 (stress) at `--opt=size` on release-ops, against 300. It is the host code that resolves tokens and interns paths (about 1.5 KB of wasm after shrinking it from 3.3 KB: a plain tokenizer, one function for read and write paths, the overlap work at write time, no error unions in the walk). Only the hosts with sets pay it; the release hosts without sets are unchanged. Accepted by the user on 2026-11-22: W2 and W3 need the host interning anyway (names from L3, paths at depth, components placed by a lens).
+
+W2 result (2026-11-22): built with three changes from the text above, all in L3's surface. (1) **No `Lens.named`.** A probe put a `name : Str` in `Lens` and a label scope in `focus`: +14,942 bytes in the L3 TodoMVC and +23,557 in stress at `--opt=size`, with no lens named (every lens and every closure that holds one carries the string). The user chose a scope that wraps any part of a view: `Html.scope(labels, view)` (`Lift.scope`, a `Keyed` whose key is byte 1 then the labels, so it has no code of its own), and `.writes(labels)` on a handler (`Attr.writes`, the labels after the event name). (2) **Root paths.** In a root view, relative labels cannot say "this input writes `draft`, and its Enter handler also writes `todos`" (in `scope("draft")`, `todos` means `draft.todos`). A label that starts with `/` is a path from the root, in any scope; a label that names a label of its scope (or a path under one) stays as it is. (3) **The pair of 3.1 for `each_sel`.** `scope("rows|sel", each_sel(...))`: the keys of the each read `rows`, its selection `sel`, a select handler writes `sel`, an `on_list` writes `rows`, all else reads both; an each further inside leaves the pair. A switch branch compiles alone, so the scope around a switch covers its key only: a branch says what it reads in its own scopes. Also built: `compile.zig` gives the hosts the event without its labels (`Handler.name`; web, dvui, TestHost; the desktop is told); a write wakes the holes with no labels too (`writeMask` sets their bit, a fix to W1, where a labelled write skipped them); a reply or task write has the labels of the scope around its handler, its zoom, as 3.5 says (web host, `Handler.reply`, `Reply.deps`; outside a scope, all). A first version gave it the handler's write set: the shpc stress template broke its promises on the check host, because a template's write set covers the handler's statements and not its replies; the "all" report (`stat_all`, one `labels NAME: ...` line from `add_test`, `stress_test`, `jsbench_test`, `outer_test`). Gates: the L3 TodoMVC and stress labelled with scopes (`examples/todomvc/app.roc`, `examples/stress.roc`, which now expose `ops` for the sets flavors; free in the release build) give, against the same apps on the release host, TodoMVC 218 -> 159 hole calls (W0 by hand: 167) and stress 5,706 -> 3,440 (W0 on the W1 engine: 3,486), the same DOM and counters after each step; on the check host with sets the 15 TodoMVC tests and `stress_test` pass (the add calls 12 holes there, 16 without sets); a mutant (the pick button labelled `/rows`, not `/sel`) fails `stress_test` with "broken promise: read set"; `copies_test` and the allocation limits pass unchanged; on a host without sets, scopes `settings` and `settings.theme` side by side both refresh (`packages/html/Html.roc` expect, which fails without the TestHost rule). Size at `--opt=size`, release host: +492 bytes of host code for every app (the event split; the pair and scope code is only in hosts with sets), so jsbench, with no scope, +624; the labelled TodoMVC +1,075 and stress +2,547 over the start of W2. Not built: labels for `on_at` from a lens (no name to take), and the place in the view of each "all" hole in the report (it gives counts).
 
 Allocation gate (from W1 on; `docs/SHPC_DESIGN.md` 12.3): each scenario with a hole count gate also has a committed limit of allocation calls and requested bytes for the update. A count over its limit fails the step; time is reported and does not fail it.
 

@@ -1,13 +1,14 @@
-app [Model, init!, view] {
-	pf: platform "../platforms/shpadoinkle/main.roc",
+app [Model, init!, ops, view] {
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
+	pf: platform "../platforms/shpadoinkle/main.roc",
 }
 
-import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, focus_keyed, on_click, on_click_at, on_click_await, on_click_list, on_click_remove, on_click_select, on_click_with, on_input_at, on_port, show, switch, text, text_of]
+import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, focus_keyed, on_click, on_click_at, on_click_await, on_click_list, on_click_remove, on_click_select, on_click_with, on_input_at, on_port, scope, show, switch, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
+import core.Template
 
 # A test app for the review of the block host (tests/e2e/stress_test.roc):
 # items with a selection, a `switch` as the item (its anchor is the first node
@@ -54,67 +55,81 @@ row_body =
 		],
 	)
 
-# The item is a `switch`: the item block starts with a slot anchor.
+# The item is a `switch`: the item block starts with a slot anchor. Its key and most of
+# the row read only the rows (`/rows`, a path from the root); the class of the `li`
+# reads the selection, and the pick button writes it.
 row_view : View(Html.Sel(Row))
-row_view = switch(|w| if w.item().n % 2 == 0 "even" else "odd", row_branch)
+row_view = scope("/rows", switch(|w| if (w.item().n % 2 == 0) "even" else "odd", row_branch))
+
+in_rows : View(a) -> View(a)
+in_rows = |v| scope("/rows", v)
 
 row_branch : Str -> View(Html.Sel(Row))
 row_branch = |key|
-	el(
-		"li",
-		[class_of(|w| if w.selected() "sel ${key}" else key)],
-		[
-			text_of(|w| "${w.item().id}:${w.item().n.to_str()}:${w.item().pings.to_str()}"),
-			el("button", [class("inc"), on_click(|w| w.map(|r| { ..r, n: r.n + 1 }))], [text("+")]),
-			el("button", [class("del"), on_click_remove({})], [text("x")]),
-			el("button", [class("pick"), on_click_select({})], [text("pick")]),
-			el("button", [class("open"), on_click(|w| w.map(|r| { ..r, open: !r.open }))], [text("open")]),
-			el(
-				"button",
-				[
-					class("slow"),
-					on_click_with(
-						|w, ctx| {
-							ctx.after!(30, |v| v.map(|r| { ..r, n: r.n + 100 }))
-							w
-						},
+	scope(
+		"/rows sel",
+		el(
+			"li",
+			[class_of(|w| if (w.selected()) "sel ${key}" else key)],
+			[
+				in_rows(text_of(|w| "${w.item().id}:${w.item().n.to_str()}:${w.item().pings.to_str()}")),
+				in_rows(el("button", [class("inc"), on_click(|w| w.map(|r| { ..r, n: r.n + 1 }))], [text("+")])),
+				in_rows(el("button", [class("del"), on_click_remove({})], [text("x")])),
+				scope("/sel", el("button", [class("pick"), on_click_select({})], [text("pick")])),
+				in_rows(el("button", [class("open"), on_click(|w| w.map(|r| { ..r, open: !r.open }))], [text("open")])),
+				in_rows(
+					el(
+						"button",
+						[
+							class("slow"),
+							on_click_with(
+								|w, ctx| {
+									ctx.after!(30, |v| v.map(|r| { ..r, n: r.n + 100 }))
+									w
+								},
+							),
+						],
+						[text("slow")],
 					),
-				],
-				[text("slow")],
-			),
-			# Effects with replies to the item: HTTP, a debounce (a new one drops the old reply), a digest, a task.
-			el(
-				"button",
-				[
-					class("fx"),
-					on_click_with(
-						|w, ctx| {
-							id = Html.Sel.item(w).id
-							ctx.get!("/quote", |r| |v| v.map(|x| { ..x, n: x.n + (if r.is_ok() 1000 else 2000) }))
-							ctx.debounce!("d-${id}", 20, |v| v.map(|x| { ..x, n: x.n + 7 }))
-							ctx.digest!(Sha256, id.to_utf8(), |h| |v| v.map(|x| { ..x, n: x.n + h.len().to_i64_wrap() }))
-							w
-						},
+				),
+				# Effects with replies to the item: HTTP, a debounce (a new one drops the old reply), a digest, a task.
+				in_rows(
+					el(
+						"button",
+						[
+							class("fx"),
+							on_click_with(
+								|w, ctx| {
+									id = Html.Sel.item(w).id
+									ctx.get!("/quote", |r| |v| v.map(|x| { ..x, n: x.n + (if (r.is_ok()) 1000 else 2000) }))
+									ctx.debounce!("d-${id}", 20, |v| v.map(|x| { ..x, n: x.n + 7 }))
+									ctx.digest!(Sha256, id.to_utf8(), |h| |v| v.map(|x| { ..x, n: x.n + h.len().to_i64_wrap() }))
+									w
+								},
+							),
+						],
+						[text("fx")],
 					),
-				],
-				[text("fx")],
-			),
-			el(
-				"button",
-				[
-					class("nap"),
-					on_click_await(
-						|aw| {
-							aw.sleep!(20)
-							|v| v.map(|x| { ..x, n: x.n + 3 })
-						},
+				),
+				in_rows(
+					el(
+						"button",
+						[
+							class("nap"),
+							on_click_await(
+								|aw| {
+									aw.sleep!(20)
+									|v| v.map(|x| { ..x, n: x.n + 3 })
+								},
+							),
+						],
+						[text("nap")],
 					),
-				],
-				[text("nap")],
-			),
-			focus(Html.Sel.lens({}), row_body),
-			on_port("ping", |_, w| w.map(|r| { ..r, pings: r.pings + 1 })),
-		],
+				),
+				in_rows(focus(Html.Sel.lens({}), row_body)),
+				in_rows(on_port("ping", |_, w| w.map(|r| { ..r, pings: r.pings + 1 }))),
+			],
+		),
 	)
 
 plain_row : View(Row)
@@ -132,14 +147,15 @@ branch = |key|
 	if key == "a" {
 		el("i", [], [text("mode a")])
 	} else {
-		el("em", [], [text_of(|m| "mode b ${m.rows.len().to_str()}"), on_port("ping", |_, m| { ..m, a: m.a + 1 })])
+		el("em", [], [scope("/rows", text_of(|m| "mode b ${m.rows.len().to_str()}")), scope("/a", on_port("ping", |_, m| { ..m, a: m.a + 1 }))])
 	}
 
 counter : Str -> View(I64)
 counter = |name| el("button", [attr("id", name), on_click(|n| n + 1)], [text_of(|n| "${name}=${n.to_str()}")])
 
-button : Str, (Model -> Model) -> View(Model)
-button = |id, f| el("button", [attr("id", id), on_click(f)], [text(id)])
+# A root button and the fields its handler writes (its labels, `Attr.writes`).
+button : Str, Str, (Model -> Model) -> View(Model)
+button = |id, labels, f| el("button", [attr("id", id), on_click(f).writes(labels)], [text(id)])
 
 add : Model -> Model
 add = |m| { ..m, rows: m.rows.append(new_row(m.next)), next: m.next + 1 }
@@ -163,21 +179,27 @@ view =
 		"div",
 		[],
 		[
-			button("add", add),
-			button("front", add_front),
-			button("rev", |m| { ..m, rows: m.rows.rev() }),
-			button("rotate", |m| { ..m, rows: m.rows.take_last(1).concat(m.rows.drop_last(1)) }),
-			button("drop", |m| { ..m, rows: m.rows.drop_first(1) }),
-			button("clear", |m| { ..m, rows: [], sel: "" }),
-			button("toggle", |m| { ..m, on: !m.on }),
-			button("mode", |m| { ..m, mode: if m.mode == "a" "b" else "a" }),
-			el("button", [attr("id", "selnext"), on_click_with(|m, _| { ..m, sel: sel_next(m.sel, m.rows) })], [text("selnext")]),
-			el("ul", [], [each_sel(rows_lens, |r| r.id, sel_lens, row_view)]),
-			show(|m| m.on, el("div", [attr("id", "plain")], [each(rows_lens, |r| r.id, plain_row)])),
-			switch(|m| m.mode, branch),
-			focus_keyed("a", Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) }), counter("a")),
-			focus_keyed("b", Lens.new(|m| m.b, |m, f| { ..m, b: f(m.b) }), counter("b")),
-			el("input", [attr("id", "note"), on_input_at(note_lens, |v, _| v)], []),
-			el("p", [attr("id", "sel")], [text_of(|m| m.sel)]),
+			button("add", "rows next", add),
+			button("front", "rows next", add_front),
+			button("rev", "rows", |m| { ..m, rows: m.rows.rev() }),
+			button("rotate", "rows", |m| { ..m, rows: m.rows.take_last(1).concat(m.rows.drop_last(1)) }),
+			button("drop", "rows", |m| { ..m, rows: m.rows.drop_first(1) }),
+			button("clear", "rows sel", |m| { ..m, rows: [], sel: "" }),
+			button("toggle", "on", |m| { ..m, on: !m.on }),
+			button("mode", "mode", |m| { ..m, mode: if (m.mode == "a") "b" else "a" }),
+			el("button", [attr("id", "selnext"), on_click_with(|m, _| { ..m, sel: sel_next(m.sel, m.rows) }).writes("sel")], [text("selnext")]),
+			# A pair scope: the list's keys read `rows`, its selection `sel` (docs/SHPADOINKLE_WRITES.md 3.1).
+			el("ul", [], [scope("rows|sel", each_sel(rows_lens, |r| r.id, sel_lens, row_view))]),
+			scope("on", show(|m| m.on, el("div", [attr("id", "plain")], [scope("/rows", each(rows_lens, |r| r.id, plain_row))]))),
+			# The key reads the mode; the branches say what they read and write.
+			scope("mode", switch(|m| m.mode, branch)),
+			scope("a", focus_keyed("a", Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) }), counter("a"))),
+			scope("b", focus_keyed("b", Lens.new(|m| m.b, |m, f| { ..m, b: f(m.b) }), counter("b"))),
+			el("input", [attr("id", "note"), on_input_at(note_lens, |v, _| v).writes("note")], []),
+			el("p", [attr("id", "sel")], [scope("sel", text_of(|m| m.sel))]),
 		],
 	)
+
+# The view lowered as it is, for the platform flavors that take an op list.
+ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops = |cx| Template.lower(view, cx)

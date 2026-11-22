@@ -343,6 +343,26 @@ pub fn Engine(comptime H: type) type {
         /// the templates, the switch entries with their lists, and the engine's private
         /// scratch (the joined style value). The Roc op lists stay the host's
         /// (`H.lowered`, `H.dropLowered`).
+        /// The "all" report (docs/SHPADOINKLE_WRITES.md 3.2): over the live templates,
+        /// [holes, holes that read all, handlers and subscriptions, those that write all].
+        /// Without sets every one is all.
+        pub fn allReport() [4]u32 {
+            var r = [4]u32{ 0, 0, 0, 0 };
+            for (TMPLS.items) |info| if (!info.freed) {
+                r[0] += @intCast(info.t.holes.len);
+                r[2] += @intCast(info.t.handlers.len + info.t.subs.len);
+                if (!SETS) continue;
+                for (info.t.holes) |h| r[1] += @intFromBool(h.deps == compile.ALL);
+                for (info.t.handlers) |h| r[3] += @intFromBool(Compiler.writeMask(h.deps) == compile.ALL);
+                for (info.t.subs) |h| r[3] += @intFromBool(Compiler.writeMask(h.deps) == compile.ALL);
+            };
+            if (!SETS) {
+                r[1] = r[0];
+                r[3] = r[2];
+            }
+            return r;
+        }
+
         pub fn freeAllTemplates() void {
             for (TMPLS.items) |*info| {
                 if (!info.freed) {
@@ -878,6 +898,9 @@ pub fn Engine(comptime H: type) type {
         /// 5.11): a hole, flag, key or keys hole whose read set misses them is not called.
         /// ALL for a reply, a task write, a subscription and a template without sets.
         pub var DEPS: u64 = compile.ALL;
+        /// The write bits of the handler whose acts run: a reply or a task that they
+        /// start keeps them, so its write refreshes what the handler's would (W2).
+        pub var ACT_DEPS: u64 = compile.ALL;
 
         // The old selected key, while `watchChanged` reports a change of a selection.
         pub var SEL_OLD: std.ArrayList(u8) = .empty;
@@ -1043,11 +1066,13 @@ pub fn Engine(comptime H: type) type {
             const mode: u8 = if (sub) t.subs[n].mode else t.handlers[n].mode;
             // The read bits of the paths it writes, also of read paths compiled after it (W1).
             const deps: u64 = if (!SETS) compile.ALL else Compiler.writeMask(if (sub) t.subs[n].deps else t.handlers[n].deps);
-            if (DEBUG) DBG_EVENT = slice(if (sub) t.subs[n].kind else t.handlers[n].event);
+            if (DEBUG) DBG_EVENT = if (sub) slice(t.subs[n].kind) else t.handlers[n].name;
             if (mode & compile.MODE_UP != 0) setOrigin(listScope(i));
             const acts: []const Callable = if (sub) (&t.subs[n].act)[0..1] else t.acts[t.handlers[n].off..][0..t.handlers[n].len];
             // The replies of the Ctx go to the scope of the handler, not to a `show` or `switch` part.
             const scope = handleOf(scopeOf(i));
+            // Its replies and task writes write in its label scope (its zoom), or all.
+            if (SETS) ACT_DEPS = if (sub) compile.ALL else Compiler.writeMask(t.handlers[n].reply);
             const token = H.actStart(scope, mode);
             // The handlers of one event run in order. Each call consumes its argument.
             // The model goes without an extra reference, so it is written in place.
@@ -1057,7 +1082,10 @@ pub fn Engine(comptime H: type) type {
                 H.callErased(act, @ptrCast(&MODEL), &arg);
             }
             H.actEnd(token);
-            if (SETS) DEPS = deps;
+            if (SETS) {
+                ACT_DEPS = compile.ALL;
+                DEPS = deps;
+            }
             refreshAll(if (mode & compile.MODE_QUIET != 0) .quiet else if (mode & compile.MODE_SHAPE != 0) .shape else .full);
         }
 

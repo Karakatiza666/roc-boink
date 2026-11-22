@@ -25,6 +25,7 @@ main! = |_args| {
 	calls = page.evaluate!("String(app.stats.calls)")?
 	(if calls == want Ok({}) else Err(AddShouldSkipKeptTodos(calls)))?
 	TodoPage.allocs!(page, "todomvc.add")?
+	TodoPage.labels!(page, "todomvc")?
 
 	TodoPage.close!(browser, page)
 }

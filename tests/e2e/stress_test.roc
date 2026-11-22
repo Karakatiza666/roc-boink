@@ -56,6 +56,7 @@ main! = |_args| {
 	# then "+" in the first row.
 	_ = Browser.eval!(page, "document.getElementById('add').click()")?
 	Browser.allocs!(page, "stress.add")?
+	Browser.labels!(page, "stress")?
 	_ = Browser.eval!(page, "document.querySelector('li .inc').click()")?
 	Browser.allocs!(page, "stress.inc")?
 	expect_eq!(page, fuzz_js, "ok", Fuzz)?
