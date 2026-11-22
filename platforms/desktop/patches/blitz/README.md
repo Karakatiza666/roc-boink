@@ -7,9 +7,11 @@ that rev in `.tmp/desktop/blitz-src` (from cargo's git database when it has it, 
 applies `series` in order with `git apply`, and stamps the checkout with the rev and a hash of the
 patches; the host's `[patch."https://github.com/DioxusLabs/blitz"]` section points at it.
 
-Each patch is one commit, written to be sent upstream as one PR (format `git format-patch`; the
-author line is a placeholder). None is upstream yet; no upstream issue or PR exists for any of
-them (we open none: the user decides). **Upstream versions they apply to:** Blitz `main` at
+**These patches are carried here, not sent upstream** (decided by the user on 2026-11-22). We
+open no upstream issue or PR for them; this README documents each one so that it can be carried
+through Blitz updates. Each patch is still one self-contained commit (format `git format-patch`;
+the author line is a placeholder): a rebase then handles one change at a time, and a patch can be
+dropped alone when upstream gets the same fix. **Upstream versions they apply to:** Blitz `main` at
 `6636442d30ebe29289ebfbb8a3bf53ddfd640a0e` (2026-11-20, `0.3.0-beta.4`). Checked there:
 `cargo check` of `blitz-dom`, `blitz-shell`, `dioxus-native-dom`, `blitz-vibey-script` with no new
 warnings (0001–0005), `cargo test -p blitz-dom` (137 passed, with all eight; with 0009 see M5 in `docs/gpu/blitz-design.md` 12), and the host's suites. 0015–0018 (performance pass, `docs/gpu/blitz-design.md` 12 "Perf pass"):
@@ -19,34 +21,519 @@ the same 2 failed as without them (they need system fonts), `cargo check` with `
 (`incremental_matches_fresh`: incremental resolves equal resolves from scratch).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
-with the series as commits), then `git format-patch --zero-commit --no-signature -o
+with the series as commits; step 2 of "Updating the pin" makes one), then `git format-patch --zero-commit --no-signature -o
 platforms/desktop/patches/blitz <rev>..HEAD` and keep `series` in order. To move to a newer rev:
-change the rev in `Cargo.toml` (all five crates), run `scripts/desktop.sh blitz`; a patch that no
-longer applies is rebased on the branch, one that went upstream is deleted from `series` with its
-note below. When `series` is empty, delete the `[patch]` section.
+follow "Updating the pin" below. A patch that no longer applies is rebased on the branch; one that
+went upstream is deleted from `series` with its note below. When `series` is empty, delete the
+`[patch]` section.
 
-| # | Patch | Size | What / why | Drop when |
+## Overview
+
+The patches stack: later ones were written on top of earlier ones and their diffs carry the
+earlier ones' lines as context. Rebase them in `series` order. The chains are 0001 → 0002 → 0003
+(events), 0010 → 0014 (all in `accessibility.rs`) and 0015 → 0017 → 0018 (0017's context has
+0015's counter lines).
+
+| # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
-| 0001 | `Dispatch-a-cancelable-submit-event-before-submitting` | +47 −7, 6 files | `DomEventData::Submit` (bubbles, cancelable, carries the submitter). A submit button's activation and implicit submission (Enter in a form's only text field) queue it at the form; the form is submitted (navigation) as its default action. Before, Blitz navigated with no event, so an app could not handle a submit. Also maps it in `dioxus-native-dom`. | upstream has a `submit` event; then the router keeps its `Submit` arm only |
-| 0002 | `Dispatch-change-events-for-checkboxes-radio-buttons` | +87 −43, 7 files | `DomEventData::Change` (bubbles): after `input` when a checkbox toggles or a radio becomes checked; for a text field on commit (blur, Enter) when its value differs from the one it had when it got the focus, before `blur` / the implicit `submit`, as browsers. `blitz-vibey-script` stops synthesising `change` (it would double). | upstream has `change` |
-| 0003 | `Move-the-focus-on-pointerdown-not-in-the-click-s-def` | +28 −6, 1 file | The focus moves in `pointerdown`'s default action (nearest focusable ancestor, else cleared), as browsers on mousedown, not in the click's default action; a prevented pointerdown keeps it. So a field's `change`/`blur` come before a button's `click`/`submit`. A click on a label focuses its control when focusable (a text field). | upstream moves focus on pointerdown |
-| 0004 | `Paint-the-placeholder-of-empty-text-inputs` | +42, 3 files | A text input or textarea with a `placeholder` and no text (no preedit either) paints it: laid out once in `create_text_editor` at scale 1 with the input's font, painted scaled in the text colour at 54% opacity (Firefox's `::placeholder`). One line; no `::placeholder` styles. | upstream paints placeholders |
-| 0005 | `blitz-shell-enable-IME-with-the-cursor-area-capabili` | +8 −1, 1 file | `BlitzShellProvider::set_ime_enabled` enables IME with the cursor-area capability and an initial area; with no capabilities winit (Wayland text-input) drops every later cursor-area update, so the candidate window sits at the window's corner. **Not used by our host** (we have our own shell, `shell.rs`, which does the same); kept for upstream. | upstream fixes it (our host is unaffected either way) |
-| 0006 | `getBoundingClientRect-leave-out-the-element-s-own-sc` | +6 −3, 1 file | `get_client_bounding_rect` subtracted the element's **own** scroll offset (it positions the element's contents, not its box): a list scrolled by 500 px reported its rect 500 px up. Found by the harness (`tests/desktop/m3/scroll.txt`). | upstream fixed |
-| 0007 | `Treat-an-element-with-a-disabled-attribute-as-not-fo` | +2 −1, 1 file | `flush_is_focussable` parsed `disabled` as a bool, so `disabled=""` (the usual form) left an input focusable and Tab went to it. Present means disabled. Found by `tabbing.txt`. | upstream fixed |
-| 0008 | `Hit-testing-a-point-outside-an-overflow-clip-does-no` | +14 −10, 1 file | Hit testing descended into the in-flow children of an `overflow` clip outside its padding box, so a click above a scrolled list hit the rows scrolled out of view there (in a real window too). The clip that line boxes already had now applies to in-flow children (out-of-flow ones keep their hit tests). Found by `scroll.txt`. | upstream fixed |
-| 0009 | `Activate-buttons-checkboxes-and-radio-buttons-from-t` | +65 −4, 3 files | Keyboard activation (M5): Enter on keydown clicks a focused button (`button`, `input type=button|submit|reset|image`), Space on keyup clicks a button, checkbox or radio button whose Space keydown was on it (no Ctrl/Alt/Meta), through the click's default action (submit, toggle). Before, a focused button ignored Enter and Space, so keyboard users could not press one. Found by `tests/desktop/m5/ui-menu.txt` (Enter on the menu button) and `ui-dialog.txt`. | upstream activates controls from the keyboard |
-| 0010 | `Map-more-ARIA-states-and-roles-to-AccessKit` | +71 −1, 1 file | Accessibility (M6): `aria-checked`/`aria-pressed` (toggled), `aria-valuenow`/`-valuemin`/`-valuemax`/`-valuetext`, `aria-sort`, `aria-modal`, `aria-activedescendant` (the first element with that id), and the roles `table`, `cell`, `switch`, `searchbox`, `separator`. Before, none was read, so ARIA widgets (`packages/ui`: select, slider, dialog, table) had no state for assistive technologies. | upstream maps them |
-| 0011 | `Expose-native-control-state-actions-and-bounds-in-th` | +63 −1, 1 file | A checkbox's/radio's checkedness (toggled), a text field's value, `disabled` on form controls; the actions Focus (focusable nodes), Click (buttons, checkboxes, radios, switches, links, menu items, options, tabs, tree items, summary, colour wells) and Increment/Decrement (sliders, spin buttons, scroll bars); every element's border box as bounds (physical px from the window's corner). Before, an assistive technology could not press a button or see a checked box. | upstream exposes them |
-| 0012 | `Name-elements-from-their-content-label-title-or-plac` | +79 −1, 1 file | Accessible names (accname, common cases): a button input's `value`, a form control's `<label>` (`for` or around it), the text of the name-from-content roles, else `title`, else `placeholder`; `aria-label`/`aria-labelledby` still win. accesskit_consumer names a node from labelled-by nodes only when they have the Label role, and Blitz labels with text runs, so buttons, links, options, cells were unnamed. The document node gets the Document role (the tree had two windows). | upstream names elements |
-| 0013 | `Give-text-runs-their-character-lengths` | +10 −1, 1 file | Text runs carry `character_lengths`. Without them the first AT-SPI `GetText` (any screen reader) panicked in accesskit_consumer on the adapter's thread, which aborts the app (`panic = "abort"`). Found by `tests/desktop/a11y`. | upstream fixed |
-| 0014 | `Give-text-fields-a-text-run-with-their-text-and-sele` | +33 −1, 1 file | A text input or textarea gets a text run child with the editor's text (id: the field's with bit 62 set) and the field the editor's selection, so AccessKit offers Text and EditableText (AT-SPI) for it; before, what was typed could not be read. | upstream represents editor text |
-| 0015 | `Count-the-nodes-a-resolve-visits-feature-resolve-sta` | +46, 5 files | Performance pass (D1): with the new `resolve-stats` feature, `BaseDocument::resolve_stats()` gives how many nodes the last resolve visited in box construction, laid out (layout cache misses in `PerformLayout`) and rounded. The host enables it for its counter tests (`perf.rs`: counts, not times, so CI does not depend on the machine). | upstream has resolve counters, or the host's tests time instead |
-| 0016 | `Skip-subtrees-with-no-construction-damage-in-resolve` | +13 −2, 1 file | `resolve_layout_children` recursed into every node on each resolve (1.8 ms with no change at 10,000 flex rows, 50,000 nodes). `propagate_damage_flags` stores the union of a subtree's damage on its element, so an element with no construction damage is skipped with its subtree. Anonymous boxes and the document node (which the propagation does not reach) are still visited. | upstream skips clean subtrees in construction |
-| 0017 | `Round-only-the-layout-that-changed` | +138 −3, 5 files | `taffy::round_layout` visited every box after each layout pass (10 ms with no change at 10,000 rows, as long after a change of one row). A Blitz copy of it (`layout/round.rs`, non-`writing-mode` build) skips a subtree whose root's layout did not change since its last rounding (`LayoutData::layout_changed`: set when its algorithm runs in `PerformLayout`, by `set_unrounded_layout` with a new value and by `unrounded_layout_mut`) and whose parent did not move (`LayoutData::rounded_parent_pos`). Visited boxes round exactly as Taffy's. | upstream rounds incrementally (or Taffy gets a skip hook) |
-| 0018 | `Keep-the-rounded-layout-of-subtrees-moved-by-whole-p` | +10 −3, 1 file | On top of 0017: a subtree whose parent moved by whole pixels in both axes keeps its rounded layout too (rounding commutes with an integral shift; the shifted f32 sums may differ by ulps, which only matters for an edge within an ulp of a half pixel). Inserting a 20 px row in 10,000 rows in 100 groups rounds 156 boxes instead of 15,105. A fractional shift still rounds again. | with 0017; drop alone if upstream wants bit-exact rounding of shifted subtrees |
+| 0001 | `submit` event | M3 | host build; `m2/events`, `m3/signup`, `m3/todos` | medium |
+| 0002 | `change` event | M3 | host build; `m2/events`, `m3/focus`, `m3/radio`, `m3/textarea`, `m3/todos` | high |
+| 0003 | focus on pointerdown | M3 | `m2/events`, `m3/focus` | medium |
+| 0004 | placeholder painting | M3 | **not confirmed** (`m3/placeholder` probably passes without it) | medium |
+| 0005 | blitz-shell IME capability | M3 | no automated test | low |
+| 0006 | `getBoundingClientRect` scroll | M3 | `m3/scroll` | low |
+| 0007 | `disabled=""` not focusable | M3 | `m3/tabbing` | low |
+| 0008 | hit test respects overflow clip | M3 | `m3/scroll` | medium |
+| 0009 | keyboard activation | M5 | `m5/ui-menu`, `m5/ui-dialog` (Enter only) | low |
+| 0010 | ARIA states and roles | M6 | a11y check (widgets) | medium |
+| 0011 | native state, actions, bounds | M6 | a11y check (counter, todos) | medium |
+| 0012 | accessible names | M6 | a11y check (all four apps) | medium |
+| 0013 | text run character lengths | M6 | a11y check (any `GetText`) | low |
+| 0014 | text field text run | M6 | a11y check (todos entry) | medium |
+| 0015 | `resolve-stats` counters | Perf pass | host build; `perf::tests::resolve_visits_follow_the_change` | medium |
+| 0016 | skip clean subtrees in construction | Perf pass | `perf::tests::resolve_visits_follow_the_change`, `incremental_matches_fresh` | medium |
+| 0017 | round only what changed | Perf pass | `perf::tests::resolve_visits_follow_the_change`, `incremental_matches_fresh` | high |
+| 0018 | keep rounding after whole-pixel moves | Perf pass | `perf::tests::resolve_visits_follow_the_change`, `incremental_matches_fresh` | low |
 
-Not patched (see `docs/gpu/blitz-design.md` 12, M3):
+Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
+`test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
+The a11y check is `tests/desktop/a11y/check.py`, run only through `scripts/desktop.sh a11y`
+(needs a display; CI step `desktop-a11y`). "Host build" means the host does not compile without
+the patch, because it uses an item the patch adds.
+
+How "Covered by" was found (2026-11-22): by reading the tests and grepping for what they use.
+Where a test is marked "found by it" or "measured", it failed before the patch existed or without
+it (recorded in `docs/gpu/blitz-design.md` 12). The other entries were not re-run with the patch
+removed; they follow from what the script expects.
+
+## Updating the pin
+
+Do these steps in order when moving Blitz to a newer rev. `OLD` is the rev pinned now, `NEW` the
+target. Run every build and test in a memory-capped scope, one at a time, for example
+`systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 600 scripts/desktop.sh test`.
+
+1. **Pick `NEW`**: a commit of Blitz `main`. Note its date and version.
+2. **Make a dev branch with the series as real commits** (keeps each patch's message):
+
+   ```sh
+   D=.tmp/desktop/blitz-dev
+   [ -d $D ] || git clone -q https://github.com/DioxusLabs/blitz $D
+   git -C $D fetch -q https://github.com/DioxusLabs/blitz OLD NEW
+   git -C $D checkout -q -B ours OLD
+   for p in $(cat platforms/desktop/patches/blitz/series); do
+     git -C $D am -q "$PWD/platforms/desktop/patches/blitz/$p"
+   done
+   ```
+
+3. **See what upstream changed under our patches**: `git -C $D log --oneline OLD..NEW -- <files>`,
+   with the files from each patch's **Touches** line. Read those commits against the patch's
+   **Look for** line (see "Has upstream landed it?" below).
+4. **Rebase**: `git -C $D rebase NEW ours`. Fix conflicts one patch at a time, in order. If
+   upstream already has a patch's change, drop that commit (`git rebase --skip`).
+5. **Write the series back.** Keep the old numbers: the notes below, code comments (`router.rs`,
+   `perf.rs`, `a11y.rs`) and test scripts refer to patches by number. Write each commit with
+   `git -C $D format-patch --zero-commit --no-signature -o "$PWD/platforms/desktop/patches/blitz"
+   --start-number N -1 <commit>`, delete the files of dropped patches, and update
+   `series`.
+6. **Move the pin**: change the rev in `platforms/desktop/host/Cargo.toml` for all five crates
+   (`blitz-dom`, `blitz-html`, `blitz-paint`, `blitz-traits`, `accesskit_xplat`). Check that
+   `blitz-dom` still has the features the host enables (`resolve-stats` comes from 0015).
+7. **Check anyrender_vello**: `git -C $D show NEW:Cargo.toml | grep anyrender_vello`. Blitz at
+   `6636442` uses `0.16.0`. If the new rev uses another version, move our
+   anyrender_vello pin too (`../anyrender/README.md`, "Updating the pin").
+8. **Apply**: `scripts/desktop.sh blitz`. It checks out `NEW` fresh and stops at the first patch
+   that does not apply.
+9. **Test Blitz itself**, in `.tmp/desktop/blitz-src` with `-j6`:
+   - `cargo test -p blitz-dom --no-default-features --features svg,woff,accessibility`: 130
+     passed at `6636442`; 2 fail without system fonts, with and without our patches.
+   - `cargo check -p blitz-dom --features writing-mode,resolve-stats`: no new warnings.
+   - `cargo check -p blitz-shell -p dioxus-native-dom -p blitz-vibey-script`: the host does not
+     build these crates, but 0001, 0002 and 0005 change them.
+10. **Test the host**: `scripts/desktop.sh test`. It builds the host (fails to compile if 0001,
+    0002 or 0015 is missing or changed shape), runs the host's unit tests (including
+    `perf::tests::resolve_visits_follow_the_change` and `perf::tests::incremental_matches_fresh`;
+    after a conflict in 0016–0018 also run it once with `SHP_PERF_SEEDS=20`), and runs every
+    harness script.
+11. **With a display**: `scripts/desktop.sh windows` and `scripts/desktop.sh a11y` (0010–0014 and
+    the anyrender patch).
+12. **By hand**, for what no test checks: 0004 (`scripts/desktop.sh run tests/desktop/m3/forms.roc`:
+    the empty fields show their placeholders), 0009's Space path (Space on a focused button or
+    checkbox clicks it), and 0005 only if someone uses `blitz-shell`.
+13. **Optional**: `scripts/desktop.sh perf`, compared with the table in `docs/gpu/blitz-design.md`
+    12 "Perf pass".
+14. **Update this README**: the "Upstream versions" sentence (rev, date, version, test counts),
+    the Size and Touches of every patch that changed, and remove the section of each dropped
+    patch (say in its commit message which upstream commit replaced it).
+
+### Has upstream landed it?
+
+- **Exact change upstream**: on a clean checkout of `NEW`, `git apply --check -R <patch>`
+  succeeds. Drop the patch.
+- **Upstream's own version of the fix**: the patch conflicts, or applies but the build fails with
+  a duplicate item, or a test sees a doubled event (two `submit` or two `change`). Compare with
+  the patch's **Look for** line. Also try `git -C $D log --oneline OLD..NEW --grep=<keyword>`
+  (for example `submit`, `change`, `focus`, `placeholder`, `aria`, `round`).
+- **Confirm a drop**: remove the patch from `series`, run `scripts/desktop.sh blitz` and the
+  patch's **Covered by** tests. They must pass. For a patch with no automated test, do its check
+  by hand. If upstream's version differs in shape (a renamed variant, another event order), adapt
+  the host (`router.rs`, `a11y.rs`, `perf.rs`) in the same change.
+
+## The patches
+
+### 0001 Dispatch a cancelable submit event before submitting
+
+- **File:** `0001-Dispatch-a-cancelable-submit-event-before-submitting.patch` (+47 −7, 6 files).
+- **Milestone:** M3.
+- **What / why:** `DomEventData::Submit` (bubbles, cancelable, carries the submitter). A submit
+  button's activation and implicit submission (Enter in a form's only text field) queue it at the
+  form; the form is submitted (navigation) as its default action. Before, Blitz navigated with no
+  event, so an app could not handle a submit. Also maps it in `dioxus-native-dom`.
+- **Without it:** an app's submit handler never runs; Blitz navigates at once.
+- **Touches:** `blitz-traits/src/events.rs` (`DomEventKind` and its `FromStr`; `DomEventData`
+  and its `name`, `kind`, `cancelable`, `bubbles`; new struct `BlitzSubmitEvent`).
+  `blitz-dom/src/form.rs` (new `BaseDocument::request_form_submit`).
+  `blitz-dom/src/events/keyboard.rs` (`implicit_form_submission`, now `&mut`; the `Submit` arm of
+  `apply_generated_text_input_event`). `blitz-dom/src/events/pointer.rs` (`handle_click`, the
+  submit-button arm). `blitz-dom/src/events/mod.rs` (`map_dom_event_to_ui_event`;
+  `handle_dom_event`, new `Submit` arm calling `submit_form`).
+  `dioxus-native-dom/src/dioxus_document.rs` (`DioxusEventHandler::handle_event`).
+- **Covered by:** host build (`platforms/desktop/host/src/router.rs` matches
+  `DomEventData::Submit`). `tests/desktop/m2/events.txt` (`submit ab` from Enter and from the
+  button), `tests/desktop/m3/signup.txt` (button click and implicit submit start the task),
+  `tests/desktop/m3/todos.txt` (Enter adds a todo).
+- **Rebase risk:** medium. Upstream adds event variants often, and each needs the same arms in
+  `events.rs`; the conflicts are mechanical.
+- **Drop when:** upstream has a `submit` event; then the router keeps its `Submit` arm only.
+- **Look for:** a `Submit` variant in `DomEventData` and `DomEventKind`;
+  `implicit_form_submission` and `handle_click` no longer call `submit_form` directly.
+
+### 0002 Dispatch change events for checkboxes, radio buttons and text fields
+
+- **File:** `0002-Dispatch-change-events-for-checkboxes-radio-buttons-.patch` (+87 −43, 7 files).
+- **Milestone:** M3.
+- **What / why:** `DomEventData::Change` (bubbles): after `input` when a checkbox toggles or a
+  radio becomes checked; for a text field on commit (blur, Enter) when its value differs from the
+  one it had when it got the focus, before `blur` / the implicit `submit`, as browsers.
+  `blitz-vibey-script` stops synthesising `change` (it would double).
+- **Without it:** no `change` events, so `on_change` handlers never run.
+- **Touches:** `blitz-traits/src/events.rs` (`DomEventKind::Change`, `FromStr`;
+  `DomEventData::Change` and its `name`, `kind`, `cancelable`, `bubbles`).
+  `blitz-dom/src/document.rs` (`BaseDocument` field `committed_text_input_value` and `new`; new
+  `text_input_value` and `commit_text_input_value`; `clear_focus`; `set_focus_to`).
+  `blitz-dom/src/events/keyboard.rs` (`apply_generated_text_input_event`, `Submit` arm).
+  `blitz-dom/src/events/pointer.rs` (`handle_click`, checkbox and radio arms).
+  `blitz-dom/src/events/mod.rs` (`map_dom_event_to_ui_event`, `handle_dom_event`).
+  `blitz-vibey-script/src/runtime/events.rs` (`dispatch_dom_event`; `target_is_checkbox_or_radio`
+  deleted). `dioxus-native-dom/src/dioxus_document.rs` (`handle_event`).
+- **Covered by:** host build (`router.rs` matches `DomEventData::Change`).
+  `tests/desktop/m2/events.txt` (`change ab`, `agree true|agree false`),
+  `tests/desktop/m3/focus.txt` (`change x` before `blur x`), `tests/desktop/m3/radio.txt`,
+  `tests/desktop/m3/textarea.txt` (`notes change one\ntwo`), `tests/desktop/m3/todos.txt`
+  (toggles).
+- **Rebase risk:** high. It is the largest patch and changes the focus code in `document.rs`,
+  the checkbox and radio arms of `handle_click`, and `blitz-vibey-script`; all three change
+  upstream often.
+- **Drop when:** upstream has `change`.
+- **Look for:** a `Change` variant in `DomEventData`; text fields remember their value at focus;
+  `blitz-vibey-script` no longer synthesises `change` (if it still does after upstream adds
+  `change`, scripts get two).
+
+### 0003 Move the focus on pointerdown, not in the click's default action
+
+- **File:** `0003-Move-the-focus-on-pointerdown-not-in-the-click-s-def.patch` (+28 −6, 1 file).
+- **Milestone:** M3.
+- **What / why:** The focus moves in `pointerdown`'s default action (nearest focusable ancestor,
+  else cleared), as browsers on mousedown, not in the click's default action; a prevented
+  pointerdown keeps it. So a field's `change`/`blur` come before a button's `click`/`submit`. A
+  click on a label focuses its control when focusable (a text field).
+- **Without it:** a button's `click` and `submit` come before the field's `change` and `blur`,
+  so a submit handler sees the field still focused and uncommitted.
+- **Touches:** `blitz-dom/src/events/pointer.rs`: `handle_pointerdown` (the `match click_target`
+  calls the new `focus_on_pointerdown`), `handle_click` (the label arm focuses its control; the
+  final "nothing matched: clear the focus" is removed).
+- **Covered by:** `tests/desktop/m2/events.txt` (`blur ab|focus false|submit ab`),
+  `tests/desktop/m3/focus.txt` (`down|change x|blur x|focus false|click`; a label click focuses
+  `#first`).
+- **Rebase risk:** medium. `handle_pointerdown` and `handle_click` are long functions that
+  upstream edits often; its context also includes 0002's lines.
+- **Drop when:** upstream moves focus on pointerdown.
+- **Look for:** `handle_pointerdown` sets or clears the focus; `handle_click` no longer clears it
+  when nothing matched.
+
+### 0004 Paint the placeholder of empty text inputs
+
+- **File:** `0004-Paint-the-placeholder-of-empty-text-inputs.patch` (+42, 3 files).
+- **Milestone:** M3.
+- **What / why:** A text input or textarea with a `placeholder` and no text (no preedit either)
+  paints it: laid out once in `create_text_editor` at scale 1 with the input's font, painted
+  scaled in the text colour at 54% opacity (Firefox's `::placeholder`). One line; no
+  `::placeholder` styles.
+- **Without it:** empty fields show no placeholder.
+- **Touches:** `blitz-dom/src/layout/construct.rs` (`create_text_editor`).
+  `blitz-dom/src/node/text.rs` (`TextInputData` field `placeholder`; `TextInputData::new`).
+  `blitz-paint/src/render.rs` (`ElementCx::draw_text_input_text`).
+- **Covered by:** **not confirmed.** `tests/desktop/m3/placeholder.txt` compares pixel goldens
+  (`goldens/placeholder-empty.png`, `-typed`, `-preedit`, 480x400) with the default tolerance:
+  at most 5 per mille, 960 pixels, may differ by more than 32. The placeholder text in
+  `placeholder-empty.png` is about 913 such pixels (counted inside the three fields), so that
+  golden probably still passes without the patch. Check by hand (step 12 of "Updating the pin").
+- **Rebase risk:** medium. `draw_text_input_text` and `create_text_editor` change with
+  upstream's text and IME work.
+- **Drop when:** upstream paints placeholders.
+- **Look for:** a placeholder field on `TextInputData`, or placeholder painting in
+  `draw_text_input_text`.
+
+### 0005 blitz-shell: enable IME with the cursor-area capability
+
+- **File:** `0005-blitz-shell-enable-IME-with-the-cursor-area-capabili.patch` (+8 −1, 1 file).
+- **Milestone:** M3.
+- **What / why:** `BlitzShellProvider::set_ime_enabled` enables IME with the cursor-area
+  capability and an initial area; with no capabilities winit (Wayland text-input) drops every
+  later cursor-area update, so the candidate window sits at the window's corner. **Not used by
+  our host** (we have our own shell, `shell.rs`, which does the same); kept for upstream.
+- **Without it:** in `blitz-shell` apps on Wayland, the IME candidate window stays at the
+  window's corner. Our host is unaffected.
+- **Touches:** `blitz-shell/src/lib.rs` (`BlitzShellProvider::set_ime_enabled`; uses winit's
+  `ImeEnableRequest`, `ImeCapabilities`, `ImeRequestData`).
+- **Covered by:** no automated test. The host does not build `blitz-shell`; only
+  `cargo check -p blitz-shell` (step 9) compiles it. `tests/desktop/manual/ime.sh` checks our own
+  shell, not this code.
+- **Rebase risk:** low. Eight lines in one function; a winit IME API change would also break
+  `shell.rs`, which we would fix the same way.
+- **Drop when:** upstream fixes it (our host is unaffected either way). It could also be dropped
+  now, since nothing of ours uses it.
+- **Look for:** `set_ime_enabled` passes `ImeCapabilities::new().with_cursor_area()`.
+
+### 0006 getBoundingClientRect: leave out the element's own scroll offset
+
+- **File:** `0006-getBoundingClientRect-leave-out-the-element-s-own-sc.patch` (+6 −3, 1 file).
+- **Milestone:** M3.
+- **What / why:** `get_client_bounding_rect` subtracted the element's **own** scroll offset (it
+  positions the element's contents, not its box): a list scrolled by 500 px reported its rect
+  500 px up. Found by the harness (`tests/desktop/m3/scroll.txt`).
+- **Without it:** a scrolled container's rect is off by its scroll offset; the harness's
+  pointer and wheel at its centre miss it, and pointer event data (`OX OY`) is wrong.
+- **Touches:** `blitz-dom/src/document.rs` (`BaseDocument::get_client_bounding_rect`).
+- **Covered by:** `tests/desktop/m3/scroll.txt` (found by it: `wheel #scroller -10000` after
+  scrolling to 500 aims at the rect's centre and checks the hit).
+- **Rebase risk:** low. A few lines in one function.
+- **Drop when:** upstream fixed.
+- **Look for:** `get_client_bounding_rect` adds back, or never subtracts, the node's own
+  `scroll_offset()`.
+
+### 0007 Treat an element with a disabled attribute as not focusable
+
+- **File:** `0007-Treat-an-element-with-a-disabled-attribute-as-not-fo.patch` (+2 −1, 1 file).
+- **Milestone:** M3.
+- **What / why:** `flush_is_focussable` parsed `disabled` as a bool, so `disabled=""` (the usual
+  form) left an input focusable and Tab went to it. Present means disabled. Found by
+  `tabbing.txt`.
+- **Without it:** Tab moves the focus to disabled inputs.
+- **Touches:** `blitz-dom/src/node/element.rs` (`ElementData::flush_is_focussable`).
+- **Covered by:** `tests/desktop/m3/tabbing.txt` (found by it: Tab from `#c` must skip the
+  disabled `#off` and reach `#e`).
+- **Rebase risk:** low. One line.
+- **Drop when:** upstream fixed.
+- **Look for:** `flush_is_focussable` checks that `disabled` is present, not its value.
+
+### 0008 Hit testing: a point outside an overflow clip does not hit in-flow children
+
+- **File:** `0008-Hit-testing-a-point-outside-an-overflow-clip-does-no.patch` (+14 −10, 1 file).
+- **Milestone:** M3.
+- **What / why:** Hit testing descended into the in-flow children of an `overflow` clip outside
+  its padding box, so a click above a scrolled list hit the rows scrolled out of view there (in a
+  real window too). The clip that line boxes already had now applies to in-flow children
+  (out-of-flow ones keep their hit tests). Found by `scroll.txt`.
+- **Without it:** a click just above a scrolled list hits a hidden row.
+- **Touches:** `blitz-dom/src/node/node.rs` (`Node::hit_inner`).
+- **Covered by:** `tests/desktop/m3/scroll.txt` (found by it: `expect visible #wrap` checks that
+  the centre of the paragraph above the scrolled list hits the paragraph).
+- **Rebase risk:** medium. Hit testing is under active upstream work (paint tree, stacking
+  contexts; see "Not patched").
+- **Drop when:** upstream fixed.
+- **Look for:** `hit_inner` skips in-flow children when the point is outside an overflow clip.
+
+### 0009 Activate buttons, checkboxes and radio buttons from the keyboard
+
+- **File:** `0009-Activate-buttons-checkboxes-and-radio-buttons-from-t.patch` (+65 −4, 3 files).
+- **Milestone:** M5.
+- **What / why:** Keyboard activation (M5): Enter on keydown clicks a focused button (`button`,
+  `input type=button|submit|reset|image`), Space on keyup clicks a button, checkbox or radio
+  button whose Space keydown was on it (no Ctrl/Alt/Meta), through the click's default action
+  (submit, toggle). Before, a focused button ignored Enter and Space, so keyboard users could not
+  press one. Found by `tests/desktop/m5/ui-menu.txt` (Enter on the menu button) and
+  `ui-dialog.txt`.
+- **Without it:** Enter and Space on a focused button do nothing.
+- **Touches:** `blitz-dom/src/document.rs` (`BaseDocument` field `space_activation` and `new`).
+  `blitz-dom/src/events/keyboard.rs` (new `handle_activation_key`; imports).
+  `blitz-dom/src/events/mod.rs` (`handle_dom_event`: the `KeyDown` and `KeyUp` arms call it).
+- **Covered by:** `tests/desktop/m5/ui-menu.txt` (found by it: `key Enter` on `#file-button`
+  opens the menu) and `tests/desktop/m5/ui-dialog.txt` (`key Enter` on `#open-dialog`). Enter
+  only: **no automated test for the Space path** (no script presses Space on a button,
+  checkbox or radio).
+- **Rebase risk:** low. Most of it is a new function; the hooks are two lines in
+  `handle_dom_event`.
+- **Drop when:** upstream activates controls from the keyboard.
+- **Look for:** keyboard activation in `events/keyboard.rs` (Enter or Space producing a click on
+  a focused button). If upstream has it and this patch stays, a button gets two clicks.
+
+### 0010 Map more ARIA states and roles to AccessKit
+
+- **File:** `0010-Map-more-ARIA-states-and-roles-to-AccessKit.patch` (+71 −1, 1 file).
+- **Milestone:** M6.
+- **What / why:** Accessibility (M6): `aria-checked`/`aria-pressed` (toggled),
+  `aria-valuenow`/`-valuemin`/`-valuemax`/`-valuetext`, `aria-sort`, `aria-modal`,
+  `aria-activedescendant` (the first element with that id), and the roles `table`, `cell`,
+  `switch`, `searchbox`, `separator`. Before, none was read, so ARIA widgets (`packages/ui`:
+  select, slider, dialog, table) had no state for assistive technologies.
+- **Without it:** assistive technologies see no value on sliders, no modal dialog, no
+  separators.
+- **Touches:** `blitz-dom/src/accessibility.rs` (`build_accessibility_node`; `role_from_name`;
+  new `toggled_from_aria`; imports).
+- **Covered by:** the a11y check, `check_widgets` in `tests/desktop/a11y/check.py`: slider
+  Volume value 40 and range 0..100, separator "Resize Name" value 180, the dialog's `modal`
+  state. `aria-sort` and `aria-activedescendant` are not visible on AT-SPI (accesskit_unix 0.24
+  does not map them), so no test covers those two.
+- **Rebase risk:** medium. 0010 to 0014 all edit `build_accessibility_node`; one upstream change
+  there conflicts with all five.
+- **Drop when:** upstream maps them.
+- **Look for:** `aria-valuenow`, `aria-modal`, `aria-checked` in `accessibility.rs`;
+  `separator`, `switch`, `searchbox` in `role_from_name`.
+
+### 0011 Expose native control state, actions and bounds in the accessibility tree
+
+- **File:** `0011-Expose-native-control-state-actions-and-bounds-in-th.patch` (+63 −1, 1 file).
+- **Milestone:** M6.
+- **What / why:** A checkbox's/radio's checkedness (toggled), a text field's value, `disabled`
+  on form controls; the actions Focus (focusable nodes), Click (buttons, checkboxes, radios,
+  switches, links, menu items, options, tabs, tree items, summary, colour wells) and
+  Increment/Decrement (sliders, spin buttons, scroll bars); every element's border box as bounds
+  (physical px from the window's corner). Before, an assistive technology could not press a
+  button or see a checked box.
+- **Without it:** an assistive technology cannot press a button or see a checked box.
+- **Touches:** `blitz-dom/src/accessibility.rs` (`build_accessibility_node`; new
+  `is_clickable`; imports).
+- **Covered by:** the a11y check: `check_counter` (`+` is focusable), `check_todos` (check box
+  milk is checkable, then checked after a press).
+- **Rebase risk:** medium. Same function as 0010 to 0014.
+- **Drop when:** upstream exposes them.
+- **Look for:** `set_toggled` for native checkboxes, `add_action(Action::Click)`, `set_bounds`
+  in `build_accessibility_node`.
+
+### 0012 Name elements from their content, label, title or placeholder
+
+- **File:** `0012-Name-elements-from-their-content-label-title-or-plac.patch` (+79 −1, 1 file).
+- **Milestone:** M6.
+- **What / why:** Accessible names (accname, common cases): a button input's `value`, a form
+  control's `<label>` (`for` or around it), the text of the name-from-content roles, else
+  `title`, else `placeholder`; `aria-label`/`aria-labelledby` still win. accesskit_consumer names
+  a node from labelled-by nodes only when they have the Label role, and Blitz labels with text
+  runs, so buttons, links, options, cells were unnamed. The document node gets the Document role
+  (the tree had two windows).
+- **Without it:** buttons, links, options and cells have no name; the tree has two windows.
+- **Touches:** `blitz-dom/src/accessibility.rs` (`build_accessibility_node`; new
+  `BaseDocument::accessible_name` and `name_from_content`).
+- **Covered by:** the a11y check, every app: push buttons `+`, `-`, `Theme`, `File`, `Done`,
+  `Quit` (names from content), entry "What needs to be done?" (from its placeholder), table cell
+  "Ada 0", and the "document frame" whose text the counter check reads.
+- **Rebase risk:** medium. Same function as 0010 to 0014.
+- **Drop when:** upstream names elements.
+- **Look for:** name computation from `<label>`, `title` and `placeholder` in
+  `accessibility.rs`; `Role::Document` for the document node.
+
+### 0013 Give text runs their character lengths
+
+- **File:** `0013-Give-text-runs-their-character-lengths.patch` (+10 −1, 1 file).
+- **Milestone:** M6.
+- **What / why:** Text runs carry `character_lengths`. Without them the first AT-SPI `GetText`
+  (any screen reader) panicked in accesskit_consumer on the adapter's thread, which aborts the
+  app (`panic = "abort"`). Found by `tests/desktop/a11y`.
+- **Without it:** the app aborts on a screen reader's first `GetText`.
+- **Touches:** `blitz-dom/src/accessibility.rs` (`build_accessibility_node`, the text-run
+  branch).
+- **Covered by:** the a11y check (found by it): `check_counter` reads the document text first.
+- **Rebase risk:** low. A few lines in the text-run branch.
+- **Drop when:** upstream fixed.
+- **Look for:** `set_character_lengths` on text runs.
+
+### 0014 Give text fields a text run with their text and selection
+
+- **File:** `0014-Give-text-fields-a-text-run-with-their-text-and-sele.patch` (+33 −1, 1 file).
+- **Milestone:** M6.
+- **What / why:** A text input or textarea gets a text run child with the editor's text (id: the
+  field's with bit 62 set) and the field the editor's selection, so AccessKit offers Text and
+  EditableText (AT-SPI) for it; before, what was typed could not be read.
+- **Without it:** an assistive technology cannot read or set what is typed in a field.
+- **Touches:** `blitz-dom/src/accessibility.rs` (`build_accessibility_tree`, after
+  `build_accessibility_node`; new constant `TEXT_FIELD_RUN`).
+- **Covered by:** the a11y check, `check_todos`: `SetTextContents "bread"` on the entry, then
+  its text must read "bread".
+- **Rebase risk:** medium. The node-id scheme (bit 62) breaks if upstream starts using high
+  bits of node ids; it also edits the loop of `build_accessibility_tree`.
+- **Drop when:** upstream represents editor text.
+- **Look for:** text inputs get a `TextRun` child, or `set_text_selection` on text fields.
+
+### 0015 Count the nodes a resolve visits (feature resolve-stats)
+
+- **File:** `0015-Count-the-nodes-a-resolve-visits-feature-resolve-sta.patch` (+46, 5 files).
+- **Milestone:** Performance pass (D1).
+- **What / why:** Performance pass (D1): with the new `resolve-stats` feature,
+  `BaseDocument::resolve_stats()` gives how many nodes the last resolve visited in box
+  construction, laid out (layout cache misses in `PerformLayout`) and rounded. The host enables
+  it for its counter tests (`perf.rs`: counts, not times, so CI does not depend on the machine).
+- **Without it:** the host does not build (it enables the feature), and nothing can count a
+  resolve's work.
+- **Touches:** all behind `#[cfg(feature = "resolve-stats")]`. `blitz-dom/Cargo.toml` (feature
+  `resolve-stats`). `blitz-dom/src/document.rs` (struct `ResolveStats` after `DocumentEvent`;
+  `BaseDocument` field `resolve_stats` and `new`; new `resolve_stats()` next to
+  `set_incremental_layout`). `blitz-dom/src/lib.rs` (re-export). `blitz-dom/src/resolve.rs`
+  (`resolve` resets the counters; `resolve_layout_children_recursive` counts).
+  `blitz-dom/src/layout/mod.rs` (`compute_child_layout_in_current_wm` counts layout runs;
+  `RoundTree::set_final_layout` counts rounding).
+- **Covered by:** host build (`platforms/desktop/host/Cargo.toml` enables `resolve-stats`;
+  `perf.rs` calls `resolve_stats()`). `perf::tests::resolve_visits_follow_the_change` in
+  `platforms/desktop/host/src/perf.rs`.
+- **Rebase risk:** medium. Each hunk is tiny but they sit in hot files (`resolve.rs`,
+  `layout/mod.rs`, `document.rs`); 0017 has its lines as context.
+- **Drop when:** upstream has resolve counters, or the host's tests time instead.
+- **Look for:** a counter API on `BaseDocument`. Dropping it means changing `perf.rs`,
+  removing `resolve-stats` from the host's `Cargo.toml`, and rebasing 0017.
+
+### 0016 Skip subtrees with no construction damage in resolve_layout_children
+
+- **File:** `0016-Skip-subtrees-with-no-construction-damage-in-resolve.patch` (+13 −2, 1 file).
+- **Milestone:** Performance pass (D1).
+- **What / why:** `resolve_layout_children` recursed into every node on each resolve (1.8 ms with
+  no change at 10,000 flex rows, 50,000 nodes). `propagate_damage_flags` stores the union of a
+  subtree's damage on its element, so an element with no construction damage is skipped with its
+  subtree. Anonymous boxes and the document node (which the propagation does not reach) are
+  still visited.
+- **Without it:** every resolve visits every node in construction (30,207 at 10,000 rows).
+- **Touches:** `blitz-dom/src/resolve.rs` (`resolve_layout_children_recursive`: an early
+  return; `NodeData` import).
+- **Covered by:** `perf::tests::resolve_visits_follow_the_change` (measured: without 0016 and
+  0017 the no-change resolve constructs 30,207 nodes, limit 2). `perf::tests::incremental_matches_fresh`
+  guards correctness: a broken skip (one that skipped the document node) failed it at step 0.
+- **Rebase risk:** medium. Textually small, but correct only while `propagate_damage_flags`
+  stores the subtree's damage union on each element. If upstream changes damage propagation, the
+  skip can go silently wrong; `incremental_matches_fresh` is the guard.
+- **Drop when:** upstream skips clean subtrees in construction.
+- **Look for:** an early return for nodes without `CONSTRUCT_DESCENDENT` in
+  `resolve_layout_children_recursive`.
+
+### 0017 Round only the layout that changed
+
+- **File:** `0017-Round-only-the-layout-that-changed.patch` (+138 −3, 5 files).
+- **Milestone:** Performance pass (D1).
+- **What / why:** `taffy::round_layout` visited every box after each layout pass (10 ms with no
+  change at 10,000 rows, as long after a change of one row). A Blitz copy of it (`layout/round.rs`,
+  non-`writing-mode` build) skips a subtree whose root's layout did not change since its last
+  rounding (`LayoutData::layout_changed`: set when its algorithm runs in `PerformLayout`, by
+  `set_unrounded_layout` with a new value and by `unrounded_layout_mut`) and whose parent did not
+  move (`LayoutData::rounded_parent_pos`). Visited boxes round exactly as Taffy's.
+- **Without it:** every resolve rounds every box (30,206 at 10,000 rows; about 10 ms).
+- **Touches:** new `blitz-dom/src/layout/round.rs` (`LayoutPassState::round_layout`,
+  `round_layout_inner`, `round_box`: a copy of `taffy::round_layout`'s arithmetic).
+  `blitz-dom/src/layout/mod.rs` (`mod round`, non-`writing-mode` only;
+  `compute_child_layout_in_current_wm` sets `layout_changed`;
+  `LayoutPartialTree::set_unrounded_layout`). `blitz-dom/src/node/element.rs` (`LayoutData`
+  fields `layout_changed`, `rounded_parent_pos`; `LayoutData::new`). `blitz-dom/src/node/node.rs`
+  (`Node::unrounded_layout_mut`). `blitz-dom/src/resolve.rs` (`resolve_layout` calls
+  `state.round_layout` instead of `taffy::round_layout`).
+- **Covered by:** `perf::tests::resolve_visits_follow_the_change` (measured: without 0017 the
+  no-change resolve rounds 30,206 boxes, limit 0). `perf::tests::incremental_matches_fresh`
+  (boxes and pixels equal a fresh document's). Every harness rect and pixel golden also checks
+  the rounded layout.
+- **Rebase risk:** high. `round_box` copies Taffy's rounding. A Taffy update that changes
+  rounding or adds `Layout` fields makes the copy differ silently, and new writes to
+  `unrounded_layout` that bypass `set_unrounded_layout` and `unrounded_layout_mut` would miss the
+  flag. After a Taffy or layout change, compare `round_box` with `taffy::round_layout` and run
+  `incremental_matches_fresh` with more seeds.
+- **Drop when:** upstream rounds incrementally (or Taffy gets a skip hook).
+- **Look for:** a changed flag on `LayoutData`, or `taffy::round_layout` with a way to skip
+  subtrees; `resolve_layout` no longer calling `taffy::round_layout` on the whole tree.
+
+### 0018 Keep the rounded layout of subtrees moved by whole pixels
+
+- **File:** `0018-Keep-the-rounded-layout-of-subtrees-moved-by-whole-p.patch` (+10 −3, 1 file).
+- **Milestone:** Performance pass (D1).
+- **What / why:** On top of 0017: a subtree whose parent moved by whole pixels in both axes keeps
+  its rounded layout too (rounding commutes with an integral shift; the shifted f32 sums may
+  differ by ulps, which only matters for an edge within an ulp of a half pixel). Inserting a
+  20 px row in 10,000 rows in 100 groups rounds 156 boxes instead of 15,105. A fractional shift
+  still rounds again.
+- **Without it:** inserting a row rounds again every following row with its subtree.
+- **Touches:** `blitz-dom/src/layout/round.rs` (`round_layout_inner`; our file from 0017).
+- **Covered by:** `perf::tests::resolve_visits_follow_the_change` (measured: without 0018 the
+  insert rounds 15,105 boxes, limit 400). `perf::tests::incremental_matches_fresh` (half its
+  runs use rows of a fractional height).
+- **Rebase risk:** low. It only changes our own file.
+- **Drop when:** with 0017; drop alone if upstream wants bit-exact rounding of shifted subtrees.
+- **Look for:** nothing separate: it goes with 0017.
+
+## Not patched
+
+See `docs/gpu/blitz-design.md` 12, M3.
 
 - **`accent-color`**: Stylo ships `accent-color` for Gecko only (`longhands.toml`: `engine = "gecko"`),
   so Blitz cannot read it; the fix is in Stylo (enable it for Servo), then `blitz-paint`'s checkbox
