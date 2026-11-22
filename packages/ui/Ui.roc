@@ -664,9 +664,10 @@ bool_str : Bool -> Str
 bool_str = |b| if b "true" else "false"
 
 # The ids of the focusable elements of dialog `id`, in document order, as one selector.
+# `:disabled`, not `[disabled]`: a control in a disabled fieldset is disabled too.
 focusables : Str -> Str
 focusables = |id|
-	["button:not([disabled])", "input:not([disabled])", "textarea:not([disabled])", "[tabindex=\"0\"]:not(.ui-focus-guard)", "a[href]"]
+	["button:not(:disabled)", "input:not(:disabled)", "textarea:not(:disabled)", "[tabindex=\"0\"]:not(.ui-focus-guard)", "a[href]"]
 	.map(|q| "#${id} ${q}")
 	|> Str.join_with(", ")
 

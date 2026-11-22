@@ -98,14 +98,14 @@ div#widgets 0,0 640x550
         div.ui-td 189,625.5 80x19 "69"
         div.ui-td 269,625.5 120x19 "Pune"
       div.shp-spacer 9,649 460x27692
-  div.ui-layer 8,542 624x0
+  div.ui-layer 0,0 640x720
     div.ui-backdrop.ui-dim 0,0 640x720
-    div#dlg.ui-dialog 150,144 340x127.8
-      span.ui-focus-guard 166,160 0x0
-      h2#dlg-title.ui-dialog-title 166,160 308x24 "Rename"
-      div.ui-dialog-body 166,196 308x49.8
-        input#dlg-name 166,196 306x22.8
-        div.row 166,222.8 308x23
-          button#dlg-cancel 166,222.8 57.6x23 "Cancel"
-          button#dlg-ok 235.6,222.8 33.6x23 "OK"
-      span.ui-focus-guard 166,255.8 0x0
+    div#dlg.ui-dialog 150,296 340x127.8
+      span.ui-focus-guard 166,312 0x0
+      h2#dlg-title.ui-dialog-title 166,312 308x24 "Rename"
+      div.ui-dialog-body 166,348 308x49.8
+        input#dlg-name 166,348 306x22.8
+        div.row 166,374.8 308x23
+          button#dlg-cancel 166,374.8 57.6x23 "Cancel"
+          button#dlg-ok 235.6,374.8 33.6x23 "OK"
+      span.ui-focus-guard 166,407.8 0x0

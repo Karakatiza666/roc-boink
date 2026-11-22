@@ -1,0 +1,754 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sun, 22 Nov 2026 19:13:58 +0400
+Subject: [PATCH 23/24] Disable the form controls inside a disabled fieldset
+
+HTML: a form control is disabled when it has a `disabled` attribute or
+is a descendant of a `fieldset` with a `disabled` attribute and not a
+descendant of that fieldset's first `legend` child; such a fieldset is
+a disabled fieldset, and so is a fieldset inside it. Blitz disabled a
+control only by its own attribute, so a control in a disabled fieldset
+matched `:enabled`, took the focus and got clicks.
+
+The element state (`ElementState::DISABLED` / `ENABLED`, what
+`:disabled` and `:enabled` match) is now the one record of whether an
+element is actually disabled, kept for the controls that can be
+disabled and for `fieldset`. `BaseDocument::update_disabled_states`
+recomputes it for a subtree from the `disabled` attributes and the
+disabled fieldsets above it, snapshotting each changed element in the
+document so Stylo restyles what depends on it. The mutator calls it
+where the state can change: a `disabled` attribute set or removed (for
+a fieldset, its whole subtree), a node inserted, moved or removed under
+a disabled fieldset, a `legend` child of one inserted or removed (its
+first legend may change), a cloned subtree.
+
+What reads it: the pointerdown's click target (a disabled control takes
+neither the focus nor the caret; before, any element with a `disabled`
+attribute was such a target, and a control in a disabled fieldset was
+focused and got the caret), focusability (`flush_is_focussable`: an actually
+disabled element is not focusable; a `disabled` attribute on another
+element no longer makes it unfocusable, as in browsers), click
+suppression (`is_in_disabled_form_control`: the controls, not the
+fieldset itself, whose other content still gets clicks), the AccessKit
+disabled flag, and form submission (disabled controls are left out).
+---
+ packages/blitz-dom/src/accessibility.rs      |   8 +-
+ packages/blitz-dom/src/events/pointer.rs     |   4 +-
+ packages/blitz-dom/src/form.rs               | 152 ++++++++++-
+ packages/blitz-dom/src/mutator.rs            |  38 ++-
+ packages/blitz-dom/src/node/element.rs       |  40 ++-
+ packages/blitz-dom/src/node/node.rs          |   4 +-
+ tests/blitz-tests/tests/all.rs               |   1 +
+ tests/blitz-tests/tests/fieldset_disabled.rs | 261 +++++++++++++++++++
+ 8 files changed, 477 insertions(+), 31 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/fieldset_disabled.rs
+
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index d3298128..f8c6b7c8 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -172,11 +172,9 @@ impl BaseDocument {
+             if let Some(input) = element_data.text_input_data() {
+                 builder.set_value(input.editor.text().to_string());
+             }
+-            if element_data.attr(local_name!("disabled")).is_some()
+-                && matches!(
+-                    name.as_str(),
+-                    "button" | "input" | "select" | "textarea" | "option" | "fieldset"
+-                )
++            // Actually disabled (a disabled fieldset around a control disables it too)
++            if element_data.is_actually_disabled()
++                || (name.as_str() == "option" && element_data.has_attr(local_name!("disabled")))
+             {
+                 builder.set_disabled();
+             }
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 984ee469..39c613b6 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -454,7 +454,9 @@ pub(crate) fn handle_pointerdown(
+     let click_target = {
+         let node = &doc.nodes[actual_target];
+         match node.data.downcast_element() {
+-            Some(el) if el.has_attr(local_name!("disabled")) => ClickTarget::Disabled,
++            // An actually disabled control (its own attribute or a disabled fieldset):
++            // no focus, no caret, no selection
++            Some(el) if el.can_be_disabled() && el.is_actually_disabled() => ClickTarget::Disabled,
+             Some(el) => {
+                 if let SpecialElementData::TextInput(ref text_input_data) = el.special_data {
+                     let mut content_box_offset = taffy::Point {
+diff --git a/packages/blitz-dom/src/form.rs b/packages/blitz-dom/src/form.rs
+index 0324d82f..717f982f 100644
+--- a/packages/blitz-dom/src/form.rs
++++ b/packages/blitz-dom/src/form.rs
+@@ -1,5 +1,6 @@
+ use blitz_traits::node_id::NodeId;
+ use markup5ever::{LocalName, local_name};
++use style_dom::ElementState;
+ 
+ use crate::{
+     BaseDocument, ElementData,
+@@ -27,19 +28,30 @@ const DEFAULT_ENCODE_SET: percent_encoding::AsciiSet = percent_encoding::CONTROL
+     .add(b'{')
+     .add(b'}');
+ 
++/// What a move of a node can change in the disabled states of form controls: its subtree
++/// when a disabled fieldset above it disables it, and the disabled fieldset whose `legend`
++/// child it is (that fieldset's first legend may change).
++#[derive(Clone, Copy, Default, PartialEq, Debug)]
++pub(crate) struct DisabledScope {
++    pub(crate) subtree: bool,
++    pub(crate) fieldset: Option<NodeId>,
++}
++
+ impl BaseDocument {
+     /// Whether `node_id` is a disabled form control (a `button`, `input`, `select` or
+-    /// `textarea` with a `disabled` attribute, as `:disabled` matches) or inside one.
+-    /// Browsers dispatch no `click` to such a target, so neither its activation behaviour
+-    /// (HTML: a disabled form control prevents click events queued on the user
+-    /// interaction task source from being dispatched on it; browsers apply it to clicks on
+-    /// its descendants as well). Pointer events are still dispatched.
++    /// `textarea` that is actually disabled, as `:disabled` matches: its own `disabled`
++    /// attribute or a disabled `fieldset` around it) or inside one. Browsers dispatch no
++    /// `click` to such a target, so neither its activation behaviour (HTML: a disabled form
++    /// control prevents click events queued on the user interaction task source from being
++    /// dispatched on it; browsers apply it to clicks on its descendants as well). Pointer
++    /// events are still dispatched. A disabled `fieldset` itself is not such a control: the
++    /// rest of its content gets clicks.
+     pub fn is_in_disabled_form_control(&self, node_id: NodeId) -> bool {
+         let mut current = self.get_node(node_id);
+         while let Some(node) = current {
+             if node
+                 .element_data()
+-                .is_some_and(|el| el.can_be_disabled() && el.has_attr(local_name!("disabled")))
++                .is_some_and(|el| el.can_be_disabled() && el.is_actually_disabled())
+             {
+                 return true;
+             }
+@@ -48,6 +60,132 @@ impl BaseDocument {
+         false
+     }
+ 
++    /// Whether a disabled `fieldset` above `node_id` disables it (HTML: a form control, or a
++    /// `fieldset`, is disabled when it is a descendant of a `fieldset` with a `disabled`
++    /// attribute and not a descendant of that fieldset's first `legend` child).
++    pub fn is_disabled_by_fieldset(&self, node_id: NodeId) -> bool {
++        let mut child = node_id;
++        let mut current = self.nodes[node_id].parent;
++        while let Some(id) = current {
++            if self.is_fieldset_with_disabled_attr(id) && self.first_legend_child(id) != Some(child)
++            {
++                return true;
++            }
++            child = id;
++            current = self.nodes[id].parent;
++        }
++        false
++    }
++
++    fn is_fieldset_with_disabled_attr(&self, node_id: NodeId) -> bool {
++        self.nodes[node_id].element_data().is_some_and(|el| {
++            el.name.local == local_name!("fieldset") && el.has_attr(local_name!("disabled"))
++        })
++    }
++
++    fn first_legend_child(&self, fieldset_id: NodeId) -> Option<NodeId> {
++        self.nodes[fieldset_id]
++            .children
++            .iter()
++            .copied()
++            .find(|&id| {
++                self.nodes[id]
++                    .element_data()
++                    .is_some_and(|el| el.name.local == local_name!("legend"))
++            })
++    }
++
++    /// Brings the disabled state of the form controls and fieldsets in the subtree of `root`
++    /// (`ElementState::DISABLED` or `ENABLED`, what `:disabled` and `:enabled` match, and
++    /// the focusability that follows from it) up to date with their own `disabled`
++    /// attributes and the disabled fieldsets above them. The mutator calls it where these
++    /// can change: a `disabled` attribute set or removed, a subtree inserted, moved or
++    /// removed under a disabled fieldset, a `legend` child of one moved (its first legend
++    /// may change), a subtree cloned. A changed element in the document is snapshotted
++    /// first, so Stylo restyles what depends on the state.
++    pub fn update_disabled_states(&mut self, root: NodeId) {
++        let mut stack = vec![(root, self.is_disabled_by_fieldset(root))];
++        while let Some((id, inherited)) = stack.pop() {
++            let Some(el) = self.nodes[id].element_data() else {
++                continue;
++            };
++            let own = el.has_attr(local_name!("disabled"));
++            let has_state = el.has_disabled_state();
++            // A fieldset with a `disabled` attribute disables its descendants, except
++            // those in its first legend.
++            let legend = (el.name.local == local_name!("fieldset") && own)
++                .then(|| self.first_legend_child(id));
++            if has_state {
++                self.set_disabled_state(id, own || inherited);
++            }
++            for &child in self.nodes[id].children.iter().rev() {
++                let by_this = legend.is_some_and(|legend| legend != Some(child));
++                stack.push((child, inherited || by_this));
++            }
++        }
++    }
++
++    fn set_disabled_state(&mut self, node_id: NodeId, disabled: bool) {
++        let state = *self.nodes[node_id].element_state();
++        let current = if disabled {
++            ElementState::DISABLED
++        } else {
++            ElementState::ENABLED
++        };
++        if state & (ElementState::DISABLED | ElementState::ENABLED) == current {
++            return;
++        }
++        if self.nodes[node_id].flags.is_in_document()
++            && self.style_depends_on_state(ElementState::DISABLED | ElementState::ENABLED)
++        {
++            self.snapshot_node_state_only(node_id);
++        }
++        let node = &mut self.nodes[node_id];
++        if disabled {
++            node.disable();
++        } else {
++            node.enable();
++        }
++        if let Some(el) = node.element_data_mut() {
++            el.flush_is_focussable();
++        }
++    }
++
++    /// What a move of `node_id` (inserted, removed or moved) can change in the disabled
++    /// states, read while it is in the place it leaves or the place it enters.
++    pub(crate) fn disabled_scope(&self, node_id: NodeId) -> DisabledScope {
++        let node = &self.nodes[node_id];
++        let is_legend = node
++            .element_data()
++            .is_some_and(|el| el.name.local == local_name!("legend"));
++        DisabledScope {
++            subtree: self.is_disabled_by_fieldset(node_id),
++            fieldset: node
++                .parent
++                .filter(|&parent| is_legend && self.is_fieldset_with_disabled_attr(parent)),
++        }
++    }
++
++    /// Updates what [`Self::disabled_scope`] found, before and after a move of `node_id`.
++    pub(crate) fn update_disabled_scope(
++        &mut self,
++        node_id: NodeId,
++        before: DisabledScope,
++        after: DisabledScope,
++    ) {
++        if let Some(fieldset) = before.fieldset {
++            self.update_disabled_states(fieldset);
++        }
++        if let Some(fieldset) = after.fieldset {
++            // Its subtree has `node_id` in it
++            if before.fieldset != Some(fieldset) {
++                self.update_disabled_states(fieldset);
++            }
++        } else if before.subtree || after.subtree {
++            self.update_disabled_states(node_id);
++        }
++    }
++
+     /// Resets the form owner for a given node by either using an explicit form attribute
+     /// or finding the nearest ancestor form element
+     ///
+@@ -266,7 +404,7 @@ fn construct_entry_list(doc: &BaseDocument, form_id: NodeId, submitter_id: NodeI
+         //   field is an input element whose type attribute is in the Radio Button state and whose checkedness is false,
+         //  then continue.
+         if datalist_ancestor(doc, node.id)
+-            || element.attr(local_name!("disabled")).is_some()
++            || element.is_actually_disabled()
+             || (element.name.local == local_name!("button") && node.id != submitter_id)
+             || element.name.local == local_name!("input")
+                 && ((matches!(element_type, Some("checkbox" | "radio"))
+diff --git a/packages/blitz-dom/src/mutator.rs b/packages/blitz-dom/src/mutator.rs
+index a43f2a0d..4abf00d6 100644
+--- a/packages/blitz-dom/src/mutator.rs
++++ b/packages/blitz-dom/src/mutator.rs
+@@ -8,6 +8,7 @@ use std::collections::HashSet;
+ use std::mem;
+ use std::ops::{Deref, DerefMut, Range};
+ 
++use crate::form::DisabledScope;
+ use crate::layout::damage::ALL_DAMAGE;
+ use crate::net::{ResourceHandler, StylesheetHandler};
+ use crate::node::{CanvasData, NodeFlags, SpecialElementData};
+@@ -183,7 +184,11 @@ impl DocumentMutator<'_> {
+     }
+ 
+     pub fn deep_clone_node(&mut self, node_id: NodeId) -> NodeId {
+-        self.doc.deep_clone_node(node_id)
++        let clone_id = self.doc.deep_clone_node(node_id);
++        // The clone has no parent: a disabled fieldset around the original no longer
++        // disables what it copied
++        self.doc.update_disabled_states(clone_id);
++        clone_id
+     }
+ 
+     /// Create (or return the existing) "template contents" fragment node for a
+@@ -416,8 +421,9 @@ impl DocumentMutator<'_> {
+             return;
+         }
+ 
+-        if *attr == local_name!("disabled") && element.can_be_disabled() {
+-            node.disable();
++        if *attr == local_name!("disabled") && element.has_disabled_state() {
++            // The element, and for a fieldset the controls inside it
++            self.doc.update_disabled_states(node_id);
+             return;
+         }
+ 
+@@ -549,8 +555,9 @@ impl DocumentMutator<'_> {
+         let tag = &element.name.local;
+         let attr = &name.local;
+ 
+-        if *attr == local_name!("disabled") && element.can_be_disabled() {
+-            node.enable();
++        if *attr == local_name!("disabled") && element.has_disabled_state() {
++            // The element, and for a fieldset the controls inside it
++            self.doc.update_disabled_states(node_id);
+             return;
+         }
+ 
+@@ -610,6 +617,7 @@ impl DocumentMutator<'_> {
+     /// Remove the node from it's parent but don't drop it
+     pub fn remove_node(&mut self, node_id: NodeId) {
+         let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
++        let disabled_scope = self.doc.disabled_scope(node_id);
+         // Process the subtree *before* severing the parent link so that
+         // interaction state referencing removed nodes can retarget to the
+         // nearest surviving ancestor.
+@@ -633,6 +641,8 @@ impl DocumentMutator<'_> {
+             }
+             self.maybe_record_node(parent_id);
+         }
++        self.doc
++            .update_disabled_scope(node_id, disabled_scope, DisabledScope::default());
+     }
+ 
+     pub fn remove_and_drop_node(&mut self, node_id: NodeId) -> Option<Node> {
+@@ -647,6 +657,8 @@ impl DocumentMutator<'_> {
+         on_drop: &mut dyn FnMut(NodeId),
+     ) -> Option<Node> {
+         let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
++        // Only a fieldset whose legend child it is can change: the node is dropped
++        let legend_of_fieldset = self.doc.disabled_scope(node_id).fieldset;
+         self.process_removed_subtree(node_id);
+ 
+         let node = self.doc.drop_node_ignoring_parent_with(node_id, on_drop);
+@@ -670,6 +682,9 @@ impl DocumentMutator<'_> {
+ 
+             self.maybe_record_node(parent_id);
+         }
++        if let Some(fieldset) = legend_of_fieldset {
++            self.doc.update_disabled_states(fieldset);
++        }
+ 
+         node
+     }
+@@ -879,6 +894,14 @@ impl DocumentMutator<'_> {
+         // are still intact; the state is transferred after the children are reattached.
+         let mut focus_within_old_chain: Option<Vec<NodeId>> = None;
+ 
++        // What the moves can change in the disabled states, read in the places the children
++        // leave (all of them before any is detached: one may be the first legend of a
++        // fieldset another is in)
++        let disabled_scopes: Vec<DisabledScope> = child_ids
++            .iter()
++            .map(|&child_id| self.doc.disabled_scope(child_id))
++            .collect();
++
+         // Detach the children from their old parents *before* inserting them into
+         // the new parent (matching DOM `insertBefore` semantics). If a child is
+         // being moved within the same parent then detaching it after insertion
+@@ -952,6 +975,11 @@ impl DocumentMutator<'_> {
+             }
+         }
+ 
++        for (&child_id, &before) in child_ids.iter().zip(&disabled_scopes) {
++            let after = self.doc.disabled_scope(child_id);
++            self.doc.update_disabled_scope(child_id, before, after);
++        }
++
+         // Transfer :focus-within from the old ancestor chain to the new one (the
+         // shared prefix stays). If the subtree left the document, the focus was
+         // cleared with it and only the old chain needs the state removed.
+diff --git a/packages/blitz-dom/src/node/element.rs b/packages/blitz-dom/src/node/element.rs
+index 00d03bbd..1e92fd4e 100644
+--- a/packages/blitz-dom/src/node/element.rs
++++ b/packages/blitz-dom/src/node/element.rs
+@@ -477,6 +477,17 @@ impl ElementData {
+             layout_data: None,
+             transform: None,
+         };
++        // The element state needs to be modified if the element can be disabled. Its own
++        // attribute only: a disabled fieldset above it disables it once it is inserted
++        // there (`BaseDocument::update_disabled_states`). Focusability follows the state.
++        if data.has_disabled_state() {
++            data.element_state
++                .insert(match data.has_attr(local_name!("disabled")) {
++                    true => ElementState::DISABLED,
++                    false => ElementState::ENABLED,
++                });
++        }
++
+         data.flush_is_focussable();
+         data.flush_link_state();
+ 
+@@ -492,15 +503,6 @@ impl ElementData {
+             data.element_state.insert(ElementState::CHECKED);
+         }
+ 
+-        // The element state needs to be modified if the element can be disabled.
+-        if data.can_be_disabled() {
+-            data.element_state
+-                .insert(match data.has_attr(local_name!("disabled")) {
+-                    true => ElementState::DISABLED,
+-                    false => ElementState::ENABLED,
+-                });
+-        }
+-
+         data.flush_open_state();
+ 
+         data
+@@ -541,6 +543,20 @@ impl ElementData {
+         local_names!("button", "input", "select", "textarea").contains(&self.name.local)
+     }
+ 
++    /// Whether the element has a disabled state (`ElementState::DISABLED` or `ENABLED`,
++    /// what `:disabled` and `:enabled` match): the form controls that can be disabled and
++    /// `fieldset` (HTML: a disabled fieldset matches `:disabled`).
++    pub fn has_disabled_state(&self) -> bool {
++        self.can_be_disabled() || self.name.local == local_name!("fieldset")
++    }
++
++    /// Whether the element is actually disabled (HTML): a form control with a `disabled`
++    /// attribute or inside a disabled `fieldset` (not in its first `legend`), or a disabled
++    /// `fieldset`. Kept in the element state by the document's mutations.
++    pub fn is_actually_disabled(&self) -> bool {
++        self.element_state.contains(ElementState::DISABLED)
++    }
++
+     /// Whether this element is a link (an `<a>` or `<area>` element with an `href` attribute)
+     pub fn is_link(&self) -> bool {
+         (self.name.local == local_name!("a") || self.name.local == local_name!("area"))
+@@ -698,8 +714,10 @@ impl ElementData {
+     }
+ 
+     pub fn flush_is_focussable(&mut self) {
+-        // A boolean attribute: present means true, whatever its value (often "")
+-        let disabled = self.has_attr(local_name!("disabled"));
++        // An actually disabled element (its own `disabled` attribute, whatever its value, or a
++        // disabled fieldset around it) is not focusable; a `disabled` attribute on any other
++        // element means nothing (HTML).
++        let disabled = self.is_actually_disabled();
+         let tabindex: Option<i32> = self.attr_parsed(local_name!("tabindex"));
+         let contains_sub_document: bool = self.sub_doc_data().is_some();
+ 
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index 18a4cb3a..e80aa566 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -859,7 +859,7 @@ impl Node {
+     // It does not disable any children which should be disabled as well (relevant for the `select` element).
+     pub fn disable(&mut self) {
+         if let Some(data) = self.element_data_mut() {
+-            if data.can_be_disabled() {
++            if data.has_disabled_state() {
+                 data.element_state.insert(ElementState::DISABLED);
+                 data.element_state.remove(ElementState::ENABLED);
+             }
+@@ -871,7 +871,7 @@ impl Node {
+     // It does not enable any children which should be enabled as well (relevant for the `select` element).
+     pub fn enable(&mut self) {
+         if let Some(data) = self.element_data_mut() {
+-            if data.can_be_disabled() {
++            if data.has_disabled_state() {
+                 data.element_state.insert(ElementState::ENABLED);
+                 data.element_state.remove(ElementState::DISABLED);
+             }
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 44ae1f3b..a14c7c9b 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -27,6 +27,7 @@ mod dir_attribute;
+ mod disabled_click;
+ mod display_contents;
+ mod event_queue;
++mod fieldset_disabled;
+ mod fixed_in_stacking_context;
+ mod fixed_viewport_scroll;
+ mod flex_grid_order;
+diff --git a/tests/blitz-tests/tests/fieldset_disabled.rs b/tests/blitz-tests/tests/fieldset_disabled.rs
+new file mode 100644
+index 00000000..d70c38f3
+--- /dev/null
++++ b/tests/blitz-tests/tests/fieldset_disabled.rs
+@@ -0,0 +1,261 @@
++//! A disabled `fieldset` disables the form controls inside it, except those in
++//! its first `legend` child (HTML, "the disabled attribute" of `fieldset`): they
++//! match `:disabled` (and the fieldsets inside it too), cannot take the focus and
++//! get no click. The state follows the attribute and the tree: a control inserted
++//! into a disabled fieldset or moved out of one, a legend inserted before the first
++//! one or removed.
++
++use blitz_dom::{BaseDocument, CopyStyleGetters, NodeId, QualName, local_name, ns};
++use blitz_test_harness::{Harness, HarnessOptions, mouse_pointer_event, pointer_event};
++use blitz_traits::events::{BlitzPointerId, MouseEventButton, MouseEventButtons, UiEvent};
++use keyboard_types::Modifiers;
++
++const PAGE: &str = r#"<html><head><style>
++    :disabled { color: rgb(255, 0, 0); }
++    :enabled { color: rgb(0, 128, 0); }
++    button, input, textarea { display: block; width: 100px; height: 20px; margin: 0; }
++    fieldset, legend, p { margin: 0; padding: 0; border: 0; }
++</style></head><body style="margin:0">
++    <button id=before>before</button>
++    <fieldset id=fs disabled>
++        <legend id=legend><button id=in-legend>legend</button></legend>
++        <p id=text>text</p>
++        <button id=b>b</button>
++        <input id=t>
++        <div id=wrap><textarea id=ta></textarea></div>
++        <legend><button id=in-second-legend>second</button></legend>
++        <fieldset id=inner><button id=nested>nested</button></fieldset>
++    </fieldset>
++    <button id=after>after</button>
++</body></html>"#;
++
++const RED: [u8; 3] = [255, 0, 0];
++const GREEN: [u8; 3] = [0, 128, 0];
++
++fn harness() -> Harness {
++    Harness::from_html_with(
++        PAGE,
++        HarnessOptions {
++            width: 300,
++            height: 400,
++            ..Default::default()
++        },
++    )
++}
++
++fn color_of(doc: &BaseDocument, node_id: NodeId) -> [u8; 3] {
++    let styles = doc.get_node(node_id).unwrap().primary_styles().unwrap();
++    let color = styles.clone_color().into_srgb_legacy();
++    let srgb = color.raw_components();
++    [
++        (srgb[0] * 255.0).round() as u8,
++        (srgb[1] * 255.0).round() as u8,
++        (srgb[2] * 255.0).round() as u8,
++    ]
++}
++
++/// The color (`:disabled` red, `:enabled` green) and focusability of `selector`
++fn state(harness: &Harness, selector: &str) -> ([u8; 3], bool) {
++    let node_id = harness.node(selector);
++    let doc = harness.base();
++    (color_of(&doc, node_id), doc.get_node(node_id).unwrap().is_focussable())
++}
++
++fn click(harness: &mut Harness, selector: &str) -> bool {
++    let (x, y) = harness.center_of(selector);
++    let up = pointer_event(
++        BlitzPointerId::Mouse,
++        x,
++        y,
++        MouseEventButton::Main,
++        MouseEventButtons::empty(),
++        Modifiers::default(),
++    );
++    let events = harness.dispatch_recorded([
++        UiEvent::PointerDown(mouse_pointer_event(x, y)),
++        UiEvent::PointerUp(up),
++    ]);
++    harness.pump();
++    events.iter().any(|event| event == "click")
++}
++
++fn disabled_attr() -> QualName {
++    QualName::new(None, ns!(), local_name!("disabled"))
++}
++
++const DISABLED: [&str; 5] = ["#b", "#t", "#ta", "#in-second-legend", "#nested"];
++const ENABLED: [&str; 3] = ["#before", "#in-legend", "#after"];
++
++fn assert_disabled(harness: &Harness, selector: &str) {
++    assert_eq!(state(harness, selector), (RED, false), "{selector}");
++}
++
++fn assert_enabled(harness: &Harness, selector: &str) {
++    assert_eq!(state(harness, selector), (GREEN, true), "{selector}");
++}
++
++#[test]
++fn controls_in_a_disabled_fieldset_are_disabled_except_in_its_first_legend() {
++    let harness = harness();
++    for selector in DISABLED {
++        assert_disabled(&harness, selector);
++    }
++    for selector in ENABLED {
++        assert_enabled(&harness, selector);
++    }
++    // The fieldsets match `:disabled` too: the outer by its attribute, the inner by the outer
++    let doc = harness.base();
++    assert_eq!(color_of(&doc, harness.node("#fs")), RED);
++    assert_eq!(color_of(&doc, harness.node("#inner")), RED);
++}
++
++#[test]
++fn tab_skips_them() {
++    let mut harness = harness();
++    let before = harness.node("#before");
++    let mut doc = harness.base_mut();
++    doc.set_focus_to(before);
++    let order: Vec<_> = (0..2).filter_map(|_| doc.focus_next_node()).collect();
++    drop(doc);
++    assert_eq!(order, [harness.node("#in-legend"), harness.node("#after")]);
++}
++
++#[test]
++fn a_pointerdown_on_them_does_not_focus_them() {
++    let mut harness = harness();
++    let before = harness.focused();
++    for selector in ["#t", "#ta", "#b"] {
++        click(&mut harness, selector);
++        assert_eq!(harness.focused(), before, "{selector}");
++    }
++    // An enabled field does take it
++    click(&mut harness, "#after");
++    assert_eq!(harness.focused(), Some(harness.node("#after")));
++}
++
++#[test]
++fn they_get_no_click_but_the_rest_of_the_fieldset_does() {
++    let mut harness = harness();
++    assert!(!click(&mut harness, "#b"));
++    assert!(!click(&mut harness, "#ta"));
++    assert!(!click(&mut harness, "#nested"));
++    assert!(click(&mut harness, "#in-legend"));
++    // Not a control: a disabled fieldset does not block clicks on its other content
++    assert!(click(&mut harness, "#text"));
++}
++
++#[test]
++fn the_state_follows_the_fieldset_attribute() {
++    let mut harness = harness();
++    let fs = harness.node("#fs");
++    harness.base_mut().mutate().clear_attribute(fs, disabled_attr());
++    harness.pump();
++    for selector in DISABLED.iter().chain(&ENABLED) {
++        assert_enabled(&harness, selector);
++    }
++    assert!(click(&mut harness, "#b"));
++
++    harness
++        .base_mut()
++        .mutate()
++        .set_attribute(fs, disabled_attr(), "");
++    harness.pump();
++    for selector in DISABLED {
++        assert_disabled(&harness, selector);
++    }
++    assert!(!click(&mut harness, "#b"));
++
++    // A control's own attribute does not enable it inside a disabled fieldset
++    let b = harness.node("#b");
++    harness
++        .base_mut()
++        .mutate()
++        .set_attribute(b, disabled_attr(), "");
++    harness.base_mut().mutate().clear_attribute(b, disabled_attr());
++    harness.pump();
++    assert_disabled(&harness, "#b");
++}
++
++#[test]
++fn the_state_follows_the_tree() {
++    let mut harness = harness();
++    let fs = harness.node("#fs");
++    let wrap = harness.node("#wrap");
++    let body = harness.base().get_node(fs).unwrap().parent.unwrap();
++
++    // A button made and appended inside the fieldset is disabled; moved out, enabled
++    let mut doc = harness.base_mut();
++    let mut mutator = doc.mutate();
++    let new = mutator.create_element(
++        QualName::new(None, ns!(html), local_name!("button")),
++        vec![blitz_dom::Attribute {
++            name: QualName::new(None, ns!(), local_name!("id")),
++            value: "new".into(),
++        }],
++    );
++    mutator.append_children(wrap, &[new]);
++    drop(mutator);
++    drop(doc);
++    harness.pump();
++    assert_disabled(&harness, "#new");
++    harness.base_mut().mutate().append_children(body, &[new]);
++    harness.pump();
++    assert_enabled(&harness, "#new");
++
++    // The wrapper with its textarea moved out, then removed and put back
++    harness.base_mut().mutate().append_children(body, &[wrap]);
++    harness.pump();
++    assert_enabled(&harness, "#ta");
++    harness.base_mut().mutate().append_children(fs, &[wrap]);
++    harness.pump();
++    assert_disabled(&harness, "#ta");
++    // Removed (kept, with no parent): no fieldset disables it, so it is focusable again
++    harness.base_mut().mutate().remove_node(wrap);
++    let doc = harness.base();
++    let wrap_node = doc.get_node(wrap).unwrap();
++    let ta = wrap_node
++        .children
++        .iter()
++        .copied()
++        .find(|&id| doc.get_node(id).unwrap().element_data().is_some())
++        .unwrap();
++    assert!(doc.get_node(ta).unwrap().is_focussable());
++    drop(doc);
++
++    // A legend inserted before the first one takes its place: the old first legend's
++    // button is disabled, the new one's enabled; removing it gives the place back
++    let first = harness.node("#legend");
++    let mut doc = harness.base_mut();
++    let mut mutator = doc.mutate();
++    let legend = mutator.create_element(
++        QualName::new(None, ns!(html), local_name!("legend")),
++        vec![],
++    );
++    let inner = mutator.create_element(
++        QualName::new(None, ns!(html), local_name!("button")),
++        vec![blitz_dom::Attribute {
++            name: QualName::new(None, ns!(), local_name!("id")),
++            value: "new-legend".into(),
++        }],
++    );
++    mutator.append_children(legend, &[inner]);
++    mutator.insert_nodes_before(first, &[legend]);
++    drop(mutator);
++    drop(doc);
++    harness.pump();
++    assert_enabled(&harness, "#new-legend");
++    assert_disabled(&harness, "#in-legend");
++    harness.base_mut().mutate().remove_and_drop_node(legend);
++    harness.pump();
++    assert_enabled(&harness, "#in-legend");
++}
++
++#[test]
++fn a_clone_is_not_disabled_by_the_fieldset_of_its_original() {
++    let mut harness = harness();
++    let b = harness.node("#b");
++    let clone = harness.base_mut().mutate().deep_clone_node(b);
++    let doc = harness.base();
++    let node = doc.get_node(clone).unwrap();
++    assert!(node.is_focussable());
++}

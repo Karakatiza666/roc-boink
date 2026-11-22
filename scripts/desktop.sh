@@ -13,7 +13,10 @@
 #                                       database when it has the rev, else from GitHub; also
 #                                       anyrender_vello 0.16.0 with platforms/desktop/patches/
 #                                       anyrender (M7: one GPU device for all windows) in
-#                                       .tmp/desktop/anyrender-src
+#                                       .tmp/desktop/anyrender-src, and accesskit_atspi_common
+#                                       0.21.1 with platforms/desktop/patches/accesskit (Q3:
+#                                       expanded, sort, active descendant) in
+#                                       .tmp/desktop/accesskit-src
 #   scripts/desktop.sh host             blitz, then cargo build of the host (build.rs builds the Zig engine),
 #                                       then platforms/desktop/targets/<this machine's target>/
 #                                       (x64glibc, arm64glibc, arm64mac or x64mac): libhost.a
@@ -228,6 +231,7 @@ UI=(
 	"m7/quit-exit examples/desktop/counter.roc"
 	"queue/fixed tests/desktop/queue/shapes.roc"
 	"queue/disabled tests/desktop/queue/shapes.roc"
+	"queue/fieldset tests/desktop/queue/fieldset.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
@@ -259,6 +263,7 @@ BLITZ_PATCHES=$PF/patches/blitz
 BLITZ_SRC=$OUT/blitz-src
 blitz() {
 	anyrender || return 1
+	accesskit || return 1
 	local rev want db
 	rev=$(sed -n 's/^blitz-dom = { git = "[^"]*", rev = "\([0-9a-f]*\)".*/\1/p' "$PF/host/Cargo.toml")
 	[ -n "$rev" ] || { echo "desktop: no Blitz rev in $PF/host/Cargo.toml"; return 1; }
@@ -285,34 +290,46 @@ blitz() {
 	echo "desktop: Blitz $rev with $(wc -l < "$BLITZ_PATCHES/series") patches in $BLITZ_SRC"
 }
 
-# Milestone M7: the patched anyrender_vello (platforms/desktop/patches/anyrender/README.md):
-# the crates.io crate named in `source` (cargo's cache, else static.crates.io; SHA-256
-# checked), the series applied, in .tmp/desktop/anyrender-src (the host's [patch.crates-io]).
-ANYRENDER_PATCHES=$PF/patches/anyrender
-ANYRENDER_SRC=$OUT/anyrender-src/anyrender_vello
-anyrender() {
-	local name ver sum want crate p dl=$OUT/anyrender-src/download
-	read -r name ver sum < "$ANYRENDER_PATCHES/source"
-	want="$name $ver $(cd "$ANYRENDER_PATCHES" && cat series $(cat series) | $SHA256 | cut -c1-16)"
-	if [ -f "$ANYRENDER_SRC/.shp-stamp" ] && [ "$(cat "$ANYRENDER_SRC/.shp-stamp")" = "$want" ]; then return 0; fi
+# A crates.io crate built with a carried patch series (the host's [patch.crates-io]): the
+# crate named in PATCHES/source (`name version sha256`; cargo's cache, else
+# static.crates.io; SHA-256 checked) unpacked in DIR/NAME with PATCHES/series applied;
+# made again when the version or a patch changes. Milestone M7: anyrender_vello
+# (platforms/desktop/patches/anyrender/README.md: one GPU device for all windows); desktop
+# work queue Q3: accesskit_atspi_common (platforms/desktop/patches/accesskit/README.md:
+# expanded, sort and active descendant on AT-SPI).
+patched_crate() { # PATCHES DIR
+	local patches=$1 dir=$2 name ver sum want crate p src dl=$2/download
+	read -r name ver sum < "$patches/source"
+	src=$dir/$name
+	want="$name $ver $(cd "$patches" && cat series $(cat series) | $SHA256 | cut -c1-16)"
+	if [ -f "$src/.shp-stamp" ] && [ "$(cat "$src/.shp-stamp")" = "$want" ]; then return 0; fi
 	crate=$(ls "${CARGO_HOME:-$HOME/.cargo}"/registry/cache/*/"$name-$ver.crate" 2> /dev/null | head -1 || true)
 	if [ -z "$crate" ]; then
 		mkdir -p "$dl"
 		crate=$dl/$name-$ver.crate
 		curl -sSfL -o "$crate" "https://static.crates.io/crates/$name/$name-$ver.crate" || { echo "desktop: cannot download $name $ver"; return 1; }
 	fi
-	[ "$($SHA256 < "$crate" | cut -c1-64)" = "$sum" ] || { echo "desktop: $crate does not have the SHA-256 in $ANYRENDER_PATCHES/source"; return 1; }
-	rm -rf "$ANYRENDER_SRC" "$OUT/anyrender-src/$name-$ver"
-	mkdir -p "$OUT/anyrender-src"
-	tar -xzf "$crate" -C "$OUT/anyrender-src"
-	mv "$OUT/anyrender-src/$name-$ver" "$ANYRENDER_SRC"
+	[ "$($SHA256 < "$crate" | cut -c1-64)" = "$sum" ] || { echo "desktop: $crate does not have the SHA-256 in $patches/source"; return 1; }
+	rm -rf "$src" "$dir/$name-$ver"
+	mkdir -p "$dir"
+	tar -xzf "$crate" -C "$dir"
+	mv "$dir/$name-$ver" "$src"
+	# The crate's files keep their packing times, older than the last build: cargo would
+	# take a source made again with fewer patches for unchanged. Now is newer than any build.
+	find "$src" -type f -exec touch {} +
 	# A repository of its own: `git apply` inside this checkout's tree would skip the files.
-	git -C "$ANYRENDER_SRC" init -q
-	for p in $(cat "$ANYRENDER_PATCHES/series"); do
-		git -C "$ANYRENDER_SRC" apply "$ROOT/$ANYRENDER_PATCHES/$p" || { echo "desktop: $p does not apply to $name $ver"; return 1; }
+	git -C "$src" init -q
+	for p in $(cat "$patches/series"); do
+		git -C "$src" apply "$ROOT/$patches/$p" || { echo "desktop: $p does not apply to $name $ver"; return 1; }
 	done
-	echo "$want" > "$ANYRENDER_SRC/.shp-stamp"
-	echo "desktop: $name $ver with $(wc -l < "$ANYRENDER_PATCHES/series") patches in $ANYRENDER_SRC"
+	echo "$want" > "$src/.shp-stamp"
+	echo "desktop: $name $ver with $(wc -l < "$patches/series") patches in $src"
+}
+anyrender() {
+	patched_crate "$PF/patches/anyrender" "$OUT/anyrender-src"
+}
+accesskit() {
+	patched_crate "$PF/patches/accesskit" "$OUT/accesskit-src"
 }
 
 # The C runtime an app links with (milestone M6, hermetic): Zig's start file and glibc

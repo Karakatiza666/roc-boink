@@ -125,3 +125,8 @@ accesskit_xplat = { path = "../../../.tmp/desktop/blitz-src/packages/accesskit_x
 # patched by `scripts/desktop.sh blitz` in .tmp/desktop/anyrender-src.
 [patch.crates-io]
 anyrender_vello = { path = "../../../.tmp/desktop/anyrender-src/anyrender_vello" }
+# Desktop work queue Q3: accesskit_atspi_common (under accesskit_unix, the AT-SPI adapter)
+# with our patches (platforms/desktop/patches/accesskit/: expanded, sort and active
+# descendant on AT-SPI), unpacked and patched by `scripts/desktop.sh blitz` in
+# .tmp/desktop/accesskit-src.
+accesskit_atspi_common = { path = "../../../.tmp/desktop/accesskit-src/accesskit_atspi_common" }

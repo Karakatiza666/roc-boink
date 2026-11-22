@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sun, 22 Nov 2026 19:23:13 +0400
+Subject: [PATCH 2/3] Map the sort direction to the sort object attribute
+
+AccessKit's `sort_direction` (aria-sort on a column header) did not
+reach AT-SPI, so a screen reader could not say which column a table is
+sorted by. Core-AAM maps aria-sort to the object attribute
+`sort:ascending`, `sort:descending` or `sort:other` (no attribute for
+none), as Chromium and Firefox expose it.
+---
+ src/node.rs | 45 +++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 43 insertions(+), 2 deletions(-)
+
+diff --git a/src/node.rs b/src/node.rs
+index 7eba88b..6b6b3ad 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -10,7 +10,7 @@
+ 
+ use accesskit::{
+     Action, ActionData, ActionRequest, Affine, Live, NodeId, Orientation, Point, Rect, Role,
+-    Toggled, TreeId,
++    SortDirection, Toggled, TreeId,
+ };
+ use accesskit_consumer::{FilterResult, FullNodeId, NodeRef, Tree, TreeState};
+ use atspi_common::{
+@@ -442,6 +442,15 @@ impl NodeWrapper<'_> {
+         if let Some(role_description) = self.braille_role_description() {
+             attributes.insert("brailleroledescription", role_description.to_string());
+         }
++        // Core-AAM (AT-SPI): aria-sort is the object attribute `sort`
++        if let Some(direction) = self.0.sort_direction() {
++            let direction = match direction {
++                SortDirection::Ascending => "ascending",
++                SortDirection::Descending => "descending",
++                SortDirection::Other => "other",
++            };
++            attributes.insert("sort", direction.to_string());
++        }
+ 
+         attributes
+     }
+@@ -2075,7 +2084,7 @@ pub struct CacheNode {
+ #[cfg(test)]
+ mod tests {
+     use super::NodeWrapper;
+-    use accesskit::{Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
++    use accesskit::{Node, NodeId, Role, SortDirection, TreeId, TreeInfo, TreeUpdate};
+     use accesskit_consumer::Tree;
+     use atspi_common::State;
+ 
+@@ -2114,4 +2123,36 @@ mod tests {
+             .collect();
+         assert_eq!(states, [(true, false), (true, true), (false, false)]);
+     }
++
++    #[test]
++    fn sort_direction_maps_to_the_sort_attribute() {
++        let header = |direction: Option<SortDirection>| {
++            let mut node = Node::new(Role::ColumnHeader);
++            if let Some(direction) = direction {
++                node.set_sort_direction(direction);
++            }
++            node
++        };
++        let tree = tree(vec![
++            header(Some(SortDirection::Ascending)),
++            header(Some(SortDirection::Descending)),
++            header(Some(SortDirection::Other)),
++            header(None),
++        ]);
++        let sorts: Vec<_> = tree
++            .state()
++            .root()
++            .children()
++            .map(|node| NodeWrapper(&node).attributes().get("sort").cloned())
++            .collect();
++        assert_eq!(
++            sorts,
++            [
++                Some("ascending".to_string()),
++                Some("descending".to_string()),
++                Some("other".to_string()),
++                None
++            ]
++        );
++    }
+ }

@@ -24,7 +24,13 @@ all` 400 passed and the same 2 failed as without them (`inline_svg_restyle`), wi
 tests (each fails without its patch); `cargo test -p blitz-dom --no-default-features --features
 svg,woff,accessibility` 130 passed, the same 2 failed; `cargo check` of `blitz-dom` (with
 `writing-mode,resolve-stats`), `blitz-paint`, `blitz-shell`, `dioxus-native-dom`,
-`blitz-vibey-script` with no new warnings.
+`blitz-vibey-script` with no new warnings. 0023–0024 (desktop work queue Q2d and Q3,
+`docs/gpu/blitz-design.md` 12): `cargo test -p blitz-tests --test all` 411 passed and the same 2
+failed (`inline_svg_restyle`), with the 11 new tests; `cargo test -p blitz-dom
+--no-default-features --features svg,woff,accessibility` 131 passed and the same 1 failed as
+without them (`hover_styles_apply_and_clear`; these counts are with the `fontique` line below);
+`cargo check` of the same crates with no new warnings (`blitz-paint`'s unused `Intrinsic` under
+`blitz-shell` is upstream's). Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
 with the series as commits; step 2 of "Updating the pin" makes one), then `git format-patch --zero-commit --no-signature -o
@@ -37,10 +43,12 @@ went upstream is deleted from `series` with its note below. When `series` is emp
 
 The patches stack: later ones were written on top of earlier ones and their diffs carry the
 earlier ones' lines as context. Rebase them in `series` order. The chains are 0001 → 0002 → 0003
-(events), 0010 → 0014 (all in `accessibility.rs`), 0015 → 0017 → 0018 (0017's context has
+(events), 0010 → 0014 → 0024 (all in `accessibility.rs`), 0015 → 0017 → 0018 (0017's context has
 0015's counter lines) and 0019 → 0020 → 0021 (0020 edits 0019's `offset_from_root`; 0021 uses
 0020's `Node::is_root_element_box`). 0022 is independent in code, but its line in
-`tests/blitz-tests/tests/all.rs` has 0019's as context.
+`tests/blitz-tests/tests/all.rs` has 0019's as context. 0023 edits lines of 0007
+(`flush_is_focussable`), 0011 (the disabled flag in `accessibility.rs`) and 0022
+(`is_in_disabled_form_control`).
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -66,6 +74,8 @@ earlier ones' lines as context. Rebase them in `series` order. The chains are 00
 | 0020 | fixed boxes stay in a scrolled viewport | Q1 | `queue/fixed` (measured: its pixel golden); blitz-tests `fixed_viewport_scroll` | low |
 | 0021 | `getBoundingClientRect` with transforms | Q1 | `queue/fixed` (measured); blitz-tests `bounding_rect_transform` | medium |
 | 0022 | no click on disabled controls | Q2 | `queue/disabled`, `m3/textsync` (measured); blitz-tests `disabled_click` | low |
+| 0023 | disabled `fieldset` | Q2d | `queue/fieldset` (measured); blitz-tests `fieldset_disabled` | medium |
+| 0024 | no comment or unknown-role nodes in the AccessKit tree | Q3 | a11y check (widgets; measured); blitz-tests `accessibility_generic` | low |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
@@ -380,8 +390,11 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   new `toggled_from_aria`; imports).
 - **Covered by:** the a11y check, `check_widgets` in `tests/desktop/a11y/check.py`: slider
   Volume value 40 and range 0..100, separator "Resize Name" value 180, the dialog's `modal`
-  state. `aria-sort` and `aria-activedescendant` are not visible on AT-SPI (accesskit_unix 0.24
-  does not map them), so no test covers those two.
+  state; since Q3 (with `../accesskit` 0002 and 0003) `aria-sort` (the column headers' `sort`
+  attribute, none, then ascending and descending on City) and `aria-activedescendant` (the open
+  select's option Pear is focused, not the combobox, and the combobox sends
+  `object:active-descendant-changed` naming it). **Measured** (2026-11-23, with those two
+  mappings removed from 0010): the sort and active-descendant checks fail.
 - **Rebase risk:** medium. 0010 to 0014 all edit `build_accessibility_node`; one upstream change
   there conflicts with all five.
 - **Drop when:** upstream maps them.
@@ -706,10 +719,93 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Look for:** a disabled check before `queue_ua_event(target, DomEventData::Click(..))` in
   `handle_pointerup`. If upstream has it and the router still had a workaround, nothing would
   double; with neither, `queue/disabled` fails.
-- **Not covered:** a control inside a disabled `fieldset` is not disabled in Blitz (not for
-  `:disabled` or focus either), so it still gets clicks. The router's workaround treated every
-  element inside a disabled `fieldset` as disabled, which browsers do not; no app here uses
-  `fieldset`.
+- **Fieldsets:** 0023 makes a control in a disabled `fieldset` disabled; this test then reads
+  its state, so it gets no click either.
+
+### 0023 Disable the form controls inside a disabled fieldset
+
+- **File:** `0023-Disable-the-form-controls-inside-a-disabled-fieldset.patch` (+477 −31, 8
+  files; the code +215 −31).
+- **Milestone:** desktop work queue Q2d.
+- **What / why:** HTML: a form control is disabled when it has a `disabled` attribute or is
+  inside a `fieldset` with one, except inside that fieldset's first `legend` child; such a
+  fieldset, and a fieldset inside it, is a disabled fieldset (`:disabled`). Blitz disabled a
+  control by its own attribute only, so a control in a disabled fieldset matched `:enabled`,
+  took the focus (Tab, a click, which also moved its caret) and got clicks. The element state
+  (`ElementState::DISABLED`/`ENABLED`, what Stylo's `:disabled`/`:enabled` match) is now the one
+  record of "actually disabled", kept for `button`, `input`, `select`, `textarea` and `fieldset`
+  (`ElementData::has_disabled_state`, `is_actually_disabled`). New
+  `BaseDocument::update_disabled_states` recomputes it for a subtree from the attributes and the
+  disabled fieldsets above (`is_disabled_by_fieldset`), snapshotting each changed element in the
+  document first, so Stylo restyles only what depends on the state. The mutator calls it where
+  the state can change: a `disabled` attribute set or removed (a fieldset's: its subtree), a
+  node inserted, moved or removed under a disabled fieldset or a `legend` child of one (its
+  first legend may change; `disabled_scope`, read before and after the move, keeps the walk to
+  the nodes involved: one ancestor walk per inserted node), a clone. Everything else reads the
+  state: focusability (`flush_is_focussable`, so 0007's attribute test is now the state: a
+  `disabled` attribute on a `div` no longer makes it unfocusable, as in browsers), the
+  pointerdown's click target (no focus, caret or selection), click suppression (0022; the
+  fieldset itself is no such control, its other content gets clicks, as in browsers), the
+  AccessKit disabled flag (0011's line) and form submission (disabled controls are left out).
+- **Without it:** a control in a disabled fieldset is enabled for everything; the router's
+  removed workaround (Q2) had disabled clicks on anything inside one, which browsers do not.
+- **Touches:** `blitz-dom/src/form.rs` (`is_in_disabled_form_control`; new `DisabledScope`,
+  `is_disabled_by_fieldset`, `update_disabled_states`, `disabled_scope`,
+  `update_disabled_scope`; the disabled test of form submission). `blitz-dom/src/mutator.rs`
+  (`deep_clone_node`, `set_attribute`, `clear_attribute`, `remove_node`,
+  `remove_and_drop_node_with`, `add_children_to_parent`). `blitz-dom/src/node/element.rs`
+  (`ElementData::new`: the state is set before the focusability; `can_be_disabled` beside the
+  new `has_disabled_state` and `is_actually_disabled`; `flush_is_focussable`).
+  `blitz-dom/src/node/node.rs` (`disable`, `enable`). `blitz-dom/src/events/pointer.rs`
+  (`handle_pointerdown`, `ClickTarget::Disabled`). `blitz-dom/src/accessibility.rs` (the
+  disabled flag). `tests/blitz-tests/tests/fieldset_disabled.rs` (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/fieldset.txt` (app `queue/fieldset.roc`): `:disabled` on
+  the controls and the fieldset, the legend's button enabled, no click on a disabled button, no
+  focus from a click on a disabled field, Tab skips them, a button inserted while the fieldset is
+  disabled is disabled, the fieldset enabled from the model (`:enabled`, click, focus, Tab) and
+  disabled again. **Measured** (2026-11-23, without 0023 and 0024): the script fails at its first line
+  (`#in-btn` is `rgb(0, 90, 0)`, `:enabled`), and a click on it logs `in|fs`. blitz-tests
+  `fieldset_disabled` (7 tests; without the patch 6 fail, the seventh (a clone) guards the
+  clone path).
+- **Rebase risk:** medium. The hooks sit in `add_children_to_parent`, `remove_node` and the
+  attribute functions of `mutator.rs`, which upstream edits often; the rest is new code.
+- **Drop when:** upstream disables the controls of a disabled fieldset.
+- **Look for:** `fieldset` and `legend` in `form.rs` or `mutator.rs`; `:disabled` on a control
+  inside `<fieldset disabled>` in upstream's tests.
+- **Not covered:** `optgroup` and `option` (an option in a disabled `optgroup`): Blitz has no
+  `<select>` popup; the AccessKit flag of a disabled `option` still reads its own attribute.
+
+### 0024 Leave comments out of the AccessKit tree; elements with no role are generic
+
+- **File:** `0024-Leave-comments-out-of-the-AccessKit-tree-elements-wi.patch` (+114 −36, 5
+  files; the code +9 −2).
+- **Milestone:** desktop work queue Q3 (a).
+- **What / why:** Every DOM node that was neither an element nor a text node, so every comment,
+  became an AccessKit node of role `Unknown`, and so did every element with no role of its own
+  (`span`, `body`, `html`, custom elements). AccessKit's adapters keep `Unknown` nodes: AT-SPI
+  showed an "unknown" object for each (29 in the widgets app), and a culled list, whose rows
+  have comment markers between them, read as rows and unknown objects in turn. These were the
+  "unknown nodes" that M6 deviation (4) took for the `aria-hidden` spacers. A comment now has no
+  node; an element with no role is `GenericContainer` (HTML-AAM: `generic`, or no corresponding
+  role), which AccessKit's filter leaves out, giving its children to its parent, as browsers
+  do. `aria-hidden="true"` needed no change: upstream Blitz sets the hidden flag,
+  and `accesskit_consumer::common_filter`, which every adapter uses, leaves the subtree out
+  (checked: the spacers never reached AT-SPI). Three upstream tests found a hidden `div` by its
+  role (no node of role `GenericContainer`); they find it by id now, since `html` and `body` are
+  generic containers too. The roles test expects no `Unknown` element.
+- **Without it:** junk "unknown" objects on AT-SPI around and between real ones.
+- **Touches:** `blitz-dom/src/accessibility.rs` (`build_accessibility_tree`'s visit;
+  `build_accessibility_node`'s role fallback). `tests/blitz-tests/tests/accessibility_generic.rs`
+  (new), `accessibility_hidden.rs`, `accessibility_roles.rs`, `all.rs`.
+- **Covered by:** the a11y check (widgets: no object of role unknown; the table's children are
+  table rows only, so neither its comments nor its `aria-hidden` spacers). **Measured**
+  (2026-11-23, without 0023 and 0024): 29 unknown objects, the table's children alternate rows and
+  unknown objects. blitz-tests `accessibility_generic` (4 tests; 3 fail without it, the fourth
+  guards the hidden flag).
+- **Rebase risk:** low. Two lines; the upstream tests it edits may change.
+- **Drop when:** upstream skips comments and maps role-less elements to a generic role.
+- **Look for:** the `unwrap_or(Role::Unknown)` in `build_accessibility_node`; a `Comment` test
+  in `build_accessibility_tree`.
 
 ## Not patched
 
@@ -735,6 +831,3 @@ See `docs/gpu/blitz-design.md` 12, M3.
   change rebuilds and lays out the whole table (30 ms at 10,000 rows of 3 cells). The
   `writing-mode` build rounds every box (`physicalise_and_round_layout`; 0017 does the default
   build). Each is a larger upstream change than these patches.
-- **Disabled `fieldset`** (Q2): Blitz disables only `button`, `input`, `select` and `textarea`
-  with their own `disabled` attribute, not the controls inside a disabled `fieldset` (`:disabled`,
-  focus, clicks; 0007 and 0022 follow Blitz's set).

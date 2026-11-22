@@ -20,7 +20,6 @@
   --ui-pad: 6px;
   --ui-track: #d4d4da;
   --ui-thumb: 16px;
-  --ui-dialog-width: 340px;
 }
 
 .ui-select, .ui-menu { position: relative; display: inline-block; font-size: var(--ui-font-size); color: var(--ui-fg); }
@@ -47,14 +46,14 @@
 .ui-option[aria-selected="true"] { font-weight: bold; }
 .ui-option.ui-active, .ui-menuitem.ui-active { background: var(--ui-accent); color: var(--ui-accent-fg); }
 
-/* The dialog's backdrop and box are siblings, both fixed (no wrapping positioned layer: Blitz
- * puts fixed boxes in the root stacking context, so a z-indexed layer would hide the backdrop
- * from hit testing; platforms/desktop/patches/blitz/README.md). Centred by its width, not by a
- * transform: Blitz hit-tests a transformed fixed box away from where it paints it. */
-.ui-backdrop.ui-dim { z-index: 20; }
+/* The dialog's layer: one fixed, z-indexed box over the window that holds the dimmed backdrop
+ * (a click on it closes the dialog) and the dialog box, painted in tree order. The box is
+ * centred by a transform, so a dialog of any width is centred (restyle `.ui-dialog`'s width). */
+.ui-layer { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 20; }
+.ui-layer > .ui-backdrop { z-index: auto; }
 .ui-dialog {
-  position: fixed; top: 20%; left: calc(50% - var(--ui-dialog-width) / 2); width: var(--ui-dialog-width);
-  z-index: 21; max-width: 100%; box-sizing: border-box; padding: 16px;
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 340px;
+  max-width: 100%; box-sizing: border-box; padding: 16px;
   background: var(--ui-bg); color: var(--ui-fg); border-radius: 8px; font-size: var(--ui-font-size);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3); outline: none;
 }

@@ -1790,11 +1790,11 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 |---|---|---|---|
 | Q1 | Hit testing of fixed boxes as in browsers: a fixed box inside a z-indexed fixed layer, and a transformed fixed box (`translate(-50%, -50%)`) | One render law: the same CSS must behave the same on web and desktop. `packages/ui` only avoids these shapes today | M5 notes; patches README "Not patched". **Done** (2026-11-23): Blitz patches 0019–0021, `tests/desktop/queue/fixed.txt`; see "Q1 and Q2" below |
 | Q2 | No `click` on disabled controls in Blitz itself (browsers dispatch none) | The router drops them today; behaviour belongs in the DOM layer, as for the other events of the patch series | patches README "Not patched". **Done** (2026-11-23): Blitz patch 0022, the router's workaround removed, `tests/desktop/queue/disabled.txt`; see "Q1 and Q2" below |
-| Q2a | `packages/ui` drops its two fixed-box workarounds: the dialog's backdrop and box become one fixed z-indexed layer, and the dialog centres with `transform: translate(-50%, -50%)` for any width | They existed only for the Blitz bugs Q1 fixed; the same component CSS then reads as in a browser, on web and desktop | "Q1 and Q2" below |
+| Q2a | `packages/ui` drops its two fixed-box workarounds: the dialog's backdrop and box become one fixed z-indexed layer, and the dialog centres with `transform: translate(-50%, -50%)` for any width | They existed only for the Blitz bugs Q1 fixed; the same component CSS then reads as in a browser, on web and desktop | "Q1 and Q2" below. **Done** (2026-11-23): `ui.css`, the dialog goldens; see "Q2a, Q2d and Q3" below |
 | Q2b | Clips of an out-of-flow box: a browser clips it only by the clips on its containing-block chain; since 0019 the clips of the stacking context that paints it apply (a fixed backdrop inside a small `overflow: hidden` layer is cut to the layer). Needs per-item clip chains in blitz-paint | One render law | "Q1 and Q2" below; patches README "Not patched" |
 | Q2c | An opacity group is clipped to its border box (an upstream TODO), so an adopted box outside it is not painted | One render law | "Q1 and Q2" below |
-| Q2d | A disabled `fieldset` disables its controls (Blitz does not model it; the removed router workaround did) | HTML behaviour; no app uses `fieldset` yet | "Q1 and Q2" below |
-| Q3 | Accessibility gaps: `aria-hidden` nodes (the culled-list spacers) still on AT-SPI; accesskit_unix does not map expanded, sort direction or active descendant; 0010's `aria-sort` and `aria-activedescendant` untested | Screen-reader users see junk nodes and miss widget state in `packages/ui` | M6 deviations (3), (4); patches README coverage |
+| Q2d | A disabled `fieldset` disables its controls (Blitz does not model it; the removed router workaround did) | HTML behaviour; no app uses `fieldset` yet | "Q1 and Q2" below. **Done** (2026-11-23): Blitz patch 0023, `tests/desktop/queue/fieldset.txt`; see "Q2a, Q2d and Q3" below |
+| Q3 | Accessibility gaps: `aria-hidden` nodes (the culled-list spacers) still on AT-SPI; accesskit_unix does not map expanded, sort direction or active descendant; 0010's `aria-sort` and `aria-activedescendant` untested | Screen-reader users see junk nodes and miss widget state in `packages/ui` | M6 deviations (3), (4); patches README coverage. **Done** (2026-11-23): Blitz patch 0024, accesskit_atspi_common patches 0001–0003 (`platforms/desktop/patches/accesskit`), the a11y check; see "Q2a, Q2d and Q3" below |
 | Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched" |
 | Q5 | Large documents after D1: a table cell change rebuilds the whole table (30 ms at 10k rows), the first mount costs about 190 ms at 10k rows, AccessKit rebuilds its whole tree each frame while a screen reader listens | What still grows with the document (8.1 D2) | Perf pass notes |
 | Q6 | Wayland window creation 165 to 200 ms per window (sctk-adwaita runs `dbus-send` and `fc-match` for each window) | Multi-window startup; the rest of the first frame is now shared | M7 notes |
@@ -1862,6 +1862,86 @@ own `tests/blitz-tests` carried in the patches.
   chain, so an adopted fixed box in a small `overflow: hidden` layer is cut to the layer (a
   per-item clip chain in `blitz-paint` would fix this and the older cases). Blitz clips an
   opacity group to its border box.
+
+### Q2a, Q2d and Q3: the dialog's layer, disabled fieldsets, accessibility (2026-11-23)
+
+Desktop work queue items Q2a, Q2d and Q3. Two Blitz patches (0023, 0024; patches README), a new
+carried series of three `accesskit_atspi_common` patches (`platforms/desktop/patches/accesskit`,
+its own README, applied by `scripts/desktop.sh blitz` as anyrender's are), a test app
+`tests/desktop/queue/fieldset.roc` with `queue/fieldset.txt`, an extended AT-SPI check, 11
+Blitz tests and 3 AccessKit unit tests.
+
+- **Q2a (`packages/ui`).** The dialog's `ui-layer` (already in the markup, unstyled) is one
+  fixed, z-indexed layer over the window (`z-index: 20`); the dimmed backdrop and the box are
+  fixed boxes inside it, painted in tree order (the backdrop's own `z-index` is reset inside the
+  layer). The box is centred by `top: 50%; left: 50%; transform: translate(-50%, -50%)`, so a
+  dialog of any width is centred; its width is a plain `340px` on `.ui-dialog` (restyle that
+  rule) and `--ui-dialog-width` is gone (nothing else used it). Behaviour, keys and ARIA are
+  unchanged (`m5/ui-dialog` passes unchanged: its clicks aim at the transformed rects, 0021).
+  The dialog's focusable-field selector uses `:not(:disabled)` instead of `:not([disabled])`, so
+  a field in a disabled fieldset is skipped on both platforms. **Goldens changed:**
+  `m5/goldens/ui-dialog.rects` (the layer is `0,0 640x720`, no longer a static `8,542 624x0`;
+  the dialog and its content move from `y 144` (`top: 20%`) to `y 296`, vertically centred:
+  `(720 − 127.8) / 2`; x and sizes unchanged) and `ui-dialog.png` (the same move; the dim and
+  the box are painted as before). `ui-look.expected` is unchanged.
+- **Q2d root cause.** Blitz kept `:disabled`/`:enabled` in the element state from each
+  control's own attribute only; focusability (0007), click suppression (0022), the AccessKit
+  flag and form submission each read the attribute again. Nothing modelled a fieldset. **Fix
+  (0023):** the element state is the one record of "actually disabled" (HTML), kept by the DOM
+  layer for controls and fieldsets: `BaseDocument::update_disabled_states` recomputes a subtree
+  from the attributes and the disabled fieldsets above it (not inside their first legend), with
+  state snapshots so Stylo restyles only dependents; the mutator calls it on a `disabled`
+  attribute change, on insertions, moves and removals under a disabled fieldset or of a legend
+  child of one, and on clones. Every reader now reads the state, including the pointerdown,
+  which focused a disabled text field and moved its caret (found by the harness script). As
+  Servo does it (element state updated by the fieldset and on tree changes), not by a matching
+  rule that walks ancestors, which would leave Stylo's invalidation without a state change to
+  follow.
+- **Q3 (a) root cause.** The `aria-hidden` spacers were never on AT-SPI: Blitz sets AccessKit's
+  hidden flag, and `accesskit_consumer::common_filter`, which every adapter uses, drops hidden
+  subtrees (checked with the consumer on a tree with a spacer). The "unknown" objects M6 saw
+  were comments (every non-element, non-text DOM node became an `Unknown` node) and elements
+  with no role of their own (`span`, `body`, `html`): 29 in the widgets app, one between every
+  two rows of the culled table. **Fix (0024):** comments have no node; role-less elements are
+  `GenericContainer`, which the adapters leave out (children go to the parent), as browsers do.
+  The filter for `aria-hidden` stays where it is: in AccessKit, which knows the flag's meaning
+  on every platform.
+- **Q3 (b).** The versions in use (accesskit 0.25.2, consumer 0.39.2, atspi_common 0.21.1,
+  unix 0.24.1) are the latest releases, and AccessKit's `main` (2026-11-21) maps none of these,
+  so the mapping is patched where it lives, in `accesskit_atspi_common` (accesskit_unix only
+  serves it over D-Bus): 0001 `aria-expanded` → `expandable`/`expanded` states, 0002 `aria-sort`
+  → object attribute `sort`, 0003 `object:active-descendant-changed` from the focused container
+  when its active descendant takes the focus. The active descendant itself was already mapped by
+  `accesskit_consumer` (it is the focused node; the container is not focused), which M6
+  deviation (3) missed.
+- **Q3 (c).** `check.py`'s widgets check: no unknown objects and only rows under the table
+  (a); tree item and combo box expandable, the opened combo box expanded (b, 0001); the column
+  headers' `sort` none, then City ascending and descending (0010, 0002); the select focused over
+  AT-SPI (`grab_focus`), opened: option Pear focused, the combo box not, and an
+  `object:active-descendant-changed` from it naming Pear, received through a GLib event listener
+  (0010, consumer, 0003).
+- **Tests and remove-the-patch checks** (2026-11-23). `queue/fieldset`: without 0023 it fails at
+  its first line (`:enabled`) and a disabled button logs its click. The a11y check: without the
+  accesskit series the six expanded, sort and event checks fail; without 0023–0024 and with
+  0010's `aria-sort` and `aria-activedescendant` lines removed (a mutant of the checkout), the
+  unknown-object, table-children, sort and active-descendant checks fail. Blitz tests:
+  `fieldset_disabled` 7 (6 fail without 0023), `accessibility_generic` 4 (3 fail without 0024).
+  AccessKit unit tests: 3, each fails without its patch.
+- **Found on the way.** `scripts/desktop.sh`'s patched crates (anyrender_vello since M7, now
+  also accesskit_atspi_common) are unpacked with their packing times, older than any build, so
+  cargo took a source made again with fewer patches as unchanged and kept the patched build: the
+  first remove-the-patch run of the accesskit series passed silently, and the anyrender checks
+  recorded in M7 could have too (not re-run). The unpacked files are now touched; the unpacking
+  is one `patched_crate` function for both.
+- **Deviations.** The brief named accesskit_unix; the patches are to `accesskit_atspi_common`,
+  where the mapping is. `option`/`optgroup` disabling is not modelled (Blitz has no `<select>`
+  popup). The sort attribute sends no change event (the adapter has no attributes-changed
+  event).
+- **Left.** Programmatic focus (`Ctx.focus!`, AccessKit's Focus action) of a disabled control
+  still focuses it: `set_focus_to` checks no focusability, and Blitz's `is_focussable` means
+  "in the Tab order", so a `tabindex="-1"` element (the dialog box) would be refused too; the
+  fix needs the two notions apart. A control that becomes disabled while focused keeps the focus
+  (browsers run the focus fixup rule).
 
 ## 13. Risks
 

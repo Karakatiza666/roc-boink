@@ -1,0 +1,45 @@
+> start
+> size 400 300
+> expect css #in-btn color "rgb(160, 160, 160)"
+> expect css #in-text color "rgb(160, 160, 160)"
+> expect css #legend-btn color "rgb(0, 90, 0)"
+> expect css #fs background-color "rgb(240, 240, 240)"
+> click #in-btn
+> expect text #log ""
+> click #in-text
+> expect nofocus
+> expect text #log ""
+> click #legend-btn
+  click "" (1 ops)
+  click "" (1 ops)
+> expect focus #legend-btn
+> expect text #log "legend|fs"
+> key Tab
+> expect focus #after
+> key shift+Tab
+> expect focus #legend-btn
+> click #add
+  click "" (3 ops)
+> expect count #extra 1
+> expect css #extra color "rgb(160, 160, 160)"
+> click #extra
+> expect text #log "legend|fs"
+> click #toggle
+  click "" (1 ops)
+> expect css #in-btn color "rgb(0, 90, 0)"
+> expect css #extra color "rgb(0, 90, 0)"
+> expect css #fs background-color "rgba(0, 0, 0, 0)"
+> click #in-btn
+  click "" (1 ops)
+  click "" (1 ops)
+> expect focus #in-btn
+> expect text #log "legend|fs|in|fs"
+> key Tab
+> expect focus #in-text
+> click #toggle
+  click "" (1 ops)
+> expect css #in-btn color "rgb(160, 160, 160)"
+> click #in-btn
+> expect text #log "legend|fs|in|fs"
+> expect law
+> exit: blocks 2, live Roc allocations after deinit 0

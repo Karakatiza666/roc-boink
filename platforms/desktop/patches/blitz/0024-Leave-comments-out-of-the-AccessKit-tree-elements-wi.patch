@@ -1,0 +1,268 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sun, 22 Nov 2026 19:20:58 +0400
+Subject: [PATCH 24/24] Leave comments out of the AccessKit tree; elements with
+ no role are generic
+
+Every DOM node that was not an element or a text node, so every comment,
+became an AccessKit node of role Unknown, and so did every element with
+no role of its own (`span`, `body`, `html`, custom elements). AccessKit's
+adapters keep Unknown nodes, so AT-SPI showed an "unknown" object for
+each: a list whose rows are separated by comment markers read as rows
+and unknown objects in turn.
+
+A comment now has no node. An element with no role is a generic
+container (HTML-AAM: `generic`, or no corresponding role), which the
+adapters leave out, giving its children to its parent, as browsers do.
+Three upstream tests that found a hidden `div` by its role (no node of
+role GenericContainer) now find it by id, since `html` and `body` are
+generic containers too; the roles test expects no Unknown element.
+
+`aria-hidden="true"` is unchanged: its subtree stays in the tree with
+the hidden flag, which accesskit_consumer's filter (used by every
+adapter) leaves out.
+---
+ packages/blitz-dom/src/accessibility.rs       | 11 ++-
+ .../tests/accessibility_generic.rs            | 85 +++++++++++++++++++
+ .../blitz-tests/tests/accessibility_hidden.rs | 46 ++++------
+ .../blitz-tests/tests/accessibility_roles.rs  |  7 +-
+ tests/blitz-tests/tests/all.rs                |  1 +
+ 5 files changed, 114 insertions(+), 36 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/accessibility_generic.rs
+
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index f8c6b7c8..49827370 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -20,7 +20,9 @@ impl BaseDocument {
+         let mut described_by_nodes = Vec::new();
+ 
+         self.visit(|node_id, node| {
+-            if node.is_hidden_from_accessibility_tree()
++            // A comment is not content: it has no node (nor do its children, it has none)
++            if matches!(node.data, NodeData::Comment { .. })
++                || node.is_hidden_from_accessibility_tree()
+                 || node
+                     .parent
+                     .map(|p| hidden_nodes.contains(&p))
+@@ -157,10 +159,15 @@ impl BaseDocument {
+ 
+             // TODO: The roles of elements with strong native semantics cannot be overridden; see
+             // https://www.w3.org/TR/wai-aria-1.2/#host_general_conflict.
++            //
++            // An element with no role of its own (`span`, `body`, `html`, a custom element)
++            // is generic (HTML-AAM: `generic`, or no corresponding role): a container that
++            // platform adapters leave out, giving its children to its parent, as browsers
++            // do. `Unknown` would put a node of unknown role in the platform tree for each.
+             let role = role_attr
+                 .and_then(role_from_name)
+                 .or_else(|| role_from_element_data(element_data))
+-                .unwrap_or(Role::Unknown);
++                .unwrap_or(Role::GenericContainer);
+ 
+             builder.set_role(role);
+ 
+diff --git a/tests/blitz-tests/tests/accessibility_generic.rs b/tests/blitz-tests/tests/accessibility_generic.rs
+new file mode 100644
+index 00000000..52e9af10
+--- /dev/null
++++ b/tests/blitz-tests/tests/accessibility_generic.rs
+@@ -0,0 +1,85 @@
++//! The AccessKit tree has no node of unknown role: a comment has no node, and an
++//! element with no role of its own (`span`, `body`, `html`, a custom element) is
++//! a generic container, which platform adapters leave out (its children go to its
++//! parent), as browsers do. Before, each was a `Role::Unknown` node, and AT-SPI
++//! showed an "unknown" object for every comment and span: a list whose rows are
++//! separated by comment markers read as rows and unknown objects in turn.
++//!
++//! `aria-hidden="true"` keeps its subtree in the tree with the hidden flag, which
++//! AccessKit's adapters filter out (`accesskit_consumer::common_filter`).
++
++use accesskit::{Node as AccessKitNode, NodeId, Role};
++use blitz_dom::DocumentConfig;
++use blitz_html::{HtmlDocument, HtmlProvider};
++use blitz_traits::shell::{ColorScheme, Viewport};
++use std::collections::HashMap;
++use std::sync::Arc;
++
++const PAGE: &str = r#"<html><body>
++    <div id="list" role="list">
++        <div id="spacer" aria-hidden="true" style="height: 10px"><span id="in-spacer">x</span></div>
++        <!-- a marker -->
++        <div id="row" role="listitem"><span id="span">Ada</span> <x-name id="custom">0</x-name></div>
++        <!-- a marker -->
++    </div>
++</body></html>"#;
++
++fn tree() -> (HtmlDocument, HashMap<NodeId, AccessKitNode>) {
++    let mut doc = HtmlDocument::from_html(
++        PAGE,
++        DocumentConfig {
++            viewport: Some(Viewport::new(400, 300, 1.0, ColorScheme::Light)),
++            html_parser_provider: Some(Arc::new(HtmlProvider) as _),
++            ..Default::default()
++        },
++    );
++    doc.resolve(0.0);
++    let nodes = doc.build_accessibility_tree().nodes.into_iter().collect();
++    (doc, nodes)
++}
++
++fn node<'a>(doc: &HtmlDocument, nodes: &'a HashMap<NodeId, AccessKitNode>, id: &str) -> &'a AccessKitNode {
++    let node_id = doc.get_element_by_id(id).unwrap();
++    &nodes[&NodeId(node_id.as_u64())]
++}
++
++#[test]
++fn no_node_has_an_unknown_role() {
++    let (_, nodes) = tree();
++    let unknown: Vec<_> = nodes
++        .values()
++        .filter(|node| node.role() == Role::Unknown)
++        .map(|node| node.html_tag().unwrap_or("(not an element)").to_string())
++        .collect();
++    assert!(unknown.is_empty(), "nodes of unknown role: {unknown:?}");
++}
++
++#[test]
++fn comments_have_no_node() {
++    let (doc, nodes) = tree();
++    let list = node(&doc, &nodes, "list");
++    let roles: Vec<_> = list.children().iter().map(|id| nodes[id].role()).collect();
++    // The spacer (hidden) and the row; the comments and whitespace text are not children
++    // of unknown role
++    assert!(!roles.contains(&Role::Unknown), "{roles:?}");
++    assert_eq!(
++        roles.iter().filter(|role| **role != Role::TextRun).count(),
++        2,
++        "{roles:?}"
++    );
++}
++
++#[test]
++fn elements_without_a_role_are_generic() {
++    let (doc, nodes) = tree();
++    for id in ["span", "custom"] {
++        assert_eq!(node(&doc, &nodes, id).role(), Role::GenericContainer, "#{id}");
++    }
++    assert_eq!(node(&doc, &nodes, "row").role(), Role::ListItem);
++}
++
++#[test]
++fn an_aria_hidden_subtree_is_flagged_hidden() {
++    let (doc, nodes) = tree();
++    assert!(node(&doc, &nodes, "spacer").is_hidden());
++}
+diff --git a/tests/blitz-tests/tests/accessibility_hidden.rs b/tests/blitz-tests/tests/accessibility_hidden.rs
+index 3593176d..241f0f42 100644
+--- a/tests/blitz-tests/tests/accessibility_hidden.rs
++++ b/tests/blitz-tests/tests/accessibility_hidden.rs
+@@ -27,63 +27,47 @@ fn includes_ordinary_div_as_node() -> TestResult<()> {
+ 
+ #[test]
+ fn excludes_div_with_hidden_attribute() -> TestResult<()> {
+-    let mut document =
+-        HtmlDocument::from_html("<html><div hidden></div></html>", default_document_config());
++    // By id: `html` and `body` are generic containers too
++    let mut document = HtmlDocument::from_html(
++        r#"<html><div id="target" hidden></div></html>"#,
++        default_document_config(),
++    );
+     document.resolve(0.0);
+ 
+     let tree_update = document.build_accessibility_tree();
++    let target = NodeId(document.get_element_by_id("target").unwrap().as_u64());
+ 
+-    verify_that!(
+-        tree_update.nodes,
+-        not(contains((
+-            anything(),
+-            matches_pattern!(AccessKitNode {
+-                role(): eq(Role::GenericContainer)
+-            })
+-        )))
+-    )
++    verify_that!(tree_update.nodes, not(contains((eq(target), anything()))))
+ }
+ 
+ #[test]
+ fn excludes_div_with_display_none() -> TestResult<()> {
++    // By id: `html` and `body` are generic containers too
+     let mut document = HtmlDocument::from_html(
+-        r#"<html><div style="display: none;"></div></html>"#,
++        r#"<html><div id="target" style="display: none;"></div></html>"#,
+         default_document_config(),
+     );
+     document.resolve(0.0);
+ 
+     let tree_update = document.build_accessibility_tree();
++    let target = NodeId(document.get_element_by_id("target").unwrap().as_u64());
+ 
+-    verify_that!(
+-        tree_update.nodes,
+-        not(contains((
+-            anything(),
+-            matches_pattern!(AccessKitNode {
+-                role(): eq(Role::GenericContainer)
+-            })
+-        )))
+-    )
++    verify_that!(tree_update.nodes, not(contains((eq(target), anything()))))
+ }
+ 
+ #[test]
+ fn excludes_div_with_visibility_hidden() -> TestResult<()> {
++    // By id: `html` and `body` are generic containers too
+     let mut document = HtmlDocument::from_html(
+-        r#"<html><div style="visibility: hidden;"></div></html>"#,
++        r#"<html><div id="target" style="visibility: hidden;"></div></html>"#,
+         default_document_config(),
+     );
+     document.resolve(0.0);
+ 
+     let tree_update = document.build_accessibility_tree();
++    let target = NodeId(document.get_element_by_id("target").unwrap().as_u64());
+ 
+-    verify_that!(
+-        tree_update.nodes,
+-        not(contains((
+-            anything(),
+-            matches_pattern!(AccessKitNode {
+-                role(): eq(Role::GenericContainer)
+-            })
+-        )))
+-    )
++    verify_that!(tree_update.nodes, not(contains((eq(target), anything()))))
+ }
+ 
+ #[test]
+diff --git a/tests/blitz-tests/tests/accessibility_roles.rs b/tests/blitz-tests/tests/accessibility_roles.rs
+index 2541eb47..458d0d2e 100644
+--- a/tests/blitz-tests/tests/accessibility_roles.rs
++++ b/tests/blitz-tests/tests/accessibility_roles.rs
+@@ -192,9 +192,10 @@ fn a_semantic_page_has_no_unknown_elements() {
+         <footer>End</footer>
+     </body></html>"##;
+ 
+-    // <html> and <body> have no roles of their own. Everything else in
+-    // this document should map to something an assistive technology can use.
+-    assert_eq!(unknown_tags(html), vec!["body", "html"]);
++    // <html> and <body> have no roles of their own: they are generic containers.
++    // Everything in this document maps to something an assistive technology can
++    // use, or to a container it skips.
++    assert!(unknown_tags(html).is_empty());
+ }
+ 
+ #[test]
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index a14c7c9b..726b5bbd 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -2,6 +2,7 @@
+ //! one binary per file dominates build time. New test files must be added here.
+ 
+ mod accessibility_description;
++mod accessibility_generic;
+ mod accessibility_hidden;
+ mod accessibility_label;
+ mod accessibility_roles;

@@ -35,7 +35,7 @@ if os.environ.get("SHP_PRIVATE_BUS") != "1" or not os.environ.get("SHP_A11Y_HOME
 
 try:
     import atspi as A  # tests/dvui/a11y/atspi.py: walk, states, text_of, value_of, find_app, press, dump
-    from gi.repository import Atspi
+    from gi.repository import Atspi, GLib
 except SystemExit:
     raise
 except Exception as e:  # noqa: BLE001
@@ -96,6 +96,49 @@ def until(app, test, limit=8.0):
 
 def has_state(acc, st):
     return acc is not None and st in A.states(acc)
+
+
+def attributes(acc):
+    try:
+        return dict(acc.get_attributes() or {})
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+class Events:
+    """AT-SPI events of some types, as (type, source role, source name, any_data name);
+    delivered while `wait` runs the GLib main context."""
+
+    def __init__(self, *types):
+        self.got = []
+        self.listener = Atspi.EventListener.new(self.on_event)
+        for t in types:
+            self.listener.register(t)
+
+    def on_event(self, ev):
+        try:
+            data = ev.any_data.get_name() if isinstance(ev.any_data, Atspi.Accessible) else None
+            self.got.append((ev.type, ev.source.get_role_name(), ev.source.get_name(), data))
+        except Exception as e:  # noqa: BLE001
+            self.got.append((ev.type, None, None, f"error {e}"))
+
+    def wait(self, test, limit=5.0):
+        deadline = time.time() + limit
+        ctx = GLib.MainContext.default()
+        while time.time() < deadline:
+            while ctx.iteration(False):
+                pass
+            if any(test(e) for e in self.got):
+                return True
+            time.sleep(0.05)
+        return False
+
+    def close(self):
+        for t in ("object:active-descendant-changed",):
+            try:
+                self.listener.deregister(t)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def doc_text(nodes):
@@ -219,11 +262,28 @@ def check_widgets(bin_dir, tmp):
         src = need(nodes, "tree item", "src", "widgets: ")
         if tree is not None and not has_state(tree, "focusable"):
             fail("widgets: tree Files is not focusable")
-        # (accesskit_unix 0.24 reports no expanded/expandable state and no sort direction:
-        # aria-expanded and aria-sort are in the AccessKit tree, not on AT-SPI.)
         if src is not None and not has_state(src, "selectable"):
             fail(f"widgets: tree item src: {sorted(A.states(src))}, want selectable")
-        need(nodes, "table", None, "widgets: ")
+        # Desktop work queue Q3 (b), accesskit patch 0001: aria-expanded is the expandable
+        # and expanded states. src has children and is closed; LICENSE has none.
+        if src is not None and (not has_state(src, "expandable") or has_state(src, "expanded")):
+            fail(f"widgets: tree item src: {sorted(A.states(src))}, want expandable and not expanded")
+        lic = need(nodes, "tree item", "LICENSE", "widgets: ")
+        if lic is not None and has_state(lic, "expandable"):
+            fail(f"widgets: tree item LICENSE: {sorted(A.states(lic))}, want not expandable")
+        if combo is not None and (not has_state(combo, "expandable") or has_state(combo, "expanded")):
+            fail(f"widgets: combo box Pear: {sorted(A.states(combo))}, want expandable and not expanded")
+        # Q3 (a), Blitz patch 0024: no object of unknown role (comments and elements with
+        # no role were "unknown" objects); the culled table's aria-hidden spacers stay out
+        # (AccessKit's filter), so the table's children are its rows only.
+        unknown = [r for _, _, r, _ in nodes if r == "unknown"]
+        if unknown:
+            fail(f"widgets: {len(unknown)} objects of role unknown")
+        table = need(nodes, "table", None, "widgets: ")
+        if table is not None:
+            kids = [A.ROLES.get(k.get_role_name(), k.get_role_name()) for k in (table.get_child_at_index(i) for i in range(table.get_child_count())) if k is not None]
+            if set(kids) != {"table row"} or len(kids) < 2:
+                fail(f"widgets: the table's children are {kids}, want table rows only")
         need(nodes, "column header", "Name", "widgets: ")
         need(nodes, "table cell", "Ada 0", "widgets: ")
         sep = need(nodes, "separator", "Resize Name", "widgets: ")
@@ -232,16 +292,40 @@ def check_widgets(bin_dir, tmp):
         # Sorting by City over AT-SPI: the first row's city becomes Baku.
         city = find(nodes, "push button", "City")
         if city is not None:
+            # Q3 (b, c), accesskit patch 0002 and Blitz 0010: aria-sort is the object
+            # attribute `sort`, none before a sort ("none" is no attribute).
+            header = find(nodes, "column header", "City")
+            if header is None or "sort" in attributes(header):
+                fail(f"widgets: column header City before sorting: attributes {attributes(header)}, want no sort")
             A.press(city, FAILS, "City")
 
             def first_city(ns):
                 cells = [n for _, _, r, n in ns if r == "table cell"]
                 return cells[2] if len(cells) >= 3 else None
-            _, ok = until(a.app, lambda ns: first_city(ns) == "Baku")
+            nodes, ok = until(a.app, lambda ns: first_city(ns) == "Baku")
             if not ok:
                 fail(f"widgets: pressing column header City did not sort (first city {first_city(nodes_of(a.app))!r})")
+            sorts = {n: attributes(acc).get("sort") for _, acc, r, n in nodes if r == "column header"}
+            if sorts != {"Name": None, "Age": None, "City": "ascending"}:
+                fail(f"widgets: the sort attributes of the column headers are {sorts}, want City ascending")
+            A.press(find(nodes, "push button", "City"), FAILS, "City")
+            nodes, ok = until(a.app, lambda ns: attributes(find(ns, "column header", "City")).get("sort") == "descending")
+            if not ok:
+                fail(f"widgets: pressing City again: sort {attributes(find(nodes, 'column header', 'City')).get('sort')!r}, want descending")
         # The select: press opens the listbox, its options are there, the chosen one selected.
         if combo is not None:
+            # Q3 (b, c): the focus on the combobox (AT-SPI grab_focus, AccessKit's Focus);
+            # opened, its aria-activedescendant names the chosen option (Blitz 0010), which
+            # AT-SPI reports focused (accesskit_consumer) and announces from the combobox
+            # with object:active-descendant-changed (accesskit patch 0003).
+            events = Events("object:active-descendant-changed")
+            try:
+                Atspi.Component.grab_focus(combo)
+            except Exception as e:  # noqa: BLE001
+                fail(f"widgets: combo box: grab_focus ({e})")
+            _, ok = until(a.app, lambda ns: has_state(find(ns, "combo box"), "focused"))
+            if not ok:
+                fail(f"widgets: combo box after grab_focus: {sorted(A.states(find(nodes_of(a.app), 'combo box')))}, want focused")
             A.press(combo, FAILS, "select")
             nodes, ok = until(a.app, lambda ns: find(ns, "list box") is not None)
             if not ok:
@@ -254,10 +338,18 @@ def check_widgets(bin_dir, tmp):
             else:
                 if not has_state(pear, "selected"):
                     fail(f"widgets: option Pear: {sorted(A.states(pear))}, want selected")
+                open_combo = find(nodes, "combo box")
+                if not has_state(open_combo, "expanded"):
+                    fail(f"widgets: the open combo box: {sorted(A.states(open_combo))}, want expanded")
+                if not has_state(pear, "focused") or has_state(open_combo, "focused"):
+                    fail(f"widgets: active descendant: option Pear {sorted(A.states(pear))}, combo box {sorted(A.states(open_combo))}; want Pear focused, not the combo box")
+                if not events.wait(lambda e: e[1] == "combo box" and e[3] == "Pear"):
+                    fail(f"widgets: no object:active-descendant-changed from the combo box naming Pear (events {events.got})")
                 A.press(apple, FAILS, "Apple")
                 _, ok = until(a.app, lambda ns: find(ns, "combo box", "Apple") is not None and find(ns, "list box") is None)
                 if not ok:
                     fail("widgets: pressing option Apple over AT-SPI did not choose it")
+            events.close()
         # The dialog: modal.
         rename = find(nodes_of(a.app), "push button", "Rename…")
         if rename is None:
@@ -340,7 +432,8 @@ def main():
     print(
         "[a11y] AT-SPI: "
         + ", ".join(f"{k} {v} nodes" for k, v in COUNTS.items())
-        + "; roles, names, states (focusable, checkable/checked, selectable/selected, modal, editable), values (slider, separator),"
+        + "; roles, names, states (focusable, checkable/checked, selectable/selected, modal, editable, expandable/expanded),"
+        " no unknown objects, sort attributes, the active descendant (focused, active-descendant-changed), values (slider, separator),"
         " text; click on buttons, check box, column header, combobox, option; SetTextContents on an entry;"
         " SetCurrentValue on a slider; three windows as frames, one closed and the app quit over AT-SPI"
     )

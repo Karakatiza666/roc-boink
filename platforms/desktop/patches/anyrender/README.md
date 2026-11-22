@@ -117,5 +117,7 @@ Run builds and tests memory-capped, one at a time, as in that README.
 6. **Update this README**: the "Upstream version" sentence, the patches' Size and Touches.
 
 To confirm that upstream has landed it: remove the patch from `series`, change `window.rs` to
-upstream's API, and run step 5. When `series` is empty, delete the host's
+upstream's API, and run step 5. (`scripts/desktop.sh` touches the unpacked files, so cargo
+rebuilds the crate when the series shrinks; before 2026-11-23 it did not, the crate's own file
+times being older than any build, and a build without a patch kept the patched one.) When `series` is empty, delete the host's
 `[patch.crates-io]` entry for `anyrender_vello`.

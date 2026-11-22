@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Sun, 22 Nov 2026 19:23:13 +0400
+Subject: [PATCH 3/3] Announce a new active descendant from its container
+
+With aria-activedescendant the focus stays on the container (a list
+box, a combobox, a tree) while the active descendant changes;
+accesskit_consumer treats the active descendant as the focused node, so
+it already gets the focused state and its focus events. Core-AAM also
+has the container emit object:active-descendant-changed naming the new
+active descendant, which screen readers follow; the adapter emitted it
+only for the root on window activation. focus_moved now emits it from
+the focused node when the newly focused node is its active descendant.
+---
+ src/adapter.rs | 80 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 80 insertions(+)
+
+diff --git a/src/adapter.rs b/src/adapter.rs
+index 58255cf..9d2e87b 100644
+--- a/src/adapter.rs
++++ b/src/adapter.rs
+@@ -332,6 +332,25 @@ impl TreeChangeHandler for AdapterChangeHandler<'_> {
+             }
+         }
+         if let Some(node) = new_node {
++            // Core-AAM (AT-SPI): when the focus moves to the active descendant of the
++            // focused node (aria-activedescendant), that node emits
++            // object:active-descendant-changed with it
++            if let Some(container) = node
++                .tree_state
++                .focus_id()
++                .and_then(|id| node.tree_state.node_by_id(id))
++                .filter(|focused| focused.id() != node.id())
++                .filter(|focused| {
++                    focused
++                        .active_descendant()
++                        .is_some_and(|active| active.id() == node.id())
++                })
++            {
++                self.adapter.emit_object_event(
++                    container.id(),
++                    ObjectEvent::ActiveDescendantChanged(node.id()),
++                );
++            }
+             self.adapter
+                 .emit_object_event(node.id(), ObjectEvent::StateChanged(State::Focused, true));
+             self.emit_text_selection_change(None, node);
+@@ -696,6 +715,67 @@ mod tests {
+         }
+     }
+ 
++    /// The object events of an adapter, as `(target, event)` in their `Debug` forms.
++    struct ObjectEventCallback {
++        events: Arc<Mutex<Vec<(String, String)>>>,
++    }
++
++    impl AdapterCallback for ObjectEventCallback {
++        fn register_interfaces(&self, _: &Adapter, _: FullNodeId, _: InterfaceSet) {}
++        fn unregister_interfaces(&self, _: &Adapter, _: FullNodeId, _: InterfaceSet) {}
++        fn emit_event(&self, _: &Adapter, event: Event) {
++            if let Event::Object { target, event } = event {
++                let mut events = self.events.lock().unwrap();
++                events.push((format!("{target:?}"), format!("{event:?}")));
++            }
++        }
++    }
++
++    fn listbox(active: u64) -> TreeUpdate {
++        let mut list = with_children(Role::ListBox, &[NodeId(2), NodeId(3)]);
++        list.set_active_descendant(NodeId(active));
++        TreeUpdate {
++            nodes: vec![
++                (NodeId(0), with_children(Role::Window, &[NodeId(1)])),
++                (NodeId(1), list),
++                (NodeId(2), Node::new(Role::ListBoxOption)),
++                (NodeId(3), Node::new(Role::ListBoxOption)),
++            ],
++            tree: Some(TreeInfo::new(NodeId(0))),
++            tree_id: TreeId::ROOT,
++            focus: NodeId(1),
++        }
++    }
++
++    #[test]
++    fn a_new_active_descendant_is_announced_by_its_container() {
++        let events = Arc::new(Mutex::new(Vec::new()));
++        let mut adapter = Adapter::new(
++            &AppContext::new(None),
++            ObjectEventCallback {
++                events: events.clone(),
++            },
++            listbox(2),
++            true,
++            WindowBounds::default(),
++            NoOpActionHandler,
++        );
++        events.lock().unwrap().clear();
++        let mut update = listbox(3);
++        update.tree = None;
++        adapter.update(update);
++        let events = events.lock().unwrap().clone();
++        let changed: Vec<_> = events
++            .iter()
++            .filter(|(_, event)| event.starts_with("ActiveDescendantChanged"))
++            .collect();
++        assert_eq!(changed.len(), 1, "{events:?}");
++        let (target, event) = changed[0];
++        // From the list box, naming the newly focused option
++        assert!(target.ends_with("#1))"), "{target}");
++        assert!(event.ends_with("#3))"), "{event}");
++    }
++
+     #[test]
+     fn no_cache_events_on_construction() {
+         let (_adapter, ops) = build(initial_tree());
