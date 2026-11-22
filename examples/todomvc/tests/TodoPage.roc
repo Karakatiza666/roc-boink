@@ -8,7 +8,9 @@ import pf.Cmd
 import pf.Duration
 import pf.Env
 import pf.OsStr
+import pf.Stdout
 import playwright.Playwright exposing [assert!]
+import "../../../tests/e2e/alloc_limits.txt" as alloc_limits : Str
 
 TodoPage :: [].{
 
@@ -87,4 +89,33 @@ TodoPage :: [].{
 
 	toggle : U64 -> Str
 	toggle = |n| "${row(n)} .toggle"
+
+	## The allocation gate (docs/SHPC_DESIGN.md 12.3), as `Browser.allocs!` in
+	## tests/e2e/Browser.roc: the Roc allocation calls and bytes of the last update
+	## must not be over the limit of `<JOY_OPT>/<scenario>` in tests/e2e/alloc_limits.txt.
+	allocs! = |page, scenario| {
+		got = page.evaluate!("String(app.exports.stat_allocs() + ' ' + app.exports.stat_alloc_bytes())")?
+		key = "${Env.var_str!("JOY_OPT") ?? "speed"}/${scenario}"
+		line = "${key} ${got}"
+		# ALLOC_RECORD set: print the line (for a new build or a changed limit) and go on.
+		if Env.var_str!("ALLOC_RECORD").is_ok() {
+			Stdout.line!("alloc-limit ${line}")?
+			return Ok({})
+		}
+		(n, b) = numbers(got)
+		found = alloc_limits.split_on("\n").find_first(|l| l.starts_with("${key} "))
+		match found {
+			Ok(l) => {
+				(ln, lb) = numbers(l.drop_prefix("${key} "))
+				if n > ln or b > lb Err(AllocsOverLimit(line, "limit ${ln.to_str()} ${lb.to_str()}")) else Ok({})
+			}
+			Err(_) => Err(AllocLimitMissing(line))
+		}
+	}
+
+	numbers : Str -> (U64, U64)
+	numbers = |s| {
+		ws = s.split_on(" ").keep_if(|w| !w.is_empty())
+		(U64.from_str(ws.get(0) ?? "") ?? 0, U64.from_str(ws.get(1) ?? "") ?? 0)
+	}
 }

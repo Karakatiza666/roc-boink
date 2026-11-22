@@ -17,7 +17,7 @@ This is the one queue of next work for the shared engine, `Lift`, `Html`, shpc a
 | # | Item | Design | Gate | Needs |
 |---|---|---|---|---|
 | 1 | W0: the probe by hand, and the size of a `Str` field in `Attr.On`. Done 2026-11-22: hole calls -23 % (TodoMVC) and -39 % (stress), the field +1,872 bytes, so labels go ahead and travel in the event name (section 7, `experiments/w0-labels/`) | Section 7 | Hole calls fall by 10 % or more | - |
-| 2 | Allocation counters in the check host, and a committed limit for each scenario with a hole count gate | shpc doc 12.3 | The limits of the state before W1 are committed and pass | - |
+| 2 | Allocation counters in the check host, and a committed limit for each scenario with a hole count gate. Done 2026-11-22: `stat_allocs`, `stat_alloc_bytes`, `tests/e2e/alloc_limits.txt` (shpc doc 12.3) | shpc doc 12.3 | The limits of the state before W1 are committed and pass | - |
 | 3 | W1 to W6: labels, scopes, shpc paths, `=` marks, edit reports, sets as the default | Section 7 | The row of each step, plus the allocation limits of item 2 | 1, 2 |
 | 4 | D1 to D4: dev mode (`shpc dev`): reload after a build for L3 and templates on every host, markup without a build for templates, then the probe for a kept model | shpc doc 12.1 | Its rows there | W1 (the label table is spec data). D1 alone needs nothing and may come earlier |
 | 5 | L1 to L3: the grammar and the language server (`shpc lsp`) | shpc doc 12.2 | Its rows there | W3 (`shpc explain` as data) for hover; L1 and L2 need nothing |

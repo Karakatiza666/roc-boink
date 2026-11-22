@@ -37,6 +37,7 @@ main! = |_args| {
 	select_calls = Env.var_str!("JSBENCH_SELECT_CALLS") ?? "7"
 	expect_eq!(page, "app.stats.calls", select_calls, SelectCalls)?
 	expect_eq!(page, "app.stats.ops", "2", SelectOps)?
+	Browser.allocs!(page, "jsbench.select")?
 
 	# Update every 10th row: rows 1 and 11 change, row 2 does not.
 	page.find("#update").click!()?
@@ -48,6 +49,7 @@ main! = |_args| {
 	# A shape write (`on_click_shape`): the keys hole and the selected key hole, no row hole. Two moves.
 	expect_eq!(page, "app.stats.calls", "2", SwapCalls)?
 	expect_eq!(page, "app.stats.ops", "2", SwapOps)?
+	Browser.allocs!(page, "jsbench.swap")?
 
 	# Remove row 4 (id 4). The remove link has no size without the benchmark CSS, so JS clicks it.
 	_ = Browser.eval!(page, "document.querySelector('tbody > tr:nth-of-type(4) a.remove').click()")?
@@ -63,6 +65,7 @@ main! = |_args| {
 	expect_eq!(page, id_of(2000), "3000", AppendIds)?
 	# A shape write: the 3 holes of each new row, not of the 1,000 kept rows.
 	expect_eq!(page, "app.stats.calls", "3002", AppendCalls)?
+	Browser.allocs!(page, "jsbench.append")?
 
 	page.find("#clear").click!()?
 	expect_eq!(page, rows, "0", Clear)?

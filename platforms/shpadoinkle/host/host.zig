@@ -271,6 +271,7 @@ const Web = struct {
     pub inline fn refreshed() void {
         dropBefore();
         STAT_OPS = ops.count();
+        if (DEBUG) updateEnd();
     }
     pub inline fn checked() void {
         if (DEBUG and E.CHECK) dbgCapture();
@@ -333,6 +334,26 @@ var STAT_OPS: u32 = 0;
 /// allocates almost nothing; a copied model or list shows here.
 var STAT_WRITE: usize = 0;
 
+/// Roc allocation calls and requested bytes of the last update (check host): from the
+/// start of its handler, reply or task write to the end of its refresh, before the
+/// debug check (docs/SHPC_DESIGN.md 12.3). `UPD_ALLOCS` is maxInt between updates.
+var STAT_ALLOCS: usize = 0;
+var STAT_ALLOC_BYTES: usize = 0;
+var UPD_ALLOCS: usize = std.math.maxInt(usize);
+var UPD_BYTES: usize = 0;
+
+inline fn updateStart() void {
+    UPD_ALLOCS = lib.alloc.ROC_ALLOCS;
+    UPD_BYTES = lib.alloc.ROC_BYTES;
+}
+
+fn updateEnd() void {
+    if (UPD_ALLOCS == std.math.maxInt(usize)) return;
+    STAT_ALLOCS = lib.alloc.ROC_ALLOCS - UPD_ALLOCS;
+    STAT_ALLOC_BYTES = lib.alloc.ROC_BYTES - UPD_BYTES;
+    UPD_ALLOCS = std.math.maxInt(usize);
+}
+
 /// Initialise the app with the flags string JS wrote via js_alloc, then mount the view.
 export fn start(flags_ptr: usize, flags_len: usize) void {
     lib.canary.writeStackCanary();
@@ -365,6 +386,7 @@ fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
         abi.roc_drop_str(ev);
         return 0;
     };
+    if (DEBUG) updateStart();
     E.runActs(i, n, ev, sub);
     return 1;
 }
@@ -1002,6 +1024,7 @@ fn replyArg() ReplyArg {
 fn applyReply(f: Callable, arg: *anyopaque) void {
     // The argument holds the model without an extra reference: keep one for the gates.
     keepBefore(true);
+    if (DEBUG) updateStart();
     const bytes0 = lib.alloc.ROC_BYTES;
     callErased(f, &E.MODEL, arg);
     STAT_WRITE = lib.alloc.ROC_BYTES - bytes0;
@@ -1417,7 +1440,19 @@ comptime {
         @export(&liveTemplates, .{ .name = "live_templates" });
         @export(&statCompiles, .{ .name = "stat_compiles" });
         @export(&statProbes, .{ .name = "stat_probes" });
+        @export(&statAllocs, .{ .name = "stat_allocs" });
+        @export(&statAllocBytes, .{ .name = "stat_alloc_bytes" });
     }
+}
+
+/// Roc allocation calls of the last update (check host; docs/SHPC_DESIGN.md 12.3).
+fn statAllocs() callconv(.c) usize {
+    return STAT_ALLOCS;
+}
+
+/// Bytes Roc requested in the last update.
+fn statAllocBytes() callconv(.c) usize {
+    return STAT_ALLOC_BYTES;
 }
 
 /// Bytes of the heap in use, for the leak checks of the tests.

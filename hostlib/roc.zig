@@ -56,6 +56,7 @@ pub fn RocHostOf(comptime RocHost: type) type {
     return struct {
         fn ctxAlloc(_: *RocHost, len: usize, a: usize) callconv(.c) *anyopaque {
             alloc.ROC_BYTES += len;
+            alloc.ROC_ALLOCS += 1;
             return @ptrFromInt(alloc.allocOrTrap(len, a));
         }
         fn ctxDealloc(_: *RocHost, p: *anyopaque, _: usize) callconv(.c) void {
@@ -63,7 +64,10 @@ pub fn RocHostOf(comptime RocHost: type) type {
         }
         fn ctxRealloc(_: *RocHost, p: *anyopaque, len: usize, a: usize) callconv(.c) *anyopaque {
             const q = alloc.reallocOrTrap(@intFromPtr(p), len, a);
-            if (q != @intFromPtr(p)) alloc.ROC_BYTES += len;
+            if (q != @intFromPtr(p)) {
+                alloc.ROC_BYTES += len;
+                alloc.ROC_ALLOCS += 1;
+            }
             return @ptrFromInt(q);
         }
         fn ctxDbg(_: *RocHost, b: [*]const u8, l: usize) callconv(.c) void {

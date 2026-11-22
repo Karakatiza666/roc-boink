@@ -2,7 +2,9 @@ import pf.Cmd
 import pf.Duration
 import pf.Env
 import pf.OsStr
+import pf.Stdout
 import playwright.Playwright exposing [assert!]
+import "alloc_limits.txt" as alloc_limits : Str
 
 ## Shared plumbing for the browser tests of the block host. A copy of
 ## reference/joy/tests/e2e/Browser.roc, plus the render law check.
@@ -32,4 +34,43 @@ Browser :: [].{
 
 	## Evaluate a JS expression in the page, as a string.
 	eval! = |page, js| page.evaluate!("String(${js})")
+
+	## The allocation gate (docs/SHPC_DESIGN.md 12.3): the Roc allocation calls and
+	## requested bytes of the last update (check host: `stat_allocs`,
+	## `stat_alloc_bytes`) must not be over the committed limit of
+	## `<JOY_OPT>/<scenario>` in tests/e2e/alloc_limits.txt. A build or scenario with
+	## no line there fails too, with the line to add. With ALLOC_RECORD set it prints
+	## the line ("alloc-limit ...") and does not fail.
+	allocs! = |page, scenario| {
+		got = Browser.eval!(page, "app.exports.stat_allocs() + ' ' + app.exports.stat_alloc_bytes()")?
+		key = "${Env.var_str!("JOY_OPT") ?? "speed"}/${scenario}"
+		line = "${key} ${got}"
+		# ALLOC_RECORD set: print the line (for a new build or a changed limit) and go on.
+		if Env.var_str!("ALLOC_RECORD").is_ok() {
+			Stdout.line!("alloc-limit ${line}")?
+			return Ok({})
+		}
+		(n, b) = Browser.numbers(got)
+		match Browser.limit_of(key) {
+			Ok((ln, lb)) => if n > ln or b > lb Err(AllocsOverLimit(line, "limit ${ln.to_str()} ${lb.to_str()}")) else Ok({})
+			Err(_) => Err(AllocLimitMissing(line))
+		}
+	}
+
+	## The two numbers of "calls bytes".
+	numbers : Str -> (U64, U64)
+	numbers = |s| {
+		ws = s.split_on(" ").keep_if(|w| !w.is_empty())
+		(U64.from_str(ws.get(0) ?? "") ?? 0, U64.from_str(ws.get(1) ?? "") ?? 0)
+	}
+
+	## The limit of `key`: its line `key calls bytes` in alloc_limits.txt.
+	limit_of : Str -> Try((U64, U64), [NoLimit])
+	limit_of = |key| {
+		found = alloc_limits.split_on("\n").find_first(|l| l.starts_with("${key} "))
+		match found {
+			Ok(l) => Ok(Browser.numbers(l.drop_prefix("${key} ")))
+			Err(_) => Err(NoLimit)
+		}
+	}
 }

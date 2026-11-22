@@ -635,6 +635,9 @@ pub var LIVE_BYTES: usize = 0;
 /// Bytes Roc asked for since the start: allocations, and reallocations that
 /// move. A host reads it around a call to see whether the call copied the model.
 pub var ROC_BYTES: usize = 0;
+/// Allocation calls of Roc since the start: allocations, and reallocations that move
+/// (the calls `ROC_BYTES` counts). The check host reads both around an update.
+pub var ROC_ALLOCS: usize = 0;
 pub var DEALLOC_MISS: u32 = 0;
 
 /// The largest request: more is out of memory.
@@ -766,6 +769,7 @@ pub inline fn reallocOrTrap(ptr: usize, new_length: usize, alignment: usize) usi
 
 export fn roc_alloc(length: usize, alignment: usize) callconv(.c) ?*anyopaque {
     ROC_BYTES += length;
+    ROC_ALLOCS += 1;
     return @ptrFromInt(hostAlloc(length, alignment));
 }
 export fn roc_dealloc(ptr: ?*anyopaque, alignment: usize) callconv(.c) void {
@@ -774,7 +778,10 @@ export fn roc_dealloc(ptr: ?*anyopaque, alignment: usize) callconv(.c) void {
 }
 export fn roc_realloc(ptr: ?*anyopaque, new_length: usize, alignment: usize) callconv(.c) ?*anyopaque {
     const p = hostRealloc(@intFromPtr(ptr), new_length, alignment);
-    if (p != @intFromPtr(ptr)) ROC_BYTES += new_length;
+    if (p != @intFromPtr(ptr)) {
+        ROC_BYTES += new_length;
+        ROC_ALLOCS += 1;
+    }
     return @ptrFromInt(p);
 }
 

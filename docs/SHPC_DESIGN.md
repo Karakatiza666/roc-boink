@@ -503,7 +503,7 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 | Promises | The check host is the oracle for inferred modes and fingerprints: any broken promise line fails a browser test (`TodoPage.close!`) | as now |
 | Copies | `examples/copies.roc` as `.shp` with `tests/e2e/copies_test.roc` | `stat_write` below 4 KB, as now |
 | Size | TodoMVC, jsbench, copies: generated against hand-written L3 | never larger than L3; TodoMVC within 0.5 KB of the golden. Status: TodoMVC 120,915 against 142,028 (pass); jsbench 81,635 against 80,389 (miss, 3) |
-| Allocations (planned, 12.3) | The check host counts allocation calls and requested bytes for each update (new counters). Each browser scenario with a hole count gate (TodoMVC add and toggle, jsbench rows, stress) also has a committed limit for both numbers | A count over its limit fails; time is reported and does not fail. A limit changes only in a commit that says why |
+| Allocations (done 2026-11-22, 12.3) | The check host counts Roc allocation calls and requested bytes for each update (`stat_allocs`, `stat_alloc_bytes`). Each browser scenario with a hole count gate (TodoMVC add and toggle, jsbench select, swap and append, the outer note, stress add and "+") also has a committed limit for both numbers in `tests/e2e/alloc_limits.txt` | A count over its limit fails; time is reported and does not fail. A limit changes only in a commit that says why |
 
 ## 9. Milestones
 
@@ -646,6 +646,17 @@ Limits: types inside a hole expression come from roc, so a type error in a hole 
 Time on a shared machine is noise; the count of allocations for one update is exact. So each scenario that has a hole count gate also gets a limit of allocation calls and requested bytes for the update, in a committed file. The check host gets a counter for each (today it has `stat_write`, the bytes written, which `copies_test` reads; signals doc 7.4; the allocator is `hostlib/alloc.zig`). A count over the limit fails; a limit changes only in a commit that says why (a compiler nightly, a design step).
 
 Why now: the copies that roc-signals has in shipping builds (roc-lang/roc#12957, #13012) are of this kind, and a new nightly can bring one in with no change here. `copies_test` guards one case; this guards each measured scenario. It is the gate for the steps of `docs/SHPADOINKLE_WRITES.md` section 7 as well.
+
+Built (2026-11-22):
+
+| Part | What |
+|---|---|
+| Counters | `hostlib/alloc.zig` `ROC_ALLOCS` beside `ROC_BYTES`: Roc's allocation calls and its reallocations that move, in `roc_alloc`/`roc_realloc` and the erased-callable context (`hostlib/roc.zig`). The check host exports `stat_allocs` and `stat_alloc_bytes`: the calls and bytes of the last update, from the start of its handler (`dispatch`), reply or task write (`applyReply`) to the end of its refresh (`refreshed`), before the debug check, which calls holes again |
+| Limits | `tests/e2e/alloc_limits.txt`: `<JOY_OPT>/<scenario> <calls> <bytes>` for the e2e-shp builds (`speed`, `size`: the L3 apps) and the shpc-e2e build directories (the templates, with and without read sets). `Browser.allocs!` and `TodoPage.allocs!` read the line of the update just done; over the limit fails, and so does no line. `ALLOC_RECORD=1` prints the lines instead |
+| Scenarios | TodoMVC add and toggle; jsbench select, swap and append; the outer note (8.1 E7); stress add and "+" in a row, from its first state. Opt speed and size gave the same counts |
+| Check | Rerun: the same counts. A limit one call lower fails `add_test` with `AllocsOverLimit` |
+
+What the limits show today: an L3 TodoMVC add makes 5 allocations (224 bytes), the template 8 (320); a jsbench append of 1,000 rows 5,003 (278 KB) in L3 and 3,003 (154 KB) in the template; "+" in a stress row 110 (26 KB) in L3 and 9 (328 bytes) in the template. The outer note costs 166 KB without read sets (the fingerprint, E7) and 44 bytes with them.
 
 ### 12.4 Not taken from roux
 

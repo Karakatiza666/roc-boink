@@ -16,6 +16,7 @@ main! = |_args| {
 	assert!(page.find_all(".todo-list li.completed").has_count(1)) ? |e| OneTodoShouldBeCompleted(Str.inspect(e))
 	assert!(page.find("${TodoPage.row(1)}.completed").is_visible()) ? |e| TheToggledTodoShouldBeCompleted(Str.inspect(e))
 	assert!(page.find(".todo-count").has_text("1 item left")) ? |e| CompletedShouldLeaveTheCount(Str.inspect(e))
+	TodoPage.allocs!(page, "todomvc.toggle")?
 
 	# Toggling back revives the todo
 	page.find(TodoPage.toggle(1)).uncheck!()?

@@ -1,4 +1,5 @@
-# Random clicks and a leak check on examples/stress.roc (docs 11.10).
+# Random clicks and a leak check on examples/stress.roc (docs 11.10), after the
+# allocation limits of two updates (tests/e2e/alloc_limits.txt).
 # The clicks use a fixed seed. After each click the render law must hold and
 # the debug check must find no broken promise. Then cycles of add and remove,
 # with effects, tasks and subscriptions in the items: the live blocks, the
@@ -51,6 +52,12 @@ stats_js = "[app.liveBlocks(), app.subs(), app.exports.heap_live(), app.tasks()]
 
 main! = |_args| {
 	{ browser, page } = Browser.open!("stress", "#add")?
+	# The allocation gate (docs/SHPC_DESIGN.md 12.3), from the first state: an add,
+	# then "+" in the first row.
+	_ = Browser.eval!(page, "document.getElementById('add').click()")?
+	Browser.allocs!(page, "stress.add")?
+	_ = Browser.eval!(page, "document.querySelector('li .inc').click()")?
+	Browser.allocs!(page, "stress.inc")?
 	expect_eq!(page, fuzz_js, "ok", Fuzz)?
 	Sleep.millis!(300)?
 	_ = cycle!(page)?
