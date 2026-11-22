@@ -1,0 +1,7 @@
+── ● NAME CLASH ── Bad.shp:1:20
+
+1 | <script lang="roc">
+                       ^
+
+The field `d` of `Model` is a name of the generated code: rename the field.
+

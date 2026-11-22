@@ -7,7 +7,7 @@ const diagm = @import("diag.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.11.0";
+pub const version = "0.11.1";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -281,11 +281,16 @@ pub const Gen = struct {
     names: std.ArrayList(NamePos) = .empty, // template names, checked against script names
     table: Table = .none,
     uses_env: [n_tables]bool = @splat(false),
+    /// `d` without `env` (`Ctx.zoom(shp_ctx, shp_zoom_K, d)`): the parameters are `_env, d`.
+    uses_d: [n_tables]bool = @splat(false),
     uses_scope: [n_tables]bool = @splat(false),
     uses_props: [n_tables]bool = @splat(false),
     uses_ev: [n_tables]bool = @splat(false),
     uses_ctx: bool = false,
     used_str: bool = false,
+    /// The `Switch` lambdas around the node being emitted (the view): an inner one names
+    /// its key `shp_key1`, `shp_key2`, ..., so it does not shadow the outer `shp_key`.
+    key_depth: u32 = 0,
     /// `shp_range`: a keys hole of a stored list reads a range (docs/SHPADOINKLE_WRITES.md 3.3).
     used_range: bool = false,
     used_flag: bool = false,
@@ -346,6 +351,14 @@ pub const Gen = struct {
     fn markEnv(g: *Gen) void {
         g.uses_env[@intFromEnum(g.table)] = true;
     }
+    fn markD(g: *Gen) void {
+        g.uses_d[@intFromEnum(g.table)] = true;
+    }
+    /// The env and depth parameters of table `k`: `env, d`, `_env, d` or `_env, _d`.
+    fn envParams(g: *Gen, k: usize) []const u8 {
+        if (g.uses_env[k]) return "env, d";
+        return if (g.uses_d[k]) "_env, d" else "_env, _d";
+    }
     fn markScope(g: *Gen) void {
         g.uses_scope[@intFromEnum(g.table)] = true;
     }
@@ -355,6 +368,7 @@ pub const Gen = struct {
     fn resetHelper(g: *Gen) void {
         const k = @intFromEnum(Table.helper);
         g.uses_env[k] = false;
+        g.uses_d[k] = false;
         g.uses_scope[k] = false;
         g.uses_props[k] = false;
         g.uses_ev[k] = false;
@@ -961,11 +975,11 @@ pub const Gen = struct {
         if (p) |pl| {
             g.resetHelper();
             const body = try g.readPlace(pl, "m");
-            const envs = if (g.uses_env[@intFromEnum(Table.helper)]) "env, d" else "_env, _d";
+            const envs = g.envParams(@intFromEnum(Table.helper));
             try t.f(g.a, "|m, {s}| {s}, over: ", .{ envs, body });
             g.resetHelper();
             const wbody = try g.overPlace("m", pl);
-            const envs2 = if (g.uses_env[@intFromEnum(Table.helper)]) "env, d" else "_env, _d";
+            const envs2 = g.envParams(@intFromEnum(Table.helper));
             try t.f(g.a, "|m, {s}, shp_f| {s}", .{ envs2, wbody });
         } else {
             try t.s(g.a, "|_, _, _| {}, over: |m, _, _, _| m");
@@ -999,7 +1013,7 @@ pub const Gen = struct {
                     const lines = try g.prelude(pbs, "m");
                     const k = @intFromEnum(Table.helper);
                     const used_m = lines.len > 0;
-                    try pt.f(g.a, "|{s}, {s}| ", .{ if (used_m) "m" else "_m", if (g.uses_env[k]) "env, d" else "_env, _d" });
+                    try pt.f(g.a, "|{s}, {s}| ", .{ if (used_m) "m" else "_m", g.envParams(k) });
                     var blk: Block = .{};
                     try blk.lines.appendSlice(g.a, lines);
                     blk.result = try g.codeBuf(c);
@@ -1082,7 +1096,8 @@ pub const Gen = struct {
         if (x.key) |kh| {
             // `"name ${shp_key}"`: the literal of the name, then the key.
             const name_lit = x.arg[0 .. x.arg.len - 1];
-            return g.print("Switch(0, {s}, |shp_key| Sub(\"task\", {s} ${{shp_key}}\", {s}))", .{ try g.tRef(kh), name_lit, h });
+            const kn = try g.keyName();
+            return g.print("Switch(0, {s}, |{s}| Sub(\"task\", {s} ${{{s}}}\", {s}))", .{ try g.tRef(kh), kn, name_lit, kn, h });
         }
         return g.print("Sub(\"{s}\", {s}, {s})", .{ x.kind, x.arg, h });
     }
@@ -1207,7 +1222,7 @@ pub const Gen = struct {
                     g.uses_ctx = true;
                     if (each) |id| {
                         g.eaches.items[id].used_zoom = true;
-                        g.markEnv();
+                        g.markD();
                         try line.f(g.a, "Ctx.zoom(shp_ctx, shp_zoom_{d}, d)", .{id});
                     } else try line.s(g.a, "shp_ctx");
                 },
@@ -2250,9 +2265,12 @@ pub const Gen = struct {
                 try o.s(g.a, ")");
             },
             .switch_ => |sw| {
-                try o.f(g.a, "Switch(\n\t0,\n\t{s},\n\t|shp_key|\n", .{try g.tRef(sw.hole)});
+                const kn = try g.keyName();
+                g.key_depth += 1;
+                defer g.key_depth -= 1;
+                try o.f(g.a, "Switch(\n\t0,\n\t{s},\n\t|{s}|\n", .{ try g.tRef(sw.hole), kn });
                 for (sw.branches, 0..) |br, i| {
-                    if (i == 0) try o.s(g.a, "\t\tif shp_key == \"0\" {\n") else if (i + 1 < sw.branches.len) try o.f(g.a, "\t\t}} else if shp_key == \"{d}\" {{\n", .{i}) else try o.s(g.a, "\t\t} else {\n");
+                    if (i == 0) try o.f(g.a, "\t\tif {s} == \"0\" {{\n", .{kn}) else if (i + 1 < sw.branches.len) try o.f(g.a, "\t\t}} else if {s} == \"{d}\" {{\n", .{ kn, i }) else try o.s(g.a, "\t\t} else {\n");
                     var kb: Buf = .{};
                     try g.emitTree(&kb, br);
                     try g.indentedN(o, kb, 3);
@@ -2261,6 +2279,11 @@ pub const Gen = struct {
             },
             .text, .text_of, .raw, .comp, .sub => unreachable,
         }
+    }
+
+    /// The key parameter of a `Switch` lambda at this depth (`key_depth`).
+    fn keyName(g: *Gen) ![]const u8 {
+        return if (g.key_depth == 0) "shp_key" else g.print("shp_key{d}", .{g.key_depth});
     }
 
     fn call(g: *Gen, o: *Buf, name: []const u8, args: []const []const u8, kid: VNode) E!void {
@@ -2361,7 +2384,7 @@ pub const Gen = struct {
     /// The parameters of a match function: `shp_i, m, env, d` (with `_` for unused ones).
     fn params(g: *Gen, t: Table) ![]const u8 {
         const k = @intFromEnum(t);
-        const env = if (g.uses_env[k]) "env, d" else "_env, _d";
+        const env = g.envParams(k);
         if (!g.component) return g.print("shp_i, m, {s}", .{env});
         return g.print("shp_i, {s}, {s}, m, {s}", .{ if (g.uses_scope[k]) "scope" else "_scope", if (g.uses_props[k]) "props" else "_props", env });
     }
@@ -3168,6 +3191,8 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
             break;
         }
     } else return diag.report(file.scripts[pk].body.start, "NO MODEL", "`<script>` has no type alias `{s} : {{ ... }}`.", .{g.model});
+    // A field is a local of the generated code (`d = m.d`): it must not be one of its names.
+    for (g.fields) |fl| if (g.isReserved(fl.name)) return diag.report(file.scripts[pk].body.start, "NAME CLASH", "The field `{s}` of `{s}` is a name of the generated code: rename the field.", .{ fl.name, g.model });
     if (g.component) for (pinfo.aliases) |al| if (std.mem.eql(u8, al.name, "Props")) {
         g.props = (try parse.recordFields(a, al.body)) orelse return diag.report(file.scripts[pk].body.start, "PROPS", "`Props` is not a record type.", .{});
         for (g.props) |p| if (g.isField(p.name)) return diag.report(file.scripts[pk].body.start, "NAME CLASH", "`{s}` is a field of `{s}` and of `Props`: rename one.", .{ p.name, g.model });

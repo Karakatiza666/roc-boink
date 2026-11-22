@@ -1,0 +1,5 @@
+<script lang="roc">
+Model : { d : Bool }
+</script>
+
+<p>{if d "yes" else "no"}</p>
