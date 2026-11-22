@@ -1,5 +1,7 @@
 # Our anyrender_vello patches
 
+The rule of `../blitz/README.md` applies: we patch actual bugs and missing features only, and accept the library's own choices.
+
 The desktop host renders each window with `anyrender_vello`'s `VelloWindowRenderer` (crates.io,
 not part of the Blitz repository; upstream is <https://github.com/dioxuslabs/anyrender>). It is
 built **with these patches applied**, as the Blitz crates are (`../blitz/README.md`):

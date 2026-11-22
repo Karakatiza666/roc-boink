@@ -1,5 +1,7 @@
 # Our accesskit_atspi_common patches
 
+The rule of `../blitz/README.md` applies: we patch actual bugs and missing features only, and accept the library's own choices.
+
 On Linux the desktop host's windows reach assistive technologies through AccessKit's AT-SPI
 adapter: `accesskit_xplat` (from Blitz) → `accesskit_unix` (the D-Bus side) →
 `accesskit_atspi_common`, which maps AccessKit nodes to AT-SPI roles, states, attributes and

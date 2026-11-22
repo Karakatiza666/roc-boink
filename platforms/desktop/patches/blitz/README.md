@@ -7,6 +7,8 @@ that rev in `.tmp/desktop/blitz-src` (from cargo's git database when it has it, 
 applies `series` in order with `git apply`, and stamps the checkout with the rev and a hash of the
 patches; the host's `[patch."https://github.com/DioxusLabs/blitz"]` section points at it.
 
+**What we patch** (the user, 2026-11-23): only actual bugs (Blitz does something the specs, HTML or CSS, say it must not, or crashes) and missing features (something the specs define that Blitz does not do yet). Where Blitz made a choice of its own, or browsers differ among themselves, we accept Blitz's choice and do not patch it to our preference. Patches made before this rule stay.
+
 **These patches are carried here, not sent upstream** (decided by the user on 2026-11-22). We
 open no upstream issue or PR for them; this README documents each one so that it can be carried
 through Blitz updates. Each patch is still one self-contained commit (format `git format-patch`;
