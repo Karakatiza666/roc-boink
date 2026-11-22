@@ -7,7 +7,7 @@ const diagm = @import("diag.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.8.0";
+pub const version = "0.9.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -2573,10 +2573,27 @@ pub const Gen = struct {
         try o.ln(a, 0, "# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number");
         try o.ln(a, 0, "# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).");
         const ty = "List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })";
+        // The label table (docs/SHPADOINKLE_WRITES.md 3.1, W1): op 7 with `n` 2 around the
+        // root of each template, naming the bits of its masks, the root fields in order.
+        // A component has none: its sets are all (5.11).
+        const labelled = !C and g.fields.len > 0;
+        const table_spec = "{ c: 7, n: 2, a: shp_labels, b: \"\", i: 0, j: 0 }";
+        if (labelled) {
+            var names: std.ArrayList(u8) = .empty;
+            for (g.fields[0..@min(g.fields.len, 64)], 0..) |fl, i| {
+                if (i > 0) try names.append(a, ' ');
+                try names.appendSlice(a, fl.name);
+            }
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, "# The names of the mask bits in `b`: the fields of the model.");
+            try o.ln(a, 0, "shp_labels : Str");
+            try o.ln(a, 0, try g.print("shp_labels = \"{s}\"", .{names.items}));
+        }
         for (g.spec_lists.items, 0..) |list, k| {
             try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("shp_spec_{d} : {s}", .{ k, ty }));
             try o.ln(a, 0, try g.print("shp_spec_{d} = [", .{k}));
+            if (labelled) try o.ln(a, 1, try g.print("{s},", .{table_spec}));
             for (list) |sx| try o.ln(a, 1, try g.print("{s},", .{sx}));
             try o.ln(a, 0, "]");
         }
@@ -2600,7 +2617,7 @@ pub const Gen = struct {
                     }
                     try o.ln(a, 2, line.items);
                 },
-                .task => |t| try o.ln(a, 2, try g.print("{d} => [{{ c: 8, n: {d}, a: \"task\", b: \"{s} ${{shp_key}}\", i: {d}, j: 1 }}]", .{ k, t.n, t.name_lit[1 .. t.name_lit.len - 1], t.act })),
+                .task => |t| try o.ln(a, 2, try g.print("{d} => [{s}{{ c: 8, n: {d}, a: \"task\", b: \"{s} ${{shp_key}}\", i: {d}, j: 1 }}]", .{ k, if (labelled) table_spec ++ ", " else "", t.n, t.name_lit[1 .. t.name_lit.len - 1], t.act })),
             };
             try o.ln(a, 2, "_ => []");
             try o.ln(a, 1, "}");

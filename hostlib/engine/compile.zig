@@ -94,12 +94,47 @@ pub const MODE_SHAPE: u8 = 4;
 
 pub const NONE: u32 = 0xFFFF_FFFF;
 
-/// Read and write sets (docs/SHPC_DESIGN.md 5.11): a bit for each field of the root
-/// model. A template compiler puts them in the `b` of a hole or handler op as decimal
-/// numbers split by a space (an `each` with a watched hole: the keys, then the watched
-/// hole). An empty `b` (`Template.lower`) is ALL: the hole may read, the handler may
-/// write, any field.
+/// Read and write sets (docs/SHPC_DESIGN.md 5.11, docs/SHPADOINKLE_WRITES.md 3.1). The
+/// `b` of a hole, each, switch or handler op is a list of tokens split by a space, one
+/// for each set (an `each`: its keys, then its watched hole). A token that starts with a
+/// digit is a mask over the label table around the op (op KEYED with `n` LABEL_TABLE:
+/// `a` names the mask bits in bit order); any other token is a name. A name is a path of
+/// the model (`todos`, `settings.theme`). An empty or missing token is ALL, and so is a
+/// mask with no table around it. The host interns the paths of the app: each read path
+/// gets a bit (`Deps` of a hole or slot), and a write is the set of paths it writes,
+/// whose read bits come from the paths they overlap (`Compiler.writeMask`).
 pub const ALL: u64 = 0xFFFF_FFFF_FFFF_FFFF;
+
+/// Op KEYED with this `n`: a label table (`a`: the names of the mask bits of the ops
+/// under it). One child; no node and no slot.
+pub const LABEL_TABLE: u32 = 2;
+
+/// Token `k` of `b` (split by a space), or "". A plain loop: `std.mem.splitScalar`
+/// costs 1.1 KB of wasm.
+pub fn tokenOf(b: []const u8, k: usize) []const u8 {
+    var n: usize = 0;
+    var start: usize = 0;
+    for (b, 0..) |ch, at| if (ch == ' ') {
+        if (n == k) return b[start..at];
+        n += 1;
+        start = at + 1;
+    };
+    return if (n == k) b[start..] else "";
+}
+
+/// Bytes `x` and `y` are equal for `y.len` bytes (a plain loop, small in wasm).
+fn sameUpTo(x: []const u8, y: []const u8) bool {
+    if (x.len < y.len) return false;
+    for (y, 0..) |ch, at| if (x[at] != ch) return false;
+    return true;
+}
+
+/// Two paths overlap when they are equal or one is a prefix of the other at a dot.
+pub fn overlaps(x: []const u8, y: []const u8) bool {
+    const short = if (x.len <= y.len) x else y;
+    const long = if (x.len <= y.len) y else x;
+    return sameUpTo(long, short) and (long.len == short.len or long[short.len] == '.');
+}
 
 /// Field `k` of the sets in `b`, or ALL.
 pub noinline fn depsOf(b: []const u8, k: usize) u64 {
@@ -192,7 +227,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// All handlers of one element for one event: `acts[off..off+len]`, run in order.
         /// `mode`: MODE_UP when one of them writes the list around its item, MODE_QUIET
         /// (MODE_SHAPE) when all of them are quiet (shape) and have the same origin.
-        /// `deps`: the fields they write (ALL: unknown).
+        /// `deps`: the set of paths they write (`writeMask` gives its read bits; ALL: unknown).
         pub const Handler = struct { ref: u32, event: *const S, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {} };
         /// A dynamic child at an anchor (a comment, or an anchor node). `child` is the template index
         /// of the item, part or keyed scope. `text` is the flag of a show, the key
@@ -223,10 +258,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         pub const Deps = if (use_sets) u64 else void;
         const all_deps: Deps = if (use_sets) ALL else {};
 
-        /// The sets in `b` when the host reads them.
-        inline fn depsIf(b: []const u8, k: usize) Deps {
-            return if (use_sets) depsOf(b, k) else {};
-        }
 
         pub const Template = if (html) struct {
             html: []u8,
@@ -312,8 +343,99 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         add: *const fn (*anyopaque, Template) Allocator.Error!u32,
         /// Tree: a stub `S` ("") for prototypes without a name.
         empty: if (html) void else *const S,
+        /// The label table around the current op: names split by a space ("": none).
+        table: []const u8 = "",
+        /// Under a label scope: every set is all (W1 does not join scopes).
+        opaque_: bool = false,
 
         const Self = @This();
+
+        // ---- The paths of the app (sets): at most MAXP are kept. A read path past them
+        // shares the last read bit; a write of a path past them is a write of all.
+
+        const MAXP = 63;
+        const OVERFLOW: u64 = 1 << 63;
+        var PATH: [MAXP][]u8 = undefined;
+        /// The read bit of a kept path, or NO_BIT when nothing read it yet.
+        var BIT: [MAXP]u8 = undefined;
+        var NPATHS: u32 = 0;
+        var NREAD: u32 = 0;
+        const NO_BIT: u8 = 0xFF;
+
+        /// Read paths of the app so far (a read path past MAXP counts too).
+        pub fn readPaths() u32 {
+            return NREAD;
+        }
+
+        /// Path `s` as a read (its read bit) or a write (its index as a bit, or OVERFLOW).
+        /// A new path is kept, and a new read path gets the next read bit. No overlap work
+        /// here: `writeMask` does it, so a read path compiled later wakes older writes.
+        /// Out of memory traps, as elsewhere in the host: no error union in the walk.
+        noinline fn pathSet(gpa: Allocator, s: []const u8, read: bool) u64 {
+            var k: u32 = 0;
+            while (k < NPATHS and !(PATH[k].len == s.len and sameUpTo(PATH[k], s))) k += 1;
+            if (k == NPATHS and k < MAXP) {
+                const q = gpa.alloc(u8, s.len) catch @trap();
+                @memcpy(q, s);
+                PATH[k] = q;
+                BIT[k] = NO_BIT;
+                NPATHS += 1;
+            }
+            if (!read) return if (k < MAXP) @as(u64, 1) << @intCast(k) else OVERFLOW;
+            if (k < MAXP and BIT[k] != NO_BIT) return @as(u64, 1) << @intCast(BIT[k]);
+            const bt: u6 = @intCast(@min(NREAD, MAXP));
+            NREAD += 1;
+            if (k < MAXP) BIT[k] = bt;
+            return @as(u64, 1) << bt;
+        }
+
+        /// The read bits that write set `w` wakes: those of the kept read paths that a
+        /// path of `w` overlaps (read paths compiled after the handler too). ALL for a
+        /// write of all; the shared last bit when read paths went past the table.
+        pub fn writeMask(w: u64) u64 {
+            if (w & OVERFLOW != 0) return ALL;
+            var m: u64 = if (NREAD > MAXP) OVERFLOW else 0;
+            for (PATH[0..NPATHS], BIT[0..NPATHS]) |r, bt| {
+                if (bt == NO_BIT) continue;
+                var x = w;
+                while (x != 0) : (x &= x - 1) if (overlaps(PATH[@ctz(x)], r)) {
+                    m |= @as(u64, 1) << @intCast(bt);
+                };
+            }
+            return m;
+        }
+
+        /// Free the kept paths (a host that tears down at exit).
+        pub fn freePaths(gpa: Allocator) void {
+            for (PATH[0..NPATHS]) |q| gpa.free(q);
+            NPATHS = 0;
+            NREAD = 0;
+        }
+
+        /// The set of token `k` of `b`: read bits (`read`), or a write set.
+        fn sets(c: *Self, b: []const u8, k: usize, read: bool) Deps {
+            if (!use_sets) return {};
+            return c.setOf(tokenOf(b, k), ALL, read);
+        }
+
+        /// The set of token `t`, or with `t` "" of `mask` (a subscription's): a mask is
+        /// over the label table, each bit the name at its place; a name is a path.
+        noinline fn setOf(c: *Self, t: []const u8, mask_in: u64, read: bool) u64 {
+            if (c.opaque_) return ALL;
+            var mask = mask_in;
+            if (t.len > 0) {
+                if (t[0] < '0' or t[0] > '9') return pathSet(c.gpa, t, read);
+                mask = depsOf(t, 0);
+            }
+            if (mask == ALL or c.table.len == 0) return ALL;
+            var m: u64 = 0;
+            while (mask != 0) : (mask &= mask - 1) {
+                const name = tokenOf(c.table, @ctz(mask));
+                if (name.len == 0) return ALL;
+                m |= pathSet(c.gpa, name, read);
+            }
+            return m;
+        }
 
         /// Compile the one root node of `ops`. Child templates are added first.
         /// The tree output also takes `empty`, a stub `S` ("").
@@ -462,6 +584,23 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             p.* += 1;
             // Without the gate engine a gate is transparent: its child takes its place.
             if (!use_gates and o.code == EACH_SEL and o.n >= GATE_N) return c.node(b, w, p);
+            // Op KEYED with `n` not 0 is no `focus_keyed` scope and makes no slot: a label
+            // table (its child compiles with the names of its masks), or a label scope
+            // (`n` 1, step W2: the sets under it are relative to its labels, which this
+            // host does not join yet, so they are all), or a kind it does not know (the same).
+            if (o.code == KEYED and o.n != 0) {
+                const saved = .{ c.table, c.opaque_ };
+                if (o.n == LABEL_TABLE) {
+                    c.table = c.str(i, "a");
+                } else {
+                    c.opaque_ = true;
+                }
+                defer {
+                    c.table = saved[0];
+                    c.opaque_ = saved[1];
+                }
+                return c.node(b, w, p);
+            }
             switch (o.code) {
                 // HTML: the parser joins adjacent static text into one node. Empty text gives no node.
                 TEXT => {
@@ -483,11 +622,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     if (html) {
                         const r = try c.here(b, w);
                         try b.html.appendSlice(gpa, ANCHOR);
-                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text, .deps = depsIf(c.str(i, "b"), 0) });
+                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text, .deps = c.sets(c.str(i, "b"), 0, true) });
                         w.* = .{ .n = w.n + 1 };
                     } else {
                         const r = try c.proto(b, .{ .kind = .hole_text, .parent = w.parent, .name = c.empty, .arg = c.empty });
-                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text, .attr = NONE, .deps = depsIf(c.str(i, "b"), 0) });
+                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text, .attr = NONE, .deps = c.sets(c.str(i, "b"), 0, true) });
                     }
                 },
                 EL => {
@@ -509,7 +648,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             const e = &c.ops[p.*];
                             p.* += 1;
                             const child = try c.template(p);
-                            try b.slots.append(gpa, .{ .kind = SLOT_EACH, .ref = r, .text = e.text, .keys = e.keys, .child = child, .key = &e.a, .branch = e.branch, .diff = diff, .gated = true, .keys_deps = depsIf(strOf(&e.b), 0) });
+                            try b.slots.append(gpa, .{ .kind = SLOT_EACH, .ref = r, .text = e.text, .keys = e.keys, .child = child, .key = &e.a, .branch = e.branch, .diff = diff, .gated = true, .keys_deps = c.sets(strOf(&e.b), 0, true) });
                         } else {
                             const child = try c.template(p);
                             try b.slots.append(gpa, .{ .kind = SLOT_GATE, .ref = r, .text = o.text, .keys = o.keys, .child = child, .key = &o.a, .branch = o.branch, .diff = diff, .gated = true });
@@ -538,8 +677,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .branch = o.branch,
                         .diff = o.branch,
                         .once = o.code == SWITCH and o.n == 1,
-                        .deps = depsIf(ob, if (is_each) 1 else 0),
-                        .keys_deps = if (is_each) depsIf(ob, 0) else all_deps,
+                        .deps = c.sets(ob, if (is_each) 1 else 0, true),
+                        .keys_deps = if (is_each) c.sets(ob, 0, true) else all_deps,
                     });
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
@@ -547,7 +686,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 // place in document order.
                 SUB => {
                     const mode: u8 = @intCast(o.n & 7);
-                    const deps: Deps = if (use_sets) (if (o.n & 8 != 0) o.n >> 4 else ALL) else {};
+                    const deps: Deps = if (use_sets) (if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else ALL) else {};
                     if (html) {
                         try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps });
                     } else {
@@ -600,7 +739,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                                 else => continue,
                             };
                             if ((kind == HOLE_STYLE) != style) continue;
-                            try b.holes.append(gpa, .{ .kind = kind, .ref = r, .name = &a.a, .f = a.text, .deps = depsIf(c.str(k, "b"), 0) });
+                            try b.holes.append(gpa, .{ .kind = kind, .ref = r, .name = &a.a, .f = a.text, .deps = c.sets(c.str(k, "b"), 0, true) });
                         }
                     }
                 } else {
@@ -615,7 +754,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             try b.attrs.append(gpa, .{ .code = STATIC, .name = &a.a, .value = &a.b, .hole = NONE });
                         } else if (holeKind(a.code)) |hk| {
                             try b.attrs.append(gpa, .{ .code = a.code, .name = &a.a, .value = c.empty, .hole = @intCast(b.holes.items.len) });
-                            try b.holes.append(gpa, .{ .kind = hk, .ref = r, .name = &a.a, .f = a.text, .attr = nattrs, .deps = depsIf(c.str(k, "b"), 0) });
+                            try b.holes.append(gpa, .{ .kind = hk, .ref = r, .name = &a.a, .f = a.text, .attr = nattrs, .deps = c.sets(c.str(k, "b"), 0, true) });
                         } else continue;
                         nattrs += 1;
                     }
@@ -635,7 +774,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         if (!isAct(c.ops[j].code) or !std.mem.eql(u8, c.str(j, "a"), event)) continue;
                         try b.acts.append(gpa, c.ops[j].act);
                         h.len += 1;
-                        if (use_sets) h.deps |= depsIf(c.str(j, "b"), 0);
+                        if (use_sets) h.deps |= c.sets(c.str(j, "b"), 0, false);
                         const m = modeOf(c.ops[j].code);
                         h.mode |= m & MODE_UP;
                         all &= m;

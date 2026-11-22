@@ -296,14 +296,98 @@ const OutS = OutOf(CS);
 test "a subscription has its handler's mode in n bits 0 to 2, and with bit 3 its write set from bit 4 (E2)" {
     var out = OutS{};
     defer out.deinit();
+    defer CS.freePaths(tt.allocator);
     var every = op(SUB, "every", "10", 9);
     every.n = 2 | 8 | (5 << 4);
     var port = op(SUB, "port", "ping", 8);
     port.n = 1;
-    const r = try CS.compile(tt.allocator, &.{ el("p", 2), every, port }, &TGATES, &out, OutS.add);
-    const subs = out.list.items[r].subs;
-    try tt.expectEqual(@as(u8, 2), subs[0].mode);
-    try tt.expectEqual(@as(u64, 5), subs[0].deps);
-    try tt.expectEqual(@as(u8, 1), subs[1].mode);
-    try tt.expectEqual(compile.ALL, subs[1].deps);
+    // The mask names the paths of the label table around it: bits 0 and 2 are `a` and `c`.
+    const r = try CS.compile(tt.allocator, &.{ table("a b c"), el("p", 3), every, port, op(TEXT_OF, "", "4", 1) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(@as(u8, 2), t.subs[0].mode);
+    try tt.expectEqual(t.holes[0].deps, CS.writeMask(t.subs[0].deps));
+    try tt.expectEqual(@as(u8, 1), t.subs[1].mode);
+    try tt.expectEqual(compile.ALL, CS.writeMask(t.subs[1].deps));
+}
+
+/// A label table (op KEYED, `n` LABEL_TABLE) around one child.
+fn table(names: []const u8) TOp {
+    return .{ .code = KEYED, .n = compile.LABEL_TABLE, .a = .{ .s = names } };
+}
+
+test "a mask names the paths of its label table; a handler wakes the holes that read what it writes; no table is all (W1)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const body = [_]TOp{ el("p", 2), op(ON, "click", "2", 5), op(TEXT_OF, "", "1", 1), op(TEXT_OF, "", "2", 2) };
+    const r = try CS.compile(tt.allocator, &([_]TOp{table("todos draft")} ++ body), &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(@as(usize, 0), t.slots.len);
+    try tt.expect(t.holes[0].deps != t.holes[1].deps);
+    try tt.expectEqual(@as(u32, 1), @popCount(t.holes[0].deps));
+    try tt.expectEqual(t.holes[1].deps, CS.writeMask(t.handlers[0].deps));
+    try tt.expectEqual(@as(u32, 2), CS.readPaths());
+    const r2 = try CS.compile(tt.allocator, &body, &TGATES, &out, OutS.add);
+    try tt.expectEqual(compile.ALL, out.list.items[r2].holes[0].deps);
+    try tt.expectEqual(compile.ALL, CS.writeMask(out.list.items[r2].handlers[0].deps));
+}
+
+test "a write wakes a read path that a template compiled after the handler brings (a switch branch, W1)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const r = try CS.compile(tt.allocator, &.{ table("x y"), el("button", 1), op(ON, "click", "1", 5), op(TEXT_OF, "", "2", 1) }, &TGATES, &out, OutS.add);
+    const h = out.list.items[r].handlers[0];
+    // Nothing reads `x` yet.
+    try tt.expectEqual(@as(u64, 0), CS.writeMask(h.deps));
+    const r2 = try CS.compile(tt.allocator, &.{ table("x"), el("i", 1), op(TEXT_OF, "", "1", 1) }, &TGATES, &out, OutS.add);
+    try tt.expectEqual(out.list.items[r2].holes[0].deps, CS.writeMask(h.deps));
+}
+
+test "paths overlap at a dot: a write of `settings` wakes `settings.theme`, not `settingsx` (W1)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const r = try CS.compile(tt.allocator, &.{ el("p", 3), op(ON, "click", "settings", 5), op(ON, "input", "settings.theme.dark", 6), op(TEXT_OF, "", "settings.theme", 1), op(TEXT_OF, "", "settingsx", 2), op(TEXT_OF, "", "settings", 3) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    const theme = t.holes[0].deps;
+    const x = t.holes[1].deps;
+    const whole = t.holes[2].deps;
+    try tt.expectEqual(theme | whole, CS.writeMask(t.handlers[0].deps));
+    try tt.expectEqual(theme | whole, CS.writeMask(t.handlers[1].deps));
+    try tt.expect(CS.writeMask(t.handlers[0].deps) & x == 0);
+}
+
+test "a label scope (op KEYED, n 1) makes no slot, and the sets under it are all until W2 joins them" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    var scope = op(KEYED, "settings", "", 0);
+    scope.n = 1;
+    const r = try CS.compile(tt.allocator, &.{ table("a"), el("div", 1), scope, el("p", 1), op(TEXT_OF, "", "1", 1) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(@as(usize, 0), t.slots.len);
+    try tt.expectEqual(compile.ALL, t.holes[0].deps);
+}
+
+test "past 63 paths the read paths share the last bit, and a write of a path past them is all (W1)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    var names: [70][4]u8 = undefined;
+    var ops: [72]TOp = undefined;
+    ops[0] = el("p", 71);
+    for (0..70) |k| {
+        const nm = try std.fmt.bufPrint(&names[k], "p{d}", .{k});
+        ops[1 + k] = op(TEXT_OF, "", nm, 1);
+    }
+    ops[71] = op(TEXT_OF, "", "p0", 1);
+    const r = try CS.compile(tt.allocator, ops[0..72], &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(@as(u64, 1) << 62, t.holes[62].deps);
+    try tt.expectEqual(@as(u64, 1) << 63, t.holes[63].deps);
+    try tt.expectEqual(@as(u64, 1) << 63, t.holes[69].deps);
+    try tt.expectEqual(t.holes[0].deps, t.holes[70].deps);
+    const r2 = try CS.compile(tt.allocator, &.{ el("b", 0), op(ON, "click", "p66", 5) }, &TGATES, &out, OutS.add);
+    try tt.expectEqual(compile.ALL, CS.writeMask(out.list.items[r2].handlers[0].deps));
 }

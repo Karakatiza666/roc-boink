@@ -77,7 +77,8 @@ expect {
 # `Template.lower` makes from the view: codes, counts and texts, also in switch branches.
 shape : Template(Model), U64 -> List(Str)
 shape = |t, depth|
-	Template.ops_of(t).fold(
+	# shpc puts a label table (op 7, `n` 2) around each template root (W1); `lower` has none.
+	Template.ops_of(t).keep_if(|o| !(o.code == 7 and o.n == 2)).fold(
 		[],
 		|acc, o| {
 			# `b` of a hole, each, switch or handler: shpc puts its read or write sets there (5.11).
