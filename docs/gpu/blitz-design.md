@@ -1790,6 +1790,7 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 
 | # | Item | Why | Source |
 |---|---|---|---|
+| Q0 | A template part cloned into an `svg` (an `each` item, a `switch` branch, any part whose parent is SVG) is parsed on its own in HTML context, so its elements get the HTML namespace and Blitz draws nothing (`{#each}` of `<path>` inside `<svg>`: all paths in the DOM, 0 pixels). The web runtime already parses each part in the namespace of the element it is cloned into (`runtime.js` `childNs`, one fragment per namespace); the desktop applier must do the same, `foreignObject` back to HTML included | A bug in our host, seen by an app (feldera-agentic-client's fnb works around it with one `svg` per item) | report from the feldera-agentic-client session, 2026-11-23, repro at shpc 0.11.0 / 079c8d8 |
 | Q1 | Hit testing of fixed boxes as in browsers: a fixed box inside a z-indexed fixed layer, and a transformed fixed box (`translate(-50%, -50%)`) | One render law: the same CSS must behave the same on web and desktop. `packages/ui` only avoids these shapes today | M5 notes; patches README "Not patched". **Done** (2026-11-23): Blitz patches 0019–0021, `tests/desktop/queue/fixed.txt`; see "Q1 and Q2" below |
 | Q2 | No `click` on disabled controls in Blitz itself (browsers dispatch none) | The router drops them today; behaviour belongs in the DOM layer, as for the other events of the patch series | patches README "Not patched". **Done** (2026-11-23): Blitz patch 0022, the router's workaround removed, `tests/desktop/queue/disabled.txt`; see "Q1 and Q2" below |
 | Q2a | `packages/ui` drops its two fixed-box workarounds: the dialog's backdrop and box become one fixed z-indexed layer, and the dialog centres with `transform: translate(-50%, -50%)` for any width | They existed only for the Blitz bugs Q1 fixed; the same component CSS then reads as in a browser, on web and desktop | "Q1 and Q2" below. **Done** (2026-11-23): `ui.css`, the dialog goldens; see "Q2a, Q2d and Q3" below |
@@ -2038,6 +2039,130 @@ README sections 0025–0027), a test app `tests/desktop/queue/clips.roc` with th
   clip paths are treated as effects (they clip all their box paints, fixed descendants included);
   check Chromium's handling of fixed descendants of `clip` (its `CssClipFixedPosition`). (d)
   `overflow: clip` on one axis paints clipped on both (an upstream simplification).
+
+### Dev mode level 3: the model kept over a rebuild (D4a desktop, D4c; 2026-11-23)
+
+The desktop parts of `docs/DEV-MODEL-KEEP.md` (sections 6 to 8; the decisions of 8.1 are
+fixed): the platform side (D4a on the desktop) and the host (D4c). Core's `Keep(m)` alias and
+shpc's generated `keep` lines are the shpc session's (D4a core, D4b), not done here.
+
+- **Platform.** `main.roc` provides `roc_keep_save : Box(Model) -> Try(Str, Str)` and
+  `roc_keep_load : Str, Box(Model) -> Try(Box(Model), Str)`; the plain platform returns
+  `Err("no keep")` from both, so the one prebuilt `libhost.a` links against every app. The glue
+  of both languages has the two `Try` layouts (`KeepSaveForHostResult`, `KeepLoadForHostResult`;
+  additions only, no other type changed).
+- **Flavors.** `scripts/desktop.sh` makes three from `main.roc` (python3, as `crt` uses; one
+  function `flavor`, gitignored, made again when they differ): `ops.roc` (as before),
+  `keep.roc` (requires `keep : { save : Model -> Try(Str, Str), load : Str, Model -> Try(Model,
+  Str) }`, with a `# TODO(core.Keep)` line in `requires` where `Keep(Model)` will go, and calls
+  it: `|b| (keep.save)(Box.unbox(b))`, `|text, b| (keep.load)(text, Box.unbox(b)).map_ok(|m|
+  Box.box(m))`) and `ops_keep.roc` (both requirements: a template app that exposes `ops` and
+  `keep`). `build_app` picks by the header's exposes list (`flavor_of`): `ops`, `keep`,
+  `ops_keep` or the plain platform; `SHP_FLAVOR=view` still means the plain platform for all.
+  `scripts/desktop.sh flavors` writes all three (the SDK); `ops` still writes `ops.roc`.
+  `bin/shp-build` picks the same way, and the SDK ships the three files.
+- **Host.** At the start, between `roc_init` and the mount, the engine adapter calls the Rust
+  export `shp_host_kept_model(fresh) -> model` (`engine/engine.zig` `shp_engine_start`; the
+  only new crossing). Without dev mode or without `<state>.model` it returns `fresh`. With
+  them, `dev::kept_model` checks the file against the state file's `model N` (a length that
+  differs is a refusal with that reason), then `engine::keep_load(text, fresh)` (one more
+  reference on `fresh`, as the callee consumes its arguments): `Ok` mounts the loaded model
+  and drops `fresh`; `Err` keeps `fresh`. On SIGTERM, the quit file or the harness's `dev save`,
+  `dev::save` first saves the model (`engine::keep_save`: the model with one more reference
+  through `roc_keep_save`, the `Str` copied out and freed) to `<state>.model.tmp`, renamed to
+  `<state>.model`, then writes the state file with `model N`, then deletes the quit file. A
+  save that fails (`no keep`, or the app's own `Err`) deletes an old model file, so a later
+  build never loads a model older than the state file.
+
+  | Part | As built |
+  |---|---|
+  | Model file | `<state>.model` (`dev-state.model`): the text `keep.save` gave, written atomically before the state file |
+  | State file | `model N`: N the model file's length in bytes (unknown keys stay ignored by older hosts); none when nothing was saved |
+  | stderr, save | `[host] dev: wrote FILE.model (N bytes)` or `[host] dev: model not saved: <reason>` (`no keep` on the plain and `ops` flavors) |
+  | stderr, start | `[host] dev: model kept (N bytes)` or `[host] dev: model not kept: <reason>` (for example `InvalidJson("Missing field: entry")`, `no keep`, `the model file has M bytes, the state file says N`); nothing without a model file |
+  | Notice | On "not kept": `<div id="shp-dev-notice" role="status">Model not kept: <reason>. The app started fresh.</div>` over every window for 4 s (`dev::NOTICE_MS`), then removed; stderr `[host] dev: notice shown for 4000 ms`, `notice removed` |
+  | Flavor | `keep` (or `ops_keep`) when the header exposes `keep`; the plain and `ops` flavors answer `no keep` |
+
+  **The notice is a lighter variant, not the error overlay.** The overlay says the build
+  failed and the running app is the old one, so it is opaque and takes the pointer. A
+  "not kept" reload is a good build running with a fresh model: nothing is wrong with the app
+  and the user goes on using it, so the notice is a banner at the bottom (inline style, dark
+  with an amber edge, `pointer-events: none`, a z-index one below the overlay's so a later
+  build error covers it) that leaves the app usable, and goes away by itself. Like the overlay
+  it is an element after `<body>` in each document (also windows opened while it shows), so
+  the app's DOM, the render law and the ops do not see it; `role="status"` makes a screen
+  reader read it politely. The window loop shows it in its first turn (`dev::apply_notice`);
+  the `shp-dev` thread wakes the loop when its time is up (it polls every 200 ms already).
+- **`init!`'s tasks reach the kept model** (checked, not only inferred). In the window and the
+  harness `engine::start` runs before the real task host starts, so a task `init!` starts is
+  recorded (`tasks::start_task` in `Mode::Record`) and started by `enable_real_as` after the
+  mount; its writes go through `shp_engine_write_compute` on the engine's model then, the
+  kept one. `tests/desktop/dev/keep_init.roc` counts starts in `boots` from such a task:
+  after a kept reload it shows `boots 2` (1 saved + this start) and the saved `count 3`; a
+  write to the fresh model would give `boots 1`, no load `count 0`.
+- **todos keeps its model.** `examples/desktop/todos.roc` exposes `keep` (the derived JSON
+  codec: `save: |m| Json.to_str_try(m).map_err(Str.inspect)`, `load: |text, _fresh|
+  Json.parse(text).map_err(Str.inspect)`), so `build` gives it the `keep` flavor; the a11y
+  step and the SDK's `roc build` use the plain platform, which ignores `keep`. `Json.to_str_try`
+  rather than the doc's `to_str`: the interface's `save` returns a `Try`, and `to_str_try` also
+  covers a model with `F64`.
+- **Tests** (`scripts/desktop.sh dev`, in `test`; `keep_test`):
+  - todos: `keep-save.txt` (3 todos typed, one toggled, a draft, the dark theme, 500x400,
+    `dev save`: the model file holds the JSON and its length is the state's `model N`);
+    `keep-load.txt` (the next run: the 3 todos, the toggle, the draft, dark, no notice; typing
+    still works); the same state without the model file fails `keep-load.txt` (a fresh start,
+    no `kept`/`not kept` line);
+  - the field rename: a copy of todos with `draft` renamed `entry` reads the saved state:
+    `keep-fresh.txt` (no todos, the notice shown, the app takes typing under it, the notice
+    gone within 8 s); stderr `model not kept: InvalidJson("Missing field: entry")`;
+  - an app without `keep` (the windows example, plain flavor) with a model file present:
+    `model not kept: no keep` at the start, `model not saved: no keep` at `dev save`, the
+    model file deleted and no `model` record;
+  - `keep_init.roc`: `init!`'s task on the kept model (above);
+  - TodoMVC (the D4a gate on the desktop): a copy of `examples/desktop/todomvc_shp` with
+    `keep`, built by shpc on `ops_keep`: `keep-todomvc-save.txt` (a todo added, one toggled,
+    the Active filter, a draft) and `keep-todomvc-load.txt` (4 todos, 3 left, the filter, the
+    draft, the debug check over the template's holes on the loaded model);
+  - the loop (D4c's gate): `tests/desktop/dev/run.sh --selftest-keep`, then again with
+    `--quit-file`: on a copy of todos, build 1 types 3 todos and sizes the window 500x400;
+    a class edit (`p-4` to `p-3` in `column`) gives build 2 with the 3 todos and the window at
+    500x400 (`model kept (N bytes)`, `window main restored at 500x400`); renaming `draft` to
+    `entry` gives build 3 with no todos, the `model not kept` line and the notice. Each app
+    runs a harness script that the test rewrites before each edit, and must end with exit 0
+    (every expectation held, the state written).
+  - in a real window (CI `desktop-dev-window`, `scripts/desktop.sh dev --window` after the
+    level-1 loop; `keep_window`): todos with 3 todos from its arguments and a state asking for
+    420x500 gets SIGTERM after its first frame (the window loop's turn writes the model and
+    the state); the next run, without arguments, opens as "Todos (3)" at 420x500 (fresh it
+    would be "Todos (0)"); the `entry` copy opens as "Todos (0)" with `model not kept`, the
+    notice shown and removed by the loop's wakeup after 4 s, and closes itself;
+  - Every run is under `--shp-check`: the render law after each step and the exit checks (no
+    live Roc allocation after the engine's deinit, the engine's heap at 0), so the keep path
+    frees what it allocates (the save's `Str`, the load's text, the `Err` payloads, the
+    dropped fresh or loaded model). The allocation gate is unchanged: the load runs before the
+    first update is measured and the save after the last.
+  - Unit tests: `dev::tests::state_round_trip` (the `model` record), `blitzview::tests::
+    dev_notice` (every window, one opened later, the canon unchanged, next to the overlay).
+- **Apps without `keep`.** The plain and `ops` flavors build and run as before (the m0, ui
+  and sets suites, the level-1 loop on the windows example: `model not saved: no keep` is the
+  only new line).
+- **SDK.** `scripts/package-desktop.sh` ships the three flavors (`scripts/desktop.sh flavors`);
+  `smoke` builds the SDK's todos with `bin/shp-build` (the `keep` flavor) and runs
+  `keep-save.txt` and `keep-load.txt` on it: `model kept (170 bytes)`.
+- **CI** (`CI_TIMEOUT=900`, the desktop steps one at a time, on a tree with the shpc
+  session's uncommitted W4 edits to `hostlib/engine`): desktop-test 344 s (ui 47 of 47, sets,
+  the allocs mutant, dev with the keep cases and both `--selftest-keep` runs), desktop-window
+  9 s, desktop-windows 6 s, desktop-dev-window 28 s (with `keep_window`), desktop-a11y 22 s,
+  desktop-cross 61 s (4 targets), desktop-release-smoke 161 s: all pass.
+- **Deviations.** (1) A model file whose length differs from the state's `model N` is
+  refused with that reason (an integrity check the doc does not ask for); a model file with
+  no `model` record is still loaded. (2) The model file is not deleted after a load: when the
+  next app is killed before it saves, the build after it loads the same (older) model again,
+  as it restores the same window places; a save that cannot save deletes it. (3) The engine
+  calls back into Rust at the start (`shp_host_kept_model`) instead of the host calling
+  `roc_init` itself: the engine owns the model and the start. (4) `save` uses
+  `Json.to_str_try` (above). (5) In a real window the model changes only through the app's
+  arguments (nothing may inject input there), so the window check uses them, not typing.
 
 ## 13. Risks
 
