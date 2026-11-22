@@ -770,7 +770,7 @@ scripts in `test`, the CI step `desktop-window`.
   compares both with `View.render` (the M0/M1 suites use only `opdom`, unchanged). The Blitz
   document exists only in the window and in `--shp-ui`, created before `engine::start` so it
   gets every op.
-- **Applier details.** Templates are parsed into a detached `<template>` by blitz-html's sink
+- **Applier details.** Templates are parsed (since Q0: in the namespace of the insertion parent, with a detached `svg`, `math` or `<template>` context element, one parse per template and namespace) by blitz-html's sink
   (`DocumentHtmlParser::parse_inner_html_into_mutator`), so `<tr>` and friends parse as in the
   browser; refs are walked by hand (`node_at_path` takes `u8` steps). REMOVE drops the nodes
   (`remove_and_drop_node_with`) and their listeners: a removed block never comes back (its
@@ -1790,7 +1790,7 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 
 | # | Item | Why | Source |
 |---|---|---|---|
-| Q0 | A template part cloned into an `svg` (an `each` item, a `switch` branch, any part whose parent is SVG) is parsed on its own in HTML context, so its elements get the HTML namespace and Blitz draws nothing (`{#each}` of `<path>` inside `<svg>`: all paths in the DOM, 0 pixels). The web runtime already parses each part in the namespace of the element it is cloned into (`runtime.js` `childNs`, one fragment per namespace); the desktop applier must do the same, `foreignObject` back to HTML included | A bug in our host, seen by an app (feldera-agentic-client's fnb works around it with one `svg` per item) | report from the feldera-agentic-client session, 2026-11-23, repro at shpc 0.11.0 / 079c8d8 |
+| Q0 | A template part cloned into an `svg` (an `each` item, a `switch` branch, any part whose parent is SVG) is parsed on its own in HTML context, so its elements get the HTML namespace and Blitz draws nothing (`{#each}` of `<path>` inside `<svg>`: all paths in the DOM, 0 pixels). The web runtime already parses each part in the namespace of the element it is cloned into (`runtime.js` `childNs`, one fragment per namespace); the desktop applier must do the same, `foreignObject` back to HTML included | A bug in our host, seen by an app (feldera-agentic-client's fnb works around it with one `svg` per item) | report from the feldera-agentic-client session, 2026-11-23, repro at shpc 0.11.0 / 079c8d8. **Done** (2026-11-23, no patch): the applier parses each part in the namespace of its insertion parent's children, once per (template, namespace); `tests/desktop/queue/svg.txt` (L3) and `svg_shp.txt` (the repro as a template); see "Q0, D4c-1 and Q3e" below. **The app (feldera-agentic-client's fnb) can drop its one-`svg`-per-item workaround** |
 | Q1 | Hit testing of fixed boxes as in browsers: a fixed box inside a z-indexed fixed layer, and a transformed fixed box (`translate(-50%, -50%)`) | One render law: the same CSS must behave the same on web and desktop. `packages/ui` only avoids these shapes today | M5 notes; patches README "Not patched". **Done** (2026-11-23): Blitz patches 0019–0021, `tests/desktop/queue/fixed.txt`; see "Q1 and Q2" below |
 | Q2 | No `click` on disabled controls in Blitz itself (browsers dispatch none) | The router drops them today; behaviour belongs in the DOM layer, as for the other events of the patch series | patches README "Not patched". **Done** (2026-11-23): Blitz patch 0022, the router's workaround removed, `tests/desktop/queue/disabled.txt`; see "Q1 and Q2" below |
 | Q2a | `packages/ui` drops its two fixed-box workarounds: the dialog's backdrop and box become one fixed z-indexed layer, and the dialog centres with `transform: translate(-50%, -50%)` for any width | They existed only for the Blitz bugs Q1 fixed; the same component CSS then reads as in a browser, on web and desktop | "Q1 and Q2" below. **Done** (2026-11-23): `ui.css`, the dialog goldens; see "Q2a, Q2d and Q3" below |
@@ -1806,7 +1806,7 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q3b | A control disabled while it has the focus keeps it; browsers move the focus away (to the body) | HTML behaviour | "Q2a, Q2d and Q3" notes |
 | Q3c | The remove-the-patch checks of anyrender 0001/0002 ran before `patched_crate` touched files, so a removed patch may not have rebuilt; run them again | The coverage claims of the anyrender README | "Q2a, Q2d and Q3" notes |
 | Q3d | ~~Clicks on a disabled fieldset's own box~~ | **Dropped** (2026-11-23, patch rule): browsers differ (Firefox dispatches them), so Blitz's behaviour stands | "Q2a, Q2d and Q3" notes |
-| Q3e | The a11y step refuses a work directory over 80 bytes (the bus socket path), so it cannot run in a git worktree under `.tmp/`; put the private bus socket in a short directory (for example under `$XDG_RUNTIME_DIR` of the private session) | Clean-worktree verification of a11y changes | manager, 2026-11-23 |
+| Q3e | The a11y step refuses a work directory over 80 bytes (the bus socket path), so it cannot run in a git worktree under `.tmp/`; put the private bus socket in a short directory (for example under `$XDG_RUNTIME_DIR` of the private session) | Clean-worktree verification of a11y changes | manager, 2026-11-23. **Done** (2026-11-23): the bus sockets go in a new `$XDG_RUNTIME_DIR/shp-a11y.XXXXXX` (0700, removed at the end); `desktop-a11y` and `dvui-test-window` pass in a worktree with a 128-byte path (work directories of 150 and 148 bytes); see "Q0, D4c-1 and Q3e" below |
 | Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched" |
 | Q5 | Large documents after D1: a table cell change rebuilds the whole table (30 ms at 10k rows), the first mount costs about 190 ms at 10k rows, AccessKit rebuilds its whole tree each frame while a screen reader listens | What still grows with the document (8.1 D2) | Perf pass notes. Performance, not behaviour: patched only where the cost is a defect (work that grows with the document for a local change) |
 | Q6 | Wayland window creation 165 to 200 ms per window (sctk-adwaita runs `dbus-send` and `fc-match` for each window) | Multi-window startup; the rest of the first frame is now shared | M7 notes. Not Blitz: look for a fix in our host's winit setup first; patch sctk-adwaita only for a defect |
@@ -2163,6 +2163,106 @@ shpc's generated `keep` lines are the shpc session's (D4a core, D4b), not done h
   `roc_init` itself: the engine owns the model and the start. (4) `save` uses
   `Json.to_str_try` (above). (5) In a real window the model changes only through the app's
   arguments (nothing may inject input there), so the window check uses them, not typing.
+
+### Q0, D4c-1 and Q3e: parts in an svg, crashing keep calls, a11y in a worktree (2026-11-23)
+
+Three desktop-host items, in this order; none needs a Blitz patch.
+
+- **Q0: a part cloned into an `svg` is SVG.** Root cause: the applier parsed each
+  template's HTML once per document into a detached `<template>` (html5ever's fragment
+  algorithm with an HTML context), whatever element the part was cloned into. A part whose
+  insertion parent is an `svg` (an `each` item, a `switch` or `show` branch, a task branch,
+  a component: every part arrives as a CLONE op) got HTML elements; the DOM looked right
+  (the canon has no namespaces), but Blitz renders an inline `svg` from a snapshot of its
+  subtree for usvg (`svg_source`, with `xmlns` per element), and usvg skips elements in
+  the XHTML namespace: 0 pixels. The render law also failed for a `foreignObject` part
+  (HTML context lowercases it to `foreignobject`). The web was right already: `runtime.js`
+  builds each part in the namespace of its parent (`childNs`, `fragOf`).
+  - **Fix** (`blitzview.rs`): CLONE looks at its insertion parent (`before`'s parent, or the
+    main `<body>`) and takes the namespace a child of it gets (`Ns::child_of`, the same
+    rule as `childNs`: SVG inside SVG except in `foreignObject`, `desc` and `title`;
+    MathML inside MathML except in `mi`, `mo`, `mn`, `ms` and `mtext`; HTML otherwise). The
+    fragment is parsed with a detached context element of that namespace (`svg`, `math`,
+    or `<template>` for HTML as before), so html5ever's fragment algorithm does the rest:
+    SVG names and attributes in their case (`foreignObject`, `viewBox`), HTML again inside
+    an integration point. One parse per (template, namespace) per document
+    (`BlitzView::protos` keyed by both); a template id sent again drops the prototypes of
+    every namespace. No Blitz change: inserting SVG nodes into an inline `svg` already
+    rebuilds its snapshot (damage.rs). Patch rule: not a Blitz question.
+  - **Tests.** `tests/desktop/queue/svg.txt` on `svg.roc` (L3: `Html.el("svg", ...)`): a
+    static svg, an `each` of `path` in an svg (2 squares, then 2 more added after the
+    mount), the one-svg-per-item workaround, a `switch` branch in an svg (rect, circle,
+    rect), a `show` of a `foreignObject` in an svg with HTML in it and a part cloned into
+    it later, and MathML (`mi` in `math`, HTML in `mi`); `expect ink` per shape, `expect
+    ns` (new, `uiscript.rs`: the element's namespace) and the law. `queue/svg_shp.txt` on
+    `svg_shp/` (the feldera-agentic-client repro as a template built by shpc on the `ops`
+    flavor, plus an `{#if}` branch and a `foreignObject` in an svg). Both fail before the
+    fix (19 and 12 FAIL lines: namespaces, 0 ink for the each and the branch, the law on
+    `foreignobject`) and pass after it (`each` ink 800, then 1000; `switch` 800 / 332).
+    Unit test `blitzview::tests::parts_take_the_parents_namespace` (one template SVG in an
+    svg and HTML in a div, the parse count, the canon's `foreignObject`, a re-sent id).
+  - **The app** (feldera-agentic-client's fnb) can drop its one-`svg`-per-item workaround.
+- **D4c-1: a crash in `keep.save` or `keep.load` does not end the app.** Root cause:
+  `engine::keep_save` and `keep_load` called `roc_keep_save` and `roc_keep_load` on the
+  main stack, where `roc_crashed` is fatal (exit 3) and a stack overflow is a SIGSEGV.
+  - **Fix.** `shp_sched::sched::run_alone(cfg, f)`: one call on a fiber stack of its own,
+    from the main stack and back, with or without a scheduler; not a task (no scheduler
+    state, no turn: no other task runs during it; it must not wait). The guard and the
+    abandon hook are the tasks' own: `roc_crashed` on the fiber, the canary and a guard hit
+    switch back with the reason, the dead frames are reset, never resumed (as an abandoned
+    task's, R14), and the stack is unmapped. The engine's `keep_call` runs both keep calls
+    through it with the task stack size (`SHP_TASK_STACK_MB`, 8 MiB); only the Roc call
+    runs on the fiber, the copy-out of its `Str` and the frees on the main stack. A crash
+    is `Err("crashed (<message>)")` (`stack overflow` for a guard hit or the canary), so
+    the existing paths do the rest: `[host] dev: model not saved: crashed (...)` (the
+    state file is still written, with no `model` record and no model file, and the app
+    goes on or exits 0), `[host] dev: model not kept: crashed (...)` (a fresh start and the
+    notice). A call that never got a stack gives its argument references back.
+  - **Memory.** What the dead frames held leaks: the arguments' references (the model's
+    extra reference for a save, the text and `fresh`'s extra reference for a load) and what
+    the call had allocated, unless the call dropped them before it crashed. Measured on
+    `keep_crash.roc`: a `crash` in `save` leaks 0 Roc allocations, a `crash` in `load` 0, a
+    load that overflows its stack 1 (Roc releases a dead argument before the next call;
+    the deep recursion held the parsed model). The engine's heap is 0 after its deinit in
+    every case (`exit-heap 0`, the default, holds). The exit checks treat a crashed keep
+    call as an abandoned task: `engine::keep_abandoned()` joins `tasks::abandoned()` in the
+    window loop, `--shp-run` and `--shp-script`; `--shp-ui` prints `live Roc allocations
+    after deinit: the leak of N crashed keep call(s) allowed` (the count to stderr, as it
+    differs between builds) and fails on a leak only when no keep call crashed.
+  - **Tests** (`scripts/desktop.sh dev`, `keep_test` case 6; `tests/desktop/dev/
+    keep_crash.roc`, whose model's `boom` picks what fails): `keep-crash-save.txt` (save
+    crashes at `dev save`: the line, a state file without a model, the app takes a click
+    after it, exit 0); `keep-crash-arm-load.txt` then `keep-crash-load.txt` (load crashes:
+    the line, count 0, the notice shown and removed, a click under it, exit 0); the same
+    with `keep-crash-arm-overflow.txt` (`crashed (stack overflow)`). Before the fix the
+    three runs end with exit 3, 3 and 139 (SIGSEGV). Unit test `sched::tests::
+    run_alone_returns_or_abandons` (a return, a crash, a guard hit and the canary, without
+    and with a scheduler whose parked task is untouched and runs on afterwards).
+- **Q3e: the a11y step in a worktree.** Root cause: `tests/dvui/a11y/private-session.sh`
+  put the private bus socket in `WORK_DIR/run` (and the AT-SPI launcher, whose runtime
+  directory that was, its own socket in `WORK_DIR/run/at-spi/`); a Unix socket path has at
+  most 107 bytes, so the helper refused a work directory over 80 bytes.
+  - **Fix.** A new `mktemp -d "$XDG_RUNTIME_DIR/shp-a11y.XXXXXX"` of the real user (mode
+    0700) is the runtime directory of the private bus and what it starts (the launcher puts
+    `at-spi/bus_N` there); COMMAND keeps `WORK_DIR/run`. It holds the sockets only (after a
+    run: an empty `at-spi` directory, listed in `WORK_DIR/sockets.txt`), has no `bus`
+    socket (so no fallback reaches the user's session bus) and is removed on exit and on
+    HUP, INT and TERM. Without a usable runtime directory the old layout and the 80-byte
+    limit remain. Every other guarantee is unchanged: `env -i`, the private HOME and XDG
+    directories, `GSETTINGS_BACKEND=memory`, the bus config with the launcher as its only
+    service, the dconf check. dbus-daemon's abstract sockets were not used: the launcher
+    makes a path socket in the runtime directory anyway.
+  - **Test.** `desktop-a11y` and `dvui-test-window` from a git worktree under `.tmp/`
+    whose path has 128 bytes (`git worktree add --detach`, `tools/` symlinked, the changed
+    files copied in; the helper's work directories have 150 and 148 bytes): both pass, with
+    a fresh Blitz checkout and host build in the worktree; no `shp-a11y.*` directory is left
+    afterwards. Before the fix the helper refuses such a directory (`FAIL: the work
+    directory ... is too long for the bus socket (at most 80 bytes)`, exit 1).
+- **CI** (`CI_TIMEOUT=900`, one step at a time, on a tree with the shpc session's
+  uncommitted W4b edits to `zig/shpc`): desktop-test 320 s (ui 49 of 49 with `queue/svg`
+  and `queue/svg_shp`, dev with the keep-crash cases), desktop-window 8 s, desktop-windows
+  5 s, desktop-dev-window 26 s, desktop-a11y 21 s, desktop-cross 64 s (4 targets),
+  desktop-release-smoke 184 s, dvui-test-window 227 s: all pass.
 
 ## 13. Risks
 

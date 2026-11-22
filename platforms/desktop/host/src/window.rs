@@ -753,7 +753,7 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     engine::deinit();
     tasks::deinit();
     let live = roc::live();
-    if live != 0 && tasks::abandoned() == 0 {
+    if live != 0 && tasks::abandoned() + engine::keep_abandoned() == 0 {
         eprintln!("[host] live Roc allocations at exit: {live}");
         if check && status == 0 {
             status = 1;

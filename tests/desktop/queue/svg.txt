@@ -1,0 +1,50 @@
+size 480 400
+# Desktop work queue Q0 (docs/gpu/blitz-design.md 12): a template part cloned into an `svg`
+# is parsed in the SVG namespace, one cloned into a `foreignObject` or a MathML `mi` in
+# the HTML one (the fragment parsing algorithm with the insertion parent as its context, as
+# `runtime.js` `childNs` does on the web). Before the fix every part was parsed alone in
+# HTML context: the each's paths were HTML elements in the svg and Blitz drew none.
+#
+# The root's static svg (parsed with its svg): drawn.
+expect ns #static-path svg
+expect ink #static 360 440
+# Each items cloned into the svg: SVG elements, drawn (two 20x20 squares).
+expect count "#each path" 2
+expect ns #p0 svg
+expect ns #p1 svg
+expect ink #each 720 880
+# The workaround (one svg per item): the same ink.
+expect ink #per-item 720 880
+# Items added after the first mount: one 10x10 square each.
+click #add
+click #add
+expect count "#each path" 4
+expect ns #p3 svg
+expect ink #each 900 1100
+# A switch branch cloned into the svg: a 40x20 rect, then a circle of radius 10.
+expect ns #sw-rect svg
+expect ink #switch 720 880
+click #mode
+expect ns #sw-circle svg
+expect ink #switch 250 380
+click #mode
+expect ns #sw-rect svg
+expect ink #switch 720 880
+# A foreignObject cloned into the svg is SVG; its children are HTML again, also a part
+# cloned into it later; in MathML, `mi` is MathML and a part in it HTML.
+click #fo
+expect ns #fo-el svg
+expect ns #fo-div html
+expect ns #mi math
+click #inner
+expect ns #fo-p html
+expect ns #mi-span html
+expect text #fo-p "in"
+# Removing and cloning again keeps the namespaces (one parse per template and namespace).
+click #fo
+expect count #fo-el 0
+click #fo
+expect ns #fo-el svg
+expect ns #fo-p html
+expect ns #mi math
+expect law

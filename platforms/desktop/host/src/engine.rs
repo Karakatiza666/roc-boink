@@ -289,10 +289,23 @@ pub fn inspect() -> String {
 
 /// Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model now through the app's
 /// `keep.save` (`roc_keep_save`; `Err("no keep")` on a flavor without `keep`). Every
-/// Roc value it makes is freed here. Main stack, outside the engine.
+/// Roc value it makes is freed here. From the main stack, outside the engine; the call
+/// itself runs on a fiber (`keep_call`), so a crash in it is `Err("crashed (...)")`.
 pub fn keep_save() -> Result<String, String> {
     let m = unsafe { shp_engine_model(0) };
-    let mut r = unsafe { roc_keep_save(m) };
+    let mut started = false;
+    let mut out = None;
+    if let Err(e) = keep_call(&mut || {
+        started = true;
+        out = Some(unsafe { roc_keep_save(m) });
+    }) {
+        if !started {
+            // No stack: the call never took its reference.
+            drop_model(m);
+        }
+        return Err(e);
+    }
+    let Some(mut r) = out else { unreachable!() };
     unsafe {
         match r.tag {
             KeepSaveForHostResultTag::Ok => Ok(roc::take_str(r.take_payload_ok_unchecked())),
@@ -303,15 +316,63 @@ pub fn keep_save() -> Result<String, String> {
 
 /// `roc_keep_load(text, fresh)`: the app's `keep.load` on the saved text and the model
 /// `init!` gave. `fresh` stays the caller's (borrowed): on `Ok` the loaded model (owned),
-/// on `Err` the reason, and `fresh` is untouched either way.
+/// on `Err` the reason, and `fresh` is untouched either way (after a crash it may hold
+/// the reference the dead call held: it leaks, `keep_abandoned`). On a fiber (`keep_call`).
 pub fn keep_load(text: &str, fresh: RocBox) -> Result<RocBox, String> {
     // The callee consumes its arguments: one more reference keeps `fresh` for the caller.
     unsafe { incref_box(fresh, 1) };
-    let mut r = unsafe { roc_keep_load(roc::new_str(text), fresh) };
+    let mut arg = Some(roc::new_str(text));
+    let mut out = None;
+    if let Err(e) = keep_call(&mut || {
+        if let Some(t) = arg.take() {
+            out = Some(unsafe { roc_keep_load(t, fresh) });
+        }
+    }) {
+        if let Some(t) = arg.take() {
+            // No stack: the call never took its arguments.
+            unsafe { t.decref(roc::host()) };
+            drop_model(fresh);
+        }
+        return Err(e);
+    }
+    let Some(mut r) = out else { unreachable!() };
     unsafe {
         match r.tag {
             KeepLoadForHostResultTag::Ok => Ok(r.take_payload_ok_unchecked()),
             KeepLoadForHostResultTag::Err => Err(roc::take_str(r.take_payload_err_unchecked())),
+        }
+    }
+}
+
+/// Keep calls that crashed (a Roc crash, a stack overflow): what their frames held leaks.
+static KEEP_ABANDONED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Keep calls abandoned so far (D4c-1): the exit checks allow the leak they leave, as they
+/// do for abandoned tasks (R14).
+pub fn keep_abandoned() -> usize {
+    KEEP_ABANDONED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// D4c-1 (docs/DEV-MODEL-KEEP.md 8): one of the app's keep functions on a fiber of its
+/// own (`shp_sched::sched::run_alone`, the task stack size), not on the main stack: a
+/// Roc crash in it (an `F64` NaN in its JSON, a `crash`), the canary or a stack overflow
+/// abandons the call and gives `Err("crashed (<message>)")`, so the app goes on (a fresh
+/// start, or a state file without the model). Its frames never run again: the Roc values
+/// they held leak (the arguments' references, what the call allocated), as with an
+/// abandoned task.
+fn keep_call(f: &mut dyn FnMut()) -> Result<(), String> {
+    match shp_sched::sched::run_alone(crate::tasks::stack_config(), f) {
+        Ok(()) => Ok(()),
+        Err(why) => {
+            KEEP_ABANDONED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let msg = match why {
+                shp_sched::guard::Reason::Crash => roc::crash_msg(),
+                shp_sched::guard::Reason::GuardHit | shp_sched::guard::Reason::Canary => "stack overflow".to_string(),
+                shp_sched::guard::Reason::NoStack => "no stack could be mapped".to_string(),
+                other => format!("{other:?}"),
+            };
+            eprintln!("[host] dev: a keep call crashed: {msg} (live allocations {})", roc::live());
+            Err(format!("crashed ({msg})"))
         }
     }
 }

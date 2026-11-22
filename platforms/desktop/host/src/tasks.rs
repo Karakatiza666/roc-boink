@@ -578,7 +578,7 @@ fn init_sched(cfg: Config) {
 }
 
 /// The fiber stacks: `SHP_TASK_STACK_MB` (default 8 MiB, as the DVUI host), guard 256 KiB.
-fn stack_config() -> Config {
+pub fn stack_config() -> Config {
     let mut cfg = Config::default();
     if let Some(mb) = std::env::var("SHP_TASK_STACK_MB").ok().and_then(|v| v.parse::<usize>().ok()) {
         cfg.stack_size = mb.clamp(1, 1024) * 1024 * 1024;

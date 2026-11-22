@@ -1,0 +1,46 @@
+> start
+> size 480 400
+> expect ns #static-path svg
+> expect ink #static 360 440
+> expect count "#each path" 2
+> expect ns #p0 svg
+> expect ns #p1 svg
+> expect ink #each 720 880
+> expect ink #per-item 720 880
+> click #add
+  click "" (6 ops)
+> click #add
+  click "" (6 ops)
+> expect count "#each path" 4
+> expect ns #p3 svg
+> expect ink #each 900 1100
+> expect ns #sw-rect svg
+> expect ink #switch 720 880
+> click #mode
+  click "" (3 ops)
+> expect ns #sw-circle svg
+> expect ink #switch 250 380
+> click #mode
+  click "" (2 ops)
+> expect ns #sw-rect svg
+> expect ink #switch 720 880
+> click #fo
+  click "" (4 ops)
+> expect ns #fo-el svg
+> expect ns #fo-div html
+> expect ns #mi math
+> click #inner
+  click "" (4 ops)
+> expect ns #fo-p html
+> expect ns #mi-span html
+> expect text #fo-p "in"
+> click #fo
+  click "" (2 ops)
+> expect count #fo-el 0
+> click #fo
+  click "" (4 ops)
+> expect ns #fo-el svg
+> expect ns #fo-p html
+> expect ns #mi math
+> expect law
+> exit: blocks 14, live Roc allocations after deinit 0

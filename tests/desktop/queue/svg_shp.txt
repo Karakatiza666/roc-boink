@@ -1,0 +1,28 @@
+size 480 400
+# Desktop work queue Q0 (docs/gpu/blitz-design.md 12) in a template app (svg_shp/Pic.shp,
+# shpc on the `ops` flavor): the repro of the app that found it (each items in an svg: in
+# the DOM, 0 pixels), plus an `{#if}` branch in an svg and a foreignObject with HTML in it.
+# svg.txt has the same cases for an L3 view, and MathML.
+expect ns #static-path svg
+expect ink #static 360 440
+expect count "#each path" 2
+expect ns #p0 svg
+expect ns #p1 svg
+expect ink #each 720 880
+expect ink #per-item 720 880
+click #add
+click #add
+expect count "#each path" 4
+expect ns #p3 svg
+expect ink #each 900 1100
+expect ns #sw-rect svg
+expect ink #switch 720 880
+click #mode
+expect ns #sw-circle svg
+expect ink #switch 250 380
+click #fo
+expect ns #fo-el svg
+expect attr #fo-el width "100"
+expect ns #fo-p html
+expect text #fo-p "in"
+expect law

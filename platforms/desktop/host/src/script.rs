@@ -442,7 +442,7 @@ pub fn run(path: &str, check: bool) -> i32 {
         r.fail("tasks left at exit");
     }
     r.out.push_str(&tasks::take_trace());
-    let abandoned = tasks::abandoned();
+    let abandoned = tasks::abandoned() + engine::keep_abandoned();
     engine::unmount();
     view::flush();
     let dom_left = dom().order().len() - 1;

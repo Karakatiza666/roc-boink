@@ -1235,9 +1235,67 @@ fn task_main(t: *mut Task, y: &Yielder<(), Yield>) -> Ret {
     Ret::Done
 }
 
+// ------------------------------------------------------------ a call alone on a fiber
+
+/// The yielder of the fiber `run_alone` runs now (null: none).
+struct Alone(UnsafeCell<*const Yielder<(), Yield>>);
+// Written and read on the fiber thread only (the main stack and its one fiber).
+unsafe impl Sync for Alone {}
+static ALONE: Alone = Alone(UnsafeCell::new(std::ptr::null()));
+
+/// Run `f` now on a fiber stack of its own (`cfg`'s sizes), from the main stack, and come
+/// back: not a task (no scheduler state, no turn, no other task runs, no wait). With or
+/// without a scheduler (`init`). For a Roc call that must not end the process when it
+/// crashes (dev mode's `keep.save` and `keep.load`, docs/DEV-MODEL-KEEP.md D4c-1): a crash
+/// (`guard::abandon`), the canary or a guard hit ends `f` with `Err(reason)`; its frames
+/// never run again, and what they held leaks, as an abandoned task's does (R14). The
+/// fiber rules hold: only Roc and the code that calls it run in `f`; it must not wait,
+/// call `call_on_main` or start tasks (fatal).
+pub fn run_alone(cfg: Config, f: &mut dyn FnMut()) -> Result<(), Reason> {
+    if guard::on_fiber() || unsafe { !(*ALONE.0.get()).is_null() } || (running() && !st().current.is_null()) {
+        guard::fatal("run_alone on a fiber");
+    }
+    // The guard's handler on this thread and the hook `abandon` switches away with
+    // (both set again by `init`, to the same).
+    guard::install();
+    guard::set_abandon_hook(abandon_hook);
+    let Some(stack) = FiberStack::map(cfg.stack_size, cfg.guard_size) else { return Err(Reason::NoStack) };
+    let (lo, hi) = stack.guard_range();
+    // The pointer stays valid: this frame waits until the fiber is done or abandoned.
+    let fp: *mut (dyn FnMut() + '_) = f;
+    let fp: *mut (dyn FnMut() + 'static) = unsafe { std::mem::transmute(fp) };
+    let mut co: Co = Coroutine::with_stack(stack, move |y: &Yielder<(), Yield>, ()| {
+        unsafe {
+            *ALONE.0.get() = y;
+            (*fp)();
+        }
+        Ret::Done
+    });
+    guard::enter_fiber(lo, hi, co.trap_handler());
+    let r = co.resume(());
+    guard::leave_fiber();
+    unsafe { *ALONE.0.get() = std::ptr::null() };
+    let out = match r {
+        CoroutineResult::Return(Ret::Done) => Ok(()),
+        CoroutineResult::Return(Ret::Abandoned(why)) | CoroutineResult::Yield(Yield::Abandon(why)) => Err(why),
+        CoroutineResult::Yield(_) => guard::fatal("run_alone: the call waited or asked for the main stack"),
+    };
+    if !co.done() {
+        // Abandoned: its frames are never run again (no unwinding).
+        unsafe { co.force_reset() };
+    }
+    drop(co.into_stack());
+    out
+}
+
 /// The guard's hook (crash, canary, watchdog on the fiber's own stack): switch away
-/// for good; the main stack marks the task abandoned.
+/// for good; the main stack marks the task abandoned (or `run_alone` returns).
 fn abandon_hook(why: Reason) -> ! {
+    let alone = unsafe { *ALONE.0.get() };
+    if !alone.is_null() {
+        unsafe { (*alone).suspend(Yield::Abandon(why)) };
+        guard::fatal("an abandoned call was resumed")
+    }
     let me = st().current;
     if me.is_null() {
         guard::fatal("abandon with no running task");
@@ -1387,6 +1445,44 @@ mod tests {
         guard::canary(); // what roc_alloc does first
         std::hint::black_box(&mut pad);
         pad[(n % 32) as usize].wrapping_add(allocates_deep(n.wrapping_add(1)))
+    }
+
+    /// `run_alone` (dev mode's keep calls, D4c-1): a call that returns, a crash, a guard
+    /// hit and the canary each come back to the caller, with and without a scheduler;
+    /// with one, its tasks are untouched and run on afterwards.
+    #[test]
+    fn run_alone_returns_or_abandons() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        guard::adopt_thread();
+        let cfg = Config { stack_size: 512 * 1024, guard_size: 64 * 1024, ..Config::default() };
+        let mut n = 0;
+        assert_eq!(run_alone(cfg, &mut || n += 1), Ok(()));
+        assert_eq!(n, 1);
+        assert!(!guard::on_fiber());
+        assert_eq!(run_alone(cfg, &mut || guard::abandon(Reason::Crash)), Err(Reason::Crash));
+        assert_eq!(run_alone(cfg, &mut || { std::hint::black_box(deep(0)); }), Err(Reason::GuardHit));
+        assert_eq!(run_alone(cfg, &mut || { std::hint::black_box(allocates_deep(0)); }), Err(Reason::Canary));
+        assert!(!guard::on_fiber());
+        // With a scheduler and a parked task: the task is not run by the call, and runs on.
+        drop(_g);
+        let _g = setup(256);
+        let t = spawn(Body::Native(Native::new(|| {
+            note('a');
+            sleep_for(MS);
+            note('b');
+        })));
+        pump(10);
+        assert_eq!(trace(), "a");
+        assert_eq!(run_alone(cfg, &mut || guard::abandon(Reason::Crash)), Err(Reason::Crash));
+        assert_eq!(run_alone(cfg, &mut || note('x')), Ok(()));
+        assert_eq!(trace(), "ax");
+        drain(100);
+        assert_eq!(trace(), "axb");
+        assert_eq!(state(t), Some(State::Done));
+        release(t);
+        assert_eq!(st().stats.abandoned, 0);
+        assert_eq!(st().pool.in_use, 0);
+        deinit();
     }
 
     #[test]

@@ -43,7 +43,7 @@ pub fn run(args: &[String], check_flag: bool) -> i32 {
     let code = tasks::exit_code().unwrap_or(0) as i32;
     let counts = tasks::counts();
     let misuse = tasks::misuse();
-    let abandoned = tasks::abandoned();
+    let abandoned = tasks::abandoned() + engine::keep_abandoned();
     let failure = failure.or_else(tasks::take_failure);
     engine::unmount();
     view::flush();

@@ -17,9 +17,14 @@
 //!   the new document's `<body>`, so every block the engine clones before that anchor
 //!   lands in the window. Removing the element closes the window (and the windows inside
 //!   it); removing the main window's element ends the app (the window loop's rule).
-//! - TEMPLATE: the HTML is kept and parsed once per document that clones it (blitz-html's
-//!   html5ever sink into a detached `<template>` element; its top-level children are the
-//!   prototype).
+//! - TEMPLATE: the HTML is kept and parsed once per document and namespace that clones it
+//!   (blitz-html's html5ever sink, the HTML fragment parsing algorithm; its top-level
+//!   children are the prototype). The namespace is the one a child of the insertion parent
+//!   gets (`Ns::child_of`, `runtime.js` `childNs`): a part cloned into an `svg` is parsed
+//!   with a detached `svg` element as its context, so its elements are SVG (desktop work
+//!   queue Q0); into `math`, with a `math` element; anywhere else, and into an HTML
+//!   integration point (`foreignObject`, `desc`, `title`, MathML's text elements), with a
+//!   detached `<template>` element, so `<tr>` and friends parse as in the browser.
 //! - CLONE: `deep_clone_node` of each top-level child, refs resolved as paths from the
 //!   fragment (the first step picks the top-level child), inserted before the `before`
 //!   handle or at the end of the main `<body>`.
@@ -86,6 +91,40 @@ pub struct WinAttrs {
     pub resizable: bool,
 }
 
+/// The namespace a template part is parsed in: the namespace of a child element of its
+/// insertion parent (desktop work queue Q0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Ns {
+    Html,
+    Svg,
+    Math,
+}
+
+impl Ns {
+    /// The namespace of a child element of `parent`, as the HTML parser has it (`runtime.js`
+    /// `childNs`): SVG in SVG and MathML in MathML, except in the elements whose children are
+    /// HTML again (SVG's HTML integration points, MathML's text integration points).
+    fn child_of(parent: Option<&QualName>) -> Ns {
+        let Some(q) = parent else { return Ns::Html };
+        if q.ns == ns!(svg) && !matches!(&*q.local, "foreignObject" | "desc" | "title") {
+            Ns::Svg
+        } else if q.ns == ns!(mathml) && !matches!(&*q.local, "mi" | "mo" | "mn" | "ms" | "mtext") {
+            Ns::Math
+        } else {
+            Ns::Html
+        }
+    }
+
+    /// The detached context element of the fragment parse.
+    fn context(self) -> QualName {
+        match self {
+            Ns::Html => QualName::new(None, ns!(html), local_name!("template")),
+            Ns::Svg => QualName::new(None, ns!(svg), local_name!("svg")),
+            Ns::Math => QualName::new(None, ns!(mathml), local_name!("math")),
+        }
+    }
+}
+
 /// A template's HTML parsed in a document: its top-level nodes (the prototype each CLONE
 /// copies) and the detached nodes that hold them, dropped when the id gets another template.
 struct Proto {
@@ -99,8 +138,8 @@ pub struct BlitzView {
     pub shell: Arc<HostShell>,
     pub body: NodeId,
     pub listeners: HashMap<NodeId, Vec<Listener>>,
-    /// Template id -> the fragment parsed in this document (detached).
-    protos: HashMap<u32, Proto>,
+    /// (Template id, namespace) -> the fragment parsed in this document (detached).
+    protos: HashMap<(u32, Ns), Proto>,
     /// This window's `shp-window` element: (the window whose document holds it, node).
     pub el: Option<(usize, NodeId)>,
     /// What the element asks for.
@@ -273,11 +312,17 @@ impl BlitzView {
     /// compiled another one into it (a switch branch no block used, E8). Drop the old
     /// prototype, so the next CLONE parses the new HTML.
     fn forget_proto(&mut self, id: u32) {
-        let Some(p) = self.protos.remove(&id) else { return };
+        let gone: Vec<(u32, Ns)> = self.protos.keys().filter(|(t, _)| *t == id).copied().collect();
+        if gone.is_empty() {
+            return;
+        }
         let mut m = self.doc.mutate();
-        for n in p.holders {
-            if m.doc.get_node(n).is_some() {
-                m.remove_and_drop_node_with(n, &mut |_| {});
+        for key in gone {
+            let Some(p) = self.protos.remove(&key) else { continue };
+            for n in p.holders {
+                if m.doc.get_node(n).is_some() {
+                    m.remove_and_drop_node_with(n, &mut |_| {});
+                }
             }
         }
     }
@@ -528,8 +573,16 @@ impl Blitz {
                 Op::Template { .. } | Op::Sub { .. } | Op::Unsub { .. } => {}
                 Op::Clone { tmpl, base, before } => {
                     let Some((html, refs, has_window)) = templates.get(tmpl) else { crate::roc::fatal(&format!("blitz applier: no template {tmpl}")) };
-                    if !protos.contains_key(tmpl) {
-                        let t = m.create_element(QualName::new(None, ns!(html), local_name!("template")), Vec::new());
+                    // The insertion parent: `before`'s parent, or the main `<body>`.
+                    let b = if *before == NONE { None } else { Some(node(handles, *before)) };
+                    let parent = match b {
+                        None => Some(body),
+                        Some(b) => m.doc.get_node(b).unwrap().parent,
+                    };
+                    let ns = Ns::child_of(parent.and_then(|p| m.element_name(p)));
+                    let key = (*tmpl, ns);
+                    if !protos.contains_key(&key) {
+                        let t = m.create_element(ns.context(), Vec::new());
                         DocumentHtmlParser::parse_inner_html_into_mutator(&mut m, t, html);
                         let mut kids: Vec<NodeId> = m.child_ids(t).to_vec();
                         let mut holders = vec![t];
@@ -539,9 +592,9 @@ impl Blitz {
                                 kids = m.child_ids(c).to_vec();
                             }
                         }
-                        protos.insert(*tmpl, Proto { kids, holders });
+                        protos.insert(key, Proto { kids, holders });
                     }
-                    let kids = protos[tmpl].kids.clone();
+                    let kids = protos[&key].kids.clone();
                     let clones: Vec<NodeId> = kids.iter().map(|&c| m.deep_clone_node(c)).collect();
                     for (r, path) in refs.iter().enumerate() {
                         let mut n = clones[path[0] as usize];
@@ -550,11 +603,9 @@ impl Blitz {
                         }
                         set_handle(handles, base + r as u32, n);
                     }
-                    if *before == NONE {
-                        m.append_children(body, &clones);
-                    } else {
-                        let b = node(handles, *before);
-                        m.insert_nodes_before(b, &clones);
+                    match b {
+                        None => m.append_children(body, &clones),
+                        Some(b) => m.insert_nodes_before(b, &clones),
                     }
                     if *has_window {
                         let mut stack: Vec<NodeId> = clones.iter().rev().copied().collect();
@@ -923,6 +974,52 @@ mod tests {
         v.apply_all(&[Op::Remove { first: 0, last: 1 }]);
         // The old prototype (<b>, its text, the holder) went; the new one stays.
         assert!(v.main().doc.tree().len() <= nodes + 2, "{} nodes, {nodes} before", v.main().doc.tree().len());
+    }
+
+    /// Desktop work queue Q0: a part is parsed in the namespace of its insertion parent's
+    /// children, once per (template, namespace): the same template is SVG in an `svg` and
+    /// HTML in a `div`; a `foreignObject` part is SVG, and a part in it HTML again; MathML
+    /// likewise. The canon (the render law) keeps SVG's camel case (`foreignObject`).
+    #[test]
+    fn parts_take_the_parents_namespace() {
+        let mut v = view();
+        v.apply_all(&[
+            Op::Template { id: 0, html: "<svg><!----></svg><div><!----></div><math><!----></math>".into(), refs: vec![vec![0, 0], vec![1, 0], vec![2, 0]] },
+            Op::Template { id: 1, html: "<path d=\"M0 0h1v1Z\"></path>".into(), refs: vec![vec![0]] },
+            Op::Template { id: 2, html: "<foreignObject><!----></foreignObject>".into(), refs: vec![vec![0], vec![0, 0]] },
+            Op::Template { id: 3, html: "<p>x</p>".into(), refs: vec![vec![0]] },
+            Op::Template { id: 4, html: "<mi><!----></mi>".into(), refs: vec![vec![0], vec![0, 0]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+            Op::Clone { tmpl: 1, base: 3, before: 0 },
+            Op::Clone { tmpl: 1, base: 4, before: 0 },
+            Op::Clone { tmpl: 1, base: 5, before: 1 },
+            Op::Clone { tmpl: 2, base: 6, before: 0 },
+            Op::Clone { tmpl: 3, base: 8, before: 7 },
+            Op::Clone { tmpl: 4, base: 9, before: 2 },
+            Op::Clone { tmpl: 3, base: 11, before: 10 },
+        ]);
+        let ns_of = |v: &mut Blitz, h: u32| {
+            let (_, n) = v.node_of(h).unwrap();
+            v.main().get(n).element_data().unwrap().name.ns.to_string()
+        };
+        let (svg, html, math) = ("http://www.w3.org/2000/svg", "http://www.w3.org/1999/xhtml", "http://www.w3.org/1998/Math/MathML");
+        assert_eq!(ns_of(&mut v, 3), svg);
+        assert_eq!(ns_of(&mut v, 4), svg);
+        assert_eq!(ns_of(&mut v, 5), html);
+        assert_eq!(ns_of(&mut v, 6), svg);
+        assert_eq!(ns_of(&mut v, 8), html);
+        assert_eq!(ns_of(&mut v, 9), math);
+        assert_eq!(ns_of(&mut v, 11), html);
+        assert_eq!(v.main().protos.len(), 6, "one parse per (template, namespace)");
+        assert_eq!(
+            v.canon(),
+            "<svg><path d=\"M0 0h1v1Z\"></path><path d=\"M0 0h1v1Z\"></path><foreignObject><p>x</p></foreignObject></svg><div><path d=\"M0 0h1v1Z\"></path></div><math><mi><p>x</p></mi></math>"
+        );
+        // The id sent again drops the prototypes of every namespace.
+        v.apply_all(&[Op::Template { id: 1, html: "<circle r=\"1\"></circle>".into(), refs: vec![vec![0]] }]);
+        assert_eq!(v.main().protos.len(), 4);
+        v.apply_all(&[Op::Clone { tmpl: 1, base: 13, before: 0 }]);
+        assert_eq!(ns_of(&mut v, 13), svg);
     }
 
     #[test]

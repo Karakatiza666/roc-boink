@@ -240,6 +240,8 @@ UI=(
 	"queue/disabled tests/desktop/queue/shapes.roc"
 	"queue/fieldset tests/desktop/queue/fieldset.roc"
 	"queue/clips tests/desktop/queue/clips.roc"
+	"queue/svg tests/desktop/queue/svg.roc"
+	"queue/svg_shp tests/desktop/queue/svg_shp/app.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
@@ -1259,6 +1261,8 @@ dev_test() {
 # - init!'s tasks (tests/desktop/dev/keep_init.roc): their writes reach the kept model;
 # - TodoMVC (a copy of examples/desktop/todomvc_shp with `keep`, built by shpc on the
 #   `ops_keep` flavor): its model through roc_keep_save and roc_keep_load;
+# - D4c-1 (tests/desktop/dev/keep_crash.roc): a `keep.save` that crashes still writes the
+#   state file and exits 0; a `keep.load` that crashes or overflows its stack starts fresh;
 # then the loop of `shpc dev` imitated on todos (tests/desktop/dev/run.sh --selftest-keep),
 # with SIGTERM and with the quit file. Every run is under --shp-check: the render law, the
 # exit check of live Roc allocations and the engine's heap.
@@ -1337,7 +1341,29 @@ keep_test() {
 	[ $code -eq 0 ] && grep -q '"filter":"active"' "$dir/todomvc/dev-state.model" 2> /dev/null || keep_fail "keep-todomvc-save (exit $code)" keep-todomvc-save
 	run_keep "$exe" keep-todomvc-load "$dir/todomvc/dev-state"
 	[ $code -eq 0 ] && grep -q 'dev: model kept' "$dir/keep-todomvc-load.err" || keep_fail "keep-todomvc-load (exit $code)" keep-todomvc-load
-	[ $fails -eq 0 ] && echo "desktop: dev keep: todos kept ($n bytes) and fresh after a field rename ($why), an app without keep, init!'s task on the kept model, TodoMVC on ops_keep: pass"
+	# 6. D4c-1: a crash in keep.save or keep.load (tests/desktop/dev/keep_crash.roc) runs on a
+	# fiber and does not end the app: the save's state file is still written (no model) and
+	# the app exits 0; a load that crashes (or overflows its stack) gives a fresh start.
+	exe=$(build_app tests/desktop/dev/keep_crash.roc) || { echo "desktop: FAIL dev keep: keep_crash did not build"; return 1; }
+	local c=$dir/crash
+	run_keep "$exe" keep-crash-save "$c/save/dev-state"
+	if [ $code -ne 0 ] || ! grep -q '^\[host\] dev: model not saved: crashed (keep.save crashed on purpose)$' "$dir/keep-crash-save.err" \
+		|| [ ! -s "$c/save/dev-state" ] || grep -q '^model ' "$c/save/dev-state" || [ -e "$c/save/dev-state.model" ]; then
+		keep_fail "keep-crash-save (exit $code)" keep-crash-save
+	fi
+	local boom want
+	for boom in load overflow; do
+		[ $boom = load ] && want='crashed (keep.load crashed on purpose)' || want='crashed (stack overflow)'
+		run_keep "$exe" keep-crash-arm-$boom "$c/$boom/dev-state"
+		[ $code -eq 0 ] && grep -q "\"boom\":\"$boom\"" "$c/$boom/dev-state.model" 2> /dev/null || keep_fail "keep-crash-arm-$boom (exit $code)" keep-crash-arm-$boom
+		run_keep "$exe" keep-crash-load "$c/$boom/dev-state"
+		cp "$dir/keep-crash-load.out" "$dir/keep-crash-load-$boom.out"
+		cp "$dir/keep-crash-load.err" "$dir/keep-crash-load-$boom.err"
+		if [ $code -ne 0 ] || ! grep -qF "[host] dev: model not kept: $want" "$dir/keep-crash-load.err" || ! grep -q 'dev: notice removed' "$dir/keep-crash-load.err"; then
+			keep_fail "keep-crash-load, $boom (exit $code)" keep-crash-load
+		fi
+	done
+	[ $fails -eq 0 ] && echo "desktop: dev keep: todos kept ($n bytes) and fresh after a field rename ($why), an app without keep, init!'s task on the kept model, TodoMVC on ops_keep, a crashing save and load (crash, stack overflow): pass"
 	local lp
 	for lp in sigterm quit-file; do
 		if [ $lp = sigterm ]; then

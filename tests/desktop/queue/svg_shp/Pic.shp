@@ -1,0 +1,29 @@
+<script lang="roc">
+# Desktop work queue Q0 (docs/gpu/blitz-design.md 12) in a template: the repro of the app
+# that found it (feldera-agentic-client, shpc 0.11.0), an `{#each}` of `path` in an `svg`,
+# plus an `{#if}` branch in an `svg` and a `foreignObject` with HTML in it (svg_shp.txt).
+Model : { paths : List({ k : U64, d : Str }), next : U64, round : Bool, fo : Bool }
+
+# A 10x10 square further right for each click of #add.
+add : Model -> Model
+add = |mo| {
+	x = 80 + 15 * mo.next
+	{ ..mo, paths: mo.paths.append({ k: mo.next, d: "M${x.to_str()} 0h10v10h-10Z" }), next: mo.next + 1 }
+}
+</script>
+
+<main>
+	<button id="add" onclick={model = add(model)}>Add</button>
+	<button id="mode" onclick={round = !round}>Mode</button>
+	<button id="fo" onclick={fo = !fo}>Fo</button>
+	<!-- static child of <svg>: drawn -->
+	<div id="static"><svg width="100px" height="20px"><path id="static-path" d="M0 0h20v20h-20Z" fill="#c03" /></svg></div>
+	<!-- {#each} items inside <svg>: not drawn before the fix -->
+	<div id="each"><svg width="300px" height="20px">{#each paths as p (p.k.to_str())}<path id="p{p.k.to_str()}" d={p.d} fill="#c03" />{/each}</svg></div>
+	<!-- the app's workaround: one <svg> per item -->
+	<div id="per-item">{#each paths as p (p.k.to_str())}<svg width="60px" height="20px"><path d={p.d} fill="#c03" /></svg>{/each}</div>
+	<!-- a branch inside <svg> -->
+	<div id="switch"><svg width="300px" height="20px">{#if round}<circle id="sw-circle" cx="10" cy="10" r="10" fill="#03c" />{:else}<rect id="sw-rect" width="40" height="20" fill="#03c" />{/if}</svg></div>
+	<!-- a foreignObject inside <svg>, with HTML in it -->
+	<div id="fo-box"><svg width="300px" height="20px">{#if fo}<foreignObject id="fo-el" x="0" y="0" width="100" height="20"><p id="fo-p">in</p></foreignObject>{/if}</svg></div>
+</main>

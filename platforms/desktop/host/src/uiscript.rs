@@ -43,6 +43,7 @@
 //! dump rects                 print the rect dump (no check; for writing tests)
 //! expect text SEL "t" | texts SEL "t"... | value SEL "t" | checked SEL true|false
 //! expect attr SEL NAME "v" | noattr SEL NAME | count SEL N | focus SEL | nofocus
+//! expect ns SEL html|svg|math   the element's namespace (Q0: parts cloned into an `svg`)
 //! expect model "m" | model-has "part" | law | dom "canon" | title "t" | ime on|off
 //! expect ime-area | visible SEL | hidden SEL | css SEL PROP "value"
 //! expect selection SEL A B   the field's selection (characters; A = B: the caret)
@@ -922,6 +923,21 @@ impl Run {
                     return Err(format!("attribute {} of {}: {got:?}, expected {:?}", w[2], w[1], w[3]));
                 }
             }
+            // Desktop work queue Q0: the namespace of an element (a part cloned into an
+            // `svg` is SVG, into a `foreignObject` HTML again).
+            ("ns", 3) => {
+                let n = self.find(&w[1], nth)?;
+                let got = b().get(n).element_data().map(|e| e.name.ns.clone());
+                let want = match w[2].as_str() {
+                    "html" => blitz_dom::ns!(html),
+                    "svg" => blitz_dom::ns!(svg),
+                    "math" => blitz_dom::ns!(mathml),
+                    _ => return Err("usage: expect ns SEL html|svg|math".into()),
+                };
+                if got.as_ref() != Some(&want) {
+                    return Err(format!("namespace of {}: {:?}, expected {} ({want})", w[1], got.map(|g| g.to_string()), w[2]));
+                }
+            }
             ("noattr", 3) => {
                 let n = self.find(&w[1], nth)?;
                 if let Some(v) = b().attr(n, &w[2]) {
@@ -1313,8 +1329,16 @@ pub fn run(path: &str, check: bool) -> i32 {
         }
     }
     let live = roc::live();
-    r.say(&format!("> exit: blocks {blocks}, live Roc allocations after deinit {live}"));
-    if live != 0 {
+    let abandoned = engine::keep_abandoned();
+    if abandoned > 0 {
+        // D4c-1: a crashed keep call leaks what its dead frames held (as an abandoned task,
+        // R14); the amount differs between builds, so it goes to stderr.
+        eprintln!("[host] live {live} at exit, leaked by {abandoned} crashed keep call(s)");
+        r.say(&format!("> exit: blocks {blocks}, live Roc allocations after deinit: the leak of {abandoned} crashed keep call(s) allowed"));
+    } else {
+        r.say(&format!("> exit: blocks {blocks}, live Roc allocations after deinit {live}"));
+    }
+    if live != 0 && abandoned == 0 {
         r.say(&format!("FAIL live Roc allocations at exit: {live}"));
         failures += 1;
     }
