@@ -8,6 +8,7 @@ app [main!] {
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
 }
 
+import pf.Env
 import playwright.Playwright exposing [assert!]
 import Browser
 
@@ -30,6 +31,9 @@ main! = |_args| {
 	assert!(page.find("header .cart").has_text("cart: 2"))?
 	assert!(page.find("#products li:nth-child(3) .cart").has_text("cart: 2"))?
 	assert!(page.find("#products li:nth-child(1) .qty").has_text("0"))?
+	# On the sets check host (scripts/l3-sets.sh) the list is in a pair scope: "buy" writes
+	# the shared state, so every row refreshes without a fingerprint call (W4).
+	calls_are!(page, Env.var_str!("SHARED_BUY_CALLS") ?? "")?
 
 	# A quiet root write of the shared currency: all rows refresh.
 	page.find("#eur").click!()?
@@ -44,10 +48,20 @@ main! = |_args| {
 	page.find("#note").fill!("hello")?
 	assert!(page.find("#profile .note").has_text("hello"))?
 
+	Browser.labels!(page, "shared")?
 	law = Browser.law!(page)?
 	if !(law.starts_with("ok ")) {
 		Err(RenderLaw(law))
 	}?
 	browser.close!()?
 	Ok({})
+}
+
+# `want` "": no check (the hosts without sets).
+calls_are! = |page, want| {
+	if want == "" {
+		return Ok({})
+	}
+	calls = Browser.eval!(page, "app.stats.calls")?
+	if calls == want Ok({}) else Err(BuyCalls(calls, want))
 }

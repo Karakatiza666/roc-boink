@@ -46,6 +46,9 @@ export TODOMVC_ADD_CALLS=15
 [ "$flavor" = ops ] && export JSBENCH_REMOVE_CALLS=1
 # With the read sets: a write of `note` skips the fingerprint of the rows (8.1, E7).
 [ "$flavor" = ops ] && export OUTER_NOTE_CALLS=2
+# A write of `marks`, which the rows read: the list's set names it, so the rows refresh
+# with no fingerprint call (W4): 100 mark holes, 101 with the fingerprint.
+[ "$flavor" = ops ] && export OUTER_MARK_CALLS=100
 # Typing in a todo's edit field writes `todos.draft`. With the read sets at their depth
 # (docs/SHPADOINKLE_WRITES.md W3) it misses the toggle-all hole and the "clear completed"
 # `{#if}`, which read `todos.done`: 10 holes, not 12 (W1's root fields) or 16 (no sets).

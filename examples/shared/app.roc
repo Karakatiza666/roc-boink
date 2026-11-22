@@ -1,13 +1,14 @@
-app [Model, init!, view] {
+app [Model, init!, ops, view] {
 	pf: platform "../../platforms/shpadoinkle/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
-import html.Html exposing [attr, class, el, on_click, on_click_at, on_input, prop_of, text, text_of]
+import html.Html exposing [attr, class, el, on_click, on_click_at, on_input, prop_of, scope, text, text_of]
 import core.View
 import core.Ctx
 import core.Lens
+import core.Template
 import Auth
 import Cart
 
@@ -23,6 +24,12 @@ import Cart
 # - The currency buttons are quiet writes (`on_click_at`) of the shared state.
 #   All rows refresh too: the list watches the shared state.
 # - The profile is a `focus_shared` scope with its own note and the login.
+#
+# Labels (docs/SHPADOINKLE_WRITES.md W2, W4): the list and the profile sit in pair
+# scopes, their part then the shared state. "+" and the note write `@local`, their
+# part only; the currency buttons write `shared.currency`. On a host with sets the
+# list then needs no fingerprint of the shared state: a write whose labels overlap
+# `shared` refreshes every row, another refreshes the writer's row.
 Shared : { auth : Auth.State, cart : Cart.State, currency : Str }
 
 Product : { id : Str, name : Str, cents : U64, qty : U64 }
@@ -62,12 +69,12 @@ view =
 					Auth.badge({}),
 					Auth.toggle({}),
 					Cart.badge({}),
-					el("button", [attr("id", "usd"), on_click_at(currency, |_| "USD")], [text("USD")]),
-					el("button", [attr("id", "eur"), on_click_at(currency, |_| "EUR")], [text("EUR")]),
+					el("button", [attr("id", "usd"), on_click_at(currency, |_| "USD").writes("shared.currency")], [text("USD")]),
+					el("button", [attr("id", "eur"), on_click_at(currency, |_| "EUR").writes("shared.currency")], [text("EUR")]),
 				],
 			),
-			el("ul", [attr("id", "products")], [Html.each_shared(products, |p| p.id, row)]),
-			Html.focus_shared(profile, profile_card),
+			el("ul", [attr("id", "products")], [scope("products|shared", Html.each_shared(products, |p| p.id, row))]),
+			scope("profile|shared", Html.focus_shared(profile, profile_card)),
 		],
 	)
 
@@ -81,7 +88,7 @@ row =
 			el("span", [class("price")], [text_of(|p| price(p.local.cents, p.shared.currency, Auth.logged_in(p)))]),
 			el("span", [class("qty")], [text_of(|p| p.local.qty.to_str())]),
 			# A write of the row only: the other rows do not refresh.
-			el("button", [class("more"), on_click(|p| { ..p, local: { ..p.local, qty: p.local.qty + 1 } })], [text("+")]),
+			el("button", [class("more"), on_click(|p| { ..p, local: { ..p.local, qty: p.local.qty + 1 } }).writes("@local")], [text("+")]),
 			# A write of the shared cart from a row: all rows refresh.
 			el("button", [class("buy"), on_click(buy)], [text("buy")]),
 			Cart.badge({}),
@@ -111,9 +118,13 @@ profile_card =
 		[
 			Auth.badge({}),
 			Auth.toggle({}),
-			el("input", [attr("id", "note"), prop_of("value", |p| p.local.note), on_input(|v, p| { ..p, local: { note: v } })], []),
+			el("input", [attr("id", "note"), prop_of("value", |p| p.local.note), on_input(|v, p| { ..p, local: { note: v } }).writes("@local")], []),
 			el("span", [class("note")], [text_of(|p| p.local.note)]),
 		],
 	)
 
 expect price(400, "USD", False) == "$4.00" and price(250, "EUR", True) == "€2.02"
+
+# The view lowered as it is, for the platform flavors that take an op list (scripts/l3-sets.sh).
+ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops = |cx| Template.lower(view, cx)

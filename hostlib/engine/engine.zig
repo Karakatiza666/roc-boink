@@ -921,6 +921,9 @@ pub fn Engine(comptime H: type) type {
         fn watchChanged(i: u32, si: u32, sl: *const Slot) bool {
             if (sl.kind != SLOT_EACH_SEL and sl.kind != SLOT_EACH_DEPS) return false;
             if (SETS and sl.deps & DEPS == 0) return false;
+            // An `each_with` whose `deps` name the shared state (a pair scope, or a set in
+            // its op), and the write overlaps them. No fingerprint call (W4).
+            if (SETS and sl.labelled and sl.kind == SLOT_EACH_DEPS) return true;
             const s = callText(sl.text);
             defer H.dropStr(s);
             const st = &blk(i).slots[si];
@@ -1407,7 +1410,7 @@ pub fn Engine(comptime H: type) type {
                         stale(qwhy, "the item count of an each", numText(&a, st.kids.items.len), numText(&b, ks.len));
                         if (ks.len != st.kids.items.len) return;
                     }
-                    if (sl.kind == SLOT_EACH_SEL or sl.kind == SLOT_EACH_DEPS) {
+                    if (sl.kind == SLOT_EACH_SEL or (sl.kind == SLOT_EACH_DEPS and !(SETS and sl.labelled))) {
                         const s = callText(sl.text);
                         defer H.dropStr(s);
                         const what = if (sl.kind == SLOT_EACH_SEL) "the selected key" else "the shared state of an each_shared";

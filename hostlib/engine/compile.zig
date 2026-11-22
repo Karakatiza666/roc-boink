@@ -270,7 +270,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// `deps`: the fields `text` reads, `keys_deps` the fields `keys` reads (ALL: unknown).
         /// `once`: a switch whose branch does not read the key (`Key`, op 6 with `n` 1): one
         /// template for every key, remounted when the key changes.
-        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps };
+        /// `labelled`: `deps` name what the items watch: the each is directly under a pair
+        /// scope (`rows|shared`, its second side), or its op's `b` states the set (shpc: the
+        /// outer fields the items read). An `each_with` (op 9, `n` 1) then needs no
+        /// fingerprint call on a host with sets: a write that overlaps them changed it (W4).
+        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps, labelled: bool = false };
         /// A subscription. Tree: `ref` is its zero-size node.
         /// `mode` and `deps`: those of its handler, from the op's `n` (bits 0 to 2 the mode;
         /// bit 3 set: the write set in bits 4 and up), as for a handler (E2).
@@ -500,10 +504,23 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return m;
         }
 
+        /// The set of paths `labels`, split by a space (a side of a pair: full paths).
+        fn pathsOf(c: *Self, labels: []const u8, read: bool) u64 {
+            var m: u64 = 0;
+            var k: usize = 0;
+            while (tokenOf(labels, k).len > 0) : (k += 1) m |= pathSet(c.gpa, tokenOf(labels, k), read);
+            return m;
+        }
+
         /// Path `name` under the label scope: each scope label joined with it at a dot
         /// (wider than one label, never wrong). "" is the scope labels themselves, or all
         /// outside any scope.
         fn underScope(c: *Self, name: []const u8, read: bool) u64 {
+            // Under a pair, `@local` is its first side and `@shared` its second (an item of an
+            // `each_with` writes its item, or the shared state). Without a pair `@shared` is the
+            // field `shared` (what `Lens.shared({})` reads) and `@local` the scope (W4).
+            if (std.mem.eql(u8, name, "@local")) return if (c.pair[0].len > 0) c.pathsOf(c.pair[0], read) else c.underScope("", read);
+            if (std.mem.eql(u8, name, "@shared")) return if (c.pair[1].len > 0) c.pathsOf(c.pair[1], read) else c.underScope("shared", read);
             // `/path`: a path from the root, whatever the scope (`/` alone: all).
             if (name.len > 0 and name[0] == '/') return if (name.len == 1) ALL else pathSet(c.gpa, name[1..], read);
             if (c.scope.len == 0) return if (name.len == 0) ALL else pathSet(c.gpa, name, read);
@@ -828,12 +845,14 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     };
                     // An each other than the one of the pair scope: its items are outside the pair.
                     const pair = c.pair;
+                    const labelled = use_sets and ((i == c.pair_at and pair[1].len > 0) or tokenOf(c.str(i, "b"), 1).len > 0);
                     if (use_sets and i != c.pair_at and o.code != SWITCH and o.code != SHOW) c.pair = .{ "", "" };
                     const child = if (o.code == SWITCH) 0 else try c.template(p);
                     if (use_sets) c.pair = pair;
                     // The sets: an each has its keys first, then its watched hole; a show or switch its hole.
                     const ob = c.str(i, "b");
                     const is_each = o.code == EACH or o.code == EACH_SEL;
+                    const deps = if (is_each) c.sideSets(ob, 1, i, true) else c.sets(ob, 0, true);
                     try b.slots.append(gpa, .{
                         .kind = kind,
                         .ref = r,
@@ -844,8 +863,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .branch = o.branch,
                         .diff = o.branch,
                         .once = o.code == SWITCH and o.n == 1,
-                        .deps = if (is_each) c.sideSets(ob, 1, i, true) else c.sets(ob, 0, true),
+                        .deps = deps,
                         .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else all_deps,
+                        .labelled = if (use_sets) labelled and deps != ALL else false,
                     });
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
