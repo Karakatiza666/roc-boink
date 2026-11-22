@@ -189,8 +189,18 @@ impl App {
             return;
         }
         let Some(v) = ui::win(k) else { return };
-        let attrs = v.attrs.clone();
-        let size = if k == 0 { v.window_size.or(self.opts.size).unwrap_or((800.0, 600.0)) } else { attrs.size.unwrap_or(DEFAULT_CHILD_SIZE) };
+        let mut attrs = v.attrs.clone();
+        let mut size = if k == 0 { v.window_size.or(self.opts.size).unwrap_or((800.0, 600.0)) } else { attrs.size.unwrap_or(DEFAULT_CHILD_SIZE) };
+        // Dev mode (dev.rs): the place this window had in the last build. The applied
+        // attributes stay the element's, so only a change of them moves the window again.
+        let restore = crate::dev::restored(&crate::dev::key_of(ui::all(), k));
+        let mut maximized = false;
+        if let Some(g) = &restore {
+            size = g.size;
+            maximized = g.maximized;
+            eprintln!("[host] dev: window {} restored at {}x{}{}", g.key, g.size.0, g.size.1, g.pos.map_or(String::new(), |(x, y)| format!(" +{x}+{y}")));
+        }
+        let v = ui::win(k).expect("the window's document");
         let title = v.shell.state().title.unwrap_or_else(|| "Shpadoinkle".into());
         // Hidden until the AccessKit adapter exists (macOS and Windows need that order).
         let mut wa = WindowAttributes::default().with_title(title).with_surface_size(logical(size)).with_resizable(attrs.resizable).with_visible(false);
@@ -200,8 +210,15 @@ impl App {
         if let Some(m) = attrs.max {
             wa = wa.with_max_surface_size(logical(m));
         }
+        let applied = attrs.clone();
+        if let Some(p) = restore.as_ref().and_then(|g| g.pos) {
+            attrs.pos = Some(p);
+        }
         if let Some((x, y)) = attrs.pos {
             wa = wa.with_position(LogicalPosition::new(x, y));
+        }
+        if maximized {
+            wa = wa.with_maximized(true);
         }
         let tw = Instant::now();
         let window: Arc<dyn Window> = match el.create_window(wa) {
@@ -247,7 +264,23 @@ impl App {
         self.ids.insert(window.id(), k);
         window.request_redraw();
         eprintln!("[host] window {k}: opened {:?} {}x{} (logical {}x{})", v.shell.state().title.unwrap_or_default(), surface.width, surface.height, size.0, size.1);
-        self.wins.insert(k, OsWin { window, renderer, pointer: PhysicalPosition::new(0.0, 0.0), buttons: MouseEventButtons::empty(), applied: attrs, a11y, frames: 0 });
+        self.wins.insert(k, OsWin { window, renderer, pointer: PhysicalPosition::new(0.0, 0.0), buttons: MouseEventButtons::empty(), applied, a11y, frames: 0 });
+    }
+
+    /// Every open OS window's place (dev mode's state file): the content size and the
+    /// outer position in logical px (no position where the OS does not tell: Wayland).
+    fn dev_geos(&self) -> Vec<crate::dev::Geo> {
+        let mut ks: Vec<usize> = self.wins.keys().copied().collect();
+        ks.sort();
+        ks.into_iter()
+            .map(|k| {
+                let w = &self.wins[&k];
+                let s = w.window.scale_factor();
+                let size = w.window.surface_size().to_logical::<f64>(s);
+                let pos = w.window.outer_position().ok().map(|p| p.to_logical::<f64>(s)).map(|p| (p.x.round(), p.y.round()));
+                crate::dev::Geo { key: crate::dev::key_of(ui::all(), k), pos, size: (size.width.round(), size.height.round()), maximized: w.window.is_maximized() }
+            })
+            .collect()
     }
 
     /// Close the OS window of window `k` (its element was unmounted).
@@ -406,6 +439,17 @@ impl App {
 
     /// The loop turn (5.2), after the events of this wakeup.
     fn turn(&mut self, el: &dyn ActiveEventLoop) {
+        // Dev mode (dev.rs): SIGTERM from `shpc dev` writes the windows' places and ends
+        // the app through the normal shutdown, exit 0.
+        if crate::dev::take_term() {
+            if let Err(e) = crate::dev::save(&self.dev_geos()) {
+                eprintln!("[host] dev: cannot write the state: {e}");
+            }
+            self.exit = Some(0);
+            el.exit();
+            return;
+        }
+        crate::dev::apply_error();
         // The app-level quit (Cmd+Q on macOS, quit.rs): the main window's close.
         if crate::quit::take() {
             self.close_requested(el, 0);
@@ -656,7 +700,9 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     let proxy = event_loop.create_proxy();
     let proxy2 = proxy.clone();
     let proxy3 = proxy.clone();
+    let proxy4 = proxy.clone();
     crate::quit::install(Arc::new(move || proxy3.wake_up()));
+    crate::dev::watch(Arc::new(move || proxy4.wake_up()));
     // The system clipboard and file dialogs; prints through the writer thread (R16).
     crate::hostio::desktop::use_system_clipboard();
     tasks::enable_real_as(Waker::Func(Arc::new(move || proxy.wake_up())), true, true);
@@ -682,6 +728,7 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         eprintln!("[host] event loop: {e}");
         return 1;
     }
+    crate::dev::stop();
     let mut status = *code.lock().unwrap_or_else(|e| e.into_inner());
     // The app's last state: tasks end, the engine frees everything (R17).
     if !tasks::shutdown() {

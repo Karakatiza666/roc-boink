@@ -21,6 +21,8 @@ const abi = @import("roc_platform_abi.zig");
 const shared = @import("shp_engine");
 const ops = @import("ops.zig");
 const compile = shared.compile;
+/// Build options (`host/build.rs` writes the module): `sets`.
+const options = @import("engine_options");
 
 const RocStr = abi.RocStr;
 const Callable = abi.RocErasedCallable;
@@ -163,6 +165,11 @@ const Native = struct {
     /// The web's output: the DOM a template makes is the browser's (2.4).
     pub const output = compile.Output.html;
     pub const gates = true;
+    /// The read and write sets of a template (docs/SHPC_DESIGN.md 5.11; WRITES W1): on by
+    /// default (`SHP_ENGINE_SETS=0` in `host/build.rs` builds without them). An op list
+    /// from `Template.lower` has "" (all) everywhere, so only an app built with its
+    /// generated `ops` (the desktop `ops` flavor, scripts/desktop.sh) skips holes.
+    pub const sets = options.sets;
     pub const debug = true;
     /// The check is a runtime flag (`shp_engine_init`, flag 1).
     pub const check_default = false;
@@ -275,7 +282,11 @@ const Native = struct {
     pub fn actEnd(_: void) void {
         ACT = null;
     }
-    pub fn refreshed() void {}
+    /// Every hole and keys call of the refresh that just ended (the debug check's calls
+    /// are not counted): the running total of `shp_engine_stats`.
+    pub fn refreshed() void {
+        TOTAL_CALLS += E.STAT_CALLS;
+    }
     pub fn checked() void {
         GATE_OK = false;
     }
@@ -285,6 +296,9 @@ const file = @This();
 const E = shared.Engine(Native);
 const blk = E.blk;
 const liveBlock = E.liveBlock;
+
+/// Hole and keys calls since the start, the mount included (`shp_engine_stats`).
+var TOTAL_CALLS: u64 = 0;
 
 /// Every lowered template (the root and each switch branch), dropped at the end.
 var LOWERED: std.ArrayList(RocTemplate) = .empty;
@@ -357,6 +371,7 @@ export fn shp_engine_start(flags_ptr: [*]const u8, flags_len: usize) void {
     E.EPOCH = 1;
     E.STAT_CALLS = 0;
     _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+    TOTAL_CALLS += E.STAT_CALLS;
 }
 
 /// Run handler `hi` of block handle `bh` with the event data. 1 when it ran (ops may
@@ -541,11 +556,12 @@ export fn shp_engine_live_blocks() u32 {
     return E.LIVE;
 }
 
-/// The switch template cache's counters (E8) and the engine's heap: live templates,
-/// compiles of switch branches, entries looked at by switch lookups, entries no block
-/// uses, bytes the engine holds.
-export fn shp_engine_stats(out: *[5]u64) void {
-    out.* = .{ E.LIVE_TMPLS, E.STAT_COMPILES, E.STAT_PROBES, E.N_UNUSED, HEAP_LIVE };
+/// The switch template cache's counters (E8), the engine's heap and the hole calls:
+/// live templates, compiles of switch branches, entries looked at by switch lookups,
+/// entries no block uses, bytes the engine holds, hole and keys calls since the start
+/// (the mount included, the debug check not), whether the engine reads the sets (1).
+export fn shp_engine_stats(out: *[7]u64) void {
+    out.* = .{ E.LIVE_TMPLS, E.STAT_COMPILES, E.STAT_PROBES, E.N_UNUSED, HEAP_LIVE, TOTAL_CALLS, @intFromBool(Native.sets) };
 }
 
 /// The op buffer: `len` records. Valid until `shp_engine_ops_clear` or the next

@@ -1,0 +1,18 @@
+args "prefs"
+# Dev mode, the error overlay: a failed build writes its report to dev-error (`dev error`
+# here); the host shows it over every window, outside the app's DOM (the render law
+# holds), and removes it when the next good build empties the file.
+expect count #shp-dev-error 0
+dev error "TodoMvc.shp:62:7: unclosed tag: <li> has no </li>"
+until 3000 expect count #shp-dev-error 2
+expect text "#shp-dev-error pre" "TodoMvc.shp:62:7: unclosed tag: <li> has no </li>"
+expect law
+expect text #echo ""
+dev error "a second error"
+until 3000 expect text "#shp-dev-error pre" "a second error"
+expect count #shp-dev-error 2
+dev error ""
+until 3000 expect count #shp-dev-error 0
+type #prefs_name "Ada"
+expect text #echo "Ada"
+expect law

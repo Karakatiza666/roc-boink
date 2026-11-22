@@ -1,0 +1,12 @@
+args "prefs"
+# Dev mode (docs/gpu/blitz-design.md 12, "Sets and dev mode"), the first run of the state
+# round trip (scripts/desktop.sh dev, with SHP_DEV_STATE set): the windows example with its
+# preferences window; both windows get another size, then `dev save` writes the state
+# file as SIGTERM does. state-load.txt is the next build.
+expect windows 2
+size 500 400
+click #prefs_name
+size 350 260
+expect winsize #main_window 500 400
+expect winsize #prefs 350 260
+dev save

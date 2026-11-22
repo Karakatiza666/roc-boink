@@ -1471,6 +1471,106 @@ What the queue means for this host:
   hole changed; the write labels do not give that. Large computed lists and `each_window` keep
   their keys call.
 
+### Sets and dev mode (2026-11-22)
+
+The desktop part of the first two items the queue gives this host: the read and write sets
+of shpc M4 in the desktop engine (the desktop half of W1's "sets option in the desktop and dvui
+hosts"; labels and the label table are W1's, not done here), and dev mode level 1 (D3, level
+1 only: reload after a build with the windows kept in place, and the error overlay).
+
+- **Sets in the engine: always on.** The adapter (`engine/engine.zig`) declares `sets` from
+  an options module that `host/build.rs` writes (`SHP_ENGINE_SETS=0` builds without). Cost,
+  measured: the engine object's text +616 bytes, data +8 (zig `ReleaseSafe`, x86_64); a linked
+  app +576 bytes of text (TodoMVC template, 28,434,869 -> 28,435,445). Time: no difference
+  above noise (300 todos, 400 toggles and 200 key presses on the plain platform: 2.27-2.44 s
+  without, 2.23-2.36 s with, three runs each). An op list from `Template.lower` has "" (all)
+  in every `b`, so an L3 app calls exactly the holes it called before. A flavor would mean a
+  second `libhost.a` (200 MB, a host build) for 600 bytes, so there is none: the web keeps two
+  hosts because 1,458 bytes count in a wasm download; here they do not.
+- **The `ops` flavor.** `scripts/desktop.sh` makes `platforms/desktop/ops.roc` from
+  `main.roc` (gitignored; made again when it differs): the platform requires `ops` next to
+  `view` and lowers `ops(ctx_for)` in place of `Template.lower_checked(view, ctx_for)`. The
+  render law (`View.render(view)`) and the debug check stay, so the one flavor is the web's
+  `ops` (check) and `release-ops` at once (the desktop's check is a run-time flag).
+  `build_app` (and `scripts/desktop.sh build APP.roc`, new) builds an app whose header exposes
+  `ops` with `--replace-dep ./platforms/desktop/main.roc ./platforms/desktop/ops.roc`, and an
+  app in a directory with `.shp` files with shpc (`$SHPC`, else `zig-out/bin/shpc`, else
+  built from `zig/shpc` into `.tmp/desktop/shpc`); `SHP_FLAVOR=view` builds the plain platform
+  (binary `NAME-view`). `scripts/roc-build-app.sh` is not used or changed.
+- **The debug check.** The shared engine already verifies an update that skipped a hole by
+  its sets and reports a stale cell as `read set: ...`; the desktop runs it with
+  `--shp-check` (every harness script). **Changed:** a broken promise the check reports now
+  fails a harness script (`FAIL check: ...`; it was printed as `  check: ...` and the exit
+  status ignored it). No committed expected output had such a line.
+- **Example and test.** `examples/desktop/todomvc_shp/` (`app.roc` and a copy of
+  `examples/todomvc_shp/TodoMvc.shp`); `scripts/desktop.sh sets` (in `test`) runs
+  `tests/desktop/sets/todomvc.txt` (3 todos at the start; add, toggle, the three filters,
+  edit by double click and typing, clear completed, toggle all twice, remove) on both flavors
+  under the check with `SHP_UI_TRACE` (new: the canonical DOM and the hole calls after each
+  line). The DOM is the same after each of the 32 lines; **hole and keys calls: 743 without
+  the sets, 540 with (-27%)**; the web measured 229 -> 172 (-25%) on its 12 TodoMVC steps.
+  Most of the gain is typing (56 -> 84 calls for four letters in the new todo field without,
+  320 -> 240 for ten in an edit field) and the filters (27 -> 6). `expect delta NAME calls MIN
+  MAX` reads the same counter (`shp_engine_stats` has 7 fields now: hole calls since the start,
+  and whether the engine reads sets).
+- **Mutant.** `tests/desktop/sets/mutant.roc` maps the generated op list so that every hole,
+  show flag and switch key (branches too) claims to read only field 0 (`todos`); built next to
+  a copy of the template, it fails the same script with `broken promise: read set: after the
+  "input" handler, whose write set the template states, a hole changed from "" to "m"`.
+- **Op 7 with `n` 1 (a label scope, WRITES 3.1).** The shared engine ignores `n` of op 7:
+  `compile.zig` makes every op 7 a `SLOT_KEYED` slot (an anchor and a `.keyed` block whose key
+  is `a`), so a label scope is a `focus_keyed` scope today, and a write in scope `settings`
+  skips its sibling scope `settings.theme`. `tests/desktop/sets/labels.roc` (op list by hand:
+  a button in `settings`, a hole in `settings.theme`) shows it: the hole stays at "0" and the
+  check reports `focus_keyed: a write in scope "settings" skipped scope "settings.theme"`.
+  `scripts/desktop.sh sets` reports this probe and does not fail on it; it passes once
+  `compile.zig` treats op 7 with `n` other than 0 as a plain scope (W1; a shared file).
+- **Dev mode level 1** (`host/src/dev.rs`). Off unless `SHP_DEV_STATE` is set. Interface
+  (agreed with the shpc session, built as below):
+
+  | Part | As built |
+  |---|---|
+  | Start | `main` calls `dev::init()` before the window (or the headless harness) starts: it reads `$SHP_DEV_STATE` and installs the SIGTERM handler (`--shp-run`, `--script` and `--shp-script` keep SIGTERM's default). A missing or unreadable file is a fresh start. stderr: `[host] dev: state FILE (N windows), errors from DIR/dev-error` |
+  | State file | Plain text, one record per line, `key value...`; unknown keys, comments (`#`) and bad records are skipped. Written: `window KEY X Y W H [maximized]`: KEY the `id` of the window's `shp-window` element (else `main` for the main window, `window<K>` for another); X, Y the outer position in logical px, or `-` where the OS gives none (Wayland); W, H the content size in logical px. Written atomically (a `.tmp` file renamed over it) |
+  | Restore | When a window opens: its size (and position, maximized) from the record of its key; the element's attributes still apply when they change later. Headless: the document's size |
+  | SIGTERM | The handler sets a flag and pokes the host's wakeup (an eventfd, async-signal-safe); the `shp-dev` thread wakes the winit loop; the turn writes the state and exits 0 through the normal shutdown (tasks end, the engine frees everything). No Roc runs on the signal. stderr: `[host] dev: wrote FILE (N windows)` |
+  | Errors | `DIR/dev-error`, where DIR is the directory of `$SHP_DEV_STATE`. The thread polls its stamp (mtime, inode, length) every 200 ms. Text (trailing whitespace dropped) is shown over every window, also ones opened later; empty, blank or missing removes the overlay. stderr: `[host] dev: error overlay shown (N lines)` / `removed` |
+  | Windows | No SIGTERM there (shpc ends the process); the overlay works |
+
+  The **overlay** is an element the host inserts after `<body>` in each window's document
+  (`<div id="shp-dev-error" role="alert">` with a title line and a `<pre>`, inline style,
+  `position: fixed` over the whole window, opaque). The engine writes only under `<body>`
+  and the render law and `canon` read `<body>`, so the app's DOM and its ops do not see it;
+  it is in the AccessKit tree (a screen reader reads the error). It takes the pointer: the
+  last good build stays running under it but cannot be clicked until the error is fixed.
+- **Dev mode tests** (`scripts/desktop.sh dev`, in `test`; `tests/desktop/dev/`): the state
+  round trip on the windows example (`state-save.txt` resizes both windows and writes the file
+  with the harness line `dev save`; `state-load.txt` finds them at 500x400 and 350x260, and
+  fails without the file); SIGTERM during a `wait 60000` (exit 0 in under a second, the file
+  written through the normal shutdown); the overlay (`dev error "..."` writes the file as a
+  failed build does: shown in both windows, the law holds, a second error replaces it, `""`
+  removes it, the app takes typing again). Unit tests: `dev::tests` (format and parse),
+  `blitzview::tests::dev_overlay` (every window, one opened later, the canon unchanged).
+  `tests/desktop/dev/run.sh` imitates `shpc dev`'s loop (build; a failed build writes the report
+  without colours to `dev-error` and the old app keeps running; a good build empties it,
+  SIGTERM, 5 s, SIGKILL, starts a copy of the new executable with `SHP_DEV_STATE`; polls the
+  app directory every 0.5 s; limits on builds and seconds). `--selftest` runs it on a copy of
+  the windows example: a syntax error is shown in the running app, the fix restarts it with
+  exit 0 and the windows at their sizes. Headless in `test`; `--window` in real windows is the
+  new CI step `desktop-dev-window` (`scripts/desktop.sh dev --window`): a state file asks for
+  520x380 and 330x210, the OS windows open at those sizes and the next build gets them back
+  (Wayland: positions `-`; X11, checked once by hand with `WAYLAND_DISPLAY` unset: the
+  positions are written and restored).
+- **Deviations.** (1) Sets always on, not a flavor (above). (2) The `ops` flavor is made by
+  `scripts/desktop.sh`, as the brief asked, not by `roc-build-app.sh`; the release SDK
+  (`scripts/package-desktop.sh`) does not ship `ops.roc` yet, so an SDK user builds template
+  apps with `view`. (3) A broken promise fails a harness script now. (4) The overlay is an
+  element in each document, not a layer drawn by the host: it needs no text layout of our
+  own and is in the accessibility tree; it blocks the pointer. (5) The state is written on
+  SIGTERM only, not when the user closes the app. (6) No scroll or focus keys yet (optional
+  in the interface). (7) The headless harness has no window positions, so its records have
+  `-`. (8) The test loop polls with GNU `ls --time-style` (Linux).
+
 ## 13. Risks
 
 | Risk | Mitigation |

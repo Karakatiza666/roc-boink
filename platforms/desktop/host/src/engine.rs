@@ -25,7 +25,7 @@ unsafe extern "C" {
     fn shp_engine_live(handle: u32) -> bool;
     fn shp_engine_epoch() -> u32;
     fn shp_engine_live_blocks() -> u32;
-    fn shp_engine_stats(out: *mut [u64; 5]);
+    fn shp_engine_stats(out: *mut [u64; 7]);
     fn shp_engine_act(block: *mut u32, sub: *mut u32, index: *mut u32, ev_len: *mut usize) -> *const u8;
     fn shp_engine_anchor(block: u32) -> u32;
     fn shp_engine_first_node(block: u32) -> u32;
@@ -285,7 +285,8 @@ pub fn live_blocks() -> u32 {
     unsafe { shp_engine_live_blocks() }
 }
 
-/// The engine's switch template cache and heap (E8): what `shp_engine_stats` reports.
+/// The engine's switch template cache, heap and hole calls (E8, the sets): what
+/// `shp_engine_stats` reports.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
     /// Templates in use (the root's and the switch branches').
@@ -298,12 +299,16 @@ pub struct Stats {
     pub unused: u64,
     /// Bytes the engine holds.
     pub heap: u64,
+    /// Hole and keys calls since the start, the mount included (not the debug check's).
+    pub calls: u64,
+    /// The engine reads the read and write sets of a template (`SHP_ENGINE_SETS`, build.rs).
+    pub sets: bool,
 }
 
 pub fn stats() -> Stats {
-    let mut o = [0u64; 5];
+    let mut o = [0u64; 7];
     unsafe { shp_engine_stats(&mut o) };
-    Stats { tmpls: o[0], compiles: o[1], probes: o[2], unused: o[3], heap: o[4] }
+    Stats { tmpls: o[0], compiles: o[1], probes: o[2], unused: o[3], heap: o[4], calls: o[5], sets: o[6] != 0 }
 }
 
 /// Bumped by every refresh (`when!` wakeups, R10).

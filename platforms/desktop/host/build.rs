@@ -7,6 +7,9 @@
 //!   Rust's `compiler_builtins` or the Roc app's builtins (`scripts/desktop.sh crt`).
 //! - `SHP_ZIG`: another Zig binary (default: `<repo>/tools/zig/zig`).
 //! - `SHP_ZIG_MODE`: the engine's optimize mode (default `ReleaseSafe`, 2.6).
+//! - `SHP_ENGINE_SETS`: `0` builds the engine without the read and write sets of a
+//!   template (docs/SHPC_DESIGN.md 5.11; on by default, docs/gpu/blitz-design.md 12,
+//!   "Sets and dev mode"). Written into the engine's options module (`engine_options`).
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
@@ -38,15 +41,22 @@ fn main() {
     // compiler-rt check, `scripts/desktop.sh cross`). macOS has compiler-rt in libSystem
     // and stack probes in `___chkstk_darwin`, so the engine goes without Zig's there.
     let crt = if target.contains("macos") { "-fno-compiler-rt" } else { "-fcompiler-rt" };
+    let sets = env::var("SHP_ENGINE_SETS").map_or(true, |v| v != "0");
+    let options = out.join("engine_options.zig");
+    let text = format!("//! Written by host/build.rs.\npub const sets = {sets};\n");
+    if std::fs::read_to_string(&options).ok().as_deref() != Some(text.as_str()) {
+        std::fs::write(&options, text).expect("engine_options.zig");
+    }
     let status = Command::new(&zig)
         .args(["build-lib", "-static", "-fPIC", crt, "-fno-ubsan-rt", "-lc"])
         .arg(format!("-O{mode}"))
         .args(["-target", &target])
         .args(["--name", "shp_engine"])
         .arg(format!("-femit-bin={}", out.join("libshp_engine.a").display()))
-        .args(["--dep", "shp_engine"])
+        .args(["--dep", "shp_engine", "--dep", "engine_options"])
         .arg(format!("-Mroot={}", adapter.display()))
         .arg(format!("-Mshp_engine={}", engine.display()))
+        .arg(format!("-Mengine_options={}", options.display()))
         .env("ZIG_LOCAL_CACHE_DIR", out.join("zig-cache"))
         .env("ZIG_GLOBAL_CACHE_DIR", out.join("zig-global-cache"))
         .status()
@@ -59,5 +69,6 @@ fn main() {
     }
     println!("cargo:rerun-if-env-changed=SHP_ZIG");
     println!("cargo:rerun-if-env-changed=SHP_ZIG_MODE");
+    println!("cargo:rerun-if-env-changed=SHP_ENGINE_SETS");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
 }

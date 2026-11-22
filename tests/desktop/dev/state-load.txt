@@ -1,0 +1,8 @@
+args "prefs"
+# Dev mode, the second run of the state round trip: the state file of state-save.txt is
+# read at the start, and the windows come back at the sizes they had (without it: 480x640
+# and the 300x200 of the element).
+expect windows 2
+expect winsize #main_window 500 400
+expect winsize #prefs 350 260
+expect law

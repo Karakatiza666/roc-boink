@@ -31,6 +31,10 @@
 //! app --shp-run [ARGS...]              the real host with no window until idle or
 //!                                      `exit!` (run; CLI and tool-mode apps)
 //! ```
+//!
+//! `SHP_DEV_STATE=FILE` (set by `shpc dev`): dev mode level 1 (`dev`): the windows come
+//! back at the places FILE keeps, SIGTERM writes FILE and exits 0, and the text of
+//! `dev-error` next to FILE is shown over every window.
 
 #![allow(clippy::missing_safety_doc)]
 
@@ -47,6 +51,7 @@ pub mod roc_platform_abi;
 pub mod a11y;
 pub mod blitzview;
 pub mod completion;
+pub mod dev;
 pub mod engine;
 pub mod fonts;
 pub mod goldens;
@@ -100,6 +105,9 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
             return 2;
         };
         let check = args.iter().any(|a| a == "--shp-check");
+        // Dev mode (`SHP_DEV_STATE`, dev.rs): the harness and the window only; the other
+        // modes keep SIGTERM's default.
+        dev::init();
         return uiscript::run(path, check);
     }
     // The headless real runner (M4): `--shp-run` anywhere, or `--run` first (DVUI's
@@ -112,6 +120,7 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
     if args.iter().any(|a| a == "--shp-script" || a == "--shp-headless") {
         return headless::run(args.into_iter().filter(|a| a != "--shp-headless").collect());
     }
+    dev::init();
     // The window: the host's options, the rest are the app's flags.
     let mut opts = window::Options::default();
     let mut check = false;

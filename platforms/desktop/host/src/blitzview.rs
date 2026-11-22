@@ -53,6 +53,12 @@ pub fn is_void(tag: &str) -> bool {
     VOID.contains(&tag)
 }
 
+/// The `id` of dev mode's error overlay (`BlitzView::set_overlay`).
+pub const OVERLAY_ID: &str = "shp-dev-error";
+const OVERLAY_CSS: &str = "position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 2147483647; margin: 0; padding: 16px; overflow: auto; background: #18181b; color: #fafafa; font-family: monospace; font-size: 13px; line-height: 1.4; text-align: left;";
+const OVERLAY_TITLE_CSS: &str = "color: #f87171; font-weight: bold; margin: 0 0 12px 0;";
+const OVERLAY_TEXT_CSS: &str = "margin: 0; white-space: pre-wrap; font-family: monospace;";
+
 /// The host's additions to Blitz's user-agent sheet.
 const HOST_UA_CSS: &str = "shp-window { display: block; }\n";
 
@@ -98,6 +104,8 @@ pub struct BlitzView {
     pub window_size: Option<(f64, f64)>,
     /// Ops were applied since the last `take_dirty`.
     dirty: bool,
+    /// The dev mode's error overlay (`set_overlay`): an element after `<body>`.
+    overlay: Option<NodeId>,
 }
 
 /// Every window's document and the handle table they share.
@@ -118,6 +126,8 @@ pub struct Blitz {
     /// The main window had an element, and lost it (the app ends in a window).
     pub main_gone: bool,
     warned_static: bool,
+    /// Dev mode's error overlay text, shown in every window (also the ones opened later).
+    overlay: Option<String>,
 }
 
 fn attr_name(name: &str) -> QualName {
@@ -168,7 +178,47 @@ impl BlitzView {
             attrs: WinAttrs { resizable: true, ..Default::default() },
             window_size: None,
             dirty: true,
+            overlay: None,
         }
+    }
+
+    /// Show `text` over the window (dev mode's build error, `dev.rs`), or remove the
+    /// overlay (None). The element goes after `<body>`, as the last child of `<html>`:
+    /// the engine's ops write only under `<body>` and the render law reads `<body>`
+    /// only, so the app's DOM does not change. Inline style (the app's CSS may style
+    /// `div`); `position: fixed` over the viewport.
+    pub fn set_overlay(&mut self, text: Option<&str>) {
+        let body = self.body;
+        let old = self.overlay.take();
+        let mut m = self.doc.mutate();
+        if let Some(n) = old {
+            if m.doc.get_node(n).is_some() {
+                m.remove_and_drop_node_with(n, &mut |_| {});
+            }
+        }
+        if let Some(t) = text {
+            let attr = |k: &str, v: &str| blitz_dom::Attribute { name: attr_name(k), value: v.to_string() };
+            let pre = m.create_element(QualName::new(None, ns!(html), LocalName::from("pre")), vec![attr("style", OVERLAY_TEXT_CSS)]);
+            let txt = m.create_text_node(t);
+            m.append_children(pre, &[txt]);
+            let title = m.create_element(QualName::new(None, ns!(html), LocalName::from("div")), vec![attr("style", OVERLAY_TITLE_CSS)]);
+            let tt = m.create_text_node("Build failed: the app runs its last good build");
+            m.append_children(title, &[tt]);
+            let div = m.create_element(
+                QualName::new(None, ns!(html), LocalName::from("div")),
+                vec![attr("id", OVERLAY_ID), attr("role", "alert"), attr("style", OVERLAY_CSS)],
+            );
+            m.append_children(div, &[title, pre]);
+            m.insert_nodes_after(body, &[div]);
+            self.overlay = Some(div);
+        }
+        drop(m);
+        self.dirty = true;
+    }
+
+    /// The overlay's text (None: no overlay).
+    pub fn overlay_text(&self) -> Option<String> {
+        self.overlay.map(|n| self.text_content(n))
     }
 
     pub fn base(&self) -> &BaseDocument {
@@ -271,6 +321,15 @@ impl Blitz {
             changed: Vec::new(),
             main_gone: false,
             warned_static: false,
+            overlay: None,
+        }
+    }
+
+    /// Show dev mode's error over every window, or remove it (None; `BlitzView::set_overlay`).
+    pub fn set_overlay(&mut self, text: Option<&str>) {
+        self.overlay = text.map(String::from);
+        for w in self.wins.iter_mut().flatten() {
+            w.set_overlay(text);
         }
     }
 
@@ -595,6 +654,9 @@ impl Blitz {
                 m.remove_and_drop_node_with(*c, &mut |_| {});
             }
         }
+        if let Some(t) = &self.overlay {
+            view.set_overlay(Some(t));
+        }
         self.wins.push(Some(view));
         self.win_of_el.insert((d, el), k);
         self.opened.push(k);
@@ -862,5 +924,37 @@ mod tests {
         assert!(!v.main_gone);
         v.apply_all(&[Op::Remove { first: 0, last: 0 }]);
         assert!(v.main_gone);
+    }
+
+    /// Dev mode's error overlay (dev.rs): in every window, also one opened while it shows;
+    /// outside `<body>`, so the canon (the render law) and the app's ops do not see it;
+    /// gone again with None.
+    #[test]
+    fn dev_overlay() {
+        let mut v = view();
+        v.apply_all(&[
+            Op::Template { id: 0, html: "<shp-window title=\"Main\"><p>m</p></shp-window><!---->".into(), refs: vec![vec![0], vec![1]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+        ]);
+        let canon = v.canon();
+        v.set_overlay(Some("App.roc:3:1: type mismatch"));
+        assert_eq!(v.canon(), canon);
+        assert_eq!(v.main().query_all("#shp-dev-error").unwrap().len(), 1);
+        assert!(v.main().overlay_text().unwrap().ends_with("App.roc:3:1: type mismatch"));
+        // A window opened while the error shows gets it too; ops still land in <body>.
+        v.apply_all(&[
+            Op::Template { id: 1, html: "<shp-window title=\"Two\"><!----></shp-window>".into(), refs: vec![vec![0], vec![0, 0]] },
+            Op::Clone { tmpl: 1, base: 2, before: 1 },
+            Op::Text { h: 1, value: "x".into() },
+        ]);
+        assert_eq!(v.open(), vec![0, 1]);
+        assert_eq!(v.win(1).unwrap().query_all("#shp-dev-error").unwrap().len(), 1);
+        v.set_overlay(Some("second"));
+        assert_eq!(v.main().query_all("#shp-dev-error").unwrap().len(), 1);
+        assert!(v.win(1).unwrap().overlay_text().unwrap().ends_with("second"));
+        v.set_overlay(None);
+        assert_eq!(v.main().query_all("#shp-dev-error").unwrap().len(), 0);
+        assert_eq!(v.win(1).unwrap().query_all("#shp-dev-error").unwrap().len(), 0);
+        assert!(v.canon().starts_with("<shp-window title=\"Main\">"));
     }
 }

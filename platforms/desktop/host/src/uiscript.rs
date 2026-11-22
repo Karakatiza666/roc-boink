@@ -65,8 +65,13 @@
 //! exit-heap MAX              at exit, after the engine's deinit, at most MAX bytes of its
 //!                            heap may be left (perf pass, E8); default 0, so every script
 //!                            checks that the engine frees all it allocated
-//! expect delta NAME FIELD MIN MAX   FIELD (tmpls, compiles, probes, unused, heap, roc) grew
-//!                            by MIN to MAX since `mark NAME` (values on stderr, `[stats]`)
+//! expect delta NAME FIELD MIN MAX   FIELD (tmpls, compiles, probes, unused, heap, calls:
+//!                            hole and keys calls, roc) grew by MIN to MAX since `mark NAME`
+//!                            (values on stderr, `[stats]`)
+//! dev save | dev error "t"  dev mode (`SHP_DEV_STATE` set, dev.rs): write the state file
+//!                            as SIGTERM does; write the error file as a failed build does
+//!                            ("" empties it). A SIGTERM ends the script after the step
+//!                            running then (a `wait` stops at once), with the state written
 //! expect windows N           N windows are open (M6)
 //! expect title SEL "t"       the title of the window SEL shows (M6)
 //! expect winsize SEL W H     the size of the window SEL shows (logical px) (M6)
@@ -79,7 +84,8 @@
 //!
 //! SEL is a CSS selector (Blitz's `query_selector_all`). Output: `> LINE` per step, an
 //! indented line per event the engine got (`event "data" (K ops)`), `FAIL ...` lines, and
-//! the exit line. The render law (Blitz DOM and text DOM against `View.render`) is
+//! the exit line. `SHP_UI_TRACE=FILE` writes the canonical DOM and the hole calls after
+//! each step to FILE (the sets test). The render law (Blitz DOM and text DOM against `View.render`) is
 //! checked after every step. Steps are limited (`MAX_STEPS`, `MAX_SECONDS`). Exit status
 //! 1 when anything failed. `SHP_BLESS=1` writes the rect and pixel goldens instead of
 //! comparing them.
@@ -239,8 +245,10 @@ impl Run {
         if let Some(m) = tasks::take_failure() {
             self.fail(&format!("tasks: {m}"));
         }
+        // A broken promise the debug check found (a stale cell: a wrong read set, quiet
+        // or shape hint, focus_keyed key, gate) fails the script.
         for line in engine::check_report() {
-            self.say(&format!("  check: {line}"));
+            self.fail(&format!("check: {line}"));
         }
         if let Some((got, want)) = view::law() {
             self.fail(&format!("render law: the DOM is {got:?}, the static render is {want:?}"));
@@ -337,6 +345,8 @@ impl Run {
             }
         }
         for k in opened {
+            // Dev mode: the size the window had in the last build (dev.rs).
+            crate::dev::restore_doc(k);
             let Some(v) = all.win(k) else { continue };
             let (w, h) = v.logical_size();
             let t = v.attrs.title.clone().unwrap_or_default();
@@ -422,6 +432,13 @@ impl Run {
     /// One turn of the real loop: due timers, tasks, ops. False once `until` has passed
     /// (after the turn); else it waited for the next timer or task wake, at most 50 ms.
     fn pump(&mut self, until: Instant) -> bool {
+        // Dev mode (dev.rs): a new build error, and SIGTERM, which ends the script.
+        if crate::dev::apply_error() {
+            self.say("  dev: the error overlay changed");
+        }
+        if crate::dev::term_pending() {
+            return false;
+        }
         let now = Instant::now();
         let due = ui::due_timers(now);
         ui::run(0, due, &mut self.log);
@@ -659,6 +676,27 @@ impl Run {
                     self.say(&format!("  repeated {k} times"));
                 }
             }
+            // Dev mode (dev.rs; `SHP_DEV_STATE` set): `dev save` writes the state file as
+            // SIGTERM would; `dev error "text"` writes the error file as a failed build
+            // does (`""` empties it, as the next good build), then the overlay follows
+            // within the watch thread's next look (`until` waits for it).
+            ("dev", 2) if w[1] == "save" => {
+                if !crate::dev::on() {
+                    return self.fail("dev save: SHP_DEV_STATE is not set");
+                }
+                if let Err(e) = crate::dev::save(&crate::dev::docs_geos()) {
+                    self.fail(&format!("dev save: {e}"));
+                }
+            }
+            ("dev", 3) if w[1] == "error" => {
+                let Some(p) = crate::dev::error_path() else { return self.fail("dev error: SHP_DEV_STATE is not set") };
+                if let Some(dir) = p.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                if let Err(e) = std::fs::write(&p, &w[2]) {
+                    self.fail(&format!("dev error: {e}"));
+                }
+            }
             ("exit-heap", 2) => match w[1].parse::<u64>() {
                 Ok(m) => self.exit_heap = Some(m),
                 Err(_) => self.fail("usage: exit-heap MAX"),
@@ -718,8 +756,9 @@ impl Run {
                     "probes" => s.probes as i64 - m.probes as i64,
                     "unused" => s.unused as i64 - m.unused as i64,
                     "heap" => s.heap as i64 - m.heap as i64,
+                    "calls" => s.calls as i64 - m.calls as i64,
                     "roc" => (roc::live() - roc0) as i64,
-                    f => return Err(format!("expect delta: no counter {f} (tmpls, compiles, probes, unused, heap, roc)")),
+                    f => return Err(format!("expect delta: no counter {f} (tmpls, compiles, probes, unused, heap, calls, roc)")),
                 };
                 eprintln!("[stats] delta {} {}: {got} (now {s:?}, live Roc allocations {})", w[1], w[2], roc::live());
                 if got < lo || got > hi {
@@ -1003,6 +1042,20 @@ pub fn run(path: &str, check: bool) -> i32 {
     let mut r = Run { exit_heap: Some(0), marks: HashMap::new(), failures: 0, out: String::new(), log: Vec::new(), dir, bless, main_gone: false };
     r.say("> start");
     r.settle();
+    // Dev mode (dev.rs): the main window's size from the state file (after the first
+    // ops, which name the main window's element), the watch thread.
+    if crate::dev::restore_doc(0) {
+        r.say(&format!("  dev: main window restored at {}x{}", b().logical_size().0, b().logical_size().1));
+    }
+    crate::dev::watch(std::sync::Arc::new(|| {}));
+    // `SHP_UI_TRACE=FILE` (the sets test, tests/desktop/sets): after the start and after
+    // each step, the canonical DOM and the hole and keys calls of the step.
+    let mut trace = std::env::var_os("SHP_UI_TRACE").and_then(|p| std::fs::File::create(p).ok());
+    let mut calls0 = engine::stats().calls;
+    if let Some(f) = trace.as_mut() {
+        view::flush();
+        let _ = writeln!(f, "> start\ndom {}\ncalls {calls0}", ui::all().canon());
+    }
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
     let mut n = 0;
     for line in src.lines() {
@@ -1020,9 +1073,25 @@ pub fn run(path: &str, check: bool) -> i32 {
         }
         r.say(&format!("> {}", line.trim()));
         r.step(&t);
+        if let Some(f) = trace.as_mut() {
+            view::flush();
+            let calls = engine::stats().calls;
+            let _ = writeln!(f, "> {}\ndom {}\ncalls {}", line.trim(), ui::all().canon(), calls - calls0);
+            calls0 = calls;
+        }
         let _ = stdout.write_all(std::mem::take(&mut r.out).as_bytes());
         let _ = stdout.flush();
+        // Dev mode: SIGTERM writes the state and ends the script; the shutdown below runs
+        // as at the end of the script (exit 0 unless a step failed).
+        if crate::dev::take_term() {
+            match crate::dev::save(&crate::dev::docs_geos()) {
+                Ok(()) => r.say("> SIGTERM: dev state written"),
+                Err(e) => r.fail(&format!("SIGTERM: cannot write the dev state: {e}")),
+            }
+            break;
+        }
     }
+    crate::dev::stop();
     let mut failures = r.failures;
     if !tasks::shutdown() {
         r.say("FAIL tasks left at exit");
