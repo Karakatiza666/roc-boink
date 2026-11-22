@@ -15,9 +15,12 @@
 # profile, from a tree with the shpc session's uncommitted W1 edits to hostlib/engine.
 
 # examples/desktop/todos.roc (L3): the add of a third todo, a toggle, a remove.
+# The remove was 5 calls: W4a (079c8d8, drop self) asks the keys hole for one key at the
+# writer's index, and the range goes as two env entries, a new Roc list (`envArg` rebuilds
+# ENV_LIST): one more call on a short list, where the full keys list it saves is small.
 m3/todos.add 6 456
 m3/todos.toggle 6 568
-m3/todos.remove 5 416
+m3/todos.remove 6 416
 
 # examples/biglist/desktop.roc, 100,000 rows in `each_window`: a scroll by 5 rows, then by
 # 1. Was 12 calls / 6,401,156 bytes and 10 / 6,401,148: the app's `status` hole copied the

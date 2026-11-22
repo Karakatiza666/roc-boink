@@ -45,8 +45,8 @@
   MOVE #18..#18 before=#14
 > expect text ul "breadxeggsxmilkx"
 > click 'li[data-id=i1] .remove'
-  ATTR #1 style="color: black"
   REMOVE #14..#14
+  ATTR #1 style="color: black"
 > expect count li 2
 > expect text ul "breadxmilkx"
 > event 'li[data-id=i0] input' change "true"
