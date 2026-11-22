@@ -22,6 +22,8 @@ This is the one queue of next work for the shared engine, `Lift`, `Html`, shpc a
 | 4 | D1 to D4: dev mode (`shpc dev`): reload after a build for L3 and templates on every host, markup without a build for templates, then the probe for a kept model | shpc doc 12.1 | Its rows there | W1 (the label table is spec data). D1 alone needs nothing and may come earlier |
 | 5 | L1 to L3: the grammar and the language server (`shpc lsp`) | shpc doc 12.2 | Its rows there | W3 (`shpc explain` as data) for hover; L1 and L2 need nothing |
 
+The desktop items that are not steps of this queue (browser-equal hit testing, disabled clicks, accessibility gaps, `accent-color`, large documents, Wayland window creation, the deferred macOS and Windows runs) are the desktop work queue Q1 to Q7 in `docs/gpu/blitz-design.md` 12; the desktop session works them in parallel, and does the desktop part of a step here first when that step lands.
+
 Item 2 is before W1 and not after W6, because it is a gate of W1 to W6. Items 4 and 5 are important features and not optional follow-ups; section 12 says what the W steps must keep for them.
 
 ## 1. The finding
