@@ -56,6 +56,12 @@ main! = |_args| {
 	_ = Browser.eval!(page, "document.querySelector('tbody > tr:nth-of-type(4) a.remove').click()")?
 	expect_eq!(page, rows, "999", Remove)?
 	expect_eq!(page, id_of(4), "5", RemoveGap)?
+	# A drop self (docs/SHPADOINKLE_WRITES.md W4): one key read, at the row's index, not the
+	# keys of the 999 rows; one DOM op. The calls: that read and the selected key hole.
+	expect_eq!(page, "app.stats.keys", "1", RemoveKeys)?
+	expect_eq!(page, "app.stats.ops", "1", RemoveOps)?
+	remove_calls = Env.var_str!("JSBENCH_REMOVE_CALLS") ?? "2"
+	expect_eq!(page, "app.stats.calls", remove_calls, RemoveCalls)?
 
 	# Replace: new ids, no selection.
 	page.find("#run").click!()?

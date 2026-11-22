@@ -40,7 +40,7 @@ But shp_flag needs the first argument to be:
 <li>{job.id + "x"}<input type="checkbox" bind:checked={job.title} /></li>
                                                        ^
 
-shpc wrote the code below for this `bind:checked (change), item` (.shpc/app/Jobs.roc:76:48):
+shpc wrote the code below for this `bind:checked (change), item` (.shpc/app/Jobs.roc:85:48):
 
 The type of the field title is incompatible.
 

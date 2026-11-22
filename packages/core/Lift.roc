@@ -90,6 +90,7 @@ Lift :: [].{
 				},
 			),
 			select: Err(Pass),
+			drop_self: Bool.False,
 		}
 		Gate(|old, new, _, _, map| diff_wide(lens.read(old) == lens.read(new), lens.read(old), lens.read(new), map), Each(|s, _, _| lens.read(s).map(key), up_all(lift(item, z))))
 	}
@@ -112,14 +113,14 @@ Lift :: [].{
 	## takes its item out of the list while it runs, so the item's writes are in
 	## place. For a list that the lens computes (a filter), use `each_computed`.
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
-	each = |lens, key, item| each_of(lens, key, item, item_take(lens), item_put(lens))
+	each = |lens, key, item| each_of(lens, key, item, item_take(lens), item_put(lens), Bool.True)
 
 	## `each` over a list that `lens` computes, such as the visible items of a
 	## filtered list. Every item write keeps the list's length and order, so any
 	## lawful lens round-trips (Lens laws). An effectful (`Ctx`) item handler
 	## reads its item in place: its write copies the parts of the item it writes.
 	each_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
-	each_computed = |lens, key, item| each_of(lens, key, item, item_read(lens), item_write(lens))
+	each_computed = |lens, key, item| each_of(lens, key, item, item_read(lens), item_write(lens), Bool.False)
 
 	## `each` with an equality gate. After a full write (a plain handler, a
 	## reply, a task write) an unchanged list costs one `==` and no keys call,
@@ -178,8 +179,9 @@ Lift :: [].{
 					sel.modify(s, |_| k)
 				},
 			),
+			drop_self: Bool.True,
 		}
-		EachBy(0, |s, _, _| lens.read(s).map(key), |s, _, _| sel.read(s), lift(item, z))
+		EachBy(0, |s, env, d| range_of(lens.read(s), env, d).map(key), |s, _, _| sel.read(s), lift(item, z))
 	}
 
 	## The part of a component with shared state (`Lens.Shared`): `local` and `shared`.
@@ -202,7 +204,7 @@ Lift :: [].{
 	## any kind (also quiet and shape writes, and item writes), all items
 	## refresh. Other writes keep the rules of `each`.
 	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
-	each_with = |lens, key, sh, item| EachBy(1, |s, _, _| lens.read(s).map(key), |s, _, _| Str.inspect(sh.read(s)), lift(item, with_zoom(lens, sh)))
+	each_with = |lens, key, sh, item| EachBy(1, |s, env, d| range_of(lens.read(s), env, d).map(key), |s, _, _| Str.inspect(sh.read(s)), lift(item, with_zoom(lens, sh)))
 
 	## `each_with` with an equality gate instead of the `Str.inspect`
 	## fingerprint: after any full write, an unchanged list and shared state
@@ -241,7 +243,7 @@ Lift :: [].{
 				Err(_) => crash "focus_try read an Err"
 			}
 		over = |s, _, _, f| lens.modify(s, |t| t.map_ok(f))
-		z = { get, over, take!: shared_take(get), put: over_put(over), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass) }
+		z = { get, over, take!: shared_take(get), put: over_put(over), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass), drop_self: Bool.False }
 		Show(View.flag_fn(|s| lens.read(s).is_ok()), lift(child, z))
 	}
 
@@ -309,6 +311,7 @@ Lift :: [].{
 				},
 			),
 			select: Err(Pass),
+			drop_self: Bool.False,
 		}
 		# The row that holds the focus: focusin pins it, focusout unpins it. Both
 		# change no row that stays in the window (mode 4).
@@ -513,12 +516,12 @@ lens_zoom : Lens(s, a) -> Zoom(s, a)
 lens_zoom = |lens| {
 	get = |s, _, _| lens.read(s)
 	over = |s, _, _, f| lens.modify(s, f)
-	{ get, over, take!: shared_take(get), put: over_put(over), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass) }
+	{ get, over, take!: shared_take(get), put: over_put(over), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass), drop_self: Bool.False }
 }
 
 # The zoom of an `each` item, with the take and put of its effectful handlers.
-each_of : Lens(s, List(a)), (a -> Str), View(a), (s, List(U64), U64, (s, a => s) => s), (s, List(U64), U64, a -> s) -> View(s)
-each_of = |lens, key, item, take!, put| {
+each_of : Lens(s, List(a)), (a -> Str), View(a), (s, List(U64), U64, (s, a => s) => s), (s, List(U64), U64, a -> s), Bool -> View(s)
+each_of = |lens, key, item, take!, put, stored| {
 	z = {
 		get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
 		over: |s, env, d, f| lens.modify(s, |xs| update_at(xs, item_at(env, d), f)),
@@ -528,9 +531,20 @@ each_of = |lens, key, item, take!, put| {
 		list: Ok(|s, env, d, f| lens.modify(s, |xs| f(item_at(env, d), xs))),
 		drop: Ok(|s, env, d, p| lens.modify(s, |xs| drop_if(xs, item_at(env, d), p))),
 		select: Err(Pass),
+		drop_self: stored,
 	}
-	Each(|s, _, _| lens.read(s).map(key), lift(item, z))
+	Each(|s, env, d| range_of(lens.read(s), env, d).map(key), lift(item, z))
 }
+
+# The items of a keys call: all of them, or the range the host asks for, as a
+# start and a count after the env entries of the each (docs/SHPADOINKLE_WRITES.md
+# 3.3): after a drop-self handler, the key at the writer's index.
+range_of : List(a), List(U64), U64 -> List(a)
+range_of = |xs, env, d|
+	match (env.get(d), env.get(d + 1)) {
+		(Ok(start), Ok(len)) => xs.sublist({ start, len })
+		_ => xs
+	}
 
 # The zoom of an `each_with` item: its item (`local`) and the shared state.
 with_zoom : Lens(s, List(a)), Lens(s, b) -> Zoom(s, Lens.Shared(a, b))
@@ -557,6 +571,7 @@ with_zoom = |lens, sh| {
 			},
 		),
 		select: Err(Pass),
+		drop_self: Bool.True,
 	}
 }
 
@@ -780,7 +795,7 @@ lift_attr = |attr, z|
 		On(e, m, With(k)) => On(e, m, With(lift_act_with(k, z)))
 		RemoveIf(e, p) =>
 			match z.drop {
-				Ok(dw) => On(e, 0, Pure(|s, env, d, ev| dw(s, env, d, |x| p(x, env, d + z.step, ev))))
+				Ok(dw) => On(e, if (z.drop_self) 8 else 0, Pure(|s, env, d, ev| dw(s, env, d, |x| p(x, env, d + z.step, ev))))
 				Err(Pass) => RemoveIf(e, |s, env, d, ev| p((z.get)(s, env, d), env, d + z.step, ev))
 			}
 		OnList(e, f) =>

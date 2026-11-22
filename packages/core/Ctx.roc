@@ -34,6 +34,10 @@ Ctx(s) := {
 
 	## How a part reads and writes its place in the whole: the zoom of core
 	## `Lift`. `step` is the env entries it uses (0 for `focus`, 1 for `each`).
+	## `drop_self`: the zoom of an item of a stored list, shown index for index
+	## (`each`, `each_sel`, `each_with`): its `drop` removes the item at its
+	## index or nothing, so a `remove_if` is a drop-self handler (mode bit 8,
+	## docs/SHPADOINKLE_WRITES.md 3.3).
 	Zoom(s, a) : {
 		get : s, List(U64), U64 -> a,
 		over : s, List(U64), U64, (a -> a) -> s,
@@ -43,6 +47,7 @@ Ctx(s) := {
 		list : Try((s, List(U64), U64, (U64, List(a) -> List(a)) -> s), [Pass]),
 		drop : Try((s, List(U64), U64, (a -> Bool) -> s), [Pass]),
 		select : Try((s, List(U64), U64 -> s), [Pass]),
+		drop_self : Bool,
 	}
 
 	## What `send!` sends: an effect and its reply, or a direct-style task

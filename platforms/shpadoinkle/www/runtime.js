@@ -227,7 +227,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // Timers with a key (debounce): key -> { handle, id }.
   const keyed = new Map();
   // write: bytes Roc allocated in the handler or reply of the last update (copies show here).
-  const stats = { calls: 0, ops: 0, ms: 0, write: 0 };
+  // keys: keys the keys holes gave (a full keys call: the list; a drop self: 1). Check hosts only.
+  const stats = { calls: 0, keys: 0, ops: 0, ms: 0, write: 0 };
   // Adopt the server DOM on the first update. `hydrated`: true when it matched.
   let hydrating = hydrate && root.firstChild !== null;
   const hydration = { hydrated: false, error: null };
@@ -274,6 +275,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     }
     run(w, mode);
     stats.calls = x.stat_calls();
+    stats.keys = x.stat_keys ? x.stat_keys() : 0;
     // It also empties the op list (host.zig, `stat_ops`).
     stats.ops = x.stat_ops();
     stats.write = x.stat_write();

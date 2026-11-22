@@ -7,7 +7,7 @@ const diagm = @import("diag.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.10.0";
+pub const version = "0.11.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -189,7 +189,10 @@ const Helper = struct { comment: []const u8, text: Buf };
 // ---- the view IR (5.7) ----
 
 /// A handler: its event, mode, arm and table.
-const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS };
+/// `drop_self`: its statements only drop the item of the innermost `{#each}`, whose
+/// source is a path (a stored list, shown index for index): the op has `n` 1 (the view,
+/// mode bit 8), and the host frees the item without a keys call (docs/SHPADOINKLE_WRITES.md 3.3).
+const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false };
 
 /// A read or write set with every field (also: more than 64 fields, or unknown).
 const ALL_FIELDS: u64 = 0xFFFF_FFFF_FFFF_FFFF;
@@ -283,6 +286,8 @@ pub const Gen = struct {
     uses_ev: [n_tables]bool = @splat(false),
     uses_ctx: bool = false,
     used_str: bool = false,
+    /// `shp_range`: a keys hole of a stored list reads a range (docs/SHPADOINKLE_WRITES.md 3.3).
+    used_range: bool = false,
     used_flag: bool = false,
     used_join: bool = false,
     // The op list (5.10): spec lists, switch branch tables, components and plain views in it.
@@ -1778,21 +1783,50 @@ pub const Gen = struct {
             },
         }
         const deps = try g.writeSet(stmts);
+        const drop_self = at.mode == .none and g.onlyDropsSelf(stmts);
+        if (drop_self) what = try g.print("{s}, drop self", .{what});
         try g.ex_handlers.append(g.a, .{ .pos = at.value.expr.span.start, .what = what, .deps = deps });
         if (with) {
             try g.addImport("import core.Ctx");
             const idx = try g.addArm(&g.acts_with, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-            return .{ .event = event, .mode = mode, .idx = idx, .with = true, .deps = deps };
+            return .{ .event = event, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self };
         }
         const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-        return .{ .event = event, .mode = mode, .idx = idx, .with = false, .deps = deps };
+        return .{ .event = event, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self };
+    }
+
+    /// Drop self (docs/SHPADOINKLE_WRITES.md 3.3): every statement, also under an `if`, is
+    /// `drop(x)` with `x` the item of the innermost `{#each}`, and its source is a path, not
+    /// a derived list (5.12): so the item's index is its index in the stored list.
+    fn onlyDropsSelf(g: *Gen, stmts: []const Stmt) bool {
+        const id = g.innermostEach() orelse return false;
+        const info = g.eaches.items[id];
+        if (info.keep != null) return false;
+        var any = false;
+        return g.dropsOnly(stmts, info.item_name, &any) and any;
+    }
+
+    fn dropsOnly(g: *Gen, stmts: []const Stmt, item: []const u8, any: *bool) bool {
+        for (stmts) |st| switch (st) {
+            .drop => |t| {
+                if (!std.mem.eql(u8, t.root, item) or t.path.len != 0) return false;
+                any.* = true;
+            },
+            .if_ => |x| {
+                if (!g.dropsOnly(x.then, item, any)) return false;
+                if (x.else_) |e| if (!g.dropsOnly(e, item, any)) return false;
+            },
+            else => return false,
+        };
+        return true;
     }
 
     /// `shp_on("click", 0, 5)`: the attribute of a handler in the view.
     fn hrefText(g: *Gen, h: HRef) ![]const u8 {
-        if (h.with) return g.print("shp_on_with(\"{s}\", {d}, {d})", .{ h.event, h.mode, h.idx });
-        if (g.component) return g.print("shp_on(scope, props, \"{s}\", {d}, {d})", .{ h.event, h.mode, h.idx });
-        return g.print("shp_on(\"{s}\", {d}, {d})", .{ h.event, h.mode, h.idx });
+        const mode = h.mode | @as(u8, if (h.drop_self) 8 else 0);
+        if (h.with) return g.print("shp_on_with(\"{s}\", {d}, {d})", .{ h.event, mode, h.idx });
+        if (g.component) return g.print("shp_on(scope, props, \"{s}\", {d}, {d})", .{ h.event, mode, h.idx });
+        return g.print("shp_on(\"{s}\", {d}, {d})", .{ h.event, mode, h.idx });
     }
 
     fn attrText(g: *Gen, at: AttrIR) ![]const u8 {
@@ -2128,7 +2162,14 @@ pub const Gen = struct {
             try kr.buf(g.a, try g.wrapped("shp_str", kc));
             try kr.s(g.a, ")) else shp_acc)");
         } else {
-            try kr.f(g.a, "{s}.map(|{s}| ", .{ list, info.item_name });
+            // A stored list: the host may ask for a range (a drop self, docs/SHPADOINKLE_WRITES.md 3.3).
+            g.used_range = true;
+            g.markEnv();
+            const at = if (g.component) blk: {
+                g.markScope();
+                break :blk try g.print("d + scope.step + {d}", .{info.depth});
+            } else if (info.depth == 0) "d" else try g.print("d + {d}", .{info.depth});
+            try kr.f(g.a, "shp_range({s}, env, {s}).map(|{s}| ", .{ list, at, info.item_name });
             try kr.buf(g.a, try g.wrapped("shp_str", kc));
             try kr.s(g.a, ")");
         }
@@ -2390,7 +2431,7 @@ pub const Gen = struct {
         try o.ln(a, 0, "}");
 
         // Helpers.
-        if (g.used_str or g.used_flag or g.used_join) {
+        if (g.used_str or g.used_flag or g.used_join or g.used_range) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- helpers (later: core.Gen) ----");
             var first = true;
@@ -2409,6 +2450,18 @@ pub const Gen = struct {
                 if (!first) try o.ln(a, 0, "");
                 try o.ln(a, 0, "shp_join : List(Str) -> Str");
                 try o.ln(a, 0, "shp_join = |shp_parts| Str.join_with(shp_parts.keep_if(|shp_p| !shp_p.is_empty()), \" \")");
+                first = false;
+            }
+            if (g.used_range) {
+                if (!first) try o.ln(a, 0, "");
+                try o.ln(a, 0, "# The items of a keys call: all, or the range the host asks for after the env");
+                try o.ln(a, 0, "# entries of the each, a start and a count (a drop self reads the writer's key).");
+                try o.ln(a, 0, "shp_range : List(a), List(U64), U64 -> List(a)");
+                try o.ln(a, 0, "shp_range = |shp_xs, env, shp_at|");
+                try o.ln(a, 1, "match (env.get(shp_at), env.get(shp_at + 1)) {");
+                try o.ln(a, 2, "(Ok(shp_start), Ok(shp_len)) => shp_xs.sublist({ start: shp_start, len: shp_len })");
+                try o.ln(a, 2, "_ => shp_xs");
+                try o.ln(a, 1, "}");
             }
         }
 
@@ -2497,6 +2550,7 @@ pub const Gen = struct {
                 try o.ln(a, 1, "list: Err(Pass),");
                 try o.ln(a, 1, "drop: Err(Pass),");
                 try o.ln(a, 1, "select: Err(Pass),");
+                try o.ln(a, 1, "drop_self: Bool.False,");
                 try o.ln(a, 0, "}");
             }
         }
@@ -2650,7 +2704,7 @@ pub const Gen = struct {
 
     fn handlerSpec(g: *Gen, h: HRef, c: u32, a: []const u8, b: []const u8) ![]const u8 {
         if (h.with) g.op_cx = true;
-        return g.spec(c, 0, a, b, h.idx, if (h.with) 1 else 0);
+        return g.spec(c, if (h.drop_self) 1 else 0, a, b, h.idx, if (h.with) 1 else 0);
     }
 
     /// The `b` of a hole or handler op: its read or write sets as decimal numbers split

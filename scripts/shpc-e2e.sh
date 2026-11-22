@@ -41,6 +41,9 @@ export TODOMVC_ADD_CALLS=15
 # With the read sets (ops): a select calls the selected key hole and the class hole
 # of the old and the new row, not their id and label holes (docs/SHPC_DESIGN.md 5.11).
 [ "$flavor" = ops ] && export JSBENCH_SELECT_CALLS=3
+# The remove link is a drop self (W4): with sets only its one-key read runs; the selected
+# key hole reads `selected`, which the drop does not write.
+[ "$flavor" = ops ] && export JSBENCH_REMOVE_CALLS=1
 # With the read sets: a write of `note` skips the fingerprint of the rows (8.1, E7).
 [ "$flavor" = ops ] && export OUTER_NOTE_CALLS=2
 # Typing in a todo's edit field writes `todos.draft`. With the read sets at their depth

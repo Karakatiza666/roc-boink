@@ -157,8 +157,9 @@ lower_attr = |at, ctx, st, a|
 		Static(n, v) => a.append(op(st, 10, 0, n, v))
 		# Codes 11 to 14: the hole kind is the code.
 		Hole(k, n, f) => a.append(op_with(k, n, "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch }))
-		# Codes 20 to 23: the handler mode is the code minus 20.
-		On(e, m, h) => a.append(op_with(20 + m, e, "", { text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch }))
+		# Codes 20 to 27: the handler mode (bits 1, 2, 4) is the code minus 20. Mode bit 8,
+		# drop self (a `remove_if` in a stored list), is `n` 1 (docs/SHPADOINKLE_WRITES.md 3.3).
+		On(e, m, h) => a.append({ ..op_with(20 + m.bitwise_and(7), e, "", { text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch }), n: m.div_trunc_by(8).to_u32() })
 		_ => a
 	}
 
@@ -248,7 +249,8 @@ expect {
 }
 
 # Handlers and subscriptions. A `RemoveIf` outside an `each` gives no op (op 15 with
-# `lower_checked`, which the desktop host reports); inside, a handler. `OnList` gives code 21.
+# `lower_checked`, which the desktop host reports); inside, a handler with `n` 1 (drop self:
+# `each` is a stored list, docs/SHPADOINKLE_WRITES.md 3.3). `OnList` gives code 21.
 expect {
 	lens = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
 	remove = RemoveIf("click", |_, _, _, _| Bool.True)
@@ -260,8 +262,8 @@ expect {
 		[every, Lift.each(lens, |x| x, item)],
 	)
 	checked = Template.ops_of(Template.lower_checked(view, |_| Ctx.none({}))).map(|o| (o.code, o.n, o.a, o.b))
-	codes(view) == [(1, 2, "p", ""), (20, 0, "keydown", ""), (8, 0, "every", "10"), (4, 0, "", ""), (1, 0, "b", ""), (20, 0, "click", ""), (21, 0, "input", "")]
-		and checked == [(1, 2, "p", ""), (15, 0, "click", "remove_if"), (20, 0, "keydown", ""), (8, 0, "every", "10"), (4, 0, "", ""), (1, 0, "b", ""), (20, 0, "click", ""), (21, 0, "input", "")]
+	codes(view) == [(1, 2, "p", ""), (20, 0, "keydown", ""), (8, 0, "every", "10"), (4, 0, "", ""), (1, 0, "b", ""), (20, 1, "click", ""), (21, 0, "input", "")]
+		and checked == [(1, 2, "p", ""), (15, 0, "click", "remove_if"), (20, 0, "keydown", ""), (8, 0, "every", "10"), (4, 0, "", ""), (1, 0, "b", ""), (20, 1, "click", ""), (21, 0, "input", "")]
 }
 
 # A subscription's op has its handler's mode in `n` (E2), as a handler's code has it.

@@ -365,6 +365,7 @@ export fn start(flags_ptr: usize, flags_len: usize) void {
     ops.reset();
     E.EPOCH = 1;
     E.STAT_CALLS = 0;
+    E.STAT_KEYS = 0;
     _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
     STAT_OPS = ops.count();
     if (DEBUG and E.CHECK) dbgCapture();
@@ -1083,6 +1084,11 @@ export fn cmd_len() usize {
 /// Holes called in the last start or dispatch.
 export fn stat_calls() u32 {
     return E.STAT_CALLS;
+}
+/// Keys the keys holes gave in the last start or dispatch (a drop self: 1, W4). Check
+/// hosts only: the release platforms do not export it.
+export fn stat_keys() u32 {
+    return E.STAT_KEYS;
 }
 /// DOM ops in the last start or dispatch.
 /// JS calls this after it applied the ops: it also empties the op list, so the

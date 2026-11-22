@@ -6,9 +6,9 @@
 #      counters after each step, no step calling more holes with sets, and the sum of hole
 #      calls with sets at most the gate (TodoMVC 159; stress 3,106 since W3, where its port subscriptions write their scope; the W0 hand labels
 #      gave 167 and 3,486 on the steps of that time).
-#   2. Those apps and examples/scopes.roc on the check host with sets (the ops flavor):
-#      the TodoMVC suite, stress_test and scopes_test, where a hole that a skipped refresh
-#      left stale is a broken promise.
+#   2. Those apps, examples/scopes.roc and examples/drops.roc on the check host with sets
+#      (the ops flavor): the TodoMVC suite, stress_test, scopes_test and drops_test (W4), where
+#      a hole that a skipped refresh left stale is a broken promise.
 # Usage: l3-sets.sh <roc> <opt> <port> (uses <port> to <port>+2). Run from the repo root
 # after zig build (the platform flavors). Builds into build/l3-{rel,ops,sets}-<opt>/.
 set -u
@@ -25,7 +25,7 @@ for a in todomvc:examples/todomvc/app.roc stress:examples/stress.roc; do
   build "${a%%:*}" "${a#*:}" rel release
   build "${a%%:*}" "${a#*:}" ops release-ops
 done
-for a in todomvc:examples/todomvc/app.roc stress:examples/stress.roc scopes:examples/scopes.roc; do
+for a in todomvc:examples/todomvc/app.roc stress:examples/stress.roc scopes:examples/scopes.roc drops:examples/drops.roc; do
   build "${a%%:*}" "${a#*:}" sets ops
 done
 servers=()
@@ -50,7 +50,7 @@ export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://
 # filter links are in scopes that the add writes or misses.
 export TODOMVC_ADD_CALLS=12
 pass=0 fail=0
-for t in examples/todomvc/tests/*_test.roc tests/e2e/stress_test.roc tests/e2e/scopes_test.roc; do
+for t in examples/todomvc/tests/*_test.roc tests/e2e/stress_test.roc tests/e2e/scopes_test.roc tests/e2e/drops_test.roc; do
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then
     pass=$((pass + 1)); echo "PASS $t"; printf '%s\n' "$res" | grep '^labels \|^alloc-limit ' || true
   else

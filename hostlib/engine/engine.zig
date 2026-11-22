@@ -552,6 +552,12 @@ pub fn Engine(comptime H: type) type {
         /// Holes and keys holes called in the last mount or refresh (`TestHost.evals`
         /// counts the same). The debug check does not count.
         pub var STAT_CALLS: u32 = 0;
+        /// Keys that the keys holes gave in the last mount or refresh: a full keys call
+        /// gives the whole list, the range call of a drop self one key (W4). Check hosts only.
+        pub var STAT_KEYS: u32 = 0;
+        /// The calls and keys of a drop self, which runs before the refresh resets the stats.
+        var PRE_CALLS: u32 = 0;
+        var PRE_KEYS: u32 = 0;
 
         fn callText(f: Callable) RocStr {
             STAT_CALLS += 1;
@@ -574,6 +580,7 @@ pub fn Engine(comptime H: type) type {
             var arg = holeArg();
             var ks: KeyList = undefined;
             H.callErased(f, &ks, &arg);
+            if (DEBUG) STAT_KEYS += @intCast(ks.len());
             return ks;
         }
 
@@ -945,9 +952,12 @@ pub fn Engine(comptime H: type) type {
             const sel_old: []u8 = if (fan) gpa.dupe(u8, SEL_OLD.items) catch H.oom() else &.{};
             defer if (fan) gpa.free(sel_old);
             // Only the item that holds the write can have changed. Other items read only their own item.
-            const hot: ?[]const u8 = if (nextStep(on)) |s| (if (s.kind == .item) stepKey(s) else null) else null;
+            // After a drop self none changed: the writer is gone, or it removed nothing.
+            const hot: ?[]const u8 = if (DROP_BLK == i and DROP_SLOT == si) null else if (nextStep(on)) |s| (if (s.kind == .item) stepKey(s) else null) else null;
+            // A drop-self handler wrote this list: `dropSelf` freed its item, or it removed nothing.
+            const dropped = DROP_BLK == i and DROP_SLOT == si;
             // The keys read no written field: the list is the same, as after a quiet write.
-            const same_list = SETS and sl.keys_deps & DEPS == 0;
+            const same_list = dropped or (SETS and sl.keys_deps & DEPS == 0);
             if (DEBUG and same_list) DBG_SKIP = true;
             if (WRITE == .quiet or same_list) {
                 if (!fan and !all and hot == null) return;
@@ -1089,7 +1099,70 @@ pub fn Engine(comptime H: type) type {
                 ACT_DEPS = compile.ALL;
                 DEPS = deps;
             }
+            if (!sub and t.handlers[n].drop_self) dropSelf(i);
+            defer DROP_BLK = NONE;
             refreshAll(if (mode & compile.MODE_QUIET != 0) .quiet else if (mode & compile.MODE_SHAPE != 0) .shape else .full);
+        }
+
+        /// The each slot whose drop-self handler ran (`dropSelf`): the refresh calls
+        /// no keys hole there and visits none of its items. NONE: no drop.
+        pub var DROP_BLK: u32 = NONE;
+        var DROP_SLOT: usize = 0;
+
+        /// After a drop-self handler in block `i` (docs/SHPADOINKLE_WRITES.md 3.3): the
+        /// handler removed its own item from a stored list, or nothing. Ask the keys hole
+        /// of the list for one key, at the writer's index (a range: the index and 1 after
+        /// the env entries of the each). The writer's key: nothing was removed. Another
+        /// key, or none: free the writer's block and shift the indexes after it. No
+        /// keys call for the list, and the refresh does not reconcile it (`DROP_BLK`).
+        /// A gated each and a list that is not a plain, selected or shared each keep
+        /// the full reconcile.
+        fn dropSelf(i: u32) void {
+            var it = i;
+            while (blk(it).kind != .item) : (it = blk(it).parent) {
+                if (blk(it).parent == NONE) return;
+            }
+            const l = blk(it).parent;
+            // The slot and the place of the writer in it. A plain loop: `indexOfScalar` is
+            // vector code, about 1.5 KB of wasm for this one use.
+            var si: usize = 0;
+            var pos: usize = 0;
+            find: for (blk(l).slots, 0..) |*st, k| {
+                for (st.kids.items, 0..) |id, n| if (id == it) {
+                    si = k;
+                    pos = n;
+                    break :find;
+                };
+            } else return;
+            const sl = &tmpl(blk(l).tmpl).slots[si];
+            if (sl.gated or (sl.kind != SLOT_EACH and sl.kind != SLOT_EACH_SEL and sl.kind != SLOT_EACH_DEPS)) return;
+            // The env of block `i` is the env of the list and the writer's index: add the count.
+            ENV.append(gpa, 1) catch H.oom();
+            ENV_OK = false;
+            const calls = STAT_CALLS;
+            const nkeys = STAT_KEYS;
+            const keys = callKeys(sl.keys);
+            PRE_CALLS = STAT_CALLS - calls;
+            PRE_KEYS = STAT_KEYS - nkeys;
+            defer H.dropKeys(keys);
+            _ = ENV.pop();
+            ENV_OK = false;
+            const ks = keys.items();
+            var at: u32 = 0;
+            const kept = ks.len == 1 and std.mem.eql(u8, splitKey(slice(&ks[0]), &at), blk(it).key.items);
+            DROP_BLK = l;
+            DROP_SLOT = si;
+            if (kept) return;
+            // Take the writer out of the kids; the items after it move up one index.
+            const kids = &blk(l).slots[si].kids;
+            var n = pos;
+            while (n + 1 < kids.items.len) : (n += 1) {
+                const id = kids.items[n + 1];
+                kids.items[n] = id;
+                blk(id).index -= 1;
+            }
+            kids.items.len -= 1;
+            removeBlock(it);
         }
 
         /// Set the env of block `i` and the origin of the write, before a handler, a
@@ -1129,7 +1202,11 @@ pub fn Engine(comptime H: type) type {
             ENV.clearRetainingCapacity();
             ENV_OK = false;
             EPOCH += 1;
-            STAT_CALLS = 0;
+            // The keys call of a drop self (`dropSelf`) ran just before: count it.
+            STAT_CALLS = PRE_CALLS;
+            STAT_KEYS = PRE_KEYS;
+            PRE_CALLS = 0;
+            PRE_KEYS = 0;
             WRITE = write;
             defer WRITE = .full;
             defer if (SETS) {
@@ -1170,7 +1247,7 @@ pub fn Engine(comptime H: type) type {
         pub var REPORT: std.ArrayList(u8) = .empty;
 
         /// Why the refresh did not visit a scope. `keyed` keeps the writer and the skipped key, `shape` the kept item key.
-        const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8, gate, deps };
+        const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8, gate, deps, drop };
 
         pub fn say(v: []const u8) void {
             REPORT.appendSlice(gpa, v) catch H.oom();
@@ -1259,6 +1336,11 @@ pub fn Engine(comptime H: type) type {
                     sayQ(DBG_EVENT);
                     say(" handler, whose write set the template states, ");
                 },
+                .drop => {
+                    say("drop self: the ");
+                    sayQ(DBG_EVENT);
+                    say(" handler (remove_if) changed its list other than by removing its own item: ");
+                },
                 .none => say("host: a refreshed scope is stale: "),
             }
             say(what);
@@ -1274,6 +1356,8 @@ pub fn Engine(comptime H: type) type {
         fn verify() void {
             const calls = STAT_CALLS;
             defer STAT_CALLS = calls;
+            const nkeys = STAT_KEYS;
+            defer STAT_KEYS = nkeys;
             ENV.clearRetainingCapacity();
             ENV_OK = false;
             verifyBlock(0, 0, if (SETS and DEPS != compile.ALL) .deps else .none);
@@ -1304,7 +1388,8 @@ pub fn Engine(comptime H: type) type {
             switch (sl.kind) {
                 SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => {
                     // A quiet refresh did not call the keys and skipped the items off the origin path.
-                    const qwhy: Why = if (WRITE == .quiet and why == .none) .quiet else why;
+                    const dropped = DROP_BLK == i and DROP_SLOT == si;
+                    const qwhy: Why = if (dropped and why == .none) .drop else if (WRITE == .quiet and why == .none) .quiet else why;
                     const keys = callKeys(sl.keys);
                     defer H.dropKeys(keys);
                     const ks = keys.items();
@@ -1333,7 +1418,7 @@ pub fn Engine(comptime H: type) type {
                         const k = blk(kid).key.items;
                         const on_path = if (hot) |h| std.mem.eql(u8, k, h) else false;
                         // A shape refresh skipped the kept items off the origin path.
-                        const kwhy: Why = if (on_path) why else if (WRITE == .shape and why == .none) .{ .shape = k } else qwhy;
+                        const kwhy: Why = if (on_path and !dropped) why else if (WRITE == .shape and why == .none) .{ .shape = k } else qwhy;
                         verifyBlock(kid, if (on_path) on.? + 1 else null, kwhy);
                     }
                 },

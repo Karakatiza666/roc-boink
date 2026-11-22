@@ -19,7 +19,9 @@ Attr(s) := [
 	## it changes no list an `each` shows (`Html.on_at`, `on_select`), so the
 	## refresh skips the items that are not around the handler; 4, the write
 	## changes no item that stays in a list (`Html.on_shape`), so the refresh
-	## skips the kept items that are not around the handler (4.6).
+	## skips the kept items that are not around the handler (4.6); 8, drop self:
+	## a `remove_if` in a stored list, which removes its own item or nothing
+	## (`Ctx.Zoom.drop_self`; the op has it as `n` 1, docs/SHPADOINKLE_WRITES.md 3.3).
 	## Event names are a contract between a frontend and its platform.
 	## The function is `Pure(Out.Fn(s))`, or `With(Ctx.Act(s))` for a handler
 	## that gets a Ctx. One variant for both: each variant costs code in each lift.

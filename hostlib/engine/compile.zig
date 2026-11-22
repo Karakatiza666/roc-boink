@@ -259,7 +259,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// `reply`: the write set of its replies and task writes: the labels of the label
         /// scope around it (its zoom, docs/SHPADOINKLE_WRITES.md 3.5), or all. Not `deps`: a
         /// template's write set covers the handler's own statements only.
-        pub const Handler = struct { ref: u32, event: *const S, name: []const u8, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {}, reply: Deps = if (use_sets) ALL else {} };
+        /// `drop_self`: every act of the event is a drop-self `remove_if` (`n` 1 on its op):
+        /// it removes its own item from a stored list, or nothing (docs/SHPADOINKLE_WRITES.md 3.3).
+        pub const Handler = struct { ref: u32, event: *const S, name: []const u8, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {}, reply: Deps = if (use_sets) ALL else {}, drop_self: bool = false };
         /// A dynamic child at an anchor (a comment, or an anchor node). `child` is the template index
         /// of the item, part or keyed scope. `text` is the flag of a show, the key
         /// of a switch, or the selected key of an each with a selection. Fields a
@@ -938,6 +940,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     var h = Handler{ .ref = r, .event = &c.ops[k].a, .name = event, .off = @intCast(b.acts.items.len), .len = 0, .mode = 0 };
                     if (use_sets and c.scope.len > 0 and !c.opaque_) h.reply = c.underScope("", false);
                     var all: u8 = MODE_UP | MODE_QUIET | MODE_SHAPE;
+                    var drop_self = true;
                     for (k..attrs.end) |j| {
                         const ja = c.str(j, "a");
                         if (!isAct(c.ops[j].code) or !std.mem.eql(u8, eventOf(ja), event)) continue;
@@ -952,12 +955,14 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         };
                         if (use_sets) h.deps |= if (ja.len > event.len) c.labelsSet(ja[event.len + 1 ..]) else if (side < 2 and c.pair[side].len > 0) c.sideSets(c.str(j, "b"), side, NONE_AT, false) else c.sets(c.str(j, "b"), 0, false);
                         const m = modeOf(c.ops[j].code);
+                        drop_self = drop_self and c.ops[j].n & 1 != 0;
                         h.mode |= m & MODE_UP;
                         all &= m;
                     }
                     // Quiet (shape) only when all are quiet (shape) and all have the same origin (all up or none up).
                     const one_origin = (all & MODE_UP) == (h.mode & MODE_UP);
                     if (one_origin) h.mode |= all & (MODE_QUIET | MODE_SHAPE);
+                    h.drop_self = drop_self;
                     try b.handlers.append(gpa, h);
                 }
             }

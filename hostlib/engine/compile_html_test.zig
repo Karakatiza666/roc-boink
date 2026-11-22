@@ -504,3 +504,19 @@ test "past 63 paths the read paths share the last bit, and a write of a path pas
     const r2 = try CS.compile(tt.allocator, &.{ el("b", 0), op(ON, "click", "p66", 5) }, &TGATES, &out, OutS.add);
     try tt.expectEqual(compile.ALL, wm(out.list.items[r2].handlers[0].deps));
 }
+
+test "a handler is drop self when every op of its event has n 1 (W4)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    var drop = op(ON, "click", "", 5);
+    drop.n = 1;
+    var drop2 = op(ON, "keydown", "", 6);
+    drop2.n = 1;
+    const r = try CS.compile(tt.allocator, &.{ el("b", 0), drop, drop2, op(ON, "keydown", "", 7) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(@as(usize, 2), t.handlers.len);
+    try tt.expect(t.handlers[0].drop_self);
+    // A second keydown op that is not drop self: the merged handler may change the list.
+    try tt.expect(!t.handlers[1].drop_self);
+}
