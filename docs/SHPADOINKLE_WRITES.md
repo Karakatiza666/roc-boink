@@ -1,0 +1,423 @@
+# Shpadoinkle, next phase: a write says what it touched
+
+Status: design, 2026-11-22, revised after an independent review against roc-signals (section 11). Nothing here is built or measured. Base: shpc M4, the limits E1 to E11, and the reading of roc-signals at `e23f5c6`. Every step has a probe or a measurement as its first gate, as shpc M0 had.
+
+| Short name | Document |
+|---|---|
+| signals doc | `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` (E1 to E11 are the rows of its 8.1) |
+| shpc doc | `docs/SHPC_DESIGN.md` (M4 is its 5.10 to 5.12) |
+| layers doc | `docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md` (L1 to L4 are its 4.1) |
+
+Evidence labels: **[source]** read in the named code or doc, **[inferred]** reasoning, not checked.
+
+## Work queue
+
+This is the one queue of next work for the shared engine, `Lift`, `Html`, shpc and the hosts. Take the items in this order; each names its design and its gate. Nothing is started. The perf pass (`docs/gpu/PERF-PASS.md`) keeps only its desktop rows D3 to D6; they are not in this queue.
+
+| # | Item | Design | Gate | Needs |
+|---|---|---|---|---|
+| 1 | W0: the probe by hand, and the size of a `Str` field in `Attr.On` | Section 7 | Hole calls fall by 10 % or more | - |
+| 2 | Allocation counters in the check host, and a committed limit for each scenario with a hole count gate | shpc doc 12.3 | The limits of the state before W1 are committed and pass | - |
+| 3 | W1 to W6: labels, scopes, shpc paths, `=` marks, edit reports, sets as the default | Section 7 | The row of each step, plus the allocation limits of item 2 | 1, 2 |
+| 4 | D1 to D4: dev mode (`shpc dev`): reload after a build for L3 and templates on every host, markup without a build for templates, then the probe for a kept model | shpc doc 12.1 | Its rows there | W1 (the label table is spec data). D1 alone needs nothing and may come earlier |
+| 5 | L1 to L3: the grammar and the language server (`shpc lsp`) | shpc doc 12.2 | Its rows there | W3 (`shpc explain` as data) for hover; L1 and L2 need nothing |
+
+Item 2 is before W1 and not after W6, because it is a gate of W1 to W6. Items 4 and 5 are important features and not optional follow-ups; section 12 says what the W steps must keep for them.
+
+## 1. The finding
+
+| Fact | Where |
+|---|---|
+| A handler is `s -> s`. For the host it is opaque, so most of the engine finds out after the write what changed: scopes by origin, the `quiet` and `shape` promises, the keys call and reconcile, gates on the old model, fingerprints, string compares | signals doc 4.6, 4.7 |
+| Each new case got its own combinator. `Html` has 10 forms of `each` and 7 of `focus` (`each`, `each_computed`, `each_eq`, `each_policy`, `each_sel`, `each_shared`, `each_with`, `each_shared_eq`, `each_with_eq`, `each_window`; `focus`, `focus_keyed`, `focus_eq`, `focus_policy`, `focus_shared`, `focus_with`, `focus_try`) and 4 handler forms that differ only in what they promise (`on`, `on_at`, `on_shape`, `on_list`) | [source: `packages/html/Html.roc`] |
+| roc-signals has one rule in place of these: every write says what it touched. Its `State` is a lens with what a read listens to and what a write reports. It pays with three kinds of state, context types in every signature, and an engine in Roc | [source: roc-signals `design.md:57-64`, `:635-647`] |
+| shpc M4 already has the mechanism: a set of root fields for each hole and each handler, as bits in the op's `b`, and a host that skips a hole when the sets do not meet. Only template apps use it | [source: shpc doc 5.11, `hostlib/engine/engine.zig:555`] |
+| A lens already limits what its part can reach, by its type: a hole under `focus(lens, ...)` gets only the part, and so does a handler | signals doc 4.3 |
+
+So the phase is one idea: **the read and write sets of M4 become the main way the host learns what changed, in every layer.** The origin rule for items, `each_sel` and the opt-in gates stay beside it. A lens carries its label (L3), shpc infers the labels (L4), plain code gives "all" (as now). The Shpadoinkle model does not change: one model, a handler is `s -> s`, parts compose through lenses. A lens only gets a name.
+
+## 2. Goals and limits
+
+| Goal | Measure |
+|---|---|
+| The core idea stays out of the way | No new state kind, no handler type change, no context types, no change to the user's model type |
+| Nothing breaks before the cleanup | Until step W6, an app that uses none of this builds and runs as now. W6 removes forms, with aliases for one release |
+| Fewer concepts than now, and far fewer than roc-signals | L3 gains two functions (`Lens.named`, `on_edit`), `.quiet()` becomes `.writes(...)`, and `Html` loses the 6 forms of section 5 |
+| L3 gets a part of what shpc got in M4 | Only holes under a `focus` of a named lens can be skipped; a plain root hole (`text_of(\|m\| ...)`) stays "all". So the 25 % to 30 % of shpc doc 5.11 does not carry over to L3. W0 measures what does |
+| A promise always has a check | Templates: exact by construction, with no promise. L3: two promises (labels fit, `on_shape`), both checked by the check host (3.6), and only there: a wrong label in a release build is a stale page |
+| Size | The release hosts without sets stay as they are until the sets cost is measured: 1,458 bytes of host code (shpc doc 5.11) plus the names |
+
+Not goals: a signal graph, local state, a table with incremental views, workers. Section 8 says why.
+
+## 3. Design
+
+### 3.1 Labels are names of places
+
+A label is a dotted path of field names: `draft`, `todos`, `settings.theme`. Two labels overlap when they are equal, or when one is a prefix of the other at a dot. A read or a write with no label is "all".
+
+| Source | Label |
+|---|---|
+| L4, shpc | The path shpc already resolves (shpc doc 5.5), kept to the depth it knows: `todos.done`, not only `todos` |
+| L3, a named lens | `lens.named("todos")`. A composed lens joins the names: `settings` then `theme` is `settings.theme`. An unnamed lens under a named one keeps the outer name, because it reaches only inside that part |
+| L3, an `each` | The label of its list lens. Its items have that label; a named lens in the item view adds its name (`todos.done`). The rule that an item reads only its item stays (signals doc 4.6). The keys read the whole list, because the key function is opaque |
+| L3, an `each_sel` | The each op has the label of the list and then the label of the selection lens, the layout of M4. A select handler (op 23) writes the second; an `on_list` (op 21) writes the first |
+| L3, an unnamed lens at the root, a plain `text_of(\|m\| ...)` or `on_click(\|m\| ...)` at the root | all, as now |
+| A component or a plain view placed at a path (`<Child bind:x={p}>`, `{@render Plain.view at plain}`) | the path of its place (today: all, shpc doc 5.11) |
+
+How the labels travel:
+
+| Part | Form |
+|---|---|
+| Token | The `b` of a hole, each, switch and handler op is a list of tokens split by a space. A token that starts with a digit is a mask, a decimal number as in M4, over the label table around the op. Any other token is a name. "" is all |
+| Label table | Op 7 with `n` 2: `a` is the names of the mask bits, in bit order. It has one child and makes no node and no slot. shpc puts one around the root of every template it writes, branch templates too (one constant in the module) |
+| Label scope | Op 7 with `n` 1: `a` is the labels of the part. With a `\|`, it is a pair: the labels of the part, then those of its shared state (`cart\|session`, section 5). All that is under it is relative to it: a name, a table, an inner scope. A name joins to every label of the scope (`done` under `todos filter` is `todos.done filter.done`: wider, never wrong). Directly under a pair, `@local` and `@shared` pick a side; `@shared` with no pair around is the field `shared`, which is what `Lens.shared({})` reads there. A host without sets must test `n` and treat this scope as a plain scope: the skip rule of `focus_keyed` (`n` 0) would skip `settings.theme` next to `settings` |
+| Other tokens | `*` in a handler: all other places. `=` in front of a list label: the stored list itself (3.3) |
+| Handler | `Attr.On` gets a `Str`, its write labels, which `Template.lower` puts in `b`: `On(event, mode, labels, function)`. `on_at(lens, ...)` fills it with the lens's name. Under a label scope it is relative to the scope; "" is the label of the scope |
+| Host | `hostlib/engine/compile.zig`, shared by web, desktop and dvui, resolves every token to a full path and interns the paths. Each distinct read path gets a bit. A write path gets the bits of every read path it overlaps. More than 64 read paths in one app: the rest share one bit, coarser but never wrong. The refresh test of M4 (`h.deps & DEPS`) does not change |
+| Late templates | A `switch` branch compiles when its key first shows, so it can bring a new read path after a handler got its mask. A handler keeps its write paths and the count of read paths its mask was made with; when the count has grown, the host makes the mask again before the write |
+
+Who writes which token:
+
+| Producer | Tokens | Count |
+|---|---|---|
+| shpc | Masks, and one table for each template. The ops keep their M4 form; a bit is now a path at its known depth, not a root field. More than 64 paths in one template: shpc folds the deepest into their prefixes, and `shpc explain` says so | One short number for each hole |
+| `Lift` and `Template.lower` | Names | One for each `focus` of a named lens, each `each`, and each handler with labels. Never one for a hole |
+
+| Choice | Reason |
+|---|---|
+| Masks from shpc, names from L3, one grammar | A name for each hole is too much text: a template has a hole in most ops, and a `Str` over 11 bytes is not a small string on wasm32 [inferred], so a path like `settings.theme` costs a constant and its code. L3 has few label sites, and Roc code that numbers names would cost bytes in every app. Both forms end in the same table of the host, so a template and a plain view mix in one app |
+| A table for each template, not for each app | A component is compiled alone and placed by a lens. Its table is relative to the scope of its place, so `<Child bind:x={p}>` needs no renumbering |
+| A bit is a read path, not a root field | A write to `todos.draft` (typing in a todo's edit field) does not wake a hole that reads only `todos.done` (`todos.all(\|t\| t.done)` of the toggle-all box). With root-field bits it does, and that hole is O(n) (E4). This needs a new rule in shpc (W3): today `xs.op(...)` reads all of `xs` (shpc doc 5.5) |
+| No new read function in L3 | `focus(lens, view)` is already how a view reads a part |
+| The handler's labels are a field of `Attr.On` | The label belongs to the handler, as its mode does. Two other carriers were looked at. A scope around the element is wrong, not only slow: it would also label the element's holes, which read the model of the place, so they would be skipped after other writes. Packing the label into the event name (`"input draft"`) costs no field, but `TestHost` and `Dvui` compare event names in Roc and would have to split them |
+| The field also serves handlers with no lens | `on_click(\|m\| ...).writes("draft todos")` (3.2) is the same field. It takes the place of `.quiet()` |
+
+Size check in W0: the `Str` in `On` is moved in each `lift` instance. If it costs more than 300 bytes in the L3 TodoMVC, the fallback is the event name carrier, with the split in `compile.zig`, `TestHost` and `Dvui`.
+
+### 3.2 What the user writes
+
+L3:
+
+```roc
+draft = Lens.new(|m| m.draft, |m, f| { ..m, draft: f(m.draft) }).named("draft")
+todos = Lens.new(|m| m.todos, |m, f| { ..m, todos: f(m.todos) }).named("todos")
+
+view = el("div", [], [
+	el("input", [prop_of(...), on_input_at(draft, |ev, _| ev)], []),   # writes: draft
+	focus(todos, text_of(|ts| "${left(ts)} left")),                    # reads: todos
+	el("ul", [], [each(todos, |t| t.id, todo_item)]),                  # reads: todos
+])
+```
+
+| Point | Rule |
+|---|---|
+| What is new | `.named(...)` on lenses that exist. Naming is for each lens: an unnamed one behaves as now |
+| A handler with no lens | `on_keydown(\|ev, m\| add(ev, m)).writes("draft todos")`: the labels of a handler that writes two fields, or that is written without a lens. `on_at(lens, e, k)` is `on(e, ...).writes(name of lens)`. A promise, checked as a name is (3.6) |
+| Which lenses to name | The root fields that change often or are read in many places. Lenses under them inherit the name |
+| The name | The field name, by convention. A wrong or missing name is never a compile error (3.6 has the check) |
+| Typing in the field | Skips the holes under a `focus` of another named lens. The plain root holes are "all" and still run, as in today's quiet write (11 holes, signals doc 7.1). To skip them, their views go under a `focus`; a hole that reads two fields cannot |
+| The limit | A name is a string: `Lens.new(\|m\| m.todos, ...).named("draft")` compiles. Only the check host finds it |
+
+L4: nothing. shpc writes the labels from the expressions.
+
+Seeing what the labels do:
+
+| Tool | Output |
+|---|---|
+| Check host, at mount | One line for each app: the count of holes and handlers that are "all", and for L3 the first few with their place in the view (`div > ul`), so the user sees where a name would pay |
+| `shpc explain Foo.shp` | For each hole its read labels, for each handler its write labels and the edits it reports, with `Foo.shp:line:col`, and the reason when a handler fell back to `shape` or "all" |
+
+### 3.3 The write descriptor: labels, and what a handler says about a list
+
+Today's mode bits (up, quiet, shape):
+
+| Today | Becomes |
+|---|---|
+| quiet (`on_at`, `.quiet()`): "writes no list an `each` shows" | Not a mode. It follows from the labels: an `each` whose labels miss the write is not reconciled. The engine has this (`same_list`, `engine.zig:885`) [source] |
+| shape (`on_shape`, `.keeps_items()`): "changes no kept item" | Stays a mode: one keys call and a reconcile; kept items stay |
+| up (`on_list`, `on_select`) | Stays: it says where the origin is, not what changed |
+
+What a handler op says before it runs:
+
+| In the op | Meaning |
+|---|---|
+| `b` | Its write labels (3.1) |
+| `=` in front of one list label | The handler changes that list only by edits it reports while it runs (3.4). A run with no report left the list as it was |
+| `n` 1 | Drop self: the handler removes its own item, or nothing (`remove_if`, shpc's `drop(x)` in the item of `x`). `n` is free in a handler op [source: `packages/core/Template.roc`, `Op`] |
+| Mode shape | As today |
+
+What an each op says:
+
+| In the op | Meaning |
+|---|---|
+| `=` in front of its list label | It shows the stored list, index for index. `each`, `each_sel` and `each_with` over a list lens have it |
+| No `=` | The list is computed: `each_computed`, `each_window`, a `Lens.filtered`, a derived list of shpc (shpc doc 5.12). An edit of the source list is not an edit at the same indexes here, and an update can change which items show. Every write that overlaps the label is a keys call and a reconcile, as now |
+
+Two small host rules make the exact cases work with no new hole and no new field:
+
+| Rule | How |
+|---|---|
+| Keys of some items | The host can ask a keys hole for a range: it adds a start and a count after the env entries of the each. `Lift` and shpc read them when they are there. So the host gets the keys of new items, and of one item, without the n keys of the list. An item key hole would need a field: the `text` of an `each_sel` op holds the selected key |
+| Drop self | After the handler, the host reads the key at the writer's index (a range of 1). A different key, or no item there, means the item is gone: free its block. O(1), and right for a conditional handler (`remove_if` on a keydown that removes only on Enter) |
+
+### 3.4 Edit reports
+
+`swap(i, j)`, `keep_if(f)`, "append the 1,000 rows I just built", "add a todo when the key is Enter": where a list changed, and if it changed at all, is known only when the handler ran.
+
+| Way to tell the host | Verdict |
+|---|---|
+| A `Keyed(k, v)` type that wraps the list and keeps a log | Rejected for core: it changes the user's model type, its `==` and its encoding, and every list function must be given again on the wrapper |
+| An adjacent field in the model (`todos_edits : List(U64)`) | Rejected: the user keeps two fields in step in every handler, or shpc adds a field to the user's `Model` (shpc doc 5.12 rejected a derived field for this) |
+| A fixed edit kind in the op (`append`, `clear`) | Rejected as the general form: wrong for a handler with a condition, and it has no count |
+| A second pure function called before the write (the index hole of the first draft) | Rejected: the work runs two times, it sees only the old model, it needs a field in `Attr` to carry the function, and a handler that edits and also writes other fields does not fit |
+| **A report while the handler runs** | **Chosen.** The code that edits the list tells the host what it did, one time, through the channel that exists: `Ctx.say!`, the effects with no reply, gets kind 9 [source: `packages/core/Ctx.roc:20-23`]. The `act` of a handler op is already effectful in its type. The user's function stays pure: the library (L3) or shpc (L4) writes the code that reports |
+
+| Report (`a`) | Numbers (`b`) | Host work, with no keys call for the list |
+|---|---|---|
+| `append`, `prepend` | count | mount that many blocks at the end or the start (their keys by a range) |
+| `insert` | index, count | mount them there |
+| `remove` | indexes | free those blocks |
+| `swap` | i, j | move two blocks |
+| `move` | from, to | move one block |
+| `update` | indexes | refresh those items only |
+| `clear` | | free all blocks |
+
+| Rule | Reason |
+|---|---|
+| Several reports in one run are applied in order; the indexes of each are those of the list at that moment | A sequence `s1; s2` on one list is an edit script. No limit to the old model |
+| No report: the list did not change | A condition that did not hold costs nothing |
+| Indexes for more than half of the list: the host does a shape refresh | The plain path is then cheaper |
+| A write of the list by a reply or a task write | Replies are pure `s -> s` functions, so they cannot report: shape or "all", as now |
+| `TestHost` ignores reports and refreshes in full | It is the reference that the check host compares with |
+
+L4: shpc writes the edit and its report in one function, so they cannot differ.
+
+| Statement | Report |
+|---|---|
+| `xs = xs.append(e)`, `xs = xs.concat(ys)` | `append 1`, `append ys.len()` |
+| `xs = xs.keep_if(f)`, `xs = xs.drop_if(f)` | `remove`, with the indexes found in the same pass |
+| `xs = xs.swap(a, b)`, `xs = xs.drop_at(i)`, `xs = []` | `swap`, `remove`, `clear` |
+| `drop(x)` in the item of `x` | None: drop self (3.3) |
+| Any of these under an `if` | The same; no report when the branch does not run |
+| `model = f(model)`, `xs = f(xs)` with an opaque `f` | None: "all" or shape, as now. The jsbench template is written this way today (`examples/jsbench_shp/Bench.shp:88-97`) and gains only when its handlers are statements |
+
+L3: one function gives the edit as data and the model with its other fields changed. The library applies the edit through the lens and reports it.
+
+```roc
+Edit(a) : [Keep, Append(List(a)), Prepend(List(a)), Insert(U64, List(a)), Remove(List(U64)), Swap(U64, U64), Move(U64, U64), Update(List(U64), (a -> a))]
+
+on_edit : Lens(s, List(a)), Str, (Str, s -> (Edit(a), s)) -> Attr(s)
+
+on_edit(rows, "click", |_, m| {
+	(new, seed) = build(1000, m.next_id, m.seed)
+	(Append(new), { ..m, next_id: m.next_id + 1000, seed })
+}).writes("next_id seed")
+
+on_edit(todos, "keydown", |key, m|
+	if key == "Enter" and !m.draft.trim().is_empty() {
+		(Append([new_todo(m.next_id, m.draft.trim())]), { ..m, draft: "", next_id: m.next_id + 1 })
+	} else {
+		(Keep, m)
+	}
+).writes("draft next_id")
+```
+
+| Point | Rule |
+|---|---|
+| The function | Pure, runs one time, reads the whole model of its place |
+| Its labels | `=list *` by default: the list by reports, and all other places. `.writes(...)` puts the other places for the `*` |
+| The model it gives back | Has the list as it was; the edit is the only write of the list. This is a part of the labels promise (3.6), not a new one |
+| Carrier | An `On` with a `With` function, which exists. No new `Attr` variant and no new field beside the labels |
+| This is the Elm form | An action as data, used only for the structure of a list, where it pays |
+
+Still static: the write labels of a handler. A keydown handler that adds a todo only on Enter has the labels `draft`, `todos` and `next_id` on every key. In roc-signals the handler gives its writes back, so a key that changes nothing wakes nothing. Section 8 has the row for this.
+
+### 3.5 Replies, subscriptions and tasks (E2)
+
+| Write | Today | Change |
+|---|---|---|
+| A subscription handler in a template (`<shp:every>` with statements) | all | its write labels, as for any handler |
+| A reply or a task write of a handler under a named lens, in an item or in a component | all | the label of its zoom. `Ctx.zoom` already lifts the reply with the lens of the handler (signals doc 5.1); the host keeps the labels with the pending reply |
+| A reply at the root, written in plain Roc | all | all: it is an opaque `s -> s` at the root type |
+
+### 3.6 Checks
+
+| Layer | Promise | Check host |
+|---|---|---|
+| L3 | Labels fit: the labels of a lens cover all that its `get` reads and its `over` writes, and the labels of `.writes(...)` cover all that the handler writes. So lenses whose parts overlap have labels that overlap. A library lens made with an opaque function of the whole model (`Lens.filtered`, whose `keep` gets the model) has no name until the user gives one that covers it: `.named("todos filter")` | After a refresh that skipped a hole by its labels, call the hole; a changed value is a broken promise line. This is the `verify` of M4 (`read set: ...`) [source: `engine.zig:1071`, `:1208`] |
+| L3 | `on_shape` changes no kept item (as today, signals doc 4.7) | As today |
+| L3 `on_edit` | The model it gives back has the list as it was (a case of "labels fit") | After the reports are applied, run the full keys call, compare the block list, and verify the items no report named |
+| L4 | None | The same engine check as for `on_edit` |
+
+The `quiet`, `focus_keyed` and fingerprint promises of signals doc 4.7 go away with their forms (section 5).
+
+Where this leaves soundness: a template cannot say a wrong label. Hand-written L3 can, at each `.named` and each `.writes`, and the check host sees it only on the paths the tests run. This is the class of promise that `focus_keyed` has today (`packages/html/Html.roc:244-247`), now at more places. roc-signals has no such promise, because its lenses are generated. The guarantee of this design belongs to L4; section 8 has the row that would close the gap for L3.
+
+## 4. Layers
+
+The layer map of the layers doc (4.1) stays.
+
+| Layer | Change |
+|---|---|
+| L1 runtime (`hostlib/engine`, hosts) | Resolve and intern labels, compute overlaps; label scopes and tables (op 7, `n` 1 and 2); the `=` marks; a range for keys calls; drop self; edit reports (`say!` kind 9) in `reconcile`; labels kept with a pending reply; the "all" report. The sets option, which only the web host has today (`build.zig:85-96`), in the desktop and dvui hosts too |
+| L2a core IR | No new variant and no new op field. `Attr.On` gets one field, its write labels. `Template.Op.b` holds masks or names; a handler op's `n` 1 is drop self. `Ctx.say!` gets kind 9 |
+| L2b lifting (`Lens`, `Lift`) | `Lens` gets a name (a `Str`, "" for none) and `named`; `with_shared` gives the pair of the names of its lenses; `filtered` drops the name. `focus` of a named lens wraps its view in a label scope; `each`, `each_sel` and `each_with` put their labels in the each op and read a range in their keys hole; `Ctx.zoom` passes the label to replies |
+| L3 `Html` | `on_edit` and `Edit`, `.writes(...)`. The forms of section 5 become aliases, then go |
+| L4 shpc | A label table for each template; masks over paths at their known depth, with the fields a lambda literal reads; the place of a component or plain view; subscription labels; `=` marks; statements with reports; `shpc explain`. No `EachBy` fingerprint |
+
+## 5. What goes away
+
+The audit of the forms is done [source: `packages/core/Lift.roc`, `packages/html/Html.roc`, `packages/core/Lens.roc`]. Two facts decide it:
+
+| Fact | Result |
+|---|---|
+| `focus_with(local, sh, view)` is `focus(Lens.with_shared(local, sh), view)` | It is a lens, not a view form. The lens carries a pair of labels |
+| An item of an `each_with` reads its item and the shared state, and its handler is an opaque function of both. The fingerprint exists to find out, after the write, if the handler changed the shared state | The item handler says it before the write: `Lens.local({})` and `Lens.shared({})`, which the library gives for a `Shared` part, have the names `@local` and `@shared` |
+
+| Form | Verdict | Becomes |
+|---|---|---|
+| `focus_keyed(key, lens, view)` | Goes | `focus` of a named lens |
+| `.quiet()`, and the quiet promise of `on_at` | Goes | `.writes(labels)`, or the name of the lens of `on_at` |
+| `focus_with`, `focus_shared` | Go | `focus(local.with_shared(sh), view)`. The scope has a pair: `local\|shared` |
+| `each_shared(lens, key, item)` | Goes | `each_with(lens, key, Lens.shared({}), item)` |
+| `each_with_eq`, `each_shared_eq` | Leave `Html` | `each_with` needs no gate after a labelled write. `Lift.each_with_eq` stays for `Dvui` until W6 measures the gates |
+| The `EachBy` fingerprint (E7) | Goes | `each_with` gives a plain each op, with `b` the label of the list and then the label of the shared state. That is the layout of M4: the keys, then what the items watch |
+
+Stay:
+
+| Form | Why |
+|---|---|
+| `each_with` | The item type differs (`Shared(a, b)`, not `a`), so it cannot be `each` with another lens |
+| `focus_policy` | It is `focus` of a lens whose `over` runs the policy, but that lens is not given to the user: it breaks the lens laws (`packages/core/Lens.roc:7-12`), and in an `each` its policy would see the list with the item taken out. Its scope has no name, so what is under it has the label of the scope around: wide, never wrong |
+| `each_policy` | Its zoom is its own: an effectful handler reads its item in place, and the policy gets the key of the writer. Its item handlers have the label of the scope around (the `up_all` of today), and its gate stays: for an opaque `s -> s` over the list a compare is the only way. No app in the repository uses it, only tests |
+| `each_eq`, `focus_eq`, `memo` | Opt-in, for writes that are "all" (root replies). No longer the way to make a plain handler cheap, and no longer needed as the desktop default if W6 measures so (E3) |
+| `each_sel` | A selection wakes two items, finer than a label of the selection field |
+| `on_shape`, `remove_if` | The shape mode, and drop self |
+| `on_list`, `each_computed`, `each_window`, `focus_try` | Not about what a write touched |
+
+How a write in a `Shared` part refreshes:
+
+| Handler in the item | Write labels | Refresh |
+|---|---|---|
+| `on_at(Lens.local({}), ...)`, or any handler under `focus(Lens.local({}), ...)` | The item | The writer's row, as in an `each` |
+| `on_at(Lens.shared({}), ...)` | The shared state | Every hole that reads it, in every list and scope |
+| A plain handler on the whole part | Both | The same as a write of the shared state. Sound, but wider than today, where the fingerprint finds that the shared state is the same |
+
+Three cases get wider when the old forms go. The "all" report of the check host has a line for each, and W6 has a gate on them:
+
+| Case | Today | After |
+|---|---|---|
+| `on_at` with a lens that has no name, at the root | Quiet: 11 holes in TodoMVC | "all": 412 holes (signals doc 7.1) |
+| `each_with` whose shared lens has no name | The fingerprint finds no change | Every write refreshes every item |
+| A plain handler on a `Shared` part | The fingerprint finds no change | All readers of the shared state |
+
+Count: `Html` goes from 10 forms of `each` to 7 and from 7 forms of `focus` to 4, and loses 3 promises (quiet, `focus_keyed`, the fingerprint rule). The library gains `Lens.named` and `on_edit`, and `.writes(...)` takes the place of `.quiet()`.
+
+Condition: the fingerprint, the quiet mode and the `focus_keyed` rule are what a host without sets has. They go only when every host is built with sets, so W6 starts with that decision (1,458 bytes of host code, shpc doc 5.11). Until then both mechanisms are in the tree, and `.writes(...)` does nothing on a host without sets.
+
+## 6. Effect on the limits
+
+| Row | After this phase |
+|---|---|
+| E1 conservative sets | Finer: paths, not root fields, and the fields a lambda literal reads. A call of a named function still reads the whole path of its argument (`left(model)` reads all) |
+| E2 code with no write set | L3 handlers with a named lens or `.writes(...)`, subscriptions, and replies under a lens or scope have one. Root replies in plain Roc stay "all" |
+| E3 root write to some rows | An `update` report: only the named rows refresh, with no gate and no copy. A `map` with an opaque function stays O(n) |
+| E4 derived values from nothing | Stays, but runs only after a write to a path it reads |
+| E5 keys on each list refresh | Gone for reported edits and drop self on a stored list. Stays for sorts, whole new lists, replies, and every computed list: the TodoMVC list is `todos.keep_if(...)`, so it keeps its keys call |
+| E7 fingerprint | Gone on hosts with sets |
+| E9 modes are promises | Templates: none. L3: labels fit, and `on_shape`; both checked, in the check host only |
+| E6, E10, E11 | Not in this phase |
+| E8 | Done (`ecdc97f`) |
+| D1 to D6 (desktop) | Not in this phase. D1 and D2 are done in the perf pass (`docs/gpu/blitz-design.md` 12, Perf pass). This phase touches the desktop host in three places: the sets option (W1), `say!` kind 9 (W5), and the gate default (W6) |
+
+## 7. Steps
+
+Each step: a probe or a measurement first, a test that fails without it, and the signals doc (8.1) updated.
+
+| Step | Work | Gate |
+|---|---|---|
+| W0 | Probe by hand: the L3 TodoMVC and stress with labels written into the ops, on the sets host of M4, with their views put under a `focus` of a named lens where the view allows. Measure the size of a `Str` field in `Attr.On` (3.1) | Hole calls fall by 10 % or more; no broken promise in the browser suites. Under 10 %: L3 gets no labels, and W2 is only `.writes(...)`. The field over 300 bytes: the event name carrier |
+| W1 | The token grammar; the label table (op 7, `n` 2); `compile.zig` resolves, interns and computes overlaps, and makes a handler's mask again when read paths were added; shpc writes a table of root fields (the sets of today); the sets option in the desktop and dvui hosts | `scripts/shpc-ops-diff.sh`: the same ops plus one table op; each of the three template apps within 300 bytes; the count of read paths of stress under 64; a test with a `switch` branch that brings a new read path after the handler was compiled |
+| W2 | `Lens.named`; label scopes; the labels field of `On`, `.writes(...)`; replies keep the label of their zoom; the "all" report | The hole counts W0 measured; `copies_test` unchanged; a mutant with wrong names fails; on a host without sets, scopes `settings` and `settings.theme` side by side both refresh |
+| W3 | shpc: paths at their known depth; a lambda literal given to a list function reads the item fields it names (`todos.all(\|t\| t.done)` reads `todos.done`); components and plain views at their place; subscription labels; `shpc explain` | Typing in a todo's edit field does not call the toggle-all hole or the "clear completed" `{#if}`. `left(model)` is still called: it is a named function. Goldens `m2`, `m3` |
+| W4 | The `=` marks; a range for keys calls; drop self; `EachBy` and the fingerprint out of shpc. L3 on the same engine path: pair scopes, `@local` and `@shared`, `each_with` as a plain each | jsbench remove row, L3 and template: no keys call (`jsbench_test` counts); a `remove_if` whose test is false frees nothing; `shared_test` and `SharedTests` pass with no fingerprint call on a sets host; `packages/ui/Ui.roc` and the ticker with `on_at(Lens.local({}), ...)` call no more holes than today |
+| W5 | Edit reports: `say!` kind 9 in the hosts; shpc statements with reports; L3 `on_edit` | jsbench append, swap and "update every 10th row", in L3 with `on_edit` and in the template with its handlers as statements: no keys call, hole calls only for the named rows. A report under an `if` that does not run changes nothing. The stress fuzz under the check host. The size of one `on_edit` in the L3 jsbench |
+| W6 | Decide sets as the default of every host; then remove the forms of section 5 (aliases for one release); update the docs and the dvui and desktop apps; decide the desktop gate default by measuring with gates off | All suites; a shorter `Html` export list; no app larger; in every example and in `Ui.roc`, no handler and no `each_with` that is wider than before (the three cases of section 5) |
+
+Allocation gate (from W1 on; `docs/SHPC_DESIGN.md` 12.3): each scenario with a hole count gate also has a committed limit of allocation calls and requested bytes for the update. A count over its limit fails the step; time is reported and does not fail it.
+
+W0 to W2 give L3 what it can get. W3 to W5 are shpc and the engine, plus `on_edit`. W6 makes the library smaller. The phase covers steps 3 to 5 of `docs/gpu/PERF-PASS.md` (E3, E2 and the cheap rows); the desktop rows stay there.
+
+## 8. Not in this phase, and why
+
+| Idea | Why not now | When |
+|---|---|---|
+| Generated lenses for L3: a tool writes a named lens for each field of the model type, so a name cannot be wrong | It would close the soundness gap of 3.6 for most L3 code, as roc-signals does. It needs a generator that reads the model type; shpc has the parser | First candidate after W2, if the check host finds wrong names in real use |
+| Write labels at run time: a handler reports what it wrote, as it reports list edits, so a key that changes nothing wakes nothing | The channel of 3.4 could carry it, but a pure user handler cannot say it; only shpc could, for its statements | After W5, if a profile shows no-op handlers |
+| Local state held by the host outside the root model (more roots) | It splits the one model, and a part with its own model type inside a `View(s)` needs a type the language cannot hide. Its own design | Not planned in this phase |
+| A keyed table with sorted and filtered views kept up to date in O(changes) (the roc-signals `Table`) | Reports give exact edits on a stored `List`; a computed list still pays a keys call | When an app shows a list over 100k items through `each_window`. Then as a package, not in core |
+| One Roc call for each event, with all affected holes computed together (the full "derivative" form) | It changes the call layout of every host, and the cost it removes (one boxed call for each hole) is not measured | After a profile shows boxed calls over 20 % of an update |
+| Incremental folds (a count kept by +1 and -1) | Only shpc could do it, for a fixed list of folds; W3 already stops the recompute after unrelated writes | If a profile of a real app shows a fold |
+| A path hole with no Roc call: the host reads the field at its offset in the model (roux does this for its templates, with `roc glue` layouts). With it the host could also compare scalar fields before and after a handler, with no labels | The host does not know the layout of the model, and a lens writes a list in place, so a pointer compare does not see the change. It ties the host to the compiler's layout | A probe after W6, for scalar fields only, if boxed hole calls show in a profile |
+| A signal graph, context types | They are what roc-signals pays | Not planned |
+| Workers (E11) | Separate from change tracking | Its own design |
+
+## 9. Risks and open questions
+
+| Risk or question | Plan |
+|---|---|
+| A wrong label gives a stale page in a release build | The check host line (3.6) on every path the tests run: the exposure of `focus_keyed` today, at more places. Template apps are not exposed. Generated lenses (section 8) are the fix if it bites |
+| L3 gains little, because most holes of a hand-written view are plain root lambdas | W0 measures it first, with a stop rule |
+| Labels cost size: one table for each template, one name for each L3 label site, the resolve and intern code of the host | W1 gate (300 bytes for each template app). The ops of shpc keep their M4 form, so the risk is the host code |
+| `Lens` and `Attr.On` each get a `Str` field, so the code of each `lift` instance grows | W0 measures the L3 TodoMVC before W2. Fallback for `On`: the event name carrier (3.1) |
+| `on_edit` is an effectful handler, and its code (apply an `Edit`, write the report) is made again for each list type | W5 measures one `on_edit` in the L3 jsbench |
+| A host that does not know `say!` kind 9, or a `TestHost` run | The report is dropped and the refresh is a shape refresh or full: slower, never wrong. The host must then not trust the `=` mark: W5 adds the kind to every host before shpc writes the mark |
+| A plain handler on a `Shared` part, an `on_at` with no name and an `each_with` with no name get wider (section 5) | The "all" report; the W4 and W6 gates |
+| Sets do not become the default of a release host | The forms of section 5 stay on that host; the gains of W1 to W5 hold where sets are on |
+| More than 64 read paths in an app, or in one template | App: the rest share a bit. Template: shpc folds paths into prefixes. W1 counts the paths of stress |
+
+## 10. Open questions of the architecture
+
+These are larger than this phase. They are here so that the steps do not hide them.
+
+| Question | State |
+|---|---|
+| The role of L3. Every gain of this phase is full for templates and partial for hand-written views: L3 keeps promises, its plain root holes stay "all", and it needs hints | Not decided: is L3 a first-class way to write an app, or mainly the layer that templates compile to? The answer decides if generated lenses (section 8) are built. W0 gives the first number |
+| Async writes. A reply or a task write at the root is an opaque `s -> s`: "all" | Only replies under a lens or a scope get a label (3.5) |
+| Computed lists and derived values. A filtered or sorted list pays a keys call; a derived value is computed again from nothing (E4) | Not in this phase (section 8). The TodoMVC list is filtered |
+| Write labels are fixed for a handler | Section 8, the run-time row |
+| Private state of a component needs a field in the root model | Section 8, the local state row |
+
+One cause is behind the second, third and fourth: the host cannot see into a pure function. Only a compiler (shpc) or a report at run time can.
+
+What keeps this design Shpadoinkle and not roc-signals: one model, a handler is `s -> s`, parts compose by lens, and no type of the framework in a user's signature. The run-time rule ("a write says what it touched") is the one roc-signals has; the difference is where the knowledge comes from. There the user builds it through the API. Here it comes from the lenses or from shpc, and plain code runs without it. Local state as more roots, write sets in user code, or cells would cross that line.
+
+## 11. Review against roc-signals (2026-11-21)
+
+An independent review read this design, the code, and roc-signals at `e23f5c6`. It built and ran nothing. Its verdict: this design, built as written, is better for some uses, not overall. The flaws it found in the first draft are fixed above (edit reports for the index hole, the `=` mark for computed lists, the keys range, drop self by one key, the pair in a scope, no `Lens.policy`, the narrower L3 claim).
+
+| Axis | Better | Why |
+|---|---|---|
+| Templates | This design | No lenses, no labels to write, exact by construction |
+| Composition | This design | `focus(lens, view)`, against context types and `where` clauses on each view function |
+| Size and cost | This design, on what is recorded | The engine is in the Zig host and measured. roc-signals compiles its engine (13k lines of Roc) into each app and records no wasm sizes |
+| Exact edits of a stored list | This design, when built | Their plain `each` compares O(n) items, and their own benchmark app uses it |
+| Soundness of hand-written code | roc-signals | Its lenses are generated and its write set is the handler's answer; here a label is a promise |
+| Writes that depend on what the handler did | roc-signals | Labels here are fixed for a handler |
+| Replies at the root | roc-signals | Exact there; "all" here |
+| Local state | roc-signals | A non-goal here |
+| Large sorted or filtered lists | roc-signals | Its tables; here a computed list pays a keys call |
+| Maturity | roc-signals | Built, with specs and fuzz targets. In shipping builds its table and local state writes copy (roc-lang/roc#12957, #13012) |
+
+## 12. Tools beside this phase (2026-11-22)
+
+A comparison with roux (rocstache templates) and Terrocotta found three gaps that this phase does not close. Their design is in `docs/SHPC_DESIGN.md` section 12. Their place in the order of work is the work queue at the top of this doc. They are important features, not side items: dev mode and the language server are milestones M5 and M6 there.
+
+| Item | What | What this phase must keep for it |
+|---|---|---|
+| Dev mode (`shpc dev`, SHPC 12.1) | Reload on any edit, for L3 and templates, on the web, desktop and dvui hosts. A markup edit of a template without a build, the model kept. The model kept over a build is open (a probe) | The label table (op 7, `n` 2), the masks and the `=` marks are spec data, never code, so a markup edit can change them without a build. A hole, keys call and handler stays named by a number in the spec. Label scopes of L3 (op 7, `n` 1) are made by Roc code: an L3 edit is always a build |
+| Language server (`shpc lsp`, SHPC 12.2) | Diagnostics, completion, hover, go to definition, a grammar | `shpc explain` (W3) gives the read and write set of a hole or handler as data, for hover |
+| Allocation gate (SHPC 12.3) | A committed limit of allocation calls and bytes for each measured update | Section 7: it is a gate of W1 to W6 |
+
+Dev mode and L3: an L3 view is Roc code, so there is no reload without a build for it. L3 gets the reload after a build and, when the probe finds a way, the kept model.
+

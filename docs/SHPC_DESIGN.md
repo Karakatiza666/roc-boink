@@ -503,6 +503,7 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 | Promises | The check host is the oracle for inferred modes and fingerprints: any broken promise line fails a browser test (`TodoPage.close!`) | as now |
 | Copies | `examples/copies.roc` as `.shp` with `tests/e2e/copies_test.roc` | `stat_write` below 4 KB, as now |
 | Size | TodoMVC, jsbench, copies: generated against hand-written L3 | never larger than L3; TodoMVC within 0.5 KB of the golden. Status: TodoMVC 120,915 against 142,028 (pass); jsbench 81,635 against 80,389 (miss, 3) |
+| Allocations (planned, 12.3) | The check host counts allocation calls and requested bytes for each update (new counters). Each browser scenario with a hole count gate (TodoMVC add and toggle, jsbench rows, stress) also has a committed limit for both numbers | A count over its limit fails; time is reported and does not fail. A limit changes only in a commit that says why |
 
 ## 9. Milestones
 
@@ -513,6 +514,8 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 | M2 (done) | Components on a structural scope record, snippets, `{@render}` of L3 views, `{#each ..., i}`, `{#each ... select=}`, `{#key as}`, `Ctx` handlers at the root | jsbench as `.shp` (`examples/jsbench_shp`): `jsbench_test` passes with the hole counts of L3 (3.1); 81,635 bytes against 80,389 for L3 (3) |
 | M3 (done) | `Ctx` handlers in items (the handler at the root type, its `Ctx` zoomed to the item, no `lift_act_with`), subscriptions (`<shp:port>`, `every`, `window`, `url`) and task nodes (`<shp:task>`, with a key) | stress as `.shp` (`examples/stress_shp`): `stress_test` passes (3.1); 142,763 bytes against 178,817 for L3 (3) |
 | M4 | Svelte 5 direction: the op list emitted in place of `Template.lower` (done, release-ops flavor, 5.10); read and write sets to the host (done, 5.11: the `ops` and `release-ops` flavors, a hole skips a write with no common field, hole calls -25% TodoMVC, -30% stress); derived values: an `{#each}` over a derived index list, its indexes kept by the host (done, 5.12); scalar derived values stay `{@const}` (5.12) | hole counts fall for root writes; size table (5.10: TodoMVC 106,287, jsbench 77,251, stress 139,735 with release-ops) |
+| M5 (planned) | Dev mode, 12.1: `shpc dev app.roc` on the web host, then desktop and dvui. Level 1 (reload with a new build) for any app, also L3 only; level 2 (markup without a build) for templates; level 3 (model kept over a build) after its probe | 12.1 gates |
+| M6 (planned) | Language server and grammar, 12.2 | 12.2 gates |
 
 ## 10. Open questions
 
@@ -524,7 +527,7 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 | Q4: model type in another module (`import Types exposing [Model]`) | shpc reads that file's alias with the same P3 scan |
 | Q5: multi-line expressions in attributes | copied line by line; map per line |
 | Q6: golden 1.7 KB over the probe | measure the `EachBy` fingerprint against `Switch`, and `shp_str` instances |
-| Q7: editor support | no language server in M1; `shpc check` and `shpc build` map errors (5.9). Later a `.shp` grammar for highlighting |
+| Q7: editor support | Planned (section 12.2, milestone M6): a language server `shpc lsp` and a tree-sitter grammar. Until then `shpc check` and `shpc build` map errors (5.9) |
 | Desktop (`Dvui`) | The IR is shared, but element names and props differ. Not in M1 |
 | Q8: what stays coarse after M4 | Listed in `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1. For shpc: read sets are lost at function calls and `model` (E1); derived fields are computed from nothing again (E4); the `EachBy` fingerprint stays (E7); `{#key e}` compiled one template for each key value and the host never freed it (E8, fixed after M4: `Switch(1, ...)`, one template, and the host frees unused switch branches) |
 
@@ -570,3 +573,85 @@ Found while implementing; the golden in `tests/shpc/todomvc/` has them.
 | An effect statement | its prelude lines in the arm | its lines in a block of their own | Two effect statements may bind the same names (`ctx`, an item) |
 | `focus_keyed` | (L3) | no template form: a write of a field outside the lists is `quiet` already (`<button onclick={a = a + 1}>` in `Stress.shp`) | `Keyed` is deprecated; a quiet write does not visit the items either |
 | `on=` | an attribute name `on<event>` | also `on` alone, the handler of a subscription | The event comes from the subscription |
+
+## 12. Dev mode, language server, allocation gate (design, 2026-11-22)
+
+Nothing here is built. The order of this work among the other next items is the work queue at the top of `docs/SHPADOINKLE_WRITES.md` (items 2, 4 and 5). The source is a comparison with roux and its rocstache templates (https://github.com/Eldhus/roux at `e147f21`, https://github.com/Eldhus/rocstache at `ec1d555`) and with Terrocotta (https://github.com/obust/terrocotta at `d497a06`), read and not run. Evidence labels as in the signals doc.
+
+What roux has that this project lacks [source: its `docs/templates.md`]: an edit to markup reaches the browser without a build and the app keeps its state (templates are bytecode beside the executable, not Roc code); a language server and a tree-sitter grammar. What Terrocotta has [source: its `bench/README.md`]: a committed limit of allocation calls and bytes for each benchmark, which fails a run, while time does not.
+
+### 12.1 Dev mode
+
+One command, `shpc dev app.roc` (all `shpc build` options). It builds, runs the app on a dev host, watches the app directory, and sends each change to the running app. It works for an app with no `.shp` file too: shpc already runs plain roc for such a directory (section 6).
+
+Three levels. Each edit takes the lowest level that is correct for it.
+
+| Level | Edit | What happens | Layers | State of the app |
+|---|---|---|---|---|
+| 1. Reload | Any `.roc` file; a hole, handler, script block or model type of a `.shp` | A build. Then the web page loads the new wasm; the desktop and dvui hosts start the new program in the same window place | L3 and templates | Lost, unless level 3 |
+| 2. Markup | A `.shp` edit that leaves the generated Roc code the same: static text, elements, static attributes and classes, order and nesting of blocks, a hole moved or used one more time | No build. shpc writes the new specs to a side file; the engine compiles the templates again and mounts the view with the model it holds | Templates only | Kept: the model is not touched. Focus, scroll and text selection are lost (a new mount); fix later by adopting nodes, as hydration does |
+| 3. Model kept over a build | As level 1 | The dev host saves the model before the reload and gives it to the new program | L3 and templates | Kept when the model type is the same; else a normal start and one line that says so |
+
+Why L3 has no level 2: an L3 view is Roc code, so each edit of it is a build. This is the same split as roux has ("an edit to a hole's Roc ... Roc builds the app again and it restarts"). L3 gets levels 1 and 3. A message on an error is shown over the page or the window and in the terminal, and the last good build keeps running (as roux dev).
+
+**Level 2, how.** It fits the op list of 5.10, because a spec is plain data and names its functions by number:
+
+| Part | Change |
+|---|---|
+| Split of the generated module | shpc can already tell the two parts apart: the specs (`shp_spec_K`: op codes, `n`, `a`, `b`, the hole numbers, and the label table of `docs/SHPADOINKLE_WRITES.md` W1) and the code (holes, keys, handlers, branch tables). An edit is level 2 when the code part is byte-identical and each number a new spec uses exists. shpc keeps the hole numbers stable for this: a hole gets its number from its expression text and scope, not from its place, so a moved hole keeps its number [inferred: P8 numbers by place today; to check] |
+| The side file | `.shpc/<app>/specs.<n>`: all spec lists, in the form of the constants. Written only by `shpc dev` |
+| A dev flavor of the platform | As `release-ops`, plus: the engine keeps the boxed functions of the first op list by kind and number, and builds the ops of a new spec from them. A switch branch carries its spec number, so the engine can use the new list of a branch without a call. No app code changes |
+| The engine | In `hostlib/engine` behind a comptime option `dev`, so the web, desktop and dvui hosts share it. Off in a release build: no byte in a release host |
+| The trigger | Web: the dev server tells the page over a socket. Desktop and dvui: the host polls the stamp of the side file (the file stamps of desktop M7) |
+| Text in a hole | `{"Total: ${n}"}` is Roc, so an edit of it is level 1. Text outside holes is level 2 |
+
+**Level 3, open.** The model must pass from the old program to the new one. The two have separate memories (two wasm instances; two processes), and the layout may differ. Ways, to probe in this order:
+
+1. A copy by layout: the host copies the model as bytes plus its heap parts when both builds report the same layout identity (roux checks such an identity from `roc glue` for its templates). No user code. It ties the dev host to the compiler's layout; a release host is not affected.
+2. Functions from the app: `save : Model -> Str` and `load : Str -> Try(Model, _)` in the app record, used only by the dev host. Exact, and good for an app that already persists its model.
+3. Replay: the dev host records the events and runs them again on the new build. No model access, but it breaks when the edit changes what an event meant.
+
+Not decided. Closures in the model (a view or a handler held as data) rule out 1 and 2 for that field.
+
+| Step | Gate |
+|---|---|
+| D1: `shpc dev` on the web host with level 1; errors over the page; the last good build stays | An edit of `examples/todomvc/app.roc` (L3) and of a hole in `TodoMvc.shp` each reach the page; a build error does not stop the page |
+| D2: level 2 on the web host | An edit of a class and of a static text in `TodoMvc.shp` reaches the page with no roc run, and the todos typed before are there. Target: under 100 ms from save to paint [not measured]. A release wasm is byte-identical to one built before D2 |
+| D3: levels 1 and 2 on desktop and dvui | The same two edits in a desktop template app; the window keeps its place |
+| D4: probe for level 3, then build one way | The L3 TodoMVC keeps its todos over an edit of its view |
+
+### 12.2 Language server
+
+`shpc lsp`, the Language Server Protocol over stdio, and a tree-sitter grammar for `.shp`. Both read `.shp` files only: an L3 file is plain Roc and Roc's own tools serve it.
+
+| Feature | Source in shpc | Cost |
+|---|---|---|
+| Diagnostics as you type | P1 to P6 on the open buffer: markup, blocks, names, scopes, handler statements (the messages of section 7). No roc run | A parse for each change; an edit of a component checks its users again |
+| Diagnostics on save | `shpc check`, with roc's report mapped to the `.shp` line (5.9) | A roc check |
+| Completion | Fields of the model and of an item after a dot (the P3 scan of the model alias, Q4); names in scope (4.4); block and directive names; component names and their props | The P3 and P5 tables |
+| Hover | The type of a name where P3 knows it; on a hole or a handler, its read or write set (`shpc explain`, `docs/SHPADOINKLE_WRITES.md` W3) | `shpc explain` must give its answer as data, not only as text |
+| Go to definition | A component, a snippet, a field of the model alias, a function of the script block | The line map |
+| Grammar | Highlighting of tags, blocks and directives; holes and the script block as Roc (an injection of the Roc grammar). An editor extension (Zed first, as rocstache; then VS Code) | Its own small repo or folder |
+
+Limits: types inside a hole expression come from roc, so a type error in a hole shows on save, not as you type. Hover on an expression that P3 cannot type shows nothing.
+
+| Step | Gate |
+|---|---|
+| L1: the grammar and one editor extension | The examples highlight; the grammar's own tests |
+| L2: `shpc lsp` with both kinds of diagnostics | Each golden `messages.txt` and `report.txt` case gives the same lines through the server |
+| L3: completion, hover with sets, go to definition | A script of requests against `tests/shpc/features` |
+
+### 12.3 Allocation gate
+
+Time on a shared machine is noise; the count of allocations for one update is exact. So each scenario that has a hole count gate also gets a limit of allocation calls and requested bytes for the update, in a committed file. The check host gets a counter for each (today it has `stat_write`, the bytes written, which `copies_test` reads; signals doc 7.4; the allocator is `hostlib/alloc.zig`). A count over the limit fails; a limit changes only in a commit that says why (a compiler nightly, a design step).
+
+Why now: the copies that roc-signals has in shipping builds (roc-lang/roc#12957, #13012) are of this kind, and a new nightly can bring one in with no change here. `copies_test` guards one case; this guards each measured scenario. It is the gate for the steps of `docs/SHPADOINKLE_WRITES.md` section 7 as well.
+
+### 12.4 Not taken from roux
+
+| Idea | Why not |
+|---|---|
+| A path hole with no Roc call: the host reads the field at its offset (`roc glue` layouts) | The host does not know the layout of the model (signals doc 6.7), and a lens writes a list in place, so the host could not see a change by comparing pointers. Listed as a later probe in `docs/SHPADOINKLE_WRITES.md` section 8 |
+| The type of a template's input inferred from its tags and written to a file in git | A `.shp` names its model type (4.1) and roc checks the holes against it |
+| Fragments rendered alone for a server patch | No server-driven updates here; static render and hydration stay |
+

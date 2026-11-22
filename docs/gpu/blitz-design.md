@@ -1435,12 +1435,25 @@ much as the change, not the mounted document. D2: what is left for a large DOM t
   one op per property needs the shared engine to say which style hole changed (`writeStyle`
   gets the joined string).
 
-### Next phase of the shared engine (2026-11-22, design only)
+### Next phase and the queue of next work (2026-11-22, design only)
 
 `docs/SHPADOINKLE_WRITES.md` ("a write says what it touched") is the design of the next phase
 of the shared engine and of `Lift`, `Html` and shpc. Nothing of it is built or measured. It
 covers steps 3 to 5 of `docs/gpu/PERF-PASS.md` (E3, E2 and the cheap engine rows); the desktop
-rows D3 to D6 stay in the perf pass. What it means for this host:
+rows D3 to D6 stay in the perf pass.
+
+**The queue of next work is one list: "Work queue" at the top of `docs/SHPADOINKLE_WRITES.md`.**
+Take it in that order:
+
+1. W0, the probe (WRITES section 7).
+2. Allocation counters in the check host and a committed limit for each measured update
+   (`docs/SHPC_DESIGN.md` 12.3). It is a gate of all later steps.
+3. W1 to W6 (WRITES section 7).
+4. Dev mode, `shpc dev`, steps D1 to D4 (`docs/SHPC_DESIGN.md` 12.1). D3 is this host: reload
+   after a build, and a template markup edit without a build, the window kept in place.
+5. The language server and grammar, steps L1 to L3 (`docs/SHPC_DESIGN.md` 12.2).
+
+What the queue means for this host:
 
 - **Read and write sets on the desktop.** Only the web host is built with the sets of shpc M4
   today (`build.zig:85-96`). Step W1 adds the option to the desktop engine build, so that a hole
