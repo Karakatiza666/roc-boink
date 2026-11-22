@@ -509,7 +509,7 @@ export fn shp_engine_defer_apply(bh: u32, f: Callable, writes: u64) bool {
 /// The read bits a reply or task write wakes, for the refresh after it: those that write
 /// set `writes` overlaps, made now (`writeMask`), so a read path that a switch branch
 /// brought after the handler ran is woken too (WRITES 3.1, "Late templates"; the web
-/// host keeps the bits of `E.ACT_DEPS` instead). `refreshAll` puts DEPS back to ALL.
+/// host does the same since 6f2da3f). `refreshAll` puts DEPS back to ALL.
 fn writeDeps(writes: u64) void {
     if (Native.sets) E.DEPS = E.Compiler.writeMask(writes);
 }
