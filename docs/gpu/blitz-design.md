@@ -1707,6 +1707,77 @@ the desktop, tests for the patches that had none (Blitz 0004, 0009's Space path,
   session's uncommitted `gen.zig` edits included). (7) The quit file is checked by polling,
   not with a file watcher, as `dev-error` is.
 
+### W2: label scopes, write labels and reply labels on the desktop (2026-11-22)
+
+WRITES W2 (`docs/SHPADOINKLE_WRITES.md` 3.1, 3.5, 7; shpc commit 412db89) on the desktop:
+`Html.scope(labels, view)` and `.writes(labels)` from L3, and replies and task writes that
+keep the labels of their handler's scope. The desktop's plain platform lowers the view with
+`Template.lower_checked`, which keeps the scopes (op 7, `n` 0, key byte 1 then the labels)
+and the labels after the event, and the desktop engine is built with the sets, so an L3 app
+gets its labels with no `ops` flavor.
+
+- **The event alone.** `Native.on` gives the ON op `hd.name` (the event without its write
+  labels), and `runAct` gives `ACT.event` the same, so the DOM gets `click`, not
+  `click status`, and a task the handler starts is named `[on click]`.
+- **Reply labels.** `shp_engine_act_writes()` (a read entry): while a handler's acts run,
+  its `Handler.reply` (the labels of the label scope around it, as path bits); ALL for a
+  subscription, outside an act, or without sets. `tasks.rs` keeps it in each task's `Info`
+  (`writes`) at `Host.start!`; a task started or spawned by a task inherits its starter's;
+  a task node, a task at init and a write with no task and no act get ALL. Every reply
+  effect is a task on the desktop (`main.roc` `send_effect!`), so the three write paths
+  cover them all: a write on a fiber (`shp_engine_write_commit(bh, out, writes)`), an R8
+  `defer!` (`run_defer`, the task still there: it ends only after its body scope closed) and
+  a main-stack write (`do_write`; a handler's queued `access!` keeps the act's set from when
+  it was queued) both through `shp_engine_defer_apply(bh, f, writes)`. The engine sets
+  `E.DEPS = writeMask(writes)` before `refreshAll`, which puts it back to ALL.
+- **One difference from the web host.** The web keeps the read bits (`Reply.deps =
+  E.ACT_DEPS`); the desktop keeps the write set and makes the bits at the write
+  (`writeMask`), as a handler does (WRITES 3.1, "Late templates"): a switch branch compiled
+  between the handler and its reply can bring a read path under the scope, and kept bits
+  would miss it. The paths are interned for the whole run, so the set stays valid.
+- **The "all" report.** `shp_engine_stats` has 14 fields: the last four are
+  `E.allReport()` (holes, holes that read all, handlers and subscriptions, those that write
+  all). The harness line `labels` prints them.
+- **Test** (`scripts/desktop.sh scopes`, also the end of `sets`, so in `test`):
+  `tests/desktop/sets/scopes.roc`, an L3 view with seven scopes (`draft`, `items` twice,
+  `count`, `status loads`, `loads`, `busy status`), handlers with `.writes`, a Load button
+  whose `ctx.after!` reply writes `status` and `loads` (a task write on its fiber), a Run
+  button whose `ctx.run!` task writes on its fiber and has a `defer!`, and one hole outside
+  every scope; script `tests/desktop/sets/scopes.txt` under `--shp-check`. The same view
+  without labels is made from the file (the bodies of `scope` and `writes` replaced). Gates:
+  both runs pass with no broken promise; the same DOM after each step; fewer hole calls with
+  labels, in all and in the `until` steps (where the replies and task writes land); the task
+  of the Load handler is `t1 start [on click]` (`SHP_TRACE`); the mutant whose Load scope is
+  `status` (its reply also writes `loads`, read in scope `loads`) fails with `broken
+  promise: read set: after the "task write" handler ... a hole changed from "0" to "1"`.
+  Measured (29 steps): 304 hole calls without labels, 112 with them (-63 %);
+  in the `until` steps 60 -> 17 (the Load reply 12 -> 4, the Run task's two writes and its
+  defer 36 -> 9, the second reply 12 -> 4); the report at mount and at the end: holes 9,
+  reading all 1 (the summary), handlers and subscriptions 6, writing all 0.
+- **Revert checks** (each once, then restored, the host rebuilt): line 250 back to
+  `.event.asSlice()`: the clicks on `.writes` handlers never arrive (`#list` stays empty,
+  the DOM differs, the scopes run fails); line 431 back: `FAIL sets: the task of the Load
+  handler is not named by its event alone: t1 start [on click status]`; tasks keep ALL (the
+  state before this entry): `hole calls ... replies and task writes 60 are not below ...
+  60`, and the mutant is not caught; tasks keep 0 (a set too narrow): the debug check
+  fails the labelled run and the DOM differs (`#loads` stays `0`).
+- **todomvc_shp and the limits.** The sets script still gives 743 hole calls without sets
+  and 540 with them (shpc writes a label table, not scopes, so its handlers' replies keep
+  ALL). Every allocation limit of `tests/desktop/alloc_limits.txt` measures exactly as
+  committed (m3/todos, m5/biglist, perf/keys and both sets flavors): nothing re-recorded.
+- **CI** (`scripts/ci.sh --only ...`, `CI_TIMEOUT=900`): the seven desktop steps
+  passed: desktop-test 233 s (cargo tests, ui 43 of 43, sets with scopes, the allocs mutant,
+  dev), desktop-window 6 s, desktop-windows 6 s, desktop-dev-window 8 s, desktop-a11y 17 s,
+  desktop-cross 53 s (4 targets), desktop-release-smoke 131 s. The web and dvui steps were not
+  run here.
+- **Deviations.** (1) Reply sets are kept as write sets and masked at the write (above), not
+  as bits. (2) The test is in `tests/desktop/sets/`, not `examples/desktop/`, and its
+  unlabelled twin is made by `sed` from it, so the two cannot drift. (3) The 431 gate reads
+  the task trace (`SHP_TRACE=1`, stderr) in `scripts/desktop.sh`, not a harness line: the
+  event of `ACT` is seen only in the task's path. (4) The mutant of item 2 that the suite
+  keeps is an app whose scope says less than its reply writes (as the web's stress mutant);
+  the host mutants (ALL, 0) were run once, above.
+
 ## 13. Risks
 
 | Risk | Mitigation |

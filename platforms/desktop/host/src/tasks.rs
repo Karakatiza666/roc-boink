@@ -23,7 +23,10 @@
 //!   applied on the main stack when that scope ends, last first, through its block, or
 //!   the block's anchor when the block went (R8, `engine::defer_apply`). A write made on
 //!   the main stack while the engine runs (a handler's `access!`) is queued and applied
-//!   right after that engine call returned.
+//!   right after that engine call returned. Each write refreshes with the write set its
+//!   task keeps (WRITES W2, 3.5): the labels of the label scope around the handler that
+//!   started it (`engine::act_writes`), inherited by the tasks a task starts or spawns;
+//!   "all" for a task node, a task started at init, or a write whose set is unknown.
 //! - **Children and scopes** (4.4): `Host.spawn!` makes a child of the running task's
 //!   innermost scope (same owner, anchor and env block; path "<parent> > spawn");
 //!   `join!`/`first!` wait (cancellation points); `take!` gives the result thunk;
@@ -143,6 +146,9 @@ struct Info {
     busy_turns: u32,
     wrote: bool,
     busy_named: bool,
+    /// The write set of its writes (WRITES W2, 3.5): the label scope of the handler that
+    /// started it, its starter's for a task a task started, else all (`engine::ALL_WRITES`).
+    writes: u64,
 }
 
 struct KeyEntry {
@@ -304,8 +310,9 @@ struct State {
     defer_anchors: Vec<(u32, u32)>,
     /// Tasks `Host.start!` gave before `sim`/`real` (record mode): block, key, box.
     recorded: Vec<(u32, String, RocErasedCallable)>,
-    /// Main-stack writes made while the engine ran: block, box, writer's serial.
-    queued: Vec<(u32, RocErasedCallable, u32)>,
+    /// Main-stack writes made while the engine ran: block, box, writer's serial (0: none),
+    /// write set (`engine::act_writes`).
+    queued: Vec<(u32, RocErasedCallable, u32, u64)>,
     // Real mode.
     t0: u64,
     real_trace: bool,
@@ -965,7 +972,7 @@ pub fn deinit() {
     for (_, _, task) in std::mem::take(&mut s.recorded) {
         roc::decref_fn(task);
     }
-    for (_, f, _) in std::mem::take(&mut s.queued) {
+    for (_, f, _, _) in std::mem::take(&mut s.queued) {
         roc::decref_fn(f);
     }
     if mode() == Mode::Record {
@@ -1127,8 +1134,10 @@ pub fn start_task(block: u32, key: &str, task: RocErasedCallable) {
     }
     let mut owner = Owner { block: 0, sub: NONE };
     let mut path = String::new();
+    let mut writes = engine::ALL_WRITES;
     if let Some(a) = engine::act() {
         owner = Owner { block: a.block, sub: if a.sub { a.index } else { NONE } };
+        writes = engine::act_writes();
         if a.sub {
             // Named by the nearest `id` around the task node.
             if let Some(id) = view::nearest_id(a.block) {
@@ -1146,6 +1155,7 @@ pub fn start_task(block: u32, key: &str, task: RocErasedCallable) {
             return;
         }
         owner = inf(cur).owner;
+        writes = inf(cur).writes;
         path = format!("{} > {}", inf(cur).path, if key.is_empty() { "run" } else { key });
     } else {
         path.push_str("init");
@@ -1185,6 +1195,7 @@ pub fn start_task(block: u32, key: &str, task: RocErasedCallable) {
         busy_turns: 0,
         wrote: false,
         busy_named: false,
+        writes,
     }));
     s.live.push(i);
     if block != 0 {
@@ -1246,6 +1257,7 @@ pub fn spawn_child(task: RocErasedCallable) -> u64 {
         busy_turns: 0,
         wrote: false,
         busy_named: false,
+        writes: c.writes,
     }));
     s.live.push(i);
     if inf(i).env_block != 0 {
@@ -1327,7 +1339,9 @@ fn run_defer(t: *mut Task, d: Defer) {
     } else {
         ts().defer_anchors.iter().find(|a| a.0 == block).map(|a| a.1).unwrap_or(block)
     };
-    if engine::defer_apply(at, d.f) {
+    // The task is still there: a task ends only after its body scope closed.
+    let writes = info_of(t).map_or(engine::ALL_WRITES, |i| inf(i).writes);
+    if engine::defer_apply(at, d.f, writes) {
         ts().counts.defers += 1;
         note(format!("t{who} defer applied"));
         after_write();
@@ -1416,7 +1430,7 @@ fn on_end(t: *mut Task) {
 // ---------------------------------------------------------------- writes, model, env
 
 /// A write on the main stack, outside the engine.
-fn do_write(block: u32, f: RocErasedCallable, who: u32) {
+fn do_write(block: u32, f: RocErasedCallable, who: u32, writes: u64) {
     if !engine::live(block) {
         ts().counts.dropped += 1;
         note(format!("t{who} write dropped (block gone)"));
@@ -1424,15 +1438,15 @@ fn do_write(block: u32, f: RocErasedCallable, who: u32) {
     }
     ts().counts.writes += 1;
     note(format!("t{who} write"));
-    engine::defer_apply(block, f);
+    engine::defer_apply(block, f, writes);
     after_write();
 }
 
 /// The main-stack writes queued while the engine ran (each box dropped after).
 pub fn apply_queued() {
     while !ts().queued.is_empty() {
-        let (block, f, who) = ts().queued.remove(0);
-        do_write(block, f, who);
+        let (block, f, who, writes) = ts().queued.remove(0);
+        do_write(block, f, who, writes);
         roc::decref_fn(f);
     }
 }
@@ -1482,22 +1496,28 @@ pub fn write(block: u32, wmode: u32, f: RocErasedCallable) {
             return;
         };
         let serial = inf(i).serial;
+        let writes = inf(i).writes;
         let mut commit = move || {
             ts().counts.writes += 1;
             note(format!("t{serial} write"));
-            engine::write_commit(block, out);
+            engine::write_commit(block, out, writes);
             after_write();
         };
         sched::call_on_main(&mut commit);
         return;
     }
     let who = cur.map(|i| inf(i).serial).unwrap_or(0);
+    // The running task's set; else a handler's (its label scope) while its acts run; else all.
+    let writes = match cur {
+        Some(i) => inf(i).writes,
+        None => engine::act_writes(),
+    };
     if engine::running() {
         // A handler's `access!` (inside `shp_engine_dispatch`): after the handler returned.
-        ts().queued.push((block, f, who));
+        ts().queued.push((block, f, who, writes));
         return;
     }
-    do_write(block, f, who);
+    do_write(block, f, who, writes);
     roc::decref_fn(f);
 }
 

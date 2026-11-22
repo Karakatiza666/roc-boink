@@ -73,6 +73,9 @@
 //! expect delta NAME FIELD MIN MAX   FIELD (tmpls, compiles, probes, unused, heap, calls:
 //!                            hole and keys calls, roc) grew by MIN to MAX since `mark NAME`
 //!                            (values on stderr, `[stats]`)
+//! labels                     print the "all" report of the live templates (WRITES 3.2,
+//!                            `shp_engine_stats`): `labels: holes H, reading all A;
+//!                            handlers and subscriptions N, writing all W`
 //! allocs NAME                the allocation gate (docs/SHPC_DESIGN.md 12.3): Roc's
 //!                            allocation calls and requested bytes of the last update of
 //!                            the step before must be within the limits of key
@@ -799,6 +802,13 @@ impl Run {
                 }
             }
             ("allocs", 2) => self.allocs(&w[1]),
+            ("labels", 1) => {
+                let s = engine::stats();
+                self.say(&format!(
+                    "  labels: holes {}, reading all {}; handlers and subscriptions {}, writing all {}",
+                    s.holes, s.holes_all, s.handlers, s.handlers_all
+                ));
+            }
             ("keydown", 2) | ("keyup", 2) => {
                 let Some((key, code, mods)) = parse_key(&w[1]) else { return self.fail(&format!("bad key {:?}", w[1])) };
                 let ev = if cmd == "keydown" { UiEvent::KeyDown(key_event(key, code, mods, KeyState::Pressed)) } else { UiEvent::KeyUp(key_event(key, code, mods, KeyState::Released)) };

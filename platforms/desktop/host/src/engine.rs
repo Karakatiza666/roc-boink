@@ -18,14 +18,15 @@ unsafe extern "C" {
     fn shp_engine_dispatch(block: u32, handler: u32, data_ptr: *const u8, data_len: usize) -> u32;
     fn shp_engine_fire(block: u32, sub: u32, data_ptr: *const u8, data_len: usize) -> u32;
     fn shp_engine_write_compute(block: u32, f: RocErasedCallable, out: *mut RocBox) -> bool;
-    fn shp_engine_write_commit(block: u32, out: RocBox) -> bool;
-    fn shp_engine_defer_apply(block: u32, f: RocErasedCallable) -> bool;
+    fn shp_engine_write_commit(block: u32, out: RocBox, writes: u64) -> bool;
+    fn shp_engine_defer_apply(block: u32, f: RocErasedCallable, writes: u64) -> bool;
+    fn shp_engine_act_writes() -> u64;
     fn shp_engine_model(block: u32) -> RocBox;
     fn shp_engine_env(block: u32) -> RocListWith<u64, false>;
     fn shp_engine_live(handle: u32) -> bool;
     fn shp_engine_epoch() -> u32;
     fn shp_engine_live_blocks() -> u32;
-    fn shp_engine_stats(out: *mut [u64; 10]);
+    fn shp_engine_stats(out: *mut [u64; 14]);
     fn shp_engine_act(block: *mut u32, sub: *mut u32, index: *mut u32, ev_len: *mut usize) -> *const u8;
     fn shp_engine_anchor(block: u32) -> u32;
     fn shp_engine_first_node(block: u32) -> u32;
@@ -180,15 +181,28 @@ pub fn write_compute(block: u32, f: RocErasedCallable) -> Option<RocBox> {
     if unsafe { shp_engine_write_compute(block, f, &mut out) } { Some(out) } else { None }
 }
 
+/// A write set that is "all": the refresh after the write calls every hole (always safe).
+pub const ALL_WRITES: u64 = u64::MAX;
+
 /// On the main stack, right after `write_compute`: install `out` (owned) and refresh.
-pub fn write_commit(block: u32, out: RocBox) -> bool {
-    unsafe { shp_engine_write_commit(block, out) }
+/// `writes`: the write set the task keeps (`act_writes` when it started; `ALL_WRITES`
+/// when unknown), so the refresh skips the holes whose labels it misses (WRITES W2).
+pub fn write_commit(block: u32, out: RocBox, writes: u64) -> bool {
+    unsafe { shp_engine_write_commit(block, out, writes) }
 }
 
 /// On the main stack, outside the engine: apply write box `f` (borrowed) through
-/// `block` now (R8 defers, main-stack writes); false when the block is gone.
-pub fn defer_apply(block: u32, f: RocErasedCallable) -> bool {
-    unsafe { shp_engine_defer_apply(block, f) }
+/// `block` now (R8 defers, main-stack writes); false when the block is gone. `writes`
+/// as for `write_commit`.
+pub fn defer_apply(block: u32, f: RocErasedCallable, writes: u64) -> bool {
+    unsafe { shp_engine_defer_apply(block, f, writes) }
+}
+
+/// The write set a reply or task started now keeps (WRITES W2, 3.5): while a handler's
+/// acts run, the labels of the label scope around it; `ALL_WRITES` otherwise (a
+/// subscription, no act, an engine without sets).
+pub fn act_writes() -> u64 {
+    unsafe { shp_engine_act_writes() }
 }
 
 /// The handler or subscription whose acts run now.
@@ -311,12 +325,33 @@ pub struct Stats {
     pub alloc_bytes: u64,
     /// Updates measured since the start.
     pub updates: u64,
+    /// The "all" report over the live templates (WRITES 3.2): holes, holes that read
+    /// all, handlers and subscriptions, those that write all (without sets every one is all).
+    pub holes: u64,
+    pub holes_all: u64,
+    pub handlers: u64,
+    pub handlers_all: u64,
 }
 
 pub fn stats() -> Stats {
-    let mut o = [0u64; 10];
+    let mut o = [0u64; 14];
     unsafe { shp_engine_stats(&mut o) };
-    Stats { tmpls: o[0], compiles: o[1], probes: o[2], unused: o[3], heap: o[4], calls: o[5], sets: o[6] != 0, allocs: o[7], alloc_bytes: o[8], updates: o[9] }
+    Stats {
+        tmpls: o[0],
+        compiles: o[1],
+        probes: o[2],
+        unused: o[3],
+        heap: o[4],
+        calls: o[5],
+        sets: o[6] != 0,
+        allocs: o[7],
+        alloc_bytes: o[8],
+        updates: o[9],
+        holes: o[10],
+        holes_all: o[11],
+        handlers: o[12],
+        handlers_all: o[13],
+    }
 }
 
 /// Bumped by every refresh (`when!` wakeups, R10).

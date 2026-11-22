@@ -247,7 +247,7 @@ const Native = struct {
         emit(ops.ATTR, .{ E.blk(i).base + ref, 0, 0, 0 }, bstr("style"), bstr(value.items));
     }
     pub fn on(i: u32, hd: *const E.Compiler.Handler, k: u32) void {
-        emit(ops.ON, .{ E.blk(i).base + hd.ref, E.handleOf(i), k, 0 }, bstr(hd.event.asSlice()), .{});
+        emit(ops.ON, .{ E.blk(i).base + hd.ref, E.handleOf(i), k, 0 }, bstr(hd.name), .{});
     }
     pub fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {
         emit(ops.SUB, .{ E.handleOf(i), k, 0, 0 }, bstr(sb.kind.asSlice()), bstr(sb.arg.asSlice()));
@@ -428,7 +428,7 @@ fn runAct(bh: u32, n: u32, ev: []const u8, sub: bool) bool {
     const t = E.tmpl(blk(i).tmpl);
     if (n >= (if (sub) t.subs.len else t.handlers.len)) fatal("engine: no such handler");
     const before = ACT;
-    ACT = .{ .block = bh, .sub = sub, .index = n, .event = if (sub) t.subs[n].arg.asSlice() else t.handlers[n].event.asSlice() };
+    ACT = .{ .block = bh, .sub = sub, .index = n, .event = if (sub) t.subs[n].arg.asSlice() else t.handlers[n].name };
     defer ACT = before;
     const mode: u8 = if (sub) 0 else t.handlers[n].mode;
     const full = mode & (compile.MODE_QUIET | compile.MODE_SHAPE) == 0;
@@ -457,9 +457,11 @@ export fn shp_engine_write_compute(bh: u32, f: Callable, out: *abi.RocBox) bool 
 }
 
 /// On the main stack, right after `shp_engine_write_compute`: `out` (owned) becomes
-/// the model, then a refresh as after a handler (ops to the buffer). False when the
-/// block went in between (`out` is dropped).
-export fn shp_engine_write_commit(bh: u32, out: abi.RocBox) bool {
+/// the model, then a refresh as after a handler (ops to the buffer). `writes`: the write
+/// set the task keeps from the handler that started it (`shp_engine_act_writes`; ALL:
+/// unknown), so the refresh skips the holes whose labels it misses (WRITES W2, 3.5).
+/// False when the block went in between (`out` is dropped).
+export fn shp_engine_write_commit(bh: u32, out: abi.RocBox, writes: u64) bool {
     enter("shp_engine_write_commit");
     defer leave();
     const i = liveBlock(bh) orelse {
@@ -476,6 +478,7 @@ export fn shp_engine_write_commit(bh: u32, out: abi.RocBox) bool {
     E.MODEL = out;
     E.DBG_EVENT = "task write";
     E.writeFrom(i);
+    writeDeps(writes);
     E.refreshAll(.full);
     return true;
 }
@@ -483,9 +486,9 @@ export fn shp_engine_write_commit(bh: u32, out: abi.RocBox) bool {
 /// On the main stack, outside the engine: apply write box `f` (borrowed, `{ model, env }
 /// -> model`) through block `bh` now and refresh as after a handler (R3): an R8 defer
 /// at the end of a task's scope, or a write made on the main stack (a handler's
-/// `access!`, queued by the host until the handler's engine call returned). False (and
-/// nothing called) when the block is gone.
-export fn shp_engine_defer_apply(bh: u32, f: Callable) bool {
+/// `access!`, queued by the host until the handler's engine call returned). `writes` as
+/// for `shp_engine_write_commit`. False (and nothing called) when the block is gone.
+export fn shp_engine_defer_apply(bh: u32, f: Callable, writes: u64) bool {
     enter("shp_engine_defer_apply");
     defer leave();
     const i = liveBlock(bh) orelse return false;
@@ -498,8 +501,33 @@ export fn shp_engine_defer_apply(bh: u32, f: Callable) bool {
     E.MODEL = out;
     E.DBG_EVENT = "task write";
     E.writeFrom(i);
+    writeDeps(writes);
     E.refreshAll(.full);
     return true;
+}
+
+/// The read bits a reply or task write wakes, for the refresh after it: those that write
+/// set `writes` overlaps, made now (`writeMask`), so a read path that a switch branch
+/// brought after the handler ran is woken too (WRITES 3.1, "Late templates"; the web
+/// host keeps the bits of `E.ACT_DEPS` instead). `refreshAll` puts DEPS back to ALL.
+fn writeDeps(writes: u64) void {
+    if (Native.sets) E.DEPS = E.Compiler.writeMask(writes);
+}
+
+/// The write set (paths, not read bits) that a reply or task started now keeps (WRITES
+/// W2, 3.5): while a handler's acts run, the labels of the label scope around it, its
+/// zoom (`Handler.reply`; not its own `.writes`, which cover its statements only); ALL
+/// for a subscription, outside an act, or without sets. The host stores it with the
+/// task and gives it back to `shp_engine_write_commit` and `shp_engine_defer_apply`.
+/// A read entry.
+export fn shp_engine_act_writes() u64 {
+    if (!Native.sets) return compile.ALL;
+    const a = ACT orelse return compile.ALL;
+    if (a.sub) return compile.ALL;
+    const i = liveBlock(a.block) orelse return compile.ALL;
+    const t = E.tmpl(blk(i).tmpl);
+    if (a.index >= t.handlers.len) return compile.ALL;
+    return t.handlers[a.index].reply;
 }
 
 /// The handler or subscription whose acts run now (a read entry): block handle,
@@ -600,9 +628,12 @@ export fn shp_engine_live_blocks() u32 {
 /// live templates, compiles of switch branches, entries looked at by switch lookups,
 /// entries no block uses, bytes the engine holds, hole and keys calls since the start
 /// (the mount included, the debug check not), whether the engine reads the sets (1),
-/// Roc's allocation calls and requested bytes of the last update, updates measured.
-export fn shp_engine_stats(out: *[10]u64) void {
-    out.* = .{ E.LIVE_TMPLS, E.STAT_COMPILES, E.STAT_PROBES, E.N_UNUSED, HEAP_LIVE, TOTAL_CALLS, @intFromBool(Native.sets), STAT_ALLOCS, STAT_ALLOC_BYTES, STAT_UPDATES };
+/// Roc's allocation calls and requested bytes of the last update, updates measured, and
+/// the "all" report over the live templates (WRITES 3.2, `E.allReport`): holes, holes
+/// that read all, handlers and subscriptions, those that write all.
+export fn shp_engine_stats(out: *[14]u64) void {
+    const r = E.allReport();
+    out.* = .{ E.LIVE_TMPLS, E.STAT_COMPILES, E.STAT_PROBES, E.N_UNUSED, HEAP_LIVE, TOTAL_CALLS, @intFromBool(Native.sets), STAT_ALLOCS, STAT_ALLOC_BYTES, STAT_UPDATES, r[0], r[1], r[2], r[3] };
 }
 
 /// The op buffer: `len` records. Valid until `shp_engine_ops_clear` or the next

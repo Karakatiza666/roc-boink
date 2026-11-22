@@ -40,7 +40,11 @@
 #                                       flavor and on the plain platform, the same DOM after
 #                                       each step of tests/desktop/sets/todomvc.txt, fewer hole
 #                                       calls with the sets, and the mutant with wrong read
-#                                       sets caught by the debug check
+#                                       sets caught by the debug check; then scopes
+#   scripts/desktop.sh scopes           WRITES W2 on the plain platform: the L3 label scopes and
+#                                       write labels of tests/desktop/sets/scopes.roc against
+#                                       the same view without labels (fewer hole calls, also
+#                                       for replies and task writes), and its mutant
 #   scripts/desktop.sh allocs           the allocation gate (docs/SHPC_DESIGN.md 12.3): the
 #                                       `allocs NAME` lines of the harness scripts check the
 #                                       last update's Roc allocation calls and bytes against
@@ -1003,6 +1007,74 @@ sets() {
 		echo "desktop: FAIL sets: op 7 n 1 (a label scope) must be a plain scope (W1, becdb64): $(grep -m1 'FAIL check:' "$dir/labels.out" | sed 's/^FAIL check: //' | cut -c1-140)"
 		fails=$((fails + 1))
 	fi
+	scopes || fails=$((fails + 1))
+	[ $fails -eq 0 ]
+}
+
+# WRITES W2 on the plain platform (docs/gpu/blitz-design.md 12, "W2"): tests/desktop/sets/
+# scopes.roc, an L3 view with label scopes (`Html.scope`) and write labels (`.writes`),
+# lowered by `Template.lower_checked`, under the debug check with tests/desktop/sets/
+# scopes.txt. Gates: the clicks on handlers with `.writes` arrive (the ON op gives the DOM
+# the event alone, engine.zig `Native.on`); a task started by such a handler is named by
+# the event alone (`[on click]`, engine.zig `runAct`); the same view without labels (the
+# bodies of `scope` and `writes` replaced) gives the same DOM after each step with more
+# hole calls, in all and in the steps where the Load reply and the Run task write (their
+# write set is the label scope of their handler, kept with the task: tasks.rs); the mutant
+# whose Load scope misses the `loads` its reply writes fails with a broken read set.
+scopes() {
+	local dir=$OUT/sets m=$OUT/sets-scopes src=tests/desktop/sets/scopes.roc script=tests/desktop/sets/scopes.txt fails=0 exe code
+	mkdir -p "$dir"
+	rm -rf "$m"
+	mkdir -p "$m"
+	# Copies one directory as deep as the test's, so the package paths hold.
+	sed -e 's/^scope = |labels, v| Html.scope(labels, v)$/scope = |_labels, v| v/' \
+		-e 's/^writes = |a, labels| a.writes(labels)$/writes = |a, _labels| a/' "$src" > "$m/scopes_plain.roc"
+	sed -e 's/^				"status loads",$/				"status",/' "$src" > "$m/scopes_mutant.roc"
+	if grep -q 'Html.scope(labels' "$m/scopes_plain.roc" || grep -q 'a.writes(labels)' "$m/scopes_plain.roc" || grep -q '^				"status loads",$' "$m/scopes_mutant.roc"; then
+		echo "desktop: FAIL sets: the copies of $src were not made ($src changed: update scopes in scripts/desktop.sh)"
+		return 1
+	fi
+	local f
+	for f in scopes scopes_plain; do
+		if [ $f = scopes ]; then exe=$(build_app "$src"); else exe=$(build_app "$m/$f.roc"); fi || { echo "desktop: FAIL sets: $f did not build"; return 1; }
+		code=0
+		SHP_TRACE=1 SHP_UI_TRACE="$dir/$f.trace" timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/$f.out" 2> "$dir/$f.err" || code=$?
+		if [ $code -ne 0 ]; then
+			echo "desktop: FAIL sets: $f with $script (exit $code)"
+			grep -A3 FAIL "$dir/$f.out" | head -20
+			fails=$((fails + 1))
+		fi
+	done
+	if ! grep -q 't1 start \[on click\]$' "$dir/scopes.err"; then
+		echo "desktop: FAIL sets: the task of the Load handler is not named by its event alone: $(grep -m1 ' t1 start ' "$dir/scopes.err")"
+		fails=$((fails + 1))
+	fi
+	if ! diff <(grep -v '^calls ' "$dir/scopes_plain.trace") <(grep -v '^calls ' "$dir/scopes.trace") > "$dir/scopes-dom.diff"; then
+		echo "desktop: FAIL sets: scopes: the DOM differs with and without labels after a step"
+		head -20 "$dir/scopes-dom.diff"
+		fails=$((fails + 1))
+	fi
+	local with without rwith rwithout
+	without=$(awk '/^calls /{s+=$2} END{print s+0}' "$dir/scopes_plain.trace")
+	with=$(awk '/^calls /{s+=$2} END{print s+0}' "$dir/scopes.trace")
+	# The `until` steps: the refreshes after the replies and the task's writes.
+	rwithout=$(awk '/^> /{u = ($2 == "until")} /^calls /{if (u) s+=$2} END{print s+0}' "$dir/scopes_plain.trace")
+	rwith=$(awk '/^> /{u = ($2 == "until")} /^calls /{if (u) s+=$2} END{print s+0}' "$dir/scopes.trace")
+	if [ "$with" -ge "$without" ] || [ "$rwith" -ge "$rwithout" ]; then
+		echo "desktop: FAIL sets: scopes: hole calls with labels ($with; replies and task writes $rwith) are not below those without ($without; $rwithout)"
+		fails=$((fails + 1))
+	fi
+	echo "desktop: sets: scopes (L3, WRITES W2), $(grep -c '^> ' "$dir/scopes.trace") steps: hole calls without labels $without, with labels $with; in the reply and task write steps $rwithout -> $rwith; $(grep -m1 'labels:' "$dir/scopes.out" | sed 's/^ *//')"
+	exe=$(build_app "$m/scopes_mutant.roc") || { echo "desktop: FAIL sets: scopes_mutant did not build"; return 1; }
+	code=0
+	timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/scopes_mutant.out" 2> "$dir/scopes_mutant.err" || code=$?
+	if [ $code -ne 0 ] && grep -q 'FAIL check: broken promise: read set: after the "task write"' "$dir/scopes_mutant.out"; then
+		echo "desktop: sets: the scopes mutant (a reply writes outside its scope's labels) fails: $(grep -m1 'FAIL check: broken promise: read set' "$dir/scopes_mutant.out" | sed 's/^FAIL check: //' | cut -c1-150)"
+	else
+		echo "desktop: FAIL sets: the scopes mutant (a reply writes outside its scope's labels) was not caught (exit $code)"
+		grep FAIL "$dir/scopes_mutant.out" | head -5
+		fails=$((fails + 1))
+	fi
 	[ $fails -eq 0 ]
 }
 
@@ -1212,6 +1284,7 @@ perf) host > /dev/null; tests/desktop/perf/run.sh; ROC="$ROC" tests/desktop/perf
 run) shift; host > /dev/null; run_app "$@" ;;
 build) shift; host > /dev/null; build_app "$@" ;;
 sets) host > /dev/null; sets ;;
+scopes) host > /dev/null; scopes ;;
 allocs) host > /dev/null; allocs ;;
 ops) ops_flavor && echo "$ROOT/$PF/ops.roc" ;;
 dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then bash tests/desktop/dev/run.sh --selftest --window; else dev_test; fi ;;
