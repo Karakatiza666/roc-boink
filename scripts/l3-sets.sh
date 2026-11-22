@@ -4,7 +4,7 @@
 #   1. examples/todomvc/app.roc and examples/stress.roc on release and release-ops
 #      (scripts/roc-build-app.sh): scripts/shpc-ops-diff.mjs steps both, the same DOM and
 #      counters after each step, no step calling more holes with sets, and the sum of hole
-#      calls with sets at most the W2 gate (TodoMVC 159, stress 3,416; the W0 hand labels
+#      calls with sets at most the gate (TodoMVC 159; stress 3,106 since W3, where its port subscriptions write their scope; the W0 hand labels
 #      gave 167 and 3,486 on the steps of that time).
 #   2. Those apps and examples/scopes.roc on the check host with sets (the ops flavor):
 #      the TodoMVC suite, stress_test and scopes_test, where a hole that a skipped refresh
@@ -42,7 +42,7 @@ serve "$((port + 1))" "l3-ops-$opt"
 serve "$((port + 2))" "l3-sets-$opt"
 bad=0
 SHP_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
-  SHP_DIFF_APPS="todomvc stress" SHP_DIFF_MAX="todomvc=159 stress=3416" \
+  SHP_DIFF_APPS="todomvc stress" SHP_DIFF_MAX="todomvc=159 stress=3106" \
   timeout 300 node scripts/shpc-ops-diff.mjs "http://127.0.0.1:$port" "http://127.0.0.1:$((port + 1))" || bad=1
 export PATH="$(dirname "$roc"):$pw/.bin:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$((port + 2))" JOY_OPT="l3-sets-$opt"

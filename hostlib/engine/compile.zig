@@ -851,7 +851,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 // place in document order.
                 SUB => {
                     const mode: u8 = @intCast(o.n & 7);
-                    const deps: Deps = if (use_sets) (if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else ALL) else {};
+                    // Without bit 3 the set is the label scope's (all at the root), as for a
+                    // handler with no labels (W3: shpc scopes a set that does not fit in `n`).
+                    const deps: Deps = if (use_sets) (if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false)) else {};
                     if (html) {
                         try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps });
                     } else {

@@ -1,0 +1,28 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../platforms/shpadoinkle/main.roc",
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Parts
+
+# Components and a plain view at their place (tests/e2e/parts_test.roc,
+# docs/SHPADOINKLE_WRITES.md W3): Parts.shp places the component Counter.shp at the
+# root field `total` and in each item, with a prop that reads a field outside its
+# place, and the plain view Plain.roc at `plain`. shpc puts a label scope around each
+# (its place and what its props read), so on a host with sets a write elsewhere skips
+# their holes, and a write of a prop's field does not.
+Model : Parts.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Parts.init!(flags, ctx)
+
+view : View(Model)
+view = Parts.view
+
+# The op list for the ops platform flavors (scripts/roc-build-app.sh).
+ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops = Parts.ops

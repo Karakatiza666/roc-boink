@@ -7,6 +7,8 @@
 #   messages.txt: shpc must fail on the (one) .shp with exactly these messages, or
 #   report.txt: `shpc check app.roc` in a copy of the case reports exactly this
 #   (roc's errors mapped back to the .shp and .roc files, docs/SHPC_DESIGN.md 5.9).
+# A case with outputs may also hold Foo.explain.txt or Foo.explain.json: `shpc explain`
+# of Foo.shp (with --json for the second) gives exactly that (docs/SHPADOINKLE_WRITES.md W3).
 # Then `shpc check` of each examples/<app>/ that has .shp files.
 # Run from the repo root. Writes only under .tmp/shpc-test/.
 set -u
@@ -63,6 +65,13 @@ for case in tests/shpc/*/; do
       for f in "$b.roc" "$b.roc.map"; do
         if ! diff -u "$case/$f" "$work/$name/$f" >"$work/$name.diff"; then
           echo "FAIL $name: $f differs"; head -60 "$work/$name.diff"; ok=0; fail=1
+        fi
+      done
+      for kind in txt json; do
+        [ -f "$case/$b.explain.$kind" ] || continue
+        flag=; [ $kind = json ] && flag=--json
+        if ! (cd "$work/$name" && timeout 20 "$shpc" explain $flag "$b.shp") | diff -u "$case/$b.explain.$kind" - >"$work/$name.explain.diff"; then
+          echo "FAIL $name: $b.explain.$kind differs"; head -40 "$work/$name.explain.diff"; ok=0; fail=1
         fi
       done
     done

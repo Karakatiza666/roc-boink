@@ -161,6 +161,9 @@ pub const Parser = struct {
                     const e = try ps.hole(ps.p + 1);
                     try out.append(ps.gpa, .{ .expr = e });
                 }
+            } else if (src[ps.p] == '<') {
+                // Not a tag, a closing tag or a comment: in HTML a bare `<` in text is an error.
+                return ps.fail(ps.p, "BARE <", "A `<` in text starts a tag here: write `&lt;` for the character.", .{});
             } else {
                 const start = ps.p;
                 while (ps.p < src.len and src[ps.p] != '<' and src[ps.p] != '{') ps.p += 1;

@@ -4,7 +4,8 @@
 #   examples/todomvc/tests/ against the TodoMVC template examples/todomvc_shp,
 #   tests/e2e/jsbench_test.roc against the jsbench template examples/jsbench_shp,
 #   tests/e2e/stress_test.roc against the stress template examples/stress_shp,
-#   tests/e2e/outer_test.roc against examples/outer_shp (a list with a fingerprint).
+#   tests/e2e/outer_test.roc against examples/outer_shp (a list with a fingerprint),
+#   tests/e2e/parts_test.roc against examples/parts_shp (components and a plain view at their place).
 # Usage: shpc-e2e.sh <roc> <opt> <port> [ops]. The apps are built as
 # build/shpc-<opt>/{todomvc,jsbench,stress,outer_shp}.wasm and served under /todomvc/, ...
 # `ops`: on the ops flavor of the check host (scripts/roc-build-app.sh), into
@@ -30,6 +31,7 @@ for app in todomvc jsbench stress; do
 done
 # Its own name, as `zig build apps` gives it, so e2e-shp runs the test too (without sets).
 scripts/roc-build-app.sh "$roc" "$opt" examples/outer_shp/app.roc "$out/outer_shp.wasm" $flavor || exit 1
+scripts/roc-build-app.sh "$roc" "$opt" examples/parts_shp/app.roc "$out/parts_shp.wasm" $flavor || exit 1
 export PATH="$(dirname "$roc"):$pw:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$dir"
 # The template calls 15 holes for an add, not 16: its list is a derived index list,
@@ -41,6 +43,13 @@ export TODOMVC_ADD_CALLS=15
 [ "$flavor" = ops ] && export JSBENCH_SELECT_CALLS=3
 # With the read sets: a write of `note` skips the fingerprint of the rows (8.1, E7).
 [ "$flavor" = ops ] && export OUTER_NOTE_CALLS=2
+# Typing in a todo's edit field writes `todos.draft`. With the read sets at their depth
+# (docs/SHPADOINKLE_WRITES.md W3) it misses the toggle-all hole and the "clear completed"
+# `{#if}`, which read `todos.done`: 10 holes, not 12 (W1's root fields) or 16 (no sets).
+if [ "$flavor" = ops ]; then export TODOMVC_EDIT_CALLS=10; else export TODOMVC_EDIT_CALLS=16; fi
+# The components and the plain view sit in label scopes of their place (W3): a write of
+# `other` calls only the button's hole with the sets.
+[ "$flavor" = ops ] && export PARTS_OTHER_CALLS=1
 node platforms/shpadoinkle/www/serve.mjs "$port" "$dir" >/dev/null 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
@@ -50,7 +59,7 @@ for _ in $(seq 100); do
   sleep 0.1
 done
 pass=0 fail=0
-for t in examples/todomvc/tests/*_test.roc tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc; do
+for t in examples/todomvc/tests/*_test.roc tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc; do
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then
     pass=$((pass + 1)); echo "PASS $t"
   else

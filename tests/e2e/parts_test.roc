@@ -1,0 +1,52 @@
+# Components and a plain view at their place (examples/parts_shp,
+# docs/SHPADOINKLE_WRITES.md W3). The counter at `total` shows the prop `label={title}`
+# and each item's counter `label={item.name}`: writing those fields must refresh the
+# counters, through the label scope of their place, which names what their props
+# read. A write of `other` reaches none of them: on a host with sets it calls only
+# the button's hole (PARTS_OTHER_CALLS=1, scripts/shpc-e2e.sh ops), without sets
+# every hole (6). The render law and the promise check hold after each step.
+app [main!] {
+	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
+	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
+}
+
+import pf.Env
+import playwright.Playwright exposing [assert!]
+import Browser
+
+main! = |_args| {
+	{ browser, page } = Browser.open!("parts_shp", "#title")?
+
+	# A prop that reads a field outside the component's place.
+	page.find("#title").fill!("Sum")?
+	assert!(page.find("main > .counter b").has_text("Sum: 0")) ? |e| TitleShouldReachTheCounter(Str.inspect(e))
+	page.find("main > .counter .inc").click!()?
+	assert!(page.find("main > .counter b").has_text("Sum: 5")) ? |e| CounterShouldWriteItsPlace(Str.inspect(e))
+
+	# An item's counter: its prop reads the item's name, its state the item's tally.
+	page.find("li:nth-child(2) .name").fill!("pear")?
+	assert!(page.find("li:nth-child(2) .counter b").has_text("pear: 0")) ? |e| NameShouldReachTheItemCounter(Str.inspect(e))
+	page.find("li:nth-child(2) .counter .inc").click!()?
+	assert!(page.find("li:nth-child(2) .counter b").has_text("pear: 2")) ? |e| ItemCounterShouldWriteItsTally(Str.inspect(e))
+
+	# The plain view at `plain`.
+	page.find(".plain").click!()?
+	assert!(page.find(".plain").has_text("1")) ? |e| PlainViewShouldWriteItsPlace(Str.inspect(e))
+
+	# A write outside every place.
+	page.find("#other").click!()?
+	assert!(page.find("#other").has_text("1")) ? |e| OtherShouldCount(Str.inspect(e))
+	want = Env.var_str!("PARTS_OTHER_CALLS") ?? "6"
+	calls = Browser.eval!(page, "app.stats.calls")?
+	if calls != want {
+		Err(OtherCalls(calls, want))
+	}?
+	Browser.labels!(page, "parts")?
+
+	law = Browser.law!(page)?
+	if !(law.starts_with("ok ")) {
+		Err(RenderLaw(law))
+	}?
+	browser.close!()?
+	Ok({})
+}

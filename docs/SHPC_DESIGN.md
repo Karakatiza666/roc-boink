@@ -307,7 +307,8 @@ Scopes come from the tree: the root, each `{#each}` body (adds the item, later t
 | Use | Path |
 |---|---|
 | model field `f` | `f`, or `f.a.b` for a field chain |
-| item `x` of `{#each p as x}` | `p[*]`, or `p[*].a` |
+| item `x` of `{#each p as x}` | `p`, or `p.a` for `x.a`: all items are one path (since W3, `docs/SHPADOINKLE_WRITES.md`; before, the root field) |
+| `xs.f(\|t\| ...)` with `f` an item function (`all`, `any`, `keep_if`, `drop_if`, `count_if`, `map`, `find_first`, `find_last`, `find_first_index`, `find_last_index`) and a lambda literal that uses `t` only as `t.a...` | `xs.a` for each field it names (`todos.all(\|t\| t.done)` reads `todos.done`); `t` used whole, or a lambda called on the result: all of `xs` (W3) |
 | `model` | everything |
 | a name passed to a function (`left(model)`, `visible(filter, todo)`) | the whole path of that name |
 
@@ -426,10 +427,12 @@ shpc knows which root fields each hole reads and each handler writes, so it stat
 
 | Part | Form |
 |---|---|
-| Field bits | field `k` of the model record (in declaration order) is bit `k`; a model with more than 64 fields gives "all" for the fields from the 65th |
+| Bits | since shpc 0.10.0 (W3) a path of the model (5.5) gets bit `k` in order of first use (`pathBit`), up to 64; past that a path takes its root field's bit, or all. Before (0.9.0 and M4): field `k` of the model record was bit `k` |
 | Read set of a hole | the fields its bindings read (an item or index: the root field of its list, through outer items; the selected key: the list and the selection field; a snippet path argument: its place; a `{@const}`: what its code reads), and the lists of the eaches around it (an item reads with the env, which moves only when they change). A binding of `model` or a prop, or a hole in a component (it reads through its scope): all |
 | Each | the keys hole reads its list and what the key expression reads; the watched hole (`select=`, outer fields) its fields |
-| Write set of a handler | the root fields of the places its statements write (`x = ...`, `drop`, `select`: the selection field); `model = ...`, a handler in a component: all. Effects write nothing now; their replies and task writes come later, with all |
+| Write set of a handler | the paths of the places its statements write (`x = ...`, `t.draft = v` in an item: `todos.draft`; `drop`: the list; `select`: the selection field); `model = ...`, a handler in a component: all. Effects write nothing now; their replies and task writes have all (no label scope around a template handler) |
+| A component or plain view | a label scope (op 7, `n` 1) around its ops (W3): the path of its place, the lists around it, and, for a component, the paths its props read (its holes may show them). Its own sets are all ("" tokens), which the host reads as the scope's labels. A component used inside a component gets none |
+| Subscription | its write set in `n` (bits 4 and up, with bit 3) when it fits in 28 bits; else a label scope of its paths around the op and its mode alone in `n` (W3). A keyed task (`<shp:task key=...>`) keeps "all" then |
 | In the op | `b` of the hole, each, switch and handler ops, as decimal numbers split by a space; "" for all (`Template.Op` doc in packages/core/Template.roc) |
 
 Since shpc 0.9.0 (`docs/SHPADOINKLE_WRITES.md` W1) a mask is over a label table: op 7 with `n` 2 (`a: shp_labels`, the root fields in bit order) around the root of each template, and the host interns the named paths of the app, so a bit in the host is a path, not a field index. The host (`hostlib/engine`, comptime option `sets`): after a handler or a subscription, `DEPS` is its write set (all after a reply or a task write; a subscription has its handler's set and mode in the op's `n` since the perf pass, E2). A hole, show flag or switch key whose read set misses `DEPS` is not called (its block's children still refresh), a watched hole is not called, and an each whose keys miss `DEPS` refreshes as after a quiet write (no keys call, only the hot and the selected items). Mount calls every hole. With the debug check, an update that skipped a hole is verified like a quiet one, and a stale cell is reported as a broken promise: `read set: after the "input" handler, whose write set the template states, a hole changed from ...`.
@@ -443,6 +446,8 @@ Measured (release vs release-ops, `scripts/shpc-ops-diff.sh`, same DOM, DOM ops 
 | TodoMVC | 12 | 229 | 172 | -25% |
 | jsbench | 10 | 12,027 | 12,020 | create and append dominate; a select calls 3 holes, not 7 |
 | stress | 363 | 6,236 | 4,387 | -30% |
+
+`shpc explain Foo.shp` (W3) prints each hole, keys hole, handler and label scope of the file with its `Foo.shp:line:col`, its labels (what a hole reads, what a handler writes and its write mode, what a component or plain view reads and writes at its place), and why a set is all; `--json` gives the same as a list of `{file, line, col, kind, what, reads|writes|labels, why}` (the language server's hover). Goldens: `tests/shpc/todomvc/TodoMvc.explain.txt`, `tests/shpc/m2/Shop.explain.json`, `Counter.explain.txt`.
 
 Checks: `scripts/shpc-e2e.sh <roc> <opt> <port> ops` runs the browser tests on the `ops` flavor (the check host with sets; `JSBENCH_SELECT_CALLS=3`, `OUTER_NOTE_CALLS=2`): 18 of 18 pass (17 before `tests/e2e/outer_test.roc`, 8.1 E7), and the stress fuzz runs under the debug check. A mutant whose holes all claim to read only field 0 fails all 17 (broken promises and stale DOM). The hostlib unit test `read and write sets` covers the decoding.
 

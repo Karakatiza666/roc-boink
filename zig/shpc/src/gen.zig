@@ -7,7 +7,7 @@ const diagm = @import("diag.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.9.0";
+pub const version = "0.10.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -209,8 +209,10 @@ const VNode = union(enum) {
     each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode },
     switch_: struct { hole: u32, branches: []VNode },
     key: struct { hole: u32, kid: *VNode },
-    raw: Buf, // a plain Roc view, lowered at run time in the op list
-    comp: struct { view: Buf, ops: Buf }, // a component use: `Tag.view(...)`, `Tag.ops(...)`
+    /// `labels`: the paths it reads and writes at its place (W3), split by a space, for a
+    /// label scope around its ops; "": all.
+    raw: struct { buf: Buf, labels: []const u8 = "" }, // a plain Roc view, lowered at run time in the op list
+    comp: struct { view: Buf, ops: Buf, labels: []const u8 = "" }, // a component use: `Tag.view(...)`, `Tag.ops(...)`
     /// A subscription; with `key`, a task node under a `Switch` on the key hole.
     sub: struct { kind: []const u8, arg: []const u8, on: HRef, key: ?u32 },
 };
@@ -235,9 +237,15 @@ fn inList(list: []const []const u8, s: []const u8) bool {
 pub const Options = struct {
     file: []const u8, // TodoMvc.shp
     module: []const u8, // TodoMvc
+    /// `shpc explain` (W3): also give the read and write labels of each part.
+    explain: enum { none, text, json } = .none,
 };
 
-pub const Output = struct { roc: []const u8, map: []const u8 };
+/// `explain`: with `Options.explain`, the report of `shpc explain`.
+pub const Output = struct { roc: []const u8, map: []const u8, explain: []const u8 = "" };
+
+/// A handler or a label scope, for `shpc explain`: where, what, its set (writes or labels).
+const Explained = struct { pos: u32, what: []const u8, deps: u64, mode: []const u8 = "" };
 
 const NamePos = struct { name: []const u8, pos: u32 };
 
@@ -285,6 +293,12 @@ pub const Gen = struct {
     op_cx: bool = false, // the op list uses the Ctx maker
     c_counter: u32 = 0,
     next_deps: u64 = ALL_FIELDS, // the read set of the next arm (`addArm`)
+    /// The label table of the module (W3): the paths of the model the masks name, a bit
+    /// each in order of first use (`pathBit`).
+    paths: std.ArrayList([]const u8) = .empty,
+    /// For `shpc explain`: the handlers and the label scopes of components and plain views.
+    ex_handlers: std.ArrayList(Explained) = .empty,
+    ex_scopes: std.ArrayList(Explained) = .empty,
 
     fn fail(g: *Gen, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) E {
         return g.diag.report(pos, title, fmt, args);
@@ -958,6 +972,9 @@ pub const Gen = struct {
         // Props: one function for each.
         var ccall: Buf = .{};
         try ccall.f(g.a, "{s}.view(shp_scope_{d}{s}, {{", .{ tag, n, if (g.component) "(scope)" else "" });
+        // Its labels (W3): its place (its handlers write only through `state`), the lists
+        // around it, and what its props read (its holes may show them).
+        var reads: u64 = (if (p) |pl| try g.placeBits(pl) else 0) | (try g.enclosingBits());
         var first = true;
         for (el.attrs) |at| {
             const name = at.name.text(g.src);
@@ -972,7 +989,9 @@ pub const Gen = struct {
                     g.table = .helper;
                     g.resetHelper();
                     const c = g.exprCode(e);
-                    const lines = try g.prelude(try g.bindings(&.{c}, null), "m");
+                    const pbs = try g.bindings(&.{c}, null);
+                    reads |= try g.boundBits(pbs);
+                    const lines = try g.prelude(pbs, "m");
                     const k = @intFromEnum(Table.helper);
                     const used_m = lines.len > 0;
                     try pt.f(g.a, "|{s}, {s}| ", .{ if (used_m) "m" else "_m", if (g.uses_env[k]) "env, d" else "_env, _d" });
@@ -993,7 +1012,9 @@ pub const Gen = struct {
         try ops.f(g.a, "{s}.ops{s}", .{ tag, ccall.text.items[tag.len + ".view".len ..] });
         ops.text.items.len -= 1;
         try ops.s(g.a, ", shp_cx, shp_st)");
-        return .{ .comp = .{ .view = ccall, .ops = ops } };
+        const cdeps: u64 = if (g.component or p == null) ALL_FIELDS else reads;
+        try g.ex_scopes.append(g.a, .{ .pos = el.open, .what = try g.print("<{s}>", .{tag}), .deps = cdeps });
+        return .{ .comp = .{ .view = ccall, .ops = ops, .labels = try g.labelsOf(cdeps) } };
     }
 
     // ---- subscriptions and tasks (4.7) ----
@@ -1063,17 +1084,77 @@ pub const Gen = struct {
 
     // ---- P7/P8: code of holes and handlers ----
 
-    const Bound = struct { name: []const u8, kind: BindKind };
+    /// A name the code reads, and the paths under it that it reads (W3): one for each use,
+    /// `todo.done` gives `done`, `todo` gives the empty path (all of it).
+    const Bound = struct { name: []const u8, kind: BindKind, paths: std.ArrayList([]const []const u8) = .empty };
 
     fn addBound(g: *Gen, out: *std.ArrayList(Bound), c: Code, scope_len: usize, exclude: ?[]const u8) E!void {
         for (try g.uses(c)) |u| {
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
             const b = g.resolveIn(u.name, scope_len) orelse continue;
             if (b == .const_) try g.addBound(out, b.const_.code, b.const_.scope_len, exclude);
-            for (out.items) |o| {
-                if (std.mem.eql(u8, o.name, u.name)) break;
-            } else try out.append(g.a, .{ .name = u.name, .kind = b });
+            const ps = try g.usePaths(c, u);
+            for (out.items) |*o| {
+                if (std.mem.eql(u8, o.name, u.name)) {
+                    try o.paths.appendSlice(g.a, ps);
+                    break;
+                }
+            } else {
+                var bound: Bound = .{ .name = u.name, .kind = b };
+                try bound.paths.appendSlice(g.a, ps);
+                try out.append(g.a, bound);
+            }
         }
+    }
+
+    /// List functions whose one argument is a function of an item: `xs.all(|t| t.done)`.
+    const item_fns = [_][]const u8{ "all", "any", "keep_if", "drop_if", "count_if", "map", "find_first", "find_last", "find_first_index", "find_last_index" };
+
+    /// The paths a use reads, relative to its name: its field chain, or, when the chain
+    /// is a list given to an item function whose lambda literal reads only fields of its
+    /// item, the chain and each of those fields (W3: `todos.all(|t| t.done)` reads
+    /// `todos.done`, so a write of `todos.draft` misses it; a write of `todos` reaches
+    /// it at the dot). A chained call with a lambda after it reads the items again: the
+    /// whole chain.
+    fn usePaths(g: *Gen, c: Code, u: lex.Use) E![]const []const []const u8 {
+        const whole = try g.a.dupe([]const []const u8, &.{u.path});
+        const t = c.toks;
+        const buf = c.buf;
+        const at = for (t, 0..) |tk, k| {
+            if (tk.start == u.start) break k;
+        } else return whole;
+        const j = at + 1 + 2 * u.path.len;
+        if (j + 6 >= t.len or t[j].kind != .dot or t[j + 1].kind != .lower or t[j + 2].kind != .lparen) return whole;
+        if (!inList(&item_fns, buf[t[j + 1].start..t[j + 1].end])) return whole;
+        if (t[j + 3].kind != .pipe or t[j + 4].kind != .lower or t[j + 5].kind != .pipe) return whole;
+        const close = lex.matching(t, j + 2) orelse return whole;
+        if (close <= j + 6) return whole;
+        const param = buf[t[j + 4].start..t[j + 4].end];
+        // A call chained on the result that takes a lambda: the items are read again.
+        var k = close + 1;
+        while (k + 2 < t.len and t[k].kind == .dot and t[k + 1].kind == .lower and t[k + 2].kind == .lparen) {
+            const end = lex.matching(t, k + 2) orelse return whole;
+            for (t[k + 3 .. end]) |x| if (x.kind == .pipe) return whole;
+            k = end + 1;
+        }
+        var out: std.ArrayList([]const []const u8) = .empty;
+        var i = j + 6;
+        while (i < close) : (i += 1) {
+            const x = t[i];
+            if (x.kind != .lower or !std.mem.eql(u8, buf[x.start..x.end], param)) continue;
+            if (t[i - 1].kind == .dot) continue;
+            var chain: std.ArrayList([]const u8) = .empty;
+            var n = i + 1;
+            while (n + 1 < close and t[n].kind == .dot and t[n + 1].kind == .lower) : (n += 2) {
+                if (n + 2 < t.len and t[n + 2].kind == .lparen) break;
+                try chain.append(g.a, buf[t[n + 1].start..t[n + 1].end]);
+            }
+            // The item itself (`visible(filter, t)`, `{ ..t, ... }`): all of it.
+            if (chain.items.len == 0) return whole;
+            try out.append(g.a, try g.concatPath(u.path, chain.items));
+        }
+        if (out.items.len == 0) return whole;
+        return out.toOwnedSlice(g.a);
     }
 
     fn bindings(g: *Gen, codes: []const Code, exclude: ?[]const u8) E![]Bound {
@@ -1169,47 +1250,165 @@ pub const Gen = struct {
 
     // ---- read and write sets (5.11) ----
 
-    fn fieldBit(g: *Gen, name: []const u8) u64 {
-        for (g.fields, 0..) |fl, k| if (std.mem.eql(u8, fl.name, name)) {
-            return if (k < 64) @as(u64, 1) << @intCast(k) else ALL_FIELDS;
-        };
+    /// The bit of path `path` (`todos`, `todos.done`) in the label table, added on first
+    /// use (W3, docs/SHPADOINKLE_WRITES.md 3.1). Past 64 paths: the bit of its root field
+    /// if that has one, else all (coarser, never wrong; the host overlaps paths at a dot).
+    fn pathBit(g: *Gen, path: []const u8) E!u64 {
+        for (g.paths.items, 0..) |q, k| if (std.mem.eql(u8, q, path)) return @as(u64, 1) << @intCast(k);
+        if (g.paths.items.len < 64) {
+            try g.paths.append(g.a, path);
+            return @as(u64, 1) << @intCast(g.paths.items.len - 1);
+        }
+        const root = path[0 .. std.mem.indexOfScalar(u8, path, '.') orelse path.len];
+        if (root.len < path.len) {
+            for (g.paths.items, 0..) |q, k| if (std.mem.eql(u8, q, root)) return @as(u64, 1) << @intCast(k);
+        }
         return ALL_FIELDS;
     }
 
-    /// The root fields under a place: its root field, or the list of its item, up to the root.
-    fn placeBits(g: *Gen, p: Place) u64 {
+    /// The report of `shpc explain` (W3, docs/SHPADOINKLE_WRITES.md 3.2): each hole, keys
+    /// hole, handler and label scope with its place in the file, by position, and its
+    /// labels: what a hole reads, what a handler writes (and its write mode), what a
+    /// component or plain view reads and writes at its place. "all" says why.
+    fn explainReport(g: *Gen) E![]const u8 {
+        const Row = struct { pos: u32, kind: []const u8, what: []const u8, deps: u64 };
+        var rows: std.ArrayList(Row) = .empty;
+        for ([_]struct { []const u8, []const Arm }{ .{ "hole", g.texts.items }, .{ "keys", g.keys.items } }) |tbl| {
+            for (tbl[1]) |arm| {
+                try rows.append(g.a, .{ .pos = arm.loc, .kind = tbl[0], .what = arm.what, .deps = arm.deps });
+                for (arm.also.items) |at| try rows.append(g.a, .{ .pos = at, .kind = tbl[0], .what = arm.what, .deps = arm.deps });
+            }
+        }
+        for (g.ex_handlers.items) |h| try rows.append(g.a, .{ .pos = h.pos, .kind = "handler", .what = h.what, .deps = h.deps });
+        for (g.ex_scopes.items) |sc| try rows.append(g.a, .{ .pos = sc.pos, .kind = "scope", .what = sc.what, .deps = sc.deps });
+        std.mem.sort(Row, rows.items, {}, struct {
+            fn lt(_: void, x: Row, y: Row) bool {
+                return x.pos < y.pos;
+            }
+        }.lt);
+        const json = g.opts.explain == .json;
+        var o: std.ArrayList(u8) = .empty;
+        if (json) try o.appendSlice(g.a, "[\n") else if (g.component) try o.print(g.a, "{s}: a component: its sets are all here; where it is used, a label scope of its place gives them (`scope` rows of that file).\n", .{g.opts.file});
+        for (rows.items, 0..) |r, k| {
+            const lc = diagm.lineCol(g.src, r.pos);
+            const labels = try g.labelsOf(r.deps);
+            const verb = if (std.mem.eql(u8, r.kind, "handler")) "writes" else if (std.mem.eql(u8, r.kind, "scope")) "labels" else "reads";
+            if (json) {
+                try o.print(g.a, "  {{\"file\": \"{s}\", \"line\": {d}, \"col\": {d}, \"kind\": \"{s}\", \"what\": ", .{ g.opts.file, lc.line, lc.col, r.kind });
+                try jsonStr(g.a, &o, r.what);
+                try o.print(g.a, ", \"{s}\": ", .{verb});
+                if (r.deps == 0) {
+                    try o.appendSlice(g.a, "[]");
+                } else if (labels.len == 0) {
+                    try o.appendSlice(g.a, "null, \"why\": ");
+                    try jsonStr(g.a, &o, g.allWhy(r.kind));
+                } else {
+                    try o.append(g.a, '[');
+                    var it = std.mem.splitScalar(u8, labels, ' ');
+                    var first = true;
+                    while (it.next()) |l| {
+                        if (!first) try o.appendSlice(g.a, ", ");
+                        first = false;
+                        try jsonStr(g.a, &o, l);
+                    }
+                    try o.append(g.a, ']');
+                }
+                try o.appendSlice(g.a, if (k + 1 < rows.items.len) "},\n" else "}\n");
+            } else {
+                try o.print(g.a, "{s}:{d}:{d}  {s}  {s}  {s} ", .{ g.opts.file, lc.line, lc.col, r.kind, r.what, verb });
+                if (r.deps == 0) {
+                    try o.appendSlice(g.a, "nothing\n");
+                } else if (labels.len == 0) try o.print(g.a, "all ({s})\n", .{g.allWhy(r.kind)}) else try o.print(g.a, "{s}\n", .{labels});
+            }
+        }
+        if (json) try o.appendSlice(g.a, "]\n");
+        return o.items;
+    }
+
+    /// Why a set is all.
+    fn allWhy(g: *Gen, kind: []const u8) []const u8 {
+        if (g.component) return "in a component; its place gives its labels where it is used";
+        if (std.mem.eql(u8, kind, "handler")) return "it writes `model`, or a place shpc cannot follow";
+        if (std.mem.eql(u8, kind, "scope")) return "no place (`state`, `at`), or a prop that reads `model`";
+        return "it reads `model`, a prop, or a value shpc cannot follow: a named function of the model reads all of it";
+    }
+
+    /// The paths of the bits of `mask`, split by a space: the labels of a label scope. "":
+    /// all (a bit past the table, or no bit).
+    fn labelsOf(g: *Gen, mask: u64) E![]const u8 {
+        if (mask == ALL_FIELDS or mask == 0) return "";
+        var o: std.ArrayList(u8) = .empty;
+        var x = mask;
+        while (x != 0) : (x &= x - 1) {
+            const k = @ctz(x);
+            if (k >= g.paths.items.len) return "";
+            if (o.items.len > 0) try o.append(g.a, ' ');
+            try o.appendSlice(g.a, g.paths.items[k]);
+        }
+        return o.items;
+    }
+
+    fn fieldBit(g: *Gen, name: []const u8) E!u64 {
+        if (!g.isField(name)) return ALL_FIELDS;
+        return g.pathBit(name);
+    }
+
+    /// `base.a.b` for segments `a`, `b`.
+    fn joinPath(g: *Gen, base: []const u8, segs: []const []const u8) E![]const u8 {
+        if (segs.len == 0) return base;
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(g.a, base);
+        for (segs) |seg| try o.print(g.a, ".{s}", .{seg});
+        return o.items;
+    }
+
+    /// The path of a place: its root field and path, or the path of its item's list (all
+    /// items are one path, `todos.done`) and the item's path; null: the model (all).
+    fn placePath(g: *Gen, p: Place) E!?[]const u8 {
         return switch (p.root) {
-            .field => |f| g.fieldBit(f),
-            .item => |k| g.placeBits(g.eaches.items[k].src),
-            .model => ALL_FIELDS,
+            .field => |f| try g.joinPath(f, p.path),
+            .item => |k| if (try g.placePath(g.eaches.items[k].src)) |list| try g.joinPath(list, p.path) else null,
+            .model => null,
         };
+    }
+
+    /// The bit of a place's path (W3: the path at its depth, not its root field).
+    fn placeBits(g: *Gen, p: Place) E!u64 {
+        return if (try g.placePath(p)) |path| g.pathBit(path) else ALL_FIELDS;
     }
 
     /// The lists around the current node: an item reads with the env, which changes only when they do.
-    fn enclosingBits(g: *Gen) u64 {
+    fn enclosingBits(g: *Gen) E!u64 {
         var m: u64 = 0;
-        for (g.each_stack.items) |id| m |= g.placeBits(g.eaches.items[id].src);
+        for (g.each_stack.items) |id| m |= try g.placeBits(g.eaches.items[id].src);
         return m;
     }
 
+    /// The read bits of bindings: each path a use reads, at its depth (W3).
     fn boundBits(g: *Gen, bs: []const Bound) E!u64 {
         var m: u64 = 0;
-        for (bs) |b| m |= switch (b.kind) {
-            .field => |f| g.fieldBit(f),
-            .model, .prop => ALL_FIELDS,
-            .item, .index => |id| g.placeBits(g.eaches.items[id].src),
-            .selected => |id| g.placeBits(g.eaches.items[id].src) | g.placeBits(g.eaches.items[id].sel.?),
-            .alias => |al| if (try g.placeIn(al.root, al.path, al.scope_len)) |pl| g.placeBits(pl) else ALL_FIELDS,
-            // A constant's own reads are in the list already (`addBound`).
-            .const_, .event, .ctx, .barrier => 0,
-        };
+        for (bs) |b| {
+            const paths = if (b.paths.items.len > 0) b.paths.items else &[_][]const []const u8{&.{}};
+            for (paths) |q| m |= switch (b.kind) {
+                .field => |f| try g.placeBits(.{ .root = .{ .field = f }, .path = q }),
+                // `model.f...` names a field; `model` alone is all.
+                .model => if (q.len > 0 and g.isField(q[0])) try g.placeBits(.{ .root = .{ .field = q[0] }, .path = q[1..] }) else ALL_FIELDS,
+                .prop => ALL_FIELDS,
+                .item => |id| try g.placeBits(.{ .root = .{ .item = id }, .path = q }),
+                .index => |id| try g.placeBits(g.eaches.items[id].src),
+                .selected => |id| (try g.placeBits(g.eaches.items[id].src)) | (try g.placeBits(g.eaches.items[id].sel.?)),
+                .alias => |al| if (try g.placeIn(al.root, try g.concatPath(al.path, q), al.scope_len)) |pl| try g.placeBits(pl) else ALL_FIELDS,
+                // A constant's own reads are in the list already (`addBound`).
+                .const_, .event, .ctx, .barrier => 0,
+            };
+        }
         return m;
     }
 
     /// The read set of a hole with bindings `bs` here; a component's holes read through its scope.
     fn readSet(g: *Gen, bs: []const Bound) E!u64 {
         if (g.component) return ALL_FIELDS;
-        return (try g.boundBits(bs)) | g.enclosingBits();
+        return (try g.boundBits(bs)) | (try g.enclosingBits());
     }
 
     /// The write set of a handler: the root fields of the places it writes.
@@ -1219,10 +1418,10 @@ pub const Gen = struct {
         try g.written(stmts, &w);
         if (w.all) return ALL_FIELDS;
         var m: u64 = 0;
-        for (w.places.items) |p| m |= g.placeBits(p);
+        for (w.places.items) |p| m |= try g.placeBits(p);
         if (w.select) {
             const id = g.each_stack.items[g.each_stack.items.len - 1];
-            m |= g.placeBits(g.eaches.items[id].sel.?);
+            m |= try g.placeBits(g.eaches.items[id].sel.?);
         }
         return m;
     }
@@ -1578,13 +1777,15 @@ pub const Gen = struct {
                 what = try g.print("{s}|{s}", .{ directive, @tagName(at.mode) });
             },
         }
+        const deps = try g.writeSet(stmts);
+        try g.ex_handlers.append(g.a, .{ .pos = at.value.expr.span.start, .what = what, .deps = deps });
         if (with) {
             try g.addImport("import core.Ctx");
             const idx = try g.addArm(&g.acts_with, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-            return .{ .event = event, .mode = mode, .idx = idx, .with = true, .deps = try g.writeSet(stmts) };
+            return .{ .event = event, .mode = mode, .idx = idx, .with = true, .deps = deps };
         }
         const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-        return .{ .event = event, .mode = mode, .idx = idx, .with = false, .deps = try g.writeSet(stmts) };
+        return .{ .event = event, .mode = mode, .idx = idx, .with = false, .deps = deps };
     }
 
     /// `shp_on("click", 0, 5)`: the attribute of a handler in the view.
@@ -1866,7 +2067,11 @@ pub const Gen = struct {
                         try b.buf(g.a, try g.codeBuf(rw.code));
                         try b.s(g.a, ")");
                     } else try b.buf(g.a, try g.codeBuf(rw.code));
-                    try out.append(g.a, .{ .raw = b });
+                    // At a place, the view reads and writes only under it (`Lift.focus`).
+                    const rdeps: u64 = if (rw.at) |p| (try g.placeBits(p)) | (try g.enclosingBits()) else ALL_FIELDS;
+                    const labels = try g.labelsOf(rdeps);
+                    if (rw.code.mapped) try g.ex_scopes.append(g.a, .{ .pos = rw.code.start, .what = "{@render}", .deps = rdeps });
+                    try out.append(g.a, .{ .raw = .{ .buf = b, .labels = labels } });
                 },
             },
         };
@@ -1884,7 +2089,7 @@ pub const Gen = struct {
             g.table = .texts;
             const r = try Buf.of(g.a, try g.readPlace(sel, "m"));
             const what = try g.print("{{#each}} select: {s}", .{ea.select.?.span.text(g.src)});
-            g.next_deps = if (g.component) ALL_FIELDS else g.placeBits(sel) | g.enclosingBits();
+            g.next_deps = if (g.component) ALL_FIELDS else (try g.placeBits(sel)) | (try g.enclosingBits());
             by = .{ .kind = 0, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
         } else if (info.outer.items.len > 0) {
             // Fingerprint of the outer fields.
@@ -1902,8 +2107,8 @@ pub const Gen = struct {
                 try r.s(g.a, "))");
             }
             const what = try g.print("{{#each}} outer fields: {s}", .{try std.mem.join(g.a, ", ", o)});
-            var od: u64 = g.enclosingBits();
-            for (o) |fname| od |= g.fieldBit(fname);
+            var od: u64 = try g.enclosingBits();
+            for (o) |fname| od |= try g.fieldBit(fname);
             g.next_deps = if (g.component) ALL_FIELDS else od;
             by = .{ .kind = 1, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
         }
@@ -1928,7 +2133,7 @@ pub const Gen = struct {
             try kr.s(g.a, ")");
         }
         const tag_text = g.src[ea.open..ea.tag_end];
-        g.next_deps = if (g.component) ALL_FIELDS else (try g.boundBits(kb)) | g.placeBits(info.src) | g.enclosingBits();
+        g.next_deps = if (g.component) ALL_FIELDS else (try g.boundBits(kb)) | (try g.placeBits(info.src)) | (try g.enclosingBits());
         const keys = try g.addArm(&g.keys, false, ea.open, tag_text, klines, kr);
         // Item.
         const before = try g.pushItemScope(id);
@@ -1942,7 +2147,7 @@ pub const Gen = struct {
             var r: Buf = .{};
             g.used_flag = true;
             var elines: []const Buf = &.{};
-            var edeps: u64 = g.placeBits(info.src) | g.enclosingBits();
+            var edeps: u64 = (try g.placeBits(info.src)) | (try g.enclosingBits());
             if (info.keep) |pc| {
                 // No kept item.
                 const pb = try g.bindings(&.{pc}, null);
@@ -2079,7 +2284,7 @@ pub const Gen = struct {
                 try g.flat(o, k.kid.*);
                 try o.s(g.a, ")");
             },
-            .raw => |b| try o.buf(g.a, b),
+            .raw => |b| try o.buf(g.a, b.buf),
             .comp => |c| try o.buf(g.a, c.view),
             .sub => |x| try o.s(g.a, try g.subText(x)),
             .switch_ => unreachable,
@@ -2399,7 +2604,7 @@ pub const Gen = struct {
             const lc = diagm.lineCol(g.src, e.src);
             try m.print(a, "{d} {d} {d} {d} {d}\n", .{ e.gen_line, e.gen_col, lc.line, lc.col, e.len });
         }
-        return .{ .roc = o.text.items, .map = m.items };
+        return .{ .roc = o.text.items, .map = m.items, .explain = if (g.opts.explain == .none) "" else try g.explainReport() };
     }
 
     // ---- P8: the op list (5.10) ----
@@ -2545,16 +2750,26 @@ pub const Gen = struct {
                 try out.append(g.a, try g.spec(6, 0, e, e, kh, g.branch_tables.items.len - 1));
             } else {
                 if (x.on.with) g.op_cx = true;
-                try out.append(g.a, try g.spec(8, g.subN(x.on), try g.print("\"{s}\"", .{x.kind}), x.arg, x.on.idx, if (x.on.with) 1 else 0));
+                // A write set past bit 27 does not fit in `n`: a label scope of its paths
+                // gives it (the op's `n` is then its mode alone, so its set is the scope's;
+                // W3). A keyed task keeps the fallback (all): its key hole has a mask, which
+                // a scope would make relative.
+                const wide = !g.component and x.on.deps != ALL_FIELDS and x.on.deps >> 28 != 0;
+                const labels = if (wide) try g.labelsOf(x.on.deps) else "";
+                if (labels.len > 0) try out.append(g.a, try g.spec(7, 1, try g.strLit(labels), e, 0, 0));
+                try out.append(g.a, try g.spec(8, if (labels.len > 0) x.on.mode else g.subN(x.on), try g.print("\"{s}\"", .{x.kind}), x.arg, x.on.idx, if (x.on.with) 1 else 0));
             },
             .comp => |c| {
                 g.op_cx = true;
                 try g.comp_ops.append(g.a, c.ops.text.items);
+                // A label scope of its place (W3): its sets ("" in a component) are those labels.
+                if (c.labels.len > 0) try out.append(g.a, try g.spec(7, 1, try g.strLit(c.labels), e, 0, 0));
                 try out.append(g.a, try g.spec(100, 0, e, e, g.comp_ops.items.len - 1, 0));
             },
             .raw => |b| {
                 g.op_cx = true;
-                try g.raw_ops.append(g.a, b.text.items);
+                try g.raw_ops.append(g.a, b.buf.text.items);
+                if (b.labels.len > 0) try out.append(g.a, try g.spec(7, 1, try g.strLit(b.labels), e, 0, 0));
                 try out.append(g.a, try g.spec(101, 0, e, e, g.raw_ops.items.len - 1, 0));
             },
         }
@@ -2574,18 +2789,19 @@ pub const Gen = struct {
         try o.ln(a, 0, "# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).");
         const ty = "List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })";
         // The label table (docs/SHPADOINKLE_WRITES.md 3.1, W1): op 7 with `n` 2 around the
-        // root of each template, naming the bits of its masks, the root fields in order.
+        // root of each template, naming the bits of its masks: the paths the module reads
+        // and writes, at their depth since W3, in order of first use.
         // A component has none: its sets are all (5.11).
-        const labelled = !C and g.fields.len > 0;
+        const labelled = !C and g.paths.items.len > 0;
         const table_spec = "{ c: 7, n: 2, a: shp_labels, b: \"\", i: 0, j: 0 }";
         if (labelled) {
             var names: std.ArrayList(u8) = .empty;
-            for (g.fields[0..@min(g.fields.len, 64)], 0..) |fl, i| {
+            for (g.paths.items, 0..) |q, i| {
                 if (i > 0) try names.append(a, ' ');
-                try names.appendSlice(a, fl.name);
+                try names.appendSlice(a, q);
             }
             try o.ln(a, 0, "");
-            try o.ln(a, 0, "# The names of the mask bits in `b`: the fields of the model.");
+            try o.ln(a, 0, "# The names of the mask bits in `b`: paths of the model (a list's items are one path).");
             try o.ln(a, 0, "shp_labels : Str");
             try o.ln(a, 0, try g.print("shp_labels = \"{s}\"", .{names.items}));
         }
@@ -2949,4 +3165,18 @@ fn nodeStart(n: parse.Node) u32 {
         .snippet => |x| x.open,
         .render => |x| x.open,
     };
+}
+
+/// `s` as a JSON string.
+fn jsonStr(a: Allocator, o: *std.ArrayList(u8), s: []const u8) !void {
+    try o.append(a, '"');
+    for (s) |ch| switch (ch) {
+        '"' => try o.appendSlice(a, "\\\""),
+        '\\' => try o.appendSlice(a, "\\\\"),
+        '\n' => try o.appendSlice(a, "\\n"),
+        '\t' => try o.appendSlice(a, "\\t"),
+        0...8, 11...31 => try o.print(a, "\\u{x:0>4}", .{ch}),
+        else => try o.append(a, ch),
+    };
+    try o.append(a, '"');
 }

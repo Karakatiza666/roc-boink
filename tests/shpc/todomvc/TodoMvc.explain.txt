@@ -1,0 +1,30 @@
+TodoMvc.shp:53:76  hole  bind:value  reads draft
+TodoMvc.shp:53:76  handler  bind:value (input), quiet  writes draft
+TodoMvc.shp:53:100  handler  keydown|shape  writes all (it writes `model`, or a place shpc cannot follow)
+TodoMvc.shp:55:7  hole  {#if}  reads todos
+TodoMvc.shp:57:71  hole  checked  reads todos.done
+TodoMvc.shp:57:104  handler  change, full  writes todos
+TodoMvc.shp:60:5  keys  {#each todos.keep_if(|t| visible(filter, t)) as todo (todo.id)}  reads todos filter
+TodoMvc.shp:61:27  hole  class:completed, TodoMvc.shp:61:53 class:editing  reads todos todos.done todos.editing
+TodoMvc.shp:63:60  hole  bind:checked  reads todos todos.done
+TodoMvc.shp:63:60  handler  bind:checked (change), item  writes todos.done
+TodoMvc.shp:64:27  handler  dblclick, item  writes todos
+TodoMvc.shp:64:86  hole  text  reads todos todos.title
+TodoMvc.shp:65:41  handler  click, item  writes todos
+TodoMvc.shp:67:12  hole  {#if}  reads todos todos.editing
+TodoMvc.shp:68:40  hole  bind:value  reads todos todos.draft
+TodoMvc.shp:68:40  handler  bind:value (input), item  writes todos.draft
+TodoMvc.shp:68:63  handler  keydown, item  writes todos
+TodoMvc.shp:68:104  handler  keydown, item  writes todos
+TodoMvc.shp:68:181  handler  blur, item  writes todos
+TodoMvc.shp:75:7  hole  {#if}  reads todos
+TodoMvc.shp:77:38  hole  text  reads all (it reads `model`, a prop, or a value shpc cannot follow: a named function of the model reads all of it)
+TodoMvc.shp:77:60  hole  text  reads all (it reads `model`, a prop, or a value shpc cannot follow: a named function of the model reads all of it)
+TodoMvc.shp:79:38  hole  class:selected  reads filter
+TodoMvc.shp:79:64  handler  click, full  writes filter
+TodoMvc.shp:80:44  hole  class:selected  reads filter
+TodoMvc.shp:80:73  handler  click, full  writes filter
+TodoMvc.shp:81:47  hole  class:selected  reads filter
+TodoMvc.shp:81:79  handler  click, full  writes filter
+TodoMvc.shp:83:9  hole  {#if}  reads todos.done
+TodoMvc.shp:84:46  handler  click, shape  writes todos

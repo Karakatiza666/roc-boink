@@ -441,6 +441,19 @@ test "a pair scope (`rows|sel`): the each under it reads its keys from the left 
     try tt.expectEqual(t2.holes[0].deps, wm(item.handlers[1].deps));
 }
 
+test "a subscription without a set in its n writes the labels of its scope, or all at the root (W3)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    var sub = op(SUB, "port", "ping", 5);
+    sub.n = 0;
+    const r = try CS.compile(tt.allocator, &.{ el("div", 2), scopeOp("\x01total"), sub, op(TEXT_OF, "", "total", 1) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(t.holes[0].deps, wm(t.subs[0].deps));
+    const r2 = try CS.compile(tt.allocator, &.{ el("div", 1), sub }, &TGATES, &out, OutS.add);
+    try tt.expectEqual(compile.ALL, CS.writeMask(out.list.items[r2].subs[0].deps));
+}
+
 test "a handler's write labels follow its event after a space; the host gets the event alone; under a scope a handler without labels writes the scope (W2)" {
     var out = OutS{};
     defer out.deinit();

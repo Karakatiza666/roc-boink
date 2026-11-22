@@ -22,8 +22,9 @@ view = Features.view
 # `Template.lower` makes from the view: codes, counts and texts, also in switch branches.
 shape : Template(Model), U64 -> List(Str)
 shape = |t, depth|
-	# shpc puts a label table (op 7, `n` 2) around each template root (W1); `lower` has none.
-	Template.ops_of(t).keep_if(|o| !(o.code == 7 and o.n == 2)).fold(
+	# shpc puts a label table (op 7, `n` 2) around each template root (W1) and label scopes
+	# (op 7, `n` 1) around components, plain views and wide subscriptions (W3); `lower` has none.
+	Template.ops_of(t).keep_if(|o| !(o.code == 7 and o.n != 0)).fold(
 		[],
 		|acc, o| {
 			# `b` of a hole, each, switch or handler: shpc puts its read or write sets there (5.11).

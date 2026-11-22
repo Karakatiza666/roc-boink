@@ -1,0 +1,7 @@
+── ● BARE < ── Bad.shp:5:6
+
+5 | <p>1 < 2</p>
+         ^
+
+A `<` in text starts a tag here: write `&lt;` for the character.
+

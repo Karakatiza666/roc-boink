@@ -21,6 +21,7 @@ const usage =
     \\usage: shpc check|build|test|run [--roc=<roc>] [roc options] [app.roc] [app args]
     \\       shpc gen [--check] <dir or .shp>...
     \\       shpc emit <file.shp>
+    \\       shpc explain [--json] <file.shp>
     \\
 ;
 
@@ -62,6 +63,14 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         return 0;
     }
     if (std.mem.eql(u8, cmd, "gen")) return genCmd(ctx, args[2..]);
+    // The read and write labels of each part (docs/SHPADOINKLE_WRITES.md W3); `--json`
+    // gives them as data (the language server's hover).
+    if (std.mem.eql(u8, cmd, "explain") and (args.len == 3 or (args.len == 4 and std.mem.eql(u8, args[2], "--json")))) {
+        const json = args.len == 4;
+        const r = try compileFileWith(ctx, args[args.len - 1], if (json) .json else .text) orelse return 1;
+        try Io.File.stdout().writeStreamingAll(ctx.io, r.explain);
+        return 0;
+    }
     for ([_][]const u8{ "check", "build", "test", "run" }) |sub| {
         if (std.mem.eql(u8, cmd, sub)) return rocCmd(ctx, sub, args[2..]);
     }
@@ -141,6 +150,10 @@ fn lessStr(_: void, x: []const u8, y: []const u8) bool {
 }
 
 fn compileFile(ctx: *Ctx, path: []const u8) !?gen.Output {
+    return compileFileWith(ctx, path, .none);
+}
+
+fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(16 << 20)) catch |e| {
         try ctx.err.print(ctx.a, "shpc: cannot read {s}: {s}\n", .{ path, @errorName(e) });
         return null;
@@ -156,7 +169,7 @@ fn compileFile(ctx: *Ctx, path: []const u8) !?gen.Output {
         try ctx.err.print(ctx.a, "shpc: {s}: the file name is the module name: letters and digits only\n", .{path});
         return null;
     };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -761,4 +774,5 @@ test {
     _ = lex;
     _ = parse;
     _ = gen;
+    _ = diagm;
 }

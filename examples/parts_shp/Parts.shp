@@ -1,0 +1,35 @@
+<script lang="roc">
+import core.Ctx
+import Counter
+import Plain
+
+Item : { id : U64, name : Str, tally : Counter.Model }
+
+Model : { items : List(Item), title : Str, total : Counter.Model, plain : Plain.Model, other : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	items: [{ id: 1, name: "apple", tally: { count: 0, step: 1 } }, { id: 2, name: "kiwi", tally: { count: 0, step: 2 } }],
+	title: "Total",
+	total: { count: 0, step: 5 },
+	plain: { n: 0 },
+	other: 0,
+}
+</script>
+
+<main>
+	<input id="title" value={title} oninput={title = event} />
+	<button id="other" onclick={other = other + 1}>{other}</button>
+	<Counter state={total} label={title} />
+	<ol>
+		{#each items as item (item.id)}
+			<li>
+				<input class="name" value={item.name} oninput={item.name = event} />
+				<Counter state={item.tally} label={item.name} />
+			</li>
+		{/each}
+	</ol>
+	{@render Plain.view at plain}
+</main>
