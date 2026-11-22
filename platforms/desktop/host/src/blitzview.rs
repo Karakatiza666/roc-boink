@@ -58,6 +58,11 @@ pub const OVERLAY_ID: &str = "shp-dev-error";
 const OVERLAY_CSS: &str = "position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 2147483647; margin: 0; padding: 16px; overflow: auto; background: #18181b; color: #fafafa; font-family: monospace; font-size: 13px; line-height: 1.4; text-align: left;";
 const OVERLAY_TITLE_CSS: &str = "color: #f87171; font-weight: bold; margin: 0 0 12px 0;";
 const OVERLAY_TEXT_CSS: &str = "margin: 0; white-space: pre-wrap; font-family: monospace;";
+/// The `id` of dev mode's notice (`BlitzView::set_notice`): "model not kept" after a reload.
+pub const NOTICE_ID: &str = "shp-dev-notice";
+/// A banner at the bottom that takes no pointer: the app under it runs (with a fresh model)
+/// and keeps its input; one below the error overlay's z-index.
+const NOTICE_CSS: &str = "position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 2147483646; pointer-events: none; margin: 0; padding: 8px 12px; border-radius: 6px; background: #27272a; color: #fafafa; border-left: 4px solid #fbbf24; font-family: sans-serif; font-size: 13px; line-height: 1.4; text-align: left; white-space: pre-wrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);";
 
 /// The host's additions to Blitz's user-agent sheet.
 const HOST_UA_CSS: &str = "shp-window { display: block; }\n";
@@ -106,6 +111,8 @@ pub struct BlitzView {
     dirty: bool,
     /// The dev mode's error overlay (`set_overlay`): an element after `<body>`.
     overlay: Option<NodeId>,
+    /// The dev mode's notice (`set_notice`): an element after `<body>`.
+    notice: Option<NodeId>,
 }
 
 /// Every window's document and the handle table they share.
@@ -128,6 +135,8 @@ pub struct Blitz {
     warned_static: bool,
     /// Dev mode's error overlay text, shown in every window (also the ones opened later).
     overlay: Option<String>,
+    /// Dev mode's notice text, as the overlay's.
+    notice: Option<String>,
 }
 
 fn attr_name(name: &str) -> QualName {
@@ -179,6 +188,7 @@ impl BlitzView {
             window_size: None,
             dirty: true,
             overlay: None,
+            notice: None,
         }
     }
 
@@ -214,6 +224,40 @@ impl BlitzView {
         }
         drop(m);
         self.dirty = true;
+    }
+
+    /// Show dev mode's notice over the window (`dev.rs`: the model was not kept), or
+    /// remove it (None). After `<body>` as the overlay, so the app's DOM does not change;
+    /// `role="status"` (read politely, unlike the overlay's alert) and
+    /// `pointer-events: none`, so the app under it takes its input.
+    pub fn set_notice(&mut self, text: Option<&str>) {
+        let body = self.body;
+        let old = self.notice.take();
+        let mut m = self.doc.mutate();
+        if let Some(n) = old {
+            if m.doc.get_node(n).is_some() {
+                m.remove_and_drop_node_with(n, &mut |_| {});
+            }
+        }
+        if let Some(t) = text {
+            let attr = |k: &str, v: &str| blitz_dom::Attribute { name: attr_name(k), value: v.to_string() };
+            let txt = m.create_text_node(t);
+            let div = m.create_element(
+                QualName::new(None, ns!(html), LocalName::from("div")),
+                vec![attr("id", NOTICE_ID), attr("role", "status"), attr("style", NOTICE_CSS)],
+            );
+            m.append_children(div, &[txt]);
+            // The overlay's z-index is one higher: a build error covers the notice.
+            m.insert_nodes_after(body, &[div]);
+            self.notice = Some(div);
+        }
+        drop(m);
+        self.dirty = true;
+    }
+
+    /// The notice's text (None: no notice).
+    pub fn notice_text(&self) -> Option<String> {
+        self.notice.map(|n| self.text_content(n))
     }
 
     /// The overlay's text (None: no overlay).
@@ -322,6 +366,7 @@ impl Blitz {
             main_gone: false,
             warned_static: false,
             overlay: None,
+            notice: None,
         }
     }
 
@@ -330,6 +375,14 @@ impl Blitz {
         self.overlay = text.map(String::from);
         for w in self.wins.iter_mut().flatten() {
             w.set_overlay(text);
+        }
+    }
+
+    /// Show dev mode's notice over every window, or remove it (None; `BlitzView::set_notice`).
+    pub fn set_notice(&mut self, text: Option<&str>) {
+        self.notice = text.map(String::from);
+        for w in self.wins.iter_mut().flatten() {
+            w.set_notice(text);
         }
     }
 
@@ -657,6 +710,9 @@ impl Blitz {
         if let Some(t) = &self.overlay {
             view.set_overlay(Some(t));
         }
+        if let Some(t) = &self.notice {
+            view.set_notice(Some(t));
+        }
         self.wins.push(Some(view));
         self.win_of_el.insert((d, el), k);
         self.opened.push(k);
@@ -956,5 +1012,32 @@ mod tests {
         assert_eq!(v.main().query_all("#shp-dev-error").unwrap().len(), 0);
         assert_eq!(v.win(1).unwrap().query_all("#shp-dev-error").unwrap().len(), 0);
         assert!(v.canon().starts_with("<shp-window title=\"Main\">"));
+    }
+
+    /// Dev mode's notice (dev.rs: the model was not kept): in every window, also one
+    /// opened while it shows; outside `<body>`; next to the overlay; gone with None.
+    #[test]
+    fn dev_notice() {
+        let mut v = view();
+        v.apply_all(&[
+            Op::Template { id: 0, html: "<shp-window title=\"Main\"><p>m</p></shp-window><!---->".into(), refs: vec![vec![0], vec![1]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+        ]);
+        let canon = v.canon();
+        v.set_notice(Some("Model not kept: Missing field: text. The app started fresh."));
+        v.set_overlay(Some("App.roc:3:1: type mismatch"));
+        assert_eq!(v.canon(), canon);
+        assert_eq!(v.main().query_all("#shp-dev-notice[role=status]").unwrap().len(), 1);
+        assert_eq!(v.main().notice_text().as_deref(), Some("Model not kept: Missing field: text. The app started fresh."));
+        v.apply_all(&[
+            Op::Template { id: 1, html: "<shp-window title=\"Two\"><!----></shp-window>".into(), refs: vec![vec![0], vec![0, 0]] },
+            Op::Clone { tmpl: 1, base: 2, before: 1 },
+        ]);
+        assert_eq!(v.win(1).unwrap().query_all("#shp-dev-notice").unwrap().len(), 1);
+        v.set_notice(None);
+        assert_eq!(v.main().query_all("#shp-dev-notice").unwrap().len(), 0);
+        assert_eq!(v.win(1).unwrap().query_all("#shp-dev-notice").unwrap().len(), 0);
+        assert_eq!(v.main().query_all("#shp-dev-error").unwrap().len(), 1);
+        v.set_overlay(None);
     }
 }

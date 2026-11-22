@@ -46,7 +46,8 @@
 #                      the bundled font, with the allocation gate's limits per update
 #                      (tests/desktop/alloc_limits.txt) and its mutant; the read and write
 #                      sets (tests/desktop/sets) and dev mode headless (tests/desktop/dev,
-#                      SIGTERM and the quit file); M4's real IO: the HTTP and WebSocket wire tests
+#                      SIGTERM and the quit file; level 3: the model kept over a rebuild,
+#                      keep-*.txt and run.sh --selftest-keep); M4's real IO: the HTTP and WebSocket wire tests
 #                      (tests/desktop/net) and the real suite (tests/desktop/real: CLI apps
 #                      with --shp-run, task scripts in real mode) against the local servers of
 #                      tests/dvui/net/servers.py, plain and TLS, no external network (needs
@@ -62,7 +63,9 @@
 #                      (tests/desktop/dev/run.sh --selftest --window: the loop of `shpc dev`
 #                      imitated; a build error shown in the running app, a good build ends
 #                      it with the quit file, the next opens its windows at the sizes kept,
-#                      the loop's end ends it with SIGTERM);
+#                      the loop's end ends it with SIGTERM); level 3 in a real window: todos
+#                      saves its model on SIGTERM, the next run opens with it, a field rename
+#                      starts fresh with the notice (scripts/desktop.sh keep_window);
 #                      skipped without a display
 #   desktop-a11y       scripts/desktop.sh a11y: counter, todos, widgets and windows read and
 #                      acted on over AT-SPI (tests/desktop/a11y) in a private D-Bus session

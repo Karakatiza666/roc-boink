@@ -31,6 +31,8 @@ platform ""
 		"roc_drop_str": drop_str_for_host,
 		"roc_init": init_for_host!,
 		"roc_inspect": inspect_for_host,
+		"roc_keep_load": keep_load_for_host,
+		"roc_keep_save": keep_save_for_host,
 		"roc_render": render_for_host,
 		"roc_view": view_for_host,
 	}
@@ -117,6 +119,16 @@ render_for_host = |b| View.render(view, Box.unbox(b))
 # (`--shp-test`, docs/dvui/TESTING.md).
 inspect_for_host : Box(Model) -> Str
 inspect_for_host = |b| Str.inspect(Box.unbox(b))
+
+# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild. The
+# plain platform has no `keep`, so both say so; the `keep` flavor (`keep.roc`, made
+# from this file by scripts/desktop.sh) calls the app's `keep`. Every flavor provides
+# them, so the one prebuilt host links against every app.
+keep_save_for_host : Box(Model) -> Try(Str, Str)
+keep_save_for_host = |_| Err("no keep")
+
+keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
+keep_load_for_host = |_, _| Err("no keep")
 
 # The `Io` of a task whose writes and reads go through `block`: the root
 # model, with the env of the block at the time of each write and read.

@@ -1,0 +1,6 @@
+# The next build of keep-init-save.txt: `init!` runs (its task starts), the kept model
+# mounts, and the task's write reaches the kept model: boots 2 (1 saved + this start),
+# count 3. A write to the fresh model would leave boots 1, and no kept model count 0.
+expect text #inc "count 3"
+until 3000 expect text #boots "boots 2"
+expect law

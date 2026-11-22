@@ -1,0 +1,12 @@
+args "3"
+# The next build of keep-todomvc-save.txt: `init!` makes 3 todos, `roc_keep_load` gives the
+# 4 saved ones with the filter and the draft; the template's holes and the debug check
+# run on the loaded model.
+expect count ".todo-list li" 3
+expect text .todo-count "3 items left"
+expect value .new-todo "half"
+expect model-has "milk"
+expect model-has "filter: \"active\""
+click ".filters a" @0
+expect count ".todo-list li" 4
+expect law

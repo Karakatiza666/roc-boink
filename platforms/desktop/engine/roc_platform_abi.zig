@@ -1089,6 +1089,136 @@ comptime {
     }
 }
 
+/// Tag discriminant for Try.
+pub const Keep_load_for_hostResultTag = enum(u8) {
+    @"Err" = 0,
+    @"Ok" = 1,
+};
+
+/// Payload union for Try.
+pub const Keep_load_for_hostResultPayload = extern union {
+        @"err": RocStr,
+        @"ok": RocBox,
+};
+
+/// Tag union: Try
+pub const Keep_load_for_hostResult = if (@sizeOf(usize) == 4) extern struct {
+    payload: [12]u8 align(4),
+    tag: Keep_load_for_hostResultTag,
+    pub fn payload_err(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_ok(self: *const @This()) RocBox {
+        const ptr: *const RocBox = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfKeep_load_for_hostResult(self, amount);
+    }
+} else extern struct {
+    payload: Keep_load_for_hostResultPayload,
+    tag: Keep_load_for_hostResultTag,
+    pub fn payload_err(self: *const @This()) RocStr {
+        return self.payload.@"err";
+    }
+    pub fn payload_ok(self: *const @This()) RocBox {
+        return self.payload.@"ok";
+    }
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfKeep_load_for_hostResult(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(Keep_load_for_hostResult) != 32) @compileError("Keep_load_for_hostResult size mismatch");
+        if (@alignOf(Keep_load_for_hostResult) != 8) @compileError("Keep_load_for_hostResult alignment mismatch");
+        if (@offsetOf(Keep_load_for_hostResult, "tag") != 24) @compileError("Keep_load_for_hostResult tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(Keep_load_for_hostResult) != 16) @compileError("Keep_load_for_hostResult size mismatch");
+        if (@alignOf(Keep_load_for_hostResult) != 4) @compileError("Keep_load_for_hostResult alignment mismatch");
+        if (@offsetOf(Keep_load_for_hostResult, "tag") != 12) @compileError("Keep_load_for_hostResult tag offset mismatch");
+    }
+}
+
+/// Tag discriminant for Try.
+pub const Keep_save_for_hostResultTag = enum(u8) {
+    @"Err" = 0,
+    @"Ok" = 1,
+};
+
+/// Payload union for Try.
+pub const Keep_save_for_hostResultPayload = extern union {
+        @"err": RocStr,
+        @"ok": RocStr,
+};
+
+/// Tag union: Try
+pub const Keep_save_for_hostResult = if (@sizeOf(usize) == 4) extern struct {
+    payload: [12]u8 align(4),
+    tag: Keep_save_for_hostResultTag,
+    pub fn payload_err(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_ok(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefKeep_save_for_hostResult(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfKeep_save_for_hostResult(self, amount);
+    }
+} else extern struct {
+    payload: Keep_save_for_hostResultPayload,
+    tag: Keep_save_for_hostResultTag,
+    pub fn payload_err(self: *const @This()) RocStr {
+        return self.payload.@"err";
+    }
+    pub fn payload_ok(self: *const @This()) RocStr {
+        return self.payload.@"ok";
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefKeep_save_for_hostResult(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfKeep_save_for_hostResult(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(Keep_save_for_hostResult) != 32) @compileError("Keep_save_for_hostResult size mismatch");
+        if (@alignOf(Keep_save_for_hostResult) != 8) @compileError("Keep_save_for_hostResult alignment mismatch");
+        if (@offsetOf(Keep_save_for_hostResult, "tag") != 24) @compileError("Keep_save_for_hostResult tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(Keep_save_for_hostResult) != 16) @compileError("Keep_save_for_hostResult size mismatch");
+        if (@alignOf(Keep_save_for_hostResult) != 4) @compileError("Keep_save_for_hostResult alignment mismatch");
+        if (@offsetOf(Keep_save_for_hostResult, "tag") != 12) @compileError("Keep_save_for_hostResult tag offset mismatch");
+    }
+}
+
 /// Return type record for Host.call!
 /// Fields ordered by compiler-emitted ABI offsets.
 pub const HostCallRetRecord = if (@sizeOf(usize) == 4) extern struct {
@@ -1248,6 +1378,45 @@ pub const __AnonStruct_9106d6e78a7e5106Release = struct {
     }
 };
 
+fn increfKeep_load_for_hostResult(value: Keep_load_for_hostResult, amount: isize) void {
+    switch (value.tag) {
+        .@"Err" => {
+        value.payload_err().incref(amount);
+        },
+        .@"Ok" => {
+        increfBox(@ptrCast(value.payload_ok()), amount);
+        },
+    }
+}
+
+fn decrefKeep_save_for_hostResult(value: Keep_save_for_hostResult, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .@"Err" => {
+        value.payload_err().decref(roc_host);
+        },
+        .@"Ok" => {
+        value.payload_ok().decref(roc_host);
+        },
+    }
+}
+
+fn increfKeep_save_for_hostResult(value: Keep_save_for_hostResult, amount: isize) void {
+    switch (value.tag) {
+        .@"Err" => {
+        value.payload_err().incref(amount);
+        },
+        .@"Ok" => {
+        value.payload_ok().incref(amount);
+        },
+    }
+}
+
+pub const Keep_save_for_hostResultRelease = struct {
+    pub fn release(value: Keep_save_for_hostResult, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
 pub const TemplateRelease = struct {
     pub fn release(value: Template, roc_host: *RocHost) void {
         value.decref(roc_host);
@@ -1293,6 +1462,7 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == RocListWith(u64, false)) return RocListSpineRelease(RocListWith(u64, false));
     if (T == RocListWith(bool, false)) return RocListSpineRelease(RocListWith(bool, false));
     if (T == RocList(RocStr)) return RocListRelease(RocList(RocStr), RocStrRelease);
+    if (T == Keep_save_for_hostResult) return Keep_save_for_hostResultRelease;
     if (T == Template) return TemplateRelease;
     if (T == RocList(RocErasedCallable)) return RocListRelease(RocList(RocErasedCallable), RocErasedCallableRelease);
     if (T == RocList(__AnonStruct_abc85d7b07eebe63)) return RocListRelease(RocList(__AnonStruct_abc85d7b07eebe63), __AnonStruct_abc85d7b07eebe63Release);
@@ -1563,6 +1733,12 @@ pub extern fn roc_init(arg0: RocStr) callconv(.c) RocBox;
 
 /// Entrypoint: inspect_for_host
 pub extern fn roc_inspect(arg0: RocBox) callconv(.c) RocStr;
+
+/// Entrypoint: keep_load_for_host
+pub extern fn roc_keep_load(arg0: RocStr, arg1: RocBox) callconv(.c) Keep_load_for_hostResult;
+
+/// Entrypoint: keep_save_for_host
+pub extern fn roc_keep_save(arg0: RocBox) callconv(.c) Keep_save_for_hostResult;
 
 /// Entrypoint: render_for_host
 pub extern fn roc_render(arg0: RocBox) callconv(.c) RocStr;

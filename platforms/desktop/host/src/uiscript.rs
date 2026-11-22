@@ -86,8 +86,8 @@
 //!                            directory (tests/desktop/alloc_limits.txt). Over a limit, no
 //!                            line or no update in that step fails. `ALLOC_RECORD=1` checks
 //!                            nothing and prints `alloc-limit KEY CALLS BYTES` to stderr
-//! dev save | dev error "t"  dev mode (`SHP_DEV_STATE` set, dev.rs): write the state file
-//!                            as SIGTERM does; write the error file as a failed build does
+//! dev save | dev error "t"  dev mode (`SHP_DEV_STATE` set, dev.rs): write the model file
+//!                            (level 3, `roc_keep_save`) and the state file as SIGTERM does; write the error file as a failed build does
 //!                            ("" empties it). A SIGTERM (or the quit file, dev.rs) ends the script after the step
 //!                            running then (a `wait` stops at once), with the state written
 //! expect windows N           N windows are open (M6)
@@ -539,6 +539,9 @@ impl Run {
         // Dev mode (dev.rs): a new build error, and SIGTERM, which ends the script.
         if crate::dev::apply_error() {
             self.say("  dev: the error overlay changed");
+        }
+        if crate::dev::apply_notice() {
+            self.say("  dev: the notice changed");
         }
         if crate::dev::term_pending() {
             return false;
@@ -1227,6 +1230,10 @@ pub fn run(path: &str, check: bool) -> i32 {
         r.say(&format!("  dev: main window restored at {}x{}", b().logical_size().0, b().logical_size().1));
     }
     crate::dev::watch(std::sync::Arc::new(|| {}));
+    // Dev mode level 3: the "model not kept" notice of the start.
+    if crate::dev::apply_notice() {
+        r.say("  dev: the notice changed");
+    }
     // `SHP_UI_TRACE=FILE` (the sets test, tests/desktop/sets): after the start and after
     // each step, the canonical DOM and the hole and keys calls of the step.
     let mut trace = std::env::var_os("SHP_UI_TRACE").and_then(|p| std::fs::File::create(p).ok());

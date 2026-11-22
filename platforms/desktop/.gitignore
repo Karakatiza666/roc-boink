@@ -1,2 +1,5 @@
-# The `ops` flavor of the platform, made by scripts/desktop.sh from main.roc.
+# The flavors of the platform, made by scripts/desktop.sh from main.roc: `ops`, `keep`
+# (dev mode level 3) and both.
 ops.roc
+keep.roc
+ops_keep.roc

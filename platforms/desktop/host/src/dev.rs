@@ -1,5 +1,6 @@
-//! Dev mode, level 1 (docs/SHPC_DESIGN.md 12.1, step D3; docs/gpu/blitz-design.md 12,
-//! "Sets and dev mode"): the host's half of `shpc dev --host=desktop app.roc`.
+//! Dev mode, levels 1 and 3 (docs/SHPC_DESIGN.md 12.1, steps D3 and D4c;
+//! docs/gpu/blitz-design.md 12, "Sets and dev mode", "Dev mode level 3";
+//! docs/DEV-MODEL-KEEP.md): the host's half of `shpc dev --host=desktop app.roc`.
 //!
 //! shpc builds the app after each change; when the build is good it sends SIGTERM to
 //! the running app, waits at most 5 s (then SIGKILL), and starts the new executable with
@@ -30,6 +31,18 @@
 //!   host adds to each window's document next to `<body>` (`blitzview` `set_overlay`):
 //!   not in the app's DOM (the render law and `canon` read `<body>` only), not in the op
 //!   list, no Roc. An empty or missing file removes it.
+//! - **The model (level 3).** Before the state file, the loop's turn saves the model with
+//!   `roc_keep_save` (the app's `keep.save`; the `keep` flavor of the platform) to
+//!   `<state>.model` (a temporary file renamed over it), and the state file gets
+//!   `model <bytes>`. A flavor without `keep` says `no keep`: no model file (an old one
+//!   is deleted). At the start, when `<state>.model` is there, `init!` runs as on a fresh
+//!   start and `roc_keep_load(text, fresh)` gives the model the view mounts with
+//!   (`kept_model`, called by the engine between `roc_init` and the mount). stderr:
+//!   `[host] dev: model kept (N bytes)` or `[host] dev: model not kept: <reason>`; a
+//!   "not kept" also shows a notice over every window for `NOTICE_MS` (a banner that
+//!   takes no pointer, `blitzview` `set_notice`). Tasks `init!` started run after the
+//!   mount (they are recorded until the real host starts), so their writes reach the
+//!   kept model.
 //!
 //! The headless harness (`--shp-ui`) runs the same code: the windows are its documents
 //! (sizes only), its `wait` and `until` steps take the signal and the error file.
@@ -38,10 +51,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How often the watch thread looks at the stamp of `dev-error`.
 pub const POLL_MS: i32 = 200;
+
+/// How long the "model not kept" notice stays over the windows.
+pub const NOTICE_MS: u64 = 4000;
 
 /// One window's place, as the state file keeps it (logical px).
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +75,10 @@ struct Dev {
     error: PathBuf,
     /// `<state>.quit`: its appearance ends the app as SIGTERM does.
     quit: PathBuf,
+    /// `<state>.model`: the model the last app saved (level 3).
+    model: PathBuf,
+    /// The state file's `model <bytes>`: the length of the model file it was written with.
+    model_len: Option<usize>,
     restore: HashMap<String, Geo>,
 }
 
@@ -76,19 +96,30 @@ static WAKE: OnceLock<crate::hostio::os::Wake> = OnceLock::new();
 static THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 /// The overlay's text now (None: none shown).
 static SHOWN: Mutex<Option<String>> = Mutex::new(None);
+/// The "model not kept" notice: its text, and when it goes (None: not shown yet).
+static NOTICE: Mutex<Option<(String, Option<Instant>)>> = Mutex::new(None);
 
 fn num(v: f64) -> String {
     if v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{v:.2}") }
 }
 
-/// The state file's text for these windows.
-pub fn format(geos: &[Geo]) -> String {
+/// The state file's text for these windows and the length of the model file (None: no
+/// model saved).
+pub fn format(geos: &[Geo], model: Option<usize>) -> String {
     let mut out = String::from("# shpc dev: the desktop host's state (docs/gpu/blitz-design.md 12)\n");
+    if let Some(n) = model {
+        out.push_str(&format!("model {n}\n"));
+    }
     for g in geos {
         let (x, y) = g.pos.map_or(("-".to_string(), "-".to_string()), |(x, y)| (num(x), num(y)));
         out.push_str(&format!("window {} {x} {y} {} {}{}\n", g.key, num(g.size.0), num(g.size.1), if g.maximized { " maximized" } else { "" }));
     }
     out
+}
+
+/// The `model <bytes>` record of a state file's text (the last one wins).
+pub fn parse_model(text: &str) -> Option<usize> {
+    text.lines().filter_map(|l| l.strip_prefix("model ")).filter_map(|v| v.trim().parse().ok()).last()
 }
 
 /// The windows of a state file's text. Unknown keys, comments and malformed records
@@ -131,10 +162,14 @@ pub fn init() -> bool {
     }
     let text = std::fs::read_to_string(&state).unwrap_or_default();
     let restore: HashMap<String, Geo> = parse(&text).into_iter().map(|g| (g.key.clone(), g)).collect();
+    let model_len = parse_model(&text);
+    let mut model = state.clone().into_os_string();
+    model.push(".model");
+    let model = PathBuf::from(model);
     let _ = WAKE.set(crate::hostio::os::Wake::new());
     install_term();
     eprintln!("[host] dev: state {} ({} windows), errors from {}, quit file {}", state.display(), restore.len(), error.display(), quit.display());
-    let _ = DEV.set(Dev { state, error, quit, restore });
+    let _ = DEV.set(Dev { state, error, quit, model, model_len, restore });
     true
 }
 
@@ -199,7 +234,7 @@ pub fn watch(wake: Arc<dyn Fn() + Send + Sync>) {
                     QUIT.store(true, Ordering::SeqCst);
                     TERM.store(true, Ordering::SeqCst);
                 }
-                if changed || quit_now || (poked && TERM.load(Ordering::SeqCst)) {
+                if changed || quit_now || (poked && TERM.load(Ordering::SeqCst)) || notice_due() {
                     wake();
                 }
             }
@@ -280,19 +315,101 @@ pub fn restored(key: &str) -> Option<Geo> {
     DEV.get()?.restore.get(key).cloned()
 }
 
-/// Write the state file (atomically: a temporary file renamed over it).
+/// Write the model file and then the state file (each atomically: a temporary file
+/// renamed over it). Main stack, outside the engine (the loop's turn, a harness step).
 pub fn save(geos: &[Geo]) -> std::io::Result<()> {
     let Some(d) = DEV.get() else { return Ok(()) };
     if let Some(dir) = d.state.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    let model = save_model(d)?;
     let tmp = d.state.with_extension("tmp");
-    std::fs::write(&tmp, format(geos))?;
+    std::fs::write(&tmp, format(geos, model))?;
     std::fs::rename(&tmp, &d.state)?;
     eprintln!("[host] dev: wrote {} ({} windows)", d.state.display(), geos.len());
     // A quit by file: the file goes after the state is written (shpc waits for that).
     remove_quit();
     Ok(())
+}
+
+/// Level 3: the model through `roc_keep_save` to `<state>.model`; its length, or None
+/// when the app has no `keep` or its `save` failed (then no model file stays, so the next
+/// build cannot load an older model).
+fn save_model(d: &Dev) -> std::io::Result<Option<usize>> {
+    match crate::engine::keep_save() {
+        Ok(text) => {
+            let mut tmp = d.model.clone().into_os_string();
+            tmp.push(".tmp");
+            let tmp = PathBuf::from(tmp);
+            std::fs::write(&tmp, text.as_bytes())?;
+            std::fs::rename(&tmp, &d.model)?;
+            eprintln!("[host] dev: wrote {} ({} bytes)", d.model.display(), text.len());
+            Ok(Some(text.len()))
+        }
+        Err(why) => {
+            let _ = std::fs::remove_file(&d.model);
+            eprintln!("[host] dev: model not saved: {why}");
+            Ok(None)
+        }
+    }
+}
+
+/// Level 3, at the start (the engine, between `roc_init` and the mount): the model to
+/// mount with. With `<state>.model` there: `roc_keep_load(text, fresh)`; the loaded model
+/// when it reads the text (`fresh` is dropped), else `fresh` and the reason (stderr and
+/// the notice). Without dev mode or a model file: `fresh`.
+pub fn kept_model(fresh: crate::roc_platform_abi::RocBox) -> crate::roc_platform_abi::RocBox {
+    let Some(d) = DEV.get() else { return fresh };
+    let bytes = match std::fs::read(&d.model) {
+        Ok(b) => b,
+        Err(_) => return fresh,
+    };
+    let loaded = match (String::from_utf8(bytes), d.model_len) {
+        (Err(_), _) => Err("the model file is not UTF-8".to_string()),
+        (Ok(t), Some(n)) if n != t.len() => Err(format!("the model file has {} bytes, the state file says {n}", t.len())),
+        (Ok(t), _) => crate::engine::keep_load(&t, fresh).map(|m| (m, t.len())),
+    };
+    match loaded {
+        Ok((m, n)) => {
+            crate::engine::drop_model(fresh);
+            eprintln!("[host] dev: model kept ({n} bytes)");
+            m
+        }
+        Err(why) => {
+            let why = why.replace('\n', " ");
+            eprintln!("[host] dev: model not kept: {why}");
+            *NOTICE.lock().unwrap_or_else(|e| e.into_inner()) = Some((format!("Model not kept: {why}. The app started fresh."), None));
+            fresh
+        }
+    }
+}
+
+/// The notice is shown and its time is up (the watch thread wakes the loop).
+fn notice_due() -> bool {
+    matches!(&*NOTICE.lock().unwrap_or_else(|e| e.into_inner()), Some((_, Some(until))) if Instant::now() >= *until)
+}
+
+/// Show the "model not kept" notice over every window once there are documents, and
+/// remove it after `NOTICE_MS`. True when something changed (the windows need a frame).
+pub fn apply_notice() -> bool {
+    let mut n = NOTICE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((text, until)) = n.as_mut() else { return false };
+    let Some(all) = crate::view::v().blitz.as_mut() else { return false };
+    match until {
+        None => {
+            all.set_notice(Some(text));
+            *until = Some(Instant::now() + Duration::from_millis(NOTICE_MS));
+            eprintln!("[host] dev: notice shown for {NOTICE_MS} ms");
+            true
+        }
+        Some(t) if Instant::now() >= *t => {
+            all.set_notice(None);
+            *n = None;
+            eprintln!("[host] dev: notice removed");
+            true
+        }
+        Some(_) => false,
+    }
 }
 
 /// The path of the error file (the harness's `dev error` line writes it).
@@ -355,7 +472,11 @@ mod tests {
             Geo { key: "main_window".into(), pos: Some((10.0, 20.5)), size: (420.0, 320.0), maximized: false },
             Geo { key: "prefs".into(), pos: None, size: (300.0, 200.0), maximized: true },
         ];
-        assert_eq!(parse(&format(&geos)), geos);
+        assert_eq!(parse(&format(&geos, None)), geos);
+        assert_eq!(parse_model(&format(&geos, None)), None);
+        let text = format(&geos, Some(1234));
+        assert_eq!(parse(&text), geos);
+        assert_eq!(parse_model(&text), Some(1234));
     }
 
     #[test]

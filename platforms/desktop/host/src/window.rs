@@ -450,6 +450,7 @@ impl App {
             return;
         }
         crate::dev::apply_error();
+        crate::dev::apply_notice();
         // The app-level quit (Cmd+Q on macOS, quit.rs): the main window's close.
         if crate::quit::take() {
             self.close_requested(el, 0);

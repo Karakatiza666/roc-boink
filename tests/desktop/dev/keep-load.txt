@@ -1,0 +1,14 @@
+# Dev mode level 3, the next build of keep-save.txt: `init!` gives no todos (no arguments),
+# then `roc_keep_load` puts the saved model in before the mount: the 3 todos with the second
+# one done, the draft, the dark theme. No notice. Without the model file it fails.
+expect count "#list > div" 3
+expect text #left "2 left"
+expect text "#list > div:nth-child(1) span" "milk"
+expect checked "#list > div:nth-child(2) input" true
+expect text "#list > div:nth-child(3) span" "bread"
+expect value #new "half"
+expect model-has "dark: True"
+expect count #shp-dev-notice 0
+expect law
+type #new "!"
+expect value #new "half!"

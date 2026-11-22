@@ -1,4 +1,4 @@
-app [Model, init!, view] {
+app [Model, init!, view, keep] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/desktop/main.roc",
@@ -33,6 +33,14 @@ init! = |args, _ctx| {
 	todos = titles.map_with_index(|t, i| { id: "t${i.to_str()}", title: t, done: False })
 	{ todos, draft: "", next_id: titles.len(), dark: False }
 }
+
+# Dev mode level 3 (docs/DEV-MODEL-KEEP.md): the model kept over a rebuild with the
+# compiler's derived JSON codec. scripts/desktop.sh builds an app that exposes `keep` on
+# the `keep` flavor of the platform, which saves the model when `shpc dev` ends the app and
+# loads it after `init!` in the next build; the plain platform ignores it. (`shpc dev` will
+# write these two lines into its build copy of an app that has none.)
+keep : { save : Model -> Try(Str, Str), load : Str, Model -> Try(Model, Str) }
+keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }
 
 view : View(Model)
 view =

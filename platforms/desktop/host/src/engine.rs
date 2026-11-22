@@ -8,7 +8,10 @@
 //! everything kept is copied (`OwnedOp`).
 
 use crate::roc;
-use crate::roc_platform_abi::{RocBox, RocErasedCallable, RocHost, RocListWith, RocStr, roc_inspect};
+use crate::roc_platform_abi::{
+    KeepLoadForHostResultTag, KeepSaveForHostResultTag, RocBox, RocErasedCallable, RocHost, RocListWith, RocStr, incref_box, roc_drop_model, roc_inspect,
+    roc_keep_load, roc_keep_save,
+};
 use std::fmt;
 
 #[allow(dead_code)]
@@ -282,6 +285,47 @@ pub fn render() -> String {
 pub fn inspect() -> String {
     let m = unsafe { shp_engine_model(0) };
     roc::take_str(unsafe { roc_inspect(m) })
+}
+
+/// Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model now through the app's
+/// `keep.save` (`roc_keep_save`; `Err("no keep")` on a flavor without `keep`). Every
+/// Roc value it makes is freed here. Main stack, outside the engine.
+pub fn keep_save() -> Result<String, String> {
+    let m = unsafe { shp_engine_model(0) };
+    let mut r = unsafe { roc_keep_save(m) };
+    unsafe {
+        match r.tag {
+            KeepSaveForHostResultTag::Ok => Ok(roc::take_str(r.take_payload_ok_unchecked())),
+            KeepSaveForHostResultTag::Err => Err(roc::take_str(r.take_payload_err_unchecked())),
+        }
+    }
+}
+
+/// `roc_keep_load(text, fresh)`: the app's `keep.load` on the saved text and the model
+/// `init!` gave. `fresh` stays the caller's (borrowed): on `Ok` the loaded model (owned),
+/// on `Err` the reason, and `fresh` is untouched either way.
+pub fn keep_load(text: &str, fresh: RocBox) -> Result<RocBox, String> {
+    // The callee consumes its arguments: one more reference keeps `fresh` for the caller.
+    unsafe { incref_box(fresh, 1) };
+    let mut r = unsafe { roc_keep_load(roc::new_str(text), fresh) };
+    unsafe {
+        match r.tag {
+            KeepLoadForHostResultTag::Ok => Ok(r.take_payload_ok_unchecked()),
+            KeepLoadForHostResultTag::Err => Err(roc::take_str(r.take_payload_err_unchecked())),
+        }
+    }
+}
+
+/// Drop a model the host owns (`roc_drop_model`).
+pub fn drop_model(m: RocBox) {
+    unsafe { roc_drop_model(m) }
+}
+
+/// The engine's `shp_engine_start`, between `roc_init` and the mount: the model to
+/// mount with (dev mode's kept model, `dev::kept_model`), `fresh` (owned) otherwise.
+#[unsafe(no_mangle)]
+pub extern "C" fn shp_host_kept_model(fresh: RocBox) -> RocBox {
+    crate::dev::kept_model(fresh)
 }
 
 /// The convention check's report lines since the last call.

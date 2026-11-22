@@ -12,13 +12,15 @@
 #   scripts/package-desktop.sh sdk [VERSION] [OUT_DIR]
 #       dist/desktop-VERSION/shpadoinkle-desktop-sdk-VERSION-x86_64-linux.tar.gz, laid out as
 #       the repository, so the examples' headers work unchanged:
-#         platforms/desktop/     the platform: its Roc modules, ops.roc (the `ops` flavor,
-#                                made by scripts/desktop.sh ops) and targets/x64glibc
+#         platforms/desktop/     the platform: its Roc modules, its flavors (made by
+#                                scripts/desktop.sh flavors: ops.roc, keep.roc for dev
+#                                mode's kept model, ops_keep.roc) and targets/x64glibc
 #                                (libhost.a, Scrt1.o, libunwind.a, the libc stubs)
 #         bin/shpc               the template compiler (zig/shpc, static, x86_64 baseline)
 #         bin/shp-build          builds an app as scripts/desktop.sh build does: shpc for a
-#                                directory with .shp templates, the `ops` flavor for an app
-#                                that exposes `ops` (platforms/desktop/sdk/shp-build)
+#                                directory with .shp templates, the `ops`, `keep` or
+#                                `ops_keep` flavor by what the app exposes
+#                                (platforms/desktop/sdk/shp-build)
 #         packages/core, packages/html, packages/ui   the Roc packages (with their CSS)
 #         examples/desktop/      counter, todos (Tailwind), windows, todomvc_shp (TodoMVC
 #                                from a template); examples/widgets
@@ -31,7 +33,8 @@
 #       todos on Blitz against the expected output; bin/shp-build of todomvc_shp (shpc and the
 #       `ops` flavor) and of its plain flavor (SHP_FLAVOR=view), both run with the sets
 #       script (tests/desktop/sets/todomvc.txt) under the debug check: the ops flavor calls
-#       fewer holes; check what the executables need at run
+#       fewer holes; bin/shp-build of todos (the `keep` flavor) and dev mode's kept model
+#       (tests/desktop/dev/keep-save.txt, keep-load.txt); check what the executables need at run
 #       time (NEEDED: libc, libm, libpthread, libdl, librt only), that they carry no debug
 #       info and no build-machine path; with a display, the windows example opens its three
 #       OS windows and closes itself. Prints the sizes.
@@ -166,8 +169,8 @@ sdk() {
 	[ -x "$REL/shpc/bin/shpc" ] || shpc_dist || exit 1
 	rm -rf "$stage"
 	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/packages" "$stage/examples/desktop/todomvc_shp" "$stage/examples/widgets" "$stage/bin"
-	# The `ops` flavor of the platform (gitignored; made from main.roc).
-	scripts/desktop.sh ops > /dev/null
+	# The flavors of the platform (gitignored; made from main.roc): ops, keep, ops_keep.
+	scripts/desktop.sh flavors > /dev/null
 	cp "$PF"/*.roc "$stage/$PF/"
 	cp "$REL/shpc/bin/shpc" "$PF/sdk/shp-build" "$stage/bin/"
 	cp "$CARGO_TARGET_DIR/dist/libhost.a" "$stage/$PF/targets/x64glibc/libhost.a"
@@ -203,8 +206,12 @@ docs/SHPC_DESIGN.md) are built with \`bin/shp-build APP.roc [roc build options]\
 \`bin/shpc\` (the template compiler, prebuilt) and, for an app that exposes \`ops\`, the
 \`ops\` flavor of the platform (\`platforms/desktop/ops.roc\`: the op list with the
 templates' read and write sets, so an update calls only the holes that read what it
-wrote). \`SHP_FLAVOR=view bin/shp-build ...\` builds the plain flavor. An app without
-templates or \`ops\` is built by \`roc build\` as usual.
+wrote). An app that exposes \`keep\` (\`examples/desktop/todos.roc\`) gets the \`keep\`
+flavor (\`keep.roc\`; \`ops_keep.roc\` with \`ops\` too): in dev mode its model is saved
+with \`keep.save\` when the app is ended for a rebuild and loaded with \`keep.load\` after
+\`init!\` in the next build; the plain platform ignores \`keep\`.
+\`SHP_FLAVOR=view bin/shp-build ...\` builds the plain flavor. An app without
+templates, \`ops\` or \`keep\` is built by \`roc build\` as usual.
 
 An app's header (paths relative to the app):
 
@@ -290,6 +297,25 @@ smoke() {
 			diff -u tests/desktop/m2/todos.expected "$got" | head -20
 			tail -5 "$got.err"
 		fi
+	fi
+	# Dev mode level 3 with the SDK: bin/shp-build gives todos (it exposes `keep`) the keep
+	# flavor; its model goes through roc_keep_save to a model file and back through
+	# roc_keep_load in the next run (the harness scripts of scripts/desktop.sh dev).
+	exe=$top/examples/desktop/todos-keep
+	if (cd "$top/examples/desktop" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" "$top/bin/shp-build" todos.roc --output="$exe" > "$dir/todos-keep.build" 2>&1) && [ -x "$exe" ]; then
+		local st=$dir/keep/dev-state code=0
+		(cd "$ROOT" && SHP_DEV_STATE="$st" timeout 60 "$exe" --shp-check --shp-ui "$ROOT/tests/desktop/dev/keep-save.txt" > "$dir/keep-save.out" 2> "$dir/keep-save.err") || code=$?
+		[ $code -eq 0 ] && (cd "$ROOT" && SHP_DEV_STATE="$st" timeout 60 "$exe" --shp-check --shp-ui "$ROOT/tests/desktop/dev/keep-load.txt" > "$dir/keep-load.out" 2> "$dir/keep-load.err") || code=$?
+		if [ $code -eq 0 ] && grep -q 'dev: model kept' "$dir/keep-load.err"; then
+			echo "[release-smoke] bin/shp-build todos.roc (keep flavor): the model kept over a restart ($(grep -o 'model kept ([0-9]* bytes)' "$dir/keep-load.err"))"
+		else
+			bad "todos on the keep flavor: the kept model (exit $code)"
+			grep -h -A3 FAIL "$dir/keep-save.out" "$dir/keep-load.out" 2> /dev/null | head -12
+			grep -h 'dev:' "$dir/keep-save.err" "$dir/keep-load.err" 2> /dev/null | head
+		fi
+	else
+		bad "bin/shp-build todos.roc (keep flavor)"
+		tail -15 "$dir/todos-keep.build"
 	fi
 	# A template app with the ops flavor (bin/shp-build: bin/shpc and platforms/desktop/ops.roc),
 	# then its plain flavor; both run the sets script under the debug check. The ops flavor

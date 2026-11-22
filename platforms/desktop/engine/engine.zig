@@ -11,8 +11,9 @@
 //! Output (2.4): an op buffer (`ops.zig`), never a call into Rust per op. The host reads
 //! it after an engine call returned (`shp_engine_ops`, `shp_engine_arena`) and clears it.
 //! Calls into Rust: `shp_host_fatal` (OOM, engine failures, Zig panics),
-//! `shp_host_on_free` (a block is about to be freed), `shp_host_log` (reports) and
-//! `shp_host_roc_allocs` (Roc's allocation counters, for the allocation gate).
+//! `shp_host_on_free` (a block is about to be freed), `shp_host_log` (reports),
+//! `shp_host_roc_allocs` (Roc's allocation counters, for the allocation gate) and
+//! `shp_host_kept_model` (dev mode level 3: the kept model in place of `init!`'s).
 //!
 //! Mutating entries are for the main stack only and are not reentrant: `IN_ENGINE`
 //! turns a reentrant call into `shp_host_fatal` (2.5). `shp_engine_write_compute` is
@@ -99,6 +100,10 @@ extern fn shp_host_fatal(ptr: [*]const u8, len: usize) noreturn;
 extern fn shp_host_on_free(block: u32) void;
 extern fn shp_host_log(ptr: [*]const u8, len: usize) void;
 extern fn shp_host_roc_allocs(out: *[2]u64) void;
+/// Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.2): the model `init!` gave (owned) in,
+/// the model to mount with out: the kept one when the host loaded it with
+/// `roc_keep_load`, else the same. The host calls no engine entry from it.
+extern fn shp_host_kept_model(fresh: abi.RocBox) abi.RocBox;
 
 fn fatal(msg: []const u8) noreturn {
     shp_host_fatal(msg.ptr, msg.len);
@@ -394,13 +399,14 @@ export fn shp_engine_init(roc_host: *abi.RocHost, flags: u32) void {
     INIT = true;
 }
 
-/// `roc_init` with the flags, `roc_view`, compile, mount the root block before the end
+/// `roc_init` with the flags, the kept model in its place when dev mode has one
+/// (`shp_host_kept_model`), `roc_view`, compile, mount the root block before the end
 /// of the root. Ops go to the buffer.
 export fn shp_engine_start(flags_ptr: [*]const u8, flags_len: usize) void {
     enter("shp_engine_start");
     defer leave();
     E.DBG_EVENT = "init";
-    E.MODEL = abi.roc_init(str(flags_ptr[0..flags_len]));
+    E.MODEL = shp_host_kept_model(abi.roc_init(str(flags_ptr[0..flags_len])));
     const root = E.addTemplates(abi.roc_view());
     E.EPOCH = 1;
     E.STAT_CALLS = 0;
