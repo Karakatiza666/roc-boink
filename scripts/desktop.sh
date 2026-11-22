@@ -947,7 +947,8 @@ ui() { # names (default: all); BLESS=1 writes the expected outputs and the golde
 # every set "all"), both under the debug check with tests/desktop/sets/todomvc.txt. The DOM
 # after each step must be the same, the hole calls with the sets fewer; then the mutant
 # (tests/desktop/sets/mutant.roc: every hole claims to read only field 0) must fail with a
-# broken read set. Last, the label scope probe (tests/desktop/sets/labels.roc), reported.
+# broken read set. Last, the label scope probe (tests/desktop/sets/labels.roc): op 7 n 1 is a
+# plain scope since W1 (becdb64), so a write in `settings` refreshes `settings.theme`.
 sets() {
 	local dir=$OUT/sets app=examples/desktop/todomvc_shp/app.roc script=tests/desktop/sets/todomvc.txt fails=0 f exe code
 	mkdir -p "$dir"
@@ -991,16 +992,16 @@ sets() {
 		grep FAIL "$dir/mutant.out" | head -5
 		fails=$((fails + 1))
 	fi
-	# Op 7 `n` 1 (a label scope, WRITES 3.1) must be a plain scope until W1; the shared
-	# engine (hostlib/engine/compile.zig) makes every op 7 a `focus_keyed` scope today.
-	# Reported, not a gate: the fix is W1's (docs/gpu/blitz-design.md 12).
+	# Op 7 `n` 1 (a label scope, WRITES 3.1) is a plain scope since W1 (becdb64); before,
+	# the shared engine made every op 7 a `focus_keyed` scope. A gate.
 	exe=$(build_app tests/desktop/sets/labels.roc) || { echo "desktop: FAIL sets: tests/desktop/sets/labels.roc did not build"; return 1; }
 	code=0
 	timeout 60 "$exe" --shp-check --shp-ui tests/desktop/sets/labels.txt > "$dir/labels.out" 2> "$dir/labels.err" || code=$?
 	if [ $code -eq 0 ]; then
 		echo "desktop: sets: op 7 n 1 (a label scope) acts as a plain scope"
 	else
-		echo "desktop: sets: known, until W1: op 7 n 1 (a label scope) is a focus_keyed scope in the shared engine: $(grep -m1 'FAIL check:' "$dir/labels.out" | sed 's/^FAIL check: //' | cut -c1-140)"
+		echo "desktop: FAIL sets: op 7 n 1 (a label scope) must be a plain scope (W1, becdb64): $(grep -m1 'FAIL check:' "$dir/labels.out" | sed 's/^FAIL check: //' | cut -c1-140)"
+		fails=$((fails + 1))
 	fi
 	[ $fails -eq 0 ]
 }
