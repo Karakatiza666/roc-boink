@@ -12,6 +12,7 @@
 //!   zig build bench     js-framework-benchmark operations on both hosts (not part of e2e)
 //!   zig build shpc      the template compiler (zig/shpc, docs/SHPC_DESIGN.md) into zig-out/bin/shpc
 //!   zig build shpc-test its unit tests, tests/shpc/ goldens, roc check of the .shp examples
+//!   zig build shpc-lsp-test  the language server `shpc lsp` (tests/lsp/)
 //!   zig build e2e-shpc  the TodoMVC browser tests against the TodoMVC template
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dshp-release (Shpadoinkle examples without the render law check; e2e-shp needs the check),
@@ -136,6 +137,17 @@ pub fn build(b: *std.Build) void {
         golden.step.dependOn(&shpc_install.step);
         golden.step.dependOn(&b.addRunArtifact(shpc_unit).step);
         b.step("shpc-test", "shpc unit tests, tests/shpc/ goldens and messages, roc check of the .shp examples").dependOn(&golden.step);
+    }
+    {
+        // `shpc lsp` (docs/SHPC_DESIGN.md 12.2): its unit tests, then tests/lsp/run.sh, a
+        // scripted client with time limits (the goldens through the server, completion,
+        // definition, hover, broken buffers).
+        const lsp_unit = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/shpc/src/lsp.zig"), .target = b.graph.host }) });
+        const lsp_run = b.addSystemCommand(&.{ "tests/lsp/run.sh", shpc_path, roc });
+        lsp_run.has_side_effects = true;
+        lsp_run.step.dependOn(&shpc_install.step);
+        lsp_run.step.dependOn(&b.addRunArtifact(lsp_unit).step);
+        b.step("shpc-lsp-test", "shpc lsp unit tests and tests/lsp/ (goldens through the server, completion, definition, hover)").dependOn(&lsp_run.step);
     }
 
     // Apps. The lists come from the directories, so new apps need no edit here.

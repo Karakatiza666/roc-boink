@@ -1,0 +1,130 @@
+============================================================
+if, else if, else
+============================================================
+
+{#if page == "home"}
+	<p>Home</p>
+{:else if page == "about"}
+	<p>About</p>
+{:else}
+	<p>Other</p>
+{/if}
+
+---
+
+(document
+  (if_start
+    (expression))
+  (start_tag
+    (tag_name))
+  (text)
+  (end_tag
+    (tag_name))
+  (else_tag
+    (expression))
+  (start_tag
+    (tag_name))
+  (text)
+  (end_tag
+    (tag_name))
+  (else_tag)
+  (start_tag
+    (tag_name))
+  (text)
+  (end_tag
+    (tag_name))
+  (block_end
+    (block_name)))
+
+============================================================
+each with an index, a key, select and else
+============================================================
+
+{#each todos.keep_if(|t| visible(filter, t)) as todo, i (todo.id) select={sel}}
+	<li class:even={i % 2 == 0}>{todo.title}</li>
+{:else}
+	<li>No rows</li>
+{/each}
+
+---
+
+(document
+  (each_start
+    (expression)
+    (identifier)
+    (identifier)
+    (expression)
+    (expression))
+  (start_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (attribute_argument)
+      (hole
+        (expression))))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name))
+  (else_tag)
+  (start_tag
+    (tag_name))
+  (text)
+  (end_tag
+    (tag_name))
+  (block_end
+    (block_name)))
+
+============================================================
+key, const, snippet, render, html
+============================================================
+
+{#key (if row.n % 2 == 0 "even" else "odd") as parity}{/key}
+{@const total = rows.len()}
+{#snippet field(label, value)}
+	<label>{label} <input value={value} oninput={value = event} /></label>
+{/snippet}
+{@render field("Filter", filter)}
+{@render Plain.view at plain}
+{@html raw}
+
+---
+
+(document
+  (key_start
+    (expression)
+    (identifier))
+  (block_end
+    (block_name))
+  (const_tag
+    (identifier)
+    (expression))
+  (snippet_start
+    (identifier)
+    (identifier)
+    (identifier))
+  (start_tag
+    (tag_name))
+  (hole
+    (expression))
+  (self_closing_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (hole
+        (expression)))
+    (attribute
+      (attribute_name)
+      (hole
+        (expression))))
+  (end_tag
+    (tag_name))
+  (block_end
+    (block_name))
+  (render_tag
+    (expression))
+  (render_tag
+    (expression)
+    (expression))
+  (html_tag
+    (expression)))

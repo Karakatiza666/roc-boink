@@ -1,0 +1,193 @@
+/**
+ * tree-sitter grammar for `.shp` templates, the template language of shpc
+ * (docs/SHPC_DESIGN.md sections 4 and 5; zig/shpc/src/parse.zig is the parser
+ * this grammar follows).
+ *
+ *   <script lang="roc"> ... </script>      Roc (editors inject the Roc grammar)
+ *   <script module lang="roc"> ... </script>
+ *   <li class:done={todo.done} onclick|shape={todos = todos.append(x)}>
+ *   {todo.title}                            a hole: a Roc expression
+ *   {#if c} {:else if c2} {:else} {/if}
+ *   {#each todos as todo, i (todo.id) select={sel}} {:else} {/each}
+ *   {#key e as k} {/key}   {#snippet name(a, b)} {/snippet}
+ *   {@const x = e}   {@render name(x)}   {@render Mod.view at path}   {@html e}
+ *   <Counter state={total} label="Total" />   a component
+ *   <shp:port name="ping" on={...} />         a subscription
+ *
+ * Tags and block tags are flat siblings, not a tree: an element or a block
+ * is its open tag, the nodes after it, and its close tag. That nesting is
+ * shpc's check (`shpc lsp` reports `UNCLOSED TAG`, `BLOCK MISMATCH`, ...
+ * with the messages of the design's section 7), not the grammar's, so a
+ * template that is being typed, or that shpc rejects, still parses with no
+ * ERROR node and keeps its highlighting (the idea of rocstache's sections).
+ *
+ * A Roc expression is kept as a stream of tokens with balanced (), [] and
+ * {} and Roc strings, so that it ends at the right `}`; its inside is the
+ * Roc grammar's business (queries/injections.scm).
+ */
+
+const NAME = /[a-z_][A-Za-z0-9_]*!?/;
+const ATTR_PART = /[^\s=<>"'{}\/:|]+/;
+
+module.exports = grammar({
+  name: 'shp',
+
+  extras: $ => [/\s/],
+
+  word: $ => $._word,
+
+  rules: {
+    document: $ => repeat($._node),
+
+    _node: $ => choice(
+      $.script_element,
+      $.comment,
+      $.start_tag,
+      $.self_closing_tag,
+      $.end_tag,
+      $.text,
+      $.entity,
+      $.hole,
+      $.if_start,
+      $.else_tag,
+      $.each_start,
+      $.key_start,
+      $.snippet_start,
+      $.block_end,
+      $.const_tag,
+      $.render_tag,
+      $.html_tag,
+    ),
+
+    // ---- script blocks ----
+
+    // `<script lang="roc">`, `<script module lang="roc">`,
+    // `<script lang="roc" component>`, `model="Name"`. Its text is raw Roc,
+    // up to `</script>`.
+    script_element: $ => seq(
+      alias('<script', $.script_open),
+      repeat($.attribute),
+      '>',
+      optional($.raw_text),
+      alias('</script>', $.script_close),
+    ),
+    raw_text: $ => token(prec(-1, /([^<]|<[^\/]|<\/[^s]|<\/s[^c]|<\/sc[^r]|<\/scr[^i]|<\/scri[^p]|<\/scrip[^t])+/)),
+
+    comment: $ => token(seq('<!--', /[^-]*-+([^->][^-]*-+)*/, '>')),
+
+    // ---- tags ----
+
+    start_tag: $ => seq('<', $._tag_name, repeat($.attribute), '>'),
+    self_closing_tag: $ => seq('<', $._tag_name, repeat($.attribute), '/>'),
+    end_tag: $ => seq('</', $._tag_name, '>'),
+
+    _tag_name: $ => choice($.tag_name, $.component_name),
+    // `li`, `svg`, `shp:port`
+    tag_name: $ => token.immediate(/[a-z][a-zA-Z0-9-]*(:[a-z][a-zA-Z0-9-]*)?/),
+    // `Counter`: a component, the `.shp` (or `.roc`) module of that name
+    component_name: $ => token.immediate(/[A-Z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*/),
+
+    // `a`, `a="text {e} text"`, `a=text`, `a={e}`, `bind:value={p}`,
+    // `class:done={c}`, `style:color={e}`, `onclick={stmts}`, `onkeydown|shape={...}`
+    attribute: $ => seq(
+      field('name', $.attribute_name),
+      optional(seq(token.immediate(':'), field('argument', alias(token.immediate(ATTR_PART), $.attribute_argument)))),
+      optional(seq(token.immediate('|'), field('modifier', alias(token.immediate(/[a-z]+/), $.modifier)))),
+      optional(seq('=', field('value', choice(
+        $.quoted_value,
+        $.unquoted_value,
+        $.hole,
+      )))),
+    ),
+    attribute_name: $ => ATTR_PART,
+    quoted_value: $ => choice(
+      seq('"', repeat(choice(alias(token.immediate(prec(1, /[^"{]+/)), $.attribute_text), $.hole)), '"'),
+      seq("'", repeat(choice(alias(token.immediate(prec(1, /[^'{]+/)), $.attribute_text), $.hole)), "'"),
+    ),
+    unquoted_value: $ => /[^\s"'=<>`{}]+/,
+
+    // ---- text ----
+
+    // A `<` that cannot start a tag (`1 < 2`) is text here; shpc rejects it
+    // (`BARE <`: write `&lt;`), and the language server says so.
+    text: $ => choice(token(prec(-1, choice(/[^<{&\s][^<{&]*/, '&'))), /<[^A-Za-z\/!]/),
+    entity: $ => /&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/,
+
+    // ---- holes and block tags ----
+
+    hole: $ => seq('{', field('expression', $.expression), '}'),
+
+    if_start: $ => seq('{#', token.immediate('if'), field('condition', $.expression), '}'),
+    else_tag: $ => seq('{:', token.immediate('else'), optional(seq('if', field('condition', $.expression))), '}'),
+    each_start: $ => seq(
+      '{#', token.immediate('each'),
+      field('source', $.expression),
+      'as',
+      field('item', $._binder),
+      optional(seq(',', field('index', $._binder))),
+      optional(seq('(', field('key', $.expression), ')')),
+      optional(seq('select', '=', '{', field('select', $.expression), '}')),
+      '}',
+    ),
+    key_start: $ => seq(
+      '{#', token.immediate('key'),
+      field('value', $.expression),
+      optional(seq('as', field('name', $._binder))),
+      '}',
+    ),
+    snippet_start: $ => seq(
+      '{#', token.immediate('snippet'),
+      field('name', $._binder),
+      '(',
+      optional(seq(field('parameter', $._binder), repeat(seq(',', field('parameter', $._binder))), optional(','))),
+      ')',
+      '}',
+    ),
+    block_end: $ => seq('{/', field('name', alias(token.immediate(/[a-z]+/), $.block_name)), '}'),
+
+    const_tag: $ => seq('{@', token.immediate('const'), field('name', $._binder), '=', field('value', $.expression), '}'),
+    render_tag: $ => seq(
+      '{@', token.immediate('render'),
+      field('target', $.expression),
+      optional(seq('at', field('path', $.expression))),
+      '}',
+    ),
+    html_tag: $ => seq('{@', token.immediate('html'), field('value', $.expression), '}'),
+
+    // ---- Roc expressions ----
+
+    // The text of one Roc expression or statement list, with its brackets
+    // balanced. The Roc grammar is injected into it.
+    expression: $ => repeat1($._roc_item),
+    _roc_item: $ => choice(
+      $._word,
+      $._upper,
+      $._number,
+      $._operator,
+      ',',
+      $._roc_string,
+      $._roc_char,
+      seq('(', repeat($._roc_item), ')'),
+      seq('[', repeat($._roc_item), ']'),
+      seq('{', repeat($._roc_item), '}'),
+    ),
+    // A name a template binds (an item, an index, a constant, a snippet and its
+    // parameters). Names inside an expression are the Roc grammar's.
+    _binder: $ => alias($._word, $.identifier),
+    _word: $ => NAME,
+    _upper: $ => /[A-Z][A-Za-z0-9_]*/,
+    _number: $ => /[0-9][0-9A-Za-z_.]*/,
+    _operator: $ => /[^\sA-Za-z0-9_(){}\[\],"']+/,
+    _roc_string: $ => seq(
+      '"',
+      repeat(choice(
+        token.immediate(prec(1, /[^"\\$]+/)),
+        token.immediate(/\\./),
+        token.immediate('$'),
+        seq(token.immediate('${'), repeat($._roc_item), '}'),
+      )),
+      token.immediate('"'),
+    ),
+    _roc_char: $ => /'([^'\\]|\\.)+'/,
+  },
+});

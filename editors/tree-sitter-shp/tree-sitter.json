@@ -1,0 +1,20 @@
+{
+  "grammars": [
+    {
+      "name": "shp",
+      "camelcase": "Shp",
+      "scope": "source.shp",
+      "path": ".",
+      "file-types": ["shp"],
+      "highlights": ["queries/highlights.scm"],
+      "injections": ["queries/injections.scm"],
+      "injection-regex": "^shp$"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "shpc .shp templates (Shpadoinkle): HTML with Roc holes, blocks and directives"
+  },
+  "bindings": { "c": false, "go": false, "node": false, "python": false, "rust": false, "swift": false }
+}

@@ -8,6 +8,7 @@
 //!   shpc gen [--check] <dir or .shp>...     write Foo.roc and Foo.roc.map next to each Foo.shp
 //!                                           (--check: fail on a stale file, write nothing)
 //!   shpc emit <file.shp>                    print the generated Roc to stdout
+//!   shpc lsp                                the language server on stdio (lsp.zig, 12.2)
 
 const std = @import("std");
 const Io = std.Io;
@@ -22,6 +23,7 @@ const usage =
     \\       shpc gen [--check] <dir or .shp>...
     \\       shpc emit <file.shp>
     \\       shpc explain [--json] <file.shp>
+    \\       shpc lsp
     \\
 ;
 
@@ -63,6 +65,7 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         return 0;
     }
     if (std.mem.eql(u8, cmd, "gen")) return genCmd(ctx, args[2..]);
+    if (std.mem.eql(u8, cmd, "lsp")) return @import("lsp.zig").main(ctx.io, ctx.env, args[2..]);
     // The read and write labels of each part (docs/SHPADOINKLE_WRITES.md W3); `--json`
     // gives them as data (the language server's hover).
     if (std.mem.eql(u8, cmd, "explain") and (args.len == 3 or (args.len == 4 and std.mem.eql(u8, args[2], "--json")))) {

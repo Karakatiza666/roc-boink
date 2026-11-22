@@ -1,0 +1,1338 @@
+//! What `shpc lsp` says about one template (docs/SHPC_DESIGN.md 12.2): its
+//! diagnostics as it is typed, completions and definitions. Everything here is
+//! a pure function of the template's text (and its sibling modules, read from
+//! the open buffers or the disk), so the server can run it in-process or in a
+//! child process (`shpc lsp --worker`, lsp.zig) that guards against a crash
+//! or a hang of the parser.
+//!
+//! The diagnostics are shpc's own: `gen.compile` runs P1 to P8 on the buffer
+//! and `Diag.items` holds its messages as data (section 7), so a template gets
+//! exactly the messages `shpc emit` prints. Completion and definition read
+//! shpc's parse tree (`parse.Parser`), its script scan (`parse.scanScript`,
+//! `parse.recordFields`) and the scope rules of 4.4 on that tree. Hover gives the
+//! type P3 knows for a name and, from `gen.compile` with `.explain = .json` (W3),
+//! the read or write set of the hole, handler, keys or label scope at the point.
+
+const std = @import("std");
+const Io = std.Io;
+const Allocator = std.mem.Allocator;
+const parse = @import("parse.zig");
+const gen = @import("gen.zig");
+const diagm = @import("diag.zig");
+
+pub const Position = struct { line: u32, character: u32 };
+pub const Range = struct { start: Position, end: Position };
+
+/// A buffer the editor has open: its text wins over the file's.
+pub const Doc = struct { path: []const u8, text: []const u8 };
+
+/// One question about one template. `good` is the last text of the document
+/// whose markup parsed, for completion while the buffer is broken.
+pub const Request = struct {
+    op: []const u8, // "diagnose", "complete", "define", "hover"
+    path: []const u8,
+    text: []const u8,
+    good: ?[]const u8 = null,
+    position: Position = .{ .line = 0, .character = 0 },
+    open: []const Doc = &.{},
+};
+
+// ---- positions ----
+
+/// A byte offset as the protocol counts: lines, and UTF-16 code units in the
+/// line (a 4-byte UTF-8 sequence is two). From roux's `position_of`.
+pub fn positionOf(src: []const u8, offset: usize) Position {
+    const off = @min(offset, src.len);
+    const before = src[0..off];
+    const line_start = if (std.mem.lastIndexOfScalar(u8, before, '\n')) |n| n + 1 else 0;
+    var character: u32 = 0;
+    var at = line_start;
+    while (at < off) {
+        const n = std.unicode.utf8ByteSequenceLength(src[at]) catch 1;
+        character += if (n == 4) 2 else 1;
+        at += n;
+    }
+    return .{ .line = @intCast(std.mem.count(u8, before, "\n")), .character = character };
+}
+
+/// The byte offset of a position: past its line's end is the line's end, past
+/// the last line the end of the text.
+pub fn offsetOf(src: []const u8, pos: Position) u32 {
+    var line_start: usize = 0;
+    for (0..pos.line) |_| {
+        const nl = std.mem.indexOfScalarPos(u8, src, line_start, '\n') orelse return @intCast(src.len);
+        line_start = nl + 1;
+    }
+    var at = line_start;
+    var character: u32 = 0;
+    while (at < src.len and src[at] != '\n' and character < pos.character) {
+        const n = std.unicode.utf8ByteSequenceLength(src[at]) catch 1;
+        character += if (n == 4) 2 else 1;
+        at = @min(at + n, src.len);
+    }
+    return @intCast(at);
+}
+
+fn rangeOf(src: []const u8, start: usize, end: usize) Range {
+    return .{ .start = positionOf(src, start), .end = positionOf(src, @max(start, end)) };
+}
+
+// ---- diagnostics as you type (P1 to P8, no roc) ----
+
+pub const Diagnostic = struct {
+    range: Range,
+    severity: u8, // 1 error, 2 warning
+    code: []const u8,
+    source: []const u8 = "shpc",
+    message: []const u8,
+};
+
+pub const Diagnosed = struct {
+    /// The markup parsed (P1, P2): the text can serve completion later.
+    parsed: bool,
+    diagnostics: []const Diagnostic,
+};
+
+/// The messages `shpc emit` gives for this text, as diagnostics.
+pub fn diagnose(a: Allocator, path: []const u8, src: []const u8) Allocator.Error!Diagnosed {
+    const base = std.fs.path.basename(path);
+    const module = if (std.mem.endsWith(u8, base, ".shp")) base[0 .. base.len - 4] else base;
+    var out: std.ArrayList(Diagnostic) = .empty;
+    if (fileNameProblem(module)) |why| {
+        try out.append(a, .{ .range = rangeOf(src, 0, 0), .severity = 1, .code = "FILE NAME", .message = why });
+    }
+    var d0: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d0 };
+    const parsed = if (ps.parseFile()) |_| true else |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Reported => false,
+    };
+    var d: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
+    _ = gen.compile(a, src, .{ .file = base, .module = module }, &d) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Reported => {},
+    };
+    for (d.items.items) |m| try out.append(a, fromMessage(src, m));
+    return .{ .parsed = parsed, .diagnostics = out.items };
+}
+
+/// The one place that turns a message of shpc into a diagnostic.
+fn fromMessage(src: []const u8, m: diagm.Message) Diagnostic {
+    return .{
+        .range = rangeOf(src, m.pos, wordEnd(src, m.pos)),
+        .severity = if (m.kind == .err) 1 else 2,
+        .code = m.title,
+        .message = m.body,
+    };
+}
+
+/// shpc's rule for the file name (main.zig `compileFile`): it is the module name.
+fn fileNameProblem(module: []const u8) ?[]const u8 {
+    if (module.len == 0 or !std.ascii.isUpper(module[0])) return "The file name is the module name and must start with a capital letter.";
+    for (module) |c| if (!std.ascii.isAlphanumeric(c)) return "The file name is the module name: letters and digits only.";
+    return null;
+}
+
+/// The end of what a message at `pos` points at: a name, a tag (`<li`), a block
+/// tag (`{/each`), else one character.
+fn wordEnd(src: []const u8, pos: usize) usize {
+    var e = @min(pos, src.len);
+    if (e >= src.len) return e;
+    if (src[e] == '<' or src[e] == '{') {
+        e += 1;
+        if (e < src.len and (src[e] == '/' or src[e] == '#' or src[e] == ':' or src[e] == '@')) e += 1;
+        while (e < src.len and (isWord(src[e]) or src[e] == ':')) e += 1;
+        return e;
+    }
+    if (!isWord(src[e])) return e + 1;
+    while (e < src.len and isWord(src[e])) e += 1;
+    return e;
+}
+
+fn isWord(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or c == '_' or c == '!';
+}
+
+// ---- the lexical context of a point ----
+
+const Owner = enum { hole, attr, block };
+
+const Context = union(enum) {
+    none,
+    script,
+    tag_name: struct { start: u32, closing: bool },
+    attr_name: struct { tag: []const u8, start: u32 },
+    block_word: struct { sigil: u8, start: u32 },
+    /// In an expression: `start` is its first byte (after `{`); `word` the
+    /// attribute name or the block word; `tag` the element of an attribute.
+    expr: struct { start: u32, owner: Owner, word: []const u8, tag: []const u8 = "" },
+};
+
+const Scan = union(enum) { inside: Context, end: usize };
+
+/// Where `off` is, read from the text alone, so that it works on a buffer that
+/// does not parse (an unclosed hole while it is typed).
+fn contextAt(src: []const u8, off: usize) Context {
+    var i: usize = 0;
+    while (i < off and i < src.len) {
+        if (std.mem.startsWith(u8, src[i..], "<!--")) {
+            const e = std.mem.indexOfPos(u8, src, i + 4, "-->") orelse return .none;
+            if (off < e + 3) return .none;
+            i = e + 3;
+        } else if (std.mem.startsWith(u8, src[i..], "<script")) {
+            const gt = std.mem.indexOfScalarPos(u8, src, i, '>') orelse return .none;
+            if (off <= gt) return .none;
+            const e = std.mem.indexOfPos(u8, src, gt, "</script>") orelse return .script;
+            if (off < e) return .script;
+            if (off < e + 9) return .none;
+            i = e + 9;
+        } else if (src[i] == '<' and i + 1 < src.len and (src[i + 1] == '/' or std.ascii.isAlphabetic(src[i + 1]))) {
+            switch (scanTag(src, i, off)) {
+                .inside => |c| return c,
+                .end => |e| i = e,
+            }
+        } else if (src[i] == '{') {
+            const sig: u8 = if (i + 1 < src.len) src[i + 1] else 0;
+            if (sig == '#' or sig == ':' or sig == '/' or sig == '@') {
+                const ws = i + 2;
+                var we = ws;
+                while (we < src.len and std.ascii.isAlphabetic(src[we])) we += 1;
+                if (off <= we) return .{ .block_word = .{ .sigil = sig, .start = @intCast(ws) } };
+                const close = balanced(src, we, '}');
+                if (close == null or off <= close.?) return .{ .expr = .{ .start = @intCast(we), .owner = .block, .word = src[ws..we] } };
+                i = close.? + 1;
+            } else {
+                const close = balanced(src, i + 1, '}');
+                if (close == null or off <= close.?) return .{ .expr = .{ .start = @intCast(i + 1), .owner = .hole, .word = "" } };
+                i = close.? + 1;
+            }
+        } else i += 1;
+    }
+    return .none;
+}
+
+fn scanTag(src: []const u8, open: usize, off: usize) Scan {
+    const closing = src[open + 1] == '/';
+    const ns = open + 1 + @intFromBool(closing);
+    var q = ns;
+    while (q < src.len and (std.ascii.isAlphanumeric(src[q]) or src[q] == '-' or src[q] == ':' or src[q] == '.')) q += 1;
+    if (off <= q) return .{ .inside = .{ .tag_name = .{ .start = @intCast(ns), .closing = closing } } };
+    const tag = src[ns..q];
+    var i = q;
+    while (true) {
+        while (i < src.len and std.ascii.isWhitespace(src[i])) i += 1;
+        if (i >= off) return .{ .inside = .{ .attr_name = .{ .tag = tag, .start = @intCast(off) } } };
+        if (i >= src.len) return .{ .end = i };
+        if (src[i] == '>') return .{ .end = i + 1 };
+        if (std.mem.startsWith(u8, src[i..], "/>")) return .{ .end = i + 2 };
+        if (src[i] == '<') return .{ .end = i }; // a new tag: this one was never closed
+        const as = i;
+        while (i < src.len and !std.ascii.isWhitespace(src[i]) and src[i] != '=' and src[i] != '>' and src[i] != '<' and !std.mem.startsWith(u8, src[i..], "/>")) i += 1;
+        if (off <= i) return .{ .inside = .{ .attr_name = .{ .tag = tag, .start = @intCast(as) } } };
+        const name = src[as..i];
+        if (i >= src.len or src[i] != '=') continue;
+        i += 1;
+        if (i >= src.len) return .{ .end = i };
+        const c = src[i];
+        if (c == '{') {
+            const close = balanced(src, i + 1, '}');
+            if (close == null or off <= close.?) return .{ .inside = .{ .expr = .{ .start = @intCast(i + 1), .owner = .attr, .word = name, .tag = tag } } };
+            i = close.? + 1;
+        } else if (c == '"' or c == '\'') {
+            i += 1;
+            while (i < src.len and src[i] != c) {
+                if (src[i] == '{') {
+                    const close = balanced(src, i + 1, '}');
+                    if (close == null or off <= close.?) return .{ .inside = .{ .expr = .{ .start = @intCast(i + 1), .owner = .attr, .word = name, .tag = tag } } };
+                    i = close.? + 1;
+                } else i += 1;
+            }
+            if (off <= i) return .{ .inside = .none };
+            i += 1;
+        } else {
+            while (i < src.len and !std.ascii.isWhitespace(src[i]) and src[i] != '>') i += 1;
+            if (off <= i) return .{ .inside = .none };
+        }
+    }
+}
+
+/// The offset of the `closer` that ends the Roc text from `i`, brackets and
+/// strings balanced; null at the end of the text.
+fn balanced(src: []const u8, start: usize, closer: u8) ?usize {
+    var i = start;
+    while (i < src.len) {
+        const c = src[i];
+        switch (c) {
+            '(' => i = (balanced(src, i + 1, ')') orelse return null) + 1,
+            '[' => i = (balanced(src, i + 1, ']') orelse return null) + 1,
+            '{' => i = (balanced(src, i + 1, '}') orelse return null) + 1,
+            '"' => i = stringEnd(src, i) orelse return null,
+            '\'' => {
+                var q = i + 1;
+                while (q < src.len and src[q] != '\'' and src[q] != '\n') : (q += 1) {
+                    if (src[q] == '\\') q += 1;
+                }
+                i = q + 1;
+            },
+            ')', ']', '}' => {
+                if (c == closer) return i;
+                i += 1; // unbalanced: shpc reports it
+            },
+            else => i += 1,
+        }
+    }
+    return null;
+}
+
+/// The offset after the string literal at `i`, `${...}` balanced.
+fn stringEnd(src: []const u8, i: usize) ?usize {
+    var q = i + 1;
+    while (q < src.len) {
+        switch (src[q]) {
+            '\\' => q += 2,
+            '"' => return q + 1,
+            '$' => if (q + 1 < src.len and src[q + 1] == '{') {
+                q = (balanced(src, q + 2, '}') orelse return null) + 1;
+            } else {
+                q += 1;
+            },
+            else => q += 1,
+        }
+    }
+    return null;
+}
+
+// ---- the template's model, scripts and siblings ----
+
+const FieldRef = struct { field: parse.Field, mod: *const Module };
+
+/// A template or Roc module: its text, its private script's type aliases and
+/// names.
+const Module = struct {
+    path: []const u8,
+    src: []const u8,
+    aliases: []const parse.Alias = &.{},
+    names: []const parse.Span = &.{},
+    scripts: []const parse.Script = &.{},
+    model: []const u8 = "Model",
+    component: bool = false,
+    fields: []const parse.Field = &.{},
+    props: []const parse.Field = &.{},
+    shp: bool,
+};
+
+const TypeRef = struct { text: []const u8, mod: *const Module };
+
+const Analyzer = struct {
+    a: Allocator,
+    io: Io,
+    req: Request,
+    dir: []const u8,
+    self: *Module,
+    modules: std.StringHashMapUnmanaged(*Module) = .empty,
+
+    fn init(a: Allocator, io: Io, req: Request) !Analyzer {
+        const self = try a.create(Module);
+        self.* = try scanModule(a, req.path, req.text, true);
+        return .{ .a = a, .io = io, .req = req, .dir = std.fs.path.dirname(req.path) orelse ".", .self = self };
+    }
+
+    /// The text of `path`: an open buffer, else the file.
+    fn read(an: *Analyzer, path: []const u8) ?[]const u8 {
+        for (an.req.open) |d| if (std.mem.eql(u8, d.path, path)) return d.text;
+        return Io.Dir.cwd().readFileAlloc(an.io, path, an.a, .limited(16 << 20)) catch null;
+    }
+
+    /// The sibling module `name` (`Counter`): `Counter.shp`, else `Counter.roc`.
+    fn module(an: *Analyzer, name: []const u8) ?*Module {
+        if (an.modules.get(name)) |m| return m;
+        const m = an.a.create(Module) catch return null;
+        const shp = std.fmt.allocPrint(an.a, "{s}/{s}.shp", .{ an.dir, name }) catch return null;
+        if (an.read(shp)) |text| {
+            m.* = scanModule(an.a, shp, text, true) catch return null;
+        } else {
+            const roc = std.fmt.allocPrint(an.a, "{s}/{s}.roc", .{ an.dir, name }) catch return null;
+            const text = an.read(roc) orelse return null;
+            m.* = scanModule(an.a, roc, text, false) catch return null;
+        }
+        an.modules.put(an.a, name, m) catch return null;
+        return m;
+    }
+
+    /// The record fields of a type: an inline record, an alias of this module,
+    /// or `Mod.Name` of a sibling.
+    fn fieldsOf(an: *Analyzer, t: TypeRef, depth: u32) ?[]const FieldRef {
+        if (depth > 8) return null;
+        const text = std.mem.trim(u8, t.text, " \t\r\n");
+        if (text.len == 0) return null;
+        if (text[0] == '{') {
+            const fs = (parse.recordFields(an.a, text) catch return null) orelse return null;
+            const out = an.a.alloc(FieldRef, fs.len) catch return null;
+            for (fs, out) |f, *o| o.* = .{ .field = f, .mod = t.mod };
+            return out;
+        }
+        var name = text;
+        if (std.mem.indexOfScalar(u8, name, '(')) |p| name = name[0..p];
+        name = std.mem.trim(u8, name, " ");
+        var mod = t.mod;
+        if (std.mem.lastIndexOfScalar(u8, name, '.')) |dot| {
+            mod = an.module(name[0..dot]) orelse return null;
+            name = name[dot + 1 ..];
+        }
+        const al = aliasNamed(mod.aliases, name) orelse return null;
+        return an.fieldsOf(.{ .text = al.body, .mod = mod }, depth + 1);
+    }
+
+    /// The type of the items of a `List(T)`.
+    fn itemType(an: *Analyzer, t: TypeRef) ?TypeRef {
+        _ = an;
+        const text = std.mem.trim(u8, t.text, " \t\r\n");
+        if (!std.mem.startsWith(u8, text, "List(") or text[text.len - 1] != ')') return null;
+        return .{ .text = text[5 .. text.len - 1], .mod = t.mod };
+    }
+};
+
+fn aliasNamed(aliases: []const parse.Alias, name: []const u8) ?parse.Alias {
+    for (aliases) |al| {
+        if (std.mem.eql(u8, al.name, name)) return al;
+        if (al.name.len > name.len and std.mem.startsWith(u8, al.name, name) and al.name[name.len] == '(') return al;
+    }
+    return null;
+}
+
+/// The scripts of a template: shpc's parser on the text up to the end of the
+/// last `</script>`, so a broken markup after them still gives the model.
+fn scanModule(a: Allocator, path: []const u8, src: []const u8, shp: bool) !Module {
+    var m: Module = .{ .path = path, .src = src, .shp = shp };
+    if (!shp) {
+        // A Roc module: its column-0 aliases and names.
+        const info = try parse.scanScript(a, src, .{ .start = 0, .end = @intCast(src.len) });
+        m.aliases = info.aliases;
+        m.names = info.names;
+        return m;
+    }
+    const last = std.mem.lastIndexOf(u8, src, "</script>") orelse return m;
+    const head = src[0 .. last + "</script>".len];
+    var d: diagm.Diag = .{ .gpa = a, .file = "", .src = head };
+    var ps: parse.Parser = .{ .src = head, .gpa = a, .diag = &d };
+    const file = ps.parseFile() catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Reported => return m,
+    };
+    m.scripts = file.scripts;
+    var names: std.ArrayList(parse.Span) = .empty;
+    var aliases: std.ArrayList(parse.Alias) = .empty;
+    for (file.scripts) |s| {
+        const info = try parse.scanScript(a, src, s.body);
+        try names.appendSlice(a, info.names);
+        if (!s.module) {
+            m.model = s.model;
+            m.component = s.component;
+            try aliases.appendSlice(a, info.aliases);
+        }
+    }
+    m.names = names.items;
+    m.aliases = aliases.items;
+    if (aliasNamed(m.aliases, m.model)) |al| m.fields = (try parse.recordFields(a, al.body)) orelse &.{};
+    if (m.component) if (aliasNamed(m.aliases, "Props")) |al| {
+        m.props = (try parse.recordFields(a, al.body)) orelse &.{};
+    };
+    return m;
+}
+
+/// The offset of `piece`, a slice of `src`.
+fn offsetIn(src: []const u8, piece: []const u8) ?u32 {
+    const p = @intFromPtr(piece.ptr);
+    const s = @intFromPtr(src.ptr);
+    if (p < s or p + piece.len > s + src.len) return null;
+    return @intCast(p - s);
+}
+
+// ---- the parse tree at a point, and the names in scope there ----
+
+const Tree = struct {
+    file: parse.File,
+    src: []const u8,
+    /// The point, in `src`.
+    off: u32,
+    /// `src` is the last text that parsed, not the buffer: offsets differ after
+    /// the edit (`back`).
+    stale: bool,
+    prefix: u32 = 0,
+    delta: i64 = 0,
+
+    /// An offset of `src` in the buffer.
+    fn back(t: Tree, off: u32) u32 {
+        if (!t.stale or off < t.prefix) return off;
+        return @intCast(@max(0, @as(i64, off) + t.delta));
+    }
+};
+
+fn parseTree(a: Allocator, src: []const u8) ?parse.File {
+    var d: diagm.Diag = .{ .gpa = a, .file = "", .src = src };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
+    return ps.parseFile() catch null;
+}
+
+/// The tree for a point: the buffer's; the buffer with a `}` at the point
+/// (a hole being typed); else the last text that parsed.
+fn treeAt(a: Allocator, src: []const u8, good: ?[]const u8, off: u32) ?Tree {
+    if (parseTree(a, src)) |f| return .{ .file = f, .src = src, .off = off, .stale = false };
+    const patched = std.mem.concat(a, u8, &.{ src[0..off], "}", src[off..] }) catch return null;
+    if (parseTree(a, patched)) |f| return .{ .file = f, .src = patched, .off = off, .stale = false };
+    const g = good orelse return null;
+    const f = parseTree(a, g) orelse return null;
+    var p: usize = 0;
+    while (p < g.len and p < src.len and g[p] == src[p]) p += 1;
+    return .{
+        .file = f,
+        .src = g,
+        .off = @intCast(@min(off, p)),
+        .stale = true,
+        .prefix = @intCast(p),
+        .delta = @as(i64, @intCast(src.len)) - @as(i64, @intCast(g.len)),
+    };
+}
+
+const Kind = enum { item, index, constant, key, param, special };
+
+const Binding = struct {
+    name: []const u8,
+    kind: Kind,
+    /// Where the name is bound, in the tree's text (`Tree.back` for the buffer).
+    at: ?u32,
+    ty: ?TypeRef = null,
+    detail: []const u8 = "",
+};
+
+const Scope = struct {
+    an: *Analyzer,
+    tree: Tree,
+    names: std.ArrayList(Binding) = .empty,
+    /// In a snippet body: only its parameters and the model (4.6).
+    in_snippet: bool = false,
+    /// In the body of an `{#each ... select=}`.
+    in_select: bool = false,
+
+    fn push(s: *Scope, b: Binding) void {
+        s.names.append(s.an.a, b) catch {};
+    }
+
+    fn find(s: *const Scope, name: []const u8) ?Binding {
+        var k = s.names.items.len;
+        while (k > 0) {
+            k -= 1;
+            if (std.mem.eql(u8, s.names.items[k].name, name)) return s.names.items[k];
+        }
+        return null;
+    }
+
+    fn walk(s: *Scope, nodes: []const parse.Node, end: u32) void {
+        const off = s.tree.off;
+        for (nodes, 0..) |n, i| {
+            const start = nodeStart(n);
+            const e: u32 = if (i + 1 < nodes.len) nodeStart(nodes[i + 1]) else end;
+            if (off < start) return;
+            if (n == .const_) {
+                // Later in its block (4.4).
+                if (off > n.const_.e.span.end) s.push(.{ .name = n.const_.name.text(s.tree.src), .kind = .constant, .at = n.const_.name.start, .detail = n.const_.e.span.text(s.tree.src) });
+                continue;
+            }
+            if (off >= e and i + 1 < nodes.len) continue;
+            s.descend(n, e);
+            return;
+        }
+    }
+
+    fn descend(s: *Scope, n: parse.Node, end: u32) void {
+        const off = s.tree.off;
+        const src = s.tree.src;
+        switch (n) {
+            .element => |el| s.walk(el.kids, end),
+            .if_ => |x| {
+                var pick: ?[]const parse.Node = null;
+                for (x.arms) |arm| if (arm.body.len > 0 and nodeStart(arm.body[0]) <= off) {
+                    pick = arm.body;
+                };
+                if (x.else_) |els| if (els.len > 0 and nodeStart(els[0]) <= off) {
+                    pick = els;
+                };
+                if (pick) |p| s.walk(p, end);
+            },
+            .each => |x| {
+                const ty = s.eachItemType(x);
+                if (off <= x.tag_end) {
+                    // In the block tag: the key and `select=` see the item.
+                    if (off > x.item.end) s.pushItem(x, ty);
+                    return;
+                }
+                if (x.else_) |els| if (els.len > 0 and nodeStart(els[0]) <= off) {
+                    s.walk(els, end);
+                    return;
+                };
+                s.pushItem(x, ty);
+                if (x.select != null) s.in_select = true;
+                s.walk(x.body, end);
+            },
+            .key => |x| {
+                if (x.as_) |as_| if (off > x.e.span.end) s.push(.{ .name = as_.text(src), .kind = .key, .at = as_.start, .detail = x.e.span.text(src) });
+                s.walk(x.body, end);
+            },
+            .snippet => |x| {
+                s.names.clearRetainingCapacity();
+                s.in_snippet = true;
+                for (x.params) |p| s.push(.{ .name = p.text(src), .kind = .param, .at = p.start, .detail = "snippet parameter" });
+                s.walk(x.body, end);
+            },
+            else => {},
+        }
+    }
+
+    fn pushItem(s: *Scope, x: parse.Each, ty: ?TypeRef) void {
+        const src = s.tree.src;
+        s.push(.{ .name = x.item.text(src), .kind = .item, .at = x.item.start, .ty = ty, .detail = if (ty) |t| t.text else "item" });
+        if (x.index) |ix| s.push(.{ .name = ix.text(src), .kind = .index, .at = ix.start, .detail = "U64, the index" });
+    }
+
+    /// The item type of an `{#each}`: the type of its source path, `List(T)`.
+    fn eachItemType(s: *Scope, x: parse.Each) ?TypeRef {
+        const path = leadingPath(s.an.a, x.src.span.text(s.tree.src)) orelse return null;
+        const t = s.typeOfPath(path) orelse return null;
+        return s.an.itemType(t);
+    }
+
+    /// The type of `a.b.c`, from the binding of `a` and the fields after it.
+    fn typeOfPath(s: *Scope, path: []const []const u8) ?TypeRef {
+        if (path.len == 0) return null;
+        var t = s.typeOfName(path[0]) orelse return null;
+        for (path[1..]) |seg| {
+            const fs = s.an.fieldsOf(t, 0) orelse return null;
+            const f = for (fs) |f| {
+                if (std.mem.eql(u8, f.field.name, seg)) break f;
+            } else return null;
+            t = .{ .text = f.field.ty, .mod = f.mod };
+        }
+        return t;
+    }
+
+    fn typeOfName(s: *Scope, name: []const u8) ?TypeRef {
+        const self = s.an.self;
+        if (s.find(name)) |b| return b.ty;
+        if (std.mem.eql(u8, name, "model") and !self.component) return .{ .text = self.model, .mod = self };
+        for (self.fields) |f| if (std.mem.eql(u8, f.name, name)) return .{ .text = f.ty, .mod = self };
+        for (self.props) |f| if (std.mem.eql(u8, f.name, name)) return .{ .text = f.ty, .mod = self };
+        return null;
+    }
+};
+
+fn nodeStart(n: parse.Node) u32 {
+    return switch (n) {
+        .element => |e| e.open,
+        .text => |t| t.start,
+        .expr => |e| e.span.start,
+        .if_ => |x| x.open,
+        .each => |x| x.open,
+        .key => |x| x.open,
+        .const_ => |x| x.open,
+        .snippet => |x| x.open,
+        .render => |x| x.open,
+    };
+}
+
+/// `todos` of `todos.keep_if(f)`, `row.tags` of `row.tags`: the names and
+/// fields before a call.
+fn leadingPath(a: Allocator, text: []const u8) ?[]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (i < text.len and std.ascii.isWhitespace(text[i])) i += 1;
+    while (true) {
+        const s = i;
+        if (i >= text.len or !(std.ascii.isLower(text[i]) or text[i] == '_')) break;
+        while (i < text.len and (std.ascii.isAlphanumeric(text[i]) or text[i] == '_')) i += 1;
+        if (i < text.len and text[i] == '(') break; // a call ends the path
+        out.append(a, text[s..i]) catch return null;
+        if (i < text.len and text[i] == '.') i += 1 else break;
+    }
+    return if (out.items.len == 0) null else out.items;
+}
+
+/// The path before `off` in an expression, `todo.` of `{todo.ti`, and the
+/// name being typed (`ti`).
+const Before = struct { path: []const []const u8, partial_start: u32 };
+
+fn pathBefore(a: Allocator, src: []const u8, start: usize, off: usize) Before {
+    var p = off;
+    while (p > start and isWord(src[p - 1])) p -= 1;
+    const partial_start: u32 = @intCast(p);
+    var segs: std.ArrayList([]const u8) = .empty;
+    while (p > start and src[p - 1] == '.') {
+        const e = p - 1;
+        var b = e;
+        while (b > start and (std.ascii.isAlphanumeric(src[b - 1]) or src[b - 1] == '_')) b -= 1;
+        if (b == e) {
+            segs.clearRetainingCapacity();
+            segs.append(a, "") catch {}; // `f(x).`: a call's result, not a path
+            break;
+        }
+        segs.append(a, src[b..e]) catch {};
+        p = b;
+    }
+    std.mem.reverse([]const u8, segs.items);
+    return .{ .path = segs.items, .partial_start = partial_start };
+}
+
+// ---- completion ----
+
+/// CompletionItemKind of the protocol.
+const K = struct {
+    const function = 3;
+    const field = 5;
+    const variable = 6;
+    const class = 7;
+    const module = 9;
+    const property = 10;
+    const keyword = 14;
+    const snippet = 15;
+    const constant = 21;
+    const event = 23;
+};
+
+pub const Item = struct {
+    label: []const u8,
+    kind: u8,
+    detail: []const u8 = "",
+    insertText: ?[]const u8 = null,
+};
+
+pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item {
+    var an = try Analyzer.init(a, io, req);
+    const src = req.text;
+    const off = offsetOf(src, req.position);
+    var out: std.ArrayList(Item) = .empty;
+    switch (contextAt(src, off)) {
+        .none, .script => {},
+        .tag_name => |t| {
+            if (t.closing) {
+                if (innermostOpen(src, off, .tag)) |name| try out.append(a, .{ .label = name, .kind = K.property, .detail = "close the open element" });
+                return out.items;
+            }
+            for (try siblingNames(&an)) |name| try out.append(a, .{ .label = name, .kind = K.class, .detail = "component" });
+            for (shp_elements) |e| try out.append(a, .{ .label = e[0], .kind = K.class, .detail = e[1] });
+        },
+        .attr_name => |t| try attrItems(&an, &out, t.tag),
+        .block_word => |b| switch (b.sigil) {
+            '#' => for ([_][2][]const u8{ .{ "if", "{#if cond}...{/if}" }, .{ "each", "{#each list as item (key)}...{/each}" }, .{ "key", "{#key value}...{/key}" }, .{ "snippet", "{#snippet name(param)}...{/snippet}" } }) |w|
+                try out.append(a, .{ .label = w[0], .kind = K.keyword, .detail = w[1] }),
+            ':' => {
+                try out.append(a, .{ .label = "else", .kind = K.keyword, .detail = "{:else}" });
+                try out.append(a, .{ .label = "else if", .kind = K.keyword, .detail = "{:else if cond}" });
+            },
+            '/' => {
+                if (innermostOpen(src, off, .block)) |name| {
+                    try out.append(a, .{ .label = name, .kind = K.keyword, .detail = "close the open block" });
+                } else for ([_][]const u8{ "if", "each", "key", "snippet" }) |w| try out.append(a, .{ .label = w, .kind = K.keyword });
+            },
+            '@' => for ([_][2][]const u8{ .{ "const", "{@const name = expr}" }, .{ "render", "{@render snippet(args)} or {@render Mod.view at path}" }, .{ "html", "{@html expr} (not yet in shpc)" } }) |w|
+                try out.append(a, .{ .label = w[0], .kind = K.keyword, .detail = w[1] }),
+            else => {},
+        },
+        .expr => |x| try exprItems(&an, &out, x.start, off, x.owner, x.word),
+    }
+    return out.items;
+}
+
+const shp_elements = [_][2][]const u8{
+    .{ "shp:port", "a port subscription: name, on" },
+    .{ "shp:every", "a timer: ms, on" },
+    .{ "shp:window", "a window event: event, on" },
+    .{ "shp:url", "the URL: on" },
+    .{ "shp:task", "a task node: name or key, on" },
+};
+
+fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8) !void {
+    const a = an.a;
+    if (tag.len > 0 and std.ascii.isUpper(tag[0])) {
+        const m = an.module(tag) orelse return;
+        try out.append(a, .{ .label = "state", .kind = K.property, .detail = try std.fmt.allocPrint(a, "the part of the model {s} reads and writes: {s}", .{ tag, m.model }) });
+        for (m.props) |p| try out.append(a, .{ .label = p.name, .kind = K.property, .detail = p.ty });
+        return;
+    }
+    if (std.mem.startsWith(u8, tag, "shp:")) {
+        const args: []const []const u8 = if (std.mem.eql(u8, tag, "shp:port"))
+            &.{ "name", "on" }
+        else if (std.mem.eql(u8, tag, "shp:every"))
+            &.{ "ms", "on" }
+        else if (std.mem.eql(u8, tag, "shp:window"))
+            &.{ "event", "on" }
+        else if (std.mem.eql(u8, tag, "shp:task"))
+            &.{ "name", "key", "on" }
+        else
+            &.{"on"};
+        for (args) |n| try out.append(a, .{ .label = n, .kind = if (std.mem.eql(u8, n, "on")) K.event else K.property });
+        return;
+    }
+    for ([_][2][]const u8{
+        .{ "bind:value", "two-way: the value and an input handler" },
+        .{ "bind:checked", "two-way: checked and a change handler" },
+        .{ "class:", "class:name={cond}" },
+        .{ "style:", "style:property={expr}" },
+    }) |d| try out.append(a, .{ .label = d[0], .kind = K.keyword, .detail = d[1] });
+    for ([_][]const u8{ "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick" }) |e|
+        try out.append(a, .{ .label = e, .kind = K.event, .detail = "handler: statements (`path = expr`, `drop(x)`, `if`), modes |shape |quiet |full" });
+}
+
+fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, owner: Owner, word: []const u8) !void {
+    const a = an.a;
+    const src = an.req.text;
+    const before = pathBefore(a, src, start, off);
+    const tree = treeAt(a, src, an.req.good, off);
+    var scope: Scope = .{ .an = an, .tree = tree orelse .{ .file = .{ .scripts = &.{}, .nodes = &.{} }, .src = src, .off = off, .stale = false } };
+    if (tree) |t| scope.walk(t.file.nodes, @intCast(t.src.len));
+    if (before.path.len > 0) {
+        if (before.path[0].len == 0) return; // after a call: Roc's business
+        const t = scope.typeOfPath(before.path) orelse return;
+        const fs = an.fieldsOf(t, 0) orelse return;
+        for (fs) |f| try out.append(a, .{ .label = f.field.name, .kind = K.field, .detail = f.field.ty });
+        return;
+    }
+    // Names in scope, innermost first.
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    var k = scope.names.items.len;
+    while (k > 0) {
+        k -= 1;
+        const b = scope.names.items[k];
+        if ((try seen.getOrPut(a, b.name)).found_existing) continue;
+        try out.append(a, .{ .label = b.name, .kind = switch (b.kind) {
+            .constant, .key => K.constant,
+            else => K.variable,
+        }, .detail = b.detail });
+    }
+    const self = an.self;
+    for (self.fields) |f| if (!(try seen.getOrPut(a, f.name)).found_existing)
+        try out.append(a, .{ .label = f.name, .kind = K.field, .detail = try std.fmt.allocPrint(a, "{s} (field of {s})", .{ f.ty, self.model }) });
+    for (self.props) |f| if (!(try seen.getOrPut(a, f.name)).found_existing)
+        try out.append(a, .{ .label = f.name, .kind = K.property, .detail = try std.fmt.allocPrint(a, "{s} (prop)", .{f.ty}) });
+    if (!self.component and !scope.in_snippet) try out.append(a, .{ .label = "model", .kind = K.variable, .detail = self.model });
+    const handler = owner == .attr and std.mem.startsWith(u8, word, "on");
+    if (handler) {
+        try out.append(a, .{ .label = "event", .kind = K.variable, .detail = "Str, the event data" });
+        if (!self.component) try out.append(a, .{ .label = "ctx", .kind = K.variable, .detail = "the Ctx of the handler (effects)" });
+        if (scope.in_select) try out.append(a, .{ .label = "select", .kind = K.keyword, .detail = "select this item" });
+        for (scope.names.items) |b| if (b.kind == .item) {
+            try out.append(a, .{ .label = "drop", .kind = K.function, .detail = "drop(item): remove an {#each} item" });
+            break;
+        };
+    }
+    if (scope.in_select) try out.append(a, .{ .label = "selected", .kind = K.variable, .detail = "Bool: this item's key is the selected one" });
+    if (scope.in_snippet) return;
+    for (self.names) |n| {
+        const name = n.text(self.src);
+        if ((try seen.getOrPut(a, name)).found_existing) continue;
+        try out.append(a, .{ .label = name, .kind = K.function, .detail = annotation(self.src, n) });
+    }
+    if (owner == .block and std.mem.eql(u8, word, "render")) {
+        if (tree) |t| {
+            var snips: std.ArrayList(parse.Snippet) = .empty;
+            try collectSnippets(a, t.file.nodes, &snips);
+            for (snips.items) |sn| try out.append(a, .{ .label = sn.name.text(t.src), .kind = K.snippet, .detail = "snippet" });
+        }
+    }
+}
+
+/// `name : Type` of a script name, when its line above or itself says so.
+fn annotation(src: []const u8, n: parse.Span) []const u8 {
+    var ls = n.start;
+    var line_end = std.mem.indexOfScalarPos(u8, src, ls, '\n') orelse src.len;
+    var line = src[ls..line_end];
+    // `f : T` may be the line itself; else look at the line above (`f =` after `f :`).
+    if (std.mem.indexOf(u8, line, " : ") == null and ls > 1) {
+        const pe = ls - 1;
+        var ps = pe;
+        while (ps > 0 and src[ps - 1] != '\n') ps -= 1;
+        line = src[ps..pe];
+        ls = @intCast(ps);
+        line_end = pe;
+        if (!std.mem.startsWith(u8, line, n.text(src))) return "";
+    }
+    if (std.mem.indexOf(u8, line, " : ") == null) return "";
+    return std.mem.trimEnd(u8, line, " \r");
+}
+
+fn collectSnippets(a: Allocator, nodes: []const parse.Node, out: *std.ArrayList(parse.Snippet)) !void {
+    for (nodes) |n| switch (n) {
+        .snippet => |s| {
+            try out.append(a, s);
+            try collectSnippets(a, s.body, out);
+        },
+        .element => |e| try collectSnippets(a, e.kids, out),
+        .if_ => |x| {
+            for (x.arms) |arm| try collectSnippets(a, arm.body, out);
+            if (x.else_) |e| try collectSnippets(a, e, out);
+        },
+        .each => |x| {
+            try collectSnippets(a, x.body, out);
+            if (x.else_) |e| try collectSnippets(a, e, out);
+        },
+        .key => |x| try collectSnippets(a, x.body, out),
+        else => {},
+    };
+}
+
+/// The innermost element or block open before `off`, read from the tags
+/// (a stack of names; a void or self-closed element does not open).
+fn innermostOpen(src: []const u8, off: usize, what: enum { tag, block }) ?[]const u8 {
+    var stack: [64][]const u8 = undefined;
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < off and i < src.len) {
+        if (std.mem.startsWith(u8, src[i..], "<script")) {
+            i = (std.mem.indexOfPos(u8, src, i, "</script>") orelse return null) + 9;
+            continue;
+        }
+        if (std.mem.startsWith(u8, src[i..], "<!--")) {
+            i = (std.mem.indexOfPos(u8, src, i, "-->") orelse return null) + 3;
+            continue;
+        }
+        const c = src[i];
+        const opener: u8 = if (what == .tag) '<' else '{';
+        if (c == opener and i + 1 < src.len) {
+            const sig = src[i + 1];
+            const closing = if (what == .tag) sig == '/' else sig == '/';
+            const opening = if (what == .tag) std.ascii.isAlphabetic(sig) else sig == '#';
+            if (closing or opening) {
+                const ns = i + 1 + @as(usize, if (what == .tag and opening) 0 else 1);
+                var q = ns;
+                while (q < src.len and (std.ascii.isAlphanumeric(src[q]) or src[q] == '-' or src[q] == ':')) q += 1;
+                const name = src[ns..q];
+                // A close counts once it is written out (`{/each}`), not the one typed at the point.
+                if (closing and (q >= off or q >= src.len or src[q] != (if (what == .tag) @as(u8, '>') else '}'))) {
+                    i = q;
+                    continue;
+                }
+                if (closing) {
+                    if (n > 0) n -= 1;
+                } else if (what == .block or !selfClosed(src, q, name)) {
+                    if (n < stack.len) {
+                        stack[n] = name;
+                        n += 1;
+                    }
+                }
+                i = q;
+                continue;
+            }
+        }
+        if (what == .tag and c == '{') {
+            i = (balanced(src, i + 1, '}') orelse return null) + 1;
+            continue;
+        }
+        i += 1;
+    }
+    return if (n > 0) stack[n - 1] else null;
+}
+
+fn selfClosed(src: []const u8, from: usize, name: []const u8) bool {
+    for ([_][]const u8{ "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" }) |v|
+        if (std.mem.eql(u8, v, name)) return true;
+    var i = from;
+    while (i < src.len and src[i] != '>') {
+        if (src[i] == '{') {
+            i = (balanced(src, i + 1, '}') orelse return false) + 1;
+            continue;
+        }
+        if (src[i] == '"') {
+            i = (std.mem.indexOfScalarPos(u8, src, i + 1, '"') orelse return false) + 1;
+            continue;
+        }
+        i += 1;
+    }
+    return i > 0 and i < src.len and src[i - 1] == '/';
+}
+
+// ---- go to definition ----
+
+pub const Location = struct { path: []const u8, range: Range };
+
+pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Location {
+    var an = try Analyzer.init(a, io, req);
+    const src = req.text;
+    const off = offsetOf(src, req.position);
+    var out: std.ArrayList(Location) = .empty;
+    var ws = off;
+    while (ws > 0 and (isWord(src[ws - 1]))) ws -= 1;
+    var we = off;
+    while (we < src.len and isWord(src[we])) we += 1;
+    const word = src[ws..we];
+    switch (contextAt(src, off)) {
+        .tag_name => {
+            var s = off;
+            while (s > 0 and (isWord(src[s - 1]) or src[s - 1] == '.')) s -= 1;
+            const name = src[s..we];
+            if (name.len > 0 and std.ascii.isUpper(name[0])) if (an.module(name)) |m| try out.append(a, fileStart(m));
+        },
+        .attr_name => |t| {
+            if (t.tag.len == 0 or !std.ascii.isUpper(t.tag[0])) return out.items;
+            const m = an.module(t.tag) orelse return out.items;
+            if (std.mem.eql(u8, word, "state")) {
+                if (aliasNamed(m.aliases, m.model)) |al| if (offsetIn(m.src, al.name)) |o| try out.append(a, locAt(m, o, al.name.len));
+            } else for (m.props) |p| if (std.mem.eql(u8, p.name, word)) {
+                if (offsetIn(m.src, p.name)) |o| try out.append(a, locAt(m, o, p.name.len));
+            };
+        },
+        .script => try definedInScript(&an, &out, word),
+        .expr => |x| {
+            if (word.len == 0) return out.items;
+            if (std.ascii.isUpper(word[0])) {
+                // `Plain` of `{@render Plain.view}`, `Counter.Model`: the module.
+                if (an.module(word)) |m| try out.append(a, fileStart(m));
+                if (out.items.len == 0) try definedInScript(&an, &out, word);
+                return out.items;
+            }
+            const before = pathBefore(a, src, x.start, ws);
+            const tree = treeAt(a, src, req.good, off);
+            var scope: Scope = .{ .an = &an, .tree = tree orelse .{ .file = .{ .scripts = &.{}, .nodes = &.{} }, .src = src, .off = off, .stale = false } };
+            if (tree) |t| scope.walk(t.file.nodes, @intCast(t.src.len));
+            if (before.path.len > 0) {
+                if (before.path[0].len == 0) return out.items;
+                const t = scope.typeOfPath(before.path) orelse return out.items;
+                const fs = an.fieldsOf(t, 0) orelse return out.items;
+                for (fs) |f| if (std.mem.eql(u8, f.field.name, word)) {
+                    if (offsetIn(f.mod.src, f.field.name)) |o| try out.append(a, locAt(f.mod, o, word.len));
+                };
+                return out.items;
+            }
+            if (scope.find(word)) |b| {
+                if (b.at) |o| try out.append(a, locAt(an.self, scope.tree.back(o), word.len));
+                return out.items;
+            }
+            if (x.owner == .block and std.mem.eql(u8, x.word, "render")) if (tree) |t| {
+                var snips: std.ArrayList(parse.Snippet) = .empty;
+                try collectSnippets(a, t.file.nodes, &snips);
+                for (snips.items) |sn| if (std.mem.eql(u8, sn.name.text(t.src), word)) {
+                    try out.append(a, locAt(an.self, t.back(sn.name.start), word.len));
+                    return out.items;
+                };
+            };
+            const self = an.self;
+            for (self.fields) |f| if (std.mem.eql(u8, f.name, word)) {
+                if (offsetIn(self.src, f.name)) |o| try out.append(a, locAt(self, o, word.len));
+                return out.items;
+            };
+            for (self.props) |f| if (std.mem.eql(u8, f.name, word)) {
+                if (offsetIn(self.src, f.name)) |o| try out.append(a, locAt(self, o, word.len));
+                return out.items;
+            };
+            if (std.mem.eql(u8, word, "model")) {
+                if (aliasNamed(self.aliases, self.model)) |al| if (offsetIn(self.src, al.name)) |o| try out.append(a, locAt(self, o, al.name.len));
+                return out.items;
+            }
+            try definedInScript(&an, &out, word);
+        },
+        else => {},
+    }
+    return out.items;
+}
+
+/// A top-level name or type alias of the template's scripts.
+fn definedInScript(an: *Analyzer, out: *std.ArrayList(Location), word: []const u8) !void {
+    const self = an.self;
+    if (word.len == 0) return;
+    for (self.names) |n| if (std.mem.eql(u8, n.text(self.src), word)) {
+        try out.append(an.a, locAt(self, n.start, word.len));
+        return;
+    };
+    for (self.aliases) |al| if (std.mem.eql(u8, al.name, word) or (std.mem.startsWith(u8, al.name, word) and al.name.len > word.len and al.name[word.len] == '(')) {
+        if (offsetIn(self.src, al.name)) |o| try out.append(an.a, locAt(self, o, word.len));
+        return;
+    };
+}
+
+fn locAt(m: *const Module, off: u32, len: usize) Location {
+    return .{ .path = m.path, .range = rangeOf(m.src, off, off + len) };
+}
+
+fn fileStart(m: *const Module) Location {
+    return .{ .path = m.path, .range = rangeOf(m.src, 0, 0) };
+}
+
+/// The component modules next to the template: the other `.shp` files of
+/// its directory, from the disk and the open buffers.
+fn siblingNames(an: *Analyzer) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    const self_base = std.fs.path.stem(an.req.path);
+    var dir = Io.Dir.cwd().openDir(an.io, an.dir, .{ .iterate = true }) catch null;
+    if (dir) |*d| {
+        defer d.close(an.io);
+        var it = d.iterate();
+        while (it.next(an.io) catch null) |e| {
+            if (!std.mem.endsWith(u8, e.name, ".shp")) continue;
+            const stem = std.fs.path.stem(e.name);
+            if (std.mem.eql(u8, stem, self_base) or stem.len == 0 or !std.ascii.isUpper(stem[0])) continue;
+            try out.append(an.a, try an.a.dupe(u8, stem));
+        }
+    }
+    for (an.req.open) |doc| {
+        if (!std.mem.eql(u8, std.fs.path.dirname(doc.path) orelse ".", an.dir) or !std.mem.endsWith(u8, doc.path, ".shp")) continue;
+        const stem = std.fs.path.stem(doc.path);
+        if (std.mem.eql(u8, stem, self_base)) continue;
+        for (out.items) |o| {
+            if (std.mem.eql(u8, o, stem)) break;
+        } else try out.append(an.a, stem);
+    }
+    std.mem.sort([]const u8, out.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    return out.items;
+}
+
+// ---- hover: the type P3 knows, and the read or write set (`shpc explain`) ----
+
+pub const Hover = struct {
+    contents: struct { kind: []const u8 = "markdown", value: []const u8 },
+    range: ?Range = null,
+};
+
+/// A row of `shpc explain --json` (gen.zig `explainReport`).
+const Explained = struct {
+    line: u32,
+    col: u32,
+    kind: []const u8,
+    what: []const u8,
+    reads: ?[]const []const u8 = null,
+    writes: ?[]const []const u8 = null,
+    labels: ?[]const []const u8 = null,
+    why: ?[]const u8 = null,
+};
+
+pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
+    var an = try Analyzer.init(a, io, req);
+    const src = req.text;
+    const off = offsetOf(src, req.position);
+    var md: std.ArrayList(u8) = .empty;
+    var range: ?Range = null;
+    // The type of the name under the point, where P3 knows it.
+    var ws = off;
+    while (ws > 0 and isWord(src[ws - 1])) ws -= 1;
+    var we = off;
+    while (we < src.len and isWord(src[we])) we += 1;
+    const word = src[ws..we];
+    const ctx = contextAt(src, off);
+    if (ctx == .expr and word.len > 0 and !std.ascii.isUpper(word[0])) {
+        const x = ctx.expr;
+        const before = pathBefore(a, src, x.start, ws);
+        const tree = treeAt(a, src, req.good, off);
+        var scope: Scope = .{ .an = &an, .tree = tree orelse .{ .file = .{ .scripts = &.{}, .nodes = &.{} }, .src = src, .off = off, .stale = false } };
+        if (tree) |t| scope.walk(t.file.nodes, @intCast(t.src.len));
+        if (before.path.len == 0 or before.path[0].len > 0) {
+            const path = try std.mem.concat(a, []const u8, &.{ before.path, &.{word} });
+            if (scope.typeOfPath(path)) |t| {
+                const shown = try std.mem.join(a, ".", path);
+                try md.print(a, "```roc\n{s} : {s}\n```\n", .{ shown, std.mem.trim(u8, t.text, " \t\r\n") });
+                range = rangeOf(src, before.partial_start - (if (before.path.len > 0) shown.len - word.len else 0), we);
+            } else if (before.path.len == 0) {
+                if (scope.find(word)) |b| {
+                    if (b.kind == .index) try md.print(a, "```roc\n{s} : U64\n```\nthe index of the item\n", .{word});
+                    if (b.kind == .constant or b.kind == .key) try md.print(a, "```roc\n{s} = {s}\n```\n", .{ word, b.detail });
+                } else for (an.self.names) |n| if (std.mem.eql(u8, n.text(an.self.src), word)) {
+                    const ann = annotation(an.self.src, n);
+                    if (ann.len > 0) try md.print(a, "```roc\n{s}\n```\n", .{ann});
+                    break;
+                };
+                if (md.items.len > 0) range = rangeOf(src, ws, we);
+            }
+        }
+    }
+    // The read or write set of the hole, handler, keys or label scope around the point.
+    if (try explainAt(a, req, src, off)) |text| {
+        if (md.items.len > 0) try md.appendSlice(a, "\n---\n\n");
+        try md.appendSlice(a, text);
+    }
+    if (md.items.len == 0) return null;
+    return .{ .contents = .{ .value = md.items }, .range = range };
+}
+
+/// The `shpc explain` rows of the innermost part around `off`, as Markdown.
+fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Error!?[]const u8 {
+    const base = std.fs.path.basename(req.path);
+    const module = if (std.mem.endsWith(u8, base, ".shp")) base[0 .. base.len - 4] else base;
+    var d: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
+    const out = gen.compile(a, src, .{ .file = base, .module = module, .explain = .json }, &d) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Reported => return null, // shpc rejects the text: its diagnostic says why
+    };
+    const rows = std.json.parseFromSliceLeaky([]const Explained, a, out.explain, .{ .ignore_unknown_fields = true }) catch return null;
+    // The innermost part: the latest start before the point whose text holds it.
+    var best: ?u32 = null;
+    for (rows) |r| {
+        const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
+        if (start > off) continue;
+        const end = partEnd(src, start) orelse continue;
+        if (off > end) continue;
+        if (best == null or start > best.?) best = start;
+    }
+    const at = best orelse return null;
+    var md: std.ArrayList(u8) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (rows) |r| {
+        const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
+        if (start != at) continue;
+        const set = r.reads orelse r.writes orelse r.labels;
+        const verb = if (r.writes != null or std.mem.eql(u8, r.kind, "handler")) "writes" else if (std.mem.eql(u8, r.kind, "scope")) "reads and writes" else "reads";
+        var line: std.ArrayList(u8) = .empty;
+        const name = if (std.mem.eql(u8, r.kind, "keys")) "keys of" else if (std.mem.eql(u8, r.kind, "scope")) "label scope of" else r.kind;
+        try line.print(a, "**{s}** `{s}` {s} ", .{ name, r.what, verb });
+        if (set) |paths| {
+            if (paths.len == 0) try line.appendSlice(a, "nothing of the model");
+            for (paths, 0..) |p, k| try line.print(a, "{s}`{s}`", .{ if (k == 0) "" else ", ", p });
+        } else try line.print(a, "all of the model ({s})", .{r.why orelse "no labels"});
+        try line.appendSlice(a, "\n\n");
+        if ((try seen.getOrPut(a, line.items)).found_existing) continue;
+        try md.appendSlice(a, line.items);
+    }
+    try md.appendSlice(a, "_shpc explain_");
+    return md.items;
+}
+
+/// The end of the part whose row starts at `start`: a `{...}` tag or hole, a `<tag ...>`,
+/// or an expression up to its hole's `}`.
+fn partEnd(src: []const u8, start: u32) ?u32 {
+    if (start >= src.len) return null;
+    if (src[start] == '{') return @intCast(balanced(src, start + 1, '}') orelse return null);
+    if (src[start] == '<') {
+        var i: usize = start + 1;
+        while (i < src.len and src[i] != '>') {
+            if (src[i] == '{') {
+                i = (balanced(src, i + 1, '}') orelse return null) + 1;
+            } else if (src[i] == '"') {
+                i = (std.mem.indexOfScalarPos(u8, src, i + 1, '"') orelse return null) + 1;
+            } else i += 1;
+        }
+        return @intCast(@min(i, src.len));
+    }
+    return @intCast(balanced(src, start, '}') orelse return null);
+}
+
+// ---- one request, answered as JSON (the worker's output, or in-process) ----
+
+/// The answer to `req` as the JSON of its result: diagnostics, completion
+/// items or locations, with positions of the protocol.
+pub fn answer(a: Allocator, io: Io, req: Request) Allocator.Error![]const u8 {
+    var w: Io.Writer.Allocating = .init(a);
+    const opts: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
+    const json = &w.writer;
+    if (std.mem.eql(u8, req.op, "diagnose")) {
+        std.json.Stringify.value(try diagnose(a, req.path, req.text), opts, json) catch return error.OutOfMemory;
+    } else if (std.mem.eql(u8, req.op, "complete")) {
+        std.json.Stringify.value(try complete(a, io, req), opts, json) catch return error.OutOfMemory;
+    } else if (std.mem.eql(u8, req.op, "define")) {
+        std.json.Stringify.value(try define(a, io, req), opts, json) catch return error.OutOfMemory;
+    } else if (std.mem.eql(u8, req.op, "hover")) {
+        std.json.Stringify.value(try hover(a, io, req), opts, json) catch return error.OutOfMemory;
+    } else {
+        json.writeAll("null") catch return error.OutOfMemory;
+    }
+    return w.written();
+}
+
+// ---- tests ----
+
+const testing = std.testing;
+
+const sample =
+    \\<script lang="roc">
+    \\Todo : { id : Str, title : Str, done : Bool }
+    \\
+    \\Model : { todos : List(Todo), draft : Str }
+    \\
+    \\left : List(Todo) -> U64
+    \\left = |ts| ts.len()
+    \\</script>
+    \\
+    \\<ul>
+    \\  {#each todos as todo (todo.id)}
+    \\    <li onclick={todo.done = !todo.done}>{todo.title} {left(todos)}</li>
+    \\  {/each}
+    \\</ul>
+    \\
+;
+
+fn pointAfter(src: []const u8, needle: []const u8) Position {
+    const k = std.mem.indexOf(u8, src, needle).? + needle.len;
+    return positionOf(src, k);
+}
+
+fn hasLabel(items: []const Item, label: []const u8) bool {
+    for (items) |it| if (std.mem.eql(u8, it.label, label)) return true;
+    return false;
+}
+
+test "lsp_analyze: positions count UTF-16 units and round-trip" {
+    const src = "ab\nc\u{e9}\u{1f600}{x}\n";
+    try testing.expectEqual(Position{ .line = 1, .character = 4 }, positionOf(src, 10));
+    for ([_]u32{ 0, 2, 3, 4, 10, 13 }) |o| try testing.expectEqual(o, offsetOf(src, positionOf(src, o)));
+    try testing.expectEqual(@as(u32, 2), offsetOf(src, .{ .line = 0, .character = 9 }));
+}
+
+test "lsp_analyze: diagnostics are shpc's messages, with a range" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const bad = "<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n\n<ul>\n\t<li>{n}\n</ul>\n";
+    const r = try diagnose(a, "/x/Bad.shp", bad);
+    try testing.expect(!r.parsed);
+    try testing.expectEqual(@as(usize, 1), r.diagnostics.len);
+    try testing.expectEqualStrings("TAG MISMATCH", r.diagnostics[0].code);
+    try testing.expectEqual(Position{ .line = 6, .character = 0 }, r.diagnostics[0].range.start);
+    try testing.expectEqual(Position{ .line = 6, .character = 4 }, r.diagnostics[0].range.end);
+    const good = try diagnose(a, "/x/Sample.shp", sample);
+    try testing.expect(good.parsed);
+    try testing.expectEqual(@as(usize, 0), good.diagnostics.len);
+    const named = try diagnose(a, "/x/sample.shp", sample);
+    try testing.expectEqualStrings("FILE NAME", named.diagnostics[0].code);
+}
+
+test "lsp_analyze: the context of a point, from the text alone" {
+    const src = "<script lang=\"roc\">x = 1</script>\n<p class:a={b.c} title=\"t {d}\">{e.f</p>";
+    try testing.expect(contextAt(src, std.mem.indexOf(u8, src, "x = 1").?) == .script);
+    const in_attr = contextAt(src, std.mem.indexOf(u8, src, "b.c").? + 2);
+    try testing.expectEqualStrings("class:a", in_attr.expr.word);
+    try testing.expectEqual(Owner.attr, in_attr.expr.owner);
+    try testing.expect(contextAt(src, std.mem.indexOf(u8, src, "{d}").? + 1).expr.owner == .attr);
+    // An unclosed hole: the rest of the text is in it.
+    try testing.expect(contextAt(src, src.len).expr.owner == .hole);
+    try testing.expect(contextAt(src, std.mem.indexOf(u8, src, "<p").? + 2) == .tag_name);
+    try testing.expect(contextAt("{#ea", 4) == .block_word);
+}
+
+test "lsp_analyze: completion of fields, names in scope, and while typing" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fields = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.shp", .text = sample, .position = pointAfter(sample, "{todo.") });
+    try testing.expect(hasLabel(fields, "title") and hasLabel(fields, "done") and !hasLabel(fields, "draft"));
+    const names = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.shp", .text = sample, .position = pointAfter(sample, "onclick={") });
+    for ([_][]const u8{ "todo", "todos", "draft", "model", "event", "ctx", "left", "drop" }) |n| try testing.expect(hasLabel(names, n));
+    // `{todo.` typed in a new hole: the buffer does not parse; the item is still in scope.
+    const k = std.mem.indexOf(u8, sample, "{left").?;
+    const typed = try std.mem.concat(a, u8, &.{ sample[0..k], "{todo.", sample[k..] });
+    const live = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.shp", .text = typed, .good = sample, .position = positionOf(typed, k + 6) });
+    try testing.expect(hasLabel(live, "title"));
+}
+
+test "lsp_analyze: definitions of an item, a field, a script function" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const req: Request = .{ .op = "define", .path = "/x/Sample.shp", .text = sample };
+    var r = req;
+    r.position = pointAfter(sample, "{todo.ti");
+    const field = try define(a, testing.io, r);
+    try testing.expectEqual(@as(u32, 1), field[0].range.start.line); // `Todo : { ..., title`
+    r.position = pointAfter(sample, "{tod");
+    const item = try define(a, testing.io, r);
+    try testing.expectEqual(@as(u32, 10), item[0].range.start.line);
+    r.position = pointAfter(sample, "{lef");
+    const func = try define(a, testing.io, r);
+    try testing.expectEqual(@as(u32, 5), func[0].range.start.line);
+}

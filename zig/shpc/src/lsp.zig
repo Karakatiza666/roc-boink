@@ -1,0 +1,944 @@
+//! `shpc lsp`: the language server of `.shp` templates (docs/SHPC_DESIGN.md
+//! 12.2), the Language Server Protocol over stdio.
+//!
+//!   shpc lsp [--in-process] [--debounce=<ms>] [--check-timeout=<ms>]
+//!
+//! What it gives:
+//!   - diagnostics as you type: shpc's passes on the open buffer (the messages of
+//!     section 7, from `Diag.items`), debounced, no roc run;
+//!   - diagnostics on save: `shpc check` of the app directory in a child process
+//!     with a time limit, roc's report mapped to the `.shp` lines (5.9), published
+//!     for each file it names; typing never waits for it;
+//!   - completion (model and item fields after a dot, names in scope, block and
+//!     directive names, components and their props), go to definition, and hover
+//!     (the type P3 knows; the read or write set from `shpc explain`) (lsp_analyze.zig).
+//!
+//! Text sync is incremental (`TextDocumentSyncKind.Incremental`): the server
+//! applies each range edit to its copy. The questions about a template run in
+//! a child process, `shpc lsp --worker`, with a time and a memory limit: a parser
+//! that crashes or loops on a half-typed buffer costs a diagnostic, not the
+//! server. (The loop that first showed the need, a bare `<` in P2, is fixed in
+//! shpc 0.10; the guard stays because shpc's passes change often and a panic in
+//! ReleaseSafe ends the process; it costs about 1 to 10 ms a question.)
+//! `--in-process` answers them in the server itself (lsp_analyze.zig is pure, so
+//! either works).
+//!
+//! What the editor sends is validated, never asserted: a message it cannot
+//! frame ends the server, one it can frame but not read is skipped (as roux's
+//! `roux lsp`, whose framing and positions this follows).
+
+const std = @import("std");
+const builtin = @import("builtin");
+const Io = std.Io;
+const Allocator = std.mem.Allocator;
+const analyze = @import("lsp_analyze.zig");
+
+const message_bytes_max = 64 << 20;
+const header_lines_max = 8;
+
+pub const Config = struct {
+    /// The shpc that `check` runs (this executable when it is shpc).
+    shpc: []const u8,
+    /// `--roc=` for `shpc check`; null: shpc's own default ($ROC, else roc).
+    roc: ?[]const u8 = null,
+    /// This executable, for `--worker`.
+    self_exe: []const u8,
+    in_process: bool = false,
+    debounce_ms: i64 = 150,
+    worker_timeout_ms: i64 = 3000,
+    check_timeout_ms: i64 = 180_000,
+    /// Tests: wait for the reader at the end (the real server exits the process).
+    await_reader: bool = false,
+    /// $SHPC_LSP_TRACE: a log line for each message and each worker run.
+    trace: bool = false,
+};
+
+/// `shpc lsp ...`: serve on stdio until `exit`, or run one worker job.
+pub fn main(io: Io, env: *std.process.Environ.Map, args: []const [:0]const u8) !u8 {
+    const gpa = std.heap.smp_allocator;
+    for (args) |x| if (std.mem.eql(u8, x, "--worker")) return worker(gpa, io);
+    const self_exe = try std.process.executablePathAlloc(io, gpa);
+    var cfg: Config = .{ .shpc = env.get("SHPC") orelse self_exe, .self_exe = self_exe, .roc = env.get("ROC"), .trace = env.get("SHPC_LSP_TRACE") != null };
+    for (args) |x| {
+        if (std.mem.eql(u8, x, "--in-process")) cfg.in_process = true;
+        if (std.mem.startsWith(u8, x, "--debounce=")) cfg.debounce_ms = std.fmt.parseInt(i64, x[11..], 10) catch cfg.debounce_ms;
+        if (std.mem.startsWith(u8, x, "--check-timeout=")) cfg.check_timeout_ms = std.fmt.parseInt(i64, x[16..], 10) catch cfg.check_timeout_ms;
+    }
+    var in_buf: [64 << 10]u8 = undefined;
+    var out_buf: [64 << 10]u8 = undefined;
+    var log_buf: [4 << 10]u8 = undefined;
+    var in = Io.File.stdin().readerStreaming(io, &in_buf);
+    var out = Io.File.stdout().writerStreaming(io, &out_buf);
+    var log = Io.File.stderr().writerStreaming(io, &log_buf);
+    const code = serve(gpa, io, cfg, &in.interface, &out.interface, &log.interface) catch |e| blk: {
+        note(&log.interface, "stopped: {s}", .{@errorName(e)});
+        break :blk 1;
+    };
+    // The reader may still wait on stdin: end the process, not the thread.
+    std.process.exit(code);
+}
+
+// ---- the worker: one question in, one answer out ----
+
+/// `shpc lsp --worker`: a `Request` as JSON on stdin, its answer on stdout.
+fn worker(gpa: Allocator, io: Io) !u8 {
+    if (builtin.os.tag == .linux) {
+        // A runaway parser stops here, not at the machine's memory.
+        const lim: std.posix.rlimit = .{ .cur = 2 << 30, .max = 2 << 30 };
+        std.posix.setrlimit(.AS, lim) catch {};
+    }
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var in_buf: [64 << 10]u8 = undefined;
+    var in = Io.File.stdin().readerStreaming(io, &in_buf);
+    const body = try in.interface.allocRemaining(a, .limited(message_bytes_max));
+    const req = std.json.parseFromSliceLeaky(analyze.Request, a, body, .{ .ignore_unknown_fields = true }) catch return 2;
+    const json = try analyze.answer(a, io, req);
+    try Io.File.stdout().writeStreamingAll(io, json);
+    return 0;
+}
+
+// ---- a child process with a time limit ----
+
+const Ran = struct { stdout: []u8, term: ?std.process.Child.Term, timed_out: bool };
+
+/// Run `argv` (in `cwd`), give it `input` on stdin, and read its stdout until
+/// it ends or `timeout_ms` pass; past that it is killed.
+fn runChild(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8, input: ?[]const u8, timeout_ms: i64) !Ran {
+    var child = try std.process.spawn(io, .{
+        .argv = argv,
+        .cwd = if (cwd) |c| .{ .path = c } else .inherit,
+        .stdin = if (input != null) .pipe else .ignore,
+        .stdout = .pipe,
+        .stderr = .pipe,
+    });
+    defer child.kill(io);
+    if (input) |bytes| {
+        child.stdin.?.writeStreamingAll(io, bytes) catch {};
+        child.stdin.?.close(io);
+        child.stdin = null;
+    }
+    const deadline: Io.Timeout = (Io.Timeout{ .duration = .{ .raw = .fromMilliseconds(timeout_ms), .clock = .awake } }).toDeadline(io);
+    var mr_buf: Io.File.MultiReader.Buffer(2) = undefined;
+    var mr: Io.File.MultiReader = undefined;
+    mr.init(a, io, mr_buf.toStreams(), &.{ child.stdout.?, child.stderr.? });
+    defer mr.deinit();
+    var timed_out = false;
+    while (mr.fill(4096, deadline)) |_| {
+        if (mr.reader(0).buffered().len > message_bytes_max) break;
+    } else |e| switch (e) {
+        error.EndOfStream => {},
+        error.Timeout => timed_out = true,
+        else => return e,
+    }
+    if (timed_out) return .{ .stdout = "", .term = null, .timed_out = true };
+    const term = child.wait(io) catch null;
+    const stdout = try mr.toOwnedSlice(0);
+    const stderr = try mr.toOwnedSlice(1);
+    // `shpc check` prints roc's report on both streams.
+    return .{ .stdout = try std.mem.concat(a, u8, &.{ stdout, stderr }), .term = term, .timed_out = false };
+}
+
+// ---- the server ----
+
+const Event = union(enum) {
+    message: []u8, // owned by the server's gpa
+    checked: Checked,
+    eof,
+};
+
+const Checked = struct { app_dir: []u8, report: []u8, status: []u8 };
+
+const Inbox = struct {
+    gpa: Allocator,
+    mutex: Io.Mutex = .init,
+    cond: Io.Condition = .init,
+    items: std.ArrayList(Event) = .empty,
+
+    fn put(ib: *Inbox, io: Io, ev: Event) void {
+        ib.mutex.lockUncancelable(io);
+        defer ib.mutex.unlock(io);
+        ib.items.append(ib.gpa, ev) catch {};
+        ib.cond.signal(io);
+    }
+
+    /// The events so far; waits for one, at most `wait_ns` (null: no limit).
+    fn take(ib: *Inbox, io: Io, a: Allocator, wait_ns: ?i96) ![]Event {
+        ib.mutex.lockUncancelable(io);
+        defer ib.mutex.unlock(io);
+        if (ib.items.items.len == 0) {
+            if (wait_ns) |ns| {
+                if (ns > 0) ib.cond.waitTimeout(io, &ib.mutex, .{ .duration = .{ .raw = .fromNanoseconds(ns), .clock = .awake } }) catch {};
+            } else ib.cond.waitUncancelable(io, &ib.mutex);
+        }
+        const out = try a.dupe(Event, ib.items.items);
+        ib.items.clearRetainingCapacity();
+        return out;
+    }
+};
+
+var trace_reader = false;
+
+fn readLoop(io: Io, gpa: Allocator, input: *Io.Reader, inbox: *Inbox, log: *Io.Writer) void {
+    while (true) {
+        const body = readMessage(gpa, input, log) catch null orelse break;
+        inbox.put(io, .{ .message = body });
+        if (trace_reader) note(log, "read {d} bytes at {d} ms", .{ body.len, @divTrunc(Io.Clock.awake.now(io).toNanoseconds(), std.time.ns_per_ms) });
+    }
+    inbox.put(io, .eof);
+}
+
+/// A message's body, or null when the editor's end of the pipe closed.
+fn readMessage(gpa: Allocator, input: *Io.Reader, log: *Io.Writer) !?[]u8 {
+    for (0..5) |_| {
+        const length = readHeaders(input) catch |e| switch (e) {
+            error.EndOfStream => return null,
+            else => return e,
+        };
+        if (length <= message_bytes_max) {
+            const body = try gpa.alloc(u8, length);
+            input.readSliceAll(body) catch {
+                gpa.free(body);
+                return null;
+            };
+            return body;
+        }
+        note(log, "a message of {d} bytes, skipped", .{length});
+        input.discardAll(length) catch return null;
+    }
+    return error.HeaderInvalid;
+}
+
+fn readHeaders(input: *Io.Reader) !usize {
+    var length: ?usize = null;
+    for (0..header_lines_max) |_| {
+        const line = std.mem.trimEnd(u8, try input.takeDelimiterInclusive('\n'), "\r\n");
+        if (line.len == 0) return length orelse error.HeaderInvalid;
+        const name = "content-length:";
+        if (line.len > name.len and std.ascii.startsWithIgnoreCase(line, name))
+            length = std.fmt.parseInt(usize, std.mem.trim(u8, line[name.len..], " \t"), 10) catch return error.HeaderInvalid;
+    }
+    return error.HeaderInvalid;
+}
+
+fn note(log: *Io.Writer, comptime fmt: []const u8, args: anytype) void {
+    log.print("shpc lsp: " ++ fmt ++ "\n", args) catch {};
+    log.flush() catch {};
+}
+
+const Document = struct {
+    uri: []u8,
+    path: []u8,
+    text: []u8,
+    /// The last text whose markup parsed (completion while the buffer is broken).
+    good: ?[]u8 = null,
+    /// When the diagnostics are due (debounce), on the awake clock; null: done.
+    due: ?i96 = null,
+    /// The typing diagnostics, a JSON array.
+    typing: []u8,
+};
+
+const Server = struct {
+    gpa: Allocator,
+    io: Io,
+    cfg: Config,
+    output: *Io.Writer,
+    log: *Io.Writer,
+    docs: std.ArrayList(Document) = .empty,
+    /// The check diagnostics of each file (URI -> JSON array), from the last
+    /// check of its app directory.
+    checked: std.StringHashMapUnmanaged([]u8) = .empty,
+    /// URIs each app directory's last check published.
+    check_uris: std.StringHashMapUnmanaged([][]u8) = .empty,
+    /// The app directories with a check running, and those saved again meanwhile.
+    running: std.StringHashMapUnmanaged(bool) = .empty,
+    checks: std.ArrayList(Io.Future(void)) = .empty,
+    inbox: *Inbox,
+    shutdown: bool = false,
+
+    fn deinit(s: *Server) void {
+        for (s.docs.items) |d| {
+            s.gpa.free(d.uri);
+            s.gpa.free(d.path);
+            s.gpa.free(d.text);
+            s.gpa.free(d.typing);
+            if (d.good) |g| s.gpa.free(g);
+        }
+        s.docs.deinit(s.gpa);
+        var it = s.checked.iterator();
+        while (it.next()) |e| {
+            s.gpa.free(e.key_ptr.*);
+            s.gpa.free(e.value_ptr.*);
+        }
+        s.checked.deinit(s.gpa);
+        var cu = s.check_uris.iterator();
+        while (cu.next()) |e| {
+            for (e.value_ptr.*) |u| s.gpa.free(u);
+            s.gpa.free(e.value_ptr.*);
+            s.gpa.free(e.key_ptr.*);
+        }
+        s.check_uris.deinit(s.gpa);
+        var ru = s.running.iterator();
+        while (ru.next()) |e| s.gpa.free(e.key_ptr.*);
+        s.running.deinit(s.gpa);
+        s.checks.deinit(s.gpa);
+    }
+
+    fn now(s: *const Server) i96 {
+        return Io.Clock.awake.now(s.io).toNanoseconds();
+    }
+
+    fn find(s: *const Server, uri: []const u8) ?*Document {
+        for (s.docs.items) |*d| if (std.mem.eql(u8, d.uri, uri)) return d;
+        return null;
+    }
+
+    // -- output --
+
+    fn send(s: *Server, json: []const u8) void {
+        s.output.print("Content-Length: {d}\r\n\r\n", .{json.len}) catch |e| return note(s.log, "write: {s}", .{@errorName(e)});
+        s.output.writeAll(json) catch |e| return note(s.log, "write: {s}", .{@errorName(e)});
+        s.output.flush() catch |e| return note(s.log, "write: {s}", .{@errorName(e)});
+        if (s.cfg.trace) note(s.log, "-> {d} bytes at {d} ms", .{ json.len, @divTrunc(s.now(), std.time.ns_per_ms) });
+    }
+
+    fn respondRaw(s: *Server, a: Allocator, id: std.json.Value, result_json: []const u8) void {
+        const idj = std.json.Stringify.valueAlloc(a, id, .{}) catch return;
+        s.send(std.fmt.allocPrint(a, "{{\"jsonrpc\":\"2.0\",\"id\":{s},\"result\":{s}}}", .{ idj, result_json }) catch return);
+    }
+
+    fn respond(s: *Server, a: Allocator, id: std.json.Value, result: anytype) void {
+        const r = std.json.Stringify.valueAlloc(a, result, .{ .emit_null_optional_fields = false }) catch return;
+        s.respondRaw(a, id, r);
+    }
+
+    fn refuse(s: *Server, a: Allocator, id: std.json.Value, code: i32, text: []const u8) void {
+        const idj = std.json.Stringify.valueAlloc(a, id, .{}) catch return;
+        const tj = std.json.Stringify.valueAlloc(a, text, .{}) catch return;
+        s.send(std.fmt.allocPrint(a, "{{\"jsonrpc\":\"2.0\",\"id\":{s},\"error\":{{\"code\":{d},\"message\":{s}}}}}", .{ idj, code, tj }) catch return);
+    }
+
+    /// The diagnostics of `uri`: typing and check, both JSON arrays.
+    fn publish(s: *Server, a: Allocator, uri: []const u8) void {
+        const typing: []const u8 = if (s.find(uri)) |d| d.typing else "[]";
+        const checked: []const u8 = s.checked.get(uri) orelse "[]";
+        const t_in = std.mem.trim(u8, typing[1 .. typing.len - 1], " ");
+        const c_in = std.mem.trim(u8, checked[1 .. checked.len - 1], " ");
+        const sep: []const u8 = if (t_in.len > 0 and c_in.len > 0) "," else "";
+        const uj = std.json.Stringify.valueAlloc(a, uri, .{}) catch return;
+        s.send(std.fmt.allocPrint(a, "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":{s},\"diagnostics\":[{s}{s}{s}]}}}}", .{ uj, t_in, sep, c_in }) catch return);
+    }
+
+    // -- questions about a template --
+
+    /// The answer of lsp_analyze for `req`, from the worker (or in-process);
+    /// null when the worker crashed or ran out of time.
+    fn ask(s: *Server, a: Allocator, req: analyze.Request) ?[]const u8 {
+        if (s.cfg.in_process) return analyze.answer(a, s.io, req) catch null;
+        const json = std.json.Stringify.valueAlloc(a, req, .{}) catch return null;
+        const t0 = s.now();
+        defer if (s.cfg.trace) note(s.log, "worker {s}: {d} ms", .{ req.op, @divTrunc(s.now() - t0, std.time.ns_per_ms) });
+        const ran = runChild(a, s.io, &.{ s.cfg.self_exe, "lsp", "--worker" }, null, json, s.cfg.worker_timeout_ms) catch |e| {
+            note(s.log, "worker: {s}", .{@errorName(e)});
+            return null;
+        };
+        if (ran.timed_out) {
+            note(s.log, "worker: no answer in {d} ms for {s} of {s}", .{ s.cfg.worker_timeout_ms, req.op, req.path });
+            return null;
+        }
+        const ok = if (ran.term) |t| t == .exited and t.exited == 0 else false;
+        if (!ok) {
+            note(s.log, "worker: failed on {s} of {s}", .{ req.op, req.path });
+            return null;
+        }
+        return ran.stdout;
+    }
+
+    fn openDocs(s: *const Server, a: Allocator) []const analyze.Doc {
+        const out = a.alloc(analyze.Doc, s.docs.items.len) catch return &.{};
+        for (s.docs.items, out) |d, *o| o.* = .{ .path = d.path, .text = d.text };
+        return out;
+    }
+
+    fn diagnoseDoc(s: *Server, a: Allocator, d: *Document) void {
+        d.due = null;
+        const answer = s.ask(a, .{ .op = "diagnose", .path = d.path, .text = d.text });
+        var typing: []const u8 = "[]";
+        if (answer) |json| {
+            const Diagnosed = struct { parsed: bool, diagnostics: std.json.Value };
+            if (std.json.parseFromSliceLeaky(Diagnosed, a, json, .{ .ignore_unknown_fields = true })) |r| {
+                typing = std.json.Stringify.valueAlloc(a, r.diagnostics, .{}) catch "[]";
+                if (r.parsed) {
+                    if (d.good) |g| s.gpa.free(g);
+                    d.good = s.gpa.dupe(u8, d.text) catch null;
+                }
+            } else |_| {}
+        } else {
+            typing = std.json.Stringify.valueAlloc(a, &[_]analyze.Diagnostic{.{
+                .range = .{ .start = .{ .line = 0, .character = 0 }, .end = .{ .line = 0, .character = 0 } },
+                .severity = 1,
+                .code = "SHPC",
+                .message = "shpc stopped on this text (a crash, or past its time limit): an shpc bug. The server is still running; `shpc emit` on the file shows the same.",
+            }}, .{}) catch "[]";
+        }
+        s.gpa.free(d.typing);
+        d.typing = s.gpa.dupe(u8, typing) catch return;
+        s.publish(a, d.uri);
+    }
+
+    /// Diagnostics of the documents whose debounce has passed; the time until
+    /// the next one is due.
+    fn runDue(s: *Server, a: Allocator) ?i96 {
+        const t = s.now();
+        var next: ?i96 = null;
+        for (s.docs.items) |*d| {
+            const due = d.due orelse continue;
+            if (due <= t) {
+                s.diagnoseDoc(a, d);
+            } else next = if (next) |n| @min(n, due - t) else due - t;
+        }
+        return next;
+    }
+
+    // -- messages --
+
+    const Message = struct {
+        id: ?std.json.Value = null,
+        method: ?[]const u8 = null,
+        params: std.json.Value = .null,
+    };
+
+    /// One message; the exit status when it is `exit`.
+    fn handle(s: *Server, a: Allocator, body: []const u8) ?u8 {
+        const opts: std.json.ParseOptions = .{ .ignore_unknown_fields = true };
+        const m = std.json.parseFromSliceLeaky(Message, a, body, opts) catch {
+            note(s.log, "a message that is not JSON-RPC, skipped", .{});
+            return null;
+        };
+        const method = m.method orelse return null; // a response: the server asks nothing
+        if (s.cfg.trace) note(s.log, "<- {s} at {d} ms", .{ method, @divTrunc(s.now(), std.time.ns_per_ms) });
+        const id = m.id;
+        if (std.mem.eql(u8, method, "initialize")) {
+            s.initialize(a, m.params);
+            if (id) |i| s.respond(a, i, initialize_result);
+        } else if (std.mem.eql(u8, method, "initialized")) {} else if (std.mem.eql(u8, method, "shutdown")) {
+            s.shutdown = true;
+            if (id) |i| s.respondRaw(a, i, "null");
+        } else if (std.mem.eql(u8, method, "exit")) {
+            return if (s.shutdown) 0 else 1;
+        } else if (std.mem.eql(u8, method, "textDocument/didOpen")) {
+            s.didOpen(a, m.params) catch note(s.log, "didOpen unreadable, skipped", .{});
+        } else if (std.mem.eql(u8, method, "textDocument/didChange")) {
+            s.didChange(a, m.params) catch note(s.log, "didChange unreadable, skipped", .{});
+        } else if (std.mem.eql(u8, method, "textDocument/didSave")) {
+            s.didSave(a, m.params) catch note(s.log, "didSave unreadable, skipped", .{});
+        } else if (std.mem.eql(u8, method, "textDocument/didClose")) {
+            s.didClose(a, m.params) catch note(s.log, "didClose unreadable, skipped", .{});
+        } else if (std.mem.eql(u8, method, "textDocument/completion")) {
+            const i = id orelse return null;
+            s.respondRaw(a, i, s.question(a, "complete", m.params) orelse "[]");
+        } else if (std.mem.eql(u8, method, "textDocument/hover")) {
+            const i = id orelse return null;
+            s.respondRaw(a, i, s.question(a, "hover", m.params) orelse "null");
+        } else if (std.mem.eql(u8, method, "textDocument/definition")) {
+            const i = id orelse return null;
+            s.respondRaw(a, i, s.definition(a, m.params) orelse "[]");
+        } else if (id) |i| {
+            s.refuse(a, i, -32601, "method not found");
+        }
+        return null;
+    }
+
+    const initialize_result = .{
+        .capabilities = .{
+            .positionEncoding = "utf-16",
+            // Incremental: the editor sends the edited ranges, the server applies them.
+            .textDocumentSync = .{ .openClose = true, .change = 2, .save = .{ .includeText = false } },
+            // A hole, a field's dot, a tag, a block tag: where a list helps before a word.
+            .completionProvider = .{ .triggerCharacters = [_][]const u8{ "{", ".", "<", "#", ":", "/", "@" } },
+            .definitionProvider = true,
+            .hoverProvider = true,
+        },
+        .serverInfo = .{ .name = "shpc lsp" },
+    };
+
+    fn initialize(s: *Server, a: Allocator, params: std.json.Value) void {
+        const Init = struct {
+            initializationOptions: ?struct {
+                roc: ?[]const u8 = null,
+                shpc: ?[]const u8 = null,
+                debounceMs: ?i64 = null,
+                checkTimeoutMs: ?i64 = null,
+            } = null,
+        };
+        const p = std.json.parseFromValueLeaky(Init, a, params, .{ .ignore_unknown_fields = true }) catch return;
+        const o = p.initializationOptions orelse return;
+        if (o.roc) |r| s.cfg.roc = s.gpa.dupe(u8, r) catch s.cfg.roc;
+        if (o.shpc) |r| s.cfg.shpc = s.gpa.dupe(u8, r) catch s.cfg.shpc;
+        if (o.debounceMs) |v| s.cfg.debounce_ms = v;
+        if (o.checkTimeoutMs) |v| s.cfg.check_timeout_ms = v;
+    }
+
+    const TextDocument = struct { uri: []const u8 };
+    const At = struct { textDocument: TextDocument, position: analyze.Position };
+
+    fn didOpen(s: *Server, a: Allocator, params: std.json.Value) !void {
+        const P = struct { textDocument: struct { uri: []const u8, text: []const u8 } };
+        const p = try std.json.parseFromValueLeaky(P, a, params, .{ .ignore_unknown_fields = true });
+        const path = try pathOf(s.gpa, p.textDocument.uri);
+        if (s.find(p.textDocument.uri)) |d| {
+            s.gpa.free(path);
+            s.gpa.free(d.text);
+            d.text = try s.gpa.dupe(u8, p.textDocument.text);
+            d.due = s.now();
+            return;
+        }
+        try s.docs.append(s.gpa, .{
+            .uri = try s.gpa.dupe(u8, p.textDocument.uri),
+            .path = path,
+            .text = try s.gpa.dupe(u8, p.textDocument.text),
+            .typing = try s.gpa.dupe(u8, "[]"),
+            .due = s.now(),
+        });
+    }
+
+    fn didChange(s: *Server, a: Allocator, params: std.json.Value) !void {
+        const Change = struct { range: ?analyze.Range = null, text: []const u8 };
+        const P = struct { textDocument: TextDocument, contentChanges: []const Change };
+        const p = try std.json.parseFromValueLeaky(P, a, params, .{ .ignore_unknown_fields = true });
+        const d = s.find(p.textDocument.uri) orelse return error.NotOpen;
+        for (p.contentChanges) |c| {
+            const text = if (c.range) |r| blk: {
+                const st = analyze.offsetOf(d.text, r.start);
+                const en = @max(st, analyze.offsetOf(d.text, r.end));
+                break :blk try std.mem.concat(s.gpa, u8, &.{ d.text[0..st], c.text, d.text[en..] });
+            } else try s.gpa.dupe(u8, c.text);
+            s.gpa.free(d.text);
+            d.text = text;
+        }
+        // The check's lines were of the old text.
+        if (s.checked.fetchRemove(d.uri)) |kv| {
+            s.gpa.free(kv.key);
+            s.gpa.free(kv.value);
+        }
+        d.due = s.now() + @as(i96, s.cfg.debounce_ms) * std.time.ns_per_ms;
+    }
+
+    fn didClose(s: *Server, a: Allocator, params: std.json.Value) !void {
+        const P = struct { textDocument: TextDocument };
+        const p = try std.json.parseFromValueLeaky(P, a, params, .{ .ignore_unknown_fields = true });
+        for (s.docs.items, 0..) |d, k| if (std.mem.eql(u8, d.uri, p.textDocument.uri)) {
+            const gone = s.docs.swapRemove(k);
+            s.publishEmpty(a, gone.uri);
+            s.gpa.free(gone.uri);
+            s.gpa.free(gone.path);
+            s.gpa.free(gone.text);
+            s.gpa.free(gone.typing);
+            if (gone.good) |g| s.gpa.free(g);
+            return;
+        };
+    }
+
+    fn publishEmpty(s: *Server, a: Allocator, uri: []const u8) void {
+        const uj = std.json.Stringify.valueAlloc(a, uri, .{}) catch return;
+        s.send(std.fmt.allocPrint(a, "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":{s},\"diagnostics\":[]}}}}", .{uj}) catch return);
+    }
+
+    /// A completion (or other point question) answered by lsp_analyze.
+    fn question(s: *Server, a: Allocator, op: []const u8, params: std.json.Value) ?[]const u8 {
+        const p = std.json.parseFromValueLeaky(At, a, params, .{ .ignore_unknown_fields = true }) catch return null;
+        const d = s.find(p.textDocument.uri) orelse return null;
+        return s.ask(a, .{ .op = op, .path = d.path, .text = d.text, .good = d.good, .position = p.position, .open = s.openDocs(a) });
+    }
+
+    fn definition(s: *Server, a: Allocator, params: std.json.Value) ?[]const u8 {
+        const json = s.question(a, "define", params) orelse return null;
+        const locs = std.json.parseFromSliceLeaky([]const analyze.Location, a, json, .{ .ignore_unknown_fields = true }) catch return null;
+        const Loc = struct { uri: []const u8, range: analyze.Range };
+        const out = a.alloc(Loc, locs.len) catch return null;
+        for (locs, out) |l, *o| o.* = .{ .uri = uriOf(a, l.path) catch return null, .range = l.range };
+        return std.json.Stringify.valueAlloc(a, out, .{}) catch null;
+    }
+
+    // -- the save check --
+
+    fn didSave(s: *Server, a: Allocator, params: std.json.Value) !void {
+        const P = struct { textDocument: TextDocument };
+        const p = try std.json.parseFromValueLeaky(P, a, params, .{ .ignore_unknown_fields = true });
+        const path = try pathOf(a, p.textDocument.uri);
+        if (!std.mem.endsWith(u8, path, ".shp")) return;
+        const dir = std.fs.path.dirname(path) orelse return;
+        try s.startCheck(dir);
+    }
+
+    fn startCheck(s: *Server, dir: []const u8) !void {
+        if (s.running.getPtr(dir)) |again| {
+            again.* = true; // saved during the check: once more after it
+            return;
+        }
+        const key = try s.gpa.dupe(u8, dir);
+        try s.running.put(s.gpa, key, false);
+        const fut = s.io.concurrent(checkTask, .{ s.io, s.gpa, s.cfg, key, s.inbox }) catch {
+            // No concurrency here: check now (typing waits, only in this case).
+            checkTask(s.io, s.gpa, s.cfg, key, s.inbox);
+            return;
+        };
+        try s.checks.append(s.gpa, fut);
+    }
+
+    fn checked_(s: *Server, a: Allocator, c: Checked) void {
+        defer {
+            s.gpa.free(c.report);
+            s.gpa.free(c.status);
+        }
+        if (c.status.len > 0) note(s.log, "check of {s}: {s}", .{ c.app_dir, c.status });
+        const diags = reportDiagnostics(a, c.report) catch &.{};
+        // Group by file.
+        var by: std.StringArrayHashMapUnmanaged(std.ArrayList(FileDiag)) = .empty;
+        for (diags) |fd| {
+            const abs = std.fs.path.resolve(a, &.{ c.app_dir, fd.file }) catch continue;
+            const gop = by.getOrPut(a, abs) catch continue;
+            if (!gop.found_existing) gop.value_ptr.* = .empty;
+            gop.value_ptr.append(a, fd) catch {};
+        }
+        if (c.status.len > 0 and diags.len == 0) {
+            // No report to show (roc missing, time limit): say so on the app file.
+            const app = findApp(a, s.io, c.app_dir) orelse "app.roc";
+            const abs = std.fs.path.resolve(a, &.{ c.app_dir, app }) catch c.app_dir;
+            var l: std.ArrayList(FileDiag) = .empty;
+            l.append(a, .{ .file = app, .line = 1, .col = 1, .len = 0, .severity = 1, .title = "SHPC CHECK", .body = c.status }) catch {};
+            by.put(a, abs, l) catch {};
+        }
+        // Clear what the last check of this directory published.
+        if (s.check_uris.fetchRemove(c.app_dir)) |kv| {
+            for (kv.value) |u| {
+                if (s.checked.fetchRemove(u)) |old| {
+                    s.gpa.free(old.key);
+                    s.gpa.free(old.value);
+                }
+                if (!by.contains(pathOfOrEmpty(a, u))) s.publish(a, u);
+                s.gpa.free(u);
+            }
+            s.gpa.free(kv.value);
+            s.gpa.free(kv.key);
+        }
+        var uris: std.ArrayList([]u8) = .empty;
+        var it = by.iterator();
+        while (it.next()) |e| {
+            const uri = uriOf(s.gpa, e.key_ptr.*) catch continue;
+            const json = diagnosticsJson(a, e.value_ptr.items, s.textOf(e.key_ptr.*)) catch continue;
+            if (s.checked.fetchRemove(uri)) |old| {
+                s.gpa.free(old.key);
+                s.gpa.free(old.value);
+            }
+            s.checked.put(s.gpa, uri, s.gpa.dupe(u8, json) catch continue) catch continue;
+            uris.append(s.gpa, s.gpa.dupe(u8, uri) catch continue) catch {};
+            s.publish(a, uri);
+        }
+        s.check_uris.put(s.gpa, s.gpa.dupe(u8, c.app_dir) catch return, uris.toOwnedSlice(s.gpa) catch return) catch {};
+        // Saved during the check: run it again.
+        if (s.running.fetchRemove(c.app_dir)) |kv| {
+            const again = kv.value;
+            s.gpa.free(kv.key);
+            if (again) s.startCheck(c.app_dir) catch {};
+        }
+        s.gpa.free(c.app_dir);
+    }
+
+    fn textOf(s: *const Server, path: []const u8) ?[]const u8 {
+        for (s.docs.items) |d| if (std.mem.eql(u8, d.path, path)) return d.text;
+        return null;
+    }
+};
+
+fn pathOfOrEmpty(a: Allocator, uri: []const u8) []const u8 {
+    return pathOf(a, uri) catch "";
+}
+
+/// `shpc check <app>` in the app directory, its report posted to the inbox.
+fn checkTask(io: Io, gpa: Allocator, cfg: Config, app_dir: []const u8, inbox: *Inbox) void {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var status: []const u8 = "";
+    var report: []const u8 = "";
+    if (findApp(a, io, app_dir)) |app| {
+        var argv: std.ArrayList([]const u8) = .empty;
+        argv.appendSlice(a, &.{ cfg.shpc, "check" }) catch {};
+        if (cfg.roc) |r| argv.append(a, std.fmt.allocPrint(a, "--roc={s}", .{r}) catch "") catch {};
+        argv.append(a, app) catch {};
+        if (runChild(a, io, argv.items, app_dir, null, cfg.check_timeout_ms)) |ran| {
+            report = ran.stdout;
+            if (ran.timed_out) status = std.fmt.allocPrint(a, "`shpc check {s}` gave no report in {d} ms: stopped.", .{ app, cfg.check_timeout_ms }) catch "";
+        } else |e| {
+            status = std.fmt.allocPrint(a, "cannot run `{s} check`: {s}", .{ cfg.shpc, @errorName(e) }) catch "";
+        }
+    } else status = "no app file (app.roc, main.roc) in this directory: nothing to check.";
+    inbox.put(io, .{ .checked = .{
+        .app_dir = gpa.dupe(u8, app_dir) catch return,
+        .report = gpa.dupe(u8, report) catch return,
+        .status = gpa.dupe(u8, status) catch return,
+    } });
+}
+
+/// The app file of a directory: `app.roc`, `main.roc`, else a `.roc` file
+/// whose header is `app`.
+fn findApp(a: Allocator, io: Io, dir_path: []const u8) ?[]const u8 {
+    var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+    for ([_][]const u8{ "app.roc", "main.roc" }) |n| {
+        dir.access(io, n, .{}) catch continue;
+        return n;
+    }
+    var it = dir.iterate();
+    while (it.next(io) catch null) |e| {
+        if (!std.mem.endsWith(u8, e.name, ".roc")) continue;
+        const text = dir.readFileAlloc(io, e.name, a, .limited(1 << 20)) catch continue;
+        var t = std.mem.trimStart(u8, text, " \t\r\n");
+        while (std.mem.startsWith(u8, t, "#")) t = std.mem.trimStart(u8, t[(std.mem.indexOfScalar(u8, t, '\n') orelse t.len)..], " \t\r\n");
+        if (std.mem.startsWith(u8, t, "app ") or std.mem.startsWith(u8, t, "app[")) return a.dupe(u8, e.name) catch null;
+    }
+    return null;
+}
+
+// ---- roc's report (through `shpc check`) as diagnostics ----
+
+pub const FileDiag = struct {
+    file: []const u8, // as the report names it, from the app directory
+    line: u32, // 1-based
+    col: u32,
+    len: u32,
+    severity: u8,
+    title: []const u8,
+    body: []const u8,
+};
+
+const dash = "\u{2500}"; // ─
+
+/// The blocks of a report: `── ✗ title ──── file:line:col`, then its text up
+/// to the next header. The summary line (`── 4 errors and 0 warnings ── app.roc`)
+/// has no line and column, and is not a diagnostic.
+pub fn reportDiagnostics(a: Allocator, report: []const u8) ![]FileDiag {
+    var out: std.ArrayList(FileDiag) = .empty;
+    var lines: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, report, '\n');
+    while (it.next()) |l| try lines.append(a, std.mem.trimEnd(u8, l, "\r"));
+    const ls = lines.items;
+    var k: usize = 0;
+    while (k < ls.len) : (k += 1) {
+        const h = parseHeader(ls[k]) orelse continue;
+        var j = k + 1;
+        while (j < ls.len and !std.mem.startsWith(u8, ls[j], dash ++ dash ++ " ")) j += 1;
+        var b0 = k + 1;
+        var b1 = j;
+        while (b0 < b1 and std.mem.trim(u8, ls[b0], " \t").len == 0) b0 += 1;
+        while (b1 > b0 and std.mem.trim(u8, ls[b1 - 1], " \t").len == 0) b1 -= 1;
+        const body = try std.mem.join(a, "\n", ls[b0..b1]);
+        var carets: u32 = 1;
+        for (ls[b0..b1]) |l| {
+            const t = std.mem.trim(u8, l, " \t");
+            if (t.len > 0 and std.mem.count(u8, t, "^") == t.len) {
+                carets = @intCast(t.len);
+                break;
+            }
+        }
+        try out.append(a, .{ .file = h.file, .line = h.line, .col = h.col, .len = carets, .severity = h.severity, .title = h.title, .body = body });
+        k = j - 1;
+    }
+    return out.items;
+}
+
+const Header = struct { file: []const u8, line: u32, col: u32, title: []const u8, severity: u8 };
+
+fn parseHeader(line: []const u8) ?Header {
+    if (!std.mem.startsWith(u8, line, dash ++ dash ++ " ")) return null;
+    const t = std.mem.trimEnd(u8, line, " ");
+    const sp = std.mem.lastIndexOfScalar(u8, t, ' ') orelse return null;
+    const loc = t[sp + 1 ..];
+    var parts = std.mem.splitBackwardsScalar(u8, loc, ':');
+    const col = std.fmt.parseInt(u32, parts.next() orelse return null, 10) catch return null;
+    const ln = std.fmt.parseInt(u32, parts.next() orelse return null, 10) catch return null;
+    const file = parts.rest();
+    if (file.len == 0) return null;
+    // `── ✗ title ────`: the mark, then the title up to the dashes.
+    var rest = t[(dash ++ dash ++ " ").len..sp];
+    rest = std.mem.trimEnd(u8, rest, " ");
+    while (std.mem.endsWith(u8, rest, dash)) rest = rest[0 .. rest.len - dash.len];
+    rest = std.mem.trim(u8, rest, " ");
+    const mark_end = std.mem.indexOfScalar(u8, rest, ' ') orelse return null;
+    const mark = rest[0..mark_end];
+    return .{
+        .file = file,
+        .line = ln,
+        .col = col,
+        .title = std.mem.trim(u8, rest[mark_end..], " "),
+        .severity = if (std.mem.eql(u8, mark, "\u{2717}") or std.mem.eql(u8, mark, "\u{25cf}")) 1 else 2,
+    };
+}
+
+fn diagnosticsJson(a: Allocator, fds: []const FileDiag, text: ?[]const u8) ![]const u8 {
+    const out = try a.alloc(analyze.Diagnostic, fds.len);
+    for (fds, out) |fd, *o| {
+        const line = fd.line -| 1;
+        var start: analyze.Position = .{ .line = line, .character = fd.col -| 1 };
+        if (text) |src| {
+            // Roc's column counts bytes; the protocol counts UTF-16 units.
+            const ls = analyze.offsetOf(src, .{ .line = line, .character = 0 });
+            start = analyze.positionOf(src, @min(src.len, ls + (fd.col -| 1)));
+        }
+        o.* = .{
+            .range = .{ .start = start, .end = .{ .line = start.line, .character = start.character + fd.len } },
+            .severity = fd.severity,
+            .code = fd.title,
+            .source = "shpc check",
+            .message = fd.body,
+        };
+    }
+    return std.json.Stringify.valueAlloc(a, out, .{});
+}
+
+// ---- URIs ----
+
+/// The path a `file://` URI names, its `%XX` escapes decoded.
+pub fn pathOf(gpa: Allocator, uri: []const u8) ![]u8 {
+    const scheme = "file://";
+    if (!std.mem.startsWith(u8, uri, scheme)) return error.Invalid;
+    const enc = uri[scheme.len..];
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    var i: usize = 0;
+    while (i < enc.len) {
+        if (enc[i] == '%' and i + 2 < enc.len + 1 and i + 3 <= enc.len) {
+            try out.append(gpa, std.fmt.parseInt(u8, enc[i + 1 .. i + 3], 16) catch return error.Invalid);
+            i += 3;
+        } else {
+            try out.append(gpa, enc[i]);
+            i += 1;
+        }
+    }
+    return out.toOwnedSlice(gpa);
+}
+
+pub fn uriOf(a: Allocator, path: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, "file://");
+    for (path) |c| {
+        if (std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "/-._~", c) != null) {
+            try out.append(a, c);
+        } else try out.print(a, "%{X:0>2}", .{c});
+    }
+    return out.toOwnedSlice(a);
+}
+
+// ---- the loop ----
+
+/// Serve `input` until `exit` (status 0 after `shutdown`, else 1) or its end (1).
+pub fn serve(gpa: Allocator, io: Io, cfg: Config, input: *Io.Reader, output: *Io.Writer, log: *Io.Writer) !u8 {
+    var inbox: Inbox = .{ .gpa = gpa };
+    var s: Server = .{ .gpa = gpa, .io = io, .cfg = cfg, .output = output, .log = log, .inbox = &inbox };
+    trace_reader = cfg.trace;
+    var reader = try io.concurrent(readLoop, .{ io, gpa, input, &inbox, log });
+    var eof = false;
+    var wait: ?i96 = null;
+    const code: u8 = loop: while (true) {
+        var arena_state = std.heap.ArenaAllocator.init(gpa);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        const events = try inbox.take(io, a, if (eof) @as(?i96, 0) else wait);
+        for (events, 0..) |ev, k| {
+            switch (ev) {
+                .message => |body| {
+                    defer gpa.free(body);
+                    if (s.handle(a, body)) |c| {
+                        // `exit`: what came after it is not read.
+                        for (events[k + 1 ..]) |rest| inbox.put(io, rest);
+                        break :loop c;
+                    }
+                },
+                .checked => |c| s.checked_(a, c),
+                .eof => eof = true,
+            }
+            // What is due runs between messages too: a burst read at once still debounces.
+            wait = s.runDue(a);
+        }
+        wait = s.runDue(a);
+        if (eof and wait == null and s.running.count() == 0) break :loop 1;
+        if (eof and wait == null) wait = 50 * std.time.ns_per_ms; // a check still runs
+    };
+    if (cfg.await_reader or eof) reader.await(io);
+    for (s.checks.items) |*f| f.await(io);
+    s.deinit();
+    // Events the loop did not take (after `exit`).
+    for (inbox.items.items) |ev| switch (ev) {
+        .message => |body| gpa.free(body),
+        .checked => |c| {
+            gpa.free(c.app_dir);
+            gpa.free(c.report);
+            gpa.free(c.status);
+        },
+        .eof => {},
+    };
+    inbox.items.deinit(gpa);
+    return code;
+}
+
+test "lsp: URIs and report headers" {
+    const a = std.testing.allocator;
+    const p = try pathOf(a, "file:///a/b%20c/T.shp");
+    defer a.free(p);
+    try std.testing.expectEqualStrings("/a/b c/T.shp", p);
+    const u = try uriOf(a, "/a/b c/T.shp");
+    defer a.free(u);
+    try std.testing.expectEqualStrings("file:///a/b%20c/T.shp", u);
+    const h = parseHeader("── ✗ type mismatch ────────────────────── Jobs.shp:16:17").?;
+    try std.testing.expectEqualStrings("Jobs.shp", h.file);
+    try std.testing.expectEqualStrings("type mismatch", h.title);
+    try std.testing.expectEqual(@as(u32, 16), h.line);
+    try std.testing.expectEqual(@as(u8, 1), h.severity);
+    try std.testing.expect(parseHeader("── 4 errors and 0 warnings ───── app.roc") == null);
+}
+
+test {
+    _ = analyze;
+}
+
+test "lsp: a session in-process: opened, broken, fixed, completed, shut down" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const uri = "file:///x/T.shp";
+    const msgs = [_][]const u8{
+        \\{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+        ,
+        \\{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///x/T.shp","languageId":"shp","version":1,"text":"<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n\n<p>{n}</p>\n"}}}
+        ,
+        // Incremental: `</p>` becomes `</b>` (a tag mismatch), then back.
+        \\{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///x/T.shp","version":2},"contentChanges":[{"range":{"start":{"line":4,"character":8},"end":{"line":4,"character":9}},"text":"b"}]}}
+        ,
+        \\{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///x/T.shp"},"position":{"line":4,"character":4}}}
+        ,
+        \\{"jsonrpc":"2.0","id":3,"method":"textDocument/rename","params":{}}
+        ,
+        \\{"jsonrpc":"2.0","id":4,"method":"shutdown"}
+        ,
+        \\{"jsonrpc":"2.0","method":"exit"}
+        ,
+    };
+    var input_bytes: std.ArrayList(u8) = .empty;
+    for (msgs) |m| try input_bytes.print(arena, "Content-Length: {d}\r\n\r\n{s}", .{ m.len, m });
+    var input: Io.Reader = .fixed(input_bytes.items);
+    var output: Io.Writer.Allocating = .init(arena);
+    var log: Io.Writer.Allocating = .init(arena);
+    const cfg: Config = .{ .shpc = "shpc", .self_exe = "shpc", .in_process = true, .debounce_ms = 0, .await_reader = true };
+    const status = try serve(std.testing.allocator, std.testing.io, cfg, &input, &output.writer, &log.writer);
+    try std.testing.expectEqual(@as(u8, 0), status);
+    const out = output.written();
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"change\":2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"id\":2,\"result\":[{\"label\":\"n\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"id\":3,\"error\":{\"code\":-32601") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"id\":4,\"result\":null") != null);
+    // The open's diagnostics are empty; the change's have the mismatch (or, when both
+    // edits were read before the debounce ran, only the last state is published).
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"uri\":\"" ++ uri ++ "\",\"diagnostics\":") != null);
+}

@@ -1,0 +1,65 @@
+============================================================
+an open tag with no close: shpc reports it, the grammar does not
+============================================================
+
+<ul>
+	<li>one
+</ul>
+
+---
+
+(document
+  (start_tag
+    (tag_name))
+  (start_tag
+    (tag_name))
+  (text)
+  (end_tag
+    (tag_name)))
+
+============================================================
+a block closed by the wrong tag
+============================================================
+
+{#each items as item (item)}
+	{#if on}
+		<li>{item}</li>
+	{/each}
+{/if}
+
+---
+
+(document
+  (each_start
+    (expression)
+    (identifier)
+    (expression))
+  (if_start
+    (expression))
+  (start_tag
+    (tag_name))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name))
+  (block_end
+    (block_name))
+  (block_end
+    (block_name)))
+
+============================================================
+an each still being typed, its key not written yet
+============================================================
+
+{#each todos as todo}{todo.title}{/each}
+
+---
+
+(document
+  (each_start
+    (expression)
+    (identifier))
+  (hole
+    (expression))
+  (block_end
+    (block_name)))

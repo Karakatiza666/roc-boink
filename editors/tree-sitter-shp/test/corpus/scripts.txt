@@ -1,0 +1,93 @@
+============================================================
+script blocks: private, module, component with a model name
+============================================================
+
+<script lang="roc">
+import core.Ctx
+
+Model : { todos : List(Todo), draft : Str }
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+</script>
+
+<script module lang="roc">
+init! = |_flags, _ctx| { todos: [], draft: "" }
+</script>
+
+---
+
+(document
+  (script_element
+    (script_open)
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text)))
+    (raw_text)
+    (script_close))
+  (script_element
+    (script_open)
+    (attribute
+      (attribute_name))
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text)))
+    (raw_text)
+    (script_close)))
+
+============================================================
+a component script with a model name
+============================================================
+
+<script lang="roc" component model="Part">
+Part : { count : I64 }
+Props : { label : Str }
+</script>
+<b>{label}</b>
+
+---
+
+(document
+  (script_element
+    (script_open)
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text)))
+    (attribute
+      (attribute_name))
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text)))
+    (raw_text)
+    (script_close))
+  (start_tag
+    (tag_name))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name)))
+
+============================================================
+a less-than inside the script is Roc
+============================================================
+
+<script lang="roc">
+Model : { n : U64 }
+small = |n| if n < 3 Bool.True else n <= 4
+</script>
+
+---
+
+(document
+  (script_element
+    (script_open)
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text)))
+    (raw_text)
+    (script_close)))

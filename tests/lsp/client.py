@@ -1,0 +1,552 @@
+#!/usr/bin/env python3
+"""A scripted LSP client for `shpc lsp` (docs/SHPC_DESIGN.md 12.2, gates L2 and L3).
+
+Usage: tests/lsp/client.py --roc <roc> -- <server command...>
+
+Checks, against the server over stdio:
+  messages  each tests/shpc/*/messages.txt: the diagnostics as you type, written in
+            shpc's format, are the same lines (`shpc emit` of that template)
+  report    each tests/shpc/*/report.txt: the diagnostics on save, written as roc's
+            report blocks, are the same blocks (`shpc check app.roc` in a copy of the case)
+  complete  completion in tests/shpc/features (and m2: components, props, snippets)
+  define    go to definition in tests/shpc/features and m2
+  hover     the type P3 knows and the read or write set (`shpc explain`) on hover
+  broken    prefixes and cut-outs of every template: the server answers each, and lives
+  debounce  a burst of edits gives one diagnostics run, not one per edit
+  unblocked a completion answers while the save check (roc) still runs
+
+Every wait has a time limit, and the whole run has one (alarm), so a hung server
+fails the test instead of growing memory. Writes only under .tmp/lsp-test/.
+"""
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+WORK = os.path.join(ROOT, ".tmp", "lsp-test")
+TOTAL_LIMIT_S = 900
+TRACE = os.environ.get("LSP_CLIENT_TRACE") is not None
+failures = []
+
+
+def fail(name, why):
+    failures.append(name)
+    print(f"FAIL {name}: {why}")
+
+
+def ok(name):
+    print(f"PASS {name}")
+
+
+def uri(path):
+    return "file://" + "".join(c if c.isalnum() or c in "/-._~" else "%%%02X" % ord(c) for c in path)
+
+
+class Server:
+    def __init__(self, cmd, init_options):
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(os.path.join(WORK, "server.log"), "ab"))
+        self.buf = b""
+        self.next_id = 1
+        self.notes = []  # notifications not yet consumed
+        self.request("initialize", {"processId": os.getpid(), "rootUri": uri(ROOT), "capabilities": {}, "initializationOptions": init_options})
+        self.notify("initialized", {})
+
+    def send(self, msg):
+        msg["jsonrpc"] = "2.0"
+        body = json.dumps(msg).encode()
+        self.p.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        self.p.stdin.flush()
+        if TRACE:
+            print(f"     sent {msg.get('method')} {msg.get('id')} at {time.monotonic():.3f}", file=sys.stderr)
+
+    def notify(self, method, params):
+        self.send({"method": method, "params": params})
+
+    def read(self, timeout):
+        """One message, or None after `timeout` seconds."""
+        deadline = time.monotonic() + timeout
+        while True:
+            m = re.match(rb"Content-Length: *(\d+)\r\n(?:[^\r\n]+\r\n)*\r\n", self.buf)
+            if m:
+                n = int(m.group(1))
+                if len(self.buf) >= m.end() + n:
+                    body = self.buf[m.end():m.end() + n]
+                    self.buf = self.buf[m.end() + n:]
+                    return json.loads(body)
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            r, _, _ = select.select([self.p.stdout], [], [], left)
+            if not r:
+                return None
+            chunk = os.read(self.p.stdout.fileno(), 1 << 16)
+            if TRACE:
+                print(f"     read {len(chunk)} at {time.monotonic():.3f}", file=sys.stderr)
+            if not chunk:
+                return None
+            self.buf += chunk
+
+    def request(self, method, params, timeout=10):
+        i = self.next_id
+        self.next_id += 1
+        self.send({"id": i, "method": method, "params": params})
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            m = self.read(deadline - time.monotonic())
+            if m is None:
+                break
+            if m.get("id") == i and "method" not in m:
+                return m
+            if "method" in m:
+                self.notes.append(m)
+        raise TimeoutError(f"no answer to {method} in {timeout} s (unread: {self.buf[:120]!r} ... {len(self.buf)} bytes)")
+
+    def diagnostics(self, u, timeout=10, source=None):
+        """The next publishDiagnostics for `u` (optionally with a diagnostic from `source`)."""
+        deadline = time.monotonic() + timeout
+        while True:
+            for k, m in enumerate(self.notes):
+                if m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == u:
+                    ds = m["params"]["diagnostics"]
+                    if source is None or any(d.get("source") == source for d in ds):
+                        del self.notes[k]
+                        return ds
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            m = self.read(left)
+            if m is None:
+                return None
+            if "method" in m:
+                self.notes.append(m)
+
+    def drain(self, seconds):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            m = self.read(deadline - time.monotonic())
+            if m is None:
+                break
+            if "method" in m:
+                self.notes.append(m)
+
+    def open(self, path, text=None):
+        if text is None:
+            text = open(path, encoding="utf-8").read()
+        # What was published before this open (a close's empty set) is not about this text.
+        self.drain(0.05)
+        self.notes = [m for m in self.notes if not (m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == uri(path))]
+        self.notify("textDocument/didOpen", {"textDocument": {"uri": uri(path), "languageId": "shp", "version": 1, "text": text}})
+        return text
+
+    def change(self, path, text, version=2):
+        self.notify("textDocument/didChange", {"textDocument": {"uri": uri(path), "version": version}, "contentChanges": [{"text": text}]})
+
+    def edit(self, path, start, end, text, version=2):
+        """An incremental change: replace the range (line, character) start..end with `text`."""
+        rng = {"start": {"line": start[0], "character": start[1]}, "end": {"line": end[0], "character": end[1]}}
+        self.notify("textDocument/didChange", {"textDocument": {"uri": uri(path), "version": version}, "contentChanges": [{"range": rng, "text": text}]})
+
+    def close(self, path):
+        self.notify("textDocument/didClose", {"textDocument": {"uri": uri(path)}})
+
+    def at(self, method, path, line, character, timeout=10):
+        r = self.request(method, {"textDocument": {"uri": uri(path)}, "position": {"line": line, "character": character}}, timeout)
+        return r.get("result")
+
+    def stop(self):
+        try:
+            self.request("shutdown", None, 5)
+            self.notify("exit", None)
+            code = self.p.wait(5)
+        except Exception as e:
+            print(f"     (stop: {e!r})")
+            self.p.kill()
+            code = None
+        return code
+
+    def alive(self):
+        return self.p.poll() is None
+
+
+def pos_of(text, needle, after=0, nth=0):
+    """(line, character) of the end of `needle` (its nth match), plus `after` characters."""
+    k = -1
+    for _ in range(nth + 1):
+        k = text.index(needle, k + 1)
+    off = k + len(needle) + after
+    line = text.count("\n", 0, off)
+    col = off - (text.rfind("\n", 0, off) + 1)
+    return line, col
+
+
+def line_of(text, n):
+    return text.split("\n")[n]
+
+
+# ---- messages.txt: shpc's messages, written back from the diagnostics ----
+
+def shpc_format(diags, text, base):
+    out = []
+    for d in diags:
+        if d.get("source") != "shpc":
+            continue
+        ln = d["range"]["start"]["line"]
+        col = d["range"]["start"]["character"]
+        mark = "●" if d["severity"] == 1 else "○"
+        src = line_of(text, ln)
+        pad = " " * len(f"{ln + 1} | ") + "".join("\t" if c == "\t" else " " for c in src[:col])
+        out.append(f"── {mark} {d['code']} ── {base}:{ln + 1}:{col + 1}\n\n{ln + 1} | {src}\n{pad}^\n\n{d['message']}\n")
+    return "\n".join(out)
+
+
+def check_messages(srv):
+    cases = sorted(c for c in os.listdir(os.path.join(ROOT, "tests/shpc")) if os.path.exists(os.path.join(ROOT, "tests/shpc", c, "messages.txt")))
+    for case in cases:
+        d = os.path.join(ROOT, "tests/shpc", case)
+        shp = sorted(f for f in os.listdir(d) if f.endswith(".shp"))[0]
+        path = os.path.join(d, shp)
+        text = srv.open(path)
+        diags = srv.diagnostics(uri(path), 10)
+        srv.close(path)
+        srv.diagnostics(uri(path), 5)
+        want = open(os.path.join(d, "messages.txt"), encoding="utf-8").read().rstrip()
+        if diags is None:
+            fail(f"messages {case}", "no diagnostics in 10 s")
+            continue
+        got = shpc_format(diags, text, shp).rstrip()
+        if got != want:
+            fail(f"messages {case}", f"\n--- want\n{want}\n--- got\n{got}")
+        else:
+            ok(f"messages {case}")
+
+
+# ---- report.txt: roc's report blocks, written back from the save diagnostics ----
+
+DASHES = re.compile("─{2,}")
+
+
+def norm_header(line):
+    return DASHES.sub("──", line.rstrip())
+
+
+def report_blocks(text):
+    """{file: [block text]} of a report, its headers normalized; the summary line dropped."""
+    blocks = {}
+    cur = None
+    for line in text.rstrip("\n").split("\n"):
+        m = re.match(r"^── (\S+) (.*?) ─+ (\S+):(\d+):(\d+)$", line.rstrip())
+        if m:
+            cur = [norm_header(line)]
+            blocks.setdefault(m.group(3), []).append(cur)
+        elif line.startswith("── "):
+            cur = None
+        elif cur is not None:
+            cur.append(line.rstrip())
+    return {f: ["\n".join(b).strip() for b in bs] for f, bs in blocks.items()}
+
+
+def check_report(srv_cmd, roc):
+    cases = sorted(c for c in os.listdir(os.path.join(ROOT, "tests/shpc")) if os.path.exists(os.path.join(ROOT, "tests/shpc", c, "report.txt")))
+    for case in cases:
+        src = os.path.join(ROOT, "tests/shpc", case)
+        dst = os.path.join(WORK, case)  # as deep as the case: the app header's paths hold
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(src, dst, symlinks=False)
+        want = report_blocks(open(os.path.join(src, "report.txt"), encoding="utf-8").read())
+        srv = Server(srv_cmd, {"roc": roc})
+        got = {}
+        texts = {}
+        for f in sorted(os.listdir(dst)):
+            if f.endswith(".shp"):
+                p = os.path.join(dst, f)
+                texts[f] = srv.open(p)
+        first = sorted(texts)[0]
+        t0 = time.monotonic()
+        srv.notify("textDocument/didSave", {"textDocument": {"uri": uri(os.path.join(dst, first))}})
+        # Every file the report names gets its diagnostics from "shpc check".
+        for f in want:
+            ds = srv.diagnostics(uri(os.path.join(dst, f)), 600, source="shpc check")
+            if ds is None:
+                fail(f"report {case}", f"no save diagnostics for {f} in 600 s")
+                break
+            blocks = []
+            for d in ds:
+                if d.get("source") != "shpc check":
+                    continue
+                s = d["range"]["start"]
+                mark = "✗" if d["severity"] == 1 else "?"
+                blocks.append(f"── {mark} {d['code']} ── {f}:{s['line'] + 1}:{s['character'] + 1}\n\n{d['message']}".strip())
+            got[f] = blocks
+        srv.stop()
+        if got == want:
+            ok(f"report {case} ({sum(len(b) for b in got.values())} blocks, {time.monotonic() - t0:.1f} s)")
+        else:
+            fail(f"report {case}", "\n--- want\n" + json.dumps(want, indent=1, ensure_ascii=False) + "\n--- got\n" + json.dumps(got, indent=1, ensure_ascii=False))
+
+
+# ---- completion and definition ----
+
+def labels(items):
+    if isinstance(items, dict):
+        items = items.get("items", [])
+    return [i["label"] for i in items or []]
+
+
+def expect_labels(name, items, want, unwanted=()):
+    got = labels(items)
+    missing = [w for w in want if w not in got]
+    extra = [u for u in unwanted if u in got]
+    if missing or extra:
+        fail(name, f"missing {missing}, unwanted {extra}, got {got}")
+    else:
+        ok(name)
+
+
+def check_complete(srv):
+    feat = os.path.join(ROOT, "tests/shpc/features/Features.shp")
+    text = srv.open(feat)
+    srv.diagnostics(uri(feat), 10)
+    L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
+    expect_labels("complete: item fields after a dot", srv.at("textDocument/completion", feat, *L("<span>{row.")), ["id", "label", "tags", "count"], ["page"])
+    expect_labels("complete: nested item fields", srv.at("textDocument/completion", feat, *L("/>{tag.")), ["name", "on"], ["id"])
+    expect_labels("complete: names in an inner each", srv.at("textDocument/completion", feat, *L("/>{tag.name", -8)),
+                  ["tag", "row", "total", "rows", "page", "color", "size", "note", "model", "bump"], ["event", "ctx"])
+    expect_labels("complete: a handler has event and ctx", srv.at("textDocument/completion", feat, *L("onclick={size = ")), ["event", "ctx", "size", "bump", "model"], ["row"])
+    expect_labels("complete: item handler can drop", srv.at("textDocument/completion", feat, *L("<button onclick={row.count = ")), ["row", "drop", "event"])
+    expect_labels("complete: model fields through `model.`", srv.at("textDocument/completion", feat, *L("{@const total = ")), ["rows", "page"])
+    # Typed, broken buffers: an unclosed hole and a block tag being written.
+    ln, col = L("<span>{row.label} ({row.count})</span>")
+    srv.edit(feat, (ln, col), (ln, col), "{row.", 2)
+    expect_labels("complete: an unclosed hole while typing", srv.at("textDocument/completion", feat, ln, col + 5), ["id", "label", "tags", "count"])
+    srv.edit(feat, (ln, col), (ln, col + 5), "{#", 3)
+    expect_labels("complete: block names after {#", srv.at("textDocument/completion", feat, ln, col + 2), ["if", "each", "key", "snippet"])
+    srv.edit(feat, (ln, col), (ln, col + 2), "{/", 4)
+    expect_labels("complete: the open block after {/", srv.at("textDocument/completion", feat, ln, col + 2), ["each"], ["if"])
+    srv.edit(feat, (ln, col), (ln, col + 2), "{@", 5)
+    expect_labels("complete: tags after {@", srv.at("textDocument/completion", feat, ln, col + 2), ["const", "render"])
+    srv.edit(feat, (ln, col), (ln, col + 2), "<input ", 6)
+    expect_labels("complete: directives in a tag", srv.at("textDocument/completion", feat, ln, col + 7), ["bind:value", "class:", "style:", "onclick"])
+    srv.close(feat)
+    shop = os.path.join(ROOT, "tests/shpc/m2/Shop.shp")
+    text = srv.open(shop)
+    L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
+    expect_labels("complete: component props", srv.at("textDocument/completion", shop, *L('<Counter state={total} ', 0)), ["state", "label"])
+    expect_labels("complete: component names after <", srv.at("textDocument/completion", shop, *L("<Counter", -7)), ["Counter", "shp:port", "shp:task"])
+    expect_labels("complete: fields of another module's type", srv.at("textDocument/completion", shop, *L("<Counter state={item.tally", -5)), ["id", "name", "tally"])
+    expect_labels("complete: snippets in {@render", srv.at("textDocument/completion", shop, *L("{@render field(", -6)), ["field", "badge"])
+    expect_labels("complete: a snippet body sees its parameters and the model only", srv.at("textDocument/completion", shop, *L("<label>{label")), ["label", "value", "filter"], ["item", "shown"])
+    srv.close(shop)
+    clock = os.path.join(ROOT, "tests/shpc/m3/Clock.shp")
+    text = srv.open(clock)
+    expect_labels("complete: subscription arguments", srv.at("textDocument/completion", clock, *pos_of(text, '<shp:every ')), ["ms", "on"])
+    srv.close(clock)
+
+
+def expect_def(name, result, path, line):
+    locs = result if isinstance(result, list) else ([result] if result else [])
+    want = uri(path)
+    if any(l["uri"] == want and l["range"]["start"]["line"] == line for l in locs):
+        ok(name)
+    else:
+        fail(name, f"want {os.path.relpath(path, ROOT)}:{line + 1}, got {locs}")
+
+
+def check_define(srv):
+    feat = os.path.join(ROOT, "tests/shpc/features/Features.shp")
+    text = srv.open(feat)
+    L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
+    lno = lambda needle: text[:text.index(needle)].count("\n")
+    expect_def("define: a script function (its annotation)", srv.at("textDocument/definition", feat, *L("size = bump", -2)), feat, lno("bump : "))
+    expect_def("define: an each item", srv.at("textDocument/definition", feat, *L("<span>{row", -1)), feat, lno("{#each rows as row"))
+    expect_def("define: a field of the item's type", srv.at("textDocument/definition", feat, *L("<span>{row.label", -2)), feat, lno("Row : {"))
+    expect_def("define: a model field", srv.at("textDocument/definition", feat, *L("style:color={color", -2)), feat, lno("Model : {"))
+    expect_def("define: a constant", srv.at("textDocument/definition", feat, *L("tags: {total", -2)), feat, lno("{@const total"))
+    expect_def("define: a type alias in the script", srv.at("textDocument/definition", feat, *L("tags : List(Tag", -1)), feat, lno("Tag : {"))
+    srv.close(feat)
+    shop = os.path.join(ROOT, "tests/shpc/m2/Shop.shp")
+    counter = os.path.join(ROOT, "tests/shpc/m2/Counter.shp")
+    plain = os.path.join(ROOT, "tests/shpc/m2/Plain.roc")
+    text = srv.open(shop)
+    L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
+    lno = lambda needle: text[:text.index(needle)].count("\n")
+    ctext = open(counter, encoding="utf-8").read()
+    expect_def("define: a component", srv.at("textDocument/definition", shop, *L("<Coun")), counter, 0)
+    expect_def("define: a component prop", srv.at("textDocument/definition", shop, *L('<Counter state={total} lab')), counter, ctext[:ctext.index("Props :")].count("\n"))
+    expect_def("define: a snippet", srv.at("textDocument/definition", shop, *L("{@render fie")), shop, lno("{#snippet field"))
+    expect_def("define: a plain Roc view's module", srv.at("textDocument/definition", shop, *L("{@render Pla")), plain, 0)
+    expect_def("define: a field of an item", srv.at("textDocument/definition", shop, *L("state={item.tal")), shop, lno("Item : {"))
+    srv.close(shop)
+
+
+def hover_text(r):
+    if not r:
+        return ""
+    c = r.get("contents")
+    return c.get("value", "") if isinstance(c, dict) else str(c)
+
+
+def expect_hover(name, r, want, unwanted=()):
+    t = hover_text(r)
+    missing = [w for w in want if w not in t]
+    extra = [u for u in unwanted if u in t]
+    if missing or extra:
+        fail(name, f"missing {missing}, unwanted {extra}, got {t!r}")
+    else:
+        ok(name)
+
+
+def check_hover(srv):
+    feat = os.path.join(ROOT, "tests/shpc/features/Features.shp")
+    text = srv.open(feat)
+    L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
+    H = lambda *p: srv.at("textDocument/hover", feat, *p)
+    expect_hover("hover: an item's type and its hole's reads", H(*L("<span>{ro")), ["row : Row", "**hole** `text` reads `rows`, `rows.label`"])
+    expect_hover("hover: a field's type", H(*L("<span>{row.lab")), ["row.label : Str"])
+    expect_hover("hover: a handler's writes", H(*L('onclick={size = bump(size); page = "ho')), ["**handler** `click, quiet` writes `size`, `page`"])
+    expect_hover("hover: a script function's annotation", H(*L("size = bum")), ["bump : U64 -> U64"])
+    expect_hover("hover: an item handler writes its item's field", H(*L("<button onclick={row.count = row.co")), ["writes `rows.count`", "row.count : U64"])
+    expect_hover("hover: the keys of an each", H(*L("{#each row.ta")), ["**keys of** `{#each row.tags as tag (tag.name)}` reads `rows`, `rows.tags`"])
+    expect_hover("hover: nothing in static text", H(*L("<p>Hel")), [], ["reads", "writes"])
+    srv.close(feat)
+    shop = os.path.join(ROOT, "tests/shpc/m2/Shop.shp")
+    text = srv.open(shop)
+    expect_hover("hover: a component's label scope", srv.at("textDocument/hover", shop, *pos_of(text, "<Counter state={tot", -12)), ["**label scope of** `<Counter>` reads and writes `total`"])
+    srv.close(shop)
+
+
+# ---- robustness, debounce, and a save check that does not block ----
+
+def check_broken(srv):
+    files = sorted(os.path.join(dp, f) for top in ("examples", "tests/shpc") for dp, _, fs in os.walk(os.path.join(ROOT, top)) if ".shpc" not in dp for f in fs if f.endswith(".shp"))
+    asked = 0
+    t0 = time.monotonic()
+    for path in files:
+        text = open(path, encoding="utf-8").read()
+        srv.open(path, "")
+        step = max(1, len(text) // 25)
+        for n in list(range(0, len(text), step)) + [len(text)]:
+            cuts = [text[:n], text[:n] + text[n + step:]]  # a prefix, and the text with a piece cut out
+            for v, t in enumerate(cuts):
+                srv.change(path, t, 2 + n * 2 + v)
+                line = t.count("\n")
+                col = len(t) - (t.rfind("\n") + 1)
+                try:
+                    srv.at("textDocument/completion", path, line, col, 10)
+                    srv.at("textDocument/definition", path, max(0, line - 1), 3, 10)
+                    srv.at("textDocument/hover", path, max(0, line - 1), 5, 10)
+                    asked += 3
+                except TimeoutError as e:
+                    fail("broken", f"{os.path.relpath(path, ROOT)} at {n}: {e}")
+                    return
+                if not srv.alive():
+                    fail("broken", f"the server died on {os.path.relpath(path, ROOT)} at {n}")
+                    return
+        # Diagnostics as you type on broken text: each run answers, none is the guard's.
+        for n in list(range(0, len(text), max(1, len(text) // 8))):
+            srv.change(path, text[:n], 10_000 + n)
+            ds = srv.diagnostics(uri(path), 10)
+            if ds is None:
+                fail("broken", f"no diagnostics for {os.path.relpath(path, ROOT)} cut at {n}")
+                return
+            if any(d.get("code") == "SHPC" for d in ds):
+                fail("broken", f"shpc stopped on {os.path.relpath(path, ROOT)} cut at {n}")
+                return
+            asked += 1
+        srv.close(path)
+    srv.drain(1)
+    if srv.alive():
+        ok(f"broken: {len(files)} templates, {asked} questions on prefixes and cut-outs, {time.monotonic() - t0:.1f} s")
+    else:
+        fail("broken", "the server died")
+
+
+def check_debounce(srv):
+    path = os.path.join(ROOT, "tests/shpc/features/Features.shp")
+    text = srv.open(path)
+    srv.diagnostics(uri(path), 10)
+    for k in range(30):
+        srv.change(path, text[: len(text) - 30 + k], 10 + k)
+    srv.drain(1.5)
+    runs = sum(1 for m in srv.notes if m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == uri(path))
+    srv.notes = [m for m in srv.notes if not (m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == uri(path))]
+    srv.close(path)
+    srv.drain(0.3)
+    srv.notes.clear()
+    if 1 <= runs <= 2:
+        ok(f"debounce: 30 edits, {runs} diagnostics run(s)")
+    else:
+        fail("debounce", f"30 edits gave {runs} diagnostics runs")
+
+
+def check_unblocked(srv_cmd, roc):
+    case = os.path.join(WORK, "unblocked")
+    shutil.rmtree(case, ignore_errors=True)
+    shutil.copytree(os.path.join(ROOT, "tests/shpc/features"), case, ignore=shutil.ignore_patterns(".shpc"))
+    # As deep as tests/shpc/features, so the app header's paths hold.
+    path = os.path.join(case, "Features.shp")
+    srv = Server(srv_cmd, {"roc": roc})
+    text = srv.open(path)
+    srv.diagnostics(uri(path), 10)
+    srv.notify("textDocument/didSave", {"textDocument": {"uri": uri(path)}})
+    t0 = time.monotonic()
+    r = srv.at("textDocument/completion", path, *pos_of(text, "<span>{row."), timeout=5)
+    answered = time.monotonic() - t0
+    done = srv.diagnostics(uri(os.path.join(case, "app.roc")), 1) is not None or any(
+        m.get("method") == "textDocument/publishDiagnostics" and any(d.get("source") == "shpc check" for d in m["params"]["diagnostics"]) for m in srv.notes)
+    srv.stop()
+    if "label" in labels(r) and answered < 2:
+        ok(f"unblocked: completion in {answered * 1000:.0f} ms while the save check runs{' (it had ended)' if done else ''}")
+    else:
+        fail("unblocked", f"completion took {answered:.2f} s, got {labels(r)}")
+
+
+def main():
+    args = sys.argv[1:]
+    roc = None
+    only = None
+    while args and args[0] != "--":
+        if args[0] == "--roc":
+            roc = os.path.abspath(args[1])
+            args = args[2:]
+        elif args[0] == "--only":
+            only = args[1].split(",")
+            args = args[2:]
+        else:
+            sys.exit(f"unknown option {args[0]}")
+    cmd = args[1:]
+    os.makedirs(WORK, exist_ok=True)
+    signal.signal(signal.SIGALRM, lambda *_: (print("FAIL time limit of the whole run"), os._exit(1)))
+    signal.alarm(TOTAL_LIMIT_S)
+    want = lambda n: only is None or n in only
+    srv = Server(cmd, {"roc": roc} if roc else {})
+    if want("messages"):
+        check_messages(srv)
+    if want("complete"):
+        check_complete(srv)
+    if want("define"):
+        check_define(srv)
+    if want("hover"):
+        check_hover(srv)
+    if want("debounce"):
+        check_debounce(srv)
+    if want("broken"):
+        check_broken(srv)
+    code = srv.stop()
+    if code != 0:
+        fail("exit", f"status {code} after shutdown and exit, want 0")
+    if roc and want("report"):
+        check_report(cmd, roc)
+    if roc and want("unblocked"):
+        check_unblocked(cmd, roc)
+    print(f"{'FAIL' if failures else 'PASS'} lsp: {len(failures)} failed")
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

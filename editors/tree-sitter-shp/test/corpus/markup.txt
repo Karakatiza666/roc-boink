@@ -1,0 +1,214 @@
+============================================================
+elements, attributes, text, entities, comments
+============================================================
+
+<!-- a comment -->
+<section class="todoapp" data-size="n{size} px" id=main hidden>
+	<h1>Rows &amp; tags &#39;{total}&#x27;</h1>
+	<input placeholder='What?' />
+	<br>
+	<p>Hello, <b>{page}</b> <i>page</i>!</p>
+</section>
+
+---
+
+(document
+  (comment)
+  (start_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text)))
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text)
+        (hole
+          (expression))
+        (attribute_text)))
+    (attribute
+      (attribute_name)
+      (unquoted_value))
+    (attribute
+      (attribute_name)))
+  (start_tag
+    (tag_name))
+  (text)
+  (entity)
+  (text)
+  (entity)
+  (hole
+    (expression))
+  (entity)
+  (end_tag
+    (tag_name))
+  (self_closing_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text))))
+  (start_tag
+    (tag_name))
+  (start_tag
+    (tag_name))
+  (text)
+  (start_tag
+    (tag_name))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name))
+  (start_tag
+    (tag_name))
+  (text)
+  (end_tag
+    (tag_name))
+  (text)
+  (end_tag
+    (tag_name))
+  (end_tag
+    (tag_name)))
+
+============================================================
+directives and handlers
+============================================================
+
+<input bind:value={draft} class:done={t.done} style:color={color} onkeydown|shape={model = add_key(event, model)} />
+<button onclick={size = bump(size); page = "home"}>Grow</button>
+
+---
+
+(document
+  (self_closing_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (attribute_argument)
+      (hole
+        (expression)))
+    (attribute
+      (attribute_name)
+      (attribute_argument)
+      (hole
+        (expression)))
+    (attribute
+      (attribute_name)
+      (attribute_argument)
+      (hole
+        (expression)))
+    (attribute
+      (attribute_name)
+      (modifier)
+      (hole
+        (expression))))
+  (start_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (hole
+        (expression))))
+  (text)
+  (end_tag
+    (tag_name)))
+
+============================================================
+handler statements with records, if and strings
+============================================================
+
+<button onclick={if size > 9 { size = 0 } else { size = size + 1; color = "blue" }}>Cycle</button>
+<label ondblclick={todo = { ..todo, editing: Bool.True, draft: todo.title }}>{todo.title}</label>
+<b onclick={row.tags = row.tags.append("${row.id}-${row.tn.to_str()}")}>{"} ${f("{")} {"}</b>
+
+---
+
+(document
+  (start_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (hole
+        (expression))))
+  (text)
+  (end_tag
+    (tag_name))
+  (start_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (hole
+        (expression))))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name))
+  (start_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (hole
+        (expression))))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name)))
+
+============================================================
+components and subscriptions
+============================================================
+
+<Counter state={item.tally} label={item.name} />
+<shp:every ms="1000" on={now = I64.from_str(event) ?? now} />
+<shp:task key={query} on={ctx.run!(|io| search!(query, io))} />
+
+---
+
+(document
+  (self_closing_tag
+    (component_name)
+    (attribute
+      (attribute_name)
+      (hole
+        (expression)))
+    (attribute
+      (attribute_name)
+      (hole
+        (expression))))
+  (self_closing_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text)))
+    (attribute
+      (attribute_name)
+      (hole
+        (expression))))
+  (self_closing_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (hole
+        (expression)))
+    (attribute
+      (attribute_name)
+      (hole
+        (expression)))))
+
+============================================================
+a less-than that starts no tag is text (shpc rejects it)
+============================================================
+
+<p>1 < 2</p>
+
+---
+
+(document
+  (start_tag
+    (tag_name))
+  (text)
+  (text)
+  (text)
+  (end_tag
+    (tag_name)))

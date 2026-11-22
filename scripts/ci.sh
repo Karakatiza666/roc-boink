@@ -12,6 +12,9 @@
 #                      failure is reported as "warn" and does not fail the run; the tree is
 #                      not formatted yet)
 #   test               zig build test           (roc expects, Zig unit tests, node harnesses)
+#   shpc-lsp           zig build shpc-lsp-test  (`shpc lsp`: tests/lsp/, goldens through the server)
+#   grammar            editors/tree-sitter-shp/test/run.sh (the .shp grammar; skipped without
+#                      the tree-sitter CLI)
 #   e2e-shp            zig build e2e-shp        (headless Chromium; skipped without Playwright;
 #                      `roc FILE.roc` runs through a build-then-exec shim, no inotify needed)
 #   l3-sets            scripts/l3-sets.sh        (the labelled L3 apps on the hosts with read
@@ -111,7 +114,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test e2e-shp l3-sets release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt test shpc-lsp grammar e2e-shp l3-sets release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -201,6 +204,12 @@ Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
 capped test "${Z[@]}" test
+capped shpc-lsp "${Z[@]}" shpc-lsp-test
+if [ -x .tmp/tools/bin/tree-sitter ] || command -v tree-sitter >/dev/null; then
+	capped grammar editors/tree-sitter-shp/test/run.sh
+else
+	skip grammar "no tree-sitter CLI (cargo install tree-sitter-cli --locked --root .tmp/tools)"
+fi
 # The browser suite starts each test with `roc FILE.roc` (`roc run`), which needs an inotify
 # watcher; on a desktop whose inotify instances are used up that fails ("failed to start
 # filesystem watching"). A shim runs `roc FILE.roc ARGS` as build-then-exec and passes every

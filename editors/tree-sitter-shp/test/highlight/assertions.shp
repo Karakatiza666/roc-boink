@@ -1,0 +1,33 @@
+        <input bind:value={draft} onkeydown|shape={model = add_key(event, model)} />
+<!--           ^ keyword -->
+<!--                ^ attribute -->
+<!--                              ^ function -->
+<!--                                        ^ keyword.modifier -->
+<!--    ^ punctuation.bracket -->
+<!--     ^ tag -->
+        {#each todos as todo, i (todo.id)}
+<!--    ^ punctuation.special -->
+<!--      ^ keyword -->
+<!--                 ^ keyword -->
+<!--                    ^ variable.parameter -->
+<!--                          ^ variable.parameter -->
+        <Counter state={total} label="Total" />
+<!--     ^ type -->
+<!--             ^ attribute -->
+<!--                                  ^ string -->
+        <shp:port name="ping" on={n = n + 1} />
+<!--     ^ tag -->
+<!--                          ^ function -->
+        <p>Rows &amp; tags</p>
+<!--            ^ string.special -->
+<!--     ^ tag -->
+        {:else if done}
+<!--      ^ keyword -->
+<!--           ^ keyword -->
+        {@render Plain.view at plain}
+<!--      ^ keyword -->
+<!--                        ^ keyword -->
+        {/each}
+<!--      ^ keyword -->
+        <!-- a comment -->
+<!--         ^ comment -->
