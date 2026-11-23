@@ -778,4 +778,5 @@ test {
     _ = parse;
     _ = gen;
     _ = diagm;
+    _ = @import("scope.zig");
 }

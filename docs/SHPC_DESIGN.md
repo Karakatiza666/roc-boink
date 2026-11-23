@@ -448,6 +448,8 @@ Measured (release vs release-ops, `scripts/shpc-ops-diff.sh`, same DOM, DOM ops 
 | jsbench | 10 | 12,027 | 12,020 | create and append dominate; a select calls 3 holes, not 7 |
 | stress | 363 | 6,236 | 4,387 | -30% |
 
+For editors, `zig/shpc/src/scope.zig` gives the rules of 4.4 as data: `scopeAt(a, src, nodes, offset)` (the template names in scope at a point, innermost last) and `componentsUsed` (the component tags of a template). `shpc explain` checks that they agree with the generator at every hole and handler and for every component it lowers (error SCOPE CHECK, a shpc bug).
+
 `shpc explain Foo.shp` (W3) prints each hole, keys hole, handler and label scope of the file with its `Foo.shp:line:col`, its labels (what a hole reads, what a handler writes and its write mode, what a component or plain view reads and writes at its place), and why a set is all; `--json` gives the same as a list of `{file, line, col, kind, what, reads|writes|labels, why}` (the language server's hover). Goldens: `tests/shpc/todomvc/TodoMvc.explain.txt`, `tests/shpc/m2/Shop.explain.json`, `Counter.explain.txt`.
 
 Checks: `scripts/shpc-e2e.sh <roc> <opt> <port> ops` runs the browser tests on the `ops` flavor (the check host with sets; `JSBENCH_SELECT_CALLS=3`, `OUTER_NOTE_CALLS=2`): 18 of 18 pass (17 before `tests/e2e/outer_test.roc`, 8.1 E7), and the stress fuzz runs under the debug check. A mutant whose holes all claim to read only field 0 fails all 17 (broken promises and stale DOM). The hostlib unit test `read and write sets` covers the decoding.

@@ -9,6 +9,8 @@
 #   (roc's errors mapped back to the .shp and .roc files, docs/SHPC_DESIGN.md 5.9).
 # A case with outputs may also hold Foo.explain.txt or Foo.explain.json: `shpc explain`
 # of Foo.shp (with --json for the second) gives exactly that (docs/SHPADOINKLE_WRITES.md W3).
+# `shpc explain` of every .shp of those cases and of examples/ also checks that the
+# scope rules of the language server (zig/shpc/src/scope.zig) agree with the generator.
 # Then `shpc check` of each examples/<app>/ that has .shp files.
 # Run from the repo root. Writes only under .tmp/shpc-test/.
 set -u
@@ -67,6 +69,9 @@ for case in tests/shpc/*/; do
           echo "FAIL $name: $f differs"; head -60 "$work/$name.diff"; ok=0; fail=1
         fi
       done
+      if ! scope=$(cd "$work/$name" && timeout 20 "$shpc" explain "$b.shp" 2>&1 >/dev/null); then
+        echo "FAIL $name: explain of $b.shp (the scope check)"; printf '%s\n' "$scope" | head -12; ok=0; fail=1
+      fi
       for kind in txt json; do
         [ -f "$case/$b.explain.$kind" ] || continue
         flag=; [ $kind = json ] && flag=--json
@@ -93,6 +98,11 @@ done
 # The .shp examples compile: shpc check stages each app and runs roc check on it.
 for dir in examples/*/; do
   compgen -G "$dir*.shp" >/dev/null || continue
+  for f in "$dir"*.shp; do
+    if ! scope=$(cd "$dir" && timeout 20 "$shpc" explain "$(basename "$f")" 2>&1 >/dev/null); then
+      echo "FAIL explain of $f (the scope check)"; printf '%s\n' "$scope" | head -12; fail=1
+    fi
+  done
   out=$(timeout 300 "$shpc" check --roc="$roc" "${dir}app.roc" 2>&1)
   if printf '%s\n' "$out" | grep -q '^No errors found'; then
     echo "PASS shpc check ${dir}app.roc"

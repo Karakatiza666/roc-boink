@@ -4,6 +4,7 @@ const std = @import("std");
 const lex = @import("lex.zig");
 const parse = @import("parse.zig");
 const diagm = @import("diag.zig");
+const scopem = @import("scope.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
@@ -288,6 +289,10 @@ pub const Gen = struct {
     uses_ev: [n_tables]bool = @splat(false),
     uses_ctx: bool = false,
     used_str: bool = false,
+    /// The parsed template, for the scope check of `shpc explain` (`checkScope`).
+    tree: []const parse.Node = &.{},
+    /// The component tags lowered, for the check of `scope.componentsUsed` (`explain`).
+    comp_tags: std.ArrayList([]const u8) = .empty,
     /// The `Switch` lambdas around the node being emitted (the view): an inner one names
     /// its key `shp_key1`, `shp_key2`, ..., so it does not shadow the outer `shp_key`.
     key_depth: u32 = 0,
@@ -910,7 +915,7 @@ pub const Gen = struct {
     // ---- components (use site) ----
 
     fn isComponentTag(tag: []const u8) bool {
-        return tag.len > 0 and std.ascii.isUpper(tag[0]);
+        return scopem.isComponentTag(tag);
     }
 
     fn componentState(g: *Gen, el: *const parse.Element) E!?Place {
@@ -948,6 +953,7 @@ pub const Gen = struct {
     /// `Child.view(shp_scope_N, { label: shp_prop_N_label })` and the helpers it needs.
     fn lowerComponent(g: *Gen, el: *const parse.Element) E!VNode {
         const tag = el.tag.text(g.src);
+        if (!inList(g.comp_tags.items, tag)) try g.comp_tags.append(g.a, tag);
         const n = g.comp_counter;
         g.comp_counter += 1;
         try g.addImport(try g.print("import {s}", .{tag}));
@@ -1259,6 +1265,8 @@ pub const Gen = struct {
         try key.appendSlice(g.a, result.text.items);
         const deps = g.next_deps;
         g.next_deps = ALL_FIELDS;
+        // A keys hole sits at its `{#each` with the item already bound: not a point of the template.
+        if (g.opts.explain != .none and table != &g.keys) try g.checkScope(loc);
         if (dedup) for (table.items, 0..) |*arm, k| if (std.mem.eql(u8, arm.key, key.items)) {
             try arm.also.append(g.a, loc);
             arm.deps |= deps;
@@ -1266,6 +1274,29 @@ pub const Gen = struct {
         };
         try table.append(g.a, .{ .loc = loc, .what = what, .lines = lines, .result = result, .key = key.items, .deps = deps });
         return @intCast(table.items.len - 1);
+    }
+
+    /// `shpc explain` checks that `scope.scopeAt`, the scope rules the language server uses,
+    /// gives at `pos` the template names the generator's own scope has (one set of rules
+    /// in two walks, so they must not drift). A difference is a shpc bug.
+    fn checkScope(g: *Gen, pos: u32) E!void {
+        var mine: std.ArrayList([]const u8) = .empty;
+        var k = g.scope.items.len;
+        while (k > 0) {
+            k -= 1;
+            const b = g.scope.items[k];
+            switch (b.kind) {
+                .barrier => break,
+                .item, .index, .selected, .const_, .alias => if (!inList(mine.items, b.name)) try mine.append(g.a, b.name),
+                else => {},
+            }
+        }
+        const at = try scopem.scopeAt(g.a, g.src, g.tree, pos);
+        var theirs: std.ArrayList([]const u8) = .empty;
+        for (at.names) |b| if (!inList(theirs.items, b.name)) try theirs.append(g.a, b.name);
+        var same = mine.items.len == theirs.items.len;
+        for (mine.items) |n| same = same and inList(theirs.items, n);
+        if (!same) return g.fail(pos, "SCOPE CHECK", "shpc: two walks of the scope rules disagree here (generator: {s}; scopeAt: {s}). This is a shpc bug: please report it.", .{ try std.mem.join(g.a, " ", mine.items), try std.mem.join(g.a, " ", theirs.items) });
     }
 
     // ---- read and write sets (5.11) ----
@@ -3221,6 +3252,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     if (roots.items.len != 1) return diag.report(if (roots.items.len > 1) nodeStart(roots.items[1].*) else 0, "ONE ROOT", "The markup must have one root element (version 1).", .{});
     const root_nodes = try a.alloc(parse.Node, 1);
     root_nodes[0] = roots.items[0].*;
+    g.tree = file.nodes;
     try g.analyse(root_nodes);
     g.each_counter = 0;
     const lowered = try g.lower(root_nodes, false);
@@ -3229,6 +3261,15 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     for (g.names.items) |np| for (infos.items) |inf| for (inf.names) |n| {
         if (std.mem.eql(u8, n.text(src), np.name)) return diag.report(np.pos, "NAME CLASH", "`{s}` is a name in the template and a definition in `<script>` ({f}): rename one.", .{ np.name, diag.loc(n.start) });
     };
+    if (opts.explain != .none) {
+        // `scope.componentsUsed`, which a language server reads, has every component lowered.
+        const uses = try scopem.componentsUsed(a, src, file.nodes);
+        for (g.comp_tags.items) |tag| {
+            for (uses) |u| {
+                if (std.mem.eql(u8, u.name, tag)) break;
+            } else return diag.report(0, "SCOPE CHECK", "shpc: the component `{s}` was lowered, but scope.componentsUsed misses it. This is a shpc bug: please report it.", .{tag});
+        }
+    }
     return g.emit(lowered[0], file.scripts, infos.items);
 }
 
