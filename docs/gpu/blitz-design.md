@@ -1815,12 +1815,14 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q6 | Wayland window creation 165 to 200 ms per window (sctk-adwaita runs `dbus-send` and `fc-match` for each window) | Multi-window startup; the rest of the first frame is now shared | M7 notes. Not Blitz: look for a fix in our host's winit setup first; patch sctk-adwaita only for a defect. **Measured, accepted** (2026-11-23, no change): launched normally, a Wayland window is created in 31–38 ms (median 32), about 25 ms of it sctk-adwaita's four subprocesses; the 165–200 ms (here 190–232) happen only when the app is started from a snap-confined process (VS Code's snap terminal), where xdg-desktop-portal needs 110–130 ms to answer, so both of sctk-adwaita's `dbus-send` queries hit their 100 ms timeout. Not a defect under the patch rule (the answers can change while an app runs; the timeout is sctk-adwaita's choice), and no winit option avoids them; see "Q4 and Q6" below (follow-up: the system colour scheme on Wayland) |
 | Q4a | A control keeps legible contrast with its accent (CSS UI 4: "The UA must maintain contrast for legibility of the control"): Blitz's tick stays white on a light accent | A missing feature against the spec | "Q4 and Q6" notes. **Done** (2026-11-23, patch rule: a bug against a "must", CSS UI 4 §7.1): Blitz patch 0034 (the tick and the radio button's gap turn black when white's contrast with the accent is under 3 and black's is higher, Chromium's rule), rows `light` and `dark` of `tests/desktop/queue/accent.txt`; see "Q4a and Q6a" below |
 | Q6a | `prefers-color-scheme` is always `light` on Wayland: winit-wayland reports no theme and sends no `ThemeChanged`. The host reads the portal's `color-scheme`, follows its `SettingChanged`, and gives each window the theme (which also saves sctk-adwaita's query per window) | A missing feature (Media Queries 5); dark mode follows the desktop | "Q4 and Q6" notes. **Done** (2026-11-23, patch rule: missing feature, Media Queries 5 `prefers-color-scheme`; no carried crate patched): `platforms/desktop/host/src/portal.rs` (zbus from accesskit_unix's tree), on Wayland and X11 (winit reports no theme on either); `tests/desktop/theme` (a fake portal in a private D-Bus session, 6 cases, in `desktop-window`), `tests/desktop/queue/scheme.txt`; `examples/desktop/todos.roc` follows the system scheme; see "Q4a and Q6a" below |
-| Q4b | A translucent `accent-color` must be pre-composed over the Canvas colour first (CSS UI 4 7.1); Blitz paints it as is | A bug against a "must" | "Q4a and Q6a" notes |
+| Q4b | A translucent `accent-color` must be pre-composed over the Canvas colour first (CSS UI 4 7.1); Blitz paints it as is | A bug against a "must" | "Q4a and Q6a" notes. **Done** (2026-11-23, patch rule: a bug against a "must", CSS UI 4 §7.1): Blitz patch 0038 (the accent composited over Stylo's Canvas for the used scheme; the tick chosen for the result), row `half` of `tests/desktop/queue/accent.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q6b | Roc apps cannot read the colour scheme (only CSS sees it): a platform effect or subscription for `prefers-color-scheme` on web and desktop | A missing app API; shared design with the shpc session (core/html) | "Q4a and Q6a" notes |
 | Q9 | W5 desktop side, when W5 lands: `say!` kind 10 (`ctx.edit!(op, nums)`) calls a new hosted `Host.edit! : Str, Str => {}` in all four platform flavors, and the host passes it on to the engine's `addEdit` synchronously, during the act (never queued after actEnd). Desktop tests and code that match an each's view or ops follow the new stored mark (a KEYED "\\u(1)=" op before every L3 each). Gates: desktop-test and the allocation gate with reports (re-recorded with reasons), a list edit test that shows a report applied, and one that falls back | Shared step W5 (the shpc session, 2026-11-23) | W5 commit |
-| Q8a | Servo-mode Stylo starts a transition when an animation changes a property that also has a `transition` (Tailwind `transition` plus `animate-*` on one element). Decide under the patch rule with the spec text (CSS Transitions 1 3: changes by animations do not start transitions) | Likely a bug against the spec | "Q8" notes |
-| Q8b | Pseudo-elements get no `@starting-style` (Stylo 0003 covers elements only) | A missing feature against CSS Transitions 2 | "Q8" notes |
-| Q8c | Harness timing: `until` does not move the virtual clock, and Blitz's scrollbar fade runs on real time (`expect animating` true about 1 s after a wheel step) | Deterministic tests | "Q8" notes |
+| Q8d | Stylo 0004's stale-value half covers elements only; pseudo-elements get only the reordering half | A bug against CSS Transitions 1 3, for pseudo-elements | "Q8a, Q8b, Q8c and Q4b" notes |
+| Q10 | `fsprobe` flake in desktop-test: "child alive" instead of "child gone", a child-process timing race in `--shp-run` (seen once, 2026-11-24) | A flaky test is a defect; find the race | "Q8a, Q8b, Q8c and Q4b" CI notes |
+| Q8a | Servo-mode Stylo starts a transition when an animation changes a property that also has a `transition` (Tailwind `transition` plus `animate-*` on one element). Decide under the patch rule with the spec text (CSS Transitions 1 3: changes by animations do not start transitions) | Likely a bug against the spec | "Q8" notes. **Done** (2026-11-23, patch rule: a bug, CSS Transitions 1 §3, and CSS Animations 1 §3 for the one its test found): Stylo patches 0004 (transitions updated before animations; no stale animated value in the before-change style) and 0005 (a removed animation's value goes); `tests/desktop/queue/anim_mix.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
+| Q8b | Pseudo-elements get no `@starting-style` (Stylo 0003 covers elements only) | A missing feature against CSS Transitions 2 | "Q8" notes. **Done** (2026-11-23, patch rule: missing feature, CSS Transitions 2 §3 and §3.3): Stylo patch 0006, `#s3::before` in `queue/anim_starting.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
+| Q8c | Harness timing: `until` does not move the virtual clock, and Blitz's scrollbar fade runs on real time (`expect animating` true about 1 s after a wheel step) | Deterministic tests | "Q8" notes. **Done** (2026-11-23, no patch): `until` moves the clock with its wall time; the scrollbar fade does not happen in our build (the `scrollbars` feature is off: measured), and the one real-time Blitz animation we reach, a smooth scroll, is waited out by the harness; `queue/anim_timing.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q7 | macOS and Windows runs of M7 (`tests/desktop/README-os.md`), and the console window of Windows executables | Deferred by the user (2026-11-22: ignore for now) | M7 notes |
 
 ### Q1 and Q2: fixed boxes, transformed rects, disabled clicks (2026-11-23)
@@ -2738,6 +2740,126 @@ each).
   5. The `until` step does not move the virtual clock.
   6. Steps A4 onward (leaving blocks, `transition:css`, built-ins) are the shared queue's,
      after W6.
+
+### Q8a, Q8b, Q8c and Q4b: animations and transitions, the harness's timing, a translucent accent (2026-11-23)
+
+Desktop work queue items Q8a, Q8b, Q8c and Q4b, each checked against the patch rule first.
+Carried patches: Stylo 0004, 0005 and 0006, Blitz 0038 (a note each in their READMEs); the
+harness (`uiscript.rs`); tests `queue/anim_mix` and `queue/anim_timing` (new), `queue/anim_starting`
+and `queue/accent` (a case and a row more), 5 Blitz tests.
+
+| Item | Spec | Before | Decision |
+|---|---|---|---|
+| Q8a | [CSS Transitions 1](https://drafts.csswg.org/css-transitions-1/#starting) §3: "define the before-change style as the computed values of all properties on the element as of the previous style change event, except with any styles derived from declarative animations such as CSS Transitions, CSS Animations ([CSS3-ANIMATIONS]), and SMIL Animations ([SMIL-ANIMATION], [SVG11]) updated to the current time. Likewise, define the after-change style as the computed values of all properties on the element based on the information known at the start of that style change event, but using the computed values of the animation-* properties from the before-change style, excluding any styles from CSS Transitions in the computation, and inheriting from the after-change style of the parent. Note that this means the after-change style does not differ from the before-change style due to newly created or canceled CSS Animations." "Note that above rules mean that transitions do not start when the computed value of a property changes as a result of declarative animation (as opposed to scripted animation)." | A new animation of a property with a `transition` fired `transitionrun` (a transition started from the animation's first value, canceled at the next resolve); when an animation without a forwards fill ended, a transition ran from its last value back to the base value (`#m1`: at 0.5, then 300 ms back to 1) | a bug: Stylo 0004. Gecko (Stylo's own other path) does neither: its animation-only restyles start no transitions (`process_animations` returns early `for_animation_only`), and it creates CSS Animations after the traversal |
+| Q8a (found by its test) | [CSS Animations 1](https://drafts.csswg.org/css-animations-1/#animations) §3: "An animation does not affect the computed value before the application of the animation (that is, when the animation-name property is set on an element) or after it is removed." | Removing Tailwind's `animate-bounce` left the element at its last offset (`translateY(-5px)`) for good | a bug: Stylo 0005 |
+| Q8b | [CSS Transitions 2](https://drafts.csswg.org/css-transitions-2/#defining-before-change-style) §3.3: "If an element does not have a before-change style for a given style change event, the starting style is used instead of the before-change style to compare with the after-change style to start transitions"; §3: "The owning element of a transition refers to the element or pseudo-element to which the transition-property property was applied that generated the animation." | A new `::before` with a `@starting-style` rule showed its final value at once | missing feature: Stylo 0006 (small: the pseudo-element's rules cascaded with its starting-style rules, as a pseudo-element of the element) |
+| Q8c | none (the harness) | `until` ran the real loop but never moved the virtual clock, so a transition could not be waited for; Blitz's own scroll animations read `SystemTime` | the host: no patch (Blitz takes no clock for them) |
+| Q4b | [CSS UI 4](https://drafts.csswg.org/css-ui-4/#widget-accent) §7.1: "If the color supplied is partially or fully transparent, the user agent must first pre-compose it over the Canvas system color and use the resulting (now opaque) color as the accent color." | A translucent accent was painted as is: the page showed through where the input's background is transparent, the dark scheme's Canvas was ignored, and 0034 picked the tick's colour from the accent without its alpha | a bug against a "must": Blitz 0038 |
+
+- **Root causes.**
+  - Q8a: Servo's `process_animations_for_style` called `update_animations_for_new_style` (which
+    creates and cancels CSS Animations) before `update_transitions_for_new_style`, so the
+    before-change style (`apply_active_animations`) saw a new animation that the after-change
+    style (cascaded before it existed) did not. And `apply_active_animations` adds only the
+    values of animations that give one now, so a property whose animation ended kept, in the
+    before-change style, the value of the previous resolve.
+  - 0005: canceling an animation did not mark the set dirty, so the style, cascaded with the
+    animation's value, was not cascaded again; the empty set then stopped Blitz's restyles.
+  - Q8b: 0003 gave the starting style to elements only.
+  - Q8c: `until` called `pump` only. The scrollbar fade of the item does not happen in our
+    build: the fade is behind blitz-dom's `scrollbars` feature (`cfg!(feature =
+    "scrollbars")` in `show_scrollbars`), enabled through `blitz-paint/scrollbars`, which the
+    host does not enable (`cargo tree -e features`). Measured: after `wheel` on `m3/scroll`'s
+    list, `expect animating false` holds at once. The real-time Blitz animations the harness
+    can meet are the smooth scroll (a fragment link under `scroll-behavior: smooth`, 300 ms)
+    and the touch fling (no touch in the harness).
+  - Q4b: `draw_input` used the accent's colour with its alpha.
+- **Stylo 0004** (+104 −7): the transitions are updated first, with the animations as they
+  were (the after-change style was cascaded with them); for the properties of the element's
+  CSS Animations that give no value now (`properties_without_animated_value_at`, new), the
+  before-change style takes their values from the old style cascaded without animation rules
+  (one more cascade, only in the style change where an animation stops giving a value).
+  Limits: pseudo-elements get the ordering part only; the old style is cascaded with the
+  current parent (an inherited animated property whose animation ended in the same style
+  change as its parent's change takes the new inherited value). **0005** (+6): the set is
+  marked dirty when an animation becomes canceled. **0006** (+41 −9):
+  `maybe_resolve_starting_style` takes the pseudo-element and the element's primary style.
+- **Q8c, host** (`uiscript.rs` +68 −3).
+  - `until MS expect ...`: after each loop turn the animation clock moves by the turn's wall
+    time (at most MS in all), the documents resolve and the queued transition and animation
+    events run (`advance` without its settle; the step settles once at its end).
+  - `finish_blitz_animations`: after a step that started one of Blitz's own animations (no
+    document animated before the step, one does after it, and no CSS transition or
+    animation is pending or running: `get_animations` of the root), the harness resolves in
+    real time until it ends, at most 2 s (`BLITZ_ANIM_MS`; over it, the script fails). The
+    next step then sees where it ended, on any machine. One beside a running CSS animation
+    is not waited for (a documented limit). No Blitz behaviour changed.
+- **Blitz 0038** (+95 −4, code +38 −3): the specified accent is composited over the
+  element's Canvas (`over_canvas`), before the tick's colour is chosen. Canvas is Stylo's
+  value (`Device::system_color`: white light, `rgb(30, 30, 30)` dark) for the scheme
+  `is_dark_color_scheme` picks; both are private to Stylo, so `canvas_color` computes the same
+  from `color-scheme` and the viewport's scheme. `auto` keeps Blitz's choice (`color`).
+- **Tests.**
+  - `queue/anim_mix` (new, Q8a): `#m1` (plain CSS: `transition: opacity 300ms` and a 1 s
+    fade, no fill) and `#m2` (Tailwind `transition` and `animate-bounce`) get their animations
+    from a class; no `transitionrun`, `#m1` follows the fade (0, 0.15, 0.5) and is at 1 just
+    after it, with no transition; removing the bounce gives `transform: none`, and nothing
+    animates. `anim.roc` and its Tailwind CSS (`anim_tw.css`, regenerated with 4.3.5) gain
+    the elements.
+  - `queue/anim_starting` (Q8b): `#s3::before` fades in from its `@starting-style`: a
+    transition on `#s3` at each show, its `transitionrun` reaching `#s3`'s handler.
+  - `queue/anim_timing` (new, Q8c): `until 3000 expect css #t1 opacity "1"` and the
+    `transitionend` it brings; a click on a fragment link under `scroll-behavior: smooth`,
+    then `expect animating false` and the scroll at its end (948); a wheel step: nothing
+    animates. Three runs gave the same output.
+  - `queue/accent` (Q4b): row `half`, red at 50% on a blue row with transparent input
+    backgrounds: the pink of red over white, a black tick and gap (golden blessed at 180x348;
+    the rows above unchanged).
+  - Blitz tests `accent_color`: 5 more (4 fail without 0038).
+- **Remove-the-patch checks** (2026-11-23; each patch reversed in the patched source, the
+  host rebuilt, then applied again):
+  - Stylo 0004: `anim_mix` fails on 5 lines (two `transitionrun` at the start; `#m1` at 0.5
+    with a running `transition opacity` after its fade; a third `transitionrun`; `animating:
+    true`).
+  - Stylo 0005: `anim_mix` fails on `#m2`'s transform (`matrix(1, 0, 0, 1, 0, -4.998977)`).
+  - Stylo 0006: `anim_starting` fails on its two new lines (no animation on `#s3`, no `s3
+    run`).
+  - Blitz 0038: 928 of the accent golden's 62,640 pixels differ (it allows 62).
+  - Harness, `until` not moving the clock (a mutant): `anim_timing` fails (`#t1` stays 0.2,
+    no `t1 end`). Harness, `finish_blitz_animations` not called (a mutant): it fails
+    (`animating: true`, the scroll at 0, then 0 again after the wheel).
+- **Upstream checks.** Blitz (dev checkout, the Stylo series to 0006 and `stylo_atoms`
+  patched in): blitz-tests 475 passed, the same 2 failed (`inline_svg_restyle`); blitz-dom
+  (`--no-default-features --features svg,woff,accessibility`) 131 passed, the same 1 failed;
+  blitz-paint 12 passed; `cargo check` of blitz-dom (`writing-mode,resolve-stats`),
+  blitz-paint, blitz-shell, dioxus-native-dom, blitz-vibey-script: no code warnings. Stylo:
+  `cargo test --lib` 8 passed, no new warnings.
+- **CI** (`CI_TIMEOUT=1500`, one step at a time): desktop-window 37 s (the theme check and
+  the animation window check with the new `anim.roc`), desktop-windows 6 s,
+  desktop-dev-window 28 s, desktop-a11y 22 s, desktop-cross 264 s (4 targets),
+  desktop-release-smoke 287 s: pass. desktop-test in this checkout: the first run 572 s
+  failed on one line of the real IO suite, `fsprobe: standard output differs` (`run canceled
+  timed out, child alive` for `child gone`: a child-process timing race in `--shp-run`,
+  outside the harness); the suite alone then passed twice (22 of 22). A second run (344 s)
+  failed on `scripted: ctxtask output differs` ("unexpected view"), from another session's
+  uncommitted edits of `packages/core` and `tests/dvui/scripted/ctxtask.roc`. In a clean
+  worktree (HEAD plus this work's files only) desktop-test passed, 815 s: the harness 60 of
+  60 (with `queue/anim_mix` and `queue/anim_timing`), the host's unit tests, sets, allocs,
+  dev, net and real.
+- **Deviations.**
+  - Q8a found a second Stylo bug (0005) in its own test, fixed in the same item.
+  - Q8c: the item's scrollbar fade does not occur in our build (the feature is off), so the
+    harness's fix covers Blitz's real-time animation that does occur, the smooth scroll; the
+    window path is unchanged.
+  - Q4b: Blitz 0038 copies Stylo's two Canvas values and its scheme rule (both private to
+    Stylo) rather than patching Stylo to expose them.
+- **Follow-ups.**
+  1. Stylo 0004's stale-value part for pseudo-elements (`process_animations_for_pseudo` has
+     no cascade of the old style without animations).
+  2. If the host enables `blitz-paint/scrollbars` some day, its fade reads `Instant`: the
+     harness's `finish_blitz_animations` then waits for it too (up to 700 ms per wheel step).
+  3. A Blitz real-time animation beside a running CSS animation is not waited for by the
+     harness.
 
 ## 13. Risks
 

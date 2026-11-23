@@ -1,3 +1,6 @@
 0001-Enable-accent-color-for-Servo.patch
 0002-Add-prefers-reduced-motion-for-Servo.patch
 0003-Use-the-starting-style-for-Servo-s-transitions.patch
+0004-Start-no-transition-from-CSS-Animations-values-in-Se.patch
+0005-Cascade-again-without-a-CSS-animation-that-was-cance.patch
+0006-Use-the-starting-style-for-Servo-s-pseudo-element-tr.patch

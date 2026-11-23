@@ -18,7 +18,10 @@ import "../../../examples/desktop/tw.css" as tw : Str
 # examples/desktop/tw.css, and disabled inputs (Blitz's gray whatever the accent). Q4a
 # (CSS UI 4 7.1: "The UA must maintain contrast for legibility of the control"; Blitz patch
 # 0034): a light accent (the tick and the radio button's gap turn black) and a dark one
-# (they stay white).
+# (they stay white). Q4b (CSS UI 4 7.1: a translucent accent is "pre-composed" over the
+# Canvas system color; Blitz patch 0038): a half-transparent red on a blue row, with the
+# inputs' own background transparent: the accent is the opaque pink of red over white
+# (the blue does not show through), so the tick and the gap are black.
 Model : {}
 
 init! : Str, Ctx(Model) => Model
@@ -35,6 +38,8 @@ css =
 	\\#disabled input { accent-color: rgb(220, 30, 30); }
 	\\#light input { accent-color: #ffeb3b; }
 	\\#dark input { accent-color: #1a237e; }
+	\\#half { background: rgb(32, 64, 192); }
+	\\#half input { background: transparent; accent-color: rgb(220 30 30 / 0.5); }
 
 box : Str, List(Attr(Model)) -> View(Model)
 box = |id, attrs| el("input", [attr("id", id), attr("type", "checkbox"), attr("checked", "")].concat(attrs), [])
@@ -67,5 +72,6 @@ view =
 			row("disabled", [box("disabled-box", [attr("disabled", "")]), dot("disabled-dot", "f", [attr("disabled", "")])]),
 			row("light", [box("light-box", []), dot("light-dot", "g", []), empty("light-empty", [])]),
 			row("dark", [box("dark-box", []), dot("dark-dot", "h", []), empty("dark-empty", [])]),
+			row("half", [box("half-box", []), dot("half-dot", "i", []), empty("half-empty", [])]),
 		],
 	)

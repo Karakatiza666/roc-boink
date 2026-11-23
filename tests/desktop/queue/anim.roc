@@ -18,21 +18,31 @@ import "anim_tw.css" as tw : Str
 # - A1, `prefers-reduced-motion` (anim_motion.txt): `#rm` is red under `reduce`, green
 #   under `no-preference`; `#tw-motion` uses Tailwind's `motion-safe:` and `motion-reduce:`.
 # - A2, `@starting-style` (anim_starting.txt): `#s1` (plain CSS) and `#s2` (Tailwind v4
-#   `starting:opacity-0`) are shown by `#show` and fade in from 0.
+#   `starting:opacity-0`) are shown by `#show` and fade in from 0; so does the `::before`
+#   of `#s3` (Q8b: a pseudo-element's own starting style).
 # - A3, events (anim_events.txt): the `transitionend` and `animationend` handlers of `#t1`
 #   and `#a1`, and a `transitionrun` handler on their parent (the events bubble), append to
 #   the log shown in `#log`.
+# - Q8a, an animation and a transition on one property (anim_mix.txt): `#m1` (plain CSS) has
+#   `transition: opacity` and gets `@keyframes fadein` from `#mix`; `#m2` has Tailwind's
+#   `transition` and gets `animate-bounce` (transform). The animation's values start no
+#   transition (CSS Transitions 1 3); the `transitionrun` handler of `#mixes` logs any.
+# - Q8c, harness timing (anim_timing.txt): `until` moves the animation clock; `#jump`
+#   scrolls to `#end` smoothly (`scroll-behavior: smooth`, Blitz's own animation, on real
+#   time).
 #
 # anim_tw.css is Tailwind v4.3.5's output for this file (scripts/tailwind.sh -i
 # tests/desktop/queue/anim_tw_in.css -o tests/desktop/queue/anim_tw.css).
-Model : { on : Bool, shown : Bool, log : List(Str) }
+Model : { on : Bool, shown : Bool, mix : Bool, log : List(Str) }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { on: Bool.False, shown: Bool.False, log: [] }
+init! = |_args, _ctx| { on: Bool.False, shown: Bool.False, mix: Bool.False, log: [] }
 
 css : Str
 css =
+	\\html { scroll-behavior: smooth; }
 	\\body { margin: 0; background: rgb(255, 255, 255); }
+	\\#spacer { height: 1000px; }
 	\\.box { width: 100px; height: 20px; background: rgb(0, 0, 255); }
 	\\#t1 { opacity: 0.2; transition: opacity 1000ms linear; }
 	\\#t1.on { opacity: 1; }
@@ -40,6 +50,10 @@ css =
 	\\@keyframes fadein { from { opacity: 0 } to { opacity: 1 } }
 	\\#s1 { opacity: 1; transition: opacity 1000ms linear; }
 	\\@starting-style { #s1 { opacity: 0; } }
+	\\#s3::before { content: ""; display: block; width: 50px; height: 10px; background: rgb(255, 0, 0); opacity: 1; transition: opacity 1000ms linear; }
+	\\@starting-style { #s3::before { opacity: 0; } }
+	\\#m1 { opacity: 1; transition: opacity 300ms linear; }
+	\\#m1.run { animation: fadein 1000ms linear; }
 	\\#rm { color: rgb(0, 0, 0); }
 	\\@media (prefers-reduced-motion: reduce) { #rm { color: rgb(255, 0, 0); } }
 	\\@media (prefers-reduced-motion: no-preference) { #rm { color: rgb(0, 128, 0); } }
@@ -56,6 +70,7 @@ view =
 			el("style", [], [text(tw)]),
 			el("style", [], [text(css)]),
 			el("button", [attr("id", "go"), on_click(|m| { ..m, on: !m.on })], [text("go")]),
+			el("button", [attr("id", "mix"), on_click(|m| { ..m, mix: !m.mix })], [text("mix")]),
 			el("button", [attr("id", "show"), on_click(|m| { ..m, shown: !m.shown })], [text("show")]),
 			el(
 				"div",
@@ -63,6 +78,14 @@ view =
 				[
 					el("div", [attr("id", "t1"), class_of(|m| if m.on "box on" else "box"), Html.on("transitionend", note("t1 end")), Html.on("transitioncancel", note("t1 cancel"))], []),
 					el("div", [attr("id", "a1"), attr("class", "box"), Html.on("animationstart", note("a1 start")), Html.on("animationend", note("a1 end"))], []),
+				],
+			),
+			el(
+				"div",
+				[attr("id", "mixes"), Html.on("transitionrun", note("mix run"))],
+				[
+					el("div", [attr("id", "m1"), class_of(|m| if m.mix "box run" else "box")], []),
+					el("div", [attr("id", "m2"), class_of(|m| if m.mix "box transition animate-bounce" else "box transition")], []),
 				],
 			),
 			show(
@@ -73,11 +96,15 @@ view =
 					[
 						el("div", [attr("id", "s1"), attr("class", "box")], []),
 						el("div", [attr("id", "s2"), attr("class", "box transition-opacity duration-1000 ease-linear starting:opacity-0")], []),
+						el("div", [attr("id", "s3"), Html.on("transitionrun", note("s3 run"))], []),
 					],
 				),
 			),
 			el("p", [attr("id", "rm")], [text("rm")]),
 			el("p", [attr("id", "tw-motion"), attr("class", "motion-safe:text-green-700 motion-reduce:text-red-700")], [text("tw")]),
 			el("p", [attr("id", "log")], [text_of(|m| Str.join_with(m.log, ", "))]),
+			el("a", [attr("id", "jump"), attr("href", "#end")], [text("jump")]),
+			el("div", [attr("id", "spacer")], []),
+			el("p", [attr("id", "end")], [text("end")]),
 		],
 	)

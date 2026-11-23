@@ -18,7 +18,9 @@
 #                                       expanded, sort, active descendant) in
 #                                       .tmp/desktop/accesskit-src, and stylo 0.24.0 with
 #                                       platforms/desktop/patches/stylo (Q4: accent-color;
-#                                       Q8: prefers-reduced-motion, @starting-style) in
+#                                       Q8: prefers-reduced-motion, @starting-style; Q8a:
+#                                       no transition from animations; Q8b: pseudo-elements'
+#                                       @starting-style) in
 #                                       .tmp/desktop/stylo-src, and stylo_atoms 0.24.0 with
 #                                       platforms/desktop/patches/stylo_atoms (Q8: the
 #                                       prefers-reduced-motion atom) in .tmp/desktop/stylo-src
@@ -260,6 +262,8 @@ UI=(
 	"queue/anim_motion tests/desktop/queue/anim.roc"
 	"queue/anim_starting tests/desktop/queue/anim.roc"
 	"queue/anim_events tests/desktop/queue/anim.roc"
+	"queue/anim_mix tests/desktop/queue/anim.roc"
+	"queue/anim_timing tests/desktop/queue/anim.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,

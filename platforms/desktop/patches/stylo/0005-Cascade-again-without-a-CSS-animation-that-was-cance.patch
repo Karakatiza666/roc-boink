@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 23:08:53 +0400
+Subject: [PATCH] Cascade again without a CSS animation that was canceled in
+ Servo
+
+CSS Animations 1 3: "An animation does not affect the computed value before
+the application of the animation (that is, when the animation-name property is
+set on an element) or after it is removed." The new style was cascaded with the
+animation's value at the current time; canceling the animation did not mark the
+set dirty, so the style was not cascaded again and kept that value (and, once
+the set was empty, no later restyle came).
+---
+ servo/animation.rs | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/servo/animation.rs b/servo/animation.rs
+index c62ceb3..55e3d62 100644
+--- a/servo/animation.rs
++++ b/servo/animation.rs
+@@ -1320,6 +1320,12 @@ impl ElementAnimationSet {
+     {
+         for animation in self.animations.iter_mut() {
+             if animation.is_cancelled_in_new_style(new_style) {
++                // CSS Animations 1 3: "An animation does not affect the computed value ...
++                // after it is removed": the style is cascaded again without it (it was
++                // cascaded with the animation's value at the current time).
++                if animation.state != AnimationState::Canceled {
++                    self.dirty = true;
++                }
+                 animation.state = AnimationState::Canceled;
+             }
+         }

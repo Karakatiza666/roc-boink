@@ -1,0 +1,35 @@
+size 200 300
+# Desktop work queue Q8a (Stylo patch 0004): an animation changes a property that also has
+# a `transition`. CSS Transitions 1 3: "transitions do not start when the computed value
+# of a property changes as a result of declarative animation (as opposed to scripted
+# animation)". #m1 (plain CSS: `transition: opacity 300ms` and `@keyframes fadein`, 1 s, no
+# fill) and #m2 (Tailwind `transition` and `animate-bounce`) get their animation from
+# #mix. Before 0004 a new animation's first value started a transition on both (two
+# `transitionrun`, "mix run" in the log), and when #m1's animation ended a 300 ms
+# transition ran from its last value (0.5 here) back to 1.
+advance 0
+expect text #log "a1 start"
+click #mix
+advance 0
+expect animations #m1 1
+expect animations #m2 1
+expect css #m1 opacity "0"
+advance 150
+expect css #m1 opacity "0.15"
+advance 350
+expect css #m1 opacity "0.5"
+expect text #log "a1 start"
+# The animation ends (no fill): opacity 1 at once, and no transition.
+advance 510
+expect css #m1 opacity "1"
+expect animations #m1 0
+# Removing an animation (Tailwind's bounce, infinite) starts no transition either, and its
+# value goes (Stylo patch 0005; CSS Animations 1 3: an animation does not affect the
+# computed value "after it is removed"). Before 0005 #m2 kept its last transform.
+click #mix
+advance 100
+expect animations #m2 0
+expect css #m2 transform "none"
+expect text #log "a1 start, a1 end"
+expect animating false
+expect law

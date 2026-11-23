@@ -35,3 +35,4 @@
 0035-Evaluate-prefers-reduced-motion-from-the-viewport.patch
 0036-Enable-starting-style.patch
 0037-Fire-transition-and-animation-events-add-get_animati.patch
+0038-Pre-compose-a-translucent-accent-color-over-Canvas.patch

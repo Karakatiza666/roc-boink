@@ -42,9 +42,13 @@
 //!                            document (CSS transitions and animations move), then run the
 //!                            transition and animation events that queued (`transitionend`...)
 //! motion reduce|no-preference   the user's motion preference (`prefers-reduced-motion`)
+//!                            (Blitz's own animations on real time, a smooth scroll: the
+//!                            harness waits for their end after the step that started them;
+//!                            `finish_blitz_animations`, Q8c)
 //! bench wheel SEL DY N       N wheel frames over SEL (events and ops, resolve, a vello_cpu
 //!                            paint each); times to stderr as `[bench]` lines (M5)
-//! until MS expect ...        run the loop until the expectation holds, at most MS
+//! until MS expect ...        run the loop until the expectation holds, at most MS; the
+//!                            animation clock moves with the loop's wall time (Q8c)
 //! screenshot PATH            the document painted with vello_cpu (PNG)
 //! dump rects                 print the rect dump (no check; for writing tests)
 //! expect text SEL "t" | texts SEL "t"... | value SEL "t" | checked SEL true|false
@@ -142,6 +146,9 @@ use std::time::{Duration, Instant};
 
 const MAX_STEPS: usize = 10_000;
 const MAX_SECONDS: u64 = 120;
+/// The longest the harness waits for one of Blitz's animations on real time (a smooth
+/// scroll: 300 ms; `finish_blitz_animations`).
+const BLITZ_ANIM_MS: u64 = 2000;
 
 struct Run {
     /// `exit-heap MAX`: the engine's heap after its deinit, checked at exit (default 0).
@@ -392,6 +399,44 @@ impl Run {
         self.resolve_all();
         crate::anim::advance(ms);
         self.resolve_all();
+        self.settle();
+    }
+
+    /// Blitz's own animations run on real time, not on the animation clock (Q8c): a smooth
+    /// scroll (`scroll-behavior: smooth`, 300 ms) and a touch fling read `SystemTime` in
+    /// blitz-dom's scrolling (the overlay scrollbars' fade reads `Instant`, but the host
+    /// builds Blitz without its `scrollbars` feature). Blitz takes no clock for them. After
+    /// a step that started one (no document animated before the step, one does after it,
+    /// and no CSS transition or animation is pending or running), the harness resolves in
+    /// real time until it ends, at most `BLITZ_ANIM_MS`: the next step sees it ended,
+    /// whatever the machine's speed. One that runs beside a CSS animation is not waited
+    /// for (`expect animating` then sees both).
+    fn finish_blitz_animations(&mut self) {
+        let running = || {
+            let mut any = false;
+            let mut css = false;
+            for k in ui::all().open() {
+                if let Some(v) = ui::win(k) {
+                    any |= v.is_animating();
+                    let root = v.doc.root_node().id;
+                    css |= v.doc.get_animations(root, true).iter().any(|a| {
+                        matches!(a.state, blitz_dom::AnimationPlayState::Pending | blitz_dom::AnimationPlayState::Running)
+                    });
+                }
+            }
+            any && !css
+        };
+        if !running() {
+            return;
+        }
+        let deadline = Instant::now() + Duration::from_millis(BLITZ_ANIM_MS);
+        while running() {
+            if Instant::now() >= deadline {
+                return self.fail(&format!("a Blitz animation on real time (a smooth scroll) did not end in {BLITZ_ANIM_MS} ms"));
+            }
+            std::thread::sleep(Duration::from_millis(8));
+            self.resolve_all();
+        }
         self.settle();
     }
 
@@ -797,13 +842,29 @@ impl Run {
             }
             ("until", _) if w.len() >= 4 && w[2] == "expect" => {
                 let Ok(ms) = w[1].parse::<u64>() else { return self.fail("usage: until MS expect ...") };
-                let until = Instant::now() + Duration::from_millis(ms);
+                let start = Instant::now();
+                let until = start + Duration::from_millis(ms);
                 let e: Vec<String> = w[3..].to_vec();
+                // The animation clock moves with the loop's wall time, as in a window (and
+                // as `wait` moves it), at most MS in all (Q8c): a CSS transition or
+                // animation can be waited for.
+                let mut moved = 0.0;
                 loop {
                     if self.check(&e, t.nth).is_ok() {
                         break;
                     }
-                    if !self.pump(until) {
+                    let more = self.pump(until);
+                    let to = (start.elapsed().as_secs_f64() * 1000.0).min(ms as f64);
+                    if to > moved {
+                        // `advance` without its settle (the step settles once, at its
+                        // end): the transitions move, and their events run.
+                        self.resolve_all();
+                        crate::anim::advance(to - moved);
+                        self.resolve_all();
+                        ui::run_queued_events(&mut self.log);
+                        moved = to;
+                    }
+                    if !more {
                         if let Err(m) = self.check(&e, t.nth) {
                             self.fail(&format!("after {ms} ms: {m}"));
                         }
@@ -1356,7 +1417,11 @@ pub fn run(path: &str, check: bool) -> i32 {
         if t.w[0] != "allocs" {
             r.updates0 = engine::stats().updates;
         }
+        let animating = t.w[0] == "expect" || ui::all().is_animating();
         r.step(&t);
+        if !animating {
+            r.finish_blitz_animations();
+        }
         if let Some(f) = trace.as_mut() {
             view::flush();
             let calls = engine::stats().calls;

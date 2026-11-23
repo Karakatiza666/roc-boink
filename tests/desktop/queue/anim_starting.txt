@@ -16,4 +16,11 @@ click #show
 click #show
 advance 250
 expect css #s1 opacity "0.25"
+# Q8b (Stylo patch 0006): the `::before` of #s3 has its own @starting-style; a transition
+# of its opacity runs (on the pseudo-element, so #s3's own count includes it), and its
+# `transitionrun` reaches #s3's handler, at each show. Before 0006 there was none.
+expect animations #s3 1
+expect text #log "a1 start, s3 run, a1 end, s3 run"
+advance 1000
+expect animations #s3 0
 expect law

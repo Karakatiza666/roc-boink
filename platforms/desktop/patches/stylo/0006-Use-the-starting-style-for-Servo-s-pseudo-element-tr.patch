@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 23:12:12 +0400
+Subject: [PATCH] Use the starting style for Servo's pseudo-element transitions
+
+CSS Transitions 2 (3.3) compares the starting style with the after-change style
+when there is no before-change style, and the owning element of a transition is
+"the element or pseudo-element to which the transition-property property was
+applied". Servo's process_animations_for_pseudo gave pseudo-elements (::before,
+::after) no starting style, so a new ::before with @starting-style rules did not
+transition. maybe_resolve_starting_style now also cascades a pseudo-element's
+style with its @starting-style rules (as a pseudo-element of the element, the
+way process_animations_for_pseudo cascades its animations).
+---
+ matching.rs | 50 +++++++++++++++++++++++++++++++++++++++++---------
+ 1 file changed, 41 insertions(+), 9 deletions(-)
+
+diff --git a/matching.rs b/matching.rs
+index 1740596..9ba172c 100644
+--- a/matching.rs
++++ b/matching.rs
+@@ -22,11 +22,11 @@ use crate::properties::PropertyDeclarationBlock;
+ use crate::properties::longhands::display::computed_value::T as Display;
+ #[cfg(feature = "servo")]
+ use crate::rule_tree::RuleCascadeFlags;
+-use crate::rule_tree::{CascadeLevel, CascadeOrigin, StrongRuleNode};
++use crate::rule_tree::{CascadeLevel, CascadeOrigin, RuleTree, StrongRuleNode};
+ use crate::selector_parser::{PseudoElement, RestyleDamage};
+ use crate::shared_lock::Locked;
+ use crate::style_resolver::StyleResolverForElement;
+-use crate::style_resolver::{PseudoElementResolution, ResolvedElementStyles};
++use crate::style_resolver::{PrimaryStyle, PseudoElementResolution, ResolvedElementStyles};
+ use crate::stylesheets::layer_rule::LayerOrder;
+ use crate::stylist::RuleInclusion;
+ use crate::traversal_flags::TraversalFlags;
+@@ -349,6 +349,7 @@ trait PrivateMatchMethods: TElement {
+         context: &mut StyleContext<Self>,
+         old_values: Option<&Arc<ComputedValues>>,
+         new_primary: &Arc<ComputedValues>,
++        pseudo: Option<(&PseudoElement, &PrimaryStyle)>,
+     ) -> Option<Arc<ComputedValues>> {
+         // For both cases:
+         // If there is no transitions specified we don't have to resolve starting style.
+@@ -372,7 +373,26 @@ trait PrivateMatchMethods: TElement {
+             PseudoElementResolution::IfApplicable,
+         );
+ 
+-        let starting_style = resolver.resolve_starting_style(new_primary)?;
++        let starting_style = match pseudo {
++            None => resolver.resolve_starting_style(new_primary)?,
++            // A pseudo-element (Servo's `process_animations_for_pseudo`): its style with its
++            // @starting-style rules, cascaded as a pseudo-element of the element, as
++            // `resolve_starting_style` does for the element.
++            Some((pseudo, primary)) => {
++                if !RuleTree::has_starting_style(new_primary.rules()) {
++                    return None;
++                }
++                let inputs = CascadeInputs {
++                    rules: Some(new_primary.rules().clone()),
++                    visited_rules: new_primary.visited_rules().cloned(),
++                    flags: new_primary.flags.for_cascade_inputs(),
++                    included_cascade_flags: RuleCascadeFlags::STARTING_STYLE,
++                };
++                resolver.cascade_style_and_visited_for_pseudo_with_default_parents(
++                    inputs, pseudo, primary,
++                )
++            },
++        };
+         if starting_style.style().get_display().is_none() {
+             return None;
+         }
+@@ -394,7 +414,7 @@ trait PrivateMatchMethods: TElement {
+         new_styles: &mut ResolvedElementStyles,
+     ) -> Option<Arc<ComputedValues>> {
+         let starting_values =
+-            self.maybe_resolve_starting_style(context, old_values, new_styles.primary_style());
++            self.maybe_resolve_starting_style(context, old_values, new_styles.primary_style(), None);
+         let before_change_or_starting = starting_values.as_ref().or(old_values);
+         let new_values = new_styles.primary_style_mut();
+ 
+@@ -555,6 +575,7 @@ trait PrivateMatchMethods: TElement {
+             &mut old_styles.primary,
+             new_resolved_styles.primary_style_mut(),
+             /* pseudo_element = */ None,
++            /* primary_for_pseudo = */ None,
+         );
+ 
+         // If we have modified animation or transitions, we recascade style for this node.
+@@ -642,6 +663,7 @@ trait PrivateMatchMethods: TElement {
+             &old_style,
+             &style,
+             Some(pseudo_element.clone()),
++            Some(&new_resolved_styles.primary),
+         );
+ 
+         let declarations = context.shared.animations.get_all_declarations(
+@@ -755,6 +777,7 @@ trait PrivateMatchMethods: TElement {
+         old_values: &Option<Arc<ComputedValues>>,
+         new_values: &Arc<ComputedValues>,
+         pseudo_element: Option<PseudoElement>,
++        primary_for_pseudo: Option<&PrimaryStyle>,
+     ) -> bool {
+         use crate::animation::{AnimationSetKey, AnimationState};
+ 
+@@ -769,11 +792,20 @@ trait PrivateMatchMethods: TElement {
+ 
+         // CSS Transitions 2: without a before-change style (a new element, or one that was
+         // display: none), the starting style (@starting-style) is compared with the
+-        // after-change style instead. Pseudo-elements are not resolved here.
+-        let starting_values = if pseudo_element.is_none() {
+-            self.maybe_resolve_starting_style(context, old_values.as_ref(), new_values)
+-        } else {
+-            None
++        // after-change style instead. The owning element of a transition is "the element
++        // or pseudo-element to which the transition-property property was applied", so a
++        // pseudo-element gets its own starting style.
++        let starting_values = match (&pseudo_element, primary_for_pseudo) {
++            (None, _) => {
++                self.maybe_resolve_starting_style(context, old_values.as_ref(), new_values, None)
++            },
++            (Some(pseudo), Some(primary)) => self.maybe_resolve_starting_style(
++                context,
++                old_values.as_ref(),
++                new_values,
++                Some((pseudo, primary)),
++            ),
++            (Some(_), None) => None,
+         };
+         let before_change_or_starting = starting_values.as_ref().or(old_values.as_ref());
+ 

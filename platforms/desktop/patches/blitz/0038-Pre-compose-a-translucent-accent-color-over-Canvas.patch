@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 23:20:05 +0400
+Subject: [PATCH] Pre-compose a translucent accent-color over Canvas
+
+CSS UI 4 7.1: "If the color supplied is partially or fully transparent,
+the user agent must first pre-compose it over the Canvas system color and
+use the resulting (now opaque) color as the accent color." Checkboxes and
+radio buttons painted a translucent accent as is: over the input's own
+background or the page, over a light background where the used color
+scheme is dark, and the tick and the radio gap took their color from the
+accent without its alpha.
+
+The accent-color now is composited over the element's Canvas color (the
+values of Stylo's Device::system_color, light rgb(255, 255, 255) and dark
+rgb(30, 30, 30), for the used color scheme as Stylo's
+is_dark_color_scheme decides it: color-scheme, else the document's
+preference; both are private to Stylo). auto keeps Blitz's choice, the
+element's color.
+---
+ .../blitz-paint/src/render/form_controls.rs   | 42 +++++++++++++-
+ tests/blitz-tests/tests/accent_color.rs       | 57 ++++++++++++++++++-
+ 2 files changed, 95 insertions(+), 4 deletions(-)
+
+diff --git a/packages/blitz-paint/src/render/form_controls.rs b/packages/blitz-paint/src/render/form_controls.rs
+index 536b351f..96a004b5 100644
+--- a/packages/blitz-paint/src/render/form_controls.rs
++++ b/packages/blitz-paint/src/render/form_controls.rs
+@@ -6,6 +6,7 @@ use blitz_dom::local_name;
+ use kurbo::{Affine, BezPath, Cap, Circle, Join, Point, RoundedRect, Stroke, Vec2};
+ use peniko::Fill;
+ use style::values::computed::ColorOrAuto;
++use style::values::specified::color::ColorSchemeFlags;
+ 
+ impl ElementCx<'_, '_> {
+     pub(super) fn draw_input(&self, scene: &mut impl PaintScene) {
+@@ -26,10 +27,15 @@ impl ElementCx<'_, '_> {
+         } else {
+             let color = self.style.clone_color();
+             match &self.style.get_inherited_ui().accent_color {
+-                ColorOrAuto::Auto => color,
+-                ColorOrAuto::Color(accent) => accent.resolve_to_absolute(&color),
++                ColorOrAuto::Auto => color.as_srgb_color(),
++                // CSS UI 4 7.1: "If the color supplied is partially or fully transparent,
++                // the user agent must first pre-compose it over the Canvas system color
++                // and use the resulting (now opaque) color as the accent color."
++                ColorOrAuto::Color(accent) => over_canvas(
++                    accent.resolve_to_absolute(&color).as_srgb_color(),
++                    self.canvas_color(),
++                ),
+             }
+-            .as_srgb_color()
+         };
+         // What is drawn over the accent (the tick, the radio button's gap) keeps its
+         // contrast with it (CSS UI 4 7.1: "The UA must maintain contrast for legibility of
+@@ -56,6 +62,36 @@ impl ElementCx<'_, '_> {
+     }
+ }
+ 
++impl ElementCx<'_, '_> {
++    /// The Canvas system color for this element (CSS Color 4 6.2): Stylo's values for its
++    /// used color scheme, as Stylo's `Device::system_color` and `is_dark_color_scheme`
++    /// compute it (both private to Stylo): dark when `color-scheme` allows dark only, light
++    /// when it allows light only, else the document's preferred scheme.
++    fn canvas_color(&self) -> Color {
++        let flags = self.style.get_inherited_ui().color_scheme.bits;
++        let dark_ok = flags.contains(ColorSchemeFlags::DARK);
++        let light_ok = flags.contains(ColorSchemeFlags::LIGHT);
++        let dark = if dark_ok != light_ok {
++            dark_ok
++        } else {
++            self.context.dom.viewport().color_scheme == blitz_traits::shell::ColorScheme::Dark
++        };
++        if dark { Color::from_rgb8(30, 30, 30) } else { Color::WHITE }
++    }
++}
++
++/// `color` composited over the opaque `canvas` (source-over): an opaque color.
++fn over_canvas(color: Color, canvas: Color) -> Color {
++    let [r, g, b, a] = color.components;
++    if a >= 1.0 {
++        return color;
++    }
++    let a = a.max(0.0);
++    let [cr, cg, cb, _] = canvas.components;
++    let mix = |c: f32, k: f32| c * a + k * (1.0 - a);
++    Color::new([mix(r, cr), mix(g, cg), mix(b, cb), 1.0])
++}
++
+ /// The relative luminance of an sRGB color (WCAG 2: the linearised channels weighted
+ /// 0.2126, 0.7152, 0.0722); alpha is ignored.
+ fn relative_luminance(color: Color) -> f32 {
+diff --git a/tests/blitz-tests/tests/accent_color.rs b/tests/blitz-tests/tests/accent_color.rs
+index e872ff21..9fa1aa89 100644
+--- a/tests/blitz-tests/tests/accent_color.rs
++++ b/tests/blitz-tests/tests/accent_color.rs
+@@ -17,8 +17,13 @@ const BLUE: [u8; 3] = [0, 0, 255];
+ /// The pixel at (x, y) of a page with a checked 20x20 `input` of type `kind` at
+ /// (50, 50), styled by `style`, inside a div styled by `outer`, at 200x200.
+ fn pixel(kind: &str, outer: &str, style: &str, x: usize, y: usize) -> [u8; 3] {
++    pixel_on("#ffffff", kind, outer, style, x, y)
++}
++
++/// `pixel` on a page whose background is `page`.
++fn pixel_on(page: &str, kind: &str, outer: &str, style: &str, x: usize, y: usize) -> [u8; 3] {
+     let html = format!(
+-        r#"<html style="background:#ffffff"><body style="margin:0; color:#000000">
++        r#"<html style="background:{page}"><body style="margin:0; color:#000000">
+     <div style="{outer}"><input type="{kind}" checked style="position:absolute; left:50px; top:50px; width:20px; height:20px; margin:0; {style}"></div>
+ </body></html>"#
+     );
+@@ -132,3 +137,53 @@ fn disabled_keeps_its_white_tick() {
+     let px = pixel("checkbox\" disabled=\"", "", "accent-color: #ffeb3b", 67, 60);
+     assert!(is_white(px), "{px:?}");
+ }
++
++// CSS UI 4 7.1: "If the color supplied is partially or fully transparent, the user agent
++// must first pre-compose it over the Canvas system color and use the resulting (now
++// opaque) color as the accent color." Before, Blitz painted the translucent accent as is:
++// over the input's own background, or the page where that is transparent (here a blue
++// page: red at 50% gave purple), and over the dark scheme's Canvas it was too light; the
++// tick's color was chosen from the accent without its alpha.
++
++fn near(px: [u8; 3], want: [u8; 3]) -> bool {
++    px.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 2)
++}
++
++const SEE_THROUGH: &str = "background: transparent; ";
++
++#[test]
++fn translucent_accent_is_composed_over_canvas() {
++    let half_red = format!("{SEE_THROUGH}accent-color: rgb(255 0 0 / 0.5)");
++    let px = pixel_on("#0000ff", "checkbox", "", &half_red, 53, 53);
++    assert!(near(px, [255, 128, 128]), "{px:?}");
++    // The radio button's ring.
++    let px = pixel_on("#0000ff", "radio", "", &half_red, 60, 53);
++    assert!(near(px, [255, 128, 128]), "{px:?}");
++}
++
++#[test]
++fn transparent_accent_is_canvas() {
++    let style = format!("{SEE_THROUGH}accent-color: transparent");
++    let px = pixel_on("#0000ff", "checkbox", "", &style, 53, 53);
++    assert!(near(px, [255, 255, 255]), "{px:?}");
++}
++
++#[test]
++fn translucent_accent_uses_the_dark_canvas() {
++    // `color-scheme: dark`: Stylo's dark Canvas, rgb(30, 30, 30).
++    let style = "color-scheme: dark; accent-color: rgb(255 0 0 / 0.5)";
++    let px = pixel_on("#0000ff", "checkbox", "", style, 53, 53);
++    assert!(near(px, [143, 15, 15]), "{px:?}");
++}
++
++#[test]
++fn tick_is_chosen_for_the_composed_accent() {
++    // Black at 10% over white Canvas is a light gray: the tick turns dark (Q4a's rule).
++    assert!(is_dark(tick("accent-color: rgb(0 0 0 / 0.1)")));
++}
++
++#[test]
++fn opaque_accent_is_unchanged() {
++    let style = format!("{SEE_THROUGH}accent-color: #ff0000");
++    assert_eq!(pixel_on("#0000ff", "checkbox", "", &style, 53, 53), RED);
++}

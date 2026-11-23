@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 23:06:24 +0400
+Subject: [PATCH] Start no transition from CSS Animations' values in Servo
+
+CSS Transitions 1 3: the before-change style has the styles of declarative
+animations updated to the current time, and the after-change style uses the
+animation-* properties of the before-change style, so transitions do not start
+when a computed value changes as a result of declarative animation. Servo's path
+updated CSS Animations before transitions (a new animation's first value went
+into the before-change style only) and kept the last value of an animation that
+ended without a forwards fill in the before-change style.
+---
+ matching.rs        | 87 ++++++++++++++++++++++++++++++++++++++++++----
+ servo/animation.rs | 24 +++++++++++++
+ 2 files changed, 104 insertions(+), 7 deletions(-)
+
+diff --git a/matching.rs b/matching.rs
+index fb7ab3b..1740596 100644
+--- a/matching.rs
++++ b/matching.rs
+@@ -696,6 +696,58 @@ trait PrivateMatchMethods: TElement {
+             .set(&pseudo_element, new_style.0);
+     }
+ 
++    /// `old_values` with the properties of `animation_set`'s CSS Animations that have no
++    /// animated value at the current time taken from `old_values` cascaded without
++    /// animation rules (None: no such property, or no animation rule in `old_values`).
++    #[cfg(feature = "servo")]
++    fn without_stale_animation_values(
++        &self,
++        context: &mut StyleContext<Self>,
++        old_values: &Arc<ComputedValues>,
++        animation_set: &crate::animation::ElementAnimationSet,
++    ) -> Option<Arc<ComputedValues>> {
++        use crate::properties::animated_properties::AnimationValue;
++
++        let properties = animation_set.properties_without_animated_value_at(
++            context.shared.current_time_for_animations,
++            old_values.writing_mode,
++        );
++        if properties.is_empty() {
++            return None;
++        }
++        let rules = old_values.rules();
++        let without_animation_rules = context
++            .shared
++            .stylist
++            .rule_tree()
++            .remove_animation_rules(rules);
++        if without_animation_rules == *rules {
++            return None;
++        }
++        let inputs = CascadeInputs {
++            rules: Some(without_animation_rules),
++            visited_rules: old_values.visited_rules().cloned(),
++            flags: old_values.flags.for_cascade_inputs(),
++            included_cascade_flags: RuleCascadeFlags::empty(),
++        };
++        let base = StyleResolverForElement::new(
++            *self,
++            context,
++            RuleInclusion::All,
++            PseudoElementResolution::IfApplicable,
++        )
++        .cascade_style_and_visited_with_default_parents(inputs)
++        .0;
++        let mut before_change = Arc::clone(old_values);
++        let style = Arc::make_mut(&mut before_change);
++        for id in &properties {
++            if let Some(value) = AnimationValue::from_computed_values(id.as_borrowed(), &base) {
++                value.set_in_style_for_servo(style, context.shared);
++            }
++        }
++        Some(before_change)
++    }
++
+     #[cfg(feature = "servo")]
+     fn process_animations_for_style(
+         &self,
+@@ -746,6 +798,34 @@ trait PrivateMatchMethods: TElement {
+             .remove(&key)
+             .unwrap_or_default();
+ 
++        // CSS Transitions 1 3: the before-change style has the styles of declarative
++        // animations "updated to the current time", and the after-change style uses "the
++        // computed values of the animation-* properties from the before-change style", so
++        // "transitions do not start when the computed value of a property changes as a
++        // result of declarative animation". Transitions are therefore updated with the CSS
++        // Animations as they were before this style change: the after-change style was
++        // cascaded with them, and the before-change style gets them in
++        // `update_transitions_for_new_style`. An animation that no longer gives a value
++        // (it ended without a forwards fill) left its last value in the old style; the
++        // before-change style takes those properties' values without animations. Gecko
++        // gets the same from its animation-only restyles, which start no transitions, and
++        // from updating CSS Animations after the traversal.
++        let mut before_change_without_animations = None;
++        if might_need_transitions_update && starting_values.is_none() && key.pseudo_element.is_none() {
++            if let Some(old) = old_values.as_ref() {
++                before_change_without_animations =
++                    self.without_stale_animation_values(context, old, &animation_set);
++            }
++        }
++        animation_set.update_transitions_for_new_style(
++            might_need_transitions_update,
++            &shared_context,
++            before_change_without_animations
++                .as_ref()
++                .or(before_change_or_starting),
++            after_change_style.as_ref().unwrap_or(new_values),
++        );
++
+         // Starting animations is expensive, because we have to recalculate the style
+         // for all the keyframes. We only want to do this if we think that there's a
+         // chance that the animations really changed.
+@@ -765,13 +845,6 @@ trait PrivateMatchMethods: TElement {
+             );
+         }
+ 
+-        animation_set.update_transitions_for_new_style(
+-            might_need_transitions_update,
+-            &shared_context,
+-            before_change_or_starting,
+-            after_change_style.as_ref().unwrap_or(new_values),
+-        );
+-
+         // This should change the computed values in the style, so we don't need
+         // to mark this set as dirty.
+         animation_set
+diff --git a/servo/animation.rs b/servo/animation.rs
+index a5bf56c..c62ceb3 100644
+--- a/servo/animation.rs
++++ b/servo/animation.rs
+@@ -1269,6 +1269,30 @@ impl ElementAnimationSet {
+                 .count()
+     }
+ 
++    /// The properties that this set's CSS Animations animate (physical for `writing_mode`)
++    /// and to which none of them gives a value at `now`: an animation that ended without a
++    /// forwards fill, or was canceled. A style computed before `now` may still hold their
++    /// animated values.
++    pub fn properties_without_animated_value_at(
++        &self,
++        now: f64,
++        writing_mode: crate::logical_geometry::WritingMode,
++    ) -> Vec<crate::properties::OwnedPropertyDeclarationId> {
++        let active = self
++            .get_value_map_for_active_animations(now)
++            .unwrap_or_default();
++        let mut properties = Vec::new();
++        for animation in &self.animations {
++            for id in animation.properties_changed.iter() {
++                let id = id.to_physical(writing_mode).to_owned();
++                if !active.contains_key(&id) && !properties.contains(&id) {
++                    properties.push(id);
++                }
++            }
++        }
++        properties
++    }
++
+     /// If this `ElementAnimationSet` has any any active animations.
+     pub fn has_active_animation(&self) -> bool {
+         self.animations

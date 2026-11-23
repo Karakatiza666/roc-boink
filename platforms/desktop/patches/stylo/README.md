@@ -21,7 +21,10 @@ through Stylo updates. Each patch is one self-contained commit (`git format-patc
 crate (8 passed), Blitz's tests with the crate patched in (`../blitz/README.md`, 0033), and the
 host's suites. 0002 and 0003 (desktop work queue Q8, 2026-11-23): `cargo test --lib` of the
 crate with `stylo_atoms` patched in (8 passed, no new warnings), Blitz's tests (470 passed, the
-same 2 failed; `../blitz/README.md`, 0035–0037) and the host's suites.
+same 2 failed; `../blitz/README.md`, 0035–0037) and the host's suites. 0004–0006 (desktop
+work queue Q8a and Q8b, 2026-11-23): `cargo test --lib` of the crate (8 passed, no new
+warnings), Blitz's tests with the crate patched in (`../blitz/README.md`, 0038) and the host's
+suites.
 
 ## 0001 Enable accent-color for Servo
 
@@ -104,12 +107,122 @@ same 2 failed; `../blitz/README.md`, 0035–0037) and the host's suites.
   `starting:opacity-0`: 0, 0.5 at 500 ms, 1; and again after a re-show). **Measured**
   (2026-11-23): without 0003 in `series` every value is 1. blitz-tests `starting_style`
   (Blitz 0036).
-- **Limits:** pseudo-elements get no starting style (Servo's per-pseudo path is not given
-  one; Gecko resolves it for the element only too).
+- **Limits:** pseudo-elements get their starting style from 0006.
 - **Rebase risk:** medium (`process_animations_for_style` is a busy function).
 - **Drop when:** upstream uses the starting style in the Servo path.
 - **Look for:** a call of `maybe_resolve_starting_style` in Servo's
   `process_animations_for_style`.
+
+## 0004 Start no transition from CSS Animations' values in Servo
+
+- **File:** `0004-Start-no-transition-from-CSS-Animations-values-in-Se.patch` (+104 −7, 2
+  files).
+- **Milestone:** desktop work queue Q8a.
+- **What / why:** [CSS Transitions 1](https://drafts.csswg.org/css-transitions-1/#starting)
+  §3: "define the before-change style as the computed values of all properties on the
+  element as of the previous style change event, except with any styles derived from
+  declarative animations such as CSS Transitions, CSS Animations ([CSS3-ANIMATIONS]), and SMIL
+  Animations ([SMIL-ANIMATION], [SVG11]) updated to the current time. Likewise, define the
+  after-change style as the computed values of all properties on the element based on the
+  information known at the start of that style change event, but using the computed values
+  of the animation-* properties from the before-change style, excluding any styles from CSS
+  Transitions in the computation, and inheriting from the after-change style of the parent.
+  Note that this means the after-change style does not differ from the before-change style
+  due to newly created or canceled CSS Animations." And: "Note that above rules mean that
+  transitions do not start when the computed value of a property changes as a result of
+  declarative animation (as opposed to scripted animation)." Servo's
+  `process_animations_for_style` broke this twice (a bug):
+  - it updated the CSS Animations (`update_animations_for_new_style`) before the
+    transitions, so a new animation's first value went into the before-change style
+    (`apply_active_animations`) but not into the after-change style (cascaded before the
+    animation existed): `transition: opacity` plus a new opacity animation started a
+    transition (a `transitionrun`, canceled at the next resolve); `transform` and Tailwind's
+    `animate-bounce` the same;
+  - an animation that ended without a forwards fill gives no value at the current time, so
+    `apply_active_animations` left its last value (from the previous resolve) in the
+    before-change style, and a transition ran from it to the base value (in the harness,
+    from 0.5 to 1 over the 300 ms transition, after a 1 s fade).
+
+  Gecko does neither: its animation-only restyles start no transitions (`process_animations`
+  returns early `for_animation_only`), and it creates CSS Animations in a sequential task after
+  the traversal, so its transitions see the animations as they were. The patch updates the
+  transitions first (the after-change style was cascaded with those animations), and gives the
+  before-change style, for the properties of the element's CSS Animations that have no value
+  at the current time (`ElementAnimationSet::properties_without_animated_value_at`, new),
+  their values from the old style cascaded without animation rules
+  (`without_stale_animation_values`, new; one extra cascade, only in the style change where
+  an animation stops giving a value).
+- **Without it:** `queue/anim_mix` fails (measured below).
+- **Touches:** `matching.rs` (`process_animations_for_style`, new
+  `without_stale_animation_values`), `servo/animation.rs` (new
+  `properties_without_animated_value_at`).
+- **Covered by:** `tests/desktop/queue/anim_mix.txt` (`#m1`: `transition: opacity 300ms` and
+  a 1 s fade added by a class; `#m2`: Tailwind's `transition` and `animate-bounce`; a
+  `transitionrun` handler on their parent). **Measured** (2026-11-23): with 0004 reversed in
+  the patched source, `anim_mix` fails on 5 lines: two `transitionrun` ("mix run") when the
+  animations start, `#m1` at 0.5 (not 1) 10 ms after its fade ended, with a running
+  `transition opacity`, a third `transitionrun` then, and `expect animating` still true.
+- **Limits:** the stale-value part is for elements, not pseudo-elements (their part of the
+  path has no primary style to cascade with; the ordering part covers them). The old style
+  is cascaded with the current parent, so an inherited animated property whose animation
+  ended and whose parent changed in the same style change takes the new inherited value.
+- **Rebase risk:** medium (`process_animations_for_style`, also edited by 0003 and 0006).
+- **Drop when:** upstream's Servo path updates transitions before animations and keeps no
+  stale animated value in the before-change style.
+- **Look for:** `properties_without_animated_value_at` or an equivalent in
+  `servo/animation.rs`.
+
+## 0005 Cascade again without a CSS animation that was canceled in Servo
+
+- **File:** `0005-Cascade-again-without-a-CSS-animation-that-was-cance.patch` (+6, 1 file).
+- **Milestone:** desktop work queue Q8a (found by its test).
+- **What / why:** [CSS Animations 1](https://drafts.csswg.org/css-animations-1/#animations)
+  §3: "An animation does not affect the computed value before the application of the
+  animation (that is, when the animation-name property is set on an element) or after it is
+  removed." When `animation-name` stopped naming a running animation,
+  `update_animations_for_new_style` marked it canceled but not the set dirty, so
+  `process_animations` did not cascade the style again; the style had been cascaded with
+  the animation's value at the current time, and kept it. Once the set was empty Blitz
+  stopped restyling the element, so the value stayed (a bug). The patch marks the set dirty
+  when an animation becomes canceled.
+- **Without it:** removing Tailwind's `animate-bounce` left the element at its last bounce
+  offset (`translateY(-5px)` here) until something else restyled it.
+- **Touches:** `servo/animation.rs` (`update_animations_for_new_style`).
+- **Covered by:** `tests/desktop/queue/anim_mix.txt` (`#m2` after its class is removed:
+  `transform: none`). **Measured** (2026-11-23): with 0005 reversed, `anim_mix` fails on one line: `#m2`'s
+  transform stays `matrix(1, 0, 0, 1, 0, -4.998977)`.
+- **Rebase risk:** low.
+- **Drop when:** upstream recascades after canceling an animation.
+- **Look for:** `self.dirty = true` in the cancel loop of `update_animations_for_new_style`.
+
+## 0006 Use the starting style for Servo's pseudo-element transitions
+
+- **File:** `0006-Use-the-starting-style-for-Servo-s-pseudo-element-tr.patch` (+41 −9, 1 file).
+- **Milestone:** desktop work queue Q8b.
+- **What / why:** [CSS Transitions 2](https://drafts.csswg.org/css-transitions-2/#defining-before-change-style)
+  §3.3 (as for 0003): "If an element does not have a before-change style for a given style
+  change event, the starting style is used instead of the before-change style to compare
+  with the after-change style to start transitions", and §3: "The owning element of a
+  transition refers to the element or pseudo-element to which the transition-property
+  property was applied that generated the animation." 0003 resolved the starting style for
+  the element only: Servo's `process_animations_for_pseudo` passed pseudo-elements
+  (`::before`, `::after`) none, so a new `::before` with a `@starting-style` rule showed its
+  final value at once (a missing feature; Gecko styles pseudo-elements as elements and
+  resolves theirs). `maybe_resolve_starting_style` takes the pseudo-element and the
+  element's primary style and cascades the pseudo-element's rules with its
+  `@starting-style` rules included (`RuleCascadeFlags::STARTING_STYLE`) as a pseudo-element of
+  the element (`cascade_style_and_visited_for_pseudo_with_default_parents`, the way
+  `process_animations_for_pseudo` cascades its animations).
+- **Without it:** no transition on a new pseudo-element (measured below).
+- **Touches:** `matching.rs` (`maybe_resolve_starting_style`, `process_animations`,
+  `process_animations_for_pseudo`, `process_animations_for_style`).
+- **Covered by:** `tests/desktop/queue/anim_starting.txt` (`#s3::before`: `opacity` from 0
+  with a 1 s transition; `expect animations #s3 1`, its `transitionrun` at each show).
+  **Measured** (2026-11-23): with 0006 reversed, `anim_starting` fails on its two new lines:
+  `#s3` has no animation and its log no `s3 run`.
+- **Rebase risk:** medium (the same functions as 0003 and 0004).
+- **Drop when:** upstream resolves the starting style of pseudo-elements in the Servo path.
+- **Look for:** a `PseudoElement` argument of `maybe_resolve_starting_style`.
 
 ## Updating the pin
 

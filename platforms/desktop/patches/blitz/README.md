@@ -64,6 +64,12 @@ test -p blitz-dom --no-default-features --features svg,woff,accessibility` 131 p
 same 1 failed; `cargo test -p blitz-paint` 12 passed; `cargo check` of `blitz-dom` (with
 `writing-mode,resolve-stats`), `blitz-paint`, `blitz-shell`, `dioxus-native-dom`,
 `blitz-vibey-script` with no warnings.
+0038 (desktop work queue Q4b, `docs/gpu/blitz-design.md` 12), with the Stylo series to 0006 and
+`stylo_atoms` patched in: `cargo test -p blitz-tests --test all` 475 passed and the same 2
+failed (`inline_svg_restyle`), with the 5 new tests of `accent_color` (4 fail without 0038);
+`cargo test -p blitz-dom --no-default-features --features svg,woff,accessibility` 131 passed
+and the same 1 failed; `cargo test -p blitz-paint` 12 passed; `cargo check` of the same crates
+with no code warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
@@ -95,7 +101,7 @@ drop or rebase them together. 0034 edits 0033's lines in `draw_input` and adds t
 `accent_color.rs`. 0035 and 0036 depend on the Stylo series (0035 sets the `MediaData` field
 of Stylo 0002 and does not compile without it; 0036's pref only has an effect with Stylo
 0003). 0035, 0036 and 0037 each add a line to `tests/blitz-tests/tests/all.rs`, so they stack
-there.
+there. 0038 edits 0034's lines in `draw_input` and adds tests to 0033's `accent_color.rs`.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -136,6 +142,7 @@ there.
 | 0035 | `prefers-reduced-motion` from the viewport | Q8 | `queue/anim_motion` (measured); blitz-tests `reduced_motion`; host build | low |
 | 0036 | `@starting-style` enabled | Q8 | `queue/anim_starting` (measured); blitz-tests `starting_style` | low |
 | 0037 | transition and animation events; `get_animations` | Q8 | `queue/anim_events` (measured); blitz-tests `animation_events`; host build | medium |
+| 0038 | a translucent accent pre-composed over Canvas | Q4b | `queue/accent` (measured: its pixel golden); blitz-tests `accent_color` | low |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
@@ -1217,9 +1224,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Drop when:** upstream keeps the tick legible on its own.
 - **Look for:** `on_accent_color` in `form_controls.rs`.
 - **Limits:** the unchecked checkbox's border is the accent too (Blitz's choice of accented
-  parts), so a light accent also gives a faint unchecked border; a translucent accent is used
-  as is, while CSS UI 4 says the UA "must first pre-compose it over the Canvas system color"
-  (follow-ups in `docs/gpu/blitz-design.md` 12, "Q4a and Q6a").
+  parts), so a light accent also gives a faint unchecked border (a follow-up in
+  `docs/gpu/blitz-design.md` 12, "Q4a and Q6a"). A translucent accent: 0038.
 
 ### 0035 Evaluate prefers-reduced-motion from the viewport
 
@@ -1331,6 +1337,43 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Rebase risk:** medium (`resolve_stylist`'s animation loop).
 - **Drop when:** upstream fires these events.
 - **Look for:** `TransitionEnd` in `DomEventData`.
+
+### 0038 Pre-compose a translucent accent-color over Canvas
+
+- **File:** `0038-Pre-compose-a-translucent-accent-color-over-Canvas.patch` (+95 −4, 2 files;
+  the code +38 −3).
+- **Milestone:** desktop work queue Q4b.
+- **What / why:** [CSS UI 4](https://drafts.csswg.org/css-ui-4/#widget-accent) §7.1: "If the
+  color supplied is partially or fully transparent, the user agent must first pre-compose it
+  over the Canvas system color and use the resulting (now opaque) color as the accent color."
+  Blitz painted a translucent `accent-color` as is (a bug against a "must"): over the input's
+  own background, or the page where that is transparent; over a white background where the
+  used scheme is dark; and 0034 chose the tick's colour from the accent without its alpha
+  (black at 10% kept a white tick on a near-white box). `draw_input` now composites the
+  specified accent over the element's Canvas color (`over_canvas`, source-over, giving an
+  opaque color) before anything uses it. Canvas is Stylo's: `Device::system_color` gives
+  `rgb(255, 255, 255)` light and `rgb(30, 30, 30)` dark, for the scheme
+  `is_dark_color_scheme` picks (dark when `color-scheme` allows dark only, light when light
+  only, else the document's preference). Both are private to Stylo, so `canvas_color` (new)
+  computes the same from the element's `color-scheme` and the viewport's scheme. `auto`
+  keeps Blitz's choice (the element's `color`, which the sentence about "the color
+  supplied" does not cover), and a disabled control its gray.
+- **Without it:** a translucent accent lets the background through and is lighter than
+  specified on a dark scheme; a light result can keep a white tick.
+- **Touches:** `blitz-paint/src/render/form_controls.rs` (`draw_input`, new `canvas_color`,
+  `over_canvas`). `tests/blitz-tests/tests/accent_color.rs`.
+- **Covered by:** `tests/desktop/queue/accent.txt` (row `half`: red at 50% on a blue row with
+  transparent input backgrounds: an opaque pink accent and black tick and gap; `expect css`
+  of its `accent-color`). **Measured** (2026-11-23): with 0038 reversed in the patched source, 928 of the golden's
+  62,640 pixels differ (it allows 1 per mille, 62), all in row `half`; the rows above are
+  unchanged by it. blitz-tests `accent_color`
+  (5 more: 4 fail without 0038 (a blue page through the checkbox and the radio ring, a
+  transparent accent, the dark Canvas, the tick of black at 10%); 1 guards an opaque accent).
+- **Rebase risk:** low.
+- **Drop when:** upstream pre-composes the accent.
+- **Look for:** `over_canvas` (or a Canvas composite) in `form_controls.rs`.
+- **Limits:** the dark Canvas value follows Stylo's table by hand; when Stylo's values
+  change, `canvas_color` must follow (or use a public Stylo API if one appears).
 
 ## Not patched
 
