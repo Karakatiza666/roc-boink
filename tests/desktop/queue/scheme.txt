@@ -1,0 +1,18 @@
+# Desktop work queue Q6a (docs/gpu/blitz-design.md 12): examples/desktop/todos.roc follows
+# the system colour scheme (Media Queries 5 `prefers-color-scheme`; in a window the XDG
+# desktop portal's `color-scheme`, platforms/desktop/host/src/portal.rs, tested for real in
+# tests/desktop/theme). Here the harness sets the scheme (`scheme`, as the window loop does
+# for the portal's answer): dark without the Theme button, light again, and the button
+# still forces dark under a light system. The field is Tailwind's `dark:bg-slate-800`,
+# whose `dark` variant now also matches the dark scheme (examples/desktop/todos.css).
+expect css div.h-screen background-color "rgb(255, 255, 255)"
+scheme dark
+expect css div.h-screen background-color "rgb(24, 24, 28)"
+expect css div.h-screen color "rgb(230, 230, 230)"
+expect css #new background-color "oklch(0.279 0.041 260.031)"
+expect pixels goldens/todos-system-dark.png
+scheme light
+expect css div.h-screen background-color "rgb(255, 255, 255)"
+click #theme
+expect css div.h-screen background-color "rgb(24, 24, 28)"
+expect law

@@ -22,7 +22,8 @@
 //!
 //! ```text
 //! app [ARGS...]                  the app in a window (--shp-size WxH, --shp-check,
-//!                                --shp-exit-after MS, --shp-screenshot PATH)
+//!                                --shp-exit-after MS, --shp-screenshot PATH,
+//!                                --shp-screenshot-end PATH)
 //! app --shp-ui FILE [--shp-check]      a harness script on Blitz, no window (uiscript;
 //!                                      SHP_BLESS=1 writes its goldens)
 //! app --script FILE [--shp-check]      a task script of the DVUI suites (script)
@@ -59,6 +60,9 @@ pub mod headless;
 pub mod hosted;
 pub mod hostio;
 pub mod opdom;
+/// The desktop's colour scheme from the XDG desktop portal (desktop work queue Q6a).
+#[cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+pub mod portal;
 /// The resolve benchmark and its regression tests (performance pass D1, D2).
 #[cfg(test)]
 pub mod perf;
@@ -141,6 +145,7 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
             }
             "--shp-exit-after" => opts.exit_after = it.next().and_then(|v| v.parse().ok()),
             "--shp-screenshot" => opts.screenshot = it.next(),
+            "--shp-screenshot-end" => opts.screenshot_end = it.next(),
             _ => flags.push(a),
         }
     }

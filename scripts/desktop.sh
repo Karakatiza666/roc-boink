@@ -82,7 +82,9 @@
 #                                       3 s (CPU and frames reported) and closes itself; a
 #                                       screenshot of the window's document. Not part of `test`
 #                                       (it needs a display: CI step desktop-window); nothing is
-#                                       injected
+#                                       injected. Without APP, then the theme check (Q6a,
+#                                       tests/desktop/theme): todos against a fake desktop portal's
+#                                       colour scheme in a private D-Bus session
 #   scripts/desktop.sh windows          the multi-window check on this display (M6): the windows
 #                                       test app with three OS windows (main, preferences,
 #                                       bare) opens, paints, idles 1.5 s and closes itself;
@@ -248,6 +250,7 @@ UI=(
 	"queue/effects tests/desktop/queue/effects.roc"
 	"queue/body tests/desktop/queue/body.roc"
 	"queue/accent tests/desktop/queue/accent.roc"
+	"queue/scheme examples/desktop/todos.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
@@ -1500,6 +1503,21 @@ window_check() {
 	echo "desktop: window $src ok (idle: $cpu ms CPU, $frames frames in 3 s)"
 }
 
+# Desktop work queue Q6a: the system colour scheme from a fake XDG desktop portal in a
+# private D-Bus session (tests/desktop/theme/run.sh): the todos window is dark, light or
+# follows a change as the portal says. A skip (77: no AT-SPI launcher for the private
+# session, no python3-gi) is reported, not failed.
+theme_check() {
+	local exe code=0
+	exe=$(build_app examples/desktop/todos.roc) || return 1
+	sh tests/desktop/theme/run.sh "$exe" || code=$?
+	case $code in
+	0) echo "desktop: theme ok (the portal's color-scheme: dark, light, no preference, version 1, SettingChanged, no portal)" ;;
+	77) echo "desktop: theme skipped (no private session or python3-gi)" ;;
+	*) echo "desktop: FAIL theme (exit $code)"; return 1 ;;
+	esac
+}
+
 bless() {
 	host
 	for entry in "${APPS[@]}"; do
@@ -1535,7 +1553,7 @@ allocs) host > /dev/null; allocs ;;
 ops) ops_flavor && echo "$ROOT/$PF/ops.roc" ;;
 flavors) for f in ops keep ops_keep; do flavor $f && echo "$ROOT/$PF/$f.roc" || exit 1; done ;;
 dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then bash tests/desktop/dev/run.sh --selftest --window && keep_window; else dev_test; fi ;;
-window) shift; host > /dev/null; window_check "$@" ;;
+window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || theme_check; } ;;
 windows) host > /dev/null; windows_check ;;
 a11y) host > /dev/null; a11y ;;
 cross) shift; cross "$@" ;;

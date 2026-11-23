@@ -1,0 +1,178 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 08:33:54 +0400
+Subject: [PATCH] Keep the checkbox tick and the radio gap legible on a light
+ accent
+
+CSS UI 4 7.1: "The UA must maintain contrast for legibility of the
+control, and in order to do so may adjust the luminance or brightness of
+the color or make color substitutions in other parts of the control
+(e.g. switching an overlaid glyph from using color to using
+background-color)." The tick of a checked checkbox and the gap between
+a checked radio button's ring and its dot were always white, so they
+vanished on a light accent-color (white on #ffeb3b: contrast 1.2).
+
+They are now white unless white's WCAG contrast ratio with the accent is
+under 3 (the minimum for graphical objects) and black's is higher: the
+rule Chromium uses for the same parts (ThemePainterDefault's
+CalculateColorSchemeForAccentColor, kMinimumVisibleContrastRatio).
+A disabled control keeps its gray and white, as in Chromium.
+
+Tests: blitz-tests accent_color (4 more).
+---
+ .../blitz-paint/src/render/form_controls.rs   | 41 ++++++++++++++--
+ tests/blitz-tests/tests/accent_color.rs       | 49 +++++++++++++++++++
+ 2 files changed, 86 insertions(+), 4 deletions(-)
+
+diff --git a/packages/blitz-paint/src/render/form_controls.rs b/packages/blitz-paint/src/render/form_controls.rs
+index 27f90370..536b351f 100644
+--- a/packages/blitz-paint/src/render/form_controls.rs
++++ b/packages/blitz-paint/src/render/form_controls.rs
+@@ -31,6 +31,10 @@ impl ElementCx<'_, '_> {
+             }
+             .as_srgb_color()
+         };
++        // What is drawn over the accent (the tick, the radio button's gap) keeps its
++        // contrast with it (CSS UI 4 7.1: "The UA must maintain contrast for legibility of
++        // the control"). A disabled control keeps its gray and white.
++        let on_accent = if disabled { Color::WHITE } else { on_accent_color(accent_color) };
+ 
+         let width = self.frame.border_box.width();
+         let height = self.frame.border_box.height();
+@@ -41,23 +45,51 @@ impl ElementCx<'_, '_> {
+ 
+         match type_attr {
+             Some("checkbox") => {
+-                draw_checkbox(scene, checked, frame, self.transform, accent_color, scale);
++                draw_checkbox(scene, checked, frame, self.transform, accent_color, on_accent, scale);
+             }
+             Some("radio") => {
+                 let center = frame.center();
+-                draw_radio_button(scene, checked, center, self.transform, accent_color, scale);
++                draw_radio_button(scene, checked, center, self.transform, accent_color, on_accent, scale);
+             }
+             _ => {}
+         }
+     }
+ }
+ 
++/// The relative luminance of an sRGB color (WCAG 2: the linearised channels weighted
++/// 0.2126, 0.7152, 0.0722); alpha is ignored.
++fn relative_luminance(color: Color) -> f32 {
++    let [r, g, b, _] = color.components;
++    let lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
++    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
++}
++
++/// The WCAG 2 contrast ratio of two relative luminances.
++fn contrast_ratio(a: f32, b: f32) -> f32 {
++    (a.max(b) + 0.05) / (a.min(b) + 0.05)
++}
++
++/// The color drawn over `accent`: white, unless white is hard to see on it (a contrast
++/// ratio under 3, WCAG's minimum for graphical objects) and black is easier to see.
++/// The same rule as Chromium's for its checked checkboxes and radio buttons.
++fn on_accent_color(accent: Color) -> Color {
++    let l = relative_luminance(accent);
++    let with_white = contrast_ratio(l, 1.0);
++    let with_black = contrast_ratio(l, 0.0);
++    if with_white < 3.0 && with_black > with_white {
++        Color::BLACK
++    } else {
++        Color::WHITE
++    }
++}
++
+ fn draw_checkbox(
+     scene: &mut impl PaintScene,
+     checked: bool,
+     frame: RoundedRect,
+     transform: Affine,
+     accent_color: Color,
++    on_accent: Color,
+     scale: f64,
+ ) {
+     if checked {
+@@ -90,7 +122,7 @@ fn draw_checkbox(
+         scene.stroke(
+             &style,
+             transform,
+-            Color::WHITE,
++            on_accent,
+             None,
+             &path,
+             AntiAliasing::Enabled,
+@@ -121,6 +153,7 @@ fn draw_radio_button(
+     center: Point,
+     transform: Affine,
+     accent_color: Color,
++    on_accent: Color,
+     scale: f64,
+ ) {
+     let outer_ring = Circle::new(center, 8.0 * scale);
+@@ -138,7 +171,7 @@ fn draw_radio_button(
+         scene.fill(
+             Fill::NonZero,
+             transform,
+-            Color::WHITE,
++            on_accent,
+             None,
+             &gap,
+             AntiAliasing::Enabled,
+diff --git a/tests/blitz-tests/tests/accent_color.rs b/tests/blitz-tests/tests/accent_color.rs
+index 84ca01a3..e872ff21 100644
+--- a/tests/blitz-tests/tests/accent_color.rs
++++ b/tests/blitz-tests/tests/accent_color.rs
+@@ -83,3 +83,52 @@ fn disabled_keeps_its_gray() {
+     let px = pixel("checkbox\" disabled=\"", "", "accent-color: #ff0000", 53, 53);
+     assert_eq!(px, [209, 209, 209]);
+ }
++
++// What is drawn over the accent (the checkbox's tick, the checked radio button's gap)
++// keeps its contrast with the accent (CSS UI 4 7.1: "The UA must maintain contrast for
++// legibility of the control"): white, unless its contrast ratio with the accent is under
++// 3 and black's is higher (Chromium's rule). Before, it was always white.
++
++/// On the tick of a checked checkbox (the middle of its long stroke).
++fn tick(style: &str) -> [u8; 3] {
++    pixel("checkbox", "", style, 67, 60)
++}
++
++/// In the gap between a checked radio button's ring and its dot.
++fn gap(style: &str) -> [u8; 3] {
++    pixel("radio", "", style, 63, 56)
++}
++
++fn is_dark(px: [u8; 3]) -> bool {
++    px.iter().all(|&c| c < 64)
++}
++
++fn is_white(px: [u8; 3]) -> bool {
++    px.iter().all(|&c| c > 192)
++}
++
++#[test]
++fn tick_is_dark_on_a_light_accent() {
++    assert!(is_dark(tick("accent-color: #ffeb3b")), "{:?}", tick("accent-color: #ffeb3b"));
++    assert!(is_dark(tick("accent-color: #ffffff")));
++}
++
++#[test]
++fn radio_gap_is_dark_on_a_light_accent() {
++    assert!(is_dark(gap("accent-color: #ffeb3b")), "{:?}", gap("accent-color: #ffeb3b"));
++}
++
++#[test]
++fn white_stays_on_a_dark_or_medium_accent() {
++    assert!(is_white(tick("accent-color: #1a237e")));
++    assert!(is_white(gap("accent-color: #1a237e")));
++    // Contrast with white 3.1: white stays.
++    assert!(is_white(tick("accent-color: #2196f3")), "{:?}", tick("accent-color: #2196f3"));
++    assert!(is_white(tick("")));
++}
++
++#[test]
++fn disabled_keeps_its_white_tick() {
++    let px = pixel("checkbox\" disabled=\"", "", "accent-color: #ffeb3b", 67, 60);
++    assert!(is_white(px), "{px:?}");
++}

@@ -20,6 +20,8 @@ import "tw.css" as tw : Str
 # (Stylo) applies it as a browser would. The window is the `shp-window` element: its
 # `title`, `width` and `height` are the main window's. The form gives Enter in the field a
 # `submit` (Blitz's implicit submission, with our patch 0001 in platforms/desktop/patches).
+# The theme follows the system's colour scheme (`prefers-color-scheme` in todos.css); the
+# Theme button forces dark.
 #
 # Run it: `scripts/desktop.sh run examples/desktop/todos.roc`.
 Todo : { id : Str, title : Str, done : Bool }

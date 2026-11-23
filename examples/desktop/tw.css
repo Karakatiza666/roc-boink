@@ -280,9 +280,21 @@
   .dark\:bg-slate-800:where(.dark, .dark *) {
     background-color: var(--color-slate-800);
   }
+  @media (prefers-color-scheme: dark) {
+    .dark\:bg-slate-800 {
+      background-color: var(--color-slate-800);
+    }
+  }
   @media (hover: hover) {
     .dark\:hover\:bg-slate-700:where(.dark, .dark *):hover {
       background-color: var(--color-slate-700);
+    }
+  }
+  @media (prefers-color-scheme: dark) {
+    @media (hover: hover) {
+      .dark\:hover\:bg-slate-700:hover {
+        background-color: var(--color-slate-700);
+      }
     }
   }
 }
@@ -332,6 +344,29 @@
   --shp-primary-press: #85aff7;
   --shp-danger: #c3423f;
   --shp-danger-text: #e6e6e6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --shp-surface: #18181c;
+    --shp-surface-subtle: #2d2d30;
+    --shp-surface-inverse: #a1a1a2;
+    --shp-text: #e6e6e6;
+    --shp-text-muted: #8d8d8e;
+    --shp-text-inverse: #18181c;
+    --shp-border: #4b4b4e;
+    --shp-control: #36363a;
+    --shp-control-text: #e6e6e6;
+    --shp-focus: #5a96ff;
+    --shp-selection: #2f446c;
+    --shp-primary: #5a96ff;
+    --shp-primary-text: #18181c;
+    --shp-primary-weak: #232e44;
+    --shp-primary-strong: #689efc;
+    --shp-primary-hover: #6fa2fb;
+    --shp-primary-press: #85aff7;
+    --shp-danger: #c3423f;
+    --shp-danger-text: #e6e6e6;
+  }
 }
 @property --tw-border-style {
   syntax: "*";

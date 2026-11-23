@@ -5,11 +5,20 @@
  *
  * The `packages/html` preset (its `@theme inline` maps the role utilities to `--shp-*`
  * custom properties read where they are used); the app defines the roles, light on :root
- * and dark under `.dark`, which the view puts on its column while `m.dark` is set. */
+ * and dark under `.dark`, which the view puts on its column while `m.dark` is set, and on
+ * :root when the system prefers dark (`prefers-color-scheme`; on Linux the desktop
+ * portal's colour scheme, desktop work queue Q6a). The Theme button forces dark. */
 @import "tailwindcss" source(none);
 @import "../../packages/html/shpadoinkle.css";
 @source "./todos.roc";
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark {
+  &:where(.dark, .dark *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    @slot;
+  }
+}
 
 :root {
   --shp-surface: #ffffff; --shp-surface-subtle: #e7e7e7; --shp-surface-inverse: #626262;
@@ -28,4 +37,15 @@
   --shp-primary: #5a96ff; --shp-primary-text: #18181c; --shp-primary-weak: #232e44;
   --shp-primary-strong: #689efc; --shp-primary-hover: #6fa2fb; --shp-primary-press: #85aff7;
   --shp-danger: #c3423f; --shp-danger-text: #e6e6e6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --shp-surface: #18181c; --shp-surface-subtle: #2d2d30; --shp-surface-inverse: #a1a1a2;
+    --shp-text: #e6e6e6; --shp-text-muted: #8d8d8e; --shp-text-inverse: #18181c;
+    --shp-border: #4b4b4e; --shp-control: #36363a; --shp-control-text: #e6e6e6;
+    --shp-focus: #5a96ff; --shp-selection: #2f446c;
+    --shp-primary: #5a96ff; --shp-primary-text: #18181c; --shp-primary-weak: #232e44;
+    --shp-primary-strong: #689efc; --shp-primary-hover: #6fa2fb; --shp-primary-press: #85aff7;
+    --shp-danger: #c3423f; --shp-danger-text: #e6e6e6;
+  }
 }

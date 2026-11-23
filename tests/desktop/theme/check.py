@@ -1,0 +1,235 @@
+"""The system colour scheme in real windows (desktop work queue Q6a,
+docs/gpu/blitz-design.md 12): examples/desktop/todos.roc against a fake XDG desktop
+portal that answers `org.freedesktop.appearance color-scheme`, on a private D-Bus
+session (run.sh starts this inside tests/dvui/a11y/private-session.sh; it refuses to run
+on any other bus).
+
+    python3 -I -B check.py BIN
+
+BIN is the todos binary. Cases, each one run of the app in a window that closes itself
+(--shp-exit-after; nothing is injected):
+
+- portal value 1 (dark), 2 (light), 0 (no preference: light, Media Queries 5);
+- a version 1 portal (no ReadOne; Read wraps the value in one more variant): dark;
+- a change while the app runs: light at the first frame, then SettingChanged for another
+  key (ignored) and for color-scheme 1: the end screenshot is dark;
+- no portal on the bus: light, as before Q6a.
+
+In the first three cases the portal must see one read of color-scheme, the host's
+ReadOne: the window has the theme, so sctk-adwaita (Wayland decorations) does not ask
+again per window (without Q6a it sends a Read for each window).
+
+Each run's screenshots (--shp-screenshot, --shp-screenshot-end) are read back: the
+todos column's background (bg-surface) is #ffffff light, #18181c dark. The host's log
+line `colour scheme: ... (portal ...)` is checked too.
+
+Exit 0 pass, 1 fail, 77 skip (no python3-gi).
+"""
+
+import os
+import struct
+import subprocess
+import sys
+import time
+import zlib
+
+try:
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+except Exception as e:  # noqa: BLE001
+    print(f"[theme] skip: no python3-gi Gio ({e})")
+    sys.exit(77)
+
+if os.environ.get("SHP_PRIVATE_BUS") != "1":
+    print("[theme] FAIL: not in the private session (run tests/desktop/theme/run.sh)")
+    sys.exit(1)
+
+BIN = sys.argv[1]
+WORK = os.path.join(os.environ.get("TMPDIR", "."), "theme-check")
+os.makedirs(WORK, exist_ok=True)
+
+XML = """
+<node>
+  <interface name="org.freedesktop.portal.Settings">
+    <method name="ReadAll"><arg type="as" direction="in"/><arg type="a{sa{sv}}" direction="out"/></method>
+    <method name="Read"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+    <method name="ReadOne"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+    <signal name="SettingChanged"><arg type="s"/><arg type="s"/><arg type="v"/></signal>
+    <property name="version" type="u" access="read"/>
+  </interface>
+</node>
+"""
+PATH = "/org/freedesktop/portal/desktop"
+IFACE = "org.freedesktop.portal.Settings"
+NAME = "org.freedesktop.portal.Desktop"
+
+
+class Portal:
+    """A fake portal on the session bus: color-scheme = `value`, interface `version`."""
+
+    def __init__(self, bus, value, version=2):
+        self.bus, self.value, self.version, self.calls = bus, value, version, []
+        info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
+        self.reg = bus.register_object(PATH, info, self.method, self.prop, None)
+        reply = bus.call_sync(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+            GLib.Variant("(su)", (NAME, 4)), GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 2000, None,
+        )
+        assert reply.unpack()[0] == 1, f"could not own {NAME}: {reply.unpack()}"
+
+    def method(self, conn, sender, path, iface, name, params, inv):
+        ns, key = params.unpack()[:2] if name != "ReadAll" else ("", "")
+        self.calls.append((name, key))
+        if name == "ReadAll":
+            inv.return_value(GLib.Variant("(a{sa{sv}})", ({},)))
+            return
+        if name == "ReadOne" and self.version < 2:
+            inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", "no ReadOne in version 1")
+            return
+        if (ns, key) != ("org.freedesktop.appearance", "color-scheme"):
+            inv.return_dbus_error("org.freedesktop.portal.Error.NotFound", "Requested setting not found")
+            return
+        v = GLib.Variant("u", self.value)
+        if name == "Read":
+            v = GLib.Variant("v", v)
+        inv.return_value(GLib.Variant.new_tuple(GLib.Variant("v", v)))
+
+    def prop(self, conn, sender, path, iface, name):
+        return GLib.Variant("u", self.version)
+
+    def change(self, ns, key, value):
+        self.bus.emit_signal(None, PATH, IFACE, "SettingChanged", GLib.Variant("(ssv)", (ns, key, GLib.Variant("u", value))))
+        self.bus.flush_sync(None)
+
+    def close(self):
+        self.bus.unregister_object(self.reg)
+        self.bus.call_sync(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
+            GLib.Variant("(s)", (NAME,)), None, Gio.DBusCallFlags.NONE, 2000, None,
+        )
+
+
+def read_png(path):
+    """(width, height, rows of RGBA bytes) of an 8-bit RGBA or RGB PNG."""
+    d = open(path, "rb").read()
+    i, idat = 8, b""
+    while i < len(d):
+        n = struct.unpack(">I", d[i : i + 4])[0]
+        t, c = d[i + 4 : i + 8], d[i + 8 : i + 8 + n]
+        if t == b"IHDR":
+            w, h, _, ct = struct.unpack(">IIBB", c[:10])
+        elif t == b"IDAT":
+            idat += c
+        i += 12 + n
+    bpp = {6: 4, 2: 3}[ct]
+    raw, stride, rows, prev, j = zlib.decompress(idat), w * bpp, [], bytearray(w * bpp), 0
+    for _ in range(h):
+        f, line = raw[j], bytearray(raw[j + 1 : j + 1 + stride])
+        j += 1 + stride
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            b, c = prev[x], (prev[x - bpp] if x >= bpp else 0)
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + b) & 255
+            elif f == 3:
+                line[x] = (line[x] + (a + b) // 2) & 255
+            elif f == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(bytes(line))
+        prev = line
+    return w, h, rows, bpp
+
+
+def surface(path):
+    """The column's background: the pixel 4 px in from the bottom-left corner."""
+    w, h, rows, bpp = read_png(path)
+    x, y = 4, h - 5
+    return tuple(rows[y][x * bpp : x * bpp + 3])
+
+
+WANT = {"light": (0xFF, 0xFF, 0xFF), "dark": (0x18, 0x18, 0x1C)}
+
+
+def run(name, portal=None, change_after_first_frame=False, ms=1500):
+    """One run of the app; its log and its screenshots."""
+    first, end = os.path.join(WORK, f"{name}.png"), os.path.join(WORK, f"{name}-end.png")
+    for p in (first, end):
+        if os.path.exists(p):
+            os.remove(p)
+    log_path = os.path.join(WORK, f"{name}.log")
+    log = open(log_path, "w")
+    args = [BIN, "--shp-check", "--shp-exit-after", str(ms), "--shp-screenshot", first, "--shp-screenshot-end", end]
+    p = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, SHP_LOG_TIMING="1"))
+    ctx, changed, deadline = GLib.MainContext.default(), False, time.monotonic() + 60
+    while p.poll() is None:
+        while ctx.iteration(False):
+            pass
+        if change_after_first_frame and not changed and "first frame at" in open(log_path).read():
+            time.sleep(0.2)
+            portal.change("org.freedesktop.appearance", "accent-color", 1)
+            portal.change("org.freedesktop.appearance", "color-scheme", 1)
+            changed = True
+        if time.monotonic() > deadline:
+            p.kill()
+            break
+        time.sleep(0.01)
+    log.close()
+    return p.returncode, open(log_path).read(), first, end
+
+
+def main():
+    addr = os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    fails = []
+
+    def check(name, code, log, shots, want, line):
+        got = []
+        for s in shots:
+            if not os.path.exists(s):
+                fails.append(f"{name}: no screenshot {s}")
+                return
+            got.append(surface(s))
+        ok = code == 0 and all(g == WANT[w] for g, w in zip(got, want)) and (line is None or line in log) and (line is not None or "(portal" not in log)
+        print(f"[theme] {'ok' if ok else 'FAIL'} {name}: exit {code}, surface {['#%02x%02x%02x' % g for g in got]} (want {want}), {line or 'no portal line'}")
+        if not ok:
+            fails.append(name)
+            print("\n".join("[theme]   " + l for l in log.splitlines()[-15:]))
+
+    print(f"[theme] private bus {addr.split(',')[0]}")
+    for value, want, label in ((1, "dark", "dark"), (2, "light", "light"), (0, "light", "no preference")):
+        portal = Portal(bus, value)
+        code, log, first, end = run(f"value-{value}", portal)
+        check(f"color-scheme {value}", code, log, [first, end], [want, want], f"colour scheme: {label} (portal color-scheme")
+        # The host reads it once (ReadOne); the window gets the theme, so sctk-adwaita's
+        # own query (a `dbus-send` Read of color-scheme per Wayland window) is not made.
+        reads = [c for c in portal.calls if c[1] == "color-scheme"]
+        if reads != [("ReadOne", "color-scheme")]:
+            fails.append(f"color-scheme {value}: the reads of color-scheme were {reads}, not one ReadOne")
+        portal.close()
+
+    portal = Portal(bus, 1, version=1)
+    code, log, first, end = run("version-1", portal)
+    check("a version 1 portal (Read)", code, log, [first], ["dark"], "colour scheme: dark (portal color-scheme")
+    portal.close()
+
+    portal = Portal(bus, 2)
+    code, log, first, end = run("change", portal, change_after_first_frame=True, ms=2000)
+    check("SettingChanged light -> dark", code, log, [first, end], ["light", "dark"], "colour scheme: dark (portal SettingChanged")
+    portal.close()
+
+    code, log, first, end = run("no-portal")
+    check("no portal", code, log, [first], ["light"], None)
+
+    if fails:
+        print(f"[theme] FAIL: {fails}")
+        return 1
+    print("[theme] system colour scheme: 6 cases pass (dark, light, no preference, version 1, SettingChanged, no portal)")
+    return 0
+
+
+sys.exit(main())

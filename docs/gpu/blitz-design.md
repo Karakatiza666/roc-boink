@@ -1812,8 +1812,10 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched". **Done** (2026-11-23, patch rule: missing feature, CSS UI 4 §7.1 defines `accent-color` for all elements and "The UA should use the specified accent-color"): a new carried series `platforms/desktop/patches/stylo` (0001: the property built for Servo), Blitz patch 0033 (checkbox and radio accent), `tests/desktop/queue/accent.txt` (pixel golden, Tailwind `accent-primary` included); see "Q4 and Q6" below (follow-up: the tick's contrast on a light accent) |
 | Q5 | Large documents after D1: a table cell change rebuilds the whole table (30 ms at 10k rows), the first mount costs about 190 ms at 10k rows, AccessKit rebuilds its whole tree each frame while a screen reader listens | What still grows with the document (8.1 D2) | Perf pass notes. Performance, not behaviour: patched only where the cost is a defect (work that grows with the document for a local change) |
 | Q6 | Wayland window creation 165 to 200 ms per window (sctk-adwaita runs `dbus-send` and `fc-match` for each window) | Multi-window startup; the rest of the first frame is now shared | M7 notes. Not Blitz: look for a fix in our host's winit setup first; patch sctk-adwaita only for a defect. **Measured, accepted** (2026-11-23, no change): launched normally, a Wayland window is created in 31–38 ms (median 32), about 25 ms of it sctk-adwaita's four subprocesses; the 165–200 ms (here 190–232) happen only when the app is started from a snap-confined process (VS Code's snap terminal), where xdg-desktop-portal needs 110–130 ms to answer, so both of sctk-adwaita's `dbus-send` queries hit their 100 ms timeout. Not a defect under the patch rule (the answers can change while an app runs; the timeout is sctk-adwaita's choice), and no winit option avoids them; see "Q4 and Q6" below (follow-up: the system colour scheme on Wayland) |
-| Q4a | A control keeps legible contrast with its accent (CSS UI 4: "The UA must maintain contrast for legibility of the control"): Blitz's tick stays white on a light accent | A missing feature against the spec | "Q4 and Q6" notes |
-| Q6a | `prefers-color-scheme` is always `light` on Wayland: winit-wayland reports no theme and sends no `ThemeChanged`. The host reads the portal's `color-scheme`, follows its `SettingChanged`, and gives each window the theme (which also saves sctk-adwaita's query per window) | A missing feature (Media Queries 5); dark mode follows the desktop | "Q4 and Q6" notes |
+| Q4a | A control keeps legible contrast with its accent (CSS UI 4: "The UA must maintain contrast for legibility of the control"): Blitz's tick stays white on a light accent | A missing feature against the spec | "Q4 and Q6" notes. **Done** (2026-11-23, patch rule: a bug against a "must", CSS UI 4 §7.1): Blitz patch 0034 (the tick and the radio button's gap turn black when white's contrast with the accent is under 3 and black's is higher, Chromium's rule), rows `light` and `dark` of `tests/desktop/queue/accent.txt`; see "Q4a and Q6a" below |
+| Q6a | `prefers-color-scheme` is always `light` on Wayland: winit-wayland reports no theme and sends no `ThemeChanged`. The host reads the portal's `color-scheme`, follows its `SettingChanged`, and gives each window the theme (which also saves sctk-adwaita's query per window) | A missing feature (Media Queries 5); dark mode follows the desktop | "Q4 and Q6" notes. **Done** (2026-11-23, patch rule: missing feature, Media Queries 5 `prefers-color-scheme`; no carried crate patched): `platforms/desktop/host/src/portal.rs` (zbus from accesskit_unix's tree), on Wayland and X11 (winit reports no theme on either); `tests/desktop/theme` (a fake portal in a private D-Bus session, 6 cases, in `desktop-window`), `tests/desktop/queue/scheme.txt`; `examples/desktop/todos.roc` follows the system scheme; see "Q4a and Q6a" below |
+| Q4b | A translucent `accent-color` must be pre-composed over the Canvas colour first (CSS UI 4 7.1); Blitz paints it as is | A bug against a "must" | "Q4a and Q6a" notes |
+| Q6b | Roc apps cannot read the colour scheme (only CSS sees it): a platform effect or subscription for `prefers-color-scheme` on web and desktop | A missing app API; shared design with the shpc session (core/html) | "Q4a and Q6a" notes |
 | Q7 | macOS and Windows runs of M7 (`tests/desktop/README-os.md`), and the console window of Windows executables | Deferred by the user (2026-11-22: ignore for now) | M7 notes |
 
 ### Q1 and Q2: fixed boxes, transformed rects, disabled clicks (2026-11-23)
@@ -2474,6 +2476,135 @@ golden, 6 Blitz tests, `m3/todos-look`'s two goldens blessed again. Q6: measured
   colour-scheme query (the button-layout one stays). (3) A note for measuring: time windows
   from a process outside the VS Code snap (any capped `systemd-run` scope is), or the portal
   adds about 200 ms per Wayland window.
+
+### Q4a and Q6a: contrast over the accent, the system colour scheme (2026-11-23)
+
+Desktop work queue items Q4a and Q6a, each checked against the patch rule first. One Blitz
+patch (0034); the host's portal reader (`portal.rs`, new) and its use in `window.rs`; tests:
+4 Blitz tests, two rows of `queue/accent` (pixel golden), `queue/scheme` (harness, pixel
+golden), `tests/desktop/theme` (real windows, a fake portal), 4 host unit tests.
+
+| Item | Spec | Before | Decision |
+|---|---|---|---|
+| Q4a | [CSS UI 4](https://drafts.csswg.org/css-ui-4/#widget-accent) §7.1: "The UA must maintain contrast for legibility of the control, and in order to do so may adjust the luminance or brightness of the color or make color substitutions in other parts of the control (e.g. switching an overlaid glyph from using color to using background-color)" | The tick of a checked checkbox and the gap of a checked radio button were always white: on `#ffeb3b` the contrast is 1.2 and the checked state is hard to see | a bug against a "must": Blitz 0034. How to keep the contrast is the UA's choice (the spec lists options); we take Chromium's rule, as the queue item asked |
+| Q6a | [Media Queries 5](https://drafts.csswg.org/mediaqueries-5/#prefers-color-scheme) `prefers-color-scheme` "is used to detect if the user has requested the system use a light or dark color theme"; `light` "Indicates that user has expressed the preference for a page that has a light theme, or has not expressed an active preference". The [XDG Settings portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html): `org.freedesktop.appearance` `color-scheme` (u) "0: No preference, 1: Prefer dark appearance, 2: Prefer light appearance. Unknown values should be treated as 0 (no preference)"; `ReadOne` "added in version 2", `Read` "Deprecated"; signal `SettingChanged (namespace s, key s, value v)` | Always `light` on Linux: winit 0.31 reports no theme and sends no `ThemeChanged` on Wayland or on X11 (both `system_theme()` and X11's `Window::theme()` return `None`; Wayland's `theme()` is only the theme the app set) | missing feature: the host reads the portal; not a library patch (winit has no source for it). No preference is `light`, as the spec says |
+
+- **Root causes.** Q4a: `draw_checkbox` strokes the tick with `Color::WHITE`, and
+  `draw_radio_button` fills the gap with it, whatever the accent (0033 made the accent
+  `accent-color`, so a light accent became possible from CSS). Q6a: on Linux winit has no
+  source for the system colour scheme. sctk-adwaita asks the portal (with `dbus-send`) only
+  for its own decorations, and winit does not pass that answer on. The Q4/Q6 entry above says
+  X11 "follows the system": that is wrong. winit-x11 0.31 also reports no theme, and Q6a fixes
+  both.
+- **Q4a, Blitz (0034).** `on_accent_color(accent)`: white, unless white's WCAG 2 contrast
+  ratio with the accent is under 3 (`kMinimumVisibleContrastRatio`) and black's is higher. That
+  is Chromium's rule: `ThemePainterDefault` `CalculateColorSchemeForAccentColor`, for checked,
+  enabled checkboxes and radio buttons, flips the part drawn next to the accent to its dark
+  colour; we use black. It is used for the tick and the radio gap. A disabled control keeps
+  Blitz's gray and white (Chromium skips disabled ones too). Size: code +37 −4, tests +49.
+  Every accent of the earlier rows (red, green, purple, Tailwind's primary blue, black) has a
+  contrast of 3 or more with white, so their pixels are unchanged.
+- **Q6a, host.** `portal.rs` (Linux and the BSDs, as accesskit_unix; elsewhere `window.rs`
+  has a stub and winit's theme stays). A thread (`shp-portal`) makes a zbus blocking
+  connection to the session bus. zbus 5.19 is the copy accesskit_unix already brings: same
+  version, `async-io`, plus the `blocking-api` feature, which adds no crate. The lock gains
+  only the host's own `zbus` line. The thread subscribes to `SettingChanged` with `arg0 =
+  org.freedesktop.appearance` first, then calls `ReadOne` once (or `Read` on a version 1
+  portal, whose value has one more variant around it), then follows the signal. `window::run`
+  starts the thread first. `can_create_surfaces` then waits for the first answer, at most until
+  200 ms after the start (`SCHEME_WAIT`). Measured: the wait is 0 ms on a normal launch (the
+  portal answers 3-10 ms after the start, while the engine still starts), and 17-30 ms from a
+  snap-confined caller (the answer comes at about 120 ms). A later answer is applied as a change.
+  - Each window is created `with_theme(Some(Light|Dark))`. On Wayland that is the decorations'
+    theme, and sctk-adwaita then skips its `dbus-send` for the colour scheme. On X11 it sets
+    `_GTK_THEME_VARIANT`, as GTK apps do. Each document gets `ColorScheme::Dark|Light`.
+  - On `SettingChanged`, the loop turn sets the scheme on every window document (marked dirty,
+    so it repaints) and calls `set_theme` on every OS window. Child windows still take their
+    parent's scheme (blitzview), which is the same one.
+  - The existing `ThemeChanged` path (macOS, Windows) and `window.theme()` are unchanged and
+    used when the portal has not answered.
+  - No bus, no portal, an error or `SHP_PORTAL=0`: no answer, and the app behaves as before.
+  - Size: `portal.rs` 252 lines (49 of them unit tests). `window.rs` +104 −2. `Cargo.toml`
+    +6, `lib.rs` +6 −1.
+  - New option `--shp-screenshot-end PATH`: a screenshot at the end of `--shp-exit-after`,
+    used by the real-window check.
+- **todos follows the system.** `examples/desktop/todos.roc`'s dark theme was a class only:
+  the Theme button set `.dark`. `todos.css` now also declares the dark roles under
+  `@media (prefers-color-scheme: dark)` on `:root`, and its Tailwind `dark` variant matches
+  that media query too, so `dark:bg-slate-800` follows. Without the class, the theme follows
+  the system, and the button still forces dark. `tw.css` was regenerated (pinned Tailwind
+  4.3.5, +35 lines, all inside the media query). The headless goldens (`m3/todos-look`,
+  `m3/todos`, `queue/accent`, which includes the whole of `tw.css`) are unchanged, since the
+  harness's scheme is light.
+- **Tests and remove-the-feature checks** (2026-11-23).
+  - `queue/accent`: two new rows, `light` (`#ffeb3b`: black tick and gap) and `dark`
+    (`#1a237e`: white), and an `expect css` for the light accent. The golden was blessed again
+    at 180x312; its first 216 rows are byte-identical to the old golden. Without 0034, 214
+    pixels differ. That is under the default allowance of 5 per mille (280 pixels), so the
+    golden now allows 1 per mille, and the test fails without the patch (measured).
+  - Blitz tests `accent_color`: 4 more; 2 fail without 0034, 2 guard dark, medium (`#2196f3`,
+    contrast 3.1) and disabled accents.
+  - `queue/scheme` (todos, headless): with the system dark, the column is `rgb(24, 24, 28)`,
+    the text `rgb(230, 230, 230)` and the field `dark:bg-slate-800`, with a pixel golden
+    `todos-system-dark.png`. Light again, then the button forces dark.
+  - Host unit tests (`portal::tests`, 4): values 0, 1, 2 and unknown, the nested variant of
+    `Read`, the signal filtered to `color-scheme`, a change applied once and only when it is
+    new.
+  - `tests/desktop/theme` (`run.sh`, `check.py`; in `scripts/desktop.sh window`, so in CI step
+    `desktop-window`): the todos binary in real windows. The private session of
+    `tests/dvui/a11y/private-session.sh` is used unchanged; its bus has no real portal, and the
+    user's dconf is checked unchanged afterwards. `check.py` (python3-gi) owns
+    `org.freedesktop.portal.Desktop` on that bus and answers `ReadOne`/`Read`/`ReadAll` and
+    `version`. The six cases are 1 dark, 2 light, 0 light, a version 1 portal dark, a change
+    light to dark (an ignored `SettingChanged` for another key first) and no portal light. The
+    first and end screenshots' column colour and the host's `colour scheme:` log line are
+    checked. In the first three cases, the portal must see exactly one read of `color-scheme`
+    (the host's `ReadOne`).
+    - Passes on Wayland and on X11 (`WAYLAND_DISPLAY` unset).
+    - With `scheme::start()` removed (a mutant build), every portal case fails: all white.
+      The portal then sees one `Read` per window, sctk-adwaita's, and no `ReadOne`.
+- **Window creation, Q6's numbers again** (the windows example, 3 windows, SHP_LOG_TIMING,
+  3 runs each, `SHP_PORTAL=0` is the before):
+
+  | Launch | before: created each / first frame | after: created each / first frame |
+  |---|---|---|
+  | Wayland, normal (capped scope) | 19–23 ms / 232–248 ms | 18–22 ms / 256–263 ms (6 interleaved pairs: 194–472 both, no difference) |
+  | Wayland, snap-confined scope (`snap.code.shp-q6a-*`) | 148–196 ms / 628–667 ms | 69–86 ms / 404–430 ms |
+
+  From a snap caller, each window saves one 100 ms timeout: sctk-adwaita's colour-scheme
+  query. The button-layout query stays, as Q6 said.
+- **Upstream checks** (dev checkout, Stylo patched in): blitz-tests 455 passed, the same 2
+  failed (`inline_svg_restyle`); blitz-dom (`--no-default-features --features
+  svg,woff,accessibility`) 131 passed, the same 1 failed; blitz-paint 12 passed; `cargo check`
+  of blitz-dom (`writing-mode,resolve-stats`), blitz-paint, blitz-shell, dioxus-native-dom,
+  blitz-vibey-script: no code warnings.
+- **CI** (`CI_TIMEOUT=900`, one step at a time): desktop-test 322 s (ui with `queue/accent`
+  and `queue/scheme`, the host's unit tests with `portal::tests`), desktop-window 24 s (the
+  todos window, then `tests/desktop/theme`, 6 of 6), desktop-windows 6 s, desktop-dev-window
+  26 s, desktop-a11y 25 s, desktop-cross 129 s (4 targets: zbus on arm64 Linux, the stub on
+  macOS and Windows), desktop-release-smoke 145 s: all pass. desktop-window failed once in the
+  full run on its idle check (11 frames in 3 s, where at most 5 are allowed). The same binary
+  then idled at 2 frames in 6 runs, 3 with the portal and 3 with `SHP_PORTAL=0`, and the step
+  passed on a rerun. That points to input on the shared display (the pointer over the todos
+  window's hover styles), not to the portal: a portal change would have logged a `colour
+  scheme:` line, and none appeared.
+- **Deviations.**
+  - Q6a reaches X11 too: the item named Wayland, but X11 had the same gap.
+  - Q6a needed a change to `examples/desktop/todos.{css,roc}` and `tw.css`. Its dark mode was a
+    class only, and nothing in it could follow the system.
+  - Reading the real portal from the snap-confined scope, for the timing table above, only
+    read it: no setting was changed.
+- **Follow-ups.**
+  1. (Q4b) CSS UI 4 §7.1: a translucent accent "must first pre-compose it over the Canvas
+     system color"; Blitz paints it as is.
+  2. A light accent also makes the unchecked checkbox's border faint. Blitz accents that
+     border; browsers draw it gray. It is Blitz's choice of accented parts, but its legibility
+     falls under the same "must". Decide under the patch rule when an app meets it.
+  3. Apps cannot read the scheme in Roc (only CSS sees it). Add a window event or a value if
+     an app needs it.
+  4. The portal's `accent-color` (`org.freedesktop.appearance`) could feed `accent-color: auto`
+     (CSS UI 4: "should match the accent color of the platform"); Blitz's `auto` is `color`
+     today.
 
 ## 13. Risks
 

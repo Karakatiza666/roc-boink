@@ -25,6 +25,13 @@
 //!
 //! Idle is zero CPU: no turn and no frame without input, a timer or a completion.
 //! Client-side decorations on Wayland come from winit (`wayland-csd-adwaita`), per window.
+//!
+//! The colour scheme (`prefers-color-scheme`): on Linux and the BSDs the XDG desktop
+//! portal's `color-scheme` (portal.rs; winit reports no system theme there), read before
+//! the windows open (waiting at most `SCHEME_WAIT` from the start) and followed while the
+//! app runs; every window document gets it, and every OS window as its theme (the
+//! decorations; sctk-adwaita then does not ask the portal itself). Elsewhere, and without
+//! a portal, winit's `theme()` and `ThemeChanged` as before.
 
 use crate::a11y::{self, A11y};
 use crate::blitzview::{DEFAULT_CHILD_SIZE, WinAttrs};
@@ -54,6 +61,53 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as WinitKey, ModifiersState, PhysicalKey};
 use winit::window::{Theme, Window, WindowAttributes, WindowId};
 
+/// The longest the window loop waits for the portal's colour scheme before it opens the
+/// windows, from the start of `run` (the portal answers in 5-10 ms, 110-130 ms to a
+/// snap-confined process; a later answer still applies, as a change).
+const SCHEME_WAIT: Duration = Duration::from_millis(200);
+
+/// The system's colour scheme where winit does not report it (portal.rs): dark or not.
+#[cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+mod scheme {
+    use crate::portal;
+    use std::sync::Arc;
+    use std::time::Instant;
+    pub fn start() {
+        portal::start();
+    }
+    pub fn set_wake(f: Arc<dyn Fn() + Send + Sync>) {
+        portal::set_wake(f);
+    }
+    pub fn first(deadline: Instant) -> Option<bool> {
+        portal::wait_first(deadline).map(|s| s.dark())
+    }
+    pub fn change() -> Option<bool> {
+        portal::take_change().map(|s| s.dark())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
+mod scheme {
+    use std::sync::Arc;
+    use std::time::Instant;
+    pub fn start() {}
+    pub fn set_wake(_f: Arc<dyn Fn() + Send + Sync>) {}
+    pub fn first(_deadline: Instant) -> Option<bool> {
+        None
+    }
+    pub fn change() -> Option<bool> {
+        None
+    }
+}
+
+fn color_scheme(dark: bool) -> ColorScheme {
+    if dark { ColorScheme::Dark } else { ColorScheme::Light }
+}
+
+fn theme(dark: bool) -> Theme {
+    if dark { Theme::Dark } else { Theme::Light }
+}
+
 /// Window options from the command line.
 #[derive(Default, Clone)]
 pub struct Options {
@@ -66,6 +120,8 @@ pub struct Options {
     /// `--shp-screenshot PATH`: after the first frame, paint the main window's document
     /// with `vello_cpu` at the window's size and scale into a PNG.
     pub screenshot: Option<String>,
+    /// `--shp-screenshot-end PATH`: the same at the end of `--shp-exit-after`.
+    pub screenshot_end: Option<String>,
 }
 
 /// One OS window and what belongs to it.
@@ -99,6 +155,9 @@ struct App {
     /// One wgpu device and vello renderer for every window (M7; patches/anyrender 0001);
     /// None with `SHP_SHARED_GPU=0` (one each, as before).
     gpu: Option<VelloSharedContext>,
+    /// The system's colour scheme from the portal (dark or not); None where it is not
+    /// known (no portal, macOS, Windows).
+    system_dark: Option<bool>,
 }
 
 /// Process CPU time (user + system), ms.
@@ -204,6 +263,9 @@ impl App {
         let title = v.shell.state().title.unwrap_or_else(|| "Shpadoinkle".into());
         // Hidden until the AccessKit adapter exists (macOS and Windows need that order).
         let mut wa = WindowAttributes::default().with_title(title).with_surface_size(logical(size)).with_resizable(attrs.resizable).with_visible(false);
+        if let Some(dark) = self.system_dark {
+            wa = wa.with_theme(Some(theme(dark)));
+        }
         if let Some(m) = attrs.min {
             wa = wa.with_min_surface_size(logical(m));
         }
@@ -248,8 +310,8 @@ impl App {
         }
         let surface = window.surface_size();
         v.set_viewport(surface.width.max(1), surface.height.max(1), window.scale_factor() as f32);
-        if let Some(theme) = window.theme() {
-            v.doc.viewport_mut().color_scheme = if theme == Theme::Dark { ColorScheme::Dark } else { ColorScheme::Light };
+        if let Some(dark) = self.system_dark.or_else(|| window.theme().map(|t| t == Theme::Dark)) {
+            v.doc.viewport_mut().color_scheme = color_scheme(dark);
         }
         let tr = Instant::now();
         let mut renderer = match &self.gpu {
@@ -334,6 +396,24 @@ impl App {
             if let Some(w) = self.wins.get(&k) {
                 w.window.focus_window();
             }
+        }
+    }
+
+    /// The system's colour scheme changed (the portal's `SettingChanged`): every window
+    /// document and OS window follows.
+    fn system_scheme(&mut self, dark: bool) {
+        self.system_dark = Some(dark);
+        let open = view::v().blitz.as_ref().map(|b| b.open()).unwrap_or_default();
+        for k in open {
+            if let Some(v) = ui::win(k) {
+                if v.doc.viewport().color_scheme != color_scheme(dark) {
+                    v.doc.viewport_mut().color_scheme = color_scheme(dark);
+                    v.mark_dirty();
+                }
+            }
+        }
+        for w in self.wins.values() {
+            w.window.set_theme(Some(theme(dark)));
         }
     }
 
@@ -479,6 +559,9 @@ impl App {
             self.log.clear();
         }
         self.sync_windows(el);
+        if let Some(dark) = scheme::change() {
+            self.system_scheme(dark);
+        }
         for (&k, w) in self.wins.iter() {
             if let Some(v) = ui::win(k) {
                 if v.take_dirty() | v.shell.take_redraw() {
@@ -520,6 +603,14 @@ impl App {
                     // The GPU devices and vello renderers the window renderers made
                     // (anyrender patch 0002): one of each for all windows when shared
                     // (patch 0001), one per window with SHP_SHARED_GPU=0.
+                    if let (Some(path), Some(v)) = (self.opts.screenshot_end.clone(), ui::win(0)) {
+                        v.resolve();
+                        let (buf, pw, ph) = ui::paint_cpu(v);
+                        match ui::write_png(&path, &buf, pw, ph) {
+                            Ok(()) => eprintln!("[host] screenshot {path} ({pw}x{ph})"),
+                            Err(e) => eprintln!("[host] screenshot failed: {e}"),
+                        }
+                    }
                     let (devices, renderers) = anyrender_vello::window_gpu_counts();
                     eprintln!("[host] gpu: {devices} devices, {renderers} vello renderers for {} windows ({})", self.wins.len(), if self.gpu.is_some() { "shared" } else { "SHP_SHARED_GPU=0" });
                     self.exit = Some(0);
@@ -552,6 +643,12 @@ impl ApplicationHandler for App {
             return;
         }
         self.started = true;
+        // The system's colour scheme, before the first window is made.
+        let tw = Instant::now();
+        self.system_dark = scheme::first(self.t0 + SCHEME_WAIT);
+        if std::env::var_os("SHP_LOG_TIMING").is_some() {
+            eprintln!("[host] colour scheme: waited {:.0} ms for the portal (at {:.0} ms): {:?}", tw.elapsed().as_secs_f64() * 1e3, self.t0.elapsed().as_secs_f64() * 1e3, self.system_dark);
+        }
         // The windows the first view mounted (the main one first).
         let open = ui::all().open();
         let _ = ui::all().take_opened();
@@ -687,6 +784,8 @@ impl ApplicationHandler for App {
 /// exit status.
 pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     let t0 = Instant::now();
+    // The portal's colour scheme, read on its own thread while the app starts.
+    scheme::start();
     if std::env::var_os("SHP_LOG_IME").is_some_and(|v| v != "0") {
         crate::shell::LOG_IME.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -707,6 +806,8 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     let proxy2 = proxy.clone();
     let proxy3 = proxy.clone();
     let proxy4 = proxy.clone();
+    let proxy5 = proxy.clone();
+    scheme::set_wake(Arc::new(move || proxy5.wake_up()));
     crate::quit::install(Arc::new(move || proxy3.wake_up()));
     crate::dev::watch(Arc::new(move || proxy4.wake_up()));
     // The system clipboard and file dialogs; prints through the writer thread (R16).
@@ -728,6 +829,7 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         exit: None,
         wake: Arc::new(move || proxy2.wake_up()),
         gpu: if std::env::var_os("SHP_SHARED_GPU").is_some_and(|v| v == "0") { None } else { Some(VelloSharedContext::new()) },
+        system_dark: None,
     };
     let holder = ExitHolder { app, code: code.clone(), gate: Gate::default() };
     if let Err(e) = event_loop.run_app(holder) {

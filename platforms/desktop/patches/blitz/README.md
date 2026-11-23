@@ -50,6 +50,11 @@ blitz` makes that source): `cargo test -p blitz-tests --test all` 451 passed and
 failed (`inline_svg_restyle`), with the 6 new tests; `cargo test -p blitz-dom
 --no-default-features --features svg,woff,accessibility` 131 passed and the same 1 failed;
 `cargo test -p blitz-paint` 12 passed; `cargo check` of the same crates with no new warnings.
+0034 (desktop work queue Q4a, `docs/gpu/blitz-design.md` 12), the same way: `cargo test -p
+blitz-tests --test all` 455 passed and the same 2 failed (`inline_svg_restyle`), with the 4 new
+tests of `accent_color` (2 fail without 0034); `cargo test -p blitz-dom --no-default-features
+--features svg,woff,accessibility` 131 passed and the same 1 failed; `cargo test -p
+blitz-paint` 12 passed; `cargo check` of the same crates with no new warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
@@ -77,7 +82,8 @@ moves lines next to 0027's opacity layer in `render_element`; 0030 edits 0025's
 edits 0007/0023's `flush_is_focussable` and 0011's Focus action line; 0032 uses 0031's
 `is_focusable_area`. 0028–0032 each add a line to `tests/blitz-tests/tests/all.rs`. 0033
 depends on the Stylo series (`../stylo/README.md`: without it `blitz-paint` does not compile);
-drop or rebase them together.
+drop or rebase them together. 0034 edits 0033's lines in `draw_input` and adds tests to its
+`accent_color.rs`.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -114,6 +120,7 @@ drop or rebase them together.
 | 0031 | focusable area apart from sequentially focusable; `set_focus_to` checks it | Q3a | `queue/focus` (measured); blitz-tests `focusable_area` | low |
 | 0032 | focus fixup | Q3b | `queue/focus` (measured); blitz-tests `focus_fixup` | low |
 | 0033 | checkbox and radio accent from `accent-color` | Q4 | `queue/accent` (measured: its pixel golden), `m3/todos-look`; blitz-tests `accent_color` | low |
+| 0034 | tick and radio gap keep contrast with the accent | Q4a | `queue/accent` (measured: its pixel golden, 214 pixels differ without it); blitz-tests `accent_color` | low |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
@@ -1161,10 +1168,43 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Rebase risk:** low (one expression).
 - **Drop when:** upstream reads `accent-color` (it needs Stylo's property for Servo first).
 - **Look for:** `accent_color` in `form_controls.rs`.
-- **Limits:** CSS UI 4: "The UA must maintain contrast for legibility of the control"; the
-  tick stays white on any accent (Blitz's drawing, unchanged: a light `accent-color` gives a
-  faint tick). Chromium switches the tick to dark on a light accent; follow-up Q4a in
-  `docs/gpu/blitz-design.md` 12.
+- **Limits:** the tick's contrast on a light accent is 0034's.
+
+### 0034 Keep the checkbox tick and the radio gap legible on a light accent
+
+- **File:** `0034-Keep-the-checkbox-tick-and-the-radio-gap-legible-on-.patch` (+86 −4, 2 files;
+  the code +37 −4).
+- **Milestone:** desktop work queue Q4a.
+- **What / why:** CSS UI 4 7.1: "The UA must maintain contrast for legibility of the control,
+  and in order to do so may adjust the luminance or brightness of the color or make color
+  substitutions in other parts of the control (e.g. switching an overlaid glyph from using
+  color to using background-color)." Blitz drew the tick of a checked checkbox and the gap
+  between a checked radio button's ring and dot always white, so on a light `accent-color` they
+  vanished (white on `#ffeb3b`: contrast 1.2). They are now white unless white's WCAG 2
+  contrast ratio with the accent is under 3 and black's is higher (`on_accent_color`): the rule
+  of Chromium's `ThemePainterDefault` (`CalculateColorSchemeForAccentColor` with
+  `kMinimumVisibleContrastRatio` 3, for the checked, enabled checkbox and radio button; it
+  flips the part drawn over the accent to its dark colour). A disabled control keeps Blitz's
+  gray and white (Chromium does not adjust disabled controls either). Blitz's other choices
+  stay: which parts carry the accent, the shapes.
+- **Without it:** a light accent hides the checked state (a yellow box with a near-invisible
+  white tick).
+- **Touches:** `blitz-paint/src/render/form_controls.rs` (`draw_input`, `draw_checkbox`,
+  `draw_radio_button`, new `relative_luminance`, `contrast_ratio`, `on_accent_color`).
+  `tests/blitz-tests/tests/accent_color.rs`.
+- **Covered by:** `tests/desktop/queue/accent.txt` (rows `light`, `#ffeb3b`: black tick and
+  gap, and `dark`, `#1a237e`: white). **Measured** (2026-11-23): without 0034, 214 pixels of
+  the golden differ (the golden allows 1 per mille, 56 pixels; the default 5 per mille would
+  have hidden them); the six rows of Q4 are pixel-identical with and without it (their accents
+  have contrast 3 or more with white), and `m3/todos-look` passes unchanged. blitz-tests
+  `accent_color` (4 more: 2 fail without it, 2 guard dark and medium accents and disabled).
+- **Rebase risk:** low.
+- **Drop when:** upstream keeps the tick legible on its own.
+- **Look for:** `on_accent_color` in `form_controls.rs`.
+- **Limits:** the unchecked checkbox's border is the accent too (Blitz's choice of accented
+  parts), so a light accent also gives a faint unchecked border; a translucent accent is used
+  as is, while CSS UI 4 says the UA "must first pre-compose it over the Canvas system color"
+  (follow-ups in `docs/gpu/blitz-design.md` 12, "Q4a and Q6a").
 
 ## Not patched
 

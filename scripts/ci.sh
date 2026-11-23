@@ -54,7 +54,9 @@
 #                      python3 and openssl; skipped without cargo)
 #   desktop-window     scripts/desktop.sh window: the todos app in a real window on this
 #                      display, closing itself after 3 s idle (first frame, idle CPU and frames
-#                      checked; nothing injected); skipped without DISPLAY or WAYLAND_DISPLAY
+#                      checked; nothing injected), then the system colour scheme from a fake
+#                      XDG desktop portal in a private D-Bus session (tests/desktop/theme,
+#                      desktop work queue Q6a); skipped without DISPLAY or WAYLAND_DISPLAY
 #   desktop-windows    scripts/desktop.sh windows: one view, three OS windows (main,
 #                      preferences, bare) with their titles and sizes, closing themselves
 #                      (M6), on one GPU device and vello renderer (three with

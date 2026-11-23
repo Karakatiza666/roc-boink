@@ -62,6 +62,12 @@ arboard = { version = "3.6", default-features = false, features = ["wayland-data
 # thread; never a modal call on the main thread.
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 
+# Desktop work queue Q6a: the colour scheme from the XDG desktop portal (portal.rs), on
+# the zbus that accesskit_unix already brings (the same version and `async-io` runtime; the
+# `blocking-api` feature adds no crate).
+[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+
 # Milestone M7: the wakeups of the IO threads on Windows (hostio/os.rs: a loopback socket
 # and WSAPoll).
 [target.'cfg(windows)'.dependencies]
