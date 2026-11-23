@@ -242,6 +242,9 @@ UI=(
 	"queue/clips tests/desktop/queue/clips.roc"
 	"queue/svg tests/desktop/queue/svg.roc"
 	"queue/svg_shp tests/desktop/queue/svg_shp/app.roc"
+	"queue/focus tests/desktop/queue/focus.roc"
+	"queue/effects tests/desktop/queue/effects.roc"
+	"queue/body tests/desktop/queue/body.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,

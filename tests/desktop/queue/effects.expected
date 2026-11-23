@@ -1,0 +1,5 @@
+> start
+> size 360 280
+> expect pixels goldens/effects.png
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

@@ -1,0 +1,238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 07:10:29 +0400
+Subject: [PATCH 28/32] Paint the outline and the outer box shadow inside the
+ effect layers
+
+Blitz drew an element's outline and outer box shadow before it pushed the
+clip-path, mask, opacity and filter layers, so none of those effects
+applied to them: an `opacity: 0.5` card's shadow was painted at full
+strength, and a `clip-path` did not clip the element's outline or shadow.
+CSS applies them to all the element paints: opacity blends the element
+rendered offscreen as a whole (CSS Color 4), and clipping and masking
+apply to the element's content, borders, outline and descendants (CSS
+Masking 1, which renders the element on a temporary canvas and then
+applies filter effects, clipping, masking and opacity in that order).
+
+The outline and the outer shadow are now drawn first inside the opacity
+and filter layer, under the element's own clips, before the background.
+That layer covers them: its bounds include `outset_ink_rect` (the border
+box grown by the outline width and each outer shadow's offset, spread and
+three standard deviations of its blur). An element with a backdrop filter
+keeps the layer at its border box (it filters the backdrop there), so its
+outline and shadow are drawn inside the clip-path and mask layers but
+outside that layer, without the element's opacity and filter. The CSS
+`clip` and blend layers already wrapped them.
+---
+ packages/blitz-paint/src/render.rs            | 31 +++++--
+ packages/blitz-paint/src/render/box_shadow.rs | 22 ++++-
+ tests/blitz-tests/tests/all.rs                |  1 +
+ tests/blitz-tests/tests/outset_effects.rs     | 83 +++++++++++++++++++
+ 4 files changed, 129 insertions(+), 8 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/outset_effects.rs
+
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+index 65d066fd..c3221b73 100644
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -798,13 +798,18 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+ 
+         let paints_own_box = !node.is_inline_with_only_block_children();
+ 
+-        self.clips.set(scene, &self.layer_manager, clip.id);
+-        cx.draw_outline(scene);
+-        if paints_own_box {
+-            cx.draw_outset_box_shadow(scene);
+-        }
++        // The outline and the outer box shadow are painted inside the clip-path, mask,
++        // opacity and filter layers: those effects apply to all the element paints (CSS
++        // Masking 1, CSS Color 4 `opacity`, Filter Effects 1), so a translucent element's
++        // shadow is translucent too.
++        let draw_outset = |scene: &mut _, cx: &ElementCx<'_, '_>| {
++            cx.draw_outline(scene);
++            if paints_own_box {
++                cx.draw_outset_box_shadow(scene);
++            }
++        };
+ 
+-        // clip-path clip ayer
++        // clip-path clip layer
+         self.with_effect_layer(
+             scene,
+             node,
+@@ -835,6 +840,15 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+                 let backdrop_filter =
+                     convert_filters(&effects.backdrop_filter.0, border_box).map(Arc::new);
+ 
++                // A backdrop filter's layer is the border box (it filters the backdrop
++                // there), which would cut the outline and the shadow: they stay outside it,
++                // without the element's opacity and filter.
++                let has_backdrop_filter = backdrop_filter.is_some();
++                if has_backdrop_filter {
++                    self.clips.set(scene, &self.layer_manager, clip.id);
++                    draw_outset(scene, &cx);
++                }
++
+                 // Adjust effect layer clip by filter expansion area
+                 //
+                 // Returns a rectangle centered at the origin representing how much the filter
+@@ -878,7 +892,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+                     let bounds = if node.flags.paints_adopted_boxes() {
+                         visible
+                     } else {
+-                        let mut content = overflow.union(border_box);
++                        let mut content = overflow.union(cx.outset_ink_rect());
+                         if let Some(sc) = &node.stacking_context {
+                             let hoisted = sc.hoisted_content_bbox(node.tree(), node.id, self.scale);
+                             content = content.union(Rect::new(
+@@ -908,6 +922,9 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+                     backdrop_filter,
+                     |scene| {
+                         self.clips.set(scene, &self.layer_manager, clip.id);
++                        if !has_backdrop_filter {
++                            draw_outset(scene, &cx);
++                        }
+                         if paints_own_box {
+                             cx.draw_background(scene);
+                             cx.draw_inset_box_shadow(scene);
+diff --git a/packages/blitz-paint/src/render/box_shadow.rs b/packages/blitz-paint/src/render/box_shadow.rs
+index 7a65dd06..8601c9dc 100644
+--- a/packages/blitz-paint/src/render/box_shadow.rs
++++ b/packages/blitz-paint/src/render/box_shadow.rs
+@@ -3,7 +3,7 @@ use super::background::get_cyclic;
+ use crate::color::{Color, ToColorColor as _};
+ use anyrender::{BoxShadowKind, NonUniformRoundedRect, PaintScene};
+ use blitz_dom::CopyStyleGetters;
+-use kurbo::Vec2;
++use kurbo::{Rect, Vec2};
+ use style::properties::generated::longhands::background_clip::single_value::computed_value::T as StyloBackgroundClip;
+ use style::values::computed::BoxShadow;
+ 
+@@ -48,6 +48,26 @@ impl ElementCx<'_, '_> {
+         }
+     }
+ 
++    /// The area the outline and the outer box shadows paint in, with the border box, in the
++    /// element's coordinates (scaled): what a layer around all the element paints (opacity,
++    /// filters) must cover besides its contents.
++    pub(super) fn outset_ink_rect(&self) -> Rect {
++        let border_box = self.frame.border_box;
++        let outline = self.frame.outline_width;
++        let mut rect = border_box.inflate(outline, outline);
++        for shadow in self.style.get_effects().box_shadow.0.iter().filter(|s| !s.inset) {
++            let offset = Vec2::new(
++                shadow.base.horizontal.px() as f64,
++                shadow.base.vertical.px() as f64,
++            ) * self.scale;
++            // A Gaussian blur of standard deviation `blur / 2` is drawn to 3 deviations
++            let reach =
++                (shadow.spread.px() as f64 + shadow.base.blur.px() as f64 * 1.5) * self.scale;
++            rect = rect.union(border_box.inflate(reach, reach) + offset);
++        }
++        rect
++    }
++
+     pub(super) fn draw_inset_box_shadow(&self, scene: &mut impl PaintScene) {
+         let box_shadow = &self.style.get_effects().box_shadow.0;
+         if !box_shadow.iter().any(|s| s.inset) {
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 2a92663e..294389a8 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -61,6 +61,7 @@ mod link_rel_attribute;
+ mod native_wheel_data;
+ mod oof_dynamic_cb;
+ mod outset_box_shadow_shape;
++mod outset_effects;
+ mod overscroll_behavior;
+ mod paint_order;
+ mod paint_tree_bench;
+diff --git a/tests/blitz-tests/tests/outset_effects.rs b/tests/blitz-tests/tests/outset_effects.rs
+new file mode 100644
+index 00000000..0979580f
+--- /dev/null
++++ b/tests/blitz-tests/tests/outset_effects.rs
+@@ -0,0 +1,83 @@
++//! Opacity, clip paths and masks apply to all an element paints, its outline
++//! and its outer box shadow included (CSS Color 4 `opacity`: the element is
++//! rendered offscreen and blended as a whole; CSS Masking 1: clipping and
++//! masking apply to the element's content, borders, outline and descendants).
++//! Before, the outline and the outer shadow were drawn before (outside) those
++//! layers: an `opacity: 0.5` card's shadow was painted at full strength.
++
++use anyrender::render_to_buffer;
++use anyrender_vello_cpu::VelloCpuImageRenderer;
++use blitz_paint::paint_scene;
++use blitz_test_harness::{Harness, HarnessOptions};
++
++const WHITE: [u8; 3] = [255, 255, 255];
++const BLACK: [u8; 3] = [0, 0, 0];
++
++/// The pixel at (x, y) of a 40x40 white box at (50, 50), styled by `style`,
++/// on a white page, painted at 200x200.
++fn pixel(style: &str, x: usize, y: usize) -> [u8; 3] {
++    let html = format!(
++        r#"<html style="background:#ffffff"><body style="margin:0">
++    <div style="position:absolute; left:50px; top:50px; width:40px; height:40px; background:#ffffff; {style}"></div>
++</body></html>"#
++    );
++    let mut harness = Harness::from_html_with(
++        &html,
++        HarnessOptions {
++            width: 200,
++            height: 200,
++            ..Default::default()
++        },
++    );
++    let mut doc = harness.base_mut();
++    let buffer = render_to_buffer::<VelloCpuImageRenderer, _>(
++        |scene| paint_scene(scene, &mut doc, 1.0, 200, 200, 0, 0),
++        200,
++        200,
++    );
++    let idx = (y * 200 + x) * 4;
++    [buffer[idx], buffer[idx + 1], buffer[idx + 2]]
++}
++
++/// About half black on white: what `opacity: 0.5` gives a black pixel.
++fn is_half(px: [u8; 3]) -> bool {
++    px.iter().all(|&c| (100..=160).contains(&c))
++}
++
++const SHADOW: &str = "box-shadow: 0 0 0 10px #000000;";
++const OUTLINE: &str = "outline: 10px solid #000000;";
++
++#[test]
++fn shadow_and_outline_without_effects() {
++    // Guards: 5 px outside the box, inside the 10 px shadow or outline.
++    assert_eq!(pixel(SHADOW, 45, 70), BLACK);
++    assert_eq!(pixel(OUTLINE, 45, 70), BLACK);
++}
++
++#[test]
++fn opacity_applies_to_the_outer_shadow() {
++    let px = pixel(&format!("{SHADOW} opacity: 0.5;"), 45, 70);
++    assert!(is_half(px), "{px:?}");
++    // The shadow's far edge: the opacity layer covers all of it.
++    let px = pixel(&format!("{SHADOW} opacity: 0.5;"), 41, 41);
++    assert!(is_half(px), "{px:?}");
++}
++
++#[test]
++fn opacity_applies_to_the_outline() {
++    let px = pixel(&format!("{OUTLINE} opacity: 0.5;"), 45, 70);
++    assert!(is_half(px), "{px:?}");
++}
++
++#[test]
++fn clip_path_clips_the_outer_shadow_and_the_outline() {
++    assert_eq!(pixel(&format!("{SHADOW} clip-path: inset(0);"), 45, 70), WHITE);
++    assert_eq!(pixel(&format!("{OUTLINE} clip-path: inset(0);"), 45, 70), WHITE);
++}
++
++#[test]
++fn mask_hides_the_outer_shadow_outside_the_mask_painting_area() {
++    let mask = "mask-image: linear-gradient(#000000, #000000);";
++    assert_eq!(pixel(&format!("{SHADOW} {mask}"), 45, 70), WHITE);
++    assert_eq!(pixel(&format!("{OUTLINE} {mask}"), 45, 70), WHITE);
++}

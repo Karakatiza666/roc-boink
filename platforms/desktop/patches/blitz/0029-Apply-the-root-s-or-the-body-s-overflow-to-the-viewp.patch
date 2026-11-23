@@ -1,0 +1,456 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 07:14:38 +0400
+Subject: [PATCH 29/32] Apply the root's or the body's overflow to the viewport
+
+CSS Overflow 3 ("overflow viewport propagation"): UAs must apply the
+`overflow` values of the root element to the viewport; when the root is
+an HTML `html` element whose `overflow` is `visible` on both axes and has
+a `body` child that is not `display: none`, the values of the first such
+child are applied instead; the element they come from then has a used
+`overflow` of `visible`; `visible` applied to the viewport is `auto`.
+Blitz applied neither: `body { overflow: hidden }` clipped at the body's
+box (and, since the clips follow the containing-block chain, also the
+z-indexed boxes inside it), the body was a scroll container, and the
+viewport scrolled by wheel whatever the root's or the body's overflow.
+
+`Node::propagates_overflow_to_viewport` says which element propagates
+(containment on the root or the body turns the body case off, as for the
+`writing-mode` propagation), and `Node::used_overflow` is the computed
+`overflow` except `visible` for that element. The readers of `overflow`
+use it: which boxes clip (`content_clip_axes`, so painting and hit
+testing), paint layer roots, scroll ranges, `is_scroll_container`,
+scrollbars, touch panning, and Taffy (`StyleFlags::OVERFLOW_PROPAGATED`
+makes the style wrapper report `visible`). The viewport's scroll range
+follows `BaseDocument::viewport_overflow`: `hidden` scrolls only by
+program, `clip` not at all.
+
+Not handled: a change of the root's `overflow` that changes whether the
+body propagates does not damage the body's layout by itself.
+---
+ packages/blitz-dom/src/events/pointer.rs      |   7 +-
+ packages/blitz-dom/src/layout/paint_tree.rs   |  14 ++-
+ packages/blitz-dom/src/node/node.rs           |  79 ++++++++++++-
+ packages/blitz-dom/src/node/scrollbar.rs      |  10 +-
+ packages/blitz-dom/src/scrolling.rs           |  53 +++++++--
+ packages/stylo_taffy/src/wrapper.rs           |   9 ++
+ tests/blitz-tests/tests/all.rs                |   1 +
+ .../blitz-tests/tests/overflow_propagation.rs | 104 ++++++++++++++++++
+ 8 files changed, 251 insertions(+), 26 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/overflow_propagation.rs
+
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 39c613b6..a232c345 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -185,9 +185,12 @@ fn touch_action_pan_axes(doc: &BaseDocument, node_id: NodeId) -> (bool, bool) {
+                 allow_y &= touch_action.intersects(pan_y_flags);
+             }
+ 
+-            let scrolls_x = matches!(style.clone_overflow_x(), Overflow::Scroll | Overflow::Auto)
++            let (overflow_x, overflow_y) = node
++                .used_overflow()
++                .unwrap_or((Overflow::Visible, Overflow::Visible));
++            let scrolls_x = matches!(overflow_x, Overflow::Scroll | Overflow::Auto)
+                 && node.scroll_width() > node.client_width();
+-            let scrolls_y = matches!(style.clone_overflow_y(), Overflow::Scroll | Overflow::Auto)
++            let scrolls_y = matches!(overflow_y, Overflow::Scroll | Overflow::Auto)
+                 && node.scroll_height() > node.client_height();
+             done_x |= scrolls_x;
+             done_y |= scrolls_y;
+diff --git a/packages/blitz-dom/src/layout/paint_tree.rs b/packages/blitz-dom/src/layout/paint_tree.rs
+index 76768111..083a2395 100644
+--- a/packages/blitz-dom/src/layout/paint_tree.rs
++++ b/packages/blitz-dom/src/layout/paint_tree.rs
+@@ -699,9 +699,12 @@ impl Node {
+                 || e.text_input_data().is_some()
+         });
+         let both = contain_paint || replaced;
++        let (overflow_x, overflow_y) = self
++            .used_overflow()
++            .unwrap_or((Overflow::Visible, Overflow::Visible));
+         (
+-            both || !matches!(box_style.overflow_x, Overflow::Visible),
+-            both || !matches!(box_style.overflow_y, Overflow::Visible),
++            both || !matches!(overflow_x, Overflow::Visible),
++            both || !matches!(overflow_y, Overflow::Visible),
+         )
+     }
+ 
+@@ -723,9 +726,12 @@ impl Node {
+             return true;
+         };
+         let box_style = style.get_box();
++        let (overflow_x, overflow_y) = self
++            .used_overflow()
++            .unwrap_or((Overflow::Visible, Overflow::Visible));
+         style.clone_position() != Position::Static
+-            || !matches!(box_style.overflow_x, Overflow::Visible)
+-            || !matches!(box_style.overflow_y, Overflow::Visible)
++            || !matches!(overflow_x, Overflow::Visible)
++            || !matches!(overflow_y, Overflow::Visible)
+             || box_style.slow_clone_contain().contains(Contain::PAINT)
+             || self.element_data().is_some_and(|e| {
+                 e.raster_image_data().is_some()
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index 02366435..e7812f96 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -30,6 +30,7 @@ use style::shared_lock::SharedRwLock;
+ use style::stylesheets::UrlExtraData;
+ use style::values::computed::CSSPixelLength;
+ use style::values::computed::Display as StyloDisplay;
++use style::values::computed::Overflow;
+ use style::values::computed::Rotate;
+ use style::values::generics::transform::{Scale, Translate};
+ use style::values::specified::box_::{DisplayInside, DisplayOutside};
+@@ -1237,6 +1238,9 @@ impl Node {
+             if let Some(inline_layout) = el.inline_layout_data.as_deref() {
+                 flags |= inline_layout.span_cb_flags;
+             }
++            if self.propagates_overflow_to_viewport() {
++                flags |= stylo_taffy::StyleFlags::OVERFLOW_PROPAGATED;
++            }
+         }
+ 
+         #[cfg(feature = "writing-mode")]
+@@ -2172,13 +2176,76 @@ impl Node {
+         )
+     }
+ 
+-    /// Whether the node is a scroll container: its `overflow` is not `visible` or `clip` on
+-    /// at least one axis.
++    /// Whether the node is a scroll container: its used `overflow` is not `visible` or `clip`
++    /// on at least one axis.
+     pub fn is_scroll_container(&self) -> bool {
+-        self.primary_styles().is_some_and(|styles| {
+-            let box_style = styles.get_box();
+-            box_style.overflow_x.is_scrollable() || box_style.overflow_y.is_scrollable()
+-        })
++        self.used_overflow()
++            .is_some_and(|(x, y)| x.is_scrollable() || y.is_scrollable())
++    }
++
++    /// The node's used `overflow-x` and `overflow-y` (`None` without styles): its computed
++    /// values, except `visible` for the element whose values are applied to the viewport
++    /// (see [`Self::propagates_overflow_to_viewport`]).
++    pub fn used_overflow(&self) -> Option<(Overflow, Overflow)> {
++        let style = self.primary_styles()?;
++        if self.propagates_overflow_to_viewport() {
++            return Some((Overflow::Visible, Overflow::Visible));
++        }
++        let box_style = style.get_box();
++        Some((box_style.overflow_x, box_style.overflow_y))
++    }
++
++    /// Whether this element's `overflow` is applied to the viewport (CSS Overflow 3, "overflow
++    /// viewport propagation"): the root element's is, unless the root is an HTML `html`
++    /// element with `visible` on both axes and a `body` child that is not `display: none`;
++    /// then the first such child's is. The element it is propagated from has a used
++    /// `overflow` of `visible`. Containment on either element turns the `body` case off
++    /// (CSS Containment 2), as for `writing-mode`.
++    pub fn propagates_overflow_to_viewport(&self) -> bool {
++        let NodeData::Element(el) = &self.data else {
++            return false;
++        };
++        let tree = self.tree();
++        let Some(parent) = self.parent.and_then(|id| tree.get(id)) else {
++            return false;
++        };
++        if matches!(parent.data, NodeData::Document(_)) {
++            return true;
++        }
++        let is_html = |node: &Node, name: LocalName| {
++            matches!(&node.data, NodeData::Element(e) if e.name.local == name && e.name.ns == markup5ever::ns!(html))
++        };
++        if el.name.local != local_name!("body") || el.name.ns != markup5ever::ns!(html) {
++            return false;
++        }
++        if !is_html(parent, local_name!("html"))
++            || !parent
++                .parent
++                .and_then(|id| tree.get(id))
++                .is_some_and(|doc| matches!(doc.data, NodeData::Document(_)))
++        {
++            return false;
++        }
++        let Some(root_style) = parent.primary_styles() else {
++            return false;
++        };
++        let root_box = root_style.get_box();
++        if root_box.overflow_x != Overflow::Visible
++            || root_box.overflow_y != Overflow::Visible
++            || !root_style.clone_contain().is_empty()
++        {
++            return false;
++        }
++        let first_body = parent.children.iter().filter_map(|&id| tree.get(id)).find(|child| {
++            is_html(child, local_name!("body"))
++                && child
++                    .primary_styles()
++                    .is_some_and(|style| style.clone_display() != StyloDisplay::None)
++        });
++        first_body.is_some_and(|body| body.id == self.id)
++            && self
++                .primary_styles()
++                .is_some_and(|style| style.clone_contain().is_empty())
+     }
+ 
+     /// Whether the node's `overscroll-behavior` stops scroll chaining on each axis.
+diff --git a/packages/blitz-dom/src/node/scrollbar.rs b/packages/blitz-dom/src/node/scrollbar.rs
+index 498026fa..64026c42 100644
+--- a/packages/blitz-dom/src/node/scrollbar.rs
++++ b/packages/blitz-dom/src/node/scrollbar.rs
+@@ -80,19 +80,19 @@ impl Node {
+     /// `scrollbar-width: none`.
+     pub fn wants_scrollbar(&self, axis: AbsoluteAxis) -> bool {
+         use style::values::computed::Overflow;
+-        let Some(style) = self.primary_styles() else {
+-            return false;
+-        };
+         if self.scrollbar_width() == ScrollbarWidth::None {
+             return false;
+         }
++        let Some((overflow_x, overflow_y)) = self.used_overflow() else {
++            return false;
++        };
+         let (overflow, scroll_extent) = match axis {
+             AbsoluteAxis::Horizontal => (
+-                style.clone_overflow_x(),
++                overflow_x,
+                 (self.scroll_width() - self.client_width()) as f64,
+             ),
+             AbsoluteAxis::Vertical => (
+-                style.clone_overflow_y(),
++                overflow_y,
+                 (self.scroll_height() - self.client_height()) as f64,
+             ),
+         };
+diff --git a/packages/blitz-dom/src/scrolling.rs b/packages/blitz-dom/src/scrolling.rs
+index 68dfcb6e..8f31e37b 100644
+--- a/packages/blitz-dom/src/scrolling.rs
++++ b/packages/blitz-dom/src/scrolling.rs
+@@ -17,13 +17,8 @@ fn node_scroll_range(node: &Node, include_hidden: bool) -> (Point<f64>, Point<f6
+         _ => false,
+     };
+     let (can_x_scroll, can_y_scroll) = node
+-        .primary_styles()
+-        .map(|styles| {
+-            (
+-                scrollable(styles.clone_overflow_x()),
+-                scrollable(styles.clone_overflow_y()),
+-            )
+-        })
++        .used_overflow()
++        .map(|(x, y)| (scrollable(x), scrollable(y)))
+         .unwrap_or((false, false));
+     let (min, max) = node.scroll_range();
+     (
+@@ -530,6 +525,29 @@ impl BaseDocument {
+         })
+     }
+ 
++    /// The `overflow-x` and `overflow-y` applied to the viewport: those of the element that
++    /// propagates them (the root element or its `body`, see
++    /// [`Node::propagates_overflow_to_viewport`]), `visible` read as `auto`.
++    pub fn viewport_overflow(&self) -> (Overflow, Overflow) {
++        let auto = |overflow| match overflow {
++            Overflow::Visible => Overflow::Auto,
++            overflow => overflow,
++        };
++        let Some(root) = self.try_root_element() else {
++            return (Overflow::Auto, Overflow::Auto);
++        };
++        let source = root
++            .children
++            .iter()
++            .map(|&id| &self.nodes[id])
++            .find(|child| child.propagates_overflow_to_viewport())
++            .unwrap_or(root);
++        match source.primary_styles() {
++            Some(style) => (auto(style.clone_overflow_x()), auto(style.clone_overflow_y())),
++            None => (Overflow::Auto, Overflow::Auto),
++        }
++    }
++
+     /// Duration (in milliseconds) of an animated scroll.
+     const SMOOTH_SCROLL_DURATION_MS: f64 = 300.0;
+ 
+@@ -561,9 +579,26 @@ impl BaseDocument {
+                 let scale = self.viewport.scale() as f64;
+                 let window_width = self.viewport.window_size.0 as f64 / scale;
+                 let window_height = self.viewport.window_size.1 as f64 / scale;
++                // The overflow applied to the viewport (CSS Overflow 3, "overflow viewport
++                // propagation"; `visible` is `auto` there): `hidden` scrolls only by program,
++                // `clip` not at all.
++                let (overflow_x, overflow_y) = self.viewport_overflow();
++                let scrolls = |overflow| match overflow {
++                    Overflow::Clip => false,
++                    Overflow::Hidden => include_hidden,
++                    _ => true,
++                };
+                 let max = Point {
+-                    x: (content_width - window_width).max(0.0),
+-                    y: (content_height - window_height).max(0.0),
++                    x: if scrolls(overflow_x) {
++                        (content_width - window_width).max(0.0)
++                    } else {
++                        0.0
++                    },
++                    y: if scrolls(overflow_y) {
++                        (content_height - window_height).max(0.0)
++                    } else {
++                        0.0
++                    },
+                 };
+                 (self.viewport_scroll(), Point::ZERO, max)
+             }
+diff --git a/packages/stylo_taffy/src/wrapper.rs b/packages/stylo_taffy/src/wrapper.rs
+index 6485cdb2..348cf88c 100644
+--- a/packages/stylo_taffy/src/wrapper.rs
++++ b/packages/stylo_taffy/src/wrapper.rs
+@@ -34,6 +34,9 @@ bitflags! {
+         const IS_BUTTON = 1 << 3;
+         /// Whether the node is a button-type input whose label always uses block layout
+         const IS_BUTTON_INPUT = 1 << 4;
++        /// Whether the node's `overflow` is applied to the viewport (the root element, or the
++        /// `body` it propagates from), so its used `overflow` is `visible`
++        const OVERFLOW_PROPAGATED = 1 << 5;
+     }
+ }
+ 
+@@ -210,6 +213,12 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T>
+ 
+     #[inline]
+     fn overflow(&self) -> taffy::Point<taffy::Overflow> {
++        if self.flags.contains(StyleFlags::OVERFLOW_PROPAGATED) {
++            return taffy::Point {
++                x: taffy::Overflow::Visible,
++                y: taffy::Overflow::Visible,
++            };
++        }
+         let box_styles = self.style.get_box();
+         let overflow = taffy::Point {
+             x: convert::overflow(box_styles.overflow_x),
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 294389a8..ac7f01f4 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -62,6 +62,7 @@ mod native_wheel_data;
+ mod oof_dynamic_cb;
+ mod outset_box_shadow_shape;
+ mod outset_effects;
++mod overflow_propagation;
+ mod overscroll_behavior;
+ mod paint_order;
+ mod paint_tree_bench;
+diff --git a/tests/blitz-tests/tests/overflow_propagation.rs b/tests/blitz-tests/tests/overflow_propagation.rs
+new file mode 100644
+index 00000000..717aedbc
+--- /dev/null
++++ b/tests/blitz-tests/tests/overflow_propagation.rs
+@@ -0,0 +1,104 @@
++//! Overflow viewport propagation (CSS Overflow 3): the root element's
++//! `overflow` is applied to the viewport, or, when the root's is `visible`,
++//! that of its `body`; the element it comes from then has a used `overflow`
++//! of `visible`. Before, Blitz applied neither: `body { overflow: hidden }`
++//! clipped at the body's box (since the clip-chain patches also the
++//! z-indexed boxes inside it), and the viewport scrolled whatever the root's
++//! or the body's overflow said.
++
++use anyrender::render_to_buffer;
++use anyrender_vello_cpu::VelloCpuImageRenderer;
++use blitz_paint::paint_scene;
++use blitz_test_harness::{Harness, HarnessOptions};
++
++const WHITE: [u8; 3] = [255, 255, 255];
++const BLACK: [u8; 3] = [0, 0, 0];
++
++fn harness(html: &str) -> Harness {
++    Harness::from_html_with(
++        html,
++        HarnessOptions {
++            width: 200,
++            height: 200,
++            ..Default::default()
++        },
++    )
++}
++
++fn pixel(harness: &mut Harness, x: usize, y: usize) -> [u8; 3] {
++    let mut doc = harness.base_mut();
++    let buffer = render_to_buffer::<VelloCpuImageRenderer, _>(
++        |scene| paint_scene(scene, &mut doc, 1.0, 200, 200, 0, 0),
++        200,
++        200,
++    );
++    let idx = (y * 200 + x) * 4;
++    [buffer[idx], buffer[idx + 1], buffer[idx + 2]]
++}
++
++/// A 50 px high body with `body_style`, holding a 150 px high black box and a
++/// z-indexed one beside it, and 1000 px of content below (the document is
++/// taller than the viewport).
++fn page(html_style: &str, body_style: &str) -> String {
++    format!(
++        r#"<html style="background:#ffffff; {html_style}"><body style="margin:0; height:50px; {body_style}">
++    <div id="tall" style="width:50px; height:150px; background:#000000;"></div>
++    <div id="z" style="position:relative; z-index:1; left:100px; top:-150px; width:50px; height:150px; background:#000000;"></div>
++    <div style="height:1000px"></div>
++</body></html>"#
++    )
++}
++
++#[test]
++fn body_overflow_hidden_does_not_clip_at_the_body() {
++    let mut h = harness(&page("", "overflow:hidden"));
++    assert_eq!(pixel(&mut h, 25, 100), BLACK);
++    assert_eq!(pixel(&mut h, 125, 100), BLACK, "the z-indexed box");
++    // Nor hit testing.
++    assert_eq!(h.hit_node(25.0, 100.0), h.node("#tall"));
++    let body = h.node("body");
++    assert!(!h.base().get_node(body).unwrap().is_scroll_container());
++}
++
++#[test]
++fn body_overflow_hidden_stops_user_scrolling_of_the_viewport() {
++    let mut h = harness(&page("", "overflow:hidden"));
++    h.wheel_at(100.0, 100.0, 0.0, -300.0);
++    assert_eq!(h.base().viewport_scroll().y, 0.0);
++    // A programmatic scroll still scrolls an `overflow: hidden` viewport.
++    let root = h.node("html");
++    h.base_mut()
++        .scroll_to(root, 0.0, 100.0, blitz_dom::ScrollBehavior::Instant);
++    assert_eq!(h.base().viewport_scroll().y, 100.0);
++}
++
++#[test]
++fn root_overflow_applies_to_the_viewport() {
++    // The root's `hidden` wins over the body's, which is not propagated: the body
++    // clips at its own box.
++    let mut h = harness(&page("overflow:hidden", "overflow:hidden"));
++    h.wheel_at(100.0, 100.0, 0.0, -300.0);
++    assert_eq!(h.base().viewport_scroll().y, 0.0);
++    assert_eq!(pixel(&mut h, 25, 100), WHITE);
++    // `overflow: clip` forbids programmatic scrolls too.
++    let mut h = harness(&page("overflow:clip", ""));
++    let root = h.node("html");
++    h.base_mut()
++        .scroll_to(root, 0.0, 100.0, blitz_dom::ScrollBehavior::Instant);
++    assert_eq!(h.base().viewport_scroll().y, 0.0);
++}
++
++#[test]
++fn visible_viewport_scrolls() {
++    // Guard: with `visible` everywhere the viewport scrolls (as `auto`).
++    let mut h = harness(&page("", ""));
++    h.wheel_at(100.0, 100.0, 0.0, -300.0);
++    assert!(h.base().viewport_scroll().y > 0.0);
++}
++
++#[test]
++fn body_with_containment_keeps_its_overflow() {
++    // Containment on the body turns the propagation off: the body clips.
++    let mut h = harness(&page("", "overflow:hidden; contain:paint"));
++    assert_eq!(pixel(&mut h, 25, 100), WHITE);
++}

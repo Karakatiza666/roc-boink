@@ -46,7 +46,12 @@ format-patch --zero-commit`; the author line is a placeholder), which keeps reba
   windows, and the host's line at the end, `gpu: N devices, M vello renderers for K windows`
   (counted by patch 0002), must say 1 device and 1 vello renderer for 3 windows; run again
   with `SHP_SHARED_GPU=0` it must say 3 and 3, so the check sees the difference (measured
-  2026-11-22 on Wayland: 1 and 1, and 3 and 3). The a11y check's windows app runs on the shared
+  2026-11-22 on Wayland: 1 and 1, and 3 and 3). **Measured again** (2026-11-23, desktop work queue Q3c, with
+  `scripts/desktop.sh` touching the unpacked files): `series` without 0002, then empty, made
+  the crate again (`anyrender_vello 0.16.0 with 1 patches`, `with 0 patches`) and cargo
+  recompiled it each time; the host failed to build both times (without 0002:
+  `window_gpu_counts` not found; without both: also `VelloSharedContext` and
+  `with_shared_context`), so the M7 claims stand. The a11y check's windows app runs on the shared
   device too. **No automated check of the timing**: run the windows example with
   `SHP_LOG_TIMING=1`, once with `SHP_SHARED_GPU=0`, and compare the renderer times (the M7 table
   in `docs/gpu/blitz-design.md` 12).
@@ -75,7 +80,8 @@ format-patch --zero-commit`; the author line is a placeholder), which keeps reba
 - **Touches:** `src/lib.rs` (exports `window_gpu_counts`). `src/window_renderer.rs`: the two
   statics and `window_gpu_counts` before `VelloSharedContext`; in `resume`, the device made
   when none is shared and the vello renderer made when none is shared.
-- **Covered by:** `scripts/desktop.sh windows` (above).
+- **Covered by:** `scripts/desktop.sh windows` (above), and the host build: **measured**
+  (2026-11-23, Q3c) without 0002 the host does not compile (`window_gpu_counts`).
 - **Rebase risk:** low on its own, but its context is 0001's code in `resume`: rebase it after
   0001.
 - **Drop when:** 0001 is dropped, or upstream exposes a count of devices.

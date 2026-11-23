@@ -1796,15 +1796,17 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q2a | `packages/ui` drops its two fixed-box workarounds: the dialog's backdrop and box become one fixed z-indexed layer, and the dialog centres with `transform: translate(-50%, -50%)` for any width | They existed only for the Blitz bugs Q1 fixed; the same component CSS then reads as in a browser, on web and desktop | "Q1 and Q2" below. **Done** (2026-11-23): `ui.css`, the dialog goldens; see "Q2a, Q2d and Q3" below |
 | Q2b | Clips of an out-of-flow box: a browser clips it only by the clips on its containing-block chain; since 0019 the clips of the stacking context that paints it apply (a fixed backdrop inside a small `overflow: hidden` layer is cut to the layer). Needs per-item clip chains in blitz-paint | One render law | "Q1 and Q2" below; patches README "Not patched". **Done** (2026-11-23): Blitz patches 0025 (painting) and 0026 (hit testing), `tests/desktop/queue/clips.txt`; see "Q2b and Q2c" below |
 | Q2c | An opacity group is clipped to its border box (an upstream TODO), so an adopted box outside it is not painted | One render law | "Q1 and Q2" below. **Done** (2026-11-23): Blitz patch 0027, the pixel goldens of `queue/clips`; see "Q2b and Q2c" below |
-| Q2e | Opacity, clip-path and mask do not apply to a box's own outline and outer box shadow (Blitz draws them first): an `opacity: 0.5` card's shadow paints at full strength | One render law; shadows and outlines are common in `packages/ui` and Tailwind | "Q2b and Q2c" notes (a) |
-| Q2f | `body { overflow }` is not propagated to the viewport (CSS Overflow 3); such a body also clips the z-indexed boxes inside it | One render law; no app here sets it yet | "Q2b and Q2c" notes (b) |
-| Q2g | The `clip` property and `clip-path` clip fixed descendants (as effects); check against the spec; patch only if Blitz contradicts it (if the spec leaves it open or browsers differ, Blitz's choice stands) | One render law | "Q2b and Q2c" notes (c) |
-| Q2h | `overflow: clip` on one axis paints clipped on both axes | One render law | "Q2b and Q2c" notes (d) |
+| Q2e | Opacity, clip-path and mask do not apply to a box's own outline and outer box shadow (Blitz draws them first): an `opacity: 0.5` card's shadow paints at full strength | One render law; shadows and outlines are common in `packages/ui` and Tailwind | "Q2b and Q2c" notes (a). **Done** (2026-11-23, patch rule: a bug, CSS Color 4 `opacity` and CSS Masking 1 apply to all the element paints, its outline included): Blitz patch 0028, `tests/desktop/queue/effects.txt` (pixel golden); see "Q2e to Q3c" below |
+| Q2f | `body { overflow }` is not propagated to the viewport (CSS Overflow 3); such a body also clips the z-indexed boxes inside it | One render law; no app here sets it yet | "Q2b and Q2c" notes (b). **Done** (2026-11-23, patch rule: missing feature, CSS Overflow 3 §3.1.4 "UAs must apply"): Blitz patch 0029, `tests/desktop/queue/body.txt`; see "Q2e to Q3c" below |
+| Q2g | The `clip` property and `clip-path` clip fixed descendants (as effects); check against the spec; patch only if Blitz contradicts it (if the spec leaves it open or browsers differ, Blitz's choice stands) | One render law | "Q2b and Q2c" notes (c). **Checked** (2026-11-23): `clip-path` clips fixed descendants, as CSS Masking 1 §1.1 says (it clips the element's descendants): Blitz's behaviour stands. The `clip` property does **not** clip a fixed or z-indexed descendant painted by an ancestor stacking context, which Masking 1 and the WPT reftest `clip-fixed-pos-transform-descendant-001` require: a bug, **not patched** (large: `clip` would join 0025/0026's clip chain; options in "Q2e to Q3c" below; no app uses `clip`) |
+| Q2h | `overflow: clip` on one axis paints clipped on both axes | One render law | "Q2b and Q2c" notes (d). **Done** (2026-11-23, patch rule: a bug, `overflow-x`/`overflow-y` are per axis in CSS Overflow 3): Blitz patch 0030, `queue/effects` (pixel golden); see "Q2e to Q3c" below |
 | Q2d | A disabled `fieldset` disables its controls (Blitz does not model it; the removed router workaround did) | HTML behaviour; no app uses `fieldset` yet | "Q1 and Q2" below. **Done** (2026-11-23): Blitz patch 0023, `tests/desktop/queue/fieldset.txt`; see "Q2a, Q2d and Q3" below |
 | Q3 | Accessibility gaps: `aria-hidden` nodes (the culled-list spacers) still on AT-SPI; accesskit_unix does not map expanded, sort direction or active descendant; 0010's `aria-sort` and `aria-activedescendant` untested | Screen-reader users see junk nodes and miss widget state in `packages/ui` | M6 deviations (3), (4); patches README coverage. **Done** (2026-11-23): Blitz patch 0024, accesskit_atspi_common patches 0001–0003 (`platforms/desktop/patches/accesskit`), the a11y check; see "Q2a, Q2d and Q3" below |
-| Q3a | Focus from code ignores disabled: `set_focus_to` (`Ctx.focus!`, AccessKit's Focus action) does no check, because Blitz's `is_focussable` means "in the Tab order" and would also refuse `tabindex=-1`. Separate "focusable" from "sequentially focusable" (HTML's two notions) and check the first | HTML behaviour; a disabled control must not take focus by any path | "Q2a, Q2d and Q3" notes |
-| Q3b | A control disabled while it has the focus keeps it; browsers move the focus away (to the body) | HTML behaviour | "Q2a, Q2d and Q3" notes |
-| Q3c | The remove-the-patch checks of anyrender 0001/0002 ran before `patched_crate` touched files, so a removed patch may not have rebuilt; run them again | The coverage claims of the anyrender README | "Q2a, Q2d and Q3" notes |
+| Q3a | Focus from code ignores disabled: `set_focus_to` (`Ctx.focus!`, AccessKit's Focus action) does no check, because Blitz's `is_focussable` means "in the Tab order" and would also refuse `tabindex=-1`. Separate "focusable" from "sequentially focusable" (HTML's two notions) and check the first | HTML behaviour; a disabled control must not take focus by any path | "Q2a, Q2d and Q3" notes. **Done** (2026-11-23, patch rule: a bug, HTML focusing steps return for a target that is not a focusable area): Blitz patch 0031, `tests/desktop/queue/focus.txt`; `Ctx.focus!` stays without a reply, as `focus()`; see "Q2e to Q3c" below |
+| Q3b | A control disabled while it has the focus keeps it; browsers move the focus away (to the body) | HTML behaviour | "Q2a, Q2d and Q3" notes. **Done** (2026-11-23, patch rule: missing feature, HTML's focus fixup in "update the rendering"): Blitz patch 0032 and the host's dispatch of what Blitz queues while ops apply, `queue/focus`; see "Q2e to Q3c" below |
+| Q3c | The remove-the-patch checks of anyrender 0001/0002 ran before `patched_crate` touched files, so a removed patch may not have rebuilt; run them again | The coverage claims of the anyrender README | "Q2a, Q2d and Q3" notes. **Done** (2026-11-23, no patch): without 0002, and without both, the crate was rebuilt and the host failed to build; the claims stand (anyrender README); see "Q2e to Q3c" below |
+| Q3f | The `clip` property does not clip fixed or z-indexed descendants of a box that is no stacking context (a bug against CSS Masking 1 and WPT `clip-fixed-pos-transform-descendant-001`). Fix: make `clip` part of the clip chain of 0025/0026 (about 150-200 lines). Deferred (2026-11-23): `clip` is deprecated and no app uses it; do it when one does | One render law | "Q2e to Q3c" notes |
+| Q3g | Smaller gaps left by 0028-0032: focusability ignores "being rendered" and `inert`; a box with `backdrop-filter` draws its outline and shadow outside the opacity layer; a box whose shadow alone is on screen is culled; a change of only the root's `overflow` does not damage the body's layout; the viewport draws no scrollbars; `clip-path` is not hit-tested | Bugs or missing features against the specs; take them when an app meets one, or in a later sweep | "Q2e to Q3c" notes |
 | Q3d | ~~Clicks on a disabled fieldset's own box~~ | **Dropped** (2026-11-23, patch rule): browsers differ (Firefox dispatches them), so Blitz's behaviour stands | "Q2a, Q2d and Q3" notes |
 | Q3e | The a11y step refuses a work directory over 80 bytes (the bus socket path), so it cannot run in a git worktree under `.tmp/`; put the private bus socket in a short directory (for example under `$XDG_RUNTIME_DIR` of the private session) | Clean-worktree verification of a11y changes | manager, 2026-11-23. **Done** (2026-11-23): the bus sockets go in a new `$XDG_RUNTIME_DIR/shp-a11y.XXXXXX` (0700, removed at the end); `desktop-a11y` and `dvui-test-window` pass in a worktree with a 128-byte path (work directories of 150 and 148 bytes); see "Q0, D4c-1 and Q3e" below |
 | Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched" |
@@ -2263,6 +2265,108 @@ Three desktop-host items, in this order; none needs a Blitz patch.
   and `queue/svg_shp`, dev with the keep-crash cases), desktop-window 8 s, desktop-windows
   5 s, desktop-dev-window 26 s, desktop-a11y 21 s, desktop-cross 64 s (4 targets),
   desktop-release-smoke 184 s, dvui-test-window 227 s: all pass.
+
+### Q2e to Q3c: effects on outlines, body overflow, one-axis clip, focus (2026-11-23)
+
+Desktop work queue items Q2e, Q2f, Q2g, Q2h, Q3a, Q3b and Q3c, in that order, each checked
+against the patch rule first. Five Blitz patches (0028–0032, patches README), three test apps
+(`tests/desktop/queue/effects.roc`, `body.roc`, `focus.roc`) with their scripts and two pixel
+goldens, 21 Blitz tests, one host change (`ui.rs`).
+
+| Item | Spec | Blitz before | Decision |
+|---|---|---|---|
+| Q2e | CSS Color 4 `opacity` (the element rendered offscreen, blended as a whole); [CSS Masking 1](https://drafts.csswg.org/css-masking-1/) §1.1: clipping removes "any content, background, borders, text decoration, outline and visible scrolling mechanism of the element ... and those of its descendants"; §2: "the element and its descendants are drawn on a temporary canvas", then "filter effects, clipping, masking and opacity" | outline and outer shadow drawn before those layers | bug: 0028 |
+| Q2f | [CSS Overflow 3](https://drafts.csswg.org/css-overflow-3/#overflow-propagation) §3.1.4: "UAs must apply the overflow values set on the root element to the viewport ... user agents must instead apply the overflow values of the first such [body] child ... The element from which the value is propagated must then have a used overflow value of visible" | neither applied | missing feature: 0029 |
+| Q2g | CSS Masking 1 §1.1 (above: clipping applies to descendants); `clip` "applies only to absolutely positioned elements" (Appendix A); WPT reftest `css-masking/clip/clip-fixed-pos-transform-descendant-001.html` expects a fixed descendant clipped by `clip`; `clip-no-stacking-context.html`: `clip` makes no stacking context | `clip-path` clips fixed descendants (it is a stacking context, which adopts them since 0019): correct. `clip` on a box without z-index clips neither a fixed nor a z-indexed descendant (probe: the WPT case paints its red box) | `clip-path`: Blitz stands. `clip`: a bug, not patched (large, below) |
+| Q2h | CSS Overflow 3 §3.1: `overflow-x` is "the handling of overflow in the horizontal axis"; `visible` computes to `auto` only "if the other axis specifies a scrollable value" | both axes clipped | bug: 0030 |
+| Q3a | [HTML focusing steps](https://html.spec.whatwg.org/multipage/interaction.html#focusing-steps): "If new focus target is not a focusable area ... If new focus target is null: ... return"; a [focusable area](https://html.spec.whatwg.org/multipage/interaction.html#focusable-area) is "not actually disabled", with a non-null `tabindex` or focusable by default; `focus()` runs the focusing steps | `set_focus_to` checked nothing; one flag meant "in the Tab order" | bug: 0031 |
+| Q3b | HTML [update the rendering](https://html.spec.whatwg.org/multipage/webappapis.html#focus-fixup-rule): "if the focused area of doc is not a focusable area, then run the focusing steps for doc's viewport ... It might also happen to an input element when the element gets disabled. This will usually fire blur events, and possibly change events" | the focus stayed | missing feature: 0032 |
+| Q3c | (test coverage) | — | no patch; checks re-run |
+
+- **Q2e (0028).** Root cause: `render_element` drew the outline and the outer box shadow before
+  pushing the clip-path, mask and opacity/filter layers (the CSS `clip` and blend layers
+  already wrapped them). They are now drawn first inside the opacity/filter layer, whose
+  bounds grow by `outset_ink_rect` (outline width; each shadow's offset, spread, 3 σ of blur).
+  With a `backdrop-filter` the layer stays the border box, so that box's outline and shadow
+  stay outside it (inside the clip path and mask). Size: code +45 −8, test +84.
+- **Q2f (0029).** Root cause: no notion of used overflow; every reader took the computed
+  `overflow`, and the viewport's scroll range ignored it. `Node::propagates_overflow_to_viewport`
+  and `Node::used_overflow` (`visible` for the propagating element), read by the clip rule of
+  painting and hit testing, paint layer roots, scroll ranges, scrollbars, `is_scroll_container`,
+  touch panning and Taffy (a style flag); `BaseDocument::viewport_overflow` limits the
+  viewport's scroll range (`hidden`: by program only; `clip`: none). Size: code +146 −26,
+  test +105. Limit: a change of the root's `overflow` alone does not damage the body's layout.
+- **Q2g (not patched; options).** Root cause: `clip` is an effect layer around what its box
+  paints, and an element with `clip` and no z-index is no stacking context, so the boxes an
+  ancestor stacking context paints (fixed descendants: containing block the viewport;
+  z-indexed descendants) are outside the layer. Options: (a) make `clip` a node of 0025/0026's
+  clip chain: `next_clip` would also stop at a `clip` box, and for a fixed box at the
+  absolutely positioned ancestors with `clip` it passes in the DOM between it and its
+  containing block (only those can carry `clip`); `ClipStack` needs a second key per box (a
+  box can have both an overflow clip and `clip`), the box's own painting keeps its layer, and
+  hit testing (`HitClips`) gains the `clip` rectangle (Blitz does not hit-test `clip` at all
+  today): about 150–200 lines of code plus about 100 of tests, in the highest-risk code of the
+  series (0025, 0026). (b) Make `clip` a stacking context so its layer adopts those boxes:
+  contradicts `clip-no-stacking-context.html` (z-order changes): rejected. (c) Leave it: `clip`
+  is deprecated (Masking 1: "Authors are encouraged to use the clip-path property instead"),
+  and no app here uses it. Recommended: (c) until an app needs it, then (a). Recorded in the
+  patches README, "Not patched".
+- **Q2h (0030).** Root cause: `add_clip_node` used the rounded padding box whatever the axes.
+  A box that clips on one axis now gets its padding box grown by 1e7 px along the other, not
+  rounded. Size: code +10, test +65.
+- **Q3a (0031).** Root cause: Blitz's `is_focussable` meant "sequentially focusable", and
+  `set_focus_to` (the path of `Ctx.focus!`, AccessKit's Focus action, `focus()` in
+  blitz-vibey-script) checked nothing. `ElementData::is_focusable_area` beside it;
+  `set_focus_to` returns false and changes nothing for a non-focusable target; the AccessKit
+  Focus action follows focusable areas (a `tabindex="-1"` dialog box now offers it). Tab and
+  click focusing unchanged (which elements a click focuses is the user agent's in HTML). Host:
+  `ui.rs` already went through `set_focus_to`; `Ctx.focus!` has no reply on either platform
+  (`focus()` returns nothing), so a refusal is silent, and no events are sent. Size: code
+  +63 −25, test +77.
+- **Q3b (0032 and the host).** Root cause: nothing re-checked the focused node when its
+  focusability changed (only removal cleared the focus). `BaseDocument::run_focus_fixup`, run
+  by `DocumentMutator::flush`, clears the focus of a node that is no longer a focusable area
+  (`change` for an edited field, `blur`, `focusout`). The host change: `ui::run` dispatches
+  what Blitz queued while the ops of an event were applied (`flush_queued_events`) after the
+  events already queued (a browser fires the fixup's events at its next rendering update, after
+  the current task's), also after a task's write; before, they waited for the window's next
+  input event. Size: code +22, test +95; host +30.
+- **Q3c.** `scripts/desktop.sh` touches the unpacked crate now; anyrender's `series` without
+  0002, then empty: the crate was unpacked again and recompiled each time, and the host failed
+  to build (without 0002 `window_gpu_counts`; without both also `VelloSharedContext`,
+  `with_shared_context`). The README's claims stand; it records the run.
+- **Tests and remove-the-patch checks** (2026-11-23; each patch's code reverted as a temporary
+  last patch, its Blitz tests kept, host rebuilt): `queue/effects` (golden `effects.png`): 8,052
+  pixels differ without 0028, 6,000 without 0030. `queue/body` (golden `body.png`, hits below
+  the body): without 0029 `#tall` hits nothing and 19,361 pixels differ (its wheel line is a
+  guard: the body's own `hidden` also stopped that wheel). `queue/focus`: without 0032 the
+  disabled field keeps the focus and no `blur` reaches the app; without 0031–0032 also
+  `Ctx.focus!` focuses the disabled button and field; with the host's `flush_queued_events`
+  calls removed the `blur` does not arrive with the update (the script sends only the key's
+  down). The other queue scripts, `m5/ui-dialog` and `m3/tabbing` pass in those runs. Blitz
+  tests: `outset_effects` 5 (4 fail without 0028), `overflow_propagation` 5 (3), `one_axis_clip`
+  3 (2), `focusable_area` 3 (2), `focus_fixup` 5 (4); the others guard.
+- **Upstream checks** (patches README): blitz-tests 445 passed, the same 2 failed
+  (`inline_svg_restyle`); blitz-dom 131 passed, the same 1 failed; blitz-paint 12 passed;
+  `cargo check` of the README's crates with no new warnings.
+- **CI** (`CI_TIMEOUT=900`, one step at a time): desktop-test 283 s (ui 52 of 52 with
+  `queue/effects`, `queue/body`, `queue/focus`), desktop-window 7 s, desktop-windows 6 s
+  (1 device for 3 windows, 3 with `SHP_SHARED_GPU=0`), desktop-dev-window 23 s, desktop-a11y
+  16 s, desktop-cross 88 s (4 targets), desktop-release-smoke 122 s: all pass. `packages/ui`
+  is unchanged, so `e2e-shp` was not run.
+- **Deviations.** Q2g stopped at the analysis (large; options above). In the harness the
+  `change` before the fixup's `blur` in `queue/focus` is Enter's (it commits the value); the
+  fixup's own `change` is covered by the Blitz test. Found on the way: the session was
+  restarted mid-work and the restart left the Blitz dev branch's last commit object and two
+  source files empty; the branch was reset to the last good commit and 0032 made again (the
+  same change, its tests rerun).
+- **Follow-ups.** (1) Q2g option (a) if an app needs `clip`. (2) Focusability ignores "being
+  rendered" and `inert` (0031 limits); `autofocus` and click focusing still use the Tab-order
+  flag (Blitz's choice for clicks; HTML's `autofocus` takes any focusable area). (3) 0028: with
+  a `backdrop-filter` the outline and shadow stay outside the opacity; an element whose shadow
+  alone is in view is culled. (4) 0029: damage when only the root's `overflow` changes; no
+  viewport scrollbars. (5) Clip-path hit testing (Masking 1: "Clipping does affect hit
+  testing") is not done by Blitz.
 
 ## 13. Risks
 

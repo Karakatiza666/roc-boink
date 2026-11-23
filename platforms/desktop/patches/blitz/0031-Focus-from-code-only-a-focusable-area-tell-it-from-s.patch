@@ -1,0 +1,319 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 07:20:46 +0400
+Subject: [PATCH 31/32] Focus from code only a focusable area; tell it from
+ sequentially focusable
+
+HTML has two notions: a focusable area (an element with a non-null
+`tabindex` or one focusable by default, not actually disabled, ...) can
+take the focus by any means, and a sequentially focusable one is also in
+the Tab order (not a negative `tabindex`). The focusing steps (run by
+`focus()` and by a user agent's own focus moves) do nothing when the new
+focus target is not a focusable area. Blitz had one flag,
+`is_focussable`, meaning "in the Tab order", and `set_focus_to` checked
+nothing, so `focus()` and an assistive technology's focus request
+focused a disabled control (or any element), and AccessKit offered the
+Focus action only on sequentially focusable elements, not on a
+`tabindex="-1"` element such as a dialog box.
+
+`ElementData::is_focusable_area` is now kept next to `is_focussable` by
+`flush_is_focussable` (a sub-document and, with `custom-widget`, a custom
+widget, which take the focus on pointerdown, are focusable areas; a
+custom widget is not in the Tab order, as before). `set_focus_to` returns
+false and changes nothing for a node that is not a focusable area, and the
+AccessKit Focus action is offered on focusable areas. Tab still walks
+sequentially focusable elements, and pointerdown still focuses the
+nearest sequentially focusable ancestor (which elements a click focuses
+is the user agent's to decide in HTML).
+---
+ packages/blitz-dom/src/accessibility.rs   |  2 +-
+ packages/blitz-dom/src/document.rs        |  8 +++
+ packages/blitz-dom/src/node/element.rs    | 68 +++++++++++++-------
+ packages/blitz-dom/src/node/node.rs       | 10 +++
+ tests/blitz-tests/tests/all.rs            |  1 +
+ tests/blitz-tests/tests/focusable_area.rs | 76 +++++++++++++++++++++++
+ 6 files changed, 140 insertions(+), 25 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/focusable_area.rs
+
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index 49827370..659c6eb7 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -187,7 +187,7 @@ impl BaseDocument {
+             }
+ 
+             // What an assistive technology can do with the node.
+-            if node.is_focussable() {
++            if node.is_focusable_area() {
+                 builder.add_action(Action::Focus);
+             }
+             if is_clickable(role) && !builder.is_disabled() {
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index a675b782..1df1d25b 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -1903,6 +1903,11 @@ impl BaseDocument {
+ 
+     /// Focus the given node, returning whether the focus changed. Queues blur and focusout
+     /// events for the previously focussed node and focus and focusin events for the new one.
++    ///
++    /// The HTML focusing steps: a node that is not a focusable area
++    /// ([`Node::is_focusable_area`]: an actually disabled control, an element with no
++    /// `tabindex` that is not focusable by default) does not take the focus, and nothing
++    /// changes; this is what `focus()` and an assistive technology's focus request do.
+     pub fn set_focus_to(&mut self, focus_node_id: NodeId) -> bool {
+         let Some(focus_node_id) = self.nearest_non_anonymous_ancestor(focus_node_id) else {
+             return false;
+@@ -1914,6 +1919,9 @@ impl BaseDocument {
+         if !self.nodes[focus_node_id].flags.is_in_document() {
+             return false;
+         }
++        if !self.nodes[focus_node_id].is_focusable_area() {
++            return false;
++        }
+ 
+         #[cfg(feature = "tracing")]
+         tracing::info!("Focussed node {focus_node_id}");
+diff --git a/packages/blitz-dom/src/node/element.rs b/packages/blitz-dom/src/node/element.rs
+index 1e92fd4e..2fd06ee7 100644
+--- a/packages/blitz-dom/src/node/element.rs
++++ b/packages/blitz-dom/src/node/element.rs
+@@ -64,9 +64,14 @@ pub struct ElementData {
+     /// The element's attributes
+     pub attrs: Attributes,
+ 
+-    /// Whether the element is focussable
++    /// Whether the element is sequentially focusable: in the Tab order (HTML)
+     pub is_focussable: bool,
+ 
++    /// Whether the element is a focusable area (HTML): it can take the focus by any means
++    /// (a click, `focus()`, assistive technology), `tabindex="-1"` included. A sequentially
++    /// focusable element is one.
++    pub is_focusable_area: bool,
++
+     /// The element's parsed style attribute (used by stylo)
+     pub style_attribute: Option<ServoArc<Locked<PropertyDeclarationBlock>>>,
+ 
+@@ -310,6 +315,7 @@ impl std::fmt::Debug for ElementData {
+             .field("id", &self.id)
+             .field("attrs", &self.attrs)
+             .field("is_focussable", &self.is_focussable)
++            .field("is_focusable_area", &self.is_focusable_area)
+             .field("style_attribute", &self.style_attribute)
+             .field("special_data", &self.special_data)
+             .field("background_images", &self.background_images)
+@@ -336,6 +342,7 @@ impl Clone for ElementData {
+             classes: self.classes.clone(),
+             attrs: self.attrs.clone(),
+             is_focussable: self.is_focussable,
++            is_focusable_area: self.is_focusable_area,
+             style_attribute: self.style_attribute.clone(),
+             special_data: self.special_data.clone(),
+             background_images: self.background_images.clone(),
+@@ -452,6 +459,7 @@ impl ElementData {
+             classes,
+             attrs: Attributes::new(attrs),
+             is_focussable: false,
++            is_focusable_area: false,
+             style_attribute: Default::default(),
+             presentational_hints: OnceLock::new(),
+             inline_layout_data: None,
+@@ -713,6 +721,10 @@ impl ElementData {
+         }
+     }
+ 
++    /// Recompute [`Self::is_focusable_area`] and [`Self::is_focussable`] (sequentially
++    /// focusable) from the element, its attributes and its disabled state (HTML, "focusable
++    /// area": a non-null `tabindex` or an element focusable by default, not actually
++    /// disabled; "sequentially focusable": also not a negative `tabindex`).
+     pub fn flush_is_focussable(&mut self) {
+         // An actually disabled element (its own `disabled` attribute, whatever its value, or a
+         // disabled fieldset around it) is not focusable; a `disabled` attribute on any other
+@@ -720,34 +732,42 @@ impl ElementData {
+         let disabled = self.is_actually_disabled();
+         let tabindex: Option<i32> = self.attr_parsed(local_name!("tabindex"));
+         let contains_sub_document: bool = self.sub_doc_data().is_some();
++        // A custom widget takes the focus on pointerdown (`events::handle_dom_event`), as a
++        // sub-document does, but is not in the Tab order.
++        #[cfg(feature = "custom-widget")]
++        let is_custom_widget = self.custom_widget_data().is_some();
++        #[cfg(not(feature = "custom-widget"))]
++        let is_custom_widget = false;
++
++        // Some focusable HTML elements have a default tabindex value of 0 set under the hood by the user agent.
++        // These elements are:
++        //   - <a> or <area> with href attribute
++        //   - <button>, <frame>, <iframe>, <input>, <object>, <select>, <textarea>, and SVG <a> element
++        //   - <summary> element that provides summary for a <details> element.
++        let focusable_by_default = if [local_name!("a"), local_name!("area")].contains(&self.name.local) {
++            self.attr(local_name!("href")).is_some()
++        } else {
++            const DEFAULT_FOCUSSABLE_ELEMENTS: [LocalName; 7] = [
++                local_name!("button"),
++                local_name!("input"),
++                local_name!("select"),
++                local_name!("textarea"),
++                local_name!("frame"),
++                local_name!("iframe"),
++                local_name!("summary"),
++            ];
++            DEFAULT_FOCUSSABLE_ELEMENTS.contains(&self.name.local)
++        };
+ 
++        self.is_focusable_area = contains_sub_document
++            || is_custom_widget
++            || (!disabled && (tabindex.is_some() || focusable_by_default));
+         self.is_focussable = contains_sub_document
+             || (!disabled
+                 && match tabindex {
+                     Some(index) => index >= 0,
+-                    None => {
+-                        // Some focusable HTML elements have a default tabindex value of 0 set under the hood by the user agent.
+-                        // These elements are:
+-                        //   - <a> or <area> with href attribute
+-                        //   - <button>, <frame>, <iframe>, <input>, <object>, <select>, <textarea>, and SVG <a> element
+-                        //   - <summary> element that provides summary for a <details> element.
+-
+-                        if [local_name!("a"), local_name!("area")].contains(&self.name.local) {
+-                            self.attr(local_name!("href")).is_some()
+-                        } else {
+-                            const DEFAULT_FOCUSSABLE_ELEMENTS: [LocalName; 7] = [
+-                                local_name!("button"),
+-                                local_name!("input"),
+-                                local_name!("select"),
+-                                local_name!("textarea"),
+-                                local_name!("frame"),
+-                                local_name!("iframe"),
+-                                local_name!("summary"),
+-                            ];
+-                            DEFAULT_FOCUSSABLE_ELEMENTS.contains(&self.name.local)
+-                        }
+-                    }
+-                })
++                    None => focusable_by_default,
++                });
+     }
+ 
+     pub fn flush_style_attribute(&mut self, guard: &SharedRwLock, url_extra_data: &UrlExtraData) {
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index e7812f96..1c595709 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -603,6 +603,7 @@ impl Node {
+         }
+     }
+ 
++    /// Whether the node is sequentially focusable: in the Tab order (HTML).
+     pub fn is_focussable(&self) -> bool {
+         self.data
+             .downcast_element()
+@@ -610,6 +611,15 @@ impl Node {
+             .unwrap_or(false)
+     }
+ 
++    /// Whether the node is a focusable area (HTML): it can take the focus by any means,
++    /// `tabindex="-1"` included; not when it is actually disabled.
++    pub fn is_focusable_area(&self) -> bool {
++        self.data
++            .downcast_element()
++            .map(|el| el.is_focusable_area)
++            .unwrap_or(false)
++    }
++
+     pub fn set_restyle_hint(&mut self, hint: RestyleHint) {
+         if let Some(stylo_element_data) = self.try_stylo_element_data_mut() {
+             if let Some(mut element_data) = stylo_element_data.get_mut() {
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index f27a8568..48bf7e02 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -35,6 +35,7 @@ mod flex_grid_order;
+ mod focus_redraw;
+ mod focus_within;
+ mod focusability_updates;
++mod focusable_area;
+ mod font_element_attributes;
+ mod font_family_fallback;
+ mod fragment_navigation;
+diff --git a/tests/blitz-tests/tests/focusable_area.rs b/tests/blitz-tests/tests/focusable_area.rs
+new file mode 100644
+index 00000000..644b74fa
+--- /dev/null
++++ b/tests/blitz-tests/tests/focusable_area.rs
+@@ -0,0 +1,76 @@
++//! A focusable area (HTML) is not the same as a sequentially focusable one: an
++//! element with `tabindex="-1"` can take the focus (by `focus()`, a click, an
++//! assistive technology) but is not in the Tab order, and an actually disabled
++//! control is neither. The focusing steps do nothing for a target that is not a
++//! focusable area. Before, `set_focus_to` (the path of `focus()` and of
++//! AccessKit's Focus action) focused any element, a disabled button included,
++//! and only sequentially focusable elements offered the Focus action.
++
++use accesskit::{Action, NodeId as AccessKitNodeId};
++use blitz_test_harness::{Harness, HarnessOptions};
++
++const PAGE: &str = r#"<html><body>
++    <button id="first">First</button>
++    <button id="off" disabled>Off</button>
++    <fieldset disabled><input id="in-fieldset"></fieldset>
++    <div id="box" tabindex="-1">Box</div>
++    <div id="plain">Plain</div>
++    <button id="last">Last</button>
++</body></html>"#;
++
++fn harness() -> Harness {
++    Harness::from_html_with(PAGE, HarnessOptions::default())
++}
++
++/// Focus `selector` from code: whether the focus changed, and the events it queued.
++fn focus(harness: &mut Harness, selector: &str) -> (bool, Vec<String>) {
++    let id = harness.node(selector);
++    let changed = harness.base_mut().set_focus_to(id);
++    let mut events = Vec::new();
++    while let Some(event) = harness.base_mut().pop_pending_event() {
++        events.push(event.data.name().to_string());
++    }
++    (changed, events)
++}
++
++#[test]
++fn a_disabled_control_does_not_take_the_focus_from_code() {
++    let mut h = harness();
++    let first = h.node("#first");
++    assert!(focus(&mut h, "#first").0);
++    for selector in ["#off", "#in-fieldset", "#plain"] {
++        let (changed, events) = focus(&mut h, selector);
++        assert!(!changed, "{selector}");
++        assert!(events.is_empty(), "{selector}: {events:?}");
++        assert_eq!(h.focused(), Some(first), "{selector}");
++    }
++}
++
++#[test]
++fn tabindex_minus_one_takes_the_focus_but_not_by_tab() {
++    let mut h = harness();
++    let (changed, events) = focus(&mut h, "#box");
++    assert!(changed);
++    assert_eq!(events, ["focus", "focusin"]);
++    // Tab from the first button skips the disabled controls and the box.
++    focus(&mut h, "#first");
++    let next = h.base_mut().focus_next_node();
++    assert_eq!(next, Some(h.node("#last")));
++}
++
++#[test]
++fn the_focus_action_follows_focusable_areas() {
++    let mut h = harness();
++    h.pump();
++    let tree = h.base().build_accessibility_tree();
++    let actions = |selector: &str| {
++        let id = AccessKitNodeId(h.node(selector).as_u64());
++        let node = &tree.nodes.iter().find(|(nid, _)| *nid == id).unwrap().1;
++        node.supports_action(Action::Focus)
++    };
++    assert!(actions("#first"));
++    assert!(actions("#box"));
++    assert!(!actions("#off"));
++    assert!(!actions("#in-fieldset"));
++    assert!(!actions("#plain"));
++}

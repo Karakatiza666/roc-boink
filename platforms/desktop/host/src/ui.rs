@@ -135,11 +135,17 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
             for (i, m) in more.into_iter().enumerate() {
                 queue.insert(i, m);
             }
+            // Events Blitz queued while the ops were applied (the focus fixup's) go after
+            // those already queued: a browser runs them at its next rendering update.
+            let mut late = Vec::new();
+            flush_queued_events(&mut late);
+            queue.extend(late);
         }
     }
     // A focus asked for outside an event (a task's write).
     if moves == 0 {
-        let more = apply_focus(log);
+        let mut more = apply_focus(log);
+        flush_queued_events(&mut more);
         if !more.is_empty() {
             let w = ACTING.load(Ordering::Relaxed);
             run(w, more, log);
@@ -267,12 +273,35 @@ fn apply_focus(log: &mut Vec<String>) -> Vec<Pending> {
         if b.doc.get_focussed_node_id() == Some(n) {
             continue;
         }
+        // Refused (no change, no events) when the target is not a focusable area: a
+        // disabled control (Blitz patch 0031, HTML's focusing steps). `Ctx.focus!` has no
+        // reply, as `focus()` returns nothing on the web.
         b.doc.set_focus_to(n);
         let BlitzView { doc, listeners, .. } = b;
         let r = Router { listeners, subs, out: &mut out };
         EventDriver::new(doc, r).flush_pending_events();
     }
     out
+}
+
+/// Dispatch the events Blitz queued while the ops were applied: the focus fixup's
+/// `change`, `blur` and `focusout` for a focused control the update disabled (Blitz patch
+/// 0032, run when the mutator is flushed). Without this they would wait for the next
+/// input event of that window. Bounded as the focus moves are (`run`).
+fn flush_queued_events(out: &mut Vec<Pending>) {
+    let Some(all) = view::v().blitz.as_ref() else { return };
+    for k in all.open() {
+        let own = subs_of(k);
+        let v = view::v();
+        let subs = own.as_ref().unwrap_or(&v.dom.subs);
+        let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { continue };
+        if !b.doc.has_pending_events() {
+            continue;
+        }
+        let BlitzView { doc, listeners, .. } = b;
+        let r = Router { listeners, subs, out: &mut *out };
+        EventDriver::new(doc, r).flush_pending_events();
+    }
 }
 
 // ---------------------------------------------------------------- every

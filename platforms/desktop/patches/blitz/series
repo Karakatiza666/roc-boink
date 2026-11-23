@@ -25,3 +25,8 @@
 0025-Clip-a-box-by-the-clips-of-its-containing-block-chai.patch
 0026-Hit-testing-clip-a-box-by-the-clips-of-its-containin.patch
 0027-Paint-an-opacity-group-without-clipping-it-to-its-bo.patch
+0028-Paint-the-outline-and-the-outer-box-shadow-inside-th.patch
+0029-Apply-the-root-s-or-the-body-s-overflow-to-the-viewp.patch
+0030-Paint-overflow-clip-on-one-axis-clipped-in-that-axis.patch
+0031-Focus-from-code-only-a-focusable-area-tell-it-from-s.patch
+0032-Move-the-focus-away-from-an-element-that-stops-being.patch

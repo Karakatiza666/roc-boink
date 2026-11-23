@@ -38,7 +38,12 @@ failed (`inline_svg_restyle`), with the 13 new tests of `clip_chain`; `cargo tes
 --no-default-features --features svg,woff,accessibility` 131 passed and the same 1 failed;
 `cargo test -p blitz-paint` 12 passed; `cargo check` of `blitz-dom` (with
 `writing-mode,resolve-stats`), `blitz-paint`, `blitz-shell`, `dioxus-native-dom`,
-`blitz-vibey-script` with no new warnings. Not checked with `rustfmt` (not installed here).
+`blitz-vibey-script` with no new warnings. 0028–0032 (desktop work queue Q2e, Q2f, Q2h, Q3a,
+Q3b, `docs/gpu/blitz-design.md` 12): `cargo test -p blitz-tests --test all` 445 passed and the
+same 2 failed (`inline_svg_restyle`), with the 21 new tests; `cargo test -p blitz-dom
+--no-default-features --features svg,woff,accessibility` 131 passed and the same 1 failed;
+`cargo test -p blitz-paint` 12 passed; `cargo check` of the same crates with no new warnings.
+Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
 with the series as commits; step 2 of "Updating the pin" makes one), then `git format-patch --zero-commit --no-signature -o
@@ -59,7 +64,11 @@ earlier ones' lines as context. Rebase them in `series` order. The chains are 00
 (`is_in_disabled_form_control`). 0019 → 0025 → 0026 → 0027 (clips: 0025 edits 0019's module
 docs in `paint_tree.rs` and its cull in `render_element`, and reads its
 `PAINTS_ADOPTED_BOXES`; 0026 replaces 0008's `clips_point` in `hit_inner` and edits 0019's and
-0020's lines there; 0027 edits 0025's effect layers; all three add to `clip_chain.rs`).
+0020's lines there; 0027 edits 0025's effect layers; all three add to `clip_chain.rs`). 0028
+moves lines next to 0027's opacity layer in `render_element`; 0030 edits 0025's
+`add_clip_node`; 0029 edits 0025's `content_clip_axes` and 0019's `is_paint_layer_root`. 0031
+edits 0007/0023's `flush_is_focussable` and 0011's Focus action line; 0032 uses 0031's
+`is_focusable_area`. 0028–0032 each add a line to `tests/blitz-tests/tests/all.rs`.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -90,6 +99,11 @@ docs in `paint_tree.rs` and its cull in `render_element`, and reads its
 | 0025 | paint clips by the containing-block chain | Q2b | `queue/clips` (measured); blitz-tests `clip_chain` | high |
 | 0026 | hit-test clips by the containing-block chain | Q2b | `queue/clips` (measured); blitz-tests `clip_chain` | medium |
 | 0027 | opacity group not clipped to its border box | Q2c | `queue/clips` (measured: its pixel goldens); blitz-tests `clip_chain` | medium |
+| 0028 | outline and outer shadow inside the effect layers | Q2e | `queue/effects` (measured: its pixel golden); blitz-tests `outset_effects` | medium |
+| 0029 | body/root `overflow` applied to the viewport | Q2f | `queue/body` (measured); blitz-tests `overflow_propagation` | medium |
+| 0030 | one-axis `overflow: clip` | Q2h | `queue/effects` (measured: its pixel golden); blitz-tests `one_axis_clip` | low |
+| 0031 | focusable area apart from sequentially focusable; `set_focus_to` checks it | Q3a | `queue/focus` (measured); blitz-tests `focusable_area` | low |
+| 0032 | focus fixup | Q3b | `queue/focus` (measured); blitz-tests `focus_fixup` | low |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
@@ -152,7 +166,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
      build these crates, but 0001, 0002 and 0005 change them.
    - `cargo test -p blitz-tests --test all`: 400 passed at `6636442` with the series, 2 failed
      (`inline_svg_restyle`, with and without our patches); it runs the tests of 0019–0022
-     (424 passed with 0023–0027).
+     (424 passed with 0023–0027, 445 with 0028–0032).
      Fontconfig as in "Overview" above.
 10. **Test the host**: `scripts/desktop.sh test`. It builds the host (fails to compile if 0001,
     0002 or 0015 is missing or changed shape), runs the host's unit tests (including
@@ -869,10 +883,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Drop when:** upstream clips by the containing-block chain (a clip tree or clip chains).
 - **Look for:** `render_element` no longer pushing the overflow clip around `draw_children`; a
   per-item clip (chain) in `blitz-paint`.
-- **Limits:** the clip region is unchanged: the padding box (rounded) on both axes when either
-  clips (hit testing clips per axis). Body's `overflow` is not propagated to the viewport by
-  Blitz, so a `body { overflow: hidden }` clips at the body's box, and now also the z-indexed
-  boxes inside it. Splitting a clip layer around an escaping box (pop, paint it, push again)
+- **Limits:** the clip region is the padding box (rounded) on both axes when both clip (one
+  axis since 0030; hit testing clips per axis). (Body's `overflow` is propagated to the viewport since 0029.) Splitting a clip layer around an escaping box (pop, paint it, push again)
   splits Vello's clip group, so a later `mix-blend-mode` sibling blends only with what was
   painted since (Vello clip layers isolate their content anyway).
 
@@ -933,9 +945,182 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Drop when:** upstream's TODO in `render_element` ("allow layers with opacity to be
   unclipped") is done.
 - **Look for:** the opacity layer's shape no longer `effect_layer_clip` of the border box.
-- **Limits:** outlines and outer box shadows are still drawn before (outside) the opacity,
-  clip-path and mask layers, as upstream does: an `opacity: 0.5` element's shadow is painted at
-  full opacity (a browser applies the opacity to it).
+- **Limits:** outlines and outer box shadows are inside the opacity layer since 0028.
+
+### 0028 Paint the outline and the outer box shadow inside the effect layers
+
+- **File:** `0028-Paint-the-outline-and-the-outer-box-shadow-inside-th.patch` (+129 −8, 4 files;
+  the code +45 −8).
+- **Milestone:** desktop work queue Q2e.
+- **What / why:** Blitz drew a box's outline and outer box shadow before it pushed the
+  clip-path, mask, opacity and filter layers, so none applied to them: an `opacity: 0.5`
+  card's shadow was painted at full strength, a `clip-path` did not clip the outline or the
+  shadow. CSS Color 4 (`opacity`: the element rendered offscreen and blended as a whole) and CSS
+  Masking 1 (§1.1: clipping applies to the element's "content, background, borders, text
+  decoration, outline and visible scrolling mechanism ... and those of its descendants"; §2: the
+  element is drawn on a temporary canvas, then filter effects, clipping, masking and opacity
+  apply) put them inside. They are now drawn first inside the opacity and filter layer (under
+  the box's own clips, before the background); its bounds grow by `outset_ink_rect` (the
+  outline width, each outer shadow's offset, spread and three standard deviations of blur).
+  The mask hides a shadow outside the mask painting area (the border box), as the default
+  `mask-clip` says. The CSS `clip` and blend layers already wrapped them.
+- **Without it:** translucent cards with full-strength shadows; shadows and focus outlines
+  escape `clip-path` and masks.
+- **Touches:** `blitz-paint/src/render.rs` (`render_element`: `draw_outset`, the effect
+  layer's bounds and closure). `blitz-paint/src/render/box_shadow.rs` (new
+  `outset_ink_rect`). `tests/blitz-tests/tests/outset_effects.rs` (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/effects.txt` (app `queue/effects.roc`, the pixel golden
+  `goldens/effects.png`: the faded card's shadow and outline at half strength, the clipped and
+  masked cards without them). **Measured** (2026-11-23, without 0028's code): 8,052 pixels of
+  the golden differ. blitz-tests `outset_effects` (5 tests; 4 fail without it, one guards the
+  plain shadow and outline).
+- **Rebase risk:** medium (`render_element`, the same lines as 0025 and 0027).
+- **Drop when:** upstream draws the outline and outer shadow inside the effect layers.
+- **Look for:** `draw_outline` / `draw_outset_box_shadow` called after the opacity layer push.
+- **Limits:** with a `backdrop-filter` the layer is the border box (it filters the backdrop
+  there), so that box's outline and shadow stay outside it, without its opacity and filter
+  (inside its clip path and mask). An element whose shadow alone is in view is still culled
+  by its border box and overflow (upstream's cull).
+
+### 0029 Apply the root's or the body's overflow to the viewport
+
+- **File:** `0029-Apply-the-root-s-or-the-body-s-overflow-to-the-viewp.patch` (+251 −26, 8
+  files; the code +146 −26).
+- **Milestone:** desktop work queue Q2f.
+- **What / why:** CSS Overflow 3 §3.1.4 ("overflow viewport propagation"): "UAs must apply the
+  overflow values set on the root element to the viewport"; when the root is an HTML `html`
+  element with `visible` on both axes and a `body` child that is not `display: none`, "user
+  agents must instead apply the overflow values of the first such child element to the
+  viewport. The element from which the value is propagated must then have a used overflow
+  value of visible"; `visible` on the viewport is `auto`; containment on `html` or `body`
+  turns the body case off. Blitz did none of it: `body { overflow: hidden }` clipped at the
+  body's box (since 0025 also its z-indexed boxes), the body was a scroll container, and the
+  viewport scrolled by wheel whatever the root's or body's `overflow`.
+  `Node::propagates_overflow_to_viewport` (which element), `Node::used_overflow` (`visible` for
+  it), read by `content_clip_axes` (painting and hit testing), `is_paint_layer_root`, scroll
+  ranges, `is_scroll_container`, scrollbars, touch panning and Taffy
+  (`StyleFlags::OVERFLOW_PROPAGATED` in `stylo_taffy`'s wrapper). The viewport's scroll range
+  follows `BaseDocument::viewport_overflow`: `hidden` by program only, `clip` not at all.
+- **Without it:** a body with `overflow: hidden` cuts its content (and its z-indexed boxes) at
+  its own height; the window scrolls by wheel when the app said `hidden`.
+- **Touches:** `blitz-dom/src/node/node.rs` (`layout_style`, `is_scroll_container`; new
+  `used_overflow`, `propagates_overflow_to_viewport`). `blitz-dom/src/layout/paint_tree.rs`
+  (`content_clip_axes`, `is_paint_layer_root`). `blitz-dom/src/scrolling.rs`
+  (`node_scroll_range`, `scroll_state`; new `viewport_overflow`). `blitz-dom/src/node/
+  scrollbar.rs` (`wants_scrollbar`). `blitz-dom/src/events/pointer.rs` (touch-action panning).
+  `stylo_taffy/src/wrapper.rs` (`StyleFlags::OVERFLOW_PROPAGATED`, `overflow`).
+  `tests/blitz-tests/tests/overflow_propagation.rs` (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/body.txt` (app `queue/body.roc`: a 100 px body with
+  `overflow: hidden`; its boxes hit and painted below it, golden `goldens/body.png`).
+  **Measured** (2026-11-23, without 0029's code): no hits (`#tall` hits nothing), 19,361
+  pixels of the golden differ. Its wheel line is a guard (the body's own `hidden` also stopped
+  that wheel before). blitz-tests `overflow_propagation` (5 tests; 3 fail without it: the
+  body's clip and hits, user scrolling of a `hidden` viewport from the body and from the root,
+  `clip` against programmatic scrolls; 2 guard: a `visible` viewport scrolls, a contained
+  body keeps its clip).
+- **Rebase risk:** medium. Every new reader of `overflow` upstream must use `used_overflow`.
+- **Drop when:** upstream propagates overflow to the viewport.
+- **Look for:** `body` in `scrolling.rs` or a used-overflow helper; a viewport overflow.
+- **Limits:** a change of the root's `overflow` that changes whether the body propagates does
+  not damage the body's layout by itself (the next layout of the body picks it up). The
+  viewport draws no scrollbars (Blitz's overlay scrollbars are per box), as before.
+
+### 0030 Paint overflow: clip on one axis clipped in that axis only
+
+- **File:** `0030-Paint-overflow-clip-on-one-axis-clipped-in-that-axis.patch` (+75 −0, 3 files;
+  the code +10).
+- **Milestone:** desktop work queue Q2h.
+- **What / why:** CSS Overflow 3 §3.1: `overflow-x` is "the handling of overflow in the
+  horizontal axis (i.e., overflow from the left and right sides of the box)", `overflow-y` the
+  vertical; `visible` computes to `auto` only "if the other axis specifies a scrollable value",
+  so `overflow-x: clip; overflow-y: visible` stays as specified and clips horizontally only.
+  Blitz painted the (rounded) padding box clip on both axes when either clipped (hit testing
+  was per axis already). The clip of a box that clips on one axis is now its padding box grown
+  by 1e7 px along the other axis (within f32 geometry), not rounded; the visible region used
+  for culling follows.
+- **Without it:** a one-axis `overflow: clip` (a carousel row, a sticky trap) cuts the other
+  axis too.
+- **Touches:** `blitz-paint/src/render.rs` (`add_clip_node`). `tests/blitz-tests/tests/
+  one_axis_clip.rs` (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/effects.txt` (the two blue boxes in
+  `goldens/effects.png`). **Measured** (2026-11-23, without 0030's code): 6,000 pixels differ.
+  blitz-tests `one_axis_clip` (3 tests; 2 fail without it, one guards both axes).
+- **Rebase risk:** low (one branch in `add_clip_node`).
+- **Drop when:** upstream clips per axis when painting.
+- **Look for:** `content_clip_axes` (or overflow per axis) read in `add_clip_node`.
+- **Limits:** `overflow-clip-margin` is still not supported (upstream).
+
+### 0031 Focus from code only a focusable area; tell it from sequentially focusable
+
+- **File:** `0031-Focus-from-code-only-a-focusable-area-tell-it-from-s.patch` (+140 −25, 6
+  files; the code +63 −25).
+- **Milestone:** desktop work queue Q3a.
+- **What / why:** HTML has two notions: a *focusable area* (among its criteria: "the element's
+  tabindex value is non-null, or the element is determined by the user agent to be focusable"
+  and "the element is not actually disabled") and a *sequentially focusable* one (also in the
+  Tab order). The focusing steps (run by `focus()`): "If new focus target is not a focusable
+  area, then set new focus target to the result of getting the focusable area for new focus
+  target ... If new focus target is null: ... return." Blitz had one flag, `is_focussable`
+  ("in the Tab order"), and `set_focus_to` checked nothing: `Ctx.focus!` and AccessKit's Focus
+  action focused a disabled control, and only Tab-order elements offered the Focus action (not
+  a `tabindex="-1"` dialog box). `ElementData::is_focusable_area` is kept by
+  `flush_is_focussable` beside `is_focussable` (a sub-document and a custom widget, which take
+  the focus on pointerdown, are focusable areas; a custom widget is not in the Tab order);
+  `set_focus_to` returns false and changes nothing for a node that is not one; the AccessKit
+  Focus action follows it. Tab, and which element a click focuses (the nearest sequentially
+  focusable one; "click focusable" is the user agent's to decide in HTML), are unchanged.
+- **Without it:** `Ctx.focus!("#save")` on a disabled Save button focuses it; a screen reader
+  cannot focus a `tabindex="-1"` element.
+- **Touches:** `blitz-dom/src/node/element.rs` (`ElementData::is_focusable_area`, its `Debug`,
+  `Clone`, `new`; `flush_is_focussable`). `blitz-dom/src/node/node.rs` (new
+  `Node::is_focusable_area`). `blitz-dom/src/document.rs` (`set_focus_to`).
+  `blitz-dom/src/accessibility.rs` (the Focus action). `tests/blitz-tests/tests/
+  focusable_area.rs` (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/focus.txt` (app `queue/focus.roc`: `Ctx.focus!` on a
+  disabled button and on a disabled field does nothing; on a `tabindex="-1"` box it focuses).
+  **Measured** (2026-11-23, without 0031–0032's code): the disabled button and the disabled
+  field take the focus. blitz-tests `focusable_area` (3 tests; 2 fail without it, the third
+  guards `tabindex="-1"` and Tab). The host: `ui.rs` (`focus_node`, `apply_focus`) already went
+  through `set_focus_to`; a refusal changes nothing and sends no event, and `Ctx.focus!` has no
+  reply, as `focus()` returns nothing on the web.
+- **Rebase risk:** low (one flag beside `is_focussable`, one check).
+- **Drop when:** upstream separates the two notions and checks in its focusing path.
+- **Look for:** a second focusability flag in `ElementData`; a check in `set_focus_to`.
+- **Limits:** "being rendered" and "inert" are not checked (styles can be stale when an app
+  focuses a node it just inserted; Blitz has no `inert`). `autofocus` still needs a
+  sequentially focusable element.
+
+### 0032 Move the focus away from an element that stops being focusable
+
+- **File:** `0032-Move-the-focus-away-from-an-element-that-stops-being.patch` (+118 −0, 4 files;
+  the code +22).
+- **Milestone:** desktop work queue Q3b.
+- **What / why:** HTML, "update the rendering": "For each doc of docs, if the focused area of
+  doc is not a focusable area, then run the focusing steps for doc's viewport ... It might
+  also happen to an input element when the element gets disabled. This will usually fire blur
+  events, and possibly change events." Blitz kept the focus on a control disabled while
+  focused (or put in a disabled fieldset, or whose `tabindex` was removed). New
+  `BaseDocument::run_focus_fixup` clears the focus of a node that is not a focusable area
+  (0031), queueing `change` (an edited text field), `blur` and `focusout`;
+  `DocumentMutator::flush` runs it after each batch of mutations, where focusability changes.
+  A removed focused element still loses the focus at once without events (HTML's synchronous
+  fixup). The host dispatches what Blitz queued while ops were applied after the events
+  already queued (`ui.rs` `flush_queued_events`), so the `blur` does not wait for the next
+  input event.
+- **Without it:** a field the app disables keeps the focus, the caret and the keys.
+- **Touches:** `blitz-dom/src/document.rs` (new `run_focus_fixup`). `blitz-dom/src/
+  mutator.rs` (`flush`). `tests/blitz-tests/tests/focus_fixup.rs` (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/focus.txt` (Enter disables the focused field: `nofocus`,
+  the app's `blur` handler runs, after the `change` Enter commits, with only the key's down
+  sent). **Measured** (2026-11-23): without 0032's code the field keeps the focus and no
+  `blur` reaches the app; with the host's `flush_queued_events` calls removed (a mutant) the
+  `blur` does not arrive with the update. blitz-tests `focus_fixup` (5 tests; 4 fail without
+  it, one guards changes that keep focusability).
+- **Rebase risk:** low.
+- **Drop when:** upstream runs a focus fixup.
+- **Look for:** a focusability check of the focused node in `resolve` or the mutator.
+- **Limits:** run at mutation time, not at the next rendering update as HTML words it (the
+  same frame for an embedder; focusability only changes by mutations in Blitz).
 
 ## Not patched
 
@@ -945,10 +1130,15 @@ See `docs/gpu/blitz-design.md` 12, M3.
   so Blitz cannot read it; the fix is in Stylo (enable it for Servo), then `blitz-paint`'s checkbox
   (which paints with `color` today, with a TODO for this). Until then: give checkboxes and radios a
   `color` (Tailwind: `text-primary` next to `accent-primary`).
-- **Body overflow propagation**: Blitz does not apply the `body`'s `overflow` to the viewport
-  (CSS Overflow 3, when the root's is `visible`), so `body { overflow: hidden }` clips at the
-  body's box; since 0025 that includes the z-indexed boxes inside it. No app here sets it.
-- **Opacity on outlines and shadows** (after 0027): see 0027's limits.
+- **The `clip` property on descendants painted elsewhere** (desktop work queue Q2g): Blitz
+  applies `clip` as an effect layer around what its box paints, so a fixed descendant (its
+  containing block the viewport) and a z-indexed descendant, painted by an ancestor stacking
+  context (an element with `clip` and no z-index makes none), are not clipped. CSS Masking 1
+  §1.1 clips the element's descendants, and the WPT reftest
+  `css/css-masking/clip/clip-fixed-pos-transform-descendant-001.html` expects a fixed
+  descendant clipped by `clip`: a bug, left for now as large (see
+  `docs/gpu/blitz-design.md` 12, "Q2e to Q3c"). `clip-path` (a stacking context, which
+  adopts such boxes since 0019) clips them, as specified. No app here uses `clip`.
 - **Resolve costs left after 0016–0018** (performance pass): a change still costs one pass over
   the children of every element on its path (Taffy's block, flex or grid algorithm over their
   cached layouts, the style traversal, damage propagation, construction, transforms, the paint

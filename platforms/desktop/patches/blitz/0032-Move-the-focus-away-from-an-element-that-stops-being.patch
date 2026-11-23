@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 07:29:18 +0400
+Subject: [PATCH 32/32] Move the focus away from an element that stops being
+ focusable
+
+HTML's focus fixup ("update the rendering"): for each document, if its
+focused area is not a focusable area, run the focusing steps for its
+viewport. The standard names a control that gets disabled as an example;
+this usually fires blur events, and possibly change events. Blitz kept
+the focus on a control disabled while it had the focus (also on one a
+disabled fieldset came to contain, and on an element whose `tabindex` was
+removed): it still matched `:focus`, kept the caret and took keys.
+
+New `BaseDocument::run_focus_fixup`: when the focused node is not a
+focusable area (`Node::is_focusable_area`), clear the focus, which queues
+`change` (a text field edited since it got the focus), `blur` and
+`focusout`. `DocumentMutator::flush` runs it after each batch of
+mutations, where focusability changes (attributes and the disabled
+states), so the embedder dispatches the events with those of the batch.
+A focused element removed from the document still loses the focus at once
+without events (HTML's synchronous fixup in the removing steps).
+---
+ packages/blitz-dom/src/document.rs     | 19 ++++++
+ packages/blitz-dom/src/mutator.rs      |  3 +
+ tests/blitz-tests/tests/all.rs         |  1 +
+ tests/blitz-tests/tests/focus_fixup.rs | 95 ++++++++++++++++++++++++++
+ 4 files changed, 118 insertions(+)
+ create mode 100644 tests/blitz-tests/tests/focus_fixup.rs
+
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 1df1d25b..50131840 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -1897,6 +1897,25 @@ impl BaseDocument {
+         }
+     }
+ 
++    /// The focus fixup (HTML, "update the rendering"): when the focused element is no
++    /// longer a focusable area (it was disabled, a disabled fieldset now contains it, its
++    /// `tabindex` was removed), run the focusing steps for the viewport: the focus is
++    /// cleared with blur and focusout events (and a `change` event for a text field whose
++    /// value changed since it got the focus). Returns whether the focus was cleared. Runs
++    /// when a [`DocumentMutator`](crate::DocumentMutator) is flushed, where focusability
++    /// changes. (A focused element removed from the document loses the focus at once,
++    /// without events: the synchronous fixup of HTML's removing steps.)
++    pub fn run_focus_fixup(&mut self) -> bool {
++        let Some(id) = self.focus_node_id else {
++            return false;
++        };
++        if self.nodes.get(id).is_some_and(|node| node.is_focusable_area()) {
++            return false;
++        }
++        self.clear_focus();
++        true
++    }
++
+     pub fn set_mousedown_node_id(&mut self, node_id: Option<NodeId>) {
+         self.mousedown_node_id = node_id.and_then(|id| self.nearest_non_anonymous_ancestor(id));
+     }
+diff --git a/packages/blitz-dom/src/mutator.rs b/packages/blitz-dom/src/mutator.rs
+index 4abf00d6..ce06a3dd 100644
+--- a/packages/blitz-dom/src/mutator.rs
++++ b/packages/blitz-dom/src/mutator.rs
+@@ -1189,6 +1189,9 @@ impl<'doc> DocumentMutator<'doc> {
+             }
+         }
+ 
++        // The focused element may have stopped being a focusable area (HTML's focus fixup)
++        self.doc.run_focus_fixup();
++
+         #[cfg(feature = "devtools")]
+         if !self.devtools_records.is_empty() {
+             if let Some(provider) = &self.doc.devtools_provider {
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 48bf7e02..3669e0dd 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -32,6 +32,7 @@ mod fieldset_disabled;
+ mod fixed_in_stacking_context;
+ mod fixed_viewport_scroll;
+ mod flex_grid_order;
++mod focus_fixup;
+ mod focus_redraw;
+ mod focus_within;
+ mod focusability_updates;
+diff --git a/tests/blitz-tests/tests/focus_fixup.rs b/tests/blitz-tests/tests/focus_fixup.rs
+new file mode 100644
+index 00000000..4381f7b4
+--- /dev/null
++++ b/tests/blitz-tests/tests/focus_fixup.rs
+@@ -0,0 +1,95 @@
++//! HTML's focus fixup: when the focused element stops being a focusable area
++//! (a control disabled while it has the focus, a disabled fieldset around it,
++//! its `tabindex` removed), the focusing steps run for the viewport: the focus
++//! leaves it with blur and focusout events (and `change` for an edited text
++//! field). Before, a control disabled while focused kept the focus.
++
++use blitz_dom::{QualName, local_name, ns};
++use blitz_test_harness::{Harness, HarnessOptions};
++
++const PAGE: &str = r#"<html><body>
++    <button id="button">Button</button>
++    <fieldset id="fieldset"><input id="field" value="ab"></fieldset>
++    <div id="box" tabindex="0">Box</div>
++</body></html>"#;
++
++fn harness() -> Harness {
++    Harness::from_html_with(PAGE, HarnessOptions::default())
++}
++
++/// The events queued so far, by name.
++fn events(harness: &mut Harness) -> Vec<String> {
++    let mut names = Vec::new();
++    while let Some(event) = harness.base_mut().pop_pending_event() {
++        names.push(event.data.name().to_string());
++    }
++    names
++}
++
++fn focus(harness: &mut Harness, selector: &str) {
++    let id = harness.node(selector);
++    assert!(harness.base_mut().set_focus_to(id), "{selector}");
++    events(harness);
++}
++
++fn set(harness: &mut Harness, selector: &str, name: blitz_dom::LocalName, value: &str) {
++    let id = harness.node(selector);
++    harness
++        .base_mut()
++        .mutate()
++        .set_attribute(id, QualName::new(None, ns!(), name), value);
++}
++
++#[test]
++fn a_focused_button_disabled_loses_the_focus() {
++    let mut h = harness();
++    focus(&mut h, "#button");
++    set(&mut h, "#button", local_name!("disabled"), "");
++    assert_eq!(h.focused(), Some(h.node("html")), "the viewport");
++    assert_eq!(events(&mut h), ["blur", "focusout"]);
++}
++
++#[test]
++fn a_focused_field_in_a_fieldset_disabled_loses_the_focus() {
++    let mut h = harness();
++    focus(&mut h, "#field");
++    set(&mut h, "#fieldset", local_name!("disabled"), "");
++    assert_eq!(h.focused(), Some(h.node("html")), "the viewport");
++    assert_eq!(events(&mut h), ["blur", "focusout"]);
++}
++
++#[test]
++fn an_edited_field_disabled_commits_its_value() {
++    let mut h = harness();
++    h.click("#field");
++    h.type_text("c");
++    events(&mut h);
++    assert_eq!(h.focused(), Some(h.node("#field")));
++    set(&mut h, "#field", local_name!("disabled"), "");
++    assert_eq!(h.focused(), Some(h.node("html")), "the viewport");
++    assert_eq!(events(&mut h), ["change", "blur", "focusout"]);
++}
++
++#[test]
++fn a_focused_element_whose_tabindex_is_removed_loses_the_focus() {
++    let mut h = harness();
++    focus(&mut h, "#box");
++    let id = h.node("#box");
++    h.base_mut()
++        .mutate()
++        .clear_attribute(id, QualName::new(None, ns!(), local_name!("tabindex")));
++    assert_eq!(h.focused(), Some(h.node("html")), "the viewport");
++}
++
++#[test]
++fn other_changes_keep_the_focus() {
++    // Guards: a class change, and `tabindex="-1"` (still a focusable area).
++    let mut h = harness();
++    focus(&mut h, "#button");
++    set(&mut h, "#button", local_name!("class"), "on");
++    assert_eq!(h.focused(), Some(h.node("#button")));
++    focus(&mut h, "#box");
++    set(&mut h, "#box", local_name!("tabindex"), "-1");
++    assert_eq!(h.focused(), Some(h.node("#box")));
++    assert!(events(&mut h).is_empty());
++}

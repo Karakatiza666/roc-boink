@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 07:18:21 +0400
+Subject: [PATCH 30/32] Paint overflow: clip on one axis clipped in that axis
+ only
+
+`overflow-x` handles the overflow from the left and right sides of a box
+and `overflow-y` that from the top and bottom (CSS Overflow 3); `visible`
+and `clip` are kept as specified when neither axis is scrollable, so
+`overflow-x: clip; overflow-y: visible` clips horizontally and lets the
+content overflow vertically. Blitz clipped to the (rounded) padding box on
+both axes when either clipped (hit testing was per axis already).
+
+The clip of a box that clips on one axis only is now its padding box
+unbounded (1e7 px, within f32 geometry) along the other axis, not rounded;
+the visible region used for culling follows it. Text inputs and boxes that
+clip on both axes are unchanged.
+---
+ packages/blitz-paint/src/render.rs       | 10 ++++
+ tests/blitz-tests/tests/all.rs           |  1 +
+ tests/blitz-tests/tests/one_axis_clip.rs | 64 ++++++++++++++++++++++++
+ 3 files changed, 75 insertions(+)
+ create mode 100644 tests/blitz-tests/tests/one_axis_clip.rs
+
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+index c3221b73..184ca4c9 100644
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -390,8 +390,18 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+             .element_data()
+             .and_then(|el| el.text_input_data())
+             .is_some();
++        let (clips_x, clips_y) = node.content_clip_axes();
+         let shape = if is_text_input {
+             frame.text_input_clip_shape()
++        } else if clips_x != clips_y {
++            // `overflow: clip` on one axis and `visible` on the other clips in that axis only
++            // (CSS Overflow 3: `overflow-x` handles the overflow from the left and right
++            // sides, `overflow-y` from the top and bottom): the padding box, unbounded (as far
++            // as f32 geometry goes) along the other axis, not rounded.
++            const FAR: f64 = 1e7;
++            let p = frame.padding_box();
++            let (grow_x, grow_y) = (if clips_x { 0.0 } else { FAR }, if clips_y { 0.0 } else { FAR });
++            Rect::new(p.x0 - grow_x, p.y0 - grow_y, p.x1 + grow_x, p.y1 + grow_y).into()
+         } else {
+             frame.padding_box_shape()
+         };
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index ac7f01f4..f27a8568 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -59,6 +59,7 @@ mod line_break;
+ mod link_cursor;
+ mod link_rel_attribute;
+ mod native_wheel_data;
++mod one_axis_clip;
+ mod oof_dynamic_cb;
+ mod outset_box_shadow_shape;
+ mod outset_effects;
+diff --git a/tests/blitz-tests/tests/one_axis_clip.rs b/tests/blitz-tests/tests/one_axis_clip.rs
+new file mode 100644
+index 00000000..c122ee70
+--- /dev/null
++++ b/tests/blitz-tests/tests/one_axis_clip.rs
+@@ -0,0 +1,64 @@
++//! `overflow: clip` on one axis with `visible` on the other clips in that axis
++//! only (CSS Overflow 3: `overflow-x` handles the overflow from the left and
++//! right sides of the box, `overflow-y` from the top and bottom; `visible` and
++//! `clip` stay as specified when neither axis is scrollable). Before, Blitz
++//! clipped both axes to the padding box when either clipped.
++
++use anyrender::render_to_buffer;
++use anyrender_vello_cpu::VelloCpuImageRenderer;
++use blitz_paint::paint_scene;
++use blitz_test_harness::{Harness, HarnessOptions};
++
++const WHITE: [u8; 3] = [255, 255, 255];
++const BLACK: [u8; 3] = [0, 0, 0];
++
++/// A 50x50 box at (20, 20) with `overflow`, holding a 150x150 black box.
++fn pixel(overflow: &str, x: usize, y: usize) -> [u8; 3] {
++    let html = format!(
++        r#"<html style="background:#ffffff"><body style="margin:0">
++    <div style="position:absolute; left:20px; top:20px; width:50px; height:50px; {overflow}">
++        <div style="width:150px; height:150px; background:#000000;"></div>
++    </div>
++</body></html>"#
++    );
++    let mut harness = Harness::from_html_with(
++        &html,
++        HarnessOptions {
++            width: 200,
++            height: 200,
++            ..Default::default()
++        },
++    );
++    let mut doc = harness.base_mut();
++    let buffer = render_to_buffer::<VelloCpuImageRenderer, _>(
++        |scene| paint_scene(scene, &mut doc, 1.0, 200, 200, 0, 0),
++        200,
++        200,
++    );
++    let idx = (y * 200 + x) * 4;
++    [buffer[idx], buffer[idx + 1], buffer[idx + 2]]
++}
++
++#[test]
++fn overflow_x_clip_clips_horizontally_only() {
++    let style = "overflow-x:clip; overflow-y:visible;";
++    assert_eq!(pixel(style, 40, 40), BLACK);
++    assert_eq!(pixel(style, 100, 40), WHITE);
++    assert_eq!(pixel(style, 40, 100), BLACK);
++    assert_eq!(pixel(style, 100, 100), WHITE);
++}
++
++#[test]
++fn overflow_y_clip_clips_vertically_only() {
++    let style = "overflow-x:visible; overflow-y:clip;";
++    assert_eq!(pixel(style, 100, 40), BLACK);
++    assert_eq!(pixel(style, 40, 100), WHITE);
++}
++
++#[test]
++fn overflow_clip_on_both_axes_clips_both() {
++    // Guard.
++    assert_eq!(pixel("overflow:clip;", 40, 40), BLACK);
++    assert_eq!(pixel("overflow:clip;", 100, 40), WHITE);
++    assert_eq!(pixel("overflow:clip;", 40, 100), WHITE);
++}
