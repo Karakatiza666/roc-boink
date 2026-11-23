@@ -1,6 +1,6 @@
 # Shpadoinkle animation: design
 
-Status: design, 2026-11-23. Work queue item 6 of `docs/SHPADOINKLE_WRITES.md`. Nothing here is built. The probes are throwaway, in `.tmp/anim/`.
+Status: design, 2026-11-23. Work queue item 6 of `docs/SHPADOINKLE_WRITES.md`. Steps A0 to A3 are built (desktop work queue Q8, 2026-11-23; `docs/gpu/blitz-design.md` 12); the rest is not. The probes are throwaway, in `.tmp/anim/`.
 
 Evidence labels: **[source]** read in the named code or doc. **[measured]** run in a probe. **[inferred]** reasoning, not checked. **[docs]** read in a vendor's documentation.
 
@@ -253,10 +253,10 @@ Owner areas: **shared** (engine, core, shpc, web) and **desktop** (Rust host, Bl
 
 | Step | Layer | Owner | Work | Gate |
 |---|---|---|---|---|
-| A0 | L1 desktop host | desktop | The clock: `Instant` time in `resolve`; harness virtual clock, `advance`, `expect animating` | The probe as `tests/desktop/queue/anim_clock`: the transition at 0.6 after 500 ms, keyframes at 0.5, `expect animating false` after the end. Fails without the fix (measured: 0.2 stays). A window run: the frame counter stops when idle |
-| A1 | Stylo, Blitz, host | desktop | B1, the portal setting, harness `motion` | Both media queries evaluate right in both modes. Fails without the patch |
-| A2 | Stylo, Blitz | desktop | B2 | A new element with `@starting-style` reads 0.5 at 500 ms; Tailwind v4 `starting:` works. Fails without the patch |
-| A3 | Blitz, host | desktop | B3, then B4 and the event routing | Blitz unit tests; an `ontransitionend` handler test |
+| A0 | L1 desktop host | desktop | The clock: `Instant` time in `resolve`; harness virtual clock, `advance`, `expect animating` | The probe as `tests/desktop/queue/anim_clock`: the transition at 0.6 after 500 ms, keyframes at 0.5, `expect animating false` after the end. Fails without the fix (measured: 0.2 stays). A window run: the frame counter stops when idle. **Done** (2026-11-23, desktop queue Q8) |
+| A1 | Stylo, Blitz, host | desktop | B1, the portal setting, harness `motion` | Both media queries evaluate right in both modes. Fails without the patch. **Done** (2026-11-23, desktop queue Q8) |
+| A2 | Stylo, Blitz | desktop | B2 | A new element with `@starting-style` reads 0.5 at 500 ms; Tailwind v4 `starting:` works. Fails without the patch. **Done** (2026-11-23, desktop queue Q8) |
+| A3 | Blitz, host | desktop | B3, then B4 and the event routing | Blitz unit tests; an `ontransitionend` handler test. **Done** (2026-11-23, desktop queue Q8) |
 | A4 | L1 engine, compile, web runtime, desktop opdom; L3 | shared, then desktop | Template bits, leaving blocks, `shp_left`, `INTRO`/`LEAVE`, the `css` kind, render law and debug check, `Html.transition/intro/outro`, `Anim.css` | Zig tests of 4.2; TodoMVC ops byte-identical; web release host growth stated and accepted; a dialog test on both hosts: values mid-way, nodes present at 100 ms and gone after 200 ms, `expect animating false` after |
 | A5 | L1 engine | shared | Revival for `show` and `switch`, then keyed `each` | A toggle at 50 %: one element, its opacity goes back up from about 0.5 |
 | A6 | L4 shpc, lsp | shared | `transition:`, `in:`, `out:`, `animate:`, `\|local`/`\|global`; `shpc explain` | Goldens; the same ops as the L3 form |

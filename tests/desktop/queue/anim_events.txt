@@ -1,0 +1,25 @@
+size 200 300
+# Desktop work queue Q8, step A3: transition and animation events (Blitz patch 0037)
+# reach the app's handlers through the router, as any DOM event. #a1's animationstart
+# comes with the first resolve, its animationend after 1 s; #t1's transitionrun bubbles
+# to #boxes; its transitionend comes when it completes, transitioncancel when it is
+# reversed.
+advance 0
+expect text #log "a1 start"
+advance 1100
+expect text #log "a1 start, a1 end"
+expect animations #boxes 0 subtree
+click #go
+advance 0
+expect text #log "a1 start, a1 end, run"
+expect animations #t1 1
+expect animations #boxes 1 subtree
+expect animations #boxes 0
+advance 1100
+expect text #log "a1 start, a1 end, run, t1 end"
+click #go
+advance 300
+click #go
+advance 0
+expect text #log "a1 start, a1 end, run, t1 end, run, t1 cancel, run"
+expect law

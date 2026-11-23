@@ -194,7 +194,7 @@ fn esc_attr(t: &str) -> String {
 pub fn config(shell: &Arc<HostShell>, w: u32, h: u32, scale: f32, fonts: Fonts) -> DocumentConfig {
     DocumentConfig {
         font_ctx: Some(crate::fonts::context(fonts)),
-        viewport: Some(Viewport::new((w as f32 * scale) as u32, (h as f32 * scale) as u32, scale, ColorScheme::Light)),
+        viewport: Some(Viewport { reduced_motion: crate::anim::reduced_motion(), ..Viewport::new((w as f32 * scale) as u32, (h as f32 * scale) as u32, scale, ColorScheme::Light) }),
         base_url: Some(BASE_URL.into()),
         ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), UserAgentStylesheet::parse(HOST_UA_CSS)],
         net_provider: Some(Arc::new(AssetNet)),
@@ -357,16 +357,33 @@ impl BlitzView {
         self.doc.query_selector_all(sel).map(|v| v.to_vec()).map_err(|_| format!("not a selector: {sel}"))
     }
 
-    /// Resolve style and layout now (before reading rects or hit testing).
+    /// Resolve style and layout now (before reading rects or hit testing), at the host's
+    /// animation clock (`anim::now`; desktop work queue Q8: it was always 0, so no CSS
+    /// transition or animation moved).
     pub fn resolve(&mut self) {
         self.doc.handle_messages();
-        self.doc.resolve(0.0);
+        self.doc.resolve(crate::anim::now());
     }
 
     pub fn set_viewport(&mut self, w: u32, h: u32, scale: f32) {
-        let scheme = self.doc.viewport().color_scheme;
-        self.doc.set_viewport(Viewport::new(w, h, scale, scheme));
+        let old = self.doc.viewport();
+        let (scheme, reduced_motion) = (old.color_scheme, old.reduced_motion);
+        self.doc.set_viewport(Viewport { reduced_motion, ..Viewport::new(w, h, scale, scheme) });
         self.dirty = true;
+    }
+
+    /// `prefers-reduced-motion` of this document (Blitz patch 0035).
+    pub fn set_reduced_motion(&mut self, on: bool) {
+        if self.doc.viewport().reduced_motion != on {
+            self.doc.viewport_mut().reduced_motion = on;
+            self.dirty = true;
+        }
+    }
+
+    /// Transitions or animations run (or another of Blitz's animations: a smooth scroll,
+    /// a scrollbar fade): the document needs frames.
+    pub fn is_animating(&self) -> bool {
+        self.doc.is_animating()
     }
 
     /// The viewport in logical px.
@@ -413,6 +430,19 @@ impl Blitz {
             overlay: None,
             notice: None,
         }
+    }
+
+    /// The user's motion preference changed (`anim::set_reduced_motion` first): every
+    /// window's document follows (`prefers-reduced-motion`).
+    pub fn set_reduced_motion(&mut self, on: bool) {
+        for w in self.wins.iter_mut().flatten() {
+            w.set_reduced_motion(on);
+        }
+    }
+
+    /// Any open document has a running transition or animation.
+    pub fn is_animating(&self) -> bool {
+        self.wins.iter().flatten().any(|w| w.is_animating())
     }
 
     /// Show dev mode's error over every window, or remove it (None; `BlitzView::set_overlay`).

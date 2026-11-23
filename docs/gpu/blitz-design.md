@@ -1818,6 +1818,9 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q4b | A translucent `accent-color` must be pre-composed over the Canvas colour first (CSS UI 4 7.1); Blitz paints it as is | A bug against a "must" | "Q4a and Q6a" notes |
 | Q6b | Roc apps cannot read the colour scheme (only CSS sees it): a platform effect or subscription for `prefers-color-scheme` on web and desktop | A missing app API; shared design with the shpc session (core/html) | "Q4a and Q6a" notes |
 | Q9 | W5 desktop side, when W5 lands: `say!` kind 10 (`ctx.edit!(op, nums)`) calls a new hosted `Host.edit! : Str, Str => {}` in all four platform flavors, and the host passes it on to the engine's `addEdit` synchronously, during the act (never queued after actEnd). Desktop tests and code that match an each's view or ops follow the new stored mark (a KEYED "\\u(1)=" op before every L3 each). Gates: desktop-test and the allocation gate with reports (re-recorded with reasons), a list edit test that shows a report applied, and one that falls back | Shared step W5 (the shpc session, 2026-11-23) | W5 commit |
+| Q8a | Servo-mode Stylo starts a transition when an animation changes a property that also has a `transition` (Tailwind `transition` plus `animate-*` on one element). Decide under the patch rule with the spec text (CSS Transitions 1 3: changes by animations do not start transitions) | Likely a bug against the spec | "Q8" notes |
+| Q8b | Pseudo-elements get no `@starting-style` (Stylo 0003 covers elements only) | A missing feature against CSS Transitions 2 | "Q8" notes |
+| Q8c | Harness timing: `until` does not move the virtual clock, and Blitz's scrollbar fade runs on real time (`expect animating` true about 1 s after a wheel step) | Deterministic tests | "Q8" notes |
 | Q7 | macOS and Windows runs of M7 (`tests/desktop/README-os.md`), and the console window of Windows executables | Deferred by the user (2026-11-22: ignore for now) | M7 notes |
 
 ### Q1 and Q2: fixed boxes, transformed rects, disabled clicks (2026-11-23)
@@ -2607,6 +2610,134 @@ golden), `tests/desktop/theme` (real windows, a fake portal), 4 host unit tests.
   4. The portal's `accent-color` (`org.freedesktop.appearance`) could feed `accent-color: auto`
      (CSS UI 4: "should match the accent color of the platform"); Blitz's `auto` is `color`
      today.
+
+### Q8: the animation clock, reduced motion, `@starting-style`, animation events (2026-11-23)
+
+Desktop work queue item Q8: steps A0 to A3 of `docs/ANIMATION_DESIGN.md` (section 8; the
+decisions of its 8.1 stand). Each item was checked against the patch rule first. One host
+fix (A0) and the host's side of A1 and A3; carried patches: Stylo 0002 and 0003, a new series
+`platforms/desktop/patches/stylo_atoms` (0001), Blitz 0035–0037 (their READMEs have a note
+each).
+
+| Item | Spec | Before | Decision |
+|---|---|---|---|
+| A0 | none (the host) | `BlitzView::resolve` passed `resolve(0.0)`: every transition and `@keyframes` animation stayed at its first value, and `is_animating()` stayed true, so a window redrew at the frame rate for as long as the element lived | a bug in our host: fixed in the host, no patch |
+| A1 | [Media Queries 5](https://drafts.csswg.org/mediaqueries-5/#prefers-reduced-motion) §12.1: `prefers-reduced-motion` "is used to detect if the user has requested the system minimize the amount of non-essential motion it uses"; `no-preference` "Indicates that the user has made no preference known to the system. This keyword value evaluates as false in the boolean context." [XDG Settings portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html): `org.freedesktop.appearance` `reduced-motion` (u) "Indicates the system's preferred reduced motion setting", "0: No preference", "1: Reduced motion", "Unknown values should be treated as 0 (no preference)" | Not in Servo's media features: `(reduce)` and `(no-preference)` both false, so Tailwind's `motion-safe:` and `motion-reduce:` never applied | missing feature: Stylo 0002 (+ the atom, `stylo_atoms` 0001), Blitz 0035 (the viewport carries the preference); the host reads the portal's key, else GNOME's `org.gnome.desktop.interface enable-animations` through the same portal interface |
+| A2 | [CSS Transitions 2](https://drafts.csswg.org/css-transitions-2/#defining-before-change-style) §3.3: "Define starting style for an element as the after-change style with @starting-style rules applied in addition." "If an element does not have a before-change style for a given style change event, the starting style is used instead of the before-change style to compare with the after-change style to start transitions." | The rule parsed only behind a pref Blitz did not set, and the code using the starting style was `cfg(feature = "gecko")` | missing feature: Stylo 0003 (the Servo path), Blitz 0036 (the pref) |
+| A3 | [CSS Transitions 2](https://drafts.csswg.org/css-transitions-2/#event-dispatch) §5.1 (the phase table: `transitionrun`, `transitionstart`, `transitionend`, `transitioncancel`; "interval start" = max(min(-start delay, active duration), 0)); [CSS Animations 1](https://drafts.csswg.org/css-animations-1/#events) §5.2 (`animationstart` "occurs at the start of the animation", `animationend` "occurs when the animation finishes", `animationiteration` "at the end of each iteration ... except when an animationend event would fire at the same time", `animationcancel`; "Bubbles: Yes", "Cancelable: No"); [Web Animations 1](https://drafts.csswg.org/web-animations-1/#dom-animatable-getanimations) §6.8 `getAnimations({ subtree })` | No event fired; no query | missing feature: Blitz 0037 |
+
+- **Root causes.** A0: the host's `BlitzView::resolve` hard-coded time 0 (Blitz's own shell
+  passes the seconds since its first frame). A1: Servo-mode Stylo lists 15 media features,
+  without `prefers-reduced-motion`, and its static atom table has no such atom. A2: Stylo
+  resolves the starting style only in its Gecko path. A3: Servo fires these events from its
+  script thread; Blitz, which runs Stylo without Servo's script, had nothing in its place.
+- **A0, the host clock** (`host/src/anim.rs`, new, 89 lines with a unit test). One clock for
+  the whole host, which only moves forward, read by every `resolve` of every document: in a
+  window the seconds since its first use (`Instant`); in the harness a virtual clock at 0.
+  - The harness: `advance MS` resolves every document at the current time (the style change
+    of the steps since the last resolve, such as a click that changed a class, happens then,
+    as a window's next frame would), moves the clock, resolves again, then runs the events
+    that queued and settles. `wait MS` runs the real loop as before, then advances by MS.
+    `expect animating true|false` (any open document's `is_animating`), `expect animations
+    SEL N [subtree]` (Blitz's `get_animations`), `motion reduce|no-preference`.
+  - The window: `redraw` asks for the next frame while the document animates, as before; with
+    the clock moving the animations end and the loop waits again. The idle report gives the
+    time of the last frame (`the last N ms after the first`).
+- **A1, host.** `portal.rs` reads `org.freedesktop.appearance` `reduced-motion` after the
+  colour scheme (before the first answer is given to the window loop), else
+  `org.gnome.desktop.interface` `enable-animations` (false: reduce; the GNOME and GTK portal
+  backends serve that namespace), and follows `SettingChanged` for both (the subscription
+  now takes every namespace and filters; once the portal's own key answered, GNOME's is
+  ignored). The window loop sets the preference on every document (`anim::set_reduced_motion`,
+  `Blitz::set_reduced_motion`); documents made later take it from `anim`. `set_viewport`
+  keeps it (it rebuilt the `Viewport` from the colour scheme only). No portal: no preference,
+  as before. macOS and Windows: no source yet (follow-up).
+- **A3, host.** The events need nothing shared: the engine and `Html.on` take any event
+  name, and the router's default arm records a handler on the event's chain with the
+  target's data (`""` for a `div`, the value of a field), what `runtime.js` gives on the web.
+  `ui::run_queued_events` runs what a resolve queued: in each loop turn of the window, and in
+  the harness's `settle` (so `advance` and the input steps deliver them).
+- **Sizes.** Host: `anim.rs` +89, `portal.rs` +143 −2 (54 of them unit tests), `uiscript.rs`
+  +80 −1, `window.rs` +43 −4, `blitzview.rs` +35 −5, `ui.rs` +33, `lib.rs` +1, `Cargo.toml`
+  +6 −2 (the `stylo_atoms` patch entry). Patches: Stylo 0002 +46 −1, 0003 +19 −9;
+  `stylo_atoms` 0001 +1; Blitz 0035 +61 (code +12), 0036 +79 (code +2), 0037 +634 −3 (code
+  +464 −3). `scripts/desktop.sh` +41 −6 (the `stylo_atoms` crate, four harness scripts, the
+  animation window check).
+- **Tests** (`tests/desktop/queue/anim.roc`, one app; its Tailwind CSS `anim_tw.css` is
+  Tailwind 4.3.5's output for `anim_tw_in.css`):
+  - `queue/anim_clock` (A0's gate): `@keyframes` at 0.5 after 500 ms, the transition at 0.6
+    after 500 ms and at 1 after 1.2 s, `expect animating false` when all ended; reversed
+    half-way it goes back from 0.6.
+  - `queue/anim_motion` (A1): plain `@media` rules and Tailwind's `motion-safe:` and
+    `motion-reduce:` in both modes and back.
+  - `queue/anim_starting` (A2): plain `@starting-style` and Tailwind v4 `starting:opacity-0`:
+    0, 0.5 at 500 ms, 1; again after a re-show.
+  - `queue/anim_events` (A3): the app's `animationstart`, `animationend`, `transitionend`,
+    `transitioncancel` handlers and a `transitionrun` handler on the parent (bubbling);
+    `expect animations` with and without `subtree`.
+  - The window (`scripts/desktop.sh window`, CI step `desktop-window`, after the theme
+    check): the anim app in a real window for 3 s; the 1 s animation draws frames (160 here,
+    a 160 Hz display) and the last frame comes 991 ms after the first; the check wants at
+    least 10 frames and the last within 2 s.
+  - `tests/desktop/theme`: 4 more cases with the fake portal: `reduced-motion` 1, GNOME's
+    `enable-animations` false alone, both (the portal's 0 wins), a `SettingChanged` of
+    `reduced-motion` while the app runs; the host's `reduced motion:` log line is checked.
+  - Host unit tests: `anim::tests` (the virtual clock), `portal::tests::motion_values`,
+    `the_portals_motion_key_wins_over_gnomes`.
+  - Blitz tests: `reduced_motion` (3), `starting_style` (4), `animation_events` (8).
+- **Remove-the-fix checks** (2026-11-23, each a rebuild of the host):
+  - A0, `resolve(0.0)` again (a mutant): `anim_clock`, `anim_starting` and `anim_events`
+    fail (#a1 stays 0, #t1 0.2, `animating: true`); in the window 428 frames in 3 s, the last
+    3,002 ms after the first, so the window check fails.
+  - Stylo 0002's table entry removed: every `anim_motion` line fails (all black).
+  - Blitz 0035's device ignoring the viewport (`false`): the `reduce` lines fail.
+  - Stylo 0003 out of `series`: every `anim_starting` value is 1. Blitz 0036's pref removed:
+    the same. (0036 cannot leave `series` alone: 0037's `all.rs` line has it as context.)
+  - Blitz 0037's queueing removed: the `anim_events` log stays empty; 7 of its 8 blitz-tests
+    fail. Without 0037 at all, or 0035, the host does not compile (`get_animations`,
+    `Viewport::reduced_motion`); without `stylo_atoms` 0001, Stylo 0002 does not.
+- **Upstream checks.** Blitz (dev checkout, the Stylo series and `stylo_atoms` patched in):
+  blitz-tests 470 passed, the same 2 failed (`inline_svg_restyle`); blitz-dom
+  (`--no-default-features --features svg,woff,accessibility`) 131 passed, the same 1 failed;
+  blitz-paint 12 passed; `cargo check` of blitz-dom (`writing-mode,resolve-stats`),
+  blitz-paint, blitz-shell, dioxus-native-dom, blitz-vibey-script: no warnings. Stylo:
+  `cargo test --lib` 8 passed, no new warnings.
+- **CI** (`CI_TIMEOUT=900`, one step at a time): desktop-window 52 s (todos idle, the theme
+  check with its 4 motion cases, the animation window check), desktop-windows 8 s,
+  desktop-dev-window 38 s, desktop-a11y 34 s, desktop-cross 423 s (4 targets): pass.
+  desktop-test 691 s: fail, on one line outside this work: `scripted: ctxtask output
+  differs` (`tests/dvui/scripted/ctxtask.roc`, no host, an uncommitted change of another
+  session to it and to `packages/core`); everything else passed, the harness 58 of 58 (the
+  four `queue/anim_*` with them; no other script's output changed), the host's unit tests
+  43 passed, sets, allocs, dev, net and real. desktop-release-smoke: fail before any desktop
+  part, `zig build install` of shpc stops at `src/scope.zig:251:57: error: missing struct
+  field: el`, in another session's uncommitted change to `zig/shpc/`.
+- **Deviations.**
+  - One clock for all documents, not one per document: each document still sees a time that
+    only moves forward, and windows stay in step (the design's 5.4 "one host clock").
+  - A new carried crate, `stylo_atoms` (one line): Servo's media feature table needs a static
+    atom; the alternative, a lazily built table in Stylo, is a larger change.
+  - The reduced-motion source is the portal's own `reduced-motion` key (the portal defines
+    one), with GNOME's `enable-animations` as the fallback the queue named.
+  - 0037 sets a new transition whose delay is over to running right after the traversal that
+    made it (Stylo would do it at the next resolve), so `transitionrun` and `transitionstart`
+    come together, as the spec's "idle → active" row says.
+  - The harness's `wait` now also moves the animation clock, and `settle` runs queued
+    events; no existing script changed its output.
+- **Follow-ups.**
+  1. Servo-mode Stylo starts a CSS transition when an animation changes a property that also
+     has a `transition` (seen in a blitz test: an element with `transition: opacity` and an
+     opacity `@keyframes` got `transitionrun` events). CSS Transitions defines both the
+     before-change and the after-change style with animations "updated to the current time",
+     so animation progress alone should start nothing. Likely a Stylo bug; check and decide
+     under the patch rule (Tailwind's `transition` plus `animate-*` on one element meets it).
+  2. Pseudo-elements get no starting style (Stylo 0003 covers the element only).
+  3. Reduced motion on macOS and Windows (with Q7).
+  4. The overlay scrollbars' fade runs on real time in Blitz (`scrollbar_activity`), so in the
+     harness `expect animating` can see it for about a second after a wheel step.
+  5. The `until` step does not move the virtual clock.
+  6. Steps A4 onward (leaving blocks, `transition:css`, built-ins) are the shared queue's,
+     after W6.
 
 ## 13. Risks
 

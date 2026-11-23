@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 09:15:25 +0400
+Subject: [PATCH 3/3] Use the starting style for Servo's transitions
+
+CSS Transitions 2 (3.3): if an element has no before-change style for a
+style change event, its starting style (the after-change style with
+@starting-style rules applied) is compared with the after-change style to
+start transitions. Stylo resolved the starting style for Gecko only
+(maybe_resolve_starting_style was cfg(gecko), and Servo's path compared
+with the old style alone, so a new element never transitioned). The
+function is built for both engines (the display change from none checked
+inline, as the Gecko helper is Gecko-only) and Servo's
+process_animations_for_style uses its result as the before-change style
+of the element (not of its pseudo-elements). The @starting-style rule
+still parses only with layout.css.starting-style-at-rules.enabled.
+---
+ matching.rs | 28 +++++++++++++++++++---------
+ 1 file changed, 19 insertions(+), 9 deletions(-)
+
+diff --git a/matching.rs b/matching.rs
+index a6335e9..fb7ab3b 100644
+--- a/matching.rs
++++ b/matching.rs
+@@ -344,25 +344,24 @@ trait PrivateMatchMethods: TElement {
+         true
+     }
+ 
+-    #[cfg(feature = "gecko")]
+     fn maybe_resolve_starting_style(
+         &self,
+         context: &mut StyleContext<Self>,
+         old_values: Option<&Arc<ComputedValues>>,
+-        new_styles: &ResolvedElementStyles,
++        new_primary: &Arc<ComputedValues>,
+     ) -> Option<Arc<ComputedValues>> {
+         // For both cases:
+         // If there is no transitions specified we don't have to resolve starting style.
+-        let new_primary = new_styles.primary_style();
+         if !new_primary.get_ui().specifies_transitions() {
+             return None;
+         }
+ 
+         // We resolve starting style only if we don't have before-change-style, or we change from
+         // display:none.
+-        if old_values.is_some()
+-            && !new_primary.is_display_property_changed_from_none(old_values.map(|s| &**s))
+-        {
++        let changed_from_none = old_values.is_some_and(|old| {
++            old.get_box().get_display().is_none() && !new_primary.get_box().get_display().is_none()
++        });
++        if old_values.is_some() && !changed_from_none {
+             return None;
+         }
+ 
+@@ -394,7 +393,8 @@ trait PrivateMatchMethods: TElement {
+         old_values: Option<&Arc<ComputedValues>>,
+         new_styles: &mut ResolvedElementStyles,
+     ) -> Option<Arc<ComputedValues>> {
+-        let starting_values = self.maybe_resolve_starting_style(context, old_values, new_styles);
++        let starting_values =
++            self.maybe_resolve_starting_style(context, old_values, new_styles.primary_style());
+         let before_change_or_starting = starting_values.as_ref().or(old_values);
+         let new_values = new_styles.primary_style_mut();
+ 
+@@ -715,9 +715,19 @@ trait PrivateMatchMethods: TElement {
+             pseudo_element,
+         );
+ 
++        // CSS Transitions 2: without a before-change style (a new element, or one that was
++        // display: none), the starting style (@starting-style) is compared with the
++        // after-change style instead. Pseudo-elements are not resolved here.
++        let starting_values = if pseudo_element.is_none() {
++            self.maybe_resolve_starting_style(context, old_values.as_ref(), new_values)
++        } else {
++            None
++        };
++        let before_change_or_starting = starting_values.as_ref().or(old_values.as_ref());
++
+         let might_need_transitions_update = self.might_need_transitions_update(
+             context,
+-            old_values.as_deref(),
++            before_change_or_starting.map(|s| &**s),
+             new_values,
+             pseudo_element,
+         );
+@@ -758,7 +768,7 @@ trait PrivateMatchMethods: TElement {
+         animation_set.update_transitions_for_new_style(
+             might_need_transitions_update,
+             &shared_context,
+-            old_values.as_ref(),
++            before_change_or_starting,
+             after_change_style.as_ref().unwrap_or(new_values),
+         );
+ 

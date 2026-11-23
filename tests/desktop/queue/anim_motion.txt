@@ -1,0 +1,12 @@
+size 200 300
+# Desktop work queue Q8, step A1: Media Queries 5 `prefers-reduced-motion` (Stylo patch
+# 0002, stylo_atoms 0001, Blitz 0035). Before, both `reduce` and `no-preference` were
+# false (#rm stayed black, and neither Tailwind variant applied).
+expect css #rm color "rgb(0, 128, 0)"
+expect css #tw-motion color "oklch(0.527 0.154 150.069)"
+motion reduce
+expect css #rm color "rgb(255, 0, 0)"
+expect css #tw-motion color "oklch(0.505 0.213 27.518)"
+motion no-preference
+expect css #rm color "rgb(0, 128, 0)"
+expect law

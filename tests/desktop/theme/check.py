@@ -15,6 +15,13 @@ BIN is the todos binary. Cases, each one run of the app in a window that closes 
   key (ignored) and for color-scheme 1: the end screenshot is dark;
 - no portal on the bus: light, as before Q6a.
 
+Desktop work queue Q8 (A1): the motion preference (`prefers-reduced-motion`) from the same
+portal: its `org.freedesktop.appearance reduced-motion` 1 (reduce), GNOME's
+`org.gnome.desktop.interface enable-animations` false when the portal has no
+`reduced-motion` (reduce), both present (the portal's key wins: no-preference), and a
+`SettingChanged` of `reduced-motion` while the app runs. The host's `reduced motion: ...
+(portal KEY` log line is checked (the CSS side is the harness's queue/anim_motion).
+
 In the first three cases the portal must see one read of color-scheme, the host's
 ReadOne: the window has the theme, so sctk-adwaita (Wayland decorations) does not ask
 again per window (without Q6a it sends a Read for each window).
@@ -69,8 +76,10 @@ NAME = "org.freedesktop.portal.Desktop"
 class Portal:
     """A fake portal on the session bus: color-scheme = `value`, interface `version`."""
 
-    def __init__(self, bus, value, version=2):
+    def __init__(self, bus, value, version=2, motion=None, gnome=None):
         self.bus, self.value, self.version, self.calls = bus, value, version, []
+        # reduced-motion (u) and GNOME's enable-animations (b); None: not found.
+        self.motion, self.gnome = motion, gnome
         info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
         self.reg = bus.register_object(PATH, info, self.method, self.prop, None)
         reply = bus.call_sync(
@@ -88,10 +97,15 @@ class Portal:
         if name == "ReadOne" and self.version < 2:
             inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", "no ReadOne in version 1")
             return
-        if (ns, key) != ("org.freedesktop.appearance", "color-scheme"):
+        if (ns, key) == ("org.freedesktop.appearance", "color-scheme"):
+            v = GLib.Variant("u", self.value)
+        elif (ns, key) == ("org.freedesktop.appearance", "reduced-motion") and self.motion is not None:
+            v = GLib.Variant("u", self.motion)
+        elif (ns, key) == ("org.gnome.desktop.interface", "enable-animations") and self.gnome is not None:
+            v = GLib.Variant("b", self.gnome)
+        else:
             inv.return_dbus_error("org.freedesktop.portal.Error.NotFound", "Requested setting not found")
             return
-        v = GLib.Variant("u", self.value)
         if name == "Read":
             v = GLib.Variant("v", v)
         inv.return_value(GLib.Variant.new_tuple(GLib.Variant("v", v)))
@@ -155,7 +169,7 @@ def surface(path):
 WANT = {"light": (0xFF, 0xFF, 0xFF), "dark": (0x18, 0x18, 0x1C)}
 
 
-def run(name, portal=None, change_after_first_frame=False, ms=1500):
+def run(name, portal=None, change_after_first_frame=False, ms=1500, change=None):
     """One run of the app; its log and its screenshots."""
     first, end = os.path.join(WORK, f"{name}.png"), os.path.join(WORK, f"{name}-end.png")
     for p in (first, end):
@@ -171,8 +185,8 @@ def run(name, portal=None, change_after_first_frame=False, ms=1500):
             pass
         if change_after_first_frame and not changed and "first frame at" in open(log_path).read():
             time.sleep(0.2)
-            portal.change("org.freedesktop.appearance", "accent-color", 1)
-            portal.change("org.freedesktop.appearance", "color-scheme", 1)
+            for ns, key, value in change or [("org.freedesktop.appearance", "accent-color", 1), ("org.freedesktop.appearance", "color-scheme", 1)]:
+                portal.change(ns, key, value)
             changed = True
         if time.monotonic() > deadline:
             p.kill()
@@ -224,11 +238,34 @@ def main():
 
     code, log, first, end = run("no-portal")
     check("no portal", code, log, [first], ["light"], None)
+    if "reduced motion:" in log:
+        fails.append("no portal: a reduced motion line")
+
+    # Q8: the motion preference.
+    def motion_case(name, portal, want, absent=None, **kw):
+        code, log, first, end = run(name, portal, **kw)
+        ok = code == 0 and want in log and (absent is None or absent not in log)
+        print(f"[theme] {'ok' if ok else 'FAIL'} {name}: exit {code}, want {want!r}" + (f", not {absent!r}" if absent else ""))
+        if not ok:
+            fails.append(name)
+            print("\n".join("[theme]   " + l for l in log.splitlines()[-15:]))
+        portal.close()
+
+    motion_case("reduced-motion 1", Portal(bus, 2, motion=1), "reduced motion: reduce (portal reduced-motion")
+    motion_case("GNOME enable-animations false", Portal(bus, 2, gnome=False), "reduced motion: reduce (portal enable-animations")
+    motion_case("reduced-motion 0 wins over GNOME", Portal(bus, 2, motion=0, gnome=False), "reduced motion: no-preference (portal reduced-motion", absent="enable-animations")
+    motion_case(
+        "SettingChanged reduced-motion",
+        Portal(bus, 2, motion=0),
+        "reduced motion: reduce (portal SettingChanged",
+        change_after_first_frame=True,
+        change=[("org.freedesktop.appearance", "reduced-motion", 1)],
+    )
 
     if fails:
         print(f"[theme] FAIL: {fails}")
         return 1
-    print("[theme] system colour scheme: 6 cases pass (dark, light, no preference, version 1, SettingChanged, no portal)")
+    print("[theme] system colour scheme: 6 cases pass (dark, light, no preference, version 1, SettingChanged, no portal); reduced motion: 4 cases pass (reduced-motion, GNOME's enable-animations, the portal's key first, SettingChanged)")
     return 0
 
 

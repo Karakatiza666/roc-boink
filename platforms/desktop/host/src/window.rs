@@ -17,7 +17,11 @@
 //!   a focus move went to; `request_redraw` only where ops were applied or Blitz asked
 //!   for it; then `ControlFlow::Poll` while tasks are runnable, `WaitUntil` the next
 //!   timer, else `Wait`.
-//! - `RedrawRequested`: resolve and paint that window; send its AccessKit tree; no Roc.
+//! - `RedrawRequested`: resolve and paint that window at the animation clock (`anim.rs`;
+//!   desktop work queue Q8); send its AccessKit tree; no Roc. While a CSS transition or
+//!   animation runs (`is_animating`) the next frame is asked for; when they end the loop
+//!   waits again. The transition and animation events those resolves queue run in the
+//!   next turn (`ui::run_queued_events`).
 //!
 //! Closing: the window manager's close runs the window's `on_close` (`ui::close_request`);
 //! without one, the main window ends the app and another window stays. Unmounting a
@@ -84,6 +88,13 @@ mod scheme {
     pub fn change() -> Option<bool> {
         portal::take_change().map(|s| s.dark())
     }
+    /// The motion preference known after `first` (reduced or not).
+    pub fn first_motion() -> Option<bool> {
+        portal::first_motion()
+    }
+    pub fn motion_change() -> Option<bool> {
+        portal::take_motion_change()
+    }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
@@ -96,6 +107,12 @@ mod scheme {
         None
     }
     pub fn change() -> Option<bool> {
+        None
+    }
+    pub fn first_motion() -> Option<bool> {
+        None
+    }
+    pub fn motion_change() -> Option<bool> {
         None
     }
 }
@@ -147,6 +164,8 @@ struct App {
     mods: ModifiersState,
     frames: u64,
     first_frame: Option<Instant>,
+    /// The last frame of any window (the idle check reports when frames stopped).
+    last_frame: Option<Instant>,
     idle_from: Option<(Instant, f64, u64)>,
     log: Vec<String>,
     exit: Option<i32>,
@@ -450,10 +469,13 @@ impl App {
         }
         w.frames += 1;
         self.frames += 1;
+        self.last_frame = Some(Instant::now());
         if w.frames == 1 && std::env::var_os("SHP_LOG_TIMING").is_some() {
             eprintln!("[host] window {k}: first frame at {:.0} ms", self.t0.elapsed().as_secs_f64() * 1e3);
         }
-        if b.doc.is_animating() {
+        // A transition or animation runs: the next frame. With the clock moving (Q8) they
+        // end, and the loop goes back to waiting.
+        if b.is_animating() {
             w.window.request_redraw();
         }
         if k == 0 && self.first_frame.is_none() {
@@ -538,6 +560,8 @@ impl App {
         for (k, p) in std::mem::take(&mut self.pending) {
             ui::run(k, p, &mut self.log);
         }
+        // Transition and animation events the last frames' resolves queued (Q8).
+        ui::run_queued_events(&mut self.log);
         let due = ui::due_timers(Instant::now());
         ui::run(0, due, &mut self.log);
         self.a11y_events();
@@ -561,6 +585,12 @@ impl App {
         self.sync_windows(el);
         if let Some(dark) = scheme::change() {
             self.system_scheme(dark);
+        }
+        if let Some(reduce) = scheme::motion_change() {
+            crate::anim::set_reduced_motion(reduce);
+            if let Some(b) = view::v().blitz.as_mut() {
+                b.set_reduced_motion(reduce);
+            }
         }
         for (&k, w) in self.wins.iter() {
             if let Some(v) = ui::win(k) {
@@ -587,10 +617,11 @@ impl App {
                 None => self.idle_from = Some((first, cpu_ms(), self.frames)),
                 Some((since, cpu0, f0)) if since.elapsed() >= Duration::from_millis(ms) => {
                     eprintln!(
-                        "[host] window: idle {ms} ms after the first frame: {:.0} ms CPU, {} frames (of {} total)",
+                        "[host] window: idle {ms} ms after the first frame: {:.0} ms CPU, {} frames (of {} total), the last {:.0} ms after the first",
                         cpu_ms() - cpu0,
                         self.frames - f0,
-                        self.frames
+                        self.frames,
+                        self.last_frame.map_or(0.0, |l| l.saturating_duration_since(since).as_secs_f64() * 1e3)
                     );
                     let mut ks: Vec<usize> = self.wins.keys().copied().collect();
                     ks.sort();
@@ -646,6 +677,13 @@ impl ApplicationHandler for App {
         // The system's colour scheme, before the first window is made.
         let tw = Instant::now();
         self.system_dark = scheme::first(self.t0 + SCHEME_WAIT);
+        // The motion preference, read with it (Q8): every document follows.
+        if let Some(reduce) = scheme::first_motion() {
+            crate::anim::set_reduced_motion(reduce);
+            if let Some(b) = view::v().blitz.as_mut() {
+                b.set_reduced_motion(reduce);
+            }
+        }
         if std::env::var_os("SHP_LOG_TIMING").is_some() {
             eprintln!("[host] colour scheme: waited {:.0} ms for the portal (at {:.0} ms): {:?}", tw.elapsed().as_secs_f64() * 1e3, self.t0.elapsed().as_secs_f64() * 1e3, self.system_dark);
         }
@@ -824,6 +862,7 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         mods: ModifiersState::default(),
         frames: 0,
         first_frame: None,
+        last_frame: None,
         idle_from: None,
         log: Vec::new(),
         exit: None,

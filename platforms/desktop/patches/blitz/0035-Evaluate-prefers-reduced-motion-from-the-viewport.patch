@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 09:16:23 +0400
+Subject: [PATCH 35/37] Evaluate prefers-reduced-motion from the viewport
+
+Media Queries 5 defines prefers-reduced-motion. With the Stylo series
+(the feature for Servo), the viewport gets a reduced_motion flag (false by
+default, as no preference): it goes into the device's MediaData, a change
+of it is a device change that restyles what the media queries select, and
+subdocuments take their parent's, as the colour scheme.
+---
+ packages/blitz-dom/src/resolve.rs         |  1 +
+ packages/blitz-dom/src/stylo/device.rs    |  6 +++
+ packages/blitz-traits/src/shell.rs        |  5 +++
+ tests/blitz-tests/tests/all.rs            |  1 +
+ tests/blitz-tests/tests/reduced_motion.rs | 48 +++++++++++++++++++++++
+ 5 files changed, 61 insertions(+)
+ create mode 100644 tests/blitz-tests/tests/reduced_motion.rs
+
+diff --git a/packages/blitz-dom/src/resolve.rs b/packages/blitz-dom/src/resolve.rs
+index a15b6e38..3e9c4317 100644
+--- a/packages/blitz-dom/src/resolve.rs
++++ b/packages/blitz-dom/src/resolve.rs
+@@ -153,6 +153,7 @@ impl BaseDocument {
+                 sub_viewport.hidpi_scale = self.viewport.hidpi_scale;
+                 sub_viewport.zoom = self.viewport.zoom;
+                 sub_viewport.color_scheme = self.viewport.color_scheme;
++                sub_viewport.reduced_motion = self.viewport.reduced_motion;
+ 
+                 let viewport_scale = self.viewport.scale();
+                 sub_viewport.window_size = (
+diff --git a/packages/blitz-dom/src/stylo/device.rs b/packages/blitz-dom/src/stylo/device.rs
+index 841a6c4e..f4beaf91 100644
+--- a/packages/blitz-dom/src/stylo/device.rs
++++ b/packages/blitz-dom/src/stylo/device.rs
+@@ -40,6 +40,8 @@ bitflags! {
+         const COLOR_SCHEME = 0b0000_0100;
+         /// The media type (e.g. screen/print) changed.
+         const MEDIA_TYPE = 0b0000_1000;
++        /// The reduced motion preference changed.
++        const REDUCED_MOTION = 0b0001_0000;
+     }
+ }
+ 
+@@ -57,6 +59,9 @@ impl DeviceChanges {
+         if old.color_scheme != new.color_scheme {
+             changes |= Self::COLOR_SCHEME;
+         }
++        if old.reduced_motion != new.reduced_motion {
++            changes |= Self::REDUCED_MOTION;
++        }
+         changes
+     }
+ }
+@@ -90,6 +95,7 @@ pub(crate) fn make_media_data(viewport: &Viewport, media_type: MediaType) -> Med
+             ColorScheme::Light => PrefersColorScheme::Light,
+             ColorScheme::Dark => PrefersColorScheme::Dark,
+         },
++        prefers_reduced_motion: viewport.reduced_motion,
+         primary_pointer_capabilities: PointerCapabilities::default(),
+         all_pointer_capabilities: PointerCapabilities::default(),
+     }
+diff --git a/packages/blitz-traits/src/shell.rs b/packages/blitz-traits/src/shell.rs
+index f92d7326..a5b00054 100644
+--- a/packages/blitz-traits/src/shell.rs
++++ b/packages/blitz-traits/src/shell.rs
+@@ -83,6 +83,9 @@ pub enum ColorScheme {
+ #[derive(Debug, Clone, PartialEq)]
+ pub struct Viewport {
+     pub color_scheme: ColorScheme,
++    /// The user asked the system to minimize non-essential motion (the
++    /// `prefers-reduced-motion` media feature is `reduce`)
++    pub reduced_motion: bool,
+     pub window_size: (u32, u32),
+     pub hidpi_scale: f32,
+     pub zoom: f32,
+@@ -95,6 +98,7 @@ impl Default for Viewport {
+             hidpi_scale: 1.0,
+             zoom: 1.0,
+             color_scheme: ColorScheme::Light,
++            reduced_motion: false,
+         }
+     }
+ }
+@@ -111,6 +115,7 @@ impl Viewport {
+             hidpi_scale: scale_factor,
+             zoom: 1.0,
+             color_scheme,
++            reduced_motion: false,
+         }
+     }
+ 
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 52fe954e..6594ae5c 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -122,3 +122,4 @@ fn all_test_files_are_included() {
+     }
+ }
+ mod clip_chain;
++mod reduced_motion;
+diff --git a/tests/blitz-tests/tests/reduced_motion.rs b/tests/blitz-tests/tests/reduced_motion.rs
+new file mode 100644
+index 00000000..2d75955e
+--- /dev/null
++++ b/tests/blitz-tests/tests/reduced_motion.rs
+@@ -0,0 +1,48 @@
++//! Media Queries 5 `prefers-reduced-motion`: `reduce` when the viewport says the user
++//! asked to minimize motion, `no-preference` otherwise; in the boolean context
++//! `no-preference` is false. Before, Servo had no such feature and every query on it
++//! was false.
++
++use blitz_test_harness::Harness;
++
++const PAGE: &str = r#"<html><head><style>
++    #a { color: rgb(0, 0, 0); }
++    @media (prefers-reduced-motion: reduce) { #a { color: rgb(255, 0, 0); } }
++    @media (prefers-reduced-motion: no-preference) { #a { color: rgb(0, 128, 0); } }
++    #b { color: rgb(0, 0, 0); }
++    @media (prefers-reduced-motion) { #b { color: rgb(0, 0, 255); } }
++</style></head><body><p id="a">a</p><p id="b">b</p></body></html>"#;
++
++fn color(h: &Harness, sel: &str) -> String {
++    let id = h.node(sel);
++    h.base().resolved_style_value(id, "color")
++}
++
++fn set_reduced(h: &mut Harness, on: bool) {
++    h.base_mut().viewport_mut().reduced_motion = on;
++    h.pump();
++}
++
++#[test]
++fn no_preference_by_default() {
++    let h = Harness::from_html(PAGE);
++    assert_eq!(color(&h, "#a"), "rgb(0, 128, 0)");
++    assert_eq!(color(&h, "#b"), "rgb(0, 0, 0)", "no-preference is false in the boolean context");
++}
++
++#[test]
++fn reduce_when_the_viewport_says_so() {
++    let mut h = Harness::from_html(PAGE);
++    set_reduced(&mut h, true);
++    assert_eq!(color(&h, "#a"), "rgb(255, 0, 0)");
++    assert_eq!(color(&h, "#b"), "rgb(0, 0, 255)");
++}
++
++#[test]
++fn a_change_back_restyles() {
++    let mut h = Harness::from_html(PAGE);
++    set_reduced(&mut h, true);
++    set_reduced(&mut h, false);
++    assert_eq!(color(&h, "#a"), "rgb(0, 128, 0)");
++    assert_eq!(color(&h, "#b"), "rgb(0, 0, 0)");
++}

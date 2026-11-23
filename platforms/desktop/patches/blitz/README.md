@@ -55,6 +55,15 @@ blitz-tests --test all` 455 passed and the same 2 failed (`inline_svg_restyle`),
 tests of `accent_color` (2 fail without 0034); `cargo test -p blitz-dom --no-default-features
 --features svg,woff,accessibility` 131 passed and the same 1 failed; `cargo test -p
 blitz-paint` 12 passed; `cargo check` of the same crates with no new warnings.
+0035–0037 (desktop work queue Q8, `docs/gpu/blitz-design.md` 12) need the Stylo series 0002 and
+0003 and `stylo_atoms` 0001 (`../stylo/README.md`, `../stylo_atoms/README.md`); in the dev
+checkout also pass `--config 'patch.crates-io.stylo_atoms.path="<repo>/.tmp/desktop/stylo-src/stylo_atoms"'`:
+`cargo test -p blitz-tests --test all` 470 passed and the same 2 failed (`inline_svg_restyle`),
+with the 15 new tests of `reduced_motion`, `starting_style` and `animation_events`; `cargo
+test -p blitz-dom --no-default-features --features svg,woff,accessibility` 131 passed and the
+same 1 failed; `cargo test -p blitz-paint` 12 passed; `cargo check` of `blitz-dom` (with
+`writing-mode,resolve-stats`), `blitz-paint`, `blitz-shell`, `dioxus-native-dom`,
+`blitz-vibey-script` with no warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
@@ -83,7 +92,10 @@ edits 0007/0023's `flush_is_focussable` and 0011's Focus action line; 0032 uses 
 `is_focusable_area`. 0028–0032 each add a line to `tests/blitz-tests/tests/all.rs`. 0033
 depends on the Stylo series (`../stylo/README.md`: without it `blitz-paint` does not compile);
 drop or rebase them together. 0034 edits 0033's lines in `draw_input` and adds tests to its
-`accent_color.rs`.
+`accent_color.rs`. 0035 and 0036 depend on the Stylo series (0035 sets the `MediaData` field
+of Stylo 0002 and does not compile without it; 0036's pref only has an effect with Stylo
+0003). 0035, 0036 and 0037 each add a line to `tests/blitz-tests/tests/all.rs`, so they stack
+there.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -121,6 +133,9 @@ drop or rebase them together. 0034 edits 0033's lines in `draw_input` and adds t
 | 0032 | focus fixup | Q3b | `queue/focus` (measured); blitz-tests `focus_fixup` | low |
 | 0033 | checkbox and radio accent from `accent-color` | Q4 | `queue/accent` (measured: its pixel golden), `m3/todos-look`; blitz-tests `accent_color` | low |
 | 0034 | tick and radio gap keep contrast with the accent | Q4a | `queue/accent` (measured: its pixel golden, 214 pixels differ without it); blitz-tests `accent_color` | low |
+| 0035 | `prefers-reduced-motion` from the viewport | Q8 | `queue/anim_motion` (measured); blitz-tests `reduced_motion`; host build | low |
+| 0036 | `@starting-style` enabled | Q8 | `queue/anim_starting` (measured); blitz-tests `starting_style` | low |
+| 0037 | transition and animation events; `get_animations` | Q8 | `queue/anim_events` (measured); blitz-tests `animation_events`; host build | medium |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
@@ -1205,6 +1220,117 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   parts), so a light accent also gives a faint unchecked border; a translucent accent is used
   as is, while CSS UI 4 says the UA "must first pre-compose it over the Canvas system color"
   (follow-ups in `docs/gpu/blitz-design.md` 12, "Q4a and Q6a").
+
+### 0035 Evaluate prefers-reduced-motion from the viewport
+
+- **File:** `0035-Evaluate-prefers-reduced-motion-from-the-viewport.patch` (+61 −0, 5 files; the
+  code +12).
+- **Milestone:** desktop work queue Q8 (step A1 of `docs/ANIMATION_DESIGN.md`).
+- **What / why:** Media Queries 5 §12.1 `prefers-reduced-motion` ("is used to detect if the
+  user has requested the system minimize the amount of non-essential motion it uses"); Stylo
+  0002 adds the feature for Servo, and its value has to come from the embedder (a missing
+  feature). `Viewport` gets `reduced_motion: bool` (false, no preference, by default; next
+  to `color_scheme`, the other user preference it carries), `make_media_data` passes it to
+  the device, a change of it is a new `DeviceChanges::REDUCED_MOTION` (so the media queries
+  are evaluated again and what they select restyles), and subdocuments take their parent's.
+- **Without it:** nothing sets the preference; the host does not compile (it sets
+  `Viewport::reduced_motion`).
+- **Touches:** `blitz-traits/src/shell.rs` (`Viewport`), `blitz-dom/src/stylo/device.rs`
+  (`DeviceChanges`, `make_media_data`), `blitz-dom/src/resolve.rs` (subdocuments).
+  `tests/blitz-tests/tests/reduced_motion.rs` (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/anim_motion.txt` (`motion reduce|no-preference`).
+  **Measured** (2026-11-23): with `make_media_data` passing `false` (a mutant) the `reduce`
+  lines fail. blitz-tests `reduced_motion` (3 tests; 1 fails with that mutant, 2 guard the
+  default and a change back).
+- **Rebase risk:** low.
+- **Drop when:** upstream carries the preference to Stylo's device.
+- **Look for:** `reduced_motion` in `Viewport`.
+
+### 0036 Enable @starting-style
+
+- **File:** `0036-Enable-starting-style.patch` (+79 −0, 3 files; the code +2).
+- **Milestone:** desktop work queue Q8 (step A2).
+- **What / why:** [CSS Transitions 2](https://drafts.csswg.org/css-transitions-2/#defining-before-change-style)
+  §3.3: "The @starting-style rule is a grouping rule. The style rules inside it are used to
+  establish styles to transition from, if the previous style change event did not establish
+  a before-change style for the element whose styles are being computed." Stylo parses the
+  rule only with the pref `layout.css.starting-style-at-rules.enabled`, which Blitz did not
+  set among its prefs (`stylo/prefs.rs`), so the rule was dropped (a missing feature). The
+  patch sets it; Stylo 0003 makes the Servo path use the starting style. Tailwind v4's
+  `starting:` variant is this rule.
+- **Without it:** `@starting-style` is dropped at parse time; a new element shows its final
+  value at once.
+- **Touches:** `blitz-dom/src/stylo/prefs.rs`. `tests/blitz-tests/tests/starting_style.rs`
+  (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/anim_starting.txt`. **Measured** (2026-11-23): with the
+  pref line removed every value is 1. blitz-tests `starting_style` (4 tests; 2 fail without
+  the pref, 2 guard an element without a starting style and a later restyle).
+- **Rebase risk:** low.
+- **Drop when:** upstream sets the pref.
+- **Look for:** `starting-style-at-rules` in `stylo/prefs.rs`.
+
+### 0037 Fire transition and animation events; add get_animations
+
+- **File:** `0037-Fire-transition-and-animation-events-add-get_animati.patch` (+634 −3, 9 files;
+  the code +464 −3).
+- **Milestone:** desktop work queue Q8 (step A3).
+- **What / why:** [CSS Transitions 2](https://drafts.csswg.org/css-transitions-2/#event-dispatch)
+  §5.1 dispatches `transitionrun`, `transitionstart`, `transitionend` and `transitioncancel`
+  on the changes of a transition's phase ("For every transitionrun event there will be a
+  exactly one transitionend or transitioncancel and never both"; "The target for a
+  transition event is the transition's owning element"), with elapsed times "interval
+  start" = max(min(-start delay, active duration), 0) and "interval end". [CSS Animations
+  1](https://drafts.csswg.org/css-animations-1/#events) §5.2: "The animationstart event
+  occurs at the start of the animation", "The animationend event occurs when the animation
+  finishes", "The animationiteration event occurs at the end of each iteration of an
+  animation, except when an animationend event would fire at the same time", "The
+  animationcancel event occurs when the animation stops running in a way that does not fire
+  an animationend event"; each "Bubbles: Yes", "Cancelable: No". Blitz fired none (a missing
+  feature: Servo fires them from its script thread, which Blitz does not have).
+  [Web Animations 1](https://drafts.csswg.org/web-animations-1/#dom-animatable-getanimations)
+  §6.8 `getAnimations(options)`: "If options is passed with subtree set to true, then return
+  the set of relevant animations for a subtree of target"; Blitz had no such query.
+  - `blitz-traits`: `DomEventData` (and `DomEventKind`) get the eight events, with
+    `BlitzTransitionEvent { property_name, elapsed_time, pseudo_element }` and
+    `BlitzAnimationEvent { animation_name, elapsed_time, pseudo_element }`; they bubble and
+    are not cancelable.
+  - `blitz-dom/src/animations.rs` (new): `resolve_stylist` collects the events from the
+    state changes it makes before the traversal (pending to running: `transitionstart`,
+    `animationstart`; an iteration: `animationiteration`; running to finished:
+    `transitionend`, `animationend`) and from what the traversal made (a new transition:
+    `transitionrun`, and `transitionstart` at once when its delay is over, the spec's "idle
+    → active"; a new animation past its delay: `animationstart`; canceled ones:
+    `transitioncancel`, `animationcancel`, before Blitz clears them). They are queued on the
+    document as user-agent events, sorted by node (deterministic), after the traversal.
+  - `BaseDocument::get_animations(node, subtree)`: the pending, running and paused
+    transitions and animations of an element and its pseudo-elements (and its descendants'
+    with `subtree`), read-only, as `AnimationInfo { node, pseudo_element, kind, state }`.
+  - The exhaustive matches of `events/mod.rs` and `dioxus-native-dom` get the variants (no
+    default action; Dioxus has no data type for them yet: not forwarded there).
+  - `MAX_PENDING_EVENTS` moves to module level so the animation events use the same bound.
+- **Without it:** no such event reaches an app (measured below); the host does not compile
+  (`get_animations`).
+- **Touches:** `blitz-traits/src/events.rs`, `blitz-dom/src/animations.rs` (new),
+  `blitz-dom/src/stylo/traversal.rs` (`resolve_stylist`), `blitz-dom/src/document.rs`,
+  `blitz-dom/src/events/mod.rs`, `blitz-dom/src/lib.rs`,
+  `dioxus-native-dom/src/dioxus_document.rs`. `tests/blitz-tests/tests/animation_events.rs`
+  (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/anim_events.txt` (the app's `transitionend`,
+  `transitioncancel`, `animationstart`, `animationend` handlers, a `transitionrun` handler
+  on the parent: the events bubble; `expect animations`). **Measured** (2026-11-23): with the
+  queueing call removed (a mutant) the log stays empty. blitz-tests `animation_events` (8
+  tests; 7 fail with that mutant, `get_animations_reports_the_running_ones` covers the
+  query).
+- **Limits:**
+  - An element removed from the document fires no cancel event (its node is dropped; Blitz
+    drops events of dropped nodes).
+  - Stylo's `iterate_if_necessary` moves one iteration per resolve, so a resolve after a
+    long pause gives one `animationiteration`, not one per missed iteration.
+  - A finished animation that still fills (`forwards`) is not listed by `get_animations`
+    (the spec counts it relevant; Stylo drops finished animations from its set).
+- **Rebase risk:** medium (`resolve_stylist`'s animation loop).
+- **Drop when:** upstream fires these events.
+- **Look for:** `TransitionEnd` in `DomEventData`.
 
 ## Not patched
 

@@ -32,3 +32,6 @@
 0032-Move-the-focus-away-from-an-element-that-stops-being.patch
 0033-Paint-checkboxes-and-radio-buttons-with-accent-color.patch
 0034-Keep-the-checkbox-tick-and-the-radio-gap-legible-on-.patch
+0035-Evaluate-prefers-reduced-motion-from-the-viewport.patch
+0036-Enable-starting-style.patch
+0037-Fire-transition-and-animation-events-add-get_animati.patch

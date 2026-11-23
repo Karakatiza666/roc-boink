@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 09:15:01 +0400
+Subject: [PATCH 2/3] Add prefers-reduced-motion for Servo
+
+Media Queries 5 defines prefers-reduced-motion (no-preference | reduce).
+Servo's media feature list lacked it, so both values evaluated false. The
+device gets the user's preference in its MediaData, with a setter and a
+getter, and the feature evaluates as Gecko's does (no-preference is false
+in the boolean context). Needs the prefers-reduced-motion atom of
+stylo_atoms.
+---
+ device/servo.rs         | 18 ++++++++++++++++++
+ servo/media_features.rs | 29 ++++++++++++++++++++++++++++-
+ 2 files changed, 46 insertions(+), 1 deletion(-)
+
+diff --git a/device/servo.rs b/device/servo.rs
+index 69dc37b..d852823 100644
+--- a/device/servo.rs
++++ b/device/servo.rs
+@@ -80,6 +80,9 @@ pub struct MediaData {
+     /// Whether the user prefers light mode or dark mode
+     #[ignore_malloc_size_of = "Pure stack type"]
+     pub prefers_color_scheme: PrefersColorScheme,
++    /// Whether the user asked the system to minimize non-essential motion
++    /// (`prefers-reduced-motion: reduce`)
++    pub prefers_reduced_motion: bool,
+     /// The capabilities of the primary pointer input
+     #[ignore_malloc_size_of = "Pure stack type"]
+     pub primary_pointer_capabilities: PointerCapabilities,
+@@ -333,6 +336,21 @@ impl Device {
+         self.extra.media_data.prefers_color_scheme
+     }
+ 
++    /// Set whether the user prefers reduced motion (`prefers-reduced-motion`) on this
++    /// [`Device`].
++    ///
++    /// Note that this does not update any associated `Stylist`. For this you must call
++    /// `Stylist::media_features_change_changed_style` and
++    /// `Stylist::force_stylesheet_origins_dirty`.
++    pub fn set_prefers_reduced_motion(&mut self, reduce: bool) {
++        self.extra.media_data.prefers_reduced_motion = reduce;
++    }
++
++    /// Whether the user prefers reduced motion (`prefers-reduced-motion: reduce`).
++    pub fn prefers_reduced_motion(&self) -> bool {
++        self.extra.media_data.prefers_reduced_motion
++    }
++
+     /// Set the [`PointerCapbabilities`] value for the primary pointer on this [`Device`]
+     ///
+     /// Note that this does not update any associated `Stylist`. For this you must call
+diff --git a/servo/media_features.rs b/servo/media_features.rs
+index 14a3e52..ce1def8 100644
+--- a/servo/media_features.rs
++++ b/servo/media_features.rs
+@@ -70,6 +70,27 @@ fn eval_prefers_color_scheme(context: &Context, query_value: Option<PrefersColor
+     }
+ }
+ 
++#[derive(Clone, Copy, Debug, FromPrimitive, Parse, ToCss)]
++#[repr(u8)]
++enum PrefersReducedMotion {
++    NoPreference,
++    Reduce,
++}
++
++/// https://drafts.csswg.org/mediaqueries-5/#prefers-reduced-motion
++fn eval_prefers_reduced_motion(
++    context: &Context,
++    query_value: Option<PrefersReducedMotion>,
++) -> bool {
++    let prefers_reduced = context.device().prefers_reduced_motion();
++    match query_value {
++        // `no-preference` "evaluates as false in the boolean context".
++        None => prefers_reduced,
++        Some(PrefersReducedMotion::NoPreference) => !prefers_reduced,
++        Some(PrefersReducedMotion::Reduce) => prefers_reduced,
++    }
++}
++
+ bitflags! {
+     /// https://drafts.csswg.org/mediaqueries-4/#mf-interaction
+     #[derive(Debug, Clone, Copy, PartialEq)]
+@@ -160,7 +181,7 @@ fn eval_aspect_ratio(context: &Context) -> Ratio {
+ }
+ 
+ /// A list with all the media features that Servo supports.
+-pub static MEDIA_FEATURES: [QueryFeatureDescription; 15] = [
++pub static MEDIA_FEATURES: [QueryFeatureDescription; 16] = [
+     feature!(
+         atom!("width"),
+         AllowsRanges::Yes,
+@@ -251,4 +272,10 @@ pub static MEDIA_FEATURES: [QueryFeatureDescription; 15] = [
+         keyword_evaluator!(eval_prefers_color_scheme, PrefersColorScheme),
+         FeatureFlags::empty(),
+     ),
++    feature!(
++        atom!("prefers-reduced-motion"),
++        AllowsRanges::No,
++        keyword_evaluator!(eval_prefers_reduced_motion, PrefersReducedMotion),
++        FeatureFlags::empty(),
++    ),
+ ];

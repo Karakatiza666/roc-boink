@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 09:14:40 +0400
+Subject: [PATCH] Add the prefers-reduced-motion atom
+
+Media Queries 5 defines the prefers-reduced-motion media feature. Servo's
+media feature table names each feature with a static atom; this adds the
+atom, so stylo can list the feature for Servo.
+---
+ static_atoms.txt | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/static_atoms.txt b/static_atoms.txt
+index 3986201..88c2ec1 100644
+--- a/static_atoms.txt
++++ b/static_atoms.txt
+@@ -138,6 +138,7 @@ pointer
+ popstate
+ postershown
+ prefers-color-scheme
++prefers-reduced-motion
+ print
+ progress
+ radio

@@ -1,0 +1,36 @@
+> start
+> size 200 300
+> expect css #a1 opacity "0"
+> expect animating true
+> advance 500
+  animationstart "" (1 ops)
+> expect css #a1 opacity "0.5"
+> click #go
+  click "" (1 ops)
+> expect css #t1 opacity "0.2"
+> advance 500
+  transitionrun "" (1 ops)
+  animationend "" (1 ops)
+> expect css #t1 opacity "0.6"
+> expect css #a1 opacity "1"
+> advance 700
+  transitionend "" (1 ops)
+> expect css #t1 opacity "1"
+> expect animating false
+> click #go
+  click "" (1 ops)
+> advance 500
+  transitionrun "" (1 ops)
+> expect css #t1 opacity "0.6"
+> click #go
+  click "" (1 ops)
+> advance 100
+  transitioncancel "" (1 ops)
+  transitionrun "" (1 ops)
+> expect animating true
+> advance 2000
+  transitionend "" (1 ops)
+> expect css #t1 opacity "1"
+> expect animating false
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

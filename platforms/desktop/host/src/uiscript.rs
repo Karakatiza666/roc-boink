@@ -35,7 +35,13 @@
 //! paste "text"               a paste into the focused field (Blitz's `UiEvent::Paste`)
 //! ime enable | disable | preedit "text" [CURSOR] | commit "text"
 //! wheel SEL DY | scroll SEL DY   a wheel event over the element (px; DY > 0 scrolls down)
-//! wait MS                    run the real loop for MS of wall time (timers, `every`, tasks)
+//! wait MS                    run the real loop for MS of wall time (timers, `every`, tasks),
+//!                            then move the animation clock by MS as `advance` does
+//! advance MS                 move the virtual animation clock by MS (it starts at 0 and
+//!                            moves only with `advance` and `wait`; Q8), resolve every
+//!                            document (CSS transitions and animations move), then run the
+//!                            transition and animation events that queued (`transitionend`...)
+//! motion reduce|no-preference   the user's motion preference (`prefers-reduced-motion`)
 //! bench wheel SEL DY N       N wheel frames over SEL (events and ops, resolve, a vello_cpu
 //!                            paint each); times to stderr as `[bench]` lines (M5)
 //! until MS expect ...        run the loop until the expectation holds, at most MS
@@ -46,6 +52,11 @@
 //! expect ns SEL html|svg|math   the element's namespace (Q0: parts cloned into an `svg`)
 //! expect model "m" | model-has "part" | law | dom "canon" | title "t" | ime on|off
 //! expect ime-area | visible SEL | hidden SEL | css SEL PROP "value"
+//! expect animating true|false   a document has a running transition or animation (it
+//!                            needs frames; Blitz's `is_animating`), after a resolve
+//! expect animations SEL N [subtree]   N pending, running or paused transitions and
+//!                            animations on SEL (and its descendants with `subtree`;
+//!                            Blitz's `get_animations`, as `getAnimations({ subtree })`)
 //! expect selection SEL A B   the field's selection (characters; A = B: the caret)
 //! expect rect SEL X Y W H    the element's border box (client px, to 0.5 px)
 //! expect scroll SEL|viewport X Y   the scroll offset (px, to 0.5 px)
@@ -343,6 +354,8 @@ impl Run {
     fn settle(&mut self) {
         tasks::after_event();
         view::flush();
+        // Transition and animation events an earlier resolve queued (Q8).
+        ui::run_queued_events(&mut self.log);
         for l in std::mem::take(&mut self.log) {
             self.say(&l);
         }
@@ -358,6 +371,28 @@ impl Run {
         if let Some((got, want)) = view::law() {
             self.fail(&format!("render law: the DOM is {got:?}, the static render is {want:?}"));
         }
+    }
+
+    /// Resolve every open document at the animation clock.
+    fn resolve_all(&mut self) {
+        view::flush();
+        for k in ui::all().open() {
+            if let Some(v) = ui::win(k) {
+                v.resolve();
+            }
+        }
+    }
+
+    /// Move the virtual animation clock by `ms`, resolve (the transitions and animations
+    /// move, and queue their events), run the events, and settle. A resolve at the time
+    /// before comes first: the style change of the steps since the last resolve (a click
+    /// that changed a class) happens at the time of those steps, as a window's next frame
+    /// does, so a transition it starts starts then.
+    fn advance(&mut self, ms: f64) {
+        self.resolve_all();
+        crate::anim::advance(ms);
+        self.resolve_all();
+        self.settle();
     }
 
     /// `bench wheel SEL DY N` (milestone M5): N wheel steps of DY px over the element at
@@ -744,6 +779,20 @@ impl Run {
                 let Ok(ms) = w[1].parse::<u64>() else { return self.fail("usage: wait MS") };
                 let until = Instant::now() + Duration::from_millis(ms);
                 while self.pump(until) {}
+                self.advance(ms as f64);
+            }
+            ("advance", 2) => {
+                let Ok(ms) = w[1].parse::<f64>() else { return self.fail("usage: advance MS") };
+                if !(0.0..=3_600_000.0).contains(&ms) {
+                    return self.fail("advance: 0 to 3600000 ms");
+                }
+                self.advance(ms);
+            }
+            ("motion", 2) if w[1] == "reduce" || w[1] == "no-preference" => {
+                let on = w[1] == "reduce";
+                crate::anim::set_reduced_motion(on);
+                ui::all().set_reduced_motion(on);
+                self.resolve_all();
                 self.settle();
             }
             ("until", _) if w.len() >= 4 && w[2] == "expect" => {
@@ -1051,6 +1100,33 @@ impl Run {
                     return Err(format!("{} of {}: {got:?}, expected {:?}", w[2], w[1], w[3]));
                 }
             }
+            ("animating", 2) if w[1] == "true" || w[1] == "false" => {
+                self.resolve_all();
+                let got = ui::all().is_animating();
+                if got != (w[1] == "true") {
+                    return Err(format!("animating: {got}, expected {}", w[1]));
+                }
+            }
+            ("animations", 3) | ("animations", 4) => {
+                let n = self.find(&w[1], nth)?;
+                let (Ok(want), subtree) = (w[2].parse::<usize>(), w.get(3).map(String::as_str)) else { return Err("usage: expect animations SEL N [subtree]".into()) };
+                if !matches!(subtree, None | Some("subtree")) {
+                    return Err("usage: expect animations SEL N [subtree]".into());
+                }
+                let bv = b();
+                bv.resolve();
+                let list = bv.doc.get_animations(n, subtree.is_some());
+                if list.len() != want {
+                    let names: Vec<String> = list
+                        .iter()
+                        .map(|a| match &a.kind {
+                            blitz_dom::AnimationKind::Transition { property_name } => format!("transition {property_name}"),
+                            blitz_dom::AnimationKind::Animation { animation_name } => format!("animation {animation_name}"),
+                        })
+                        .collect();
+                    return Err(format!("animations of {}: {} ({names:?}), expected {want}", w[1], list.len()));
+                }
+            }
             ("selection", 4) => {
                 let n = self.find(&w[1], nth)?;
                 let (Ok(a), Ok(z)) = (w[2].parse::<usize>(), w[3].parse::<usize>()) else { return Err("usage: expect selection SEL A B".into()) };
@@ -1220,6 +1296,9 @@ pub fn run(path: &str, check: bool) -> i32 {
     let flags = src.lines().next().and_then(tokenize).filter(|t| t.w.len() == 2 && t.w[0] == "args").map(|t| t.w[1].clone()).unwrap_or_default();
     let mut stdout = std::io::stdout().lock();
     engine::init(check);
+    // The virtual animation clock, at 0 (Q8): CSS transitions and animations move only
+    // with `advance` and `wait`.
+    crate::anim::use_virtual();
     ui::start_blitz(480, 640, 1.0, crate::fonts::Fonts::Bundled);
     engine::start(&flags);
     tasks::enable_real_with(crate::completion::Waker::headless());

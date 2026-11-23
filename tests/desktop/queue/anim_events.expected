@@ -1,0 +1,32 @@
+> start
+> size 200 300
+> advance 0
+  animationstart "" (1 ops)
+> expect text #log "a1 start"
+> advance 1100
+  animationend "" (1 ops)
+> expect text #log "a1 start, a1 end"
+> expect animations #boxes 0 subtree
+> click #go
+  click "" (1 ops)
+> advance 0
+  transitionrun "" (1 ops)
+> expect text #log "a1 start, a1 end, run"
+> expect animations #t1 1
+> expect animations #boxes 1 subtree
+> expect animations #boxes 0
+> advance 1100
+  transitionend "" (1 ops)
+> expect text #log "a1 start, a1 end, run, t1 end"
+> click #go
+  click "" (1 ops)
+> advance 300
+  transitionrun "" (1 ops)
+> click #go
+  click "" (1 ops)
+> advance 0
+  transitioncancel "" (1 ops)
+  transitionrun "" (1 ops)
+> expect text #log "a1 start, a1 end, run, t1 end, run, t1 cancel, run"
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

@@ -17,8 +17,11 @@
 #                                       0.21.1 with platforms/desktop/patches/accesskit (Q3:
 #                                       expanded, sort, active descendant) in
 #                                       .tmp/desktop/accesskit-src, and stylo 0.24.0 with
-#                                       platforms/desktop/patches/stylo (Q4: accent-color)
-#                                       in .tmp/desktop/stylo-src
+#                                       platforms/desktop/patches/stylo (Q4: accent-color;
+#                                       Q8: prefers-reduced-motion, @starting-style) in
+#                                       .tmp/desktop/stylo-src, and stylo_atoms 0.24.0 with
+#                                       platforms/desktop/patches/stylo_atoms (Q8: the
+#                                       prefers-reduced-motion atom) in .tmp/desktop/stylo-src
 #   scripts/desktop.sh host             blitz, then cargo build of the host (build.rs builds the Zig engine),
 #                                       then platforms/desktop/targets/<this machine's target>/
 #                                       (x64glibc, arm64glibc, arm64mac or x64mac): libhost.a
@@ -84,7 +87,9 @@
 #                                       (it needs a display: CI step desktop-window); nothing is
 #                                       injected. Without APP, then the theme check (Q6a,
 #                                       tests/desktop/theme): todos against a fake desktop portal's
-#                                       colour scheme in a private D-Bus session
+#                                       colour scheme in a private D-Bus session, and the
+#                                       animation check (Q8): frames stop when a CSS
+#                                       animation ends
 #   scripts/desktop.sh windows          the multi-window check on this display (M6): the windows
 #                                       test app with three OS windows (main, preferences,
 #                                       bare) opens, paints, idles 1.5 s and closes itself;
@@ -251,6 +256,10 @@ UI=(
 	"queue/body tests/desktop/queue/body.roc"
 	"queue/accent tests/desktop/queue/accent.roc"
 	"queue/scheme examples/desktop/todos.roc"
+	"queue/anim_clock tests/desktop/queue/anim.roc"
+	"queue/anim_motion tests/desktop/queue/anim.roc"
+	"queue/anim_starting tests/desktop/queue/anim.roc"
+	"queue/anim_events tests/desktop/queue/anim.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
@@ -284,6 +293,7 @@ blitz() {
 	anyrender || return 1
 	accesskit || return 1
 	stylo || return 1
+	stylo_atoms || return 1
 	local rev want db
 	rev=$(sed -n 's/^blitz-dom = { git = "[^"]*", rev = "\([0-9a-f]*\)".*/\1/p' "$PF/host/Cargo.toml")
 	[ -n "$rev" ] || { echo "desktop: no Blitz rev in $PF/host/Cargo.toml"; return 1; }
@@ -317,7 +327,8 @@ blitz() {
 # (platforms/desktop/patches/anyrender/README.md: one GPU device for all windows); desktop
 # work queue Q3: accesskit_atspi_common (platforms/desktop/patches/accesskit/README.md:
 # expanded, sort and active descendant on AT-SPI); Q4: stylo
-# (platforms/desktop/patches/stylo/README.md: `accent-color` for Servo).
+# (platforms/desktop/patches/stylo/README.md: `accent-color` for Servo); Q8: stylo_atoms
+# (platforms/desktop/patches/stylo_atoms/README.md: the `prefers-reduced-motion` atom).
 patched_crate() { # PATCHES DIR
 	local patches=$1 dir=$2 name ver sum want crate p src dl=$2/download
 	read -r name ver sum < "$patches/source"
@@ -354,6 +365,9 @@ accesskit() {
 }
 stylo() {
 	patched_crate "$PF/patches/stylo" "$OUT/stylo-src"
+}
+stylo_atoms() {
+	patched_crate "$PF/patches/stylo_atoms" "$OUT/stylo-src"
 }
 
 # The C runtime an app links with (milestone M6, hermetic): Zig's start file and glibc
@@ -1503,6 +1517,27 @@ window_check() {
 	echo "desktop: window $src ok (idle: $cpu ms CPU, $frames frames in 3 s)"
 }
 
+# Desktop work queue Q8 (docs/ANIMATION_DESIGN.md, A0): in a real window, frames run while
+# a CSS animation runs and stop when it ends. tests/desktop/queue/anim.roc starts a 1 s
+# `@keyframes` animation (#a1) at its first frame; in the 3 s after it, the last frame
+# must come within 2 s (the animation's second plus slack), and frames must have run
+# (at least 10: the animation was drawn). Before the clock fix the animation never ended
+# and the window drew frames until it closed. Nothing is injected.
+anim_window_check() {
+	local exe log=$OUT/anim-window.log code=0 frames last
+	exe=$(build_app tests/desktop/queue/anim.roc) || return 1
+	timeout 60 "$exe" --shp-check --shp-exit-after 3000 > "$log" 2>&1 || code=$?
+	[ $code -eq 0 ] || { cat "$log"; echo "desktop: FAIL anim window (exit $code)"; return 1; }
+	frames=$(sed -n 's/.*idle 3000 ms after the first frame: [0-9]* ms CPU, \([0-9]*\) frames.*/\1/p' "$log")
+	last=$(sed -n 's/.*idle 3000 ms after the first frame: .*, the last \([0-9]*\) ms after the first.*/\1/p' "$log")
+	if [ -z "$frames" ] || [ -z "$last" ] || [ "$frames" -lt 10 ] || [ "$last" -gt 2000 ]; then
+		cat "$log"
+		echo "desktop: FAIL anim window: ${frames:-?} frames, the last ${last:-?} ms after the first (want at least 10 frames, the last within 2000 ms)"
+		return 1
+	fi
+	echo "desktop: anim window ok ($frames frames while the 1 s animation ran, the last $last ms after the first; idle after)"
+}
+
 # Desktop work queue Q6a: the system colour scheme from a fake XDG desktop portal in a
 # private D-Bus session (tests/desktop/theme/run.sh): the todos window is dark, light or
 # follows a change as the portal says. A skip (77: no AT-SPI launcher for the private
@@ -1512,7 +1547,7 @@ theme_check() {
 	exe=$(build_app examples/desktop/todos.roc) || return 1
 	sh tests/desktop/theme/run.sh "$exe" || code=$?
 	case $code in
-	0) echo "desktop: theme ok (the portal's color-scheme: dark, light, no preference, version 1, SettingChanged, no portal)" ;;
+	0) echo "desktop: theme ok (the portal's color-scheme: dark, light, no preference, version 1, SettingChanged, no portal; reduced-motion: 4 cases)" ;;
 	77) echo "desktop: theme skipped (no private session or python3-gi)" ;;
 	*) echo "desktop: FAIL theme (exit $code)"; return 1 ;;
 	esac
@@ -1553,7 +1588,7 @@ allocs) host > /dev/null; allocs ;;
 ops) ops_flavor && echo "$ROOT/$PF/ops.roc" ;;
 flavors) for f in ops keep ops_keep; do flavor $f && echo "$ROOT/$PF/$f.roc" || exit 1; done ;;
 dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then bash tests/desktop/dev/run.sh --selftest --window && keep_window; else dev_test; fi ;;
-window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || theme_check; } ;;
+window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || { theme_check && anim_window_check; }; } ;;
 windows) host > /dev/null; windows_check ;;
 a11y) host > /dev/null; a11y ;;
 cross) shift; cross "$@" ;;

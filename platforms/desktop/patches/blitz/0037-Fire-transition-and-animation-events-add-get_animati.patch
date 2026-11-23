@@ -1,0 +1,865 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 21:40:25 +0400
+Subject: [PATCH 37/37] Fire transition and animation events; add
+ get_animations
+
+CSS Transitions 2 (5.1) and CSS Animations 1 (5.2) define transitionrun,
+transitionstart, transitionend, transitioncancel, animationstart,
+animationiteration, animationend and animationcancel (bubbling, not
+cancelable), fired as transitions and animations change phase. Blitz fired
+none. resolve_stylist now queues them on the document (as user-agent
+events, in node order) from the state changes it makes before the
+traversal (start, iteration, end) and from what the traversal made (new
+transitions: transitionrun, and transitionstart when the delay is over;
+new animations past their delay: animationstart; canceled ones), with the
+elapsed times the specs give. Events of elements removed from the document
+are not fired (their nodes are gone).
+
+Web Animations 1 getAnimations({ subtree }): BaseDocument::get_animations
+lists the pending, running and paused transitions and animations of an
+element, or of its subtree, read-only.
+---
+ packages/blitz-dom/src/animations.rs          | 324 ++++++++++++++++++
+ packages/blitz-dom/src/document.rs            |   5 +-
+ packages/blitz-dom/src/events/mod.rs          |  18 +
+ packages/blitz-dom/src/lib.rs                 |   2 +
+ packages/blitz-dom/src/stylo/traversal.rs     |  12 +-
+ packages/blitz-traits/src/events.rs           |  95 +++++
+ .../dioxus-native-dom/src/dioxus_document.rs  |  10 +
+ tests/blitz-tests/tests/all.rs                |   1 +
+ tests/blitz-tests/tests/animation_events.rs   | 170 +++++++++
+ 9 files changed, 634 insertions(+), 3 deletions(-)
+ create mode 100644 packages/blitz-dom/src/animations.rs
+ create mode 100644 tests/blitz-tests/tests/animation_events.rs
+
+diff --git a/packages/blitz-dom/src/animations.rs b/packages/blitz-dom/src/animations.rs
+new file mode 100644
+index 00000000..4bae8d78
+--- /dev/null
++++ b/packages/blitz-dom/src/animations.rs
+@@ -0,0 +1,324 @@
++//! CSS transition and animation events, and a read-only query of the running
++//! animations (`getAnimations()`).
++//!
++//! Stylo keeps each element's transitions and animations in the document's
++//! animation set, and `resolve_stylist` moves them through their states
++//! (pending, running, finished, canceled). The events are queued on the
++//! document from those state changes, as the specs define them:
++//!
++//! - CSS Transitions 2 §5.1 (event dispatch): `transitionrun` when a transition
++//!   is created, `transitionstart` when its delay ends, `transitionend` when it
++//!   completes, `transitioncancel` when it is canceled. "For every transitionrun
++//!   event there will be a exactly one transitionend or transitioncancel and
++//!   never both."
++//! - CSS Animations 1 §5.2: `animationstart` at the start of the animation
++//!   (after its delay), `animationiteration` at the end of each iteration except
++//!   the last, `animationend` when it finishes, `animationcancel` when it stops
++//!   without an `animationend`.
++//!
++//! Every one bubbles and is not cancelable. They target the owning element (the
++//! element of a pseudo-element, with `pseudo_element` set). An element removed
++//! from the document fires none: its node is gone, and Blitz drops events for
++//! dropped nodes.
++
++use blitz_traits::events::{
++    BlitzAnimationEvent, BlitzTransitionEvent, DomEvent, DomEventData, EventDispatchSource,
++};
++use blitz_traits::node_id::NodeId;
++use style::animation::{
++    Animation, AnimationSetKey, AnimationState, KeyframesIterationState, Transition,
++};
++use style::selector_parser::PseudoElement;
++use cssparser::ToCss;
++use std::collections::VecDeque;
++
++use crate::BaseDocument;
++use crate::NodeTree;
++
++/// Whether an entry of [`BaseDocument::get_animations`] is a CSS transition or a CSS
++/// animation.
++#[derive(Clone, Debug, PartialEq)]
++pub enum AnimationKind {
++    /// A CSS transition of the named property
++    Transition { property_name: String },
++    /// A CSS animation with the given `animation-name`
++    Animation { animation_name: String },
++}
++
++/// The play state of an entry of [`BaseDocument::get_animations`].
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum AnimationPlayState {
++    /// Created, still in its delay
++    Pending,
++    /// Running
++    Running,
++    /// Paused (`animation-play-state: paused`)
++    Paused,
++}
++
++/// A transition or animation that is still relevant: pending, running or paused.
++#[derive(Clone, Debug, PartialEq)]
++pub struct AnimationInfo {
++    /// The owning element
++    pub node: NodeId,
++    /// `::before` or `::after` for a pseudo-element's animation, else empty
++    pub pseudo_element: String,
++    pub kind: AnimationKind,
++    pub state: AnimationPlayState,
++}
++
++fn pseudo_name(key: &AnimationSetKey) -> String {
++    key.pseudo_element
++        .as_ref()
++        .map(PseudoElement::to_css_string)
++        .unwrap_or_default()
++}
++
++fn node_of(key: &AnimationSetKey) -> NodeId {
++    NodeId::from_u64(key.node.id() as u64)
++}
++
++fn property_name(t: &Transition) -> String {
++    t.property_animation.property_id().name().into_owned()
++}
++
++/// CSS Transitions 2 §5.1: "interval start" = max(min(-start delay, active duration), 0).
++fn transition_interval_start(t: &Transition) -> f64 {
++    (-t.delay).min(t.property_animation.duration).max(0.0)
++}
++
++/// The active duration of an animation (infinite for infinite iterations).
++fn active_duration(a: &Animation) -> f64 {
++    match a.iteration_state {
++        KeyframesIterationState::Finite(_, max) => a.duration * max,
++        KeyframesIterationState::Infinite(_) => f64::INFINITY,
++    }
++}
++
++fn current_iteration(a: &Animation) -> f64 {
++    match a.iteration_state {
++        KeyframesIterationState::Finite(current, _) => current,
++        KeyframesIterationState::Infinite(current) => current,
++    }
++}
++
++/// The events of one resolve, collected while the animation sets are locked and
++/// queued on the document afterwards, in node order (deterministic).
++#[derive(Default)]
++pub(crate) struct AnimationEvents {
++    events: Vec<(NodeId, DomEventData)>,
++}
++
++impl AnimationEvents {
++    fn transition(
++        &mut self,
++        key: &AnimationSetKey,
++        t: &Transition,
++        make: fn(BlitzTransitionEvent) -> DomEventData,
++        elapsed: f64,
++    ) {
++        let data = BlitzTransitionEvent {
++            property_name: property_name(t),
++            elapsed_time: elapsed,
++            pseudo_element: pseudo_name(key),
++        };
++        self.events.push((node_of(key), make(data)));
++    }
++
++    fn animation(
++        &mut self,
++        key: &AnimationSetKey,
++        a: &Animation,
++        make: fn(BlitzAnimationEvent) -> DomEventData,
++        elapsed: f64,
++    ) {
++        let data = BlitzAnimationEvent {
++            animation_name: a.name.to_string(),
++            elapsed_time: elapsed,
++            pseudo_element: pseudo_name(key),
++        };
++        self.events.push((node_of(key), make(data)));
++    }
++
++    /// A transition's state was moved before the traversal (`resolve_stylist`'s tick):
++    /// `was` before, `t.state` now.
++    pub(crate) fn transition_ticked(
++        &mut self,
++        key: &AnimationSetKey,
++        t: &Transition,
++        was: &AnimationState,
++    ) {
++        if *was == AnimationState::Pending && t.state != AnimationState::Pending {
++            // pending -> active (or -> after): transitionstart, at the interval start.
++            self.transition(
++                key,
++                t,
++                DomEventData::TransitionStart,
++                transition_interval_start(t),
++            );
++        }
++        if *was != AnimationState::Finished && t.state == AnimationState::Finished {
++            // active -> after: transitionend, at the interval end (the duration).
++            self.transition(
++                key,
++                t,
++                DomEventData::TransitionEnd,
++                t.property_animation.duration,
++            );
++        }
++    }
++
++    /// An animation's state was moved before the traversal; `iterated`: it went to its
++    /// next iteration.
++    pub(crate) fn animation_ticked(
++        &mut self,
++        key: &AnimationSetKey,
++        a: &Animation,
++        was: &AnimationState,
++        iterated: bool,
++    ) {
++        if *was == AnimationState::Pending && a.state != AnimationState::Pending {
++            // "A negative delay will cause the event to fire with an elapsedTime equal to
++            // the absolute value of the delay" (capped to the active duration).
++            let elapsed = (-a.delay).max(0.0).min(active_duration(a));
++            self.animation(key, a, DomEventData::AnimationStart, elapsed);
++        }
++        if a.state == AnimationState::Finished && *was != AnimationState::Finished {
++            // "the value of the elapsedTime member of the event is equal to the active
++            // duration".
++            self.animation(key, a, DomEventData::AnimationEnd, active_duration(a));
++        } else if iterated {
++            // "except when an animationend event would fire at the same time"; elapsedTime
++            // "is equal to the product of the current iteration and animation-duration".
++            let elapsed = current_iteration(a) * a.duration;
++            self.animation(key, a, DomEventData::AnimationIteration, elapsed);
++        }
++    }
++
++    /// After the traversal, which created and canceled transitions and animations:
++    /// `transitionrun` for each new transition (and `transitionstart` when its delay is
++    /// already over, CSS Transitions 2 "idle → active"), `animationstart` for a new
++    /// animation whose delay is over, and the cancel events.
++    pub(crate) fn after_traversal(
++        &mut self,
++        key: &AnimationSetKey,
++        set: &mut style::animation::ElementAnimationSet,
++        now: f64,
++    ) {
++        for t in set.transitions.iter_mut() {
++            if t.is_new {
++                self.transition(
++                    key,
++                    t,
++                    DomEventData::TransitionRun,
++                    transition_interval_start(t),
++                );
++                if t.state == AnimationState::Pending && t.start_time <= now {
++                    t.state = AnimationState::Running;
++                    self.transition_ticked(key, t, &AnimationState::Pending);
++                }
++            }
++            if t.state == AnimationState::Canceled {
++                // "The active time of the animation at the moment it was canceled".
++                let elapsed = (now - t.start_time).clamp(0.0, t.property_animation.duration);
++                self.transition(key, t, DomEventData::TransitionCancel, elapsed);
++            }
++        }
++        for a in set.animations.iter_mut() {
++            if a.is_new && a.state == AnimationState::Pending && a.started_at <= now {
++                a.state = AnimationState::Running;
++                self.animation_ticked(key, a, &AnimationState::Pending, false);
++            }
++            if a.state == AnimationState::Canceled {
++                // "the number of seconds that had elapsed since the beginning of the
++                // animation"; zero while a positive delay has not expired.
++                let elapsed = if now < a.started_at && current_iteration(a) == 0.0 {
++                    0.0
++                } else {
++                    (current_iteration(a) * a.duration + (now - a.started_at)).max(0.0)
++                };
++                self.animation(key, a, DomEventData::AnimationCancel, elapsed);
++            }
++        }
++    }
++
++    /// Queue the collected events on the document (its `pending_events`, as
++    /// `queue_ua_event` does, with the same bound).
++    pub(crate) fn queue(mut self, nodes: &NodeTree, pending: &mut VecDeque<DomEvent>) {
++        // Stable: the events of one element keep their order.
++        self.events.sort_by_key(|(node, _)| node.as_u64());
++        for (node, data) in self.events {
++            if !nodes.contains_key(node) {
++                continue;
++            }
++            if pending.len() >= crate::document::MAX_PENDING_EVENTS {
++                pending.pop_front();
++            }
++            pending.push_back(DomEvent::new(node, data, EventDispatchSource::UserAgent));
++        }
++    }
++}
++
++impl BaseDocument {
++    /// The transitions and animations that are pending, running or paused on `node_id`
++    /// (and on its pseudo-elements), with `subtree` also those of its descendants: Web
++    /// Animations 1 `Animatable.getAnimations({ subtree })` for CSS transitions and
++    /// animations. Read-only: it reports the state of the last `resolve`.
++    pub fn get_animations(&self, node_id: NodeId, subtree: bool) -> Vec<AnimationInfo> {
++        let sets = self.animations.sets.read();
++        let mut out = Vec::new();
++        for (key, set) in sets.iter() {
++            let node = node_of(key);
++            let included = if subtree {
++                self.is_inclusive_descendant(node, node_id)
++            } else {
++                node == node_id
++            };
++            if !included {
++                continue;
++            }
++            let play_state = |s: &AnimationState| match s {
++                AnimationState::Pending => Some(AnimationPlayState::Pending),
++                AnimationState::Running => Some(AnimationPlayState::Running),
++                AnimationState::Paused(_) => Some(AnimationPlayState::Paused),
++                AnimationState::Finished | AnimationState::Canceled => None,
++            };
++            for t in &set.transitions {
++                if let Some(state) = play_state(&t.state) {
++                    out.push(AnimationInfo {
++                        node,
++                        pseudo_element: pseudo_name(key),
++                        kind: AnimationKind::Transition { property_name: property_name(t) },
++                        state,
++                    });
++                }
++            }
++            for a in &set.animations {
++                if let Some(state) = play_state(&a.state) {
++                    out.push(AnimationInfo {
++                        node,
++                        pseudo_element: pseudo_name(key),
++                        kind: AnimationKind::Animation { animation_name: a.name.to_string() },
++                        state,
++                    });
++                }
++            }
++        }
++        out.sort_by(|a, b| {
++            (a.node.as_u64(), &a.pseudo_element).cmp(&(b.node.as_u64(), &b.pseudo_element))
++        });
++        out
++    }
++
++    /// `node` is `ancestor` or one of its descendants.
++    fn is_inclusive_descendant(&self, node: NodeId, ancestor: NodeId) -> bool {
++        let mut at = Some(node);
++        while let Some(id) = at {
++            if id == ancestor {
++                return true;
++            }
++            at = self.nodes.get(id).and_then(|n| n.parent);
++        }
++        false
++    }
++}
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 50131840..7baa0072 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -194,6 +194,10 @@ pub enum DocumentEvent {
+     },
+ }
+ 
++/// The most events [`BaseDocument::queue_event`] keeps queued (in case the embedder never
++/// drains the queue); the oldest are dropped.
++pub(crate) const MAX_PENDING_EVENTS: usize = 1024;
++
+ /// How many nodes a [`BaseDocument::resolve`] visited in the phases whose cost should follow
+ /// the size of the change rather than the size of the document (feature `resolve-stats`).
+ #[cfg(feature = "resolve-stats")]
+@@ -756,7 +760,6 @@ impl BaseDocument {
+         }
+ 
+         // Bound the queue in case the embedder never drains it
+-        const MAX_PENDING_EVENTS: usize = 1024;
+         if self.pending_events.len() >= MAX_PENDING_EVENTS {
+             self.pending_events.pop_front();
+         }
+diff --git a/packages/blitz-dom/src/events/mod.rs b/packages/blitz-dom/src/events/mod.rs
+index a5d92c76..11c4c739 100644
+--- a/packages/blitz-dom/src/events/mod.rs
++++ b/packages/blitz-dom/src/events/mod.rs
+@@ -102,6 +102,14 @@ fn map_dom_event_to_ui_event(
+         DomEventData::Blur(_) => None,
+         DomEventData::FocusIn(_) => None,
+         DomEventData::FocusOut(_) => None,
++        DomEventData::TransitionRun(_)
++        | DomEventData::TransitionStart(_)
++        | DomEventData::TransitionEnd(_)
++        | DomEventData::TransitionCancel(_)
++        | DomEventData::AnimationStart(_)
++        | DomEventData::AnimationEnd(_)
++        | DomEventData::AnimationIteration(_)
++        | DomEventData::AnimationCancel(_) => None,
+     }
+ }
+ 
+@@ -320,6 +328,16 @@ pub(crate) fn handle_dom_event(
+         DomEventData::FocusOut(_) => {
+             // Do nothing (no default action)
+         }
++        DomEventData::TransitionRun(_)
++        | DomEventData::TransitionStart(_)
++        | DomEventData::TransitionEnd(_)
++        | DomEventData::TransitionCancel(_)
++        | DomEventData::AnimationStart(_)
++        | DomEventData::AnimationEnd(_)
++        | DomEventData::AnimationIteration(_)
++        | DomEventData::AnimationCancel(_) => {
++            // Do nothing (no default action)
++        }
+     }
+ 
+     // Keep the focused text input scrolled so that its caret stays visible. Keyboard/IME events
+diff --git a/packages/blitz-dom/src/lib.rs b/packages/blitz-dom/src/lib.rs
+index 16e2c1a7..c7f81150 100644
+--- a/packages/blitz-dom/src/lib.rs
++++ b/packages/blitz-dom/src/lib.rs
+@@ -34,6 +34,7 @@ pub const BULLET_FONT: &[u8] = include_bytes!("../assets/moz-bullet-font.otf");
+ /// The DOM implementation.
+ ///
+ /// This is the primary entry point for this crate.
++mod animations;
+ mod document;
+ 
+ /// The nodes themsleves, and their data.
+@@ -103,6 +104,7 @@ pub use markup5ever::{
+     LocalName, Namespace, NamespaceStaticSet, Prefix, PrefixStaticSet, QualName, local_name,
+     namespace_prefix, namespace_url, ns,
+ };
++pub use animations::{AnimationInfo, AnimationKind, AnimationPlayState};
+ pub use mutator::DocumentMutator;
+ pub use node::{Attribute, DocumentData, ElementData, Node, NodeData, TextNodeData};
+ pub use parley::FontContext;
+diff --git a/packages/blitz-dom/src/stylo/traversal.rs b/packages/blitz-dom/src/stylo/traversal.rs
+index 29b31de3..846c1ec6 100644
+--- a/packages/blitz-dom/src/stylo/traversal.rs
++++ b/packages/blitz-dom/src/stylo/traversal.rs
+@@ -53,6 +53,7 @@ impl crate::document::BaseDocument {
+             .process_style(root, Some(&self.snapshots));
+ 
+         // Mark actively animating nodes as dirty
++        let mut events = crate::animations::AnimationEvents::default();
+         let mut sets = self.animations.sets.write();
+         for (key, set) in sets.iter_mut() {
+             let node_id = NodeId::from_u64(key.node.id() as u64);
+@@ -76,23 +77,27 @@ impl crate::document::BaseDocument {
+             self.nodes[node_id].set_restyle_hint(RestyleHint::RESTYLE_SELF);
+ 
+             for animation in set.animations.iter_mut() {
++                let was = animation.state.clone();
+                 if animation.state == AnimationState::Pending && animation.started_at <= now {
+                     animation.state = AnimationState::Running;
+                 }
+-                animation.iterate_if_necessary(now);
++                let iterated = animation.iterate_if_necessary(now);
+ 
+                 if animation.state == AnimationState::Running && animation.has_ended(now) {
+                     animation.state = AnimationState::Finished;
+                 }
++                events.animation_ticked(key, animation, &was, iterated);
+             }
+ 
+             for transition in set.transitions.iter_mut() {
++                let was = transition.state.clone();
+                 if transition.state == AnimationState::Pending && transition.start_time <= now {
+                     transition.state = AnimationState::Running;
+                 }
+                 if transition.state == AnimationState::Running && transition.has_ended(now) {
+                     transition.state = AnimationState::Finished;
+                 }
++                events.transition_ticked(key, transition, &was);
+             }
+         }
+         drop(sets);
+@@ -144,7 +149,8 @@ impl crate::document::BaseDocument {
+         self.snapshots.clear();
+ 
+         let mut sets = self.animations.sets.write();
+-        for set in sets.values_mut() {
++        for (key, set) in sets.iter_mut() {
++            events.after_traversal(key, set, now);
+             set.clear_canceled_animations();
+             for animation in set.animations.iter_mut() {
+                 animation.is_new = false;
+@@ -173,6 +179,8 @@ impl crate::document::BaseDocument {
+             }
+         }
+         self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());
++        drop(sets);
++        events.queue(&self.nodes, &mut self.pending_events);
+ 
+         // Maybe run garbage collection. Stylo has internal to determine whether to run or not.
+         self.stylist.rule_tree().maybe_gc();
+diff --git a/packages/blitz-traits/src/events.rs b/packages/blitz-traits/src/events.rs
+index 6cb07c5f..fbc78294 100644
+--- a/packages/blitz-traits/src/events.rs
++++ b/packages/blitz-traits/src/events.rs
+@@ -186,6 +186,15 @@ pub enum DomEventKind {
+     FocusOut,
+ 
+     AppleStandardKeybinding,
++
++    TransitionRun,
++    TransitionStart,
++    TransitionEnd,
++    TransitionCancel,
++    AnimationStart,
++    AnimationEnd,
++    AnimationIteration,
++    AnimationCancel,
+ }
+ impl DomEventKind {
+     pub fn discriminant(self) -> u8 {
+@@ -237,6 +246,15 @@ impl FromStr for DomEventKind {
+             "blur" => Ok(Self::Blur),
+             "focusin" => Ok(Self::FocusIn),
+             "focusout" => Ok(Self::FocusOut),
++
++            "transitionrun" => Ok(Self::TransitionRun),
++            "transitionstart" => Ok(Self::TransitionStart),
++            "transitionend" => Ok(Self::TransitionEnd),
++            "transitioncancel" => Ok(Self::TransitionCancel),
++            "animationstart" => Ok(Self::AnimationStart),
++            "animationend" => Ok(Self::AnimationEnd),
++            "animationiteration" => Ok(Self::AnimationIteration),
++            "animationcancel" => Ok(Self::AnimationCancel),
+             _ => Err(()),
+         }
+     }
+@@ -290,6 +308,23 @@ pub enum DomEventData {
+     FocusOut(BlitzFocusEvent),
+ 
+     AppleStandardKeybinding(SmolStr),
++
++    /// CSS Transitions: a transition was created
++    TransitionRun(BlitzTransitionEvent),
++    /// CSS Transitions: a transition's delay ended
++    TransitionStart(BlitzTransitionEvent),
++    /// CSS Transitions: a transition completed
++    TransitionEnd(BlitzTransitionEvent),
++    /// CSS Transitions: a transition was canceled
++    TransitionCancel(BlitzTransitionEvent),
++    /// CSS Animations: an animation started (after its delay)
++    AnimationStart(BlitzAnimationEvent),
++    /// CSS Animations: an animation finished
++    AnimationEnd(BlitzAnimationEvent),
++    /// CSS Animations: an iteration of an animation ended (not the last one)
++    AnimationIteration(BlitzAnimationEvent),
++    /// CSS Animations: an animation stopped without finishing
++    AnimationCancel(BlitzAnimationEvent),
+ }
+ impl DomEventData {
+     pub fn discriminant(&self) -> u8 {
+@@ -347,6 +382,15 @@ impl DomEventData {
+             Self::FocusOut { .. } => "focusout",
+ 
+             Self::AppleStandardKeybinding { .. } => "applekeybinding",
++
++            Self::TransitionRun { .. } => "transitionrun",
++            Self::TransitionStart { .. } => "transitionstart",
++            Self::TransitionEnd { .. } => "transitionend",
++            Self::TransitionCancel { .. } => "transitioncancel",
++            Self::AnimationStart { .. } => "animationstart",
++            Self::AnimationEnd { .. } => "animationend",
++            Self::AnimationIteration { .. } => "animationiteration",
++            Self::AnimationCancel { .. } => "animationcancel",
+         }
+     }
+ 
+@@ -395,6 +439,15 @@ impl DomEventData {
+             Self::FocusOut { .. } => DomEventKind::FocusOut,
+ 
+             Self::AppleStandardKeybinding { .. } => DomEventKind::AppleStandardKeybinding,
++
++            Self::TransitionRun { .. } => DomEventKind::TransitionRun,
++            Self::TransitionStart { .. } => DomEventKind::TransitionStart,
++            Self::TransitionEnd { .. } => DomEventKind::TransitionEnd,
++            Self::TransitionCancel { .. } => DomEventKind::TransitionCancel,
++            Self::AnimationStart { .. } => DomEventKind::AnimationStart,
++            Self::AnimationEnd { .. } => DomEventKind::AnimationEnd,
++            Self::AnimationIteration { .. } => DomEventKind::AnimationIteration,
++            Self::AnimationCancel { .. } => DomEventKind::AnimationCancel,
+         }
+     }
+ 
+@@ -443,6 +496,16 @@ impl DomEventData {
+             Self::FocusOut { .. } => false,
+ 
+             Self::AppleStandardKeybinding { .. } => true,
++
++            // CSS Transitions and CSS Animations: "Cancelable: No".
++            Self::TransitionRun { .. }
++            | Self::TransitionStart { .. }
++            | Self::TransitionEnd { .. }
++            | Self::TransitionCancel { .. }
++            | Self::AnimationStart { .. }
++            | Self::AnimationEnd { .. }
++            | Self::AnimationIteration { .. }
++            | Self::AnimationCancel { .. } => false,
+         }
+     }
+ 
+@@ -491,6 +554,16 @@ impl DomEventData {
+             Self::FocusOut { .. } => true,
+ 
+             Self::AppleStandardKeybinding { .. } => false,
++
++            // CSS Transitions and CSS Animations: "Bubbles: Yes".
++            Self::TransitionRun { .. }
++            | Self::TransitionStart { .. }
++            | Self::TransitionEnd { .. }
++            | Self::TransitionCancel { .. }
++            | Self::AnimationStart { .. }
++            | Self::AnimationEnd { .. }
++            | Self::AnimationIteration { .. }
++            | Self::AnimationCancel { .. } => true,
+         }
+     }
+ }
+@@ -823,6 +896,28 @@ pub struct BlitzInputEvent {
+ #[derive(Clone, Debug)]
+ pub struct BlitzFocusEvent;
+ 
++/// The data of a transition event (CSS Transitions, `TransitionEvent`).
++#[derive(Clone, Debug, PartialEq)]
++pub struct BlitzTransitionEvent {
++    /// The name of the CSS property of the transition
++    pub property_name: String,
++    /// Seconds the transition had run when the event fired (excluding the delay)
++    pub elapsed_time: f64,
++    /// `::before` or `::after` for a transition of a pseudo-element, else empty
++    pub pseudo_element: String,
++}
++
++/// The data of an animation event (CSS Animations, `AnimationEvent`).
++#[derive(Clone, Debug, PartialEq)]
++pub struct BlitzAnimationEvent {
++    /// The value of `animation-name` of the animation
++    pub animation_name: String,
++    /// Seconds the animation had run when the event fired (excluding the delay)
++    pub elapsed_time: f64,
++    /// `::before` or `::after` for an animation of a pseudo-element, else empty
++    pub pseudo_element: String,
++}
++
+ /// A `submit` event, dispatched at a form before it is submitted. Preventing its default
+ /// action cancels the submission (the form's navigation).
+ #[derive(Clone, Debug)]
+diff --git a/packages/dioxus-native-dom/src/dioxus_document.rs b/packages/dioxus-native-dom/src/dioxus_document.rs
+index ec99da5c..56381ae3 100644
+--- a/packages/dioxus-native-dom/src/dioxus_document.rs
++++ b/packages/dioxus-native-dom/src/dioxus_document.rs
+@@ -368,6 +368,16 @@ impl EventHandler for DioxusEventHandler<'_> {
+ 
+             // AppleStandardKeybinding events are not exposed to script
+             DomEventData::AppleStandardKeybinding(_) => None,
++
++            // Dioxus has no data type for transition and animation events yet
++            DomEventData::TransitionRun(_)
++            | DomEventData::TransitionStart(_)
++            | DomEventData::TransitionEnd(_)
++            | DomEventData::TransitionCancel(_)
++            | DomEventData::AnimationStart(_)
++            | DomEventData::AnimationEnd(_)
++            | DomEventData::AnimationIteration(_)
++            | DomEventData::AnimationCancel(_) => None,
+         };
+ 
+         let Some(event_data) = event_data else {
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 562f3b8c..c0ddcedd 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -124,3 +124,4 @@ fn all_test_files_are_included() {
+ mod clip_chain;
+ mod reduced_motion;
+ mod starting_style;
++mod animation_events;
+diff --git a/tests/blitz-tests/tests/animation_events.rs b/tests/blitz-tests/tests/animation_events.rs
+new file mode 100644
+index 00000000..b3845609
+--- /dev/null
++++ b/tests/blitz-tests/tests/animation_events.rs
+@@ -0,0 +1,170 @@
++//! CSS transition and animation events (CSS Transitions 2 §5.1, CSS Animations 1 §5.2)
++//! and `BaseDocument::get_animations` (Web Animations 1 `getAnimations({ subtree })`).
++//! Before, Blitz fired none of these events and had no such query.
++
++use blitz_dom::{AnimationKind, AnimationPlayState, QualName, local_name, ns};
++use blitz_test_harness::Harness;
++use blitz_traits::events::DomEventData;
++
++const PAGE: &str = r#"<html><head><style>
++    #t { opacity: 0.2; transition: opacity 1s linear; }
++    #t.on { opacity: 1; }
++    #t.gone { display: none; }
++    #d { opacity: 0.2; transition: opacity 1s linear 0.5s; }
++    #d.on { opacity: 1; }
++    @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
++    .twice { animation: fade 1s linear 2; }
++    .once { animation: fade 1s linear; }
++</style></head><body><div id="wrap"><div id="t"></div></div><div id="d"></div><div id="a"></div></body></html>"#;
++
++/// The events queued since the last call: (name, target id attribute, detail, elapsed).
++fn events(h: &mut Harness) -> Vec<(String, String, String, f64)> {
++    let mut out = Vec::new();
++    loop {
++        let Some(e) = h.base_mut().pop_pending_event() else { break };
++        let id = h.base().get_node(e.target).and_then(|n| n.attr(local_name!("id")).map(str::to_string)).unwrap_or_default();
++        let (detail, elapsed) = match &e.data {
++            DomEventData::TransitionRun(t)
++            | DomEventData::TransitionStart(t)
++            | DomEventData::TransitionEnd(t)
++            | DomEventData::TransitionCancel(t) => (t.property_name.clone(), t.elapsed_time),
++            DomEventData::AnimationStart(a)
++            | DomEventData::AnimationEnd(a)
++            | DomEventData::AnimationIteration(a)
++            | DomEventData::AnimationCancel(a) => (a.animation_name.clone(), a.elapsed_time),
++            _ => continue,
++        };
++        assert!(e.bubbles, "{} bubbles", e.name());
++        assert!(!e.cancelable, "{} is not cancelable", e.name());
++        out.push((e.name().to_string(), id, detail, (elapsed * 1000.0).round() / 1000.0));
++    }
++    out
++}
++
++fn names(h: &mut Harness) -> Vec<String> {
++    events(h).into_iter().map(|e| e.0).collect()
++}
++
++fn set_class(h: &mut Harness, sel: &str, class: &str) {
++    let id = h.node(sel);
++    h.base_mut().mutate().set_attribute(id, QualName::new(None, ns!(), local_name!("class")), class);
++}
++
++fn ev(name: &str, id: &str, detail: &str, elapsed: f64) -> (String, String, String, f64) {
++    (name.into(), id.into(), detail.into(), elapsed)
++}
++
++#[test]
++fn a_transition_runs_starts_and_ends() {
++    let mut h = Harness::from_html(PAGE);
++    events(&mut h);
++    set_class(&mut h, "#t", "on");
++    h.tick(0.0);
++    assert_eq!(events(&mut h), [ev("transitionrun", "t", "opacity", 0.0), ev("transitionstart", "t", "opacity", 0.0)]);
++    h.tick(0.5);
++    assert_eq!(names(&mut h), Vec::<String>::new());
++    h.tick(0.6);
++    assert_eq!(events(&mut h), [ev("transitionend", "t", "opacity", 1.0)]);
++    h.tick(0.1);
++    assert_eq!(names(&mut h), Vec::<String>::new());
++}
++
++#[test]
++fn a_delayed_transition_starts_after_its_delay() {
++    let mut h = Harness::from_html(PAGE);
++    events(&mut h);
++    set_class(&mut h, "#d", "on");
++    h.tick(0.0);
++    assert_eq!(names(&mut h), ["transitionrun"]);
++    h.tick(0.25);
++    assert_eq!(names(&mut h), Vec::<String>::new());
++    h.tick(0.3);
++    assert_eq!(names(&mut h), ["transitionstart"]);
++    h.tick(1.0);
++    assert_eq!(names(&mut h), ["transitionend"]);
++}
++
++#[test]
++fn a_transition_canceled_by_display_none() {
++    let mut h = Harness::from_html(PAGE);
++    set_class(&mut h, "#t", "on");
++    h.tick(0.0);
++    h.tick(0.5);
++    events(&mut h);
++    set_class(&mut h, "#t", "on gone");
++    h.tick(0.0);
++    assert_eq!(events(&mut h), [ev("transitioncancel", "t", "opacity", 0.5)]);
++    assert!(!h.base().is_animating());
++}
++
++#[test]
++fn a_reversed_transition_cancels_the_running_one() {
++    let mut h = Harness::from_html(PAGE);
++    set_class(&mut h, "#t", "on");
++    h.tick(0.0);
++    h.tick(0.5);
++    events(&mut h);
++    set_class(&mut h, "#t", "");
++    h.tick(0.0);
++    assert_eq!(names(&mut h), ["transitioncancel", "transitionrun", "transitionstart"]);
++}
++
++#[test]
++fn an_animation_starts_iterates_and_ends() {
++    let mut h = Harness::from_html(PAGE);
++    events(&mut h);
++    set_class(&mut h, "#a", "twice");
++    h.tick(0.0);
++    assert_eq!(events(&mut h), [ev("animationstart", "a", "fade", 0.0)]);
++    h.tick(1.1);
++    assert_eq!(events(&mut h), [ev("animationiteration", "a", "fade", 1.0)]);
++    h.tick(1.0);
++    assert_eq!(events(&mut h), [ev("animationend", "a", "fade", 2.0)]);
++    assert!(!h.base().is_animating());
++}
++
++#[test]
++fn one_iteration_gives_no_animationiteration() {
++    let mut h = Harness::from_html(PAGE);
++    events(&mut h);
++    set_class(&mut h, "#a", "once");
++    h.tick(0.0);
++    h.tick(0.5);
++    h.tick(0.6);
++    assert_eq!(names(&mut h), ["animationstart", "animationend"]);
++}
++
++#[test]
++fn an_animation_removed_from_the_style_is_canceled() {
++    let mut h = Harness::from_html(PAGE);
++    set_class(&mut h, "#a", "twice");
++    h.tick(0.0);
++    h.tick(0.25);
++    events(&mut h);
++    set_class(&mut h, "#a", "");
++    h.tick(0.0);
++    assert_eq!(events(&mut h), [ev("animationcancel", "a", "fade", 0.25)]);
++}
++
++#[test]
++fn get_animations_reports_the_running_ones() {
++    let mut h = Harness::from_html(PAGE);
++    let (t, wrap, a) = (h.node("#t"), h.node("#wrap"), h.node("#a"));
++    assert!(h.base().get_animations(t, false).is_empty());
++    set_class(&mut h, "#t", "on");
++    set_class(&mut h, "#a", "once");
++    h.tick(0.0);
++    let on_t = h.base().get_animations(t, false);
++    assert_eq!(on_t.len(), 1);
++    assert_eq!(on_t[0].node, t);
++    assert_eq!(on_t[0].kind, AnimationKind::Transition { property_name: "opacity".into() });
++    assert_eq!(on_t[0].state, AnimationPlayState::Running);
++    assert!(h.base().get_animations(wrap, false).is_empty(), "not the wrapper's own");
++    assert_eq!(h.base().get_animations(wrap, true).len(), 1, "the subtree has #t's");
++    let body = h.node("body");
++    let all = h.base().get_animations(body, true);
++    assert_eq!(all.len(), 2);
++    assert!(all.iter().any(|x| x.node == a && x.kind == AnimationKind::Animation { animation_name: "fade".into() }));
++    h.tick(1.1);
++    assert!(h.base().get_animations(body, true).is_empty(), "finished ones are not relevant");
++}

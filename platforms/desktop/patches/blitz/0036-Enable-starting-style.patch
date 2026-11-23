@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 21:40:25 +0400
+Subject: [PATCH 36/37] Enable @starting-style
+
+CSS Transitions 2 (3.3) defines @starting-style: its rules give the
+starting style an element transitions from when it has no before-change
+style (just inserted, or leaving display: none). Stylo parses the rule only
+with layout.css.starting-style-at-rules.enabled, which Blitz did not set;
+with the Stylo series the Servo path also uses the starting style. Tailwind
+v4's starting: variant is this rule.
+---
+ packages/blitz-dom/src/stylo/prefs.rs     |  2 +
+ tests/blitz-tests/tests/all.rs            |  1 +
+ tests/blitz-tests/tests/starting_style.rs | 76 +++++++++++++++++++++++
+ 3 files changed, 79 insertions(+)
+ create mode 100644 tests/blitz-tests/tests/starting_style.rs
+
+diff --git a/packages/blitz-dom/src/stylo/prefs.rs b/packages/blitz-dom/src/stylo/prefs.rs
+index e9565a11..39441629 100644
+--- a/packages/blitz-dom/src/stylo/prefs.rs
++++ b/packages/blitz-dom/src/stylo/prefs.rs
+@@ -36,6 +36,8 @@ pub(crate) fn init_stylo_prefs() {
+         style_config::set_pref!("layout.css.overscroll-behavior.enabled", true);
+         style_config::set_pref!("layout.css.scroll-driven-animations.enabled", true);
+         style_config::set_pref!("layout.css.scroll-behavior.enabled", true);
++        // CSS Transitions 2 `@starting-style` (the Servo path needs our Stylo series).
++        style_config::set_pref!("layout.css.starting-style-at-rules.enabled", true);
+         style_config::set_pref!("layout.css.scrollbar-styling.enabled", true);
+         style_config::set_pref!("layout.css.text-decoration-inset.enabled", true);
+         style_config::set_pref!("layout.css.text-overflow.enabled", true);
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 6594ae5c..562f3b8c 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -123,3 +123,4 @@ fn all_test_files_are_included() {
+ }
+ mod clip_chain;
+ mod reduced_motion;
++mod starting_style;
+diff --git a/tests/blitz-tests/tests/starting_style.rs b/tests/blitz-tests/tests/starting_style.rs
+new file mode 100644
+index 00000000..4c88aecb
+--- /dev/null
++++ b/tests/blitz-tests/tests/starting_style.rs
+@@ -0,0 +1,76 @@
++//! CSS Transitions 2 `@starting-style`: an element with no before-change style (just
++//! inserted, or leaving `display: none`) transitions from its starting style. Before,
++//! the rule did not parse (its pref was off) and Stylo's Servo path never used a
++//! starting style, so a new element showed its final value at once.
++
++use blitz_dom::{QualName, local_name, ns};
++use blitz_test_harness::Harness;
++
++const PAGE: &str = r#"<html><head><style>
++    .box { opacity: 1; transition: opacity 1s linear; }
++    @starting-style { .box { opacity: 0; } }
++    #d { display: none; }
++    #d.on { display: block; }
++    .plain { opacity: 1; transition: opacity 1s linear; }
++</style></head><body><div id="d" class="box"></div></body></html>"#;
++
++fn opacity(h: &Harness, sel: &str) -> String {
++    let id = h.node(sel);
++    h.base().resolved_style_value(id, "opacity")
++}
++
++fn insert(h: &mut Harness, id: &str, class: &str) {
++    let body = h.node("body");
++    let mut doc = h.base_mut();
++    let mut m = doc.mutate();
++    let el = m.create_element(QualName::new(None, ns!(html), local_name!("div")), vec![]);
++    m.set_attribute(el, QualName::new(None, ns!(), local_name!("id")), id);
++    m.set_attribute(el, QualName::new(None, ns!(), local_name!("class")), class);
++    m.append_children(body, &[el]);
++}
++
++#[test]
++fn a_new_element_transitions_from_its_starting_style() {
++    let mut h = Harness::from_html(PAGE);
++    insert(&mut h, "n", "box");
++    h.tick(0.0);
++    assert_eq!(opacity(&h, "#n"), "0");
++    h.tick(0.5);
++    assert_eq!(opacity(&h, "#n"), "0.5");
++    h.tick(0.6);
++    assert_eq!(opacity(&h, "#n"), "1");
++    assert!(!h.base().is_animating());
++}
++
++#[test]
++fn an_element_leaving_display_none_transitions_from_its_starting_style() {
++    let mut h = Harness::from_html(PAGE);
++    let d = h.node("#d");
++    h.base_mut().mutate().set_attribute(d, QualName::new(None, ns!(), local_name!("class")), "box on");
++    h.tick(0.0);
++    h.tick(0.25);
++    assert_eq!(opacity(&h, "#d"), "0.25");
++}
++
++#[test]
++fn without_a_starting_style_a_new_element_does_not_transition() {
++    let mut h = Harness::from_html(PAGE);
++    insert(&mut h, "p", "plain");
++    h.tick(0.0);
++    assert_eq!(opacity(&h, "#p"), "1");
++    assert!(!h.base().is_animating());
++}
++
++#[test]
++fn the_rule_is_not_in_the_after_change_style() {
++    // A restyle of an element that already has a style does not use the starting style.
++    let mut h = Harness::from_html(PAGE);
++    insert(&mut h, "n", "box");
++    h.tick(0.0);
++    h.tick(1.5);
++    assert_eq!(opacity(&h, "#n"), "1");
++    let n = h.node("#n");
++    h.base_mut().mutate().set_attribute(n, QualName::new(None, ns!(), local_name!("title")), "x");
++    h.tick(0.1);
++    assert_eq!(opacity(&h, "#n"), "1");
++}

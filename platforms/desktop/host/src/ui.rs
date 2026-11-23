@@ -304,6 +304,39 @@ fn flush_queued_events(out: &mut Vec<Pending>) {
     }
 }
 
+/// Run the events Blitz queued on the documents outside an input event: the transition
+/// and animation events a `resolve` queues (Blitz patch 0037; desktop work queue Q8), so
+/// that an app's `transitionend` or `animationend` handler runs in the next loop turn
+/// (the window) or step (the harness). A line per event in `log`. Bounded: at most 16
+/// rounds (a handler whose update starts another transition queues more at the next
+/// resolve, not in this call).
+pub fn run_queued_events(log: &mut Vec<String>) {
+    for _ in 0..16 {
+        let Some(all) = view::v().blitz.as_ref() else { return };
+        let mut any = false;
+        for k in all.open() {
+            let own = subs_of(k);
+            let v = view::v();
+            let subs = own.as_ref().unwrap_or(&v.dom.subs);
+            let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { continue };
+            if !b.doc.has_pending_events() {
+                continue;
+            }
+            let mut out = Vec::new();
+            let BlitzView { doc, listeners, .. } = b;
+            let r = Router { listeners, subs, out: &mut out };
+            EventDriver::new(doc, r).flush_pending_events();
+            if !out.is_empty() {
+                any = true;
+                run(k, out, log);
+            }
+        }
+        if !any {
+            return;
+        }
+    }
+}
+
 // ---------------------------------------------------------------- every
 
 fn epoch_ms() -> u64 {

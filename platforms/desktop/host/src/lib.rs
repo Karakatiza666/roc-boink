@@ -50,6 +50,7 @@ std::arch::global_asm!(".globl ___zig_probe_stack", ".p2align 4", "___zig_probe_
 pub mod roc_platform_abi;
 
 pub mod a11y;
+pub mod anim;
 pub mod blitzview;
 pub mod completion;
 pub mod dev;

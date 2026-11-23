@@ -1,0 +1,22 @@
+> start
+> size 200 300
+> click #show
+  animationstart "" (1 ops)
+  click "" (2 ops)
+> expect css #s1 opacity "0"
+> expect css #s2 opacity "0"
+> advance 500
+> expect css #s1 opacity "0.5"
+> expect css #s2 opacity "0.5"
+> advance 600
+  animationend "" (1 ops)
+> expect css #s1 opacity "1"
+> expect css #s2 opacity "1"
+> click #show
+  click "" (1 ops)
+> click #show
+  click "" (1 ops)
+> advance 250
+> expect css #s1 opacity "0.25"
+> expect law
+> exit: blocks 2, live Roc allocations after deinit 0
