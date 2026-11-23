@@ -43,6 +43,13 @@ Q3b, `docs/gpu/blitz-design.md` 12): `cargo test -p blitz-tests --test all` 445 
 same 2 failed (`inline_svg_restyle`), with the 21 new tests; `cargo test -p blitz-dom
 --no-default-features --features svg,woff,accessibility` 131 passed and the same 1 failed;
 `cargo test -p blitz-paint` 12 passed; `cargo check` of the same crates with no new warnings.
+0033 (desktop work queue Q4, `docs/gpu/blitz-design.md` 12) needs Stylo's `accent-color` for
+Servo (`../stylo/README.md`); in the dev checkout pass `--config
+'patch.crates-io.stylo.path="<repo>/.tmp/desktop/stylo-src/stylo"'` to cargo (`scripts/desktop.sh
+blitz` makes that source): `cargo test -p blitz-tests --test all` 451 passed and the same 2
+failed (`inline_svg_restyle`), with the 6 new tests; `cargo test -p blitz-dom
+--no-default-features --features svg,woff,accessibility` 131 passed and the same 1 failed;
+`cargo test -p blitz-paint` 12 passed; `cargo check` of the same crates with no new warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
@@ -68,7 +75,9 @@ docs in `paint_tree.rs` and its cull in `render_element`, and reads its
 moves lines next to 0027's opacity layer in `render_element`; 0030 edits 0025's
 `add_clip_node`; 0029 edits 0025's `content_clip_axes` and 0019's `is_paint_layer_root`. 0031
 edits 0007/0023's `flush_is_focussable` and 0011's Focus action line; 0032 uses 0031's
-`is_focusable_area`. 0028–0032 each add a line to `tests/blitz-tests/tests/all.rs`.
+`is_focusable_area`. 0028–0032 each add a line to `tests/blitz-tests/tests/all.rs`. 0033
+depends on the Stylo series (`../stylo/README.md`: without it `blitz-paint` does not compile);
+drop or rebase them together.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -104,6 +113,7 @@ edits 0007/0023's `flush_is_focussable` and 0011's Focus action line; 0032 uses 
 | 0030 | one-axis `overflow: clip` | Q2h | `queue/effects` (measured: its pixel golden); blitz-tests `one_axis_clip` | low |
 | 0031 | focusable area apart from sequentially focusable; `set_focus_to` checks it | Q3a | `queue/focus` (measured); blitz-tests `focusable_area` | low |
 | 0032 | focus fixup | Q3b | `queue/focus` (measured); blitz-tests `focus_fixup` | low |
+| 0033 | checkbox and radio accent from `accent-color` | Q4 | `queue/accent` (measured: its pixel golden), `m3/todos-look`; blitz-tests `accent_color` | low |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
@@ -1122,14 +1132,44 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Limits:** run at mutation time, not at the next rendering update as HTML words it (the
   same frame for an embedder; focusability only changes by mutations in Blitz).
 
+### 0033 Paint checkboxes and radio buttons with accent-color
+
+- **File:** `0033-Paint-checkboxes-and-radio-buttons-with-accent-color.patch` (+95 −2, 3 files;
+  the code +9 −2).
+- **Milestone:** desktop work queue Q4.
+- **What / why:** CSS UI 4 7.1, `accent-color: auto | <color>`: "`<color>` Specifies the
+  color to be used as the accent color", and "The UA should use the specified accent-color to
+  draw whichever parts of the element's control(s) would have otherwise been styled with an
+  accent color." Blitz painted the accent of a checkbox and a radio button (the checked fill,
+  the checked radio's ring and dot, an unchecked checkbox's border) in the element's `color`,
+  with a TODO: Stylo built `accent-color` for Gecko only. With the Stylo series
+  (`../stylo/README.md`) the accent is now `accent-color`, resolved against `color`
+  (`currentcolor`). Blitz's own choices stay: `auto` ("a UA-chosen color") is still `color`,
+  which parts use the accent, the gray of a disabled control, the white tick. Blitz paints no
+  other accented control (no native range, progress or meter).
+- **Without it:** Tailwind's `accent-*` does nothing on the desktop; the accent is `color`.
+- **Touches:** `blitz-paint/src/render/form_controls.rs` (`draw_input`).
+  `tests/blitz-tests/tests/accent_color.rs` (new), `all.rs`.
+- **Covered by:** `tests/desktop/queue/accent.txt` (app `queue/accent.roc`: `auto`, on the
+  input, inherited, `currentcolor`, Tailwind's `accent-primary` from `examples/desktop/tw.css`,
+  disabled; pixel golden `queue/goldens/accent.png`; its `expect css` lines check the Stylo
+  patch). **Measured** (2026-11-23): without 0033 (the Stylo patch kept) 2,892 pixels of the
+  golden differ; without both also the `expect css` lines fail (`accent-color` is ""); 0033
+  without the Stylo patch does not compile. `m3/todos-look`'s goldens (re-blessed: the done
+  item's checkbox is the theme's primary blue). blitz-tests `accent_color` (6 tests; 3 fail
+  without it, 3 guard `auto`, `currentcolor` and disabled).
+- **Rebase risk:** low (one expression).
+- **Drop when:** upstream reads `accent-color` (it needs Stylo's property for Servo first).
+- **Look for:** `accent_color` in `form_controls.rs`.
+- **Limits:** CSS UI 4: "The UA must maintain contrast for legibility of the control"; the
+  tick stays white on any accent (Blitz's drawing, unchanged: a light `accent-color` gives a
+  faint tick). Chromium switches the tick to dark on a light accent; follow-up Q4a in
+  `docs/gpu/blitz-design.md` 12.
+
 ## Not patched
 
 See `docs/gpu/blitz-design.md` 12, M3.
 
-- **`accent-color`**: Stylo ships `accent-color` for Gecko only (`longhands.toml`: `engine = "gecko"`),
-  so Blitz cannot read it; the fix is in Stylo (enable it for Servo), then `blitz-paint`'s checkbox
-  (which paints with `color` today, with a TODO for this). Until then: give checkboxes and radios a
-  `color` (Tailwind: `text-primary` next to `accent-primary`).
 - **The `clip` property on descendants painted elsewhere** (desktop work queue Q2g): Blitz
   applies `clip` as an effect layer around what its box paints, so a fixed descendant (its
   containing block the viewport) and a z-indexed descendant, painted by an ancestor stacking

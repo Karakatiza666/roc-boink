@@ -16,7 +16,9 @@
 #                                       .tmp/desktop/anyrender-src, and accesskit_atspi_common
 #                                       0.21.1 with platforms/desktop/patches/accesskit (Q3:
 #                                       expanded, sort, active descendant) in
-#                                       .tmp/desktop/accesskit-src
+#                                       .tmp/desktop/accesskit-src, and stylo 0.24.0 with
+#                                       platforms/desktop/patches/stylo (Q4: accent-color)
+#                                       in .tmp/desktop/stylo-src
 #   scripts/desktop.sh host             blitz, then cargo build of the host (build.rs builds the Zig engine),
 #                                       then platforms/desktop/targets/<this machine's target>/
 #                                       (x64glibc, arm64glibc, arm64mac or x64mac): libhost.a
@@ -245,6 +247,7 @@ UI=(
 	"queue/focus tests/desktop/queue/focus.roc"
 	"queue/effects tests/desktop/queue/effects.roc"
 	"queue/body tests/desktop/queue/body.roc"
+	"queue/accent tests/desktop/queue/accent.roc"
 )
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
@@ -277,6 +280,7 @@ BLITZ_SRC=$OUT/blitz-src
 blitz() {
 	anyrender || return 1
 	accesskit || return 1
+	stylo || return 1
 	local rev want db
 	rev=$(sed -n 's/^blitz-dom = { git = "[^"]*", rev = "\([0-9a-f]*\)".*/\1/p' "$PF/host/Cargo.toml")
 	[ -n "$rev" ] || { echo "desktop: no Blitz rev in $PF/host/Cargo.toml"; return 1; }
@@ -309,7 +313,8 @@ blitz() {
 # made again when the version or a patch changes. Milestone M7: anyrender_vello
 # (platforms/desktop/patches/anyrender/README.md: one GPU device for all windows); desktop
 # work queue Q3: accesskit_atspi_common (platforms/desktop/patches/accesskit/README.md:
-# expanded, sort and active descendant on AT-SPI).
+# expanded, sort and active descendant on AT-SPI); Q4: stylo
+# (platforms/desktop/patches/stylo/README.md: `accent-color` for Servo).
 patched_crate() { # PATCHES DIR
 	local patches=$1 dir=$2 name ver sum want crate p src dl=$2/download
 	read -r name ver sum < "$patches/source"
@@ -343,6 +348,9 @@ anyrender() {
 }
 accesskit() {
 	patched_crate "$PF/patches/accesskit" "$OUT/accesskit-src"
+}
+stylo() {
+	patched_crate "$PF/patches/stylo" "$OUT/stylo-src"
 }
 
 # The C runtime an app links with (milestone M6, hermetic): Zig's start file and glibc

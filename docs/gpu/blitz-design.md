@@ -331,7 +331,7 @@ serve embedded assets), `blitz` (the umbrella), Dioxus crates.
 | `submit` DOM event | **missing**: `DomEventData` has no `Submit`; implicit submission goes straight to `NavigationProvider::navigate_to` | **M3: patch 0001** (a cancelable `submit` at the form; navigation is its default action). M2 synthesised it in the router |
 | `change` event | missing | **M3: patch 0002** (checkbox/radio after `input`; text fields on blur and Enter when the value changed). M2 derived it in the router |
 | `placeholder` painting | not painted | **M3: patch 0004** |
-| `accent-color` | ignored (checkbox painted with `color`) | **not patchable in Blitz**: Stylo has `accent-color` for Gecko only. Fix in Stylo, then `blitz-paint`; until then give checkboxes a `color` (12 M3) |
+| `accent-color` | ignored (checkbox painted with `color`) | Q4 (2026-11-23): Stylo patch 0001 (enabled for Servo) and Blitz 0033 (checkboxes and radios paint with it) |
 | Hit test ignores overflow clips | a point above a scrolled list hits its hidden rows [measured, M3] | **M3: patch 0008** |
 | `getBoundingClientRect` of a scrolled box | moved by its own scroll offset [measured, M3] | **M3: patch 0006** |
 | `disabled=""` still focusable | `disabled` parsed as a bool [measured, M3] | **M3: patch 0007** |
@@ -856,8 +856,8 @@ counter examples; 21 scripts with expected outputs; `goldens/`: 9 rect dumps, 10
   `<style>` with a `>` selector, and `hydrate_test` checks its text and that it applies.
   A text hole inside `style` works when it is the element's only child (its anchor comment is
   read as text and replaced); static text next to a hole there does not.
-- **`accent-color`:** not patchable in Blitz (Stylo: Gecko only); `blitz-paint` paints a checked
-  box in the element's `color`. Use `text-*` with `accent-*`.
+- **`accent-color`:** since Q4 (Stylo 0001, Blitz 0033) checkboxes and radios paint with it;
+  `text-*` next to `accent-*` is no longer needed.
 - **Tailwind's `dark` below `:root`:** not a Blitz bug (a custom property inherits its computed
   value in browsers too). Fixed by a preset: `packages/html/shpadoinkle.css` with `@theme
   inline`; `examples/desktop/todos.css` uses it and lost its repeated `--color-*` block.
@@ -1809,9 +1809,11 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q3g | Smaller gaps left by 0028-0032: focusability ignores "being rendered" and `inert`; a box with `backdrop-filter` draws its outline and shadow outside the opacity layer; a box whose shadow alone is on screen is culled; a change of only the root's `overflow` does not damage the body's layout; the viewport draws no scrollbars; `clip-path` is not hit-tested | Bugs or missing features against the specs; take them when an app meets one, or in a later sweep | "Q2e to Q3c" notes |
 | Q3d | ~~Clicks on a disabled fieldset's own box~~ | **Dropped** (2026-11-23, patch rule): browsers differ (Firefox dispatches them), so Blitz's behaviour stands | "Q2a, Q2d and Q3" notes |
 | Q3e | The a11y step refuses a work directory over 80 bytes (the bus socket path), so it cannot run in a git worktree under `.tmp/`; put the private bus socket in a short directory (for example under `$XDG_RUNTIME_DIR` of the private session) | Clean-worktree verification of a11y changes | manager, 2026-11-23. **Done** (2026-11-23): the bus sockets go in a new `$XDG_RUNTIME_DIR/shp-a11y.XXXXXX` (0700, removed at the end); `desktop-a11y` and `dvui-test-window` pass in a worktree with a 128-byte path (work directories of 150 and 148 bytes); see "Q0, D4c-1 and Q3e" below |
-| Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched" |
+| Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched". **Done** (2026-11-23, patch rule: missing feature, CSS UI 4 §7.1 defines `accent-color` for all elements and "The UA should use the specified accent-color"): a new carried series `platforms/desktop/patches/stylo` (0001: the property built for Servo), Blitz patch 0033 (checkbox and radio accent), `tests/desktop/queue/accent.txt` (pixel golden, Tailwind `accent-primary` included); see "Q4 and Q6" below (follow-up: the tick's contrast on a light accent) |
 | Q5 | Large documents after D1: a table cell change rebuilds the whole table (30 ms at 10k rows), the first mount costs about 190 ms at 10k rows, AccessKit rebuilds its whole tree each frame while a screen reader listens | What still grows with the document (8.1 D2) | Perf pass notes. Performance, not behaviour: patched only where the cost is a defect (work that grows with the document for a local change) |
-| Q6 | Wayland window creation 165 to 200 ms per window (sctk-adwaita runs `dbus-send` and `fc-match` for each window) | Multi-window startup; the rest of the first frame is now shared | M7 notes. Not Blitz: look for a fix in our host's winit setup first; patch sctk-adwaita only for a defect |
+| Q6 | Wayland window creation 165 to 200 ms per window (sctk-adwaita runs `dbus-send` and `fc-match` for each window) | Multi-window startup; the rest of the first frame is now shared | M7 notes. Not Blitz: look for a fix in our host's winit setup first; patch sctk-adwaita only for a defect. **Measured, accepted** (2026-11-23, no change): launched normally, a Wayland window is created in 31–38 ms (median 32), about 25 ms of it sctk-adwaita's four subprocesses; the 165–200 ms (here 190–232) happen only when the app is started from a snap-confined process (VS Code's snap terminal), where xdg-desktop-portal needs 110–130 ms to answer, so both of sctk-adwaita's `dbus-send` queries hit their 100 ms timeout. Not a defect under the patch rule (the answers can change while an app runs; the timeout is sctk-adwaita's choice), and no winit option avoids them; see "Q4 and Q6" below (follow-up: the system colour scheme on Wayland) |
+| Q4a | A control keeps legible contrast with its accent (CSS UI 4: "The UA must maintain contrast for legibility of the control"): Blitz's tick stays white on a light accent | A missing feature against the spec | "Q4 and Q6" notes |
+| Q6a | `prefers-color-scheme` is always `light` on Wayland: winit-wayland reports no theme and sends no `ThemeChanged`. The host reads the portal's `color-scheme`, follows its `SettingChanged`, and gives each window the theme (which also saves sctk-adwaita's query per window) | A missing feature (Media Queries 5); dark mode follows the desktop | "Q4 and Q6" notes |
 | Q7 | macOS and Windows runs of M7 (`tests/desktop/README-os.md`), and the console window of Windows executables | Deferred by the user (2026-11-22: ignore for now) | M7 notes |
 
 ### Q1 and Q2: fixed boxes, transformed rects, disabled clicks (2026-11-23)
@@ -2367,6 +2369,111 @@ goldens, 21 Blitz tests, one host change (`ui.rs`).
   alone is in view is culled. (4) 0029: damage when only the root's `overflow` changes; no
   viewport scrollbars. (5) Clip-path hit testing (Masking 1: "Clipping does affect hit
   testing") is not done by Blitz.
+
+### Q4 and Q6: accent-color, Wayland window creation (2026-11-23)
+
+Desktop work queue items Q4 and Q6, in that order, each checked against the patch rule first.
+One new carried series (`platforms/desktop/patches/stylo`, one patch, with its README), one
+Blitz patch (0033), one test app (`tests/desktop/queue/accent.roc`) with its script and pixel
+golden, 6 Blitz tests, `m3/todos-look`'s two goldens blessed again. Q6: measured, no change.
+
+| Item | Spec | Before | Decision |
+|---|---|---|---|
+| Q4 | [CSS UI 4](https://drafts.csswg.org/css-ui-4/#widget-accent) §7.1: `accent-color: auto \| <color>`, applies to all elements, inherited, computed "the keyword auto or a computed color", animation "by computed value type"; "`<color>` Specifies the color to be used as the accent color"; "The UA should use the specified accent-color to draw whichever parts of the element's control(s) would have otherwise been styled with an accent color"; "`auto` Represents a UA-chosen color" | Stylo built the property for Gecko only (`longhands.toml`: `engine = "gecko"`), so it was dropped at parse time; blitz-paint's checkbox and radio took the accent from `color` (a TODO) | missing feature: Stylo 0001 and Blitz 0033. Blitz's choices stand: `auto` is `color`, which parts carry the accent, the disabled gray |
+| Q6 | (no spec: performance) | 31–38 ms per Wayland window launched normally; 190–232 ms from a snap-confined caller | sctk-adwaita's queries per window are its choice (the answers can change while an app runs): not patched; nothing sound in the host |
+
+- **Q4, Stylo (0001).** How Blitz pins Stylo: crates.io, `style = { version = "0.24.0", package
+  = "stylo" }` in Blitz's workspace (the host's lock: `stylo 0.24.0`); so the series is a
+  `patched_crate` like anyrender and accesskit: `stylo()` in `scripts/desktop.sh` (run by `blitz`)
+  unpacks `stylo 0.24.0` (SHA-256 checked) into `.tmp/desktop/stylo-src/stylo` and applies
+  `series`; the host's `[patch.crates-io]` has `stylo` (the lock loses its registry source
+  line, as for the other two). The patch drops `engine = "gecko"` from `[accent-color]` and
+  adds `servo_restyle_damage = "repaint"` (as `caret-color`; the default would rebuild the
+  box). The type (`ColorOrAuto`), computed value and animation are the ones Stylo already had
+  for Gecko, so nothing else was needed. Size: +1 −1.
+- **Q4, Blitz (0033).** `draw_input` takes the accent from `accent-color` resolved against
+  `color` (`currentcolor`), `color` for `auto`. Blitz paints no other accented control (no
+  native range, progress or meter; `packages/ui`'s slider is CSS of its own). 0033 needs the
+  Stylo patch to compile (`InheritedUI::accent_color`). Size: code +9 −2, test +86.
+- **Tests and remove-the-patch checks** (2026-11-23). `queue/accent` (app
+  `queue/accent.roc`, golden `queue/goldens/accent.png`): rows `auto`, on the input,
+  inherited, `currentcolor`, Tailwind's `accent-primary` (the whole of
+  `examples/desktop/tw.css`, which generates `.accent-primary { accent-color:
+  var(--shp-primary) }`), disabled; each a checked checkbox, a checked radio and an unchecked
+  checkbox; four `expect css` lines read the computed `accent-color`. Without 0033 (Stylo
+  patched): 2,892 pixels differ. Without both: also the `expect css` lines fail
+  (`accent-color` reads ""). 0033 without the Stylo patch: the host does not compile.
+  `m3/todos-look` (examples/desktop/todos.roc puts `accent-primary` on its checkboxes): its
+  goldens passed within tolerance before and after; blessed again so that they show the done
+  item's checkbox in the theme's primary blue (before: the text colour). Blitz tests
+  `accent_color` 6 (3 fail without 0033; 3 guard `auto`, `currentcolor`, disabled).
+- **Upstream checks.** Stylo: `cargo test --lib` of the patched crate 8 passed. Blitz (dev
+  checkout, Stylo patched in with `--config patch.crates-io.stylo.path=...`): blitz-tests 451
+  passed, the same 2 failed (`inline_svg_restyle`); blitz-dom (`--no-default-features
+  --features svg,woff,accessibility`) 131 passed, the same 1 failed; blitz-paint 12 passed;
+  `cargo check` of blitz-dom (`writing-mode,resolve-stats`), blitz-paint, blitz-shell,
+  dioxus-native-dom, blitz-vibey-script: no code warnings.
+- **The `text-primary` workaround** (patches README, "Not patched", now removed): no file in
+  this repository puts `text-primary` next to `accent-primary`. The places that use an accent:
+  `examples/desktop/todos.roc` (`accent-primary` alone, so its checkboxes were painted in the
+  text colour until now: fixed by Q4 without a change), and the DVUI examples
+  (`examples/dvui/tailwind/todos.roc`, `todos.html`), which DVUI paints with its own
+  `accent-color` support. `packages/ui` uses no `accent-color` (its slider and options use
+  `--ui-accent` backgrounds). Nothing to drop here; an app outside this repository
+  (feldera-agentic-client) may have the workaround. Older notes that call `accent-color`
+  "not patchable" (section 3's table, M3 notes) are superseded by this entry.
+- **Q6, measured.** The windows example (`SHP_LOG_TIMING=1`, five runs each, medians; the
+  "created" figure is `create_window`, which on Wayland waits for the first configure, where
+  winit makes the sctk-adwaita frame):
+
+  | Launch | 1 window: created / first frame | 3 windows: created each / last first frame |
+  |---|---|---|
+  | Wayland, normal (its own systemd scope) | 32 ms (31–37) / 186 ms (163–194) | 29–38 ms / 339 ms (330–356) |
+  | Wayland, from a snap-confined caller | 228 ms (194–231) / 358 ms (317–379) | 189–232 ms / 880 ms (831–947) |
+  | X11 (no `WAYLAND_DISPLAY`), normal | 3 ms (2–4) / 167 ms (124–189) | 1–3 ms / 255 ms (167–258) |
+  | X11, from a snap-confined caller | — | 1–5 ms / 261 ms (227–277) |
+
+  Per Wayland window sctk-adwaita runs four programs (strace, which slows them): `dbus-send`
+  (the portal's `color-scheme`, 100 ms reply timeout; skipped when the window has a preferred
+  theme), `gsettings get org.gnome.desktop.wm.preferences titlebar-font` (10 ms), `fc-match`
+  for that font's file (26–32 ms) and `dbus-send` (`button-layout`, 100 ms timeout). They
+  repeat for every window (`AdwaitaFrame::new`: `TitleText::new`, `get_button_layout_config`;
+  winit's `FrameConfig::auto()`). A `dbus-send` to the portal takes 5–10 ms from a normal
+  process but 110–130 ms from a process in a `snap.*` cgroup: xdg-desktop-portal looks up the
+  caller's snap before answering. Both queries then time out (each costs the full 100 ms,
+  `XDG Settings Portal did not return response in time`), and the decorations fall back to the
+  light theme and the default buttons. Reproduced in a capped scope named
+  `snap.code.shp-q6-*` (`systemd-run --unit=`). The earlier 165–200 ms (M7) were most likely
+  runs started from VS Code's snap terminal (this session's shell is in its `snap.code` scope). An app a user starts from
+  a desktop launcher or a terminal pays about 30 ms per window.
+- **Q6, decision.** Patch rule: no defect. sctk-adwaita queries the colour scheme, the button
+  layout and the title font per frame; all three can change while an app runs (the user
+  switches to dark mode, the button layout or the font), so asking again for a new window
+  answers a question whose answer can change; the 100 ms timeout and the subprocesses are its
+  choices. The host: winit offers no option for the button layout or the font (no
+  `csd-adwaita` setting for them; `csd-adwaita-notitle` would lose the title); a preferred
+  theme (`WindowAttributes::with_theme`) skips one query, but the host would have to read the
+  portal itself first (as slow from a snap), and it would fix the theme per process. Not done;
+  recorded with the follow-up below. X11 is unaffected (no sctk-adwaita); nothing was changed,
+  so it is unchanged.
+- **CI** (`CI_TIMEOUT=900`, one step at a time): desktop-test 344 s (ui 53 of 53 with `queue/accent`),
+  desktop-window 9 s, desktop-windows 6 s, desktop-dev-window 27 s, desktop-a11y 19 s,
+  desktop-cross 210 s (4 targets: the Stylo series builds for macOS, Windows and arm64
+  Linux), desktop-release-smoke 182 s: all pass. `packages/ui` is unchanged, so `e2e-shp` was
+  not run.
+- **Deviations.** Q4: the unchecked checkbox's border also takes the accent (Blitz's choice of
+  which parts are accented, kept). Q6: no before/after pair, as nothing changed; the table
+  above gives the numbers of the same build in the two launch contexts.
+- **Follow-ups.** (1) CSS UI 4 §7.1 "The UA must maintain contrast for legibility of the
+  control": Blitz's tick stays white on a light `accent-color` (Chromium switches it to dark);
+  a bug against a "must", small, in `draw_checkbox`. (2) On Wayland the host never learns the
+  system colour scheme: winit-wayland reports no theme and sends no `ThemeChanged`, so
+  `prefers-color-scheme` is always `light` there (X11 follows the system). A missing feature
+  (Media Queries 5); the host could read the portal's `color-scheme` once and follow its
+  `SettingChanged` signal, then pass the theme to each window, which also saves sctk-adwaita's
+  colour-scheme query (the button-layout one stays). (3) A note for measuring: time windows
+  from a process outside the VS Code snap (any capped `systemd-run` scope is), or the portal
+  adds about 200 ms per Wayland window.
 
 ## 13. Risks
 

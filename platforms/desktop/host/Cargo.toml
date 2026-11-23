@@ -130,3 +130,7 @@ anyrender_vello = { path = "../../../.tmp/desktop/anyrender-src/anyrender_vello"
 # descendant on AT-SPI), unpacked and patched by `scripts/desktop.sh blitz` in
 # .tmp/desktop/accesskit-src.
 accesskit_atspi_common = { path = "../../../.tmp/desktop/accesskit-src/accesskit_atspi_common" }
+# Desktop work queue Q4: stylo (Blitz's CSS engine) with our patch
+# (platforms/desktop/patches/stylo/: `accent-color` for Servo, read by Blitz patch 0033),
+# unpacked and patched by `scripts/desktop.sh blitz` in .tmp/desktop/stylo-src.
+stylo = { path = "../../../.tmp/desktop/stylo-src/stylo" }

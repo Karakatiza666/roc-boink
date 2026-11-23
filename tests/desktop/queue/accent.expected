@@ -1,0 +1,9 @@
+> start
+> size 180 240
+> expect css #auto-box accent-color "auto"
+> expect css #own-box accent-color "rgb(220, 30, 30)"
+> expect css #inherited-dot accent-color "rgb(0, 150, 60)"
+> expect css #tw-box accent-color "rgb(40, 100, 220)"
+> expect pixels goldens/accent.png
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

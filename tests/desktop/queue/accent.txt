@@ -1,0 +1,17 @@
+size 180 240
+# Desktop work queue Q4 (docs/gpu/blitz-design.md 12): checkboxes and radio buttons paint
+# their accent with `accent-color` (CSS UI 4 7.1: "The UA should use the specified
+# accent-color to draw whichever parts of the element's control(s) would have otherwise
+# been styled with an accent color"). Stylo patch 0001 builds the property for Servo (the
+# `expect css` lines), Blitz patch 0033 paints with it (the pixel golden). Rows, top to
+# bottom: `auto` (black: Blitz keeps `color`), red on the inputs, green inherited from the
+# row, `currentcolor` (the inputs' purple `color`), Tailwind's `accent-primary`
+# (examples/desktop/tw.css, blue), disabled (Blitz's gray). Each row: a checked checkbox, a
+# checked radio button, an unchecked checkbox (its border is the accent too, Blitz's
+# choice).
+expect css #auto-box accent-color "auto"
+expect css #own-box accent-color "rgb(220, 30, 30)"
+expect css #inherited-dot accent-color "rgb(0, 150, 60)"
+expect css #tw-box accent-color "rgb(40, 100, 220)"
+expect pixels goldens/accent.png
+expect law

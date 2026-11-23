@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 07:57:12 +0400
+Subject: [PATCH] Enable accent-color for Servo
+
+CSS UI 4 7.1 defines accent-color for all elements; Stylo built it
+for Gecko only, so a Servo-mode embedder could not read it. Build it
+for both engines; a change repaints (as caret-color).
+---
+ properties/longhands.toml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/properties/longhands.toml b/properties/longhands.toml
+index 1a78e05..a8034c0 100644
+--- a/properties/longhands.toml
++++ b/properties/longhands.toml
+@@ -129,9 +129,9 @@ affects = "layout"
+ type = "ColorOrAuto"
+ initial = "generics::color::ColorOrAuto::Auto"
+ struct = "inherited_ui"
+-engine = "gecko"
+ spec = "https://drafts.csswg.org/css-ui-4/#widget-accent"
+ ignored_when_colors_disabled = true
++servo_restyle_damage = "repaint"
+ affects = "paint"
+ 
+ [align-content]

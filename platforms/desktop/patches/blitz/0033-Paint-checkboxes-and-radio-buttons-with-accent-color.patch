@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 23 Nov 2026 07:59:38 +0400
+Subject: [PATCH] Paint checkboxes and radio buttons with accent-color
+
+CSS UI 4 7.1: "The UA should use the specified accent-color to draw
+whichever parts of the element's control(s) would have otherwise been
+styled with an accent color." The accent of a checkbox or radio button
+was always the element's color (a TODO: Stylo built accent-color for
+Gecko only). It is now accent-color, resolved against color; for auto,
+the UA's choice, it stays color. Needs Stylo's accent-color for Servo
+(platforms/desktop/patches/stylo 0001).
+
+Tests: blitz-tests accent_color.
+---
+ .../blitz-paint/src/render/form_controls.rs   | 11 ++-
+ tests/blitz-tests/tests/accent_color.rs       | 85 +++++++++++++++++++
+ tests/blitz-tests/tests/all.rs                |  1 +
+ 3 files changed, 95 insertions(+), 2 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/accent_color.rs
+
+diff --git a/packages/blitz-paint/src/render/form_controls.rs b/packages/blitz-paint/src/render/form_controls.rs
+index 802e2500..27f90370 100644
+--- a/packages/blitz-paint/src/render/form_controls.rs
++++ b/packages/blitz-paint/src/render/form_controls.rs
+@@ -5,6 +5,7 @@ use blitz_dom::CopyStyleGetters;
+ use blitz_dom::local_name;
+ use kurbo::{Affine, BezPath, Cap, Circle, Join, Point, RoundedRect, Stroke, Vec2};
+ use peniko::Fill;
++use style::values::computed::ColorOrAuto;
+ 
+ impl ElementCx<'_, '_> {
+     pub(super) fn draw_input(&self, scene: &mut impl PaintScene) {
+@@ -18,11 +19,17 @@ impl ElementCx<'_, '_> {
+         let type_attr = self.node.attr(local_name!("type"));
+         let disabled = self.node.attr(local_name!("disabled")).is_some();
+ 
+-        // TODO this should be coming from css accent-color, but I couldn't find how to retrieve it
++        // The accent color is `accent-color` (CSS UI 4 7.1); for `auto`, the UA's choice,
++        // the element's `color`.
+         let accent_color = if disabled {
+             Color::from_rgba8(209, 209, 209, 255)
+         } else {
+-            self.style.clone_color().as_srgb_color()
++            let color = self.style.clone_color();
++            match &self.style.get_inherited_ui().accent_color {
++                ColorOrAuto::Auto => color,
++                ColorOrAuto::Color(accent) => accent.resolve_to_absolute(&color),
++            }
++            .as_srgb_color()
+         };
+ 
+         let width = self.frame.border_box.width();
+diff --git a/tests/blitz-tests/tests/accent_color.rs b/tests/blitz-tests/tests/accent_color.rs
+new file mode 100644
+index 00000000..84ca01a3
+--- /dev/null
++++ b/tests/blitz-tests/tests/accent_color.rs
+@@ -0,0 +1,85 @@
++//! Checkboxes and radio buttons paint their accent with `accent-color` (CSS UI 4
++//! 7.1: "The UA should use the specified accent-color to draw whichever parts of
++//! the element's control(s) would have otherwise been styled with an accent
++//! color"). For `auto`, the UA's choice, Blitz keeps the element's `color`.
++//! Before, `accent-color` was ignored (Stylo built it for Gecko only) and the
++//! accent was always `color`.
++
++use anyrender::render_to_buffer;
++use anyrender_vello_cpu::VelloCpuImageRenderer;
++use blitz_paint::paint_scene;
++use blitz_test_harness::{Harness, HarnessOptions};
++
++const RED: [u8; 3] = [255, 0, 0];
++const BLACK: [u8; 3] = [0, 0, 0];
++const BLUE: [u8; 3] = [0, 0, 255];
++
++/// The pixel at (x, y) of a page with a checked 20x20 `input` of type `kind` at
++/// (50, 50), styled by `style`, inside a div styled by `outer`, at 200x200.
++fn pixel(kind: &str, outer: &str, style: &str, x: usize, y: usize) -> [u8; 3] {
++    let html = format!(
++        r#"<html style="background:#ffffff"><body style="margin:0; color:#000000">
++    <div style="{outer}"><input type="{kind}" checked style="position:absolute; left:50px; top:50px; width:20px; height:20px; margin:0; {style}"></div>
++</body></html>"#
++    );
++    let mut harness = Harness::from_html_with(
++        &html,
++        HarnessOptions {
++            width: 200,
++            height: 200,
++            ..Default::default()
++        },
++    );
++    let mut doc = harness.base_mut();
++    let buffer = render_to_buffer::<VelloCpuImageRenderer, _>(
++        |scene| paint_scene(scene, &mut doc, 1.0, 200, 200, 0, 0),
++        200,
++        200,
++    );
++    let idx = (y * 200 + x) * 4;
++    [buffer[idx], buffer[idx + 1], buffer[idx + 2]]
++}
++
++/// Inside a checked checkbox's fill, away from its tick.
++fn checkbox(outer: &str, style: &str) -> [u8; 3] {
++    pixel("checkbox", outer, style, 53, 53)
++}
++
++/// The centre of a checked radio button's dot.
++fn radio(outer: &str, style: &str) -> [u8; 3] {
++    pixel("radio", outer, style, 60, 60)
++}
++
++#[test]
++fn auto_paints_with_color() {
++    assert_eq!(checkbox("", ""), BLACK);
++    assert_eq!(radio("", ""), BLACK);
++    assert_eq!(checkbox("", "accent-color: auto"), BLACK);
++}
++
++#[test]
++fn checkbox_paints_with_accent_color() {
++    assert_eq!(checkbox("", "accent-color: #ff0000"), RED);
++}
++
++#[test]
++fn radio_paints_with_accent_color() {
++    assert_eq!(radio("", "accent-color: #ff0000"), RED);
++}
++
++#[test]
++fn accent_color_inherits() {
++    assert_eq!(checkbox("accent-color: #ff0000", ""), RED);
++    assert_eq!(radio("accent-color: #ff0000", ""), RED);
++}
++
++#[test]
++fn accent_color_currentcolor_is_the_elements_color() {
++    assert_eq!(checkbox("", "color: #0000ff; accent-color: currentcolor"), BLUE);
++}
++
++#[test]
++fn disabled_keeps_its_gray() {
++    let px = pixel("checkbox\" disabled=\"", "", "accent-color: #ff0000", 53, 53);
++    assert_eq!(px, [209, 209, 209]);
++}
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 3669e0dd..52fe954e 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -1,6 +1,7 @@
+ //! All integration tests are compiled into this single test binary because linking
+ //! one binary per file dominates build time. New test files must be added here.
+ 
++mod accent_color;
+ mod accessibility_description;
+ mod accessibility_generic;
+ mod accessibility_hidden;
