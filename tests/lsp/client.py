@@ -529,7 +529,8 @@ def check_crossfile(srv):
     srv.diagnostics(uri(counter), 10)
     srv.drain(0.3)
     srv.notes = [m for m in srv.notes if not (m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == uri(shop))]
-    props = lambda ds: [d for d in ds or [] if d.get("code") == "COMPONENT PROP"]
+    # shpc's own message (scope.zig `checkUses`), as `shpc emit` gives it.
+    props = lambda ds: [d for d in ds or [] if d.get("code") == "COMPONENT PROP" and d.get("source") == "shpc"]
     if first is None or props(first):
         fail("crossfile: the user is clean at first", f"got {first}")
     else:

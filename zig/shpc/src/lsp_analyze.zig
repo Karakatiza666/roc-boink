@@ -100,6 +100,12 @@ pub const Diagnosed = struct {
 
 /// The messages `shpc emit` gives for this text, as diagnostics.
 pub fn diagnose(a: Allocator, path: []const u8, src: []const u8) Allocator.Error!Diagnosed {
+    return (try diagnoseText(a, path, src)).r;
+}
+
+const Compiled = struct { r: Diagnosed, file: ?parse.File, compiled: bool };
+
+fn diagnoseText(a: Allocator, path: []const u8, src: []const u8) Allocator.Error!Compiled {
     const base = std.fs.path.basename(path);
     const module = if (std.mem.endsWith(u8, base, ".shp")) base[0 .. base.len - 4] else base;
     var out: std.ArrayList(Diagnostic) = .empty;
@@ -108,99 +114,58 @@ pub fn diagnose(a: Allocator, path: []const u8, src: []const u8) Allocator.Error
     }
     var d0: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d0 };
-    const parsed = if (ps.parseFile()) |_| true else |e| switch (e) {
+    const file: ?parse.File = ps.parseFile() catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Reported => null,
+    };
+    var d: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
+    const compiled = if (gen.compile(a, src, .{ .file = base, .module = module }, &d)) |_| true else |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Reported => false,
     };
-    var d: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
-    _ = gen.compile(a, src, .{ .file = base, .module = module }, &d) catch |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.Reported => {},
-    };
     for (d.items.items) |m| try out.append(a, fromMessage(src, m));
-    return .{ .parsed = parsed, .diagnostics = out.items };
+    return .{ .r = .{ .parsed = file != null, .diagnostics = out.items }, .file = file, .compiled = compiled };
 }
 
-/// `diagnose`, and each use of a sibling component checked against the
-/// component's `Props` (its open buffer, else its file): a prop it does not
-/// declare (a warning: roc's records are open), one it declares that the use
-/// does not give (an error: the component reads it). shpc compiles one template
-/// at a time, so roc finds these only at the save check; these come as you type,
-/// in this template and after an edit of the component.
+/// `diagnose`, and as `shpc emit` after a compile: each use of a sibling component
+/// checked against the component's `Props` (scope.zig `checkUses`), the component read
+/// from its open buffer, else its file. These change with the component, so the server
+/// diagnoses a template again after an edit of a component it uses (`uses`).
 pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnosed {
-    var r = try diagnose(a, req.path, req.text);
-    if (!r.parsed) return r;
-    const file = parseTree(a, req.text) orelse return r;
+    const c = try diagnoseText(a, req.path, req.text);
+    var r = c.r;
+    const file = c.file orelse return r;
     const uses = try scopem.componentsUsed(a, req.text, file.nodes);
-    var names: std.ArrayList([]const u8) = .empty;
-    var out: std.ArrayList(Diagnostic) = .empty;
-    try out.appendSlice(a, r.diagnostics);
     var an = try Analyzer.init(a, io, req);
+    var names: std.ArrayList([]const u8) = .empty;
+    var comps: std.ArrayList(scopem.Component) = .empty;
     for (uses) |u| {
         for (names.items) |n| {
             if (std.mem.eql(u8, n, u.name)) break;
-        } else try names.append(a, u.name);
-        const el = elementAt(file.nodes, u.at) orelse continue;
-        const m = an.module(u.name) orelse continue;
-        if (!m.shp or !m.component or !m.props_known) continue;
-        try checkProps(a, req.text, el, u.name, m, &out);
+        } else {
+            try names.append(a, u.name);
+            const p = try std.fmt.allocPrint(a, "{s}/{s}.shp", .{ an.dir, u.name });
+            const csrc = an.read(p) orelse continue;
+            const props = try scopem.componentProps(a, csrc) orelse continue;
+            try comps.append(a, .{ .name = u.name, .props = props });
+        }
     }
-    r.diagnostics = out.items;
     r.uses = names.items;
+    // shpc checks the uses only once the template compiled (main.zig `compileFile`).
+    if (!c.compiled) return r;
+    var out: std.ArrayList(Diagnostic) = .empty;
+    try out.appendSlice(a, r.diagnostics);
+    for (try scopem.checkUses(a, req.text, file.nodes, comps.items)) |x| try out.append(a, .{
+        .range = rangeOf(req.text, x.start, x.end),
+        .severity = switch (x.severity) {
+            .err => 1,
+            .warning => 2,
+        },
+        .code = x.title,
+        .message = x.message,
+    });
+    r.diagnostics = out.items;
     return r;
-}
-
-/// The element whose tag starts at `at`.
-fn elementAt(nodes: []const parse.Node, at: u32) ?*const parse.Element {
-    for (nodes) |*n| switch (n.*) {
-        .element => |*el| {
-            if (el.tag.start == at) return el;
-            if (elementAt(el.kids, at)) |e| return e;
-        },
-        .if_ => |x| {
-            for (x.arms) |arm| if (elementAt(arm.body, at)) |e| return e;
-            if (x.else_) |els| if (elementAt(els, at)) |e| return e;
-        },
-        .each => |x| {
-            if (elementAt(x.body, at)) |e| return e;
-            if (x.else_) |els| if (elementAt(els, at)) |e| return e;
-        },
-        .key => |x| if (elementAt(x.body, at)) |e| return e,
-        .snippet => |x| if (elementAt(x.body, at)) |e| return e,
-        else => {},
-    };
-    return null;
-}
-
-fn checkProps(a: Allocator, src: []const u8, el: *const parse.Element, tag: []const u8, m: *const Module, out: *std.ArrayList(Diagnostic)) Allocator.Error!void {
-    var list: std.ArrayList(u8) = .empty;
-    for (m.props, 0..) |p, k| try list.print(a, "{s}`{s}`", .{ if (k == 0) "" else ", ", p.name });
-    const declared: []const u8 = if (m.props.len == 0) try std.fmt.allocPrint(a, "`{s}` has no props", .{tag}) else try std.fmt.allocPrint(a, "the props of `{s}` are {s}", .{ tag, list.items });
-    for (el.attrs) |at| {
-        if (at.kind != .plain) continue; // shpc's own message
-        const name = at.name.text(src);
-        if (std.mem.eql(u8, name, "state")) continue;
-        for (m.props) |p| {
-            if (std.mem.eql(u8, p.name, name)) break;
-        } else try out.append(a, .{
-            .range = rangeOf(src, at.name.start, at.name.end),
-            .severity = 2,
-            .code = "COMPONENT PROP",
-            .source = "shpc lsp",
-            .message = try std.fmt.allocPrint(a, "`{s}` is not a prop of `{s}` ({s}.shp): {s}.", .{ name, tag, tag, declared }),
-        });
-    }
-    for (m.props) |p| {
-        for (el.attrs) |at| {
-            if (at.kind == .plain and std.mem.eql(u8, at.name.text(src), p.name)) break;
-        } else try out.append(a, .{
-            .range = rangeOf(src, el.tag.start, el.tag.end),
-            .severity = 1,
-            .code = "COMPONENT PROP",
-            .source = "shpc lsp",
-            .message = try std.fmt.allocPrint(a, "`{s}` takes the prop `{s} : {s}` ({s}.shp), and this use does not give it.", .{ tag, p.name, p.ty, tag }),
-        });
-    }
 }
 
 /// The one place that turns a message of shpc into a diagnostic.
@@ -405,8 +370,6 @@ const Module = struct {
     component: bool = false,
     fields: []const parse.Field = &.{},
     props: []const parse.Field = &.{},
-    /// The scripts parsed and `Props` (if any) is a record: `props` is all of them.
-    props_known: bool = false,
     shp: bool,
 };
 
@@ -523,11 +486,8 @@ fn scanModule(a: Allocator, path: []const u8, src: []const u8, shp: bool) !Modul
     m.names = names.items;
     m.aliases = aliases.items;
     if (aliasNamed(m.aliases, m.model)) |al| m.fields = (try parse.recordFields(a, al.body)) orelse &.{};
-    m.props_known = true;
     if (m.component) if (aliasNamed(m.aliases, "Props")) |al| {
-        if (try parse.recordFields(a, al.body)) |fs| {
-            m.props = fs;
-        } else m.props_known = false;
+        m.props = (try parse.recordFields(a, al.body)) orelse &.{};
     };
     return m;
 }
@@ -1417,6 +1377,7 @@ test "lsp_analyze: a use of a component checked against its Props, from its open
     var warns: usize = 0;
     for (bad.diagnostics) |d| if (std.mem.eql(u8, d.code, "COMPONENT PROP")) {
         if (d.severity == 1) errs += 1 else warns += 1;
+        try testing.expectEqualStrings("shpc", d.source); // shpc's own message (scope.zig `checkUses`)
         try testing.expectEqual(@as(u32, 6), d.range.start.line);
     };
     try testing.expectEqual(@as(usize, 1), errs); // `title` not given
