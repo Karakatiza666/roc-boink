@@ -42,6 +42,10 @@ Host :: [].{
 	## port name, value.
 	port! : Str, Str => {}
 
+	## An edit report of the running handler (`Ctx.say!` kind 10, docs/SHPADOINKLE_WRITES.md
+	## 3.4): its name (`append`, `remove`, ...) and its numbers split by a space.
+	edit! : Str, Str => {}
+
 	show_modal! : Str => {}
 
 	close_modal! : Str => {}

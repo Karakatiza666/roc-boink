@@ -4,7 +4,7 @@ app [Model, init!, ops, view] {
 	pf: platform "../platforms/shpadoinkle/main.roc",
 }
 
-import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, focus_keyed, on_click, on_click_at, on_click_await, on_click_list, on_click_remove, on_click_select, on_click_with, on_input_at, on_port, scope, show, switch, text, text_of]
+import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, focus_keyed, on_click, on_edit, on_click_at, on_click_await, on_click_list, on_click_remove, on_click_select, on_click_with, on_input_at, on_port, scope, show, switch, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
@@ -157,11 +157,24 @@ counter = |name| el("button", [attr("id", name), on_click(|n| n + 1)], [text_of(
 button : Str, Str, (Model -> Model) -> View(Model)
 button = |id, labels, f| el("button", [attr("id", id), on_click(f).writes(labels)], [text(id)])
 
-add : Model -> Model
-add = |m| { ..m, rows: m.rows.append(new_row(m.next)), next: m.next + 1 }
+# A root button whose handler changes the rows by an edit it reports (`on_edit`,
+# docs/SHPADOINKLE_WRITES.md 3.4): a host with read sets applies it to both lists of
+# the rows, with no keys call. `labels` name the rows with `=`.
+edit_button : Str, Str, (Model -> Html.Edit(Model, Row)) -> View(Model)
+edit_button = |id, labels, f| el("button", [attr("id", id), on_edit(rows_lens, "click", |_, m| f(m)).writes(labels)], [text(id)])
 
-add_front : Model -> Model
-add_front = |m| { ..m, rows: [new_row(m.next)].concat(m.rows), next: m.next + 1 }
+add : Model -> Html.Edit(Model, Row)
+add = |m| Append({ ..m, next: m.next + 1 }, [new_row(m.next)])
+
+add_front : Model -> Html.Edit(Model, Row)
+add_front = |m| Prepend({ ..m, next: m.next + 1 }, [new_row(m.next)])
+
+# The last row to the front.
+rotate : Model -> Html.Edit(Model, Row)
+rotate = |m| if m.rows.len() > 1 Move(m, m.rows.len() - 1, 0) else Keep(m)
+
+drop : Model -> Html.Edit(Model, Row)
+drop = |m| if m.rows.is_empty() Keep(m) else Remove(m, [0])
 
 # Select the next row with a quiet root write.
 sel_next : Str, List(Row) -> Str
@@ -179,12 +192,12 @@ view =
 		"div",
 		[],
 		[
-			button("add", "rows next", add),
-			button("front", "rows next", add_front),
+			edit_button("add", "=rows next", add),
+			edit_button("front", "=rows next", add_front),
 			button("rev", "rows", |m| { ..m, rows: m.rows.rev() }),
-			button("rotate", "rows", |m| { ..m, rows: m.rows.take_last(1).concat(m.rows.drop_last(1)) }),
-			button("drop", "rows", |m| { ..m, rows: m.rows.drop_first(1) }),
-			button("clear", "rows sel", |m| { ..m, rows: [], sel: "" }),
+			edit_button("rotate", "=rows", rotate),
+			edit_button("drop", "=rows", drop),
+			edit_button("clear", "=rows sel", |m| Clear({ ..m, sel: "" })),
 			button("toggle", "on", |m| { ..m, on: !m.on }),
 			button("mode", "mode", |m| { ..m, mode: if (m.mode == "a") "b" else "a" }),
 			el("button", [attr("id", "selnext"), on_click_with(|m, _| { ..m, sel: sel_next(m.sel, m.rows) }).writes("sel")], [text("selnext")]),

@@ -151,6 +151,13 @@ Ctx(s) := {
 	log! : Ctx(s), Str => {}
 	log! = |ctx, msg| say!(ctx, 2, msg, "")
 
+	## An edit report (docs/SHPADOINKLE_WRITES.md 3.4, W5): the running handler changed the
+	## list it names with `=` in its labels: `op` is `append`, `prepend`, `insert`, `remove`,
+	## `swap`, `move`, `update` or `clear`, `nums` its numbers split by a space. `Html.on_edit`
+	## reports for you. A host with read sets applies the reports; the others ignore them.
+	edit! : Ctx(s), Str, Str => {}
+	edit! = |ctx, op, nums| say!(ctx, 10, op, nums)
+
 	## Load `url` (a full page load).
 	navigate! : Ctx(s), Str => {}
 	navigate! = |ctx, url| say!(ctx, 3, url, "")

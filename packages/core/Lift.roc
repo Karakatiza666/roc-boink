@@ -113,7 +113,7 @@ Lift :: [].{
 	## takes its item out of the list while it runs, so the item's writes are in
 	## place. For a list that the lens computes (a filter), use `each_computed`.
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
-	each = |lens, key, item| each_of(lens, key, item, item_take(lens), item_put(lens), Bool.True)
+	each = |lens, key, item| stored(each_of(lens, key, item, item_take(lens), item_put(lens), Bool.True))
 
 	## `each` over a list that `lens` computes, such as the visible items of a
 	## filtered list. Every item write keeps the list's length and order, so any
@@ -134,7 +134,7 @@ Lift :: [].{
 	## An item that changes only from one to the other keeps its old text. Use
 	## `each` (ungated) for items where that matters.
 	each_eq : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
-	each_eq = |lens, key, item| gate_list(lens, Lift.each(lens, key, item))
+	each_eq = |lens, key, item| gate_list(lens, each_of(lens, key, item, item_take(lens), item_put(lens), Bool.True))
 
 	## `each_eq` over a list that `lens` computes (`each_computed`).
 	each_eq_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
@@ -181,7 +181,7 @@ Lift :: [].{
 			),
 			drop_self: Bool.True,
 		}
-		EachBy(0, |s, env, d| range_of(lens.read(s), env, d).map(key), |s, _, _| sel.read(s), lift(item, z))
+		stored(EachBy(0, |s, env, d| range_of(lens.read(s), env, d).map(key), |s, _, _| sel.read(s), lift(item, z)))
 	}
 
 	## The part of a component with shared state (`Lens.Shared`): `local` and `shared`.
@@ -204,7 +204,7 @@ Lift :: [].{
 	## any kind (also quiet and shape writes, and item writes), all items
 	## refresh. Other writes keep the rules of `each`.
 	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
-	each_with = |lens, key, sh, item| EachBy(1, |s, env, d| range_of(lens.read(s), env, d).map(key), |s, _, _| Str.inspect(sh.read(s)), lift(item, with_zoom(lens, sh)))
+	each_with = |lens, key, sh, item| stored(EachBy(1, |s, env, d| range_of(lens.read(s), env, d).map(key), |s, _, _| Str.inspect(sh.read(s)), lift(item, with_zoom(lens, sh))))
 
 	## `each_with` with an equality gate instead of the `Str.inspect`
 	## fingerprint: after any full write, an unchanged list and shared state
@@ -521,7 +521,7 @@ lens_zoom = |lens| {
 
 # The zoom of an `each` item, with the take and put of its effectful handlers.
 each_of : Lens(s, List(a)), (a -> Str), View(a), (s, List(U64), U64, (s, a => s) => s), (s, List(U64), U64, a -> s), Bool -> View(s)
-each_of = |lens, key, item, take!, put, stored| {
+each_of = |lens, key, item, take!, put, is_stored| {
 	z = {
 		get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
 		over: |s, env, d, f| lens.modify(s, |xs| update_at(xs, item_at(env, d), f)),
@@ -531,10 +531,16 @@ each_of = |lens, key, item, take!, put, stored| {
 		list: Ok(|s, env, d, f| lens.modify(s, |xs| f(item_at(env, d), xs))),
 		drop: Ok(|s, env, d, p| lens.modify(s, |xs| drop_if(xs, item_at(env, d), p))),
 		select: Err(Pass),
-		drop_self: stored,
+		drop_self: is_stored,
 	}
 	Each(|s, env, d| range_of(lens.read(s), env, d).map(key), lift(item, z))
 }
+
+# The stored mark (W5, docs/SHPADOINKLE_WRITES.md 3.3): a label scope whose labels are
+# `=` around an each over a stored list, shown index for index. The host applies the
+# edit reports of a handler that names the list (`=` in its labels) to it.
+stored : View(s) -> View(s)
+stored = |each_view| Keyed("\u(1)=", each_view)
 
 # The items of a keys call: all of them, or the range the host asks for, as a
 # start and a count after the env entries of the each (docs/SHPADOINKLE_WRITES.md

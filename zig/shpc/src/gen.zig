@@ -8,7 +8,7 @@ const scopem = @import("scope.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.11.1";
+pub const version = "0.12.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -210,7 +210,9 @@ const VNode = union(enum) {
     text: []const u8, // a Roc string literal: `View.text(<it>)`
     text_of: u32,
     show: struct { hole: u32, kid: *VNode },
-    each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode },
+    /// `stored`: it shows a root field index for index; the op list puts the stored mark
+    /// before it (op 7, `n` 1, `a` "=", W5), so the host applies edit reports to it.
+    each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode, stored: bool = false },
     switch_: struct { hole: u32, branches: []VNode },
     key: struct { hole: u32, kid: *VNode },
     /// `labels`: the paths it reads and writes at its place (W3), split by a space, for a
@@ -231,7 +233,40 @@ fn isBoolAttr(n: []const u8) bool {
     return false;
 }
 
-const shape_ops = [_][]const u8{ "append", "prepend", "concat", "keep_if", "drop_if", "drop_at", "drop_first", "drop_last", "sort_with", "sort_by" };
+const shape_ops = [_][]const u8{ "append", "prepend", "concat", "keep_if", "drop_if", "drop_at", "drop_first", "drop_last", "sort_with", "sort_by", "swap", "insert" };
+
+/// A statement `xs = xs.op(args)` (or `xs = []`) that edits a list, and the report it
+/// gives (docs/SHPADOINKLE_WRITES.md 3.4, W5). `swap`, `insert`, `update` and `set` give a
+/// `Try` in Roc: as statements shpc checks the bounds first, and an index out of range
+/// leaves the list as it was.
+const EditOp = enum {
+    append,
+    prepend,
+    concat,
+    drop_at,
+    swap,
+    insert,
+    update,
+    set,
+    clear,
+
+    fn arity(op: EditOp) usize {
+        return switch (op) {
+            .clear => 0,
+            .append, .prepend, .concat, .drop_at => 1,
+            .swap, .insert, .update, .set => 2,
+        };
+    }
+    /// The Roc function gives a `Try`: the statement is valid only as an edit.
+    fn isTry(op: EditOp) bool {
+        return switch (op) {
+            .swap, .insert, .update, .set => true,
+            else => false,
+        };
+    }
+};
+
+const EditForm = struct { op: EditOp, args: []const Code };
 
 fn inList(list: []const []const u8, s: []const u8) bool {
     for (list) |x| if (std.mem.eql(u8, x, s)) return true;
@@ -298,6 +333,13 @@ pub const Gen = struct {
     key_depth: u32 = 0,
     /// `shp_range`: a keys hole of a stored list reads a range (docs/SHPADOINKLE_WRITES.md 3.3).
     used_range: bool = false,
+    /// `shp_edited`: the list of a `swap`, `insert`, `update` or `set` statement (W5).
+    used_list: bool = false,
+    /// The root fields that a stored each at depth 0 shows (W5): edit reports name them.
+    stored_fields: std.ArrayList([]const u8) = .empty,
+    /// The lists the handler being rendered changes only by edits it reports (`=path`).
+    cur_edits: []const []const u8 = &.{},
+    e_counter: u32 = 0,
     used_flag: bool = false,
     used_join: bool = false,
     // The op list (5.10): spec lists, switch branch tables, components and plain views in it.
@@ -723,8 +765,17 @@ pub const Gen = struct {
             if (std.mem.startsWith(u8, t, "List(") and t[t.len - 1] == ')') info.item_type = t[5 .. t.len - 1];
         }
         if (src.root == .field and !inList(g.source_fields.items, src.root.field)) try g.source_fields.append(g.a, src.root.field);
+        if (g.isStoredEach(info) and !inList(g.stored_fields.items, src.root.field)) try g.stored_fields.append(g.a, src.root.field);
         try g.eaches.append(g.a, info);
         return id;
+    }
+
+    /// An each that shows a root field index for index, outside any other each and any
+    /// component (W5): it may get the stored mark, and edits of the field report to it.
+    /// Not an inner each: its keys read the lists around it, so an edit of the outer list
+    /// would reach every inner list (the host matches a report by the keys' read set).
+    fn isStoredEach(g: *Gen, info: EachInfo) bool {
+        return !g.component and info.depth == 0 and info.keep == null and info.src.root == .field and info.src.path.len == 0;
     }
 
     /// Push the names an item sees: the item, its index, `selected`.
@@ -1082,7 +1133,7 @@ pub const Gen = struct {
         try g.checkHandlerValue(at);
         // The event the host gives the handler: the port name, the window event, else the kind.
         const event = if (std.mem.eql(u8, kind, "port") or std.mem.eql(u8, kind, "window")) arg.? else kind;
-        const h = try g.handler(at, event);
+        const h = try g.handler(at, event, true);
         if (std.mem.eql(u8, kind, "task")) {
             if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<shp:task>` starts the task: `on={{ctx.run!(...)}}`.", .{});
             const name = arg orelse "";
@@ -1674,6 +1725,7 @@ pub const Gen = struct {
                 const t = w.target;
                 const direct = g.resolve(t.root) orelse return g.fail(t.pos, "WRITE", "`{s}` is not a model field or an item: a handler writes those.", .{t.root});
                 const p = try g.place(t.root, t.path) orelse return g.fail(t.pos, "WRITE", "`{s}` is not a model field or an item: a handler writes those.", .{t.root});
+                if (try g.editForm(w)) |ef| if (try g.renderEdit(w, ef, p, mv)) |eb| return eb;
                 const is_alias = direct == .alias;
                 const exclude: ?[]const u8 = if (is_alias) null else t.root;
                 const rhs_uses = !is_alias and try g.usesName(w.rhs, t.root);
@@ -1800,15 +1852,30 @@ pub const Gen = struct {
         return .{ .mode = 4, .word = "shape" };
     }
 
-    fn handler(g: *Gen, at: *const parse.Attr, event: []const u8) E!HRef {
+    /// `sub`: the handler of a subscription (its op has no labels; no edit reports).
+    fn handler(g: *Gen, at: *const parse.Attr, event: []const u8, sub: bool) E!HRef {
         const before = g.scope.items.len;
         try g.scope.append(g.a, .{ .name = "event", .kind = .event });
         try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
         const stmts = try g.handlerStmts(at);
-        const with = try g.needsCtx(stmts);
+        const deps = try g.writeSet(stmts);
+        // The lists it changes only by edits it reports (W5): their labels get `=`, and
+        // the labels follow the event in the op's `a` (the host then ignores `b`).
+        var edits: []const []const u8 = &.{};
+        var labels: []const u8 = "";
+        if (!sub and at.mode != .quiet) {
+            edits = try g.editLists(stmts);
+            if (edits.len > 0) labels = try g.labelsOf(deps);
+            if (labels.len == 0) edits = &.{};
+        }
+        g.cur_edits = edits;
+        defer g.cur_edits = &.{};
+        const with = edits.len > 0 or try g.needsCtx(stmts);
+        if (edits.len > 0) g.uses_ctx = true;
         g.table = if (with) .acts_with else .acts;
         g.c_counter = 0;
+        g.e_counter = 0;
         const blk = try g.renderStmts(stmts, "m");
         var mode: u8 = undefined;
         var what: []const u8 = undefined;
@@ -1828,17 +1895,182 @@ pub const Gen = struct {
                 what = try g.print("{s}|{s}", .{ directive, @tagName(at.mode) });
             },
         }
-        const deps = try g.writeSet(stmts);
         const drop_self = at.mode == .none and g.onlyDropsSelf(stmts);
         if (drop_self) what = try g.print("{s}, drop self", .{what});
+        // The event with its labels: `click =rows next_id seed`.
+        var ev = event;
+        if (edits.len > 0) {
+            var o: std.ArrayList(u8) = .empty;
+            try o.appendSlice(g.a, event);
+            var it = std.mem.splitScalar(u8, labels, ' ');
+            while (it.next()) |l| {
+                try o.append(g.a, ' ');
+                if (inList(edits, l)) try o.append(g.a, '=');
+                try o.appendSlice(g.a, l);
+            }
+            ev = o.items;
+            what = try g.print("{s}, edits {s}", .{ what, try std.mem.join(g.a, " ", edits) });
+        }
         try g.ex_handlers.append(g.a, .{ .pos = at.value.expr.span.start, .what = what, .deps = deps });
         if (with) {
             try g.addImport("import core.Ctx");
             const idx = try g.addArm(&g.acts_with, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-            return .{ .event = event, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self };
+            return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self };
         }
         const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-        return .{ .event = event, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self };
+        return .{ .event = ev, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self };
+    }
+
+    /// `xs = xs.op(args)` with `xs` a model field and `op` an edit, or `xs = []`; null for
+    /// any other write. The arguments may not read `xs` (the list is written in place).
+    fn editForm(g: *Gen, w: @FieldType(Stmt, "write")) E!?EditForm {
+        const t = w.target;
+        if (t.path.len != 0) return null;
+        const r = g.resolve(t.root) orelse return null;
+        if (r != .field) return null;
+        const toks = w.rhs.toks;
+        const buf = w.rhs.buf;
+        if (toks.len == 2 and toks[0].kind == .lbrack and toks[1].kind == .rbrack) return .{ .op = .clear, .args = &.{} };
+        if (toks.len < 5 or !isWord(buf, toks[0], t.root) or toks[1].kind != .dot or toks[2].kind != .lower or toks[2].effect or toks[3].kind != .lparen) return null;
+        if (lex.matching(toks, 3) != toks.len - 1) return null;
+        const op = std.meta.stringToEnum(EditOp, buf[toks[2].start..toks[2].end]) orelse return null;
+        if (op == .clear) return null;
+        var args: std.ArrayList(Code) = .empty;
+        var i: usize = 4;
+        const end = toks.len - 1;
+        while (i < end) {
+            const comma = lex.findTop(toks[0..end], i, .comma) orelse end;
+            if (comma == i) return null;
+            try args.append(g.a, codeOf(buf, toks[i..comma], w.rhs.mapped));
+            i = comma + 1;
+        }
+        if (args.items.len != op.arity()) return null;
+        for (args.items) |c| if (try g.usesName(c, t.root)) {
+            if (op.isTry()) return g.fail(t.pos, "STATEMENT", "`{s} = {s}.{s}(...)`: its arguments may not read `{s}`, which the statement writes in place.", .{ t.root, t.root, @tagName(op), t.root });
+            return null;
+        };
+        return .{ .op = op, .args = args.items };
+    }
+
+    /// The lists a root handler changes only by edits it reports (W5): fields that a stored
+    /// each shows, written by at least one edit statement and by no other statement (also
+    /// under `if`). None in an item, a component, or a handler that writes `model`.
+    fn editLists(g: *Gen, stmts: []const Stmt) E![]const []const u8 {
+        if (g.component or g.each_stack.items.len > 0) return &.{};
+        var good: std.ArrayList([]const u8) = .empty;
+        var bad: std.ArrayList([]const u8) = .empty;
+        if (!try g.editWalk(stmts, &good, &bad)) return &.{};
+        var out: std.ArrayList([]const u8) = .empty;
+        for (good.items) |f| if (!inList(bad.items, f) and inList(g.stored_fields.items, f) and !inList(out.items, f)) try out.append(g.a, f);
+        return out.items;
+    }
+
+    /// False: a statement writes `model` (all).
+    fn editWalk(g: *Gen, stmts: []const Stmt, good: *std.ArrayList([]const u8), bad: *std.ArrayList([]const u8)) E!bool {
+        for (stmts) |st| switch (st) {
+            .write => |w| {
+                const p = try g.place(w.target.root, w.target.path) orelse continue;
+                if (p.root != .field) continue;
+                if (try g.editForm(w) != null) try good.append(g.a, p.root.field) else try bad.append(g.a, p.root.field);
+            },
+            .model => return false,
+            .if_ => |x| {
+                if (!try g.editWalk(x.then, good, bad)) return false;
+                if (x.else_) |el| if (!try g.editWalk(el, good, bad)) return false;
+            },
+            else => {},
+        };
+        return true;
+    }
+
+    /// An edit statement (W5). With a report (its list is in `cur_edits`): the report,
+    /// `Ctx.edit!(shp_ctx, op, nums)`, and the write, only when the edit changes the list.
+    /// Without one: a `swap`, `insert`, `update` or `set` (a `Try` in Roc) with its bounds
+    /// checked; null for the others, which are written as any write.
+    fn renderEdit(g: *Gen, w: @FieldType(Stmt, "write"), ef: EditForm, p: Place, mv: []const u8) E!?Block {
+        const x = w.target.root;
+        const report = inList(g.cur_edits, x);
+        if (!report and !ef.op.isTry()) return null;
+        var blk: Block = .{};
+        try blk.lines.appendSlice(g.a, try g.prelude(try g.bindings(ef.args, x), mv));
+        g.e_counter += 1;
+        const n = g.e_counter;
+        const old = try g.readPlace(p, mv);
+        // The index argument (and `swap`'s second), bound once: the guard, the report and the write read it.
+        const iv = try g.print("shp_i{d}", .{n});
+        const jv = try g.print("shp_j{d}", .{n});
+        switch (ef.op) {
+            .drop_at, .swap, .insert, .update, .set => try blk.lines.append(g.a, try g.bindLine(iv, ef.args[0])),
+            else => {},
+        }
+        if (ef.op == .swap) try blk.lines.append(g.a, try g.bindLine(jv, ef.args[1]));
+        var rep: Buf = .{};
+        var write: Buf = .{};
+        var cond: []const u8 = "";
+        switch (ef.op) {
+            .append, .prepend, .clear => {
+                try rep.f(g.a, "Ctx.edit!(shp_ctx, \"{s}\", \"{s}\")", .{ if (ef.op == .clear) "clear" else @tagName(ef.op), if (ef.op == .clear) "" else "1" });
+                write = try g.writePlace(mv, p, try g.codeBuf(w.rhs), ef.op != .clear);
+            },
+            .concat => {
+                const ev = try g.print("shp_e{d}", .{n});
+                try blk.lines.append(g.a, try g.bindLine(ev, ef.args[0]));
+                try rep.f(g.a, "Ctx.edit!(shp_ctx, \"append\", {s}.len().to_str())", .{ev});
+                write = try g.writePlace(mv, p, try Buf.of(g.a, try g.print("{s}.concat({s})", .{ x, ev })), true);
+            },
+            .drop_at => {
+                cond = try g.print("{s} < {s}.len()", .{ iv, old });
+                try rep.f(g.a, "Ctx.edit!(shp_ctx, \"remove\", {s}.to_str())", .{iv});
+                write = try g.writePlace(mv, p, try Buf.of(g.a, try g.print("{s}.drop_at({s})", .{ x, iv })), true);
+            },
+            .swap => {
+                const nv = try g.print("shp_n{d}", .{n});
+                try blk.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = {s}.len()", .{ nv, old })));
+                cond = try g.print("{s} < {s} and {s} < {s}", .{ iv, nv, jv, nv });
+                try rep.f(g.a, "Ctx.edit!(shp_ctx, \"swap\", \"${{{s}.to_str()}} ${{{s}.to_str()}}\")", .{ iv, jv });
+                write = try g.writePlace(mv, p, try Buf.of(g.a, try g.print("shp_edited({s}.swap({s}, {s}))", .{ x, iv, jv })), true);
+                g.used_list = true;
+            },
+            .insert, .update, .set => {
+                cond = try g.print("{s} {s} {s}.len()", .{ iv, if (ef.op == .insert) "<=" else "<", old });
+                if (ef.op == .insert)
+                    try rep.f(g.a, "Ctx.edit!(shp_ctx, \"insert\", \"${{{s}.to_str()}} 1\")", .{iv})
+                else
+                    try rep.f(g.a, "Ctx.edit!(shp_ctx, \"update\", {s}.to_str())", .{iv});
+                var rhs: Buf = .{};
+                try rhs.f(g.a, "shp_edited({s}.{s}({s}, ", .{ x, @tagName(ef.op), iv });
+                try rhs.copy(g.a, ef.args[1].buf, ef.args[1].start, ef.args[1].end, ef.args[1].mapped);
+                try rhs.s(g.a, "))");
+                write = try g.writePlace(mv, p, rhs, true);
+                g.used_list = true;
+            },
+        }
+        if (cond.len == 0) {
+            if (report) try blk.lines.append(g.a, rep);
+            blk.result = write;
+            return blk;
+        }
+        if (!report and !write.multiLine()) {
+            try blk.result.f(g.a, "if ({s}) ", .{cond});
+            try blk.result.buf(g.a, write);
+            try blk.result.f(g.a, " else {s}", .{mv});
+            return blk;
+        }
+        try blk.result.f(g.a, "if {s} {{\n", .{cond});
+        if (report) try g.indented(&blk.result, rep);
+        try g.indented(&blk.result, write);
+        try blk.result.s(g.a, "} else {\n");
+        try g.indented(&blk.result, try Buf.of(g.a, mv));
+        try blk.result.s(g.a, "}");
+        return blk;
+    }
+
+    /// `name = <code>`, the code copied with its map.
+    fn bindLine(g: *Gen, name: []const u8, c: Code) !Buf {
+        var l: Buf = .{};
+        try l.f(g.a, "{s} = ", .{name});
+        try l.copy(g.a, c.buf, c.start, c.end, c.mapped);
+        return l;
     }
 
     /// Drop self (docs/SHPADOINKLE_WRITES.md 3.3): every statement, also under an `if`, is
@@ -1899,7 +2131,7 @@ pub const Gen = struct {
                 .on => {
                     if (at.base.len == 0) return g.fail(at.name.start, "HANDLER", "`on={{...}}` is the handler of a subscription (`<shp:port>`, ...): on an element, name the event (`onclick`).", .{});
                     try g.checkHandlerValue(at);
-                    try out.append(g.a, .{ .on = try g.handler(at, at.base) });
+                    try out.append(g.a, .{ .on = try g.handler(at, at.base, false) });
                 },
                 .bind => {
                     try g.checkHandlerValue(at);
@@ -1908,11 +2140,11 @@ pub const Gen = struct {
                     if (std.mem.eql(u8, at.base, "value")) {
                         const h = try g.simpleHole(e.span.start, what, "shp_str", e);
                         try out.append(g.a, .{ .hole = .{ .kind = 12, .name = "value", .idx = h } });
-                        try out.append(g.a, .{ .on = try g.handler(at, "input") });
+                        try out.append(g.a, .{ .on = try g.handler(at, "input", false) });
                     } else {
                         const h = try g.simpleHole(e.span.start, what, "shp_flag", e);
                         try out.append(g.a, .{ .hole = .{ .kind = 13, .name = "checked", .idx = h } });
-                        try out.append(g.a, .{ .on = try g.handler(at, "change") });
+                        try out.append(g.a, .{ .on = try g.handler(at, "change", false) });
                     }
                 },
                 .style => {
@@ -2222,13 +2454,16 @@ pub const Gen = struct {
         const tag_text = g.src[ea.open..ea.tag_end];
         g.next_deps = if (g.component) ALL_FIELDS else (try g.boundBits(kb)) | (try g.placeBits(info.src)) | (try g.enclosingBits());
         const keys = try g.addArm(&g.keys, false, ea.open, tag_text, klines, kr);
+        // The stored mark (W5): a root field shown index for index, whose keys read only it,
+        // so an edit report of another list cannot match this each.
+        const stored = g.isStoredEach(info.*) and g.keys.items[keys].deps == try g.placeBits(info.src);
         // Item.
         const before = try g.pushItemScope(id);
         const body = try g.lower(ea.body, pre);
         g.popItemScope(before);
         const kid = try g.a.create(VNode);
         kid.* = try g.single(body, ea.open, "an `{#each}` item");
-        try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = kid } });
+        try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = kid, .stored = stored } });
         if (ea.else_) |el| {
             g.table = .texts;
             var r: Buf = .{};
@@ -2485,7 +2720,7 @@ pub const Gen = struct {
         try o.ln(a, 0, "}");
 
         // Helpers.
-        if (g.used_str or g.used_flag or g.used_join or g.used_range) {
+        if (g.used_str or g.used_flag or g.used_join or g.used_range or g.used_list) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- helpers (later: core.Gen) ----");
             var first = true;
@@ -2515,6 +2750,18 @@ pub const Gen = struct {
                 try o.ln(a, 1, "match (env.get(shp_at), env.get(shp_at + 1)) {");
                 try o.ln(a, 2, "(Ok(shp_start), Ok(shp_len)) => shp_xs.sublist({ start: shp_start, len: shp_len })");
                 try o.ln(a, 2, "_ => shp_xs");
+                try o.ln(a, 1, "}");
+                first = false;
+            }
+            if (g.used_list) {
+                if (!first) try o.ln(a, 0, "");
+                try o.ln(a, 0, "# The list of an edit whose bounds were checked first (`swap`, `insert`, `update`,");
+                try o.ln(a, 0, "# `set`): no `?? xs`, which would keep the old list alive and make the edit copy it.");
+                try o.ln(a, 0, "shp_edited : Try(List(a), [OutOfBounds]) -> List(a)");
+                try o.ln(a, 0, "shp_edited = |shp_r|");
+                try o.ln(a, 1, "match shp_r {");
+                try o.ln(a, 2, "Ok(shp_l) => shp_l");
+                try o.ln(a, 2, "Err(_) => []");
                 try o.ln(a, 1, "}");
             }
         }
@@ -2835,6 +3082,8 @@ pub const Gen = struct {
             },
             .each => |ea| {
                 const kd = g.keys.items[ea.keys].deps;
+                // The stored mark: a label scope whose labels are `=` (W5).
+                if (ea.stored) try out.append(g.a, try g.spec(7, 1, "\"=\"", e, 0, 0));
                 if (ea.by) |by| {
                     try out.append(g.a, try g.spec(9, by.kind, e, try g.setsLit(&.{ kd, g.texts.items[by.hole].deps }), ea.keys, by.hole));
                 } else try out.append(g.a, try g.spec(4, 0, e, try g.setsLit(&.{kd}), ea.keys, 0));

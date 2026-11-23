@@ -44,6 +44,11 @@ export TODOMVC_ADD_CALLS=15
 # The remove link is a drop self (W4): with sets only its one-key read runs; the selected
 # key hole reads `selected`, which the drop does not write.
 [ "$flavor" = ops ] && export JSBENCH_REMOVE_CALLS=1
+# Append and swap are edit statements (docs/SHPC_DESIGN.md 4.5, W5): with sets the host
+# applies their reports. The swap moves two rows with no call (the selected key hole reads
+# `selected`, which the swap does not write); the append reads the keys of the 1,000 new
+# rows only (one range call) and calls their 3,000 holes.
+[ "$flavor" = ops ] && export JSBENCH_SWAP_CALLS=0 JSBENCH_APPEND_KEYS=1000 JSBENCH_APPEND_CALLS=3001
 # With the read sets: a write of `note` skips the fingerprint of the rows (8.1, E7).
 [ "$flavor" = ops ] && export OUTER_NOTE_CALLS=2
 # A write of `marks`, which the rows read: the list's set names it, so the rows refresh

@@ -80,6 +80,74 @@ Html :: [].{
 	on_with : Str, (Str, s, Ctx(s) => s) -> Attr(s)
 	on_with = |event, h!| On(event, 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx)))
 
+	## The edit of a list, as data (docs/SHPADOINKLE_WRITES.md 3.4), with the model `s` whose
+	## other fields the handler wrote: `on_edit` applies the edit through its lens and
+	## reports it, so a host with read sets mounts, frees, moves or refreshes only the items
+	## it names, with no keys call for the list. Indexes are those of the list before the
+	## edit; an edit with one out of range changes nothing (`Insert` past the end appends).
+	## The model is in each tag, not beside the edit in a tuple or a record: the model of a
+	## tuple or record that a handler argument returned kept a second reference to the
+	## list, so the edit copied it (W5, measured on jsbench's swap).
+	Edit(s, a) : [
+		Keep(s),
+		Append(s, List(a)),
+		Prepend(s, List(a)),
+		Insert(s, U64, List(a)),
+		Remove(s, List(U64)),
+		Swap(s, U64, U64),
+		Move(s, U64, U64),
+		Update(s, List(U64), (a -> a)),
+		Clear(s),
+	]
+
+	## A handler that changes the list behind `lens` by an `Edit`. `f` gets the event
+	## data and the model and gives the edit with the model, its other fields written
+	## (the list as it was: the edit is the only write of the list). Name the list with
+	## `=` in its labels, and the other places it writes: `.writes("=rows next_id")`.
+	## Without a `=` label, or on a host without sets, the list refreshes as for any write.
+	on_edit : Lens(s, List(a)), Str, (Str, s -> Html.Edit(s, a)) -> Attr(s)
+	on_edit = |lens, event, f| On(event, 0, With(|s, _, _, ev, ctx| {
+		nums = |xs| Str.join_with(xs.map(|x| x.to_str()), " ")
+		match f(ev, s) {
+			Keep(s1) => s1
+			Append(s1, xs) => {
+				ctx.edit!("append", xs.len().to_str())
+				lens.modify(s1, |l| l.concat(xs))
+			}
+			Prepend(s1, xs) => {
+				ctx.edit!("prepend", xs.len().to_str())
+				lens.modify(s1, |l| xs.concat(l))
+			}
+			Insert(s1, at, xs) => {
+				ctx.edit!("insert", "${at.to_str()} ${xs.len().to_str()}")
+				lens.modify(s1, |l| l.sublist({ start: 0, len: at }).concat(xs).concat(l.drop_first(at)))
+			}
+			Remove(s1, ix) => {
+				ctx.edit!("remove", nums(ix))
+				lens.modify(s1, |l| remove_at(l, ix))
+			}
+			Swap(s1, x, y) => {
+				ctx.edit!("swap", "${x.to_str()} ${y.to_str()}")
+				lens.modify(s1, |l| if x < l.len() and y < l.len() unique(l.swap(x, y)) else l)
+			}
+			Move(s1, from, to) => {
+				ctx.edit!("move", "${from.to_str()} ${to.to_str()}")
+				lens.modify(s1, |l| match l.get(from) {
+					Ok(x) if to < l.len() => unique(l.drop_at(from).insert(to, x))
+					_ => l
+				})
+			}
+			Update(s1, ix, g) => {
+				ctx.edit!("update", nums(ix))
+				lens.modify(s1, |l| ix.fold(l, |acc, x| if x < acc.len() unique(acc.update(x, g)) else acc))
+			}
+			Clear(s1) => {
+				ctx.edit!("clear", "")
+				lens.modify(s1, |_| [])
+			}
+		}
+	}))
+
 	on_click_with : (s, Ctx(s) => s) -> Attr(s)
 	on_click_with = |h!| On("click", 0, With(|s, _, _, _, ctx| h!(s, ctx)))
 
@@ -665,3 +733,34 @@ expect {
 	h1 = TestHost.fire_on(h0, "#b", 0, "click", "")
 	h1.html() == "<div><button id=\"b\">2</button><p>dark</p></div>" and h1.lawful()
 }
+
+# `Html.Edit`'s `Remove`: the items at `ix` (indexes of the list before), each one time,
+# as the host frees them; none when one is out of range, as the host then refreshes. A
+# mask and one pass, not a sort of `ix`: `sort_with` made an app 62 KB larger.
+remove_at : List(a), List(U64) -> List(a)
+remove_at = |l, ix| {
+	n = l.len()
+	if ix.any(|x| x >= n) {
+		l
+	} else {
+		gone = ix.fold(List.repeat(Bool.False, n), |m, x| unique(m.set(x, Bool.True)))
+		var $out = []
+		var $k = 0
+		for x in l {
+			if !(gone.get($k) ?? Bool.False) {
+				$out = $out.append(x)
+			}
+			$k = $k + 1
+		}
+		$out
+	}
+}
+
+# The list of an edit whose bounds were checked first (`Html.on_edit`): no `?? l`, which
+# would keep the old list alive and make the edit copy it.
+unique : Try(List(a), [OutOfBounds]) -> List(a)
+unique = |r|
+	match r {
+		Ok(l) => l
+		Err(_) => []
+	}

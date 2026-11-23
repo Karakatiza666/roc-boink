@@ -261,7 +261,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// template's write set covers the handler's own statements only.
         /// `drop_self`: every act of the event is a drop-self `remove_if` (`n` 1 on its op):
         /// it removes its own item from a stored list, or nothing (docs/SHPADOINKLE_WRITES.md 3.3).
-        pub const Handler = struct { ref: u32, event: *const S, name: []const u8, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {}, reply: Deps = if (use_sets) ALL else {}, drop_self: bool = false };
+        /// `edits`: the lists it changes only by edit reports (`=path` among its labels, W5;
+        /// they are in `deps` too: every other reader of the list refreshes).
+        pub const Handler = struct { ref: u32, event: *const S, name: []const u8, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {}, reply: Deps = if (use_sets) ALL else {}, drop_self: bool = false, edits: Deps = if (use_sets) 0 else {} };
         /// A dynamic child at an anchor (a comment, or an anchor node). `child` is the template index
         /// of the item, part or keyed scope. `text` is the flag of a show, the key
         /// of a switch, or the selected key of an each with a selection. Fields a
@@ -270,11 +272,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// `deps`: the fields `text` reads, `keys_deps` the fields `keys` reads (ALL: unknown).
         /// `once`: a switch whose branch does not read the key (`Key`, op 6 with `n` 1): one
         /// template for every key, remounted when the key changes.
+        /// `stored`: the each shows a stored list index for index (a stored mark before its
+        /// op, W5): an edit report of a handler that names its list applies to it.
         /// `labelled`: `deps` name what the items watch: the each is directly under a pair
         /// scope (`rows|shared`, its second side), or its op's `b` states the set (shpc: the
         /// outer fields the items read). An `each_with` (op 9, `n` 1) then needs no
         /// fingerprint call on a host with sets: a write that overlaps them changed it (W4).
-        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps, labelled: bool = false };
+        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps, labelled: bool = false, stored: bool = false };
         /// A subscription. Tree: `ref` is its zero-size node.
         /// `mode` and `deps`: those of its handler, from the op's `n` (bits 0 to 2 the mode;
         /// bit 3 set: the write set in bits 4 and up), as for a handler (E2).
@@ -392,6 +396,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// from the second; a select handler writes the second, an `on_list` the first.
         pair: [2][]const u8 = .{ "", "" },
         pair_at: usize = std.math.maxInt(usize),
+        /// The each op after a stored mark (a label scope whose labels are `=`, as L3
+        /// `each` puts around its op): it shows the stored list index for index (W5).
+        stored_at: usize = std.math.maxInt(usize),
 
         const Self = @This();
 
@@ -500,8 +507,32 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         fn labelsSet(c: *Self, labels: []const u8) u64 {
             var m: u64 = 0;
             var k: usize = 0;
-            while (tokenOf(labels, k).len > 0) : (k += 1) m |= c.setOf(tokenOf(labels, k), ALL, false);
+            while (tokenOf(labels, k).len > 0) : (k += 1) {
+                const t = tokenOf(labels, k);
+                m |= c.setOf(if (t[0] == '=') t[1..] else t, ALL, false);
+            }
             return m;
+        }
+
+        /// The write set of the `=path` labels: the lists a handler changes only by its
+        /// edit reports (W5). `=` alone is the scope's labels.
+        fn editsSet(c: *Self, labels: []const u8) u64 {
+            var m: u64 = 0;
+            var k: usize = 0;
+            while (tokenOf(labels, k).len > 0) : (k += 1) {
+                const t = tokenOf(labels, k);
+                if (t[0] == '=') m |= c.setOf(t[1..], ALL, false);
+            }
+            return m;
+        }
+
+        /// Op `k` is a stored mark: a label scope whose labels are `=` (W5).
+        fn isStoredMark(c: *Self, k: usize) bool {
+            const o = &c.ops[k];
+            if (o.code != KEYED) return false;
+            const a = c.str(k, "a");
+            if (o.n == 0) return a.len == 2 and a[0] == LABEL_MARK and a[1] == '=';
+            return o.n == LABEL_SCOPE and std.mem.eql(u8, a, "=");
         }
 
         /// The set of paths `labels`, split by a space (a side of a pair: full paths).
@@ -738,6 +769,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             // labels, a pair with `|`), or a kind it does not know (its sets are all).
             const ka = if (o.code == KEYED) c.str(i, "a") else "";
             const marked = o.code == KEYED and o.n == 0 and ka.len > 0 and ka[0] == LABEL_MARK;
+            // A stored mark: no scope of its own. The each after it is stored (W5); it keeps
+            // the pair scope this mark sits under.
+            if (c.isStoredMark(i)) {
+                c.stored_at = p.*;
+                if (c.pair_at == i) c.pair_at = p.*;
+                return c.node(b, w, p);
+            }
             if (o.code == KEYED and (o.n != 0 or marked)) {
                 // Without sets a label scope is only its child: nothing to keep.
                 if (!use_sets and (o.n == LABEL_SCOPE or marked or o.n == LABEL_TABLE)) return c.node(b, w, p);
@@ -824,6 +862,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         const diff = c.gates[o.n - GATE_N];
                         // A gate and the each after it are one gated each slot; a gate before
                         // any other node is a gated part with its own child template.
+                        // A stored mark between the gate and its each (`Lift.each_eq`).
+                        if (p.* + 1 < c.ops.len and c.isStoredMark(p.*) and c.ops[p.* + 1].code == EACH) p.* += 1;
                         if (p.* < c.ops.len and c.ops[p.*].code == EACH) {
                             const e = &c.ops[p.*];
                             p.* += 1;
@@ -847,6 +887,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     const pair = c.pair;
                     const labelled = use_sets and ((i == c.pair_at and pair[1].len > 0) or tokenOf(c.str(i, "b"), 1).len > 0);
                     if (use_sets and i != c.pair_at and o.code != SWITCH and o.code != SHOW) c.pair = .{ "", "" };
+                    // Read before the items: the stored mark of an inner each sets it again.
+                    const stored = (o.code == EACH or o.code == EACH_SEL) and c.stored_at == i;
                     const child = if (o.code == SWITCH) 0 else try c.template(p);
                     if (use_sets) c.pair = pair;
                     // The sets: an each has its keys first, then its watched hole; a show or switch its hole.
@@ -866,6 +908,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .deps = deps,
                         .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else all_deps,
                         .labelled = if (use_sets) labelled and deps != ALL else false,
+                        .stored = stored,
                     });
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
@@ -973,6 +1016,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             ON + 1 => 0,
                             else => 2,
                         };
+                        if (use_sets and ja.len > event.len) h.edits |= c.editsSet(ja[event.len + 1 ..]);
                         if (use_sets) h.deps |= if (ja.len > event.len) c.labelsSet(ja[event.len + 1 ..]) else if (side < 2 and c.pair[side].len > 0) c.sideSets(c.str(j, "b"), side, NONE_AT, false) else c.sets(c.str(j, "b"), 0, false);
                         const m = modeOf(c.ops[j].code);
                         drop_self = drop_self and c.ops[j].n & 1 != 0;

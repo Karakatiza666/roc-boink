@@ -1,0 +1,51 @@
+<script lang="roc">
+import core.Ctx
+
+# Handler statements that edit a list (docs/SHPC_DESIGN.md 4.5, W5): each one reports its
+# edit (`Ctx.edit!`), and the handler names the list with `=` in its labels.
+Row : { id : U64, label : Str }
+
+Model : { rows : List(Row), done : List(Str), tags : List(Str), next : U64, last : Str }
+
+row : U64 -> Row
+row = |id| { id, label: "row ${id.to_str()}" }
+
+more : U64 -> List(Row)
+more = |start| [row(start), row(start + 1)]
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [], done: [], tags: [], next: 1, last: "" }
+</script>
+
+<main>
+	<button id="add" onclick={rows = rows.append(row(next)); next = next + 1}>add</button>
+	<button id="front" onclick={rows = rows.prepend(row(next)); next = next + 1}>front</button>
+	<button id="two" onclick={rows = rows.concat(more(next)); next = next + 2}>two</button>
+	<button id="drop" onclick={rows = rows.drop_at(0)}>drop</button>
+	<button id="swap" onclick={rows = rows.swap(0, 2)}>swap</button>
+	<button id="ins" onclick={rows = rows.insert(1, row(next)); next = next + 1}>insert</button>
+	<button id="upd" onclick={rows = rows.update(0, |r| { ..r, label: "${r.label} !" })}>update</button>
+	<button id="set" onclick={rows = rows.set(1, row(next))}>set</button>
+	<button id="clear" onclick={rows = []; last = "cleared"}>clear</button>
+	<button id="maybe" onclick={if next > 5 { rows = rows.append(row(next)) } else { last = "few" }}>maybe</button>
+	<button id="mixed" onclick={rows = rows.append(row(next)); rows = rows.drop_if(|r| r.id == 1)}>mixed</button>
+	<button id="whole" onclick={model = { ..model, last: "whole" }; rows = rows.append(row(next))}>whole</button>
+	<button id="tag" onclick={tags = tags.swap(0, 1)}>tag</button>
+	<input value={last} onkeydown|quiet={if event == "Enter" { rows = rows.append(row(next)) }} />
+	<p>{tags.len()} tags</p>
+	<ul>
+		{#each rows as r (r.id)}
+			<li>
+				{r.label}
+				<button onclick={rows = rows.append(row(r.id + 100))}>copy</button>
+			</li>
+		{/each}
+	</ul>
+	<ol>
+		{#each done.keep_if(|x| x != "") as item (item)}
+			<li>{item}</li>
+		{/each}
+	</ol>
+</main>

@@ -245,12 +245,13 @@ expect {
 			View.switch(|m| if (m.on) "a" else "b", |key| View.text(key)),
 		],
 	)
-	codes(view).map(|(c, _, _, _)| c) == [1, 4, 3, 5, 2, 7, 2, 6]
+	codes(view).map(|(c, _, _, _)| c) == [1, 7, 4, 3, 5, 2, 7, 2, 6]
 }
 
 # Handlers and subscriptions. A `RemoveIf` outside an `each` gives no op (op 15 with
 # `lower_checked`, which the desktop host reports); inside, a handler with `n` 1 (drop self:
-# `each` is a stored list, docs/SHPADOINKLE_WRITES.md 3.3). `OnList` gives code 21.
+# `each` is a stored list, docs/SHPADOINKLE_WRITES.md 3.3). `OnList` gives code 21. The
+# each has its stored mark before it: op 7, the label mark and `=` (W5).
 expect {
 	lens = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
 	remove = RemoveIf("click", |_, _, _, _| Bool.True)
@@ -262,8 +263,8 @@ expect {
 		[every, Lift.each(lens, |x| x, item)],
 	)
 	checked = Template.ops_of(Template.lower_checked(view, |_| Ctx.none({}))).map(|o| (o.code, o.n, o.a, o.b))
-	codes(view) == [(1, 2, "p", ""), (20, 0, "keydown", ""), (8, 0, "every", "10"), (4, 0, "", ""), (1, 0, "b", ""), (20, 1, "click", ""), (21, 0, "input", "")]
-		and checked == [(1, 2, "p", ""), (15, 0, "click", "remove_if"), (20, 0, "keydown", ""), (8, 0, "every", "10"), (4, 0, "", ""), (1, 0, "b", ""), (20, 1, "click", ""), (21, 0, "input", "")]
+	codes(view) == [(1, 2, "p", ""), (20, 0, "keydown", ""), (8, 0, "every", "10"), (7, 0, "\u(1)=", ""), (4, 0, "", ""), (1, 0, "b", ""), (20, 1, "click", ""), (21, 0, "input", "")]
+		and checked == [(1, 2, "p", ""), (15, 0, "click", "remove_if"), (20, 0, "keydown", ""), (8, 0, "every", "10"), (7, 0, "\u(1)=", ""), (4, 0, "", ""), (1, 0, "b", ""), (20, 1, "click", ""), (21, 0, "input", "")]
 }
 
 # A subscription's op has its handler's mode in `n` (E2), as a handler's code has it.
@@ -303,7 +304,7 @@ expect {
 	row : View(Lift.Sel(Str))
 	row = View.el("b", [Select("click")], [])
 	view = View.el("p", [On("input", 2, Pure(|m, _, _, v| sel.modify(m, |_| v)))], [Lift.each_sel(rows, |r| r, sel, row)])
-	codes(view) == [(1, 1, "p", ""), (22, 0, "input", ""), (9, 0, "", ""), (1, 0, "b", ""), (23, 0, "click", "")]
+	codes(view) == [(1, 1, "p", ""), (22, 0, "input", ""), (7, 0, "\u(1)=", ""), (9, 0, "", ""), (1, 0, "b", ""), (23, 0, "click", "")]
 }
 
 # A shape handler (mode 4) gives code 24, also in an item.
@@ -311,7 +312,7 @@ expect {
 	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 	view : View({ rows : List(Str) })
 	view = View.el("p", [On("click", 4, Pure(|m, _, _, _| m))], [Lift.each(rows, |r| r, View.el("b", [On("keydown", 4, Pure(|r, _, _, _| r))], []))])
-	codes(view) == [(1, 1, "p", ""), (24, 0, "click", ""), (4, 0, "", ""), (1, 0, "b", ""), (24, 0, "keydown", "")]
+	codes(view) == [(1, 1, "p", ""), (24, 0, "click", ""), (7, 0, "\u(1)=", ""), (4, 0, "", ""), (1, 0, "b", ""), (24, 0, "keydown", "")]
 }
 
 # A gate is code 9 with `n` 2 + its number, followed by its child: an `each_eq` gives the

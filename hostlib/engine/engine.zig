@@ -948,6 +948,12 @@ pub fn Engine(comptime H: type) type {
         /// When the shared state of an `each_shared` changed, all items refresh, after
         /// any kind of write: the items read it.
         fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
+            const apply = editsApply(sl);
+            // The reports are of the outermost each that shows the list: the eaches in its
+            // items whose keys read it (an inner list of its items) refresh as for any write.
+            const outer_edits = EDITS;
+            if (nestsEdits(sl)) EDITS = 0;
+            defer EDITS = outer_edits;
             const changed = watchChanged(i, si, sl);
             const all = changed and sl.kind == SLOT_EACH_DEPS;
             const fan = changed and sl.kind == SLOT_EACH_SEL;
@@ -959,6 +965,21 @@ pub fn Engine(comptime H: type) type {
             const hot: ?[]const u8 = if (DROP_BLK == i and DROP_SLOT == si) null else if (nextStep(on)) |s| (if (s.kind == .item) stepKey(s) else null) else null;
             // A drop-self handler wrote this list: `dropSelf` freed its item, or it removed nothing.
             const dropped = DROP_BLK == i and DROP_SLOT == si;
+            // A handler that changes this list only by edit reports (W5): apply them, no keys call.
+            if (apply and WRITE != .quiet and applyEdits(i, si, sl)) {
+                if (DEBUG) DBG_SKIP = true;
+                // A new item mounted with the new model; `refreshBlock` skips it (its epoch).
+                for (EDIT_UPDATED.items) |id| if (blk(id).live and blk(id).parent == i) refreshBlock(id, null);
+                for (blk(i).slots[si].kids.items) |id| {
+                    const k = blk(id).key.items;
+                    if (all or inFan(fan, sel_old, i, si, k)) {
+                        refreshBlock(id, null);
+                    } else if (hot) |h| {
+                        if (std.mem.eql(u8, k, h)) refreshBlock(id, on.? + 1);
+                    }
+                }
+                return;
+            }
             // The keys read no written field: the list is the same, as after a quiet write.
             const same_list = dropped or (SETS and sl.keys_deps & DEPS == 0);
             if (DEBUG and same_list) DBG_SKIP = true;
@@ -1089,6 +1110,12 @@ pub fn Engine(comptime H: type) type {
             const scope = handleOf(scopeOf(i));
             // Its replies and task writes write in its label scope (its zoom), or all.
             if (SETS) ACT_DEPS = if (sub) compile.ALL else t.handlers[n].reply;
+            // Its edit reports arrive while it runs (`addEdit`); the refresh applies them.
+            if (SETS) {
+                EDIT_OPS.clearRetainingCapacity();
+                EDIT_NUMS.clearRetainingCapacity();
+                EDITS = if (!sub and t.handlers[n].edits != 0) Compiler.writeMask(t.handlers[n].edits) else 0;
+            }
             const token = H.actStart(scope, mode);
             // The handlers of one event run in order. Each call consumes its argument.
             // The model goes without an extra reference, so it is written in place.
@@ -1104,7 +1131,168 @@ pub fn Engine(comptime H: type) type {
             }
             if (!sub and t.handlers[n].drop_self) dropSelf(i);
             defer DROP_BLK = NONE;
+            defer if (SETS) {
+                EDITS = 0;
+                EDIT_OPS.clearRetainingCapacity();
+                EDIT_NUMS.clearRetainingCapacity();
+            };
             refreshAll(if (mode & compile.MODE_QUIET != 0) .quiet else if (mode & compile.MODE_SHAPE != 0) .shape else .full);
+        }
+
+        // -------------------------------------------------------------------
+        // Edit reports (docs/SHPADOINKLE_WRITES.md 3.4, W5). A handler that changes a list
+        // only by edits it reports names it with `=` among its labels (`Handler.edits`);
+        // while it runs, `addEdit` keeps each report (`Ctx.say!` kind 10, which the host
+        // passes on). The refresh applies them to every stored each that shows that list:
+        // no keys call for the list, only the items named refresh or mount.
+        // -------------------------------------------------------------------
+
+        pub const EditOp = enum(u8) { append, prepend, insert, remove, swap, move, update, clear };
+        const Edit = struct { op: EditOp, off: u32, len: u32 };
+        /// The read bits of the lists the running handler edits by report (0: none).
+        pub var EDITS: u64 = 0;
+        var EDIT_OPS: std.ArrayList(Edit) = .empty;
+        var EDIT_NUMS: std.ArrayList(u64) = .empty;
+        /// The items the `update` reports of this list name.
+        var EDIT_UPDATED: std.ArrayList(u32) = .empty;
+
+        /// A report: `op` its name (`append`, `remove`, ...), `nums` its numbers split by a
+        /// space (a count, indexes, `i j`). An unknown name or number makes the list
+        /// refresh in full (the report is kept as `clear` of nothing: see `applyEdits`).
+        pub fn addEdit(op: []const u8, nums: []const u8) void {
+            if (!SETS or EDITS == 0) return;
+            const names = [_][]const u8{ "append", "prepend", "insert", "remove", "swap", "move", "update", "clear" };
+            const kind: EditOp = for (names, 0..) |nm, k| {
+                if (std.mem.eql(u8, nm, op)) break @enumFromInt(k);
+            } else {
+                EDITS = 0; // not understood: the lists refresh in full
+                return;
+            };
+            const off: u32 = @intCast(EDIT_NUMS.items.len);
+            var it = std.mem.tokenizeScalar(u8, nums, ' ');
+            while (it.next()) |t| {
+                // Digits only, at most 18 (no 128-bit overflow check: wasm32 has no `__multi3`).
+                var v: u64 = 0;
+                if (t.len > 18) {
+                    EDITS = 0;
+                    return;
+                }
+                for (t) |ch| {
+                    if (ch < '0' or ch > '9') {
+                        EDITS = 0;
+                        return;
+                    }
+                    v = v * 10 + (ch - '0');
+                }
+                EDIT_NUMS.append(gpa, v) catch H.oom();
+            }
+            EDIT_OPS.append(gpa, .{ .op = kind, .off = off, .len = @intCast(EDIT_NUMS.items.len - off) }) catch H.oom();
+        }
+
+        /// The reports of the running handler apply to this each.
+        fn editsApply(sl: *const Slot) bool {
+            return SETS and EDITS != 0 and sl.stored and !sl.gated and sl.keys_deps & EDITS != 0;
+        }
+
+        /// The keys of this each read a list the reports name: the reports are not of the
+        /// eaches in its items (`reconcile` and `verify` clear `EDITS` there). An inner
+        /// each's keys read the lists around it, so an outer list's report would else be
+        /// applied to each inner list of its items too.
+        fn nestsEdits(sl: *const Slot) bool {
+            return SETS and EDITS != 0 and sl.keys_deps & EDITS != 0;
+        }
+
+        /// Apply the reports to the each in slot `si` of block `i`, in order: mount the
+        /// new items (their keys by a range), free the removed ones, move blocks, mark the
+        /// updated items (`EDIT_UPDATED`). False when a report does not fit the list (an
+        /// index past the end, a range call that gives another count): the caller then
+        /// reconciles in full, from the blocks as they are now.
+        fn applyEdits(i: u32, si: u32, sl: *const Slot) bool {
+            EDIT_UPDATED.clearRetainingCapacity();
+            defer {
+                // The indexes of the items are their places again.
+                for (blk(i).slots[si].kids.items, 0..) |id, n| blk(id).index = @intCast(n);
+            }
+            for (EDIT_OPS.items) |e| {
+                const nums = EDIT_NUMS.items[e.off..][0..e.len];
+                const kids = &blk(i).slots[si].kids;
+                const len = kids.items.len;
+                switch (e.op) {
+                    .append => if (nums.len != 1 or !mountRange(i, si, sl, len, nums[0])) return false,
+                    .prepend => if (nums.len != 1 or !mountRange(i, si, sl, 0, nums[0])) return false,
+                    .insert => if (nums.len != 2 or nums[0] > len or !mountRange(i, si, sl, nums[0], nums[1])) return false,
+                    .remove => {
+                        // The indexes of the list before this report: free from the last.
+                        for (nums) |x| if (x >= len) return false;
+                        const sorted = gpa.dupe(u64, nums) catch H.oom();
+                        defer gpa.free(sorted);
+                        std.mem.sort(u64, sorted, {}, std.sort.desc(u64));
+                        var last: u64 = std.math.maxInt(u64);
+                        for (sorted) |x| {
+                            if (x == last) continue;
+                            last = x;
+                            const id = kids.orderedRemove(@intCast(x));
+                            removeBlock(id);
+                        }
+                    },
+                    .swap => {
+                        if (nums.len != 2 or nums[0] >= len or nums[1] >= len) return false;
+                        const a: usize = @intCast(@min(nums[0], nums[1]));
+                        const b: usize = @intCast(@max(nums[0], nums[1]));
+                        if (a == b) continue;
+                        const ia = kids.items[a];
+                        const ib = kids.items[b];
+                        kids.items[a] = ib;
+                        kids.items[b] = ia;
+                        H.move(ib, firstNode(ia));
+                        H.move(ia, if (b + 1 < len) firstNode(kids.items[b + 1]) else anchorOf(i, sl));
+                    },
+                    .move => {
+                        if (nums.len != 2 or nums[0] >= len or nums[1] >= len) return false;
+                        const id = kids.orderedRemove(@intCast(nums[0]));
+                        const to: usize = @intCast(nums[1]);
+                        kids.insert(gpa, to, id) catch H.oom();
+                        H.move(id, if (to + 1 < kids.items.len) firstNode(kids.items[to + 1]) else anchorOf(i, sl));
+                    },
+                    .update => {
+                        for (nums) |x| if (x >= len) return false;
+                        for (nums) |x| EDIT_UPDATED.append(gpa, kids.items[@intCast(x)]) catch H.oom();
+                    },
+                    .clear => {
+                        for (kids.items) |id| removeBlock(id);
+                        kids.clearRetainingCapacity();
+                    },
+                }
+            }
+            return true;
+        }
+
+        /// Mount `k` new items at place `at` of the each: their keys by one keys call for
+        /// the range (`at`, `k`) after the env entries of the each.
+        fn mountRange(i: u32, si: u32, sl: *const Slot, at: u64, k: u64) bool {
+            if (k == 0) return true;
+            ENV.append(gpa, at) catch H.oom();
+            ENV.append(gpa, k) catch H.oom();
+            ENV_OK = false;
+            const keys = callKeys(sl.keys);
+            defer H.dropKeys(keys);
+            _ = ENV.pop();
+            _ = ENV.pop();
+            ENV_OK = false;
+            const ks = keys.items();
+            if (ks.len != k) return false;
+            const kids = &blk(i).slots[si].kids;
+            const pos: usize = @intCast(at);
+            const before = if (pos < kids.items.len) firstNode(kids.items[pos]) else anchorOf(i, sl);
+            const ids = gpa.alloc(u32, ks.len) catch H.oom();
+            defer gpa.free(ids);
+            for (ks, 0..) |*key, n| {
+                var idx: u32 = @intCast(pos + n);
+                const kk = splitKey(slice(key), &idx);
+                ids[n] = mountBlock(sl.child, i, .item, kk, idx, before);
+            }
+            kids.insertSlice(gpa, pos, ids) catch H.oom();
+            return true;
         }
 
         /// The each slot whose drop-self handler ran (`dropSelf`): the refresh calls
@@ -1250,7 +1438,7 @@ pub fn Engine(comptime H: type) type {
         pub var REPORT: std.ArrayList(u8) = .empty;
 
         /// Why the refresh did not visit a scope. `keyed` keeps the writer and the skipped key, `shape` the kept item key.
-        const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8, gate, deps, drop };
+        const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8, gate, deps, drop, edit };
 
         pub fn say(v: []const u8) void {
             REPORT.appendSlice(gpa, v) catch H.oom();
@@ -1339,6 +1527,11 @@ pub fn Engine(comptime H: type) type {
                     sayQ(DBG_EVENT);
                     say(" handler, whose write set the template states, ");
                 },
+                .edit => {
+                    say("edit report: the ");
+                    sayQ(DBG_EVENT);
+                    say(" handler changed a list it names with `=` other than by the edits it reported: ");
+                },
                 .drop => {
                     say("drop self: the ");
                     sayQ(DBG_EVENT);
@@ -1392,7 +1585,11 @@ pub fn Engine(comptime H: type) type {
                 SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => {
                     // A quiet refresh did not call the keys and skipped the items off the origin path.
                     const dropped = DROP_BLK == i and DROP_SLOT == si;
-                    const qwhy: Why = if (dropped and why == .none) .drop else if (WRITE == .quiet and why == .none) .quiet else why;
+                    const edited = editsApply(sl);
+                    const outer_edits = EDITS;
+                    if (nestsEdits(sl)) EDITS = 0;
+                    defer EDITS = outer_edits;
+                    const qwhy: Why = if (edited and why == .none) .edit else if (dropped and why == .none) .drop else if (WRITE == .quiet and why == .none) .quiet else why;
                     const keys = callKeys(sl.keys);
                     defer H.dropKeys(keys);
                     const ks = keys.items();
@@ -1421,7 +1618,7 @@ pub fn Engine(comptime H: type) type {
                         const k = blk(kid).key.items;
                         const on_path = if (hot) |h| std.mem.eql(u8, k, h) else false;
                         // A shape refresh skipped the kept items off the origin path.
-                        const kwhy: Why = if (on_path and !dropped) why else if (WRITE == .shape and why == .none) .{ .shape = k } else qwhy;
+                        const kwhy: Why = if (on_path and !dropped and !edited) why else if (WRITE == .shape and why == .none) .{ .shape = k } else qwhy;
                         verifyBlock(kid, if (on_path) on.? + 1 else null, kwhy);
                     }
                 },

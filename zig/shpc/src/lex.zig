@@ -334,6 +334,8 @@ pub fn freeUses(gpa: std.mem.Allocator, src: []const u8, toks: []const Tok) ![]U
                 }
             },
             .comma => {
+                // A comma at the top (the arguments of a call, scanned as one run).
+                if (lambda_marks.items.len == 0) continue;
                 const mark = lambda_marks.items[lambda_marks.items.len - 1];
                 if (mark != std.math.maxInt(usize)) {
                     scope.shrinkRetainingCapacity(mark);

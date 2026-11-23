@@ -64,7 +64,8 @@ main! = |_args| {
 	view = Lift.each(Lens.new(|m| m.items, |m, f| { ..m, items: f(m.items) }), |x| x, item)
 	# Run the lifted starter of the task node in item 0 at the root, as a host would.
 	match view {
-		Each(_, Sub(_, _, On(_, _, With(start!)))) => {
+		# `Lift.each` puts its stored mark (a label scope `=`, W5) around the each.
+		Keyed(_, Each(_, Sub(_, _, On(_, _, With(start!))))) => {
 			_ = start!(model, [0], 0, "", root)
 			{}
 		}

@@ -13,25 +13,27 @@ create = |m, count| {
 	{ rows, selected: "", next_id: m.next_id + count, seed }
 }
 
-append : Model -> Model
-append = |m| {
-	(rows, seed) = build(1000, m.next_id, m.seed)
-	{ ..m, rows: m.rows.concat(rows), next_id: m.next_id + 1000, seed }
-}
+# Append and swap are handler statements that edit `rows` (docs/SHPC_DESIGN.md 4.5):
+# shpc reports the edit, so a host with read sets mounts the new rows or moves two,
+# with no keys call. Append needs the rows and the seed after them: `fresh` gives the
+# rows, `skip` the seed after the same draws.
+fresh : U64, Random.Seed -> List(Row)
+fresh = |start_id, seed| build(1000, start_id, seed).0
+
+skip : U64, Random.Seed -> Random.Seed
+skip = |count, seed0|
+	(0..<count).iter().fold(
+		seed0,
+		|s0, _| {
+			(_, s1) = s0.u64_below(adjectives.len())
+			(_, s2) = s1.u64_below(colours.len())
+			(_, s3) = s2.u64_below(nouns.len())
+			s3
+		},
+	)
 
 update_10th : Model -> Model
 update_10th = |m| { ..m, rows: m.rows.map_with_index(|r, i| if i % 10 == 0 { ..r, label: "${r.label} !!!" } else r) }
-
-swap : Model -> Model
-swap = |m|
-	if m.rows.len() > 998 {
-		match m.rows.swap(1, 998) {
-			Ok(rs) => { ..m, rows: rs }
-			Err(_) => crash "swap"
-		}
-	} else {
-		m
-	}
 
 clear : Model -> Model
 clear = |m| { ..m, rows: [], selected: "" }
@@ -85,7 +87,7 @@ nouns = ["table", "chair", "house", "bbq", "desk", "car", "pony", "cookie", "san
 							<button type="button" class="btn btn-primary btn-block" id="runlots" onclick={model = create(model, 10000)}>Create 10,000 rows</button>
 						</div>
 						<div class="col-sm-6 smallpad">
-							<button type="button" class="btn btn-primary btn-block" id="add" onclick|shape={model = append(model)}>Append 1,000 rows</button>
+							<button type="button" class="btn btn-primary btn-block" id="add" onclick|shape={rows = rows.concat(fresh(next_id, seed)); seed = skip(1000, seed); next_id = next_id + 1000}>Append 1,000 rows</button>
 						</div>
 						<div class="col-sm-6 smallpad">
 							<button type="button" class="btn btn-primary btn-block" id="update" onclick={model = update_10th(model)}>Update every 10th row</button>
@@ -94,7 +96,7 @@ nouns = ["table", "chair", "house", "bbq", "desk", "car", "pony", "cookie", "san
 							<button type="button" class="btn btn-primary btn-block" id="clear" onclick={model = clear(model)}>Clear</button>
 						</div>
 						<div class="col-sm-6 smallpad">
-							<button type="button" class="btn btn-primary btn-block" id="swaprows" onclick|shape={model = swap(model)}>Swap Rows</button>
+							<button type="button" class="btn btn-primary btn-block" id="swaprows" onclick={rows = rows.swap(1, 998)}>Swap Rows</button>
 						</div>
 					</div>
 				</div>

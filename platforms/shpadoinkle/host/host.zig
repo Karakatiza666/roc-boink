@@ -567,6 +567,12 @@ export fn roc_port(name: RocStr, value: RocStr) callconv(.c) void {
     eText(E_PORT, name);
     eStr(value);
 }
+/// An edit report (`Ctx.say!` kind 10, W5): the engine keeps it for the refresh.
+export fn roc_edit(op: RocStr, nums: RocStr) callconv(.c) void {
+    if (SETS) E.addEdit(slice(&op), slice(&nums));
+    op.decref(ROC_HOST);
+    nums.decref(ROC_HOST);
+}
 export fn roc_show_modal(s: RocStr) callconv(.c) void {
     eText(E_SHOW_MODAL, s);
 }

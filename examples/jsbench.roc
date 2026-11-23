@@ -1,15 +1,16 @@
-app [Model, init!, view] {
+app [Model, init!, ops, view] {
 	pf: platform "../platforms/shpadoinkle/main.roc",
 	random: "https://github.com/niclas-ahden/roc-prng/releases/download/0.4.0/C3JpBYoPwC9SN5aweoh1Dux2K3iy4vfMTdAsWooE1HF5.tar.zst",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
-import html.Html exposing [attr, class, class_of, each_sel, el, on_click, on_click_remove, on_click_select, on_click_shape, text, text_of]
+import html.Html exposing [attr, class, class_of, each_sel, el, on_click, on_click_remove, on_click_select, on_edit, text, text_of]
 import core.View
 import core.Attr
 import core.Lens
 import core.Ctx
+import core.Template
 import random.Random
 
 # The js-framework-benchmark table app on the block host, for
@@ -18,8 +19,9 @@ import random.Random
 # ids and DOM. As in Joy, the model keeps the selected id. The rows are an
 # `each_sel` (6.6): a click on a label writes the selection, and only the old
 # and the new selected row refresh. The selection is the row key ("" for none).
-# Append and swap change no row they keep (`on_click_shape`), so the refresh
-# skips the kept rows. Create and clear keep no row; update changes rows.
+# Append, swap and update are edits of the list (`on_edit`, docs/SHPADOINKLE_WRITES.md
+# 3.4): a host with read sets mounts the new rows, moves two, or refreshes every 10th,
+# with no keys call for the list. Create and clear keep no row.
 Row : { id : U64, label : Str }
 
 Model : { rows : List(Row), selected : Str, next_id : U64, seed : Random.Seed }
@@ -42,29 +44,20 @@ create = |model, count| {
 	{ rows, selected: "", next_id: model.next_id + count, seed }
 }
 
-append : Model -> Model
-append = |model| {
+append : Str, Model -> Html.Edit(Model, Row)
+append = |_, model| {
 	(rows, seed) = build(1000, model.next_id, model.seed)
-	next_id = model.next_id + 1000
-	{ ..model, rows: model.rows.concat(rows), next_id, seed }
+	Append({ ..model, next_id: model.next_id + 1000, seed }, rows)
 }
 
-update_10th : Model -> Model
-update_10th = |model| { ..model, rows: model.rows.map_with_index(|row, i| if i % 10 == 0 { ..row, label: "${row.label} !!!" } else row) }
+update_10th : Str, Model -> Html.Edit(Model, Row)
+update_10th = |_, model| {
+	ix = (0..<((model.rows.len() + 9) // 10)).iter().fold([], |acc, i| acc.append(i * 10))
+	Update(model, ix, |row| { ..row, label: "${row.label} !!!" })
+}
 
-swap : Model -> Model
-swap = |model| { ..model, rows: swap_rows(model.rows) }
-
-swap_rows : List(Row) -> List(Row)
-swap_rows = |rows|
-	if rows.len() > 998 {
-		match rows.swap(1, 998) {
-			Ok(rs) => rs
-			Err(_) => crash "swap"
-		}
-	} else {
-		rows
-	}
+swap : Str, Model -> Html.Edit(Model, Row)
+swap = |_, model| if model.rows.len() > 998 Swap(model, 1, 998) else Keep(model)
 
 clear : Model -> Model
 clear = |model| { ..model, rows: [], selected: "" }
@@ -103,6 +96,10 @@ colours = ["red", "yellow", "blue", "green", "pink", "brown", "purple", "brown",
 nouns : List(Str)
 nouns = ["table", "chair", "house", "bbq", "desk", "car", "pony", "cookie", "sandwich", "burger", "pizza", "mouse", "keyboard"]
 
+# The op list of the view, for the hosts with read sets (scripts/l3-sets.sh).
+ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops = |cx| Template.lower(view, cx)
+
 view : View(Model)
 view =
 	el(
@@ -132,10 +129,10 @@ view =
 												[
 													action("run", "Create 1,000 rows", on_click(|m| create(m, 1000))),
 													action("runlots", "Create 10,000 rows", on_click(|m| create(m, 10000))),
-													action("add", "Append 1,000 rows", on_click_shape(append)),
-													action("update", "Update every 10th row", on_click(update_10th)),
+													action("add", "Append 1,000 rows", on_edit(rows_lens, "click", append).writes("=rows next_id seed").keeps_items()),
+													action("update", "Update every 10th row", on_edit(rows_lens, "click", update_10th).writes("=rows")),
 													action("clear", "Clear", on_click(clear)),
-													action("swaprows", "Swap Rows", on_click_shape(swap)),
+													action("swaprows", "Swap Rows", on_edit(rows_lens, "click", swap).writes("=rows").keeps_items()),
 												],
 											),
 										],

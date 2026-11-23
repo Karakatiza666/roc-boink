@@ -11,6 +11,11 @@
 //! `componentsUsed`: the components a template uses (an element whose tag starts with
 //! a capital letter is the sibling `Tag.shp`), so a server can re-check a component's
 //! users after an edit of it. The generator checks it against the components it lowered.
+//!
+//! `checkUses`: each component use checked against the `Props` of its component
+//! (`componentProps` of the sibling `Tag.shp`): a prop the use does not give is an error,
+//! an attribute that is not a prop a warning. `shpc` runs it for every template it
+//! compiles from a file (main.zig); the language server as you type.
 
 const std = @import("std");
 const parse = @import("parse.zig");
@@ -139,8 +144,8 @@ const Walk = struct {
 };
 
 /// A component element of a template: its tag (the module, `Counter` for
-/// `Counter.shp` beside the template) and where the tag is.
-pub const Use = struct { name: []const u8, at: u32 };
+/// `Counter.shp` beside the template), where the tag is, and the element.
+pub const Use = struct { name: []const u8, at: u32, el: *const parse.Element };
 
 /// Every component element of `nodes`, in source order, also in blocks and snippets.
 pub fn componentsUsed(a: Allocator, src: []const u8, nodes: []const parse.Node) Allocator.Error![]const Use {
@@ -149,16 +154,103 @@ pub fn componentsUsed(a: Allocator, src: []const u8, nodes: []const parse.Node) 
     return out.items;
 }
 
+/// A component a template may use: its name (`Counter` for `Counter.shp`) and its
+/// `Props` (`componentProps` of its text).
+pub const Component = struct { name: []const u8, props: []const parse.Field };
+
+/// A finding of `checkUses` about one component use.
+pub const UseDiag = struct {
+    use: Use,
+    /// `err`: a prop the component declares and the use does not give (the component
+    /// reads it). `warning`: an attribute the component does not declare (roc's records
+    /// are open, so roc does not object).
+    severity: enum { err, warning },
+    /// The source range it is about: the attribute's name, or the tag for a missing prop.
+    start: u32,
+    end: u32,
+    /// The prop.
+    prop: []const u8,
+    /// "COMPONENT PROP".
+    title: []const u8 = "COMPONENT PROP",
+    /// One sentence, as shpc prints it.
+    message: []const u8,
+};
+
+/// Each component use of `nodes` checked against the `Props` of its component: a use of
+/// a name not in `comps` is not checked (not a template component, or its `Props` is
+/// not known). `state` is the place, not a prop; handlers, `bind:`, `class:` and `style:`
+/// on a use have their own messages in the generator.
+pub fn checkUses(a: Allocator, src: []const u8, nodes: []const parse.Node, comps: []const Component) Allocator.Error![]const UseDiag {
+    var out: std.ArrayList(UseDiag) = .empty;
+    for (try componentsUsed(a, src, nodes)) |u| {
+        const c = for (comps) |c| {
+            if (std.mem.eql(u8, c.name, u.name)) break c;
+        } else continue;
+        const el = u.el;
+        var list: std.ArrayList(u8) = .empty;
+        for (c.props, 0..) |p, k| try list.print(a, "{s}`{s}`", .{ if (k == 0) "" else ", ", p.name });
+        const declared = if (c.props.len == 0) try std.fmt.allocPrint(a, "`{s}` has no props", .{c.name}) else try std.fmt.allocPrint(a, "the props of `{s}` are {s}", .{ c.name, list.items });
+        for (el.attrs) |at| {
+            if (at.kind != .plain) continue;
+            const name = at.name.text(src);
+            if (std.mem.eql(u8, name, "state")) continue;
+            for (c.props) |p| {
+                if (std.mem.eql(u8, p.name, name)) break;
+            } else try out.append(a, .{
+                .use = u,
+                .severity = .warning,
+                .start = at.name.start,
+                .end = at.name.end,
+                .prop = name,
+                .message = try std.fmt.allocPrint(a, "`{s}` is not a prop of `{s}` ({s}.shp): {s}.", .{ name, c.name, c.name, declared }),
+            });
+        }
+        for (c.props) |p| {
+            for (el.attrs) |at| {
+                if (at.kind == .plain and std.mem.eql(u8, at.name.text(src), p.name)) break;
+            } else try out.append(a, .{
+                .use = u,
+                .severity = .err,
+                .start = el.tag.start,
+                .end = el.tag.end,
+                .prop = p.name,
+                .message = try std.fmt.allocPrint(a, "`{s}` takes the prop `{s} : {s}` ({s}.shp), and this use does not give it.", .{ c.name, p.name, p.ty, c.name }),
+            });
+        }
+    }
+    return out.items;
+}
+
+/// The `Props` of a component template (the text of `Tag.shp`): its fields, none when it
+/// declares no `Props`; null when the text is not a component (no `component` script), or
+/// does not parse, or `Props` is not a record.
+pub fn componentProps(a: Allocator, src: []const u8) Allocator.Error!?[]const parse.Field {
+    const diagm = @import("diag.zig");
+    var d: diagm.Diag = .{ .gpa = a, .file = "", .src = src };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
+    const file = ps.parseFile() catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Reported => return null,
+    };
+    for (file.scripts) |s| {
+        if (s.module or !s.component) continue;
+        const info = try parse.scanScript(a, src, s.body);
+        for (info.aliases) |al| if (std.mem.eql(u8, al.name, "Props")) return try parse.recordFields(a, al.body);
+        return &.{};
+    }
+    return null;
+}
+
 /// The tag rule of the generator (`Gen.isComponentTag`).
 pub fn isComponentTag(tag: []const u8) bool {
     return tag.len > 0 and std.ascii.isUpper(tag[0]);
 }
 
 fn usesIn(a: Allocator, src: []const u8, nodes: []const parse.Node, out: *std.ArrayList(Use)) Allocator.Error!void {
-    for (nodes) |n| switch (n) {
-        .element => |el| {
+    for (nodes) |*n| switch (n.*) {
+        .element => |*el| {
             const tag = el.tag.text(src);
-            if (isComponentTag(tag)) try out.append(a, .{ .name = tag, .at = el.tag.start });
+            if (isComponentTag(tag)) try out.append(a, .{ .name = tag, .at = el.tag.start, .el = el });
             try usesIn(a, src, el.kids, out);
         },
         .if_ => |x| {
@@ -246,4 +338,48 @@ test "componentsUsed: component tags in elements, blocks and snippets, in order"
     try std.testing.expectEqualStrings("Row", uses[2].name);
     try std.testing.expectEqualStrings("Counter", uses[3].name);
     try std.testing.expectEqual(@as(u32, @intCast(std.mem.indexOf(u8, src, "Counter state").?)), uses[0].at);
+}
+
+test "checkUses: a missing prop is an error at the tag, an unknown one a warning at its name; state is not a prop" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const diagm = @import("diag.zig");
+    const counter =
+        \\<script lang="roc" component>
+        \\Model : { count : I64 }
+        \\
+        \\Props : { label : Str, step : I64 }
+        \\</script>
+        \\<b>{label}: {count}</b>
+    ;
+    const props = (try componentProps(a, counter)).?;
+    try std.testing.expectEqual(@as(usize, 2), props.len);
+    try std.testing.expectEqualStrings("step", props[1].name);
+    try std.testing.expectEqualStrings("I64", props[1].ty);
+    // Not a component: no props to check against.
+    try std.testing.expect(try componentProps(a, "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>\n") == null);
+    const src =
+        \\<script lang="roc">
+        \\Model : { n : I64, xs : List(I64) }
+        \\</script>
+        \\<main><Counter state={n} label="a" step={1} />{#each xs as x (x)}<Counter state={x} label="b" colour="red" />{/each}<Other zap={1} /></main>
+    ;
+    var d: diagm.Diag = .{ .gpa = a, .file = "T.shp", .src = src };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
+    const file = try ps.parseFile();
+    const uses = try componentsUsed(a, src, file.nodes);
+    try std.testing.expectEqual(@as(usize, 3), uses.len);
+    try std.testing.expectEqualStrings("Counter", uses[1].el.tag.text(src));
+    try std.testing.expectEqual(uses[1].at, uses[1].el.tag.start);
+    const ds = try checkUses(a, src, file.nodes, &.{.{ .name = "Counter", .props = props }});
+    try std.testing.expectEqual(@as(usize, 2), ds.len);
+    try std.testing.expect(ds[0].severity == .warning);
+    try std.testing.expectEqualStrings("colour", ds[0].prop);
+    try std.testing.expectEqualStrings("colour", src[ds[0].start..ds[0].end]);
+    try std.testing.expectEqualStrings("`colour` is not a prop of `Counter` (Counter.shp): the props of `Counter` are `label`, `step`.", ds[0].message);
+    try std.testing.expect(ds[1].severity == .err);
+    try std.testing.expectEqualStrings("step", ds[1].prop);
+    try std.testing.expectEqual(uses[1].at, ds[1].start);
+    try std.testing.expectEqualStrings("`Counter` takes the prop `step : I64` (Counter.shp), and this use does not give it.", ds[1].message);
 }

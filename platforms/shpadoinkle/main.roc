@@ -33,6 +33,7 @@ platform ""
 		"roc_close_modal": Host.close_modal!,
 		"roc_digest": Host.digest!,
 		"roc_digest_file": Host.digest_file!,
+		"roc_edit": Host.edit!,
 		"roc_http": Host.http!,
 		"roc_http_file": Host.http_file!,
 		"roc_log": Host.log!,
@@ -108,6 +109,8 @@ ctx_for = |block| {
 			6 => Host.port!(a, b)
 			7 => Host.show_modal!(a)
 			8 => Host.close_modal!(a)
+			# An edit report (W5): the host applies it to the lists the handler names with `=`.
+			10 => Host.edit!(a, b)
 			# `Ctx.focus!`: a port of runtime.js itself, `b` "first" or "last".
 			_ => Host.port!("shp.focus", "${b} ${a}")
 		},

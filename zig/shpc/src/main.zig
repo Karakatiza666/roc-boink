@@ -14,6 +14,7 @@ const std = @import("std");
 const Io = std.Io;
 const gen = @import("gen.zig");
 const diagm = @import("diag.zig");
+const scopem = @import("scope.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -179,8 +180,41 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
         },
         else => return e,
     };
+    try checkUses(ctx, path, src, &d);
     if (d.out.items.len > 0) try ctx.err.appendSlice(ctx.a, d.out.items);
+    if (d.errors > 0) return null;
     return r;
+}
+
+/// Each use of a sibling component (`Tag.shp` in the template's directory) checked
+/// against its `Props` (scope.zig `checkUses`): a missing prop is an error (the build
+/// stops, roc would report it at the generated code), an unknown one a warning.
+fn checkUses(ctx: *Ctx, path: []const u8, src: []const u8, d: *diagm.Diag) !void {
+    var dd: diagm.Diag = .{ .gpa = ctx.a, .file = "", .src = src };
+    var ps: parse.Parser = .{ .src = src, .gpa = ctx.a, .diag = &dd };
+    const file = ps.parseFile() catch |e| switch (e) {
+        error.Reported => return,
+        else => return e,
+    };
+    const dir = std.fs.path.dirname(path) orelse ".";
+    var comps: std.ArrayList(scopem.Component) = .empty;
+    for (try scopem.componentsUsed(ctx.a, src, file.nodes)) |u| {
+        for (comps.items) |c| {
+            if (std.mem.eql(u8, c.name, u.name)) break;
+        } else {
+            const p = try std.fmt.allocPrint(ctx.a, "{s}/{s}.shp", .{ dir, u.name });
+            const csrc = Io.Dir.cwd().readFileAlloc(ctx.io, p, ctx.a, .limited(16 << 20)) catch continue;
+            const props = try scopem.componentProps(ctx.a, csrc) orelse continue;
+            try comps.append(ctx.a, .{ .name = u.name, .props = props });
+        }
+    }
+    for (try scopem.checkUses(ctx.a, src, file.nodes, comps.items)) |x| switch (x.severity) {
+        .warning => try d.warn(x.start, x.title, "{s}", .{x.message}),
+        .err => switch (d.report(x.start, x.title, "{s}", .{x.message})) {
+            error.Reported => {},
+            else => |e| return e,
+        },
+    };
 }
 
 const begin_mark = "# shpc: generated files (begin)";
