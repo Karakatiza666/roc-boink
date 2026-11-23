@@ -1,0 +1,288 @@
+# Shpadoinkle animation: design
+
+Status: design, 2026-11-23. Work queue item 6 of `docs/SHPADOINKLE_WRITES.md`. Nothing here is built. The probes are throwaway, in `.tmp/anim/`.
+
+Evidence labels: **[source]** read in the named code or doc. **[measured]** run in a probe. **[inferred]** reasoning, not checked. **[docs]** read in a vendor's documentation.
+
+## 0. Summary
+
+- The desktop host passes time 0 to every Blitz `resolve`. So every CSS transition and `@keyframes` animation stays at its first value forever. An element whose style changes while it has a `transition` keeps the window redrawing every frame, and its new style never shows. This is a host bug, not a Blitz gap. With a real clock, Stylo's animations work: transitions, keyframes, interruption and reversal, and the loop goes idle when they end [measured].
+- Blitz/Stylo lack `@starting-style`, `prefers-reduced-motion`, transition and animation events, and an equivalent of `getAnimations()`. Each is a missing feature against a spec, so each is patchable under the rule.
+- Recommendation: animation is **host-driven, with zero Roc calls per frame**. The engine adds one idea: a removed block with an outro becomes a **leaving block**. It is frozen, and it keeps its handles until the host says its animations ended. The view marks elements with static attributes, so a view without animation costs nothing.
+- The main path is Tailwind first. The host sets Headless UI v2's phase attributes (`data-closed`, `data-enter`, `data-leave`, `data-transition`), and the app writes `data-closed:opacity-0` and so on. Svelte's built-ins (`fade`, `fly`, `slide`, `scale`, `blur`) and custom `css(t, u)` functions come second. They compile to keyframes once, when the view is built.
+- Value animations (`tweened`, `spring`) live in the model. A frame subscription steps them while it is mounted. For style values, a CSS transition on a style hole is cheaper and is the first advice.
+
+## 1. Findings
+
+### 1.1 Desktop support today
+
+| Feature | State | Evidence |
+|---|---|---|
+| Stylo's transition and animation engine | Present and wired into Blitz. `resolve(now)` ticks the animation sets, `is_animating()` reports running ones, and removed nodes drop their animations | [source] `blitz-dom/src/stylo/traversal.rs` `resolve_stylist`, `document.rs` `is_animating` |
+| The host's clock | `BlitzView::resolve` calls `self.doc.resolve(0.0)` always. Blitz's own shell passes `Instant` time | [source] `platforms/desktop/host/src/blitzview.rs:363`, `blitz-shell/src/window.rs:287-309` |
+| Effect of the clock | `transition: opacity 1s` from 0.2 to 1: still 0.2 after 500 and 1,200 ms. `animation: fadein 1s`: still 0 after 1,700 ms | [measured] `.tmp/anim/probe/anim.roc` + `anim.txt` on the headless harness |
+| Window loop | `redraw` asks for another frame while `is_animating()`. With time 0 a started animation never ends, so the window redraws at the frame rate for as long as the element lives | [source] `window.rs:456`; [inferred] the endless redraw (not run in a window) |
+| With a real clock | Transition 0.2 to 1: 0.6 at 0.5 s, 1 at 1.1 s. Keyframes 0.5 at 0.5 s. Reversed at mid-way: goes back from 1 to 0.6. Re-reversed: from 0.52 toward 1. Infinite animation, then node removed: `is_animating` false. After all ends: `is_animating` false (idle) | [measured] `.tmp/anim/clock/` (blitz-dom alone, the carried patches, `resolve(t)` with chosen `t`) |
+| Cost | Tiny document: a resolve while a transition runs takes 11.7 µs, an idle one 0.7 µs. Paint is not measured: Blitz paints the whole scene each frame | [measured] same probe |
+| `@starting-style` | Parsed only behind the pref `layout.css.starting-style-at-rules.enabled`, which Blitz does not set. The resolve path (`maybe_resolve_starting_style`) is `cfg(feature = "gecko")`. A new element with `@starting-style { opacity: 0 }` shows at 1 at once | [source] `stylo/matching.rs:347`, `stylesheets/rule_parser.rs:297`; [measured] both probes |
+| Entry from `display: none` (`transition-behavior: allow-discrete`) | The property parses for Servo. The entry still jumps (it needs a starting style) | [source] `longhands.toml:2146`; [measured] |
+| `prefers-reduced-motion` | Not in Servo's media features. `(reduce)` and `(no-preference)` both evaluate false, so Tailwind's `motion-safe:` and `motion-reduce:` both never apply | [source] `stylo/servo/media_features.rs`; [measured] probe |
+| `transitionend`, `animationend` and the other events | Not fired. Servo's script fires them; Blitz has no such code | [source] no use of finished states outside `traversal.rs` |
+| `getAnimations()` | No equivalent API | [source] |
+| `linear(...)` easing | Supported | [source] `values/specified/easing.rs:43` |
+| `inert` | Not implemented in blitz-dom | [source] |
+
+How much is missing: the clock is a host fix of a few lines. The rest is four Blitz/Stylo gaps, each a missing feature (section 7). Nothing needs a change to Blitz's own choices.
+
+### 1.2 The web today
+
+The browser has all of it: CSS transitions and animations, `@starting-style`, `prefers-reduced-motion`, the events, and the Web Animations API (WAAPI). `runtime.js` applies `REMOVE` by removing the node range at once [source] `www/runtime.js:428`. The engine frees a block and emits `remove` in the same step [source] `hostlib/engine/engine.zig:507`.
+
+### 1.3 Svelte and Tailwind practice
+
+- Svelte 5: transitions are local by default (`|global` opts in). The elements of a leaving block stay in the DOM until all its transitions complete. Transitions are bidirectional: an interrupted outro reverses. A `css(t, u)` function is sampled before the start into keyframes for a web animation; `tick` runs every frame and is not recommended [docs]. Intros do not play on the first mount unless `mount(..., { intro: true })` [inferred, from earlier Svelte use].
+- Headless UI v2: `data-closed` is present before entering and while leaving, `data-enter` while entering, `data-leave` while leaving, and `data-transition` during both. A parent waits for its children's transitions before it unmounts [docs].
+- Radix and `tailwindcss-animate`: `data-state="open|closed"` plus keyframe classes (`animate-in fade-in`); a `Presence` keeps the node until its `animationend` [inferred, from earlier use].
+- Tailwind v4: the `starting:` variant is `@starting-style`. `data-*` variants and `motion-safe:`/`motion-reduce:` work on any attribute and media query [inferred].
+- Roc packages: roux and rocstache have no animation. roc-ray gives each host cycle a `Time.Cycle` with a simulation clock apart from the monotonic one, and `Input.with_time` to drive it [source, roc-syntax index]. Borrowed here: one host clock, virtual in tests.
+
+## 2. How animation fits the model
+
+| Kind | Who runs it | Roc calls per frame | Engine change |
+|---|---|---|---|
+| A. State-driven CSS: a class or style hole changes, a `transition-*` class animates it | The host's CSS engine | 0 | None (the desktop needs the clock) |
+| B. Enter: a mounted block plays an intro | Host | 0 | Mark the mount as an intro |
+| C. Leave: a removed block plays an outro before its nodes go | Host | 0 | Leaving blocks |
+| D. FLIP: keyed items slide to their new places | Host (measure, invert, play) | 0 | Mark the reorder |
+| E. Values: a number eases or springs and is read by holes or logic | Roc, in the model | 1 handler call, plus the holes that read it | None (a frame subscription) |
+
+A is already the best path for most UI motion. It is pure Tailwind: `class="transition-colors duration-200 {active ? 'bg-primary' : 'bg-muted'}"`.
+
+B, C and D need to know about blocks, so the engine takes part. The engine never waits and never calls Roc for them. It tells the host what happened, and the host runs the CSS.
+
+The block of a removed item cannot keep running its holes. A hole reads the model through the env, and the item is gone. So a leaving block is **frozen**: no hole calls, no handlers, its subscriptions stopped at once. Svelte does the same.
+
+E has two options:
+
+| Option | Cost | Verdict |
+|---|---|---|
+| E1. The model holds a `Tween` or `Spring` value. A frame subscription calls `step` each frame while mounted | One Roc call and the reading holes per frame (labels keep it small). Pure, testable, works for text, SVG paths and logic | **Recommended** |
+| E2. The host interpolates a hole between its old and new value | No Roc calls. Only numbers the host can format; a text hole needs Roc to format | Already exists for style holes as a CSS transition. Not worth a new mechanism |
+
+Performance per frame on the desktop: Stylo restyles only the animating nodes. Layout runs only when the property affects layout (`slide` animates height, so it costs a layout per frame). Paint is the whole scene in Vello each frame for as long as anything animates. It is idle (no resolve, no paint) once nothing runs [source, measured]. On the web, transform and opacity run on the compositor.
+
+## 3. Surface syntax
+
+### 3.1 Options
+
+| Option | For | Against |
+|---|---|---|
+| S1. Svelte directives only (`transition:fade`) | Familiar to Svelte users | Tailwind users write motion in classes, not in JS parameters |
+| S2. Headless UI v1 class lists (`enter="..." enter-from="..."`) | Known pattern | Six attributes per element. v2 replaced it with data attributes |
+| S3. **Svelte directive names, with `css` as the Tailwind kind that uses Headless UI v2 phase attributes**, plus the built-ins | One syntax. Tailwind classes do the motion. Built-ins remain for quick use | Two kinds to document |
+
+Recommended: S3. It keeps the template language Svelte-like. The Tailwind path needs no new class vocabulary: Tailwind and Headless UI docs apply as they are.
+
+### 3.2 `.shp`
+
+```html
+{#if open}
+  <!-- Tailwind first: the host sets data-closed / data-enter / data-leave / data-transition -->
+  <div transition:css
+       class="transition duration-200 ease-out data-closed:opacity-0 data-closed:scale-95
+              data-leave:duration-150 data-leave:ease-in motion-reduce:transition-none">
+    ...
+  </div>
+{/if}
+
+{#if toast}<p in:fly={{ y: 20, duration: 300 }} out:fade>Saved</p>{/if}
+
+{#each todos as todo (todo.id)}
+  <li animate:flip={{ duration: 200 }} transition:slide>{todo.title}</li>
+{/each}
+
+<div transition:fade|global>...</div>
+<div in:custom={spin}>...</div>   <!-- spin : Anim.Spec, from <script> -->
+```
+
+| Directive | Meaning |
+|---|---|
+| `transition:K` | intro and outro, reversible |
+| `in:K`, `out:K` | one side only |
+| `\|local` (default), `\|global` | local plays only when the element's own block mounts or goes; global also when a parent's does |
+| `animate:flip` | FLIP when the keyed `{#each}` around it reorders. Only on the top element of an item |
+| `K` | `css`, `fade`, `fly`, `slide`, `scale`, `blur`, or `custom={spec}` |
+| `{{ ... }}` | a Roc record: `duration`, `delay`, `easing` (a CSS easing string), and the kind's own fields |
+
+A parameter that reads the model is an ordinary attribute hole.
+
+### 3.3 L3 (`Html`) and the core contract
+
+```roc
+Html.show(|m| m.open, el("div", [Html.transition(Anim.css), class("transition data-closed:opacity-0")], kids))
+el("p", [Html.intro(Anim.fly({ y: 20 })), Html.outro(Anim.fade({}))], [text("Saved")])
+el("li", [Html.animate(Anim.flip({})), Html.transition(Anim.slide({}))], ...)
+Anim.custom({ duration: 400, css: |t, _u| "transform: scale(${t.to_str()})" })
+```
+
+`Html.transition(spec)` is `Attr.Static("data-shp-t", spec)`, and similarly `data-shp-in`, `data-shp-out`, `data-shp-animate`. A spec is a short string, for example `fly y=20 duration=300 easing=cubic-bezier(.2,0,0,1) global`. So:
+
+- There is no new `Attr` variant and no new `Template.Op` field. Each would cost code in every app (docs 7.2 of the signals doc).
+- `Anim.custom` samples `css(t, u)` about 30 times when the view is built, and the spec carries the keyframes. There is no Roc call at run time.
+- The static render keeps the attributes, so the render law and hydration see the same DOM.
+- Tailwind's scanner reads class names from the source text, so classes inside `.shp` and `.roc` strings are generated as usual.
+
+### 3.4 Values
+
+```roc
+Model : { bar : Motion.Tween, ... }
+# handler: m.bar = m.bar.to(0.8)
+# view:   <shp:frame on={bar = bar.step(event)} />   inside {#if bar.moving()}
+#         L3: Html.show(|m| m.bar.moving(), Html.on_frame(|t, m| { ..m, bar: m.bar.step(t) }))
+```
+
+`Motion.tween({ duration, easing })` and `Motion.spring({ stiffness, damping })` are pure values in core. `step(now_ms)` returns the next value. `moving()` says whether it has settled. The subscription is mounted only while it moves, so the loop is idle otherwise.
+
+## 4. Engine and ops (L1, shared)
+
+### 4.1 Template flags
+
+`compile.zig` sees the static attribute names (and attribute holes with these names). It sets per-template bits: `in`, `out`, `global`, `animate`. A template with no bits takes the same paths as today. The op stream of an app with no animation must stay byte-identical.
+
+### 4.2 Leaving blocks
+
+- `removeBlock(i)` checks `tmpl(i).out` (or, with a `|global` mark, the bit on any child template). With no outro, it does as now. With one, it emits `leave(i)`, stops the block's subscriptions, marks it `leaving`, and moves it from the slot's `kids` to a new `gone` list on the slot. Its handles stay reserved, so they are not reused.
+- `leaving` blocks are skipped by refresh, by `runActs` (a late event is dropped, like a stale handle), by the debug check and by `verify`.
+- New entry `shp_left(handle)`: the host says the outro ended. The engine emits `remove(i)` and frees the block. The host applies these ops at once; there is no Roc call.
+- A parent removed while children are leaving frees them with it. Its own `remove` range covers their nodes.
+- Insert anchors do not change. A new mount goes before the slot's anchor, so after the leaving nodes. Keyed moves use live neighbours.
+
+### 4.3 Intros
+
+`mountBlock` from `refreshSlot` or `reconcile` (the block's own condition) emits `intro(i)` after the clone when the template has the `in` bit. A mount from `mountSlot` inside a new parent is not local, so it plays only with `|global`. The first mount and hydration play no intros (Svelte's default).
+
+### 4.4 Revival (interruption)
+
+- `show`: the flag becomes true while its part is in `gone`. The engine moves it back to `kids`, emits `revive(i)`, and refreshes it calling every hole, as a mount does, because it missed writes while frozen.
+- `switch`: the key returns to the leaving branch's key.
+- Keyed `each`: a new key equals a leaving block's key. The block gets its new index, and the LIS reconcile places it.
+
+The host reverses the CSS: it drops `data-leave`/`data-closed`, sets `data-enter`, and the CSS transition reverses from its current value [measured on the desktop with a clock]. Built-ins restart the opposite keyframes at the current progress.
+
+### 4.5 FLIP
+
+When a reconcile of a slot whose item template has `animate` will insert, remove or move, the engine emits `flip(anchor)` before its first structural op. Pure hole updates emit nothing.
+
+### 4.6 New ops
+
+| Op | Words | Host action |
+|---|---|---|
+| `INTRO` | first, last | enter phase on the marked elements of the range |
+| `LEAVE` | block handle, first, last | leave phase; when no animation runs there, call `shp_left(handle)` |
+| `REVIVE` | first, last | reverse to the enter phase |
+| `FLIP` | anchor | record the rects of the marked items before the anchor; after this batch's layout, invert and play |
+
+### 4.7 Sets, labels, culling, checks
+
+- Transitions read nothing, so they add no read set. A spec hole is an ordinary attribute hole with its own set.
+- A revived block calls every hole, whatever the write set.
+- The frame subscription carries the labels of the motion field, so a frame refreshes only its readers (E2 of the signals doc).
+- `each_window`: a block that leaves the window because of a scroll is not deleted. Version 1 plays no intro, outro or FLIP in a windowed each (the bits are ignored there). Later, the rule can be: animate only for writes whose set does not contain the window lens.
+- Render law (both check hosts): skip leaving nodes, and ignore the four phase attributes and the host's inline animation style.
+
+## 5. Hosts
+
+### 5.1 One contract
+
+| Step | Host action |
+|---|---|
+| Enter, `css` | Insert with `data-closed data-enter data-transition`. Flush the style once. Remove `data-closed`. When the element's animations end, remove `data-enter data-transition` |
+| Leave, `css` | Set `data-leave data-transition`, flush, set `data-closed`. Make the nodes inert (ignore their events). Wait for the animations under the range to end, then `shp_left` |
+| Built-in or custom | Run its keyframes (built from the spec, `both` fill), then the same end detection |
+| End detection | "No running or pending animation or transition on the element or its subtree." With `motion-reduce:transition-none` there is none, so the removal is immediate. A guard timer ends a stuck leave (10 s) |
+| Reduced motion | The CSS kind follows the app's CSS. Built-ins become instant when the user asks for reduced motion (option, section 9) |
+
+### 5.2 Web (`runtime.js`, shared area)
+
+- Flush: read `getComputedStyle(el).opacity` (forces style), no frame wait.
+- End: `Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished))`.
+- Built-ins: `el.animate(keyframes, { duration, delay, easing, fill: 'both' })`. Custom: the sampled keyframes.
+- FLIP: `getBoundingClientRect` before and after, then `animate([{ transform: inverse }, { transform: 'none' }])`. A leaving item in a FLIP list gets `position: absolute` at its old place (Svelte's `fix_position`).
+- Size: the new ops and the runner are a few KB of JS. The engine part is a gate (A4).
+
+### 5.3 Desktop (Rust host, desktop area)
+
+- Clock: one `Instant` at start. Every `resolve` passes the seconds since then. The harness uses a virtual clock (5.4, 6).
+- Loop: as now, redraw while `is_animating()`, then `Wait`. Leaving blocks are checked after each resolve. A frame subscription keeps the loop at the frame rate while mounted.
+- Flush: apply the first attributes, `resolve(now)`, apply the second, `resolve(now)`. Stylo then sees a before-change style. One extra resolve per batch, not per element.
+- End: the Blitz `getAnimations` patch (7, B3).
+- Built-ins and FLIP: no WAAPI in Blitz, so the host writes `@keyframes` rules into one host `<style>` element. It registers them when a template arrives (the `TEMPLATE` op), not mid-animation, because a stylesheet change restyles the document. It then sets an inline `animation:`. FLIP uses an inline transform plus a transition.
+- Reduced motion: the OS setting through the portal (`org.gnome.desktop.interface enable-animations`, next to Q6a's colour scheme in `portal.rs`). macOS and Windows read their own settings later.
+
+### 5.4 The frame clock
+
+One host clock drives Stylo, the keyframes, the frame subscription's `event` (ms), and FLIP. In tests it is virtual and moves only when the script says so. This is roc-ray's simulation clock idea.
+
+## 6. Tests
+
+| Host | Mechanism |
+|---|---|
+| Desktop harness | Virtual clock, at 0 at start. New `advance MS` moves it, resolves, and runs leave checks and frame subscriptions; `wait MS` also moves it by MS. New `expect animating true\|false` (`is_animating`, leaving blocks, frame subscriptions), `expect leaving N`, `motion reduce\|no-preference`. `expect css` and `expect pixels` at fixed virtual times |
+| Web e2e | Playwright `page.clock` for timers and rAF. A check-build hook `__shp.anim.seek(ms)` pauses every `document.getAnimations()` entry and sets its `currentTime`. `__shp.anim.active()` counts running ones. Screenshots at fixed times |
+| Engine (Zig) | Ops for leave, left, revive, parent removal during leave; events of a leaving block dropped; handles not reused before `left`; TodoMVC's ops byte-identical |
+| Core (`roc test`) | `Motion.step` values at fixed times; `Anim.custom` sampling |
+| Idle | After the last animation: `expect animating false`, and on a window run the frame counter stops (`SHP_LOG_TIMING`) |
+
+Each Blitz patch has a test that fails without it, as for 0028-0034.
+
+## 7. Blitz and Stylo gaps under the patch rule
+
+| # | Gap | Spec | Kind | Patch |
+|---|---|---|---|---|
+| B1 | `prefers-reduced-motion` absent for Servo | Media Queries 5, `prefers-reduced-motion` | missing feature | Stylo 0002 (the feature and a device field), Blitz (a setter as for the colour scheme) |
+| B2 | `@starting-style` off and Gecko-only | CSS Transitions 2, 3.1 starting style | missing feature | Stylo: the pref and the Servo path of `maybe_resolve_starting_style`; Blitz sets the pref |
+| B3 | No `getAnimations()` equivalent | Web Animations 1, `Animatable.getAnimations({ subtree })` | missing feature | Blitz: a read-only query over the animation sets |
+| B4 | No transition or animation events | CSS Transitions 1 section 6, CSS Animations 1 section 4 | missing feature | Blitz: queue `transitionrun/start/end/cancel`, `animationstart/end/iteration/cancel` on the state changes in `resolve_stylist`. Gives `ontransitionend` handlers. Not needed by the engine path |
+| B5 | `inert` | HTML, the `inert` attribute | missing feature | optional; the host ignores leaving nodes' events anyway |
+| B6 | `display` entry with `allow-discrete` | CSS Transitions 2 | missing feature | check after B2 |
+| - | Time 0 in `resolve` | - | **host bug**, not Blitz | A0 |
+
+## 8. Steps
+
+Owner areas: **shared** (engine, core, shpc, web) and **desktop** (Rust host, Blitz patches). A0 to A3 touch no shared file and can start now. A4 onward touch the engine, so they come after W6, as the queue says.
+
+| Step | Layer | Owner | Work | Gate |
+|---|---|---|---|---|
+| A0 | L1 desktop host | desktop | The clock: `Instant` time in `resolve`; harness virtual clock, `advance`, `expect animating` | The probe as `tests/desktop/queue/anim_clock`: the transition at 0.6 after 500 ms, keyframes at 0.5, `expect animating false` after the end. Fails without the fix (measured: 0.2 stays). A window run: the frame counter stops when idle |
+| A1 | Stylo, Blitz, host | desktop | B1, the portal setting, harness `motion` | Both media queries evaluate right in both modes. Fails without the patch |
+| A2 | Stylo, Blitz | desktop | B2 | A new element with `@starting-style` reads 0.5 at 500 ms; Tailwind v4 `starting:` works. Fails without the patch |
+| A3 | Blitz, host | desktop | B3, then B4 and the event routing | Blitz unit tests; an `ontransitionend` handler test |
+| A4 | L1 engine, compile, web runtime, desktop opdom; L3 | shared, then desktop | Template bits, leaving blocks, `shp_left`, `INTRO`/`LEAVE`, the `css` kind, render law and debug check, `Html.transition/intro/outro`, `Anim.css` | Zig tests of 4.2; TodoMVC ops byte-identical; web release host growth stated and accepted; a dialog test on both hosts: values mid-way, nodes present at 100 ms and gone after 200 ms, `expect animating false` after |
+| A5 | L1 engine | shared | Revival for `show` and `switch`, then keyed `each` | A toggle at 50 %: one element, its opacity goes back up from about 0.5 |
+| A6 | L4 shpc, lsp | shared | `transition:`, `in:`, `out:`, `animate:`, `\|local`/`\|global`; `shpc explain` | Goldens; the same ops as the L3 form |
+| A7 | core `Anim`; both hosts | shared, then desktop | Built-ins, `Anim.custom`, reduced motion | Pixel goldens at fixed times on both hosts; keyframes registered once per template (a counter) |
+| A8 | engine, both hosts | shared, then desktop | `animate:flip`, leaving items fixed in place | Mid-reorder goldens; an each without the mark has identical ops |
+| A9 | core `Motion`, L3 `Html.on_frame`, `<shp:frame>`, both hosts | shared, then desktop | Values and the frame subscription | Values at virtual times; hole calls per frame equal the readers; idle when settled |
+| A10 | `packages/ui`, examples | shared | Dialog, menu, select and toast with `Anim.css` and Tailwind; todos with `animate:flip` | Their goldens on both hosts |
+
+## 8.1 Decisions (2026-11-23)
+
+Taken by the desktop manager session under the user's standing instruction (best long-term behaviour, keep Shpadoinkle's identity, decide with the design agent's recommendations). The user can still change any of them before its step is built; the syntax (1) is the one most worth a look, since it is part of the template language.
+
+| Question | Decision |
+|---|---|
+| 1. Main syntax | Svelte's names (`transition:`, `in:`, `out:`, `animate:`, `\|local`/`\|global`) plus `transition:css` as the Tailwind path (Headless UI v2 phase attributes, `data-closed:` etc.) |
+| 2. An outro interrupted by a re-show | The leaving block reverses (as Svelte) |
+| 3. Intros on first render | Off by default, with an app option |
+| 4. Reduced motion for built-ins | Instant by default, with an opt-out per transition |
+| 5. Tweened and spring values | Held in the model, stepped by a frame subscription mounted only while a value moves |
+| 6. The desktop clock fix | Now, as desktop queue Q8 with A1-A3 after it, ahead of the shared steps |
+
+## 9. Questions for the user (as asked; decided in 8.1)
+
+1. **Main syntax.** (a) S3: Svelte directive names, with `transition:css` driving Headless UI v2 phase attributes, plus the built-ins. (b) Svelte built-ins only. (c) Headless UI v1 class lists. Recommended: (a).
+2. **Interruption.** (a) Re-showing reverses the leaving block (Svelte, Headless UI). (b) A new block mounts while the old one fades out. Recommended: (a). It is step A5, and it needs leaving blocks to keep their handles.
+3. **Intros on the first mount.** (a) Off, as in Svelte, with an app option to turn them on. (b) Always on. Recommended: (a).
+4. **Reduced motion for built-ins.** (a) Instant by default, with `|always` to opt out. (b) The app decides. Recommended: (a). The CSS kind always follows the app's own CSS.
+5. **Values.** (a) Model-held `Tween`/`Spring` with a frame subscription. (b) Host-interpolated holes. Recommended: (a). Style values use CSS transitions.
+6. **Timing of A0.** The time-0 bug affects any Tailwind `transition` class on the desktop today. Recommended: take A0 now, as desktop work queue item Q8, before the rest of item 6.
