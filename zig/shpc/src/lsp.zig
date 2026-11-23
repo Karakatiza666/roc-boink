@@ -5,7 +5,12 @@
 //!
 //! What it gives:
 //!   - diagnostics as you type: shpc's passes on the open buffer (the messages of
-//!     section 7, from `Diag.items`), debounced, no roc run;
+//!     section 7, from `Diag.items`), debounced, no roc run; and each use of a
+//!     sibling component checked against its `Props`;
+//!   - across files: an edit of a component (`Counter.shp`) diagnoses again, with
+//!     the same debounce, the open templates that use it (each document keeps the
+//!     components its last parse used, `scope.componentsUsed`); its save checks the
+//!     whole app directory, users included;
 //!   - diagnostics on save: `shpc check` of the app directory in a child process
 //!     with a time limit, roc's report mapped to the `.shp` lines (5.9), published
 //!     for each file it names; typing never waits for it;
@@ -237,6 +242,19 @@ const Document = struct {
     due: ?i96 = null,
     /// The typing diagnostics, a JSON array.
     typing: []u8,
+    /// The components (sibling modules) its last text that parsed uses.
+    uses: [][]u8 = &.{},
+
+    fn freeUses(d: *Document, gpa: Allocator) void {
+        for (d.uses) |u| gpa.free(u);
+        gpa.free(d.uses);
+        d.uses = &.{};
+    }
+
+    fn usesModule(d: *const Document, name: []const u8) bool {
+        for (d.uses) |u| if (std.mem.eql(u8, u, name)) return true;
+        return false;
+    }
 };
 
 const Server = struct {
@@ -258,12 +276,13 @@ const Server = struct {
     shutdown: bool = false,
 
     fn deinit(s: *Server) void {
-        for (s.docs.items) |d| {
+        for (s.docs.items) |*d| {
             s.gpa.free(d.uri);
             s.gpa.free(d.path);
             s.gpa.free(d.text);
             s.gpa.free(d.typing);
             if (d.good) |g| s.gpa.free(g);
+            d.freeUses(s.gpa);
         }
         s.docs.deinit(s.gpa);
         var it = s.checked.iterator();
@@ -361,17 +380,45 @@ const Server = struct {
         return out;
     }
 
+    /// The open `.shp` buffers beside `d` (its components' text wins over their files).
+    fn siblingDocs(s: *const Server, a: Allocator, d: *const Document) []const analyze.Doc {
+        var out: std.ArrayList(analyze.Doc) = .empty;
+        const dir = std.fs.path.dirname(d.path) orelse ".";
+        for (s.docs.items) |o| {
+            if (o.path.ptr == d.path.ptr or !std.mem.endsWith(u8, o.path, ".shp")) continue;
+            if (!std.mem.eql(u8, std.fs.path.dirname(o.path) orelse ".", dir)) continue;
+            out.append(a, .{ .path = o.path, .text = o.text }) catch return out.items;
+        }
+        return out.items;
+    }
+
+    /// `path` (a component, say) changed: the open templates beside it that use it
+    /// get their diagnostics at `due` (or sooner, if theirs were due before).
+    fn dueUsers(s: *Server, path: []const u8, due: i96) void {
+        if (!std.mem.endsWith(u8, path, ".shp")) return;
+        const name = std.fs.path.stem(path);
+        const dir = std.fs.path.dirname(path) orelse ".";
+        for (s.docs.items) |*u| {
+            if (std.mem.eql(u8, u.path, path) or !u.usesModule(name)) continue;
+            if (!std.mem.eql(u8, std.fs.path.dirname(u.path) orelse ".", dir)) continue;
+            u.due = if (u.due) |x| @min(x, due) else due;
+        }
+    }
+
     fn diagnoseDoc(s: *Server, a: Allocator, d: *Document) void {
         d.due = null;
-        const answer = s.ask(a, .{ .op = "diagnose", .path = d.path, .text = d.text });
+        const answer = s.ask(a, .{ .op = "diagnose", .path = d.path, .text = d.text, .open = s.siblingDocs(a, d) });
         var typing: []const u8 = "[]";
         if (answer) |json| {
-            const Diagnosed = struct { parsed: bool, diagnostics: std.json.Value };
+            const Diagnosed = struct { parsed: bool, diagnostics: std.json.Value, uses: []const []const u8 = &.{} };
             if (std.json.parseFromSliceLeaky(Diagnosed, a, json, .{ .ignore_unknown_fields = true })) |r| {
                 typing = std.json.Stringify.valueAlloc(a, r.diagnostics, .{}) catch "[]";
                 if (r.parsed) {
                     if (d.good) |g| s.gpa.free(g);
                     d.good = s.gpa.dupe(u8, d.text) catch null;
+                    // The map of users: what this text uses (a broken text keeps the last).
+                    d.freeUses(s.gpa);
+                    d.uses = dupeAll(s.gpa, r.uses) catch &.{};
                 }
             } else |_| {}
         } else {
@@ -435,6 +482,8 @@ const Server = struct {
             s.didSave(a, m.params) catch note(s.log, "didSave unreadable, skipped", .{});
         } else if (std.mem.eql(u8, method, "textDocument/didClose")) {
             s.didClose(a, m.params) catch note(s.log, "didClose unreadable, skipped", .{});
+        } else if (std.mem.eql(u8, method, "workspace/didChangeWatchedFiles")) {
+            s.didChangeWatchedFiles(a, m.params) catch note(s.log, "didChangeWatchedFiles unreadable, skipped", .{});
         } else if (std.mem.eql(u8, method, "textDocument/completion")) {
             const i = id orelse return null;
             s.respondRaw(a, i, s.question(a, "complete", m.params) orelse "[]");
@@ -492,6 +541,7 @@ const Server = struct {
             s.gpa.free(d.text);
             d.text = try s.gpa.dupe(u8, p.textDocument.text);
             d.due = s.now();
+            s.dueUsers(d.path, s.now());
             return;
         }
         try s.docs.append(s.gpa, .{
@@ -501,6 +551,8 @@ const Server = struct {
             .typing = try s.gpa.dupe(u8, "[]"),
             .due = s.now(),
         });
+        // Its buffer may differ from its file, which its users read until now.
+        s.dueUsers(path, s.now());
     }
 
     fn didChange(s: *Server, a: Allocator, params: std.json.Value) !void {
@@ -523,21 +575,38 @@ const Server = struct {
             s.gpa.free(kv.value);
         }
         d.due = s.now() + @as(i96, s.cfg.debounce_ms) * std.time.ns_per_ms;
+        // A component's edit: its users again, with the same debounce.
+        s.dueUsers(d.path, d.due.?);
     }
 
     fn didClose(s: *Server, a: Allocator, params: std.json.Value) !void {
         const P = struct { textDocument: TextDocument };
         const p = try std.json.parseFromValueLeaky(P, a, params, .{ .ignore_unknown_fields = true });
         for (s.docs.items, 0..) |d, k| if (std.mem.eql(u8, d.uri, p.textDocument.uri)) {
-            const gone = s.docs.swapRemove(k);
+            var gone = s.docs.swapRemove(k);
             s.publishEmpty(a, gone.uri);
+            // Its users read its file from now on.
+            s.dueUsers(gone.path, s.now());
             s.gpa.free(gone.uri);
             s.gpa.free(gone.path);
             s.gpa.free(gone.text);
             s.gpa.free(gone.typing);
             if (gone.good) |g| s.gpa.free(g);
+            gone.freeUses(s.gpa);
             return;
         };
+    }
+
+    /// A file changed on the disk (an editor that watches `*.shp`): the open
+    /// templates that use it, if it is a component and not open.
+    fn didChangeWatchedFiles(s: *Server, a: Allocator, params: std.json.Value) !void {
+        const P = struct { changes: []const struct { uri: []const u8 } };
+        const p = try std.json.parseFromValueLeaky(P, a, params, .{ .ignore_unknown_fields = true });
+        for (p.changes) |c| {
+            if (s.find(c.uri) != null) continue; // its buffer wins over the file
+            const path = pathOf(a, c.uri) catch continue;
+            s.dueUsers(path, s.now() + @as(i96, s.cfg.debounce_ms) * std.time.ns_per_ms);
+        }
     }
 
     fn publishEmpty(s: *Server, a: Allocator, uri: []const u8) void {
@@ -651,6 +720,20 @@ const Server = struct {
         return null;
     }
 };
+
+fn dupeAll(gpa: Allocator, xs: []const []const u8) ![][]u8 {
+    const out = try gpa.alloc([]u8, xs.len);
+    var n: usize = 0;
+    errdefer {
+        for (out[0..n]) |x| gpa.free(x);
+        gpa.free(out);
+    }
+    for (xs) |x| {
+        out[n] = try gpa.dupe(u8, x);
+        n += 1;
+    }
+    return out;
+}
 
 fn pathOfOrEmpty(a: Allocator, uri: []const u8) []const u8 {
     return pathOf(a, uri) catch "";
@@ -941,4 +1024,47 @@ test "lsp: a session in-process: opened, broken, fixed, completed, shut down" {
     // The open's diagnostics are empty; the change's have the mismatch (or, when both
     // edits were read before the debounce ran, only the last state is published).
     try std.testing.expect(std.mem.indexOf(u8, out, "\"uri\":\"" ++ uri ++ "\",\"diagnostics\":") != null);
+}
+
+test "lsp: an edit of a component diagnoses the open templates that use it again" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const counter = "<script lang=\"roc\" component>\nModel : { count : I64 }\n\nProps : { label : Str }\n</script>\n\n<b>{label}: {count}</b>\n";
+    const shop = "<script lang=\"roc\">\nimport Counter\n\nModel : { total : Counter.Model }\n</script>\n\n<main><Counter state={total} label=\"Total\" /></main>\n";
+    const open_ = struct {
+        fn msg(a: Allocator, uri: []const u8, text: []const u8) ![]const u8 {
+            const t = try std.json.Stringify.valueAlloc(a, text, .{});
+            return std.fmt.allocPrint(a, "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{\"textDocument\":{{\"uri\":\"{s}\",\"languageId\":\"shp\",\"version\":1,\"text\":{s}}}}}}}", .{ uri, t });
+        }
+    };
+    // Line 3 of Counter.shp, `Props : { label : Str }`: `label` (characters 10 to 15) becomes `title`, then back.
+    const edit = "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{{\"textDocument\":{{\"uri\":\"file:///x/Counter.shp\",\"version\":{d}}},\"contentChanges\":[{{\"range\":{{\"start\":{{\"line\":3,\"character\":10}},\"end\":{{\"line\":3,\"character\":15}}}},\"text\":\"{s}\"}}]}}}}";
+    const msgs = [_][]const u8{
+        \\{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+        ,
+        try open_.msg(arena, "file:///x/Counter.shp", counter),
+        try open_.msg(arena, "file:///x/Shop.shp", shop),
+        try std.fmt.allocPrint(arena, edit, .{ 2, "title" }),
+        try std.fmt.allocPrint(arena, edit, .{ 3, "label" }),
+        \\{"jsonrpc":"2.0","id":4,"method":"shutdown"}
+        ,
+        \\{"jsonrpc":"2.0","method":"exit"}
+        ,
+    };
+    var input_bytes: std.ArrayList(u8) = .empty;
+    for (msgs) |m| try input_bytes.print(arena, "Content-Length: {d}\r\n\r\n{s}", .{ m.len, m });
+    var input: Io.Reader = .fixed(input_bytes.items);
+    var output: Io.Writer.Allocating = .init(arena);
+    var log: Io.Writer.Allocating = .init(arena);
+    const cfg: Config = .{ .shpc = "shpc", .self_exe = "shpc", .in_process = true, .debounce_ms = 0, .await_reader = true };
+    try std.testing.expectEqual(@as(u8, 0), try serve(std.testing.allocator, std.testing.io, cfg, &input, &output.writer, &log.writer));
+    // Shop's diagnostics, in order: none (opened), the missing prop (Counter's edit), none (fixed).
+    var shop_runs: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitSequence(u8, output.written(), "Content-Length: ");
+    while (it.next()) |m| if (std.mem.indexOf(u8, m, "\"uri\":\"file:///x/Shop.shp\"")) |_| try shop_runs.append(arena, m);
+    try std.testing.expectEqual(@as(usize, 3), shop_runs.items.len);
+    try std.testing.expect(std.mem.indexOf(u8, shop_runs.items[0], "\"diagnostics\":[]") != null);
+    try std.testing.expect(std.mem.indexOf(u8, shop_runs.items[1], "takes the prop `title : Str`") != null);
+    try std.testing.expect(std.mem.indexOf(u8, shop_runs.items[2], "\"diagnostics\":[]") != null);
 }

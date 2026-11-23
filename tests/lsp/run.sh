@@ -6,7 +6,8 @@
 #
 # tests/lsp/client.py drives the server: the messages.txt and report.txt goldens through
 # it, completion, definition and hover against tests/shpc/features and m2, broken buffers,
-# debounce, and a completion during a save check. It runs twice: with the worker (the
+# debounce, diagnostics across files (an edit of a component shows in its users), and a
+# completion during a save check. It runs twice: with the worker (the
 # parser in a child process, the default) and --in-process, the second without the
 # broken-buffer sweep (an in-process hang would hang the server; the worker guards it).
 # Every wait of the client has a time limit, and so does the whole run.
@@ -27,5 +28,5 @@ roc_args=()
 echo "== shpc lsp (worker)"
 timeout 1200 python3 tests/lsp/client.py "${roc_args[@]}" -- "$server" lsp || fail=1
 echo "== shpc lsp --in-process"
-timeout 600 python3 tests/lsp/client.py --only messages,complete,define,hover,debounce -- "$server" lsp --in-process || fail=1
+timeout 600 python3 tests/lsp/client.py --only messages,complete,define,hover,debounce,crossfile -- "$server" lsp --in-process || fail=1
 exit $fail

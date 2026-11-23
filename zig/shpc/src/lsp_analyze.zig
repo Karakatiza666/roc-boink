@@ -9,7 +9,8 @@
 //! and `Diag.items` holds its messages as data (section 7), so a template gets
 //! exactly the messages `shpc emit` prints. Completion and definition read
 //! shpc's parse tree (`parse.Parser`), its script scan (`parse.scanScript`,
-//! `parse.recordFields`) and the scope rules of 4.4 on that tree. Hover gives the
+//! `parse.recordFields`) and the scope rules of 4.4 on that tree (scope.zig, shared
+//! with shpc). Hover gives the
 //! type P3 knows for a name and, from `gen.compile` with `.explain = .json` (W3),
 //! the read or write set of the hole, handler, keys or label scope at the point.
 
@@ -19,6 +20,7 @@ const Allocator = std.mem.Allocator;
 const parse = @import("parse.zig");
 const gen = @import("gen.zig");
 const diagm = @import("diag.zig");
+const scopem = @import("scope.zig");
 
 pub const Position = struct { line: u32, character: u32 };
 pub const Range = struct { start: Position, end: Position };
@@ -91,6 +93,9 @@ pub const Diagnosed = struct {
     /// The markup parsed (P1, P2): the text can serve completion later.
     parsed: bool,
     diagnostics: []const Diagnostic,
+    /// The components the template uses (`scope.componentsUsed`), when it parsed:
+    /// the server checks it again after an edit of one of them.
+    uses: []const []const u8 = &.{},
 };
 
 /// The messages `shpc emit` gives for this text, as diagnostics.
@@ -114,6 +119,88 @@ pub fn diagnose(a: Allocator, path: []const u8, src: []const u8) Allocator.Error
     };
     for (d.items.items) |m| try out.append(a, fromMessage(src, m));
     return .{ .parsed = parsed, .diagnostics = out.items };
+}
+
+/// `diagnose`, and each use of a sibling component checked against the
+/// component's `Props` (its open buffer, else its file): a prop it does not
+/// declare (a warning: roc's records are open), one it declares that the use
+/// does not give (an error: the component reads it). shpc compiles one template
+/// at a time, so roc finds these only at the save check; these come as you type,
+/// in this template and after an edit of the component.
+pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnosed {
+    var r = try diagnose(a, req.path, req.text);
+    if (!r.parsed) return r;
+    const file = parseTree(a, req.text) orelse return r;
+    const uses = try scopem.componentsUsed(a, req.text, file.nodes);
+    var names: std.ArrayList([]const u8) = .empty;
+    var out: std.ArrayList(Diagnostic) = .empty;
+    try out.appendSlice(a, r.diagnostics);
+    var an = try Analyzer.init(a, io, req);
+    for (uses) |u| {
+        for (names.items) |n| {
+            if (std.mem.eql(u8, n, u.name)) break;
+        } else try names.append(a, u.name);
+        const el = elementAt(file.nodes, u.at) orelse continue;
+        const m = an.module(u.name) orelse continue;
+        if (!m.shp or !m.component or !m.props_known) continue;
+        try checkProps(a, req.text, el, u.name, m, &out);
+    }
+    r.diagnostics = out.items;
+    r.uses = names.items;
+    return r;
+}
+
+/// The element whose tag starts at `at`.
+fn elementAt(nodes: []const parse.Node, at: u32) ?*const parse.Element {
+    for (nodes) |*n| switch (n.*) {
+        .element => |*el| {
+            if (el.tag.start == at) return el;
+            if (elementAt(el.kids, at)) |e| return e;
+        },
+        .if_ => |x| {
+            for (x.arms) |arm| if (elementAt(arm.body, at)) |e| return e;
+            if (x.else_) |els| if (elementAt(els, at)) |e| return e;
+        },
+        .each => |x| {
+            if (elementAt(x.body, at)) |e| return e;
+            if (x.else_) |els| if (elementAt(els, at)) |e| return e;
+        },
+        .key => |x| if (elementAt(x.body, at)) |e| return e,
+        .snippet => |x| if (elementAt(x.body, at)) |e| return e,
+        else => {},
+    };
+    return null;
+}
+
+fn checkProps(a: Allocator, src: []const u8, el: *const parse.Element, tag: []const u8, m: *const Module, out: *std.ArrayList(Diagnostic)) Allocator.Error!void {
+    var list: std.ArrayList(u8) = .empty;
+    for (m.props, 0..) |p, k| try list.print(a, "{s}`{s}`", .{ if (k == 0) "" else ", ", p.name });
+    const declared: []const u8 = if (m.props.len == 0) try std.fmt.allocPrint(a, "`{s}` has no props", .{tag}) else try std.fmt.allocPrint(a, "the props of `{s}` are {s}", .{ tag, list.items });
+    for (el.attrs) |at| {
+        if (at.kind != .plain) continue; // shpc's own message
+        const name = at.name.text(src);
+        if (std.mem.eql(u8, name, "state")) continue;
+        for (m.props) |p| {
+            if (std.mem.eql(u8, p.name, name)) break;
+        } else try out.append(a, .{
+            .range = rangeOf(src, at.name.start, at.name.end),
+            .severity = 2,
+            .code = "COMPONENT PROP",
+            .source = "shpc lsp",
+            .message = try std.fmt.allocPrint(a, "`{s}` is not a prop of `{s}` ({s}.shp): {s}.", .{ name, tag, tag, declared }),
+        });
+    }
+    for (m.props) |p| {
+        for (el.attrs) |at| {
+            if (at.kind == .plain and std.mem.eql(u8, at.name.text(src), p.name)) break;
+        } else try out.append(a, .{
+            .range = rangeOf(src, el.tag.start, el.tag.end),
+            .severity = 1,
+            .code = "COMPONENT PROP",
+            .source = "shpc lsp",
+            .message = try std.fmt.allocPrint(a, "`{s}` takes the prop `{s} : {s}` ({s}.shp), and this use does not give it.", .{ tag, p.name, p.ty, tag }),
+        });
+    }
 }
 
 /// The one place that turns a message of shpc into a diagnostic.
@@ -318,6 +405,8 @@ const Module = struct {
     component: bool = false,
     fields: []const parse.Field = &.{},
     props: []const parse.Field = &.{},
+    /// The scripts parsed and `Props` (if any) is a record: `props` is all of them.
+    props_known: bool = false,
     shp: bool,
 };
 
@@ -434,8 +523,11 @@ fn scanModule(a: Allocator, path: []const u8, src: []const u8, shp: bool) !Modul
     m.names = names.items;
     m.aliases = aliases.items;
     if (aliasNamed(m.aliases, m.model)) |al| m.fields = (try parse.recordFields(a, al.body)) orelse &.{};
+    m.props_known = true;
     if (m.component) if (aliasNamed(m.aliases, "Props")) |al| {
-        m.props = (try parse.recordFields(a, al.body)) orelse &.{};
+        if (try parse.recordFields(a, al.body)) |fs| {
+            m.props = fs;
+        } else m.props_known = false;
     };
     return m;
 }
@@ -494,117 +586,55 @@ fn treeAt(a: Allocator, src: []const u8, good: ?[]const u8, off: u32) ?Tree {
     };
 }
 
-const Kind = enum { item, index, constant, key, param, special };
-
-const Binding = struct {
-    name: []const u8,
-    kind: Kind,
-    /// Where the name is bound, in the tree's text (`Tree.back` for the buffer).
-    at: ?u32,
-    ty: ?TypeRef = null,
-    detail: []const u8 = "",
-};
-
+/// The names in scope at the point: the template's (scope.zig, the rules of 4.4,
+/// one implementation with shpc) and the model, props and fields the template adds,
+/// with their types.
 const Scope = struct {
     an: *Analyzer,
     tree: Tree,
-    names: std.ArrayList(Binding) = .empty,
-    /// In a snippet body: only its parameters and the model (4.6).
-    in_snippet: bool = false,
-    /// In the body of an `{#each ... select=}`.
-    in_select: bool = false,
+    at: scopem.At = .{ .names = &.{}, .in_snippet = false, .in_select = false },
 
-    fn push(s: *Scope, b: Binding) void {
-        s.names.append(s.an.a, b) catch {};
+    fn init(an: *Analyzer, tree: ?Tree, src: []const u8, off: u32) Scope {
+        var s: Scope = .{ .an = an, .tree = tree orelse .{ .file = .{ .scripts = &.{}, .nodes = &.{} }, .src = src, .off = off, .stale = false } };
+        if (tree) |t| s.at = scopem.scopeAt(an.a, t.src, t.file.nodes, t.off) catch s.at;
+        return s;
     }
 
-    fn find(s: *const Scope, name: []const u8) ?Binding {
-        var k = s.names.items.len;
-        while (k > 0) {
-            k -= 1;
-            if (std.mem.eql(u8, s.names.items[k].name, name)) return s.names.items[k];
-        }
-        return null;
+    fn find(s: *const Scope, name: []const u8) ?scopem.Binding {
+        return scopem.find(s.at, name);
     }
 
-    fn walk(s: *Scope, nodes: []const parse.Node, end: u32) void {
-        const off = s.tree.off;
-        for (nodes, 0..) |n, i| {
-            const start = nodeStart(n);
-            const e: u32 = if (i + 1 < nodes.len) nodeStart(nodes[i + 1]) else end;
-            if (off < start) return;
-            if (n == .const_) {
-                // Later in its block (4.4).
-                if (off > n.const_.e.span.end) s.push(.{ .name = n.const_.name.text(s.tree.src), .kind = .constant, .at = n.const_.name.start, .detail = n.const_.e.span.text(s.tree.src) });
-                continue;
-            }
-            if (off >= e and i + 1 < nodes.len) continue;
-            s.descend(n, e);
-            return;
-        }
+    /// What completion says of the binding `names[k]`.
+    fn detailAt(s: *Scope, k: usize) []const u8 {
+        const b = s.at.names[k];
+        return switch (b.kind) {
+            .item => if (s.typeAt(k)) |t| t.text else "item",
+            .index => "U64, the index",
+            .selected => "Bool: this item's key is the selected one",
+            .constant, .key, .param => b.detail,
+        };
     }
 
-    fn descend(s: *Scope, n: parse.Node, end: u32) void {
-        const off = s.tree.off;
-        const src = s.tree.src;
-        switch (n) {
-            .element => |el| s.walk(el.kids, end),
-            .if_ => |x| {
-                var pick: ?[]const parse.Node = null;
-                for (x.arms) |arm| if (arm.body.len > 0 and nodeStart(arm.body[0]) <= off) {
-                    pick = arm.body;
-                };
-                if (x.else_) |els| if (els.len > 0 and nodeStart(els[0]) <= off) {
-                    pick = els;
-                };
-                if (pick) |p| s.walk(p, end);
-            },
-            .each => |x| {
-                const ty = s.eachItemType(x);
-                if (off <= x.tag_end) {
-                    // In the block tag: the key and `select=` see the item.
-                    if (off > x.item.end) s.pushItem(x, ty);
-                    return;
-                }
-                if (x.else_) |els| if (els.len > 0 and nodeStart(els[0]) <= off) {
-                    s.walk(els, end);
-                    return;
-                };
-                s.pushItem(x, ty);
-                if (x.select != null) s.in_select = true;
-                s.walk(x.body, end);
-            },
-            .key => |x| {
-                if (x.as_) |as_| if (off > x.e.span.end) s.push(.{ .name = as_.text(src), .kind = .key, .at = as_.start, .detail = x.e.span.text(src) });
-                s.walk(x.body, end);
-            },
-            .snippet => |x| {
-                s.names.clearRetainingCapacity();
-                s.in_snippet = true;
-                for (x.params) |p| s.push(.{ .name = p.text(src), .kind = .param, .at = p.start, .detail = "snippet parameter" });
-                s.walk(x.body, end);
-            },
-            else => {},
-        }
-    }
-
-    fn pushItem(s: *Scope, x: parse.Each, ty: ?TypeRef) void {
-        const src = s.tree.src;
-        s.push(.{ .name = x.item.text(src), .kind = .item, .at = x.item.start, .ty = ty, .detail = if (ty) |t| t.text else "item" });
-        if (x.index) |ix| s.push(.{ .name = ix.text(src), .kind = .index, .at = ix.start, .detail = "U64, the index" });
-    }
-
-    /// The item type of an `{#each}`: the type of its source path, `List(T)`.
-    fn eachItemType(s: *Scope, x: parse.Each) ?TypeRef {
+    /// The type of the binding `names[k]`: an item's is the item type of its
+    /// `{#each}` source, `List(T)`, read with the names bound before it.
+    fn typeAt(s: *Scope, k: usize) ?TypeRef {
+        const b = s.at.names[k];
+        if (b.kind != .item) return null;
+        const x = b.each orelse return null;
         const path = leadingPath(s.an.a, x.src.span.text(s.tree.src)) orelse return null;
-        const t = s.typeOfPath(path) orelse return null;
+        const t = s.typeOfPathIn(path, k) orelse return null;
         return s.an.itemType(t);
     }
 
     /// The type of `a.b.c`, from the binding of `a` and the fields after it.
     fn typeOfPath(s: *Scope, path: []const []const u8) ?TypeRef {
+        return s.typeOfPathIn(path, s.at.names.len);
+    }
+
+    /// `typeOfPath` with the template names `names[0..limit]`.
+    fn typeOfPathIn(s: *Scope, path: []const []const u8, limit: usize) ?TypeRef {
         if (path.len == 0) return null;
-        var t = s.typeOfName(path[0]) orelse return null;
+        var t = s.typeOfName(path[0], limit) orelse return null;
         for (path[1..]) |seg| {
             const fs = s.an.fieldsOf(t, 0) orelse return null;
             const f = for (fs) |f| {
@@ -615,29 +645,19 @@ const Scope = struct {
         return t;
     }
 
-    fn typeOfName(s: *Scope, name: []const u8) ?TypeRef {
+    fn typeOfName(s: *Scope, name: []const u8, limit: usize) ?TypeRef {
         const self = s.an.self;
-        if (s.find(name)) |b| return b.ty;
+        var k = limit;
+        while (k > 0) {
+            k -= 1;
+            if (std.mem.eql(u8, s.at.names[k].name, name)) return s.typeAt(k);
+        }
         if (std.mem.eql(u8, name, "model") and !self.component) return .{ .text = self.model, .mod = self };
         for (self.fields) |f| if (std.mem.eql(u8, f.name, name)) return .{ .text = f.ty, .mod = self };
         for (self.props) |f| if (std.mem.eql(u8, f.name, name)) return .{ .text = f.ty, .mod = self };
         return null;
     }
 };
-
-fn nodeStart(n: parse.Node) u32 {
-    return switch (n) {
-        .element => |e| e.open,
-        .text => |t| t.start,
-        .expr => |e| e.span.start,
-        .if_ => |x| x.open,
-        .each => |x| x.open,
-        .key => |x| x.open,
-        .const_ => |x| x.open,
-        .snippet => |x| x.open,
-        .render => |x| x.open,
-    };
-}
 
 /// `todos` of `todos.keep_if(f)`, `row.tags` of `row.tags`: the names and
 /// fields before a call.
@@ -786,8 +806,7 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
     const src = an.req.text;
     const before = pathBefore(a, src, start, off);
     const tree = treeAt(a, src, an.req.good, off);
-    var scope: Scope = .{ .an = an, .tree = tree orelse .{ .file = .{ .scripts = &.{}, .nodes = &.{} }, .src = src, .off = off, .stale = false } };
-    if (tree) |t| scope.walk(t.file.nodes, @intCast(t.src.len));
+    var scope = Scope.init(an, tree, src, off);
     if (before.path.len > 0) {
         if (before.path[0].len == 0) return; // after a call: Roc's business
         const t = scope.typeOfPath(before.path) orelse return;
@@ -797,34 +816,33 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
     }
     // Names in scope, innermost first.
     var seen: std.StringHashMapUnmanaged(void) = .empty;
-    var k = scope.names.items.len;
+    var k = scope.at.names.len;
     while (k > 0) {
         k -= 1;
-        const b = scope.names.items[k];
+        const b = scope.at.names[k];
         if ((try seen.getOrPut(a, b.name)).found_existing) continue;
         try out.append(a, .{ .label = b.name, .kind = switch (b.kind) {
             .constant, .key => K.constant,
             else => K.variable,
-        }, .detail = b.detail });
+        }, .detail = scope.detailAt(k) });
     }
     const self = an.self;
     for (self.fields) |f| if (!(try seen.getOrPut(a, f.name)).found_existing)
         try out.append(a, .{ .label = f.name, .kind = K.field, .detail = try std.fmt.allocPrint(a, "{s} (field of {s})", .{ f.ty, self.model }) });
     for (self.props) |f| if (!(try seen.getOrPut(a, f.name)).found_existing)
         try out.append(a, .{ .label = f.name, .kind = K.property, .detail = try std.fmt.allocPrint(a, "{s} (prop)", .{f.ty}) });
-    if (!self.component and !scope.in_snippet) try out.append(a, .{ .label = "model", .kind = K.variable, .detail = self.model });
+    if (!self.component and !scope.at.in_snippet) try out.append(a, .{ .label = "model", .kind = K.variable, .detail = self.model });
     const handler = owner == .attr and std.mem.startsWith(u8, word, "on");
     if (handler) {
         try out.append(a, .{ .label = "event", .kind = K.variable, .detail = "Str, the event data" });
         if (!self.component) try out.append(a, .{ .label = "ctx", .kind = K.variable, .detail = "the Ctx of the handler (effects)" });
-        if (scope.in_select) try out.append(a, .{ .label = "select", .kind = K.keyword, .detail = "select this item" });
-        for (scope.names.items) |b| if (b.kind == .item) {
+        if (scope.at.in_select) try out.append(a, .{ .label = "select", .kind = K.keyword, .detail = "select this item" });
+        for (scope.at.names) |b| if (b.kind == .item) {
             try out.append(a, .{ .label = "drop", .kind = K.function, .detail = "drop(item): remove an {#each} item" });
             break;
         };
     }
-    if (scope.in_select) try out.append(a, .{ .label = "selected", .kind = K.variable, .detail = "Bool: this item's key is the selected one" });
-    if (scope.in_snippet) return;
+    if (scope.at.in_snippet) return;
     for (self.names) |n| {
         const name = n.text(self.src);
         if ((try seen.getOrPut(a, name)).found_existing) continue;
@@ -989,8 +1007,7 @@ pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Locati
             }
             const before = pathBefore(a, src, x.start, ws);
             const tree = treeAt(a, src, req.good, off);
-            var scope: Scope = .{ .an = &an, .tree = tree orelse .{ .file = .{ .scripts = &.{}, .nodes = &.{} }, .src = src, .off = off, .stale = false } };
-            if (tree) |t| scope.walk(t.file.nodes, @intCast(t.src.len));
+            var scope = Scope.init(&an, tree, src, off);
             if (before.path.len > 0) {
                 if (before.path[0].len == 0) return out.items;
                 const t = scope.typeOfPath(before.path) orelse return out.items;
@@ -1001,7 +1018,7 @@ pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Locati
                 return out.items;
             }
             if (scope.find(word)) |b| {
-                if (b.at) |o| try out.append(a, locAt(an.self, scope.tree.back(o), word.len));
+                try out.append(a, locAt(an.self, scope.tree.back(b.at), word.len));
                 return out.items;
             }
             if (x.owner == .block and std.mem.eql(u8, x.word, "render")) if (tree) |t| {
@@ -1122,8 +1139,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
         const x = ctx.expr;
         const before = pathBefore(a, src, x.start, ws);
         const tree = treeAt(a, src, req.good, off);
-        var scope: Scope = .{ .an = &an, .tree = tree orelse .{ .file = .{ .scripts = &.{}, .nodes = &.{} }, .src = src, .off = off, .stale = false } };
-        if (tree) |t| scope.walk(t.file.nodes, @intCast(t.src.len));
+        var scope = Scope.init(&an, tree, src, off);
         if (before.path.len == 0 or before.path[0].len > 0) {
             const path = try std.mem.concat(a, []const u8, &.{ before.path, &.{word} });
             if (scope.typeOfPath(path)) |t| {
@@ -1134,6 +1150,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
                 if (scope.find(word)) |b| {
                     if (b.kind == .index) try md.print(a, "```roc\n{s} : U64\n```\nthe index of the item\n", .{word});
                     if (b.kind == .constant or b.kind == .key) try md.print(a, "```roc\n{s} = {s}\n```\n", .{ word, b.detail });
+                    if (b.kind == .selected) try md.print(a, "```roc\n{s} : Bool\n```\nthis item's key is the selected one\n", .{word});
                 } else for (an.self.names) |n| if (std.mem.eql(u8, n.text(an.self.src), word)) {
                     const ann = annotation(an.self.src, n);
                     if (ann.len > 0) try md.print(a, "```roc\n{s}\n```\n", .{ann});
@@ -1222,7 +1239,7 @@ pub fn answer(a: Allocator, io: Io, req: Request) Allocator.Error![]const u8 {
     const opts: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
     const json = &w.writer;
     if (std.mem.eql(u8, req.op, "diagnose")) {
-        std.json.Stringify.value(try diagnose(a, req.path, req.text), opts, json) catch return error.OutOfMemory;
+        std.json.Stringify.value(try diagnoseUses(a, io, req), opts, json) catch return error.OutOfMemory;
     } else if (std.mem.eql(u8, req.op, "complete")) {
         std.json.Stringify.value(try complete(a, io, req), opts, json) catch return error.OutOfMemory;
     } else if (std.mem.eql(u8, req.op, "define")) {
@@ -1335,4 +1352,73 @@ test "lsp_analyze: definitions of an item, a field, a script function" {
     r.position = pointAfter(sample, "{lef");
     const func = try define(a, testing.io, r);
     try testing.expectEqual(@as(u32, 5), func[0].range.start.line);
+}
+
+test "lsp_analyze: `selected` in the body of an {#each ... select=}, from scope.zig" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\<script lang="roc">
+        \\Row : { id : Str }
+        \\
+        \\Model : { rows : List(Row), sel : Str }
+        \\</script>
+        \\
+        \\<ul>
+        \\  {#each rows as row (row.id) select={sel}}
+        \\    <li class:on={selected}>{row.id}</li>
+        \\  {/each}
+        \\  <p>{sel}</p>
+        \\</ul>
+        \\
+    ;
+    const in_body = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sel.shp", .text = src, .position = pointAfter(src, "class:on={") });
+    try testing.expect(hasLabel(in_body, "selected") and hasLabel(in_body, "row"));
+    var n: usize = 0;
+    for (in_body) |it| if (std.mem.eql(u8, it.label, "selected")) {
+        n += 1;
+        try testing.expectEqualStrings("Bool: this item's key is the selected one", it.detail);
+    };
+    try testing.expectEqual(@as(usize, 1), n);
+    const outside = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sel.shp", .text = src, .position = pointAfter(src, "<p>{") });
+    try testing.expect(!hasLabel(outside, "selected") and !hasLabel(outside, "row"));
+    const def = try define(a, testing.io, .{ .op = "define", .path = "/x/Sel.shp", .text = src, .position = pointAfter(src, "{selec") });
+    try testing.expectEqual(@as(u32, 7), def[0].range.start.line); // the `select=` of the each
+    const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Sel.shp", .text = src, .position = pointAfter(src, "{selec") })).?;
+    try testing.expect(std.mem.indexOf(u8, h.contents.value, "selected : Bool") != null);
+}
+
+test "lsp_analyze: a use of a component checked against its Props, from its open buffer" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const user =
+        \\<script lang="roc">
+        \\import Counter
+        \\
+        \\Model : { total : Counter.Model }
+        \\</script>
+        \\
+        \\<main>{#if Bool.true}<Counter state={total} label="Total" />{/if}</main>
+        \\
+    ;
+    const counter = "<script lang=\"roc\" component>\nModel : { count : I64 }\n\nProps : { label : Str }\n</script>\n\n<b>{label}: {count}</b>\n";
+    const renamed = "<script lang=\"roc\" component>\nModel : { count : I64 }\n\nProps : { title : Str }\n</script>\n\n<b>{title}: {count}</b>\n";
+    const req: Request = .{ .op = "diagnose", .path = "/x/Shop.shp", .text = user, .open = &.{.{ .path = "/x/Counter.shp", .text = counter }} };
+    const good = try diagnoseUses(a, testing.io, req);
+    try testing.expectEqual(@as(usize, 1), good.uses.len);
+    try testing.expectEqualStrings("Counter", good.uses[0]);
+    for (good.diagnostics) |d| try testing.expect(!std.mem.eql(u8, d.code, "COMPONENT PROP"));
+    var r2 = req;
+    r2.open = &.{.{ .path = "/x/Counter.shp", .text = renamed }};
+    const bad = try diagnoseUses(a, testing.io, r2);
+    var errs: usize = 0;
+    var warns: usize = 0;
+    for (bad.diagnostics) |d| if (std.mem.eql(u8, d.code, "COMPONENT PROP")) {
+        if (d.severity == 1) errs += 1 else warns += 1;
+        try testing.expectEqual(@as(u32, 6), d.range.start.line);
+    };
+    try testing.expectEqual(@as(usize, 1), errs); // `title` not given
+    try testing.expectEqual(@as(usize, 1), warns); // `label` not a prop
 }

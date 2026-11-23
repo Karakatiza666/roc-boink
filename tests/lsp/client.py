@@ -13,6 +13,8 @@ Checks, against the server over stdio:
   hover     the type P3 knows and the read or write set (`shpc explain`) on hover
   broken    prefixes and cut-outs of every template: the server answers each, and lives
   debounce  a burst of edits gives one diagnostics run, not one per edit
+  crossfile an edit of a component's props that breaks a template using it shows a
+            diagnostic in that template; the fix clears it
   unblocked a completion answers while the save check (roc) still runs
 
 Every wait has a time limit, and the whole run has one (alarm), so a hung server
@@ -346,6 +348,36 @@ def check_complete(srv):
     text = srv.open(clock)
     expect_labels("complete: subscription arguments", srv.at("textDocument/completion", clock, *pos_of(text, '<shp:every ')), ["ms", "on"])
     srv.close(clock)
+    # `selected` in the body of an {#each ... select=}: a binding of scope.zig, not outside the body.
+    sel = os.path.join(WORK, "select", "Sel.shp")
+    os.makedirs(os.path.dirname(sel), exist_ok=True)
+    with open(sel, "w", encoding="utf-8") as f:
+        f.write(SELECT_TEMPLATE)
+    text = srv.open(sel)
+    items = srv.at("textDocument/completion", sel, *pos_of(text, "class:on={"))
+    expect_labels("complete: `selected` in the body of an {#each ... select=}", items, ["selected", "row", "sel"])
+    got = [i for i in (items or []) if i["label"] == "selected"]
+    if len(got) != 1 or "Bool" not in got[0].get("detail", ""):
+        fail("complete: `selected` once, a Bool", f"got {got}")
+    else:
+        ok("complete: `selected` once, a Bool")
+    expect_labels("complete: no `selected` outside the body", srv.at("textDocument/completion", sel, *pos_of(text, "<p>{")), ["sel"], ["selected", "row"])
+    srv.close(sel)
+
+
+SELECT_TEMPLATE = """<script lang="roc">
+Row : { id : Str }
+
+Model : { rows : List(Row), sel : Str }
+</script>
+
+<ul>
+  {#each rows as row (row.id) select={sel}}
+    <li class:on={selected}>{row.id}</li>
+  {/each}
+  <p>{sel}</p>
+</ul>
+"""
 
 
 def expect_def(name, result, path, line):
@@ -484,6 +516,58 @@ def check_debounce(srv):
         fail("debounce", f"30 edits gave {runs} diagnostics runs")
 
 
+def check_crossfile(srv):
+    """An edit of Counter.shp's props diagnoses Shop.shp (which uses it) again."""
+    case = os.path.join(WORK, "crossfile")
+    shutil.rmtree(case, ignore_errors=True)
+    shutil.copytree(os.path.join(ROOT, "tests/shpc/m2"), case, ignore=shutil.ignore_patterns(".shpc"))
+    shop = os.path.join(case, "Shop.shp")
+    counter = os.path.join(case, "Counter.shp")
+    srv.open(shop)
+    first = srv.diagnostics(uri(shop), 10)
+    ctext = srv.open(counter)
+    srv.diagnostics(uri(counter), 10)
+    srv.drain(0.3)
+    srv.notes = [m for m in srv.notes if not (m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == uri(shop))]
+    props = lambda ds: [d for d in ds or [] if d.get("code") == "COMPONENT PROP"]
+    if first is None or props(first):
+        fail("crossfile: the user is clean at first", f"got {first}")
+    else:
+        ok("crossfile: the user is clean at first")
+    # `Props : { label : Str }` becomes `Props : { title : Str }` in the component's buffer.
+    ln, col = pos_of(ctext, "Props : { ")
+    srv.edit(counter, (ln, col), (ln, col + len("label")), "title", 2)
+    t0 = time.monotonic()
+    ds = srv.diagnostics(uri(shop), 10)
+    broke = props(ds)
+    shop_text = open(shop, encoding="utf-8").read()
+    uses = [shop_text[:m.start()].count("\n") for m in re.finditer(r"<Counter ", shop_text)]
+    if len(broke) == 4 and sorted({d["range"]["start"]["line"] for d in broke}) == uses and \
+            sum(d["severity"] == 1 and "`title : Str`" in d["message"] for d in broke) == 2 and \
+            sum(d["severity"] == 2 and "`label` is not a prop of `Counter`" in d["message"] for d in broke) == 2:
+        ok(f"crossfile: an edit of the component's props shows in the user ({(time.monotonic() - t0) * 1000:.0f} ms)")
+    else:
+        fail("crossfile: an edit of the component's props shows in the user", f"want 2 errors and 2 warnings on lines {uses}, got {ds}")
+    srv.edit(counter, (ln, col), (ln, col + len("title")), "label", 3)
+    ds = srv.diagnostics(uri(shop), 10)
+    if ds is not None and not props(ds):
+        ok("crossfile: the fix clears it")
+    else:
+        fail("crossfile: the fix clears it", f"got {ds}")
+    # Broken again in the buffer, then closed: the component's file (unchanged) holds.
+    srv.edit(counter, (ln, col), (ln, col + len("label")), "title", 4)
+    srv.diagnostics(uri(shop), 10)
+    srv.close(counter)
+    ds = srv.diagnostics(uri(shop), 10)
+    if ds is not None and not props(ds):
+        ok("crossfile: closing the component, its file holds")
+    else:
+        fail("crossfile: closing the component, its file holds", f"got {ds}")
+    srv.close(shop)
+    srv.drain(0.3)
+    srv.notes.clear()
+
+
 def check_unblocked(srv_cmd, roc):
     case = os.path.join(WORK, "unblocked")
     shutil.rmtree(case, ignore_errors=True)
@@ -535,6 +619,8 @@ def main():
         check_hover(srv)
     if want("debounce"):
         check_debounce(srv)
+    if want("crossfile"):
+        check_crossfile(srv)
     if want("broken"):
         check_broken(srv)
     code = srv.stop()
