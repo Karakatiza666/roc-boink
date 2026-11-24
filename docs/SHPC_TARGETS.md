@@ -1,0 +1,261 @@
+# shpc targets: templates for frontends that are not HTML
+
+Status: design, 2026-11-24. Nothing here is built. Base: commit `0885c66` and the working tree of that day. Research: a read of the tree and of roc-native-macos `main` at `15f3a0e` (source copies were in `.tmp/shpc-frontends/macos/`, not committed). Section 2 records the decisions of the user of 2026-11-24. Section 5 is the plan.
+
+| Short name | Document |
+|---|---|
+| shpc doc | `docs/SHPC_DESIGN.md` |
+| writes doc | `docs/SHPADOINKLE_WRITES.md` (its work queue) |
+| animation doc | `docs/ANIMATION_DESIGN.md` |
+| freeze note | `docs/gpu/DVUI-FROZEN.md` |
+| blitz doc | `docs/gpu/blitz-design.md` |
+| upstream | https://github.com/lukewilliamboswell/roc-native-macos (UPL 1.0) |
+
+Evidence labels: [source: file:lines] read in the named code or doc; [measured] counted or run; [inferred] reasoning, not checked.
+
+A target is one frontend that shpc compiles `.shp` templates for: its element vocabulary, its attributes and their value types, its events, and the host that shows the result. Today shpc has one target, HTML (web and the Blitz desktop). This document adds DVUI and macOS.
+
+## 1. Findings
+
+### 1.1 What in shpc is HTML
+
+The language (blocks, holes, handlers, scopes, sets, edits, components) and the engine (op list, blocks, keyed reconcile, gates, subscriptions, tasks) are not HTML. The HTML knowledge is in about ten fixed tables.
+
+| Layer | Item | Where | HTML? |
+|---|---|---|---|
+| Syntax | tag characters: alphanumeric, `-`, `:` (no `_`) | [source: zig/shpc/src/parse.zig:226] | no, but `_` is missing |
+| Syntax | void elements | [source: zig/shpc/src/parse.zig:91, 247] | yes |
+| Syntax | `bind:` `class:` `style:` `on<ev>` prefixes | [source: zig/shpc/src/parse.zig:313-326] | `on` is generic; `class:` and `style:` are CSS |
+| Syntax | `<shp:...>` kinds: port, every, task are generic; window, url are web | [source: zig/shpc/src/gen.zig:1112, 1125] | partly |
+| Syntax | an upper-case tag is a component | [source: zig/shpc/src/scope.zig:246] | no |
+| Semantics | hole kind: `value` on input, textarea, select is 12; a boolean attribute is 13; else 11 | [source: zig/shpc/src/gen.zig:233, 2206-2213] | yes |
+| Semantics | `bind:value` is kind 12 and `input`; `bind:checked` is kind 13 and `change` with `"true"` | [source: zig/shpc/src/gen.zig:2172-2184, 624] | partly: DVUI uses the same event names [source: packages/dvui/Dvui.roc:982, 1026], and so does upstream (docs/architecture.adoc:62-64) |
+| Semantics | class join, `style:` kind 14, pre/textarea whitespace, table to tbody, `View.el` | [source: zig/shpc/src/gen.zig:2186-2199, 2332, 2545, 2627, 3082-3094; packages/core/View.roc:72-79] | yes |
+| Semantics | `event : Str`, each, if, key, components, snippets, tasks, sets, edits, modes | shpc doc 4.3 to 4.7; writes doc | no |
+| Semantics | transitions: the engine part is generic, the host contract is CSS | animation doc 4, 5 | host only |
+| Engine | op codes 1 to 27: a tag string and attributes | [source: packages/core/Template.roc:20-42] | no |
+| Engine | `.html` output (HTML string, paths, VOID) and `.tree` output (node prototypes), chosen at compile time | [source: hostlib/engine/compile.zig:1-30, 262, 1144] | `.html` only |
+| Engine | a host is a comptime parameter `H` with its own output | [source: hostlib/engine/engine.zig:14-30] | no |
+| Engine | desktop op buffer: TEMPLATE carries HTML | [source: platforms/desktop/engine/ops.zig:1-21; engine.zig:172-173] | needs a tree flavor |
+| Tooling | LSP: tags are components and `shp:*`; attributes are 4 directives and 9 fixed DOM events | [source: zig/shpc/src/lsp_analyze.zig:698-700, 722-728, 756-765] | yes (events) |
+| Tooling | diagnostics, explain, check line map | shpc doc 5.9 | no |
+
+### 1.2 Hosts today
+
+| Host | Vocabulary | Engine output | `.shp`? |
+|---|---|---|---|
+| Web | `Html` | `.html` | yes (`ops`, `release-ops`) |
+| Desktop (Blitz) | `Html` and CSS | `.html` to the op buffer, then Blitz | yes [inferred] |
+| DVUI | `Dvui.roc`: `View.node` and phantom-typed props, erased to string attributes [source: packages/dvui/Dvui.roc:15-34]; encoders such as `Style.size_wire` [source: packages/dvui/Dvui.roc:560] | `.tree`, a comptime sink into `tree.zig` [source: platforms/dvui/host/engine/engine.zig:111] | no; run-time `Template.lower_checked(view)` [source: platforms/dvui/main.roc:77] |
+| `packages/ui` | `Html` and `ui.css` | web and Blitz only | not for DVUI |
+
+### 1.3 DVUI as a target
+
+A template fits now: the host keeps a retained tree and draws it each frame. The 4 breaks [inferred from the sources above]:
+
+| # | Break | Why |
+|---|---|---|
+| 1 | `selected={e}` gets hole kind 13; DVUI needs 12 | DVUI puts `value` and `selected` (kind 12) in the value cell [source: platforms/dvui/host/tree.zig:16-19] |
+| 2 | `value={e}` on `text_input` gets kind 11; DVUI needs 12 | gen.zig:2208 knows only input, textarea, select |
+| 3 | `<text_input>` stops the tag scanner at `_` | parse.zig:226 |
+| 4 | no typed props: a wrong prop name or value is a run-time check line only | the types of `Dvui.roc` are erased; shpc writes strings |
+
+The freeze note says DVUI gets bug fixes only [source: docs/gpu/DVUI-FROZEN.md:5]. Section 2 records the exception for this work.
+
+### 1.4 roc-native-macos at `15f3a0e`
+
+| Topic | Fact |
+|---|---|
+| Model | retained AppKit views; the engine is roc-signals (pure Roc, signals and stores), one turn per event [source: upstream docs/architecture.adoc:8-26] |
+| Wire | roc-signals protocol 23: ELEM, ATTR, TEXTNODE, LISTEN, SETTEXT, MOVE, REMOVE, CLEAR, TEMPLATE/INST with holes, FX, STORAGE and more [source: upstream host/Host.swift:173-367] |
+| Widgets | 22 `ui-*` elements, one AppKit view each [source: upstream docs/architecture.adoc:67-97; host/Views.swift:191-275] |
+| Props | one string attribute each with a fixed grammar; one `*_word` encoder per type [source: upstream platform/Ui.roc:890-1122] |
+| Layout | NSStackView and Auto Layout, and a frame fast path for fixed-size stacks [source: upstream docs/architecture.adoc:258-284] |
+| Lists | NSTableView rows follow the node tree, with lazy template rows and windowing [source: upstream docs/architecture.adoc:286-326] |
+| ABI | the Swift host calls Roc through a generated glue (`glue/SwiftGlue.roc`) [source: upstream docs/architecture.adoc:670-713] |
+| Link | no Apple SDK files: `.tbd` stubs from a reviewed catalog, so an app links on any system [source: upstream docs/architecture.adoc:715-750; README.md "Getting started"] |
+| Licence | UPL 1.0; the engine modules come from roc-signals, UPL 1.0 [source: upstream README.md:117-121] |
+
+Sizes [measured, by line count]: the Swift views to keep (Views, Frames, Lists, Keys, Hover) are about 2,500 lines. `Host.apply` (in a 468-line file) and the roc-signals engine are replaced. Estimates [inferred]: Swift applier 400 to 700 lines; Zig adapter 300 to 600; ABI glue 500 to 1,000; effects 1,000 to 3,000.
+
+What carries over to shpadoinkle: the views, the stacks and their frame fast path, the NSTableView lists, the keys, the encoders. What carries over from shpadoinkle: templates, cells, keyed LIS, sets, gates, tasks, `each_window`, the render law. The animation engine part (INTRO, LEAVE, REVIVE, FLIP) carries over; the host part would use Core Animation [inferred].
+
+## 2. Decisions (user, 2026-11-24)
+
+| Option | Cost | Decision | Reason |
+|---|---|---|---|
+| A. HTML-like syntax with a schema per target | shpc about 300 to 600 lines; engine 0 | taken | one language; the target changes only the tables of 1.1 |
+| A+. The schema names a Roc encoder per typed attribute (`width={AtLeast(320)}` gives `Mac.length_word(AtLeast(320))`) | small, on top of A | taken | `roc check` types each value at its `.shp` line |
+| B. XML namespaces (`mac:vstack`) | small | rejected | it exists only to mix element sets in one template; the user does not want that |
+| C. One neutral element set for all hosts | a schema and a mapping in every host | rejected | the user does not want to reuse elements across platforms on purpose; it is also a lowest common denominator |
+| D. Component-only tags (L3 builders as tags) | a new call form | rejected | each target has its own element vocabulary, not components; it is the L3 route (+15 to 20 % size) and loses sets and edits |
+| E. shpc emits roc-signals code | a second back end | rejected | a different reactive model; the shared shpadoinkle core and engine stay the one engine |
+
+Other decisions:
+
+| # | Decision |
+|---|---|
+| D1 | Each target has its own element vocabulary. A template uses the elements of one target only. |
+| D2 | The user authorizes target work on DVUI, as an exception to the freeze note. The scope is what the target needs (section 3.4). Everything else in the freeze note stays frozen. |
+| D3 | macOS: dissect upstream (its latest commit when the work starts) into this repository: a frontend (`platforms/macos`, `packages/macos` with its vocabulary and schema) and a backend (the Swift host: an applier of the shpadoinkle op list over the upstream AppKit views, and effects). The shared shpadoinkle core and engine replace roc-signals. Record the commit used; keep the UPL 1.0 notice. This answers Q3. |
+| D4 | The macOS frontend is built on this Ubuntu machine and is not compiled or run here. Its acceptance here is "it makes sense", as the checks of 5.3 define. A developer on a Mac then takes the handoff package of 5.4. |
+
+## 3. Design
+
+### 3.1 The schema
+
+One schema per target. It replaces the fixed tables of 1.1.
+
+| Field | Content | Replaces |
+|---|---|---|
+| `elements` | name; children allowed (void); keeps whitespace; builder (`View.el` with the tbody rule, or `View.node`) | parse.zig:91; gen.zig:2332, 2545, 2627, 3082 |
+| `attributes` | per element and global: name; hole kind 11 to 14; encoder (A+); allowed words for a static value | gen.zig:233, 2206-2213 |
+| `events` | per element: event names; the `bind:` table (attribute, hole kind, event, payload rule) | gen.zig:2172-2184, 624; lsp_analyze.zig:756-765 |
+| `directives` | `class`, `class:`, `style:` on or off | parse.zig:313-326 |
+| `subscriptions` | the `<shp:...>` kinds the host has | gen.zig:1112; lsp_analyze.zig:722-728 |
+| `imports` | the vocabulary module the generated code imports (for the encoders) | none |
+
+Rules:
+
+- The HTML schema is compiled into shpc. With it, every golden of `tests/shpc/` and every release wasm stays byte-identical.
+- An element or attribute that is not in the schema is a shpc error at its `.shp` position (break 4). HTML keeps today's open attribute set (a `data-*` or an unknown attribute stays a plain attribute).
+- Hole numbers, handler numbers and the spec records (shpc doc 5.10) do not depend on the target. Only the hole kind and the hole code change.
+
+### 3.2 A+: typed attributes
+
+The schema gives a typed attribute an encoder, a Roc function from the value type to `Str`. shpc writes the hole as the encoder applied to the user's expression, so a wrong value is a `roc check` error inside the copied user text, and the line map (shpc doc 5.9) puts it at the `.shp` line.
+
+| `.shp` | Generated hole (sketch) | Wrong value |
+|---|---|---|
+| `<vstack width={AtLeast(320)}>` | `shp_str(Mac.length_word(AtLeast(320)))` | `width={320}`: a type mismatch at the `.shp` line |
+| `<column width={Fill}>` (DVUI) | `shp_str(Style.size_wire(Fill))` | the same |
+| `<vstack align="center">` (static) | the word, checked against the allowed words | `align="middle"`: a shpc error |
+
+The encoders exist: upstream `*_word` with their `expect`s, and DVUI's `Style.*_wire`. The vocabulary package must expose them.
+
+### 3.3 Target selection
+
+shpc selects the schema per app (one app, one target; D1). Proposal in Q2.
+
+### 3.4 DVUI target: the scope under the freeze exception
+
+| In scope | Out of scope (stays frozen) |
+|---|---|
+| `packages/dvui/shp.zon` (the schema, if Q1 is confirmed) | new widgets, CSS M4, the deprecation removals |
+| expose the `Style.*_wire` encoders the schema names | the `ops` flavor for DVUI (Q4) |
+| a `.shp` example and its CI step (`dvui-shp`) | ports to other OSes |
+| fixes that the probes T1 and T2 show the host needs for templates | the renderer, motion, accessibility gaps |
+
+### 3.5 macOS target
+
+```
+app.roc + *.shp --shpc (macOS schema)--> Roc modules (packages/macos encoders)
+        |
+        v
+Roc app object --- ops / holes / handlers ---> Zig engine adapter (hostlib/engine, .tree output)
+                                                   | op buffer: TEMPLATE(prototypes) CLONE TEXT ATTR
+                                                   | PROP BOOL ON MOVE REMOVE SUB UNSUB
+                                                   v
+                                     Swift backend: Applier.swift over the upstream views
+                                     (Views, Frames, Lists, Keys, Hover) <--- AppKit events
+                                                   | event name + Str payload
+                                                   +---> shp_engine_dispatch / fire
+```
+
+| Part | Where | From | Notes |
+|---|---|---|---|
+| Vocabulary | `packages/macos/Mac.roc` | upstream `platform/Ui.roc` (builders as `View.node`, encoders kept with their `expect`s) | typed props with markers, as `Dvui.roc` does |
+| Schema | `packages/macos/shp.zon` | upstream docs/architecture.adoc:67-97 and the `*_word` grammars | element names without the `ui-` prefix [proposal; there is no HTML in a macOS template] |
+| Roc platform | `platforms/macos/main.roc` | `platforms/desktop/main.roc` and its `ops` flavor | `requires { Model, init!, view }`; target `arm64mac` |
+| Engine adapter | `platforms/macos/engine/` | `platforms/desktop/engine/` (op buffer, C ABI `shp_engine_*`) | a new comptime `H` with `.tree` output; TEMPLATE carries prototypes. Expected: no change in `hostlib/engine` [inferred from hostlib/engine/engine.zig:14-30 and the DVUI sink]. The adapter also owns the Roc runtime symbols (`hostlib/alloc.zig`, `roc.zig`), so Swift calls only the engine's C ABI [proposal] |
+| Swift backend | `platforms/macos/host/` | upstream `host/` views; new `Applier.swift` in place of `Host.apply`; a hand-written C header for `shp_engine_*` | no roc-signals wire, no `SwiftGlue.roc`, no workers |
+| Effects, stage 1 | Swift | upstream timers | `<shp:every>`, `Timer`; enough for counter and todos |
+| Effects, stage 2 | after handoff (T17) | open: Swift from upstream (URLSession, files, storage) or the desktop's Rust scheduler, which is cross-built for `aarch64-apple-darwin` [source: docs/gpu/blitz-design.md:1198-1203] | the desktop `Task` model needs fibers; decide with a probe |
+
+### 3.6 Licence and provenance
+
+| Item | Rule |
+|---|---|
+| `platforms/macos/LICENSE-UPL` | the upstream `LICENSE` (UPL 1.0) as it is, with its copyright line |
+| `platforms/macos/THIRD_PARTY_LICENSES.md` | the upstream file, less the entries of parts not copied |
+| `platforms/macos/UPSTREAM.md` | the upstream commit used; a table: file here, upstream path, kept, changed or dropped |
+| each copied file | a first comment line: `From roc-native-macos <commit>, UPL 1.0 (see platforms/macos/LICENSE-UPL)` |
+
+## 4. Open questions: proposed answers
+
+Each answer is a proposal for the user to confirm.
+
+| # | Question | Proposed default | Why |
+|---|---|---|---|
+| Q1 | Schema format: a `.zon` file, or a Roc module of fixed form that shpc scans? | A `.zon` file next to its vocabulary package (`packages/dvui/shp.zon`, `packages/macos/shp.zon`), embedded into shpc at build time (`@embedFile`). The HTML schema is a Zig value in shpc. The encoders stay in Roc; the `.zon` names them. A golden that uses every typed attribute, then `roc check`, catches a renamed encoder. | Zig reads `.zon` with no new parser; a Roc scanner must follow Roc syntax across nightlies, which is why shpc is Zig (shpc doc 2). The schema-format probe (T3) confirms it. |
+| Q2 | How does an app select its target? | shpc infers it from the platform line of `app.roc`: each schema lists its platform paths (`platforms/dvui/main.roc`) and release names. `--target=<name>` overrides. No match: HTML. The language server uses the same inference. | shpc reads the app header already (staged copy, shpc doc 6). No new file, no line in each `.shp`, and today's apps and goldens do not change. |
+| Q3 | New `platforms/macos` or a fork of upstream? | Decided (D3): dissect upstream into this repository. | |
+| Q4 | Does macOS need the `ops` export, or is run-time `Template.lower` enough? | macOS: `ops` from the start, as web and desktop do since shpc 0.14.0 (shpc doc 5.10). DVUI: keep `Template.lower_checked(view)` (out of the freeze exception). | `ops` carries the labels and the read and write sets of W1 to W7; the `View` tree is not built. A new platform has no reason to take the older path. |
+
+## 5. Plan
+
+### 5.1 Place in the queue
+
+This is a new item after item 6 (animation) of the writes doc queue. Items 4 (D1 to D4, dev mode), 5 (L, the language server) and 6 (A4 to A10) are ahead of it. Reasons:
+
+- T5 to T7 change the same shpc tables (parse.zig, gen.zig) that A6 to A10 change for `transition:` and `animate:`. They wait for the shpc part of A4 to A10.
+- T9 changes `lsp_analyze.zig`; it waits for what is left of item 5.
+- The probes T1 to T4 change no shared file. They may run earlier, when a session is free, as D1 did.
+
+### 5.2 Steps
+
+Phase a: probes. Phase b: DVUI as the first target. Phase c: macOS. Phase d: acceptance here. Phase e: handoff.
+
+| ID | Content | Gate | Owner | Needs |
+|---|---|---|---|---|
+| T1 | Probe: DVUI `Counter.shp`, no shpc change. `experiments/shpc-targets/dvui-counter/`: `window`, `column`, `label`, `button onclick`, `checkbox bind:checked`; `app.roc` has `view = Counter.view`. Also try `<text_input bind:value>` and `selected={e}` and record what fails | builds with `shpc build` on the DVUI platform; a scripted DVUI run (clicks, toggle) gives the same tree dump as `examples/dvui/counter.roc` for the same steps; the two failures are recorded with their messages; app object size beside the `Dvui.roc` version [measured] | this session | - |
+| T2 | Probe: hole numbers. Edit the generated module of T1 by hand: kind 12 for `value` on a text input and for `selected`. Confirm that no hole, handler or spec number depends on the tag | a scripted run types into the text input and selects an item, and the model follows; a diff of the generated module shows only the kind numbers changed | this session | T1 |
+| T3 | Probe: schema format and A+. Write the DVUI schema as `.zon` and as a fixed-form Roc module; count the reader code of each. Edit one hole by hand to `shp_str(Style.size_wire(e))`, and give it a wrong value | Q1 decided with line counts [measured]; `shpc check` reports the wrong value at the `.shp` line (the `tests/shpc/check_map` method) | this session | T1 |
+| T4 | Probe: macOS op stream on Linux. A Zig test instantiates `hostlib/engine` with `.tree` output and a recording `H` that writes op records (TEMPLATE with prototypes), runs counter and todos ops (fixtures as in `hostlib/engine/compile_tree_test.zig`), and replays the records into a canonical dump | the dump equals `View.render` after each step; no file of `hostlib/engine` changes (if one must, the desktop session is told first) | this session | - |
+| T5 | shpc: a schema type; today's HTML tables become the HTML schema. No new behaviour | `zig build shpc-test`: every golden byte-identical; release wasm of TodoMVC, jsbench and stress byte-identical; new unit tests of the schema lookups | this session | T3; animation shpc steps |
+| T6 | shpc: target selection (Q2) and the DVUI schema (`packages/dvui/shp.zon`). Fixes breaks 1 to 4: `_` in tags, kind 12 for `value` and `selected`, an unknown element or prop is a shpc error | new golden `tests/shpc/target_dvui` (the T2 module, now from shpc) fails before the change; new `tests/shpc/err_target_prop`; HTML goldens and wasm byte-identical | this session | T5 |
+| T7 | shpc: A+ encoders and allowed words. DVUI: expose the `Style.*_wire` encoders the schema names | new check-map case: a wrong typed value fails `roc check` at the `.shp` line (fails without the change); a wrong static word is a shpc error; HTML byte-identical | this session | T6 |
+| T8 | DVUI adjust (D2 scope): `examples/dvui_shp/` (counter and todos as `.shp`), CI step `dvui-shp`, a short note in `docs/dvui/` and the freeze note | the scripted runs of the two apps pass; CI green; nothing outside 3.4 changed | this session | T7 |
+| T9 | Language server: tags, attributes, events and words from the schema of the app's target | `zig build shpc-lsp-test`: new checks for DVUI completions (DVUI tags, no DOM events) fail without the change; HTML checks unchanged | desktop session (server); this session (schema API) | T6; item 5 |
+| T10 | macOS import: take upstream's latest commit; copy the views, stacks, lists, keys, hover and assets Swift files and the `*_word` encoders; add the licence files and `UPSTREAM.md` (3.6) | `UPSTREAM.md` names the commit and lists every file; licence files present; no roc-signals name in the copied code (grep) | this session | T4 |
+| T11 | `packages/macos`: `Mac.roc` (`View.node` builders, typed props, encoders) and `shp.zon` | `roc test packages/macos` (the ported `expect`s) passes on Linux; the schema golden `tests/shpc/target_macos` uses every element and typed attribute and passes `roc check` | this session | T7, T10 |
+| T12 | `platforms/macos/main.roc`: the Roc platform with the `ops` path (Q4), target `arm64mac` | `shpc check` of `examples/macos/counter_shp` and `todos_shp` has no errors on Linux; an L3 counter passes `roc check` | this session | T11 |
+| T13 | Zig engine adapter `platforms/macos/engine/` (the T4 sink made real, C ABI as `shp_engine_*`) and a build step `macos-engine` | the T4 replay test runs on the adapter (x86_64, Linux) for counter and todos scripts; `zig build macos-engine -Dtarget=aarch64-macos.11.0` gives `libshp_engine.a`; its undefined symbols are only Roc entry points, the host callbacks and libSystem names; `hostlib/engine` unchanged, else the desktop session is told and HTML byte-identity is rechecked | this session | T4, T12 |
+| T14 | Swift backend: `Applier.swift` (each op of T13), event routing (event name and `Str` payload into `shp_engine_dispatch` and `shp_engine_fire`), the C header, stage 1 effects (timers), and `scripts/macos.sh` (`host`, `build`, `run`; it stops with a message on Linux) | the review of 5.3 row 5 | this session | T13 |
+| T15 | Acceptance here: the checks of 5.3 | all rows of 5.3 pass, with their outputs in the commit message | this session | T14 |
+| T16 | Handoff: the package of 5.4 | the guide's commands are checked against the tree by a script (as `scripts/cookbook-files.py` does for the DVUI cookbook) | this session | T15 |
+| T17 | After the Mac report: fix what it finds; then decide effects stage 2 (3.5) with a probe | the Mac developer's checklist passes | this session; the Mac developer | T16 |
+
+Shared-engine rules for every step: the HTML target keeps every golden and every release wasm byte-identical; any change in `hostlib/engine`, `packages/core` or the op codes is told to the desktop session before it lands.
+
+### 5.3 Acceptance on this machine ("it makes sense")
+
+| # | Check | Command (sketch) | Expected | Runs here |
+|---|---|---|---|---|
+| 1 | Generated code for macOS types | `shpc check examples/macos/counter_shp/app.roc`, the same for `todos_shp` | no errors; `roc check` needs no host binary [inferred] | yes |
+| 2 | Encoders | `roc test packages/macos` | the ported `expect`s pass | yes |
+| 3 | Op stream | the T13 replay test | the dump equals `View.render` after every step | yes |
+| 4 | Cross-compile | `zig build macos-engine -Dtarget=aarch64-macos.11.0` | expected to work: a static library needs no SDK, and the same engine is already built for `aarch64-apple-darwin` inside the desktop `libhost.a` [source: docs/gpu/blitz-design.md:1198-1203] | yes |
+| 5 | Swift review | a read of `platforms/macos/host/` | every op code of T13 has a case; every schema element has a view in `makeView`; every schema event is sent by its view; all UI work on the main thread; ownership of each string from the op arena is clear; no roc-signals name; licence lines present | yes (read only: no AppKit on Linux) |
+| 6 | Guide | the T16 script | each command and path in the guide exists | yes |
+| - | Compile Swift, link the app, run it | `scripts/macos.sh build` | not possible here: no Swift with AppKit. The desktop link also stops at libobjc and the frameworks [source: docs/gpu/blitz-design.md:1203] | no |
+
+### 5.4 Handoff package
+
+| Part | Content |
+|---|---|
+| Guide | `platforms/macos/README.md`: requirements (Apple silicon, macOS 11 or later, Xcode command line tools, the pinned Roc and Zig), the repository layout, how the parts fit (3.5) |
+| Commands | `scripts/macos.sh host` (Swift and the Zig engine into `platforms/macos/targets/arm64mac/libhost.a`); `shpc build examples/macos/counter_shp/app.roc`; `scripts/macos.sh run counter_shp`; the same for `todos_shp`; how to write a new `.shp` app |
+| Expected results | per app: the window, what each click changes, the console lines; a screenshot list to send back |
+| Untested | everything of 5.3 row "no": the Swift build, the link, every run; stage 2 effects are not built; animation, accessibility and dev mode are not done for macOS |
+| Feedback checklist | host builds (yes or no, the log); counter runs; todos runs (add, toggle, filter, delete, keyed moves); a text field keeps focus and cursor while typing; a list of 1,000 rows scrolls; one wrong typed attribute gives a `roc check` error at the `.shp` line; time to first window; crashes with their logs; what was hard in the guide |
+
+## 6. Risks
+
+| Risk | Effect | Answer |
+|---|---|---|
+| The schema refactor changes HTML output | goldens or wasm change | T5 is a pure move, gated on byte-identity |
+| Upstream changes between `15f3a0e` and the import | the line counts and file names of 1.4 move | T10 records the commit used and lists the files |
+| Roc's ABI on aarch64-macos differs from x86_64 Linux for the engine's Roc calls | crashes on the Mac only | the desktop engine already uses the same calls on that target [source: docs/gpu/blitz-design.md:1203]; the feedback checklist asks for the first crash log |
+| Nobody runs the Swift before handoff | errors found late | small stage 1 (counter, todos, timers); a review checklist; the Mac report is a gate (T17) |
+| DVUI work grows past the target | the freeze is broken in effect | the scope table of 3.4; T8 gate |
