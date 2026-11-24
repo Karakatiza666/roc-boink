@@ -33,7 +33,7 @@ The platform and `html` depend on `core`. An app depends on all three, with the 
 | `examples/` | Apps on the block platform. A file (`counter.roc`) or a directory with `app.roc`, optional `www/` and `tests/` (`todomvc/`, `shared/`) |
 | `tests/unit/` | Expects that need both packages (TestHost checks of `Html` views, TodoMVC, shared state). Not released |
 | `tests/e2e/` | Browser tests of the examples (`run.roc`, `Browser.roc`, `*_test.roc`) |
-| `hostlib/` | Host code shared by the block host and the Joy host |
+| `hostlib/` | Host code shared by the block host and the Joy host, and the shared engine (`hostlib/engine/`). See [hostlib/README.md](hostlib/README.md) |
 | `reference/joy/` | Fork of the [Joy](https://github.com/niclas-ahden/joy) platform with its host ported to Zig, with its examples and tests (see `reference/joy/UPSTREAM.md`). A reference for sizes and behavior |
 | `reference/cont/` | `Cont`: Boink continuations as the `Msg` of a Joy app |
 | `reference/calculator/` | A Joy app with `Cont`, and its Node harness. `examples/calculator_tpl/` is the same app on the block platform |
@@ -167,6 +167,62 @@ Task.scope!(io, |s| {
 `spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured.roc`, `examples/sockets.roc`, `examples/chat.roc` (the task code of `examples/dvui/chat.roc`, unchanged).
 
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
+
+## Place tracking
+
+Place tracking is the reactivity model of Boink. It replaces signals.
+
+Definition: a handler's write is known by the places it can touch (its lens scope, and the labels that the boink template compiler derives), and only the holes that can read those places are called again; there are no signal objects.
+
+Signals track reads at run time. Place tracking tracks writes by place, mostly at compile time. A place is a dotted path of field names, such as `todos` or `settings.theme` ([docs/BOINK_WRITES.md](docs/BOINK_WRITES.md) 3.1, "Labels are names of places").
+
+| Part | How | Source |
+|---|---|---|
+| State | One model value. A handler is `s -> s`, lifted by a lens, and writes in place | [docs/BOINK_SIGNALS.md](docs/BOINK_SIGNALS.md) 2 |
+| Write origin | The handler's block and the lens types bound the write. The origin, its descendants and its ancestors refresh; other items of the same `each` do not | BOINK_SIGNALS 4.6 |
+| Narrowing | The `keeps_items` hint, gates (`each_eq`, `focus_eq`: `==` with the model before the write), labels with static read and write sets from boink | BOINK_SIGNALS 4.6; BOINK_WRITES 3.1, 3.3 |
+| Refresh | One top-down pass: call the dirty holes, compare with the cell, write only the changed cells. Keyed lists by LIS | `hostlib/engine/engine.zig:1` to `12` |
+| No glitches | One top-down pass, so no diamond problem and no scheduler (inferred from the design) | `hostlib/engine/engine.zig:1462` |
+
+| Model | Examples | Who knows the dependencies | When | Unit of update |
+|---|---|---|---|---|
+| Signals | Solid, Svelte 5, Leptos | the runtime, from the reads of each signal | run time | one binding per signal |
+| Compile-time dirty bits | Svelte 3 and 4 | the compiler, from assignments | compile time | the expressions of a component that read a dirty variable |
+| Re-render and diff | Elm, React | nobody: a diff finds the changes | run time | a subtree of components, then a virtual DOM diff |
+| Place tracking | Boink | the lens types and boink (read and write sets) | compile time, and view build for lens scopes | one hole (cell), one keyed item |
+
+For views, place tracking gives the same update granularity as signals. It is not a general reactivity library:
+
+| Limit | Status |
+|---|---|
+| Dependencies are static (boink read sets or lens scopes). Roc has no macros, so nothing records reads at run time | real limit |
+| No free-standing cells: one model | by design |
+| No `computed` or `effect` outside the view. Dirty state belongs to mounted template blocks | not built yet. Early forms: watched holes, derived index lists ([docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 5.12), keyed task nodes (`task_of`) |
+
+Details, the update rule and the flow of one write: [hostlib/engine/README.md](hostlib/engine/README.md).
+
+## One engine, many targets
+
+Every host uses one engine (`hostlib/engine/`) and one core package. A new frontend or platform writes only an adapter.
+
+| Part | Lines | Used by |
+|---|---|---|
+| `hostlib/engine/` (engine, template compiler, keyed reconcile, LIS; no tests) | 3,367 Zig | every host |
+| `packages/core/` | 3,747 Roc | every host |
+| Web adapter (`platforms/web/host/`, `platforms/web/www/runtime.js`) | 3,432 Zig, 1,595 JS | web |
+| Desktop adapter (`platforms/desktop/engine/`) | 2,633 Zig | Blitz desktop |
+| DVUI adapter (`platforms/dvui/host/engine/`) | 499 Zig | DVUI |
+
+| A new target gets | A new target writes |
+|---|---|
+| Templates compiled one time (`.html` or `.tree` output) | A comptime host type `H` (`hostlib/engine/engine.zig:14` to `44`) |
+| Place tracking, keyed reconcile, gates, handler modes | An applier of the op stream to native nodes |
+| Subscriptions and tasks bound to blocks | Event routing |
+| Handles with a generation: late replies to removed blocks are dropped | Effects (the largest part) |
+| Debug checks of the conventions | A vocabulary package and a template schema |
+| One meaning on all targets: `View.render` and `TestHost` are the reference | |
+
+Estimates for macOS (AppKit), from [docs/TEMPLATE_TARGETS.md](docs/TEMPLATE_TARGETS.md) 1.4: Swift applier 400 to 700 lines, Zig adapter 300 to 600, ABI glue 500 to 1,000, effects 1,000 to 3,000. Limits: the engine works on a node tree with string attributes, so a canvas or game target with no tree does not fit; Roc runs on the main thread only. Steps and the `H` interface: [hostlib/engine/README.md](hostlib/engine/README.md).
 
 ## Release
 
