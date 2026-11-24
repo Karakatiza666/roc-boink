@@ -81,7 +81,8 @@
 #                                       imitated (tests/desktop/dev/run.sh --selftest); the kept
 #                                       model (keep-*.txt: todos, a field rename, an app without
 #                                       keep, init!'s tasks, TodoMVC on ops_keep) and the loop
-#                                       with it (run.sh --selftest-keep, SIGTERM and quit file);
+#                                       with it (run.sh --selftest-keep, SIGTERM and quit file;
+#                                       --selftest-keep-tpl: template TodoMVC, keep staged);
 #                                       markup with no build (level 2, dev-specs);
 #                                       --window: the loop in real windows (needs a display),
 #                                       then the kept model in a real window (keep_window) and
@@ -1588,7 +1589,8 @@ specs_window() {
 # - D4c-1 (tests/desktop/dev/keep_crash.roc): a `keep.save` that crashes still writes the
 #   state file and exits 0; a `keep.load` that crashes or overflows its stack starts fresh;
 # then the loop of `boink dev` imitated on todos (tests/desktop/dev/run.sh --selftest-keep),
-# with SIGTERM and with the quit file. Every run is under --boink-check: the render law, the
+# with SIGTERM and with the quit file, and on the template TodoMVC with keep staged
+# (--selftest-keep-tpl, D4e). Every run is under --boink-check: the render law, the
 # exit check of live Roc allocations and the engine's heap.
 keep_test() {
 	local dir=$OUT/dev-keep exe code fails=0 st n
@@ -1697,6 +1699,13 @@ keep_test() {
 		fi || { echo "desktop: FAIL dev keep: the boink dev loop ($lp; tests/desktop/dev/run.sh --selftest-keep)"; tail -40 "$dir/selftest-$lp.log"; fails=$((fails + 1)); continue; }
 		tail -1 "$dir/selftest-$lp.log"
 	done
+	# D4e: the template TodoMVC, which has no keep, through the loop with boink's staging
+	# imitated (keep added to the copy by boink's keep.zig): kept over a handler edit.
+	if bash tests/desktop/dev/run.sh --selftest-keep-tpl > "$dir/selftest-tpl.log" 2>&1; then
+		tail -1 "$dir/selftest-tpl.log"
+	else
+		echo "desktop: FAIL dev keep: the template TodoMVC through the loop (tests/desktop/dev/run.sh --selftest-keep-tpl)"; tail -40 "$dir/selftest-tpl.log"; fails=$((fails + 1))
+	fi
 	[ $fails -eq 0 ]
 }
 

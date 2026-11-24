@@ -3641,6 +3641,26 @@ Desktop work queue items Q15, Q14, Q8e, Q8f, Q8g and Q5d.
   The `web:` prefix is in the harness but no script needs it. (4) Q5d is fixed in Blitz;
   the host still dispatches before a resolve (as upstream Blitz does).
 
+### D4e on the desktop: the template TodoMVC keeps its todos (2026-11-24)
+
+`docs/DEV-MODEL-KEEP.md` row D4e, the desktop half. No host or engine change: level 3 of D4c
+on a template app whose source has no `keep`.
+
+| Part | As built |
+|---|---|
+| Staging | `tests/desktop/dev/run.sh --keep-stage DIR`: before each build the loop copies the app directory's files to DIR (a sibling, so the header's paths hold) and gives the app `keep` with `tests/desktop/dev/keep_stage.zig`, which calls boink's `keep.zig` (`exposes`, `defines`, `add`): the same lines as `boink build --dev-keep`. The state stays in `<app dir>/.boink/<app>/` |
+| Flavor | `scripts/desktop.sh build` chooses `ops_keep` from the copy's header |
+| Test | `run.sh --selftest-keep-tpl` (in `keep_test`): build 1 types 3 todos, 500x400; a handler edit in `TodoMvc.boink` (`.destroy` completes its todo): `model kept`, `window main restored at 500x400`, the new handler runs (2 left); `next_id` renamed: `model not kept: InvalidJson("Missing field: next_n")` and the notice; the user's `app.roc` unchanged |
+| Revert check | The copy staged without `keep` (the `ops` flavor): build 1 says `model not saved: no keep`, build 2 starts with no todos, its script fails (`count of .todo-list li: 0, expected 3`), the test fails |
+
+Follow-ups: (1) boink's `keepPlan` knows only `platforms/web/main.roc` and `gates.roc`; the
+desktop needs it to choose `platforms/desktop/ops_keep.roc` (or `keep.roc` for an app with
+no `ops`) and, with `--replace-dep ... ops_dev.roc`, `ops_keep_dev.roc`. Then `boink dev
+--host=desktop` takes the place of the loop and `--keep-stage`, and the test gets that path
+as one more run. (2) No real-window case: nothing is injected, and TodoMVC's `init!` gives
+the same todos fresh or kept from its arguments; the headless loop and `keep_window` (todos)
+cover the window path.
+
 ## 13. Risks
 
 | Risk | Mitigation |

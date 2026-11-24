@@ -3,9 +3,10 @@
 # the desktop host's half of dev mode (platforms/desktop/host/src/dev.rs) can be tested
 # before boink has its half (docs/gpu/blitz-design.md 12, "Sets and dev mode").
 #
-#   tests/desktop/dev/run.sh [--max-builds N] [--max-seconds S] [--quit-file] APP.roc [APP ARGS...]
+#   tests/desktop/dev/run.sh [--max-builds N] [--max-seconds S] [--quit-file] [--keep-stage DIR] APP.roc [APP ARGS...]
 #   tests/desktop/dev/run.sh --selftest [--window]
 #   tests/desktop/dev/run.sh --selftest-keep [--quit-file]
+#   tests/desktop/dev/run.sh --selftest-keep-tpl
 #
 # The loop: build APP (scripts/desktop.sh build: boink for a template directory, the `ops`
 # flavor when the app exposes `ops`). A failed build writes its report, without colours,
@@ -19,6 +20,11 @@
 # (dev-state.quit next to the state file, what `boink dev` does on Windows, which has no
 # SIGTERM) in place of SIGTERM; the host writes its state and deletes the file; 5 s, then
 # SIGKILL. The end of the loop still sends SIGTERM.
+# --keep-stage DIR: the staging of `boink build --dev-keep` imitated (boink chooses only web
+# keep flavors today): before each build, the app directory's files are copied to DIR (a
+# sibling of the app directory, so the header's relative paths hold) and the app gets
+# `keep` from tests/desktop/dev/keep_stage.zig (boink's keep.zig); DIR's app is built (the
+# `ops_keep` flavor). The state stays in <app dir>/.boink/<app>/.
 # The app's output goes to <app dir>/.boink/<app>/app.log, the loop's lines to stdout.
 #
 # --selftest: the loop on a copy of examples/desktop/windows.roc in .tmp/desktop/dev-loop/,
@@ -29,6 +35,7 @@
 # With --window the restart uses the quit file (--quit-file) and the end SIGTERM, so a real
 # window takes both.
 # --selftest-keep: dev mode level 3 through the loop (see `selftest_keep`).
+# --selftest-keep-tpl: the same on the template TodoMVC with --keep-stage (`selftest_keep_tpl`).
 # Exit 0 when every check holds, 77 when --window has no display.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -39,12 +46,13 @@ mkdir -p "$TMPDIR"
 log() { echo "[dev] $*"; }
 
 loop() {
-	local max_builds=1000 max_seconds=3600 quit_file=0
+	local max_builds=1000 max_seconds=3600 quit_file=0 stage="" tool=$ROOT/.tmp/desktop/dev-keep-tool/keep_stage
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--max-builds) max_builds=$2; shift 2 ;;
 		--max-seconds) max_seconds=$2; shift 2 ;;
 		--quit-file) quit_file=1; shift ;;
+		--keep-stage) stage=$2; shift 2 ;;
 		*) break ;;
 		esac
 	done
@@ -57,6 +65,11 @@ loop() {
 	state=$sdir/dev-state
 	err=$sdir/dev-error
 	mkdir -p "$sdir"
+	if [ -n "$stage" ]; then
+		mkdir -p "$stage" "$(dirname "$tool")"
+		tools/zig/zig build-exe -OReleaseSafe --dep keep -Mroot=tests/desktop/dev/keep_stage.zig -Mkeep=zig/boink/src/keep.zig -femit-bin="$tool" \
+			--cache-dir "$ROOT/.tmp/desktop/zig-cache" --global-cache-dir "$ROOT/.tmp/desktop/zig-global-cache" || return 1
+	fi
 	start=$(date +%s)
 	stop_app() { # [file]: end the app with the quit file, else SIGTERM
 		[ -n "$pid" ] || return 0
@@ -92,8 +105,14 @@ loop() {
 			[ "$builds" -ge "$max_builds" ] && break
 			builds=$((builds + 1))
 			log "build $builds of $src"
-			local out exe
-			if out=$(scripts/desktop.sh build "$src" 2> "$sdir/build.log") && exe=$(printf '%s\n' "$out" | tail -1) && [ -x "$exe" ]; then
+			local out exe bsrc=$src
+			if [ -n "$stage" ]; then
+				# boink's staged copy: the directory's files, the app with `keep` added.
+				find "$dir" -maxdepth 1 -type f ! -name "$name.roc" -exec cp -p {} "$stage/" \;
+				bsrc=$stage/$name.roc
+				log "staged: keep $("$tool" "$src" "$bsrc")"
+			fi
+			if out=$(scripts/desktop.sh build "$bsrc" 2> "$sdir/build.log") && exe=$(printf '%s\n' "$out" | tail -1) && [ -x "$exe" ]; then
 				n=$((n + 1))
 				cp "$exe" "$sdir/app.$n"
 				: > "$err"
@@ -277,8 +296,76 @@ selftest_keep() {
 	[ $fails -eq 0 ]
 }
 
+# --selftest-keep-tpl: D4e on the desktop, headless: the template TodoMVC (a copy of
+# examples/desktop/todomvc_tpl, which has no `keep`) through the loop with --keep-stage,
+# in .tmp/desktop/dev-keep-tpl/ (app/ is the user's directory, stage/ boink's copy). Build
+# 1 types 3 todos and sizes the window to 500x400. Edit 1, a handler in TodoMvc.boink (the
+# destroy button completes its todo): build 2 has the 3 todos and the window at 500x400,
+# and the new handler runs. Edit 2, the model type (`next_id` renamed): build 3 starts
+# fresh, stderr says `model not kept`, and the notice shows. The user's app.roc never gets
+# `keep`. Each app ends on SIGTERM with exit 0, so every expectation of its script held.
+# Later `boink dev --host=desktop` takes the place of the loop and --keep-stage.
+selftest_keep_tpl() {
+	local fails=0 w=$ROOT/.tmp/desktop/dev-keep-tpl app tpl sdir looplog ka
+	rm -rf "$w"
+	mkdir -p "$w/app" "$w/stage"
+	app=$w/app/app.roc
+	tpl=$w/app/TodoMvc.boink
+	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' examples/desktop/todomvc_tpl/app.roc > "$app"
+	cp examples/desktop/todomvc_tpl/TodoMvc.boink "$tpl"
+	grep -q '^app \[Model, init!, ops, view\]' "$app" || { echo "[dev] FAIL: examples/desktop/todomvc_tpl/app.roc changed (header)"; return 1; }
+	cp "$app" "$w/app.orig"
+	sdir=$w/app/.boink/app
+	looplog=$w/loop.log
+	ka=$w/keepalive.txt
+	printf '%s\n' 'expect count ".todo-list li" 0' 'type .new-todo "milk"' 'key Enter' 'type .new-todo "eggs"' 'key Enter' \
+		'type .new-todo "bread"' 'key Enter' 'expect count ".todo-list li" 3' 'size 500 400' 'expect law' 'wait 60000' > "$ka"
+	loop --max-builds 3 --max-seconds 400 --keep-stage "$w/stage" "$app" --boink-check --boink-ui "$ka" > "$looplog" 2>&1 &
+	local lp=$!
+	wait_for "$sdir/app.log" 180 '^> expect law' || fails=$((fails + 1))
+	# Edit 1: a handler in the template; the next app finds the model and runs the new handler.
+	printf '%s\n' 'expect count ".todo-list li" 3' 'expect text ".todo-list li:nth-child(3) label" "bread"' 'expect text .todo-count "3 items left"' \
+		'expect count #boink-dev-notice 0' 'click ".destroy" @0' 'expect count ".todo-list li" 3' 'expect text .todo-count "2 items left"' \
+		'expect law' 'wait 60000' > "$ka"
+	sed -i 's#<button class="destroy" onclick={drop(todo)}>#<button class="destroy" onclick={todo = { ..todo, done: Bool.True }}>#' "$tpl"
+	grep -q 'class="destroy" onclick={todo = ' "$tpl" || { echo "[dev] FAIL: the handler edit was not made (TodoMvc.boink changed)"; fails=$((fails + 1)); }
+	wait_for "$looplog" 180 'start build 2' || fails=$((fails + 1))
+	wait_for "$sdir/app.log" 30 '\[host\] dev: model kept \([0-9]+ bytes\)' || fails=$((fails + 1))
+	wait_for "$sdir/app.log" 10 'dev: window main restored at 500x400' || fails=$((fails + 1))
+	local t=0
+	while [ "$(grep -c '^> expect law' "$sdir/app.log")" -lt 2 ] && [ $t -lt 300 ]; do sleep 0.1; t=$((t + 1)); done
+	[ "$(grep -c '^> expect law' "$sdir/app.log")" = 2 ] || { echo "[dev] FAIL: build 2 did not reach its wait"; fails=$((fails + 1)); }
+	# Edit 2: the model type changes; the saved text cannot be read: a fresh start.
+	printf '%s\n' 'expect count ".todo-list li" 0' 'expect count #boink-dev-notice 1' 'expect law' 'wait 60000' > "$ka"
+	sed -i 's/next_id/next_n/g' "$tpl"
+	wait_for "$looplog" 180 'start build 3' || fails=$((fails + 1))
+	wait_for "$sdir/app.log" 30 '\[host\] dev: model not kept: ' || fails=$((fails + 1))
+	wait_for "$sdir/app.log" 10 'dev: notice shown' || fails=$((fails + 1))
+	t=0
+	while [ "$(grep -c '^> expect law' "$sdir/app.log")" -lt 3 ] && [ $t -lt 300 ]; do sleep 0.1; t=$((t + 1)); done
+	[ "$(grep -c '^> expect law' "$sdir/app.log")" = 3 ] || { echo "[dev] FAIL: build 3 did not reach its wait"; fails=$((fails + 1)); }
+	# The next change ends the loop (--max-builds 3), which ends the app.
+	touch "$tpl"
+	wait "$lp"
+	grep -c 'ended (exit 0)' "$looplog" | grep -qx 3 || { echo "[dev] FAIL: not every app ended with exit 0 (a failed expectation, or the state not written)"; fails=$((fails + 1)); }
+	[ "$(grep -c 'staged: keep added' "$looplog")" = 3 ] || { echo "[dev] FAIL: the staged copy did not get keep for each build"; fails=$((fails + 1)); }
+	cmp -s "$app" "$w/app.orig" || { echo "[dev] FAIL: the user's app.roc changed"; fails=$((fails + 1)); }
+	grep -q '^FAIL\|^\[host\] FAIL' "$sdir/app.log" && { echo "[dev] FAIL: the app's log has FAIL lines:"; grep -A2 'FAIL' "$sdir/app.log" | head -20; fails=$((fails + 1)); }
+	echo "[dev] the loop:"
+	sed 's/^/[dev]   /' "$looplog"
+	echo "[dev] the app's lines:"
+	grep '\[host\] dev:' "$sdir/app.log" | sed 's/^/[dev]   /'
+	if [ $fails -eq 0 ]; then
+		echo "[dev] selftest-keep-tpl: pass: template TodoMVC (keep added by the staging) kept 3 todos over a handler edit in TodoMvc.boink, the window at 500x400; a model type change starts fresh ($(grep -m1 -o 'model not kept: .*' "$sdir/app.log" | cut -c1-80))"
+	else
+		echo "[dev] selftest-keep-tpl: $fails failed (logs in $w)"
+	fi
+	[ $fails -eq 0 ]
+}
+
 case ${1:-} in
 --selftest) shift; selftest "$@" ;;
 --selftest-keep) shift; selftest_keep "$@" ;;
+--selftest-keep-tpl) shift; selftest_keep_tpl "$@" ;;
 *) loop "$@" ;;
 esac
