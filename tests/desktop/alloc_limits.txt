@@ -21,8 +21,11 @@
 # The add was 6 / 456: since Q9b (2026-11-24, same nightly) it reports its append
 # (`Html.on_edit`, `=todos`), so the engine mounts the new item with no keys list of the
 # todos (-40 bytes); toggle and remove unchanged.
+# The toggle was 6 / 568: since Q12 (W6, 2026-11-24, same nightly) its handler has the item
+# label `[].done` (`todos[].done`, a write that keeps the list), so the engine calls no keys
+# hole for the todos and builds no keys list (one call, -88 bytes; 10 -> 9 hole calls).
 m3/todos.add 6 416
-m3/todos.toggle 6 568
+m3/todos.toggle 5 480
 m3/todos.remove 6 416
 
 # examples/biglist/desktop.roc, 100,000 rows in `each_window`: a scroll by 5 rows, then by

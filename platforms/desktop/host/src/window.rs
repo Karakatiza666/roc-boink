@@ -552,6 +552,10 @@ impl App {
                 accesskit_xplat::WindowEvent::AccessibilityDeactivated => {
                     if let Some(a) = self.wins.get_mut(&k).and_then(|w| w.a11y.as_mut()) {
                         a.active = false;
+                        // Blitz stops recording the tree's changes (Q5a)
+                        if let Some(v) = ui::win(k) {
+                            v.doc.stop_accessibility_changes();
+                        }
                     }
                 }
                 accesskit_xplat::WindowEvent::ActionRequested(req) => {

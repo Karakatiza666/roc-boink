@@ -28,7 +28,9 @@ import "tw.css" as tw : Str
 # host mounts the new item with no keys call for the list; the parts are in label scopes
 # and the root handlers name what they write, so a write skips the holes of other
 # places. A remove is the item's own (`on_click_remove`, drop self), which needs no
-# report. TestHost and a host without read sets ignore both and refresh in full.
+# report. A toggle writes `[].done` (W6's item label, `todos[].done` in the scope): it
+# keeps the list, so the host calls no keys hole for it. TestHost and a host without
+# read sets ignore both and refresh in full.
 #
 # Run it: `scripts/desktop.sh run examples/desktop/todos.roc`.
 Todo : { id : Str, title : Str, done : Bool }
@@ -115,7 +117,7 @@ item =
 		"div",
 		[class("group flex items-center gap-2 px-2 py-1 rounded hover:bg-primary-weak dark:hover:bg-slate-700"), Html.attr_of("data-id", |t| t.id)],
 		[
-			el("input", [attr("type", "checkbox"), class("accent-primary"), Html.attr_of("aria-label", |t| t.title), Html.bool_of("checked", |t| t.done), Html.on("change", |v, t| { ..t, done: v == "true" })], []),
+			el("input", [attr("type", "checkbox"), class("accent-primary"), Html.attr_of("aria-label", |t| t.title), Html.bool_of("checked", |t| t.done), Html.on("change", |v, t| { ..t, done: v == "true" }).writes("[].done")], []),
 			el("span", [Html.class_of(|t| if (t.done) "flex-1 line-through text-muted" else "flex-1 text-text")], [text_of(|t| t.title)]),
 			el("button", [attr("type", "button"), class("remove px-2 rounded text-danger opacity-0 group-hover:opacity-100 hover:bg-danger/10"), Html.attr_of("aria-label", |t| "Remove ${t.title}"), Html.on_click_remove({})], [text("x")]),
 		],

@@ -78,6 +78,12 @@ svg,woff,accessibility` 131 passed and the same 1 failed; `cargo test -p blitz-p
 `dioxus-native-dom`, `blitz-vibey-script` with no code warnings (cargo's manifest lint
 "unused dependency `thread_local`" of `blitz-dom` is upstream's). Their tests are the host's
 (`perf.rs`: `list_markers_follow_the_change`, `a11y_tree_follows_the_change`).
+0042 (desktop work queue Q5a, `docs/gpu/blitz-design.md` 12), the same way: `cargo test -p
+blitz-tests --test all` 475 passed and the same 2 failed (`inline_svg_restyle`); `cargo test -p
+blitz-dom --no-default-features --features svg,woff,accessibility` 131 passed and the same 1
+failed; `cargo test -p blitz-paint` 12 passed; `cargo check` of the same crates with no code
+warnings (`thread_local` and `blitz-paint`'s unused `Intrinsic` are upstream's). Its tests are
+the host's (`perf.rs`: `a11y_updates_match_the_whole_tree`, `a11y_updates_follow_the_change`).
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
@@ -91,7 +97,8 @@ went upstream is deleted from `series` with its note below. When `series` is emp
 
 The patches stack: later ones were written on top of earlier ones and their diffs carry the
 earlier ones' lines as context. Rebase them in `series` order. The chains are 0001 → 0002 → 0003
-(events), 0010 → 0014 → 0024 (all in `accessibility.rs`), 0015 → 0017 → 0018 (0017's context has
+(events), 0010 → 0014 → 0024 → 0042 (all in `accessibility.rs`; 0042 also edits 0041's lines
+in `stylo/traversal.rs` and `layout/mod.rs`), 0015 → 0017 → 0018 (0017's context has
 0015's counter lines) and 0019 → 0020 → 0021 (0020 edits 0019's `offset_from_root`; 0021 uses
 0020's `Node::is_root_element_box`). 0022 is independent in code, but its line in
 `tests/blitz-tests/tests/all.rs` has 0019's as context. 0023 edits lines of 0007
@@ -487,7 +494,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   on form controls; the actions Focus (focusable nodes), Click (buttons, checkboxes, radios,
   switches, links, menu items, options, tabs, tree items, summary, colour wells) and
   Increment/Decrement (sliders, spin buttons, scroll bars); every element's border box as bounds
-  (physical px from the window's corner). Before, an assistive technology could not press a
+  (physical px from the window's corner; since 0042 relative to the parent's box through
+  `transform`, its bounds code moved there). Before, an assistive technology could not press a
   button or see a checked box.
 - **Without it:** an assistive technology cannot press a button or see a checked box.
 - **Touches:** `blitz-dom/src/accessibility.rs` (`build_accessibility_node`; new
@@ -1451,6 +1459,51 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   without 0041 ("a hover that transforms a box left the tree").
 - **Rebase risk:** low. **Drop when:** upstream tracks bounds in `has_changes` (or
   incremental accessibility updates replace it).
+
+### 0042 Update the accessibility tree incrementally, with boxes relative to their parents
+
+- **File:** `0042-Update-the-accessibility-tree-incrementally-with-box.patch` (+564 −132, 13
+  files; about 300 of the lines in `accessibility.rs` are the builder of 0010–0024 split into
+  one node at a time).
+- **Milestone:** desktop work queue Q5a. **Patch rule:** a perf defect (work that grows with
+  the document for a local change): `build_accessibility_tree` walks the whole document, and
+  with 0011's window-relative bounds a scroll or a move changed every node below it, so a
+  shell keeping an assistive technology's tree current rebuilt and resent every node after
+  any change (25 ms at 10,000 list rows, 45 ms for the edits app).
+- **What / why:** `accessibility_update` gives the whole tree the first time (and after a
+  scale change), then the nodes whose data changed, each complete, with the parent of a node
+  whose children changed (AccessKit's rules). `A11yChanges` (new `a11y_changes.rs`) records,
+  once a tree was built, what changed: the mutator (a node's attribute; a text or child list
+  change: the node, its ancestors named from content and a `<label>`'s controls; an inserted
+  or moved node: its subtree; a removed `<label for>`: its control), the style traversal
+  (`display` or `visibility` changed: subtree and parent; replaces 0041's flag), layout (an
+  unrounded box moved or resized; an anonymous box: its boxes; an inline root laid out again:
+  its inline boxes), a changed transform (subtree), scrolls (the node; the viewport: the root
+  element), the disabled state, the default actions of input events (editor, checkbox, radio
+  group) and the focus. Nodes with `aria-labelledby`/`-describedby`/`-activedescendant` are
+  built at each update; an absolutely positioned or fixed box when a box between it and its
+  containing block changed. Each node's `transform` is now its coordinate space's offset
+  (border box corner minus scroll offset) from the nearest ancestor with a box, its `bounds`
+  its border box in that space (reworks 0011's window-relative bounds): a scroll changes one
+  node, a move the moved boxes. An element with no box of its own (`display: contents`, SVG
+  children, an inline with no fragment) gets no bounds (0011 gave it a box at its containing
+  block's corner). `mark_accessibility_node` (the host's Click action follows its listeners),
+  `invalidate_accessibility_tree`, `stop_accessibility_changes`, `has_accessibility_changes`.
+- **Without it:** every DOM change, scroll or key sends the whole tree (16–47 ms at 10,000
+  rows); the host does not build (it calls `accessibility_update`).
+- **Touches:** `blitz-dom/src/accessibility.rs` (the builder), `a11y_changes.rs` (new),
+  `document.rs`, `mutator.rs`, `stylo/traversal.rs`, `layout/mod.rs`
+  (`set_unrounded_layout`), `layout/inline/layout.rs`, `resolve.rs`, `scrolling.rs`,
+  `form.rs`, `events/mod.rs`, `events/pointer.rs`, `lib.rs`.
+- **Covered by:** host tests `a11y_updates_match_the_whole_tree` (an `accesskit_consumer::Tree`
+  fed the updates equals one built from the whole tree after each of 60 seeded random steps,
+  six documents of about 1,000 nodes) and `a11y_updates_follow_the_change` (10,000 rows: a
+  row's text or class sends at most 6 nodes, a scroll 1, a key 2, a swap at most 16). Each of
+  nine mutants fails them: no names from content, no inline boxes, no out-of-flow rule, no
+  event marks, no inserted subtrees, no child list marks, no display/visibility marks,
+  absolute bounds, the whole tree each update.
+- **Rebase risk:** medium (the builder moved; the hooks are one or two lines each). **Drop
+  when:** upstream updates the tree incrementally.
 
 ## Not patched
 

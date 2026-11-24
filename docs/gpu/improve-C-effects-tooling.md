@@ -292,7 +292,8 @@ wasted.
   handler nodes, types random text, advances random times, and checks the law and the debug checks after
   every step. Write-mode promise breaks (report section 6) and R7/R9 bugs show up without anyone writing a
   script. Cost: about 1 day on top of T1. **Later, P2**; it is the cheapest way to find
-  `on_*_shape`/`on_input_at` misuse until area A's fix lands.
+  `on_*_shape`/`on_input_at` misuse until area A's fix lands. (`on_input_at` and the rest of the `on_at`
+  family left `Html` in WRITES W6, 2026-11-24: write labels, `.writes("path")`, replace them.)
 - **Per-example specs, as roc-gui keeps them** (`examples/<app>/specs/`). Move each app's script next to
   it (`examples/desktop/search.test.txt`) so that it documents the app. **With T1.**
 

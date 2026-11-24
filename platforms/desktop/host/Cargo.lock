@@ -3581,6 +3581,7 @@ name = "shp-desktop-host"
 version = "0.0.0"
 dependencies = [
  "accesskit",
+ "accesskit_consumer",
  "accesskit_xplat",
  "anyrender",
  "anyrender_vello",

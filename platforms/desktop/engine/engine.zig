@@ -187,7 +187,8 @@ const Native = struct {
     /// The template HTML starts with every boolean attribute false, as on the web.
     pub const mount_writes_false = false;
     pub const empty_str = &EMPTY_STR;
-    pub const hint_quiet = ".quiet(), on_at, on_input_at, on_click_at or on_select";
+    /// Since W6 only `on_select` keeps the quiet bit on a host with sets (`setsMode`).
+    pub const hint_quiet = "on_select";
     pub const hint_shape = ".keeps_items(), on_shape or on_click_shape";
     pub const hint_gate = "each or focus";
 

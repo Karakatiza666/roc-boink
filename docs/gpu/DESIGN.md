@@ -737,7 +737,7 @@ Dvui :: [].{
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]   ## gated (Lift.each_eq)
 	each_any : Lens(s, List(a)), (a -> Str), View(a) -> View(s)                             ## ungated
 	focus : Lens(s, a), View(a) -> View(s) where [a.is_eq : a, a -> Bool]                   ## gated
-	focus_any, focus_try, focus_keyed, focus_with, focus_shared, each_sel, each_with, each_shared, show, switch
+	focus_any, focus_try, focus_with, focus_shared, each_sel, each_with, each_shared, show, switch   ## Dvui's; Html dropped focus_keyed, focus_with, focus_shared, each_shared in W6 (CHANGELOG)
 
 	# tasks (core View)
 	task : Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
@@ -1192,7 +1192,7 @@ notes, "Desktop: Wayland decorations").
 ### 6.14 Checks (debug builds)
 
 The render law after each refresh (canonical dump of the tree, as `View.render`; host-only state is not in
-it), unique keys, quiet and shape promise checks, `focus_keyed` disjointness (all ported from the block
+it), unique keys, quiet and shape promise checks, keyed-scope disjointness (then `focus_keyed`'s; W6 removed it from Html) (all ported from the block
 host); new lines for unknown tags, prop names and unparsable values; the 50 ms resume warning; the
 `when!` busy-loop detector (a task that parks less than once per turn for 10 turns); live allocations at
 exit. The model capture check of the wasm host needs allocator headers and comes last.
@@ -2649,7 +2649,7 @@ f25da45. Decisions and deviations:
     (`Compiler.compile(gpa, ops, gates, ...)`).
   - Compiler: a gate before an `each` makes that each slot `gated` (no slot of its own); a
     gate before any other node is a `SLOT_GATE` (6) with one `.part` child block, as
-    `focus_keyed` has a `.keyed` one.
+    a keyed scope (op 7 `n` 0, `focus_keyed`'s until W6) has a `.keyed` one.
   - Host rule, the same in `platforms/shpadoinkle/host/host.zig` and the engine fork: when a
     template has a gate (`HAS_GATE`, set at compile time, also for switch branches compiled
     later), a full write (handler, reply, task write) keeps the model before it (`BEFORE`; the
@@ -2677,7 +2677,9 @@ f25da45. Decisions and deviations:
     an older ZigGlue and the desktop glue has a hand-added `roc_inspect` (another agent's).
 - **Hints.** `Attr.quiet` and `Attr.keeps_items` (methods on the nominal `Attr`; mode bits
   OR-ed, so handler codes are 20 to 27, which both compilers already accept). `Html.on_at`,
-  `on_shape` and their event forms stay, their docs point to the methods. `Dvui`'s `_at` and
+  `on_shape` and their event forms stay, their docs point to the methods. (W6, 2026-11-24, removed
+  `Html.on_at`, `on_input_at`, `on_click_at` and `.quiet()` for Html: `.writes("path")` or a
+  `scope`, and `[].f` for an item field; `Attr.quiet` stays for `Dvui`.) `Dvui`'s `_at` and
   `_shape` variants are untouched (the `Dvui` rework removes them).
 - **`Dvui.focus_try`** added (`Lift.focus_try`).
 - **New desktop test app** `tests/desktop/apps/gates.roc` with `tests/desktop/scripts/gates.txt`
@@ -3294,7 +3296,8 @@ agent was stopped mid-way; its uncommitted work was reviewed, kept where sound a
 - **Shared state.** `Lift.each_with_eq`/`each_shared_eq`: a wide gate on the list and on the shared state
   (shared state changed: every item refreshes, also after an item write; else only the changed items) instead of
   the `Str.inspect` fingerprint. `Dvui.each_with`/`each_shared` are these now (with `where` clauses on `==`);
-  `Html.each_with_eq`/`each_shared_eq` are opt-in (gates flavor); `Html.each_shared` is unchanged. Effect:
+  `Html.each_with_eq`/`each_shared_eq` are opt-in (gates flavor); `Html.each_shared` is unchanged (W6 removed all
+  three from Html: `scope("xs|shared", each_with(lens, key, Lens.shared({}), item))`). Effect:
   `tests/desktop/sched/ticker.expected` re-baselined, hole counts only, every one down (mount 11 → 10, typing
   11 → 3, the on/off click 7 → 3).
 - **Follow-up 1:** `Dvui.each_computed` (= `Dvui.each`, both `Lift.each_eq_computed`). `Dvui.each` keeps every item
@@ -3303,7 +3306,8 @@ agent was stopped mid-way; its uncommitted work was reviewed, kept where sound a
   stays `Lift.each` (stored lists only).
 - **Follow-up 2:** `Remote` derives `is_eq` (`is_eq : _`, an expect).
 - **Follow-up 3:** `Lift.focus_keyed` and `Dvui.focus_keyed` are gone (no app used the `Dvui` one; the gated
-  `focus` replaces it). `Html.focus_keyed` stays, deprecated (Html is released), as `Keyed(key, Lift.focus(..))`.
+  `focus` replaces it). `Html.focus_keyed` stays, deprecated (Html is released), as `Keyed(key, Lift.focus(..))`
+  (removed in W6: `scope("path", focus(lens, view))`).
 - **Follow-up 4:** the engine's broken-promise lines say "(a .quiet() hint, or on_select)" and "(a .keeps_items()
   hint)"; the web host names both the methods and the old `Html` names (`tests/e2e/promises_test.roc`).
 - **Follow-up 5:** TESTING.md 5 says `Io.scripted` runs from an effectful program, not an `expect`.
@@ -3383,7 +3387,7 @@ agent was stopped mid-way; its uncommitted work was reviewed, kept where sound a
   `filtered` doc. Redone: the misplaced-action check (the first version put a `check : Bool` in the lowering
   stubs and never wired `lower_checked` into the platform; the report printed an empty function name; the web
   compiler and host had a report for an op the web never gets). Added: `pages`, the `lists.txt` F1 case,
-  `Html.each_with_eq`/`each_shared_eq`, the docs, 9.3, the size work.
+  `Html.each_with_eq`/`each_shared_eq` (removed from Html in W6), the docs, 9.3, the size work.
 
 ### Batch 3C: effects, tooling, release (improve-C P2/P3, phase 17)
 
@@ -3543,7 +3547,7 @@ extraction are not part of it.
   part), or for `io.run!` the owner of the starting task; `init!`'s tasks belong to the root. A
   task is canceled when its owner is freed (checked when it waits, writes or starts, and after
   each update by JS, which then aborts its wait) or by key. The key tables are in JS, one per
-  anchor (the `Ctx` block: nearest item, `focus_keyed` scope or root): kind 17 takes a key, kind 12
+  anchor (the `Ctx` block: nearest item, keyed scope (`focus_keyed`'s until W6) or root): kind 17 takes a key, kind 12
   and `ctx.cancel!` (effect CANCEL now carries the handler's scope) cancel one. A canceled task's
   waits give status 2 (the fetch is aborted, the timer cleared), its writes and starts are dropped;
   a write that frees its own owner cancels it at that write. Defers apply at the end, last first,

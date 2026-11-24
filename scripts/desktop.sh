@@ -51,7 +51,8 @@
 #                                       flavor and on the plain platform, the same DOM after
 #                                       each step of tests/desktop/sets/todomvc.txt, fewer hole
 #                                       calls with the sets, and the mutant with wrong read
-#                                       sets caught by the debug check; then scopes
+#                                       sets caught by the debug check, the item label
+#                                       mutant of the todos toggle (W6); then scopes
 #   scripts/desktop.sh scopes           WRITES W2 on the plain platform: the L3 label scopes and
 #                                       write labels of tests/desktop/sets/scopes.roc against
 #                                       the same view without labels (fewer hole calls, also
@@ -1100,7 +1101,8 @@ sets() {
 		fails=$((fails + 1))
 	fi
 	# Op 7 `n` 1 (a label scope, WRITES 3.1) is a plain scope since W1 (becdb64); before,
-	# the shared engine made every op 7 a `focus_keyed` scope. A gate.
+	# the shared engine made every op 7 a keyed scope (op 7 `n` 0, the `focus_keyed` that
+	# W6 removed). A gate.
 	exe=$(build_app tests/desktop/sets/labels.roc) || { echo "desktop: FAIL sets: tests/desktop/sets/labels.roc did not build"; return 1; }
 	code=0
 	timeout 60 "$exe" --shp-check --shp-ui tests/desktop/sets/labels.txt > "$dir/labels.out" 2> "$dir/labels.err" || code=$?
@@ -1109,6 +1111,30 @@ sets() {
 	else
 		echo "desktop: FAIL sets: op 7 n 1 (a label scope) must be a plain scope (W1, becdb64): $(grep -m1 'FAIL check:' "$dir/labels.out" | sed 's/^FAIL check: //' | cut -c1-140)"
 		fails=$((fails + 1))
+	fi
+	# W6 item labels (WRITES 3.7): the todos toggle writes `[].done`, which keeps the list;
+	# a mutant whose toggle also renames its todo (a key) must fail with "item label".
+	local im=$OUT/sets-item
+	rm -rf "$im"
+	mkdir -p "$im"
+	sed -e 's#"\.\./\.\./#"../../../#g' -e 's/{ \.\.t, done: v == "true" })\.writes("\[\]\.done")/{ ..t, done: v == "true", id: "${t.id}x" }).writes("[].done")/' examples/desktop/todos.roc > "$im/todos.roc"
+	cp examples/desktop/tw.css "$im/"
+	if ! grep -q 'id: "${t.id}x"' "$im/todos.roc"; then
+		echo "desktop: FAIL sets: the item label mutant was not made (examples/desktop/todos.roc changed)"
+		fails=$((fails + 1))
+	elif ! exe=$(build_app "$im/todos.roc"); then
+		echo "desktop: FAIL sets: the item label mutant did not build"
+		fails=$((fails + 1))
+	else
+		code=0
+		timeout 120 "$exe" --shp-check --shp-ui tests/desktop/m3/todos.txt > "$im/todos.out" 2> "$im/todos.err" || code=$?
+		if [ $code -ne 0 ] && grep -q '^FAIL check: broken promise: item label' "$im/todos.out"; then
+			echo "desktop: sets: the item label mutant fails: $(grep -m1 '^FAIL check: broken promise: item label' "$im/todos.out" | sed 's/^FAIL check: //' | cut -c1-160)"
+		else
+			echo "desktop: FAIL sets: the item label mutant (a toggle under \`[].done\` that changes a key) was not caught (exit $code)"
+			grep FAIL "$im/todos.out" | head -5
+			fails=$((fails + 1))
+		fi
 	fi
 	scopes || fails=$((fails + 1))
 	edits || fails=$((fails + 1))

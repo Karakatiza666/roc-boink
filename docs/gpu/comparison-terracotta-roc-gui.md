@@ -2,6 +2,8 @@
 
 Date: 2026-11-19. This is a local report. It is not a design decision.
 
+Note (2026-11-24, WRITES W6): the write modes and lifts named below as of 2026-11-19 are gone from `Html`: the `on_at` family (`on_input_at`, `on_click_at`) and `.quiet()` (now `.writes("path")`, a `scope("path", ...)`, or `[].f` for an item field), `focus_keyed` (`scope("path", focus(lens, v))`), `focus_shared`/`focus_with` (`scope("l|shared", focus(local.with_shared(sh), v))`) and `each_shared` (`scope("xs|shared", each_with(lens, key, Lens.shared({}), item))`); see `CHANGELOG.md`. The frozen `Dvui` package keeps its own forms. The text below is left as written.
+
 ## 0. What was compared
 
 | | Shpadoinkle (ours) | Terrocotta | roc-gui |
@@ -30,9 +32,9 @@ Terrocotta and roc-gui both ship working apps. Every desktop example of ours bel
 | State | One `Model`. The view is `View(Model)`, built **once** | `AppModel`, wrapped by the app as `Model : Program.State(AppModel, Msg)` (runtime state: layout, focus, hover, scroll) | One `State`. `render : State -> Elem(State)` |
 | Event to state | Continuation: `on_click(\|m\| { ..m, count: m.count + 1 })` | `Msg` tag, then `update! : AppModel, Msg, App.Io, App.Input(Msg) => AppModel` | Continuation returning an action: `on_press: \|s, _\| Gui.Action.update({ ..s, clicks: s.clicks + 1 })` |
 | Purity of handlers | Pure `s -> s`. Effects only through `on_*_with(\|m, ctx\| ...)` | `update!` is effectful (`=>`) and may do file and clipboard IO inline | Handlers are effectful (`=>`). `system-monitor` starts timers and samplers synchronously in a handler |
-| Components | A `View(a)` lifted by a lens: `focus(lens, v)`, `each(lens, key, v)`, `each_sel`, `focus_keyed` | Nested `Msg` plus `Element.map` (walks the child tree every frame). Index-addressed list children | `Gui.translate(render, get, set)`, `translate_with` (key, memo), `try_translate` (removable), `keyed_col` over `KeyedSeq` |
+| Components | A `View(a)` lifted by a lens: `focus(lens, v)`, `each(lens, key, v)`, `each_sel`, `scope(path, v)` (was `focus_keyed` until W6) | Nested `Msg` plus `Element.map` (walks the child tree every frame). Index-addressed list children | `Gui.translate(render, get, set)`, `translate_with` (key, memo), `try_translate` (removable), `keyed_col` over `KeyedSeq` |
 | Child to parent | The child writes the part it is given. Parent policy is a lens (e.g. `with_shared`) | The parent pattern-matches the child's `Msg` (the `Delete` hack below) or gets an `{ model, action }` return | `Action.delegate(s)` with `on_delegate` in the parent |
-| Shared state | `shared` field + composables (`Auth.In(q, r)`) + `focus_shared` / `each_shared`. Nobody passes it down | Pass it down by hand | Pass it down by hand, or widen the `get`/`set` |
+| Shared state | `shared` field + composables (`Auth.In(q, r)`) + `focus(local.with_shared(sh), v)` / `each_with(..., Lens.shared({}), item)` under a pair `scope("l|shared", ...)` (were `focus_shared` / `each_shared` until W6). Nobody passes it down | Pass it down by hand | Pass it down by hand, or widen the `get`/`set` |
 
 Ours and roc-gui share the core idea: no `Msg`, handlers are functions of the state, and composition is by lens. They differ in where the costs land:
 

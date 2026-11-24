@@ -1,0 +1,1099 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 24 Nov 2026 18:00:00 +0400
+Subject: [PATCH] Update the accessibility tree incrementally, with boxes
+ relative to their parents
+
+`build_accessibility_tree` walks the whole document, so a shell that
+keeps an assistive technology's tree current rebuilds and resends every
+node after any change: about 25 ms for 10,000 list rows, 45 ms for a
+page of 10,000 paragraphs, while a screen reader listens. The bounds
+were in window coordinates, so a scroll or a move changed the bounds of
+every node below the box that moved.
+
+`accessibility_update` gives the whole tree the first time (and after a
+change of scale), then only the nodes whose data changed, each complete,
+with the parent of any node whose children changed. The document records
+what changed while a tree is kept (`A11yChanges`, nothing before the
+first tree): a mutation (the node; a text or child list change also the
+ancestors named from their content and the controls of a `<label>`
+among them; an inserted or moved node its subtree), a `for` change, a
+style change of `display` or `visibility` (the subtree and its parent),
+a box whose unrounded layout moved or resized (an anonymous box also the
+boxes in it), an inline root laid out again (the inline boxes in it), a
+changed transform (the subtree), a scroll (the scrolled node; the
+viewport's: the root element), a disabled state, a default action of an
+input event (a text field's editor, a checkbox, a radio group) and the
+focus. Nodes that name others (`aria-labelledby`, `-describedby`,
+`-activedescendant`) are built at each update; an absolutely positioned
+or fixed box is built when a box between it and its containing block
+changed.
+
+Each node's `transform` is now the offset of its coordinate space (its
+border box corner moved by its scroll offset) from that of the nearest
+ancestor with a box, and its `bounds` its border box in that space, so a
+scroll changes the scrolled node only and a move only the moved boxes.
+An element with no box of its own (`display: contents`, an SVG child, an
+inline with no fragment) has no bounds. `build_accessibility_tree`
+builds the same nodes as the updates, from one builder.
+
+`mark_accessibility_node` lets an embedder mark a node whose data of its
+own changed; `invalidate_accessibility_tree` and
+`stop_accessibility_changes` start again from a whole tree.
+---
+ packages/blitz-dom/src/a11y_changes.rs        | 111 ++++
+ packages/blitz-dom/src/accessibility.rs       | 492 +++++++++++++-----
+ packages/blitz-dom/src/document.rs            |   9 +
+ packages/blitz-dom/src/events/mod.rs          |  18 +
+ packages/blitz-dom/src/events/pointer.rs      |   2 +
+ packages/blitz-dom/src/form.rs                |   1 +
+ .../blitz-dom/src/layout/inline/layout.rs     |   2 +
+ packages/blitz-dom/src/layout/mod.rs          |  12 +
+ packages/blitz-dom/src/lib.rs                 |   1 +
+ packages/blitz-dom/src/mutator.rs             |  13 +
+ packages/blitz-dom/src/resolve.rs             |   1 +
+ packages/blitz-dom/src/scrolling.rs           |   3 +
+ packages/blitz-dom/src/stylo/traversal.rs     |  31 +-
+ 13 files changed, 564 insertions(+), 132 deletions(-)
+ create mode 100644 packages/blitz-dom/src/a11y_changes.rs
+
+diff --git a/packages/blitz-dom/src/a11y_changes.rs b/packages/blitz-dom/src/a11y_changes.rs
+new file mode 100644
+index 00000000..568b8ae6
+--- /dev/null
++++ b/packages/blitz-dom/src/a11y_changes.rs
+@@ -0,0 +1,111 @@
++//! What changed in the accessibility tree since the last update
++//! ([`BaseDocument::accessibility_update`]). Nothing is recorded until a tree has been built.
++
++use crate::{BaseDocument, NodeId};
++use std::collections::HashSet;
++
++#[derive(Default)]
++#[cfg_attr(not(feature = "accessibility"), allow(dead_code))]
++pub(crate) struct A11yChanges {
++    /// A tree was built: changes are recorded from now on
++    pub on: bool,
++    /// Build the whole tree at the next update (the scale changed)
++    pub all: bool,
++    /// Nodes whose own data or box changed
++    pub nodes: HashSet<NodeId>,
++    /// Nodes whose subtree changed (inserted, moved, shown or hidden, transformed), with
++    /// their parent (its children changed)
++    pub subtrees: Vec<NodeId>,
++    /// Nodes whose text changed or whose children changed: also the ancestors named from
++    /// their content and the controls of a `<label>` among them
++    pub content: Vec<NodeId>,
++    /// Inline roots laid out again and anonymous boxes moved: the boxes in them moved
++    /// within their parent
++    pub boxes: Vec<NodeId>,
++    /// Nodes that name others (`aria-labelledby`, `-describedby`, `-activedescendant`):
++    /// built at each update
++    pub refs: HashSet<NodeId>,
++    /// Absolutely positioned and fixed boxes (their containing block is not their parent)
++    pub out_of_flow: HashSet<NodeId>,
++    /// The focus sent last
++    pub focus: Option<NodeId>,
++}
++
++impl BaseDocument {
++    /// Mark a node's accessibility data out of date (for an embedder whose own data in a
++    /// node changed, such as the actions it offers).
++    pub fn mark_accessibility_node(&mut self, node_id: NodeId) {
++        if self.a11y.on {
++            self.a11y.nodes.insert(node_id);
++        }
++    }
++
++    /// The next [`Self::accessibility_update`] gives the whole tree.
++    pub fn invalidate_accessibility_tree(&mut self) {
++        self.a11y.all = true;
++    }
++
++    /// Stop recording changes to the accessibility tree (no assistive technology listens);
++    /// the next [`Self::accessibility_update`] gives the whole tree.
++    pub fn stop_accessibility_changes(&mut self) {
++        self.a11y = Default::default();
++    }
++
++    pub(crate) fn a11y_subtree(&mut self, node_id: NodeId) {
++        if self.a11y.on {
++            self.a11y.subtrees.push(node_id);
++        }
++    }
++
++    pub(crate) fn a11y_content(&mut self, node_id: NodeId) {
++        if self.a11y.on {
++            self.a11y.content.push(node_id);
++        }
++    }
++
++    pub(crate) fn a11y_boxes(&mut self, node_id: NodeId) {
++        if self.a11y.on {
++            self.a11y.boxes.push(node_id);
++        }
++    }
++
++    /// Whether changes to the accessibility tree are waiting for
++    /// [`Self::accessibility_update`] (always after the scale changed).
++    pub fn has_accessibility_changes(&self) -> bool {
++        let a = &self.a11y;
++        a.on
++            && (a.all
++                || !a.nodes.is_empty()
++                || !a.subtrees.is_empty()
++                || !a.content.is_empty()
++                || !a.boxes.is_empty()
++                || a.focus != self.focus_node_id)
++    }
++}
++
++impl BaseDocument {
++    /// An attribute of an in-document element is about to change.
++    pub(crate) fn a11y_attribute(&mut self, node_id: NodeId, name: &markup5ever::LocalName) {
++        if !self.a11y.on {
++            return;
++        }
++        self.a11y.nodes.insert(node_id);
++        // A label's `for`: the control it named, and (at the update) the one it names
++        if *name == markup5ever::local_name!("for") {
++            if let Some(control) = self.a11y_label_control(node_id) {
++                self.a11y.nodes.insert(control);
++            }
++            self.a11y.content.push(node_id);
++        }
++    }
++
++    /// The control a `<label for>` names: the first element with that id.
++    pub(crate) fn a11y_label_control(&self, node_id: NodeId) -> Option<NodeId> {
++        let el = self.get_node(node_id)?.element_data()?;
++        if el.name.local != markup5ever::local_name!("label") {
++            return None;
++        }
++        let id = el.attr(markup5ever::local_name!("for"))?;
++        self.nodes_to_id.get(id)?.first().copied()
++    }
++}
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index 659c6eb7..5157bac8 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -1,97 +1,242 @@
++use crate::a11y_changes::A11yChanges;
+ use crate::{
+     BaseDocument, ElementData, Node as BlitzDomNode, NodeData, NodeId as BlitzDomNodeId, local_name,
+ };
+ use accesskit::{
+-    Action, Node as AccessKitNode, NodeId, Rect, Role, SortDirection, Toggled, TreeId, TreeInfo,
+-    TreeUpdate,
++    Action, Affine, Node as AccessKitNode, NodeId, Rect, Role, SortDirection, Toggled, TreeId,
++    TreeInfo, TreeUpdate,
+ };
++use kurbo::Vec2;
++use std::collections::{HashMap, HashSet};
+ use style::properties::longhands::visibility;
+ use stylo_taffy::CopyStyleGetters;
+ 
+ /// The bit that makes a text field's text run id from the field's node id.
+ const TEXT_FIELD_RUN: u64 = 1 << 62;
+ 
++/// The window node: the tree's root, the document node's parent.
++const WINDOW: NodeId = NodeId(u64::MAX);
++
++/// Each node's box is relative to its parent's: a node's `transform` is the offset of its
++/// coordinate space (its border box corner moved by its scroll offset) from that of the
++/// nearest ancestor with a box, and its `bounds` are its border box in that space. A
++/// scroll changes the scrolled node only, a move the moved boxes only.
+ impl BaseDocument {
+     pub fn build_accessibility_tree(&self) -> TreeUpdate {
+-        let mut nodes = std::collections::HashMap::new();
+-        let mut window = AccessKitNode::new(Role::Window);
+-        let mut hidden_nodes = std::collections::HashSet::new();
+-        let mut labelled_by_nodes = Vec::new();
+-        let mut described_by_nodes = Vec::new();
+-
+-        self.visit(|node_id, node| {
+-            // A comment is not content: it has no node (nor do its children, it has none)
+-            if matches!(node.data, NodeData::Comment { .. })
+-                || node.is_hidden_from_accessibility_tree()
+-                || node
+-                    .parent
+-                    .map(|p| hidden_nodes.contains(&p))
+-                    .unwrap_or(false)
+-            {
+-                hidden_nodes.insert(node_id);
+-                return;
+-            }
+-            let parent = node
+-                .parent
+-                .and_then(|parent_id| nodes.get_mut(&parent_id))
+-                .map(|(_, parent)| parent)
+-                .unwrap_or(&mut window);
+-            let (id, mut builder) = self.build_accessibility_node(node, parent);
+-
+-            // A text field's text is the editor's, not in the DOM: give it a text run (an
+-            // id no DOM node has), so AccessKit offers its text and editable text, with
+-            // the editor's selection.
+-            if let Some(input) = node.element_data().and_then(|e| e.text_input_data()) {
+-                let text = input.editor.raw_text();
+-                let run_id = NodeId(node_id.as_u64() | TEXT_FIELD_RUN);
+-                let mut run = AccessKitNode::new(Role::TextRun);
+-                run.set_character_lengths(
+-                    text.chars()
+-                        .map(|c| c.len_utf8() as u8)
+-                        .collect::<Vec<u8>>(),
+-                );
+-                run.set_value(text);
+-                let range = input.editor.raw_selection().text_range();
+-                let chars = |i: usize| text[..i.min(text.len())].chars().count();
+-                builder.set_text_selection(accesskit::TextSelection {
+-                    anchor: accesskit::TextPosition {
+-                        node: run_id,
+-                        character_index: chars(range.start),
+-                    },
+-                    focus: accesskit::TextPosition {
+-                        node: run_id,
+-                        character_index: chars(range.end),
+-                    },
+-                });
+-                builder.push_child(run_id);
+-                nodes.insert(BlitzDomNodeId::from_u64(run_id.0), (run_id, run));
+-            }
+-
+-            if node.attr(local_name!("aria-labelledby")).is_some() {
+-                labelled_by_nodes.push(node_id);
+-            }
+-            if node.attr(local_name!("aria-describedby")).is_some() {
+-                described_by_nodes.push(node_id);
+-            }
+-            nodes.insert(node_id, (id, builder));
+-        });
++        let mut nodes = Vec::new();
++        self.a11y_build_all(&mut nodes, &mut HashSet::new(), &mut HashSet::new());
++        self.a11y_tree_update(nodes, true)
++    }
+ 
+-        let mut label = FlatText::default();
+-        for node_id in labelled_by_nodes {
+-            let Some(id_refs) = self.nodes[node_id].attr(local_name!("aria-labelledby")) else {
++    /// The accessibility tree's nodes that changed since the last update: the whole tree
++    /// the first time (and after a change of scale), then only the nodes whose data
++    /// changed, each complete (with its parent when its children changed). `None` when
++    /// nothing changed.
++    pub fn accessibility_update(&mut self) -> Option<TreeUpdate> {
++        let a = std::mem::take(&mut self.a11y);
++        let (mut refs, mut oof) = (a.refs, a.out_of_flow);
++        let mut nodes = Vec::new();
++        let whole = !a.on || a.all;
++        if whole {
++            refs.clear();
++            oof.clear();
++            self.a11y_build_all(&mut nodes, &mut refs, &mut oof);
++        } else {
++            let mut dirty = a.nodes;
++            for id in a.subtrees {
++                self.a11y_subtree_nodes(id, &mut dirty);
++            }
++            for id in a.content {
++                self.a11y_content_nodes(id, &mut dirty);
++            }
++            for id in a.boxes {
++                self.a11y_box_nodes(id, &mut dirty);
++            }
++            dirty.extend(refs.iter().copied());
++            // An out-of-flow box moves within its parent when a box between them moves
++            oof.retain(|&id| self.get_node(id).is_some());
++            let moved: Vec<_> = oof
++                .iter()
++                .copied()
++                .filter(|&id| !dirty.contains(&id) && self.a11y_moved_between(id, &dirty))
++                .collect();
++            dirty.extend(moved);
++            let mut origins = HashMap::new();
++            for id in dirty {
++                if !self.a11y_in_tree(id) {
++                    refs.remove(&id);
++                    oof.remove(&id);
++                    continue;
++                }
++                let node = &self.nodes[id];
++                let origin = self.a11y_parent_origin(node, &mut origins);
++                self.a11y_build_node(node, origin, &mut nodes);
++                a11y_note(node, &mut refs, &mut oof);
++            }
++        }
++        let focus = self.focus_node_id;
++        let changed = whole || !nodes.is_empty() || a.focus != focus;
++        self.a11y = A11yChanges {
++            on: true,
++            refs,
++            out_of_flow: oof,
++            focus,
++            ..Default::default()
++        };
++        changed.then(|| self.a11y_tree_update(nodes, whole))
++    }
++
++    fn a11y_tree_update(&self, nodes: Vec<(NodeId, AccessKitNode)>, whole: bool) -> TreeUpdate {
++        TreeUpdate {
++            tree_id: TreeId::ROOT,
++            nodes,
++            tree: whole.then(|| TreeInfo::new(WINDOW)),
++            focus: NodeId(self.focus_node_id.map(|id| id.as_u64()).unwrap_or(WINDOW.0)),
++        }
++    }
++
++    /// Every node, with the nodes that name others (`refs`) and the out-of-flow boxes.
++    fn a11y_build_all(
++        &self,
++        nodes: &mut Vec<(NodeId, AccessKitNode)>,
++        refs: &mut HashSet<BlitzDomNodeId>,
++        oof: &mut HashSet<BlitzDomNodeId>,
++    ) {
++        let root = self.root_node().id;
++        let mut window = AccessKitNode::new(Role::Window);
++        window.push_child(NodeId(root.as_u64()));
++        nodes.push((WINDOW, window));
++        // (node, the origin of the nearest ancestor with a box)
++        let mut stack = vec![(root, None)];
++        while let Some((id, parent_origin)) = stack.pop() {
++            let node = &self.nodes[id];
++            if a11y_excluded(node) {
+                 continue;
++            }
++            let origin = self.a11y_build_node(node, parent_origin, nodes).or(parent_origin);
++            a11y_note(node, refs, oof);
++            stack.extend(node.children.iter().rev().map(|&c| (c, origin)));
++        }
++    }
++
++    /// Whether a node is in the tree: in the document, and neither it nor an ancestor
++    /// hidden, a comment or an anonymous box (a pseudo-element's text).
++    fn a11y_in_tree(&self, id: BlitzDomNodeId) -> bool {
++        let mut at = id;
++        loop {
++            let Some(node) = self.get_node(at) else {
++                return false;
+             };
+-            let Some((id, mut builder)) = nodes.remove(&node_id) else {
++            if a11y_excluded(node) || node.is_anonymous() {
++                return false;
++            }
++            match node.parent {
++                Some(parent) => at = parent,
++                None => return at == self.root_node().id,
++            }
++        }
++    }
++
++    /// The node's coordinate space and border box (physical px): its border box corner
++    /// moved by its scroll offset, from the window's corner, and its border box in that
++    /// space. None for a node with no box of its own (a text, `display: contents`, an
++    /// inline with no fragment).
++    fn a11y_box(&self, node: &BlitzDomNode) -> Option<(Vec2, Rect)> {
++        node.element_data()?;
++        let has_box = node.is_non_atomic_inline()
++            || node.layout_parent.get().is_some()
++            || node.parent == Some(self.root_node().id);
++        if !has_box {
++            return None;
++        }
++        let r = self.get_client_bounding_rect(node.id)?;
++        let s = self.viewport.scale_f64();
++        let scroll = node.scroll_offset();
++        let origin = Vec2::new((r.x - scroll.x) * s, (r.y - scroll.y) * s);
++        let (x, y) = (scroll.x * s, scroll.y * s);
++        Some((origin, Rect::new(x, y, x + r.width * s, y + r.height * s)))
++    }
++
++    /// The coordinate space of the nearest ancestor with a box (`memo`: of each node asked).
++    fn a11y_parent_origin(
++        &self,
++        node: &BlitzDomNode,
++        memo: &mut HashMap<BlitzDomNodeId, Option<Vec2>>,
++    ) -> Option<Vec2> {
++        let mut at = node.parent;
++        while let Some(p) = at {
++            let origin = *memo
++                .entry(p)
++                .or_insert_with(|| self.a11y_box(&self.nodes[p]).map(|b| b.0));
++            if origin.is_some() {
++                return origin;
++            }
++            at = self.nodes[p].parent;
++        }
++        None
++    }
++
++    /// Build a node in the tree (and a text field's text run) into `out`; its coordinate
++    /// space if it has a box.
++    fn a11y_build_node(
++        &self,
++        node: &BlitzDomNode,
++        parent_origin: Option<Vec2>,
++        out: &mut Vec<(NodeId, AccessKitNode)>,
++    ) -> Option<Vec2> {
++        let id = NodeId(node.id.as_u64());
++        let mut builder = self.build_accessibility_node(node);
++
++        // A text field's text is the editor's, not in the DOM: give it a text run (an
++        // id no DOM node has), so AccessKit offers its text and editable text, with
++        // the editor's selection.
++        if let Some(input) = node.element_data().and_then(|e| e.text_input_data()) {
++            let text = input.editor.raw_text();
++            let run_id = NodeId(node.id.as_u64() | TEXT_FIELD_RUN);
++            let mut run = AccessKitNode::new(Role::TextRun);
++            run.set_character_lengths(
++                text.chars()
++                    .map(|c| c.len_utf8() as u8)
++                    .collect::<Vec<u8>>(),
++            );
++            run.set_value(text);
++            let range = input.editor.raw_selection().text_range();
++            let chars = |i: usize| text[..i.min(text.len())].chars().count();
++            builder.set_text_selection(accesskit::TextSelection {
++                anchor: accesskit::TextPosition {
++                    node: run_id,
++                    character_index: chars(range.start),
++                },
++                focus: accesskit::TextPosition {
++                    node: run_id,
++                    character_index: chars(range.end),
++                },
++            });
++            builder.push_child(run_id);
++            out.push((run_id, run));
++        }
++
++        // The children in the tree; the texts among them label it
++        for &child in &node.children {
++            let c = &self.nodes[child];
++            if a11y_excluded(c) {
+                 continue;
+-            };
++            }
++            builder.push_child(NodeId(child.as_u64()));
++            if c.is_text_node() {
++                builder.push_labelled_by(NodeId(child.as_u64()));
++            }
++        }
++
++        if let Some(id_refs) = node.attr(local_name!("aria-labelledby")) {
++            let mut label = FlatText::default();
+             let mut has_target = false;
+-            label.clear();
+             for target in self.referenced_dom_ids_to_node_ids(id_refs) {
+                 if !has_target {
+                     builder.clear_labelled_by();
+                     has_target = true;
+                 }
+-                if target == node_id || nodes.contains_key(&target) {
++                if target == node.id || self.a11y_in_tree(target) {
+                     builder.push_labelled_by(NodeId(target.as_u64()));
+                 }
+                 self.nodes[target].write_text_alternative(&mut label);
+@@ -100,37 +245,111 @@ impl BaseDocument {
+             if !label.text.is_empty() {
+                 builder.set_label(label.text.as_str());
+             }
+-            nodes.insert(node_id, (id, builder));
+         }
+-
+-        for node_id in described_by_nodes {
+-            let Some(id_refs) = self.nodes[node_id].attr(local_name!("aria-describedby")) else {
+-                continue;
+-            };
+-            let Some((id, mut builder)) = nodes.remove(&node_id) else {
+-                continue;
+-            };
++        if let Some(id_refs) = node.attr(local_name!("aria-describedby")) {
+             for target in self.referenced_dom_ids_to_node_ids(id_refs) {
+-                if target == node_id || nodes.contains_key(&target) {
++                if target == node.id || self.a11y_in_tree(target) {
+                     builder.push_described_by(NodeId(target.as_u64()));
+                 }
+             }
+-            nodes.insert(node_id, (id, builder));
+         }
+ 
+-        let mut nodes: Vec<_> = nodes
+-            .into_iter()
+-            .map(|(_, (id, node))| (id, node))
+-            .collect();
+-        nodes.push((NodeId(u64::MAX), window));
++        let origin = self.a11y_box(node).map(|(origin, bounds)| {
++            let from = parent_origin.unwrap_or_default();
++            let d = origin - from;
++            builder.set_transform(Affine::translate(accesskit::Vec2::new(d.x, d.y)));
++            builder.set_bounds(bounds);
++            origin
++        });
++        out.push((id, builder));
++        origin
++    }
+ 
+-        let tree = TreeInfo::new(NodeId(u64::MAX));
+-        TreeUpdate {
+-            tree_id: TreeId::ROOT,
+-            nodes,
+-            tree: Some(tree),
+-            focus: NodeId(self.focus_node_id.map(|id| id.as_u64()).unwrap_or(u64::MAX)),
++    /// `id`'s subtree and its parent (whose children changed).
++    fn a11y_subtree_nodes(&self, id: BlitzDomNodeId, dirty: &mut HashSet<BlitzDomNodeId>) {
++        let Some(node) = self.get_node(id) else {
++            return;
++        };
++        dirty.extend(node.parent);
++        let mut stack = vec![id];
++        while let Some(at) = stack.pop() {
++            dirty.insert(at);
++            let n = &self.nodes[at];
++            dirty.extend(self.a11y_label_control(at));
++            if !a11y_excluded(n) {
++                a11y_kids(n, &mut stack);
++            }
++        }
++    }
++
++    /// `id` (a text, or a node whose children changed), the ancestors named from their
++    /// content, and the controls a `<label>` among them names.
++    fn a11y_content_nodes(&self, id: BlitzDomNodeId, dirty: &mut HashSet<BlitzDomNodeId>) {
++        if self.get_node(id).is_none() {
++            return;
++        }
++        dirty.insert(id);
++        let mut at = Some(id);
++        while let Some(i) = at {
++            let n = &self.nodes[i];
++            if let Some(el) = n.element_data() {
++                let label = el.name.local == local_name!("label");
++                if label || name_from_content(element_role(el)) {
++                    dirty.insert(i);
++                }
++                if label {
++                    dirty.extend(self.a11y_label_control(i));
++                    let mut stack = n.children.to_vec();
++                    while let Some(c) = stack.pop() {
++                        let cn = &self.nodes[c];
++                        if cn.element_data().is_some_and(|e| {
++                            matches!(&*e.name.local, "input" | "textarea" | "select")
++                        }) {
++                            dirty.insert(c);
++                        }
++                        stack.extend(cn.children.iter().copied());
++                    }
++                }
++            }
++            at = n.parent;
++        }
++    }
++
++    /// The elements in an inline root laid out again, or in an anonymous box that moved:
++    /// their boxes moved within their parents (texts have none).
++    fn a11y_box_nodes(&self, id: BlitzDomNodeId, dirty: &mut HashSet<BlitzDomNodeId>) {
++        let Some(node) = self.get_node(id) else {
++            return;
++        };
++        let mut stack = Vec::new();
++        a11y_kids(node, &mut stack);
++        while let Some(c) = stack.pop() {
++            let cn = &self.nodes[c];
++            if cn.is_element() {
++                dirty.insert(c);
++            }
++            if cn.is_non_atomic_inline() {
++                stack.extend(cn.children.iter().copied());
++            }
++        }
++    }
++
++    /// Whether a box between an out-of-flow box and its containing block (that block
++    /// included) changed: its offset from its parent may have changed.
++    fn a11y_moved_between(&self, id: BlitzDomNodeId, dirty: &HashSet<BlitzDomNodeId>) -> bool {
++        let node = &self.nodes[id];
++        let cb = node.containing_block();
++        let mut at = node.parent;
++        while let Some(p) = at {
++            if dirty.contains(&p) {
++                return true;
++            }
++            if Some(p) == cb {
++                return false;
++            }
++            at = self.nodes[p].parent;
+         }
++        false
+     }
+ 
+     fn referenced_dom_ids_to_node_ids<'a>(
+@@ -142,20 +361,14 @@ impl BaseDocument {
+             .filter_map(|dom_id| self.nodes_to_id.get(dom_id)?.first().copied())
+     }
+ 
+-    fn build_accessibility_node(
+-        &self,
+-        node: &BlitzDomNode,
+-        parent: &mut AccessKitNode,
+-    ) -> (NodeId, AccessKitNode) {
+-        let id = NodeId(node.id.as_u64());
+-
++    /// A node's own data (its children, labels and box are added by `a11y_build_node`).
++    fn build_accessibility_node(&self, node: &BlitzDomNode) -> AccessKitNode {
+         let mut builder = AccessKitNode::default();
+         if node.parent.is_none() {
+             // The document node: the window node above it is the tree's root.
+             builder.set_role(Role::Document)
+         } else if let Some(element_data) = node.element_data() {
+             let name = element_data.name.local.to_string();
+-            let role_attr = element_data.attr(local_name!("role"));
+ 
+             // TODO: The roles of elements with strong native semantics cannot be overridden; see
+             // https://www.w3.org/TR/wai-aria-1.2/#host_general_conflict.
+@@ -164,10 +377,7 @@ impl BaseDocument {
+             // is generic (HTML-AAM: `generic`, or no corresponding role): a container that
+             // platform adapters leave out, giving its children to its parent, as browsers
+             // do. `Unknown` would put a node of unknown role in the platform tree for each.
+-            let role = role_attr
+-                .and_then(role_from_name)
+-                .or_else(|| role_from_element_data(element_data))
+-                .unwrap_or(Role::GenericContainer);
++            let role = element_role(element_data);
+ 
+             builder.set_role(role);
+ 
+@@ -198,17 +408,6 @@ impl BaseDocument {
+                 builder.add_action(Action::Decrement);
+             }
+ 
+-            // The border box in physical pixels from the window's top-left corner.
+-            if let Some(r) = self.get_client_bounding_rect(node.id) {
+-                let s = self.viewport.scale_f64();
+-                builder.set_bounds(Rect::new(
+-                    r.x * s,
+-                    r.y * s,
+-                    (r.x + r.width) * s,
+-                    (r.y + r.height) * s,
+-                ));
+-            }
+-
+             // https://www.w3.org/TR/wai-aria-1.2/#tree_exclusion
+             if element_data.attr(local_name!("aria-hidden")) == Some("true") {
+                 builder.set_hidden();
+@@ -317,12 +516,9 @@ impl BaseDocument {
+                     .collect::<Vec<u8>>(),
+             );
+             builder.set_value(text);
+-            parent.push_labelled_by(id)
+         }
+ 
+-        parent.push_child(id);
+-
+-        (id, builder)
++        builder
+     }
+ }
+ 
+@@ -464,11 +660,6 @@ impl FlatText {
+     fn break_word(&mut self) {
+         self.pending_space = true;
+     }
+-
+-    fn clear(&mut self) {
+-        self.text.clear();
+-        self.pending_space = false;
+-    }
+ }
+ 
+ fn role_from_name(name: &str) -> Option<Role> {
+@@ -690,3 +881,54 @@ fn role_from_element_data(element_data: &ElementData) -> Option<Role> {
+         _ => None,
+     }
+ }
++
++/// An element's role: its `role` attribute's, else its tag's.
++fn element_role(element_data: &ElementData) -> Role {
++    element_data
++        .attr(local_name!("role"))
++        .and_then(role_from_name)
++        .or_else(|| role_from_element_data(element_data))
++        .unwrap_or(Role::GenericContainer)
++}
++
++/// Nodes left out of the tree with their subtrees: comments and hidden elements.
++fn a11y_excluded(node: &BlitzDomNode) -> bool {
++    matches!(node.data, NodeData::Comment { .. }) || node.is_hidden_from_accessibility_tree()
++}
++
++/// Record whether a node names others (built at each update) and whether it is out of flow.
++fn a11y_note(
++    node: &BlitzDomNode,
++    refs: &mut HashSet<BlitzDomNodeId>,
++    oof: &mut HashSet<BlitzDomNodeId>,
++) {
++    let names_others = [
++        local_name!("aria-labelledby"),
++        local_name!("aria-describedby"),
++        local_name!("aria-activedescendant"),
++    ]
++    .into_iter()
++    .any(|a| node.attr(a).is_some());
++    if names_others {
++        refs.insert(node.id);
++    } else {
++        refs.remove(&node.id);
++    }
++    if matches!(
++        node.taffy_position(),
++        taffy::Position::Absolute | taffy::Position::Fixed
++    ) {
++        oof.insert(node.id);
++    } else {
++        oof.remove(&node.id);
++    }
++}
++
++/// A node's children (an anonymous box's are its layout children).
++fn a11y_kids(node: &BlitzDomNode, out: &mut Vec<BlitzDomNodeId>) {
++    if node.is_anonymous() {
++        out.extend(node.layout_children.borrow().iter().flatten().copied());
++    } else {
++        out.extend(node.children.iter().copied());
++    }
++}
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 0c5f12cd..0a4c9432 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -358,6 +358,8 @@ pub struct BaseDocument {
+     pub(crate) iframe_loads: HashMap<NodeId, crate::iframe::IframeLoad>,
+     /// Whether the DOM or focus changed since the accessibility tree was last pushed
+     pub(crate) has_changes: bool,
++    /// What changed in the accessibility tree since its last update
++    pub(crate) a11y: crate::a11y_changes::A11yChanges,
+     /// Bumped each time the cached inline layouts are invalidated (a font loaded, the scale
+     /// changed): list markers built in an earlier generation are shaped again.
+     pub(crate) inline_generation: u64,
+@@ -551,6 +553,7 @@ impl BaseDocument {
+             pending_resource_deallocations: Vec::new(),
+ 
+             has_changes: false,
++            a11y: Default::default(),
+             inline_generation: 0,
+             deferred_construction_nodes: Vec::new(),
+             image_cache: HashMap::new(),
+@@ -870,6 +873,7 @@ impl BaseDocument {
+ 
+         for i in radio_ids {
+             let checked = i == target_radio_id;
++            self.mark_accessibility_node(i);
+             self.snapshot_node_and(i, ElementState::CHECKED, |node| {
+                 if let Some(el) = node.element_data_mut() {
+                     el.set_checkbox_input_checked(checked);
+@@ -2278,6 +2282,8 @@ impl BaseDocument {
+     }
+ 
+     pub fn set_viewport(&mut self, viewport: Viewport) {
++        // The accessibility tree's bounds are in physical pixels
++        self.a11y.all |= viewport.scale_f64() != self.viewport.scale_f64();
+         let changes = DeviceChanges::from_viewports(&self.viewport, &viewport);
+         self.viewport = viewport;
+         self.queue_device_changes(changes);
+@@ -2574,6 +2580,9 @@ impl BaseDocument {
+         // The accessibility tree's bounds are in viewport coordinates.
+         if scroll != self.viewport_scroll() {
+             self.has_changes = true;
++            if let Some(root) = self.try_root_element().map(|n| n.id) {
++                self.mark_accessibility_node(root);
++            }
+         }
+         self.nodes.set_viewport_scroll(scroll);
+     }
+diff --git a/packages/blitz-dom/src/events/mod.rs b/packages/blitz-dom/src/events/mod.rs
+index 11c4c739..8c69ac1a 100644
+--- a/packages/blitz-dom/src/events/mod.rs
++++ b/packages/blitz-dom/src/events/mod.rs
+@@ -140,6 +140,24 @@ pub(crate) fn handle_dom_event(
+     }
+ 
+     let target_node_id = event.target;
++    // A default action can change a text field's editor (text, selection) or a control's
++    // state: the target's and the focused node's accessibility data
++    let edits = matches!(
++        &event.data,
++        DomEventData::KeyDown(_)
++            | DomEventData::KeyUp(_)
++            | DomEventData::AppleStandardKeybinding(_)
++            | DomEventData::Ime(_)
++            | DomEventData::Click(_)
++            | DomEventData::PointerDown(_)
++            | DomEventData::PointerUp(_)
++    ) || matches!(&event.data, DomEventData::PointerMove(e) if !e.buttons.is_empty());
++    if edits {
++        doc.mark_accessibility_node(target_node_id);
++        if let Some(focus) = doc.focus_node_id {
++            doc.mark_accessibility_node(focus);
++        }
++    }
+     let node = &mut doc.nodes[target_node_id];
+     let pos = node.absolute_position(0.0, 0.0);
+ 
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index a232c345..98e57925 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -673,6 +673,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                         }
+                         node.mark_ancestors_dirty();
+                     });
++                    doc.mark_accessibility_node(node_id);
+                     let value = is_checked.to_string();
+                     doc.queue_ua_event(
+                         node_id,
+@@ -695,6 +696,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                             }
+                             node.mark_ancestors_dirty();
+                         });
++                        doc.mark_accessibility_node(node_id);
+                     }
+ 
+                     // TODO: make input event conditional on value actually changing
+diff --git a/packages/blitz-dom/src/form.rs b/packages/blitz-dom/src/form.rs
+index 717f982f..d86c74a0 100644
+--- a/packages/blitz-dom/src/form.rs
++++ b/packages/blitz-dom/src/form.rs
+@@ -140,6 +140,7 @@ impl BaseDocument {
+         {
+             self.snapshot_node_state_only(node_id);
+         }
++        self.mark_accessibility_node(node_id);
+         let node = &mut self.nodes[node_id];
+         if disabled {
+             node.disable();
+diff --git a/packages/blitz-dom/src/layout/inline/layout.rs b/packages/blitz-dom/src/layout/inline/layout.rs
+index 370d7561..92fa9724 100644
+--- a/packages/blitz-dom/src/layout/inline/layout.rs
++++ b/packages/blitz-dom/src/layout/inline/layout.rs
+@@ -1325,6 +1325,8 @@ impl LayoutPassState<'_> {
+ 
+         if inputs.run_mode == RunMode::PerformLayout {
+             inline_layout.span_cb_flags = span_cb_flags;
++            // The inline boxes in it may have moved
++            self.a11y_boxes(node_id);
+         }
+ 
+         // Put layout back
+diff --git a/packages/blitz-dom/src/layout/mod.rs b/packages/blitz-dom/src/layout/mod.rs
+index 7b96cb41..f8a49756 100644
+--- a/packages/blitz-dom/src/layout/mod.rs
++++ b/packages/blitz-dom/src/layout/mod.rs
+@@ -681,8 +681,20 @@ impl LayoutPartialTree for LayoutPassState<'_> {
+     fn set_unrounded_layout(&mut self, node_id: NodeId, layout: &Layout) {
+         let data = self.node_from_id_mut(node_id).layout_data_mut();
+         if data.unrounded_layout != *layout {
++            let old = data.unrounded_layout;
+             data.unrounded_layout = *layout;
+             data.layout_changed = true;
++            // The box moved or changed size (client rects come from these layouts): its
++            // accessibility bounds, and those of the boxes in it if it is anonymous
++            if (old.location, old.size, old.border, old.padding)
++                != (layout.location, layout.size, layout.border, layout.padding)
++            {
++                let dom_id = dom_node_id(node_id);
++                self.mark_accessibility_node(dom_id);
++                if self.node_from_id(node_id).is_anonymous() {
++                    self.a11y_boxes(dom_id);
++                }
++            }
+         }
+     }
+ 
+diff --git a/packages/blitz-dom/src/lib.rs b/packages/blitz-dom/src/lib.rs
+index c7f81150..3b16c65d 100644
+--- a/packages/blitz-dom/src/lib.rs
++++ b/packages/blitz-dom/src/lib.rs
+@@ -81,6 +81,7 @@ pub use stylo_to_kurbo::resolve_2d_transform;
+ pub mod net;
+ pub mod util;
+ 
++mod a11y_changes;
+ #[cfg(feature = "accessibility")]
+ mod accessibility;
+ 
+diff --git a/packages/blitz-dom/src/mutator.rs b/packages/blitz-dom/src/mutator.rs
+index ce06a3dd..bee1e08d 100644
+--- a/packages/blitz-dom/src/mutator.rs
++++ b/packages/blitz-dom/src/mutator.rs
+@@ -260,7 +260,9 @@ impl DocumentMutator<'_> {
+                     self,
+                     MutationRecord::CharacterDataChanged(CharacterDataChanged { node_id })
+                 );
++                self.doc.a11y_content(node_id);
+             }
++            let node = &mut self.doc.nodes[node_id];
+             // Mark ancestors dirty so the style traversal visits this subtree.
+             // Without this, the traversal may skip nodes with pending damage.
+             node.mark_ancestors_dirty();
+@@ -296,6 +298,7 @@ impl DocumentMutator<'_> {
+                         self,
+                         MutationRecord::CharacterDataChanged(CharacterDataChanged { node_id })
+                     );
++                    self.doc.a11y_content(node_id);
+                 }
+                 if let Some(parent_id) = parent_id {
+                     self.doc.nodes[parent_id].insert_damage(ALL_DAMAGE);
+@@ -331,6 +334,7 @@ impl DocumentMutator<'_> {
+             self.doc.snapshot_node(node_id, &name.local);
+ 
+             self.restyle_for_attribute_change(node_id, &name.local);
++            self.doc.a11y_attribute(node_id, &name.local);
+         }
+ 
+         if name.local == local_name!("id") && node_is_in_document {
+@@ -473,6 +477,7 @@ impl DocumentMutator<'_> {
+             self.doc.snapshot_node(node_id, &name.local);
+ 
+             self.restyle_for_attribute_change(node_id, &name.local);
++            self.doc.a11y_attribute(node_id, &name.local);
+         }
+ 
+         if name.local == local_name!("id") && node_is_in_document {
+@@ -774,6 +779,8 @@ impl DocumentMutator<'_> {
+     /// children are styled by the traversal regardless; the element and its other children
+     /// only need restyling where its selector flags record a selector that depends on them.
+     fn restyle_for_child_list_change(&mut self, parent_id: NodeId, changed: Range<usize>) {
++        // Its children, and the names from content above it
++        self.doc.a11y_content(parent_id);
+         let parent = &self.doc.nodes[parent_id];
+         let flags = parent.selector_flags().get();
+         let mut hint = RestyleHint::empty();
+@@ -958,6 +965,7 @@ impl DocumentMutator<'_> {
+             }
+ 
+             if new_parent_is_in_document {
++                self.doc.a11y_subtree(child_id);
+                 devtools!(
+                     self,
+                     MutationRecord::NodeInserted(NodeInserted {
+@@ -1306,6 +1314,11 @@ impl<'doc> DocumentMutator<'doc> {
+             // ancestor chain, IME disable on blur of a focused input).
+             doc.clear_interaction_state_for_removed_node(node_id);
+ 
++            // A `<label for>` names its control
++            if let Some(control) = doc.a11y_label_control(node_id) {
++                doc.mark_accessibility_node(control);
++            }
++
+             let node = &mut doc.nodes[node_id];
+ 
+             // Clear the text selection if one of its endpoints references this node.
+diff --git a/packages/blitz-dom/src/resolve.rs b/packages/blitz-dom/src/resolve.rs
+index 59f4a596..dd9d2c56 100644
+--- a/packages/blitz-dom/src/resolve.rs
++++ b/packages/blitz-dom/src/resolve.rs
+@@ -229,6 +229,7 @@ impl BaseDocument {
+         // The accessibility tree's bounds include transforms.
+         if transform != before {
+             self.has_changes = true;
++            self.a11y_subtree(node_id);
+         }
+ 
+         let w = self.nodes[node_id].final_layout().size.width as f64 * scale;
+diff --git a/packages/blitz-dom/src/scrolling.rs b/packages/blitz-dom/src/scrolling.rs
+index d01c590b..19adc6d7 100644
+--- a/packages/blitz-dom/src/scrolling.rs
++++ b/packages/blitz-dom/src/scrolling.rs
+@@ -181,6 +181,7 @@ impl BaseDocument {
+             *self.nodes[node_id].scroll_offset_mut() = clamped;
+             self.nodes.bump_geometry_generation();
+             self.has_changes = true;
++            self.mark_accessibility_node(node_id);
+         }
+     }
+ 
+@@ -191,6 +192,7 @@ impl BaseDocument {
+             layout.scroll_offset = Point::ZERO;
+             self.nodes.bump_geometry_generation();
+             self.has_changes = true;
++            self.mark_accessibility_node(node_id);
+         }
+         if let ScrollAnimationState::ScrollTo(state) = &self.scroll_animation
+             && state.target == ScrollTarget::Node(node_id)
+@@ -454,6 +456,7 @@ impl BaseDocument {
+                 let layout = *node.final_layout();
+                 self.nodes.bump_geometry_generation();
+                 self.has_changes = true;
++                self.mark_accessibility_node(node_id);
+                 let event = BlitzScrollEvent {
+                     scroll_top: offset.y,
+                     scroll_left: offset.x,
+diff --git a/packages/blitz-dom/src/stylo/traversal.rs b/packages/blitz-dom/src/stylo/traversal.rs
+index 545e9116..00d8ff5b 100644
+--- a/packages/blitz-dom/src/stylo/traversal.rs
++++ b/packages/blitz-dom/src/stylo/traversal.rs
+@@ -134,9 +134,18 @@ impl crate::document::BaseDocument {
+             let pool_guard = parallel.then(|| STYLE_THREAD_POOL.pool());
+             let rayon_pool = pool_guard.as_ref().and_then(|g| g.as_ref());
+             style::driver::traverse_dom(&traverser, token, rayon_pool);
+-            if traverser.visibility_changed.load(Ordering::Relaxed) {
++            let shown_or_hidden = std::mem::take(
++                &mut *traverser
++                    .shown_or_hidden
++                    .lock()
++                    .unwrap_or_else(|e| e.into_inner()),
++            );
++            if !shown_or_hidden.is_empty() {
+                 self.has_changes = true;
+             }
++            if self.a11y.on {
++                self.a11y.subtrees.extend(shown_or_hidden);
++            }
+             #[cfg(feature = "resolve-stats")]
+             {
+                 self.resolve_stats.style_traversed = traverser.counts[0].load(Ordering::Relaxed);
+@@ -269,8 +278,9 @@ pub struct RecalcStyle<'a> {
+     /// Elements traversed and styled (feature `resolve-stats`).
+     #[cfg(feature = "resolve-stats")]
+     counts: [std::sync::atomic::AtomicU32; 2],
+-    /// An element's `visibility` changed (it leaves or enters the accessibility tree).
+-    visibility_changed: std::sync::atomic::AtomicBool,
++    /// The elements whose `visibility` or `display` changed (they leave or enter the
++    /// accessibility tree, or their boxes do).
++    shown_or_hidden: Mutex<Vec<NodeId>>,
+ }
+ 
+ impl<'a> RecalcStyle<'a> {
+@@ -280,7 +290,7 @@ impl<'a> RecalcStyle<'a> {
+             nodes_needing_style_image_flush: Mutex::new(Vec::new()),
+             #[cfg(feature = "resolve-stats")]
+             counts: Default::default(),
+-            visibility_changed: Default::default(),
++            shown_or_hidden: Default::default(),
+         }
+     }
+ }
+@@ -296,15 +306,22 @@ impl<'dom> DomTraversal<BlitzNode<'dom>> for RecalcStyle<'_> {
+         if let Some(el) = node.as_element() {
+             // let mut data = el.mutate_data().unwrap();
+             let mut data = unsafe { el.ensure_data() };
+-            let visibility = data.styles.get_primary().map(|s| s.get_inherited_box().visibility);
++            let shown = |data: &style::data::ElementData| {
++                let s = data.styles.get_primary()?;
++                Some((s.get_inherited_box().visibility, s.get_box().display))
++            };
++            let shown_before = shown(&data);
+             #[cfg(feature = "resolve-stats")]
+             let before = (
+                 context.thread_local.statistics.elements_traversed,
+                 context.thread_local.statistics.elements_styled,
+             );
+             recalc_style_at(self, context, el, &mut data, note_child);
+-            if data.styles.get_primary().map(|s| s.get_inherited_box().visibility) != visibility {
+-                self.visibility_changed.store(true, Ordering::Relaxed);
++            if shown_before.is_some() && shown(&data) != shown_before {
++                self.shown_or_hidden
++                    .lock()
++                    .unwrap_or_else(|e| e.into_inner())
++                    .push(el.0.id);
+             }
+             #[cfg(feature = "resolve-stats")]
+             {

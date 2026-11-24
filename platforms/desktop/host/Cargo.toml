@@ -62,6 +62,11 @@ arboard = { version = "3.6", default-features = false, features = ["wayland-data
 # thread; never a modal call on the main thread.
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 
+# Desktop work queue Q5a: the test that incremental AccessKit updates build the tree a
+# whole one does (perf.rs), with the consumer AccessKit's adapters use (in Cargo.lock).
+[dev-dependencies]
+accesskit_consumer = "0.39"
+
 # Desktop work queue Q6a: the colour scheme from the XDG desktop portal (portal.rs), on
 # the zbus that accesskit_unix already brings (the same version and `async-io` runtime; the
 # `blocking-api` feature adds no crate).

@@ -711,6 +711,9 @@ impl Blitz {
                     let l = listeners.entry(n).or_default();
                     l.retain(|(e, _, _)| e != event);
                     l.push((event.clone(), *block, *handler));
+                    // The accessibility tree's Click action follows the `click` listeners
+                    // (a11y.rs); the node is sent again (Q5a)
+                    m.doc.mark_accessibility_node(n);
                 }
                 Op::Move { first, last, before } => {
                     let list = range(m.doc, node(handles, *first), node(handles, *last));

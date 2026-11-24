@@ -233,6 +233,10 @@ view =
 				[],
 				[
 					text_of(|m| "live: ${m.exchanges.count_if(|e| e.status == "live").to_str()}/3"),
+					# Unlabelled, so it watches all writes and keeps the fingerprint (W6). The W6 form,
+					# `Html.scope("exchanges|shared", ...)` with `Html.scope("@local", ...)` around the
+					# row's button and task, calls 286 holes against 233: a task node's writes are all
+					# (docs/gpu/blitz-design.md 12, "Q12").
 					Html.each_with(exchanges_lens, |e| e.name, Lens.shared({}), row),
 					el(
 						"div",

@@ -265,9 +265,14 @@ input.field{width:200px}";
         pub apply: f64,
         pub resolve: f64,
         pub paint: f64,
+        /// The AccessKit update the window sends (Q5a: the changed nodes).
         pub a11y: f64,
+        /// The whole AccessKit tree (what the window sent before Q5a).
+        pub a11y_whole: f64,
         pub stats: ResolveStats,
         pub commands: usize,
+        /// Nodes in the update sent, and in the whole tree.
+        pub ak_sent: usize,
         pub ak_nodes: usize,
         /// The window would send the AccessKit tree after this frame (`a11y::needs_tree`
         /// with the host's reasons: ops applied, a key event).
@@ -288,22 +293,22 @@ input.field{width:200px}";
         (d, field)
     }
 
-    fn coords(v: &BlitzView, x: f32, y: f32) -> PointerCoords {
+    pub(crate) fn coords(v: &BlitzView, x: f32, y: f32) -> PointerCoords {
         let s = v.doc.viewport_scroll();
         PointerCoords { page_x: x + s.x as f32, page_y: y + s.y as f32, screen_x: x, screen_y: y, client_x: x, client_y: y }
     }
 
-    fn send(v: &mut BlitzView, ev: UiEvent) {
+    pub(crate) fn send(v: &mut BlitzView, ev: UiEvent) {
         EventDriver::new(&mut v.doc, NoopEventHandler).handle_ui_event(ev);
     }
 
-    fn pointer_move(v: &mut BlitzView, x: f32, y: f32) {
+    pub(crate) fn pointer_move(v: &mut BlitzView, x: f32, y: f32) {
         let c = coords(v, x, y);
         send(v, UiEvent::PointerMove(BlitzPointerEvent { id: BlitzPointerId::Mouse, is_primary: true, coords: c, button: MouseEventButton::Main, buttons: MouseEventButtons::empty(), mods: Modifiers::default(), details: PointerDetails::default(), element: Default::default(), active_pointers: Default::default() }));
     }
 
     /// The centre of a node's box in client px, if it has one on screen.
-    fn centre(v: &BlitzView, n: NodeId) -> Option<(f32, f32)> {
+    pub(crate) fn centre(v: &BlitzView, n: NodeId) -> Option<(f32, f32)> {
         let r = v.doc.get_client_bounding_rect(n)?;
         let (x, y) = ((r.x + r.width / 2.0) as f32, (r.y + r.height / 2.0) as f32);
         (y > 0.0 && y < H as f32).then_some((x, y))
@@ -386,8 +391,11 @@ input.field{width:200px}";
         let host_stale = matches!(act, Act::Text | Act::Swap | Act::Append | Act::Type);
         f.needs_tree = crate::a11y::needs_tree(v, host_stale);
         let t = Instant::now();
-        let tree = crate::a11y::tree(v, "bench");
+        f.ak_sent = crate::a11y::update_tree(v, "bench", false).map_or(0, |t| t.nodes.len());
         f.a11y = t.elapsed().as_secs_f64() * 1e3;
+        let t = Instant::now();
+        let tree = crate::a11y::tree(v, "bench");
+        f.a11y_whole = t.elapsed().as_secs_f64() * 1e3;
         f.ak_nodes = tree.nodes.len();
         v.doc.clear_changes();
         f
@@ -461,7 +469,7 @@ mod tests {
         let sizes: Vec<usize> = sizes.into_iter().map(|n| n.min(10_000)).collect();
         let steps: usize = env("SHP_PERF_STEPS").and_then(|s| s.parse().ok()).unwrap_or(15).clamp(1, 200);
         let shapes = env("SHP_PERF_SHAPES").unwrap_or("List,Doc,Table,Items".into());
-        eprintln!("[frame] shape rows nodes act | event apply resolve paint a11y (ms, median) | traversed styled constructed laid_out rounded markers | style damage construct layout transform paint_tree clear (us) | commands ak_nodes, the window's tree");
+        eprintln!("[frame] shape rows nodes act | event apply resolve paint a11y a11y_whole (ms, median) | traversed styled constructed laid_out rounded markers | style damage construct layout transform paint_tree clear (us) | commands ak_sent ak_nodes, the window's tree");
         for shape in [Shape::List, Shape::Doc, Shape::Table, Shape::Items] {
             if !shapes.contains(&format!("{shape:?}")) {
                 continue;
@@ -482,11 +490,12 @@ mod tests {
                         stats(&mut v).0
                     };
                     let (e, a, r, p, y) = (med(&mut fs, |f| f.event), med(&mut fs, |f| f.apply), med(&mut fs, |f| f.resolve), med(&mut fs, |f| f.paint), med(&mut fs, |f| f.a11y));
+                    let yw = med(&mut fs, |f| f.a11y_whole);
                     let l = fs.last().unwrap();
                     let s = l.stats;
                     eprintln!(
-                        "[frame] {shape:?} {rows} {nodes} {act:?} | {e:.3} {a:.3} {r:.3} {p:.3} {y:.3} | {} {} {} {} {} {} | {:?} | {} {} tree {}",
-                        s.style_traversed, s.styled, s.construct_visits, s.laid_out, s.rounded, s.markers_built, s.phase_us, l.commands, l.ak_nodes, if l.needs_tree { "sent" } else { "skipped" }
+                        "[frame] {shape:?} {rows} {nodes} {act:?} | {e:.3} {a:.3} {r:.3} {p:.3} {y:.3} {yw:.3} | {} {} {} {} {} {} | {:?} | {} {} {} tree {}",
+                        s.style_traversed, s.styled, s.construct_visits, s.laid_out, s.rounded, s.markers_built, s.phase_us, l.commands, l.ak_sent, l.ak_nodes, if l.needs_tree { "sent" } else { "skipped" }
                     );
                 }
             }
@@ -719,6 +728,265 @@ mod tests {
                     assert!(pa == pb, "{shape:?} seed {seed} step {step}: the painted pixels differ");
                 }
             }
+        }
+    }
+
+    /// Desktop work queue Q5a (Blitz patch 0042): the AccessKit updates a window sends.
+    mod a11y_updates {
+        use super::super::frame::*;
+        use super::*;
+        use accesskit::NodeId as AkId;
+        use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler as ChangeHandler};
+        use crate::blitzview::BlitzView;
+        use blitz_traits::events::{BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, KeyState, MouseEventButton, MouseEventButtons, PointerDetails, UiEvent};
+        use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
+
+        struct Quiet;
+        impl ChangeHandler for Quiet {
+            fn node_added(&mut self, _: &NodeRef) {}
+            fn node_updated(&mut self, _: &NodeRef, _: &NodeRef) {}
+            fn focus_moved(&mut self, _: Option<&NodeRef>, _: Option<&NodeRef>) {}
+            fn node_removed(&mut self, _: &NodeRef) {}
+        }
+
+        /// Every node reachable from the root in tree order: its id and its data without its
+        /// box (transform, bounds), with its box in window coordinates; the focus last.
+        fn flat(t: &Tree) -> Vec<(String, Option<accesskit::Rect>)> {
+            let st = t.state();
+            let mut out = Vec::new();
+            let mut stack = vec![st.root()];
+            while let Some(n) = stack.pop() {
+                let mut data = n.data().clone();
+                data.clear_transform();
+                data.clear_bounds();
+                out.push((format!("{:?} {data:?}", n.locate().0), n.bounding_box()));
+                stack.extend(n.children().rev());
+            }
+            out.push((format!("focus {:?}", st.focus_in_tree().locate().0), None));
+            out
+        }
+
+        /// The tree fed the updates equals the whole tree: the same nodes, data and
+        /// children, and boxes within 0.05 px (each box is the sum of its ancestors'
+        /// offsets, the snapping of client rects to 1/64 px apart).
+        fn same(inc: &Tree, whole: &Tree, what: &str) {
+            let (a, b) = (flat(inc), flat(whole));
+            for (k, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+                let close = match (x.1, y.1) {
+                    (Some(p), Some(q)) => [p.x0 - q.x0, p.y0 - q.y0, p.x1 - q.x1, p.y1 - q.y1].iter().all(|d| d.abs() < 0.05),
+                    (None, None) => true,
+                    _ => false,
+                };
+                assert!(x.0 == y.0 && close, "{what}: node {k} of {} differs:\n  incremental {x:?}\n  whole       {y:?}", b.len());
+            }
+            assert_eq!(a.len(), b.len(), "{what}: the node counts differ");
+        }
+
+        /// Hover styles that move a box or hide a row's children, out-of-flow first children
+        /// (`abs`: against the initial containing block, outside the scrolling list; `fix`).
+        const A11Y_CSS: &str = ".row:hover{background:#eef}.t:hover{transform:translateX(3px)}.v:hover>*{visibility:hidden}\
+.abs>:first-child{position:absolute;left:300px}.fix>:first-child{position:fixed;right:0;top:0}input.field{width:200px}";
+
+        /// A document of `rows` rows with a form: a text field named by a `<label for>`, a
+        /// checkbox inside a `<label>`, a button named by its text.
+        struct A11yDoc {
+            d: Doc,
+            field: NodeId,
+            cb: NodeId,
+            /// The handles of the texts of the two labels and the button, and the first label.
+            texts: [u32; 3],
+            label: u32,
+        }
+
+        fn a11y_doc(shape: Shape, rows: usize) -> A11yDoc {
+            let mut d = build_with(shape, rows, A11Y_CSS);
+            let base = d.next;
+            d.next += 4;
+            d.apply(vec![
+                Op::Template {
+                    id: 8,
+                    html: "<div class=\"form\"><label for=\"f1\"><!----></label><input id=\"f1\" class=\"field\" value=\"abc\"><label><!----><input type=\"checkbox\" class=\"cb\"></label><button><!----></button></div>".into(),
+                    refs: vec![vec![0, 0, 0], vec![0, 2, 0], vec![0, 3, 0], vec![0, 0]],
+                },
+                Op::Clone { tmpl: 8, base, before: NONE },
+                Op::Text { h: base, value: "name".into() },
+                Op::Text { h: base + 1, value: "agree".into() },
+                Op::Text { h: base + 2, value: "go".into() },
+            ]);
+            d.resolve();
+            let v = d.b.main();
+            let (field, cb) = (v.query_all("input.field").unwrap()[0], v.query_all("input.cb").unwrap()[0]);
+            A11yDoc { d, field, cb, texts: [base, base + 1, base + 2], label: base + 3 }
+        }
+
+        fn pointer(v: &BlitzView, x: f32, y: f32, buttons: MouseEventButtons) -> BlitzPointerEvent {
+            BlitzPointerEvent { id: BlitzPointerId::Mouse, is_primary: true, coords: coords(v, x, y), button: MouseEventButton::Main, buttons, mods: Modifiers::default(), details: PointerDetails::default(), element: Default::default(), active_pointers: Default::default() }
+        }
+
+        fn key(v: &mut BlitzView, key: Key, code: Code) {
+            for state in [KeyState::Pressed, KeyState::Released] {
+                let text = match (&key, state) {
+                    (Key::Character(c), KeyState::Pressed) => Some(smol_str::SmolStr::new(c)),
+                    _ => None,
+                };
+                let ev = BlitzKeyEvent { key: key.clone(), code, modifiers: Modifiers::empty(), location: Location::Standard, is_auto_repeating: false, is_composing: false, state, text };
+                send(v, if state == KeyState::Pressed { UiEvent::KeyDown(ev) } else { UiEvent::KeyUp(ev) });
+            }
+        }
+
+        /// One random change: the row changes of `incremental_matches_fresh` (text, class,
+        /// `display: none`, insert, remove, move, `style`), a role, a name (`aria-label`,
+        /// `aria-labelledby`, a label's text or `for`), a hover class (transform, hidden
+        /// children, out-of-flow children), a scroll, the focus, typing, a hover, a checkbox
+        /// click, `tabindex`.
+        fn a11y_step(a: &mut A11yDoc, rng: &mut Rng, step: usize) {
+            let d = &mut a.d;
+            let n = d.rows.len();
+            let i = rng.below(n);
+            let el = d.rows[i].0;
+            let list = d.shape == Shape::List;
+            match rng.below(18) {
+                0..=5 => {
+                    let ops = random_ops(d, rng, step);
+                    d.apply(ops);
+                }
+                6 => d.apply(vec![Op::Attr { h: el, name: "role".into(), value: ["button", "listitem", "heading", ""][rng.below(4)].into() }]),
+                7 => d.apply(vec![Op::Attr { h: el, name: "aria-label".into(), value: ["", "row", "named row"][rng.below(3)].into() }]),
+                8 => {
+                    let c = ["t", "v", "abs", "fix", ""][rng.below(5)];
+                    let value = if list { format!("row {c}") } else { c.to_string() };
+                    d.apply(vec![Op::Attr { h: el, name: "class".into(), value }]);
+                }
+                9 => {
+                    let j = rng.below(n);
+                    let other = d.rows[j].0;
+                    d.apply(vec![Op::Attr { h: other, name: "id".into(), value: format!("r{j}") }, Op::Attr { h: el, name: "aria-labelledby".into(), value: format!("r{j}") }]);
+                }
+                10 => {
+                    let h = a.texts[rng.below(3)];
+                    d.apply(vec![Op::Text { h, value: format!("text {step}") }]);
+                }
+                11 => d.apply(vec![Op::Attr { h: a.label, name: "for".into(), value: ["f1", "x"][rng.below(2)].into() }]),
+                12 => {
+                    let v = d.b.main();
+                    let (x, y) = (100.0, 300.0);
+                    pointer_move(v, x, y);
+                    let c = coords(v, x, y);
+                    let dy = if rng.below(3) == 0 { 24.0 } else { -24.0 };
+                    send(v, UiEvent::Wheel(BlitzWheelEvent { delta: BlitzWheelDelta::Pixels(0.0, dy), phase: Default::default(), source: Default::default(), coords: c, buttons: MouseEventButtons::empty(), mods: Modifiers::default(), element: Default::default() }));
+                }
+                13 => {
+                    let row = d.b.node_of(el).map(|x| x.1);
+                    let v = d.b.main();
+                    match rng.below(4) {
+                        0 => drop(v.doc.set_focus_to(a.field)),
+                        1 => drop(v.doc.set_focus_to(a.cb)),
+                        2 => drop(row.map(|r| v.doc.set_focus_to(r))),
+                        _ => v.doc.clear_focus(),
+                    }
+                }
+                14 => {
+                    let v = d.b.main();
+                    if v.doc.get_focussed_node_id() != Some(a.field) {
+                        v.doc.set_focus_to(a.field);
+                    }
+                    if rng.below(3) == 0 {
+                        key(v, Key::Named(NamedKey::ArrowLeft), Code::ArrowLeft);
+                    } else {
+                        key(v, Key::Character(["a", "b", "c"][rng.below(3)].into()), Code::KeyA);
+                    }
+                }
+                15 => {
+                    let v = d.b.main();
+                    pointer_move(v, 100.0, 30.0 + rng.below(600) as f32);
+                }
+                16 => {
+                    let v = d.b.main();
+                    if let Some((x, y)) = centre(v, a.cb) {
+                        let down = pointer(v, x, y, MouseEventButtons::Primary);
+                        let up = pointer(v, x, y, MouseEventButtons::empty());
+                        send(v, UiEvent::PointerMove(up.clone()));
+                        send(v, UiEvent::PointerDown(down));
+                        send(v, UiEvent::PointerUp(up));
+                    }
+                }
+                _ => d.apply(vec![Op::Attr { h: el, name: "tabindex".into(), value: "0".into() }]),
+            }
+        }
+
+        /// The gate of Q5a: an AccessKit consumer tree fed the window's updates (the whole
+        /// tree, then the changed nodes after each burst of random changes) equals one
+        /// built from the whole tree, at every step. Documents of about 1,000 nodes of each
+        /// shape, fixed seeds, 60 steps each. The consumer also checks AccessKit's rules
+        /// (no node left out of the tree, no unknown child, the focus in the tree).
+        #[test]
+        fn a11y_updates_match_the_whole_tree() {
+            for (seed, shape, rows) in [(1u64, Shape::List, 200), (2, Shape::Doc, 200), (3, Shape::Table, 150), (4, Shape::Items, 200), (5, Shape::List, 200), (6, Shape::Doc, 200)] {
+                let mut a = a11y_doc(shape, rows);
+                let mut rng = Rng(0x2545_F491_4F6C_DD1D ^ seed);
+                let first = crate::a11y::update_tree(a.d.b.main(), "t", false).expect("the first update");
+                assert!(first.tree.is_some(), "the first update is the whole tree");
+                assert!(first.nodes.len() >= 1000, "{shape:?}: {} nodes", first.nodes.len());
+                let mut inc = Tree::new(first, true);
+                let mut sent = 0;
+                for step in 0..60 {
+                    for _ in 0..1 + rng.below(3) {
+                        a11y_step(&mut a, &mut rng, step);
+                    }
+                    a.d.resolve();
+                    let v = a.d.b.main();
+                    if let Some(u) = crate::a11y::update_tree(v, "t", false) {
+                        assert!(u.tree.is_none(), "{shape:?} step {step}: an update sent the whole tree");
+                        sent += u.nodes.len();
+                        inc.update_and_process_changes(u, &mut Quiet);
+                    }
+                    let whole = Tree::new(crate::a11y::tree(v, "t"), true);
+                    same(&inc, &whole, &format!("{shape:?} seed {seed} step {step}"));
+                }
+                eprintln!("[a11y] {shape:?} seed {seed}: 60 steps, {sent} nodes sent");
+            }
+        }
+
+        /// The ids (and roles) of the nodes the next update sends.
+        fn sent(d: &mut Doc) -> Vec<(u64, accesskit::Role)> {
+            d.resolve();
+            crate::a11y::update_tree(d.b.main(), "t", false).map_or(Vec::new(), |u| u.nodes.iter().map(|(id, n)| (id.0, n.role())).collect())
+        }
+
+        /// A local change sends a few nodes of a 50,000-node document, a scroll one node:
+        /// boxes are relative to their parents. With the whole tree rebuilt (or absolute
+        /// bounds) each sends every node.
+        #[test]
+        fn a11y_updates_follow_the_change() {
+            let (mut d, field) = build_frame_doc(Shape::List, 10_000);
+            let whole = crate::a11y::update_tree(d.b.main(), "t", false).expect("the first update");
+            assert!(whole.nodes.len() > 50_000, "{} nodes", whole.nodes.len());
+            assert!(sent(&mut d).is_empty(), "idle");
+            let (el, label) = d.rows[5_000];
+            d.apply(vec![Op::Text { h: label, value: "a longer label".into() }]);
+            let s = sent(&mut d);
+            assert!(!s.is_empty() && s.len() <= 6, "one row's text sent {} nodes: {s:?}", s.len());
+            d.apply(vec![Op::Attr { h: el, name: "class".into(), value: "row sel".into() }]);
+            let s = sent(&mut d);
+            assert!(!s.is_empty() && s.len() <= 6, "one row's class sent {} nodes: {s:?}", s.len());
+            let list = d.b.main().query_all(".list").unwrap()[0];
+            d.b.main().doc.scroll_node_by(list, 0.0, -24.0);
+            let s = sent(&mut d);
+            assert_eq!(s, vec![(list.as_u64(), accesskit::Role::GenericContainer)], "a scroll");
+            let v = d.b.main();
+            v.doc.set_focus_to(field);
+            sent(&mut d);
+            key(d.b.main(), Key::Character("x".into()), Code::KeyX);
+            let s = sent(&mut d);
+            assert!(s.len() == 2 && s.iter().any(|x| x.0 == field.as_u64()), "a key typed sent {s:?} (the field and its text run)");
+            // Rows swap places: the two rows (and their list) move.
+            let n = d.rows.len();
+            let (a, b) = (d.rows[n / 2].0, d.rows[n / 2 + 2].0);
+            let (after_b, next_a) = (d.rows[n / 2 + 3].0, d.rows[n / 2 + 1].0);
+            d.apply(vec![Op::Move { first: b, last: b, before: next_a }, Op::Move { first: a, last: a, before: after_b }]);
+            let s = sent(&mut d);
+            assert!(s.len() <= 16, "a swap sent {} nodes: {s:?}", s.len());
+            let _ = AkId(0);
         }
     }
 }

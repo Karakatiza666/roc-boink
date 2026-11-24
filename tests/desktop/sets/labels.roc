@@ -13,8 +13,9 @@ import core.Template
 # desktop engine (tests/desktop/sets/labels.txt, scripts/desktop.sh sets). Until W1 a
 # host must treat it as a plain scope. The op list is written by hand: a button in scope
 # `settings` and a hole in scope `settings.theme` that both use `count`. A plain scope
-# refreshes the hole after the click; a `focus_keyed` scope (op 7 `n` 0) skips it, since
-# its key differs from the writer's, and the debug check reports the stale hole.
+# refreshes the hole after the click; a keyed scope (op 7 `n` 0, what `Html.focus_keyed`
+# made until W6 removed it) skips it, since its key differs from the writer's, and the
+# debug check reports the stale hole.
 Model : { count : U64 }
 
 init! : Str, Ctx(Model) => Model

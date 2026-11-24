@@ -373,8 +373,8 @@ impl Run {
         if let Some(m) = tasks::take_failure() {
             self.fail(&format!("tasks: {m}"));
         }
-        // A broken promise the debug check found (a stale cell: a wrong read set, quiet
-        // or shape hint, focus_keyed key, gate) fails the script.
+        // A broken promise the debug check found (a stale cell: a wrong read set or item
+        // label, an `on_select` or shape hint, a keyed scope, a gate) fails the script.
         for line in engine::check_report() {
             self.fail(&format!("check: {line}"));
         }
@@ -1532,12 +1532,17 @@ fn step_times(line: &str, (t0, apply0, engine0, calls0, ops0): (Instant, u64, u6
         blitz_paint::paint_scene(&mut scene, base, scale, w, h, 0, 0);
     }
     let paint = t.elapsed().as_secs_f64() * 1e3;
+    // The nodes a window sends (Q5a: the changed ones; the whole tree at the first step),
+    // and the whole tree it sent before Q5a.
+    let t = Instant::now();
+    let sent = crate::a11y::update_tree(v, "", false).map_or(0, |t| t.nodes.len());
+    let a11y = t.elapsed().as_secs_f64() * 1e3;
     let t = Instant::now();
     let tree = crate::a11y::tree(v, "");
-    let a11y = t.elapsed().as_secs_f64() * 1e3;
+    let whole = t.elapsed().as_secs_f64() * 1e3;
     let nodes = v.doc.tree().len();
     eprintln!(
-        "[time] {line} | step {step:.3} (roc+engine {roc:.3}, apply {apply:.3}, the harness and Blitz's event handling {:.3}; {ops} ops, {calls} hole calls) | resolve {resolve:.3} (styled {} constructed {} laid out {} rounded {}; phases {:?} us) | paint {paint:.3} | a11y {a11y:.3} ({} nodes) | {nodes} DOM nodes",
+        "[time] {line} | step {step:.3} (roc+engine {roc:.3}, apply {apply:.3}, the harness and Blitz's event handling {:.3}; {ops} ops, {calls} hole calls) | resolve {resolve:.3} (styled {} constructed {} laid out {} rounded {}; phases {:?} us) | paint {paint:.3} | a11y {a11y:.3} ({sent} nodes sent; the whole tree {whole:.3}, {} nodes) | {nodes} DOM nodes",
         (step - apply - roc).max(0.0),
         s.styled,
         s.construct_visits,
