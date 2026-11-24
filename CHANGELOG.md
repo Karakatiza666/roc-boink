@@ -27,6 +27,20 @@ are no aliases and no `shpc` shim. The entries below this one use the old names.
 The generated Roc and the release wasm change only in their strings: a renamed name is a
 longer or shorter string.
 
+### Build: every web flavor from `boink flavor` (S2 to S4)
+
+- build.zig makes every web flavor file (11) with `zig/boink/src/flavor.zig`. Its old
+  generators `platformFlavor`, `platformFlavorDir`, `devPlatform` and `keepFlavor` are gone.
+  Each file has a new one-line header; the code is the same, and every app wasm is
+  byte-identical (`docs/BUILD_FLAVORS.md` 6.2, 6.3).
+- `scripts/roc-build-app.sh` writes no flavor file: it picks the file with
+  `boink flavor --pick`. So two parallel template app builds no longer write the same
+  `ops.roc.tmp`. A flavor word (`ops`, `release`, `release-ops`, `release-nosets`) or an
+  app that exposes `keep` now needs boink (`BOINK` or `zig-out/bin/boink`).
+- `scripts/release.sh` makes the main.roc of its four platform bundles with `boink flavor`
+  and keeps only its bundle edits. The bundles and their names do not change.
+  `zig build release` builds boink first.
+
 ### Tooling: `boink flavor`, one generator of the platform flavors (S1)
 
 - New `zig/boink/src/flavor.zig` and the command `boink flavor` (`docs/BUILD_FLAVORS.md`).

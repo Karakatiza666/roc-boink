@@ -28,7 +28,7 @@
 # platform hold the URL of boink. So boink is bundled first, and
 # boink-html and the platform get its URL before they are bundled. Upload every file of out_dir to base_url.
 #
-# Needs the hosts: run `tools/zig/zig build` first (`zig build release` does it).
+# Needs the hosts and boink: run `tools/zig/zig build` first (`zig build release` does it).
 # Run from the repo root.
 set -euo pipefail
 version=${1:-0.0.1}
@@ -43,6 +43,9 @@ for h in "" release/ gates/ gates-release/; do
   [ -f "platforms/web/targets/${h}wasm32/host.wasm" ] || { echo "hosts not built: run tools/zig/zig build" >&2; exit 1; }
 done
 roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
+# boink makes the platform flavors (`boink flavor`); `zig build release` builds it and sets BOINK.
+boink=${BOINK:-zig-out/bin/boink}
+[ -x "$boink" ] || { echo "$boink is missing: run tools/zig/zig build boink" >&2; exit 1; }
 rm -rf "$stage" "$out"
 mkdir -p "$stage" "$out"
 out=$(cd "$out" && pwd)
@@ -109,55 +112,32 @@ replace "$stage/boink-html/main.roc" 'core: "../core/main.roc"' "core: \"$core_u
 html_url="$base/$(bundle "$stage/boink-html" Html.roc)"
 
 # Layer 1: boink-signals (platforms/web), four flavors: release or
-# check host, each without and with the gate engine. The `law` package becomes a
-# module of the platform, so the bundle has no path dependency.
+# check host, each without and with the gate engine. main.roc of each is the platform
+# flavor of `boink flavor` (docs/BUILD_FLAVORS.md: axes gates and release) with the bundle
+# edits only: no header line, the core URL, the `law` package as a module of the platform
+# (so the bundle has no path dependency), and the host in targets/wasm32/.
 platform() {
-  local flavor=$1 dir="$stage/$1" gates=""
-  case $flavor in *-gates*) gates=gates ;; esac
+  local flavor=$1 dir="$stage/$1" axes="" law=check tdir=""
+  case $flavor in *-gates*) axes=gates ;; esac
+  case $flavor in *-check) ;; *) axes=${axes:+$axes,}release; law=release ;; esac
+  case $axes in gates) tdir=gates/ ;; release) tdir=release/ ;; gates,release) tdir=gates-release/ ;; esac
   mkdir -p "$dir/targets/wasm32" "$dir/www"
-  cp platforms/web/main.roc platforms/web/Host.roc platforms/web/Task.roc platforms/web/WebSocket.roc "$dir/"
+  cp platforms/web/Host.roc platforms/web/Task.roc platforms/web/WebSocket.roc "$dir/"
+  if [ -n "$axes" ]; then
+    "$boink" flavor --platform=web --axes="$axes" platforms/web/main.roc | tail -n +2 > "$dir/main.roc"
+    replace "$dir/main.roc" "inputs_dir: \"targets/$tdir\"" 'inputs_dir: "targets/"'
+  else
+    cp platforms/web/main.roc "$dir/main.roc"
+  fi
   cp platforms/web/www/runtime.js "$dir/www/"
   replace "$dir/main.roc" 'core: "../../packages/core/main.roc"' "core: \"$core_url\""
-  replace "$dir/main.roc" '		# The static render for the render law check. A release build replaces
+  replace "$dir/main.roc" "		# The static render for the render law check. A release build replaces
 		# it with ./law/release/main.roc (scripts/roc-build-app.sh).
-		law: "./law/check/main.roc",
-' ''
+		law: \"./law/$law/main.roc\",
+" ''
   replace "$dir/main.roc" 'import law.Law' 'import Law'
-  if [ -n "$gates" ]; then
-    # As build.zig's platformFlavor: the glue hook of the gate call.
-    replace "$dir/main.roc" '		"roc_drop_hole": drop_hole_for_host,' '		"roc_drop_diff": drop_diff_for_host,
-		"roc_drop_hole": drop_hole_for_host,'
-    replace "$dir/main.roc" '# drop_diff_for_host (gates flavor)' 'drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}
-drop_diff_for_host = |_| {}'
-  fi
-  case $flavor in
-  *-check)
-    cp "platforms/web/targets/${gates:+gates/}wasm32/host.wasm" "$dir/targets/wasm32/"
-    cp platforms/web/law/check/Law.roc "$dir/"
-    ;;
-  *)
-    cp "platforms/web/targets/${gates:-release}${gates:+-release}/wasm32/host.wasm" "$dir/targets/wasm32/"
-    cp platforms/web/law/release/Law.roc "$dir/"
-    # As build.zig's platformFlavor: a release flavor has no debug and stat exports and no
-    # keep (docs/DEV-MODEL-KEEP.md 7.1).
-    replace "$dir/main.roc" '"debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", ' ''
-    replace "$dir/main.roc" '		"roc_keep_load": keep_load_for_host,
-		"roc_keep_save": keep_save_for_host,
-' ''
-    replace "$dir/main.roc" '
-# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild. This
-# flavor has no `keep`, so both say so; the `keep` flavor (keep.roc, made from this file
-# by build.zig) calls the app'"'"'s `keep`. The check flavors provide them,
-# as the check host calls them; the release flavors (build.zig) leave them out, so a
-# release wasm does not change.
-keep_save_for_host : Box(Model) -> Try(Str, Str)
-keep_save_for_host = |_| Err("no keep")
-
-keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
-keep_load_for_host = |_, _| Err("no keep")
-' ''
-    ;;
-  esac
+  cp "platforms/web/targets/${tdir}wasm32/host.wasm" "$dir/targets/wasm32/"
+  cp "platforms/web/law/$law/Law.roc" "$dir/"
   local name
   name=$(bundle "$dir" Host.roc Task.roc WebSocket.roc Law.roc targets/wasm32/host.wasm www/runtime.js)
   printf '%s/%s\n' "$base" "$name"

@@ -16,6 +16,7 @@ platforms/web/targets/
 # The desktop host (scripts/desktop.sh host) and a cargo build without CARGO_TARGET_DIR
 platforms/desktop/targets/
 platforms/desktop/host/target/
+# The web platform flavors: zig build makes them (zig/boink/src/flavor.zig, docs/BUILD_FLAVORS.md)
 platforms/web/release.roc
 platforms/web/release-ops.roc
 platforms/web/ops.roc
@@ -23,8 +24,6 @@ platforms/web/gates.roc
 platforms/web/gates-release.roc
 platforms/web/nosets-release.roc
 platforms/web/dev.roc
-# The keep flavors (dev mode level 3): build.zig makes keep.roc, gates-keep.roc and
-# dev-keep.roc, scripts/roc-build-app.sh ops-keep.roc
 platforms/web/keep.roc
 platforms/web/ops-keep.roc
 platforms/web/gates-keep.roc

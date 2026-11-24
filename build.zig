@@ -21,6 +21,7 @@
 //! -De2e-port=<port>, -De2e-boink-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release).
 
 const std = @import("std");
+const flavor_gen = @import("zig/boink/src/flavor.zig");
 
 pub fn build(b: *std.Build) void {
     const opt = b.option([]const u8, "opt", "Roc optimization level for apps: speed, size or dev") orelse "speed";
@@ -118,17 +119,17 @@ pub fn build(b: *std.Build) void {
         boink_host.link_data_sections = true;
         place_boink.addCopyFileToSource(boink_host.getEmittedBin(), b.fmt("platforms/web/targets/{s}wasm32/host.wasm", .{if (dev) "dev/" else if (sets) boinkTargets(debug, gates) else "nosets-release/"}));
     }
-    place_boink.addBytesToSource(devPlatform(b), "platforms/web/dev.roc");
-    // The keep flavors of `boink dev` (dev mode level 3, docs/DEV-MODEL-KEEP.md 7.1): main.roc,
-    // gates.roc and dev.roc with the app's `keep`. scripts/roc-build-app.sh uses the first
-    // two and makes ops-keep.roc from its ops.roc.
-    place_boink.addBytesToSource(keepFlavor(b, b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/web/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/web/main.roc"), "main.roc"), "platforms/web/keep.roc");
-    place_boink.addBytesToSource(keepFlavor(b, platformFlavor(b, true, true), "gates.roc"), "platforms/web/gates-keep.roc");
-    place_boink.addBytesToSource(keepFlavor(b, devPlatform(b), "dev.roc"), "platforms/web/dev-keep.roc");
-    place_boink.addBytesToSource(platformFlavor(b, false, false), "platforms/web/release.roc");
-    place_boink.addBytesToSource(platformFlavor(b, true, true), "platforms/web/gates.roc");
-    place_boink.addBytesToSource(platformFlavor(b, false, true), "platforms/web/gates-release.roc");
-    place_boink.addBytesToSource(platformFlavorDir(b, false, false, "nosets-release/"), "platforms/web/nosets-release.roc");
+    // The web flavors of the platform (docs/BUILD_FLAVORS.md): main.roc with the edits of
+    // their axes, from zig/boink/src/flavor.zig (the same code as `boink flavor`). All of
+    // them, so scripts/roc-build-app.sh only picks a file (no app build writes one).
+    {
+        b.graph.poisonCache();
+        const web_main = b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/web/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/web/main.roc");
+        for (flavor_gen.table) |row| {
+            if (row.platform != .web or row.axes.eql(.{})) continue;
+            place_boink.addBytesToSource(webFlavor(b, web_main, row.axes), b.fmt("platforms/web/{s}", .{row.file}));
+        }
+    }
     host_step.dependOn(&place_boink.step);
     b.getInstallStep().dependOn(host_step);
 
@@ -338,6 +339,9 @@ pub fn build(b: *std.Build) void {
     release.setEnvironmentVariable("ROC", roc);
     release.has_side_effects = true;
     release.step.dependOn(host_step);
+    // The platform flavors of the bundles come from `boink flavor`.
+    release.step.dependOn(&boink_install.step);
+    release.setEnvironmentVariable("BOINK", boink_path);
     b.step("release", "Bundle boink, boink-html and boink-signals into dist/<version>/").dependOn(&release.step);
 
     addDvui(b, roc);
@@ -1249,98 +1253,14 @@ fn boinkTargets(debug: bool, gates: bool) []const u8 {
     return if (debug) "" else "release/";
 }
 
-/// A flavor of the Boink platform made from main.roc (the check host without gates):
-/// `debug` false gives the release host and the release `law` package (no static render);
-/// `gates` gives the host with the gate engine and the `roc_drop_diff` glue hook.
-fn platformFlavor(b: *std.Build, debug: bool, gates: bool) []const u8 {
-    return platformFlavorDir(b, debug, gates, boinkTargets(debug, gates));
-}
-
-/// The keep stubs of main.roc (a blank line, its comment and both stubs), up to the line
-/// before the next definition: a release flavor leaves them out.
-const keep_stubs =
-    \\
-    \\# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild. This
-    \\# flavor has no `keep`, so both say so; the `keep` flavor (keep.roc, made from this file
-    \\# by build.zig) calls the app's `keep`. The check flavors provide them,
-    \\# as the check host calls them; the release flavors (build.zig) leave them out, so a
-    \\# release wasm does not change.
-    \\keep_save_for_host : Box(Model) -> Try(Str, Str)
-    \\keep_save_for_host = |_| Err("no keep")
-    \\
-    \\keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
-    \\keep_load_for_host = |_, _| Err("no keep")
-    \\
-;
-
-/// `platformFlavor` with the host in `targets/<dir>` (the test-only host without sets).
-fn platformFlavorDir(b: *std.Build, debug: bool, gates: bool, targets: []const u8) []const u8 {
-    b.graph.poisonCache();
-    const src = b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/web/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/web/main.roc");
-    var out: []const u8 = src;
-    const dir = b.fmt("inputs_dir: \"targets/{s}\"", .{targets});
-    // Each replacement applies always (0), to a release flavor (1) or to a gates flavor (2).
-    // A release flavor has no keep (docs/DEV-MODEL-KEEP.md 7.1): its host does not call
-    // roc_keep_save and roc_keep_load, so the release wasm does not change.
-    const reps = [_]struct { u8, []const u8, []const u8 }{
-        .{ 0, "inputs_dir: \"targets/\"", dir },
-        .{ 1, "law: \"./law/check/main.roc\"", "law: \"./law/release/main.roc\"" },
-        .{ 1, "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", ", "" },
-        .{ 1, "\t\t\"roc_keep_load\": keep_load_for_host,\n\t\t\"roc_keep_save\": keep_save_for_host,\n", "" },
-        .{ 1, keep_stubs, "" },
-        .{ 2, "\t\t\"roc_drop_hole\": drop_hole_for_host,\n", "\t\t\"roc_drop_diff\": drop_diff_for_host,\n\t\t\"roc_drop_hole\": drop_hole_for_host,\n" },
-        .{ 2, "# drop_diff_for_host (gates flavor)\n", "drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}\ndrop_diff_for_host = |_| {}\n" },
+/// A web flavor of the platform: main.roc text `src` with the edits of `axes`
+/// (zig/boink/src/flavor.zig, docs/BUILD_FLAVORS.md).
+fn webFlavor(b: *std.Build, src: []const u8, axes: flavor_gen.Axes) []const u8 {
+    var fail: flavor_gen.Fail = .{};
+    return flavor_gen.make(b.allocator, .web, src, "main.roc", axes, &fail) catch |e| switch (e) {
+        error.Anchor => std.debug.panic("platforms/web/main.roc changed: the {s} edit of zig/boink/src/flavor.zig finds {d} times, not once: {s}", .{ fail.axis, fail.count, fail.text }),
+        else => std.debug.panic("platform flavor: {s}", .{@errorName(e)}),
     };
-    for (reps) |r| {
-        if (std.mem.indexOf(u8, out, r[1]) == null) @panic("platforms/web/main.roc changed: update platformFlavor in build.zig");
-        const use = switch (r[0]) {
-            0 => true,
-            1 => !debug,
-            else => gates,
-        };
-        if (use) out = std.mem.replaceOwned(u8, b.allocator, out, r[1], r[2]) catch @panic("OOM");
-    }
-    const what = if (!std.mem.eql(u8, targets, boinkTargets(debug, gates))) "the release host without the read and write sets (test only: the baseline of scripts/boink-ops-diff.sh and l3-sets.sh)" else if (gates and !debug) "the release host with the gate engine and no static render" else if (gates) "the check host with the gate engine (an app with `each_eq`/`focus_eq`)" else "the release host and no static render (-Dboink-release)";
-    return b.fmt("# Generated by build.zig from main.roc. Do not edit. A flavor of the platform:\n# {s}.\n{s}", .{ what, out });
-}
-
-/// The platform of `boink dev` for a template app (docs/TEMPLATES_DESIGN.md 12.1, D2): main.roc
-/// with the dev host (targets/dev/), the app's op list (`ops`, as the `ops` flavor of
-/// scripts/roc-build-app.sh) in place of `Template.lower(view)`, and the `dev_specs` export.
-fn devPlatform(b: *std.Build) []const u8 {
-    b.graph.poisonCache();
-    const src = b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/web/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/web/main.roc");
-    var out: []const u8 = src;
-    const reps = [_][2][]const u8{
-        .{ "inputs_dir: \"targets/\"", "inputs_dir: \"targets/dev/\"" },
-        .{ "\t\tview : View(Model)\n", "\t\tview : View(Model),\n\t\tops : (U32 -> Ctx(Model)) -> Template(Model)\n" },
-        .{ "view_for_host = |{}| Template.lower(view, ctx_for)\n", "view_for_host = |{}| ops(ctx_for)\n" },
-        .{ "\"start\", ", "\"dev_specs\", \"start\", " },
-    };
-    for (reps) |r| {
-        if (std.mem.indexOf(u8, out, r[0]) == null) @panic("platforms/web/main.roc changed: update devPlatform in build.zig");
-        out = std.mem.replaceOwned(u8, b.allocator, out, r[0], r[1]) catch @panic("OOM");
-    }
-    return b.fmt("# Generated by build.zig from main.roc. Do not edit. A flavor of the platform:\n# the dev host of `boink dev` (level 2) with the app's op list.\n{s}", .{out});
-}
-
-/// The `keep` flavor of a check flavor (`from`, its text `src`): it requires
-/// `keep : Ctx.Keep(Model)` and calls it from roc_keep_save and roc_keep_load, where the
-/// flavor says "no keep" (docs/DEV-MODEL-KEEP.md 7.1). The same edit as the ops-keep
-/// flavor of scripts/roc-build-app.sh.
-fn keepFlavor(b: *std.Build, src: []const u8, from: []const u8) []const u8 {
-    b.graph.poisonCache();
-    var out: []const u8 = src;
-    const reps = [_][2][]const u8{
-        .{ "\t\t[Model : model] for init! : Str, Ctx(Model) => Model,\n", "\t\t[Model : model] for init! : Str, Ctx(Model) => Model,\n\t\tkeep : Ctx.Keep(Model),\n" },
-        .{ "\nkeep_save_for_host = |_| Err(\"no keep\")\n", "\nkeep_save_for_host = |b| (keep.save)(Box.unbox(b))\n" },
-        .{ "\nkeep_load_for_host = |_, _| Err(\"no keep\")\n", "\nkeep_load_for_host = |text, b| (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))\n" },
-    };
-    for (reps) |r| {
-        if (std.mem.count(u8, out, r[0]) != 1) @panic("platforms/web/main.roc changed: update keepFlavor in build.zig");
-        out = std.mem.replaceOwned(u8, b.allocator, out, r[0], r[1]) catch @panic("OOM");
-    }
-    return b.fmt("# Generated by build.zig from {s}. Do not edit. A flavor of the platform: the app's\n# `keep` saves and loads the model over a rebuild (dev mode level 3, `boink dev`).\n{s}", .{ from, out });
 }
 
 /// Names of the `.roc` files directly in `dir`, sorted.

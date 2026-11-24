@@ -27,7 +27,12 @@ the product of the real axes, and no file can go.
 
 ### 2.1 Web (`platforms/web/`)
 
-| File | Axes | Made by (today) | Selected by (today) |
+Since S2 and S3, zig build makes every web flavor below with flavor.zig, and
+`scripts/roc-build-app.sh` picks the file with `boink flavor --pick`. Since S4,
+`scripts/release.sh` makes the main.roc of its bundles with `boink flavor`. The table
+keeps the generators before S2, for the record.
+
+| File | Axes | Made by (before S2) | Selected by (before S5) |
 |---|---|---|---|
 | main.roc | (none) | by hand | the app header |
 | gates.roc | G | build.zig `platformFlavor` | the app header (`platforms/web/gates.roc`) |
@@ -107,9 +112,9 @@ against the old file (the header lines excepted), then switch.
 | Step | Change | Gate | Owner | Status |
 |---|---|---|---|---|
 | S1 | `flavor.zig` and `boink flavor` (generate, `--pick`, `--list`) | The 11 web and 5 desktop files of the old generators equal flavor.zig's output except the header (`tests/boink/flavor/run.sh`); `zig build boink-test` | web/boink session (zig/boink) | Done 2026-11-24 |
-| S2 | build.zig uses `flavor.zig` for every web file; delete `platformFlavor`, `platformFlavorDir`, `devPlatform`, `keepFlavor`, `keep_stubs` | The generated files equal; release wasm of every example byte-identical (`-Dboink-release`, cmp); `zig build keep-test` | web/boink (build.zig) | |
-| S3 | zig build also makes ops.roc, ops-keep.roc, release-ops.roc; roc-build-app.sh only maps its flavor word to a name (no sed) | Every app wasm equal to S2 (check and release); keep-test; parallel `zig build apps` twice | web/boink (build.zig, scripts/roc-build-app.sh) | |
-| S4 | release.sh calls `boink flavor` for G and R and keeps only its bundle edits | The 4 staged main.roc files equal to before; bundle names (content hashes) unchanged | web/boink (scripts/release.sh) | |
+| S2 | build.zig uses `flavor.zig` for every web file; delete `platformFlavor`, `platformFlavorDir`, `devPlatform`, `keepFlavor`, `keep_stubs` | The generated files equal; release wasm of every example byte-identical (`-Dboink-release`, cmp); `zig build keep-test` | web/boink (build.zig) | Done 2026-11-24 |
+| S3 | zig build also makes ops.roc, ops-keep.roc, release-ops.roc; roc-build-app.sh only maps its flavor word to a name (no sed) | Every app wasm equal to S2 (check and release); keep-test; parallel `zig build apps` twice | web/boink (build.zig, scripts/roc-build-app.sh) | Done 2026-11-24 |
+| S4 | release.sh calls `boink flavor` for G and R and keeps only its bundle edits | The 4 staged main.roc files equal to before; bundle names (content hashes) unchanged | web/boink (scripts/release.sh) | Done 2026-11-24 |
 | S5 | `keepPlan` and dev.zig use `pick`; desktop rows give `keep`, `ops_keep`, `ops_keep_dev` | tests/boink/dev_keep; tests/e2e/dev_web.mjs; `.boink/<app>.keep` lines unchanged for the web cases | web/boink (zig/boink) | |
 | S6 | desktop.sh `flavor` and `flavor_of` call `boink flavor`; `flavors` writes all 5; SDK packaging ships `ops_dev`, `ops_keep_dev` and the dev host (D3b) | The 5 files equal; desktop-test, sets test, `desktop.sh dev` keep tests | desktop session (scripts/desktop.sh, platforms/desktop, scripts/package-desktop.sh) | |
 | S7 | After `boink dev --host=desktop` exists: plain builds stop choosing K (roc-build-app.sh keep block, desktop.sh `flavor_of` keep part, SDK `boink-build`); tests that need K pass the flavor or use `boink build --dev-keep`; delete tests/desktop/dev/keep_stage.zig | keep-test, desktop keep tests through boink; release wasm unchanged | both (each its own files) | |
@@ -123,3 +128,46 @@ against the old file (the header lines excepted), then switch.
 | Golden | `tests/boink/flavor/<platform>/main.roc` (a snapshot) and one `<flavor>.diff` per flavor: the old file without its header lines, as `diff -u` against the snapshot. `run.sh` checks that flavor.zig gives the same diff, the header line, `--pick` for each row, and that each flavor of the live `platforms/<platform>/main.roc` is made |
 | Header | The old files have 2 or 4 header lines (a chained generator adds 2). flavor.zig writes 1 line. A release wasm does not depend on comments; S2 checks it with cmp |
 | Release strip | The keep stubs go as a block (the comment above them and the blank line above it), so the stub comment of main.roc is no longer copied into a generator |
+
+### 6.2 S2 result (2026-11-24)
+
+| Item | Result |
+|---|---|
+| Change | build.zig imports `zig/boink/src/flavor.zig` (`flavor_gen`) and writes each web row of `flavor_gen.table` through `webFlavor` (a panic names the axis and the text when main.roc changed). `platformFlavor`, `platformFlavorDir`, `devPlatform`, `keepFlavor` and `keep_stubs` are gone (-102 lines). `boinkTargets` stays for the host directories |
+| Flavor files | The 8 files (gates, release, gates-release, nosets-release, keep, gates-keep, dev, dev-keep) equal the S1 oracle, the header lines excepted |
+| App wasm | `zig build apps` before (master 115bd42) and after, with `-Dboink-release` and without: 78 of 78 wasm files byte-identical each time (build/speed, reference/joy/build/speed, the calculator; todomvc, todomvc_tpl, jsbench, jsbench_tpl, subs, gates among them). So the new header does not change a wasm |
+| keep-test | ok |
+
+### 6.3 S3 result (2026-11-24)
+
+| Item | Result |
+|---|---|
+| Change | build.zig also makes ops.roc, ops-keep.roc and release-ops.roc (every web row of the table). `scripts/roc-build-app.sh` turns its flavor word (`""`, `ops`, `release`, `release-ops`, `release-nosets`), the gates header and an exposed `keep` into axes, asks `boink flavor --pick`, and passes `--replace-dep` when the file is not the app's own platform. No sed, no file written, so the race of two template app builds on `ops.roc.tmp` is gone. A flavor word now needs boink (`BOINK` or `zig-out/bin/boink`); zig build sets `BOINK` for every app |
+| Flavor files | ops.roc, ops-keep.roc, release-ops.roc equal the S1 oracle, the header lines excepted |
+| App wasm | Release, check, and check again (`zig build apps` twice, parallel app steps): 78 of 78 equal to S2 each time; no failure, no `*.tmp` file left in platforms/web/ |
+| keep-test | ok |
+
+### 6.4 S4 result (2026-11-24)
+
+| Item | Result |
+|---|---|
+| Change | `platform()` in `scripts/release.sh` takes main.roc from `boink flavor --axes=gates`, `release` or `gates,release` (the check bundle copies main.roc). The bundle edits that stay: no header line, `inputs_dir` back to `targets/` (the bundle has its host in `targets/wasm32/`), the core URL, the `law` package entry removed and `import Law` (law as a module). Its copies of the gates and release edits and of the stub comment are gone. `zig build release` depends on boink and sets `BOINK` |
+| Staged main.roc | The 4 files in `.tmp/release/0.0.1/boink-signals*/` equal those of master |
+| Bundle names | `dist/0.0.1/urls.txt` equal to master (all six content hashes) |
+
+
+### 6.5 Checks after S2 to S4 (2026-11-25)
+
+Each step ran alone, under the memory cap and the time limit of a job, with the commands of scripts/ci.sh.
+
+| Step | Result | Time |
+|---|---|---|
+| boink-test | pass | 10 s |
+| boink-lsp-test | pass | 58 s |
+| keep-test | pass | 16 s |
+| dev-web | pass | 138 s |
+| e2e-web-1 | pass | 299 s |
+| e2e-web-2 | pass | 421 s |
+| l3-sets | pass | 409 s |
+| parity-web | pass | 527 s |
+| release | pass, urls.txt unchanged | 125 s |
