@@ -45,3 +45,6 @@
 0045-List-the-relevant-animations-in-get_animations-as-We.patch
 0046-Dispatch-animation-events-in-scheduled-time-and-comp.patch
 0047-Skip-dropped-nodes-in-the-client-rects-of-an-inline-.patch
+0048-Paint-a-box-whose-outline-or-shadow-alone-is-in-view.patch
+0049-Hit-test-clip-path.patch
+0050-Focus-only-an-element-that-is-being-rendered-and-is-.patch

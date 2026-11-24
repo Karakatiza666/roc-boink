@@ -98,6 +98,13 @@ failed (`inline_svg_restyle`), with the 7 new tests of `animation_events` and
 `inline_rects_dropped_nodes`; `cargo test -p blitz-dom --no-default-features --features
 svg,woff,accessibility` 131 passed and the same 1 failed; `cargo test -p blitz-paint` 12
 passed; `cargo check` of `blitz-dom` (with `writing-mode,resolve-stats`) with no code warnings.
+0048–0050 (desktop work queue Q3g, `docs/gpu/blitz-design.md` 12), the same way: `cargo test
+-p blitz-tests --test all` 499 passed and the same 2 failed (`inline_svg_restyle`), with the 16
+new tests of `outset_ink`, `clip_path_hit` and `focus_rendered_inert`; `cargo test -p blitz-dom
+--no-default-features --features svg,woff,accessibility` 131 passed and the same 1 failed;
+`cargo test -p blitz-paint` 12 passed; `cargo check` of `blitz-dom` (with
+`writing-mode,resolve-stats`), `blitz-paint`, `blitz-shell`, `dioxus-native-dom`,
+`blitz-vibey-script` with no code warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
@@ -134,7 +141,13 @@ of Stylo 0002 and does not compile without it; 0036's pref only has an effect wi
 there. 0038 edits 0034's lines in `draw_input` and adds tests to 0033's `accent_color.rs`.
 0037 → 0045 → 0046 (`animations.rs`, `resolve_stylist`'s animation loop and
 `animation_events.rs`; 0045 lists the finished animations that Stylo 0008 keeps). 0047 adds
-a line to `tests/blitz-tests/tests/all.rs` after 0037's.
+a line to `tests/blitz-tests/tests/all.rs` after 0037's. 0048 edits 0028's lines in
+`render_element` (the backdrop-filter branch) and moves 0028's `outset_ink_rect` in
+`box_shadow.rs`; 0049 moves blitz-paint's `render/clip_path.rs` shape code to
+`blitz-dom/src/clip_path.rs` and adds a check after 0019's `to_hit_coordinates` call in
+`hit_inner`; 0050 edits 0031's `set_focus_to`, 0032's `run_focus_fixup`, 0003's
+`focus_on_pointerdown`, 0031's Focus action line and the start of `resolve_stylist`.
+0048–0050 each add a line to `tests/blitz-tests/tests/all.rs`, in that order.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -179,6 +192,9 @@ a line to `tests/blitz-tests/tests/all.rs` after 0037's.
 | 0045 | `get_animations`: the relevant animations (Web Animations 1) | Q8e | `parity/anim/anim_events`, `anim_mix`, `anim_starting`; blitz-tests `animation_events` (measured) | low |
 | 0046 | animation events in scheduled time and composite order | Q8f | `parity/anim/anim_starting`, `anim_clock`; blitz-tests `animation_events` (measured) | medium |
 | 0047 | no panic on dropped nodes in an inline element's client rects | Q5d | blitz-tests `inline_rects_dropped_nodes` (measured); host `a11y_updates_match_the_whole_tree` | low |
+| 0048 | outline or shadow alone in view painted; a backdrop-filter box's outset takes its opacity | Q3g | blitz-tests `outset_ink` (measured) | medium |
+| 0049 | `clip-path` hit-tested | Q3g | blitz-tests `clip_path_hit` (measured) | medium |
+| 0050 | focus only a rendered element that is not inert; inert not hit | Q3g | blitz-tests `focus_rendered_inert` (measured); `queue/focus`, `m3/tabbing`, `m5/ui-dialog` | medium |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
@@ -1056,8 +1072,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Look for:** `draw_outline` / `draw_outset_box_shadow` called after the opacity layer push.
 - **Limits:** with a `backdrop-filter` the layer is the border box (it filters the backdrop
   there), so that box's outline and shadow stay outside it, without its opacity and filter
-  (inside its clip path and mask). An element whose shadow alone is in view is still culled
-  by its border box and overflow (upstream's cull).
+  (inside its clip path and mask); an element whose shadow alone is in view is still culled
+  by its border box and overflow (upstream's cull). Both fixed by 0048.
 
 ### 0029 Apply the root's or the body's overflow to the viewport
 
@@ -1098,9 +1114,11 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Rebase risk:** medium. Every new reader of `overflow` upstream must use `used_overflow`.
 - **Drop when:** upstream propagates overflow to the viewport.
 - **Look for:** `body` in `scrolling.rs` or a used-overflow helper; a viewport overflow.
-- **Limits:** a change of the root's `overflow` that changes whether the body propagates does
-  not damage the body's layout by itself (the next layout of the body picks it up). The
-  viewport draws no scrollbars (Blitz's overlay scrollbars are per box), as before.
+- **Limits:** the viewport draws no scrollbars (Blitz's overlay scrollbars are per box,
+  behind its `scrollbars` feature), as before (see "Not patched"). A change of the root's
+  `overflow` or `contain` alone that moves the propagation does lay the body out again (the
+  root's damage reaches it; measured 2026-11-24 in Q3g with `hidden`, `clip`, `contain:
+  paint` and back): an earlier note here said it did not.
 
 ### 0030 Paint overflow: clip on one axis clipped in that axis only
 
@@ -1163,9 +1181,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Rebase risk:** low (one flag beside `is_focussable`, one check).
 - **Drop when:** upstream separates the two notions and checks in its focusing path.
 - **Look for:** a second focusability flag in `ElementData`; a check in `set_focus_to`.
-- **Limits:** "being rendered" and "inert" are not checked (styles can be stale when an app
-  focuses a node it just inserted; Blitz has no `inert`). `autofocus` still needs a
-  sequentially focusable element.
+- **Limits:** "being rendered" and "inert" are not checked (fixed by 0050). `autofocus` still
+  needs a sequentially focusable element.
 
 ### 0032 Move the focus away from an element that stops being focusable
 
@@ -1666,6 +1683,125 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `tests/blitz-tests/tests/inline_rects_dropped_nodes.rs` (new), `all.rs`.
 - **Rebase risk:** low. **Drop when:** upstream does not panic there.
 
+### 0048 Paint a box whose outline or shadow alone is in view; give a backdrop-filter box's outline and shadow its opacity and filter
+
+- **File:** `0048-Paint-a-box-whose-outline-or-shadow-alone-is-in-view.patch` (+151 −23, 4 files;
+  the code +56 −23).
+- **Milestone:** desktop work queue Q3g (items 2 and 3, the limits of 0028). **Patch rule:**
+  bugs against the specs.
+- **What / why:** (1) CSS Color 4 `opacity`: the element is rendered offscreen and blended as
+  a whole; Filter Effects 1 applies `filter` to all the element paints. With a
+  `backdrop-filter`, 0028 kept the effect layer at the border box (the backdrop is filtered
+  there) and drew the outline and the outer box shadow before it, without the opacity and
+  the filter. They are now drawn in a layer of their own with the element's opacity and
+  filter (bounds: `outset_ink_rect` grown by the filter's expansion, in the visible region).
+  The backdrop filter stays in the border box: WPT
+  `css/filter-effects/backdrop-filter-box-shadow.html` ("backdrop-filter should not extend
+  into box-shadow area"). Filter Effects 2 is a First Public Working Draft without
+  consensus and says nothing about the outline or the shadow. (2) A cull is an optimization:
+  `render_element` culled an element by its border box and overflow, and skipped a
+  clipping box of zero area, so an outline or a shadow that alone was in view was not
+  painted. Both tests now take `outset_ink_rect` (now a free function of the styles, so the
+  cull does not build the element's context).
+- **Without it:** a translucent glass card (`backdrop-filter` and `opacity`) paints its
+  shadow at full strength; the shadow of a box scrolled just out of view is cut where the
+  box ends.
+- **Touches:** `blitz-paint/src/render.rs` (`render_element`: the cull, the zero-area test,
+  the backdrop-filter branch). `blitz-paint/src/render/box_shadow.rs` (`outset_ink_rect`
+  free function). `tests/blitz-tests/tests/outset_ink.rs` (new), `all.rs`.
+- **Covered by:** blitz-tests `outset_ink` (6 tests; 4 fail without it, measured 2026-11-24:
+  the shadow and the outline alone in view, the shadow of an empty clipping box, the opacity
+  of a backdrop-filter box's shadow and outline; 2 guard). The filter half has no test: the
+  CPU renderer of blitz-tests and the host's Vello renderer apply no filters
+  (`anyrender_vello` and `anyrender_vello_cpu` ignore them; probe 2026-11-24).
+- **Rebase risk:** medium (`render_element`, the lines of 0025, 0027 and 0028).
+- **Drop when:** upstream culls by the ink area and paints the outset of a backdrop-filter
+  box with its opacity.
+- **Look for:** `outset` or `box_shadow` in the cull of `render_element`.
+- **Limits:** with a `filter` and a `backdrop-filter`, the outset and the box are filtered
+  apart (the same as one group for per-pixel filters; a blur differs at the border edge).
+  `outline-offset` is not supported (upstream), so the ink area leaves it out.
+
+### 0049 Hit-test clip-path
+
+- **File:** `0049-Hit-test-clip-path.patch` (+542 −439, 6 files; the code +31 new, and the
+  shape code moved: +457 in blitz-dom, −442 in blitz-paint).
+- **Milestone:** desktop work queue Q3g (item 6). **Patch rule:** missing feature.
+- **What / why:** CSS Masking 1 §1.1: "Clipping does affect hit testing; there are no hits
+  outside the clip region, only inside." §5.1: "By default, pointer-events must not be
+  dispatched on the clipped-out (non-visible) regions of a shape." Blitz clipped the
+  painting only. The basic-shape code of `blitz-paint/src/render/clip_path.rs` moves to
+  `blitz-dom/src/clip_path.rs` as `clip_path_shape(style, layout)` (CSS pixels, from the
+  layout; the reference boxes from the layout's border and padding), and blitz-paint calls
+  it. `hit_inner` returns no hit for a point outside the element's clip path: not the
+  element, not its descendants, not the boxes its stacking context paints (the clip-path
+  layer clips those too, "Q2g" in `docs/gpu/blitz-design.md` 12).
+- **Without it:** a round avatar or a clipped badge takes clicks in its corners; the box
+  below does not get them.
+- **Touches:** `blitz-dom/src/clip_path.rs` (new: the moved code), `blitz-dom/src/lib.rs`
+  (`pub use clip_path::clip_path_shape`). `blitz-dom/src/node/node.rs` (`hit_inner`; new
+  `clips_out_by_clip_path`). `blitz-paint/src/render/clip_path.rs` (`clip_path_shape` calls
+  blitz-dom; `css_clip_rect` stays). `tests/blitz-tests/tests/clip_path_hit.rs` (new),
+  `all.rs`.
+- **Covered by:** blitz-tests `clip_path_hit` (3 tests; 2 fail without it, measured
+  2026-11-24; 1 guards `clip-path: none`). The paint side: `queue/effects` (its golden has a
+  card with `clip-path: inset(0)`) and blitz-tests `outset_effects`.
+- **Rebase risk:** medium (upstream edits to the moved code must be moved with it).
+- **Drop when:** upstream hit-tests `clip-path`.
+- **Look for:** `clip_path` in `hit_inner`, or the shape code in blitz-dom.
+- **Limits:** `clip-path: url()` is not supported (upstream), neither painted nor hit. The
+  `fill-rule` of `polygon()` is ignored in both (nonzero). The `clip` property is not
+  hit-tested (Q3f).
+
+### 0050 Focus only an element that is being rendered and is not inert
+
+- **File:** `0050-Focus-only-an-element-that-is-being-rendered-and-is-.patch` (+235 −12, 8
+  files; the code +118 −12).
+- **Milestone:** desktop work queue Q3g (item 1, the limits of 0031). **Patch rule:** bugs
+  against the specs and a missing feature (`inert`).
+- **What / why:** HTML, [focusable area](https://html.spec.whatwg.org/multipage/interaction.html#focusable-area):
+  "the element is not inert"; "the element is either being rendered, delegating its
+  rendering to its children, or being used as relevant canvas fallback content". CSS
+  Display 4 §5: invisible boxes "cannot be interacted with (and behave as if they had
+  pointer-events: none), are removed from navigation (similar to display: none)"; WPT
+  `html/interaction/focus/processing-model/focus-fixup-rule-one-no-dialogs.html` expects the
+  fixup for `hidden` and for `visibility: hidden`. HTML, inert subtrees: "Hit-testing must
+  act as if the 'pointer-events' CSS property were set to 'none'." Blitz checked none of
+  these, and had no `inert`. New: `Node::is_inert` (the `inert` attribute on the node or a
+  DOM ancestor), `Node::is_rendered_for_focus` (styles, no `display: none` on the node or an
+  ancestor, `visibility: visible`; `display: contents` counts),
+  `Node::can_take_focus`, `BaseDocument::styles_are_current`. `set_focus_to`, Tab and
+  click focusing first bring the styles up to date (`update_styles_for_focus`: a style
+  pass at the time of the last one), as browsers do before the focusing steps (an app that
+  shows a dialog and focuses its field in one update gets the focus). The focus fixup
+  (0032) checks the new conditions too, and also runs after the style pass of `resolve`
+  (an element hidden while focused loses the focus there, with `blur` and `focusout`; a
+  second style pass then updates `:focus`). The AccessKit Focus action leaves out inert
+  nodes. An inert element and its text are not hit.
+- **Without it:** `Ctx.focus!` focuses a hidden field; Tab goes into a `display: none` menu;
+  a field hidden while focused keeps the keys; `inert` does nothing.
+- **Touches:** `blitz-dom/src/node/node.rs` (new `is_inert`, `is_rendered_for_focus`,
+  `can_take_focus`; `hit_inner`). `blitz-dom/src/document.rs` (new field `last_style_time`,
+  new `styles_are_current`, `update_styles_for_focus`; `focus_next_node`, `focus_prev_node`,
+  `run_focus_fixup`, `set_focus_to`). `blitz-dom/src/events/pointer.rs`
+  (`focus_on_pointerdown`). `blitz-dom/src/accessibility.rs` (the Focus action).
+  `blitz-dom/src/resolve.rs` (`resolve`: the fixup after the style pass).
+  `blitz-dom/src/stylo/traversal.rs` (`resolve_stylist` keeps its time).
+  `tests/blitz-tests/tests/focus_rendered_inert.rs` (new), `all.rs`.
+- **Covered by:** blitz-tests `focus_rendered_inert` (7 tests; 5 fail without it, measured
+  2026-11-24: focus from code, Tab, `inert` set while focused, hidden while focused, the
+  inert cover; 2 guard: `display: contents`, show and focus in one update). The host's
+  scripts that focus from code (`queue/focus`, `m3/tabbing`, `m5/ui-dialog`) pass with it.
+- **Rebase risk:** medium (the focusing paths of 0003, 0031, 0032; a style pass outside
+  `resolve`).
+- **Drop when:** upstream checks rendering and `inert` in its focusing steps.
+- **Look for:** `inert` in blitz-dom; a style flush in `set_focus_to`.
+- **Limits:** `inert` is not applied to text selection or editing (HTML: `user-select: none`,
+  not editable) and does not take nodes out of the AccessKit tree. Modal dialogs (which make
+  the rest of the document inert) are not supported (upstream). While render-blocking
+  resources load no style pass runs, so the rendering conditions wait for the fixup after
+  the first `resolve`.
+
 ## Not patched
 
 See `docs/gpu/blitz-design.md` 12, M3.
@@ -1679,6 +1815,14 @@ See `docs/gpu/blitz-design.md` 12, M3.
   descendant clipped by `clip`: a bug, left for now as large (see
   `docs/gpu/blitz-design.md` 12, "Q2e to Q3c"). `clip-path` (a stacking context, which
   adopts such boxes since 0019) clips them, as specified. No app here uses `clip`.
+- **Viewport scrollbars** (desktop work queue Q3g item 5, now Q3h): CSS Overflow 3 asks for
+  a scrolling mechanism for an `auto` or `scroll` viewport, and for `scroll` "if the user
+  agent uses a scrolling mechanism that is visible on the screen ... that mechanism should
+  be displayed". The viewport scrolls by wheel, keys and touch. Blitz's visible mechanism,
+  overlay thumbs per scroll container, is behind its `scrollbars` feature ("off by default
+  while the feature matures"), which the host does not enable, so no box shows one either.
+  A missing feature of that feature; design and size in `docs/gpu/blitz-design.md` 12
+  ("Q3g").
 - **Resolve costs left after 0016–0018** (performance pass): a change still costs one pass over
   the children of every element on its path (Taffy's block, flex or grid algorithm over their
   cached layouts, the style traversal, damage propagation, construction, transforms, the paint

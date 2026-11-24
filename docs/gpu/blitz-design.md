@@ -1811,7 +1811,8 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q3b | A control disabled while it has the focus keeps it; browsers move the focus away (to the body) | HTML behaviour | "Q2a, Q2d and Q3" notes. **Done** (2026-11-23, patch rule: missing feature, HTML's focus fixup in "update the rendering"): Blitz patch 0032 and the host's dispatch of what Blitz queues while ops apply, `queue/focus`; see "Q2e to Q3c" below |
 | Q3c | The remove-the-patch checks of anyrender 0001/0002 ran before `patched_crate` touched files, so a removed patch may not have rebuilt; run them again | The coverage claims of the anyrender README | "Q2a, Q2d and Q3" notes. **Done** (2026-11-23, no patch): without 0002, and without both, the crate was rebuilt and the host failed to build; the claims stand (anyrender README); see "Q2e to Q3c" below |
 | Q3f | The `clip` property does not clip fixed or z-indexed descendants of a box that is no stacking context (a bug against CSS Masking 1 and WPT `clip-fixed-pos-transform-descendant-001`). Fix: make `clip` part of the clip chain of 0025/0026 (about 150-200 lines). Deferred (2026-11-23): `clip` is deprecated and no app uses it; do it when one does | One render law | "Q2e to Q3c" notes |
-| Q3g | Smaller gaps left by 0028-0032: focusability ignores "being rendered" and `inert`; a box with `backdrop-filter` draws its outline and shadow outside the opacity layer; a box whose shadow alone is on screen is culled; a change of only the root's `overflow` does not damage the body's layout; the viewport draws no scrollbars; `clip-path` is not hit-tested | Bugs or missing features against the specs; take them when an app meets one, or in a later sweep | "Q2e to Q3c" notes |
+| Q3g | Smaller gaps left by 0028-0032: focusability ignores "being rendered" and `inert`; a box with `backdrop-filter` draws its outline and shadow outside the opacity layer; a box whose shadow alone is on screen is culled; a change of only the root's `overflow` does not damage the body's layout; the viewport draws no scrollbars; `clip-path` is not hit-tested | Bugs or missing features against the specs; take them when an app meets one, or in a later sweep | "Q2e to Q3c" notes. **Done** (2026-11-24): focusability (Blitz patch 0050: HTML focusable area, "not inert", "being rendered"; CSS Display 4 `visibility`), the backdrop-filter outset and the shadow-only cull (0048: CSS Color 4 `opacity`; a cull must not hide what paints), `clip-path` hit testing (0049: CSS Masking 1 "Clipping does affect hit testing"). **Dropped:** the root's `overflow` change (measured: the body is laid out again without a patch; 0029's note was wrong). **Left:** viewport scrollbars, row Q3h. See "Q3g" below |
+| Q3h | The viewport draws no scrollbars. Blitz's overlay scrollbars (per scroll container) are behind its `scrollbars` feature, off by default and not enabled by the host, so no box shows one either. Design and size in "Q3g" below (about 200 lines of code and 120 of tests, over the 300-line limit of the sweep) | A missing feature of an opt-in Blitz feature; take it with a decision to enable `scrollbars` in the host | "Q3g" notes |
 | Q3d | ~~Clicks on a disabled fieldset's own box~~ | **Dropped** (2026-11-23, patch rule): browsers differ (Firefox dispatches them), so Blitz's behaviour stands | "Q2a, Q2d and Q3" notes |
 | Q3e | The a11y step refuses a work directory over 80 bytes (the bus socket path), so it cannot run in a git worktree under `.tmp/`; put the private bus socket in a short directory (for example under `$XDG_RUNTIME_DIR` of the private session) | Clean-worktree verification of a11y changes | manager, 2026-11-23. **Done** (2026-11-23): the bus sockets go in a new `$XDG_RUNTIME_DIR/boink-a11y.XXXXXX` (0700, removed at the end); `desktop-a11y` and `dvui-test-window` pass in a worktree with a 128-byte path (work directories of 150 and 148 bytes); see "Q0, D4c-1 and Q3e" below |
 | Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched". **Done** (2026-11-23, patch rule: missing feature, CSS UI 4 §7.1 defines `accent-color` for all elements and "The UA should use the specified accent-color"): a new carried series `platforms/desktop/patches/stylo` (0001: the property built for Servo), Blitz patch 0033 (checkbox and radio accent), `tests/desktop/queue/accent.txt` (pixel golden, Tailwind `accent-primary` included); see "Q4 and Q6" below (follow-up: the tick's contrast on a light accent) |
@@ -3662,6 +3663,84 @@ no `ops`) and, with `--replace-dep ... ops_dev.roc`, `ops_keep_dev.roc`. Then `b
 as one more run. (2) No real-window case: nothing is injected, and TodoMVC's `init!` gives
 the same todos fresh or kept from its arguments; the headless loop and `keep_window` (todos)
 cover the window path.
+
+### Q3g: the sweep of smaller gaps (2026-11-24)
+
+Desktop work queue item Q3g: the six gaps left by 0028–0032, each checked against the patch
+rule first. Three Blitz patches (0048–0050, patches README), 16 Blitz tests, no host change.
+
+| Item | Spec | Blitz before | Decision |
+|---|---|---|---|
+| 1 Focusability | HTML [focusable area](https://html.spec.whatwg.org/multipage/interaction.html#focusable-area): "the element is not inert"; "the element is either being rendered, delegating its rendering to its children, or being used as relevant canvas fallback content". HTML inert: "Hit-testing must act as if the 'pointer-events' CSS property were set to 'none'." CSS Display 4 §5: invisible boxes "are removed from navigation (similar to display: none)". WPT `focus-fixup-rule-one-no-dialogs.html` expects the fixup for `hidden` and `visibility: hidden` | neither checked; no `inert` | bug and missing feature: 0050 |
+| 2 Backdrop-filter outset | CSS Color 4 `opacity` (the element blended as a whole); Filter Effects 1 `filter`; WPT `backdrop-filter-box-shadow.html`: the backdrop filter stays out of the shadow area. Filter Effects 2 (FPWD, no consensus) is silent on outlines and shadows | the outline and shadow of a `backdrop-filter` box drawn without its opacity and filter | bug: 0048 |
+| 3 Shadow-only cull | (a cull is an optimization: it must not hide what paints; CSS Backgrounds 3 paints outer shadows outside the border box, CSS UI 4 the outline) | culled by the border box and overflow; a zero-area clipping box skipped | bug: 0048 |
+| 4 Root `overflow` damage | CSS Overflow 3 §3.1.4 (used `overflow: visible` on the source element) | measured: the body is laid out again (root `hidden`, `clip`, `contain: paint`, back to `visible`: the child's margin follows each time) | not a bug: dropped; 0029's note was wrong (patches README corrected) |
+| 5 Viewport scrollbars | CSS Overflow 3: a scrolling mechanism for `auto` and `scroll`; for `scroll` "if the user agent uses a scrolling mechanism that is visible on the screen ... that mechanism should be displayed" | the viewport scrolls by wheel, keys and touch; Blitz's visible mechanism (overlay thumbs per box) is behind its `scrollbars` feature, which the host does not enable | missing feature of an opt-in feature, over the size limit: row Q3h (design below) |
+| 6 `clip-path` hit testing | [CSS Masking 1](https://drafts.csswg.org/css-masking-1/) §1.1: "Clipping does affect hit testing; there are no hits outside the clip region, only inside"; §5.1: "pointer-events must not be dispatched on the clipped-out (non-visible) regions of a shape" | not hit-tested | missing feature: 0049 |
+
+- **1 (0050).** `Node::is_inert`, `Node::is_rendered_for_focus` (styles; no `display: none`
+  on the node or an ancestor; `visibility: visible`; `display: contents` counts) and
+  `Node::can_take_focus`, checked by `set_focus_to`, Tab, click focusing and the focus
+  fixup. Stale styles: the host applies ops and then focuses before the next `resolve`
+  (`ui.rs` `focus_node`, `apply_focus`), so an app that shows a dialog and focuses its field
+  in one update would be refused. Browsers update styles before the focusing steps; so does
+  `update_styles_for_focus` (a style pass at the time of the last one, only when a restyle
+  is pending). The fixup also runs after the style pass of `resolve`, so a focused element
+  hidden by a style change loses the focus with `blur` and `focusout` (the host dispatches
+  them as it does the animation events of a resolve, `run_queued_events`). An inert element
+  and its text are not hit; the AccessKit Focus action leaves out inert nodes. Size: code
+  +118 −12, test +117. Limits: `inert` does not yet change selection, editing or the
+  AccessKit tree; no modal dialogs (upstream).
+- **2 and 3 (0048).** With a `backdrop-filter` the outset now has a layer of its own with the
+  element's opacity and filter; the backdrop filter stays in the border box. The cull and
+  the zero-area test take `outset_ink_rect` (a free function of the styles). Neither
+  renderer here applies filters (`anyrender_vello` and `anyrender_vello_cpu` ignore them,
+  probe 2026-11-24), so only the opacity half has a test. Size: code +56 −23, test +95.
+- **4 (dropped).** A probe test without a patch: `html { overflow: hidden | clip }` and
+  `contain: paint` set and removed at run time, the body's child margin collapses or not as
+  the propagation says each time. The patch made for it (damage of both elements when the
+  propagation source moves) was removed.
+- **5 (Q3h, design).** (a) Geometry: `BaseDocument::viewport_scrollbar_thumb(axis)` from the
+  viewport's scroll range (`scrolling.rs`) and the viewport size, with the thumb math of
+  `Node::scrollbar_thumb` moved to a shared function; shown per `viewport_overflow()`
+  (`scroll`, or `auto` with overflow) and the root's `scrollbar-width` and
+  `scrollbar-color` (CSS Scrollbars 1: on the root they apply to the viewport). (b) Paint:
+  `paint_scene` draws them after the root, unscrolled, on top; `draw_scrollbars` takes the
+  geometry. (c) Input: `ScrollbarRef` gets a viewport target; `hit` tests the viewport thumbs
+  first; the drag in `events/pointer.rs` scrolls the viewport. (d) Fade: viewport scrolls
+  record activity in `scrollbar_activity` under the root's id. About 200 lines of code and
+  120 of tests. It shows nothing in our apps until the host enables `scrollbars`, which also
+  shows the thumbs of every scroll container: a decision of its own.
+- **6 (0049).** The basic-shape code moves from blitz-paint to `blitz-dom/src/clip_path.rs`
+  (`clip_path_shape(style, layout)`, CSS pixels from the layout); `hit_inner` returns no hit
+  outside the shape, for the element, its descendants and the boxes its stacking context
+  paints. Size: code +31 and the move (+457 −442), test +54.
+- **Remove-the-fix checks** (2026-11-24; each patch's code reversed in the dev checkout, its
+  tests kept):
+
+| Fix removed | What fails |
+|---|---|
+| 0048 | blitz-tests `outset_ink`: `shadow_alone_in_view_is_painted`, `outline_alone_in_view_is_painted`, `shadow_of_an_empty_clipping_box_is_painted`, `backdrop_filter_box_shadow_takes_its_opacity` (2 guards pass) |
+| 0049 | blitz-tests `clip_path_hit`: `circle_clip_path_is_hit_tested`, `inset_clip_path_is_hit_tested` (1 guard passes) |
+| 0050 | blitz-tests `focus_rendered_inert`: focus from code, Tab, `inert` set while focused, hidden while focused, the inert cover (2 guards pass: `display: contents`, show and focus in one update) |
+
+- **Upstream checks** (patches README; the dev checkout with the patched Stylo and the
+  `fontique` line): `cargo test -p blitz-tests --test all` 499 passed and the same 2 failed
+  (`inline_svg_restyle`), with the 16 new tests; `blitz-dom` 131 passed and the same 1 failed
+  (`hover_styles_apply_and_clear`); `blitz-paint` 12 passed; `cargo check` of `blitz-dom`
+  (with `writing-mode,resolve-stats`), `blitz-paint`, `blitz-shell`, `dioxus-native-dom`,
+  `blitz-vibey-script`: no code warnings (manifest lints only, upstream's).
+- **CI** (`CI_TIMEOUT=1500`, one step at a time in the shared lock, in the work tree):
+  desktop-test 385 s (`ui` 60 of 60, `queue/focus`, `m3/tabbing`, `m5/ui-dialog` among them),
+  desktop-window 37 s, desktop-windows 6 s, desktop-dev-window 41 s, desktop-a11y 17 s
+  (AT-SPI: counter 5 nodes, todos 10, widgets 70, windows 19), desktop-cross 104 s (4
+  built), desktop-release-smoke 164 s: all pass. `packages/ui` is unchanged, so `e2e-web`
+  was not run.
+- **Deviations.** (1) Item 4 was not a bug: no patch (the probe and the removed patch above).
+  (2) Item 5 stopped at the design (row Q3h). (3) The filter half of item 2 has no test (no
+  renderer here applies filters). (4) Item 1 adds a style pass to `set_focus_to`, Tab and
+  click focusing when a restyle is pending, and a second style pass to a `resolve` whose
+  fixup moves the focus.
 
 ## 13. Risks
 

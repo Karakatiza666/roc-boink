@@ -1,0 +1,262 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 24 Nov 2026 20:43:38 +0200
+Subject: [PATCH 48/50] Paint a box whose outline or shadow alone is in view;
+ give a backdrop-filter box's outline and shadow its opacity and filter
+
+CSS Color 4 (opacity: the element is rendered offscreen and blended as a
+whole) and Filter Effects 1 apply to all an element paints. With a
+backdrop filter the effect layer is the border box, so 0028 drew the
+outline and the outer box shadow outside it without opacity or filter:
+they now go in a layer of their own with them. The cull and the
+zero-area clip test of render_element took the border box and the
+overflow only: they now take the outline and the outer shadows too.
+---
+ packages/blitz-paint/src/render.rs            | 46 +++++++--
+ packages/blitz-paint/src/render/box_shadow.rs | 33 ++++---
+ tests/blitz-tests/tests/all.rs                |  1 +
+ tests/blitz-tests/tests/outset_ink.rs         | 94 +++++++++++++++++++
+ 4 files changed, 151 insertions(+), 23 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/outset_ink.rs
+
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+index 96b75b3d..f1ace04c 100644
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -697,7 +697,10 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+             x: -self.initial_x,
+             y: -self.initial_y,
+         }) * transform;
+-        let screen_bbox = screen_transform.transform_rect_bbox(overflow.union(border_box));
++        // The outline and the outer box shadows paint outside the border box and the
++        // overflow: an element whose shadow alone is in view is painted.
++        let outset_ink = box_shadow::outset_ink_rect(&styles, border_box, self.scale);
++        let screen_bbox = screen_transform.transform_rect_bbox(overflow.union(outset_ink));
+ 
+         // Cull elements that fall entirely outside the current clip rectangle. In addition to
+         // the viewport, `clip_rect` is narrowed by the scrollports on the element's
+@@ -735,7 +738,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         let clip_area = content_box_size.width * content_box_size.height;
+         let overflow_area =
+             node.scrollable_overflow().width() * node.scrollable_overflow().height();
+-        if should_clip && clip_area < 0.01 && overflow_area < 0.01 {
++        if should_clip && clip_area < 0.01 && overflow_area < 0.01 && outset_ink == border_box {
+             return;
+         }
+ 
+@@ -850,14 +853,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+                 let backdrop_filter =
+                     convert_filters(&effects.backdrop_filter.0, border_box).map(Arc::new);
+ 
+-                // A backdrop filter's layer is the border box (it filters the backdrop
+-                // there), which would cut the outline and the shadow: they stay outside it,
+-                // without the element's opacity and filter.
+                 let has_backdrop_filter = backdrop_filter.is_some();
+-                if has_backdrop_filter {
+-                    self.clips.set(scene, &self.layer_manager, clip.id);
+-                    draw_outset(scene, &cx);
+-                }
+ 
+                 // Adjust effect layer clip by filter expansion area
+                 //
+@@ -880,6 +876,38 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+                     rect
+                 };
+ 
++                // A backdrop filter's layer is the border box (it filters the backdrop
++                // there), which would cut the outline and the shadow: they are drawn before
++                // it, in a layer of their own with the element's opacity and filter.
++                if has_backdrop_filter {
++                    let own_layer = has_opacity || filter.is_some();
++                    let visible = self
++                        .clips
++                        .innermost_rect()
++                        .unwrap_or(Rect::new(0.0, 0.0, self.width as f64, self.height as f64))
++                        + Vec2::new(self.initial_x, self.initial_y);
++                    let bounds = cx
++                        .transform
++                        .transform_rect_bbox(expand(cx.outset_ink_rect()))
++                        .intersect(visible);
++                    self.with_effect_layer(
++                        scene,
++                        node,
++                        clip,
++                        own_layer,
++                        BlendMode::default(),
++                        opacity,
++                        Affine::IDENTITY,
++                        &bounds,
++                        filter.clone(),
++                        None,
++                        |scene| {
++                            self.clips.set(scene, &self.layer_manager, clip.id);
++                            draw_outset(scene, &cx);
++                        },
++                    );
++                }
++
+                 // Opacity/Filter layer if box has opacity or a filter. Opacity and filters
+                 // apply to all the box paints, not clipped to its border box (CSS Color 4,
+                 // Filter Effects 1): the layer covers the box's border box, its overflow and
+diff --git a/packages/blitz-paint/src/render/box_shadow.rs b/packages/blitz-paint/src/render/box_shadow.rs
+index 8601c9dc..3dfaf30b 100644
+--- a/packages/blitz-paint/src/render/box_shadow.rs
++++ b/packages/blitz-paint/src/render/box_shadow.rs
+@@ -5,8 +5,26 @@ use anyrender::{BoxShadowKind, NonUniformRoundedRect, PaintScene};
+ use blitz_dom::CopyStyleGetters;
+ use kurbo::{Rect, Vec2};
+ use style::properties::generated::longhands::background_clip::single_value::computed_value::T as StyloBackgroundClip;
++use style::properties::ComputedValues;
+ use style::values::computed::BoxShadow;
+ 
++/// The area the outline and the outer box shadows of an element with these styles paint
++/// in, with its border box `border_box` (scaled, in the element's coordinates).
++pub(crate) fn outset_ink_rect(style: &ComputedValues, border_box: Rect, scale: f64) -> Rect {
++    let outline = style.get_outline().outline_width.0.to_f64_px() * scale;
++    let mut rect = border_box.inflate(outline, outline);
++    for shadow in style.get_effects().box_shadow.0.iter().filter(|s| !s.inset) {
++        let offset = Vec2::new(
++            shadow.base.horizontal.px() as f64,
++            shadow.base.vertical.px() as f64,
++        ) * scale;
++        // A Gaussian blur of standard deviation `blur / 2` is drawn to 3 deviations
++        let reach = (shadow.spread.px() as f64 + shadow.base.blur.px() as f64 * 1.5) * scale;
++        rect = rect.union(border_box.inflate(reach, reach) + offset);
++    }
++    rect
++}
++
+ impl ElementCx<'_, '_> {
+     pub(super) fn draw_outset_box_shadow(&self, scene: &mut impl PaintScene) {
+         let box_shadow = &self.style.get_effects().box_shadow.0;
+@@ -52,20 +70,7 @@ impl ElementCx<'_, '_> {
+     /// element's coordinates (scaled): what a layer around all the element paints (opacity,
+     /// filters) must cover besides its contents.
+     pub(super) fn outset_ink_rect(&self) -> Rect {
+-        let border_box = self.frame.border_box;
+-        let outline = self.frame.outline_width;
+-        let mut rect = border_box.inflate(outline, outline);
+-        for shadow in self.style.get_effects().box_shadow.0.iter().filter(|s| !s.inset) {
+-            let offset = Vec2::new(
+-                shadow.base.horizontal.px() as f64,
+-                shadow.base.vertical.px() as f64,
+-            ) * self.scale;
+-            // A Gaussian blur of standard deviation `blur / 2` is drawn to 3 deviations
+-            let reach =
+-                (shadow.spread.px() as f64 + shadow.base.blur.px() as f64 * 1.5) * self.scale;
+-            rect = rect.union(border_box.inflate(reach, reach) + offset);
+-        }
+-        rect
++        outset_ink_rect(&self.style, self.frame.border_box, self.scale)
+     }
+ 
+     pub(super) fn draw_inset_box_shadow(&self, scene: &mut impl PaintScene) {
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 5d55eed6..d0f5994b 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -126,3 +126,4 @@ mod reduced_motion;
+ mod starting_style;
+ mod animation_events;
+ mod inline_rects_dropped_nodes;
++mod outset_ink;
+diff --git a/tests/blitz-tests/tests/outset_ink.rs b/tests/blitz-tests/tests/outset_ink.rs
+new file mode 100644
+index 00000000..04316fac
+--- /dev/null
++++ b/tests/blitz-tests/tests/outset_ink.rs
+@@ -0,0 +1,94 @@
++//! The outline and the outer box shadow paint outside the border box. A box
++//! whose outline or shadow alone is in view is painted (before, it was culled
++//! by its border box and overflow). A box with `backdrop-filter` paints them
++//! with its opacity (CSS Color 4: the element is blended as a whole); before,
++//! they were drawn outside the opacity layer. (Its `filter` goes to them too;
++//! the CPU renderer applies no filters, so no test here checks that.)
++
++use anyrender::render_to_buffer;
++use anyrender_vello_cpu::VelloCpuImageRenderer;
++use blitz_paint::paint_scene;
++use blitz_test_harness::{Harness, HarnessOptions};
++
++const WHITE: [u8; 3] = [255, 255, 255];
++const BLACK: [u8; 3] = [0, 0, 0];
++
++/// The pixel at (x, y) of a page with one absolutely positioned box styled by
++/// `style`, painted at 200x200 on white.
++fn pixel(style: &str, x: usize, y: usize) -> [u8; 3] {
++    let html = format!(
++        r#"<html style="background:#ffffff"><body style="margin:0">
++    <div style="position:absolute; {style}"></div>
++</body></html>"#
++    );
++    let mut harness = Harness::from_html_with(
++        &html,
++        HarnessOptions {
++            width: 200,
++            height: 200,
++            ..Default::default()
++        },
++    );
++    let mut doc = harness.base_mut();
++    let buffer = render_to_buffer::<VelloCpuImageRenderer, _>(
++        |scene| paint_scene(scene, &mut doc, 1.0, 200, 200, 0, 0),
++        200,
++        200,
++    );
++    let idx = (y * 200 + x) * 4;
++    [buffer[idx], buffer[idx + 1], buffer[idx + 2]]
++}
++
++/// About half black on white: what `opacity: 0.5` gives a black pixel.
++fn is_half(px: [u8; 3]) -> bool {
++    px.iter().all(|&c| (100..=160).contains(&c))
++}
++
++/// A 40 px box left of the viewport (x from -60 to -20): only its outset can be in view.
++const OFF_LEFT: &str = "left:-60px; top:50px; width:40px; height:40px; background:#ffffff;";
++
++#[test]
++fn shadow_alone_in_view_is_painted() {
++    let style = format!("{OFF_LEFT} box-shadow: 0 0 0 30px #000000;");
++    assert_eq!(pixel(&style, 5, 70), BLACK);
++}
++
++#[test]
++fn outline_alone_in_view_is_painted() {
++    let style = format!("{OFF_LEFT} outline: 30px solid #000000;");
++    assert_eq!(pixel(&style, 5, 70), BLACK);
++}
++
++#[test]
++fn shadow_of_an_empty_clipping_box_is_painted() {
++    let style = "left:50px; top:50px; width:0; height:0; overflow:hidden; box-shadow: 0 0 0 10px #000000;";
++    assert_eq!(pixel(style, 55, 55), BLACK);
++}
++
++#[test]
++fn box_out_of_view_with_its_outset_is_culled() {
++    // Guard: the shadow ends at x = -10, so nothing is in view.
++    let style = format!("{OFF_LEFT} box-shadow: 0 0 0 10px #000000;");
++    assert_eq!(pixel(&style, 5, 70), WHITE);
++}
++
++const BACKDROP: &str = "left:50px; top:50px; width:40px; height:40px; backdrop-filter: invert(1); box-shadow: 0 0 0 10px #000000;";
++
++#[test]
++fn backdrop_filter_box_shadow_takes_its_opacity() {
++    let px = pixel(&format!("{BACKDROP} opacity: 0.5;"), 45, 70);
++    assert!(is_half(px), "{px:?}");
++    let style = format!("left:50px; top:50px; width:40px; height:40px; backdrop-filter: invert(1); outline: 10px solid #000000; opacity: 0.5;");
++    let px = pixel(&style, 45, 70);
++    assert!(is_half(px), "{px:?}");
++}
++
++#[test]
++fn backdrop_filter_box_shadow_without_effects() {
++    // Guards: the shadow is painted at full strength without opacity, outside its spread
++    // nothing is.
++    assert_eq!(pixel(BACKDROP, 45, 70), BLACK);
++    assert_eq!(pixel(BACKDROP, 30, 70), WHITE);
++    assert_eq!(pixel(BACKDROP, 15, 70), WHITE);
++}
++
