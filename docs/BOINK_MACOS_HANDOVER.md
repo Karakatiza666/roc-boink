@@ -12,7 +12,7 @@ Evidence labels: [source: file:lines] read in the named code or doc; [measured] 
 
 | Item | Fact |
 |---|---|
-| Model | The Boink UI model in Roc: a view is a pure function of one model; a handler is a continuation (`Model -> Model`); no `Msg`, no `update` [source: README.md:7] |
+| Model | The Shpadoinkle UI model in Roc: a view is a pure function of one model; a handler is a continuation (`Model -> Model`); no `Msg`, no `update` [source: README.md:7] |
 | Layers | 1: platform (block runtime, host); 2: core (`packages/core`: `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Template`); 3: frontend vocabulary (`packages/html` for the web) [source: README.md:11-17] |
 | Engine | One shared engine in Zig (`hostlib/engine`): op list, blocks, keyed reconcile (LIS), gates, subscriptions, tasks, leaving blocks. A host is a comptime parameter `H`; the output is `.html` or `.tree` [source: hostlib/engine/engine.zig:14-30; hostlib/engine/compile.zig:1-30] |
 | Templates | `.boink` files (Svelte-like, with Roc expressions), compiled by `boink` (Zig, `zig/boink/`) into Roc modules. `boink build app.roc` compiles the templates, runs `roc build` and maps errors back to `.boink` lines (`docs/TEMPLATES_DESIGN.md` 5.9, 6) |

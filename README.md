@@ -35,7 +35,7 @@ The platform and `html` depend on `core`. An app depends on all three, with the 
 | `tests/e2e/` | Browser tests of the examples (`run.roc`, `Browser.roc`, `*_test.roc`) |
 | `hostlib/` | Host code shared by the block host and the Joy host, and the shared engine (`hostlib/engine/`). See [hostlib/README.md](hostlib/README.md) |
 | `reference/joy/` | Fork of the [Joy](https://github.com/niclas-ahden/joy) platform with its host ported to Zig, with its examples and tests (see `reference/joy/UPSTREAM.md`). A reference for sizes and behavior |
-| `reference/cont/` | `Cont`: Boink continuations as the `Msg` of a Joy app |
+| `reference/cont/` | `Cont`: Shpadoinkle continuations as the `Msg` of a Joy app |
 | `reference/calculator/` | A Joy app with `Cont`, and its Node harness. `examples/calculator_tpl/` is the same app on the block platform |
 | `experiments/` | Design prototypes |
 | `scripts/` | `fetch-tools.sh` (toolchain), `roc-build-app.sh`, `e2e.sh`, `e2e-web.sh`, `bench.sh`, `prerender.mjs` (used by the build), `release.sh` (release bundles) |

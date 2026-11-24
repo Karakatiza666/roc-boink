@@ -5,7 +5,7 @@
 > It is kept as a working reference and fallback until the new platform reaches parity.
 > What was left to do: [docs/gpu/DVUI-FROZEN.md](../gpu/DVUI-FROZEN.md).
 
-Native Linux apps in Roc with the Boink model. The GPU draws the UI with [DVUI](https://github.com/david-vanderson/dvui) on SDL3, laid out with CSS (flexbox and grid, by the host's port of [Taffy](https://github.com/DioxusLabs/taffy); CONCEPTS.md, "Layout") and styled with typed props, CSS or Tailwind. The app is the same shape as a web Boink app:
+Native Linux apps in Roc with the Shpadoinkle model. The GPU draws the UI with [DVUI](https://github.com/david-vanderson/dvui) on SDL3, laid out with CSS (flexbox and grid, by the host's port of [Taffy](https://github.com/DioxusLabs/taffy); CONCEPTS.md, "Layout") and styled with typed props, CSS or Tailwind. The app is the same shape as a web Boink app:
 
 - `view : View(Model)` is a value. You build it once. Holes such as `text_of(|m| ...)` read the model.
 - A handler is a function from the old model to the new one: `on_click(|m| { ..m, count: m.count + 1 })`.

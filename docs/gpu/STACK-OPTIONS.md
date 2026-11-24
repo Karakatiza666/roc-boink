@@ -10,7 +10,7 @@ The user then narrowed it:
 - Rust against Zig is not the question. For each piece we wrote, which existing package, in either
   ecosystem, could replace it?
 - The rendering experience matters most: CSS and Tailwind styling, layout, GPU rendering, all fitting
-  the Boink architecture and our event loop. IO, TLS and fibers are brief here.
+  the Shpadoinkle architecture and our event loop. IO, TLS and fibers are brief here.
 
 Evidence labels: **[measured]** run or counted here; **[source]** a cited page (list at the end);
 **[inferred]** reasoning, not checked.
