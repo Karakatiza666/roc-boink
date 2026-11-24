@@ -31,7 +31,7 @@ format-patch --zero-commit`; the author line is a placeholder), which keeps reba
   its `WGPUContext`, behind `Rc<RefCell<..>>` (shared or its own); renderers made with
   `new`/`with_options` behave as before. Checked: the host's suites, the windows check on Wayland
   and X11, `cargo check` of the host for macOS and Windows.
-- **Without it:** the host does not build. Without the sharing itself (`SHP_SHARED_GPU=0` gives
+- **Without it:** the host does not build. Without the sharing itself (`BOINK_SHARED_GPU=0` gives
   the old behaviour), each extra window's renderer takes 30–80 ms instead of 7–11 ms (Wayland) or
   2–4 ms (X11); three windows reach their last first frame in 371–418 ms instead of 273–331 ms on
   Wayland.
@@ -45,7 +45,7 @@ format-patch --zero-commit`; the author line is a placeholder), which keeps reba
   windows` (needs a display; CI step `desktop-windows`): the windows example opens three OS
   windows, and the host's line at the end, `gpu: N devices, M vello renderers for K windows`
   (counted by patch 0002), must say 1 device and 1 vello renderer for 3 windows; run again
-  with `SHP_SHARED_GPU=0` it must say 3 and 3, so the check sees the difference (measured
+  with `BOINK_SHARED_GPU=0` it must say 3 and 3, so the check sees the difference (measured
   2026-11-22 on Wayland: 1 and 1, and 3 and 3). **Measured again** (2026-11-23, desktop work queue Q3c, with
   `scripts/desktop.sh` touching the unpacked files): `series` without 0002, then empty, made
   the crate again (`anyrender_vello 0.16.0 with 1 patches`, `with 0 patches`) and cargo
@@ -53,7 +53,7 @@ format-patch --zero-commit`; the author line is a placeholder), which keeps reba
   `window_gpu_counts` not found; without both: also `VelloSharedContext` and
   `with_shared_context`), so the M7 claims stand. The a11y check's windows app runs on the shared
   device too. **No automated check of the timing**: run the windows example with
-  `SHP_LOG_TIMING=1`, once with `SHP_SHARED_GPU=0`, and compare the renderer times (the M7 table
+  `BOINK_LOG_TIMING=1`, once with `BOINK_SHARED_GPU=0`, and compare the renderer times (the M7 table
   in `docs/gpu/blitz-design.md` 12).
 - **Rebase risk:** high. It rewrites much of `window_renderer.rs`: the struct, resume, suspend and
   render. Any anyrender_vello release that changes how a window renderer makes its device or
@@ -71,9 +71,9 @@ format-patch --zero-commit`; the author line is a placeholder), which keeps reba
 - **What / why:** `anyrender_vello::window_gpu_counts()`: how many wgpu devices and vello
   `Renderer`s the window renderers of the process have made so far, shared or not (two
   process-wide counters, incremented where `resume` makes a `DeviceHandle` and a vello
-  renderer). The host prints them when `--shp-exit-after` ends the app, and
+  renderer). The host prints them when `--boink-exit-after` ends the app, and
   `scripts/desktop.sh windows` checks that three windows of one `VelloSharedContext` made one
-  of each (0001), and three with `SHP_SHARED_GPU=0`. A `VelloSharedContext`'s own
+  of each (0001), and three with `BOINK_SHARED_GPU=0`. A `VelloSharedContext`'s own
   `device_count` (0001) cannot see the unshared path.
 - **Without it:** the host does not build (`window.rs` calls `window_gpu_counts`). Drop it
   together with 0001, or keep the count in the host some other way.

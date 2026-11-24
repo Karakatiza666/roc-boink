@@ -246,7 +246,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 10. **Test the host**: `scripts/desktop.sh test`. It builds the host (fails to compile if 0001,
     0002 or 0015 is missing or changed shape), runs the host's unit tests (including
     `perf::tests::resolve_visits_follow_the_change` and `perf::tests::incremental_matches_fresh`;
-    after a conflict in 0016–0018 also run it once with `SHP_PERF_SEEDS=20`), and runs every
+    after a conflict in 0016–0018 also run it once with `BOINK_PERF_SEEDS=20`), and runs every
     harness script.
 11. **With a display**: `scripts/desktop.sh windows` and `scripts/desktop.sh a11y` (0010–0014 and
     the anyrender patches).
@@ -1425,7 +1425,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `markers_built` (list item markers built by construction) and `phase_us` (the time of each
   resolve phase: style, damage, construction, layout, transforms, paint tree, damage
   clearing). The host's tests bound the counts; `perf::tests::frame_bench` and the harness's
-  `SHP_UI_TIMES=1` lines print them.
+  `BOINK_UI_TIMES=1` lines print them.
 - **Without it:** the host's tests and benchmarks do not build (they read the fields).
 - **Touches:** `blitz-dom/src/document.rs` (`ResolveStats`), `resolve.rs` (phase clock),
   `stylo/traversal.rs` (counts), `layout/list.rs` (`markers_built`).
