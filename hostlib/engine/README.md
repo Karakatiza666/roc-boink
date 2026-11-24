@@ -53,7 +53,7 @@ Svelte 3 and 4 also use dirty bits, but they set them when an assignment runs (`
           dirty scopes and holes   rule 4.6, then h.deps & DEPS (engine.zig:636)
               |
               v
-          one top-down pass        refreshAll (engine.zig:1462)
+          one top-down pass        refreshAll (engine.zig:1473)
           call hole -> compare with cell -> keep or write
           each: keys hole -> keyed reconcile, one LIS (engine.zig:976)
               |
@@ -148,7 +148,7 @@ The next target is macOS (AppKit), TEMPLATE_TARGETS 3.5. Its estimates (TEMPLATE
 | Feature | Where |
 |---|---|
 | Templates compiled one time | `compile.zig` |
-| Place tracking and the one-pass refresh | `engine.zig:1462` |
+| Place tracking and the one-pass refresh | `engine.zig:1473` |
 | Keyed reconcile with one LIS | `keyed.zig`, `lis.zig` |
 | Gates and handler modes (`up`, `quiet`, `shape`) | `engine.zig` header, lines 9 to 12 |
 | Subscriptions and task nodes bound to their block | `engine.zig:690` (`H.sub`), `503` (`H.unsub`) |

@@ -192,7 +192,7 @@ Signals track reads at run time. Place tracking tracks writes by place, mostly a
 | Write origin | The handler's block and the lens types bound the write. The origin, its descendants and its ancestors refresh; other items of the same `each` do not | BOINK_SIGNALS 4.6 |
 | Narrowing | The `keeps_items` hint, gates (`each_eq`, `focus_eq`: `==` with the model before the write), labels with static read and write sets from boink | BOINK_SIGNALS 4.6; BOINK_WRITES 3.1, 3.3 |
 | Refresh | One top-down pass: call the dirty holes, compare with the cell, write only the changed cells. Keyed lists by LIS | `hostlib/engine/engine.zig:1` to `12` |
-| No glitches | One top-down pass, so no diamond problem and no scheduler (inferred from the design) | `hostlib/engine/engine.zig:1462` |
+| No glitches | One top-down pass, so no diamond problem and no scheduler (inferred from the design) | `hostlib/engine/engine.zig:1473` |
 
 | Model | Examples | Who knows the dependencies | When | Unit of update |
 |---|---|---|---|---|
