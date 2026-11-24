@@ -6,8 +6,8 @@ Item : { id : U64, n : I64 }
 Model : { a : Bool, b : Bool, c : Bool, e : Bool, items : List(Item) }
 </script>
 
-<!-- Bugs reported from an app port (shpc 0.11.0). An {#if} chain inside a branch of
-     another: its Switch lambda must not redeclare the outer `shp_key`. A Ctx handler
+<!-- Bugs reported from an app port (boink 0.11.0). An {#if} chain inside a branch of
+     another: its Switch lambda must not redeclare the outer `boink_key`. A Ctx handler
      only in an {#each} item: the acts table uses `d` and not `env` (no unused variable). -->
 <main>
 	{#if a}<p>a</p>{:else if b}<div>{#if c}<i>c</i>{:else if e}<b>e</b>{/if}</div>{:else}<p>e</p>{/if}

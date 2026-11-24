@@ -1,20 +1,20 @@
-//! The names a template binds that are in scope at a point (docs/SHPC_DESIGN.md 4.4):
+//! The names a template binds that are in scope at a point (docs/TEMPLATES_DESIGN.md 4.4):
 //! `{#each}` items and indexes, `selected` in the body of an `{#each ... select=}`,
 //! `{@const}` names later in their block, `{#key e as k}` names, and snippet
 //! parameters (a snippet body sees only those, 4.6). Model fields, props, `model`,
 //! `event` and `ctx` are not template names: the caller adds them.
 //!
 //! One implementation of these rules for the language server (`lsp_analyze.zig`) and
-//! shpc: with `Options.explain`, the generator checks that this gives, at every hole
+//! boink: with `Options.explain`, the generator checks that this gives, at every hole
 //! and handler, the template names its own scope has (`Gen.checkScope`).
 //!
 //! `componentsUsed`: the components a template uses (an element whose tag starts with
-//! a capital letter is the sibling `Tag.shp`), so a server can re-check a component's
+//! a capital letter is the sibling `Tag.boink`), so a server can re-check a component's
 //! users after an edit of it. The generator checks it against the components it lowered.
 //!
 //! `checkUses`: each component use checked against the `Props` of its component
-//! (`componentProps` of the sibling `Tag.shp`): a prop the use does not give is an error,
-//! an attribute that is not a prop a warning. `shpc` runs it for every template it
+//! (`componentProps` of the sibling `Tag.boink`): a prop the use does not give is an error,
+//! an attribute that is not a prop a warning. `boink` runs it for every template it
 //! compiles from a file (main.zig); the language server as you type.
 
 const std = @import("std");
@@ -144,7 +144,7 @@ const Walk = struct {
 };
 
 /// A component element of a template: its tag (the module, `Counter` for
-/// `Counter.shp` beside the template), where the tag is, and the element.
+/// `Counter.boink` beside the template), where the tag is, and the element.
 pub const Use = struct { name: []const u8, at: u32, el: *const parse.Element };
 
 /// Every component element of `nodes`, in source order, also in blocks and snippets.
@@ -154,7 +154,7 @@ pub fn componentsUsed(a: Allocator, src: []const u8, nodes: []const parse.Node) 
     return out.items;
 }
 
-/// A component a template may use: its name (`Counter` for `Counter.shp`) and its
+/// A component a template may use: its name (`Counter` for `Counter.boink`) and its
 /// `Props` (`componentProps` of its text).
 pub const Component = struct { name: []const u8, props: []const parse.Field };
 
@@ -172,7 +172,7 @@ pub const UseDiag = struct {
     prop: []const u8,
     /// "COMPONENT PROP".
     title: []const u8 = "COMPONENT PROP",
-    /// One sentence, as shpc prints it.
+    /// One sentence, as boink prints it.
     message: []const u8,
 };
 
@@ -202,7 +202,7 @@ pub fn checkUses(a: Allocator, src: []const u8, nodes: []const parse.Node, comps
                 .start = at.name.start,
                 .end = at.name.end,
                 .prop = name,
-                .message = try std.fmt.allocPrint(a, "`{s}` is not a prop of `{s}` ({s}.shp): {s}.", .{ name, c.name, c.name, declared }),
+                .message = try std.fmt.allocPrint(a, "`{s}` is not a prop of `{s}` ({s}.boink): {s}.", .{ name, c.name, c.name, declared }),
             });
         }
         for (c.props) |p| {
@@ -214,14 +214,14 @@ pub fn checkUses(a: Allocator, src: []const u8, nodes: []const parse.Node, comps
                 .start = el.tag.start,
                 .end = el.tag.end,
                 .prop = p.name,
-                .message = try std.fmt.allocPrint(a, "`{s}` takes the prop `{s} : {s}` ({s}.shp), and this use does not give it.", .{ c.name, p.name, p.ty, c.name }),
+                .message = try std.fmt.allocPrint(a, "`{s}` takes the prop `{s} : {s}` ({s}.boink), and this use does not give it.", .{ c.name, p.name, p.ty, c.name }),
             });
         }
     }
     return out.items;
 }
 
-/// The `Props` of a component template (the text of `Tag.shp`): its fields, none when it
+/// The `Props` of a component template (the text of `Tag.boink`): its fields, none when it
 /// declares no `Props`; null when the text is not a component (no `component` script), or
 /// does not parse, or `Props` is not a record.
 pub fn componentProps(a: Allocator, src: []const u8) Allocator.Error!?[]const parse.Field {
@@ -293,7 +293,7 @@ test "scopeAt: an item and index in the body and the key, a const after itself, 
         \\<ul>{#each xs as x, i (x.id)}{@const two = i * 2}<li>{two}</li>{/each}{#key k as kk}<b>{kk}</b>{/key}</ul>
         \\{#snippet row(r)}<p>{r}</p>{/snippet}
     ;
-    var d: diagm.Diag = .{ .gpa = a, .file = "T.shp", .src = src };
+    var d: diagm.Diag = .{ .gpa = a, .file = "T.boink", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
     const file = try ps.parseFile();
     const at = struct {
@@ -328,7 +328,7 @@ test "componentsUsed: component tags in elements, blocks and snippets, in order"
         \\<main><Counter state={on} />{#if on}<Panel />{/if}{#each xs as x (x)}<Row />{/each}<b>{@render s()}</b></main>
         \\{#snippet s()}<Counter />{/snippet}
     ;
-    var d: diagm.Diag = .{ .gpa = a, .file = "T.shp", .src = src };
+    var d: diagm.Diag = .{ .gpa = a, .file = "T.boink", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
     const file = try ps.parseFile();
     const uses = try componentsUsed(a, src, file.nodes);
@@ -365,7 +365,7 @@ test "checkUses: a missing prop is an error at the tag, an unknown one a warning
         \\</script>
         \\<main><Counter state={n} label="a" step={1} />{#each xs as x (x)}<Counter state={x} label="b" colour="red" />{/each}<Other zap={1} /></main>
     ;
-    var d: diagm.Diag = .{ .gpa = a, .file = "T.shp", .src = src };
+    var d: diagm.Diag = .{ .gpa = a, .file = "T.boink", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
     const file = try ps.parseFile();
     const uses = try componentsUsed(a, src, file.nodes);
@@ -377,9 +377,9 @@ test "checkUses: a missing prop is an error at the tag, an unknown one a warning
     try std.testing.expect(ds[0].severity == .warning);
     try std.testing.expectEqualStrings("colour", ds[0].prop);
     try std.testing.expectEqualStrings("colour", src[ds[0].start..ds[0].end]);
-    try std.testing.expectEqualStrings("`colour` is not a prop of `Counter` (Counter.shp): the props of `Counter` are `label`, `step`.", ds[0].message);
+    try std.testing.expectEqualStrings("`colour` is not a prop of `Counter` (Counter.boink): the props of `Counter` are `label`, `step`.", ds[0].message);
     try std.testing.expect(ds[1].severity == .err);
     try std.testing.expectEqualStrings("step", ds[1].prop);
     try std.testing.expectEqual(uses[1].at, ds[1].start);
-    try std.testing.expectEqualStrings("`Counter` takes the prop `step : I64` (Counter.shp), and this use does not give it.", ds[1].message);
+    try std.testing.expectEqualStrings("`Counter` takes the prop `step : I64` (Counter.boink), and this use does not give it.", ds[1].message);
 }

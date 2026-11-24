@@ -1,6 +1,6 @@
 args "10000"
 # Desktop work queue Q5c (docs/gpu/blitz-design.md 12, "Q5c"): tests/desktop/perf/q5c.roc,
-# a text field named by a `<label for>` below 10,000 rows. Run with SHP_UI_TIMES=1 by
+# a text field named by a `<label for>` below 10,000 rows. Run with BOINK_UI_TIMES=1 by
 # tests/desktop/perf/q5c.sh: a `[time]` line per step (the a11y part is the update sent).
 expect count "#list > .row" 10000
 type #q "a"

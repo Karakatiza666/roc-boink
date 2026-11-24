@@ -643,6 +643,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "boink-desktop-host"
+version = "0.0.0"
+dependencies = [
+ "accesskit",
+ "accesskit_consumer",
+ "accesskit_xplat",
+ "anyrender",
+ "anyrender_vello",
+ "anyrender_vello_cpu",
+ "arboard",
+ "blitz-dom",
+ "blitz-html",
+ "blitz-paint",
+ "blitz-traits",
+ "boink-sched",
+ "fontique",
+ "keyboard-types",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "png",
+ "rfd",
+ "rustls",
+ "rustls-native-certs",
+ "sha1 0.10.7",
+ "sha2",
+ "smol_str",
+ "tungstenite",
+ "ureq",
+ "webpki-root-certs",
+ "windows-sys 0.61.2",
+ "winit",
+ "zbus",
+]
+
+[[package]]
+name = "boink-sched"
+version = "0.0.0"
+dependencies = [
+ "corosensei",
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "borsh"
 version = "1.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3575,52 +3621,6 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-
-[[package]]
-name = "shp-desktop-host"
-version = "0.0.0"
-dependencies = [
- "accesskit",
- "accesskit_consumer",
- "accesskit_xplat",
- "anyrender",
- "anyrender_vello",
- "anyrender_vello_cpu",
- "arboard",
- "blitz-dom",
- "blitz-html",
- "blitz-paint",
- "blitz-traits",
- "fontique",
- "keyboard-types",
- "libc",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "png",
- "rfd",
- "rustls",
- "rustls-native-certs",
- "sha1 0.10.7",
- "sha2",
- "shp-sched",
- "smol_str",
- "tungstenite",
- "ureq",
- "webpki-root-certs",
- "windows-sys 0.61.2",
- "winit",
- "zbus",
-]
-
-[[package]]
-name = "shp-sched"
-version = "0.0.0"
-dependencies = [
- "corosensei",
- "libc",
- "windows-sys 0.61.2",
-]
 
 [[package]]
 name = "signal-hook-registry"

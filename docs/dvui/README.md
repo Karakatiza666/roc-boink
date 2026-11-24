@@ -1,11 +1,11 @@
-# Shpadoinkle on the desktop (DVUI, frozen)
+# Boink on the desktop (DVUI, frozen)
 
 > **Frozen.** As of 2026-11-21 the DVUI desktop platform gets bug fixes only, no new features.
 > It is superseded by the Blitz-based `desktop` platform, which is in development.
 > It is kept as a working reference and fallback until the new platform reaches parity.
 > What was left to do: [docs/gpu/DVUI-FROZEN.md](../gpu/DVUI-FROZEN.md).
 
-Native Linux apps in Roc with the Shpadoinkle model. The GPU draws the UI with [DVUI](https://github.com/david-vanderson/dvui) on SDL3, laid out with CSS (flexbox and grid, by the host's port of [Taffy](https://github.com/DioxusLabs/taffy); CONCEPTS.md, "Layout") and styled with typed props, CSS or Tailwind. The app is the same shape as a web Shpadoinkle app:
+Native Linux apps in Roc with the Boink model. The GPU draws the UI with [DVUI](https://github.com/david-vanderson/dvui) on SDL3, laid out with CSS (flexbox and grid, by the host's port of [Taffy](https://github.com/DioxusLabs/taffy); CONCEPTS.md, "Layout") and styled with typed props, CSS or Tailwind. The app is the same shape as a web Boink app:
 
 - `view : View(Model)` is a value. You build it once. Holes such as `text_of(|m| ...)` read the model.
 - A handler is a function from the old model to the new one: `on_click(|m| { ..m, count: m.count + 1 })`.
@@ -52,7 +52,7 @@ view =
 | [COOKBOOK.md](COOKBOOK.md) | Recipes: parallel fetch, debounced search, bounded concurrency, form checks, sockets, CLI tools, layout, styling, components, shared state, files and programs, timers, errors users see, tests |
 | [CONCEPTS.md](CONCEPTS.md) | The reference: owners, keys, cancellation, the rules R1 to R18, the render law, gates and hints, lens laws, layout (CSS flexbox and grid; the typed props as CSS) |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Compile errors, check failures, crashes, compiler bugs, window problems |
-| [TESTING.md](TESTING.md) | `--shp-test`: test scripts, the simulation host, seeds, the JSON report |
+| [TESTING.md](TESTING.md) | `--boink-test`: test scripts, the simulation host, seeds, the JSON report |
 
 ## Setup
 
@@ -82,8 +82,8 @@ After that, run the binary directly:
 
 ```sh
 zig-out/dvui/search http://localhost:8080        # a window
-zig-out/dvui/search --shp-run -- http://...      # headless, no window (tool mode)
-zig-out/dvui/search --shp-help                   # all --shp-* flags
+zig-out/dvui/search --boink-run -- http://...      # headless, no window (tool mode)
+zig-out/dvui/search --boink-help                   # all --boink-* flags
 ```
 
 Your own app can live anywhere. Its header must point at `platforms/dvui/main.roc`, `packages/core/main.roc` and `packages/dvui/main.roc` with paths relative to the app file. To build apps without this checkout, use the SDK archive ([Release](#release)).
@@ -95,9 +95,9 @@ Your own app can live anywhere. Its header must point at `platforms/dvui/main.ro
 
 No libdecor or GTK is needed. Overrides:
 
-- `SHP_DECOR=app|server|none` forces who draws the decorations.
-- `SHP_DECOR=libdecor` uses the system's libdecor plugins, as do `LIBDECOR_PLUGIN_DIR`, `SHP_LIBDECOR_DIR`, or a `libdecor/` plugin directory next to the binary.
-- `SHP_VIDEO=x11` or `SHP_VIDEO=wayland` forces the video driver. A `SDL_VIDEO_DRIVER` you set yourself is kept.
+- `BOINK_DECOR=app|server|none` forces who draws the decorations.
+- `BOINK_DECOR=libdecor` uses the system's libdecor plugins, as do `LIBDECOR_PLUGIN_DIR`, `BOINK_LIBDECOR_DIR`, or a `libdecor/` plugin directory next to the binary.
+- `BOINK_VIDEO=x11` or `BOINK_VIDEO=wayland` forces the video driver. A `SDL_VIDEO_DRIVER` you set yourself is kept.
 
 The examples in `examples/dvui/`:
 
@@ -106,7 +106,7 @@ The examples in `examples/dvui/`:
 | `counter.roc` | The smallest app |
 | `todos.roc` | `each`, a theme switch, `Style`, write hints |
 | `tests/dvui/apps/todos_css.roc` | the same todos styled with a stylesheet, classes and inline CSS (`Dvui.stylesheet`, `class`, `style("...")`) |
-| `examples/dvui/tailwind/todos.roc` | the todos styled with Tailwind v4 classes: `app.css` (Tailwind and the `shpadoinkle.css` theme preset) generates `tw.css`, compiled in; `--live-css=FILE` reloads it while `tailwindcss --watch` runs (COOKBOOK.md, "Styling with Tailwind") |
+| `examples/dvui/tailwind/todos.roc` | the todos styled with Tailwind v4 classes: `app.css` (Tailwind and the `boink.css` theme preset) generates `tw.css`, compiled in; `--live-css=FILE` reloads it while `tailwindcss --watch` runs (COOKBOOK.md, "Styling with Tailwind") |
 | `signup.roc` | Form widgets, `styled`, `on_click_run` |
 | `search.roc` | Search as you type: `load` keyed by the query, `on_input_latest`, a test script |
 | `dashboard.roc` | Five requests at once with partial results, `Task.all!`, `Task.timeout!` |
@@ -129,11 +129,11 @@ The examples in `examples/dvui/`:
 
 | Layer | Path | Release name | Header alias | You use |
 |---|---|---|---|---|
-| core | `packages/core/` | `shpadoinkle` | `core` | `View`, `Lens`, `Lift`, `Io` (tasks), `Remote`, `Ctx` (handlers that start tasks), `TestHost` (pure tests) |
-| frontend | `packages/dvui/` | `shpadoinkle-dvui` | `dvui` | `Dvui` (windows, layout, widgets, events, `each`/`focus`/`show`/`switch`, task nodes), `Prop`, `Style`, `Color`, `Theme`, `Asset` (an image or font compiled into the app) |
-| platform | `platforms/dvui/` | `shpadoinkle-dvui-platform` | `pf` | `Task` (`spawn!`, `scope!`, `all!`, `race!`, `timeout!`), `WebSocket`, `Args`, `File`, `Process`, `Timer`, `Clipboard`, `Desktop`; the Zig host with DVUI, fibers, HTTP(S), stdio |
+| core | `packages/core/` | `boink` | `core` | `View`, `Lens`, `Lift`, `Io` (tasks), `Remote`, `Ctx` (handlers that start tasks), `TestHost` (pure tests) |
+| frontend | `packages/dvui/` | `boink-dvui` | `dvui` | `Dvui` (windows, layout, widgets, events, `each`/`focus`/`show`/`switch`, task nodes), `Prop`, `Style`, `Color`, `Theme`, `Asset` (an image or font compiled into the app) |
+| platform | `platforms/dvui/` | `boink-dvui-platform` | `pf` | `Task` (`spawn!`, `scope!`, `all!`, `race!`, `timeout!`), `WebSocket`, `Args`, `File`, `Process`, `Timer`, `Clipboard`, `Desktop`; the Zig host with DVUI, fibers, HTTP(S), stdio |
 
-The app, `dvui` and the platform must name the same `core`, so they all see one `View`, `Ctx` and `Io` type. The same core runs the web block platform (`packages/html`, `platforms/shpadoinkle`). A view that uses only core moves between the two. A `Dvui` view does not, but its tasks do: `Html` has the same task handlers (`on_click_run`, `on_click_latest`, `on_input_latest`, `on_submit_run`) and task nodes with the same types, so an `Io(Model) => ...` task runs unchanged on the web, `pf.Task` and `pf.WebSocket` included (not files, processes or stdin; the browser's WebSocket has no Ping or Pong and closes a scope's connection with 1000, see `platforms/shpadoinkle/WebSocket.roc`). `examples/chat.roc` is the task code of `examples/dvui/chat.roc` under an `Html` view.
+The app, `dvui` and the platform must name the same `core`, so they all see one `View`, `Ctx` and `Io` type. The same core runs the web block platform (`packages/html`, `platforms/web`). A view that uses only core moves between the two. A `Dvui` view does not, but its tasks do: `Html` has the same task handlers (`on_click_run`, `on_click_latest`, `on_input_latest`, `on_submit_run`) and task nodes with the same types, so an `Io(Model) => ...` task runs unchanged on the web, `pf.Task` and `pf.WebSocket` included (not files, processes or stdin; the browser's WebSocket has no Ping or Pong and closes a scope's connection with 1000, see `platforms/web/WebSocket.roc`). `examples/chat.roc` is the task code of `examples/dvui/chat.roc` under an `Html` view.
 
 The design and its reasons are in [docs/gpu/DESIGN.md](../gpu/DESIGN.md). Sections 4 and 5 hold the API and the rules.
 
@@ -179,13 +179,13 @@ Recipes: [COOKBOOK.md](COOKBOOK.md#files-other-programs-the-clipboard). Paths ar
 Release path B: the platform carries a prebuilt, stripped host, so **`roc build app.roc` alone makes the executable** (no Zig and no checkout). The executable needs only the system's glibc (2.31 or newer, x86_64); SDL3 and DVUI are inside it. X11 or Wayland libraries are loaded at run time.
 
 ```sh
-scripts/package-dvui.sh sdk 0.1.0        # dist/dvui-0.1.0/shpadoinkle-dvui-sdk-0.1.0.tar.gz
+scripts/package-dvui.sh sdk 0.1.0        # dist/dvui-0.1.0/boink-dvui-sdk-0.1.0.tar.gz
 scripts/package-dvui.sh smoke            # the SDK unpacked elsewhere builds and runs its examples
 tools/zig/zig build dvui-release-smoke -Ddvui   # the same as a build step
 scripts/package-dvui.sh app examples/dvui/notes.roc   # one app as a tarball
 ```
 
-- **The SDK archive** holds `shpadoinkle-dvui-platform/` (the platform: Roc modules and `targets/x64glibc/` with `libhost.a`, `libSDL3.a`, the C start file and glibc stub libraries), `shpadoinkle-dvui-platform-headless/` (the same without the window, for command-line tools: 2 MB executables instead of 10 MB), `shpadoinkle/` and `shpadoinkle-dvui/` (the packages), `examples/` with headers pointing at those folders, and `THIRD_PARTY_LICENSES.md` (DVUI, SDL3, stb, AccessKit, tls-records, Zig's runtime, the Roc builtins). With AccessKit (the default) `targets/x64glibc/` also holds `libaccesskit.a` and Zig's `libunwind.a`. Unpack it and `cd examples && roc build counter.roc && ./counter`.
+- **The SDK archive** holds `boink-dvui-platform/` (the platform: Roc modules and `targets/x64glibc/` with `libhost.a`, `libSDL3.a`, the C start file and glibc stub libraries), `boink-dvui-platform-headless/` (the same without the window, for command-line tools: 2 MB executables instead of 10 MB), `boink/` and `boink-dvui/` (the packages), `examples/` with headers pointing at those folders, and `THIRD_PARTY_LICENSES.md` (DVUI, SDL3, stb, AccessKit, tls-records, Zig's runtime, the Roc builtins). With AccessKit (the default) `targets/x64glibc/` also holds `libaccesskit.a` and Zig's `libunwind.a`. Unpack it and `cd examples && roc build counter.roc && ./counter`.
 - **An app tarball** (`app`): `bin/<app>` (stripped; its images and fonts are inside it, no `assets/` folder ships), `share/applications/<app>.desktop`, an icon for the launcher (`APP_ICON=icon.png`, else the app's `assets/icon.png` or `assets/dot.png`), the licenses.
 - `zig build dvui-release [-Ddvui]` builds only the prebuilt hosts (`zig-out/dvui-release/`).
 - In this checkout the platform stays on path A (`output: Archive`, linked by `zig build`): the package script rewrites the target for the release.

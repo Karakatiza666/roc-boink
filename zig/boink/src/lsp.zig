@@ -1,29 +1,29 @@
-//! `shpc lsp`: the language server of `.shp` templates (docs/SHPC_DESIGN.md
+//! `boink lsp`: the language server of `.boink` templates (docs/TEMPLATES_DESIGN.md
 //! 12.2), the Language Server Protocol over stdio.
 //!
-//!   shpc lsp [--in-process] [--debounce=<ms>] [--check-timeout=<ms>]
+//!   boink lsp [--in-process] [--debounce=<ms>] [--check-timeout=<ms>]
 //!
 //! What it gives:
-//!   - diagnostics as you type: shpc's passes on the open buffer (the messages of
+//!   - diagnostics as you type: boink's passes on the open buffer (the messages of
 //!     section 7, from `Diag.items`), debounced, no roc run; and each use of a
 //!     sibling component checked against its `Props`;
-//!   - across files: an edit of a component (`Counter.shp`) diagnoses again, with
+//!   - across files: an edit of a component (`Counter.boink`) diagnoses again, with
 //!     the same debounce, the open templates that use it (each document keeps the
 //!     components its last parse used, `scope.componentsUsed`); its save checks the
 //!     whole app directory, users included;
-//!   - diagnostics on save: `shpc check` of the app directory in a child process
-//!     with a time limit, roc's report mapped to the `.shp` lines (5.9), published
+//!   - diagnostics on save: `boink check` of the app directory in a child process
+//!     with a time limit, roc's report mapped to the `.boink` lines (5.9), published
 //!     for each file it names; typing never waits for it;
 //!   - completion (model and item fields after a dot, names in scope, block and
 //!     directive names, components and their props), go to definition, and hover
-//!     (the type P3 knows; the read or write set from `shpc explain`) (lsp_analyze.zig).
+//!     (the type P3 knows; the read or write set from `boink explain`) (lsp_analyze.zig).
 //!
 //! Text sync is incremental (`TextDocumentSyncKind.Incremental`): the server
 //! applies each range edit to its copy. The questions about a template run in
-//! a child process, `shpc lsp --worker`, with a time and a memory limit: a parser
+//! a child process, `boink lsp --worker`, with a time and a memory limit: a parser
 //! that crashes or loops on a half-typed buffer costs a diagnostic, not the
 //! server. (The loop that first showed the need, a bare `<` in P2, is fixed in
-//! shpc 0.10; the guard stays because shpc's passes change often and a panic in
+//! boink 0.10; the guard stays because boink's passes change often and a panic in
 //! ReleaseSafe ends the process; it costs about 1 to 10 ms a question.)
 //! `--in-process` answers them in the server itself (lsp_analyze.zig is pure, so
 //! either works).
@@ -42,9 +42,9 @@ const message_bytes_max = 64 << 20;
 const header_lines_max = 8;
 
 pub const Config = struct {
-    /// The shpc that `check` runs (this executable when it is shpc).
-    shpc: []const u8,
-    /// `--roc=` for `shpc check`; null: shpc's own default ($ROC, else roc).
+    /// The boink that `check` runs (this executable when it is boink).
+    boink: []const u8,
+    /// `--roc=` for `boink check`; null: boink's own default ($ROC, else roc).
     roc: ?[]const u8 = null,
     /// This executable, for `--worker`.
     self_exe: []const u8,
@@ -54,16 +54,16 @@ pub const Config = struct {
     check_timeout_ms: i64 = 180_000,
     /// Tests: wait for the reader at the end (the real server exits the process).
     await_reader: bool = false,
-    /// $SHPC_LSP_TRACE: a log line for each message and each worker run.
+    /// $BOINK_LSP_TRACE: a log line for each message and each worker run.
     trace: bool = false,
 };
 
-/// `shpc lsp ...`: serve on stdio until `exit`, or run one worker job.
+/// `boink lsp ...`: serve on stdio until `exit`, or run one worker job.
 pub fn main(io: Io, env: *std.process.Environ.Map, args: []const [:0]const u8) !u8 {
     const gpa = std.heap.smp_allocator;
     for (args) |x| if (std.mem.eql(u8, x, "--worker")) return worker(gpa, io);
     const self_exe = try std.process.executablePathAlloc(io, gpa);
-    var cfg: Config = .{ .shpc = env.get("SHPC") orelse self_exe, .self_exe = self_exe, .roc = env.get("ROC"), .trace = env.get("SHPC_LSP_TRACE") != null };
+    var cfg: Config = .{ .boink = env.get("BOINK") orelse self_exe, .self_exe = self_exe, .roc = env.get("ROC"), .trace = env.get("BOINK_LSP_TRACE") != null };
     for (args) |x| {
         if (std.mem.eql(u8, x, "--in-process")) cfg.in_process = true;
         if (std.mem.startsWith(u8, x, "--debounce=")) cfg.debounce_ms = std.fmt.parseInt(i64, x[11..], 10) catch cfg.debounce_ms;
@@ -85,7 +85,7 @@ pub fn main(io: Io, env: *std.process.Environ.Map, args: []const [:0]const u8) !
 
 // ---- the worker: one question in, one answer out ----
 
-/// `shpc lsp --worker`: a `Request` as JSON on stdin, its answer on stdout.
+/// `boink lsp --worker`: a `Request` as JSON on stdin, its answer on stdout.
 fn worker(gpa: Allocator, io: Io) !u8 {
     if (builtin.os.tag == .linux) {
         // A runaway parser stops here, not at the machine's memory.
@@ -141,7 +141,7 @@ fn runChild(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8, in
     const term = child.wait(io) catch null;
     const stdout = try mr.toOwnedSlice(0);
     const stderr = try mr.toOwnedSlice(1);
-    // `shpc check` prints roc's report on both streams.
+    // `boink check` prints roc's report on both streams.
     return .{ .stdout = try std.mem.concat(a, u8, &.{ stdout, stderr }), .term = term, .timed_out = false };
 }
 
@@ -228,7 +228,7 @@ fn readHeaders(input: *Io.Reader) !usize {
 }
 
 fn note(log: *Io.Writer, comptime fmt: []const u8, args: anytype) void {
-    log.print("shpc lsp: " ++ fmt ++ "\n", args) catch {};
+    log.print("boink lsp: " ++ fmt ++ "\n", args) catch {};
     log.flush() catch {};
 }
 
@@ -380,12 +380,12 @@ const Server = struct {
         return out;
     }
 
-    /// The open `.shp` buffers beside `d` (its components' text wins over their files).
+    /// The open `.boink` buffers beside `d` (its components' text wins over their files).
     fn siblingDocs(s: *const Server, a: Allocator, d: *const Document) []const analyze.Doc {
         var out: std.ArrayList(analyze.Doc) = .empty;
         const dir = std.fs.path.dirname(d.path) orelse ".";
         for (s.docs.items) |o| {
-            if (o.path.ptr == d.path.ptr or !std.mem.endsWith(u8, o.path, ".shp")) continue;
+            if (o.path.ptr == d.path.ptr or !std.mem.endsWith(u8, o.path, ".boink")) continue;
             if (!std.mem.eql(u8, std.fs.path.dirname(o.path) orelse ".", dir)) continue;
             out.append(a, .{ .path = o.path, .text = o.text }) catch return out.items;
         }
@@ -395,7 +395,7 @@ const Server = struct {
     /// `path` (a component, say) changed: the open templates beside it that use it
     /// get their diagnostics at `due` (or sooner, if theirs were due before).
     fn dueUsers(s: *Server, path: []const u8, due: i96) void {
-        if (!std.mem.endsWith(u8, path, ".shp")) return;
+        if (!std.mem.endsWith(u8, path, ".boink")) return;
         const name = std.fs.path.stem(path);
         const dir = std.fs.path.dirname(path) orelse ".";
         for (s.docs.items) |*u| {
@@ -425,8 +425,8 @@ const Server = struct {
             typing = std.json.Stringify.valueAlloc(a, &[_]analyze.Diagnostic{.{
                 .range = .{ .start = .{ .line = 0, .character = 0 }, .end = .{ .line = 0, .character = 0 } },
                 .severity = 1,
-                .code = "SHPC",
-                .message = "shpc stopped on this text (a crash, or past its time limit): an shpc bug. The server is still running; `shpc emit` on the file shows the same.",
+                .code = "BOINK",
+                .message = "boink stopped on this text (a crash, or past its time limit): an boink bug. The server is still running; `boink emit` on the file shows the same.",
             }}, .{}) catch "[]";
         }
         s.gpa.free(d.typing);
@@ -509,14 +509,14 @@ const Server = struct {
             .definitionProvider = true,
             .hoverProvider = true,
         },
-        .serverInfo = .{ .name = "shpc lsp" },
+        .serverInfo = .{ .name = "boink lsp" },
     };
 
     fn initialize(s: *Server, a: Allocator, params: std.json.Value) void {
         const Init = struct {
             initializationOptions: ?struct {
                 roc: ?[]const u8 = null,
-                shpc: ?[]const u8 = null,
+                boink: ?[]const u8 = null,
                 debounceMs: ?i64 = null,
                 checkTimeoutMs: ?i64 = null,
             } = null,
@@ -524,7 +524,7 @@ const Server = struct {
         const p = std.json.parseFromValueLeaky(Init, a, params, .{ .ignore_unknown_fields = true }) catch return;
         const o = p.initializationOptions orelse return;
         if (o.roc) |r| s.cfg.roc = s.gpa.dupe(u8, r) catch s.cfg.roc;
-        if (o.shpc) |r| s.cfg.shpc = s.gpa.dupe(u8, r) catch s.cfg.shpc;
+        if (o.boink) |r| s.cfg.boink = s.gpa.dupe(u8, r) catch s.cfg.boink;
         if (o.debounceMs) |v| s.cfg.debounce_ms = v;
         if (o.checkTimeoutMs) |v| s.cfg.check_timeout_ms = v;
     }
@@ -597,7 +597,7 @@ const Server = struct {
         };
     }
 
-    /// A file changed on the disk (an editor that watches `*.shp`): the open
+    /// A file changed on the disk (an editor that watches `*.boink`): the open
     /// templates that use it, if it is a component and not open.
     fn didChangeWatchedFiles(s: *Server, a: Allocator, params: std.json.Value) !void {
         const P = struct { changes: []const struct { uri: []const u8 } };
@@ -636,7 +636,7 @@ const Server = struct {
         const P = struct { textDocument: TextDocument };
         const p = try std.json.parseFromValueLeaky(P, a, params, .{ .ignore_unknown_fields = true });
         const path = try pathOf(a, p.textDocument.uri);
-        if (!std.mem.endsWith(u8, path, ".shp")) return;
+        if (!std.mem.endsWith(u8, path, ".boink")) return;
         const dir = std.fs.path.dirname(path) orelse return;
         try s.startCheck(dir);
     }
@@ -676,7 +676,7 @@ const Server = struct {
             const app = findApp(a, s.io, c.app_dir) orelse "app.roc";
             const abs = std.fs.path.resolve(a, &.{ c.app_dir, app }) catch c.app_dir;
             var l: std.ArrayList(FileDiag) = .empty;
-            l.append(a, .{ .file = app, .line = 1, .col = 1, .len = 0, .severity = 1, .title = "SHPC CHECK", .body = c.status }) catch {};
+            l.append(a, .{ .file = app, .line = 1, .col = 1, .len = 0, .severity = 1, .title = "BOINK CHECK", .body = c.status }) catch {};
             by.put(a, abs, l) catch {};
         }
         // Clear what the last check of this directory published.
@@ -739,7 +739,7 @@ fn pathOfOrEmpty(a: Allocator, uri: []const u8) []const u8 {
     return pathOf(a, uri) catch "";
 }
 
-/// `shpc check <app>` in the app directory, its report posted to the inbox.
+/// `boink check <app>` in the app directory, its report posted to the inbox.
 fn checkTask(io: Io, gpa: Allocator, cfg: Config, app_dir: []const u8, inbox: *Inbox) void {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
@@ -748,14 +748,14 @@ fn checkTask(io: Io, gpa: Allocator, cfg: Config, app_dir: []const u8, inbox: *I
     var report: []const u8 = "";
     if (findApp(a, io, app_dir)) |app| {
         var argv: std.ArrayList([]const u8) = .empty;
-        argv.appendSlice(a, &.{ cfg.shpc, "check" }) catch {};
+        argv.appendSlice(a, &.{ cfg.boink, "check" }) catch {};
         if (cfg.roc) |r| argv.append(a, std.fmt.allocPrint(a, "--roc={s}", .{r}) catch "") catch {};
         argv.append(a, app) catch {};
         if (runChild(a, io, argv.items, app_dir, null, cfg.check_timeout_ms)) |ran| {
             report = ran.stdout;
-            if (ran.timed_out) status = std.fmt.allocPrint(a, "`shpc check {s}` gave no report in {d} ms: stopped.", .{ app, cfg.check_timeout_ms }) catch "";
+            if (ran.timed_out) status = std.fmt.allocPrint(a, "`boink check {s}` gave no report in {d} ms: stopped.", .{ app, cfg.check_timeout_ms }) catch "";
         } else |e| {
-            status = std.fmt.allocPrint(a, "cannot run `{s} check`: {s}", .{ cfg.shpc, @errorName(e) }) catch "";
+            status = std.fmt.allocPrint(a, "cannot run `{s} check`: {s}", .{ cfg.boink, @errorName(e) }) catch "";
         }
     } else status = "no app file (app.roc, main.roc) in this directory: nothing to check.";
     inbox.put(io, .{ .checked = .{
@@ -785,7 +785,7 @@ fn findApp(a: Allocator, io: Io, dir_path: []const u8) ?[]const u8 {
     return null;
 }
 
-// ---- roc's report (through `shpc check`) as diagnostics ----
+// ---- roc's report (through `boink check`) as diagnostics ----
 
 pub const FileDiag = struct {
     file: []const u8, // as the report names it, from the app directory
@@ -874,7 +874,7 @@ fn diagnosticsJson(a: Allocator, fds: []const FileDiag, text: ?[]const u8) ![]co
             .range = .{ .start = start, .end = .{ .line = start.line, .character = start.character + fd.len } },
             .severity = fd.severity,
             .code = fd.title,
-            .source = "shpc check",
+            .source = "boink check",
             .message = fd.body,
         };
     }
@@ -968,14 +968,14 @@ pub fn serve(gpa: Allocator, io: Io, cfg: Config, input: *Io.Reader, output: *Io
 
 test "lsp: URIs and report headers" {
     const a = std.testing.allocator;
-    const p = try pathOf(a, "file:///a/b%20c/T.shp");
+    const p = try pathOf(a, "file:///a/b%20c/T.boink");
     defer a.free(p);
-    try std.testing.expectEqualStrings("/a/b c/T.shp", p);
-    const u = try uriOf(a, "/a/b c/T.shp");
+    try std.testing.expectEqualStrings("/a/b c/T.boink", p);
+    const u = try uriOf(a, "/a/b c/T.boink");
     defer a.free(u);
-    try std.testing.expectEqualStrings("file:///a/b%20c/T.shp", u);
-    const h = parseHeader("── ✗ type mismatch ────────────────────── Jobs.shp:16:17").?;
-    try std.testing.expectEqualStrings("Jobs.shp", h.file);
+    try std.testing.expectEqualStrings("file:///a/b%20c/T.boink", u);
+    const h = parseHeader("── ✗ type mismatch ────────────────────── Jobs.boink:16:17").?;
+    try std.testing.expectEqualStrings("Jobs.boink", h.file);
     try std.testing.expectEqualStrings("type mismatch", h.title);
     try std.testing.expectEqual(@as(u32, 16), h.line);
     try std.testing.expectEqual(@as(u8, 1), h.severity);
@@ -990,16 +990,16 @@ test "lsp: a session in-process: opened, broken, fixed, completed, shut down" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const uri = "file:///x/T.shp";
+    const uri = "file:///x/T.boink";
     const msgs = [_][]const u8{
         \\{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
         ,
-        \\{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///x/T.shp","languageId":"shp","version":1,"text":"<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n\n<p>{n}</p>\n"}}}
+        \\{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///x/T.boink","languageId":"boink","version":1,"text":"<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n\n<p>{n}</p>\n"}}}
         ,
         // Incremental: `</p>` becomes `</b>` (a tag mismatch), then back.
-        \\{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///x/T.shp","version":2},"contentChanges":[{"range":{"start":{"line":4,"character":8},"end":{"line":4,"character":9}},"text":"b"}]}}
+        \\{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///x/T.boink","version":2},"contentChanges":[{"range":{"start":{"line":4,"character":8},"end":{"line":4,"character":9}},"text":"b"}]}}
         ,
-        \\{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///x/T.shp"},"position":{"line":4,"character":4}}}
+        \\{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///x/T.boink"},"position":{"line":4,"character":4}}}
         ,
         \\{"jsonrpc":"2.0","id":3,"method":"textDocument/rename","params":{}}
         ,
@@ -1013,7 +1013,7 @@ test "lsp: a session in-process: opened, broken, fixed, completed, shut down" {
     var input: Io.Reader = .fixed(input_bytes.items);
     var output: Io.Writer.Allocating = .init(arena);
     var log: Io.Writer.Allocating = .init(arena);
-    const cfg: Config = .{ .shpc = "shpc", .self_exe = "shpc", .in_process = true, .debounce_ms = 0, .await_reader = true };
+    const cfg: Config = .{ .boink = "boink", .self_exe = "boink", .in_process = true, .debounce_ms = 0, .await_reader = true };
     const status = try serve(std.testing.allocator, std.testing.io, cfg, &input, &output.writer, &log.writer);
     try std.testing.expectEqual(@as(u8, 0), status);
     const out = output.written();
@@ -1035,16 +1035,16 @@ test "lsp: an edit of a component diagnoses the open templates that use it again
     const open_ = struct {
         fn msg(a: Allocator, uri: []const u8, text: []const u8) ![]const u8 {
             const t = try std.json.Stringify.valueAlloc(a, text, .{});
-            return std.fmt.allocPrint(a, "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{\"textDocument\":{{\"uri\":\"{s}\",\"languageId\":\"shp\",\"version\":1,\"text\":{s}}}}}}}", .{ uri, t });
+            return std.fmt.allocPrint(a, "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{\"textDocument\":{{\"uri\":\"{s}\",\"languageId\":\"boink\",\"version\":1,\"text\":{s}}}}}}}", .{ uri, t });
         }
     };
-    // Line 3 of Counter.shp, `Props : { label : Str }`: `label` (characters 10 to 15) becomes `title`, then back.
-    const edit = "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{{\"textDocument\":{{\"uri\":\"file:///x/Counter.shp\",\"version\":{d}}},\"contentChanges\":[{{\"range\":{{\"start\":{{\"line\":3,\"character\":10}},\"end\":{{\"line\":3,\"character\":15}}}},\"text\":\"{s}\"}}]}}}}";
+    // Line 3 of Counter.boink, `Props : { label : Str }`: `label` (characters 10 to 15) becomes `title`, then back.
+    const edit = "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{{\"textDocument\":{{\"uri\":\"file:///x/Counter.boink\",\"version\":{d}}},\"contentChanges\":[{{\"range\":{{\"start\":{{\"line\":3,\"character\":10}},\"end\":{{\"line\":3,\"character\":15}}}},\"text\":\"{s}\"}}]}}}}";
     const msgs = [_][]const u8{
         \\{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
         ,
-        try open_.msg(arena, "file:///x/Counter.shp", counter),
-        try open_.msg(arena, "file:///x/Shop.shp", shop),
+        try open_.msg(arena, "file:///x/Counter.boink", counter),
+        try open_.msg(arena, "file:///x/Shop.boink", shop),
         try std.fmt.allocPrint(arena, edit, .{ 2, "title" }),
         try std.fmt.allocPrint(arena, edit, .{ 3, "label" }),
         \\{"jsonrpc":"2.0","id":4,"method":"shutdown"}
@@ -1057,12 +1057,12 @@ test "lsp: an edit of a component diagnoses the open templates that use it again
     var input: Io.Reader = .fixed(input_bytes.items);
     var output: Io.Writer.Allocating = .init(arena);
     var log: Io.Writer.Allocating = .init(arena);
-    const cfg: Config = .{ .shpc = "shpc", .self_exe = "shpc", .in_process = true, .debounce_ms = 0, .await_reader = true };
+    const cfg: Config = .{ .boink = "boink", .self_exe = "boink", .in_process = true, .debounce_ms = 0, .await_reader = true };
     try std.testing.expectEqual(@as(u8, 0), try serve(std.testing.allocator, std.testing.io, cfg, &input, &output.writer, &log.writer));
     // Shop's diagnostics, in order: none (opened), the missing prop (Counter's edit), none (fixed).
     var shop_runs: std.ArrayList([]const u8) = .empty;
     var it = std.mem.splitSequence(u8, output.written(), "Content-Length: ");
-    while (it.next()) |m| if (std.mem.indexOf(u8, m, "\"uri\":\"file:///x/Shop.shp\"")) |_| try shop_runs.append(arena, m);
+    while (it.next()) |m| if (std.mem.indexOf(u8, m, "\"uri\":\"file:///x/Shop.boink\"")) |_| try shop_runs.append(arena, m);
     try std.testing.expectEqual(@as(usize, 3), shop_runs.items.len);
     try std.testing.expect(std.mem.indexOf(u8, shop_runs.items[0], "\"diagnostics\":[]") != null);
     try std.testing.expect(std.mem.indexOf(u8, shop_runs.items[1], "takes the prop `title : Str`") != null);

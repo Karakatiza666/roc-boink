@@ -15,7 +15,7 @@
 <!--     ^ type -->
 <!--             ^ attribute -->
 <!--                                  ^ string -->
-        <shp:port name="ping" on={n = n + 1} />
+        <boink:port name="ping" on={n = n + 1} />
 <!--     ^ tag -->
 <!--                          ^ function -->
         <p>Rows &amp; tags</p>

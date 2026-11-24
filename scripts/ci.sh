@@ -12,10 +12,10 @@
 #                      failure is reported as "warn" and does not fail the run; the tree is
 #                      not formatted yet)
 #   test               zig build test           (roc expects, Zig unit tests, node harnesses)
-#   shpc-lsp           zig build shpc-lsp-test  (`shpc lsp`: tests/lsp/, goldens through the server)
-#   grammar            editors/tree-sitter-shp/test/run.sh (the .shp grammar; skipped without
+#   boink-lsp           zig build boink-lsp-test  (`boink lsp`: tests/lsp/, goldens through the server)
+#   grammar            editors/tree-sitter-boink/test/run.sh (the .boink grammar; skipped without
 #                      the tree-sitter CLI)
-#   e2e-shp            zig build e2e-shp        (headless Chromium; skipped without Playwright;
+#   e2e-web            zig build e2e-web        (headless Chromium; skipped without Playwright;
 #                      `roc FILE.roc` runs through a build-then-exec shim, no inotify needed)
 #   l3-sets            scripts/l3-sets.sh        (the labelled L3 apps on the hosts with read
 #                      and write sets: hole calls against release, and their browser tests on
@@ -23,7 +23,7 @@
 #   parity-web         scripts/parity-web.sh     (the web half of the animation parity check,
 #                      docs/ANIMATION_DESIGN.md 8.2: tests/e2e/parity.mjs steps the anim_*.txt
 #                      scripts of tests/parity/anim/ in Chromium; skipped without Playwright)
-#   dev-web            scripts/dev-web.sh       (`shpc dev` on the web host, docs/SHPC_DESIGN.md
+#   dev-web            scripts/dev-web.sh       (`boink dev` on the web host, docs/TEMPLATES_DESIGN.md
 #                      12.1 D1 and D2: edits of TodoMVC copies reach the page, a build error
 #                      shows over it, markup edits of the template need no build and keep the
 #                      todos; skipped without Playwright)
@@ -32,11 +32,11 @@
 #   dvui-smoke         zig build dvui-smoke
 #   dvui-test-fiber    zig build dvui-test-fiber
 #   dvui-test-net      zig build dvui-test-net
-#   dvui-test-engine, dvui-test-sched (with the --shp-test runner tests), dvui-test-real
+#   dvui-test-engine, dvui-test-sched (with the --boink-test runner tests), dvui-test-real
 #   dvui-hello         zig build dvui-hello -Ddvui
 #   dvui-test-walk     zig build dvui-test-walk -Ddvui
 #   dvui-test          zig build dvui-test -Ddvui -Dapp=examples/dvui/search.roc
-#                      -Dscript=examples/dvui/search.test.txt -- --shp-seeds 0..20 (an app
+#                      -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20 (an app
 #                      author's command, in the window build)
 #   dvui-test-window   zig build dvui-test-window -Ddvui (skipped without DISPLAY)
 #   dvui-release-smoke zig build dvui-release-smoke -Ddvui: the SDK archive (release
@@ -56,7 +56,7 @@
 #                      SIGTERM and the quit file; level 3: the model kept over a rebuild,
 #                      keep-*.txt and run.sh --selftest-keep); M4's real IO: the HTTP and WebSocket wire tests
 #                      (tests/desktop/net) and the real suite (tests/desktop/real: CLI apps
-#                      with --shp-run, task scripts in real mode) against the local servers of
+#                      with --boink-run, task scripts in real mode) against the local servers of
 #                      tests/dvui/net/servers.py, plain and TLS, no external network (needs
 #                      python3 and openssl; skipped without cargo)
 #   desktop-window     scripts/desktop.sh window: the todos app in a real window on this
@@ -69,9 +69,9 @@
 #   desktop-windows    scripts/desktop.sh windows: one view, three OS windows (main,
 #                      preferences, bare) with their titles and sizes, closing themselves
 #                      (M6), on one GPU device and vello renderer (three with
-#                      SHP_SHARED_GPU=0); skipped without a display
+#                      BOINK_SHARED_GPU=0); skipped without a display
 #   desktop-dev-window scripts/desktop.sh dev --window: dev mode level 1 in real windows
-#                      (tests/desktop/dev/run.sh --selftest --window: the loop of `shpc dev`
+#                      (tests/desktop/dev/run.sh --selftest --window: the loop of `boink dev`
 #                      imitated; a build error shown in the running app, a good build ends
 #                      it with the quit file, the next opens its windows at the sizes kept,
 #                      the loop's end ends it with SIGTERM); level 3 in a real window: todos
@@ -93,7 +93,7 @@
 #   desktop-release-smoke  scripts/package-desktop.sh smoke: the desktop SDK (prebuilt
 #                      dist host, hermetic C runtime) unpacked elsewhere builds and runs its
 #                      examples with roc alone on PATH (M6), the TodoMVC template with the
-#                      SDK's shpc and the `ops` flavor too
+#                      SDK's boink and the `ops` flavor too
 #
 # Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 1800),
 # CI_JOBS (zig build -jN; default: Zig's own, since the dvui-* steps chain their Roc builds
@@ -128,7 +128,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test shpc-lsp grammar e2e-shp l3-sets parity-web dev-web release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt test boink-lsp grammar e2e-web l3-sets parity-web dev-web release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -218,9 +218,9 @@ Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
 capped test "${Z[@]}" test
-capped shpc-lsp "${Z[@]}" shpc-lsp-test
+capped boink-lsp "${Z[@]}" boink-lsp-test
 if [ -x .tmp/tools/bin/tree-sitter ] || command -v tree-sitter >/dev/null; then
-	capped grammar editors/tree-sitter-shp/test/run.sh
+	capped grammar editors/tree-sitter-boink/test/run.sh
 else
 	skip grammar "no tree-sitter CLI (cargo install tree-sitter-cli --locked --root .tmp/tools)"
 fi
@@ -248,12 +248,12 @@ exec "\$real" "\${opts[@]}" "\$@"
 SHIMEOF
 chmod +x "$SHIM"
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
-	capped e2e-shp "$ZIG" build -Droc="$SHIM" e2e-shp
+	capped e2e-web "$ZIG" build -Droc="$SHIM" e2e-web
 	capped l3-sets scripts/l3-sets.sh "$SHIM" speed 8790
 	capped parity-web scripts/parity-web.sh "$SHIM" speed
-	capped dev-web sh -c '"$1" build host shpc && scripts/dev-web.sh "$2" 8796' dev-web "$ZIG" "$REAL_ROC"
+	capped dev-web sh -c '"$1" build host boink && scripts/dev-web.sh "$2" 8796' dev-web "$ZIG" "$REAL_ROC"
 else
-	skip e2e-shp "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip e2e-web "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip l3-sets "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip parity-web "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"
@@ -268,7 +268,7 @@ capped dvui-test-sched "${Z[@]}" dvui-test-sched
 capped dvui-test-real "${Z[@]}" dvui-test-real
 capped dvui-hello "${Z[@]}" dvui-hello -Ddvui
 capped dvui-test-walk "${Z[@]}" dvui-test-walk -Ddvui
-capped dvui-test "${Z[@]}" dvui-test -Ddvui -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt -- --shp-seeds 0..20
+capped dvui-test "${Z[@]}" dvui-test -Ddvui -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20
 if [ -n "${DISPLAY:-}" ]; then
 	capped dvui-test-window "${Z[@]}" dvui-test-window -Ddvui
 else

@@ -1,6 +1,6 @@
 args "100"
 # Edit reports (WRITES W5) on the desktop: tests/desktop/sets/edits.roc, 100 rows, under
-# --shp-check. scripts/desktop.sh edits runs it on the app and on a copy whose handlers
+# --boink-check. scripts/desktop.sh edits runs it on the app and on a copy whose handlers
 # name `rows` without `=` (no report applies: every edit reconciles in full), without the
 # `expect delta` lines there; the DOM after each step must be the same, and the hole and
 # keys calls of each step compared (the applied steps far fewer, `past` the same,

@@ -7,8 +7,8 @@
 # Builds examples/desktop/todos.roc (unless --exe is given) and opens it. You type a word
 # with your input method into the field: let the preedit (the underlined composition) show,
 # move through the candidates, commit one, press Enter, then close the window. Nothing is
-# injected: the script only reads what the host logs (SHP_LOG_IME=1: the IME requests
-# Blitz makes and winit's IME events; SHP_LOG_EVENTS=1: the events the app got) and
+# injected: the script only reads what the host logs (BOINK_LOG_IME=1: the IME requests
+# Blitz makes and winit's IME events; BOINK_LOG_EVENTS=1: the events the app got) and
 # checks, PASS or FAIL per step, exit code 1 on any failure:
 #
 #   1. Blitz asked to enable IME when the field got the focus;
@@ -53,7 +53,7 @@ echo "[ime-check] input methods running: $(pgrep -l 'fcitx5|ibus-daemon' | awk '
 echo "[ime-check] click the field, switch to your input method, type a word (for example"
 echo "            'nihon' with Mozc or 'zhongwen' with pinyin), watch the underlined preedit,"
 echo "            pick a candidate, then press Enter and close the window (10 minutes at most)."
-SHP_LOG_IME=1 SHP_LOG_EVENTS=1 timeout 600 "$exe" --shp-check > "$log" 2>&1 || true
+BOINK_LOG_IME=1 BOINK_LOG_EVENTS=1 timeout 600 "$exe" --boink-check > "$log" 2>&1 || true
 fails=0
 check() { # description, grep -E pattern
 	if grep -Eq "$2" "$log"; then echo "PASS $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi

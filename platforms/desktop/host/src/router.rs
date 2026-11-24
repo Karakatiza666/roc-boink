@@ -30,7 +30,7 @@
 //! flag prevents Blitz's default from static data, so no Roc runs inside the driver) and
 //! `window` (an event of that name reaching the document: the key name or `""`).
 //!
-//! `SHP_DEBUG_EVENTS=1` prints every DOM event Blitz hands the router, with its chain.
+//! `BOINK_DEBUG_EVENTS=1` prints every DOM event Blitz hands the router, with its chain.
 
 use blitz_dom::{BaseDocument, Document, EventHandler, NodeId, local_name};
 use blitz_traits::events::{BlitzKeyEvent, DomEvent, DomEventData, EventState};
@@ -201,7 +201,7 @@ impl EventHandler for Router<'_> {
         let target = event.target;
         let name = event.name();
         static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *DEBUG.get_or_init(|| std::env::var_os("SHP_DEBUG_EVENTS").is_some()) {
+        if *DEBUG.get_or_init(|| std::env::var_os("BOINK_DEBUG_EVENTS").is_some()) {
             eprintln!("[router] {name} at {target:?} chain {chain:?}");
         }
         match &event.data {

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# The D1 and D2 gates of `shpc dev` on the web host (docs/SHPC_DESIGN.md 12.1):
-# tests/e2e/dev_web.mjs edits copies of examples/todomvc (L3) and examples/todomvc_shp (a
-# template) while `shpc dev` serves them, in headless Chromium.
+# The D1 and D2 gates of `boink dev` on the web host (docs/TEMPLATES_DESIGN.md 12.1):
+# tests/e2e/dev_web.mjs edits copies of examples/todomvc (L3) and examples/todomvc_tpl (a
+# template) while `boink dev` serves them, in headless Chromium.
 # Usage: dev-web.sh <roc> <port> (uses <port> and <port>+1). Run from the repo root after
-# zig build host shpc (SHPC: another shpc; level 2 needs platforms/shpadoinkle/dev.roc). The copies are .tmp/dev-web-l3/ and .tmp/dev-web-shp/:
+# zig build host boink (BOINK: another boink; level 2 needs platforms/web/dev.roc). The copies are .tmp/dev-web-l3/ and .tmp/dev-web-boink/:
 # two levels deep, as examples/<app>/, so the relative paths of the app headers hold. The
-# terminal of each `shpc dev` is .tmp/dev-web-l3.log and .tmp/dev-web-shp.log (not in the
-# app directory, which shpc dev watches).
+# terminal of each `boink dev` is .tmp/dev-web-l3.log and .tmp/dev-web-boink.log (not in the
+# app directory, which boink dev watches).
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -14,25 +14,25 @@ port=$2
 cd "$root"
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
-shpc=${SHPC:-zig-out/bin/shpc}
-[ -x "$shpc" ] || { echo "no $shpc: run zig build shpc first" >&2; exit 1; }
-[ -f platforms/shpadoinkle/dev.roc ] || { echo "no platforms/shpadoinkle/dev.roc: run zig build host first" >&2; exit 1; }
+boink=${BOINK:-zig-out/bin/boink}
+[ -x "$boink" ] || { echo "no $boink: run zig build boink first" >&2; exit 1; }
+[ -f platforms/web/dev.roc ] || { echo "no platforms/web/dev.roc: run zig build host first" >&2; exit 1; }
 pw="$root/tools/playwright/node_modules"
 [ -x "$pw/.bin/playwright" ] || { echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
 
-l3=.tmp/dev-web-l3 tpl=.tmp/dev-web-shp
+l3=.tmp/dev-web-l3 tpl=.tmp/dev-web-boink
 for d in "$l3" "$tpl"; do
   mkdir -p "$d"
-  # A copy of an app is made new; its .shpc/ (builds) stays.
+  # A copy of an app is made new; its .boink/ (builds) stays.
   find "$d" -maxdepth 1 -type f -delete
 done
 cp examples/todomvc/app.roc "$l3/" && cp -r examples/todomvc/www "$l3/"
-cp examples/todomvc_shp/app.roc examples/todomvc_shp/TodoMvc.shp "$tpl/"
+cp examples/todomvc_tpl/app.roc examples/todomvc_tpl/TodoMvc.boink "$tpl/"
 
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
-dev() { # dir port: shpc dev in the background, with a time limit; wait for its first build
-  "$shpc" dev --roc="$roc" --port="$2" --max-seconds=240 "$1/app.roc" > "$1.log" 2>&1 &
+dev() { # dir port: boink dev in the background, with a time limit; wait for its first build
+  "$boink" dev --roc="$roc" --port="$2" --max-seconds=240 "$1/app.roc" > "$1.log" 2>&1 &
   pids+=($!)
   for _ in $(seq 600); do
     grep -q 'build 1 ok' "$1.log" && return
@@ -40,7 +40,7 @@ dev() { # dir port: shpc dev in the background, with a time limit; wait for its 
     sleep 0.1
   done
   cat "$1.log" >&2
-  echo "shpc dev for $1 did not make its first build" >&2
+  echo "boink dev for $1 did not make its first build" >&2
   exit 1
 }
 dev "$l3" "$port"
@@ -56,5 +56,5 @@ for d in "$l3" "$tpl"; do
     echo "FAIL $d: no failed build in the terminal"; bad=1
   fi
 done
-grep -h 'shpc dev: build' "$l3.log" "$tpl.log"
+grep -h 'boink dev: build' "$l3.log" "$tpl.log"
 exit $bad

@@ -1,16 +1,16 @@
-//! What `shpc lsp` says about one template (docs/SHPC_DESIGN.md 12.2): its
+//! What `boink lsp` says about one template (docs/TEMPLATES_DESIGN.md 12.2): its
 //! diagnostics as it is typed, completions and definitions. Everything here is
 //! a pure function of the template's text (and its sibling modules, read from
 //! the open buffers or the disk), so the server can run it in-process or in a
-//! child process (`shpc lsp --worker`, lsp.zig) that guards against a crash
+//! child process (`boink lsp --worker`, lsp.zig) that guards against a crash
 //! or a hang of the parser.
 //!
-//! The diagnostics are shpc's own: `gen.compile` runs P1 to P8 on the buffer
+//! The diagnostics are boink's own: `gen.compile` runs P1 to P8 on the buffer
 //! and `Diag.items` holds its messages as data (section 7), so a template gets
-//! exactly the messages `shpc emit` prints. Completion and definition read
-//! shpc's parse tree (`parse.Parser`), its script scan (`parse.scanScript`,
+//! exactly the messages `boink emit` prints. Completion and definition read
+//! boink's parse tree (`parse.Parser`), its script scan (`parse.scanScript`,
 //! `parse.recordFields`) and the scope rules of 4.4 on that tree (scope.zig, shared
-//! with shpc). Hover gives the
+//! with boink). Hover gives the
 //! type P3 knows for a name and, from `gen.compile` with `.explain = .json` (W3),
 //! the read or write set of the hole, handler, keys or label scope at the point.
 
@@ -85,7 +85,7 @@ pub const Diagnostic = struct {
     range: Range,
     severity: u8, // 1 error, 2 warning
     code: []const u8,
-    source: []const u8 = "shpc",
+    source: []const u8 = "boink",
     message: []const u8,
 };
 
@@ -98,7 +98,7 @@ pub const Diagnosed = struct {
     uses: []const []const u8 = &.{},
 };
 
-/// The messages `shpc emit` gives for this text, as diagnostics.
+/// The messages `boink emit` gives for this text, as diagnostics.
 pub fn diagnose(a: Allocator, path: []const u8, src: []const u8) Allocator.Error!Diagnosed {
     return (try diagnoseText(a, path, src)).r;
 }
@@ -107,7 +107,7 @@ const Compiled = struct { r: Diagnosed, file: ?parse.File, compiled: bool };
 
 fn diagnoseText(a: Allocator, path: []const u8, src: []const u8) Allocator.Error!Compiled {
     const base = std.fs.path.basename(path);
-    const module = if (std.mem.endsWith(u8, base, ".shp")) base[0 .. base.len - 4] else base;
+    const module = if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - 4] else base;
     var out: std.ArrayList(Diagnostic) = .empty;
     if (fileNameProblem(module)) |why| {
         try out.append(a, .{ .range = rangeOf(src, 0, 0), .severity = 1, .code = "FILE NAME", .message = why });
@@ -127,7 +127,7 @@ fn diagnoseText(a: Allocator, path: []const u8, src: []const u8) Allocator.Error
     return .{ .r = .{ .parsed = file != null, .diagnostics = out.items }, .file = file, .compiled = compiled };
 }
 
-/// `diagnose`, and as `shpc emit` after a compile: each use of a sibling component
+/// `diagnose`, and as `boink emit` after a compile: each use of a sibling component
 /// checked against the component's `Props` (scope.zig `checkUses`), the component read
 /// from its open buffer, else its file. These change with the component, so the server
 /// diagnoses a template again after an edit of a component it uses (`uses`).
@@ -144,14 +144,14 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
             if (std.mem.eql(u8, n, u.name)) break;
         } else {
             try names.append(a, u.name);
-            const p = try std.fmt.allocPrint(a, "{s}/{s}.shp", .{ an.dir, u.name });
+            const p = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ an.dir, u.name });
             const csrc = an.read(p) orelse continue;
             const props = try scopem.componentProps(a, csrc) orelse continue;
             try comps.append(a, .{ .name = u.name, .props = props });
         }
     }
     r.uses = names.items;
-    // shpc checks the uses only once the template compiled (main.zig `compileFile`).
+    // boink checks the uses only once the template compiled (main.zig `compileFile`).
     if (!c.compiled) return r;
     var out: std.ArrayList(Diagnostic) = .empty;
     try out.appendSlice(a, r.diagnostics);
@@ -168,7 +168,7 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
     return r;
 }
 
-/// The one place that turns a message of shpc into a diagnostic.
+/// The one place that turns a message of boink into a diagnostic.
 fn fromMessage(src: []const u8, m: diagm.Message) Diagnostic {
     return .{
         .range = rangeOf(src, m.pos, wordEnd(src, m.pos)),
@@ -178,7 +178,7 @@ fn fromMessage(src: []const u8, m: diagm.Message) Diagnostic {
     };
 }
 
-/// shpc's rule for the file name (main.zig `compileFile`): it is the module name.
+/// boink's rule for the file name (main.zig `compileFile`): it is the module name.
 fn fileNameProblem(module: []const u8) ?[]const u8 {
     if (module.len == 0 or !std.ascii.isUpper(module[0])) return "The file name is the module name and must start with a capital letter.";
     for (module) |c| if (!std.ascii.isAlphanumeric(c)) return "The file name is the module name: letters and digits only.";
@@ -328,7 +328,7 @@ fn balanced(src: []const u8, start: usize, closer: u8) ?usize {
             },
             ')', ']', '}' => {
                 if (c == closer) return i;
-                i += 1; // unbalanced: shpc reports it
+                i += 1; // unbalanced: boink reports it
             },
             else => i += 1,
         }
@@ -370,7 +370,7 @@ const Module = struct {
     component: bool = false,
     fields: []const parse.Field = &.{},
     props: []const parse.Field = &.{},
-    shp: bool,
+    boink: bool,
 };
 
 const TypeRef = struct { text: []const u8, mod: *const Module };
@@ -395,13 +395,13 @@ const Analyzer = struct {
         return Io.Dir.cwd().readFileAlloc(an.io, path, an.a, .limited(16 << 20)) catch null;
     }
 
-    /// The sibling module `name` (`Counter`): `Counter.shp`, else `Counter.roc`.
+    /// The sibling module `name` (`Counter`): `Counter.boink`, else `Counter.roc`.
     fn module(an: *Analyzer, name: []const u8) ?*Module {
         if (an.modules.get(name)) |m| return m;
         const m = an.a.create(Module) catch return null;
-        const shp = std.fmt.allocPrint(an.a, "{s}/{s}.shp", .{ an.dir, name }) catch return null;
-        if (an.read(shp)) |text| {
-            m.* = scanModule(an.a, shp, text, true) catch return null;
+        const boink = std.fmt.allocPrint(an.a, "{s}/{s}.boink", .{ an.dir, name }) catch return null;
+        if (an.read(boink)) |text| {
+            m.* = scanModule(an.a, boink, text, true) catch return null;
         } else {
             const roc = std.fmt.allocPrint(an.a, "{s}/{s}.roc", .{ an.dir, name }) catch return null;
             const text = an.read(roc) orelse return null;
@@ -452,11 +452,11 @@ fn aliasNamed(aliases: []const parse.Alias, name: []const u8) ?parse.Alias {
     return null;
 }
 
-/// The scripts of a template: shpc's parser on the text up to the end of the
+/// The scripts of a template: boink's parser on the text up to the end of the
 /// last `</script>`, so a broken markup after them still gives the model.
-fn scanModule(a: Allocator, path: []const u8, src: []const u8, shp: bool) !Module {
-    var m: Module = .{ .path = path, .src = src, .shp = shp };
-    if (!shp) {
+fn scanModule(a: Allocator, path: []const u8, src: []const u8, boink: bool) !Module {
+    var m: Module = .{ .path = path, .src = src, .boink = boink };
+    if (!boink) {
         // A Roc module: its column-0 aliases and names.
         const info = try parse.scanScript(a, src, .{ .start = 0, .end = @intCast(src.len) });
         m.aliases = info.aliases;
@@ -547,7 +547,7 @@ fn treeAt(a: Allocator, src: []const u8, good: ?[]const u8, off: u32) ?Tree {
 }
 
 /// The names in scope at the point: the template's (scope.zig, the rules of 4.4,
-/// one implementation with shpc) and the model, props and fields the template adds,
+/// one implementation with boink) and the model, props and fields the template adds,
 /// with their types.
 const Scope = struct {
     an: *Analyzer,
@@ -697,7 +697,7 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
                 return out.items;
             }
             for (try siblingNames(&an)) |name| try out.append(a, .{ .label = name, .kind = K.class, .detail = "component" });
-            for (shp_elements) |e| try out.append(a, .{ .label = e[0], .kind = K.class, .detail = e[1] });
+            for (boink_elements) |e| try out.append(a, .{ .label = e[0], .kind = K.class, .detail = e[1] });
         },
         .attr_name => |t| try attrItems(&an, &out, t.tag),
         .block_word => |b| switch (b.sigil) {
@@ -712,7 +712,7 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
                     try out.append(a, .{ .label = name, .kind = K.keyword, .detail = "close the open block" });
                 } else for ([_][]const u8{ "if", "each", "key", "snippet" }) |w| try out.append(a, .{ .label = w, .kind = K.keyword });
             },
-            '@' => for ([_][2][]const u8{ .{ "const", "{@const name = expr}" }, .{ "render", "{@render snippet(args)} or {@render Mod.view at path}" }, .{ "html", "{@html expr} (not yet in shpc)" } }) |w|
+            '@' => for ([_][2][]const u8{ .{ "const", "{@const name = expr}" }, .{ "render", "{@render snippet(args)} or {@render Mod.view at path}" }, .{ "html", "{@html expr} (not yet in boink)" } }) |w|
                 try out.append(a, .{ .label = w[0], .kind = K.keyword, .detail = w[1] }),
             else => {},
         },
@@ -721,12 +721,12 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
     return out.items;
 }
 
-const shp_elements = [_][2][]const u8{
-    .{ "shp:port", "a port subscription: name, on" },
-    .{ "shp:every", "a timer: ms, on" },
-    .{ "shp:window", "a window event: event, on" },
-    .{ "shp:url", "the URL: on" },
-    .{ "shp:task", "a task node: name or key, on" },
+const boink_elements = [_][2][]const u8{
+    .{ "boink:port", "a port subscription: name, on" },
+    .{ "boink:every", "a timer: ms, on" },
+    .{ "boink:window", "a window event: event, on" },
+    .{ "boink:url", "the URL: on" },
+    .{ "boink:task", "a task node: name or key, on" },
 };
 
 fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8) !void {
@@ -737,14 +737,14 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8) !void {
         for (m.props) |p| try out.append(a, .{ .label = p.name, .kind = K.property, .detail = p.ty });
         return;
     }
-    if (std.mem.startsWith(u8, tag, "shp:")) {
-        const args: []const []const u8 = if (std.mem.eql(u8, tag, "shp:port"))
+    if (std.mem.startsWith(u8, tag, "boink:")) {
+        const args: []const []const u8 = if (std.mem.eql(u8, tag, "boink:port"))
             &.{ "name", "on" }
-        else if (std.mem.eql(u8, tag, "shp:every"))
+        else if (std.mem.eql(u8, tag, "boink:every"))
             &.{ "ms", "on" }
-        else if (std.mem.eql(u8, tag, "shp:window"))
+        else if (std.mem.eql(u8, tag, "boink:window"))
             &.{ "event", "on" }
-        else if (std.mem.eql(u8, tag, "shp:task"))
+        else if (std.mem.eql(u8, tag, "boink:task"))
             &.{ "name", "key", "on" }
         else
             &.{"on"};
@@ -1031,7 +1031,7 @@ fn fileStart(m: *const Module) Location {
     return .{ .path = m.path, .range = rangeOf(m.src, 0, 0) };
 }
 
-/// The component modules next to the template: the other `.shp` files of
+/// The component modules next to the template: the other `.boink` files of
 /// its directory, from the disk and the open buffers.
 fn siblingNames(an: *Analyzer) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
@@ -1041,14 +1041,14 @@ fn siblingNames(an: *Analyzer) ![]const []const u8 {
         defer d.close(an.io);
         var it = d.iterate();
         while (it.next(an.io) catch null) |e| {
-            if (!std.mem.endsWith(u8, e.name, ".shp")) continue;
+            if (!std.mem.endsWith(u8, e.name, ".boink")) continue;
             const stem = std.fs.path.stem(e.name);
             if (std.mem.eql(u8, stem, self_base) or stem.len == 0 or !std.ascii.isUpper(stem[0])) continue;
             try out.append(an.a, try an.a.dupe(u8, stem));
         }
     }
     for (an.req.open) |doc| {
-        if (!std.mem.eql(u8, std.fs.path.dirname(doc.path) orelse ".", an.dir) or !std.mem.endsWith(u8, doc.path, ".shp")) continue;
+        if (!std.mem.eql(u8, std.fs.path.dirname(doc.path) orelse ".", an.dir) or !std.mem.endsWith(u8, doc.path, ".boink")) continue;
         const stem = std.fs.path.stem(doc.path);
         if (std.mem.eql(u8, stem, self_base)) continue;
         for (out.items) |o| {
@@ -1063,14 +1063,14 @@ fn siblingNames(an: *Analyzer) ![]const []const u8 {
     return out.items;
 }
 
-// ---- hover: the type P3 knows, and the read or write set (`shpc explain`) ----
+// ---- hover: the type P3 knows, and the read or write set (`boink explain`) ----
 
 pub const Hover = struct {
     contents: struct { kind: []const u8 = "markdown", value: []const u8 },
     range: ?Range = null,
 };
 
-/// A row of `shpc explain --json` (gen.zig `explainReport`).
+/// A row of `boink explain --json` (gen.zig `explainReport`).
 const Explained = struct {
     line: u32,
     col: u32,
@@ -1129,14 +1129,14 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     return .{ .contents = .{ .value = md.items }, .range = range };
 }
 
-/// The `shpc explain` rows of the innermost part around `off`, as Markdown.
+/// The `boink explain` rows of the innermost part around `off`, as Markdown.
 fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Error!?[]const u8 {
     const base = std.fs.path.basename(req.path);
-    const module = if (std.mem.endsWith(u8, base, ".shp")) base[0 .. base.len - 4] else base;
+    const module = if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - 4] else base;
     var d: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
     const out = gen.compile(a, src, .{ .file = base, .module = module, .explain = .json }, &d) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.Reported => return null, // shpc rejects the text: its diagnostic says why
+        error.Reported => return null, // boink rejects the text: its diagnostic says why
     };
     const rows = std.json.parseFromSliceLeaky([]const Explained, a, out.explain, .{ .ignore_unknown_fields = true }) catch return null;
     // The innermost part: the latest start before the point whose text holds it.
@@ -1167,7 +1167,7 @@ fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Er
         if ((try seen.getOrPut(a, line.items)).found_existing) continue;
         try md.appendSlice(a, line.items);
     }
-    try md.appendSlice(a, "_shpc explain_");
+    try md.appendSlice(a, "_boink explain_");
     return md.items;
 }
 
@@ -1251,21 +1251,21 @@ test "lsp_analyze: positions count UTF-16 units and round-trip" {
     try testing.expectEqual(@as(u32, 2), offsetOf(src, .{ .line = 0, .character = 9 }));
 }
 
-test "lsp_analyze: diagnostics are shpc's messages, with a range" {
+test "lsp_analyze: diagnostics are boink's messages, with a range" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const bad = "<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n\n<ul>\n\t<li>{n}\n</ul>\n";
-    const r = try diagnose(a, "/x/Bad.shp", bad);
+    const r = try diagnose(a, "/x/Bad.boink", bad);
     try testing.expect(!r.parsed);
     try testing.expectEqual(@as(usize, 1), r.diagnostics.len);
     try testing.expectEqualStrings("TAG MISMATCH", r.diagnostics[0].code);
     try testing.expectEqual(Position{ .line = 6, .character = 0 }, r.diagnostics[0].range.start);
     try testing.expectEqual(Position{ .line = 6, .character = 4 }, r.diagnostics[0].range.end);
-    const good = try diagnose(a, "/x/Sample.shp", sample);
+    const good = try diagnose(a, "/x/Sample.boink", sample);
     try testing.expect(good.parsed);
     try testing.expectEqual(@as(usize, 0), good.diagnostics.len);
-    const named = try diagnose(a, "/x/sample.shp", sample);
+    const named = try diagnose(a, "/x/sample.boink", sample);
     try testing.expectEqualStrings("FILE NAME", named.diagnostics[0].code);
 }
 
@@ -1286,14 +1286,14 @@ test "lsp_analyze: completion of fields, names in scope, and while typing" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const fields = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.shp", .text = sample, .position = pointAfter(sample, "{todo.") });
+    const fields = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.boink", .text = sample, .position = pointAfter(sample, "{todo.") });
     try testing.expect(hasLabel(fields, "title") and hasLabel(fields, "done") and !hasLabel(fields, "draft"));
-    const names = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.shp", .text = sample, .position = pointAfter(sample, "onclick={") });
+    const names = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.boink", .text = sample, .position = pointAfter(sample, "onclick={") });
     for ([_][]const u8{ "todo", "todos", "draft", "model", "event", "ctx", "left", "drop" }) |n| try testing.expect(hasLabel(names, n));
     // `{todo.` typed in a new hole: the buffer does not parse; the item is still in scope.
     const k = std.mem.indexOf(u8, sample, "{left").?;
     const typed = try std.mem.concat(a, u8, &.{ sample[0..k], "{todo.", sample[k..] });
-    const live = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.shp", .text = typed, .good = sample, .position = positionOf(typed, k + 6) });
+    const live = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.boink", .text = typed, .good = sample, .position = positionOf(typed, k + 6) });
     try testing.expect(hasLabel(live, "title"));
 }
 
@@ -1301,7 +1301,7 @@ test "lsp_analyze: definitions of an item, a field, a script function" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const req: Request = .{ .op = "define", .path = "/x/Sample.shp", .text = sample };
+    const req: Request = .{ .op = "define", .path = "/x/Sample.boink", .text = sample };
     var r = req;
     r.position = pointAfter(sample, "{todo.ti");
     const field = try define(a, testing.io, r);
@@ -1333,7 +1333,7 @@ test "lsp_analyze: `selected` in the body of an {#each ... select=}, from scope.
         \\</ul>
         \\
     ;
-    const in_body = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sel.shp", .text = src, .position = pointAfter(src, "class:on={") });
+    const in_body = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sel.boink", .text = src, .position = pointAfter(src, "class:on={") });
     try testing.expect(hasLabel(in_body, "selected") and hasLabel(in_body, "row"));
     var n: usize = 0;
     for (in_body) |it| if (std.mem.eql(u8, it.label, "selected")) {
@@ -1341,11 +1341,11 @@ test "lsp_analyze: `selected` in the body of an {#each ... select=}, from scope.
         try testing.expectEqualStrings("Bool: this item's key is the selected one", it.detail);
     };
     try testing.expectEqual(@as(usize, 1), n);
-    const outside = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sel.shp", .text = src, .position = pointAfter(src, "<p>{") });
+    const outside = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sel.boink", .text = src, .position = pointAfter(src, "<p>{") });
     try testing.expect(!hasLabel(outside, "selected") and !hasLabel(outside, "row"));
-    const def = try define(a, testing.io, .{ .op = "define", .path = "/x/Sel.shp", .text = src, .position = pointAfter(src, "{selec") });
+    const def = try define(a, testing.io, .{ .op = "define", .path = "/x/Sel.boink", .text = src, .position = pointAfter(src, "{selec") });
     try testing.expectEqual(@as(u32, 7), def[0].range.start.line); // the `select=` of the each
-    const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Sel.shp", .text = src, .position = pointAfter(src, "{selec") })).?;
+    const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Sel.boink", .text = src, .position = pointAfter(src, "{selec") })).?;
     try testing.expect(std.mem.indexOf(u8, h.contents.value, "selected : Bool") != null);
 }
 
@@ -1365,19 +1365,19 @@ test "lsp_analyze: a use of a component checked against its Props, from its open
     ;
     const counter = "<script lang=\"roc\" component>\nModel : { count : I64 }\n\nProps : { label : Str }\n</script>\n\n<b>{label}: {count}</b>\n";
     const renamed = "<script lang=\"roc\" component>\nModel : { count : I64 }\n\nProps : { title : Str }\n</script>\n\n<b>{title}: {count}</b>\n";
-    const req: Request = .{ .op = "diagnose", .path = "/x/Shop.shp", .text = user, .open = &.{.{ .path = "/x/Counter.shp", .text = counter }} };
+    const req: Request = .{ .op = "diagnose", .path = "/x/Shop.boink", .text = user, .open = &.{.{ .path = "/x/Counter.boink", .text = counter }} };
     const good = try diagnoseUses(a, testing.io, req);
     try testing.expectEqual(@as(usize, 1), good.uses.len);
     try testing.expectEqualStrings("Counter", good.uses[0]);
     for (good.diagnostics) |d| try testing.expect(!std.mem.eql(u8, d.code, "COMPONENT PROP"));
     var r2 = req;
-    r2.open = &.{.{ .path = "/x/Counter.shp", .text = renamed }};
+    r2.open = &.{.{ .path = "/x/Counter.boink", .text = renamed }};
     const bad = try diagnoseUses(a, testing.io, r2);
     var errs: usize = 0;
     var warns: usize = 0;
     for (bad.diagnostics) |d| if (std.mem.eql(u8, d.code, "COMPONENT PROP")) {
         if (d.severity == 1) errs += 1 else warns += 1;
-        try testing.expectEqualStrings("shpc", d.source); // shpc's own message (scope.zig `checkUses`)
+        try testing.expectEqualStrings("boink", d.source); // boink's own message (scope.zig `checkUses`)
         try testing.expectEqual(@as(u32, 6), d.range.start.line);
     };
     try testing.expectEqual(@as(usize, 1), errs); // `title` not given

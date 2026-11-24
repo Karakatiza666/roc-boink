@@ -22,7 +22,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 ossl() { timeout 30 openssl "$@" > /dev/null 2>&1 || { echo "[net] openssl $1 failed"; exit 1; }; }
-ossl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=shp-test-ca \
+ossl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=boink-test-ca \
 	-addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
 	-keyout "$DIR/ca.key" -out "$DIR/ca.pem"
 ossl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=localhost -keyout "$DIR/key.pem" -out "$DIR/leaf.csr"
@@ -53,7 +53,7 @@ done
 
 cd "$ROOT/platforms/desktop/host" || exit 1
 NET_HTTP=$(cat "$DIR/http.port") NET_HTTPS=$(cat "$DIR/https.port") NET_WS=$(cat "$DIR/ws.port") NET_WSS=$(cat "$DIR/wss.port") \
-	SHP_CA_FILE="$DIR/ca.pem" SHP_WS_KEEPALIVE_MS=300 \
+	BOINK_CA_FILE="$DIR/ca.pem" BOINK_WS_KEEPALIVE_MS=300 \
 	timeout 300 "$CARGO" test --release -j6 -q net_ -- --test-threads=1 > "$DIR/out" 2>&1
 rc=$?
 grep -E "^test |test result" "$DIR/out" | sed 's/^/[net] /'

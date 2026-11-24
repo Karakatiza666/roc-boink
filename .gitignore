@@ -12,21 +12,21 @@ reference/joy/build/
 reference/joy/platform/targets/
 reference/calculator/www/app.wasm
 /build/
-platforms/shpadoinkle/targets/
+platforms/web/targets/
 # The desktop host (scripts/desktop.sh host) and a cargo build without CARGO_TARGET_DIR
 platforms/desktop/targets/
 platforms/desktop/host/target/
-platforms/shpadoinkle/release.roc
-platforms/shpadoinkle/release-ops.roc
-platforms/shpadoinkle/ops.roc
-platforms/shpadoinkle/gates.roc
-platforms/shpadoinkle/gates-release.roc
-platforms/shpadoinkle/nosets-release.roc
-platforms/shpadoinkle/dev.roc
+platforms/web/release.roc
+platforms/web/release-ops.roc
+platforms/web/ops.roc
+platforms/web/gates.roc
+platforms/web/gates-release.roc
+platforms/web/nosets-release.roc
+platforms/web/dev.roc
 # The keep flavors (scripts/roc-build-app.sh, dev mode level 3)
-platforms/shpadoinkle/keep.roc
-platforms/shpadoinkle/ops-keep.roc
-platforms/shpadoinkle/gates-keep.roc
+platforms/web/keep.roc
+platforms/web/ops-keep.roc
+platforms/web/gates-keep.roc
 
 # Scratch files
 .tmp/

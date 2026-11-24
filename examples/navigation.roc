@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../platforms/shpadoinkle/main.roc",
+	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 	url: "https://github.com/niclas-ahden/roc-url/releases/download/0.7.0/DCKNTirZCLugy1ZydPLrYpefR71RYq1HFUpgQVSNvaFy.tar.zst",

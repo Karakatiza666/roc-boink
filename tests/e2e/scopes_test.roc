@@ -1,4 +1,4 @@
-# Label scopes and a reply (examples/scopes.roc, docs/SHPADOINKLE_WRITES.md W2). On
+# Label scopes and a reply (examples/scopes.roc, docs/BOINK_WRITES.md W2). On
 # a host with sets (scripts/l3-sets.sh) the reply of `go` writes `x.y`, which only
 # the branch shown by `go` reads: its hole must refresh, though that read path came
 # after the handler. `inc` writes `n` and calls only its hole. The render law holds

@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	ui: "../../packages/ui/main.roc",

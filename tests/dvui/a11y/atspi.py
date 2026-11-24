@@ -23,7 +23,7 @@ time limit; the app is killed if it is still running at the end.
 tests/dvui/window/run.sh uses): IsEnabled is a session-wide setting that the a11y bus
 launcher stores in GSettings (dconf), so turning it on through the user's session bus
 changed their desktop settings (and left them changed when a run was killed). main()
-refuses to run unless SHP_PRIVATE_BUS=1 and HOME is SHP_A11Y_HOME (the private session
+refuses to run unless BOINK_PRIVATE_BUS=1 and HOME is BOINK_A11Y_HOME (the private session
 sets both). Importing this file (tests/desktop/a11y/check.py does) changes nothing.
 
     sh tests/dvui/a11y/private-session.sh .tmp/a11y-dvui python3 -I -B tests/dvui/a11y/atspi.py EXE
@@ -166,7 +166,7 @@ def check(exe, show, fails):
         script = os.path.join(tmp, "a11y.in")
         with open(script, "w") as f:
             f.write('until 25000 expect text #clicks "clicked 2"\nclose\n')
-        env = dict(os.environ, SDL_VIDEO_DRIVER="x11", SHP_LOG="0", SHP_CHECK="1")
+        env = dict(os.environ, SDL_VIDEO_DRIVER="x11", BOINK_LOG="0", BOINK_CHECK="1")
         log = os.path.join(tmp, "app.out")
         with open(log, "w") as out:
             # From / : the image is an embedded asset, nothing is read next to the app.
@@ -239,8 +239,8 @@ def check(exe, show, fails):
 
 def private_session():
     """True inside private-session.sh's session (a private bus and HOME)."""
-    home = os.environ.get("SHP_A11Y_HOME")
-    return os.environ.get("SHP_PRIVATE_BUS") == "1" and bool(home) and os.environ.get("HOME") == home
+    home = os.environ.get("BOINK_A11Y_HOME")
+    return os.environ.get("BOINK_PRIVATE_BUS") == "1" and bool(home) and os.environ.get("HOME") == home
 
 
 def main():

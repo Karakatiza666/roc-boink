@@ -13,7 +13,7 @@ Evidence labels: **[measured]** run here; **[source]** read in the named code or
 | Question | Decision |
 |---|---|
 | Renderer | `blitz-dom` (Stylo, Taffy, Parley) + `blitz-paint` + Vello on wgpu; AccessKit on [decided] |
-| Frontend | `packages/html`, the web's frontend, unchanged in its API. Desktop-only things are platform modules and one custom element (`shp-window`) [decided] |
+| Frontend | `packages/html`, the web's frontend, unchanged in its API. Desktop-only things are platform modules and one custom element (`boink-window`) [decided] |
 | Host language | **Rust** for everything except the engine [decided] |
 | Engine | **The one Zig engine `hostlib/engine`, linked into the Rust host as a static library**, with a new native adapter (`H`) that writes an op buffer [decided; the integration is designed in 2 and prototyped in `zlink/`] |
 | Roc calls | The engine keeps its own Roc calls (holes, handlers, branches, gates, task write compute and commit) in Zig. Rust owns the Roc runtime symbols, every hosted function, and the calls of task bodies (2.3) |
@@ -42,9 +42,9 @@ Evidence labels: **[measured]** run here; **[source]** read in the named code or
             | holes, handlers, branches, gates,       | task bodies, take thunks
             | task-write boxes (callErased)           | (RustGlue call helpers)
   +---------+-----------------+        C ABI        +-+---------------------------------------+
-  | libshp_engine.a  (Zig)    | <-----------------> | desktop host  (Rust, staticlib)          |
-  |  hostlib/engine (shared   |  shp_engine_* (~16) |  roc runtime symbols, hosted functions   |
-  |  with the web host)       |  shp_host_*   (3)   |  scheduler + corosensei fibers           |
+  | libboink_engine.a  (Zig)    | <-----------------> | desktop host  (Rust, staticlib)          |
+  |  hostlib/engine (shared   |  boink_engine_* (~16) |  roc runtime symbols, hosted functions   |
+  |  with the web host)       |  boink_host_*   (3)   |  scheduler + corosensei fibers           |
   |  native adapter H:        |                     |  completion queue, IO threads            |
   |  op buffer, Roc glue      |  op buffer (read    |  op applier -> blitz-dom documents       |
   |  (ZigGlue)                |  by Rust after each |  event router (EventHandler)             |
@@ -115,11 +115,11 @@ Symbol ownership:
 | `roc_alloc`, `roc_realloc`, `roc_dealloc`, `roc_dbg`, `roc_expect_failed`, `roc_crashed` | Rust |
 | hosted functions (`roc_call`, `roc_write`, …) | Rust |
 | provided functions (`roc_init`, `roc_view`, `roc_render`, `roc_inspect`, `roc_drop_*`) | the app object; called by Zig (`init`, `view`, `render`, drops of template values) and by Rust (`inspect`, drops of its own values) |
-| `shp_engine_*` | Zig |
-| `shp_host_fatal`, `shp_host_on_free`, `shp_host_log` | Rust |
+| `boink_engine_*` | Zig |
+| `boink_host_fatal`, `boink_host_on_free`, `boink_host_log` | Rust |
 
 The `RocHost` context (allocator and crash callbacks used by glue helpers) is a Rust static; Zig gets
-its address in `shp_engine_init` and treats it as the ZigGlue `RocHost` (same `extern struct`
+its address in `boink_engine_init` and treats it as the ZigGlue `RocHost` (same `extern struct`
 layout; both glues assert size and offsets).
 
 ### 2.3 The C surface
@@ -128,22 +128,22 @@ Zig exports (mutating entries are main-stack only and not reentrant; the adapter
 
 | Function | Role |
 |---|---|
-| `shp_engine_init(roc_host, flags)` | debug and check flags |
-| `shp_engine_start(flags_ptr, flags_len)` | `roc_init`, `roc_view`, compile, mount the root block; ops in the buffer |
-| `shp_engine_dispatch(block, handler, data_ptr, data_len) -> u32` | `runActs` (Roc handlers); 1 if ops were written |
-| `shp_engine_fire(block, sub, data_ptr, data_len) -> u32` | a subscription fires |
-| `shp_engine_write_compute(block, box, *out) -> bool` | **on the task's fiber**: run the task's write box (a crash abandons the task, R14) |
-| `shp_engine_write_commit(block, out)` | on the main stack (`callOnMain`): install the model, refresh, ops |
-| `shp_engine_defer_apply(anchor, box)` | R8 defers, main stack |
-| `shp_engine_model(block) -> RocBox`, `shp_engine_env(block) -> RocList(u64)` | `Host.model!`, `Host.env!` (read only; safe from `shp_host_on_free`) |
-| `shp_engine_live(handle) -> bool`, `shp_engine_epoch() -> u32` | stale replies; `when!` wakeups (R10) |
-| `shp_engine_ops(*len) -> *const Op`, `shp_engine_ops_clear()` | the op buffer |
-| `shp_engine_render() -> RocStr`, `shp_engine_check_report(...)` | the render law check and the convention check (debug builds) |
-| `shp_engine_deinit()` | free everything (0 live Roc allocations at exit) |
+| `boink_engine_init(roc_host, flags)` | debug and check flags |
+| `boink_engine_start(flags_ptr, flags_len)` | `roc_init`, `roc_view`, compile, mount the root block; ops in the buffer |
+| `boink_engine_dispatch(block, handler, data_ptr, data_len) -> u32` | `runActs` (Roc handlers); 1 if ops were written |
+| `boink_engine_fire(block, sub, data_ptr, data_len) -> u32` | a subscription fires |
+| `boink_engine_write_compute(block, box, *out) -> bool` | **on the task's fiber**: run the task's write box (a crash abandons the task, R14) |
+| `boink_engine_write_commit(block, out)` | on the main stack (`callOnMain`): install the model, refresh, ops |
+| `boink_engine_defer_apply(anchor, box)` | R8 defers, main stack |
+| `boink_engine_model(block) -> RocBox`, `boink_engine_env(block) -> RocList(u64)` | `Host.model!`, `Host.env!` (read only; safe from `boink_host_on_free`) |
+| `boink_engine_live(handle) -> bool`, `boink_engine_epoch() -> u32` | stale replies; `when!` wakeups (R10) |
+| `boink_engine_ops(*len) -> *const Op`, `boink_engine_ops_clear()` | the op buffer |
+| `boink_engine_render() -> RocStr`, `boink_engine_check_report(...)` | the render law check and the convention check (debug builds) |
+| `boink_engine_deinit()` | free everything (0 live Roc allocations at exit) |
 
-Rust exports: `shp_host_fatal(msg, len) -> !` (OOM, `H.fail`, Zig panics),
-`shp_host_on_free(block)` (a block is about to be freed: cancel the tasks it owns, R7; keep the R9
-snapshot), `shp_host_log(ptr, len)`.
+Rust exports: `boink_host_fatal(msg, len) -> !` (OOM, `H.fail`, Zig panics),
+`boink_host_on_free(block)` (a block is about to be freed: cancel the tasks it owns, R7; keep the R9
+snapshot), `boink_host_log(ptr, len)`.
 
 About 16 + 3 functions. Size estimates [inferred, from the web `Web` adapter (~250 lines of `H`),
 the DVUI `engine/engine.zig` (505 lines) and `ops.zig` (61)]: **Zig native adapter 500–700 lines**,
@@ -163,7 +163,7 @@ The adapter uses **`.html` output, as the web does**, and writes an op buffer li
   length** [M0: `platforms/desktop/engine/ops.zig`]. Pointers into engine memory were the first plan,
   but a native small `RocStr` keeps its bytes inline in the struct, so a name's address depends on
   where the template keeps it; offsets also stay valid when the arena grows. Rust reads
-  `shp_engine_ops` and `shp_engine_arena`, applies, then calls `shp_engine_ops_clear`.
+  `boink_engine_ops` and `boink_engine_arena`, applies, then calls `boink_engine_ops_clear`.
 
 Why `.html` and not the DVUI's `.tree` output: the DOM a template makes is then **byte-identical to
 the browser's** (adjacent static texts joined, void tags without children, one `style` group per
@@ -197,7 +197,7 @@ winit event -> UiEvent -> EventDriver::new(&mut doc, Router).handle_ui_event(..)
                  Router::handle_event(chain, event, ..): for node in chain, look up ON entries
                  (node, event name) -> push (block, handler, data) to PENDING; return
           <- driver dropped, doc borrow released
-for (block, handler, data) in PENDING: shp_engine_dispatch(..)                       [no doc borrow]
+for (block, handler, data) in PENDING: boink_engine_dispatch(..)                       [no doc borrow]
 apply op buffer to documents                                                           [doc borrowed]
 ```
 
@@ -216,12 +216,12 @@ apply op buffer to documents                                                    
 
 | Path | Rule |
 |---|---|
-| A handler (inside `shp_engine_dispatch`) calls a hosted function | `roc_start`, `roc_cancel_key`, `roc_call` non-waiting kinds only enqueue or answer; none calls a mutating engine entry. `roc_write` from the main stack while the engine runs acts is queued and committed after `runActs` returns (assert in debug) |
-| `shp_host_on_free` during a refresh | may call only read entries (`shp_engine_env`, `shp_engine_model`) |
+| A handler (inside `boink_engine_dispatch`) calls a hosted function | `roc_start`, `roc_cancel_key`, `roc_call` non-waiting kinds only enqueue or answer; none calls a mutating engine entry. `roc_write` from the main stack while the engine runs acts is queued and committed after `runActs` returns (assert in debug) |
+| `boink_host_on_free` during a refresh | may call only read entries (`boink_engine_env`, `boink_engine_model`) |
 | A fiber calls `roc_write` | compute on the fiber, commit via `callOnMain` (the fiber switches to the main stack, which is not inside the engine: fibers only run from the scheduler's turn) |
 | A native dialog pumping the loop | dialogs run on IO threads (6.4), never on the main thread |
 
-The adapter keeps a Zig-side `in_engine` flag and calls `shp_host_fatal` on a violation.
+The adapter keeps a Zig-side `in_engine` flag and calls `boink_host_fatal` on a violation.
 
 ### 2.6 Memory, panics, errors across the boundary
 
@@ -229,10 +229,10 @@ The adapter keeps a Zig-side `in_engine` flag and calls `shp_host_fatal` on a vi
   Engine memory: Zig `std.heap.c_allocator` (also `malloc`). Rust: the system allocator. Ownership
   never crosses implicitly: Roc values follow the glue's ownership rules (hosted arguments owned by
   the callee, provided results owned by the caller); engine buffers are read by Rust only between an
-  engine call and `shp_engine_ops_clear`; Rust copies what it keeps.
+  engine call and `boink_engine_ops_clear`; Rust copies what it keeps.
 - **Panics.** Rust: `panic = "abort"` in every profile, a panic hook that logs the running task's
   path. Zig: `pub const panic = std.debug.FullPanic(fatal)` routes bounds and safety panics to
-  `shp_host_fatal` [measured in `zlink/`]; `H.oom` and `H.fail` call it too. No unwinding ever
+  `boink_host_fatal` [measured in `zlink/`]; `H.oom` and `H.fail` call it too. No unwinding ever
   crosses Zig, Roc or a fiber switch.
 - **Engine build mode.** `ReleaseSafe` for the engine (bounds checks are cheap next to Roc calls);
   the debug convention checks stay a runtime flag as today.
@@ -241,14 +241,14 @@ The adapter keeps a Zig-side `in_engine` flag and calls `shp_host_fatal` on a vi
 
 ### 2.7 Build and linking
 
-**Recommendation: `build.rs` runs the pinned `tools/zig/zig`** to build `libshp_engine.a` for the
+**Recommendation: `build.rs` runs the pinned `tools/zig/zig`** to build `libboink_engine.a` for the
 Cargo target, from the repo's `hostlib/engine` and `platforms/desktop/engine/`. Reasons: the engine
 changes together with the web host and the core package; a checked-in binary would drift and need a
 second CI path. `zlink/build.rs` (40 lines) is the prototype [measured]:
 
 ```
-zig build-lib -static -fPIC -fcompiler-rt -lc -OReleaseSafe -target <zig triple> -femit-bin=$OUT_DIR/libshp_engine.a
-cargo:rustc-link-lib=static=shp_engine
+zig build-lib -static -fPIC -fcompiler-rt -lc -OReleaseSafe -target <zig triple> -femit-bin=$OUT_DIR/libboink_engine.a
+cargo:rustc-link-lib=static=boink_engine
 ```
 
 - **compiler-rt:** `-fno-compiler-rt` fails to link (`__zig_probe_stack` is Zig-only); with
@@ -283,8 +283,8 @@ cargo:rustc-link-lib=static=shp_engine
   Rust from Linux. Windows: build the engine with `-target x86_64-windows-msvc` to match the Rust
   MSVC target's CRT.
 - **Developers** of the platform need Rust (stable, pinned with `rust-toolchain.toml`) and the
-  repo's `tools/zig/zig`. One command: `cargo build -p shp-desktop-host` (build.rs finds Zig through
-  `SHP_ZIG` or the repo path).
+  repo's `tools/zig/zig`. One command: `cargo build -p boink-desktop-host` (build.rs finds Zig through
+  `BOINK_ZIG` or the repo path).
 
 ### 2.8 Tests of the engine
 
@@ -415,17 +415,17 @@ an ordinary function call there (fibers always return to the turn), so it stays 
 
 ### 5.3 Multiple windows
 
-A window is an element of the view: `<shp-window title=… width=… height=…>` made by the new `Window`
+A window is an element of the view: `<boink-window title=… width=… height=…>` made by the new `Window`
 module (7.1). Each OS window has its own `BaseDocument` (Blitz node ids are per document).
 `Window.window(attrs, content)` wraps `content` in a slot (`Html.show(always_true, content)`), so a
-`shp-window` element's only child in its template is the slot anchor; the applier creates the
-window and its document when it clones a `shp-window`, and moves the anchor (a comment node) into
+`boink-window` element's only child in its template is the slot anchor; the applier creates the
+window and its document when it clones a `boink-window`, and moves the anchor (a comment node) into
 the new document's `<body>`. Every block cloned before that anchor lands in that document. Content
-outside any `shp-window` goes to the main window (the first `shp-window`, else a default window).
-`close` on a `shp-window` dispatches its `on_close` handler; with none, closing the main window
-exits (R17). On the web, `shp-window` is an unknown element rendered in place.
+outside any `boink-window` goes to the main window (the first `boink-window`, else a default window).
+`close` on a `boink-window` dispatches its `on_close` handler; with none, closing the main window
+exits (R17). On the web, `boink-window` is an unknown element rendered in place.
 **Built in M6 (12, M6):** as above, with one handle table `(window, NodeId)` for all documents;
-unmounting a window closes it, unmounting the main window's `shp-window` ends the app; a
+unmounting a window closes it, unmounting the main window's `boink-window` ends the app; a
 secondary window without `on_close` stays open; the window attributes (title, size, limits,
 position, resizable) are live; `Window.close!`/`set_title!` were not needed (attributes and
 unmounting do it).
@@ -487,7 +487,7 @@ thread of its own.
 The platform never downloads a remote URL for `<img>`, CSS `url()` or `<link>` at run time. The
 asset provider (`shell::AssetNet`) serves `asset:NAME` (and relative URLs) from the app's embedded
 assets and refuses everything else; a refusal is reported once per URL on standard error, naming
-the URL and pointing to `Desktop.add_assets!` (`SHP_QUIET_ASSETS=1` silences it; the harness reads
+the URL and pointing to `Desktop.add_assets!` (`BOINK_QUIET_ASSETS=1` silences it; the harness reads
 the list with `expect refused URL`). Reasons: no tracking or network traffic the app did not ask
 for, the same rendering offline, deterministic tests.
 
@@ -539,10 +539,10 @@ app-level record of functions. `Window.window` renders in place on the web.
 - Default font: bundle one UI font (e.g. Inter or Noto Sans, OFL) and set it in the host's UA
   sheet, with system fonts as fallback (CJK, emoji). Tests run with system fonts off (9.1).
   **M3:** Noto Sans Regular and Bold, Latin subsets (24 KB each, `host/fonts/`, OFL); the
-  harness uses them only, the window adds them to the system fonts (`SHP_FONTS=bundled`: only them).
-- Tailwind role colours under a theme class: `packages/html/shpadoinkle.css` (M3), the role
-  utilities with `@theme inline`, so `bg-surface` reads `var(--shp-surface)` where it is used and
-  `.dark { --shp-*: ... }` anywhere in the tree switches them (web and desktop alike).
+  harness uses them only, the window adds them to the system fonts (`BOINK_FONTS=bundled`: only them).
+- Tailwind role colours under a theme class: `packages/html/boink.css` (M3), the role
+  utilities with `@theme inline`, so `bg-surface` reads `var(--boink-surface)` where it is used and
+  `.dark { --boink-*: ... }` anywhere in the tree switches them (web and desktop alike).
 
 ---
 
@@ -645,7 +645,7 @@ Chromium by eye once.
   the document before the window opens overlaps nothing today; M6 can try building it on a thread
   while the window and device come up.
 - Run-time dependencies: libc, libm, libgcc_s only; everything else `dlopen`ed [measured]. Linux
-  needs a Vulkan or GL driver (wgpu falls back to GL); document a `SHP_RENDERER=cpu` fallback using
+  needs a Vulkan or GL driver (wgpu falls back to GL); document a `BOINK_RENDERER=cpu` fallback using
   `VelloCpuWindowRenderer` (softbuffer) for machines without GPU drivers.
 - Build time for platform developers: ~2–3 min clean, seconds incremental [measured].
 
@@ -657,13 +657,13 @@ Each ends with CI green (Linux first). Risky items first.
 
 | # | Milestone | Exit criteria |
 |---|---|---|
-| **M0** | **Skeleton and linking.** `platforms/desktop` with `main.roc` (DVUI header, Html views), RustGlue + ZigGlue generated from it, Rust `staticlib` host with `roc_alloc` & co., `build.rs` building `libshp_engine.a` with the native adapter (op buffer only, no DOM yet), `roc build` of a counter app linking `libhost.a` | counter app builds and runs headless: `start`, a scripted dispatch, ops dumped as text; `nm` shows no duplicate strong compiler-rt symbols among Roc, Zig and Rust; 0 live Roc allocations at exit |
+| **M0** | **Skeleton and linking.** `platforms/desktop` with `main.roc` (DVUI header, Html views), RustGlue + ZigGlue generated from it, Rust `staticlib` host with `roc_alloc` & co., `build.rs` building `libboink_engine.a` with the native adapter (op buffer only, no DOM yet), `roc build` of a counter app linking `libhost.a` | counter app builds and runs headless: `start`, a scripted dispatch, ops dumped as text; `nm` shows no duplicate strong compiler-rt symbols among Roc, Zig and Rust; 0 live Roc allocations at exit |
 | **M1** | **Fibers and the scheduler port.** corosensei tasks, `Host.*` hosted functions, timers, `Task`, the simulation clock; stack-overflow trap | `tests/dvui/sched`, `fiberpf`, `scripted` pass on the Rust host with the same expected output; abandon/crash/watchdog cases pass |
-| **M2** | **Blitz applier and window.** Op applier (TEMPLATE…UNSUB) on `blitz-dom`, event router, winit loop, Vello, `ShellProvider` with IME, `shp-window` main window | todos and counter examples run in a window on Wayland and X11; render law holds every turn; IME manual check with fcitx5; idle CPU check |
+| **M2** | **Blitz applier and window.** Op applier (TEMPLATE…UNSUB) on `blitz-dom`, event router, winit loop, Vello, `ShellProvider` with IME, `boink-window` main window | todos and counter examples run in a window on Wayland and X11; render law holds every turn; IME manual check with fcitx5; idle CPU check |
 | **M3** | **Headless test harness.** Rect/pixel goldens, script driver, Blitz patches for `submit`/`change`/placeholder as PRs | 20+ desktop scripts from `tests/dvui/typing` and `window` intents pass headless in CI |
 | **M4** | **IO.** HTTP(S) (ureq + rustls), WebSockets (tungstenite), files, processes, stdio, clipboard, dialogs | `tests/dvui/real` and `net` intents pass (local test servers); roc-websocket conformance passes |
 | **M5** | **Lists and components.** `each_window` culling in the engine (web too), `packages/ui` components (menu, dialog, select, tooltip, table, tree) | 100k-row list scrolls with resolve < 2 ms; component scripts pass on desktop and in the web e2e suite |
-| **M6** | **Multi-window, a11y, packaging.** (done, 12 M6) More `shp-window`s, AccessKit adapter, AT-SPI test, release bundle with prebuilt `libhost.a`, bundled font, size profile | `atspi.py` checks pass; a fresh machine runs a released app with only libc; binary size and first-frame numbers recorded |
+| **M6** | **Multi-window, a11y, packaging.** (done, 12 M6) More `boink-window`s, AccessKit adapter, AT-SPI test, release bundle with prebuilt `libhost.a`, bundled font, size profile | `atspi.py` checks pass; a fresh machine runs a released app with only libc; binary size and first-frame numbers recorded |
 | **M7** | **macOS, then Windows.** (portable part done on Linux, 12 M7: cross builds, per-OS fibers and IO, one GPU device; the per-OS runs wait for a machine) CI runners per OS, engine via Zig per target, fibers on AArch64/Windows | the M3 headless suite passes on each OS; the window smoke test runs on each |
 
 ---
@@ -690,25 +690,25 @@ output), `scripts/desktop.sh` (`glue [--check]`, `host`, `test`, `crt`, `bless`)
   in the `H` parameter, which the shared engine reads like the web's `const`).
 - **Engine changes:** one, generic: `compile.zig`'s `.html` template got `deinit` (the native host
   frees everything at exit; the web never calls it).
-- **Not in M0:** `shp_engine_defer_apply` (R8 defers need the scheduler, M1); hosted functions are
+- **Not in M0:** `boink_engine_defer_apply` (R8 defers need the scheduler, M1); hosted functions are
   stubs (`model!`/`env!` read the engine; `call!` answers status 0; `start!`/`write!` drop their box
   with a note; the task-only ones are fatal); `rust-toolchain.toml` (a pin would make rustup fetch a
   toolchain; `rust-version = "1.100"` in `Cargo.toml` instead).
-- **Fiber entry.** `shp_engine_write_compute` is not a mutating entry (it only reads the model and
-  the env) and refuses to run while the engine runs; `shp_engine_write_commit` is. M1 must queue a
-  `roc_write` made from the main stack inside `shp_engine_dispatch` (2.5).
+- **Fiber entry.** `boink_engine_write_compute` is not a mutating entry (it only reads the model and
+  the env) and refuses to run while the engine runs; `boink_engine_write_commit` is. M1 must queue a
+  `roc_write` made from the main stack inside `boink_engine_dispatch` (2.5).
 - **Block handles carry a generation** (e.g. `1048578` = generation 1, index 2 after a switch
   remounted a list): the router stores the handle the ON op gave, never an index.
 
 ### M1 (2026-11-21)
 
-What exists: `platforms/desktop/sched/` (crate `shp-sched`: `fiber.rs` mmap stacks with a guard and
+What exists: `platforms/desktop/sched/` (crate `boink-sched`: `fiber.rs` mmap stacks with a guard and
 a pool, `guard.rs` the SIGSEGV handler, canary and `in_host` mark, `sched.rs` the port of
 `sched.zig` with its 13 unit tests), the host's task layer `host/src/tasks.rs` (port of the
 simulation, record and real parts of `tasks.zig`), `completion.rs` (queue + waker), `view.rs`
 (DOM, task-node starts, render law), `script.rs` (the DVUI script driver: `--script FILE`),
 real `hosted.rs`; `tests/desktop/sched/` (the 12 DVUI scheduler apps with html views, 13 scripts,
-goldens, `run.sh`, plus `search-real.txt`), `tests/desktop/fiberpf/` (Rust host on `shp-sched`),
+goldens, `run.sh`, plus `search-real.txt`), `tests/desktop/fiberpf/` (Rust host on `boink-sched`),
 `tests/desktop/scripted/`; `scripts/desktop.sh sched|fiberpf|scripted|bless-sched`, all in `test`.
 
 - **Results.** All 13 sched scripts: seed 0 equals the golden, seeds 1–20 equal its steps, and the
@@ -722,18 +722,18 @@ goldens, `run.sh`, plus `search-real.txt`), `tests/desktop/fiberpf/` (Rust host 
   a hosted function) is the controlled fatal exit 3, as DVUI. With the canary off and a 4 MiB stack
   the fault lands in malloc at `--opt speed` (exit 3, as DVUI) but in Roc code at `--opt dev` (exit 0);
   the test accepts both there.
-- **Deviations from section 4.** Stacks are 8 MiB (`SHP_TASK_STACK_MB`) with a 256 KiB guard, mapped
+- **Deviations from section 4.** Stacks are 8 MiB (`BOINK_TASK_STACK_MB`) with a 256 KiB guard, mapped
   `MAP_NORESERVE` and trimmed with `MADV_DONTNEED` on release, not 256 KiB `DefaultStack`s: DVUI
   parity (deep Roc recursion in tasks). The scheduler is a separate crate so fiberpf and unit tests
   use it without the engine. No thread-local current task: one global scheduler, main thread only.
-- **Engine exports added:** `shp_engine_defer_apply`, `shp_engine_act` (the acting handler or
-  subscription: a task's owner and path), `shp_engine_anchor`, `shp_engine_first_node`,
-  `shp_engine_running`, `shp_engine_keep_before` / `shp_engine_before_model` (R9 snapshots),
-  `shp_engine_unmount` (the end check applies the root's REMOVE ops); `runAct` keeps the act.
+- **Engine exports added:** `boink_engine_defer_apply`, `boink_engine_act` (the acting handler or
+  subscription: a task's owner and path), `boink_engine_anchor`, `boink_engine_first_node`,
+  `boink_engine_running`, `boink_engine_keep_before` / `boink_engine_before_model` (R9 snapshots),
+  `boink_engine_unmount` (the end check applies the root's REMOVE ops); `runAct` keeps the act.
 - **Writes.** On a fiber: `write_compute` there (a crash in it abandons the task), `write_commit` via
   `call_on_main`. On the main stack inside an engine call (`Ctx.access!` in a handler): queued and
   applied with `defer_apply` right after that call. Task nodes: the SUB op of kind `task` is
-  started (`shp_engine_fire`) after its ops were applied.
+  started (`boink_engine_fire`) after its ops were applied.
 - **Task names** use the nearest `id` from the block's first DOM node up (no task node in the DOM);
   ports put ids where DVUI's ancestors had them (lists: `main#main`).
 - **Real mode is minimal:** wall clock, timers, the 8 ms budget, watchdog and busy detector in time,
@@ -754,21 +754,21 @@ What exists: the Blitz dependencies in `host/Cargo.toml` (git rev `6636442` of `
 without `file-input`, `custom-widget`, ICU), `host/src/blitzview.rs` (the op applier), `router.rs`
 (the event router), `shell.rs` (`ShellProvider` and the embedded-asset `NetProvider`),
 `window.rs` (winit loop, Vello), `ui.rs` (what the window and the headless driver share:
-`deliver`, `run`, `every` timers, `vello_cpu` paint), `uiscript.rs` (`app --shp-ui FILE`, the
+`deliver`, `run`, `every` timers, `vello_cpu` paint), `uiscript.rs` (`app --boink-ui FILE`, the
 headless Blitz driver); `examples/desktop/todos.roc` (+ `todos.css`, the generated `tw.css`);
 `tests/desktop/m2/` (scripts and expected output for counter, lists, todos, ime, events, and
 `events.roc`), `tests/desktop/manual/ime.sh`; `scripts/desktop.sh ui|run|window`, the `ui`
 scripts in `test`, the CI step `desktop-window`.
 
 - **Results.** 5 Blitz scripts pass with the render law after every step against the Blitz DOM
-  and the text DOM (`--shp-check`), 0 live Roc allocations, no nodes left in `<body>`; 3 applier
+  and the text DOM (`--boink-check`), 0 live Roc allocations, no nodes left in `<body>`; 3 applier
   unit tests. Window [measured, release]: first frame 125 ms (Wayland), 145 ms (X11/XWayland) for
   the todos app; idle 3 s after it: 20 ms CPU / 2 frames (Wayland), 0 ms / 1 frame (X11).
   Screenshots: `.tmp/screens/blitz-m2/todos.png` (`vello_cpu`, from `todos.txt`),
-  `todos-dark.png`, `todos-window.png` (the window's document, `--shp-screenshot`).
+  `todos-dark.png`, `todos-window.png` (the window's document, `--boink-screenshot`).
 - **The text DOM stays.** `view::flush` applies every batch to `opdom` and to Blitz; the law
   compares both with `View.render` (the M0/M1 suites use only `opdom`, unchanged). The Blitz
-  document exists only in the window and in `--shp-ui`, created before `engine::start` so it
+  document exists only in the window and in `--boink-ui`, created before `engine::start` so it
   gets every op.
 - **Applier details.** Templates are parsed (since Q0: in the namespace of the insertion parent, with a detached `svg`, `math` or `<template>` context element, one parse per template and namespace) by blitz-html's sink
   (`DocumentHtmlParser::parse_inner_html_into_mutator`), so `<tr>` and friends parse as in the
@@ -793,23 +793,23 @@ scripts in `test`, the CI step `desktop-window`.
 - **Loop.** `run_app` with an `ApplicationHandler` wrapper that keeps the exit status;
   `about_to_wait` runs one turn (`ui::run` of the recorded events and due timers,
   `tasks::after_dispatch`, `tasks::real_turn(0)`, flush) and redraws only when ops were applied
-  or Blitz asked (`HostShell::take_redraw`). The law runs in the window only with `--shp-check`.
-  `--shp-exit-after MS` is the idle check (frames and CPU of MS after the first frame).
+  or Blitz asked (`HostShell::take_redraw`). The law runs in the window only with `--boink-check`.
+  `--boink-exit-after MS` is the idle check (frames and CPU of MS after the first frame).
 - **Stylesheets.** `<style>` in the view (Tailwind output imported as `Str`), `style`
   attributes, and `<link rel=stylesheet href=NAME>` served from `Desktop.add_assets!` (base URL
   `asset:///`; `events.roc` checks it). Tailwind's `dark` variant on an element below `:root`
   needs the preset's `--color-*` declared again under `.dark` (a custom property's `var()` is
   substituted where it is declared): `examples/desktop/todos.css` does it; the DVUI host avoided
   it by writing the roles on each window root.
-- **`shp-window` (minimal).** The first top-level `shp-window` of a cloned block is the main
+- **`boink-window` (minimal).** The first top-level `boink-window` of a cloned block is the main
   window: its `title` (live), `width` and `height` (at creation) are used; `<title>` also sets
   the title (Blitz). Content outside it, more windows, `on_close`, the `Window` module: M6.
 - **Not in M2:** AccessKit (M6), clipboard (M4), the cursor follows Blitz (`set_cursor`), a
-  bundled font (system fonts; goldens wait for M3's bundled font), a `SHP_RENDERER=cpu` fallback.
+  bundled font (system fonts; goldens wait for M3's bundled font), a `BOINK_RENDERER=cpu` fallback.
 
 ### M3 (2026-11-21)
 
-What exists: the harness in `host/src/uiscript.rs` (`app --shp-ui FILE`; vocabulary in its
+What exists: the harness in `host/src/uiscript.rs` (`app --boink-ui FILE`; vocabulary in its
 header: `size`/`resize`, `click`, `dblclick`, `hover`, `toggle`, `focus`, `type`, `submit`,
 `key SPEC [N]`, `paste`, `ime ...`, `wheel`/`scroll`, `scheme light|dark`, `wait`, `until MS
 expect ...`, `screenshot`, `dump rects`, and `expect` text, texts, value, checked, attr, noattr,
@@ -819,10 +819,10 @@ dumps, PNG compare: a pixel differs above TOL per channel, default 32; at most P
 may, default 5; the actual image goes to `.tmp/desktop/ui/actual/`); `host/src/fonts.rs` and
 `host/fonts/` (the bundled font, its licence and how it was made); the Blitz patch set
 `platforms/desktop/patches/blitz/` (8 patches, README); `scripts/desktop.sh blitz`, `ui` over
-`tests/desktop/m2` and `m3`, `bless` (`SHP_BLESS=1` writes goldens);
+`tests/desktop/m2` and `m3`, `bless` (`BOINK_BLESS=1` writes goldens);
 `tests/desktop/m3/` (three apps: `forms.roc`, `layout.roc`, `keys.roc`, plus the todos and
 counter examples; 21 scripts with expected outputs; `goldens/`: 9 rect dumps, 10 PNGs);
-`packages/html/shpadoinkle.css`.
+`packages/html/boink.css`.
 
 - **Results.** 26 harness scripts pass headless (5 of M2, 21 of M3; 375 steps of M3, 194 of
   them expectations), with the render law after every step on the Blitz DOM and the text DOM, 0
@@ -859,14 +859,14 @@ counter examples; 21 scripts with expected outputs; `goldens/`: 9 rect dumps, 10
 - **`accent-color`:** since Q4 (Stylo 0001, Blitz 0033) checkboxes and radios paint with it;
   `text-*` next to `accent-*` is no longer needed.
 - **Tailwind's `dark` below `:root`:** not a Blitz bug (a custom property inherits its computed
-  value in browsers too). Fixed by a preset: `packages/html/shpadoinkle.css` with `@theme
+  value in browsers too). Fixed by a preset: `packages/html/boink.css` with `@theme
   inline`; `examples/desktop/todos.css` uses it and lost its repeated `--color-*` block.
 - **Deviations:** (1) DVUI's `tests/dvui/typing` is a compile-time suite of DVUI's typed props
   (`bad_*.roc` must fail `roc check`); it has no renderer-independent intent for `packages/html`,
   whose attributes are untyped. Its name's other meaning, keyboard typing, is what M3 ports
   (textsync, textedit, textarea, focus, IME). (2) DVUI window intents tied to DVUI widgets or
   multiple OS windows (`widgets`: slider, picker, split drag, file drop; `windows`: child
-  windows) wait for `packages/ui` (M5) and `shp-window`s (M6); `dashboard` needs real HTTP (M4).
+  windows) wait for `packages/ui` (M5) and `boink-window`s (M6); `dashboard` needs real HTTP (M4).
   (3) No fork; a local patch series (3.3). (4) Pixel goldens use a tolerance (vello_cpu's SIMD
   paths differ between CPUs); rects carry the exact checks.
 - **For M4:** `HostShell` has no clipboard: Blitz's Ctrl+C/V in text fields call
@@ -876,7 +876,7 @@ counter examples; 21 scripts with expected outputs; `goldens/`: 9 rect dumps, 10
   refuses non-`asset:` URLs, so `<img src=https://...>` stays empty: decide whether
   `blitz-net`-style fetching goes through our HTTP thread pool. The harness's `wait`/`until`
   run the real loop (timers, the completion queue), so M4's IO suites can drive local servers
-  (`tests/dvui/net/servers.py`) from `--shp-ui` scripts. `open_file_dialog` stays unused
+  (`tests/dvui/net/servers.py`) from `--boink-ui` scripts. `open_file_dialog` stays unused
   (synchronous); `File.choose!` needs our own dialog thread. Real-mode HTTP, WebSockets, files
   and processes still answer status 0 (M1).
 
@@ -886,7 +886,7 @@ What exists: `host/src/hostio/` (the IO layer: `pool`, `http`, `ws`, `files`, `p
 `stdio`, `desktop`, `tls`, and the wire tests `net_tests`), the real kinds wired into
 `tasks.rs` (`io_wait` for operations with one completion, `ready_wait` for receive-type waits:
 WebSocket receive, stdin lines, a child's lines and exit, watch changes), `host/src/run.rs`
-(`app --shp-run [ARGS]`: the headless real runner with the DVUI exit check), `until MS expect` in
+(`app --boink-run [ARGS]`: the headless real runner with the DVUI exit check), `until MS expect` in
 the task script driver, the task layer's lines (`clipboard`, `expect clipboard|running|conns`)
 and `expect refused URL` in the harness, the clipboard in `HostShell` (Blitz's Ctrl+C, X, V);
 `tests/desktop/real/` (the CLI ports `apps/{stdio,lines,tool,fsprobe,wsprobe}.roc`, the DVUI
@@ -909,8 +909,8 @@ real-host scripts on the sched apps, `search-ui.txt`, `run.sh`), `tests/desktop/
   scripts +2 (`m4/clipboard`, `m4/images`). The roc-websocket feature records (`WebSocket.ops`)
   are what wsprobe drives: every kind and status matches the DVUI adapter's golden.
 - **What is real:** kinds 1 (HTTP(S), ureq 3 + rustls/ring, system roots or the compiled-in
-  Mozilla set, plus `SHP_CA_FILE`), 10 and 11 (stdin reader, stdout/stderr writer thread in
-  `--shp-run` and the window, R16), 16 (digests), 20 to 28 (tungstenite 0.30, one thread per
+  Mozilla set, plus `BOINK_CA_FILE`), 10 and 11 (stdin reader, stdout/stderr writer thread in
+  `--boink-run` and the window, R16), 16 (digests), 20 to 28 (tungstenite 0.30, one thread per
   connection, non-blocking after the handshake, `poll` on the socket and an eventfd), 30 to 38
   (files, atomic write, watch), 35 (chooser), 40/41 (clipboard), 45/46 (xdg-open, notify-send),
   50 to 56 (processes in their own group, SIGTERM then SIGKILL after 2 s, a pidfd to reap at
@@ -920,12 +920,12 @@ real-host scripts on the sched apps, `search-ui.txt`, `run.sh`), `tests/desktop/
   joins every thread (connection threads get until 1.8 s to finish their closing handshakes).
 - **Decisions.** Remote images: 6.5 [decided by the user]. Clipboard: `arboard` (X11, Wayland
   data-control, else XWayland's) in a window, opened at first use; the app's own in-memory
-  clipboard everywhere else (`--shp-run`, the script drivers, the harness), so no test touches
+  clipboard everywhere else (`--boink-run`, the script drivers, the harness), so no test touches
   the user's clipboard; one clipboard for kinds 40/41 and text fields. winit 0.31's data
   transfer was not used: it is asynchronous through window events, while kind 40 and Blitz's
   `ShellProvider` want an answer now. Dialogs: rfd (xdg portal, zenity fallback) on a thread of
   its own, never joined (a dialog cannot be interrupted; a canceled one's answer is dropped);
-  `SHP_CHOOSER` answers in tests and headless; manual check only.
+  `BOINK_CHOOSER` answers in tests and headless; manual check only.
 - **Deviations.** (1) A peer's Close is echoed by tungstenite at once, not after the app read the
   messages still queued (DVUI); nothing the suites see. (2) tungstenite fails a handshake when a
   subprotocol was offered and the server picked none (browsers accept it). (3) Every HTTP request
@@ -936,10 +936,10 @@ real-host scripts on the sched apps, `search-ui.txt`, `run.sh`), `tests/desktop/
   of the directory listing (size, mtime, inode), so both paths mean the same. (5) The test TLS
   certificate is a CA plus a leaf: rustls refuses a self-signed CA certificate as a server's own
   (DVUI's single certificate). (6) Not ported: `pureloop` (the pure-loop stop is a scheduler
-  timer signal, R15, not IO), DVUI's log file, `--shp-trace=FILE.json` and crash file, and the
+  timer signal, R15, not IO), DVUI's log file, `--boink-trace=FILE.json` and crash file, and the
   KeyUpdate case (it tested DVUI's own TLS records; rustls handles KeyUpdate). (7) The script
-  drivers print synchronously (their own output is on stdout); only `--shp-run` and the window
-  use the writer thread. (8) `SHP_WS_KEEPALIVE_MS` sets the keepalive and Pong timeout (default
+  drivers print synchronously (their own output is on stdout); only `--boink-run` and the window
+  use the writer thread. (8) `BOINK_WS_KEEPALIVE_MS` sets the keepalive and Pong timeout (default
   30 s; the wire tests use 300 ms).
 - **Fixes on the way.** The simulation's WebSocket `by` codes were swapped (Us 0, Peer 1);
   `WebSocket.roc` and DVUI use Peer 0, Us 1, Transport 2. The simulation's clipboard is now the
@@ -1009,7 +1009,7 @@ harness lines `bench wheel SEL DY N`, `pointer SEL FX FY`, `drag SEL FX FY TX TY
   `<input type=range>` (only its accessibility role), so both are components. Glyph arrows are
   CSS triangles: the bundled font has no ▾▸▲▼.
 - **New effect `Ctx.focus!(ctx, selector)` / `focus_last!`.** Components move the focus after
-  an update. Web: the out port `shp.focus` in `runtime.js` focuses in a task of its own
+  an update. Web: the out port `boink.focus` in `runtime.js` focuses in a task of its own
   (`setTimeout 0`: a microtask let the rest of the key press, `keypress`/click from Enter, reach
   the newly focused button). Desktop: host call 49 queues it; `ui::run` applies it after the
   pending event and flushes the resulting focus/blur through the router.
@@ -1049,7 +1049,7 @@ SEL "t"`, `expect winsize SEL W H`, `examples/desktop/windows.roc` with
 
 - **Windows.** A handle is `(window, NodeId)`; an op goes to the document of the handle it
   names (CLONE/MOVE: `before`; the end of the root is the main `<body>`), in runs of one
-  `mutate()` per document. The first `shp-window` cloned into the main document is the main
+  `mutate()` per document. The first `boink-window` cloned into the main document is the main
   window (content stays in place); every other one gets a document, its slot anchor moves to
   that document's `<body>` (the run ends after such a clone, so the content cloned next lands
   there), and its element stays where the view put it as the attribute holder. Removing an
@@ -1068,7 +1068,7 @@ SEL "t"`, `expect winsize SEL W H`, `examples/desktop/windows.roc` with
 - **Focus with several windows (decision).** `Ctx.focus!(selector)` looks in the window whose
   event runs first, then in the others (the main one first); a match in another window gets the
   focus there and that OS window is raised (`focus_window`). `Window.focus!(selector)` (call
-  kind 57) raises the window showing the first match (a `shp-window` id names its window). No
+  kind 57) raises the window showing the first match (a `boink-window` id names its window). No
   shared-file change: the selector stays a selector.
 - **Accessibility.** One `accesskit_xplat` adapter per OS window, made before the window is
   shown (macOS/Windows need that), dormant until an assistive technology asks; the tree is sent
@@ -1096,7 +1096,7 @@ SEL "t"`, `expect winsize SEL W H`, `examples/desktop/windows.roc` with
   (dconf) even on a private bus; `run.sh` fails if the user's dconf file changed.
 - **Packaging.** `scripts/package-desktop.sh sdk` builds the host with the `dist` profile
   (opt-level "s", fat LTO, one codegen unit, opt-level 3 for fearless_simd, vello, vello_cpu,
-  taffy, harfrust, skrifa, parley, shp-sched; source paths remapped), strips the archive's debug
+  taffy, harfrust, skrifa, parley, boink-sched; source paths remapped), strips the archive's debug
   info, and lays the SDK out as the repository (`platforms/desktop` with `targets/x64glibc`,
   `packages/core|html|ui`, `examples/desktop`, `examples/widgets`), so headers need no
   rewriting. The C runtime is now hermetic for development and release alike: Zig's `Scrt1.o`
@@ -1139,7 +1139,7 @@ SEL "t"`, `expect winsize SEL W H`, `examples/desktop/windows.roc` with
   before the window is visible as M6 already does; winit's live-resize loops call the turn
   re-entrantly (5.2), now with several windows. The hermetic C runtime is Linux-only: macOS links
   with the SDK's `libSystem` (Zig ships the stubs) and Windows needs an MSVC CRT story; `main.roc`
-  needs a target per OS. fibers (`shp-sched`) are x86_64 Linux mmap code: corosensei covers
+  needs a target per OS. fibers (`boink-sched`) are x86_64 Linux mmap code: corosensei covers
   AArch64 and Windows, the guard-page handler does not. The window tests need a per-OS
   equivalent of AT-SPI (macOS NSAccessibility via `osascript`/AX API, Windows UIA) to keep the
   a11y check. `CloseRequested` on macOS also comes from Cmd+Q (app-level), which should map to
@@ -1208,7 +1208,7 @@ isolated from the user's session, the macOS and Windows accessibility checks
   (among them Security's `SSL*`, `CMS*`, `Authorization*`, from the `security-framework`
   crate that `rustls-native-certs` uses for the system roots), 0 other; x86_64 833, 261, 572, 0. So the Mach-O executable needs exactly the SDK's
   stubs. The Windows build takes about 1:45 and 2.3 GB.
-- **Fibers per OS** (`shp-sched`): Linux keeps its behaviour (same mmap with `MAP_NORESERVE`,
+- **Fibers per OS** (`boink-sched`): Linux keeps its behaviour (same mmap with `MAP_NORESERVE`,
   `MADV_DONTNEED` trim, `mincore` depth; all suites unchanged). macOS uses `MADV_FREE` and catches
   `SIGBUS` as well as `SIGSEGV` (a guard hit on Apple is either). Windows reserves the stack with
   `VirtualAlloc`, commits the top 64 KiB, and keeps `PAGE_GUARD` pages below the committed part as
@@ -1244,7 +1244,7 @@ isolated from the user's session, the macOS and Windows accessibility checks
   `scripts/desktop.sh blitz` to the crates.io crate with its SHA-256 checked):
   `VelloSharedContext` shares the wgpu instance and, per adapter that can present to the
   surface, one device and one vello renderer (compiled pipelines). Measured on this machine
-  (`SHP_LOG_TIMING=1`, five runs each, the same build with `SHP_SHARED_GPU=0` as "before"; the
+  (`BOINK_LOG_TIMING=1`, five runs each, the same build with `BOINK_SHARED_GPU=0` as "before"; the
   last window's first frame for the windows example's three windows):
 
   | | 3 windows, before | 3 windows, shared | 1 window, before | 1 window, shared |
@@ -1314,7 +1314,7 @@ isolated from the user's session, the macOS and Windows accessibility checks
 ### Perf pass (2026-11-21)
 
 Steps D1 and D2 of the scheduled performance pass (`docs/gpu/PERF-PASS.md`;
-`docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1). D1: the resolve after a change should cost about as
+`docs/BOINK_SIGNALS.md` 8.1). D1: the resolve after a change should cost about as
 much as the change, not the mounted document. D2: what is left for a large DOM that is not an
 `each_window` list.
 
@@ -1346,7 +1346,7 @@ much as the change, not the mounted document. D2: what is left for a large DOM t
   6 or 7 laid out, 6 or 7 rounded, 156 rounded for the insert). Without 0016 and 0017 the
   no-change resolve constructs 30,207 nodes and rounds 30,206 (fails); without 0017 it still
   rounds 30,206; without 0018 the insert rounds 15,105 (fails). `incremental_matches_fresh`: 4
-  times 3 random runs (default; `SHP_PERF_SEEDS` more; 180 runs passed once) of 40 bursts of
+  times 3 random runs (default; `BOINK_PERF_SEEDS` more; 180 runs passed once) of 40 bursts of
   text, class, `display: none`, `style`, insert, remove and move updates on lists, documents,
   tables and grouped lists, half with rows of a fractional height: after each resolve every
   element's box and every text equal those of a new document given the same ops in one batch,
@@ -1401,9 +1401,9 @@ much as the change, not the mounted document. D2: what is left for a large DOM t
   clone made the old DOM and its ref paths failed (`desktop-a11y`'s widgets app died when its
   select closed). A TEMPLATE for a known id now drops the old prototype (`forget_proto`, unit
   test `template_id_sent_again`). (c) The engine's heap is counted (the adapter's allocator
-  wraps glibc's malloc) and `shp_engine_stats` reports it with `LIVE_TMPLS`, `STAT_COMPILES`,
+  wraps glibc's malloc) and `boink_engine_stats` reports it with `LIVE_TMPLS`, `STAT_COMPILES`,
   `STAT_PROBES` and `N_UNUSED`; the harness gets `repeat N LINE...`, `mark NAME` and `expect
-  delta NAME FIELD MIN MAX`. (d) `shp_engine_deinit` freed every template slot, also the freed
+  delta NAME FIELD MIN MAX`. (d) `boink_engine_deinit` freed every template slot, also the freed
   ones (no template since E8), and leaked each switch entry's template list; it now calls the
   shared `freeAllTemplates()` (3a85019) and drops `LOWERED` itself. The harness line
   `exit-heap MAX` checks the engine's heap after deinit: 0 bytes in `perf/keys`. Apps with
@@ -1437,25 +1437,25 @@ much as the change, not the mounted document. D2: what is left for a large DOM t
 
 ### Next phase and the queue of next work (2026-11-22, design only)
 
-`docs/SHPADOINKLE_WRITES.md` ("a write says what it touched") is the design of the next phase
-of the shared engine and of `Lift`, `Html` and shpc. Nothing of it is built or measured. It
+`docs/BOINK_WRITES.md` ("a write says what it touched") is the design of the next phase
+of the shared engine and of `Lift`, `Html` and boink. Nothing of it is built or measured. It
 covers steps 3 to 5 of `docs/gpu/PERF-PASS.md` (E3, E2 and the cheap engine rows); the desktop
 rows D3 to D6 stay in the perf pass.
 
-**The queue of next work is one list: "Work queue" at the top of `docs/SHPADOINKLE_WRITES.md`.**
+**The queue of next work is one list: "Work queue" at the top of `docs/BOINK_WRITES.md`.**
 Take it in that order:
 
 1. W0, the probe (WRITES section 7).
 2. Allocation counters in the check host and a committed limit for each measured update
-   (`docs/SHPC_DESIGN.md` 12.3). It is a gate of all later steps.
+   (`docs/TEMPLATES_DESIGN.md` 12.3). It is a gate of all later steps.
 3. W1 to W6 (WRITES section 7).
-4. Dev mode, `shpc dev`, steps D1 to D4 (`docs/SHPC_DESIGN.md` 12.1). D3 is this host: reload
+4. Dev mode, `boink dev`, steps D1 to D4 (`docs/TEMPLATES_DESIGN.md` 12.1). D3 is this host: reload
    after a build, and a template markup edit without a build, the window kept in place.
-5. The language server and grammar, steps L1 to L3 (`docs/SHPC_DESIGN.md` 12.2).
+5. The language server and grammar, steps L1 to L3 (`docs/TEMPLATES_DESIGN.md` 12.2).
 
 What the queue means for this host:
 
-- **Read and write sets on the desktop.** Only the web host is built with the sets of shpc M4
+- **Read and write sets on the desktop.** Only the web host is built with the sets of boink M4
   today (`build.zig:85-96`). Step W1 adds the option to the desktop engine build, so that a hole
   whose labels miss the write is not called.
 - **Label scopes.** Op 7 gets `n` 1 (a label scope) and `n` 2 (a label table). Until the
@@ -1464,7 +1464,7 @@ What the queue means for this host:
 - **Edit reports.** A handler that edits a list reports the edit through `Ctx.say!` kind 9
   while it runs (WRITES 3.4). The desktop host passes that kind to the engine before the
   refresh of the write (step W5). A host that drops it stays correct and does a shape refresh.
-- **Gates.** The desktop builds the engine with gates (`SHP_ENGINE_GATES=0` in
+- **Gates.** The desktop builds the engine with gates (`BOINK_ENGINE_GATES=0` in
   `host/build.rs` builds it without), but its lists are not gated: `Html.each` has no gate,
   and no desktop app or test uses `each_eq`, `focus_eq` or `memo`. (`each_eq` as the default
   of the lists is DVUI's: `Dvui.each` is `Lift.each_eq_computed`.) The only gate a desktop
@@ -1478,12 +1478,12 @@ What the queue means for this host:
 ### Sets and dev mode (2026-11-22)
 
 The desktop part of the first two items the queue gives this host: the read and write sets
-of shpc M4 in the desktop engine (the desktop half of W1's "sets option in the desktop and dvui
+of boink M4 in the desktop engine (the desktop half of W1's "sets option in the desktop and dvui
 hosts"; labels and the label table are W1's, not done here), and dev mode level 1 (D3, level
 1 only: reload after a build with the windows kept in place, and the error overlay).
 
 - **Sets in the engine: always on.** The adapter (`engine/engine.zig`) declares `sets` from
-  an options module that `host/build.rs` writes (`SHP_ENGINE_SETS=0` builds without). Cost,
+  an options module that `host/build.rs` writes (`BOINK_ENGINE_SETS=0` builds without). Cost,
   measured: the engine object's text +616 bytes, data +8 (zig `ReleaseSafe`, x86_64); a linked
   app +576 bytes of text (TodoMVC template, 28,434,869 -> 28,435,445). Time: no difference
   above noise (300 todos, 400 toggles and 200 key presses on the plain platform: 2.27-2.44 s
@@ -1498,24 +1498,24 @@ hosts"; labels and the label table are W1's, not done here), and dev mode level 
   `ops` (check) and `release-ops` at once (the desktop's check is a run-time flag).
   `build_app` (and `scripts/desktop.sh build APP.roc`, new) builds an app whose header exposes
   `ops` with `--replace-dep ./platforms/desktop/main.roc ./platforms/desktop/ops.roc`, and an
-  app in a directory with `.shp` files with shpc (`$SHPC`, else `zig-out/bin/shpc`, else
-  built from `zig/shpc` into `.tmp/desktop/shpc`); `SHP_FLAVOR=view` builds the plain platform
+  app in a directory with `.boink` files with boink (`$BOINK`, else `zig-out/bin/boink`, else
+  built from `zig/boink` into `.tmp/desktop/boink`); `BOINK_FLAVOR=view` builds the plain platform
   (binary `NAME-view`). `scripts/roc-build-app.sh` is not used or changed.
 - **The debug check.** The shared engine already verifies an update that skipped a hole by
   its sets and reports a stale cell as `read set: ...`; the desktop runs it with
-  `--shp-check` (every harness script). **Changed:** a broken promise the check reports now
+  `--boink-check` (every harness script). **Changed:** a broken promise the check reports now
   fails a harness script (`FAIL check: ...`; it was printed as `  check: ...` and the exit
   status ignored it). No committed expected output had such a line.
-- **Example and test.** `examples/desktop/todomvc_shp/` (`app.roc` and a copy of
-  `examples/todomvc_shp/TodoMvc.shp`); `scripts/desktop.sh sets` (in `test`) runs
+- **Example and test.** `examples/desktop/todomvc_tpl/` (`app.roc` and a copy of
+  `examples/todomvc_tpl/TodoMvc.boink`); `scripts/desktop.sh sets` (in `test`) runs
   `tests/desktop/sets/todomvc.txt` (3 todos at the start; add, toggle, the three filters,
   edit by double click and typing, clear completed, toggle all twice, remove) on both flavors
-  under the check with `SHP_UI_TRACE` (new: the canonical DOM and the hole calls after each
+  under the check with `BOINK_UI_TRACE` (new: the canonical DOM and the hole calls after each
   line). The DOM is the same after each of the 32 lines; **hole and keys calls: 743 without
   the sets, 540 with (-27%)**; the web measured 229 -> 172 (-25%) on its 12 TodoMVC steps.
   Most of the gain is typing (56 -> 84 calls for four letters in the new todo field without,
   320 -> 240 for ten in an edit field) and the filters (27 -> 6). `expect delta NAME calls MIN
-  MAX` reads the same counter (`shp_engine_stats` has 7 fields now: hole calls since the start,
+  MAX` reads the same counter (`boink_engine_stats` has 7 fields now: hole calls since the start,
   and whether the engine reads sets).
 - **Mutant.** `tests/desktop/sets/mutant.roc` maps the generated op list so that every hole,
   show flag and switch key (branches too) claims to read only field 0 (`todos`); built next to
@@ -1529,20 +1529,20 @@ hosts"; labels and the label table are W1's, not done here), and dev mode level 
   check reports `focus_keyed: a write in scope "settings" skipped scope "settings.theme"`.
   `scripts/desktop.sh sets` reports this probe and does not fail on it; it passes once
   `compile.zig` treats op 7 with `n` other than 0 as a plain scope (W1; a shared file).
-- **Dev mode level 1** (`host/src/dev.rs`). Off unless `SHP_DEV_STATE` is set. Interface
-  (agreed with the shpc session, built as below):
+- **Dev mode level 1** (`host/src/dev.rs`). Off unless `BOINK_DEV_STATE` is set. Interface
+  (agreed with the boink session, built as below):
 
   | Part | As built |
   |---|---|
-  | Start | `main` calls `dev::init()` before the window (or the headless harness) starts: it reads `$SHP_DEV_STATE` and installs the SIGTERM handler (`--shp-run`, `--script` and `--shp-script` keep SIGTERM's default). A missing or unreadable file is a fresh start. stderr: `[host] dev: state FILE (N windows), errors from DIR/dev-error` |
-  | State file | Plain text, one record per line, `key value...`; unknown keys, comments (`#`) and bad records are skipped. Written: `window KEY X Y W H [maximized]`: KEY the `id` of the window's `shp-window` element (else `main` for the main window, `window<K>` for another); X, Y the outer position in logical px, or `-` where the OS gives none (Wayland); W, H the content size in logical px. Written atomically (a `.tmp` file renamed over it) |
+  | Start | `main` calls `dev::init()` before the window (or the headless harness) starts: it reads `$BOINK_DEV_STATE` and installs the SIGTERM handler (`--boink-run`, `--script` and `--boink-script` keep SIGTERM's default). A missing or unreadable file is a fresh start. stderr: `[host] dev: state FILE (N windows), errors from DIR/dev-error` |
+  | State file | Plain text, one record per line, `key value...`; unknown keys, comments (`#`) and bad records are skipped. Written: `window KEY X Y W H [maximized]`: KEY the `id` of the window's `boink-window` element (else `main` for the main window, `window<K>` for another); X, Y the outer position in logical px, or `-` where the OS gives none (Wayland); W, H the content size in logical px. Written atomically (a `.tmp` file renamed over it) |
   | Restore | When a window opens: its size (and position, maximized) from the record of its key; the element's attributes still apply when they change later. Headless: the document's size |
-  | SIGTERM | The handler sets a flag and pokes the host's wakeup (an eventfd, async-signal-safe); the `shp-dev` thread wakes the winit loop; the turn writes the state and exits 0 through the normal shutdown (tasks end, the engine frees everything). No Roc runs on the signal. stderr: `[host] dev: wrote FILE (N windows)` |
-  | Errors | `DIR/dev-error`, where DIR is the directory of `$SHP_DEV_STATE`. The thread polls its stamp (mtime, inode, length) every 200 ms. Text (trailing whitespace dropped) is shown over every window, also ones opened later; empty, blank or missing removes the overlay. stderr: `[host] dev: error overlay shown (N lines)` / `removed` |
-  | Windows | No SIGTERM there (shpc ends the process); the overlay works |
+  | SIGTERM | The handler sets a flag and pokes the host's wakeup (an eventfd, async-signal-safe); the `boink-dev` thread wakes the winit loop; the turn writes the state and exits 0 through the normal shutdown (tasks end, the engine frees everything). No Roc runs on the signal. stderr: `[host] dev: wrote FILE (N windows)` |
+  | Errors | `DIR/dev-error`, where DIR is the directory of `$BOINK_DEV_STATE`. The thread polls its stamp (mtime, inode, length) every 200 ms. Text (trailing whitespace dropped) is shown over every window, also ones opened later; empty, blank or missing removes the overlay. stderr: `[host] dev: error overlay shown (N lines)` / `removed` |
+  | Windows | No SIGTERM there (boink ends the process); the overlay works |
 
   The **overlay** is an element the host inserts after `<body>` in each window's document
-  (`<div id="shp-dev-error" role="alert">` with a title line and a `<pre>`, inline style,
+  (`<div id="boink-dev-error" role="alert">` with a title line and a `<pre>`, inline style,
   `position: fixed` over the whole window, opaque). The engine writes only under `<body>`
   and the render law and `canon` read `<body>`, so the app's DOM and its ops do not see it;
   it is in the AccessKit tree (a screen reader reads the error). It takes the pointer: the
@@ -1555,9 +1555,9 @@ hosts"; labels and the label table are W1's, not done here), and dev mode level 
   failed build does: shown in both windows, the law holds, a second error replaces it, `""`
   removes it, the app takes typing again). Unit tests: `dev::tests` (format and parse),
   `blitzview::tests::dev_overlay` (every window, one opened later, the canon unchanged).
-  `tests/desktop/dev/run.sh` imitates `shpc dev`'s loop (build; a failed build writes the report
+  `tests/desktop/dev/run.sh` imitates `boink dev`'s loop (build; a failed build writes the report
   without colours to `dev-error` and the old app keeps running; a good build empties it,
-  SIGTERM, 5 s, SIGKILL, starts a copy of the new executable with `SHP_DEV_STATE`; polls the
+  SIGTERM, 5 s, SIGKILL, starts a copy of the new executable with `BOINK_DEV_STATE`; polls the
   app directory every 0.5 s; limits on builds and seconds). `--selftest` runs it on a copy of
   the windows example: a syntax error is shown in the running app, the fix restarts it with
   exit 0 and the windows at their sizes. Headless in `test`; `--window` in real windows is the
@@ -1577,7 +1577,7 @@ hosts"; labels and the label table are W1's, not done here), and dev mode level 
 
 ### Allocation gate, patch tests, SDK ops flavor, dev quit file (2026-11-22)
 
-Four follow-ups: the allocation gate of the queue (item 2, `docs/SHPC_DESIGN.md` 12.3) on
+Four follow-ups: the allocation gate of the queue (item 2, `docs/TEMPLATES_DESIGN.md` 12.3) on
 the desktop, tests for the patches that had none (Blitz 0004, 0009's Space path, anyrender
 0001), the `ops` flavor in the release SDK, and a quit fallback for dev mode on Windows.
 
@@ -1590,14 +1590,14 @@ the desktop, tests for the patches that had none (Blitz 0004, 0009's Space path,
   moves gave the plain TodoMVC add 9 calls in the tree and 10 in the SDK smoke, from
   another directory). Counting requests, the counts are equal across environments (checked:
   the same `[alloc]` lines from `/` with a 3,000-byte extra environment variable).
-  The engine adapter reads them through `shp_host_roc_allocs` at the start of an update
-  (`runAct`, after the event's Roc string is made; `shp_engine_write_compute`, the task
-  write box on its fiber; `shp_engine_defer_apply`) and at `refreshed`, before the debug
+  The engine adapter reads them through `boink_host_roc_allocs` at the start of an update
+  (`runAct`, after the event's Roc string is made; `boink_engine_write_compute`, the task
+  write box on its fiber; `boink_engine_defer_apply`) and at `refreshed`, before the debug
   check (which calls holes again), and reports the last update's calls and bytes and the
-  number of updates measured in `shp_engine_stats` (10 fields now). The harness line
+  number of updates measured in `boink_engine_stats` (10 fields now). The harness line
   `allocs NAME` compares the last update of the step before with the line
   `[FLAVOR/]SCRIPT.NAME CALLS BYTES` of `tests/desktop/alloc_limits.txt` (the nearest
-  `alloc_limits.txt` above the script, or `SHP_ALLOC_LIMITS`; FLAVOR from `SHP_ALLOC_TAG`,
+  `alloc_limits.txt` above the script, or `BOINK_ALLOC_LIMITS`; FLAVOR from `BOINK_ALLOC_TAG`,
   which `scripts/desktop.sh sets` sets to `ops` or `view`). Over a limit fails, so does a
   missing line or a step that made no update; `ALLOC_RECORD=1` prints `alloc-limit` lines
   instead (`ALLOC_RECORD=1 scripts/desktop.sh allocs` runs the scripts and prints them all).
@@ -1647,39 +1647,39 @@ the desktop, tests for the patches that had none (Blitz 0004, 0009's Space path,
   counters of the wgpu devices and vello renderers that window renderers make,
   `anyrender_vello::window_gpu_counts()`; `VelloSharedContext::device_count` (0001) cannot
   see the unshared path. The host prints `gpu: N devices, M vello renderers for K windows`
-  when `--shp-exit-after` ends it; `scripts/desktop.sh windows` (CI `desktop-windows`)
-  requires 1 and 1 for its three windows, then runs again with `SHP_SHARED_GPU=0` and
+  when `--boink-exit-after` ends it; `scripts/desktop.sh windows` (CI `desktop-windows`)
+  requires 1 and 1 for its three windows, then runs again with `BOINK_SHARED_GPU=0` and
   requires 3 and 3 (measured on Wayland: exactly that).
 - **The SDK ships the ops flavor.** `scripts/package-desktop.sh sdk` adds
   `platforms/desktop/ops.roc` (made by the new `scripts/desktop.sh ops`, the same
-  `ops_flavor` as `build`), `bin/shpc` (zig/shpc built static for the x86_64 baseline CPU,
+  `ops_flavor` as `build`), `bin/boink` (zig/boink built static for the x86_64 baseline CPU,
   ReleaseSafe, stripped;
-  1.2 MB) and `bin/shp-build APP.roc [roc build options]`
-  (`platforms/desktop/sdk/shp-build`, POSIX sh with builtins only, so PATH needs roc alone):
-  shpc for a directory with `.shp` files, `--replace-dep <sdk>/platforms/desktop/main.roc
-  <sdk>/platforms/desktop/ops.roc` for an app that exposes `ops` (`SHP_FLAVOR=view` for the
+  1.2 MB) and `bin/boink-build APP.roc [roc build options]`
+  (`platforms/desktop/sdk/boink-build`, POSIX sh with builtins only, so PATH needs roc alone):
+  boink for a directory with `.boink` files, `--replace-dep <sdk>/platforms/desktop/main.roc
+  <sdk>/platforms/desktop/ops.roc` for an app that exposes `ops` (`BOINK_FLAVOR=view` for the
   plain platform), else `roc build`; absolute paths work for `--replace-dep` (checked: the
   build calls 540 holes on the sets script, the ops flavor's count). The SDK also has
-  `examples/desktop/todomvc_shp`, and its README says how to build a template app. `smoke`
+  `examples/desktop/todomvc_tpl`, and its README says how to build a template app. `smoke`
   builds it from the unpacked SDK with roc alone on PATH in both flavors and runs the sets
   script under the debug check on each (with the allocation limits): both pass, 540 hole
   calls with the ops flavor and 743 without (the numbers of `scripts/desktop.sh sets`). Also
   fixed in passing: the SDK's THIRD_PARTY_LICENSES.md had an empty crate table (`cargo
   metadata --offline` failed on crates of other platforms, `accesskit_ios`, and the error
   went to /dev/null); it now runs with `--filter-platform x86_64-unknown-linux-gnu` (439
-  rows). `shpc_bin` in `scripts/desktop.sh` passed `--global-cache-dir` to `zig build`, which
-  Zig 0.17 does not take; it sets `ZIG_GLOBAL_CACHE_DIR` now (the SDK's shpc build found it).
+  rows). `boink_bin` in `scripts/desktop.sh` passed `--global-cache-dir` to `zig build`, which
+  Zig 0.17 does not take; it sets `ZIG_GLOBAL_CACHE_DIR` now (the SDK's boink build found it).
 - **Dev mode quit file.** For Windows, which has no SIGTERM: when `dev-state.quit` (the
   state file's name plus `.quit`) appears next to the state file, the host does what SIGTERM
   does: the loop's turn writes the state, the app ends through the normal shutdown with exit
-  0. The `shp-dev` thread checks for the file at each poll of `dev-error` (200 ms). After the
-  state is written the host deletes the file, so its disappearance tells `shpc dev` that the
+  0. The `boink-dev` thread checks for the file at each poll of `dev-error` (200 ms). After the
+  state is written the host deletes the file, so its disappearance tells `boink dev` that the
   state is on disk (the exit follows); a quit file present at start is stale and deleted. It
   works on every OS. The interface table of "Sets and dev mode" gets one row:
 
   | Part | As built |
   |---|---|
-  | Quit file | `<state>.quit` (`dev-state.quit`) appears: as SIGTERM (state written, exit 0), detected within 200 ms; the host deletes it after writing the state; a stale one at start is deleted. stderr: `[host] dev: FILE appeared: quitting as on SIGTERM`, `[host] dev: removed FILE`. On Windows `shpc dev` creates the file, waits for the process (5 s), then kills it |
+  | Quit file | `<state>.quit` (`dev-state.quit`) appears: as SIGTERM (state written, exit 0), detected within 200 ms; the host deletes it after writing the state; a stale one at start is deleted. stderr: `[host] dev: FILE appeared: quitting as on SIGTERM`, `[host] dev: removed FILE`. On Windows `boink dev` creates the file, waits for the process (5 s), then kills it |
 
   Tests: `scripts/desktop.sh dev` (headless): a stale quit file is removed at start, a new
   one during `wait 60000` ends the script (`> quit file: dev state written`, exit 0 in about
@@ -1688,14 +1688,14 @@ the desktop, tests for the patches that had none (Blitz 0004, 0009's Space path,
   --window` (CI `desktop-dev-window`) uses it, so a real window takes the quit file on the
   restart and SIGTERM at the end.
 - **CI** (`scripts/ci.sh`, `CI_TIMEOUT=900`): all 23 steps passed. pins 0 s, test 100 s,
-  e2e-shp 481 s, release 1 s, dvui-check 65 s, dvui-smoke 56 s, dvui-test-fiber 1 s,
+  e2e-web 481 s, release 1 s, dvui-check 65 s, dvui-smoke 56 s, dvui-test-fiber 1 s,
   dvui-test-net 13 s, dvui-test-engine 67 s, dvui-test-sched 112 s, dvui-test-real 119 s,
   dvui-hello 0 s, dvui-test-walk 176 s, dvui-test 103 s, dvui-test-window 106 s,
   dvui-release-smoke 91 s, desktop-test 211 s (ui 43 of 43, sets, the allocs mutant, dev),
-  desktop-window 6 s, desktop-windows 6 s (1 device; 3 with `SHP_SHARED_GPU=0`),
+  desktop-window 6 s, desktop-windows 6 s (1 device; 3 with `BOINK_SHARED_GPU=0`),
   desktop-dev-window 8 s (the restart on the quit file), desktop-a11y 17 s, desktop-cross
   97 s (4 targets), desktop-release-smoke 121 s.
-- **Deviations.** (1) Limits are recorded on a tree that holds the shpc session's
+- **Deviations.** (1) Limits are recorded on a tree that holds the boink session's
   uncommitted W1 edits to `hostlib/engine` (the desktop engine builds the shared engine from
   the working tree); W1 changes which holes an update calls, so its commit may need new
   ops-flavor limits (a limit changes only in a commit that says why). The label scope probe
@@ -1706,14 +1706,14 @@ the desktop, tests for the patches that had none (Blitz 0004, 0009's Space path,
   (as the web's), not the sum of the step's updates; a step whose input fires two handlers is
   measured on the second. (4) One build with 0004 and 0009 removed together, not one each.
   (5) The device count needs a patch of its own (anyrender 0002, test support). (6) The SDK
-  gets a prebuilt `shpc` and a shell script next to `roc`; the "roc alone" rule now means roc
-  and the SDK's own bin/. `bin/shpc` is built from the working tree's `zig/shpc` (the shpc
+  gets a prebuilt `boink` and a shell script next to `roc`; the "roc alone" rule now means roc
+  and the SDK's own bin/. `bin/boink` is built from the working tree's `zig/boink` (the boink
   session's uncommitted `gen.zig` edits included). (7) The quit file is checked by polling,
   not with a file watcher, as `dev-error` is.
 
 ### W2: label scopes, write labels and reply labels on the desktop (2026-11-22)
 
-WRITES W2 (`docs/SHPADOINKLE_WRITES.md` 3.1, 3.5, 7; shpc commit 412db89) on the desktop:
+WRITES W2 (`docs/BOINK_WRITES.md` 3.1, 3.5, 7; boink commit 412db89) on the desktop:
 `Html.scope(labels, view)` and `.writes(labels)` from L3, and replies and task writes that
 keep the labels of their handler's scope. The desktop's plain platform lowers the view with
 `Template.lower_checked`, which keeps the scopes (op 7, `n` 0, key byte 1 then the labels)
@@ -1723,23 +1723,23 @@ gets its labels with no `ops` flavor.
 - **The event alone.** `Native.on` gives the ON op `hd.name` (the event without its write
   labels), and `runAct` gives `ACT.event` the same, so the DOM gets `click`, not
   `click status`, and a task the handler starts is named `[on click]`.
-- **Reply labels.** `shp_engine_act_writes()` (a read entry): while a handler's acts run,
+- **Reply labels.** `boink_engine_act_writes()` (a read entry): while a handler's acts run,
   its `Handler.reply` (the labels of the label scope around it, as path bits); ALL for a
   subscription, outside an act, or without sets. `tasks.rs` keeps it in each task's `Info`
   (`writes`) at `Host.start!`; a task started or spawned by a task inherits its starter's;
   a task node, a task at init and a write with no task and no act get ALL. Every reply
   effect is a task on the desktop (`main.roc` `send_effect!`), so the three write paths
-  cover them all: a write on a fiber (`shp_engine_write_commit(bh, out, writes)`), an R8
+  cover them all: a write on a fiber (`boink_engine_write_commit(bh, out, writes)`), an R8
   `defer!` (`run_defer`, the task still there: it ends only after its body scope closed) and
   a main-stack write (`do_write`; a handler's queued `access!` keeps the act's set from when
-  it was queued) both through `shp_engine_defer_apply(bh, f, writes)`. The engine sets
+  it was queued) both through `boink_engine_defer_apply(bh, f, writes)`. The engine sets
   `E.DEPS = writeMask(writes)` before `refreshAll`, which puts it back to ALL.
 - **One difference from the web host.** The web keeps the read bits (`Reply.deps =
   E.ACT_DEPS`); the desktop keeps the write set and makes the bits at the write
   (`writeMask`), as a handler does (WRITES 3.1, "Late templates"): a switch branch compiled
   between the handler and its reply can bring a read path under the scope, and kept bits
   would miss it. The paths are interned for the whole run, so the set stays valid.
-- **The "all" report.** `shp_engine_stats` has 14 fields: the last four are
+- **The "all" report.** `boink_engine_stats` has 14 fields: the last four are
   `E.allReport()` (holes, holes that read all, handlers and subscriptions, those that write
   all). The harness line `labels` prints them.
 - **Test** (`scripts/desktop.sh scopes`, also the end of `sets`, so in `test`):
@@ -1747,11 +1747,11 @@ gets its labels with no `ops` flavor.
   `count`, `status loads`, `loads`, `busy status`), handlers with `.writes`, a Load button
   whose `ctx.after!` reply writes `status` and `loads` (a task write on its fiber), a Run
   button whose `ctx.run!` task writes on its fiber and has a `defer!`, and one hole outside
-  every scope; script `tests/desktop/sets/scopes.txt` under `--shp-check`. The same view
+  every scope; script `tests/desktop/sets/scopes.txt` under `--boink-check`. The same view
   without labels is made from the file (the bodies of `scope` and `writes` replaced). Gates:
   both runs pass with no broken promise; the same DOM after each step; fewer hole calls with
   labels, in all and in the `until` steps (where the replies and task writes land); the task
-  of the Load handler is `t1 start [on click]` (`SHP_TRACE`); the mutant whose Load scope is
+  of the Load handler is `t1 start [on click]` (`BOINK_TRACE`); the mutant whose Load scope is
   `status` (its reply also writes `loads`, read in scope `loads`) fails with `broken
   promise: read set: after the "task write" handler ... a hole changed from "0" to "1"`.
   Measured (29 steps): 304 hole calls without labels, 112 with them (-63 %);
@@ -1765,8 +1765,8 @@ gets its labels with no `ops` flavor.
   state before this entry): `hole calls ... replies and task writes 60 are not below ...
   60`, and the mutant is not caught; tasks keep 0 (a set too narrow): the debug check
   fails the labelled run and the DOM differs (`#loads` stays `0`).
-- **todomvc_shp and the limits.** The sets script still gives 743 hole calls without sets
-  and 540 with them (shpc writes a label table, not scopes, so its handlers' replies keep
+- **todomvc_tpl and the limits.** The sets script still gives 743 hole calls without sets
+  and 540 with them (boink writes a label table, not scopes, so its handlers' replies keep
   ALL). Every allocation limit of `tests/desktop/alloc_limits.txt` measures exactly as
   committed (m3/todos, m5/biglist, perf/keys and both sets flavors): nothing re-recorded.
 - **CI** (`scripts/ci.sh --only ...`, `CI_TIMEOUT=900`): the seven desktop steps
@@ -1777,14 +1777,14 @@ gets its labels with no `ops` flavor.
 - **Deviations.** (1) Reply sets are kept as write sets and masked at the write (above), not
   as bits. (2) The test is in `tests/desktop/sets/`, not `examples/desktop/`, and its
   unlabelled twin is made by `sed` from it, so the two cannot drift. (3) The 431 gate reads
-  the task trace (`SHP_TRACE=1`, stderr) in `scripts/desktop.sh`, not a harness line: the
+  the task trace (`BOINK_TRACE=1`, stderr) in `scripts/desktop.sh`, not a harness line: the
   event of `ACT` is seen only in the task's path. (4) The mutant of item 2 that the suite
   keeps is an app whose scope says less than its reply writes (as the web's stress mutant);
   the host mutants (ALL, 0) were run once, above.
 
 ### Desktop work queue (2026-11-23)
 
-The desktop items that are not steps of the shared queue (`docs/SHPADOINKLE_WRITES.md`, "Work
+The desktop items that are not steps of the shared queue (`docs/BOINK_WRITES.md`, "Work
 queue"). They come from the gaps recorded in the milestone notes above. The desktop session works
 them in this order, in parallel with the shared queue; the desktop parts of the shared steps (W5
 edit reports, W6 gates, dev mode D3 and D4) come first whenever their shared step lands. Each item:
@@ -1794,7 +1794,7 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 
 | # | Item | Why | Source |
 |---|---|---|---|
-| Q0 | A template part cloned into an `svg` (an `each` item, a `switch` branch, any part whose parent is SVG) is parsed on its own in HTML context, so its elements get the HTML namespace and Blitz draws nothing (`{#each}` of `<path>` inside `<svg>`: all paths in the DOM, 0 pixels). The web runtime already parses each part in the namespace of the element it is cloned into (`runtime.js` `childNs`, one fragment per namespace); the desktop applier must do the same, `foreignObject` back to HTML included | A bug in our host, seen by an app (feldera-agentic-client's fnb works around it with one `svg` per item) | report from the feldera-agentic-client session, 2026-11-23, repro at shpc 0.11.0 / 079c8d8. **Done** (2026-11-23, no patch): the applier parses each part in the namespace of its insertion parent's children, once per (template, namespace); `tests/desktop/queue/svg.txt` (L3) and `svg_shp.txt` (the repro as a template); see "Q0, D4c-1 and Q3e" below. **The app (feldera-agentic-client's fnb) can drop its one-`svg`-per-item workaround** |
+| Q0 | A template part cloned into an `svg` (an `each` item, a `switch` branch, any part whose parent is SVG) is parsed on its own in HTML context, so its elements get the HTML namespace and Blitz draws nothing (`{#each}` of `<path>` inside `<svg>`: all paths in the DOM, 0 pixels). The web runtime already parses each part in the namespace of the element it is cloned into (`runtime.js` `childNs`, one fragment per namespace); the desktop applier must do the same, `foreignObject` back to HTML included | A bug in our host, seen by an app (feldera-agentic-client's fnb works around it with one `svg` per item) | report from the feldera-agentic-client session, 2026-11-23, repro at boink 0.11.0 / 079c8d8. **Done** (2026-11-23, no patch): the applier parses each part in the namespace of its insertion parent's children, once per (template, namespace); `tests/desktop/queue/svg.txt` (L3) and `svg_tpl.txt` (the repro as a template); see "Q0, D4c-1 and Q3e" below. **The app (feldera-agentic-client's fnb) can drop its one-`svg`-per-item workaround** |
 | Q8 | The animation clock never moves: `BlitzView::resolve` passes time 0, so CSS transitions and `@keyframes` (any Tailwind `transition-*`) never progress, while `is_animating()` keeps the window redrawing. Then animation steps A1-A3 of `docs/ANIMATION_DESIGN.md` (reduced motion, `@starting-style`, transition and animation events) | A bug in our host seen by every app with a transition | `docs/ANIMATION_DESIGN.md` (probe), 2026-11-23. **Done** (2026-11-23): A0 the host clock (`anim.rs`; the harness's virtual clock, `advance`, `expect animating`); A1 `prefers-reduced-motion` (Stylo 0002, a new carried `stylo_atoms` 0001, Blitz 0035; the portal's `reduced-motion`, else GNOME's `enable-animations`; harness `motion`); A2 `@starting-style` (Stylo 0003, Blitz 0036; Tailwind v4 `starting:`); A3 the eight transition and animation events and `get_animations` (Blitz 0037; app handlers through the router, nothing shared); `tests/desktop/queue/anim_*.txt`, the window's animation check, `tests/desktop/theme` (4 motion cases); see "Q8: the animation clock, reduced motion, `@starting-style`, animation events" below |
 | Q1 | Hit testing of fixed boxes as in browsers: a fixed box inside a z-indexed fixed layer, and a transformed fixed box (`translate(-50%, -50%)`) | One render law: the same CSS must behave the same on web and desktop. `packages/ui` only avoids these shapes today | M5 notes; patches README "Not patched". **Done** (2026-11-23): Blitz patches 0019–0021, `tests/desktop/queue/fixed.txt`; see "Q1 and Q2" below |
 | Q2 | No `click` on disabled controls in Blitz itself (browsers dispatch none) | The router drops them today; behaviour belongs in the DOM layer, as for the other events of the patch series | patches README "Not patched". **Done** (2026-11-23): Blitz patch 0022, the router's workaround removed, `tests/desktop/queue/disabled.txt`; see "Q1 and Q2" below |
@@ -1813,29 +1813,29 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q3f | The `clip` property does not clip fixed or z-indexed descendants of a box that is no stacking context (a bug against CSS Masking 1 and WPT `clip-fixed-pos-transform-descendant-001`). Fix: make `clip` part of the clip chain of 0025/0026 (about 150-200 lines). Deferred (2026-11-23): `clip` is deprecated and no app uses it; do it when one does | One render law | "Q2e to Q3c" notes |
 | Q3g | Smaller gaps left by 0028-0032: focusability ignores "being rendered" and `inert`; a box with `backdrop-filter` draws its outline and shadow outside the opacity layer; a box whose shadow alone is on screen is culled; a change of only the root's `overflow` does not damage the body's layout; the viewport draws no scrollbars; `clip-path` is not hit-tested | Bugs or missing features against the specs; take them when an app meets one, or in a later sweep | "Q2e to Q3c" notes |
 | Q3d | ~~Clicks on a disabled fieldset's own box~~ | **Dropped** (2026-11-23, patch rule): browsers differ (Firefox dispatches them), so Blitz's behaviour stands | "Q2a, Q2d and Q3" notes |
-| Q3e | The a11y step refuses a work directory over 80 bytes (the bus socket path), so it cannot run in a git worktree under `.tmp/`; put the private bus socket in a short directory (for example under `$XDG_RUNTIME_DIR` of the private session) | Clean-worktree verification of a11y changes | manager, 2026-11-23. **Done** (2026-11-23): the bus sockets go in a new `$XDG_RUNTIME_DIR/shp-a11y.XXXXXX` (0700, removed at the end); `desktop-a11y` and `dvui-test-window` pass in a worktree with a 128-byte path (work directories of 150 and 148 bytes); see "Q0, D4c-1 and Q3e" below |
+| Q3e | The a11y step refuses a work directory over 80 bytes (the bus socket path), so it cannot run in a git worktree under `.tmp/`; put the private bus socket in a short directory (for example under `$XDG_RUNTIME_DIR` of the private session) | Clean-worktree verification of a11y changes | manager, 2026-11-23. **Done** (2026-11-23): the bus sockets go in a new `$XDG_RUNTIME_DIR/boink-a11y.XXXXXX` (0700, removed at the end); `desktop-a11y` and `dvui-test-window` pass in a worktree with a 128-byte path (work directories of 150 and 148 bytes); see "Q0, D4c-1 and Q3e" below |
 | Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched". **Done** (2026-11-23, patch rule: missing feature, CSS UI 4 §7.1 defines `accent-color` for all elements and "The UA should use the specified accent-color"): a new carried series `platforms/desktop/patches/stylo` (0001: the property built for Servo), Blitz patch 0033 (checkbox and radio accent), `tests/desktop/queue/accent.txt` (pixel golden, Tailwind `accent-primary` included); see "Q4 and Q6" below (follow-up: the tick's contrast on a light accent) |
 | Q5 | Large documents after D1: a table cell change rebuilds the whole table (30 ms at 10k rows), the first mount costs about 190 ms at 10k rows, AccessKit rebuilds its whole tree each frame while a screen reader listens | What still grows with the document (8.1 D2) | Perf pass notes. Performance, not behaviour: patched only where the cost is a defect (work that grows with the document for a local change) **Done** (2026-11-24, measured; two defects fixed, one gated, the rest decided): Blitz 0040 (a list's markers were all shaped again after any change inside it: edits app at 10,000 rows, resolve 30–32 → 7–9 ms), 0041 plus the window's frame gate (the AccessKit tree only after a frame that may change it: no rebuild on colour-only hovers, idle and paint-only frames); 0039 counters; the incremental AccessKit tree is large (options in the notes); see "Q5: large documents" below |
 | Q6 | Wayland window creation 165 to 200 ms per window (sctk-adwaita runs `dbus-send` and `fc-match` for each window) | Multi-window startup; the rest of the first frame is now shared | M7 notes. Not Blitz: look for a fix in our host's winit setup first; patch sctk-adwaita only for a defect. **Measured, accepted** (2026-11-23, no change): launched normally, a Wayland window is created in 31–38 ms (median 32), about 25 ms of it sctk-adwaita's four subprocesses; the 165–200 ms (here 190–232) happen only when the app is started from a snap-confined process (VS Code's snap terminal), where xdg-desktop-portal needs 110–130 ms to answer, so both of sctk-adwaita's `dbus-send` queries hit their 100 ms timeout. Not a defect under the patch rule (the answers can change while an app runs; the timeout is sctk-adwaita's choice), and no winit option avoids them; see "Q4 and Q6" below (follow-up: the system colour scheme on Wayland) |
 | Q4a | A control keeps legible contrast with its accent (CSS UI 4: "The UA must maintain contrast for legibility of the control"): Blitz's tick stays white on a light accent | A missing feature against the spec | "Q4 and Q6" notes. **Done** (2026-11-23, patch rule: a bug against a "must", CSS UI 4 §7.1): Blitz patch 0034 (the tick and the radio button's gap turn black when white's contrast with the accent is under 3 and black's is higher, Chromium's rule), rows `light` and `dark` of `tests/desktop/queue/accent.txt`; see "Q4a and Q6a" below |
 | Q6a | `prefers-color-scheme` is always `light` on Wayland: winit-wayland reports no theme and sends no `ThemeChanged`. The host reads the portal's `color-scheme`, follows its `SettingChanged`, and gives each window the theme (which also saves sctk-adwaita's query per window) | A missing feature (Media Queries 5); dark mode follows the desktop | "Q4 and Q6" notes. **Done** (2026-11-23, patch rule: missing feature, Media Queries 5 `prefers-color-scheme`; no carried crate patched): `platforms/desktop/host/src/portal.rs` (zbus from accesskit_unix's tree), on Wayland and X11 (winit reports no theme on either); `tests/desktop/theme` (a fake portal in a private D-Bus session, 6 cases, in `desktop-window`), `tests/desktop/queue/scheme.txt`; `examples/desktop/todos.roc` follows the system scheme; see "Q4a and Q6a" below |
 | Q4b | A translucent `accent-color` must be pre-composed over the Canvas colour first (CSS UI 4 7.1); Blitz paints it as is | A bug against a "must" | "Q4a and Q6a" notes. **Done** (2026-11-23, patch rule: a bug against a "must", CSS UI 4 §7.1): Blitz patch 0038 (the accent composited over Stylo's Canvas for the used scheme; the tick chosen for the result), row `half` of `tests/desktop/queue/accent.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
-| Q6b | Roc apps cannot read the colour scheme (only CSS sees it): a platform effect or subscription for `prefers-color-scheme` on web and desktop | A missing app API; shared design with the shpc session (core/html) | "Q4a and Q6a" notes |
-| Q9 | W5 desktop side, when W5 lands: `say!` kind 10 (`ctx.edit!(op, nums)`) calls a new hosted `Host.edit! : Str, Str => {}` in all four platform flavors, and the host passes it on to the engine's `addEdit` synchronously, during the act (never queued after actEnd). Desktop tests and code that match an each's view or ops follow the new stored mark (a KEYED "\\u(1)=" op before every L3 each). Gates: desktop-test and the allocation gate with reports (re-recorded with reasons), a list edit test that shows a report applied, and one that falls back | Shared step W5 (the shpc session, 2026-11-23) | W5 commit. **Done** (2026-11-24): "Q9" notes; follow-ups Q9a, Q9b |
-| Q9a | **Done** (2faaf36; exit-heap 1024 removed with Q11). The engine never frees its edit report lists (`EDIT_OPS`, `EDIT_NUMS`, `EDIT_UPDATED` in hostlib/engine): an engine entry that frees them at deinit, or `freeAllTemplates` doing it. Until then `tests/desktop/sets/edits.txt` allows `exit-heap 1024` | Every script with a reported edit leaves ~400 bytes at exit; the harness checks 0 | "Q9" notes; an engine change (the shpc session) |
+| Q6b | Roc apps cannot read the colour scheme (only CSS sees it): a platform effect or subscription for `prefers-color-scheme` on web and desktop | A missing app API; shared design with the boink session (core/html) | "Q4a and Q6a" notes |
+| Q9 | W5 desktop side, when W5 lands: `say!` kind 10 (`ctx.edit!(op, nums)`) calls a new hosted `Host.edit! : Str, Str => {}` in all four platform flavors, and the host passes it on to the engine's `addEdit` synchronously, during the act (never queued after actEnd). Desktop tests and code that match an each's view or ops follow the new stored mark (a KEYED "\\u(1)=" op before every L3 each). Gates: desktop-test and the allocation gate with reports (re-recorded with reasons), a list edit test that shows a report applied, and one that falls back | Shared step W5 (the boink session, 2026-11-23) | W5 commit. **Done** (2026-11-24): "Q9" notes; follow-ups Q9a, Q9b |
+| Q9a | **Done** (2faaf36; exit-heap 1024 removed with Q11). The engine never frees its edit report lists (`EDIT_OPS`, `EDIT_NUMS`, `EDIT_UPDATED` in hostlib/engine): an engine entry that frees them at deinit, or `freeAllTemplates` doing it. Until then `tests/desktop/sets/edits.txt` allows `exit-heap 1024` | Every script with a reported edit leaves ~400 bytes at exit; the harness checks 0 | "Q9" notes; an engine change (the boink session) |
 | Q9b | No desktop example uses `Html.on_edit` yet: TodoMVC's destroy and clear, and biglist (no list edits today), could report their edits | The saving shows only in the test app | "Q9" notes. **Done** (2026-11-24): `examples/desktop/todos.roc` reports its add (`Html.on_edit` `Append`, `=todos`) and has label scopes; destroy stays drop self, and the example has no clear-completed. m3/todos 367 -> 145 hole and keys calls (an add 17 to 23 -> 11, a blank add 23 -> 4), m3/todos-look 125 -> 63; `m3/todos.add` 6 / 456 -> 6 / 416; goldens unchanged; see "Q10, Q13, Q9b and Q8d" below |
 | Q8d | Stylo 0004's stale-value half covers elements only; pseudo-elements get only the reordering half | A bug against CSS Transitions 1 3, for pseudo-elements | "Q8a, Q8b, Q8c and Q4b" notes. **Done** (2026-11-24, patch rule: a bug, CSS Transitions 1 §3, the owning element a pseudo-element by CSS Transitions 2 §3): Stylo 0007 (the pseudo-element's after-change style with its animations, and 0004's stale-value half for pseudo-elements); `#m3::before` in `queue/anim_mix.txt`; see "Q10, Q13, Q9b and Q8d" below |
-| Q10 | `fsprobe` flake in desktop-test: "child alive" instead of "child gone", a child-process timing race in `--shp-run` (seen once, 2026-11-24) | A flaky test is a defect; find the race | "Q8a, Q8b, Q8c and Q4b" CI notes. **Done** (2026-11-24): a canceled `run` returned before its child was reaped (and a scope end before its spawned child was); now both wait, shielded from the cancel, for the reap (a scheduler shielded wait); fsprobe waits for the pids instead of fixed times. Real suite 30 of 30 beside a cargo build; see "Q10, Q13, Q9b and Q8d" below |
-| Q11 | W6 desktop measurement (asked by the shpc session, 2026-11-24): `SHP_ENGINE_GATES=0` in host/build.rs beside SHP_ENGINE_SETS; text size of the engine object and of a linked app (counter, todos) both ways; with gates off, desktop test and its sets, scopes, allocs and edits steps pass (a gated form still works as a child); E3: copies of todos, switch_keys (perf/keys) and sets/edits with each -> each_eq (focus -> focus_eq), hole calls and allocs per step against the originals; ticker.roc:236 each_with wrapped in `Html.scope("exchanges|shared", ...)` so it stays labelled when W6 drops the fingerprint, with no more hole calls. The note at line ~1467 ("each_eq is the default of its lists") describes DVUI, not this host: correct it. Proposed rule: no saving with labels and reports, plus an allocation cost, means the desktop default stays `each` and gates become opt-in or compiled out by size | Shared step W6 | After Q9. **Done** (2026-11-24): gates off -4,963 bytes of engine text, about -5 KB per app (0.017 %); desktop-test passes with gates off; with labels and reports `each_eq` saves no hole call and costs allocations, so the default stays `each` and the gates stay compiled in, opt-in. The ticker wrap raised its hole calls 233 -> 310 and is not applied (W6 case 3 reaching task writes). A transparent gate loses the reports of its `each` (engine). See "Q11 and the Ui labels" |
-| Q12 | W6 landed 2026-11-24 (29f8322..788231a, shpc 0.13.0); replacement list received: ticker `Html.scope("exchanges|shared", each_with(...))` with `Html.scope("@local", ...)` around row elements that write only their row (gate <= 233); engine.zig `hint_quiet` becomes "on_select"; comment and doc mentions of removed forms (labels.roc:16, uiscript.rs:374, desktop.sh:1103, DESIGN.md, comparison-terracotta-roc-gui.md, improve-C-effects-tooling.md, blitz-design.md ~1462/1526/3023); replacements in CHANGELOG. W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the shpc session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the shpc session for the W6 docs. Ticker (`tests/desktop/sched/apps/ticker.roc` ~236): apply the form the replacement list gives, most likely `Html.scope("exchanges|shared", ...)` once W6 narrows an item's write under a pair scope to its local side (Q11 measured 233 -> 310 hole calls without that); gate: no more than 233. Migrate the desktop's code and tests (and `packages/ui`) with the shpc session's replacement list | Shared step W6 | When the shpc session sends the list. **Ui labels done** (2026-11-24): `Ui.select(labels, id, lens, options)`, `Ui.tree(labels, id, label, lens, items)`, and `Ui.table(labels, id, ...)` (its scroll handler wrote all and woke the labelled tree rows); hole calls of every `m5/ui-*` script fall; `examples/widgets/Widgets.roc` updated. See "Q11 and the Ui labels". **Done** (2026-11-24): no desktop code used a removed form; comments and docs updated; `hint_quiet` is "on_select"; the todos toggle takes the item label `[].done` (10 -> 9 hole calls, `m3/todos.toggle` 6 / 568 -> 5 / 480) with a mutant gate in `sets`; hole calls of m5/ui-*, the sets tests and the ticker unchanged from 3fd35de. The ticker's W6 form calls 286 holes against 233 and is not applied: a task node's writes are all (`shp_engine_act_writes`, `runActs`), for the shpc session (a probe keeping the subscription's set: 202). See "Q12: the W6 migration" |
-| Q12a | Ticker W6 form (`Html.scope("exchanges|shared", each_with(...))` with `@local` around the button and the feed task's `show`): measured 286 hole calls against the gate of 233, because a task started by a subscription keeps the write set "all" (desktop adapter `shp_engine_act_writes` ~536, web `runActs`). A probe returning the subscription's own deps gave 202. Apply the form once the shpc session changes both together | Waits on the shpc session | "Q12" notes. **Done** (2026-11-24): with 6a6a386 (`runActs`) the adapter's `shp_engine_act_writes` returns the subscription's set; the ticker has the W6 form: 202 hole calls (233 before), golden unchanged; `SCHED_CALLS` in `scripts/desktop.sh` holds it at 233, and with ALL for subscriptions it fails (286) |
+| Q10 | `fsprobe` flake in desktop-test: "child alive" instead of "child gone", a child-process timing race in `--boink-run` (seen once, 2026-11-24) | A flaky test is a defect; find the race | "Q8a, Q8b, Q8c and Q4b" CI notes. **Done** (2026-11-24): a canceled `run` returned before its child was reaped (and a scope end before its spawned child was); now both wait, shielded from the cancel, for the reap (a scheduler shielded wait); fsprobe waits for the pids instead of fixed times. Real suite 30 of 30 beside a cargo build; see "Q10, Q13, Q9b and Q8d" below |
+| Q11 | W6 desktop measurement (asked by the boink session, 2026-11-24): `BOINK_ENGINE_GATES=0` in host/build.rs beside BOINK_ENGINE_SETS; text size of the engine object and of a linked app (counter, todos) both ways; with gates off, desktop test and its sets, scopes, allocs and edits steps pass (a gated form still works as a child); E3: copies of todos, switch_keys (perf/keys) and sets/edits with each -> each_eq (focus -> focus_eq), hole calls and allocs per step against the originals; ticker.roc:236 each_with wrapped in `Html.scope("exchanges|shared", ...)` so it stays labelled when W6 drops the fingerprint, with no more hole calls. The note at line ~1467 ("each_eq is the default of its lists") describes DVUI, not this host: correct it. Proposed rule: no saving with labels and reports, plus an allocation cost, means the desktop default stays `each` and gates become opt-in or compiled out by size | Shared step W6 | After Q9. **Done** (2026-11-24): gates off -4,963 bytes of engine text, about -5 KB per app (0.017 %); desktop-test passes with gates off; with labels and reports `each_eq` saves no hole call and costs allocations, so the default stays `each` and the gates stay compiled in, opt-in. The ticker wrap raised its hole calls 233 -> 310 and is not applied (W6 case 3 reaching task writes). A transparent gate loses the reports of its `each` (engine). See "Q11 and the Ui labels" |
+| Q12 | W6 landed 2026-11-24 (29f8322..788231a, boink 0.13.0); replacement list received: ticker `Html.scope("exchanges|shared", each_with(...))` with `Html.scope("@local", ...)` around row elements that write only their row (gate <= 233); engine.zig `hint_quiet` becomes "on_select"; comment and doc mentions of removed forms (labels.roc:16, uiscript.rs:374, desktop.sh:1103, DESIGN.md, comparison-terracotta-roc-gui.md, improve-C-effects-tooling.md, blitz-design.md ~1462/1526/3023); replacements in CHANGELOG. W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the boink session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the boink session for the W6 docs. Ticker (`tests/desktop/sched/apps/ticker.roc` ~236): apply the form the replacement list gives, most likely `Html.scope("exchanges|shared", ...)` once W6 narrows an item's write under a pair scope to its local side (Q11 measured 233 -> 310 hole calls without that); gate: no more than 233. Migrate the desktop's code and tests (and `packages/ui`) with the boink session's replacement list | Shared step W6 | When the boink session sends the list. **Ui labels done** (2026-11-24): `Ui.select(labels, id, lens, options)`, `Ui.tree(labels, id, label, lens, items)`, and `Ui.table(labels, id, ...)` (its scroll handler wrote all and woke the labelled tree rows); hole calls of every `m5/ui-*` script fall; `examples/widgets/Widgets.roc` updated. See "Q11 and the Ui labels". **Done** (2026-11-24): no desktop code used a removed form; comments and docs updated; `hint_quiet` is "on_select"; the todos toggle takes the item label `[].done` (10 -> 9 hole calls, `m3/todos.toggle` 6 / 568 -> 5 / 480) with a mutant gate in `sets`; hole calls of m5/ui-*, the sets tests and the ticker unchanged from 3fd35de. The ticker's W6 form calls 286 holes against 233 and is not applied: a task node's writes are all (`boink_engine_act_writes`, `runActs`), for the boink session (a probe keeping the subscription's set: 202). See "Q12: the W6 migration" |
+| Q12a | Ticker W6 form (`Html.scope("exchanges|shared", each_with(...))` with `@local` around the button and the feed task's `show`): measured 286 hole calls against the gate of 233, because a task started by a subscription keeps the write set "all" (desktop adapter `boink_engine_act_writes` ~536, web `runActs`). A probe returning the subscription's own deps gave 202. Apply the form once the boink session changes both together | Waits on the boink session | "Q12" notes. **Done** (2026-11-24): with 6a6a386 (`runActs`) the adapter's `boink_engine_act_writes` returns the subscription's set; the ticker has the W6 form: 202 hole calls (233 before), golden unchanged; `SCHED_CALLS` in `scripts/desktop.sh` holds it at 233, and with ALL for subscriptions it fails (286) |
 | Q12b | `examples/desktop/todos.roc` fails `roc fmt --check` (header order `[Model, init!, keep, view]`) | Hygiene | "Q12" notes. **Done** (2026-11-24): `tools/roc/roc fmt` changed only the header's export order to `[Model, init!, keep, view]`; see "Q5c and Q12b" below |
 | Q8e | `get_animations` (Blitz 0037) against Web Animations 1: without `subtree` it must leave out pseudo-elements (6.8), and a finished animation that fills is still relevant (4.6.7). Harness `expect animations` counts the not-finished ones; `#s3`/`#m3` scripts use `subtree`; the host's own check (`uiscript.rs` ~425) and A4's end check filter finished ones | A bug against the spec, found by A3w (2026-11-24) | `docs/ANIMATION_DESIGN.md` 8.2. **Done** (2026-11-24, patch rule: a bug against the spec, Web Animations 1 §6.8 and §4.6.7): Blitz 0045 (no pseudo-elements without `subtree`; a finished animation that fills is listed, state `Finished`) and Stylo 0008 (Servo kept no finished animation, so a forwards fill was lost at the next restyle of its element: a second bug, found by the new test); `expect animations` counts the relevant ones (as `getAnimations().length` on the web), the host's own check (`uiscript.rs` `finish_blitz_animations`) counts only pending and running ones; `#s3`/`#m3` use `subtree`; see "Q8e to Q5d" below |
 | Q8f | Event order in 0037: sort by scheduled time, then transitions before animations, then tree order (element, ::marker, ::before, others, ::after), then generation, then property (CSS Transitions 2 4.1, Web Animations 1 4.4 step 6); today it sorts by node id | A bug against the spec, found by A3w | 8.2. **Done** (2026-11-24, patch rule: a bug against the spec): Blitz 0046 (scheduled event time, then the composite order; `get_animations` in composite order too); `parity/anim/anim_starting` now logs s1, s2, s3, then a1, the spec's order; see "Q8e to Q5d" below |
-| Q8g | Event data for transition and animation events on both hosts: the property or animation name, then " ::before" for a pseudo-element (decided 2026-11-24: a Tailwind `transition` fires several `transitionend` events a handler must tell apart). The desktop router uses the event's property name and pseudo-element; the web side is the shpc session's runtime.js patch (+53 B gzip). Land both together | A missing feature for apps; both hosts at once | 8.2. **Done** (2026-11-24): desktop side in the router (`router.rs` `anim_data`: "opacity", "fadein ::before"), the web side in 0885c66; the parity scripts check the data in `#all` on both hosts; see "Q8e to Q5d" below |
-| Q14 | The permanent animation parity test: move `tests/desktop/queue/anim*` to `tests/parity/anim/` (desktop side, `scripts/desktop.sh` paths), add the event logger and `expect text #all` lines; the web driver `tests/e2e/parity.mjs`, `scripts/parity-web.sh` and the CI step are the shpc session's. Exact values on both hosts, no tolerance | Holds both hosts to one set of values | 8.2. **Done** (2026-11-24, desktop side): `tests/parity/anim/` (one set of `anim_*.txt` for both hosts, `anim_desktop.roc` and `anim_web.roc`, `anim_tw.css`), run by the desktop as `parity/anim/anim_*` (`scripts/desktop.sh` `script_of`); the harness learned `expect entry` and skips `web:` lines; no line needed a host prefix; the web driver's path change is the shpc session's; see "Q8e to Q5d" below |
-| Q15 | (LSP) `zig/shpc/src/lsp_analyze.zig:761` still offers the mode `\|quiet` in the event completion detail; shpc 0.14.0 (W7, 7dae2ea) made `\|quiet` the error QUIET IS GONE. Remove it from the detail | A stale hint (the editor offers a form that is an error) | coordinator, 2026-11-24. Goes with the Q14 agent. **Done** (2026-11-24): the detail reads "modes `\|shape \|full`" |
-| D3 | Desktop dev mode level 2 (a real `shpc dev --host=desktop`). When the desktop moves to it, reuse the loop in `zig/shpc/src/dev.zig` (D1, cca4045): the 100 ms stamp poll (no inotify), the build, and the good/failed decision from roc's summary line (roc exits 0 on errors). Where the web host sends stdin messages, restart the app and write dev-error. For markup without a build: the engine has `devSwap(bytes, view)` (D2, 997ee9e), compiled only when H declares `dev = true`; it takes a new root op list from the host, in the byte format of `devRead` and `zig/shpc/src/markup.zig` `encode` | One dev loop for both hosts | coordinator, 2026-11-24 (note only, no code change) |
+| Q8g | Event data for transition and animation events on both hosts: the property or animation name, then " ::before" for a pseudo-element (decided 2026-11-24: a Tailwind `transition` fires several `transitionend` events a handler must tell apart). The desktop router uses the event's property name and pseudo-element; the web side is the boink session's runtime.js patch (+53 B gzip). Land both together | A missing feature for apps; both hosts at once | 8.2. **Done** (2026-11-24): desktop side in the router (`router.rs` `anim_data`: "opacity", "fadein ::before"), the web side in 0885c66; the parity scripts check the data in `#all` on both hosts; see "Q8e to Q5d" below |
+| Q14 | The permanent animation parity test: move `tests/desktop/queue/anim*` to `tests/parity/anim/` (desktop side, `scripts/desktop.sh` paths), add the event logger and `expect text #all` lines; the web driver `tests/e2e/parity.mjs`, `scripts/parity-web.sh` and the CI step are the boink session's. Exact values on both hosts, no tolerance | Holds both hosts to one set of values | 8.2. **Done** (2026-11-24, desktop side): `tests/parity/anim/` (one set of `anim_*.txt` for both hosts, `anim_desktop.roc` and `anim_web.roc`, `anim_tw.css`), run by the desktop as `parity/anim/anim_*` (`scripts/desktop.sh` `script_of`); the harness learned `expect entry` and skips `web:` lines; no line needed a host prefix; the web driver's path change is the boink session's; see "Q8e to Q5d" below |
+| Q15 | (LSP) `zig/boink/src/lsp_analyze.zig:761` still offers the mode `\|quiet` in the event completion detail; boink 0.14.0 (W7, 7dae2ea) made `\|quiet` the error QUIET IS GONE. Remove it from the detail | A stale hint (the editor offers a form that is an error) | coordinator, 2026-11-24. Goes with the Q14 agent. **Done** (2026-11-24): the detail reads "modes `\|shape \|full`" |
+| D3 | Desktop dev mode level 2 (a real `boink dev --host=desktop`). When the desktop moves to it, reuse the loop in `zig/boink/src/dev.zig` (D1, cca4045): the 100 ms stamp poll (no inotify), the build, and the good/failed decision from roc's summary line (roc exits 0 on errors). Where the web host sends stdin messages, restart the app and write dev-error. For markup without a build: the engine has `devSwap(bytes, view)` (D2, 997ee9e), compiled only when H declares `dev = true`; it takes a new root op list from the host, in the byte format of `devRead` and `zig/boink/src/markup.zig` `encode` | One dev loop for both hosts | coordinator, 2026-11-24 (note only, no code change) |
 | Q13 | The desktop-window animation check (Q8) flaked under load (frames until 2,881 ms against a 2,000 ms limit at load ~9, 2026-11-24): make it robust to load without hiding a never-idle window (e.g. count frames after the animation's end rather than wall time) | A flaky test is a defect | Q9 CI notes. **Done** (2026-11-24): the host reports the animations' end and the frames after it; the check wants an end and at most 3 frames after it, no wall time; with `resolve(0.0)` it fails ("never ended"); see "Q10, Q13, Q9b and Q8d" below |
 | Q5a | Incremental AccessKit tree: any DOM change, scroll or keystroke rebuilds the whole tree (25 ms at 10k list rows, 45 ms long page, 75 ms edits app) while a screen reader listens. Option (c) of the Q5 entry: dirty-node tracking in Blitz plus parent-relative bounds through AccessKit `transform` (~410 lines), with a test that an `accesskit_consumer::Tree` fed incremental updates equals one fed a fresh build over random steps | A defect (O(document) for a local change); decided (c), 2026-11-24 | "Q5" notes. **Done** (2026-11-24): Blitz 0042 (+564 −132; the builder split into one node at a time, change records, relative boxes): at 10,000 rows a DOM change sends 3–17 nodes in 0.01–0.28 ms (whole tree 16–32 ms; 25–47 before), a scroll 1 node, a key 2; edits app 0.03–0.13 ms (whole 45–47); gate test `a11y_updates_match_the_whole_tree` and 9 mutants; see "Q5a and Q5b" below |
 | Q5b | In `tests/desktop/perf/q5-biglist.txt` the second and third checkbox clicks on biglist `plain` (10,000 rows) did not register (status 1 done, not 3). Find out whether it is the script, the harness, or a real bug in the host, Blitz or the app | A possible input bug; first in line | "Q5" deviations. **Done** (2026-11-24, no bug): the script. A done row's class is `row done`, so `#list .done` also matched the row and shifted the later matches (the 2nd click unchecked row 2, the 3rd checked row 4: 1, 0, 1 done, at 1,000 and 10,000 rows alike); now `#list input.done` with the status checks back; see "Q5a and Q5b" below |
@@ -2078,7 +2078,7 @@ README sections 0025–0027), a test app `tests/desktop/queue/clips.roc` with th
 
 The desktop parts of `docs/DEV-MODEL-KEEP.md` (sections 6 to 8; the decisions of 8.1 are
 fixed): the platform side (D4a on the desktop) and the host (D4c). Core's `Keep(m)` alias and
-shpc's generated `keep` lines are the shpc session's (D4a core, D4b), not done here.
+boink's generated `keep` lines are the boink session's (D4a core, D4b), not done here.
 
 - **Platform.** `main.roc` provides `roc_keep_save : Box(Model) -> Try(Str, Str)` and
   `roc_keep_load : Str, Box(Model) -> Try(Box(Model), Str)`; the plain platform returns
@@ -2092,11 +2092,11 @@ shpc's generated `keep` lines are the shpc session's (D4a core, D4b), not done h
   it: `|b| (keep.save)(Box.unbox(b))`, `|text, b| (keep.load)(text, Box.unbox(b)).map_ok(|m|
   Box.box(m))`) and `ops_keep.roc` (both requirements: a template app that exposes `ops` and
   `keep`). `build_app` picks by the header's exposes list (`flavor_of`): `ops`, `keep`,
-  `ops_keep` or the plain platform; `SHP_FLAVOR=view` still means the plain platform for all.
+  `ops_keep` or the plain platform; `BOINK_FLAVOR=view` still means the plain platform for all.
   `scripts/desktop.sh flavors` writes all three (the SDK); `ops` still writes `ops.roc`.
-  `bin/shp-build` picks the same way, and the SDK ships the three files.
+  `bin/boink-build` picks the same way, and the SDK ships the three files.
 - **Host.** At the start, between `roc_init` and the mount, the engine adapter calls the Rust
-  export `shp_host_kept_model(fresh) -> model` (`engine/engine.zig` `shp_engine_start`; the
+  export `boink_host_kept_model(fresh) -> model` (`engine/engine.zig` `boink_engine_start`; the
   only new crossing). Without dev mode or without `<state>.model` it returns `fresh`. With
   them, `dev::kept_model` checks the file against the state file's `model N` (a length that
   differs is a refusal with that reason), then `engine::keep_load(text, fresh)` (one more
@@ -2114,7 +2114,7 @@ shpc's generated `keep` lines are the shpc session's (D4a core, D4b), not done h
   | State file | `model N`: N the model file's length in bytes (unknown keys stay ignored by older hosts); none when nothing was saved |
   | stderr, save | `[host] dev: wrote FILE.model (N bytes)` or `[host] dev: model not saved: <reason>` (`no keep` on the plain and `ops` flavors) |
   | stderr, start | `[host] dev: model kept (N bytes)` or `[host] dev: model not kept: <reason>` (for example `InvalidJson("Missing field: entry")`, `no keep`, `the model file has M bytes, the state file says N`); nothing without a model file |
-  | Notice | On "not kept": `<div id="shp-dev-notice" role="status">Model not kept: <reason>. The app started fresh.</div>` over every window for 4 s (`dev::NOTICE_MS`), then removed; stderr `[host] dev: notice shown for 4000 ms`, `notice removed` |
+  | Notice | On "not kept": `<div id="boink-dev-notice" role="status">Model not kept: <reason>. The app started fresh.</div>` over every window for 4 s (`dev::NOTICE_MS`), then removed; stderr `[host] dev: notice shown for 4000 ms`, `notice removed` |
   | Flavor | `keep` (or `ops_keep`) when the header exposes `keep`; the plain and `ops` flavors answer `no keep` |
 
   **The notice is a lighter variant, not the error overlay.** The overlay says the build
@@ -2126,11 +2126,11 @@ shpc's generated `keep` lines are the shpc session's (D4a core, D4b), not done h
   it is an element after `<body>` in each document (also windows opened while it shows), so
   the app's DOM, the render law and the ops do not see it; `role="status"` makes a screen
   reader read it politely. The window loop shows it in its first turn (`dev::apply_notice`);
-  the `shp-dev` thread wakes the loop when its time is up (it polls every 200 ms already).
+  the `boink-dev` thread wakes the loop when its time is up (it polls every 200 ms already).
 - **`init!`'s tasks reach the kept model** (checked, not only inferred). In the window and the
   harness `engine::start` runs before the real task host starts, so a task `init!` starts is
   recorded (`tasks::start_task` in `Mode::Record`) and started by `enable_real_as` after the
-  mount; its writes go through `shp_engine_write_compute` on the engine's model then, the
+  mount; its writes go through `boink_engine_write_compute` on the engine's model then, the
   kept one. `tests/desktop/dev/keep_init.roc` counts starts in `boots` from such a task:
   after a kept reload it shows `boots 2` (1 saved + this start) and the saved `count 3`; a
   write to the fresh model would give `boots 1`, no load `count 0`.
@@ -2153,8 +2153,8 @@ shpc's generated `keep` lines are the shpc session's (D4a core, D4b), not done h
     `model not kept: no keep` at the start, `model not saved: no keep` at `dev save`, the
     model file deleted and no `model` record;
   - `keep_init.roc`: `init!`'s task on the kept model (above);
-  - TodoMVC (the D4a gate on the desktop): a copy of `examples/desktop/todomvc_shp` with
-    `keep`, built by shpc on `ops_keep`: `keep-todomvc-save.txt` (a todo added, one toggled,
+  - TodoMVC (the D4a gate on the desktop): a copy of `examples/desktop/todomvc_tpl` with
+    `keep`, built by boink on `ops_keep`: `keep-todomvc-save.txt` (a todo added, one toggled,
     the Active filter, a draft) and `keep-todomvc-load.txt` (4 todos, 3 left, the filter, the
     draft, the debug check over the template's holes on the loaded model);
   - the loop (D4c's gate): `tests/desktop/dev/run.sh --selftest-keep`, then again with
@@ -2170,7 +2170,7 @@ shpc's generated `keep` lines are the shpc session's (D4a core, D4b), not done h
     the state); the next run, without arguments, opens as "Todos (3)" at 420x500 (fresh it
     would be "Todos (0)"); the `entry` copy opens as "Todos (0)" with `model not kept`, the
     notice shown and removed by the loop's wakeup after 4 s, and closes itself;
-  - Every run is under `--shp-check`: the render law after each step and the exit checks (no
+  - Every run is under `--boink-check`: the render law after each step and the exit checks (no
     live Roc allocation after the engine's deinit, the engine's heap at 0), so the keep path
     frees what it allocates (the save's `Str`, the load's text, the `Err` payloads, the
     dropped fresh or loaded model). The allocation gate is unchanged: the load runs before the
@@ -2181,9 +2181,9 @@ shpc's generated `keep` lines are the shpc session's (D4a core, D4b), not done h
   and sets suites, the level-1 loop on the windows example: `model not saved: no keep` is the
   only new line).
 - **SDK.** `scripts/package-desktop.sh` ships the three flavors (`scripts/desktop.sh flavors`);
-  `smoke` builds the SDK's todos with `bin/shp-build` (the `keep` flavor) and runs
+  `smoke` builds the SDK's todos with `bin/boink-build` (the `keep` flavor) and runs
   `keep-save.txt` and `keep-load.txt` on it: `model kept (170 bytes)`.
-- **CI** (`CI_TIMEOUT=900`, the desktop steps one at a time, on a tree with the shpc
+- **CI** (`CI_TIMEOUT=900`, the desktop steps one at a time, on a tree with the boink
   session's uncommitted W4 edits to `hostlib/engine`): desktop-test 344 s (ui 47 of 47, sets,
   the allocs mutant, dev with the keep cases and both `--selftest-keep` runs), desktop-window
   9 s, desktop-windows 6 s, desktop-dev-window 28 s (with `keep_window`), desktop-a11y 22 s,
@@ -2193,7 +2193,7 @@ shpc's generated `keep` lines are the shpc session's (D4a core, D4b), not done h
   no `model` record is still loaded. (2) The model file is not deleted after a load: when the
   next app is killed before it saves, the build after it loads the same (older) model again,
   as it restores the same window places; a save that cannot save deletes it. (3) The engine
-  calls back into Rust at the start (`shp_host_kept_model`) instead of the host calling
+  calls back into Rust at the start (`boink_host_kept_model`) instead of the host calling
   `roc_init` itself: the engine owns the model and the start. (4) `save` uses
   `Json.to_str_try` (above). (5) In a real window the model changes only through the app's
   arguments (nothing may inject input there), so the window check uses them, not typing.
@@ -2228,8 +2228,8 @@ Three desktop-host items, in this order; none needs a Blitz patch.
     mount), the one-svg-per-item workaround, a `switch` branch in an svg (rect, circle,
     rect), a `show` of a `foreignObject` in an svg with HTML in it and a part cloned into
     it later, and MathML (`mi` in `math`, HTML in `mi`); `expect ink` per shape, `expect
-    ns` (new, `uiscript.rs`: the element's namespace) and the law. `queue/svg_shp.txt` on
-    `svg_shp/` (the feldera-agentic-client repro as a template built by shpc on the `ops`
+    ns` (new, `uiscript.rs`: the element's namespace) and the law. `queue/svg_tpl.txt` on
+    `svg_tpl/` (the feldera-agentic-client repro as a template built by boink on the `ops`
     flavor, plus an `{#if}` branch and a `foreignObject` in an svg). Both fail before the
     fix (19 and 12 FAIL lines: namespaces, 0 ink for the each and the branch, the law on
     `foreignobject`) and pass after it (`each` ink 800, then 1000; `switch` 800 / 332).
@@ -2239,13 +2239,13 @@ Three desktop-host items, in this order; none needs a Blitz patch.
 - **D4c-1: a crash in `keep.save` or `keep.load` does not end the app.** Root cause:
   `engine::keep_save` and `keep_load` called `roc_keep_save` and `roc_keep_load` on the
   main stack, where `roc_crashed` is fatal (exit 3) and a stack overflow is a SIGSEGV.
-  - **Fix.** `shp_sched::sched::run_alone(cfg, f)`: one call on a fiber stack of its own,
+  - **Fix.** `boink_sched::sched::run_alone(cfg, f)`: one call on a fiber stack of its own,
     from the main stack and back, with or without a scheduler; not a task (no scheduler
     state, no turn: no other task runs during it; it must not wait). The guard and the
     abandon hook are the tasks' own: `roc_crashed` on the fiber, the canary and a guard hit
     switch back with the reason, the dead frames are reset, never resumed (as an abandoned
     task's, R14), and the stack is unmapped. The engine's `keep_call` runs both keep calls
-    through it with the task stack size (`SHP_TASK_STACK_MB`, 8 MiB); only the Roc call
+    through it with the task stack size (`BOINK_TASK_STACK_MB`, 8 MiB); only the Roc call
     runs on the fiber, the copy-out of its `Str` and the frees on the main stack. A crash
     is `Err("crashed (<message>)")` (`stack overflow` for a guard hit or the canary), so
     the existing paths do the rest: `[host] dev: model not saved: crashed (...)` (the
@@ -2260,7 +2260,7 @@ Three desktop-host items, in this order; none needs a Blitz patch.
     the deep recursion held the parsed model). The engine's heap is 0 after its deinit in
     every case (`exit-heap 0`, the default, holds). The exit checks treat a crashed keep
     call as an abandoned task: `engine::keep_abandoned()` joins `tasks::abandoned()` in the
-    window loop, `--shp-run` and `--shp-script`; `--shp-ui` prints `live Roc allocations
+    window loop, `--boink-run` and `--boink-script`; `--boink-ui` prints `live Roc allocations
     after deinit: the leak of N crashed keep call(s) allowed` (the count to stderr, as it
     differs between builds) and fails on a leak only when no keep call crashed.
   - **Tests** (`scripts/desktop.sh dev`, `keep_test` case 6; `tests/desktop/dev/
@@ -2276,7 +2276,7 @@ Three desktop-host items, in this order; none needs a Blitz patch.
   put the private bus socket in `WORK_DIR/run` (and the AT-SPI launcher, whose runtime
   directory that was, its own socket in `WORK_DIR/run/at-spi/`); a Unix socket path has at
   most 107 bytes, so the helper refused a work directory over 80 bytes.
-  - **Fix.** A new `mktemp -d "$XDG_RUNTIME_DIR/shp-a11y.XXXXXX"` of the real user (mode
+  - **Fix.** A new `mktemp -d "$XDG_RUNTIME_DIR/boink-a11y.XXXXXX"` of the real user (mode
     0700) is the runtime directory of the private bus and what it starts (the launcher puts
     `at-spi/bus_N` there); COMMAND keeps `WORK_DIR/run`. It holds the sockets only (after a
     run: an empty `at-spi` directory, listed in `WORK_DIR/sockets.txt`), has no `bus`
@@ -2289,12 +2289,12 @@ Three desktop-host items, in this order; none needs a Blitz patch.
   - **Test.** `desktop-a11y` and `dvui-test-window` from a git worktree under `.tmp/`
     whose path has 128 bytes (`git worktree add --detach`, `tools/` symlinked, the changed
     files copied in; the helper's work directories have 150 and 148 bytes): both pass, with
-    a fresh Blitz checkout and host build in the worktree; no `shp-a11y.*` directory is left
+    a fresh Blitz checkout and host build in the worktree; no `boink-a11y.*` directory is left
     afterwards. Before the fix the helper refuses such a directory (`FAIL: the work
     directory ... is too long for the bus socket (at most 80 bytes)`, exit 1).
-- **CI** (`CI_TIMEOUT=900`, one step at a time, on a tree with the shpc session's
-  uncommitted W4b edits to `zig/shpc`): desktop-test 320 s (ui 49 of 49 with `queue/svg`
-  and `queue/svg_shp`, dev with the keep-crash cases), desktop-window 8 s, desktop-windows
+- **CI** (`CI_TIMEOUT=900`, one step at a time, on a tree with the boink session's
+  uncommitted W4b edits to `zig/boink`): desktop-test 320 s (ui 49 of 49 with `queue/svg`
+  and `queue/svg_tpl`, dev with the keep-crash cases), desktop-window 8 s, desktop-windows
   5 s, desktop-dev-window 26 s, desktop-a11y 21 s, desktop-cross 64 s (4 targets),
   desktop-release-smoke 184 s, dvui-test-window 227 s: all pass.
 
@@ -2383,9 +2383,9 @@ goldens, 21 Blitz tests, one host change (`ui.rs`).
   `cargo check` of the README's crates with no new warnings.
 - **CI** (`CI_TIMEOUT=900`, one step at a time): desktop-test 283 s (ui 52 of 52 with
   `queue/effects`, `queue/body`, `queue/focus`), desktop-window 7 s, desktop-windows 6 s
-  (1 device for 3 windows, 3 with `SHP_SHARED_GPU=0`), desktop-dev-window 23 s, desktop-a11y
+  (1 device for 3 windows, 3 with `BOINK_SHARED_GPU=0`), desktop-dev-window 23 s, desktop-a11y
   16 s, desktop-cross 88 s (4 targets), desktop-release-smoke 122 s: all pass. `packages/ui`
-  is unchanged, so `e2e-shp` was not run.
+  is unchanged, so `e2e-web` was not run.
 - **Deviations.** Q2g stopped at the analysis (large; options above). In the harness the
   `change` before the fixup's `blur` in `queue/focus` is Enter's (it commits the value); the
   fixup's own `change` is covered by the Blitz test. Found on the way: the session was
@@ -2429,7 +2429,7 @@ golden, 6 Blitz tests, `m3/todos-look`'s two goldens blessed again. Q6: measured
   `queue/accent.roc`, golden `queue/goldens/accent.png`): rows `auto`, on the input,
   inherited, `currentcolor`, Tailwind's `accent-primary` (the whole of
   `examples/desktop/tw.css`, which generates `.accent-primary { accent-color:
-  var(--shp-primary) }`), disabled; each a checked checkbox, a checked radio and an unchecked
+  var(--boink-primary) }`), disabled; each a checked checkbox, a checked radio and an unchecked
   checkbox; four `expect css` lines read the computed `accent-color`. Without 0033 (Stylo
   patched): 2,892 pixels differ. Without both: also the `expect css` lines fail
   (`accent-color` reads ""). 0033 without the Stylo patch: the host does not compile.
@@ -2452,7 +2452,7 @@ golden, 6 Blitz tests, `m3/todos-look`'s two goldens blessed again. Q6: measured
   `--ui-accent` backgrounds). Nothing to drop here; an app outside this repository
   (feldera-agentic-client) may have the workaround. Older notes that call `accent-color`
   "not patchable" (section 3's table, M3 notes) are superseded by this entry.
-- **Q6, measured.** The windows example (`SHP_LOG_TIMING=1`, five runs each, medians; the
+- **Q6, measured.** The windows example (`BOINK_LOG_TIMING=1`, five runs each, medians; the
   "created" figure is `create_window`, which on Wayland waits for the first configure, where
   winit makes the sctk-adwaita frame):
 
@@ -2473,7 +2473,7 @@ golden, 6 Blitz tests, `m3/todos-look`'s two goldens blessed again. Q6: measured
   caller's snap before answering. Both queries then time out (each costs the full 100 ms,
   `XDG Settings Portal did not return response in time`), and the decorations fall back to the
   light theme and the default buttons. Reproduced in a capped scope named
-  `snap.code.shp-q6-*` (`systemd-run --unit=`). The earlier 165–200 ms (M7) were most likely
+  `snap.code.boink-q6-*` (`systemd-run --unit=`). The earlier 165–200 ms (M7) were most likely
   runs started from VS Code's snap terminal (this session's shell is in its `snap.code` scope). An app a user starts from
   a desktop launcher or a terminal pays about 30 ms per window.
 - **Q6, decision.** Patch rule: no defect. sctk-adwaita queries the colour scheme, the button
@@ -2489,7 +2489,7 @@ golden, 6 Blitz tests, `m3/todos-look`'s two goldens blessed again. Q6: measured
 - **CI** (`CI_TIMEOUT=900`, one step at a time): desktop-test 344 s (ui 53 of 53 with `queue/accent`),
   desktop-window 9 s, desktop-windows 6 s, desktop-dev-window 27 s, desktop-a11y 19 s,
   desktop-cross 210 s (4 targets: the Stylo series builds for macOS, Windows and arm64
-  Linux), desktop-release-smoke 182 s: all pass. `packages/ui` is unchanged, so `e2e-shp` was
+  Linux), desktop-release-smoke 182 s: all pass. `packages/ui` is unchanged, so `e2e-web` was
   not run.
 - **Deviations.** Q4: the unchecked checkbox's border also takes the accent (Blitz's choice of
   which parts are accented, kept). Q6: no before/after pair, as nothing changed; the table
@@ -2533,7 +2533,7 @@ golden), `tests/desktop/theme` (real windows, a fake portal), 4 host unit tests.
   Every accent of the earlier rows (red, green, purple, Tailwind's primary blue, black) has a
   contrast of 3 or more with white, so their pixels are unchanged.
 - **Q6a, host.** `portal.rs` (Linux and the BSDs, as accesskit_unix; elsewhere `window.rs`
-  has a stub and winit's theme stays). A thread (`shp-portal`) makes a zbus blocking
+  has a stub and winit's theme stays). A thread (`boink-portal`) makes a zbus blocking
   connection to the session bus. zbus 5.19 is the copy accesskit_unix already brings: same
   version, `async-io`, plus the `blocking-api` feature, which adds no crate. The lock gains
   only the host's own `zbus` line. The thread subscribes to `SettingChanged` with `arg0 =
@@ -2551,10 +2551,10 @@ golden), `tests/desktop/theme` (real windows, a fake portal), 4 host unit tests.
     parent's scheme (blitzview), which is the same one.
   - The existing `ThemeChanged` path (macOS, Windows) and `window.theme()` are unchanged and
     used when the portal has not answered.
-  - No bus, no portal, an error or `SHP_PORTAL=0`: no answer, and the app behaves as before.
+  - No bus, no portal, an error or `BOINK_PORTAL=0`: no answer, and the app behaves as before.
   - Size: `portal.rs` 252 lines (49 of them unit tests). `window.rs` +104 −2. `Cargo.toml`
     +6, `lib.rs` +6 −1.
-  - New option `--shp-screenshot-end PATH`: a screenshot at the end of `--shp-exit-after`,
+  - New option `--boink-screenshot-end PATH`: a screenshot at the end of `--boink-exit-after`,
     used by the real-window check.
 - **todos follows the system.** `examples/desktop/todos.roc`'s dark theme was a class only:
   the Theme button set `.dark`. `todos.css` now also declares the dark roles under
@@ -2591,13 +2591,13 @@ golden), `tests/desktop/theme` (real windows, a fake portal), 4 host unit tests.
     - Passes on Wayland and on X11 (`WAYLAND_DISPLAY` unset).
     - With `scheme::start()` removed (a mutant build), every portal case fails: all white.
       The portal then sees one `Read` per window, sctk-adwaita's, and no `ReadOne`.
-- **Window creation, Q6's numbers again** (the windows example, 3 windows, SHP_LOG_TIMING,
-  3 runs each, `SHP_PORTAL=0` is the before):
+- **Window creation, Q6's numbers again** (the windows example, 3 windows, BOINK_LOG_TIMING,
+  3 runs each, `BOINK_PORTAL=0` is the before):
 
   | Launch | before: created each / first frame | after: created each / first frame |
   |---|---|---|
   | Wayland, normal (capped scope) | 19–23 ms / 232–248 ms | 18–22 ms / 256–263 ms (6 interleaved pairs: 194–472 both, no difference) |
-  | Wayland, snap-confined scope (`snap.code.shp-q6a-*`) | 148–196 ms / 628–667 ms | 69–86 ms / 404–430 ms |
+  | Wayland, snap-confined scope (`snap.code.boink-q6a-*`) | 148–196 ms / 628–667 ms | 69–86 ms / 404–430 ms |
 
   From a snap caller, each window saves one 100 ms timeout: sctk-adwaita's colour-scheme
   query. The button-layout query stays, as Q6 said.
@@ -2612,7 +2612,7 @@ golden), `tests/desktop/theme` (real windows, a fake portal), 4 host unit tests.
   26 s, desktop-a11y 25 s, desktop-cross 129 s (4 targets: zbus on arm64 Linux, the stub on
   macOS and Windows), desktop-release-smoke 145 s: all pass. desktop-window failed once in the
   full run on its idle check (11 frames in 3 s, where at most 5 are allowed). The same binary
-  then idled at 2 frames in 6 runs, 3 with the portal and 3 with `SHP_PORTAL=0`, and the step
+  then idled at 2 frames in 6 runs, 3 with the portal and 3 with `BOINK_PORTAL=0`, and the step
   passed on a rerun. That points to input on the shared display (the pointer over the todos
   window's hover styles), not to the portal: a portal change would have logged a `colour
   scheme:` line, and none appeared.
@@ -2733,8 +2733,8 @@ each).
   session to it and to `packages/core`); everything else passed, the harness 58 of 58 (the
   four `queue/anim_*` with them; no other script's output changed), the host's unit tests
   43 passed, sets, allocs, dev, net and real. desktop-release-smoke: fail before any desktop
-  part, `zig build install` of shpc stops at `src/scope.zig:251:57: error: missing struct
-  field: el`, in another session's uncommitted change to `zig/shpc/`.
+  part, `zig build install` of boink stops at `src/scope.zig:251:57: error: missing struct
+  field: el`, in another session's uncommitted change to `zig/boink/`.
 - **Deviations.**
   - One clock for all documents, not one per document: each document still sees a time that
     only moves forward, and windows stay in step (the design's 5.4 "one host clock").
@@ -2860,7 +2860,7 @@ and `queue/accent` (a case and a row more), 5 Blitz tests.
   desktop-dev-window 28 s, desktop-a11y 22 s, desktop-cross 264 s (4 targets),
   desktop-release-smoke 287 s: pass. desktop-test in this checkout: the first run 572 s
   failed on one line of the real IO suite, `fsprobe: standard output differs` (`run canceled
-  timed out, child alive` for `child gone`: a child-process timing race in `--shp-run`,
+  timed out, child alive` for `child gone`: a child-process timing race in `--boink-run`,
   outside the harness); the suite alone then passed twice (22 of 22). A second run (344 s)
   failed on `scripted: ctxtask output differs` ("unexpected view"), from another session's
   uncommitted edits of `packages/core` and `tests/dvui/scripted/ctxtask.roc`. In a clean
@@ -2890,9 +2890,9 @@ Desktop work queue item Q9, the desktop side of W5 (31af842).
   Str => {}` (`platforms/desktop/main.roc`, `Host.roc`; `ops.roc`, `keep.roc` and
   `ops_keep.roc` are made from main.roc by `scripts/desktop.sh`, so all four flavors have
   it; glue regenerated). The Rust host's `roc_edit` (`hosted.rs`) calls
-  `engine::add_edit`, which calls the new engine entry `shp_engine_add_edit`
+  `engine::add_edit`, which calls the new engine entry `boink_engine_add_edit`
   (`engine/engine.zig`, `E.addEdit`) at once, during the act; it does so only while the
-  engine runs (`shp_engine_running`), so a task's `Ctx` on its fiber reaches nothing (the
+  engine runs (`boink_engine_running`), so a task's `Ctx` on its fiber reaches nothing (the
   engine would ignore it). The numbers are parsed by the engine. No queueing: `runActs`
   sets the reported lists before the acts and clears them after the refresh.
 - **Stored mark.** The desktop's host code reads the engine's op buffer, not template
@@ -2901,7 +2901,7 @@ Desktop work queue item Q9, the desktop side of W5 (31af842).
   `Keyed(_, Each(...))`, as the DVUI copy does.
 - **Test** (`scripts/desktop.sh edits`, run by `sets`, so in desktop-test):
   `tests/desktop/sets/edits.roc` (the web's `examples/edits.roc` on the plain desktop
-  platform, 100 rows, each with an inner list) with `edits.txt` under `--shp-check`. Its
+  platform, 100 rows, each with an inner list) with `edits.txt` under `--boink-check`. Its
   `expect delta` lines bound the hole and keys calls of each applied report (0 to 4 for
   swap, remove, move, noop, clear; one range keys call for append, prepend, insert), and
   its `allocs` lines the Roc allocations of swap, remove and append. A report that does not
@@ -2943,28 +2943,28 @@ Desktop work queue item Q9, the desktop side of W5 (31af842).
 
 ### Q11 and the Ui labels (WRITES W6; 2026-11-24)
 
-Desktop work queue item Q11 (the W6 gate measurement, asked by the shpc session) and the
+Desktop work queue item Q11 (the W6 gate measurement, asked by the boink session) and the
 `packages/ui` part of Q12. Measured in a clean worktree of 2faaf36 (W6 step 1) with these
-edits, as the checkout had the shpc session's unfinished edits; on 49b2345 every hole call
+edits, as the checkout had the boink session's unfinished edits; on 49b2345 every hole call
 and allocation below was the same.
 
-- **The option.** `SHP_ENGINE_GATES=0` in `host/build.rs` (beside `SHP_ENGINE_SETS`) writes
+- **The option.** `BOINK_ENGINE_GATES=0` in `host/build.rs` (beside `BOINK_ENGINE_SETS`) writes
   `gates = false` into `engine_options`, which the adapter's `Native.gates` reads. Without
   gates `compile.zig` compiles a gate op as its child (an `each_eq` is an `each`, a
   `focus_eq` a `focus`, the `each_with` fingerprint goes) and the adapter keeps no model
   before a write. The default stays on.
-- **Sizes** (`size`, x86_64 Linux, release host): the engine object (`shp_engine_zcu.o` in
-  `libshp_engine.a`) text 114,564 bytes with gates, 109,601 without (-4,963, -4.3 %); a
+- **Sizes** (`size`, x86_64 Linux, release host): the engine object (`boink_engine_zcu.o` in
+  `libboink_engine.a`) text 114,564 bytes with gates, 109,601 without (-4,963, -4.3 %); a
   linked app's text: counter 29,033,750 -> 29,028,742 (-5,008), `examples/desktop/todos.roc`
   29,193,498 -> 29,188,618 (-4,880), 0.017 %; data and bss unchanged. (On 49b2345: 146,987
   -> 141,976, apps -4,936.)
-- **Gates off** (`SHP_ENGINE_GATES=0 scripts/desktop.sh test`): all passed, with the sets,
+- **Gates off** (`BOINK_ENGINE_GATES=0 scripts/desktop.sh test`): all passed, with the sets,
   scopes, edits and allocs steps (allocation limits unchanged) and the `each_with` apps
   (`m5/ui-*`, the ticker). A gated form as a child: the `each_eq` copies of todos and
   switch_keys pass with the hole calls of `each`. The `each_eq` copy of `sets/edits` keeps
   the right DOM but gets no edit report applied (a full reconcile per click, 395 to 423
   calls; 9 `expect delta` failures), where `each` applies them: a transparent gate loses
-  the stored list of the `each` after it (`hostlib/engine`, for the shpc session; it matters
+  the stored list of the `each` after it (`hostlib/engine`, for the boink session; it matters
   only if gates are compiled out while an app keeps `each_eq`).
 - **E3** (the gates host with sets; `.tmp` copies with `each` -> `each_eq`; no app has a
   `focus`). Hole and keys calls of the step, then Roc allocations (calls / bytes):
@@ -2997,13 +2997,13 @@ and allocation below was the same.
   shift +50,024 bytes). It saves only on writes that are "all" for the list: a report that
   does not fit and a plain write of the list (419 -> 7; those steps of `edits.txt` then
   fail their own bound of 300 to 1,000 calls, which checks the fallback).
-- **The rule** (proposed by the shpc session): no saving with labels and reports, and an
+- **The rule** (proposed by the boink session): no saving with labels and reports, and an
   allocation cost, so the desktop default stays `each` (as it is: `Html.each` has no gate).
   The gates cost about 5 KB of a 29 MB app, so they stay compiled in and opt-in (`each_eq`
   where a list's writes are "all", e.g. root replies), not compiled out; compiling them out
   would also drop the reports of an `each_eq` (above). `gates = true` stays the build
-  default; `SHP_ENGINE_GATES=0` is there for the decision of W6.
-- **The ticker** (`tests/desktop/sched/apps/ticker.roc`, `SHP_SCRIPT_CALLS=1`, a new
+  default; `BOINK_ENGINE_GATES=0` is there for the decision of W6.
+- **The ticker** (`tests/desktop/sched/apps/ticker.roc`, `BOINK_SCRIPT_CALLS=1`, a new
   switch of the script driver: the engine's calls per step and in all). Its `each_with`
   in `Html.scope("exchanges|shared", ...)` calls 310 holes over the script against 233
   today (seed 0, the golden unchanged): each task write from a row (7 per write today)
@@ -3016,9 +3016,9 @@ and allocation below was the same.
   nothing, as a write of `@local` still wakes every row that reads the list), the button
   in `Html.focus(Lens.local({}), ...)` 310. The gate (no more hole calls) fails, so the
   wrap is **not** applied; it is W6's case 3 (WRITES 5, a plain write of a `Shared` part)
-  reaching task writes too, for the shpc session. Without a scope, once W6 drops the
+  reaching task writes too, for the boink session. Without a scope, once W6 drops the
   fingerprint, every write refreshes every row (case 2).
-- **Ui labels** (Q12, the shpc session's rule): `Ui.select` and `Ui.tree` take a first
+- **Ui labels** (Q12, the boink session's rule): `Ui.select` and `Ui.tree` take a first
   `labels : Str`, the pair of the list's paths and the state's, and put their `each_with`
   in `Html.scope(labels, ...)`, so the each sits directly under a pair scope
   (`Slot.labelled` holds; no fingerprint):
@@ -3051,13 +3051,13 @@ and allocation below was the same.
 - **CI** (one step at a time, capped, `CI_TIMEOUT=1500`, in the worktree of 2faaf36 with
   these edits): test (`zig build test`), desktop-test, desktop-window, desktop-windows,
   desktop-dev-window, desktop-a11y, desktop-cross (4 targets), desktop-release-smoke pass;
-  e2e-shp 52/52 on a rerun (the first run lost its server at port 8788 after sockets_test,
-  every later test "connection refused"; another session shares the port). On 49b2345 the same steps and e2e-shp (52/52) passed.
+  e2e-web 52/52 on a rerun (the first run lost its server at port 8788 after sockets_test,
+  every later test "connection refused"; another session shares the port). On 49b2345 the same steps and e2e-web (52/52) passed.
 
 ### Q10, Q13, Q9b and Q8d: a canceled child, the animation window check, todos' reports, pseudo-element animations (2026-11-24)
 
 Desktop work queue items Q10, Q13, Q9b and Q8d, in that order. Measured in a clean worktree
-of af0ed97 with these edits (the checkout has the shpc session's uncommitted W6 edits).
+of af0ed97 with these edits (the checkout has the boink session's uncommitted W6 edits).
 Q8d was checked against the patch rule first: a bug against CSS Transitions 1 §3 (below).
 One carried patch: Stylo 0007 (a note in its README).
 
@@ -3125,9 +3125,9 @@ One carried patch: Stylo 0007 (a note in its README).
   `Html.scope("todos", ...)`, the field in `"draft"`, the Theme button in `"dark"`. A remove
   is the item's own (`on_click_remove`, drop self since W4a), which needs no report; the
   toggle is an item write. The example has no clear-completed (TodoMVC's
-  `examples/desktop/todomvc_shp` is a template whose list is a computed `keep_if`, so its
+  `examples/desktop/todomvc_tpl` is a template whose list is a computed `keep_if`, so its
   removes do not fit an edit of a stored list). Hole and keys calls per step
-  (`SHP_UI_TRACE`; before, labels alone with the `=` dropped, labels and the report):
+  (`BOINK_UI_TRACE`; before, labels alone with the `=` dropped, labels and the report):
 
   | Script, step | Before | Labels | Labels and report |
   |---|---|---|---|
@@ -3146,7 +3146,7 @@ One carried patch: Stylo 0007 (a note in its README).
 
   The report saves the keys call and the holes of the other items on each add (17 to 23 ->
   11, the same at any list length), and everything on a blank add. Every script's output
-  and the goldens are unchanged (`--shp-check` after every step).
+  and the goldens are unchanged (`--boink-check` after every step).
 - **Allocation limits.** `m3/todos.add` 6 / 456 -> 6 / 416 (the reported append builds no
   keys list; the reason is in `tests/desktop/alloc_limits.txt`). Toggle and remove
   unchanged (6 / 568, 6 / 416). The labels without the report would cost 7 / 472 on the
@@ -3178,7 +3178,7 @@ One carried patch: Stylo 0007 (a note in its README).
   the end at 992 ms, 1 frame after it), desktop-windows 6 s, desktop-dev-window 27 s,
   desktop-a11y 20 s, desktop-cross 538 s (4 targets, Windows' `procs_portable` with it),
   desktop-release-smoke 266 s: pass. `roc check` of todos.roc and fsprobe.roc against
-  this checkout's packages (with the shpc session's edits): no errors.
+  this checkout's packages (with the boink session's edits): no errors.
 - **Deviations.**
   - Q10 changes the scheduler (a shielded wait any host code can use) and makes a canceled
     `run` and a scope end wait for the child, up to the 2 s SIGKILL grace for a child that
@@ -3195,8 +3195,8 @@ One carried patch: Stylo 0007 (a note in its README).
      jobs.zig`, `tasks.zig`; tests/dvui/apps/fsprobe.roc sleeps 100 ms before its check).
   2. If the animation window check fails again, its report says whether the animations
      ended late or frames went on after the end.
-  3. TodoMVC (`todomvc_shp`): its clear-completed and destroy could report removes only if
-     its list were stored and shpc emitted the reports (W5 for templates).
+  3. TodoMVC (`todomvc_tpl`): its clear-completed and destroy could report removes only if
+     its list were stored and boink emitted the reports (W5 for templates).
 
 ### Q5: large documents (2026-11-24)
 
@@ -3210,7 +3210,7 @@ local change, or a cost a straightforward fix removes without a change of behavi
   rows, a text field and `:hover` styles; per frame of each case (idle, one row's text, a swap,
   an append, a hover, a wheel step, a key typed in the field) the event, op apply, resolve (with
   Blitz's counters and phase times, patch 0039), paint into a recording scene, the AccessKit
-  tree, and whether the window would send it. (2) `SHP_UI_TIMES=1` on the harness (a `[time]`
+  tree, and whether the window would send it. (2) `BOINK_UI_TIMES=1` on the harness (a `[time]`
   line per step: Roc and the engine, op apply, resolve, paint, tree; the render law is off in
   that mode) with `tests/desktop/perf/q5-edits.txt` (`tests/desktop/sets/edits.roc`, 10,000
   rows, about 90,000 nodes, the page scrolls) and `q5-biglist.txt` (`examples/biglist` `plain`,
@@ -3335,11 +3335,11 @@ local change, or a cost a straightforward fix removes without a change of behavi
   the edits app (a scrolling page), not a new example. (4) The before numbers of the apps come
   from the same host without 0040 and 0041 (patches applied in a worktree).
 
-- **Follow-ups.** The incremental AccessKit tree (options (a)–(c), recommend (c)). For the shpc
+- **Follow-ups.** The incremental AccessKit tree (options (a)–(c), recommend (c)). For the boink
   session: no engine cost grew with the document in these runs (0.04–0.4 ms per edits step at
   10,000 rows, 2–11 hole calls; biglist's 0.8–1.0 ms is its `status` counting all rows in Roc,
   app code). The harness renders the whole view for the render law after every step (about
-  80 ms at 10,000 rows; a harness cost, a window only under `--shp-check`).
+  80 ms at 10,000 rows; a harness cost, a window only under `--boink-check`).
 
 ### Q5a and Q5b: the incremental AccessKit tree, biglist clicks (2026-11-24)
 
@@ -3391,7 +3391,7 @@ local change, or a cost a straightforward fix removes without a change of behavi
   | Table | 0.022 (4) | 0.282 (17) | 0.240 (10) | 0.009 (1) | 0.013 (2) | 16.4–20.6 (37–38) |
   | Ordered list | 0.016 (4) | 0.109 (13) | 0.100 (10) | 0.005 (1) | 0.008 (2) | 19.0–19.6 (26–28) |
 
-  At 1,000 rows: 0.002–0.03 ms against 1.0–2.8 ms whole. Apps (`SHP_UI_TIMES`, 10,000 rows):
+  At 1,000 rows: 0.002–0.03 ms against 1.0–2.8 ms whole. Apps (`BOINK_UI_TIMES`, 10,000 rows):
   edits update/swap/append 0.04–0.13 ms (22–33 nodes), a wheel step 0.006–0.010 ms (1 node),
   hovers 0 nodes, whole tree 45–47 ms (61–81 in Q5); biglist click 0.019 ms (4 nodes), key
   0.015 ms (2–3), wheel 0.095 ms (1 node: the list, whose node lists its 10,000 children),
@@ -3414,8 +3414,8 @@ local change, or a cost a straightforward fix removes without a change of behavi
 
 ### Q12: the W6 migration (WRITES W6; 2026-11-24)
 
-Desktop work queue item Q12, the desktop side of shared step W6 (29f8322..788231a, shpc
-0.13.0), with the shpc session's replacement list (`CHANGELOG.md`, "W6").
+Desktop work queue item Q12, the desktop side of shared step W6 (29f8322..788231a, boink
+0.13.0), with the boink session's replacement list (`CHANGELOG.md`, "W6").
 
 - **The desktop had nothing left of the removed forms in code.** No desktop app, test,
   example or `packages/ui` used `on_at`, `on_input_at`, `on_click_at`, `.quiet()`,
@@ -3446,7 +3446,7 @@ Desktop work queue item Q12, the desktop side of shared step W6 (29f8322..788231
 - **Allocation limit re-recorded:** `m3/todos.toggle` 6 / 568 -> 5 / 480 (the keys list of
   the todos is no longer built; reason in `tests/desktop/alloc_limits.txt`). No other limit
   or expected output changed.
-- **The ticker** (`tests/desktop/sched/apps/ticker.roc`, `SHP_SCRIPT_CALLS=1`, seed 0, the
+- **The ticker** (`tests/desktop/sched/apps/ticker.roc`, `BOINK_SCRIPT_CALLS=1`, seed 0, the
   golden unchanged in every case). Before W6 (3fd35de): 233 calls; with the pair scope
   alone 310 (Q11's number, measured again on the 3fd35de engine). On master as is
   (unlabelled `each_with`, fingerprint kept): 233. With the replacement list's form,
@@ -3457,21 +3457,21 @@ Desktop work queue item Q12, the desktop side of shared step W6 (29f8322..788231
   10 holes, against 7 with the fingerprint; root writes (add, remove) 10 against 11. The
   `@local` scope narrows the button's handler but not the task's writes: the feed task is
   an `Html.task` node, a subscription, and a task started by a subscription keeps the
-  write set "all" (`shp_engine_act_writes` returns ALL when `a.sub`; on the web host the
+  write set "all" (`boink_engine_act_writes` returns ALL when `a.sub`; on the web host the
   same rule is `runActs`'s `if (sub) ACT_DEPS = ALL` in `hostlib/engine/engine.zig`).
   examples/shared's "later" narrows because it is a handler's reply (`Handler.reply`).
   A probe (not kept) that returned the subscription's own set (`t.subs[a.index].deps`,
   which W6 already scopes to `@local`, `compile_html_test.zig`) gave **202** calls (task
   writes 6, root writes 10), lawful, the golden unchanged, and the ticker as is still
-  233. For the shpc session: a task node's writes should keep its subscription's set, in
+  233. For the boink session: a task node's writes should keep its subscription's set, in
   the engine (`runActs`) and in the desktop adapter together; then the ticker takes the W6
   form.
 - **Q12a** (2026-11-24, after the engine's 6a6a386: a task or reply started by a
-  subscription writes the subscription's set): `shp_engine_act_writes` returns
+  subscription writes the subscription's set): `boink_engine_act_writes` returns
   `t.subs[a.index].deps` for a subscription, and the ticker has the W6 form (pair scope,
   `@local` around the button and the feed task's `show`): **202** hole calls, the golden
   unchanged. Gate: `SCHED_CALLS=("ticker 233")` in `scripts/desktop.sh sched` runs the
-  ticker once with `SHP_SCRIPT_CALLS=1`; with the adapter returning ALL for a subscription
+  ticker once with `BOINK_SCRIPT_CALLS=1`; with the adapter returning ALL for a subscription
   it fails with 286 calls.
 - **Hole calls before (3fd35de) -> after (master with Q12)**, every output unchanged:
   m3/todos 145 -> 142 (the item label; 145 on master before it), m5/ui-select 2,700,
@@ -3485,7 +3485,7 @@ Desktop work queue item Q12, the desktop side of shared step W6 (29f8322..788231
 - **CI** (one step at a time, capped, `CI_TIMEOUT=1500`, in this checkout with Q5a's
   uncommitted host edits): desktop-test pass (288 s), desktop-window, desktop-windows,
   desktop-dev-window, desktop-a11y (AT-SPI: counter 5 nodes, todos 10, widgets 70, windows
-  19), desktop-cross (4 built), desktop-release-smoke and e2e-shp (52/52) pass.
+  19), desktop-cross (4 built), desktop-release-smoke and e2e-web (52/52) pass.
 
 ### Q5c and Q12b: the label index, todos' header (2026-11-24)
 
@@ -3497,8 +3497,8 @@ Desktop work queue items Q5c and Q12b.
   up to the label. Since 0042 that walk was the whole AccessKit cost of a key typed in such
   a field.
 - **Measurement** (release; `tests/desktop/perf/q5c.sh`: the app `tests/desktop/perf/q5c.roc`,
-  a `<label for>` and its field below 10,000 rows, with `SHP_UI_TIMES=1`, and the frame bench
-  with `SHP_PERF_FIELD=labelled`, the field and its label after the rows; load 2–6). The
+  a `<label for>` and its field below 10,000 rows, with `BOINK_UI_TIMES=1`, and the frame bench
+  with `BOINK_PERF_FIELD=labelled`, the field and its label after the rows; load 2–6). The
   AccessKit update after one key:
 
   | 10,000 rows | Before | After | Without a label (Q5a) |
@@ -3551,7 +3551,7 @@ Desktop work queue items Q5c and Q12b.
   0043, 0044 regenerated after it) for the inline-box bug the new steps found. (3) The
   gate resolves right after removing a label: a pointer move before that resolve panics in
   upstream Blitz (queued as Q5d). (4) New files `tests/desktop/perf/q5c.roc`, `q5c.txt`,
-  `q5c.sh`; the frame bench reads `SHP_PERF_FIELD`.
+  `q5c.sh`; the frame bench reads `BOINK_PERF_FIELD`.
 - **CI** (one step at a time, capped, in the shared lock, `CI_TIMEOUT=1500`): desktop-test
   (285 s), desktop-window, desktop-windows, desktop-dev-window, desktop-a11y (AT-SPI: counter
   5 nodes, todos 10, widgets 70, windows 19), desktop-cross (4 built) and
@@ -3563,10 +3563,10 @@ Desktop work queue items Q5c and Q12b.
 
 Desktop work queue items Q15, Q14, Q8e, Q8f, Q8g and Q5d.
 
-- **Q15.** `zig/shpc/src/lsp_analyze.zig:761`: the event completion detail reads "modes
-  `|shape |full`". `zig build shpc-lsp-test`: the completion tests pass; 2 hover tests fail
+- **Q15.** `zig/boink/src/lsp_analyze.zig:761`: the event completion detail reads "modes
+  `|shape |full`". `zig build boink-lsp-test`: the completion tests pass; 2 hover tests fail
   that this line does not touch (they want the hover `click, quiet` and `rows.count`; the
-  server gives `click, no list` and `rows[].count`): the shpc session's.
+  server gives `click, no list` and `rows[].count`): the boink session's.
 - **Q8e, patch rule.** Bugs against the spec. Blitz 0045: `get_animations` without
   `subtree` leaves out pseudo-elements (Web Animations 1 §6.8, "the relevant animations
   for target"), and lists a finished animation whose fill is `forwards` or `both`
@@ -3600,7 +3600,7 @@ Desktop work queue items Q15, Q14, Q8e, Q8f, Q8g and Q5d.
   `expect entry SEL "t"` (one entry of a ", "-joined log) and skips a line `web: STEP`.
   After Q8e, Q8f and Q8g no line needs a host prefix: every value, count and log is the
   same string on both hosts; `anim_starting` checks entries of `#all` (the in-frame order
-  differs in Chromium). The web runner's paths are the shpc session's.
+  differs in Chromium). The web runner's paths are the boink session's.
 - **Q5d, patch rule.** A crash in upstream code. The window can deliver an event between op
   apply and resolve: `ui::deliver` applies the pending ops and dispatches the event at
   once, and an update from a timer, a task or a queued event applies ops in
@@ -3625,7 +3625,7 @@ Desktop work queue items Q15, Q14, Q8e, Q8f, Q8g and Q5d.
   new tests; `blitz-dom` 131 passed and the same 1 failed; `blitz-paint` 12 passed; `cargo
   check` with `writing-mode,resolve-stats`: no code warnings.
 - **CI** (one step at a time, capped, in the shared lock, `CI_TIMEOUT=1500`, in a clean
-  worktree of HEAD with these changes: the shpc session's uncommitted engine edits did not
+  worktree of HEAD with these changes: the boink session's uncommitted engine edits did not
   build at the time): desktop-test (663 s; `ui` 60 passed, with the six `parity/anim/*`),
   desktop-windows, desktop-dev-window, desktop-cross (4 built) and desktop-release-smoke
   pass. desktop-window and desktop-a11y failed once at load average 9 (todos: 11 frames in
@@ -3645,9 +3645,9 @@ Desktop work queue items Q15, Q14, Q8e, Q8f, Q8g and Q5d.
 |---|---|
 | Blitz is beta; Stylo breaks monthly; winit is a beta pinned exactly | pin a git rev; monthly rebase with the headless suite as the gate; patches kept small and upstreamed |
 | Scheduler port (4.9k lines) regresses R1–R18 behaviour | port against the existing scheduler suites first (M1), before any rendering |
-| Large DOMs: O(n) `resolve` | engine culling (M5); host resolves only after changes; perf pass (12): incremental construction and rounding (patches 0016–0018), so a change costs its path's siblings. What stays (per-sibling passes, the mount, tables): `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1, D1 to D6. The engine side of an update (which holes run, the keys call): `docs/SHPADOINKLE_WRITES.md` |
+| Large DOMs: O(n) `resolve` | engine culling (M5); host resolves only after changes; perf pass (12): incremental construction and rounding (patches 0016–0018), so a change costs its path's siblings. What stays (per-sibling passes, the mount, tables): `docs/BOINK_SIGNALS.md` 8.1, D1 to D6. The engine side of an update (which holes run, the keys call): `docs/BOINK_WRITES.md` |
 | Missing `submit`/`change`/`select`/placeholder | patched in M3 (`platforms/desktop/patches/blitz`); `Select` component in M5 |
 | compiler-rt or symbol clashes between Roc, Zig, Rust on some target | checked in M0 on Linux and again in M7 per OS; fallback `-fno-stack-check` or a port (2.9) |
-| GPU driver problems on user machines | wgpu GL fallback; `SHP_RENDERER=cpu` |
+| GPU driver problems on user machines | wgpu GL fallback; `BOINK_RENDERER=cpu` |
 | IME on Wayland compositors varies | manual checklist per release; Blitz's IME tests headless |
 | Accessibility tree quality of Blitz | AT-SPI checks in M6; fixes upstream |

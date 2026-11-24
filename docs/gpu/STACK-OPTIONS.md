@@ -10,7 +10,7 @@ The user then narrowed it:
 - Rust against Zig is not the question. For each piece we wrote, which existing package, in either
   ecosystem, could replace it?
 - The rendering experience matters most: CSS and Tailwind styling, layout, GPU rendering, all fitting
-  the Shpadoinkle architecture and our event loop. IO, TLS and fibers are brief here.
+  the Boink architecture and our event loop. IO, TLS and fibers are brief here.
 
 Evidence labels: **[measured]** run or counted here; **[source]** a cited page (list at the end);
 **[inferred]** reasoning, not checked.
@@ -216,7 +216,7 @@ our tests.
 | RmlUi controls | C++ | lib | Basic form controls | SDL backends (6.3) | none |
 
 **Verdict: keep DVUI.** Every alternative with a comparable widget set is a framework, or it brings
-none of our CSS. Blitz's model (widgets are HTML elements styled by CSS) fits Shpadoinkle best: the
+none of our CSS. Blitz's model (widgets are HTML elements styled by CSS) fits Boink best: the
 web's `packages/html` already works that way. It is not complete yet.
 
 ---

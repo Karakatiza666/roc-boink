@@ -5,8 +5,8 @@
 # allowed at exit).
 expect text #inc "count 0"
 expect text #boom "boom "
-expect count #shp-dev-notice 1
+expect count #boink-dev-notice 1
 expect law
 click #inc
 expect text #inc "count 1"
-until 8000 expect count #shp-dev-notice 0
+until 8000 expect count #boink-dev-notice 0

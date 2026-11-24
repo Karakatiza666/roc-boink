@@ -15,7 +15,7 @@
 //!   border colors and its opacity move from what is drawn to their new value (a
 //!   hover, a press, a focus, a model change) over `ms`, ease-out. A frame is asked
 //!   for (`dvui.refresh`) only while one runs, so idle stays 0 frames. Reduced motion
-//!   (`SHP_REDUCED_MOTION=1`, the driver's `motion reduce`) makes every transition and
+//!   (`BOINK_REDUCED_MOTION=1`, the driver's `motion reduce`) makes every transition and
 //!   enter animation instant (`dvui.reduce_motion` too). The clock is DVUI's frame time:
 //!   the testing backend's frames are 100 ms apart, so scripts are deterministic.
 //! - **animate** (`Dvui.animate(Fade|Vertical|Horizontal, ms, ..)`): DVUI's
@@ -181,7 +181,7 @@ fn sameColor(a: dvui.Color, b: dvui.Color) bool {
 /// stops with the transition running, so a script can look at it half way and step
 /// it with `frames N`).
 fn nextFrame() void {
-    dvui.timer(dvui.currentWindow().data().id.update("shp_transitions"), 16_000);
+    dvui.timer(dvui.currentWindow().data().id.update("boink_transitions"), 16_000);
 }
 
 /// The color of slot `slot` (0 fill, 1 text, 2 border, 3 opacity) of node `h` this

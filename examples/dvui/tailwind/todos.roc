@@ -17,7 +17,7 @@ import "tw.css" as tw : Str
 # CSS M2 (docs/gpu/styling-css.md 3.1): the todo list styled with Tailwind v4 classes.
 #
 # `tw.css` is Tailwind's output for `app.css` (which imports Tailwind and the
-# Shpadoinkle preset `packages/dvui/shpadoinkle.css`, and scans this directory). It is
+# Boink preset `packages/dvui/boink.css`, and scans this directory). It is
 # compiled into the app, so a release build reads nothing from disk. Regenerate it after a
 # class change with `scripts/tailwind.sh -i app.css -o tw.css` (the pinned Tailwind CLI,
 # fetched on first use) or `zig build tailwind` (docs/dvui/COOKBOOK.md, "Styling with

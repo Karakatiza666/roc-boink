@@ -1,5 +1,5 @@
-// The page side of `shpc dev` (docs/SHPC_DESIGN.md 12.1, D1 and D2). dev.mjs adds it to the
-// page as /__shpc/dev.js?build=N; a release page does not have it. It listens to /__shpc/events:
+// The page side of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1, D1 and D2). dev.mjs adds it to the
+// page as /__boink/dev.js?build=N; a release page does not have it. It listens to /__boink/events:
 //   hello  {build, error, specs}  a page of an older build loads again; else show the error,
 //                                  if any, and apply the specs, if any
 //   reload {build}                 a new good build: load the page again (level 1, the state is lost)
@@ -9,15 +9,15 @@
 //                                  model, so the state stays
 // The overlay is a child of <html>, after <body>, so it is not in the app's DOM.
 const build = Number(new URL(import.meta.url).searchParams.get('build'));
-const events = new EventSource('/__shpc/events');
+const events = new EventSource('/__boink/events');
 let seq = 0;
 
-function show(text, head = 'shpc dev: the build failed. The page runs the last good build.') {
-  let box = document.getElementById('shpc-dev-overlay');
+function show(text, head = 'boink dev: the build failed. The page runs the last good build.') {
+  let box = document.getElementById('boink-dev-overlay');
   if (!text) return box?.remove();
   if (!box) {
     box = document.createElement('div');
-    box.id = 'shpc-dev-overlay';
+    box.id = 'boink-dev-overlay';
     box.style.cssText =
       'position:fixed;left:0;right:0;bottom:0;max-height:45vh;overflow:auto;z-index:2147483647;' +
       'margin:0;padding:12px 16px;background:#1e1e1ef2;color:#f4f4f4;border-top:4px solid #e5484d;' +
@@ -50,9 +50,9 @@ async function applySpecs(s) {
   });
   if (ok) {
     show('');
-    console.info(`shpc dev: markup ${s.seq} applied with no build (level 2)`);
+    console.info(`boink dev: markup ${s.seq} applied with no build (level 2)`);
   } else {
-    show('The new markup does not fit the running build. Save the file again after a change of code, or restart shpc dev.', 'shpc dev: level 2 failed.');
+    show('The new markup does not fit the running build. Save the file again after a change of code, or restart boink dev.', 'boink dev: level 2 failed.');
   }
 }
 
@@ -69,7 +69,7 @@ events.addEventListener('reload', (e) => {
 });
 events.addEventListener('fail', (e) => {
   const { text } = JSON.parse(e.data);
-  console.error(`shpc dev: build failed\n${text}`);
+  console.error(`boink dev: build failed\n${text}`);
   show(text);
 });
 events.addEventListener('specs', (e) => applySpecs(JSON.parse(e.data)));

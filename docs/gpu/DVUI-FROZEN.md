@@ -9,7 +9,7 @@ The DVUI platform stays as a working reference and fallback until the new platfo
 The frozen code:
 
 - `platforms/dvui/`: the Roc platform and the Zig host (`host/`).
-- `packages/dvui/`: the `Dvui` frontend (release name `shpadoinkle-dvui`).
+- `packages/dvui/`: the `Dvui` frontend (release name `boink-dvui`).
 - `examples/dvui/`, `tests/dvui/`, `tests/unit/dvui/`: its examples and tests.
 - `docs/dvui/`: its guide.
 - The `dvui-*` steps of `build.zig` and `scripts/ci.sh`; `-Ddvui` fetches DVUI.
@@ -58,9 +58,9 @@ Source: CHANGELOG ("Deprecated" in Unreleased), DESIGN.md "CSS layout default".
 - The typed look props: `bg`, `fg`, `pad*`, `radius`, `border`, `shadow`, `opacity`, `font_size`, `weight`,
   `italic`, `hover`/`pressed`/`focused`/`disabled`, `styled`, `styled_of`, `style_if`, and `Style`'s typed
   fields. They still work as inline declarations.
-- The DVUI layout path: `Dvui.layout(Dvui)` and `SHP_LAYOUT=dvui`. With it go the host's emulations
+- The DVUI layout path: `Dvui.layout(Dvui)` and `BOINK_LAYOUT=dvui`. With it go the host's emulations
   (the `gap` margins, the `justify` spacers, `grid_cols` column sizing, `widgets3.flowJustify`).
-- The `tests/dvui/goldens/dvui/` suite, the second `SHP_LAYOUT=dvui` pass of `dvui-test-walk` and
+- The `tests/dvui/goldens/dvui/` suite, the second `BOINK_LAYOUT=dvui` pass of `dvui-test-walk` and
   of the window suite, and `widgets-dvui.txt`.
 
 Because the platform is frozen, these removals are optional. Do them only if they make a bug fix easier.
@@ -89,7 +89,7 @@ Source: DESIGN.md "Desktop: subscriptions, widgets 3".
 
 - Exit animations. A removed node disappears in the same frame.
 - Keyboard navigation inside `tree_view`. Tab reaches the tree, but the arrow keys do not move the selection.
-- The OS reduced-motion setting. Reduced motion comes only from `SHP_REDUCED_MOTION=1` or the test driver.
+- The OS reduced-motion setting. Reduced motion comes only from `BOINK_REDUCED_MOTION=1` or the test driver.
   SDL exposes no such setting; GNOME's `enable-animations` would need GSettings.
 - Window move and online/offline subscriptions. SDL has no network state, and Wayland gives no window position.
 
@@ -149,7 +149,7 @@ The new host may be written in Rust. "Code" means the files can be used or linke
 | WebSockets, the roc-websocket API | `ws.zig`, `transport.zig`, `platforms/dvui/WebSocket.roc` | The Roc API is code. The host side is code (Zig) or design (Rust). |
 | Assets: images and fonts compiled into the app, `Desktop.add_assets!`, the missing-asset check line | `assets.zig`, `packages/dvui/Asset.roc` | Design. |
 | AT-SPI accessibility checker | `tests/dvui/a11y/atspi.py` | Code. It checks any AccessKit app over AT-SPI. |
-| Real-input test through `/dev/uinput` (opt-in, `SHP_REAL_INPUT=1`) | `tests/dvui/window/realinput.py` | Code. |
+| Real-input test through `/dev/uinput` (opt-in, `BOINK_REAL_INPUT=1`) | `tests/dvui/window/realinput.py` | Code. |
 | Manual decoration check | `tests/dvui/manual/decor.sh`, `decor_check.py` | Code, with the app paths changed. |
 | Tailwind pinning: fetch, SHA-256 check, `tailwind-check` | `scripts/tailwind.sh` | Code. |
 | CSS fixtures as a conformance list | `platforms/dvui/host/css/fixtures.txt` (cascade), `zig/taffy` (4,688 Taffy layout fixtures) | Design: a list of cases the new engine must pass. Blitz brings its own engine. |

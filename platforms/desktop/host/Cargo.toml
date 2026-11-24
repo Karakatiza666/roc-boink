@@ -7,7 +7,7 @@
 # `main` (blitz-design.md 3.1), winit 0.31 (the version Blitz pins exactly), Vello on wgpu
 # for the window and `vello_cpu` for headless screenshots.
 [package]
-name = "shp-desktop-host"
+name = "boink-desktop-host"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.100"
@@ -20,7 +20,7 @@ path = "src/lib.rs"
 crate-type = ["staticlib"]
 
 [dependencies]
-shp-sched = { path = "../sched" }
+boink-sched = { path = "../sched" }
 # Blitz `main` at 6636442 (2026-11-20): no blitz-shell, no blitz-net (3.1). No
 # `file-input` (7.3), no `custom-widget`, no ICU case mapping. Performance pass D1:
 # `resolve-stats` (our patch 0015) counts the nodes each resolve visits, for the host's
@@ -45,7 +45,7 @@ png = "0.18"
 fontique = { version = "0.13.0", features = ["fontconfig-dlopen"] }
 # Milestone M4: real IO on threads, no tokio (blitz-design.md 6). HTTP(S): ureq 3 on
 # rustls with ring (builds with cc only); roots from the system (rustls-native-certs),
-# webpki-root-certs when the system has none, plus SHP_CA_FILE.
+# webpki-root-certs when the system has none, plus BOINK_CA_FILE.
 ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
@@ -116,7 +116,7 @@ opt-level = 3
 opt-level = 3
 [profile.dist.package.parley]
 opt-level = 3
-[profile.dist.package.shp-sched]
+[profile.dist.package.boink-sched]
 opt-level = 3
 
 # Milestone M3: our Blitz patches (platforms/desktop/patches/blitz/, one note per patch in

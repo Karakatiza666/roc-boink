@@ -1,5 +1,5 @@
 args "@BASE@/s"
-# Milestone M4: the harness (`--shp-ui`, a real Blitz document, keys typed into the field)
+# Milestone M4: the harness (`--boink-ui`, a real Blitz document, keys typed into the field)
 # against the local HTTP server: tests/desktop/sched/apps/search.roc debounces the query
 # (250 ms, each key cancels the waiting task), the request goes out over the HTTP pool,
 # `until` runs the real loop while the answer comes back; a 503 lands in the model.

@@ -2,13 +2,13 @@
 //!
 //! - **Clipboard.** In a window, the system clipboard through arboard (X11, or Wayland's
 //!   data-control protocol; XWayland's clipboard on compositors without it). Everywhere
-//!   else (`--shp-run`, the script drivers, the harness) an in-memory clipboard of the
+//!   else (`--boink-run`, the script drivers, the harness) an in-memory clipboard of the
 //!   app's own, so tests never touch the user's clipboard. Kinds 40 and 41 and Blitz's
 //!   copy and paste in text fields (`ShellProvider`) use the same one.
-//! - **File chooser** (kind 35): `SHP_CHOOSER` answers when it is set (a path, or
+//! - **File chooser** (kind 35): `BOINK_CHOOSER` answers when it is set (a path, or
 //!   `dismiss`), headless or not; else, in a window, rfd's dialog (the xdg desktop portal,
 //!   zenity as rfd's fallback) on a thread of its own, so the main thread never blocks in
-//!   a modal call. Headless without `SHP_CHOOSER`: status 6.
+//!   a modal call. Headless without `BOINK_CHOOSER`: status 6.
 //! - **Open and notify** (45, 46): `xdg-open TARGET` and `notify-send TITLE BODY` as
 //!   children (`procs::run`: a cancel kills them); the answer has the exit code.
 
@@ -76,7 +76,7 @@ pub fn stop() {
 pub fn choose(w: Waiter, what: u64, text: &str) -> Arc<Cancel> {
     let c = Cancel::new();
     let q = super::queue();
-    if let Ok(v) = std::env::var("SHP_CHOOSER") {
+    if let Ok(v) = std::env::var("BOINK_CHOOSER") {
         if v == "dismiss" {
             post(&q, w, status::EMPTY, 0, Vec::new(), Vec::new());
         } else {
@@ -85,7 +85,7 @@ pub fn choose(w: Waiter, what: u64, text: &str) -> Arc<Cancel> {
         return c;
     }
     if !super::in_window() {
-        post(&q, w, status::FAILED, 0, "no file chooser without a window (set SHP_CHOOSER)", Vec::new());
+        post(&q, w, status::FAILED, 0, "no file chooser without a window (set BOINK_CHOOSER)", Vec::new());
         return c;
     }
     let f: Vec<String> = text.split('\0').map(String::from).collect();
@@ -95,7 +95,7 @@ pub fn choose(w: Waiter, what: u64, text: &str) -> Arc<Cancel> {
     let cc = c.clone();
     // Its own thread, never joined: a dialog cannot be interrupted (the answer of a
     // canceled one is dropped as stale).
-    let r = std::thread::Builder::new().name("shp-dialog".into()).spawn(move || {
+    let r = std::thread::Builder::new().name("boink-dialog".into()).spawn(move || {
         let mut d = rfd::FileDialog::new();
         if !title.is_empty() {
             d = d.set_title(&title);

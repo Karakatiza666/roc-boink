@@ -1,6 +1,6 @@
 //! The windows (docs/gpu/blitz-design.md 5): winit 0.31 with our own `ApplicationHandler`
 //! (no `blitz-shell`), Vello on wgpu, one OS window per window document of `ui` (the
-//! main one, and one per secondary `shp-window`, milestone M6).
+//! main one, and one per secondary `boink-window`, milestone M6).
 //!
 //! One loop turn (5.2):
 //!
@@ -25,7 +25,7 @@
 //!
 //! Closing: the window manager's close runs the window's `on_close` (`ui::close_request`);
 //! without one, the main window ends the app and another window stays. Unmounting a
-//! window closes it; unmounting the main window's `shp-window` ends the app (exit 0).
+//! window closes it; unmounting the main window's `boink-window` ends the app (exit 0).
 //!
 //! Idle is zero CPU: no turn and no frame without input, a timer or a completion.
 //! Client-side decorations on Wayland come from winit (`wayland-csd-adwaita`), per window.
@@ -128,16 +128,16 @@ fn theme(dark: bool) -> Theme {
 /// Window options from the command line.
 #[derive(Default, Clone)]
 pub struct Options {
-    /// `--shp-size WxH`: the main window's size (logical px) unless `shp-window` sets one.
+    /// `--boink-size WxH`: the main window's size (logical px) unless `boink-window` sets one.
     pub size: Option<(f64, f64)>,
-    /// `--shp-exit-after MS`: close MS after the first frame and report the frames and the
+    /// `--boink-exit-after MS`: close MS after the first frame and report the frames and the
     /// CPU time of that idle period, and every window's title and size (the idle check;
     /// nothing is injected).
     pub exit_after: Option<u64>,
-    /// `--shp-screenshot PATH`: after the first frame, paint the main window's document
+    /// `--boink-screenshot PATH`: after the first frame, paint the main window's document
     /// with `vello_cpu` at the window's size and scale into a PNG.
     pub screenshot: Option<String>,
-    /// `--shp-screenshot-end PATH`: the same at the end of `--shp-exit-after`.
+    /// `--boink-screenshot-end PATH`: the same at the end of `--boink-exit-after`.
     pub screenshot_end: Option<String>,
 }
 
@@ -183,7 +183,7 @@ struct App {
     /// Wakes the loop from the AccessKit thread.
     wake: Arc<dyn Fn() + Send + Sync>,
     /// One wgpu device and vello renderer for every window (M7; patches/anyrender 0001);
-    /// None with `SHP_SHARED_GPU=0` (one each, as before).
+    /// None with `BOINK_SHARED_GPU=0` (one each, as before).
     gpu: Option<VelloSharedContext>,
     /// The system's colour scheme from the portal (dark or not); None where it is not
     /// known (no portal, macOS, Windows).
@@ -295,7 +295,7 @@ impl App {
             eprintln!("[host] dev: window {} restored at {}x{}{}", g.key, g.size.0, g.size.1, g.pos.map_or(String::new(), |(x, y)| format!(" +{x}+{y}")));
         }
         let v = ui::win(k).expect("the window's document");
-        let title = v.shell.state().title.unwrap_or_else(|| "Shpadoinkle".into());
+        let title = v.shell.state().title.unwrap_or_else(|| "Boink".into());
         // Hidden until the AccessKit adapter exists (macOS and Windows need that order).
         let mut wa = WindowAttributes::default().with_title(title).with_surface_size(logical(size)).with_resizable(attrs.resizable).with_visible(false);
         if let Some(dark) = self.system_dark {
@@ -334,7 +334,7 @@ impl App {
         let tw2 = tw.elapsed();
         window.set_visible(true);
         let tw3 = tw.elapsed();
-        if std::env::var_os("SHP_LOG_TIMING").is_some() {
+        if std::env::var_os("BOINK_LOG_TIMING").is_some() {
             eprintln!("[host] window {k}: created in {:.0} ms, a11y {:.0} ms, shown {:.0} ms", tw1.as_secs_f64() * 1e3, (tw2 - tw1).as_secs_f64() * 1e3, (tw3 - tw2).as_secs_f64() * 1e3);
         }
         let Some(v) = ui::win(k) else { return };
@@ -355,7 +355,7 @@ impl App {
         };
         renderer.resume(Arc::new(window.clone()), surface.width, surface.height, || {});
         renderer.complete_resume();
-        if std::env::var_os("SHP_LOG_TIMING").is_some() {
+        if std::env::var_os("BOINK_LOG_TIMING").is_some() {
             eprintln!("[host] window {k}: renderer ready in {:.0} ms (at {:.0} ms)", tr.elapsed().as_secs_f64() * 1e3, self.t0.elapsed().as_secs_f64() * 1e3);
         }
         self.ids.insert(window.id(), k);
@@ -488,7 +488,7 @@ impl App {
         w.frames += 1;
         self.frames += 1;
         self.last_frame = Some(Instant::now());
-        if w.frames == 1 && std::env::var_os("SHP_LOG_TIMING").is_some() {
+        if w.frames == 1 && std::env::var_os("BOINK_LOG_TIMING").is_some() {
             eprintln!("[host] window {k}: first frame at {:.0} ms", self.t0.elapsed().as_secs_f64() * 1e3);
         }
         // A transition or animation runs: the next frame. With the clock moving (Q8) they
@@ -559,7 +559,7 @@ impl App {
                     }
                 }
                 accesskit_xplat::WindowEvent::ActionRequested(req) => {
-                    if std::env::var_os("SHP_LOG_EVENTS").is_some() {
+                    if std::env::var_os("BOINK_LOG_EVENTS").is_some() {
                         eprintln!("[host] a11y window {k}: {:?} on {:?}", req.action, req.target_node);
                     }
                     a11y::run_action(k, &req, &mut self.log);
@@ -574,7 +574,7 @@ impl App {
 
     /// The loop turn (5.2), after the events of this wakeup.
     fn turn(&mut self, el: &dyn ActiveEventLoop) {
-        // Dev mode (dev.rs): SIGTERM from `shpc dev` writes the windows' places and ends
+        // Dev mode (dev.rs): SIGTERM from `boink dev` writes the windows' places and ends
         // the app through the normal shutdown, exit 0.
         if crate::dev::take_term() {
             if let Err(e) = crate::dev::save(&self.dev_geos()) {
@@ -608,7 +608,7 @@ impl App {
             eprintln!("[host] check: {line}");
         }
         static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *LOG.get_or_init(|| std::env::var_os("SHP_LOG_EVENTS").is_some()) {
+        if *LOG.get_or_init(|| std::env::var_os("BOINK_LOG_EVENTS").is_some()) {
             for l in self.log.drain(..) {
                 eprintln!("[host] event{l}");
             }
@@ -640,7 +640,7 @@ impl App {
             el.exit();
             return;
         }
-        // Unmounting the main window's `shp-window` ends the app.
+        // Unmounting the main window's `boink-window` ends the app.
         if view::v().blitz.as_ref().is_some_and(|b| b.main_gone && b.wins[0].as_ref().is_some_and(|m| m.el.is_none())) {
             eprintln!("[host] the main window was unmounted: exit");
             self.exit.get_or_insert(0);
@@ -674,7 +674,7 @@ impl App {
                     }
                     // The GPU devices and vello renderers the window renderers made
                     // (anyrender patch 0002): one of each for all windows when shared
-                    // (patch 0001), one per window with SHP_SHARED_GPU=0.
+                    // (patch 0001), one per window with BOINK_SHARED_GPU=0.
                     if let (Some(path), Some(v)) = (self.opts.screenshot_end.clone(), ui::win(0)) {
                         v.resolve();
                         let (buf, pw, ph) = ui::paint_cpu(v);
@@ -684,7 +684,7 @@ impl App {
                         }
                     }
                     let (devices, renderers) = anyrender_vello::window_gpu_counts();
-                    eprintln!("[host] gpu: {devices} devices, {renderers} vello renderers for {} windows ({})", self.wins.len(), if self.gpu.is_some() { "shared" } else { "SHP_SHARED_GPU=0" });
+                    eprintln!("[host] gpu: {devices} devices, {renderers} vello renderers for {} windows ({})", self.wins.len(), if self.gpu.is_some() { "shared" } else { "BOINK_SHARED_GPU=0" });
                     self.exit = Some(0);
                     el.exit();
                     return;
@@ -725,7 +725,7 @@ impl ApplicationHandler for App {
                 b.set_reduced_motion(reduce);
             }
         }
-        if std::env::var_os("SHP_LOG_TIMING").is_some() {
+        if std::env::var_os("BOINK_LOG_TIMING").is_some() {
             eprintln!("[host] colour scheme: waited {:.0} ms for the portal (at {:.0} ms): {:?}", tw.elapsed().as_secs_f64() * 1e3, self.t0.elapsed().as_secs_f64() * 1e3, self.system_dark);
         }
         // The windows the first view mounted (the main one first).
@@ -865,7 +865,7 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     let t0 = Instant::now();
     // The portal's colour scheme, read on its own thread while the app starts.
     scheme::start();
-    if std::env::var_os("SHP_LOG_IME").is_some_and(|v| v != "0") {
+    if std::env::var_os("BOINK_LOG_IME").is_some_and(|v| v != "0") {
         crate::shell::LOG_IME.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     engine::init(check);
@@ -910,7 +910,7 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         log: Vec::new(),
         exit: None,
         wake: Arc::new(move || proxy2.wake_up()),
-        gpu: if std::env::var_os("SHP_SHARED_GPU").is_some_and(|v| v == "0") { None } else { Some(VelloSharedContext::new()) },
+        gpu: if std::env::var_os("BOINK_SHARED_GPU").is_some_and(|v| v == "0") { None } else { Some(VelloSharedContext::new()) },
         system_dark: None,
     };
     let holder = ExitHolder { app, code: code.clone(), gate: Gate::default() };

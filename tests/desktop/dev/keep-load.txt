@@ -8,7 +8,7 @@ expect checked "#list > div:nth-child(2) input" true
 expect text "#list > div:nth-child(3) span" "bread"
 expect value #new "half"
 expect model-has "dark: True"
-expect count #shp-dev-notice 0
+expect count #boink-dev-notice 0
 expect law
 type #new "!"
 expect value #new "half!"

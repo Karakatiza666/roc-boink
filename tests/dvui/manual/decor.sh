@@ -6,13 +6,13 @@
 # Opens examples/dvui/counter.roc (built with the window host unless --exe is given)
 # and asks you, one step at a time, to drag the title bar, resize from a corner, minimize
 # and bring it back from the dock, maximize and restore, and close it. Each step is
-# checked from the host's window events (SHP_LOG_WINDOW=1, decor.zig) within 30 s:
+# checked from the host's window events (BOINK_LOG_WINDOW=1, decor.zig) within 30 s:
 # PASS or FAIL per step, a summary, exit code 1 on any failure. Nothing is injected.
 #
-#   wayland   (default) Wayland, the host's own title bar (SHP_DECOR=app)
+#   wayland   (default) Wayland, the host's own title bar (BOINK_DECOR=app)
 #   x11       X11 through XWayland, the window manager's title bar
 #   server    Wayland, the compositor's decorations (needs xdg-decoration: KDE, sway, ...)
-#   libdecor  Wayland, the system's libdecor plugin (SHP_DECOR=libdecor)
+#   libdecor  Wayland, the system's libdecor plugin (BOINK_DECOR=libdecor)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 mode=wayland
@@ -30,15 +30,15 @@ export TMPDIR="$ROOT/.tmp/tmp"
 if [ -z "$exe" ]; then
 	echo "[decor-check] building examples/dvui/counter.roc with the window host..."
 	(cd "$ROOT" && systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 600 \
-		tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/counter.roc -- --shp-version > /dev/null)
+		tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/counter.roc -- --boink-version > /dev/null)
 	exe=$ROOT/zig-out/dvui/counter
 fi
 unset SDL_VIDEO_DRIVER
 case $mode in
-wayland) export SHP_VIDEO=wayland SHP_DECOR=app ;;
-x11) export SHP_VIDEO=x11 SHP_DECOR=auto ;;
-server) export SHP_VIDEO=wayland SHP_DECOR=server ;;
-libdecor) export SHP_VIDEO=wayland SHP_DECOR=libdecor ;;
+wayland) export BOINK_VIDEO=wayland BOINK_DECOR=app ;;
+x11) export BOINK_VIDEO=x11 BOINK_DECOR=auto ;;
+server) export BOINK_VIDEO=wayland BOINK_DECOR=server ;;
+libdecor) export BOINK_VIDEO=wayland BOINK_DECOR=libdecor ;;
 esac
-echo "[decor-check] mode $mode: SHP_VIDEO=$SHP_VIDEO SHP_DECOR=$SHP_DECOR $exe"
+echo "[decor-check] mode $mode: BOINK_VIDEO=$BOINK_VIDEO BOINK_DECOR=$BOINK_DECOR $exe"
 exec timeout --foreground -k 5 240 python3 -I "$ROOT/tests/dvui/manual/decor_check.py" "$exe"

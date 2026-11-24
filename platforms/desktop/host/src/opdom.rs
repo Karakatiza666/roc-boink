@@ -1,7 +1,7 @@
 //! A small text DOM that applies the engine's op buffer, for headless tests of the
 //! engine and the render law with no renderer (milestone M0; the Blitz applier of M2
 //! applies the same ops to `blitz-dom`). It is a port of `runtime.js`'s `apply` and
-//! `build` (platforms/shpadoinkle/www/runtime.js): templates are built from their HTML
+//! `build` (platforms/web/www/runtime.js): templates are built from their HTML
 //! with no parser rules (tags, quoted attributes, the four escapes, comments as
 //! anchors), cloned per block, and nodes are addressed by handle; handle refs are
 //! template paths. `canon` is runtime.js's canonical form for the render law.

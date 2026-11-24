@@ -1,6 +1,6 @@
 args "10000"
 # Desktop work queue Q5 (large documents): tests/desktop/sets/edits.roc with 10,000 rows
-# (about 80,000 nodes, the page scrolls). Run with SHP_UI_TIMES=1 by
+# (about 80,000 nodes, the page scrolls). Run with BOINK_UI_TIMES=1 by
 # tests/desktop/perf/q5.sh: a `[time]` line per step (Roc and the engine, op apply,
 # resolve with Blitz's counters, paint, the AccessKit tree).
 expect count "#rows > li" 10000

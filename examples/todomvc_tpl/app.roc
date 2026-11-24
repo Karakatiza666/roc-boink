@@ -1,5 +1,5 @@
 app [Model, init!, view, ops] {
-	pf: platform "../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
@@ -9,9 +9,9 @@ import core.Ctx
 import core.Template
 import TodoMvc
 
-# TodoMVC from a template: TodoMvc.shp, compiled by shpc (zig/shpc/) to
-# TodoMvc.roc next to it (docs/SHPC_DESIGN.md). scripts/roc-build-app.sh runs
-# shpc first. The app root stays plain Roc: shpc makes a module, not an app.
+# TodoMVC from a template: TodoMvc.boink, compiled by boink (zig/boink/) to
+# TodoMvc.roc next to it (docs/TEMPLATES_DESIGN.md). scripts/roc-build-app.sh runs
+# boink first. The app root stays plain Roc: boink makes a module, not an app.
 Model : TodoMvc.Model
 
 init! : Str, Ctx(Model) => Model

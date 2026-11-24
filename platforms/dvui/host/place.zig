@@ -1,7 +1,7 @@
 //! CSS M3: the DVUI side of `layout.zig` (docs/gpu/styling-css.md 7.3). Every window is
 //! laid out by the Zig port of Taffy (the default since "CSS layout default"; a window with
 //! `layout: dvui`, `Dvui.layout(Dvui)` (deprecated), or every window with
-//! `SHP_LAYOUT=dvui`, keeps DVUI's own layout), and the walk places each widget with `Options.rect`
+//! `BOINK_LAYOUT=dvui`, keeps DVUI's own layout), and the walk places each widget with `Options.rect`
 //! (relative to its parent's content rect) instead of DVUI's own layout.
 //!
 //! - **Placed nodes.** A container walking its layout children passes its handle in
@@ -15,7 +15,7 @@
 //!   size is recorded (`dvui.minSizeGet`); a change relayouts in the next frame.
 //! - **Scrolls.** A placed scroll's content box is as large as its laid-out children;
 //!   while DVUI shows the vertical bar, Taffy reserves its width (`scrollbar_width`).
-//! - Without a CSS window (SHP_LAYOUT=dvui) nothing here runs: DVUI lays out.
+//! - Without a CSS window (BOINK_LAYOUT=dvui) nothing here runs: DVUI lays out.
 const std = @import("std");
 const dvui = @import("dvui");
 const tree_mod = @import("tree.zig");
@@ -37,7 +37,7 @@ pub const Mode = enum { dvui, css };
 pub const State = struct {
     lay: ?*layout.Layout = null,
     /// The layout of windows without a `layout` prop: CSS (Taffy), or DVUI's with
-    /// `SHP_LAYOUT=dvui` (deprecated; `SHP_LAYOUT=css` is the default spelled out).
+    /// `BOINK_LAYOUT=dvui` (deprecated; `BOINK_LAYOUT=css` is the default spelled out).
     default: Mode = .css,
     /// The window being walked is laid out by Taffy.
     css: bool = false,
@@ -47,7 +47,7 @@ pub const State = struct {
 
     pub fn init() State {
         var s: State = .{};
-        if (std.c.getenv("SHP_LAYOUT")) |v| {
+        if (std.c.getenv("BOINK_LAYOUT")) |v| {
             if (std.mem.eql(u8, std.mem.span(v), "dvui")) s.default = .dvui;
         }
         @import("style.zig").layout_css = s.default == .css;
@@ -67,12 +67,12 @@ fn oom() noreturn {
     @panic("place: out of memory");
 }
 
-/// `SHP_LAYOUT_DEBUG=1`: each root layout and leaf measurement on stderr.
+/// `BOINK_LAYOUT_DEBUG=1`: each root layout and leaf measurement on stderr.
 fn debug() bool {
     const S = struct {
         var v: ?bool = null;
     };
-    if (S.v == null) S.v = std.c.getenv("SHP_LAYOUT_DEBUG") != null;
+    if (S.v == null) S.v = std.c.getenv("BOINK_LAYOUT_DEBUG") != null;
     return S.v.?;
 }
 
@@ -371,7 +371,7 @@ pub fn walkSlot(w: *Walker, h: u32, ctx: Ctx) bool {
     return true;
 }
 
-/// After a node was drawn (the refresh trace of SHP_LAYOUT_DEBUG).
+/// After a node was drawn (the refresh trace of BOINK_LAYOUT_DEBUG).
 pub fn afterNode(w: *Walker, h: u32, ctx: Ctx) void {
     if (debug() and w.place.css) {
         const x = dvui.currentWindow().extra_frames_needed;

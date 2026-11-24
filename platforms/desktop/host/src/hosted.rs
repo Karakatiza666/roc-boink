@@ -13,7 +13,7 @@ use crate::engine;
 use crate::roc::{self, host};
 use crate::roc_platform_abi::{AnonStruct9106d6e78a7e5106 as Answer, RocBox, RocErasedCallable, RocListWith, RocStr};
 use crate::tasks::{self, Args, Mode};
-use shp_sched::guard;
+use boink_sched::guard;
 
 /// The entry of a hosted function.
 fn enter() {

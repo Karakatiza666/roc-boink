@@ -1,5 +1,5 @@
-# Components and a plain view at their place (examples/parts_shp,
-# docs/SHPADOINKLE_WRITES.md W3). The counter at `total` shows the prop `label={title}`
+# Components and a plain view at their place (examples/parts_tpl,
+# docs/BOINK_WRITES.md W3). The counter at `total` shows the prop `label={title}`
 # and each item's counter `label={item.name}`: writing those fields must refresh the
 # counters, through the label scope of their place, which names what their props
 # read. A write of `other` reaches none of them: it calls only the button's hole
@@ -14,7 +14,7 @@ import playwright.Playwright exposing [assert!]
 import Browser
 
 main! = |_args| {
-	{ browser, page } = Browser.open!("parts_shp", "#title")?
+	{ browser, page } = Browser.open!("parts_tpl", "#title")?
 
 	# A prop that reads a field outside the component's place.
 	page.find("#title").fill!("Sum")?

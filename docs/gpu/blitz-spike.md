@@ -129,14 +129,14 @@ Not tested here: a real input method (fcitx5/ibus) end to end. That is milestone
 ## 7. Zig engine inside a Rust binary (`zlink/`)
 
 `build.rs` runs the pinned `tools/zig/zig build-lib -static -fPIC -fcompiler-rt -lc -OReleaseSafe
--target x86_64-linux-gnu`, then `rustc-link-lib=static=shp_engine`.
+-target x86_64-linux-gnu`, then `rustc-link-lib=static=boink_engine`.
 
 | Check | Result |
 |---|---|
 | Zig state in `std.heap.c_allocator`, 1,000 calls Zig → Rust callback | works |
 | `-fno-compiler-rt` | **link fails**: Zig code references `__zig_probe_stack`, which Rust's `compiler_builtins` does not define |
 | `-fcompiler-rt` | links; Zig's compiler-rt symbols are **weak** (461 `W`), so no duplicate-symbol clash with Rust's `compiler_builtins`; after `--gc-sections` the winners are local |
-| Zig panic (bounds check in ReleaseSafe) | goes through `pub const panic = std.debug.FullPanic(fatal)` to Rust's `shp_host_fatal`, which prints `[host] fatal in engine: index out of bounds: index 1000000, len 1006` and aborts |
+| Zig panic (bounds check in ReleaseSafe) | goes through `pub const panic = std.debug.FullPanic(fatal)` to Rust's `boink_host_fatal`, which prints `[host] fatal in engine: index out of bounds: index 1000000, len 1006` and aborts |
 | corosensei fiber (256 KiB) runs Zig, Zig calls Rust, Rust suspends the fiber **inside the Zig frames** | works; the main stack then abandons it with `force_reset()` (no unwinding, `panic = "abort"`) and drops it |
 | Rust fat LTO | does not see Zig objects (plain native code), as intended |
 

@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # Browser tests of the template apps, on the check host, so a broken promise of
-# an inferred write mode fails a test (docs/SHPC_DESIGN.md 3.1):
-#   examples/todomvc/tests/ against the TodoMVC template examples/todomvc_shp,
-#   tests/e2e/jsbench_test.roc against the jsbench template examples/jsbench_shp,
-#   tests/e2e/stress_test.roc against the stress template examples/stress_shp,
-#   tests/e2e/outer_test.roc against examples/outer_shp (a list with a fingerprint),
-#   tests/e2e/parts_test.roc against examples/parts_shp (components and a plain view at their place).
+# an inferred write mode fails a test (docs/TEMPLATES_DESIGN.md 3.1):
+#   examples/todomvc/tests/ against the TodoMVC template examples/todomvc_tpl,
+#   tests/e2e/jsbench_test.roc against the jsbench template examples/jsbench_tpl,
+#   tests/e2e/stress_test.roc against the stress template examples/stress_tpl,
+#   tests/e2e/outer_test.roc against examples/outer_tpl (a list with a fingerprint),
+#   tests/e2e/parts_test.roc against examples/parts_tpl (components and a plain view at their place).
 # A template app is built the ops way (scripts/roc-build-app.sh, W7): the check host gets
-# the template's op list with its read and write sets (docs/SHPC_DESIGN.md 5.11), and the
+# the template's op list with its read and write sets (docs/TEMPLATES_DESIGN.md 5.11), and the
 # debug check verifies each skipped hole. The view flavor (`Template.lower(view)`) is gone.
-# Usage: shpc-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
-# apps are built as build/shpc-<opt>/{todomvc,jsbench,stress,outer_shp,parts_shp}.wasm and
+# Usage: boink-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
+# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl}.wasm and
 # served under /todomvc/, ...
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 opt=$2 port=$3
-dir=shpc-$opt
+dir=boink-$opt
 cd "$root"
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
@@ -27,37 +27,37 @@ if [ ! -x "$pw/playwright" ]; then
 fi
 out=build/$dir
 for app in todomvc jsbench stress; do
-  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_shp/app.roc" "$out/$app.wasm" || exit 1
+  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_boink/app.roc" "$out/$app.wasm" || exit 1
 done
-# Their own names, as `zig build apps` gives them, so e2e-shp runs the tests too.
-scripts/roc-build-app.sh "$roc" "$opt" examples/outer_shp/app.roc "$out/outer_shp.wasm" || exit 1
-scripts/roc-build-app.sh "$roc" "$opt" examples/parts_shp/app.roc "$out/parts_shp.wasm" || exit 1
+# Their own names, as `zig build apps` gives them, so e2e-web runs the tests too.
+scripts/roc-build-app.sh "$roc" "$opt" examples/outer_tpl/app.roc "$out/outer_tpl.wasm" || exit 1
+scripts/roc-build-app.sh "$roc" "$opt" examples/parts_tpl/app.roc "$out/parts_tpl.wasm" || exit 1
 export PATH="$(dirname "$roc"):$pw:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$dir"
 # The counts that differ from the L3 apps' (the tests' defaults). outer_test and parts_test
 # run only on templates, so their defaults are their counts here.
 # The template calls 15 holes for an add, not 12: its list is a derived index list,
-# `todos.keep_if(|t| visible(filter, t))` (docs/SHPC_DESIGN.md 5.12).
+# `todos.keep_if(|t| visible(filter, t))` (docs/TEMPLATES_DESIGN.md 5.12).
 export TODOMVC_ADD_CALLS=15
-# "Update every 10th row" is no statement form of the template (docs/SHPC_DESIGN.md 4.5):
+# "Update every 10th row" is no statement form of the template (docs/TEMPLATES_DESIGN.md 4.5):
 # the list refreshes in full.
 export JSBENCH_UPDATE_KEYS=1000 JSBENCH_UPDATE_CALLS=3002
 # A select calls the selected key hole and the class hole of the old and the new row, not
-# their id and label holes (docs/SHPC_DESIGN.md 5.11).
+# their id and label holes (docs/TEMPLATES_DESIGN.md 5.11).
 export JSBENCH_SELECT_CALLS=3
 # The remove link is a drop self (W4): only its one-key read runs; the selected key hole
 # reads `selected`, which the drop does not write.
 export JSBENCH_REMOVE_CALLS=1
-# Append and swap are edit statements (docs/SHPC_DESIGN.md 4.5, W5): the host applies their
+# Append and swap are edit statements (docs/TEMPLATES_DESIGN.md 4.5, W5): the host applies their
 # reports. The swap moves two rows with no call (the selected key hole reads `selected`,
 # which the swap does not write); the append reads the keys of the 1,000 new rows only
 # (one range call) and calls their 3,000 holes.
 export JSBENCH_SWAP_CALLS=0 JSBENCH_APPEND_KEYS=1000 JSBENCH_APPEND_CALLS=3001
 # Typing in a todo's edit field writes `todos.draft`. With the read sets at their depth
-# (docs/SHPADOINKLE_WRITES.md W3) it misses the toggle-all hole and the "clear completed"
+# (docs/BOINK_WRITES.md W3) it misses the toggle-all hole and the "clear completed"
 # `{#if}`, which read `todos.done`: 10 holes, not 12 (W1's root fields) or 16 (no sets).
 export TODOMVC_EDIT_CALLS=10
-node platforms/shpadoinkle/www/serve.mjs "$port" "$dir" >/dev/null 2>&1 &
+node platforms/web/www/serve.mjs "$port" "$dir" >/dev/null 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 for _ in $(seq 100); do
@@ -73,5 +73,5 @@ for t in examples/todomvc/tests/*_test.roc tests/e2e/jsbench_test.roc tests/e2e/
     fail=$((fail + 1)); echo "FAIL $t"; printf '%s\n' "$res" | tail -8
   fi
 done
-echo "shpc e2e: passed $pass, failed $fail"
+echo "boink e2e: passed $pass, failed $fail"
 [ $fail -eq 0 ]

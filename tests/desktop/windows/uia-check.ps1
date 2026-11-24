@@ -6,7 +6,7 @@
 #   powershell -ExecutionPolicy Bypass -File uia-check.ps1 -Bin <dir with counter.exe and windows.exe>
 #
 # Exit 0 pass, 1 fail. Every wait has a time limit; the apps close themselves
-# (--shp-exit-after) and are killed at the end.
+# (--boink-exit-after) and are killed at the end.
 param([Parameter(Mandatory = $true)][string]$Bin)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
@@ -16,7 +16,7 @@ $Fails = New-Object System.Collections.Generic.List[string]
 function Fail($m) { $Fails.Add($m); Write-Host "[uia] FAIL: $m" }
 
 function Start-App($exe, $argv) {
-	$p = Start-Process -FilePath (Join-Path $Bin $exe) -ArgumentList ($argv + @('--shp-exit-after', '40000')) -PassThru -WindowStyle Normal
+	$p = Start-Process -FilePath (Join-Path $Bin $exe) -ArgumentList ($argv + @('--boink-exit-after', '40000')) -PassThru -WindowStyle Normal
 	return $p
 }
 
@@ -54,14 +54,14 @@ function Press($e) {
 	$e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
-# Counter: a window "Shpadoinkle" with buttons + and -; two presses of + make the count 2.
+# Counter: a window "Boink" with buttons + and -; two presses of + make the count 2.
 $p = Start-App 'counter.exe' @()
 try {
 	$w = Windows-Of $p 1 15
 	if ($w.Count -lt 1) { Fail 'counter: no window in 15 s' }
 	else {
 		$win = $w[0]
-		if ($win.Current.Name -ne 'Shpadoinkle') { Fail "counter: window named '$($win.Current.Name)', want Shpadoinkle" }
+		if ($win.Current.Name -ne 'Boink') { Fail "counter: window named '$($win.Current.Name)', want Boink" }
 		$plus = Find-Named $win ([System.Windows.Automation.ControlType]::Button) '+' 10
 		$minus = Find-Named $win ([System.Windows.Automation.ControlType]::Button) '-' 2
 		if (-not $plus) { Fail 'counter: no button +' }

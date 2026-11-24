@@ -561,8 +561,8 @@ expect
 
 ## theme roles from window variables keep tokens
 css
-window { --shp-primary: red }
-label { color: var(--shp-text-muted, gray) }
+window { --boink-primary: red }
+label { color: var(--boink-text-muted, gray) }
 tree
 window
   label

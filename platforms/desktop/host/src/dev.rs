@@ -1,21 +1,21 @@
-//! Dev mode, levels 1 and 3 (docs/SHPC_DESIGN.md 12.1, steps D3 and D4c;
+//! Dev mode, levels 1 and 3 (docs/TEMPLATES_DESIGN.md 12.1, steps D3 and D4c;
 //! docs/gpu/blitz-design.md 12, "Sets and dev mode", "Dev mode level 3";
-//! docs/DEV-MODEL-KEEP.md): the host's half of `shpc dev --host=desktop app.roc`.
+//! docs/DEV-MODEL-KEEP.md): the host's half of `boink dev --host=desktop app.roc`.
 //!
-//! shpc builds the app after each change; when the build is good it sends SIGTERM to
+//! boink builds the app after each change; when the build is good it sends SIGTERM to
 //! the running app, waits at most 5 s (then SIGKILL), and starts the new executable with
-//! `SHP_DEV_STATE=<app dir>/.shpc/<app>/dev-state`. When a build fails it writes the
-//! report (the text `shpc check` prints, no colours) to `dev-error` next to the state
+//! `BOINK_DEV_STATE=<app dir>/.boink/<app>/dev-state`. When a build fails it writes the
+//! report (the text `boink check` prints, no colours) to `dev-error` next to the state
 //! file, and empties or deletes it after the next good build; the old app keeps running.
 //!
-//! With `SHP_DEV_STATE` unset nothing here runs. With it set:
+//! With `BOINK_DEV_STATE` unset nothing here runs. With it set:
 //!
 //! - **Start.** The state file is read: one record per line, `key value...`, unknown keys
 //!   ignored. `window KEY X Y W H [maximized]` restores a window when it opens: KEY is
-//!   the `id` of its `shp-window` element (else `main` for the main window, `window<K>`
+//!   the `id` of its `boink-window` element (else `main` for the main window, `window<K>`
 //!   for another), X and Y its outer position in logical px or `-` (Wayland places
 //!   windows itself: then only the size), W and H the size of its content area in
-//!   logical px. A missing or unreadable file is a fresh start (shpc may delete it).
+//!   logical px. A missing or unreadable file is a fresh start (boink may delete it).
 //! - **SIGTERM.** The handler only sets a flag and pokes a wakeup (async-signal-safe);
 //!   the watch thread wakes the loop, and the loop's turn writes the state file and
 //!   ends the app through the normal shutdown, exit 0. No Roc runs on the signal.
@@ -24,7 +24,7 @@
 //!   appears next to it, the host does what SIGTERM does: the loop's turn writes the
 //!   state and the app ends through the normal shutdown, exit 0. The watch thread looks
 //!   for it at each poll (`POLL_MS`). After writing the state the host deletes the quit
-//!   file, so its going away tells shpc that the state is written; the process exit
+//!   file, so its going away tells boink that the state is written; the process exit
 //!   follows. A quit file that is there when the app starts is stale: deleted, ignored.
 //! - **Errors.** The watch thread polls the stamp of `dev-error` (`POLL_MS`); when it
 //!   changed, the loop reads it. Text in it is shown over every window as an element the
@@ -44,7 +44,7 @@
 //!   mount (they are recorded until the real host starts), so their writes reach the
 //!   kept model.
 //!
-//! The headless harness (`--shp-ui`) runs the same code: the windows are its documents
+//! The headless harness (`--boink-ui`) runs the same code: the windows are its documents
 //! (sizes only), its `wait` and `until` steps take the signal and the error file.
 
 use std::collections::HashMap;
@@ -106,7 +106,7 @@ fn num(v: f64) -> String {
 /// The state file's text for these windows and the length of the model file (None: no
 /// model saved).
 pub fn format(geos: &[Geo], model: Option<usize>) -> String {
-    let mut out = String::from("# shpc dev: the desktop host's state (docs/gpu/blitz-design.md 12)\n");
+    let mut out = String::from("# boink dev: the desktop host's state (docs/gpu/blitz-design.md 12)\n");
     if let Some(n) = model {
         out.push_str(&format!("model {n}\n"));
     }
@@ -145,13 +145,13 @@ pub fn parse(text: &str) -> Vec<Geo> {
     out
 }
 
-/// Turn dev mode on when `SHP_DEV_STATE` is set: read the state file and install the
+/// Turn dev mode on when `BOINK_DEV_STATE` is set: read the state file and install the
 /// SIGTERM handler. `main` calls it before the window or the harness starts (a SIGTERM
 /// before it ends the process as by default; the state is not written then); the other
-/// modes (`--shp-run`, `--script`, `--shp-script`) do not, so SIGTERM ends them as before.
+/// modes (`--boink-run`, `--script`, `--boink-script`) do not, so SIGTERM ends them as before.
 /// True when on.
 pub fn init() -> bool {
-    let Some(state) = std::env::var_os("SHP_DEV_STATE").filter(|v| !v.is_empty()).map(PathBuf::from) else { return false };
+    let Some(state) = std::env::var_os("BOINK_DEV_STATE").filter(|v| !v.is_empty()).map(PathBuf::from) else { return false };
     let error = state.parent().unwrap_or(Path::new(".")).join("dev-error");
     let mut quit = state.clone().into_os_string();
     quit.push(".quit");
@@ -196,7 +196,7 @@ fn install_term() {
     }
 }
 
-/// No SIGTERM on Windows (shpc ends the process there); the error overlay works.
+/// No SIGTERM on Windows (boink ends the process there); the error overlay works.
 #[cfg(not(unix))]
 fn install_term() {}
 
@@ -207,7 +207,7 @@ pub fn watch(wake: Arc<dyn Fn() + Send + Sync>) {
     let path = d.error.clone();
     let quit = d.quit.clone();
     let t = std::thread::Builder::new()
-        .name("shp-dev".into())
+        .name("boink-dev".into())
         .spawn(move || {
             let mut last = stamp_of(&path);
             loop {
@@ -327,7 +327,7 @@ pub fn save(geos: &[Geo]) -> std::io::Result<()> {
     std::fs::write(&tmp, format(geos, model))?;
     std::fs::rename(&tmp, &d.state)?;
     eprintln!("[host] dev: wrote {} ({} windows)", d.state.display(), geos.len());
-    // A quit by file: the file goes after the state is written (shpc waits for that).
+    // A quit by file: the file goes after the state is written (boink waits for that).
     remove_quit();
     Ok(())
 }
@@ -417,7 +417,7 @@ pub fn error_path() -> Option<PathBuf> {
     DEV.get().map(|d| d.error.clone())
 }
 
-/// The key of window `k` of `all`: its `shp-window` element's `id`, else `main` or `window<K>`.
+/// The key of window `k` of `all`: its `boink-window` element's `id`, else `main` or `window<K>`.
 pub fn key_of(all: &crate::blitzview::Blitz, k: usize) -> String {
     let id = all.wins.get(k).and_then(|w| w.as_ref()).and_then(|v| v.el).and_then(|(d, n)| {
         let doc = all.wins.get(d)?.as_ref()?;

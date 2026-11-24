@@ -225,7 +225,7 @@ pub fn spawn(cwd: &str, argv: &[String]) -> Result<u64, Answer> {
     procs().get_or_insert_with(HashMap::new).insert(id, p.clone());
     if let Some(mut out) = child.stdout.take() {
         let p = p.clone();
-        super::spawn_thread(&format!("shp-proc-{id}-out"), move || {
+        super::spawn_thread(&format!("boink-proc-{id}-out"), move || {
             let mut buf = vec![0u8; 64 << 10];
             loop {
                 {
@@ -256,7 +256,7 @@ pub fn spawn(cwd: &str, argv: &[String]) -> Result<u64, Answer> {
     }
     if let Some(mut inp) = child.stdin.take() {
         let p = p.clone();
-        super::spawn_thread(&format!("shp-proc-{id}-in"), move || {
+        super::spawn_thread(&format!("boink-proc-{id}-in"), move || {
             loop {
                 let bytes = {
                     let mut sh = p.lock();
@@ -279,7 +279,7 @@ pub fn spawn(cwd: &str, argv: &[String]) -> Result<u64, Answer> {
         });
     }
     let pm = p.clone();
-    super::spawn_thread(&format!("shp-proc-{id}"), move || {
+    super::spawn_thread(&format!("boink-proc-{id}"), move || {
         loop {
             let kill = pm.lock().kill;
             if kill {
@@ -438,7 +438,7 @@ mod tests {
         assert_eq!(&body[..n], b"in put");
         assert_eq!(&body[n..], b"err\n");
         assert_eq!(run("", &argv(&["yes"]), vec![], 1000, &c).0, status::TOO_LARGE);
-        assert_eq!(run("", &argv(&["no-such-program-shp"]), vec![], 0, &c).0, status::NOT_FOUND);
+        assert_eq!(run("", &argv(&["no-such-program-boink"]), vec![], 0, &c).0, status::NOT_FOUND);
     }
 
     #[test]

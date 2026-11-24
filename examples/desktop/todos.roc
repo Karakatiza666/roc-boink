@@ -17,7 +17,7 @@ import "tw.css" as tw : Str
 # The stylesheet is a `<style>` element in the view with Tailwind's output compiled in
 # (`import "tw.css" as tw : Str`; regenerate it with
 # `scripts/tailwind.sh -i examples/desktop/todos.css -o examples/desktop/tw.css`). Blitz
-# (Stylo) applies it as a browser would. The window is the `shp-window` element: its
+# (Stylo) applies it as a browser would. The window is the `boink-window` element: its
 # `title`, `width` and `height` are the main window's. The form gives Enter in the field a
 # `submit` (Blitz's implicit submission, with our patch 0001 in platforms/desktop/patches).
 # The theme follows the system's colour scheme (`prefers-color-scheme` in todos.css); the
@@ -47,8 +47,8 @@ init! = |args, _ctx| {
 
 # Dev mode level 3 (docs/DEV-MODEL-KEEP.md): the model kept over a rebuild with the
 # compiler's derived JSON codec. scripts/desktop.sh builds an app that exposes `keep` on
-# the `keep` flavor of the platform, which saves the model when `shpc dev` ends the app and
-# loads it after `init!` in the next build; the plain platform ignores it. (`shpc dev` will
+# the `keep` flavor of the platform, which saves the model when `boink dev` ends the app and
+# loads it after `init!` in the next build; the plain platform ignores it. (`boink dev` will
 # write these two lines into its build copy of an app that has none.)
 keep : { save : Model -> Try(Str, Str), load : Str, Model -> Try(Model, Str) }
 keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }
@@ -56,7 +56,7 @@ keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh|
 view : View(Model)
 view =
 	el(
-		"shp-window",
+		"boink-window",
 		[Html.attr_of("title", |m| "Todos (${left(m).to_str()})"), attr("width", "480"), attr("height", "640")],
 		[
 			el("style", [], [text(tw)]),

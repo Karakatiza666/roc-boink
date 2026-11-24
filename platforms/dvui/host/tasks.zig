@@ -42,7 +42,7 @@
 //!   script's `route` lines). A canceled task's waits give status 2 at once.
 //! - **Simulation** (the only mode that runs tasks so far; `sim` in a script): a
 //!   virtual clock that moves only by `advance`, same-time timers ordered by a seed
-//!   (`sim SEED`, or `SHP_SIM_SEED`), a deterministic budget (64 resumes or at-once
+//!   (`sim SEED`, or `BOINK_SIM_SEED`), a deterministic budget (64 resumes or at-once
 //!   yields per turn), and a trace of task events for golden files. After each
 //!   driver step the host runs turns until no task is runnable (`settle`), checking
 //!   the render law after each turn.
@@ -66,7 +66,7 @@
 //!
 //! Script commands (`script.zig` passes unknown ones here):
 //!
-//!     sim [SEED]                         start the simulation host (SHP_SIM_SEED overrides SEED)
+//!     sim [SEED]                         start the simulation host (BOINK_SIM_SEED overrides SEED)
 //!     advance MS                         move the virtual clock, firing timers in order
 //!     route METHOD URL STATUS "body" [MS]   kind 1 answers for "METHOD URL", after MS
 //!     expect running N                   live tasks
@@ -76,7 +76,7 @@
 //!     real                               start the real host (wall clock, HTTP, stdio)
 //!     wait MS                            (real) run the loop for MS ms of wall time
 //!
-//! `route` also works in real mode (`--shp-test`, improve-C T1): a request whose
+//! `route` also works in real mode (`--boink-test`, improve-C T1): a request whose
 //! "METHOD URL" has a route is answered by the host after MS ms of wall time and never
 //! reaches the network; other requests go out as before. Every request (both hosts) is
 //! logged for `expect requests`, and the counters of `expect counters` are `counters()`.
@@ -192,11 +192,11 @@ var parked: std.ArrayList(Waker) = .empty;
 const Route = struct { method: []u8, url: []u8, status: u16, body: []u8, delay_ms: u64 };
 var routes: std.ArrayList(Route) = .empty;
 
-/// `--shp-seeds` / `--shp-test`: the seed of `sim`, over the script's and SHP_SIM_SEED.
+/// `--boink-seeds` / `--boink-test`: the seed of `sim`, over the script's and BOINK_SIM_SEED.
 pub var seed_override: ?u64 = null;
-/// `--shp-trace`: the real host's task trace on standard error (as SHP_TRACE=1).
+/// `--boink-trace`: the real host's task trace on standard error (as BOINK_TRACE=1).
 pub var trace_flag: bool = false;
-/// `--shp-trace=FILE.json` (batch 3C): the real host's trace in Chrome's trace event
+/// `--boink-trace=FILE.json` (batch 3C): the real host's trace in Chrome's trace event
 /// format (Perfetto, chrome://tracing): one track per task (its path), a span per task's
 /// life and per wait, the other trace lines as instant events.
 pub var json_trace_path: ?[]const u8 = null;
@@ -334,7 +334,7 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         }
         var seed: u64 = 0;
         if (w.len == 2) seed = std.fmt.parseInt(u64, w[1], 10) catch return badUsage("sim [SEED]");
-        if (std.c.getenv("SHP_SIM_SEED")) |e| seed = std.fmt.parseInt(u64, std.mem.span(e), 10) catch seed;
+        if (std.c.getenv("BOINK_SIM_SEED")) |e| seed = std.fmt.parseInt(u64, std.mem.span(e), 10) catch seed;
         if (seed_override) |o| seed = o;
         enable(t, seed);
         return true;
@@ -447,9 +447,9 @@ const Real = struct {
     stdio: ?*stdio_mod.Stdio = null,
     /// Where the trace's times count from.
     t0: u64 = 0,
-    /// `SHP_TRACE=1`: the task trace on standard error.
+    /// `BOINK_TRACE=1`: the task trace on standard error.
     trace: bool = false,
-    /// The render law after every turn (always in a script; `SHP_CHECK=1` in `--run`).
+    /// The render law after every turn (always in a script; `BOINK_CHECK=1` in `--run`).
     check_law: bool = false,
     /// `io.exit!(code)` was called (R17).
     exit_code: ?u8 = null,
@@ -489,7 +489,7 @@ pub fn enableReal(t: *tree_mod.Tree) void {
     mode = .real;
     real = .{};
     real.t0 = roc.sched.now();
-    real.trace = envFlag("SHP_TRACE") or trace_flag;
+    real.trace = envFlag("BOINK_TRACE") or trace_flag;
     // Batch 3C: the log file, the crash file, the JSON trace.
     applog.open();
     applog.dump_tasks = &dumpTasks;
@@ -1308,7 +1308,7 @@ fn onEnd(t: *S.Task) void {
             .no_stack => "no stack",
             .watchdog => "canceled, it did not end in time (R15)",
             .child_crashed => "a child crashed",
-            .pure_loop => "ran 5 s without a host call (a pure loop; the --shp-check stop)",
+            .pure_loop => "ran 5 s without a host call (a pure loop; the --boink-check stop)",
         };
         switch (t.why orelse .crash) {
             .watchdog => note("t{d} abandoned (watchdog)", .{i.serial}),
@@ -2280,7 +2280,7 @@ fn wsReceiveSim(i: *Info, id: u64, within: ?u64) Answer {
 //     clipboard "text" | expect clipboard "text"
 //
 // The real host's chooser is the window's (`os_hooks.choose`, SDL3's file dialogs); headless,
-// `SHP_CHOOSER` answers (a path, or `dismiss`). The clipboard is SDL's in a window, else a host
+// `BOINK_CHOOSER` answers (a path, or `dismiss`). The clipboard is SDL's in a window, else a host
 // buffer.
 
 const jobs_mod = @import("jobs.zig");
@@ -2437,14 +2437,14 @@ fn envValue(name: []const u8) ?[]const u8 {
     return if (std.c.getenv(z.ptr)) |v| std.mem.span(v) else null;
 }
 
-/// `$XDG_DATA_HOME/<app>` (or `~/.local/share/<app>`); `<app>` is `SHP_APP_NAME` or the
+/// `$XDG_DATA_HOME/<app>` (or `~/.local/share/<app>`); `<app>` is `BOINK_APP_NAME` or the
 /// executable's name.
 fn dataDir(buf: []u8) ![]const u8 {
     if (mode == .sim) return "/sim/data";
     var nbuf: [256]u8 = undefined;
-    const app = if (envValue("SHP_APP_NAME")) |n| n else blk: {
+    const app = if (envValue("BOINK_APP_NAME")) |n| n else blk: {
         const n = linux.readlink("/proc/self/exe", &nbuf, nbuf.len);
-        if (linux.errno(n) != .SUCCESS) break :blk "shpadoinkle-app";
+        if (linux.errno(n) != .SUCCESS) break :blk "boink-app";
         const full = nbuf[0..n];
         break :blk full[(std.mem.lastIndexOfScalar(u8, full, '/') orelse 0) + 1 ..];
     };
@@ -2793,7 +2793,7 @@ fn chooser(i: *Info, what: u64, a: *Args) Answer {
         return answer(c.status, 0, c.text, "");
     }
     a.release();
-    const ans = envValue("SHP_CHOOSER") orelse return answer(6, 0, "no file chooser (headless: set SHP_CHOOSER)", "");
+    const ans = envValue("BOINK_CHOOSER") orelse return answer(6, 0, "no file chooser (headless: set BOINK_CHOOSER)", "");
     if (std.mem.eql(u8, ans, "dismiss")) return answer(7, 0, "", "");
     return answer(200, 0, ans, "");
 }
@@ -3069,13 +3069,13 @@ fn jsonTraceOpen() void {
     defer gpa.free(z);
     const rc = linux.openat(linux.AT.FDCWD, z.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
     if (linux.errno(rc) != .SUCCESS) {
-        std.debug.print("[host] --shp-trace={s}: cannot open ({s})\n", .{ path, @tagName(linux.errno(rc)) });
+        std.debug.print("[host] --boink-trace={s}: cannot open ({s})\n", .{ path, @tagName(linux.errno(rc)) });
         return;
     }
     json_trace = @intCast(rc);
     json_first = true;
     jsonRaw("{\"traceEvents\":[\n");
-    jsonRaw("{\"name\":\"process_name\",\"ph\":\"M\",\"pid\":1,\"tid\":0,\"args\":{\"name\":\"shpadoinkle tasks\"}}");
+    jsonRaw("{\"name\":\"process_name\",\"ph\":\"M\",\"pid\":1,\"tid\":0,\"args\":{\"name\":\"boink tasks\"}}");
     json_first = false;
 }
 

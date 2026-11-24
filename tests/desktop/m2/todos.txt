@@ -1,7 +1,7 @@
 # Milestone M2: examples/desktop/todos.roc (Tailwind v4 output in a <style> element) on a
-# real Blitz document, no window, at the window size its shp-window asks for. Enter in the
+# real Blitz document, no window, at the window size its boink-window asks for. Enter in the
 # field submits the form (synthesised by the router), the checkboxes are clicked, the theme
-# switches the `dark` variant, the window title follows the model (shp-window `title`).
+# switches the `dark` variant, the window title follows the model (boink-window `title`).
 size 480 640
 expect title "Todos (0)"
 expect text #left "0 left"
@@ -24,7 +24,7 @@ expect title "Todos (2)"
 hover "#list > div:nth-child(1)"
 screenshot .tmp/screens/blitz-m2/todos.png
 click #theme
-expect attr "shp-window > div" class "dark flex flex-col h-screen p-4 gap-2 bg-surface text-text"
+expect attr "boink-window > div" class "dark flex flex-col h-screen p-4 gap-2 bg-surface text-text"
 screenshot .tmp/screens/blitz-m2/todos-dark.png
 click #theme
 click "#list > div:nth-child(3) .remove"

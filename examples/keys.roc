@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../platforms/shpadoinkle/main.roc",
+	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
@@ -9,7 +9,7 @@ import core.View
 import core.Lens
 import core.Ctx
 
-# Keys that take many values (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.1, E8).
+# Keys that take many values (docs/BOINK_SIGNALS.md 8.1, E8).
 # `View.remount` (`{#key e}` of a template) keeps one template and remounts its part
 # for each new key. `View.switch` on a key its branch reads keeps a template for each
 # key it shows, and frees those no block uses past a few. Each row has a switch on

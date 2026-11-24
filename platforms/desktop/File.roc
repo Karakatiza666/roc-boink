@@ -73,7 +73,7 @@ File :: [].{
 
 	## The app's own data directory (`$XDG_DATA_HOME/<app>`, by default
 	## `~/.local/share/<app>`), created if missing. `<app>` is the executable's
-	## name, or `SHP_APP_NAME`.
+	## name, or `BOINK_APP_NAME`.
 	data_dir! : Io(s) => Try(Str, File.Err)
 	data_dir! = |io| {
 		r = io.op!(36, 0, "", [])
@@ -134,7 +134,7 @@ File :: [].{
 
 	## Ask the user for a file to open. `Dismissed` when they close the chooser.
 	## In a window this is the system's chooser (the desktop portal when there
-	## is one); headless, the answer is `SHP_CHOOSER` (a path, or `dismiss`).
+	## is one); headless, the answer is `BOINK_CHOOSER` (a path, or `dismiss`).
 	pick_open! : Io(s), Str, List(File.Filter) => Try([Picked(Str), Dismissed], File.Err)
 	pick_open! = |io, title, filters| pick!(io, 0, title, "", filters)
 

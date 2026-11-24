@@ -7,7 +7,7 @@ docs/gpu/blitz-design.md 9.2). Reuses the helpers of tests/dvui/a11y/atspi.py.
 BIN_DIR holds the apps, built against the desktop platform: counter
 (examples/desktop/counter.roc), todos (examples/desktop/todos.roc), widgets
 (examples/widgets/desktop.roc) and windows (examples/desktop/windows.roc). Each app
-runs in a real window on this display (self-closing: `--shp-exit-after`, and killed at
+runs in a real window on this display (self-closing: `--boink-exit-after`, and killed at
 the end of its check), and the script reads its accessible tree from the AT-SPI bus:
 roles, names, states, values and text, then acts through AT-SPI (Action `click`,
 EditableText `SetTextContents`, Value `SetCurrentValue`) and reads the result.
@@ -16,7 +16,7 @@ EditableText `SetTextContents`, Value `SetCurrentValue`) and reads the result.
 only service is the AT-SPI bus launcher, with a private HOME, XDG_RUNTIME_DIR and
 `GSETTINGS_BACKEND=memory`, so turning AT-SPI on (org.a11y.Status IsEnabled, which
 AccessKit waits for) never reaches the user's session, settings or files. It refuses
-to run otherwise (SHP_PRIVATE_BUS=1 and HOME equal to SHP_A11Y_HOME).
+to run otherwise (BOINK_PRIVATE_BUS=1 and HOME equal to BOINK_A11Y_HOME).
 
 Exit 0 when every check passes, 1 on a failure, 77 when AT-SPI is not available.
 """
@@ -29,7 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tests", "dvui", "a11y"))
 
-if os.environ.get("SHP_PRIVATE_BUS") != "1" or not os.environ.get("SHP_A11Y_HOME") or os.environ.get("HOME") != os.environ.get("SHP_A11Y_HOME"):
+if os.environ.get("BOINK_PRIVATE_BUS") != "1" or not os.environ.get("BOINK_A11Y_HOME") or os.environ.get("HOME") != os.environ.get("BOINK_A11Y_HOME"):
     print("[a11y] refusing to run outside a private D-Bus session with a private HOME (use tests/desktop/a11y/run.sh)")
     sys.exit(2)
 
@@ -151,9 +151,9 @@ def doc_text(nodes):
 class App:
     def __init__(self, exe, args, log):
         self.log = open(log, "w")
-        env = dict(os.environ, SHP_QUIET_ASSETS="1")
+        env = dict(os.environ, BOINK_QUIET_ASSETS="1")
         # Self-closing: at most 40 s after the first frame, whatever happens here.
-        self.proc = subprocess.Popen([exe, *args, "--shp-exit-after", "40000"], cwd="/", env=env, stdout=self.log, stderr=subprocess.STDOUT)
+        self.proc = subprocess.Popen([exe, *args, "--boink-exit-after", "40000"], cwd="/", env=env, stdout=self.log, stderr=subprocess.STDOUT)
         self.app = A.find_app(self.proc.pid, 15)
 
     def close(self):
@@ -172,7 +172,7 @@ def check_counter(bin_dir, tmp):
         if SHOW:
             A.dump(nodes)
         COUNTS["counter"] = len(nodes)
-        need(nodes, "frame", "Shpadoinkle", "counter: ")
+        need(nodes, "frame", "Boink", "counter: ")
         plus = need(nodes, "push button", "+", "counter: ")
         need(nodes, "push button", "-", "counter: ")
         if plus is not None and not has_state(plus, "focusable"):

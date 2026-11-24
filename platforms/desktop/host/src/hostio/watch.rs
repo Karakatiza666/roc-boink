@@ -147,12 +147,12 @@ fn watcher() -> Arc<Watcher> {
         return w.clone();
     }
     let ifd = inotify();
-    if ifd.is_none() && std::env::var_os("SHP_TRACE").is_some() {
+    if ifd.is_none() && std::env::var_os("BOINK_TRACE").is_some() {
         eprintln!("[host] watch: no inotify instance; polling every {POLL_MS} ms");
     }
     let w = Arc::new(Watcher { ifd, efd: super::os::Wake::new(), ws: Mutex::new(Vec::new()), stopping: AtomicBool::new(false), q: super::queue() });
     let w2 = w.clone();
-    super::spawn_thread("shp-watch", move || thread_main(w2));
+    super::spawn_thread("boink-watch", move || thread_main(w2));
     *g = Some(w.clone());
     w
 }

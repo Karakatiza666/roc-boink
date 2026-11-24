@@ -1,6 +1,6 @@
-name = "Shp"
-grammar = "shp"
-path_suffixes = ["shp"]
+name = "Boink"
+grammar = "boink"
+path_suffixes = ["boink"]
 line_comments = []
 block_comment = ["<!-- ", " -->"]
 autoclose_before = ";:.,=}])>"

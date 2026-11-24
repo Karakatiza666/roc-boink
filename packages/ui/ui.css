@@ -1,4 +1,4 @@
-/* Shpadoinkle UI (packages/ui, Ui.css): the components' stylesheet. Plain CSS that both
+/* Boink UI (packages/ui, Ui.css): the components' stylesheet. Plain CSS that both
  * the browsers and Blitz (the desktop) apply. Restyle with the custom properties below
  * (on :root, or on any ancestor: a `.dark` class, a Tailwind `@theme`), or with rules on
  * the `ui-*` classes after this sheet. */

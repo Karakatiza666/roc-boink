@@ -1,24 +1,24 @@
 #!/bin/sh
-# shp-build APP.roc [roc build options]: build a Shpadoinkle desktop app with the SDK
+# boink-build APP.roc [roc build options]: build a Boink desktop app with the SDK
 # (scripts/package-desktop.sh puts this file in the SDK's bin/; docs/gpu/blitz-design.md
 # 12, "Allocation gate, patch tests, SDK ops flavor, dev quit file").
 #
 # What scripts/desktop.sh build does in the repository, with the SDK's files:
-# - an app whose directory has .shp templates is built by the SDK's bin/shpc (the
-#   template compiler: it writes the templates' Roc modules into APP_DIR/.shpc/ and runs
-#   roc on that copy, its errors reported at the .shp lines);
+# - an app whose directory has .boink templates is built by the SDK's bin/boink (the
+#   template compiler: it writes the templates' Roc modules into APP_DIR/.boink/ and runs
+#   roc on that copy, its errors reported at the .boink lines);
 # - an app whose header exposes `ops` (a template app, or ops written by hand) gets the
 #   `ops` flavor of the platform: platforms/desktop/ops.roc in place of main.roc (the op
 #   list with the template's read and write sets, in place of Template.lower_checked);
 # - an app whose header exposes `keep` gets the `keep` flavor (platforms/desktop/keep.roc:
 #   dev mode keeps its model over a rebuild with the app's `keep.save` and `keep.load`,
 #   docs/DEV-MODEL-KEEP.md), and one that exposes both gets ops_keep.roc;
-#   SHP_FLAVOR=view builds any of them on the plain platform;
+#   BOINK_FLAVOR=view builds any of them on the plain platform;
 # - anything else is `roc build`.
 # The binary goes next to the app (APP_DIR/NAME) unless an --output= option is given.
 # Needs roc on PATH (or ROC=path) and nothing else: only shell builtins are used here.
 set -eu
-[ $# -ge 1 ] || { echo "usage: shp-build APP.roc [roc build options]" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: boink-build APP.roc [roc build options]" >&2; exit 2; }
 app=$1
 shift
 case $0 in */*) bin=${0%/*} ;; *) bin=. ;; esac
@@ -46,15 +46,15 @@ while IFS= read -r line || [ -n "$line" ]; do
 	esac
 done < "$dir/$name.roc"
 flavor=$ops${ops:+${keep:+_}}$keep
-if [ -n "$flavor" ] && [ "${SHP_FLAVOR:-ops}" = ops ]; then
+if [ -n "$flavor" ] && [ "${BOINK_FLAVOR:-ops}" = ops ]; then
 	set -- --replace-dep "$sdk/platforms/desktop/main.roc" "$sdk/platforms/desktop/$flavor.roc" "$@"
 fi
-shp=
-for f in "$dir"/*.shp; do
-	[ -e "$f" ] && shp=1
+boink=
+for f in "$dir"/*.boink; do
+	[ -e "$f" ] && boink=1
 	break
 done
-if [ -n "$shp" ]; then
-	exec "$sdk/bin/shpc" build --roc="$ROC" "$@" "$dir/$name.roc"
+if [ -n "$boink" ]; then
+	exec "$sdk/bin/boink" build --roc="$ROC" "$@" "$dir/$name.roc"
 fi
 exec "$ROC" build "$@" "$dir/$name.roc"

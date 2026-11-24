@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
@@ -11,7 +11,7 @@ import core.TestHost
 import Clock
 
 # Compile check of the golden Clock.roc, and expects on the test host
-# (scripts/shpc-test.sh runs `roc check` and `roc test`). The handlers with a
+# (scripts/boink-test.sh runs `roc check` and `roc test`). The handlers with a
 # `Ctx` cannot run in an `expect`: the browser tests cover them (stress).
 Model : Clock.Model
 
@@ -43,18 +43,18 @@ expect {
 	h.count("task") == 2
 }
 
-# The op list shpc emits (`Clock.ops`, for the release-ops platform flavor) is the one
+# The op list boink emits (`Clock.ops`, for the release-ops platform flavor) is the one
 # `Template.lower` makes from the view: codes, counts and texts, also in switch branches.
 shape : Template(Model), U64 -> List(Str)
 shape = |t, depth|
-	# shpc puts a label table (op 7, `n` 2) around each template root (W1) and label scopes
+	# boink puts a label table (op 7, `n` 2) around each template root (W1) and label scopes
 	# (op 7, `n` 1) around components, plain views and wide subscriptions (W3); `lower` has none.
 	Template.ops_of(t).keep_if(|o| !(o.code == 7 and o.n != 0)).fold(
 		[],
 		|acc, o| {
-			# `b` of a hole, each, switch or handler: shpc puts its read or write sets there (5.11).
+			# `b` of a hole, each, switch or handler: boink puts its read or write sets there (5.11).
 			b = if o.code == 10 or o.code == 8 o.b else ""
-			# A subscription's `n`: shpc adds its write set above the mode bits (E2).
+			# A subscription's `n`: boink adds its write set above the mode bits (E2).
 			n = if o.code == 8 o.n.bitwise_and(7) else o.n
 			line = "${o.code.to_str()} ${n.to_str()} ${o.a} ${b}"
 			if o.code == 6 and depth < 4 {

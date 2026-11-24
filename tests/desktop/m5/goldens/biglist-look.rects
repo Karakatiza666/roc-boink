@@ -1,7 +1,7 @@
 div#biglist 0,4 480x388
   p#status 8,4 464x16 "100000 rows; 0 done; foc"
   div#list 8,24 464x240
-    div.shp-spacer 9,-2975 462x2904
+    div.boink-spacer 9,-2975 462x2904
     div#r121.row 9,-71 462x24
       input.done 13,-66 14x14
       span.label 33,-67 90x16 "Row 121"
@@ -78,10 +78,10 @@ div#biglist 0,4 480x388
       input.done 13,366 14x14
       span.label 33,365 90x16 "Row 139"
       input.note 129,364 120x18
-    div.shp-spacer 9,385 462x2396640
+    div.boink-spacer 9,385 462x2396640
   div#tw.h-30.overflow-y-auto 8,272 464x120
-    div.shp-spacer 9,201 462x0
-    div.shp-spacer 9,201 462x0
+    div.boink-spacer 9,201 462x0
+    div.boink-spacer 9,201 462x0
     div#t0.h-6.px-1 9,201 462x24 "Row 0"
     div#t1.h-6.px-1 9,225 462x24 "Row 1"
     div#t2.h-6.px-1 9,249 462x24 "Row 2"
@@ -95,4 +95,4 @@ div#biglist 0,4 480x388
     div#t10.h-6.px-1 9,441 462x24 "Row 10"
     div#t11.h-6.px-1 9,465 462x24 "Row 11"
     div#t12.h-6.px-1 9,489 462x24 "Row 12"
-    div.shp-spacer 9,513 462x2399688
+    div.boink-spacer 9,513 462x2399688

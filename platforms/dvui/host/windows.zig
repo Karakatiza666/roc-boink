@@ -16,7 +16,7 @@
 //!   `theme` tokens (`walk.buildTheme`) whenever its theme value or the system color
 //!   scheme changes. `theme_auto` (`theme` + `theme_dark`) picks the dark tokens while
 //!   the system prefers dark (`Walker.dark`, set by the host each frame from
-//!   `SDL_GetSystemTheme`, `SHP_COLOR_SCHEME=light|dark`, or the script's `scheme`).
+//!   `SDL_GetSystemTheme`, `BOINK_COLOR_SCHEME=light|dark`, or the script's `scheme`).
 //!   With a known scheme the base theme is DVUI's Adwaita light or dark.
 //! - **Fonts.** Every `font_face` attribute of a window loads one embedded font asset
 //!   (`Desktop.add_assets!`, `assets.zig`) into that window's DVUI font database (fonts
@@ -26,7 +26,7 @@
 //!   italic). Nothing is read from the file system. `font("@sans" | "@mono" | "@serif")`
 //!   names the theme's body, monospace and DVUI's serif families.
 //! - **Scale.** Props are logical pixels; DVUI scales by the window's pixel density
-//!   (SDL's `HIGH_PIXEL_DENSITY` window and display content scale). `SHP_SCALE=2`
+//!   (SDL's `HIGH_PIXEL_DENSITY` window and display content scale). `BOINK_SCALE=2`
 //!   multiplies it (DVUI's `content_scale` in a window; a 2x physical size on the testing
 //!   backend), for a HiDPI run on a 1x display.
 const std = @import("std");
@@ -34,7 +34,7 @@ const dvui = @import("dvui");
 const tree_mod = @import("tree.zig");
 const props = @import("props.zig");
 const walk = @import("walk.zig");
-const compile = @import("shp_engine").compile;
+const compile = @import("boink_engine").compile;
 const widgets = @import("widgets.zig");
 /// Wayland decorations drawn by the host (a child window's size grows by its title bar).
 const decor = @import("decor.zig");
@@ -260,7 +260,7 @@ fn walkChild(w: *Walker, h: u32) void {
     const ch = gop.value_ptr.*;
     ch.seen = w.win.frame;
     const a = w.arena.allocator();
-    const title = n.style.title orelse "Shpadoinkle";
+    const title = n.style.title orelse "Boink";
     const title_z: ?[:0]const u8 = if (ch.fresh or !std.mem.eql(u8, title, ch.title.items)) a.dupeSentinel(u8, title, 0) catch oom() else null;
     if (title_z != null) {
         ch.title.clearRetainingCapacity();
@@ -343,16 +343,16 @@ pub fn openCount(w: *const Walker) usize {
     return n + 1;
 }
 
-/// `SHP_SCALE` (a number > 0), else 1.
+/// `BOINK_SCALE` (a number > 0), else 1.
 pub fn scaleFromEnv() f32 {
-    const v = std.c.getenv("SHP_SCALE") orelse return 1;
+    const v = std.c.getenv("BOINK_SCALE") orelse return 1;
     const s = std.fmt.parseFloat(f32, std.mem.span(v)) catch return 1;
     return if (s > 0 and s <= 8) s else 1;
 }
 
-/// `SHP_COLOR_SCHEME=light|dark`, else null (ask the system).
+/// `BOINK_COLOR_SCHEME=light|dark`, else null (ask the system).
 pub fn schemeFromEnv() ?bool {
-    const v = std.mem.span(std.c.getenv("SHP_COLOR_SCHEME") orelse return null);
+    const v = std.mem.span(std.c.getenv("BOINK_COLOR_SCHEME") orelse return null);
     if (std.mem.eql(u8, v, "dark")) return true;
     if (std.mem.eql(u8, v, "light")) return false;
     return null;

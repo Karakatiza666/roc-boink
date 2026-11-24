@@ -88,8 +88,9 @@ def build_map():
             lit(4, o4[1], n4[0], "", r"(?![A-Za-z0-9_-])")
         if r == 3:
             # Row 5: `<name>_shp`, a template app, is `<name>_tpl` (D5). Not the names
-            # below, which say "of the web platform" or "only .shp files", not "a template".
-            subs.append((5, re.compile(r"(?<![A-Za-z0-9_])(?!(?:e2e|roc_test|place|only)_shp)([a-z0-9][a-z0-9_]*)_shp(?![A-Za-z0-9_])"), r"\1_tpl"))
+            # below, which say "of the web platform", "only .shp files" or the tree-sitter
+            # language, not "a template".
+            subs.append((5, re.compile(r"(?<![A-Za-z0-9_])(?!(?:e2e|roc_test|place|only|tree_sitter)_shp)([a-z0-9][a-z0-9_]*)_shp(?![A-Za-z0-9_])"), r"\1_tpl"))
         if r == 6:
             # Row 7: the `.shp` extension.
             o7, n7 = ticks(rows[7][1]), ticks(rows[7][2])

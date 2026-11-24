@@ -41,7 +41,7 @@
 > screenshot .tmp/screens/blitz-m2/todos.png
 > click #theme
   click "" (1 ops)
-> expect attr "shp-window > div" class "dark flex flex-col h-screen p-4 gap-2 bg-surface text-text"
+> expect attr "boink-window > div" class "dark flex flex-col h-screen p-4 gap-2 bg-surface text-text"
 > screenshot .tmp/screens/blitz-m2/todos-dark.png
 > click #theme
   click "" (1 ops)

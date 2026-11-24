@@ -1,4 +1,4 @@
-# The calculator on the block host (examples/calculator_shp/): lifted parts, and
+# The calculator on the block host (examples/calculator_tpl/): lifted parts, and
 # an effectful handler whose reply is applied to the state at reply time.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -9,7 +9,7 @@ import playwright.Playwright exposing [assert!]
 import Browser
 
 main! = |_args| {
-	{ browser, page } = Browser.open!("calculator_shp", "select")?
+	{ browser, page } = Browser.open!("calculator_tpl", "select")?
 
 	page.find("input:nth-of-type(1)").fill!("7")?
 	page.find("input:nth-of-type(2)").fill!("5")?

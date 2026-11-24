@@ -5,7 +5,7 @@ import Ctx
 import Attr
 import Lens
 
-## Template lowering (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 8.2). It walks a
+## Template lowering (docs/BOINK_SIGNALS.md, 8.2). It walks a
 ## view one time and gives a flat list of ops in pre-order. The host builds
 ## the HTML, node refs, holes, handlers and slots from it
 ## (hostlib/engine/compile.zig). Each hole, handler and branch is a boxed
@@ -24,7 +24,7 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## not read the key, so the host compiles it one time and remounts it when the
 	## key changes), 7 keyed (`a` key), 8 subscription
 	## (`a` kind, `b` argument, `act`; `n` the handler's mode in bits 0 to 2, and from
-	## shpc with bit 3 set, its write set in bits 4 and up), 0 nothing (a subscription without a
+	## boink with bit 3 set, its write set in bits 4 and up), 0 nothing (a subscription without a
 	## handler; a host skips it), 9 each with a watched hole (`keys`; `n` 0: `text`
 	## gives the selected key; `n` 1: `text` gives the fingerprint of the shared
 	## state of an `each_with`, which a host with read sets does not call under a pair
@@ -45,7 +45,7 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## have one child node after them. Codes 10 and up are attributes. Fields an
 	## op does not use hold a stub.
 	##
-	## Read and write sets (docs/SHPC_DESIGN.md 5.11): a template compiler may put
+	## Read and write sets (docs/TEMPLATES_DESIGN.md 5.11): a template compiler may put
 	## them in the `b` of a hole (3, 5, 6, 11 to 14: the model fields it reads), an
 	## each (4, 9: the fields its keys read, then those of its watched hole) and a
 	## handler (20 to 27: the fields it writes), as decimal numbers with a bit for
@@ -160,7 +160,7 @@ lower_attr = |at, ctx, st, a|
 		# Codes 11 to 14: the hole kind is the code.
 		Hole(k, n, f) => a.append(op_with(k, n, "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch }))
 		# Codes 20 to 27: the handler mode (bits 1, 2, 4) is the code minus 20. Mode bit 8,
-		# drop self (a `remove_if` in a stored list), is `n` 1 (docs/SHPADOINKLE_WRITES.md 3.3).
+		# drop self (a `remove_if` in a stored list), is `n` 1 (docs/BOINK_WRITES.md 3.3).
 		On(e, m, h) => a.append({ ..op_with(20 + m.bitwise_and(7), e, "", { text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch }), n: m.div_trunc_by(8).to_u32() })
 		_ => a
 	}
@@ -252,7 +252,7 @@ expect {
 
 # Handlers and subscriptions. A `RemoveIf` outside an `each` gives no op (op 15 with
 # `lower_checked`, which the desktop host reports); inside, a handler with `n` 1 (drop self:
-# `each` is a stored list, docs/SHPADOINKLE_WRITES.md 3.3). `OnList` gives code 21. The
+# `each` is a stored list, docs/BOINK_WRITES.md 3.3). `OnList` gives code 21. The
 # each has its stored mark before it: op 7, the label mark and `=` (W5).
 expect {
 	lens = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })

@@ -1,5 +1,5 @@
 //! Rect and pixel goldens of the headless harness (milestone M3, docs/gpu/blitz-design.md
-//! 9.1). Both are files next to the test script; `SHP_BLESS=1` writes them instead of
+//! 9.1). Both are files next to the test script; `BOINK_BLESS=1` writes them instead of
 //! comparing (`scripts/desktop.sh bless`).
 //!
 //! - **Rects**: a line per element under `<body>` in document order, indented by depth:
@@ -10,7 +10,7 @@
 //! - **Pixels**: the document painted by `vello_cpu` as a PNG; a pixel differs when a
 //!   channel differs by more than TOL (default 32), and the image matches while at most
 //!   PERMILLE per mille of its pixels differ (default 5): vello_cpu's SIMD paths differ
-//!   slightly between CPUs. On a mismatch the actual image goes to `SHP_ACTUAL_DIR`
+//!   slightly between CPUs. On a mismatch the actual image goes to `BOINK_ACTUAL_DIR`
 //!   (default `.tmp/desktop/actual/`).
 
 use crate::blitzview::BlitzView;
@@ -78,12 +78,12 @@ pub fn check_text(path: &std::path::Path, got: &str, bless: bool) -> Result<Stri
         write(path, got.as_bytes())?;
         return Ok(format!("wrote {}", path.display()));
     }
-    let want = std::fs::read_to_string(path).map_err(|e| format!("{}: {e} (SHP_BLESS=1 writes it)", path.display()))?;
+    let want = std::fs::read_to_string(path).map_err(|e| format!("{}: {e} (BOINK_BLESS=1 writes it)", path.display()))?;
     if want == got {
         return Ok(String::new());
     }
     let (wl, gl): (Vec<&str>, Vec<&str>) = (want.lines().collect(), got.lines().collect());
-    let mut msg = format!("{} differs (SHP_BLESS=1 rewrites it):", path.display());
+    let mut msg = format!("{} differs (BOINK_BLESS=1 rewrites it):", path.display());
     let mut shown = 0;
     for i in 0..wl.len().max(gl.len()) {
         let (w, g) = (wl.get(i).copied(), gl.get(i).copied());
@@ -107,7 +107,7 @@ fn write(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn read_png(path: &std::path::Path) -> Result<(Vec<u8>, u32, u32), String> {
-    let f = std::fs::File::open(path).map_err(|e| format!("{}: {e} (SHP_BLESS=1 writes it)", path.display()))?;
+    let f = std::fs::File::open(path).map_err(|e| format!("{}: {e} (BOINK_BLESS=1 writes it)", path.display()))?;
     let mut dec = png::Decoder::new(std::io::BufReader::new(f));
     dec.set_transformations(png::Transformations::EXPAND);
     let mut r = dec.read_info().map_err(|e| format!("{}: {e}", path.display()))?;
@@ -129,7 +129,7 @@ pub fn check_pixels(path: &std::path::Path, buf: &[u8], w: u32, h: u32, tol: u8,
     }
     let (want, ww, wh) = read_png(path)?;
     let actual = || {
-        let dir = std::env::var("SHP_ACTUAL_DIR").unwrap_or_else(|_| ".tmp/desktop/actual".into());
+        let dir = std::env::var("BOINK_ACTUAL_DIR").unwrap_or_else(|_| ".tmp/desktop/actual".into());
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "actual.png".into());
         let p = format!("{dir}/{name}");
         match crate::ui::write_png(&p, buf, w, h) {

@@ -10,11 +10,11 @@ import core.Template
 import TodoMvc
 
 # The mutant of the sets test (scripts/desktop.sh sets): the desktop TodoMVC
-# (examples/desktop/todomvc_shp/app.roc) whose op list states wrong read sets. Every
+# (examples/desktop/todomvc_tpl/app.roc) whose op list states wrong read sets. Every
 # hole, show flag and switch key claims to read only field 0 of the model (`todos`), so
 # typing in the new todo field (it writes `draft`) or a filter click (`filter`) skips
-# holes that changed. The debug check (--shp-check) must report a broken read set.
-# scripts/desktop.sh builds it next to a copy of examples/desktop/todomvc_shp/TodoMvc.shp.
+# holes that changed. The debug check (--boink-check) must report a broken read set.
+# scripts/desktop.sh builds it next to a copy of examples/desktop/todomvc_tpl/TodoMvc.boink.
 Model : TodoMvc.Model
 
 init! : Str, Ctx(Model) => Model

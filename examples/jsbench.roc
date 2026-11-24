@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../platforms/shpadoinkle/main.roc",
+	pf: platform "../platforms/web/main.roc",
 	random: "https://github.com/niclas-ahden/roc-prng/releases/download/0.4.0/C3JpBYoPwC9SN5aweoh1Dux2K3iy4vfMTdAsWooE1HF5.tar.zst",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
@@ -13,12 +13,12 @@ import core.Ctx
 import random.Random
 
 # The js-framework-benchmark table app on the block host, for
-# scripts/bench.mjs  (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 8.4). The Joy
+# scripts/bench.mjs  (docs/BOINK_SIGNALS.md, 8.4). The Joy
 # entry is reference/joy/tests/apps/jsbench_keyed.roc: same rows, labels, seed,
 # ids and DOM. As in Joy, the model keeps the selected id. The rows are an
 # `each_sel` (6.6): a click on a label writes the selection, and only the old
 # and the new selected row refresh. The selection is the row key ("" for none).
-# Append, swap and update are edits of the list (`on_edit`, docs/SHPADOINKLE_WRITES.md
+# Append, swap and update are edits of the list (`on_edit`, docs/BOINK_WRITES.md
 # 3.4): a host with read sets mounts the new rows, moves two, or refreshes every 10th,
 # with no keys call for the list. Create and clear keep no row.
 Row : { id : U64, label : Str }
@@ -114,7 +114,7 @@ view =
 								"div",
 								[class("row")],
 								[
-									el("div", [class("col-md-6")], [el("h1", [], [text("Shpadoinkle")])]),
+									el("div", [class("col-md-6")], [el("h1", [], [text("Boink")])]),
 									el(
 										"div",
 										[class("col-md-6")],

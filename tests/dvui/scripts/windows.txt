@@ -2,8 +2,8 @@
 # DVUI's testing backend has no OS windows: the child window is walked in place, and a
 # user close is `fire SEL close ""` (the real window test closes OS windows,
 # tests/dvui/window/windows.txt). Runs in DVUI's src/fonts directory (font paths).
-# Regenerate the goldens with SHP_GOLDEN_WRITE=1 (review the diff). The same script
-# runs at SHP_SCALE=2 (2x physical pixels): the rect goldens are in logical pixels and
+# Regenerate the goldens with BOINK_GOLDEN_WRITE=1 (review the diff). The same script
+# runs at BOINK_SCALE=2 (2x physical pixels): the rect goldens are in logical pixels and
 # must not change.
 #
 # Light (the scheme is unknown at start: `theme`, the light one, on DVUI's base theme).

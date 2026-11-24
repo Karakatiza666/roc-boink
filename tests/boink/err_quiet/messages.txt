@@ -1,7 +1,7 @@
-── ● QUIET IS GONE ── Bad.shp:6:29
+── ● QUIET IS GONE ── Bad.boink:6:29
 
 6 | 	<input value={note} oninput|quiet={note = event} />
     	                           ^
 
-`|quiet` is gone (shpc 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/SHPADOINKLE_WRITES.md 3.7).
+`|quiet` is gone (boink 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/BOINK_WRITES.md 3.7).
 

@@ -57,7 +57,7 @@
 //!     expect disabled N            (DVUI) results of disabled widgets dropped so far
 //!     expect rects "FILE"          (DVUI) every walked node's border rect (`n<h> tag#id x y w h`, document
 //!                                  order) equals the golden FILE (next to the script); with
-//!                                  SHP_GOLDEN_WRITE=1 the file is written instead (phase 9)
+//!                                  BOINK_GOLDEN_WRITE=1 the file is written instead (phase 9)
 //!     expect styles "FILE"         (DVUI) the same for style facts: the DVUI theme, then per node the
 //!                                  resolved explicit colors, border, radius, padding, font, shadow, alpha
 //!     expect restyled N            (DVUI) nodes whose style facts changed in the last step
@@ -67,7 +67,7 @@
 //!     cascade SEL [@n]             (DVUI, CSS M1) print the node's cascade: winners and sources
 //!     expect themes N              (DVUI) DVUI themes built from window tokens so far
 //!     scheme light|dark            (DVUI) the system color scheme changes (`theme_auto`, batch 2B;
-//!                                  SHP_COLOR_SCHEME sets the first one, SHP_SCALE=2 a HiDPI run)
+//!                                  BOINK_COLOR_SCHEME sets the first one, BOINK_SCALE=2 a HiDPI run)
 //!
 //! Batch 2A (DVUI; widgets.zig, cull.zig):
 //!
@@ -97,7 +97,7 @@
 //!     checks "line\nline"          the tree check lines the next step must report (a negative test);
 //!                                  any other check line fails the step as usual
 //!
-//! Added for the app-facing runner (`--shp-test`, docs/dvui/TESTING.md, improve-C T1):
+//! Added for the app-facing runner (`--boink-test`, docs/dvui/TESTING.md, improve-C T1):
 //!
 //!     click text "Sign up" [@n]    any interaction verb takes `text "..."` in place of SEL: the
 //!                                  nodes whose whole text is exactly that (with the handler)
@@ -387,7 +387,7 @@ const Run = struct {
         const w = checks.rewriteText(t.items[0..t.n], &sel_buf, &ww);
         const cmd = w[0];
         for ([_][]const u8{ "screenshot", "idle", "close", "focus" }) |win| if (eq(u8, cmd, win))
-            return r.fail("{s} is a window step: it needs the window build (`zig build dvui-test -Ddvui`), where --shp-test runs such a file in a real window", .{cmd});
+            return r.fail("{s} is a window step: it needs the window build (`zig build dvui-test -Ddvui`), where --boink-test runs such a file in a real window", .{cmd});
         if (eq(u8, cmd, "args")) {
             if (r.line != 1 or w.len != 2) r.fail("args takes one string and goes first", .{});
             return;
@@ -689,7 +689,7 @@ fn exitIoCheck(r: *Run, fds0: usize) void {
     if (threads != 1 or fds != fds0) r.fail("IO threads or fds left at exit: threads {d}, fds {d} (start {d})", .{ threads, fds, fds0 });
 }
 
-/// `--shp-monkey SEED STEPS` (the runner sets it in each run's process).
+/// `--boink-monkey SEED STEPS` (the runner sets it in each run's process).
 pub var monkey_after: ?[2]u64 = null;
 
 pub fn run(path: []const u8) u8 {
@@ -749,13 +749,13 @@ pub fn run(path: []const u8) u8 {
         // keeps what ran.
         flush();
     }
-    // `--shp-monkey SEED STEPS` (batch 3C): random events after the script's own steps.
+    // `--boink-monkey SEED STEPS` (batch 3C): random events after the script's own steps.
     if (monkey_after) |m| if (!r.failed) {
         var sb: [24]u8 = undefined;
         var nb: [24]u8 = undefined;
         const ws = [_][]const u8{ "monkey", std.fmt.bufPrint(&sb, "{d}", .{m[0]}) catch "0", std.fmt.bufPrint(&nb, "{d}", .{m[1]}) catch "0" };
         r.line = n + 1;
-        r.text = "(--shp-monkey)";
+        r.text = "(--boink-monkey)";
         r.monkey(&ws);
         if (!r.failed) print("ok {d}: monkey {s} {s}\n", .{ n + 1, ws[1], ws[2] });
         tasks.takeTrace(&out);
@@ -840,7 +840,7 @@ const Dv = if (!use_dvui) struct {
         }
         threaded = .init_single_threaded;
         dvui.io = threaded.io();
-        // `SHP_SCALE=2`: a HiDPI run (2x physical pixels; rect goldens are divided by it).
+        // `BOINK_SCALE=2`: a HiDPI run (2x physical pixels; rect goldens are divided by it).
         const scale = windows.scaleFromEnv();
         backend = dvui.backend.init(.{ .allocator = gpa, .size = .cast(size), .size_pixels = size.scale(scale, dvui.Size.Physical) });
         window = dvui.Window.init(@src(), gpa, backend.backend(), .{ .color_scheme = .light, .keybinds = .windows }) catch roc.guard.fatal("DVUI window init failed");
@@ -976,7 +976,7 @@ const Dv = if (!use_dvui) struct {
             if (r.tree.attrOf(h, "id")) |id| put(o, "#{s}", .{id});
             switch (what) {
                 .rects => {
-                    // Logical pixels: the same golden at any scale (SHP_SCALE).
+                    // Logical pixels: the same golden at any scale (BOINK_SCALE).
                     const rr = seen.wd.borderRectScale().r;
                     const k = dvui.windowNaturalScale();
                     put(o, " {d:.1} {d:.1} {d:.1} {d:.1}", .{ rr.x / k, rr.y / k, rr.w / k, rr.h / k });
@@ -990,9 +990,9 @@ const Dv = if (!use_dvui) struct {
     }
 
     /// Compare `got` with the golden file `name` (next to the script), or write it
-    /// when SHP_GOLDEN_WRITE is set.
+    /// when BOINK_GOLDEN_WRITE is set.
     fn golden(r: *Run, name: []const u8, got: []const u8) void {
-        // CSS layout default: the rect goldens are the Taffy layout's. Under SHP_LAYOUT=dvui
+        // CSS layout default: the rect goldens are the Taffy layout's. Under BOINK_LAYOUT=dvui
         // (the deprecated DVUI layout) they are in a `dvui/` directory next to them
         // (`../goldens/x.rects` -> `../goldens/dvui/x.rects`).
         const dvui_rects = walker.place.default == .dvui and std.mem.endsWith(u8, name, ".rects");
@@ -1002,9 +1002,9 @@ const Dv = if (!use_dvui) struct {
         else
             std.fmt.allocPrint(gpa, "{s}/{s}", .{ r.dir, name }) catch roc.guard.fatal("out of memory");
         defer gpa.free(path);
-        // Under SHP_LAYOUT=dvui only the dvui/ rect goldens are written (the style goldens
+        // Under BOINK_LAYOUT=dvui only the dvui/ rect goldens are written (the style goldens
         // are shared: the layout changes no style).
-        if (std.c.getenv("SHP_GOLDEN_WRITE") != null and (walker.place.default != .dvui or dvui_rects)) {
+        if (std.c.getenv("BOINK_GOLDEN_WRITE") != null and (walker.place.default != .dvui or dvui_rects)) {
             const z = gpa.dupeSentinel(u8, path, 0) catch roc.guard.fatal("out of memory");
             defer gpa.free(z);
             const rc = linux.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
@@ -1020,10 +1020,10 @@ const Dv = if (!use_dvui) struct {
             print("wrote {s}\n", .{path});
             return;
         }
-        const want = readFile(path) orelse return r.fail("cannot read golden {s} (SHP_GOLDEN_WRITE=1 writes it)", .{path});
+        const want = readFile(path) orelse return r.fail("cannot read golden {s} (BOINK_GOLDEN_WRITE=1 writes it)", .{path});
         defer gpa.free(want);
         if (std.mem.eql(u8, want, got)) return;
-        // Batch 2B: at another scale (SHP_SCALE) text is measured at that size, so a
+        // Batch 2B: at another scale (BOINK_SCALE) text is measured at that size, so a
         // glyph's advance rounds differently (DVUI snaps each advance to a pixel; a
         // mono line at 2x is 6 % wider): rects within 2 px or 8 %.
         if (dvui.windowNaturalScale() != 1 and std.mem.endsWith(u8, name, ".rects")) return nearRects(r, name, want, got);

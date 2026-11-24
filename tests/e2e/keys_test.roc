@@ -1,4 +1,4 @@
-# Keys that take many values (examples/keys.roc, docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.1,
+# Keys that take many values (examples/keys.roc, docs/BOINK_SIGNALS.md 8.1,
 # E8): a `View.remount` part and a `View.switch` on a counter. 3000 new keys must not
 # grow the live templates or the heap (`live_templates`, `heap_live`, check host): the
 # remount keeps one template, and the switch frees branches no block uses. Then each

@@ -28,7 +28,7 @@ use corosensei::stack::{Stack, StackPointer};
 /// Sizes of the stacks of a pool.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
-    /// Usable stack per fiber (`SHP_TASK_STACK_MB` in the desktop host).
+    /// Usable stack per fiber (`BOINK_TASK_STACK_MB` in the desktop host).
     pub stack_size: usize,
     /// `PROT_NONE` bytes below the stack.
     pub guard_size: usize,

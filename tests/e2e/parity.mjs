@@ -6,7 +6,7 @@
 //
 //   node tests/e2e/parity.mjs <anim.wasm> [script.txt...]
 //
-// Env: SHP_PLAYWRIGHT (Playwright's index.mjs), PLAYWRIGHT_BROWSERS_PATH, PARITY_LIMIT_MS
+// Env: BOINK_PLAYWRIGHT (Playwright's index.mjs), PLAYWRIGHT_BROWSERS_PATH, PARITY_LIMIT_MS
 // (time limit of the whole run, default 240000). scripts/parity-web.sh builds and runs it.
 //
 // The test serves its three files itself (Playwright routing, no port): its own page
@@ -24,7 +24,7 @@ setTimeout(() => {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
-const { chromium } = await import(process.env.SHP_PLAYWRIGHT ?? join(root, 'tools/playwright/node_modules/playwright/index.mjs'));
+const { chromium } = await import(process.env.BOINK_PLAYWRIGHT ?? join(root, 'tools/playwright/node_modules/playwright/index.mjs'));
 const [wasm, ...args] = process.argv.slice(2);
 if (!wasm) {
   console.error('usage: node tests/e2e/parity.mjs <anim.wasm> [script.txt...]');
@@ -41,7 +41,7 @@ const page0 = `<!DOCTYPE html>
 </script></body></html>`;
 const files = {
   '/': async () => [page0, 'text/html'],
-  '/runtime.js': async () => [await readFile(join(root, 'platforms/shpadoinkle/www/runtime.js')), 'text/javascript'],
+  '/runtime.js': async () => [await readFile(join(root, 'platforms/web/www/runtime.js')), 'text/javascript'],
   '/app.wasm': async () => [await readFile(wasm), 'application/wasm'],
 };
 const EVENTS = ['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel', 'animationstart', 'animationend', 'animationiteration', 'animationcancel'];

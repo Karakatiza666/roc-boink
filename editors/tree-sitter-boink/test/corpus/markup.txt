@@ -159,8 +159,8 @@ components and subscriptions
 ============================================================
 
 <Counter state={item.tally} label={item.name} />
-<shp:every ms="1000" on={now = I64.from_str(event) ?? now} />
-<shp:task key={query} on={ctx.run!(|io| search!(query, io))} />
+<boink:every ms="1000" on={now = I64.from_str(event) ?? now} />
+<boink:task key={query} on={ctx.run!(|io| search!(query, io))} />
 
 ---
 
@@ -197,7 +197,7 @@ components and subscriptions
         (expression)))))
 
 ============================================================
-a less-than that starts no tag is text (shpc rejects it)
+a less-than that starts no tag is text (boink rejects it)
 ============================================================
 
 <p>1 < 2</p>

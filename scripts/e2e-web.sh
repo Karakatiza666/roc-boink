@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Browser suite of the Shpadoinkle platform: serve build/<opt>/
-# (and apps/*/www/) with platforms/shpadoinkle/www/serve.mjs, then run
+# Browser suite of the Boink platform: serve build/<opt>/
+# (and apps/*/www/) with platforms/web/www/serve.mjs, then run
 # tests/e2e/run.roc, which runs each tests/e2e/*_test.roc and
-# examples/*/tests/*_test.roc in headless Chromium. Usage: e2e-shp.sh <roc> <opt> <port>
+# examples/*/tests/*_test.roc in headless Chromium. Usage: e2e-web.sh <roc> <opt> <port>
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -17,7 +17,7 @@ export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 export JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$opt"
 
 cd "$root"
-node platforms/shpadoinkle/www/serve.mjs "$port" "$opt" >/dev/null 2>&1 &
+node platforms/web/www/serve.mjs "$port" "$opt" >/dev/null 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 for _ in $(seq 100); do

@@ -1,7 +1,7 @@
 app [Model, init!, view] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
-	pf: platform "../../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../../platforms/web/main.roc",
 }
 
 import html.Html exposing [attr, el, text, text_of, class_of, on_click, show]

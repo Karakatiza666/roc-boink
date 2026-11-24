@@ -1,31 +1,31 @@
-//! Zed extension for shpc `.shp` templates (docs/SHPC_DESIGN.md 12.2).
+//! Zed extension for boink `.boink` templates (docs/TEMPLATES_DESIGN.md 12.2).
 //!
-//! The language server is `shpc lsp`, found on PATH. Zed's own `lsp.shpc.binary`
+//! The language server is `boink lsp`, found on PATH. Zed's own `lsp.boink.binary`
 //! setting, when it has a `path`, replaces this command entirely, arguments
-//! included: it then needs `"arguments": ["lsp"]`. `lsp.shpc.initialization_options`
-//! reach the server as they are: `roc` (the roc of the save check), `shpc`,
+//! included: it then needs `"arguments": ["lsp"]`. `lsp.boink.initialization_options`
+//! reach the server as they are: `roc` (the roc of the save check), `boink`,
 //! `debounceMs`, `checkTimeoutMs`.
 
 use zed::settings::LspSettings;
 use zed_extension_api::{self as zed, LanguageServerId, Result};
 
-const SHPC_BINARY: &str = "shpc";
+const BOINK_BINARY: &str = "boink";
 
-struct ShpExtension;
+struct BoinkExtension;
 
-impl zed::Extension for ShpExtension {
+impl zed::Extension for BoinkExtension {
     fn new() -> Self {
-        ShpExtension
+        BoinkExtension
     }
 
     fn language_server_command(&mut self, id: &LanguageServerId, worktree: &zed::Worktree) -> Result<zed::Command> {
-        if id.as_ref() != "shpc" {
+        if id.as_ref() != "boink" {
             return Err(format!("unknown language server {id}"));
         }
-        let path = worktree.which(SHPC_BINARY).ok_or_else(|| {
+        let path = worktree.which(BOINK_BINARY).ok_or_else(|| {
             format!(
-                "{SHPC_BINARY} not found. Build it (in roc-shpadoinkle: zig build shpc, then zig-out/bin/shpc), \
-                 put it on PATH, or set lsp.shpc.binary in Zed settings, its path and \"arguments\": [\"lsp\"]."
+                "{BOINK_BINARY} not found. Build it (in roc-shpadoinkle: zig build boink, then zig-out/bin/boink), \
+                 put it on PATH, or set lsp.boink.binary in Zed settings, its path and \"arguments\": [\"lsp\"]."
             )
         })?;
         Ok(zed::Command { command: path, args: vec!["lsp".into()], env: worktree.shell_env() })
@@ -48,4 +48,4 @@ impl zed::Extension for ShpExtension {
     }
 }
 
-zed::register_extension!(ShpExtension);
+zed::register_extension!(BoinkExtension);

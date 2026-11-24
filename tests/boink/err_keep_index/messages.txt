@@ -1,4 +1,4 @@
-── ● EACH ── Bad.shp:6:45
+── ● EACH ── Bad.boink:6:45
 
 6 | 	{#each xs.keep_if(|x| on or x != "") as x, i (x)}
     	                                           ^

@@ -1,4 +1,4 @@
-── ● NAME CLASH ── Bad.shp:4:1
+── ● NAME CLASH ── Bad.boink:4:1
 
 4 | filter : Str -> Str
     ^

@@ -21,7 +21,7 @@
 //!
 //! `block_header` (build option): each block starts with a 16-byte header
 //! [capacity @0][0 @4][capacity ^ magic @8][requested end @12], for the hosts that
-//! read it (the capture check of the Shpadoinkle check host, Joy's `lazySame`).
+//! read it (the capture check of the Boink check host, Joy's `lazySame`).
 //! The release block host has no header.
 
 const std = @import("std");
@@ -630,7 +630,7 @@ fn largeGrowInPlace(s: usize, m: usize, at_top: bool) bool {
 // ---------------------------------------------------------------- blocks
 
 /// Bytes of the blocks in use. A leak check reads it before and after add and remove cycles.
-/// Counted only when `track_live` is set (the Shpadoinkle check host, build.zig). Else it stays 0.
+/// Counted only when `track_live` is set (the Boink check host, build.zig). Else it stays 0.
 pub var LIVE_BYTES: usize = 0;
 /// Bytes Roc asked for since the start: allocations, and reallocations that
 /// move. A host reads it around a call to see whether the call copied the model.

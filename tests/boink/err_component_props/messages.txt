@@ -1,14 +1,14 @@
-── ○ COMPONENT PROP ── Bad.shp:6:36
+── ○ COMPONENT PROP ── Bad.boink:6:36
 
 6 | 	<Tally state={tally} label={name} colour="red" />
     	                                  ^
 
-`colour` is not a prop of `Tally` (Tally.shp): the props of `Tally` are `label`, `unit`.
+`colour` is not a prop of `Tally` (Tally.boink): the props of `Tally` are `label`, `unit`.
 
-── ● COMPONENT PROP ── Bad.shp:6:3
+── ● COMPONENT PROP ── Bad.boink:6:3
 
 6 | 	<Tally state={tally} label={name} colour="red" />
     	 ^
 
-`Tally` takes the prop `unit : Str` (Tally.shp), and this use does not give it.
+`Tally` takes the prop `unit : Str` (Tally.boink), and this use does not give it.
 

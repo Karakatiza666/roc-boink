@@ -1,4 +1,4 @@
-# Performance pass, E8 on the desktop (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.1; the web's
+# Performance pass, E8 on the desktop (docs/BOINK_SIGNALS.md 8.1; the web's
 # test is tests/e2e/keys_test.roc): examples/desktop/switch_keys.roc, a `View.remount`
 # part and a `View.switch` on a counter. 3000 new keys must not grow the live templates,
 # the engine's heap or the live Roc allocations: the remount keeps one template, the switch

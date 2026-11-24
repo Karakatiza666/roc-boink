@@ -1,4 +1,4 @@
-── ● COMPONENT ── Bad.shp:5:18
+── ● COMPONENT ── Bad.boink:5:18
 
 5 | <button onclick={ctx.after!(100, |s| s); count = count + 1}>{count}</button>
                      ^

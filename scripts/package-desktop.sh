@@ -10,19 +10,19 @@
 # xkbcommon, Vulkan or GL and fontconfig are loaded when there.
 #
 #   scripts/package-desktop.sh sdk [VERSION] [OUT_DIR]
-#       dist/desktop-VERSION/shpadoinkle-desktop-sdk-VERSION-x86_64-linux.tar.gz, laid out as
+#       dist/desktop-VERSION/boink-desktop-sdk-VERSION-x86_64-linux.tar.gz, laid out as
 #       the repository, so the examples' headers work unchanged:
 #         platforms/desktop/     the platform: its Roc modules, its flavors (made by
 #                                scripts/desktop.sh flavors: ops.roc, keep.roc for dev
 #                                mode's kept model, ops_keep.roc) and targets/x64glibc
 #                                (libhost.a, Scrt1.o, libunwind.a, the libc stubs)
-#         bin/shpc               the template compiler (zig/shpc, static, x86_64 baseline)
-#         bin/shp-build          builds an app as scripts/desktop.sh build does: shpc for a
-#                                directory with .shp templates, the `ops`, `keep` or
+#         bin/boink               the template compiler (zig/boink, static, x86_64 baseline)
+#         bin/boink-build          builds an app as scripts/desktop.sh build does: boink for a
+#                                directory with .boink templates, the `ops`, `keep` or
 #                                `ops_keep` flavor by what the app exposes
-#                                (platforms/desktop/sdk/shp-build)
+#                                (platforms/desktop/sdk/boink-build)
 #         packages/core, packages/html, packages/ui   the Roc packages (with their CSS)
-#         examples/desktop/      counter, todos (Tailwind), windows, todomvc_shp (TodoMVC
+#         examples/desktop/      counter, todos (Tailwind), windows, todomvc_tpl (TodoMVC
 #                                from a template); examples/widgets
 #         THIRD_PARTY_LICENSES.md, README.md
 #       SKIP_BUILD=1 reuses the last dist build.
@@ -30,10 +30,10 @@
 #       sdk, then the release smoke test in a fresh directory with roc alone on PATH (PATH
 #       is a directory holding roc only: no cargo, rustc, zig, cc or ld): unpack the archive, `roc build` counter, todos and windows
 #       against it, run the counter's M0 script (tests/desktop/m0) and a harness script of
-#       todos on Blitz against the expected output; bin/shp-build of todomvc_shp (shpc and the
-#       `ops` flavor) and of its plain flavor (SHP_FLAVOR=view), both run with the sets
+#       todos on Blitz against the expected output; bin/boink-build of todomvc_tpl (boink and the
+#       `ops` flavor) and of its plain flavor (BOINK_FLAVOR=view), both run with the sets
 #       script (tests/desktop/sets/todomvc.txt) under the debug check: the ops flavor calls
-#       fewer holes; bin/shp-build of todos (the `keep` flavor) and dev mode's kept model
+#       fewer holes; bin/boink-build of todos (the `keep` flavor) and dev mode's kept model
 #       (tests/desktop/dev/keep-save.txt, keep-load.txt); check what the executables need at run
 #       time (NEEDED: libc, libm, libpthread, libdl, librt only), that they carry no debug
 #       info and no build-machine path; with a display, the windows example opens its three
@@ -63,20 +63,20 @@ CRT_FILES="Scrt1.o libunwind.a libc_nonshared.a libm.so.6 libpthread.so.0 libdl.
 # The host with the dist profile; source paths remapped so no build-machine path is in it.
 dist_host() {
 	cap env CARGO="$CARGO" scripts/desktop.sh blitz >&2
-	local remap="--remap-path-prefix=$ROOT=/shpadoinkle --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup"
+	local remap="--remap-path-prefix=$ROOT=/boink --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup"
 	(cd "$PF/host" && CARGO_ENCODED_RUSTFLAGS=$(printf '%s' "$remap" | tr ' ' '\037') cap "$CARGO" build --profile dist -j6 >&2)
 	# The development host and C runtime (desktop.sh host) give the C runtime files.
 	cap env CARGO="$CARGO" scripts/desktop.sh host >&2
-	shpc_dist || exit 1
+	boink_dist || exit 1
 }
 
-# shpc for the SDK: static (no libc), the x86_64 baseline CPU, ReleaseSafe, symbols
-# stripped. Built from zig/shpc into $REL/shpc with its own cache.
-shpc_dist() {
-	rm -rf "$REL/shpc"
-	(cd zig/shpc && cap env ZIG_GLOBAL_CACHE_DIR="$ROOT/.tmp/desktop/zig-global-cache" "$ROOT/tools/zig/zig" build -Doptimize=ReleaseSafe \
-		-Dtarget=x86_64-linux -Dcpu=baseline --prefix "$REL/shpc" --cache-dir "$REL/shpc-cache" >&2) || { echo "package-desktop: shpc did not build" >&2; return 1; }
-	strip "$REL/shpc/bin/shpc"
+# boink for the SDK: static (no libc), the x86_64 baseline CPU, ReleaseSafe, symbols
+# stripped. Built from zig/boink into $REL/boink with its own cache.
+boink_dist() {
+	rm -rf "$REL/boink"
+	(cd zig/boink && cap env ZIG_GLOBAL_CACHE_DIR="$ROOT/.tmp/desktop/zig-global-cache" "$ROOT/tools/zig/zig" build -Doptimize=ReleaseSafe \
+		-Dtarget=x86_64-linux -Dcpu=baseline --prefix "$REL/boink" --cache-dir "$REL/boink-cache" >&2) || { echo "package-desktop: boink did not build" >&2; return 1; }
+	strip "$REL/boink/bin/boink"
 }
 
 # Strip the debug info of every member of an archive (Zig's and std's objects carry it).
@@ -119,7 +119,7 @@ licenses() { # out
 	{
 		echo "# Third-party licenses"
 		echo
-		echo "A Shpadoinkle desktop executable contains code from the projects below. The Rust"
+		echo "A Boink desktop executable contains code from the projects below. The Rust"
 		echo "crates (with their licenses as their authors declare them) are listed from"
 		echo "\`cargo metadata\` of the host; their full license texts are in each crate's source."
 		echo
@@ -135,7 +135,7 @@ res = m.get("resolve") or {}
 for n in res.get("nodes", []):
     ids.add(n["id"])
 for p in sorted(m["packages"], key=lambda p: (p["name"], p["version"])):
-    if p["id"] in ids and p["name"] not in ("shp-desktop-host", "shp-sched"):
+    if p["id"] in ids and p["name"] not in ("boink-desktop-host", "boink-sched"):
         print("| %s | %s | %s |" % (p["name"], p["version"], p.get("license") or "see the crate"))
 '
 		echo
@@ -162,17 +162,17 @@ for p in sorted(m["packages"], key=lambda p: (p["name"], p["version"])):
 
 sdk() {
 	local version=${1:-0.0.1} out=${2:-dist/desktop-${1:-0.0.1}}
-	local name="shpadoinkle-desktop-sdk-$version-x86_64-linux"
+	local name="boink-desktop-sdk-$version-x86_64-linux"
 	local stage="$REL/$name"
 	[ -n "${SKIP_BUILD:-}" ] || dist_host
 	[ -f "$CARGO_TARGET_DIR/dist/libhost.a" ] || { echo "package-desktop: no dist build ($CARGO_TARGET_DIR/dist/libhost.a)" >&2; exit 1; }
-	[ -x "$REL/shpc/bin/shpc" ] || shpc_dist || exit 1
+	[ -x "$REL/boink/bin/boink" ] || boink_dist || exit 1
 	rm -rf "$stage"
-	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/packages" "$stage/examples/desktop/todomvc_shp" "$stage/examples/widgets" "$stage/bin"
+	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/packages" "$stage/examples/desktop/todomvc_tpl" "$stage/examples/widgets" "$stage/bin"
 	# The flavors of the platform (gitignored; made from main.roc): ops, keep, ops_keep.
 	scripts/desktop.sh flavors > /dev/null
 	cp "$PF"/*.roc "$stage/$PF/"
-	cp "$REL/shpc/bin/shpc" "$PF/sdk/shp-build" "$stage/bin/"
+	cp "$REL/boink/bin/boink" "$PF/sdk/boink-build" "$stage/bin/"
 	cp "$CARGO_TARGET_DIR/dist/libhost.a" "$stage/$PF/targets/x64glibc/libhost.a"
 	chmod u+w "$stage/$PF/targets/x64glibc/libhost.a"
 	strip_archive "$stage/$PF/targets/x64glibc/libhost.a"
@@ -184,11 +184,11 @@ sdk() {
 	done
 	# TestHost and test-only modules stay: the packages' own expects use them.
 	cp examples/desktop/counter.roc examples/desktop/todos.roc examples/desktop/todos.css examples/desktop/tw.css examples/desktop/windows.roc "$stage/examples/desktop/"
-	cp examples/desktop/todomvc_shp/app.roc examples/desktop/todomvc_shp/TodoMvc.shp "$stage/examples/desktop/todomvc_shp/"
+	cp examples/desktop/todomvc_tpl/app.roc examples/desktop/todomvc_tpl/TodoMvc.boink "$stage/examples/desktop/todomvc_tpl/"
 	cp examples/widgets/Widgets.roc examples/widgets/desktop.roc "$stage/examples/widgets/"
 	licenses "$stage/THIRD_PARTY_LICENSES.md"
 	cat > "$stage/README.md" <<EOF
-# Shpadoinkle desktop $version (x86_64 Linux, glibc 2.31 or newer)
+# Boink desktop $version (x86_64 Linux, glibc 2.31 or newer)
 
 Roc apps with \`packages/html\` views, rendered by Blitz (Stylo, Taffy, Parley, Vello on
 wgpu), several windows, accessibility over AT-SPI, and IO on threads (HTTP(S),
@@ -199,18 +199,18 @@ WebSockets, files, processes). You need \`roc\` only
     roc build counter.roc && ./counter
     roc build windows.roc && ./windows prefs bare      # three windows
     cd ../widgets && roc build desktop.roc && ./desktop
-    cd ../desktop/todomvc_shp && ../../../bin/shp-build app.roc && ./app   # a template app
+    cd ../desktop/todomvc_tpl && ../../../bin/boink-build app.roc && ./app   # a template app
 
-Template apps (\`.shp\` files next to the app, docs: the Shpadoinkle repository's
-docs/SHPC_DESIGN.md) are built with \`bin/shp-build APP.roc [roc build options]\`: it runs
-\`bin/shpc\` (the template compiler, prebuilt) and, for an app that exposes \`ops\`, the
+Template apps (\`.boink\` files next to the app, docs: the Boink repository's
+docs/TEMPLATES_DESIGN.md) are built with \`bin/boink-build APP.roc [roc build options]\`: it runs
+\`bin/boink\` (the template compiler, prebuilt) and, for an app that exposes \`ops\`, the
 \`ops\` flavor of the platform (\`platforms/desktop/ops.roc\`: the op list with the
 templates' read and write sets, so an update calls only the holes that read what it
 wrote). An app that exposes \`keep\` (\`examples/desktop/todos.roc\`) gets the \`keep\`
 flavor (\`keep.roc\`; \`ops_keep.roc\` with \`ops\` too): in dev mode its model is saved
 with \`keep.save\` when the app is ended for a rebuild and loaded with \`keep.load\` after
 \`init!\` in the next build; the plain platform ignores \`keep\`.
-\`SHP_FLAVOR=view bin/shp-build ...\` builds the plain flavor. An app without
+\`BOINK_FLAVOR=view bin/boink-build ...\` builds the plain flavor. An app without
 templates, \`ops\` or \`keep\` is built by \`roc build\` as usual.
 
 An app's header (paths relative to the app):
@@ -224,8 +224,8 @@ An app's header (paths relative to the app):
 Executables need libc, libm, libpthread, libdl and librt at run time; Wayland or X11,
 Vulkan or OpenGL, fontconfig and AT-SPI are used when present. \`roc build\` keeps
 symbols: \`strip\` an executable before shipping it. The host's options:
-\`--shp-size WxH\`, \`--shp-check\` (render law and convention checks), \`--shp-run\` (no
-window: command-line tools), \`--shp-ui FILE\` (the headless test harness). Licenses of
+\`--boink-size WxH\`, \`--boink-check\` (render law and convention checks), \`--boink-run\` (no
+window: command-line tools), \`--boink-ui FILE\` (the headless test harness). Licenses of
 the code inside an executable: THIRD_PARTY_LICENSES.md.
 EOF
 	mkdir -p "$out"
@@ -244,7 +244,7 @@ smoke() {
 	mkdir -p "$dir/bin"
 	[ -n "${KEEP:-}" ] || trap 'rm -rf "$dir"' RETURN
 	tar -C "$dir" -xzf "$archive"
-	local top="$dir/shpadoinkle-desktop-sdk-$version-x86_64-linux"
+	local top="$dir/boink-desktop-sdk-$version-x86_64-linux"
 	local fails=0
 	bad() { echo "[release-smoke] FAIL: $*"; fails=$((fails + 1)); }
 	# roc alone: PATH has roc and nothing else (no cargo, rustc, zig, cc or ld).
@@ -263,7 +263,7 @@ smoke() {
 	exe=$top/examples/desktop/counter
 	if [ -x "$exe" ]; then
 		local got=$dir/counter.out
-		if (cd / && timeout 60 "$exe" --shp-check --shp-script "$ROOT/tests/desktop/m0/counter.txt" > "$got" 2> "$got.err") && diff -u tests/desktop/m0/counter.expected "$got" > /dev/null; then
+		if (cd / && timeout 60 "$exe" --boink-check --boink-script "$ROOT/tests/desktop/m0/counter.txt" > "$got" 2> "$got.err") && diff -u tests/desktop/m0/counter.expected "$got" > /dev/null; then
 			echo "[release-smoke] counter: the M0 script's output equals tests/desktop/m0/counter.expected"
 		else
 			bad "counter: the M0 script"
@@ -290,7 +290,7 @@ smoke() {
 	if [ -x "$exe" ]; then
 		local got=$dir/todos.out
 		# (From the checkout: the script writes its screenshots to .tmp/screens.)
-		if (cd "$ROOT" && timeout 120 "$exe" --shp-check --shp-ui "$ROOT/tests/desktop/m2/todos.txt" > "$got" 2> "$got.err") && diff -u tests/desktop/m2/todos.expected "$got" > /dev/null; then
+		if (cd "$ROOT" && timeout 120 "$exe" --boink-check --boink-ui "$ROOT/tests/desktop/m2/todos.txt" > "$got" 2> "$got.err") && diff -u tests/desktop/m2/todos.expected "$got" > /dev/null; then
 			echo "[release-smoke] todos: the harness script tests/desktop/m2/todos.txt on Blitz passes"
 		else
 			bad "todos: tests/desktop/m2/todos.txt"
@@ -298,61 +298,61 @@ smoke() {
 			tail -5 "$got.err"
 		fi
 	fi
-	# Dev mode level 3 with the SDK: bin/shp-build gives todos (it exposes `keep`) the keep
+	# Dev mode level 3 with the SDK: bin/boink-build gives todos (it exposes `keep`) the keep
 	# flavor; its model goes through roc_keep_save to a model file and back through
 	# roc_keep_load in the next run (the harness scripts of scripts/desktop.sh dev).
 	exe=$top/examples/desktop/todos-keep
-	if (cd "$top/examples/desktop" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" "$top/bin/shp-build" todos.roc --output="$exe" > "$dir/todos-keep.build" 2>&1) && [ -x "$exe" ]; then
+	if (cd "$top/examples/desktop" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" "$top/bin/boink-build" todos.roc --output="$exe" > "$dir/todos-keep.build" 2>&1) && [ -x "$exe" ]; then
 		local st=$dir/keep/dev-state code=0
-		(cd "$ROOT" && SHP_DEV_STATE="$st" timeout 60 "$exe" --shp-check --shp-ui "$ROOT/tests/desktop/dev/keep-save.txt" > "$dir/keep-save.out" 2> "$dir/keep-save.err") || code=$?
-		[ $code -eq 0 ] && (cd "$ROOT" && SHP_DEV_STATE="$st" timeout 60 "$exe" --shp-check --shp-ui "$ROOT/tests/desktop/dev/keep-load.txt" > "$dir/keep-load.out" 2> "$dir/keep-load.err") || code=$?
+		(cd "$ROOT" && BOINK_DEV_STATE="$st" timeout 60 "$exe" --boink-check --boink-ui "$ROOT/tests/desktop/dev/keep-save.txt" > "$dir/keep-save.out" 2> "$dir/keep-save.err") || code=$?
+		[ $code -eq 0 ] && (cd "$ROOT" && BOINK_DEV_STATE="$st" timeout 60 "$exe" --boink-check --boink-ui "$ROOT/tests/desktop/dev/keep-load.txt" > "$dir/keep-load.out" 2> "$dir/keep-load.err") || code=$?
 		if [ $code -eq 0 ] && grep -q 'dev: model kept' "$dir/keep-load.err"; then
-			echo "[release-smoke] bin/shp-build todos.roc (keep flavor): the model kept over a restart ($(grep -o 'model kept ([0-9]* bytes)' "$dir/keep-load.err"))"
+			echo "[release-smoke] bin/boink-build todos.roc (keep flavor): the model kept over a restart ($(grep -o 'model kept ([0-9]* bytes)' "$dir/keep-load.err"))"
 		else
 			bad "todos on the keep flavor: the kept model (exit $code)"
 			grep -h -A3 FAIL "$dir/keep-save.out" "$dir/keep-load.out" 2> /dev/null | head -12
 			grep -h 'dev:' "$dir/keep-save.err" "$dir/keep-load.err" 2> /dev/null | head
 		fi
 	else
-		bad "bin/shp-build todos.roc (keep flavor)"
+		bad "bin/boink-build todos.roc (keep flavor)"
 		tail -15 "$dir/todos-keep.build"
 	fi
-	# A template app with the ops flavor (bin/shp-build: bin/shpc and platforms/desktop/ops.roc),
+	# A template app with the ops flavor (bin/boink-build: bin/boink and platforms/desktop/ops.roc),
 	# then its plain flavor; both run the sets script under the debug check. The ops flavor
 	# skips the holes its read sets rule out, so it calls fewer.
-	local tdir=$top/examples/desktop/todomvc_shp f calls_ops= calls_view=
+	local tdir=$top/examples/desktop/todomvc_tpl f calls_ops= calls_view=
 	for f in ops view; do
 		exe=$tdir/app-$f
-		if (cd "$tdir" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" SHP_FLAVOR=$f "$top/bin/shp-build" app.roc --output="$exe" > "$dir/todomvc_shp-$f.build" 2>&1) && [ -x "$exe" ]; then
-			echo "[release-smoke] bin/shp-build examples/desktop/todomvc_shp/app.roc ($f flavor): $(du -h "$exe" | cut -f1)"
+		if (cd "$tdir" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" BOINK_FLAVOR=$f "$top/bin/boink-build" app.roc --output="$exe" > "$dir/todomvc_tpl-$f.build" 2>&1) && [ -x "$exe" ]; then
+			echo "[release-smoke] bin/boink-build examples/desktop/todomvc_tpl/app.roc ($f flavor): $(du -h "$exe" | cut -f1)"
 		else
-			bad "bin/shp-build todomvc_shp ($f flavor)"
-			tail -15 "$dir/todomvc_shp-$f.build"
+			bad "bin/boink-build todomvc_tpl ($f flavor)"
+			tail -15 "$dir/todomvc_tpl-$f.build"
 			continue
 		fi
-		local got=$dir/todomvc_shp-$f.out code=0
-		(cd "$ROOT" && cap env SHP_ALLOC_TAG=$f SHP_UI_TRACE="$dir/todomvc_shp-$f.trace" timeout 120 "$exe" --shp-check --shp-ui "$ROOT/tests/desktop/sets/todomvc.txt" > "$got" 2> "$got.err") || code=$?
+		local got=$dir/todomvc_tpl-$f.out code=0
+		(cd "$ROOT" && cap env BOINK_ALLOC_TAG=$f BOINK_UI_TRACE="$dir/todomvc_tpl-$f.trace" timeout 120 "$exe" --boink-check --boink-ui "$ROOT/tests/desktop/sets/todomvc.txt" > "$got" 2> "$got.err") || code=$?
 		if [ $code -ne 0 ]; then
-			bad "todomvc_shp ($f flavor): tests/desktop/sets/todomvc.txt (exit $code)"
+			bad "todomvc_tpl ($f flavor): tests/desktop/sets/todomvc.txt (exit $code)"
 			grep -A3 FAIL "$got" | head -12
 			continue
 		fi
 		local c
-		c=$(awk '/^calls /{s+=$2} END{print s+0}' "$dir/todomvc_shp-$f.trace")
+		c=$(awk '/^calls /{s+=$2} END{print s+0}' "$dir/todomvc_tpl-$f.trace")
 		if [ $f = ops ]; then calls_ops=$c; else calls_view=$c; fi
 	done
 	if [ -n "$calls_ops" ] && [ -n "$calls_view" ]; then
 		if [ "$calls_ops" -lt "$calls_view" ]; then
-			echo "[release-smoke] todomvc_shp: the sets script passes on both flavors (and their allocation limits); hole calls $calls_ops with the ops flavor, $calls_view without"
+			echo "[release-smoke] todomvc_tpl: the sets script passes on both flavors (and their allocation limits); hole calls $calls_ops with the ops flavor, $calls_view without"
 		else
-			bad "todomvc_shp: the ops flavor calls $calls_ops holes, the plain one $calls_view (the ops flavor was not used)"
+			bad "todomvc_tpl: the ops flavor calls $calls_ops holes, the plain one $calls_view (the ops flavor was not used)"
 		fi
 	fi
-	if grep -aq "$ROOT" "$top/bin/shpc"; then bad "bin/shpc contains the build machine's path $ROOT"; fi
+	if grep -aq "$ROOT" "$top/bin/boink"; then bad "bin/boink contains the build machine's path $ROOT"; fi
 	exe=$top/examples/desktop/windows
 	if [ -x "$exe" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
 		local log=$dir/windows.log
-		if (cd / && timeout 60 "$exe" prefs bare --shp-check --shp-exit-after 1000 > "$log" 2>&1) && grep -q 'window 2: "Bare"' "$log"; then
+		if (cd / && timeout 60 "$exe" prefs bare --boink-check --boink-exit-after 1000 > "$log" 2>&1) && grep -q 'window 2: "Bare"' "$log"; then
 			echo "[release-smoke] windows: three OS windows opened, idle, closed ($(grep -o 'first frame at [0-9]* ms' "$log"))"
 		else
 			bad "windows in a window"

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The release-ops flavor against the release flavor without the read and write sets
-# (`release-nosets`, the test-only host of docs/SHPADOINKLE_WRITES.md W6) for the template apps
-# (docs/SHPC_DESIGN.md 5.10): builds examples/{todomvc,jsbench,stress}_shp both ways
-# into build/shpc-rel-<opt>/ and build/shpc-ops-<opt>/, serves each on its own port
-# and runs scripts/shpc-ops-diff.mjs. Usage: shpc-ops-diff.sh <roc> <opt> <port>
+# (`release-nosets`, the test-only host of docs/BOINK_WRITES.md W6) for the template apps
+# (docs/TEMPLATES_DESIGN.md 5.10): builds examples/{todomvc,jsbench,stress}_boink both ways
+# into build/boink-rel-<opt>/ and build/boink-ops-<opt>/, serves each on its own port
+# and runs scripts/boink-ops-diff.mjs. Usage: boink-ops-diff.sh <roc> <opt> <port>
 # (uses <port> and <port>+1). Run from the repo root after zig build (platform flavors).
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -15,16 +15,16 @@ mkdir -p "$TMPDIR"
 pw="$root/tools/playwright/node_modules"
 [ -d "$pw/playwright" ] || { echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
 for app in todomvc jsbench stress; do
-  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_shp/app.roc" "build/shpc-rel-$opt/$app.wasm" release-nosets || exit 1
-  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_shp/app.roc" "build/shpc-ops-$opt/$app.wasm" release-ops || exit 1
+  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_boink/app.roc" "build/boink-rel-$opt/$app.wasm" release-nosets || exit 1
+  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_boink/app.roc" "build/boink-ops-$opt/$app.wasm" release-ops || exit 1
 done
-export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" SHP_PLAYWRIGHT="$pw/playwright/index.mjs"
-node platforms/shpadoinkle/www/serve.mjs "$port" "shpc-rel-$opt" >/dev/null 2>&1 &
+export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" BOINK_PLAYWRIGHT="$pw/playwright/index.mjs"
+node platforms/web/www/serve.mjs "$port" "boink-rel-$opt" >/dev/null 2>&1 &
 s1=$!
-node platforms/shpadoinkle/www/serve.mjs "$((port + 1))" "shpc-ops-$opt" >/dev/null 2>&1 &
+node platforms/web/www/serve.mjs "$((port + 1))" "boink-ops-$opt" >/dev/null 2>&1 &
 s2=$!
 trap 'kill $s1 $s2 2>/dev/null || true' EXIT
 for p in "$port" "$((port + 1))"; do
   for _ in $(seq 100); do curl -sf -o /dev/null "http://127.0.0.1:$p/todomvc/" && break; sleep 0.1; done
 done
-timeout 300 node scripts/shpc-ops-diff.mjs "http://127.0.0.1:$port" "http://127.0.0.1:$((port + 1))"
+timeout 300 node scripts/boink-ops-diff.mjs "http://127.0.0.1:$port" "http://127.0.0.1:$((port + 1))"

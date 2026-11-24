@@ -1,6 +1,6 @@
 //! The window host's desktop services for `tasks.zig` (DESIGN.md "Batch 3C"): the
 //! system clipboard and the file choosers, both SDL3's. The headless host has none
-//! (`tasks.os_hooks` stays empty: a clipboard of its own, `SHP_CHOOSER`).
+//! (`tasks.os_hooks` stays empty: a clipboard of its own, `BOINK_CHOOSER`).
 //!
 //! - **Clipboard**: `SDL_GetClipboardText`/`SDL_SetClipboardText` on the UI thread
 //!   (kinds 40 and 41 never wait).

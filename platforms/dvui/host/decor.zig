@@ -17,15 +17,15 @@
 //!   right click on the bar opens the compositor's window menu. Close sends the same
 //!   `SDL_EVENT_WINDOW_CLOSE_REQUESTED` as the compositor's close, so `on_close` decides
 //!   as it does for any close.
-//! - **libdecor** only when asked for: `SHP_DECOR=libdecor`, `LIBDECOR_PLUGIN_DIR` set,
-//!   or a plugin directory in `SHP_LIBDECOR_DIR` or `libdecor/` next to the binary. The
+//! - **libdecor** only when asked for: `BOINK_DECOR=libdecor`, `LIBDECOR_PLUGIN_DIR` set,
+//!   or a plugin directory in `BOINK_LIBDECOR_DIR` or `libdecor/` next to the binary. The
 //!   GTK plugin's abort seen on this machine (`GLib-GIO-ERROR ... 'antialiasing'`) is
 //!   not ours: the VS Code snap's terminal exports its own `GSETTINGS_SCHEMA_DIR` and
 //!   `XDG_DATA_DIRS`, older GSettings schemas than the system's GTK reads. Any GTK 3 app
 //!   started from there aborts the same way; so in this mode the host first restores
 //!   the variables the snap saved as `*_VSCODE_SNAP_ORIG`.
 //!
-//! `SHP_DECOR=auto|server|app|libdecor|none` overrides the choice (`app` also works
+//! `BOINK_DECOR=auto|server|app|libdecor|none` overrides the choice (`app` also works
 //! under X11 and over a compositor that offers xdg-decoration: the window is made
 //! borderless; `none`: no decorations at all).
 const std = @import("std");
@@ -45,7 +45,7 @@ pub const Mode = enum {
     app,
     /// libdecor and its plugin (asked for).
     libdecor,
-    /// None (`SHP_DECOR=none`).
+    /// None (`BOINK_DECOR=none`).
     none,
 };
 
@@ -84,11 +84,11 @@ fn isDir(path: [*:0]const u8) bool {
     return true;
 }
 
-/// A libdecor plugin directory: `SHP_LIBDECOR_DIR`, else `libdecor/` next to the binary
+/// A libdecor plugin directory: `BOINK_LIBDECOR_DIR`, else `libdecor/` next to the binary
 /// when it holds `libdecor-cairo.so`.
 fn pluginDir(buf: *[4096]u8) ?[*:0]const u8 {
     const linux = std.os.linux;
-    if (env("SHP_LIBDECOR_DIR")) |d| {
+    if (env("BOINK_LIBDECOR_DIR")) |d| {
         const z = std.mem.printSentinel(buf, "{s}", .{d}, 0) catch return null;
         return if (isDir(z)) z else null;
     }
@@ -194,8 +194,8 @@ pub fn probeXdgDecoration() ?bool {
 /// Pick the video driver and the decorations before SDL starts. Returns what was chosen,
 /// for the log line.
 pub fn chooseVideo() []const u8 {
-    const want_decor = env("SHP_DECOR") orelse "auto";
-    const want = env("SHP_VIDEO") orelse "auto";
+    const want_decor = env("BOINK_DECOR") orelse "auto";
+    const want = env("BOINK_VIDEO") orelse "auto";
     const wayland_display = env("WAYLAND_DISPLAY") != null;
     const x11_display = env("DISPLAY") != null;
     const app_forced = eql(want_decor, "app");
@@ -221,7 +221,7 @@ pub fn chooseVideo() []const u8 {
     if (app_forced) {
         mode = .app;
         noLibdecor();
-        return "wayland (decorations: app, as SHP_DECOR asks)";
+        return "wayland (decorations: app, as BOINK_DECOR asks)";
     }
     var buf: [4096]u8 = undefined;
     const user_dir = env("LIBDECOR_PLUGIN_DIR") != null;
@@ -235,7 +235,7 @@ pub fn chooseVideo() []const u8 {
     if (eql(want_decor, "server")) {
         mode = .server;
         noLibdecor();
-        return "wayland (decorations: server, as SHP_DECOR asks)";
+        return "wayland (decorations: server, as BOINK_DECOR asks)";
     }
     const ssd = probeXdgDecoration();
     if (ssd == null and x11_display and !eql(want, "wayland")) {
@@ -297,7 +297,7 @@ const Slot = struct {
     id: u32 = 0,
     bar_h: f32 = 0,
     buttons_x: f32 = 0,
-    /// The last `[win] decor` line's numbers (`SHP_LOG_WINDOW`).
+    /// The last `[win] decor` line's numbers (`BOINK_LOG_WINDOW`).
     logged: [7]f32 = @splat(-1),
 };
 /// DVUI allows 32 child OS windows (`loop.zig`), plus the main one.
@@ -534,7 +534,7 @@ pub fn act(win: anytype, b: Button, maxed: bool) void {
 
 // ------------------------------------------------------------ the window event log
 
-/// `SHP_LOG_WINDOW=1`: SDL's window and pointer events as `[win] ...` lines on standard
+/// `BOINK_LOG_WINDOW=1`: SDL's window and pointer events as `[win] ...` lines on standard
 /// error, as SDL queues them (an event watch), for the real-input test
 /// (`tests/dvui/window/realinput.py`) and the guided check (`tests/dvui/manual/decor.sh`).
 /// Coordinates are window (logical) pixels. Lines:
@@ -549,14 +549,14 @@ pub var log_on: bool = false;
 
 pub fn installLog() void {
     if (!sdl) return;
-    const v = std.c.getenv("SHP_LOG_WINDOW") orelse return;
+    const v = std.c.getenv("BOINK_LOG_WINDOW") orelse return;
     if (v[0] == 0 or v[0] == '0') return;
     log_on = true;
     std.debug.print("[win] mode {s}\n", .{@tagName(mode)});
     _ = c.SDL_AddEventWatch(&logWatch, null);
 }
 
-/// The first frame of a window: its size (`SHP_LOG_WINDOW`).
+/// The first frame of a window: its size (`BOINK_LOG_WINDOW`).
 var sized: [40]u32 = @splat(0);
 pub fn logSize(win: anytype) void {
     if (!sdl or !log_on) return;

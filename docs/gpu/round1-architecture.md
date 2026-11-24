@@ -1,4 +1,4 @@
-# GPU desktop Shpadoinkle, round 1: architecture (non-concurrency side)
+# GPU desktop Boink, round 1: architecture (non-concurrency side)
 
 Status: design, 2026-11-19. Base: branch `cfw-allocator` at `a6ee0b8` (working tree with `hostlib/alloc.zig` changes). Scope: core generalization, the desktop frontend package, the host retained tree, the platform layer, build, plan. Concurrency (how effects wait and run together) is designed elsewhere; this document only names the seam it needs (4.3).
 
@@ -41,7 +41,7 @@ All Roc in this document was checked with the real compiler (nightly `2026-11-18
 | Test backend | `packages/core/TestHost.roc` | No | Its live tree and printer follow `View`. Selectors are `tag.class#id` over the attributes named `class` and `id`, which `Ui.class` and `Ui.id` set. All 7 probe expects (counter, todos, form) pass on it unchanged |
 | Effects | `packages/core/Ctx.roc:25` (`Effect`), `:16` (`say!` kinds) | Yes | `Http`, `HttpFile` (a browser file id), `Timer`, `Digest`, `DigestFile`, `Url`; `say!` kinds navigate, push URL, modal. A new platform effect needs a core change today (layers doc 3.2) |
 | Tasks | `packages/core/Await.roc` | Mostly no | One primitive `wait!(kind, number, a, b, c)`. The kinds are browser waits; the shape is generic. The JSPI stack copy is in the wasm host, not in core |
-| Lowering | `platforms/shpadoinkle/Template.roc` | No | A loop over the IR that boxes holes and handlers. It names nothing of the DOM. It lives in the platform only because the platform made the boxes |
+| Lowering | `platforms/web/Template.roc` | No | A loop over the IR that boxes holes and handlers. It names nothing of the DOM. It lives in the platform only because the platform made the boxes |
 
 Conclusion: a desktop backend reuses `View`, `Lift`, `Lens`, holes, scopes, keyed lists, the update rule (4.6 of the signals doc, which the host implements and `TestHost` models) and `TestHost` as they are. What a desktop backend cannot reuse today without copying is the lowering (in the platform) and the browser-only effect list.
 
@@ -59,13 +59,13 @@ Conclusion: a desktop backend reuses `View`, `Lift`, `Lens`, holes, scopes, keye
 
 | Id | Change | Files | Effect on the HTML frontend and block platform | Verified |
 |---|---|---|---|---|
-| C1 | Move `Template.roc` (lowering, `Template.Op`, `Template.Call`, op codes) into core | Add `packages/core/Template.roc` (the platform file with `import core.X` changed to `import X`); `packages/core/main.roc` exposes `Template`; `platforms/shpadoinkle/main.roc` changes `import Template` to `import core.Template`; delete `platforms/shpadoinkle/Template.roc` (its 6 expects move with it); regenerate the glue and check the hashed record names in `host.zig:38` (`CallArg`, ...) | None for apps. Byte sizes equal (TodoMVC 235,125, counter 101,725). The op code table then has one Roc owner, which the layers doc step 2 wanted | Yes (`core-next`, `pf-next`) |
-| C2 | One generic effect: `Effect.Call(U32 kind, Str, Str, List(U8))` and `Ctx.call! : Ctx(s), U32, Str, Str, List(U8), (Ctx.Payload -> (s -> s)) => {}`. Kinds are numbered by each platform; a platform or frontend package wraps them in typed methods | `packages/core/Ctx.roc`; `platforms/shpadoinkle/main.roc` `ctx_for` gets one arm (`Call(_, _, _, _) => {}`, the web host has none) | `fetch` +110 B, apps without `send!` 0 B | Yes |
+| C1 | Move `Template.roc` (lowering, `Template.Op`, `Template.Call`, op codes) into core | Add `packages/core/Template.roc` (the platform file with `import core.X` changed to `import X`); `packages/core/main.roc` exposes `Template`; `platforms/web/main.roc` changes `import Template` to `import core.Template`; delete `platforms/web/Template.roc` (its 6 expects move with it); regenerate the glue and check the hashed record names in `host.zig:38` (`CallArg`, ...) | None for apps. Byte sizes equal (TodoMVC 235,125, counter 101,725). The op code table then has one Roc owner, which the layers doc step 2 wanted | Yes (`core-next`, `pf-next`) |
+| C2 | One generic effect: `Effect.Call(U32 kind, Str, Str, List(U8))` and `Ctx.call! : Ctx(s), U32, Str, Str, List(U8), (Ctx.Payload -> (s -> s)) => {}`. Kinds are numbered by each platform; a platform or frontend package wraps them in typed methods | `packages/core/Ctx.roc`; `platforms/web/main.roc` `ctx_for` gets one arm (`Call(_, _, _, _) => {}`, the web host has none) | `fetch` +110 B, apps without `send!` 0 B | Yes |
 | C3 | `View.node : Str, List(Attr(s)), List(View(s)) -> View(s)`: an element with no HTML rule. Doc on `View.el`: the `tbody` rule is HTML | `packages/core/View.roc` | None (additive) | Shape only (`Ui` builds `El` directly today) |
 | C4 | Docs: hole kinds as "11 property, 12 live state, 13 flag, 14 style"; `Sub` kinds and event names are a frontend and platform contract; `View.render` is the canonical tree print, HTML for `Html` views | `Attr.roc`, `View.roc`, `Out.roc` comments; signals doc 4.2 | None | n/a |
 | C5 (later) | `core.Event`: the generic handler constructors that are in `Html` today and that `Ui` repeats: `on`, `on_with`, `on_at`, `on_shape`, `remove_if`, `on_list`, `select`, `on_await`. `Html` and `Ui` delegate to it | New `packages/core/Event.roc`; `packages/html/Html.roc` bodies call it | None for apps (same names in `Html`); measure sizes | No |
 
-Not changed: `View` variants, `Attr` variants, `Out` function types, `Lift`, `Lens`, `TestHost`, `Await`, `packages/html/`. The block platform keeps working with C1 and C2 as shown by `pf-next` (type check of the platform and of TodoMVC with `--replace-dep`, and the size table above). Before merge: `zig build test`, `zig build e2e-shp`, and the full size table (22 apps).
+Not changed: `View` variants, `Attr` variants, `Out` function types, `Lift`, `Lens`, `TestHost`, `Await`, `packages/html/`. The block platform keeps working with C1 and C2 as shown by `pf-next` (type check of the platform and of TodoMVC with `--replace-dep`, and the size table above). Before merge: `zig build test`, `zig build e2e-web`, and the full size table (22 apps).
 
 C2 is the seam the concurrency designers may replace (4.3). If their design gives each effect its own typed primitive, C2 is dropped; the rest stands.
 
@@ -356,17 +356,17 @@ The effect uses today's `Ctx.post!`; on desktop the platform implements `Host.ht
 
 ### 3.1 What is reused from the block host
 
-The block host is two things in one file: an **engine** (template table, blocks with handles and generations, cells, refresh by scope and write kind, keyed reconcile with LIS, `switch` cache, reply table, debug checks) and a **DOM sink** (the op buffer that `runtime.js` applies). The sink is small: `host.zig` has 11 `ops.op(...)` call sites (TEMPLATE, CLONE, TEXT, ATTR, PROP, BOOL, ON, MOVE, REMOVE, SUB, UNSUB; `platforms/shpadoinkle/host/ops.zig`). The other wasm-isms are the hostlib memory model (`hostlib/mem.zig` reads `RocStr` at wasm32 offsets, `hostlib/alloc.zig` grows wasm pages), the JSPI task stack copy (`host.zig:983` to `:1110`), the exports, and the debug capture check that walks the wasm heap.
+The block host is two things in one file: an **engine** (template table, blocks with handles and generations, cells, refresh by scope and write kind, keyed reconcile with LIS, `switch` cache, reply table, debug checks) and a **DOM sink** (the op buffer that `runtime.js` applies). The sink is small: `host.zig` has 11 `ops.op(...)` call sites (TEMPLATE, CLONE, TEXT, ATTR, PROP, BOOL, ON, MOVE, REMOVE, SUB, UNSUB; `platforms/web/host/ops.zig`). The other wasm-isms are the hostlib memory model (`hostlib/mem.zig` reads `RocStr` at wasm32 offsets, `hostlib/alloc.zig` grows wasm pages), the JSPI task stack copy (`host.zig:983` to `:1110`), the exports, and the debug capture check that walks the wasm heap.
 
 Proposal: split the engine from the sink.
 
 ```
-hostlib/engine/            (new, from platforms/shpadoinkle/host/host.zig)
+hostlib/engine/            (new, from platforms/web/host/host.zig)
   engine.zig    Engine(comptime Sink, comptime Roc): templates, blocks, cells, refresh,
                 reconcile (keyed.zig), switch cache, replies, dispatch/fire/reply entry points
   compile.zig   Compiler(Op, S, F, strOf, Emit): one walk of the ops; Emit = Html or Tree
   keyed.zig     unchanged
-platforms/shpadoinkle/host/host.zig   Engine(OpsSink, WasmRoc) + exports + JSPI tasks
+platforms/web/host/host.zig   Engine(OpsSink, WasmRoc) + exports + JSPI tasks
 platforms/gpu/host/                   Engine(TreeSink, NativeRoc) + window loop + library adapter
 ```
 
@@ -616,12 +616,12 @@ Options: `-Dgpu-headless` (no library, for CI and phase 3), `-Dgpu-check` (law a
 
 ## 5. Implementation plan
 
-Each phase ends with its test passing, plus `zig build test` and `zig build e2e-shp` for any phase that touches shared code, and the size table for any change to core.
+Each phase ends with its test passing, plus `zig build test` and `zig build e2e-web` for any phase that touches shared code, and the size table for any change to core.
 
 | Phase | Work | Test |
 |---|---|---|
 | 0 | Build seam. `platforms/gpu/` skeleton: `main.roc` (4.1) with the `Archive` target, `Host.roc` with stub hosted functions, generated 64-bit glue; `platforms/gpu/host/main.zig` defines the runtime hooks, calls `roc_init` and `roc_view`, and prints the ops; `build.zig` steps `gpu-apps` | `zig build gpu-smoke`: the counter's op list (codes, tags, names) equals the list from `Template` expects (`(1, ..., "window", ...)`); the hole call of `text_of` gives "0" |
-| 1 | Core C1 (`Template` into core), C2 (`Effect.Call`), C3, C4 | `roc test` of core and the platform; `zig build test`; `zig build e2e-shp`; sizes of 22 apps within 0.5 KB (probe: equal for TodoMVC and counter, +110 B for fetch) |
+| 1 | Core C1 (`Template` into core), C2 (`Effect.Call`), C3, C4 | `roc test` of core and the platform; `zig build test`; `zig build e2e-web`; sizes of 22 apps within 0.5 KB (probe: equal for TodoMVC and counter, +110 B for fetch) |
 | 2 | `packages/ui` (from the probe), `examples/gpu/` counter, todos, form, and `tests/unit/` expects with `TestHost` | `roc test`: the 7 probe expects and more (hole counts per event, as `TodoMvc.roc`) |
 | 3 | Headless native host: fork or extract the engine (3.1), `TreeSink` with node prototypes (3.2), the canonical dump, the law check, a script driver (`click #inc`, `input #new milk`, `submit #new`), step limit and timeout | `zig build gpu-test`: each example runs its script; the law holds after each step; hole counts equal the `TestHost` counts of phase 2 |
 | 4 | Layout engine (or the library's), prop table and parsers, dirty flags, layout boundaries; rect dump in the headless host | Golden rect dumps for fixed window sizes; a hole write in a fixed-size row relayouts only that row (counted) |

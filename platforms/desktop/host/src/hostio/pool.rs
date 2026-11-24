@@ -46,7 +46,7 @@ impl Pool {
         if st.todo.len() > st.idle && st.threads.len() < MAX_THREADS {
             let inner = self.0.clone();
             let n = st.threads.len();
-            match std::thread::Builder::new().name(format!("shp-io-{n}")).stack_size(1 << 20).spawn(move || worker(inner)) {
+            match std::thread::Builder::new().name(format!("boink-io-{n}")).stack_size(1 << 20).spawn(move || worker(inner)) {
                 Ok(t) => st.threads.push(t),
                 Err(e) => crate::roc::fatal(&format!("hostio: cannot start a pool thread: {e}")),
             }

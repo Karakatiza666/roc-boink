@@ -23,18 +23,18 @@
 //! wait for the user here, a headless run ends). Then R17: every task is canceled, the
 //! loop runs up to 2 s, standard output and error are flushed, and the process exits
 //! with the code (0 without `exit!`). Tool-mode apps (`lines.roc`, `stdio.roc`) are real
-//! CLI programs this way. `SHP_CHECK=1` adds the render law after every turn and an exit
+//! CLI programs this way. `BOINK_CHECK=1` adds the render law after every turn and an exit
 //! check on standard error (`[host] exit check: ...`): 0 live Roc allocations (the
 //! leak of abandoned tasks allowed), 0 tasks, 0 fiber stacks, one thread, the file
-//! descriptors of the start; a failed check makes the exit code 70. `SHP_TRACE=1`
+//! descriptors of the start; a failed check makes the exit code 70. `BOINK_TRACE=1`
 //! prints the task trace on standard error.
 //!
-//! **The `--shp-*` flags** (docs/dvui/TESTING.md, improve-C T1): one namespace for the
+//! **The `--boink-*` flags** (docs/dvui/TESTING.md, improve-C T1): one namespace for the
 //! platform's own flags, so an app's own arguments never collide with them; everything
-//! after `--` goes to `init!` untouched. `--shp-help` lists them. `--shp-test FILE...` is
-//! the test runner (`runner.zig`); `--shp-run` is `--run`; `--shp-check`, `--shp-trace`
-//! are SHP_CHECK=1 and SHP_TRACE=1. The old spellings (`--smoke`, `--script FILE`,
-//! `--run`, `--input FILE`, the SHP_* environment variables) keep working.
+//! after `--` goes to `init!` untouched. `--boink-help` lists them. `--boink-test FILE...` is
+//! the test runner (`runner.zig`); `--boink-run` is `--run`; `--boink-check`, `--boink-trace`
+//! are BOINK_CHECK=1 and BOINK_TRACE=1. The old spellings (`--smoke`, `--script FILE`,
+//! `--run`, `--input FILE`, the BOINK_* environment variables) keep working.
 //!
 //! `zig build dvui-test-engine` compiles this file once into an object (`addObject`)
 //! and links each app with `zig cc host.o app.a` (about 0.1 s instead of an 11 s host
@@ -242,7 +242,7 @@ fn envOn(name: [*:0]const u8) bool {
 
 /// `--run`: the app on the real host, headless (see the top of the file).
 fn runHeadless(args: []const []const u8) u8 {
-    const check = envOn("SHP_CHECK");
+    const check = envOn("BOINK_CHECK");
     const fds0 = countDir("/proc/self/fd");
     const flags = std.mem.join(gpa, "\n", args) catch roc.guard.fatal("out of memory");
     defer gpa.free(flags);
@@ -301,32 +301,32 @@ pub const VERSION = "0.0.1-dev";
 pub const ROC_NIGHTLY = "nightly-2026-11-15-f25da45";
 
 const help =
-    \\usage: <app> [--shp-FLAG ...] [-- app arguments]
+    \\usage: <app> [--boink-FLAG ...] [-- app arguments]
     \\
     \\  (no flag)                     the app in a window (the window build), arguments to init!
-    \\  --shp-test FILE...            run test scripts; each file's steps choose the host:
+    \\  --boink-test FILE...            run test scripts; each file's steps choose the host:
     \\                                `sim` the simulation host, `real` the real host, window
     \\                                steps (screenshot, idle, close, focus, expect title) the
     \\                                window loop (window build), else the headless engine
-    \\  --shp-seeds A..B | N          simulation scripts: every seed; the driver lines must agree
-    \\  --shp-golden FILE             compare the first run's whole output with FILE
-    \\  --shp-update                  write the --shp-golden FILE (and expect rects/styles goldens)
-    \\  --shp-report FILE.json        one JSON record per file, run and step
-    \\  --shp-timeout SEC             wall-time limit of each run (default 120)
-    \\  --shp-monkey SEED STEPS       after each script, STEPS random events (checks after each)
-    \\  --shp-run                     the app headless on the real host (tool mode), no window
-    \\  --shp-check                   the render law after every turn and the exit check (SHP_CHECK=1)
-    \\  --shp-trace                   the task trace on standard error (SHP_TRACE=1)
-    \\  --shp-trace=FILE.json         the real host's task trace as Chrome trace events (Perfetto)
-    \\  --shp-version                 the platform version and its Roc nightly
-    \\  --shp-help                    this text
+    \\  --boink-seeds A..B | N          simulation scripts: every seed; the driver lines must agree
+    \\  --boink-golden FILE             compare the first run's whole output with FILE
+    \\  --boink-update                  write the --boink-golden FILE (and expect rects/styles goldens)
+    \\  --boink-report FILE.json        one JSON record per file, run and step
+    \\  --boink-timeout SEC             wall-time limit of each run (default 120)
+    \\  --boink-monkey SEED STEPS       after each script, STEPS random events (checks after each)
+    \\  --boink-run                     the app headless on the real host (tool mode), no window
+    \\  --boink-check                   the render law after every turn and the exit check (BOINK_CHECK=1)
+    \\  --boink-trace                   the task trace on standard error (BOINK_TRACE=1)
+    \\  --boink-trace=FILE.json         the real host's task trace as Chrome trace events (Perfetto)
+    \\  --boink-version                 the platform version and its Roc nightly
+    \\  --boink-help                    this text
     \\  --                            everything after it goes to init! untouched
     \\
     \\Older spellings: --smoke [args], --script FILE, --run [args], --input FILE [args] (window).
-    \\Environment: SHP_SIM_SEED, SHP_CHECK, SHP_TRACE, SHP_GOLDEN_WRITE, SHP_CA_FILE,
-    \\SHP_VIDEO, SHP_DECOR (app|server|libdecor|none), SHP_LOG_DISPATCH, SHP_LOG (0: no log file), SHP_APP_NAME, SHP_CHOOSER.
+    \\Environment: BOINK_SIM_SEED, BOINK_CHECK, BOINK_TRACE, BOINK_GOLDEN_WRITE, BOINK_CA_FILE,
+    \\BOINK_VIDEO, BOINK_DECOR (app|server|libdecor|none), BOINK_LOG_DISPATCH, BOINK_LOG (0: no log file), BOINK_APP_NAME, BOINK_CHOOSER.
     \\Log file: $XDG_STATE_HOME/<app>/log (crash-<ms>.txt next to it on a fatal error).
-    \\Exit code of --shp-test: 0 all passed, 1 a failure, 2 usage.
+    \\Exit code of --boink-test: 0 all passed, 1 a failure, 2 usage.
     \\Script language: docs/dvui/TESTING.md.
     \\
 ;
@@ -335,7 +335,7 @@ extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int
 
 fn usageError(comptime fmt: []const u8, args: anytype) u8 {
     var buf: [512]u8 = undefined;
-    writeAll(2, std.fmt.bufPrint(&buf, fmt ++ " (--shp-help lists the flags)\n", args) catch "bad arguments\n");
+    writeAll(2, std.fmt.bufPrint(&buf, fmt ++ " (--boink-help lists the flags)\n", args) catch "bad arguments\n");
     return 2;
 }
 
@@ -351,8 +351,8 @@ fn parseSeeds(s: []const u8) ?[2]u64 {
     return .{ n, n };
 }
 
-/// The `--shp-*` command line.
-fn runShp(args: []const []const u8) u8 {
+/// The `--boink-*` command line.
+fn runBoink(args: []const []const u8) u8 {
     var files: std.ArrayList([]const u8) = .empty;
     defer files.deinit(gpa);
     var app: std.ArrayList([]const u8) = .empty;
@@ -368,16 +368,16 @@ fn runShp(args: []const []const u8) u8 {
             app.appendSlice(gpa, args[i + 1 ..]) catch return 2;
             break;
         }
-        if (!std.mem.startsWith(u8, a, "--shp-")) {
-            // A positional word: a script file after --shp-test, else an app argument.
+        if (!std.mem.startsWith(u8, a, "--boink-")) {
+            // A positional word: a script file after --boink-test, else an app argument.
             if (testing) files.append(gpa, a) catch return 2 else app.append(gpa, a) catch return 2;
             continue;
         }
-        const flag = a["--shp-".len..];
+        const flag = a["--boink-".len..];
         const value = struct {
             fn of(xs: []const []const u8, at: *usize, name: []const u8) ?[]const u8 {
                 if (at.* + 1 >= xs.len) {
-                    _ = usageError("--shp-{s} needs a value", .{name});
+                    _ = usageError("--boink-{s} needs a value", .{name});
                     return null;
                 }
                 at.* += 1;
@@ -388,55 +388,55 @@ fn runShp(args: []const []const u8) u8 {
             testing = true;
         } else if (eq(u8, flag, "seeds")) {
             const v = value(args, &i, flag) orelse return 2;
-            o.seeds = parseSeeds(v) orelse return usageError("--shp-seeds: A..B or N, at most 10000 seeds, got {s}", .{v});
+            o.seeds = parseSeeds(v) orelse return usageError("--boink-seeds: A..B or N, at most 10000 seeds, got {s}", .{v});
         } else if (eq(u8, flag, "golden")) {
             o.golden = value(args, &i, flag) orelse return 2;
         } else if (eq(u8, flag, "update")) {
             o.update = true;
-            _ = setenv("SHP_GOLDEN_WRITE", "1", 1);
+            _ = setenv("BOINK_GOLDEN_WRITE", "1", 1);
         } else if (eq(u8, flag, "report")) {
             o.report = value(args, &i, flag) orelse return 2;
         } else if (eq(u8, flag, "timeout")) {
             const v = value(args, &i, flag) orelse return 2;
-            o.timeout_s = std.fmt.parseInt(u64, v, 10) catch return usageError("--shp-timeout: seconds, got {s}", .{v});
-            if (o.timeout_s == 0) return usageError("--shp-timeout: at least 1 s", .{});
+            o.timeout_s = std.fmt.parseInt(u64, v, 10) catch return usageError("--boink-timeout: seconds, got {s}", .{v});
+            if (o.timeout_s == 0) return usageError("--boink-timeout: at least 1 s", .{});
         } else if (eq(u8, flag, "monkey")) {
             // Batch 3C: random events after each script (script.zig `monkey`).
             const sv = value(args, &i, flag) orelse return 2;
             const nv = value(args, &i, flag) orelse return 2;
-            const sd = std.fmt.parseInt(u64, sv, 10) catch return usageError("--shp-monkey SEED STEPS: SEED is a number, got {s}", .{sv});
-            const st = std.fmt.parseInt(u64, nv, 10) catch return usageError("--shp-monkey SEED STEPS: STEPS is a number, got {s}", .{nv});
-            if (st == 0 or st > 10_000) return usageError("--shp-monkey: 1 to 10000 steps", .{});
+            const sd = std.fmt.parseInt(u64, sv, 10) catch return usageError("--boink-monkey SEED STEPS: SEED is a number, got {s}", .{sv});
+            const st = std.fmt.parseInt(u64, nv, 10) catch return usageError("--boink-monkey SEED STEPS: STEPS is a number, got {s}", .{nv});
+            if (st == 0 or st > 10_000) return usageError("--boink-monkey: 1 to 10000 steps", .{});
             o.monkey = .{ sd, st };
         } else if (eq(u8, flag, "run")) {
             run_mode = true;
         } else if (eq(u8, flag, "check")) {
-            _ = setenv("SHP_CHECK", "1", 1);
+            _ = setenv("BOINK_CHECK", "1", 1);
         } else if (eq(u8, flag, "trace")) {
-            _ = setenv("SHP_TRACE", "1", 1);
+            _ = setenv("BOINK_TRACE", "1", 1);
             tasks.trace_flag = true;
         } else if (std.mem.startsWith(u8, flag, "trace=")) {
             // Batch 3C: the real host's trace as Chrome trace events (Perfetto).
-            if (flag.len == "trace=".len) return usageError("--shp-trace=FILE.json needs a file", .{});
+            if (flag.len == "trace=".len) return usageError("--boink-trace=FILE.json needs a file", .{});
             tasks.json_trace_path = flag["trace=".len..];
         } else if (eq(u8, flag, "help")) {
             writeAll(1, help);
             return 0;
         } else if (eq(u8, flag, "version")) {
             var buf: [256]u8 = undefined;
-            writeAll(1, std.fmt.bufPrint(&buf, "shpadoinkle-dvui {s}, Roc {s}\n", .{ VERSION, ROC_NIGHTLY }) catch "?\n");
+            writeAll(1, std.fmt.bufPrint(&buf, "boink-dvui {s}, Roc {s}\n", .{ VERSION, ROC_NIGHTLY }) catch "?\n");
             return 0;
         } else return usageError("unknown flag {s}", .{a});
     }
-    if (testing and run_mode) return usageError("--shp-test and --shp-run are two modes: pick one", .{});
+    if (testing and run_mode) return usageError("--boink-test and --boink-run are two modes: pick one", .{});
     if (testing) {
         // Tests write no log file (applog.zig).
-        _ = setenv("SHP_LOG", "0", 1);
+        _ = setenv("BOINK_LOG", "0", 1);
         o.files = files.items;
         o.app_args = app.items;
         return runner.run(o);
     }
-    if (o.seeds != null or o.golden != null or o.update or o.report != null or o.monkey != null) return usageError("--shp-seeds, --shp-golden, --shp-update, --shp-report and --shp-monkey go with --shp-test", .{});
+    if (o.seeds != null or o.golden != null or o.update or o.report != null or o.monkey != null) return usageError("--boink-seeds, --boink-golden, --boink-update, --boink-report and --boink-monkey go with --boink-test", .{});
     if (run_mode) return runHeadless(app.items);
     return runWindow(app.items);
 }
@@ -445,7 +445,7 @@ fn runWindow(args: []const []const u8) u8 {
     // Phase 14: the window host (`main_dvui.zig` on SDL3) runs the app in a window.
     const root = @import("root");
     if (comptime @hasDecl(root, "has_window") and root.has_window) return root.loop.run(args);
-    writeAll(2, "usage: <app> --shp-test FILE... | --shp-run [-- args] | --shp-help   (a window: the dvui-run build)\n");
+    writeAll(2, "usage: <app> --boink-test FILE... | --boink-run [-- args] | --boink-help   (a window: the dvui-run build)\n");
     return 2;
 }
 
@@ -453,11 +453,11 @@ fn runWindow(args: []const []const u8) u8 {
 pub fn run(args: []const []const u8) u8 {
     for (args) |a| {
         if (std.mem.eql(u8, a, "--")) break;
-        if (std.mem.startsWith(u8, a, "--shp-")) return runShp(args);
+        if (std.mem.startsWith(u8, a, "--boink-")) return runBoink(args);
     }
     // Test modes write no log file (applog.zig).
     for (args) |a| if (std.mem.eql(u8, a, "--script") or std.mem.eql(u8, a, "--input")) {
-        _ = setenv("SHP_LOG", "0", 1);
+        _ = setenv("BOINK_LOG", "0", 1);
     };
     if (args.len > 0 and std.mem.eql(u8, args[0], "--smoke")) return smoke(args[1..]);
     if (args.len == 2 and std.mem.eql(u8, args[0], "--script")) return script.run(args[1]);

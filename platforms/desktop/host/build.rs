@@ -5,12 +5,12 @@
 //! - `-fcompiler-rt`: the engine references `__zig_probe_stack`, which only Zig's
 //!   compiler-rt defines; its compiler-rt symbols are weak, so they do not clash with
 //!   Rust's `compiler_builtins` or the Roc app's builtins (`scripts/desktop.sh crt`).
-//! - `SHP_ZIG`: another Zig binary (default: `<repo>/tools/zig/zig`).
-//! - `SHP_ZIG_MODE`: the engine's optimize mode (default `ReleaseSafe`, 2.6).
-//! - `SHP_ENGINE_SETS`: `0` builds the engine without the read and write sets of a
-//!   template (docs/SHPC_DESIGN.md 5.11; on by default, docs/gpu/blitz-design.md 12,
+//! - `BOINK_ZIG`: another Zig binary (default: `<repo>/tools/zig/zig`).
+//! - `BOINK_ZIG_MODE`: the engine's optimize mode (default `ReleaseSafe`, 2.6).
+//! - `BOINK_ENGINE_SETS`: `0` builds the engine without the read and write sets of a
+//!   template (docs/TEMPLATES_DESIGN.md 5.11; on by default, docs/gpu/blitz-design.md 12,
 //!   "Sets and dev mode"). Written into the engine's options module (`engine_options`).
-//! - `SHP_ENGINE_GATES`: `0` builds the engine without its gates (`each_eq`, `focus_eq`,
+//! - `BOINK_ENGINE_GATES`: `0` builds the engine without its gates (`each_eq`, `focus_eq`,
 //!   `memo` and the `each_with` fingerprint compile as their child: no compare, no kept
 //!   model; on by default until W6 decides, docs/gpu/blitz-design.md 12, "Q11").
 //!   Written into `engine_options` too.
@@ -20,7 +20,7 @@ fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let repo = manifest.join("../../..").canonicalize().expect("repo root");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let zig = env::var("SHP_ZIG").map(PathBuf::from).unwrap_or_else(|_| repo.join("tools/zig/zig"));
+    let zig = env::var("BOINK_ZIG").map(PathBuf::from).unwrap_or_else(|_| repo.join("tools/zig/zig"));
     // Milestone M7: one engine per Cargo target. Windows is the gnullvm target (UCRT,
     // LLVM's libunwind, compiler-rt: what Zig's mingw and `roc build --target=x64mingw`
     // use; docs/gpu/blitz-design.md 12, M7); macOS at Rust's deployment target floor
@@ -36,7 +36,7 @@ fn main() {
         "x86_64-apple-darwin" => format!("x86_64-macos.{mac}"),
         t => panic!("no Zig target for {t}"),
     };
-    let mode = env::var("SHP_ZIG_MODE").unwrap_or_else(|_| "ReleaseSafe".into());
+    let mode = env::var("BOINK_ZIG_MODE").unwrap_or_else(|_| "ReleaseSafe".into());
     let adapter = repo.join("platforms/desktop/engine/engine.zig");
     let engine = repo.join("hostlib/engine/root.zig");
     // compiler-rt (M7): on ELF and COFF Zig's routines are weak and the engine needs
@@ -45,8 +45,8 @@ fn main() {
     // compiler-rt check, `scripts/desktop.sh cross`). macOS has compiler-rt in libSystem
     // and stack probes in `___chkstk_darwin`, so the engine goes without Zig's there.
     let crt = if target.contains("macos") { "-fno-compiler-rt" } else { "-fcompiler-rt" };
-    let sets = env::var("SHP_ENGINE_SETS").map_or(true, |v| v != "0");
-    let gates = env::var("SHP_ENGINE_GATES").map_or(true, |v| v != "0");
+    let sets = env::var("BOINK_ENGINE_SETS").map_or(true, |v| v != "0");
+    let gates = env::var("BOINK_ENGINE_GATES").map_or(true, |v| v != "0");
     let options = out.join("engine_options.zig");
     let text = format!("//! Written by host/build.rs.\npub const sets = {sets};\npub const gates = {gates};\n");
     if std::fs::read_to_string(&options).ok().as_deref() != Some(text.as_str()) {
@@ -56,11 +56,11 @@ fn main() {
         .args(["build-lib", "-static", "-fPIC", crt, "-fno-ubsan-rt", "-lc"])
         .arg(format!("-O{mode}"))
         .args(["-target", &target])
-        .args(["--name", "shp_engine"])
-        .arg(format!("-femit-bin={}", out.join("libshp_engine.a").display()))
-        .args(["--dep", "shp_engine", "--dep", "engine_options"])
+        .args(["--name", "boink_engine"])
+        .arg(format!("-femit-bin={}", out.join("libboink_engine.a").display()))
+        .args(["--dep", "boink_engine", "--dep", "engine_options"])
         .arg(format!("-Mroot={}", adapter.display()))
-        .arg(format!("-Mshp_engine={}", engine.display()))
+        .arg(format!("-Mboink_engine={}", engine.display()))
         .arg(format!("-Mengine_options={}", options.display()))
         .env("ZIG_LOCAL_CACHE_DIR", out.join("zig-cache"))
         .env("ZIG_GLOBAL_CACHE_DIR", out.join("zig-global-cache"))
@@ -68,13 +68,13 @@ fn main() {
         .unwrap_or_else(|e| panic!("cannot run {}: {e}", zig.display()));
     assert!(status.success(), "zig build-lib of the engine failed");
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static=shp_engine");
+    println!("cargo:rustc-link-lib=static=boink_engine");
     for dir in ["platforms/desktop/engine", "hostlib/engine"] {
         println!("cargo:rerun-if-changed={}", repo.join(dir).display());
     }
-    println!("cargo:rerun-if-env-changed=SHP_ZIG");
-    println!("cargo:rerun-if-env-changed=SHP_ZIG_MODE");
-    println!("cargo:rerun-if-env-changed=SHP_ENGINE_SETS");
-    println!("cargo:rerun-if-env-changed=SHP_ENGINE_GATES");
+    println!("cargo:rerun-if-env-changed=BOINK_ZIG");
+    println!("cargo:rerun-if-env-changed=BOINK_ZIG_MODE");
+    println!("cargo:rerun-if-env-changed=BOINK_ENGINE_SETS");
+    println!("cargo:rerun-if-env-changed=BOINK_ENGINE_GATES");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
 }

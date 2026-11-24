@@ -66,7 +66,7 @@ spawn! = |child!| Running(Host.spawn!(Box.box(|{}| {
 ```
 
 The child fiber calls the boxed function through `callErased` (the same ABI as the wasm host,
-`platforms/shpadoinkle/host/host.zig:281`), stores the returned thunk, then decrefs the spawn closure.
+`platforms/web/host/host.zig:281`), stores the returned thunk, then decrefs the spawn closure.
 `take!` increfs the thunk before it returns it, so a future can be awaited again. When the scope ends,
 the host decrefs every stored thunk with `decrefErasedCallable`, which runs the capture's `on_drop`.
 The host never needs to know the layout of `a`.

@@ -1,4 +1,4 @@
-# GPU desktop platform for Shpadoinkle: shared brief for design and implementation agents
+# GPU desktop platform for Boink: shared brief for design and implementation agents
 
 ## Machine rules (from the user; apply to every agent, every command)
 
@@ -17,8 +17,8 @@
 ## Project
 
 Repo: `/home/george/dev/Karakatiza666/roc-shpadoinkle`, branch `master` (the `gpu-platform` worktree was retired on 2026-11-19; everything is on `master`). Design-round scratch and the design stubs are under `.tmp/` of this checkout (`.tmp/design/`, `.tmp/tls-eval/work/`, `.tmp/sizes/`). Use `TMPDIR=/home/george/dev/Karakatiza666/roc-shpadoinkle/.tmp/tmp`. Another Claude session may also work in this checkout: check `git status` before editing, and never revert changes you did not make. Read `README.md` first,
-then `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` (design; sections 4, 5 and 6 matter most) and
-`docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md` (the three layers: platform / `packages/core` / `packages/html`).
+then `docs/BOINK_SIGNALS.md` (design; sections 4, 5 and 6 matter most) and
+`docs/BOINK_LAYERS_AND_TEMPLATES.md` (the three layers: platform / `packages/core` / `packages/html`).
 Toolchain: `tools/zig/zig` (Zig 0.17.0), `tools/roc/roc` (Roc nightly-2026-11-15-f25da45, the Zig-based compiler; pinned 2026-11-20, was nightly-2026-11-18-a520eed, kept at `tools/roc-a520eed/roc`).
 Roc syntax changed a lot in 2026: before reading or writing Roc, call the `roc-syntax` MCP tool
 `get_roc_syntax` (load it with ToolSearch `select:mcp__roc-syntax__get_roc_syntax,mcp__roc-syntax__roc_check,mcp__roc-syntax__search_symbols`).
@@ -29,7 +29,7 @@ Roc syntax changed a lot in 2026: before reading or writing Roc, call the `roc-s
 The working tree may contain unrelated uncommitted changes from another session (build.zig, hostlib/alloc.zig,
 examples/tasks.roc, tests/alloc/, hostlib/test/). Never modify or revert them.
 
-Shpadoinkle today: a view is a value `View(Model)` built once; holes read the model; handlers are
+Boink today: a view is a value `View(Model)` built once; holes read the model; handlers are
 continuations `Model -> Model` (no Msg, no update). The block platform lowers the view to templates and the
 Zig host (wasm32) patches only changed DOM nodes. Effects: `packages/core/Ctx.roc` (callback effects with
 replies `X -> (s -> s)`) and `packages/core/Await.roc` (experimental direct-style tasks: a task suspends in
@@ -38,7 +38,7 @@ place via JSPI and returns a write `s -> s` applied at the end). See `examples/t
 
 ## The goal (the user's words, condensed)
 
-A new Shpadoinkle backend: a new platform layer (and possibly a new frontend package next to `packages/html`)
+A new Boink backend: a new platform layer (and possibly a new frontend package next to `packages/html`)
 that renders the UI on the GPU with a Zig UI library. Candidates: **Gooey, Knots, DVUI** (a library
 evaluation picks one; "nanoui"-style low-level libraries would make us implement too much). First target:
 **desktop apps** (Linux first). Web via WASM is a bonus, not needed now.
@@ -54,7 +54,7 @@ time. The user wants the concurrency primitives as minimal, clean and convenient
 Clever functional paradigms fitting Roc syntax and idioms are welcome; JavaScript-like primitives
 (promises / async-await / Promise.all / race) are an acceptable floor.
 
-The Shpadoinkle core may be revised if needed to make it more general (e.g. not DOM-specific); such changes
+The Boink core may be revised if needed to make it more general (e.g. not DOM-specific); such changes
 must keep the existing block platform and HTML frontend working.
 
 ## Design documents

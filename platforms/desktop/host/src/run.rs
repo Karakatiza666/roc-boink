@@ -1,4 +1,4 @@
-//! The headless real runner (milestone M4; the DVUI host's `--run`): `app --shp-run
+//! The headless real runner (milestone M4; the DVUI host's `--run`): `app --boink-run
 //! [ARGS...]` mounts the app on the text DOM with no window and runs its tasks on the
 //! real host (wall clock, HTTP, WebSockets, files, processes, stdin and stdout threads)
 //! until `io.exit!(code)` or until nothing can happen any more (no runnable task, no
@@ -7,10 +7,10 @@
 //! the IO threads end, standard output is flushed, and the process exits with the code (0
 //! without `exit!`). Tool-mode apps (`lines`, `stdio`) are CLI programs this way.
 //!
-//! `SHP_CHECK=1` (or `--shp-check`) adds the render law after every turn and the exit
+//! `BOINK_CHECK=1` (or `--boink-check`) adds the render law after every turn and the exit
 //! check on standard error (`[host] exit check: ...`): 0 live Roc allocations (the leak of
 //! abandoned tasks allowed), 0 tasks, one thread, the file descriptors of the start, no
-//! misused completion; a failed check makes the exit code 70. `SHP_TRACE=1` prints the
+//! misused completion; a failed check makes the exit code 70. `BOINK_TRACE=1` prints the
 //! task trace on standard error.
 
 use crate::engine;
@@ -29,7 +29,7 @@ fn env_on(name: &str) -> bool {
 
 /// Run the app headless; the process's exit code.
 pub fn run(args: &[String], check_flag: bool) -> i32 {
-    let check = check_flag || env_on("SHP_CHECK");
+    let check = check_flag || env_on("BOINK_CHECK");
     let fds0 = count_dir("/proc/self/fd");
     engine::init(check);
     engine::start(&args.join("\n"));

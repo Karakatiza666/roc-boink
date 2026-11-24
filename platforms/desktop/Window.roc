@@ -3,7 +3,7 @@ import core.Attr
 import Host
 
 ## Windows (docs/gpu/blitz-design.md 5.3, milestone M6). A window is part of the
-## view: `Window.window(attrs, content)` makes a `shp-window` element, and the
+## view: `Window.window(attrs, content)` makes a `boink-window` element, and the
 ## platform shows each mounted one as an OS window with a document of its own.
 ## The first window mounted is the main window; content outside every window is
 ## shown there. Show a window with `Html.show` (or any branch) and unmount it to
@@ -22,7 +22,7 @@ import Host
 ## (`title_of`, `Html.attr_of("width", ...)`) is live. Sizes are logical pixels.
 ## A position is a request: Wayland compositors place windows themselves.
 ##
-## On the web, `shp-window` is an unknown element shown in place, so a view with
+## On the web, `boink-window` is an unknown element shown in place, so a view with
 ## windows still renders there.
 ##
 ##     view = Html.el("div", [], [
@@ -39,7 +39,7 @@ Window :: [].{
 	## is always true), whose anchor the platform moves into the window's own
 	## document.
 	window : List(Attr(s)), View(s) -> View(s)
-	window = |attrs, content| View.el("shp-window", attrs, [View.show(|_| Bool.True, content)])
+	window = |attrs, content| View.el("boink-window", attrs, [View.show(|_| Bool.True, content)])
 
 	## The window's title.
 	title : Str -> Attr(s)
@@ -75,7 +75,7 @@ Window :: [].{
 	on_close = |k| On("close", 0, Pure(|s, _, _, _| k(s)))
 
 	## Raise the window that shows the first element matching `selector` and
-	## give it the keyboard focus (a `shp-window`'s own id names its window).
+	## give it the keyboard focus (a `boink-window`'s own id names its window).
 	## False when nothing matches. To move the focus to an element in another
 	## window, `Ctx.focus!` does both.
 	focus! : Str => Bool

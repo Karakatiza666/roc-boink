@@ -1,17 +1,17 @@
-// The web dev server of `shpc dev` (docs/SHPC_DESIGN.md 12.1, D1). shpc starts it; do not
+// The web dev server of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1, D1). boink starts it; do not
 // run it alone: node dev.mjs <port> <app www dir> <build dir>
 //
 // It serves one app at /: the app's www/index.html (else the platform's index.html) with
-// the dev client added (/__shpc/dev.js), runtime.js of this directory, <build dir>/app.wasm
-// and the other files of the app's www/. shpc writes one JSON message per line on stdin:
+// the dev client added (/__boink/dev.js), runtime.js of this directory, <build dir>/app.wasm
+// and the other files of the app's www/. boink writes one JSON message per line on stdin:
 //   {"type":"reload","build":N}   a good build N is in <build dir>/app.wasm
 //   {"type":"fail","text":"..."}  a build failed: its report (the last good build stays)
 //   {"type":"specs","build":N,"seq":M,"data":"..."}  level 2 (D2): new markup of build N
 //                                 with no build; the page swaps its op list (dev-client.js)
-// The server sends each one to every page over the event stream /__shpc/events (SSE).
+// The server sends each one to every page over the event stream /__boink/events (SSE).
 // A page that connects gets "hello" with the current build, error and specs. D4d (the kept
 // model) can add message types on the same stream.
-// The server ends when stdin ends (shpc stopped). Nothing here is in a release build:
+// The server ends when stdin ends (boink stopped). Nothing here is in a release build:
 // the release copies runtime.js only (scripts/release.sh).
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -34,7 +34,7 @@ function broadcast(event, data) {
   for (const res of pages) send(res, event, data);
 }
 
-// The messages from shpc, one JSON object per line.
+// The messages from boink, one JSON object per line.
 let pending = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
@@ -66,14 +66,14 @@ process.stdin.on('end', () => process.exit(0));
 
 async function page() {
   const html = await readFile(path.join(www, 'index.html'), 'utf8').catch(() => readFile(path.join(here, 'index.html'), 'utf8'));
-  const tag = `<script type="module" src="/__shpc/dev.js?build=${state.build}"></script>`;
+  const tag = `<script type="module" src="/__boink/dev.js?build=${state.build}"></script>`;
   return html.includes('</body>') ? html.replace('</body>', `${tag}\n</body>`) : html + tag;
 }
 
 http
   .createServer(async (req, res) => {
     const url = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-    if (url === '/__shpc/events') {
+    if (url === '/__boink/events') {
       res.writeHead(200, { ...headers('text/event-stream'), connection: 'keep-alive' });
       send(res, 'hello', state);
       pages.add(res);
@@ -86,7 +86,7 @@ http
         return res.end(await page());
       }
       let file;
-      if (url === '/__shpc/dev.js') file = path.join(here, 'dev-client.js');
+      if (url === '/__boink/dev.js') file = path.join(here, 'dev-client.js');
       else if (url === '/runtime.js') file = path.join(here, 'runtime.js');
       else if (url === '/app.wasm') file = path.join(buildDir, 'app.wasm');
       else if (/^\/[A-Za-z0-9_.-]+$/.test(url) && !url.startsWith('/.')) file = path.join(www, url);
@@ -100,10 +100,10 @@ http
     res.end('not found');
   })
   .on('error', (err) => {
-    console.error(err.code === 'EADDRINUSE' ? `shpc dev: port ${port} is already in use` : `shpc dev: ${err.message}`);
+    console.error(err.code === 'EADDRINUSE' ? `boink dev: port ${port} is already in use` : `boink dev: ${err.message}`);
     process.exit(1);
   })
   .listen(port, '127.0.0.1', () => {
-    // shpc waits for this line on stdout before its first build.
+    // boink waits for this line on stdout before its first build.
     process.stdout.write(`http://127.0.0.1:${port}/\n`);
   });

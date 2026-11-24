@@ -1,4 +1,4 @@
-── ● SELECT ── Bad.shp:9:45
+── ● SELECT ── Bad.boink:9:45
 
 9 | 		<li class:on={selected} onclick={select}>{prefix}{row.label}</li>
     		                                          ^

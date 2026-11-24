@@ -1,7 +1,7 @@
 args "http://a.test"
 # The test of examples/dvui/search.roc, as an app author writes it
 # (docs/dvui/TESTING.md). Run it:
-#   zig build dvui-test -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt -- --shp-seeds 0..20
+#   zig build dvui-test -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20
 # The simulation host: a virtual clock that moves only by `advance`, HTTP answered by
 # the `route` lines.
 sim

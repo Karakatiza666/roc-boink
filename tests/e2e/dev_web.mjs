@@ -1,20 +1,20 @@
-// The D1 and D2 gates of `shpc dev` on the web host (docs/SHPC_DESIGN.md 12.1), run by
+// The D1 and D2 gates of `boink dev` on the web host (docs/TEMPLATES_DESIGN.md 12.1), run by
 // scripts/dev-web.sh: node dev_web.mjs <L3 url> <L3 dir> <template url> <template dir>
-// Each dir is a copy of an app that `shpc dev` serves at its url. The test edits the copies:
+// Each dir is a copy of an app that `boink dev` serves at its url. The test edits the copies:
 //   1. an edit of the L3 app.roc reaches the page (a reload with the new build);
 //   2. a syntax error shows the overlay, the page is not loaded again and still works;
 //   3. the fix removes the overlay and the page has the new build;
-//   4. level 2 (D2): a static text edit, a class edit and a moved hole in TodoMvc.shp reach
+//   4. level 2 (D2): a static text edit, a class edit and a moved hole in TodoMvc.boink reach
 //      the page with no build (the terminal shows no new build), the todos stay, a new page
 //      gets the edits, and the median time from save to paint is under 100 ms;
-//      then an edit of a hole in TodoMvc.shp (code) is level 1: a build and a new page;
-//   5. an error in a hole shows the overlay (at TodoMvc.shp), the page still works; the fix
+//      then an edit of a hole in TodoMvc.boink (code) is level 1: a build and a new page;
+//   5. an error in a hole shows the overlay (at TodoMvc.boink), the page still works; the fix
 //      removes it with no build (its code is the running build's: level 2).
 // It prints the time from each save to the new page. Exit 1 on a failed check.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const { chromium } = await import(process.env.PW);
-const [l3Url, l3Dir, shpUrl, shpDir] = process.argv.slice(2);
+const [l3Url, l3Dir, boinkUrl, boinkDir] = process.argv.slice(2);
 const STEP_MS = 30000;
 let fails = 0;
 
@@ -45,32 +45,32 @@ const browser = await chromium.launch();
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.log('pageerror:', e.message));
 const text = (sel) => page.evaluate((s) => document.querySelector(s)?.textContent ?? null, sel);
-const overlay = () => text('#shpc-dev-overlay');
-const mark = () => page.evaluate(() => window.shpcTestMark ?? null);
-const setMark = (v) => page.evaluate((x) => (window.shpcTestMark = x), v);
+const overlay = () => text('#boink-dev-overlay');
+const mark = () => page.evaluate(() => window.boinkTestMark ?? null);
+const setMark = (v) => page.evaluate((x) => (window.boinkTestMark = x), v);
 const count = (sel) => page.evaluate((s) => document.querySelectorAll(s).length, sel);
 // The lines of the template app's terminal (dev-web.sh writes it next to the copy).
-const logLines = (re) => (readFileSync(`${shpDir}.log`, 'utf8').match(re) ?? []).length;
-const builds = () => logLines(/shpc dev: build \d+ ok/g);
-const markups = () => logLines(/shpc dev: markup \d+ with no build/g);
+const logLines = (re) => (readFileSync(`${boinkDir}.log`, 'utf8').match(re) ?? []).length;
+const builds = () => logLines(/boink dev: build \d+ ok/g);
+const markups = () => logLines(/boink dev: markup \d+ with no build/g);
 
 // Save with `save`, then the ms until the first animation frame after the DOM has what the
 // JS expression `probe` asks for (a MutationObserver in the page); null after STEP_MS.
 async function saveToPaint(save, probe) {
   await page.evaluate((p) => {
-    window.shpcPainted = null;
+    window.boinkPainted = null;
     const ok = new Function(`return (${p})`);
     const obs = new MutationObserver(() => {
-      if (window.shpcPainted !== null || !ok()) return;
+      if (window.boinkPainted !== null || !ok()) return;
       obs.disconnect();
-      requestAnimationFrame(() => (window.shpcPainted = performance.timeOrigin + performance.now()));
+      requestAnimationFrame(() => (window.boinkPainted = performance.timeOrigin + performance.now()));
     });
     obs.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
   }, probe);
   const t0 = Date.now();
   save();
-  if (!(await until(async () => (await page.evaluate(() => window.shpcPainted)) !== null))) return null;
-  return Math.round((await page.evaluate(() => window.shpcPainted)) - t0);
+  if (!(await until(async () => (await page.evaluate(() => window.boinkPainted)) !== null))) return null;
+  return Math.round((await page.evaluate(() => window.boinkPainted)) - t0);
 }
 
 async function addTodo(title) {
@@ -105,15 +105,15 @@ try {
   writeFileSync(app, good);
   check(await until(async () => (await mark()) === null && (await overlay()) === null && (await text('h1')) === 'todos edited'), `the fix removes the overlay (${Date.now() - t0} ms)`);
 
-  // ---- template: a hole of examples/todomvc_shp/TodoMvc.shp
-  const shp = `${shpDir}/TodoMvc.shp`;
-  await page.goto(shpUrl);
+  // ---- template: a hole of examples/todomvc_tpl/TodoMvc.boink
+  const boink = `${boinkDir}/TodoMvc.boink`;
+  await page.goto(boinkUrl);
   await until(async () => (await text('h1')) === 'todos');
   await addTodo('one');
   check(await until(async () => (await text('.todo-count')) === '1 item left'), 'template page loads and works');
 
   // ---- level 2 (D2): markup edits reach the page with no build, and the todos stay
-  const original = readFileSync(shp, 'utf8');
+  const original = readFileSync(boink, 'utf8');
   await addTodo('two');
   check(await until(async () => (await text('.todo-count')) === '2 items left'), 'two todos before the markup edits');
   await setMark('kept');
@@ -121,22 +121,22 @@ try {
   const times = [];
   // A static text edit, several times: the time from the save to the paint of the new text.
   for (const [k, word] of ['todos (dev)', 'todos (dev 2)', 'todos (dev 3)', 'todos (dev 4)', 'todos (dev 5)'].entries()) {
-    const ms = await saveToPaint(() => writeFileSync(shp, original.replace('<h1>todos</h1>', `<h1>${word}</h1>`)), `document.querySelector('h1')?.textContent === ${JSON.stringify(word)}`);
+    const ms = await saveToPaint(() => writeFileSync(boink, original.replace('<h1>todos</h1>', `<h1>${word}</h1>`)), `document.querySelector('h1')?.textContent === ${JSON.stringify(word)}`);
     times.push(ms);
     if (k === 0) check(ms !== null, `a static text edit reaches the page (${ms} ms from save to paint)`);
   }
   check((await mark()) === 'kept', 'the text edit did not load the page again');
   check(await count('.todo-list li') === 2 && (await text('.todo-count')) === '2 items left', 'the todos typed before the text edit are there');
   // A class edit.
-  let ms = await saveToPaint(() => edit(shp, 'class="todo-count"', 'class="todo-count dev-l2"'), `!!document.querySelector('.todo-count.dev-l2')`);
+  let ms = await saveToPaint(() => edit(boink, 'class="todo-count"', 'class="todo-count dev-l2"'), `!!document.querySelector('.todo-count.dev-l2')`);
   check(ms !== null, `a class edit reaches the page (${ms} ms from save to paint)`);
   times.push(ms);
   check((await mark()) === 'kept' && (await count('.todo-list li')) === 2, 'the class edit kept the page and its todos');
-  // A moved hole: the All and Active links swap places, so shpc numbers their holes and
+  // A moved hole: the All and Active links swap places, so boink numbers their holes and
   // handlers the other way; their old functions must stay with them.
   const all = '<li><a href="#/" class:selected={filter == "all"} onclick={filter = "all"}>All</a></li>';
   const active = '<li><a href="#/active" class:selected={filter == "active"} onclick={filter = "active"}>Active</a></li>';
-  ms = await saveToPaint(() => edit(shp, `${all}\n\t\t\t\t${active}`, `${active}\n\t\t\t\t${all}`), `!!document.querySelector('.filters li:first-child a[href="#/active"]')`);
+  ms = await saveToPaint(() => edit(boink, `${all}\n\t\t\t\t${active}`, `${active}\n\t\t\t\t${all}`), `!!document.querySelector('.filters li:first-child a[href="#/active"]')`);
   check(ms !== null, `a moved hole reaches the page (${ms} ms from save to paint)`);
   // One todo done: the Active filter shows one item. A link with the other link's hole and
   // handler would set "all" and show both.
@@ -150,12 +150,12 @@ try {
   await addTodo('three');
   check(await until(async () => (await text('.todo-count')) === '2 items left' && (await count('.todo-list li')) === 3), 'the page works after the markup edits');
   check(builds() === buildsBefore, `no build ran for the markup edits (builds: ${buildsBefore} before, ${builds()} after)`);
-  check(markups() >= 7, `shpc sent each markup edit with no build (${markups()} markup lines)`);
+  check(markups() >= 7, `boink sent each markup edit with no build (${markups()} markup lines)`);
   // A page loaded now gets the markup in "hello" (its wasm has the build's markup).
   await page.reload();
   check(await until(async () => (await text('h1')) === 'todos (dev 5)' && (await count('.todo-count.dev-l2')) === 0), 'a new page gets the markup edits');
   // Back to the original markup, still with no build.
-  writeFileSync(shp, original);
+  writeFileSync(boink, original);
   check(await until(async () => (await text('h1')) === 'todos'), 'the original markup is back with no build');
   check(builds() === buildsBefore, 'no build for the way back');
   const sorted = times.filter((x) => x !== null).sort((x, y) => x - y);
@@ -167,21 +167,21 @@ try {
   // ---- a code edit is level 1: a build and a new page
   await setMark('before');
   t0 = Date.now();
-  edit(shp, '" item left"', '" item to do"');
+  edit(boink, '" item left"', '" item to do"');
   check(await until(async () => (await mark()) === null && (await text('h1')) === 'todos'), `hole edit loads the page again (${Date.now() - t0} ms from save to paint)`);
   await addTodo('one');
   check(await until(async () => (await text('.todo-count')) === '1 item to do'), 'hole edit reaches the page');
   check(builds() === buildsBefore + 1, 'the hole edit ran a build (level 1)');
 
   await setMark('broken');
-  const goodShp = readFileSync(shp, 'utf8');
+  const goodBoink = readFileSync(boink, 'utf8');
   t0 = Date.now();
-  writeFileSync(shp, goodShp.replace('<strong>{left(model)}</strong>', '<strong>{left(model) +}</strong>'));
-  check(await until(async () => (await overlay())?.includes('TodoMvc.shp')), `a hole error shows the overlay at TodoMvc.shp (${Date.now() - t0} ms)`);
+  writeFileSync(boink, goodBoink.replace('<strong>{left(model)}</strong>', '<strong>{left(model) +}</strong>'));
+  check(await until(async () => (await overlay())?.includes('TodoMvc.boink')), `a hole error shows the overlay at TodoMvc.boink (${Date.now() - t0} ms)`);
   await addTodo('two');
   check(await until(async () => (await text('.todo-count')) === '2 items left'), 'the old template page still works under the overlay');
   check((await mark()) === 'broken', 'a failed template build does not load the page again');
-  writeFileSync(shp, goodShp);
+  writeFileSync(boink, goodBoink);
   // The fix gives the code of the running build again, so it is level 2: no build, no new page.
   const before = builds();
   check(await until(async () => (await overlay()) === null), 'the hole fix removes the overlay');

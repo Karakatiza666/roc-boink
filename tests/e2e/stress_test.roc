@@ -52,7 +52,7 @@ stats_js = "[app.liveBlocks(), app.subs(), app.exports.heap_live(), app.tasks()]
 
 main! = |_args| {
 	{ browser, page } = Browser.open!("stress", "#add")?
-	# The allocation gate (docs/SHPC_DESIGN.md 12.3), from the first state: an add,
+	# The allocation gate (docs/TEMPLATES_DESIGN.md 12.3), from the first state: an add,
 	# then "+" in the first row.
 	_ = Browser.eval!(page, "document.getElementById('add').click()")?
 	Browser.allocs!(page, "stress.add")?

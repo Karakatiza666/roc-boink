@@ -56,7 +56,7 @@ Our async testing exists today, but only as repo infrastructure. An app author g
 
 - **Five entry points, none documented for users.** `<app> --script FILE` (headless and simulation),
   `<app> --run` (headless real mode), `<app> --input FILE` (the window, phase 14, in progress), plus
-  `SHP_SIM_SEED`, `SHP_CHECK`, `SHP_TRACE` and `SHP_GOLDEN_WRITE`. Each is driven by a different
+  `BOINK_SIM_SEED`, `BOINK_CHECK`, `BOINK_TRACE` and `BOINK_GOLDEN_WRITE`. Each is driven by a different
   `run.sh`. Seeds 1 to 20 are looped in `tests/desktop/sched/run.sh`, not in the binary.
 - **The grammar is only in Zig doc comments** (`script.zig` and `tasks.zig` headers). Its powerful parts are
   invisible to an app author: `sim`, `advance`, `route`, `ws ... accept|send|close|drop`, `expect sent`,
@@ -131,19 +131,19 @@ One flag namespace, one runner choice per file, and the existing vocabulary with
 API changes.
 
 ```
-<app> --shp-test FILE...              run scripts; the steps choose the host:
+<app> --boink-test FILE...              run scripts; the steps choose the host:
                                       `sim` lines: simulation; `real`: real host; window-only steps
                                       (screenshot, idle): the window loop; neither: headless engine
-      --shp-seeds 0..20               simulation: every seed, steps must agree, trace golden at seed 0
-      --shp-golden FILE | --shp-update   compare the trace with FILE, or write it
-      --shp-report FILE.json          one record per step (line, verb, status, message, seed)
-      --shp-run [-- app args]         today's --run (tool mode)
-      --shp-check  --shp-trace[=FILE]  today's SHP_CHECK / SHP_TRACE
-      --shp-help                      every flag and env var, and the script verbs
+      --boink-seeds 0..20               simulation: every seed, steps must agree, trace golden at seed 0
+      --boink-golden FILE | --boink-update   compare the trace with FILE, or write it
+      --boink-report FILE.json          one record per step (line, verb, status, message, seed)
+      --boink-run [-- app args]         today's --run (tool mode)
+      --boink-check  --boink-trace[=FILE]  today's BOINK_CHECK / BOINK_TRACE
+      --boink-help                      every flag and env var, and the script verbs
       --                              everything after goes to init! untouched
 ```
 
-The `--shp-` prefix also fixes a real collision. Today a tool app that takes its own `--run` or `--script`
+The `--boink-` prefix also fixes a real collision. Today a tool app that takes its own `--run` or `--script`
 argument cannot get it. In roc-gui, "The host rejects unknown arguments" in its namespace
 (`roc-gui/docs/troubleshooting.adoc`).
 
@@ -166,7 +166,7 @@ argument cannot get it. In roc-gui, "The host rejects unknown arguments" in its 
 **The search example as an app-author test.** It is the same file as today, with the new verbs:
 
 ```
-# tests/search.txt   run: ./search --shp-test tests/search.txt --shp-seeds 0..20
+# tests/search.txt   run: ./search --boink-test tests/search.txt --boink-seeds 0..20
 args "http://a.test"
 sim
 route GET http://a.test/?q=ro 200 "roc\nrocket" 40
@@ -214,7 +214,7 @@ The ways out all need a host:
 - (c) Run the task in the real scheduler: T1 or T3.
 
 **Recommendation:** keep `Io.scripted` for what it is good at: pure-ish task logic (parsing, which URL,
-error mapping). Rename its doc to say "writes are dropped; to test writes use `--shp-test`". Do not add a
+error mapping). Rename its doc to say "writes are dropped; to test writes use `--boink-test`". Do not add a
 second simulator. **No.**
 
 ### 1.5 Proposal T3: typed tests in Roc, run by the simulation host (later, P3)
@@ -288,7 +288,7 @@ wasted.
 - **`expect` inside tasks.** An inline Roc `expect` in a task reports and keeps running in dev builds. Make
   the sim count failed inline expects (`roc_expect_failed` is already a host symbol) and fail the script.
   Cost: hours. **Do now, with T1.**
-- **Monkey mode** (our own idea, not a rival's). `--shp-monkey SEED STEPS` fires random events at random
+- **Monkey mode** (our own idea, not a rival's). `--boink-monkey SEED STEPS` fires random events at random
   handler nodes, types random text, advances random times, and checks the law and the debug checks after
   every step. Write-mode promise breaks (report section 6) and R7/R9 bugs show up without anyone writing a
   script. Cost: about 1 day on top of T1. **Later, P2**; it is the cheapest way to find
@@ -430,10 +430,10 @@ The reply effects (`ctx.get!`, `post!`, `after!`, `debounce!`) move to a "web co
 
 **Retire curried reply effects?** No.
 - Eleven web examples use them (`copies`, `fetch` ×5, `debounce`, `upload`, `blocks`, `stress` ×4,
-  `promises`, `review`, `navigation`, `calculator_shp`). On the block platform they are the *only* async
+  `promises`, `review`, `navigation`, `calculator_tpl`). On the block platform they are the *only* async
   path that writes the model.
 - The block platform's `access!` is `crash "this platform does not run Io tasks yet"`
-  (`platforms/shpadoinkle/main.roc:110`), so any `Io` task that reads or writes crashes there.
+  (`platforms/web/main.roc:110`), so any `Io` task that reads or writes crashes there.
   *(Done since: phase 18, part "Html task handlers" (DESIGN.md, implementation notes) gives the
   block platform `Io` tasks; the reply effects stay for the web examples that use them.)*
 
@@ -512,8 +512,8 @@ The handle (`Files.Dir`) is then passed to a component, which can reach only tha
 | A1 | Status quo, documented: "`Io` is full authority; review what you pass it" | 0 | same | none |
 | **A2** | **Runtime attenuation: `Io.restrict(io, allow) -> Io(s)`.** Masks call kinds by group; a denied op answers status 3 without reaching the host; children inherit it | ~40 lines of core Roc, no host work (checked: `stubs/packages/core/Io.roc`) | identical (pure Roc over `call!`) | medium: a library gets a narrowed `Io`; this is attenuation, not unforgeability |
 | B | **Handles for the file system** (`Grant.Dir` from `pick_dir!`/`data!`/drop; no path API) | part of section 5; host keeps a handle table | n/a (desktop) | high for files; matches both rivals |
-| C | roc-gui-style `Access` to `init!` and every acquisition | breaks every app header (`init! : Str, Ctx(Model) => Model` changes), Access threaded through state, a trusted grants UI, `--shp-cap-*` flags | breaks web apps unless the block platform passes a dummy | high, but its cost is roc-gui's whole doc chapter |
-| D | Terrocotta-style manifest (`--shp-allow net=api.example.com,files=~/Documents`) checked by the host | host-side allow-list per kind group; one flag | n/a | low: authority stays ambient inside the app |
+| C | roc-gui-style `Access` to `init!` and every acquisition | breaks every app header (`init! : Str, Ctx(Model) => Model` changes), Access threaded through state, a trusted grants UI, `--boink-cap-*` flags | breaks web apps unless the block platform passes a dummy | high, but its cost is roc-gui's whole doc chapter |
+| D | Terrocotta-style manifest (`--boink-allow net=api.example.com,files=~/Documents`) checked by the host | host-side allow-list per kind group; one flag | n/a | low: authority stays ambient inside the app |
 
 A2 sketch (checked):
 
@@ -565,7 +565,7 @@ Grant :: [].{
   chooser and drop paths can follow later as a variant of the same functions.
 - **C and D: no for now.** C changes the app contract shared with web; D adds a list nobody reads (roc-gui's
   chapter argues exactly this).
-- **Do now:** rename the dev flags `--shp-*` (T1) so that any future `--shp-cap-*` fits.
+- **Do now:** rename the dev flags `--boink-*` (T1) so that any future `--boink-cap-*` fits.
 
 ---
 
@@ -618,7 +618,7 @@ not validate the memory configuration.
 1. Set `.roc-version` to `2026-11-15-f25da45`. `scripts/fetch-tools.sh` already follows it.
 2. Run `roc fmt` (or `sed`) over the 8 `roc:` header pins: core, dvui, html, both platforms, the
    repros' `pf`.
-3. Run the whole matrix: `zig build test e2e-shp desktop-test-engine desktop-test-sched desktop-test-real
+3. Run the whole matrix: `zig build test e2e-web desktop-test-engine desktop-test-sched desktop-test-real
    desktop-check`.
 4. Keep the bug-1 workaround in `Task.spawn!` (harmless), but mark bugs 1–4 "absent on f25da45" in
    `roc-compiler-bugs.md`. Keep `-j1`.
@@ -878,7 +878,7 @@ footgun).
    `tests/desktop/sched/search.expected` are `[r]`, `[ro]` (the key only) and `expect tasks " "` (empty
    name). A real app with 5 loads cannot tell its failures apart.
 3. **A crash in a handler, a hole or a defer is fatal** (R14), with one stderr line and no crash file.
-4. **Debug facilities are split across env vars** (`SHP_CHECK`, `SHP_TRACE`) and a build option
+4. **Debug facilities are split across env vars** (`BOINK_CHECK`, `BOINK_TRACE`) and a build option
    (`-Ddesktop-check`). The "broken promise" checks run only in a check build *and* only on the code path
    that ran.
 5. **The busy detector cannot stop pure Roc** with no host calls (phase 11 notes), so a `while True {}` in a
@@ -911,8 +911,8 @@ footgun).
   `$XDG_STATE_HOME/<app>/log` (rotated at 1 MiB). On a fatal crash, write `crash-<time>.txt` with the
   message, the last 50 dispatched events and the task tree. **P2**, about 1 day; it is the difference
   between "it closed" and a bug report.
-- **Flags instead of env vars** (with T1): `--shp-check` (the law and debug checks at runtime; still
-  compiled in the check build), `--shp-trace=FILE.json` in Chrome trace event format (each task a track,
+- **Flags instead of env vars** (with T1): `--boink-check` (the law and debug checks at runtime; still
+  compiled in the check build), `--boink-trace=FILE.json` in Chrome trace event format (each task a track,
   waits as spans). Perfetto then shows a task tree's timing; our trace lines already have every event.
   **P2**, about 1 day.
 - **The dev overlay** of phase 17 (task counts and errors): add the last 5 task errors with their paths,
@@ -1017,14 +1017,14 @@ footgun).
    - `roc fmt --check`;
    - a pin check (every header equals `.roc-version`);
    - `check.sh`;
-   - `zig build test e2e-shp desktop-test-*`, capped, one job at a time.
+   - `zig build test e2e-web desktop-test-*`, capped, one job at a time.
 
    Plus `scripts/nightly-compat.sh` (section 4). GitHub Actions can call the same scripts later. P1 for
    the pin check (the f25da45 test showed every header carries its own pin, which is easy to miss).
 5. **API stability check** (Terrocotta's bump check): a script that runs `roc check` of the *previous
    release's* examples against the new packages. A failure means a breaking change and needs a version
    bump plus a CHANGELOG line. Later, P3.
-6. **`--shp-help` and `--shp-version`** (T1): print the platform version, the Roc nightly it was built
+6. **`--boink-help` and `--boink-version`** (T1): print the platform version, the Roc nightly it was built
    with, and the DVUI commit. Part of T1.
 
 ---
@@ -1040,7 +1040,7 @@ footgun).
 | Deterministic frame capture for docs (`io.capture().start!`, `--capture`) | Terrocotta `examples/ide/App.roc:85-86`, roc-ray | `screenshot NAME` in window scripts (T1) produces doc images too | with phase 14/16 |
 | Typed theme/appearance change wait | roc-gui `Appearance.next_change!` | `on_appearance` node (6.3) | P3 |
 | Benchmarks with captures | roc-gui `benchmarks.adoc`, Terrocotta `bench/` | we have `scripts/bench.sh` (web); add `expect calls` budgets per example script as regression guards (cheap, T1) | with T1 |
-| `SECURITY.md` | roc-gui | one paragraph: TLS (tls-records), CA bundle, `SHP_CA_FILE`, no ambient file access yet | P3 |
+| `SECURITY.md` | roc-gui | one paragraph: TLS (tls-records), CA bundle, `BOINK_CA_FILE`, no ambient file access yet | P3 |
 
 ---
 
@@ -1066,16 +1066,16 @@ Priority: P0 now and first; P1 now; P2 next (after phase 14/15); P3 later. "No" 
 | Rank | Item | Section | Cost | Web impact | Risk | Recommendation |
 |---|---|---|---|---|---|---|
 | 1 | Pin Roc to nightly f25da45: tested, every check/test/build passes; bugs 1–4 and the web `tasks.roc` speed crash are absent | 4 | 1 h + full test matrix | web moves to f25da45 too (fixes bug 3 there) | host runtime not yet run with f25da45 | **P0, do now** (own commit, after phase 14, gated on `zig build` matrix) |
-| 2 | T1: one `--shp-test` runner: seeds in the binary, JSON report, exit codes, `--shp-*` flag namespace, `expect model/requests/counters`, `click text`, exactly-one-match rule, miss diagnostics, real-mode `route` intercept, inline-`expect` failures | 1.3, 1.6 | 2–3 d | none | low; touches files phase 14 edits now | **P1, right after phase 14** |
+| 2 | T1: one `--boink-test` runner: seeds in the binary, JSON report, exit codes, `--boink-*` flag namespace, `expect model/requests/counters`, `click text`, exactly-one-match rule, miss diagnostics, real-mode `route` intercept, inline-`expect` failures | 1.3, 1.6 | 2–3 d | none | low; touches files phase 14 edits now | **P1, right after phase 14** |
 | 3 | `on_click_run`, `on_click_latest`, `on_submit_run`, `on_input_latest` in `Dvui`; tasks-first docs order; `signup.roc` off `ctx.post!`; drop unused `_ctx` handlers | 2 | 0.5 d | none now; `Html` gets them in phase 18 (not before: they would crash) | none | **P1, do now** |
 | 4 | Pin check + `scripts/ci.sh` + `scripts/nightly-compat.sh` (roc-gui's daily nightly job, local) | 4, 9 | 0.5 d | covers web too | none | **P1** |
-| 5 | Errors users can see: `Dvui.task_or`, named task paths (default to `Dvui.id`), log file + crash file, `--shp-trace=json` (Perfetto) | 7 | 2–3 d | `task_or` is core-shaped; web later | low | **P2** |
+| 5 | Errors users can see: `Dvui.task_or`, named task paths (default to `Dvui.id`), log file + crash file, `--boink-trace=json` (Perfetto) | 7 | 2–3 d | `task_or` is core-shaped; web later | low | **P2** |
 | 6 | Files: read/write (atomic)/list/watch/pickers/data dir; `Desktop.open!/notify!/env!` | 5 | 3–4 d | none (desktop modules) | chooser portability | **P2** |
 | 7 | `Timer.every!` (drift-free, skip late ticks), `Timer.debounce!`, monotonic kind 18 | 6 | 2 h | none | none | **P2** |
 | 8 | `Args` module (replaces 8 `arg_or` copies) | 8 | 1 h | usable by web apps | none | **P2** (do with any example touch) |
 | 9 | Release: path B + strip + `package-desktop.sh` + licenses + embedded fonts/images + examples archive | 9 | 3–4 d | none | low | **P2, with phase 17** |
 | 10 | `docs/DESKTOP.md` outline, cookbook from 5.4, troubleshooting page, `Try({}, _)` task annotation advice | 7, 8 | 1–2 d | none | none | **P2** (outline P1) |
-| 11 | Monkey mode (`--shp-monkey SEED STEPS`, law + checks per step) | 1.6 | 1 d after T1 | none | none | **P2** |
+| 11 | Monkey mode (`--boink-monkey SEED STEPS`, law + checks per step) | 1.6 | 1 d after T1 | none | none | **P2** |
 | 12 | T3: typed Roc tests (`pf.Sim`) run by the simulation host | 1.5 | 3 d | none | medium | **P3, later** |
 | 13 | `Io.restrict` (capability attenuation by kind group, pure Roc) | 3 | 0.5 d | works on web unchanged | none | **P3, later** (when packages appear) |
 | 14 | Process `run!` (cancel kills), then `spawn!` owned by the scope | 5 | 1–2 d | none | low | **P3** |

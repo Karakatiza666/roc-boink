@@ -20,7 +20,7 @@ drop #drop "/home/x/a.txt\n/home/x/b.png"
 expect text #status "Dropped /home/x/a.txt, /home/x/b.png"
 drag #sketch 20 30 120 80
 expect model "points: [(20"
-# The deprecated DVUI layout (run.sh under SHP_LAYOUT=dvui; widgets.txt otherwise): the
+# The deprecated DVUI layout (run.sh under BOINK_LAYOUT=dvui; widgets.txt otherwise): the
 # tag rect includes the row gap on the left (12 px): the handle is at 12..24.
 drag #steps 18 8 18 40
 expect model "order: [\"Review\", \"Ship\", \"Write\"]"

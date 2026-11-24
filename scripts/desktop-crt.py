@@ -3,7 +3,7 @@
 
 A desktop app links three producers of runtime routines: the Roc app (its object and the Roc
 builtins object that `roc build` adds, both from the Roc compiler), the Zig engine
-(`libshp_engine.a`, Zig's compiler-rt with `-fcompiler-rt`) and Rust (std and
+(`libboink_engine.a`, Zig's compiler-rt with `-fcompiler-rt`) and Rust (std and
 `compiler_builtins`, in `libhost.a`, which also bundles the Zig archive). A symbol defined
 strong (nm type T, D, B or R) by two of them is a duplicate definition (a link error, or one
 silently winning when it comes from an archive member). This lists, per producer, the strong
@@ -19,7 +19,7 @@ elf-aarch64, coff-x86_64, macho-x86_64, macho-arm64) and `--nm` an nm that reads
 llvm-nm for COFF and Mach-O, from rustup's llvm-tools). Mach-O names carry one more leading
 underscore, which is dropped before matching.
 
-    desktop-crt.py --roc ROC --host libhost.a --engine libshp_engine.a [--format F] [--nm NM]
+    desktop-crt.py --roc ROC --host libhost.a --engine libboink_engine.a [--format F] [--nm NM]
                    [--app APP.a ...] [--bin EXE ...]
 """
 import argparse, os, re, struct, subprocess, sys, tempfile

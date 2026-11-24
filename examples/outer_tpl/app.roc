@@ -1,5 +1,5 @@
 app [Model, init!, view, ops] {
-	pf: platform "../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
@@ -10,9 +10,9 @@ import core.Template
 import Outer
 
 # A template list whose items read an outer field that is a large list
-# (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.1, E7; docs/SHPC_DESIGN.md Q2): the
+# (docs/BOINK_SIGNALS.md 8.1, E7; docs/TEMPLATES_DESIGN.md Q2): the
 # `{#each}` is an `EachBy` with the fingerprint `Str.inspect(m.marks)`, 10,000
-# strings. Run with tests/e2e/outer_test.roc (scripts/shpc-e2e.sh).
+# strings. Run with tests/e2e/outer_test.roc (scripts/boink-e2e.sh).
 Model : Outer.Model
 
 init! : Str, Ctx(Model) => Model

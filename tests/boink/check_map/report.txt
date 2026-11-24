@@ -9,7 +9,7 @@ This function has the type:
 
     Str, Ctx(Jobs.Model) => Jobs.Model
 
-── ✗ type mismatch ────────────────────────────────────────────── Jobs.shp:16:17
+── ✗ type mismatch ────────────────────────────────────────────── Jobs.boink:16:17
 
 This string literal is being used where a non-string type is needed.
 
@@ -20,7 +20,7 @@ The type was determined to be:
 
     U64
 
-── ✗ type mismatch ────────────────────────────────────────────── Jobs.shp:16:58
+── ✗ type mismatch ────────────────────────────────────────────── Jobs.boink:16:58
 
 The first argument being passed to this function has the wrong type.
 
@@ -31,20 +31,20 @@ This argument has the type:
 
     Str
 
-But shp_flag needs the first argument to be:
+But boink_flag needs the first argument to be:
 
     Bool
 
-── ✗ type mismatch ────────────────────────────────────────────── Jobs.shp:16:58
+── ✗ type mismatch ────────────────────────────────────────────── Jobs.boink:16:58
 
 <li>{job.id + "x"}<input type="checkbox" bind:checked={job.title} /></li>
                                                        ^
 
-shpc wrote the code below for this `bind:checked (change), item` (.shpc/app/Jobs.roc:85:48):
+boink wrote the code below for this `bind:checked (change), item` (.boink/app/Jobs.roc:85:48):
 
 The type of the field title is incompatible.
 
-shp_over_0(m, env, d, |job| { ..job, title: event == "true" })
+boink_over_0(m, env, d, |job| { ..job, title: event == "true" })
                                             ^^^^^^^^^^^^^^^
 
 You are trying to update the title field to be the type:

@@ -11,7 +11,7 @@ import core.Lens
 import core.Attr
 
 # Label scopes (`Html.scope`) and handler write labels (`.writes`) of WRITES W2
-# (docs/SHPADOINKLE_WRITES.md 3.1, 3.5) on the plain desktop platform: the view is lowered
+# (docs/BOINK_WRITES.md 3.1, 3.5) on the plain desktop platform: the view is lowered
 # by `Template.lower_checked`, and the desktop engine reads its sets, so a write skips
 # the holes whose labels it misses (tests/desktop/sets/scopes.txt, scripts/desktop.sh sets).
 #

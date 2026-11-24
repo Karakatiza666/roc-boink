@@ -13,7 +13,7 @@
 //!   body     the response body (decompressed: gzip, deflate)
 //!
 //! The CA bundle is loaded once, at the first HTTPS request (or WebSocket `wss://`): the
-//! system bundle plus `Options.ca_file` (the host passes `SHP_CA_FILE`). Redirects are
+//! system bundle plus `Options.ca_file` (the host passes `BOINK_CA_FILE`). Redirects are
 //! followed (3) for requests without a body.
 const std = @import("std");
 const completion = @import("completion.zig");
@@ -30,18 +30,18 @@ pub const Options = struct {
     stack_size: usize = 1 << 20,
     /// Load the system CA bundle (`/etc/ssl/certs/...`, by `Certificate.Bundle.rescan`).
     system_ca: bool = true,
-    /// An extra PEM file of trusted certificates (absolute; `fromEnv` makes `SHP_CA_FILE` absolute).
+    /// An extra PEM file of trusted certificates (absolute; `fromEnv` makes `BOINK_CA_FILE` absolute).
     ca_file: ?[]const u8 = null,
     /// A response body over this fails the request with `BodyTooLarge` (status 0).
     max_body: usize = 256 << 20,
 
-    /// The defaults, with `ca_file` from the environment variable `SHP_CA_FILE`. A relative
+    /// The defaults, with `ca_file` from the environment variable `BOINK_CA_FILE`. A relative
     /// path is taken from the working directory (made absolute here, once); a path that
     /// does not resolve is reported on standard error, and the first HTTPS request then
     /// fails with `CertificateBundleLoadFailure`.
     pub fn fromEnv() Options {
         var o: Options = .{};
-        if (std.c.getenv("SHP_CA_FILE")) |p| o.ca_file = absolutePath(std.mem.span(p));
+        if (std.c.getenv("BOINK_CA_FILE")) |p| o.ca_file = absolutePath(std.mem.span(p));
         return o;
     }
 };
@@ -54,7 +54,7 @@ pub const Request = struct {
     /// 0: no timeout. Counted from `submit`, including the time queued.
     timeout_ms: u64 = 30_000,
     /// A smaller body limit than `Options.max_body` (0: that one). The kind-1 text gives it
-    /// as the pseudo header `shp-max-bytes` (`Io.Request.max_bytes`), which is not sent.
+    /// as the pseudo header `boink-max-bytes` (`Io.Request.max_bytes`), which is not sent.
     max_body: usize = 0,
 
     /// Parse the kind-1 text of `Io.call!` (DESIGN.md 5.3): `"METHOD URL\nname\tvalue\n..."`.
@@ -68,7 +68,7 @@ pub const Request = struct {
         while (lines.next()) |line| {
             if (line.len == 0) continue;
             const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.BadHeader;
-            if (std.mem.eql(u8, line[0..tab], "shp-max-bytes")) {
+            if (std.mem.eql(u8, line[0..tab], "boink-max-bytes")) {
                 max_body = std.fmt.parseInt(usize, line[tab + 1 ..], 10) catch return error.BadHeader;
                 continue;
             }
@@ -440,23 +440,23 @@ fn methodFromString(s: []const u8) ?std.http.Method {
 
 var ca_path_buf: [4096]u8 = undefined;
 
-/// `path` made absolute against the working directory (`SHP_CA_FILE`).
+/// `path` made absolute against the working directory (`BOINK_CA_FILE`).
 fn absolutePath(path: []const u8) []const u8 {
     if (path.len > 0 and path[0] == '/') return path;
     var cwd: [4096]u8 = undefined;
     const rc = std.os.linux.getcwd(&cwd, cwd.len);
     if (std.os.linux.errno(rc) != .SUCCESS) {
-        std.debug.print("[host] SHP_CA_FILE={s}: relative, and the working directory is unknown\n", .{path});
+        std.debug.print("[host] BOINK_CA_FILE={s}: relative, and the working directory is unknown\n", .{path});
         return path;
     }
     const dir = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&cwd)), 0);
     const full = std.fmt.bufPrint(&ca_path_buf, "{s}/{s}", .{ dir, path }) catch {
-        std.debug.print("[host] SHP_CA_FILE={s}: path too long\n", .{path});
+        std.debug.print("[host] BOINK_CA_FILE={s}: path too long\n", .{path});
         return path;
     };
     const z = std.fmt.bufPrintSentinel(&cwd, "{s}", .{full}, 0) catch return full;
     if (std.os.linux.errno(std.os.linux.faccessat(std.os.linux.AT.FDCWD, z.ptr, std.os.linux.R_OK, 0)) != .SUCCESS)
-        std.debug.print("[host] SHP_CA_FILE={s}: cannot read {s}\n", .{ path, full });
+        std.debug.print("[host] BOINK_CA_FILE={s}: cannot read {s}\n", .{ path, full });
     return full;
 }
 

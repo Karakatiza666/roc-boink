@@ -26,7 +26,7 @@ pub const Context = std.Io.fiber.Context;
 const page = std.heap.page_size_min;
 
 pub const Config = struct {
-    /// Usable stack per fiber (the platform option `SHP_TASK_STACK_MB`).
+    /// Usable stack per fiber (the platform option `BOINK_TASK_STACK_MB`).
     stack_size: usize = 8 * 1024 * 1024,
     /// `PROT_NONE` bytes below the stack. Zig's compiler_rt and glibc do not probe
     /// their frames (up to 16 KiB seen), so keep it well above that.

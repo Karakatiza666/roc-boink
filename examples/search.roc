@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../platforms/shpadoinkle/main.roc",
+	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
@@ -15,7 +15,7 @@ import core.Lens
 # `on_*_run`/`on_*_latest` handlers as `Dvui`, so this code ports to the desktop
 # unchanged. Each handler writes its pending state at once, then starts a task
 # that waits in place (JSPI) and writes the model when it has something to say.
-# The dev server (platforms/shpadoinkle/www/serve.mjs) answers /search (600 ms
+# The dev server (platforms/web/www/serve.mjs) answers /search (600 ms
 # for a one-letter query, 60 ms else; 500 for "boom"), /signup (400 ms; 409 for
 # "taken") and /after/<ms>.
 Row : { id : Str, status : Str }

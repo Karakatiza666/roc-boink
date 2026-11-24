@@ -21,7 +21,7 @@ Attr(s) := [
 	## changes no item that stays in a list (`Html.on_shape`), so the refresh
 	## skips the kept items that are not around the handler (4.6); 8, drop self:
 	## a `remove_if` in a stored list, which removes its own item or nothing
-	## (`Ctx.Zoom.drop_self`; the op has it as `n` 1, docs/SHPADOINKLE_WRITES.md 3.3).
+	## (`Ctx.Zoom.drop_self`; the op has it as `n` 1, docs/BOINK_WRITES.md 3.3).
 	## Event names are a contract between a frontend and its platform.
 	## The function is `Pure(Out.Fn(s))`, or `With(Ctx.Act(s))` for a handler
 	## that gets a Ctx. One variant for both: each variant costs code in each lift.
@@ -39,7 +39,7 @@ Attr(s) := [
 	Select(Str),
 ].{
 
-	# DVUI only (`Prop.quiet`, frozen; docs/SHPADOINKLE_WRITES.md 3.7): mode bit 2,
+	# DVUI only (`Prop.quiet`, frozen; docs/BOINK_WRITES.md 3.7): mode bit 2,
 	# "this write changes no list an `each` shows". A host with read sets ignores it
 	# (`compile.zig` clears the bit): the labels say what a handler writes, `rows[].n`
 	# for a write of items that keeps their list (`writes`). Not in `Html`.
@@ -53,7 +53,7 @@ Attr(s) := [
 	keeps_items : Attr(s) -> Attr(s)
 	keeps_items = |a| with_mode(a, 4)
 
-	## The places a handler writes, as labels (docs/SHPADOINKLE_WRITES.md 3.1):
+	## The places a handler writes, as labels (docs/BOINK_WRITES.md 3.1):
 	## paths of the model split by a space, relative to the `Lift.scope` around it.
 	## `on_keydown(add).writes("draft todos")`. An item segment `[]` names items of a
 	## list and promises the list stays (its length, order and keys, 3.7):

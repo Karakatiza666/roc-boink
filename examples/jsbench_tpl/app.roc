@@ -1,5 +1,5 @@
 app [Model, init!, view, ops] {
-	pf: platform "../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 	random: "https://github.com/niclas-ahden/roc-prng/releases/download/0.4.0/C3JpBYoPwC9SN5aweoh1Dux2K3iy4vfMTdAsWooE1HF5.tar.zst",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
@@ -12,7 +12,7 @@ import random.Random
 import Bench
 
 # The js-framework-benchmark table app (examples/jsbench.roc) from a template:
-# Bench.shp, compiled by shpc (zig/shpc/) to Bench.roc (docs/SHPC_DESIGN.md).
+# Bench.boink, compiled by boink (zig/boink/) to Bench.roc (docs/TEMPLATES_DESIGN.md).
 # The rows are `{#each ... select={selected}}`, the `each_sel` of layer 3.
 Model : Bench.Model
 

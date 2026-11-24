@@ -11,7 +11,7 @@ init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [{ id: 1, n: 0 }, { id: 2, n: 5 }] }
 </script>
 
-<!-- Item labels (W6, docs/SHPADOINKLE_WRITES.md 3.7): a write of an item field the key
+<!-- Item labels (W6, docs/BOINK_WRITES.md 3.7): a write of an item field the key
      does not read is `rows[].n`, which keeps the list; a write of a key field is the plain
      path `rows.id`, and so is a write through a derived list (`keep_if`), whose filter may
      read the field. -->

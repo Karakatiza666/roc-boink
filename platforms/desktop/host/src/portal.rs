@@ -3,7 +3,7 @@
 //! user's preference, but winit reports no system theme on Wayland or X11 and sends no
 //! `ThemeChanged` there, so without this every window is `light`.
 //!
-//! One thread (`shp-portal`) on the session bus, with zbus (already in the tree through
+//! One thread (`boink-portal`) on the session bus, with zbus (already in the tree through
 //! accesskit_unix): it subscribes to `org.freedesktop.portal.Settings.SettingChanged`
 //! for `org.freedesktop.appearance`, reads `color-scheme` once (`ReadOne`, or the
 //! deprecated `Read` of a version 1 portal), then follows the signal. The window loop
@@ -205,18 +205,18 @@ fn motion_answer(source: MotionSource, reduce: bool, how: &str) {
     }
 }
 
-/// Start the portal thread (once). `SHP_PORTAL=0` turns it off.
+/// Start the portal thread (once). `BOINK_PORTAL=0` turns it off.
 pub fn start() {
-    if std::env::var_os("SHP_PORTAL").is_some_and(|v| v == "0") {
+    if std::env::var_os("BOINK_PORTAL").is_some_and(|v| v == "0") {
         state().first_done = true;
         return;
     }
     if STARTED.set(Instant::now()).is_err() {
         return;
     }
-    let spawned = std::thread::Builder::new().name("shp-portal".into()).spawn(|| {
+    let spawned = std::thread::Builder::new().name("boink-portal".into()).spawn(|| {
         if let Err(e) = follow() {
-            if std::env::var_os("SHP_LOG_TIMING").is_some() {
+            if std::env::var_os("BOINK_LOG_TIMING").is_some() {
                 eprintln!("[host] colour scheme: no portal ({e})");
             }
         }
@@ -283,7 +283,7 @@ fn follow() -> zbus::Result<()> {
         Ok(Some(s)) => answer(s, "color-scheme"),
         Ok(None) => eprintln!("[host] colour scheme: the portal's {KEY} is not a number"),
         Err(e) => {
-            if std::env::var_os("SHP_LOG_TIMING").is_some() {
+            if std::env::var_os("BOINK_LOG_TIMING").is_some() {
                 eprintln!("[host] colour scheme: not read from the portal ({e})");
             }
         }

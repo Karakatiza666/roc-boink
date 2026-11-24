@@ -84,7 +84,7 @@ lines and the whole Roc side:
 - A Rust static library (GPUI) exposes a C ABI: tree snapshots or patches and frame calls in, widget
   event records out. The Zig host links it, as it links DVUI today.
 - **Fit:** GPUI rebuilds element trees per render, so walking our tree into `div().flex()...` elements
-  is natural; Taffy (CSS flex) matches our layout props better than DVUI's model; each Shpadoinkle block
+  is natural; Taffy (CSS flex) matches our layout props better than DVUI's model; each Boink block
   can map to a GPUI view that re-renders only when its holes change, which suits fine-grained updates;
   GPUI brings its SDF renderer and text shaping.
 - **Costs:**

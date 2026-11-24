@@ -1,6 +1,6 @@
 # W0: labels written by hand into the L3 ops
 
-Step W0 of `docs/SHPADOINKLE_WRITES.md` (section 7). It asks two things before any
+Step W0 of `docs/BOINK_WRITES.md` (section 7). It asks two things before any
 label code is written:
 
 1. Do labels pay in L3? The L3 TodoMVC and stress get the labels a named-lens view
@@ -16,7 +16,7 @@ Run of 2026-11-22. All sizes are `--opt=size`, release host.
 
 | Measure | Without labels | With labels | Change |
 |---|---|---|---|
-| L3 TodoMVC, the 12 steps of `scripts/shpc-ops-diff.mjs` | 218 hole calls | 167 | -23 % |
+| L3 TodoMVC, the 12 steps of `scripts/boink-ops-diff.mjs` | 218 hole calls | 167 | -23 % |
 | L3 stress, its 363 steps (300 random clicks, port messages, effects) | 5,706 | 3,498 | -39 % |
 | TodoMVC add (`add_test.roc`) | 16 | 13 | |
 
@@ -57,4 +57,4 @@ can reach, not of what an unchanged L3 app gets.
 | `on-str.patch` | The `Str` field in `Attr.On` (`On(event, mode, labels, act)`) for the size check, with `Template.lower` putting it in `b`. Web packages only (`Dvui` and the desktop `Window` not changed) |
 | `run.sh` | Builds and runs the comparison and the browser tests (see its header) |
 
-The two apps use forms that W6 removed from `Html` (`on_at`, `on_input_at`, `on_click_at`, `focus_keyed`; docs/SHPADOINKLE_WRITES.md 5). They are a record of W0: run them at commit `29f8322` or earlier.
+The two apps use forms that W6 removed from `Html` (`on_at`, `on_input_at`, `on_click_at`, `focus_keyed`; docs/BOINK_WRITES.md 5). They are a record of W0: run them at commit `29f8322` or earlier.

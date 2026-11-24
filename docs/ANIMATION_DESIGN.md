@@ -1,6 +1,6 @@
-# Shpadoinkle animation: design
+# Boink animation: design
 
-Status: design, 2026-11-23. Work queue item 6 of `docs/SHPADOINKLE_WRITES.md`. Steps A0 to A3 are built (desktop work queue Q8, 2026-11-23; `docs/gpu/blitz-design.md` 12); the rest is not. The probes are throwaway, in `.tmp/anim/`.
+Status: design, 2026-11-23. Work queue item 6 of `docs/BOINK_WRITES.md`. Steps A0 to A3 are built (desktop work queue Q8, 2026-11-23; `docs/gpu/blitz-design.md` 12); the rest is not. The probes are throwaway, in `.tmp/anim/`.
 
 Evidence labels: **[source]** read in the named code or doc. **[measured]** run in a probe. **[inferred]** reasoning, not checked. **[docs]** read in a vendor's documentation.
 
@@ -83,7 +83,7 @@ Performance per frame on the desktop: Stylo restyles only the animating nodes. L
 
 Recommended: S3. It keeps the template language Svelte-like. The Tailwind path needs no new class vocabulary: Tailwind and Headless UI docs apply as they are.
 
-### 3.2 `.shp`
+### 3.2 `.boink`
 
 ```html
 {#if open}
@@ -125,19 +125,19 @@ el("li", [Html.animate(Anim.flip({})), Html.transition(Anim.slide({}))], ...)
 Anim.custom({ duration: 400, css: |t, _u| "transform: scale(${t.to_str()})" })
 ```
 
-`Html.transition(spec)` is `Attr.Static("data-shp-t", spec)`, and similarly `data-shp-in`, `data-shp-out`, `data-shp-animate`. A spec is a short string, for example `fly y=20 duration=300 easing=cubic-bezier(.2,0,0,1) global`. So:
+`Html.transition(spec)` is `Attr.Static("data-boink-t", spec)`, and similarly `data-boink-in`, `data-boink-out`, `data-boink-animate`. A spec is a short string, for example `fly y=20 duration=300 easing=cubic-bezier(.2,0,0,1) global`. So:
 
 - There is no new `Attr` variant and no new `Template.Op` field. Each would cost code in every app (docs 7.2 of the signals doc).
 - `Anim.custom` samples `css(t, u)` about 30 times when the view is built, and the spec carries the keyframes. There is no Roc call at run time.
 - The static render keeps the attributes, so the render law and hydration see the same DOM.
-- Tailwind's scanner reads class names from the source text, so classes inside `.shp` and `.roc` strings are generated as usual.
+- Tailwind's scanner reads class names from the source text, so classes inside `.boink` and `.roc` strings are generated as usual.
 
 ### 3.4 Values
 
 ```roc
 Model : { bar : Motion.Tween, ... }
 # handler: m.bar = m.bar.to(0.8)
-# view:   <shp:frame on={bar = bar.step(event)} />   inside {#if bar.moving()}
+# view:   <boink:frame on={bar = bar.step(event)} />   inside {#if bar.moving()}
 #         L3: Html.show(|m| m.bar.moving(), Html.on_frame(|t, m| { ..m, bar: m.bar.step(t) }))
 ```
 
@@ -153,7 +153,7 @@ Model : { bar : Motion.Tween, ... }
 
 - `removeBlock(i)` checks `tmpl(i).out` (or, with a `|global` mark, the bit on any child template). With no outro, it does as now. With one, it emits `leave(i)`, stops the block's subscriptions, marks it `leaving`, and moves it from the slot's `kids` to a new `gone` list on the slot. Its handles stay reserved, so they are not reused.
 - `leaving` blocks are skipped by refresh, by `runActs` (a late event is dropped, like a stale handle), by the debug check and by `verify`.
-- New entry `shp_left(handle)`: the host says the outro ended. The engine emits `remove(i)` and frees the block. The host applies these ops at once; there is no Roc call.
+- New entry `boink_left(handle)`: the host says the outro ended. The engine emits `remove(i)` and frees the block. The host applies these ops at once; there is no Roc call.
 - A parent removed while children are leaving frees them with it. Its own `remove` range covers their nodes.
 - Insert anchors do not change. A new mount goes before the slot's anchor, so after the leaving nodes. Keyed moves use live neighbours.
 
@@ -178,7 +178,7 @@ When a reconcile of a slot whose item template has `animate` will insert, remove
 | Op | Words | Host action |
 |---|---|---|
 | `INTRO` | first, last | enter phase on the marked elements of the range |
-| `LEAVE` | block handle, first, last | leave phase; when no animation runs there, call `shp_left(handle)` |
+| `LEAVE` | block handle, first, last | leave phase; when no animation runs there, call `boink_left(handle)` |
 | `REVIVE` | first, last | reverse to the enter phase |
 | `FLIP` | anchor | record the rects of the marked items before the anchor; after this batch's layout, invert and play |
 
@@ -197,7 +197,7 @@ When a reconcile of a slot whose item template has `animate` will insert, remove
 | Step | Host action |
 |---|---|
 | Enter, `css` | Insert with `data-closed data-enter data-transition`. Flush the style once. Remove `data-closed`. When the element's animations end, remove `data-enter data-transition` |
-| Leave, `css` | Set `data-leave data-transition`, flush, set `data-closed`. Make the nodes inert (ignore their events). Wait for the animations under the range to end, then `shp_left` |
+| Leave, `css` | Set `data-leave data-transition`, flush, set `data-closed`. Make the nodes inert (ignore their events). Wait for the animations under the range to end, then `boink_left` |
 | Built-in or custom | Run its keyframes (built from the spec, `both` fill), then the same end detection |
 | End detection | "No running or pending animation or transition on the element or its subtree." With `motion-reduce:transition-none` there is none, so the removal is immediate. A guard timer ends a stuck leave (10 s) |
 | Reduced motion | The CSS kind follows the app's CSS. Built-ins become instant when the user asks for reduced motion (option, section 9) |
@@ -228,10 +228,10 @@ One host clock drives Stylo, the keyframes, the frame subscription's `event` (ms
 | Host | Mechanism |
 |---|---|
 | Desktop harness | Virtual clock, at 0 at start. New `advance MS` moves it, resolves, and runs leave checks and frame subscriptions; `wait MS` also moves it by MS. New `expect animating true\|false` (`is_animating`, leaving blocks, frame subscriptions), `expect leaving N`, `motion reduce\|no-preference`. `expect css` and `expect pixels` at fixed virtual times |
-| Web e2e | Playwright `page.clock` for timers and rAF. A check-build hook `__shp.anim.seek(ms)` pauses every `document.getAnimations()` entry and sets its `currentTime`. `__shp.anim.active()` counts running ones. Screenshots at fixed times |
+| Web e2e | Playwright `page.clock` for timers and rAF. A check-build hook `__boink.anim.seek(ms)` pauses every `document.getAnimations()` entry and sets its `currentTime`. `__boink.anim.active()` counts running ones. Screenshots at fixed times |
 | Engine (Zig) | Ops for leave, left, revive, parent removal during leave; events of a leaving block dropped; handles not reused before `left`; TodoMVC's ops byte-identical |
 | Core (`roc test`) | `Motion.step` values at fixed times; `Anim.custom` sampling |
-| Idle | After the last animation: `expect animating false`, and on a window run the frame counter stops (`SHP_LOG_TIMING`) |
+| Idle | After the last animation: `expect animating false`, and on a window run the frame counter stops (`BOINK_LOG_TIMING`) |
 
 Each Blitz patch has a test that fails without it, as for 0028-0034.
 
@@ -249,7 +249,7 @@ Each Blitz patch has a test that fails without it, as for 0028-0034.
 
 ## 8. Steps
 
-Owner areas: **shared** (engine, core, shpc, web) and **desktop** (Rust host, Blitz patches). A0 to A3 touch no shared file and can start now. A4 onward touch the engine, so they come after W6, as the queue says.
+Owner areas: **shared** (engine, core, boink, web) and **desktop** (Rust host, Blitz patches). A0 to A3 touch no shared file and can start now. A4 onward touch the engine, so they come after W6, as the queue says.
 
 | Step | Layer | Owner | Work | Gate |
 |---|---|---|---|---|
@@ -258,17 +258,17 @@ Owner areas: **shared** (engine, core, shpc, web) and **desktop** (Rust host, Bl
 | A2 | Stylo, Blitz | desktop | B2 | A new element with `@starting-style` reads 0.5 at 500 ms; Tailwind v4 `starting:` works. Fails without the patch. **Done** (2026-11-23, desktop queue Q8) |
 | A3 | Blitz, host | desktop | B3, then B4 and the event routing | Blitz unit tests; an `ontransitionend` handler test. **Done** (2026-11-23, desktop queue Q8) |
 | A3w | Web host, tests | shared (tests/e2e, runtime.js) after a desktop probe | Parity check, asked by the user 2026-11-24: animation is part of the HTML frontend, so the same app must animate the same way in the browser and on the desktop. Port `tests/desktop/queue/anim.roc` (CSS and Tailwind 4 transitions, `@keyframes`, `motion-safe:`/`motion-reduce:`, `starting:`, `::before`, transition plus `animate-*`, the eight transition and animation events reaching app handlers) to the web platform and check it with Playwright at fixed virtual times (`page.clock`, `emulateMedia({ reducedMotion })`, `getAnimations` seek), comparing values and event logs with the desktop expectations. Gaps found (for example `runtime.js` not delegating animation events) go to their owner | The same values and event logs on both hosts, within stated tolerances; each gap fixed or queued. **Done** (2026-11-24, 8.2): 62 of 66 checks the same, no web gap; the 4 differences and an event-order difference are desktop deviations, queued as Q8e and Q8f |
-| A4 | L1 engine, compile, web runtime, desktop opdom; L3 | shared, then desktop | Template bits, leaving blocks, `shp_left`, `INTRO`/`LEAVE`, the `css` kind, render law and debug check, `Html.transition/intro/outro`, `Anim.css` | Zig tests of 4.2; TodoMVC ops byte-identical; web release host growth stated and accepted; a dialog test on both hosts: values mid-way, nodes present at 100 ms and gone after 200 ms, `expect animating false` after |
+| A4 | L1 engine, compile, web runtime, desktop opdom; L3 | shared, then desktop | Template bits, leaving blocks, `boink_left`, `INTRO`/`LEAVE`, the `css` kind, render law and debug check, `Html.transition/intro/outro`, `Anim.css` | Zig tests of 4.2; TodoMVC ops byte-identical; web release host growth stated and accepted; a dialog test on both hosts: values mid-way, nodes present at 100 ms and gone after 200 ms, `expect animating false` after |
 | A5 | L1 engine | shared | Revival for `show` and `switch`, then keyed `each` | A toggle at 50 %: one element, its opacity goes back up from about 0.5 |
-| A6 | L4 shpc, lsp | shared | `transition:`, `in:`, `out:`, `animate:`, `\|local`/`\|global`; `shpc explain` | Goldens; the same ops as the L3 form |
+| A6 | L4 boink, lsp | shared | `transition:`, `in:`, `out:`, `animate:`, `\|local`/`\|global`; `boink explain` | Goldens; the same ops as the L3 form |
 | A7 | core `Anim`; both hosts | shared, then desktop | Built-ins, `Anim.custom`, reduced motion | Pixel goldens at fixed times on both hosts; keyframes registered once per template (a counter) |
 | A8 | engine, both hosts | shared, then desktop | `animate:flip`, leaving items fixed in place | Mid-reorder goldens; an each without the mark has identical ops |
-| A9 | core `Motion`, L3 `Html.on_frame`, `<shp:frame>`, both hosts | shared, then desktop | Values and the frame subscription | Values at virtual times; hole calls per frame equal the readers; idle when settled |
+| A9 | core `Motion`, L3 `Html.on_frame`, `<boink:frame>`, both hosts | shared, then desktop | Values and the frame subscription | Values at virtual times; hole calls per frame equal the readers; idle when settled |
 | A10 | `packages/ui`, examples | shared | Dialog, menu, select and toast with `Anim.css` and Tailwind; todos with `animate:flip` | Their goldens on both hosts |
 
 ## 8.1 Decisions (2026-11-23)
 
-Taken by the desktop manager session under the user's standing instruction (best long-term behaviour, keep Shpadoinkle's identity, decide with the design agent's recommendations). The user can still change any of them before its step is built; the syntax (1) is the one most worth a look, since it is part of the template language.
+Taken by the desktop manager session under the user's standing instruction (best long-term behaviour, keep Boink's identity, decide with the design agent's recommendations). The user can still change any of them before its step is built; the syntax (1) is the one most worth a look, since it is part of the template language.
 
 | Question | Decision |
 |---|---|
@@ -287,7 +287,7 @@ The parity check of step A3w. The committed web test is `tests/e2e/parity.mjs` (
 
 | Item | Desktop | Web |
 |---|---|---|
-| App | `tests/parity/anim/anim_desktop.roc` (until Q14: `tests/desktop/queue/anim.roc`) | `tests/parity/anim/anim_web.roc`: the same source. Only the header changes; `roc build --replace-dep ./platforms/desktop/main.roc ./platforms/shpadoinkle/main.roc` also builds it unchanged [measured] |
+| App | `tests/parity/anim/anim_desktop.roc` (until Q14: `tests/desktop/queue/anim.roc`) | `tests/parity/anim/anim_web.roc`: the same source. Only the header changes; `roc build --replace-dep ./platforms/desktop/main.roc ./platforms/web/main.roc` also builds it unchanged [measured] |
 | Steps and expectations | `tests/parity/anim/anim_*.txt` (`scripts/desktop.sh ui parity/anim/...`) | The same files, read by `tests/e2e/parity.mjs` (the probe `drive.mjs` before) |
 | Clock | The harness's virtual clock | A page hook: each animation is paused when it is first seen, then set to `currentTime = vt - start`; past its end it gets `finish()`, so the browser's own end, fill and events apply |
 | Reduced motion | `motion reduce` | `page.emulateMedia({ reducedMotion })` |
@@ -319,7 +319,7 @@ All opacity values (0, 0.15, 0.25, 0.5, 0.6, 1), colours (`rgb(...)` and Tailwin
 
 ### 8.2.3 Events
 
-The eight kinds reach `Html.on` handlers on both hosts. `runtime.js` adds one capture listener on the root per event kind, at the first `ON` op of that kind (`listen`, `platforms/shpadoinkle/www/runtime.js:1451`), so an app without these handlers pays nothing. The capture listener sees an event of a pseudo-element (target: the originating element) and bubbling to more than one handler, as the desktop router does.
+The eight kinds reach `Html.on` handlers on both hosts. `runtime.js` adds one capture listener on the root per event kind, at the first `ON` op of that kind (`listen`, `platforms/web/www/runtime.js:1451`), so an app without these handlers pays nothing. The capture listener sees an event of a pseudo-element (target: the originating element) and bubbling to more than one handler, as the desktop router does.
 
 | Script | Sequence of (element, kind) in `#all` |
 |---|---|

@@ -89,7 +89,7 @@ init! = |_flags, _ctx| { rows: [0, 1, 2].map(new_row), sel: "", next: 3, on: Boo
 						<button class="addtag" onclick={row.tags = row.tags.append("${row.id}-${row.tn.to_str()}"); row.tn = row.tn + 1}>+tag</button>
 						<button class="ten" onclick={row.n = row.n + 10}>+10</button>
 					</span>
-					<shp:port name="ping" on={row.pings = row.pings + 1} />
+					<boink:port name="ping" on={row.pings = row.pings + 1} />
 				</li>
 			{/key}
 		{/each}
@@ -104,7 +104,7 @@ init! = |_flags, _ctx| { rows: [0, 1, 2].map(new_row), sel: "", next: 3, on: Boo
 	{#if mode == "a"}
 		<i>mode a</i>
 	{:else}
-		<em>mode b {rows.len()}<shp:port name="ping" on={a = a + 1} /></em>
+		<em>mode b {rows.len()}<boink:port name="ping" on={a = a + 1} /></em>
 	{/if}
 	<button id="a" onclick={a = a + 1}>a={a}</button>
 	<button id="b" onclick={b = b + 1}>b={b}</button>

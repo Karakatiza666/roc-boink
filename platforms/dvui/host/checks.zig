@@ -1,6 +1,6 @@
 //! Script helpers shared by the two drivers of the script language: the headless driver
 //! (`script.zig`) and the window loop's scripted input (`loop.zig`). Added with the
-//! app-facing runner (`--shp-test`, docs/dvui/TESTING.md, improve-C T1):
+//! app-facing runner (`--boink-test`, docs/dvui/TESTING.md, improve-C T1):
 //!
 //! - **Text selectors.** An interaction step takes `text "..."` in place of SEL
 //!   (`click text "Sign up"`): the elements whose whole text is exactly that.

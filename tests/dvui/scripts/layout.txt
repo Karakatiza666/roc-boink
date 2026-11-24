@@ -2,7 +2,7 @@
 # Each page is compared with golden files in tests/dvui/goldens/: border rects of every
 # walked node after DVUI settled (`expect rects`) and the style facts DVUI got
 # (`expect styles`). Regenerate after an intended change: run the app with
-# SHP_GOLDEN_WRITE=1 in DVUI's src/fonts directory (the font_face path is relative), then
+# BOINK_GOLDEN_WRITE=1 in DVUI's src/fonts directory (the font_face path is relative), then
 # review the diff. Needs the DVUI driver (`zig build dvui-test-walk -Ddvui`).
 #
 # The first window's theme tokens became the DVUI theme once.

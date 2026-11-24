@@ -616,7 +616,7 @@ main! = |io| {
 	Ok({})
 }
 
-## The window is optional: `--shp-run` runs the same app with no window.
+## The window is optional: `--boink-run` runs the same app with no window.
 view : View(Model)
 view =
 	Dvui.window(
@@ -635,7 +635,7 @@ view =
 
 ```sh
 tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/fetch.roc < urls.txt   # with a progress window
-zig-out/dvui/fetch --shp-run < urls.txt > out.txt                                   # headless
+zig-out/dvui/fetch --boink-run < urls.txt > out.txt                                   # headless
 ```
 
 - `Task.spawn!` starts a child, and `fut.await!()` waits for its result. A child belongs to the scope that started it: when `main!` ends, unawaited children are canceled.
@@ -676,14 +676,14 @@ The same in CSS, from a stylesheet (`Dvui.stylesheet(sheet)`) and classes, lays 
 - Sizes: `Px(n)` and CSS lengths are the border box; `Pct(n)` and `%` are of the parent's content box; `calc(100% - 20px)` works.
 - Text wraps only with `wrap(Words)` (`white-space: normal`); its height follows the width it gets.
 - `tests/dvui/apps/flexgrid.roc` exercises grow, shrink and basis, wrapping, grid areas and spans, `absolute`, percentages and a culled 10,000-row list; its script `tests/dvui/scripts/flexgrid.txt` checks the boxes.
-- The old DVUI layout (`Dvui.layout(Dvui)`, `SHP_LAYOUT=dvui`) is deprecated; TROUBLESHOOTING.md, "The layout changed", lists what differs.
+- The old DVUI layout (`Dvui.layout(Dvui)`, `BOINK_LAYOUT=dvui`) is deprecated; TROUBLESHOOTING.md, "The layout changed", lists what differs.
 
 ## Styling with CSS: `class`, `style`, `stylesheet`
 
 The host has a CSS engine (docs/gpu/styling-css.md, milestone M1). A window carries stylesheets, widgets carry classes, and `Dvui.style("...")` adds inline declarations. This is the todos example with its look written as CSS. It produces the same pixels as the typed version: the test goldens are byte for byte the same. A box whose `display` comes from your CSS lays out as in a browser, so `.bar` would stretch the button to the entry's height; `align-items: flex-start` keeps the typed row's look.
 
 ```roc
-## Theme roles are custom properties (`--shp-<role>`): a theme switch needs no restyle.
+## Theme roles are custom properties (`--boink-<role>`): a theme switch needs no restyle.
 sheet : Str
 sheet =
 	\\.bar { display: flex; gap: 8px; align-items: flex-start }
@@ -691,9 +691,9 @@ sheet =
 	\\scroll { flex: 1 }
 	\\.list { gap: 4px }
 	\\.todo { gap: 8px; align-items: center; padding: 4px 8px; border-radius: 4px }
-	\\.todo:hover { background: var(--shp-primary-weak) }
+	\\.todo:hover { background: var(--boink-primary-weak) }
 	\\.todo > label { flex: 1; white-space: normal }
-	\\.footer { color: var(--shp-text-muted) }
+	\\.footer { color: var(--boink-text-muted) }
 
 view : View(Model)
 view =
@@ -701,7 +701,7 @@ view =
 		[Dvui.stylesheet(sheet), Dvui.title("Todos"), Dvui.theme_of(|m| if (m.dark) Theme.dark else Theme.light)],
 		[
 			Dvui.column(
-				[Dvui.style("padding: 16px; gap: 8px; background: var(--shp-surface)")],
+				[Dvui.style("padding: 16px; gap: 8px; background: var(--boink-surface)")],
 				[
 					Dvui.row([Dvui.class("bar")], [Dvui.text_input([Dvui.id("new")]), Dvui.button([Dvui.id("theme")], [Dvui.text("Theme")])]),
 					Dvui.scroll(Vertical, [], [Dvui.column([Dvui.class("list")], [Dvui.each(todos_lens, |t| t.id, item)])]),
@@ -731,12 +731,12 @@ Tailwind v4's classes work through the same CSS engine as any stylesheet (docs/g
 
 ```css
 @import "tailwindcss" source(none);
-@import "../../../packages/dvui/shpadoinkle.css";   /* the theme bridge */
+@import "../../../packages/dvui/boink.css";   /* the theme bridge */
 @source "./";                                       /* scan this directory's .roc files */
 @custom-variant dark (&:where(.dark, .dark *));     /* optional: `dark:` from a class */
 ```
 
-`shpadoinkle.css` (in `packages/dvui/`) maps Tailwind colours to the window theme's roles, which the host writes on every window as `--shp-*` variables: `bg-surface`, `bg-surface-subtle`, `text-text`, `text-muted`, `border-border`, `ring-focus`, `bg-primary`, `text-on-primary`, `bg-primary-weak`, `hover:bg-primary-hover`, `text-danger`, and the rest (the file lists them). They follow `theme`, `theme_of` and `theme_auto` with no rebuild. Opacity modifiers work on them too (`bg-primary/10`). Tailwind's own palette (`bg-slate-50`, `text-red-600`) is there as well. The preset also sets the browser's default text size (16px), so `text-sm` is 14px next to 16px text, as on the web.
+`boink.css` (in `packages/dvui/`) maps Tailwind colours to the window theme's roles, which the host writes on every window as `--boink-*` variables: `bg-surface`, `bg-surface-subtle`, `text-text`, `text-muted`, `border-border`, `ring-focus`, `bg-primary`, `text-on-primary`, `bg-primary-weak`, `hover:bg-primary-hover`, `text-danger`, and the rest (the file lists them). They follow `theme`, `theme_of` and `theme_auto` with no rebuild. Opacity modifiers work on them too (`bg-primary/10`). Tailwind's own palette (`bg-slate-50`, `text-red-600`) is there as well. The preset also sets the browser's default text size (16px), so `text-sm` is 14px next to 16px text, as on the web.
 
 **2. Generate `tw.css`** with the pinned Tailwind CLI (v4.3.5, MIT, one executable, no Node). In this checkout, `scripts/tailwind.sh` downloads it on first use into `tools/tailwind/` and checks its SHA-256:
 
@@ -1046,7 +1046,7 @@ view =
 - `Dvui.each_shared(lens, key, item)` gives each item a `Lens.Shared(Item, Shared)`. When `shared` changes, from any scope, every item refreshes.
 - `Dvui.each_with(lens, key, shared_lens, item)` and `Dvui.focus_with` / `focus_shared` are the general forms.
 - In an item task, `io.focus(Lens.local({}))` writes the item alone (`ticker.roc`'s `feed!`).
-- More: [docs/SHPADOINKLE_SHARED_STATE.md](../SHPADOINKLE_SHARED_STATE.md) (composables, written for the web, and the same on the desktop).
+- More: [docs/BOINK_SHARED_STATE.md](../BOINK_SHARED_STATE.md) (composables, written for the web, and the same on the desktop).
 
 ## Files, other programs, the clipboard
 
@@ -1217,7 +1217,7 @@ run_plugin! = |io| plugin_main!(Io.restrict(io, net_only))
 
 ## Testing a task
 
-There are two levels. Pure `expect`s with `TestHost` check which tasks the model runs, and the render law. `roc test` runs them. A test script run by `--shp-test` runs the real tasks with virtual time and scripted HTTP.
+There are two levels. Pure `expect`s with `TestHost` check which tasks the model runs, and the render law. `roc test` runs them. A test script run by `--boink-test` runs the real tasks with virtual time and scripted HTTP.
 
 ```roc
 app [Model, init!, view] {
@@ -1297,7 +1297,7 @@ expect counters running=0
 
 ```sh
 tools/zig/zig build dvui-test -Dapp=examples/dvui/lookup.roc -Dscript=examples/dvui/lookup.test.txt
-zig-out/dvui/lookup --shp-test examples/dvui/lookup.test.txt --shp-seeds 0..20
+zig-out/dvui/lookup --boink-test examples/dvui/lookup.test.txt --boink-seeds 0..20
 ```
 
 - `TestHost.tasks()` lists the mounted task nodes as `"name key"` (a `task_of` or `load` has the name `""`). The test host runs no task.

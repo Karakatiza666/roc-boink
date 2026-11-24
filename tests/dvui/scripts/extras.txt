@@ -1,5 +1,5 @@
 # Batch 3B (tests/dvui/apps/extras.roc) through DVUI's testing backend.
-# Regenerate the goldens after an intended change with SHP_GOLDEN_WRITE=1, then review.
+# Regenerate the goldens after an intended change with BOINK_GOLDEN_WRITE=1, then review.
 expect rects "../goldens/extras-styles.rects"
 expect styles "../goldens/extras-styles.styles"
 # style_if: one Bool hole picks one of two packed styles.

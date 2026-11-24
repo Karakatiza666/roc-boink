@@ -1,7 +1,7 @@
 <script lang="roc">
 # Desktop work queue Q0 (docs/gpu/blitz-design.md 12) in a template: the repro of the app
-# that found it (feldera-agentic-client, shpc 0.11.0), an `{#each}` of `path` in an `svg`,
-# plus an `{#if}` branch in an `svg` and a `foreignObject` with HTML in it (svg_shp.txt).
+# that found it (feldera-agentic-client, boink 0.11.0), an `{#each}` of `path` in an `svg`,
+# plus an `{#if}` branch in an `svg` and a `foreignObject` with HTML in it (svg_tpl.txt).
 Model : { paths : List({ k : U64, d : Str }), next : U64, round : Bool, fo : Bool }
 
 # A 10x10 square further right for each click of #add.

@@ -6,7 +6,7 @@ Date: 2026-11-20. This is a design proposal. Nothing here has been built into th
 
 **Inputs.**
 - `docs/gpu/comparison-terracotta-roc-gui.md` (called "the report" below).
-- `README.md`, `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` (called "signals" below), `docs/gpu/DESIGN.md`.
+- `README.md`, `docs/BOINK_SIGNALS.md` (called "signals" below), `docs/gpu/DESIGN.md`.
 - `packages/core`, `packages/html`, `packages/dvui`, `platforms/desktop/*.roc`, `platforms/desktop/host/engine/engine.zig`.
 - Every app in `examples/`, `examples/desktop/` and `tests/desktop/apps/`.
 - Fresh read-only clones in `.tmp/improve-A/rivals/`:
@@ -17,7 +17,7 @@ Date: 2026-11-20. This is a design proposal. Nothing here has been built into th
 
 1. **The copy experiment** (`.tmp/improve-A/exp/eqgate.roc`, `run.sh`, `run2.sh`, results in `results*.txt`) measures what an equality gate costs and whether holding the old list forces a copy (section 1.3).
 2. **The filtered-lens experiment** (`.tmp/improve-A/exp2/filt.roc`, `filt2.roc`) shows that the phase-7 positional setter reorders hidden items, and that a keyed merge does not (section 4.1).
-3. **Stub copies.** `.tmp/improve-A/stub/` holds copies of `packages/{core,html,dvui}`, `platforms/desktop/*.roc` and `platforms/shpadoinkle/*.roc` with the proposed API added. Every signature in this document is in those stubs, and the stubs pass:
+3. **Stub copies.** `.tmp/improve-A/stub/` holds copies of `packages/{core,html,dvui}`, `platforms/desktop/*.roc` and `platforms/web/*.roc` with the proposed API added. Every signature in this document is in those stubs, and the stubs pass:
    - `roc test` on core (32 expects, 4 of them new), html (29) and dvui (43).
    - `roc check` on **all 24 web apps** and **all 19 desktop apps and test apps**, unchanged, with `Html.each`/`Html.focus` and `Dvui.each`/`Dvui.focus` gated by `==`. So making the gate the default breaks no app in the repo.
    - `roc check` on the four "after" apps in `.tmp/improve-A/stub/apps/`: `todos_after.roc`, `policy_after.roc`, `pages_after.roc` (with the `Counter.roc` component module) and `lists_after.roc`.

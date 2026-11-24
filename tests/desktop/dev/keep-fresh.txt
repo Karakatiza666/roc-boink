@@ -2,9 +2,9 @@
 # Model renamed a field, or one without `keep`): `init!`'s model mounts, and a notice says
 # why over the window for a few seconds. It takes no pointer: the app takes input under it.
 expect count "#list > div" 0
-expect count #shp-dev-notice 1
+expect count #boink-dev-notice 1
 expect law
 type #new "tea"
 key Enter
 expect count "#list > div" 1
-until 8000 expect count #shp-dev-notice 0
+until 8000 expect count #boink-dev-notice 0

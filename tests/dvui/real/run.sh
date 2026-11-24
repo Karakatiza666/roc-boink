@@ -7,7 +7,7 @@
 #
 # - stdio.roc and lines.roc as CLI programs (`--run`, no window): stdin from a file,
 #   stdout compared with the golden (base URLs replaced by @BASE@/@SBASE@), exit code
-#   0, and the exit check of SHP_CHECK=1 (0 live Roc allocations, 0 tasks, 0 fiber
+#   0, and the exit check of BOINK_CHECK=1 (0 live Roc allocations, 0 tasks, 0 fiber
 #   stacks, one thread, the fds of the start, 0 misused completions; else exit 70).
 # - tests/dvui/apps/tool.roc: stdin arrives 300 ms late (a ticker task runs meanwhile),
 #   digest and clock kinds, `exit!(3)` with three tasks still running (R17: exit code 3,
@@ -31,9 +31,9 @@
 #   programs on PATH, the clipboard, a headless chooser, Io.restrict, HTTP max_bytes; stdout
 #   compared with fsprobe.expected, and the exit check (threads 1, fds as at the start).
 # - Batch 3C errors users can see: tool's task failure also lands in its log file
-#   ($XDG_STATE_HOME/<app>/log); `--shp-trace=FILE.json` writes a Chrome trace that parses,
+#   ($XDG_STATE_HOME/<app>/log); `--boink-trace=FILE.json` writes a Chrome trace that parses,
 #   with a span per task; tests/dvui/apps/pureloop.roc: a task in a pure loop is stopped
-#   after 5 s under --shp-check and the app goes on; a hole crash on the main stack writes a
+#   after 5 s under --boink-check and the app goes on; a hole crash on the main stack writes a
 #   crash file (message, last events, live tasks).
 # Every process has a time limit; the servers are killed at the end.
 set -u
@@ -78,7 +78,7 @@ BASE=http://127.0.0.1:$(cat "$DIR/http.port")
 SBASE=https://127.0.0.1:$(cat "$DIR/https.port")
 WSBASE=http://127.0.0.1:$(cat "$DIR/ws.port")
 WSSBASE=https://127.0.0.1:$(cat "$DIR/wss.port")
-export SHP_CA_FILE="$DIR/cert.pem"
+export BOINK_CA_FILE="$DIR/cert.pem"
 
 fails=0
 bad() {
@@ -107,7 +107,7 @@ expect_aborts() { # name before want
 cli() { # name exe in golden
 	sed -e "s#@BASE@#$BASE#g" -e "s#@SBASE@#$SBASE#g" "$3" > "$DIR/$1.in"
 	t0=$(date +%s%N)
-	SHP_CHECK=1 timeout 60 "$2" --run < "$DIR/$1.in" > "$DIR/$1.out" 2> "$DIR/$1.err"
+	BOINK_CHECK=1 timeout 60 "$2" --run < "$DIR/$1.in" > "$DIR/$1.out" 2> "$DIR/$1.err"
 	code=$?
 	t1=$(date +%s%N)
 	sed -e "s#$BASE#@BASE@#g" -e "s#$SBASE#@SBASE@#g" "$DIR/$1.out" > "$DIR/$1.norm"
@@ -142,13 +142,13 @@ script() { # name exe
 cli stdio "$STDIO" "$HERE/stdio.in" "$HERE/stdio.expected"
 cli lines "$LINES" "$HERE/lines.in" "$HERE/lines.expected"
 # Empty input: the program still ends with exit 0 and prints nothing.
-SHP_CHECK=1 timeout 30 "$LINES" --run < /dev/null > "$DIR/empty.out" 2> "$DIR/empty.err"
+BOINK_CHECK=1 timeout 30 "$LINES" --run < /dev/null > "$DIR/empty.out" 2> "$DIR/empty.err"
 code=$?
 if [ $code -ne 0 ] || [ -s "$DIR/empty.out" ]; then bad "lines with empty input: exit $code"; cat "$DIR/empty.err"; else echo "[real] lines --run with empty input: exit 0, no output"; fi
 
 # Tool mode: exit!(3) while other tasks run.
 t0=$(date +%s%N)
-(sleep 0.3; cat "$HERE/tool.in") | SHP_CHECK=1 timeout 30 "$TOOL" --run > "$DIR/tool.out" 2> "$DIR/tool.err"
+(sleep 0.3; cat "$HERE/tool.in") | BOINK_CHECK=1 timeout 30 "$TOOL" --run > "$DIR/tool.out" 2> "$DIR/tool.err"
 code=$?
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))
 if [ $code -ne 3 ]; then
@@ -174,8 +174,8 @@ else
 	bad "tool: no task failure line in $DIR/state/$(basename "$TOOL")/log"
 fi
 
-# Batch 3C: --shp-trace=FILE.json (Chrome trace events) of the same run.
-(sleep 0.3; cat "$HERE/tool.in") | timeout 30 "$TOOL" --shp-run --shp-trace="$DIR/tool.json" > /dev/null 2> "$DIR/tool-json.err"
+# Batch 3C: --boink-trace=FILE.json (Chrome trace events) of the same run.
+(sleep 0.3; cat "$HERE/tool.in") | timeout 30 "$TOOL" --boink-run --boink-trace="$DIR/tool.json" > /dev/null 2> "$DIR/tool-json.err"
 if python3 -I -c '
 import json, sys
 t = json.load(open(sys.argv[1]))["traceEvents"]
@@ -188,13 +188,13 @@ assert len(e) == len(b), (len(b), len(e))
 assert len(w) > 10
 print(len(t), len(b), len(w))
 ' "$DIR/tool.json" > "$DIR/tool-json.txt" 2>&1; then
-	echo "[real] tool --shp-trace=FILE.json: events, task spans, wait spans: $(cat "$DIR/tool-json.txt")"
+	echo "[real] tool --boink-trace=FILE.json: events, task spans, wait spans: $(cat "$DIR/tool-json.txt")"
 else
-	bad "tool --shp-trace=FILE.json: $(tail -3 "$DIR/tool-json.txt")"
+	bad "tool --boink-trace=FILE.json: $(tail -3 "$DIR/tool-json.txt")"
 fi
 
-# Batch 3C: the pure-loop stop (--shp-check) and the crash file.
-SHP_CHECK=1 timeout 30 "$PURELOOP" --run > "$DIR/pureloop.out" 2> "$DIR/pureloop.err"
+# Batch 3C: the pure-loop stop (--boink-check) and the crash file.
+BOINK_CHECK=1 timeout 30 "$PURELOOP" --run > "$DIR/pureloop.out" 2> "$DIR/pureloop.err"
 code=$?
 if [ $code -ne 0 ] || ! grep -qx 'alive after the stop' "$DIR/pureloop.out" || ! grep -q 'task crashed \[spin\]: ran 5 s without a host call' "$DIR/pureloop.err" || ! grep -q 'exit check: code 0' "$DIR/pureloop.err"; then
 	bad "pureloop: exit $code"
@@ -220,7 +220,7 @@ printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/xdg-open
 printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
 chmod +x "$DIR/bin/xdg-open" "$DIR/bin/notify-send"
 t0=$(date +%s%N)
-PATH="$DIR/bin:$PATH" XDG_DATA_HOME="$DIR/xdg-data" SHP_APP_NAME=fsprobe SHP_CHOOSER=/picked/file.txt SHP_CHECK=1 \
+PATH="$DIR/bin:$PATH" XDG_DATA_HOME="$DIR/xdg-data" BOINK_APP_NAME=fsprobe BOINK_CHOOSER=/picked/file.txt BOINK_CHECK=1 \
 	timeout 60 "$FSPROBE" --run "$DIR/fsprobe-work" "$BASE" > "$DIR/fsprobe.out" 2> "$DIR/fsprobe.err"
 code=$?
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))
@@ -283,7 +283,7 @@ for tls in plain tls; do
 	wsscript ticker "$TICKER" "$base" $tls
 	t0=$(date +%s%N)
 	wsurl=$(echo "$base" | sed -e 's#^http:#ws:#' -e 's#^https:#wss:#')
-	SHP_CHECK=1 timeout 60 "$WSPROBE" --run "$wsurl" > "$DIR/wsprobe-$tls.out" 2> "$DIR/wsprobe-$tls.err"
+	BOINK_CHECK=1 timeout 60 "$WSPROBE" --run "$wsurl" > "$DIR/wsprobe-$tls.out" 2> "$DIR/wsprobe-$tls.err"
 	code=$?
 	t1=$(date +%s%N)
 	if [ $code -ne 0 ]; then

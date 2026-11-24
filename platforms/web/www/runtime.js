@@ -1,7 +1,7 @@
-// Shpadoinkle runtime: run the block host (platforms/shpadoinkle/host/host.zig) and apply
+// Boink runtime: run the block host (platforms/web/host/host.zig) and apply
 // its ops to the DOM. Nodes are addressed by integer handles into `nodes`.
 //
-// Ops (u32 words, see platforms/shpadoinkle/host/ops.zig):
+// Ops (u32 words, see platforms/web/host/ops.zig):
 //   TEMPLATE(1) id html_ptr html_len n_refs (path_len path...)*
 //   CLONE(2) tmpl base before | TEXT(3) h value | ATTR(4) h name value
 //   PROP(5) h name value | BOOL(6) h name flag | ON(7) h event block handler
@@ -19,7 +19,7 @@
 //
 // Check mode (`check: true`): after each update, compare the live DOM with
 // the static render of the model (`Html.render`). This is the render law
-// (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 6.1). Results are in `app.law`.
+// (docs/BOINK_SIGNALS.md, 6.1). Results are in `app.law`.
 // The check host also checks the conventions the types do not enforce (6.7):
 // a broken promise (read set, item label, an `on_select` that wrote a list,
 // duplicate `each` key) is one line in `app.promises`. The release host has no such check.
@@ -72,7 +72,7 @@
 //
 // Subscriptions (SUB, UNSUB) start and stop with their block. A source fires
 // with `fire(block, index, data)`. Effects come from the host's effect queue
-// (platforms/shpadoinkle/host/host.zig, "Effects"); a result goes back through the
+// (platforms/web/host/host.zig, "Effects"); a result goes back through the
 // `reply_*` export of its payload type.
 const TEMPLATE = 1;
 const CLONE = 2;
@@ -179,7 +179,7 @@ function imports(module, wait, io) {
       env[i.name] = JSPI ? new WebAssembly.Suspending(wait) : () => 0;
     } else if (i.name === 'js_io') env[i.name] = io;
     else env[i.name] = () => {
-      throw new Error(`shpadoinkle: no import ${i.name}`);
+      throw new Error(`boink: no import ${i.name}`);
     };
   }
   return { env };
@@ -212,7 +212,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // update that asked, in a task of its own, so the rest of the key press that asked
   // (keypress, which a browser sends to the element focused by then) does not reach it:
   // Enter on a menu item that gives the focus back to its menu button must not click it.
-  outPorts.set('shp.focus', (v) => {
+  outPorts.set('boink.focus', (v) => {
     const i = v.indexOf(' ');
     let all = [];
     try {
@@ -231,7 +231,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   const stats = { calls: 0, keys: 0, ops: 0, ms: 0, write: 0 };
   // Adopt the server DOM on the first update. `hydrated`: true when it matched.
   let hydrating = hydrate && root.firstChild !== null;
-  // True after a level-2 markup change of `shpc dev` (`devApply`): no render law check then.
+  // True after a level-2 markup change of `boink dev` (`devApply`): no render law check then.
   let devMarkup = false;
   const hydration = { hydrated: false, error: null };
 
@@ -409,7 +409,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           const n = nodes[w[i++]];
           let ev;
           [ev, i] = sref(w, i);
-          (n.__shp ??= {})[ev] = [w[i++], w[i++]];
+          (n.__boink ??= {})[ev] = [w[i++], w[i++]];
           listen(ev);
           break;
         }
@@ -447,7 +447,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           break;
         }
         default:
-          throw new Error(`shpadoinkle: unknown op ${op} at word ${i - 1}`);
+          throw new Error(`boink: unknown op ${op} at word ${i - 1}`);
       }
     }
   }
@@ -498,7 +498,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         skipInline();
         return i;
       default:
-        throw new Error(`shpadoinkle: unknown op ${op} at word ${i - 1}`);
+        throw new Error(`boink: unknown op ${op} at word ${i - 1}`);
     }
   }
 
@@ -525,7 +525,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       return true;
     } catch (e) {
       hydration.error = e.message;
-      console.warn(`shpadoinkle: the server HTML does not match the view (${e.message}). Mounting from the templates.`);
+      console.warn(`boink: the server HTML does not match the view (${e.message}). Mounting from the templates.`);
       root.replaceChildren();
       return false;
     }
@@ -636,7 +636,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         starts.push([block, index, arg.trim()]);
         return () => {};
       default:
-        console.error(`shpadoinkle: unknown subscription ${kind}`);
+        console.error(`boink: unknown subscription ${kind}`);
         return () => {};
     }
   }
@@ -867,7 +867,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           // A task wrote: this update wakes the tasks in `when!`.
           break;
         default:
-          console.error(`shpadoinkle: unknown effect ${e.code}`);
+          console.error(`boink: unknown effect ${e.code}`);
       }
     }
   }
@@ -923,7 +923,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // Run task `t` now. Other tasks can wait at the same time.
   function startTask(t) {
     if (!runTaskAsync) {
-      console.error('shpadoinkle: a direct-style task needs JSPI (WebAssembly.Suspending)');
+      console.error('boink: a direct-style task needs JSPI (WebAssembly.Suspending)');
       x.drop_reply(t.id);
       ioTasks.delete(t.id);
       t.status = 2;
@@ -932,7 +932,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     }
     if (ioTasks.size > MAX_TASKS) {
       x.task_ctl(t.id, 1);
-      console.error(`shpadoinkle: more than ${MAX_TASKS} tasks: [${pathOf(t)}] canceled at once (R15)`);
+      console.error(`boink: more than ${MAX_TASKS} tasks: [${pathOf(t)}] canceled at once (R15)`);
     }
     pendingTasks++;
     runTaskAsync(t.id).then(
@@ -950,11 +950,11 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           // R9 on the web: a canceled task that reads through an `each` item that is
           // gone traps ("stale each index"). It was canceled, so it ends quietly there
           // (its defers apply; its heap leaks), as if its read had been its last wait.
-          console.warn(`shpadoinkle: canceled task [${pathOf(t)}] ended at: ${msg}`);
+          console.warn(`boink: canceled task [${pathOf(t)}] ended at: ${msg}`);
         } else {
           taskErrors.push(String(err));
           taskFailures.push(`${pathOf(t)}: ${msg}`);
-          console.error(`shpadoinkle: task failed [${pathOf(t)}]: ${msg}`, err);
+          console.error(`boink: task failed [${pathOf(t)}]: ${msg}`, err);
         }
         endTask(t, 2);
       },
@@ -1072,7 +1072,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         const path = pathOf(ioTasks.get(task));
         taskErrors.push(text);
         taskFailures.push(`${path}: ${text}`);
-        console.error(`shpadoinkle: task failed [${path}]: ${text}`);
+        console.error(`boink: task failed [${path}]: ${text}`);
         return 200;
       }
       case 15:
@@ -1112,7 +1112,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         if (k !== 63 && !live) {
           // R15: a canceled task that keeps waiting is abandoned: it never resumes.
           if (t && ++t.waits > WATCHDOG_WAITS) {
-            console.error(`shpadoinkle: task abandoned [${pathOf(t)}]: canceled, and it waited ${WATCHDOG_WAITS} more times (R15)`);
+            console.error(`boink: task abandoned [${pathOf(t)}]: canceled, and it waited ${WATCHDOG_WAITS} more times (R15)`);
             taskFailures.push(`${pathOf(t)}: abandoned`);
             endTask(t, 2);
             return new Promise(() => {});
@@ -1175,7 +1175,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       } else if (k === 20) return await wsConnect(t, num, text, out, stop);
       else if (k === 23 || k === 24) return await wsReceive(num, k === 24 ? Number(text) : -1, out, stop);
       else {
-        // "METHOD URL\nname\tvalue..."; `shp-max-bytes` is the body limit, not a header.
+        // "METHOD URL\nname\tvalue..."; `boink-max-bytes` is the body limit, not a header.
         const [first, ...lines] = text.split('\n');
         const sp = first.indexOf(' ');
         const headers = {};
@@ -1183,7 +1183,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         for (const line of lines) {
           const tab = line.indexOf('\t');
           if (tab < 0) continue;
-          if (line.slice(0, tab) === 'shp-max-bytes') max = Number(line.slice(tab + 1));
+          if (line.slice(0, tab) === 'boink-max-bytes') max = Number(line.slice(tab + 1));
           else headers[line.slice(0, tab)] = line.slice(tab + 1);
         }
         const opts = { method: first.slice(0, sp), headers, signal: ac.signal };
@@ -1399,7 +1399,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     const type = e.type;
     const found = [];
     for (let n = e.target; n; n = n.parentNode) {
-      const h = n.__shp && n.__shp[type];
+      const h = n.__boink && n.__boink[type];
       if (h) found.push(h);
       // An event that does not bubble (blur, focus, mouseenter) is only for its target.
       if (n === root || !e.bubbles) break;
@@ -1490,7 +1490,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     for (const line of str(p + 4, len).split('\n')) {
       if (line === '') continue;
       promises.push(line);
-      console.error(`shpadoinkle: ${line}`);
+      console.error(`boink: ${line}`);
     }
   }
 
@@ -1538,7 +1538,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     if (nestingSeen.has(line)) return;
     nestingSeen.add(line);
     promises.push(line);
-    console.error(`shpadoinkle: ${line}`);
+    console.error(`boink: ${line}`);
   }
 
   function checkLaw() {
@@ -1553,7 +1553,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     if (want !== got) {
       law.fails++;
       law.first ??= { want, got };
-      console.error('shpadoinkle: render law broken', { want, got });
+      console.error('boink: render law broken', { want, got });
     }
   }
 
@@ -1581,7 +1581,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     sendPort,
     onPort: (name, f) => outPorts.set(name, f),
     onPortCall: (name, f) => portCalls.set(name, f),
-    // `shpc dev` level 2 (dev-client.js): `f(exports)` calls `dev_specs`, then its ops are
+    // `boink dev` level 2 (dev-client.js): `f(exports)` calls `dev_specs`, then its ops are
     // applied. The static render is the build's markup after it, so the law check stops.
     devApply: (f) => {
       const r = guarded(() => f(x));

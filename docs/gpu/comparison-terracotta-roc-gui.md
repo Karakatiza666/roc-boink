@@ -1,4 +1,4 @@
-# Shpadoinkle (desktop plan) vs Terrocotta vs roc-gui: app code, reactivity, risk
+# Boink (desktop plan) vs Terrocotta vs roc-gui: app code, reactivity, risk
 
 Date: 2026-11-19. This is a local report. It is not a design decision.
 
@@ -6,7 +6,7 @@ Note (2026-11-24, WRITES W6): the write modes and lifts named below as of 2026-1
 
 ## 0. What was compared
 
-| | Shpadoinkle (ours) | Terrocotta | roc-gui |
+| | Boink (ours) | Terrocotta | roc-gui |
 |---|---|---|---|
 | Repo, commit | this worktree, branch `gpu-platform` (design through phase 10) | **https://github.com/obust/terrocotta** at `d497a06` (0.3.0, 2026-11-18). The user wrote "terrocotta", and that is the real repo name, not "terracotta". Description: "Clay meets Roc". It is a Roc package that builds native UI apps on the `roc-ray` platform (raylib) | https://github.com/lukewilliamboswell/roc-gui at `1281c0f` (0.1.0, 2026-11-11). A Roc platform with a Rust host on GPUI |
 | Compiler | Zig compiler, `nightly-2026-11-18-a520eed` | Zig compiler, pinned to `nightly-2026-11-15-f25da45` (`.roc-version`) | Zig compiler. CI takes the latest nightly; scripts pin `nightly-2026-11-10-f7d1f19` (`Blueprint.roc`) |

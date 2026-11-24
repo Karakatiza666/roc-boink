@@ -1,7 +1,7 @@
 app [Model, Msg, init, update, render, subscriptions] {
 	pf: platform "../joy/platform/main.roc",
 	html: "https://github.com/niclas-ahden/joy-html/releases/download/0.17.0/AcmwFzyfbsf5RALWNdX6cXw1cuuDXt96YfcysNqgFqoG.tar.zst",
-	shp: "../cont/main.roc",
+	boink: "../cont/main.roc",
 }
 
 import pf.Effect
@@ -9,9 +9,9 @@ import pf.Sub
 import pf.Http
 import html.Html exposing [div, input, select, option, text, button]
 import html.Attribute exposing [value, on_input, on_change, on_click]
-import shp.Cont
+import boink.Cont
 
-# The calculator from the Shpadoinkle tutorial. Each child view only knows its
+# The calculator from the Boink tutorial. Each child view only knows its
 # own state. `Cont.lift_html` (liftC) connects it to the Model through a lens.
 Op : [Add, Sub, Mul]
 Model : { op : Op, left : I64, right : I64, fetched : Str }

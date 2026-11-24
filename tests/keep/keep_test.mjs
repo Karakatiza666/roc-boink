@@ -1,6 +1,6 @@
 // Dev mode level 3 on the web platform (docs/DEV-MODEL-KEEP.md, step D4a): the TodoMVC
 // model through roc_keep_save and roc_keep_load, by the check host's exports `keep_save`,
-// `keep_put` and `keep_status` (platforms/shpadoinkle/host/host.zig). No DOM: `start`
+// `keep_put` and `keep_status` (platforms/web/host/host.zig). No DOM: `start`
 // runs `init!` and the mount into the op list, as scripts/prerender.mjs does.
 // Usage: node tests/keep/keep_test.mjs <dir> (tests/keep/run.sh builds the apps).
 import { readFile } from 'node:fs/promises';
@@ -47,7 +47,7 @@ async function check(what, f) {
   }
 }
 
-for (const name of ['todomvc-keep', 'todomvc_shp-keep']) {
+for (const name of ['todomvc-keep', 'todomvc_tpl-keep']) {
   let fresh;
   await check(`${name}: a fresh start saves the model of init!`, async () => {
     const a = await app(name);
@@ -100,7 +100,7 @@ await check('todomvc (plain check flavor): "no keep" both ways', async () => {
   assert.match(a.render(), /todo 1/);
 });
 
-for (const name of ['todomvc-keep-release', 'todomvc_shp-keep-release']) {
+for (const name of ['todomvc-keep-release', 'todomvc_tpl-keep-release']) {
   await check(`${name}: no keep exports, and it starts`, async () => {
     const r = await app(name);
     for (const e of ['keep_save', 'keep_put', 'keep_status']) assert.equal(r.x[e], undefined, e);

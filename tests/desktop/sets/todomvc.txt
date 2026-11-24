@@ -1,9 +1,9 @@
 args "3"
 # The read and write sets on the desktop (docs/gpu/blitz-design.md 12, "Sets and dev
-# mode"): TodoMVC from a template (examples/desktop/todomvc_shp), run on the `ops` flavor
-# (the op list shpc generates, with the sets) and on the plain platform (`view`, every set
+# mode"): TodoMVC from a template (examples/desktop/todomvc_tpl), run on the `ops` flavor
+# (the op list boink generates, with the sets) and on the plain platform (`view`, every set
 # "all") by scripts/desktop.sh sets, which compares the DOM after each step and sums the
-# hole calls. Under --shp-check the debug check verifies each update that skipped a hole.
+# hole calls. Under --boink-check the debug check verifies each update that skipped a hole.
 # `allocs NAME`: the allocation gate, per flavor (tests/desktop/alloc_limits.txt).
 expect count ".todo-list li" 3
 type .new-todo "milk"

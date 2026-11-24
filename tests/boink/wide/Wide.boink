@@ -2,8 +2,8 @@
 import core.Ctx
 
 # 30 fields, each read by a hole: the port's write of `f29` is bit 29 of the label
-# table, past the 28 bits a subscription's `n` holds, so shpc puts a label scope
-# around the subscription (docs/SHPADOINKLE_WRITES.md W3).
+# table, past the 28 bits a subscription's `n` holds, so boink puts a label scope
+# around the subscription (docs/BOINK_WRITES.md W3).
 Model : { f0 : I64, f1 : I64, f2 : I64, f3 : I64, f4 : I64, f5 : I64, f6 : I64, f7 : I64, f8 : I64, f9 : I64, f10 : I64, f11 : I64, f12 : I64, f13 : I64, f14 : I64, f15 : I64, f16 : I64, f17 : I64, f18 : I64, f19 : I64, f20 : I64, f21 : I64, f22 : I64, f23 : I64, f24 : I64, f25 : I64, f26 : I64, f27 : I64, f28 : I64, f29 : I64 }
 </script>
 
@@ -43,6 +43,6 @@ init! = |_flags, _ctx| { f0: 0, f1: 0, f2: 0, f3: 0, f4: 0, f5: 0, f6: 0, f7: 0,
 	<i>{f27}</i>
 	<i>{f28}</i>
 	<i>{f29}</i>
-	<shp:port name="ping" on={f29 = f29 + 1} />
-	<shp:port name="pong" on={f0 = f0 + 1} />
+	<boink:port name="ping" on={f29 = f29 + 1} />
+	<boink:port name="pong" on={f0 = f0 + 1} />
 </main>

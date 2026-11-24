@@ -1,7 +1,7 @@
 # The look of examples/dvui/todos.roc (typed props) as goldens: border rects and the
 # style facts DVUI got, light, with the pointer over a row, and dark. The same script
 # runs tests/dvui/apps/todos_css.roc (the same view styled by `Dvui.style("...")`
-# and a stylesheet, CSS M1), and with SHP_CSS_FULL=1 (every node through the full
+# and a stylesheet, CSS M1), and with BOINK_CSS_FULL=1 (every node through the full
 # cascade): all three must give these goldens byte for byte.
 type #new "milk"
 key enter

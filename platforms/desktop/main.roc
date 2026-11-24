@@ -117,7 +117,7 @@ render_for_host : Box(Model) -> Str
 render_for_host = |b| View.render(view, Box.unbox(b))
 
 # The model as text (`Str.inspect`), for `expect model` in test scripts
-# (`--shp-test`, docs/dvui/TESTING.md).
+# (`--boink-test`, docs/dvui/TESTING.md).
 inspect_for_host : Box(Model) -> Str
 inspect_for_host = |b| Str.inspect(Box.unbox(b))
 
@@ -177,7 +177,7 @@ ctx_for = |block| {
 				_ = Host.call!(49, if (b == "last") 1 else 0, a, [])
 				{}
 			}
-			# An edit report (W5, docs/SHPADOINKLE_WRITES.md 3.4): the host passes it to the
+			# An edit report (W5, docs/BOINK_WRITES.md 3.4): the host passes it to the
 			# engine at once, while the handler runs, and the refresh after the handler
 			# applies it to the stored eaches of the list the handler names with `=`.
 			10 => Host.edit!(a, b)

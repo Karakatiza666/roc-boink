@@ -1,8 +1,8 @@
-# Shpadoinkle: layers and a Svelte-like template language
+# Boink: layers and a Svelte-like template language
 
-Status: design, 2026-10-12. Base: commit `12460db`. Companion of `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` (named "signals doc" below).
+Status: design, 2026-10-12. Base: commit `12460db`. Companion of `docs/BOINK_SIGNALS.md` (named "signals doc" below).
 
-Update, release 0.0.1 (2026-11-19): step 2 of the plan (8) is done in this form. Layer 1 is the platform `platforms/shpadoinkle/`, layer 2 the package `core/` (modules `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Out`, `Attr`, `TestHost`), layer 3 the package `html/` (namespace `Html`). Each is its own release bundle (`scripts/release.sh`, `CHANGELOG.md`), with release names `shpadoinkle-signals` (layer 1; `shpadoinkle-signals-check` with the check host), `shpadoinkle` (layer 2) and `shpadoinkle-html` (layer 3). App headers keep the aliases `pf`, `core` and `html`. Code size did not change (sum of 22 apps: -166 bytes). Not done in step 2: the op code table shared by Roc and Zig. Shared state with composables (`focus_shared`, `each_shared`) is in `docs/SHPADOINKLE_SHARED_STATE.md`. File and line references below are for commit `12460db`, before the split.
+Update, release 0.0.1 (2026-11-19): step 2 of the plan (8) is done in this form. Layer 1 is the platform `platforms/web/`, layer 2 the package `core/` (modules `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Out`, `Attr`, `TestHost`), layer 3 the package `html/` (namespace `Html`). Each is its own release bundle (`scripts/release.sh`, `CHANGELOG.md`), with release names `boink-signals` (layer 1; `boink-signals-check` with the check host), `boink` (layer 2) and `boink-html` (layer 3). App headers keep the aliases `pf`, `core` and `html`. Code size did not change (sum of 22 apps: -166 bytes). Not done in step 2: the op code table shared by Roc and Zig. Shared state with composables (`focus_shared`, `each_shared`) is in `docs/BOINK_SHARED_STATE.md`. File and line references below are for commit `12460db`, before the split.
 
 ## 1. Goal
 
@@ -19,13 +19,13 @@ Update, release 0.0.1 (2026-11-19): step 2 of the plan (8) is done in this form.
 | Finding | Evidence | Section |
 |---|---|---|
 | The view is a top-level constant, so Roc builds it at compile time. Building the template tree costs no code | `dbg` in `view` prints during `roc check`; the app's own source lines are 3 KB of code in TodoMVC | 3.2 |
-| The Svelte 5 "runtime" already exists: it is layer 1 (Zig host and `runtime.js`). Templates are data, and `each`, `if`, `switch`, keyed reconcile and refresh are shared host code | `platforms/shpadoinkle/host/` | 5.1 |
+| The Svelte 5 "runtime" already exists: it is layer 1 (Zig host and `runtime.js`). Templates are data, and `each`, `if`, `switch`, keyed reconcile and refresh are shared host code | `platforms/web/host/` | 5.1 |
 | The code for each component is in the typed lifting (layer 2): one `lift` instance and its lambda-set dispatch for each part type | TodoMVC debug build: `Html.roc` 16.1 KB, compiler-generated dispatch and refcount code 27.1 KB, `Lens.roc` 2.8 KB | 5.2 |
 | A template compiler can do the lifting in the source it writes: holes and handlers at the root type with the env index. No `Lens`, no `focus`, no `lift` | Hand-written probe `experiments/flat-todomvc/app.roc`: 136,453 bytes against 156,934 (-13 %). It passes the 15 TodoMVC browser tests in check mode | 5.3 |
 | A second change halves the cost of each hole: all hole bodies in one `match` function and all handler bodies in another, as Elm's `view` and `update`. A hole holds only its index | `experiments/flat-todomvc/indexed.roc`: 126,753 bytes. A one-line hole costs 262 bytes, not 786. 15 browser tests pass | 5.4 |
 | The rest of the gap to Joy (40 KB) is mostly fixed cost, not cost for each component: the run-time template lowering, the host template compiler and reconcile, Zig std instances, and the bench flag in `init!` | Audit by function | 5.4 |
 | Lenses as data, or one shared `lift` for all types, are not possible in Roc today | No reflection; no existential types; `Box.unbox` of a function costs 105 KB to 120 KB | 5.5 |
-| Layer 4 is a build-time generator (Zig) from `.shp` files to Roc modules. It emits core values directly, not layer 3 calls | | 6 |
+| Layer 4 is a build-time generator (Zig) from `.boink` files to Roc modules. It emits core values directly, not layer 3 calls | | 6 |
 | A generator knows which model paths each hole reads and each handler writes. It can infer the quiet mode and, later, give the host a dirty mask for each hole (Svelte 3 `$$dirty` style) | | 6.5, 8 |
 
 ## 3. Layers today
@@ -43,7 +43,7 @@ Update, release 0.0.1 (2026-11-19): step 2 of the plan (8) is done in this form.
  +---------------------------------------------------------------------+
       |  view : Html(Model)   (platform `requires`)
       v
- +-------------------- shpadoinkle/ ------------------------------------+
+ +-------------------- boink/ ------------------------------------+
  | L1  block runtime   platform/main.roc, Template.roc (lower to ops),  |
  |                     Host.roc (hosted fns), host/*.zig, www/runtime.js|
  +---------------------------------------------------------------------+
@@ -56,9 +56,9 @@ The layers are clean in idea. In the code, L2 and L3 are one module, and some L1
 | Coupling | Where | Effect |
 |---|---|---|
 | The core node union and the HTML combinators are one nominal type `Html(s)` with its methods | `packages/html/Html.roc:9` | L2 and L3 cannot be separate modules: Roc puts methods in the module of their type |
-| L1 op codes are L3 numbers: hole kinds 11 to 14, handler code `20 + mode` | `packages/core/Attr.roc:12`, `packages/core/Template.roc:31`, `platforms/shpadoinkle/host/compile.zig:55` | A new hole kind changes three files |
+| L1 op codes are L3 numbers: hole kinds 11 to 14, handler code `20 + mode` | `packages/core/Attr.roc:12`, `packages/core/Template.roc:31`, `platforms/web/host/compile.zig:55` | A new hole kind changes three files |
 | `Ctx.Effect` lists the hosted functions of L1 | `packages/core/Ctx.roc:25` | A new platform effect changes the core |
-| The static render (the meaning) is in L3; L1 calls it through the `law` package | `packages/html/Html.roc:557`, `platforms/shpadoinkle/main.roc:108` | |
+| The static render (the meaning) is in L3; L1 calls it through the `law` package | `packages/html/Html.roc:557`, `platforms/web/main.roc:108` | |
 | `TestHost` is a second copy of the L1 update rule, in Roc | `packages/core/TestHost.roc` (856 lines) | Two implementations of the refresh rules |
 | Event data formats of `runtime.js` are parsed in L3 | `key_event` `packages/html/Html.roc:623`, `file_info` `:634` | |
 | `Template.lower` (L1) walks the L2 node union | `packages/core/Template.roc:59` | Correct place: L1 consumes L2 |
@@ -70,13 +70,13 @@ The view is built at compile time. A `dbg` at the start of the TodoMVC `view` pr
 ### 4.1 Five parts
 
 ```
-         plain Roc component                     template component (.shp)
+         plain Roc component                     template component (.boink)
                  |                                        |
                  v                                        v
    +---------------------------+          +------------------------------+
-   | L3  Html: HTML vocabulary |          | L4  shpc: template compiler  |
+   | L3  Html: HTML vocabulary |          | L4  boink: template compiler  |
    |  el, class_of, on_click   |          |  (Zig, build time)           |
-   +---------------------------+          |  .shp -> Roc module          |
+   +---------------------------+          |  .boink -> Roc module          |
                  |                        +------------------------------+
                  v                                        |
    +---------------------------+                          |
@@ -151,7 +151,7 @@ It is the `Zoom` of signals doc 4.3 without `take!`, `put`, `list`, `drop` and `
 
 Solid output is close to Svelte 5 output. The Svelte 4 to 5 change is the move of per-component update code into the runtime.
 
-| Svelte 5 part | Shpadoinkle part |
+| Svelte 5 part | Boink part |
 |---|---|
 | Template string, cloned | Template ops, compiled one time by `compile.zig`, cloned by `runtime.js` |
 | `$.each`, `$.if`, keyed reconcile | Host: slots, `each` reconcile with LIS, `switch` |
@@ -254,7 +254,7 @@ So with the indexed form, TodoMVC is about 35 KB over Joy if the bench flag is n
 
 ### 6.1 Form of a component
 
-One `.shp` file is one Roc type module. The `<script>` block is Roc code. The markup is the view.
+One `.boink` file is one Roc type module. The `<script>` block is Roc code. The markup is the view.
 
 ```html
 <script lang="roc" model="Model">
@@ -306,7 +306,7 @@ visible = |f, t| f == "all" or (f == "active") == !t.done
 | `{#snippet row(p)}...{/snippet}`, `{@render row(path)}` | A Roc function `Scope(s, a) -> View(s)` | One instance for each root type |
 | `<Child prop={path} label="x" />` | `Child.view(scope_of(path), "x")` | Bindable props are paths; other props are values |
 | `{@render Foo.view at path}` | `Html.focus(lens_of(path), Foo.view)` | Embeds plain Roc (4.3) |
-| `<shp:window onkeydown={...} />`, `<shp:every ms={1000} ontick={...} />`, `<shp:port name="x" ...>` | `Sub(...)` | As `<svelte:window>` |
+| `<boink:window onkeydown={...} />`, `<boink:every ms={1000} ontick={...} />`, `<boink:port name="x" ...>` | `Sub(...)` | As `<svelte:window>` |
 | `{@const x = e}` | A `let` in each hole after it in the block | |
 | `{@html e}` | Not in version 1 | Needs a raw HTML hole in L1 |
 
@@ -318,7 +318,7 @@ The generator does not change the user's expression. It puts the names the expre
 texts : U64, Model, List(U64), U64 -> Str
 texts = |i, m, env, d|
 	match i {
-		# todo.shp:14:26
+		# todo.boink:14:26
 		13 => {
 			todo = todos_item(m, env, d)
 			todo.title
@@ -380,16 +380,16 @@ The check host verifies the quiet and shape promises (signals doc 4.7), so a wro
 
 | Choice | Reason |
 |---|---|
-| `shpc`, a program run by `build.zig` before `roc build`. Zig or Roc: both are possible | Zig: no other platform to fetch, and `compile.zig` has the HTML rules. Roc (on basic-cli): the project's own language, and fast enough, because it is compiled native code and a template is a few KB. Roc cannot generate Roc source inside the app build (no macros), so a Roc parser is a separate command, not a library the app calls |
-| Output: `Foo.roc` next to `Foo.shp`, in `.gitignore` | Roc checks it as normal code |
+| `boink`, a program run by `build.zig` before `roc build`. Zig or Roc: both are possible | Zig: no other platform to fetch, and `compile.zig` has the HTML rules. Roc (on basic-cli): the project's own language, and fast enough, because it is compiled native code and a template is a few KB. Roc cannot generate Roc source inside the app build (no macros), so a Roc parser is a separate command, not a library the app calls |
+| Output: `Foo.roc` next to `Foo.boink`, in `.gitignore` | Roc checks it as normal code |
 | Parsers: an HTML tokenizer (subset), the block syntax, a Roc expression scanner (balanced `()[]{}`, strings with `${}`, names not after `.`) | No full Roc parser |
-| A `# file.shp:line:col` comment above each generated hole; `shpc check` maps Roc error locations back | Errors name the template line |
+| A `# file.boink:line:col` comment above each generated hole; `boink check` maps Roc error locations back | Errors name the template line |
 
 Rejected for version 1:
 
 | Option | Why not |
 |---|---|
-| Parse the template in Roc at compile time: `import "todo.shp" as src : Str`, `view = Tpl.parse(src, bindings)` | Roc runs it at build time, so it is legal and no tool is needed. But expressions can only be names in a Roc table of bindings, and the parts still go through `lift`: no size gain |
+| Parse the template in Roc at compile time: `import "todo.boink" as src : Str`, `view = Tpl.parse(src, bindings)` | Roc runs it at build time, so it is legal and no tool is needed. But expressions can only be names in a Roc table of bindings, and the parts still go through `lift`: no size gain |
 | Parse at run time, in the host | Same limit on expressions, and the parser ships in each app |
 | Generate L3 calls (`Html.el`, `Html.each`) | Simple, but keeps `lift` and loses the 5.3 saving |
 
@@ -412,15 +412,15 @@ Each step ends with `zig build test`, `zig build e2e` and a size table for TodoM
 | 1 | Measure more probes by hand: jsbench and stress in the indexed style (5.4), with a `Ctx` handler in an item; inline item writes in `acts`; the op list emitted directly in place of `Template.lower` | Saving on each app; no app larger |
 | 2 | Split the package: `View` (IR, constructors, render), `Lift` (L2b), `Html` namespace (L3). Op code table shared by Roc and Zig | Sizes equal within 0.5 KB; apps change only `Html(Model)` to `View(Model)` |
 | 3 | `Scope(s, a)` and the `Gen` helpers; L3 `each_at` and `text_at` | Probe 5.3 rewritten with them, same size |
-| 4 | `shpc` version 1: elements, text, attributes, `class` join, `{#if}`, `{#each}`, `{#key}`, `bind:`, handlers with mode inference, error mapping | TodoMVC as `.shp` passes its 15 browser tests; size within 1 KB of the indexed probe |
-| 5 | Snippets, components, `each ... selected=`, subscriptions, `Ctx` handlers | jsbench as `.shp`; `jsbench_test` hole counts equal |
+| 4 | `boink` version 1: elements, text, attributes, `class` join, `{#if}`, `{#each}`, `{#key}`, `bind:`, handlers with mode inference, error mapping | TodoMVC as `.boink` passes its 15 browser tests; size within 1 KB of the indexed probe |
+| 5 | Snippets, components, `each ... selected=`, subscriptions, `Ctx` handlers | jsbench as `.boink`; `jsbench_test` hole counts equal |
 | 6 | Dirty masks: each hole gets the paths it reads, each handler the paths it writes; the host skips a hole with no common path (Svelte 3 `$$dirty`) | Needs a new op field (glue change); hole counts in TodoMVC fall for root writes |
 
 ## 9. Risks and open questions
 
 | Risk | Note |
 |---|---|
-| Generated code is not "the user's code" for tools | No language server for `.shp`. Error mapping covers `roc check` only |
+| Generated code is not "the user's code" for tools | No language server for `.boink`. Error mapping covers `roc check` only |
 | The probe measures one app | Step 1 measures more; the saving can be smaller in an app with few part types |
 | A path only form for `{#each xs}` | A filtered list (`todos.keep_if(...)`) cannot be an `each` source: the env index must point into the model list. Use `{#if}` in the item, or a future `each` with an index map |
 | Mode inference is conservative | A call with `model` makes the write full; the user can state `\|shape` |

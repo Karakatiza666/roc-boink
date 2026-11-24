@@ -1,7 +1,7 @@
 app [Model, init!, view] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
-	pf: platform "../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import html.Html
@@ -14,7 +14,7 @@ import core.Ctx
 # `change` and set the state (the Joy TodoMVC tests send `change`). The parts that
 # read or write one field are in a label scope (`Html.scope`), and the root handlers
 # say what they write (`.writes`), so a host with read sets skips the holes a write
-# does not reach (docs/SHPADOINKLE_WRITES.md 3.1).
+# does not reach (docs/BOINK_WRITES.md 3.1).
 Todo : { id : Str, title : Str, done : Bool, editing : Bool, draft : Str }
 
 Model : { todos : List(Todo), draft : Str, filter : Str, next_id : U64 }

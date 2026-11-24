@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../platforms/shpadoinkle/main.roc",
+	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
@@ -10,7 +10,7 @@ import core.Ctx
 
 # The Joy fetch test app (reference/joy/tests/apps/fetch.roc) on the block host,
 # plus a POST with headers, a request that does not complete, and a timeout.
-# The dev server (platforms/shpadoinkle/www/serve.mjs) answers /quote, /echo and /slow.
+# The dev server (platforms/web/www/serve.mjs) answers /quote, /echo and /slow.
 Model : { state : Str }
 
 init! : Str, Ctx(Model) => Model

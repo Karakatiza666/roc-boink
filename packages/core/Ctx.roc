@@ -2,7 +2,7 @@ import Out
 import Await
 import Io
 
-## The capability a handler gets to start effects (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 5.1).
+## The capability a handler gets to start effects (docs/BOINK_SIGNALS.md, 5.1).
 ## The fields are the primitives of the platform: `send!` takes an `Effect`
 ## and its reply, and calls the hosted function of that effect, or starts a
 ## direct-style task. The host applies the
@@ -37,7 +37,7 @@ Ctx(s) := {
 	## `drop_self`: the zoom of an item of a stored list, shown index for index
 	## (`each`, `each_sel`, `each_with`): its `drop` removes the item at its
 	## index or nothing, so a `remove_if` is a drop-self handler (mode bit 8,
-	## docs/SHPADOINKLE_WRITES.md 3.3).
+	## docs/BOINK_WRITES.md 3.3).
 	Zoom(s, a) : {
 		get : s, List(U64), U64 -> a,
 		over : s, List(U64), U64, (a -> a) -> s,
@@ -161,7 +161,7 @@ Ctx(s) := {
 	log! : Ctx(s), Str => {}
 	log! = |ctx, msg| say!(ctx, 2, msg, "")
 
-	## An edit report (docs/SHPADOINKLE_WRITES.md 3.4, W5): the running handler changed the
+	## An edit report (docs/BOINK_WRITES.md 3.4, W5): the running handler changed the
 	## list it names with `=` in its labels: `op` is `append`, `prepend`, `insert`, `remove`,
 	## `swap`, `move`, `update` or `clear`, `nums` its numbers split by a space. `Html.on_edit`
 	## reports for you. A host with read sets applies the reports; the others ignore them.

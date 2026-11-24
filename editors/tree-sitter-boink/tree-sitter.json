@@ -1,20 +1,20 @@
 {
   "grammars": [
     {
-      "name": "shp",
-      "camelcase": "Shp",
-      "scope": "source.shp",
+      "name": "boink",
+      "camelcase": "Boink",
+      "scope": "source.boink",
       "path": ".",
-      "file-types": ["shp"],
+      "file-types": ["boink"],
       "highlights": ["queries/highlights.scm"],
       "injections": ["queries/injections.scm"],
-      "injection-regex": "^shp$"
+      "injection-regex": "^boink$"
     }
   ],
   "metadata": {
     "version": "0.1.0",
     "license": "MIT",
-    "description": "shpc .shp templates (Shpadoinkle): HTML with Roc holes, blocks and directives"
+    "description": "boink .boink templates (Boink): HTML with Roc holes, blocks and directives"
   },
   "bindings": { "c": false, "go": false, "node": false, "python": false, "rust": false, "swift": false }
 }

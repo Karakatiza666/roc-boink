@@ -1,4 +1,4 @@
-# GPU desktop Shpadoinkle, round 2: the `Ui` frontend and the host tree on DVUI
+# GPU desktop Boink, round 2: the `Ui` frontend and the host tree on DVUI
 
 Status: design, 2026-11-19. Inputs: `round1-architecture.md` (core reuse, `packages/ui`, Sink split, retained Zig tree, `x64glibc` Archive build) and `round1-libraries.md` (DVUI + SDL3, immediate mode, host walks its tree each frame). The concurrency design (`round2-concurrency.md`) is being written in parallel; this document assumes tasks run as fibers on the UI thread, a view node `task(key, task!)` may exist, and I/O completions wake the loop with `dvui.refresh(win, ...)`. Section 6.4 is the seam.
 
@@ -501,7 +501,7 @@ The tree:
 
 ```
 column#root [pad 12, gap 8, Fill x Fill]
-  text#title "Shpadoinkle on DVUI" [bold, 16]
+  text#title "Boink on DVUI" [bold, 16]
   row#bar [gap 8, align center]
     button#inc [on_click] ( text "+1" )
     text#count  (cell: "count N")

@@ -327,7 +327,7 @@ pub const Walker = struct {
     dark: ?bool = null,
     /// The scheme the main window's DVUI theme was built for.
     theme_dark: ?bool = null,
-    /// `SHP_SCALE`: DVUI's `content_scale` of child windows (the host sets the main one).
+    /// `BOINK_SCALE`: DVUI's `content_scale` of child windows (the host sets the main one).
     scale: f32 = 1,
     /// Batch 3B: window subscription records made outside a frame (dropped files),
     /// run with the next frame's records (gpa-owned `data` and `line`).
@@ -342,7 +342,7 @@ pub const Walker = struct {
     pub fn init(gpa: std.mem.Allocator, tree: *Tree) Walker {
         const st = gpa.create(style.Styler) catch oom();
         st.* = style.Styler.init(gpa, tree);
-        st.full = if (std.c.getenv("SHP_CSS_FULL")) |v| v[0] == '1' else false;
+        st.full = if (std.c.getenv("BOINK_CSS_FULL")) |v| v[0] == '1' else false;
         st.attach();
         return .{ .gpa = gpa, .tree = tree, .arena = .init(gpa), .styler = st, .place = place.State.init() };
     }
@@ -818,7 +818,7 @@ pub const Walker = struct {
                 cc.tokens = parseTheme(w.arena.allocator(), windows.themeSrc(&n.style, w.dark), &dvui.currentWindow().theme);
                 windows.loadFaces(w, h);
                 // The app-drawn title bar and frame on Wayland without xdg-decoration (`decor.zig`).
-                var df = decor.begin(h, n.style.title orelse "Shpadoinkle");
+                var df = decor.begin(h, n.style.title orelse "Boink");
                 w.walkContainer(h, cc);
                 decor.end(&df);
             },
@@ -1008,7 +1008,7 @@ pub const Walker = struct {
         w.w3.defer_blend = true;
         var o = w.options(h, ctx);
         w.w3.defer_blend = false;
-        // A window is laid out by Taffy unless `layout: dvui` (or SHP_LAYOUT=dvui; deprecated).
+        // A window is laid out by Taffy unless `layout: dvui` (or BOINK_LAYOUT=dvui; deprecated).
         const prev_css = if (n.kind == .window) place.enterWindow(w, h) else w.place.css;
         defer w.place.css = prev_css;
         const pm = place.container(w, h, ctx);

@@ -9,8 +9,8 @@ import core.Ctx
 import core.Template
 import Pic
 
-# Desktop work queue Q0 in a template app (Pic.shp, built by shpc on the `ops` flavor):
-# tests/desktop/queue/svg_shp.txt.
+# Desktop work queue Q0 in a template app (Pic.boink, built by boink on the `ops` flavor):
+# tests/desktop/queue/svg_tpl.txt.
 Model : Pic.Model
 
 init! : Str, Ctx(Model) => Model

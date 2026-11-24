@@ -220,7 +220,7 @@ processes! = |io| {
 	)
 	io.print!(
 		"run missing ${
-			match Process.run!(io, { program: "no-such-program-shp", args: [] }) {
+			match Process.run!(io, { program: "no-such-program-boink", args: [] }) {
 				Ok(_) => "ran?"
 				Err(e) => show_perr(e)
 			}
@@ -320,7 +320,7 @@ timers! = |io| {
 desktop! : Io(Model) => Try({}, [Canceled])
 desktop! = |io| {
 	dir = io.read!(|m| m.dir)
-	io.print!("env ${if (Desktop.env!(io, "HOME").is_ok()) "HOME" else "no HOME"} ${if (Desktop.env!(io, "SHP_SURELY_UNSET") == Err(NotSet)) "unset" else "?"}")
+	io.print!("env ${if (Desktop.env!(io, "HOME").is_ok()) "HOME" else "no HOME"} ${if (Desktop.env!(io, "BOINK_SURELY_UNSET") == Err(NotSet)) "unset" else "?"}")
 	o = Desktop.open!(io, "https://example.com/doc")
 	n = Desktop.notify!(io, "Saved", "notes.txt")
 	io.print!("open ${if (o == Ok({})) "ok" else "failed"} notify ${if (n == Ok({})) "ok" else "failed"}: ${(File.read_text!(io, "${dir}/../launched.txt") ?? "?").trim().replace_each("\n", " | ")}")

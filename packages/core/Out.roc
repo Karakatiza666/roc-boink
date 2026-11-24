@@ -1,7 +1,7 @@
 ## The shapes of holes and handlers, lifted to the root model. The host calls
 ## them with the root model, the env and depth 0. Each kind has its own type,
 ## so a call site only dispatches over the functions of its kind
-## (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 8.4).
+## (docs/BOINK_SIGNALS.md, 8.4).
 Out :: [].{
 
 	## Index path of the `each` items around a hole, outermost first.

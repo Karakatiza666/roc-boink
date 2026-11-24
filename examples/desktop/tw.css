@@ -202,16 +202,16 @@
     border-width: 1px;
   }
   .border-border {
-    border-color: var(--shp-border);
+    border-color: var(--boink-border);
   }
   .bg-primary {
-    background-color: var(--shp-primary);
+    background-color: var(--boink-primary);
   }
   .bg-surface {
-    background-color: var(--shp-surface);
+    background-color: var(--boink-surface);
   }
   .bg-surface-subtle {
-    background-color: var(--shp-surface-subtle);
+    background-color: var(--boink-surface-subtle);
   }
   .p-4 {
     padding: calc(var(--spacing) * 4);
@@ -234,22 +234,22 @@
     font-weight: var(--font-weight-bold);
   }
   .text-danger {
-    color: var(--shp-danger);
+    color: var(--boink-danger);
   }
   .text-muted {
-    color: var(--shp-text-muted);
+    color: var(--boink-text-muted);
   }
   .text-on-primary {
-    color: var(--shp-primary-text);
+    color: var(--boink-primary-text);
   }
   .text-text {
-    color: var(--shp-text);
+    color: var(--boink-text);
   }
   .line-through {
     text-decoration-line: line-through;
   }
   .accent-primary {
-    accent-color: var(--shp-primary);
+    accent-color: var(--boink-primary);
   }
   .opacity-0 {
     opacity: 0%;
@@ -263,18 +263,18 @@
       opacity: 100%;
     }
     .hover\:bg-danger\/10:hover {
-      background-color: var(--shp-danger);
+      background-color: var(--boink-danger);
     }
     @supports (color: color-mix(in lab, red, red)) {
       .hover\:bg-danger\/10:hover {
-        background-color: color-mix(in oklab, var(--shp-danger) 10%, transparent);
+        background-color: color-mix(in oklab, var(--boink-danger) 10%, transparent);
       }
     }
     .hover\:bg-primary-hover:hover {
-      background-color: var(--shp-primary-hover);
+      background-color: var(--boink-primary-hover);
     }
     .hover\:bg-primary-weak:hover {
-      background-color: var(--shp-primary-weak);
+      background-color: var(--boink-primary-weak);
     }
   }
   .dark\:bg-slate-800:where(.dark, .dark *) {
@@ -304,68 +304,68 @@
   }
 }
 :root {
-  --shp-surface: #ffffff;
-  --shp-surface-subtle: #e7e7e7;
-  --shp-surface-inverse: #626262;
-  --shp-text: #141414;
-  --shp-text-muted: #797979;
-  --shp-text-inverse: #ffffff;
-  --shp-border: #c4c4c4;
-  --shp-control: #dbdbdb;
-  --shp-control-text: #141414;
-  --shp-focus: #2864dc;
-  --shp-selection: #b3c8f2;
-  --shp-primary: #2864dc;
-  --shp-primary-text: #ffffff;
-  --shp-primary-weak: #d8e3f8;
-  --shp-primary-strong: #255bc7;
-  --shp-primary-hover: #2457bc;
-  --shp-primary-press: #214a9d;
-  --shp-danger: #c3423f;
-  --shp-danger-text: #ffffff;
+  --boink-surface: #ffffff;
+  --boink-surface-subtle: #e7e7e7;
+  --boink-surface-inverse: #626262;
+  --boink-text: #141414;
+  --boink-text-muted: #797979;
+  --boink-text-inverse: #ffffff;
+  --boink-border: #c4c4c4;
+  --boink-control: #dbdbdb;
+  --boink-control-text: #141414;
+  --boink-focus: #2864dc;
+  --boink-selection: #b3c8f2;
+  --boink-primary: #2864dc;
+  --boink-primary-text: #ffffff;
+  --boink-primary-weak: #d8e3f8;
+  --boink-primary-strong: #255bc7;
+  --boink-primary-hover: #2457bc;
+  --boink-primary-press: #214a9d;
+  --boink-danger: #c3423f;
+  --boink-danger-text: #ffffff;
 }
 .dark {
-  --shp-surface: #18181c;
-  --shp-surface-subtle: #2d2d30;
-  --shp-surface-inverse: #a1a1a2;
-  --shp-text: #e6e6e6;
-  --shp-text-muted: #8d8d8e;
-  --shp-text-inverse: #18181c;
-  --shp-border: #4b4b4e;
-  --shp-control: #36363a;
-  --shp-control-text: #e6e6e6;
-  --shp-focus: #5a96ff;
-  --shp-selection: #2f446c;
-  --shp-primary: #5a96ff;
-  --shp-primary-text: #18181c;
-  --shp-primary-weak: #232e44;
-  --shp-primary-strong: #689efc;
-  --shp-primary-hover: #6fa2fb;
-  --shp-primary-press: #85aff7;
-  --shp-danger: #c3423f;
-  --shp-danger-text: #e6e6e6;
+  --boink-surface: #18181c;
+  --boink-surface-subtle: #2d2d30;
+  --boink-surface-inverse: #a1a1a2;
+  --boink-text: #e6e6e6;
+  --boink-text-muted: #8d8d8e;
+  --boink-text-inverse: #18181c;
+  --boink-border: #4b4b4e;
+  --boink-control: #36363a;
+  --boink-control-text: #e6e6e6;
+  --boink-focus: #5a96ff;
+  --boink-selection: #2f446c;
+  --boink-primary: #5a96ff;
+  --boink-primary-text: #18181c;
+  --boink-primary-weak: #232e44;
+  --boink-primary-strong: #689efc;
+  --boink-primary-hover: #6fa2fb;
+  --boink-primary-press: #85aff7;
+  --boink-danger: #c3423f;
+  --boink-danger-text: #e6e6e6;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --shp-surface: #18181c;
-    --shp-surface-subtle: #2d2d30;
-    --shp-surface-inverse: #a1a1a2;
-    --shp-text: #e6e6e6;
-    --shp-text-muted: #8d8d8e;
-    --shp-text-inverse: #18181c;
-    --shp-border: #4b4b4e;
-    --shp-control: #36363a;
-    --shp-control-text: #e6e6e6;
-    --shp-focus: #5a96ff;
-    --shp-selection: #2f446c;
-    --shp-primary: #5a96ff;
-    --shp-primary-text: #18181c;
-    --shp-primary-weak: #232e44;
-    --shp-primary-strong: #689efc;
-    --shp-primary-hover: #6fa2fb;
-    --shp-primary-press: #85aff7;
-    --shp-danger: #c3423f;
-    --shp-danger-text: #e6e6e6;
+    --boink-surface: #18181c;
+    --boink-surface-subtle: #2d2d30;
+    --boink-surface-inverse: #a1a1a2;
+    --boink-text: #e6e6e6;
+    --boink-text-muted: #8d8d8e;
+    --boink-text-inverse: #18181c;
+    --boink-border: #4b4b4e;
+    --boink-control: #36363a;
+    --boink-control-text: #e6e6e6;
+    --boink-focus: #5a96ff;
+    --boink-selection: #2f446c;
+    --boink-primary: #5a96ff;
+    --boink-primary-text: #18181c;
+    --boink-primary-weak: #232e44;
+    --boink-primary-strong: #689efc;
+    --boink-primary-hover: #6fa2fb;
+    --boink-primary-press: #85aff7;
+    --boink-danger: #c3423f;
+    --boink-danger-text: #e6e6e6;
   }
 }
 @property --tw-border-style {

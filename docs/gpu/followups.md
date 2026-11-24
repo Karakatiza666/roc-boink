@@ -7,6 +7,6 @@
 5. docs/desktop/TESTING.md §5: `Io.scripted` is used from effectful programs (tests/desktop/scripted), not `expect`.
 6. Task nodes in rows of a plain `each` over a filtered lens hit take/put (crash or reorder): consider a startup check or making task starters use the read/write path.
 7. DESIGN 9.3 step names are stale (`desktop-apps`, `desktop-sim`, ...); use build.zig's.
-8. `SHP_CA_FILE` must be absolute; relative path support or a clear error. (Done in batch 3C: relative paths, an error line.)
+8. `BOINK_CA_FILE` must be absolute; relative path support or a clear error. (Done in batch 3C: relative paths, an error line.)
 9. Cookbook `lookup.test.txt` script never run; run it in CI. (Done in batch 3C: `examples/desktop/lookup.*`, run by `desktop-test-sched`.)
 10. `expect Style.new == {}` crashes `roc test` (monotype "guarded list invalidated"); reduce to a repro.

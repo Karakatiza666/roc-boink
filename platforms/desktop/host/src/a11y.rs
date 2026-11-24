@@ -31,7 +31,7 @@
 //! - SetValue with a text (AT-SPI EditableText `SetTextContents`) on a text field: the
 //!   field's value, then an `input` event with it, as typing would end.
 //!
-//! `SHP_A11Y=0` turns the adapters off.
+//! `BOINK_A11Y=0` turns the adapters off.
 
 use crate::blitzview::BlitzView;
 use crate::router::Pending;
@@ -46,9 +46,9 @@ use winit::event::WindowEvent;
 use winit::raw_window_handle::HasWindowHandle;
 use winit::window::Window;
 
-/// The adapters are on unless `SHP_A11Y=0`.
+/// The adapters are on unless `BOINK_A11Y=0`.
 pub fn enabled() -> bool {
-    std::env::var("SHP_A11Y").map_or(true, |v| v != "0")
+    std::env::var("BOINK_A11Y").map_or(true, |v| v != "0")
 }
 
 /// Events from the adapters' thread: (window, event).

@@ -84,7 +84,7 @@ Html :: [].{
 	on_with : Str, (Str, s, Ctx(s) => s) -> Attr(s)
 	on_with = |event, h!| On(event, 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx)))
 
-	## The edit of a list, as data (docs/SHPADOINKLE_WRITES.md 3.4), with the model `s` whose
+	## The edit of a list, as data (docs/BOINK_WRITES.md 3.4), with the model `s` whose
 	## other fields the handler wrote: `on_edit` applies the edit through its lens and
 	## reports it, so a host with read sets mounts, frees, moves or refreshes only the items
 	## it names, with no keys call for the list. Indexes are those of the list before the
@@ -297,7 +297,7 @@ Html :: [].{
 
 	## A label scope: `labels` (paths of the model, relative to the scope around it)
 	## name what `child` reads and writes, so a host with read sets skips its holes
-	## after writes elsewhere (docs/SHPADOINKLE_WRITES.md 3.1). `Lift.scope`.
+	## after writes elsewhere (docs/BOINK_WRITES.md 3.1). `Lift.scope`.
 	scope : Str, View(s) -> View(s)
 	scope = |labels, child| Lift.scope(labels, child)
 
@@ -321,8 +321,8 @@ Html :: [].{
 	## type needs `==` (no functions inside). Signed zero: an item that changes
 	## only from `0.0` to `-0.0` keeps its old text. Opt-in for now; it becomes
 	## the default `each` at the next breaking release. The gate needs the gates
-	## flavor of the platform (`platforms/shpadoinkle/gates.roc`, release
-	## `shpadoinkle-signals-gates`); the default host has no gate engine (it
+	## flavor of the platform (`platforms/web/gates.roc`, release
+	## `boink-signals-gates`); the default host has no gate engine (it
 	## costs every app about 2.5 KB) and refreshes a gated list as an `each`.
 	each_eq : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
 	each_eq = |lens, key, item| Lift.each_eq(lens, key, item)
@@ -372,7 +372,7 @@ Html :: [].{
 	## that names the list and the shared state: `scope("rows|shared", each_with(...))`.
 	## An item handler says what it writes: `.writes("@local")` (its item: only its
 	## row refreshes) or `.writes("@shared")` (every item refreshes); a handler with
-	## no labels writes both (docs/SHPADOINKLE_WRITES.md 5).
+	## no labels writes both (docs/BOINK_WRITES.md 5).
 	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
 	each_with = |lens, key, sh, item| Lift.each_with(lens, key, sh, item)
 
@@ -401,10 +401,10 @@ Html :: [].{
 	## `Html.window_rows(lens, key, win, "tr", row)` in a `tbody`, with
 	## `on_window_scroll` on the box around the table): a top spacer, the rows,
 	## a bottom spacer. The spacers are `spacer_tag` elements with class
-	## `shp-spacer` and `aria-hidden`.
+	## `boink-spacer` and `aria-hidden`.
 	window_rows : Lens(s, List(a)), (a -> Str), Lens(s, Html.ListWindow), Str, View(a) -> List(View(s))
 	window_rows = |lens, key, win, spacer_tag, item|
-		Lift.each_window(lens, key, win, |h| View.node(spacer_tag, [Static("class", "shp-spacer"), Static("aria-hidden", "true"), Hole(14, "height", h)], []), item)
+		Lift.each_window(lens, key, win, |h| View.node(spacer_tag, [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", h)], []), item)
 
 	## The scroll handler of the box around `window_rows`.
 	on_window_scroll : Lens(s, Html.ListWindow) -> Attr(s)

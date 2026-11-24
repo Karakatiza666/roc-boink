@@ -33,7 +33,7 @@ main! = |_args| {
 	page.find("tbody > tr:nth-of-type(4) a.lbl").click!()?
 	expect_eq!(page, "[...document.querySelectorAll('tr.danger')].map((r) => r.firstChild.textContent).join(',')", "4", SelectMoves)?
 	# Only the old and the new row refresh: the selected key hole and 3 holes in each row. Two class writes.
-	# With the read sets of the template (scripts/shpc-e2e.sh ops): only the class hole of each row, 3 calls.
+	# With the read sets of the template (scripts/boink-e2e.sh ops): only the class hole of each row, 3 calls.
 	select_calls = Env.var_str!("JSBENCH_SELECT_CALLS") ?? "7"
 	expect_eq!(page, "app.stats.calls", select_calls, SelectCalls)?
 	expect_eq!(page, "app.stats.ops", "2", SelectOps)?
@@ -43,10 +43,10 @@ main! = |_args| {
 	# Update every 10th row: rows 1 and 11 change, row 2 does not.
 	page.find("#update").click!()?
 	expect_eq!(page, "${label_of(1)}.endsWith(' !!!') && ${label_of(11)}.endsWith(' !!!') && !${label_of(2)}.endsWith(' !!!')", "true", Update)?
-	# An edit report (`on_edit`, docs/SHPADOINKLE_WRITES.md W5): no keys call, the 3 holes of
+	# An edit report (`on_edit`, docs/BOINK_WRITES.md W5): no keys call, the 3 holes of
 	# the 100 rows named and the selected key hole. The template has no such statement, and
 	# its view flavor no labels: the list refreshes in full (1000 keys, 3002 calls,
-	# scripts/shpc-e2e.sh).
+	# scripts/boink-e2e.sh).
 	update_keys = Env.var_str!("JSBENCH_UPDATE_KEYS") ?? "0"
 	expect_eq!(page, "app.stats.keys", update_keys, UpdateKeys)?
 	update_calls = Env.var_str!("JSBENCH_UPDATE_CALLS") ?? "301"
@@ -67,7 +67,7 @@ main! = |_args| {
 	_ = Browser.eval!(page, "document.querySelector('tbody > tr:nth-of-type(4) a.remove').click()")?
 	expect_eq!(page, rows, "999", Remove)?
 	expect_eq!(page, id_of(4), "5", RemoveGap)?
-	# A drop self (docs/SHPADOINKLE_WRITES.md W4): one key read, at the row's index, not the
+	# A drop self (docs/BOINK_WRITES.md W4): one key read, at the row's index, not the
 	# keys of the 999 rows; one DOM op. The calls: that read and the selected key hole.
 	expect_eq!(page, "app.stats.keys", "1", RemoveKeys)?
 	expect_eq!(page, "app.stats.ops", "1", RemoveOps)?

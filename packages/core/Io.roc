@@ -158,7 +158,7 @@ Io(s) :: {
 	request! : Io(s), Io.Request => Try(Io.Response, Io.HttpErr)
 	request! = |io, req| {
 		limit = match req.?max_bytes {
-			Ok(n) => [{ name: "shp-max-bytes", value: n.to_str() }]
+			Ok(n) => [{ name: "boink-max-bytes", value: n.to_str() }]
 			Err(_) => []
 		}
 		headers = (req.?headers ?? []).concat(limit)

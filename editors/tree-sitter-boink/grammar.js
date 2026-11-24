@@ -1,6 +1,6 @@
 /**
- * tree-sitter grammar for `.shp` templates, the template language of shpc
- * (docs/SHPC_DESIGN.md sections 4 and 5; zig/shpc/src/parse.zig is the parser
+ * tree-sitter grammar for `.boink` templates, the template language of boink
+ * (docs/TEMPLATES_DESIGN.md sections 4 and 5; zig/boink/src/parse.zig is the parser
  * this grammar follows).
  *
  *   <script lang="roc"> ... </script>      Roc (editors inject the Roc grammar)
@@ -12,13 +12,13 @@
  *   {#key e as k} {/key}   {#snippet name(a, b)} {/snippet}
  *   {@const x = e}   {@render name(x)}   {@render Mod.view at path}   {@html e}
  *   <Counter state={total} label="Total" />   a component
- *   <shp:port name="ping" on={...} />         a subscription
+ *   <boink:port name="ping" on={...} />         a subscription
  *
  * Tags and block tags are flat siblings, not a tree: an element or a block
  * is its open tag, the nodes after it, and its close tag. That nesting is
- * shpc's check (`shpc lsp` reports `UNCLOSED TAG`, `BLOCK MISMATCH`, ...
+ * boink's check (`boink lsp` reports `UNCLOSED TAG`, `BLOCK MISMATCH`, ...
  * with the messages of the design's section 7), not the grammar's, so a
- * template that is being typed, or that shpc rejects, still parses with no
+ * template that is being typed, or that boink rejects, still parses with no
  * ERROR node and keeps its highlighting (the idea of rocstache's sections).
  *
  * A Roc expression is kept as a stream of tokens with balanced (), [] and
@@ -30,7 +30,7 @@ const NAME = /[a-z_][A-Za-z0-9_]*!?/;
 const ATTR_PART = /[^\s=<>"'{}\/:|]+/;
 
 module.exports = grammar({
-  name: 'shp',
+  name: 'boink',
 
   extras: $ => [/\s/],
 
@@ -82,9 +82,9 @@ module.exports = grammar({
     end_tag: $ => seq('</', $._tag_name, '>'),
 
     _tag_name: $ => choice($.tag_name, $.component_name),
-    // `li`, `svg`, `shp:port`
+    // `li`, `svg`, `boink:port`
     tag_name: $ => token.immediate(/[a-z][a-zA-Z0-9-]*(:[a-z][a-zA-Z0-9-]*)?/),
-    // `Counter`: a component, the `.shp` (or `.roc`) module of that name
+    // `Counter`: a component, the `.boink` (or `.roc`) module of that name
     component_name: $ => token.immediate(/[A-Z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*/),
 
     // `a`, `a="text {e} text"`, `a=text`, `a={e}`, `bind:value={p}`,
@@ -108,7 +108,7 @@ module.exports = grammar({
 
     // ---- text ----
 
-    // A `<` that cannot start a tag (`1 < 2`) is text here; shpc rejects it
+    // A `<` that cannot start a tag (`1 < 2`) is text here; boink rejects it
     // (`BARE <`: write `&lt;`), and the language server says so.
     text: $ => choice(token(prec(-1, choice(/[^<{&\s][^<{&]*/, '&'))), /<[^A-Za-z\/!]/),
     entity: $ => /&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/,

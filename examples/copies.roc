@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../platforms/shpadoinkle/main.roc",
+	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
@@ -9,7 +9,7 @@ import core.View
 import core.Lens
 import core.Ctx
 
-# Writes that must stay in place (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 5.1).
+# Writes that must stay in place (docs/BOINK_SIGNALS.md, 5.1).
 # Each list has 50,000 numbers (400 KB). A button adds 1 to the first number.
 # The host counts the bytes Roc allocates in a handler or reply (`app.stats.write`):
 # a copy of a list shows as 400 KB or more (tests/e2e/copies_test.roc).

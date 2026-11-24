@@ -1,4 +1,4 @@
-shp-window 0,0 480x640
+boink-window 0,0 480x640
   div.flex.flex-col 0,0 480x640
     form.flex.gap-2 16,16 448x34
       input#new.flex-1.px-2 16,16 361.6x34

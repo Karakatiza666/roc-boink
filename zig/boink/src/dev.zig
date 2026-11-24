@@ -1,20 +1,20 @@
-//! `shpc dev` on the web host, levels 1 and 2 (docs/SHPC_DESIGN.md 12.1, D1 and D2).
+//! `boink dev` on the web host, levels 1 and 2 (docs/TEMPLATES_DESIGN.md 12.1, D1 and D2).
 //!
-//!   shpc dev [--port=N] [--poll-ms=N] [--max-seconds=N] [--server=dev.mjs] [shpc build options] app.roc
+//!   boink dev [--port=N] [--poll-ms=N] [--max-seconds=N] [--server=dev.mjs] [boink build options] app.roc
 //!
-//! It starts the web dev server (platforms/shpadoinkle/www/dev.mjs, Node), builds the app
-//! with `shpc build` into <app dir>/.shpc/<app>/web/app.wasm, and polls the stamps of the
+//! It starts the web dev server (platforms/web/www/dev.mjs, Node), builds the app
+//! with `boink build` into <app dir>/.boink/<app>/web/app.wasm, and polls the stamps of the
 //! app directory's files (not subdirectories, no inotify). A change starts a build. A good
 //! build tells the server `reload`, a failed one prints its report and tells the server
 //! `fail` with it; the page shows it and keeps the last good build. A change in <app dir>/www/
 //! reloads the page with no build. The messages go to the server's stdin, one JSON object
-//! per line; when shpc ends, the server's stdin ends and the server ends too.
-//! Level 2: a template app builds on the dev platform (platforms/shpadoinkle/dev.roc, made by
-//! zig build: the check host with the app's op list and `dev_specs`). When only `.shp` files
-//! changed, shpc emits their modules; when the code is the same as in the running build
+//! per line; when boink ends, the server's stdin ends and the server ends too.
+//! Level 2: a template app builds on the dev platform (platforms/web/dev.roc, made by
+//! zig build: the check host with the app's op list and `dev_specs`). When only `.boink` files
+//! changed, boink emits their modules; when the code is the same as in the running build
 //! (markup.zig), it sends the new root spec (`specs`) and runs no build. The page swaps its
 //! op list and keeps the model. Any other edit is level 1.
-//! The server is a separate file and the build is a normal `shpc build`, so a release build
+//! The server is a separate file and the build is a normal `boink build`, so a release build
 //! is the same with or without dev mode.
 
 const std = @import("std");
@@ -69,10 +69,10 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const cwd = Io.Dir.cwd();
     const app_dir = std.fs.path.dirname(app_path) orelse ".";
     const name = std.fs.path.stem(app_path);
-    const top = try std.fs.path.join(a, &.{ app_dir, ".shpc" });
+    const top = try std.fs.path.join(a, &.{ app_dir, ".boink" });
     const web = try std.fs.path.join(a, &.{ top, name, "web" });
     try cwd.createDirPath(io, web);
-    // As `shpc build`: the directory ignores itself.
+    // As `boink build`: the directory ignores itself.
     if (cwd.statFile(io, try std.fs.path.join(a, &.{ top, ".gitignore" }), .{})) |_| {} else |_| {
         try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ top, ".gitignore" }), .data = "*\n" });
     }
@@ -88,15 +88,15 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     // --replace-dep, stays at level 1.
     var level2 = false;
     const app_src = cwd.readFileAlloc(io, app_path, a, .limited(1 << 20)) catch "";
-    if (hasShp(io, app_dir) and !has_dep and std.mem.indexOf(u8, app_src, "platforms/shpadoinkle/main.roc\"") != null) {
+    if (hasBoink(io, app_dir) and !has_dep and std.mem.indexOf(u8, app_src, "platforms/web/main.roc\"") != null) {
         if (try findPlatform(a, io, self)) |dir| {
             try pass.appendSlice(a, &.{ "--replace-dep", try std.fs.path.join(a, &.{ dir, "main.roc" }), try std.fs.path.join(a, &.{ dir, "dev.roc" }) });
             level2 = true;
-        } else try say(io, "shpc dev: no platforms/shpadoinkle/dev.roc (run zig build): level 1 only\n", .{});
+        } else try say(io, "boink dev: no platforms/web/dev.roc (run zig build): level 1 only\n", .{});
     }
 
     const script = o.server orelse try findServer(a, io, self) orelse {
-        try say(io, "shpc dev: cannot find platforms/shpadoinkle/www/dev.mjs (give --server=PATH)\n", .{});
+        try say(io, "boink dev: cannot find platforms/web/www/dev.mjs (give --server=PATH)\n", .{});
         return 2;
     };
     const node = env.get("NODE") orelse "node";
@@ -105,7 +105,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         .stdin = .pipe,
         .stdout = .pipe,
     }) catch |e| {
-        try say(io, "shpc dev: cannot run {s}: {s}\n", .{ node, @errorName(e) });
+        try say(io, "boink dev: cannot run {s}: {s}\n", .{ node, @errorName(e) });
         return 2;
     };
     defer server.kill(io);
@@ -113,10 +113,10 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     var line_buf: [256]u8 = undefined;
     var out = server.stdout.?.readerStreaming(io, &line_buf);
     const url = out.interface.takeDelimiterExclusive('\n') catch {
-        try say(io, "shpc dev: the dev server did not start\n", .{});
+        try say(io, "boink dev: the dev server did not start\n", .{});
         return 1;
     };
-    try say(io, "shpc dev: {s} (watching {s})\n", .{ url, app_dir });
+    try say(io, "boink dev: {s} (watching {s})\n", .{ url, app_dir });
 
     var dev: Dev = .{ .io = io, .server = &server, .self = self, .pass = pass.items, .app = app_path, .next = next, .web = web_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2 };
     try dev.build();
@@ -134,10 +134,10 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                 if (std.meta.eql(s2, s)) break;
                 s = s2;
             }
-            // Only .shp files changed: level 2 when the code is the same, else a build.
-            const only_shp = s.other == app_stamp.other;
+            // Only .boink files changed: level 2 when the code is the same, else a build.
+            const only_boink = s.other == app_stamp.other;
             app_stamp = s;
-            if (!(only_shp and try dev.markupOnly())) try dev.build();
+            if (!(only_boink and try dev.markupOnly())) try dev.build();
         }
         const w = stamp(io, www);
         if (!std.meta.eql(w, www_stamp)) {
@@ -145,7 +145,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             if (dev.good > 0) try dev.send("{{\"type\":\"reload\",\"build\":{d}}}\n", .{dev.good}) else {}
         }
     }
-    try say(io, "shpc dev: stopped after {d} s (--max-seconds)\n", .{o.max_seconds});
+    try say(io, "boink dev: stopped after {d} s (--max-seconds)\n", .{o.max_seconds});
     return 0;
 }
 
@@ -158,7 +158,7 @@ const Dev = struct {
     next: []const u8,
     web: []const u8,
     app_dir: []const u8,
-    /// <app dir>/.shpc/<app>: the generated modules of the last build.
+    /// <app dir>/.boink/<app>: the generated modules of the last build.
     stage: []const u8,
     level2: bool,
     /// Builds started, and the number of the last good one (0: none yet).
@@ -183,7 +183,7 @@ const Dev = struct {
         const app_src = Io.Dir.cwd().readFileAlloc(io, d.app, a, .limited(1 << 20)) catch return false;
         const root = rootModule(app_src) orelse return false;
         var data: ?[]const u8 = null;
-        const names = try shpNames(a, io, d.app_dir);
+        const names = try boinkNames(a, io, d.app_dir);
         if (names.items.len != d.base.count()) return false;
         for (names.items) |f| {
             const mod = std.fs.path.stem(f);
@@ -196,14 +196,14 @@ const Dev = struct {
             const new = try markup.split(a, res.stdout) orelse return false;
             if (!std.mem.eql(u8, mod, root)) {
                 if (!markup.same(old, new)) {
-                    try say(io, "shpc dev: {s}.shp changed outside the root template: level 1\n", .{mod});
+                    try say(io, "boink dev: {s}.boink changed outside the root template: level 1\n", .{mod});
                     return false;
                 }
                 continue;
             }
             switch (try markup.compare(a, old, new)) {
                 .build => |why| {
-                    try say(io, "shpc dev: {s}.shp: {s}: level 1\n", .{ mod, why });
+                    try say(io, "boink dev: {s}.boink: {s}: level 1\n", .{ mod, why });
                     return false;
                 },
                 .markup => |ops| data = try markup.encode(a, old.spec0, ops),
@@ -211,7 +211,7 @@ const Dev = struct {
         }
         const text = data orelse return false;
         d.markups += 1;
-        try say(io, "shpc dev: markup {d} with no build (level 2) in {d} ms\n", .{ d.markups, now(io) - t0 });
+        try say(io, "boink dev: markup {d} with no build (level 2) in {d} ms\n", .{ d.markups, now(io) - t0 });
         try d.send("{{\"type\":\"specs\",\"build\":{d},\"seq\":{d},\"data\":{f}}}\n", .{ d.good, d.markups, std.json.fmt(text, .{}) });
         return true;
     }
@@ -222,7 +222,7 @@ const Dev = struct {
         _ = d.base_arena.reset(.free_all);
         if (!d.level2) return;
         const a = d.base_arena.allocator();
-        const names = try shpNames(a, d.io, d.app_dir);
+        const names = try boinkNames(a, d.io, d.app_dir);
         for (names.items) |f| {
             const mod = std.fs.path.stem(f);
             const text = Io.Dir.cwd().readFileAlloc(d.io, try std.fs.path.join(a, &.{ d.stage, try std.fmt.allocPrint(a, "{s}.roc", .{mod}) }), a, .limited(16 << 20)) catch continue;
@@ -248,7 +248,7 @@ const Dev = struct {
             .argv = argv.items,
             .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
         }) catch |e| {
-            try say(io, "shpc dev: build {d} did not run: {s}\n", .{ d.builds, @errorName(e) });
+            try say(io, "boink dev: build {d} did not run: {s}\n", .{ d.builds, @errorName(e) });
             return d.send("{{\"type\":\"fail\",\"text\":{f}}}\n", .{std.json.fmt(@errorName(e), .{})});
         };
         const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
@@ -263,11 +263,11 @@ const Dev = struct {
             // The report of a clean build says nothing; one with warnings goes to the terminal.
             if (std.mem.indexOf(u8, report, "0 errors and 0 warnings") == null and
                 std.mem.trim(u8, report, " \n\r\t").len > 0) try say(io, "{s}", .{report});
-            try say(io, "shpc dev: build {d} ok in {d} ms\n", .{ d.builds, ms });
+            try say(io, "boink dev: build {d} ok in {d} ms\n", .{ d.builds, ms });
             return d.send("{{\"type\":\"reload\",\"build\":{d}}}\n", .{d.good});
         }
         const text = if (std.mem.trim(u8, report, " \n\r\t").len > 0) report else "the build made no output";
-        try say(io, "{s}\nshpc dev: build {d} failed in {d} ms; the page keeps the last good build\n", .{ text, d.builds, ms });
+        try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the page keeps the last good build\n", .{ text, d.builds, ms });
         return d.send("{{\"type\":\"fail\",\"text\":{f}}}\n", .{std.json.fmt(text, .{})});
     }
 
@@ -293,10 +293,10 @@ fn errorsIn(report: []const u8) u64 {
     return n;
 }
 
-/// One number for the names, sizes and times of the `.shp` files in `dir`, one for the other
+/// One number for the names, sizes and times of the `.boink` files in `dir`, one for the other
 /// files (not subdirectories, not dot files); 0 when it is not there. The order of the
 /// entries does not count.
-const Stamp = struct { shp: u64 = 0, other: u64 = 0 };
+const Stamp = struct { boink: u64 = 0, other: u64 = 0 };
 
 fn stamp(io: Io, dir_path: []const u8) Stamp {
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return .{};
@@ -311,29 +311,29 @@ fn stamp(io: Io, dir_path: []const u8) Stamp {
         h.update(e.name);
         h.update(std.mem.asBytes(&st.size));
         h.update(std.mem.asBytes(&st.mtime.nanoseconds));
-        if (std.mem.endsWith(u8, e.name, ".shp")) sum.shp +%= h.final() else sum.other +%= h.final();
+        if (std.mem.endsWith(u8, e.name, ".boink")) sum.boink +%= h.final() else sum.other +%= h.final();
     }
     return sum;
 }
 
-/// The names of the `.shp` files in `dir` (not subdirectories).
-fn shpNames(a: std.mem.Allocator, io: Io, dir_path: []const u8) !std.ArrayList([]const u8) {
+/// The names of the `.boink` files in `dir` (not subdirectories).
+fn boinkNames(a: std.mem.Allocator, io: Io, dir_path: []const u8) !std.ArrayList([]const u8) {
     var out: std.ArrayList([]const u8) = .empty;
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return out;
     defer dir.close(io);
     var it = dir.iterate();
     while (it.next(io) catch null) |e| {
-        if ((e.kind == .file or e.kind == .sym_link) and std.mem.endsWith(u8, e.name, ".shp") and e.name[0] != '.') try out.append(a, try a.dupe(u8, e.name));
+        if ((e.kind == .file or e.kind == .sym_link) and std.mem.endsWith(u8, e.name, ".boink") and e.name[0] != '.') try out.append(a, try a.dupe(u8, e.name));
     }
     return out;
 }
 
-fn hasShp(io: Io, dir_path: []const u8) bool {
+fn hasBoink(io: Io, dir_path: []const u8) bool {
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return false;
     defer dir.close(io);
     var it = dir.iterate();
     while (it.next(io) catch null) |e| {
-        if ((e.kind == .file or e.kind == .sym_link) and std.mem.endsWith(u8, e.name, ".shp")) return true;
+        if ((e.kind == .file or e.kind == .sym_link) and std.mem.endsWith(u8, e.name, ".boink")) return true;
     }
     return false;
 }
@@ -349,10 +349,10 @@ fn rootModule(src: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The directory of platforms/shpadoinkle with dev.roc: next to shpc's own tree, else under
+/// The directory of platforms/web with dev.roc: next to boink's own tree, else under
 /// the current directory. An absolute path, for --replace-dep.
 fn findPlatform(a: std.mem.Allocator, io: Io, self: []const u8) !?[]const u8 {
-    const rel = "platforms/shpadoinkle";
+    const rel = "platforms/web";
     const bin = std.fs.path.dirname(self) orelse ".";
     const cwd_abs = try std.process.currentPathAlloc(io, a);
     for ([_][]const u8{ try std.fs.path.resolveAlloc(a, &.{ bin, "..", "..", rel }), try std.fs.path.resolveAlloc(a, &.{ cwd_abs, rel }) }) |p| {
@@ -361,9 +361,9 @@ fn findPlatform(a: std.mem.Allocator, io: Io, self: []const u8) !?[]const u8 {
     return null;
 }
 
-/// dev.mjs: next to shpc's own tree (zig-out/bin/shpc), else under the current directory.
+/// dev.mjs: next to boink's own tree (zig-out/bin/boink), else under the current directory.
 fn findServer(a: std.mem.Allocator, io: Io, self: []const u8) !?[]const u8 {
-    const rel = "platforms/shpadoinkle/www/dev.mjs";
+    const rel = "platforms/web/www/dev.mjs";
     const bin = std.fs.path.dirname(self) orelse ".";
     for ([_][]const u8{ try std.fs.path.resolveAlloc(a, &.{ bin, "..", "..", rel }), rel }) |p| {
         if (Io.Dir.cwd().statFile(io, p, .{})) |_| return p else |_| {}
@@ -383,7 +383,7 @@ fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
 }
 
 fn usage(io: Io) !u8 {
-    try say(io, "usage: shpc dev [--port=N] [--poll-ms=N] [--max-seconds=N] [--server=dev.mjs] [shpc build options] app.roc\n", .{});
+    try say(io, "usage: boink dev [--port=N] [--poll-ms=N] [--max-seconds=N] [--server=dev.mjs] [boink build options] app.roc\n", .{});
     return 2;
 }
 

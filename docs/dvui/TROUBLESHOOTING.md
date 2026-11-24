@@ -14,7 +14,7 @@ The compiler messages below are copied from `roc check` runs on this checkout (`
   - [A task does not run, or its writes do not show](#a-task-does-not-run-or-its-writes-do-not-show)
   - [Errors and crashes in tasks](#errors-and-crashes-in-tasks)
   - [The UI freezes](#the-ui-freezes)
-  - [Leaks and the exit check (`SHP_CHECK`)](#leaks-and-the-exit-check-shp_check)
+  - [Leaks and the exit check (`BOINK_CHECK`)](#leaks-and-the-exit-check-boink_check)
 - [Roc compiler bugs](#roc-compiler-bugs)
 - [Build and environment](#build-and-environment)
 
@@ -182,7 +182,7 @@ A single name in braces is a block that returns `url`. **Fix:** `{ url: url }`. 
 
 ## Run-time problems
 
-Run with the checks on to get these messages: `--shp-check` (or `SHP_CHECK=1`) on any binary. Test scripts (`--shp-test`) have the checks on always.
+Run with the checks on to get these messages: `--boink-check` (or `BOINK_CHECK=1`) on any binary. Test scripts (`--boink-test`) have the checks on always.
 
 ### Law violations and broken promises
 
@@ -214,7 +214,7 @@ A handler marked `.quiet()` changed a list. Remove the hint. The same goes for `
 
 ### The layout changed
 
-Since the CSS layout became the default (CONCEPTS.md, "Layout"), a window may look slightly different from before. To compare, run the app once with `SHP_LAYOUT=dvui` (the deprecated DVUI layout, for every window; `Dvui.layout(Dvui)` does the same for one window). It will be removed in a later release, so fix the view rather than pinning the old layout:
+Since the CSS layout became the default (CONCEPTS.md, "Layout"), a window may look slightly different from before. To compare, run the app once with `BOINK_LAYOUT=dvui` (the deprecated DVUI layout, for every window; `Dvui.layout(Dvui)` does the same for one window). It will be removed in a later release, so fix the view rather than pinning the old layout:
 
 - **The children of an `equal` row are wider than their `width`.** `equal` is `flex: 1 1 0`: the slots are equal and the children fill them. To keep a child's own width inside its slot, wrap it: `Dvui.row([], [child])` is the slot, and the child keeps its width at the slot's start (`Dvui.row([Dvui.justify(Center)], [child])` centres it).
 - **A child ignores `align(Stretch)`.** It has an explicit cross size (`height(Px(16))` in a row). Remove the size, or use `min_height`.
@@ -242,8 +242,8 @@ The view names an asset that the app did not hand to the platform. Images and fo
 ### A task does not run, or its writes do not show
 
 - **Is its node mounted?** A `Dvui.task` inside a hidden `show`, an inactive `switch` branch or a removed item does not run. In a test, `expect tasks "name key"` (script) or `TestHost.tasks(h)` (expect) lists the mounted task nodes.
-- **Was it canceled?** After a cancel, writes are dropped without an error. Run with `--shp-trace` (or a test script) to see `cancel (node gone)`, `write dropped (canceled)` and `end (canceled)`. A frequent cause: the task's own write hides its `show` or changes its `task_of` key (R7). That is intended when it is the last write.
-- **`TestHost` runs no task**, and `Io.scripted` drops writes. Use `--shp-test` with `sim` to run tasks ([TESTING.md](TESTING.md)).
+- **Was it canceled?** After a cancel, writes are dropped without an error. Run with `--boink-trace` (or a test script) to see `cancel (node gone)`, `write dropped (canceled)` and `end (canceled)`. A frequent cause: the task's own write hides its `show` or changes its `task_of` key (R7). That is intended when it is the last write.
+- **`TestHost` runs no task**, and `Io.scripted` drops writes. Use `--boink-test` with `sim` to run tasks ([TESTING.md](TESTING.md)).
 - **A handler cannot wait.** `WebSocket.receive!` outside a task crashes with `WebSocket.receive! waits: call it in a task` (and `WebSocket.connect! waits: call it in a task`).
 - **A request goes nowhere in a test.** In `sim`, a request with no `route` line gets a network error.
 
@@ -255,7 +255,7 @@ task failed [chat socket > typing alice]: HttpErr(Timeout)
 
 A task returned an `Err` other than `Canceled`. The path is the task's names and keys; a task node inside an element with a `Dvui.id` starts with it (`[#search load roc]`). The app runs on. Put errors that the user should see into the model: `Dvui.task_or(name, task!, on_err)` does it for a task node (`on_err` gets the error and writes it, nothing is printed).
 
-**Where these lines go.** An app started from a launcher has no visible standard error, so the host also appends every such line (task failures, crashes, the watchdog, busy tasks, fatal errors) with its time to `$XDG_STATE_HOME/<app>/log` (default `~/.local/state/<app>/log`; `<app>` is the executable's name or `SHP_APP_NAME`). Over 1 MiB it moves to `log.1` at the next start. `SHP_LOG=0` turns it off; test runs (`--shp-test`, `--script`, `--input`) write none. On a fatal error the host writes `crash-<ms>.txt` next to the log: the message, the last 50 host events (task starts, waits, writes, ends) and the live tasks with their paths, and says where on standard error. Attach both to a bug report.
+**Where these lines go.** An app started from a launcher has no visible standard error, so the host also appends every such line (task failures, crashes, the watchdog, busy tasks, fatal errors) with its time to `$XDG_STATE_HOME/<app>/log` (default `~/.local/state/<app>/log`; `<app>` is the executable's name or `BOINK_APP_NAME`). Over 1 MiB it moves to `log.1` at the next start. `BOINK_LOG=0` turns it off; test runs (`--boink-test`, `--script`, `--input`) write none. On a fatal error the host writes `crash-<ms>.txt` next to the log: the message, the last 50 host events (task starts, waits, writes, ends) and the live tasks with their paths, and says where on standard error. Attach both to a bug report.
 
 ```
 [host] task crashed: <message> (live allocations N)
@@ -268,12 +268,12 @@ A `crash` or a stack overflow in a task. The task tree up to its root is abandon
 - A long pure computation in a task blocks the one Roc thread. Put `io.yield!()?` in its loop: the frame renders, and the loop goes on (R13).
 - A loop around `io.when!` whose own write keeps its condition true runs once per frame (R10). It does not freeze the UI, but it does burn CPU. Make the condition false after the write (as `slots!` does by promoting a `Queued` row).
 - A canceled task that keeps running for 100 ms, or waits 100 more times, is abandoned by the watchdog (`watchdog: runs without a wait`).
-- A loop that calls nothing (`while True { ... }` with no `io.` call in it) cannot be stopped at a host call. Run with `--shp-check`: after 5 s without a host call the task is abandoned as a crash, `task crashed [path]: ran 5 s without a host call (a pure loop; the --shp-check stop)`, and the app goes on. Without the flag the app stays frozen (the stop is a timer signal, kept to check runs).
-- To see where the time goes, `--shp-trace=trace.json` and open the file in [Perfetto](https://ui.perfetto.dev): one track per task, its waits as spans.
+- A loop that calls nothing (`while True { ... }` with no `io.` call in it) cannot be stopped at a host call. Run with `--boink-check`: after 5 s without a host call the task is abandoned as a crash, `task crashed [path]: ran 5 s without a host call (a pure loop; the --boink-check stop)`, and the app goes on. Without the flag the app stays frozen (the stop is a timer signal, kept to check runs).
+- To see where the time goes, `--boink-trace=trace.json` and open the file in [Perfetto](https://ui.perfetto.dev): one track per task, its waits as spans.
 
-### Leaks and the exit check (`SHP_CHECK`)
+### Leaks and the exit check (`BOINK_CHECK`)
 
-With `--shp-check` or `SHP_CHECK=1`, the app prints one line on standard error when it exits:
+With `--boink-check` or `BOINK_CHECK=1`, the app prints one line on standard error when it exits:
 
 ```
 [host] exit check: code 0, live 0, tasks 0, tree nodes 0, threads 1, fds 5 (start 5); 12 tasks started, 9 completions applied, 3 stale dropped, 0 misused
@@ -305,11 +305,11 @@ This repo pins one nightly. Use `tools/roc/roc` (`scripts/fetch-tools.sh` downlo
 
 - **`dvui-run needs DVUI: pass -Ddvui`**: the window build needs `-Ddvui`. `dvui-test` works without it (headless host).
 - **"failed to start filesystem watching" / `inotify_init1 failed`**: `roc run` (`roc file.roc`) watches source files, and your user's inotify instances are used up by other processes (editors, leftover `roc` runs). Use `roc build` and run the binary, or `zig build dvui-run`, which does not watch. Or close the processes that hold the instances (`ls -l /proc/*/fd 2>/dev/null | grep -c inotify`), or raise `fs.inotify.max_user_instances`.
-- **Wayland: the title bar looks different from other apps.** On GNOME (and Weston) the compositor draws no title bars, so the host draws its own, in the app's theme. KDE, sway and other compositors that offer server-side decorations draw theirs. The log line (`SHP_CHECK=1`) says which: `video wayland (decorations: app|server|libdecor)`. `SHP_DECOR=app|server|libdecor|none` forces one; `SHP_VIDEO=x11` runs the app through XWayland, with the window manager's title bar.
-- **Wayland: no title bar at all**: the compositor offers server-side decorations but then asked the app to draw them itself. Set `SHP_DECOR=app`.
-- **Wayland with `SHP_DECOR=libdecor`: the app aborts with `GLib-GIO-ERROR ... 'antialiasing'` (exit code 134)**: GTK found GSettings schemas that do not match the system's GTK. The usual cause is a terminal of the VS Code snap: it exports its own `GSETTINGS_SCHEMA_DIR` and `XDG_DATA_DIRS`. Any GTK 3 app started from there aborts the same way. The host restores the variables the snap saved (`*_VSCODE_SNAP_ORIG`) before it loads libdecor. If you still see the error, unset `GSETTINGS_SCHEMA_DIR` and check `XDG_DATA_DIRS`, or don't set `SHP_DECOR`.
+- **Wayland: the title bar looks different from other apps.** On GNOME (and Weston) the compositor draws no title bars, so the host draws its own, in the app's theme. KDE, sway and other compositors that offer server-side decorations draw theirs. The log line (`BOINK_CHECK=1`) says which: `video wayland (decorations: app|server|libdecor)`. `BOINK_DECOR=app|server|libdecor|none` forces one; `BOINK_VIDEO=x11` runs the app through XWayland, with the window manager's title bar.
+- **Wayland: no title bar at all**: the compositor offers server-side decorations but then asked the app to draw them itself. Set `BOINK_DECOR=app`.
+- **Wayland with `BOINK_DECOR=libdecor`: the app aborts with `GLib-GIO-ERROR ... 'antialiasing'` (exit code 134)**: GTK found GSettings schemas that do not match the system's GTK. The usual cause is a terminal of the VS Code snap: it exports its own `GSETTINGS_SCHEMA_DIR` and `XDG_DATA_DIRS`. Any GTK 3 app started from there aborts the same way. The host restores the variables the snap saved (`*_VSCODE_SNAP_ORIG`) before it loads libdecor. If you still see the error, unset `GSETTINGS_SCHEMA_DIR` and check `XDG_DATA_DIRS`, or don't set `BOINK_DECOR`.
 - **Wayland: the window cannot be maximized by a double click on the title bar**: the host's title bar cannot detect it (SDL turns the press into a window move). Use the maximize button, or right-click the bar for the compositor's window menu.
-- **HTTPS to a self-signed server**: `SHP_CA_FILE=cert.pem` adds a PEM file to the system CA bundle (a relative path is taken from the working directory at the start). A file that cannot be read prints `[host] SHP_CA_FILE=...: cannot read ...` at the start, and TLS connections then fail with `CertificateBundleLoadFailure`.
-- **`File.pick_open!` gives `FileIo("no file chooser ...")`**: in a window the chooser is the desktop portal (or `zenity` when there is no portal); install `xdg-desktop-portal` and a backend (GTK, GNOME or KDE), or `zenity`. Headless (`--shp-run`, tests) there is no chooser: set `SHP_CHOOSER=/a/path` (or `dismiss`).
+- **HTTPS to a self-signed server**: `BOINK_CA_FILE=cert.pem` adds a PEM file to the system CA bundle (a relative path is taken from the working directory at the start). A file that cannot be read prints `[host] BOINK_CA_FILE=...: cannot read ...` at the start, and TLS connections then fail with `CertificateBundleLoadFailure`.
+- **`File.pick_open!` gives `FileIo("no file chooser ...")`**: in a window the chooser is the desktop portal (or `zenity` when there is no portal); install `xdg-desktop-portal` and a backend (GTK, GNOME or KDE), or `zenity`. Headless (`--boink-run`, tests) there is no chooser: set `BOINK_CHOOSER=/a/path` (or `dismiss`).
 - **`Desktop.open!` or `notify!` gives `OpenFailed`**: they run `xdg-open` and `notify-send` (`xdg-utils`, `libnotify-bin`). `OpenFailed("exit code N")` is the program's exit code.
-- **The window is slow to show changes from a task**: it should not be, because a write from a task draws in the same loop turn. Run with `SHP_TRACE_LOOP=1` (each turn and wait) or `SHP_LOG_DISPATCH=1` (each event record) and report it.
+- **The window is slow to show changes from a task**: it should not be, because a write from a task draws in the same loop turn. Run with `BOINK_TRACE_LOOP=1` (each turn and wait) or `BOINK_LOG_DISPATCH=1` (each event record) and report it.

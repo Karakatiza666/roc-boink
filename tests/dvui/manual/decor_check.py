@@ -3,7 +3,7 @@
 
     decor_check.py EXE [--replay LOG]
 
-Runs EXE with SHP_LOG_WINDOW=1 (the host's `[win]` window events, decor.zig) and asks you
+Runs EXE with BOINK_LOG_WINDOW=1 (the host's `[win]` window events, decor.zig) and asks you
 to do one thing at a time; each step is checked from the window events, with a time limit:
 
   1. drag the title bar             `moved` (X11) or, on Wayland, where an app is not told
@@ -182,7 +182,7 @@ def main():
         if not args:
             print(__doc__)
             return 2
-        env = dict(os.environ, SHP_LOG_WINDOW="1", SHP_CHECK="1", SHP_LOG="0")
+        env = dict(os.environ, BOINK_LOG_WINDOW="1", BOINK_CHECK="1", BOINK_LOG="0")
         app = subprocess.Popen([args[0]], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, bufsize=1)
 
         def reader():

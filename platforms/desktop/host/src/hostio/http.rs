@@ -7,7 +7,7 @@
 //!   text     the response headers as `name\tvalue\n` lines
 //!   body     the response body (gzip decoded)
 //!
-//! The kind-1 text is `"METHOD URL\nname\tvalue\n..."`; the pseudo header `shp-max-bytes`
+//! The kind-1 text is `"METHOD URL\nname\tvalue\n..."`; the pseudo header `boink-max-bytes`
 //! (`Io.Request.max_bytes`) bounds the body (default 256 MiB) and is not sent. `num` is
 //! the timeout in ms (0: none) for the whole exchange. Redirects are followed (3).
 //!
@@ -52,7 +52,7 @@ pub fn parse(text: &str, body: Vec<u8>, timeout_ms: u64) -> Result<Request, &'st
             continue;
         }
         let Some((n, v)) = l.split_once('\t') else { return Err("BadHeader") };
-        if n == "shp-max-bytes" {
+        if n == "boink-max-bytes" {
             max_body = v.parse().map_err(|_| "BadHeader")?;
             continue;
         }
@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn parses_the_kind_1_text() {
-        let r = parse("POST http://a/x\nX-A\t1\nshp-max-bytes\t5\n", b"hi".to_vec(), 300).unwrap();
+        let r = parse("POST http://a/x\nX-A\t1\nboink-max-bytes\t5\n", b"hi".to_vec(), 300).unwrap();
         assert_eq!(r.method, "POST");
         assert_eq!(r.url, "http://a/x");
         assert_eq!(r.headers, vec![("X-A".to_string(), "1".to_string())]);

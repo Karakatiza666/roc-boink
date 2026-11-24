@@ -1,5 +1,5 @@
 app [Model, init!, view, ops] {
-	pf: platform "../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
@@ -9,9 +9,9 @@ import core.Ctx
 import core.Template
 import Stress
 
-# The block host review app (examples/stress.roc) from a template: Stress.shp,
-# compiled by shpc (zig/shpc/) to Stress.roc (docs/SHPC_DESIGN.md). Run with
-# tests/e2e/stress_test.roc by `zig build e2e-shpc`.
+# The block host review app (examples/stress.roc) from a template: Stress.boink,
+# compiled by boink (zig/boink/) to Stress.roc (docs/TEMPLATES_DESIGN.md). Run with
+# tests/e2e/stress_test.roc by `zig build e2e-templates`.
 Model : Stress.Model
 
 init! : Str, Ctx(Model) => Model

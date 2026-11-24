@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
@@ -13,7 +13,7 @@ import core.Ctx
 # handler bodies in one `acts` match, as Elm's `view` and `update`. A hole is
 # a closure that holds only its index. Release, speed: 126,753 bytes (app.roc
 # 136,453; examples/todomvc 156,934; Joy 86,814). It passes the 15
-# TodoMVC browser tests in check mode (docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md, 5.4).
+# TodoMVC browser tests in check mode (docs/BOINK_LAYERS_AND_TEMPLATES.md, 5.4).
 Todo : { id : Str, title : Str, done : Bool, editing : Bool, draft : Str }
 
 Model : { todos : List(Todo), draft : Str, filter : Str, next_id : U64 }

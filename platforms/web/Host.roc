@@ -1,6 +1,6 @@
 ## Functions the host implements, one for each JS feature. Private to the
 ## platform: only `Ctx` calls them (through `ctx_for` in main.roc), so a reply
-## is typed on the model of its block (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 7).
+## is typed on the model of its block (docs/BOINK_SIGNALS.md, 7).
 ## The first argument of a function with a reply is the handle of the block
 ## that started it. The host calls the boxed reply at reply time, if the block
 ## is still mounted, with the model, the env of the block and the payload. It
@@ -42,7 +42,7 @@ Host :: [].{
 	## port name, value.
 	port! : Str, Str => {}
 
-	## An edit report of the running handler (`Ctx.say!` kind 10, docs/SHPADOINKLE_WRITES.md
+	## An edit report of the running handler (`Ctx.say!` kind 10, docs/BOINK_WRITES.md
 	## 3.4): its name (`append`, `remove`, ...) and its numbers split by a space.
 	edit! : Str, Str => {}
 

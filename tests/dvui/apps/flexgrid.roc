@@ -11,7 +11,7 @@ import core.Lens
 
 # CSS M3 (docs/gpu/styling-css.md; tests/dvui/scripts/flexgrid.txt): the Taffy layout
 # (`Dvui.layout(Css)` on the window, so it is laid out by Taffy in both test modes, also under
-# SHP_LAYOUT=dvui). Flex grow, shrink and
+# BOINK_LAYOUT=dvui). Flex grow, shrink and
 # basis; wrapping; grid templates, areas and spans; absolute positioning; percent sizes; a
 # wrapping text measured in a flex item; a scroll culling 10,000 rows.
 Item : { id : Str }

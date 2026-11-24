@@ -3,7 +3,7 @@
 //! law after every engine call, and check that no Roc allocation is live at exit.
 //!
 //! ```text
-//! app [--shp-script FILE] [--shp-check] [ARGS...]
+//! app [--boink-script FILE] [--boink-check] [ARGS...]
 //! ```
 //!
 //! ARGS (joined by newlines) are the flags `init!` gets. Without a script the app
@@ -211,8 +211,8 @@ pub fn run(args: Vec<String>) -> i32 {
     let mut it = args.into_iter().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--shp-script" => script = it.next(),
-            "--shp-check" => check = true,
+            "--boink-script" => script = it.next(),
+            "--boink-check" => check = true,
             _ => flags.push(a),
         }
     }
@@ -254,7 +254,7 @@ pub fn run(args: Vec<String>) -> i32 {
         None => {
             let d = dom().canon(dom().root);
             r.say(&format!("  dom {d:?}"));
-            eprintln!("[host] --shp-headless: the text DOM only, no window");
+            eprintln!("[host] --boink-headless: the text DOM only, no window");
         }
     }
 

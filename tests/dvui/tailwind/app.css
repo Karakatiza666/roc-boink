@@ -1,5 +1,5 @@
 /* The Tailwind input of kitchen.roc (CSS M2). `zig build tailwind` regenerates tw.css. */
 @import "tailwindcss" source(none);
-@import "../../../packages/dvui/shpadoinkle.css";
+@import "../../../packages/dvui/boink.css";
 @source "./kitchen.roc";
 @custom-variant dark (&:where(.dark, .dark *));

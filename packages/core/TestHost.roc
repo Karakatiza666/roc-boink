@@ -5,7 +5,7 @@ import View
 import Lens
 import Await
 
-# Test backend: a pure model of the block host (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 6.5, 6.6).
+# Test backend: a pure model of the block host (docs/BOINK_SIGNALS.md, 6.5, 6.6).
 # Mount builds a live tree with one cell for each hole. A handler writes the
 # model, then only the scopes it can reach are refreshed.
 

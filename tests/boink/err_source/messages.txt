@@ -1,4 +1,4 @@
-── ● EACH SOURCE ── Bad.shp:7:9
+── ● EACH SOURCE ── Bad.boink:7:9
 
 7 | 	{#each todos.sort_with(|x, y| Str.compare(x.id, y.id)) as todo (todo.id)}
     	       ^

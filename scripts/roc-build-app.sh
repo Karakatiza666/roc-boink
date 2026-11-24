@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 # Build one app to wasm. Usage: roc-build-app.sh <roc> <opt> <app.roc> <out.wasm> [release|release-ops|ops|release-nosets]
-# `release`: a Shpadoinkle app without the render law check and the debug check:
-# the platform is replaced by platforms/shpadoinkle/release.roc (made by build.zig),
-# which links the release host and uses platforms/shpadoinkle/law/release/. An app on
-# the gates flavor (platforms/shpadoinkle/gates.roc) gets gates-release.roc.
+# `release`: a Boink app without the render law check and the debug check:
+# the platform is replaced by platforms/web/release.roc (made by build.zig),
+# which links the release host and uses platforms/web/law/release/. An app on
+# the gates flavor (platforms/web/gates.roc) gets gates-release.roc.
 # `release-ops`: `release`, and the host gets the op list the app's template
-# module emits (`ops`, docs/SHPC_DESIGN.md 5.10) in place of `Template.lower(view)`,
+# module emits (`ops`, docs/TEMPLATES_DESIGN.md 5.10) in place of `Template.lower(view)`,
 # and no static render, so the app's `view` is not built.
-# The app exposes `ops` too (a template app: `Foo.ops`). The platform, platforms/shpadoinkle/release-ops.roc,
+# The app exposes `ops` too (a template app: `Foo.ops`). The platform, platforms/web/release-ops.roc,
 # is made here from release.roc.
 # `ops`: the same on the check platform (ops.roc, made here from main.roc): the host
 # gets `ops`, with the read and write sets of the template (5.11), and the render law
 # and the debug check stay, so the check verifies each refresh that skipped a hole.
-# Every host reads the sets (docs/SHPADOINKLE_WRITES.md W6), so these flavors swap only
+# Every host reads the sets (docs/BOINK_WRITES.md W6), so these flavors swap only
 # the view; an L3 app needs neither, as its view is lowered with its labels. A template
 # app gets them by default (W7): no flavor is `ops`, `release` is `release-ops`.
 # `release-nosets` (test only): `release` on the host without the read and write sets
-# (platforms/shpadoinkle/nosets-release.roc, made by build.zig), the baseline of
-# scripts/shpc-ops-diff.sh and scripts/l3-sets.sh.
+# (platforms/web/nosets-release.roc, made by build.zig), the baseline of
+# scripts/boink-ops-diff.sh and scripts/l3-sets.sh.
 # Run from the repo root.
 #
 # roc exits 0 even when it reports errors, and 2 when it only warns. So the
@@ -28,15 +28,15 @@ set -u
 roc=$1 opt=$2 src=$3 out=$4 flavor=${5:-}
 extra=()
 app_dir=$(dirname "$src")
-# A template app (an app directory with .shp files) is always built the ops way (W7):
+# A template app (an app directory with .boink files) is always built the ops way (W7):
 # no flavor is `ops`, `release` is `release-ops`. Its view is lowered only in the
-# test-only `release-nosets` flavor (the baseline of scripts/shpc-ops-diff.sh) and
+# test-only `release-nosets` flavor (the baseline of scripts/boink-ops-diff.sh) and
 # for the render law of the check host. A template app has no static render in a
 # release build, so no `<!--ssr-->` page (scripts/prerender.mjs).
 template=0
-if [ "$app_dir" != examples ] && compgen -G "$app_dir/*.shp" >/dev/null; then
+if [ "$app_dir" != examples ] && compgen -G "$app_dir/*.boink" >/dev/null; then
   template=1
-  grep -q 'platforms/shpadoinkle/gates\.roc"' "$src" && { echo "$src: a template app has no gates flavor" >&2; exit 1; }
+  grep -q 'platforms/web/gates\.roc"' "$src" && { echo "$src: a template app has no gates flavor" >&2; exit 1; }
   case $flavor in
   "") flavor=ops ;;
   release) flavor=release-ops ;;
@@ -44,7 +44,7 @@ if [ "$app_dir" != examples ] && compgen -G "$app_dir/*.shp" >/dev/null; then
 fi
 if [ "$flavor" = release-ops ] || [ "$flavor" = ops ]; then
   if [ "$flavor" = ops ]; then base=main; else base=release; fi
-  rel=platforms/shpadoinkle/$base.roc
+  rel=platforms/web/$base.roc
   [ -f "$rel" ] || { echo "$rel is missing: run zig build first (it makes the platform flavors)" >&2; exit 1; }
   grep -q '^		view : View(Model)$' "$rel" && grep -q '^view_for_host = |{}| Template.lower(view, ctx_for)$' "$rel" \
     && grep -q '^render_for_host = |b| Law.render(view, Box.unbox(b))$' "$rel" \
@@ -57,17 +57,17 @@ if [ "$flavor" = release-ops ] || [ "$flavor" = ops ]; then
     sed -e 's/^		view : View(Model)$/		view : View(Model),\n		ops : (U32 -> Ctx(Model)) -> Template(Model)/' \
         -e 's/^view_for_host = |{}| Template.lower(view, ctx_for)$/view_for_host = |{}| ops(ctx_for)/' \
         -e "$render" "$rel"
-  } > "platforms/shpadoinkle/$flavor.roc.tmp"
-  mv "platforms/shpadoinkle/$flavor.roc.tmp" "platforms/shpadoinkle/$flavor.roc"
-  extra=(--replace-dep ./platforms/shpadoinkle/main.roc "./platforms/shpadoinkle/$flavor.roc")
+  } > "platforms/web/$flavor.roc.tmp"
+  mv "platforms/web/$flavor.roc.tmp" "platforms/web/$flavor.roc"
+  extra=(--replace-dep ./platforms/web/main.roc "./platforms/web/$flavor.roc")
 elif [ "$flavor" = release-nosets ]; then
-  grep -q 'platforms/shpadoinkle/gates\.roc"' "$src" && { echo "$src: no release-nosets flavor for a gates app" >&2; exit 1; }
-  extra=(--replace-dep ./platforms/shpadoinkle/main.roc ./platforms/shpadoinkle/nosets-release.roc)
+  grep -q 'platforms/web/gates\.roc"' "$src" && { echo "$src: no release-nosets flavor for a gates app" >&2; exit 1; }
+  extra=(--replace-dep ./platforms/web/main.roc ./platforms/web/nosets-release.roc)
 elif [ "$flavor" = release ]; then
-  if grep -q 'platforms/shpadoinkle/gates\.roc"' "$src"; then
-    extra=(--replace-dep ./platforms/shpadoinkle/gates.roc ./platforms/shpadoinkle/gates-release.roc)
+  if grep -q 'platforms/web/gates\.roc"' "$src"; then
+    extra=(--replace-dep ./platforms/web/gates.roc ./platforms/web/gates-release.roc)
   else
-    extra=(--replace-dep ./platforms/shpadoinkle/main.roc ./platforms/shpadoinkle/release.roc)
+    extra=(--replace-dep ./platforms/web/main.roc ./platforms/web/release.roc)
   fi
 fi
 # `keep` (dev mode level 3, docs/DEV-MODEL-KEEP.md 7.1): an app that exposes `keep`
@@ -78,12 +78,12 @@ fi
 # wasm does not change.
 if { [ "$flavor" = "" ] || [ "$flavor" = ops ]; } && grep -qE '^app \[([^]]*[ ,])?keep[],]' "$src"; then
   named=main
-  grep -q 'platforms/shpadoinkle/gates\.roc"' "$src" && named=gates
+  grep -q 'platforms/web/gates\.roc"' "$src" && named=gates
   base=$named
   [ "$flavor" = ops ] && base=ops
   kp=keep
   [ "$base" = main ] || kp=$base-keep
-  rel=platforms/shpadoinkle/$base.roc
+  rel=platforms/web/$base.roc
   [ -f "$rel" ] || { echo "$rel is missing: run zig build first (it makes the platform flavors)" >&2; exit 1; }
   grep -q '^		\[Model : model\] for init! : Str, Ctx(Model) => Model,$' "$rel" \
     && grep -q '^keep_save_for_host = |_| Err("no keep")$' "$rel" && grep -q '^keep_load_for_host = |_, _| Err("no keep")$' "$rel" \
@@ -93,22 +93,22 @@ if { [ "$flavor" = "" ] || [ "$flavor" = ops ]; } && grep -qE '^app \[([^]]*[ ,]
     sed -e 's/^		\[Model : model\] for init! : Str, Ctx(Model) => Model,$/&\n		keep : Ctx.Keep(Model),/' \
         -e 's/^keep_save_for_host = |_| Err("no keep")$/keep_save_for_host = |b| (keep.save)(Box.unbox(b))/' \
         -e 's/^keep_load_for_host = |_, _| Err("no keep")$/keep_load_for_host = |text, b| (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))/' "$rel"
-  } > "platforms/shpadoinkle/$kp.roc.tmp"
-  mv "platforms/shpadoinkle/$kp.roc.tmp" "platforms/shpadoinkle/$kp.roc"
-  extra=(--replace-dep "./platforms/shpadoinkle/$named.roc" "./platforms/shpadoinkle/$kp.roc")
+  } > "platforms/web/$kp.roc.tmp"
+  mv "platforms/web/$kp.roc.tmp" "platforms/web/$kp.roc"
+  extra=(--replace-dep "./platforms/web/$named.roc" "./platforms/web/$kp.roc")
 fi
-# Templates (layer 4, docs/SHPC_DESIGN.md): an app directory with .shp files is
-# built by shpc, which compiles the templates into a copy of the app
-# (<app dir>/.shpc/<app>/), runs roc build there and maps roc's errors back to the
-# .shp and .roc files (docs/SHPC_DESIGN.md 6). zig build sets SHPC.
+# Templates (layer 4, docs/TEMPLATES_DESIGN.md): an app directory with .boink files is
+# built by boink, which compiles the templates into a copy of the app
+# (<app dir>/.boink/<app>/), runs roc build there and maps roc's errors back to the
+# .boink and .roc files (docs/TEMPLATES_DESIGN.md 6). zig build sets BOINK.
 build=("$roc" build)
 if [ $template = 1 ]; then
-  shpc=${SHPC:-zig-out/bin/shpc}
-  if [ ! -x "$shpc" ]; then
-    echo "$app_dir has .shp templates: run zig build shpc first" >&2
+  boink=${BOINK:-zig-out/bin/boink}
+  if [ ! -x "$boink" ]; then
+    echo "$app_dir has .boink templates: run zig build boink first" >&2
     exit 1
   fi
-  build=("$shpc" build --roc="$roc")
+  build=("$boink" build --roc="$roc")
 fi
 mkdir -p "$(dirname "$out")"
 rm -f "$out"

@@ -1,5 +1,5 @@
 ## A lens with a modify function. It has no `set`: `get` then `set` copies the
-## model, `over` writes in place (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 5.1).
+## model, `over` writes in place (docs/BOINK_SIGNALS.md, 5.1).
 ##
 ## The laws a lens must keep (signals 4.7). `focus`, `each` and their gates
 ## rely on them; nothing checks them at run time:

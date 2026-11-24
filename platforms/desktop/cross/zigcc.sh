@@ -6,12 +6,12 @@
 # Arguments Zig does not take from rustc or cc-rs (their own target spellings, macOS -arch,
 # the gcc runtime libraries Zig replaces with compiler-rt and libunwind) are dropped.
 #
-# SHP_ZIG: the Zig binary (default: the repository's tools/zig/zig).
-# SHP_ZIGCC_LOG: append each call's final command line to this file.
+# BOINK_ZIG: the Zig binary (default: the repository's tools/zig/zig).
+# BOINK_ZIGCC_LOG: append each call's final command line to this file.
 here=$(cd "$(dirname "$0")" && pwd)
 name=$(basename "$0")
-zig=${SHP_ZIG:-$(cd "$here/../../../.." 2> /dev/null && pwd)/tools/zig/zig}
-[ -x "$zig" ] || zig=${SHP_ZIG:-zig}
+zig=${BOINK_ZIG:-$(cd "$here/../../../.." 2> /dev/null && pwd)/tools/zig/zig}
+[ -x "$zig" ] || zig=${BOINK_ZIG:-zig}
 case $name in
 x86_64-pc-windows-gnullvm-*) t=x86_64-windows-gnu ;;
 aarch64-pc-windows-gnullvm-*) t=aarch64-windows-gnu ;;
@@ -46,5 +46,5 @@ for a in "$@"; do
 done
 # Rust's gnullvm std unwinds with LLVM's libunwind (rustc's --unwindlib is not Zig's).
 case $t in *windows*) case " $* " in *" -o "*) set -- "$@" -lunwind ;; esac ;; esac
-[ -n "${SHP_ZIGCC_LOG:-}" ] && echo "$zig cc -target $t $*" >> "$SHP_ZIGCC_LOG"
+[ -n "${BOINK_ZIGCC_LOG:-}" ] && echo "$zig cc -target $t $*" >> "$BOINK_ZIGCC_LOG"
 exec "$zig" cc -target "$t" "$@"

@@ -5,7 +5,7 @@ import Host
 ## only a platform can declare the generic hosted functions it needs). The
 ## same API and rules as the desktop's `pf.Task`, over JSPI tasks: a child is
 ## a task of its own that suspends in place; the runtime keeps the tree
-## (scopes, joins, cancellation; platforms/shpadoinkle/www/runtime.js).
+## (scopes, joins, cancellation; platforms/web/www/runtime.js).
 ##
 ## Every task body is a scope; `scope!` opens a narrower one. A child started
 ## with `spawn!` belongs to the current scope of the task that started it,

@@ -1,7 +1,7 @@
 args "http://a.test"
 # Real mode (milestone M1) on tests/desktop/sched/apps/search.roc: the wall clock, timers
 # on it, the completion queue's loop and a request answered by a `route` line (real HTTP
-# is M4). No golden trace (wall-clock times go to stderr with SHP_TRACE=1); the steps
+# is M4). No golden trace (wall-clock times go to stderr with BOINK_TRACE=1); the steps
 # must pass with these waits, which are long against the 250 ms debounce and 50 ms route.
 real
 route GET http://a.test/?q=roc 200 "roc-lang" 50

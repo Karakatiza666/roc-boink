@@ -1,9 +1,9 @@
-# Allocation limits of the browser scenarios (docs/SHPC_DESIGN.md 12.3, read by
+# Allocation limits of the browser scenarios (docs/TEMPLATES_DESIGN.md 12.3, read by
 # Browser.allocs! and TodoPage.allocs!): `<build>/<scenario> <calls> <bytes>`, the Roc
 # allocation calls and requested bytes of one update on the check host, from the start
-# of its handler to the end of its refresh. <build> is JOY_OPT: the e2e-shp build
+# of its handler to the end of its refresh. <build> is JOY_OPT: the e2e-web build
 # (speed, size: the L3 apps; l3-sets: the L3 apps on the check host with sets,
-# scripts/l3-sets.sh) or a shpc-e2e build directory (the templates; check-ops:
+# scripts/l3-sets.sh) or a boink-e2e build directory (the templates; check-ops:
 # with read sets). A count over its limit fails the test, and so does a missing line.
 # ALLOC_RECORD=1 prints the lines of a run instead ("alloc-limit ...").
 # Change a limit only in a commit that says why (a compiler nightly, a design step).
@@ -43,41 +43,41 @@ size/outer.note 11 166074
 size/stress.add 20 1288
 size/stress.inc 135 29864
 
-shpc-speed/todomvc.add 8 320
-shpc-speed/todomvc.toggle 10 424
-shpc-speed/jsbench.select 6 136
-shpc-speed/jsbench.swap 2 12056
-shpc-speed/jsbench.append 3003 154132
-shpc-speed/outer.note 11 166074
-shpc-speed/stress.add 25 1024
-shpc-speed/stress.inc 9 328
+boink-speed/todomvc.add 8 320
+boink-speed/todomvc.toggle 10 424
+boink-speed/jsbench.select 6 136
+boink-speed/jsbench.swap 2 12056
+boink-speed/jsbench.append 3003 154132
+boink-speed/outer.note 11 166074
+boink-speed/stress.add 25 1024
+boink-speed/stress.inc 9 328
 
-shpc-size/todomvc.add 8 320
-shpc-size/todomvc.toggle 10 424
-shpc-size/jsbench.select 6 136
-shpc-size/jsbench.swap 2 12056
-shpc-size/jsbench.append 3003 154132
-shpc-size/outer.note 11 166074
-shpc-size/stress.add 25 1024
-shpc-size/stress.inc 9 328
+boink-size/todomvc.add 8 320
+boink-size/todomvc.toggle 10 424
+boink-size/jsbench.select 6 136
+boink-size/jsbench.swap 2 12056
+boink-size/jsbench.append 3003 154132
+boink-size/outer.note 11 166074
+boink-size/stress.add 25 1024
+boink-size/stress.inc 9 328
 
-shpc-check-ops-speed/todomvc.add 8 320
-shpc-check-ops-speed/todomvc.toggle 7 364
-shpc-check-ops-speed/jsbench.select 6 136
-shpc-check-ops-speed/jsbench.swap 2 12056
-shpc-check-ops-speed/jsbench.append 3003 154132
-shpc-check-ops-speed/outer.note 1 44
-shpc-check-ops-speed/stress.add 25 1024
-shpc-check-ops-speed/stress.inc 9 328
+boink-check-ops-speed/todomvc.add 8 320
+boink-check-ops-speed/todomvc.toggle 7 364
+boink-check-ops-speed/jsbench.select 6 136
+boink-check-ops-speed/jsbench.swap 2 12056
+boink-check-ops-speed/jsbench.append 3003 154132
+boink-check-ops-speed/outer.note 1 44
+boink-check-ops-speed/stress.add 25 1024
+boink-check-ops-speed/stress.inc 9 328
 
-shpc-check-ops-size/todomvc.add 8 320
-shpc-check-ops-size/todomvc.toggle 7 364
-shpc-check-ops-size/jsbench.select 6 136
-shpc-check-ops-size/jsbench.swap 2 12056
-shpc-check-ops-size/jsbench.append 3003 154132
-shpc-check-ops-size/outer.note 1 44
-shpc-check-ops-size/stress.add 25 1024
-shpc-check-ops-size/stress.inc 9 328
+boink-check-ops-size/todomvc.add 8 320
+boink-check-ops-size/todomvc.toggle 7 364
+boink-check-ops-size/jsbench.select 6 136
+boink-check-ops-size/jsbench.swap 2 12056
+boink-check-ops-size/jsbench.append 3003 154132
+boink-check-ops-size/outer.note 1 44
+boink-check-ops-size/stress.add 25 1024
+boink-check-ops-size/stress.inc 9 328
 
 l3-sets-speed/todomvc.add 5 224
 l3-sets-speed/todomvc.toggle 7 328

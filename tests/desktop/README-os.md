@@ -42,8 +42,8 @@ rustup target add x86_64-pc-windows-gnullvm
 scripts/desktop.sh windows-bundle
 ```
 
-That writes `.tmp/desktop/shp-desktop-windows-tests.zip`. Copy it to the Windows machine,
-unzip it, and in PowerShell in the unzipped `shp-desktop-windows-tests` folder:
+That writes `.tmp/desktop/boink-desktop-windows-tests.zip`. Copy it to the Windows machine,
+unzip it, and in PowerShell in the unzipped `boink-desktop-windows-tests` folder:
 
 ```powershell
 # All steps: the scheduler's unit tests, the headless harness scripts (the M3 suite and
@@ -65,7 +65,7 @@ scripts/desktop.sh test && scripts/desktop.sh windows && scripts/desktop.sh a11y
 
 `scripts/desktop.sh cross aarch64-unknown-linux-gnu` on x86_64 Linux links the counter
 (`.tmp/desktop/cross/aarch64-unknown-linux-gnu/counter`) and the scheduler's tests
-(`shp-sched-tests` there) to copy over and run, if building on the device is too slow.
+(`boink-sched-tests` there) to copy over and run, if building on the device is too slow.
 
 ## Not covered by these runs
 

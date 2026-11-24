@@ -32,7 +32,7 @@
 #                                       on macOS the SDK's .tbd stubs of libobjc and the
 #                                       frameworks (xcrun; M7)
 #   scripts/desktop.sh test             host, the engine's Zig unit tests, the Rust unit tests of
-#                                       the host and the scheduler (shp-sched), `roc build` of the
+#                                       the host and the scheduler (boink-sched), `roc build` of the
 #                                       M0 apps and their headless scripts against the expected
 #                                       output, the compiler-rt check, the M1 suites: sched,
 #                                       fiberpf and scripted, then the Blitz scripts (ui), the
@@ -41,13 +41,13 @@
 #                                       (net, real)
 #   scripts/desktop.sh ui [NAME...]     the headless harness scripts (tests/desktop/m2, m3, m4): the
 #                                       apps on a real Blitz document with synthetic input, no
-#                                       window (`--shp-ui`, the bundled font), against
+#                                       window (`--boink-ui`, the bundled font), against
 #                                       NAME.expected and their rect and pixel goldens
 #                                       (tests/desktop/m3/goldens); NAME is m3/textsync or
 #                                       textsync; a failing pixel golden leaves the actual image
 #                                       in .tmp/desktop/ui/actual/
 #   scripts/desktop.sh sets             the read and write sets on the desktop: the TodoMVC
-#                                       template (examples/desktop/todomvc_shp) on the `ops`
+#                                       template (examples/desktop/todomvc_tpl) on the `ops`
 #                                       flavor and on the plain platform, the same DOM after
 #                                       each step of tests/desktop/sets/todomvc.txt, fewer hole
 #                                       calls with the sets, and the mutant with wrong read
@@ -63,7 +63,7 @@
 #                                       allocations), the same DOM as a copy without
 #                                       reports, a report that does not fit falls back, and
 #                                       the mutant without say! kind 10 fails (in sets)
-#   scripts/desktop.sh allocs           the allocation gate (docs/SHPC_DESIGN.md 12.3): the
+#   scripts/desktop.sh allocs           the allocation gate (docs/TEMPLATES_DESIGN.md 12.3): the
 #                                       `allocs NAME` lines of the harness scripts check the
 #                                       last update's Roc allocation calls and bytes against
 #                                       tests/desktop/alloc_limits.txt (in ui and sets); this
@@ -77,7 +77,7 @@
 #                                       and print their paths (scripts/package-desktop.sh)
 #   scripts/desktop.sh dev [--window]   dev mode levels 1 and 3 (host/src/dev.rs), headless: the
 #                                       state round trip, SIGTERM, the quit file, the error overlay
-#                                       (tests/desktop/dev/*.txt) and the loop of `shpc dev`
+#                                       (tests/desktop/dev/*.txt) and the loop of `boink dev`
 #                                       imitated (tests/desktop/dev/run.sh --selftest); the kept
 #                                       model (keep-*.txt: todos, a field rename, an app without
 #                                       keep, init!'s tasks, TodoMVC on ops_keep) and the loop
@@ -86,10 +86,10 @@
 #                                       then the kept model in a real window (keep_window)
 #   scripts/desktop.sh run APP.roc [ARGS...]   build APP and run it in a window
 #   scripts/desktop.sh build APP.roc    build APP and print the binary's path; an app in a
-#                                       directory with .shp templates is built by shpc, and
+#                                       directory with .boink templates is built by boink, and
 #                                       with the `ops` flavor of the platform when it exposes
 #                                       `ops`, `keep` when it exposes `keep` (dev mode level 3),
-#                                       `ops_keep` for both (SHP_FLAVOR=view: the plain platform)
+#                                       `ops_keep` for both (BOINK_FLAVOR=view: the plain platform)
 #   scripts/desktop.sh window [APP.roc] the window smoke check on this display: APP (default
 #                                       examples/desktop/todos.roc) opens, paints, stays idle for
 #                                       3 s (CPU and frames reported) and closes itself; a
@@ -106,7 +106,7 @@
 #                                       every window's title and size reported and checked;
 #                                       the three share one GPU device and vello renderer
 #                                       (anyrender patches 0001, 0002), and with
-#                                       SHP_SHARED_GPU=0 make three of each
+#                                       BOINK_SHARED_GPU=0 make three of each
 #   scripts/desktop.sh a11y             the AT-SPI check (M6, tests/desktop/a11y): counter,
 #                                       todos, widgets and windows in real windows on this
 #                                       display, read and acted on over AT-SPI in a private
@@ -124,7 +124,7 @@
 #                                       frameworks), the compiler-rt check; exit 77 when no
 #                                       target is installed (rustup target add)
 #   scripts/desktop.sh windows-bundle   M7: cross x86_64-pc-windows-gnullvm, then the Windows
-#                                       test bundle .tmp/desktop/shp-desktop-windows-tests.zip
+#                                       test bundle .tmp/desktop/boink-desktop-windows-tests.zip
 #                                       (tests/desktop/README-os.md)
 #   scripts/desktop.sh sched [NAME...]  the task scripts (tests/desktop/sched, ports of the DVUI
 #                                       scheduler suite): seeds 0 to 20 and parity with the DVUI
@@ -136,7 +136,7 @@
 #                                       (tests/desktop/scripted, the DVUI suite's programs)
 #   scripts/desktop.sh real             the real IO suite (milestone M4, tests/desktop/real/run.sh):
 #                                       the CLI ports (tests/desktop/real/apps: stdio, lines, tool,
-#                                       fsprobe, wsprobe) with --shp-run and the task scripts of
+#                                       fsprobe, wsprobe) with --boink-run and the task scripts of
 #                                       the sched apps with `real` against the local servers of
 #                                       tests/dvui/net/servers.py (HTTP, HTTPS, ws, wss)
 #   scripts/desktop.sh net              the wire tests of the HTTP and WebSocket clients (cargo
@@ -153,14 +153,14 @@
 #                                       only, no pass or fail; not part of `test` (its counter
 #                                       tests are: the host's unit tests, perf.rs)
 #   scripts/desktop.sh bless            run the M0 and Blitz scripts and write the expected outputs
-#                                       and the rect and pixel goldens (SHP_BLESS=1)
+#                                       and the rect and pixel goldens (BOINK_BLESS=1)
 #   scripts/desktop.sh bless-sched NAME...   write tests/desktop/sched/NAME.expected (seed 0)
 #
 # Environment: ROC (default tools/roc/roc), CARGO (default cargo on PATH, else
 # ~/.cargo/bin/cargo), CARGO_TARGET_DIR (default .tmp/desktop/target), TMPDIR (.tmp/tmp).
 # Runs under bash 3.2 and BSD tools (macOS) as under Linux (M7); Windows runs bundles
-# made here (windows-bundle). Environment for timing: SHP_LOG_TIMING=1 logs each window's
-# creation, renderer and first frame; SHP_SHARED_GPU=0 gives each window its own device.
+# made here (windows-bundle). Environment for timing: BOINK_LOG_TIMING=1 logs each window's
+# creation, renderer and first frame; BOINK_SHARED_GPU=0 gives each window its own device.
 # Heavy steps are meant to run inside a memory-capped scope (scripts/ci.sh step
 # desktop-test does that):
 #   systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 600 scripts/desktop.sh test
@@ -207,7 +207,7 @@ APPS=(
 	"tests/desktop/m0/lists.roc tests/desktop/m0/lists.txt tests/desktop/m0/lists.expected"
 )
 
-# The Blitz scripts (the headless harness, `--shp-ui`): DIR/NAME and the app source; the
+# The Blitz scripts (the headless harness, `--boink-ui`): DIR/NAME and the app source; the
 # script is tests/desktop/DIR/NAME.txt, its output DIR/NAME.expected, its rect and pixel
 # goldens in tests/desktop/DIR/goldens/. M2: the first five; M3: the harness suites; M4:
 # the clipboard of text fields, remote images refused and images from data. A name under
@@ -261,7 +261,7 @@ UI=(
 	"queue/fieldset tests/desktop/queue/fieldset.roc"
 	"queue/clips tests/desktop/queue/clips.roc"
 	"queue/svg tests/desktop/queue/svg.roc"
-	"queue/svg_shp tests/desktop/queue/svg_shp/app.roc"
+	"queue/svg_tpl tests/desktop/queue/svg_tpl/app.roc"
 	"queue/focus tests/desktop/queue/focus.roc"
 	"queue/effects tests/desktop/queue/effects.roc"
 	"queue/body tests/desktop/queue/body.roc"
@@ -287,10 +287,10 @@ script_of() {
 # the DVUI suite's golden tests/dvui/sched/NAME.expected) or NAME:APP when the app is
 # tests/desktop/sched/apps/APP.roc of another name.
 SCHED=(rules search lists signup scopes crash:scopes mirrors dashboard uploads checks chat ticker notes)
-# Hole call limits of sched scripts (seed 0, SHP_SCRIPT_CALLS=1): NAME MAX. The ticker's
+# Hole call limits of sched scripts (seed 0, BOINK_SCRIPT_CALLS=1): NAME MAX. The ticker's
 # rows are in `Html.scope("@local", ...)` under a pair scope (W6, docs/gpu/blitz-design.md
 # 12, "Q12"): 202 calls; with a task node's writes "all" again (the adapter's
-# `shp_engine_act_writes` returning ALL for a subscription) 286. 233 is the W6 gate (the
+# `boink_engine_act_writes` returning ALL for a subscription) 286. 233 is the W6 gate (the
 # fingerprint's count before W6).
 SCHED_CALLS=("ticker 233")
 
@@ -325,7 +325,7 @@ blitz() {
 	rev=$(sed -n 's/^blitz-dom = { git = "[^"]*", rev = "\([0-9a-f]*\)".*/\1/p' "$PF/host/Cargo.toml")
 	[ -n "$rev" ] || { echo "desktop: no Blitz rev in $PF/host/Cargo.toml"; return 1; }
 	want="$rev $(cd "$BLITZ_PATCHES" && cat series $(cat series) | $SHA256 | cut -c1-16)"
-	if [ -f "$BLITZ_SRC/.shp-stamp" ] && [ "$(cat "$BLITZ_SRC/.shp-stamp")" = "$want" ]; then return 0; fi
+	if [ -f "$BLITZ_SRC/.boink-stamp" ] && [ "$(cat "$BLITZ_SRC/.boink-stamp")" = "$want" ]; then return 0; fi
 	if [ ! -d "$BLITZ_SRC/.git" ]; then
 		rm -rf "$BLITZ_SRC"
 		db=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/git/db/blitz-* 2> /dev/null | head -1 || true)
@@ -341,9 +341,9 @@ blitz() {
 	local p
 	for p in $(cat "$BLITZ_PATCHES/series"); do
 		git -C "$BLITZ_SRC" apply --index "$ROOT/$BLITZ_PATCHES/$p" || { echo "desktop: $p does not apply to Blitz $rev"; return 1; }
-		git -C "$BLITZ_SRC" -c user.name=shp -c user.email=shp@localhost commit -q -m "$p"
+		git -C "$BLITZ_SRC" -c user.name=boink -c user.email=boink@localhost commit -q -m "$p"
 	done
-	echo "$want" > "$BLITZ_SRC/.shp-stamp"
+	echo "$want" > "$BLITZ_SRC/.boink-stamp"
 	echo "desktop: Blitz $rev with $(wc -l < "$BLITZ_PATCHES/series") patches in $BLITZ_SRC"
 }
 
@@ -361,7 +361,7 @@ patched_crate() { # PATCHES DIR
 	read -r name ver sum < "$patches/source"
 	src=$dir/$name
 	want="$name $ver $(cd "$patches" && cat series $(cat series) | $SHA256 | cut -c1-16)"
-	if [ -f "$src/.shp-stamp" ] && [ "$(cat "$src/.shp-stamp")" = "$want" ]; then return 0; fi
+	if [ -f "$src/.boink-stamp" ] && [ "$(cat "$src/.boink-stamp")" = "$want" ]; then return 0; fi
 	crate=$(ls "${CARGO_HOME:-$HOME/.cargo}"/registry/cache/*/"$name-$ver.crate" 2> /dev/null | head -1 || true)
 	if [ -z "$crate" ]; then
 		mkdir -p "$dl"
@@ -381,7 +381,7 @@ patched_crate() { # PATCHES DIR
 	for p in $(cat "$patches/series"); do
 		git -C "$src" apply "$ROOT/$patches/$p" || { echo "desktop: $p does not apply to $name $ver"; return 1; }
 	done
-	echo "$want" > "$src/.shp-stamp"
+	echo "$want" > "$src/.boink-stamp"
 	echo "desktop: $name $ver with $(wc -l < "$patches/series") patches in $src"
 }
 anyrender() {
@@ -431,7 +431,7 @@ crt_files() { # dir [zig arch: x86_64 (default) or aarch64]
 # Milestone M7: cross builds from Linux (docs/gpu/blitz-design.md 12, M7). Zig is the C
 # compiler and linker of every target (platforms/desktop/cross/zigcc.sh, linked as
 # <target>-cc and -ar into $OUT/cross/bin); Rust needs only `rustup target add`.
-CROSS_TARGETS=${SHP_CROSS_TARGETS:-x86_64-pc-windows-gnullvm aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu}
+CROSS_TARGETS=${BOINK_CROSS_TARGETS:-x86_64-pc-windows-gnullvm aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu}
 LLVM_BIN=$(ls -d "$(rustc --print sysroot 2> /dev/null)"/lib/rustlib/*/bin 2> /dev/null | head -1)
 roc_target_of() {
 	case $1 in
@@ -463,7 +463,7 @@ with_cross() {
 	ln -sf "$ROOT/$PF/cross/zigcc.sh" "$OUT/cross/bin/$t-cc"
 	ln -sf "$ROOT/$PF/cross/zigcc.sh" "$OUT/cross/bin/$t-ar"
 	env "CC_$u=$OUT/cross/bin/$t-cc" "AR_$u=$OUT/cross/bin/$t-ar" "CARGO_TARGET_${T}_LINKER=$OUT/cross/bin/$t-cc" \
-		SHP_ZIG="$ROOT/tools/zig/zig" ZIG_GLOBAL_CACHE_DIR="$OUT/cross/zig-global" ZIG_LOCAL_CACHE_DIR="$OUT/cross/zig-local" \
+		BOINK_ZIG="$ROOT/tools/zig/zig" ZIG_GLOBAL_CACHE_DIR="$OUT/cross/zig-global" ZIG_LOCAL_CACHE_DIR="$OUT/cross/zig-local" \
 		MACOSX_DEPLOYMENT_TARGET=11.0 CARGO_TARGET_DIR="$OUT/cross-target" "$@"
 }
 
@@ -555,13 +555,13 @@ cross_crt() { # rust target, roc target, app sources...
 		"$ROC" build --target="$rt" --output="$dir/$(basename "$src" .roc).a" "$app" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; return 1; }
 		args+=(--app "$dir/$(basename "$src" .roc).a")
 	done
-	engine=$(newest "$OUT/cross-target/$t/release/build" libshp_engine.a)
+	engine=$(newest "$OUT/cross-target/$t/release/build" libboink_engine.a)
 	[ -n "$LLVM_BIN" ] && nmb=$LLVM_BIN/llvm-nm
 	python3 -I scripts/desktop-crt.py --roc "$ROC" --format "$(crt_format_of "$t")" --nm "$nmb" --host "$OUT/cross-target/$t/release/libhost.a" --engine "$engine" "${args[@]}"
 }
 
 # `scripts/desktop.sh cross [TARGET...]`: per target, the scheduler's unit tests linked
-# (shp-sched; the binary waits in $OUT/cross/<target>/ for a run on that OS), the host's
+# (boink-sched; the binary waits in $OUT/cross/<target>/ for a run on that OS), the host's
 # static library (platforms/desktop/targets/<roc target>/libhost.a), the counter example
 # linked by `roc build --target=...` where the toolchain allows it (Windows, AArch64
 # Linux), and the compiler-rt check. macOS stops at the final Mach-O link: it needs
@@ -587,17 +587,17 @@ cross() {
 		echo "desktop: cross $t ($rt)"
 		# 1. The scheduler's unit tests, linked for the target.
 		if ! (cd "$PF/sched" && with_cross "$t" "$CARGO" test --release -j6 --no-run --target "$t" --message-format=json) > "$out/sched-build.json" 2>> "$log"; then
-			echo "desktop: FAIL cross $t: shp-sched tests did not build"; tail -20 "$log"; fails=$((fails + 1)); continue
+			echo "desktop: FAIL cross $t: boink-sched tests did not build"; tail -20 "$log"; fails=$((fails + 1)); continue
 		fi
 		local tests
 		tests=$(python3 -I -c 'import json,sys
 for l in open(sys.argv[1]):
     try: m = json.loads(l)
     except ValueError: continue
-    if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"] == "shp_sched": print(m["executable"])' "$out/sched-build.json" | tail -1)
+    if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"] == "boink_sched": print(m["executable"])' "$out/sched-build.json" | tail -1)
 		case $tests in
-		*.exe) cp "$tests" "$out/shp-sched-tests.exe" ;;
-		?*) cp "$tests" "$out/shp-sched-tests" ;;
+		*.exe) cp "$tests" "$out/boink-sched-tests.exe" ;;
+		?*) cp "$tests" "$out/boink-sched-tests" ;;
 		esac
 		# 2. The host's static library (build.rs builds the Zig engine for the target).
 		if ! (cd "$PF/host" && with_cross "$t" "$CARGO" build --release -j6 --target "$t") >> "$log" 2>&1; then
@@ -605,7 +605,7 @@ for l in open(sys.argv[1]):
 		fi
 		mkdir -p "$PF/targets/$rt"
 		cp "$OUT/cross-target/$t/release/libhost.a" "$PF/targets/$rt/libhost.a"
-		echo "  host: $PF/targets/$rt/libhost.a ($(du -m "$PF/targets/$rt/libhost.a" | cut -f1) MB), shp-sched tests: $(ls "$out" | grep shp-sched-tests || echo none)"
+		echo "  host: $PF/targets/$rt/libhost.a ($(du -m "$PF/targets/$rt/libhost.a" | cut -f1) MB), boink-sched tests: $(ls "$out" | grep boink-sched-tests || echo none)"
 		# 3. The C runtime and an app.
 		local dir=$ROOT/.tmp/desktop-cross app exe=$out/counter
 		case $t in
@@ -653,13 +653,13 @@ for l in open(sys.argv[1]):
 # (`roc build --target=x64mingw`), the scripts with their expected outputs and goldens,
 # the scheduler's unit tests, tests/desktop/windows/run.ps1 (the harness scripts, the
 # window smoke checks) and uia-check.ps1 (UI Automation), zipped in
-# .tmp/desktop/shp-desktop-windows-tests.zip.
+# .tmp/desktop/boink-desktop-windows-tests.zip.
 windows_bundle() {
 	local t=x86_64-pc-windows-gnullvm rt=x64mingw b=$OUT/windows-bundle dir=$ROOT/.tmp/desktop-cross e src name app built=" "
 	cross "$t" || return $?
 	rm -rf "$b"
 	mkdir -p "$b/bin" "$b/tests/desktop"
-	cp "$OUT/cross/$t/shp-sched-tests.exe" "$b/bin/"
+	cp "$OUT/cross/$t/boink-sched-tests.exe" "$b/bin/"
 	cp tests/desktop/windows/run.ps1 tests/desktop/windows/uia-check.ps1 "$b/"
 	: > "$b/ui.list"
 	for e in "${UI[@]}"; do
@@ -675,16 +675,16 @@ windows_bundle() {
 		echo "$name $app" >> "$b/ui.list"
 	done
 	for e in tests/desktop/m*/goldens; do mkdir -p "$b/$e" && cp -R "$e/." "$b/$e/"; done
-	python3 -I - "$b" "$OUT/shp-desktop-windows-tests.zip" <<-'PY'
+	python3 -I - "$b" "$OUT/boink-desktop-windows-tests.zip" <<-'PY'
 		import os, sys, zipfile
 		root, out = sys.argv[1], sys.argv[2]
 		with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
 		    for d, _, fs in os.walk(root):
 		        for f in fs:
 		            p = os.path.join(d, f)
-		            z.write(p, os.path.join('shp-desktop-windows-tests', os.path.relpath(p, root)))
+		            z.write(p, os.path.join('boink-desktop-windows-tests', os.path.relpath(p, root)))
 	PY
-	echo "desktop: windows-bundle: $(ls "$b/bin" | wc -l | tr -d ' ') executables, $(wc -l < "$b/ui.list" | tr -d ' ') harness scripts: $OUT/shp-desktop-windows-tests.zip ($(du -m "$OUT/shp-desktop-windows-tests.zip" | cut -f1) MB)"
+	echo "desktop: windows-bundle: $(ls "$b/bin" | wc -l | tr -d ' ') executables, $(wc -l < "$b/ui.list" | tr -d ' ') harness scripts: $OUT/boink-desktop-windows-tests.zip ($(du -m "$OUT/boink-desktop-windows-tests.zip" | cut -f1) MB)"
 }
 
 host() {
@@ -720,8 +720,8 @@ mac_sdk_stubs() { # dir
 # - `ops` (docs/gpu/blitz-design.md 12, "Sets and dev mode"; the web's `ops` flavor of
 #   scripts/roc-build-app.sh): platforms/desktop/ops.roc takes the op list the app's
 #   template module emits (`ops`, with the read and write sets of the template,
-#   docs/SHPC_DESIGN.md 5.10, 5.11) in place of `Template.lower_checked(view)`. The render
-#   law (`View.render(view)`) and the debug check stay, so `--shp-check` verifies each
+#   docs/TEMPLATES_DESIGN.md 5.10, 5.11) in place of `Template.lower_checked(view)`. The render
+#   law (`View.render(view)`) and the debug check stay, so `--boink-check` verifies each
 #   update that skipped a hole.
 # - `keep` (dev mode level 3, docs/DEV-MODEL-KEEP.md 7.1): platforms/desktop/keep.roc
 #   requires `keep = { save, load }` and calls it from `roc_keep_save` and `roc_keep_load`,
@@ -760,40 +760,40 @@ flavor() { # ops | keep | ops_keep
 ops_flavor() { flavor ops; }
 
 # The flavor an app needs: ops, keep, ops_keep, or nothing (the plain platform), from the
-# values its header exposes. SHP_FLAVOR=view: the plain platform for every app.
+# values its header exposes. BOINK_FLAVOR=view: the plain platform for every app.
 flavor_of() { # src
 	local f=
-	[ "${SHP_FLAVOR:-ops}" = ops ] || return 0
+	[ "${BOINK_FLAVOR:-ops}" = ops ] || return 0
 	grep -qE '^app \[([^]]*[ ,])?ops[],]' "$1" && f=ops
 	if grep -qE '^app \[([^]]*[ ,])?keep[],]' "$1"; then f=${f:+${f}_}keep; fi
 	echo "$f"
 }
 
-# shpc (zig/shpc): $SHPC, else the repository's zig-out/bin/shpc, else built from zig/shpc
-# into $OUT/shpc (its own cache; nothing in the tree).
-shpc_bin() {
-	if [ -n "${SHPC:-}" ]; then echo "$SHPC"; return; fi
-	if [ -x zig-out/bin/shpc ]; then echo "$ROOT/zig-out/bin/shpc"; return; fi
-	(cd zig/shpc && ZIG_GLOBAL_CACHE_DIR="$OUT/zig-global-cache" "$ROOT/tools/zig/zig" build --prefix "$OUT/shpc" --cache-dir "$OUT/shpc/cache") >&2 || return 1
-	echo "$OUT/shpc/bin/shpc"
+# boink (zig/boink): $BOINK, else the repository's zig-out/bin/boink, else built from zig/boink
+# into $OUT/boink (its own cache; nothing in the tree).
+boink_bin() {
+	if [ -n "${BOINK:-}" ]; then echo "$BOINK"; return; fi
+	if [ -x zig-out/bin/boink ]; then echo "$ROOT/zig-out/bin/boink"; return; fi
+	(cd zig/boink && ZIG_GLOBAL_CACHE_DIR="$OUT/zig-global-cache" "$ROOT/tools/zig/zig" build --prefix "$OUT/boink" --cache-dir "$OUT/boink/cache") >&2 || return 1
+	echo "$OUT/boink/bin/boink"
 }
 
 # The binary of an app: NAME for NAME.roc, DIR-NAME for an app of a template directory;
-# NAME-view or DIR-NAME-view for an app with `ops` built with SHP_FLAVOR=view.
+# NAME-view or DIR-NAME-view for an app with `ops` built with BOINK_FLAVOR=view.
 exe_of() { # src
 	local src=$1 dir view=
 	dir=$(dirname "$src")
-	[ "${SHP_FLAVOR:-ops}" = ops ] || ! grep -qE '^app \[([^]]*[ ,])?ops[],]' "$src" || view=-view
-	if compgen -G "$dir/*.shp" > /dev/null; then
+	[ "${BOINK_FLAVOR:-ops}" = ops ] || ! grep -qE '^app \[([^]]*[ ,])?ops[],]' "$src" || view=-view
+	if compgen -G "$dir/*.boink" > /dev/null; then
 		echo "$OUT/bin/$(basename "$dir")-$(basename "$src" .roc)$view"
 	else
 		echo "$OUT/bin/$(basename "$src" .roc)$view"
 	fi
 }
 
-# Build an app. A directory with .shp templates is built by shpc (docs/SHPC_DESIGN.md 6);
+# Build an app. A directory with .boink templates is built by boink (docs/TEMPLATES_DESIGN.md 6);
 # an app that exposes `ops` (a template app, or ops written by hand) gets the `ops` flavor,
-# unless SHP_FLAVOR=view (the plain platform: `Template.lower_checked(view)`, every set "all").
+# unless BOINK_FLAVOR=view (the plain platform: `Template.lower_checked(view)`, every set "all").
 build_app() { # src -> prints the binary path
 	local src=$1 exe log cmd=() extra=()
 	exe=$(exe_of "$src")
@@ -801,8 +801,8 @@ build_app() { # src -> prints the binary path
 	mkdir -p "$OUT/bin"
 	rm -f "$exe"
 	cmd=("$ROC" build)
-	if compgen -G "$(dirname "$src")/*.shp" > /dev/null; then
-		cmd=("$(shpc_bin)" build --roc="$ROC")
+	if compgen -G "$(dirname "$src")/*.boink" > /dev/null; then
+		cmd=("$(boink_bin)" build --roc="$ROC")
 	fi
 	local f
 	f=$(flavor_of "$src")
@@ -838,7 +838,7 @@ crt() { # app sources...; the linked binaries are $OUT/bin/<name>
 		"$ROC" build --output="$dir/$name.a" "$dir/$name.roc" > "$dir/$name.log" 2>&1 || { cat "$dir/$name.log"; return 1; }
 		args+=(--app "$dir/$name.a" --bin "$OUT/bin/$name")
 	done
-	engine=$(newest "$CARGO_TARGET_DIR/release/build" libshp_engine.a)
+	engine=$(newest "$CARGO_TARGET_DIR/release/build" libboink_engine.a)
 	local fmt nmb=nm
 	fmt=$(crt_format_of "$NATIVE")
 	case $fmt in elf-x86_64) ;; *) nmb=$LLVM_BIN/llvm-nm ;; esac
@@ -851,7 +851,7 @@ test_all() {
 	tools/zig/zig test "$PF/engine/ops.zig" --cache-dir "$OUT/zig-cache" --global-cache-dir "$OUT/zig-global-cache"
 	echo "desktop: cargo test of the host"
 	(cd "$PF/host" && "$CARGO" test --release -j6)
-	echo "desktop: cargo test of the scheduler (shp-sched)"
+	echo "desktop: cargo test of the scheduler (boink-sched)"
 	(cd "$PF/sched" && "$CARGO" test --release -j6)
 	glue --check
 	local fails=0 srcs=()
@@ -862,7 +862,7 @@ test_all() {
 		srcs+=("$1")
 		local got=$OUT/$(basename "$2" .txt).out
 		local code=0
-		timeout 60 "$exe" --shp-check --shp-script "$2" > "$got" 2> "$got.err" || code=$?
+		timeout 60 "$exe" --boink-check --boink-script "$2" > "$got" 2> "$got.err" || code=$?
 		if [ $code -ne 0 ]; then
 			echo "desktop: FAIL $1 with $2 (exit $code)"
 			cat "$got" "$got.err"
@@ -926,7 +926,7 @@ sched() { # names (default: all)
 		for e in "${SCHED_CALLS[@]}"; do
 			[ "${e%% *}" = "$name" ] || continue
 			max=${e#* }
-			calls=$(SHP_SIM_SEED=0 SHP_SCRIPT_CALLS=1 timeout 60 "$exe" --script "tests/desktop/sched/$name.txt" 2>&1 > /dev/null | sed -n 's/^\[host\] calls \([0-9]*\)$/\1/p')
+			calls=$(BOINK_SIM_SEED=0 BOINK_SCRIPT_CALLS=1 timeout 60 "$exe" --script "tests/desktop/sched/$name.txt" 2>&1 > /dev/null | sed -n 's/^\[host\] calls \([0-9]*\)$/\1/p')
 			if [ -n "$calls" ] && [ "$calls" -le "$max" ]; then
 				echo "$name: $calls hole calls (limit $max)"
 			else
@@ -964,14 +964,14 @@ bless_sched() {
 		local app=$name exe
 		for e in "${SCHED[@]}"; do [ "${e%%:*}" = "$name" ] && app=${e#*:}; done
 		exe=$(sched_exe "$app")
-		SHP_SIM_SEED=0 timeout 60 "$exe" --script "tests/desktop/sched/$name.txt" > "tests/desktop/sched/$name.expected" || echo "desktop: $name exited $? (check tests/desktop/sched/$name.expected)"
+		BOINK_SIM_SEED=0 timeout 60 "$exe" --script "tests/desktop/sched/$name.txt" > "tests/desktop/sched/$name.expected" || echo "desktop: $name exited $? (check tests/desktop/sched/$name.expected)"
 		echo "desktop: wrote tests/desktop/sched/$name.expected"
 	done
 	rm -f "$SCHED_BUILT"
 }
 
 # The fiber test platform (tests/desktop/fiberpf, a port of tests/dvui/fiberpf): the Roc
-# app at --opt speed and dev, a Rust host on shp-sched per build, then the runs of the
+# app at --opt speed and dev, a Rust host on boink-sched per build, then the runs of the
 # DVUI suite with their expected exit codes (3: the host's controlled fatal exit).
 fiberpf() {
 	local dir=$OUT/fiberpf fails=0 runs=0
@@ -1052,9 +1052,9 @@ ui() { # names (default: all); BLESS=1 writes the expected outputs and the golde
 			exe=$(build_app "$src") || { echo "desktop: FAIL ui $name: $src did not build"; fails=$((fails + 1)); continue; }
 			built="$built$src "
 		fi
-		[ -n "${BLESS:-}" ] && env=(SHP_BLESS=1)
+		[ -n "${BLESS:-}" ] && env=(BOINK_BLESS=1)
 		# ${a[@]+...}: an empty array under set -u is an error in bash 3.2 (macOS).
-		env ${env[@]+"${env[@]}"} SHP_ACTUAL_DIR="$OUT/ui/actual" timeout 120 "$exe" --shp-check --shp-ui "$base.txt" > "$got" 2> "$got.err" || code=$?
+		env ${env[@]+"${env[@]}"} BOINK_ACTUAL_DIR="$OUT/ui/actual" timeout 120 "$exe" --boink-check --boink-ui "$base.txt" > "$got" 2> "$got.err" || code=$?
 		list+=("$name")
 		if [ -n "${BLESS:-}" ]; then
 			cp "$got" "$base.expected"
@@ -1078,20 +1078,20 @@ ui() { # names (default: all); BLESS=1 writes the expected outputs and the golde
 }
 
 # The read and write sets on the desktop (docs/gpu/blitz-design.md 12, "Sets and dev mode"):
-# TodoMVC from a template (examples/desktop/todomvc_shp) on the `ops` flavor (the op list
-# with the sets) and on the plain platform (SHP_FLAVOR=view: `Template.lower_checked(view)`,
+# TodoMVC from a template (examples/desktop/todomvc_tpl) on the `ops` flavor (the op list
+# with the sets) and on the plain platform (BOINK_FLAVOR=view: `Template.lower_checked(view)`,
 # every set "all"), both under the debug check with tests/desktop/sets/todomvc.txt. The DOM
 # after each step must be the same, the hole calls with the sets fewer; then the mutant
 # (tests/desktop/sets/mutant.roc: every hole claims to read only field 0) must fail with a
 # broken read set. Last, the label scope probe (tests/desktop/sets/labels.roc): op 7 n 1 is a
 # plain scope since W1 (becdb64), so a write in `settings` refreshes `settings.theme`.
 sets() {
-	local dir=$OUT/sets app=examples/desktop/todomvc_shp/app.roc script=tests/desktop/sets/todomvc.txt fails=0 f exe code
+	local dir=$OUT/sets app=examples/desktop/todomvc_tpl/app.roc script=tests/desktop/sets/todomvc.txt fails=0 f exe code
 	mkdir -p "$dir"
 	for f in ops view; do
-		exe=$(SHP_FLAVOR=$f build_app "$app") || { echo "desktop: FAIL sets: $app did not build ($f)"; return 1; }
+		exe=$(BOINK_FLAVOR=$f build_app "$app") || { echo "desktop: FAIL sets: $app did not build ($f)"; return 1; }
 		code=0
-		SHP_ALLOC_TAG=$f SHP_UI_TRACE="$dir/$f.trace" timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/$f.out" 2> "$dir/$f.err" || code=$?
+		BOINK_ALLOC_TAG=$f BOINK_UI_TRACE="$dir/$f.trace" timeout 120 "$exe" --boink-check --boink-ui "$script" > "$dir/$f.out" 2> "$dir/$f.err" || code=$?
 		if [ $code -ne 0 ]; then
 			echo "desktop: FAIL sets: the $f flavor (exit $code)"
 			grep -A3 FAIL "$dir/$f.out" | head -20
@@ -1117,10 +1117,10 @@ sets() {
 	local m=$OUT/sets-mutant
 	rm -rf "$m"
 	mkdir -p "$m"
-	cp examples/desktop/todomvc_shp/TodoMvc.shp tests/desktop/sets/mutant.roc "$m/"
+	cp examples/desktop/todomvc_tpl/TodoMvc.boink tests/desktop/sets/mutant.roc "$m/"
 	exe=$(build_app "$m/mutant.roc") || { echo "desktop: FAIL sets: the mutant did not build"; return 1; }
 	code=0
-	SHP_ALLOC_TAG=ops timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/mutant.out" 2> "$dir/mutant.err" || code=$?
+	BOINK_ALLOC_TAG=ops timeout 120 "$exe" --boink-check --boink-ui "$script" > "$dir/mutant.out" 2> "$dir/mutant.err" || code=$?
 	if [ $code -ne 0 ] && grep -q 'FAIL check: broken promise: read set' "$dir/mutant.out"; then
 		echo "desktop: sets: the mutant with wrong read sets fails: $(grep -m1 'FAIL check: broken promise: read set' "$dir/mutant.out" | sed 's/^FAIL check: //' | cut -c1-150)"
 	else
@@ -1133,7 +1133,7 @@ sets() {
 	# W6 removed). A gate.
 	exe=$(build_app tests/desktop/sets/labels.roc) || { echo "desktop: FAIL sets: tests/desktop/sets/labels.roc did not build"; return 1; }
 	code=0
-	timeout 60 "$exe" --shp-check --shp-ui tests/desktop/sets/labels.txt > "$dir/labels.out" 2> "$dir/labels.err" || code=$?
+	timeout 60 "$exe" --boink-check --boink-ui tests/desktop/sets/labels.txt > "$dir/labels.out" 2> "$dir/labels.err" || code=$?
 	if [ $code -eq 0 ]; then
 		echo "desktop: sets: op 7 n 1 (a label scope) acts as a plain scope"
 	else
@@ -1155,7 +1155,7 @@ sets() {
 		fails=$((fails + 1))
 	else
 		code=0
-		timeout 120 "$exe" --shp-check --shp-ui tests/desktop/m3/todos.txt > "$im/todos.out" 2> "$im/todos.err" || code=$?
+		timeout 120 "$exe" --boink-check --boink-ui tests/desktop/m3/todos.txt > "$im/todos.out" 2> "$im/todos.err" || code=$?
 		if [ $code -ne 0 ] && grep -q '^FAIL check: broken promise: item label' "$im/todos.out"; then
 			echo "desktop: sets: the item label mutant fails: $(grep -m1 '^FAIL check: broken promise: item label' "$im/todos.out" | sed 's/^FAIL check: //' | cut -c1-160)"
 		else
@@ -1196,7 +1196,7 @@ scopes() {
 	for f in scopes scopes_plain; do
 		if [ $f = scopes ]; then exe=$(build_app "$src"); else exe=$(build_app "$m/$f.roc"); fi || { echo "desktop: FAIL sets: $f did not build"; return 1; }
 		code=0
-		SHP_TRACE=1 SHP_UI_TRACE="$dir/$f.trace" timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/$f.out" 2> "$dir/$f.err" || code=$?
+		BOINK_TRACE=1 BOINK_UI_TRACE="$dir/$f.trace" timeout 120 "$exe" --boink-check --boink-ui "$script" > "$dir/$f.out" 2> "$dir/$f.err" || code=$?
 		if [ $code -ne 0 ]; then
 			echo "desktop: FAIL sets: $f with $script (exit $code)"
 			grep -A3 FAIL "$dir/$f.out" | head -20
@@ -1225,7 +1225,7 @@ scopes() {
 	echo "desktop: sets: scopes (L3, WRITES W2), $(grep -c '^> ' "$dir/scopes.trace") steps: hole calls without labels $without, with labels $with; in the reply and task write steps $rwithout -> $rwith; $(grep -m1 'labels:' "$dir/scopes.out" | sed 's/^ *//')"
 	exe=$(build_app "$m/scopes_mutant.roc") || { echo "desktop: FAIL sets: scopes_mutant did not build"; return 1; }
 	code=0
-	timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/scopes_mutant.out" 2> "$dir/scopes_mutant.err" || code=$?
+	timeout 120 "$exe" --boink-check --boink-ui "$script" > "$dir/scopes_mutant.out" 2> "$dir/scopes_mutant.err" || code=$?
 	if [ $code -ne 0 ] && grep -q 'FAIL check: broken promise: read set: after the "task write"' "$dir/scopes_mutant.out"; then
 		echo "desktop: sets: the scopes mutant (a reply writes outside its scope's labels) fails: $(grep -m1 'FAIL check: broken promise: read set' "$dir/scopes_mutant.out" | sed 's/^FAIL check: //' | cut -c1-150)"
 	else
@@ -1263,7 +1263,7 @@ edits() {
 	fi
 	exe=$(build_app "$src") || { echo "desktop: FAIL edits: $src did not build"; return 1; }
 	code=0
-	SHP_ALLOC_TAG=reports SHP_UI_TRACE="$dir/reports.trace" timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/reports.out" 2> "$dir/reports.err" || code=$?
+	BOINK_ALLOC_TAG=reports BOINK_UI_TRACE="$dir/reports.trace" timeout 120 "$exe" --boink-check --boink-ui "$script" > "$dir/reports.out" 2> "$dir/reports.err" || code=$?
 	if [ $code -ne 0 ]; then
 		echo "desktop: FAIL edits: $src with $script (exit $code)"
 		grep -A3 FAIL "$dir/reports.out" | cut -c1-200 | head -20
@@ -1271,7 +1271,7 @@ edits() {
 	fi
 	exe=$(build_app "$m/edits_plain.roc") || { echo "desktop: FAIL edits: the copy without reports did not build"; return 1; }
 	code=0
-	ALLOC_RECORD=1 SHP_ALLOC_LIMITS=tests/desktop/alloc_limits.txt SHP_ALLOC_TAG=plain SHP_UI_TRACE="$dir/plain.trace" timeout 120 "$exe" --shp-check --shp-ui "$dir/plain.txt" > "$dir/plain.out" 2> "$dir/plain.err" || code=$?
+	ALLOC_RECORD=1 BOINK_ALLOC_LIMITS=tests/desktop/alloc_limits.txt BOINK_ALLOC_TAG=plain BOINK_UI_TRACE="$dir/plain.trace" timeout 120 "$exe" --boink-check --boink-ui "$dir/plain.txt" > "$dir/plain.out" 2> "$dir/plain.err" || code=$?
 	if [ $code -ne 0 ]; then
 		echo "desktop: FAIL edits: the copy without reports (exit $code)"
 		grep -A3 FAIL "$dir/plain.out" | cut -c1-200 | head -20
@@ -1320,7 +1320,7 @@ edits() {
 	rm -f "$exe"
 	"$ROC" build --replace-dep ./platforms/desktop/main.roc ./platforms/desktop/edits_mutant.roc --output="$exe" "$m/edits_mutant.roc" > "$dir/mutant-build.log" 2>&1 || { cat "$dir/mutant-build.log"; echo "desktop: FAIL edits: the mutant did not build"; return 1; }
 	code=0
-	SHP_ALLOC_TAG=reports timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/mutant.out" 2> "$dir/mutant.err" || code=$?
+	BOINK_ALLOC_TAG=reports timeout 120 "$exe" --boink-check --boink-ui "$script" > "$dir/mutant.out" 2> "$dir/mutant.err" || code=$?
 	if [ $code -ne 0 ] && grep -q '^FAIL check: broken promise: read set' "$dir/mutant.out"; then
 		echo "desktop: edits: the mutant without kind 10 fails ($(grep -c '^FAIL' "$dir/mutant.out") failures; the rows stay as they were, as the handlers promise reports): $(grep -m1 '^FAIL check: broken promise' "$dir/mutant.out" | sed 's/^FAIL check: //' | cut -c1-140)"
 	else
@@ -1331,7 +1331,7 @@ edits() {
 	[ $fails -eq 0 ]
 }
 
-# The allocation gate on the desktop (docs/SHPC_DESIGN.md 12.3; docs/gpu/blitz-design.md
+# The allocation gate on the desktop (docs/TEMPLATES_DESIGN.md 12.3; docs/gpu/blitz-design.md
 # 12, "Allocation gate, patch tests, SDK ops flavor, dev quit file"). The harness line
 # `allocs NAME` checks the Roc allocation calls and requested bytes of the last update
 # against tests/desktop/alloc_limits.txt; ui and sets run the scripts that have such lines.
@@ -1356,7 +1356,7 @@ allocs() {
 	cp examples/desktop/tw.css "$m/"
 	grep -q 'map(|t| t)' "$m/todos.roc" || { echo "desktop: FAIL allocs: the mutant was not made (examples/desktop/todos.roc changed)"; return 1; }
 	exe=$(build_app "$m/todos.roc") || { echo "desktop: FAIL allocs: the mutant did not build"; return 1; }
-	timeout 120 "$exe" --shp-check --shp-ui tests/desktop/m3/todos.txt > "$m/todos.out" 2> "$m/todos.err" || code=$?
+	timeout 120 "$exe" --boink-check --boink-ui tests/desktop/m3/todos.txt > "$m/todos.out" 2> "$m/todos.err" || code=$?
 	if [ $code -ne 0 ] && grep -q '^FAIL allocs ' "$m/todos.out" && [ "$(grep -c '^FAIL' "$m/todos.out")" = "$(grep -c '^FAIL allocs ' "$m/todos.out")" ]; then
 		echo "desktop: allocs: the mutant with one more copy per update fails on its allocation limits alone: $(grep -m1 '^FAIL allocs ' "$m/todos.out" | sed 's/^FAIL //' | cut -c1-160)"
 	else
@@ -1371,18 +1371,18 @@ allocs() {
 # trip (state-save.txt writes the file, state-load.txt finds both windows at those sizes,
 # and fails without the file), SIGTERM during a `wait` (exit 0, the state written through
 # the normal shutdown), the error overlay over every window (overlay.txt), then the loop of
-# `shpc dev` imitated (tests/desktop/dev/run.sh --selftest).
+# `boink dev` imitated (tests/desktop/dev/run.sh --selftest).
 dev_test() {
 	local dir=$OUT/dev exe code fails=0 state t
 	exe=$(build_app examples/desktop/windows.roc) || { echo "desktop: FAIL dev: the windows example did not build"; return 1; }
 	rm -rf "$dir"
 	mkdir -p "$dir"
-	state=$dir/app/.shpc/windows/dev-state
+	state=$dir/app/.boink/windows/dev-state
 	run_dev() { # name state [env...]: the script tests/desktop/dev/NAME.txt; sets code
 		local name=$1 st=$2
 		shift 2
 		code=0
-		env SHP_DEV_STATE="$st" "$@" timeout 60 "$exe" --shp-check --shp-ui "tests/desktop/dev/$name.txt" > "$dir/$name.out" 2> "$dir/$name.err" || code=$?
+		env BOINK_DEV_STATE="$st" "$@" timeout 60 "$exe" --boink-check --boink-ui "tests/desktop/dev/$name.txt" > "$dir/$name.out" 2> "$dir/$name.err" || code=$?
 	}
 	run_dev state-save "$state"
 	if [ $code -ne 0 ] || ! grep -qx 'window main_window - - 500 400' "$state" || ! grep -qx 'window prefs - - 350 260' "$state"; then
@@ -1399,7 +1399,7 @@ dev_test() {
 	local st=$dir/term/dev-state pid t0
 	mkdir -p "$dir/term"
 	t0=$(date +%s)
-	SHP_DEV_STATE="$st" timeout 90 "$exe" --shp-check --shp-ui tests/desktop/dev/sigterm.txt > "$dir/sigterm.out" 2> "$dir/sigterm.err" &
+	BOINK_DEV_STATE="$st" timeout 90 "$exe" --boink-check --boink-ui tests/desktop/dev/sigterm.txt > "$dir/sigterm.out" 2> "$dir/sigterm.err" &
 	pid=$!
 	t=0
 	while ! grep -q '^> size 520 410' "$dir/sigterm.out" 2> /dev/null && [ $t -lt 300 ]; do sleep 0.1; t=$((t + 1)); done
@@ -1419,7 +1419,7 @@ dev_test() {
 	mkdir -p "$dir/quit"
 	echo stale > "$qs.quit"
 	t0=$(date +%s)
-	SHP_DEV_STATE="$qs" timeout 90 "$exe" --shp-check --shp-ui tests/desktop/dev/sigterm.txt > "$dir/quit.out" 2> "$dir/quit.err" &
+	BOINK_DEV_STATE="$qs" timeout 90 "$exe" --boink-check --boink-ui tests/desktop/dev/sigterm.txt > "$dir/quit.out" 2> "$dir/quit.err" &
 	pid=$!
 	t=0
 	while ! grep -q '^> size 520 410' "$dir/quit.out" 2> /dev/null && [ $t -lt 300 ]; do sleep 0.1; t=$((t + 1)); done
@@ -1433,7 +1433,7 @@ dev_test() {
 		echo "desktop: FAIL dev quit file (exit $code after $tq s)"; tail -5 "$dir/quit.out"; tail -5 "$dir/quit.err"; ls -l "$dir/quit"; fails=$((fails + 1))
 	fi
 	[ $fails -eq 0 ] && echo "desktop: dev: state round trip, SIGTERM (exit 0 after ${t} s, state written), the quit file (exit 0 after ${tq} s, state written, file removed), error overlay: pass"
-	bash tests/desktop/dev/run.sh --selftest > "$dir/selftest.log" 2>&1 || { echo "desktop: FAIL dev: the shpc dev loop (tests/desktop/dev/run.sh --selftest)"; tail -30 "$dir/selftest.log"; fails=$((fails + 1)); }
+	bash tests/desktop/dev/run.sh --selftest > "$dir/selftest.log" 2>&1 || { echo "desktop: FAIL dev: the boink dev loop (tests/desktop/dev/run.sh --selftest)"; tail -30 "$dir/selftest.log"; fails=$((fails + 1)); }
 	[ $fails -eq 0 ] && tail -1 "$dir/selftest.log"
 	keep_test || fails=$((fails + 1))
 	[ $fails -eq 0 ]
@@ -1448,12 +1448,12 @@ dev_test() {
 # - an app without `keep` (the windows example, plain flavor): a model file left there is
 #   "not kept: no keep", its save writes no model file and no `model` record;
 # - init!'s tasks (tests/desktop/dev/keep_init.roc): their writes reach the kept model;
-# - TodoMVC (a copy of examples/desktop/todomvc_shp with `keep`, built by shpc on the
+# - TodoMVC (a copy of examples/desktop/todomvc_tpl with `keep`, built by boink on the
 #   `ops_keep` flavor): its model through roc_keep_save and roc_keep_load;
 # - D4c-1 (tests/desktop/dev/keep_crash.roc): a `keep.save` that crashes still writes the
 #   state file and exits 0; a `keep.load` that crashes or overflows its stack starts fresh;
-# then the loop of `shpc dev` imitated on todos (tests/desktop/dev/run.sh --selftest-keep),
-# with SIGTERM and with the quit file. Every run is under --shp-check: the render law, the
+# then the loop of `boink dev` imitated on todos (tests/desktop/dev/run.sh --selftest-keep),
+# with SIGTERM and with the quit file. Every run is under --boink-check: the render law, the
 # exit check of live Roc allocations and the engine's heap.
 keep_test() {
 	local dir=$OUT/dev-keep exe code fails=0 st n
@@ -1461,7 +1461,7 @@ keep_test() {
 	mkdir -p "$dir"
 	run_keep() { # exe script state: tests/desktop/dev/SCRIPT.txt; sets code
 		code=0
-		SHP_DEV_STATE="$3" timeout 60 "$1" --shp-check --shp-ui "tests/desktop/dev/$2.txt" > "$dir/$2.out" 2> "$dir/$2.err" || code=$?
+		BOINK_DEV_STATE="$3" timeout 60 "$1" --boink-check --boink-ui "tests/desktop/dev/$2.txt" > "$dir/$2.out" 2> "$dir/$2.err" || code=$?
 	}
 	keep_fail() { # message: the last run's FAIL lines follow
 		echo "desktop: FAIL dev keep: $1"
@@ -1504,7 +1504,7 @@ keep_test() {
 	mkdir -p "$dir/nokeep"
 	cp "$st" "$st.model" "$dir/nokeep/"
 	code=0
-	SHP_DEV_STATE="$dir/nokeep/dev-state" timeout 60 "$exe" --shp-check --shp-ui tests/desktop/dev/state-save.txt > "$dir/nokeep.out" 2> "$dir/nokeep.err" || code=$?
+	BOINK_DEV_STATE="$dir/nokeep/dev-state" timeout 60 "$exe" --boink-check --boink-ui tests/desktop/dev/state-save.txt > "$dir/nokeep.out" 2> "$dir/nokeep.err" || code=$?
 	if [ $code -ne 0 ] || ! grep -q '^\[host\] dev: model not kept: no keep$' "$dir/nokeep.err" || ! grep -q '^\[host\] dev: model not saved: no keep$' "$dir/nokeep.err" \
 		|| [ -e "$dir/nokeep/dev-state.model" ] || grep -q '^model ' "$dir/nokeep/dev-state"; then
 		echo "desktop: FAIL dev keep: the app without keep (exit $code)"; grep '\[host\] dev:' "$dir/nokeep.err"; ls "$dir/nokeep"; fails=$((fails + 1))
@@ -1518,12 +1518,12 @@ keep_test() {
 	# 5. TodoMVC from its template on the ops_keep flavor: a copy one directory deeper.
 	local t=$dir/todomvc_keep
 	mkdir -p "$t"
-	cp examples/desktop/todomvc_shp/TodoMvc.shp "$t/"
-	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' -e 's/^app \[Model, init!, ops, view\]/app [Model, init!, ops, view, keep]/' examples/desktop/todomvc_shp/app.roc > "$t/app.roc"
+	cp examples/desktop/todomvc_tpl/TodoMvc.boink "$t/"
+	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' -e 's/^app \[Model, init!, ops, view\]/app [Model, init!, ops, view, keep]/' examples/desktop/todomvc_tpl/app.roc > "$t/app.roc"
 	printf '%s\n' '' '# Dev mode level 3 (scripts/desktop.sh dev): the derived JSON codec.' \
 		'keep : { save : Model -> Try(Str, Str), load : Str, Model -> Try(Model, Str) }' \
 		'keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }' >> "$t/app.roc"
-	grep -q '^app \[Model, init!, ops, view, keep\]' "$t/app.roc" || { echo "desktop: FAIL dev keep: the TodoMVC copy has no keep (examples/desktop/todomvc_shp/app.roc changed)"; return 1; }
+	grep -q '^app \[Model, init!, ops, view, keep\]' "$t/app.roc" || { echo "desktop: FAIL dev keep: the TodoMVC copy has no keep (examples/desktop/todomvc_tpl/app.roc changed)"; return 1; }
 	[ "$(flavor_of "$t/app.roc")" = ops_keep ] || { echo "desktop: FAIL dev keep: the TodoMVC copy does not get the ops_keep flavor"; return 1; }
 	exe=$(build_app "$t/app.roc") || { echo "desktop: FAIL dev keep: the TodoMVC copy did not build"; return 1; }
 	run_keep "$exe" keep-todomvc-save "$dir/todomvc/dev-state"
@@ -1559,7 +1559,7 @@ keep_test() {
 			bash tests/desktop/dev/run.sh --selftest-keep > "$dir/selftest-$lp.log" 2>&1
 		else
 			bash tests/desktop/dev/run.sh --selftest-keep --quit-file > "$dir/selftest-$lp.log" 2>&1
-		fi || { echo "desktop: FAIL dev keep: the shpc dev loop ($lp; tests/desktop/dev/run.sh --selftest-keep)"; tail -40 "$dir/selftest-$lp.log"; fails=$((fails + 1)); continue; }
+		fi || { echo "desktop: FAIL dev keep: the boink dev loop ($lp; tests/desktop/dev/run.sh --selftest-keep)"; tail -40 "$dir/selftest-$lp.log"; fails=$((fails + 1)); continue; }
 		tail -1 "$dir/selftest-$lp.log"
 	done
 	[ $fails -eq 0 ]
@@ -1583,7 +1583,7 @@ keep_window() {
 	exe2=$(build_app "$dir/app/todos_entry.roc") || { echo "desktop: FAIL dev keep window: the renamed todos did not build"; return 1; }
 	st=$dir/dev-state
 	printf '%s\n' 'window main - - 420 500' > "$st"
-	SHP_DEV_STATE="$st" timeout 60 "$exe" milk eggs bread --shp-check > "$dir/1.log" 2>&1 &
+	BOINK_DEV_STATE="$st" timeout 60 "$exe" milk eggs bread --boink-check > "$dir/1.log" 2>&1 &
 	pid=$!
 	t=0
 	while ! grep -q 'first frame' "$dir/1.log" 2> /dev/null && [ $t -lt 300 ]; do sleep 0.1; t=$((t + 1)); done
@@ -1595,12 +1595,12 @@ keep_window() {
 		echo "desktop: FAIL dev keep window: the save on SIGTERM (exit $code)"; grep '\[host\] dev:\|FAIL\|live' "$dir/1.log"; cat "$st" 2> /dev/null; fails=$((fails + 1))
 	fi
 	code=0
-	SHP_DEV_STATE="$st" timeout 60 "$exe" --shp-check --shp-exit-after 1500 > "$dir/2.log" 2>&1 || code=$?
+	BOINK_DEV_STATE="$st" timeout 60 "$exe" --boink-check --boink-exit-after 1500 > "$dir/2.log" 2>&1 || code=$?
 	if [ $code -ne 0 ] || ! grep -q '\[host\] dev: model kept' "$dir/2.log" || ! grep -q 'window 0: opened "Todos (3)"' "$dir/2.log" || ! grep -q 'dev: window main restored at 420x500' "$dir/2.log"; then
 		echo "desktop: FAIL dev keep window: the kept model (exit $code)"; grep '\[host\] dev:\|window 0\|FAIL\|live' "$dir/2.log"; fails=$((fails + 1))
 	fi
 	code=0
-	SHP_DEV_STATE="$st" timeout 60 "$exe2" --shp-check --shp-exit-after 6000 > "$dir/3.log" 2>&1 || code=$?
+	BOINK_DEV_STATE="$st" timeout 60 "$exe2" --boink-check --boink-exit-after 6000 > "$dir/3.log" 2>&1 || code=$?
 	if [ $code -ne 0 ] || ! grep -q '\[host\] dev: model not kept: .*entry' "$dir/3.log" || ! grep -q 'window 0: opened "Todos (0)"' "$dir/3.log" \
 		|| ! grep -q 'dev: notice shown' "$dir/3.log" || ! grep -q 'dev: notice removed' "$dir/3.log"; then
 		echo "desktop: FAIL dev keep window: the field rename (exit $code)"; grep '\[host\] dev:\|window 0\|FAIL\|live' "$dir/3.log"; fails=$((fails + 1))
@@ -1622,7 +1622,7 @@ run_app() { # src args...
 windows_check() {
 	local exe log=$OUT/windows.log code=0
 	exe=$(build_app examples/desktop/windows.roc) || return 1
-	timeout 60 "$exe" prefs bare --shp-check --shp-exit-after 1500 > "$log" 2>&1 || code=$?
+	timeout 60 "$exe" prefs bare --boink-check --boink-exit-after 1500 > "$log" 2>&1 || code=$?
 	cat "$log"
 	[ $code -eq 0 ] || { echo "desktop: FAIL windows (exit $code)"; return 1; }
 	local want
@@ -1630,14 +1630,14 @@ windows_check() {
 		grep -qF "$want" "$log" || { echo "desktop: FAIL windows: no line with $want"; return 1; }
 	done
 	# One GPU device and one vello renderer for the three windows (anyrender patch 0001,
-	# counted by 0002); with SHP_SHARED_GPU=0 one of each per window.
+	# counted by 0002); with BOINK_SHARED_GPU=0 one of each per window.
 	grep -qF 'gpu: 1 devices, 1 vello renderers for 3 windows (shared)' "$log" || { echo "desktop: FAIL windows: the three windows do not share one device: $(grep -o 'gpu: .*' "$log" || echo 'no gpu line')"; return 1; }
 	local log0=$OUT/windows-unshared.log
 	code=0
-	SHP_SHARED_GPU=0 timeout 60 "$exe" prefs bare --shp-check --shp-exit-after 1500 > "$log0" 2>&1 || code=$?
-	[ $code -eq 0 ] || { cat "$log0"; echo "desktop: FAIL windows with SHP_SHARED_GPU=0 (exit $code)"; return 1; }
-	grep -qF 'gpu: 3 devices, 3 vello renderers for 3 windows (SHP_SHARED_GPU=0)' "$log0" || { echo "desktop: FAIL windows: SHP_SHARED_GPU=0 did not make one device per window: $(grep -o 'gpu: .*' "$log0" || echo 'no gpu line')"; return 1; }
-	echo "desktop: windows ok (three OS windows with their titles and sizes; $(grep -o 'gpu: [0-9]* devices' "$log") for three windows, $(grep -o '[0-9]* devices' "$log0") with SHP_SHARED_GPU=0)"
+	BOINK_SHARED_GPU=0 timeout 60 "$exe" prefs bare --boink-check --boink-exit-after 1500 > "$log0" 2>&1 || code=$?
+	[ $code -eq 0 ] || { cat "$log0"; echo "desktop: FAIL windows with BOINK_SHARED_GPU=0 (exit $code)"; return 1; }
+	grep -qF 'gpu: 3 devices, 3 vello renderers for 3 windows (BOINK_SHARED_GPU=0)' "$log0" || { echo "desktop: FAIL windows: BOINK_SHARED_GPU=0 did not make one device per window: $(grep -o 'gpu: .*' "$log0" || echo 'no gpu line')"; return 1; }
+	echo "desktop: windows ok (three OS windows with their titles and sizes; $(grep -o 'gpu: [0-9]* devices' "$log") for three windows, $(grep -o '[0-9]* devices' "$log0") with BOINK_SHARED_GPU=0)"
 }
 
 # Milestone M6: the AT-SPI check (tests/desktop/a11y/run.sh) on four apps. On macOS (M7)
@@ -1664,7 +1664,7 @@ window_check() {
 	local src=${1:-examples/desktop/todos.roc} exe log=$OUT/window.log code=0
 	exe=$(build_app "$src") || return 1
 	mkdir -p "$ROOT/.tmp/screens/blitz-m2"
-	timeout 60 "$exe" --shp-check --shp-exit-after 3000 --shp-screenshot "$ROOT/.tmp/screens/blitz-m2/$(basename "$src" .roc)-window.png" > "$log" 2>&1 || code=$?
+	timeout 60 "$exe" --boink-check --boink-exit-after 3000 --boink-screenshot "$ROOT/.tmp/screens/blitz-m2/$(basename "$src" .roc)-window.png" > "$log" 2>&1 || code=$?
 	cat "$log"
 	[ $code -eq 0 ] || { echo "desktop: FAIL window $src (exit $code)"; return 1; }
 	# Idle: at most 150 ms of CPU and 5 frames in the 3 s after the first frame.
@@ -1694,7 +1694,7 @@ anim_window_check() {
 	# end (the animationend handler's model write redraws once).
 	local exe log=$OUT/anim-window.log code=0 frames last ended after line
 	exe=$(build_app tests/parity/anim/anim_desktop.roc) || return 1
-	timeout 60 "$exe" --shp-check --shp-exit-after 3000 > "$log" 2>&1 || code=$?
+	timeout 60 "$exe" --boink-check --boink-exit-after 3000 > "$log" 2>&1 || code=$?
 	[ $code -eq 0 ] || { cat "$log"; echo "desktop: FAIL anim window (exit $code)"; return 1; }
 	line=$(grep 'idle 3000 ms after the first frame: ' "$log")
 	frames=$(echo "$line" | sed -n 's/.*idle 3000 ms after the first frame: [0-9]* ms CPU, \([0-9]*\) frames.*/\1/p')
@@ -1730,7 +1730,7 @@ bless() {
 		set -- $entry
 		local exe
 		exe=$(build_app "$1")
-		timeout 60 "$exe" --shp-check --shp-script "$2" > "$3" || echo "desktop: $1 exited $? (check $3)"
+		timeout 60 "$exe" --boink-check --boink-script "$2" > "$3" || echo "desktop: $1 exited $? (check $3)"
 		echo "desktop: wrote $3"
 	done
 	BLESS=1 ui

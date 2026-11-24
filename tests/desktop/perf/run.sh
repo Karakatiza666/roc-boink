@@ -3,10 +3,10 @@
 # docs/gpu/blitz-design.md 12 "Perf pass"): `perf::tests::resolve_bench` of the desktop host
 # (platforms/desktop/host/src/perf.rs), RUNS times (default 3). Each run builds documents with
 # the op applier from the ops the engine emits (no Roc, no window, the bundled font) and
-# prints, per shape and size, the median and p90 resolve time (ms) of SHP_PERF_STEPS updates
+# prints, per shape and size, the median and p90 resolve time (ms) of BOINK_PERF_STEPS updates
 # (default 15) of each kind: none, one text, one class, one `style` attribute, one row
-# inserted. Sizes in rows: SHP_PERF_SIZES (default 200,2000,10000: about 1k, 10k and 50k
-# nodes for the list); shapes: SHP_PERF_SHAPES (default List,Doc,Table).
+# inserted. Sizes in rows: BOINK_PERF_SIZES (default 200,2000,10000: about 1k, 10k and 50k
+# nodes for the list); shapes: BOINK_PERF_SHAPES (default List,Doc,Table).
 #
 # The regression tests next to it (`resolve_visits_follow_the_change`,
 # `incremental_matches_fresh`) run with the host's unit tests (scripts/desktop.sh test).

@@ -198,7 +198,7 @@ fn abandonTrampoline() callconv(.c) noreturn {
 //
 // The busy detector (R15) acts at a host call, so Roc code that calls nothing
 // (`while Bool.True {}` in a task) freezes the app with no message (phase 11 notes).
-// With `--shp-check` (SHP_CHECK=1) the real host arms a 1 s timer signal: when the
+// With `--boink-check` (BOINK_CHECK=1) the real host arms a 1 s timer signal: when the
 // same fiber has run for `limit_s` ticks with no hosted call, no fiber switch and no
 // host code on it, the handler rewrites the saved context as the guard-hit path does
 // and the task is abandoned as a crash (R14) with the reason `pure_loop`. Check runs

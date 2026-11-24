@@ -1,4 +1,4 @@
-── ● STATEMENT ── Bad.shp:8:16
+── ● STATEMENT ── Bad.boink:8:16
 
 8 | 		<li onclick={todo.done}>{todo.id}</li>
     		             ^

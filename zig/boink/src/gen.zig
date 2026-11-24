@@ -1,4 +1,4 @@
-//! P5 resolve, P6 analyse, P7 lower, P8 emit (docs/SHPC_DESIGN.md 5.4 to 5.9).
+//! P5 resolve, P6 analyse, P7 lower, P8 emit (docs/TEMPLATES_DESIGN.md 5.4 to 5.9).
 
 const std = @import("std");
 const lex = @import("lex.zig");
@@ -85,7 +85,7 @@ const Out = struct {
 
 // ---- statements of a handler (4.5) ----
 
-/// A piece of Roc text: in the file (`mapped`) or made by shpc (`bind:`).
+/// A piece of Roc text: in the file (`mapped`) or made by boink (`bind:`).
 const Code = struct {
     buf: []const u8,
     start: u32,
@@ -165,7 +165,7 @@ const EachInfo = struct {
     used_drop: bool = false,
     used_sel: bool = false,
     used_select: bool = false,
-    used_zoom: bool = false, // a `Ctx` handler in the item: `shp_zoom_K`
+    used_zoom: bool = false, // a `Ctx` handler in the item: `boink_zoom_K`
     item_type: ?[]const u8 = null,
     list_type: ?[]const u8 = null,
     /// The item fields its key reads (`t.id` in `(t.id)`); `key_whole`: the key reads the
@@ -188,7 +188,7 @@ const Arm = struct {
     key: []const u8,
 };
 
-/// A top-level definition shpc writes for a component use or a selection list.
+/// A top-level definition boink writes for a component use or a selection list.
 const Helper = struct { comment: []const u8, text: Buf };
 
 // ---- the view IR (5.7) ----
@@ -196,7 +196,7 @@ const Helper = struct { comment: []const u8, text: Buf };
 /// A handler: its event, mode, arm and table.
 /// `drop_self`: its statements only drop the item of the innermost `{#each}`, whose
 /// source is a path (a stored list, shown index for index): the op has `n` 1 (the view,
-/// mode bit 8), and the host frees the item without a keys call (docs/SHPADOINKLE_WRITES.md 3.3).
+/// mode bit 8), and the host frees the item without a keys call (docs/BOINK_WRITES.md 3.3).
 const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false };
 
 /// A read or write set with every field (also: more than 64 fields, or unknown).
@@ -240,8 +240,8 @@ fn isBoolAttr(n: []const u8) bool {
 const shape_ops = [_][]const u8{ "append", "prepend", "concat", "keep_if", "drop_if", "drop_at", "drop_first", "drop_last", "sort_with", "sort_by", "swap", "insert" };
 
 /// A statement `xs = xs.op(args)` (or `xs = []`) that edits a list, and the report it
-/// gives (docs/SHPADOINKLE_WRITES.md 3.4, W5). `swap`, `insert`, `update` and `set` give a
-/// `Try` in Roc: as statements shpc checks the bounds first, and an index out of range
+/// gives (docs/BOINK_WRITES.md 3.4, W5). `swap`, `insert`, `update` and `set` give a
+/// `Try` in Roc: as statements boink checks the bounds first, and an index out of range
 /// leaves the list as it was.
 const EditOp = enum {
     append,
@@ -278,16 +278,16 @@ fn inList(list: []const []const u8, s: []const u8) bool {
 }
 
 pub const Options = struct {
-    file: []const u8, // TodoMvc.shp
+    file: []const u8, // TodoMvc.boink
     module: []const u8, // TodoMvc
-    /// `shpc explain` (W3): also give the read and write labels of each part.
+    /// `boink explain` (W3): also give the read and write labels of each part.
     explain: enum { none, text, json } = .none,
 };
 
-/// `explain`: with `Options.explain`, the report of `shpc explain`.
+/// `explain`: with `Options.explain`, the report of `boink explain`.
 pub const Output = struct { roc: []const u8, map: []const u8, explain: []const u8 = "" };
 
-/// A handler or a label scope, for `shpc explain`: where, what, its set (writes or labels).
+/// A handler or a label scope, for `boink explain`: where, what, its set (writes or labels).
 const Explained = struct { pos: u32, what: []const u8, deps: u64, mode: []const u8 = "" };
 
 const NamePos = struct { name: []const u8, pos: u32 };
@@ -321,23 +321,23 @@ pub const Gen = struct {
     names: std.ArrayList(NamePos) = .empty, // template names, checked against script names
     table: Table = .none,
     uses_env: [n_tables]bool = @splat(false),
-    /// `d` without `env` (`Ctx.zoom(shp_ctx, shp_zoom_K, d)`): the parameters are `_env, d`.
+    /// `d` without `env` (`Ctx.zoom(boink_ctx, boink_zoom_K, d)`): the parameters are `_env, d`.
     uses_d: [n_tables]bool = @splat(false),
     uses_scope: [n_tables]bool = @splat(false),
     uses_props: [n_tables]bool = @splat(false),
     uses_ev: [n_tables]bool = @splat(false),
     uses_ctx: bool = false,
     used_str: bool = false,
-    /// The parsed template, for the scope check of `shpc explain` (`checkScope`).
+    /// The parsed template, for the scope check of `boink explain` (`checkScope`).
     tree: []const parse.Node = &.{},
     /// The component tags lowered, for the check of `scope.componentsUsed` (`explain`).
     comp_tags: std.ArrayList([]const u8) = .empty,
     /// The `Switch` lambdas around the node being emitted (the view): an inner one names
-    /// its key `shp_key1`, `shp_key2`, ..., so it does not shadow the outer `shp_key`.
+    /// its key `boink_key1`, `boink_key2`, ..., so it does not shadow the outer `boink_key`.
     key_depth: u32 = 0,
-    /// `shp_range`: a keys hole of a stored list reads a range (docs/SHPADOINKLE_WRITES.md 3.3).
+    /// `boink_range`: a keys hole of a stored list reads a range (docs/BOINK_WRITES.md 3.3).
     used_range: bool = false,
-    /// `shp_edited`: the list of a `swap`, `insert`, `update` or `set` statement (W5).
+    /// `boink_edited`: the list of a `swap`, `insert`, `update` or `set` statement (W5).
     used_list: bool = false,
     /// The root fields that a stored each at depth 0 shows (W5): edit reports name them.
     stored_fields: std.ArrayList([]const u8) = .empty,
@@ -357,7 +357,7 @@ pub const Gen = struct {
     /// The label table of the module (W3): the paths of the model the masks name, a bit
     /// each in order of first use (`pathBit`).
     paths: std.ArrayList([]const u8) = .empty,
-    /// For `shpc explain`: the handlers and the label scopes of components and plain views.
+    /// For `boink explain`: the handlers and the label scopes of components and plain views.
     ex_handlers: std.ArrayList(Explained) = .empty,
     ex_scopes: std.ArrayList(Explained) = .empty,
 
@@ -450,10 +450,10 @@ pub const Gen = struct {
     }
 
     fn tRef(g: *Gen, i: u32) ![]const u8 {
-        return if (g.component) g.print("shp_t(scope, props, {d})", .{i}) else g.print("shp_t({d})", .{i});
+        return if (g.component) g.print("boink_t(scope, props, {d})", .{i}) else g.print("boink_t({d})", .{i});
     }
     fn kRef(g: *Gen, i: u32) ![]const u8 {
-        return if (g.component) g.print("shp_k(scope, props, {d})", .{i}) else g.print("shp_k({d})", .{i});
+        return if (g.component) g.print("boink_k(scope, props, {d})", .{i}) else g.print("boink_k({d})", .{i});
     }
 
     // ---- resolve ----
@@ -1015,7 +1015,7 @@ pub const Gen = struct {
         _ = try g.componentState(el);
     }
 
-    /// `Child.view(shp_scope_N, { label: shp_prop_N_label })` and the helpers it needs.
+    /// `Child.view(boink_scope_N, { label: boink_prop_N_label })` and the helpers it needs.
     fn lowerComponent(g: *Gen, el: *const parse.Element) E!VNode {
         const tag = el.tag.text(g.src);
         if (!inList(g.comp_tags.items, tag)) try g.comp_tags.append(g.a, tag);
@@ -1041,7 +1041,7 @@ pub const Gen = struct {
         };
         var t: Buf = .{};
         const fn_head = if (g.component) "|scope| " else "";
-        try t.f(g.a, "shp_scope_{d} = {s}{{ get: ", .{ n, fn_head });
+        try t.f(g.a, "boink_scope_{d} = {s}{{ get: ", .{ n, fn_head });
         g.table = .helper;
         if (p) |pl| {
             g.resetHelper();
@@ -1051,7 +1051,7 @@ pub const Gen = struct {
             g.resetHelper();
             const wbody = try g.overPlace("m", pl);
             const envs2 = g.envParams(@intFromEnum(Table.helper));
-            try t.f(g.a, "|m, {s}, shp_f| {s}", .{ envs2, wbody });
+            try t.f(g.a, "|m, {s}, boink_f| {s}", .{ envs2, wbody });
         } else {
             try t.s(g.a, "|_, _, _| {}, over: |m, _, _, _| m");
         }
@@ -1061,7 +1061,7 @@ pub const Gen = struct {
         try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> state", .{ loc, tag }), .text = t });
         // Props: one function for each.
         var ccall: Buf = .{};
-        try ccall.f(g.a, "{s}.view(shp_scope_{d}{s}, {{", .{ tag, n, if (g.component) "(scope)" else "" });
+        try ccall.f(g.a, "{s}.view(boink_scope_{d}{s}, {{", .{ tag, n, if (g.component) "(scope)" else "" });
         // Its labels (W3): its place (its handlers write only through `state`), the lists
         // around it, and what its props read (its holes may show them).
         var reads: u64 = (if (p) |pl| try g.placeBits(pl) else 0) | (try g.enclosingBits());
@@ -1071,7 +1071,7 @@ pub const Gen = struct {
             if (std.mem.eql(u8, name, "state")) continue;
             var pt: Buf = .{};
             const head = if (g.component) "|scope, props| " else "";
-            try pt.f(g.a, "shp_prop_{d}_{s} = {s}", .{ n, name, head });
+            try pt.f(g.a, "boink_prop_{d}_{s} = {s}", .{ n, name, head });
             switch (at.value) {
                 .none => try pt.s(g.a, "|_, _, _| Bool.True"),
                 .text => |tx| try pt.f(g.a, "|_, _, _| {s}", .{try g.strLit(try decode(g.a, tx.text(g.src)))}),
@@ -1093,7 +1093,7 @@ pub const Gen = struct {
                 .mixed => unreachable,
             }
             try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> {s}", .{ try g.locStr(at.name.start), tag, name }), .text = pt });
-            try ccall.f(g.a, "{s} {s}: shp_prop_{d}_{s}{s}", .{ if (first) "" else ",", name, n, name, if (g.component) "(scope, props)" else "" });
+            try ccall.f(g.a, "{s} {s}: boink_prop_{d}_{s}{s}", .{ if (first) "" else ",", name, n, name, if (g.component) "(scope, props)" else "" });
             first = false;
         }
         try ccall.s(g.a, if (first) "})" else " })");
@@ -1101,7 +1101,7 @@ pub const Gen = struct {
         var ops: Buf = .{};
         try ops.f(g.a, "{s}.ops{s}", .{ tag, ccall.text.items[tag.len + ".view".len ..] });
         ops.text.items.len -= 1;
-        try ops.s(g.a, ", shp_cx, shp_st)");
+        try ops.s(g.a, ", boink_cx, boink_st)");
         const cdeps: u64 = if (g.component or p == null) ALL_FIELDS else reads;
         try g.ex_scopes.append(g.a, .{ .pos = el.open, .what = try g.print("<{s}>", .{tag}), .deps = cdeps });
         return .{ .comp = .{ .view = ccall, .ops = ops, .labels = try g.labelsOf(cdeps) } };
@@ -1111,11 +1111,11 @@ pub const Gen = struct {
 
     const sub_kinds = [_][]const u8{ "port", "every", "window", "url", "task" };
 
-    /// `<shp:port name="ping" on={...} />` and the other kinds: a `Sub`.
+    /// `<boink:port name="ping" on={...} />` and the other kinds: a `Sub`.
     fn lowerSub(g: *Gen, el: *const parse.Element) E!VNode {
         const tag = el.tag.text(g.src);
         const kind = tag[4..];
-        if (!inList(&sub_kinds, kind)) return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are `<shp:port>`, `<shp:every>`, `<shp:window>`, `<shp:url>` and `<shp:task>`.", .{tag});
+        if (!inList(&sub_kinds, kind)) return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are `<boink:port>`, `<boink:every>`, `<boink:window>`, `<boink:url>` and `<boink:task>`.", .{tag});
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
         var on: ?*const parse.Attr = null;
@@ -1143,16 +1143,16 @@ pub const Gen = struct {
         if (arg_name != null and arg == null and !std.mem.eql(u8, kind, "task"))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs `{s}=\"...\"`.", .{ tag, arg_name.? });
         if (std.mem.eql(u8, kind, "every")) _ = std.fmt.parseInt(u64, arg.?, 10) catch
-            return g.fail(el.open, "SUBSCRIPTION", "`ms` of `<shp:every>` is a whole number of milliseconds.", .{});
+            return g.fail(el.open, "SUBSCRIPTION", "`ms` of `<boink:every>` is a whole number of milliseconds.", .{});
         try g.checkHandlerValue(at);
         // The event the host gives the handler: the port name, the window event, else the kind.
         const event = if (std.mem.eql(u8, kind, "port") or std.mem.eql(u8, kind, "window")) arg.? else kind;
         const h = try g.handler(at, event, true);
         if (std.mem.eql(u8, kind, "task")) {
-            if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<shp:task>` starts the task: `on={{ctx.run!(...)}}`.", .{});
+            if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<boink:task>` starts the task: `on={{ctx.run!(...)}}`.", .{});
             const name = arg orelse "";
             if (key) |e| {
-                const kh = try g.simpleHole(e.span.start, "<shp:task> key", "shp_str", e);
+                const kh = try g.simpleHole(e.span.start, "<boink:task> key", "boink_str", e);
                 // The argument "name key": the key comes from the `Switch`.
                 return .{ .sub = .{ .kind = kind, .arg = try g.strLit(name), .on = h, .key = kh } };
             }
@@ -1161,11 +1161,11 @@ pub const Gen = struct {
         return .{ .sub = .{ .kind = kind, .arg = try g.strLit(arg orelse ""), .on = h, .key = null } };
     }
 
-    /// `Sub("port", "ping", shp_on(...))`, or the task node under its key.
+    /// `Sub("port", "ping", boink_on(...))`, or the task node under its key.
     fn subText(g: *Gen, x: @FieldType(VNode, "sub")) ![]const u8 {
         const h = try g.hrefText(x.on);
         if (x.key) |kh| {
-            // `"name ${shp_key}"`: the literal of the name, then the key.
+            // `"name ${boink_key}"`: the literal of the name, then the key.
             const name_lit = x.arg[0 .. x.arg.len - 1];
             const kn = try g.keyName();
             return g.print("Switch(0, {s}, |{s}| Sub(\"task\", {s} ${{{s}}}\", {s}))", .{ try g.tRef(kh), kn, name_lit, kn, h });
@@ -1257,7 +1257,7 @@ pub const Gen = struct {
     fn itemCall(g: *Gen, id: u32, mv: []const u8) ![]const u8 {
         g.eaches.items[id].used_item = true;
         g.markEnv();
-        return g.print("shp_item_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
+        return g.print("boink_item_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
     }
 
     fn prelude(g: *Gen, bs: []const Bound, mv: []const u8) E![]Buf {
@@ -1273,7 +1273,7 @@ pub const Gen = struct {
                 .selected => |id| {
                     g.eaches.items[id].used_sel = true;
                     g.markEnv();
-                    try line.f(g.a, "shp_sel_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
+                    try line.f(g.a, "boink_sel_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
                 },
                 .event => {
                     g.uses_ev[@intFromEnum(g.table)] = true;
@@ -1294,8 +1294,8 @@ pub const Gen = struct {
                     if (each) |id| {
                         g.eaches.items[id].used_zoom = true;
                         g.markD();
-                        try line.f(g.a, "Ctx.zoom(shp_ctx, shp_zoom_{d}, d)", .{id});
-                    } else try line.s(g.a, "shp_ctx");
+                        try line.f(g.a, "Ctx.zoom(boink_ctx, boink_zoom_{d}, d)", .{id});
+                    } else try line.s(g.a, "boink_ctx");
                 },
                 .barrier => unreachable,
             }
@@ -1310,10 +1310,10 @@ pub const Gen = struct {
         return b;
     }
 
-    /// `wrap(e)`: `shp_str(e)`, `shp_flag(e)`.
+    /// `wrap(e)`: `boink_str(e)`, `boink_flag(e)`.
     fn wrapped(g: *Gen, w: []const u8, c: Code) !Buf {
-        if (std.mem.eql(u8, w, "shp_str")) g.used_str = true;
-        if (std.mem.eql(u8, w, "shp_flag")) g.used_flag = true;
+        if (std.mem.eql(u8, w, "boink_str")) g.used_str = true;
+        if (std.mem.eql(u8, w, "boink_flag")) g.used_flag = true;
         var b: Buf = .{};
         try b.f(g.a, "{s}(", .{w});
         try b.copy(g.a, c.buf, c.start, c.end, c.mapped);
@@ -1341,9 +1341,9 @@ pub const Gen = struct {
         return @intCast(table.items.len - 1);
     }
 
-    /// `shpc explain` checks that `scope.scopeAt`, the scope rules the language server uses,
+    /// `boink explain` checks that `scope.scopeAt`, the scope rules the language server uses,
     /// gives at `pos` the template names the generator's own scope has (one set of rules
-    /// in two walks, so they must not drift). A difference is a shpc bug.
+    /// in two walks, so they must not drift). A difference is a boink bug.
     fn checkScope(g: *Gen, pos: u32) E!void {
         var mine: std.ArrayList([]const u8) = .empty;
         var k = g.scope.items.len;
@@ -1361,13 +1361,13 @@ pub const Gen = struct {
         for (at.names) |b| if (!inList(theirs.items, b.name)) try theirs.append(g.a, b.name);
         var same = mine.items.len == theirs.items.len;
         for (mine.items) |n| same = same and inList(theirs.items, n);
-        if (!same) return g.fail(pos, "SCOPE CHECK", "shpc: two walks of the scope rules disagree here (generator: {s}; scopeAt: {s}). This is a shpc bug: please report it.", .{ try std.mem.join(g.a, " ", mine.items), try std.mem.join(g.a, " ", theirs.items) });
+        if (!same) return g.fail(pos, "SCOPE CHECK", "boink: two walks of the scope rules disagree here (generator: {s}; scopeAt: {s}). This is a boink bug: please report it.", .{ try std.mem.join(g.a, " ", mine.items), try std.mem.join(g.a, " ", theirs.items) });
     }
 
     // ---- read and write sets (5.11) ----
 
     /// The bit of path `path` (`todos`, `todos.done`) in the label table, added on first
-    /// use (W3, docs/SHPADOINKLE_WRITES.md 3.1). Past 64 paths: the bit of its root field
+    /// use (W3, docs/BOINK_WRITES.md 3.1). Past 64 paths: the bit of its root field
     /// if that has one, else all (coarser, never wrong; the host overlaps paths at a dot).
     fn pathBit(g: *Gen, path: []const u8) E!u64 {
         for (g.paths.items, 0..) |q, k| if (std.mem.eql(u8, q, path)) return @as(u64, 1) << @intCast(k);
@@ -1382,7 +1382,7 @@ pub const Gen = struct {
         return ALL_FIELDS;
     }
 
-    /// The report of `shpc explain` (W3, docs/SHPADOINKLE_WRITES.md 3.2): each hole, keys
+    /// The report of `boink explain` (W3, docs/BOINK_WRITES.md 3.2): each hole, keys
     /// hole, handler and label scope with its place in the file, by position, and its
     /// labels: what a hole reads, what a handler writes (and its write mode), what a
     /// component or plain view reads and writes at its place. "all" says why.
@@ -1444,9 +1444,9 @@ pub const Gen = struct {
     /// Why a set is all.
     fn allWhy(g: *Gen, kind: []const u8) []const u8 {
         if (g.component) return "in a component; its place gives its labels where it is used";
-        if (std.mem.eql(u8, kind, "handler")) return "it writes `model`, or a place shpc cannot follow";
+        if (std.mem.eql(u8, kind, "handler")) return "it writes `model`, or a place boink cannot follow";
         if (std.mem.eql(u8, kind, "scope")) return "no place (`state`, `at`), or a prop that reads `model`";
-        return "it reads `model`, a prop, or a value shpc cannot follow: a named function of the model reads all of it";
+        return "it reads `model`, a prop, or a value boink cannot follow: a named function of the model reads all of it";
     }
 
     /// The paths of the bits of `mask`, split by a space: the labels of a label scope. "":
@@ -1542,7 +1542,7 @@ pub const Gen = struct {
         return m;
     }
 
-    /// The item label of a write through an item binding (W6, docs/SHPADOINKLE_WRITES.md
+    /// The item label of a write through an item binding (W6, docs/BOINK_WRITES.md
     /// 3.7): `t.f = e` in `{#each xs as t (key)}` writes `xs[].f`, which keeps the list,
     /// when `f` is not a field the key reads; nested, `xs[].ys[].f`. null (the plain path):
     /// a write of the whole item, of a key field, or through a derived list (`keep_if`).
@@ -1563,12 +1563,12 @@ pub const Gen = struct {
         return try g.joinPath(try g.print("{s}[]", .{base}), tail);
     }
 
-    /// The prelude `lines` and `shp_keep = f`, the filter of a derived index list.
+    /// The prelude `lines` and `boink_keep = f`, the filter of a derived index list.
     fn withKeep(g: *Gen, lines: []Buf, pc: Code) E![]Buf {
         var out: std.ArrayList(Buf) = .empty;
         try out.appendSlice(g.a, lines);
         var l: Buf = .{};
-        try l.s(g.a, "shp_keep = ");
+        try l.s(g.a, "boink_keep = ");
         try l.copy(g.a, pc.buf, pc.start, pc.end, pc.mapped);
         try out.append(g.a, l);
         return out.toOwnedSlice(g.a);
@@ -1641,7 +1641,7 @@ pub const Gen = struct {
         if (g.component) {
             g.markScope();
             g.markEnv();
-            try o.f(g.a, "(scope.over)({s}, env, d, |shp_s| {{ ..shp_s, {s}: ", .{ mv, field });
+            try o.f(g.a, "(scope.over)({s}, env, d, |boink_s| {{ ..boink_s, {s}: ", .{ mv, field });
             try o.buf(g.a, rhs);
             try o.s(g.a, " })");
         } else {
@@ -1652,15 +1652,15 @@ pub const Gen = struct {
         return o;
     }
 
-    /// `shp_over_f(m, fun)` (`shp_over_f(scope, m, env, d, fun)` in a component).
+    /// `boink_over_f(m, fun)` (`boink_over_f(scope, m, env, d, fun)` in a component).
     fn overField(g: *Gen, mv: []const u8, field: []const u8, fun: Buf) !Buf {
         if (!inList(g.over_fields.items, field)) try g.over_fields.append(g.a, field);
         var o: Buf = .{};
         if (g.component) {
             g.markScope();
             g.markEnv();
-            try o.f(g.a, "shp_over_{s}(scope, {s}, env, d, ", .{ field, mv });
-        } else try o.f(g.a, "shp_over_{s}({s}, ", .{ field, mv });
+            try o.f(g.a, "boink_over_{s}(scope, {s}, env, d, ", .{ field, mv });
+        } else try o.f(g.a, "boink_over_{s}({s}, ", .{ field, mv });
         try o.buf(g.a, fun);
         try o.s(g.a, ")");
         return o;
@@ -1693,7 +1693,7 @@ pub const Gen = struct {
                 g.markEnv();
                 var o: Buf = .{};
                 const param = if (p.path.len > 0 or rhs_uses_root) x else "_";
-                try o.f(g.a, "shp_over_{d}({s}{s}, env, d, |{s}| ", .{ id, g.sargs(), mv, param });
+                try o.f(g.a, "boink_over_{d}({s}{s}, env, d, |{s}| ", .{ id, g.sargs(), mv, param });
                 try o.buf(g.a, try g.pathUpdate(x, p.path, rhs));
                 try o.s(g.a, ")");
                 return o;
@@ -1701,16 +1701,16 @@ pub const Gen = struct {
         }
     }
 
-    /// `over` of a component scope: the model with `shp_f` applied at place `p`.
+    /// `over` of a component scope: the model with `boink_f` applied at place `p`.
     fn overPlace(g: *Gen, mv: []const u8, p: Place) E![]const u8 {
         switch (p.root) {
-            .field => |fname| if (p.path.len == 0) return (try g.overField(mv, fname, try Buf.of(g.a, "shp_f"))).text.items,
+            .field => |fname| if (p.path.len == 0) return (try g.overField(mv, fname, try Buf.of(g.a, "boink_f"))).text.items,
             .item => |id| if (p.path.len == 0) {
                 g.eaches.items[id].used_over = true;
                 g.markEnv();
-                return g.print("shp_over_{d}({s}{s}, env, d, shp_f)", .{ id, g.sargs(), mv });
+                return g.print("boink_over_{d}({s}{s}, env, d, boink_f)", .{ id, g.sargs(), mv });
             },
-            .model => return g.print("shp_f({s})", .{mv}),
+            .model => return g.print("boink_f({s})", .{mv}),
         }
         const root_name = switch (p.root) {
             .field => |fname| fname,
@@ -1720,7 +1720,7 @@ pub const Gen = struct {
         var old: std.ArrayList(u8) = .empty;
         try old.appendSlice(g.a, root_name);
         for (p.path) |seg| try old.print(g.a, ".{s}", .{seg});
-        return (try g.writePlace(mv, p, try Buf.of(g.a, try g.print("shp_f({s})", .{old.items})), true)).text.items;
+        return (try g.writePlace(mv, p, try Buf.of(g.a, try g.print("boink_f({s})", .{old.items})), true)).text.items;
     }
 
     fn renderStmts(g: *Gen, stmts: []const Stmt, mv0: []const u8) E!Block {
@@ -1735,7 +1735,7 @@ pub const Gen = struct {
                 continue;
             }
             n += 1;
-            const name = try g.print("shp_m{d}", .{n});
+            const name = try g.print("boink_m{d}", .{n});
             var line: Buf = .{};
             try line.f(g.a, "{s} = ", .{name});
             try line.buf(g.a, try g.asExpr(one));
@@ -1780,13 +1780,13 @@ pub const Gen = struct {
                 const id = p.?.root.item;
                 g.eaches.items[id].used_drop = true;
                 g.markEnv();
-                try blk.result.f(g.a, "shp_drop_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
+                try blk.result.f(g.a, "boink_drop_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
             },
             .select => {
                 const id = g.each_stack.items[g.each_stack.items.len - 1];
                 g.eaches.items[id].used_select = true;
                 g.markEnv();
-                try blk.result.f(g.a, "shp_select_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
+                try blk.result.f(g.a, "boink_select_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
             },
             .effect => |c| {
                 const bs = try g.bindings(&.{c}, null);
@@ -1794,7 +1794,7 @@ pub const Gen = struct {
                 blk.result = try g.codeBuf(c);
             },
             .if_ => |x| {
-                const cname = if (g.c_counter == 0) "shp_c" else try g.print("shp_c{d}", .{g.c_counter});
+                const cname = if (g.c_counter == 0) "boink_c" else try g.print("boink_c{d}", .{g.c_counter});
                 g.c_counter += 1;
                 const bs = try g.bindings(&.{x.cond}, null);
                 var cb: Block = .{};
@@ -2020,7 +2020,7 @@ pub const Gen = struct {
     }
 
     /// An edit statement (W5). With a report (its list is in `cur_edits`): the report,
-    /// `Ctx.edit!(shp_ctx, op, nums)`, and the write, only when the edit changes the list.
+    /// `Ctx.edit!(boink_ctx, op, nums)`, and the write, only when the edit changes the list.
     /// Without one: a `swap`, `insert`, `update` or `set` (a `Try` in Roc) with its bounds
     /// checked; null for the others, which are written as any write.
     fn renderEdit(g: *Gen, w: @FieldType(Stmt, "write"), ef: EditForm, p: Place, mv: []const u8) E!?Block {
@@ -2033,8 +2033,8 @@ pub const Gen = struct {
         const n = g.e_counter;
         const old = try g.readPlace(p, mv);
         // The index argument (and `swap`'s second), bound once: the guard, the report and the write read it.
-        const iv = try g.print("shp_i{d}", .{n});
-        const jv = try g.print("shp_j{d}", .{n});
+        const iv = try g.print("boink_i{d}", .{n});
+        const jv = try g.print("boink_j{d}", .{n});
         switch (ef.op) {
             .drop_at, .swap, .insert, .update, .set => try blk.lines.append(g.a, try g.bindLine(iv, ef.args[0])),
             else => {},
@@ -2045,36 +2045,36 @@ pub const Gen = struct {
         var cond: []const u8 = "";
         switch (ef.op) {
             .append, .prepend, .clear => {
-                try rep.f(g.a, "Ctx.edit!(shp_ctx, \"{s}\", \"{s}\")", .{ if (ef.op == .clear) "clear" else @tagName(ef.op), if (ef.op == .clear) "" else "1" });
+                try rep.f(g.a, "Ctx.edit!(boink_ctx, \"{s}\", \"{s}\")", .{ if (ef.op == .clear) "clear" else @tagName(ef.op), if (ef.op == .clear) "" else "1" });
                 write = try g.writePlace(mv, p, try g.codeBuf(w.rhs), ef.op != .clear);
             },
             .concat => {
-                const ev = try g.print("shp_e{d}", .{n});
+                const ev = try g.print("boink_e{d}", .{n});
                 try blk.lines.append(g.a, try g.bindLine(ev, ef.args[0]));
-                try rep.f(g.a, "Ctx.edit!(shp_ctx, \"append\", {s}.len().to_str())", .{ev});
+                try rep.f(g.a, "Ctx.edit!(boink_ctx, \"append\", {s}.len().to_str())", .{ev});
                 write = try g.writePlace(mv, p, try Buf.of(g.a, try g.print("{s}.concat({s})", .{ x, ev })), true);
             },
             .drop_at => {
                 cond = try g.print("{s} < {s}.len()", .{ iv, old });
-                try rep.f(g.a, "Ctx.edit!(shp_ctx, \"remove\", {s}.to_str())", .{iv});
+                try rep.f(g.a, "Ctx.edit!(boink_ctx, \"remove\", {s}.to_str())", .{iv});
                 write = try g.writePlace(mv, p, try Buf.of(g.a, try g.print("{s}.drop_at({s})", .{ x, iv })), true);
             },
             .swap => {
-                const nv = try g.print("shp_n{d}", .{n});
+                const nv = try g.print("boink_n{d}", .{n});
                 try blk.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = {s}.len()", .{ nv, old })));
                 cond = try g.print("{s} < {s} and {s} < {s}", .{ iv, nv, jv, nv });
-                try rep.f(g.a, "Ctx.edit!(shp_ctx, \"swap\", \"${{{s}.to_str()}} ${{{s}.to_str()}}\")", .{ iv, jv });
-                write = try g.writePlace(mv, p, try Buf.of(g.a, try g.print("shp_edited({s}.swap({s}, {s}))", .{ x, iv, jv })), true);
+                try rep.f(g.a, "Ctx.edit!(boink_ctx, \"swap\", \"${{{s}.to_str()}} ${{{s}.to_str()}}\")", .{ iv, jv });
+                write = try g.writePlace(mv, p, try Buf.of(g.a, try g.print("boink_edited({s}.swap({s}, {s}))", .{ x, iv, jv })), true);
                 g.used_list = true;
             },
             .insert, .update, .set => {
                 cond = try g.print("{s} {s} {s}.len()", .{ iv, if (ef.op == .insert) "<=" else "<", old });
                 if (ef.op == .insert)
-                    try rep.f(g.a, "Ctx.edit!(shp_ctx, \"insert\", \"${{{s}.to_str()}} 1\")", .{iv})
+                    try rep.f(g.a, "Ctx.edit!(boink_ctx, \"insert\", \"${{{s}.to_str()}} 1\")", .{iv})
                 else
-                    try rep.f(g.a, "Ctx.edit!(shp_ctx, \"update\", {s}.to_str())", .{iv});
+                    try rep.f(g.a, "Ctx.edit!(boink_ctx, \"update\", {s}.to_str())", .{iv});
                 var rhs: Buf = .{};
-                try rhs.f(g.a, "shp_edited({s}.{s}({s}, ", .{ x, @tagName(ef.op), iv });
+                try rhs.f(g.a, "boink_edited({s}.{s}({s}, ", .{ x, @tagName(ef.op), iv });
                 try rhs.copy(g.a, ef.args[1].buf, ef.args[1].start, ef.args[1].end, ef.args[1].mapped);
                 try rhs.s(g.a, "))");
                 write = try g.writePlace(mv, p, rhs, true);
@@ -2109,7 +2109,7 @@ pub const Gen = struct {
         return l;
     }
 
-    /// Drop self (docs/SHPADOINKLE_WRITES.md 3.3): every statement, also under an `if`, is
+    /// Drop self (docs/BOINK_WRITES.md 3.3): every statement, also under an `if`, is
     /// `drop(x)` with `x` the item of the innermost `{#each}`, and its source is a path, not
     /// a derived list (5.12): so the item's index is its index in the stored list.
     fn onlyDropsSelf(g: *Gen, stmts: []const Stmt) bool {
@@ -2135,12 +2135,12 @@ pub const Gen = struct {
         return true;
     }
 
-    /// `shp_on("click", 0, 5)`: the attribute of a handler in the view.
+    /// `boink_on("click", 0, 5)`: the attribute of a handler in the view.
     fn hrefText(g: *Gen, h: HRef) ![]const u8 {
         const mode = h.mode | @as(u8, if (h.drop_self) 8 else 0);
-        if (h.with) return g.print("shp_on_with(\"{s}\", {d}, {d})", .{ h.event, mode, h.idx });
-        if (g.component) return g.print("shp_on(scope, props, \"{s}\", {d}, {d})", .{ h.event, mode, h.idx });
-        return g.print("shp_on(\"{s}\", {d}, {d})", .{ h.event, mode, h.idx });
+        if (h.with) return g.print("boink_on_with(\"{s}\", {d}, {d})", .{ h.event, mode, h.idx });
+        if (g.component) return g.print("boink_on(scope, props, \"{s}\", {d}, {d})", .{ h.event, mode, h.idx });
+        return g.print("boink_on(\"{s}\", {d}, {d})", .{ h.event, mode, h.idx });
     }
 
     fn attrText(g: *Gen, at: AttrIR) ![]const u8 {
@@ -2165,7 +2165,7 @@ pub const Gen = struct {
             const name = at.name.text(g.src);
             switch (at.kind) {
                 .on => {
-                    if (at.base.len == 0) return g.fail(at.name.start, "HANDLER", "`on={{...}}` is the handler of a subscription (`<shp:port>`, ...): on an element, name the event (`onclick`).", .{});
+                    if (at.base.len == 0) return g.fail(at.name.start, "HANDLER", "`on={{...}}` is the handler of a subscription (`<boink:port>`, ...): on an element, name the event (`onclick`).", .{});
                     try g.checkHandlerValue(at);
                     try out.append(g.a, .{ .on = try g.handler(at, at.base, false) });
                 },
@@ -2174,11 +2174,11 @@ pub const Gen = struct {
                     const e = at.value.expr;
                     const what = try g.print("bind:{s}", .{at.base});
                     if (std.mem.eql(u8, at.base, "value")) {
-                        const h = try g.simpleHole(e.span.start, what, "shp_str", e);
+                        const h = try g.simpleHole(e.span.start, what, "boink_str", e);
                         try out.append(g.a, .{ .hole = .{ .kind = 12, .name = "value", .idx = h } });
                         try out.append(g.a, .{ .on = try g.handler(at, "input", false) });
                     } else {
-                        const h = try g.simpleHole(e.span.start, what, "shp_flag", e);
+                        const h = try g.simpleHole(e.span.start, what, "boink_flag", e);
                         try out.append(g.a, .{ .hole = .{ .kind = 13, .name = "checked", .idx = h } });
                         try out.append(g.a, .{ .on = try g.handler(at, "change", false) });
                     }
@@ -2188,7 +2188,7 @@ pub const Gen = struct {
                         .expr => |e| e,
                         else => return g.fail(at.name.start, "STYLE", "`style:{s}` needs an expression: `style:{s}={{e}}`.", .{ at.base, at.base }),
                     };
-                    const h = try g.simpleHole(e.span.start, name, "shp_str", e);
+                    const h = try g.simpleHole(e.span.start, name, "boink_str", e);
                     try out.append(g.a, .{ .hole = .{ .kind = 14, .name = at.base, .idx = h } });
                 },
                 .class, .plain => {
@@ -2204,12 +2204,12 @@ pub const Gen = struct {
                         .text => |t| try out.append(g.a, .{ .static = .{ .name = name, .lit = try g.strLit(try decode(g.a, t.text(g.src))) } }),
                         .expr => |e| {
                             var kind: u8 = 11;
-                            var w: []const u8 = "shp_str";
+                            var w: []const u8 = "boink_str";
                             if (std.mem.eql(u8, name, "value") and (std.mem.eql(u8, tag, "input") or std.mem.eql(u8, tag, "textarea") or std.mem.eql(u8, tag, "select"))) {
                                 kind = 12;
                             } else if (isBoolAttr(name)) {
                                 kind = 13;
-                                w = "shp_flag";
+                                w = "boink_flag";
                             }
                             const h = try g.simpleHole(e.span.start, name, w, e);
                             try out.append(g.a, .{ .hole = .{ .kind = kind, .name = name, .idx = h } });
@@ -2224,7 +2224,7 @@ pub const Gen = struct {
                                     .text => |t| try r.s(g.a, try g.strLit(try decode(g.a, t.text(g.src)))),
                                     .expr => |e| {
                                         try codes.append(g.a, g.exprCode(e));
-                                        try r.buf(g.a, try g.wrapped("shp_str", g.exprCode(e)));
+                                        try r.buf(g.a, try g.wrapped("boink_str", g.exprCode(e)));
                                     },
                                 }
                             }
@@ -2249,7 +2249,7 @@ pub const Gen = struct {
         var what: std.ArrayList(u8) = .empty;
         var loc: ?u32 = null;
         g.used_join = true;
-        try r.s(g.a, "shp_join([");
+        try r.s(g.a, "boink_join([");
         var first = true;
         for (el.attrs) |at| {
             const name = at.name.text(g.src);
@@ -2279,7 +2279,7 @@ pub const Gen = struct {
                 .expr => |e| {
                     at_loc = e.span.start;
                     try codes.append(g.a, g.exprCode(e));
-                    try r.buf(g.a, try g.wrapped("shp_str", g.exprCode(e)));
+                    try r.buf(g.a, try g.wrapped("boink_str", g.exprCode(e)));
                 },
                 .mixed => return g.fail(at.name.start, "CLASS", "Use `class=\"a b\"` with `class:x={{c}}` directives, not holes in the class text.", .{}),
             }
@@ -2324,7 +2324,7 @@ pub const Gen = struct {
                     try out.append(g.a, try g.lowerComponent(el));
                     continue;
                 }
-                if (std.mem.startsWith(u8, tag, "shp:")) {
+                if (std.mem.startsWith(u8, tag, "boink:")) {
                     try out.append(g.a, try g.lowerSub(el));
                     continue;
                 }
@@ -2348,12 +2348,12 @@ pub const Gen = struct {
                 try out.append(g.a, .{ .text = try g.strLit(s) });
             },
             .expr => |e| {
-                const h = try g.simpleHole(e.span.start, "text", "shp_str", e);
+                const h = try g.simpleHole(e.span.start, "text", "boink_str", e);
                 try out.append(g.a, .{ .text_of = h });
             },
             .if_ => |x| {
                 if (x.arms.len == 1 and x.else_ == null) {
-                    const h = try g.simpleHole(x.arms[0].cond.span.start, "{#if}", "shp_flag", x.arms[0].cond);
+                    const h = try g.simpleHole(x.arms[0].cond.span.start, "{#if}", "boink_flag", x.arms[0].cond);
                     for (try g.lower(x.arms[0].body, pre)) |kid| {
                         const p = try g.a.create(VNode);
                         p.* = kid;
@@ -2381,7 +2381,7 @@ pub const Gen = struct {
             },
             .each => |*ea| try g.lowerEach(&out, ea, pre),
             .key => |kb| {
-                const h = try g.simpleHole(kb.e.span.start, "{#key}", "shp_str", kb.e);
+                const h = try g.simpleHole(kb.e.span.start, "{#key}", "boink_str", kb.e);
                 if (kb.as_) |as_| try g.scope.append(g.a, .{ .name = as_.text(g.src), .kind = .{ .const_ = .{ .code = g.exprCode(kb.e), .scope_len = g.scope.items.len, .each_from = null } } });
                 const kid = try g.a.create(VNode);
                 kid.* = try g.single(try g.lower(kb.body, pre), kb.open, "a `{#key}` block");
@@ -2406,11 +2406,11 @@ pub const Gen = struct {
                         var path: std.ArrayList(u8) = .empty;
                         try path.appendSlice(g.a, p.root.field);
                         for (p.path) |seg| try path.print(g.a, ".{s}", .{seg});
-                        try b.f(g.a, "Lift.focus(Lens.new(|m| m.{s}, |m, shp_g| ", .{path.items});
+                        try b.f(g.a, "Lift.focus(Lens.new(|m| m.{s}, |m, boink_g| ", .{path.items});
                         var full: std.ArrayList([]const u8) = .empty;
                         try full.append(g.a, p.root.field);
                         try full.appendSlice(g.a, p.path);
-                        try b.buf(g.a, try g.pathUpdate("m", full.items, try Buf.of(g.a, try g.print("shp_g(m.{s})", .{path.items}))));
+                        try b.buf(g.a, try g.pathUpdate("m", full.items, try Buf.of(g.a, try g.print("boink_g(m.{s})", .{path.items}))));
                         try b.s(g.a, "), ");
                         try b.buf(g.a, try g.codeBuf(rw.code));
                         try b.s(g.a, ")");
@@ -2472,19 +2472,19 @@ pub const Gen = struct {
         if (info.keep) |pc| {
             // Indexed keys "\u(01)<index> <key>" of the kept items: the host puts the source index in the env (5.12).
             klines = try g.withKeep(klines, pc);
-            try kr.f(g.a, "{s}.fold_with_index([], |shp_acc, {s}, shp_at| if (shp_keep({s})) shp_acc.append(Str.concat(\"\\u(01)${{shp_at.to_str()}} \", ", .{ list, info.item_name, info.item_name });
-            try kr.buf(g.a, try g.wrapped("shp_str", kc));
-            try kr.s(g.a, ")) else shp_acc)");
+            try kr.f(g.a, "{s}.fold_with_index([], |boink_acc, {s}, boink_at| if (boink_keep({s})) boink_acc.append(Str.concat(\"\\u(01)${{boink_at.to_str()}} \", ", .{ list, info.item_name, info.item_name });
+            try kr.buf(g.a, try g.wrapped("boink_str", kc));
+            try kr.s(g.a, ")) else boink_acc)");
         } else {
-            // A stored list: the host may ask for a range (a drop self, docs/SHPADOINKLE_WRITES.md 3.3).
+            // A stored list: the host may ask for a range (a drop self, docs/BOINK_WRITES.md 3.3).
             g.used_range = true;
             g.markEnv();
             const at = if (g.component) blk: {
                 g.markScope();
                 break :blk try g.print("d + scope.step + {d}", .{info.depth});
             } else if (info.depth == 0) "d" else try g.print("d + {d}", .{info.depth});
-            try kr.f(g.a, "shp_range({s}, env, {s}).map(|{s}| ", .{ list, at, info.item_name });
-            try kr.buf(g.a, try g.wrapped("shp_str", kc));
+            try kr.f(g.a, "boink_range({s}, env, {s}).map(|{s}| ", .{ list, at, info.item_name });
+            try kr.buf(g.a, try g.wrapped("boink_str", kc));
             try kr.s(g.a, ")");
         }
         const tag_text = g.src[ea.open..ea.tag_end];
@@ -2511,9 +2511,9 @@ pub const Gen = struct {
                 const pb = try g.bindings(&.{pc}, null);
                 edeps |= try g.boundBits(pb);
                 elines = try g.withKeep(try g.prelude(pb, "m"), pc);
-                try r.f(g.a, "shp_flag(!({s}.any(shp_keep)))", .{try g.listExpr(id, "m")});
+                try r.f(g.a, "boink_flag(!({s}.any(boink_keep)))", .{try g.listExpr(id, "m")});
             } else {
-                try r.f(g.a, "shp_flag({s}.is_empty())", .{try g.listExpr(id, "m")});
+                try r.f(g.a, "boink_flag({s}.is_empty())", .{try g.listExpr(id, "m")});
             }
             g.next_deps = if (g.component) ALL_FIELDS else edeps;
             const h = try g.addArm(&g.texts, true, ea.open, "{#each} {:else}", elines, r);
@@ -2531,7 +2531,7 @@ pub const Gen = struct {
         return g.fail(pos, "ONE ROOT", "The body of {s} must be one element or block (version 1).", .{what});
     }
 
-    /// The list of each `id` read from `mv`: `m.todos`, `shp_item_0(m, env, d).tags`.
+    /// The list of each `id` read from `mv`: `m.todos`, `boink_item_0(m, env, d).tags`.
     fn listExpr(g: *Gen, id: u32, mv: []const u8) ![]const u8 {
         return g.readPlace(g.eaches.items[id].src, mv);
     }
@@ -2585,7 +2585,7 @@ pub const Gen = struct {
 
     /// The key parameter of a `Switch` lambda at this depth (`key_depth`).
     fn keyName(g: *Gen) ![]const u8 {
-        return if (g.key_depth == 0) "shp_key" else g.print("shp_key{d}", .{g.key_depth});
+        return if (g.key_depth == 0) "boink_key" else g.print("boink_key{d}", .{g.key_depth});
     }
 
     fn call(g: *Gen, o: *Buf, name: []const u8, args: []const []const u8, kid: VNode) E!void {
@@ -2683,20 +2683,20 @@ pub const Gen = struct {
         try o.lines(g.a, indent, b);
     }
 
-    /// The parameters of a match function: `shp_i, m, env, d` (with `_` for unused ones).
+    /// The parameters of a match function: `boink_i, m, env, d` (with `_` for unused ones).
     fn params(g: *Gen, t: Table) ![]const u8 {
         const k = @intFromEnum(t);
         const env = g.envParams(k);
-        if (!g.component) return g.print("shp_i, m, {s}", .{env});
-        return g.print("shp_i, {s}, {s}, m, {s}", .{ if (g.uses_scope[k]) "scope" else "_scope", if (g.uses_props[k]) "props" else "_props", env });
+        if (!g.component) return g.print("boink_i, m, {s}", .{env});
+        return g.print("boink_i, {s}, {s}, m, {s}", .{ if (g.uses_scope[k]) "scope" else "_scope", if (g.uses_props[k]) "props" else "_props", env });
     }
 
     fn table_(g: *Gen, o: *Out, name: []const u8, sig: ?[]const u8, ps: []const u8, arms: []const Arm, what: []const u8) !void {
         if (sig) |s| try o.ln(g.a, 0, try g.print("{s} : {s}", .{ name, s }));
         try o.ln(g.a, 0, try g.print("{s} = |{s}|", .{ name, ps }));
-        try o.ln(g.a, 1, "match shp_i {");
+        try o.ln(g.a, 1, "match boink_i {");
         try g.emitArms(o, arms);
-        try o.ln(g.a, 2, try g.print("_ => crash \"shpc: no {s} ${{shp_i.to_str()}} in {s}\"", .{ what, g.opts.file }));
+        try o.ln(g.a, 2, try g.print("_ => crash \"boink: no {s} ${{boink_i.to_str()}} in {s}\"", .{ what, g.opts.file }));
         try o.ln(g.a, 1, "}");
     }
 
@@ -2705,8 +2705,8 @@ pub const Gen = struct {
         g.table = .none;
         var o: Out = .{};
         const hash = std.hash.Wyhash.hash(0, g.src);
-        try o.ln(a, 0, try g.print("## Generated by shpc from {s}. Do not edit: edit {s}.", .{ g.opts.file, g.opts.file }));
-        try o.ln(a, 0, try g.print("## shpc {s}, source hash {x:0>16}", .{ version, hash }));
+        try o.ln(a, 0, try g.print("## Generated by boink from {s}. Do not edit: edit {s}.", .{ g.opts.file, g.opts.file }));
+        try o.ln(a, 0, try g.print("## boink {s}, source hash {x:0>16}", .{ version, hash }));
         var imports: std.ArrayList([]const u8) = .empty;
         try imports.appendSlice(a, &.{ "import core.View", "import core.Attr" });
         for (infos) |inf| for (inf.imports) |im| {
@@ -2744,7 +2744,7 @@ pub const Gen = struct {
         if (g.component) {
             try o.ln(a, 1, "## The component on a part of a root model: `scope` reads and writes the part (`get`, `over`), `step` is the env entries above it, `modes` masks the write modes; `props` holds a function for each prop.");
         } else try o.ln(a, 1, try g.print("view : View({s})", .{g.model}));
-        try o.ln(a, 1, "view = shp_view");
+        try o.ln(a, 1, "view = boink_view");
         try o.ln(a, 0, "");
         if (g.component) {
             try o.ln(a, 1, "## The view as template ops, for the op list of a parent (the release-ops platform flavor).");
@@ -2752,7 +2752,7 @@ pub const Gen = struct {
             try o.ln(a, 1, "## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.");
             try o.ln(a, 1, try g.print("ops : (U32 -> Ctx({s})) -> Template({s})", .{ g.model, g.model }));
         }
-        try o.ln(a, 1, "ops = shp_template");
+        try o.ln(a, 1, "ops = boink_template");
         try o.ln(a, 0, "}");
 
         // Helpers.
@@ -2761,31 +2761,31 @@ pub const Gen = struct {
             try o.ln(a, 0, "# ---- helpers (later: core.Gen) ----");
             var first = true;
             if (g.used_str) {
-                try o.ln(a, 0, "shp_str : a -> Str where [a.to_str : a -> Str]");
-                try o.ln(a, 0, "shp_str = |shp_v| shp_v.to_str()");
+                try o.ln(a, 0, "boink_str : a -> Str where [a.to_str : a -> Str]");
+                try o.ln(a, 0, "boink_str = |boink_v| boink_v.to_str()");
                 first = false;
             }
             if (g.used_flag) {
                 if (!first) try o.ln(a, 0, "");
-                try o.ln(a, 0, "shp_flag : Bool -> Str");
-                try o.ln(a, 0, "shp_flag = |shp_b| if (shp_b) \"1\" else \"\"");
+                try o.ln(a, 0, "boink_flag : Bool -> Str");
+                try o.ln(a, 0, "boink_flag = |boink_b| if (boink_b) \"1\" else \"\"");
                 first = false;
             }
             if (g.used_join) {
                 if (!first) try o.ln(a, 0, "");
-                try o.ln(a, 0, "shp_join : List(Str) -> Str");
-                try o.ln(a, 0, "shp_join = |shp_parts| Str.join_with(shp_parts.keep_if(|shp_p| !shp_p.is_empty()), \" \")");
+                try o.ln(a, 0, "boink_join : List(Str) -> Str");
+                try o.ln(a, 0, "boink_join = |boink_parts| Str.join_with(boink_parts.keep_if(|boink_p| !boink_p.is_empty()), \" \")");
                 first = false;
             }
             if (g.used_range) {
                 if (!first) try o.ln(a, 0, "");
                 try o.ln(a, 0, "# The items of a keys call: all, or the range the host asks for after the env");
                 try o.ln(a, 0, "# entries of the each, a start and a count (a drop self reads the writer's key).");
-                try o.ln(a, 0, "shp_range : List(a), List(U64), U64 -> List(a)");
-                try o.ln(a, 0, "shp_range = |shp_xs, env, shp_at|");
-                try o.ln(a, 1, "match (env.get(shp_at), env.get(shp_at + 1)) {");
-                try o.ln(a, 2, "(Ok(shp_start), Ok(shp_len)) => shp_xs.sublist({ start: shp_start, len: shp_len })");
-                try o.ln(a, 2, "_ => shp_xs");
+                try o.ln(a, 0, "boink_range : List(a), List(U64), U64 -> List(a)");
+                try o.ln(a, 0, "boink_range = |boink_xs, env, boink_at|");
+                try o.ln(a, 1, "match (env.get(boink_at), env.get(boink_at + 1)) {");
+                try o.ln(a, 2, "(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })");
+                try o.ln(a, 2, "_ => boink_xs");
                 try o.ln(a, 1, "}");
                 first = false;
             }
@@ -2793,10 +2793,10 @@ pub const Gen = struct {
                 if (!first) try o.ln(a, 0, "");
                 try o.ln(a, 0, "# The list of an edit whose bounds were checked first (`swap`, `insert`, `update`,");
                 try o.ln(a, 0, "# `set`): no `?? xs`, which would keep the old list alive and make the edit copy it.");
-                try o.ln(a, 0, "shp_edited : Try(List(a), [OutOfBounds]) -> List(a)");
-                try o.ln(a, 0, "shp_edited = |shp_r|");
-                try o.ln(a, 1, "match shp_r {");
-                try o.ln(a, 2, "Ok(shp_l) => shp_l");
+                try o.ln(a, 0, "boink_edited : Try(List(a), [OutOfBounds]) -> List(a)");
+                try o.ln(a, 0, "boink_edited = |boink_r|");
+                try o.ln(a, 1, "match boink_r {");
+                try o.ln(a, 2, "Ok(boink_l) => boink_l");
                 try o.ln(a, 2, "Err(_) => []");
                 try o.ln(a, 1, "}");
             }
@@ -2825,28 +2825,28 @@ pub const Gen = struct {
         for (g.eaches.items, 0..) |info, id| {
             if (!(info.used_item or info.used_over or info.used_drop)) continue;
             const loc = try g.locStr(info.node.open);
-            const crash_ = try g.print("crash \"shpc: stale each index ({s})\"", .{loc});
+            const crash_ = try g.print("crash \"boink: stale each index ({s})\"", .{loc});
             const idx = try g.envIdx(info.depth);
             try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("# ---- {s}, {s}, depth {d} ----", .{ g.src[info.node.open..info.node.tag_end], loc, info.depth }));
             var sep = false;
             if (info.used_item) {
-                if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("shp_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
-                try o.ln(a, 0, try g.print("shp_item_{d} = |{s}m, env, d| {s}.get({s}) ?? {s}", .{ id, sa, try g.listExpr(@intCast(id), "m"), idx, crash_ }));
+                if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
+                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}m, env, d| {s}.get({s}) ?? {s}", .{ id, sa, try g.listExpr(@intCast(id), "m"), idx, crash_ }));
                 sep = true;
             }
             if (info.used_over) {
                 if (sep) try o.ln(a, 0, "");
-                if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("shp_over_{d} : {s}, List(U64), U64, ({s} -> {s}) -> {s}", .{ id, g.model, info.item_type.?, info.item_type.?, g.model }));
-                const upd = try g.print(".update({s}, shp_f) ?? {s}", .{ idx, crash_ });
-                try o.ln(a, 0, try g.print("shp_over_{d} = |{s}m, env, d, shp_f| {s}", .{ id, sa, try g.listWrite(info, upd) }));
+                if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("boink_over_{d} : {s}, List(U64), U64, ({s} -> {s}) -> {s}", .{ id, g.model, info.item_type.?, info.item_type.?, g.model }));
+                const upd = try g.print(".update({s}, boink_f) ?? {s}", .{ idx, crash_ });
+                try o.ln(a, 0, try g.print("boink_over_{d} = |{s}m, env, d, boink_f| {s}", .{ id, sa, try g.listWrite(info, upd) }));
                 sep = true;
             }
             if (info.used_drop) {
                 if (sep) try o.ln(a, 0, "");
-                if (!g.component) try o.ln(a, 0, try g.print("shp_drop_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
+                if (!g.component) try o.ln(a, 0, try g.print("boink_drop_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
                 const upd = try g.print(".drop_at({s})", .{idx});
-                try o.ln(a, 0, try g.print("shp_drop_{d} = |{s}m, env, d| {s}", .{ id, sa, try g.listWrite(info, upd) }));
+                try o.ln(a, 0, try g.print("boink_drop_{d} = |{s}m, env, d| {s}", .{ id, sa, try g.listWrite(info, upd) }));
                 sep = true;
             }
             if (info.used_sel or info.used_select) {
@@ -2854,10 +2854,10 @@ pub const Gen = struct {
                 const sel = info.sel.?;
                 if (info.used_sel) {
                     if (sep) try o.ln(a, 0, "");
-                    if (!g.component) try o.ln(a, 0, try g.print("shp_sel_{d} : {s}, List(U64), U64 -> Bool", .{ id, g.model }));
-                    try o.ln(a, 0, try g.print("shp_sel_{d} = |{s}m, env, d| {{", .{ id, sa }));
-                    try o.ln(a, 1, try g.print("{s} = shp_item_{d}({s}m, env, d)", .{ info.item_name, id, sa }));
-                    var b = try g.wrapped("shp_str", kc);
+                    if (!g.component) try o.ln(a, 0, try g.print("boink_sel_{d} : {s}, List(U64), U64 -> Bool", .{ id, g.model }));
+                    try o.ln(a, 0, try g.print("boink_sel_{d} = |{s}m, env, d| {{", .{ id, sa }));
+                    try o.ln(a, 1, try g.print("{s} = boink_item_{d}({s}m, env, d)", .{ info.item_name, id, sa }));
+                    var b = try g.wrapped("boink_str", kc);
                     try b.f(a, " == {s}", .{try g.readPlace(sel, "m")});
                     try o.lines(a, 1, b);
                     try o.ln(a, 0, "}");
@@ -2866,10 +2866,10 @@ pub const Gen = struct {
                 if (info.used_select) {
                     sep = true;
                     try o.ln(a, 0, "");
-                    if (!g.component) try o.ln(a, 0, try g.print("shp_select_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
-                    try o.ln(a, 0, try g.print("shp_select_{d} = |{s}m, env, d| {{", .{ id, sa }));
-                    try o.ln(a, 1, try g.print("{s} = shp_item_{d}({s}m, env, d)", .{ info.item_name, id, sa }));
-                    try o.lines(a, 1, try g.writePlace("m", sel, try g.wrapped("shp_str", kc), false));
+                    if (!g.component) try o.ln(a, 0, try g.print("boink_select_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
+                    try o.ln(a, 0, try g.print("boink_select_{d} = |{s}m, env, d| {{", .{ id, sa }));
+                    try o.ln(a, 1, try g.print("{s} = boink_item_{d}({s}m, env, d)", .{ info.item_name, id, sa }));
+                    try o.lines(a, 1, try g.writePlace("m", sel, try g.wrapped("boink_str", kc), false));
                     try o.ln(a, 0, "}");
                 }
             }
@@ -2877,12 +2877,12 @@ pub const Gen = struct {
                 // The zoom of `Ctx.zoom`: replies and task writes of a `Ctx`
                 // handler in the item go to the item, found with the env at reply time.
                 try o.ln(a, 0, "");
-                if (info.item_type) |t| try o.ln(a, 0, try g.print("shp_zoom_{d} : Ctx.Zoom({s}, {s})", .{ id, g.model, t }));
-                try o.ln(a, 0, try g.print("shp_zoom_{d} = {{", .{id}));
-                try o.ln(a, 1, try g.print("get: shp_item_{d},", .{id}));
-                try o.ln(a, 1, try g.print("over: shp_over_{d},", .{id}));
-                try o.ln(a, 1, try g.print("take!: |shp_s, env, d, shp_k!| shp_k!(shp_s, shp_item_{d}(shp_s, env, d)),", .{id}));
-                try o.ln(a, 1, try g.print("put: |shp_s, env, d, shp_a| shp_over_{d}(shp_s, env, d, |_| shp_a),", .{id}));
+                if (info.item_type) |t| try o.ln(a, 0, try g.print("boink_zoom_{d} : Ctx.Zoom({s}, {s})", .{ id, g.model, t }));
+                try o.ln(a, 0, try g.print("boink_zoom_{d} = {{", .{id}));
+                try o.ln(a, 1, try g.print("get: boink_item_{d},", .{id}));
+                try o.ln(a, 1, try g.print("over: boink_over_{d},", .{id}));
+                try o.ln(a, 1, try g.print("take!: |boink_s, env, d, boink_k!| boink_k!(boink_s, boink_item_{d}(boink_s, env, d)),", .{id}));
+                try o.ln(a, 1, try g.print("put: |boink_s, env, d, boink_a| boink_over_{d}(boink_s, env, d, |_| boink_a),", .{id}));
                 try o.ln(a, 1, "step: 0,");
                 try o.ln(a, 1, "list: Err(Pass),");
                 try o.ln(a, 1, "drop: Err(Pass),");
@@ -2898,10 +2898,10 @@ pub const Gen = struct {
             for (g.over_fields.items, 0..) |fname, i| {
                 if (i > 0) try o.ln(a, 0, "");
                 if (g.component) {
-                    try o.ln(a, 0, try g.print("shp_over_{s} = |scope, m, env, d, shp_f| (scope.over)(m, env, d, |shp_s| {{ ..shp_s, {s}: shp_f(shp_s.{s}) }})", .{ fname, fname, fname }));
+                    try o.ln(a, 0, try g.print("boink_over_{s} = |scope, m, env, d, boink_f| (scope.over)(m, env, d, |boink_s| {{ ..boink_s, {s}: boink_f(boink_s.{s}) }})", .{ fname, fname, fname }));
                 } else {
-                    if (g.fieldType(fname)) |t| try o.ln(a, 0, try g.print("shp_over_{s} : {s}, ({s} -> {s}) -> {s}", .{ fname, g.model, t, t, g.model }));
-                    try o.ln(a, 0, try g.print("shp_over_{s} = |m, shp_f| {{ ..m, {s}: shp_f(m.{s}) }}", .{ fname, fname, fname }));
+                    if (g.fieldType(fname)) |t| try o.ln(a, 0, try g.print("boink_over_{s} : {s}, ({s} -> {s}) -> {s}", .{ fname, g.model, t, t, g.model }));
+                    try o.ln(a, 0, try g.print("boink_over_{s} = |m, boink_f| {{ ..m, {s}: boink_f(m.{s}) }}", .{ fname, fname, fname }));
                 }
             }
         }
@@ -2922,65 +2922,65 @@ pub const Gen = struct {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- holes ----");
         }
-        if (g.texts.items.len > 0) try g.table_(&o, "shp_texts", sig_t, try g.params(.texts), g.texts.items, "text hole");
+        if (g.texts.items.len > 0) try g.table_(&o, "boink_texts", sig_t, try g.params(.texts), g.texts.items, "text hole");
         if (g.keys.items.len > 0) {
             if (g.texts.items.len > 0) try o.ln(a, 0, "");
-            try g.table_(&o, "shp_keys", sig_k, try g.params(.keys), g.keys.items, "keys hole");
+            try g.table_(&o, "boink_keys", sig_k, try g.params(.keys), g.keys.items, "keys hole");
         }
         if (g.acts.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- handlers ----");
             const sig: ?[]const u8 = if (g.component) null else try g.print("U64, {s}, List(U64), U64, Str -> {s}", .{ g.model, g.model });
             const ps = try g.print("{s}, {s}", .{ try g.params(.acts), if (g.uses_ev[@intFromEnum(Table.acts)]) "ev" else "_ev" });
-            try g.table_(&o, "shp_acts", sig, ps, g.acts.items, "handler");
+            try g.table_(&o, "boink_acts", sig, ps, g.acts.items, "handler");
         }
         if (g.acts_with.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- handlers with a Ctx ----");
             const sig = try g.print("U64, {s}, List(U64), U64, Str, Ctx({s}) => {s}", .{ g.model, g.model, g.model });
-            const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@intFromEnum(Table.acts_with)]) "ev" else "_ev", if (g.uses_ctx) "shp_ctx" else "_shp_ctx" });
-            try g.table_(&o, "shp_acts_with!", sig, ps, g.acts_with.items, "handler");
+            const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@intFromEnum(Table.acts_with)]) "ev" else "_ev", if (g.uses_ctx) "boink_ctx" else "_boink_ctx" });
+            try g.table_(&o, "boink_acts_with!", sig, ps, g.acts_with.items, "handler");
         }
 
         try o.ln(a, 0, "");
         try o.ln(a, 0, "# ---- tree ----");
         if (g.component) {
             if (g.texts.items.len > 0) {
-                try o.ln(a, 0, "shp_t = |scope, props, shp_i| |m, env, d| shp_texts(shp_i, scope, props, m, env, d)");
+                try o.ln(a, 0, "boink_t = |scope, props, boink_i| |m, env, d| boink_texts(boink_i, scope, props, m, env, d)");
                 try o.ln(a, 0, "");
             }
             if (g.keys.items.len > 0) {
-                try o.ln(a, 0, "shp_k = |scope, props, shp_i| |m, env, d| shp_keys(shp_i, scope, props, m, env, d)");
+                try o.ln(a, 0, "boink_k = |scope, props, boink_i| |m, env, d| boink_keys(boink_i, scope, props, m, env, d)");
                 try o.ln(a, 0, "");
             }
             if (g.acts.items.len > 0) {
-                try o.ln(a, 0, "shp_on = |scope, props, shp_event, shp_mode, shp_i| On(shp_event, U8.bitwise_and(shp_mode, scope.modes), Pure(|m, env, d, ev| shp_acts(shp_i, scope, props, m, env, d, ev)))");
+                try o.ln(a, 0, "boink_on = |scope, props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, scope.modes), Pure(|m, env, d, ev| boink_acts(boink_i, scope, props, m, env, d, ev)))");
                 try o.ln(a, 0, "");
             }
-            try o.ln(a, 0, "shp_view = |scope, props|");
+            try o.ln(a, 0, "boink_view = |scope, props|");
         } else {
             if (g.texts.items.len > 0) {
-                try o.ln(a, 0, try g.print("shp_t : U64 -> ({s}, List(U64), U64 -> Str)", .{g.model}));
-                try o.ln(a, 0, "shp_t = |shp_i| |m, env, d| shp_texts(shp_i, m, env, d)");
+                try o.ln(a, 0, try g.print("boink_t : U64 -> ({s}, List(U64), U64 -> Str)", .{g.model}));
+                try o.ln(a, 0, "boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)");
                 try o.ln(a, 0, "");
             }
             if (g.keys.items.len > 0) {
-                try o.ln(a, 0, try g.print("shp_k : U64 -> ({s}, List(U64), U64 -> List(Str))", .{g.model}));
-                try o.ln(a, 0, "shp_k = |shp_i| |m, env, d| shp_keys(shp_i, m, env, d)");
+                try o.ln(a, 0, try g.print("boink_k : U64 -> ({s}, List(U64), U64 -> List(Str))", .{g.model}));
+                try o.ln(a, 0, "boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)");
                 try o.ln(a, 0, "");
             }
             if (g.acts.items.len > 0) {
-                try o.ln(a, 0, try g.print("shp_on : Str, U8, U64 -> Attr({s})", .{g.model}));
-                try o.ln(a, 0, "shp_on = |shp_event, shp_mode, shp_i| On(shp_event, shp_mode, Pure(|m, env, d, ev| shp_acts(shp_i, m, env, d, ev)))");
+                try o.ln(a, 0, try g.print("boink_on : Str, U8, U64 -> Attr({s})", .{g.model}));
+                try o.ln(a, 0, "boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))");
                 try o.ln(a, 0, "");
             }
             if (g.acts_with.items.len > 0) {
-                try o.ln(a, 0, try g.print("shp_on_with : Str, U8, U64 -> Attr({s})", .{g.model}));
-                try o.ln(a, 0, "shp_on_with = |shp_event, shp_mode, shp_i| On(shp_event, shp_mode, With(|m, env, d, ev, ctx| shp_acts_with!(shp_i, m, env, d, ev, ctx)))");
+                try o.ln(a, 0, try g.print("boink_on_with : Str, U8, U64 -> Attr({s})", .{g.model}));
+                try o.ln(a, 0, "boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|m, env, d, ev, ctx| boink_acts_with!(boink_i, m, env, d, ev, ctx)))");
                 try o.ln(a, 0, "");
             }
-            try o.ln(a, 0, try g.print("shp_view : View({s})", .{g.model}));
-            try o.ln(a, 0, "shp_view =");
+            try o.ln(a, 0, try g.print("boink_view : View({s})", .{g.model}));
+            try o.ln(a, 0, "boink_view =");
         }
         var tb: Buf = .{};
         try g.emitTree(&tb, root);
@@ -2990,7 +2990,7 @@ pub const Gen = struct {
 
         // Line map: generated line and column, source line and column, length.
         var m: std.ArrayList(u8) = .empty;
-        try m.print(a, "# shpc line map: {s} -> {s}.roc (generated line col, source line col, length)\n", .{ g.opts.file, g.opts.module });
+        try m.print(a, "# boink line map: {s} -> {s}.roc (generated line col, source line col, length)\n", .{ g.opts.file, g.opts.module });
         for (o.map.items) |e| {
             const lc = diagm.lineCol(g.src, e.src);
             try m.print(a, "{d} {d} {d} {d} {d}\n", .{ e.gen_line, e.gen_col, lc.line, lc.col, e.len });
@@ -3000,19 +3000,19 @@ pub const Gen = struct {
 
     // ---- P8: the op list (5.10) ----
     //
-    // The ops as constant lists of plain records (`shp_spec_K`) and one loop
-    // (`shp_list`) that adds the boxed hole and handler functions by index.
+    // The ops as constant lists of plain records (`boink_spec_K`) and one loop
+    // (`boink_list`) that adds the boxed hole and handler functions by index.
     // Measured (5.10): ops built one by one in code cost about 250 bytes each
     // (a record and four stub boxes); one string decoded at run time pulls in
-    // `Str.split_on` and costs more than it saves. Each table (`shp_texts`,
-    // `shp_keys`, `shp_acts`) has one call site, in `shp_tb`, `shp_kb`, `shp_ab`:
+    // `Str.split_on` and costs more than it saves. Each table (`boink_texts`,
+    // `boink_keys`, `boink_acts`) has one call site, in `boink_tb`, `boink_kb`, `boink_ab`:
     // with three call sites LLVM inlined the whole match three times.
 
     /// A branch table of a `Switch` op: its lists by key, or a task node under its key.
     const BranchT = union(enum) {
         keyed: u32, // spec list id, for any key (`{#key}`)
         arms: []const u32, // spec list ids for keys "0", "1", ...
-        task: struct { name_lit: []const u8, act: u32, n: u64 }, // `<shp:task key>`
+        task: struct { name_lit: []const u8, act: u32, n: u64 }, // `<boink:task key>`
     };
 
     /// A new spec list; its id is taken before its branches', so the root list is 0.
@@ -3176,17 +3176,17 @@ pub const Gen = struct {
         const sp = if (C) "scope, props, " else "";
         const any_with = g.acts_with.items.len > 0;
         try o.ln(a, 0, "");
-        try o.ln(a, 0, "# ---- template ops (docs/SHPC_DESIGN.md 5.10) ----");
+        try o.ln(a, 0, "# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----");
         try o.ln(a, 0, "# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as");
         try o.ln(a, 0, "# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number");
         try o.ln(a, 0, "# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).");
         const ty = "List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })";
-        // The label table (docs/SHPADOINKLE_WRITES.md 3.1, W1): op 7 with `n` 2 around the
+        // The label table (docs/BOINK_WRITES.md 3.1, W1): op 7 with `n` 2 around the
         // root of each template, naming the bits of its masks: the paths the module reads
         // and writes, at their depth since W3, in order of first use.
         // A component has none: its sets are all (5.11).
         const labelled = !C and g.paths.items.len > 0;
-        const table_spec = "{ c: 7, n: 2, a: shp_labels, b: \"\", i: 0, j: 0 }";
+        const table_spec = "{ c: 7, n: 2, a: boink_labels, b: \"\", i: 0, j: 0 }";
         if (labelled) {
             var names: std.ArrayList(u8) = .empty;
             for (g.paths.items, 0..) |q, i| {
@@ -3195,13 +3195,13 @@ pub const Gen = struct {
             }
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# The names of the mask bits in `b`: paths of the model (a list's items are one path).");
-            try o.ln(a, 0, "shp_labels : Str");
-            try o.ln(a, 0, try g.print("shp_labels = \"{s}\"", .{names.items}));
+            try o.ln(a, 0, "boink_labels : Str");
+            try o.ln(a, 0, try g.print("boink_labels = \"{s}\"", .{names.items}));
         }
         for (g.spec_lists.items, 0..) |list, k| {
             try o.ln(a, 0, "");
-            try o.ln(a, 0, try g.print("shp_spec_{d} : {s}", .{ k, ty }));
-            try o.ln(a, 0, try g.print("shp_spec_{d} = [", .{k}));
+            try o.ln(a, 0, try g.print("boink_spec_{d} : {s}", .{ k, ty }));
+            try o.ln(a, 0, try g.print("boink_spec_{d} = [", .{k}));
             if (labelled) try o.ln(a, 1, try g.print("{s},", .{table_spec}));
             for (list) |sx| try o.ln(a, 1, try g.print("{s},", .{sx}));
             try o.ln(a, 0, "]");
@@ -3209,24 +3209,24 @@ pub const Gen = struct {
         if (g.branch_tables.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# The op list of a switch branch: table, key.");
-            if (!C) try o.ln(a, 0, try g.print("shp_branch : U64, Str -> {s}", .{ty}));
+            if (!C) try o.ln(a, 0, try g.print("boink_branch : U64, Str -> {s}", .{ty}));
             var uses_key = false;
             for (g.branch_tables.items) |bt| if (bt != .keyed) {
                 uses_key = true;
             };
-            try o.ln(a, 0, try g.print("shp_branch = |shp_bt, {s}|", .{if (uses_key) "shp_key" else "_shp_key"}));
-            try o.ln(a, 1, "match shp_bt {");
+            try o.ln(a, 0, try g.print("boink_branch = |boink_bt, {s}|", .{if (uses_key) "boink_key" else "_boink_key"}));
+            try o.ln(a, 1, "match boink_bt {");
             for (g.branch_tables.items, 0..) |bt, k| switch (bt) {
-                .keyed => |id| try o.ln(a, 2, try g.print("{d} => shp_spec_{d}", .{ k, id })),
+                .keyed => |id| try o.ln(a, 2, try g.print("{d} => boink_spec_{d}", .{ k, id })),
                 .arms => |ids| {
                     var line: std.ArrayList(u8) = .empty;
                     try line.print(a, "{d} => ", .{k});
                     for (ids, 0..) |id, i| {
-                        if (i + 1 == ids.len) try line.print(a, "shp_spec_{d}", .{id}) else try line.print(a, "if (shp_key == \"{d}\") shp_spec_{d} else ", .{ i, id });
+                        if (i + 1 == ids.len) try line.print(a, "boink_spec_{d}", .{id}) else try line.print(a, "if (boink_key == \"{d}\") boink_spec_{d} else ", .{ i, id });
                     }
                     try o.ln(a, 2, line.items);
                 },
-                .task => |t| try o.ln(a, 2, try g.print("{d} => [{s}{{ c: 8, n: {d}, a: \"task\", b: \"{s} ${{shp_key}}\", i: {d}, j: 1 }}]", .{ k, if (labelled) table_spec ++ ", " else "", t.n, t.name_lit[1 .. t.name_lit.len - 1], t.act })),
+                .task => |t| try o.ln(a, 2, try g.print("{d} => [{s}{{ c: 8, n: {d}, a: \"task\", b: \"{s} ${{boink_key}}\", i: {d}, j: 1 }}]", .{ k, if (labelled) table_spec ++ ", " else "", t.n, t.name_lit[1 .. t.name_lit.len - 1], t.act })),
             };
             try o.ln(a, 2, "_ => []");
             try o.ln(a, 1, "}");
@@ -3234,8 +3234,8 @@ pub const Gen = struct {
         if (g.comp_ops.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# The ops of the components used here.");
-            try o.ln(a, 0, try g.print("shp_comp = |{s}shp_n, shp_cx, shp_st|", .{sp}));
-            try o.ln(a, 1, "match shp_n {");
+            try o.ln(a, 0, try g.print("boink_comp = |{s}boink_n, boink_cx, boink_st|", .{sp}));
+            try o.ln(a, 1, "match boink_n {");
             for (g.comp_ops.items, 0..) |c, k| try o.ln(a, 2, try g.print("{d} => {s}", .{ k, c }));
             try o.ln(a, 2, "_ => []");
             try o.ln(a, 1, "}");
@@ -3243,65 +3243,65 @@ pub const Gen = struct {
         if (g.raw_ops.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# The plain views used here, lowered at run time.");
-            try o.ln(a, 0, try g.print("shp_raw : U64, (U32 -> Ctx({s})) -> Template({s})", .{ M, M }));
-            try o.ln(a, 0, "shp_raw = |shp_n, shp_cx|");
-            try o.ln(a, 1, "match shp_n {");
-            for (g.raw_ops.items, 0..) |r, k| try o.ln(a, 2, try g.print("{d} => Template.lower({s}, shp_cx)", .{ k, r }));
+            try o.ln(a, 0, try g.print("boink_raw : U64, (U32 -> Ctx({s})) -> Template({s})", .{ M, M }));
+            try o.ln(a, 0, "boink_raw = |boink_n, boink_cx|");
+            try o.ln(a, 1, "match boink_n {");
+            for (g.raw_ops.items, 0..) |r, k| try o.ln(a, 2, try g.print("{d} => Template.lower({s}, boink_cx)", .{ k, r }));
             try o.ln(a, 2, "_ => Template.{ ops: [], gates: [] }");
             try o.ln(a, 1, "}");
         }
         // The stubs, made one time for each op list.
         try o.ln(a, 0, "");
-        try o.ln(a, 0, "shp_stubs = |{}| { text: Box.box(|_| \"\"), keys: Box.box(|_| []), act: Box.box(|shp_c| shp_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }");
+        try o.ln(a, 0, "boink_stubs = |{}| { text: Box.box(|_| \"\"), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }");
         // The box functions.
         if (g.texts.items.len > 0) {
             try o.ln(a, 0, "");
-            if (!C) try o.ln(a, 0, try g.print("shp_tb : U64 -> Box((Template.Call({s}) -> Str))", .{M}));
-            try o.ln(a, 0, try g.print("shp_tb = |{s}shp_i| Box.box(|shp_c| shp_texts(shp_i, {s}Box.unbox(shp_c.model), shp_c.env, 0))", .{ sp, sp }));
+            if (!C) try o.ln(a, 0, try g.print("boink_tb : U64 -> Box((Template.Call({s}) -> Str))", .{M}));
+            try o.ln(a, 0, try g.print("boink_tb = |{s}boink_i| Box.box(|boink_c| boink_texts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0))", .{ sp, sp }));
         }
         if (g.keys.items.len > 0) {
             try o.ln(a, 0, "");
-            if (!C) try o.ln(a, 0, try g.print("shp_kb : U64 -> Box((Template.Call({s}) -> List(Str)))", .{M}));
-            try o.ln(a, 0, try g.print("shp_kb = |{s}shp_i| Box.box(|shp_c| shp_keys(shp_i, {s}Box.unbox(shp_c.model), shp_c.env, 0))", .{ sp, sp }));
+            if (!C) try o.ln(a, 0, try g.print("boink_kb : U64 -> Box((Template.Call({s}) -> List(Str)))", .{M}));
+            try o.ln(a, 0, try g.print("boink_kb = |{s}boink_i| Box.box(|boink_c| boink_keys(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0))", .{ sp, sp }));
         }
         if (g.acts.items.len > 0) {
             try o.ln(a, 0, "");
-            if (!C) try o.ln(a, 0, try g.print("shp_ab : U64 -> Box((Template.Call({s}) => Box({s})))", .{ M, M }));
-            try o.ln(a, 0, try g.print("shp_ab = |{s}shp_i| Box.box(|shp_c| Box.box(shp_acts(shp_i, {s}Box.unbox(shp_c.model), shp_c.env, 0, shp_c.ev)))", .{ sp, sp }));
+            if (!C) try o.ln(a, 0, try g.print("boink_ab : U64 -> Box((Template.Call({s}) => Box({s})))", .{ M, M }));
+            try o.ln(a, 0, try g.print("boink_ab = |{s}boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))", .{ sp, sp }));
         }
         // One op from its spec.
-        const cx = if (any_with or g.branch_tables.items.len > 0) "shp_cx" else "_shp_cx";
+        const cx = if (any_with or g.branch_tables.items.len > 0) "boink_cx" else "_boink_cx";
         try o.ln(a, 0, "");
-        try o.ln(a, 0, try g.print("shp_op = |{s}shp_o, {s}, shp_st| {{", .{ sp, cx }));
-        try o.ln(a, 1, "shp_code = shp_o.c");
-        try o.ln(a, 1, "match shp_code {");
+        try o.ln(a, 0, try g.print("boink_op = |{s}boink_o, {s}, boink_st| {{", .{ sp, cx }));
+        try o.ln(a, 1, "boink_code = boink_o.c");
+        try o.ln(a, 1, "match boink_code {");
         // One box function for each table, so each table has one call site (no inlined copies).
-        const tb = try g.print("shp_tb({s}shp_o.i)", .{sp});
+        const tb = try g.print("boink_tb({s}boink_o.i)", .{sp});
         if (g.texts.items.len > 0) {
-            try o.ln(a, 2, try g.print("3 | 5 | 11 | 12 | 13 | 14 => {{ code: shp_code, n: 0, a: shp_o.a, b: shp_o.b, text: {s}, keys: shp_st.keys, act: shp_st.act, branch: shp_st.branch }}", .{tb}));
+            try o.ln(a, 2, try g.print("3 | 5 | 11 | 12 | 13 | 14 => {{ code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }}", .{tb}));
         }
         if (g.keys.items.len > 0) {
-            const kb = try g.print("shp_kb({s}shp_o.i)", .{sp});
-            try o.ln(a, 2, try g.print("4 => {{ code: 4, n: 0, a: \"\", b: shp_o.b, text: shp_st.text, keys: {s}, act: shp_st.act, branch: shp_st.branch }}", .{kb}));
-            try o.ln(a, 2, try g.print("9 => {{ code: 9, n: shp_o.n, a: \"\", b: shp_o.b, text: shp_tb({s}shp_o.j), keys: {s}, act: shp_st.act, branch: shp_st.branch }}", .{ sp, kb }));
+            const kb = try g.print("boink_kb({s}boink_o.i)", .{sp});
+            try o.ln(a, 2, try g.print("4 => {{ code: 4, n: 0, a: \"\", b: boink_o.b, text: boink_st.text, keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{kb}));
+            try o.ln(a, 2, try g.print("9 => {{ code: 9, n: boink_o.n, a: \"\", b: boink_o.b, text: boink_tb({s}boink_o.j), keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ sp, kb }));
         }
         if (g.branch_tables.items.len > 0) {
             const br = if (C)
-                "Template.{ ops: shp_list(scope, props, shp_branch(shp_o.j, shp_key), shp_cx, shp_st), gates: [] }"
+                "Template.{ ops: boink_list(scope, props, boink_branch(boink_o.j, boink_key), boink_cx, boink_st), gates: [] }"
             else if (g.raw_ops.items.len > 0)
-                "shp_tmpl(shp_branch(shp_o.j, shp_key), shp_cx, shp_st)"
+                "boink_tmpl(boink_branch(boink_o.j, boink_key), boink_cx, boink_st)"
             else
-                "Template.{ ops: shp_list(shp_branch(shp_o.j, shp_key), shp_cx, shp_st), gates: [] }";
-            try o.ln(a, 2, try g.print("6 => {{ code: 6, n: shp_o.n, a: \"\", b: shp_o.b, text: {s}, keys: shp_st.keys, act: shp_st.act, branch: Box.box(|shp_key| {s}) }}", .{ tb, br }));
+                "Template.{ ops: boink_list(boink_branch(boink_o.j, boink_key), boink_cx, boink_st), gates: [] }";
+            try o.ln(a, 2, try g.print("6 => {{ code: 6, n: boink_o.n, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_key| {s}) }}", .{ tb, br }));
         }
         if (g.acts.items.len > 0 or any_with) {
-            const ab = try g.print("shp_ab({s}shp_o.i)", .{sp});
-            const wb = "Box.box(|shp_c| Box.box(shp_acts_with!(shp_o.i, Box.unbox(shp_c.model), shp_c.env, 0, shp_c.ev, shp_cx(shp_c.block))))";
-            const act = if (!any_with) ab else if (g.acts.items.len == 0) wb else try g.print("if (shp_o.j == 1) {s} else {s}", .{ wb, ab });
-            const code = if (C) "if (shp_code >= 20) 20 + U8.bitwise_and(shp_code - 20, scope.modes) else shp_code" else "shp_code";
-            try o.ln(a, 2, try g.print("8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => {{ code: {s}, n: shp_o.n, a: shp_o.a, b: shp_o.b, text: shp_st.text, keys: shp_st.keys, act: {s}, branch: shp_st.branch }}", .{ code, act }));
+            const ab = try g.print("boink_ab({s}boink_o.i)", .{sp});
+            const wb = "Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block))))";
+            const act = if (!any_with) ab else if (g.acts.items.len == 0) wb else try g.print("if (boink_o.j == 1) {s} else {s}", .{ wb, ab });
+            const code = if (C) "if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, scope.modes) else boink_code" else "boink_code";
+            try o.ln(a, 2, try g.print("8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => {{ code: {s}, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: {s}, branch: boink_st.branch }}", .{ code, act }));
         }
-        try o.ln(a, 2, "_ => { code: shp_code, n: shp_o.n, a: shp_o.a, b: shp_o.b, text: shp_st.text, keys: shp_st.keys, act: shp_st.act, branch: shp_st.branch }");
+        try o.ln(a, 2, "_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }");
         try o.ln(a, 1, "}");
         try o.ln(a, 0, "}");
         // The loop.
@@ -3310,46 +3310,46 @@ pub const Gen = struct {
         try o.ln(a, 0, "");
         if (has_raw) {
             // A plain view brings its gates: fold ops and gates, renumbering its gate ops.
-            try o.ln(a, 0, try g.print("shp_tmpl : List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _ -> Template({s})", .{ M, M }));
-            try o.ln(a, 0, "shp_tmpl = |shp_spec, shp_cx, shp_st| {");
-            try o.ln(a, 1, "shp_acc = shp_spec.fold(");
+            try o.ln(a, 0, try g.print("boink_tmpl : List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _ -> Template({s})", .{ M, M }));
+            try o.ln(a, 0, "boink_tmpl = |boink_spec, boink_cx, boink_st| {");
+            try o.ln(a, 1, "boink_acc = boink_spec.fold(");
             try o.ln(a, 2, "{ ops: [], gates: [] },");
-            try o.ln(a, 2, "|shp_a, shp_o|");
-            try o.ln(a, 3, "if (shp_o.c == 101) {");
-            try o.ln(a, 4, "shp_lt = shp_raw(shp_o.i, shp_cx)");
-            try o.ln(a, 4, "shp_base = shp_a.gates.len().to_u32_wrap()");
-            try o.ln(a, 4, "shp_ops = Template.ops_of(shp_lt).map(|shp_p| if (shp_p.code == 9 and shp_p.n >= 2) { ..shp_p, n: shp_p.n + shp_base } else shp_p)");
-            try o.ln(a, 4, "{ ops: shp_a.ops.concat(shp_ops), gates: shp_a.gates.concat(Template.gates_of(shp_lt)) }");
+            try o.ln(a, 2, "|boink_a, boink_o|");
+            try o.ln(a, 3, "if (boink_o.c == 101) {");
+            try o.ln(a, 4, "boink_lt = boink_raw(boink_o.i, boink_cx)");
+            try o.ln(a, 4, "boink_base = boink_a.gates.len().to_u32_wrap()");
+            try o.ln(a, 4, "boink_ops = Template.ops_of(boink_lt).map(|boink_p| if (boink_p.code == 9 and boink_p.n >= 2) { ..boink_p, n: boink_p.n + boink_base } else boink_p)");
+            try o.ln(a, 4, "{ ops: boink_a.ops.concat(boink_ops), gates: boink_a.gates.concat(Template.gates_of(boink_lt)) }");
             if (has_comp) {
-                try o.ln(a, 3, "} else if (shp_o.c == 100) {");
-                try o.ln(a, 4, "{ ops: shp_a.ops.concat(shp_comp(shp_o.i, shp_cx, shp_st)), gates: shp_a.gates }");
+                try o.ln(a, 3, "} else if (boink_o.c == 100) {");
+                try o.ln(a, 4, "{ ops: boink_a.ops.concat(boink_comp(boink_o.i, boink_cx, boink_st)), gates: boink_a.gates }");
             }
             try o.ln(a, 3, "} else {");
-            try o.ln(a, 4, "{ ops: shp_a.ops.append(shp_op(shp_o, shp_cx, shp_st)), gates: shp_a.gates }");
+            try o.ln(a, 4, "{ ops: boink_a.ops.append(boink_op(boink_o, boink_cx, boink_st)), gates: boink_a.gates }");
             try o.ln(a, 3, "},");
             try o.ln(a, 1, ")");
-            try o.ln(a, 1, "Template.{ ops: shp_acc.ops, gates: shp_acc.gates }");
+            try o.ln(a, 1, "Template.{ ops: boink_acc.ops, gates: boink_acc.gates }");
             try o.ln(a, 0, "}");
             try o.ln(a, 0, "");
 
         } else {
-            if (!C) try o.ln(a, 0, try g.print("shp_list : List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _ -> List(Template.Op({s}))", .{ M, M }));
+            if (!C) try o.ln(a, 0, try g.print("boink_list : List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _ -> List(Template.Op({s}))", .{ M, M }));
             if (has_comp) {
-                try o.ln(a, 0, try g.print("shp_list = |{s}shp_spec, shp_cx, shp_st|", .{sp}));
-                try o.ln(a, 1, try g.print("shp_spec.fold([], |shp_a, shp_o| if (shp_o.c == 100) shp_a.concat(shp_comp({s}shp_o.i, shp_cx, shp_st)) else shp_a.append(shp_op({s}shp_o, shp_cx, shp_st)))", .{ sp, sp }));
+                try o.ln(a, 0, try g.print("boink_list = |{s}boink_spec, boink_cx, boink_st|", .{sp}));
+                try o.ln(a, 1, try g.print("boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp({s}boink_o.i, boink_cx, boink_st)) else boink_a.append(boink_op({s}boink_o, boink_cx, boink_st)))", .{ sp, sp }));
             } else {
-                try o.ln(a, 0, try g.print("shp_list = |{s}shp_spec, shp_cx, shp_st| shp_spec.map(|shp_o| shp_op({s}shp_o, shp_cx, shp_st))", .{ sp, sp }));
+                try o.ln(a, 0, try g.print("boink_list = |{s}boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op({s}boink_o, boink_cx, boink_st))", .{ sp, sp }));
             }
         }
         try o.ln(a, 0, "");
         if (C) {
-            try o.ln(a, 0, "shp_template = |scope, props, shp_cx, shp_st| shp_list(scope, props, shp_spec_0, shp_cx, shp_st)");
+            try o.ln(a, 0, "boink_template = |scope, props, boink_cx, boink_st| boink_list(scope, props, boink_spec_0, boink_cx, boink_st)");
         } else {
-            try o.ln(a, 0, try g.print("shp_template : (U32 -> Ctx({s})) -> Template({s})", .{ M, M }));
+            try o.ln(a, 0, try g.print("boink_template : (U32 -> Ctx({s})) -> Template({s})", .{ M, M }));
             if (has_raw) {
-                try o.ln(a, 0, "shp_template = |shp_cx| shp_tmpl(shp_spec_0, shp_cx, shp_stubs({}))");
+                try o.ln(a, 0, "boink_template = |boink_cx| boink_tmpl(boink_spec_0, boink_cx, boink_stubs({}))");
             } else {
-                try o.ln(a, 0, "shp_template = |shp_cx| Template.{ ops: shp_list(shp_spec_0, shp_cx, shp_stubs({})), gates: [] }");
+                try o.ln(a, 0, "boink_template = |boink_cx| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({})), gates: [] }");
             }
         }
     }
@@ -3360,7 +3360,7 @@ pub const Gen = struct {
         switch (info.src.root) {
             .field => |fname| {
                 // { ..m, f: { ..m.f, a: m.f.a<op> } }, through the scope in a component.
-                const base = if (g.component) "shp_s" else "m";
+                const base = if (g.component) "boink_s" else "m";
                 var cur = try g.print("{s}.{s}", .{ base, fname });
                 var pre: std.ArrayList(u8) = .empty;
                 var post: std.ArrayList(u8) = .empty;
@@ -3372,11 +3372,11 @@ pub const Gen = struct {
                     cur = try g.print("{s}.{s}", .{ cur, p });
                 }
                 const body = try g.print("{s}{s}{s}{s}", .{ pre.items, cur, op, post.items });
-                if (g.component) return g.print("(scope.over)(m, env, d, |shp_s| {s})", .{body});
+                if (g.component) return g.print("(scope.over)(m, env, d, |boink_s| {s})", .{body});
                 return body;
             },
             .item => |j| {
-                var cur: []const u8 = "shp_x";
+                var cur: []const u8 = "boink_x";
                 var pre: std.ArrayList(u8) = .empty;
                 var post: std.ArrayList(u8) = .empty;
                 for (info.src.path) |p| {
@@ -3384,7 +3384,7 @@ pub const Gen = struct {
                     try post.appendSlice(g.a, " }");
                     cur = try g.print("{s}.{s}", .{ cur, p });
                 }
-                return g.print("shp_over_{d}({s}m, env, d, |shp_x| {s}{s}{s}{s})", .{ j, sa, pre.items, cur, op, post.items });
+                return g.print("boink_over_{d}({s}m, env, d, |boink_x| {s}{s}{s}{s})", .{ j, sa, pre.items, cur, op, post.items });
             },
             .model => unreachable,
         }
@@ -3483,7 +3483,7 @@ fn collectSnippets(a: Allocator, nodes: []const parse.Node, out: *std.ArrayList(
     };
 }
 
-/// Compile one `.shp` source. Errors are in `diag`.
+/// Compile one `.boink` source. Errors are in `diag`.
 pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Output {
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = diag };
     const file = try ps.parseFile();
@@ -3519,7 +3519,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
         if (g.isField(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a field of `{s}` and a definition in `<script>`: rename one.", .{ name, g.model });
         if (g.isProp(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a prop and a definition in `<script>`: rename one.", .{name});
         if (g.isReserved(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a name of the generated code: rename it.", .{name});
-        if (std.mem.startsWith(u8, name, "shp_")) return diag.report(n.start, "NAME CLASH", "Names starting with `shp_` are for the generated code.", .{});
+        if (std.mem.startsWith(u8, name, "boink_")) return diag.report(n.start, "NAME CLASH", "Names starting with `boink_` are for the generated code.", .{});
     };
     var snippets: std.ArrayList(*const parse.Snippet) = .empty;
     try collectSnippets(a, file.nodes, &snippets);
@@ -3552,7 +3552,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
         for (g.comp_tags.items) |tag| {
             for (uses) |u| {
                 if (std.mem.eql(u8, u.name, tag)) break;
-            } else return diag.report(0, "SCOPE CHECK", "shpc: the component `{s}` was lowered, but scope.componentsUsed misses it. This is a shpc bug: please report it.", .{tag});
+            } else return diag.report(0, "SCOPE CHECK", "boink: the component `{s}` was lowered, but scope.componentsUsed misses it. This is a boink bug: please report it.", .{tag});
         }
     }
     return g.emit(lowered[0], file.scripts, infos.items);

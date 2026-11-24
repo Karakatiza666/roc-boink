@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../platforms/shpadoinkle/main.roc",
+	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
@@ -48,7 +48,7 @@ item_view =
 			text_of(|i| "${i.id}:${i.n.to_str()}"),
 			el("button", [class("inc"), on_click(|i| { ..i, n: i.n + 1 })], [text("+")]),
 			el("button", [class("del"), on_click_remove({})], [text("x")]),
-			# An item label (docs/SHPADOINKLE_WRITES.md 3.7): `[].n` is `items[].n`, which keeps
+			# An item label (docs/BOINK_WRITES.md 3.7): `[].n` is `items[].n`, which keeps
 			# the list. The item around it still refreshes.
 			el("button", [class("ten"), on_click(|i| { ..i, n: i.n + 10 }).writes("[].n")], [text("+10")]),
 			el(

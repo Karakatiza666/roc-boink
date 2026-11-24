@@ -1,5 +1,5 @@
 # Label scopes and write labels (WRITES W2) on the plain desktop platform
-# (tests/desktop/sets/scopes.roc). scripts/desktop.sh sets runs it under --shp-check on
+# (tests/desktop/sets/scopes.roc). scripts/desktop.sh sets runs it under --boink-check on
 # the labelled app and on the same view without labels: the same DOM after each step,
 # fewer hole calls with the labels (in all, and for the Load reply and the Run task),
 # no broken promise; then the mutant whose Load scope misses `loads` must fail it.

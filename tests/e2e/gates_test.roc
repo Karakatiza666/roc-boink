@@ -1,5 +1,5 @@
 # Equality gates on the block host (examples/gates.roc, built with the gates
-# flavor of the platform, platforms/shpadoinkle/gates.roc). Each step checks the
+# flavor of the platform, platforms/web/gates.roc). Each step checks the
 # DOM, the holes called (`app.stats.calls`) and the render law.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",

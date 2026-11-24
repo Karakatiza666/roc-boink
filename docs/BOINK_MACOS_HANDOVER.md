@@ -1,6 +1,6 @@
-# Shpadoinkle on macOS: handover brief for the Mac developer's agent
+# Boink on macOS: handover brief for the Mac developer's agent
 
-Status: brief, 2026-11-24. Written on Linux before the macOS parts exist (steps T10 to T16 of `docs/SHPC_TARGETS.md`). Step T16 fills the table of 1.3 before handoff. If a row of 1.3 has no state, ask the repository owner before you start.
+Status: brief, 2026-11-24. Written on Linux before the macOS parts exist (steps T10 to T16 of `docs/TEMPLATE_TARGETS.md`). Step T16 fills the table of 1.3 before handoff. If a row of 1.3 has no state, ask the repository owner before you start.
 
 Reader: a coding agent (Claude Code or similar) on an Apple silicon Mac, working for a developer who did not take part in the Linux work. This file stands alone. Read it all before you plan.
 
@@ -8,43 +8,43 @@ Evidence labels: [source: file:lines] read in the named code or doc; [measured] 
 
 ## 1. Purpose and context
 
-### 1.1 What shpadoinkle is
+### 1.1 What boink is
 
 | Item | Fact |
 |---|---|
-| Model | The Shpadoinkle UI model in Roc: a view is a pure function of one model; a handler is a continuation (`Model -> Model`); no `Msg`, no `update` [source: README.md:7] |
+| Model | The Boink UI model in Roc: a view is a pure function of one model; a handler is a continuation (`Model -> Model`); no `Msg`, no `update` [source: README.md:7] |
 | Layers | 1: platform (block runtime, host); 2: core (`packages/core`: `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Template`); 3: frontend vocabulary (`packages/html` for the web) [source: README.md:11-17] |
 | Engine | One shared engine in Zig (`hostlib/engine`): op list, blocks, keyed reconcile (LIS), gates, subscriptions, tasks, leaving blocks. A host is a comptime parameter `H`; the output is `.html` or `.tree` [source: hostlib/engine/engine.zig:14-30; hostlib/engine/compile.zig:1-30] |
-| Templates | `.shp` files (Svelte-like, with Roc expressions), compiled by `shpc` (Zig, `zig/shpc/`) into Roc modules. `shpc build app.roc` compiles the templates, runs `roc build` and maps errors back to `.shp` lines (`docs/SHPC_DESIGN.md` 5.9, 6) |
-| L3 | The same apps written by hand in Roc with the builders of a vocabulary package and `Lift`/`View`, with no `shpc` |
+| Templates | `.boink` files (Svelte-like, with Roc expressions), compiled by `boink` (Zig, `zig/boink/`) into Roc modules. `boink build app.roc` compiles the templates, runs `roc build` and maps errors back to `.boink` lines (`docs/TEMPLATES_DESIGN.md` 5.9, 6) |
+| L3 | The same apps written by hand in Roc with the builders of a vocabulary package and `Lift`/`View`, with no `boink` |
 | Hosts today | web (wasm), desktop (Blitz, Linux), DVUI (frozen). macOS is new |
 
 ### 1.2 What the Linux session built for macOS
 
-The design is `docs/SHPC_TARGETS.md`: a schema per target (D5: a `.zon` file per vocabulary package), the target from the platform line of `app.roc` (D6), the `ops` export for macOS (D7), and the macOS stack of its section 3.5:
+The design is `docs/TEMPLATE_TARGETS.md`: a schema per target (D5: a `.zon` file per vocabulary package), the target from the platform line of `app.roc` (D6), the `ops` export for macOS (D7), and the macOS stack of its section 3.5:
 
 ```
-app.roc + *.shp --shpc (macOS schema)--> Roc modules (packages/macos encoders)
+app.roc + *.boink --boink (macOS schema)--> Roc modules (packages/macos encoders)
         |
         v
 Roc app --- ops / holes / handlers ---> Zig engine adapter (platforms/macos/engine, .tree output)
                                              | op buffer: TEMPLATE CLONE TEXT ATTR PROP BOOL ON MOVE REMOVE SUB UNSUB
                                              v
                                Swift backend (platforms/macos/host): Applier.swift over the
-                               upstream AppKit views  <--- AppKit events ---> shp_engine_dispatch / fire
+                               upstream AppKit views  <--- AppKit events ---> boink_engine_dispatch / fire
 ```
 
-The AppKit views come from roc-native-macos (https://github.com/lukewilliamboswell/roc-native-macos, UPL 1.0). Its engine (roc-signals) is not used: the shared shpadoinkle core and engine replace it.
+The AppKit views come from roc-native-macos (https://github.com/lukewilliamboswell/roc-native-macos, UPL 1.0). Its engine (roc-signals) is not used: the shared boink core and engine replace it.
 
-| Step (SHPC_TARGETS 5.2) | Content | Runs on Linux? |
+| Step (TEMPLATE_TARGETS 5.2) | Content | Runs on Linux? |
 |---|---|---|
 | T4, T4w | recording-host probes: op stream of counter and todos; table form of `each_window` | yes |
 | T10 | import of the upstream Swift views, encoders, licence files, `platforms/macos/UPSTREAM.md` | copy only |
-| T11 | `packages/macos`: `Mac.roc` (builders, typed props, encoders) and `shp.zon` | `roc test`, `roc check` |
-| T12 | `platforms/macos/main.roc` (Roc platform, `ops` path, target `arm64mac`) | `shpc check` only |
-| T13 | Zig engine adapter `platforms/macos/engine/`, `zig build macos-engine` | replay test; cross-build of `libshp_engine.a` |
+| T11 | `packages/macos`: `Mac.roc` (builders, typed props, encoders) and `boink.zon` | `roc test`, `roc check` |
+| T12 | `platforms/macos/main.roc` (Roc platform, `ops` path, target `arm64mac`) | `boink check` only |
+| T13 | Zig engine adapter `platforms/macos/engine/`, `zig build macos-engine` | replay test; cross-build of `libboink_engine.a` |
 | T14 | Swift backend: `Applier.swift`, event routing, C header, timers; `scripts/macos.sh` | read only (no AppKit on Linux) |
-| T15 | acceptance on Linux: SHPC_TARGETS 5.3 | yes |
+| T15 | acceptance on Linux: TEMPLATE_TARGETS 5.3 | yes |
 | T16 | this brief and `platforms/macos/README.md` | yes |
 
 ### 1.3 State at handoff
@@ -53,17 +53,17 @@ T16 fills the "state" column (done, partial, not started) and the commit. Trust 
 
 | Part | Path | State | Commit | Note |
 |---|---|---|---|---|
-| Schema support in shpc (T5 to T7) | `zig/shpc/src/` | (fill at T16) | | |
-| T4 op-count numbers (C1, C5 evidence) | SHPC_TARGETS 5.2 T4 | (fill at T16) | | |
+| Schema support in boink (T5 to T7) | `zig/boink/src/` | (fill at T16) | | |
+| T4 op-count numbers (C1, C5 evidence) | TEMPLATE_TARGETS 5.2 T4 | (fill at T16) | | |
 | T4w windowed-list form (C3) | `packages/core/Lift.roc`, the T4w test | (fill at T16) | | |
 | Upstream import, upstream commit used | `platforms/macos/UPSTREAM.md` | (fill at T16) | | |
-| Vocabulary and schema | `packages/macos/Mac.roc`, `packages/macos/shp.zon` | (fill at T16) | | |
-| Key design (C4) | `packages/macos/shp.zon` | (fill at T16) | | |
+| Vocabulary and schema | `packages/macos/Mac.roc`, `packages/macos/boink.zon` | (fill at T16) | | |
+| Key design (C4) | `packages/macos/boink.zon` | (fill at T16) | | |
 | Roc platform | `platforms/macos/main.roc` | (fill at T16) | | |
 | Zig engine adapter, ON folded into CLONE (C5) | `platforms/macos/engine/` | (fill at T16) | | |
 | Swift backend | `platforms/macos/host/` | (fill at T16) | | |
 | Build script | `scripts/macos.sh` | (fill at T16) | | |
-| Example `counter_shp`, `todos_shp` | `examples/macos/` | (fill at T16) | | |
+| Example `counter_tpl`, `todos_tpl` | `examples/macos/` | (fill at T16) | | |
 | Guide | `platforms/macos/README.md` | (fill at T16) | | |
 | Effects stage 2 (HTTP, files, storage) | none | not started | | decided by T4f (5.2) |
 | Animation host part (T18) | none | not started | | waits for A10 |
@@ -83,9 +83,9 @@ T16 fills the "state" column (done, partial, not started) and the commit. Trust 
 
 | Document | Sections | Why |
 |---|---|---|
-| `docs/SHPC_TARGETS.md` | 1.4, 1.5 (comparison, C1 to C6), 2 (decisions D1 to D7), 3.5, 3.6, 5.2 (T4f, T13, T14, T17, T18), 5.5 (benchmark) | the design you finish |
-| `docs/SHPC_DESIGN.md` | 4 (the language), 5.9 (line map), 5.10 (ops export), 6 (build) | `.shp` and `shpc` |
-| `docs/SHPADOINKLE_WRITES.md` | 3 (labels, write descriptors, edit reports), 7 (steps) | sets and edits, which the macOS engine uses as is |
+| `docs/TEMPLATE_TARGETS.md` | 1.4, 1.5 (comparison, C1 to C6), 2 (decisions D1 to D7), 3.5, 3.6, 5.2 (T4f, T13, T14, T17, T18), 5.5 (benchmark) | the design you finish |
+| `docs/TEMPLATES_DESIGN.md` | 4 (the language), 5.9 (line map), 5.10 (ops export), 6 (build) | `.boink` and `boink` |
+| `docs/BOINK_WRITES.md` | 3 (labels, write descriptors, edit reports), 7 (steps) | sets and edits, which the macOS engine uses as is |
 | `docs/ANIMATION_DESIGN.md` | 4 (engine and ops), 5 (host contract) | for T18 only; do not start it in this PR unless 1.3 says A10 is done |
 | `platforms/macos/UPSTREAM.md` | all | which upstream file became which file here |
 | upstream `docs/architecture.adoc` | views, layout, lists, keys | how the views work |
@@ -103,7 +103,7 @@ The repository owner asks for this method. Follow it.
 | Plan, design decisions | `claude-opus-5-5`, medium effort | the key design (C4), effects stage 2 after T4f, a change to the shared engine |
 | Hard debugging | `claude-opus-5-5`, medium effort | a crash across Swift, Zig and Roc; a layout loop |
 | Final review of each PR part | `claude-opus-5-5`, medium effort | the applier against C1, C2, C6; each engine change |
-| Implementation | `claude-sonnet-5-5` | Swift applier and views, an example as `.shp`, a test driver, a benchmark counter |
+| Implementation | `claude-sonnet-5-5` | Swift applier and views, an example as `.boink`, a test driver, a benchmark counter |
 | Search, mechanical edits | `claude-haiku-5-5` | find an upstream API, licence header lines, `UPSTREAM.md` rows, log triage |
 
 Good practice:
@@ -124,8 +124,8 @@ All of these, or a deviation explained in the PR.
 
 | # | Criterion |
 |---|---|
-| S1 | Every example of roc-native-macos, at the latest upstream commit when you start, is written again for the shpadoinkle macOS platform with `.shp` templates (3.1). Logic may stay in `.roc` files; not all code has to be in `.shp` |
-| S2 | One or two examples use the L3 form instead: hand-written Roc views (`Mac.roc` builders with `Lift`/`View`, no `shpc`). This proves that the macOS frontend works without `shpc` |
+| S1 | Every example of roc-native-macos, at the latest upstream commit when you start, is written again for the boink macOS platform with `.boink` templates (3.1). Logic may stay in `.roc` files; not all code has to be in `.boink` |
+| S2 | One or two examples use the L3 form instead: hand-written Roc views (`Mac.roc` builders with `Lift`/`View`, no `boink`). This proves that the macOS frontend works without `boink` |
 | S3 | The Mac benchmark (3.3) runs and the PR reports its numbers. A failed pass rule is a finding in the PR; the PR does not block on it |
 | S4 | Conditions C1 to C6 (3.4) are met, or a deviation is explained |
 | S5 | Each example opens its window and does what its upstream version does (its upstream `demo.script` and `tests/*.script` say what) |
@@ -138,35 +138,35 @@ Upstream at `15f3a0e` (2026-11-24) has 9 examples and 2 benchmarks [source: gh a
 
 | Upstream | Here | Form | Main features | Needs |
 |---|---|---|---|---|
-| `examples/counter` | `examples/macos/counter_shp` | `.shp` | one state, 3 buttons | stage 1 (first app) |
-| `examples/todos` | `examples/macos/todos_shp` | `.shp` | add, toggle, filter (segmented), delete, count; a keyed list | stage 1; benchmark app |
+| `examples/counter` | `examples/macos/counter_tpl` | `.boink` | one state, 3 buttons | stage 1 (first app) |
+| `examples/todos` | `examples/macos/todos_tpl` | `.boink` | add, toggle, filter (segmented), delete, count; a keyed list | stage 1; benchmark app |
 | `examples/about` | `examples/macos/about` | L3 | `asset_image` (PNG and PDF from `assets/`), segmented control, text styles, the app icon | assets in the bundle |
-| `examples/stopwatch` | `examples/macos/stopwatch` | L3 | an interval only while running (`<shp:every>` under a condition in the `.shp` form), laps list, monospaced digits, default button; a reload test | timers; storage for the reload test [inferred] |
-| `examples/gallery` | `examples/macos/gallery_shp` | `.shp` | tabs over 4 pages, dropdown, slider, text area, symbols, progress bars, text styles, semantic colours named under the pointer (hover), Command-N and Command-K shortcuts | keys (C4), hover |
-| `examples/contacts` | `examples/macos/contacts_shp` | `.shp` | 10,000 contacts in a windowed `table_list`, search filter, selection, detail pane | windowed list (C2, C3) |
-| `examples/http-fetch` | `examples/macos/http_fetch_shp` | `.shp` | URL field, Fetch and Cancel, a new Fetch supersedes the old one, timeout, status, size and start of body | HTTP (stage 2), task cancel |
-| `examples/file-inspector` | `examples/macos/file_inspector_shp` | `.shp` | open panel, Finder drop, file handles (not bytes), SHA-256 digest, preview, save panel | files (stage 2), drop |
-| `examples/workers` | `examples/macos/workers_shp` | `.shp` | off-main-thread jobs (Mandelbrot bands), cancel, crash containment, timeout, `on_cancel: Finish`, file read, a kept preparation | long tasks; expect a deviation (3.4 note) |
-| `bench/rows` | `examples/macos/bench_rows_shp` | `.shp` | N rows (100,000 and more) in a windowed list or a full list, search, selection, a 100 ms tick on a few rows; N from storage at launch | benchmark app; windowed list; storage at boot |
-| `bench/grid` | `examples/macos/bench_grid_shp` | `.shp` | N by N fixed-size boxes, hover makes a cell hot, a one-shot timer per cell cools it; the frame fast path | benchmark app; hover; many timers |
+| `examples/stopwatch` | `examples/macos/stopwatch` | L3 | an interval only while running (`<boink:every>` under a condition in the `.boink` form), laps list, monospaced digits, default button; a reload test | timers; storage for the reload test [inferred] |
+| `examples/gallery` | `examples/macos/gallery_tpl` | `.boink` | tabs over 4 pages, dropdown, slider, text area, symbols, progress bars, text styles, semantic colours named under the pointer (hover), Command-N and Command-K shortcuts | keys (C4), hover |
+| `examples/contacts` | `examples/macos/contacts_tpl` | `.boink` | 10,000 contacts in a windowed `table_list`, search filter, selection, detail pane | windowed list (C2, C3) |
+| `examples/http-fetch` | `examples/macos/http_fetch_tpl` | `.boink` | URL field, Fetch and Cancel, a new Fetch supersedes the old one, timeout, status, size and start of body | HTTP (stage 2), task cancel |
+| `examples/file-inspector` | `examples/macos/file_inspector_tpl` | `.boink` | open panel, Finder drop, file handles (not bytes), SHA-256 digest, preview, save panel | files (stage 2), drop |
+| `examples/workers` | `examples/macos/workers_tpl` | `.boink` | off-main-thread jobs (Mandelbrot bands), cancel, crash containment, timeout, `on_cancel: Finish`, file read, a kept preparation | long tasks; expect a deviation (3.4 note) |
+| `bench/rows` | `examples/macos/bench_rows_tpl` | `.boink` | N rows (100,000 and more) in a windowed list or a full list, search, selection, a 100 ms tick on a few rows; N from storage at launch | benchmark app; windowed list; storage at boot |
+| `bench/grid` | `examples/macos/bench_grid_tpl` | `.boink` | N by N fixed-size boxes, hover makes a cell hot, a one-shot timer per cell cools it; the frame fast path | benchmark app; hover; many timers |
 
 Why L3 for `about` and `stopwatch`: they are small, so the L3 size cost (+15 to 20 %) does not matter, and together they cover assets, a control with choices, a conditional timer and a list.
 
-Note on `workers`: upstream runs each job in a worker instance with its own heap and a crash guard [source: upstream docs/architecture.adoc:536-688]. Shpadoinkle runs tasks as fibers on the main thread [source: docs/gpu/blitz-design.md:1195-1205]. Crash containment and true parallel work are probably not possible without new engine work. Port what fits and explain the rest as a deviation.
+Note on `workers`: upstream runs each job in a worker instance with its own heap and a crash guard [source: upstream docs/architecture.adoc:536-688]. Boink runs tasks as fibers on the main thread [source: docs/gpu/blitz-design.md:1195-1205]. Crash containment and true parallel work are probably not possible without new engine work. Port what fits and explain the rest as a deviation.
 
 ### 3.2 L3 rules
 
-- The L3 apps import `packages/macos` and `packages/core` only. No `.shp`, no `shpc` in their build.
-- They use the same platform (`platforms/macos/main.roc`) as the `.shp` apps.
-- Record the app object size of each L3 app beside a `.shp` version of the same app, if you write one [measured].
+- The L3 apps import `packages/macos` and `packages/core` only. No `.boink`, no `boink` in their build.
+- They use the same platform (`platforms/macos/main.roc`) as the `.boink` apps.
+- Record the app object size of each L3 app beside a `.boink` version of the same app, if you write one [measured].
 
 ### 3.3 Mac benchmark
 
-From `docs/SHPC_TARGETS.md` 5.5.
+From `docs/TEMPLATE_TARGETS.md` 5.5.
 
 | Item | Content |
 |---|---|
-| Apps | upstream `bench/rows`, `bench/grid`, `examples/todos`; here the `.shp` versions of 3.1 |
+| Apps | upstream `bench/rows`, `bench/grid`, `examples/todos`; here the `.boink` versions of 3.1 |
 | Split per turn | engine ms, apply ms, layout ms, on both stacks (upstream: `ROC_BENCH=1` [source: upstream host/Host.swift:160-171]) |
 | Counters, both stacks | `makeView`, constraint activations, `insertRows`, `removeRows`, `moveRow`, `stringValue` sets |
 | Scenarios | mount 1,000 rows; type 1 character in a field in a 1,000-row list; swap 2 rows; toggle a filter; scroll a windowed list of 100,000 rows; the 10k frame grid |
@@ -179,7 +179,7 @@ Add the upstream counters in a local patch of your upstream checkout only; do no
 
 ### 3.4 Conditions C1 to C6
 
-Full text and sources: `docs/SHPC_TARGETS.md` 1.5.
+Full text and sources: `docs/TEMPLATE_TARGETS.md` 1.5.
 
 | # | Condition | Check on the Mac |
 |---|---|---|
@@ -198,25 +198,25 @@ One PR to roc-shpadoinkle with:
 
 | Part | Paths |
 |---|---|
-| Frontend | `packages/macos`: the vocabulary (`Mac.roc`), the schema (`shp.zon`), the encoders and their `expect`s |
+| Frontend | `packages/macos`: the vocabulary (`Mac.roc`), the schema (`boink.zon`), the encoders and their `expect`s |
 | Platform | `platforms/macos`: Roc platform (`main.roc`), Zig adapter (`engine/`), Swift backend (`host/`), licence files, `UPSTREAM.md`, `README.md`; `scripts/macos.sh` |
 | Examples | `examples/macos/...` (3.1) and their scripted runs |
 | Benchmark | the benchmark driver and its results table (in the PR description, and in `platforms/macos/README.md`) |
 
 ### 4.2 Changes to shared parts
 
-A change to `hostlib/engine`, `packages/core`, `packages/html`, `platforms/shpadoinkle`, `platforms/desktop` or `zig/shpc` goes in the same PR. Keep such changes few and small. For each one, the PR description gives:
+A change to `hostlib/engine`, `packages/core`, `packages/html`, `platforms/web`, `platforms/desktop` or `zig/boink` goes in the same PR. Keep such changes few and small. For each one, the PR description gives:
 
 | Field | Content |
 |---|---|
 | Why | the macOS need, and why the macOS adapter cannot do it alone |
 | Web host | what changes for it (normally nothing) |
 | Desktop host | what changes for it (normally nothing) |
-| Evidence | `zig build shpc-test` passes (every HTML golden byte-identical); the release wasm of TodoMVC, jsbench and stress has the same SHA-256 before and after (give both hashes); `zig build test` passes |
+| Evidence | `zig build boink-test` passes (every HTML golden byte-identical); the release wasm of TodoMVC, jsbench and stress has the same SHA-256 before and after (give both hashes); `zig build test` passes |
 
 `scripts/ci.sh` uses `systemd-run` and runs on Linux only. Say in the PR which checks you ran on the Mac; the reviewer runs `scripts/ci.sh` on Linux.
 
-Do not change `docs/SHPADOINKLE_WRITES.md` or the DVUI parts.
+Do not change `docs/BOINK_WRITES.md` or the DVUI parts.
 
 ### 4.3 PR description template
 
@@ -236,7 +236,7 @@ Base of this branch: <sha>
 ### Success criteria
 | # | Criterion | Result | Evidence |
 |---|---|---|---|
-| S1 | every upstream example as a .shp app | | |
+| S1 | every upstream example as a .boink app | | |
 | S2 | L3 apps: about, stopwatch | | |
 | S3 | benchmark | pass / fail (finding) | table below |
 | S4 | C1 to C6 | | |
@@ -294,14 +294,14 @@ The macOS commands come from T14 and T16. Check them against `platforms/macos/RE
 
 | Action | Command |
 |---|---|
-| Build shpc | `tools/zig/zig build shpc` (gives `zig-out/bin/shpc`) |
-| shpc tests (HTML goldens) | `tools/zig/zig build shpc-test` |
+| Build boink | `tools/zig/zig build boink` (gives `zig-out/bin/boink`) |
+| boink tests (HTML goldens) | `tools/zig/zig build boink-test` |
 | Encoders | `tools/roc/roc test packages/macos` |
 | Engine adapter | `tools/zig/zig build macos-engine` (on the Mac, native) |
 | Host (Swift and engine into `platforms/macos/targets/arm64mac/libhost.a`) | `scripts/macos.sh host` |
-| Check an app | `zig-out/bin/shpc check examples/macos/counter_shp/app.roc` |
-| Build an app | `zig-out/bin/shpc build examples/macos/counter_shp/app.roc` |
-| Run an app | `scripts/macos.sh run counter_shp` |
+| Check an app | `zig-out/bin/boink check examples/macos/counter_tpl/app.roc` |
+| Build an app | `zig-out/bin/boink build examples/macos/counter_tpl/app.roc` |
+| Run an app | `scripts/macos.sh run counter_tpl` |
 | L3 app | `tools/roc/roc build examples/macos/about/app.roc`, then `scripts/macos.sh run about` |
 
 Wrap each run in `gtimeout` while you test.
@@ -311,14 +311,14 @@ Wrap each run in `gtimeout` while you test.
 | # | Work | Gate | Model |
 |---|---|---|---|
 | 1 | Read 1.5; check 1.3; check upstream for new commits and examples (3.1) | a plan with one row per example | Opus |
-| 2 | Probe T4f: one fiber task that yields across a `Timer` callback in a running `NSApplication`, then resumes and ends (SHPC_TARGETS 5.2 T4f) | 100 runs, no crash; stack size and switch cost [measured]; the effects stage 2 decision | Sonnet builds, Opus decides |
+| 2 | Probe T4f: one fiber task that yields across a `Timer` callback in a running `NSApplication`, then resumes and ends (TEMPLATE_TARGETS 5.2 T4f) | 100 runs, no crash; stack size and switch cost [measured]; the effects stage 2 decision | Sonnet builds, Opus decides |
 | 3 | Make the host build: Swift compile, Zig engine, link | `scripts/macos.sh host` passes | Sonnet; Opus for link or ABI failures |
-| 4 | Counter (`counter_shp`) | window opens; +, -, reset work; scripted run passes | Sonnet |
-| 5 | Todos (`todos_shp`) | add, toggle, filter, delete, keyed moves; a field keeps focus and caret (C6) | Sonnet; Opus reviews C1, C5, C6 |
-| 6 | Benchmark apps (`bench_rows_shp`, `bench_grid_shp`) and the counters on both stacks | C2, C3 checks of 3.4; the benchmark table (3.3) | Sonnet; Opus reviews the numbers |
+| 4 | Counter (`counter_tpl`) | window opens; +, -, reset work; scripted run passes | Sonnet |
+| 5 | Todos (`todos_tpl`) | add, toggle, filter, delete, keyed moves; a field keeps focus and caret (C6) | Sonnet; Opus reviews C1, C5, C6 |
+| 6 | Benchmark apps (`bench_rows_tpl`, `bench_grid_tpl`) and the counters on both stacks | C2, C3 checks of 3.4; the benchmark table (3.3) | Sonnet; Opus reviews the numbers |
 | 7 | L3 apps: `about`, `stopwatch` | S2 | Sonnet |
-| 8 | Effects stage 2 as decided in step 2: storage, HTTP, files | `http_fetch_shp`, `file_inspector_shp` run | Opus designs, Sonnet builds |
-| 9 | The rest: `gallery_shp` (keys, C4; hover), `contacts_shp`, `workers_shp` | S1, S5; deviations written | Sonnet; Opus for C4 |
+| 8 | Effects stage 2 as decided in step 2: storage, HTTP, files | `http_fetch_tpl`, `file_inspector_tpl` run | Opus designs, Sonnet builds |
+| 9 | The rest: `gallery_tpl` (keys, C4; hover), `contacts_tpl`, `workers_tpl` | S1, S5; deviations written | Sonnet; Opus for C4 |
 | 10 | Final review of each PR part; shared-part evidence (4.2); PR description (4.3) | every criterion of 3 has a result | Opus |
 
 Stop and ask the repository owner if a step needs a change to the shared engine that changes the web or desktop output.
@@ -335,8 +335,8 @@ Stop and ask the repository owner if a step needs a change to the shared engine 
 | Todos runs: add, toggle, filter, delete, keyed moves | |
 | A text field keeps focus and caret while typing | |
 | A list of 1,000 rows scrolls; a windowed list of 100,000 rows scrolls | |
-| One wrong typed attribute gives a `roc check` error at the `.shp` line | |
-| One unknown element or attribute gives a `shpc` error at the `.shp` line | |
+| One wrong typed attribute gives a `roc check` error at the `.boink` line | |
+| One unknown element or attribute gives a `boink` error at the `.boink` line | |
 | Time to first window | |
 | Crashes, with their logs | |
 | What in this brief or in `platforms/macos/README.md` was wrong or hard | |
@@ -348,17 +348,17 @@ Stop and ask the repository owner if a step needs a change to the shared engine 
 | O1 | T4f: do fibers work under the AppKit run loop? Which route for effects stage 2 (the desktop fiber scheduler, or Swift effects from upstream)? |
 | O2 | C4: which key design (a schema attribute, or `onkeydown` with a prevent rule), and why? |
 | O3 | Linking: Xcode SDK, or upstream's `.tbd` stubs (an app links on any system)? |
-| O4 | Element names without the `ui-` prefix (SHPC_TARGETS 3.5): keep them? |
+| O4 | Element names without the `ui-` prefix (TEMPLATE_TARGETS 3.5): keep them? |
 | O5 | `workers`: what was ported, what was not, and what engine work would close the gap? |
 | O6 | Benchmark: did the pass rule hold? If not, where does the time go (engine, apply, layout)? |
-| O7 | Did the shared engine, core or shpc change? If yes, the evidence of 4.2 |
+| O7 | Did the shared engine, core or boink change? If yes, the evidence of 4.2 |
 | O8 | Did upstream change after the commit in `UPSTREAM.md`? What did you take from it? |
 | O9 | Binary size and time to first window against upstream |
 | O10 | Can the upstream recorded tests (`tests/*.script`, `.expected`) run on this platform as they are, or is a new dump format better? |
 
 ## 7. Licence
 
-roc-native-macos is under the Universal Permissive License (UPL) 1.0; its engine modules come from roc-signals, also UPL 1.0 [source: upstream README.md:117-121]. The rules of `docs/SHPC_TARGETS.md` 3.6 apply:
+roc-native-macos is under the Universal Permissive License (UPL) 1.0; its engine modules come from roc-signals, also UPL 1.0 [source: upstream README.md:117-121]. The rules of `docs/TEMPLATE_TARGETS.md` 3.6 apply:
 
 | Item | Rule |
 |---|---|

@@ -5,10 +5,10 @@
 // layout. The table gives the median of the runs.
 // Correctness: the Joy app has tests/check_jsbench.mjs, the block host app has
 // tests/e2e/jsbench_test.roc. Here each run only checks the row count.
-// Usage (scripts/bench.sh starts the servers): node scripts/bench.mjs <joy url> <shp url>
+// Usage (scripts/bench.sh starts the servers): node scripts/bench.mjs <joy url> <boink url>
 import { chromium } from '../tools/playwright/node_modules/playwright/index.mjs';
 
-const [joyUrl, shpUrl] = process.argv.slice(2);
+const [joyUrl, boinkUrl] = process.argv.slice(2);
 const runs = Number(process.env.BENCH_RUNS ?? 10);
 const warmup = Number(process.env.BENCH_WARMUP ?? 2);
 
@@ -67,14 +67,14 @@ async function host(browser, url) {
 
 const browser = await chromium.launch();
 const joy = await host(browser, joyUrl);
-const shp = await host(browser, shpUrl);
+const boink = await host(browser, boinkUrl);
 await browser.close();
 
 const f = (x) => x.toFixed(1);
 console.log(`| Operation | Joy script | Block script | Joy total | Block total |`);
 console.log(`|---|---|---|---|---|`);
 for (const [name] of ops) {
-  console.log(`| ${name} | ${f(joy[name].script)} | ${f(shp[name].script)} | ${f(joy[name].total)} | ${f(shp[name].total)} |`);
+  console.log(`| ${name} | ${f(joy[name].script)} | ${f(boink[name].script)} | ${f(joy[name].total)} | ${f(boink[name].total)} |`);
 }
 console.log(`\nms, median of ${runs} runs (half for 10k rows, at least 3), ${warmup} warmup runs.`);
 console.log('script: the click (host and DOM writes). total: script plus forced style and layout.');

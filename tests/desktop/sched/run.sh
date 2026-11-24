@@ -23,7 +23,7 @@ if ! cmp -s "$dir/a" "$dir/b"; then
 	diff "$dir/b" "$dir/a" | head -40
 	exit 1
 fi
-SHP_SIM_SEED=0 timeout 60 "$exe" --script "$script" > "$dir/out" 2> "$dir/err"
+BOINK_SIM_SEED=0 timeout 60 "$exe" --script "$script" > "$dir/out" 2> "$dir/err"
 code=$?
 if [ $code -ne 0 ] || ! cmp -s "$dir/out" "$golden"; then
 	echo "$name seed 0: exit $code; diff against $golden:"
@@ -34,11 +34,11 @@ fi
 grep -v '^  @' "$golden" > "$dir/golden-steps"
 seed=1
 while [ $seed -le 20 ]; do
-	SHP_SIM_SEED=$seed timeout 60 "$exe" --script "$script" > "$dir/out" 2> "$dir/err"
+	BOINK_SIM_SEED=$seed timeout 60 "$exe" --script "$script" > "$dir/out" 2> "$dir/err"
 	code=$?
 	grep -v '^  @' "$dir/out" > "$dir/steps"
 	if [ $code -ne 0 ] || ! cmp -s "$dir/steps" "$dir/golden-steps"; then
-		echo "$name seed $seed: exit $code (replay: SHP_SIM_SEED=$seed $exe --script $script)"
+		echo "$name seed $seed: exit $code (replay: BOINK_SIM_SEED=$seed $exe --script $script)"
 		diff "$dir/golden-steps" "$dir/steps" | head -40
 		exit 1
 	fi

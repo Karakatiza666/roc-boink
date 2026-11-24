@@ -1,5 +1,5 @@
 <script lang="roc" component>
-# The component of Bad.shp: it takes `label` and `unit`; the use gives `label` and
+# The component of Bad.boink: it takes `label` and `unit`; the use gives `label` and
 # `colour`, so `unit` is missing (an error) and `colour` unknown (a warning).
 Model : { count : I64, step : I64 }
 

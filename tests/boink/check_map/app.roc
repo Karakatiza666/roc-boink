@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
@@ -9,8 +9,8 @@ import core.Ctx
 import Jobs
 import "note.txt" as note : Str
 
-# shpc check maps roc's report on the staged copy back (docs/SHPC_DESIGN.md 5.9):
-# a hole of the template (Jobs.shp), code shpc wrote for `bind:checked`, and this
+# boink check maps roc's report on the staged copy back (docs/TEMPLATES_DESIGN.md 5.9):
+# a hole of the template (Jobs.boink), code boink wrote for `bind:checked`, and this
 # file, which also reads note.txt through its import path.
 Model : Jobs.Model
 

@@ -1,23 +1,23 @@
-//! Monorepo build. Layout: platforms/shpadoinkle (layer 1), packages/core and
+//! Monorepo build. Layout: platforms/web (layer 1), packages/core and
 //! packages/html (layers 2 and 3), examples/, tests/ (unit, e2e), reference/
 //! (the Joy fork, `Cont` and the Joy calculator). Steps:
 //!   zig build           build both Zig hosts into <platform>/targets/wasm32/host.wasm
 //!   zig build apps      build every app to wasm: examples/ into build/<opt>/, the Joy
 //!                       examples and test apps into reference/joy/build/<opt>/
-//!   zig build release   bundle shpadoinkle (packages/core), shpadoinkle-html (packages/html) and
-//!                       shpadoinkle-signals (the block platform) into dist/<version>/ (scripts/release.sh)
+//!   zig build release   bundle boink (packages/core), boink-html (packages/html) and
+//!                       boink-signals (the block platform) into dist/<version>/ (scripts/release.sh)
 //!   zig build test      roc expects, Zig unit tests, then the platform's node harnesses
-//!   zig build e2e       both browser suites, Joy then Shpadoinkle (Playwright, headless Chromium)
-//!   zig build e2e-shp   only the Shpadoinkle browser suite
+//!   zig build e2e       both browser suites, Joy then Boink (Playwright, headless Chromium)
+//!   zig build e2e-web   only the Boink browser suite
 //!   zig build bench     js-framework-benchmark operations on both hosts (not part of e2e)
-//!   zig build shpc      the template compiler (zig/shpc, docs/SHPC_DESIGN.md) into zig-out/bin/shpc
-//!   zig build shpc-test its unit tests, tests/shpc/ goldens, roc check of the .shp examples
-//!   zig build shpc-lsp-test  the language server `shpc lsp` (tests/lsp/)
-//!   zig build e2e-shpc  the TodoMVC browser tests against the TodoMVC template
+//!   zig build boink      the template compiler (zig/boink, docs/TEMPLATES_DESIGN.md) into zig-out/bin/boink
+//!   zig build boink-test its unit tests, tests/boink/ goldens, roc check of the .boink examples
+//!   zig build boink-lsp-test  the language server `boink lsp` (tests/lsp/)
+//!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
-//! -Dshp-release (Shpadoinkle examples without the render law check; e2e-shp needs the check),
-//! -De2e-port=<port>, -De2e-shp-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release).
+//! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
+//! -De2e-port=<port>, -De2e-boink-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release).
 
 const std = @import("std");
 
@@ -26,13 +26,13 @@ pub fn build(b: *std.Build) void {
     const small_buffers = b.option(bool, "small-buffers", "Tiny initial host buffers, so every render tests buffer growth") orelse false;
     const roc = b.option([]const u8, "roc", "Path to the roc compiler") orelse "tools/roc/roc";
     const e2e_port = b.option([]const u8, "e2e-port", "Port of the dev server for zig build e2e") orelse "8787";
-    const e2e_shp_port = b.option([]const u8, "e2e-shp-port", "Port of the Shpadoinkle dev server for zig build e2e") orelse "8788";
-    const shp_release = b.option(bool, "shp-release", "Build the Shpadoinkle examples without the render law check (no static render)") orelse false;
-    const shp_flavor: []const u8 = if (shp_release) "release" else "";
+    const e2e_web_port = b.option([]const u8, "e2e-web-port", "Port of the Boink dev server for zig build e2e") orelse "8788";
+    const boink_release = b.option(bool, "boink-release", "Build the Boink examples without the render law check (no static render)") orelse false;
+    const boink_flavor: []const u8 = if (boink_release) "release" else "";
 
     // Host: one relocatable wasm object that roc links with each app.
     // `track_live`: count the live heap bytes (`LIVE_BYTES`), for the leak check of the
-    // Shpadoinkle check host only. The other hosts do not pay for the count.
+    // Boink check host only. The other hosts do not pay for the count.
     const options = b.addOptions();
     options.addOption(bool, "small_buffers", small_buffers);
     options.addOption(bool, "track_live", false);
@@ -76,7 +76,7 @@ pub fn build(b: *std.Build) void {
     const host_step = b.step("host", "Build both hosts into <platform>/targets/wasm32/host.wasm");
     host_step.dependOn(&place_host.step);
 
-    // Block host of the Shpadoinkle platform (platforms/shpadoinkle/), in four builds: the
+    // Block host of the Boink platform (platforms/web/), in four builds: the
     // check host with the debug check of the conventions (docs 6.7), and the
     // release host without it; each without and with the gate engine (`Html.each_eq`,
     // `focus_eq`). The release platform (release.roc, made here from main.roc) links the
@@ -85,80 +85,80 @@ pub fn build(b: *std.Build) void {
     // without the engine compiles a gate as its child, so the gate code costs only the apps
     // that use it (docs/gpu/DESIGN.md, "Batch 1: size and copy follow-up").
     // All four read the read and write sets of a template and the labels of L3
-    // (docs/SHPC_DESIGN.md 5.11, docs/SHPADOINKLE_WRITES.md W6). One more, test only: the
+    // (docs/TEMPLATES_DESIGN.md 5.11, docs/BOINK_WRITES.md W6). One more, test only: the
     // release host without the sets (targets/nosets-release/, the `release-nosets` flavor of
-    // scripts/roc-build-app.sh), the baseline of scripts/shpc-ops-diff.sh and l3-sets.sh.
-    const place_shp = b.addUpdateSourceFiles();
+    // scripts/roc-build-app.sh), the baseline of scripts/boink-ops-diff.sh and l3-sets.sh.
+    const place_boink = b.addUpdateSourceFiles();
     // The dev host (targets/dev/, platform dev.roc, made here): the check host with the op
-    // list of the app and `dev_specs`, level 2 of `shpc dev` (docs/SHPC_DESIGN.md 12.1). The
+    // list of the app and `dev_specs`, level 2 of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1). The
     // other hosts have `dev` false, so none of its code.
     for ([_][4]bool{ .{ true, false, true, false }, .{ false, false, true, false }, .{ true, true, true, false }, .{ false, true, true, false }, .{ false, false, false, false }, .{ true, false, true, true } }) |flavor| {
         const debug = flavor[0];
         const gates = flavor[1];
         const sets = flavor[2];
         const dev = flavor[3];
-        const shp_options = b.addOptions();
-        shp_options.addOption(bool, "debug", debug);
-        shp_options.addOption(bool, "gates", gates);
-        shp_options.addOption(bool, "sets", sets);
+        const boink_options = b.addOptions();
+        boink_options.addOption(bool, "debug", debug);
+        boink_options.addOption(bool, "gates", gates);
+        boink_options.addOption(bool, "sets", sets);
         // Only the dev host has the option, so the options module of the others is as before.
-        if (dev) shp_options.addOption(bool, "dev", true);
-        const shp_mod = b.createModule(.{
+        if (dev) boink_options.addOption(bool, "dev", true);
+        const boink_mod = b.createModule(.{
             // The dev host's root adds `dev_specs` to host.zig.
-            .root_source_file = b.path(if (dev) "platforms/shpadoinkle/host/dev_host.zig" else "platforms/shpadoinkle/host/host.zig"),
+            .root_source_file = b.path(if (dev) "platforms/web/host/dev_host.zig" else "platforms/web/host/host.zig"),
             .target = wasm,
             .optimize = .ReleaseSmall,
             .pic = true,
         });
-        shp_mod.addImport("hostlib", if (debug) hostlib_live else hostlib_rel);
-        shp_mod.addImport("shp_options", shp_options.createModule());
-        const shp_host = b.addObject(.{ .name = "host", .root_module = shp_mod });
-        shp_host.link_function_sections = true;
-        shp_host.link_data_sections = true;
-        place_shp.addCopyFileToSource(shp_host.getEmittedBin(), b.fmt("platforms/shpadoinkle/targets/{s}wasm32/host.wasm", .{if (dev) "dev/" else if (sets) shpTargets(debug, gates) else "nosets-release/"}));
+        boink_mod.addImport("hostlib", if (debug) hostlib_live else hostlib_rel);
+        boink_mod.addImport("boink_options", boink_options.createModule());
+        const boink_host = b.addObject(.{ .name = "host", .root_module = boink_mod });
+        boink_host.link_function_sections = true;
+        boink_host.link_data_sections = true;
+        place_boink.addCopyFileToSource(boink_host.getEmittedBin(), b.fmt("platforms/web/targets/{s}wasm32/host.wasm", .{if (dev) "dev/" else if (sets) boinkTargets(debug, gates) else "nosets-release/"}));
     }
-    place_shp.addBytesToSource(devPlatform(b), "platforms/shpadoinkle/dev.roc");
-    place_shp.addBytesToSource(platformFlavor(b, false, false), "platforms/shpadoinkle/release.roc");
-    place_shp.addBytesToSource(platformFlavor(b, true, true), "platforms/shpadoinkle/gates.roc");
-    place_shp.addBytesToSource(platformFlavor(b, false, true), "platforms/shpadoinkle/gates-release.roc");
-    place_shp.addBytesToSource(platformFlavorDir(b, false, false, "nosets-release/"), "platforms/shpadoinkle/nosets-release.roc");
-    host_step.dependOn(&place_shp.step);
+    place_boink.addBytesToSource(devPlatform(b), "platforms/web/dev.roc");
+    place_boink.addBytesToSource(platformFlavor(b, false, false), "platforms/web/release.roc");
+    place_boink.addBytesToSource(platformFlavor(b, true, true), "platforms/web/gates.roc");
+    place_boink.addBytesToSource(platformFlavor(b, false, true), "platforms/web/gates-release.roc");
+    place_boink.addBytesToSource(platformFlavorDir(b, false, false, "nosets-release/"), "platforms/web/nosets-release.roc");
+    host_step.dependOn(&place_boink.step);
     b.getInstallStep().dependOn(host_step);
 
-    // shpc (layer 4, docs/SHPC_DESIGN.md): the template compiler, a native tool. Every
+    // boink (layer 4, docs/TEMPLATES_DESIGN.md): the template compiler, a native tool. Every
     // app build depends on it: scripts/roc-build-app.sh builds an app whose directory
-    // has .shp files with `shpc build` (templates into a copy, roc build on it, errors
-    // mapped back), and finds shpc through SHPC.
-    const shpc_exe = b.addExecutable(.{ .name = "shpc", .root_module = b.createModule(.{
-        .root_source_file = b.path("zig/shpc/src/main.zig"),
+    // has .boink files with `boink build` (templates into a copy, roc build on it, errors
+    // mapped back), and finds boink through BOINK.
+    const boink_exe = b.addExecutable(.{ .name = "boink", .root_module = b.createModule(.{
+        .root_source_file = b.path("zig/boink/src/main.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseSafe,
     }) });
-    const shpc_install = b.addInstallArtifact(shpc_exe, .{});
-    shpc_step = &shpc_install.step;
+    const boink_install = b.addInstallArtifact(boink_exe, .{});
+    boink_step = &boink_install.step;
     // The default install prefix: the scripts run from the repo root.
-    shpc_path = "zig-out/bin/shpc";
-    b.step("shpc", "Build the template compiler into zig-out/bin/shpc").dependOn(&shpc_install.step);
+    boink_path = "zig-out/bin/boink";
+    b.step("boink", "Build the template compiler into zig-out/bin/boink").dependOn(&boink_install.step);
     {
-        // Unit tests (scanner, markup, script scan), then tests/shpc/ (golden outputs,
-        // messages) and `roc check` of the .shp examples.
-        const shpc_unit = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/shpc/src/main.zig"), .target = b.graph.host }) });
-        const golden = b.addSystemCommand(&.{ "scripts/shpc-test.sh", shpc_path, roc });
+        // Unit tests (scanner, markup, script scan), then tests/boink/ (golden outputs,
+        // messages) and `roc check` of the .boink examples.
+        const boink_unit = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/boink/src/main.zig"), .target = b.graph.host }) });
+        const golden = b.addSystemCommand(&.{ "scripts/boink-test.sh", boink_path, roc });
         golden.has_side_effects = true;
-        golden.step.dependOn(&shpc_install.step);
-        golden.step.dependOn(&b.addRunArtifact(shpc_unit).step);
-        b.step("shpc-test", "shpc unit tests, tests/shpc/ goldens and messages, roc check of the .shp examples").dependOn(&golden.step);
+        golden.step.dependOn(&boink_install.step);
+        golden.step.dependOn(&b.addRunArtifact(boink_unit).step);
+        b.step("boink-test", "boink unit tests, tests/boink/ goldens and messages, roc check of the .boink examples").dependOn(&golden.step);
     }
     {
-        // `shpc lsp` (docs/SHPC_DESIGN.md 12.2): its unit tests, then tests/lsp/run.sh, a
+        // `boink lsp` (docs/TEMPLATES_DESIGN.md 12.2): its unit tests, then tests/lsp/run.sh, a
         // scripted client with time limits (the goldens through the server, completion,
         // definition, hover, broken buffers).
-        const lsp_unit = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/shpc/src/lsp.zig"), .target = b.graph.host }) });
-        const lsp_run = b.addSystemCommand(&.{ "tests/lsp/run.sh", shpc_path, roc });
+        const lsp_unit = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/boink/src/lsp.zig"), .target = b.graph.host }) });
+        const lsp_run = b.addSystemCommand(&.{ "tests/lsp/run.sh", boink_path, roc });
         lsp_run.has_side_effects = true;
-        lsp_run.step.dependOn(&shpc_install.step);
+        lsp_run.step.dependOn(&boink_install.step);
         lsp_run.step.dependOn(&b.addRunArtifact(lsp_unit).step);
-        b.step("shpc-lsp-test", "shpc lsp unit tests and tests/lsp/ (goldens through the server, completion, definition, hover)").dependOn(&lsp_run.step);
+        b.step("boink-lsp-test", "boink lsp unit tests and tests/lsp/ (goldens through the server, completion, definition, hover)").dependOn(&lsp_run.step);
     }
 
     // Apps. The lists come from the directories, so new apps need no edit here.
@@ -171,19 +171,19 @@ pub fn build(b: *std.Build) void {
         }
     }
     _ = addApp(b, apps_step, host_step, roc, opt, "reference/joy/examples/todomvc/app.roc", b.fmt("{s}/todomvc.wasm", .{joy_out}), "");
-    // Shpadoinkle examples: examples/*.roc and examples/<name>/app.roc.
-    const shp_out = b.fmt("build/{s}", .{opt});
+    // Boink examples: examples/*.roc and examples/<name>/app.roc.
+    const boink_out = b.fmt("build/{s}", .{opt});
     for (rocFiles(b, "examples")) |name| {
         const stem = name[0 .. name.len - ".roc".len];
-        _ = addApp(b, apps_step, host_step, roc, opt, b.fmt("examples/{s}", .{name}), b.fmt("{s}/{s}.wasm", .{ shp_out, stem }), shp_flavor);
+        _ = addApp(b, apps_step, host_step, roc, opt, b.fmt("examples/{s}", .{name}), b.fmt("{s}/{s}.wasm", .{ boink_out, stem }), boink_flavor);
     }
     for (subDirs(b, "examples")) |app| {
-        const wasm_out = b.fmt("{s}/{s}.wasm", .{ shp_out, app });
-        const build_app = addApp(b, apps_step, host_step, roc, opt, b.fmt("examples/{s}/app.roc", .{app}), wasm_out, shp_flavor);
+        const wasm_out = b.fmt("{s}/{s}.wasm", .{ boink_out, app });
+        const build_app = addApp(b, apps_step, host_step, roc, opt, b.fmt("examples/{s}/app.roc", .{app}), wasm_out, boink_flavor);
         // A page with the marker <!--ssr--> gets the static render of its app (hydration, docs 11.7).
         const page = b.root.root_dir.handle.readFileAlloc(b.graph.io, b.fmt("examples/{s}/www/index.html", .{app}), b.allocator, .limited(1 << 20)) catch continue;
         if (std.mem.indexOf(u8, page, "<!--ssr-->") == null) continue;
-        const prerender = b.addSystemCommand(&.{ "node", "scripts/prerender.mjs", wasm_out, b.fmt("{s}/{s}.html", .{ shp_out, app }) });
+        const prerender = b.addSystemCommand(&.{ "node", "scripts/prerender.mjs", wasm_out, b.fmt("{s}/{s}.html", .{ boink_out, app }) });
         prerender.has_side_effects = true;
         prerender.step.dependOn(&build_app.step);
         apps_step.dependOn(&prerender.step);
@@ -202,9 +202,9 @@ pub fn build(b: *std.Build) void {
     const roc_test_layers = b.addSystemCommand(&.{ roc, "test", "tests/unit/main.roc" });
     roc_test_layers.has_side_effects = true;
     test_step.dependOn(&roc_test_layers.step);
-    const roc_test_shp = b.addSystemCommand(&.{ roc, "test", "platforms/shpadoinkle/main.roc" });
-    roc_test_shp.has_side_effects = true;
-    test_step.dependOn(&roc_test_shp.step);
+    const roc_test_boink = b.addSystemCommand(&.{ roc, "test", "platforms/web/main.roc" });
+    roc_test_boink.has_side_effects = true;
+    test_step.dependOn(&roc_test_boink.step);
     // All core expects (the ones above run only through the modules each imports).
     const roc_test_core = b.addSystemCommand(&.{ roc, "test", "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
@@ -269,8 +269,8 @@ pub fn build(b: *std.Build) void {
         const run = b.addSystemCommand(&.{ "tests/keep/run.sh", roc, opt });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
-        if (shpc_step) |s| run.step.dependOn(s);
-        run.setEnvironmentVariable("SHPC", shpc_path);
+        if (boink_step) |s| run.step.dependOn(s);
+        run.setEnvironmentVariable("BOINK", boink_path);
         b.step("keep-test", "The web platform's keep (dev mode level 3): TodoMVC through roc_keep_save and roc_keep_load").dependOn(&run.step);
         test_step.dependOn(&run.step);
     }
@@ -287,31 +287,31 @@ pub fn build(b: *std.Build) void {
     e2e.step.dependOn(apps_step);
     // Then the block host's suite: tests/e2e/ and examples/*/tests/.
     // It runs after the Joy suite, never at the same time.
-    const e2e_shp = addShpE2e(b, roc, opt, e2e_shp_port, apps_step);
-    e2e_shp.step.dependOn(&e2e.step);
+    const e2e_web = addWebE2e(b, roc, opt, e2e_web_port, apps_step);
+    e2e_web.step.dependOn(&e2e.step);
     const e2e_step = b.step("e2e", "Run both browser suites in headless Chromium, one after the other");
     e2e_step.dependOn(&e2e.step);
-    e2e_step.dependOn(&e2e_shp.step);
-    b.step("e2e-shp", "Run only the Shpadoinkle browser suite").dependOn(&addShpE2e(b, roc, opt, e2e_shp_port, apps_step).step);
+    e2e_step.dependOn(&e2e_web.step);
+    b.step("e2e-web", "Run only the Boink browser suite").dependOn(&addWebE2e(b, roc, opt, e2e_web_port, apps_step).step);
     {
-        // The TodoMVC suite (examples/todomvc/tests/) against examples/todomvc_shp, the
-        // TodoMVC template (docs/SHPC_DESIGN.md 3.1), on the check host.
-        const run = b.addSystemCommand(&.{ "scripts/shpc-e2e.sh", roc, opt, e2e_shp_port });
+        // The TodoMVC suite (examples/todomvc/tests/) against examples/todomvc_tpl, the
+        // TodoMVC template (docs/TEMPLATES_DESIGN.md 3.1), on the check host.
+        const run = b.addSystemCommand(&.{ "scripts/boink-e2e.sh", roc, opt, e2e_web_port });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
-        run.step.dependOn(&shpc_install.step);
-        run.setEnvironmentVariable("SHPC", shpc_path);
-        b.step("e2e-shpc", "Run the TodoMVC browser tests against the TodoMVC template (examples/todomvc_shp)").dependOn(&run.step);
+        run.step.dependOn(&boink_install.step);
+        run.setEnvironmentVariable("BOINK", boink_path);
+        b.step("e2e-templates", "Run the TodoMVC browser tests against the TodoMVC template (examples/todomvc_tpl)").dependOn(&run.step);
     }
 
     // Benchmark: the same ports as the browser suites, so never at the same time as e2e.
-    const bench = b.addSystemCommand(&.{ "scripts/bench.sh", opt, e2e_port, e2e_shp_port });
+    const bench = b.addSystemCommand(&.{ "scripts/bench.sh", opt, e2e_port, e2e_web_port });
     bench.has_side_effects = true;
     bench.step.dependOn(apps_step);
     b.step("bench", "Time js-framework-benchmark operations on the Joy host and the block host").dependOn(&bench.step);
 
-    // Release bundles of the three layers: shpadoinkle (packages/core),
-    // shpadoinkle-html (packages/html) and shpadoinkle-signals (the block
+    // Release bundles of the three layers: boink (packages/core),
+    // boink-html (packages/html) and boink-signals (the block
     // platform, release and check flavors), into dist/<version>/ (scripts/release.sh).
     const version = b.option([]const u8, "version", "Version for zig build release") orelse "0.0.1";
     const release_url = b.option([]const u8, "release-url", "Base URL of the release bundles (default: the GitHub release of -Dversion)");
@@ -320,7 +320,7 @@ pub fn build(b: *std.Build) void {
     release.setEnvironmentVariable("ROC", roc);
     release.has_side_effects = true;
     release.step.dependOn(host_step);
-    b.step("release", "Bundle shpadoinkle, shpadoinkle-html and shpadoinkle-signals into dist/<version>/").dependOn(&release.step);
+    b.step("release", "Bundle boink, boink-html and boink-signals into dist/<version>/").dependOn(&release.step);
 
     addDvui(b, roc);
     addTailwind(b);
@@ -329,8 +329,8 @@ pub fn build(b: *std.Build) void {
 // ==================================================================== Tailwind (CSS M2)
 // docs/gpu/styling-css.md 5.3. Tailwind v4's standalone CLI, pinned and hash-checked by
 // scripts/tailwind.sh, downloaded on first use into tools/tailwind/ (never by another
-// step). Each Tailwind app has an `app.css` (Tailwind, the Shpadoinkle preset
-// packages/dvui/shpadoinkle.css, its `@source`) and a checked-in `tw.css` that the app
+// step). Each Tailwind app has an `app.css` (Tailwind, the Boink preset
+// packages/dvui/boink.css, its `@source`) and a checked-in `tw.css` that the app
 // compiles in, so the other steps (and `roc build`) need no Tailwind.
 //   zig build tailwind                regenerate every tw.css below from its app.css
 //   zig build tailwind-check          fail when a checked-in tw.css is not what Tailwind makes now
@@ -593,7 +593,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
             .root_source_file = b.path(f),
             .target = target,
             .optimize = dvui_optimize,
-            .imports = &.{ .{ .name = "shp_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }, .{ .name = "taffy", .module = b.dependency("taffy", .{}).module("taffy") } },
+            .imports = &.{ .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }, .{ .name = "taffy", .module = b.dependency("taffy", .{}).module("taffy") } },
         }) }));
         t.has_side_effects = true;
         if (engine_last != engine_step) t.step.dependOn(engine_last);
@@ -730,11 +730,11 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
 /// Phase 13: the desktop host's WebSockets (`ws.zig`, `transport.zig`) import the
 /// `tls_records` package (a path dependency, never fetched).
 /// The modules every desktop host build imports: the TLS record layer and the engine
-/// shared with the block host (hostlib/engine/, as module `shp_engine`; the target and
+/// shared with the block host (hostlib/engine/, as module `boink_engine`; the target and
 /// optimize mode are the host's).
 fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("tls_records", b.dependency("tls_records", .{}).module("tls_records"));
-    m.addImport("shp_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
+    m.addImport("boink_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
     // CSS M3: the Zig port of Taffy (zig/taffy, a path dependency) for `layout: css`.
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
 }
@@ -845,19 +845,19 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
             run.has_side_effects = true;
             run.stdio = .inherit;
             last = &run.step;
-            // The app-facing runner (`--shp-test`, improve-C T1) on the search example:
+            // The app-facing runner (`--boink-test`, improve-C T1) on the search example:
             // seeds, golden, JSON report, a routed real-mode test, failing scripts.
             if (std.mem.eql(u8, app.name, "search") and std.mem.eql(u8, opt, "speed")) {
-                const shp = b.addSystemCommand(&.{ "sh", "tests/dvui/shptest/run.sh" });
-                shp.addFileArg(exe);
+                const boink = b.addSystemCommand(&.{ "sh", "tests/dvui/boinktest/run.sh" });
+                boink.addFileArg(exe);
                 for ([_][]const u8{ "run.sh", "ambiguous.txt", "miss.txt", "misstext.txt", "model.txt", "window.txt", "route.txt" }) |f|
-                    shp.addFileInput(b.path(b.fmt("tests/dvui/shptest/{s}", .{f})));
-                shp.addFileInput(b.path("examples/dvui/search.test.txt"));
-                shp.addFileInput(b.path("examples/dvui/search.test.expected"));
-                shp.has_side_effects = true;
-                shp.stdio = .inherit;
-                shp.step.dependOn(last);
-                last = &shp.step;
+                    boink.addFileInput(b.path(b.fmt("tests/dvui/boinktest/{s}", .{f})));
+                boink.addFileInput(b.path("examples/dvui/search.test.txt"));
+                boink.addFileInput(b.path("examples/dvui/search.test.expected"));
+                boink.has_side_effects = true;
+                boink.stdio = .inherit;
+                boink.step.dependOn(last);
+                last = &boink.step;
             }
         }
     }
@@ -882,7 +882,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         link.addFileArg(app_a);
         const run = b.addSystemCommand(&.{ "timeout", "300" });
         run.addFileArg(exe);
-        run.addArgs(&.{ "--shp-test", "examples/dvui/lookup.test.txt", "--shp-seeds", "0..20", "--shp-timeout", "60" });
+        run.addArgs(&.{ "--boink-test", "examples/dvui/lookup.test.txt", "--boink-seeds", "0..20", "--boink-timeout", "60" });
         run.addFileInput(b.path("examples/dvui/lookup.test.txt"));
         run.has_side_effects = true;
         run.stdio = .inherit;
@@ -919,7 +919,7 @@ fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
         // the CSS-styled variant and from typed props forced through the full cascade.
         .{ .name = "todos-look", .src = "examples/dvui/todos.roc", .script = "todos-look" },
         .{ .name = "todos-css", .src = "tests/dvui/apps/todos_css.roc", .script = "todos-look" },
-        .{ .name = "todos-full", .src = "examples/dvui/todos.roc", .script = "todos-look", .env = "SHP_CSS_FULL=1" },
+        .{ .name = "todos-full", .src = "examples/dvui/todos.roc", .script = "todos-look", .env = "BOINK_CSS_FULL=1" },
         .{ .name = "css", .src = "tests/dvui/apps/css.roc" },
         // CSS M2: Tailwind v4 through the general CSS path (examples/dvui/tailwind/).
         .{ .name = "todos-tw", .src = "examples/dvui/tailwind/todos.roc" },
@@ -973,25 +973,25 @@ fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
             const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] $3 --opt=$4 $5\"; env $5 timeout 120 \"$1\" --script \"$2\"", "sh" });
             run.addFileArg(exe);
             run.addFileArg(b.path(b.fmt("tests/dvui/scripts/{s}.txt", .{app.script orelse app.name})));
-            run.addArgs(&.{ app.name, opt, if (app.env.len > 0) app.env else "SHP_NONE=" });
+            run.addArgs(&.{ app.name, opt, if (app.env.len > 0) app.env else "BOINK_NONE=" });
             // layout.roc and windows.roc embed DVUI's Hack fonts (zig-pkg/, fetched with DVUI).
             const fonts = std.mem.eql(u8, app.name, "layout") or std.mem.eql(u8, app.name, "windows");
             run.has_side_effects = true;
             run.stdio = .inherit;
             last = &run.step;
-            // The script again with the deprecated DVUI layout (SHP_LAYOUT=dvui; its .rects
+            // The script again with the deprecated DVUI layout (BOINK_LAYOUT=dvui; its .rects
             // goldens are under tests/dvui/goldens/dvui/), for the deprecation period.
-            const dvui_run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] $3 --opt=$4 $5 SHP_LAYOUT=dvui\"; env $5 SHP_LAYOUT=dvui timeout 120 \"$1\" --script \"$2\"", "sh" });
+            const dvui_run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] $3 --opt=$4 $5 BOINK_LAYOUT=dvui\"; env $5 BOINK_LAYOUT=dvui timeout 120 \"$1\" --script \"$2\"", "sh" });
             dvui_run.addFileArg(exe);
             dvui_run.addFileArg(b.path(b.fmt("tests/dvui/scripts/{s}.txt", .{app.script orelse app.name})));
-            dvui_run.addArgs(&.{ app.name, opt, if (app.env.len > 0) app.env else "SHP_NONE=" });
+            dvui_run.addArgs(&.{ app.name, opt, if (app.env.len > 0) app.env else "BOINK_NONE=" });
             dvui_run.has_side_effects = true;
             dvui_run.stdio = .inherit;
             dvui_run.step.dependOn(last);
             last = &dvui_run.step;
             // Batch 2B: HiDPI. The goldens again at 2x physical pixels (rects in logical px).
             if (fonts and std.mem.eql(u8, opt, "speed")) {
-                const hi = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] $3 --opt=$4 SHP_SCALE=2\"; SHP_SCALE=2 timeout 120 \"$1\" --script \"$2\"", "sh" });
+                const hi = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] $3 --opt=$4 BOINK_SCALE=2\"; BOINK_SCALE=2 timeout 120 \"$1\" --script \"$2\"", "sh" });
                 hi.addFileArg(exe);
                 hi.addFileArg(b.path(b.fmt("tests/dvui/scripts/{s}.txt", .{app.name})));
                 hi.addArgs(&.{ app.name, opt });
@@ -1012,11 +1012,11 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
     const test_step = b.step("dvui-test-window", "The real window loop: counter, todos and dashboard with scripted input under X11, counter on Wayland; dispatch logs, law, idle CPU, screenshots in .tmp/screens (needs -Ddvui and a display)");
     const app_opt = b.option([]const u8, "app", "dvui-run, dvui-test: the app's .roc file (default examples/dvui/counter.roc)") orelse "examples/dvui/counter.roc";
     // dvui-test (improve-C T1, docs/dvui/TESTING.md): an app author's test run.
-    // `-Dapp=<app.roc> -Dscript=<file> [-- more --shp-* flags]`: the app is built and
-    // installed to zig-out/dvui/<name>, then `<name> --shp-test <file>` runs. With
+    // `-Dapp=<app.roc> -Dscript=<file> [-- more --boink-* flags]`: the app is built and
+    // installed to zig-out/dvui/<name>, then `<name> --boink-test <file>` runs. With
     // -Ddvui the window host (window scripts run in a window), else the headless host.
-    const dtest_step = b.step("dvui-test", "Build -Dapp and run its test script -Dscript with --shp-test (extra flags after --); the window host with -Ddvui, else headless");
-    const script_opt = b.option([]const u8, "script", "dvui-test: the test script for --shp-test");
+    const dtest_step = b.step("dvui-test", "Build -Dapp and run its test script -Dscript with --boink-test (extra flags after --); the window host with -Ddvui, else headless");
+    const script_opt = b.option([]const u8, "script", "dvui-test: the test script for --boink-test");
     const addTestRun = struct {
         fn f(bb: *std.Build, s: *std.Build.Step, exe: std.Build.LazyPath, name: []const u8, script: ?[]const u8) void {
             const sc = script orelse {
@@ -1026,7 +1026,7 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
             const install = bb.addInstallFileWithDir(exe, .{ .custom = "dvui" }, name);
             const run = bb.addSystemCommand(&.{"env"});
             run.addFileArg(exe);
-            run.addArg("--shp-test");
+            run.addArg("--boink-test");
             run.addFileArg(bb.path(sc));
             run.step.dependOn(&install.step);
             run.addPassthruArgs();
@@ -1151,8 +1151,8 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         // CSS M2: the todos styled with Tailwind classes (run.sh's 7th argument).
         .{ .name = "todos-tw", .src = "examples/dvui/tailwind/todos.roc" },
     };
-    // run.sh twice, the second time with the deprecated DVUI layout (SHP_LAYOUT=dvui).
-    const runs = [2]*std.Build.Step.Run{ b.addSystemCommand(&.{ "sh", "tests/dvui/window/run.sh" }), b.addSystemCommand(&.{ "env", "SHP_LAYOUT=dvui", "sh", "tests/dvui/window/run.sh" }) };
+    // run.sh twice, the second time with the deprecated DVUI layout (BOINK_LAYOUT=dvui).
+    const runs = [2]*std.Build.Step.Run{ b.addSystemCommand(&.{ "sh", "tests/dvui/window/run.sh" }), b.addSystemCommand(&.{ "env", "BOINK_LAYOUT=dvui", "sh", "tests/dvui/window/run.sh" }) };
     runs[1].step.dependOn(&runs[0].step);
     var last: ?*std.Build.Step = null;
     for (apps) |a| {
@@ -1189,9 +1189,9 @@ fn addWindowInputs(b: *std.Build, run: *std.Build.Step.Run) void {
 /// adapter (AT-SPI on Linux) from AccessKit's prebuilt static library, a lazy dependency
 /// of DVUI. +1.9 MB in a stripped window executable; -Daccesskit=false leaves it out.
 var accesskit_opt: ?bool = null;
-// The shpc install step and path, for `addApp` (set in `build`).
-var shpc_step: ?*std.Build.Step = null;
-var shpc_path: []const u8 = "zig-out/bin/shpc";
+// The boink install step and path, for `addApp` (set in `build`).
+var boink_step: ?*std.Build.Step = null;
+var boink_path: []const u8 = "zig-out/bin/boink";
 fn accessKitOn(b: *std.Build) bool {
     if (accesskit_opt == null) accesskit_opt = b.option(bool, "accesskit", "dvui-run, dvui-test-window, dvui-release: AccessKit (screen readers over AT-SPI) in the window host (default true)") orelse true;
     return accesskit_opt.?;
@@ -1206,8 +1206,8 @@ fn accessKitLib(dvui_dep: *std.Build.Dependency, on: bool) ?std.Build.LazyPath {
 }
 // ================================================================ end dvui platform
 
-fn addShpE2e(b: *std.Build, roc: []const u8, opt: []const u8, port: []const u8, apps_step: *std.Build.Step) *std.Build.Step.Run {
-    const run = b.addSystemCommand(&.{ "scripts/e2e-shp.sh", roc, opt, port });
+fn addWebE2e(b: *std.Build, roc: []const u8, opt: []const u8, port: []const u8, apps_step: *std.Build.Step) *std.Build.Step.Run {
+    const run = b.addSystemCommand(&.{ "scripts/e2e-web.sh", roc, opt, port });
     run.has_side_effects = true;
     run.step.dependOn(apps_step);
     return run;
@@ -1217,23 +1217,23 @@ fn addApp(b: *std.Build, apps_step: *std.Build.Step, host_step: *std.Build.Step,
     const run = b.addSystemCommand(&.{ "scripts/roc-build-app.sh", roc, opt, src, out, flavor });
     run.has_side_effects = true;
     run.step.dependOn(host_step);
-    if (shpc_step) |s| run.step.dependOn(s);
-    run.setEnvironmentVariable("SHPC", shpc_path);
+    if (boink_step) |s| run.step.dependOn(s);
+    run.setEnvironmentVariable("BOINK", boink_path);
     apps_step.dependOn(&run.step);
     return run;
 }
 
-/// The `targets/` subdirectory of a Shpadoinkle host flavor ("" for the check host).
-fn shpTargets(debug: bool, gates: bool) []const u8 {
+/// The `targets/` subdirectory of a Boink host flavor ("" for the check host).
+fn boinkTargets(debug: bool, gates: bool) []const u8 {
     if (gates) return if (debug) "gates/" else "gates-release/";
     return if (debug) "" else "release/";
 }
 
-/// A flavor of the Shpadoinkle platform made from main.roc (the check host without gates):
+/// A flavor of the Boink platform made from main.roc (the check host without gates):
 /// `debug` false gives the release host and the release `law` package (no static render);
 /// `gates` gives the host with the gate engine and the `roc_drop_diff` glue hook.
 fn platformFlavor(b: *std.Build, debug: bool, gates: bool) []const u8 {
-    return platformFlavorDir(b, debug, gates, shpTargets(debug, gates));
+    return platformFlavorDir(b, debug, gates, boinkTargets(debug, gates));
 }
 
 /// The keep stubs of main.roc (a blank line, its comment and both stubs), up to the line
@@ -1256,7 +1256,7 @@ const keep_stubs =
 /// `platformFlavor` with the host in `targets/<dir>` (the test-only host without sets).
 fn platformFlavorDir(b: *std.Build, debug: bool, gates: bool, targets: []const u8) []const u8 {
     b.graph.poisonCache();
-    const src = b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/shpadoinkle/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/shpadoinkle/main.roc");
+    const src = b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/web/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/web/main.roc");
     var out: []const u8 = src;
     const dir = b.fmt("inputs_dir: \"targets/{s}\"", .{targets});
     // Each replacement applies always (0), to a release flavor (1) or to a gates flavor (2).
@@ -1272,7 +1272,7 @@ fn platformFlavorDir(b: *std.Build, debug: bool, gates: bool, targets: []const u
         .{ 2, "# drop_diff_for_host (gates flavor)\n", "drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}\ndrop_diff_for_host = |_| {}\n" },
     };
     for (reps) |r| {
-        if (std.mem.indexOf(u8, out, r[1]) == null) @panic("platforms/shpadoinkle/main.roc changed: update platformFlavor in build.zig");
+        if (std.mem.indexOf(u8, out, r[1]) == null) @panic("platforms/web/main.roc changed: update platformFlavor in build.zig");
         const use = switch (r[0]) {
             0 => true,
             1 => !debug,
@@ -1280,16 +1280,16 @@ fn platformFlavorDir(b: *std.Build, debug: bool, gates: bool, targets: []const u
         };
         if (use) out = std.mem.replaceOwned(u8, b.allocator, out, r[1], r[2]) catch @panic("OOM");
     }
-    const what = if (!std.mem.eql(u8, targets, shpTargets(debug, gates))) "the release host without the read and write sets (test only: the baseline of scripts/shpc-ops-diff.sh and l3-sets.sh)" else if (gates and !debug) "the release host with the gate engine and no static render" else if (gates) "the check host with the gate engine (an app with `each_eq`/`focus_eq`)" else "the release host and no static render (-Dshp-release)";
+    const what = if (!std.mem.eql(u8, targets, boinkTargets(debug, gates))) "the release host without the read and write sets (test only: the baseline of scripts/boink-ops-diff.sh and l3-sets.sh)" else if (gates and !debug) "the release host with the gate engine and no static render" else if (gates) "the check host with the gate engine (an app with `each_eq`/`focus_eq`)" else "the release host and no static render (-Dboink-release)";
     return b.fmt("# Generated by build.zig from main.roc. Do not edit. A flavor of the platform:\n# {s}.\n{s}", .{ what, out });
 }
 
-/// The platform of `shpc dev` for a template app (docs/SHPC_DESIGN.md 12.1, D2): main.roc
+/// The platform of `boink dev` for a template app (docs/TEMPLATES_DESIGN.md 12.1, D2): main.roc
 /// with the dev host (targets/dev/), the app's op list (`ops`, as the `ops` flavor of
 /// scripts/roc-build-app.sh) in place of `Template.lower(view)`, and the `dev_specs` export.
 fn devPlatform(b: *std.Build) []const u8 {
     b.graph.poisonCache();
-    const src = b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/shpadoinkle/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/shpadoinkle/main.roc");
+    const src = b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/web/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/web/main.roc");
     var out: []const u8 = src;
     const reps = [_][2][]const u8{
         .{ "inputs_dir: \"targets/\"", "inputs_dir: \"targets/dev/\"" },
@@ -1298,10 +1298,10 @@ fn devPlatform(b: *std.Build) []const u8 {
         .{ "\"start\", ", "\"dev_specs\", \"start\", " },
     };
     for (reps) |r| {
-        if (std.mem.indexOf(u8, out, r[0]) == null) @panic("platforms/shpadoinkle/main.roc changed: update devPlatform in build.zig");
+        if (std.mem.indexOf(u8, out, r[0]) == null) @panic("platforms/web/main.roc changed: update devPlatform in build.zig");
         out = std.mem.replaceOwned(u8, b.allocator, out, r[0], r[1]) catch @panic("OOM");
     }
-    return b.fmt("# Generated by build.zig from main.roc. Do not edit. A flavor of the platform:\n# the dev host of `shpc dev` (level 2) with the app's op list.\n{s}", .{out});
+    return b.fmt("# Generated by build.zig from main.roc. Do not edit. A flavor of the platform:\n# the dev host of `boink dev` (level 2) with the app's op list.\n{s}", .{out});
 }
 
 /// Names of the `.roc` files directly in `dir`, sorted.

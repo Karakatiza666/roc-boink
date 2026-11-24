@@ -25,7 +25,7 @@ view =
 			Dvui.column(
 				[Dvui.id("root"), Dvui.pad(12), Dvui.gap(8), Dvui.width(Fill), Dvui.height(Fill)],
 				[
-					Dvui.label([Dvui.id("title"), Dvui.weight(Bold), Dvui.font_size(16)], [Dvui.text("Shpadoinkle on DVUI")]),
+					Dvui.label([Dvui.id("title"), Dvui.weight(Bold), Dvui.font_size(16)], [Dvui.text("Boink on DVUI")]),
 					Dvui.row(
 						[Dvui.id("bar"), Dvui.gap(8), Dvui.align(Center)],
 						[

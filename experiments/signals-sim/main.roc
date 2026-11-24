@@ -48,7 +48,7 @@ render : (s -> Node(s)), s, Str, Dict(Str, Node(s)) -> Out(s)
 render = |view, model, dirty, old|
 	walk(view(model), model, "", dirty, old, { text: [], handlers: [], evals: 0, cache: Dict.empty() })
 
-# ---- app: Shpadoinkle calculator shape ----
+# ---- app: Boink calculator shape ----
 Model : { left : I64, right : I64 }
 
 counter : I64 -> Node(I64)

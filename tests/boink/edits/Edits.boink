@@ -1,7 +1,7 @@
 <script lang="roc">
 import core.Ctx
 
-# Handler statements that edit a list (docs/SHPC_DESIGN.md 4.5, W5): each one reports its
+# Handler statements that edit a list (docs/TEMPLATES_DESIGN.md 4.5, W5): each one reports its
 # edit (`Ctx.edit!`), and the handler names the list with `=` in its labels.
 Row : { id : U64, label : Str }
 

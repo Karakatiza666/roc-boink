@@ -7,7 +7,7 @@
 //! otherwise, `vello_cpu` for pixels.
 //!
 //! ```text
-//! app --shp-ui FILE [--shp-check]
+//! app --boink-ui FILE [--boink-check]
 //! ```
 //!
 //! Lines are tokens as in the task scripts (`script::tokenize`: words, double-quoted
@@ -76,7 +76,7 @@
 //!                            content box differ by more than 32 from the box's most common
 //!                            colour, its background (a placeholder painted, patch 0004)
 //! close [SEL]                the window manager's close of the window SEL shows (a
-//!                            `shp-window` element names its window; default: the main
+//!                            `boink-window` element names its window; default: the main
 //!                            one): its `on_close` runs; without one the main window ends
 //!                            the app (`exit` line) and another window stays (M6)
 //! quit                       the app-level quit (Cmd+Q on macOS): the main window's
@@ -93,19 +93,19 @@
 //!                            hole and keys calls, roc) grew by MIN to MAX since `mark NAME`
 //!                            (values on stderr, `[stats]`)
 //! labels                     print the "all" report of the live templates (WRITES 3.2,
-//!                            `shp_engine_stats`): `labels: holes H, reading all A;
+//!                            `boink_engine_stats`): `labels: holes H, reading all A;
 //!                            handlers and subscriptions N, writing all W`
-//! allocs NAME                the allocation gate (docs/SHPC_DESIGN.md 12.3): Roc's
+//! allocs NAME                the allocation gate (docs/TEMPLATES_DESIGN.md 12.3): Roc's
 //!                            allocation calls and requested bytes of the last update of
 //!                            the step before must be within the limits of key
 //!                            `[TAG/]SCRIPT.NAME` in the limits file (SCRIPT: the script's
 //!                            path from the file's directory, no `.txt`; TAG:
-//!                            `SHP_ALLOC_TAG`, the flavor). The file is `SHP_ALLOC_LIMITS`,
+//!                            `BOINK_ALLOC_TAG`, the flavor). The file is `BOINK_ALLOC_LIMITS`,
 //!                            else the nearest `alloc_limits.txt` at or above the script's
 //!                            directory (tests/desktop/alloc_limits.txt). Over a limit, no
 //!                            line or no update in that step fails. `ALLOC_RECORD=1` checks
 //!                            nothing and prints `alloc-limit KEY CALLS BYTES` to stderr
-//! dev save | dev error "t"  dev mode (`SHP_DEV_STATE` set, dev.rs): write the model file
+//! dev save | dev error "t"  dev mode (`BOINK_DEV_STATE` set, dev.rs): write the model file
 //!                            (level 3, `roc_keep_save`) and the state file as SIGTERM does; write the error file as a failed build does
 //!                            ("" empties it). A SIGTERM (or the quit file, dev.rs) ends the script after the step
 //!                            running then (a `wait` stops at once), with the state written
@@ -121,11 +121,11 @@
 //!
 //! SEL is a CSS selector (Blitz's `query_selector_all`). Output: `> LINE` per step, an
 //! indented line per event the engine got (`event "data" (K ops)`), `FAIL ...` lines, and
-//! the exit line. `SHP_UI_TRACE=FILE` writes the canonical DOM and the hole calls after
+//! the exit line. `BOINK_UI_TRACE=FILE` writes the canonical DOM and the hole calls after
 //! each step to FILE (the sets test). The render law (Blitz DOM and text DOM against `View.render`) is
 //! checked after every step. Steps are limited (`MAX_STEPS`, `MAX_SECONDS`). Exit status
-//! 1 when anything failed. `SHP_BLESS=1` writes the rect and pixel goldens instead of
-//! comparing them. `SHP_UI_TIMES=1` (desktop work queue Q5, `tests/desktop/perf/q5.sh`)
+//! 1 when anything failed. `BOINK_BLESS=1` writes the rect and pixel goldens instead of
+//! comparing them. `BOINK_UI_TIMES=1` (desktop work queue Q5, `tests/desktop/perf/q5.sh`)
 //! prints a `[time]` line per step on stderr (Roc and the engine, op apply, resolve with
 //! Blitz's counters, a paint into a recording scene, the AccessKit tree) and turns the
 //! render law off.
@@ -166,7 +166,7 @@ struct Run {
     log: Vec<String>,
     /// The script's directory (golden paths are relative to it).
     dir: std::path::PathBuf,
-    /// `SHP_BLESS=1`: write goldens instead of comparing.
+    /// `BOINK_BLESS=1`: write goldens instead of comparing.
     bless: bool,
     /// The main window's element was unmounted (reported once).
     main_gone: bool,
@@ -190,9 +190,9 @@ struct AllocLimits {
 impl AllocLimits {
     fn load(script: &std::path::Path) -> Result<AllocLimits, String> {
         let script = std::fs::canonicalize(script).map_err(|e| format!("allocs: {}: {e}", script.display()))?;
-        let path = match std::env::var_os("SHP_ALLOC_LIMITS").filter(|v| !v.is_empty()) {
+        let path = match std::env::var_os("BOINK_ALLOC_LIMITS").filter(|v| !v.is_empty()) {
             Some(p) => std::path::PathBuf::from(p),
-            None => script.ancestors().skip(1).map(|d| d.join("alloc_limits.txt")).find(|p| p.is_file()).ok_or("allocs: no alloc_limits.txt at or above the script's directory (SHP_ALLOC_LIMITS names one)")?,
+            None => script.ancestors().skip(1).map(|d| d.join("alloc_limits.txt")).find(|p| p.is_file()).ok_or("allocs: no alloc_limits.txt at or above the script's directory (BOINK_ALLOC_LIMITS names one)")?,
         };
         let text = std::fs::read_to_string(&path).map_err(|e| format!("allocs: {}: {e}", path.display()))?;
         let mut lines = HashMap::new();
@@ -212,7 +212,7 @@ impl AllocLimits {
         let base = std::fs::canonicalize(&path).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
         let rel = script.strip_prefix(&base).unwrap_or(&script).with_extension("");
         let mut prefix = rel.to_string_lossy().replace('\\', "/");
-        if let Some(tag) = std::env::var("SHP_ALLOC_TAG").ok().filter(|t| !t.is_empty()) {
+        if let Some(tag) = std::env::var("BOINK_ALLOC_TAG").ok().filter(|t| !t.is_empty()) {
             prefix = format!("{tag}/{prefix}");
         }
         Ok(AllocLimits { path, prefix, lines })
@@ -507,7 +507,7 @@ impl Run {
         }
     }
 
-    /// The window that the element `sel` matches shows (a `shp-window` element: its window).
+    /// The window that the element `sel` matches shows (a `boink-window` element: its window).
     fn find_window(&mut self, sel: &str, nth: usize) -> Result<usize, String> {
         let n = self.find(sel, nth)?;
         Ok(ui::all().window_shown(cur(), n))
@@ -902,20 +902,20 @@ impl Run {
                     self.say(&format!("  repeated {k} times"));
                 }
             }
-            // Dev mode (dev.rs; `SHP_DEV_STATE` set): `dev save` writes the state file as
+            // Dev mode (dev.rs; `BOINK_DEV_STATE` set): `dev save` writes the state file as
             // SIGTERM would; `dev error "text"` writes the error file as a failed build
             // does (`""` empties it, as the next good build), then the overlay follows
             // within the watch thread's next look (`until` waits for it).
             ("dev", 2) if w[1] == "save" => {
                 if !crate::dev::on() {
-                    return self.fail("dev save: SHP_DEV_STATE is not set");
+                    return self.fail("dev save: BOINK_DEV_STATE is not set");
                 }
                 if let Err(e) = crate::dev::save(&crate::dev::docs_geos()) {
                     self.fail(&format!("dev save: {e}"));
                 }
             }
             ("dev", 3) if w[1] == "error" => {
-                let Some(p) = crate::dev::error_path() else { return self.fail("dev error: SHP_DEV_STATE is not set") };
+                let Some(p) = crate::dev::error_path() else { return self.fail("dev error: BOINK_DEV_STATE is not set") };
                 if let Some(dir) = p.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
@@ -1379,7 +1379,7 @@ pub fn run(path: &str, check: bool) -> i32 {
     engine::start(&flags);
     tasks::enable_real_with(crate::completion::Waker::headless());
     let dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let bless = std::env::var_os("SHP_BLESS").is_some_and(|v| v == "1");
+    let bless = std::env::var_os("BOINK_BLESS").is_some_and(|v| v == "1");
     let mut r = Run {
         exit_heap: Some(0),
         marks: HashMap::new(),
@@ -1405,20 +1405,20 @@ pub fn run(path: &str, check: bool) -> i32 {
     if crate::dev::apply_notice() {
         r.say("  dev: the notice changed");
     }
-    // `SHP_UI_TRACE=FILE` (the sets test, tests/desktop/sets): after the start and after
+    // `BOINK_UI_TRACE=FILE` (the sets test, tests/desktop/sets): after the start and after
     // each step, the canonical DOM and the hole and keys calls of the step.
-    let mut trace = std::env::var_os("SHP_UI_TRACE").and_then(|p| std::fs::File::create(p).ok());
+    let mut trace = std::env::var_os("BOINK_UI_TRACE").and_then(|p| std::fs::File::create(p).ok());
     let mut calls0 = engine::stats().calls;
     if let Some(f) = trace.as_mut() {
         view::flush();
         let _ = writeln!(f, "> start\ndom {}\ncalls {calls0}", ui::all().canon());
     }
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
-    // Desktop work queue Q5: `SHP_UI_TIMES=1` prints a `[time]` line per step on stderr.
-    let times = std::env::var_os("SHP_UI_TIMES").is_some_and(|v| v == "1");
+    // Desktop work queue Q5: `BOINK_UI_TIMES=1` prints a `[time]` line per step on stderr.
+    let times = std::env::var_os("BOINK_UI_TIMES").is_some_and(|v| v == "1");
     if times {
         // The render law renders the whole view after each step (a check of this
-        // harness, and of a window only under --shp-check): not part of a frame's cost.
+        // harness, and of a window only under --boink-check): not part of a frame's cost.
         view::v().law_on = false;
     }
     let mut n = 0;
@@ -1521,7 +1521,7 @@ pub fn run(path: &str, check: bool) -> i32 {
     if failures > 0 { 1 } else { 0 }
 }
 
-/// `SHP_UI_TIMES=1` (desktop work queue Q5): what a step cost, as a window frame would pay
+/// `BOINK_UI_TIMES=1` (desktop work queue Q5): what a step cost, as a window frame would pay
 /// it: the step (events, Roc and the engine, with the ops applied), then a resolve, a paint
 /// into a recording scene and the AccessKit tree of the current window.
 fn step_times(line: &str, (t0, apply0, engine0, calls0, ops0): (Instant, u64, u64, u64, usize)) {

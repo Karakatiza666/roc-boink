@@ -30,7 +30,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const props = @import("props.zig");
-const compile = @import("shp_engine").compile;
+const compile = @import("boink_engine").compile;
 /// CSS M1: the cascade's per-node state and the restyle hooks (`style.zig`).
 const style = @import("style.zig");
 const css_cascade = @import("css/cascade.zig");

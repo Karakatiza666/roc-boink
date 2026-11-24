@@ -1,7 +1,7 @@
 app [Model, init!, view] {
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
-	pf: platform "../platforms/shpadoinkle/main.roc",
+	pf: platform "../platforms/web/main.roc",
 }
 
 import html.Html exposing [attr, each, el, on_click, on_edit, on_with, text, text_of]
@@ -10,7 +10,7 @@ import core.Attr
 import core.Ctx
 import core.Lens
 
-# Edit reports (tests/e2e/edits_test.roc, docs/SHPADOINKLE_WRITES.md 3.4 and W5). Each
+# Edit reports (tests/e2e/edits_test.roc, docs/BOINK_WRITES.md 3.4 and W5). Each
 # button changes the rows by one `Html.Edit` (`on_edit`), whose report a host with read
 # sets applies: it mounts, frees, moves or refreshes only the rows named, with no keys
 # call for the list. "noop" reports nothing (its `if` does not hold) and writes only the

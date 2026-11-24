@@ -1,13 +1,13 @@
-# Shpadoinkle: shared state with composables
+# Boink: shared state with composables
 
-Status: release 0.0.1, 2026-11-19. Companion of `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` ("signals doc") and `docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md`. Example: `examples/shared/`.
+Status: release 0.0.1, 2026-11-19. Companion of `docs/BOINK_SIGNALS.md` ("signals doc") and `docs/BOINK_LAYERS_AND_TEMPLATES.md`. Example: `examples/shared/`.
 
 ## 1. Goal
 
 | Want | As in |
 |---|---|
 | State that many components read and write, declared one time, not passed down the component tree | Vue 3 composables (`useAuth()`), Svelte stores, Solid context |
-| A component still owns its state, its view and its updates | Shpadoinkle components (`focus`, `each`) |
+| A component still owns its state, its view and its updates | Boink components (`focus`, `each`) |
 | Correct and fast updates: the render law holds, and a write still refreshes only the scopes that can change | Signals doc 4.6 |
 
 ## 2. Summary
@@ -122,9 +122,9 @@ How it works:
 | Part | Implementation |
 |---|---|
 | Core IR | `View.EachBy(kind, keys, watch, item)`: an `each` with a watched text hole. Kind 0 is `each_sel` (the hole gives the selected key), kind 1 is `each_shared` (the hole gives `Str.inspect` of the shared state). One variant for both, so no new variant in each `lift` |
-| Lowering | Op 9 with `n` = kind (`platforms/shpadoinkle/Template.roc`) |
-| Template compiler | Slot `SLOT_EACH_DEPS` (`platforms/shpadoinkle/host/compile.zig`) |
-| Host | `watchChanged` calls the watched hole at each visit of the list and keeps its value. `reconcile` refreshes all items when the fingerprint of an `SLOT_EACH_DEPS` changed, also after a quiet or shape write (`platforms/shpadoinkle/host/host.zig`) |
+| Lowering | Op 9 with `n` = kind (`platforms/web/Template.roc`) |
+| Template compiler | Slot `SLOT_EACH_DEPS` (`platforms/web/host/compile.zig`) |
+| Host | `watchChanged` calls the watched hole at each visit of the list and keeps its value. `reconcile` refreshes all items when the fingerprint of an `SLOT_EACH_DEPS` changed, also after a quiet or shape write (`platforms/web/host/host.zig`) |
 | Check host | `verify` compares the fingerprint with the kept value: "broken promise: ... the shared state of an each_shared ..." |
 | Test backend | `HasDeps` in `packages/core/TestHost.roc`; expects in `tests/unit/SharedTests.roc` |
 

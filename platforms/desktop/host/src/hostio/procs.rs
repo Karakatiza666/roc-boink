@@ -315,7 +315,7 @@ pub fn spawn(cwd: &str, argv: &[String]) -> Result<u64, Answer> {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let p = Arc::new(Proc { pid: child.id(), sh: Mutex::new(PShared::default()), wake: Wake::new(), q: super::queue() });
     procs().get_or_insert_with(HashMap::new).insert(id, p.clone());
-    super::spawn_thread(&format!("shp-proc-{id}"), move || pump(p, child));
+    super::spawn_thread(&format!("boink-proc-{id}"), move || pump(p, child));
     Ok(id)
 }
 
@@ -560,7 +560,7 @@ mod tests {
         assert_eq!(&body[n..], b"err\n");
         let argv: Vec<String> = vec!["yes".into()];
         assert_eq!(run("", &argv, vec![], 1000, &c).0, status::TOO_LARGE);
-        let argv: Vec<String> = vec!["no-such-program-shp".into()];
+        let argv: Vec<String> = vec!["no-such-program-boink".into()];
         assert_eq!(run("", &argv, vec![], 0, &c).0, status::NOT_FOUND);
     }
 

@@ -80,7 +80,7 @@ These notes record where the implementation differs from `DESIGN.md` or adds to 
   `guard.abandon(.crash)`. The test host `tests/desktop/fiberpf/host.zig` is the model.
 - **Timers are a linear list.** Phase 10 needs a min-heap and the virtual clock: `Sched.clock` is already
   a function pointer.
-- **`SHP_TASK_STACK_MB`** is not read yet. `fiber.Config` takes the size.
+- **`BOINK_TASK_STACK_MB`** is not read yet. `fiber.Config` takes the size.
 
 ## Net layer (Zig side of phases 12 and 13)
 
@@ -138,7 +138,7 @@ and wire tests with ThreadSanitizer.
 - **Timeout** counts from `submit`, including time queued (status 1).
 - **CA bundle**: loaded once (`Http.ensureCa`, first HTTPS or wss) into the client's
   `ca_bundle`, so `std.http.Client` never rescans; `Options.ca_file` (`Options.fromEnv` reads
-  `SHP_CA_FILE`) is added to the system bundle. WebSockets use the same bundle and lock. The
+  `BOINK_CA_FILE`) is added to the system bundle. WebSockets use the same bundle and lock. The
   certificate expiry check uses the time of that load (std behavior).
 - **Zig 0.17 has no connect timeout** in `Io.Threaded` (`netConnectIpPosix` panics "TODO" with a
   timeout). The WebSocket connect runs `HostName.connect` as an `io.concurrent` future and

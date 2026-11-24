@@ -1,4 +1,4 @@
-── ● BARE < ── Bad.shp:5:6
+── ● BARE < ── Bad.boink:5:6
 
 5 | <p>1 < 2</p>
          ^

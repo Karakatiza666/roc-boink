@@ -1,5 +1,5 @@
 ============================================================
-an open tag with no close: shpc reports it, the grammar does not
+an open tag with no close: boink reports it, the grammar does not
 ============================================================
 
 <ul>

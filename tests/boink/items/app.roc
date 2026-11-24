@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
@@ -10,7 +10,7 @@ import core.TestHost
 import Items
 
 # Compile check of the golden Items.roc, and expects on the test host
-# (scripts/shpc-test.sh runs `roc check` and `roc test`).
+# (scripts/boink-test.sh runs `roc check` and `roc test`).
 Model : Items.Model
 
 init! : Str, Ctx(Model) => Model
@@ -30,7 +30,7 @@ expect {
 }
 
 # A write through the derived list. (Not `lawful()`: TestHost's refresh after an item write
-# through a `keep_if` list differs from a fresh render, with shpc 0.12.0 too; a finding of W6.)
+# through a `keep_if` list differs from a fresh render, with boink 0.12.0 too; a finding of W6.)
 expect {
 	h = TestHost.start(view, start).fire_on("button.dec", 0, "click", "")
 	h.model().rows.map(|r| r.n) == [0, 4]

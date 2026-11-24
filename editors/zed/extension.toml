@@ -1,21 +1,21 @@
-id = "shpadoinkle-shp"
-name = "Shpadoinkle templates (.shp)"
+id = "boink"
+name = "Boink templates (.boink)"
 version = "0.1.0"
 schema_version = 1
-description = "shpc .shp templates: HTML with Roc holes, blocks and directives; highlighting with Roc injected, and `shpc lsp`"
+description = "boink .boink templates: HTML with Roc holes, blocks and directives; highlighting with Roc injected, and `boink lsp`"
 repository = "https://github.com/Karakatiza666/roc-shpadoinkle"
 authors = ["roc-shpadoinkle"]
 
-[grammars.shp]
-# The grammar is editors/tree-sitter-shp of this repository, at `rev`, a pushed commit
+[grammars.boink]
+# The grammar is editors/tree-sitter-boink of this repository, at `rev`, a pushed commit
 # that holds it (Zed builds src/parser.c from there). For a local `zed: install dev
 # extension`, `repository` may be a `file://` URL of this checkout.
 repository = "https://github.com/Karakatiza666/roc-shpadoinkle"
-path = "editors/tree-sitter-shp"
+path = "editors/tree-sitter-boink"
 rev = "0000000000000000000000000000000000000000"
 
-# Diagnostics as you type, the save check (roc, mapped to the .shp lines), completion
-# and go to definition: `shpc lsp`.
-[language_servers.shpc]
-name = "shpc lsp"
-languages = ["Shp"]
+# Diagnostics as you type, the save check (roc, mapped to the .boink lines), completion
+# and go to definition: `boink lsp`.
+[language_servers.boink]
+name = "boink lsp"
+languages = ["Boink"]

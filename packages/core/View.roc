@@ -41,7 +41,7 @@ View(s) := [
 
 	## A keyed scope: scopes with a different key are disjoint (no form of `Html`
 	## or `Lift` makes one since W6). A key that starts with byte 1 is a label scope
-	## (`Lift.scope`, docs/SHPADOINKLE_WRITES.md 3.1).
+	## (`Lift.scope`, docs/BOINK_WRITES.md 3.1).
 	Keyed(Str, View(s)),
 
 	## A gated scope (`Lift.each_eq`, `Lift.focus_eq`): its child, an `Each` or
@@ -193,7 +193,7 @@ View(s) := [
 
 	## The env entry of the item with key `k` at position `i`: `i`, or the index into the
 	## source list of an indexed key "\u(01)<index> <key>" (an `{#each}` over a derived
-	## index list, docs/SHPC_DESIGN.md 5.12; the hosts read it the same way).
+	## index list, docs/TEMPLATES_DESIGN.md 5.12; the hosts read it the same way).
 	item_at : Str, U64 -> U64
 	item_at = |k, i|
 		if k.starts_with("\u(01)") {
@@ -269,7 +269,7 @@ is_blank = |node|
 # ---- static backend ----
 
 # Each hole kind is called at one place, so its dispatch code is not
-# repeated (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 8.4): the holes of a node are
+# repeated (docs/BOINK_SIGNALS.md, 8.4): the holes of a node are
 # listed first, then called in one `map`.
 render_at : View(s), s, List(U64) -> Str
 render_at = |node, model, env| {

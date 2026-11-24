@@ -21,7 +21,7 @@
 //! engine's convention check. Output: `ok N: LINE` per line (`(K ops)` when it fired an
 //! event), the task trace lines (`  @MS ...`), a `FAIL line N` and the end line. The
 //! ops count is this host's (DVUI's step lines count hole calls and tree ops instead).
-//! `SHP_SCRIPT_CALLS=1` prints the engine's hole and keys calls to stderr: those of each
+//! `BOINK_SCRIPT_CALLS=1` prints the engine's hole and keys calls to stderr: those of each
 //! step that made any (`[host] line N calls K`) and of the whole run at the end (`[host]
 //! calls N`; docs/gpu/blitz-design.md 12, "Q11", the ticker).
 
@@ -408,7 +408,7 @@ pub fn run(path: &str, check: bool) -> i32 {
     view::flush();
     let nodes = dom().order().len() - 1;
     r.out.push_str(&format!("mount: {} blocks, {nodes} nodes\n", engine::live_blocks()));
-    let calls = std::env::var_os("SHP_SCRIPT_CALLS").is_some_and(|v| v == "1");
+    let calls = std::env::var_os("BOINK_SCRIPT_CALLS").is_some_and(|v| v == "1");
     let mut n = 0;
     for line in src.split('\n') {
         n += 1;

@@ -4,15 +4,15 @@
 //! crashes, the watchdog, busy tasks, fatal errors) also goes to
 //! `$XDG_STATE_HOME/<app>/log` (default `~/.local/state/<app>/log`), each line with
 //! the wall time. Over 1 MiB at the start, the log is renamed to `log.1` (one old file
-//! is kept). `<app>` is `SHP_APP_NAME` or the executable's name.
+//! is kept). `<app>` is `BOINK_APP_NAME` or the executable's name.
 //!
 //! On a fatal error (`guard.fatal`: a crash on the main stack, a stack overflow in host
 //! code, an impossible state) the host also writes `crash-<epoch ms>.txt` next to the
 //! log: the message, the last 50 host events (the task trace lines, kept in a ring in
-//! real mode even without `--shp-trace`) and the live tasks with their paths.
+//! real mode even without `--boink-trace`) and the live tasks with their paths.
 //!
-//! Real mode only (the window and `--shp-run`): test modes (`--shp-test`, `--script`,
-//! `--input`) set `SHP_LOG=0`, and `SHP_LOG=0` turns it off for an app too. Everything
+//! Real mode only (the window and `--boink-run`): test modes (`--boink-test`, `--script`,
+//! `--input`) set `BOINK_LOG=0`, and `BOINK_LOG=0` turns it off for an app too. Everything
 //! here uses fixed buffers and raw syscalls, so `crash` is safe from a fatal path.
 const std = @import("std");
 const linux = std.os.linux;
@@ -39,11 +39,11 @@ fn envValue(name: [*:0]const u8) ?[]const u8 {
     return if (s.len == 0) null else s;
 }
 
-/// `SHP_APP_NAME`, else the executable's name (`buf` holds it).
+/// `BOINK_APP_NAME`, else the executable's name (`buf` holds it).
 pub fn appName(buf: []u8) []const u8 {
-    if (envValue("SHP_APP_NAME")) |n| return n;
+    if (envValue("BOINK_APP_NAME")) |n| return n;
     const n = linux.readlink("/proc/self/exe", buf.ptr, buf.len);
-    if (linux.errno(n) != .SUCCESS) return "shpadoinkle-app";
+    if (linux.errno(n) != .SUCCESS) return "boink-app";
     const full = buf[0..n];
     return full[(std.mem.lastIndexOfScalar(u8, full, '/') orelse 0) + 1 ..];
 }
@@ -58,7 +58,7 @@ fn stateDir(buf: []u8) ?[:0]const u8 {
 }
 
 pub fn enabled() bool {
-    const v = envValue("SHP_LOG") orelse return true;
+    const v = envValue("BOINK_LOG") orelse return true;
     return !std.mem.eql(u8, v, "0");
 }
 
@@ -153,7 +153,7 @@ pub fn crash(msg: []const u8) void {
     defer _ = linux.close(f);
     var sbuf: [64]u8 = undefined;
     var nbuf: [256]u8 = undefined;
-    writeAll(f, "shpadoinkle-dvui crash report\napp: ");
+    writeAll(f, "boink-dvui crash report\napp: ");
     writeAll(f, appName(&nbuf));
     writeAll(f, "\ntime: ");
     writeAll(f, stamp(&sbuf));

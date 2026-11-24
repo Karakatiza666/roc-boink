@@ -17,14 +17,14 @@ pub struct View {
     starts: Vec<(u32, u32)>,
     /// Ops applied (cumulative), for the driver's step lines.
     pub applied: usize,
-    /// Print every op applied (`--shp-ops`, the M0 driver).
+    /// Print every op applied (`--boink-ops`, the M0 driver).
     pub print_ops: bool,
     /// The ops of the last flushes, as text, when `print_ops` is set.
     pub op_lines: Vec<String>,
-    /// The Blitz documents, one per window (the window loop and the `--shp-ui` driver; M2,
+    /// The Blitz documents, one per window (the window loop and the `--boink-ui` driver; M2,
     /// several windows from M6).
     pub blitz: Option<Blitz>,
-    /// Check the render law (`law`); the window loop turns it on with `--shp-check` only.
+    /// Check the render law (`law`); the window loop turns it on with `--boink-check` only.
     pub law_on: bool,
     /// The `every` subscriptions: (block, index) -> (period, next time).
     pub every: HashMap<(u32, u32), (Duration, Instant)>,
@@ -56,7 +56,7 @@ pub fn v() -> &'static mut View {
 }
 
 /// The time spent applying ops to the Blitz documents (ns), for the harness's
-/// `SHP_UI_TIMES` lines (desktop work queue Q5).
+/// `BOINK_UI_TIMES` lines (desktop work queue Q5).
 pub static APPLY_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Apply the ops of the engine calls since the last flush to the DOM (and the Blitz

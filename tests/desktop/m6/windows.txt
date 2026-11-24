@@ -10,7 +10,7 @@ expect title "Windows (prefs open)"
 expect title #prefs "Preferences"
 expect winsize #prefs 300 200
 expect count #prefs_name 1
-# The render law sees the window's document in place of the shp-window's content.
+# The render law sees the window's document in place of the boink-window's content.
 expect law
 type #prefs_name "Ada"
 expect text #echo "Ada"

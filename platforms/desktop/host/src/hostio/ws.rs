@@ -33,12 +33,12 @@ use tungstenite::protocol::{CloseFrame, WebSocketConfig, frame::coding::CloseCod
 use tungstenite::{Error as WsError, Message, WebSocket, client::IntoClientRequest};
 
 /// Ping after this much silence; no Pong this long after it: the connection is dead.
-/// `SHP_WS_KEEPALIVE_MS` sets both (the wire tests use 300 ms).
+/// `BOINK_WS_KEEPALIVE_MS` sets both (the wire tests use 300 ms).
 pub const KEEPALIVE_DEFAULT: Duration = Duration::from_secs(30);
 
 fn keepalive() -> Duration {
     static K: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
-    *K.get_or_init(|| std::env::var("SHP_WS_KEEPALIVE_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|&ms| ms > 0).map(Duration::from_millis).unwrap_or(KEEPALIVE_DEFAULT))
+    *K.get_or_init(|| std::env::var("BOINK_WS_KEEPALIVE_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|&ms| ms > 0).map(Duration::from_millis).unwrap_or(KEEPALIVE_DEFAULT))
 }
 /// The closing handshake gives up after this.
 pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -159,7 +159,7 @@ pub fn connect(w: Waiter, url: &str, protocols: &str, headers: Vec<(String, Stri
     let cc = c.clone();
     let url = url.to_string();
     let protocols = protocols.to_string();
-    super::spawn_thread(&format!("shp-ws-{id}"), move || thread_main(conn, w, url, protocols, headers, cc));
+    super::spawn_thread(&format!("boink-ws-{id}"), move || thread_main(conn, w, url, protocols, headers, cc));
     (id, c)
 }
 

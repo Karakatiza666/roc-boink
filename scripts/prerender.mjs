@@ -1,4 +1,4 @@
-// Static render of a Shpadoinkle app at build time, for hydration (docs 11.7).
+// Static render of a Boink app at build time, for hydration (docs 11.7).
 // Usage: node scripts/prerender.mjs <app.wasm> <out.html> [flags]
 // It runs `start` (init! and the mount, with no DOM) and then `render_static`
 // (Html.render of the model). A release build has no static render, so the

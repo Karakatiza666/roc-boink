@@ -1,7 +1,7 @@
 //! The Roc runtime (docs/gpu/blitz-design.md 2.2, 2.6): the symbols compiled Roc code
 //! calls (`roc_alloc`, `roc_realloc`, `roc_dealloc`, `roc_dbg`, `roc_expect_failed`,
 //! `roc_crashed`), the `RocHost` context the glue helpers take (the Zig engine gets its
-//! address in `shp_engine_init`), and `shp_host_fatal`, the one way to die.
+//! address in `boink_engine_init`), and `boink_host_fatal`, the one way to die.
 //!
 //! - **Allocator.** glibc's `malloc` family, as the engine's `c_allocator`. `LIVE`
 //!   counts the Roc allocations not freed (0 at exit, M0's exit criterion). `ALLOC_CALLS`
@@ -10,16 +10,16 @@
 //!   count only reallocations that move; whether glibc's `realloc` moves depends on the
 //!   heap's layout, which differs with the environment and the arguments, so here every
 //!   request counts and the numbers are the same in every run.) The engine reads them
-//!   around an update (the allocation gate, docs/SHPC_DESIGN.md 12.3; `shp_host_roc_allocs`).
+//!   around an update (the allocation gate, docs/TEMPLATES_DESIGN.md 12.3; `boink_host_roc_allocs`).
 //! - **Threads.** Roc runs on the main thread only (tasks on fibers of it, M1); the
 //!   counters are atomics only so the statics are `Sync`.
 //! - **`roc_crashed`.** Fatal on the main stack (a hole, a handler, a commit). On a
 //!   fiber it abandons the task (R14): the message is kept for the task's end line.
-//! - **The guard** (`shp_sched::guard`): the allocator entries are host code on a fiber
+//! - **The guard** (`boink_sched::guard`): the allocator entries are host code on a fiber
 //!   (`enter_host`, which runs the canary first).
 
 use crate::roc_platform_abi::{RocErasedCallable, RocErasedCallablePayload, RocHost, RocStr, ROC_ERASED_CALLABLE_CAPTURE_OFFSET, decref_erased_callable, incref_erased_callable};
-use shp_sched::guard;
+use boink_sched::guard;
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -84,7 +84,7 @@ pub extern "C" fn roc_realloc(ptr: *mut c_void, new_length: usize, _alignment: u
 /// The engine's read of the allocation counters (`engine.zig` `updateStart`, `updateEnd`):
 /// Roc's allocation calls and requested bytes since the start.
 #[unsafe(no_mangle)]
-pub extern "C" fn shp_host_roc_allocs(out: *mut [u64; 2]) {
+pub extern "C" fn boink_host_roc_allocs(out: *mut [u64; 2]) {
     unsafe { *out = [ALLOC_CALLS.load(Ordering::Relaxed), ALLOC_BYTES.load(Ordering::Relaxed)] };
 }
 
@@ -134,7 +134,7 @@ pub fn fatal(msg: &str) -> ! {
 
 /// The engine's way to die: OOM, an engine failure (`H.fail`), a Zig panic.
 #[unsafe(no_mangle)]
-pub extern "C" fn shp_host_fatal(ptr: *const u8, len: usize) -> ! {
+pub extern "C" fn boink_host_fatal(ptr: *const u8, len: usize) -> ! {
     guard::fatal(&format!("in engine: {}", text(ptr, len)))
 }
 
@@ -172,7 +172,7 @@ static HOST: HostCell = HostCell(UnsafeCell::new(RocHost {
     roc_crashed: h_crashed,
 }));
 
-/// The `RocHost`, for the engine (`shp_engine_init`).
+/// The `RocHost`, for the engine (`boink_engine_init`).
 pub fn host_ptr() -> *mut RocHost {
     HOST.0.get()
 }
@@ -219,7 +219,7 @@ pub mod glue {
     unsafe fn decref(f: *mut u8) {
         unsafe { decref_erased_callable(f, host()) }
     }
-    pub const GLUE: shp_sched::sched::Glue = shp_sched::sched::Glue { call_unit, incref, decref };
+    pub const GLUE: boink_sched::sched::Glue = boink_sched::sched::Glue { call_unit, incref, decref };
 }
 
 /// Drop one reference of an erased callable.

@@ -7,7 +7,7 @@ on any other bus).
     python3 -I -B check.py BIN
 
 BIN is the todos binary. Cases, each one run of the app in a window that closes itself
-(--shp-exit-after; nothing is injected):
+(--boink-exit-after; nothing is injected):
 
 - portal value 1 (dark), 2 (light), 0 (no preference: light, Media Queries 5);
 - a version 1 portal (no ReadOne; Read wraps the value in one more variant): dark;
@@ -26,7 +26,7 @@ In the first three cases the portal must see one read of color-scheme, the host'
 ReadOne: the window has the theme, so sctk-adwaita (Wayland decorations) does not ask
 again per window (without Q6a it sends a Read for each window).
 
-Each run's screenshots (--shp-screenshot, --shp-screenshot-end) are read back: the
+Each run's screenshots (--boink-screenshot, --boink-screenshot-end) are read back: the
 todos column's background (bg-surface) is #ffffff light, #18181c dark. The host's log
 line `colour scheme: ... (portal ...)` is checked too.
 
@@ -49,7 +49,7 @@ except Exception as e:  # noqa: BLE001
     print(f"[theme] skip: no python3-gi Gio ({e})")
     sys.exit(77)
 
-if os.environ.get("SHP_PRIVATE_BUS") != "1":
+if os.environ.get("BOINK_PRIVATE_BUS") != "1":
     print("[theme] FAIL: not in the private session (run tests/desktop/theme/run.sh)")
     sys.exit(1)
 
@@ -177,8 +177,8 @@ def run(name, portal=None, change_after_first_frame=False, ms=1500, change=None)
             os.remove(p)
     log_path = os.path.join(WORK, f"{name}.log")
     log = open(log_path, "w")
-    args = [BIN, "--shp-check", "--shp-exit-after", str(ms), "--shp-screenshot", first, "--shp-screenshot-end", end]
-    p = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, SHP_LOG_TIMING="1"))
+    args = [BIN, "--boink-check", "--boink-exit-after", str(ms), "--boink-screenshot", first, "--boink-screenshot-end", end]
+    p = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, BOINK_LOG_TIMING="1"))
     ctx, changed, deadline = GLib.MainContext.default(), False, time.monotonic() + 60
     while p.poll() is None:
         while ctx.iteration(False):

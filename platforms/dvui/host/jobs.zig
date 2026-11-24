@@ -277,7 +277,7 @@ pub const Pool = struct {
     fn doWrite(p: *Pool, j: *Job) void {
         const dir_end = std.mem.lastIndexOfScalar(u8, j.path, '/');
         var tmp_buf: [4096 + 64]u8 = undefined;
-        const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.shp-tmp-{d}-{d}", .{ j.path, linux.getpid(), j.id }, 0) catch return p.finish(j, status.failed, 0, "NameTooLong", &.{});
+        const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.boink-tmp-{d}-{d}", .{ j.path, linux.getpid(), j.id }, 0) catch return p.finish(j, status.failed, 0, "NameTooLong", &.{});
         const rc = linux.openat(linux.AT.FDCWD, tmp.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
         if (linux.errno(rc) != .SUCCESS) return p.errnoFinish(j, linux.errno(rc));
         const fd: i32 = @intCast(rc);
@@ -337,7 +337,7 @@ pub const Pool = struct {
                 const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&buf[at + @offsetOf(linux.dirent64, "name")])), 0);
                 at += d.reclen;
                 if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-                if (std.mem.indexOf(u8, name, ".shp-tmp-") != null) continue;
+                if (std.mem.indexOf(u8, name, ".boink-tmp-") != null) continue;
                 names.append(p.gpa, p.gpa.dupeSentinel(u8, name, 0) catch return p.finish(j, status.failed, 0, "OutOfMemory", &.{})) catch return p.finish(j, status.failed, 0, "OutOfMemory", &.{});
             }
         }

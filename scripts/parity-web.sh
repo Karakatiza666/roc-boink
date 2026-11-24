@@ -16,5 +16,5 @@ pw="$root/tools/playwright/node_modules"
 [ -x "$pw/.bin/playwright" ] || { echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
 out=build/parity-$opt/anim.wasm
 scripts/roc-build-app.sh "$roc" "$opt" tests/parity/anim/anim_web.roc "$out" || exit 1
-SHP_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   PARITY_LIMIT_MS=240000 timeout 300 node tests/e2e/parity.mjs "$out"

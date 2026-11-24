@@ -1,7 +1,7 @@
 //! The Rust side of the engine boundary (docs/gpu/blitz-design.md 2.3, 2.4): the C
-//! surface of `libshp_engine.a` (`platforms/desktop/engine/engine.zig`), safe
-//! wrappers, the op reader, and the host's exports `shp_host_on_free` and
-//! `shp_host_log` (`shp_host_fatal` is in `roc`).
+//! surface of `libboink_engine.a` (`platforms/desktop/engine/engine.zig`), safe
+//! wrappers, the op reader, and the host's exports `boink_host_on_free` and
+//! `boink_host_log` (`boink_host_fatal` is in `roc`).
 //!
 //! Rules: mutating entries run on the main stack and never reentrantly (the Zig side
 //! checks); the op buffer is read only between an engine call and `clear_ops`, and
@@ -16,34 +16,34 @@ use std::fmt;
 
 #[allow(dead_code)]
 unsafe extern "C" {
-    fn shp_engine_init(roc_host: *mut RocHost, flags: u32);
-    fn shp_engine_start(flags_ptr: *const u8, flags_len: usize);
-    fn shp_engine_dispatch(block: u32, handler: u32, data_ptr: *const u8, data_len: usize) -> u32;
-    fn shp_engine_fire(block: u32, sub: u32, data_ptr: *const u8, data_len: usize) -> u32;
-    fn shp_engine_write_compute(block: u32, f: RocErasedCallable, out: *mut RocBox) -> bool;
-    fn shp_engine_write_commit(block: u32, out: RocBox, writes: u64) -> bool;
-    fn shp_engine_defer_apply(block: u32, f: RocErasedCallable, writes: u64) -> bool;
-    fn shp_engine_act_writes() -> u64;
-    fn shp_engine_model(block: u32) -> RocBox;
-    fn shp_engine_env(block: u32) -> RocListWith<u64, false>;
-    fn shp_engine_live(handle: u32) -> bool;
-    fn shp_engine_epoch() -> u32;
-    fn shp_engine_live_blocks() -> u32;
-    fn shp_engine_stats(out: *mut [u64; 14]);
-    fn shp_engine_act(block: *mut u32, sub: *mut u32, index: *mut u32, ev_len: *mut usize) -> *const u8;
-    fn shp_engine_anchor(block: u32) -> u32;
-    fn shp_engine_first_node(block: u32) -> u32;
-    fn shp_engine_running() -> bool;
-    fn shp_engine_add_edit(op_ptr: *const u8, op_len: usize, nums_ptr: *const u8, nums_len: usize);
-    fn shp_engine_keep_before(on: bool);
-    fn shp_engine_before_model() -> RocBox;
-    fn shp_engine_ops(len: *mut usize) -> *const RawOp;
-    fn shp_engine_arena(len: *mut usize) -> *const u8;
-    fn shp_engine_ops_clear();
-    fn shp_engine_render() -> RocStr;
-    fn shp_engine_check_report(len: *mut usize) -> *const u8;
-    fn shp_engine_deinit();
-    fn shp_engine_unmount();
+    fn boink_engine_init(roc_host: *mut RocHost, flags: u32);
+    fn boink_engine_start(flags_ptr: *const u8, flags_len: usize);
+    fn boink_engine_dispatch(block: u32, handler: u32, data_ptr: *const u8, data_len: usize) -> u32;
+    fn boink_engine_fire(block: u32, sub: u32, data_ptr: *const u8, data_len: usize) -> u32;
+    fn boink_engine_write_compute(block: u32, f: RocErasedCallable, out: *mut RocBox) -> bool;
+    fn boink_engine_write_commit(block: u32, out: RocBox, writes: u64) -> bool;
+    fn boink_engine_defer_apply(block: u32, f: RocErasedCallable, writes: u64) -> bool;
+    fn boink_engine_act_writes() -> u64;
+    fn boink_engine_model(block: u32) -> RocBox;
+    fn boink_engine_env(block: u32) -> RocListWith<u64, false>;
+    fn boink_engine_live(handle: u32) -> bool;
+    fn boink_engine_epoch() -> u32;
+    fn boink_engine_live_blocks() -> u32;
+    fn boink_engine_stats(out: *mut [u64; 14]);
+    fn boink_engine_act(block: *mut u32, sub: *mut u32, index: *mut u32, ev_len: *mut usize) -> *const u8;
+    fn boink_engine_anchor(block: u32) -> u32;
+    fn boink_engine_first_node(block: u32) -> u32;
+    fn boink_engine_running() -> bool;
+    fn boink_engine_add_edit(op_ptr: *const u8, op_len: usize, nums_ptr: *const u8, nums_len: usize);
+    fn boink_engine_keep_before(on: bool);
+    fn boink_engine_before_model() -> RocBox;
+    fn boink_engine_ops(len: *mut usize) -> *const RawOp;
+    fn boink_engine_arena(len: *mut usize) -> *const u8;
+    fn boink_engine_ops_clear();
+    fn boink_engine_render() -> RocStr;
+    fn boink_engine_check_report(len: *mut usize) -> *const u8;
+    fn boink_engine_deinit();
+    fn boink_engine_unmount();
 }
 
 /// One op record, as `ops.zig` `Op` (36 bytes, align 4).
@@ -98,7 +98,7 @@ fn before_text(b: u32) -> String {
 }
 
 impl fmt::Display for Op {
-    /// The text form of the op dumps (`--shp-ops`).
+    /// The text form of the op dumps (`--boink-ops`).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Op::Template { id, html, refs } => {
@@ -152,7 +152,7 @@ fn decode(o: &RawOp, arena: &[u8]) -> Op {
     }
 }
 
-/// Flags of `shp_engine_init`.
+/// Flags of `boink_engine_init`.
 pub const FLAG_CHECK: u32 = 1;
 
 // The engine, once per process. Mutating entries are for the main stack, never
@@ -160,29 +160,29 @@ pub const FLAG_CHECK: u32 = 1;
 // `defer_apply`, `render`, `deinit`. The rest are read entries.
 
 pub fn init(check: bool) {
-    unsafe { shp_engine_init(roc::host_ptr(), if check { FLAG_CHECK } else { 0 }) };
+    unsafe { boink_engine_init(roc::host_ptr(), if check { FLAG_CHECK } else { 0 }) };
 }
 
 /// `roc_init` with `flags`, the view, the root block. Ops go to the buffer.
 pub fn start(flags: &str) {
-    unsafe { shp_engine_start(flags.as_ptr(), flags.len()) }
+    unsafe { boink_engine_start(flags.as_ptr(), flags.len()) }
 }
 
 /// Run a handler; false when its block is gone.
 pub fn dispatch(block: u32, handler: u32, data: &str) -> bool {
-    unsafe { shp_engine_dispatch(block, handler, data.as_ptr(), data.len()) != 0 }
+    unsafe { boink_engine_dispatch(block, handler, data.as_ptr(), data.len()) != 0 }
 }
 
 /// Fire a subscription (a task node's starter, a timer, a key); false when its block is gone.
 pub fn fire(block: u32, sub: u32, data: &str) -> bool {
-    unsafe { shp_engine_fire(block, sub, data.as_ptr(), data.len()) != 0 }
+    unsafe { boink_engine_fire(block, sub, data.as_ptr(), data.len()) != 0 }
 }
 
 /// On a task's fiber: run the task's write box (borrowed) on the model and the env of
 /// `block`; the new model, or None when the block is gone (nothing called).
 pub fn write_compute(block: u32, f: RocErasedCallable) -> Option<RocBox> {
     let mut out: RocBox = std::ptr::null_mut();
-    if unsafe { shp_engine_write_compute(block, f, &mut out) } { Some(out) } else { None }
+    if unsafe { boink_engine_write_compute(block, f, &mut out) } { Some(out) } else { None }
 }
 
 /// A write set that is "all": the refresh after the write calls every hole (always safe).
@@ -192,21 +192,21 @@ pub const ALL_WRITES: u64 = u64::MAX;
 /// `writes`: the write set the task keeps (`act_writes` when it started; `ALL_WRITES`
 /// when unknown), so the refresh skips the holes whose labels it misses (WRITES W2).
 pub fn write_commit(block: u32, out: RocBox, writes: u64) -> bool {
-    unsafe { shp_engine_write_commit(block, out, writes) }
+    unsafe { boink_engine_write_commit(block, out, writes) }
 }
 
 /// On the main stack, outside the engine: apply write box `f` (borrowed) through
 /// `block` now (R8 defers, main-stack writes); false when the block is gone. `writes`
 /// as for `write_commit`.
 pub fn defer_apply(block: u32, f: RocErasedCallable, writes: u64) -> bool {
-    unsafe { shp_engine_defer_apply(block, f, writes) }
+    unsafe { boink_engine_defer_apply(block, f, writes) }
 }
 
 /// The write set a reply or task started now keeps (WRITES W2, 3.5): while a handler's
 /// acts run, the labels of the label scope around it; `ALL_WRITES` otherwise (a
 /// subscription, no act, an engine without sets).
 pub fn act_writes() -> u64 {
-    unsafe { shp_engine_act_writes() }
+    unsafe { boink_engine_act_writes() }
 }
 
 /// The handler or subscription whose acts run now.
@@ -219,7 +219,7 @@ pub struct Act {
 
 pub fn act() -> Option<Act> {
     let (mut block, mut sub, mut index, mut len) = (0u32, 0u32, 0u32, 0usize);
-    let p = unsafe { shp_engine_act(&mut block, &mut sub, &mut index, &mut len) };
+    let p = unsafe { boink_engine_act(&mut block, &mut sub, &mut index, &mut len) };
     if p.is_null() {
         return None;
     }
@@ -229,19 +229,19 @@ pub fn act() -> Option<Act> {
 
 /// The anchor of a live block (its nearest `each` item block or the root), None when gone.
 pub fn anchor(block: u32) -> Option<u32> {
-    let a = unsafe { shp_engine_anchor(block) };
+    let a = unsafe { boink_engine_anchor(block) };
     if a == NONE { None } else { Some(a) }
 }
 
 /// The first node handle of a live block.
 pub fn first_node(block: u32) -> Option<u32> {
-    let n = unsafe { shp_engine_first_node(block) };
+    let n = unsafe { boink_engine_first_node(block) };
     if n == NONE { None } else { Some(n) }
 }
 
 /// The engine runs now (a hosted function called from a hole, a handler or a commit).
 pub fn running() -> bool {
-    unsafe { shp_engine_running() }
+    unsafe { boink_engine_running() }
 }
 
 /// An edit report of the running handler (`Host.edit!`, WRITES W5): the engine keeps it
@@ -250,23 +250,23 @@ pub fn running() -> bool {
 /// as the engine would ignore it.
 pub fn add_edit(op: &[u8], nums: &[u8]) {
     if running() {
-        unsafe { shp_engine_add_edit(op.as_ptr(), op.len(), nums.as_ptr(), nums.len()) }
+        unsafe { boink_engine_add_edit(op.as_ptr(), op.len(), nums.as_ptr(), nums.len()) }
     }
 }
 
 /// R9: keep the model before each write.
 pub fn keep_before(on: bool) {
-    unsafe { shp_engine_keep_before(on) }
+    unsafe { boink_engine_keep_before(on) }
 }
 
 /// The model before the running write (or now), one more reference.
 pub fn before_model() -> RocBox {
-    unsafe { shp_engine_before_model() }
+    unsafe { boink_engine_before_model() }
 }
 
 /// The env of a block as a Vec (empty when the block is gone or has no items around it).
 pub fn env_vec(block: u32) -> Vec<u64> {
-    let l = unsafe { shp_engine_env(block) };
+    let l = unsafe { boink_engine_env(block) };
     let v = l.as_slice().to_vec();
     unsafe { l.decref(roc::host()) };
     v
@@ -277,24 +277,24 @@ pub fn take_ops() -> Vec<Op> {
     let mut n = 0usize;
     let mut alen = 0usize;
     let out = unsafe {
-        let p = shp_engine_ops(&mut n);
-        let a = shp_engine_arena(&mut alen);
+        let p = boink_engine_ops(&mut n);
+        let a = boink_engine_arena(&mut alen);
         let ops: &[RawOp] = if n == 0 { &[] } else { std::slice::from_raw_parts(p, n) };
         let arena: &[u8] = if alen == 0 { &[] } else { std::slice::from_raw_parts(a, alen) };
         ops.iter().map(|o| decode(o, arena)).collect()
     };
-    unsafe { shp_engine_ops_clear() };
+    unsafe { boink_engine_ops_clear() };
     out
 }
 
 /// The static render of the model (`View.render`), for the render law.
 pub fn render() -> String {
-    roc::take_str(unsafe { shp_engine_render() })
+    roc::take_str(unsafe { boink_engine_render() })
 }
 
 /// The model as text (`Str.inspect`, the provided `roc_inspect`).
 pub fn inspect() -> String {
-    let m = unsafe { shp_engine_model(0) };
+    let m = unsafe { boink_engine_model(0) };
     roc::take_str(unsafe { roc_inspect(m) })
 }
 
@@ -303,7 +303,7 @@ pub fn inspect() -> String {
 /// Roc value it makes is freed here. From the main stack, outside the engine; the call
 /// itself runs on a fiber (`keep_call`), so a crash in it is `Err("crashed (...)")`.
 pub fn keep_save() -> Result<String, String> {
-    let m = unsafe { shp_engine_model(0) };
+    let m = unsafe { boink_engine_model(0) };
     let mut started = false;
     let mut out = None;
     if let Err(e) = keep_call(&mut || {
@@ -365,21 +365,21 @@ pub fn keep_abandoned() -> usize {
 }
 
 /// D4c-1 (docs/DEV-MODEL-KEEP.md 8): one of the app's keep functions on a fiber of its
-/// own (`shp_sched::sched::run_alone`, the task stack size), not on the main stack: a
+/// own (`boink_sched::sched::run_alone`, the task stack size), not on the main stack: a
 /// Roc crash in it (an `F64` NaN in its JSON, a `crash`), the canary or a stack overflow
 /// abandons the call and gives `Err("crashed (<message>)")`, so the app goes on (a fresh
 /// start, or a state file without the model). Its frames never run again: the Roc values
 /// they held leak (the arguments' references, what the call allocated), as with an
 /// abandoned task.
 fn keep_call(f: &mut dyn FnMut()) -> Result<(), String> {
-    match shp_sched::sched::run_alone(crate::tasks::stack_config(), f) {
+    match boink_sched::sched::run_alone(crate::tasks::stack_config(), f) {
         Ok(()) => Ok(()),
         Err(why) => {
             KEEP_ABANDONED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let msg = match why {
-                shp_sched::guard::Reason::Crash => roc::crash_msg(),
-                shp_sched::guard::Reason::GuardHit | shp_sched::guard::Reason::Canary => "stack overflow".to_string(),
-                shp_sched::guard::Reason::NoStack => "no stack could be mapped".to_string(),
+                boink_sched::guard::Reason::Crash => roc::crash_msg(),
+                boink_sched::guard::Reason::GuardHit | boink_sched::guard::Reason::Canary => "stack overflow".to_string(),
+                boink_sched::guard::Reason::NoStack => "no stack could be mapped".to_string(),
                 other => format!("{other:?}"),
             };
             eprintln!("[host] dev: a keep call crashed: {msg} (live allocations {})", roc::live());
@@ -393,17 +393,17 @@ pub fn drop_model(m: RocBox) {
     unsafe { roc_drop_model(m) }
 }
 
-/// The engine's `shp_engine_start`, between `roc_init` and the mount: the model to
+/// The engine's `boink_engine_start`, between `roc_init` and the mount: the model to
 /// mount with (dev mode's kept model, `dev::kept_model`), `fresh` (owned) otherwise.
 #[unsafe(no_mangle)]
-pub extern "C" fn shp_host_kept_model(fresh: RocBox) -> RocBox {
+pub extern "C" fn boink_host_kept_model(fresh: RocBox) -> RocBox {
     crate::dev::kept_model(fresh)
 }
 
 /// The convention check's report lines since the last call.
 pub fn check_report() -> Vec<String> {
     let mut n = 0usize;
-    let p = unsafe { shp_engine_check_report(&mut n) };
+    let p = unsafe { boink_engine_check_report(&mut n) };
     if n == 0 {
         return Vec::new();
     }
@@ -412,11 +412,11 @@ pub fn check_report() -> Vec<String> {
 }
 
 pub fn live_blocks() -> u32 {
-    unsafe { shp_engine_live_blocks() }
+    unsafe { boink_engine_live_blocks() }
 }
 
 /// The engine's switch template cache, heap and hole calls (E8, the sets): what
-/// `shp_engine_stats` reports.
+/// `boink_engine_stats` reports.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
     /// Templates in use (the root's and the switch branches').
@@ -431,11 +431,11 @@ pub struct Stats {
     pub heap: u64,
     /// Hole and keys calls since the start, the mount included (not the debug check's).
     pub calls: u64,
-    /// The engine reads the read and write sets of a template (`SHP_ENGINE_SETS`, build.rs).
+    /// The engine reads the read and write sets of a template (`BOINK_ENGINE_SETS`, build.rs).
     pub sets: bool,
     /// Roc's allocation calls of the last update, from the start of its handler or write
     /// to the end of its refresh, the debug check not included (the allocation gate,
-    /// docs/SHPC_DESIGN.md 12.3).
+    /// docs/TEMPLATES_DESIGN.md 12.3).
     pub allocs: u64,
     /// The bytes those calls asked for.
     pub alloc_bytes: u64,
@@ -451,7 +451,7 @@ pub struct Stats {
 
 pub fn stats() -> Stats {
     let mut o = [0u64; 14];
-    unsafe { shp_engine_stats(&mut o) };
+    unsafe { boink_engine_stats(&mut o) };
     Stats {
         tmpls: o[0],
         compiles: o[1],
@@ -472,44 +472,44 @@ pub fn stats() -> Stats {
 
 /// Bumped by every refresh (`when!` wakeups, R10).
 pub fn epoch() -> u32 {
-    unsafe { shp_engine_epoch() }
+    unsafe { boink_engine_epoch() }
 }
 
 /// Unmount the root block: its ops go to the buffer (call before `deinit`).
 pub fn unmount() {
-    unsafe { shp_engine_unmount() }
+    unsafe { boink_engine_unmount() }
 }
 
 /// Free everything the engine holds (afterwards no Roc allocation of it is live).
 pub fn deinit() {
-    unsafe { shp_engine_deinit() }
+    unsafe { boink_engine_deinit() }
 }
 
 /// `Host.model!`: the model with one more reference.
 pub fn model_ref(_block: u32) -> RocBox {
-    unsafe { shp_engine_model(0) }
+    unsafe { boink_engine_model(0) }
 }
 
 /// `Host.env!`: the env of a block, owned by the caller.
 pub fn env_of(block: u32) -> RocListWith<u64, false> {
-    unsafe { shp_engine_env(block) }
+    unsafe { boink_engine_env(block) }
 }
 
 /// A block handle is still mounted.
 pub fn live(handle: u32) -> bool {
-    unsafe { shp_engine_live(handle) }
+    unsafe { boink_engine_live(handle) }
 }
 
 /// A block is about to be freed: cancel the tasks it owns (R7) and keep the R9
 /// snapshot. May call only the engine's read entries.
 #[unsafe(no_mangle)]
-pub extern "C" fn shp_host_on_free(block: u32) {
+pub extern "C" fn boink_host_on_free(block: u32) {
     crate::tasks::on_free(block);
 }
 
 /// A log line from the engine.
 #[unsafe(no_mangle)]
-pub extern "C" fn shp_host_log(ptr: *const u8, len: usize) {
+pub extern "C" fn boink_host_log(ptr: *const u8, len: usize) {
     if ptr.is_null() || len == 0 {
         return;
     }

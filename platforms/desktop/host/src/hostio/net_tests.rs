@@ -1,8 +1,8 @@
 //! The wire tests of the HTTP and WebSocket clients (milestone M4; the port of
 //! tests/dvui/net/net_test.zig) against the local servers of tests/dvui/net/servers.py,
 //! plain and TLS. `tests/desktop/net/run.sh` starts the servers and runs these with
-//! `NET_HTTP`, `NET_HTTPS`, `NET_WS`, `NET_WSS` (ports), `SHP_CA_FILE` and
-//! `SHP_WS_KEEPALIVE_MS=300`; without `NET_HTTP` each test returns at once (a plain
+//! `NET_HTTP`, `NET_HTTPS`, `NET_WS`, `NET_WSS` (ports), `BOINK_CA_FILE` and
+//! `BOINK_WS_KEEPALIVE_MS=300`; without `NET_HTTP` each test returns at once (a plain
 //! `cargo test` has no servers). One thread (`--test-threads=1`): the tests share the
 //! IO layer's completion queue.
 
@@ -280,7 +280,7 @@ fn net_ws_fragments_pings_keepalive_pong_timeout_big() {
     let (pm, _) = connect(&u("/pingme"), "", 0).unwrap();
     assert_eq!(text(pm, 5000), "pong ok p1");
     ws::release(pm);
-    // Keepalive Pings after silence (SHP_WS_KEEPALIVE_MS=300).
+    // Keepalive Pings after silence (BOINK_WS_KEEPALIVE_MS=300).
     let (k, _) = connect(&u("/count"), "", 0).unwrap();
     std::thread::sleep(Duration::from_millis(1000));
     ws::send(k, true, b"count?".to_vec()).unwrap();

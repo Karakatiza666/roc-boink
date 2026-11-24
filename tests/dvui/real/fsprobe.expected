@@ -9,7 +9,7 @@ watch created new.txt, modified w.txt, removed new.txt (ended)
 file watch modified w.txt
 run code 3 out in put err err
 run cwd ok
-run missing NotFound(no-such-program-shp)
+run missing NotFound(no-such-program-boink)
 run bound TooLarge(1000)
 run canceled timed out, child gone
 spawn got hi | two | eof | exit 5

@@ -28,7 +28,7 @@ scroll_to! = |page, box, top, id| {
 main! = |_args| {
 	{ browser, page } = Browser.open!("biglist", "#r0")?
 	expect_eq!(page, rows_js, "15", Mounted)?
-	expect_eq!(page, "document.querySelectorAll('#list > .shp-spacer').length", "3", Spacers)?
+	expect_eq!(page, "document.querySelectorAll('#list > .boink-spacer').length", "3", Spacers)?
 	expect_eq!(page, "document.getElementById('list').scrollHeight", "2400000", ScrollHeight)?
 	expect_eq!(page, "document.querySelector('#list > .row:nth-child(3)').id", "r0", Third)?
 	expect_eq!(page, bg_js("r0"), white, Zebra0)?

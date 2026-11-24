@@ -1,5 +1,5 @@
 # The fetch app on the block host (a port of reference/joy/tests/e2e/http_test.roc),
-# with the browser's own fetch against platforms/shpadoinkle/www/serve.mjs: a GET with a
+# with the browser's own fetch against platforms/web/www/serve.mjs: a GET with a
 # JSON body, a 404, a POST with a body and a header, a request that does not
 # complete, and a timeout.
 app [main!] {

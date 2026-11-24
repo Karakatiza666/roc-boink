@@ -1,4 +1,4 @@
-# Simulation of the block design (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, section 6).
+# Simulation of the block design (docs/BOINK_SIGNALS.md, section 6).
 # The view is a template built once. Holes read the model. Lenses are modify-shaped.
 # `render` is the static backend. `mount` and `refresh` model the wasm host.
 

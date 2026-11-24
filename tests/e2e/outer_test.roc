@@ -1,5 +1,5 @@
-# A template list whose items read an outer field (examples/outer_shp,
-# docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.1, E7): its fingerprint hole,
+# A template list whose items read an outer field (examples/outer_tpl,
+# docs/BOINK_SIGNALS.md 8.1, E7): its fingerprint hole,
 # `Str.inspect` of a list of 10,000 strings, runs only after a write to that
 # field. A template app is built the ops way (W7): typing in `note` calls the two
 # holes that read it, the input's value and the echo (OUTER_NOTE_CALLS, 2; the view
@@ -16,7 +16,7 @@ import playwright.Playwright exposing [assert!]
 import Browser
 
 main! = |_args| {
-	{ browser, page } = Browser.open!("outer_shp", "#note")?
+	{ browser, page } = Browser.open!("outer_tpl", "#note")?
 	mark_is!(page, "", Start)?
 
 	page.find("#note").fill!("a")?

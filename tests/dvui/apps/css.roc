@@ -24,7 +24,7 @@ base : Str
 base =
 	\\@layer base, util;
 	\\@layer util { .title { color: #0000ff } }
-	\\@layer base { p { color: var(--shp-text); font-size: 13px } }
+	\\@layer base { p { color: var(--boink-text); font-size: 13px } }
 	\\.title { font-size: 20px; font-weight: bold; text-align: center }
 	\\.bar {
 	\\	gap: 6px;
@@ -33,8 +33,8 @@ base =
 	\\	@media (width >= 600px) { gap: 20px }
 	\\}
 	\\.gone { display: none }
-	\\.card { padding: 8px; border: 2px solid var(--shp-border); border-radius: 6px 6px 0 0; background: #e8e8f0; box-shadow: 0 2px 4px rgb(0 0 0 / 0.3) }
-	\\.card:hover { background: var(--shp-primary-weak) }
+	\\.card { padding: 8px; border: 2px solid var(--boink-border); border-radius: 6px 6px 0 0; background: #e8e8f0; box-shadow: 0 2px 4px rgb(0 0 0 / 0.3) }
+	\\.card:hover { background: var(--boink-primary-weak) }
 	\\.list > .item:first-child { background: #fafae0 }
 	\\.list > .item { padding: 1px 4px }
 	\\.page-dark { background: #222222; color: #eeeeee }
@@ -70,7 +70,7 @@ view =
 						[Dvui.id("vars"), Dvui.class("vars")],
 						[
 							Dvui.label([Dvui.id("accent"), Dvui.style("color: var(--accent, red)")], [Dvui.text("accent")]),
-							Dvui.label([Dvui.id("fallback"), Dvui.style("color: var(--nope, var(--shp-danger))")], [Dvui.text("fallback")]),
+							Dvui.label([Dvui.id("fallback"), Dvui.style("color: var(--nope, var(--boink-danger))")], [Dvui.text("fallback")]),
 						],
 					),
 					Dvui.show(|m| m.bad, Dvui.label([Dvui.id("badlabel"), Dvui.class("bad bg-teal-450")], [Dvui.text("bad")])),

@@ -1,7 +1,7 @@
-Counter.shp: a component: its sets are all here; where it is used, a label scope of its place gives them (`scope` rows of that file).
-Counter.shp:10:31  handler  click, no list  writes all (in a component; its place gives its labels where it is used)
-Counter.shp:11:6  hole  text  reads all (in a component; its place gives its labels where it is used)
-Counter.shp:11:15  hole  text  reads all (in a component; its place gives its labels where it is used)
-Counter.shp:12:31  handler  click, no list  writes all (in a component; its place gives its labels where it is used)
-Counter.shp:13:16  hole  value  reads all (in a component; its place gives its labels where it is used)
-Counter.shp:13:31  handler  input, no list  writes all (in a component; its place gives its labels where it is used)
+Counter.boink: a component: its sets are all here; where it is used, a label scope of its place gives them (`scope` rows of that file).
+Counter.boink:10:31  handler  click, no list  writes all (in a component; its place gives its labels where it is used)
+Counter.boink:11:6  hole  text  reads all (in a component; its place gives its labels where it is used)
+Counter.boink:11:15  hole  text  reads all (in a component; its place gives its labels where it is used)
+Counter.boink:12:31  handler  click, no list  writes all (in a component; its place gives its labels where it is used)
+Counter.boink:13:16  hole  value  reads all (in a component; its place gives its labels where it is used)
+Counter.boink:13:31  handler  input, no list  writes all (in a component; its place gives its labels where it is used)

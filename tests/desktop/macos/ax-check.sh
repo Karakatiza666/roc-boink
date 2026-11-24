@@ -8,7 +8,7 @@
 #
 # The terminal running it needs the Accessibility permission (System Settings, Privacy
 # and Security, Accessibility). Exit 0 pass, 1 fail. The apps close themselves
-# (--shp-exit-after) and are killed at the end; every wait has a time limit.
+# (--boink-exit-after) and are killed at the end; every wait has a time limit.
 set -u
 BIN=${1:?BIN_DIR}
 FAILS=0
@@ -19,7 +19,7 @@ ax() { osascript -l JavaScript "$JXA" "$@"; }
 check() { # name exe args... ; the JXA mode is the name
 	name=$1
 	shift
-	"$@" --shp-exit-after 40000 > "${TMPDIR:-.}/ax-$name.log" 2>&1 &
+	"$@" --boink-exit-after 40000 > "${TMPDIR:-.}/ax-$name.log" 2>&1 &
 	pid=$!
 	if out=$(ax "$name" "$pid" 2>&1); then
 		echo "[ax] $out"

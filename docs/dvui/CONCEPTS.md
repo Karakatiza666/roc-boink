@@ -20,8 +20,8 @@ view : View(Model)                    # built once
 For every model `m`, the live window tree equals `View.render(view, m)`, the static print of the view. Each hole is a function of the model, so a view cannot show state that the model does not hold. The checks:
 
 - `TestHost.lawful(h)` in an `expect` (pure, `roc test`).
-- Test scripts check the law after every event and every task turn (`--shp-test`).
-- `--shp-check` (or `SHP_CHECK=1`) checks it after every turn of a running app, and prints an exit check: no live allocations, tasks or tree nodes are left.
+- Test scripts check the law after every event and every task turn (`--boink-test`).
+- `--boink-check` (or `BOINK_CHECK=1`) checks it after every turn of a running app, and prints an exit check: no live allocations, tasks or tree nodes are left.
 
 A broken law is a host bug, or one of the promises below that an app broke: a wrong hint, a lens that breaks its laws, or duplicate keys. The check names the cause ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#law-violations-and-broken-promises)).
 
@@ -73,7 +73,7 @@ The platform's guarantees (DESIGN.md 5.2), in plain words. The ones you will use
 | R2 | **Waits** are the cancellation points (the list above). Handlers never wait. `receive!` outside a task crashes with "WebSocket.receive! waits: call it in a task" |
 | R3 | **Writes apply at once**, in program order, in place, through the task's part. The view refreshes after each write as after a handler. A `read!` after a `write!` sees it. A write to a part that is gone is dropped |
 | R4 | **Handler first.** A handler's own write applies before any task it starts runs. The task's first `read!` sees it (`on_click_run`'s `pending`) |
-| R5 | **Order.** Completions resume tasks in the order they complete. In the simulation host, same-time completions are ordered by a seed (`--shp-seeds` tries many) |
+| R5 | **Order.** Completions resume tasks in the order they complete. In the simulation host, same-time completions are ordered by a seed (`--boink-seeds` tries many) |
 | R6 | **Cancel** reaches the task and its descendants (spawned children, their children, its scopes' connections). Their waits give `Canceled`. Their writes, prints and starts are dropped. `read!` and `defer!` still work. Siblings started with `io.run!`/`io.latest!` are not descendants |
 | R7 | **A write that makes its own task stale cancels it at that write**: its `task_of` key changes, its `show` hides, or its item is removed |
 | R8 | **Defers** apply when their scope ends, however it ends, last first. A defer is dropped only when its part is gone |
@@ -115,7 +115,7 @@ Dvui.on_input(|v, m| { ..m, draft: v }).quiet()           # changes no list that
 Dvui.on_submit(|_, m| add(m)).keeps_items()               # adds, removes or moves items; changes no kept item
 ```
 
-A wrong hint leaves the view stale. With `--shp-check` the check host reports it as a broken promise.
+A wrong hint leaves the view stale. With `--boink-check` the check host reports it as a broken promise.
 
 **Keys are unique.** The keys of one `each` must be unique among its items. This is the one rule that you must keep yourself; the check host names the duplicate.
 
@@ -191,7 +191,7 @@ A component is a type module, `Counter.roc`: `Counter :: [].{ Model, init, actio
 | `Task.race!(io, children)` | all at once; the first to end gives the result, the rest are canceled |
 | `Task.timeout!(io, ms, child!)` | the child's result, or `Err(TimedOut)` after `ms` (the child is canceled) |
 
-`Io.scripted(model, routes)` runs a task's logic with no host, from a small effectful program (an `expect` cannot call a task: tasks are effectful). HTTP answers come from the routes, sleeps return at once, `read!` sees `model`, writes are dropped, a `when!` that is not true at once gives `Canceled`, and the combinators run their children in order. See `tests/dvui/scripted/tasktest.roc`. It checks what a task returns. To check what it did, use `--shp-test` ([TESTING.md](TESTING.md)).
+`Io.scripted(model, routes)` runs a task's logic with no host, from a small effectful program (an `expect` cannot call a task: tasks are effectful). HTTP answers come from the routes, sleeps return at once, `read!` sees `model`, writes are dropped, a `when!` that is not true at once gives `Canceled`, and the combinators run their children in order. See `tests/dvui/scripted/tasktest.roc`. It checks what a task returns. To check what it did, use `--boink-test` ([TESTING.md](TESTING.md)).
 
 ## Layout
 
@@ -216,5 +216,5 @@ The desktop lays a window out with CSS: flexbox, grid, block and absolute positi
 
 **What is measured.** Text and labels are measured with the window's fonts (wrapping at the width they get with `wrap(Words)`); a widget that DVUI composes (select, checkbox, slider, expander, tabs, image, table, ...) is as large as DVUI's own natural size for it, rounded to whole pixels. When such a widget appears for the first time, the layout settles in the next frame (DVUI has the same one-frame lag for its own widgets).
 
-**The old layout.** Until this release DVUI's own box model laid windows out. It is **deprecated**: `Dvui.layout(Dvui)` on a window, or `SHP_LAYOUT=dvui` in the environment for every window, brings it back for one release while you move an app over; then it is removed. The differences you may see: the children of an `equal` row fill their slots, a grid's text cells stretch to the column, an explicit height beats `align(Stretch)`, a `range_slider` is as tall as a slider (24 px, not 4), a widget's box (what tests click and drag in) no longer includes the gap before it, and text heights are whole pixels (DVUI's 15.97 px line is 16). TROUBLESHOOTING.md, "The layout changed", lists the fixes.
+**The old layout.** Until this release DVUI's own box model laid windows out. It is **deprecated**: `Dvui.layout(Dvui)` on a window, or `BOINK_LAYOUT=dvui` in the environment for every window, brings it back for one release while you move an app over; then it is removed. The differences you may see: the children of an `equal` row fill their slots, a grid's text cells stretch to the column, an explicit height beats `align(Stretch)`, a `range_slider` is as tall as a slider (24 px, not 4), a widget's box (what tests click and drag in) no longer includes the gap before it, and text heights are whole pixels (DVUI's 15.97 px line is 16). TROUBLESHOOTING.md, "The layout changed", lists the fixes.
 

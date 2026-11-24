@@ -13,7 +13,7 @@
 # dashboard run must abort exactly 3 requests on the server (asia's timeout, Reload
 # mid-round, the close). Then, when WAYLAND_DISPLAY is set, counter on Wayland (the
 # decorations the host picks, decor.zig) and the windows app with the app-drawn title
-# bars (SHP_DECOR=app: hit test, maximize, the bar's close through on_close, the child
+# bars (BOINK_DECOR=app: hit test, maximize, the bar's close through on_close, the child
 # window's bar, light and dark). Screenshots go to
 # .tmp/screens/. Every process has a time limit; the server is killed at the end.
 set -u
@@ -66,19 +66,19 @@ aborted() {
 window() {
 	name=$1 exe=$2 input=$3 video=$4
 	shift 4
-	# Under SHP_LAYOUT=dvui (the deprecated DVUI layout) an input with coordinates for
+	# Under BOINK_LAYOUT=dvui (the deprecated DVUI layout) an input with coordinates for
 	# DVUI's layout, when there is one (<name>-dvui.txt: tag rects include DVUI's gap margin).
-	if [ "${SHP_LAYOUT:-}" = dvui ] && [ -f "${input%.txt}-dvui.txt" ]; then input=${input%.txt}-dvui.txt; fi
+	if [ "${BOINK_LAYOUT:-}" = dvui ] && [ -f "${input%.txt}-dvui.txt" ]; then input=${input%.txt}-dvui.txt; fi
 	sed -e "s#@BASE@#$BASE#g" -e "s#@SCREENS@#$SCREENS#g" "$input" > "$DIR/$name.txt"
 	t0=$(date +%s%N)
 	if [ -n "${RUN_IN:-}" ]; then
 		# In another directory (the fonts and images are embedded assets), with extra environment.
-		if [ "$video" = x11 ]; then venv=SDL_VIDEO_DRIVER=x11; else venv=SHP_VIDEO=wayland; fi
+		if [ "$video" = x11 ]; then venv=SDL_VIDEO_DRIVER=x11; else venv=BOINK_VIDEO=wayland; fi
 		(cd "$RUN_IN" && env $venv ${RUN_ENV:-} timeout -k 5 60 "$exe" --input "$DIR/$name.txt" "$@") > "$DIR/$name.out" 2> "$DIR/$name.err"
 	elif [ "$video" = x11 ]; then
 		SDL_VIDEO_DRIVER=x11 timeout -k 5 60 "$exe" --input "$DIR/$name.txt" "$@" > "$DIR/$name.out" 2> "$DIR/$name.err"
 	else
-		SHP_VIDEO=wayland timeout -k 5 60 "$exe" --input "$DIR/$name.txt" "$@" > "$DIR/$name.out" 2> "$DIR/$name.err"
+		BOINK_VIDEO=wayland timeout -k 5 60 "$exe" --input "$DIR/$name.txt" "$@" > "$DIR/$name.out" 2> "$DIR/$name.err"
 	fi
 	code=$?
 	ms=$(( ($(date +%s%N) - t0) / 1000000 ))
@@ -142,12 +142,12 @@ sleep 0.2
 got=$(($(aborted) - a0))
 if [ "$got" -ne 3 ]; then bad "dashboard: the server saw $got aborted request(s), expected 3"; else echo "[window] dashboard: the server saw $got aborted request(s)"; fi
 
-# Batch 2B: a child OS window, theme_auto switched live, fonts; then HiDPI (SHP_SCALE=2).
+# Batch 2B: a child OS window, theme_auto switched live, fonts; then HiDPI (BOINK_SCALE=2).
 # The fonts are embedded assets: run from / (no file next to the app or in the cwd).
 RUN_IN=/
 RUN_ENV=
 window windows "$WINDOWS" "$HERE/windows.txt" x11
-RUN_ENV=SHP_SCALE=2
+RUN_ENV=BOINK_SCALE=2
 window windows-hidpi "$WINDOWS" "$HERE/windows-hidpi.txt" x11
 RUN_ENV=
 
@@ -161,7 +161,7 @@ if [ -n "${WAYLAND_DISPLAY:-}" ]; then
 	# Wayland decorations drawn by the host (decor.zig), forced so that a compositor with
 	# server-side decorations runs them too.
 	RUN_IN=/
-	RUN_ENV=SHP_DECOR=app
+	RUN_ENV=BOINK_DECOR=app
 	window windows-wayland "$WINDOWS" "$HERE/windows-wayland.txt" wayland
 	RUN_IN=
 	RUN_ENV=
@@ -171,7 +171,7 @@ fi
 
 # Real input on the decorations (realinput.py): its dry run always (a simulated
 # compositor, nothing injected); the real run moves YOUR pointer through /dev/uinput, so
-# only with SHP_REAL_INPUT=1 (never by default or in CI). It asks you to move the pointer
+# only with BOINK_REAL_INPUT=1 (never by default or in CI). It asks you to move the pointer
 # into the test window first.
 if timeout 60 python3 -I "$HERE/realinput.py" --dry-run > "$DIR/realinput-dry.out" 2>&1; then
 	echo "[window] realinput --dry-run: $(tail -1 "$DIR/realinput-dry.out")"
@@ -186,14 +186,14 @@ else
 	bad "decor_check --replay"
 	cat "$DIR/decor-replay.out"
 fi
-if [ "${SHP_REAL_INPUT:-}" = 1 ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+if [ "${BOINK_REAL_INPUT:-}" = 1 ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
 	if timeout -k 5 120 python3 -I "$HERE/realinput.py" "$COUNTER"; then
 		echo "[window] realinput (wayland, your pointer): passed"
 	else
 		bad "realinput (wayland, your pointer)"
 	fi
 else
-	echo "[window] realinput: skipped (it moves your real pointer: SHP_REAL_INPUT=1 zig build dvui-test-window -Ddvui)"
+	echo "[window] realinput: skipped (it moves your real pointer: BOINK_REAL_INPUT=1 zig build dvui-test-window -Ddvui)"
 fi
 
 # Accessibility (AccessKit): tests/dvui/apps/a11y.roc read back over AT-SPI from /

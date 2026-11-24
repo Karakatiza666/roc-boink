@@ -32,7 +32,7 @@ pub const Kind = enum(u8) {
     rparen,
     lbrace,
     rbrace,
-    /// Not produced by the tokenizer: a theme role (`--shp-*` on a window), resolved
+    /// Not produced by the tokenizer: a theme role (`--boink-*` on a window), resolved
     /// by the host at draw time (`text` is the role's wire name, `primary_hover`).
     theme_token,
 };

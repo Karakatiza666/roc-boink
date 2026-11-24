@@ -23,16 +23,16 @@
 //! (R17: every task canceled, at most 2 s for their defers, stdio flushed, IO threads
 //! stopped; then the window goes).
 //!
-//! Video (Linux): Wayland when `WAYLAND_DISPLAY` is set, else X11; `SHP_VIDEO=x11|wayland`
+//! Video (Linux): Wayland when `WAYLAND_DISPLAY` is set, else X11; `BOINK_VIDEO=x11|wayland`
 //! picks one and a user's `SDL_VIDEO_DRIVER` is kept. Decorations (`decor.zig`): the X11
 //! window manager's; on Wayland the compositor's where it offers xdg-decoration, else the
-//! host's own title bar in DVUI (GNOME); libdecor only when asked for (`SHP_DECOR`,
-//! `LIBDECOR_PLUGIN_DIR`, `SHP_LIBDECOR_DIR`).
+//! host's own title bar in DVUI (GNOME); libdecor only when asked for (`BOINK_DECOR`,
+//! `LIBDECOR_PLUGIN_DIR`, `BOINK_LIBDECOR_DIR`).
 //!
-//! Environment: `SHP_CHECK=1` the render law after every turn, check lines are
+//! Environment: `BOINK_CHECK=1` the render law after every turn, check lines are
 //! failures, and the exit check line on standard error (0 live Roc allocations, 0
-//! tasks, 0 tree nodes, 0 misused completions; else exit code 70). `SHP_LOG_DISPATCH=1`
-//! prints every record run (`event tag#id data`) on standard error. `SHP_TRACE=1` the
+//! tasks, 0 tree nodes, 0 misused completions; else exit code 70). `BOINK_LOG_DISPATCH=1`
+//! prints every record run (`event tag#id data`) on standard error. `BOINK_TRACE=1` the
 //! task trace.
 //!
 //! **Scripted input** (`<app> --input FILE [args...]`, `zig build dvui-test-window`):
@@ -41,7 +41,7 @@
 //! path the SDL backend's events take), at the center of the node's DVUI tag rect
 //! (`n<handle>`, from the last frame). An event step waits until the loop is quiet (the
 //! frame asked for no other frame, no task runnable) and must make its node's widget
-//! dispatch the event. Implies `SHP_CHECK=1`. Lines (the script language of
+//! dispatch the event. Implies `BOINK_CHECK=1`. Lines (the script language of
 //! `script.zig` where they overlap; `# ` comments, "quoted" tokens, `@n` picks):
 //!
 //!     click SEL [@n]  toggle SEL [@n]  type SEL "text" [@n]  submit SEL [@n]
@@ -65,7 +65,7 @@
 //!     scheme light|dark            the system color scheme changes (overrides SDL's)
 //!     window_focus true|false      (widgets 3) the main window's OS focus (overrides SDL's;
 //!                                  a scripted run starts focused)
-//!     motion reduce|full           (widgets 3) reduced motion (overrides SHP_REDUCED_MOTION)
+//!     motion reduce|full           (widgets 3) reduced motion (overrides BOINK_REDUCED_MOTION)
 //!     range SEL LO HI [@n]         (widgets 3) a range slider's knobs dragged to LO, then HI
 //!     expect windows N             open OS windows (the main one and the child windows)
 //!     decor minimize|maximize|close [SEL]   a click on the app-drawn title bar's button of
@@ -88,9 +88,9 @@
 //!                                  node's center (`on_files`, else `on_files_dropped`)
 //!     checks "line\nline"          tree check lines the run expects (a negative test): each
 //!                                  must come before the next `expect` line; others still fail
-//!     args "..."                   (first line) the init flags; `--shp-test` passes them to init!
+//!     args "..."                   (first line) the init flags; `--boink-test` passes them to init!
 //!
-//! As in the headless driver (`checks.zig`, `--shp-test`): `text "..."` in place of SEL, the
+//! As in the headless driver (`checks.zig`, `--boink-test`): `text "..."` in place of SEL, the
 //! exactly-one rule for interaction selectors (else `@n`), the nearest-match hint on a miss,
 //! and `expect model|requests|counters`.
 const std = @import("std");
@@ -103,7 +103,7 @@ const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
 const completion = @import("completion.zig");
 const hosted = @import("hosted.zig");
-/// Text selectors, the exactly-one rule, `expect model|requests|counters` (`--shp-test`).
+/// Text selectors, the exactly-one rule, `expect model|requests|counters` (`--boink-test`).
 const checks = @import("checks.zig");
 /// Child OS windows, the color scheme, the scale (batch 2B).
 const windows = @import("windows.zig");
@@ -226,9 +226,9 @@ const State = struct {
     interrupted: bool = false,
     check: bool = false,
     log_dispatch: bool = false,
-    /// `SHP_TRACE_LOOP=1`: each wait and what ended it, on standard error.
+    /// `BOINK_TRACE_LOOP=1`: each wait and what ended it, on standard error.
     trace_loop: bool = false,
-    /// Check lines, a broken law, an engine report: the run fails (exit 70 with SHP_CHECK).
+    /// Check lines, a broken law, an engine report: the run fails (exit 70 with BOINK_CHECK).
     failures: usize = 0,
     frames: u64 = 0,
     /// Loop iterations (each one a wakeup from the wait).
@@ -491,9 +491,9 @@ fn frame() u32 {
 
 /// Widgets 3: the OS input focus of every OS window (`on_window_focus`; SDL's window
 /// flags, read each frame: a focus change is an SDL event, so it wakes the loop) and
-/// reduced motion (`SHP_REDUCED_MOTION=1`, or the input driver's `motion`).
+/// reduced motion (`BOINK_REDUCED_MOTION=1`, or the input driver's `motion`).
 fn syncWindowState() void {
-    st.walker.w3.reduced_motion = st.motion orelse envOn("SHP_REDUCED_MOTION");
+    st.walker.w3.reduced_motion = st.motion orelse envOn("BOINK_REDUCED_MOTION");
     const main_focus = (c.SDL_GetWindowFlags(st.back.window) & c.SDL_WINDOW_INPUT_FOCUS) != 0;
     widgets3.setFocus(&st.walker, windows.mainWindow(&st.tree), st.focus_override orelse main_focus);
     var it = st.walker.win.children.iterator();
@@ -576,12 +576,12 @@ pub fn run(args_in: []const []const u8) u8 {
     }
     const video = chooseVideo();
     st = .{ .tree = Tree.init(gpa) catch oom() };
-    st.check = envOn("SHP_CHECK") or input_path != null;
-    st.log_dispatch = envOn("SHP_LOG_DISPATCH");
+    st.check = envOn("BOINK_CHECK") or input_path != null;
+    st.log_dispatch = envOn("BOINK_LOG_DISPATCH");
     // Widgets 3: a scripted run is focused unless its `window_focus` says otherwise (the
     // dispatch log must not depend on where the desktop's focus is).
     if (input_path != null) st.focus_override = true;
-    st.trace_loop = envOn("SHP_TRACE_LOOP");
+    st.trace_loop = envOn("BOINK_TRACE_LOOP");
     var input: Input = undefined;
     if (input_path) |p| {
         input = Input.load(p) orelse return 2;
@@ -591,12 +591,12 @@ pub fn run(args_in: []const []const u8) u8 {
     // init! and the mount.
     const flags = std.mem.join(gpa, "\n", args) catch oom();
     defer gpa.free(flags);
-    // Without --shp-check nobody takes the engine's report: it prints new lines itself.
+    // Without --boink-check nobody takes the engine's report: it prints new lines itself.
     E.print_reports = !st.check;
     E.start(&st.tree, flags);
 
     var size: dvui.Size = .{ .w = 640, .h = 480 };
-    var title: [:0]const u8 = "Shpadoinkle";
+    var title: [:0]const u8 = "Boink";
     var title_buf: [256]u8 = undefined;
     if (firstWindow(&st.tree)) |w| {
         if (w.style.size) |sz| size = .{ .w = sz[0], .h = sz[1] };
@@ -617,8 +617,8 @@ pub fn run(args_in: []const []const u8) u8 {
         // which held canceled tasks past the watchdog). Frames are on demand anyway.
         .vsync = false,
         .title = title,
-        .app = "shpadoinkle-dvui",
-        .org = "shpadoinkle",
+        .app = "boink-dvui",
+        .org = "boink",
         .persist_window_geometry = false,
     }) catch |err| {
         std.debug.print("[host] cannot open a window ({s}): {s}\n", .{ video, @errorName(err) });
@@ -634,13 +634,13 @@ pub fn run(args_in: []const []const u8) u8 {
     // `input text_input#new a` after a submit in dvui-test-window). The pointer stays live
     // (realinput.py drives it).
     if (input_path != null) c.SDL_SetEventFilter(&scriptedKeyFilter, null);
-    // `SHP_LOG_WINDOW=1`: window and pointer events as `[win]` lines (decor.zig).
+    // `BOINK_LOG_WINDOW=1`: window and pointer events as `[win]` lines (decor.zig).
     decor.installLog();
     // Without vsync, DVUI's own cap keeps animations (hover fades, a held key) from
     // drawing as fast as the CPU can (waitTime spaces back-to-back frames).
     st.win.max_fps = 60;
     // Props are logical pixels; DVUI scales by the window's pixel density.
-    // `SHP_SCALE` multiplies it (a HiDPI run on a 1x display).
+    // `BOINK_SCALE` multiplies it (a HiDPI run on a 1x display).
     const scale = windows.scaleFromEnv();
     st.win.content_scale = scale;
     // A child window may have more: DVUI's limit is 5 (a fork-bomb guard).
@@ -1312,7 +1312,7 @@ const Input = struct {
         const eq = std.mem.eql;
         const cmd = w[0];
         const now = roc.sched.now();
-        // `--shp-test` passes the `args` line to init! on the command line.
+        // `--boink-test` passes the `args` line to init! on the command line.
         if (eq(u8, cmd, "args") and w.len == 2) return in.ok();
         if ((eq(u8, cmd, "click") or eq(u8, cmd, "toggle")) and w.len == 2) {
             const ev = if (eq(u8, cmd, "click")) "click" else "change";

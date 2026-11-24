@@ -1,4 +1,4 @@
-//! P1 split, P2 markup, P3 script scan (docs/SHPC_DESIGN.md 5.1, 5.2).
+//! P1 split, P2 markup, P3 script scan (docs/TEMPLATES_DESIGN.md 5.1, 5.2).
 
 const std = @import("std");
 const lex = @import("lex.zig");
@@ -303,8 +303,8 @@ pub const Parser = struct {
         var mode: Mode = .none;
         if (std.mem.indexOfScalar(u8, full, '|')) |bar| {
             const m = full[bar + 1 ..];
-            // `|quiet` warned in shpc 0.13.0 and is an error since 0.14.0 (W7).
-            if (std.mem.eql(u8, m, "quiet")) return ps.fail(start + bar, "QUIET IS GONE", "`|quiet` is gone (shpc 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/SHPADOINKLE_WRITES.md 3.7).", .{});
+            // `|quiet` warned in boink 0.13.0 and is an error since 0.14.0 (W7).
+            if (std.mem.eql(u8, m, "quiet")) return ps.fail(start + bar, "QUIET IS GONE", "`|quiet` is gone (boink 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/BOINK_WRITES.md 3.7).", .{});
             mode = if (std.mem.eql(u8, m, "shape")) .shape else if (std.mem.eql(u8, m, "full")) .full else return ps.fail(start + bar, "MODIFIER", "Unknown modifier `|{s}`: use `|shape` or `|full`.", .{m});
             full = full[0..bar];
         }
@@ -320,7 +320,7 @@ pub const Parser = struct {
             kind = .style;
             base = full[6..];
         } else if (std.mem.startsWith(u8, full, "on") and (full.len == 2 or std.ascii.isLower(full[2]))) {
-            // `on={...}` alone: the handler of a `<shp:...>` subscription.
+            // `on={...}` alone: the handler of a `<boink:...>` subscription.
             kind = .on;
             base = full[2..];
         }

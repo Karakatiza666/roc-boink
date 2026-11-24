@@ -9,7 +9,7 @@ import core.Ctx
 import core.View
 import dvui.Dvui
 
-# The pure-loop stop (batch 3C, `zig build dvui-test-real`): with `--shp-check` a task
+# The pure-loop stop (batch 3C, `zig build dvui-test-real`): with `--boink-check` a task
 # whose Roc code runs 5 s without a host call is abandoned as a crash (R14), and the rest
 # of the app goes on: the other task's sleep ends after the stop and exits 0.
 # With the argument `crash`: no spin; a task's write makes a text hole crash on the main

@@ -3,13 +3,13 @@
  *
  *     scripts/tailwind.sh -i examples/desktop/todos.css -o examples/desktop/tw.css
  *
- * The `packages/html` preset (its `@theme inline` maps the role utilities to `--shp-*`
+ * The `packages/html` preset (its `@theme inline` maps the role utilities to `--boink-*`
  * custom properties read where they are used); the app defines the roles, light on :root
  * and dark under `.dark`, which the view puts on its column while `m.dark` is set, and on
  * :root when the system prefers dark (`prefers-color-scheme`; on Linux the desktop
  * portal's colour scheme, desktop work queue Q6a). The Theme button forces dark. */
 @import "tailwindcss" source(none);
-@import "../../packages/html/shpadoinkle.css";
+@import "../../packages/html/boink.css";
 @source "./todos.roc";
 @custom-variant dark {
   &:where(.dark, .dark *) {
@@ -21,31 +21,31 @@
 }
 
 :root {
-  --shp-surface: #ffffff; --shp-surface-subtle: #e7e7e7; --shp-surface-inverse: #626262;
-  --shp-text: #141414; --shp-text-muted: #797979; --shp-text-inverse: #ffffff;
-  --shp-border: #c4c4c4; --shp-control: #dbdbdb; --shp-control-text: #141414;
-  --shp-focus: #2864dc; --shp-selection: #b3c8f2;
-  --shp-primary: #2864dc; --shp-primary-text: #ffffff; --shp-primary-weak: #d8e3f8;
-  --shp-primary-strong: #255bc7; --shp-primary-hover: #2457bc; --shp-primary-press: #214a9d;
-  --shp-danger: #c3423f; --shp-danger-text: #ffffff;
+  --boink-surface: #ffffff; --boink-surface-subtle: #e7e7e7; --boink-surface-inverse: #626262;
+  --boink-text: #141414; --boink-text-muted: #797979; --boink-text-inverse: #ffffff;
+  --boink-border: #c4c4c4; --boink-control: #dbdbdb; --boink-control-text: #141414;
+  --boink-focus: #2864dc; --boink-selection: #b3c8f2;
+  --boink-primary: #2864dc; --boink-primary-text: #ffffff; --boink-primary-weak: #d8e3f8;
+  --boink-primary-strong: #255bc7; --boink-primary-hover: #2457bc; --boink-primary-press: #214a9d;
+  --boink-danger: #c3423f; --boink-danger-text: #ffffff;
 }
 .dark {
-  --shp-surface: #18181c; --shp-surface-subtle: #2d2d30; --shp-surface-inverse: #a1a1a2;
-  --shp-text: #e6e6e6; --shp-text-muted: #8d8d8e; --shp-text-inverse: #18181c;
-  --shp-border: #4b4b4e; --shp-control: #36363a; --shp-control-text: #e6e6e6;
-  --shp-focus: #5a96ff; --shp-selection: #2f446c;
-  --shp-primary: #5a96ff; --shp-primary-text: #18181c; --shp-primary-weak: #232e44;
-  --shp-primary-strong: #689efc; --shp-primary-hover: #6fa2fb; --shp-primary-press: #85aff7;
-  --shp-danger: #c3423f; --shp-danger-text: #e6e6e6;
+  --boink-surface: #18181c; --boink-surface-subtle: #2d2d30; --boink-surface-inverse: #a1a1a2;
+  --boink-text: #e6e6e6; --boink-text-muted: #8d8d8e; --boink-text-inverse: #18181c;
+  --boink-border: #4b4b4e; --boink-control: #36363a; --boink-control-text: #e6e6e6;
+  --boink-focus: #5a96ff; --boink-selection: #2f446c;
+  --boink-primary: #5a96ff; --boink-primary-text: #18181c; --boink-primary-weak: #232e44;
+  --boink-primary-strong: #689efc; --boink-primary-hover: #6fa2fb; --boink-primary-press: #85aff7;
+  --boink-danger: #c3423f; --boink-danger-text: #e6e6e6;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --shp-surface: #18181c; --shp-surface-subtle: #2d2d30; --shp-surface-inverse: #a1a1a2;
-    --shp-text: #e6e6e6; --shp-text-muted: #8d8d8e; --shp-text-inverse: #18181c;
-    --shp-border: #4b4b4e; --shp-control: #36363a; --shp-control-text: #e6e6e6;
-    --shp-focus: #5a96ff; --shp-selection: #2f446c;
-    --shp-primary: #5a96ff; --shp-primary-text: #18181c; --shp-primary-weak: #232e44;
-    --shp-primary-strong: #689efc; --shp-primary-hover: #6fa2fb; --shp-primary-press: #85aff7;
-    --shp-danger: #c3423f; --shp-danger-text: #e6e6e6;
+    --boink-surface: #18181c; --boink-surface-subtle: #2d2d30; --boink-surface-inverse: #a1a1a2;
+    --boink-text: #e6e6e6; --boink-text-muted: #8d8d8e; --boink-text-inverse: #18181c;
+    --boink-border: #4b4b4e; --boink-control: #36363a; --boink-control-text: #e6e6e6;
+    --boink-focus: #5a96ff; --boink-selection: #2f446c;
+    --boink-primary: #5a96ff; --boink-primary-text: #18181c; --boink-primary-weak: #232e44;
+    --boink-primary-strong: #689efc; --boink-primary-hover: #6fa2fb; --boink-primary-press: #85aff7;
+    --boink-danger: #c3423f; --boink-danger-text: #e6e6e6;
   }
 }

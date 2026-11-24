@@ -1,15 +1,15 @@
-//! shpc: the Shpadoinkle template compiler (docs/SHPC_DESIGN.md).
+//! boink: the Boink template compiler (docs/TEMPLATES_DESIGN.md).
 //!
-//!   shpc check|build|test|run [--roc=<roc>] [roc options] [app.roc] [app args]
-//!       compile the app directory's templates into <app dir>/.shpc/<app>/ with
+//!   boink check|build|test|run [--roc=<roc>] [roc options] [app.roc] [app args]
+//!       compile the app directory's templates into <app dir>/.boink/<app>/ with
 //!       the app's other modules, run roc on that copy, and report its errors at
-//!       the .shp and .roc files they come from (6, 5.9). `run` checks first, then
+//!       the .boink and .roc files they come from (6, 5.9). `run` checks first, then
 //!       runs `roc run` with the terminal. No templates in the directory: plain roc.
-//!   shpc gen [--check] <dir or .shp>...     write Foo.roc and Foo.roc.map next to each Foo.shp
+//!   boink gen [--check] <dir or .boink>...     write Foo.roc and Foo.roc.map next to each Foo.boink
 //!                                           (--check: fail on a stale file, write nothing)
-//!   shpc emit <file.shp>                    print the generated Roc to stdout
-//!   shpc lsp                                the language server on stdio (lsp.zig, 12.2)
-//!   shpc dev [dev options] [build options] app.roc   build, serve and reload on the web host (dev.zig, 12.1)
+//!   boink emit <file.boink>                    print the generated Roc to stdout
+//!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
+//!   boink dev [dev options] [build options] app.roc   build, serve and reload on the web host (dev.zig, 12.1)
 
 const std = @import("std");
 const Io = std.Io;
@@ -21,12 +21,12 @@ pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
 
 const usage =
-    \\usage: shpc check|build|test|run [--roc=<roc>] [roc options] [app.roc] [app args]
-    \\       shpc gen [--check] <dir or .shp>...
-    \\       shpc emit <file.shp>
-    \\       shpc explain [--json] <file.shp>
-    \\       shpc lsp
-    \\       shpc dev [--port=N] [--poll-ms=N] [--max-seconds=N] [--server=dev.mjs] [build options] app.roc
+    \\usage: boink check|build|test|run [--roc=<roc>] [roc options] [app.roc] [app args]
+    \\       boink gen [--check] <dir or .boink>...
+    \\       boink emit <file.boink>
+    \\       boink explain [--json] <file.boink>
+    \\       boink lsp
+    \\       boink dev [--port=N] [--poll-ms=N] [--max-seconds=N] [--server=dev.mjs] [build options] app.roc
     \\
 ;
 
@@ -43,7 +43,7 @@ pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(a);
     var ctx: Ctx = .{ .a = a, .io = io, .env = init.environ_map };
     const code = run(&ctx, args) catch |e| blk: {
-        try ctx.err.print(a, "shpc: {s}\n", .{@errorName(e)});
+        try ctx.err.print(a, "boink: {s}\n", .{@errorName(e)});
         break :blk 2;
     };
     flushErr(&ctx);
@@ -70,7 +70,7 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, cmd, "gen")) return genCmd(ctx, args[2..]);
     if (std.mem.eql(u8, cmd, "lsp")) return @import("lsp.zig").main(ctx.io, ctx.env, args[2..]);
     if (std.mem.eql(u8, cmd, "dev")) return @import("dev.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
-    // The read and write labels of each part (docs/SHPADOINKLE_WRITES.md W3); `--json`
+    // The read and write labels of each part (docs/BOINK_WRITES.md W3); `--json`
     // gives them as data (the language server's hover).
     if (std.mem.eql(u8, cmd, "explain") and (args.len == 3 or (args.len == 4 and std.mem.eql(u8, args[2], "--json")))) {
         const json = args.len == 4;
@@ -95,10 +95,10 @@ fn genCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     for (args) |p| {
         if (std.mem.eql(u8, p, "--check")) continue;
         var files: std.ArrayList([]const u8) = .empty;
-        if (std.mem.endsWith(u8, p, ".shp")) {
+        if (std.mem.endsWith(u8, p, ".boink")) {
             try files.append(ctx.a, p);
         } else {
-            files = try shpFiles(ctx, p) orelse return 2;
+            files = try boinkFiles(ctx, p) orelse return 2;
         }
         for (files.items) |f| {
             const r = try compileFile(ctx, f) orelse {
@@ -111,7 +111,7 @@ fn genCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
             const fresh = try sameFile(ctx, roc_path, r.roc) and try sameFile(ctx, map_path, r.map);
             if (fresh) continue;
             if (check_only) {
-                try ctx.err.print(ctx.a, "shpc: {s} is stale: run shpc gen\n", .{roc_path});
+                try ctx.err.print(ctx.a, "boink: {s} is stale: run boink gen\n", .{roc_path});
                 stale += 1;
                 continue;
             }
@@ -124,17 +124,17 @@ fn genCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     return if (stale > 0) 1 else 0;
 }
 
-/// The `.shp` files of a directory (not its subdirectories), sorted.
-fn shpFiles(ctx: *Ctx, dir_path: []const u8) !?std.ArrayList([]const u8) {
+/// The `.boink` files of a directory (not its subdirectories), sorted.
+fn boinkFiles(ctx: *Ctx, dir_path: []const u8) !?std.ArrayList([]const u8) {
     var files: std.ArrayList([]const u8) = .empty;
     var dir = Io.Dir.cwd().openDir(ctx.io, dir_path, .{ .iterate = true }) catch {
-        try ctx.err.print(ctx.a, "shpc: cannot open {s}\n", .{dir_path});
+        try ctx.err.print(ctx.a, "boink: cannot open {s}\n", .{dir_path});
         return null;
     };
     defer dir.close(ctx.io);
     var it = dir.iterate();
     while (try it.next(ctx.io)) |e| {
-        if (e.kind == .file or e.kind == .sym_link) if (std.mem.endsWith(u8, e.name, ".shp"))
+        if (e.kind == .file or e.kind == .sym_link) if (std.mem.endsWith(u8, e.name, ".boink"))
             try files.append(ctx.a, if (std.mem.eql(u8, dir_path, ".")) try ctx.a.dupe(u8, e.name) else try std.fs.path.join(ctx.a, &.{ dir_path, e.name }));
     }
     std.mem.sort([]const u8, files.items, {}, lessStr);
@@ -162,18 +162,18 @@ fn compileFile(ctx: *Ctx, path: []const u8) !?gen.Output {
 
 fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(16 << 20)) catch |e| {
-        try ctx.err.print(ctx.a, "shpc: cannot read {s}: {s}\n", .{ path, @errorName(e) });
+        try ctx.err.print(ctx.a, "boink: cannot read {s}: {s}\n", .{ path, @errorName(e) });
         return null;
     };
     const base = std.fs.path.basename(path);
     const module = base[0 .. base.len - 4];
     var d: diagm.Diag = .{ .gpa = ctx.a, .file = path, .src = src };
     if (module.len == 0 or !std.ascii.isUpper(module[0])) {
-        try ctx.err.print(ctx.a, "shpc: {s}: the file name is the module name and must start with a capital letter\n", .{path});
+        try ctx.err.print(ctx.a, "boink: {s}: the file name is the module name and must start with a capital letter\n", .{path});
         return null;
     }
     for (module) |c| if (!std.ascii.isAlphanumeric(c)) {
-        try ctx.err.print(ctx.a, "shpc: {s}: the file name is the module name: letters and digits only\n", .{path});
+        try ctx.err.print(ctx.a, "boink: {s}: the file name is the module name: letters and digits only\n", .{path});
         return null;
     };
     const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain }, &d) catch |e| switch (e) {
@@ -189,7 +189,7 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
     return r;
 }
 
-/// Each use of a sibling component (`Tag.shp` in the template's directory) checked
+/// Each use of a sibling component (`Tag.boink` in the template's directory) checked
 /// against its `Props` (scope.zig `checkUses`): a missing prop is an error (the build
 /// stops, roc would report it at the generated code), an unknown one a warning.
 fn checkUses(ctx: *Ctx, path: []const u8, src: []const u8, d: *diagm.Diag) !void {
@@ -205,7 +205,7 @@ fn checkUses(ctx: *Ctx, path: []const u8, src: []const u8, d: *diagm.Diag) !void
         for (comps.items) |c| {
             if (std.mem.eql(u8, c.name, u.name)) break;
         } else {
-            const p = try std.fmt.allocPrint(ctx.a, "{s}/{s}.shp", .{ dir, u.name });
+            const p = try std.fmt.allocPrint(ctx.a, "{s}/{s}.boink", .{ dir, u.name });
             const csrc = Io.Dir.cwd().readFileAlloc(ctx.io, p, ctx.a, .limited(16 << 20)) catch continue;
             const props = try scopem.componentProps(ctx.a, csrc) orelse continue;
             try comps.append(ctx.a, .{ .name = u.name, .props = props });
@@ -220,8 +220,8 @@ fn checkUses(ctx: *Ctx, path: []const u8, src: []const u8, d: *diagm.Diag) !void
     };
 }
 
-const begin_mark = "# shpc: generated files (begin)";
-const end_mark = "# shpc: generated files (end)";
+const begin_mark = "# boink: generated files (begin)";
+const end_mark = "# boink: generated files (end)";
 
 /// Keep `Foo.roc` and `Foo.roc.map` in the marked block of `dir/.gitignore`.
 fn gitignore(ctx: *Ctx, dir: []const u8, module: []const u8) !void {
@@ -259,9 +259,9 @@ fn gitignore(ctx: *Ctx, dir: []const u8, module: []const u8) !void {
     try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = o.items });
 }
 
-// ---- shpc check|build|test|run: stage, roc, map the report back (P9, 6) ----
+// ---- boink check|build|test|run: stage, roc, map the report back (P9, 6) ----
 
-/// The copy of an app that roc compiles: `<app dir>/.shpc/<app>/` holds the
+/// The copy of an app that roc compiles: `<app dir>/.boink/<app>/` holds the
 /// generated module of each template and a copy of each other `.roc` file of the
 /// app directory. The copy is two directories deeper, so each relative path in
 /// the app header and in `import "file"` gets `../../` (lines stay where they are).
@@ -270,8 +270,8 @@ const Stage = struct {
     abs: []const u8,
     app_abs: []const u8,
     cwd: []const u8,
-    /// Generated modules: `Foo.roc` -> the `.shp` path as the user names it.
-    shp: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// Generated modules: `Foo.roc` -> the `.boink` path as the user names it.
+    boink: std.StringHashMapUnmanaged([]const u8) = .empty,
 };
 
 fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
@@ -312,8 +312,8 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const app = pass.items[app_at.?];
     const app_dir = std.fs.path.dirname(app) orelse ".";
 
-    const shps = try shpFiles(ctx, app_dir) orelse return 2;
-    if (shps.items.len == 0) {
+    const boinks = try boinkFiles(ctx, app_dir) orelse return 2;
+    if (boinks.items.len == 0) {
         // No templates: plain roc, with the terminal.
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.a, &.{ roc, sub });
@@ -322,7 +322,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         return spawnInherit(ctx, argv.items);
     }
 
-    var st = try stage(ctx, app_dir, std.fs.path.stem(app), shps.items) orelse return 1;
+    var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items) orelse return 1;
     flushErr(ctx);
     pass.items[app_at.?] = try std.fs.path.join(ctx.a, &.{ st.dir, std.fs.path.basename(app) });
 
@@ -336,7 +336,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         try argv.appendSlice(ctx.a, pass.items);
     }
     const res = std.process.run(ctx.a, ctx.io, .{ .argv = argv.items }) catch |e| {
-        try ctx.err.print(ctx.a, "shpc: cannot run {s}: {s}\n", .{ roc, @errorName(e) });
+        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ roc, @errorName(e) });
         return 2;
     };
     try Io.File.stdout().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stdout));
@@ -376,7 +376,7 @@ fn appendCheckOptions(ctx: *Ctx, argv: *std.ArrayList([]const u8), pass: []const
 fn spawnInherit(ctx: *Ctx, argv: []const []const u8) !u8 {
     flushErr(ctx);
     var child = std.process.spawn(ctx.io, .{ .argv = argv }) catch |e| {
-        try ctx.err.print(ctx.a, "shpc: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
+        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
         return 2;
     };
     const term = try child.wait(ctx.io);
@@ -386,15 +386,15 @@ fn spawnInherit(ctx: *Ctx, argv: []const []const u8) !u8 {
     };
 }
 
-fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, shps: []const []const u8) !?Stage {
+fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8) !?Stage {
     const io = ctx.io;
     const cwd = Io.Dir.cwd();
-    const top = try std.fs.path.join(ctx.a, &.{ app_dir, ".shpc" });
+    const top = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink" });
     const dir = try std.fs.path.join(ctx.a, &.{ top, name });
     try cwd.createDirPath(io, dir);
     // The directory ignores itself, so no .gitignore of the user changes.
     try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ top, ".gitignore" }), "*\n");
-    // One shpc at a time per app: a second waits here. The lock goes with the process.
+    // One boink at a time per app: a second waits here. The lock goes with the process.
     const lock_path = try std.fmt.allocPrint(ctx.a, "{s}/{s}.lock", .{ top, name });
     _ = try cwd.createFile(io, lock_path, .{ .lock = .exclusive, .truncate = false });
 
@@ -407,7 +407,7 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, shps: []const []const
     };
     var keep: std.StringHashMapUnmanaged(void) = .empty;
     var failed = false;
-    for (shps) |f| {
+    for (boinks) |f| {
         const r = try compileFile(ctx, f) orelse {
             failed = true;
             continue;
@@ -419,7 +419,7 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, shps: []const []const
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
         try keep.put(ctx.a, roc_name, {});
         try keep.put(ctx.a, map_name, {});
-        try st.shp.put(ctx.a, roc_name, f);
+        try st.boink.put(ctx.a, roc_name, f);
     }
     if (failed) return null;
     var src_dir = try cwd.openDir(io, app_dir, .{ .iterate = true });
@@ -427,8 +427,8 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, shps: []const []const
     var it = src_dir.iterate();
     while (try it.next(io)) |e| {
         if (!(e.kind == .file or e.kind == .sym_link) or !std.mem.endsWith(u8, e.name, ".roc")) continue;
-        // `Foo.roc` next to `Foo.shp` is an old `shpc gen` output: the copy has the fresh one.
-        if (st.shp.contains(e.name)) continue;
+        // `Foo.roc` next to `Foo.boink` is an old `boink gen` output: the copy has the fresh one.
+        if (st.boink.contains(e.name)) continue;
         const name_copy = try ctx.a.dupe(u8, e.name);
         const src = try src_dir.readFileAlloc(io, e.name, ctx.a, .limited(64 << 20));
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, name_copy }), try deepen(ctx.a, src));
@@ -621,9 +621,9 @@ fn isCaretLine(l: []const u8) bool {
 }
 
 /// The report of roc on the copy, told at the user's files: a location in a
-/// generated module becomes the `.shp` location, with the template line and a
+/// generated module becomes the `.boink` location, with the template line and a
 /// caret in place of the generated line; a location in a copied module, the
-/// module itself. Code shpc wrote has no map entry: the template part it was
+/// module itself. Code boink wrote has no map entry: the template part it was
 /// written for, with roc's excerpt of the generated code.
 fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
     var lines: std.ArrayList([]const u8) = .empty;
@@ -648,7 +648,7 @@ fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
         }
         const base = abs[st.abs.len + 1 ..];
         const orig_abs = try std.fs.path.join(ctx.a, &.{ st.app_abs, base });
-        const shp = st.shp.get(base) orelse {
+        const boink = st.boink.get(base) orelse {
             // A copied module, or the summary line: the user's file.
             const loc = if (h.line) |l|
                 try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, orig_abs, rel), l, h.col })
@@ -663,22 +663,22 @@ fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
         };
         const map = try loadMap(ctx, try std.fmt.allocPrint(ctx.a, "{s}.map", .{abs})) orelse &.{};
         const gen_src = Io.Dir.cwd().readFileAlloc(ctx.io, abs, ctx.a, .limited(64 << 20)) catch "";
-        // Text of the template: the map. Code shpc wrote: the `# Foo.shp:L:C what`
+        // Text of the template: the map. Code boink wrote: the `# Foo.boink:L:C what`
         // comment above it names the template part it was written for.
         var wrote: ?[]const u8 = null;
         const p = lookup(map, gl, h.col) orelse blk: {
             const c = wroteFor(gen_src, gl) orelse {
                 try o.appendSlice(ctx.a, line);
-                try o.print(ctx.a, "\n\nIn code that shpc wrote for {s}, not text of the template: an shpc bug, or an error the template caused there. The generated module is {s}.", .{ shp, try shown(ctx, st, abs, rel) });
+                try o.print(ctx.a, "\n\nIn code that boink wrote for {s}, not text of the template: an boink bug, or an error the template caused there. The generated module is {s}.", .{ boink, try shown(ctx, st, abs, rel) });
                 continue;
             };
             wrote = c.what;
             break :blk Pos{ .line = c.line, .col = c.col, .end = c.col + 1 };
         };
-        const shp_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, shp });
-        try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, shp_abs, rel), p.line, p.col })));
-        const shp_src = Io.Dir.cwd().readFileAlloc(ctx.io, shp, ctx.a, .limited(16 << 20)) catch continue;
-        const s_full = lineOf(shp_src, p.line);
+        const boink_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, boink });
+        try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, boink_abs, rel), p.line, p.col })));
+        const boink_src = Io.Dir.cwd().readFileAlloc(ctx.io, boink, ctx.a, .limited(16 << 20)) catch continue;
+        const s_full = lineOf(boink_src, p.line);
         const s_line = std.mem.trimStart(u8, s_full, " \t");
         const s_ind = s_full.len - s_line.len;
         const at = (p.col - 1) -| @as(u32, @intCast(s_ind));
@@ -689,7 +689,7 @@ fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
         if (wrote) |what| {
             // Keep roc's excerpt of the generated code, under the template line.
             try ex.append(ctx.a, '^');
-            try o.print(ctx.a, "\n\n{s}\n\nshpc wrote the code below for this `{s}` ({s}:{d}:{d}):", .{ ex.items, what, try shown(ctx, st, abs, rel), gl, h.col });
+            try o.print(ctx.a, "\n\n{s}\n\nboink wrote the code below for this `{s}` ({s}:{d}:{d}):", .{ ex.items, what, try shown(ctx, st, abs, rel), gl, h.col });
             continue;
         }
         // Roc's excerpt: the generated line (indent dropped) and its carets.
@@ -718,7 +718,7 @@ fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
     return o.toOwnedSlice(ctx.a);
 }
 
-/// The `# Foo.shp:L:C what` comment above line `n` of a generated module, in
+/// The `# Foo.boink:L:C what` comment above line `n` of a generated module, in
 /// the same top-level definition.
 fn wroteFor(gen_src: []const u8, n: u32) ?struct { line: u32, col: u32, what: []const u8 } {
     var k = n;
@@ -729,7 +729,7 @@ fn wroteFor(gen_src: []const u8, n: u32) ?struct { line: u32, col: u32, what: []
         if (std.mem.startsWith(u8, t, "# ")) {
             const sp = std.mem.indexOfScalarPos(u8, t, 2, ' ') orelse t.len;
             const loc = t[2..sp];
-            const at = std.mem.indexOf(u8, loc, ".shp:") orelse continue;
+            const at = std.mem.indexOf(u8, loc, ".boink:") orelse continue;
             var nums = std.mem.tokenizeScalar(u8, loc[at + 5 ..], ':');
             const line = std.fmt.parseInt(u32, nums.next() orelse continue, 10) catch continue;
             const col = std.fmt.parseInt(u32, nums.next() orelse continue, 10) catch continue;
@@ -792,21 +792,21 @@ test "deepen: header paths and file imports get ../../, URLs and other strings s
 
 test "header and reheader keep the width" {
     const a = std.testing.allocator;
-    const line = "── ✗ type mismatch ─────────────────── ex/.shpc/app/TodoMvc.roc:137:26";
+    const line = "── ✗ type mismatch ─────────────────── ex/.boink/app/TodoMvc.roc:137:26";
     const h = header(line).?;
-    try std.testing.expectEqualStrings("ex/.shpc/app/TodoMvc.roc", h.file);
+    try std.testing.expectEqualStrings("ex/.boink/app/TodoMvc.roc", h.file);
     try std.testing.expectEqual(@as(?u32, 137), h.line);
     try std.testing.expectEqual(@as(u32, 26), h.col);
-    const r = try reheader(a, line, h, "ex/TodoMvc.shp:77:52");
+    const r = try reheader(a, line, h, "ex/TodoMvc.boink:77:52");
     defer a.free(r);
     const width = std.unicode.utf8CountCodepoints;
     try std.testing.expectEqual(try width(line), try width(r));
-    try std.testing.expect(std.mem.endsWith(u8, r, "─── ex/TodoMvc.shp:77:52"));
+    try std.testing.expect(std.mem.endsWith(u8, r, "─── ex/TodoMvc.boink:77:52"));
     try std.testing.expect(std.mem.startsWith(u8, r, "── ✗ type mismatch ───"));
-    const r2 = try reheader(a, line, h, "a/very/long/path/to/the/template/file/TodoMvc.shp:77:52");
+    const r2 = try reheader(a, line, h, "a/very/long/path/to/the/template/file/TodoMvc.boink:77:52");
     defer a.free(r2);
-    try std.testing.expect(std.mem.endsWith(u8, r2, "── a/very/long/path/to/the/template/file/TodoMvc.shp:77:52"));
-    const s = header("── 1 error and 0 warnings ──── ex/.shpc/app/app.roc").?;
+    try std.testing.expect(std.mem.endsWith(u8, r2, "── a/very/long/path/to/the/template/file/TodoMvc.boink:77:52"));
+    const s = header("── 1 error and 0 warnings ──── ex/.boink/app/app.roc").?;
     try std.testing.expect(s.line == null);
 }
 

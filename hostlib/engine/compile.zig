@@ -1,5 +1,5 @@
-//! Template compiler shared by the block host (platforms/shpadoinkle, the web) and the
-//! desktop engine (platforms/dvui; docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.2,
+//! Template compiler shared by the block host (platforms/web, the web) and the
+//! desktop engine (platforms/dvui; docs/BOINK_SIGNALS.md 8.2,
 //! docs/gpu/DESIGN.md 6.10). It reads the flat ops of packages/core/Template.roc one
 //! time and gives templates: node refs, holes, handlers, slots and subscriptions. The
 //! op codes, slots, holes, handler grouping, modes and gates are the same for both;
@@ -83,7 +83,7 @@ pub const SLOT_GATE: u8 = 6;
 /// The least `n` of an EACH_SEL op that is a gate (`n` - GATE_N is its number in `gates`).
 pub const GATE_N: u32 = 2;
 
-// Handler modes (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 4.6). UP: the origin is
+// Handler modes (docs/BOINK_SIGNALS.md, 4.6). UP: the origin is
 // the scope of the list around the item. QUIET: the write changes no list an
 // `each` shows, so the refresh skips the items that are not on the origin path;
 // with sets only `on_select` keeps it (`setsMode`; quiet is gone, W7). DVUI's
@@ -98,7 +98,7 @@ pub const MODE_SHAPE: u8 = 4;
 
 pub const NONE: u32 = 0xFFFF_FFFF;
 
-/// Read and write sets (docs/SHPC_DESIGN.md 5.11, docs/SHPADOINKLE_WRITES.md 3.1). The
+/// Read and write sets (docs/TEMPLATES_DESIGN.md 5.11, docs/BOINK_WRITES.md 3.1). The
 /// `b` of a hole, each, switch or handler op is a list of tokens split by a space, one
 /// for each set (an `each`: its keys, then its watched hole). A token that starts with a
 /// digit is a mask over the label table around the op (op KEYED with `n` LABEL_TABLE:
@@ -305,12 +305,12 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// (MODE_SHAPE) when all of them are quiet (shape) and have the same origin.
         /// `deps`: the set of paths they write (`writeMask` gives its read bits; ALL: unknown).
         /// `name`: the event, without the write labels that follow it after a space
-        /// (`"input draft"`, docs/SHPADOINKLE_WRITES.md 3.1); `event` is the op's whole text.
+        /// (`"input draft"`, docs/BOINK_WRITES.md 3.1); `event` is the op's whole text.
         /// `reply`: the write set of its replies and task writes: the labels of the label
-        /// scope around it (its zoom, docs/SHPADOINKLE_WRITES.md 3.5), or all. Not `deps`: a
+        /// scope around it (its zoom, docs/BOINK_WRITES.md 3.5), or all. Not `deps`: a
         /// template's write set covers the handler's own statements only.
         /// `drop_self`: every act of the event is a drop-self `remove_if` (`n` 1 on its op):
-        /// it removes its own item from a stored list, or nothing (docs/SHPADOINKLE_WRITES.md 3.3).
+        /// it removes its own item from a stored list, or nothing (docs/BOINK_WRITES.md 3.3).
         /// `edits`: the lists it changes only by edit reports (`=path` among its labels, W5;
         /// they are in `deps` too: every other reader of the list refreshes).
         pub const Handler = struct { ref: u32, event: *const S, name: []const u8, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {}, reply: Deps = if (use_sets) ALL else {}, drop_self: bool = false, edits: Deps = if (use_sets) 0 else {} };
@@ -326,7 +326,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// op, W5): an edit report of a handler that names its list applies to it.
         /// The `deps` of an `each_with` (op 9, `n` 1) on a host with sets: what its items
         /// watch, when the each is directly under a pair scope (`rows|shared`, its second
-        /// side) or its op's `b` states the set (shpc: the outer fields the items read); else
+        /// side) or its op's `b` states the set (boink: the outer fields the items read); else
         /// all. A write that overlaps labelled ones refreshes every item with no fingerprint
         /// call (W4); an unlabelled one (all) keeps the fingerprint (W6).
         pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps, stored: bool = false, fold: bool = false };
@@ -1017,7 +1017,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 SUB => {
                     const mode: u8 = setsMode(@intCast(o.n & 7));
                     // Without bit 3 the set is the label scope's (all at the root), as for a
-                    // handler with no labels (W3: shpc scopes a set that does not fit in `n`).
+                    // handler with no labels (W3: boink scopes a set that does not fit in `n`).
                     const deps: Deps = if (use_sets) (if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false)) else {};
                     if (html) {
                         try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps });
@@ -1158,7 +1158,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         }
 
         /// With sets the quiet bit means nothing: the labels say what a handler or task
-        /// writes (docs/SHPADOINKLE_WRITES.md 3.7; quiet is gone, W7). `on_select` (mode 3,
+        /// writes (docs/BOINK_WRITES.md 3.7; quiet is gone, W7). `on_select` (mode 3,
         /// up and quiet) keeps it: it writes the selection, by construction. A host without
         /// sets (the DVUI host, `Prop.quiet`) keeps the bit.
         fn setsMode(mode: u8) u8 {

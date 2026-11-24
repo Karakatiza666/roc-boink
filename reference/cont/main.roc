@@ -1,4 +1,4 @@
-## `Cont`: Shpadoinkle continuations as the `Msg` of a Joy app (Stage 1).
+## `Cont`: Boink continuations as the `Msg` of a Joy app (Stage 1).
 ## The block platform and its packages are in ../../platforms and ../../packages.
 package
 	[Cont]

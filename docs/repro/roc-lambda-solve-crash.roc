@@ -7,7 +7,7 @@
 # crashes the same way; there a U64 result alone is not enough, and no small
 # workaround was found. Not yet reported upstream.
 app [Model, init!, view] {
-	pf: platform "../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }

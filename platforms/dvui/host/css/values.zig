@@ -7,7 +7,7 @@
 //!
 //! A value is parsed from the token slice of one declaration after substitution.
 //! Colors end as 8-bit sRGB (gamut clipped), or a theme role the host resolves at
-//! draw time (`--shp-primary` on a window is a `theme_token`).
+//! draw time (`--boink-primary` on a window is a `theme_token`).
 const std = @import("std");
 const tok = @import("tokenizer.zig");
 const Token = tok.Token;

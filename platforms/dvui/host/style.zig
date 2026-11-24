@@ -4,11 +4,11 @@
 //!
 //! - **Per window.** Every `window` node with `stylesheet` attributes (static or
 //!   `stylesheet_of` holes) has its sheets, in order, after the UA sheet; its theme
-//!   roles as custom properties `--shp-<role>` (values the walk resolves at draw time,
+//!   roles as custom properties `--boink-<role>` (values the walk resolves at draw time,
 //!   so a theme switch needs no cascade); its media (size, scheme, reduced motion) and
 //!   which media conditions hold.
 //! - **Which nodes cascade.** A node in a window with an author sheet, or with inline
-//!   CSS (`Dvui.style("...")`: the `css` attribute), or every node with `SHP_CSS_FULL=1`.
+//!   CSS (`Dvui.style("...")`: the `css` attribute), or every node with `BOINK_CSS_FULL=1`.
 //!   Any other node keeps today's path: its typed props, parsed once per prototype and
 //!   per hole change, are its whole inline origin.
 //! - **Typed props are inline declarations.** The style of a cascaded node is built
@@ -37,7 +37,7 @@ const std = @import("std");
 const css = @import("css/root.zig");
 const tree_mod = @import("tree.zig");
 const props = @import("props.zig");
-const compile = @import("shp_engine").compile;
+const compile = @import("boink_engine").compile;
 
 const Tree = tree_mod.Tree;
 const Node = tree_mod.Node;
@@ -369,7 +369,7 @@ pub const Styler = struct {
 
     /// Hook into the tree (already mounted, maybe): CSS anywhere turns the styler on
     /// and queues every element. `full`: every node through the cascade
-    /// (`SHP_CSS_FULL=1`, the typed-props-through-the-engine check).
+    /// (`BOINK_CSS_FULL=1`, the typed-props-through-the-engine check).
     pub fn attach(s: *Styler) void {
         const t = s.tree;
         t.styler = s;
@@ -595,7 +595,7 @@ pub const Styler = struct {
     fn addRole(s: *Styler, w: *Win, role: []const u8) void {
         const a = s.long.allocator();
         var name: std.ArrayList(u8) = .empty;
-        name.appendSlice(a, "--shp-") catch oom();
+        name.appendSlice(a, "--boink-") catch oom();
         for (role) |c| name.append(a, if (c == '_') '-' else c) catch oom();
         if (w.vars.map.get(name.items) != null) return;
         const t = a.alloc(css.tokenizer.Token, 1) catch oom();
@@ -1184,7 +1184,7 @@ fn noEffect(v: PV) bool {
 }
 
 /// Taffy lays out the windows without a `layout` prop (the default; false under
-/// SHP_LAYOUT=dvui; set by `place.State.init`). The layout notes "until M3" are reported
+/// BOINK_LAYOUT=dvui; set by `place.State.init`). The layout notes "until M3" are reported
 /// only in a DVUI-layout window.
 pub var layout_css: bool = true;
 
@@ -1721,7 +1721,7 @@ pub fn dump(s: *Styler, h: u32, out: *std.ArrayList(u8)) void {
     var it = c.vars.map.iterator();
     var nv: usize = 0;
     while (it.next()) |kv| {
-        if (std.mem.startsWith(u8, kv.key_ptr.*, "--shp-")) continue;
+        if (std.mem.startsWith(u8, kv.key_ptr.*, "--boink-")) continue;
         nv += 1;
         out.print(a, "  {s}: ", .{kv.key_ptr.*}) catch oom();
         css.tokenizer.write(kv.value_ptr.*, out, a) catch oom();
@@ -1779,7 +1779,7 @@ test "styler: sheet, inline CSS, typed props in order, states, var(), invalidati
     defer s.deinit();
     s.attach();
     const sheet =
-        \\.card { padding: 8px; background: var(--shp-surface); border: 1px solid red; border-radius: 4px 4px 0 0 }
+        \\.card { padding: 8px; background: var(--boink-surface); border: 1px solid red; border-radius: 4px 4px 0 0 }
         \\.card:hover { background: #ff0000; opacity: 50% }
         \\label { color: blue; text-align: center }
         \\.gone { display: none }

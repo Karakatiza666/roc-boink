@@ -3,7 +3,7 @@
 //! 4 not found (`text` the path), 5 denied (`text` the path), 6 another error (`text` its
 //! name), 8 too large (`num` the bound).
 //!
-//! `write` is atomic: the bytes go to `PATH.shp-tmp-PID-N` next to the target, which is
+//! `write` is atomic: the bytes go to `PATH.boink-tmp-PID-N` next to the target, which is
 //! synced and renamed over it, then the directory is synced. A cancel before the rename
 //! removes the temporary file and keeps the old one. Watches ignore the temporary names.
 
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// The default bound of `read` (`num` 0).
 pub const READ_MAX: u64 = 256 << 20;
 /// The part of a temporary file's name that watches skip.
-pub const TMP_MARK: &str = ".shp-tmp-";
+pub const TMP_MARK: &str = ".boink-tmp-";
 
 static TMP_NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -157,11 +157,11 @@ fn list(path: &str) -> Answer {
 }
 
 /// Kind 36: the app's data directory (`$XDG_DATA_HOME/<app>`, by default
-/// `~/.local/share/<app>`), created when missing. `<app>`: `SHP_APP_NAME`, else the
+/// `~/.local/share/<app>`), created when missing. `<app>`: `BOINK_APP_NAME`, else the
 /// executable's name.
 pub fn data_dir() -> Answer {
-    let app = std::env::var("SHP_APP_NAME").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| {
-        std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| "shpadoinkle".into())
+    let app = std::env::var("BOINK_APP_NAME").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| {
+        std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| "boink".into())
     });
     let base = match std::env::var("XDG_DATA_HOME").ok().filter(|s| !s.is_empty()) {
         Some(b) => b,
@@ -184,7 +184,7 @@ mod tests {
     #[test]
     fn write_read_list_delete() {
         let root = std::env::var("TMPDIR").unwrap_or_else(|_| ".".into());
-        let dir = format!("{root}/shp-files-test-{}", std::process::id());
+        let dir = format!("{root}/boink-files-test-{}", std::process::id());
         let c = Cancel::new();
         assert_eq!(run(Op::MakeDir, &format!("{dir}/sub"), vec![], 0, &c).0, 200);
         assert_eq!(run(Op::Write, &format!("{dir}/a.txt"), b"hello".to_vec(), 0, &c).0, 200);

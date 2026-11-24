@@ -9,7 +9,7 @@
 //! the document of the handle it names (CLONE and MOVE: of `before`; the end of the
 //! root, `before = NONE`, is the main window's `<body>`).
 //!
-//! - **Windows** are `shp-window` elements (`Window.window` in `platforms/desktop`).
+//! - **Windows** are `boink-window` elements (`Window.window` in `platforms/desktop`).
 //!   The first one mounted in the main document is the main window: its content stays in
 //!   place. Every other one gets a new document: its element stays where the view put
 //!   it (it is the window's attribute holder, never painted), and its only child, the
@@ -59,18 +59,18 @@ pub fn is_void(tag: &str) -> bool {
 }
 
 /// The `id` of dev mode's error overlay (`BlitzView::set_overlay`).
-pub const OVERLAY_ID: &str = "shp-dev-error";
+pub const OVERLAY_ID: &str = "boink-dev-error";
 const OVERLAY_CSS: &str = "position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 2147483647; margin: 0; padding: 16px; overflow: auto; background: #18181b; color: #fafafa; font-family: monospace; font-size: 13px; line-height: 1.4; text-align: left;";
 const OVERLAY_TITLE_CSS: &str = "color: #f87171; font-weight: bold; margin: 0 0 12px 0;";
 const OVERLAY_TEXT_CSS: &str = "margin: 0; white-space: pre-wrap; font-family: monospace;";
 /// The `id` of dev mode's notice (`BlitzView::set_notice`): "model not kept" after a reload.
-pub const NOTICE_ID: &str = "shp-dev-notice";
+pub const NOTICE_ID: &str = "boink-dev-notice";
 /// A banner at the bottom that takes no pointer: the app under it runs (with a fresh model)
 /// and keeps its input; one below the error overlay's z-index.
 const NOTICE_CSS: &str = "position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 2147483646; pointer-events: none; margin: 0; padding: 8px 12px; border-radius: 6px; background: #27272a; color: #fafafa; border-left: 4px solid #fbbf24; font-family: sans-serif; font-size: 13px; line-height: 1.4; text-align: left; white-space: pre-wrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);";
 
 /// The host's additions to Blitz's user-agent sheet.
-const HOST_UA_CSS: &str = "shp-window { display: block; }\n";
+const HOST_UA_CSS: &str = "boink-window { display: block; }\n";
 
 /// The size of a secondary window that names none (logical px).
 pub const DEFAULT_CHILD_SIZE: (f64, f64) = (480.0, 360.0);
@@ -78,7 +78,7 @@ pub const DEFAULT_CHILD_SIZE: (f64, f64) = (480.0, 360.0);
 /// A handler a node listens with: (event, block handle, handler index).
 pub type Listener = (String, u32, u32);
 
-/// What a `shp-window` element asks of its OS window (logical px). Read again whenever
+/// What a `boink-window` element asks of its OS window (logical px). Read again whenever
 /// one of its attributes changes; the window loop applies what differs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WinAttrs {
@@ -140,7 +140,7 @@ pub struct BlitzView {
     pub listeners: HashMap<NodeId, Vec<Listener>>,
     /// (Template id, namespace) -> the fragment parsed in this document (detached).
     protos: HashMap<(u32, Ns), Proto>,
-    /// This window's `shp-window` element: (the window whose document holds it, node).
+    /// This window's `boink-window` element: (the window whose document holds it, node).
     pub el: Option<(usize, NodeId)>,
     /// What the element asks for.
     pub attrs: WinAttrs,
@@ -158,9 +158,9 @@ pub struct BlitzView {
 pub struct Blitz {
     pub wins: Vec<Option<BlitzView>>,
     handles: Vec<Option<(usize, NodeId)>>,
-    /// Template id -> (HTML, refs, has a `shp-window`).
+    /// Template id -> (HTML, refs, has a `boink-window`).
     templates: HashMap<u32, (String, Vec<Vec<u32>>, bool)>,
-    /// `shp-window` elements: (window of the document holding it, node) -> its window.
+    /// `boink-window` elements: (window of the document holding it, node) -> its window.
     win_of_el: HashMap<(usize, NodeId), usize>,
     fonts: Fonts,
     /// Windows made since the last `take_opened` (the window loop opens OS windows).
@@ -495,7 +495,7 @@ impl Blitz {
         self.handles.get(h as usize).copied().flatten()
     }
 
-    /// The window of a `shp-window` element (in the document of window `doc`).
+    /// The window of a `boink-window` element (in the document of window `doc`).
     pub fn window_of_element(&self, doc: usize, n: NodeId) -> Option<usize> {
         self.win_of_el.get(&(doc, n)).copied()
     }
@@ -521,7 +521,7 @@ impl Blitz {
         while i < ops.len() {
             match &ops[i] {
                 Op::Template { id, html, refs } => {
-                    if self.templates.insert(*id, (html.clone(), refs.clone(), html.contains("<shp-window"))).is_some() {
+                    if self.templates.insert(*id, (html.clone(), refs.clone(), html.contains("<boink-window"))).is_some() {
                         for v in self.wins.iter_mut().flatten() {
                             v.forget_proto(*id);
                         }
@@ -640,7 +640,7 @@ impl Blitz {
                     if *has_window {
                         let mut stack: Vec<NodeId> = clones.iter().rev().copied().collect();
                         while let Some(n) = stack.pop() {
-                            if m.element_name(n).is_some_and(|q| &*q.local == "shp-window") {
+                            if m.element_name(n).is_some_and(|q| &*q.local == "boink-window") {
                                 found.push((k, n, *base, refs.len()));
                             }
                             for &c in m.doc.get_node(n).unwrap().children.iter().rev() {
@@ -734,7 +734,7 @@ impl Blitz {
         (i, found, gone)
     }
 
-    /// A `shp-window` element was cloned into window `d`'s document: the main window's
+    /// A `boink-window` element was cloned into window `d`'s document: the main window's
     /// element, or a new window with its own document (5.3).
     fn open_window(&mut self, (d, el, base, nrefs): Found) {
         if d == 0 && self.wins[0].as_ref().is_some_and(|w| w.el.is_none()) {
@@ -771,7 +771,7 @@ impl Blitz {
                     moved.push((c, a));
                 } else if !self.warned_static {
                     self.warned_static = true;
-                    eprintln!("[host] a shp-window has content of its own, not in a slot: make it with Window.window (it stays unpainted)");
+                    eprintln!("[host] a boink-window has content of its own, not in a slot: make it with Window.window (it stays unpainted)");
                 }
             }
         }
@@ -905,7 +905,7 @@ impl Blitz {
         Ok(out)
     }
 
-    /// The window an element is shown in: its document's, or for a `shp-window`
+    /// The window an element is shown in: its document's, or for a `boink-window`
     /// element, the window it makes.
     pub fn window_shown(&self, k: usize, n: NodeId) -> usize {
         self.win_of_el.get(&(k, n)).copied().unwrap_or(k)
@@ -922,7 +922,7 @@ fn remove(m: &mut DocumentMutator, n: NodeId, k: usize, listeners: &mut HashMap<
     });
 }
 
-/// A `shp-window` element's attributes.
+/// A `boink-window` element's attributes.
 fn read_attrs(v: &BlitzView, el: NodeId) -> WinAttrs {
     let Some(e) = v.doc.get_node(el).and_then(|n| n.element_data()) else { return WinAttrs::default() };
     let num = |name: &str| e.attrs().iter().find(|a| &*a.name.local == name).and_then(|a| a.value.trim().parse::<f64>().ok());
@@ -1071,7 +1071,7 @@ mod tests {
         assert_eq!(v.main().get(n).element_data().unwrap().checkbox_input_checked(), Some(false));
     }
 
-    /// Two windows: the first `shp-window` is the main one (content in place); the second
+    /// Two windows: the first `boink-window` is the main one (content in place); the second
     /// gets a document of its own, and the content cloned before its anchor lands there.
     /// Removing its element closes it; the law's canon puts its body back in place.
     #[test]
@@ -1080,7 +1080,7 @@ mod tests {
         v.apply_all(&[
             Op::Template {
                 id: 0,
-                html: "<shp-window title=\"Main\"><p>m</p></shp-window><shp-window title=\"Two\" width=\"300\" height=\"200\"><!----></shp-window>".into(),
+                html: "<boink-window title=\"Main\"><p>m</p></boink-window><boink-window title=\"Two\" width=\"300\" height=\"200\"><!----></boink-window>".into(),
                 refs: vec![vec![0], vec![1], vec![1, 0]],
             },
             Op::Template { id: 1, html: "<b id=\"x\"><!----></b>".into(), refs: vec![vec![0], vec![0, 0]] },
@@ -1098,7 +1098,7 @@ mod tests {
         assert_eq!(v.main().query_all("#x").unwrap().len(), 0);
         assert_eq!(
             v.canon(),
-            "<shp-window title=\"Main\"><p>m</p></shp-window><shp-window height=\"200\" title=\"Two\" width=\"300\"><b id=\"x\">hi</b></shp-window>"
+            "<boink-window title=\"Main\"><p>m</p></boink-window><boink-window height=\"200\" title=\"Two\" width=\"300\"><b id=\"x\">hi</b></boink-window>"
         );
         let _ = v.take_changed();
         v.apply_all(&[Op::Attr { h: 1, name: "title".into(), value: "Deux".into() }]);
@@ -1119,29 +1119,29 @@ mod tests {
     fn dev_overlay() {
         let mut v = view();
         v.apply_all(&[
-            Op::Template { id: 0, html: "<shp-window title=\"Main\"><p>m</p></shp-window><!---->".into(), refs: vec![vec![0], vec![1]] },
+            Op::Template { id: 0, html: "<boink-window title=\"Main\"><p>m</p></boink-window><!---->".into(), refs: vec![vec![0], vec![1]] },
             Op::Clone { tmpl: 0, base: 0, before: NONE },
         ]);
         let canon = v.canon();
         v.set_overlay(Some("App.roc:3:1: type mismatch"));
         assert_eq!(v.canon(), canon);
-        assert_eq!(v.main().query_all("#shp-dev-error").unwrap().len(), 1);
+        assert_eq!(v.main().query_all("#boink-dev-error").unwrap().len(), 1);
         assert!(v.main().overlay_text().unwrap().ends_with("App.roc:3:1: type mismatch"));
         // A window opened while the error shows gets it too; ops still land in <body>.
         v.apply_all(&[
-            Op::Template { id: 1, html: "<shp-window title=\"Two\"><!----></shp-window>".into(), refs: vec![vec![0], vec![0, 0]] },
+            Op::Template { id: 1, html: "<boink-window title=\"Two\"><!----></boink-window>".into(), refs: vec![vec![0], vec![0, 0]] },
             Op::Clone { tmpl: 1, base: 2, before: 1 },
             Op::Text { h: 1, value: "x".into() },
         ]);
         assert_eq!(v.open(), vec![0, 1]);
-        assert_eq!(v.win(1).unwrap().query_all("#shp-dev-error").unwrap().len(), 1);
+        assert_eq!(v.win(1).unwrap().query_all("#boink-dev-error").unwrap().len(), 1);
         v.set_overlay(Some("second"));
-        assert_eq!(v.main().query_all("#shp-dev-error").unwrap().len(), 1);
+        assert_eq!(v.main().query_all("#boink-dev-error").unwrap().len(), 1);
         assert!(v.win(1).unwrap().overlay_text().unwrap().ends_with("second"));
         v.set_overlay(None);
-        assert_eq!(v.main().query_all("#shp-dev-error").unwrap().len(), 0);
-        assert_eq!(v.win(1).unwrap().query_all("#shp-dev-error").unwrap().len(), 0);
-        assert!(v.canon().starts_with("<shp-window title=\"Main\">"));
+        assert_eq!(v.main().query_all("#boink-dev-error").unwrap().len(), 0);
+        assert_eq!(v.win(1).unwrap().query_all("#boink-dev-error").unwrap().len(), 0);
+        assert!(v.canon().starts_with("<boink-window title=\"Main\">"));
     }
 
     /// Dev mode's notice (dev.rs: the model was not kept): in every window, also one
@@ -1150,24 +1150,24 @@ mod tests {
     fn dev_notice() {
         let mut v = view();
         v.apply_all(&[
-            Op::Template { id: 0, html: "<shp-window title=\"Main\"><p>m</p></shp-window><!---->".into(), refs: vec![vec![0], vec![1]] },
+            Op::Template { id: 0, html: "<boink-window title=\"Main\"><p>m</p></boink-window><!---->".into(), refs: vec![vec![0], vec![1]] },
             Op::Clone { tmpl: 0, base: 0, before: NONE },
         ]);
         let canon = v.canon();
         v.set_notice(Some("Model not kept: Missing field: text. The app started fresh."));
         v.set_overlay(Some("App.roc:3:1: type mismatch"));
         assert_eq!(v.canon(), canon);
-        assert_eq!(v.main().query_all("#shp-dev-notice[role=status]").unwrap().len(), 1);
+        assert_eq!(v.main().query_all("#boink-dev-notice[role=status]").unwrap().len(), 1);
         assert_eq!(v.main().notice_text().as_deref(), Some("Model not kept: Missing field: text. The app started fresh."));
         v.apply_all(&[
-            Op::Template { id: 1, html: "<shp-window title=\"Two\"><!----></shp-window>".into(), refs: vec![vec![0], vec![0, 0]] },
+            Op::Template { id: 1, html: "<boink-window title=\"Two\"><!----></boink-window>".into(), refs: vec![vec![0], vec![0, 0]] },
             Op::Clone { tmpl: 1, base: 2, before: 1 },
         ]);
-        assert_eq!(v.win(1).unwrap().query_all("#shp-dev-notice").unwrap().len(), 1);
+        assert_eq!(v.win(1).unwrap().query_all("#boink-dev-notice").unwrap().len(), 1);
         v.set_notice(None);
-        assert_eq!(v.main().query_all("#shp-dev-notice").unwrap().len(), 0);
-        assert_eq!(v.win(1).unwrap().query_all("#shp-dev-notice").unwrap().len(), 0);
-        assert_eq!(v.main().query_all("#shp-dev-error").unwrap().len(), 1);
+        assert_eq!(v.main().query_all("#boink-dev-notice").unwrap().len(), 0);
+        assert_eq!(v.win(1).unwrap().query_all("#boink-dev-notice").unwrap().len(), 0);
+        assert_eq!(v.main().query_all("#boink-dev-error").unwrap().len(), 1);
         v.set_overlay(None);
     }
 }

@@ -1,4 +1,4 @@
-# Op 7 `n` 1 (a label scope, docs/SHPADOINKLE_WRITES.md 3.1) must act as a plain scope
+# Op 7 `n` 1 (a label scope, docs/BOINK_WRITES.md 3.1) must act as a plain scope
 # until W1: the click in scope `settings` refreshes the hole in scope `settings.theme`.
 # scripts/desktop.sh sets runs it and reports the result (it is not a gate before W1).
 expect text #count "0"

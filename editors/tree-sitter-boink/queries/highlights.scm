@@ -1,4 +1,4 @@
-; Highlighting of .shp templates. The Roc in holes and script blocks is
+; Highlighting of .boink templates. The Roc in holes and script blocks is
 ; highlighted by the Roc grammar (injections.scm).
 
 (comment) @comment

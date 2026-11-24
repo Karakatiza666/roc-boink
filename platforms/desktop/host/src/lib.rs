@@ -1,12 +1,12 @@
 //! The desktop platform's host (docs/gpu/blitz-design.md): a Rust static library
 //! (`libhost.a`) that `roc build` links with the app object. It owns the Roc runtime
 //! symbols (`roc`), every hosted function (`hosted`) and `main`; the engine is the
-//! shared Zig engine (`engine`, linked from `libshp_engine.a`), which calls Roc for
+//! shared Zig engine (`engine`, linked from `libboink_engine.a`), which calls Roc for
 //! holes and handlers itself and writes an op buffer that the host applies.
 //!
 //! Milestones M0 and M1: headless. `main` starts the app, applies the op buffer to a
 //! small text DOM (`opdom`, `view`), runs a test script and checks that no Roc allocation
-//! is live at exit. M1 adds the scheduler (`shp_sched`: fibers on corosensei, the stack
+//! is live at exit. M1 adds the scheduler (`boink_sched`: fibers on corosensei, the stack
 //! guard) and the task layer (`tasks`, `completion`). M2 adds Blitz: the op applier
 //! (`blitzview`), the event router (`router`), the providers (`shell`), the window loop
 //! (`window`, winit + Vello) and the headless Blitz driver (`uiscript`). M3 grows that into
@@ -18,22 +18,22 @@
 //! `blitzview::Blitz`, `window`) and accessibility (`a11y`: an AccessKit adapter per window).
 //! M7 makes the host build for macOS, Windows and AArch64 Linux (`hostio::os`, the Windows
 //! `procs`, the app-level quit `quit`, the no-reentrancy gate `reentry`; the stacks and
-//! the guard per OS are in `shp_sched`).
+//! the guard per OS are in `boink_sched`).
 //!
 //! ```text
-//! app [ARGS...]                  the app in a window (--shp-size WxH, --shp-check,
-//!                                --shp-exit-after MS, --shp-screenshot PATH,
-//!                                --shp-screenshot-end PATH)
-//! app --shp-ui FILE [--shp-check]      a harness script on Blitz, no window (uiscript;
-//!                                      SHP_BLESS=1 writes its goldens)
-//! app --script FILE [--shp-check]      a task script of the DVUI suites (script)
-//! app --shp-script FILE [--shp-check]  an M0 script on the text DOM (headless)
-//! app --shp-headless [ARGS...]         start, print the text DOM, exit
-//! app --shp-run [ARGS...]              the real host with no window until idle or
+//! app [ARGS...]                  the app in a window (--boink-size WxH, --boink-check,
+//!                                --boink-exit-after MS, --boink-screenshot PATH,
+//!                                --boink-screenshot-end PATH)
+//! app --boink-ui FILE [--boink-check]      a harness script on Blitz, no window (uiscript;
+//!                                      BOINK_BLESS=1 writes its goldens)
+//! app --script FILE [--boink-check]      a task script of the DVUI suites (script)
+//! app --boink-script FILE [--boink-check]  an M0 script on the text DOM (headless)
+//! app --boink-headless [ARGS...]         start, print the text DOM, exit
+//! app --boink-run [ARGS...]              the real host with no window until idle or
 //!                                      `exit!` (run; CLI and tool-mode apps)
 //! ```
 //!
-//! `SHP_DEV_STATE=FILE` (set by `shpc dev`): dev mode level 1 (`dev`): the windows come
+//! `BOINK_DEV_STATE=FILE` (set by `boink dev`): dev mode level 1 (`dev`): the windows come
 //! back at the places FILE keeps, SIGTERM writes FILE and exits 0, and the text of
 //! `dev-error` next to FILE is shown over every window.
 
@@ -101,29 +101,29 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
             eprintln!("[host] --script needs a file");
             return 2;
         };
-        let check = args.iter().any(|a| a == "--shp-check");
+        let check = args.iter().any(|a| a == "--boink-check");
         return script::run(path, check);
     }
-    if let Some(k) = args.iter().position(|a| a == "--shp-ui") {
+    if let Some(k) = args.iter().position(|a| a == "--boink-ui") {
         let Some(path) = args.get(k + 1) else {
-            eprintln!("[host] --shp-ui needs a file");
+            eprintln!("[host] --boink-ui needs a file");
             return 2;
         };
-        let check = args.iter().any(|a| a == "--shp-check");
-        // Dev mode (`SHP_DEV_STATE`, dev.rs): the harness and the window only; the other
+        let check = args.iter().any(|a| a == "--boink-check");
+        // Dev mode (`BOINK_DEV_STATE`, dev.rs): the harness and the window only; the other
         // modes keep SIGTERM's default.
         dev::init();
         return uiscript::run(path, check);
     }
-    // The headless real runner (M4): `--shp-run` anywhere, or `--run` first (DVUI's
+    // The headless real runner (M4): `--boink-run` anywhere, or `--run` first (DVUI's
     // spelling). The other arguments go to `init!`.
-    if args.iter().skip(1).any(|a| a == "--shp-run") || args.get(1).is_some_and(|a| a == "--run") {
-        let check = args.iter().any(|a| a == "--shp-check");
-        let rest: Vec<String> = args.iter().skip(1).filter(|a| !matches!(a.as_str(), "--shp-run" | "--run" | "--shp-check")).cloned().collect();
+    if args.iter().skip(1).any(|a| a == "--boink-run") || args.get(1).is_some_and(|a| a == "--run") {
+        let check = args.iter().any(|a| a == "--boink-check");
+        let rest: Vec<String> = args.iter().skip(1).filter(|a| !matches!(a.as_str(), "--boink-run" | "--run" | "--boink-check")).cloned().collect();
         return run::run(&rest, check);
     }
-    if args.iter().any(|a| a == "--shp-script" || a == "--shp-headless") {
-        return headless::run(args.into_iter().filter(|a| a != "--shp-headless").collect());
+    if args.iter().any(|a| a == "--boink-script" || a == "--boink-headless") {
+        return headless::run(args.into_iter().filter(|a| a != "--boink-headless").collect());
     }
     dev::init();
     // The window: the host's options, the rest are the app's flags.
@@ -133,20 +133,20 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
     let mut it = args.into_iter().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--shp-check" => check = true,
-            "--shp-size" => {
+            "--boink-check" => check = true,
+            "--boink-size" => {
                 let v = it.next().unwrap_or_default();
                 match v.split_once('x').and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?))) {
                     Some(s) => opts.size = Some(s),
                     None => {
-                        eprintln!("[host] --shp-size takes WxH, not {v:?}");
+                        eprintln!("[host] --boink-size takes WxH, not {v:?}");
                         return 2;
                     }
                 }
             }
-            "--shp-exit-after" => opts.exit_after = it.next().and_then(|v| v.parse().ok()),
-            "--shp-screenshot" => opts.screenshot = it.next(),
-            "--shp-screenshot-end" => opts.screenshot_end = it.next(),
+            "--boink-exit-after" => opts.exit_after = it.next().and_then(|v| v.parse().ok()),
+            "--boink-screenshot" => opts.screenshot = it.next(),
+            "--boink-screenshot-end" => opts.screenshot_end = it.next(),
             _ => flags.push(a),
         }
     }

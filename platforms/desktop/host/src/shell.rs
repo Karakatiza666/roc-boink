@@ -30,7 +30,7 @@ pub struct ShellState {
     pub cursor: Option<CursorIcon>,
 }
 
-/// `SHP_LOG_IME=1`: log the IME requests Blitz makes and the IME events the window gets
+/// `BOINK_LOG_IME=1`: log the IME requests Blitz makes and the IME events the window gets
 /// (the manual check `tests/desktop/manual/ime.sh` reads them).
 pub static LOG_IME: AtomicBool = AtomicBool::new(false);
 
@@ -86,7 +86,7 @@ impl HostShell {
         self.redraw.swap(false, Ordering::Relaxed)
     }
 
-    /// Set the title (from `shp-window`'s `title` or the host); Blitz sets it from `<title>`.
+    /// Set the title (from `boink-window`'s `title` or the host); Blitz sets it from `<title>`.
     pub fn set_title(&self, title: &str) {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).title = Some(title.to_string());
         if let Some(w) = self.window() {
@@ -202,12 +202,12 @@ pub fn asset_name(url: &blitz_traits::net::Url) -> Option<String> {
 static REFUSED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
 
 /// The refusal of a URL that is not an embedded asset, once per URL, on standard error
-/// (`SHP_QUIET_ASSETS=1` silences it). The platform never downloads `http(s)` URLs of
+/// (`BOINK_QUIET_ASSETS=1` silences it). The platform never downloads `http(s)` URLs of
 /// `<img>`, CSS `url()` or `<link>` at run time [decided, M4]: content is embedded.
 fn refused(url: &blitz_traits::net::Url) {
     let u = url.to_string();
     let first = REFUSED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(u.clone());
-    if !first || std::env::var_os("SHP_QUIET_ASSETS").is_some_and(|v| v != "0") {
+    if !first || std::env::var_os("BOINK_QUIET_ASSETS").is_some_and(|v| v != "0") {
         return;
     }
     if matches!(url.scheme(), "http" | "https") {

@@ -5,7 +5,7 @@ since: M1 (DESIGN.md "CSS M1: engine core"), M2 (DESIGN.md "CSS M2: Tailwind"; t
 is in docs/desktop/COOKBOOK.md, "Styling with Tailwind"), M3 (DESIGN.md "CSS M3: Taffy layout",
 grid included) and, on 2026-11-21, the CSS layout as the default of every window (DESIGN.md "CSS
 layout default"; the model for app authors is docs/desktop/CONCEPTS.md, "Layout"). DVUI's layout
-(`Dvui.layout(Dvui)`, `SHP_LAYOUT=dvui`) is deprecated for one release; the emulations of 6.2 are
+(`Dvui.layout(Dvui)`, `BOINK_LAYOUT=dvui`) is deprecated for one release; the emulations of 6.2 are
 deleted with it. M4 remains.
 
 The question (the user's words): "Currently the styling options are basically proprietary Dvui styling
@@ -56,7 +56,7 @@ Prototypes, all throwaway, in `.tmp/css-design/` (not tracked):
  app.css (@import "tailwindcss"; @theme ...) ──►│──► tw.css (plain CSS: layers, @property, oklch, color-mix,
                                                          calc, var, :where/:is/:not, nesting, @media, @supports)
                                                            │  import "tw.css" as tw : Str (compiled into the app)
- Dvui.stylesheet(tw)  Dvui.style("gap: 8px")  Dvui.pad(16)  Theme ─► --shp-* custom properties on each window
+ Dvui.stylesheet(tw)  Dvui.style("gap: 8px")  Dvui.pad(16)  Theme ─► --boink-* custom properties on each window
                  │             │ inline decls     │ typed props = inline decls
                  ▼             ▼                  ▼
  ┌──────────────── host (Zig, renderer-agnostic) ───────────────────────────────────────────────┐
@@ -97,7 +97,7 @@ Prototypes, all throwaway, in `.tmp/css-design/` (not tracked):
   - DVUI widgets are placed by `Options.rect`. The source shows it skips DVUI's own layout [verified].
 - **Typed props and `Style`** stay. They become inline declarations (`Dvui.pad(16)` ≡ `style("padding:
   16px")`).
-- **Theme roles** become `--shp-*` custom properties on each window. A shipped Tailwind `@theme` maps
+- **Theme roles** become `--boink-*` custom properties on each window. A shipped Tailwind `@theme` maps
   `bg-primary` to them, so theme switches and `theme_auto` keep working.
 
 **Milestones** (detail in section 10):
@@ -192,7 +192,7 @@ item =
 
 ```roc
 Dvui.row([Dvui.style("display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 4px")], [..])
-Dvui.label([Dvui.style_of(|t| if t.done "text-decoration: line-through; color: var(--shp-text-muted)" else "")], [..])
+Dvui.label([Dvui.style_of(|t| if t.done "text-decoration: line-through; color: var(--boink-text-muted)" else "")], [..])
 ```
 
 ### 3.3 Typed props and `Style` (today's code keeps working)
@@ -342,12 +342,12 @@ supported.
   - Colors convert to sRGB 8-bit with gamut clipping at computed time. DVUI draws sRGB. Wide gamut is lost,
     as it is in an sRGB browser window.
 - **Theme tokens as colors.**
-  - A role is `var(--shp-primary)`. Its value is a literal color set on each window node from the window's
+  - A role is `var(--boink-primary)`. Its value is a literal color set on each window node from the window's
     `Theme` (section 6.3), so `color-mix` over it works.
   - A theme switch changes those custom properties, which re-cascades that window (one full cascade of its
     nodes: measured ≤ 1 ms for 20,000 list nodes).
   - This replaces today's draw-time token lookup for CSS-styled nodes. Typed `Token(Primary)` props keep
-    working: the wire `@primary` is read as `var(--shp-primary)`.
+    working: the wire `@primary` is read as `var(--boink-primary)`.
 - **Fonts:**
   - `font-family` lists pick the first family registered in the window (`font_face` assets), with generic
     names (`sans-serif`, `serif`, `monospace`, `ui-monospace`, `system-ui`) mapped to `@sans`/`@serif`/`@mono`.
@@ -365,8 +365,8 @@ supported.
       Tailwind v4 emits [verified]);
     - `orientation`, `aspect-ratio`, `resolution` (the window's scale);
     - `prefers-color-scheme` (the same `Walker.dark` that `theme_auto` uses: the driver's `scheme`, else
-      `SHP_COLOR_SCHEME`, else SDL's system theme);
-    - `prefers-reduced-motion` (the `on_appearance` source: `SHP_REDUCED_MOTION` or the driver);
+      `BOINK_COLOR_SCHEME`, else SDL's system theme);
+    - `prefers-reduced-motion` (the `on_appearance` source: `BOINK_REDUCED_MOTION` or the driver);
     - `prefers-contrast` (no-preference);
     - `hover: hover` and `pointer: fine` (true on desktop: Tailwind wraps every `hover:` in
       `@media (hover: hover)` [verified]);
@@ -502,7 +502,7 @@ Check lines (the existing mechanism: printed by debug builds, failing every test
 - **Unknown classes:** `class "bg-teal-450" on <row#n12> is in no stylesheet`, once per class.
   - This catches typos and dynamic classes the Tailwind scanner never saw (section 5.4).
   - Classes used only as hooks (`todo`, `remove`) can be listed in an `@source inline(...)`, or silenced
-    with a `shp-` prefix [open question 3].
+    with a `boink-` prefix [open question 3].
 - **A `cascade` debug dump** (driver command `cascade SEL`): the matched rules in order, the winning
   declaration per property, and the computed values. This is the devtools "Computed" pane in text form.
 
@@ -532,9 +532,9 @@ Check lines (the existing mechanism: printed by debug builds, failing every test
     works).
 - **Speed and size.** 19–47 ms for the samples. 12,825 bytes unminified, 10,784 minified, including the
   preflight (`out.css`, `out.min.css`).
-- **Theme bridge.** `@theme { --color-primary: var(--shp-primary); ... }` produces
+- **Theme bridge.** `@theme { --color-primary: var(--boink-primary); ... }` produces
   `.bg-primary { background-color: var(--color-primary) }` and `.hover\:bg-primary-hover:hover` with the
-  `var(--shp-...)` chain kept (`out-theme.css`). Our roles flow through the general `var()` path.
+  `var(--boink-...)` chain kept (`out-theme.css`). Our roles flow through the general `var()` path.
 - **Dark mode.**
   - The default `dark:` is `@media (prefers-color-scheme: dark)` [verified]. It follows `theme_auto`'s
     scheme source.
@@ -602,7 +602,7 @@ names dynamically". For them:
   ```css
   @import "tailwindcss" source(none);
   @source "./";                                   /* the app's .roc files */
-  @import "shpadoinkle-dvui/theme.css";           /* the @theme bridge to --shp-* roles (6.3) */
+  @import "boink-dvui/theme.css";           /* the @theme bridge to --boink-* roles (6.3) */
   @custom-variant dark (&:where(.dark, .dark *)); /* optional: model-driven dark mode */
   ```
 - **Release build:** `tailwindcss -i app.css -o tw.css -m`, then `roc build`. The app has
@@ -623,7 +623,7 @@ names dynamically". For them:
 
 ### 5.4 What one stylesheet can and cannot share between web and desktop
 
-- **Shared:** every class-based Tailwind utility the engine supports, custom properties (the `--shp-*`
+- **Shared:** every class-based Tailwind utility the engine supports, custom properties (the `--boink-*`
   bridge exists on both sides: on the web the theme writes them on `:root`), media queries, states.
 - **Not shared:**
   - type selectors (`li` vs `row`);
@@ -639,7 +639,7 @@ names dynamically". For them:
 Every typed prop and `Style` field becomes a declaration in the **inline origin**, in order:
 - `Dvui.pad(16)` → `padding: 16px`;
 - `Dvui.width(Fill)` → `flex: 1` on the parent's main axis (or `align-self: stretch` on the cross axis);
-- `Dvui.bg(Token(Primary))` → `background-color: var(--shp-primary)`;
+- `Dvui.bg(Token(Primary))` → `background-color: var(--boink-primary)`;
 - `Dvui.hover(Dvui.bg(..))` → a node-scoped `:hover` declaration at inline specificity. CSS has no inline
   pseudo-classes, so this is our extension. `styled` sampling uses the same mechanism.
 
@@ -676,8 +676,8 @@ layout path is removed, one release after the switch.
 ### 6.3 Themes as custom properties
 
 - A window's `theme`/`theme_of`/`theme_auto` writes the 29 roles plus the extras as custom properties on
-  that window node: `--shp-surface`, `--shp-primary`, `--shp-primary-hover`, `--shp-text-muted`, ...,
-  `--shp-x-<name>` for `Custom`.
+  that window node: `--boink-surface`, `--boink-primary`, `--boink-primary-hover`, `--boink-text-muted`, ...,
+  `--boink-x-<name>` for `Custom`.
 - Per-window themes come free: inheritance stops at each window.
 - `packages/dvui/theme.css` (shipped) is a Tailwind `@theme` block mapping `--color-surface`,
   `--color-primary`, `--color-text-muted`, … to them. Apps get `bg-surface`, `text-muted`, `bg-primary`,
@@ -823,7 +823,7 @@ multi-layer shadows, and `space-around` (once Taffy runs, it is exact).
 
 | # | Milestone | Content | Exit evidence | Effort [inferred] |
 |---|---|---|---|---|
-| **M1** | CSS engine core | `css/` parse (tokenizer, rules, declarations, `@media`, error recovery), selectors (type, class, id, attribute, compound, descendant, child, `:hover :active :focus :focus-visible :disabled :checked :first-child :last-child :not :is :where`), origins, specificity, order, inline style (`Dvui.style`, `style_of`, typed props as inline declarations), inheritance, custom properties with `var()` fallbacks, `calc()`, px/rem/em/%/vw/vh, hex/rgb/hsl colors, the theme as `--shp-*`, `prefers-color-scheme`, width media, the paint properties of 4.7 onto today's `props.Style` and DVUI's existing layout mapping (flex row/column, gap, align, justify, `flex: 1`, padding, sizes), the invalidation of 4.8 for classes, states, structure and theme, sharing, check lines, the `cascade` dump | `todos.roc` (typed props) gives today's goldens byte for byte through the engine; a variant styled by `style(...)` plus a small hand-written sheet gives the same goldens; unit and fixture tests; timing lines (4.9 shapes) | **1.5–2 batches** (~3.5k Zig: parser ~1,000, selectors and matching ~700, cascade, layers and inline ~500, values ~900, mapping ~400) |
+| **M1** | CSS engine core | `css/` parse (tokenizer, rules, declarations, `@media`, error recovery), selectors (type, class, id, attribute, compound, descendant, child, `:hover :active :focus :focus-visible :disabled :checked :first-child :last-child :not :is :where`), origins, specificity, order, inline style (`Dvui.style`, `style_of`, typed props as inline declarations), inheritance, custom properties with `var()` fallbacks, `calc()`, px/rem/em/%/vw/vh, hex/rgb/hsl colors, the theme as `--boink-*`, `prefers-color-scheme`, width media, the paint properties of 4.7 onto today's `props.Style` and DVUI's existing layout mapping (flex row/column, gap, align, justify, `flex: 1`, padding, sizes), the invalidation of 4.8 for classes, states, structure and theme, sharing, check lines, the `cascade` dump | `todos.roc` (typed props) gives today's goldens byte for byte through the engine; a variant styled by `style(...)` plus a small hand-written sheet gives the same goldens; unit and fixture tests; timing lines (4.9 shapes) | **1.5–2 batches** (~3.5k Zig: parser ~1,000, selectors and matching ~700, cascade, layers and inline ~500, values ~900, mapping ~400) |
 | **M2** | Tailwind via the general path | `@layer`, `@property`, nesting, `@supports`, range media and `hover`/`pointer`/`reduced-motion` media, `:has` stub (check line), `~`/`+`, oklch/oklab/lab/lch, color-mix, logical properties, percent opacity, multi-layer shadow reduction, `accent-color`; `packages/dvui/theme.css` (`@theme` bridge); the pinned CLI in `build.zig` and the packaging script; `Dev.stylesheet!` hot reload; the unknown-class check | `todos-tw.roc` (section 3.1) builds from `app.css` and runs with no check lines; the same classes in an `Html` page in Chromium look the same by eye (screenshots side by side); hot reload of a class change without a restart; Tailwind fixture tests from real v4.3.5 output | **1 batch** |
 | **M3** | Taffy port (block, flexbox, absolute) and `Options.rect` | M3a (can start in parallel with M1: pure Zig, no host dependency): the port and the XML fixture driver. M3b: the 2–3 day placement spike on todos and widgets. M3c: measure functions, culling, overlays, the per-window `layout` switch, deleting the emulations | flex and block fixtures pass (ltr); todos, widgets and the window-driver suite pass on `layout: css`; `.rects` re-baselined with a reviewed diff; layout timing line; idle 0 frames | **3–4 batches** (port 2, integration 1–2) |
 | **M4** | The rest | grid port (fixtures), `@keyframes`/`animation` and full `transition` on the motion system, `:has()`, gradients, extra shadow layers and rings, `::placeholder`/`::selection`, `backdrop-filter`, relative colors, `white-space: pre*` | grid fixtures pass; a dashboard laid out with `grid grid-cols-*`; `animate-spin` on an icon, `animate-pulse`; idle 0 frames after animations end | **~3 batches** |

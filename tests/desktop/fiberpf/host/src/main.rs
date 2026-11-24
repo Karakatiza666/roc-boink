@@ -1,7 +1,7 @@
 //! Host of the fiber test platform on the desktop platform's fibers (the Rust port of
 //! `tests/dvui/fiberpf/host.zig`, docs/gpu/blitz-design.md 4). It links the app archive
 //! (`roc build --target=x64glibc` of `../app.roc`) and runs the app's `main!(mode)` as
-//! the root task on `shp_sched`'s corosensei fibers.
+//! the root task on `boink_sched`'s corosensei fibers.
 //!
 //! Modes (app.roc): 1 generic spawn!/take! at several types, 2 deep recursion overflow
 //! in a child, 3 big-frame recursion overflow, 4 `crash` in a child, 5 a recursion that
@@ -19,9 +19,9 @@ use roc_platform_abi::{
     RocBox, RocErasedCallable, RocErasedCallablePayload, RocHost, RocStr, ROC_ERASED_CALLABLE_CAPTURE_OFFSET,
     decref_erased_callable, incref_erased_callable, roc_main,
 };
-use shp_sched::fiber::Config;
-use shp_sched::guard;
-use shp_sched::sched::{self, Body, Glue, JoinResult, Native, State};
+use boink_sched::fiber::Config;
+use boink_sched::guard;
+use boink_sched::sched::{self, Body, Glue, JoinResult, Native, State};
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::HashMap;
 use std::ffi::c_void;

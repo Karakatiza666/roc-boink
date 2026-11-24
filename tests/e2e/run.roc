@@ -1,8 +1,8 @@
-# roc-spec runner for the Shpadoinkle browser tests: runs tests/e2e/*_test.roc,
+# roc-spec runner for the Boink browser tests: runs tests/e2e/*_test.roc,
 # then examples/**/*_test.roc (for example examples/todomvc/tests/), each as a
 # standalone app with its own Chromium. Run from the repo root.
-# Invoked by scripts/e2e-shp.sh (zig build e2e), which builds the apps,
-# starts platforms/shpadoinkle/www/serve.mjs and exports JOY_E2E_URL first.
+# Invoked by scripts/e2e-web.sh (zig build e2e), which builds the apps,
+# starts platforms/web/www/serve.mjs and exports JOY_E2E_URL first.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
 	spec: "https://github.com/niclas-ahden/roc-spec/releases/download/0.7.1/GXr8UJ7VDaJ8HYykmVYtTjLs7X4bZeE9YDTzAHoVXFJ9.tar.zst",

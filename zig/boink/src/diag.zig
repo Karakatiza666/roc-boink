@@ -1,5 +1,5 @@
-//! Messages in the format of the Roc compiler (docs/SHPC_DESIGN.md 7):
-//! a title, `Foo.shp:line:col`, the line, a caret, a sentence.
+//! Messages in the format of the Roc compiler (docs/TEMPLATES_DESIGN.md 7):
+//! a title, `Foo.boink:line:col`, the line, a caret, a sentence.
 
 const std = @import("std");
 
@@ -26,7 +26,7 @@ pub const Loc = struct {
     }
 };
 
-/// One message as data (for the language server, `zig/shpc/src/lsp.zig`): `out` is
+/// One message as data (for the language server, `zig/boink/src/lsp.zig`): `out` is
 /// the same messages in the printed format, made from these.
 pub const Message = struct {
     kind: enum { err, warning },
@@ -41,7 +41,7 @@ pub const Message = struct {
 
 pub const Diag = struct {
     gpa: std.mem.Allocator,
-    file: []const u8, // display name, e.g. TodoMvc.shp
+    file: []const u8, // display name, e.g. TodoMvc.boink
     src: []const u8,
     out: std.ArrayList(u8) = .empty,
     /// Every message reported, in order (`out` prints them).
@@ -88,7 +88,7 @@ pub const Diag = struct {
 test "messages as data: kind, place, title and body, and the printed form from them" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    var d: Diag = .{ .gpa = arena.allocator(), .file = "A.shp", .src = "<p>\n1 < 2</p>" };
+    var d: Diag = .{ .gpa = arena.allocator(), .file = "A.boink", .src = "<p>\n1 < 2</p>" };
     try d.warn(1, "HINT", "a {s}", .{"hint"});
     try std.testing.expectEqual(error.Reported, d.report(6, "BARE <", "write `&lt;`", .{}));
     try std.testing.expectEqual(@as(usize, 2), d.items.items.len);
@@ -99,5 +99,5 @@ test "messages as data: kind, place, title and body, and the printed form from t
     try std.testing.expectEqualStrings("BARE <", m.title);
     try std.testing.expectEqualStrings("write `&lt;`", m.body);
     try std.testing.expectEqualStrings("a hint", d.items.items[0].body);
-    try std.testing.expect(std.mem.indexOf(u8, d.out.items, "── ● BARE < ── A.shp:2:3") != null);
+    try std.testing.expect(std.mem.indexOf(u8, d.out.items, "── ● BARE < ── A.boink:2:3") != null);
 }

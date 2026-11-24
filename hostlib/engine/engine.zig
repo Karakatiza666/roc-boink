@@ -1,6 +1,6 @@
-//! The engine shared by the block host (platforms/shpadoinkle/host/host.zig, the web)
+//! The engine shared by the block host (platforms/web/host/host.zig, the web)
 //! and the desktop engine (platforms/dvui/host/engine/engine.zig): rule 6.6 and 4.6
-//! of docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, docs/gpu/DESIGN.md 6.10.
+//! of docs/BOINK_SIGNALS.md, docs/gpu/DESIGN.md 6.10.
 //!
 //! Templates are compiled once (`compile.zig`). A block is one mounted template: node
 //! handles, one cell for each hole, and the child blocks of its slots. Handles carry a
@@ -78,7 +78,7 @@ pub fn Engine(comptime H: type) type {
         const SLOT_EACH_DEPS = compile.SLOT_EACH_DEPS;
         const SLOT_GATE = compile.SLOT_GATE;
 
-        /// The read and write sets of a template (docs/SHPC_DESIGN.md 5.11); a host without `sets` has none.
+        /// The read and write sets of a template (docs/TEMPLATES_DESIGN.md 5.11); a host without `sets` has none.
         const SETS = @hasDecl(H, "sets") and H.sets;
         pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS });
         pub const Tmpl = Compiler.Template;
@@ -164,7 +164,7 @@ pub fn Engine(comptime H: type) type {
             H.sendTemplate(ti, info.t);
         }
 
-        // Switch branches (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.1, E8). One entry for each
+        // Switch branches (docs/BOINK_SIGNALS.md 8.1, E8). One entry for each
         // template slot and key, shared by all blocks of the slot, found by hash; a `Key`
         // slot (`once`) has one entry for every key. An entry whose branch no live block
         // uses stays (a toggle between a few keys compiles each branch one time); past
@@ -352,7 +352,7 @@ pub fn Engine(comptime H: type) type {
         /// the templates, the switch entries with their lists, and the engine's private
         /// scratch (the joined style value). The Roc op lists stay the host's
         /// (`H.lowered`, `H.dropLowered`).
-        /// The "all" report (docs/SHPADOINKLE_WRITES.md 3.2): over the live templates,
+        /// The "all" report (docs/BOINK_WRITES.md 3.2): over the live templates,
         /// [holes, holes that read all, handlers and subscriptions, those that write all].
         /// Without sets every one is all.
         pub fn allReport() [4]u32 {
@@ -912,7 +912,7 @@ pub fn Engine(comptime H: type) type {
         pub const Write = enum { full, quiet, shape };
         pub var WRITE: Write = .full;
 
-        /// The fields the write of this refresh wrote (read and write sets, docs/SHPC_DESIGN.md
+        /// The fields the write of this refresh wrote (read and write sets, docs/TEMPLATES_DESIGN.md
         /// 5.11): a hole, flag, key or keys hole whose read set misses them is not called.
         /// ALL for a reply, a task write, a subscription and a template without sets.
         pub var DEPS: u64 = compile.ALL;
@@ -1162,7 +1162,7 @@ pub fn Engine(comptime H: type) type {
         }
 
         // -------------------------------------------------------------------
-        // Edit reports (docs/SHPADOINKLE_WRITES.md 3.4, W5). A handler that changes a list
+        // Edit reports (docs/BOINK_WRITES.md 3.4, W5). A handler that changes a list
         // only by edits it reports names it with `=` among its labels (`Handler.edits`);
         // while it runs, `addEdit` keeps each report (`Ctx.say!` kind 10, which the host
         // passes on). The refresh applies them to every stored each that shows that list:
@@ -1370,7 +1370,7 @@ pub fn Engine(comptime H: type) type {
         pub var DROP_BLK: u32 = NONE;
         var DROP_SLOT: usize = 0;
 
-        /// After a drop-self handler in block `i` (docs/SHPADOINKLE_WRITES.md 3.3): the
+        /// After a drop-self handler in block `i` (docs/BOINK_WRITES.md 3.3): the
         /// handler removed its own item from a stored list, or nothing. Ask the keys hole
         /// of the list for one key, at the writer's index (a range: the index and 1 after
         /// the env entries of the each). The writer's key: nothing was removed. Another
@@ -1750,7 +1750,7 @@ pub fn Engine(comptime H: type) type {
         }
 
         // -------------------------------------------------------------------
-        // Dev mode, level 2 (docs/SHPC_DESIGN.md 12.1): new specs of the root op list,
+        // Dev mode, level 2 (docs/TEMPLATES_DESIGN.md 12.1): new specs of the root op list,
         // with no build. Only a host with `H.dev` has this code; a release host has none.
         // -------------------------------------------------------------------
 
@@ -1760,10 +1760,10 @@ pub fn Engine(comptime H: type) type {
         /// The op list of the last swap (the strings are ours, the functions are borrowed).
         var DEV_OPS: []H.Op = &.{};
 
-        /// One op of a spec: as a `shp_spec_K` record of the generated module.
+        /// One op of a spec: as a `boink_spec_K` record of the generated module.
         const DevSpec = struct { c: u8, n: u32, i: u64, j: u64, a: []const u8, b: []const u8 };
 
-        /// Read the specs from shpc dev: "B<count>;" and the base ops (the spec of the
+        /// Read the specs from boink dev: "B<count>;" and the base ops (the spec of the
         /// first root op list), then "N<count>;" and the new ops. One op is
         /// "c,n,i,j,alen,blen;" and then the bytes of `a` and `b`.
         fn devRead(s: []const u8, p: *usize, tag: u8) ?[]DevSpec {
@@ -1893,7 +1893,7 @@ pub fn Engine(comptime H: type) type {
     };
 }
 
-/// An indexed key of an `each` over a derived index list (docs/SHPC_DESIGN.md 5.12):
+/// An indexed key of an `each` over a derived index list (docs/TEMPLATES_DESIGN.md 5.12):
 /// "\x01<index> <key>". The item's env entry is the index into the source list,
 /// not its position, so the item reads and writes its source element. Gives the
 /// key, and sets `at.*` to the index (left as it is for a plain key). A key with

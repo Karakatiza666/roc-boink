@@ -1,6 +1,6 @@
 //! The app-facing test runner (docs/dvui/TESTING.md; docs/gpu/improve-C-effects-tooling.md
-//! T1): `<app> --shp-test FILE... [--shp-seeds A..B] [--shp-golden FILE | --shp-update]
-//! [--shp-report FILE.json] [--shp-timeout SEC] [-- app args]`.
+//! T1): `<app> --boink-test FILE... [--boink-seeds A..B] [--boink-golden FILE | --boink-update]
+//! [--boink-report FILE.json] [--boink-timeout SEC] [-- app args]`.
 //!
 //! Each file is one script of the driver language (`script.zig`, `tasks.zig`). Its steps
 //! choose the host: a `sim` line the simulation host, a `real` line the real host, a
@@ -8,14 +8,14 @@
 //! loop (`loop.zig`, only in the window build), and neither the headless engine.
 //!
 //! Every run is a child process (`fork`): a run starts from a fresh host, a crash or a hang
-//! cannot take the runner with it, and each run has a wall-time limit (`--shp-timeout`,
+//! cannot take the runner with it, and each run has a wall-time limit (`--boink-timeout`,
 //! default 120 s; the child is killed at the limit). The script driver itself has a step
-//! limit and a turn limit. With `--shp-seeds A..B` a simulation script runs once per seed:
+//! limit and a turn limit. With `--boink-seeds A..B` a simulation script runs once per seed:
 //! the first run's whole output (driver lines and task trace) is the reference, and the
 //! other seeds must pass with the same driver lines (the trace lines, `  @...`, may differ:
-//! same-time timers run in a seeded order, DESIGN.md R5). `--shp-golden FILE` compares the
-//! reference output with FILE; `--shp-update` writes it (and the rect and style goldens of
-//! `expect rects|styles`). `--shp-report` writes one JSON record per file, run and step.
+//! same-time timers run in a seeded order, DESIGN.md R5). `--boink-golden FILE` compares the
+//! reference output with FILE; `--boink-update` writes it (and the rect and style goldens of
+//! `expect rects|styles`). `--boink-report` writes one JSON record per file, run and step.
 //!
 //! Exit code: 0 when every run of every file passed, 1 when one failed, 2 on a usage error.
 const std = @import("std");
@@ -28,7 +28,7 @@ const gpa = std.heap.c_allocator;
 
 pub const Opts = struct {
     files: []const []const u8,
-    /// Inclusive seed range of `--shp-seeds`.
+    /// Inclusive seed range of `--boink-seeds`.
     seeds: ?[2]u64 = null,
     golden: ?[]const u8 = null,
     update: bool = false,
@@ -36,8 +36,8 @@ pub const Opts = struct {
     timeout_s: u64 = 120,
     /// After `--`: the window runner passes them to `init!` (headless scripts use `args`).
     app_args: []const []const u8 = &.{},
-    /// `--shp-monkey SEED STEPS` (batch 3C): after each script, STEPS random events from
-    /// SEED (`monkey` in script.zig). The same events in every run of `--shp-seeds` (the
+    /// `--boink-monkey SEED STEPS` (batch 3C): after each script, STEPS random events from
+    /// SEED (`monkey` in script.zig). The same events in every run of `--boink-seeds` (the
     /// seeds vary the order of same-time timers; the driver lines must still agree);
     /// another SEED is another event sequence.
     monkey: ?[2]u64 = null,
@@ -323,15 +323,15 @@ fn lastLine(out: []const u8) []const u8 {
 
 pub fn run(o: Opts) u8 {
     if (o.files.len == 0) {
-        say("--shp-test needs at least one script file\n", .{});
+        say("--boink-test needs at least one script file\n", .{});
         return 2;
     }
     if ((o.golden != null or o.update) and o.files.len != 1) {
-        say("--shp-golden and --shp-update take one script file\n", .{});
+        say("--boink-golden and --boink-update take one script file\n", .{});
         return 2;
     }
     if (o.update and o.golden == null) {
-        say("--shp-update writes the file of --shp-golden: give both\n", .{});
+        say("--boink-update writes the file of --boink-golden: give both\n", .{});
         return 2;
     }
     var report: std.ArrayList(u8) = .empty;
@@ -359,7 +359,7 @@ pub fn run(o: Opts) u8 {
         const seeded = mode == .sim and o.seeds != null;
         const s0: u64 = if (seeded) o.seeds.?[0] else 0;
         const s1: u64 = if (seeded) o.seeds.?[1] else 0;
-        say("[shp-test] {s} ({s}{s})\n", .{ path, @tagName(mode), if (seeded) ", seeds" else "" });
+        say("[boink-test] {s} ({s}{s})\n", .{ path, @tagName(mode), if (seeded) ", seeds" else "" });
         var seed = s0;
         while (seed <= s1) : (seed += 1) {
             var r = runChild(path, mode, if (seeded) seed else null, o);
@@ -378,7 +378,7 @@ pub fn run(o: Opts) u8 {
                 var why: std.ArrayList(u8) = .empty;
                 defer why.deinit(gpa);
                 runFailure(r, &why);
-                say("[shp-test] seed {d}: {s} (replay: --shp-test {s} --shp-seeds {d})\n", .{ seed, why.items, path, seed });
+                say("[boink-test] seed {d}: {s} (replay: --boink-test {s} --boink-seeds {d})\n", .{ seed, why.items, path, seed });
                 if (r.code != 0 or r.timed_out) {
                     // The failing run's own driver lines from its FAIL on.
                     if (std.mem.indexOf(u8, r.out, "FAIL line")) |at| say("{s}", .{r.out[at..]});
@@ -395,11 +395,11 @@ pub fn run(o: Opts) u8 {
             if (o.update) {
                 if (passed(runs.items[0]) and writeFile(g, out0)) {
                     golden = "written";
-                    say("[shp-test] wrote {s}\n", .{g});
+                    say("[boink-test] wrote {s}\n", .{g});
                 } else {
                     golden = "not written";
                     golden_ok = false;
-                    say("[shp-test] {s} not written (the run failed or the file cannot be written)\n", .{g});
+                    say("[boink-test] {s} not written (the run failed or the file cannot be written)\n", .{g});
                 }
             } else if (readFile(g)) |want| {
                 defer gpa.free(want);
@@ -408,12 +408,12 @@ pub fn run(o: Opts) u8 {
                     golden_ok = false;
                     const d = firstDiff(want, out0);
                     defer gpa.free(d);
-                    say("[shp-test] the output differs from the golden {s} at {s}\n", .{ g, d });
+                    say("[boink-test] the output differs from the golden {s} at {s}\n", .{ g, d });
                 }
             } else {
                 golden = "missing";
                 golden_ok = false;
-                say("[shp-test] cannot read the golden {s} (--shp-update writes it)\n", .{g});
+                say("[boink-test] cannot read the golden {s} (--boink-update writes it)\n", .{g});
             }
         }
         var ok = golden_ok;
@@ -452,6 +452,6 @@ pub fn run(o: Opts) u8 {
     }
     report.print(gpa, "],\"passed\":{},\"files_failed\":{d},\"runs\":{d}}}\n", .{ failed_files == 0, failed_files, total_runs }) catch {};
     if (o.report) |rp| if (!writeFile(rp, report.items)) say("cannot write the report {s}\n", .{rp});
-    if (o.files.len > 1) say("[shp-test] {d} file(s), {d} failed\n", .{ o.files.len, failed_files });
+    if (o.files.len > 1) say("[boink-test] {d} file(s), {d} failed\n", .{ o.files.len, failed_files });
     return if (failed_files == 0) 0 else 1;
 }

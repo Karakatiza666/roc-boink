@@ -5,13 +5,13 @@ import Lens
 import View
 
 ## Typed lifting (liftC): a view of a part becomes a view of the whole model.
-## Each part type gets one instance of `lift` (docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md, 5.2).
+## Each part type gets one instance of `lift` (docs/BOINK_LAYERS_AND_TEMPLATES.md, 5.2).
 ## The `Html` package calls these. Paid one time, when the view is built.
 Lift :: [].{
 
 	## The part an item of an `each_sel` reads: its item, and whether it is
 	## selected. Only `each_sel` makes one, so a handler cannot change the
-	## selection through it (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 6.6).
+	## selection through it (docs/BOINK_SIGNALS.md, 6.6).
 	Sel(a) :: { item : a, sel : Str, key : a -> Str }.{
 		item : Lift.Sel(a) -> a
 		item = |w| w.item
@@ -33,7 +33,7 @@ Lift :: [].{
 	focus : Lens(s, a), View(a) -> View(s)
 	focus = |lens, child| lift(child, lens_zoom(lens))
 
-	## A label scope (docs/SHPADOINKLE_WRITES.md 3.1): `labels` (paths of the model
+	## A label scope (docs/BOINK_WRITES.md 3.1): `labels` (paths of the model
 	## split by a space, relative to the scope around it) name what `child` reads and
 	## writes. A host with read sets skips its holes after a write that misses them,
 	## and its handlers without `Attr.writes` write them. A promise, which the check
@@ -536,14 +536,14 @@ each_of = |lens, key, item, take!, put, is_stored| {
 	Each(|s, env, d| range_of(lens.read(s), env, d).map(key), lift(item, z))
 }
 
-# The stored mark (W5, docs/SHPADOINKLE_WRITES.md 3.3): a label scope whose labels are
+# The stored mark (W5, docs/BOINK_WRITES.md 3.3): a label scope whose labels are
 # `=` around an each over a stored list, shown index for index. The host applies the
 # edit reports of a handler that names the list (`=` in its labels) to it.
 stored : View(s) -> View(s)
 stored = |each_view| Keyed("\u(1)=", each_view)
 
 # The items of a keys call: all of them, or the range the host asks for, as a
-# start and a count after the env entries of the each (docs/SHPADOINKLE_WRITES.md
+# start and a count after the env entries of the each (docs/BOINK_WRITES.md
 # 3.3): after a drop-self handler, the key at the writer's index.
 range_of : List(a), List(U64), U64 -> List(a)
 range_of = |xs, env, d|

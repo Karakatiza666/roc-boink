@@ -1,5 +1,5 @@
 //! P4: a Roc lexer for one template expression, and the scan of its free
-//! names (docs/SHPC_DESIGN.md 5.3). No parser: shpc copies expressions
+//! names (docs/TEMPLATES_DESIGN.md 5.3). No parser: boink copies expressions
 //! verbatim and only needs to know which names to bind before them.
 
 const std = @import("std");

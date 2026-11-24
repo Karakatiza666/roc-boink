@@ -1,6 +1,6 @@
 args "3"
 # Dev mode level 3 on a TodoMVC model (the D4a gate on the desktop): a copy of
-# examples/desktop/todomvc_shp with `keep` (scripts/desktop.sh dev), built by shpc on the
+# examples/desktop/todomvc_tpl with `keep` (scripts/desktop.sh dev), built by boink on the
 # `ops_keep` flavor (its op list and `keep`). A todo added, one toggled, the Active filter,
 # a draft; `dev save` writes the model through `roc_keep_save`. keep-todomvc-load.txt
 # reads it back through `roc_keep_load`.

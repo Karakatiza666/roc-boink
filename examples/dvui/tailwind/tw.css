@@ -16,16 +16,16 @@
     --radius-md: 0.375rem;
     --default-font-family: var(--font-sans);
     --default-mono-font-family: var(--font-mono);
-    --color-surface: var(--shp-surface);
-    --color-surface-subtle: var(--shp-surface-subtle);
-    --color-text: var(--shp-text);
-    --color-muted: var(--shp-text-muted);
-    --color-border: var(--shp-border);
-    --color-primary: var(--shp-primary);
-    --color-on-primary: var(--shp-primary-text);
-    --color-primary-weak: var(--shp-primary-weak);
-    --color-primary-hover: var(--shp-primary-hover);
-    --color-danger: var(--shp-danger);
+    --color-surface: var(--boink-surface);
+    --color-surface-subtle: var(--boink-surface-subtle);
+    --color-text: var(--boink-text);
+    --color-muted: var(--boink-text-muted);
+    --color-border: var(--boink-border);
+    --color-primary: var(--boink-primary);
+    --color-on-primary: var(--boink-primary-text);
+    --color-primary-weak: var(--boink-primary-weak);
+    --color-primary-hover: var(--boink-primary-hover);
+    --color-danger: var(--boink-danger);
   }
 }
 @layer base {

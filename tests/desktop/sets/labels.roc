@@ -9,7 +9,7 @@ import core.View
 import core.Ctx
 import core.Template
 
-# Op 7 with `n` 1, the label scope of docs/SHPADOINKLE_WRITES.md 3.1 (step W1), on the
+# Op 7 with `n` 1, the label scope of docs/BOINK_WRITES.md 3.1 (step W1), on the
 # desktop engine (tests/desktop/sets/labels.txt, scripts/desktop.sh sets). Until W1 a
 # host must treat it as a plain scope. The op list is written by hand: a button in scope
 # `settings` and a hole in scope `settings.theme` that both use `count`. A plain scope

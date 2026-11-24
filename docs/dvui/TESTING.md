@@ -16,10 +16,10 @@ Run it in one of two ways:
 zig build dvui-test -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt
 
 # The same, plus more runner flags after `--`.
-zig build dvui-test -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt -- --shp-seeds 0..20
+zig build dvui-test -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20
 
 # Once built, the binary is in zig-out/dvui/<app>. Run it directly:
-zig-out/dvui/search --shp-test examples/dvui/search.test.txt --shp-seeds 0..20
+zig-out/dvui/search --boink-test examples/dvui/search.test.txt --boink-seeds 0..20
 ```
 
 Add `-Ddvui` to build the window host (DVUI on SDL3). That build can also run window tests, which
@@ -95,7 +95,7 @@ Line by line:
 Run it, and the output is one line per step, then the result:
 
 ```
-[shp-test] examples/dvui/search.test.txt (sim)
+[boink-test] examples/dvui/search.test.txt (sim)
 mount: 5 hole calls, 12 tree ops, 2 blocks, 12 nodes
 ok 1: args "http://a.test"
 ok 7: sim
@@ -153,17 +153,17 @@ is on standard error.
 ### Every seed
 
 ```sh
-zig-out/dvui/search --shp-test examples/dvui/search.test.txt --shp-seeds 0..20
+zig-out/dvui/search --boink-test examples/dvui/search.test.txt --boink-seeds 0..20
 ```
 
 The simulation runs timers that are due at the same virtual time in an order chosen by a seed. The
-default seed 0 runs them in start order. `--shp-seeds 0..20` runs the test once per seed. Every run
+default seed 0 runs them in start order. `--boink-seeds 0..20` runs the test once per seed. Every run
 must pass, and the step lines must be the same in every run. The trace lines may differ, since
 same-time events may come in another order. A failing seed is printed with the command that
 replays it:
 
 ```
-[shp-test] seed 7: exit code 1 (replay: --shp-test examples/dvui/search.test.txt --shp-seeds 7)
+[boink-test] seed 7: exit code 1 (replay: --boink-test examples/dvui/search.test.txt --boink-seeds 7)
 ```
 
 Use this when your app has two things that can finish at the same moment. It shows whether the
@@ -172,8 +172,8 @@ result depends on which one wins.
 ### A golden trace
 
 ```sh
-zig-out/dvui/search --shp-test examples/dvui/search.test.txt --shp-golden examples/dvui/search.test.expected --shp-update   # write it
-zig-out/dvui/search --shp-test examples/dvui/search.test.txt --shp-golden examples/dvui/search.test.expected                # compare
+zig-out/dvui/search --boink-test examples/dvui/search.test.txt --boink-golden examples/dvui/search.test.expected --boink-update   # write it
+zig-out/dvui/search --boink-test examples/dvui/search.test.txt --boink-golden examples/dvui/search.test.expected                # compare
 ```
 
 The golden is the whole output of the first run, task trace included. It pins down the exact order
@@ -190,7 +190,7 @@ Each file's steps choose the host. Nothing about the file's name or location mat
 | a window step (`screenshot`, `idle`, `close`, `focus`, `expect title`) | a real window (the `-Ddvui` build) | wall clock | real |
 | none of these | the headless engine (no tasks run) | none | none |
 
-Every run is a child process with a time limit (`--shp-timeout`, default 120 s). A crash, a hang or
+Every run is a child process with a time limit (`--boink-timeout`, default 120 s). A crash, a hang or
 a stack overflow fails that run; it cannot take the runner down. The driver itself stops after
 10,000 lines and after 10,000 task turns in one step.
 
@@ -236,9 +236,9 @@ Two more checks cover that:
   session). It never runs unless you ask:
 
   ```
-  SHP_REAL_INPUT=1 zig build dvui-test-window -Ddvui
+  BOINK_REAL_INPUT=1 zig build dvui-test-window -Ddvui
   # or, on a built app:
-  SHP_REAL_INPUT=1 python3 -I tests/dvui/window/realinput.py zig-out/dvui/counter [--x11]
+  BOINK_REAL_INPUT=1 python3 -I tests/dvui/window/realinput.py zig-out/dvui/counter [--x11]
   ```
 
   It opens the counter with the host's title bar and waits up to 20 s for you to move the pointer
@@ -268,7 +268,7 @@ Two more checks cover that:
   pointer leaves and comes back at the same point of the window). If the grab is not seen, the
   script asks you to confirm the move.
 
-Both read the host's window events: `SHP_LOG_WINDOW=1` prints them as `[win] ...` lines on
+Both read the host's window events: `BOINK_LOG_WINDOW=1` prints them as `[win] ...` lines on
 standard error (`mode`, `size`, `decor` with the button positions, `motion`, `down`, `up`,
 `enter`, `leave`, `focus`, `blur`, `minimized`, `maximized`, `restored`, `moved`, `resized`,
 `close`; window coordinates).
@@ -330,7 +330,7 @@ must match, unless `@n` is given.
 | `expect title "text"` | (window) the window title |
 | `expect dispatched "event tag#id data" ...` | (DVUI, window) the records run by the last step |
 | `expect edit SEL "text"`, `expect focused SEL`, `expect splices N`, `expect disabled N`, `expect restyled N`, `expect themes N` | (DVUI) widget state |
-| `expect rects "FILE"`, `expect styles "FILE"` | (DVUI) layout and style goldens next to the script (`--shp-update` writes them). A rect is a widget's border box from the CSS layout; under `SHP_LAYOUT=dvui` (the deprecated DVUI layout) rect goldens are read from a `dvui/` folder next to `FILE` |
+| `expect rects "FILE"`, `expect styles "FILE"` | (DVUI) layout and style goldens next to the script (`--boink-update` writes them). A rect is a widget's border box from the CSS layout; under `BOINK_LAYOUT=dvui` (the deprecated DVUI layout) rect goldens are read from a `dvui/` folder next to `FILE` |
 | `checks "line\nline"` | the tree check lines the next step must report (a negative test) |
 
 **Counters** (`expect counters`), cumulative over the run:
@@ -351,7 +351,7 @@ must match, unless `@n` is given.
 
 | Line | Does |
 |---|---|
-| `sim [SEED]` | the simulation host (the seed orders same-time timers; `--shp-seeds` overrides it) |
+| `sim [SEED]` | the simulation host (the seed orders same-time timers; `--boink-seeds` overrides it) |
 | `advance MS` | (sim) moves the virtual clock, firing timers and routed responses in order |
 | `route METHOD URL STATUS "body" [MS]` | answers that request after MS ms (sim: virtual; real: wall time, no network) |
 | `max_tasks N` | lowers the live-task limit (R15) |
@@ -385,7 +385,7 @@ In the simulation they never touch the machine; in `real` they are the real thin
 | `clipboard "text"`, `expect clipboard "text"` | the clipboard (sim, and the headless real host) |
 
 `Desktop.open!` and `notify!` are trace lines in the simulation (`open URL`). Headless real
-runs answer a chooser with `SHP_CHOOSER` (a path, or `dismiss`). An example with all of them:
+runs answer a chooser with `BOINK_CHOOSER` (a path, or `dismiss`). An example with all of them:
 `tests/dvui/sched/notes.txt` (for `examples/dvui/notes.roc`).
 
 ### Random events (monkey mode)
@@ -397,37 +397,37 @@ After every event the usual checks run (the render law, the engine and tree chec
 `expect`s, task failures), so it finds the event sequences your scripts did not think of.
 Each event prints `  monkey N: click button#save ""`; the first failure stops the run and
 names the step. The same SEED gives the same events, so `monkey SEED N` with the failing N
-replays it. `--shp-monkey SEED STEPS` adds it after every script of a `--shp-test` run (with
-`--shp-seeds`, the same events in every seed). Set up what the app needs first (`route`,
+replays it. `--boink-monkey SEED STEPS` adds it after every script of a `--boink-test` run (with
+`--boink-seeds`, the same events in every seed). Set up what the app needs first (`route`,
 `file`, `process`), or the random clicks just hit network errors (which is a test too).
 
 ## 4. Flags
 
-All the platform's own flags start with `--shp-`, so they never collide with your app's arguments.
+All the platform's own flags start with `--boink-`, so they never collide with your app's arguments.
 Everything after `--` goes to `init!` untouched.
 
 | Flag | |
 |---|---|
-| `--shp-test FILE...` | run test scripts |
-| `--shp-seeds A..B` or `N` | simulation scripts: one run per seed; the step lines must agree |
-| `--shp-golden FILE` | compare the first run's whole output with FILE |
-| `--shp-update` | write the `--shp-golden` file, and the `expect rects/styles` goldens |
-| `--shp-report FILE.json` | a JSON report (below) |
-| `--shp-timeout SEC` | the time limit of each run (default 120) |
-| `--shp-monkey SEED STEPS` | after each script, STEPS random events with the checks after each (above) |
-| `--shp-run` | the app headless on the real host, no window (tool mode) |
-| `--shp-check` | the render law after every turn and an exit check (live allocations, tasks, threads, fds) |
-| `--shp-trace` | the task trace on standard error (real mode and window) |
-| `--shp-trace=FILE.json` | the real host's trace as Chrome trace events: open FILE.json in [Perfetto](https://ui.perfetto.dev) or `chrome://tracing`; a track per task (named by its path), a span per task's life and per wait (`wait kind N`, the kinds of DESIGN.md 5.3), the other trace lines as instants |
-| `--shp-version`, `--shp-help` | |
+| `--boink-test FILE...` | run test scripts |
+| `--boink-seeds A..B` or `N` | simulation scripts: one run per seed; the step lines must agree |
+| `--boink-golden FILE` | compare the first run's whole output with FILE |
+| `--boink-update` | write the `--boink-golden` file, and the `expect rects/styles` goldens |
+| `--boink-report FILE.json` | a JSON report (below) |
+| `--boink-timeout SEC` | the time limit of each run (default 120) |
+| `--boink-monkey SEED STEPS` | after each script, STEPS random events with the checks after each (above) |
+| `--boink-run` | the app headless on the real host, no window (tool mode) |
+| `--boink-check` | the render law after every turn and an exit check (live allocations, tasks, threads, fds) |
+| `--boink-trace` | the task trace on standard error (real mode and window) |
+| `--boink-trace=FILE.json` | the real host's trace as Chrome trace events: open FILE.json in [Perfetto](https://ui.perfetto.dev) or `chrome://tracing`; a track per task (named by its path), a span per task's life and per wait (`wait kind N`, the kinds of DESIGN.md 5.3), the other trace lines as instants |
+| `--boink-version`, `--boink-help` | |
 
 The older spellings still work: `--script FILE` (one run, no child process), `--run`, `--smoke`,
-`--input FILE` (window), and the environment variables `SHP_SIM_SEED`, `SHP_CHECK`, `SHP_TRACE`
-and `SHP_GOLDEN_WRITE`. A flag sets the same thing as its variable.
+`--input FILE` (window), and the environment variables `BOINK_SIM_SEED`, `BOINK_CHECK`, `BOINK_TRACE`
+and `BOINK_GOLDEN_WRITE`. A flag sets the same thing as its variable.
 
 ### The JSON report
 
-`--shp-report FILE.json` writes one record per file, run and step, for a program to read (CI, an
+`--boink-report FILE.json` writes one record per file, run and step, for a program to read (CI, an
 editor, an agent):
 
 ```json
@@ -451,7 +451,7 @@ a seed's run differs from the first run.
 - `Io.scripted` runs a task's logic with no host, but only from a small effectful program
   (`tests/dvui/scripted/`, run by `zig build test`), not from an `expect`: a task is
   effectful, and an `expect` cannot call it. It drops writes, so it checks what a task
-  *returns*, not what it *did*. To test writes, use `--shp-test`. Pure logic (named
+  *returns*, not what it *did*. To test writes, use `--boink-test`. Pure logic (named
   handlers, a component's actions, a lens with `Lens.lawful`) is tested with `expect`.
 - A window step in the headless build fails with a message that names the window build.
 - Typed tests in Roc (a `pf.Sim` module, improve-C T3) are not built: a test script covers the

@@ -9,33 +9,33 @@
 #                    ports in tests/desktop/real/apps) and dashboard search uploads checks
 #                    signup chat ticker (tests/desktop/sched/apps)
 #
-# - stdio and lines as CLI programs (`--shp-run`, no window): stdin from a file, stdout
+# - stdio and lines as CLI programs (`--boink-run`, no window): stdin from a file, stdout
 #   compared with the DVUI golden (base URLs replaced by @BASE@/@SBASE@), exit code 0, and
-#   the exit check of SHP_CHECK=1 (0 live Roc allocations, 0 tasks, one thread, the fds of
+#   the exit check of BOINK_CHECK=1 (0 live Roc allocations, 0 tasks, one thread, the fds of
 #   the start, 0 misused completions; else exit 70).
 # - tool: stdin arrives 300 ms late (a ticker task runs meanwhile), digest and clock kinds,
 #   `exit!(3)` with three tasks still running (R17: exit code 3, the line after exit!
 #   dropped, within 2.5 s), a task error line on stderr (R12).
 # - fsprobe: files, a watch (inotify, or polling when no instance is left), child processes
 #   (a canceled run and a scope end kill their child), timers, env, open and notify through
-#   fake programs on PATH, the in-memory clipboard, a headless chooser (SHP_CHOOSER),
+#   fake programs on PATH, the in-memory clipboard, a headless chooser (BOINK_CHOOSER),
 #   Io.restrict, HTTP max_bytes.
 # - dashboard, search, uploads, checks, signup: task scripts (`--script`, the text DOM) with
 #   `real` and `until`; the driver checks the law after every step and 0 live allocations at
 #   the end. Canceling in flight: the server counts the requests whose client went away; the
 #   dashboard run must abort exactly 3 (asia's timeout, Reload mid-round, the exit), checks 1
 #   (typing cancels a check in its request), uploads 1 (Cancel all).
-# - search-ui: the harness (`--shp-ui`: a real Blitz document, keys typed into the field)
+# - search-ui: the harness (`--boink-ui`: a real Blitz document, keys typed into the field)
 #   against the same server: debounce, the request over the HTTP pool, a 503.
 # - chat and ticker: task scripts against servers.py in ws mode with the scripted peers of
-#   ws_routes.json, over ws:// and wss://; wsprobe (`--shp-run`): every WebSocket kind
+#   ws_routes.json, over ws:// and wss://; wsprobe (`--boink-run`): every WebSocket kind
 #   against the echo path (the roc-websocket feature records of `WebSocket.ops`). After the
 #   three, the server's /wsstats must list exactly the Close codes the apps sent: 1001 for
 #   every socket whose scope ended, wsprobe's 1000, nothing for the sockets the server closed.
 #
 # TLS: a test CA and a leaf certificate for 127.0.0.1 made now (rustls refuses a CA
 # certificate as a server's own, so the DVUI suite's single self-signed one does not do);
-# SHP_CA_FILE names the CA. Every process has a time limit; the servers are killed at the end.
+# BOINK_CA_FILE names the CA. Every process has a time limit; the servers are killed at the end.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
@@ -53,7 +53,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 ossl() { timeout 30 openssl "$@" > /dev/null 2>&1 || { echo "[real] openssl $1 failed"; exit 1; }; }
-ossl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=shp-test-ca \
+ossl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=boink-test-ca \
 	-addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
 	-keyout "$DIR/ca.key" -out "$DIR/ca.pem"
 ossl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=localhost -keyout "$DIR/key.pem" -out "$DIR/leaf.csr"
@@ -81,7 +81,7 @@ BASE=http://127.0.0.1:$(cat "$DIR/http.port")
 SBASE=https://127.0.0.1:$(cat "$DIR/https.port")
 WSBASE=http://127.0.0.1:$(cat "$DIR/ws.port")
 WSSBASE=https://127.0.0.1:$(cat "$DIR/wss.port")
-export SHP_CA_FILE="$DIR/ca.pem"
+export BOINK_CA_FILE="$DIR/ca.pem"
 
 fails=0
 passes=0
@@ -118,7 +118,7 @@ now_ns() { case $(date +%N) in *N) python3 -c 'import time; print(time.time_ns()
 cli() { # name exe in golden
 	sed -e "s#@BASE@#$BASE#g" -e "s#@SBASE@#$SBASE#g" "$3" > "$DIR/$1.in"
 	t0=$(now_ns)
-	SHP_CHECK=1 timeout 60 "$2" --shp-run < "$DIR/$1.in" > "$DIR/$1.out" 2> "$DIR/$1.err"
+	BOINK_CHECK=1 timeout 60 "$2" --boink-run < "$DIR/$1.in" > "$DIR/$1.out" 2> "$DIR/$1.err"
 	code=$?
 	t1=$(now_ns)
 	sed -e "s#$BASE#@BASE@#g" -e "s#$SBASE#@SBASE@#g" "$DIR/$1.out" > "$DIR/$1.norm"
@@ -129,7 +129,7 @@ cli() { # name exe in golden
 		bad "$1: standard output differs from $4"
 		diff "$4" "$DIR/$1.norm" | head -30
 	else
-		good "$1 --shp-run: output equals the golden, exit 0, $(( (t1 - t0) / 1000000 )) ms"
+		good "$1 --boink-run: output equals the golden, exit 0, $(( (t1 - t0) / 1000000 )) ms"
 		grep '^\[host\] exit check' "$DIR/$1.err" | sed 's/^/[real]   /'
 	fi
 }
@@ -154,13 +154,13 @@ script() { # name exe [tag]
 cli stdio "$BIN/stdio" "$DV/stdio.in" "$DV/stdio.expected"
 cli lines "$BIN/lines" "$DV/lines.in" "$DV/lines.expected"
 # Empty input: the program still ends with exit 0 and prints nothing.
-SHP_CHECK=1 timeout 30 "$BIN/lines" --shp-run < /dev/null > "$DIR/empty.out" 2> "$DIR/empty.err"
+BOINK_CHECK=1 timeout 30 "$BIN/lines" --boink-run < /dev/null > "$DIR/empty.out" 2> "$DIR/empty.err"
 code=$?
-if [ $code -ne 0 ] || [ -s "$DIR/empty.out" ]; then bad "lines with empty input: exit $code"; cat "$DIR/empty.err"; else good "lines --shp-run with empty input: exit 0, no output"; fi
+if [ $code -ne 0 ] || [ -s "$DIR/empty.out" ]; then bad "lines with empty input: exit $code"; cat "$DIR/empty.err"; else good "lines --boink-run with empty input: exit 0, no output"; fi
 
 # Tool mode: exit!(3) while other tasks run.
 t0=$(now_ns)
-(sleep 0.3; cat "$DV/tool.in") | SHP_CHECK=1 timeout 30 "$BIN/tool" --shp-run > "$DIR/tool.out" 2> "$DIR/tool.err"
+(sleep 0.3; cat "$DV/tool.in") | BOINK_CHECK=1 timeout 30 "$BIN/tool" --boink-run > "$DIR/tool.out" 2> "$DIR/tool.err"
 code=$?
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))
 if [ $code -ne 3 ]; then
@@ -175,7 +175,7 @@ elif ! grep -qx 'task failed \[fails\]: Oops("on purpose")' "$DIR/tool.err" || !
 elif [ $ms -gt 2500 ]; then
 	bad "tool: took $ms ms"
 else
-	good "tool --shp-run: exit 3 with 3 tasks running, output equals the golden, $(grep -cx tick "$DIR/tool.err") ticks, $ms ms"
+	good "tool --boink-run: exit 3 with 3 tasks running, output equals the golden, $(grep -cx tick "$DIR/tool.err") ticks, $ms ms"
 	grep '^\[host\] exit check' "$DIR/tool.err" | sed 's/^/[real]   /'
 fi
 
@@ -185,8 +185,8 @@ printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/xdg-open
 printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
 chmod +x "$DIR/bin/xdg-open" "$DIR/bin/notify-send"
 t0=$(now_ns)
-PATH="$DIR/bin:$PATH" XDG_DATA_HOME="$DIR/xdg-data" SHP_APP_NAME=fsprobe SHP_CHOOSER=/picked/file.txt SHP_CHECK=1 \
-	timeout 60 "$BIN/fsprobe" --shp-run "$DIR/fsprobe-work" "$BASE" > "$DIR/fsprobe.out" 2> "$DIR/fsprobe.err"
+PATH="$DIR/bin:$PATH" XDG_DATA_HOME="$DIR/xdg-data" BOINK_APP_NAME=fsprobe BOINK_CHOOSER=/picked/file.txt BOINK_CHECK=1 \
+	timeout 60 "$BIN/fsprobe" --boink-run "$DIR/fsprobe-work" "$BASE" > "$DIR/fsprobe.out" 2> "$DIR/fsprobe.err"
 code=$?
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))
 if [ $code -ne 0 ]; then
@@ -196,7 +196,7 @@ elif ! cmp -s "$DIR/fsprobe.out" "$DV/fsprobe.expected"; then
 	bad "fsprobe: standard output differs"
 	diff "$DV/fsprobe.expected" "$DIR/fsprobe.out"
 else
-	good "fsprobe --shp-run: output equals the golden, exit 0, $ms ms"
+	good "fsprobe --boink-run: output equals the golden, exit 0, $ms ms"
 	grep '^\[host\] exit check' "$DIR/fsprobe.err" | sed 's/^/[real]   /'
 fi
 
@@ -214,14 +214,14 @@ script signup "$BIN/signup"
 
 # The harness (a real Blitz document, typed keys) against the same server.
 sed -e "s#@BASE@#$BASE#g" "$HERE/search-ui.txt" > "$DIR/search-ui.txt"
-timeout 60 "$BIN/search" --shp-check --shp-ui "$DIR/search-ui.txt" > "$DIR/search-ui.out" 2> "$DIR/search-ui.err"
+timeout 60 "$BIN/search" --boink-check --boink-ui "$DIR/search-ui.txt" > "$DIR/search-ui.out" 2> "$DIR/search-ui.err"
 code=$?
 if [ $code -ne 0 ]; then
 	bad "search-ui: exit code $code"
 	grep -B2 -A3 FAIL "$DIR/search-ui.out" | head -20
 	tail -5 "$DIR/search-ui.err"
 else
-	good "search-ui (--shp-ui): $(grep -c '^> ' "$DIR/search-ui.out") steps, $(tail -1 "$DIR/search-ui.out" | sed 's/^> //')"
+	good "search-ui (--boink-ui): $(grep -c '^> ' "$DIR/search-ui.out") steps, $(tail -1 "$DIR/search-ui.out" | sed 's/^> //')"
 fi
 
 # The Close codes the server received, sorted (it records them after the closing handshake).
@@ -244,7 +244,7 @@ for tls in plain tls; do
 	script ticker "$BIN/ticker" "-$tls"
 	t0=$(now_ns)
 	wsurl=$(echo "$WS_BASE" | sed -e 's#^http:#ws:#' -e 's#^https:#wss:#')
-	SHP_CHECK=1 timeout 60 "$BIN/wsprobe" --shp-run "$wsurl" > "$DIR/wsprobe-$tls.out" 2> "$DIR/wsprobe-$tls.err"
+	BOINK_CHECK=1 timeout 60 "$BIN/wsprobe" --boink-run "$wsurl" > "$DIR/wsprobe-$tls.out" 2> "$DIR/wsprobe-$tls.err"
 	code=$?
 	t1=$(now_ns)
 	if [ $code -ne 0 ]; then
@@ -254,7 +254,7 @@ for tls in plain tls; do
 		bad "wsprobe ($tls): standard output differs"
 		diff "$DV/wsprobe.expected" "$DIR/wsprobe-$tls.out"
 	else
-		good "wsprobe --shp-run ($tls): output equals the golden, exit 0, $(( (t1 - t0) / 1000000 )) ms"
+		good "wsprobe --boink-run ($tls): output equals the golden, exit 0, $(( (t1 - t0) / 1000000 )) ms"
 		grep '^\[host\] exit check' "$DIR/wsprobe-$tls.err" | sed 's/^/[real]   /'
 	fi
 	sleep 0.3

@@ -13,7 +13,7 @@ import core.Lens
 # `<label for>` below a list of rows (the flags give the count, 10,000 by default), so a
 # search of the document from the top meets every row first. A key typed in the field sends
 # the field to AccessKit; finding its name must not search the document.
-# Run by tests/desktop/perf/q5c.sh with SHP_UI_TIMES=1.
+# Run by tests/desktop/perf/q5c.sh with BOINK_UI_TIMES=1.
 Model : { rows : List(Row), q : Str }
 
 Row : { id : U64, label : Str }

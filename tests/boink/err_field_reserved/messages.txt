@@ -1,4 +1,4 @@
-── ● NAME CLASH ── Bad.shp:1:20
+── ● NAME CLASH ── Bad.boink:1:20
 
 1 | <script lang="roc">
                        ^

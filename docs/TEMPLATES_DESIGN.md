@@ -1,6 +1,6 @@
-# shpc: the template compiler (layer 4)
+# boink: the template compiler (layer 4)
 
-Status: M1, M2 and M3 implemented, 2026-11-21 (`zig/shpc/`, shpc 0.2.0). Base: commit `a6fc814` and the working tree of that day. Companion of `docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md` ("layers doc"); where the two differ, this document wins. App: `examples/todomvc_shp/` (`TodoMvc.shp`, `app.roc`). Golden: `tests/shpc/todomvc/TodoMvc.roc` and `TodoMvc.roc.map`, the output of shpc for that template, checked byte for byte by `zig build shpc-test`. Section 11 lists what changed from design pass 1 while implementing; sections 4.6 and 11.1 cover M2 (components, snippets, `{@render}`, `select=`, `Ctx` handlers), 4.7 and 11.2 cover M3 (`Ctx` handlers in items, subscriptions, tasks).
+Status: M1, M2 and M3 implemented, 2026-11-21 (`zig/boink/`, boink 0.2.0). Base: commit `a6fc814` and the working tree of that day. Companion of `docs/BOINK_LAYERS_AND_TEMPLATES.md` ("layers doc"); where the two differ, this document wins. App: `examples/todomvc_tpl/` (`TodoMvc.boink`, `app.roc`). Golden: `tests/boink/todomvc/TodoMvc.roc` and `TodoMvc.roc.map`, the output of boink for that template, checked byte for byte by `zig build boink-test`. Section 11 lists what changed from design pass 1 while implementing; sections 4.6 and 11.1 cover M2 (components, snippets, `{@render}`, `select=`, `Ctx` handlers), 4.7 and 11.2 cover M3 (`Ctx` handlers in items, subscriptions, tasks).
 
 ## 1. Is a generator the best approach?
 
@@ -29,48 +29,48 @@ What would change the verdict: a Roc macro or plugin interface, or interpolation
 
 | Item | Layers doc | Now | Why |
 |---|---|---|---|
-| Tool language | Zig or Roc | Zig, in `zig/shpc/` | `build.zig` runs it with no other platform; the HTML rules (void elements, `tbody`) and nesting rules are in Zig already; Roc nightlies change the syntax that a Roc-written tool would also have to track |
+| Tool language | Zig or Roc | Zig, in `zig/boink/` | `build.zig` runs it with no other platform; the HTML rules (void elements, `tbody`) and nesting rules are in Zig already; Roc nightlies change the syntax that a Roc-written tool would also have to track |
 | An item reads an outer field (`filter` in a todo) | error | allowed: the `each` becomes `EachBy(1, ...)` with a fingerprint of the outer fields its items read or write | It is the `each_shared` rule (shared state doc 5), already in the host and the check host. Templates read as in Svelte |
 | `class="{c ? "x"}"` sugar | template sugar | removed; `class:x={c}` (the Svelte directive) | Expressions stay verbatim Roc; sugar would need a rewrite of the user's text |
-| Text holes | `Str` only | any type with `to_str` (`shp_str`) | Svelte prints numbers; `Str.to_str` exists, so one rule covers both |
+| Text holes | `Str` only | any type with `to_str` (`boink_str`) | Svelte prints numbers; `Str.to_str` exists, so one rule covers both |
 | `<script>` | one block | `<script>`: private, top level. `<script module>`: exported, inside the module's type | Checked: a type alias can be exported under its own name (`Model : Model` in the type's block), a function cannot (duplicate definition) |
 | Hole code | `let` lines, then the expression | each expression is one block with its own `let` lines (prelude) | Roc has no shadowing: two statements of one handler, or a condition and a write, may use the same name |
-| Write mode | quiet or full, `\|shape` by hand | full or shape, inferred (5.6); shape for a write `xs = xs.op(...)` with `op` in a fixed list. No quiet mode since shpc 0.14.0: the read and write sets say what a write wakes | Clear completed, add, sort need no annotation |
+| Write mode | quiet or full, `\|shape` by hand | full or shape, inferred (5.6); shape for a write `xs = xs.op(...)` with `op` in a fixed list. No quiet mode since boink 0.14.0: the read and write sets say what a write wakes | Clear completed, add, sort need no annotation |
 | Same hole twice (`{#if !todos.is_empty()}` two times) | two holes | one hole index | Same text in the same scope, same value |
 | Handlers | statements split by `;` | also `if c { ... } else { ... }` | TodoMVC: "Enter on an empty edit deletes" |
 
 ## 3. Golden and measurements
 
-`tests/shpc/todomvc/TodoMvc.roc` is what shpc writes for `examples/todomvc_shp/TodoMvc.shp`. It began as a hand-written golden (design pass 1); shpc now emits it, with the changes of section 11. It is the indexed probe of the layers doc (5.4) in module form, with the rules of this document.
+`tests/boink/todomvc/TodoMvc.roc` is what boink writes for `examples/todomvc_tpl/TodoMvc.boink`. It began as a hand-written golden (design pass 1); boink now emits it, with the changes of section 11. It is the indexed probe of the layers doc (5.4) in module form, with the rules of this document.
 
 | Build (release platform, `--opt=speed`) | Bytes |
 |---|---|
 | `examples/todomvc/app.roc` (L3) | 142,028 |
 | `experiments/flat-todomvc/indexed.roc` (hand probe) | 119,033 |
 | hand-written golden of design pass 1 | 120,791 |
-| `examples/todomvc_shp/app.roc`, generated by shpc | 120,915 (124 B over the hand-written golden, within the 0.5 KB gate of section 8) |
+| `examples/todomvc_tpl/app.roc`, generated by boink | 120,915 (124 B over the hand-written golden, within the 0.5 KB gate of section 8) |
 
 | Check | Result |
 |---|---|
-| `roc check` | no errors; a typo in a hole is reported at the copied user text (`TodoMvc.roc:127:16`, which maps to `TodoMvc.shp:65:87`) |
+| `roc check` | no errors; a typo in a hole is reported at the copied user text (`TodoMvc.roc:127:16`, which maps to `TodoMvc.boink:65:87`) |
 | 15 TodoMVC browser tests, check host (render law, broken promises) | 14 pass; no broken promise and no render law failure in any of them. 1 hole-count assertion differs (3.1) |
 
 | jsbench (release platform, `--opt=speed`) | Bytes |
 |---|---|
 | `examples/jsbench.roc` (L3) | 80,389 |
-| `examples/jsbench_shp/app.roc`, generated by shpc (M2) | 81,635 (1,246 B, 1.5 %, over L3) |
+| `examples/jsbench_tpl/app.roc`, generated by boink (M2) | 81,635 (1,246 B, 1.5 %, over L3) |
 | `examples/stress.roc` (L3) | 178,817 |
-| `examples/stress_shp/app.roc`, generated by shpc (M3) | 142,763 (20 % under L3) |
+| `examples/stress_tpl/app.roc`, generated by boink (M3) | 142,763 (20 % under L3) |
 
 The stress sizes were measured with the working tree of 2026-11-21 11:46, which held uncommitted `Lift.roc` and `Html.roc` work of another session; both builds use the same packages.
 
-This misses the size gate of section 8 (never larger than L3). The cause is not measured yet. One candidate: the template writes its six buttons out, and L3 builds them with one function (`action`); a snippet does not help, because shpc expands snippets in place (4.6). (Removing five buttons gives 75,308 bytes, but that also drops the functions they call, so it does not isolate the trees.) Plan, M4 size work: measure the parts, then try a snippet with static arguments emitted as a function, and the op list (layers doc 5.4).
+This misses the size gate of section 8 (never larger than L3). The cause is not measured yet. One candidate: the template writes its six buttons out, and L3 builds them with one function (`action`); a snippet does not help, because boink expands snippets in place (4.6). (Removing five buttons gives 75,308 bytes, but that also drops the functions they call, so it does not isolate the trees.) Plan, M4 size work: measure the parts, then try a snippet with static arguments emitted as a function, and the op list (layers doc 5.4).
 
-The golden is 1.7 KB over the probe. Known differences: the probe remounts the list on a filter change (`Switch` on the filter, no `Show` in the "all" branch); the golden keeps the items and shows each by `visible(filter, todo)` under an `EachBy` fingerprint, so each item has one more hole. `shp_str` has one instance for each type it prints. Open question Q6.
+The golden is 1.7 KB over the probe. Known differences: the probe remounts the list on a filter change (`Switch` on the filter, no `Show` in the "all" branch); the golden keeps the items and shows each by `visible(filter, todo)` under an `EachBy` fingerprint, so each item has one more hole. `boink_str` has one instance for each type it prints. Open question Q6.
 
 ### 3.1 Browser tests
 
-Run: `zig build e2e-shpc` (`scripts/shpc-e2e.sh`): it builds `examples/todomvc_shp` with the check host into `build/shpc-<opt>/todomvc.wasm`, serves it under `/todomvc/`, and runs `examples/todomvc/tests/*_test.roc` one at a time with `TODOMVC_ADD_CALLS=17`.
+Run: `zig build e2e-templates` (`scripts/boink-e2e.sh`): it builds `examples/todomvc_tpl` with the check host into `build/boink-<opt>/todomvc.wasm`, serves it under `/todomvc/`, and runs `examples/todomvc/tests/*_test.roc` one at a time with `TODOMVC_ADD_CALLS=17`.
 
 Run of 2026-11-21, hand-written golden (design pass 1):
 
@@ -79,21 +79,21 @@ Run of 2026-11-21, hand-written golden (design pass 1):
 | `add_trimming`, `clear_completed`, `destroy`, `edit_blur`, `edit_cancel`, `edit_empty_deletes`, `edit`, `empty_state`, `filters_interaction`, `filters`, `toggle_all_mixed`, `toggle_all_reflects`, `toggle_all`, `toggle` | pass. Each ends with `TodoPage.close!`, which fails on a broken promise: the inferred quiet writes (draft, filter links), the inferred shape write (clear completed), `\|shape` on add, and the `EachBy` fingerprint on `filter` all hold |
 | `add` | fails on `AddShouldSkipKeptTodos("17")`: the test wants 16 hole calls for an add (11 root holes, the keys hole, 4 holes of the new todo). The golden calls 17: the new todo has a fifth hole, the `{#if visible(filter, todo)}` flag. The kept todo is not visited, so the shape write works. The count is a property of the template, not a bug |
 
-For M1 the `.shp` app got its own expected count: `add_test.roc` reads `TODOMVC_ADD_CALLS` (default 16), and `scripts/shpc-e2e.sh` sets 17.
+For M1 the `.boink` app got its own expected count: `add_test.roc` reads `TODOMVC_ADD_CALLS` (default 16), and `scripts/boink-e2e.sh` sets 17.
 
-Run of 2026-11-21, generated by shpc: 15 of 15 pass (`add` with `TODOMVC_ADD_CALLS=17`), no broken promise, no render law failure.
+Run of 2026-11-21, generated by boink: 15 of 15 pass (`add` with `TODOMVC_ADD_CALLS=17`), no broken promise, no render law failure.
 
-Since shpc 0.5.0 the template lists `todos.keep_if(|t| visible(filter, t))`, a derived index list (5.12), in place of the `{#if visible(filter, todo)}` in each item: an add calls 15 holes (10 root holes, the keys hole, the 4 holes of the new todo; no flag, and the each has no watched hole), and `scripts/shpc-e2e.sh` sets `TODOMVC_ADD_CALLS=15`.
+Since boink 0.5.0 the template lists `todos.keep_if(|t| visible(filter, t))`, a derived index list (5.12), in place of the `{#if visible(filter, todo)}` in each item: an add calls 15 holes (10 root holes, the keys hole, the 4 holes of the new todo; no flag, and the each has no watched hole), and `scripts/boink-e2e.sh` sets `TODOMVC_ADD_CALLS=15`.
 
-M3 adds `examples/stress_shp` (`Stress.shp`), run with `tests/e2e/stress_test.roc`, unchanged: 400 random clicks and port messages with the render law and the promise check after each, then add and remove cycles with effects, tasks and subscriptions in the items, whose live blocks, subscriptions, heap bytes and tasks must not grow. Run of 2026-11-21: pass. The test checks no values of the replies, so a Playwright probe checked them once by hand: `slow` adds 100 to its row, `nap` 3, `fx` 1039 (1000 for the quote, 7 for the debounce, 32 for the digest), a port message adds a ping to every row, and a `slow` reply after `rev` goes to the moved row; no render law failure, no broken promise.
+M3 adds `examples/stress_tpl` (`Stress.boink`), run with `tests/e2e/stress_test.roc`, unchanged: 400 random clicks and port messages with the render law and the promise check after each, then add and remove cycles with effects, tasks and subscriptions in the items, whose live blocks, subscriptions, heap bytes and tasks must not grow. Run of 2026-11-21: pass. The test checks no values of the replies, so a Playwright probe checked them once by hand: `slow` adds 100 to its row, `nap` 3, `fx` 1039 (1000 for the quote, 7 for the debounce, 32 for the digest), a port message adds a ping to every row, and a `slow` reply after `rev` goes to the moved row; no render law failure, no broken promise.
 
-M2 adds `examples/jsbench_shp` (`Bench.shp`, the rows as `{#each rows as row (row.id) select={selected}}`), built as `build/shpc-<opt>/jsbench.wasm` and run with `tests/e2e/jsbench_test.roc`, unchanged. Run of 2026-11-21: pass, with the hole counts of the L3 app: select 7 calls and 2 DOM ops, swap 2 and 2, append 3002 calls, render law after each step.
+M2 adds `examples/jsbench_tpl` (`Bench.boink`, the rows as `{#each rows as row (row.id) select={selected}}`), built as `build/boink-<opt>/jsbench.wasm` and run with `tests/e2e/jsbench_test.roc`, unchanged. Run of 2026-11-21: pass, with the hole counts of the L3 app: select 7 calls and 2 DOM ops, swap 2 and 2, append 3002 calls, render law after each step.
 
 ## 4. The language, version 1
 
 ### 4.1 File
 
-`Foo.shp` gives the type module `Foo.roc` next to it.
+`Foo.boink` gives the type module `Foo.roc` next to it.
 
 ```html
 <script lang="roc">
@@ -110,10 +110,10 @@ M2 adds `examples/jsbench_shp` (`Bench.shp`, the rows as `{#each rows as row (ro
 
 | Part | Rule |
 |---|---|
-| Model type | The record alias `Model` (or `<script lang="roc" model="Name">`) in `<script>`. shpc reads its field names and the type text of each field (for `List(T)` item types) |
+| Model type | The record alias `Model` (or `<script lang="roc" model="Name">`) in `<script>`. boink reads its field names and the type text of each field (for `List(T)` item types) |
 | Exports | Every type alias of `<script>` under its own name, `view : View(Model)`, and everything in `<script module>` |
 | App root | Stays plain Roc: `app.roc` imports `Foo` and sets `Model : Foo.Model`, `init!`, `view = Foo.view` (golden `app.roc`) |
-| Component | `<script lang="roc" component>`: `Model` is the part of the root model the component reads and writes, `Props` (optional record alias) its props. Exports `view = shp_view` with `shp_view = \|scope, props\| ...` (4.6) |
+| Component | `<script lang="roc" component>`: `Model` is the part of the root model the component reads and writes, `Props` (optional record alias) its props. Exports `view = boink_view` with `boink_view = \|scope, props\| ...` (4.6) |
 
 ### 4.2 Markup
 
@@ -130,15 +130,15 @@ M2 adds `examples/jsbench_shp` (`Bench.shp`, the rows as `{#each rows as row (ro
 
 | Template | Core value | Version |
 |---|---|---|
-| `{e}` | `TextOf(hole)`, hole `shp_str(e)` | 1 |
+| `{e}` | `TextOf(hole)`, hole `boink_str(e)` | 1 |
 | `a="x {e} y"` | `Hole(11, "a", ...)`, the parts joined | 1 |
-| `class="a b" class:c={e}` | one `Hole(11, "class", shp_join([...]))`; `Static` when nothing is dynamic | 1 |
+| `class="a b" class:c={e}` | one `Hole(11, "class", boink_join([...]))`; `Static` when nothing is dynamic | 1 |
 | `style:color={e}` | `Hole(14, "color", ...)` | 1 |
-| `checked={e}`, `disabled={e}`, other boolean attributes (fixed list) | `Hole(13, ...)`, `shp_flag(e)` | 1 |
+| `checked={e}`, `disabled={e}`, other boolean attributes (fixed list) | `Hole(13, ...)`, `boink_flag(e)` | 1 |
 | `bind:value={p}` | `Hole(12, "value", ...)` and an `input` handler `p = event` | 1 |
 | `bind:checked={p}` | `Hole(13, "checked", ...)` and a `change` handler `p = event == "true"` | 1 |
 | `onclick={stmts}`, any `on<event>` | `On(event, mode, Pure(...))` (5.6) | 1 |
-| `onclick\|shape`, `\|full` | the mode as stated (a promise; the check host checks it). `\|quiet` is an error since shpc 0.14.0 ("QUIET IS GONE"; a warning in 0.13.0) | 1 |
+| `onclick\|shape`, `\|full` | the mode as stated (a promise; the check host checks it). `\|quiet` is an error since boink 0.14.0 ("QUIET IS GONE"; a warning in 0.13.0) | 1 |
 | `{#if c}...{:else if c2}...{:else}...{/if}` | one branch: `Show`; more: `Switch` on "0", "1", ... with one key hole | 1 |
 | `{#each p as x (key)}` | `Each(keys, item)`, or `EachBy(1, keys, fingerprint, item)` when items use outer fields. The key is required in version 1 | 1 |
 | `{#each p as x, i (key)}` | `i` is `env.get(d + depth) ?? 0` | 2 (done) |
@@ -147,28 +147,28 @@ M2 adds `examples/jsbench_shp` (`Bench.shp`, the rows as `{#each rows as row (ro
 | `{#key e}...{/key}` | `Switch(1, e, \|_\| ...)` (`View.remount`): remount on change, one template for every key (op 6 with `n` 1; E8 of the signals doc 8.1) | 1 |
 | `{#key e as k}` | `k` is a constant for `e` in the block (a prelude line `k = e`); no fingerprint, since the block remounts when `e` changes | 2 (done) |
 | `{@const x = e}` | a prelude line in each later expression of the block | 1 |
-| `<Child state={p} label="x" />` | `Child.view(shp_scope_N, { label: shp_prop_N_label })`: a structural scope record (4.6) | 2 (done) |
+| `<Child state={p} label="x" />` | `Child.view(boink_scope_N, { label: boink_prop_N_label })`: a structural scope record (4.6) | 2 (done) |
 | `{#snippet name(a, b)}...{/snippet}`, `{@render name(x, y)}` | expanded in place: an argument that is a path is an alias (reads and writes go to the path), any other is a constant (4.6) | 2 (done) |
 | `{@render Mod.view}`, `{@render Mod.view at p}` | the L3 view as it is, or `Lift.focus(Lens.new(...), Mod.view)` on the root field path `p`. At the root of an app template, not in an item or a component | 2 (done) |
-| `onclick={ctx.after!(...); flash = "x"}` (an effect statement, or `ctx`) at the root | `On(..., With(...))` through `shp_acts_with!`, `ctx` in scope | 2 (done) |
-| the same in an item | the handler is at the root type; `ctx` is `Ctx.zoom(shp_ctx, shp_zoom_K, d)`, so replies and tasks write the item, found with the env at reply time | 3 (done) |
-| `<shp:port name="p" on={...} />`, `<shp:every ms="1000" ...>`, `<shp:window event="resize" ...>`, `<shp:url ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done) |
-| `<shp:task name="n" on={ctx.run!(...)} />`, `<shp:task key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (`View.task_of`) | 3 (done) |
+| `onclick={ctx.after!(...); flash = "x"}` (an effect statement, or `ctx`) at the root | `On(..., With(...))` through `boink_acts_with!`, `ctx` in scope | 2 (done) |
+| the same in an item | the handler is at the root type; `ctx` is `Ctx.zoom(boink_ctx, boink_zoom_K, d)`, so replies and tasks write the item, found with the env at reply time | 3 (done) |
+| `<boink:port name="p" on={...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:url ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done) |
+| `<boink:task name="n" on={ctx.run!(...)} />`, `<boink:task key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (`View.task_of`) | 3 (done) |
 | `{@html e}` | needs a raw HTML hole in the host | later |
 
 ### 4.4 Names in expressions
 
-Expressions are Roc, copied without change. shpc only decides which names to bind before them.
+Expressions are Roc, copied without change. boink only decides which names to bind before them.
 
 | Name | Bound to | Where |
 |---|---|---|
 | A field of the model (`draft`) | `m.draft` | anywhere |
-| An `{#each}` item (`todo`) | `shp_item_K(m, env, d + 0)` | its body |
+| An `{#each}` item (`todo`) | `boink_item_K(m, env, d + 0)` | its body |
 | `model` | `m`, the whole model | anywhere; a hole that uses it reads everything |
 | `event` | the event data (`Str`) | handlers |
 | `ctx` | the `Ctx(Model)` at the root; in an item the `Ctx` of the item (`Ctx(Item)`, replies `Item -> Item`) of the innermost `{#each}` | handlers with a `Ctx` |
 | The index of an `{#each}` (`i`) | `env.get(d + depth) ?? 0` | its body |
-| `selected` | `shp_sel_K(m, env, d)`: the item's key equals the `select=` field | the body of an `{#each ... select=}` |
+| `selected` | `boink_sel_K(m, env, d)`: the item's key equals the `select=` field | the body of an `{#each ... select=}` |
 | `{@const}` names, `{#key e as k}` | its expression | later in its block |
 | A snippet parameter | its argument: a path is an alias, any other expression a constant | the snippet body; the body sees no other template names (lexical scope) |
 | In a component: a field of `Model` | `(scope.get)(m, env, d).f` | anywhere |
@@ -177,10 +177,10 @@ Expressions are Roc, copied without change. shpc only decides which names to bin
 
 | Rule | Error |
 |---|---|
-| A `<script>` name equal to a model field, a prop, a template name (item, index, constant, key, snippet parameter) or a reserved name (`model`, `event`, `ctx`, `m`, `env`, `d`, `ev`; in a component also `scope`, `props`) | shpc error with both places. Roc reports a lambda parameter that shadows a top-level name as a warning (`duplicate definition`, checked 2026-11-21), and app builds fail on warnings; the reserved names are the parameters of the generated code |
-| A reserved name used in a template expression where it is not bound (`{m.count}`) | shpc error: it would read the generated code's parameter |
-| Names starting with `shp_` | reserved for generated code |
-| An `{#each}` source that is not a path (`todos.sort_with(...)`) | shpc error. A path with `.keep_if(f)` is a derived index list (5.12) |
+| A `<script>` name equal to a model field, a prop, a template name (item, index, constant, key, snippet parameter) or a reserved name (`model`, `event`, `ctx`, `m`, `env`, `d`, `ev`; in a component also `scope`, `props`) | boink error with both places. Roc reports a lambda parameter that shadows a top-level name as a warning (`duplicate definition`, checked 2026-11-21), and app builds fail on warnings; the reserved names are the parameters of the generated code |
+| A reserved name used in a template expression where it is not bound (`{m.count}`) | boink error: it would read the generated code's parameter |
+| Names starting with `boink_` | reserved for generated code |
+| An `{#each}` source that is not a path (`todos.sort_with(...)`) | boink error. A path with `.keep_if(f)` is a derived index list (5.12) |
 
 ### 4.5 Handler statements
 
@@ -197,14 +197,14 @@ path  := name ("." field)*      # name: a model field or an {#each} item
 
 `expr` ends at the next top-level `;` or `}`. For `if`, the condition ends at the first top-level `{`: write `if (x == { a: 1 }) { ... }` for a record in a condition.
 
-Edit statements (shpc 0.12.0, `docs/SHPADOINKLE_WRITES.md` 3.4, W5): a write `xs = xs.op(args)` of a model field `xs`, whose arguments do not read `xs`, or `xs = []`, is an edit of the list:
+Edit statements (boink 0.12.0, `docs/BOINK_WRITES.md` 3.4, W5): a write `xs = xs.op(args)` of a model field `xs`, whose arguments do not read `xs`, or `xs = []`, is an edit of the list:
 
 | Statement | Edit report | Note |
 |---|---|---|
 | `xs = xs.append(e)`, `xs = xs.prepend(e)` | `append 1`, `prepend 1` | |
 | `xs = xs.concat(ys)` | `append` with the length of `ys` | `ys` is evaluated once |
 | `xs = xs.drop_at(i)` | `remove i` | only when `i` is in range |
-| `xs = xs.swap(i, j)` | `swap i j` | `List.swap` gives a `Try`: as a statement shpc checks the bounds, and out of range the list stays as it was (no report) |
+| `xs = xs.swap(i, j)` | `swap i j` | `List.swap` gives a `Try`: as a statement boink checks the bounds, and out of range the list stays as it was (no report) |
 | `xs = xs.insert(i, e)` | `insert i 1` | `i` up to the length, else as `swap` |
 | `xs = xs.update(i, f)`, `xs = xs.set(i, e)` | `update i` | as `swap` |
 | `xs = []` | `clear` | |
@@ -213,25 +213,25 @@ A handler at the root (not in an item or a component, not `\|quiet`, not a subsc
 
 ### 4.6 Components, snippets, plain views (version 2)
 
-A component is a `.shp` file with `<script lang="roc" component>`. It works on a part of a root model it does not know: the use site gives it a scope record, and every function of the component takes it.
+A component is a `.boink` file with `<script lang="roc" component>`. It works on a part of a root model it does not know: the use site gives it a scope record, and every function of the component takes it.
 
 ```roc
-# Use site (Shop.shp): <Counter state={item.tally} label={item.name} />
-shp_scope_1 = { get: |m, env, d| shp_item_0(m, env, d).tally, over: |m, env, d, shp_f| shp_over_0(m, env, d, |item| { ..item, tally: shp_f(item.tally) }), step: 1, modes: 1 }
-shp_prop_1_label = |m, env, d| { item = shp_item_0(m, env, d); item.name }
-... Counter.view(shp_scope_1, { label: shp_prop_1_label }) ...
+# Use site (Shop.boink): <Counter state={item.tally} label={item.name} />
+boink_scope_1 = { get: |m, env, d| boink_item_0(m, env, d).tally, over: |m, env, d, boink_f| boink_over_0(m, env, d, |item| { ..item, tally: boink_f(item.tally) }), step: 1, modes: 1 }
+boink_prop_1_label = |m, env, d| { item = boink_item_0(m, env, d); item.name }
+... Counter.view(boink_scope_1, { label: boink_prop_1_label }) ...
 
 # Component (Counter.roc): reads and writes through the scope, holes take scope and props.
-shp_over_count = |scope, m, env, d, shp_f| (scope.over)(m, env, d, |shp_s| { ..shp_s, count: shp_f(shp_s.count) })
-shp_on = |scope, props, shp_event, shp_mode, shp_i| On(shp_event, U8.bitwise_and(shp_mode, scope.modes), Pure(...))
-shp_view = |scope, props| View.el(...)
+boink_over_count = |scope, m, env, d, boink_f| (scope.over)(m, env, d, |boink_s| { ..boink_s, count: boink_f(boink_s.count) })
+boink_on = |scope, props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, scope.modes), Pure(...))
+boink_view = |scope, props| View.el(...)
 ```
 
 | Field | Meaning |
 |---|---|
 | `get`, `over` | read and modify the part, from the root model and the env (the part may be an item, or a field of an item) |
 | `step` | env entries above the component (the depth of the use site, plus the parent's `step`): an `{#each}` in the component reads `env.get(d + scope.step + depth)` |
-| `modes` | a mask on the write modes the component infers for itself (5.6): `7` at the root; `5` (no quiet bit) when the part holds a list an `{#each}` shows or a key reads (since shpc 0.14.0 the only quiet bit is a `select`'s, mode 3); `1` in an item, where a handler of the parent would have mode 0 or 1 |
+| `modes` | a mask on the write modes the component infers for itself (5.6): `7` at the root; `5` (no quiet bit) when the part holds a list an `{#each}` shows or a key reads (since boink 0.14.0 the only quiet bit is a `select`'s, mode 3); `1` in an item, where a handler of the parent would have mode 0 or 1 |
 
 The record is structural, so the component's functions have no type annotations; `roc check` of the use site types them. A component has no children and no `Ctx` handlers in version 2. Props are functions of `(m, env, d)`, so a prop can read an item.
 
@@ -241,16 +241,16 @@ A snippet is expanded where it is rendered, in both passes, so each use has its 
 
 ### 4.7 Subscriptions and tasks (version 3)
 
-A `<shp:...>` element is a subscription: it runs while its block is mounted (a `{#if}` branch, an item). It has no children, static arguments, and one handler `on={...}`, with the statements of 4.5; `event` is the data of the source.
+A `<boink:...>` element is a subscription: it runs while its block is mounted (a `{#if}` branch, an item). It has no children, static arguments, and one handler `on={...}`, with the statements of 4.5; `event` is the data of the source.
 
 | Element | Core value | `event` |
 |---|---|---|
-| `<shp:port name="ping" on={...} />` | `Sub("port", "ping", On("ping", mode, ...))` | the value JS sent (`app.sendPort`) |
-| `<shp:every ms="1000" on={...} />` | `Sub("every", "1000", On("every", ...))` | the time in ms since the Unix epoch |
-| `<shp:window event="resize" on={...} />` | `Sub("window", "resize", On("resize", ...))` | the key name of a key event, else "" |
-| `<shp:url on={...} />` | `Sub("url", "", On("url", ...))` | the new URL |
-| `<shp:task name="poll" on={ctx.run!(poll!)} />` | `Sub("task", "poll ", On("task", mode, With(...)))`: the host calls the handler when the node mounts and cancels the task when its block goes | |
-| `<shp:task key={query} on={ctx.run!(\|io\| search!(query, io))} />` | `Switch(0, key, \|shp_key\| Sub("task", " ${shp_key}", ...))`: a new key frees the old node (canceling its task) and mounts a new one | |
+| `<boink:port name="ping" on={...} />` | `Sub("port", "ping", On("ping", mode, ...))` | the value JS sent (`app.sendPort`) |
+| `<boink:every ms="1000" on={...} />` | `Sub("every", "1000", On("every", ...))` | the time in ms since the Unix epoch |
+| `<boink:window event="resize" on={...} />` | `Sub("window", "resize", On("resize", ...))` | the key name of a key event, else "" |
+| `<boink:url on={...} />` | `Sub("url", "", On("url", ...))` | the new URL |
+| `<boink:task name="poll" on={ctx.run!(poll!)} />` | `Sub("task", "poll ", On("task", mode, With(...)))`: the host calls the handler when the node mounts and cancels the task when its block goes | |
+| `<boink:task key={query} on={ctx.run!(\|io\| search!(query, io))} />` | `Switch(0, key, \|boink_key\| Sub("task", " ${boink_key}", ...))`: a new key frees the old node (canceling its task) and mounts a new one | |
 
 The mode of a handler is inferred as for an element handler (5.6). In an item, the handler writes the item, and a `Ctx` in it is the item's (4.3). A component has no subscriptions with a `Ctx` handler (version 3).
 
@@ -266,7 +266,7 @@ The mode of a handler is inferred as for an element handler (5.6). In an item, t
 | P6 analyse | resolved tree | read set of each hole, write set and mode of each handler, outer fields of each `each`, deduplicated holes | write to a non-path, `drop` of a non-item |
 | P7 lower | analysed tree | IR (mirror of `View` and `Attr`) with hole and handler tables | none |
 | P8 emit | IR, scripts | `Foo.roc` and `Foo.roc.map` | none |
-| P9 check (`shpc check`) | `roc check` output, maps | the same report with `.shp` locations | |
+| P9 check (`boink check`) | `roc check` output, maps | the same report with `.boink` locations | |
 
 ### 5.1 P1, P2: split and markup
 
@@ -288,7 +288,7 @@ const Value = union(enum) { none, text: Span, expr: ExprId, mixed: []Part };
 
 ### 5.2 P3: script scan
 
-Roc top-level definitions start in column 0. shpc reads only those lines: `name :`, `name =`, `name! =`, `Name :`, `Name(a) :`, `Name :=`, `Name ::`, `import`. For the model alias it reads the record type: field names and the type text up to the next top-level `,` or `}`. Nested records give field paths (`settings.theme`). It never parses Roc bodies.
+Roc top-level definitions start in column 0. boink reads only those lines: `name :`, `name =`, `name! =`, `Name :`, `Name(a) :`, `Name :=`, `Name ::`, `import`. For the model alias it reads the record type: field names and the type text up to the next top-level `,` or `}`. Nested records give field paths (`settings.theme`). It never parses Roc bodies.
 
 ### 5.3 P4: expression scanner
 
@@ -310,7 +310,7 @@ A Roc lexer for one expression, no parser:
 | names in a `match` arm pattern (before `=>`) | that arm |
 | `name:` inside `{ }` | a field label, not a name; `{ name }` and `{ name, }` are uses (puns); `..name` is a use |
 
-A name that is not bound by the expression itself is free. Free names go to P5. The scanner is right when it is conservative: a missed binder makes shpc bind a name the expression does not need, which Roc reports as shadowing at the user's text.
+A name that is not bound by the expression itself is free. Free names go to P5. The scanner is right when it is conservative: a missed binder makes boink bind a name the expression does not need, which Roc reports as shadowing at the user's text.
 
 ### 5.4 P5: resolve
 
@@ -321,7 +321,7 @@ Scopes come from the tree: the root, each `{#each}` body (adds the item, later t
 | Use | Path |
 |---|---|
 | model field `f` | `f`, or `f.a.b` for a field chain |
-| item `x` of `{#each p as x}` | `p`, or `p.a` for `x.a`: all items are one path (since W3, `docs/SHPADOINKLE_WRITES.md`; before, the root field) |
+| item `x` of `{#each p as x}` | `p`, or `p.a` for `x.a`: all items are one path (since W3, `docs/BOINK_WRITES.md`; before, the root field) |
 | `xs.f(\|t\| ...)` with `f` an item function (`all`, `any`, `keep_if`, `drop_if`, `count_if`, `map`, `find_first`, `find_last`, `find_first_index`, `find_last_index`) and a lambda literal that uses `t` only as `t.a...` | `xs.a` for each field it names (`todos.all(\|t\| t.done)` reads `todos.done`); `t` used whole, or a lambda called on the result: all of `xs` (W3) |
 | `model` | everything |
 | a name passed to a function (`left(model)`, `visible(filter, todo)`) | the whole path of that name |
@@ -338,8 +338,8 @@ The mode is a hint (signals doc 4.6). A wrong hint is a broken promise in the ch
 
 | Handler | Mode |
 |---|---|
-| `\|shape`, `\|full` given | as given (`\|quiet` is an error since shpc 0.14.0) |
-| At the root; no written field is an `{#each}` source or read by a keys hole | 0 (`no list` in `shpc explain`). Until shpc 0.13.0 it was 2 (quiet), the only hint of the view flavor. Its sets miss the keys of every list, so on a host with sets it wakes what quiet woke (docs/SHPADOINKLE_WRITES.md 3.7, W7) |
+| `\|shape`, `\|full` given | as given (`\|quiet` is an error since boink 0.14.0) |
+| At the root; no written field is an `{#each}` source or read by a keys hole | 0 (`no list` in `boink explain`). Until boink 0.13.0 it was 2 (quiet), the only hint of the view flavor. Its sets miss the keys of every list, so on a host with sets it wakes what quiet woke (docs/BOINK_WRITES.md 3.7, W7) |
 | At the root; every statement is `xs = xs.op(args)` with `xs` an `{#each}` source, `op` one of `append`, `prepend`, `concat`, `keep_if`, `drop_if`, `drop_at`, `drop_first`, `drop_last`, `sort_with`, `sort_by`, and `args` not reading `xs` | 4 (shape) |
 | At the root, other | 0 (full) |
 | In an item; writes only its item or `drop(x)` of it | 0 (origin: the item) |
@@ -360,49 +360,49 @@ The IR has one node kind for each core variant used: `El`, `Text`, `TextOf`, `Sh
 
 Layout of `Foo.roc`, in this order (golden):
 
-1. Header: `## Generated by shpc from Foo.shp. ...`, `## shpc <version>, source hash <Wyhash of the .shp>`. Imports: `core.View`, `core.Attr`, then the `import` lines of the scripts (they must come first in a script), without duplicates.
+1. Header: `## Generated by boink from Foo.boink. ...`, `## boink <version>, source hash <Wyhash of the .boink>`. Imports: `core.View`, `core.Attr`, then the `import` lines of the scripts (they must come first in a script), without duplicates.
 2. `<script>`, verbatim from its first line after the imports.
-3. `Foo :: [].{ ... }`: the type aliases (`Model : Model`), `<script module>` with one more tab, `view = shp_view`.
-4. Helpers `shp_str`, `shp_flag`, `shp_join` (later from a core module `Gen`).
-5. For each `{#each}` K (K numbers the eaches in document order): `shp_item_K`, `shp_over_K`, `shp_drop_K` (only those used). Each takes the base `d` and reads `env.get(d + depth)` (`env.get(d)` at depth 0). A nested source reads through the outer accessor: `shp_item_1 = |m, env, d| shp_item_0(m, env, d).tags.get(env.get(d + 1) ?? 0) ?? crash ...`, `shp_over_1 = |m, env, d, f| shp_over_0(m, env, d, |shp_x| { ..shp_x, tags: shp_x.tags.update(...) ?? crash ... })`.
-6. For each root field written with its old value: `shp_over_<field> = |m, f| { ..m, field: f(m.field) }` (the lens form that `examples/copies.roc` checks for copies).
-7. `shp_texts`, `shp_keys`, `shp_acts`: one `match` each, one arm per index, a `# Foo.shp:line:col directive` comment above each arm.
-8. `shp_t`, `shp_k`, `shp_on` and `shp_view`.
+3. `Foo :: [].{ ... }`: the type aliases (`Model : Model`), `<script module>` with one more tab, `view = boink_view`.
+4. Helpers `boink_str`, `boink_flag`, `boink_join` (later from a core module `Gen`).
+5. For each `{#each}` K (K numbers the eaches in document order): `boink_item_K`, `boink_over_K`, `boink_drop_K` (only those used). Each takes the base `d` and reads `env.get(d + depth)` (`env.get(d)` at depth 0). A nested source reads through the outer accessor: `boink_item_1 = |m, env, d| boink_item_0(m, env, d).tags.get(env.get(d + 1) ?? 0) ?? crash ...`, `boink_over_1 = |m, env, d, f| boink_over_0(m, env, d, |boink_x| { ..boink_x, tags: boink_x.tags.update(...) ?? crash ... })`.
+6. For each root field written with its old value: `boink_over_<field> = |m, f| { ..m, field: f(m.field) }` (the lens form that `examples/copies.roc` checks for copies).
+7. `boink_texts`, `boink_keys`, `boink_acts`: one `match` each, one arm per index, a `# Foo.boink:line:col directive` comment above each arm.
+8. `boink_t`, `boink_k`, `boink_on` and `boink_view`.
 
 Arm shapes:
 
 | Template | Arm |
 |---|---|
-| hole `e` with free names `a`, `x` | `{ a = m.a; x = shp_item_K(m, env, d); shp_str(e) }` (one line each, in order of first use) |
+| hole `e` with free names `a`, `x` | `{ a = m.a; x = boink_item_K(m, env, d); boink_str(e) }` (one line each, in order of first use) |
 | `f = e`, `e` does not use `f` | `{ prelude; { ..m, f: e } }` |
-| `f = e`, `e` uses `f`; `f.a.b = e` | `{ prelude; shp_over_f(m, \|f\| e) }`; `shp_over_f(m, \|f\| { ..f, a: { ..f.a, b: e } })` |
-| `x = e` or `x.a.b = e`, `x` an item | `{ prelude; shp_over_K(m, env, d, \|x\| e) }` (`\|_\|` when `e` does not use `x`); `{ ..x, a: { ..x.a, b: e } }` |
-| `drop(x)` | `shp_drop_K(m, env, d)` |
+| `f = e`, `e` uses `f`; `f.a.b = e` | `{ prelude; boink_over_f(m, \|f\| e) }`; `boink_over_f(m, \|f\| { ..f, a: { ..f.a, b: e } })` |
+| `x = e` or `x.a.b = e`, `x` an item | `{ prelude; boink_over_K(m, env, d, \|x\| e) }` (`\|_\|` when `e` does not use `x`); `{ ..x, a: { ..x.a, b: e } }` |
+| `drop(x)` | `boink_drop_K(m, env, d)` |
 | `model = e` | `{ prelude; e }`, with `model = m` in the prelude |
-| `s1; s2` | `shp_m1 = { s1 }`, then `s2` on `shp_m1` |
-| `if c { s1 } else { s2 }` | `c = { prelude; c }`, then `if c s1 else s2` (blocks on their own lines when a branch has a prelude); nested conditions are `shp_c1`, ... |
+| `s1; s2` | `boink_m1 = { s1 }`, then `s2` on `boink_m1` |
+| `if c { s1 } else { s2 }` | `c = { prelude; c }`, then `if c s1 else s2` (blocks on their own lines when a branch has a prelude); nested conditions are `boink_c1`, ... |
 
 Rules that keep writes in place (signals doc 4.8):
 
 | Rule | Why |
 |---|---|
-| A closure passed to `shp_over_*` never captures `m`; the values it needs are read in the prelude before the call | A capture holds the model, so the write copies |
+| A closure passed to `boink_over_*` never captures `m`; the values it needs are read in the prelude before the call | A capture holds the model, so the write copies |
 | The written name is never bound in the prelude | A second reference to the part makes the write copy |
-| A write whose expression uses `model` | It must capture the model: shpc warns `write copies the model` |
+| A write whose expression uses `model` | It must capture the model: boink warns `write copies the model` |
 
-Output is deterministic and uses tabs. The code shpc writes does not change under `roc fmt` (checked 2026-11-21: single-line `if` conditions are in parentheses, as `roc fmt` writes them); copied user text keeps its own format.
+Output is deterministic and uses tabs. The code boink writes does not change under `roc fmt` (checked 2026-11-21: single-line `if` conditions are in parentheses, as `roc fmt` writes them); copied user text keeps its own format.
 
 ### 5.9 Line map and P9
 
 `Foo.roc.map` has one line per copied run: generated line and column, source line and column, length. Script lines map one to one (module script: column minus one tab).
 
-`shpc check|build|test|run app.roc` (section 6) runs roc on the staged copy of the app and rewrites its report, header by header (`── ✗ title ──── path:line:col`, the dashes adjusted so the line keeps its width):
+`boink check|build|test|run app.roc` (section 6) runs roc on the staged copy of the app and rewrites its report, header by header (`── ✗ title ──── path:line:col`, the dashes adjusted so the line keeps its width):
 
 | Location in the report | Becomes |
 |---|---|
-| Copied user text of a generated module (a map entry) | `Foo.shp:line:col`; roc's excerpt of the generated line and its carets are replaced by the template line and carets at the mapped column |
-| Code shpc wrote (no map entry) under a `# Foo.shp:line:col what` comment of the same definition | `Foo.shp:line:col` of that comment with the template line and a caret, then `shpc wrote the code below for this \`what\` (.shpc/app/Foo.roc:l:c):` and roc's message with its excerpt of the generated code. Example: `bind:checked={job.title}` reports both the hole (`shp_flag` wants a `Bool`) and the field update shpc wrote for the change event |
-| Code shpc wrote with no such comment | stays at the staged file, with a sentence that it is code shpc wrote (an shpc bug, or an error the template caused there) |
+| Copied user text of a generated module (a map entry) | `Foo.boink:line:col`; roc's excerpt of the generated line and its carets are replaced by the template line and carets at the mapped column |
+| Code boink wrote (no map entry) under a `# Foo.boink:line:col what` comment of the same definition | `Foo.boink:line:col` of that comment with the template line and a caret, then `boink wrote the code below for this \`what\` (.boink/app/Foo.roc:l:c):` and roc's message with its excerpt of the generated code. Example: `bind:checked={job.title}` reports both the hole (`boink_flag` wants a `Bool`) and the field update boink wrote for the change event |
+| Code boink wrote with no such comment | stays at the staged file, with a sentence that it is code boink wrote (an boink bug, or an error the template caused there) |
 | A copied `.roc` module of the app, and the summary line | the user's file, same line and column (the copy keeps the lines) |
 | Any other mention of the staged directory | the app directory |
 
@@ -410,15 +410,15 @@ The golden case `check_map` (section 8) checks one report of each kind.
 
 ### 5.10 The op list (M4, release-ops flavor)
 
-Each generated module also exports `ops`, the view as template ops (`Template(Model)`, a list of `Template.Op` in pre-order). A component exports `ops = |scope, props, cx, st| ...`, a list for its parent. `Template.lower` makes the same list at run time from the `View`. The flavor `release-ops` of the platform takes `ops` from the app in place of `Template.lower(view)`, and has no static render, so the `View` tree is not built in it. `scripts/roc-build-app.sh <roc> <opt> <app> <out> release-ops` makes the flavor (`platforms/shpadoinkle/release-ops.roc`) from `release.roc`. The app root exposes `ops = Foo.ops` (the other flavors ignore it). The check host keeps `Template.lower(view)`, because the render law needs the `View`.
+Each generated module also exports `ops`, the view as template ops (`Template(Model)`, a list of `Template.Op` in pre-order). A component exports `ops = |scope, props, cx, st| ...`, a list for its parent. `Template.lower` makes the same list at run time from the `View`. The flavor `release-ops` of the platform takes `ops` from the app in place of `Template.lower(view)`, and has no static render, so the `View` tree is not built in it. `scripts/roc-build-app.sh <roc> <opt> <app> <out> release-ops` makes the flavor (`platforms/web/release-ops.roc`) from `release.roc`. The app root exposes `ops = Foo.ops` (the other flavors ignore it). The check host keeps `Template.lower(view)`, because the render law needs the `View`.
 
-Since shpc 0.14.0 (W7) the op list is the only way a template app is built: `scripts/roc-build-app.sh` builds an app directory with `.shp` files on `ops` (check host) when no flavor is given and on `release-ops` for `release` (so `zig build apps`, `e2e-shp` and `scripts/shpc-e2e.sh` all run the op list). The view flavor (`Template.lower(view)` of the template's `View`, no labels) is gone. The `View` stays for three uses: the render law of the check host (`Law.render(view, model)`), the test-only baseline `release-nosets` of `scripts/shpc-ops-diff.sh` (it compares the DOM of the op list with that of `Template.lower(view)` over the steps), and the `roc test` of the golden cases below. A template app has no static render in a release build, so it cannot use a `<!--ssr-->` page (`scripts/prerender.mjs`); no template example has one. Not done: the release bundles (`scripts/release.sh`) have no `ops` flavor of the platform, so a template app built against a bundle URL still gets `Template.lower(view)`, and since shpc 0.14.0 it has no quiet hint there.
+Since boink 0.14.0 (W7) the op list is the only way a template app is built: `scripts/roc-build-app.sh` builds an app directory with `.boink` files on `ops` (check host) when no flavor is given and on `release-ops` for `release` (so `zig build apps`, `e2e-web` and `scripts/boink-e2e.sh` all run the op list). The view flavor (`Template.lower(view)` of the template's `View`, no labels) is gone. The `View` stays for three uses: the render law of the check host (`Law.render(view, model)`), the test-only baseline `release-nosets` of `scripts/boink-ops-diff.sh` (it compares the DOM of the op list with that of `Template.lower(view)` over the steps), and the `roc test` of the golden cases below. A template app has no static render in a release build, so it cannot use a `<!--ssr-->` page (`scripts/prerender.mjs`); no template example has one. Not done: the release bundles (`scripts/release.sh`) have no `ops` flavor of the platform, so a template app built against a bundle URL still gets `Template.lower(view)`, and since boink 0.14.0 it has no quiet hint there.
 
 | Part | Form |
 |---|---|
-| Specs | `shp_spec_K : List({ c, n, a, b, i, j })`: constant lists of plain records, one for the root (`K` 0) and one for each switch branch. `c` the op code, `n`, `a`, `b` as in `Template.Op`, `i` the hole, keys or handler number, `j` the watched hole of an each, the branch table of a switch, or 1 for a handler with a `Ctx`. 100: the ops of a component, 101: a plain view (`Template.lower` at run time, its gate numbers moved) |
-| Loop | `shp_list` maps each spec to an op: `shp_op` adds the boxed functions by index (`shp_tb`, `shp_kb`, `shp_ab`, and the `Ctx` handler box) and the stubs (`shp_stubs`, made one time for each list) |
-| Branches | `shp_branch(table, key)` gives the spec list of a switch branch; the branch box runs the loop on it when the host asks for the key. A task node under a key gets its argument `"name ${key}"` there |
+| Specs | `boink_spec_K : List({ c, n, a, b, i, j })`: constant lists of plain records, one for the root (`K` 0) and one for each switch branch. `c` the op code, `n`, `a`, `b` as in `Template.Op`, `i` the hole, keys or handler number, `j` the watched hole of an each, the branch table of a switch, or 1 for a handler with a `Ctx`. 100: the ops of a component, 101: a plain view (`Template.lower` at run time, its gate numbers moved) |
+| Loop | `boink_list` maps each spec to an op: `boink_op` adds the boxed functions by index (`boink_tb`, `boink_kb`, `boink_ab`, and the `Ctx` handler box) and the stubs (`boink_stubs`, made one time for each list) |
+| Branches | `boink_branch(table, key)` gives the spec list of a switch branch; the branch box runs the loop on it when the host asks for the key. A task node under a key gets its argument `"name ${key}"` there |
 | `table` | runs of rows in a `tbody`, as `View.el` does |
 
 Measured forms (release platform, `--opt=speed`, bytes):
@@ -431,33 +431,33 @@ Measured forms (release platform, `--opt=speed`, bytes):
 | specs as constant records, one call site for each table, no `View` (now) | 106,287 | 77,251 | 139,735 |
 | L3 (hand-written) | 142,028 | 80,389 | 178,817 |
 
-Findings: an op built in code costs about 250 bytes (a record and four stub boxes). A string decoded at run time is static data, but `Str.split_on` and its helpers cost about 4 KB, and Roc evaluates `decode(constant)` at compile time and builds the result in code anyway, unless the call depends on an argument. With three call sites of `shp_texts` (text, watched and switch holes), LLVM inlined the whole match three times (7 KB in jsbench); one box function for each table fixed it. The `View` tree is built for the static render even in a release build (the release `Law.render` ignores it, but the call keeps it); the flavor drops the call.
+Findings: an op built in code costs about 250 bytes (a record and four stub boxes). A string decoded at run time is static data, but `Str.split_on` and its helpers cost about 4 KB, and Roc evaluates `decode(constant)` at compile time and builds the result in code anyway, unless the call depends on an argument. With three call sites of `boink_texts` (text, watched and switch holes), LLVM inlined the whole match three times (7 KB in jsbench); one box function for each table fixed it. The `View` tree is built for the static render even in a release build (the release `Law.render` ignores it, but the call keeps it); the flavor drops the call.
 
-Check: `scripts/shpc-ops-diff.sh <roc> <opt> <port>` builds the three template apps in both release flavors, runs the same steps on both (TodoMVC 12, jsbench 10, stress 363: seeded random clicks, port messages, effects, a task) and compares the DOM and the host counters (DOM ops, write bytes) after each step; hole calls may only fall (5.11). Run of 2026-11-21: all equal.
+Check: `scripts/boink-ops-diff.sh <roc> <opt> <port>` builds the three template apps in both release flavors, runs the same steps on both (TodoMVC 12, jsbench 10, stress 363: seeded random clicks, port messages, effects, a task) and compares the DOM and the host counters (DOM ops, write bytes) after each step; hole calls may only fall (5.11). Run of 2026-11-21: all equal.
 
-With the sets (5.11) and the sets host, release-ops is 107,285 (TodoMVC), 78,227 (jsbench, under L3's 80,367) and 143,305 (stress). After M5 of the desktop work the release-ops baseline moved: shpc 0.3.0 (the table above) now gives stress 142,021. The golden cases with an `app.roc` (`features`, `m2`, `m3`) also check in `roc test` that `Foo.ops` gives the ops of `Template.lower(view)`: codes, counts, texts, and the switch branches for some keys; `m2` covers components and a plain view.
+With the sets (5.11) and the sets host, release-ops is 107,285 (TodoMVC), 78,227 (jsbench, under L3's 80,367) and 143,305 (stress). After M5 of the desktop work the release-ops baseline moved: boink 0.3.0 (the table above) now gives stress 142,021. The golden cases with an `app.roc` (`features`, `m2`, `m3`) also check in `roc test` that `Foo.ops` gives the ops of `Template.lower(view)`: codes, counts, texts, and the switch branches for some keys; `m2` covers components and a plain view.
 
 ### 5.11 Read and write sets (M4)
 
-shpc knows which root fields each hole reads and each handler writes, so it states them to the host, and a hole that reads no written field is not called (the Svelte 5 direction: a write reaches only its readers).
+boink knows which root fields each hole reads and each handler writes, so it states them to the host, and a hole that reads no written field is not called (the Svelte 5 direction: a write reaches only its readers).
 
 | Part | Form |
 |---|---|
-| Bits | since shpc 0.10.0 (W3) a path of the model (5.5) gets bit `k` in order of first use (`pathBit`), up to 64; past that a path takes its root field's bit, or all. Before (0.9.0 and M4): field `k` of the model record was bit `k` |
+| Bits | since boink 0.10.0 (W3) a path of the model (5.5) gets bit `k` in order of first use (`pathBit`), up to 64; past that a path takes its root field's bit, or all. Before (0.9.0 and M4): field `k` of the model record was bit `k` |
 | Read set of a hole | the fields its bindings read (an item or index: the root field of its list, through outer items; the selected key: the list and the selection field; a snippet path argument: its place; a `{@const}`: what its code reads), and the lists of the eaches around it (an item reads with the env, which moves only when they change). A binding of `model` or a prop, or a hole in a component (it reads through its scope): all |
 | Each | the keys hole reads its list and what the key expression reads; the watched hole (`select=`, outer fields) its fields |
 | Write set of a handler | the paths of the places its statements write (`x = ...`, `t.draft = v` in an item: `todos.draft`; `drop`: the list; `select`: the selection field); `model = ...`, a handler in a component: all. Effects write nothing now; their replies and task writes have all (no label scope around a template handler) |
-| Drop self | since shpc 0.11.0 (W4, `docs/SHPADOINKLE_WRITES.md` 3.3): a handler whose statements only `drop(x)` the item of the innermost `{#each}` over a path (not `.keep_if`), also under `if`, has `n` 1 in its op (mode bit 8 in the view flavor), and the keys hole of a stored list reads a range (`shp_range`): the host reads one key after the drop, not the list |
-| Stored mark and edit reports | since shpc 0.12.0 (W5, `docs/SHPADOINKLE_WRITES.md` 3.4): an `{#each}` over a model field (a path with no `.keep_if`, at depth 0, not in a component) whose keys hole reads only that field has the stored mark before its op: a label scope whose labels are `=` (op 7, `n` 1, `a` "="). A handler whose writes of a list are all edit statements (4.5) reports them and has `=list` among its labels in `a`; the host then applies the reports to the stored each (mounts the new items by a range, frees, moves, refreshes the named ones), with no keys call. Not an inner each: its keys read the lists around it, and the host matches a report to an each by the keys' read set, so an edit of the outer list would reach each inner list. Measured on `examples/jsbench_shp` (check host with sets, `--opt=speed`): swap 2 calls -> 0 (no keys call, the selected key hole is not woken; allocations 2 / 12,056 bytes -> 1 / 48), append 2,000 keys -> 1,000 (one range call) and 3,002 calls -> 3,001 (94,148 bytes allocated, 154,132 before); "update every 10th" is not an edit statement and stays 1,000 keys, 3,002 calls. Without sets the counts do not change (the reports are dropped). A mutant that reports `append 0` in place of each edit leaves the swapped rows stale (`jsbench_test`: Swap "2,999") |
+| Drop self | since boink 0.11.0 (W4, `docs/BOINK_WRITES.md` 3.3): a handler whose statements only `drop(x)` the item of the innermost `{#each}` over a path (not `.keep_if`), also under `if`, has `n` 1 in its op (mode bit 8 in the view flavor), and the keys hole of a stored list reads a range (`boink_range`): the host reads one key after the drop, not the list |
+| Stored mark and edit reports | since boink 0.12.0 (W5, `docs/BOINK_WRITES.md` 3.4): an `{#each}` over a model field (a path with no `.keep_if`, at depth 0, not in a component) whose keys hole reads only that field has the stored mark before its op: a label scope whose labels are `=` (op 7, `n` 1, `a` "="). A handler whose writes of a list are all edit statements (4.5) reports them and has `=list` among its labels in `a`; the host then applies the reports to the stored each (mounts the new items by a range, frees, moves, refreshes the named ones), with no keys call. Not an inner each: its keys read the lists around it, and the host matches a report to an each by the keys' read set, so an edit of the outer list would reach each inner list. Measured on `examples/jsbench_tpl` (check host with sets, `--opt=speed`): swap 2 calls -> 0 (no keys call, the selected key hole is not woken; allocations 2 / 12,056 bytes -> 1 / 48), append 2,000 keys -> 1,000 (one range call) and 3,002 calls -> 3,001 (94,148 bytes allocated, 154,132 before); "update every 10th" is not an edit statement and stays 1,000 keys, 3,002 calls. Without sets the counts do not change (the reports are dropped). A mutant that reports `append 0` in place of each edit leaves the swapped rows stale (`jsbench_test`: Swap "2,999") |
 | A component or plain view | a label scope (op 7, `n` 1) around its ops (W3): the path of its place, the lists around it, and, for a component, the paths its props read (its holes may show them). Its own sets are all ("" tokens), which the host reads as the scope's labels. A component used inside a component gets none |
-| Subscription | its write set in `n` (bits 4 and up, with bit 3) when it fits in 28 bits; else a label scope of its paths around the op and its mode alone in `n` (W3). A keyed task (`<shp:task key=...>`) keeps "all" then |
+| Subscription | its write set in `n` (bits 4 and up, with bit 3) when it fits in 28 bits; else a label scope of its paths around the op and its mode alone in `n` (W3). A keyed task (`<boink:task key=...>`) keeps "all" then |
 | In the op | `b` of the hole, each, switch and handler ops, as decimal numbers split by a space; "" for all (`Template.Op` doc in packages/core/Template.roc) |
 
-Since shpc 0.9.0 (`docs/SHPADOINKLE_WRITES.md` W1) a mask is over a label table: op 7 with `n` 2 (`a: shp_labels`, the root fields in bit order) around the root of each template, and the host interns the named paths of the app, so a bit in the host is a path, not a field index. The host (`hostlib/engine`, comptime option `sets`): after a handler or a subscription, `DEPS` is its write set (all after a reply or a task write; a subscription has its handler's set and mode in the op's `n` since the perf pass, E2). A hole, show flag or switch key whose read set misses `DEPS` is not called (its block's children still refresh), a watched hole is not called, and an each whose keys miss `DEPS` refreshes as after a quiet write (no keys call, only the hot and the selected items). Mount calls every hole. With the debug check, an update that skipped a hole is verified like a quiet one, and a stale cell is reported as a broken promise: `read set: after the "input" handler, whose write set the template states, a hole changed from ...`.
+Since boink 0.9.0 (`docs/BOINK_WRITES.md` W1) a mask is over a label table: op 7 with `n` 2 (`a: boink_labels`, the root fields in bit order) around the root of each template, and the host interns the named paths of the app, so a bit in the host is a path, not a field index. The host (`hostlib/engine`, comptime option `sets`): after a handler or a subscription, `DEPS` is its write set (all after a reply or a task write; a subscription has its handler's set and mode in the op's `n` since the perf pass, E2). A hole, show flag or switch key whose read set misses `DEPS` is not called (its block's children still refresh), a watched hole is not called, and an each whose keys miss `DEPS` refreshes as after a quiet write (no keys call, only the hot and the selected items). Mount calls every hole. With the debug check, an update that skipped a hole is verified like a quiet one, and a stale cell is reported as a broken promise: `read set: after the "input" handler, whose write set the template states, a hole changed from ...`.
 
 Only two hosts read the sets: build.zig makes `targets/sets/` (check) and `targets/sets-release/` (release) next to the four others, and the `ops` and `release-ops` flavors of scripts/roc-build-app.sh link them. In the other hosts the sets are zero-size and the code is compiled out: the L3 jsbench release build is 80,367 bytes (80,389 before). Cost in the sets host: 1,458 bytes of host code (release host 78,017, sets-release host 79,475); the sets in the specs, about 50 bytes for stress.
 
-Measured (release vs release-ops, `scripts/shpc-ops-diff.sh`, same DOM, DOM ops and write bytes after each step; hole calls summed over the steps):
+Measured (release vs release-ops, `scripts/boink-ops-diff.sh`, same DOM, DOM ops and write bytes after each step; hole calls summed over the steps):
 
 | App | Steps | Hole calls, release | release-ops | |
 |---|---|---|---|---|
@@ -465,11 +465,11 @@ Measured (release vs release-ops, `scripts/shpc-ops-diff.sh`, same DOM, DOM ops 
 | jsbench | 10 | 12,027 | 12,020 | create and append dominate; a select calls 3 holes, not 7 |
 | stress | 363 | 6,236 | 4,387 | -30% |
 
-For editors, `zig/shpc/src/scope.zig` gives the rules of 4.4 as data: `scopeAt(a, src, nodes, offset)` (the template names in scope at a point, innermost last) and `componentsUsed` (the component tags of a template). `shpc explain` checks that they agree with the generator at every hole and handler and for every component it lowers (error SCOPE CHECK, a shpc bug). Since shpc 0.12.0 a `Use` also has its element (`el`), and `checkUses(a, src, nodes, comps)` checks each use against the `Props` of its component (`comps`: a name and its fields, `componentProps` of the sibling `Tag.shp`): a prop the use does not give is an error at the tag, an attribute that is not a prop (other than `state`) a warning at its name, both titled COMPONENT PROP (`UseDiag`: the use, the severity, the source range, the prop, the sentence). shpc runs it for every template it compiles from a file (`emit`, `gen`, `explain`, and `check`, `build`, `test`, `run` through the staged copy), reading the siblings from the template's directory; an error stops the build before roc, which would report the missing field at the generated code. Golden: `tests/shpc/err_component_props`.
+For editors, `zig/boink/src/scope.zig` gives the rules of 4.4 as data: `scopeAt(a, src, nodes, offset)` (the template names in scope at a point, innermost last) and `componentsUsed` (the component tags of a template). `boink explain` checks that they agree with the generator at every hole and handler and for every component it lowers (error SCOPE CHECK, a boink bug). Since boink 0.12.0 a `Use` also has its element (`el`), and `checkUses(a, src, nodes, comps)` checks each use against the `Props` of its component (`comps`: a name and its fields, `componentProps` of the sibling `Tag.boink`): a prop the use does not give is an error at the tag, an attribute that is not a prop (other than `state`) a warning at its name, both titled COMPONENT PROP (`UseDiag`: the use, the severity, the source range, the prop, the sentence). boink runs it for every template it compiles from a file (`emit`, `gen`, `explain`, and `check`, `build`, `test`, `run` through the staged copy), reading the siblings from the template's directory; an error stops the build before roc, which would report the missing field at the generated code. Golden: `tests/boink/err_component_props`.
 
-`shpc explain Foo.shp` (W3) prints each hole, keys hole, handler and label scope of the file with its `Foo.shp:line:col`, its labels (what a hole reads, what a handler writes and its write mode, what a component or plain view reads and writes at its place), and why a set is all; `--json` gives the same as a list of `{file, line, col, kind, what, reads|writes|labels, why}` (the language server's hover). Goldens: `tests/shpc/todomvc/TodoMvc.explain.txt`, `tests/shpc/m2/Shop.explain.json`, `Counter.explain.txt`.
+`boink explain Foo.boink` (W3) prints each hole, keys hole, handler and label scope of the file with its `Foo.boink:line:col`, its labels (what a hole reads, what a handler writes and its write mode, what a component or plain view reads and writes at its place), and why a set is all; `--json` gives the same as a list of `{file, line, col, kind, what, reads|writes|labels, why}` (the language server's hover). Goldens: `tests/boink/todomvc/TodoMvc.explain.txt`, `tests/boink/m2/Shop.explain.json`, `Counter.explain.txt`.
 
-Checks: `scripts/shpc-e2e.sh <roc> <opt> <port>` runs the browser tests on the `ops` flavor (the only one since W7; the counts above are now the tests' defaults or its exports) (the check host with sets; `JSBENCH_SELECT_CALLS=3`, `OUTER_NOTE_CALLS=2`): 18 of 18 pass (17 before `tests/e2e/outer_test.roc`, 8.1 E7), and the stress fuzz runs under the debug check. A mutant whose holes all claim to read only field 0 fails all 17 (broken promises and stale DOM). The hostlib unit test `read and write sets` covers the decoding.
+Checks: `scripts/boink-e2e.sh <roc> <opt> <port>` runs the browser tests on the `ops` flavor (the only one since W7; the counts above are now the tests' defaults or its exports) (the check host with sets; `JSBENCH_SELECT_CALLS=3`, `OUTER_NOTE_CALLS=2`): 18 of 18 pass (17 before `tests/e2e/outer_test.roc`, 8.1 E7), and the stress fuzz runs under the debug check. A mutant whose holes all claim to read only field 0 fails all 17 (broken promises and stale DOM). The hostlib unit test `read and write sets` covers the decoding.
 
 ### 5.12 Derived values: an `{#each}` over a derived index list (M4)
 
@@ -483,28 +483,28 @@ Checks: `scripts/shpc-e2e.sh <roc> <opt> <port>` runs the browser tests on the `
 | `{:else}` | shown when `f` keeps no item |
 | Not allowed | an index (`as x, i`): it would be the source index |
 
-Why the host: the alternative, the derived list in a field of the model, needs the field in the user's `Model` type and `init!`, and a recompute after each write shpc does not see (replies, task writes). Recomputing the list in each item accessor is O(n) for each item. In the host, the list is computed once for each refresh that may change it (the keys call), and the indexes live where the host keeps the items anyway.
+Why the host: the alternative, the derived list in a field of the model, needs the field in the user's `Model` type and `init!`, and a recompute after each write boink does not see (replies, task writes). Recomputing the list in each item accessor is O(n) for each item. In the host, the list is computed once for each refresh that may change it (the keys call), and the indexes live where the host keeps the items anyway.
 
 Scalar derived values (`left = todos.keep_if(...).len()`, used by two holes) stay `{@const}` at the root, recomputed by each hole that reads it, but only after a write to a field it reads (5.11). A host cache for them needs a slot of the value's type in `Template.Call`, a change to every host's call layout (web, desktop, dvui); not done.
 
-Costs: the indexed keys in the engine, 336 bytes in every web host (L3 jsbench release 80,367 -> 80,703). TodoMVC with `keep_if`: release 123,026 (121,263 with the `{#if}` template and the same host), release-ops 109,841. The fold with indexed keys costs more code than a flag hole and an `EachBy` watched hole. Hole calls over the 12 steps of `scripts/shpc-ops-diff.sh`: 229 -> 200 (release), 172 -> 149 (release-ops); an add calls 15 holes (17 before).
+Costs: the indexed keys in the engine, 336 bytes in every web host (L3 jsbench release 80,367 -> 80,703). TodoMVC with `keep_if`: release 123,026 (121,263 with the `{#if}` template and the same host), release-ops 109,841. The fold with indexed keys costs more code than a flag hole and an `EachBy` watched hole. Hole calls over the 12 steps of `scripts/boink-ops-diff.sh`: 229 -> 200 (release), 172 -> 149 (release-ops); an add calls 15 holes (17 before).
 
-E4 (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md 8.1) stays: a toggle of one todo still runs the filter over the list (the keys call), O(n) predicate calls; the item blocks, their holes and the DOM are only touched for the changed item.
+E4 (docs/BOINK_SIGNALS.md 8.1) stays: a toggle of one todo still runs the filter over the list (the keys call), O(n) predicate calls; the item blocks, their holes and the DOM are only touched for the changed item.
 
 ## 6. Build
 
 | Part | Rule |
 |---|---|
-| Source | `zig/shpc/` (`lex.zig` P4, `parse.zig` P1 to P3, `gen.zig` P5 to P8, `main.zig` the commands and P9), a native tool built by `zig build shpc` into `zig-out/bin/shpc`. `zig/shpc/build.zig` builds it alone (`zig build`, `zig build test`) |
-| When it runs | shpc builds the app: `shpc build [--roc=<roc>] [roc build options] app.roc` compiles the templates of the app directory, runs `roc build` and maps the report back (5.9), in one command; `check`, `test` and `run` likewise. `scripts/roc-build-app.sh` builds an app whose directory (not `examples/` itself) has `.shp` files this way, with the same options as for roc. `zig build` makes every app step depend on `shpc` and passes its path in `SHPC` |
-| Staged copy | `<app dir>/.shpc/<app>/`: the generated `Foo.roc` and `Foo.roc.map` of each `Foo.shp`, and a copy of each other `.roc` file of the app directory (not subdirectories) in which each relative path of the app header and of `import "file"` gets `../../` (the copy is two directories deeper; lines stay). roc runs on the copy from the user's working directory, so `--output`, `--replace-dep` and the default output name mean what they mean for roc. `.shpc/.gitignore` ignores the directory, so no `.gitignore` of the user changes. A lock file (`.shpc/<app>.lock`) lets one shpc at a time use a copy; files are written only when their bytes change, and files of deleted templates or modules are removed. The copy stays after the run, for reading the generated code |
-| Command options | `--roc=<path>` (else `$ROC`, else `roc`); every other word goes to roc, the app file replaced by its copy. `run` runs `roc check` first (mapped), then `roc run` with the terminal (the app's words after the file). An app directory without `.shp` files: plain roc with the terminal |
-| In place | `shpc gen [--check] <dir or .shp>...` writes `Foo.roc` and `Foo.roc.map` next to `Foo.shp` (for an editor or a reader), in a marked block of that directory's `.gitignore` (Q3); it writes only when the output differs; `--check` fails on a stale file and writes nothing. The header's source hash tells a reader which `.shp` made the file. `shpc emit <file.shp>` prints the module |
-| As a Talon script | The same two steps, `shpc gen .` then `roc build app.roc`, fit a `tln run` script, but roc's errors then point into the generated files (a step has no pipe to map them). `shpc build app.roc` is the one step that does both and maps; its `roc` is found on `PATH` (the Talon proxy after `tln setup`) or given with `--roc` |
+| Source | `zig/boink/` (`lex.zig` P4, `parse.zig` P1 to P3, `gen.zig` P5 to P8, `main.zig` the commands and P9), a native tool built by `zig build boink` into `zig-out/bin/boink`. `zig/boink/build.zig` builds it alone (`zig build`, `zig build test`) |
+| When it runs | boink builds the app: `boink build [--roc=<roc>] [roc build options] app.roc` compiles the templates of the app directory, runs `roc build` and maps the report back (5.9), in one command; `check`, `test` and `run` likewise. `scripts/roc-build-app.sh` builds an app whose directory (not `examples/` itself) has `.boink` files this way, with the same options as for roc. `zig build` makes every app step depend on `boink` and passes its path in `BOINK` |
+| Staged copy | `<app dir>/.boink/<app>/`: the generated `Foo.roc` and `Foo.roc.map` of each `Foo.boink`, and a copy of each other `.roc` file of the app directory (not subdirectories) in which each relative path of the app header and of `import "file"` gets `../../` (the copy is two directories deeper; lines stay). roc runs on the copy from the user's working directory, so `--output`, `--replace-dep` and the default output name mean what they mean for roc. `.boink/.gitignore` ignores the directory, so no `.gitignore` of the user changes. A lock file (`.boink/<app>.lock`) lets one boink at a time use a copy; files are written only when their bytes change, and files of deleted templates or modules are removed. The copy stays after the run, for reading the generated code |
+| Command options | `--roc=<path>` (else `$ROC`, else `roc`); every other word goes to roc, the app file replaced by its copy. `run` runs `roc check` first (mapped), then `roc run` with the terminal (the app's words after the file). An app directory without `.boink` files: plain roc with the terminal |
+| In place | `boink gen [--check] <dir or .boink>...` writes `Foo.roc` and `Foo.roc.map` next to `Foo.boink` (for an editor or a reader), in a marked block of that directory's `.gitignore` (Q3); it writes only when the output differs; `--check` fails on a stale file and writes nothing. The header's source hash tells a reader which `.boink` made the file. `boink emit <file.boink>` prints the module |
+| As a Talon script | The same two steps, `boink gen .` then `roc build app.roc`, fit a `tln run` script, but roc's errors then point into the generated files (a step has no pipe to map them). `boink build app.roc` is the one step that does both and maps; its `roc` is found on `PATH` (the Talon proxy after `tln setup`) or given with `--roc` |
 
-## 7. shpc messages
+## 7. boink messages
 
-Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one or two sentences.
+Format as the Roc compiler: a title, `Foo.boink:line:col`, the line, a caret, one or two sentences.
 
 | Code | Example |
 |---|---|
@@ -515,20 +515,20 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 | each index | `{#each xs.keep_if(f) as x, i (k)}`: an index with `keep_if` (the env holds the source index, not the place among the kept items) |
 | statement | `onclick={todo.done}`: a handler is statements (`path = expr`, `drop(x)`, `model = expr`, `if`) |
 | copies (warning) | `todo = f(todo, model)` captures the model: this write copies the list |
-| component prop | `Tally` takes the prop `unit : Str` (Tally.shp), and this use does not give it (an error); `colour` is not a prop of `Tally` (Tally.shp): the props of `Tally` are `label`, `unit` (a warning) |
+| component prop | `Tally` takes the prop `unit : Str` (Tally.boink), and this use does not give it (an error); `colour` is not a prop of `Tally` (Tally.boink): the props of `Tally` are `label`, `unit` (a warning) |
 | statement (edit) | `xs = xs.swap(...)`: its arguments may not read `xs`, which the statement writes in place |
 
 ## 8. Tests
 
 | Level | What | Gate |
 |---|---|---|
-| Unit (Zig) | P4 scanner (paths, binders, strings with `${}`, puns, match arms, lambda scope), expression end, record fields | `zig build shpc-test` |
-| Golden | `tests/shpc/<case>/`: one `Foo.shp` (or a link to one) and the expected `Foo.roc` and `Foo.roc.map`, or `messages.txt` for a template shpc must reject, or `report.txt`, the report of `shpc check app.roc` in a copy of the case (5.9). A case may hold several `.shp` files; each has its golden. Cases: `todomvc` (links `examples/todomvc_shp/TodoMvc.shp`), `features` (`{:else if}`, `{#key}`, `{@const}`, `style:`, mixed attribute text, `{#each}{:else}`, a nested `{#each}`, sequences and `if` in handlers, entities, white space), `m2` (`Shop.shp` and the component `Counter.shp`: snippets with path and value arguments, a component at the root and in an item, `{#key as}`, an index, a `Ctx` handler, `{@render Plain.view at plain}`), `m3` (`Clock.shp`: every kind of subscription, task nodes with a name and with a key, a `Ctx` handler and a port in an item), `m4` (`Board.shp`: an `{#each}` over a derived index list, with item writes, `drop`, a filter field write and `{:else}`), `edits` (`Edits.shp`: each edit statement of 4.5 with its report, one under an `if`, the stored mark on the root each and none on a derived list, and the handlers that get no report: a list written also by `drop_if`, by `model =`, a `keydown` that was `\|quiet` until 0.14.0, in an item, and a `swap` of a list no each shows), `err_*` (`\|quiet`, unclosed tag, block mismatch, name clash, each source, statement, reserved name, an outer field in a `select=` item, a recursive snippet, a `Ctx` handler in a component, a subscription without its argument, an index with `keep_if`, a component use with a missing and an unknown prop), `check_map` (`report.txt`: a hole error in `Jobs.shp`, the field update shpc wrote for a `bind:checked`, an error in `app.roc`, which also reads `note.txt` through `import "note.txt"`) | `zig build shpc-test` (`scripts/shpc-test.sh`) |
-| Compile | `roc check` of each golden case with an `app.roc` (`features`, `m2`, `m3`, `m4`), and `shpc check` of each `examples/<app>/` with `.shp` files | `zig build shpc-test` |
-| Test host | `roc test` of a case `app.roc` with expects: `m2` fires events on `core.TestHost` (component writes at the root and in an item, snippet aliases, `{#key as}`, index, the plain view), `m3` fires subscriptions (timer, window, URL, a port in an item) and counts the task nodes; both check the model, the HTML and the render law. A `Ctx` handler cannot run in an `expect` (it is effectful): the browser tests cover those | `zig build shpc-test` |
-| Browser | TodoMVC template against the TodoMVC suite; jsbench and stress templates against `tests/e2e/jsbench_test.roc` and `stress_test.roc`; `examples/outer_shp` against `outer_test.roc`; later copies | `zig build e2e-shpc` |
+| Unit (Zig) | P4 scanner (paths, binders, strings with `${}`, puns, match arms, lambda scope), expression end, record fields | `zig build boink-test` |
+| Golden | `tests/boink/<case>/`: one `Foo.boink` (or a link to one) and the expected `Foo.roc` and `Foo.roc.map`, or `messages.txt` for a template boink must reject, or `report.txt`, the report of `boink check app.roc` in a copy of the case (5.9). A case may hold several `.boink` files; each has its golden. Cases: `todomvc` (links `examples/todomvc_tpl/TodoMvc.boink`), `features` (`{:else if}`, `{#key}`, `{@const}`, `style:`, mixed attribute text, `{#each}{:else}`, a nested `{#each}`, sequences and `if` in handlers, entities, white space), `m2` (`Shop.boink` and the component `Counter.boink`: snippets with path and value arguments, a component at the root and in an item, `{#key as}`, an index, a `Ctx` handler, `{@render Plain.view at plain}`), `m3` (`Clock.boink`: every kind of subscription, task nodes with a name and with a key, a `Ctx` handler and a port in an item), `m4` (`Board.boink`: an `{#each}` over a derived index list, with item writes, `drop`, a filter field write and `{:else}`), `edits` (`Edits.boink`: each edit statement of 4.5 with its report, one under an `if`, the stored mark on the root each and none on a derived list, and the handlers that get no report: a list written also by `drop_if`, by `model =`, a `keydown` that was `\|quiet` until 0.14.0, in an item, and a `swap` of a list no each shows), `err_*` (`\|quiet`, unclosed tag, block mismatch, name clash, each source, statement, reserved name, an outer field in a `select=` item, a recursive snippet, a `Ctx` handler in a component, a subscription without its argument, an index with `keep_if`, a component use with a missing and an unknown prop), `check_map` (`report.txt`: a hole error in `Jobs.boink`, the field update boink wrote for a `bind:checked`, an error in `app.roc`, which also reads `note.txt` through `import "note.txt"`) | `zig build boink-test` (`scripts/boink-test.sh`) |
+| Compile | `roc check` of each golden case with an `app.roc` (`features`, `m2`, `m3`, `m4`), and `boink check` of each `examples/<app>/` with `.boink` files | `zig build boink-test` |
+| Test host | `roc test` of a case `app.roc` with expects: `m2` fires events on `core.TestHost` (component writes at the root and in an item, snippet aliases, `{#key as}`, index, the plain view), `m3` fires subscriptions (timer, window, URL, a port in an item) and counts the task nodes; both check the model, the HTML and the render law. A `Ctx` handler cannot run in an `expect` (it is effectful): the browser tests cover those | `zig build boink-test` |
+| Browser | TodoMVC template against the TodoMVC suite; jsbench and stress templates against `tests/e2e/jsbench_test.roc` and `stress_test.roc`; `examples/outer_tpl` against `outer_test.roc`; later copies | `zig build e2e-templates` |
 | Promises | The check host is the oracle for inferred modes and fingerprints: any broken promise line fails a browser test (`TodoPage.close!`) | as now |
-| Copies | `examples/copies.roc` as `.shp` with `tests/e2e/copies_test.roc` | `stat_write` below 4 KB, as now |
+| Copies | `examples/copies.roc` as `.boink` with `tests/e2e/copies_test.roc` | `stat_write` below 4 KB, as now |
 | Size | TodoMVC, jsbench, copies: generated against hand-written L3 | never larger than L3; TodoMVC within 0.5 KB of the golden. Status: TodoMVC 120,915 against 142,028 (pass); jsbench 81,635 against 80,389 (miss, 3) |
 | Allocations (done 2026-11-22, 12.3) | The check host counts Roc allocation calls and requested bytes for each update (`stat_allocs`, `stat_alloc_bytes`). Each browser scenario with a hole count gate (TodoMVC add and toggle, jsbench select, swap and append, the outer note, stress add and "+") also has a committed limit for both numbers in `tests/e2e/alloc_limits.txt` | A count over its limit fails; time is reported and does not fail. A limit changes only in a commit that says why |
 
@@ -536,12 +536,12 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 
 | Step | Work | Gate |
 |---|---|---|
-| M0 (done) | Hand-written golden (then `experiments/shpc-golden/`, now `tests/shpc/todomvc/` and `examples/todomvc_shp/`), sizes, browser run (3) | 14 of 15 pass; the 15th is a hole count of the template (3.1) |
-| M1 (done) | shpc version 1: P1 to P9; elements, text, attributes, `class:`, `style:`, `bind:`, handlers with mode inference, `{#if}`, `{#each}` with outer fields, `{#key}`, `{@const}` | emits the golden (section 11 lists the changes from the hand-written one); TodoMVC `.shp`: 15 of 15 browser tests pass (`zig build e2e-shpc`), 120,915 bytes |
-| M2 (done) | Components on a structural scope record, snippets, `{@render}` of L3 views, `{#each ..., i}`, `{#each ... select=}`, `{#key as}`, `Ctx` handlers at the root | jsbench as `.shp` (`examples/jsbench_shp`): `jsbench_test` passes with the hole counts of L3 (3.1); 81,635 bytes against 80,389 for L3 (3) |
-| M3 (done) | `Ctx` handlers in items (the handler at the root type, its `Ctx` zoomed to the item, no `lift_act_with`), subscriptions (`<shp:port>`, `every`, `window`, `url`) and task nodes (`<shp:task>`, with a key) | stress as `.shp` (`examples/stress_shp`): `stress_test` passes (3.1); 142,763 bytes against 178,817 for L3 (3) |
+| M0 (done) | Hand-written golden (then `experiments/boink-golden/`, now `tests/boink/todomvc/` and `examples/todomvc_tpl/`), sizes, browser run (3) | 14 of 15 pass; the 15th is a hole count of the template (3.1) |
+| M1 (done) | boink version 1: P1 to P9; elements, text, attributes, `class:`, `style:`, `bind:`, handlers with mode inference, `{#if}`, `{#each}` with outer fields, `{#key}`, `{@const}` | emits the golden (section 11 lists the changes from the hand-written one); TodoMVC `.boink`: 15 of 15 browser tests pass (`zig build e2e-templates`), 120,915 bytes |
+| M2 (done) | Components on a structural scope record, snippets, `{@render}` of L3 views, `{#each ..., i}`, `{#each ... select=}`, `{#key as}`, `Ctx` handlers at the root | jsbench as `.boink` (`examples/jsbench_tpl`): `jsbench_test` passes with the hole counts of L3 (3.1); 81,635 bytes against 80,389 for L3 (3) |
+| M3 (done) | `Ctx` handlers in items (the handler at the root type, its `Ctx` zoomed to the item, no `lift_act_with`), subscriptions (`<boink:port>`, `every`, `window`, `url`) and task nodes (`<boink:task>`, with a key) | stress as `.boink` (`examples/stress_tpl`): `stress_test` passes (3.1); 142,763 bytes against 178,817 for L3 (3) |
 | M4 | Svelte 5 direction: the op list emitted in place of `Template.lower` (done, release-ops flavor, 5.10); read and write sets to the host (done, 5.11: the `ops` and `release-ops` flavors, a hole skips a write with no common field, hole calls -25% TodoMVC, -30% stress); derived values: an `{#each}` over a derived index list, its indexes kept by the host (done, 5.12); scalar derived values stay `{@const}` (5.12) | hole counts fall for root writes; size table (5.10: TodoMVC 106,287, jsbench 77,251, stress 139,735 with release-ops) |
-| M5 (D1 done) | Dev mode, 12.1: `shpc dev app.roc` on the web host, then desktop and dvui. Level 1 (reload with a new build) for any app, also L3 only; level 2 (markup without a build) for templates; level 3 (model kept over a build) after its probe | 12.1 gates |
+| M5 (D1 done) | Dev mode, 12.1: `boink dev app.roc` on the web host, then desktop and dvui. Level 1 (reload with a new build) for any app, also L3 only; level 2 (markup without a build) for templates; level 3 (model kept over a build) after its probe | 12.1 gates |
 | M6 (planned) | Language server and grammar, 12.2 | 12.2 gates |
 
 ## 10. Open questions
@@ -549,36 +549,36 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 | Question | Plan |
 |---|---|
 | Q1: an item writes an outer field; does a block outside the list that reads it (another `{#if}` branch) refresh? The `each_shared` rule refreshes the item, its ancestors and the list | M1 test app; if not, a mode bit "origin: root" (glue change) |
-| Q2: the fingerprint of a large outer field (a list) costs its `Str.inspect` at each refresh | Since M4 (read sets) only at a refresh after a write to an outer field: `examples/outer_shp`, `tests/e2e/outer_test.roc` (8.1 E7). The planned warning for a `List` field was not built; the user can use `{#key}` |
-| Q3: generated files next to the source and a managed `.gitignore` block, or a separate folder | decided in M1: next to the source, with the managed block (Roc imports resolve in the app folder). Changed after M4: shpc builds the app from a staged copy (`.shpc/<app>/`, section 6), so a build needs no generated file next to the source; `shpc gen` still writes them there for an editor |
-| Q4: model type in another module (`import Types exposing [Model]`) | shpc reads that file's alias with the same P3 scan |
+| Q2: the fingerprint of a large outer field (a list) costs its `Str.inspect` at each refresh | Since M4 (read sets) only at a refresh after a write to an outer field: `examples/outer_tpl`, `tests/e2e/outer_test.roc` (8.1 E7). The planned warning for a `List` field was not built; the user can use `{#key}` |
+| Q3: generated files next to the source and a managed `.gitignore` block, or a separate folder | decided in M1: next to the source, with the managed block (Roc imports resolve in the app folder). Changed after M4: boink builds the app from a staged copy (`.boink/<app>/`, section 6), so a build needs no generated file next to the source; `boink gen` still writes them there for an editor |
+| Q4: model type in another module (`import Types exposing [Model]`) | boink reads that file's alias with the same P3 scan |
 | Q5: multi-line expressions in attributes | copied line by line; map per line |
-| Q6: golden 1.7 KB over the probe | measure the `EachBy` fingerprint against `Switch`, and `shp_str` instances |
-| Q7: editor support | Planned (section 12.2, milestone M6): a language server `shpc lsp` and a tree-sitter grammar. Until then `shpc check` and `shpc build` map errors (5.9) |
+| Q6: golden 1.7 KB over the probe | measure the `EachBy` fingerprint against `Switch`, and `boink_str` instances |
+| Q7: editor support | Planned (section 12.2, milestone M6): a language server `boink lsp` and a tree-sitter grammar. Until then `boink check` and `boink build` map errors (5.9) |
 | Desktop (`Dvui`) | The IR is shared, but element names and props differ. Not in M1 |
-| Q8: what stays coarse after M4 | Listed in `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1. For shpc: read sets are lost at function calls and `model` (E1); derived fields are computed from nothing again (E4); the `EachBy` fingerprint stays (E7); `{#key e}` compiled one template for each key value and the host never freed it (E8, fixed after M4: `Switch(1, ...)`, one template, and the host frees unused switch branches) |
+| Q8: what stays coarse after M4 | Listed in `docs/BOINK_SIGNALS.md` 8.1. For boink: read sets are lost at function calls and `model` (E1); derived fields are computed from nothing again (E4); the `EachBy` fingerprint stays (E7); `{#key e}` compiled one template for each key value and the host never freed it (E8, fixed after M4: `Switch(1, ...)`, one template, and the host frees unused switch branches) |
 
 ## 11. Changes from design pass 1 (M1)
 
-Found while implementing; the golden in `tests/shpc/todomvc/` has them.
+Found while implementing; the golden in `tests/boink/todomvc/` has them.
 
 | Item | Pass 1 | Now | Why |
 |---|---|---|---|
-| Header line 2 | a note on the hand-written golden | `## shpc 0.1.0, source hash <hex>` | Tells which source and which shpc made the file |
+| Header line 2 | a note on the hand-written golden | `## boink 0.1.0, source hash <hex>` | Tells which source and which boink made the file |
 | `import` lines in `<script>` | copied with the script | moved to the import block, without duplicates; the copy starts after them | Roc wants imports before definitions; `core.Ctx` was imported twice |
-| Item accessor calls | `shp_item_0(m, env, d + 0)` | `shp_item_0(m, env, d)`; the accessor adds its depth | `d + 0` said nothing; the accessor knows its depth |
+| Item accessor calls | `boink_item_0(m, env, d + 0)` | `boink_item_0(m, env, d)`; the accessor adds its depth | `d + 0` said nothing; the accessor knows its depth |
 | Accessor numbers | by depth | by `{#each}` in document order; the depth is in the section comment | Two sibling eaches at depth 0 need two accessors |
-| Helper parameters | `\|a\|`, `\|b\|`, `\|parts\|`, `\|p\|` | `\|shp_v\|`, `\|shp_b\|`, `\|shp_parts\|`, `\|shp_p\|` | A lambda parameter that shadows a top-level name of the module is a Roc warning, and app builds fail on warnings. The other generated parameters (`m env d ev i c f event mode`) are reserved names (4.4) |
-| Handler comments | free text (`quiet: draft is no each source`) | `<loc> <event>, <no list\|shape\|full\|item\|list>` (`quiet` until shpc 0.13.0), or `<event>\|<mode>` when the template gives the mode; `bind:value (input)` for a binding | Systematic |
+| Helper parameters | `\|a\|`, `\|b\|`, `\|parts\|`, `\|p\|` | `\|boink_v\|`, `\|boink_b\|`, `\|boink_parts\|`, `\|boink_p\|` | A lambda parameter that shadows a top-level name of the module is a Roc warning, and app builds fail on warnings. The other generated parameters (`m env d ev i c f event mode`) are reserved names (4.4) |
+| Handler comments | free text (`quiet: draft is no each source`) | `<loc> <event>, <no list\|shape\|full\|item\|list>` (`quiet` until boink 0.13.0), or `<event>\|<mode>` when the template gives the mode; `bind:value (input)` for a binding | Systematic |
 | Fingerprint comment | `outer reads` | `outer fields` | Writes count too (5.6) |
 | Location of `{#if c}` | 68:12 (a typo in the golden) | 68:13, the start of `c` | Every hole comment points at its expression |
 | White space | a text of only white space between two tags goes | JSX rule (4.2) | Keeps `<b>a</b> <i>b</i>` and still drops layout |
-| Sequence and condition names | `m1`, `c` | `shp_m1`, `c` then `shp_c1` | `shp_` names cannot clash with user names |
+| Sequence and condition names | `m1`, `c` | `boink_m1`, `c` then `boink_c1` | `boink_` names cannot clash with user names |
 | `{#each}` without a key | open | error in version 1 | A write must find its item by index, the host keys items by the key hole |
 | A body of several nodes | open | `{#if}` with one arm: one `Show` for each node, sharing the flag hole; `{#each}`, `{#key}`, `{:else}` branches of a `Switch`: error (one root) | The core IR has no fragment |
-| Mixed attribute text `a="x {e}"` | "the parts joined" | `Str.join_with(["x ", shp_str(e)], "")` | No nested string literals in an interpolation |
+| Mixed attribute text `a="x {e}"` | "the parts joined" | `Str.join_with(["x ", boink_str(e)], "")` | No nested string literals in an interpolation |
 | Freshness | hash check | compare the output with the file | Simpler, and exact |
-| `if` in generated code | `if c x else y`, `if b "1" else ""` | `if (c) x else y`, `if (shp_b) "1" else ""` | `roc fmt` adds the parentheses; the output must be stable under it |
+| `if` in generated code | `if c x else y`, `if b "1" else ""` | `if (c) x else y`, `if (boink_b) "1" else ""` | `roc fmt` adds the parentheses; the output must be stable under it |
 
 ### 11.1 Changes in M2
 
@@ -587,36 +587,36 @@ Found while implementing; the golden in `tests/shpc/todomvc/` has them.
 | Components | `Scope(s, a)` of the layers doc (4.3) | a record `{ get, over, step, modes }` made at the use site, and props as functions of `(m, env, d)` | No new core type: the record is structural, and the use site knows the path, the depth and the modes |
 | Snippets | `Scope(s, a)` | expanded in place | Each use gets its own holes and analysis (outer fields, write modes); no new runtime value |
 | `{#key e as k}` | its own match function with `k` | a prelude line `k = e` | Holes under the block already read the model; the block remounts when `e` changes |
-| Reserved names | `model event ctx m env d ev i c f mode` | `model event ctx m env d ev` (and `scope props` in components) | The generated code now names its other parameters `shp_i`, `shp_f`, `shp_event`, `shp_mode`, so `i` and `f` are free for templates (an index is often `i`) |
+| Reserved names | `model event ctx m env d ev i c f mode` | `model event ctx m env d ev` (and `scope props` in components) | The generated code now names its other parameters `boink_i`, `boink_f`, `boink_event`, `boink_mode`, so `i` and `f` are free for templates (an index is often `i`) |
 | Statements | `path = e`, `drop`, `model = e`, `if` | also `select` and effect calls | `each_sel` and `Ctx` handlers |
-| Header | `shpc 0.1.0` | `shpc 0.2.0` | Output changed |
+| Header | `boink 0.1.0` | `boink 0.2.0` | Output changed |
 
 ### 11.2 Changes in M3
 
 | Item | Before | Now | Why |
 |---|---|---|---|
-| `Ctx` in an item | a reply at the root type with the env | the handler at the root type, and `ctx = Ctx.zoom(shp_ctx, shp_zoom_K, d)`: `shp_zoom_K` is a `Ctx.Zoom` made from the item accessors with `step` 0 | The user writes item replies (`\|r\| { ..r, n: r.n + 100 }`); `Ctx.zoom` lifts them with the env the host gives at reply time, so a moved item gets its reply. No `take!`/`put` around the handler |
-| The `Ctx` parameter | `ctx` | `shp_ctx`, and a prelude line `ctx = shp_ctx` at the root | In an item `ctx` is bound to the zoomed `Ctx`, which cannot shadow a parameter of the same name |
+| `Ctx` in an item | a reply at the root type with the env | the handler at the root type, and `ctx = Ctx.zoom(boink_ctx, boink_zoom_K, d)`: `boink_zoom_K` is a `Ctx.Zoom` made from the item accessors with `step` 0 | The user writes item replies (`\|r\| { ..r, n: r.n + 100 }`); `Ctx.zoom` lifts them with the env the host gives at reply time, so a moved item gets its reply. No `take!`/`put` around the handler |
+| The `Ctx` parameter | `ctx` | `boink_ctx`, and a prelude line `ctx = boink_ctx` at the root | In an item `ctx` is bound to the zoomed `Ctx`, which cannot shadow a parameter of the same name |
 | An effect statement | its prelude lines in the arm | its lines in a block of their own | Two effect statements may bind the same names (`ctx`, an item) |
-| `focus_keyed` | (L3) | no template form: a write of a field outside the lists misses every keys hole by its sets (`<button onclick={a = a + 1}>` in `Stress.shp`; it was quiet until shpc 0.14.0) | `Keyed` is gone; such a write does not visit the items either |
+| `focus_keyed` | (L3) | no template form: a write of a field outside the lists misses every keys hole by its sets (`<button onclick={a = a + 1}>` in `Stress.boink`; it was quiet until boink 0.14.0) | `Keyed` is gone; such a write does not visit the items either |
 | `on=` | an attribute name `on<event>` | also `on` alone, the handler of a subscription | The event comes from the subscription |
 
 ## 12. Dev mode, language server, allocation gate (design, 2026-11-22)
 
-Built so far: D1 and D2 (12.1, 2026-11-24) and the parts of 12.2 and 12.3 their sections mark done. The order of this work among the other next items is the work queue at the top of `docs/SHPADOINKLE_WRITES.md` (items 2, 4 and 5). The source is a comparison with roux and its rocstache templates (https://github.com/Eldhus/roux at `e147f21`, https://github.com/Eldhus/rocstache at `ec1d555`) and with Terrocotta (https://github.com/obust/terrocotta at `d497a06`), read and not run. Evidence labels as in the signals doc.
+Built so far: D1 and D2 (12.1, 2026-11-24) and the parts of 12.2 and 12.3 their sections mark done. The order of this work among the other next items is the work queue at the top of `docs/BOINK_WRITES.md` (items 2, 4 and 5). The source is a comparison with roux and its rocstache templates (https://github.com/Eldhus/roux at `e147f21`, https://github.com/Eldhus/rocstache at `ec1d555`) and with Terrocotta (https://github.com/obust/terrocotta at `d497a06`), read and not run. Evidence labels as in the signals doc.
 
 What roux has that this project lacks [source: its `docs/templates.md`]: an edit to markup reaches the browser without a build and the app keeps its state (templates are bytecode beside the executable, not Roc code); a language server and a tree-sitter grammar. What Terrocotta has [source: its `bench/README.md`]: a committed limit of allocation calls and bytes for each benchmark, which fails a run, while time does not.
 
 ### 12.1 Dev mode
 
-One command, `shpc dev app.roc` (all `shpc build` options). It builds, runs the app on a dev host, watches the app directory, and sends each change to the running app. It works for an app with no `.shp` file too: shpc already runs plain roc for such a directory (section 6).
+One command, `boink dev app.roc` (all `boink build` options). It builds, runs the app on a dev host, watches the app directory, and sends each change to the running app. It works for an app with no `.boink` file too: boink already runs plain roc for such a directory (section 6).
 
 Three levels. Each edit takes the lowest level that is correct for it.
 
 | Level | Edit | What happens | Layers | State of the app |
 |---|---|---|---|---|
-| 1. Reload | Any `.roc` file; a hole, handler, script block or model type of a `.shp` | A build. Then the web page loads the new wasm; the desktop and dvui hosts start the new program in the same window place | L3 and templates | Lost, unless level 3 |
-| 2. Markup | A `.shp` edit that leaves the generated Roc code the same: static text, elements, static attributes and classes, order and nesting of blocks, a hole moved or used one more time | No build. shpc writes the new specs to a side file; the engine compiles the templates again and mounts the view with the model it holds | Templates only | Kept: the model is not touched. Focus, scroll and text selection are lost (a new mount); fix later by adopting nodes, as hydration does |
+| 1. Reload | Any `.roc` file; a hole, handler, script block or model type of a `.boink` | A build. Then the web page loads the new wasm; the desktop and dvui hosts start the new program in the same window place | L3 and templates | Lost, unless level 3 |
+| 2. Markup | A `.boink` edit that leaves the generated Roc code the same: static text, elements, static attributes and classes, order and nesting of blocks, a hole moved or used one more time | No build. boink writes the new specs to a side file; the engine compiles the templates again and mounts the view with the model it holds | Templates only | Kept: the model is not touched. Focus, scroll and text selection are lost (a new mount); fix later by adopting nodes, as hydration does |
 | 3. Model kept over a build | As level 1 | The dev host saves the model before the reload and gives it to the new program | L3 and templates | Kept when the model type is the same; else a normal start and one line that says so |
 
 Why L3 has no level 2: an L3 view is Roc code, so each edit of it is a build. This is the same split as roux has ("an edit to a hole's Roc ... Roc builds the app again and it restarts"). L3 gets levels 1 and 3. A message on an error is shown over the page or the window and in the terminal, and the last good build keeps running (as roux dev).
@@ -625,8 +625,8 @@ Why L3 has no level 2: an L3 view is Roc code, so each edit of it is a build. Th
 
 | Part | Change |
 |---|---|
-| Split of the generated module | shpc can already tell the two parts apart: the specs (`shp_spec_K`: op codes, `n`, `a`, `b`, the hole numbers, and the label table of `docs/SHPADOINKLE_WRITES.md` W1) and the code (holes, keys, handlers, branch tables). An edit is level 2 when the code part is the same and each number a new spec uses exists. D2 checked the numbers: shpc numbers holes and handlers by place, so a moved hole gets a new number. shpc keeps this (a new numbering changes every golden); `shpc dev` maps each new number to the old one with the same arm body. D2 result below |
-| The side file | Web (D2): no file. The specs go as a message on the dev server's event stream, as D1's messages. Desktop and dvui (D3) can write the same bytes to `.shpc/<app>/specs.<n>` |
+| Split of the generated module | boink can already tell the two parts apart: the specs (`boink_spec_K`: op codes, `n`, `a`, `b`, the hole numbers, and the label table of `docs/BOINK_WRITES.md` W1) and the code (holes, keys, handlers, branch tables). An edit is level 2 when the code part is the same and each number a new spec uses exists. D2 checked the numbers: boink numbers holes and handlers by place, so a moved hole gets a new number. boink keeps this (a new numbering changes every golden); `boink dev` maps each new number to the old one with the same arm body. D2 result below |
+| The side file | Web (D2): no file. The specs go as a message on the dev server's event stream, as D1's messages. Desktop and dvui (D3) can write the same bytes to `.boink/<app>/specs.<n>` |
 | A dev flavor of the platform | As `release-ops`, plus: the engine keeps the boxed functions of the first op list by kind and number, and builds the ops of a new spec from them. A switch branch carries its spec number, so the engine can use the new list of a branch without a call. No app code changes |
 | The engine | In `hostlib/engine` behind a comptime option `dev`, so the web, desktop and dvui hosts share it. Off in a release build: no byte in a release host |
 | The trigger | Web: the dev server tells the page over a socket. Desktop and dvui: the host polls the stamp of the side file (the file stamps of desktop M7) |
@@ -642,8 +642,8 @@ Not decided. Closures in the model (a view or a handler held as data) rule out 1
 
 | Step | Gate |
 |---|---|
-| D1 (done 2026-11-24): `shpc dev` on the web host with level 1; errors over the page; the last good build stays | An edit of `examples/todomvc/app.roc` (L3) and of a hole in `TodoMvc.shp` each reach the page; a build error does not stop the page. Pass: `scripts/dev-web.sh` (CI step `dev-web`), D1 result below |
-| D2 (done 2026-11-24): level 2 on the web host | An edit of a class and of a static text in `TodoMvc.shp` reaches the page with no roc run, and the todos typed before are there. Target: under 100 ms from save to paint. A release wasm is byte-identical to one built before D2. Pass: median 48 ms; D2 result below |
+| D1 (done 2026-11-24): `boink dev` on the web host with level 1; errors over the page; the last good build stays | An edit of `examples/todomvc/app.roc` (L3) and of a hole in `TodoMvc.boink` each reach the page; a build error does not stop the page. Pass: `scripts/dev-web.sh` (CI step `dev-web`), D1 result below |
+| D2 (done 2026-11-24): level 2 on the web host | An edit of a class and of a static text in `TodoMvc.boink` reaches the page with no roc run, and the todos typed before are there. Target: under 100 ms from save to paint. A release wasm is byte-identical to one built before D2. Pass: median 48 ms; D2 result below |
 | D3: levels 1 and 2 on desktop and dvui | The same two edits in a desktop template app; the window keeps its place |
 | D4: probe for level 3, then build one way | The L3 TodoMVC keeps its todos over an edit of its view |
 
@@ -651,57 +651,57 @@ Not decided. Closures in the model (a view or a handler held as data) rule out 1
 
 | Part | File | What it does |
 |---|---|---|
-| The loop | `zig/shpc/src/dev.zig` (`shpc dev`) | Starts the dev server, then builds with `shpc build` (default `--opt=dev`, the wasm options of `scripts/roc-build-app.sh`) into `<app dir>/.shpc/<app>/web/app.wasm`. It polls the stamps (name, size, time) of the app directory's files every 100 ms (`--poll-ms`), not subdirectories and no inotify: this machine had 6 of 128 inotify instances free. A change waits until the files stay the same for one poll, then builds. roc's summary line decides a good build (roc exits 0 with errors) |
-| The transport | stdin of the server, then SSE | shpc writes one JSON object per line to the server: `reload` (build N) or `fail` (the report). The server sends each one to the pages on the event stream `/__shpc/events`. A page that connects gets `hello` (the current build and error), so a page of an old build loads again. D2 (specs) and D4d (the kept model) add message types on the same path. When shpc ends, the server's stdin ends and the server ends |
-| The server | `platforms/shpadoinkle/www/dev.mjs` | Serves one app at `/`: its `www/index.html` (else the platform's) with `<script src="/__shpc/dev.js?build=N">` added, `runtime.js`, the dev `app.wasm`, the other `www/` files. A change in `www/` loads the page again with no build. It has no routes of the effect examples (`/quote`, sockets): use `serve.mjs` for those |
-| The page side | `platforms/shpadoinkle/www/dev-client.js` | `reload`: loads the page again (state lost, level 1). `fail`: shows the report in a panel at the bottom (`#shpc-dev-overlay`, a child of `<html>` after `<body>`, so not in the app's DOM); the page keeps running. The next good build removes it |
-| The terminal | shpc's stderr | `build N ok in T ms`, or the mapped report (5.9) and `build N failed ...; the page keeps the last good build` |
+| The loop | `zig/boink/src/dev.zig` (`boink dev`) | Starts the dev server, then builds with `boink build` (default `--opt=dev`, the wasm options of `scripts/roc-build-app.sh`) into `<app dir>/.boink/<app>/web/app.wasm`. It polls the stamps (name, size, time) of the app directory's files every 100 ms (`--poll-ms`), not subdirectories and no inotify: this machine had 6 of 128 inotify instances free. A change waits until the files stay the same for one poll, then builds. roc's summary line decides a good build (roc exits 0 with errors) |
+| The transport | stdin of the server, then SSE | boink writes one JSON object per line to the server: `reload` (build N) or `fail` (the report). The server sends each one to the pages on the event stream `/__boink/events`. A page that connects gets `hello` (the current build and error), so a page of an old build loads again. D2 (specs) and D4d (the kept model) add message types on the same path. When boink ends, the server's stdin ends and the server ends |
+| The server | `platforms/web/www/dev.mjs` | Serves one app at `/`: its `www/index.html` (else the platform's) with `<script src="/__boink/dev.js?build=N">` added, `runtime.js`, the dev `app.wasm`, the other `www/` files. A change in `www/` loads the page again with no build. It has no routes of the effect examples (`/quote`, sockets): use `serve.mjs` for those |
+| The page side | `platforms/web/www/dev-client.js` | `reload`: loads the page again (state lost, level 1). `fail`: shows the report in a panel at the bottom (`#boink-dev-overlay`, a child of `<html>` after `<body>`, so not in the app's DOM); the page keeps running. The next good build removes it |
+| The terminal | boink's stderr | `build N ok in T ms`, or the mapped report (5.9) and `build N failed ...; the page keeps the last good build` |
 
 | Measure (this machine) | L3 TodoMVC | Template TodoMVC |
 |---|---|---|
-| `shpc build`, `--opt=dev` | 0.55 to 0.69 s | 0.13 to 0.22 s |
+| `boink build`, `--opt=dev` | 0.55 to 0.69 s | 0.13 to 0.22 s |
 | The same with `--opt=speed` (for comparison) | 2.2 s | 1.5 s |
 | Save to paint of the new page (100 ms poll, one settle poll, build, reload) | 780 to 850 ms | 290 to 370 ms |
 | Save to overlay (syntax error) | 130 to 210 ms | 320 ms |
 
-Release: the dev code is in new files only (`dev.mjs`, `dev-client.js`, `dev.zig`). `runtime.js` and the host do not change, and `scripts/release.sh` copies only `runtime.js` from `www/`. A release wasm built with the new shpc is byte-identical to one built with the shpc before D1 (TodoMVC L3 and template, the D1 commit message has the hashes). A template app builds on the check platform (`main.roc`, the view lowered), not on the `ops` flavor of `scripts/roc-build-app.sh`; pass `--replace-dep` for another platform. The desktop loop (`tests/desktop/dev/run.sh`, `host/src/dev.rs`) does not use `shpc dev` and does not change.
+Release: the dev code is in new files only (`dev.mjs`, `dev-client.js`, `dev.zig`). `runtime.js` and the host do not change, and `scripts/release.sh` copies only `runtime.js` from `www/`. A release wasm built with the new boink is byte-identical to one built with the boink before D1 (TodoMVC L3 and template, the D1 commit message has the hashes). A template app builds on the check platform (`main.roc`, the view lowered), not on the `ops` flavor of `scripts/roc-build-app.sh`; pass `--replace-dep` for another platform. The desktop loop (`tests/desktop/dev/run.sh`, `host/src/dev.rs`) does not use `boink dev` and does not change.
 
 **D2 result (2026-11-24).** Level 2 on the web host. Decisions of the probe:
 
 | Question | Finding | Decision |
 |---|---|---|
-| Hole numbers under a moved hole | shpc numbers holes and handlers by place. Two filter links of `TodoMvc.shp` that swap places swap the arms 10 and 11 of `shp_texts` and `shp_acts`. A line added above the holes changes only comments and the source places in `crash` strings | shpc keeps its numbers (the goldens stay). `shpc dev` compares the code with comments and source places removed, and maps each new arm number to the old number with the same arm body (`zig/shpc/src/markup.zig`) |
-| When an edit is level 2 | | Only `.shp` files changed; the code of each module is the same as in the running build (as above); only the root module (`ops = Foo.ops` in `app.roc`) has new specs, and only its `shp_spec_0`; no component and no plain view in it; each number of the new spec (after the map) has its function in the root list of the running build. Else level 1, with the reason in the terminal |
+| Hole numbers under a moved hole | boink numbers holes and handlers by place. Two filter links of `TodoMvc.boink` that swap places swap the arms 10 and 11 of `boink_texts` and `boink_acts`. A line added above the holes changes only comments and the source places in `crash` strings | boink keeps its numbers (the goldens stay). `boink dev` compares the code with comments and source places removed, and maps each new arm number to the old number with the same arm body (`zig/boink/src/markup.zig`) |
+| When an edit is level 2 | | Only `.boink` files changed; the code of each module is the same as in the running build (as above); only the root module (`ops = Foo.ops` in `app.roc`) has new specs, and only its `boink_spec_0`; no component and no plain view in it; each number of the new spec (after the map) has its function in the root list of the running build. Else level 1, with the reason in the terminal |
 | Side file or message | The SSE path of D1 already goes to the page, and the server keeps the state for a page that connects later | A message: `{"type":"specs","build","seq","data"}`. No file, no fetch. D3 can write the same bytes to a side file |
-| The dev flavor | D1 builds a template app on the check platform, with the view lowered: there is no op list to swap | A template app on `platforms/shpadoinkle/main.roc` builds on `dev.roc` (made by `zig build`): the check platform with the app's `ops` and the dev host. An L3 app and an app on another platform stay at level 1, as in D1 |
+| The dev flavor | D1 builds a template app on the check platform, with the view lowered: there is no op list to swap | A template app on `platforms/web/main.roc` builds on `dev.roc` (made by `zig build`): the check platform with the app's `ops` and the dev host. An L3 app and an app on another platform stay at level 1, as in D1 |
 | The engine part | | `hostlib/engine/engine.zig` `devSwap` (only with `H.dev`): reads the specs, takes the boxed functions by kind and number from a root op list of the running build, frees the old blocks, branches and templates, compiles the new ops and mounts the root with the model it holds |
-| The page side | | `dev_specs`, a dev-only export of `platforms/shpadoinkle/host/dev_host.zig` (the root of the dev host only). It calls the view again for a fresh root op list (the same functions), then `devSwap`. `runtime.js` gets `devApply` (call, then apply the ops), and stops the render law check after a swap, as the static render is the build's |
+| The page side | | `dev_specs`, a dev-only export of `platforms/web/host/dev_host.zig` (the root of the dev host only). It calls the view again for a fresh root op list (the same functions), then `devSwap`. `runtime.js` gets `devApply` (call, then apply the ops), and stops the render law check after a swap, as the static render is the build's |
 
 | Measure (this machine, headless Chromium, 25 ms poll) | Value |
 |---|---|
 | Save to paint, level 2: 5 text edits, 1 class edit | 42 to 56 ms, median 48 ms |
 | Save to paint, a moved hole | 40 ms |
-| shpc's part (emit, compare, send) | 2 ms |
+| boink's part (emit, compare, send) | 2 ms |
 | Save to paint, level 1 of the template (for comparison) | 209 to 240 ms |
 
-The poll of `shpc dev` is now 25 ms (it was 100 ms): one stat of each file of one directory. A level-2 edit waits for about two polls.
+The poll of `boink dev` is now 25 ms (it was 100 ms): one stat of each file of one directory. A level-2 edit waits for about two polls.
 
 Release: the hosts of the other flavors are byte-identical to those of HEAD (sha256 of all five), and so are the release wasms (TodoMVC L3 and template, `--opt=speed release`, the hashes of D1). The dev code is in new files (`dev_host.zig`, `markup.zig`) or behind `H.dev` in the engine. A first try that tested a `comptime false` flag in `host.zig` and in `addTemplates` changed the release objects (the numbers of anonymous symbols, then the order in the linked wasm), so the dev host has its own root file and `addTemplates` does not change. `runtime.js` changes (`devApply`; the law check after a swap); the release copies it.
 
-Test: `scripts/dev-web.sh` (CI step `dev-web`, now after `zig build host shpc`), 37 checks: a text edit 5 times, a class edit and a moved hole reach the page with no build (the terminal's build count stays), the todos stay, the moved links keep their own holes and handlers, a new page gets the markup in `hello`, a hole edit is still level 1, and the fix of a broken hole is level 2 (its code is the running build's). Mutants: no level-2 path in shpc fails 5 checks; a model lost at the swap fails 6; the number map off fails 3.
+Test: `scripts/dev-web.sh` (CI step `dev-web`, now after `zig build host boink`), 37 checks: a text edit 5 times, a class edit and a moved hole reach the page with no build (the terminal's build count stays), the todos stay, the moved links keep their own holes and handlers, a new page gets the markup in `hello`, a hole edit is still level 1, and the fix of a broken hole is level 2 (its code is the running build's). Mutants: no level-2 path in boink fails 5 checks; a model lost at the swap fails 6; the number map off fails 3.
 
 Limits: focus, scroll and text selection are lost at a swap (a new mount). A switch branch, a component and a plain view are level 1. A keyed reply sent to the root before a swap goes nowhere (the root has a new handle).
 
 ### 12.2 Language server
 
-`shpc lsp`, the Language Server Protocol over stdio, and a tree-sitter grammar for `.shp`. Both read `.shp` files only: an L3 file is plain Roc and Roc's own tools serve it.
+`boink lsp`, the Language Server Protocol over stdio, and a tree-sitter grammar for `.boink`. Both read `.boink` files only: an L3 file is plain Roc and Roc's own tools serve it.
 
-| Feature | Source in shpc | Cost |
+| Feature | Source in boink | Cost |
 |---|---|---|
 | Diagnostics as you type | P1 to P6 on the open buffer: markup, blocks, names, scopes, handler statements (the messages of section 7). No roc run | A parse for each change; an edit of a component checks its users again |
-| Diagnostics on save | `shpc check`, with roc's report mapped to the `.shp` line (5.9) | A roc check |
+| Diagnostics on save | `boink check`, with roc's report mapped to the `.boink` line (5.9) | A roc check |
 | Completion | Fields of the model and of an item after a dot (the P3 scan of the model alias, Q4); names in scope (4.4); block and directive names; component names and their props | The P3 and P5 tables |
-| Hover | The type of a name where P3 knows it; on a hole or a handler, its read or write set (`shpc explain`, `docs/SHPADOINKLE_WRITES.md` W3) | `shpc explain` must give its answer as data, not only as text |
+| Hover | The type of a name where P3 knows it; on a hole or a handler, its read or write set (`boink explain`, `docs/BOINK_WRITES.md` W3) | `boink explain` must give its answer as data, not only as text |
 | Go to definition | A component, a snippet, a field of the model alias, a function of the script block | The line map |
 | Grammar | Highlighting of tags, blocks and directives; holes and the script block as Roc (an injection of the Roc grammar). An editor extension (Zed first, as rocstache; then VS Code) | Its own small repo or folder |
 
@@ -710,21 +710,21 @@ Limits: types inside a hole expression come from roc, so a type error in a hole 
 | Step | Gate |
 |---|---|
 | L1: the grammar and one editor extension | The examples highlight; the grammar's own tests |
-| L2: `shpc lsp` with both kinds of diagnostics | Each golden `messages.txt` and `report.txt` case gives the same lines through the server |
-| L3: completion, hover with sets, go to definition | A script of requests against `tests/shpc/features` |
+| L2: `boink lsp` with both kinds of diagnostics | Each golden `messages.txt` and `report.txt` case gives the same lines through the server |
+| L3: completion, hover with sets, go to definition | A script of requests against `tests/boink/features` |
 
 ### 12.3 Allocation gate
 
 Time on a shared machine is noise; the count of allocations for one update is exact. So each scenario that has a hole count gate also gets a limit of allocation calls and requested bytes for the update, in a committed file. The check host gets a counter for each (today it has `stat_write`, the bytes written, which `copies_test` reads; signals doc 7.4; the allocator is `hostlib/alloc.zig`). A count over the limit fails; a limit changes only in a commit that says why (a compiler nightly, a design step).
 
-Why now: the copies that roc-signals has in shipping builds (roc-lang/roc#12957, #13012) are of this kind, and a new nightly can bring one in with no change here. `copies_test` guards one case; this guards each measured scenario. It is the gate for the steps of `docs/SHPADOINKLE_WRITES.md` section 7 as well.
+Why now: the copies that roc-signals has in shipping builds (roc-lang/roc#12957, #13012) are of this kind, and a new nightly can bring one in with no change here. `copies_test` guards one case; this guards each measured scenario. It is the gate for the steps of `docs/BOINK_WRITES.md` section 7 as well.
 
 Built (2026-11-22):
 
 | Part | What |
 |---|---|
 | Counters | `hostlib/alloc.zig` `ROC_ALLOCS` beside `ROC_BYTES`: Roc's allocation calls and its reallocations that move, in `roc_alloc`/`roc_realloc` and the erased-callable context (`hostlib/roc.zig`). The check host exports `stat_allocs` and `stat_alloc_bytes`: the calls and bytes of the last update, from the start of its handler (`dispatch`), reply or task write (`applyReply`) to the end of its refresh (`refreshed`), before the debug check, which calls holes again |
-| Limits | `tests/e2e/alloc_limits.txt`: `<JOY_OPT>/<scenario> <calls> <bytes>` for the e2e-shp builds (`speed`, `size`: the L3 apps) and the shpc-e2e build directories (the templates, with and without read sets). `Browser.allocs!` and `TodoPage.allocs!` read the line of the update just done; over the limit fails, and so does no line. `ALLOC_RECORD=1` prints the lines instead |
+| Limits | `tests/e2e/alloc_limits.txt`: `<JOY_OPT>/<scenario> <calls> <bytes>` for the e2e-web builds (`speed`, `size`: the L3 apps) and the boink-e2e build directories (the templates, with and without read sets). `Browser.allocs!` and `TodoPage.allocs!` read the line of the update just done; over the limit fails, and so does no line. `ALLOC_RECORD=1` prints the lines instead |
 | Scenarios | TodoMVC add and toggle; jsbench select, swap and append; the outer note (8.1 E7); stress add and "+" in a row, from its first state. Opt speed and size gave the same counts |
 | Check | Rerun: the same counts. A limit one call lower fails `add_test` with `AllocsOverLimit` |
 
@@ -734,7 +734,7 @@ What the limits show today: an L3 TodoMVC add makes 5 allocations (224 bytes), t
 
 | Idea | Why not |
 |---|---|
-| A path hole with no Roc call: the host reads the field at its offset (`roc glue` layouts) | The host does not know the layout of the model (signals doc 6.7), and a lens writes a list in place, so the host could not see a change by comparing pointers. Listed as a later probe in `docs/SHPADOINKLE_WRITES.md` section 8 |
-| The type of a template's input inferred from its tags and written to a file in git | A `.shp` names its model type (4.1) and roc checks the holes against it |
+| A path hole with no Roc call: the host reads the field at its offset (`roc glue` layouts) | The host does not know the layout of the model (signals doc 6.7), and a lens writes a list in place, so the host could not see a change by comparing pointers. Listed as a later probe in `docs/BOINK_WRITES.md` section 8 |
+| The type of a template's input inferred from its tags and written to a file in git | A `.boink` names its model type (4.1) and roc checks the holes against it |
 | Fragments rendered alone for a server patch | No server-driven updates here; static render and hydration stay |
 

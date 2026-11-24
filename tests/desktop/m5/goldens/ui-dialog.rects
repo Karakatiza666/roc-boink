@@ -51,8 +51,8 @@ div#widgets 0,0 640x550
           span.ui-sort 306.2,326.5 8x0
         span#people-resize-2.ui-col-resize 383,313 6x27
     div#people-body.ui-table-body 9,341 460x200
-      div.shp-spacer 9,341 460x0
-      div.shp-spacer 9,341 460x0
+      div.boink-spacer 9,341 460x0
+      div.boink-spacer 9,341 460x0
       div.ui-tr 9,341 460x28
         div.ui-td 9,345.5 180x19 "Fay 957"
         div.ui-td 189,345.5 80x19 "69"
@@ -97,7 +97,7 @@ div#widgets 0,0 640x550
         div.ui-td 9,625.5 180x19 "Brian 457"
         div.ui-td 189,625.5 80x19 "69"
         div.ui-td 269,625.5 120x19 "Pune"
-      div.shp-spacer 9,649 460x27692
+      div.boink-spacer 9,649 460x27692
   div.ui-layer 0,0 640x720
     div.ui-backdrop.ui-dim 0,0 640x720
     div#dlg.ui-dialog 150,296 340x127.8

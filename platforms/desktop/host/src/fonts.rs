@@ -1,7 +1,7 @@
 //! Fonts (milestone M3, docs/gpu/blitz-design.md 9.1): the host bundles Noto Sans Regular
 //! and Bold (Latin subsets, `host/fonts/`, SIL OFL 1.1). The headless harness lays out and
 //! paints with these only, system fonts off, so rect and pixel goldens are the same on
-//! every machine; the window adds them to the system fonts (`SHP_FONTS=bundled`: these
+//! every machine; the window adds them to the system fonts (`BOINK_FONTS=bundled`: these
 //! only, as the tests).
 
 use blitz_dom::FontContext;
@@ -21,9 +21,9 @@ pub enum Fonts {
 }
 
 impl Fonts {
-    /// The window's choice: `SHP_FONTS=bundled` gives the tests' fonts.
+    /// The window's choice: `BOINK_FONTS=bundled` gives the tests' fonts.
     pub fn for_window() -> Fonts {
-        match std::env::var("SHP_FONTS").as_deref() {
+        match std::env::var("BOINK_FONTS").as_deref() {
             Ok("bundled") => Fonts::Bundled,
             _ => Fonts::System,
         }

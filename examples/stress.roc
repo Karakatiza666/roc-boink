@@ -1,7 +1,7 @@
 app [Model, init!, view] {
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
-	pf: platform "../platforms/shpadoinkle/main.roc",
+	pf: platform "../platforms/web/main.roc",
 }
 
 import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, on_click, on_edit, on_click_await, on_click_list, on_click_remove, on_click_select, on_click_with, on_input, on_port, scope, show, switch, text, text_of]
@@ -35,7 +35,7 @@ tags_lens : Lens(Row, List(Str))
 tags_lens = Lens.new(|r| r.tags, |r, f| { ..r, tags: f(r.tags) })
 
 # The part of a row with no selection: nested `each`, `show`, item writes. Their labels
-# (docs/SHPADOINKLE_WRITES.md 3.7) name fields of the row (`[].n` is `rows[].n` in the
+# (docs/BOINK_WRITES.md 3.7) name fields of the row (`[].n` is `rows[].n` in the
 # scope `/rows` around it) and keep the list of rows: no keys call for either list of the
 # rows. The tags are in the scope `[].tags`, so their keys read `rows[].tags`, which the
 # writes of other fields miss.
@@ -155,7 +155,7 @@ button : Str, Str, (Model -> Model) -> View(Model)
 button = |id, labels, f| el("button", [attr("id", id), on_click(f).writes(labels)], [text(id)])
 
 # A root button whose handler changes the rows by an edit it reports (`on_edit`,
-# docs/SHPADOINKLE_WRITES.md 3.4): a host with read sets applies it to both lists of
+# docs/BOINK_WRITES.md 3.4): a host with read sets applies it to both lists of
 # the rows, with no keys call. `labels` name the rows with `=`.
 edit_button : Str, Str, (Model -> Html.Edit(Model, Row)) -> View(Model)
 edit_button = |id, labels, f| el("button", [attr("id", id), on_edit(rows_lens, "click", |_, m| f(m)).writes(labels)], [text(id)])
@@ -198,7 +198,7 @@ view =
 			button("toggle", "on", |m| { ..m, on: !m.on }),
 			button("mode", "mode", |m| { ..m, mode: if (m.mode == "a") "b" else "a" }),
 			el("button", [attr("id", "selnext"), on_click_with(|m, _| { ..m, sel: sel_next(m.sel, m.rows) }).writes("sel")], [text("selnext")]),
-			# A pair scope: the list's keys read `rows`, its selection `sel` (docs/SHPADOINKLE_WRITES.md 3.1).
+			# A pair scope: the list's keys read `rows`, its selection `sel` (docs/BOINK_WRITES.md 3.1).
 			el("ul", [], [scope("rows|sel", each_sel(rows_lens, |r| r.id, sel_lens, row_view))]),
 			scope("on", show(|m| m.on, el("div", [attr("id", "plain")], [scope("/rows", each(rows_lens, |r| r.id, plain_row))]))),
 			# The key reads the mode; the branches say what they read and write.

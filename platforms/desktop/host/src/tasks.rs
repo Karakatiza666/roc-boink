@@ -1,5 +1,5 @@
 //! The desktop host's task layer (docs/gpu/DESIGN.md 5.1, 5.2, 5.3, 6.3, 6.5, 8.2;
-//! docs/gpu/blitz-design.md 4): `Io` tasks on the fibers of `shp_sched`, wired to the
+//! docs/gpu/blitz-design.md 4): `Io` tasks on the fibers of `boink_sched`, wired to the
 //! engine. The Rust port of the DVUI host's `tasks.zig`; the trace lines, statuses and
 //! script commands are the same, so the DVUI scheduler suites keep their meaning.
 //!
@@ -11,7 +11,7 @@
 //!   block or the root: the anchor holds the key table.
 //! - **Task nodes.** A `task` subscription mounted by the engine (a SUB op of kind
 //!   "task") has its starter called (`engine::fire(block, index, "")`) on the main stack
-//!   after the ops that mounted it were applied; a freed block (`shp_host_on_free`)
+//!   after the ops that mounted it were applied; a freed block (`boink_host_on_free`)
 //!   cancels every task it owns (R6, R7), drops its key table, and keeps a snapshot of
 //!   the model and the env for the stale reads of tasks that read through it (R9).
 //! - **Writes** (`Host.write!` mode 0) apply through the block's env now and refresh the
@@ -42,11 +42,11 @@
 //!   until the next write, `when!`) and the simulated IO kinds. A canceled task's waits
 //!   give status 2 at once.
 //! - **Simulation** (`sim` in a script): a virtual clock that moves only by `advance`,
-//!   same-time timers ordered by a seed (`sim SEED` or `SHP_SIM_SEED`), a deterministic
+//!   same-time timers ordered by a seed (`sim SEED` or `BOINK_SIM_SEED`), a deterministic
 //!   budget (64 resumes or at-once yields per turn), and a trace of task events for
 //!   golden files. After each driver step the host runs turns until no task is runnable
 //!   (`settle`), checking the render law after each turn.
-//! - **Real mode** (`real` in a script, `--shp-run`, later the window loop): the wall
+//! - **Real mode** (`real` in a script, `--boink-run`, later the window loop): the wall
 //!   clock, the R13 budget in time (8 ms), the watchdog and busy detector in time, the
 //!   completion queue (`completion.rs`) drained each turn, `wait_bound` for the loop.
 //!   Milestone M4 makes the IO real (`hostio`): HTTP(S), WebSockets, files, watches,
@@ -62,7 +62,7 @@
 //!
 //! Script commands (the driver passes the ones it does not know here):
 //!
-//!     sim [SEED]                         start the simulation host (SHP_SIM_SEED overrides SEED)
+//!     sim [SEED]                         start the simulation host (BOINK_SIM_SEED overrides SEED)
 //!     advance MS                         move the virtual clock, firing timers in order
 //!     route METHOD URL STATUS "body" [MS]   kind 1 answers for "METHOD URL", after MS
 //!     expect running N                   live tasks
@@ -91,9 +91,9 @@ use crate::hostio::{self, Cancel};
 use crate::roc::{self, host};
 use crate::roc_platform_abi::{AnonStruct9106d6e78a7e5106 as Answer, RocBox, RocErasedCallable, RocListWith, RocStr, incref_box, roc_drop_model};
 use crate::view;
-use shp_sched::fiber::Config;
-use shp_sched::guard::{self, Reason};
-use shp_sched::sched::{self, Body, Defer, Task, TaskId};
+use boink_sched::fiber::Config;
+use boink_sched::guard::{self, Reason};
+use boink_sched::sched::{self, Body, Defer, Task, TaskId};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::fmt::Write as _;
@@ -324,7 +324,7 @@ struct State {
     queue: Option<completion::Queue>,
     pending: Vec<Pending>,
     misuse: u64,
-    /// Prints go through the writer thread (`--shp-run`, the window; R16), not straight
+    /// Prints go through the writer thread (`--boink-run`, the window; R16), not straight
     /// to stdout (the script drivers, whose own output is on stdout).
     async_print: bool,
     // WebSockets (simulation).
@@ -496,7 +496,7 @@ pub fn command(w: &[String]) -> bool {
                 let Some(s) = num(1) else { return bad_usage("sim [SEED]") };
                 seed = s;
             }
-            if let Ok(e) = std::env::var("SHP_SIM_SEED") {
+            if let Ok(e) = std::env::var("BOINK_SIM_SEED") {
                 seed = e.parse().unwrap_or(seed);
             }
             enable_sim(seed);
@@ -581,10 +581,10 @@ fn init_sched(cfg: Config) {
     s.propagate_crash = true;
 }
 
-/// The fiber stacks: `SHP_TASK_STACK_MB` (default 8 MiB, as the DVUI host), guard 256 KiB.
+/// The fiber stacks: `BOINK_TASK_STACK_MB` (default 8 MiB, as the DVUI host), guard 256 KiB.
 pub fn stack_config() -> Config {
     let mut cfg = Config::default();
-    if let Some(mb) = std::env::var("SHP_TASK_STACK_MB").ok().and_then(|v| v.parse::<usize>().ok()) {
+    if let Some(mb) = std::env::var("BOINK_TASK_STACK_MB").ok().and_then(|v| v.parse::<usize>().ok()) {
         cfg.stack_size = mb.clamp(1, 1024) * 1024 * 1024;
     }
     cfg
@@ -620,12 +620,12 @@ pub fn enable_real_with(waker: completion::Waker) {
 }
 
 /// `enable_real_with` for the window (`window`: the system clipboard and dialogs) and
-/// `--shp-run` (`async_print`: prints through the writer thread, R16).
+/// `--boink-run` (`async_print`: prints through the writer thread, R16).
 pub fn enable_real_as(waker: completion::Waker, window: bool, async_print: bool) {
     let s = ts();
     s.mode = Mode::Real;
     s.t0 = sched::now();
-    s.real_trace = std::env::var("SHP_TRACE").is_ok_and(|v| !v.is_empty() && v != "0");
+    s.real_trace = std::env::var("BOINK_TRACE").is_ok_and(|v| !v.is_empty() && v != "0");
     s.async_print = async_print;
     let q = completion::Queue::new(waker);
     hostio::start(q.clone(), window);
@@ -734,7 +734,7 @@ fn real_settle() {
 }
 
 /// Run the loop for `ns` of wall time (a script's `wait`), or until idle when `ns` is
-/// None (`--shp-run`); stops early once `io.exit!` was called.
+/// None (`--boink-run`); stops early once `io.exit!` was called.
 pub fn run_for(ns: u64) {
     let until = sched::now() + ns;
     loop {
@@ -747,7 +747,7 @@ pub fn run_for(ns: u64) {
     real_settle();
 }
 
-/// `--shp-run`: the real loop until idle or `exit!`, at most `limit_ns`. False on the limit.
+/// `--boink-run`: the real loop until idle or `exit!`, at most `limit_ns`. False on the limit.
 pub fn run_until_idle(limit_ns: u64) -> bool {
     let until = sched::now() + limit_ns;
     loop {
@@ -1166,7 +1166,7 @@ fn enter_key(i: *mut Info, key: &str) {
     inf(i).key = Some(key.to_string());
 }
 
-/// A block is about to be freed (`shp_host_on_free`, inside the engine): cancel the
+/// A block is about to be freed (`boink_host_on_free`, inside the engine): cancel the
 /// tasks it owns, keep the R9 snapshot, drop its key table.
 pub fn on_free(bh: u32) {
     if mode() == Mode::Record {
@@ -1581,7 +1581,7 @@ pub fn write(block: u32, wmode: u32, f: RocErasedCallable) {
         None => engine::act_writes(),
     };
     if engine::running() {
-        // A handler's `access!` (inside `shp_engine_dispatch`): after the handler returned.
+        // A handler's `access!` (inside `boink_engine_dispatch`): after the handler returned.
         ts().queued.push((block, f, who, writes));
         return;
     }

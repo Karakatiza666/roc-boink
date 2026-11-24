@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""A scripted LSP client for `shpc lsp` (docs/SHPC_DESIGN.md 12.2, gates L2 and L3).
+"""A scripted LSP client for `boink lsp` (docs/TEMPLATES_DESIGN.md 12.2, gates L2 and L3).
 
 Usage: tests/lsp/client.py --roc <roc> -- <server command...>
 
 Checks, against the server over stdio:
-  messages  each tests/shpc/*/messages.txt: the diagnostics as you type, written in
-            shpc's format, are the same lines (`shpc emit` of that template)
-  report    each tests/shpc/*/report.txt: the diagnostics on save, written as roc's
-            report blocks, are the same blocks (`shpc check app.roc` in a copy of the case)
-  complete  completion in tests/shpc/features (and m2: components, props, snippets)
-  define    go to definition in tests/shpc/features and m2
-  hover     the type P3 knows and the read or write set (`shpc explain`) on hover
+  messages  each tests/boink/*/messages.txt: the diagnostics as you type, written in
+            boink's format, are the same lines (`boink emit` of that template)
+  report    each tests/boink/*/report.txt: the diagnostics on save, written as roc's
+            report blocks, are the same blocks (`boink check app.roc` in a copy of the case)
+  complete  completion in tests/boink/features (and m2: components, props, snippets)
+  define    go to definition in tests/boink/features and m2
+  hover     the type P3 knows and the read or write set (`boink explain`) on hover
   broken    prefixes and cut-outs of every template: the server answers each, and lives
   debounce  a burst of edits gives one diagnostics run, not one per edit
   crossfile an edit of a component's props that breaks a template using it shows a
@@ -143,7 +143,7 @@ class Server:
         # What was published before this open (a close's empty set) is not about this text.
         self.drain(0.05)
         self.notes = [m for m in self.notes if not (m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == uri(path))]
-        self.notify("textDocument/didOpen", {"textDocument": {"uri": uri(path), "languageId": "shp", "version": 1, "text": text}})
+        self.notify("textDocument/didOpen", {"textDocument": {"uri": uri(path), "languageId": "boink", "version": 1, "text": text}})
         return text
 
     def change(self, path, text, version=2):
@@ -191,12 +191,12 @@ def line_of(text, n):
     return text.split("\n")[n]
 
 
-# ---- messages.txt: shpc's messages, written back from the diagnostics ----
+# ---- messages.txt: boink's messages, written back from the diagnostics ----
 
-def shpc_format(diags, text, base):
+def boink_format(diags, text, base):
     out = []
     for d in diags:
-        if d.get("source") != "shpc":
+        if d.get("source") != "boink":
             continue
         ln = d["range"]["start"]["line"]
         col = d["range"]["start"]["character"]
@@ -208,11 +208,11 @@ def shpc_format(diags, text, base):
 
 
 def check_messages(srv):
-    cases = sorted(c for c in os.listdir(os.path.join(ROOT, "tests/shpc")) if os.path.exists(os.path.join(ROOT, "tests/shpc", c, "messages.txt")))
+    cases = sorted(c for c in os.listdir(os.path.join(ROOT, "tests/boink")) if os.path.exists(os.path.join(ROOT, "tests/boink", c, "messages.txt")))
     for case in cases:
-        d = os.path.join(ROOT, "tests/shpc", case)
-        shp = sorted(f for f in os.listdir(d) if f.endswith(".shp"))[0]
-        path = os.path.join(d, shp)
+        d = os.path.join(ROOT, "tests/boink", case)
+        boink = sorted(f for f in os.listdir(d) if f.endswith(".boink"))[0]
+        path = os.path.join(d, boink)
         text = srv.open(path)
         diags = srv.diagnostics(uri(path), 10)
         srv.close(path)
@@ -221,7 +221,7 @@ def check_messages(srv):
         if diags is None:
             fail(f"messages {case}", "no diagnostics in 10 s")
             continue
-        got = shpc_format(diags, text, shp).rstrip()
+        got = boink_format(diags, text, boink).rstrip()
         if got != want:
             fail(f"messages {case}", f"\n--- want\n{want}\n--- got\n{got}")
         else:
@@ -254,9 +254,9 @@ def report_blocks(text):
 
 
 def check_report(srv_cmd, roc):
-    cases = sorted(c for c in os.listdir(os.path.join(ROOT, "tests/shpc")) if os.path.exists(os.path.join(ROOT, "tests/shpc", c, "report.txt")))
+    cases = sorted(c for c in os.listdir(os.path.join(ROOT, "tests/boink")) if os.path.exists(os.path.join(ROOT, "tests/boink", c, "report.txt")))
     for case in cases:
-        src = os.path.join(ROOT, "tests/shpc", case)
+        src = os.path.join(ROOT, "tests/boink", case)
         dst = os.path.join(WORK, case)  # as deep as the case: the app header's paths hold
         shutil.rmtree(dst, ignore_errors=True)
         shutil.copytree(src, dst, symlinks=False)
@@ -265,21 +265,21 @@ def check_report(srv_cmd, roc):
         got = {}
         texts = {}
         for f in sorted(os.listdir(dst)):
-            if f.endswith(".shp"):
+            if f.endswith(".boink"):
                 p = os.path.join(dst, f)
                 texts[f] = srv.open(p)
         first = sorted(texts)[0]
         t0 = time.monotonic()
         srv.notify("textDocument/didSave", {"textDocument": {"uri": uri(os.path.join(dst, first))}})
-        # Every file the report names gets its diagnostics from "shpc check".
+        # Every file the report names gets its diagnostics from "boink check".
         for f in want:
-            ds = srv.diagnostics(uri(os.path.join(dst, f)), 600, source="shpc check")
+            ds = srv.diagnostics(uri(os.path.join(dst, f)), 600, source="boink check")
             if ds is None:
                 fail(f"report {case}", f"no save diagnostics for {f} in 600 s")
                 break
             blocks = []
             for d in ds:
-                if d.get("source") != "shpc check":
+                if d.get("source") != "boink check":
                     continue
                 s = d["range"]["start"]
                 mark = "✗" if d["severity"] == 1 else "?"
@@ -311,7 +311,7 @@ def expect_labels(name, items, want, unwanted=()):
 
 
 def check_complete(srv):
-    feat = os.path.join(ROOT, "tests/shpc/features/Features.shp")
+    feat = os.path.join(ROOT, "tests/boink/features/Features.boink")
     text = srv.open(feat)
     srv.diagnostics(uri(feat), 10)
     L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
@@ -335,21 +335,21 @@ def check_complete(srv):
     srv.edit(feat, (ln, col), (ln, col + 2), "<input ", 6)
     expect_labels("complete: directives in a tag", srv.at("textDocument/completion", feat, ln, col + 7), ["bind:value", "class:", "style:", "onclick"])
     srv.close(feat)
-    shop = os.path.join(ROOT, "tests/shpc/m2/Shop.shp")
+    shop = os.path.join(ROOT, "tests/boink/m2/Shop.boink")
     text = srv.open(shop)
     L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
     expect_labels("complete: component props", srv.at("textDocument/completion", shop, *L('<Counter state={total} ', 0)), ["state", "label"])
-    expect_labels("complete: component names after <", srv.at("textDocument/completion", shop, *L("<Counter", -7)), ["Counter", "shp:port", "shp:task"])
+    expect_labels("complete: component names after <", srv.at("textDocument/completion", shop, *L("<Counter", -7)), ["Counter", "boink:port", "boink:task"])
     expect_labels("complete: fields of another module's type", srv.at("textDocument/completion", shop, *L("<Counter state={item.tally", -5)), ["id", "name", "tally"])
     expect_labels("complete: snippets in {@render", srv.at("textDocument/completion", shop, *L("{@render field(", -6)), ["field", "badge"])
     expect_labels("complete: a snippet body sees its parameters and the model only", srv.at("textDocument/completion", shop, *L("<label>{label")), ["label", "value", "filter"], ["item", "shown"])
     srv.close(shop)
-    clock = os.path.join(ROOT, "tests/shpc/m3/Clock.shp")
+    clock = os.path.join(ROOT, "tests/boink/m3/Clock.boink")
     text = srv.open(clock)
-    expect_labels("complete: subscription arguments", srv.at("textDocument/completion", clock, *pos_of(text, '<shp:every ')), ["ms", "on"])
+    expect_labels("complete: subscription arguments", srv.at("textDocument/completion", clock, *pos_of(text, '<boink:every ')), ["ms", "on"])
     srv.close(clock)
     # `selected` in the body of an {#each ... select=}: a binding of scope.zig, not outside the body.
-    sel = os.path.join(WORK, "select", "Sel.shp")
+    sel = os.path.join(WORK, "select", "Sel.boink")
     os.makedirs(os.path.dirname(sel), exist_ok=True)
     with open(sel, "w", encoding="utf-8") as f:
         f.write(SELECT_TEMPLATE)
@@ -390,7 +390,7 @@ def expect_def(name, result, path, line):
 
 
 def check_define(srv):
-    feat = os.path.join(ROOT, "tests/shpc/features/Features.shp")
+    feat = os.path.join(ROOT, "tests/boink/features/Features.boink")
     text = srv.open(feat)
     L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
     lno = lambda needle: text[:text.index(needle)].count("\n")
@@ -401,9 +401,9 @@ def check_define(srv):
     expect_def("define: a constant", srv.at("textDocument/definition", feat, *L("tags: {total", -2)), feat, lno("{@const total"))
     expect_def("define: a type alias in the script", srv.at("textDocument/definition", feat, *L("tags : List(Tag", -1)), feat, lno("Tag : {"))
     srv.close(feat)
-    shop = os.path.join(ROOT, "tests/shpc/m2/Shop.shp")
-    counter = os.path.join(ROOT, "tests/shpc/m2/Counter.shp")
-    plain = os.path.join(ROOT, "tests/shpc/m2/Plain.roc")
+    shop = os.path.join(ROOT, "tests/boink/m2/Shop.boink")
+    counter = os.path.join(ROOT, "tests/boink/m2/Counter.boink")
+    plain = os.path.join(ROOT, "tests/boink/m2/Plain.roc")
     text = srv.open(shop)
     L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
     lno = lambda needle: text[:text.index(needle)].count("\n")
@@ -434,7 +434,7 @@ def expect_hover(name, r, want, unwanted=()):
 
 
 def check_hover(srv):
-    feat = os.path.join(ROOT, "tests/shpc/features/Features.shp")
+    feat = os.path.join(ROOT, "tests/boink/features/Features.boink")
     text = srv.open(feat)
     L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
     H = lambda *p: srv.at("textDocument/hover", feat, *p)
@@ -446,7 +446,7 @@ def check_hover(srv):
     expect_hover("hover: the keys of an each", H(*L("{#each row.ta")), ["**keys of** `{#each row.tags as tag (tag.name)}` reads `rows`, `rows.tags`"])
     expect_hover("hover: nothing in static text", H(*L("<p>Hel")), [], ["reads", "writes"])
     srv.close(feat)
-    shop = os.path.join(ROOT, "tests/shpc/m2/Shop.shp")
+    shop = os.path.join(ROOT, "tests/boink/m2/Shop.boink")
     text = srv.open(shop)
     expect_hover("hover: a component's label scope", srv.at("textDocument/hover", shop, *pos_of(text, "<Counter state={tot", -12)), ["**label scope of** `<Counter>` reads and writes `total`"])
     srv.close(shop)
@@ -455,7 +455,7 @@ def check_hover(srv):
 # ---- robustness, debounce, and a save check that does not block ----
 
 def check_broken(srv):
-    files = sorted(os.path.join(dp, f) for top in ("examples", "tests/shpc") for dp, _, fs in os.walk(os.path.join(ROOT, top)) if ".shpc" not in dp for f in fs if f.endswith(".shp"))
+    files = sorted(os.path.join(dp, f) for top in ("examples", "tests/boink") for dp, _, fs in os.walk(os.path.join(ROOT, top)) if ".boink" not in dp for f in fs if f.endswith(".boink"))
     asked = 0
     t0 = time.monotonic()
     for path in files:
@@ -486,8 +486,8 @@ def check_broken(srv):
             if ds is None:
                 fail("broken", f"no diagnostics for {os.path.relpath(path, ROOT)} cut at {n}")
                 return
-            if any(d.get("code") == "SHPC" for d in ds):
-                fail("broken", f"shpc stopped on {os.path.relpath(path, ROOT)} cut at {n}")
+            if any(d.get("code") == "BOINK" for d in ds):
+                fail("broken", f"boink stopped on {os.path.relpath(path, ROOT)} cut at {n}")
                 return
             asked += 1
         srv.close(path)
@@ -499,7 +499,7 @@ def check_broken(srv):
 
 
 def check_debounce(srv):
-    path = os.path.join(ROOT, "tests/shpc/features/Features.shp")
+    path = os.path.join(ROOT, "tests/boink/features/Features.boink")
     text = srv.open(path)
     srv.diagnostics(uri(path), 10)
     for k in range(30):
@@ -517,20 +517,20 @@ def check_debounce(srv):
 
 
 def check_crossfile(srv):
-    """An edit of Counter.shp's props diagnoses Shop.shp (which uses it) again."""
+    """An edit of Counter.boink's props diagnoses Shop.boink (which uses it) again."""
     case = os.path.join(WORK, "crossfile")
     shutil.rmtree(case, ignore_errors=True)
-    shutil.copytree(os.path.join(ROOT, "tests/shpc/m2"), case, ignore=shutil.ignore_patterns(".shpc"))
-    shop = os.path.join(case, "Shop.shp")
-    counter = os.path.join(case, "Counter.shp")
+    shutil.copytree(os.path.join(ROOT, "tests/boink/m2"), case, ignore=shutil.ignore_patterns(".boink"))
+    shop = os.path.join(case, "Shop.boink")
+    counter = os.path.join(case, "Counter.boink")
     srv.open(shop)
     first = srv.diagnostics(uri(shop), 10)
     ctext = srv.open(counter)
     srv.diagnostics(uri(counter), 10)
     srv.drain(0.3)
     srv.notes = [m for m in srv.notes if not (m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == uri(shop))]
-    # shpc's own message (scope.zig `checkUses`), as `shpc emit` gives it.
-    props = lambda ds: [d for d in ds or [] if d.get("code") == "COMPONENT PROP" and d.get("source") == "shpc"]
+    # boink's own message (scope.zig `checkUses`), as `boink emit` gives it.
+    props = lambda ds: [d for d in ds or [] if d.get("code") == "COMPONENT PROP" and d.get("source") == "boink"]
     if first is None or props(first):
         fail("crossfile: the user is clean at first", f"got {first}")
     else:
@@ -572,9 +572,9 @@ def check_crossfile(srv):
 def check_unblocked(srv_cmd, roc):
     case = os.path.join(WORK, "unblocked")
     shutil.rmtree(case, ignore_errors=True)
-    shutil.copytree(os.path.join(ROOT, "tests/shpc/features"), case, ignore=shutil.ignore_patterns(".shpc"))
-    # As deep as tests/shpc/features, so the app header's paths hold.
-    path = os.path.join(case, "Features.shp")
+    shutil.copytree(os.path.join(ROOT, "tests/boink/features"), case, ignore=shutil.ignore_patterns(".boink"))
+    # As deep as tests/boink/features, so the app header's paths hold.
+    path = os.path.join(case, "Features.boink")
     srv = Server(srv_cmd, {"roc": roc})
     text = srv.open(path)
     srv.diagnostics(uri(path), 10)
@@ -583,7 +583,7 @@ def check_unblocked(srv_cmd, roc):
     r = srv.at("textDocument/completion", path, *pos_of(text, "<span>{row."), timeout=5)
     answered = time.monotonic() - t0
     done = srv.diagnostics(uri(os.path.join(case, "app.roc")), 1) is not None or any(
-        m.get("method") == "textDocument/publishDiagnostics" and any(d.get("source") == "shpc check" for d in m["params"]["diagnostics"]) for m in srv.notes)
+        m.get("method") == "textDocument/publishDiagnostics" and any(d.get("source") == "boink check" for d in m["params"]["diagnostics"]) for m in srv.notes)
     srv.stop()
     if "label" in labels(r) and answered < 2:
         ok(f"unblocked: completion in {answered * 1000:.0f} ms while the save check runs{' (it had ended)' if done else ''}")

@@ -1,4 +1,4 @@
-── ● RENDER ── Bad.shp:6:19
+── ● RENDER ── Bad.boink:6:19
 
 6 | 	<div>{n}{@render tree(n + 1)}</div>
     	                 ^

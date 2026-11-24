@@ -1,4 +1,4 @@
-# Round 1: Zig GPU UI library for a Shpadoinkle desktop platform
+# Round 1: Zig GPU UI library for a Boink desktop platform
 
 Date: 2026-11-19. Machine: Linux x86_64, GNOME on Wayland (XWayland available), AMD Radeon 890M (RADV), Zig 0.17.0 from `tools/zig/zig`.
 All clones are in `.tmp/gpu-libs/<name>/`. The proof of concept is in `.tmp/poc/dvui-tree/` (gitignored, not part of the repo).
@@ -83,7 +83,7 @@ Results (ReleaseFast, X11 through XWayland, 640x480, 34 frames in 8 s in each ru
 
 Wayland run with the cairo libdecor plugin (`LIBDECOR_PLUGIN_DIR`): 0.97 ms average with culling.
 
-**Conclusion for criterion 1.** An immediate-mode library costs O(nodes walked) per *redraw*. It costs nothing per *update*: the fine-grained part of Shpadoinkle, which calls only the affected holes and writes only the changed cells, stays entirely in the host. The library only re-reads cells that are already computed. Without culling, DVUI costs about 1.4 µs per node, so a 30k-node page is too slow. With host culling of `each` lists (the host knows the slot, its length and the row height from the last frame), the cost is flat. The same approach would work for Gooey and Knots. Knots already culls by itself, and Gooey would need it to stay inside its budget.
+**Conclusion for criterion 1.** An immediate-mode library costs O(nodes walked) per *redraw*. It costs nothing per *update*: the fine-grained part of Boink, which calls only the affected holes and writes only the changed cells, stays entirely in the host. The library only re-reads cells that are already computed. Without culling, DVUI costs about 1.4 µs per node, so a 30k-node page is too slow. With host culling of `each` lists (the host knows the slot, its length and the row height from the last frame), the cost is flat. The same approach would work for Gooey and Knots. Knots already culls by itself, and Gooey would need it to stay inside its budget.
 
 Is a true retained library better? There is none in Zig. Building one ourselves (layout, text, IME, accessibility) is exactly the "nanoui-style" work the brief rules out. Walking a retained tree into an immediate-mode library is less work, and once lists are culled it is fast enough: about 1 ms per frame, and frames happen only on events.
 
@@ -128,7 +128,7 @@ When to choose Gooey instead: if complex-script text and CSS-like styling become
  └────────────────────────────────────────────────────────┘
 ```
 
-- **Retained tree to library.** The existing host already turns a write into ops: `TEXT`, `ATTR`, `PROP`, `BOOL`, `MOVE`, `REMOVE`, `TEMPLATE`, `CLONE` (`platforms/shpadoinkle/host/ops.zig`). On desktop these ops patch a `NodeTree` in host memory instead of going to `runtime.js`: kind, style record, text cell, handler list, children. `compile.zig` and `keyed.zig` are reused unchanged. The frame walk maps each node to one DVUI call, with `id_extra` set to the node handle.
+- **Retained tree to library.** The existing host already turns a write into ops: `TEXT`, `ATTR`, `PROP`, `BOOL`, `MOVE`, `REMOVE`, `TEMPLATE`, `CLONE` (`platforms/web/host/ops.zig`). On desktop these ops patch a `NodeTree` in host memory instead of going to `runtime.js`: kind, style record, text cell, handler list, children. `compile.zig` and `keyed.zig` are reused unchanged. The frame walk maps each node to one DVUI call, with `id_extra` set to the node handle.
 - **Library to Roc.** A widget's result in the walk is a click, a changed text-entry buffer, focus, a key, or a scroll. Each queues `(block, handler, data)`. After the walk, the host runs `dispatch`, exactly as for a DOM event. Holes update cells, ops patch the tree, and the host calls `dvui.refresh(null, …)` for one more frame. Roc runs only on the main thread, because refcounts are not atomic.
 - **Event loop and wakeups.** The main thread blocks in `waitEventTimeout(win.waitTime(...))`. Worker threads own the sockets (std.Io or plain threads), push a completion record into a mutex-guarded queue, and call `dvui.refresh(win, …)`. Timers are workers, or a deadline folded into the wait time. With no events, no completions and no animation, the process sleeps (idle CPU = 0, verified).
 - **Concurrency primitive.** This is unchanged from the block platform's `Ctx`/`Await` design (later rounds). Natively, `Await` can suspend a task on its own stack instead of using JSPI.
@@ -146,4 +146,4 @@ When to choose Gooey instead: if complex-script text and CSS-like styling become
 - Knots: `.tmp/gpu-libs/knots/README.md`, `src/App.zig:141-298`, `src/CompletionQueue.zig`, `src/window/Window.zig`, `src/window/backend/wayland/root.zig:662-702`, `src/ui/Frame.zig:135`, `src/ui/UI.zig:100`, `src/style/Style.zig`; <https://ziggit.dev/t/knots-a-library-for-building-guis-with-zig/15244>
 - DVUI: `.tmp/gpu-libs/dvui/README.md` (Design, FPS-Throttling), `src/dvui.zig:1081` (`refresh`), `src/backends/sdl.zig:772` (`SDL_PushEvent`), `:888`, `:1794`, `src/Options.zig:93,110`, `src/widgets/`
 - Roc linking: `~/dev/Karakatiza666/roc/test/int/platform/main.roc:21`, `src/cli/linker.zig:700-735`
-- This repo: `build.zig:44-93`, `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` sections 4 and 6, `platforms/shpadoinkle/host/`
+- This repo: `build.zig:44-93`, `docs/BOINK_SIGNALS.md` sections 4 and 6, `platforms/web/host/`

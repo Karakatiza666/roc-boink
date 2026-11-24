@@ -1,6 +1,6 @@
 # Round 1, designer A: concurrency for the GPU desktop platform
 
-Angle: the cleanest functional design that fits Roc and Shpadoinkle's
+Angle: the cleanest functional design that fits Roc and Boink's
 continuation model. Every type below was checked with the real compiler
 (`tools/roc/roc`, nightly-2026-11-18) against stub modules. The stubs and the
 three apps are in `.tmp/conc/design/` (gitignored scratch, see 9).
@@ -39,7 +39,7 @@ guarded `mmap` stacks, and runs I/O on a `std.Io` thread.
 | Fact | How verified |
 |---|---|
 | Roc code is single-threaded with non-atomic refcounts. The block host's allocator (`hostlib/alloc.zig`) has global state, no atomics and no locks | Read the source: 0 matches for `Mutex`, `atomic` or `threadlocal` |
-| Effectful `=>` calls into the host are plain synchronous C ABI calls. A host that switches stacks inside a hosted function is invisible to the Roc frames above it | `platforms/shpadoinkle/Host.roc` and the JSPI design (docs 5.3) already rely on this |
+| Effectful `=>` calls into the host are plain synchronous C ABI calls. A host that switches stacks inside a hosted function is invisible to the Roc frames above it | `platforms/web/Host.roc` and the JSPI design (docs 5.3) already rely on this |
 | **A record field cannot be polymorphic.** `Drv :: { fork! : Box(({} => Box(({} -> a)))) => U64 }` is rejected with "The type variable a is not declared in this scope". So a capability record such as `Ctx` or `Await` cannot carry a generic `all!` | `.tmp/conc/poly.roc` |
 | **A hosted function can be generic**, used at several types in one app. `fork_raw! : Box(({} => Box(({} -> a)))) => U64` and `join_raw! : U64 => Box(({} -> a))` in a platform module, with `all! : List(({} => a)) => List(a)` on top, type-check at `U64` and at `Str` in the same app. The host treats the result as an erased callable and frees it with `decrefErasedCallable` (`on_drop`), so it never needs the layout of `a` | `.tmp/conc/pf/` + `app.roc` (`roc check`: no errors) |
 | A where-clause interface works too: `all! : io, List((io => a)) => List(a) where [io.fork! : io, (io => a) => Join(a), io.join! : io, Join(a) => a]`, with a `Script` type that runs children in sequence. It builds and prints `2 1` | `.tmp/conc/wh.roc` |
@@ -294,7 +294,7 @@ it happens at one call site.
 
 ## 4. Three apps in full Roc
 
-Each app below passes `roc check` against the real shpadoinkle platform and
+Each app below passes `roc check` against the real boink platform and
 the real `core` and `html` packages. The new names come from the stubs in 2.2:
 `Live.live` and `Live.resource` stand for the core `live` and `resource`,
 `Live.spawn!(ctx, ...)` stands for `ctx.spawn!(key, ...)`, and `Live.cancel!`
@@ -318,7 +318,7 @@ There are two ways to do it, and both are in the app:
 app [Model, init!, view] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
-	pf: platform "../../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../../platforms/web/main.roc",
 	ws: "/home/george/dev/Karakatiza666/roc-websocket/src/main.roc",
 }
 
@@ -470,7 +470,7 @@ view =
 app [Model, init!, view] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
-	pf: platform "../../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../../platforms/web/main.roc",
 	ws: "/home/george/dev/Karakatiza666/roc-websocket/src/main.roc",
 }
 
@@ -691,7 +691,7 @@ can never overwrite a newer one. No request id or sequence number is needed.
 app [Model, init!, view] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
-	pf: platform "../../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../../platforms/web/main.roc",
 	ws: "/home/george/dev/Karakatiza666/roc-websocket/src/main.roc",
 }
 
@@ -904,7 +904,7 @@ Cons, which decide it:
   continuations.
 - Every step allocates a closure, and the host must interpret a recursive
   nominal type (compiler issue roc#12237 territory).
-- Shpadoinkle already chose direct style on the web.
+- Boink already chose direct style on the web.
 
 Kept as the design for a fiber-less target, if one is ever needed.
 
@@ -923,7 +923,7 @@ Kept as the design for a fiber-less target, if one is ever needed.
 | Tasks that get the model `s` | The model would be shared while the task holds it, so every write would copy it (docs 5.3). Only `peek!(f)`, explicit and narrow |
 | Writes only at the end of a task (today's `Await`) | It cannot show progress (each panel as it arrives) or stream messages. It stays as a wrapper |
 | Killing a cancelled fiber at once | It leaks the fiber's live values on every cancel (each keystroke in a search). It is kept only as the watchdog's last resort |
-| Elm-style subscriptions with a `Msg` | Shpadoinkle has no `Msg`. `live` gives the same lifetime rule with continuations |
+| Elm-style subscriptions with a `Msg` | Boink has no `Msg`. `live` gives the same lifetime rule with continuations |
 | FRP streams and stream combinators | More API for less: a loop in a `live` task is the stream, and holes already derive values |
 
 ## 9. Risks and open items
@@ -944,7 +944,7 @@ Kept as the design for a fiber-less target, if one is ever needed.
   - `Io.roc`, `Fiber.roc`, `Live.roc`, `WsDesk.roc`: the stubs. `Fiber` runs
     its children in order.
   - `dashboard.roc`, `chat.roc`, `search.roc`: section 4. Each passes
-    `roc check` against the real shpadoinkle platform and the core and html
+    `roc check` against the real boink platform and the core and html
     packages.
   - `tasktest.roc`: built and run.
 - `/home/george/dev/Karakatiza666/roc-shpadoinkle/.tmp/conc/`

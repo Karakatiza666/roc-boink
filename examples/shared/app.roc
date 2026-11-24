@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../../platforms/shpadoinkle/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
@@ -12,7 +12,7 @@ import core.Io
 import Auth
 import Cart
 
-# Shared state with composables (docs/SHPADOINKLE_SHARED_STATE.md). The shared
+# Shared state with composables (docs/BOINK_SHARED_STATE.md). The shared
 # state is the `shared` field of the model. `Auth` and `Cart` are composables:
 # modules with state, actions and views typed on any model or part that has
 # their field in `shared`. Components import them; no parent passes them down.
@@ -26,7 +26,7 @@ import Cart
 # - The profile is a `focus` of `profile.with_shared(Lens.shared({}))` with its own
 #   note and the login.
 #
-# Labels (docs/SHPADOINKLE_WRITES.md W2, W4): the list and the profile sit in pair
+# Labels (docs/BOINK_WRITES.md W2, W4): the list and the profile sit in pair
 # scopes, their part then the shared state. "+" and the note write `@local`, their
 # part only; the currency buttons write `shared.currency`. On a host with sets the
 # list then needs no fingerprint of the shared state: a write whose labels overlap

@@ -1,6 +1,6 @@
 //! The desktop engine (docs/gpu/DESIGN.md 6.10): the engine shared with the block host
-//! (`hostlib/engine/engine.zig`, module `shp_engine`; rule 6.6 and 4.6 of
-//! docs/ROC_SHPADOINKLE_WITH_SIGNALS.md) instantiated for 64-bit native code, with its
+//! (`hostlib/engine/engine.zig`, module `boink_engine`; rule 6.6 and 4.6 of
+//! docs/BOINK_SIGNALS.md) instantiated for 64-bit native code, with its
 //! output going to a comptime `Sink` (the retained tree, `tree.zig`) and its templates
 //! compiled to node prototypes (`compile.zig`, `.tree` output).
 //!
@@ -29,7 +29,7 @@ const std = @import("std");
 const file = @This();
 const roc = @import("../roc.zig");
 const abi = roc.abi;
-const shared = @import("shp_engine");
+const shared = @import("boink_engine");
 pub const compile = shared.compile;
 
 const RocStr = abi.RocStr;
@@ -452,7 +452,7 @@ pub fn Engine(comptime Sink: type) type {
         // -------------------------------------------------------------------
 
         /// Set by a host whose driver never takes the report (a run without
-        /// `--shp-check`): each new report line goes to standard error instead, the
+        /// `--boink-check`): each new report line goes to standard error instead, the
         /// first time it is seen, at most `PRINT_MAX` lines. The checks run in every
         /// build (`CHECK`), so a release run is loud about broken promises too: a wrong
         /// `.quiet()`/`.keeps_items()` hint, duplicate keys, a misplaced item action.
@@ -471,7 +471,7 @@ pub fn Engine(comptime Sink: type) type {
                 const h = std.hash.Wyhash.hash(0, line);
                 if (std.mem.indexOfScalar(u64, PRINTED.items, h) != null) continue;
                 if (PRINTED.items.len == PRINT_MAX) {
-                    std.debug.print("[host] check: more reports are not shown (run with --shp-check)\n", .{});
+                    std.debug.print("[host] check: more reports are not shown (run with --boink-check)\n", .{});
                 } else if (PRINTED.items.len < PRINT_MAX) {
                     std.debug.print("[host] {s}\n", .{line});
                 }

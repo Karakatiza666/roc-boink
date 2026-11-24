@@ -24,7 +24,7 @@ function run(argv) {
 	if (mode === 'counter') {
 		const win = until(() => (proc.windows.length ? proc.windows[0] : null), 15);
 		if (!win) throw new Error('counter: no window in 15 s');
-		if (win.title() !== 'Shpadoinkle') throw new Error(`counter: window titled ${win.title()}, want Shpadoinkle`);
+		if (win.title() !== 'Boink') throw new Error(`counter: window titled ${win.title()}, want Boink`);
 		const plus = until(() => find(win, 'AXButton', '+'), 10);
 		if (!plus) throw new Error('counter: no AXButton +');
 		if (!find(win, 'AXButton', '-')) throw new Error('counter: no AXButton -');

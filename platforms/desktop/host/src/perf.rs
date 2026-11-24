@@ -1,5 +1,5 @@
 //! The resolve benchmark and its regression tests (performance pass D1 and D2:
-//! `docs/gpu/PERF-PASS.md`, `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 8.1). Documents are
+//! `docs/gpu/PERF-PASS.md`, `docs/BOINK_SIGNALS.md` 8.1). Documents are
 //! built with the op applier (`blitzview`) from the ops the engine emits, so a case is
 //! exactly what an app's update hands Blitz: no Roc, no window, the bundled font.
 //!
@@ -280,9 +280,9 @@ input.field{width:200px}";
     }
 
     /// A document of `rows` rows with the frame CSS and a text field (appended to `<body>`);
-    /// with `SHP_PERF_FIELD=labelled` the field has an id and a `<label for>` (Q5c).
+    /// with `BOINK_PERF_FIELD=labelled` the field has an id and a `<label for>` (Q5c).
     pub fn build_frame_doc(shape: Shape, rows: usize) -> (Doc, NodeId) {
-        let labelled = std::env::var("SHP_PERF_FIELD").is_ok_and(|v| v == "labelled");
+        let labelled = std::env::var("BOINK_PERF_FIELD").is_ok_and(|v| v == "labelled");
         build_frame_doc_with(shape, rows, labelled)
     }
 
@@ -439,15 +439,15 @@ mod tests {
     use blitz_dom::{NodeData, NodeId};
 
     /// The benchmark (`tests/desktop/perf/run.sh`): median and p90 resolve times per update.
-    /// `SHP_PERF_SIZES` (rows, comma-separated; default 200,2000,10000), `SHP_PERF_STEPS`
-    /// (updates per case; default 15), `SHP_PERF_SHAPES` (default List,Doc,Table).
+    /// `BOINK_PERF_SIZES` (rows, comma-separated; default 200,2000,10000), `BOINK_PERF_STEPS`
+    /// (updates per case; default 15), `BOINK_PERF_SHAPES` (default List,Doc,Table).
     #[test]
     #[ignore]
     fn resolve_bench() {
         let env = |k: &str| std::env::var(k).ok();
-        let sizes: Vec<usize> = env("SHP_PERF_SIZES").map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect()).unwrap_or(vec![200, 2000, 10000]);
-        let steps: usize = env("SHP_PERF_STEPS").and_then(|s| s.parse().ok()).unwrap_or(15).clamp(1, 1000);
-        let shapes = env("SHP_PERF_SHAPES").unwrap_or("List,Doc,Table".into());
+        let sizes: Vec<usize> = env("BOINK_PERF_SIZES").map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect()).unwrap_or(vec![200, 2000, 10000]);
+        let steps: usize = env("BOINK_PERF_STEPS").and_then(|s| s.parse().ok()).unwrap_or(15).clamp(1, 1000);
+        let shapes = env("BOINK_PERF_SHAPES").unwrap_or("List,Doc,Table".into());
         eprintln!("[perf] shape rows nodes | none | text | class | style | insert  (resolve ms: median/p90; {steps} updates each)");
         for shape in [Shape::List, Shape::Doc, Shape::Table] {
             if !shapes.contains(&format!("{shape:?}")) {
@@ -471,16 +471,16 @@ mod tests {
     }
 
     /// Q5's measurement (`tests/desktop/perf/frame.sh`): per case, the median of
-    /// `SHP_PERF_STEPS` frames of each phase (ms) and the counters of the last frame.
+    /// `BOINK_PERF_STEPS` frames of each phase (ms) and the counters of the last frame.
     #[test]
     #[ignore]
     fn frame_bench() {
         use super::frame::*;
         let env = |k: &str| std::env::var(k).ok();
-        let sizes: Vec<usize> = env("SHP_PERF_SIZES").map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect()).unwrap_or(vec![1000, 10000]);
+        let sizes: Vec<usize> = env("BOINK_PERF_SIZES").map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect()).unwrap_or(vec![1000, 10000]);
         let sizes: Vec<usize> = sizes.into_iter().map(|n| n.min(10_000)).collect();
-        let steps: usize = env("SHP_PERF_STEPS").and_then(|s| s.parse().ok()).unwrap_or(15).clamp(1, 200);
-        let shapes = env("SHP_PERF_SHAPES").unwrap_or("List,Doc,Table,Items".into());
+        let steps: usize = env("BOINK_PERF_STEPS").and_then(|s| s.parse().ok()).unwrap_or(15).clamp(1, 200);
+        let shapes = env("BOINK_PERF_SHAPES").unwrap_or("List,Doc,Table,Items".into());
         eprintln!("[frame] shape rows nodes act | event apply resolve paint a11y a11y_whole (ms, median) | traversed styled constructed laid_out rounded markers | style damage construct layout transform paint_tree clear (us) | commands ak_sent ak_nodes, the window's tree");
         for shape in [Shape::List, Shape::Doc, Shape::Table, Shape::Items] {
             if !shapes.contains(&format!("{shape:?}")) {
@@ -712,7 +712,7 @@ mod tests {
     /// the painted pixels equal those of a new document given the same ops in one batch.
     #[test]
     fn incremental_matches_fresh() {
-        let seeds: u64 = std::env::var("SHP_PERF_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(4).clamp(1, 200);
+        let seeds: u64 = std::env::var("BOINK_PERF_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(4).clamp(1, 200);
         for seed in 0..seeds * 4 {
             let shape = [Shape::List, Shape::Doc, Shape::Table, Shape::Items][seed as usize % 4];
             // Every other run with rows of a fractional height.

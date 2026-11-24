@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The L3 apps with label scopes (docs/SHPADOINKLE_WRITES.md 3.1 and section 7, W2) on
+# The L3 apps with label scopes (docs/BOINK_WRITES.md 3.1 and section 7, W2) on
 # the hosts with read and write sets, which every web host is since W6.
 #   1. examples/todomvc/app.roc and examples/stress.roc on release-nosets (the test-only
-#      host without sets) and release (scripts/roc-build-app.sh): scripts/shpc-ops-diff.mjs
+#      host without sets) and release (scripts/roc-build-app.sh): scripts/boink-ops-diff.mjs
 #      steps both, the same DOM and
 #      counters after each step, no step calling more holes with sets, and the sum of hole
 #      calls with sets at most the gate (TodoMVC 159; stress 1,876 since W6, where its items write `[]` labels and its tags and counters sit in label scopes, 2,032 at W5, where its add, front, rotate, drop and clear are edit reports, 3,106 at W3, where its port subscriptions write their scope; the W0 hand labels
@@ -33,7 +33,7 @@ done
 servers=()
 trap 'kill "${servers[@]}" 2>/dev/null || true' EXIT
 serve() {
-  node platforms/shpadoinkle/www/serve.mjs "$1" "$2" >/dev/null 2>&1 &
+  node platforms/web/www/serve.mjs "$1" "$2" >/dev/null 2>&1 &
   servers+=($!)
   for _ in $(seq 100); do curl -sf -o /dev/null "http://127.0.0.1:$1/todomvc/" && return; sleep 0.1; done
   echo "dev server on port $1 did not start (in use?)" >&2
@@ -43,9 +43,9 @@ serve "$port" "l3-rel-$opt"
 serve "$((port + 1))" "l3-ops-$opt"
 serve "$((port + 2))" "l3-sets-$opt"
 bad=0
-SHP_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
-  SHP_DIFF_APPS="todomvc stress" SHP_DIFF_MAX="todomvc=159 stress=1876" \
-  timeout 300 node scripts/shpc-ops-diff.mjs "http://127.0.0.1:$port" "http://127.0.0.1:$((port + 1))" || bad=1
+BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+  BOINK_DIFF_APPS="todomvc stress" BOINK_DIFF_MAX="todomvc=159 stress=1876" \
+  timeout 300 node scripts/boink-ops-diff.mjs "http://127.0.0.1:$port" "http://127.0.0.1:$((port + 1))" || bad=1
 export PATH="$(dirname "$roc"):$pw/.bin:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$((port + 2))" JOY_OPT="l3-sets-$opt"
 # The counts of the tests' defaults are those of a host with sets (W6): TODOMVC_ADD_CALLS 12,

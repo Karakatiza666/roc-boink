@@ -114,7 +114,7 @@ ctx_for = |block| {
 			# An edit report (W5): the host applies it to the lists the handler names with `=`.
 			10 => Host.edit!(a, b)
 			# `Ctx.focus!`: a port of runtime.js itself, `b` "first" or "last".
-			_ => Host.port!("shp.focus", "${b} ${a}")
+			_ => Host.port!("boink.focus", "${b} ${a}")
 		},
 	# `Io` tasks (`ctx.run!`, `ctx.latest!`, task nodes): the host applies a
 	# write of the running task now (phase 18, docs/gpu/DESIGN.md).
@@ -138,7 +138,7 @@ await_for = |{}| Await.new(|k, n, a, b, c| Host.wait!(k, n, a, b, c))
 after_task : Out.Reply(Model) -> ({ model : Box(Model), env : List(U64) } -> Box(Model))
 after_task = |reply| |r| apply(r.model, reply, r.env)
 
-## The view as template ops. The host compiles them (platforms/shpadoinkle/host/compile.zig).
+## The view as template ops. The host compiles them (platforms/web/host/compile.zig).
 view_for_host : {} -> Template(Model)
 view_for_host = |{}| Template.lower(view, ctx_for)
 

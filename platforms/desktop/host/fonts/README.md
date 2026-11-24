@@ -14,9 +14,9 @@ pyftsubset NotoSans-$W.ttf \
   --output-file=NotoSans-$W-subset.ttf
 ```
 
-Use: the headless test harness (`app --shp-ui`, `uiscript.rs`) lays out and paints with these two
+Use: the headless test harness (`app --boink-ui`, `uiscript.rs`) lays out and paints with these two
 faces only, system fonts off (`fonts.rs`), so rect and pixel goldens are the same on every machine.
 Every generic family (`sans-serif`, `serif`, `monospace`, `system-ui`, ...) maps to Noto Sans.
 Characters outside the subset (CJK in the IME tests) have no glyph: they are laid out with the
 `.notdef` advance, the same everywhere. The window uses the system fonts plus these
-(`SHP_FONTS=bundled` makes the window use only these, as the tests do).
+(`BOINK_FONTS=bundled` makes the window use only these, as the tests do).

@@ -4,7 +4,7 @@ app [Model, init!, view] {
 	# The platform flavor with the gate engine in the host (made by build.zig from
 	# main.roc). With main.roc the app works the same, ungated: that host compiles a
 	# gate as its child (docs/gpu/DESIGN.md, "Batch 1: size and copy follow-up").
-	pf: platform "../platforms/shpadoinkle/gates.roc",
+	pf: platform "../platforms/web/gates.roc",
 }
 
 import html.Html exposing [attr, class, each_eq, el, focus_eq, on_click, text, text_of]

@@ -1,5 +1,5 @@
 app [Model, init!, view] {
-	pf: platform "../platforms/shpadoinkle/main.roc",
+	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 	ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst",
@@ -19,7 +19,7 @@ import ws.Ws
 # "x is typing" for 3 s after x's last typing event; our own typing state ends
 # 2 s after our last key). Only the app header, `init!` and the view differ:
 # `Html` instead of `Dvui`, and the page's own server instead of a command-line
-# URL. The dev server (platforms/shpadoinkle/www/serve.mjs) has /api/history,
+# URL. The dev server (platforms/web/www/serve.mjs) has /api/history,
 # /ws/chat and /ws/presence (each message goes to every connection).
 Link : [Offline, Online(WebSocket.Conn)]
 

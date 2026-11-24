@@ -1527,7 +1527,7 @@ fn parsePlacement(a: Allocator, v: PV) ?taffy.Line(taffy.GridPlacement) {
 // ------------------------------------------------------------ tests
 
 const tt = std.testing;
-const compile = @import("shp_engine").compile;
+const compile = @import("boink_engine").compile;
 
 const TestEnv = struct {
     fn text(_: *anyopaque, h: u32, width: ?f32, min_content: bool) [2]f32 {

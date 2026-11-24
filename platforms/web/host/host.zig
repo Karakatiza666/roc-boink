@@ -1,4 +1,4 @@
-//! Block host for the Shpadoinkle platform (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 6 and 8.2).
+//! Block host for the Boink platform (docs/BOINK_SIGNALS.md, 6 and 8.2).
 //! The view is lowered to ops (packages/core/Template.roc) and compiled
 //! one time into templates (hostlib/engine/compile.zig, HTML output).
 //! A block is one mounted template: node handles, one cell for each hole, and
@@ -16,17 +16,17 @@ const lib = @import("hostlib");
 const ops = @import("ops.zig");
 const compile = lib.engine.compile;
 /// The debug check of the conventions (docs 6.7). False in the release host.
-const DEBUG = @import("shp_options").debug;
-/// The gate engine (`Lift.each_eq`, `focus_eq`): only in the gates hosts (platforms/shpadoinkle/
+const DEBUG = @import("boink_options").debug;
+/// The gate engine (`Lift.each_eq`, `focus_eq`): only in the gates hosts (platforms/web/
 /// gates.roc). The default hosts compile a gate as its child, so a gated scope refreshes as an
 /// ungated one, and carry none of the code below (docs/gpu/DESIGN.md, "Batch 1: size and copy
 /// follow-up").
-const GATES = @import("shp_options").gates;
-/// The read and write sets of a template (docs/SHPC_DESIGN.md 5.11): only the hosts of the ops flavors.
-const SETS = @import("shp_options").sets;
-/// Dev mode level 2 (docs/SHPC_DESIGN.md 12.1): only the dev host (root dev_host.zig, for
-/// `shpc dev`, which exports `dev_specs`) has it.
-const DEV = @hasDecl(@import("shp_options"), "dev");
+const GATES = @import("boink_options").gates;
+/// The read and write sets of a template (docs/TEMPLATES_DESIGN.md 5.11): only the hosts of the ops flavors.
+const SETS = @import("boink_options").sets;
+/// Dev mode level 2 (docs/TEMPLATES_DESIGN.md 12.1): only the dev host (root dev_host.zig, for
+/// `boink dev`, which exports `dev_specs`) has it.
+const DEV = @hasDecl(@import("boink_options"), "dev");
 
 comptime {
     _ = lib.exports;
@@ -341,7 +341,7 @@ var STAT_WRITE: usize = 0;
 
 /// Roc allocation calls and requested bytes of the last update (check host): from the
 /// start of its handler, reply or task write to the end of its refresh, before the
-/// debug check (docs/SHPC_DESIGN.md 12.3). `UPD_ALLOCS` is maxInt between updates.
+/// debug check (docs/TEMPLATES_DESIGN.md 12.3). `UPD_ALLOCS` is maxInt between updates.
 var STAT_ALLOCS: usize = 0;
 var STAT_ALLOC_BYTES: usize = 0;
 var UPD_ALLOCS: usize = std.math.maxInt(usize);
@@ -399,8 +399,8 @@ fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
 }
 
 // ---------------------------------------------------------------------------
-// Effects (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 7). Each hosted function of
-// platforms/shpadoinkle/Host.roc writes one entry to the effect queue. JS runs
+// Effects (docs/BOINK_SIGNALS.md, 7). Each hosted function of
+// platforms/web/Host.roc writes one entry to the effect queue. JS runs
 // it and, for an effect with a reply, calls the `reply_*` export of its payload
 // type. The reply carries the handle of the block that started it, so it is
 // dropped when that block is gone.
@@ -1548,12 +1548,12 @@ comptime {
 }
 
 /// The "all" report, field `k` of `E.allReport` (0 holes, 1 holes that read all,
-/// 2 handlers, 3 handlers that write all; docs/SHPADOINKLE_WRITES.md 3.2).
+/// 2 handlers, 3 handlers that write all; docs/BOINK_WRITES.md 3.2).
 fn statAll(k: u32) callconv(.c) u32 {
     return E.allReport()[k & 3];
 }
 
-/// Roc allocation calls of the last update (check host; docs/SHPC_DESIGN.md 12.3).
+/// Roc allocation calls of the last update (check host; docs/TEMPLATES_DESIGN.md 12.3).
 fn statAllocs() callconv(.c) usize {
     return STAT_ALLOCS;
 }

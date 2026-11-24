@@ -16,6 +16,6 @@ rm -f "$exe"
 "$ROC" build --output="$exe" examples/biglist/desktop.roc > .tmp/desktop/build-biglist-perf.log 2>&1 || { cat .tmp/desktop/build-biglist-perf.log; exit 1; }
 for s in biglist-bench biglist-plain-10k biglist-plain-1k; do
 	for i in $(seq 1 "$RUNS"); do
-		timeout 300 "$exe" --shp-ui "tests/desktop/perf/$s.txt" 2>&1 > /dev/null | grep '^\[bench\]' | sed "s/^/$s: /"
+		timeout 300 "$exe" --boink-ui "tests/desktop/perf/$s.txt" 2>&1 > /dev/null | grep '^\[bench\]' | sed "s/^/$s: /"
 	done
 done

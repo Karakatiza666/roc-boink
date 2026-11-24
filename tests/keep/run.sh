@@ -2,12 +2,12 @@
 # Dev mode level 3 on the web platform (docs/DEV-MODEL-KEEP.md, step D4a): the TodoMVC
 # model through roc_keep_save and roc_keep_load of the check host.
 # Usage: tests/keep/run.sh <roc> <opt> [out dir]. Run from the repo root after
-# `zig build host shpc` (zig build keep-test does both).
+# `zig build host boink` (zig build keep-test does both).
 #
 # | Build                                   | Flavor            | Checked by keep_test.mjs        |
 # |-----------------------------------------|-------------------|---------------------------------|
 # | a copy of examples/todomvc with `keep`  | keep (check host) | save, load, a refused load      |
-# | a copy of examples/todomvc_shp, `keep`  | ops-keep          | the same, from the template     |
+# | a copy of examples/todomvc_tpl, `keep`  | ops-keep          | the same, from the template     |
 # | examples/todomvc                        | check, plain      | "no keep" both ways             |
 # | both copies                             | release           | no keep exports; it starts      |
 #
@@ -15,8 +15,8 @@
 # the release wasm of its example.
 set -u
 roc=$1 opt=$2 out=${3:-build/keep}
-export SHPC=${SHPC:-zig-out/bin/shpc}
-mkdir -p "$out/todomvc" "$out/todomvc_shp"
+export BOINK=${BOINK:-zig-out/bin/boink}
+mkdir -p "$out/todomvc" "$out/todomvc_tpl"
 keep_lines='
 keep : Ctx.Keep(Model)
 keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }'
@@ -30,21 +30,21 @@ copy() { # name header
 }
 [ "$(dirname "$(dirname "$out")")" = . ] || { echo "keep: the out dir must be two levels below the repo root"; exit 1; }
 copy todomvc 'Model, init!, view'
-copy todomvc_shp 'Model, init!, view, ops'
-cp examples/todomvc_shp/*.shp "$out/todomvc_shp/"
+copy todomvc_tpl 'Model, init!, view, ops'
+cp examples/todomvc_tpl/*.boink "$out/todomvc_tpl/"
 fails=0
 build() { # src out flavor
 	scripts/roc-build-app.sh "$roc" "$opt" "$1" "$2" "${3:-}" || { echo "keep: FAIL build $1 ${3:-check}"; fails=$((fails + 1)); }
 }
 build "$out/todomvc/app.roc" "$out/todomvc-keep.wasm"
-build "$out/todomvc_shp/app.roc" "$out/todomvc_shp-keep.wasm"
+build "$out/todomvc_tpl/app.roc" "$out/todomvc_tpl-keep.wasm"
 build examples/todomvc/app.roc "$out/todomvc.wasm"
 build "$out/todomvc/app.roc" "$out/todomvc-keep-release.wasm" release
-build "$out/todomvc_shp/app.roc" "$out/todomvc_shp-keep-release.wasm" release
+build "$out/todomvc_tpl/app.roc" "$out/todomvc_tpl-keep-release.wasm" release
 build examples/todomvc/app.roc "$out/todomvc-release.wasm" release
-build examples/todomvc_shp/app.roc "$out/todomvc_shp-release.wasm" release
+build examples/todomvc_tpl/app.roc "$out/todomvc_tpl-release.wasm" release
 [ $fails -eq 0 ] || exit 1
-for n in todomvc todomvc_shp; do
+for n in todomvc todomvc_tpl; do
 	cmp -s "$out/$n-keep-release.wasm" "$out/$n-release.wasm" || { echo "keep: FAIL the release wasm of $n with keep differs from the one without"; fails=$((fails + 1)); }
 done
 timeout 120 node tests/keep/keep_test.mjs "$out" || fails=$((fails + 1))

@@ -1,6 +1,6 @@
 /* The Tailwind input of todos.roc (CSS M2). `zig build tailwind` turns it into tw.css. */
 @import "tailwindcss" source(none);
-@import "../../../packages/dvui/shpadoinkle.css";
+@import "../../../packages/dvui/boink.css";
 /* The classes in this directory's .roc and .html files. */
 @source "./";
 /* Dark mode from the model: the window carries the class `dark` (todos.roc). */

@@ -41,7 +41,8 @@ Style := {
 	weight : Style.Weight ?? Inherit,
 	italic : Bool ?? False,
 	equal : Bool ?? False,
-	## Inline CSS declarations (`"gap: 8px; color: var(--shp-text-muted)"`).
+
+	## Inline CSS declarations (`"gap: 8px; color: var(--boink-text-muted)"`).
 	css : Str ?? "",
 }.{
 

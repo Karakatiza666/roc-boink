@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
-# Tests of shpc (docs/SHPC_DESIGN.md 8). Usage: shpc-test.sh <shpc> <roc>
+# Tests of boink (docs/TEMPLATES_DESIGN.md 8). Usage: boink-test.sh <boink> <roc>
 #
-# tests/shpc/<case>/ holds .shp files (or links to them) and either
-#   Foo.roc and Foo.roc.map for each Foo.shp: the output, compared byte for byte
+# tests/boink/<case>/ holds .boink files (or links to them) and either
+#   Foo.roc and Foo.roc.map for each Foo.boink: the output, compared byte for byte
 #   (then, with an app.roc, `roc check`, and `roc test` when it has expects), or
-#   messages.txt: shpc must fail on the (one) .shp with exactly these messages, or
-#   report.txt: `shpc check app.roc` in a copy of the case reports exactly this
-#   (roc's errors mapped back to the .shp and .roc files, docs/SHPC_DESIGN.md 5.9).
-# A case with outputs may also hold Foo.explain.txt or Foo.explain.json: `shpc explain`
-# of Foo.shp (with --json for the second) gives exactly that (docs/SHPADOINKLE_WRITES.md W3).
-# `shpc explain` of every .shp of those cases and of examples/ also checks that the
-# scope rules of the language server (zig/shpc/src/scope.zig) agree with the generator.
-# Then `shpc check` of each examples/<app>/ that has .shp files.
-# Run from the repo root. Writes only under .tmp/shpc-test/.
+#   messages.txt: boink must fail on the (one) .boink with exactly these messages, or
+#   report.txt: `boink check app.roc` in a copy of the case reports exactly this
+#   (roc's errors mapped back to the .boink and .roc files, docs/TEMPLATES_DESIGN.md 5.9).
+# A case with outputs may also hold Foo.explain.txt or Foo.explain.json: `boink explain`
+# of Foo.boink (with --json for the second) gives exactly that (docs/BOINK_WRITES.md W3).
+# `boink explain` of every .boink of those cases and of examples/ also checks that the
+# scope rules of the language server (zig/boink/src/scope.zig) agree with the generator.
+# Then `boink check` of each examples/<app>/ that has .boink files.
+# Run from the repo root. Writes only under .tmp/boink-test/.
 set -u
-shpc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+boink=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 roc=$2
 # A path to roc holds in the case copies too (report.txt cases run there).
 case $roc in */*) roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc") ;; esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-work=$root/.tmp/shpc-test
+work=$root/.tmp/boink-test
 rm -rf "$work"
 mkdir -p "$work"
 export TMPDIR=$root/.tmp/tmp
@@ -36,24 +36,24 @@ roc_check() {
     echo "FAIL roc check $1"; printf '%s\n' "$out" | head -40; fail=1
   fi
 }
-for case in tests/shpc/*/; do
+for case in tests/boink/*/; do
   name=$(basename "$case")
-  shp=$(ls "$case"*.shp 2>/dev/null | head -1)
-  if [ -z "$shp" ]; then echo "FAIL $name: no .shp"; fail=1; continue; fi
-  base=$(basename "$shp" .shp)
+  boink=$(ls "$case"*.boink 2>/dev/null | head -1)
+  if [ -z "$boink" ]; then echo "FAIL $name: no .boink"; fail=1; continue; fi
+  base=$(basename "$boink" .boink)
   mkdir -p "$work/$name"
-  cp -L "$case"*.shp "$work/$name/"
+  cp -L "$case"*.boink "$work/$name/"
   if [ -f "$case/report.txt" ]; then
     # The copy is as deep as the case, so the app header's paths hold.
     cp -L "$case"* "$work/$name/"
-    got=$(cd "$work/$name" && timeout 300 "$shpc" check --roc="$roc" app.roc 2>&1)
+    got=$(cd "$work/$name" && timeout 300 "$boink" check --roc="$roc" app.roc 2>&1)
     status=$?
     if [ $status -ne 1 ]; then echo "FAIL $name: exit $status, want 1"; printf '%s\n' "$got" | head -20; fail=1; continue; fi
     if ! diff -u "$case/report.txt" <(printf '%s\n' "$got") >"$work/$name.diff"; then
       echo "FAIL $name: report differs"; cat "$work/$name.diff"; fail=1; continue
     fi
   elif [ -f "$case/messages.txt" ]; then
-    got=$(cd "$work/$name" && timeout 20 "$shpc" emit "$base.shp" 2>&1 >/dev/null)
+    got=$(cd "$work/$name" && timeout 20 "$boink" emit "$base.boink" 2>&1 >/dev/null)
     status=$?
     if [ $status -ne 1 ]; then echo "FAIL $name: exit $status, want 1"; fail=1; continue; fi
     if ! diff -u <(printf '%s\n' "$(cat "$case/messages.txt")") <(printf '%s\n' "$got") >"$work/$name.diff"; then
@@ -61,21 +61,21 @@ for case in tests/shpc/*/; do
     fi
   else
     ok=1
-    for one in "$case"*.shp; do
-      b=$(basename "$one" .shp)
-      if ! (cd "$work/$name" && timeout 20 "$shpc" gen "$b.shp"); then echo "FAIL $name: shpc failed on $b.shp"; ok=0; fail=1; continue; fi
+    for one in "$case"*.boink; do
+      b=$(basename "$one" .boink)
+      if ! (cd "$work/$name" && timeout 20 "$boink" gen "$b.boink"); then echo "FAIL $name: boink failed on $b.boink"; ok=0; fail=1; continue; fi
       for f in "$b.roc" "$b.roc.map"; do
         if ! diff -u "$case/$f" "$work/$name/$f" >"$work/$name.diff"; then
           echo "FAIL $name: $f differs"; head -60 "$work/$name.diff"; ok=0; fail=1
         fi
       done
-      if ! scope=$(cd "$work/$name" && timeout 20 "$shpc" explain "$b.shp" 2>&1 >/dev/null); then
-        echo "FAIL $name: explain of $b.shp (the scope check)"; printf '%s\n' "$scope" | head -12; ok=0; fail=1
+      if ! scope=$(cd "$work/$name" && timeout 20 "$boink" explain "$b.boink" 2>&1 >/dev/null); then
+        echo "FAIL $name: explain of $b.boink (the scope check)"; printf '%s\n' "$scope" | head -12; ok=0; fail=1
       fi
       for kind in txt json; do
         [ -f "$case/$b.explain.$kind" ] || continue
         flag=; [ $kind = json ] && flag=--json
-        if ! (cd "$work/$name" && timeout 20 "$shpc" explain $flag "$b.shp") | diff -u "$case/$b.explain.$kind" - >"$work/$name.explain.diff"; then
+        if ! (cd "$work/$name" && timeout 20 "$boink" explain $flag "$b.boink") | diff -u "$case/$b.explain.$kind" - >"$work/$name.explain.diff"; then
           echo "FAIL $name: $b.explain.$kind differs"; head -40 "$work/$name.explain.diff"; ok=0; fail=1
         fi
       done
@@ -95,19 +95,19 @@ for case in tests/shpc/*/; do
   fi
   echo "PASS $name"
 done
-# The .shp examples compile: shpc check stages each app and runs roc check on it.
+# The .boink examples compile: boink check stages each app and runs roc check on it.
 for dir in examples/*/; do
-  compgen -G "$dir*.shp" >/dev/null || continue
-  for f in "$dir"*.shp; do
-    if ! scope=$(cd "$dir" && timeout 20 "$shpc" explain "$(basename "$f")" 2>&1 >/dev/null); then
+  compgen -G "$dir*.boink" >/dev/null || continue
+  for f in "$dir"*.boink; do
+    if ! scope=$(cd "$dir" && timeout 20 "$boink" explain "$(basename "$f")" 2>&1 >/dev/null); then
       echo "FAIL explain of $f (the scope check)"; printf '%s\n' "$scope" | head -12; fail=1
     fi
   done
-  out=$(timeout 300 "$shpc" check --roc="$roc" "${dir}app.roc" 2>&1)
+  out=$(timeout 300 "$boink" check --roc="$roc" "${dir}app.roc" 2>&1)
   if printf '%s\n' "$out" | grep -q '^No errors found'; then
-    echo "PASS shpc check ${dir}app.roc"
+    echo "PASS boink check ${dir}app.roc"
   else
-    echo "FAIL shpc check ${dir}app.roc"; printf '%s\n' "$out" | head -40; fail=1
+    echo "FAIL boink check ${dir}app.roc"; printf '%s\n' "$out" | head -40; fail=1
   fi
 done
 exit $fail

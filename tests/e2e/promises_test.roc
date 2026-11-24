@@ -20,7 +20,7 @@ main! = |_args| {
 	page.find("#reset").click!()?
 	expect_eq!(page, "app.promises.length", "1", ResetClean)?
 
-	# An item label (`items[]`, docs/SHPADOINKLE_WRITES.md 3.7) on a handler that adds an item.
+	# An item label (`items[]`, docs/BOINK_WRITES.md 3.7) on a handler that adds an item.
 	page.find("#items").click!()?
 	expect_eq!(page, "app.promises.length", "2", ItemsCount)?
 	expect_eq!(page, "app.promises.at(-1)", "broken promise: item label: the \"click\" handler, whose labels keep the lists of their items (items[]), changed one: the item count of an each changed from \"2\" to \"3\"", Items)?

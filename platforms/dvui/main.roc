@@ -2,7 +2,7 @@
 ## that renders its `View` with DVUI and runs `Io` tasks on fibers. The app
 ## contract is the block platform's: `init!` gets the command-line arguments
 ## (joined by newlines) and a `Ctx`, `view` is built once.
-## Release name `shpadoinkle-dvui-platform`; apps import it as `pf`.
+## Release name `boink-dvui-platform`; apps import it as `pf`.
 platform ""
 	requires {
 		[Model : model] for init! : Str, Ctx(Model) => Model,
@@ -80,7 +80,7 @@ render_for_host : Box(Model) -> Str
 render_for_host = |b| View.render(view, Box.unbox(b))
 
 # The model as text (`Str.inspect`), for `expect model` in test scripts
-# (`--shp-test`, docs/dvui/TESTING.md).
+# (`--boink-test`, docs/dvui/TESTING.md).
 inspect_for_host : Box(Model) -> Str
 inspect_for_host = |b| Str.inspect(Box.unbox(b))
 

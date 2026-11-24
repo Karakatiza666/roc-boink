@@ -10,7 +10,7 @@ commit, and how to reproduce it.
 
 - **TLS.** HTTPS and `wss://` use the `tls-records` package (TLS 1.2 and 1.3, in the host).
   Certificates are checked against the system's CA bundle (`/etc/ssl/certs`), loaded at the
-  first TLS connection. `SHP_CA_FILE=<pem>` adds certificates to trust (a relative path is
+  first TLS connection. `BOINK_CA_FILE=<pem>` adds certificates to trust (a relative path is
   taken from the working directory; a path that cannot be read is reported on standard
   error, and TLS connections then fail). There is no switch that turns verification off.
 - **No ambient authority is a goal, not a fact.** An app's tasks can use every host

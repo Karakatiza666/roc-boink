@@ -1,15 +1,15 @@
-//! Level 2 of `shpc dev` (docs/SHPC_DESIGN.md 12.1, D2): is an edit of a `.shp` file markup
+//! Level 2 of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1, D2): is an edit of a `.boink` file markup
 //! only, and if so, what are the new specs of the root op list.
 //!
-//! A generated module has two parts. The specs: `shp_spec_K` (plain data), `shp_labels` and
-//! `shp_view` (the markup as a View, for the render law). The code: the rest. An edit is
+//! A generated module has two parts. The specs: `boink_spec_K` (plain data), `boink_labels` and
+//! `boink_view` (the markup as a View, for the render law). The code: the rest. An edit is
 //! level 2 when the code of the new module is the same as the code of the running build, with
 //! three things not counted:
 //!
 //! | Not counted | Why |
 //! |---|---|
-//! | Comment lines and source places (`Foo.shp:12:5`) | An edit above a hole moves its place, not its code |
-//! | The numbers of the arms of `shp_texts`, `shp_keys`, `shp_acts`, `shp_acts_with!` | shpc numbers the holes and handlers by place, so a moved hole gets a new number. Its arm body is the same, so the new number maps to the old one |
+//! | Comment lines and source places (`Foo.boink:12:5`) | An edit above a hole moves its place, not its code |
+//! | The numbers of the arms of `boink_texts`, `boink_keys`, `boink_acts`, `boink_acts_with!` | boink numbers the holes and handlers by place, so a moved hole gets a new number. Its arm body is the same, so the new number maps to the old one |
 //! | The order of those arms | The same reason |
 //!
 //! and each number the new root spec uses (after the map) has its function in the root spec
@@ -17,29 +17,29 @@
 
 const std = @import("std");
 
-/// One op of a spec, as a `shp_spec_K` record; `a` of the label op is the label table.
+/// One op of a spec, as a `boink_spec_K` record; `a` of the label op is the label table.
 pub const Op = struct { c: u8, n: u32, i: u64, j: u64, a: []const u8, b: []const u8 };
 
 const Arm = struct { num: u64, body: []const u8 };
 
 /// The tables whose arms have numbers: holes, keys holes, handlers, handlers with a Ctx.
-const tables = [_][]const u8{ "shp_texts = ", "shp_keys = ", "shp_acts = ", "shp_acts_with! = " };
+const tables = [_][]const u8{ "boink_texts = ", "boink_keys = ", "boink_acts = ", "boink_acts_with! = " };
 
 pub const Split = struct {
     /// The code part: no comments, no source places, no specs, no numbered arms.
     code: []const u8,
     arms: [tables.len][]Arm,
-    /// Each `shp_spec_K` list as its text, and the root list (`shp_spec_0`) as ops.
+    /// Each `boink_spec_K` list as its text, and the root list (`boink_spec_0`) as ops.
     lists: []const []const u8,
     spec0: []Op,
     labels: []const u8,
-    /// A component module (`shp_template = |scope, props, ...|`): its ops are part of another list.
+    /// A component module (`boink_template = |scope, props, ...|`): its ops are part of another list.
     component: bool,
     /// A component or a plain view in the root list (codes 100 and 101).
     nested: bool,
 };
 
-/// Split a generated module. Null when it is not one shpc made (no `shp_spec_0`).
+/// Split a generated module. Null when it is not one boink made (no `boink_spec_0`).
 pub fn split(a: std.mem.Allocator, text: []const u8) !?Split {
     var code: std.ArrayList(u8) = .empty;
     var arms: [tables.len]std.ArrayList(Arm) = @splat(.empty);
@@ -55,12 +55,12 @@ pub fn split(a: std.mem.Allocator, text: []const u8) !?Split {
     while (lines.next()) |line| {
         // The specs, the labels and the view: until the next empty line.
         if (region == .none) {
-            if (std.mem.startsWith(u8, line, "shp_view")) region = .view;
-            if (std.mem.startsWith(u8, line, "shp_labels")) region = .labels;
-            if (std.mem.startsWith(u8, line, "shp_spec_")) {
+            if (std.mem.startsWith(u8, line, "boink_view")) region = .view;
+            if (std.mem.startsWith(u8, line, "boink_labels")) region = .labels;
+            if (std.mem.startsWith(u8, line, "boink_spec_")) {
                 region = .list;
                 list_text = .empty;
-                list_no = std.fmt.parseInt(u64, line["shp_spec_".len .. std.mem.indexOfAny(u8, line, " :=") orelse line.len], 10) catch null;
+                list_no = std.fmt.parseInt(u64, line["boink_spec_".len .. std.mem.indexOfAny(u8, line, " :=") orelse line.len], 10) catch null;
             }
         }
         if (region != .none) {
@@ -76,7 +76,7 @@ pub fn split(a: std.mem.Allocator, text: []const u8) !?Split {
                 try list_text.appendSlice(a, line);
                 try list_text.append(a, '\n');
             }
-            if (region == .labels and std.mem.startsWith(u8, line, "shp_labels = ")) labels = try unquote(a, line["shp_labels = ".len..]) orelse return null;
+            if (region == .labels and std.mem.startsWith(u8, line, "boink_labels = ")) labels = try unquote(a, line["boink_labels = ".len..]) orelse return null;
             continue;
         }
         if (isComment(line)) continue;
@@ -117,7 +117,7 @@ pub fn split(a: std.mem.Allocator, text: []const u8) !?Split {
         nested = nested or op.c == 100 or op.c == 101;
         try spec0.append(a, op);
     }
-    var out: Split = .{ .code = code.items, .arms = undefined, .lists = lists.items, .spec0 = spec0.items, .labels = labels, .component = std.mem.indexOf(u8, text, "\nshp_template = |scope, props") != null, .nested = nested };
+    var out: Split = .{ .code = code.items, .arms = undefined, .lists = lists.items, .spec0 = spec0.items, .labels = labels, .component = std.mem.indexOf(u8, text, "\nboink_template = |scope, props") != null, .nested = nested };
     for (&out.arms, &arms) |*x, *y| x.* = y.items;
     return out;
 }
@@ -127,10 +127,10 @@ fn isComment(line: []const u8) bool {
     return t.len > 0 and t[0] == '#';
 }
 
-/// The line with each source place (`Foo.shp:12:5`) as `@`, and a newline.
+/// The line with each source place (`Foo.boink:12:5`) as `@`, and a newline.
 fn normalized(a: std.mem.Allocator, out: *std.ArrayList(u8), line: []const u8) !void {
     var p: usize = 0;
-    while (std.mem.indexOfPos(u8, line, p, ".shp:")) |at| {
+    while (std.mem.indexOfPos(u8, line, p, ".boink:")) |at| {
         var q = at + 5;
         while (q < line.len and (std.ascii.isDigit(line[q]) or (line[q] == ':' and q + 1 < line.len and std.ascii.isDigit(line[q + 1])))) q += 1;
         try out.appendSlice(a, line[p .. at + 5]);
@@ -141,7 +141,7 @@ fn normalized(a: std.mem.Allocator, out: *std.ArrayList(u8), line: []const u8) !
     try out.append(a, '\n');
 }
 
-/// `{ c: 1, n: 3, a: "section", b: "", i: 0, j: 0 }`; `a: shp_labels` is the label table.
+/// `{ c: 1, n: 3, a: "section", b: "", i: 0, j: 0 }`; `a: boink_labels` is the label table.
 fn parseOp(a: std.mem.Allocator, t: []const u8, labels: []const u8) !?Op {
     var p: usize = 0;
     const c = num(t, &p, "c: ") orelse return null;
@@ -166,8 +166,8 @@ fn num(t: []const u8, p: *usize, key: []const u8) ?u64 {
 fn str(a: std.mem.Allocator, t: []const u8, p: *usize, key: []const u8, labels: []const u8) !?[]const u8 {
     const at = std.mem.indexOfPos(u8, t, p.*, key) orelse return null;
     const q = at + key.len;
-    if (std.mem.startsWith(u8, t[q..], "shp_labels")) {
-        p.* = q + "shp_labels".len;
+    if (std.mem.startsWith(u8, t[q..], "boink_labels")) {
+        p.* = q + "boink_labels".len;
         return labels;
     }
     var end = q + 1;
@@ -179,7 +179,7 @@ fn str(a: std.mem.Allocator, t: []const u8, p: *usize, key: []const u8, labels: 
     return unquote(a, t[q .. end + 1]);
 }
 
-/// A Roc string literal as shpc writes it (gen.zig `strLit`, and `\u(HEX)`).
+/// A Roc string literal as boink writes it (gen.zig `strLit`, and `\u(HEX)`).
 fn unquote(a: std.mem.Allocator, lit: []const u8) !?[]const u8 {
     if (lit.len < 2 or lit[0] != '"' or lit[lit.len - 1] != '"') return null;
     const s = lit[1 .. lit.len - 1];
@@ -326,33 +326,33 @@ pub fn encode(a: std.mem.Allocator, base: []const Op, new: []const Op) ![]const 
 }
 
 const sample =
-    "## shpc 0.14.0, source hash 1\n" ++
-    "shp_item_0 = |m| m.todos.get(0) ?? crash \"shpc: stale each index (T.shp:60:5)\"\n" ++
+    "## boink 0.14.0, source hash 1\n" ++
+    "boink_item_0 = |m| m.todos.get(0) ?? crash \"boink: stale each index (T.boink:60:5)\"\n" ++
     "\n" ++
-    "shp_texts = |shp_i, m, env, d|\n" ++
-    "\tmatch shp_i {\n" ++
-    "\t\t# T.shp:3:4 text\n" ++
+    "boink_texts = |boink_i, m, env, d|\n" ++
+    "\tmatch boink_i {\n" ++
+    "\t\t# T.boink:3:4 text\n" ++
     "\t\t0 => {\n" ++
-    "\t\t\tshp_str(m.a)\n" ++
+    "\t\t\tboink_str(m.a)\n" ++
     "\t\t}\n" ++
-    "\t\t# T.shp:4:4 text\n" ++
-    "\t\t1 => shp_str(m.b)\n" ++
+    "\t\t# T.boink:4:4 text\n" ++
+    "\t\t1 => boink_str(m.b)\n" ++
     "\t\t_ => crash \"no hole\"\n" ++
     "\t}\n" ++
     "\n" ++
-    "shp_labels : Str\n" ++
-    "shp_labels = \"a b\"\n" ++
+    "boink_labels : Str\n" ++
+    "boink_labels = \"a b\"\n" ++
     "\n" ++
-    "shp_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })\n" ++
-    "shp_spec_0 = [\n" ++
-    "\t{ c: 7, n: 2, a: shp_labels, b: \"\", i: 0, j: 0 },\n" ++
+    "boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })\n" ++
+    "boink_spec_0 = [\n" ++
+    "\t{ c: 7, n: 2, a: boink_labels, b: \"\", i: 0, j: 0 },\n" ++
     "\t{ c: 1, n: 2, a: \"p\", b: \"\", i: 0, j: 0 },\n" ++
     "\t{ c: 2, n: 0, a: \"x, \\\"y\\\"\\n\", b: \"\", i: 0, j: 0 },\n" ++
     "\t{ c: 3, n: 0, a: \"\", b: \"1\", i: 0, j: 0 },\n" ++
     "\t{ c: 3, n: 0, a: \"\", b: \"2\", i: 1, j: 0 },\n" ++
     "]\n" ++
     "\n" ++
-    "shp_template = |shp_cx| 1\n" ++
+    "boink_template = |boink_cx| 1\n" ++
     "\n" ++
     "";
 
@@ -362,10 +362,10 @@ test "split: code, arms, the root spec with its labels" {
     const a = arena.allocator();
     const s = (try split(a, sample)).?;
     try std.testing.expectEqual(@as(usize, 2), s.arms[0].len);
-    try std.testing.expectEqualStrings("{\n\t\t\tshp_str(m.a)\n\t\t}\n", s.arms[0][0].body);
-    try std.testing.expectEqualStrings("shp_str(m.b)\n", s.arms[0][1].body);
-    try std.testing.expect(std.mem.indexOf(u8, s.code, "(T.shp:@)") != null);
-    try std.testing.expect(std.mem.indexOf(u8, s.code, "shp_spec") == null);
+    try std.testing.expectEqualStrings("{\n\t\t\tboink_str(m.a)\n\t\t}\n", s.arms[0][0].body);
+    try std.testing.expectEqualStrings("boink_str(m.b)\n", s.arms[0][1].body);
+    try std.testing.expect(std.mem.indexOf(u8, s.code, "(T.boink:@)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, s.code, "boink_spec") == null);
     try std.testing.expectEqual(@as(usize, 5), s.spec0.len);
     try std.testing.expectEqualStrings("a b", s.spec0[0].a);
     try std.testing.expectEqualStrings("x, \"y\"\n", s.spec0[2].a);
@@ -379,18 +379,18 @@ test "compare: a static edit is markup, a moved hole maps to its old number, a n
     const old = (try split(a, sample)).?;
     // A text edit, and a line more above the holes (their places move).
     const edited = try std.mem.replaceOwned(u8, a, sample, "a: \"p\"", "a: \"div\"");
-    const moved_places = try std.mem.replaceOwned(u8, a, edited, "T.shp:60:5", "T.shp:61:5");
+    const moved_places = try std.mem.replaceOwned(u8, a, edited, "T.boink:60:5", "T.boink:61:5");
     const v1 = try compare(a, old, (try split(a, moved_places)).?);
     try std.testing.expectEqualStrings("div", v1.markup[1].a);
-    // The two holes swap places: shpc numbers them by place, so the arms swap.
-    const swapped = try std.mem.replaceOwned(u8, a, sample, "\t\t0 => {\n\t\t\tshp_str(m.a)\n\t\t}\n\t\t# T.shp:4:4 text\n\t\t1 => shp_str(m.b)", "\t\t0 => shp_str(m.b)\n\t\t# T.shp:4:4 text\n\t\t1 => {\n\t\t\tshp_str(m.a)\n\t\t}");
+    // The two holes swap places: boink numbers them by place, so the arms swap.
+    const swapped = try std.mem.replaceOwned(u8, a, sample, "\t\t0 => {\n\t\t\tboink_str(m.a)\n\t\t}\n\t\t# T.boink:4:4 text\n\t\t1 => boink_str(m.b)", "\t\t0 => boink_str(m.b)\n\t\t# T.boink:4:4 text\n\t\t1 => {\n\t\t\tboink_str(m.a)\n\t\t}");
     // The specs keep their numbers by place: op 3 is hole 0 (now m.b), op 4 is hole 1 (now m.a).
     const v2 = try compare(a, old, (try split(a, swapped)).?);
     // The new hole 0 (m.b) is the old hole 1, and the other way round.
     try std.testing.expectEqual(@as(u64, 1), v2.markup[3].i);
     try std.testing.expectEqual(@as(u64, 0), v2.markup[4].i);
     // A changed hole expression is code.
-    const v3 = try compare(a, old, (try split(a, try std.mem.replaceOwned(u8, a, sample, "shp_str(m.b)", "shp_str(m.c)"))).?);
+    const v3 = try compare(a, old, (try split(a, try std.mem.replaceOwned(u8, a, sample, "boink_str(m.b)", "boink_str(m.c)"))).?);
     try std.testing.expect(v3 == .build);
     const v4 = try compare(a, old, (try split(a, try std.mem.replaceOwned(u8, a, sample, "?? crash", "?? 0 ?? crash"))).?);
     try std.testing.expect(v4 == .build);

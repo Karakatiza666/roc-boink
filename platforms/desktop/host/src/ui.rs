@@ -102,7 +102,7 @@ pub fn window_event(k: usize, name: &str, data: &str) -> Vec<Pending> {
 }
 
 /// The time spent in Roc and the engine for the events `run` dispatched (ns), for the
-/// harness's `SHP_UI_TIMES` lines (desktop work queue Q5).
+/// harness's `BOINK_UI_TIMES` lines (desktop work queue Q5).
 pub static ENGINE_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The window whose event runs now (`Ctx.focus!` looks there first).
@@ -161,7 +161,7 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
 
 /// What a close request on a window (the window manager's close button) does.
 pub enum Close {
-    /// The window's `shp-window` has an `on_close` handler: run it (the model decides;
+    /// The window's `boink-window` has an `on_close` handler: run it (the model decides;
     /// unmounting the window closes it, unmounting the main one ends the app).
     Handler(Vec<Pending>),
     /// The main window with no handler: the app ends (R17).
@@ -188,7 +188,7 @@ pub fn close_request(k: usize) -> Close {
     } else {
         static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !WARNED.swap(true, Ordering::Relaxed) {
-            eprintln!("[host] a window was closed by the user, but its shp-window has no on_close: it stays open while it is mounted (Window.on_close)");
+            eprintln!("[host] a window was closed by the user, but its boink-window has no on_close: it stays open while it is mounted (Window.on_close)");
         }
         Close::Stays
     }
@@ -212,7 +212,7 @@ pub fn request_focus(sel: String, last: bool) {
 }
 
 /// `Window.focus!` (`Host.call!` kind 57): raise the window that shows the first element
-/// matching `sel` (a `shp-window` element names its window). False when none matches.
+/// matching `sel` (a `boink-window` element names its window). False when none matches.
 pub fn request_raise(sel: &str) -> bool {
     // No flush: a handler may call it while the engine runs; the documents are as the
     // last flush left them.

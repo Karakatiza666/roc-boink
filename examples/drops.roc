@@ -1,7 +1,7 @@
 app [Model, init!, view] {
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
-	pf: platform "../platforms/shpadoinkle/main.roc",
+	pf: platform "../platforms/web/main.roc",
 }
 
 import html.Html exposing [attr, class, each, el, on_click, remove_if, text, text_of]
@@ -9,7 +9,7 @@ import core.View
 import core.Ctx
 import core.Lens
 
-# Drop self (tests/e2e/drops_test.roc, docs/SHPADOINKLE_WRITES.md 3.3 and W4). A
+# Drop self (tests/e2e/drops_test.roc, docs/BOINK_WRITES.md 3.3 and W4). A
 # `remove_if` in an `each` removes its own item or nothing: after it the host reads
 # the key at the writer's index (one key, `app.stats.keys`), frees the item when the
 # key is another, and calls no keys hole for the whole list. A locked row's remove

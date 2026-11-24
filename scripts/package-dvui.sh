@@ -7,13 +7,13 @@
 # uses the system's glibc at run time (any x86_64 Linux with glibc 2.31 or newer).
 #
 #   scripts/package-dvui.sh sdk [version] [out_dir]
-#       The SDK archive dist/dvui-<version>/shpadoinkle-dvui-sdk-<version>.tar.gz:
-#         shpadoinkle-dvui-platform/   the platform (Roc modules, targets/x64glibc: libhost.a,
+#       The SDK archive dist/dvui-<version>/boink-dvui-sdk-<version>.tar.gz:
+#         boink-dvui-platform/   the platform (Roc modules, targets/x64glibc: libhost.a,
 #                                libSDL3.a, crt1.o, the libc stubs); its target is an
 #                                executable (path B)
-#         shpadoinkle-dvui-platform-headless/  the same with the headless host (no window, no
+#         boink-dvui-platform-headless/  the same with the headless host (no window, no
 #                                SDL: tool mode and tests; 3 MB instead of 13 MB)
-#         shpadoinkle/, shpadoinkle-dvui/   packages/core and packages/dvui
+#         boink/, boink-dvui/   packages/core and packages/dvui
 #         examples/              examples/dvui with headers pointing at the folders above
 #         THIRD_PARTY_LICENSES.md
 #       Unpack it anywhere: `roc build examples/counter.roc && ./counter`.
@@ -134,7 +134,7 @@ licenses() { # out_file
 	{
 		echo "# Third-party licenses"
 		echo
-		echo "A Shpadoinkle desktop executable contains code from these projects."
+		echo "A Boink desktop executable contains code from these projects."
 		echo
 		section() { # name file [where to find it]
 			echo "## $1"
@@ -177,7 +177,7 @@ EOF
 
 sdk() {
 	local version=${1:-0.0.1} out=${2:-dist/dvui-${1:-0.0.1}}
-	local name="shpadoinkle-dvui-sdk-$version"
+	local name="boink-dvui-sdk-$version"
 	local stage="$root/.tmp/dvui-release/$name"
 	if [ -z "${SKIP_BUILD:-}" ]; then
 		echo "[package-dvui] zig build dvui-release -Ddvui" >&2
@@ -187,25 +187,25 @@ sdk() {
 		[ -f "zig-out/dvui-release/$f" ] || { echo "package-dvui: zig-out/dvui-release/$f missing (zig build dvui-release -Ddvui)" >&2; exit 1; }
 	done
 	rm -rf "$stage"
-	mkdir -p "$stage/shpadoinkle" "$stage/shpadoinkle-dvui" "$stage/examples"
-	cp packages/core/*.roc "$stage/shpadoinkle/"
-	cp packages/dvui/*.roc "$stage/shpadoinkle-dvui/"
+	mkdir -p "$stage/boink" "$stage/boink-dvui" "$stage/examples"
+	cp packages/core/*.roc "$stage/boink/"
+	cp packages/dvui/*.roc "$stage/boink-dvui/"
 	# CSS M2: the Tailwind preset, and the pinned Tailwind CLI's fetch script.
-	cp packages/dvui/shpadoinkle.css "$stage/shpadoinkle-dvui/"
+	cp packages/dvui/boink.css "$stage/boink-dvui/"
 	mkdir -p "$stage/scripts"
 	cp scripts/tailwind.sh "$stage/scripts/"
-	replace "$stage/shpadoinkle-dvui/main.roc" 'core: "../core/main.roc"' 'core: "../shpadoinkle/main.roc"'
-	for flavor in shpadoinkle-dvui-platform shpadoinkle-dvui-platform-headless; do
+	replace "$stage/boink-dvui/main.roc" 'core: "../core/main.roc"' 'core: "../boink/main.roc"'
+	for flavor in boink-dvui-platform boink-dvui-platform-headless; do
 		local dir="$stage/$flavor"
 		mkdir -p "$dir/targets/x64glibc"
 		cp platforms/dvui/*.roc "$dir/"
-		replace "$dir/main.roc" 'core: "../../packages/core/main.roc"' 'core: "../shpadoinkle/main.roc"'
+		replace "$dir/main.roc" 'core: "../../packages/core/main.roc"' 'core: "../boink/main.roc"'
 		crt_files "$dir/targets/x64glibc"
 		# Zig builds them with debug info (and the build machine's paths in it).
 		strip_archive "$dir/targets/x64glibc/libc_nonshared.a"
 		command -v strip > /dev/null && strip --strip-debug "$dir/targets/x64glibc/crt1.o"
 		local libs='"libhost.a", app,'
-		if [ "$flavor" = shpadoinkle-dvui-platform ]; then
+		if [ "$flavor" = boink-dvui-platform ]; then
 			cp zig-out/dvui-release/window/libhost.a zig-out/dvui-release/window/libSDL3.a "$dir/targets/x64glibc/"
 			strip_archive "$dir/targets/x64glibc/libSDL3.a"
 			libs='"libhost.a", app, "libSDL3.a",'
@@ -237,34 +237,34 @@ sdk() {
 	done
 	[ -d examples/dvui/assets ] && cp -r examples/dvui/assets "$stage/examples/"
 	for f in "$stage"/examples/*.roc; do
-		replace "$f" 'pf: platform "../../platforms/dvui/main.roc"' 'pf: platform "../shpadoinkle-dvui-platform/main.roc"'
-		replace "$f" 'core: "../../packages/core/main.roc"' 'core: "../shpadoinkle/main.roc"'
+		replace "$f" 'pf: platform "../../platforms/dvui/main.roc"' 'pf: platform "../boink-dvui-platform/main.roc"'
+		replace "$f" 'core: "../../packages/core/main.roc"' 'core: "../boink/main.roc"'
 		if grep -q 'dvui: "../../packages/dvui/main.roc"' "$f"; then
-			replace "$f" 'dvui: "../../packages/dvui/main.roc"' 'dvui: "../shpadoinkle-dvui/main.roc"'
+			replace "$f" 'dvui: "../../packages/dvui/main.roc"' 'dvui: "../boink-dvui/main.roc"'
 		fi
 	done
 	# CSS M2: the Tailwind todos (examples/tailwind/: app.css, the generated tw.css, todos.roc).
 	mkdir -p "$stage/examples/tailwind"
 	cp examples/dvui/tailwind/todos.roc examples/dvui/tailwind/app.css examples/dvui/tailwind/tw.css examples/dvui/tailwind/todos.html "$stage/examples/tailwind/"
-	replace "$stage/examples/tailwind/todos.roc" 'pf: platform "../../../platforms/dvui/main.roc"' 'pf: platform "../../shpadoinkle-dvui-platform/main.roc"'
-	replace "$stage/examples/tailwind/todos.roc" 'core: "../../../packages/core/main.roc"' 'core: "../../shpadoinkle/main.roc"'
-	replace "$stage/examples/tailwind/todos.roc" 'dvui: "../../../packages/dvui/main.roc"' 'dvui: "../../shpadoinkle-dvui/main.roc"'
-	replace "$stage/examples/tailwind/app.css" '@import "../../../packages/dvui/shpadoinkle.css";' '@import "../../shpadoinkle-dvui/shpadoinkle.css";'
+	replace "$stage/examples/tailwind/todos.roc" 'pf: platform "../../../platforms/dvui/main.roc"' 'pf: platform "../../boink-dvui-platform/main.roc"'
+	replace "$stage/examples/tailwind/todos.roc" 'core: "../../../packages/core/main.roc"' 'core: "../../boink/main.roc"'
+	replace "$stage/examples/tailwind/todos.roc" 'dvui: "../../../packages/dvui/main.roc"' 'dvui: "../../boink-dvui/main.roc"'
+	replace "$stage/examples/tailwind/app.css" '@import "../../../packages/dvui/boink.css";' '@import "../../boink-dvui/boink.css";'
 	licenses "$stage/THIRD_PARTY_LICENSES.md"
 	fix_stb "$stage/THIRD_PARTY_LICENSES.md"
 	cat > "$stage/README.md" <<EOF
-# Shpadoinkle desktop $version (x86_64 Linux, glibc 2.31 or newer)
+# Boink desktop $version (x86_64 Linux, glibc 2.31 or newer)
 
     cd examples
     roc build counter.roc && ./counter          # a window
-    roc build lines.roc && ./lines --shp-run    # tool mode (headless)
+    roc build lines.roc && ./lines --boink-run    # tool mode (headless)
 
 Roc: $(grep -o 'nightly-[0-9a-z-]*' platforms/dvui/main.roc | head -1). An app's header:
 
     app [Model, init!, view] {
-        pf: platform "<this folder>/shpadoinkle-dvui-platform/main.roc",
-        core: "<this folder>/shpadoinkle/main.roc",
-        dvui: "<this folder>/shpadoinkle-dvui/main.roc",
+        pf: platform "<this folder>/boink-dvui-platform/main.roc",
+        core: "<this folder>/boink/main.roc",
+        dvui: "<this folder>/boink-dvui/main.roc",
     }
 
 Tailwind (examples/tailwind/): \`tw.css\` is Tailwind's output, compiled into the app by
@@ -274,7 +274,7 @@ Tailwind CLI (downloaded on first use into tools/, SHA-256 checked), then build:
     scripts/tailwind.sh -i examples/tailwind/app.css -o examples/tailwind/tw.css
     cd examples/tailwind && roc build todos.roc && ./todos
 
-\`shpadoinkle-dvui-platform-headless\` is the same platform without the window (no SDL):
+\`boink-dvui-platform-headless\` is the same platform without the window (no SDL):
 smaller executables for command-line tools and CI. Guide: docs/dvui/README.md of the
 repository. Licenses of the code inside an executable: THIRD_PARTY_LICENSES.md.
 EOF
@@ -335,7 +335,7 @@ smoke() {
 	mkdir -p "$dir"
 	[ -n "${KEEP:-}" ] || trap 'rm -rf "$dir"' RETURN
 	tar -C "$dir" -xzf "$archive"
-	local top="$dir/shpadoinkle-dvui-sdk-$version"
+	local top="$dir/boink-dvui-sdk-$version"
 	local ex="$top/examples"
 	local fails=0
 	bad() { echo "[release-smoke] FAIL: $*"; fails=$((fails + 1)); }
@@ -348,7 +348,7 @@ smoke() {
 		fi
 	done
 	# The headless flavor: lines.roc with its header moved to it.
-	sed 's#"../shpadoinkle-dvui-platform/main.roc"#"../shpadoinkle-dvui-platform-headless/main.roc"#' "$ex/lines.roc" > "$ex/lines_headless.roc"
+	sed 's#"../boink-dvui-platform/main.roc"#"../boink-dvui-platform-headless/main.roc"#' "$ex/lines.roc" > "$ex/lines_headless.roc"
 	if (cd "$ex" && cap "$roc" build --no-cache --opt=speed lines_headless.roc > "$dir/lines.build" 2>&1) && [ -x "$ex/lines_headless" ]; then
 		echo "[release-smoke] roc build lines.roc (path B, headless host): $(du -h "$ex/lines_headless" | cut -f1)"
 	else
@@ -356,19 +356,19 @@ smoke() {
 		tail -15 "$dir/lines.build"
 	fi
 	if [ -x "$ex/stdio" ]; then
-		got=$(printf 'one\ntwo\n' | SHP_CHECK=1 SHP_LOG=0 timeout 30 "$ex/stdio" --shp-run 2> "$dir/stdio.err")
+		got=$(printf 'one\ntwo\n' | BOINK_CHECK=1 BOINK_LOG=0 timeout 30 "$ex/stdio" --boink-run 2> "$dir/stdio.err")
 		code=$?
 		if [ $code -ne 0 ] || [ "$got" != "$(printf 'ONE\nTWO')" ] || ! grep -q 'exit check: code 0, live 0' "$dir/stdio.err"; then
-			bad "stdio --shp-run: exit $code, output: $got"
+			bad "stdio --boink-run: exit $code, output: $got"
 			cat "$dir/stdio.err"
 		else
-			echo "[release-smoke] stdio --shp-run: output and exit check pass"
+			echo "[release-smoke] stdio --boink-run: output and exit check pass"
 		fi
 	fi
 	if [ -x "$ex/lines_headless" ]; then
-		SHP_CHECK=1 SHP_LOG=0 timeout 30 "$ex/lines_headless" --shp-run < /dev/null > "$dir/lines.out" 2> "$dir/lines.err"
+		BOINK_CHECK=1 BOINK_LOG=0 timeout 30 "$ex/lines_headless" --boink-run < /dev/null > "$dir/lines.out" 2> "$dir/lines.err"
 		code=$?
-		if [ $code -ne 0 ] || [ -s "$dir/lines.out" ]; then bad "lines (headless) with empty input: exit $code"; cat "$dir/lines.err"; else echo "[release-smoke] lines --shp-run (headless flavor, empty input): exit 0"; fi
+		if [ $code -ne 0 ] || [ -s "$dir/lines.out" ]; then bad "lines (headless) with empty input: exit $code"; cat "$dir/lines.err"; else echo "[release-smoke] lines --boink-run (headless flavor, empty input): exit 0"; fi
 	fi
 	if [ -x "$ex/counter" ]; then
 		if timeout 30 "$ex/counter" --smoke > "$dir/counter.ops" 2> "$dir/counter.err" && grep -q '^live 0$' "$dir/counter.ops"; then
@@ -388,14 +388,14 @@ smoke() {
 	# app's Copy and Paste through SDL's clipboard (the window host's hooks).
 	if [ -n "${DISPLAY:-}" ] && [ -x "$ex/counter" ] && [ -x "$ex/notes" ]; then
 		printf 'expect text label "0"\nclick button#inc\nexpect text label "1"\nclose\n' > "$dir/counter.in"
-		if SDL_VIDEO_DRIVER=x11 SHP_LOG=0 SHP_CHECK=1 timeout 60 "$ex/counter" --input "$dir/counter.in" > "$dir/counter.win" 2>&1 && grep -q 'exit check: code 0' "$dir/counter.win"; then
+		if SDL_VIDEO_DRIVER=x11 BOINK_LOG=0 BOINK_CHECK=1 timeout 60 "$ex/counter" --input "$dir/counter.in" > "$dir/counter.win" 2>&1 && grep -q 'exit check: code 0' "$dir/counter.win"; then
 			echo "[release-smoke] counter in a window: a click, exit check"
 		else
 			bad "counter in a window"
 			tail -8 "$dir/counter.win"
 		fi
 		printf 'type #text "abc"\nclick #copy\nuntil 3000 expect text #status "copied "\nclick #paste\nuntil 3000 expect attr #text value "abcabc"\nclose\n' > "$dir/notes.in"
-		if SDL_VIDEO_DRIVER=x11 SHP_LOG=0 SHP_CHECK=1 timeout 60 "$ex/notes" --input "$dir/notes.in" > "$dir/notes.win" 2>&1 && grep -q 'exit check: code 0' "$dir/notes.win"; then
+		if SDL_VIDEO_DRIVER=x11 BOINK_LOG=0 BOINK_CHECK=1 timeout 60 "$ex/notes" --input "$dir/notes.in" > "$dir/notes.win" 2>&1 && grep -q 'exit check: code 0' "$dir/notes.win"; then
 			echo "[release-smoke] notes in a window: Copy and Paste through the system clipboard"
 		else
 			bad "notes in a window (clipboard)"
@@ -404,11 +404,11 @@ smoke() {
 	fi
 	# Wayland decorations (decor.zig): the prebuilt counter natively on Wayland with the
 	# title bar the host draws where the compositor has no server-side decorations (forced
-	# with SHP_DECOR=app so it runs on any compositor): the bar drags, the edges resize,
+	# with BOINK_DECOR=app so it runs on any compositor): the bar drags, the edges resize,
 	# its maximize works, its close ends the app. No libdecor or GTK is needed.
 	if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x "$ex/counter" ]; then
 		printf 'expect decor app\nexpect hit 100 12 draggable\nexpect hit -2 -2 resize_bottom_right\nclick button#inc\nexpect text label "1"\ndecor maximize\nuntil 3000 expect maximized true\ndecor maximize\nuntil 3000 expect maximized false\ndecor close\nwait 3000\n' > "$dir/counter-wl.in"
-		if SHP_VIDEO=wayland SHP_DECOR=app SHP_LOG=0 SHP_CHECK=1 timeout 60 "$ex/counter" --input "$dir/counter-wl.in" > "$dir/counter-wl.win" 2>&1 && grep -q 'exit check: code 0' "$dir/counter-wl.win"; then
+		if BOINK_VIDEO=wayland BOINK_DECOR=app BOINK_LOG=0 BOINK_CHECK=1 timeout 60 "$ex/counter" --input "$dir/counter-wl.in" > "$dir/counter-wl.win" 2>&1 && grep -q 'exit check: code 0' "$dir/counter-wl.win"; then
 			echo "[release-smoke] counter on Wayland: the app-drawn title bar (hit test, maximize, close)"
 		else
 			bad "counter on Wayland (decorations)"
@@ -421,7 +421,7 @@ smoke() {
 	if [ -n "${DISPLAY:-}" ] && [ -x "$ex/widgets" ]; then
 		mv "$ex/assets" "$ex/assets.moved"
 		printf 'expect count image 1\nscreenshot "%s"\nclose\n' "$dir/widgets.png" > "$dir/widgets.in"
-		if (cd / && SDL_VIDEO_DRIVER=x11 SHP_LOG=0 SHP_CHECK=1 timeout 60 "$ex/widgets" --input "$dir/widgets.in") > "$dir/widgets.win" 2>&1 && grep -q 'exit check: code 0' "$dir/widgets.win" && png_has_color "$dir/widgets.png" 240 180 40 40; then
+		if (cd / && SDL_VIDEO_DRIVER=x11 BOINK_LOG=0 BOINK_CHECK=1 timeout 60 "$ex/widgets" --input "$dir/widgets.in") > "$dir/widgets.win" 2>&1 && grep -q 'exit check: code 0' "$dir/widgets.win" && png_has_color "$dir/widgets.png" 240 180 40 40; then
 			echo "[release-smoke] widgets from /: its embedded image is on screen ($(du -h "$ex/widgets" | cut -f1))"
 		else
 			bad "widgets from / (embedded image)"

@@ -8,7 +8,7 @@
 //! only moves forward:
 //!
 //! - in a window, the seconds since the host's first use of the clock (`Instant`);
-//! - in the headless harness (`--shp-ui`), a virtual clock at 0 that moves only when the
+//! - in the headless harness (`--boink-ui`), a virtual clock at 0 that moves only when the
 //!   script says so (`advance MS`, `wait MS`), so that values at a given time are
 //!   deterministic (roc-ray's simulation clock idea).
 //!

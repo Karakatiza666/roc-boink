@@ -1,4 +1,4 @@
-# Wayland decorations drawn by the host (decor.zig; run.sh runs it with SHP_DECOR=app
+# Wayland decorations drawn by the host (decor.zig; run.sh runs it with BOINK_DECOR=app
 # when a Wayland display is there): the title bar of the main window and of a child OS
 # window, in the window's theme (light, dark); SDL's hit test (the bar drags, the edges
 # resize, the buttons are the app's); maximize and restore; the bar's close goes through

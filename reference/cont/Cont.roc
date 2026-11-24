@@ -1,7 +1,7 @@
 import pf.Effect
 import html.Html
 
-## A Shpadoinkle continuation: how one event changes the state `a`.
+## A Boink continuation: how one event changes the state `a`.
 ##
 ## Use `Cont(Model)` as the app's `Msg`, and `run` as its `update`.
 Cont(a) := [

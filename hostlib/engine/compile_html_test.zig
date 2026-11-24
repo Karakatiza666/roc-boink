@@ -1,4 +1,4 @@
-//! Tests of the HTML (block host) output of the shared template compiler (compile.zig), moved from platforms/shpadoinkle/host/compile.zig.
+//! Tests of the HTML (block host) output of the shared template compiler (compile.zig), moved from platforms/web/host/compile.zig.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -543,7 +543,7 @@ test "an each_with under a pair scope watches the shared side; in its items `@lo
     // a write of the shared part (W6).
     const r5 = try CS.compile(tt.allocator, &.{ el("div", 1), scopeOp("\x01rows"), with, el("li", 0) }, &TGATES, &out, OutS.add);
     try tt.expectEqual(compile.ALL, out.list.items[r5].slots[0].deps);
-    // A set in the op (shpc: the outer fields its items read) under a label table: that set.
+    // A set in the op (boink: the outer fields its items read) under a label table: that set.
     var stated = op(EACH_SEL, "", "1 2", 3);
     stated.n = 1;
     const r4 = try CS.compile(tt.allocator, &.{ table("rows shared"), el("div", 1), stated, el("li", 0) }, &TGATES, &out, OutS.add);

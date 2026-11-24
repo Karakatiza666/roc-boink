@@ -1,8 +1,8 @@
 //! The op buffer of the desktop engine (docs/gpu/blitz-design.md 2.4): the native
-//! twin of the web's `platforms/shpadoinkle/host/ops.zig`. The engine writes one
+//! twin of the web's `platforms/web/host/ops.zig`. The engine writes one
 //! record per op; the Rust host reads them after the engine call returned
-//! (`shp_engine_ops`, `shp_engine_arena`), applies them, then clears the buffer
-//! (`shp_engine_ops_clear`). Zig never calls Rust to touch the DOM.
+//! (`boink_engine_ops`, `boink_engine_arena`), applies them, then clears the buffer
+//! (`boink_engine_ops_clear`). Zig never calls Rust to touch the DOM.
 //!
 //! A record is fixed size (`Op`, an `extern struct` that the Rust side mirrors). Its
 //! strings (names, values, the template HTML) are copied into one byte arena and

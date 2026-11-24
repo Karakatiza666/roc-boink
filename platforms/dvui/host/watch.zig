@@ -193,7 +193,7 @@ pub const Watcher = struct {
                 const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&buf[at + @offsetOf(linux.dirent64, "name")])), 0);
                 at += d.reclen;
                 if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-                if (std.mem.indexOf(u8, name, ".shp-tmp-") != null) continue;
+                if (std.mem.indexOf(u8, name, ".boink-tmp-") != null) continue;
                 if (x.only.len > 0 and !std.mem.eql(u8, x.only, name)) continue;
                 var sx: linux.Statx = undefined;
                 var namez: [256]u8 = undefined;
@@ -246,7 +246,7 @@ pub const Watcher = struct {
                 const removed = ev.mask & (linux.IN.DELETE | linux.IN.MOVED_FROM) != 0;
                 const written = ev.mask & (linux.IN.CREATE | linux.IN.CLOSE_WRITE | linux.IN.MOVED_TO) != 0;
                 if (!removed and !written) continue;
-                if (std.mem.indexOf(u8, name, ".shp-tmp-") != null) continue;
+                if (std.mem.indexOf(u8, name, ".boink-tmp-") != null) continue;
                 for (w.watches.items) |x| {
                     if (x.wd != ev.wd) continue;
                     if (x.only.len > 0 and !std.mem.eql(u8, x.only, name)) continue;

@@ -1,12 +1,12 @@
 # Dev mode level 3: the model kept over a build (D4 probe, 2026-11-22)
 
-This is the probe of step D4 of `docs/SHPC_DESIGN.md` 12.1: "The L3 TodoMVC keeps its todos over an edit of its view". 12.1 lists three ways to probe, in order: a copy by layout identity, app functions `save`/`load`, and replay. This doc gives the facts, the probes and a recommendation. Nothing here is built; the probes are throwaway, under `.tmp/d4/`.
+This is the probe of step D4 of `docs/TEMPLATES_DESIGN.md` 12.1: "The L3 TodoMVC keeps its todos over an edit of its view". 12.1 lists three ways to probe, in order: a copy by layout identity, app functions `save`/`load`, and replay. This doc gives the facts, the probes and a recommendation. Nothing here is built; the probes are throwaway, under `.tmp/d4/`.
 
 Labels: [source] read in code or docs; [measured] run here; [inferred] reasoned, not run. Compiler: `tools/roc/roc`, nightly-2026-11-15-f25da45. Roux: https://github.com/Eldhus/roux at `e147f21`, read only.
 
 ## 1. Summary
 
-- The recommendation is way 2, with the compiler's derived JSON codec doing the work. The app gives `keep = { save, load }`. `shpc dev` writes those two lines into its build copy when the app has none, so most apps write no code.
+- The recommendation is way 2, with the compiler's derived JSON codec doing the work. The app gives `keep = { save, load }`. `boink dev` writes those two lines into its build copy when the app has none, so most apps write no code.
 - The new build runs `init!` as on a fresh start. Then `load(saved_text, fresh_model)` gives the model that the view mounts with. The model is kept when the new build can read the saved text. Otherwise the app starts fresh, and one line says why.
 - Do not build the layout copy or replay. Use no fallback chain. Section 6 gives the reasons.
 
@@ -17,13 +17,13 @@ Labels: [source] read in code or docs; [measured] run here; [inferred] reasoned,
 | Fact | Label |
 |---|---|
 | The platform sees `Model` as a rigid type variable (`[Model : model] for init! ...`). The host holds one `Box(Model)` and never knows its layout. | [source] `platforms/desktop/main.roc:9`, signals doc 6.7 ("the host does not know the layout of the model") |
-| Web: `E.MODEL = roc_init(flags)` in `start`, one wasm instance per page. | [source] `platforms/shpadoinkle/host/host.zig:359-363` |
+| Web: `E.MODEL = roc_init(flags)` in `start`, one wasm instance per page. | [source] `platforms/web/host/host.zig:359-363` |
 | Desktop: `E.MODEL = abi.roc_init(...)` in the Zig engine inside the Rust host, one process per build. | [source] `platforms/desktop/engine/engine.zig:403` |
 | The desktop glue describes the model as `Box(rigid)`. | [source] `platforms/desktop/host/src/roc_platform_abi.rs:1568` |
-| Level 1 on desktop: shpc sends SIGTERM (or creates `<state>.quit`). The loop's turn writes `SHP_DEV_STATE` (one record per line, `key value...`; unknown keys are ignored), and the app exits 0. A failed build writes `dev-error`, which is shown over the windows. | [source] `platforms/desktop/host/src/dev.rs:1-35`, `parse` at `:93` |
-| The web dev server (D1) is not built yet. `shpc` has no `dev` command yet. `tests/desktop/dev/run.sh` imitates its loop. | [source] `zig/shpc/src/main.zig` usage, `tests/desktop/dev/run.sh:1-20` |
-| `shpc` already builds a copy of the app in `<app dir>/.shpc/<app>/`, with the header paths rewritten. | [source] `zig/shpc/src/main.zig:227` (`Stage`) |
-| An app may expose a value that the platform does not require. The plain platform ignores `ops`, and the `ops` flavor requires it. | [source] `examples/desktop/todomvc_shp/app.roc:12-17` |
+| Level 1 on desktop: boink sends SIGTERM (or creates `<state>.quit`). The loop's turn writes `BOINK_DEV_STATE` (one record per line, `key value...`; unknown keys are ignored), and the app exits 0. A failed build writes `dev-error`, which is shown over the windows. | [source] `platforms/desktop/host/src/dev.rs:1-35`, `parse` at `:93` |
+| The web dev server (D1) is not built yet. `boink` has no `dev` command yet. `tests/desktop/dev/run.sh` imitates its loop. | [source] `zig/boink/src/main.zig` usage, `tests/desktop/dev/run.sh:1-20` |
+| `boink` already builds a copy of the app in `<app dir>/.boink/<app>/`, with the header paths rewritten. | [source] `zig/boink/src/main.zig:227` (`Stage`) |
+| An app may expose a value that the platform does not require. The plain platform ignores `ops`, and the `ops` flavor requires it. | [source] `examples/desktop/todomvc_tpl/app.roc:12-17` |
 
 ### 2.2 Roux
 
@@ -43,7 +43,7 @@ Labels: [source] read in code or docs; [measured] run here; [inferred] reasoned,
 | A hosted function cannot take a record with an unboxed closure field ("Host-visible functions ... must be boxed"). | [measured] |
 | The table is the same on a rerun. One glue run takes 0.8 to 1.0 s and 300 MB. | [measured] |
 | Tags are numbered in name order, so adding `Archived` to `[All, Active, Completed]` moves `Completed` from 2 to 3. | [measured] `lay3/out/layouts.txt` |
-| To use the trick for an app, shpc must write the `Model` type and every type it names into the throwaway platform. Those types are in `app.roc` (which cannot be imported), in app modules, and in packages. | [inferred] |
+| To use the trick for an app, boink must write the `Model` type and every type it names into the throwaway platform. Those types are in `app.roc` (which cannot be imported), in app modules, and in packages. | [inferred] |
 
 ### 2.4 The derived codec
 
@@ -56,7 +56,7 @@ Labels: [source] read in code or docs; [measured] run here; [inferred] reasoned,
 | So the codec call must be in the app. `keep = { save: \|m\| Json.to_str(m), load: \|s\| Json.parse(s).map_err(Str.inspect) }` type-checks for a concrete `Model`. So does a `keep` that saves part of the model and merges it into the fresh one. | [measured] `app.roc`, `app_merge.roc` |
 | A generic `load` helper in a package module (`load : Str -> Try(m, [InvalidJson(Str), ..errs]) where [m.Json.Parseable(...)]`) fails to type-check. The error shows the same type twice. A generic `save` helper type-checks. | [measured] `.tmp/d4/keep/kp/Keep.roc`; likely a checker bug |
 | An app that exposes `keep` while its platform does not require it builds byte-identical (`--opt=size`) to the same app without `keep`. | [measured] `.tmp/d4/keep/nk/` |
-| Of the 59 example app roots that check today (`.shpc` copies left out), 49 derive the codec for their `Model` with no change. 10 do not: `WebSocket.Conn` (chat, dvui/chat, sockets), `Random.Seed` (jsbench, jsbench_shp), `Try` (review), nominal types without opt-in (`Remote` in dvui/lookup and dvui/search, `Color` in dvui/widgets), and `F64` with `to_str` (dvui/signup; `to_str_try` fixes it). | [measured] `.tmp/d4/survey/survey.txt` |
+| Of the 59 example app roots that check today (`.boink` copies left out), 49 derive the codec for their `Model` with no change. 10 do not: `WebSocket.Conn` (chat, dvui/chat, sockets), `Random.Seed` (jsbench, jsbench_tpl), `Try` (review), nominal types without opt-in (`Remote` in dvui/lookup and dvui/search, `Color` in dvui/widgets), and `F64` with `to_str` (dvui/signup; `to_str_try` fixes it). | [measured] `.tmp/d4/survey/survey.txt` |
 
 ## 3. Probes
 
@@ -100,7 +100,7 @@ Both are fast enough for dev mode. JSON loads about 4 times slower.
 
 | Cost or failure | Label |
 |---|---|
-| shpc must write a throwaway platform with the model's type text and every type it names. Templates name their model alias (P3). L3 apps spread types over `app.roc`, modules and packages. A wrong copy of a type means wrong offsets and memory corruption | [inferred]; corruption [measured] (3.1) |
+| boink must write a throwaway platform with the model's type text and every type it names. Templates name their model alias (P3). L3 apps spread types over `app.roc`, modules and packages. A wrong copy of a type means wrong offsets and memory corruption | [inferred]; corruption [measured] (3.1) |
 | A walker in each host's engine (one in `hostlib/engine` could serve web and desktop), plus one glue run of about 1 s on each model type change | [measured] (probe walker, glue time) |
 | Any change to the `Model` type loses the model: a new tag, a new field, a removed field. These are the common edits while an app grows | [measured] E2, E3, E6 |
 | A nightly that changes a layout or `Dict`'s internals: the identity must hash the compiler version (as roux does), so every bump loses the model once | [source] roux; [inferred] |
@@ -112,8 +112,8 @@ Both are fast enough for dev mode. JSON loads about 4 times slower.
 
 | Cost or failure | Label |
 |---|---|
-| The app exposes `keep`. shpc can generate it: two lines in the staged `app.roc` | [measured] (it checks); generation [inferred] |
-| No codec: `Try`, closures, live handles, opaque package types (`Random.Seed`), nominal types without `encoder_for : _`. Each is a compile error that names the type. shpc can turn it into a fresh start plus that line | [measured] (survey) |
+| The app exposes `keep`. boink can generate it: two lines in the staged `app.roc` | [measured] (it checks); generation [inferred] |
+| No codec: `Try`, closures, live handles, opaque package types (`Random.Seed`), nominal types without `encoder_for : _`. Each is a compile error that names the type. boink can turn it into a fresh start plus that line | [measured] (survey) |
 | More edits keep the model: a new optional field, a new tag, a removed field | [measured] E2, E3, E6 |
 | A rename or a type change refuses cleanly. The `Invalid JSON` message for a type change has no path | [measured] E4, E5 |
 | The worst case is a refused load. It cannot corrupt memory | [inferred] from `parse` returning `Try` |
@@ -126,7 +126,7 @@ Both are fast enough for dev mode. JSON loads about 4 times slower.
 | Cost or failure | Label |
 |---|---|
 | Handlers are closures `s -> s`. There is no message type to record. An event is a handler by its place in the view: `fire(block, index, data)` | [source] signals doc 4.2, 5.2 |
-| The gate's edit (a view edit) moves those places, so a recorded click can hit another handler or none. Elm can replay because its `Msg` is data. Shpadoinkle would have to give up `s -> s` to get that | [inferred] |
+| The gate's edit (a view edit) moves those places, so a recorded click can hit another handler or none. Elm can replay because its `Msg` is data. Boink would have to give up `s -> s` to get that | [inferred] |
 | Replies, timers, `now!` and task results must be recorded and fed back in order. A new build that asks for other effects diverges | [inferred] |
 | Real IO (desktop `Io` tasks on fibers: files, processes, HTTP POST) runs again, or must be mocked from the log | [inferred] |
 | The log grows with the session, and a replay costs the whole history | [inferred] |
@@ -134,7 +134,7 @@ Both are fast enough for dev mode. JSON loads about 4 times slower.
 
 ## 5. Template apps and L3 apps
 
-One answer serves both. Level 2 (markup without a build) never touches the model, and that does not change. Level 3 runs after a build of either kind. shpc stages both kinds (`.shpc/<app>/`), so it can add the generated `keep` to both. A template's model alias is in its script block, and `app.roc` names it (`Model : TodoMvc.Model`), so the two lines are the same [source] `examples/todomvc_shp/app.roc`.
+One answer serves both. Level 2 (markup without a build) never touches the model, and that does not change. Level 3 runs after a build of either kind. boink stages both kinds (`.boink/<app>/`), so it can add the generated `keep` to both. A template's model alias is in its script block, and `app.roc` names it (`Model : TodoMvc.Model`), so the two lines are the same [source] `examples/todomvc_tpl/app.roc`.
 
 ## 6. Recommendation
 
@@ -143,8 +143,8 @@ Way 2 with the derived JSON codec. One rule: **the model is kept when the new bu
 Reasons:
 
 1. It keeps the model over more real edits (4 of the 6 edit kinds in 3.1, against 1 for the layout copy). Model changes are frequent while an app is written.
-2. Its worst case is a clean refusal. The layout copy's worst case is memory corruption, and it rests on shpc copying type text exactly.
-3. It keeps Shpadoinkle's identity. There is still one model and handlers `s -> s`. Replay would need events as data.
+2. Its worst case is a clean refusal. The layout copy's worst case is memory corruption, and it rests on boink copying type text exactly.
+3. It keeps Boink's identity. There is still one model and handlers `s -> s`. Replay would need events as data.
 4. No app code in 49 of 59 examples. The other 10 get a compile-time reason. Each has a small fix (`encoder_for : _`, `to_str_try`, a hand-written `keep` that merges into the fresh model) or stays at level 1.
 5. One mechanism per host, and pure Roc, so web and desktop share it with no layout code in any host.
 6. `load(text, fresh)` handles closures and live handles in the model: the new `init!` makes them, and `load` puts the saved data around them.
@@ -159,9 +159,9 @@ Why `init!` runs first: it is what level 1 does, so level 3 is level 1 plus putt
 
 | Layer | Change |
 |---|---|
-| core | A `Keep(m)` alias: `{ save : m -> Try(Str, Str), load : Str, m -> Try(m, Str) }`, and docs. A generic `Keep.load` helper waits for the checker issue in 2.4. Until then the two lines live in the app or in shpc's generated code |
+| core | A `Keep(m)` alias: `{ save : m -> Try(Str, Str), load : Str, m -> Try(m, Str) }`, and docs. A generic `Keep.load` helper waits for the checker issue in 2.4. Until then the two lines live in the app or in boink's generated code |
 | html | None |
-| shpc | `dev` stages every app (L3 too). If the app does not define `keep`, it adds the generated `keep` and exposes it. If roc's check fails only in those lines (no codec), it drops them, builds without them, and prints the type roc names once for each `Model` text. It picks the `keep` flavor of the platform when `keep` is exposed (as for `ops`). It prints one line per reload: `kept (N bytes)` or `not kept: <reason>; fresh start` |
+| boink | `dev` stages every app (L3 too). If the app does not define `keep`, it adds the generated `keep` and exposes it. If roc's check fails only in those lines (no codec), it drops them, builds without them, and prints the type roc names once for each `Model` text. It picks the `keep` flavor of the platform when `keep` is exposed (as for `ops`). It prints one line per reload: `kept (N bytes)` or `not kept: <reason>; fresh start` |
 | platforms (web, desktop) | All flavors provide `roc_keep_save : Box(Model) -> Try(Str, Str)` and `roc_keep_load : Str, Box(Model) -> Try(Box(Model), Str)`. The `keep` flavor (generated like `ops.roc`) requires `keep` and calls it. The plain flavor stubs return `Err("no keep")`, so the prebuilt desktop host links against every app. The web release flavor (`release.roc`) leaves them out, so the release wasm stays byte-identical |
 | dvui | Frozen. If it comes back, it takes the desktop's file protocol |
 
@@ -169,33 +169,33 @@ Why `init!` runs first: it is what level 1 does, so level 3 is level 1 plus putt
 
 | Host | Save | Load |
 |---|---|---|
-| Desktop | On SIGTERM or `<state>.quit`, in the loop's turn (no Roc on the signal): `roc_keep_save` writes `<state>.model` (temporary file and rename) before the state file. The state file gets `model <bytes>`, which older hosts ignore as an unknown key. The quit file is still deleted after both are written | With `SHP_DEV_STATE` set and `<state>.model` present: `init!`, then `roc_keep_load(text, fresh)` before the first mount. stderr: `[host] dev: model kept (N bytes)` or `[host] dev: model not kept: <reason>`. shpc relays the line |
+| Desktop | On SIGTERM or `<state>.quit`, in the loop's turn (no Roc on the signal): `roc_keep_save` writes `<state>.model` (temporary file and rename) before the state file. The state file gets `model <bytes>`, which older hosts ignore as an unknown key. The quit file is still deleted after both are written | With `BOINK_DEV_STATE` set and `<state>.model` present: `init!`, then `roc_keep_load(text, fresh)` before the first mount. stderr: `[host] dev: model kept (N bytes)` or `[host] dev: model not kept: <reason>`. boink relays the line |
 | Web | The dev server's socket says "reload". `runtime.js` reads `keep_save` from the old instance, as a string in JS | The new instance gets the text through an export (for example `keep_put(ptr, len)`) before `start`. `start` runs `init!`, then `roc_keep_load`, then mounts. A "not kept" reason goes over the page like `dev-error`. Optional: keep the text in `sessionStorage`, so a browser reload in dev mode keeps it too |
 
-`SHP_DEV_STATE`, SIGTERM, `<state>.quit` and `dev-error` keep their meaning. Level 3 only adds one file and one key.
+`BOINK_DEV_STATE`, SIGTERM, `<state>.quit` and `dev-error` keep their meaning. Level 3 only adds one file and one key.
 
-## 8. Steps (they replace D4's row in `docs/SHPC_DESIGN.md` 12.1)
+## 8. Steps (they replace D4's row in `docs/TEMPLATES_DESIGN.md` 12.1)
 
 | Step | Gate |
 |---|---|
 | D4a: the platform side on web and desktop (7.1 platforms row); the `Keep(m)` alias in core | A TodoMVC model goes through `roc_keep_save` and `roc_keep_load` in a unit test of each platform. The web release wasm is byte-identical to one built before D4a. An app without `keep` builds and runs on every flavor **Desktop: done (2026-11-23)**: every flavor provides both; `keep.roc` and `ops_keep.roc` generated by `scripts/desktop.sh`; the TodoMVC model goes through both in the harness case `tests/desktop/dev/keep-todomvc-*.txt` (ops_keep); `docs/gpu/blitz-design.md` 12, "Dev mode level 3". The record type is written out with a `TODO(core.Keep)` until core has the alias. Web and core: open |
-| D4b: shpc dev staging of `keep` (7.1 shpc row) | `tests/shpc` cases: `examples/todomvc` gets `keep`; `examples/jsbench.roc` builds without it, with one line naming `Random.Seed`; an app's own `keep` is left as it is |
+| D4b: boink dev staging of `keep` (7.1 boink row) | `tests/boink` cases: `examples/todomvc` gets `keep`; `examples/jsbench.roc` builds without it, with one line naming `Random.Seed`; an app's own `keep` is left as it is |
 | D4c: desktop host (7.2) | `tests/desktop/dev`: `examples/desktop/todos.roc` with 3 todos; a class edit in its view; after the reload the 3 todos are there and the window keeps its place. A field rename gives a fresh start and the "not kept" line. The same with `--quit-file` **Done (2026-11-23)**: `tests/desktop/dev/run.sh --selftest-keep [--quit-file]` and the `keep-*.txt` cases of `scripts/desktop.sh dev`; `docs/gpu/blitz-design.md` 12, "Dev mode level 3" |
-| D4c-1 (follow-up): a crash in the app's `keep.save` or `keep.load` (for example an `F64` NaN) ends the desktop app, because it runs on the main stack. Run both on a fiber, as tasks run, so a crash becomes "model not saved" or "model not kept: crashed" | A test app whose `load` crashes gets a fresh start and the notice; one whose `save` crashes still writes the state file and exits 0 **Done (2026-11-23)**: both run on a fiber of their own (`shp_sched::sched::run_alone`); `tests/desktop/dev/keep_crash.roc` and the `keep-crash-*.txt` cases of `scripts/desktop.sh dev` (a crashing save, a crashing load, a load that overflows its stack); `docs/gpu/blitz-design.md` 12, "Q0, D4c-1 and Q3e" |
+| D4c-1 (follow-up): a crash in the app's `keep.save` or `keep.load` (for example an `F64` NaN) ends the desktop app, because it runs on the main stack. Run both on a fiber, as tasks run, so a crash becomes "model not saved" or "model not kept: crashed" | A test app whose `load` crashes gets a fresh start and the notice; one whose `save` crashes still writes the state file and exits 0 **Done (2026-11-23)**: both run on a fiber of their own (`boink_sched::sched::run_alone`); `tests/desktop/dev/keep_crash.roc` and the `keep-crash-*.txt` cases of `scripts/desktop.sh dev` (a crashing save, a crashing load, a load that overflows its stack); `docs/gpu/blitz-design.md` 12, "Q0, D4c-1 and Q3e" |
 | D4c-2 (follow-up, after core.Keep lands): the desktop flavors use `core.Keep` in place of the written-out record (`TODO(core.Keep)` in `scripts/desktop.sh` `flavor`) | The flavors require `keep : Keep(Model)`; every keep test passes |
 | D4d: web host and dev server (7.2), after D1 | The gate of 12.1: `examples/todomvc` keeps its todos over an edit of its view in the browser. A field rename gives a fresh start and the reason over the page |
-| D4e: templates | `examples/todomvc_shp` keeps its todos over a handler edit in `TodoMvc.shp`, on web and desktop |
+| D4e: templates | `examples/todomvc_tpl` keeps its todos over a handler edit in `TodoMvc.boink`, on web and desktop |
 | D4f (recorded, not filed) | Compiler findings for the user, who decides about upstream reports: `Try` has no derived codec; the generic `load` helper of 2.4 does not type-check (the error shows the same type twice); `Invalid JSON` for a type mismatch names no path |
 
 12.1's line "Kept when the model type is the same" becomes "Kept when the new build reads the saved model".
 
 ## 8.1 Decisions (2026-11-23)
 
-Taken by the desktop manager session under the user's standing instruction (best long-term behaviour, keep Shpadoinkle's identity, decide with the design agents' recommendations):
+Taken by the desktop manager session under the user's standing instruction (best long-term behaviour, keep Boink's identity, decide with the design agents' recommendations):
 
 | Question | Decision | Why |
 |---|---|---|
-| Who writes `keep` | `shpc dev` adds the two lines to its staged copy when the app has none; an app's own `keep` wins | Most apps write nothing; the app's source is not touched; an app that persists its model already keeps control |
+| Who writes `keep` | `boink dev` adds the two lines to its staged copy when the app has none; an app's own `keep` wins | Most apps write nothing; the app's source is not touched; an app that persists its model already keeps control |
 | What runs on a kept reload | `init!` runs as on a fresh start, then `load(text, fresh)` gives the model the view mounts with | Closures and live handles in the model are made again by `init!`; tasks and connections start as after any start, so a reload behaves like a start with old data |
 | A model with no codec | A fresh start and one line naming the type and the fix (`encoder_for : _`, `to_str_try`, a hand-written `keep`) | One rule ("kept when the new build can read the saved text"); no layout walker on every host and no memory-corruption risk |
 | Web `sessionStorage` | Yes: the dev page also keeps the saved text there, so a browser refresh in dev mode keeps the model | Cheap, dev mode only |

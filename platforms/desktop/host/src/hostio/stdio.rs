@@ -6,7 +6,7 @@
 //!   registers its waiter, which gets a `ready` completion when a line or the end
 //!   arrives). A canceled `read_line!` loses nothing. Lines come without their line end
 //!   (`\n` or `\r\n`); a last line without `\n` still counts.
-//! - **stdout and stderr** (`--shp-run` and the window): `print` appends the text and `\n`
+//! - **stdout and stderr** (`--boink-run` and the window): `print` appends the text and `\n`
 //!   to one queue, so lines of both streams keep their order, and the writer thread writes
 //!   them; a blocked pipe stalls only that thread. `stop` gives it until the deadline to
 //!   finish (R17). The script drivers print synchronously (their own output is on stdout).
@@ -58,7 +58,7 @@ fn start_reader() {
     drop(st);
     // Not joined: it may stay blocked in a read of an open terminal. It ends at the
     // end of the input.
-    let t = std::thread::Builder::new().name("shp-stdin".into()).stack_size(256 << 10).spawn(|| {
+    let t = std::thread::Builder::new().name("boink-stdin".into()).stack_size(256 << 10).spawn(|| {
         let stdin = std::io::stdin();
         let mut lock = stdin.lock();
         loop {
@@ -150,7 +150,7 @@ fn writer() -> Arc<Writer> {
     let w = Arc::new(Writer { st: Mutex::new(Out::default()), cv: Condvar::new() });
     let w2 = w.clone();
     let t = std::thread::Builder::new()
-        .name("shp-stdout".into())
+        .name("boink-stdout".into())
         .stack_size(256 << 10)
         .spawn(move || {
             loop {

@@ -5,19 +5,19 @@
 > It is kept as a working reference and fallback until the new platform reaches parity.
 > What was left to do: [docs/gpu/DVUI-FROZEN.md](docs/gpu/DVUI-FROZEN.md).
 
-The [Shpadoinkle](https://shpadoinkle.org/concepts) UI model in [Roc](https://roc-lang.org) for the browser. A view is a pure function of one model, and an event handler is a continuation (`Model -> Model`). There is no `Msg` type and no `update` function to write.
+The [Boink](https://boink.org/concepts) UI model in [Roc](https://roc-lang.org) for the browser. A view is a pure function of one model, and an event handler is a continuation (`Model -> Model`). There is no `Msg` type and no `update` function to write.
 
-Two ways to run it: as a library on the Joy platform (`Cont`), and on the Shpadoinkle block platform (`platforms/shpadoinkle/`), which updates only the DOM nodes that changed.
+Two ways to run it: as a library on the Joy platform (`Cont`), and on the Boink block platform (`platforms/web/`), which updates only the DOM nodes that changed.
 
-For native Linux desktop apps (a GPU UI drawn with DVUI, plus tasks, HTTP(S), stdio and WebSockets), see [docs/dvui/README.md](docs/dvui/README.md); that platform is frozen (below). The design is in [docs/ROC_SHPADOINKLE_WITH_SIGNALS.md](docs/ROC_SHPADOINKLE_WITH_SIGNALS.md), and the layers in [docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md](docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md).
+For native Linux desktop apps (a GPU UI drawn with DVUI, plus tasks, HTTP(S), stdio and WebSockets), see [docs/dvui/README.md](docs/dvui/README.md); that platform is frozen (below). The design is in [docs/BOINK_SIGNALS.md](docs/BOINK_SIGNALS.md), and the layers in [docs/BOINK_LAYERS_AND_TEMPLATES.md](docs/BOINK_LAYERS_AND_TEMPLATES.md).
 
 The block platform has three layers, each its own Roc package:
 
 | Layer | Directory | Release name | Header alias | Content |
 |---|---|---|---|---|
-| 1, block runtime | `platforms/shpadoinkle/` | `shpadoinkle-signals` | `pf` | Template lowering, hosted effects, the Zig host (`targets/wasm32/host.wasm`), `www/runtime.js` |
-| 2, core | `packages/core/` | `shpadoinkle` | `core` | `View` (the view IR and its static render), `Lift` and `Lens` (typed lifting), `Ctx` and `Await` (effects), `Out`, `Attr`, `TestHost` (pure test backend) |
-| 3, HTML frontend | `packages/html/` | `shpadoinkle-html` | `html` | `Html`: `el`, `text_of`, `on_click`, `each`, `focus`, subscriptions |
+| 1, block runtime | `platforms/web/` | `boink-signals` | `pf` | Template lowering, hosted effects, the Zig host (`targets/wasm32/host.wasm`), `www/runtime.js` |
+| 2, core | `packages/core/` | `boink` | `core` | `View` (the view IR and its static render), `Lift` and `Lens` (typed lifting), `Ctx` and `Await` (effects), `Out`, `Attr`, `TestHost` (pure test backend) |
+| 3, HTML frontend | `packages/html/` | `boink-html` | `html` | `Html`: `el`, `text_of`, `on_click`, `each`, `focus`, subscriptions |
 
 The platform and `html` depend on `core`. An app depends on all three, with the same `core` path or URL, so all of them see one nominal `View` type. The release name is the name of a bundle in a release (`urls.txt`, `CHANGELOG.md`); the header alias is the short name an app header gives it (Roc aliases cannot contain `-`).
 
@@ -25,7 +25,7 @@ The platform and `html` depend on `core`. An app depends on all three, with the 
 
 | Path | Content |
 |---|---|
-| `platforms/shpadoinkle/` | Layer 1, the block platform: `main.roc`, `Template.roc`, `Host.roc`, the Zig host (`host/`), `www/` (`runtime.js`, dev server), `law/` (render law check on and off) |
+| `platforms/web/` | Layer 1, the block platform: `main.roc`, `Template.roc`, `Host.roc`, the Zig host (`host/`), `www/` (`runtime.js`, dev server), `law/` (render law check on and off) |
 | `packages/core/` | Layer 2 package: `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Out`, `Attr`, `TestHost` |
 | `packages/html/` | Layer 3 package: `Html` |
 | `examples/` | Apps on the block platform. A file (`counter.roc`) or a directory with `app.roc`, optional `www/` and `tests/` (`todomvc/`, `shared/`) |
@@ -33,10 +33,10 @@ The platform and `html` depend on `core`. An app depends on all three, with the 
 | `tests/e2e/` | Browser tests of the examples (`run.roc`, `Browser.roc`, `*_test.roc`) |
 | `hostlib/` | Host code shared by the block host and the Joy host |
 | `reference/joy/` | Fork of the [Joy](https://github.com/niclas-ahden/joy) platform with its host ported to Zig, with its examples and tests (see `reference/joy/UPSTREAM.md`). A reference for sizes and behavior |
-| `reference/cont/` | `Cont`: Shpadoinkle continuations as the `Msg` of a Joy app |
-| `reference/calculator/` | A Joy app with `Cont`, and its Node harness. `examples/calculator_shp/` is the same app on the block platform |
+| `reference/cont/` | `Cont`: Boink continuations as the `Msg` of a Joy app |
+| `reference/calculator/` | A Joy app with `Cont`, and its Node harness. `examples/calculator_tpl/` is the same app on the block platform |
 | `experiments/` | Design prototypes |
-| `scripts/` | `fetch-tools.sh` (toolchain), `roc-build-app.sh`, `e2e.sh`, `e2e-shp.sh`, `bench.sh`, `prerender.mjs` (used by the build), `release.sh` (release bundles) |
+| `scripts/` | `fetch-tools.sh` (toolchain), `roc-build-app.sh`, `e2e.sh`, `e2e-web.sh`, `bench.sh`, `prerender.mjs` (used by the build), `release.sh` (release bundles) |
 | `build.zig` | Builds both hosts, the apps, and runs the tests |
 
 ## Setup
@@ -51,13 +51,13 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 
 | Command | Result |
 |---|---|
-| `tools/zig/zig build` | Joy host into `reference/joy/platform/targets/wasm32/host.wasm`, block hosts into `platforms/shpadoinkle/targets/` |
+| `tools/zig/zig build` | Joy host into `reference/joy/platform/targets/wasm32/host.wasm`, block hosts into `platforms/web/targets/` |
 | `tools/zig/zig build apps` | Every app to wasm: `examples/` into `build/<opt>/`, the Joy examples and test apps into `reference/joy/build/<opt>/`, `reference/calculator/www/app.wasm` |
 | `tools/zig/zig build test` | Roc expects (Joy platform, package, block platform), Zig unit tests, platform harnesses, app harnesses, the allocator tests (`tests/alloc/`, through the wasm driver `hostlib/test/alloc_driver.zig`) |
-| `tools/zig/zig build e2e` | Both browser suites in headless Chromium, one after the other: Joy (`reference/joy/tests/e2e/`, `reference/joy/examples/todomvc/tests/`), then Shpadoinkle |
-| `tools/zig/zig build e2e-shp` | Only the Shpadoinkle browser suite |
+| `tools/zig/zig build e2e` | Both browser suites in headless Chromium, one after the other: Joy (`reference/joy/tests/e2e/`, `reference/joy/examples/todomvc/tests/`), then Boink |
+| `tools/zig/zig build e2e-web` | Only the Boink browser suite |
 | `tools/zig/zig build bench` | js-framework-benchmark operations on both hosts. Same ports as `e2e`: do not run both at once |
-| `tools/zig/zig build release` | Bundles `shpadoinkle` (`packages/core`), `shpadoinkle-html` (`packages/html`) and `shpadoinkle-signals` (the block platform, release and check flavors) into `dist/<version>/` (see [Release](#release)) |
+| `tools/zig/zig build release` | Bundles `boink` (`packages/core`), `boink-html` (`packages/html`) and `boink-signals` (the block platform, release and check flavors) into `dist/<version>/` (see [Release](#release)) |
 
 | Option | Default | Effect |
 |---|---|---|
@@ -65,14 +65,14 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 | `-Dsmall-buffers` | off | Tiny initial host buffers, so every render tests buffer growth |
 | `-Droc=<path>` | `tools/roc/roc` | Roc compiler |
 | `-De2e-port=<port>` | `8787` | Joy dev server port for `zig build e2e` |
-| `-De2e-shp-port=<port>` | `8788` | Shpadoinkle dev server port |
-| `-Dshp-release` | off | Build the Shpadoinkle examples with the release host and no render law check (the browser tests need the check build) |
+| `-De2e-boink-port=<port>` | `8788` | Boink dev server port |
+| `-Dboink-release` | off | Build the Boink examples with the release host and no render law check (the browser tests need the check build) |
 | `-Dversion=<v>` | `0.0.1` | Version of `zig build release` |
 | `-Drelease-url=<url>` | GitHub release of the version | Base URL that the release bundles will be downloaded from |
 
-## Shpadoinkle block platform
+## Boink block platform
 
-`shpadoinkle/` is a Roc platform for Shpadoinkle apps. The view is a value, `view : View(Model)`, built one time. Holes such as `text_of(|m| m.name)` read the model, and handlers such as `on_click(|m| ...)` are `Model -> Model`. After a handler, the Zig host calls only the holes of the scopes the write can reach and writes only the DOM nodes that changed, as in Solid and Svelte 5. There is no virtual DOM diff.
+`boink/` is a Roc platform for Boink apps. The view is a value, `view : View(Model)`, built one time. Holes such as `text_of(|m| m.name)` read the model, and handlers such as `on_click(|m| ...)` are `Model -> Model`. After a handler, the Zig host calls only the holes of the scopes the write can reach and writes only the DOM nodes that changed, as in Solid and Svelte 5. There is no virtual DOM diff.
 
 `examples/counter.roc`, the smallest app:
 
@@ -108,12 +108,12 @@ view =
 | Command | Result |
 |---|---|
 | `tools/zig/zig build apps` | Builds `examples/` into `build/<opt>/` |
-| `node platforms/shpadoinkle/www/serve.mjs 8788 speed` | Dev server, run from the repo root. Then open <http://localhost:8788/counter/> |
-| `tools/zig/zig build e2e-shp` | The Shpadoinkle browser suite. Each test checks the render law (live DOM equals `View.render(view, model)`) |
+| `node platforms/web/www/serve.mjs 8788 speed` | Dev server, run from the repo root. Then open <http://localhost:8788/counter/> |
+| `tools/zig/zig build e2e-web` | The Boink browser suite. Each test checks the render law (live DOM equals `View.render(view, model)`) |
 
 ### Shared state
 
-State that many components use lives in the `shared` field of the model. A composable is a module with a state type, actions and views typed on any model or part with its field in `shared`; components import it, and no parent passes it down (as Vue 3 composables). `Html.focus_shared` and `Html.each_shared` mount a component whose part is `Html.Shared(Local, Shared)`: its own state and the shared state. An `each_shared` list refreshes all its items when the shared state changes, after any write. Guide: [docs/SHPADOINKLE_SHARED_STATE.md](docs/SHPADOINKLE_SHARED_STATE.md). Example: `examples/shared/` (composables `Auth.roc` and `Cart.roc`).
+State that many components use lives in the `shared` field of the model. A composable is a module with a state type, actions and views typed on any model or part with its field in `shared`; components import it, and no parent passes it down (as Vue 3 composables). `Html.focus_shared` and `Html.each_shared` mount a component whose part is `Html.Shared(Local, Shared)`: its own state and the shared state. An `each_shared` list refreshes all its items when the shared state changes, after any write. Guide: [docs/BOINK_SHARED_STATE.md](docs/BOINK_SHARED_STATE.md). Example: `examples/shared/` (composables `Auth.roc` and `Cart.roc`).
 
 ### Tasks
 
@@ -172,20 +172,20 @@ Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsb
 
 | File | Content |
 |---|---|
-| `<hash>.tar.zst` (6 files) | `shpadoinkle`, `shpadoinkle-html`, `shpadoinkle-signals` (the platform with the release host), `shpadoinkle-signals-check` (the platform with the check host and the render law check), and `shpadoinkle-signals-gates` and `shpadoinkle-signals-gates-check` (the same two with the gate engine of `Html.each_eq` and `focus_eq` in the host; the other two refresh a gated scope as an ungated one, and the engine costs about 2.5 KB). `urls.txt` says which is which |
+| `<hash>.tar.zst` (6 files) | `boink`, `boink-html`, `boink-signals` (the platform with the release host), `boink-signals-check` (the platform with the check host and the render law check), and `boink-signals-gates` and `boink-signals-gates-check` (the same two with the gate engine of `Html.each_eq` and `focus_eq` in the host; the other two refresh a gated scope as an ungated one, and the engine costs about 2.5 KB). `urls.txt` says which is which |
 | `urls.txt` | One line per bundle: release name, then URL |
 | `header.roc` | An app header with the release platform and both packages |
 | `runtime.js` | The browser runtime. The same file is in every platform bundle, in `www/` |
 
-A bundle file name is the hash of its content (Roc checks it), so the release names are only in `urls.txt`. `shpadoinkle-html` and the platforms hold the URL of `shpadoinkle`. So the script bundles `shpadoinkle` first and puts its URL in the others. `roc bundle` downloads the URL dependencies of a package to check them, so the script serves `dist/<version>/` on a local port (8799, or `RELEASE_PORT`) while it runs, and Roc then finds `shpadoinkle` in its cache by hash. Upload all files of `dist/<version>/` to the release URL (default `https://github.com/Karakatiza666/roc-shpadoinkle/releases/download/<version>`).
+A bundle file name is the hash of its content (Roc checks it), so the release names are only in `urls.txt`. `boink-html` and the platforms hold the URL of `boink`. So the script bundles `boink` first and puts its URL in the others. `roc bundle` downloads the URL dependencies of a package to check them, so the script serves `dist/<version>/` on a local port (8799, or `RELEASE_PORT`) while it runs, and Roc then finds `boink` in its cache by hash. Upload all files of `dist/<version>/` to the release URL (default `https://github.com/Karakatiza666/roc-shpadoinkle/releases/download/<version>`).
 
 To use a release in an app:
 
 ```roc
 app [Model, init!, view] {
-	pf: platform "<shpadoinkle-signals URL>",   # or shpadoinkle-signals-check while developing
-	core: "<shpadoinkle URL>",
-	html: "<shpadoinkle-html URL>",
+	pf: platform "<boink-signals URL>",   # or boink-signals-check while developing
+	core: "<boink URL>",
+	html: "<boink-html URL>",
 }
 
 import html.Html exposing [el, text, text_of, on_click]
@@ -197,13 +197,13 @@ import core.Ctx
 roc build --opt=speed --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
 ```
 
-`www/index.html` imports `runtime.js` and calls `mount({ wasm: './app.wasm', root, flags: '', check })`, as `platforms/shpadoinkle/www/index.html` does. Set `check: true` only with the check platform.
+`www/index.html` imports `runtime.js` and calls `mount({ wasm: './app.wasm', root, flags: '', check })`, as `platforms/web/www/index.html` does. Set `check: true` only with the check platform.
 
 ## Run an app
 
 ```sh
 tools/zig/zig build apps
-node platforms/shpadoinkle/www/serve.mjs 8788 speed    # from the repo root
+node platforms/web/www/serve.mjs 8788 speed    # from the repo root
 ```
 
 Then open <http://localhost:8788/counter/> or any other example by name.
@@ -211,6 +211,6 @@ Then open <http://localhost:8788/counter/> or any other example by name.
 ## Add an app
 
 1. Create `examples/<name>.roc`, or `examples/<name>/app.roc` with optional modules next to it. Copy the header from `examples/counter.roc` (one more `../` in a directory).
-2. Optional: `examples/<name>/www/index.html` (else the dev server uses `platforms/shpadoinkle/www/index.html`), and a browser test `tests/e2e/<name>_test.roc` or `examples/<name>/tests/*_test.roc`.
+2. Optional: `examples/<name>/www/index.html` (else the dev server uses `platforms/web/www/index.html`), and a browser test `tests/e2e/<name>_test.roc` or `examples/<name>/tests/*_test.roc`.
 
 `zig build` finds new apps without a change to `build.zig`.

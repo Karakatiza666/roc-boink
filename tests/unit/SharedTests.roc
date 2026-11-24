@@ -3,7 +3,7 @@ import core.TestHost
 import core.View
 import html.Html
 
-## Shared state (docs/SHPADOINKLE_SHARED_STATE.md): `each_with` over
+## Shared state (docs/BOINK_SHARED_STATE.md): `each_with` over
 ## `Lens.shared({})`, a `focus` of `local.with_shared(...)`, and the refresh rule
 ## of the shared fingerprint on a host without read sets (TestHost).
 SharedTests :: [].{}

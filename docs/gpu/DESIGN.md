@@ -1,4 +1,4 @@
-# Shpadoinkle on the desktop: the GPU platform (final design)
+# Boink on the desktop: the GPU platform (final design)
 
 Status: final design, 2026-11-19. This document replaces the round documents for implementers; they stay
 as background (`round1-*.md`, `round2-*.md`, `round3-*.md`). Every Roc signature here is type-checked
@@ -28,16 +28,16 @@ apply to every phase of section 13.
 ---
 
 > **Naming (user decision, 2026-11-19).** The desktop frontend is `packages/dvui`, module `Dvui`, package
-> (release) name `shpadoinkle-dvui`. Release names of the other layers: `packages/core` → `shpadoinkle`,
-> `packages/html` → `shpadoinkle-html`, `platforms/shpadoinkle` (block platform) → `shpadoinkle-signals`,
-> `platforms/desktop` → `shpadoinkle-desktop`. Directories other than `packages/dvui` keep their names. Roc
+> (release) name `boink-dvui`. Release names of the other layers: `packages/core` → `boink`,
+> `packages/html` → `boink-html`, `platforms/web` (block platform) → `boink-signals`,
+> `platforms/desktop` → `boink-desktop`. Directories other than `packages/dvui` keep their names. Roc
 > header aliases cannot contain `-`, so apps keep short aliases (`core`, `html`, `dvui`, `pf`).
 
 ## 1. Overview
 
 | Question | Answer |
 |---|---|
-| What is it | A second Shpadoinkle backend: a native Linux desktop platform `platforms/desktop` (Roc modules plus a Zig host) and a frontend package `packages/dvui`. The app contract is the block platform's: `init!`, `view`; views are `View(Model)` built once, holes read the model, handlers are continuations |
+| What is it | A second Boink backend: a native Linux desktop platform `platforms/desktop` (Roc modules plus a Zig host) and a frontend package `packages/dvui`. The app contract is the block platform's: `init!`, `view`; views are `View(Model)` built once, holes read the model, handlers are continuations |
 | Rendering | DVUI (immediate mode) with its SDL3 backend. The host owns a **retained node tree**, patched by the same engine as the web host (templates, blocks, cells, keyed reconcile), and walks it into DVUI once per frame. Frames run only on input, wakeups, timers or animations: 0 % CPU when idle |
 | Concurrency | **Tasks**: direct-style Roc functions `Io(s) => Try({}, [Canceled, ..e])`, each on its own stackful fiber on the UI thread. A task waits in place, changes the model with `io.write!(f)` (applied at once), reads it with `io.read!`, waits for it with `io.when!`. Every task has an owner (a view node, a handler's block, a scope); when the owner goes, the task is canceled and its later writes are dropped, so a stale result never lands. `Task.spawn!`/`await!` and `all!`/`race!`/`timeout!` give structured fan-out; `io.defer!` keeps "I am running" state honest |
 | I/O | HTTP(S) on a `std.Io.Threaded` worker pool; one IO thread per WebSocket connection (poll on the socket and an eventfd, write queue, TLS record layer from the `tls-records` package); stdin and stdout threads. Results reach the UI thread through a completion queue that wakes the loop. Only the UI thread runs Roc |
@@ -84,7 +84,7 @@ row = Dvui.row([], [
 | 2 core | `packages/core` | changed (section 3) | `View` (+ `node`, `task`, `task_of`, `load`: task nodes are `Sub` nodes, 3.1), `Lift` (passes its zoom to `Ctx.zoom`), `Ctx` (`send!` also starts tasks, + `access!`, `run!`, `latest!`), **`Io`** (new), **`Remote`** (new), **`Template`** (moved in from the block platform), `Lens` (+ `local`), `TestHost` (+ task nodes, `tasks`), `Out`, `Attr`, `Await` |
 | 3 frontend | `packages/html` | unchanged API | Gets `task`, `task_of`, `load` re-exports in a later phase (they work through `core.View` today) |
 | 3 frontend | **`packages/dvui`** (new) | new | Module `Dvui`: windows, containers, layout and style props, widgets, typed events, the structure combinators and the task nodes (section 4.9) |
-| 1 platform | `platforms/shpadoinkle` | small change | Imports `core.Template`; `ctx_for` gets `access!` (a top-level function that fails with a clear message until the web gets `Io` tasks); the runtime rejects a subscription of kind `"task"` with a message |
+| 1 platform | `platforms/web` | small change | Imports `core.Template`; `ctx_for` gets `access!` (a top-level function that fails with a clear message until the web gets `Io` tasks); the runtime rejects a subscription of kind `"task"` with a message |
 | 1 platform | **`platforms/desktop`** (new) | new | Roc: `main.roc` (header, `io_for`, `ctx_for`), `Host.roc` (hosted functions, private), `Task.roc`, `WebSocket.roc`. Zig: `platforms/desktop/host/` (engine fork, tree, DVUI walk, fibers, scheduler, I/O). Target `x64glibc: { inputs: [app], output: Archive }` |
 
 Dependency direction is unchanged: platform and frontends depend on core; apps use the same `core` URL as
@@ -110,10 +110,10 @@ All of them keep the block platform and the HTML frontend working: the stubs of 
 
 | Id | Change | Files | Web impact |
 |---|---|---|---|
-| C1 | Move `Template.roc` (lowering, `Template.Op`, `Template.Call`, op codes) into core. No new op: a task node lowers as a subscription (op 8, kind `"task"`; 3.1) | `packages/core/Template.roc` (from `platforms/shpadoinkle/Template.roc`, `import core.X` → `import X`); `packages/core/main.roc` exposes it; `platforms/shpadoinkle/main.roc`: `import core.Template`; regenerate the wasm glue | None for apps; sizes equal (round 1 measured TodoMVC 235,125 B and counter 101,725 B before and after) |
+| C1 | Move `Template.roc` (lowering, `Template.Op`, `Template.Call`, op codes) into core. No new op: a task node lowers as a subscription (op 8, kind `"task"`; 3.1) | `packages/core/Template.roc` (from `platforms/web/Template.roc`, `import core.X` → `import X`); `packages/core/main.roc` exposes it; `platforms/web/main.roc`: `import core.Template`; regenerate the wasm glue | None for apps; sizes equal (round 1 measured TodoMVC 235,125 B and counter 101,725 B before and after) |
 | C2 | **Dropped.** No `Effect.Call`. New platform operations are `Io.call!` kinds (5.3); handlers reach them through `ctx.run!` | — | — |
 | C3 | `View.node : Str, List(Attr(s)), List(View(s)) -> View(s)`: an element with no HTML rule (no `tbody`) | `View.roc` | None (additive) |
-| C4 | Docs: hole kinds are "11 property, 12 live widget state, 13 flag, 14 style"; `Sub` kinds and event names are a frontend/platform contract; `View.render` is the canonical tree print (HTML for `Html` views) | `Attr.roc`, `View.roc`, `Out.roc`, `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md` 4.2 | None |
+| C4 | Docs: hole kinds are "11 property, 12 live widget state, 13 flag, 14 style"; `Sub` kinds and event names are a frontend/platform contract; `View.render` is the canonical tree print (HTML for `Html` views) | `Attr.roc`, `View.roc`, `Out.roc`, `docs/BOINK_SIGNALS.md` 4.2 | None |
 | C5 | Later: `core.Event` with the generic handler constructors that `Html` and `Dvui` both define | — | Measure sizes first |
 | C6 | **Tasks**: `Io.roc`, `Remote.roc` (new); `Ctx`: `send!` takes `Reply(effect, reply)` or `Task(task)` (the old `send_task!` field merged in), field `access!`, methods `run!`, `latest!`; `Ctx.cancel!` also cancels a task; `Ctx.zoom(ctx, z, d)` takes the `Lift` zoom; constructors `View.task`, `task_of`, `load` (task nodes are `Sub` nodes, no new variant); `TestHost.tasks`; `Io.of_task` | `Io.roc`, `Remote.roc`, `Ctx.roc`, `View.roc`, `Lift.roc`, `TestHost.roc`, `Template.roc`, `Await.roc`, `main.roc` | Every web app is 345 B to 572 B *smaller* than before phase 1 at `--opt=size` (implementation notes, phase 3 follow-up) |
 | C7 | `Lens.local` (D10); `Lens.with_shared`'s parameter `local` renamed `loc` (it would shadow the new top-level name) | `Lens.roc` | None |
@@ -296,7 +296,7 @@ Io(s) :: { call!, write!, model!, start! }.{   # fields: 3.2
 ```
 
 HTTPS uses the system CA bundle (`/etc/ssl/certs/ca-certificates.crt`, loaded at the first HTTPS
-request); the environment variable `SHP_CA_FILE` adds a PEM file (tests use it for their self-signed
+request); the environment variable `BOINK_CA_FILE` adds a PEM file (tests use it for their self-signed
 server). Redirects are followed (`std.http.Client`, up to 3). Upload progress is later (D11).
 
 ### 4.3 stdio (part of `Io`)
@@ -562,7 +562,7 @@ axis and `align-self: stretch` on the cross axis; `equal` is `flex: 1 1 0` (min 
 author's CSS overrides each property by the cascade (inline items ranked by position, M1). A box whose
 `display` the author's CSS set (a stylesheet other than the UA sheet, or `style`), and the children of such a
 box, use CSS's initial values instead: `align-items: normal`, so the items stretch as in a browser
-(Tailwind's `flex`, `grid`). `Dvui.layout(Dvui)` / `SHP_LAYOUT=dvui` keep DVUI's own box model (section 6's
+(Tailwind's `flex`, `grid`). `Dvui.layout(Dvui)` / `BOINK_LAYOUT=dvui` keep DVUI's own box model (section 6's
 walk) for one release: deprecated, then removed with its emulations (gap margins, justify spacers,
 `gridCols`, `flowJustify`).
 
@@ -952,7 +952,7 @@ loop:
 
 Rules: Roc never runs during step 4; fibers resume only in step 3, outside the frame, so each walk sees all
 writes; handler results show in the next frame (one extra frame, back to back). Shutdown and `exit!` follow
-R17. A host flag `SHP_TASKS_ON_MAIN=1` runs each task to completion on the main stack, one at a time (no
+R17. A host flag `BOINK_TASKS_ON_MAIN=1` runs each task to completion on the main stack, one at a time (no
 concurrency), for debuggers and sanitizers.
 
 ### 6.4 Fibers and stacks
@@ -960,7 +960,7 @@ concurrency), for debuggers and sanitizers.
 | Item | Choice (verified in the round-3 spike) |
 |---|---|
 | Switch | `std.Io.fiber.contextSwitch`, always through one `noinline fn switchTo(from, to)` (LLVM kept a pointer in `rsi` across an inlined switch); a naked entry trampoline. 26 ns per resume+yield pair |
-| Stack | `mmap(8 MiB + 256 KiB, PROT_NONE, MAP_PRIVATE \| MAP_ANONYMOUS \| MAP_NORESERVE)`, then `mprotect` the top 8 MiB read-write; the bottom 256 KiB is the guard. Lazily committed: about 72 to 82 KB RSS per parked task of 300 Roc frames. Platform option `SHP_TASK_STACK_MB` |
+| Stack | `mmap(8 MiB + 256 KiB, PROT_NONE, MAP_PRIVATE \| MAP_ANONYMOUS \| MAP_NORESERVE)`, then `mprotect` the top 8 MiB read-write; the bottom 256 KiB is the guard. Lazily committed: about 72 to 82 KB RSS per parked task of 300 Roc frames. Platform option `BOINK_TASK_STACK_MB` |
 | Pool | Up to 64 free stacks; `madvise(MADV_DONTNEED)` on release above the first 64 KiB |
 | Probes | Both Roc backends probe every frame over 4 KiB (LLVM unrolled or a loop; the dev backend a loop). Zig compiler_rt in the app archive (`__modei5`, 16 KiB frames) and glibc are not probed: the guard stays 256 KiB |
 | Canary (required) | At entry of `roc_alloc`, `roc_realloc` and **every hosted function**: if `sp < guard_top + 64 KiB` on a fiber, abandon the task (R14) before touching any host state. Without it, a recursion that allocates hits the guard inside `malloc` every time (5 of 5 runs) |
@@ -1138,7 +1138,7 @@ reused slot gets fresh widget state.
 
 Walk (`walk.zig`): one DVUI call per node kind (`round2-ui.md` 3.1 and 5.1). Since "CSS layout default"
 every container is a plain `BoxWidget` whose children get `Options.rect` from the Taffy layout (`place.zig`;
-4.9 "Layout"); what follows is the deprecated DVUI layout (`SHP_LAYOUT=dvui`): `BoxWidget` for
+4.9 "Layout"); what follows is the deprecated DVUI layout (`BOINK_LAYOUT=dvui`): `BoxWidget` for
 `column`/`row` (gap as a leading margin on each child after the first, all other margins 0; `align` as
 cross-axis gravity or cross `expand`; `justify` by expanding spacers; `Px` sizes as border-box min = max
 content), `FlexBoxWidget` for `flow`, `OverlayWidget` for `stack`, rows of `equal_space` boxes for `grid`,
@@ -1277,7 +1277,7 @@ end, with paths) is compared per script.
 
 | Server | Source | Use |
 |---|---|---|
-| `http_server.py` | new: `http.server` + `ssl`, routes from a JSON file (status, body, delay, echo of method and body), plain and TLS | HTTP(S) apps (dashboard, search, uploads, checks, lines) with `SHP_CA_FILE` |
+| `http_server.py` | new: `http.server` + `ssl`, routes from a JSON file (status, body, delay, echo of method and body), plain and TLS | HTTP(S) apps (dashboard, search, uploads, checks, lines) with `BOINK_CA_FILE` |
 | `echo_server.py`, `ping_server.py`, `ping_client.py` | copied from `roc-basic-cli-websocket/tests/` | Echo, close from either side, 70,000-byte messages, a Ping every second while Roc is busy |
 | `tls_echo_server.py` + `cert.pem`, `key.pem` | from the round-3 spike (`.tmp/design/ref/tls/`) | `wss://` and the duplex test (20,000 messages) |
 | `openssl s_server` | system `openssl`, driven by `keyupdate.sh` (spike) | KeyUpdate(update_requested): the next client write must succeed |
@@ -1350,14 +1350,14 @@ The step names as `build.zig` has them (refreshed in batch 3A; the design round'
 | `desktop-test-fiber` | Fibers, guard, canary and the generic spawn ABI: unit tests and the fiber test platform |
 | `desktop-test-net` | Completion queue, HTTP(S), WebSockets, stdio: unit tests and wire tests against local servers (`python3`, `openssl`); `-Ddesktop-tsan` adds the TSan wire build |
 | `desktop-test-engine` | No DVUI: the shared engine's unit tests (`hostlib/engine/`), the tree sink, the render law, scripted events (`tests/desktop/scripts/<app>.txt`) at `--opt=speed` and `dev` |
-| `desktop-test-sched` | The scheduler in the simulation host: `tests/desktop/sched/<app>.txt` against `<app>.expected` at seed 0, the same steps at seeds 1 to 20; the `--shp-test` runner tests |
+| `desktop-test-sched` | The scheduler in the simulation host: `tests/desktop/sched/<app>.txt` against `<app>.expected` at seed 0, the same steps at seeds 1 to 20; the `--boink-test` runner tests |
 | `desktop-test-real` | The real host (wall clock, HTTP pool, stdio threads) against the local servers (`tests/desktop/real/run.sh`) |
 | `desktop-hello` | DVUI on its testing backend: two frames and a click (`-Ddesktop`) |
 | `desktop-test-dvui` | The DVUI walk and dispatch on the testing backend: the scripts, rect and style goldens (`-Ddesktop`) |
-| `desktop-test` | Build `-Dapp` and run its test script `-Dscript` with `--shp-test` (flags after `--`); the window host with `-Ddesktop`, else headless |
+| `desktop-test` | Build `-Dapp` and run its test script `-Dscript` with `--boink-test` (flags after `--`); the window host with `-Ddesktop`, else headless |
 | `desktop-test-window` | Apps in SDL windows under X11 (and Wayland) with scripted input files (`-Ddesktop`, needs `DISPLAY`) |
 | `desktop-run` | Build one app with the window host and run it: `-Dapp=examples/desktop/todos.roc [-- args]` (`-Ddesktop`) |
-| `test`, `e2e-shp`, `release` | Web side: roc expects, Zig unit tests and node harnesses; the browser suite; the release bundles. Must stay green after every core change. **Size table** for core changes: every web example at `--opt=size` (`scripts/roc-build-app.sh` flags), before and after |
+| `test`, `e2e-web`, `release` | Web side: roc expects, Zig unit tests and node harnesses; the browser suite; the release bundles. Must stay green after every core change. **Size table** for core changes: every web example at `--opt=size` (`scripts/roc-build-app.sh` flags), before and after |
 
 Options: `-Ddesktop` (fetch and build DVUI), `-Dopt=speed|size|dev` (Roc, web apps), `-Ddesktop-optimize`
 (Zig host: debug, safe, fast, small; default safe), `-Ddesktop-tsan`, `-Dapp`, `-Dscript`, `-Dfreetype`.
@@ -1452,7 +1452,7 @@ worktree. Stubs (gitignored) are in `.tmp/design/` of the worktree; `.tmp/design
 
 Rules for every phase: work in the worktree; all commands capped (`BRIEF.md`); `TMPDIR` in the worktree;
 no commits (the manager commits after each phase). A phase that touches `packages/core`,
-`packages/html` or `platforms/shpadoinkle` also ends with `zig build test`, `zig build e2e-shp` and the size
+`packages/html` or `platforms/web` also ends with `zig build test`, `zig build e2e-web` and the size
 table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file below.
 
 | Phase | Name | Depends on |
@@ -1488,17 +1488,17 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
 
 ### Phase 1: C1, `Template` into core
 
-- Work: `git mv platforms/shpadoinkle/Template.roc packages/core/Template.roc`, imports `core.X` → `X`;
-  `packages/core/main.roc` exposes `Template`; `platforms/shpadoinkle/main.roc` imports `core.Template`;
-  regenerate `platforms/shpadoinkle/host/roc_platform_abi.zig` and check the hashed record names it uses.
+- Work: `git mv platforms/web/Template.roc packages/core/Template.roc`, imports `core.X` → `X`;
+  `packages/core/main.roc` exposes `Template`; `platforms/web/main.roc` imports `core.Template`;
+  regenerate `platforms/web/host/roc_platform_abi.zig` and check the hashed record names it uses.
 - Tests: `roc test packages/core/main.roc` (the 6 Template expects move with it); `zig build test`;
-  `zig build e2e-shp`; size table.
+  `zig build e2e-web`; size table.
 - Exit: all green; sizes equal (round 1: TodoMVC 235,125 B, counter 101,725 B).
 
 ### Phase 2: C3, C4, C7
 
 - Work: `View.node`; doc comments of `Attr.roc`, `Out.roc`, `View.roc` and section 4.2 of
-  `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md`; `Lens.local` and the `with_shared` parameter rename.
+  `docs/BOINK_SIGNALS.md`; `Lens.local` and the `with_shared` parameter rename.
 - Tests: core expects plus one for `View.node` (no `tbody`) and one for `Lens.local`; `zig build test`.
 - Exit: green; sizes unchanged.
 
@@ -1512,7 +1512,7 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
   `compile.zig` rejects code 15 with "task nodes need the desktop platform".
 - Tests: core expects (the `TestHost.tasks` expect of the stub; a `Template` codes expect with a task node:
   `[1, 15, ...]`); `tests/desktop/scripted/tasktest.roc` and `whentest.roc` built and run with expected
-  output; `zig build test`; `zig build e2e-shp`; size table.
+  output; `zig build test`; `zig build e2e-web`; size table.
 - Exit: all green; size growth per web app recorded, at most 0.5 KB (else make `start!` cheaper before going on).
 - Done, then reworked (implementation notes, phase 3 follow-up): task nodes are `"task"` subscriptions
   (no `Task` variant, no op 15, no `compile.zig` change), `Ctx` has `send!` (with `Task`), `say!`, `access!`;
@@ -1556,7 +1556,7 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
 ### Phase 7: engine fork, tree sink, law, event driver
 
 - Work: `platforms/desktop/host/engine/{engine.zig, compile.zig, keyed.zig}` forked from
-  `platforms/shpadoinkle/host/` for 64-bit with a comptime `Sink`; `tree.zig` (`Node`, `Style` shell,
+  `platforms/web/host/` for 64-bit with a comptime `Sink`; `tree.zig` (`Node`, `Style` shell,
   prototypes, splices, canonical dump), `props.zig` (name table, wire parsers, check lines for unknown
   names); law check against `roc_render` after each refresh; `script.zig` (the 8.2 language, driver part:
   `click`, `type`, `key`, `toggle`, `expect text`, `expect law`), firing events by `#id` straight into
@@ -1609,7 +1609,7 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
 ### Phase 12: HTTP, stdio, completion queue, `Ctx` reply effects
 
 - Work: `completions.zig` (MPSC + waker), `net/http.zig` (6.7), `stdio.zig` (reader and writer threads),
-  kinds 1, 10, 11, 15, 16; R16, R17; `SHP_CA_FILE`. `tests/desktop/servers/http_server.py`.
+  kinds 1, 10, 11, 15, 16; R16, R17; `BOINK_CA_FILE`. `tests/desktop/servers/http_server.py`.
 - Tests: `zig build desktop-net`: dashboard (5 at once, one 503, one slow past its 5 s timeout), search,
   uploads, checks, signup (`ctx.request!` reply), stdio and lines with piped stdin (stdout compared, exit
   code 0), all against the local HTTP and HTTPS server; cancel aborts an in-flight request (server sees
@@ -1654,7 +1654,7 @@ table (9.3). The `.tmp/design/` stubs are the starting point for every Roc file 
 
 ### Phase 17: debug checks, docs, release
 
-- Work: the remaining 6.14 checks, `SHP_TASKS_ON_MAIN`, a debug overlay of task counts and errors; user
+- Work: the remaining 6.14 checks, `BOINK_TASKS_ON_MAIN`, a debug overlay of task counts and errors; user
   docs (`README.md` section, `docs/DESKTOP.md` from sections 4 and 5); path B (prebuilt `libhost.a`,
   `targets/x64glibc/`, `roc build` alone) and the bundle in `scripts/release.sh`.
 - Tests: `roc build` of an example with the bundle URL runs on a clean container.
@@ -1685,21 +1685,21 @@ Deviations and findings from implementing the phases. One entry per deviation.
   its output must not replace the committed glue. Regenerating with it into `.tmp/` shows the type part is
   unchanged by the move: the same `Template` struct and the same hashed record names
   (`__AnonStruct_68bb6c7b15edbf44`, `b8e8ab7c4654697`, `64f74e7884c6c089`, `b2089083ec4d1f54`, the ones
-  `host.zig` uses). So `platforms/shpadoinkle/host/roc_platform_abi.zig` is kept as is.
+  `host.zig` uses). So `platforms/web/host/roc_platform_abi.zig` is kept as is.
 - `scripts/release.sh` no longer copies or bundles `Template.roc` with the platform; it ships in the core
   bundle (all `packages/core/*.roc`).
 - Pre-existing, not caused by these phases: `examples/tasks.roc` and `tests/e2e/task_logic_test.roc`
   crash the Roc compiler (SIGSEGV in `lambda_solve`, post-check) at `--opt=speed` and `--opt=dev`,
   deterministically, on the unchanged tree too; `--opt=size` builds. So `zig build test` and `zig build
-  e2e-shp` fail at `apps` before and after. The phase runs used the steps' commands directly (the node
-  harnesses, and `scripts/e2e-shp.sh` with `build/speed/tasks.wasm` copied from the size build and a
+  e2e-web` fail at `apps` before and after. The phase runs used the steps' commands directly (the node
+  harnesses, and `scripts/e2e-web.sh` with `build/speed/tasks.wasm` copied from the size build and a
   build-then-exec `roc` shim for the inotify limit).
 
 ### Phase 2
 
 - `View.node`, `Lens.local` and the `loc` rename as designed. C4 doc changes went into the doc comments
   of `Attr.Hole`, `Attr.On`, `View.Sub`, `View.render`, `Out.Text` and into the type table and choice
-  table of section 4.2 of `docs/ROC_SHPADOINKLE_WITH_SIGNALS.md`.
+  table of section 4.2 of `docs/BOINK_SIGNALS.md`.
 
 ### Phase 3
 
@@ -1781,7 +1781,7 @@ the budget is on the size table, and `Await` is experimental (JSPI).
 ### Phase 4
 
 - **Files.** `packages/dvui/{main.roc, Dvui.roc}` (the `Ui` stub renamed: module `Dvui`, release name
-  `shpadoinkle-dvui`, apps `import dvui.Dvui`); `platforms/desktop/{main.roc, Host.roc, Task.roc,
+  `boink-dvui`, apps `import dvui.Dvui`); `platforms/desktop/{main.roc, Host.roc, Task.roc,
   WebSocket.roc}` (roc-websocket 0.0.7 by its release URL, checked against `roc-websocket/README.md`);
   `examples/desktop/` (the 11 apps of section 10); `tests/unit/desktop/{main.roc, Counter.roc, Todos.roc,
   Form.roc}` (the round-2 probes on `Dvui`); `tests/desktop/check.sh` and the `desktop-check` step.
@@ -1860,7 +1860,7 @@ the budget is on the size table, and `Await` is experimental (JSPI).
   `keyed.zig` and `lis.zig` are copies, `lis.zig` from `hostlib/`), `tree.zig` (the sink), `props.zig`
   (Style shell and name table), `script.zig` (driver), `main.zig` (`--script <file>`); test app
   `tests/desktop/apps/lists.roc`; scripts `tests/desktop/scripts/{counter,todos,signup,lists}.txt`; step
-  `desktop-test-engine`. `hostlib/`, `platforms/shpadoinkle/`, `packages/` and `examples/` are unchanged.
+  `desktop-test-engine`. `hostlib/`, `platforms/web/`, `packages/` and `examples/` are unchanged.
 - **The engine is generic, its state is not per instance.** `Engine(Sink)` keeps the block host's
   container-level globals (one engine per process), so the port stayed line by line: blocks, cells,
   handles with generations, env, refresh rule, reconcile, handler modes, `verify`/`dbgKeys`. Dropped:
@@ -2048,7 +2048,7 @@ the budget is on the size table, and `Await` is experimental (JSPI).
   the margin); a text node prints its text. `expect styles FILE`: the DVUI theme's main colors,
   then per node the explicit style DVUI got (fill when drawn, text color, border and its color,
   radius, padding, font family/size/weight/style, shadow, the alpha in effect); theme fallbacks
-  are not node facts. `SHP_GOLDEN_WRITE=1` writes the files instead (review the diff).
+  are not node facts. `BOINK_GOLDEN_WRITE=1` writes the files instead (review the diff).
   `expect restyled N`: nodes whose style facts changed in the last step. A theme switch
   (`theme_of`, one hole) restyles exactly the 4 nodes colored by the theme: the token card, a
   label inheriting its token fg, a button whose `focused:border` is `@primary`, and that button's
@@ -2160,7 +2160,7 @@ nothing filed yet). Numbers are that file's.
   (`KEEP_BEFORE`), which costs the in-place update (Roc copies the path to the change). The snapshot is
   keyed by the freed block, refcounted by its tasks, dropped with the last one. Tested: a canceled task of
   the removed last row reads its row's name (`ReadAfterCancel("row 3")`).
-- **The simulation host is opt-in per script** (`sim [SEED]`; `SHP_SIM_SEED` overrides). Without it the
+- **The simulation host is opt-in per script** (`sim [SEED]`; `BOINK_SIM_SEED` overrides). Without it the
   phase-7 recorders stay (`hosted.started`, `expect started`), so the phase-7 and phase-8 scripts are
   unchanged. Tasks that `init!` started before `sim` move to the scheduler, owned by the root.
 - **Budget (R13) in the simulation** is 64 units per turn (a resume or an at-once `yield!` is one unit),
@@ -2337,9 +2337,9 @@ nothing filed yet). Numbers are that file's.
   task node to start), then R17, exit code = the `exit!` code or 0. Idle is a deviation that only a
   headless run has: a window waits for the user there, and a task parked in `when!` with nobody
   to write is canceled at exit. `stdio.roc` (no `exit!`) therefore ends at the end of its input.
-  `SHP_CHECK=1`: the law after every turn and the exit check line (0 live allocations unless a
+  `BOINK_CHECK=1`: the law after every turn and the exit check line (0 live allocations unless a
   task was abandoned, 0 tasks and stacks, 0 tree nodes, 1 thread, the fds of the start, 0
-  misused completions; else exit code 70). `SHP_TRACE=1`: the task trace on stderr with wall
+  misused completions; else exit code 70). `BOINK_TRACE=1`: the task trace on stderr with wall
   times. Pool threads end a little after `Http.deinit` returns (seen with HTTPS: 2 threads right
   after, 1 a moment later), so the check waits up to 3 s for the thread count.
 - **Real-mode settings:** `clock` = `sched.now` (monotonic), `budget_units` 0 (R13 in time, 8 ms),
@@ -2359,7 +2359,7 @@ nothing filed yet). Numbers are that file's.
   ReleaseSafe; about 13 s of tests), 3 runs in a row all pass:
   `stdio --run` (5 lines incl. UTF-8, an empty line, a tab, a last line without `\n`) equals the
   golden in 16 ms; `lines --run` (13 URLs, more than the window of 8: plain and HTTPS with
-  `SHP_CA_FILE`, 200/503/404, a refused connection, two 400 ms requests) prints in input order,
+  `BOINK_CA_FILE`, 200/503/404, a refused connection, two 400 ms requests) prints in input order,
   `exit!(0)`, 830 ms, 14 completions applied; `lines` with empty input exits 0; `tool --run`
   (stdin 300 ms late while a ticker sleeps in 20 ms steps, digest SHA-256, clock, `exit!(3)` with
   three tasks running, a task error line) exits 3 in 320 ms with the line after `exit!` dropped;
@@ -2372,7 +2372,7 @@ nothing filed yet). Numbers are that file's.
   `desktop-test-sched` (all goldens at seeds 0 to 20, both opts), `desktop-test-engine`,
   `desktop-test-net`, `desktop-test-dvui -Ddesktop`, `desktop-test-fiber`, `desktop-smoke`,
   `tests/desktop/check.sh`.
-- **Open.** R16's 16 MiB warning; `SHP_TASKS_ON_MAIN`; HTTP request bodies are copied twice (Roc
+- **Open.** R16's 16 MiB warning; `BOINK_TASKS_ON_MAIN`; HTTP request bodies are copied twice (Roc
   list to the `submit` arena). The busy detector cannot stop pure Roc code that calls nothing
   (phase 11). The headless runner has no window, so `Dvui` widgets are not drawn (`--run` is for
   tool mode and tests; phase 14 runs the same loop under the window).
@@ -2547,7 +2547,7 @@ nothing filed yet). Numbers are that file's.
 - **Close and exit (R17).** A window close (or SIGTERM: SDL turns it into a quit event) sets
   DVUI's `open_flag`; the loop ends with code 0. `io.exit!(code)` ends it with the code. Then
   `tasks.shutdown` (the window still exists, so wakers from IO threads stay valid), engine and
-  tasks torn down, then walker, DVUI window, SDL. `SHP_CHECK=1` prints the exit check line
+  tasks torn down, then walker, DVUI window, SDL. `BOINK_CHECK=1` prints the exit check line
   (live Roc allocations, tasks, tree nodes, misused completions, check failures; 70 when it
   fails). Thread and fd counts are not checked in the window (SDL keeps its own).
 - **Video (6.13).** On Wayland the libdecor GTK plugin still aborts here
@@ -2555,13 +2555,13 @@ nothing filed yet). Numbers are that file's.
   system plugin directory). This machine has no cairo plugin any more (the package is gone,
   `.tmp/poc/cairo-only` dangles; building it needs cairo/pango headers, absent). So the host:
   keeps `SDL_VIDEO_DRIVER` and `LIBDECOR_PLUGIN_DIR` when the user set them; else uses a
-  cairo-only plugin directory (`SHP_LIBDECOR_DIR`, or `libdecor/` next to the binary) when
+  cairo-only plugin directory (`BOINK_LIBDECOR_DIR`, or `libdecor/` next to the binary) when
   there is one; else X11 through XWayland when `DISPLAY` is set; else Wayland with
-  `SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0`. `SHP_VIDEO=x11|wayland` forces one; `SHP_VIDEO=wayland`
+  `SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0`. `BOINK_VIDEO=x11|wayland` forces one; `BOINK_VIDEO=wayland`
   without a cairo plugin gives an undecorated window on GNOME (no xdg-decoration there).
   (Superseded: "Desktop: Wayland decorations" below. The abort came from the VS Code snap's
   environment, not from GNOME; Wayland is now the default, with decorations on GNOME.)
-- **Scripted input** (`<app> --input FILE [args]`, implies `SHP_CHECK=1`): the loop runs the
+- **Scripted input** (`<app> --input FILE [args]`, implies `BOINK_CHECK=1`): the loop runs the
   file's lines between real frames. Events go in through DVUI's event API (the path the SDL
   backend's events take) at the center of the node's tag rect from the last frame; an event
   step waits until the loop is quiet (the last frame did not ask for another, no task
@@ -2573,7 +2573,7 @@ nothing filed yet). Numbers are that file's.
   `idle MS [MAX_CPU_MS]` (CPU over MS from `/proc/self/stat` utime+stime and getrusage, default
   limit 2 %), `screenshot "PATH"` (SDL render readback after `endRendering`, PNG via DVUI's
   encoder), `close` (an `SDL_EVENT_WINDOW_CLOSE_REQUESTED` for the window, as a WM sends it).
-  Debug env: `SHP_LOG_DISPATCH=1` (records on stderr), `SHP_TRACE_LOOP=1` (each turn and wait).
+  Debug env: `BOINK_LOG_DISPATCH=1` (records on stderr), `BOINK_TRACE_LOOP=1` (each turn and wait).
 - **Theme fix (walk.zig).** A window `surface` that flips the base theme's darkness without
   `control` tokens kept the base's light controls under light text (todos' dark theme: the
   "x" and "Theme" labels were invisible). `buildTheme` now derives `control` (15 % from
@@ -2650,7 +2650,7 @@ f25da45. Decisions and deviations:
   - Compiler: a gate before an `each` makes that each slot `gated` (no slot of its own); a
     gate before any other node is a `SLOT_GATE` (6) with one `.part` child block, as
     a keyed scope (op 7 `n` 0, `focus_keyed`'s until W6) has a `.keyed` one.
-  - Host rule, the same in `platforms/shpadoinkle/host/host.zig` and the engine fork: when a
+  - Host rule, the same in `platforms/web/host/host.zig` and the engine fork: when a
     template has a gate (`HAS_GATE`, set at compile time, also for switch branches compiled
     later), a full write (handler, reply, task write) keeps the model before it (`BEFORE`; the
     engine reuses its R9 snapshot and `taskWriteCommit` keeps the old model it already has). A
@@ -2709,28 +2709,28 @@ f25da45. Decisions and deviations:
 
 From `docs/gpu/improve-C-effects-tooling.md` T1 (1.3, 1.6) and the CI items (4, 9.4).
 
-- **Files.** New `platforms/desktop/host/runner.zig` (`--shp-test`: a child process per run,
+- **Files.** New `platforms/desktop/host/runner.zig` (`--boink-test`: a child process per run,
   seeds, golden, JSON report, time limit), `checks.zig` (shared by `script.zig` and `loop.zig`:
   `text "..."` selectors, the exactly-one rule, nearest-match hints, `expect
-  model|requests|counters`); `main.zig` (the `--shp-*` namespace, `VERSION`, `ROC_NIGHTLY`);
+  model|requests|counters`); `main.zig` (the `--boink-*` namespace, `VERSION`, `ROC_NIGHTLY`);
   `script.zig` (uses `checks.zig`; a new failed inline `expect` fails the step; flushes each
   step's lines); `tasks.zig` (request log, `Counters`, `seed_override`, `trace_flag`, `route` in
   real mode); `loop.zig` (`args` line, `checks.zig`); `roc.zig` (`expects_failed`);
   `platforms/desktop/main.roc` (`"roc_inspect": inspect_for_host`, `Str.inspect` of the model) and
   `roc_platform_abi.zig` (its extern, added by hand); `build.zig` (`desktop-test` step, the runner
   tests in `desktop-test-sched`); `examples/desktop/search.test.txt` and `.expected`;
-  `tests/desktop/shptest/`; `docs/desktop/TESTING.md`; `scripts/ci.sh`,
+  `tests/desktop/boinktest/`; `docs/desktop/TESTING.md`; `scripts/ci.sh`,
   `scripts/nightly-compat.sh`.
 - **App author's command.** `zig build desktop-test [-Ddesktop] -Dapp=<app.roc> -Dscript=<file>
-  [-- --shp-seeds 0..20 ...]`, or the installed binary `zig-out/desktop/<app> --shp-test <file>`.
+  [-- --boink-seeds 0..20 ...]`, or the installed binary `zig-out/desktop/<app> --boink-test <file>`.
   Without `-Ddesktop` the headless host (`main.zig` object), no DVUI fetch.
 - **Runner.** The file's lines pick the host (`sim`, `real`, window steps, else engine). Each run
   is `fork`ed: a fresh host per seed (the task layer's globals are not reset between runs, so an
   in-process loop was not safe), a crash or a hang fails only that run, and the parent kills a
-  run after `--shp-timeout` (120 s). Seeds: the first run's whole output is the reference; the
+  run after `--boink-timeout` (120 s). Seeds: the first run's whole output is the reference; the
   others must have the same driver lines (trace lines may differ), as `tests/desktop/sched/run.sh`.
 - **Old spellings kept.** `--script FILE` (in process, as before), `--run`, `--smoke`, `--input`,
-  and `SHP_SIM_SEED`, `SHP_CHECK`, `SHP_TRACE`, `SHP_GOLDEN_WRITE`; the flags set the same
+  and `BOINK_SIM_SEED`, `BOINK_CHECK`, `BOINK_TRACE`, `BOINK_GOLDEN_WRITE`; the flags set the same
   variables (`setenv`) or the same host state. The existing `run.sh` drivers and every golden are
   unchanged: no existing script had an ambiguous interaction selector, so no migration was needed.
 - **Deviation: `expect requests` is cumulative** (every request since the start, not since the
@@ -2743,16 +2743,16 @@ From `docs/gpu/improve-C-effects-tooling.md` T1 (1.3, 1.6) and the CI items (4, 
   The search test lives next to the app (`examples/desktop/search.test.txt`, 1.6).
 - **Not done (out of scope or off limits).** `Io.scripted`'s doc ("writes are dropped") is in
   `packages/core` (another session's area): TESTING.md says it instead. `stdin`/`env`/`file` world
-  lines, `--shp-monkey`, T3 (`pf.Sim`), `--shp-trace=FILE.json` (Perfetto) are later items.
+  lines, `--boink-monkey`, T3 (`pf.Sim`), `--boink-trace=FILE.json` (Perfetto) are later items.
 - **CI.** `scripts/ci.sh` runs pins, `roc fmt --check` (advisory: 42 files are not formatted
-  today), `test`, `e2e-shp`, `release`, every desktop step, `-Ddesktop` ones, `desktop-test`, and
+  today), `test`, `e2e-web`, `release`, every desktop step, `-Ddesktop` ones, `desktop-test`, and
   `desktop-test-window` when `DISPLAY` is set; one `zig build` at a time, each in a
   `systemd-run` scope (MemoryMax 16G, no swap, 1800 s). Pin check: every `roc:` in a `.roc`
   header, the host's `ROC_NIGHTLY` and `roc version` equal `.roc-version`.
   Two findings: (1) **`zig build -j1` mixed up app archives** in `desktop-test-real` and
   `desktop-test-window` (each binary ran another app: `stdio` behaved as `lines`, `todos` showed
   the dashboard); with Zig's default jobs the same steps pass. Root-caused and fixed in "Batch 1:
-  integration" below (a shared `o/<digest>/app.a`). (2) `e2e-shp` fails here with "failed to start filesystem watching" (the
+  integration" below (a shared `o/<digest>/app.a`). (2) `e2e-web` fails here with "failed to start filesystem watching" (the
   user's inotify instances are used up by other processes); ci.sh runs it through a
   build-then-exec `roc` shim.
 - **`scripts/nightly-compat.sh NIGHTLY`** downloads the nightly into `.tmp/nightly-compat/`, copies
@@ -2772,7 +2772,7 @@ this pass made the combined tree green.
   (into `.tmp/integ/glue/`): it equals the patched file but for one comment, so the file is now
   the plain generator output (`Template` = `{ gates : List(Box(..)), ops }`, 48 bytes;
   `Template.Pair` = `__AnonStruct_e035cbf1eb8ca6c7`; `roc_drop_diff`, `roc_inspect`). The web
-  glue (`platforms/shpadoinkle/host/roc_platform_abi.zig`) was also checked against a fresh
+  glue (`platforms/web/host/roc_platform_abi.zig`) was also checked against a fresh
   generation: every `Template`, `Pair`, `roc_drop_diff` part is the same; the rest of the
   difference is the newer generator itself (`capture_size` in erased callables, `RocOpaqueList`,
   no `decref` on records that hold a model box), so it is kept as patched, not regenerated.
@@ -2799,16 +2799,16 @@ this pass made the combined tree green.
   -Ddesktop`, and the default-jobs CI run. The ci.sh note about `-j1` is removed (`CI_JOBS`
   stays as an option).
 - **Formatting.** The core batch left `packages/core/Lift.roc`, `packages/core/Template.roc` and
-  `platforms/shpadoinkle/main.roc` unformatted (all three were formatted at HEAD): `roc fmt`
+  `platforms/web/main.roc` unformatted (all three were formatted at HEAD): `roc fmt`
   applied (parentheses around two `if` conditions, an expect's `and` indent, `provides` order).
   `test`, `desktop-check` and `desktop-test-engine` re-run after it: pass.
 - **`gates.txt` under the exactly-one rule**: every interaction selector in it (`#other`,
   `#bump`, `#edit`, `#flip`) matches one node; it passes in `desktop-test-engine` and
   `desktop-test-dvui` at speed and dev.
 - **Full `scripts/ci.sh` on the combined tree** (default jobs, DISPLAY set): pins pass, fmt warn
-  (advisory, 46 files before the formatting fix), test pass 58 s, e2e-shp pass 330 s (through
+  (advisory, 46 files before the formatting fix), test pass 58 s, e2e-web pass 330 s (through
   the shim), release pass, desktop-check 32 s, desktop-smoke 45 s, desktop-test-fiber 2 s,
-  desktop-test-net 13 s, desktop-test-engine 12 s, desktop-test-sched 76 s (with the `--shp-test`
+  desktop-test-net 13 s, desktop-test-engine 12 s, desktop-test-sched 76 s (with the `--boink-test`
   runner tests), desktop-test-real 54 s, desktop-hello 34 s, desktop-test-dvui 72 s,
   desktop-test 62 s, desktop-test-window 26 s: all steps pass. No design problem found.
 
@@ -2820,7 +2820,7 @@ although none uses a gate, and an effectful item handler copied the parts of its
 bullets of "Batch 1: core".
 
 - **Web host flavors with and without the gate engine.** `host.zig` has a comptime option
-  `gates` (`shp_options.gates`); `build.zig` builds four Shpadoinkle hosts: check
+  `gates` (`boink_options.gates`); `build.zig` builds four Boink hosts: check
   (`targets/wasm32/`), release (`targets/release/wasm32/`), check with gates
   (`targets/gates/wasm32/`) and release with gates (`targets/gates-release/wasm32/`). Without the
   engine `compile.zig` (`Compiler(..., use_gates)`) skips a gate op and compiles its child in its
@@ -2828,15 +2828,15 @@ bullets of "Batch 1: core".
   is the same), and every piece of the gate rule (`HAS_GATE`, `BEFORE`, `callDiff`, the masks,
   the moved counter, `SLOT_GATE`, `Why.gate`) is comptime-dead. Host objects: check 94,595 B,
   with gates 99,178 B; release 73,072 B, with gates 76,616 B.
-- **An app opts in by its platform.** `platforms/shpadoinkle/main.roc` is the default (no
+- **An app opts in by its platform.** `platforms/web/main.roc` is the default (no
   engine). `build.zig` (`platformFlavor`, which replaces `releasePlatform`) makes `release.roc`,
   `gates.roc` and `gates-release.roc` from it (all gitignored, as `release.roc` was). The gates
   flavors also provide `roc_drop_diff` (the glue hook of `Template.Pair`): it moved out of
   `main.roc`, which keeps a marker comment that `platformFlavor` and `scripts/release.sh` replace
   (`host/roc_platform_abi.zig` is the glue of the gates flavor; unchanged). `scripts/roc-build-app.sh`
   `release` replaces `gates.roc` by `gates-release.roc` for an app on the gates flavor.
-  `scripts/release.sh` bundles two more platforms, `shpadoinkle-signals-gates` and
-  `shpadoinkle-signals-gates-check` (urls.txt, README.md's release table). Rejected: choosing the host by detecting gates
+  `scripts/release.sh` bundles two more platforms, `boink-signals-gates` and
+  `boink-signals-gates-check` (urls.txt, README.md's release table). Rejected: choosing the host by detecting gates
   (no Roc construct can make the linker keep or drop host code: the gate code is reached from
   `reconcile`, and a provided constant or lowering flag is a run-time value; detection by
   grepping the app is fragile for apps that get gates through a package). Html's `each_eq` and
@@ -2897,7 +2897,7 @@ bullets of "Batch 1: core".
 |---|---|---|---|---|---|
 | await | 102488 | 105012 | 101892 | +2524 | -596 |
 | blocks | 108367 | 111058 | 107860 | +2691 | -507 |
-| calculator_shp | 94963 | 98335 | 94023 | +3372 | -940 |
+| calculator_tpl | 94963 | 98335 | 94023 | +3372 | -940 |
 | copies | 102882 | 104900 | 107817 | +2018 | +4935 |
 | counter | 80244 | 83749 | 79001 | +3505 | -1243 |
 | debounce | 83480 | 86995 | 82050 | +3515 | -1430 |
@@ -3002,7 +3002,7 @@ the new vocabulary. The stub in `.tmp/improve-B/stub/dvui2/` was the starting po
   `io.write!`, then the identity end write every `Ctx`-started `Io` task has; the reply effect had one).
 - **Full `scripts/ci.sh`** on the tree with this batch (and the concurrent core follow-up's uncommitted
   changes), default jobs, DISPLAY set: pins pass, fmt warn (advisory, 43 files; the new `packages/dvui`
-  modules, `Args.roc`, `styled.roc` and the typing cases are formatted), test 62 s, e2e-shp 359 s, release,
+  modules, `Args.roc`, `styled.roc` and the typing cases are formatted), test 62 s, e2e-web 359 s, release,
   desktop-check 41 s (with the typing cases), desktop-smoke 49 s, desktop-test-fiber, desktop-test-net 13 s,
   desktop-test-engine 14 s, desktop-test-sched 46 s, desktop-test-real 56 s, desktop-hello,
   desktop-test-dvui 21 s, desktop-test, desktop-test-window 26 s: all steps pass.
@@ -3076,16 +3076,16 @@ state-shade roles, the host token table, text alignment, a monospace family, the
 these edits are additive.
 
 - **Files.** New `platforms/desktop/host/windows.zig` (child windows, per-window themes, the color scheme,
-  `font_face` files and variants, `@sans`/`@mono`/`@serif`, the cursor, `SHP_SCALE`); `walk.zig` (the
+  `font_face` files and variants, `@sans`/`@mono`/`@serif`, the cursor, `BOINK_SCALE`); `walk.zig` (the
   window case hoists child windows and loads faces through `windows.zig`, `walkNode` public, the scheme in
   `applyTheme`, the new roles in `wellKnown`/`buildTheme`, `text_align`, the cursor; the old `loadFont` and
   its file reader moved to `windows.zig`); `props.zig` (`theme_dark`, `text_align`, `cursor`, the
   `font_face` variant field, `fontVariant`); `loop.zig` (the scheme each frame, main-window `on_close`,
   exit when no window is mounted, `SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE=0`, `content_scale`, the OS window
   limit raised to 32; input lines `close SEL`, `quit`, `scheme`, `expect windows`, `screenshot PATH SEL`,
-  events into the node's own DVUI window); `script.zig` (`scheme light|dark`, `SHP_SCALE`,
-  `SHP_COLOR_SCHEME`, logical rect goldens, a `text_align` style fact); `packages/dvui/{Color,Theme,Dvui}.roc`;
-  `build.zig` (`windows` in `desktop-test-dvui` and `desktop-test-window`, two `SHP_SCALE=2` runs,
+  events into the node's own DVUI window); `script.zig` (`scheme light|dark`, `BOINK_SCALE`,
+  `BOINK_COLOR_SCHEME`, logical rect goldens, a `text_align` style fact); `packages/dvui/{Color,Theme,Dvui}.roc`;
+  `build.zig` (`windows` in `desktop-test-dvui` and `desktop-test-window`, two `BOINK_SCALE=2` runs,
   `-Dfreetype`); tests: `tests/desktop/apps/windows.roc`, `scripts/windows.txt`,
   `goldens/windows-{main.rects,light.styles,dark.styles}`, `window/windows{,-hidpi}.{txt,dispatch}`,
   `window/run.sh` (two runs in DVUI's `src/fonts`).
@@ -3111,7 +3111,7 @@ these edits are additive.
   (`dvui.themeSet` inside its frame; counted in `expect themes`). Tokens inside it resolve against its
   table and its DVUI theme.
 - **System light/dark (`theme_auto`).** `Dvui.theme_auto(light, dark)` writes `theme` and `theme_dark`.
-  The host sets `Walker.dark` before every walk: the input driver's `scheme`, else `SHP_COLOR_SCHEME`,
+  The host sets `Walker.dark` before every walk: the input driver's `scheme`, else `BOINK_COLOR_SCHEME`,
   else `SDL_GetSystemTheme()` (SDL caches it; a change is an SDL event, so it wakes the loop and the next
   frame restyles: live switching with no Roc call). With a known scheme the base theme is DVUI's Adwaita
   light or dark (what DVUI picks at start); unknown keeps the theme DVUI started with. On this machine
@@ -3141,7 +3141,7 @@ these edits are additive.
   ("Preferences" grows the button by 6 px, serif text looks smaller), so every text rect would differ from
   the goldens. stb_truetype keeps one font engine for goldens and windows; FreeType is a build flag away.
 - **HiDPI.** Props are logical pixels; DVUI scales by the window's pixel density (SDL's
-  `HIGH_PIXEL_DENSITY` window and the display's content scale). `SHP_SCALE=2` multiplies DVUI's
+  `HIGH_PIXEL_DENSITY` window and the display's content scale). `BOINK_SCALE=2` multiplies DVUI's
   `content_scale` of every window (a HiDPI run on a 1x display) and, on the testing backend, makes the
   window 2x physical pixels. Rect goldens are now written in logical pixels (the physical rect divided by
   the natural scale): unchanged at scale 1; at scale 2 they are compared within 2 px or 8 %, because DVUI
@@ -3154,12 +3154,12 @@ these edits are additive.
 - **Tests.** `desktop-test-dvui -Ddesktop`: `windows` (5 events: rect and style goldens for alignment,
   families, real faces, role tokens; `scheme dark` restyles 6 nodes with 0 Roc calls, `expect themes` 1 →
   2 → 3; the child mounted in place, typing into it, `fire #prefs close`, main `close` kept by the model,
-  Quit unmounts all), the same at `SHP_SCALE=2`, `layout` at `SHP_SCALE=2` against the unchanged layout
+  Quit unmounts all), the same at `BOINK_SCALE=2`, `layout` at `BOINK_SCALE=2` against the unchanged layout
   goldens. `desktop-test-window -Ddesktop`: `windows` (x11, 7 events: a child OS window opens (`expect
   windows 2`), the title follows, typing in the child, a child screenshot, the WM close of the child runs
   its `on_close` and the OS window goes (`windows 1`), reopen and Done, the main window's close kept by its
   `on_close`, idle 1 s 0 frames, Quit ends with code 0; exit check live 0, tasks 0, tree nodes 0) and
-  `windows-hidpi` (SHP_SCALE=2: open and close the child through scaled rects). Screenshots in
+  `windows-hidpi` (BOINK_SCALE=2: open and close the child through scaled rects). Screenshots in
   `.tmp/screens/windows-{light,dark,child,hidpi}.png`.
 - **Re-baselined.** `tests/desktop/scripts/todos.txt` and `tests/desktop/window/todos.txt`: the `theme`
   attribute strings (8 new roles appended; `warning_text` of `Theme.light` from `#ffffffff` to
@@ -3263,7 +3263,7 @@ agent was stopped mid-way; its uncommitted work was reviewed, kept where sound a
 
 - **Files.** `packages/core/{Lens,Lift,Remote,Template,TestHost,View}.roc`, `packages/html/Html.roc`, the
   scope section of `packages/dvui/Dvui.roc`, `platforms/desktop/host/engine/{engine,compile}.zig`,
-  `platforms/shpadoinkle/host/host.zig` (gates flavor, messages), one line each in
+  `platforms/web/host/host.zig` (gates flavor, messages), one line each in
   `platforms/desktop/main.roc` (`Template.lower_checked`), `platforms/desktop/host/{main,loop}.zig`
   (`E.print_reports`); new `examples/desktop/pages/{app,Counter}.roc` with `tests/desktop/scripts/pages.txt`
   (in `desktop-test-engine` and `desktop-test-dvui`); `tests/desktop/check.sh` (also `examples/desktop/*/app.roc`);
@@ -3332,7 +3332,7 @@ agent was stopped mid-way; its uncommitted work was reviewed, kept where sound a
   nothing: the attribute lowerer is a parameter of `lower_node` (`LowerAttr`), so the web apps carry no code for
   it; measured, an op of its own in `lower` cost every web app 95 to 340 B, and the web check host's report 150 B
   more. (2) *Duplicate keys and wrong hints in release builds*: the desktop engine runs its checks in every build
-  (`CHECK`), and a run that nobody takes the report from (`--run`, a window without `SHP_CHECK`) prints each new
+  (`CHECK`), and a run that nobody takes the report from (`--run`, a window without `BOINK_CHECK`) prints each new
   line to stderr once, at most 20 (`print_reports`, `flushReport`). So the desktop checks every hinted write, not
   every 64th. The web release host keeps no check (its size is the point of the release flavor). Tests: a
   `compile.zig` unit test, the `Template` expect of `lower_checked`.
@@ -3354,7 +3354,7 @@ agent was stopped mid-way; its uncommitted work was reviewed, kept where sound a
 |---|---|---|---|
 | await | 101892 | 101730 | -162 |
 | blocks | 107860 | 107460 | -400 |
-| calculator_shp | 94023 | 93865 | -158 |
+| calculator_tpl | 94023 | 93865 | -158 |
 | copies | 107817 | 107682 | -135 |
 | counter | 79001 | 78791 | -210 |
 | debounce | 82050 | 81834 | -216 |
@@ -3378,7 +3378,7 @@ agent was stopped mid-way; its uncommitted work was reviewed, kept where sound a
 | todomvc | 127487 | 127172 | -315 |
 | upload | 101351 | 101135 | -216 |
 
-- **Tests.** `roc test`: core 44, html 38, dvui 101, platform 56, tests/unit 90, tests/unit/desktop 111, examples/desktop/pages 128 (all pass); `zig build test` passes; `tests/desktop/check.sh` (`desktop-check`: 16 examples, 20 typing cases); `desktop-test-engine` (counter, todos, signup, lists 28 events, gates, pages, at speed and dev); `e2e-shp` via the ci.sh shim (pass, 354 s); `desktop-test-real` (all passed); `compile.zig` unit tests (desktop 6, web 13). `desktop-test-sched` and `desktop-test-dvui -Ddesktop` stop at another part's in-progress work (sched `rules` and `lists`: part C's task names `[#rows job]`; dvui: part B's new `extras` goldens), so their apps were run one by one with the same host objects: sched search, signup, scopes, crash, mirrors, dashboard, uploads, checks, chat, ticker equal at seeds 0 to 20 (rules and lists differ only in C's task names); dvui counter, todos, signup, lists, gates, pages, textsync, styled, overlays, controls, cull pass.
+- **Tests.** `roc test`: core 44, html 38, dvui 101, platform 56, tests/unit 90, tests/unit/desktop 111, examples/desktop/pages 128 (all pass); `zig build test` passes; `tests/desktop/check.sh` (`desktop-check`: 16 examples, 20 typing cases); `desktop-test-engine` (counter, todos, signup, lists 28 events, gates, pages, at speed and dev); `e2e-web` via the ci.sh shim (pass, 354 s); `desktop-test-real` (all passed); `compile.zig` unit tests (desktop 6, web 13). `desktop-test-sched` and `desktop-test-dvui -Ddesktop` stop at another part's in-progress work (sched `rules` and `lists`: part C's task names `[#rows job]`; dvui: part B's new `extras` goldens), so their apps were run one by one with the same host objects: sched search, signup, scopes, crash, mirrors, dashboard, uploads, checks, chat, ticker equal at seeds 0 to 20 (rules and lists differ only in C's task names); dvui counter, todos, signup, lists, gates, pages, textsync, styled, overlays, controls, cull pass.
 - **From the stopped agent.** Kept: `Lens.filtered`/`find`/`case`/`put`/`lawful`/`map_local`/`map_shared`,
   `focus_policy`/`each_policy` with the wide gate in both hosts and `TestHost`, `memo`, `switch_on`,
   `each_with_eq`, the gated `Dvui.each_with`/`each_shared`, `Dvui.each = each_eq_computed` and `each_computed`,
@@ -3403,12 +3403,12 @@ pass verified it, fixed what was wrong and did the rest.
   30 to 56 on both hosts, the simulation's virtual files, children, choosers; named paths;
   the JSON trace; the log hooks), `guard.zig` (the pure-loop stop, `on_fatal`), `sched.zig`
   (`task_calls`), `roc.zig` (the main-stack crash message reaches the crash file), `main.zig`
-  (`--shp-trace=FILE.json`, `--shp-monkey`, `SHP_LOG=0` in test modes), `runner.zig`,
+  (`--boink-trace=FILE.json`, `--boink-monkey`, `BOINK_LOG=0` in test modes), `runner.zig`,
   `script.zig` (`monkey`), `loop.zig` (two lines: install the SDL hooks), `http.zig`
-  (`max_bytes`, `SHP_CA_FILE`); `packages/core/Io.roc` (additive: `Io.restrict`, `Allow`,
+  (`max_bytes`, `BOINK_CA_FILE`); `packages/core/Io.roc` (additive: `Io.restrict`, `Allow`,
   `Request.max_bytes`); `packages/dvui/Dvui.roc` (additive: `task_or`). Tests:
   `tests/desktop/apps/{fsprobe,pureloop}.roc`, `tests/desktop/real/fsprobe.expected`,
-  `tests/desktop/sched/notes.{txt,expected}`, run.sh additions in `real/` and `shptest/`.
+  `tests/desktop/sched/notes.{txt,expected}`, run.sh additions in `real/` and `boinktest/`.
   Examples: `examples/desktop/notes.roc`, `lookup.{roc,test.txt}`. Release: `build.zig`
   (`desktop-release`, `desktop-release-smoke`), `scripts/package-desktop.sh`,
   `scripts/api-check.sh`, `scripts/cookbook-files.py`, `SECURITY.md`. Docs: `docs/desktop/`
@@ -3419,13 +3419,13 @@ pass verified it, fixed what was wrong and did the rest.
   then SIGKILL after 2 s, stdout+stderr bounded together, an exec error through a CLOEXEC pipe,
   a spawned child's pump that stops reading at 1 MiB), `watch.zig` (file watches through the
   directory, so an atomic save is one `Modified`; a polling fallback when no inotify instance
-  is left, which is this machine's state), `Io.restrict`, `max_bytes`, the `SHP_CA_FILE` fix,
+  is left, which is this machine's state), `Io.restrict`, `max_bytes`, the `BOINK_CA_FILE` fix,
   `task_or`, `fsprobe.roc`. **Fixed:** `file` lines worked only after `sim`, but task nodes
   start at `sim` (now before or after it); the predecessor declared `tasks.os_hooks` but no
   window implementation existed (written: `oshooks_sdl.zig`). **Redone:** nothing else.
 - **Finding (fixed): the law never ran per turn in real check runs.** Both hosts called
   `tasks.setCheckLaw(check)` and then `enableReal`, which resets `real` (`real = .{}`) and so
-  cleared `check_law`: `SHP_CHECK=1 --run` and window `--input` runs checked the law only where
+  cleared `check_law`: `BOINK_CHECK=1 --run` and window `--input` runs checked the law only where
   the driver did. `setCheckLaw` now survives `enableReal` (`check_wanted`). Every suite passes
   with the law really on.
 - **API as built (deviations from the doc's 5.3 sketch).** `File.watch!(io, path, on_change!)`
@@ -3441,7 +3441,7 @@ pass verified it, fixed what was wrong and did the rest.
 - **Choosers.** In a window SDL3's file dialogs (`SDL_ShowFileDialogWithProperties`: the desktop
   portal over D-Bus, else zenity; DVUI's SDL build compiles SDL's unix dialog sources); the
   answer comes back as a completion, so a canceled task's late answer is dropped as stale. Not
-  covered by an automated test (the portal dialog is interactive). Headless: `SHP_CHOOSER`.
+  covered by an automated test (the portal dialog is interactive). Headless: `BOINK_CHOOSER`.
   **Clipboard** in a window: SDL's; proven by the release smoke (Copy then Paste in the notes
   app, in an X11 window, through the path-B binary).
 - **Named task paths.** A task node's path starts with the `id` of the nearest element around it
@@ -3452,9 +3452,9 @@ pass verified it, fixed what was wrong and did the rest.
   failures, crashes, the watchdog, busy tasks, fatal errors) also goes to
   `$XDG_STATE_HOME/<app>/log` with the UTC time, rotated to `log.1` past 1 MiB at the start;
   `guard.fatal` writes `crash-<ms>.txt` (message, the last 50 trace events from a ring kept in
-  real mode, the live tasks), fixed buffers and raw syscalls only. Real mode only; `SHP_LOG=0`
+  real mode, the live tasks), fixed buffers and raw syscalls only. Real mode only; `BOINK_LOG=0`
   and the test modes turn it off; the fd is closed before the exit check counts fds.
-- **`--shp-trace=FILE.json`**: Chrome trace events (Perfetto): `thread_name` per task (its
+- **`--boink-trace=FILE.json`**: Chrome trace events (Perfetto): `thread_name` per task (its
   path), B/E spans per task life and per waiting kind (`wait kind N`), every trace line as an
   instant on its task's track. The real test parses it (99 events, 4 task spans, 44 waits for
   `tool`).
@@ -3464,13 +3464,13 @@ pass verified it, fixed what was wrong and did the rest.
   code, the handler rewrites the saved context like the guard-hit path and the task is
   abandoned with the new reason `pure_loop` (R14 line, then the app goes on). Its doc said
   "the check build": there is no separate check build of the desktop host, so it is armed by
-  `--shp-check`/`SHP_CHECK=1`. Test: `pureloop.roc` (6 s).
+  `--boink-check`/`BOINK_CHECK=1`. Test: `pureloop.roc` (6 s).
 - **Timers.** `Timer.every!` (tick n at start + n x ms on kind 18, late ticks skipped),
   `debounce!` (`io.latest!` plus a sleep), `monotonic!`. Throttle is a cookbook recipe.
-- **Monkey mode.** `monkey SEED STEPS [MS]` in scripts and `--shp-monkey SEED STEPS` after each
+- **Monkey mode.** `monkey SEED STEPS [MS]` in scripts and `--boink-monkey SEED STEPS` after each
   script: random `click`/`input`/`change`/`submit` on live elements with that handler, random
   data, the simulation clock moved 0 to MS ms, the usual checks after each, at most 10,000
-  steps. The same events in every `--shp-seeds` run (the seeds vary same-time timer order).
+  steps. The same events in every `--boink-seeds` run (the seeds vary same-time timer order).
   300 events after `search.test.txt` and `notes.txt` pass.
 - **Release path B** (`zig build desktop-release [-Ddesktop]`, `scripts/package-desktop.sh`).
   Roc's x64glibc linking takes the platform's `inputs` in order: `["crt1.o", "libhost.a", app,
@@ -3484,7 +3484,7 @@ pass verified it, fixed what was wrong and did the rest.
   9.6 MB, headless 2.2 MB, needing only libc/libm/libpthread/libdl; the SDK archive 6.0 MB; the
   notes app tarball 4.0 MB. **The smoke** (`desktop-release-smoke`, also in `ci.sh`) unpacks the
   SDK in a fresh folder, `roc build`s stdio, counter, notes and lines (headless flavor) there,
-  runs stdio and lines with `--shp-run` (output, exit check), counter `--smoke`, checks no
+  runs stdio and lines with `--boink-run` (output, exit check), counter `--smoke`, checks no
   debug info and no build path, and with a display runs counter and notes in X11 windows.
   The checkout's platform stays path A (`output: Archive`); the script rewrites the target.
   **Not done:** URL bundles of the desktop platform (`roc bundle` with ~45 MB of host archives,
@@ -3495,8 +3495,8 @@ pass verified it, fixed what was wrong and did the rest.
   attribute string (it would need base64 at view build). The app tarball ships `assets/` next
   to the binary instead: fonts are found there (2B), but **images are read from the working
   directory only** (`widgets.readFile`): for area B.
-- **Small items.** `Io.Request.max_bytes` (the pseudo header `shp-max-bytes`, never sent);
-  `SHP_CA_FILE` relative paths made absolute at the start with a clear line when unreadable
+- **Small items.** `Io.Request.max_bytes` (the pseudo header `boink-max-bytes`, never sent);
+  `BOINK_CA_FILE` relative paths made absolute at the start with a clear line when unreadable
   (follow-up 8); the cookbook's `lookup` test exists and runs in `desktop-test-sched`, and
   `scripts/cookbook-files.py check` keeps the two cookbook blocks equal to the files (follow-up
   9); `SECURITY.md`; `scripts/api-check.sh [REF]` (`roc check` of REF's examples against the
@@ -3515,7 +3515,7 @@ pass verified it, fixed what was wrong and did the rest.
 - **Tests run** (all pass): `desktop-test-real` (fsprobe, the log file, the JSON trace, pureloop
   and the crash file, plus every earlier case), `desktop-test-sched` (notes at seeds 0 to 20 and
   both opts, the cookbook lookup, monkey runs in the runner tests), `desktop-test-net`,
-  `desktop-test-engine`, `desktop-test` (notes with `--shp-seeds 0..5 --shp-monkey 3 200`),
+  `desktop-test-engine`, `desktop-test` (notes with `--boink-seeds 0..5 --boink-monkey 3 200`),
   `desktop-check` (`tests/desktop/check.sh`), `desktop-test-window -Ddesktop`,
   `desktop-test-dvui -Ddesktop`, `zig build release`, `desktop-release-smoke -Ddesktop`.
 
@@ -3556,7 +3556,7 @@ extraction are not part of it.
   empties the op list; JS empties it when it applied it (`stat_ops`, which `apply` calls), and runs
   `apply` after a task's next wait and at its end (`flush`). Task nodes ("task" subscriptions)
   start after the update that mounted them (`fire`).
-- **Kinds on the web.** 1 HTTP (`fetch`; `shp-max-bytes` enforced, not sent), 2 sleep, 3 yield
+- **Kinds on the web.** 1 HTTP (`fetch`; `boink-max-bytes` enforced, not sent), 2 sleep, 3 yield
   (a macrotask), 13 `when!` (woken after each update), 16 digest (Web Crypto; it waits) wait;
   5 now, 18 monotonic, 11 print (console), 12, 14 (task error: `app.taskErrors` and the console,
   no path), 15 exit (nothing), 17, 19 answer at once; 10 is end of input; any other kind is status
@@ -3603,7 +3603,7 @@ extraction are not part of it.
 "Phase 18 (part): Html task handlers" left in R1, R12 and R13 are closed, R9 and R15 in part.
 Core and the desktop are unchanged.
 
-- **`pf.Task`** (`platforms/shpadoinkle/Task.roc`) is the desktop module with four host calls
+- **`pf.Task`** (`platforms/web/Task.roc`) is the desktop module with four host calls
   swapped: a child is `Host.spawn!` (`roc_spawn`, a new hosted function linked only by apps that
   import `Task`), which keeps the boxed child as a task (`task_fn`) with its parent's block and
   owner and pushes effect SPAWN 17 (id, parent); `await!` waits with wait kind 160 (join: 3
@@ -3627,7 +3627,7 @@ Core and the desktop are unchanged.
   through `Canceled` and their defers apply (the desktop abandons the ancestors; here they run on
   to their next `?`). The crash message (the check host logs it) and the path go to
   `app.taskFailures`.
-- **`pf.WebSocket`** (`platforms/shpadoinkle/WebSocket.roc`) has the desktop's types (`Conn`,
+- **`pf.WebSocket`** (`platforms/web/WebSocket.roc`) has the desktop's types (`Conn`,
   `Errors`, `Error`, `connect!`, `connector`, `ops`) over `Host.wait!` kinds 120 to 128, with the
   answer unpacked as `Io.of_task` does. The runtime keeps a queue of whole messages per
   connection (`sockets`); `receive!` and `receive_within!` wait (a canceled or timed-out receive
@@ -3694,7 +3694,7 @@ Core and the desktop are unchanged.
   closes; a `Task.scope!` that closes its connection when it returns; nothing left open);
   `tests/e2e/chat_test.roc` on `examples/chat.roc` (history and two sockets at once, typing over
   the presence socket and its 3 s timer, a send from a submit handler broadcast back, a server
-  kick and the reconnect, a send after it). `platforms/shpadoinkle/WebSocket.roc` expects
+  kick and the reconnect, a send after it). `platforms/web/WebSocket.roc` expects
   (answer decoding). The dev server speaks WebSocket by hand (no npm package): `/ws/echo`,
   `/ws/chat`, `/ws/presence`, `/ws/log`, `/ws/kick`, `/api/history`.
 - **Same source on both platforms.** The task code of `examples/chat.roc` is
@@ -3734,11 +3734,11 @@ The desktop engine was a fork of the block host's (phase 7). Now both hosts buil
   blocks and handles, the env, mount, refresh, keyed reconcile, gates with the wide gate, the
   hints, the debug check with its broken-promise lines, `runActs` (dispatch), `writeFrom`,
   `refreshAll`), `compile.zig` (one compiler, `Options.output` `.html` or `.tree`, `gates`),
-  `keyed.zig` (moved from `platforms/shpadoinkle/host/`), `lis.zig` (moved from `hostlib/`;
+  `keyed.zig` (moved from `platforms/web/host/`), `lis.zig` (moved from `hostlib/`;
   `hostlib.lis` is still exported for the Joy host), `root.zig`, and the compiler tests
   `compile_html_test.zig` and `compile_tree_test.zig` (the two hosts' tests, moved unchanged but
-  for imports and the `Compiler(...)` options). Deleted: `platforms/shpadoinkle/host/{compile,keyed}.zig`,
-  `platforms/desktop/host/engine/{compile,keyed,lis}.zig`. `platforms/shpadoinkle/host/host.zig`
+  for imports and the `Compiler(...)` options). Deleted: `platforms/web/host/{compile,keyed}.zig`,
+  `platforms/desktop/host/engine/{compile,keyed,lis}.zig`. `platforms/web/host/host.zig`
   keeps its effects, replies, JSPI tasks, the model before a gated write and the capture check, and
   gives the engine its parameters (`Web`); `platforms/desktop/host/engine/engine.zig` is the desktop's
   `Engine(Sink)` around the shared core (`Core`): the Roc ABI of `roc.zig`, the sink calls, R9's
@@ -3783,7 +3783,7 @@ The desktop engine was a fork of the block host's (phase 7). Now both hosts buil
   `envOf`), the entry points (`start`, the `dispatch`/`fire` wrappers), the web's capture check and
   the desktop's report printing and `deinit`. They read and write different state on each platform.
 - **Build.** The web hosts get the engine through `hostlib` (`lib.engine`). The desktop builds it
-  as module `shp_engine` (added in `addTls`, which every desktop host module calls; the target is the
+  as module `boink_engine` (added in `addTls`, which every desktop host module calls; the target is the
   host's); `desktop-test-engine` runs its tests as `engine-unit-shared`, then `props` and `tree`.
   `zig build test` runs them in `hostlib`'s test (the separate `compile.zig` and `keyed.zig` test
   binaries are gone).
@@ -3792,7 +3792,7 @@ The desktop engine was a fork of the block host's (phase 7). Now both hosts buil
   `hostlib/engine/` 2,364 (of which tests 448), web `host.zig` 1,416, desktop `engine.zig` 505: 4,285
   (-800; the engine logic, about 1,000 lines, is now in one place).
 - **Tests.** `zig build test` passes. The full `scripts/ci.sh` (`CI_TIMEOUT=600`) passes all 17 steps,
-  including `e2e-shp` and every desktop suite; `fmt` stays advisory, as before. Results are in
+  including `e2e-web` and every desktop suite; `fmt` stays advisory, as before. Results are in
   `.tmp/engine-x/ci.tsv`. The shared engine's unit tests are 29: HTML compiler 13, tree compiler 6,
   keyed 6, LIS 4.
 
@@ -3915,14 +3915,14 @@ is asked for. (c) is the only option that meets "no system plugin" and "the them
 
 **Implementation (`platforms/desktop/host/decor.zig`, new).**
 - `chooseVideo` (called by `loop.zig` before SDL starts, replacing the old video selection):
-  - Driver: a user's `SDL_VIDEO_DRIVER` is kept. `SHP_VIDEO=x11|wayland` picks one. Otherwise
+  - Driver: a user's `SDL_VIDEO_DRIVER` is kept. `BOINK_VIDEO=x11|wayland` picks one. Otherwise
     Wayland when `WAYLAND_DISPLAY` is set, else X11. XWayland is no longer the default on GNOME.
   - Decorations on Wayland, in this order:
-    1. `SHP_DECOR=none|app` when set.
-    2. libdecor when asked for (`SHP_DECOR=libdecor`, `LIBDECOR_PLUGIN_DIR` set, or a plugin
-       directory in `SHP_LIBDECOR_DIR` or `libdecor/` next to the binary, as before). In this mode
+    1. `BOINK_DECOR=none|app` when set.
+    2. libdecor when asked for (`BOINK_DECOR=libdecor`, `LIBDECOR_PLUGIN_DIR` set, or a plugin
+       directory in `BOINK_LIBDECOR_DIR` or `libdecor/` next to the binary, as before). In this mode
        the host first restores every `NAME` that has a `NAME_VSCODE_SNAP_ORIG` (empty means unset).
-    3. `SHP_DECOR=server`.
+    3. `BOINK_DECOR=server`.
     4. Otherwise a probe: one short connection of its own (libwayland-client loaded with `dlopen`,
        as SDL loads it; `wl_display.get_registry` through `wl_proxy_marshal_array_flags`; one
        roundtrip) looks for `zxdg_decoration_manager_v1`. If it is there, `server`; if not, `app`.
@@ -3969,7 +3969,7 @@ is asked for. (c) is the only option that meets "no system plugin" and "the them
 
 **Tests.**
 - `desktop-test-window` has a new run, `windows-wayland` (`tests/desktop/window/windows-wayland.txt`,
-  with a golden `.dispatch`). It runs when `WAYLAND_DISPLAY` is set, with `SHP_DECOR=app` so that a
+  with a golden `.dispatch`). It runs when `WAYLAND_DISPLAY` is set, with `BOINK_DECOR=app` so that a
   compositor with server-side decorations also runs it. It covers: the bar in light and dark;
   hit-test points (bar, content, button, the four edges); a child window's bar and hit test; the
   child's bar close going through its `on_close`; maximize on the real compositor (`until 3000
@@ -3981,7 +3981,7 @@ is asked for. (c) is the only option that meets "no system plugin" and "the them
   `decor-maximized.png`, `decor-hidpi.png`, `decor-counter.png`.
 
 **Real input and the guided check (follow-up).**
-- **The window event log.** `SHP_LOG_WINDOW=1` (`decor.installLog`, an SDL event watch installed
+- **The window event log.** `BOINK_LOG_WINDOW=1` (`decor.installLog`, an SDL event watch installed
   in `loop.zig`) prints window and pointer events as `[win]` lines: `mode`, `size` at a window's
   first frame, and `decor` with the bar's height and button centers whenever they change. Both
   checks below read this log, not the app's state.
@@ -4001,7 +4001,7 @@ is asked for. (c) is the only option that meets "no system plugin" and "the them
   - Safety: it presses only with the focus and the pointer at the target, aborts on `leave` or
     `blur`, uses small steps, and only the left button, never a key. On every exit path it releases
     the button and destroys the device, and a 90 s alarm bounds the run.
-  - `run.sh` runs it only with `SHP_REAL_INPUT=1` and a Wayland display, so never by default or in
+  - `run.sh` runs it only with `BOINK_REAL_INPUT=1` and a Wayland display, so never by default or in
     `ci.sh`. It has not been run on the live session: the user may be working there. `--dry-run`
     runs the same steps against a simulated compositor (acceleration, move and resize grabs,
     buttons) and prints the planned events.
@@ -4010,7 +4010,7 @@ is asked for. (c) is the only option that meets "no system plugin" and "the them
   - `desktop-test-window` runs the dry run every time.
 - **Manual: `tests/desktop/manual/decor.sh [wayland|x11|server|libdecor] [--exe PATH]`**, about a
   minute.
-  - It builds the counter unless `--exe` is given, and runs it with `SHP_LOG_WINDOW=1`.
+  - It builds the counter unless `--exe` is given, and runs it with `BOINK_LOG_WINDOW=1`.
   - Five steps, one instruction at a time, each checked from the events within 30 s: drag the
     bar, resize, minimize and bring the window back from the dock, maximize and restore, close
     (`close`, exit code 0).
@@ -4032,14 +4032,14 @@ is asked for. (c) is the only option that meets "no system plugin" and "the them
     pointer grab. SDL's code path for them is the one checked here (`Wayland_ProcessHitTest` →
     `xdg_toplevel_move` and `resize`).
   - Minimize: the request goes out; the script cannot observe it (xdg-shell has no minimized state).
-  - `SHP_SCALE=2`: the bar scales and the hit test follows (`expect hit` passes).
-  - libdecor's GTK plugin works once the snap environment is restored (`SHP_DECOR=libdecor`: the
+  - `BOINK_SCALE=2`: the bar scales and the hit test follows (`expect hit` passes).
+  - libdecor's GTK plugin works once the snap environment is restored (`BOINK_DECOR=libdecor`: the
     run passes, no abort).
 - Not available here, so inferred from SDL's source:
   - KDE Plasma, sway, labwc, Hyprland, COSMIC: they offer `zxdg_decoration_manager_v1`, so the
     probe gives `server` and SDL asks for server-side mode. A compositor that answers
     `client_side` anyway gives an undecorated window, because SDL falls back only to libdecor;
-    `SHP_DECOR=app` fixes that.
+    `BOINK_DECOR=app` fixes that.
   - Weston has no xdg-decoration, so it gets `app`, as GNOME does.
   - No nested compositor (weston, mutter) is installed. The real GNOME session was used.
 - A real HiDPI display (natural scale 2) was not available. The rects come from DVUI in physical
@@ -4054,9 +4054,9 @@ dependency, no new `DT_NEEDED`; libwayland-client is `dlopen`ed only for the pro
   click).
 - The bar always shows minimize, maximize and close. GNOME's `button-layout` setting is not read.
 - There is no shadow, and the resize band is inside the window.
-- In a very narrow window, or with `SHP_SCALE` making the content larger than the window, the
+- In a very narrow window, or with `BOINK_SCALE` making the content larger than the window, the
   title ellipsizes to nothing before the buttons move.
-- Not a cairo plugin bundle. (a) is not built; the `SHP_LIBDECOR_DIR` and `libdecor/` hooks remain
+- Not a cairo plugin bundle. (a) is not built; the `BOINK_LIBDECOR_DIR` and `libdecor/` hooks remain
   for anyone who ships one.
 
 ### Desktop: subscriptions, widgets 3
@@ -4071,7 +4071,7 @@ idle window sends nothing and idle CPU stays 0.
 - `on_appearance(|{ scheme, reduced_motion, scale }, m| ...)`: one record for the three; it
   sends on any change, so it includes `on_scheme`'s changes (that stays for apps that want only
   the scheme). `scale` is DVUI's natural scale times the content scale. `reduced_motion` comes
-  from `SHP_REDUCED_MOTION=1` or the driver's `motion reduce|full`: no OS setting is read (SDL
+  from `BOINK_REDUCED_MOTION=1` or the driver's `motion reduce|full`: no OS setting is read (SDL
   exposes none; GNOME's `enable-animations` would need GSettings).
 - `on_quit(|reason, m| ...)`: `System` (SDL_EVENT_QUIT: a signal, session end) or `LastWindow`
   (the main window closed without `on_close`). The record runs before the exit; the app cannot
@@ -4155,7 +4155,7 @@ The glue is `platforms/desktop/host/style.zig`:
 - the UA sheet
 - HTML element aliases
 - the tree adapter
-- per-window sheets and theme roles as `--shp-<role>` variables (a `theme_token` resolved at
+- per-window sheets and theme roles as `--boink-<role>` variables (a `theme_token` resolved at
   draw time, so a theme switch needs no restyle)
 - the restyle queue
 - sharing
@@ -4182,7 +4182,7 @@ that rank, and the mapping is applied per property group at its winner's rank, i
 the reverse order gives 4.
 
 **When it runs.** The styler is off until a `css` or `stylesheet` attribute appears (or
-`SHP_CSS_FULL=1`). A node is engaged only when its window has author sheets or it has inline
+`BOINK_CSS_FULL=1`). A node is engaged only when its window has author sheets or it has inline
 CSS. Other nodes keep today's typed path, so apps without CSS cost nothing and keep their
 goldens.
 
@@ -4221,7 +4221,7 @@ Idle CPU in a real window with the engine on (`todos-css` in `desktop-test-windo
 
 **Tests.**
 - `todos-look` (examples/desktop/todos.roc), `todos-css` (tests/desktop/apps/todos_css.roc,
-  stylesheet and inline CSS) and `todos-full` (todos.roc with `SHP_CSS_FULL=1`) give the same
+  stylesheet and inline CSS) and `todos-full` (todos.roc with `BOINK_CSS_FULL=1`) give the same
   `todos*.rects`/`.styles` goldens byte for byte. The goldens were written at HEAD before any
   engine change.
 - `css` covers the rest: sheets from the model, `class_of`, `:checked +`, hover sampling,
@@ -4245,7 +4245,7 @@ check (`tailwindLike`, M1).
 
 **Pipeline.**
 - `app.css` next to the app: `@import "tailwindcss" source(none)`, the preset
-  `packages/dvui/shpadoinkle.css`, `@source "./"`, optionally
+  `packages/dvui/boink.css`, `@source "./"`, optionally
   `@custom-variant dark (&:where(.dark, .dark *))`.
 - `scripts/tailwind.sh -i app.css -o tw.css`: the pinned standalone CLI (v4.3.5, MIT, one
   binary, no Node). It is downloaded on first use into `tools/tailwind/4.3.5/`, for
@@ -4262,8 +4262,8 @@ check (`tailwindLike`, M1).
   `examples/desktop/tailwind/todos.roc --live-css=FILE` does this: no restart, and the
   model survives.
 
-**Theme bridge.** `shpadoinkle.css` is an `@theme` block: `--color-<role>` (and
-`--color-on-primary`, `--color-muted`, ...) is `var(--shp-<role>)`, so `bg-primary` reaches a
+**Theme bridge.** `boink.css` is an `@theme` block: `--color-<role>` (and
+`--color-on-primary`, `--color-muted`, ...) is `var(--boink-<role>)`, so `bg-primary` reaches a
 role through the general `var()` path. It also sets the browser's default 16px on `html`.
 
 **Engine additions** (`css/`; fixtures in `fixtures.txt`, 9 new cases, two on real
@@ -4355,7 +4355,7 @@ Tailwind output checked in under `css/tailwind/`, included with `include FILE`):
 Milestone M3 of docs/gpu/styling-css.md: the Zig port of Taffy (`zig/taffy`, a path
 dependency like `zig/tls-records`) lays out a window's tree; DVUI only paints and handles
 input at the rects Taffy gives. Opt-in: `Dvui.layout(Css)` on a window, or
-`SHP_LAYOUT=css` for every window without the prop (`Dvui.layout(Dvui)` keeps DVUI's).
+`BOINK_LAYOUT=css` for every window without the prop (`Dvui.layout(Dvui)` keeps DVUI's).
 
 **Files.** `host/layout.zig` (no DVUI: the retained layout tree, the style mapping, Taffy's
 tree interface, the measure functions; unit tests in `desktop-test-engine`), `host/place.zig`
@@ -4412,10 +4412,10 @@ unbounded main axis (its overflow axis is `scroll`), its inner box takes the chi
 extent as min size, and its scrollbar width is the gutter DVUI drew last frame. Overlays
 (dialogs, popovers, menus, toasts) are separate roots in DVUI's floating windows.
 
-**Tests.** `desktop-test-dvui` runs every app script again with `SHP_LAYOUT=css` (both
+**Tests.** `desktop-test-dvui` runs every app script again with `BOINK_LAYOUT=css` (both
 opts); their `.rects` goldens are under `tests/desktop/goldens/css/` (the `.styles`
 goldens are shared: the layout changes no style). `desktop-test-window` runs `run.sh`
-twice, the second time with `SHP_LAYOUT=css` (`<name>-css.txt` inputs where coordinates
+twice, the second time with `BOINK_LAYOUT=css` (`<name>-css.txt` inputs where coordinates
 differ: tag rects have no gap margin). `tests/desktop/apps/flexgrid.roc` (a
 `Dvui.layout(Css)` window, so both modes) checks flex grow/shrink/basis, wrap, grid
 templates/areas/spans, absolute insets, percent sizes, wrapped text, 10,000 culled rows,
@@ -4442,8 +4442,8 @@ runs, 23 us per run, 0.53 ms at most in a frame; flexgrid 5 runs, 102 us per run
 
 The user's decision (2026-11-21): the CSS (Taffy) layout of "CSS M3" is the default of every window.
 
-**Switch.** `place.State.default` is `.css`; `SHP_LAYOUT=dvui` makes DVUI's layout the default of every
-window (`SHP_LAYOUT=css` is the default spelled out); `Dvui.layout(Dvui)` keeps it for one window and is
+**Switch.** `place.State.default` is `.css`; `BOINK_LAYOUT=dvui` makes DVUI's layout the default of every
+window (`BOINK_LAYOUT=css` is the default spelled out); `Dvui.layout(Dvui)` keeps it for one window and is
 **deprecated** (kept for one release; then the DVUI layout path and its emulations, the gap margins,
 `justifySpacer`, `walkGrid`/`widgets.gridCols` and `widgets3.flowJustify`, are removed).
 `style.layout_css` (the M1/M2 "until M3" check lines) defaults to true accordingly.
@@ -4478,9 +4478,9 @@ frames still do no layout. Left: `cull` settles in 4 frames (DVUI's layout 3): D
 list's rows, and their width follows the list leaf one frame later.
 
 **Goldens.** `tests/desktop/goldens/*.rects` are the CSS layout's (moved from `css/`); the DVUI layout's
-moved to `goldens/dvui/` and are read under `SHP_LAYOUT=dvui` (script.zig). `desktop-test-dvui` runs each
-script by default and again with `SHP_LAYOUT=dvui`; the window suite runs `run.sh` twice, the second time
-with `SHP_LAYOUT=dvui` (`<name>-dvui.txt` inputs; `widgets-css.txt` became `widgets.txt`, the old
+moved to `goldens/dvui/` and are read under `BOINK_LAYOUT=dvui` (script.zig). `desktop-test-dvui` runs each
+script by default and again with `BOINK_LAYOUT=dvui`; the window suite runs `run.sh` twice, the second time
+with `BOINK_LAYOUT=dvui` (`<name>-dvui.txt` inputs; `widgets-css.txt` became `widgets.txt`, the old
 `widgets.txt` `widgets-dvui.txt`). Every moved golden is byte for byte the reviewed `css/` one except
 eight, re-recorded for the whole-pixel measures: `css`, `css-wide` (14.4 px labels 14 everywhere, rows
 16, the page 177 → 174), `extras-forms` (`#toast` 27 → 28), `extras-styles` (a 19.6 label 19 → 20),

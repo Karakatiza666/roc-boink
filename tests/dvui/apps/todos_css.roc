@@ -25,7 +25,7 @@ init : Model
 init = { todos: [], draft: "", next_id: 0, dark: False }
 
 ## The sheet: classes for the bar, the list and the rows; theme roles are custom
-## properties (`--shp-*`), so the theme switch needs no restyle.
+## properties (`--boink-*`), so the theme switch needs no restyle.
 sheet : Str
 sheet =
 	\\.bar { display: flex; gap: 8px; align-items: flex-start }
@@ -33,9 +33,9 @@ sheet =
 	\\scroll { flex: 1 }
 	\\.list { gap: 4px }
 	\\.todo { gap: 8px; align-items: center; padding: 4px 8px; border-radius: 4px }
-	\\.todo:hover { background: var(--shp-primary-weak) }
+	\\.todo:hover { background: var(--boink-primary-weak) }
 	\\.todo > label { flex: 1; white-space: normal }
-	\\.footer { color: var(--shp-text-muted) }
+	\\.footer { color: var(--boink-text-muted) }
 
 view : View(Model)
 view =
@@ -43,7 +43,7 @@ view =
 		[Dvui.stylesheet(sheet), Dvui.title_of(|m| "Todos (${left(m).to_str()})"), Dvui.size(480, 640), Dvui.theme_of(|m| if (m.dark) Theme.dark else Theme.light)],
 		[
 			Dvui.column(
-				[Dvui.style("padding: 16px; gap: 8px; background: var(--shp-surface)")],
+				[Dvui.style("padding: 16px; gap: 8px; background: var(--boink-surface)")],
 				[
 					Dvui.row(
 						[Dvui.class("bar")],

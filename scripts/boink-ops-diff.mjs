@@ -1,11 +1,11 @@
-// The release-ops platform flavor against the release flavor (docs/SHPC_DESIGN.md 5.10):
+// The release-ops platform flavor against the release flavor (docs/TEMPLATES_DESIGN.md 5.10):
 // the same actions on both builds of each template app, then the DOM and the host
 // counters (`app.stats`: DOM ops, write bytes) must be equal after each step. Hole calls
 // may only fall: release-ops has the read and write sets of the template (5.11), so it
 // skips holes that read no written field. Prints the hole calls of both, summed.
-// Usage: node shpc-ops-diff.mjs <release url> <release-ops url>. Prints one line per app.
+// Usage: node boink-ops-diff.mjs <release url> <release-ops url>. Prints one line per app.
 // ES modules ignore NODE_PATH: the script gets the Playwright module path from the environment.
-const { chromium } = await import(process.env.SHP_PLAYWRIGHT);
+const { chromium } = await import(process.env.BOINK_PLAYWRIGHT);
 
 const [relUrl, opsUrl] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -55,10 +55,10 @@ const apps = {
 
 const browser = await chromium.launch();
 let bad = 0;
-// SHP_DIFF_APPS: the apps to step (default all); SHP_DIFF_MAX: `name=calls ...`, the most hole
+// BOINK_DIFF_APPS: the apps to step (default all); BOINK_DIFF_MAX: `name=calls ...`, the most hole
 // calls the release-ops page may make in all (scripts/l3-sets.sh, the W2 gate).
-const only = (process.env.SHP_DIFF_APPS ?? '').split(' ').filter(Boolean);
-const most = Object.fromEntries((process.env.SHP_DIFF_MAX ?? '').split(' ').filter(Boolean).map((kv) => kv.split('=')).map(([k, v]) => [k, Number(v)]));
+const only = (process.env.BOINK_DIFF_APPS ?? '').split(' ').filter(Boolean);
+const most = Object.fromEntries((process.env.BOINK_DIFF_MAX ?? '').split(' ').filter(Boolean).map((kv) => kv.split('=')).map(([k, v]) => [k, Number(v)]));
 for (const [name, [ready, steps]] of Object.entries(apps).filter(([n]) => only.length === 0 || only.includes(n))) {
   const pages = [];
   for (const base of [relUrl, opsUrl]) {

@@ -107,7 +107,7 @@ struct Hub {
     /// Dedicated threads (connections, child pumps, the watcher, stdin, the writer).
     threads: Vec<JoinHandle<()>>,
     /// A window runs the app: the system clipboard and file dialogs (else in-memory
-    /// clipboard, `SHP_CHOOSER`).
+    /// clipboard, `BOINK_CHOOSER`).
     window: bool,
 }
 

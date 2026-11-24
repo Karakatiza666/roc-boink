@@ -1,6 +1,6 @@
 size 480 400
-# Desktop work queue Q0 (docs/gpu/blitz-design.md 12) in a template app (svg_shp/Pic.shp,
-# shpc on the `ops` flavor): the repro of the app that found it (each items in an svg: in
+# Desktop work queue Q0 (docs/gpu/blitz-design.md 12) in a template app (svg_tpl/Pic.boink,
+# boink on the `ops` flavor): the repro of the app that found it (each items in an svg: in
 # the DOM, 0 pixels), plus an `{#if}` branch in an svg and a foreignObject with HTML in it.
 # svg.txt has the same cases for an L3 view, and MathML.
 expect ns #static-path svg

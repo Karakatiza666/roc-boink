@@ -406,7 +406,7 @@ Dvui :: [].{
 	## Which engine lays out a window: `Css` (the default: the Zig port of Taffy,
 	## flexbox, grid, block, absolute positioning; docs/gpu/styling-css.md M3) or `Dvui`
 	## (**deprecated**: DVUI's own boxes, kept for one release and then removed).
-	## Without the prop, `SHP_LAYOUT=dvui` in the environment picks Dvui.
+	## Without the prop, `BOINK_LAYOUT=dvui` in the environment picks Dvui.
 	LayoutEngine : [Css, Dvui]
 
 	## Batch 2A. A modifier of a `shortcut`.
@@ -436,7 +436,7 @@ Dvui :: [].{
 	title_of = |f| Prop.one(Hole(11, "title", View.str_fn(f)))
 
 	## The window's layout engine. The default is `Css` (or `Dvui` for every window
-	## under `SHP_LAYOUT=dvui`). **Deprecated**: `Dvui.layout(Dvui)` is an opt-out kept
+	## under `BOINK_LAYOUT=dvui`). **Deprecated**: `Dvui.layout(Dvui)` is an opt-out kept
 	## for one release while apps move to the CSS layout; it and DVUI's layout path
 	## (with the host's emulations of `gap`, `justify`, `grid_cols` and flow justify)
 	## will be removed. `Dvui.layout(Css)` stays valid (it is the default).
@@ -496,7 +496,7 @@ Dvui :: [].{
 
 	## A stylesheet for the window (CSS M1, docs/gpu/styling-css.md): rules with
 	## selectors over the window's widgets (`row.todo:hover { background:
-	## var(--shp-primary-weak) }`), `@media` (width, `prefers-color-scheme`),
+	## var(--boink-primary-weak) }`), `@media` (width, `prefers-color-scheme`),
 	## `@layer`, nesting, custom properties. Type selectors are our tags (`row`,
 	## `label`, `text_input`) or HTML names (`div`, `p`, `input`, `button`). Several
 	## sheets apply in order. Embed the file: `import "app.css" as app_css : Str`.
@@ -895,7 +895,7 @@ Dvui :: [].{
 	## A string literal is a `Style` (`Style.from_quote`), so this is CSS
 	## declarations at inline specificity: they beat the window's stylesheets, and
 	## a sheet's `!important` beats them. Colors of the theme are custom properties:
-	## `background: var(--shp-surface)`, `color: var(--shp-text-muted)`. A `Style`
+	## `background: var(--boink-surface)`, `color: var(--boink-text-muted)`. A `Style`
 	## value works too (`Dvui.style(card)`: its typed fields are deprecated, see
 	## `Style`). Shareable between widget kinds, unlike a `Prop`.
 	style : Style -> Prop(s, w) where [w.accepts_box : w -> {}, w.accepts_paint : w -> {}]

@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# The loop of `shpc dev --host=desktop app.roc` (docs/SHPC_DESIGN.md 12.1, D3), imitated, so
+# The loop of `boink dev --host=desktop app.roc` (docs/TEMPLATES_DESIGN.md 12.1, D3), imitated, so
 # the desktop host's half of dev mode (platforms/desktop/host/src/dev.rs) can be tested
-# before shpc has its half (docs/gpu/blitz-design.md 12, "Sets and dev mode").
+# before boink has its half (docs/gpu/blitz-design.md 12, "Sets and dev mode").
 #
 #   tests/desktop/dev/run.sh [--max-builds N] [--max-seconds S] [--quit-file] APP.roc [APP ARGS...]
 #   tests/desktop/dev/run.sh --selftest [--window]
 #   tests/desktop/dev/run.sh --selftest-keep [--quit-file]
 #
-# The loop: build APP (scripts/desktop.sh build: shpc for a template directory, the `ops`
+# The loop: build APP (scripts/desktop.sh build: boink for a template directory, the `ops`
 # flavor when the app exposes `ops`). A failed build writes its report, without colours,
-# to <app dir>/.shpc/<app>/dev-error and the running app (the last good build) stays. A
+# to <app dir>/.boink/<app>/dev-error and the running app (the last good build) stays. A
 # good build empties dev-error, sends SIGTERM to the running app, waits at most 5 s (then
 # SIGKILL), and starts the new executable (a copy, so the next build does not touch it)
-# with SHP_DEV_STATE=<app dir>/.shpc/<app>/dev-state. Then it polls the app directory's
+# with BOINK_DEV_STATE=<app dir>/.boink/<app>/dev-state. Then it polls the app directory's
 # files (not subdirectories) every 0.5 s and builds again after a change. It ends at the
 # first change after N builds (default 1000) or after S seconds (default 3600), SIGTERMs
 # the app and waits for it. --quit-file: a restart ends the running app with the quit file
-# (dev-state.quit next to the state file, what `shpc dev` does on Windows, which has no
+# (dev-state.quit next to the state file, what `boink dev` does on Windows, which has no
 # SIGTERM) in place of SIGTERM; the host writes its state and deletes the file; 5 s, then
 # SIGKILL. The end of the loop still sends SIGTERM.
-# The app's output goes to <app dir>/.shpc/<app>/app.log, the loop's lines to stdout.
+# The app's output goes to <app dir>/.boink/<app>/app.log, the loop's lines to stdout.
 #
 # --selftest: the loop on a copy of examples/desktop/windows.roc in .tmp/desktop/dev-loop/,
 # headless (the app runs a harness script that waits; its window sizes are its documents')
@@ -53,7 +53,7 @@ loop() {
 	shift
 	dir=$(cd "$(dirname "$src")" && pwd)
 	name=$(basename "$src" .roc)
-	sdir=$dir/.shpc/$name
+	sdir=$dir/.boink/$name
 	state=$sdir/dev-state
 	err=$sdir/dev-error
 	mkdir -p "$sdir"
@@ -99,7 +99,7 @@ loop() {
 				: > "$err"
 				if [ $quit_file = 1 ]; then stop_app file; else stop_app; fi
 				log "start build $n"
-				SHP_DEV_STATE=$state "$sdir/app.$n" "$@" >> "$sdir/app.log" 2>&1 &
+				BOINK_DEV_STATE=$state "$sdir/app.$n" "$@" >> "$sdir/app.log" 2>&1 &
 				pid=$!
 				rm -f "$sdir/app.$((n - 1))"
 			else
@@ -142,14 +142,14 @@ selftest() {
 	app=$w/app/windows.roc
 	# Four levels below the repository: the relative paths of the header get one more ../.
 	sed -e 's#"\.\./\.\./#"../../../../#g' examples/desktop/windows.roc > "$app"
-	sdir=$w/app/.shpc/windows
+	sdir=$w/app/.boink/windows
 	looplog=$w/loop.log
 	local args=(prefs)
 	if [ $window = 0 ]; then
 		printf '%s\n' 'args "prefs"' 'size 500 400' 'wait 60000' > "$w/keepalive.txt"
-		args=(--shp-check --shp-ui "$w/keepalive.txt")
+		args=(--boink-check --boink-ui "$w/keepalive.txt")
 	else
-		args=(prefs --shp-check)
+		args=(prefs --boink-check)
 	fi
 	if [ $window = 1 ]; then
 		# The first app opens its windows at these sizes (not the elements' 420x320 and
@@ -228,18 +228,18 @@ selftest_keep() {
 	app=$w/app/todos.roc
 	sed -e 's#"\.\./\.\./#"../../../../#g' examples/desktop/todos.roc > "$app"
 	cp examples/desktop/tw.css "$w/app/"
-	sdir=$w/app/.shpc/todos
+	sdir=$w/app/.boink/todos
 	looplog=$w/loop.log
 	ka=$w/keepalive.txt
 	printf '%s\n' 'expect count "#list > div" 0' 'type #new "milk"' 'key Enter' 'type #new "eggs"' 'key Enter' \
 		'type #new "bread"' 'key Enter' 'expect count "#list > div" 3' 'size 500 400' 'expect law' 'wait 60000' > "$ka"
-	loop --max-builds 3 --max-seconds 300 ${qf[@]+"${qf[@]}"} "$app" --shp-check --shp-ui "$ka" > "$looplog" 2>&1 &
+	loop --max-builds 3 --max-seconds 300 ${qf[@]+"${qf[@]}"} "$app" --boink-check --boink-ui "$ka" > "$looplog" 2>&1 &
 	local lp=$!
 	# The harness prints a step's line after the step: `> expect law` is out when the wait starts.
 	wait_for "$sdir/app.log" 120 '^> expect law' || fails=$((fails + 1))
 	# Edit 1: a class in the view; the next app finds the model.
 	printf '%s\n' 'expect count "#list > div" 3' 'expect text #left "3 left"' 'expect text "#list > div:nth-child(3) span" "bread"' \
-		'expect count #shp-dev-notice 0' 'expect law' 'wait 60000' > "$ka"
+		'expect count #boink-dev-notice 0' 'expect law' 'wait 60000' > "$ka"
 	sed -i 's/^column = "flex flex-col h-screen p-4 gap-2/column = "flex flex-col h-screen p-3 gap-2/' "$app"
 	grep -q 'h-screen p-3' "$app" || { echo "[dev] FAIL: the class edit was not made"; fails=$((fails + 1)); }
 	wait_for "$looplog" 120 'start build 2' || fails=$((fails + 1))
@@ -249,7 +249,7 @@ selftest_keep() {
 	while [ "$(grep -c '^> expect law' "$sdir/app.log")" -lt 2 ] && [ $t -lt 300 ]; do sleep 0.1; t=$((t + 1)); done
 	[ "$(grep -c '^> expect law' "$sdir/app.log")" = 2 ] || { echo "[dev] FAIL: build 2 did not reach its wait"; fails=$((fails + 1)); }
 	# Edit 2: Model renames a field; the saved text cannot be read: a fresh start.
-	printf '%s\n' 'expect count "#list > div" 0' 'expect count #shp-dev-notice 1' 'expect law' 'wait 60000' > "$ka"
+	printf '%s\n' 'expect count "#list > div" 0' 'expect count #boink-dev-notice 1' 'expect law' 'wait 60000' > "$ka"
 	sed -i 's/draft/entry/g' "$app"
 	wait_for "$looplog" 120 'start build 3' || fails=$((fails + 1))
 	wait_for "$sdir/app.log" 30 '\[host\] dev: model not kept: .*entry' || fails=$((fails + 1))

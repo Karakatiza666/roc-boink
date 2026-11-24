@@ -3,13 +3,13 @@
 
 OPT-IN ONLY. This drives the REAL pointer of your desktop session through a virtual
 mouse (/dev/uinput, no root when logind gives your user the device). It never runs by
-default: tests/dvui/window/run.sh runs it only with SHP_REAL_INPUT=1, and it refuses
-to start without SHP_REAL_INPUT=1 itself.
+default: tests/dvui/window/run.sh runs it only with BOINK_REAL_INPUT=1, and it refuses
+to start without BOINK_REAL_INPUT=1 itself.
 
-    SHP_REAL_INPUT=1 python3 -I tests/dvui/window/realinput.py EXE [--x11]
+    BOINK_REAL_INPUT=1 python3 -I tests/dvui/window/realinput.py EXE [--x11]
     python3 -I tests/dvui/window/realinput.py --dry-run     (no device, no window)
 
-What it does, with the window that EXE opens (SHP_LOG_WINDOW=1, SHP_DECOR=app; Wayland,
+What it does, with the window that EXE opens (BOINK_LOG_WINDOW=1, BOINK_DECOR=app; Wayland,
 or X11 through XWayland with --x11):
 
   0. waits up to 20 s for YOU to move the pointer into the test window (that is the
@@ -73,7 +73,7 @@ class Uinput:
         fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_REL)
         fcntl.ioctl(self.fd, UI_SET_RELBIT, REL_X)
         fcntl.ioctl(self.fd, UI_SET_RELBIT, REL_Y)
-        setup = struct.pack("HHHH80sI", 0x06, 0x1234, 0x5678, 1, b"shpadoinkle-decor-test", 0)
+        setup = struct.pack("HHHH80sI", 0x06, 0x1234, 0x5678, 1, b"boink-decor-test", 0)
         fcntl.ioctl(self.fd, UI_DEV_SETUP, setup)
         fcntl.ioctl(self.fd, UI_DEV_CREATE)
         time.sleep(1.0)  # the compositor picks the device up
@@ -372,7 +372,7 @@ def run_steps(ev, dev, sim, x11, results):
         while (ev.main is None or "maximize" not in ev.buttons or ev.buttons["minimize"] == ev.buttons["close"]) and time.monotonic() < end:
             ev.pump(0.1)
         if "maximize" not in ev.buttons:
-            raise Fail("no `[win] decor` line: not the app-drawn title bar (SHP_DECOR=app?)")
+            raise Fail("no `[win] decor` line: not the app-drawn title bar (BOINK_DECOR=app?)")
         print("Move the pointer into the test window now (20 s); it is then driven for about 10 s.")
         if sim:
             sim.user_enters()
@@ -469,8 +469,8 @@ def main():
         if dry:
             sim = dev = Sim(q, x11)
         else:
-            if os.environ.get("SHP_REAL_INPUT") != "1":
-                print("[realinput] refusing: this moves your real pointer; set SHP_REAL_INPUT=1 to run it")
+            if os.environ.get("BOINK_REAL_INPUT") != "1":
+                print("[realinput] refusing: this moves your real pointer; set BOINK_REAL_INPUT=1 to run it")
                 return 2
             if not rest:
                 print(__doc__)
@@ -478,9 +478,9 @@ def main():
             if not os.access("/dev/uinput", os.W_OK):
                 print("[realinput] skipped: /dev/uinput is not writable by this user (no root is used)")
                 return 3
-            env = dict(os.environ, SHP_LOG_WINDOW="1", SHP_DECOR="app", SHP_CHECK="1", SHP_LOG="0")
+            env = dict(os.environ, BOINK_LOG_WINDOW="1", BOINK_DECOR="app", BOINK_CHECK="1", BOINK_LOG="0")
             env.pop("SDL_VIDEO_DRIVER", None)
-            env["SHP_VIDEO"] = "x11" if x11 else "wayland"
+            env["BOINK_VIDEO"] = "x11" if x11 else "wayland"
             app = subprocess.Popen([rest[0]], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, bufsize=1)
 
             def reader():

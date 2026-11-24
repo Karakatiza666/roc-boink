@@ -1,4 +1,4 @@
-# Allocation limits of the desktop harness scenarios (docs/SHPC_DESIGN.md 12.3, the web's
+# Allocation limits of the desktop harness scenarios (docs/TEMPLATES_DESIGN.md 12.3, the web's
 # tests/e2e/alloc_limits.txt; read by the harness line `allocs NAME`,
 # platforms/desktop/host/src/uiscript.rs): `KEY CALLS BYTES`, the Roc allocation calls
 # (allocations and reallocations, moved or not: glibc's choice to move depends on the
@@ -12,7 +12,7 @@
 # missing line. `ALLOC_RECORD=1 scripts/desktop.sh allocs` prints the measured lines.
 # Change a limit only in a commit that says why (a compiler nightly, a design step).
 # Recorded 2026-11-22, roc nightly 2026-11-15 (tools/roc/roc), the desktop host's release
-# profile, from a tree with the shpc session's uncommitted W1 edits to hostlib/engine.
+# profile, from a tree with the boink session's uncommitted W1 edits to hostlib/engine.
 
 # examples/desktop/todos.roc (L3): the add of a third todo, a toggle, a remove.
 # The remove was 5 calls: W4a (079c8d8, drop self) asks the keys hole for one key at the
@@ -40,7 +40,7 @@ perf/keys.bump 8 1232
 perf/keys.rows 14003 1824072
 perf/keys.shift 2008 80920
 
-# examples/desktop/todomvc_shp (the TodoMVC template), tests/desktop/sets/todomvc.txt.
+# examples/desktop/todomvc_tpl (the TodoMVC template), tests/desktop/sets/todomvc.txt.
 # ops: the op list with the read and write sets.
 ops/sets/todomvc.add 10 1336
 ops/sets/todomvc.toggle 9 1408

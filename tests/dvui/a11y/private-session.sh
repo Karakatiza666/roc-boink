@@ -17,7 +17,7 @@
 #   The bus sockets go in a short directory of their own (desktop work queue Q3e): a
 #   Unix socket path has at most 107 bytes, and WORK_DIR may be long (a git worktree under
 #   .tmp/). It is a new `mktemp -d` directory under the real user's runtime directory
-#   (`$XDG_RUNTIME_DIR/shp-a11y.XXXXXX`, mode 0700), the XDG_RUNTIME_DIR of the bus and of
+#   (`$XDG_RUNTIME_DIR/boink-a11y.XXXXXX`, mode 0700), the XDG_RUNTIME_DIR of the bus and of
 #   what the bus starts (the AT-SPI launcher puts its own bus socket in `at-spi/` there);
 #   COMMAND keeps WORK_DIR/run. It holds those sockets only, it is not the user's runtime
 #   directory (no `bus` socket there, so no fallback reaches the user's session bus), and
@@ -26,7 +26,7 @@
 #   The display is reached by absolute paths (WAYLAND_DISPLAY as a socket path,
 #   XAUTHORITY as a file), and only COMMAND sees it: the bus and the services it starts
 #   get no DISPLAY (the AT-SPI launcher sets an X root window property when it has one).
-#   COMMAND gets SHP_PRIVATE_BUS=1 and SHP_A11Y_HOME (its HOME); the checks refuse to run
+#   COMMAND gets BOINK_PRIVATE_BUS=1 and BOINK_A11Y_HOME (its HOME); the checks refuse to run
 #   without them. TMPDIR is passed on.
 # - Afterwards the user's dconf database must be unchanged (mtime and SHA-256), else
 #   the run fails.
@@ -62,7 +62,7 @@ sockets=
 real_run=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 case $real_run in /*) ;; *) real_run= ;; esac
 if [ -n "$real_run" ] && [ -d "$real_run" ] && [ -w "$real_run" ] && [ ${#real_run} -le 60 ]; then
-	sockets=$(mktemp -d "$real_run/shp-a11y.XXXXXX") || sockets=
+	sockets=$(mktemp -d "$real_run/boink-a11y.XXXXXX") || sockets=
 fi
 if [ -n "$sockets" ]; then
 	chmod 700 "$sockets"
@@ -113,7 +113,7 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TMPDIR="${TMPDIR:-$work/tm
 	GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 \
 	dbus-run-session --config-file="$work/session.conf" -- \
 	env XDG_RUNTIME_DIR="$work/run" ${DISPLAY:+DISPLAY="$DISPLAY"} ${wayland:+WAYLAND_DISPLAY="$wayland"} XAUTHORITY="$xauth" \
-	SHP_PRIVATE_BUS=1 SHP_A11Y_HOME="$work/home" \
+	BOINK_PRIVATE_BUS=1 BOINK_A11Y_HOME="$work/home" \
 	"$@" 2> "$work/check.err"
 code=$?
 

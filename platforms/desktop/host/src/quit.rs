@@ -48,7 +48,7 @@ mod mac {
     define_class!(
         #[unsafe(super(NSObject))]
         #[thread_kind = MainThreadOnly]
-        #[name = "ShpQuitDelegate"]
+        #[name = "BoinkQuitDelegate"]
         struct QuitDelegate;
 
         unsafe impl NSObjectProtocol for QuitDelegate {}

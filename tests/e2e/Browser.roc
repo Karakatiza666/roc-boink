@@ -35,7 +35,7 @@ Browser :: [].{
 	## Evaluate a JS expression in the page, as a string.
 	eval! = |page, js| page.evaluate!("String(${js})")
 
-	## The allocation gate (docs/SHPC_DESIGN.md 12.3): the Roc allocation calls and
+	## The allocation gate (docs/TEMPLATES_DESIGN.md 12.3): the Roc allocation calls and
 	## requested bytes of the last update (check host: `stat_allocs`,
 	## `stat_alloc_bytes`) must not be over the committed limit of
 	## `<JOY_OPT>/<scenario>` in tests/e2e/alloc_limits.txt. A build or scenario with
@@ -57,7 +57,7 @@ Browser :: [].{
 		}
 	}
 
-	## The "all" report (docs/SHPADOINKLE_WRITES.md 3.2): prints how many holes read
+	## The "all" report (docs/BOINK_WRITES.md 3.2): prints how many holes read
 	## all and how many handlers write all, over the templates the check host has
 	## mounted, so the user sees where a label scope would pay. Without sets all are all.
 	labels! = |page, name| {

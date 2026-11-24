@@ -6,4 +6,4 @@
 > What was left to do: [docs/gpu/DVUI-FROZEN.md](../../docs/gpu/DVUI-FROZEN.md).
 
 `Dvui` is the view vocabulary for `platforms/dvui` (windows, layout, widgets, typed events).
-Release name `shpadoinkle-dvui`; apps import it as `dvui`. The guide is [docs/dvui/README.md](../../docs/dvui/README.md).
+Release name `boink-dvui`; apps import it as `dvui`. The guide is [docs/dvui/README.md](../../docs/dvui/README.md).

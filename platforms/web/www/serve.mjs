@@ -1,5 +1,5 @@
-// Dev server for the Shpadoinkle examples, as reference/joy/www/serve.mjs is for
-// Joy. Run from the repo root: node platforms/shpadoinkle/www/serve.mjs <port> <opt>
+// Dev server for the Boink examples, as reference/joy/www/serve.mjs is for
+// Joy. Run from the repo root: node platforms/web/www/serve.mjs <port> <opt>
 // Each app is under its own prefix, for example /counter/. The wasm comes
 // from build/<opt>/<app>.wasm. A page
 // with the marker <!--ssr--> gets build/<opt>/<app>.html there.
@@ -15,15 +15,15 @@ function routeFor(app, rest) {
   const ex = `examples/${app}`;
   switch (rest) {
     case '/':
-      return { files: [`${ex}/www/index.html`, 'platforms/shpadoinkle/www/index.html'], type: 'text/html' };
+      return { files: [`${ex}/www/index.html`, 'platforms/web/www/index.html'], type: 'text/html' };
     case '/style.css':
       return { files: [`${ex}/www/style.css`], type: 'text/css' };
     case '/runtime.js':
-      return { files: ['platforms/shpadoinkle/www/runtime.js'], type: 'text/javascript' };
+      return { files: ['platforms/web/www/runtime.js'], type: 'text/javascript' };
     case '/app.wasm':
       return { files: [`build/${opt}/${app}.wasm`], type: 'application/wasm' };
     default:
-      // A data file of an app, for example examples/calculator_shp/www/answer.
+      // A data file of an app, for example examples/calculator_tpl/www/answer.
       return /^\/[a-z0-9_]+$/.test(rest) ? { files: [`${ex}/www${rest}`], type: 'text/plain' } : null;
   }
 }

@@ -1,7 +1,7 @@
 import core.Io
 
 ## The system clipboard's text (DESIGN.md "Batch 3C"). In a window this is the
-## desktop's clipboard; headless (`--shp-run`, tests) a clipboard of the app's
+## desktop's clipboard; headless (`--boink-run`, tests) a clipboard of the app's
 ## own. Text widgets already handle their own copy and paste keys.
 Clipboard :: [].{
 
