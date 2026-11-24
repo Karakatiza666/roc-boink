@@ -9,7 +9,6 @@
 //! | Axis    | Edit                                                                      |
 //! |---------|---------------------------------------------------------------------------|
 //! | ops     | requires `ops`; `view_for_host` calls it in place of `Template.lower*`    |
-//! | gates   | provides `roc_drop_diff` and its stub (web)                               |
 //! | keep    | requires `keep`; the two keep stubs call it                               |
 //! | dev     | the dev host (targets/dev/); web: the `dev_specs` export                  |
 //! | release | release law, no debug, stat and keep exports, no keep stubs (web)         |
@@ -23,7 +22,6 @@ pub const Platform = enum { web, desktop };
 
 pub const Axes = struct {
     ops: bool = false,
-    gates: bool = false,
     keep: bool = false,
     dev: bool = false,
     release: bool = false,
@@ -64,19 +62,15 @@ pub const Axes = struct {
 
 pub const Row = struct { platform: Platform, axes: Axes, file: []const u8 };
 
-/// Every valid flavor. The empty axes are main.roc itself. Web: gates excludes ops (a
-/// template app has no gates flavor); dev needs ops; release excludes keep and dev.
-/// Desktop: no gates and no release axis (one host links every app).
+/// Every valid flavor. The empty axes are main.roc itself. Web: dev needs ops; release
+/// excludes keep and dev. Desktop: no release axis (one host links every app).
 pub const table = [_]Row{
     .{ .platform = .web, .axes = .{}, .file = "main.roc" },
-    .{ .platform = .web, .axes = .{ .gates = true }, .file = "gates.roc" },
     .{ .platform = .web, .axes = .{ .release = true }, .file = "release.roc" },
-    .{ .platform = .web, .axes = .{ .gates = true, .release = true }, .file = "gates-release.roc" },
     .{ .platform = .web, .axes = .{ .release = true, .nosets = true }, .file = "nosets-release.roc" },
     .{ .platform = .web, .axes = .{ .ops = true }, .file = "ops.roc" },
     .{ .platform = .web, .axes = .{ .ops = true, .release = true }, .file = "release-ops.roc" },
     .{ .platform = .web, .axes = .{ .keep = true }, .file = "keep.roc" },
-    .{ .platform = .web, .axes = .{ .gates = true, .keep = true }, .file = "gates-keep.roc" },
     .{ .platform = .web, .axes = .{ .ops = true, .keep = true }, .file = "ops-keep.roc" },
     .{ .platform = .web, .axes = .{ .ops = true, .dev = true }, .file = "dev.roc" },
     .{ .platform = .web, .axes = .{ .ops = true, .keep = true, .dev = true }, .file = "dev-keep.roc" },
@@ -170,7 +164,7 @@ fn steps(a: std.mem.Allocator, p: Platform, x: Axes) ![]Step {
     const t = textOf(p);
     var s: std.ArrayList(Step) = .empty;
     // The host directory: one edit, its value from the axes.
-    const dir: []const u8 = if (x.nosets) "nosets-release/" else if (x.dev) "dev/" else if (x.gates and x.release) "gates-release/" else if (x.gates) "gates/" else if (x.release) "release/" else "";
+    const dir: []const u8 = if (x.nosets) "nosets-release/" else if (x.dev) "dev/" else if (x.release) "release/" else "";
     if (dir.len > 0) try s.append(a, .{ .axis = "targets", .edit = .{ .swap = .{ .old = "inputs_dir: \"targets/\"", .new = try std.fmt.allocPrint(a, "inputs_dir: \"targets/{s}\"", .{dir}) } } });
     if (x.ops) {
         try s.append(a, .{ .axis = "ops", .edit = .{ .require = .{ .entry = "ops : (U32 -> Ctx(Model)) -> Template(Model)", .after = null } } });
@@ -184,10 +178,6 @@ fn steps(a: std.mem.Allocator, p: Platform, x: Axes) ![]Step {
     if (x.dev) if (t.dev_export) |e| {
         try s.append(a, .{ .axis = "dev", .edit = .{ .swap = .{ .old = e, .new = try std.mem.concat(a, u8, &.{ "\"dev_specs\", ", e }) } } });
     };
-    if (x.gates) {
-        try s.append(a, .{ .axis = "gates", .edit = .{ .swap = .{ .old = "\t\t\"roc_drop_hole\": drop_hole_for_host,\n", .new = "\t\t\"roc_drop_diff\": drop_diff_for_host,\n\t\t\"roc_drop_hole\": drop_hole_for_host,\n" } } });
-        try s.append(a, .{ .axis = "gates", .edit = .{ .swap = .{ .old = "# drop_diff_for_host (gates flavor)\n", .new = "drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}\ndrop_diff_for_host = |_| {}\n" } } });
-    }
     if (x.release) {
         try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = "law: \"./law/check/main.roc\"", .new = "law: \"./law/release/main.roc\"" } } });
         try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = t.debug_exports orelse return error.NoSuchFlavor, .new = "" } } });
@@ -271,7 +261,7 @@ const usage =
     \\usage: boink flavor --platform=web|desktop --axes=ops,keep [-o out.roc] main.roc
     \\       boink flavor --pick --platform=web|desktop --axes=ops,keep
     \\       boink flavor --list --platform=web|desktop
-    \\axes: ops gates keep dev release nosets
+    \\axes: ops keep dev release nosets
     \\
 ;
 
@@ -411,13 +401,14 @@ test "pick: the table and the invalid points" {
     try std.testing.expectEqualStrings("dev-keep.roc", pick(.web, .{ .ops = true, .keep = true, .dev = true }).?);
     try std.testing.expectEqualStrings("ops_keep_dev.roc", pick(.desktop, try Axes.parse("dev,keep,ops")).?);
     try std.testing.expectEqualStrings("nosets-release.roc", pick(.web, try Axes.parse("release,nosets")).?);
-    try std.testing.expect(pick(.web, .{ .ops = true, .gates = true }) == null);
     try std.testing.expect(pick(.web, .{ .release = true, .keep = true }) == null);
-    try std.testing.expect(pick(.desktop, .{ .gates = true }) == null);
     try std.testing.expectError(error.UnknownAxis, Axes.parse("ops,kep"));
+    // The gates axis is gone (docs/BOINK_CONSOLIDATE.md C3).
+    try std.testing.expectError(error.UnknownAxis, Axes.parse("gates"));
     // The platform line of an app header.
-    const web = appPlatform("app [Model] {\n\tpf: platform \"../../platforms/web/gates.roc\",\n}\n").?;
-    try std.testing.expect(web.platform == .web and web.axes.eql(.{ .gates = true }));
+    const web = appPlatform("app [Model] {\n\tpf: platform \"../../platforms/web/release.roc\",\n}\n").?;
+    try std.testing.expect(web.platform == .web and web.axes.eql(.{ .release = true }));
+    try std.testing.expect(appPlatform("app [Model] { pf: platform \"../platforms/web/gates.roc\" }") == null);
     const desk = appPlatform("app [Model] { pf: platform \"../platforms/desktop/main.roc\" }").?;
     try std.testing.expect(desk.platform == .desktop and desk.axes.eql(.{}));
     try std.testing.expect(appPlatform("app [Model] { pf: platform \"https://x/y.tar.zst\" }") == null);

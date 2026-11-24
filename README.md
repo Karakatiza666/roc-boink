@@ -192,7 +192,7 @@ Signals track reads at run time. Place tracking tracks writes by place, mostly a
 |---|---|---|
 | State | One model value. A handler is `s -> s`, lifted by a lens, and writes in place | [docs/BOINK_SIGNALS.md](docs/BOINK_SIGNALS.md) 2 |
 | Write origin | The handler's block and the lens types bound the write. The origin, its descendants and its ancestors refresh; other items of the same `each` do not | BOINK_SIGNALS 4.6 |
-| Narrowing | The `keeps_items` hint, gates (`each_eq`, `focus_eq`: `==` with the model before the write), labels with static read and write sets from boink | BOINK_SIGNALS 4.6; BOINK_WRITES 3.1, 3.3 |
+| Narrowing | The `keeps_items` hint, labels with static read and write sets from boink (gates with `==` on the model before the write: DVUI only) | BOINK_SIGNALS 4.6; BOINK_WRITES 3.1, 3.3 |
 | Refresh | One top-down pass: call the dirty holes, compare with the cell, write only the changed cells. Keyed lists by LIS | `hostlib/engine/engine.zig:1` to `12` |
 | No glitches | One top-down pass, so no diamond problem and no scheduler (inferred from the design) | `hostlib/engine/engine.zig:1473` |
 
@@ -242,7 +242,7 @@ Estimates for macOS (AppKit), from [docs/TEMPLATE_TARGETS.md](docs/TEMPLATE_TARG
 
 | File | Content |
 |---|---|
-| `<hash>.tar.zst` (6 files) | `boink`, `boink-html`, `boink-signals` (the platform with the release host), `boink-signals-check` (the platform with the check host and the render law check), and `boink-signals-gates` and `boink-signals-gates-check` (the same two with the gate engine of `Html.each_eq` and `focus_eq` in the host; the other two refresh a gated scope as an ungated one, and the engine costs about 2.5 KB). `urls.txt` says which is which |
+| `<hash>.tar.zst` (4 files) | `boink`, `boink-html`, `boink-signals` (the platform with the release host) and `boink-signals-check` (the platform with the check host and the render law check). `urls.txt` says which is which |
 | `urls.txt` | One line per bundle: release name, then URL |
 | `header.roc` | An app header with the release platform and both packages |
 | `runtime.js` | The browser runtime. The same file is in every platform bundle, in `www/` |

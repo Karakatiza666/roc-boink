@@ -10,10 +10,9 @@
 //! - `BOINK_ENGINE_SETS`: `0` builds the engine without the read and write sets of a
 //!   template (docs/TEMPLATES_DESIGN.md 5.11; on by default, docs/gpu/blitz-design.md 12,
 //!   "Sets and dev mode"). Written into the engine's options module (`engine_options`).
-//! - `BOINK_ENGINE_GATES`: `0` builds the engine without its gates (`each_eq`, `focus_eq`,
-//!   `memo` and the `each_with` fingerprint compile as their child: no compare, no kept
-//!   model; on by default until W6 decides, docs/gpu/blitz-design.md 12, "Q11").
-//!   Written into `engine_options` too.
+//! - `BOINK_ENGINE_GATES`: `1` builds the engine with its gates. Off by default: the gated
+//!   `Lift` forms compile as their child (no compare, no kept model), as on the web; no
+//!   desktop app uses a gate (docs/BOINK_CONSOLIDATE.md C3). Written into `engine_options` too.
 //! - Cargo feature `dev`: the engine with `dev = true` (`devSwap`, dev mode level 2,
 //!   docs/gpu/blitz-design.md 12, D3), named `boink_engine_dev`. Off by default, so a
 //!   release or check host has none of it (`scripts/desktop.sh dev-host` builds it).
@@ -49,7 +48,7 @@ fn main() {
     // and stack probes in `___chkstk_darwin`, so the engine goes without Zig's there.
     let crt = if target.contains("macos") { "-fno-compiler-rt" } else { "-fcompiler-rt" };
     let sets = env::var("BOINK_ENGINE_SETS").map_or(true, |v| v != "0");
-    let gates = env::var("BOINK_ENGINE_GATES").map_or(true, |v| v != "0");
+    let gates = env::var("BOINK_ENGINE_GATES").is_ok_and(|v| v == "1");
     let dev = env::var_os("CARGO_FEATURE_DEV").is_some();
     let name = if dev { "boink_engine_dev" } else { "boink_engine" };
     let options = out.join("engine_options.zig");

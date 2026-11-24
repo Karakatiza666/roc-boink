@@ -31,8 +31,7 @@ init! = |_flags, _ctx| { rows: [1, 2, 3, 4, 5].map(new_row), next: 6, clicks: 0,
 rows : Lens.Lens(Model, List(Row))
 rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 
-# A second list, shown by an `each_eq` (W6): on a host without the gate engine its gate is
-# its child, a stored each, so the report of "eqappend" applies to it (one key read).
+# A second list, an `each` in a label scope: the report of "eqappend" applies to it (one key read).
 eq : Lens.Lens(Model, List(U64))
 eq = Lens.new(|m| m.eq, |m, f| { ..m, eq: f(m.eq) })
 
@@ -90,7 +89,7 @@ view =
 			button("reset", on_click(|m| { ..m, rows: [1, 2, 3].map(new_row) })),
 			el("ul", [], [each(rows, |r| r.id.to_str(), row)]),
 			button("eqappend", on_edit(eq, "click", |_, m| Append(m, [m.eq.len() + 1])).writes("=eq")),
-			el("ol", [], [Html.scope("eq", Html.each_eq(eq, |x| x.to_str(), el("b", [], [text_of(|x| x.to_str())])))]),
+			el("ol", [], [Html.scope("eq", each(eq, |x| x.to_str(), el("b", [], [text_of(|x| x.to_str())])))]),
 		],
 	)
 

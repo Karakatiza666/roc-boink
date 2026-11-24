@@ -78,30 +78,26 @@ pub fn build(b: *std.Build) void {
     const host_step = b.step("host", "Build both hosts into <platform>/targets/wasm32/host.wasm");
     host_step.dependOn(&place_host.step);
 
-    // Block host of the Boink platform (platforms/web/), in four builds: the
-    // check host with the debug check of the conventions (docs 6.7), and the
-    // release host without it; each without and with the gate engine (`Html.each_eq`,
-    // `focus_eq`). The release platform (release.roc, made here from main.roc) links the
-    // release host and has no static render. An app opts in to gates with the platform
-    // gates.roc (made here from main.roc; gates-release.roc is its release build): a host
-    // without the engine compiles a gate as its child, so the gate code costs only the apps
-    // that use it (docs/gpu/DESIGN.md, "Batch 1: size and copy follow-up").
-    // All four read the read and write sets of a template and the labels of L3
-    // (docs/TEMPLATES_DESIGN.md 5.11, docs/BOINK_WRITES.md W6). One more, test only: the
-    // release host without the sets (targets/nosets-release/, the `release-nosets` flavor of
-    // scripts/roc-build-app.sh), the baseline of scripts/boink-ops-diff.sh and l3-sets.sh.
+    // Block host of the Boink platform (platforms/web/), in two builds: the check host with
+    // the debug check of the conventions (docs 6.7), and the release host without it. The
+    // release platform (release.roc, made here from main.roc) links the release host and has
+    // no static render. No web host has the gate engine (docs/BOINK_CONSOLIDATE.md C3): it
+    // compiles a gate as its child. Both read the read and write sets of a template and the
+    // labels of L3 (docs/TEMPLATES_DESIGN.md 5.11, docs/BOINK_WRITES.md W6). One more, test
+    // only: the release host without the sets (targets/nosets-release/, the `release-nosets`
+    // flavor of scripts/roc-build-app.sh), the baseline of scripts/boink-ops-diff.sh and l3-sets.sh.
     const place_boink = b.addUpdateSourceFiles();
     // The dev host (targets/dev/, platform dev.roc, made here): the check host with the op
     // list of the app and `dev_specs`, level 2 of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1). The
     // other hosts have `dev` false, so none of its code.
-    for ([_][4]bool{ .{ true, false, true, false }, .{ false, false, true, false }, .{ true, true, true, false }, .{ false, true, true, false }, .{ false, false, false, false }, .{ true, false, true, true } }) |flavor| {
+    for ([_][3]bool{ .{ true, true, false }, .{ false, true, false }, .{ false, false, false }, .{ true, true, true } }) |flavor| {
         const debug = flavor[0];
-        const gates = flavor[1];
-        const sets = flavor[2];
-        const dev = flavor[3];
+        const sets = flavor[1];
+        const dev = flavor[2];
         const boink_options = b.addOptions();
         boink_options.addOption(bool, "debug", debug);
-        boink_options.addOption(bool, "gates", gates);
+        // Always false (host.zig reads it), so the host objects stay as before C3.
+        boink_options.addOption(bool, "gates", false);
         boink_options.addOption(bool, "sets", sets);
         // Only the dev host has the option, so the options module of the others is as before.
         if (dev) boink_options.addOption(bool, "dev", true);
@@ -117,7 +113,7 @@ pub fn build(b: *std.Build) void {
         const boink_host = b.addObject(.{ .name = "host", .root_module = boink_mod });
         boink_host.link_function_sections = true;
         boink_host.link_data_sections = true;
-        place_boink.addCopyFileToSource(boink_host.getEmittedBin(), b.fmt("platforms/web/targets/{s}wasm32/host.wasm", .{if (dev) "dev/" else if (sets) boinkTargets(debug, gates) else "nosets-release/"}));
+        place_boink.addCopyFileToSource(boink_host.getEmittedBin(), b.fmt("platforms/web/targets/{s}wasm32/host.wasm", .{if (dev) "dev/" else if (sets) boinkTargets(debug) else "nosets-release/"}));
     }
     // The web flavors of the platform (docs/BUILD_FLAVORS.md): main.roc with the edits of
     // their axes, from zig/boink/src/flavor.zig (the same code as `boink flavor`). All of
@@ -1251,8 +1247,7 @@ fn addApp(b: *std.Build, apps_step: *std.Build.Step, host_step: *std.Build.Step,
 }
 
 /// The `targets/` subdirectory of a Boink host flavor ("" for the check host).
-fn boinkTargets(debug: bool, gates: bool) []const u8 {
-    if (gates) return if (debug) "gates/" else "gates-release/";
+fn boinkTargets(debug: bool) []const u8 {
     return if (debug) "" else "release/";
 }
 

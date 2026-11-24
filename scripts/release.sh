@@ -9,11 +9,6 @@
 #   boink-signals-check the same platform with the check host and the
 #                             render law check (the debug build of an app;
 #                             www/runtime.js with `check: true`)
-#   boink-signals-gates, boink-signals-gates-check
-#                             the same two with the gate engine in the host,
-#                             for apps with `Html.each_eq`/`focus_eq` (the
-#                             hosts without it compile a gate as its child;
-#                             docs/gpu/DESIGN.md "Batch 1: size and copy follow-up")
 # Apps keep short header aliases (`pf`, `core`, `html`): Roc aliases cannot
 # contain `-`.
 #
@@ -39,7 +34,7 @@ roc=${ROC:-tools/roc/roc}
 root=$(pwd)
 stage="$root/.tmp/release/$version"
 
-for h in "" release/ gates/ gates-release/; do
+for h in "" release/; do
   [ -f "platforms/web/targets/${h}wasm32/host.wasm" ] || { echo "hosts not built: run tools/zig/zig build" >&2; exit 1; }
 done
 roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
@@ -111,16 +106,13 @@ cp packages/html/*.roc "$stage/boink-html/"
 replace "$stage/boink-html/main.roc" 'core: "../core/main.roc"' "core: \"$core_url\""
 html_url="$base/$(bundle "$stage/boink-html" Html.roc)"
 
-# Layer 1: boink-signals (platforms/web), four flavors: release or
-# check host, each without and with the gate engine. main.roc of each is the platform
-# flavor of `boink flavor` (docs/BUILD_FLAVORS.md: axes gates and release) with the bundle
+# Layer 1: boink-signals (platforms/web), two flavors: release or check host.
+# main.roc of each is the platform flavor of `boink flavor` (docs/BUILD_FLAVORS.md: axis release) with the bundle
 # edits only: no header line, the core URL, the `law` package as a module of the platform
 # (so the bundle has no path dependency), and the host in targets/wasm32/.
 platform() {
   local flavor=$1 dir="$stage/$1" axes="" law=check tdir=""
-  case $flavor in *-gates*) axes=gates ;; esac
-  case $flavor in *-check) ;; *) axes=${axes:+$axes,}release; law=release ;; esac
-  case $axes in gates) tdir=gates/ ;; release) tdir=release/ ;; gates,release) tdir=gates-release/ ;; esac
+  case $flavor in *-check) ;; *) axes=release; law=release; tdir=release/ ;; esac
   mkdir -p "$dir/targets/wasm32" "$dir/www"
   cp platforms/web/Host.roc platforms/web/Task.roc platforms/web/WebSocket.roc "$dir/"
   if [ -n "$axes" ]; then
@@ -144,22 +136,17 @@ platform() {
 }
 platform_url=$(platform boink-signals)
 check_url=$(platform boink-signals-check)
-gates_url=$(platform boink-signals-gates)
-gates_check_url=$(platform boink-signals-gates-check)
 
 cp platforms/web/www/runtime.js "$out/runtime.js"
 cat > "$out/urls.txt" <<EOF
 boink-signals $platform_url
 boink-signals-check $check_url
-boink-signals-gates $gates_url
-boink-signals-gates-check $gates_check_url
 boink $core_url
 boink-html $html_url
 EOF
 cat > "$out/header.roc" <<EOF
 app [Model, init!, view] {
-	# boink-signals (or boink-signals-check while developing; the
-	# -gates flavors for an app with each_eq/focus_eq), boink and
+	# boink-signals (or boink-signals-check while developing), boink and
 	# boink-html $version
 	pf: platform "$platform_url",
 	core: "$core_url",

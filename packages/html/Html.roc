@@ -298,6 +298,16 @@ Html :: [].{
 	## A label scope: `labels` (paths of the model, relative to the scope around it)
 	## name what `child` reads and writes, so a host with read sets skips its holes
 	## after writes elsewhere (docs/BOINK_WRITES.md 3.1). `Lift.scope`.
+	## A root reply or task write is an opaque `s -> s`: it writes all and refreshes
+	## every list it reaches. To make it narrower:
+	## - A reply or task write that a handler starts: put `.writes(labels)` on the
+	##   handler, or put the handler in a `scope`; its replies and task writes get
+	##   its labels.
+	## - A subscription's tasks and replies: put the subscription in a `scope`.
+	## - A reply that changes one part: start it from a handler under a `focus` of
+	##   that part's lens; `Ctx.zoom` lifts the reply and it gets the scope's labels.
+	## - A reply that changes the structure of a list: report it with `on_edit`
+	##   from the handler, or use `.keeps_items()`.
 	scope : Str, View(s) -> View(s)
 	scope = |labels, child| Lift.scope(labels, child)
 
@@ -314,43 +324,11 @@ Html :: [].{
 	each_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
 	each_computed = |lens, key, item| Lift.each_computed(lens, key, item)
 
-	## `each` with an equality gate (`Lift.each_eq`): after a full write, an
-	## unchanged list costs one `==` and no keys call, and a changed list
-	## refreshes only the items that are new or not `==` to their old value. A
-	## plain handler is then about as cheap as a labelled one or `on_shape`. The item
-	## type needs `==` (no functions inside). Signed zero: an item that changes
-	## only from `0.0` to `-0.0` keeps its old text. Opt-in for now; it becomes
-	## the default `each` at the next breaking release. The gate needs the gates
-	## flavor of the platform (`platforms/web/gates.roc`, release
-	## `boink-signals-gates`); the default host has no gate engine (it
-	## costs every app about 2.5 KB) and refreshes a gated list as an `each`.
-	each_eq : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
-	each_eq = |lens, key, item| Lift.each_eq(lens, key, item)
-
-	## `focus` with an equality gate (`Lift.focus_eq`): after a full write the
-	## part refreshes only when it changed. No promise to keep. Opt-in for now,
-	## and on the gates flavor, as `each_eq`.
-	focus_eq : Lens(s, a), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
-	focus_eq = |lens, child| Lift.focus_eq(lens, child)
-
 	## `focus` with a parent policy (`Lift.focus_policy`): after every write
 	## from inside the child the parent runs `policy` on the whole model
 	## (derive, clamp, veto by resetting a draft, route a request field).
 	focus_policy : Lens(s, a), (s -> s), View(a) -> View(s)
 	focus_policy = |lens, policy, child| Lift.focus_policy(lens, policy, child)
-
-	## `each` with a parent policy (`Lift.each_policy`): `policy(key, model)`
-	## after every write from inside the item with that key. Item handlers
-	## refresh every item on the default flavor; replies to an item's `Ctx`
-	## refresh the other items only on the gates flavor (`each_eq`).
-	each_policy : Lens(s, List(a)), (a -> Str), (Str, s -> s), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
-	each_policy = |lens, key, policy, item| Lift.each_policy(lens, key, policy, item)
-
-	## A read-only view of a value derived from the model (`Lift.memo`): it
-	## refreshes only when `project(model)` changed. No handlers inside. On
-	## the gates flavor (`focus_eq`); elsewhere it refreshes as a `focus`.
-	memo : (s -> k), View(k) -> View(s) where [k.is_eq : k, k -> Bool]
-	memo = |project, child| Lift.memo(project, child)
 
 	## A keyed list with a selection, as `createSelector` in Solid. `sel` is the
 	## selected key ("" for none). An item reads its own item and whether it is

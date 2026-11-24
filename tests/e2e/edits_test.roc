@@ -53,13 +53,13 @@ main! = |_args| {
 	step!("twostep", "r1,r2!,r7!,r3,r4,r5,r6,r9,r11,r12", "41")?
 	step!("clear", "", "0")?
 	# A plain write (no labels: all): the 3 keys of the rows, 9 of their tags and the 3 of the
-	# `each_eq` list below.
+	# labelled list below.
 	step!("reset", "r1,r2,r3", "15")?
 	step!("append", "r1,r2,r3,r13,r14", "8")?
 
-	# An `each_eq` on a host without the gate engine is a stored each (W6): the report of
-	# the append reads the one new key, not the four. 21: that key, and the 5 rows and their
-	# 15 tags, whose list has no label scope (its keys read all).
+	# The labelled list applies the report of the append: it reads the one new key, not the
+	# four. 21: that key, and the 5 rows and their 15 tags, whose list has no label scope (its
+	# keys read all).
 	page.find("#eqappend").click!()?
 	expect_eq!(page, "[...document.querySelectorAll('ol b')].map((b) => b.textContent).join(',')", "1,2,3,4", EqRows)?
 	expect_eq!(page, "app.stats.keys", "21", EqKeys)?

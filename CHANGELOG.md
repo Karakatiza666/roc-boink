@@ -8,6 +8,10 @@
 - `boink build --dev-keep` picks every flavor from the one table of `zig/boink/src/flavor.zig` (`docs/BUILD_FLAVORS.md` S5): desktop apps get `keep.roc`, `ops_keep.roc` or `ops_keep_dev.roc`.
 - `zig build` writes the web flavor files only when they change, so their mtimes stay.
 
+### Gates leave `Html` (docs/BOINK_CONSOLIDATE.md C3)
+
+- `Html.each_eq`, `focus_eq`, `memo` and `each_policy` are gone, with the web gates flavors (`gates.roc`, `gates-release.roc`, `gates-keep.roc`), their hosts and the release bundles `boink-signals-gates` and `boink-signals-gates-check`. Use labels (`Html.scope`, `.writes`); the `Html.scope` docs say how to narrow a reply or task write that writes all. The desktop host builds the engine without gates by default (`BOINK_ENGINE_GATES=1` puts them back). DVUI keeps its gates.
+
 ### The project is Boink (docs/BOINK_RENAME.md)
 
 Boink is the Shpadoinkle architecture in Roc. The old names below are not kept: there
