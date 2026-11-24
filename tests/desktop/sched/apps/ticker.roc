@@ -207,6 +207,11 @@ table = |m|
 			},
 		)
 
+## The row writes only its own exchange: the on/off button and every write of the feed
+## task (`me.write!`, the `defer!`, `sync!`'s `fill`) change `local`, so both are in
+## `Html.scope("@local", ...)` (W6: in an item of an `each_with` under a pair scope,
+## writes there, also a task node's, go only to the item's side). The root handlers write
+## the shared symbols.
 row : View(Part)
 row =
 	el(
@@ -214,8 +219,8 @@ row =
 		[class("exchange")],
 		[
 			text_of(|p| "${p.local.name}: ${p.local.status}"),
-			el("button", [class("onoff"), Html.on_click(|p| { ..p, local: { ..p.local, on: !p.local.on } })], [text("on/off")]),
-			Html.show(|p| p.local.on, Html.task("feed", feed!)),
+			Html.scope("@local", el("button", [class("onoff"), Html.on_click(|p| { ..p, local: { ..p.local, on: !p.local.on } })], [text("on/off")])),
+			Html.scope("@local", Html.show(|p| p.local.on, Html.task("feed", feed!))),
 		],
 	)
 
@@ -233,11 +238,8 @@ view =
 				[],
 				[
 					text_of(|m| "live: ${m.exchanges.count_if(|e| e.status == "live").to_str()}/3"),
-					# Unlabelled, so it watches all writes and keeps the fingerprint (W6). The W6 form,
-					# `Html.scope("exchanges|shared", ...)` with `Html.scope("@local", ...)` around the
-					# row's button and task, calls 286 holes against 233: a task node's writes are all
-					# (docs/gpu/blitz-design.md 12, "Q12").
-					Html.each_with(exchanges_lens, |e| e.name, Lens.shared({}), row),
+					# Under a pair scope (W6): no fingerprint; the row's `@local` scopes write its side.
+					Html.scope("exchanges|shared", Html.each_with(exchanges_lens, |e| e.name, Lens.shared({}), row)),
 					el(
 						"div",
 						[],

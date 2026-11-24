@@ -278,6 +278,12 @@ UI=(
 # the DVUI suite's golden tests/dvui/sched/NAME.expected) or NAME:APP when the app is
 # tests/desktop/sched/apps/APP.roc of another name.
 SCHED=(rules search lists signup scopes crash:scopes mirrors dashboard uploads checks chat ticker notes)
+# Hole call limits of sched scripts (seed 0, SHP_SCRIPT_CALLS=1): NAME MAX. The ticker's
+# rows are in `Html.scope("@local", ...)` under a pair scope (W6, docs/gpu/blitz-design.md
+# 12, "Q12"): 202 calls; with a task node's writes "all" again (the adapter's
+# `shp_engine_act_writes` returning ALL for a subscription) 286. 233 is the W6 gate (the
+# fingerprint's count before W6).
+SCHED_CALLS=("ticker 233")
 
 glue() {
 	local dir=$OUT/glue
@@ -907,6 +913,18 @@ sched() { # names (default: all)
 		else
 			fails=$((fails + 1))
 		fi
+		local e max calls
+		for e in "${SCHED_CALLS[@]}"; do
+			[ "${e%% *}" = "$name" ] || continue
+			max=${e#* }
+			calls=$(SHP_SIM_SEED=0 SHP_SCRIPT_CALLS=1 timeout 60 "$exe" --script "tests/desktop/sched/$name.txt" 2>&1 > /dev/null | sed -n 's/^\[host\] calls \([0-9]*\)$/\1/p')
+			if [ -n "$calls" ] && [ "$calls" -le "$max" ]; then
+				echo "$name: $calls hole calls (limit $max)"
+			else
+				echo "desktop: FAIL sched $name: ${calls:-no} hole calls, the limit is $max (SCHED_CALLS)"
+				fails=$((fails + 1))
+			fi
+		done
 	done
 	if [ $# -eq 0 ]; then
 		# Real mode (wall clock, timers, routed requests): steps only, no trace in the output.
