@@ -18,7 +18,10 @@
 # The remove was 5 calls: W4a (079c8d8, drop self) asks the keys hole for one key at the
 # writer's index, and the range goes as two env entries, a new Roc list (`envArg` rebuilds
 # ENV_LIST): one more call on a short list, where the full keys list it saves is small.
-m3/todos.add 6 456
+# The add was 6 / 456: since Q9b (2026-11-24, same nightly) it reports its append
+# (`Html.on_edit`, `=todos`), so the engine mounts the new item with no keys list of the
+# todos (-40 bytes); toggle and remove unchanged.
+m3/todos.add 6 416
 m3/todos.toggle 6 568
 m3/todos.remove 6 416
 

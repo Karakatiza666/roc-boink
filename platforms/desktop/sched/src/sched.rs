@@ -170,7 +170,8 @@ pub struct Task {
     pub canceled: bool,
     /// Bumped when a wait begins; a waker of an older wait is stale.
     pub wait_seq: u32,
-    /// Waiting in a scope close: a cancel does not end this wait.
+    /// Waiting in a scope close, or in a host's shielded wait: a cancel does not end
+    /// this wait.
     shielded: bool,
     /// Watchdog (R15): waits and host entries since the cancel, and its time.
     pub canceled_waits: u32,
@@ -750,6 +751,36 @@ pub fn end_wait() -> bool {
     let me = st().current;
     park();
     !tk(me).canceled
+}
+
+/// Begin a wait that a cancel does not cut short: the host finishing what a cancel
+/// started (a canceled `run` waits until its child is reaped, a scope's end until its
+/// spawned child is). Works on a canceled task too. Its token for `wake_if`; then
+/// `end_shielded_wait` (a token that is not waited for is harmless).
+pub fn begin_shielded_wait() -> u32 {
+    let me = current_or("a shielded wait");
+    let task = tk(me);
+    task.run_hosts = 0;
+    task.wait_seq = task.wait_seq.wrapping_add(1);
+    task.wait_seq
+}
+
+/// Park in a shielded wait until woken (a cancel does not wake it; the host calls it
+/// again until what it waits for happened). The time it took is the host's: the
+/// watchdog's clock of a canceled task starts again after it.
+pub fn end_shielded_wait() {
+    let me = current_or("a shielded wait");
+    tk(me).shielded = true;
+    park();
+    let task = tk(me);
+    task.shielded = false;
+    task.cancel_at = now();
+    task.cancel_hosts = 0;
+}
+
+/// The task whose fiber runs now is `t`.
+pub fn is_current(t: *mut Task) -> bool {
+    running() && st().current == t
 }
 
 /// Wake task `id` if it still waits in the wait with token `seq`.
@@ -1554,6 +1585,43 @@ mod tests {
         assert_eq!(live(), 0);
         assert!(next_deadline().is_none());
         assert!(idle());
+        deinit();
+    }
+
+    #[test]
+    fn a_shielded_wait_outlasts_a_cancel() {
+        let _g = setup(256);
+        st().clock = vclock;
+        static TOKEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let id = spawn_detached(
+            Body::Native(Native::new(|| {
+                note('a');
+                if !sleep_for(1000 * MS) {
+                    note('A');
+                }
+                // Canceled now: an ordinary wait gives "canceled" at once, a shielded one
+                // waits until the host wakes it.
+                TOKEN.store(begin_shielded_wait(), std::sync::atomic::Ordering::Relaxed);
+                end_shielded_wait();
+                note('S');
+                if !sleep_for(1) {
+                    note('B');
+                }
+            })),
+            std::ptr::null_mut(),
+        );
+        turn();
+        cancel(id, "test");
+        turn();
+        assert_eq!(trace(), "aA");
+        assert_eq!(live(), 1);
+        cancel(id, "again"); // no effect on the shielded wait
+        turn();
+        assert_eq!(trace(), "aA");
+        wake_if(id, TOKEN.load(std::sync::atomic::Ordering::Relaxed));
+        turn();
+        assert_eq!(trace(), "aASB");
+        assert_eq!(live(), 0);
         deinit();
     }
 

@@ -392,6 +392,19 @@ pub fn release(id: u64) {
     p.cv.notify_all();
 }
 
+/// `release`, then `w` gets a completion when the child has exited; false when it
+/// already had (nothing will come).
+pub fn release_join(id: u64, w: Waiter) -> bool {
+    let Some(p) = get(id) else { return false };
+    release(id);
+    let mut sh = p.lock();
+    if sh.exited.is_some() {
+        return false;
+    }
+    sh.waiters.push(w);
+    true
+}
+
 /// R17: every child left is killed.
 pub fn stop_all() {
     let all: Vec<(u64, Arc<Proc>)> = procs().take().map(|m| m.into_iter().collect()).unwrap_or_default();

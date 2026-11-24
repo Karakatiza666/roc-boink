@@ -27,6 +27,8 @@ import "anim_tw.css" as tw : Str
 #   `transition: opacity` and gets `@keyframes fadein` from `#mix`; `#m2` has Tailwind's
 #   `transition` and gets `animate-bounce` (transform). The animation's values start no
 #   transition (CSS Transitions 1 3); the `transitionrun` handler of `#mixes` logs any.
+#   Q8d: `#m3::before` has the same `transition` and gets the same fade (a pseudo-element
+#   is an owning element of transitions too).
 # - Q8c, harness timing (anim_timing.txt): `until` moves the animation clock; `#jump`
 #   scrolls to `#end` smoothly (`scroll-behavior: smooth`, Blitz's own animation, on real
 #   time).
@@ -54,6 +56,8 @@ css =
 	\\@starting-style { #s3::before { opacity: 0; } }
 	\\#m1 { opacity: 1; transition: opacity 300ms linear; }
 	\\#m1.run { animation: fadein 1000ms linear; }
+	\\#m3::before { content: ""; display: block; height: 0; opacity: 1; transition: opacity 300ms linear; }
+	\\#m3.run::before { animation: fadein 1000ms linear; }
 	\\#rm { color: rgb(0, 0, 0); }
 	\\@media (prefers-reduced-motion: reduce) { #rm { color: rgb(255, 0, 0); } }
 	\\@media (prefers-reduced-motion: no-preference) { #rm { color: rgb(0, 128, 0); } }
@@ -86,6 +90,7 @@ view =
 				[
 					el("div", [attr("id", "m1"), class_of(|m| if m.mix "box run" else "box")], []),
 					el("div", [attr("id", "m2"), class_of(|m| if m.mix "box transition animate-bounce" else "box transition")], []),
+					el("div", [attr("id", "m3"), class_of(|m| if m.mix "run" else "")], []),
 				],
 			),
 			show(

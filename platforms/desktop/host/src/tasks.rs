@@ -53,7 +53,9 @@
 //!   processes, stdin and stdout, the clipboard, the chooser, open and notify. An
 //!   operation with one completion waits in `io_wait`, a receive-type wait (a socket's
 //!   messages, stdin lines, a child's lines and exit, watch changes) in `ready_wait`; a
-//!   canceled wait cancels its operation. A script's `route` lines still answer requests
+//!   canceled wait cancels its operation; a canceled `run` (kind 50) then waits, shielded,
+//!   until its child was reaped, and so does a scope's end for its spawned children (Q10:
+//!   the code after the cancel never sees the child alive). A script's `route` lines still answer requests
 //!   in both modes (no network then).
 //! - **Record mode** (a script with neither): `Host.start!` keeps the box; `sim` or
 //!   `real` starts the recorded tasks.
@@ -177,6 +179,8 @@ struct Route {
 struct Pending {
     task: TaskId,
     seq: u32,
+    /// The token that wakes the task: `seq`, or the shielded wait's (`join_completion`).
+    wake: u32,
     done: Option<Completion>,
     /// The operation in flight (M4): canceled when the task's wait is canceled or the
     /// task ends in it (abandoned).
@@ -766,9 +770,9 @@ fn drain() {
         let s = ts();
         match s.pending.iter_mut().find(|p| p.task == c.task) {
             Some(p) if p.seq == c.seq && p.done.is_none() => {
-                let (task, seq) = (p.task, p.seq);
+                let (task, wake) = (p.task, p.wake);
                 p.done = Some(c);
-                sched::wake_if(task, seq);
+                sched::wake_if(task, wake);
             }
             _ => s.counts.stale += 1,
         }
@@ -779,6 +783,12 @@ fn drain() {
 /// when canceled. (Real mode; the M4 IO kinds register their waits through it.)
 fn await_completion(i: *mut Info) -> Option<Completion> {
     let ok = sched::end_wait();
+    take_completion(i, ok)
+}
+
+/// The end of a pending wait of `i` (`ok`: not canceled): its entry goes, and its
+/// completion is given (None when canceled).
+fn take_completion(i: *mut Info, ok: bool) -> Option<Completion> {
     let id = inf(i).id;
     let s = ts();
     let k = s.pending.iter().position(|p| p.task == id).unwrap_or_else(|| guard::fatal("tasks: a pending wait went missing"));
@@ -807,7 +817,7 @@ fn await_completion(i: *mut Info) -> Option<Completion> {
 /// Register a wait for a completion of the running task (real mode); its waiter.
 fn register_wait(i: *mut Info, seq: u32) -> completion::Waiter {
     let id = inf(i).id;
-    ts().pending.push(Pending { task: id, seq, done: None, cancel: None });
+    ts().pending.push(Pending { task: id, seq, wake: seq, done: None, cancel: None });
     completion::Waiter { task: id, seq }
 }
 
@@ -826,6 +836,64 @@ fn io_wait(i: *mut Info, start: impl FnOnce(completion::Waiter) -> Arc<Cancel>) 
         c.cancel();
     }
     r
+}
+
+/// Real mode: as `io_wait`, for an operation that owns something outside the host (a
+/// child process). When the wait is canceled the operation is canceled and the task then
+/// waits, shielded, for the operation's own completion, so the canceled call returns
+/// only after the operation ended: a canceled `run` returns once its child is reaped,
+/// never while the child runs or is a zombie (Q10; at most the SIGKILL grace, 2 s).
+fn io_wait_join(i: *mut Info, start: impl FnOnce(completion::Waiter) -> Arc<Cancel>) -> Option<Completion> {
+    let seq = sched::begin_wait()?;
+    let w = register_wait(i, seq);
+    let c = start(w);
+    if let Some(p) = ts().pending.iter_mut().find(|p| p.task == w.task) {
+        p.cancel = Some(c.clone());
+    }
+    let ok = sched::end_wait();
+    if !ok {
+        c.cancel();
+        join_completion(w.task);
+    }
+    take_completion(i, ok)
+}
+
+/// Wait, shielded from cancels, until the pending wait of task `id` has its completion.
+fn join_completion(id: TaskId) {
+    loop {
+        let Some(p) = ts().pending.iter_mut().find(|p| p.task == id) else { return };
+        if p.done.is_some() {
+            return;
+        }
+        p.wake = sched::begin_shielded_wait();
+        sched::end_shielded_wait();
+    }
+}
+
+/// A spawned child's scope ended on the task's own fiber: release it (SIGTERM, SIGKILL
+/// after 2 s) and wait, shielded, until it was reaped, so the code after the scope never
+/// sees it still running (Q10). Elsewhere (a task torn down on the main stack) it is
+/// released only.
+fn release_proc_joined(t: *mut Task, n: u64) {
+    if !sched::is_current(t) {
+        hostio::procs::release(n);
+        return;
+    }
+    let id = unsafe { (*t).id };
+    if ts().pending.iter().any(|p| p.task == id) {
+        hostio::procs::release(n);
+        return;
+    }
+    let seq = sched::begin_shielded_wait();
+    let w = completion::Waiter { task: id, seq };
+    ts().pending.push(Pending { task: id, seq, wake: seq, done: None, cancel: None });
+    if hostio::procs::release_join(n, w) {
+        join_completion(id);
+    }
+    let s = ts();
+    if let Some(k) = s.pending.iter().position(|p| p.task == id) {
+        s.pending.swap_remove(k);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -851,7 +919,7 @@ fn ready_wait(i: *mut Info, deadline: Option<u64>, arm: impl FnOnce(completion::
     if !arm(w) {
         return Ready::Ready;
     }
-    ts().pending.push(Pending { task: id, seq, done: None, cancel: None });
+    ts().pending.push(Pending { task: id, seq, wake: seq, done: None, cancel: None });
     if let Some(d) = deadline {
         sched::timer_in(d.saturating_sub(sched::now()), seq);
     }
@@ -2101,7 +2169,7 @@ fn release_conn(t: *mut Task, id: u64) {
             hostio::watch::remove(id & !TAG_MASK);
         } else if id & TAG_PROC != 0 {
             note(format!("t{label} process p{} released (scope end)", id & !TAG_MASK));
-            hostio::procs::release(id & !TAG_MASK);
+            release_proc_joined(t, id & !TAG_MASK);
         } else {
             let s = ts();
             s.conns_held = s.conns_held.saturating_sub(1);
@@ -2572,7 +2640,7 @@ fn real_res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
             Err(e) => file_answer(e),
             Ok((cwd, argv)) => {
                 note(format!("t{serial} run {}", argv[0]));
-                done_answer(io_wait(i, |w| hostio::procs::submit_run(w, cwd, argv, body, num)))
+                done_answer(io_wait_join(i, |w| hostio::procs::submit_run(w, cwd, argv, body, num)))
             }
         },
         51 => {

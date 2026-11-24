@@ -7,12 +7,17 @@ size 200 300
 # #mix. Before 0004 a new animation's first value started a transition on both (two
 # `transitionrun`, "mix run" in the log), and when #m1's animation ended a 300 ms
 # transition ran from its last value (0.5 here) back to 1.
+# Q8d (Stylo patch 0007): #m3::before has `transition: opacity 300ms` and gets the same
+# fade from #mix. Before 0007 the stale-value half of 0004 covered elements only: when the
+# fade ended, a transition of the pseudo-element ran from 0.5 back to 1 (a "mix run" in
+# the log, an animation on #m3 after the fade).
 advance 0
 expect text #log "a1 start"
 click #mix
 advance 0
 expect animations #m1 1
 expect animations #m2 1
+expect animations #m3 1
 expect css #m1 opacity "0"
 advance 150
 expect css #m1 opacity "0.15"
@@ -23,6 +28,8 @@ expect text #log "a1 start"
 advance 510
 expect css #m1 opacity "1"
 expect animations #m1 0
+expect animations #m3 0
+expect text #log "a1 start, a1 end"
 # Removing an animation (Tailwind's bounce, infinite) starts no transition either, and its
 # value goes (Stylo patch 0005; CSS Animations 1 3: an animation does not affect the
 # computed value "after it is removed"). Before 0005 #m2 kept its last transform.

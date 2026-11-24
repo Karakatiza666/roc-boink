@@ -56,7 +56,9 @@
 #                      display, closing itself after 3 s idle (first frame, idle CPU and frames
 #                      checked; nothing injected), then the system colour scheme from a fake
 #                      XDG desktop portal in a private D-Bus session (tests/desktop/theme,
-#                      desktop work queue Q6a); skipped without DISPLAY or WAYLAND_DISPLAY
+#                      desktop work queue Q6a), then the animation window check (Q8, Q13:
+#                      the frames stop at the host's report of the animations' end);
+#                      skipped without DISPLAY or WAYLAND_DISPLAY
 #   desktop-windows    scripts/desktop.sh windows: one view, three OS windows (main,
 #                      preferences, bare) with their titles and sizes, closing themselves
 #                      (M6), on one GPU device and vello renderer (three with

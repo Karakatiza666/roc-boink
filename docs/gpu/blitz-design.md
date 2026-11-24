@@ -1823,12 +1823,12 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q6b | Roc apps cannot read the colour scheme (only CSS sees it): a platform effect or subscription for `prefers-color-scheme` on web and desktop | A missing app API; shared design with the shpc session (core/html) | "Q4a and Q6a" notes |
 | Q9 | W5 desktop side, when W5 lands: `say!` kind 10 (`ctx.edit!(op, nums)`) calls a new hosted `Host.edit! : Str, Str => {}` in all four platform flavors, and the host passes it on to the engine's `addEdit` synchronously, during the act (never queued after actEnd). Desktop tests and code that match an each's view or ops follow the new stored mark (a KEYED "\\u(1)=" op before every L3 each). Gates: desktop-test and the allocation gate with reports (re-recorded with reasons), a list edit test that shows a report applied, and one that falls back | Shared step W5 (the shpc session, 2026-11-23) | W5 commit. **Done** (2026-11-24): "Q9" notes; follow-ups Q9a, Q9b |
 | Q9a | **Done** (2faaf36; exit-heap 1024 removed with Q11). The engine never frees its edit report lists (`EDIT_OPS`, `EDIT_NUMS`, `EDIT_UPDATED` in hostlib/engine): an engine entry that frees them at deinit, or `freeAllTemplates` doing it. Until then `tests/desktop/sets/edits.txt` allows `exit-heap 1024` | Every script with a reported edit leaves ~400 bytes at exit; the harness checks 0 | "Q9" notes; an engine change (the shpc session) |
-| Q9b | No desktop example uses `Html.on_edit` yet: TodoMVC's destroy and clear, and biglist (no list edits today), could report their edits | The saving shows only in the test app | "Q9" notes |
-| Q8d | Stylo 0004's stale-value half covers elements only; pseudo-elements get only the reordering half | A bug against CSS Transitions 1 3, for pseudo-elements | "Q8a, Q8b, Q8c and Q4b" notes |
-| Q10 | `fsprobe` flake in desktop-test: "child alive" instead of "child gone", a child-process timing race in `--shp-run` (seen once, 2026-11-24) | A flaky test is a defect; find the race | "Q8a, Q8b, Q8c and Q4b" CI notes |
+| Q9b | No desktop example uses `Html.on_edit` yet: TodoMVC's destroy and clear, and biglist (no list edits today), could report their edits | The saving shows only in the test app | "Q9" notes. **Done** (2026-11-24): `examples/desktop/todos.roc` reports its add (`Html.on_edit` `Append`, `=todos`) and has label scopes; destroy stays drop self, and the example has no clear-completed. m3/todos 367 -> 145 hole and keys calls (an add 17 to 23 -> 11, a blank add 23 -> 4), m3/todos-look 125 -> 63; `m3/todos.add` 6 / 456 -> 6 / 416; goldens unchanged; see "Q10, Q13, Q9b and Q8d" below |
+| Q8d | Stylo 0004's stale-value half covers elements only; pseudo-elements get only the reordering half | A bug against CSS Transitions 1 3, for pseudo-elements | "Q8a, Q8b, Q8c and Q4b" notes. **Done** (2026-11-24, patch rule: a bug, CSS Transitions 1 §3, the owning element a pseudo-element by CSS Transitions 2 §3): Stylo 0007 (the pseudo-element's after-change style with its animations, and 0004's stale-value half for pseudo-elements); `#m3::before` in `queue/anim_mix.txt`; see "Q10, Q13, Q9b and Q8d" below |
+| Q10 | `fsprobe` flake in desktop-test: "child alive" instead of "child gone", a child-process timing race in `--shp-run` (seen once, 2026-11-24) | A flaky test is a defect; find the race | "Q8a, Q8b, Q8c and Q4b" CI notes. **Done** (2026-11-24): a canceled `run` returned before its child was reaped (and a scope end before its spawned child was); now both wait, shielded from the cancel, for the reap (a scheduler shielded wait); fsprobe waits for the pids instead of fixed times. Real suite 30 of 30 beside a cargo build; see "Q10, Q13, Q9b and Q8d" below |
 | Q11 | W6 desktop measurement (asked by the shpc session, 2026-11-24): `SHP_ENGINE_GATES=0` in host/build.rs beside SHP_ENGINE_SETS; text size of the engine object and of a linked app (counter, todos) both ways; with gates off, desktop test and its sets, scopes, allocs and edits steps pass (a gated form still works as a child); E3: copies of todos, switch_keys (perf/keys) and sets/edits with each -> each_eq (focus -> focus_eq), hole calls and allocs per step against the originals; ticker.roc:236 each_with wrapped in `Html.scope("exchanges|shared", ...)` so it stays labelled when W6 drops the fingerprint, with no more hole calls. The note at line ~1467 ("each_eq is the default of its lists") describes DVUI, not this host: correct it. Proposed rule: no saving with labels and reports, plus an allocation cost, means the desktop default stays `each` and gates become opt-in or compiled out by size | Shared step W6 | After Q9. **Done** (2026-11-24): gates off -4,963 bytes of engine text, about -5 KB per app (0.017 %); desktop-test passes with gates off; with labels and reports `each_eq` saves no hole call and costs allocations, so the default stays `each` and the gates stay compiled in, opt-in. The ticker wrap raised its hole calls 233 -> 310 and is not applied (W6 case 3 reaching task writes). A transparent gate loses the reports of its `each` (engine). See "Q11 and the Ui labels" |
-| Q12 | W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the shpc session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the shpc session for the W6 docs. Migrate the desktop's code and tests (and `packages/ui`) with the shpc session's replacement list | Shared step W6 | When the shpc session sends the list. **Ui labels done** (2026-11-24): `Ui.select(labels, id, lens, options)`, `Ui.tree(labels, id, label, lens, items)`, and `Ui.table(labels, id, ...)` (its scroll handler wrote all and woke the labelled tree rows); hole calls of every `m5/ui-*` script fall; `examples/widgets/Widgets.roc` updated. See "Q11 and the Ui labels". The rest waits for the list |
-| Q13 | The desktop-window animation check (Q8) flaked under load (frames until 2,881 ms against a 2,000 ms limit at load ~9, 2026-11-24): make it robust to load without hiding a never-idle window (e.g. count frames after the animation's end rather than wall time) | A flaky test is a defect | Q9 CI notes |
+| Q12 | W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the shpc session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the shpc session for the W6 docs. Ticker (`tests/desktop/sched/apps/ticker.roc` ~236): apply the form the replacement list gives, most likely `Html.scope("exchanges|shared", ...)` once W6 narrows an item's write under a pair scope to its local side (Q11 measured 233 -> 310 hole calls without that); gate: no more than 233. Migrate the desktop's code and tests (and `packages/ui`) with the shpc session's replacement list | Shared step W6 | When the shpc session sends the list. **Ui labels done** (2026-11-24): `Ui.select(labels, id, lens, options)`, `Ui.tree(labels, id, label, lens, items)`, and `Ui.table(labels, id, ...)` (its scroll handler wrote all and woke the labelled tree rows); hole calls of every `m5/ui-*` script fall; `examples/widgets/Widgets.roc` updated. See "Q11 and the Ui labels". The rest waits for the list |
+| Q13 | The desktop-window animation check (Q8) flaked under load (frames until 2,881 ms against a 2,000 ms limit at load ~9, 2026-11-24): make it robust to load without hiding a never-idle window (e.g. count frames after the animation's end rather than wall time) | A flaky test is a defect | Q9 CI notes. **Done** (2026-11-24): the host reports the animations' end and the frames after it; the check wants an end and at most 3 frames after it, no wall time; with `resolve(0.0)` it fails ("never ended"); see "Q10, Q13, Q9b and Q8d" below |
 | Q8a | Servo-mode Stylo starts a transition when an animation changes a property that also has a `transition` (Tailwind `transition` plus `animate-*` on one element). Decide under the patch rule with the spec text (CSS Transitions 1 3: changes by animations do not start transitions) | Likely a bug against the spec | "Q8" notes. **Done** (2026-11-23, patch rule: a bug, CSS Transitions 1 §3, and CSS Animations 1 §3 for the one its test found): Stylo patches 0004 (transitions updated before animations; no stale animated value in the before-change style) and 0005 (a removed animation's value goes); `tests/desktop/queue/anim_mix.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q8b | Pseudo-elements get no `@starting-style` (Stylo 0003 covers elements only) | A missing feature against CSS Transitions 2 | "Q8" notes. **Done** (2026-11-23, patch rule: missing feature, CSS Transitions 2 §3 and §3.3): Stylo patch 0006, `#s3::before` in `queue/anim_starting.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q8c | Harness timing: `until` does not move the virtual clock, and Blitz's scrollbar fade runs on real time (`expect animating` true about 1 s after a wheel step) | Deterministic tests | "Q8" notes. **Done** (2026-11-23, no patch): `until` moves the clock with its wall time; the scrollbar fade does not happen in our build (the `scrollbars` feature is off: measured), and the one real-time Blitz animation we reach, a smooth scroll, is waited out by the harness; `queue/anim_timing.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
@@ -3040,6 +3040,150 @@ and allocation below was the same.
   desktop-dev-window, desktop-a11y, desktop-cross (4 targets), desktop-release-smoke pass;
   e2e-shp 52/52 on a rerun (the first run lost its server at port 8788 after sockets_test,
   every later test "connection refused"; another session shares the port). On 49b2345 the same steps and e2e-shp (52/52) passed.
+
+### Q10, Q13, Q9b and Q8d: a canceled child, the animation window check, todos' reports, pseudo-element animations (2026-11-24)
+
+Desktop work queue items Q10, Q13, Q9b and Q8d, in that order. Measured in a clean worktree
+of af0ed97 with these edits (the checkout has the shpc session's uncommitted W6 edits).
+Q8d was checked against the patch rule first: a bug against CSS Transitions 1 §3 (below).
+One carried patch: Stylo 0007 (a note in its README).
+
+| Item | Spec | Before | Decision |
+|---|---|---|---|
+| Q10 | none (the host) | A canceled `Process.run!` returned as soon as its child had been sent SIGTERM; the child was reaped later, on the pool thread. Code right after the cancel (fsprobe's `kill -0` check) could see the child alive or a zombie. The same for a spawned child at its scope's end (fsprobe slept 100 ms before looking) | a race in our host: fixed in the host and the scheduler, no patch |
+| Q13 | none (the check) | `anim_window_check` wanted the last frame within 2,000 ms of the first, wall time from the start | the check: it follows the host's report of the animations' end |
+| Q9b | none (an example) | `examples/desktop/todos.roc` reported nothing: every add reconciled the list with a keys call | the example: the add is an `Html.Edit` `Append` |
+| Q8d | [CSS Transitions 1](https://drafts.csswg.org/css-transitions-1/#starting) §3: the before-change style has "any styles derived from declarative animations such as CSS Transitions, CSS Animations ... updated to the current time"; the after-change style is computed "excluding any styles from CSS Transitions in the computation"; "Note that above rules mean that transitions do not start when the computed value of a property changes as a result of declarative animation (as opposed to scripted animation)." [CSS Transitions 2](https://drafts.csswg.org/css-transitions-2/#transitions) §3: "The owning element of a transition refers to the element or pseudo-element to which the transition-property property was applied that generated the animation." | A `::before` with `transition: opacity` and an opacity animation started a transition during the animation and another when it ended (no forwards fill) | a bug: Stylo 0007 |
+
+- **Root causes.**
+  - Q10: `io_wait` ends a canceled wait at once and only then cancels the operation; for
+    `run` the cancel hook sends SIGTERM to the child's group and the pool thread reaps it
+    whenever its poll wakes. So `Task.timeout!` returned, and fsprobe's next call ran,
+    while the child could still run or be a zombie (`kill -0` succeeds on a zombie). Under
+    load the window grows. Shown with a faster probe (a copy of fsprobe whose check reads
+    `/proc/PID/stat`, a file job instead of a `sh` child): on the old host 30 of 30 runs
+    print "child alive" for both the canceled run and the spawn scope; on the new host 30
+    of 30 print "child gone" (load average 7 to 10, a capped cargo build beside). A second,
+    smaller race was in the test: the 300 ms timeout (and the spawn scope's 200 ms) could
+    end before `sh` wrote its pid under load ("no pid").
+  - Q13: the check measured the last frame from the first in wall time. The cause of the
+    2,881 ms run is not known: eight runs under a capped cargo build (load 5 to 6) ended
+    the animation at 989 to 994 ms with one frame after it. The check now reports both
+    numbers, so a late end (the clock or the start delayed) and frames after the end (a
+    window that does not idle) can be told apart.
+  - Q8d: a pseudo-element's matched rules do not include its CSS Animations (Servo's
+    `process_animations_for_pseudo` adds them after the update), so its after-change style
+    had none while the before-change style had them at the current time: each restyle of
+    the animating `::before` compared 0.15 (say) with 1 and started a transition. And 0004
+    dropped stale animated values from the before-change style for elements only.
+- **Q10, fix** (`sched.rs` +69 −1 with a unit test, `tasks.rs` +75 −7, `procs.rs` +15 −1,
+  `procs_portable.rs` +13):
+  - The scheduler gets a shielded wait (`begin_shielded_wait`, `end_shielded_wait`): a
+    wait that a cancel does not cut short, which a canceled task can make (the scope
+    close's wait for its children already was one). The time it takes is the host's: the
+    watchdog's clock of a canceled task starts again after it.
+  - Kind 50 (`run`) waits in `io_wait_join`: when the wait is canceled the operation is
+    canceled and the task waits, shielded, for the operation's own completion, which the
+    pool thread posts after the child was reaped (at most the 2 s SIGKILL grace).
+  - A spawned child released at its scope's end on the task's own fiber
+    (`release_proc_joined`, `procs::release_join`): the scope waits, shielded, for the
+    pump's exit notice (posted after the reap). A task torn down on the main stack (abandon)
+    only releases, as before. Windows' module gets the same `release_join`.
+  - fsprobe (`tests/desktop/real/apps/fsprobe.roc`; the golden is the DVUI one, unchanged):
+    the canceled run is a `Task.race!` of the run and a wait for its pid (looking every 5 ms,
+    at most 1,000 times), the spawn scope ends once its child wrote its pid, and the 100 ms
+    sleep before the scope-end check is gone.
+  - Evidence: the real IO suite (`tests/desktop/real/run.sh`, 22 checks) 30 times in a row,
+    each run capped at 300 s, beside a capped cargo build of the host (three cycles of
+    `cargo clean -p` and build): 30 of 30 passed, load average 2.8 to 8.2. fsprobe alone 30
+    times beside a cargo build (load 7 to 8): 30 of 30. The exit check's counts are as
+    before (fsprobe: 1 stale completion, the canceled run's, 0 misused).
+- **Q13, fix** (`window.rs` +28 −3, `scripts/desktop.sh`): the window loop notes the frame
+  at which no window's document animates any more (after one did) and the idle report adds
+  `the animations ended N ms after the first, M frames after their end` (or `animating
+  still`). The check wants at least 10 frames, an end, and at most 3 frames after it
+  (`ANIM_AFTER`; the `animationend` handler's model write redraws once): no wall-time bound.
+  With the A0 fix removed (`resolve(0.0)`, a mutant): 457 frames, `animating still`, the
+  check fails ("the animations never ended"). Passing runs: 136 to 149 frames, the end at
+  989 to 994 ms, 1 frame after it.
+- **Q9b** (`examples/desktop/todos.roc`): the form's submit is `Html.on_edit(todos_lens,
+  "submit", ...)` with `.writes("=todos draft next_id")`; `add` gives `Append(model,
+  [todo])` or `Keep(model)` for a blank draft. The list and the count are in
+  `Html.scope("todos", ...)`, the field in `"draft"`, the Theme button in `"dark"`. A remove
+  is the item's own (`on_click_remove`, drop self since W4a), which needs no report; the
+  toggle is an item write. The example has no clear-completed (TodoMVC's
+  `examples/desktop/todomvc_shp` is a template whose list is a computed `keep_if`, so its
+  removes do not fit an edit of a stored list). Hole and keys calls per step
+  (`SHP_UI_TRACE`; before, labels alone with the `=` dropped, labels and the report):
+
+  | Script, step | Before | Labels | Labels and report |
+  |---|---|---|---|
+  | m3/todos type "milk" / "eggs" / "bread" / "  " / "tea" | 20 / 44 / 85 / 46 / 33 | 12 / 12 / 15 / 6 / 9 | 12 / 12 / 15 / 6 / 9 |
+  | m3/todos the first add (an empty list) | 11 | 11 | 11 |
+  | m3/todos submit "eggs" | 17 | 17 | 11 |
+  | m3/todos Enter "bread" | 23 | 23 | 11 |
+  | m3/todos Enter on a blank draft (`Keep`) | 23 | 23 | 4 |
+  | m3/todos Enter "tea" | 17 | 17 | 11 |
+  | m3/todos toggle (each of 3) | 11 | 10 | 10 |
+  | m3/todos remove (each of 2) | 5 | 4 | 4 |
+  | m3/todos, whole script | 367 | 188 | 145 |
+  | m3/todos-look Enter "eggs" | 17 | 17 | 11 |
+  | m3/todos-look Theme | 17 | 2 | 2 |
+  | m3/todos-look, whole script | 125 | 69 | 63 |
+
+  The report saves the keys call and the holes of the other items on each add (17 to 23 ->
+  11, the same at any list length), and everything on a blank add. Every script's output
+  and the goldens are unchanged (`--shp-check` after every step).
+- **Allocation limits.** `m3/todos.add` 6 / 456 -> 6 / 416 (the reported append builds no
+  keys list; the reason is in `tests/desktop/alloc_limits.txt`). Toggle and remove
+  unchanged (6 / 568, 6 / 416). The labels without the report would cost 7 / 472 on the
+  add. The allocation gate's mutant still fails on its limits.
+- **Q8d, Stylo 0007** (+93 −11, `matching.rs`): `process_animations_for_pseudo` cascades the
+  pseudo-element's after-change style with its animations at the current time
+  (`pseudo_style_with_animations`, new) before the transitions are updated, and
+  `without_stale_animation_values` cascades the old style as a pseudo-element of the
+  element (the element's primary style passed in), so 0004's stale-value half covers
+  pseudo-elements. The 0004 README note that the ordering half covered pseudo-elements was
+  wrong (the missing animations in the after-change style started transitions anyway);
+  corrected.
+- **Tests.** `queue/anim_mix`: `#m3::before` (`transition: opacity 300ms`, height 0 so the
+  layout of the other scripts stays) gets the 1 s fade from `#mix` with `#m1`; `expect
+  animations #m3 1` during it, 0 after it, and no "mix run" in the log. Without 0007 it fails
+  on 4 lines (a running `transition opacity` beside the fade, a "mix run" during the fade
+  and one after it). Each half reversed in the patched source (the host rebuilt): without
+  the after-change half the same 4 lines; without the stale-value half 4 other lines (a
+  "mix run" and a running transition after the fade, `expect animating false`).
+  Sched unit test `a_shielded_wait_outlasts_a_cancel`.
+- **Upstream checks.** Stylo `cargo test --lib` with `stylo_atoms` patched in: 8 passed, no
+  new warnings. Blitz (the worktree's patched source, the Stylo series to 0007 and
+  `stylo_atoms` patched in): blitz-tests 475 passed, the same 2 failed
+  (`inline_svg_restyle`).
+- **CI** (one step at a time, capped, `CI_TIMEOUT=1500`, in the worktree of af0ed97 with
+  these edits): desktop-test 443 s (the harness 60 of 60, the host's unit tests 43 and the
+  scheduler's 15, sets, scopes, edits, allocs with its mutant failing on `m3/todos.add`,
+  dev, net, real 22 of 22), desktop-window 35 s (the animation window check: 129 frames,
+  the end at 992 ms, 1 frame after it), desktop-windows 6 s, desktop-dev-window 27 s,
+  desktop-a11y 20 s, desktop-cross 538 s (4 targets, Windows' `procs_portable` with it),
+  desktop-release-smoke 266 s: pass. `roc check` of todos.roc and fsprobe.roc against
+  this checkout's packages (with the shpc session's edits): no errors.
+- **Deviations.**
+  - Q10 changes the scheduler (a shielded wait any host code can use) and makes a canceled
+    `run` and a scope end wait for the child, up to the 2 s SIGKILL grace for a child that
+    ignores SIGTERM; before, they returned at once and the child lived on unseen.
+  - Q10 also changes the desktop copy of fsprobe (the DVUI app is unchanged; the DVUI host
+    has the same race, `jobs.zig`, not this session's).
+  - Q13: the cause of the original late run is not found; the check no longer depends on it.
+  - Q9b: labels as well as the report (the report needs the `=todos` label, and the other
+    handlers' labels are what saves on typing); no clear-completed exists in this example,
+    and destroy keeps drop self.
+  - Q8d found a second half (the after-change style) besides the one queued.
+- **Follow-ups.**
+  1. The DVUI host's canceled `run!` and scope end have the same race (`platforms/dvui/host/
+     jobs.zig`, `tasks.zig`; tests/dvui/apps/fsprobe.roc sleeps 100 ms before its check).
+  2. If the animation window check fails again, its report says whether the animations
+     ended late or frames went on after the end.
+  3. TodoMVC (`todomvc_shp`): its clear-completed and destroy could report removes only if
+     its list were stored and shpc emitted the reports (W5 for templates).
 
 ## 13. Risks
 

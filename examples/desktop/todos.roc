@@ -23,6 +23,13 @@ import "tw.css" as tw : Str
 # The theme follows the system's colour scheme (`prefers-color-scheme` in todos.css); the
 # Theme button forces dark.
 #
+# Edit reports and labels (WRITES W2 and W5, docs/gpu/blitz-design.md 12, "Q9b"): an
+# add is an `Html.Edit` `Append` (`Html.on_edit`, reported through `Ctx.edit!`), so the
+# host mounts the new item with no keys call for the list; the parts are in label scopes
+# and the root handlers name what they write, so a write skips the holes of other
+# places. A remove is the item's own (`on_click_remove`, drop self), which needs no
+# report. TestHost and a host without read sets ignore both and refresh in full.
+#
 # Run it: `scripts/desktop.sh run examples/desktop/todos.roc`.
 Todo : { id : Str, title : Str, done : Bool }
 
@@ -57,37 +64,43 @@ view =
 				[
 					el(
 						"form",
-						[class("flex gap-2"), Html.on_submit(|_, m| add(m))],
+						[class("flex gap-2"), Html.on_edit(todos_lens, "submit", |_, m| add(m)).writes("=todos draft next_id")],
 						[
-							el(
-								"input",
-								[
-									attr("id", "new"),
-									class("flex-1 px-2 py-1 rounded border border-border bg-surface-subtle dark:bg-slate-800"),
-									attr("placeholder", "What needs to be done?"),
-									Html.prop_of("value", |m| m.draft),
-									Html.on_input(|v, m| { ..m, draft: v }),
-								],
-								[],
+							Html.scope(
+								"draft",
+								el(
+									"input",
+									[
+										attr("id", "new"),
+										class("flex-1 px-2 py-1 rounded border border-border bg-surface-subtle dark:bg-slate-800"),
+										attr("placeholder", "What needs to be done?"),
+										Html.prop_of("value", |m| m.draft),
+										Html.on_input(|v, m| { ..m, draft: v }),
+									],
+									[],
+								),
 							),
-							el(
-								"button",
-								[
-									attr("id", "theme"),
-									attr("type", "button"),
-									class("px-3 py-1 rounded-md bg-primary text-on-primary font-bold shadow-sm hover:bg-primary-hover"),
-									Html.on_click(|m| { ..m, dark: !m.dark }),
-								],
-								[text("Theme")],
+							Html.scope(
+								"dark",
+								el(
+									"button",
+									[
+										attr("id", "theme"),
+										attr("type", "button"),
+										class("px-3 py-1 rounded-md bg-primary text-on-primary font-bold shadow-sm hover:bg-primary-hover"),
+										Html.on_click(|m| { ..m, dark: !m.dark }),
+									],
+									[text("Theme")],
+								),
 							),
 						],
 					),
 					el(
 						"div",
 						[class("flex-1 overflow-auto")],
-						[el("div", [attr("id", "list"), class("flex flex-col gap-1")], [Html.each(todos_lens, |t| t.id, item)])],
+						[Html.scope("todos", el("div", [attr("id", "list"), class("flex flex-col gap-1")], [Html.each(todos_lens, |t| t.id, item)]))],
 					),
-					el("span", [attr("id", "left"), class("text-sm text-muted")], [text_of(|m| "${left(m).to_str()} left")]),
+					Html.scope("todos", el("span", [attr("id", "left"), class("text-sm text-muted")], [text_of(|m| "${left(m).to_str()} left")])),
 				],
 			),
 		],
@@ -114,12 +127,14 @@ todos_lens = Lens.new(|m| m.todos, |m, f| { ..m, todos: f(m.todos) })
 left : Model -> U64
 left = |m| m.todos.keep_if(|t| !t.done).len()
 
-add : Model -> Model
+# The add of the draft as an edit: the new todo to append, and the model with the
+# other fields written (the list as it was); a blank draft changes nothing.
+add : Model -> Html.Edit(Model, Todo)
 add = |m| {
 	title = m.draft.trim()
 	if title.is_empty() {
-		m
+		Keep(m)
 	} else {
-		{ ..m, todos: m.todos.append({ id: "t${m.next_id.to_str()}", title, done: False }), draft: "", next_id: m.next_id + 1 }
+		Append({ ..m, draft: "", next_id: m.next_id + 1 }, [{ id: "t${m.next_id.to_str()}", title, done: False }])
 	}
 }

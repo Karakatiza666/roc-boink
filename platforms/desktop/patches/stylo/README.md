@@ -24,7 +24,8 @@ crate with `stylo_atoms` patched in (8 passed, no new warnings), Blitz's tests (
 same 2 failed; `../blitz/README.md`, 0035–0037) and the host's suites. 0004–0006 (desktop
 work queue Q8a and Q8b, 2026-11-23): `cargo test --lib` of the crate (8 passed, no new
 warnings), Blitz's tests with the crate patched in (`../blitz/README.md`, 0038) and the host's
-suites.
+suites. 0007 (desktop work queue Q8d, 2026-11-24): `cargo test --lib` of the crate,
+Blitz's tests with the crate patched in, and the host's suites (results in the 0007 entry).
 
 ## 0001 Enable accent-color for Servo
 
@@ -163,7 +164,7 @@ suites.
   animations start, `#m1` at 0.5 (not 1) 10 ms after its fade ended, with a running
   `transition opacity`, a third `transitionrun` then, and `expect animating` still true.
 - **Limits:** the stale-value part is for elements, not pseudo-elements (their part of the
-  path has no primary style to cascade with; the ordering part covers them). The old style
+  path has no primary style to cascade with); 0007 gives pseudo-elements both parts. The old style
   is cascaded with the current parent, so an inherited animated property whose animation
   ended and whose parent changed in the same style change takes the new inherited value.
 - **Rebase risk:** medium (`process_animations_for_style`, also edited by 0003 and 0006).
@@ -223,6 +224,53 @@ suites.
 - **Rebase risk:** medium (the same functions as 0003 and 0004).
 - **Drop when:** upstream resolves the starting style of pseudo-elements in the Servo path.
 - **Look for:** a `PseudoElement` argument of `maybe_resolve_starting_style`.
+
+## 0007 Give Servo's pseudo-elements the CSS Animations rules of transitions
+
+- **File:** `0007-Give-Servo-s-pseudo-elements-the-CSS-Animations-rule.patch` (+93 −11, 1 file).
+- **Milestone:** desktop work queue Q8d.
+- **What / why:** [CSS Transitions 1](https://drafts.csswg.org/css-transitions-1/#starting)
+  §3, as for 0004: the before-change style has "any styles derived from declarative
+  animations such as CSS Transitions, CSS Animations ... updated to the current time", the
+  after-change style excludes only "any styles from CSS Transitions in the computation", and
+  "transitions do not start when the computed value of a property changes as a result of
+  declarative animation (as opposed to scripted animation)"; and "The owning element of a
+  transition refers to the element or pseudo-element to which the transition-property
+  property was applied" (CSS Transitions 2 §3). Servo's pseudo-elements broke both halves (a
+  bug):
+  - a pseudo-element's matched rules do not include its CSS Animations
+    (`process_animations_for_pseudo` adds them after the update), so its after-change style
+    had none, while the before-change style had them updated to the current time: every
+    restyle of an animating `::before` with a `transition` on the animated property started
+    a transition (in the harness, one `transitionrun` during the fade);
+  - 0004's stale-value part was for elements only, so when the fade ended without a forwards
+    fill a transition ran from its last value back to the base value.
+
+  The patch cascades a pseudo-element's after-change style with its animations at the current
+  time (`pseudo_style_with_animations`, new; one extra cascade of an animating
+  pseudo-element per style change) before the transitions are updated, and lets
+  `without_stale_animation_values` cascade the old style as a pseudo-element of the element
+  (`cascade_style_and_visited_for_pseudo_with_default_parents`, as 0006 does for the
+  starting style).
+- **Without it:** `queue/anim_mix` fails (measured below).
+- **Touches:** `matching.rs` (`process_animations_for_pseudo`,
+  `without_stale_animation_values`, `process_animations_for_style`, new
+  `pseudo_style_with_animations`).
+- **Covered by:** `tests/desktop/queue/anim_mix.txt` (`#m3::before`: `transition: opacity
+  300ms` and the 1 s fade added by a class on `#m3`; the `transitionrun` handler of its
+  parent). **Measured** (2026-11-24, each half reversed in the patched source, the host
+  rebuilt): without 0007, `anim_mix` fails on 4 lines: `#m3` has a running `transition
+  opacity` beside its fade, two "mix run" in the log (one during the fade, one after its
+  end). Without the after-change half alone: the same 4 lines. Without the stale-value half
+  alone: 4 other lines: a "mix run" and a running `transition opacity` on `#m3` after the
+  fade ended, and `expect animating false` fails.
+- **Limits:** the old style of a pseudo-element is cascaded with the element's current
+  primary style (the same limit as 0004's for an inherited property).
+- **Rebase risk:** medium (the same functions as 0004 and 0006).
+- **Drop when:** upstream's Servo path gives pseudo-elements their animations in the
+  after-change style and no stale animated value in the before-change style.
+- **Look for:** `pseudo_style_with_animations`, or animation rules in the matched rules of a
+  pseudo-element.
 
 ## Updating the pin
 

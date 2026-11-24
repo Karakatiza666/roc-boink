@@ -3,7 +3,8 @@
 //! - **`run`** (50): a pool job. The child gets the job's bytes on stdin (none: /dev/null),
 //!   its stdout and stderr are captured, bounded by `max` together (more: the child is
 //!   killed, status 8). A cancel kills it: SIGTERM to its process group, SIGKILL after
-//!   2 s, then it is reaped. Every child runs in its own process group (`sh -c`
+//!   2 s, then it is reaped; the canceled task waits for that completion (`tasks.rs`
+//!   `io_wait_join`, Q10). Every child runs in its own process group (`sh -c`
 //!   grandchildren die with it) and gets only fds 0, 1, 2 (std opens everything else
 //!   close-on-exec).
 //! - **`Proc`** (51, `spawn!`): a pump thread keeps the pipes and a pidfd: stdout bytes are
@@ -514,6 +515,19 @@ pub fn release(id: u64) {
     p.notify(&mut sh);
     drop(sh);
     p.wake.poke();
+}
+
+/// `release`, then `w` gets a completion when the child has been reaped; false when it
+/// already was (nothing will come).
+pub fn release_join(id: u64, w: Waiter) -> bool {
+    let Some(p) = get(id) else { return false };
+    release(id);
+    let mut sh = p.lock();
+    if sh.exited.is_some() {
+        return false;
+    }
+    sh.waiters.push(w);
+    true
 }
 
 /// R17: every child left is killed.

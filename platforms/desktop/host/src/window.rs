@@ -151,6 +151,8 @@ struct OsWin {
     applied: WinAttrs,
     a11y: Option<A11y>,
     frames: u64,
+    /// Its document animated at its last frame.
+    animating: bool,
 }
 
 struct App {
@@ -167,6 +169,12 @@ struct App {
     /// The last frame of any window (the idle check reports when frames stopped).
     last_frame: Option<Instant>,
     idle_from: Option<(Instant, f64, u64)>,
+    /// The frame at which the last window that animated stopped (its time, and the
+    /// frame count then); None while one animates or when none ever did. The idle check
+    /// reports it and the frames after it (Q13: frames stop at the animations' end).
+    anim_end: Option<(Instant, u64)>,
+    /// A document animated at some frame.
+    animated: bool,
     log: Vec<String>,
     exit: Option<i32>,
     /// Wakes the loop from the AccessKit thread.
@@ -345,7 +353,7 @@ impl App {
         self.ids.insert(window.id(), k);
         window.request_redraw();
         eprintln!("[host] window {k}: opened {:?} {}x{} (logical {}x{})", v.shell.state().title.unwrap_or_default(), surface.width, surface.height, size.0, size.1);
-        self.wins.insert(k, OsWin { window, renderer, pointer: PhysicalPosition::new(0.0, 0.0), buttons: MouseEventButtons::empty(), applied, a11y, frames: 0 });
+        self.wins.insert(k, OsWin { window, renderer, pointer: PhysicalPosition::new(0.0, 0.0), buttons: MouseEventButtons::empty(), applied, a11y, frames: 0, animating: false });
     }
 
     /// Every open OS window's place (dev mode's state file): the content size and the
@@ -475,8 +483,18 @@ impl App {
         }
         // A transition or animation runs: the next frame. With the clock moving (Q8) they
         // end, and the loop goes back to waiting.
-        if b.is_animating() {
+        let animating = b.is_animating();
+        if animating {
             w.window.request_redraw();
+        }
+        if animating != w.animating {
+            w.animating = animating;
+            if animating {
+                self.animated = true;
+                self.anim_end = None;
+            } else if !self.wins.values().any(|o| o.animating) {
+                self.anim_end = Some((Instant::now(), self.frames));
+            }
         }
         if k == 0 && self.first_frame.is_none() {
             let now = Instant::now();
@@ -616,8 +634,13 @@ impl App {
             match self.idle_from {
                 None => self.idle_from = Some((first, cpu_ms(), self.frames)),
                 Some((since, cpu0, f0)) if since.elapsed() >= Duration::from_millis(ms) => {
+                    let anim = match (self.animated, self.anim_end) {
+                        (false, _) => String::new(),
+                        (true, None) => ", animating still".to_string(),
+                        (true, Some((t, f))) => format!(", the animations ended {:.0} ms after the first, {} frames after their end", t.saturating_duration_since(since).as_secs_f64() * 1e3, self.frames - f),
+                    };
                     eprintln!(
-                        "[host] window: idle {ms} ms after the first frame: {:.0} ms CPU, {} frames (of {} total), the last {:.0} ms after the first",
+                        "[host] window: idle {ms} ms after the first frame: {:.0} ms CPU, {} frames (of {} total), the last {:.0} ms after the first{anim}",
                         cpu_ms() - cpu0,
                         self.frames - f0,
                         self.frames,
@@ -864,6 +887,8 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         first_frame: None,
         last_frame: None,
         idle_from: None,
+        anim_end: None,
+        animated: false,
         log: Vec::new(),
         exit: None,
         wake: Arc::new(move || proxy2.wake_up()),

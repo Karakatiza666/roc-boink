@@ -20,7 +20,11 @@ import pf.WebSocket
 
 # tests/dvui/apps/fsprobe.roc with an html view (tests/desktop/real,
 # milestone M4); the task logic is the
-# DVUI app's, unchanged.
+# DVUI app's, except the child-process checks (Q10, docs/gpu/blitz-design.md 12): the
+# canceled run waits for its child's pid instead of a fixed 300 ms, the spawn scope for
+# its child's pid instead of 200 ms, and no sleep comes before a `kill -0` check (the
+# desktop host returns from a canceled run and from a scope's end once the child was
+# reaped).
 
 # The batch 3C host operations on the real host, in tool mode (`zig build dvui-test-real`):
 # files (atomic write, read, list, delete, limits, a watch), child processes (run with stdin
@@ -75,6 +79,22 @@ gone! = |io, pidfile|
 			}
 		Err(e) => "no pid: ${show_err(e)}"
 	}
+
+# Wait until `path` holds a line (a child wrote its pid), looking every 5 ms, at most
+# `tries` times.
+started! : Io(Model), Str, U64 => Try({}, [Canceled, NoPid])
+started! = |io, path, tries| {
+	var $left = tries
+	while $left > 0 {
+		match File.read_text!(io, path) {
+			Ok(t) if t.ends_with("\n") => return Ok({})
+			_ => {}
+		}
+		io.sleep!(5)?
+		$left = $left - 1
+	}
+	Err(NoPid)
+}
 
 files! : Io(Model) => Try({}, [Canceled])
 files! = |io| {
@@ -215,14 +235,22 @@ processes! = |io| {
 		}",
 	)
 	pidfile = "${dir}/sleep.pid"
+	# The run is canceled once its child has written its pid (Q10: a fixed 300 ms
+	# timeout could end before a slow start, leaving no pid), and the canceled call
+	# returns only after the host reaped the child, so the check needs no wait.
 	timed =
-		Task.timeout!(
+		Task.race!(
 			io,
-			300,
-			|c| {
-				_ = Process.run!(c, { program: "sh", args: ["-c", "echo $$ > ${pidfile}; exec sleep 30"] }) ? |_| Err(Failed)
-				Ok({})
-			},
+			[
+				|c| {
+					_ = Process.run!(c, { program: "sh", args: ["-c", "echo $$ > ${pidfile}; exec sleep 30"] }) ? |_| Err(Failed)
+					Ok({})
+				},
+				|c| {
+					started!(c, pidfile, 1000)?
+					Err(TimedOut)
+				},
+			],
 		)
 	io.print!("run canceled ${if (timed == Err(TimedOut)) "timed out" else "?"}, child ${gone!(io, pidfile)}")
 	spawned =
@@ -253,10 +281,11 @@ processes! = |io| {
 			io,
 			|c| {
 				_ = Process.spawn!(c, { program: "sh", args: ["-c", "echo $$ > ${pid2}; exec sleep 30"] })
-				c.sleep!(200)
+				# Its end once the child runs (a fixed 200 ms could come first).
+				started!(c, pid2, 1000)
 			},
 		)
-	io.sleep!(100)?
+	# The scope's end returns once the host reaped its child (Q10): no wait here.
 	io.print!("spawn scope end: child ${gone!(io, pid2)}")
 	Ok({})
 }

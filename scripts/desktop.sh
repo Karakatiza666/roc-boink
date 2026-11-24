@@ -20,7 +20,8 @@
 #                                       platforms/desktop/patches/stylo (Q4: accent-color;
 #                                       Q8: prefers-reduced-motion, @starting-style; Q8a:
 #                                       no transition from animations; Q8b: pseudo-elements'
-#                                       @starting-style) in
+#                                       @starting-style; Q8d: pseudo-elements' animations
+#                                       in their transitions) in
 #                                       .tmp/desktop/stylo-src, and stylo_atoms 0.24.0 with
 #                                       platforms/desktop/patches/stylo_atoms (Q8: the
 #                                       prefers-reduced-motion atom) in .tmp/desktop/stylo-src
@@ -1629,19 +1630,29 @@ window_check() {
 # must come within 2 s (the animation's second plus slack), and frames must have run
 # (at least 10: the animation was drawn). Before the clock fix the animation never ended
 # and the window drew frames until it closed. Nothing is injected.
+# Frames allowed after the animations' end in the animation window check (Q13).
+ANIM_AFTER=3
 anim_window_check() {
-	local exe log=$OUT/anim-window.log code=0 frames last
+	# Q13: the check follows the host's report of the animations' end (the first frame
+	# at which no document animates), not wall time from the start, so a loaded machine
+	# that draws late still passes, and a window that never idles still fails: the
+	# animations must end within the run, and at most ANIM_AFTER frames may follow their
+	# end (the animationend handler's model write redraws once).
+	local exe log=$OUT/anim-window.log code=0 frames last ended after line
 	exe=$(build_app tests/desktop/queue/anim.roc) || return 1
 	timeout 60 "$exe" --shp-check --shp-exit-after 3000 > "$log" 2>&1 || code=$?
 	[ $code -eq 0 ] || { cat "$log"; echo "desktop: FAIL anim window (exit $code)"; return 1; }
-	frames=$(sed -n 's/.*idle 3000 ms after the first frame: [0-9]* ms CPU, \([0-9]*\) frames.*/\1/p' "$log")
-	last=$(sed -n 's/.*idle 3000 ms after the first frame: .*, the last \([0-9]*\) ms after the first.*/\1/p' "$log")
-	if [ -z "$frames" ] || [ -z "$last" ] || [ "$frames" -lt 10 ] || [ "$last" -gt 2000 ]; then
+	line=$(grep 'idle 3000 ms after the first frame: ' "$log")
+	frames=$(echo "$line" | sed -n 's/.*idle 3000 ms after the first frame: [0-9]* ms CPU, \([0-9]*\) frames.*/\1/p')
+	last=$(echo "$line" | sed -n 's/.*, the last \([0-9]*\) ms after the first.*/\1/p')
+	ended=$(echo "$line" | sed -n 's/.*, the animations ended \([0-9]*\) ms after the first.*/\1/p')
+	after=$(echo "$line" | sed -n 's/.*, \([0-9]*\) frames after their end.*/\1/p')
+	if [ -z "$frames" ] || [ "$frames" -lt 10 ] || [ -z "$ended" ] || [ -z "$after" ] || [ "$after" -gt "$ANIM_AFTER" ]; then
 		cat "$log"
-		echo "desktop: FAIL anim window: ${frames:-?} frames, the last ${last:-?} ms after the first (want at least 10 frames, the last within 2000 ms)"
+		echo "desktop: FAIL anim window: ${frames:-?} frames, the animations $( [ -n "$ended" ] && echo "ended $ended ms after the first frame, ${after:-?} frames after their end" || echo "never ended" ) (want at least 10 frames, an end, at most $ANIM_AFTER frames after it)"
 		return 1
 	fi
-	echo "desktop: anim window ok ($frames frames while the 1 s animation ran, the last $last ms after the first; idle after)"
+	echo "desktop: anim window ok ($frames frames while the 1 s animation ran; it ended $ended ms after the first frame, $after frame(s) after its end, the last frame at $last ms; idle after)"
 }
 
 # Desktop work queue Q6a: the system colour scheme from a fake XDG desktop portal in a

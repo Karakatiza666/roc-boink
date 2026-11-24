@@ -1,0 +1,177 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 24 Nov 2026 06:28:40 +0400
+Subject: [PATCH] Give Servo's pseudo-elements the CSS Animations rules of
+ transitions
+
+CSS Transitions 1 3 defines the before-change style with declarative
+animations updated to the current time and the after-change style with them
+too (it excludes only CSS Transitions), so "transitions do not start when the
+computed value of a property changes as a result of declarative animation".
+The owning element of a transition may be a pseudo-element. Servo's
+pseudo-elements got neither half: their matched rules lack their animations
+(process_animations_for_pseudo adds them after the update), so every restyle
+of an animating pseudo-element compared an animated before-change value with
+the base value and started a transition; and an animation that ended without
+a forwards fill left its last value in the before-change style (0004 fixed
+that for elements only). The after-change style of a pseudo-element is now
+cascaded with its animations at the current time, and its before-change
+style drops stale animation values as an element's does, cascaded as a
+pseudo-element of the element.
+---
+ matching.rs | 104 ++++++++++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 93 insertions(+), 11 deletions(-)
+
+diff --git a/matching.rs b/matching.rs
+index 9ba172c..2ffd961 100644
+--- a/matching.rs
++++ b/matching.rs
+@@ -658,10 +658,23 @@ trait PrivateMatchMethods: TElement {
+         };
+ 
+         let old_style = old_styles.pseudos.get(&pseudo_element).cloned();
++        // CSS Transitions 1 3: the after-change style has the styles of CSS Animations at the
++        // current time (it only excludes those of CSS Transitions). An element's matched
++        // rules include its animations; a pseudo-element's do not (they are added below,
++        // after the update), so its after-change style is cascaded with them here first.
++        // Without them every restyle of an animating pseudo-element compared an animated
++        // before-change value with the base value and started a transition.
++        let after_change = self.pseudo_style_with_animations(
++            context,
++            &key,
++            &style,
++            &pseudo_element,
++            &new_resolved_styles.primary,
++        );
+         self.process_animations_for_style(
+             context,
+             &old_style,
+-            &style,
++            after_change.as_ref().unwrap_or(&style),
+             Some(pseudo_element.clone()),
+             Some(&new_resolved_styles.primary),
+         );
+@@ -718,15 +731,67 @@ trait PrivateMatchMethods: TElement {
+             .set(&pseudo_element, new_style.0);
+     }
+ 
++    /// The style of pseudo-element `pseudo` cascaded with the values its CSS Animations
++    /// give at the current time (None: none gives one, or the rules are unchanged).
++    #[cfg(feature = "servo")]
++    fn pseudo_style_with_animations(
++        &self,
++        context: &mut StyleContext<Self>,
++        key: &crate::animation::AnimationSetKey,
++        style: &Arc<ComputedValues>,
++        pseudo: &PseudoElement,
++        primary: &PrimaryStyle,
++    ) -> Option<Arc<ComputedValues>> {
++        use crate::dom::TDocument;
++
++        let declarations = context.shared.animations.get_all_declarations(
++            key,
++            context.shared.current_time_for_animations,
++            self.as_node().owner_doc().shared_lock(),
++        );
++        let animations = declarations.animations?;
++        let mut rule_node = style.rules().clone();
++        Self::replace_single_rule_node(
++            &context.shared,
++            CascadeLevel::new(CascadeOrigin::Animations),
++            LayerOrder::root(),
++            Some(animations.borrow_arc()),
++            &mut rule_node,
++        );
++        if rule_node == *style.rules() {
++            return None;
++        }
++        let inputs = CascadeInputs {
++            rules: Some(rule_node),
++            visited_rules: style.visited_rules().cloned(),
++            flags: style.flags.for_cascade_inputs(),
++            included_cascade_flags: RuleCascadeFlags::empty(),
++        };
++        Some(
++            StyleResolverForElement::new(
++                *self,
++                context,
++                RuleInclusion::All,
++                PseudoElementResolution::IfApplicable,
++            )
++            .cascade_style_and_visited_for_pseudo_with_default_parents(inputs, pseudo, primary)
++            .0,
++        )
++    }
++
+     /// `old_values` with the properties of `animation_set`'s CSS Animations that have no
+     /// animated value at the current time taken from `old_values` cascaded without
+     /// animation rules (None: no such property, or no animation rule in `old_values`).
++    /// For a pseudo-element (`pseudo`: it and the element's primary style), `old_values`
++    /// is cascaded as a pseudo-element of the element, as
++    /// `process_animations_for_pseudo` cascades its animations.
+     #[cfg(feature = "servo")]
+     fn without_stale_animation_values(
+         &self,
+         context: &mut StyleContext<Self>,
+         old_values: &Arc<ComputedValues>,
+         animation_set: &crate::animation::ElementAnimationSet,
++        pseudo: Option<(&PseudoElement, &PrimaryStyle)>,
+     ) -> Option<Arc<ComputedValues>> {
+         use crate::properties::animated_properties::AnimationValue;
+ 
+@@ -752,14 +817,22 @@ trait PrivateMatchMethods: TElement {
+             flags: old_values.flags.for_cascade_inputs(),
+             included_cascade_flags: RuleCascadeFlags::empty(),
+         };
+-        let base = StyleResolverForElement::new(
++        let mut resolver = StyleResolverForElement::new(
+             *self,
+             context,
+             RuleInclusion::All,
+             PseudoElementResolution::IfApplicable,
+-        )
+-        .cascade_style_and_visited_with_default_parents(inputs)
+-        .0;
++        );
++        let base = match pseudo {
++            None => resolver.cascade_style_and_visited_with_default_parents(inputs).0,
++            Some((pseudo, primary)) => {
++                resolver
++                    .cascade_style_and_visited_for_pseudo_with_default_parents(
++                        inputs, pseudo, primary,
++                    )
++                    .0
++            },
++        };
+         let mut before_change = Arc::clone(old_values);
+         let style = Arc::make_mut(&mut before_change);
+         for id in &properties {
+@@ -841,13 +914,22 @@ trait PrivateMatchMethods: TElement {
+         // (it ended without a forwards fill) left its last value in the old style; the
+         // before-change style takes those properties' values without animations. Gecko
+         // gets the same from its animation-only restyles, which start no transitions, and
+-        // from updating CSS Animations after the traversal.
++        // from updating CSS Animations after the traversal. A pseudo-element is an owning
++        // element of transitions too (CSS Transitions 1 3), so it gets the same.
+         let mut before_change_without_animations = None;
+-        if might_need_transitions_update && starting_values.is_none() && key.pseudo_element.is_none() {
+-            if let Some(old) = old_values.as_ref() {
+-                before_change_without_animations =
+-                    self.without_stale_animation_values(context, old, &animation_set);
+-            }
++        let pseudo = match (&key.pseudo_element, primary_for_pseudo) {
++            (None, _) => Some(None),
++            (Some(pseudo), Some(primary)) => Some(Some((pseudo, primary))),
++            (Some(_), None) => None,
++        };
++        if let (true, None, Some(pseudo), Some(old)) = (
++            might_need_transitions_update,
++            starting_values.as_ref(),
++            pseudo,
++            old_values.as_ref(),
++        ) {
++            before_change_without_animations =
++                self.without_stale_animation_values(context, old, &animation_set, pseudo);
+         }
+         animation_set.update_transitions_for_new_style(
+             might_need_transitions_update,
