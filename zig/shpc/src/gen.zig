@@ -8,7 +8,7 @@ const scopem = @import("scope.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.12.0";
+pub const version = "0.13.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -168,6 +168,10 @@ const EachInfo = struct {
     used_zoom: bool = false, // a `Ctx` handler in the item: `shp_zoom_K`
     item_type: ?[]const u8 = null,
     list_type: ?[]const u8 = null,
+    /// The item fields its key reads (`t.id` in `(t.id)`); `key_whole`: the key reads the
+    /// item as a whole. A write of another field of the item keeps the list (W6, `xs[].f`).
+    key_item: std.ArrayList([]const u8) = .empty,
+    key_whole: bool = false,
 };
 
 const Table = enum(u3) { texts, keys, acts, acts_with, helper, none };
@@ -738,6 +742,16 @@ pub const Gen = struct {
         const item_name = ea.item.text(g.src);
         try g.templateName(item_name, ea.item.start, "item");
         var info: EachInfo = .{ .node = ea, .depth = @intCast(g.each_stack.items.len), .item_name = item_name, .src = src, .keep = keep };
+        {
+            // The item fields the key reads: `t.f` for each use of the item `t`; `t` alone is whole.
+            const kt = ea.key.?.toks;
+            for (kt, 0..) |t, k| {
+                if (!isWord(g.src, t, item_name) or (k > 0 and kt[k - 1].kind == .dot)) continue;
+                if (k + 2 < kt.len and kt[k + 1].kind == .dot and kt[k + 2].kind == .lower) {
+                    try info.key_item.append(g.a, g.src[kt[k + 2].start..kt[k + 2].end]);
+                } else info.key_whole = true;
+            }
+        }
         if (ea.index) |ix| {
             if (keep != null) return g.fail(ix.start, "EACH", "An index with `keep_if`: the item's env holds its index in the source list, not its place among the kept items. Drop the index, or use a field of the item.", .{});
             try g.templateName(ix.text(g.src), ix.start, "index");
@@ -1520,12 +1534,33 @@ pub const Gen = struct {
         try g.written(stmts, &w);
         if (w.all) return ALL_FIELDS;
         var m: u64 = 0;
-        for (w.places.items) |p| m |= try g.placeBits(p);
+        for (w.places.items) |p| m |= if (try g.itemLabel(p)) |l| try g.pathBit(l) else try g.placeBits(p);
         if (w.select) {
             const id = g.each_stack.items[g.each_stack.items.len - 1];
             m |= try g.placeBits(g.eaches.items[id].sel.?);
         }
         return m;
+    }
+
+    /// The item label of a write through an item binding (W6, docs/SHPADOINKLE_WRITES.md
+    /// 3.7): `t.f = e` in `{#each xs as t (key)}` writes `xs[].f`, which keeps the list,
+    /// when `f` is not a field the key reads; nested, `xs[].ys[].f`. null (the plain path):
+    /// a write of the whole item, of a key field, or through a derived list (`keep_if`).
+    fn itemLabel(g: *Gen, p: Place) E!?[]const u8 {
+        if (p.root != .item or p.path.len == 0) return null;
+        return g.itemPathOf(p.root.item, p.path);
+    }
+
+    /// `list[]` of each `k` then `.tail`, or null when the label would not be exact.
+    fn itemPathOf(g: *Gen, k: u32, tail: []const []const u8) E!?[]const u8 {
+        const info = g.eaches.items[k];
+        if (info.keep != null or info.key_whole or tail.len == 0 or inList(info.key_item.items, tail[0])) return null;
+        const base = switch (info.src.root) {
+            .field => |f| try g.joinPath(f, info.src.path),
+            .item => |k2| (try g.itemPathOf(k2, info.src.path)) orelse return null,
+            .model => return null,
+        };
+        return try g.joinPath(try g.print("{s}[]", .{base}), tail);
     }
 
     /// The prelude `lines` and `shp_keep = f`, the filter of a derived index list.
@@ -1825,6 +1860,8 @@ pub const Gen = struct {
             return .{ .mode = 0, .word = "item" };
         }
         if (w.all) return .{ .mode = 0, .word = "full" };
+        // Quiet: the template's view flavor has no sets, so mode 2 is its only hint. A host
+        // with sets ignores it for a handler whose masks it has (W6).
         var quiet = true;
         for (w.places.items) |p| switch (p.root) {
             .field => |fname| if (inList(g.source_fields.items, fname) or inList(g.key_fields.items, fname)) {
@@ -1864,7 +1901,7 @@ pub const Gen = struct {
         // the labels follow the event in the op's `a` (the host then ignores `b`).
         var edits: []const []const u8 = &.{};
         var labels: []const u8 = "";
-        if (!sub and at.mode != .quiet) {
+        if (!sub) {
             edits = try g.editLists(stmts);
             if (edits.len > 0) labels = try g.labelsOf(deps);
             if (labels.len == 0) edits = &.{};
@@ -1881,21 +1918,23 @@ pub const Gen = struct {
         var what: []const u8 = undefined;
         const directive = if (at.kind == .bind) try g.print("bind:{s} ({s})", .{ at.base, event }) else event;
         switch (at.mode) {
-            .none => {
+            .none, .quiet => {
+                // `|quiet` is gone (W6): the labels say what the handler writes (an item field
+                // is `xs[].f`), and the mode is inferred as without it.
+                if (at.mode == .quiet) try g.diag.warn(at.name.start, "QUIET IS GONE", "`|quiet` is gone: the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred as without it. Remove `|quiet`; the next shpc rejects it (docs/SHPADOINKLE_WRITES.md 3.7).", .{});
                 const mi = try g.inferMode(stmts, at.value.expr.span.start);
                 mode = mi.mode;
                 what = try g.print("{s}, {s}", .{ directive, mi.word });
             },
-            .shape, .quiet, .full => {
+            .shape, .full => {
                 mode = switch (at.mode) {
                     .shape => 4,
-                    .quiet => 2,
                     else => 0,
                 };
                 what = try g.print("{s}|{s}", .{ directive, @tagName(at.mode) });
             },
         }
-        const drop_self = at.mode == .none and g.onlyDropsSelf(stmts);
+        const drop_self = (at.mode == .none or at.mode == .quiet) and g.onlyDropsSelf(stmts);
         if (drop_self) what = try g.print("{s}, drop self", .{what});
         // The event with its labels: `click =rows next_id seed`.
         var ev = event;

@@ -1,0 +1,7 @@
+Items.shp:20:3  keys  {#each rows as r (r.id)}  reads rows
+Items.shp:22:6  hole  text  reads rows rows.n
+Items.shp:23:34  handler  click, item  writes rows[].n
+Items.shp:24:35  handler  click, item  writes rows.id
+Items.shp:29:3  keys  {#each rows.keep_if(|x| x.n > 0) as p (p.id)}  reads rows
+Items.shp:30:37  handler  click, item  writes rows.n
+Items.shp:30:53  hole  text  reads rows rows.n
