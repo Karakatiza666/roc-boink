@@ -1698,6 +1698,33 @@ pub extern fn roc_drop_diff(arg0: RocErasedCallable) callconv(.c) void;
 /// Entrypoint: drop_keys_for_host
 pub extern fn roc_drop_keys(arg0: RocList(RocStr)) callconv(.c) void;
 
+/// The tag of `Try` in the keep results.
+pub const KeepTag = enum(u8) {
+    @"Err" = 0,
+    @"Ok" = 1,
+};
+
+/// The result of `roc_keep_save`, `Try(Str, Str)`. The layout is the one `roc glue`
+/// gives (platforms/desktop/glue/ZigGlue.roc; the desktop's Keep_save_for_hostResult).
+/// Added by hand: a full glue run also changes the erased callables of this file.
+pub const KeepSaveResult = extern struct {
+    payload: extern union { err: RocStr, ok: RocStr },
+    tag: KeepTag,
+};
+
+/// The result of `roc_keep_load`, `Try(Box(Model), Str)`. As `KeepSaveResult`.
+pub const KeepLoadResult = extern struct {
+    payload: extern union { err: RocStr, ok: RocBox },
+    tag: KeepTag,
+};
+
+comptime {
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(KeepSaveResult) != 16 or @offsetOf(KeepSaveResult, "tag") != 12) @compileError("KeepSaveResult layout mismatch");
+        if (@sizeOf(KeepLoadResult) != 16 or @offsetOf(KeepLoadResult, "tag") != 12) @compileError("KeepLoadResult layout mismatch");
+    }
+}
+
 /// Entrypoint: drop_model_for_host
 pub extern fn roc_drop_model(arg0: RocBox) callconv(.c) void;
 
@@ -1706,6 +1733,12 @@ pub extern fn roc_drop_str(arg0: RocStr) callconv(.c) void;
 
 /// Entrypoint: init_for_host!
 pub extern fn roc_init(arg0: RocStr) callconv(.c) RocBox;
+
+/// Entrypoint: keep_load_for_host
+pub extern fn roc_keep_load(arg0: RocStr, arg1: RocBox) callconv(.c) KeepLoadResult;
+
+/// Entrypoint: keep_save_for_host
+pub extern fn roc_keep_save(arg0: RocBox) callconv(.c) KeepSaveResult;
 
 /// Entrypoint: render_for_host
 pub extern fn roc_render(arg0: RocBox) callconv(.c) RocStr;

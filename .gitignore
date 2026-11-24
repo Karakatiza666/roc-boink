@@ -23,6 +23,10 @@ platforms/shpadoinkle/gates.roc
 platforms/shpadoinkle/gates-release.roc
 platforms/shpadoinkle/nosets-release.roc
 platforms/shpadoinkle/dev.roc
+# The keep flavors (scripts/roc-build-app.sh, dev mode level 3)
+platforms/shpadoinkle/keep.roc
+platforms/shpadoinkle/ops-keep.roc
+platforms/shpadoinkle/gates-keep.roc
 
 # Scratch files
 .tmp/

@@ -365,6 +365,7 @@ export fn start(flags_ptr: usize, flags_len: usize) void {
     lib.roc.LOG_CRASH = true;
     if (DEBUG) E.DBG_EVENT = "init";
     E.MODEL = @intFromPtr(abi.roc_init(StrOps.fromParts(flags_ptr, flags_len)));
+    if (DEBUG) keepLoad();
     const root = E.addTemplates(abi.roc_view());
     ops.reset();
     E.EPOCH = 1;
@@ -1085,6 +1086,75 @@ export fn render_static() usize {
     return RENDER_BUF;
 }
 
+// ---------------------------------------------------------------------------
+// Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.2): the model kept over a rebuild, through
+// the app's `keep` (`roc_keep_save`, `roc_keep_load`; "no keep" on a flavor without it).
+// Check host only: the release platforms neither provide nor export them.
+// ---------------------------------------------------------------------------
+
+/// [code, len, bytes] of the last `keep_save`.
+var KEEP_SAVED: usize = 0;
+/// [code, len, bytes] of the load in the last `start`.
+var KEEP_LOADED: usize = 0;
+/// The saved text from `keep_put`, for the next `start`.
+var KEEP_TEXT: ?RocStr = null;
+
+fn keepOut(buf: *usize, code: u32, v: []const u8) usize {
+    if (buf.* != 0) lib.alloc.hostDealloc(buf.*);
+    buf.* = lib.alloc.allocOrTrap(8 + v.len, 4);
+    mem.wr32(buf.*, code);
+    mem.wr32(buf.* + 4, @intCast(v.len));
+    mem.copyBytes(buf.* + 8, @intFromPtr(v.ptr), v.len);
+    return buf.*;
+}
+
+/// The model through the app's `keep.save`: [1, len, text], or [0, len, reason].
+fn keepSave() callconv(.c) usize {
+    mem.incref(E.MODEL);
+    const r = abi.roc_keep_save(@ptrFromInt(E.MODEL));
+    const s = if (r.tag == .Ok) r.payload.ok else r.payload.err;
+    const out = keepOut(&KEEP_SAVED, @intFromEnum(r.tag), slice(&s));
+    abi.roc_drop_str(s);
+    return out;
+}
+
+/// The saved text JS wrote via js_alloc. The next `start` runs `init!`, then `keep.load`.
+fn keepPut(ptr: usize, len: usize) callconv(.c) void {
+    if (KEEP_TEXT) |t| abi.roc_drop_str(t);
+    KEEP_TEXT = StrOps.fromParts(ptr, len);
+}
+
+/// The load of the last `start`: [0, 0] no text was put, [1, 0] kept, [2, len, reason].
+fn keepStatus() callconv(.c) usize {
+    if (KEEP_STATE == 2) return KEEP_LOADED;
+    return keepOut(&KEEP_LOADED, KEEP_STATE, "");
+}
+
+/// The load of the last `start`, as `keep_status` gives it.
+var KEEP_STATE: u32 = 0;
+
+/// In `start`, after `init!`: `keep.load(text, fresh)` gives the model, or the reason
+/// it cannot (then the model of `init!` stays). No allocation when no text was put.
+fn keepLoad() void {
+    const text = KEEP_TEXT orelse {
+        KEEP_STATE = 0;
+        return;
+    };
+    KEEP_TEXT = null;
+    // The call consumes the box: one more reference keeps `fresh` for an `Err`.
+    mem.incref(E.MODEL);
+    const r = abi.roc_keep_load(text, @ptrFromInt(E.MODEL));
+    if (r.tag == .Ok) {
+        abi.roc_drop_model(@ptrFromInt(E.MODEL));
+        E.MODEL = @intFromPtr(r.payload.ok);
+        KEEP_STATE = 1;
+    } else {
+        KEEP_STATE = 2;
+        _ = keepOut(&KEEP_LOADED, 2, slice(&r.payload.err));
+        abi.roc_drop_str(r.payload.err);
+    }
+}
+
 export fn cmd_ptr() usize {
     return ops.CMDS.ptr;
 }
@@ -1471,6 +1541,9 @@ comptime {
         @export(&statAllocs, .{ .name = "stat_allocs" });
         @export(&statAllocBytes, .{ .name = "stat_alloc_bytes" });
         @export(&statAll, .{ .name = "stat_all" });
+        @export(&keepSave, .{ .name = "keep_save" });
+        @export(&keepPut, .{ .name = "keep_put" });
+        @export(&keepStatus, .{ .name = "keep_status" });
     }
 }
 

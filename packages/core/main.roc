@@ -1,5 +1,6 @@
 ## Shpadoinkle core (layer 2): the view IR (`View`) and its meaning (the
 ## static render), typed lifting (`Lift`, `Lens`), effects (`Ctx`, `Await`),
+## the model kept over a rebuild in dev mode (`Ctx.Keep`),
 ## tasks (`Io`, `Remote`, task nodes in `View`),
 ## the hole and handler shapes (`Out`, `Attr`), the lowering of a view to flat
 ## template ops for a host (`Template`) and the test backend (`TestHost`).

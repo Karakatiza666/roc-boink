@@ -24,6 +24,8 @@ platform ""
 		"roc_drop_model": drop_model_for_host,
 		"roc_drop_str": drop_str_for_host,
 		"roc_init": init_for_host!,
+		"roc_keep_load": keep_load_for_host,
+		"roc_keep_save": keep_save_for_host,
 		"roc_render": render_for_host,
 		"roc_view": view_for_host,
 	}
@@ -54,7 +56,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
 		},
 	}
 
@@ -143,6 +145,17 @@ view_for_host = |{}| Template.lower(view, ctx_for)
 ## The static render of the model, for the render law check. "" in a release build.
 render_for_host : Box(Model) -> Str
 render_for_host = |b| Law.render(view, Box.unbox(b))
+
+# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild. This
+# flavor has no `keep`, so both say so; the `keep` flavor (keep.roc, made from this file
+# by scripts/roc-build-app.sh) calls the app's `keep`. The check flavors provide them,
+# as the check host calls them; the release flavors (build.zig) leave them out, so a
+# release wasm does not change.
+keep_save_for_host : Box(Model) -> Try(Str, Str)
+keep_save_for_host = |_| Err("no keep")
+
+keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
+keep_load_for_host = |_, _| Err("no keep")
 
 # Apply a reply. The model box is consumed, so the write is in place.
 apply : Box(Model), Out.Reply(Model), List(U64) -> Box(Model)

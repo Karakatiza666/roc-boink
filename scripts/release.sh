@@ -139,6 +139,23 @@ drop_diff_for_host = |_| {}'
     cp "platforms/shpadoinkle/targets/${gates:-release}${gates:+-release}/wasm32/host.wasm" "$dir/targets/wasm32/"
     cp platforms/shpadoinkle/law/release/Law.roc "$dir/"
     replace "$dir/main.roc" '"debug_on", "debug_report", "heap_live", ' ''
+    # As build.zig's platformFlavor: a release flavor has no keep (docs/DEV-MODEL-KEEP.md 7.1).
+    replace "$dir/main.roc" '"keep_save", "keep_put", "keep_status", ' ''
+    replace "$dir/main.roc" '		"roc_keep_load": keep_load_for_host,
+		"roc_keep_save": keep_save_for_host,
+' ''
+    replace "$dir/main.roc" '
+# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild. This
+# flavor has no `keep`, so both say so; the `keep` flavor (keep.roc, made from this file
+# by scripts/roc-build-app.sh) calls the app'"'"'s `keep`. The check flavors provide them,
+# as the check host calls them; the release flavors (build.zig) leave them out, so a
+# release wasm does not change.
+keep_save_for_host : Box(Model) -> Try(Str, Str)
+keep_save_for_host = |_| Err("no keep")
+
+keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
+keep_load_for_host = |_, _| Err("no keep")
+' ''
     ;;
   esac
   local name

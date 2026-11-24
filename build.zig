@@ -14,6 +14,7 @@
 //!   zig build shpc-test its unit tests, tests/shpc/ goldens, roc check of the .shp examples
 //!   zig build shpc-lsp-test  the language server `shpc lsp` (tests/lsp/)
 //!   zig build e2e-shpc  the TodoMVC browser tests against the TodoMVC template
+//!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dshp-release (Shpadoinkle examples without the render law check; e2e-shp needs the check),
 //! -De2e-port=<port>, -De2e-shp-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release).
@@ -260,6 +261,17 @@ pub fn build(b: *std.Build) void {
             _ = drivers.addCopyFile(exe.getEmittedBin(), b.fmt("{s}.wasm", .{exe.name}));
         }
         run.addDirectoryArg(drivers.getDirectory());
+        test_step.dependOn(&run.step);
+    }
+    {
+        // Dev mode level 3 on the web platform (docs/DEV-MODEL-KEEP.md, D4a): the TodoMVC
+        // model through roc_keep_save and roc_keep_load (tests/keep/run.sh).
+        const run = b.addSystemCommand(&.{ "tests/keep/run.sh", roc, opt });
+        run.has_side_effects = true;
+        run.step.dependOn(host_step);
+        if (shpc_step) |s| run.step.dependOn(s);
+        run.setEnvironmentVariable("SHPC", shpc_path);
+        b.step("keep-test", "The web platform's keep (dev mode level 3): TodoMVC through roc_keep_save and roc_keep_load").dependOn(&run.step);
         test_step.dependOn(&run.step);
     }
     {
@@ -1224,23 +1236,49 @@ fn platformFlavor(b: *std.Build, debug: bool, gates: bool) []const u8 {
     return platformFlavorDir(b, debug, gates, shpTargets(debug, gates));
 }
 
+/// The keep stubs of main.roc (a blank line, its comment and both stubs), up to the line
+/// before the next definition: a release flavor leaves them out.
+const keep_stubs =
+    \\
+    \\# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild. This
+    \\# flavor has no `keep`, so both say so; the `keep` flavor (keep.roc, made from this file
+    \\# by scripts/roc-build-app.sh) calls the app's `keep`. The check flavors provide them,
+    \\# as the check host calls them; the release flavors (build.zig) leave them out, so a
+    \\# release wasm does not change.
+    \\keep_save_for_host : Box(Model) -> Try(Str, Str)
+    \\keep_save_for_host = |_| Err("no keep")
+    \\
+    \\keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
+    \\keep_load_for_host = |_, _| Err("no keep")
+    \\
+;
+
 /// `platformFlavor` with the host in `targets/<dir>` (the test-only host without sets).
 fn platformFlavorDir(b: *std.Build, debug: bool, gates: bool, targets: []const u8) []const u8 {
     b.graph.poisonCache();
     const src = b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/shpadoinkle/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/shpadoinkle/main.roc");
     var out: []const u8 = src;
     const dir = b.fmt("inputs_dir: \"targets/{s}\"", .{targets});
-    const reps = [_][2][]const u8{
-        .{ "inputs_dir: \"targets/\"", dir },
-        .{ "law: \"./law/check/main.roc\"", "law: \"./law/release/main.roc\"" },
-        .{ "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_keys\", ", "" },
-        .{ "\t\t\"roc_drop_hole\": drop_hole_for_host,\n", "\t\t\"roc_drop_diff\": drop_diff_for_host,\n\t\t\"roc_drop_hole\": drop_hole_for_host,\n" },
-        .{ "# drop_diff_for_host (gates flavor)\n", "drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}\ndrop_diff_for_host = |_| {}\n" },
+    // Each replacement applies always (0), to a release flavor (1) or to a gates flavor (2).
+    // A release flavor has no keep (docs/DEV-MODEL-KEEP.md 7.1): its host does not call
+    // roc_keep_save and roc_keep_load, so the release wasm does not change.
+    const reps = [_]struct { u8, []const u8, []const u8 }{
+        .{ 0, "inputs_dir: \"targets/\"", dir },
+        .{ 1, "law: \"./law/check/main.roc\"", "law: \"./law/release/main.roc\"" },
+        .{ 1, "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", ", "" },
+        .{ 1, "\t\t\"roc_keep_load\": keep_load_for_host,\n\t\t\"roc_keep_save\": keep_save_for_host,\n", "" },
+        .{ 1, keep_stubs, "" },
+        .{ 2, "\t\t\"roc_drop_hole\": drop_hole_for_host,\n", "\t\t\"roc_drop_diff\": drop_diff_for_host,\n\t\t\"roc_drop_hole\": drop_hole_for_host,\n" },
+        .{ 2, "# drop_diff_for_host (gates flavor)\n", "drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}\ndrop_diff_for_host = |_| {}\n" },
     };
-    for (reps, 0..) |r, k| {
-        if (std.mem.indexOf(u8, out, r[0]) == null) @panic("platforms/shpadoinkle/main.roc changed: update platformFlavor in build.zig");
-        const use = if (k == 0) true else if (k <= 2) !debug else gates;
-        if (use) out = std.mem.replaceOwned(u8, b.allocator, out, r[0], r[1]) catch @panic("OOM");
+    for (reps) |r| {
+        if (std.mem.indexOf(u8, out, r[1]) == null) @panic("platforms/shpadoinkle/main.roc changed: update platformFlavor in build.zig");
+        const use = switch (r[0]) {
+            0 => true,
+            1 => !debug,
+            else => gates,
+        };
+        if (use) out = std.mem.replaceOwned(u8, b.allocator, out, r[1], r[2]) catch @panic("OOM");
     }
     const what = if (!std.mem.eql(u8, targets, shpTargets(debug, gates))) "the release host without the read and write sets (test only: the baseline of scripts/shpc-ops-diff.sh and l3-sets.sh)" else if (gates and !debug) "the release host with the gate engine and no static render" else if (gates) "the check host with the gate engine (an app with `each_eq`/`focus_eq`)" else "the release host and no static render (-Dshp-release)";
     return b.fmt("# Generated by build.zig from main.roc. Do not edit. A flavor of the platform:\n# {s}.\n{s}", .{ what, out });

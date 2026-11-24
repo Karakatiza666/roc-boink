@@ -86,6 +86,16 @@ Ctx(s) := {
 
 	Algorithm : [Sha1, Sha256, Sha384, Sha512]
 
+	## Dev mode level 3 (docs/DEV-MODEL-KEEP.md): how the model goes over a rebuild.
+	## `save` gives the model as text. After the rebuild, `init!` runs as on a fresh
+	## start, then `load(text, fresh)` gives the model the view mounts with, or the
+	## reason it cannot (then the app starts with `fresh`). An app exposes
+	## `keep : Ctx.Keep(Model)`; the `keep` flavor of each platform calls it, and a
+	## release build ignores it. The usual body uses the derived JSON codec:
+	## `{ save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }`.
+	## An alias, so a record of this type is a `Keep` with no conversion.
+	Keep(s) : { save : s -> Try(Str, Str), load : Str, s -> Try(s, Str) }
+
 	## Send `req`. `reply` gets the response or the transport error.
 	request! : Ctx(s), Ctx.Request, (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
 	request! = |ctx, req, reply| (ctx.send!)(Reply(Http(req.method, req.url, req.headers, req.body, req.timeout_ms), |p| to_fn(reply(http_try(p)))))

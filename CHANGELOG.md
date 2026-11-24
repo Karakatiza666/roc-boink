@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### Core and web: `Ctx.Keep`, the platform side of dev mode level 3 (D4a)
+
+- core: new alias `Ctx.Keep(s) : { save : s -> Try(Str, Str), load : Str, s -> Try(s, Str) }`
+  (docs/DEV-MODEL-KEEP.md 7.1). An app exposes `keep : Ctx.Keep(Model)` to keep its model
+  over a rebuild. It is an alias, so a record of that type is a `Keep` (a type module
+  cannot export an alias, so it is in `Ctx`, which apps import already).
+- Web platform: every check flavor provides `roc_keep_save : Box(Model) -> Try(Str, Str)`
+  and `roc_keep_load : Str, Box(Model) -> Try(Box(Model), Str)`, as the desktop does. The
+  plain flavors give `Err("no keep")`. An app that exposes `keep` gets the `keep` flavor
+  from `scripts/roc-build-app.sh` (`keep.roc`, `ops-keep.roc` for a template app,
+  `gates-keep.roc`), which calls the app's `keep`.
+- The check host exports, for the dev server of D4d:
+
+  | Export | Does |
+  |---|---|
+  | `keep_save()` | the model through `keep.save`: a pointer to `[1, len, text]`, or `[0, len, reason]` |
+  | `keep_put(ptr, len)` | the saved text (from `js_alloc`) for the next `start` |
+  | `keep_status()` | the load in the last `start`: `[0, 0]` no text, `[1, 0]` kept, `[2, len, reason]` |
+
+  `start` runs `init!`, then `keep.load(text, fresh)` when a text was put. If the load
+  fails, the model of `init!` stays.
+- A release flavor (`release`, `release-ops`, `release-nosets`, `gates-release`) has no
+  keep and ignores an app's `keep`: the release wasm of counter, todomvc, jsbench,
+  todomvc_shp and gates is byte-identical to the one before this change.
+- New test `tests/keep/run.sh` (`zig build keep-test`, part of `zig build test`): the
+  TodoMVC model (from `examples/todomvc` and from its template) through both functions in
+  node, a refused load, "no keep" on the plain flavor, and a release build with `keep`
+  that is byte-identical to one without.
+
 ### Tooling: `shpc dev` level 2, markup with no build (D2)
 
 - An edit of a `.shp` file that changes only markup (static text, static attributes and
