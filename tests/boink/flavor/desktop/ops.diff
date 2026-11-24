@@ -1,0 +1,21 @@
+--- main.roc
++++ ops.roc
+@@ -9,7 +9,8 @@
+ platform ""
+ 	requires {
+ 		[Model : model] for init! : Str, Ctx(Model) => Model,
+-		view : View(Model)
++		view : View(Model),
++		ops : (U32 -> Ctx(Model)) -> Template(Model)
+ 	}
+ 	exposes [Args, Clipboard, Desktop, File, Process, Task, Timer, WebSocket, Window]
+ 	packages {
+@@ -111,7 +112,7 @@
+ init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
+ 
+ view_for_host : {} -> Template(Model)
+-view_for_host = |{}| Template.lower_checked(view, ctx_for)
++view_for_host = |{}| ops(ctx_for)
+ 
+ render_for_host : Box(Model) -> Str
+ render_for_host = |b| View.render(view, Box.unbox(b))

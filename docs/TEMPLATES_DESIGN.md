@@ -753,6 +753,17 @@ A fix on the way: before the mount, `window.app` is the element with id `app` (t
 
 Test: `scripts/dev-web.sh` (`tests/e2e/dev_web.mjs` part 6), 47 checks. The L3 TodoMVC keeps two todos over the build of a fix and over an edit of its view, the terminal says `kept (N bytes)`, no notice shows, a third todo added after the last build is there after a browser refresh, and a field rename in `Model` gives a fresh start, the notice and the terminal line, and the page works under the notice. The template's checks now expect its todos to stay over its builds and over a new page.
 
+**Dev channel (review of 2026-11-24).** Keep SSE on the web and the file poll on the desktop.
+
+| Host | Channel | Why it stays |
+|---|---|---|
+| Web | SSE from `dev.mjs` and one POST (`/__boink/keep`) | boink sends 3 kinds of message one way (`reload`, `fail`, `specs`), each with the full latest state, and `hello` gives the state on each reconnect, so a lost message changes nothing. Vite needs a WebSocket for two-way messages and RPC; boink does not, and Node has no WebSocket server in its std |
+| Desktop | Files (`dev-specs` by tmp and rename, `dev-error`, `dev-state.quit`), a stat poll (50 ms dev host, 200 ms plain host) | The file is the state; a build number guards stale files; no connection or reconnect logic; works on Linux, macOS and Windows; the app keeps stdin |
+
+Next, with the boink side of D3: one message definition in `dev.zig` (a `Msg` union: `reload`, `fail`, `specs`, same build and seq numbers) with two writers, a JSON line to `dev.mjs` and the files for the desktop. Small file fixes: retry the rename of `dev-specs` on a Windows access error; measure save to paint on the desktop (target under 100 ms) and lower the dev poll to 20 ms only if it fails.
+
+Use a socket only when one of these comes true: the host must send boink more than its stderr; the desktop gate fails at a 20 ms poll; or there are more than about 4 message files.
+
 ### 12.2 Language server
 
 `boink lsp`, the Language Server Protocol over stdio, and a tree-sitter grammar for `.boink`. Both read `.boink` files only: an L3 file is plain Roc and Roc's own tools serve it.

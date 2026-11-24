@@ -1,0 +1,52 @@
+--- main.roc
++++ nosets-release.roc
+@@ -11,7 +11,7 @@
+ 		core: "../../packages/core/main.roc",
+ 		# The static render for the render law check. A release build replaces
+ 		# it with ./law/release/main.roc (scripts/roc-build-app.sh).
+-		law: "./law/check/main.roc",
++		law: "./law/release/main.roc",
+ 		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
+ 		# and the rest). Apps that name `Ws.*` types add the same URL.
+ 		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst",
+@@ -24,8 +24,6 @@
+ 		"roc_drop_model": drop_model_for_host,
+ 		"roc_drop_str": drop_str_for_host,
+ 		"roc_init": init_for_host!,
+-		"roc_keep_load": keep_load_for_host,
+-		"roc_keep_save": keep_save_for_host,
+ 		"roc_render": render_for_host,
+ 		"roc_view": view_for_host,
+ 	}
+@@ -52,11 +50,11 @@
+ 		"roc_wait": Host.wait!,
+ 	}
+ 	targets: {
+-		inputs_dir: "targets/",
++		inputs_dir: "targets/nosets-release/",
+ 		wasm32: {
+ 			inputs: ["host.wasm", app],
+ 			output: Shared,
+-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
++			exports: ["start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
+ 		},
+ 	}
+ 
+@@ -146,17 +144,6 @@
+ render_for_host : Box(Model) -> Str
+ render_for_host = |b| Law.render(view, Box.unbox(b))
+ 
+-# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild. This
+-# flavor has no `keep`, so both say so; the `keep` flavor (keep.roc, made from this file
+-# by build.zig) calls the app's `keep`. The check flavors provide them,
+-# as the check host calls them; the release flavors (build.zig) leave them out, so a
+-# release wasm does not change.
+-keep_save_for_host : Box(Model) -> Try(Str, Str)
+-keep_save_for_host = |_| Err("no keep")
+-
+-keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
+-keep_load_for_host = |_, _| Err("no keep")
+-
+ # Apply a reply. The model box is consumed, so the write is in place.
+ apply : Box(Model), Out.Reply(Model), List(U64) -> Box(Model)
+ apply = |b, f, env| Box.box(f(Box.unbox(b), env, 0))

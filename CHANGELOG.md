@@ -2,16 +2,6 @@
 
 ## Unreleased
 
-### CI: the Boink browser suite in two steps
-
-- The CI step `e2e-web` took 562 s of the 600 s cap of a job. It is now two steps,
-  `e2e-web-1` and `e2e-web-2` (`zig build e2e-web-1`, `e2e-web-2`), of about equal time.
-  `zig build e2e-web` still runs all the tests in one step.
-- `tests/e2e/parts.txt` gives the part of each test. `scripts/e2e-web-parts.sh check` (run
-  by every `e2e-web` step) fails when a test is in no part or in two parts.
-- The `e2e-web` steps build only the Boink examples (new step `web-apps`), not the Joy and
-  calculator apps.
-
 ### The project is Boink (docs/BOINK_RENAME.md)
 
 Boink is the Shpadoinkle architecture in Roc. The old names below are not kept: there
@@ -36,6 +26,28 @@ are no aliases and no `shpc` shim. The entries below this one use the old names.
 `dist/0.0.1/` keeps the old names. The next release, 0.1.0, is the first Boink release.
 The generated Roc and the release wasm change only in their strings: a renamed name is a
 longer or shorter string.
+
+### Tooling: `boink flavor`, one generator of the platform flavors (S1)
+
+- New `zig/boink/src/flavor.zig` and the command `boink flavor` (`docs/BUILD_FLAVORS.md`).
+  `boink flavor --platform=web|desktop --axes=ops,keep [-o out.roc] main.roc` writes a flavor
+  of a platform's main.roc. Each axis edit (ops, gates, keep, dev, release, nosets) is
+  written once, with a row of texts per platform.
+- `--pick` gives the flavor file name of (platform, axes) from one table with the web and
+  desktop rows and today's names; `--list` prints the table.
+- Test: `tests/boink/flavor/run.sh` (in `zig build boink-test`): the 11 web and 5 desktop
+  files of the old generators equal the output, except the header line.
+- No caller uses it yet: build.zig, the scripts and `boink dev` do not change (S2 to S6).
+
+### CI: the Boink browser suite in two steps
+
+- The CI step `e2e-web` took 562 s of the 600 s cap of a job. It is now two steps,
+  `e2e-web-1` and `e2e-web-2` (`zig build e2e-web-1`, `e2e-web-2`), of about equal time.
+  `zig build e2e-web` still runs all the tests in one step.
+- `tests/e2e/parts.txt` gives the part of each test. `scripts/e2e-web-parts.sh check` (run
+  by every `e2e-web` step) fails when a test is in no part or in two parts.
+- The `e2e-web` steps build only the Boink examples (new step `web-apps`), not the Joy and
+  calculator apps.
 
 ### Tooling: `boink dev` keeps the model over a build on the web (D4d)
 

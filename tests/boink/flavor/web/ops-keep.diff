@@ -1,0 +1,35 @@
+--- main.roc
++++ ops-keep.roc
+@@ -1,7 +1,9 @@
+ platform ""
+ 	requires {
+ 		[Model : model] for init! : Str, Ctx(Model) => Model,
+-		view : View(Model)
++		keep : Ctx.Keep(Model),
++		view : View(Model),
++		ops : (U32 -> Ctx(Model)) -> Template(Model)
+ 	}
+ 	exposes [Task, WebSocket]
+ 	packages {
+@@ -140,7 +142,7 @@
+ 
+ ## The view as template ops. The host compiles them (platforms/web/host/compile.zig).
+ view_for_host : {} -> Template(Model)
+-view_for_host = |{}| Template.lower(view, ctx_for)
++view_for_host = |{}| ops(ctx_for)
+ 
+ ## The static render of the model, for the render law check. "" in a release build.
+ render_for_host : Box(Model) -> Str
+@@ -152,10 +154,10 @@
+ # as the check host calls them; the release flavors (build.zig) leave them out, so a
+ # release wasm does not change.
+ keep_save_for_host : Box(Model) -> Try(Str, Str)
+-keep_save_for_host = |_| Err("no keep")
++keep_save_for_host = |b| (keep.save)(Box.unbox(b))
+ 
+ keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
+-keep_load_for_host = |_, _| Err("no keep")
++keep_load_for_host = |text, b| (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))
+ 
+ # Apply a reply. The model box is consumed, so the write is in place.
+ apply : Box(Model), Out.Reply(Model), List(U64) -> Box(Model)

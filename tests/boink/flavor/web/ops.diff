@@ -1,0 +1,21 @@
+--- main.roc
++++ ops.roc
+@@ -1,7 +1,8 @@
+ platform ""
+ 	requires {
+ 		[Model : model] for init! : Str, Ctx(Model) => Model,
+-		view : View(Model)
++		view : View(Model),
++		ops : (U32 -> Ctx(Model)) -> Template(Model)
+ 	}
+ 	exposes [Task, WebSocket]
+ 	packages {
+@@ -140,7 +141,7 @@
+ 
+ ## The view as template ops. The host compiles them (platforms/web/host/compile.zig).
+ view_for_host : {} -> Template(Model)
+-view_for_host = |{}| Template.lower(view, ctx_for)
++view_for_host = |{}| ops(ctx_for)
+ 
+ ## The static render of the model, for the render law check. "" in a release build.
+ render_for_host : Box(Model) -> Str

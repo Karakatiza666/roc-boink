@@ -1,0 +1,23 @@
+--- main.roc
++++ keep.roc
+@@ -1,6 +1,7 @@
+ platform ""
+ 	requires {
+ 		[Model : model] for init! : Str, Ctx(Model) => Model,
++		keep : Ctx.Keep(Model),
+ 		view : View(Model)
+ 	}
+ 	exposes [Task, WebSocket]
+@@ -152,10 +153,10 @@
+ # as the check host calls them; the release flavors (build.zig) leave them out, so a
+ # release wasm does not change.
+ keep_save_for_host : Box(Model) -> Try(Str, Str)
+-keep_save_for_host = |_| Err("no keep")
++keep_save_for_host = |b| (keep.save)(Box.unbox(b))
+ 
+ keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
+-keep_load_for_host = |_, _| Err("no keep")
++keep_load_for_host = |text, b| (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))
+ 
+ # Apply a reply. The model box is consumed, so the write is in place.
+ apply : Box(Model), Out.Reply(Model), List(U64) -> Box(Model)

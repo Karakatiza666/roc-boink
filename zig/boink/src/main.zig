@@ -28,6 +28,8 @@ const usage =
     \\       boink emit <file.boink>
     \\       boink explain [--json] <file.boink>
     \\       boink lsp
+    \\       boink flavor --platform=web|desktop --axes=ops,keep [-o out.roc] main.roc
+    \\       boink flavor --pick|--list --platform=web|desktop [--axes=...]
     \\       boink dev [--port=N] [--poll-ms=N] [--max-seconds=N] [--server=dev.mjs] [build options] app.roc
     \\
 ;
@@ -71,6 +73,8 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     }
     if (std.mem.eql(u8, cmd, "gen")) return genCmd(ctx, args[2..]);
     if (std.mem.eql(u8, cmd, "lsp")) return @import("lsp.zig").main(ctx.io, ctx.env, args[2..]);
+    // Platform flavors (docs/BUILD_FLAVORS.md).
+    if (std.mem.eql(u8, cmd, "flavor")) return @import("flavor.zig").main(ctx.a, ctx.io, args[2..]);
     if (std.mem.eql(u8, cmd, "dev")) return @import("dev.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     // The read and write labels of each part (docs/BOINK_WRITES.md W3); `--json`
     // gives them as data (the language server's hover).
@@ -985,5 +989,6 @@ test {
     _ = diagm;
     _ = @import("scope.zig");
     _ = @import("dev.zig");
+    _ = @import("flavor.zig");
     _ = keepm;
 }
