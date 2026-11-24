@@ -694,6 +694,28 @@ Test: `scripts/dev-web.sh` (CI step `dev-web`, now after `zig build host boink`)
 
 Limits: focus, scroll and text selection are lost at a swap (a new mount). A switch branch, a component and a plain view are level 1. A keyed reply sent to the root before a swap goes nowhere (the root has a new handle).
 
+**D4b result (2026-11-24).** `boink dev` puts `keep` in its copy of the app (`docs/DEV-MODEL-KEEP.md` 7.1, boink row). Each build of `boink dev` is `boink build --dev-keep`:
+
+| App | The copy (`<app dir>/.boink/<app>/`) | Platform flavor |
+|---|---|---|
+| Any app, L3 too | Staged as a template app is (before D4b an app with no `.boink` file was built in place) | |
+| No `keep`, has `Model` | `keep` added to the header's list; at the end a comment and two lines: `keep : Ctx.Keep(Model)` (the record type written out when the app does not import `Ctx`) and `keep = { save: \|m\| Json.to_str_try(m)..., load: \|text, _fresh\| Json.parse(text)... }` | `keep.roc`, `gates-keep.roc`, or `dev-keep.roc` for a template app (made by `zig build`) |
+| The added lines do not check, and the app has no other error | The lines are removed and roc runs again. One line names the type that roc names (`Random.Seed` for jsbench) and the fixes: `encoder_for : _` in the type, `to_str_try`, or a `keep` of the app | The plain flavor |
+| The added lines and the app both have errors, or roc crashes | The lines are removed and roc runs again, so the report is the app's (roc nightly-2026-11-15 crashes in `monotype` on a template with a type error in a hole when the lines are there) | The plain flavor |
+| Exposes `keep` | The app, unchanged | The keep flavor |
+| Defines `keep` and does not expose it, or has no `Model` | The app, unchanged | The plain flavor |
+
+| Part | File |
+|---|---|
+| Source edits (expose, add, the type text hash, where roc's errors are) | `zig/boink/src/keep.zig` |
+| `--dev-keep`: the plan, the copy, the flavor, the second roc run | `zig/boink/src/main.zig` (`keepPlan`, `stage`, `rocCmd`) |
+| The keep flavors `keep.roc`, `gates-keep.roc`, `dev-keep.roc` | `build.zig` `keepFlavor`; `scripts/roc-build-app.sh` uses the first two and still makes `ops-keep.roc` |
+| The state of the last build | `<app dir>/.boink/<app>.keep`: `on <flavor>` or `off <hash> <reason>`. The hash is of the type text of the copy (top-level type definitions of each module): with the same hash, the next build does not try the lines again and prints nothing |
+
+The line per reload (`kept (N bytes)` or `not kept: <reason>; fresh start`) is D4d: the page reads `keep_status` after `start`, and for a build with no `keep` the reason in `.boink/<app>.keep`. A model with no codec costs one more roc run, once for each type text. The release flavors do not change: the release wasm of todomvc, todomvc_tpl and jsbench is byte-identical to master.
+
+Test: `tests/boink/dev_keep/run.sh` (in `zig build boink-test`), with a stand-in for the dev server: `examples/todomvc` gets `keep` and its build saves the model as JSON; `examples/jsbench.roc` builds without it, with one line that names `Random.Seed`, and a second run prints no line; an app's own `keep` is left as it is, and its build calls it.
+
 ### 12.2 Language server
 
 `boink lsp`, the Language Server Protocol over stdio, and a tree-sitter grammar for `.boink`. Both read `.boink` files only: an L3 file is plain Roc and Roc's own tools serve it.

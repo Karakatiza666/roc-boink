@@ -148,7 +148,7 @@ render_for_host = |b| Law.render(view, Box.unbox(b))
 
 # Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild. This
 # flavor has no `keep`, so both say so; the `keep` flavor (keep.roc, made from this file
-# by scripts/roc-build-app.sh) calls the app's `keep`. The check flavors provide them,
+# by build.zig) calls the app's `keep`. The check flavors provide them,
 # as the check host calls them; the release flavors (build.zig) leave them out, so a
 # release wasm does not change.
 keep_save_for_host : Box(Model) -> Try(Str, Str)

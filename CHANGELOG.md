@@ -27,6 +27,25 @@ are no aliases and no `shpc` shim. The entries below this one use the old names.
 The generated Roc and the release wasm change only in their strings: a renamed name is a
 longer or shorter string.
 
+### Tooling: `boink dev` keeps the model in its copy of the app (D4b)
+
+- `boink dev` stages every app in `<app dir>/.boink/<app>/`, L3 apps too (docs/DEV-MODEL-KEEP.md
+  7.1). When the app has no `keep`, the copy gets `keep` in its header and two lines at its
+  end: `keep : Ctx.Keep(Model)` and a `keep` that uses the derived JSON codec. The app's
+  source does not change. An app that exposes its own `keep` is left as it is.
+- The build uses the platform's keep flavor when `keep` is exposed: `keep.roc`,
+  `gates-keep.roc`, or `dev-keep.roc` for a template app. `zig build` now makes these three
+  (`build.zig` `keepFlavor`); `scripts/roc-build-app.sh` uses the first two and still makes
+  `ops-keep.roc`.
+- A model with no codec: when roc's errors are only in the added lines, boink builds without
+  them and prints one line that names the type, for example
+  ``boink dev: the model is not kept over a build: no JSON codec for `Random.Seed`. Fix: ...``.
+  It prints the line once for each type text; `.boink/<app>.keep` holds the state.
+- `boink build --dev-keep` does this; `boink dev` passes it. Other commands do not change, and
+  the release wasm is byte-identical.
+- New test `tests/boink/dev_keep/run.sh` (part of `zig build boink-test`, which now also
+  builds the hosts).
+
 ### Core and web: `Ctx.Keep`, the platform side of dev mode level 3 (D4a)
 
 - core: new alias `Ctx.Keep(s) : { save : s -> Try(Str, Str), load : Str, s -> Try(s, Str) }`

@@ -16,6 +16,14 @@
 //! op list and keeps the model. Any other edit is level 1.
 //! The server is a separate file and the build is a normal `boink build`, so a release build
 //! is the same with or without dev mode.
+//! Level 3 (docs/DEV-MODEL-KEEP.md 7.1, D4b): each build is `boink build --dev-keep`. It stages
+//! every app (L3 too), adds the generated `keep` when the app has none (keep.zig), and
+//! builds on the platform's `keep` flavor (keep.roc, gates-keep.roc, dev-keep.roc, made by
+//! zig build). A model with no codec builds without it, and one line names the type. The
+//! build's keep state is in `.boink/<app>.keep` (`on <flavor>` or `off <hash> <reason>`).
+//! The line per reload, `kept (N bytes)` or `not kept: <reason>; fresh start`, comes from
+//! the page (keep_status of the check host, or that reason when the build has no `keep`)
+//! through the dev server: step D4d.
 
 const std = @import("std");
 const Io = std.Io;
@@ -65,6 +73,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     if (!has_opt) try pass.append(a, "--opt=dev");
     // The web host's wasm options, as scripts/roc-build-app.sh gives them.
     try pass.appendSlice(a, &.{ "--target=wasm32", "--wasm-memory=0", "--wasm-stack-size=1048576" });
+    // Level 3: the copy gets `keep`, the build the keep flavor (main.zig `keepPlan`).
+    try pass.append(a, "--dev-keep");
 
     const cwd = Io.Dir.cwd();
     const app_dir = std.fs.path.dirname(app_path) orelse ".";
@@ -262,7 +272,14 @@ const Dev = struct {
             try d.loadBase();
             // The report of a clean build says nothing; one with warnings goes to the terminal.
             if (std.mem.indexOf(u8, report, "0 errors and 0 warnings") == null and
-                std.mem.trim(u8, report, " \n\r\t").len > 0) try say(io, "{s}", .{report});
+                std.mem.trim(u8, report, " \n\r\t").len > 0)
+            {
+                try say(io, "{s}", .{report});
+            } else {
+                // boink build's own lines (a model with no codec) go to the terminal too.
+                var lines = std.mem.splitScalar(u8, report, '\n');
+                while (lines.next()) |l| if (std.mem.startsWith(u8, l, "boink dev: ")) try say(io, "{s}\n", .{l});
+            }
             try say(io, "boink dev: build {d} ok in {d} ms\n", .{ d.builds, ms });
             return d.send("{{\"type\":\"reload\",\"build\":{d}}}\n", .{d.good});
         }
@@ -351,7 +368,7 @@ fn rootModule(src: []const u8) ?[]const u8 {
 
 /// The directory of platforms/web with dev.roc: next to boink's own tree, else under
 /// the current directory. An absolute path, for --replace-dep.
-fn findPlatform(a: std.mem.Allocator, io: Io, self: []const u8) !?[]const u8 {
+pub fn findPlatform(a: std.mem.Allocator, io: Io, self: []const u8) !?[]const u8 {
     const rel = "platforms/web";
     const bin = std.fs.path.dirname(self) orelse ".";
     const cwd_abs = try std.process.currentPathAlloc(io, a);

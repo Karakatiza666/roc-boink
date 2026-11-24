@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# `boink dev` and the kept model (docs/DEV-MODEL-KEEP.md 7.1, step D4b), with a stand-in
+# for the dev server (server.mjs) and one build per run (--max-seconds=1).
+# Usage: run.sh <boink> <roc> <work dir> (scripts/boink-test.sh runs it from the repo
+# root; the work dir is .tmp/boink-test/dev_keep, so each app copy is four levels deep).
+#
+# | Case | App                                  | Want                                            |
+# |------|--------------------------------------|-------------------------------------------------|
+# | 1    | examples/todomvc                     | `keep` in the copy; the keep flavor saves JSON  |
+# | 2    | examples/jsbench.roc                 | no `keep`; one line names `Random.Seed`, and    |
+# |      |                                      | a second run says nothing (the same types)      |
+# | 3    | examples/todomvc with its own `keep` | the copy is the app; its `keep` saves           |
+set -u
+boink=$1 roc=$2 work=$3
+here=$(cd "$(dirname "$0")" && pwd)
+fail=0
+ok() { echo "PASS dev_keep: $1"; }
+bad() { echo "FAIL dev_keep: $1"; fail=1; }
+dev() { # app.roc log: boink dev for one build, with a time limit
+	timeout 300 "$boink" dev --roc="$roc" --server="$here/server.mjs" --max-seconds=1 "$1" >"$2" 2>&1
+	grep -q 'build 1 ok' "$2" || { bad "$1: no good build"; head -40 "$2"; return 1; }
+}
+save() { timeout 60 node "$here/save.mjs" "$1"; }
+rm -rf "$work"
+mkdir -p "$work/todomvc" "$work/jsbench" "$work/own"
+# Copies four levels deep: each relative path of a header gets ../../ (../../../ for jsbench).
+sed 's#"\.\./#"../../../#g' examples/todomvc/app.roc >"$work/todomvc/app.roc"
+sed 's#"\.\./#"../../../../#g' examples/jsbench.roc >"$work/jsbench/jsbench.roc"
+sed -e 's#"\.\./#"../../../#g' -e 's/^app \[Model, init!, view\]/app [Model, init!, view, keep]/' examples/todomvc/app.roc >"$work/own/app.roc"
+printf '\nkeep : Ctx.Keep(Model)\nkeep = { save: |_m| Ok("own"), load: |_text, fresh| Ok(fresh) }\n' >>"$work/own/app.roc"
+
+# 1. todomvc: the generated `keep`, and the keep flavor calls it.
+if dev "$work/todomvc/app.roc" "$work/todomvc.log"; then
+	copy=$work/todomvc/.boink/app/app.roc
+	if head -1 "$copy" | grep -q '^app \[Model, init!, view, keep\]' && grep -q '^keep : Ctx.Keep(Model)$' "$copy" && grep -q '^keep = { save: |m| Json.to_str_try(m)' "$copy"; then
+		ok "1 todomvc: the copy exposes and defines keep"
+	else bad "1 todomvc: no keep in the copy"; fi
+	grep -q '^on .*/platforms/web/keep\.roc$' "$work/todomvc/.boink/app.keep" && ok "1 todomvc: keep state on keep.roc" || bad "1 todomvc: keep state $(cat "$work/todomvc/.boink/app.keep" 2>&1)"
+	s=$(save "$work/todomvc/.boink/app/web/app.wasm")
+	case $s in '1 {'*'"todos":'*) ok "1 todomvc: the build saves the model as JSON" ;; *) bad "1 todomvc: keep_save gave: $s" ;; esac
+fi
+
+# 2. jsbench: Random.Seed has no codec: built without keep, one line, once.
+if dev "$work/jsbench/jsbench.roc" "$work/jsbench.log"; then
+	n=$(grep -c 'Random\.Seed' "$work/jsbench.log")
+	[ "$n" = 1 ] && grep -q '^boink dev: the model is not kept over a build: no JSON codec for `Random.Seed`' "$work/jsbench.log" \
+		&& ok "2 jsbench: one line names Random.Seed" || { bad "2 jsbench: $n lines name Random.Seed"; cat "$work/jsbench.log"; }
+	copy=$work/jsbench/.boink/jsbench/jsbench.roc
+	! grep -qE '^keep|, keep\]|Added by boink dev' "$copy" && ok "2 jsbench: the copy has no keep" || bad "2 jsbench: keep left in the copy"
+	grep -q '^off [0-9a-f]* no JSON codec for `Random.Seed`$' "$work/jsbench/.boink/jsbench.keep" && ok "2 jsbench: keep state off" || bad "2 jsbench: keep state $(cat "$work/jsbench/.boink/jsbench.keep" 2>&1)"
+	s=$(save "$work/jsbench/.boink/jsbench/web/app.wasm")
+	[ "$s" = "0 no keep" ] && ok "2 jsbench: the plain flavor" || bad "2 jsbench: keep_save gave: $s"
+	if dev "$work/jsbench/jsbench.roc" "$work/jsbench2.log"; then
+		! grep -q 'Random\.Seed' "$work/jsbench2.log" && ok "2 jsbench: no line for the same types" || bad "2 jsbench: the line again for the same types"
+	fi
+fi
+
+# 3. An app's own keep: left as it is, and the keep flavor calls it.
+if dev "$work/own/app.roc" "$work/own.log"; then
+	copy=$work/own/.boink/app/app.roc
+	# The copy is the app with deeper header paths (main.zig `deepen`).
+	cmp -s <(sed 's#\(\.\./\)*##g' "$copy") <(sed 's#\(\.\./\)*##g' "$work/own/app.roc") && ok "3 own: the copy is the app" || bad "3 own: the copy differs from the app"
+	s=$(save "$work/own/.boink/app/web/app.wasm")
+	[ "$s" = "1 own" ] && ok "3 own: the app's keep saves" || bad "3 own: keep_save gave: $s"
+fi
+exit $fail

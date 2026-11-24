@@ -11,6 +11,8 @@
 # of Foo.boink (with --json for the second) gives exactly that (docs/BOINK_WRITES.md W3).
 # `boink explain` of every .boink of those cases and of examples/ also checks that the
 # scope rules of the language server (zig/boink/src/scope.zig) agree with the generator.
+#   run.sh: a script that runs boink itself (`boink dev` with dev_keep/), given boink,
+#   roc and a work directory; exit 0 passes.
 # Then `boink check` of each examples/<app>/ that has .boink files.
 # Run from the repo root. Writes only under .tmp/boink-test/.
 set -u
@@ -38,6 +40,10 @@ roc_check() {
 }
 for case in tests/boink/*/; do
   name=$(basename "$case")
+  if [ -f "$case/run.sh" ]; then
+    if timeout 900 bash "$case/run.sh" "$boink" "$roc" "$work/$name"; then echo "PASS $name"; else echo "FAIL $name"; fail=1; fi
+    continue
+  fi
   tpl=$(ls "$case"*.boink 2>/dev/null | head -1)
   if [ -z "$tpl" ]; then echo "FAIL $name: no .boink"; fail=1; continue; fi
   base=$(basename "$tpl" .boink)

@@ -16,6 +16,8 @@ const Io = std.Io;
 const gen = @import("gen.zig");
 const diagm = @import("diag.zig");
 const scopem = @import("scope.zig");
+const keepm = @import("keep.zig");
+const devm = @import("dev.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -274,16 +276,117 @@ const Stage = struct {
     boink: std.StringHashMapUnmanaged([]const u8) = .empty,
 };
 
+/// `--dev-keep` (only `boink dev` passes it): dev mode level 3 in the copy
+/// (docs/DEV-MODEL-KEEP.md 7.1, keep.zig). Its state goes to `<app dir>/.boink/<app>.keep`,
+/// one line: `on <flavor>` or `off <hash> <reason>` (hash: the type text a codec failed for,
+/// 0 for the other reasons). The web host's line per reload (D4d) reads the reason there.
+const KeepPlan = struct {
+    status: []const u8,
+    /// boink may add the generated `keep` to the app copy (`app_file`).
+    gen: bool = false,
+    app_file: []const u8 = "",
+    /// `keep` is exposed in the copy: roc gets the flavor, `--replace-dep from to`, or
+    /// `to` in place of the target at `swap` in the options (the dev flavor dev.roc).
+    on: bool = false,
+    from: []const u8 = "",
+    to: []const u8 = "",
+    swap: ?usize = null,
+    off: []const u8 = "",
+    hash: u64 = 0,
+    /// With `gen`: the first added line of the copy, and the copy without the lines.
+    first: u32 = 0,
+    plain: []const u8 = "",
+    app_abs: []const u8 = "",
+};
+
+fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8, pass: []const []const u8) !KeepPlan {
+    const a = ctx.a;
+    var p: KeepPlan = .{
+        .status = try std.fmt.allocPrint(a, "{s}/.boink/{s}.keep", .{ app_dir, std.fs.path.stem(app) }),
+        .app_file = std.fs.path.basename(app),
+    };
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, a, .limited(64 << 20)) catch {
+        p.off = "cannot read the app";
+        return p;
+    };
+    const base: []const u8 = if (std.mem.indexOf(u8, src, "platforms/web/main.roc\"") != null)
+        "main"
+    else if (std.mem.indexOf(u8, src, "platforms/web/gates.roc\"") != null)
+        "gates"
+    else {
+        p.off = "the platform of the app has no keep flavor";
+        return p;
+    };
+    const base_file = try std.fmt.allocPrint(a, "{s}.roc", .{base});
+    var k: usize = 0;
+    while (k + 2 < pass.len) : (k += 1) {
+        if (!std.mem.eql(u8, pass[k], "--replace-dep")) continue;
+        if (std.mem.eql(u8, std.fs.path.basename(pass[k + 2]), "dev.roc")) {
+            // The dev flavor of a template app (dev.zig, level 2): its keep flavor.
+            p.from = pass[k + 1];
+            p.to = try std.fs.path.join(a, &.{ std.fs.path.dirname(pass[k + 2]) orelse ".", "dev-keep.roc" });
+            p.swap = k + 2;
+        } else if (std.mem.eql(u8, std.fs.path.basename(pass[k + 1]), base_file)) {
+            p.off = "the platform is replaced (--replace-dep)";
+            return p;
+        }
+    }
+    if (p.swap == null) {
+        const self = try std.process.executablePathAlloc(ctx.io, a);
+        const dir = try devm.findPlatform(a, ctx.io, self) orelse {
+            p.off = "no platforms/web/dev.roc (run zig build)";
+            return p;
+        };
+        p.from = try std.fs.path.join(a, &.{ dir, base_file });
+        p.to = try std.fs.path.join(a, &.{ dir, if (std.mem.eql(u8, base, "main")) "keep.roc" else "gates-keep.roc" });
+    }
+    if (Io.Dir.cwd().statFile(ctx.io, p.to, .{})) |_| {} else |_| {
+        p.off = try std.fmt.allocPrint(a, "no {s} (run zig build)", .{p.to});
+        return p;
+    }
+    if (keepm.exposes(src)) {
+        p.on = true; // the app's own `keep`: the copy is the app
+    } else if (keepm.defines(src, "keep")) {
+        p.off = "the app defines `keep` and does not expose it";
+    } else if (!keepm.defines(src, "Model")) {
+        p.off = "the app has no `Model` type";
+    } else p.gen = true;
+    return p;
+}
+
+/// Roc's options with the keep flavor when `keep` is exposed in the copy.
+fn keepPass(ctx: *Ctx, kp: *const KeepPlan, pass: []const []const u8) ![]const []const u8 {
+    if (!kp.on) return pass;
+    var out: std.ArrayList([]const u8) = .empty;
+    if (kp.swap == null) try out.appendSlice(ctx.a, &.{ "--replace-dep", kp.from, kp.to });
+    try out.appendSlice(ctx.a, pass);
+    if (kp.swap) |at| out.items[at] = kp.to;
+    return out.items;
+}
+
+fn writeKeepStatus(ctx: *Ctx, kp: *const KeepPlan) !void {
+    const text = if (kp.on)
+        try std.fmt.allocPrint(ctx.a, "on {s}\n", .{kp.to})
+    else
+        try std.fmt.allocPrint(ctx.a, "off {x} {s}\n", .{ kp.hash, kp.off });
+    try writeIfChanged(ctx, kp.status, text);
+}
+
 fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
     var pass: std.ArrayList([]const u8) = .empty;
     var app_at: ?usize = null;
     var tail: []const []const u8 = &.{};
+    var dev_keep = false;
     var k: usize = 0;
     while (k < args.len) : (k += 1) {
         const x: []const u8 = args[k];
         if (std.mem.startsWith(u8, x, "--roc=")) {
             roc = x["--roc=".len..];
+            continue;
+        }
+        if (std.mem.eql(u8, x, "--dev-keep")) {
+            dev_keep = true;
             continue;
         }
         if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < args.len) {
@@ -313,7 +416,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const app_dir = std.fs.path.dirname(app) orelse ".";
 
     const boinks = try boinkFiles(ctx, app_dir) orelse return 2;
-    if (boinks.items.len == 0) {
+    if (boinks.items.len == 0 and !dev_keep) {
         // No templates: plain roc, with the terminal.
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.a, &.{ roc, sub });
@@ -322,25 +425,40 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         return spawnInherit(ctx, argv.items);
     }
 
-    var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items) orelse return 1;
+    var kp: ?KeepPlan = if (dev_keep) try keepPlan(ctx, app, app_dir, pass.items) else null;
+    var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, if (kp) |*p| p else null) orelse return 1;
     flushErr(ctx);
     pass.items[app_at.?] = try std.fs.path.join(ctx.a, &.{ st.dir, std.fs.path.basename(app) });
 
     // `run`: check first, so the errors are mapped; then roc runs the app with the terminal.
     const first = if (std.mem.eql(u8, sub, "run")) "check" else sub;
-    var argv: std.ArrayList([]const u8) = .empty;
-    try argv.appendSlice(ctx.a, &.{ roc, first });
-    if (std.mem.eql(u8, sub, "run")) {
-        try appendCheckOptions(ctx, &argv, pass.items);
-    } else {
-        try argv.appendSlice(ctx.a, pass.items);
-    }
-    const res = std.process.run(ctx.a, ctx.io, .{ .argv = argv.items }) catch |e| {
-        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ roc, @errorName(e) });
-        return 2;
+    var res = try runRoc(ctx, roc, first, sub, if (kp) |*p| try keepPass(ctx, p, pass.items) else pass.items) orelse return 2;
+    var keep_line: []const u8 = "";
+    if (kp) |*p| if (p.gen and p.on) {
+        // The generated lines do not check (a model with no codec): the copy without them,
+        // the plain flavor, and one line that names the type, once for this type text.
+        // Errors there and in the app, or a crash of roc: the same without the line, so
+        // the report is the app's. (roc nightly-2026-11-15 crashes in `monotype` on a
+        // template with a type error when the generated `keep` is there.)
+        const report = try std.mem.concat(ctx.a, u8, &.{ res.stdout, res.stderr });
+        var v = try keepm.verdict(ctx.a, report, st.cwd, p.app_abs, p.first);
+        const crashed = !(res.term == .exited and res.term.exited <= 2) or std.mem.indexOf(u8, report, "in the Roc compiler") != null;
+        if (v == .none and crashed) v = .mixed;
+        if (v != .none) {
+            try writeIfChanged(ctx, p.app_abs, p.plain);
+            p.on = false;
+            p.off = "the build has errors";
+            if (v == .only) {
+                p.off = try std.fmt.allocPrint(ctx.a, "no JSON codec for `{s}`", .{v.only});
+                keep_line = try keepm.noCodecLine(ctx.a, v.only);
+            } else p.hash = 0;
+            res = try runRoc(ctx, roc, first, sub, pass.items) orelse return 2;
+        }
     };
+    if (kp) |*p| try writeKeepStatus(ctx, p);
     try Io.File.stdout().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stdout));
     try Io.File.stderr().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stderr));
+    if (keep_line.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, keep_line);
     const code: u8 = switch (res.term) {
         .exited => |c| c,
         else => 1,
@@ -350,9 +468,24 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (code != 0 and code != 2) return code;
     var run_argv: std.ArrayList([]const u8) = .empty;
     try run_argv.appendSlice(ctx.a, &.{ roc, "run" });
-    try run_argv.appendSlice(ctx.a, pass.items);
+    try run_argv.appendSlice(ctx.a, if (kp) |*p| try keepPass(ctx, p, pass.items) else pass.items);
     try run_argv.appendSlice(ctx.a, tail);
     return spawnInherit(ctx, run_argv.items);
+}
+
+/// roc `first` (`sub`, or `check` for `run`) on the copy; null: roc did not run.
+fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: []const []const u8) !?std.process.RunResult {
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(ctx.a, &.{ roc, first });
+    if (std.mem.eql(u8, sub, "run")) {
+        try appendCheckOptions(ctx, &argv, pass);
+    } else {
+        try argv.appendSlice(ctx.a, pass);
+    }
+    return std.process.run(ctx.a, ctx.io, .{ .argv = argv.items }) catch |e| {
+        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ roc, @errorName(e) });
+        return null;
+    };
 }
 
 /// The options of `roc run` that `roc check` takes too: the dependency
@@ -386,7 +519,7 @@ fn spawnInherit(ctx: *Ctx, argv: []const []const u8) !u8 {
     };
 }
 
-fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8) !?Stage {
+fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8, kp: ?*KeepPlan) !?Stage {
     const io = ctx.io;
     const cwd = Io.Dir.cwd();
     const top = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink" });
@@ -407,6 +540,8 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
     };
     var keep: std.StringHashMapUnmanaged(void) = .empty;
     var failed = false;
+    // The type text of the copy (keep.zig `typesHash`), one sum over its modules.
+    var types: u64 = 0;
     for (boinks) |f| {
         const r = try compileFile(ctx, f) orelse {
             failed = true;
@@ -415,6 +550,7 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
         const mod = std.fs.path.stem(f);
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
+        types +%= hashTypes(r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
         try keep.put(ctx.a, roc_name, {});
@@ -425,14 +561,40 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
     var src_dir = try cwd.openDir(io, app_dir, .{ .iterate = true });
     defer src_dir.close(io);
     var it = src_dir.iterate();
+    const Copy = struct { name: []const u8, text: []const u8 };
+    var copies: std.ArrayList(Copy) = .empty;
     while (try it.next(io)) |e| {
         if (!(e.kind == .file or e.kind == .sym_link) or !std.mem.endsWith(u8, e.name, ".roc")) continue;
         // `Foo.roc` next to `Foo.boink` is an old `boink gen` output: the copy has the fresh one.
         if (st.boink.contains(e.name)) continue;
         const name_copy = try ctx.a.dupe(u8, e.name);
         const src = try src_dir.readFileAlloc(io, e.name, ctx.a, .limited(64 << 20));
-        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, name_copy }), try deepen(ctx.a, src));
-        try keep.put(ctx.a, name_copy, {});
+        const text = try deepen(ctx.a, src);
+        types +%= hashTypes(text);
+        try copies.append(ctx.a, .{ .name = name_copy, .text = text });
+    }
+    if (kp) |p| if (p.gen) {
+        p.hash = types;
+        // The same type text as when the generated lines last did not check: without them.
+        const old = cwd.readFileAlloc(io, p.status, ctx.a, .limited(1 << 16)) catch "";
+        const want = try std.fmt.allocPrint(ctx.a, "off {x} ", .{types});
+        if (std.mem.startsWith(u8, old, want)) {
+            p.gen = false;
+            p.off = std.mem.trimEnd(u8, old[want.len..], "\n");
+        }
+    };
+    for (copies.items) |c| {
+        var text = c.text;
+        if (kp) |p| if (std.mem.eql(u8, c.name, p.app_file)) {
+            p.app_abs = try std.fs.path.join(ctx.a, &.{ st.abs, c.name });
+            if (p.gen) {
+                p.plain = text;
+                text = try keepm.add(ctx.a, text, &p.first);
+                p.on = true;
+            }
+        };
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, c.name }), text);
+        try keep.put(ctx.a, c.name, {});
     }
     // Remove what an earlier run left (a template or module since deleted).
     var out_dir = try cwd.openDir(io, dir, .{ .iterate = true });
@@ -444,6 +606,12 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
     }
     for (old.items) |n| out_dir.deleteFile(io, n) catch {};
     return st;
+}
+
+fn hashTypes(text: []const u8) u64 {
+    var h = std.hash.Wyhash.init(0);
+    keepm.typesHash(&h, text);
+    return h.final();
 }
 
 /// The app's source for its copy two directories deeper: each relative path in
@@ -817,4 +985,5 @@ test {
     _ = diagm;
     _ = @import("scope.zig");
     _ = @import("dev.zig");
+    _ = keepm;
 }

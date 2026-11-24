@@ -1,0 +1,232 @@
+//! Dev mode level 3 in boink's copy of the app (docs/DEV-MODEL-KEEP.md 7.1, step D4b).
+//!
+//! | App                                  | boink dev does                                        |
+//! |--------------------------------------|-------------------------------------------------------|
+//! | exposes `keep`                       | nothing to the source; the `keep` flavor              |
+//! | no `keep`, has `Model`               | adds `generated` and exposes `keep`; the `keep` flavor |
+//! | the generated lines do not check     | builds without them; one line names the type          |
+//! | defines `keep`, does not expose it   | nothing; no `keep` flavor                             |
+//!
+//! The functions here read and edit source text only; main.zig `rocCmd` runs roc.
+
+const std = @import("std");
+
+/// The two lines boink adds (with `Ctx.Keep` when the app imports `Ctx`): the derived
+/// JSON codec saves the model, and `load` reads it back (core `Ctx.Keep`).
+pub const body = "keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }\n";
+const sig_ctx = "keep : Ctx.Keep(Model)\n";
+const sig_plain = "keep : { save : Model -> Try(Str, Str), load : Str, Model -> Try(Model, Str) }\n";
+const mark = "# Added by boink dev (dev mode level 3): the model kept over a build.\n";
+
+/// The `[...]` of the `app` header: its start and end (the `]`), or null.
+fn exposesList(src: []const u8) ?struct { start: usize, end: usize } {
+    var p: usize = 0;
+    while (p < src.len) {
+        if (src[p] == '#') {
+            p = std.mem.indexOfScalarPos(u8, src, p, '\n') orelse src.len;
+        } else if (std.ascii.isWhitespace(src[p])) {
+            p += 1;
+        } else break;
+    }
+    if (!std.mem.startsWith(u8, src[p..], "app")) return null;
+    p += 3;
+    while (p < src.len and std.ascii.isWhitespace(src[p])) p += 1;
+    if (p >= src.len or src[p] != '[') return null;
+    const e = std.mem.indexOfScalarPos(u8, src, p, ']') orelse return null;
+    return .{ .start = p, .end = e };
+}
+
+fn isIdent(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or c == '_' or c == '!';
+}
+
+/// `keep` is in the app header's list.
+pub fn exposes(src: []const u8) bool {
+    const l = exposesList(src) orelse return false;
+    var it = std.mem.tokenizeAny(u8, src[l.start + 1 .. l.end], ", \t\r\n");
+    while (it.next()) |w| if (std.mem.eql(u8, w, "keep")) return true;
+    return false;
+}
+
+/// A top-level line that starts with the name `name` (a definition or its type).
+pub fn defines(src: []const u8, name: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |l| {
+        if (std.mem.startsWith(u8, l, name) and (l.len == name.len or !isIdent(l[name.len]))) return true;
+    }
+    return false;
+}
+
+/// The app imports `Ctx` under that name (`import core.Ctx`), so `Ctx.Keep` is in scope.
+fn importsCtx(src: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |l| {
+        const t = std.mem.trimEnd(u8, l, " \r\t");
+        if (!std.mem.startsWith(u8, t, "import ")) continue;
+        if (std.mem.endsWith(u8, t, ".Ctx") or std.mem.indexOf(u8, t, ".Ctx exposing") != null) return true;
+    }
+    return false;
+}
+
+/// The app source with `keep` exposed and the generated lines at its end. The lines
+/// before the end stay where they are (only line 1 can get longer), so roc's
+/// locations hold for the user's file. `first` gets the line number of the first added line.
+pub fn add(a: std.mem.Allocator, src: []const u8, first: *u32) ![]u8 {
+    const l = exposesList(src) orelse return error.NoAppHeader;
+    var o: std.ArrayList(u8) = .empty;
+    // After the last item of the list: `[a, b]` -> `[a, b, keep]`, `[a, b,\n]` -> `[a, b, keep,\n]`.
+    var at = l.end;
+    while (at > l.start + 1 and std.ascii.isWhitespace(src[at - 1])) at -= 1;
+    try o.appendSlice(a, src[0..at]);
+    if (at == l.start + 1) {
+        try o.appendSlice(a, "keep");
+    } else if (src[at - 1] == ',') {
+        try o.appendSlice(a, " keep,");
+    } else {
+        try o.appendSlice(a, ", keep");
+    }
+    try o.appendSlice(a, src[at..]);
+    if (o.items.len > 0 and o.items[o.items.len - 1] != '\n') try o.append(a, '\n');
+    first.* = @intCast(std.mem.count(u8, o.items, "\n") + 2);
+    try o.append(a, '\n');
+    try o.appendSlice(a, mark);
+    try o.appendSlice(a, if (importsCtx(src)) sig_ctx else sig_plain);
+    try o.appendSlice(a, body);
+    return o.toOwnedSlice(a);
+}
+
+/// A hash of the type definitions of a module (top-level lines that start with an
+/// upper-case letter, with their indented lines): `Model` and the types it names.
+/// The same hash, the same codec verdict, so roc is not asked twice.
+pub fn typesHash(h: *std.hash.Wyhash, src: []const u8) void {
+    var in_type = false;
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |l| {
+        if (l.len > 0 and !std.ascii.isWhitespace(l[0])) in_type = std.ascii.isUpper(l[0]);
+        if (in_type) {
+            h.update(l);
+            h.update("\n");
+        }
+    }
+}
+
+const dash = "\u{2500}";
+
+pub const Verdict = union(enum) {
+    /// No error in the added lines.
+    none,
+    /// Errors in the added lines only: the reason (a type name, or roc's title).
+    only: []const u8,
+    /// Errors in the added lines and in the app.
+    mixed,
+};
+
+/// Where roc's errors are: `report` is roc's raw text, `app` the copy's path as roc
+/// prints it (absolute or from the working directory; compared after `resolve`),
+/// `first` the first added line.
+pub fn verdict(a: std.mem.Allocator, report: []const u8, cwd: []const u8, app_abs: []const u8, first: u32) !Verdict {
+    var in_keep: usize = 0;
+    var other: usize = 0;
+    var reason: ?[]const u8 = null;
+    var title: ?[]const u8 = null;
+    var cur_keep = false;
+    var lines = std.mem.splitScalar(u8, report, '\n');
+    var want_type = false;
+    while (lines.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, " \r");
+        if (std.mem.startsWith(u8, line, dash ++ dash ++ " ")) {
+            cur_keep = false;
+            want_type = false;
+            const rest = line[2 * dash.len + 1 ..];
+            if (!std.mem.startsWith(u8, rest, "\u{2717} ")) continue; // ✗: an error (● is a warning)
+            const s = (std.mem.lastIndexOfScalar(u8, line, ' ') orelse continue) + 1;
+            const loc = line[s..];
+            var keep_err = false;
+            if (std.mem.lastIndexOf(u8, loc, ".roc:")) |r| {
+                const file = try std.fs.path.resolveAlloc(a, &.{ cwd, loc[0 .. r + 4] });
+                var nums = std.mem.tokenizeScalar(u8, loc[r + 5 ..], ':');
+                const n = std.fmt.parseInt(u32, nums.next() orelse "0", 10) catch 0;
+                keep_err = std.mem.eql(u8, file, app_abs) and n >= first;
+            }
+            if (keep_err) {
+                in_keep += 1;
+                cur_keep = true;
+                if (title == null) {
+                    const t = std.mem.trim(u8, rest["\u{2717} ".len..], " ");
+                    const e = std.mem.indexOf(u8, t, " " ++ dash) orelse t.len;
+                    title = t[0..e];
+                }
+            } else other += 1;
+            continue;
+        }
+        if (!cur_keep or reason != null) continue;
+        if (want_type) {
+            const t = std.mem.trim(u8, line, " \t");
+            if (t.len > 0) reason = t;
+            continue;
+        }
+        if (std.mem.indexOf(u8, line, "which does not have a method named") != null) want_type = true;
+    }
+    if (in_keep == 0) return .none;
+    if (other > 0) return .mixed;
+    return .{ .only = reason orelse title orelse "an error" };
+}
+
+/// The one terminal line for a model with no codec (printed once per type text).
+pub fn noCodecLine(a: std.mem.Allocator, why: []const u8) ![]u8 {
+    return std.fmt.allocPrint(a, "boink dev: the model is not kept over a build: no JSON codec for `{s}`. Fix: `encoder_for : _` in its type, `to_str_try`, or a `keep` of the app\n", .{why});
+}
+
+test "add exposes keep and appends the two lines" {
+    const a = std.testing.allocator;
+    var first: u32 = 0;
+    const src = "app [Model, init!, view] {\n\tpf: platform \"x\",\n}\n\nimport core.Ctx\n\nModel : {}\n";
+    const got = try add(a, src, &first);
+    defer a.free(got);
+    try std.testing.expect(std.mem.startsWith(u8, got, "app [Model, init!, view, keep] {\n"));
+    try std.testing.expect(std.mem.endsWith(u8, got, "Model : {}\n\n" ++ mark ++ sig_ctx ++ body));
+    try std.testing.expectEqualStrings("keep : Ctx.Keep(Model)", lineAt(got, first + 1));
+    try std.testing.expect(exposes(got));
+    try std.testing.expect(!exposes(src));
+    // A list over lines, with a trailing comma; no Ctx import: the written-out type.
+    const src2 = "app [\n\tModel,\n\tview,\n] { pf: platform \"x\" }\nModel : {}";
+    const got2 = try add(a, src2, &first);
+    defer a.free(got2);
+    try std.testing.expect(std.mem.startsWith(u8, got2, "app [\n\tModel,\n\tview, keep,\n] {"));
+    try std.testing.expectEqualStrings(sig_plain[0 .. sig_plain.len - 1], lineAt(got2, first + 1));
+}
+
+fn lineAt(text: []const u8, n: u32) []const u8 {
+    var it = std.mem.splitScalar(u8, text, '\n');
+    var k: u32 = 1;
+    while (it.next()) |l| : (k += 1) if (k == n) return l;
+    return "";
+}
+
+test "defines finds a top-level name only" {
+    try std.testing.expect(defines("x\nkeep = 1\n", "keep"));
+    try std.testing.expect(defines("keep : Ctx.Keep(Model)\n", "keep"));
+    try std.testing.expect(!defines("keeper = 1\n  keep = 2\n", "keep"));
+}
+
+test "verdict: errors in the added lines name the type" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const r =
+        \\── ✗ missing method ────── x/.boink/j/j.roc:173:20
+        \\
+        \\keep = ...
+        \\
+        \\The value's type, which does not have a method named encoder_for, is:
+        \\
+        \\    Random.Seed
+        \\
+        \\── 1 error and 0 warnings ────── x/.boink/j/j.roc
+    ;
+    const v = try verdict(arena.allocator(), r, "/w", "/w/x/.boink/j/j.roc", 172);
+    try std.testing.expectEqualStrings("Random.Seed", v.only);
+    try std.testing.expect(try verdict(arena.allocator(), r, "/w", "/w/x/.boink/j/j.roc", 174) == .none);
+    const r2 = r ++ "\n── ✗ type mismatch ────── x/.boink/j/j.roc:12:1\n";
+    try std.testing.expect(try verdict(arena.allocator(), r2, "/w", "/w/x/.boink/j/j.roc", 172) == .mixed);
+}
