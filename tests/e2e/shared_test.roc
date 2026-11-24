@@ -31,9 +31,9 @@ main! = |_args| {
 	assert!(page.find("header .cart").has_text("cart: 2"))?
 	assert!(page.find("#products li:nth-child(3) .cart").has_text("cart: 2"))?
 	assert!(page.find("#products li:nth-child(1) .qty").has_text("0"))?
-	# On the sets check host (scripts/l3-sets.sh) the list is in a pair scope: "buy" writes
-	# the shared state, so every row refreshes without a fingerprint call (W4).
-	calls_are!(page, Env.var_str!("SHARED_BUY_CALLS") ?? "")?
+	# The list is in a pair scope: "buy" writes the shared state, so every row refreshes
+	# without a fingerprint call (W4; 21 with the fingerprint).
+	calls_are!(page, Env.var_str!("SHARED_BUY_CALLS") ?? "20")?
 
 	# A quiet root write of the shared currency: all rows refresh.
 	page.find("#eur").click!()?

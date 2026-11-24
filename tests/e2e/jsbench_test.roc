@@ -43,20 +43,22 @@ main! = |_args| {
 	# Update every 10th row: rows 1 and 11 change, row 2 does not.
 	page.find("#update").click!()?
 	expect_eq!(page, "${label_of(1)}.endsWith(' !!!') && ${label_of(11)}.endsWith(' !!!') && !${label_of(2)}.endsWith(' !!!')", "true", Update)?
-	# An edit report (`on_edit`, docs/SHPADOINKLE_WRITES.md W5). With read sets (the L3 app
-	# on the ops flavor, scripts/l3-sets.sh): no keys call, the 3 holes of the 100 rows
-	# named and the selected key hole. Without sets the list refreshes in full.
-	update_keys = Env.var_str!("JSBENCH_UPDATE_KEYS") ?? "1000"
+	# An edit report (`on_edit`, docs/SHPADOINKLE_WRITES.md W5): no keys call, the 3 holes of
+	# the 100 rows named and the selected key hole. The template has no such statement, and
+	# its view flavor no labels: the list refreshes in full (1000 keys, 3002 calls,
+	# scripts/shpc-e2e.sh).
+	update_keys = Env.var_str!("JSBENCH_UPDATE_KEYS") ?? "0"
 	expect_eq!(page, "app.stats.keys", update_keys, UpdateKeys)?
-	update_calls = Env.var_str!("JSBENCH_UPDATE_CALLS") ?? "3002"
+	update_calls = Env.var_str!("JSBENCH_UPDATE_CALLS") ?? "301"
 	expect_eq!(page, "app.stats.calls", update_calls, UpdateCalls)?
 
 	# Swap rows 2 and 999.
 	page.find("#swaprows").click!()?
 	expect_eq!(page, "${id_of(2)} + ',' + ${id_of(999)}", "999,2", Swap)?
-	# A shape write (`keeps_items`): the keys hole and the selected key hole, no row hole. Two
-	# moves. With read sets the swap report moves the two rows: no keys call, 1 call.
-	swap_calls = Env.var_str!("JSBENCH_SWAP_CALLS") ?? "2"
+	# The swap report moves the two rows: no keys call, 1 call (the selected key hole). Two
+	# moves. Without a report (the template's view flavor) a shape write: the keys hole and
+	# the selected key hole, no row hole (2 calls).
+	swap_calls = Env.var_str!("JSBENCH_SWAP_CALLS") ?? "1"
 	expect_eq!(page, "app.stats.calls", swap_calls, SwapCalls)?
 	expect_eq!(page, "app.stats.ops", "2", SwapOps)?
 	Browser.allocs!(page, "jsbench.swap")?
@@ -79,11 +81,11 @@ main! = |_args| {
 	page.find("#add").click!()?
 	expect_eq!(page, rows, "2000", Append)?
 	expect_eq!(page, id_of(2000), "3000", AppendIds)?
-	# A shape write: the 3 holes of each new row, not of the 1,000 kept rows. With read
-	# sets the append report reads the keys of the 1,000 new rows only.
+	# The 3 holes of each new row, not of the 1,000 kept rows. The append report reads the
+	# keys of the 1,000 new rows only (2000 as a shape write with no report).
 	append_calls = Env.var_str!("JSBENCH_APPEND_CALLS") ?? "3002"
 	expect_eq!(page, "app.stats.calls", append_calls, AppendCalls)?
-	append_keys = Env.var_str!("JSBENCH_APPEND_KEYS") ?? "2000"
+	append_keys = Env.var_str!("JSBENCH_APPEND_KEYS") ?? "1000"
 	expect_eq!(page, "app.stats.keys", append_keys, AppendKeys)?
 	Browser.allocs!(page, "jsbench.append")?
 

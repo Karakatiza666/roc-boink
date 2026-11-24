@@ -16,23 +16,26 @@
 # the branch; the same with HEAD's stress.roc. stress.add 53 3264 -> 54 3328 without sets:
 # the add is an `on_edit` `Append` of a one-row list. With sets the add mounts its row
 # from the report: 20 1288. jsbench's swap with sets is a report: 1 48, no keys list.
+# W6 (2026-11-24): every web host reads the sets, so speed/ and size/ take the values of
+# the sets builds (l3-sets-*): stress.add 54 3328 -> 20 1288, jsbench.swap 2 12056 -> 1 48,
+# jsbench.append 5003 278132 -> 5004 266156 (the report: one more call, a range of keys).
 
 speed/todomvc.add 5 224
 speed/todomvc.toggle 7 328
 speed/jsbench.select 10 384
-speed/jsbench.swap 2 12056
-speed/jsbench.append 5003 278132
+speed/jsbench.swap 1 48
+speed/jsbench.append 5004 266156
 speed/outer.note 11 166074
-speed/stress.add 54 3328
+speed/stress.add 20 1288
 speed/stress.inc 134 29864
 
 size/todomvc.add 5 224
 size/todomvc.toggle 7 328
 size/jsbench.select 10 384
-size/jsbench.swap 2 12056
-size/jsbench.append 5003 278132
+size/jsbench.swap 1 48
+size/jsbench.append 5004 266156
 size/outer.note 11 166074
-size/stress.add 54 3328
+size/stress.add 20 1288
 size/stress.inc 134 29864
 
 shpc-speed/todomvc.add 8 320

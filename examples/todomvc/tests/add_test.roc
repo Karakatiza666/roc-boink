@@ -19,9 +19,11 @@ main! = |_args| {
 	assert!(page.find_all(".todo-list li").has_count(2)) ? |e| BothTodosShouldBeListed(Str.inspect(e))
 	assert!(page.find(TodoPage.label(2)).has_text("Walk the dog")) ? |e| NewestTodoShouldBeLast(Str.inspect(e))
 	assert!(page.find(".todo-count").has_text("2 items left")) ? |e| CountShouldBePlural(Str.inspect(e))
-	# The add is a shape write: 11 root holes, the keys hole and the 4 holes of the new todo. The kept todo is not visited.
-	# The TodoMVC template (examples/todomvc_shp) filters in its keys hole, with no watched hole: TODOMVC_ADD_CALLS=15 (scripts/shpc-e2e.sh).
-	want = Env.var_str!("TODOMVC_ADD_CALLS") ?? "16"
+	# The add is a shape write: the root holes it wakes, the keys hole and the 4 holes of the new todo. The kept todo is not
+	# visited. With the labels of the L3 app 12, not 16: the draft, the todo count and the filter links are in scopes
+	# that the add writes or misses. The TodoMVC template (examples/todomvc_shp) filters in its keys hole, with no
+	# watched hole: TODOMVC_ADD_CALLS=15 (scripts/shpc-e2e.sh).
+	want = Env.var_str!("TODOMVC_ADD_CALLS") ?? "12"
 	calls = page.evaluate!("String(app.stats.calls)")?
 	(if calls == want Ok({}) else Err(AddShouldSkipKeptTodos(calls)))?
 	TodoPage.allocs!(page, "todomvc.add")?

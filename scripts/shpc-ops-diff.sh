@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The release-ops flavor against the release flavor for the template apps
+# The release-ops flavor against the release flavor without the read and write sets
+# (`release-nosets`, the test-only host of docs/SHPADOINKLE_WRITES.md W6) for the template apps
 # (docs/SHPC_DESIGN.md 5.10): builds examples/{todomvc,jsbench,stress}_shp both ways
 # into build/shpc-rel-<opt>/ and build/shpc-ops-<opt>/, serves each on its own port
 # and runs scripts/shpc-ops-diff.mjs. Usage: shpc-ops-diff.sh <roc> <opt> <port>
@@ -14,7 +15,7 @@ mkdir -p "$TMPDIR"
 pw="$root/tools/playwright/node_modules"
 [ -d "$pw/playwright" ] || { echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
 for app in todomvc jsbench stress; do
-  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_shp/app.roc" "build/shpc-rel-$opt/$app.wasm" release || exit 1
+  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_shp/app.roc" "build/shpc-rel-$opt/$app.wasm" release-nosets || exit 1
   scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_shp/app.roc" "build/shpc-ops-$opt/$app.wasm" release-ops || exit 1
 done
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" SHP_PLAYWRIGHT="$pw/playwright/index.mjs"
