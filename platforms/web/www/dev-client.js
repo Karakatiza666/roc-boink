@@ -1,16 +1,26 @@
 // The page side of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1, D1 and D2). dev.mjs adds it to the
 // page as /__boink/dev.js?build=N; a release page does not have it. It listens to /__boink/events:
-//   hello  {build, error, specs}  a page of an older build loads again; else show the error,
-//                                  if any, and apply the specs, if any
-//   reload {build}                 a new good build: load the page again (level 1, the state is lost)
+//   hello  {build, error, specs, nokeep}  a page of an older build loads again; else show
+//                                  the error, if any, and apply the specs, if any
+//   reload {build, nokeep}         a new good build: load the page again (level 1; level 3
+//                                  keeps the model, below)
 //   fail   {text}                  a build failed: show its report over the page; the page keeps running
 //   specs  {build, seq, data}      level 2: new markup with no build. The dev host (`dev_specs`)
 //                                  builds the new op list and mounts the view again with its
 //                                  model, so the state stays
-// The overlay is a child of <html>, after <body>, so it is not in the app's DOM.
+// Level 3 (D4d, docs/DEV-MODEL-KEEP.md 7.2): when the page goes (a reload after a build, or
+// a refresh), it saves the model (`keep_save`) in sessionStorage as `boink-dev-keep`. The
+// next page's runtime.js (served by dev.mjs) gives it to the host before `start`, which runs
+// `init!`, then `keep.load`. After the mount this file reads `keep_status` and sends one line
+// to the terminal (/__boink/keep): `kept (N bytes)` or `not kept: <reason>; fresh start`.
+// A "not kept" also shows a notice at the top of the page, which does not take clicks.
+// The overlay and the notice are children of <html>, after <body>, so not in the app's DOM.
 const build = Number(new URL(import.meta.url).searchParams.get('build'));
 const events = new EventSource('/__boink/events');
 let seq = 0;
+const KEY = 'boink-dev-keep';
+// Why the running build has no `keep` (from hello: .boink/<app>.keep), "" when it has one.
+let nokeep = null;
 
 function show(text, head = 'boink dev: the build failed. The page runs the last good build.') {
   let box = document.getElementById('boink-dev-overlay');
@@ -27,10 +37,67 @@ function show(text, head = 'boink dev: the build failed. The page runs the last 
   box.textContent = `${head}\n\n${text}`;
 }
 
-// The page's app (index.html sets window.app when its mount is done).
-async function app() {
-  for (let k = 0; k < 400 && !window.app; k++) await new Promise((r) => setTimeout(r, 5));
-  return window.app;
+function notice(text) {
+  const box = document.createElement('div');
+  box.id = 'boink-dev-notice';
+  box.style.cssText =
+    'position:fixed;top:8px;right:8px;max-width:60vw;z-index:2147483647;pointer-events:none;' +
+    'padding:8px 12px;background:#1e1e1ee6;color:#f4f4f4;border-left:4px solid #f5a524;' +
+    'font:13px/1.4 ui-monospace,monospace;white-space:pre-wrap;box-sizing:border-box';
+  box.textContent = `boink dev: ${text}`;
+  document.getElementById('boink-dev-notice')?.remove();
+  document.documentElement.appendChild(box);
+  setTimeout(() => box.remove(), 15000);
+}
+
+// [code, len, text] at `p` (keep_save, keep_status).
+function triple(x, p) {
+  const [code, len] = new Uint32Array(x.memory.buffer, p, 2);
+  return { code, text: new TextDecoder().decode(new Uint8Array(x.memory.buffer, p + 8, len)) };
+}
+
+// Save the model for the next page (a reload or a refresh).
+addEventListener('pagehide', () => {
+  const x = window.app?.exports;
+  if (!x?.keep_save) return;
+  let entry;
+  try {
+    const r = triple(x, x.keep_save());
+    entry = { build, ok: r.code === 1, text: r.text };
+  } catch (e) {
+    entry = { build, ok: false, text: `keep.save crashed (${e.message})` };
+  }
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify(entry));
+  } catch {}
+});
+
+// After the mount: what became of the saved model, in the terminal and over the page.
+async function report() {
+  let entry = null;
+  try {
+    entry = JSON.parse(sessionStorage.getItem(KEY) ?? 'null');
+  } catch {}
+  if (!entry) return; // the first page: nothing was saved
+  const x = (await app(4000))?.exports;
+  if (!x?.keep_status) return;
+  const s = triple(x, x.keep_status());
+  let line;
+  if (s.code === 1) line = `kept (${new TextEncoder().encode(entry.text).length} bytes)`;
+  else {
+    const why = nokeep || (s.code === 2 ? s.text : entry.ok ? 'the host did not load it' : entry.text);
+    line = `not kept: ${why}; fresh start`;
+    notice(line);
+  }
+  console.info(`boink dev: ${line}`);
+  fetch('/__boink/keep', { method: 'POST', body: line }).catch(() => {});
+}
+
+// The page's app (index.html sets window.app when its mount is done). Before that,
+// window.app is the element with id "app" (the root), so wait for `exports`.
+async function app(tries = 400) {
+  for (let k = 0; k < tries && !window.app?.exports; k++) await new Promise((r) => setTimeout(r, 5));
+  return window.app?.exports ? window.app : undefined;
 }
 
 async function applySpecs(s) {
@@ -60,6 +127,10 @@ events.addEventListener('hello', (e) => {
   const s = JSON.parse(e.data);
   if (s.build !== build) location.reload();
   else {
+    if (nokeep === null) {
+      nokeep = s.nokeep ?? '';
+      report();
+    }
     show(s.error);
     applySpecs(s.specs);
   }

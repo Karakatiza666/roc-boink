@@ -4,13 +4,18 @@
 // It serves one app at /: the app's www/index.html (else the platform's index.html) with
 // the dev client added (/__boink/dev.js), runtime.js of this directory, <build dir>/app.wasm
 // and the other files of the app's www/. boink writes one JSON message per line on stdin:
-//   {"type":"reload","build":N}   a good build N is in <build dir>/app.wasm
+//   {"type":"reload","build":N,"nokeep":"..."}  a good build N is in <build dir>/app.wasm;
+//                                 `nokeep`: why it has no `keep` ("" when it has one; D4d)
 //   {"type":"fail","text":"..."}  a build failed: its report (the last good build stays)
 //   {"type":"specs","build":N,"seq":M,"data":"..."}  level 2 (D2): new markup of build N
 //                                 with no build; the page swaps its op list (dev-client.js)
 // The server sends each one to every page over the event stream /__boink/events (SSE).
-// A page that connects gets "hello" with the current build, error and specs. D4d (the kept
-// model) can add message types on the same stream.
+// A page that connects gets "hello" with the current build, error, specs and nokeep.
+// Dev mode level 3 (D4d, docs/DEV-MODEL-KEEP.md 7.2): /runtime.js is served with one line
+// before `start` that gives the host the model the last page saved (`keep_put`, from
+// sessionStorage; dev-client.js saves it when the page goes). The page posts its line
+// (`kept (N bytes)` or `not kept: <reason>; fresh start`) to /__boink/keep, and the server
+// prints it on stderr, which is boink's terminal. runtime.js itself does not change.
 // The server ends when stdin ends (boink stopped). Nothing here is in a release build:
 // the release copies runtime.js only (scripts/release.sh).
 import http from 'node:http';
@@ -23,7 +28,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const headers = (type) => ({ 'content-type': type, 'cache-control': 'no-store' });
 const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm' };
 
-const state = { build: 0, error: '', specs: null };
+const state = { build: 0, error: '', specs: null, nokeep: '' };
 const pages = new Set();
 
 function send(res, event, data) {
@@ -49,7 +54,8 @@ process.stdin.on('data', (chunk) => {
       state.build = msg.build;
       state.error = '';
       state.specs = null;
-      broadcast('reload', { build: msg.build });
+      state.nokeep = msg.nokeep ?? '';
+      broadcast('reload', { build: msg.build, nokeep: state.nokeep });
     } else if (msg.type === 'specs') {
       // A page loaded later gets them in "hello": its wasm has the build's markup.
       state.specs = { build: msg.build, seq: msg.seq, data: msg.data };
@@ -63,6 +69,20 @@ process.stdin.on('data', (chunk) => {
   }
 });
 process.stdin.on('end', () => process.exit(0));
+
+// runtime.js with the saved model put before `start` (a dev page only).
+const startLine = '  guarded(() => x.start(fp, fl));\n';
+const keepPut =
+  "  // boink dev (dev.mjs, D4d): the model the last page saved, for keep.load in start.\n" +
+  "  try { const k = JSON.parse(sessionStorage.getItem('boink-dev-keep') ?? 'null'); if (k?.ok && x.keep_put) x.keep_put(...writeStr(k.text)); } catch {}\n";
+async function runtime() {
+  const js = await readFile(path.join(here, 'runtime.js'), 'utf8');
+  if (!js.includes(startLine)) {
+    console.error('boink dev: runtime.js has no start line: update dev.mjs (the model is not kept)');
+    return js;
+  }
+  return js.replace(startLine, keepPut + startLine);
+}
 
 async function page() {
   const html = await readFile(path.join(www, 'index.html'), 'utf8').catch(() => readFile(path.join(here, 'index.html'), 'utf8'));
@@ -80,14 +100,28 @@ http
       req.on('close', () => pages.delete(res));
       return;
     }
+    if (url === '/__boink/keep' && req.method === 'POST') {
+      let body = '';
+      req.setEncoding('utf8');
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        process.stderr.write(`boink dev: ${body.replace(/[\r\n]+/g, ' ').slice(0, 400)}\n`);
+        res.writeHead(204, headers('text/plain'));
+        res.end();
+      });
+      return;
+    }
     try {
       if (url === '/') {
         res.writeHead(200, headers('text/html'));
         return res.end(await page());
       }
+      if (url === '/runtime.js') {
+        res.writeHead(200, headers('text/javascript'));
+        return res.end(await runtime());
+      }
       let file;
       if (url === '/__boink/dev.js') file = path.join(here, 'dev-client.js');
-      else if (url === '/runtime.js') file = path.join(here, 'runtime.js');
       else if (url === '/app.wasm') file = path.join(buildDir, 'app.wasm');
       else if (/^\/[A-Za-z0-9_.-]+$/.test(url) && !url.startsWith('/.')) file = path.join(www, url);
       if (file) {

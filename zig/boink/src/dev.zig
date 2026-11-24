@@ -21,9 +21,10 @@
 //! builds on the platform's `keep` flavor (keep.roc, gates-keep.roc, dev-keep.roc, made by
 //! zig build). A model with no codec builds without it, and one line names the type. The
 //! build's keep state is in `.boink/<app>.keep` (`on <flavor>` or `off <hash> <reason>`).
-//! The line per reload, `kept (N bytes)` or `not kept: <reason>; fresh start`, comes from
-//! the page (keep_status of the check host, or that reason when the build has no `keep`)
-//! through the dev server: step D4d.
+//! D4d: each `reload` message carries `nokeep`, that reason ("" when the build has `keep`).
+//! The page saves the model when it goes and puts it in the new instance before `start`
+//! (dev-client.js, dev.mjs). The line per reload, `kept (N bytes)` or `not kept: <reason>;
+//! fresh start`, comes from the page through the dev server's stderr, which is this terminal.
 
 const std = @import("std");
 const Io = std.Io;
@@ -152,7 +153,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         const w = stamp(io, www);
         if (!std.meta.eql(w, www_stamp)) {
             www_stamp = w;
-            if (dev.good > 0) try dev.send("{{\"type\":\"reload\",\"build\":{d}}}\n", .{dev.good}) else {}
+            if (dev.good > 0) try dev.sendReload() else {}
         }
     }
     try say(io, "boink dev: stopped after {d} s (--max-seconds)\n", .{o.max_seconds});
@@ -176,6 +177,9 @@ const Dev = struct {
     good: u32 = 0,
     /// Level-2 changes sent.
     markups: u32 = 0,
+    /// Why the last good build has no `keep` (`readNokeep`).
+    nokeep_buf: [1024]u8 = undefined,
+    nokeep_len: usize = 0,
     /// The modules of the last good build, split (markup.zig), by module name.
     base: std.StringHashMapUnmanaged(markup.Split) = .empty,
     base_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
@@ -281,11 +285,32 @@ const Dev = struct {
                 while (lines.next()) |l| if (std.mem.startsWith(u8, l, "boink dev: ")) try say(io, "{s}\n", .{l});
             }
             try say(io, "boink dev: build {d} ok in {d} ms\n", .{ d.builds, ms });
-            return d.send("{{\"type\":\"reload\",\"build\":{d}}}\n", .{d.good});
+            d.readNokeep();
+            return d.sendReload();
         }
         const text = if (std.mem.trim(u8, report, " \n\r\t").len > 0) report else "the build made no output";
         try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the page keeps the last good build\n", .{ text, d.builds, ms });
         return d.send("{{\"type\":\"fail\",\"text\":{f}}}\n", .{std.json.fmt(text, .{})});
+    }
+
+    /// Why the last good build has no `keep`: `off <hash> <reason>` in `.boink/<app>.keep`
+    /// (main.zig `writeKeepStatus`); "" for `on`.
+    fn readNokeep(d: *Dev) void {
+        d.nokeep_len = 0;
+        var path_buf: [4096]u8 = undefined;
+        const path = std.fmt.bufPrint(&path_buf, "{s}.keep", .{d.stage}) catch return;
+        var buf: [1024]u8 = undefined;
+        const text = Io.Dir.cwd().readFile(d.io, path, &buf) catch return;
+        const line = std.mem.trimEnd(u8, text, "\r\n");
+        if (!std.mem.startsWith(u8, line, "off ")) return;
+        const at = std.mem.indexOfScalarPos(u8, line, 4, ' ') orelse return;
+        const why = line[at + 1 ..];
+        @memcpy(d.nokeep_buf[0..why.len], why);
+        d.nokeep_len = why.len;
+    }
+
+    fn sendReload(d: *Dev) !void {
+        try d.send("{{\"type\":\"reload\",\"build\":{d},\"nokeep\":{f}}}\n", .{ d.good, std.json.fmt(d.nokeep_buf[0..d.nokeep_len], .{}) });
     }
 
     fn send(d: *Dev, comptime fmt: []const u8, args: anytype) !void {

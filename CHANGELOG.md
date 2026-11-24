@@ -27,6 +27,21 @@ are no aliases and no `shpc` shim. The entries below this one use the old names.
 The generated Roc and the release wasm change only in their strings: a renamed name is a
 longer or shorter string.
 
+### Tooling: `boink dev` keeps the model over a build on the web (D4d)
+
+- The dev page saves the model (`keep_save`) when it goes, in `sessionStorage`. The next
+  page gives it to the host before `start` (`keep_put`), and `start` runs `init!`, then
+  `keep.load`. So an edit and a build, or a browser refresh, keep the model. This is dev
+  mode only: `dev.mjs` serves `runtime.js` with the one line that puts the text, and the
+  file `runtime.js` does not change.
+- One terminal line per reload: `boink dev: kept (N bytes)` or
+  `boink dev: not kept: <reason>; fresh start`. The reason is the one `keep.load` gives, or why
+  the build has no `keep` (`.boink/<app>.keep`). A "not kept" also shows a notice at the top
+  of the page that takes no clicks.
+- The `reload` message of `boink dev` has a new field, `nokeep`. `dev.mjs` has a new route,
+  `POST /__boink/keep`.
+- Fix: `dev-client.js` took the root element (`id="app"`) for `window.app` before the mount.
+
 ### Tooling: `boink dev` keeps the model in its copy of the app (D4b)
 
 - `boink dev` stages every app in `<app dir>/.boink/<app>/`, L3 apps too (docs/DEV-MODEL-KEEP.md

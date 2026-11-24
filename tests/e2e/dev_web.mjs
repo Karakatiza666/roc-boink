@@ -9,7 +9,11 @@
 //      gets the edits, and the median time from save to paint is under 100 ms;
 //      then an edit of a hole in TodoMvc.boink (code) is level 1: a build and a new page;
 //   5. an error in a hole shows the overlay (at TodoMvc.boink), the page still works; the fix
-//      removes it with no build (its code is the running build's: level 2).
+//      removes it with no build (its code is the running build's: level 2);
+//   6. level 3 (D4d): the L3 todos stay over a build and over an edit of the view, the terminal
+//      says `kept (N bytes)`, a browser refresh keeps them, and a field rename in `Model`
+//      starts fresh with the reason over the page (a notice that takes no clicks) and in the
+//      terminal. The template's todos stay over its builds too.
 // It prints the time from each save to the new page. Exit 1 on a failed check.
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -53,6 +57,8 @@ const count = (sel) => page.evaluate((s) => document.querySelectorAll(s).length,
 const logLines = (re) => (readFileSync(`${boinkDir}.log`, 'utf8').match(re) ?? []).length;
 const builds = () => logLines(/boink dev: build \d+ ok/g);
 const markups = () => logLines(/boink dev: markup \d+ with no build/g);
+const l3Lines = (re) => (readFileSync(`${l3Dir}.log`, 'utf8').match(re) ?? []).length;
+const notice = () => text('#boink-dev-notice');
 
 // Save with `save`, then the ms until the first animation frame after the DOM has what the
 // JS expression `probe` asks for (a MutationObserver in the page); null after STEP_MS.
@@ -105,6 +111,35 @@ try {
   writeFileSync(app, good);
   check(await until(async () => (await mark()) === null && (await overlay()) === null && (await text('h1')) === 'todos edited'), `the fix removes the overlay (${Date.now() - t0} ms)`);
 
+  // ---- level 3 (D4d): the model kept over a build
+  check(await until(async () => (await count('.todo-list li')) === 2), 'L3: the two todos stay over the build of the fix');
+  const kept = () => l3Lines(/boink dev: kept \(\d+ bytes\)/g);
+  const kept0 = kept();
+  await setMark('view');
+  t0 = Date.now();
+  edit(app, 'Html.text("todos edited")', 'Html.text("todos kept")');
+  check(
+    await until(async () => (await mark()) === null && (await text('h1')) === 'todos kept' && (await count('.todo-list li')) === 2 && (await text('.todo-count')) === '2 items left'),
+    `L3: the todos stay over an edit of the view (${Date.now() - t0} ms from save to paint)`,
+  );
+  check(await until(async () => kept() > kept0), 'L3: the terminal says kept (N bytes)');
+  check((await notice()) === null, 'L3: no notice when the model is kept');
+  // A third todo after the last build: only a save at the refresh has it.
+  await addTodo('three');
+  check(await until(async () => (await count('.todo-list li')) === 3), 'L3: three todos before the refresh');
+  await setMark('refresh');
+  await page.reload();
+  check(await until(async () => (await mark()) === null && (await text('h1')) === 'todos kept' && (await count('.todo-list li')) === 3), 'L3: a browser refresh keeps the todos');
+  const keptSource = readFileSync(app, 'utf8');
+  await setMark('rename');
+  t0 = Date.now();
+  writeFileSync(app, keptSource.replace(/\bnext_id\b/g, 'next_num'));
+  check(await until(async () => (await mark()) === null && (await text('h1')) === 'todos kept' && (await count('.todo-list li')) === 0), `L3: a field rename in Model gives a fresh start (${Date.now() - t0} ms)`);
+  check(await until(async () => (await notice())?.includes('not kept:')), `L3: the reason shows over the page (${(await notice()) ?? 'no notice'})`);
+  check(await until(async () => l3Lines(/boink dev: not kept: .+; fresh start/g) > 0), 'L3: the terminal says not kept, with the reason');
+  await addTodo('after');
+  check(await until(async () => (await text('.todo-count')) === '1 item left'), 'L3: the page works under the notice');
+
   // ---- template: a hole of examples/todomvc_tpl/TodoMvc.boink
   const boink = `${boinkDir}/TodoMvc.boink`;
   await page.goto(boinkUrl);
@@ -153,7 +188,8 @@ try {
   check(markups() >= 7, `boink sent each markup edit with no build (${markups()} markup lines)`);
   // A page loaded now gets the markup in "hello" (its wasm has the build's markup).
   await page.reload();
-  check(await until(async () => (await text('h1')) === 'todos (dev 5)' && (await count('.todo-count.dev-l2')) === 0), 'a new page gets the markup edits');
+  // The todos stay over the reload (level 3), so the count shows with the class edit.
+  check(await until(async () => (await text('h1')) === 'todos (dev 5)' && (await count('.todo-count.dev-l2')) === 1 && (await count('.todo-list li')) === 3), 'a new page gets the markup edits, and the todos stay');
   // Back to the original markup, still with no build.
   writeFileSync(boink, original);
   check(await until(async () => (await text('h1')) === 'todos'), 'the original markup is back with no build');
@@ -161,16 +197,18 @@ try {
   const sorted = times.filter((x) => x !== null).sort((x, y) => x - y);
   console.log(`save to paint, level 2 (ms): ${times.join(' ')}; min ${sorted[0]}, median ${sorted[sorted.length >> 1]}, max ${sorted[sorted.length - 1]}`);
   check(sorted.length === times.length && sorted[sorted.length >> 1] < 100, 'level 2: the median save to paint is under 100 ms');
+  // The todos stay over the reload above (level 3): one more.
+  const items = await count('.todo-list li');
   await addTodo('one');
-  check(await until(async () => (await text('.todo-count')) === '1 item left'), 'the page works after the way back');
+  check(await until(async () => (await count('.todo-list li')) === items + 1), 'the page works after the way back');
 
   // ---- a code edit is level 1: a build and a new page
   await setMark('before');
   t0 = Date.now();
-  edit(boink, '" item left"', '" item to do"');
+  edit(boink, '" items left"', '" items to do"');
   check(await until(async () => (await mark()) === null && (await text('h1')) === 'todos'), `hole edit loads the page again (${Date.now() - t0} ms from save to paint)`);
   await addTodo('one');
-  check(await until(async () => (await text('.todo-count')) === '1 item to do'), 'hole edit reaches the page');
+  check(await until(async () => / items to do$/.test((await text('.todo-count')) ?? '') && (await count('.todo-list li')) === items + 2), 'hole edit reaches the page, and the todos stay (level 3)');
   check(builds() === buildsBefore + 1, 'the hole edit ran a build (level 1)');
 
   await setMark('broken');
@@ -179,13 +217,13 @@ try {
   writeFileSync(boink, goodBoink.replace('<strong>{left(model)}</strong>', '<strong>{left(model) +}</strong>'));
   check(await until(async () => (await overlay())?.includes('TodoMvc.boink')), `a hole error shows the overlay at TodoMvc.boink (${Date.now() - t0} ms)`);
   await addTodo('two');
-  check(await until(async () => (await text('.todo-count')) === '2 items left'), 'the old template page still works under the overlay');
+  check(await until(async () => (await count('.todo-list li')) === items + 3), 'the old template page still works under the overlay');
   check((await mark()) === 'broken', 'a failed template build does not load the page again');
   writeFileSync(boink, goodBoink);
   // The fix gives the code of the running build again, so it is level 2: no build, no new page.
   const before = builds();
   check(await until(async () => (await overlay()) === null), 'the hole fix removes the overlay');
-  check((await mark()) === 'broken' && builds() === before && (await text('.todo-count')) === '2 items left', 'the hole fix needs no build: the page and its todos stay');
+  check((await mark()) === 'broken' && builds() === before && (await count('.todo-list li')) === items + 3, 'the hole fix needs no build: the page and its todos stay');
 } catch (e) {
   console.log(`FAIL ${e.message}`);
   fails++;

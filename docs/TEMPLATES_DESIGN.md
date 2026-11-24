@@ -716,6 +716,21 @@ The line per reload (`kept (N bytes)` or `not kept: <reason>; fresh start`) is D
 
 Test: `tests/boink/dev_keep/run.sh` (in `zig build boink-test`), with a stand-in for the dev server: `examples/todomvc` gets `keep` and its build saves the model as JSON; `examples/jsbench.roc` builds without it, with one line that names `Random.Seed`, and a second run prints no line; an app's own `keep` is left as it is, and its build calls it.
 
+**D4d result (2026-11-24).** Level 3 on the web host: the page keeps the model over a build and over a browser refresh (`docs/DEV-MODEL-KEEP.md` 7.2, Web row).
+
+| Step | Where | What |
+|---|---|---|
+| Save | `platforms/web/www/dev-client.js`, `pagehide` | When the page goes (a reload after a good build, or a refresh), `keep_save` of the old instance gives the text. The page puts `{build, ok, text}` in `sessionStorage` as `boink-dev-keep` |
+| Put | `platforms/web/www/dev.mjs`, `/runtime.js` | The dev server serves `runtime.js` with one line before `start`: the saved text goes to `keep_put`. `runtime.js` itself does not change, so the release copy does not change |
+| Load | the check host and the dev host (D4a) | `start` runs `init!`, then `keep.load(text, fresh)`, then mounts |
+| Report | `dev-client.js` after the mount | `keep_status`: `kept (N bytes)` or `not kept: <reason>; fresh start`. The reason is `nokeep` when the build has no `keep` (`.boink/<app>.keep`, sent by `zig/boink/src/dev.zig` in each `reload`), else the reason of `keep.load`. The page posts the line to `/__boink/keep`; the server prints it on its stderr, which is boink's terminal. A "not kept" also shows a notice at the top right of the page (`#boink-dev-notice`, `pointer-events: none`, gone after 15 s); it is not the fail overlay |
+
+Level 2 does not change: a markup swap does not reload the page. A page that was not saved (the first page of a tab) prints nothing. A field rename in `Model` gives `not kept: InvalidJson("Missing field: next_num"); fresh start`.
+
+A fix on the way: before the mount, `window.app` is the element with id `app` (the root), so `dev-client.js` could take it for the app. It now waits for `window.app.exports`. Level 2's `applySpecs` used the same wait, so a page whose `hello` came before its mount could load again.
+
+Test: `scripts/dev-web.sh` (`tests/e2e/dev_web.mjs` part 6), 47 checks. The L3 TodoMVC keeps two todos over the build of a fix and over an edit of its view, the terminal says `kept (N bytes)`, no notice shows, a third todo added after the last build is there after a browser refresh, and a field rename in `Model` gives a fresh start, the notice and the terminal line, and the page works under the notice. The template's checks now expect its todos to stay over its builds and over a new page.
+
 ### 12.2 Language server
 
 `boink lsp`, the Language Server Protocol over stdio, and a tree-sitter grammar for `.boink`. Both read `.boink` files only: an L3 file is plain Roc and Roc's own tools serve it.

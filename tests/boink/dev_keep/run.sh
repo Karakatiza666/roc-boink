@@ -10,6 +10,8 @@
 # | 2    | examples/jsbench.roc                 | no `keep`; one line names `Random.Seed`, and    |
 # |      |                                      | a second run says nothing (the same types)      |
 # | 3    | examples/todomvc with its own `keep` | the copy is the app; its `keep` saves           |
+# Cases 1 and 2 also read the `reload` message (server.mjs logs it): `nokeep` is "" for
+# todomvc and names `Random.Seed` for jsbench (dev.zig `sendReload`, the D4d page reads it).
 set -u
 boink=$1 roc=$2 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,6 +40,8 @@ if dev "$work/todomvc/app.roc" "$work/todomvc.log"; then
 	grep -q '^on .*/platforms/web/keep\.roc$' "$work/todomvc/.boink/app.keep" && ok "1 todomvc: keep state on keep.roc" || bad "1 todomvc: keep state $(cat "$work/todomvc/.boink/app.keep" 2>&1)"
 	s=$(save "$work/todomvc/.boink/app/web/app.wasm")
 	case $s in '1 {'*'"todos":'*) ok "1 todomvc: the build saves the model as JSON" ;; *) bad "1 todomvc: keep_save gave: $s" ;; esac
+	m=$(cat "$work/todomvc/.boink/app/web/messages.txt" 2>/dev/null)
+	[ "$m" = '{"type":"reload","build":1,"nokeep":""}' ] && ok "1 todomvc: the reload message has an empty nokeep" || bad "1 todomvc: the reload message: $m"
 fi
 
 # 2. jsbench: Random.Seed has no codec: built without keep, one line, once.
@@ -50,6 +54,8 @@ if dev "$work/jsbench/jsbench.roc" "$work/jsbench.log"; then
 	grep -q '^off [0-9a-f]* no JSON codec for `Random.Seed`$' "$work/jsbench/.boink/jsbench.keep" && ok "2 jsbench: keep state off" || bad "2 jsbench: keep state $(cat "$work/jsbench/.boink/jsbench.keep" 2>&1)"
 	s=$(save "$work/jsbench/.boink/jsbench/web/app.wasm")
 	[ "$s" = "0 no keep" ] && ok "2 jsbench: the plain flavor" || bad "2 jsbench: keep_save gave: $s"
+	m=$(head -1 "$work/jsbench/.boink/jsbench/web/messages.txt" 2>/dev/null)
+	[ "$m" = '{"type":"reload","build":1,"nokeep":"no JSON codec for `Random.Seed`"}' ] && ok "2 jsbench: the reload message has nokeep naming Random.Seed" || bad "2 jsbench: the reload message: $m"
 	if dev "$work/jsbench/jsbench.roc" "$work/jsbench2.log"; then
 		! grep -q 'Random\.Seed' "$work/jsbench2.log" && ok "2 jsbench: no line for the same types" || bad "2 jsbench: the line again for the same types"
 	fi
