@@ -257,7 +257,7 @@ Owner areas: **shared** (engine, core, shpc, web) and **desktop** (Rust host, Bl
 | A1 | Stylo, Blitz, host | desktop | B1, the portal setting, harness `motion` | Both media queries evaluate right in both modes. Fails without the patch. **Done** (2026-11-23, desktop queue Q8) |
 | A2 | Stylo, Blitz | desktop | B2 | A new element with `@starting-style` reads 0.5 at 500 ms; Tailwind v4 `starting:` works. Fails without the patch. **Done** (2026-11-23, desktop queue Q8) |
 | A3 | Blitz, host | desktop | B3, then B4 and the event routing | Blitz unit tests; an `ontransitionend` handler test. **Done** (2026-11-23, desktop queue Q8) |
-| A3w | Web host, tests | shared (tests/e2e, runtime.js) after a desktop probe | Parity check, asked by the user 2026-11-24: animation is part of the HTML frontend, so the same app must animate the same way in the browser and on the desktop. Port `tests/desktop/queue/anim.roc` (CSS and Tailwind 4 transitions, `@keyframes`, `motion-safe:`/`motion-reduce:`, `starting:`, `::before`, transition plus `animate-*`, the eight transition and animation events reaching app handlers) to the web platform and check it with Playwright at fixed virtual times (`page.clock`, `emulateMedia({ reducedMotion })`, `getAnimations` seek), comparing values and event logs with the desktop expectations. Gaps found (for example `runtime.js` not delegating animation events) go to their owner | The same values and event logs on both hosts, within stated tolerances; each gap fixed or queued |
+| A3w | Web host, tests | shared (tests/e2e, runtime.js) after a desktop probe | Parity check, asked by the user 2026-11-24: animation is part of the HTML frontend, so the same app must animate the same way in the browser and on the desktop. Port `tests/desktop/queue/anim.roc` (CSS and Tailwind 4 transitions, `@keyframes`, `motion-safe:`/`motion-reduce:`, `starting:`, `::before`, transition plus `animate-*`, the eight transition and animation events reaching app handlers) to the web platform and check it with Playwright at fixed virtual times (`page.clock`, `emulateMedia({ reducedMotion })`, `getAnimations` seek), comparing values and event logs with the desktop expectations. Gaps found (for example `runtime.js` not delegating animation events) go to their owner | The same values and event logs on both hosts, within stated tolerances; each gap fixed or queued. **Done** (2026-11-24, 8.2): 62 of 66 checks the same, no web gap; the 4 differences and an event-order difference are desktop deviations, queued as Q8e and Q8f |
 | A4 | L1 engine, compile, web runtime, desktop opdom; L3 | shared, then desktop | Template bits, leaving blocks, `shp_left`, `INTRO`/`LEAVE`, the `css` kind, render law and debug check, `Html.transition/intro/outro`, `Anim.css` | Zig tests of 4.2; TodoMVC ops byte-identical; web release host growth stated and accepted; a dialog test on both hosts: values mid-way, nodes present at 100 ms and gone after 200 ms, `expect animating false` after |
 | A5 | L1 engine | shared | Revival for `show` and `switch`, then keyed `each` | A toggle at 50 %: one element, its opacity goes back up from about 0.5 |
 | A6 | L4 shpc, lsp | shared | `transition:`, `in:`, `out:`, `animate:`, `\|local`/`\|global`; `shpc explain` | Goldens; the same ops as the L3 form |
@@ -278,6 +278,74 @@ Taken by the desktop manager session under the user's standing instruction (best
 | 4. Reduced motion for built-ins | Instant by default, with an opt-out per transition |
 | 5. Tweened and spring values | Held in the model, stepped by a frame subscription mounted only while a value moves |
 | 6. The desktop clock fix | Now, as desktop queue Q8 with A1-A3 after it, ahead of the shared steps |
+
+## 8.2 A3w findings (2026-11-24)
+
+The parity check of step A3w. The probes are in `.tmp/a3w/` (not committed): `anim.roc` (the web copy), `anim_all.roc` (the same app, plus a wrapper per animated element that logs all eight event kinds), `drive.mjs` (runs the desktop harness scripts in headless Chromium 1248, Playwright 1.64), `probe.mjs`.
+
+### 8.2.1 Method
+
+| Item | Desktop | Web |
+|---|---|---|
+| App | `tests/desktop/queue/anim.roc` | The same source. Only the header changes; `roc build --replace-dep ./platforms/desktop/main.roc ./platforms/shpadoinkle/main.roc` also builds it unchanged [measured] |
+| Steps and expectations | `tests/desktop/queue/anim_*.txt` | The same files, read by `drive.mjs` |
+| Clock | The harness's virtual clock | A page hook: each animation is paused when it is first seen, then set to `currentTime = vt - start`; past its end it gets `finish()`, so the browser's own end, fill and events apply |
+| Reduced motion | `motion reduce` | `page.emulateMedia({ reducedMotion })` |
+| Viewport | `size 200 300` | `viewport: 200x300` |
+| Events | The app's handlers (`#log`, `#all`) | The same handlers through `runtime.js` |
+
+`page.clock` does not move CSS animations. After `page.clock.runFor(500)` the opacity stays 0; after 600 ms of real time with the clock paused it is 0.62. `performance.now()` reads the fake clock (1000), `document.timeline.currentTime` the real one (647) [measured, `probe.mjs`]. So the seek hook is necessary.
+
+### 8.2.2 Values
+
+| Script | Checks | Same | Differs |
+|---|---|---|---|
+| `anim_clock` (A0) | 13 | 13 | 0 |
+| `anim_motion` (A1) | 6 | 6 | 0 |
+| `anim_starting` (A2, Q8b) | 11 | 10 | 1 |
+| `anim_events` (A3) | 10 | 8 | 2 |
+| `anim_mix` (Q8a, Q8d) | 17 | 16 | 1 |
+| `anim_timing` (Q8c) | 9 | 9 | 0 |
+| All | 66 | 62 | 4 |
+
+All opacity values (0, 0.15, 0.25, 0.5, 0.6, 1), colours (`rgb(...)` and Tailwind's `oklch(0.527 0.154 150.069)`, `oklch(0.505 0.213 27.518)`), `transform: none`, the scroll offsets (948, 848), `expect animating`, the logs in `#log` and the render law are the same strings on both hosts. No tolerance was necessary.
+
+| Case | Desktop | Chromium | Verdict | Cause |
+|---|---|---|---|---|
+| `anim_starting` `expect animations #s3 1` (a `::before` transition) | 1 | 0 (1 with `subtree`) | differs | Desktop deviation. Web Animations 1 6.8: without `subtree`, "return the relevant animations for target", and the target is the element, not its pseudo-element. Blitz 0037 `get_animations` takes every set whose node is the element, pseudo-elements too |
+| `anim_mix` `expect animations #m3 1` (a `::before` animation) | 1 | 0 (1 with `subtree`) | differs | The same |
+| `anim_events` `expect animations #boxes 0 subtree` (after `#a1` ended, `forwards` fill) | 0 | 1 (`finished`) | differs | Desktop deviation. Web Animations 1 4.6.7: an animation is relevant if "its associated effect is current or in effect"; a `forwards` fill is in effect after its end. Blitz 0037 drops finished animations |
+| `anim_events` `expect animations #boxes 1 subtree` | 1 | 2 (1 not finished) | differs | The same (`#a1`'s fill and `#t1`) |
+
+### 8.2.3 Events
+
+The eight kinds reach `Html.on` handlers on both hosts. `runtime.js` adds one capture listener on the root per event kind, at the first `ON` op of that kind (`listen`, `platforms/shpadoinkle/www/runtime.js:1451`), so an app without these handlers pays nothing. The capture listener sees an event of a pseudo-element (target: the originating element) and bubbling to more than one handler, as the desktop router does.
+
+| Script | Sequence of (element, kind) in `#all` |
+|---|---|
+| `anim_clock`, `anim_motion`, `anim_events`, `anim_mix`, `anim_timing` | The same on both hosts, including `transitionstart`, `animationiteration` and `animationcancel` (the removed `animate-bounce`), which have no handler in `anim.roc` |
+| `anim_starting` | The same events at the same times, in a different order inside one frame (below) |
+
+| Frame | Desktop | Chromium | CSS Transitions 2 4.1 and Web Animations 1 4.4 step 6 |
+|---|---|---|---|
+| First show (run, start) | s1, s2, s3 | s3, s1, s2 | s1, s2, s3 (tree order; `::before` after its element) |
+| Ends at 1 s | a1, then s1, s2, s3 | s1, s2, s3, then a1 | s1, s2, s3, then a1 (CSS Transitions 2 4.1: CSS Transitions have an earlier composite order than CSS Animations) |
+| Second show (run, start) | s3, s2, s1 | s3, s1, s2 | s1, s2, s3 |
+| Ends | s3, s2, s1 | s1, s2, s3 | s1, s2, s3 |
+
+Blitz 0037 sorts the events of one resolve by node id, which follows allocation, not tree order, and it puts no transition before an animation. Chromium puts a pseudo-element's transition events before the other elements' events (a Chromium difference from the spec). An app must not depend on the order of simultaneous events of different elements.
+
+The step in which an event shows differs, and this is a test artefact: the desktop harness applies a click's style change at the next `advance`, Chromium at the next frame after the click. The order of the logs is the same.
+
+### 8.2.4 Results
+
+| Item | Result |
+|---|---|
+| Web platform gaps | None for A0 to A3. `runtime.js` needs no change and no bytes |
+| Event data | `""` for a `div` on both hosts. A Tailwind `transition` animates many properties, so one change can give several `transitionend` events that a handler cannot tell apart. Option for both hosts: the property or animation name, then the pseudo-element (web diff measured: +119 B code, +53 B gzip) |
+| Desktop queue | Q8e: Blitz 0037 `get_animations`, spec semantics (no pseudo-elements without `subtree`; finished animations that fill are relevant), and the harness's `expect animations` gains a count of the animations that are not finished. Q8f: Blitz 0037 event order (scheduled time, then transitions before animations, then tree order with pseudo-elements, then transition generation and property name) |
+| Effect on A4 to A10 | The web end check `Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished))` sees pseudo-elements and resolves at once for an ended `forwards` animation. The desktop end check must count the animations that are not finished: after Q8e, `get_animations` also returns finished ones. The web seek hook of section 6 needs no hook in `runtime.js`: a test init script is enough. `page.clock` does not drive CSS, so the hook is necessary. roc-playwright 0.15.1 has no `emulateMedia`, clock, init script or wheel, so the web parity runner uses Node Playwright from `tools/playwright` |
+| Permanent test | One app and one set of scripts for both hosts: `tests/parity/anim/` (the app, its Tailwind CSS and the six `.txt` scripts, moved from `tests/desktop/queue/`), a web runner in `tests/e2e/`, and a CI step `parity-web`. The exact list is in the A3w report |
 
 ## 9. Questions for the user (as asked; decided in 8.1)
 
