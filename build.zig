@@ -121,13 +121,16 @@ pub fn build(b: *std.Build) void {
     }
     // The web flavors of the platform (docs/BUILD_FLAVORS.md): main.roc with the edits of
     // their axes, from zig/boink/src/flavor.zig (the same code as `boink flavor`). All of
-    // them, so scripts/roc-build-app.sh only picks a file (no app build writes one).
+    // them, so scripts/roc-build-app.sh only picks a file (no app build writes one). Each
+    // goes through a file in the cache and a copy, which writes only a change (as
+    // `boink flavor -o`), so a second zig build leaves the files and their mtimes.
     {
         b.graph.poisonCache();
         const web_main = b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/web/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/web/main.roc");
+        const flavor_files = b.addWriteFiles();
         for (flavor_gen.table) |row| {
             if (row.platform != .web or row.axes.eql(.{})) continue;
-            place_boink.addBytesToSource(webFlavor(b, web_main, row.axes), b.fmt("platforms/web/{s}", .{row.file}));
+            place_boink.addCopyFileToSource(flavor_files.add(row.file, webFlavor(b, web_main, row.axes)), b.fmt("platforms/web/{s}", .{row.file}));
         }
     }
     host_step.dependOn(&place_boink.step);

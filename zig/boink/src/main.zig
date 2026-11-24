@@ -18,6 +18,7 @@ const diagm = @import("diag.zig");
 const scopem = @import("scope.zig");
 const keepm = @import("keep.zig");
 const devm = @import("dev.zig");
+const flavorm = @import("flavor.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -313,39 +314,47 @@ fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8, pass: []const []con
         p.off = "cannot read the app";
         return p;
     };
-    const base: []const u8 = if (std.mem.indexOf(u8, src, "platforms/web/main.roc\"") != null)
-        "main"
-    else if (std.mem.indexOf(u8, src, "platforms/web/gates.roc\"") != null)
-        "gates"
-    else {
+    // The flavor comes from one table (flavor.zig `pick`): the axes of the app's platform
+    // line (or of the flavor that --replace-dep puts in its place), `ops` when the app
+    // exposes it, and `keep`.
+    const base = flavorm.appPlatform(src) orelse {
         p.off = "the platform of the app has no keep flavor";
         return p;
     };
-    const base_file = try std.fmt.allocPrint(a, "{s}.roc", .{base});
+    var axes = base.axes;
+    if (keepm.exposesName(src, "ops")) axes.ops = true;
+    var dir: ?[]const u8 = null;
     var k: usize = 0;
     while (k + 2 < pass.len) : (k += 1) {
         if (!std.mem.eql(u8, pass[k], "--replace-dep")) continue;
-        if (std.mem.eql(u8, std.fs.path.basename(pass[k + 2]), "dev.roc")) {
-            // The dev flavor of a template app (dev.zig, level 2): its keep flavor.
+        if (flavorm.rowOf(base.platform, std.fs.path.basename(pass[k + 2]))) |r| {
+            // A flavor of the platform (dev.zig, level 2: dev.roc, ops_dev.roc): its keep flavor.
             p.from = pass[k + 1];
-            p.to = try std.fs.path.join(a, &.{ std.fs.path.dirname(pass[k + 2]) orelse ".", "dev-keep.roc" });
             p.swap = k + 2;
-        } else if (std.mem.eql(u8, std.fs.path.basename(pass[k + 1]), base_file)) {
+            dir = std.fs.path.dirname(pass[k + 2]) orelse ".";
+            axes = r.axes;
+        } else if (std.mem.eql(u8, std.fs.path.basename(pass[k + 1]), base.file)) {
             p.off = "the platform is replaced (--replace-dep)";
             return p;
         }
     }
-    if (p.swap == null) {
+    axes.keep = true;
+    const to_file = flavorm.pick(base.platform, axes) orelse {
+        p.off = try std.fmt.allocPrint(ctx.a, "the {s} platform has no flavor with the axes {f}", .{ @tagName(base.platform), axes });
+        return p;
+    };
+    const hint = if (base.platform == .web) "zig build" else "scripts/desktop.sh flavors";
+    if (dir == null) {
         const self = try std.process.executablePathAlloc(ctx.io, a);
-        const dir = try devm.findPlatform(a, ctx.io, self) orelse {
-            p.off = "no platforms/web/dev.roc (run zig build)";
+        dir = try devm.findPlatform(a, ctx.io, self, base.platform, to_file) orelse {
+            p.off = try std.fmt.allocPrint(a, "no platforms/{s}/{s} (run {s})", .{ @tagName(base.platform), to_file, hint });
             return p;
         };
-        p.from = try std.fs.path.join(a, &.{ dir, base_file });
-        p.to = try std.fs.path.join(a, &.{ dir, if (std.mem.eql(u8, base, "main")) "keep.roc" else "gates-keep.roc" });
+        p.from = try std.fs.path.join(a, &.{ dir.?, base.file });
     }
+    p.to = try std.fs.path.join(a, &.{ dir.?, to_file });
     if (Io.Dir.cwd().statFile(ctx.io, p.to, .{})) |_| {} else |_| {
-        p.off = try std.fmt.allocPrint(a, "no {s} (run zig build)", .{p.to});
+        p.off = try std.fmt.allocPrint(a, "no {s} (run {s})", .{ p.to, hint });
         return p;
     }
     if (keepm.exposes(src)) {

@@ -42,9 +42,14 @@ fn isIdent(c: u8) bool {
 
 /// `keep` is in the app header's list.
 pub fn exposes(src: []const u8) bool {
+    return exposesName(src, "keep");
+}
+
+/// `name` is in the app header's list (`ops`, `keep`): the one parser of the header.
+pub fn exposesName(src: []const u8, name: []const u8) bool {
     const l = exposesList(src) orelse return false;
     var it = std.mem.tokenizeAny(u8, src[l.start + 1 .. l.end], ", \t\r\n");
-    while (it.next()) |w| if (std.mem.eql(u8, w, "keep")) return true;
+    while (it.next()) |w| if (std.mem.eql(u8, w, name)) return true;
     return false;
 }
 

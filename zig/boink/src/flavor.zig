@@ -94,6 +94,29 @@ pub fn pick(p: Platform, x: Axes) ?[]const u8 {
     return null;
 }
 
+/// The row of the flavor file `file` (a base name) of platform `p`.
+pub fn rowOf(p: Platform, file: []const u8) ?Row {
+    for (table) |r| if (r.platform == p and std.mem.eql(u8, r.file, file)) return r;
+    return null;
+}
+
+/// The flavor that an app header names: its `platform "..."` path ends in
+/// `platforms/web/<file>` or `platforms/desktop/<file>` with a file of `table`.
+/// Null: another platform (a URL, a test platform).
+pub fn appPlatform(src: []const u8) ?Row {
+    const key = "platform \"";
+    const at = std.mem.indexOf(u8, src, key) orelse return null;
+    const start = at + key.len;
+    const end = std.mem.indexOfScalarPos(u8, src, start, '"') orelse return null;
+    const path = src[start..end];
+    const file = std.fs.path.basenamePosix(path);
+    const dir = std.fs.path.dirnamePosix(path) orelse return null;
+    const top = std.fs.path.dirnamePosix(dir) orelse return null;
+    if (!std.mem.eql(u8, std.fs.path.basenamePosix(top), "platforms")) return null;
+    const p = std.meta.stringToEnum(Platform, std.fs.path.basenamePosix(dir)) orelse return null;
+    return rowOf(p, file);
+}
+
 /// The text of main.roc that an edit finds, per platform. Null: the platform has no such text.
 const Text = struct {
     /// keep: the `requires` line that `keep` follows; null puts `keep` last.
@@ -387,6 +410,13 @@ test "pick: the table and the invalid points" {
     try std.testing.expect(pick(.web, .{ .release = true, .keep = true }) == null);
     try std.testing.expect(pick(.desktop, .{ .gates = true }) == null);
     try std.testing.expectError(error.UnknownAxis, Axes.parse("ops,kep"));
+    // The platform line of an app header.
+    const web = appPlatform("app [Model] {\n\tpf: platform \"../../platforms/web/gates.roc\",\n}\n").?;
+    try std.testing.expect(web.platform == .web and web.axes.eql(.{ .gates = true }));
+    const desk = appPlatform("app [Model] { pf: platform \"../platforms/desktop/main.roc\" }").?;
+    try std.testing.expect(desk.platform == .desktop and desk.axes.eql(.{}));
+    try std.testing.expect(appPlatform("app [Model] { pf: platform \"https://x/y.tar.zst\" }") == null);
+    try std.testing.expect(appPlatform("app [Model] { pf: platform \"../tests/pf/main.roc\" }") == null);
     // One row per (platform, axes).
     for (table, 0..) |r, i| for (table[i + 1 ..]) |q| try std.testing.expect(!(r.platform == q.platform and r.axes.eql(q.axes)));
 }

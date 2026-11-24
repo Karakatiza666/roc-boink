@@ -10,8 +10,15 @@
 # | 2    | examples/jsbench.roc                 | no `keep`; one line names `Random.Seed`, and    |
 # |      |                                      | a second run says nothing (the same types)      |
 # | 3    | examples/todomvc with its own `keep` | the copy is the app; its `keep` saves           |
+# | 4    | examples/desktop/todos.roc (`keep`)  | `on .../platforms/desktop/keep.roc`; with       |
+# |      |                                      | `--replace-dep main.roc ops_dev.roc`:           |
+# |      |                                      | `on .../ops_keep_dev.roc`                       |
+# | 5    | examples/desktop/todomvc_tpl (`ops`) | `keep` in the copy, `on .../ops_keep.roc`       |
 # Cases 1 and 2 also read the `reload` message (server.mjs logs it): `nokeep` is "" for
 # todomvc and names `Random.Seed` for jsbench (dev.zig `sendReload`, the D4d page reads it).
+# Cases 4 and 5 (the desktop rows of flavor.zig's `table`, S5) run `boink check --dev-keep`,
+# which stages the app, chooses the flavor and checks it (no host needed). The desktop
+# flavor files come from `scripts/desktop.sh flavors` (`boink flavor -o`: only a change).
 set -u
 boink=$1 roc=$2 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
@@ -69,4 +76,29 @@ if dev "$work/own/app.roc" "$work/own.log"; then
 	s=$(save "$work/own/.boink/app/web/app.wasm")
 	[ "$s" = "1 own" ] && ok "3 own: the app's keep saves" || bad "3 own: keep_save gave: $s"
 fi
+# 4 and 5. The desktop rows of the flavor table (S5).
+pf=$(pwd)/platforms/desktop
+BOINK=$boink timeout 120 scripts/desktop.sh flavors >"$work/flavors.log" 2>&1 || { bad "4: scripts/desktop.sh flavors"; cat "$work/flavors.log"; }
+check() { # app.roc log [roc options]: boink check --dev-keep, with a time limit
+	local app=$1 log=$2
+	shift 2
+	timeout 300 "$boink" check --roc="$roc" --dev-keep "$@" "$app" >"$log" 2>&1
+}
+mkdir -p "$work/desktop" "$work/desktop_dev" "$work/desktop_tpl"
+for d in desktop desktop_dev; do
+	sed 's#"\.\./\.\./#"../../../../#g' examples/desktop/todos.roc >"$work/$d/todos.roc"
+	cp examples/desktop/tw.css "$work/$d/"
+done
+sed 's#"\.\./\.\./\.\./#"../../../../#g' examples/desktop/todomvc_tpl/app.roc >"$work/desktop_tpl/app.roc"
+cp examples/desktop/todomvc_tpl/TodoMvc.boink "$work/desktop_tpl/"
+check "$work/desktop/todos.roc" "$work/desktop.log"
+grep -qx "on $pf/keep.roc" "$work/desktop/.boink/todos.keep" && ok "4 desktop todos: keep state on keep.roc" || { bad "4 desktop todos: keep state $(cat "$work/desktop/.boink/todos.keep" 2>&1)"; tail -20 "$work/desktop.log"; }
+grep -q '^No errors found' "$work/desktop.log" && ok "4 desktop todos: the keep flavor checks" || { bad "4 desktop todos: roc check"; tail -20 "$work/desktop.log"; }
+# todos has no `ops`, so roc check fails on ops_keep_dev: only the choice is checked here.
+check "$work/desktop_dev/todos.roc" "$work/desktop_dev.log" --replace-dep "$pf/main.roc" "$pf/ops_dev.roc"
+grep -qx "on $pf/ops_keep_dev.roc" "$work/desktop_dev/.boink/todos.keep" && ok "4 desktop todos: the dev flavor gives ops_keep_dev" || bad "4 desktop todos dev: keep state $(cat "$work/desktop_dev/.boink/todos.keep" 2>&1)"
+check "$work/desktop_tpl/app.roc" "$work/desktop_tpl.log"
+grep -qx "on $pf/ops_keep.roc" "$work/desktop_tpl/.boink/app.keep" && ok "5 desktop todomvc_tpl: keep state on ops_keep.roc" || { bad "5 desktop todomvc_tpl: keep state $(cat "$work/desktop_tpl/.boink/app.keep" 2>&1)"; tail -20 "$work/desktop_tpl.log"; }
+grep -q '^keep = { save: |m| Json.to_str_try(m)' "$work/desktop_tpl/.boink/app/app.roc" && grep -q '^No errors found' "$work/desktop_tpl.log" \
+	&& ok "5 desktop todomvc_tpl: the copy gets keep and checks" || { bad "5 desktop todomvc_tpl: no keep in the copy, or roc check"; tail -20 "$work/desktop_tpl.log"; }
 exit $fail

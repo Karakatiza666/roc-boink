@@ -29,6 +29,8 @@
 const std = @import("std");
 const Io = std.Io;
 const markup = @import("markup.zig");
+const flavor = @import("flavor.zig");
+const keepm = @import("keep.zig");
 
 const Opts = struct {
     port: []const u8 = "8788",
@@ -99,12 +101,12 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     // --replace-dep, stays at level 1.
     var level2 = false;
     const app_src = cwd.readFileAlloc(io, app_path, a, .limited(1 << 20)) catch "";
-    if (hasBoink(io, app_dir) and !has_dep and std.mem.indexOf(u8, app_src, "platforms/web/main.roc\"") != null) {
-        if (try findPlatform(a, io, self)) |dir| {
-            try pass.appendSlice(a, &.{ "--replace-dep", try std.fs.path.join(a, &.{ dir, "main.roc" }), try std.fs.path.join(a, &.{ dir, "dev.roc" }) });
+    if (hasBoink(io, app_dir) and !has_dep) if (devFlavor(app_src)) |f| {
+        if (try findPlatform(a, io, self, f.base.platform, f.dev)) |dir| {
+            try pass.appendSlice(a, &.{ "--replace-dep", try std.fs.path.join(a, &.{ dir, f.base.file }), try std.fs.path.join(a, &.{ dir, f.dev }) });
             level2 = true;
-        } else try say(io, "boink dev: no platforms/web/dev.roc (run zig build): level 1 only\n", .{});
-    }
+        } else try say(io, "boink dev: no platforms/{s}/{s} (run zig build): level 1 only\n", .{ @tagName(f.base.platform), f.dev });
+    };
 
     const script = o.server orelse try findServer(a, io, self) orelse {
         try say(io, "boink dev: cannot find platforms/web/www/dev.mjs (give --server=PATH)\n", .{});
@@ -380,6 +382,17 @@ fn hasBoink(io: Io, dir_path: []const u8) bool {
     return false;
 }
 
+/// The dev flavor of a template app (level 2): the platform's flavor with the axes of
+/// the app's platform line, `ops` and `dev` (flavor.zig `pick`). Null: the platform has
+/// none (a gates app, another platform): level 1.
+fn devFlavor(app_src: []const u8) ?struct { base: flavor.Row, dev: []const u8 } {
+    const base = flavor.appPlatform(app_src) orelse return null;
+    var x = base.axes;
+    x.ops = true;
+    x.dev = true;
+    return .{ .base = base, .dev = flavor.pick(base.platform, x) orelse return null };
+}
+
 /// `Foo` of the line `ops = Foo.ops` in app.roc: the module of the root op list.
 fn rootModule(src: []const u8) ?[]const u8 {
     var lines = std.mem.splitScalar(u8, src, '\n');
@@ -391,14 +404,14 @@ fn rootModule(src: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The directory of platforms/web with dev.roc: next to boink's own tree, else under
-/// the current directory. An absolute path, for --replace-dep.
-pub fn findPlatform(a: std.mem.Allocator, io: Io, self: []const u8) !?[]const u8 {
-    const rel = "platforms/web";
+/// The directory `platforms/<p>` that holds `probe` (a flavor file): next to boink's own
+/// tree, else under the current directory. An absolute path, for --replace-dep.
+pub fn findPlatform(a: std.mem.Allocator, io: Io, self: []const u8, p: flavor.Platform, probe: []const u8) !?[]const u8 {
+    const rel = try std.fmt.allocPrint(a, "platforms/{s}", .{@tagName(p)});
     const bin = std.fs.path.dirname(self) orelse ".";
     const cwd_abs = try std.process.currentPathAlloc(io, a);
-    for ([_][]const u8{ try std.fs.path.resolveAlloc(a, &.{ bin, "..", "..", rel }), try std.fs.path.resolveAlloc(a, &.{ cwd_abs, rel }) }) |p| {
-        if (Io.Dir.cwd().statFile(io, try std.fs.path.join(a, &.{ p, "dev.roc" }), .{})) |_| return p else |_| {}
+    for ([_][]const u8{ try std.fs.path.resolveAlloc(a, &.{ bin, "..", "..", rel }), try std.fs.path.resolveAlloc(a, &.{ cwd_abs, rel }) }) |d| {
+        if (Io.Dir.cwd().statFile(io, try std.fs.path.join(a, &.{ d, probe }), .{})) |_| return d else |_| {}
     }
     return null;
 }

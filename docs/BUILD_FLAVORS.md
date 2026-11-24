@@ -32,7 +32,7 @@ Since S2 and S3, zig build makes every web flavor below with flavor.zig, and
 `scripts/release.sh` makes the main.roc of its bundles with `boink flavor`. The table
 keeps the generators before S2, for the record.
 
-| File | Axes | Made by (before S2) | Selected by (before S5) |
+| File | Axes | Made by (before S2) | Selected by (before S5; since S5 also `pick`) |
 |---|---|---|---|
 | main.roc | (none) | by hand | the app header |
 | gates.roc | G | build.zig `platformFlavor` | the app header (`platforms/web/gates.roc`) |
@@ -115,8 +115,8 @@ against the old file (the header lines excepted), then switch.
 | S2 | build.zig uses `flavor.zig` for every web file; delete `platformFlavor`, `platformFlavorDir`, `devPlatform`, `keepFlavor`, `keep_stubs` | The generated files equal; release wasm of every example byte-identical (`-Dboink-release`, cmp); `zig build keep-test` | web/boink (build.zig) | Done 2026-11-24 |
 | S3 | zig build also makes ops.roc, ops-keep.roc, release-ops.roc; roc-build-app.sh only maps its flavor word to a name (no sed) | Every app wasm equal to S2 (check and release); keep-test; parallel `zig build apps` twice | web/boink (build.zig, scripts/roc-build-app.sh) | Done 2026-11-24 |
 | S4 | release.sh calls `boink flavor` for G and R and keeps only its bundle edits | The 4 staged main.roc files equal to before; bundle names (content hashes) unchanged | web/boink (scripts/release.sh) | Done 2026-11-24 |
-| S5 | `keepPlan` and dev.zig use `pick`; desktop rows give `keep`, `ops_keep`, `ops_keep_dev` | tests/boink/dev_keep; tests/e2e/dev_web.mjs; `.boink/<app>.keep` lines unchanged for the web cases | web/boink (zig/boink) | |
-| S6 | desktop.sh `flavor` and `flavor_of` call `boink flavor`; `flavors` writes all 5; SDK packaging ships `ops_dev`, `ops_keep_dev` and the dev host (D3b) | The 5 files equal; desktop-test, sets test, `desktop.sh dev` keep tests | desktop session (scripts/desktop.sh, platforms/desktop, scripts/package-desktop.sh) | |
+| S5 | `keepPlan` and dev.zig use `pick`; desktop rows give `keep`, `ops_keep`, `ops_keep_dev` | tests/boink/dev_keep; tests/e2e/dev_web.mjs; `.boink/<app>.keep` lines unchanged for the web cases | web/boink (zig/boink) | Done 2026-11-24 (6.6) |
+| S6 | desktop.sh `flavor` and `flavor_of` call `boink flavor`; `flavors` writes all 5; SDK packaging ships `ops_dev`, `ops_keep_dev` and the dev host (D3b) | The 5 files equal; desktop-test, sets test, `desktop.sh dev` keep tests | desktop session (scripts/desktop.sh, platforms/desktop, scripts/package-desktop.sh) | Done 2026-11-24 (0b2fc36, 6.7) |
 | S7 | After `boink dev --host=desktop` exists: plain builds stop choosing K (roc-build-app.sh keep block, desktop.sh `flavor_of` keep part, SDK `boink-build`); tests that need K pass the flavor or use `boink build --dev-keep`; delete tests/desktop/dev/keep_stage.zig | keep-test, desktop keep tests through boink; release wasm unchanged | both (each its own files) | |
 | S8 (optional) | One naming scheme | All of the above | both, one commit per platform | |
 
@@ -171,3 +171,24 @@ Each step ran alone, under the memory cap and the time limit of a job, with the 
 | l3-sets | pass | 409 s |
 | parity-web | pass | 527 s |
 | release | pass, urls.txt unchanged | 125 s |
+
+### 6.6 S5 result (2026-11-24)
+
+| Item | Result |
+|---|---|
+| Choice | `keepPlan` (zig/boink/src/main.zig) and dev.zig take the platform and its axes from the app's platform line (flavor.zig `appPlatform`: `platforms/web/<file>` or `platforms/desktop/<file>`, a file of `table`), or from the flavor that `--replace-dep` puts in its place (`rowOf`), add `ops` when the app exposes it (keep.zig `exposesName`, the twin of `exposes`) and `keep`, and ask `pick`. No per-platform if-chain. dev.zig's level 2 flavor is `pick` of the line's axes with `ops` and `dev` (web dev.roc, desktop ops_dev.roc; a gates app has none: level 1) |
+| keep.zig | `exposes`, `defines` and `add` unchanged (tests/desktop/dev/keep_stage.zig); `exposesName` is new |
+| Desktop rows | `boink check --dev-keep`: examples/desktop/todos.roc gets `on .../platforms/desktop/keep.roc` and checks; with `--replace-dep main.roc ops_dev.roc`, `on .../ops_keep_dev.roc`; examples/desktop/todomvc_tpl (no `keep`) gets the generated `keep` and `on .../ops_keep.roc`, and checks (tests/boink/dev_keep cases 4 and 5) |
+| Web `.keep` lines | The same as boink of master (c79d3a5) for todomvc, jsbench (the hash too) and own; dev-web: `on .../keep.roc` (L3) and `on .../dev-keep.roc` (template) |
+| Revert check | The `ops_keep_dev` row of `table` naming `ops_keep.roc`: dev_keep fails (case 4, dev flavor) |
+| build.zig | Each web flavor goes through a WriteFile in the cache and `addCopyFileToSource` (Zig's `updateFile`: a copy only when size or mtime differ), so a second `zig build host` leaves the 11 files and their mtimes (shown: 22:32:29.233827473 before and after the second build, the same bytes) |
+| Checks | boink-test pass (dev_keep 17 of 17); dev-web pass (47 checks) |
+
+### 6.7 S6 result (2026-11-24, desktop session, 0b2fc36)
+
+| Item | Result |
+|---|---|
+| Change | `scripts/desktop.sh` `flavor`, `flavors` and `flavor_of` call `boink flavor` (`--list`, `-o`, `--pick`) |
+| Flavor files | The 5 files cmp-equal to the old python's output apart from the header |
+| SDK | Ships `targets/dev/x64glibc`, `ops_dev.roc` and `ops_keep_dev.roc`; its smoke test swaps markup with the SDK's boink |
+| D3c | Desktop save to paint: median 27 ms, p90 50 ms over 30 writes, so the 50 ms poll stays |
