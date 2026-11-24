@@ -24,6 +24,9 @@ const DEBUG = @import("shp_options").debug;
 const GATES = @import("shp_options").gates;
 /// The read and write sets of a template (docs/SHPC_DESIGN.md 5.11): only the hosts of the ops flavors.
 const SETS = @import("shp_options").sets;
+/// Dev mode level 2 (docs/SHPC_DESIGN.md 12.1): only the dev host (root dev_host.zig, for
+/// `shpc dev`, which exports `dev_specs`) has it.
+const DEV = @hasDecl(@import("shp_options"), "dev");
 
 comptime {
     _ = lib.exports;
@@ -124,6 +127,7 @@ const Web = struct {
     pub const gates = GATES;
     pub const sets = SETS;
     pub const debug = DEBUG;
+    pub const dev = DEV;
     /// JS turns the check on (`debug_on`, check mode).
     pub const check_default = false;
     pub const style_groups = true;
@@ -279,7 +283,7 @@ const Web = struct {
     }
 };
 
-const E = lib.engine.Engine(Web);
+pub const E = lib.engine.Engine(Web);
 const blk = E.blk;
 const handleOf = E.handleOf;
 const liveBlock = E.liveBlock;
@@ -330,7 +334,7 @@ noinline fn dropBefore() void {
 // Entry points
 // ---------------------------------------------------------------------------
 
-var STAT_OPS: u32 = 0;
+pub var STAT_OPS: u32 = 0;
 /// Bytes Roc allocated in the last handler or reply call. A write in place
 /// allocates almost nothing; a copied model or list shows here.
 var STAT_WRITE: usize = 0;

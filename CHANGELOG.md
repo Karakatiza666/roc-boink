@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Tooling: `shpc dev` level 2, markup with no build (D2)
+
+- An edit of a `.shp` file that changes only markup (static text, static attributes and
+  classes, elements, a moved hole) reaches the page with no build in about 50 ms, and the
+  app keeps its model: the todos typed before stay (docs/SHPC_DESIGN.md 12.1, D2 result).
+  Any other edit builds as before (level 1); the terminal says why.
+- A template app on the web platform now builds in `shpc dev` on the dev platform
+  `platforms/shpadoinkle/dev.roc` (made by `zig build`, with the dev host
+  `targets/dev/`): the check host with the app's op list and the dev-only export
+  `dev_specs`. `zig build host` makes it; the release hosts do not change.
+- The default `--poll-ms` of `shpc dev` is 25 (it was 100).
+- `runtime.js`: the app object has `devApply`, for the dev page.
+
 ### Tooling: `shpc dev` on the web host, level 1 (D1)
 
 - New command `shpc dev [--port=N] [--poll-ms=N] [--max-seconds=N] [shpc build options] app.roc`

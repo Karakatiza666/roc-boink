@@ -1,12 +1,15 @@
-// The D1 gate of `shpc dev` on the web host (docs/SHPC_DESIGN.md 12.1), run by
+// The D1 and D2 gates of `shpc dev` on the web host (docs/SHPC_DESIGN.md 12.1), run by
 // scripts/dev-web.sh: node dev_web.mjs <L3 url> <L3 dir> <template url> <template dir>
 // Each dir is a copy of an app that `shpc dev` serves at its url. The test edits the copies:
 //   1. an edit of the L3 app.roc reaches the page (a reload with the new build);
 //   2. a syntax error shows the overlay, the page is not loaded again and still works;
 //   3. the fix removes the overlay and the page has the new build;
-//   4. an edit of a hole in TodoMvc.shp reaches the page;
+//   4. level 2 (D2): a static text edit, a class edit and a moved hole in TodoMvc.shp reach
+//      the page with no build (the terminal shows no new build), the todos stay, a new page
+//      gets the edits, and the median time from save to paint is under 100 ms;
+//      then an edit of a hole in TodoMvc.shp (code) is level 1: a build and a new page;
 //   5. an error in a hole shows the overlay (at TodoMvc.shp), the page still works; the fix
-//      removes it.
+//      removes it with no build (its code is the running build's: level 2).
 // It prints the time from each save to the new page. Exit 1 on a failed check.
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -45,6 +48,31 @@ const text = (sel) => page.evaluate((s) => document.querySelector(s)?.textConten
 const overlay = () => text('#shpc-dev-overlay');
 const mark = () => page.evaluate(() => window.shpcTestMark ?? null);
 const setMark = (v) => page.evaluate((x) => (window.shpcTestMark = x), v);
+const count = (sel) => page.evaluate((s) => document.querySelectorAll(s).length, sel);
+// The lines of the template app's terminal (dev-web.sh writes it next to the copy).
+const logLines = (re) => (readFileSync(`${shpDir}.log`, 'utf8').match(re) ?? []).length;
+const builds = () => logLines(/shpc dev: build \d+ ok/g);
+const markups = () => logLines(/shpc dev: markup \d+ with no build/g);
+
+// Save with `save`, then the ms until the first animation frame after the DOM has what the
+// JS expression `probe` asks for (a MutationObserver in the page); null after STEP_MS.
+async function saveToPaint(save, probe) {
+  await page.evaluate((p) => {
+    window.shpcPainted = null;
+    const ok = new Function(`return (${p})`);
+    const obs = new MutationObserver(() => {
+      if (window.shpcPainted !== null || !ok()) return;
+      obs.disconnect();
+      requestAnimationFrame(() => (window.shpcPainted = performance.timeOrigin + performance.now()));
+    });
+    obs.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
+  }, probe);
+  const t0 = Date.now();
+  save();
+  if (!(await until(async () => (await page.evaluate(() => window.shpcPainted)) !== null))) return null;
+  return Math.round((await page.evaluate(() => window.shpcPainted)) - t0);
+}
+
 async function addTodo(title) {
   await page.fill('.new-todo', title);
   await page.press('.new-todo', 'Enter');
@@ -83,12 +111,67 @@ try {
   await until(async () => (await text('h1')) === 'todos');
   await addTodo('one');
   check(await until(async () => (await text('.todo-count')) === '1 item left'), 'template page loads and works');
+
+  // ---- level 2 (D2): markup edits reach the page with no build, and the todos stay
+  const original = readFileSync(shp, 'utf8');
+  await addTodo('two');
+  check(await until(async () => (await text('.todo-count')) === '2 items left'), 'two todos before the markup edits');
+  await setMark('kept');
+  const buildsBefore = builds();
+  const times = [];
+  // A static text edit, several times: the time from the save to the paint of the new text.
+  for (const [k, word] of ['todos (dev)', 'todos (dev 2)', 'todos (dev 3)', 'todos (dev 4)', 'todos (dev 5)'].entries()) {
+    const ms = await saveToPaint(() => writeFileSync(shp, original.replace('<h1>todos</h1>', `<h1>${word}</h1>`)), `document.querySelector('h1')?.textContent === ${JSON.stringify(word)}`);
+    times.push(ms);
+    if (k === 0) check(ms !== null, `a static text edit reaches the page (${ms} ms from save to paint)`);
+  }
+  check((await mark()) === 'kept', 'the text edit did not load the page again');
+  check(await count('.todo-list li') === 2 && (await text('.todo-count')) === '2 items left', 'the todos typed before the text edit are there');
+  // A class edit.
+  let ms = await saveToPaint(() => edit(shp, 'class="todo-count"', 'class="todo-count dev-l2"'), `!!document.querySelector('.todo-count.dev-l2')`);
+  check(ms !== null, `a class edit reaches the page (${ms} ms from save to paint)`);
+  times.push(ms);
+  check((await mark()) === 'kept' && (await count('.todo-list li')) === 2, 'the class edit kept the page and its todos');
+  // A moved hole: the All and Active links swap places, so shpc numbers their holes and
+  // handlers the other way; their old functions must stay with them.
+  const all = '<li><a href="#/" class:selected={filter == "all"} onclick={filter = "all"}>All</a></li>';
+  const active = '<li><a href="#/active" class:selected={filter == "active"} onclick={filter = "active"}>Active</a></li>';
+  ms = await saveToPaint(() => edit(shp, `${all}\n\t\t\t\t${active}`, `${active}\n\t\t\t\t${all}`), `!!document.querySelector('.filters li:first-child a[href="#/active"]')`);
+  check(ms !== null, `a moved hole reaches the page (${ms} ms from save to paint)`);
+  // One todo done: the Active filter shows one item. A link with the other link's hole and
+  // handler would set "all" and show both.
+  await page.click('.todo-list li:first-child .toggle');
+  await until(async () => (await text('.todo-count')) === '1 item left');
+  await page.click('.filters a[href="#/active"]');
+  check(await until(async () => (await text('.filters a.selected')) === 'Active' && (await count('.todo-list li')) === 1), 'the moved link keeps its own hole and handler (Active shows 1 of 2)');
+  await page.click('.filters a[href="#/"]');
+  check(await until(async () => (await text('.filters a.selected')) === 'All' && (await count('.todo-list li')) === 2), 'the other moved link keeps its own (All shows 2)');
+  // The page still works on the new op list.
+  await addTodo('three');
+  check(await until(async () => (await text('.todo-count')) === '2 items left' && (await count('.todo-list li')) === 3), 'the page works after the markup edits');
+  check(builds() === buildsBefore, `no build ran for the markup edits (builds: ${buildsBefore} before, ${builds()} after)`);
+  check(markups() >= 7, `shpc sent each markup edit with no build (${markups()} markup lines)`);
+  // A page loaded now gets the markup in "hello" (its wasm has the build's markup).
+  await page.reload();
+  check(await until(async () => (await text('h1')) === 'todos (dev 5)' && (await count('.todo-count.dev-l2')) === 0), 'a new page gets the markup edits');
+  // Back to the original markup, still with no build.
+  writeFileSync(shp, original);
+  check(await until(async () => (await text('h1')) === 'todos'), 'the original markup is back with no build');
+  check(builds() === buildsBefore, 'no build for the way back');
+  const sorted = times.filter((x) => x !== null).sort((x, y) => x - y);
+  console.log(`save to paint, level 2 (ms): ${times.join(' ')}; min ${sorted[0]}, median ${sorted[sorted.length >> 1]}, max ${sorted[sorted.length - 1]}`);
+  check(sorted.length === times.length && sorted[sorted.length >> 1] < 100, 'level 2: the median save to paint is under 100 ms');
+  await addTodo('one');
+  check(await until(async () => (await text('.todo-count')) === '1 item left'), 'the page works after the way back');
+
+  // ---- a code edit is level 1: a build and a new page
   await setMark('before');
   t0 = Date.now();
   edit(shp, '" item left"', '" item to do"');
   check(await until(async () => (await mark()) === null && (await text('h1')) === 'todos'), `hole edit loads the page again (${Date.now() - t0} ms from save to paint)`);
   await addTodo('one');
   check(await until(async () => (await text('.todo-count')) === '1 item to do'), 'hole edit reaches the page');
+  check(builds() === buildsBefore + 1, 'the hole edit ran a build (level 1)');
 
   await setMark('broken');
   const goodShp = readFileSync(shp, 'utf8');
@@ -99,7 +182,10 @@ try {
   check(await until(async () => (await text('.todo-count')) === '2 items left'), 'the old template page still works under the overlay');
   check((await mark()) === 'broken', 'a failed template build does not load the page again');
   writeFileSync(shp, goodShp);
-  check(await until(async () => (await mark()) === null && (await overlay()) === null), 'the hole fix removes the overlay');
+  // The fix gives the code of the running build again, so it is level 2: no build, no new page.
+  const before = builds();
+  check(await until(async () => (await overlay()) === null), 'the hole fix removes the overlay');
+  check((await mark()) === 'broken' && builds() === before && (await text('.todo-count')) === '2 items left', 'the hole fix needs no build: the page and its todos stay');
 } catch (e) {
   console.log(`FAIL ${e.message}`);
   fails++;

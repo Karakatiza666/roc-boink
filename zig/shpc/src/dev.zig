@@ -1,4 +1,4 @@
-//! `shpc dev` on the web host, level 1 (docs/SHPC_DESIGN.md 12.1, D1).
+//! `shpc dev` on the web host, levels 1 and 2 (docs/SHPC_DESIGN.md 12.1, D1 and D2).
 //!
 //!   shpc dev [--port=N] [--poll-ms=N] [--max-seconds=N] [--server=dev.mjs] [shpc build options] app.roc
 //!
@@ -9,15 +9,23 @@
 //! `fail` with it; the page shows it and keeps the last good build. A change in <app dir>/www/
 //! reloads the page with no build. The messages go to the server's stdin, one JSON object
 //! per line; when shpc ends, the server's stdin ends and the server ends too.
+//! Level 2: a template app builds on the dev platform (platforms/shpadoinkle/dev.roc, made by
+//! zig build: the check host with the app's op list and `dev_specs`). When only `.shp` files
+//! changed, shpc emits their modules; when the code is the same as in the running build
+//! (markup.zig), it sends the new root spec (`specs`) and runs no build. The page swaps its
+//! op list and keeps the model. Any other edit is level 1.
 //! The server is a separate file and the build is a normal `shpc build`, so a release build
 //! is the same with or without dev mode.
 
 const std = @import("std");
 const Io = std.Io;
+const markup = @import("markup.zig");
 
 const Opts = struct {
     port: []const u8 = "8788",
-    poll_ms: i64 = 100,
+    /// A level-2 edit reaches the page in about two polls, so the poll is short (a stat of
+    /// each file of one directory).
+    poll_ms: i64 = 25,
     max_seconds: i64 = 0,
     server: ?[]const u8 = null,
 };
@@ -27,6 +35,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     var pass: std.ArrayList([]const u8) = .empty;
     var app: ?[]const u8 = null;
     var has_opt = false;
+    var has_dep = false;
     var k: usize = 0;
     while (k < args.len) : (k += 1) {
         const x: []const u8 = args[k];
@@ -40,6 +49,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             o.server = x[9..];
         } else if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < args.len) {
             try pass.appendSlice(a, &.{ x, args[k + 1], args[k + 2] });
+            has_dep = true;
             k += 2;
         } else if (app == null and x.len > 0 and x[0] != '-' and std.mem.endsWith(u8, x, ".roc")) {
             app = x;
@@ -73,6 +83,18 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const next = try std.fs.path.join(a, &.{ web_abs, "next.wasm" });
     const self = try std.process.executablePathAlloc(io, a);
 
+    // Level 2 needs the app's op list: a template app on the web platform builds on the dev
+    // platform (the check host with `dev_specs`). Another platform, or the user's own
+    // --replace-dep, stays at level 1.
+    var level2 = false;
+    const app_src = cwd.readFileAlloc(io, app_path, a, .limited(1 << 20)) catch "";
+    if (hasShp(io, app_dir) and !has_dep and std.mem.indexOf(u8, app_src, "platforms/shpadoinkle/main.roc\"") != null) {
+        if (try findPlatform(a, io, self)) |dir| {
+            try pass.appendSlice(a, &.{ "--replace-dep", try std.fs.path.join(a, &.{ dir, "main.roc" }), try std.fs.path.join(a, &.{ dir, "dev.roc" }) });
+            level2 = true;
+        } else try say(io, "shpc dev: no platforms/shpadoinkle/dev.roc (run zig build): level 1 only\n", .{});
+    }
+
     const script = o.server orelse try findServer(a, io, self) orelse {
         try say(io, "shpc dev: cannot find platforms/shpadoinkle/www/dev.mjs (give --server=PATH)\n", .{});
         return 2;
@@ -96,7 +118,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     };
     try say(io, "shpc dev: {s} (watching {s})\n", .{ url, app_dir });
 
-    var dev: Dev = .{ .io = io, .server = &server, .self = self, .pass = pass.items, .app = app_path, .next = next, .web = web_abs };
+    var dev: Dev = .{ .io = io, .server = &server, .self = self, .pass = pass.items, .app = app_path, .next = next, .web = web_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2 };
     try dev.build();
     var app_stamp = stamp(io, app_dir);
     var www_stamp = stamp(io, www);
@@ -104,19 +126,21 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     while (o.max_seconds == 0 or now(io) - start < o.max_seconds * std.time.ms_per_s) {
         try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
         var s = stamp(io, app_dir);
-        if (s != app_stamp) {
+        if (!std.meta.eql(s, app_stamp)) {
             // Wait until the files stay the same for one poll (an editor may write in steps).
             while (true) {
                 try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
                 const s2 = stamp(io, app_dir);
-                if (s2 == s) break;
+                if (std.meta.eql(s2, s)) break;
                 s = s2;
             }
+            // Only .shp files changed: level 2 when the code is the same, else a build.
+            const only_shp = s.other == app_stamp.other;
             app_stamp = s;
-            try dev.build();
+            if (!(only_shp and try dev.markupOnly())) try dev.build();
         }
         const w = stamp(io, www);
-        if (w != www_stamp) {
+        if (!std.meta.eql(w, www_stamp)) {
             www_stamp = w;
             if (dev.good > 0) try dev.send("{{\"type\":\"reload\",\"build\":{d}}}\n", .{dev.good}) else {}
         }
@@ -133,9 +157,79 @@ const Dev = struct {
     app: []const u8,
     next: []const u8,
     web: []const u8,
+    app_dir: []const u8,
+    /// <app dir>/.shpc/<app>: the generated modules of the last build.
+    stage: []const u8,
+    level2: bool,
     /// Builds started, and the number of the last good one (0: none yet).
     builds: u32 = 0,
     good: u32 = 0,
+    /// Level-2 changes sent.
+    markups: u32 = 0,
+    /// The modules of the last good build, split (markup.zig), by module name.
+    base: std.StringHashMapUnmanaged(markup.Split) = .empty,
+    base_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+
+    /// Level 2 (D2): when each changed module has the same code as the running build, send
+    /// the new root spec and run no build. False: a build is needed.
+    fn markupOnly(d: *Dev) !bool {
+        if (!d.level2 or d.good == 0) return false;
+        const io = d.io;
+        var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        const t0 = now(io);
+        // The module the app's `ops` comes from (`ops = Foo.ops` in app.roc).
+        const app_src = Io.Dir.cwd().readFileAlloc(io, d.app, a, .limited(1 << 20)) catch return false;
+        const root = rootModule(app_src) orelse return false;
+        var data: ?[]const u8 = null;
+        const names = try shpNames(a, io, d.app_dir);
+        if (names.items.len != d.base.count()) return false;
+        for (names.items) |f| {
+            const mod = std.fs.path.stem(f);
+            const old = d.base.get(mod) orelse return false;
+            const res = std.process.run(a, io, .{
+                .argv = &.{ d.self, "emit", try std.fs.path.join(a, &.{ d.app_dir, f }) },
+                .timeout = .{ .duration = .{ .raw = .fromSeconds(30), .clock = .awake } },
+            }) catch return false;
+            if (!(res.term == .exited and res.term.exited == 0)) return false;
+            const new = try markup.split(a, res.stdout) orelse return false;
+            if (!std.mem.eql(u8, mod, root)) {
+                if (!markup.same(old, new)) {
+                    try say(io, "shpc dev: {s}.shp changed outside the root template: level 1\n", .{mod});
+                    return false;
+                }
+                continue;
+            }
+            switch (try markup.compare(a, old, new)) {
+                .build => |why| {
+                    try say(io, "shpc dev: {s}.shp: {s}: level 1\n", .{ mod, why });
+                    return false;
+                },
+                .markup => |ops| data = try markup.encode(a, old.spec0, ops),
+            }
+        }
+        const text = data orelse return false;
+        d.markups += 1;
+        try say(io, "shpc dev: markup {d} with no build (level 2) in {d} ms\n", .{ d.markups, now(io) - t0 });
+        try d.send("{{\"type\":\"specs\",\"build\":{d},\"seq\":{d},\"data\":{f}}}\n", .{ d.good, d.markups, std.json.fmt(text, .{}) });
+        return true;
+    }
+
+    /// Keep the modules of the good build that the page now runs.
+    fn loadBase(d: *Dev) !void {
+        d.base = .empty;
+        _ = d.base_arena.reset(.free_all);
+        if (!d.level2) return;
+        const a = d.base_arena.allocator();
+        const names = try shpNames(a, d.io, d.app_dir);
+        for (names.items) |f| {
+            const mod = std.fs.path.stem(f);
+            const text = Io.Dir.cwd().readFileAlloc(d.io, try std.fs.path.join(a, &.{ d.stage, try std.fmt.allocPrint(a, "{s}.roc", .{mod}) }), a, .limited(16 << 20)) catch continue;
+            const s = try markup.split(a, text) orelse continue;
+            try d.base.put(a, mod, s);
+        }
+    }
 
     fn build(d: *Dev) !void {
         const io = d.io;
@@ -165,6 +259,7 @@ const Dev = struct {
         if (made and errorsIn(report) == 0) {
             try Io.Dir.cwd().rename(d.next, Io.Dir.cwd(), try std.fs.path.join(a, &.{ d.web, "app.wasm" }), io);
             d.good = d.builds;
+            try d.loadBase();
             // The report of a clean build says nothing; one with warnings goes to the terminal.
             if (std.mem.indexOf(u8, report, "0 errors and 0 warnings") == null and
                 std.mem.trim(u8, report, " \n\r\t").len > 0) try say(io, "{s}", .{report});
@@ -198,13 +293,16 @@ fn errorsIn(report: []const u8) u64 {
     return n;
 }
 
-/// One number for the names, sizes and times of the files in `dir` (not subdirectories,
-/// not dot files); 0 when it is not there. The order of the entries does not count.
-fn stamp(io: Io, dir_path: []const u8) u64 {
-    var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return 0;
+/// One number for the names, sizes and times of the `.shp` files in `dir`, one for the other
+/// files (not subdirectories, not dot files); 0 when it is not there. The order of the
+/// entries does not count.
+const Stamp = struct { shp: u64 = 0, other: u64 = 0 };
+
+fn stamp(io: Io, dir_path: []const u8) Stamp {
+    var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return .{};
     defer dir.close(io);
     var it = dir.iterate();
-    var sum: u64 = 0;
+    var sum: Stamp = .{};
     while (it.next(io) catch null) |e| {
         if (e.name.len == 0 or e.name[0] == '.') continue;
         if (!(e.kind == .file or e.kind == .sym_link)) continue;
@@ -213,9 +311,54 @@ fn stamp(io: Io, dir_path: []const u8) u64 {
         h.update(e.name);
         h.update(std.mem.asBytes(&st.size));
         h.update(std.mem.asBytes(&st.mtime.nanoseconds));
-        sum +%= h.final();
+        if (std.mem.endsWith(u8, e.name, ".shp")) sum.shp +%= h.final() else sum.other +%= h.final();
     }
     return sum;
+}
+
+/// The names of the `.shp` files in `dir` (not subdirectories).
+fn shpNames(a: std.mem.Allocator, io: Io, dir_path: []const u8) !std.ArrayList([]const u8) {
+    var out: std.ArrayList([]const u8) = .empty;
+    var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return out;
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (it.next(io) catch null) |e| {
+        if ((e.kind == .file or e.kind == .sym_link) and std.mem.endsWith(u8, e.name, ".shp") and e.name[0] != '.') try out.append(a, try a.dupe(u8, e.name));
+    }
+    return out;
+}
+
+fn hasShp(io: Io, dir_path: []const u8) bool {
+    var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return false;
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (it.next(io) catch null) |e| {
+        if ((e.kind == .file or e.kind == .sym_link) and std.mem.endsWith(u8, e.name, ".shp")) return true;
+    }
+    return false;
+}
+
+/// `Foo` of the line `ops = Foo.ops` in app.roc: the module of the root op list.
+fn rootModule(src: []const u8) ?[]const u8 {
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |l| {
+        const t = std.mem.trimEnd(u8, l, " \r\t");
+        if (!std.mem.startsWith(u8, t, "ops = ") or !std.mem.endsWith(u8, t, ".ops")) continue;
+        return t["ops = ".len .. t.len - ".ops".len];
+    }
+    return null;
+}
+
+/// The directory of platforms/shpadoinkle with dev.roc: next to shpc's own tree, else under
+/// the current directory. An absolute path, for --replace-dep.
+fn findPlatform(a: std.mem.Allocator, io: Io, self: []const u8) !?[]const u8 {
+    const rel = "platforms/shpadoinkle";
+    const bin = std.fs.path.dirname(self) orelse ".";
+    const cwd_abs = try std.process.currentPathAlloc(io, a);
+    for ([_][]const u8{ try std.fs.path.resolveAlloc(a, &.{ bin, "..", "..", rel }), try std.fs.path.resolveAlloc(a, &.{ cwd_abs, rel }) }) |p| {
+        if (Io.Dir.cwd().statFile(io, try std.fs.path.join(a, &.{ p, "dev.roc" }), .{})) |_| return p else |_| {}
+    }
+    return null;
 }
 
 /// dev.mjs: next to shpc's own tree (zig-out/bin/shpc), else under the current directory.
@@ -242,6 +385,15 @@ fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
 fn usage(io: Io) !u8 {
     try say(io, "usage: shpc dev [--port=N] [--poll-ms=N] [--max-seconds=N] [--server=dev.mjs] [shpc build options] app.roc\n", .{});
     return 2;
+}
+
+test {
+    _ = markup;
+}
+
+test "rootModule finds the module of the app's ops" {
+    try std.testing.expectEqualStrings("TodoMvc", rootModule("x\nops : T\nops = TodoMvc.ops\n").?);
+    try std.testing.expect(rootModule("ops = |x| x\n") == null);
 }
 
 test "errorsIn reads roc's summary line" {

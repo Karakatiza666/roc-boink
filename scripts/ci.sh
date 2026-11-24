@@ -24,8 +24,9 @@
 #                      docs/ANIMATION_DESIGN.md 8.2: tests/e2e/parity.mjs steps the anim_*.txt
 #                      scripts of tests/parity/anim/ in Chromium; skipped without Playwright)
 #   dev-web            scripts/dev-web.sh       (`shpc dev` on the web host, docs/SHPC_DESIGN.md
-#                      12.1 D1: edits of TodoMVC copies reach the page, a build error shows
-#                      over it; skipped without Playwright)
+#                      12.1 D1 and D2: edits of TodoMVC copies reach the page, a build error
+#                      shows over it, markup edits of the template need no build and keep the
+#                      todos; skipped without Playwright)
 #   release            zig build release        (dist/<version>/, gitignored)
 #   dvui-check         zig build dvui-check  (roc check/test/build of the DVUI Roc side)
 #   dvui-smoke         zig build dvui-smoke
@@ -250,7 +251,7 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	capped e2e-shp "$ZIG" build -Droc="$SHIM" e2e-shp
 	capped l3-sets scripts/l3-sets.sh "$SHIM" speed 8790
 	capped parity-web scripts/parity-web.sh "$SHIM" speed
-	capped dev-web sh -c '"$1" build shpc && scripts/dev-web.sh "$2" 8796' dev-web "$ZIG" "$REAL_ROC"
+	capped dev-web sh -c '"$1" build host shpc && scripts/dev-web.sh "$2" 8796' dev-web "$ZIG" "$REAL_ROC"
 else
 	skip e2e-shp "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip l3-sets "no Playwright (scripts/fetch-tools.sh installs it)"

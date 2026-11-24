@@ -140,6 +140,15 @@ pub fn Engine(comptime H: type) type {
                 Compiler.compile(gpa, items, t.gates.items(), H.empty_str, &TMPLS, addTemplate)) catch H.fail("engine: a malformed template");
         }
 
+        /// Dev mode: compile ops that are not a Roc op list (`devSwap`).
+        fn compileOps(items: []const H.Op, gates: []const Callable) u32 {
+            if (items.len == 0) H.fail("engine: a template without ops");
+            return (if (H.output == .html)
+                Compiler.compile(gpa, items, gates, &TMPLS, addTemplate)
+            else
+                Compiler.compile(gpa, items, gates, H.empty_str, &TMPLS, addTemplate)) catch H.fail("engine: a malformed template");
+        }
+
         pub inline fn tmpl(ti: u32) *const Tmpl {
             return TMPLS.items[ti].t;
         }
@@ -1738,6 +1747,148 @@ pub fn Engine(comptime H: type) type {
                 SLOT_GATE => if (GATES) verifyBlock(st.kids.items[0], on, why),
                 else => {},
             }
+        }
+
+        // -------------------------------------------------------------------
+        // Dev mode, level 2 (docs/SHPC_DESIGN.md 12.1): new specs of the root op list,
+        // with no build. Only a host with `H.dev` has this code; a release host has none.
+        // -------------------------------------------------------------------
+
+        const DEV = @hasDecl(H, "dev") and H.dev;
+        /// The root op list whose functions the ops of the last swap borrow.
+        var DEV_VIEW: ?RocTemplate = null;
+        /// The op list of the last swap (the strings are ours, the functions are borrowed).
+        var DEV_OPS: []H.Op = &.{};
+
+        /// One op of a spec: as a `shp_spec_K` record of the generated module.
+        const DevSpec = struct { c: u8, n: u32, i: u64, j: u64, a: []const u8, b: []const u8 };
+
+        /// Read the specs from shpc dev: "B<count>;" and the base ops (the spec of the
+        /// first root op list), then "N<count>;" and the new ops. One op is
+        /// "c,n,i,j,alen,blen;" and then the bytes of `a` and `b`.
+        fn devRead(s: []const u8, p: *usize, tag: u8) ?[]DevSpec {
+            if (p.* >= s.len or s[p.*] != tag) return null;
+            p.* += 1;
+            const count = devNum(s, p, ';') orelse return null;
+            if (count > s.len) return null;
+            const out = gpa.alloc(DevSpec, @intCast(count)) catch H.oom();
+            for (out) |*o| {
+                var f: [6]u64 = undefined;
+                for (&f, 0..) |*x, k| x.* = devNum(s, p, if (k == 5) ';' else ',') orelse return devFree(out);
+                if (f[0] > 255 or f[1] > NONE or f[4] > s.len or f[5] > s.len or p.* + f[4] + f[5] > s.len) return devFree(out);
+                const la: usize = @intCast(f[4]);
+                const lb: usize = @intCast(f[5]);
+                o.* = .{ .c = @intCast(f[0]), .n = @intCast(f[1]), .i = f[2], .j = f[3], .a = s[p.*..][0..la], .b = s[p.* + la ..][0..lb] };
+                p.* += la + lb;
+            }
+            return out;
+        }
+
+        fn devFree(x: []DevSpec) ?[]DevSpec {
+            gpa.free(x);
+            return null;
+        }
+
+        fn devNum(s: []const u8, p: *usize, end: u8) ?u64 {
+            var v: u64 = 0;
+            const start = p.*;
+            while (p.* < s.len and s[p.*] != end) : (p.* += 1) {
+                const d = s[p.*] -% '0';
+                if (d > 9) return null;
+                v = v *% 10 +% d;
+            }
+            if (p.* == start or p.* == s.len) return null;
+            p.* += 1;
+            return v;
+        }
+
+        fn isTextCode(c: u8) bool {
+            return c == compile.TEXT_OF or c == OP_SHOW or c == OP_SWITCH or (c >= compile.ATTR and c <= compile.STYLE);
+        }
+
+        fn isActCode(c: u8) bool {
+            return c == compile.SUB or (c >= compile.ON and c <= compile.ON + 7);
+        }
+
+        /// The op of the first list whose function of kind `f` has number `num` (and `j`
+        /// for a handler), from the base spec; null when the base has none.
+        fn devFind(base: []const DevSpec, comptime f: enum { text, keys, act, branch }, num: u64, j: u64) ?usize {
+            for (base, 0..) |o, k| {
+                const hit = switch (f) {
+                    .text => (isTextCode(o.c) and o.i == num) or (o.c == OP_EACH_SEL and o.j == num),
+                    .keys => (o.c == OP_EACH or o.c == OP_EACH_SEL) and o.i == num,
+                    .act => isActCode(o.c) and o.i == num and o.j == j,
+                    .branch => o.c == OP_SWITCH and o.j == num,
+                };
+                if (hit) return k;
+            }
+            return null;
+        }
+
+        const OP_EACH = compile.EACH;
+        const OP_EACH_SEL = compile.EACH_SEL;
+        const OP_SHOW = compile.SHOW;
+        const OP_SWITCH = compile.SWITCH;
+
+        /// Level 2: build the ops of the new spec from the boxed functions of the first
+        /// root op list (by kind and number, through the base spec), compile them, and
+        /// mount the view again with the model the engine holds. False, and no change,
+        /// when the base spec is not the first op list or a number has no function there.
+        /// `view` is a new root op list of the running build (the host calls its view again):
+        /// the same functions as the first one, by kind and number. The engine keeps it while
+        /// the new ops borrow its functions, and drops it with `H.dropLowered` after.
+        pub fn devSwap(s: []const u8, view: RocTemplate) bool {
+            if (!DEV) @compileError("devSwap: a host without `dev`");
+            const first = view.ops.items();
+            var p: usize = 0;
+            const base = devRead(s, &p, 'B') orelse return false;
+            defer gpa.free(base);
+            const new = devRead(s, &p, 'N') orelse return false;
+            defer gpa.free(new);
+            if (base.len != first.len or new.len == 0) return false;
+            for (base, first) |b, o| {
+                if (b.c != o.code or b.n != o.n or !std.mem.eql(u8, b.a, slice(&o.a)) or !std.mem.eql(u8, b.b, slice(&o.b))) return false;
+            }
+            const out = gpa.alloc(H.Op, new.len) catch H.oom();
+            for (new, out) |x, *o| {
+                // The fields an op of this code does not use keep the first op's functions.
+                o.* = first[0];
+                if (isTextCode(x.c)) o.text = first[devFind(base, .text, x.i, 0) orelse return devUndo(out)].text;
+                if (x.c == OP_EACH or x.c == OP_EACH_SEL) o.keys = first[devFind(base, .keys, x.i, 0) orelse return devUndo(out)].keys;
+                if (x.c == OP_EACH_SEL) o.text = first[devFind(base, .text, x.j, 0) orelse return devUndo(out)].text;
+                if (isActCode(x.c)) o.act = first[devFind(base, .act, x.i, x.j) orelse return devUndo(out)].act;
+                if (x.c == OP_SWITCH) o.branch = first[devFind(base, .branch, x.j, 0) orelse return devUndo(out)].branch;
+                o.code = x.c;
+                o.n = x.n;
+            }
+            // Only now the strings: a failed lookup above leaves nothing to drop.
+            for (new, out) |x, *o| {
+                o.a = H.rocStr(x.a);
+                o.b = H.rocStr(x.b);
+            }
+            // The old view goes: its blocks (with their nodes and subscriptions), the switch
+            // branches with their Roc op lists, and the templates.
+            for (BLOCKS.items, 0..) |b, k| if (b.live and b.kind == .root and b.parent == NONE) removeBlock(@intCast(k));
+            for (SWITCH.items, 0..) |e, k| if (e.child != NONE) freeEntry(@intCast(k));
+            freeAllTemplates();
+            for (DEV_OPS) |o| {
+                H.dropStr(o.a);
+                H.dropStr(o.b);
+            }
+            gpa.free(DEV_OPS);
+            DEV_OPS = out;
+            // The first root op list (from the start) stays, as without dev mode.
+            if (DEV_VIEW) |v| H.dropLowered(v);
+            DEV_VIEW = view;
+            const root = compileOps(out, &.{});
+            EPOCH += 1;
+            _ = mountBlock(root, NONE, .root, "", 0, NONE);
+            return true;
+        }
+
+        fn devUndo(out: []H.Op) bool {
+            gpa.free(out);
+            return false;
         }
     };
 }

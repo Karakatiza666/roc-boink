@@ -22,6 +22,7 @@ platforms/shpadoinkle/ops.roc
 platforms/shpadoinkle/gates.roc
 platforms/shpadoinkle/gates-release.roc
 platforms/shpadoinkle/nosets-release.roc
+platforms/shpadoinkle/dev.roc
 
 # Scratch files
 .tmp/

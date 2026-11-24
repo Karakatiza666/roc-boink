@@ -6,9 +6,11 @@
 // and the other files of the app's www/. shpc writes one JSON message per line on stdin:
 //   {"type":"reload","build":N}   a good build N is in <build dir>/app.wasm
 //   {"type":"fail","text":"..."}  a build failed: its report (the last good build stays)
+//   {"type":"specs","build":N,"seq":M,"data":"..."}  level 2 (D2): new markup of build N
+//                                 with no build; the page swaps its op list (dev-client.js)
 // The server sends each one to every page over the event stream /__shpc/events (SSE).
-// A page that connects gets "hello" with the current build and error. Later steps use the
-// same stream: D2 (new specs, no build) and D4d (the kept model) add message types.
+// A page that connects gets "hello" with the current build, error and specs. D4d (the kept
+// model) can add message types on the same stream.
 // The server ends when stdin ends (shpc stopped). Nothing here is in a release build:
 // the release copies runtime.js only (scripts/release.sh).
 import http from 'node:http';
@@ -21,7 +23,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const headers = (type) => ({ 'content-type': type, 'cache-control': 'no-store' });
 const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm' };
 
-const state = { build: 0, error: '' };
+const state = { build: 0, error: '', specs: null };
 const pages = new Set();
 
 function send(res, event, data) {
@@ -46,7 +48,13 @@ process.stdin.on('data', (chunk) => {
     if (msg.type === 'reload') {
       state.build = msg.build;
       state.error = '';
+      state.specs = null;
       broadcast('reload', { build: msg.build });
+    } else if (msg.type === 'specs') {
+      // A page loaded later gets them in "hello": its wasm has the build's markup.
+      state.specs = { build: msg.build, seq: msg.seq, data: msg.data };
+      state.error = '';
+      broadcast('specs', state.specs);
     } else if (msg.type === 'fail') {
       // The report keeps no terminal colours.
       state.error = msg.text.replace(/\x1b\[[0-9;]*m/g, '');

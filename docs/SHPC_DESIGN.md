@@ -603,7 +603,7 @@ Found while implementing; the golden in `tests/shpc/todomvc/` has them.
 
 ## 12. Dev mode, language server, allocation gate (design, 2026-11-22)
 
-Built so far: D1 (12.1, 2026-11-24) and the parts of 12.2 and 12.3 their sections mark done. The order of this work among the other next items is the work queue at the top of `docs/SHPADOINKLE_WRITES.md` (items 2, 4 and 5). The source is a comparison with roux and its rocstache templates (https://github.com/Eldhus/roux at `e147f21`, https://github.com/Eldhus/rocstache at `ec1d555`) and with Terrocotta (https://github.com/obust/terrocotta at `d497a06`), read and not run. Evidence labels as in the signals doc.
+Built so far: D1 and D2 (12.1, 2026-11-24) and the parts of 12.2 and 12.3 their sections mark done. The order of this work among the other next items is the work queue at the top of `docs/SHPADOINKLE_WRITES.md` (items 2, 4 and 5). The source is a comparison with roux and its rocstache templates (https://github.com/Eldhus/roux at `e147f21`, https://github.com/Eldhus/rocstache at `ec1d555`) and with Terrocotta (https://github.com/obust/terrocotta at `d497a06`), read and not run. Evidence labels as in the signals doc.
 
 What roux has that this project lacks [source: its `docs/templates.md`]: an edit to markup reaches the browser without a build and the app keeps its state (templates are bytecode beside the executable, not Roc code); a language server and a tree-sitter grammar. What Terrocotta has [source: its `bench/README.md`]: a committed limit of allocation calls and bytes for each benchmark, which fails a run, while time does not.
 
@@ -625,8 +625,8 @@ Why L3 has no level 2: an L3 view is Roc code, so each edit of it is a build. Th
 
 | Part | Change |
 |---|---|
-| Split of the generated module | shpc can already tell the two parts apart: the specs (`shp_spec_K`: op codes, `n`, `a`, `b`, the hole numbers, and the label table of `docs/SHPADOINKLE_WRITES.md` W1) and the code (holes, keys, handlers, branch tables). An edit is level 2 when the code part is byte-identical and each number a new spec uses exists. shpc keeps the hole numbers stable for this: a hole gets its number from its expression text and scope, not from its place, so a moved hole keeps its number [inferred: P8 numbers by place today; to check] |
-| The side file | `.shpc/<app>/specs.<n>`: all spec lists, in the form of the constants. Written only by `shpc dev` |
+| Split of the generated module | shpc can already tell the two parts apart: the specs (`shp_spec_K`: op codes, `n`, `a`, `b`, the hole numbers, and the label table of `docs/SHPADOINKLE_WRITES.md` W1) and the code (holes, keys, handlers, branch tables). An edit is level 2 when the code part is the same and each number a new spec uses exists. D2 checked the numbers: shpc numbers holes and handlers by place, so a moved hole gets a new number. shpc keeps this (a new numbering changes every golden); `shpc dev` maps each new number to the old one with the same arm body. D2 result below |
+| The side file | Web (D2): no file. The specs go as a message on the dev server's event stream, as D1's messages. Desktop and dvui (D3) can write the same bytes to `.shpc/<app>/specs.<n>` |
 | A dev flavor of the platform | As `release-ops`, plus: the engine keeps the boxed functions of the first op list by kind and number, and builds the ops of a new spec from them. A switch branch carries its spec number, so the engine can use the new list of a branch without a call. No app code changes |
 | The engine | In `hostlib/engine` behind a comptime option `dev`, so the web, desktop and dvui hosts share it. Off in a release build: no byte in a release host |
 | The trigger | Web: the dev server tells the page over a socket. Desktop and dvui: the host polls the stamp of the side file (the file stamps of desktop M7) |
@@ -643,7 +643,7 @@ Not decided. Closures in the model (a view or a handler held as data) rule out 1
 | Step | Gate |
 |---|---|
 | D1 (done 2026-11-24): `shpc dev` on the web host with level 1; errors over the page; the last good build stays | An edit of `examples/todomvc/app.roc` (L3) and of a hole in `TodoMvc.shp` each reach the page; a build error does not stop the page. Pass: `scripts/dev-web.sh` (CI step `dev-web`), D1 result below |
-| D2: level 2 on the web host | An edit of a class and of a static text in `TodoMvc.shp` reaches the page with no roc run, and the todos typed before are there. Target: under 100 ms from save to paint [not measured]. A release wasm is byte-identical to one built before D2 |
+| D2 (done 2026-11-24): level 2 on the web host | An edit of a class and of a static text in `TodoMvc.shp` reaches the page with no roc run, and the todos typed before are there. Target: under 100 ms from save to paint. A release wasm is byte-identical to one built before D2. Pass: median 48 ms; D2 result below |
 | D3: levels 1 and 2 on desktop and dvui | The same two edits in a desktop template app; the window keeps its place |
 | D4: probe for level 3, then build one way | The L3 TodoMVC keeps its todos over an edit of its view |
 
@@ -665,6 +665,32 @@ Not decided. Closures in the model (a view or a handler held as data) rule out 1
 | Save to overlay (syntax error) | 130 to 210 ms | 320 ms |
 
 Release: the dev code is in new files only (`dev.mjs`, `dev-client.js`, `dev.zig`). `runtime.js` and the host do not change, and `scripts/release.sh` copies only `runtime.js` from `www/`. A release wasm built with the new shpc is byte-identical to one built with the shpc before D1 (TodoMVC L3 and template, the D1 commit message has the hashes). A template app builds on the check platform (`main.roc`, the view lowered), not on the `ops` flavor of `scripts/roc-build-app.sh`; pass `--replace-dep` for another platform. The desktop loop (`tests/desktop/dev/run.sh`, `host/src/dev.rs`) does not use `shpc dev` and does not change.
+
+**D2 result (2026-11-24).** Level 2 on the web host. Decisions of the probe:
+
+| Question | Finding | Decision |
+|---|---|---|
+| Hole numbers under a moved hole | shpc numbers holes and handlers by place. Two filter links of `TodoMvc.shp` that swap places swap the arms 10 and 11 of `shp_texts` and `shp_acts`. A line added above the holes changes only comments and the source places in `crash` strings | shpc keeps its numbers (the goldens stay). `shpc dev` compares the code with comments and source places removed, and maps each new arm number to the old number with the same arm body (`zig/shpc/src/markup.zig`) |
+| When an edit is level 2 | | Only `.shp` files changed; the code of each module is the same as in the running build (as above); only the root module (`ops = Foo.ops` in `app.roc`) has new specs, and only its `shp_spec_0`; no component and no plain view in it; each number of the new spec (after the map) has its function in the root list of the running build. Else level 1, with the reason in the terminal |
+| Side file or message | The SSE path of D1 already goes to the page, and the server keeps the state for a page that connects later | A message: `{"type":"specs","build","seq","data"}`. No file, no fetch. D3 can write the same bytes to a side file |
+| The dev flavor | D1 builds a template app on the check platform, with the view lowered: there is no op list to swap | A template app on `platforms/shpadoinkle/main.roc` builds on `dev.roc` (made by `zig build`): the check platform with the app's `ops` and the dev host. An L3 app and an app on another platform stay at level 1, as in D1 |
+| The engine part | | `hostlib/engine/engine.zig` `devSwap` (only with `H.dev`): reads the specs, takes the boxed functions by kind and number from a root op list of the running build, frees the old blocks, branches and templates, compiles the new ops and mounts the root with the model it holds |
+| The page side | | `dev_specs`, a dev-only export of `platforms/shpadoinkle/host/dev_host.zig` (the root of the dev host only). It calls the view again for a fresh root op list (the same functions), then `devSwap`. `runtime.js` gets `devApply` (call, then apply the ops), and stops the render law check after a swap, as the static render is the build's |
+
+| Measure (this machine, headless Chromium, 25 ms poll) | Value |
+|---|---|
+| Save to paint, level 2: 5 text edits, 1 class edit | 42 to 56 ms, median 48 ms |
+| Save to paint, a moved hole | 40 ms |
+| shpc's part (emit, compare, send) | 2 ms |
+| Save to paint, level 1 of the template (for comparison) | 209 to 240 ms |
+
+The poll of `shpc dev` is now 25 ms (it was 100 ms): one stat of each file of one directory. A level-2 edit waits for about two polls.
+
+Release: the hosts of the other flavors are byte-identical to those of HEAD (sha256 of all five), and so are the release wasms (TodoMVC L3 and template, `--opt=speed release`, the hashes of D1). The dev code is in new files (`dev_host.zig`, `markup.zig`) or behind `H.dev` in the engine. A first try that tested a `comptime false` flag in `host.zig` and in `addTemplates` changed the release objects (the numbers of anonymous symbols, then the order in the linked wasm), so the dev host has its own root file and `addTemplates` does not change. `runtime.js` changes (`devApply`; the law check after a swap); the release copies it.
+
+Test: `scripts/dev-web.sh` (CI step `dev-web`, now after `zig build host shpc`), 37 checks: a text edit 5 times, a class edit and a moved hole reach the page with no build (the terminal's build count stays), the todos stay, the moved links keep their own holes and handlers, a new page gets the markup in `hello`, a hole edit is still level 1, and the fix of a broken hole is level 2 (its code is the running build's). Mutants: no level-2 path in shpc fails 5 checks; a model lost at the swap fails 6; the number map off fails 3.
+
+Limits: focus, scroll and text selection are lost at a swap (a new mount). A switch branch, a component and a plain view are level 1. A keyed reply sent to the root before a swap goes nowhere (the root has a new handle).
 
 ### 12.2 Language server
 

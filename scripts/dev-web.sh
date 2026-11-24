@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# The D1 gate of `shpc dev` on the web host (docs/SHPC_DESIGN.md 12.1): tests/e2e/dev_web.mjs
-# edits copies of examples/todomvc (L3) and examples/todomvc_shp (a template) while
-# `shpc dev` serves them, in headless Chromium.
+# The D1 and D2 gates of `shpc dev` on the web host (docs/SHPC_DESIGN.md 12.1):
+# tests/e2e/dev_web.mjs edits copies of examples/todomvc (L3) and examples/todomvc_shp (a
+# template) while `shpc dev` serves them, in headless Chromium.
 # Usage: dev-web.sh <roc> <port> (uses <port> and <port>+1). Run from the repo root after
-# zig build shpc (SHPC: another shpc). The copies are .tmp/dev-web-l3/ and .tmp/dev-web-shp/:
+# zig build host shpc (SHPC: another shpc; level 2 needs platforms/shpadoinkle/dev.roc). The copies are .tmp/dev-web-l3/ and .tmp/dev-web-shp/:
 # two levels deep, as examples/<app>/, so the relative paths of the app headers hold. The
 # terminal of each `shpc dev` is .tmp/dev-web-l3.log and .tmp/dev-web-shp.log (not in the
 # app directory, which shpc dev watches).
@@ -16,6 +16,7 @@ export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 shpc=${SHPC:-zig-out/bin/shpc}
 [ -x "$shpc" ] || { echo "no $shpc: run zig build shpc first" >&2; exit 1; }
+[ -f platforms/shpadoinkle/dev.roc ] || { echo "no platforms/shpadoinkle/dev.roc: run zig build host first" >&2; exit 1; }
 pw="$root/tools/playwright/node_modules"
 [ -x "$pw/.bin/playwright" ] || { echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
 

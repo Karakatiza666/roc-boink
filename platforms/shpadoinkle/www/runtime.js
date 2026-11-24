@@ -231,6 +231,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   const stats = { calls: 0, keys: 0, ops: 0, ms: 0, write: 0 };
   // Adopt the server DOM on the first update. `hydrated`: true when it matched.
   let hydrating = hydrate && root.firstChild !== null;
+  // True after a level-2 markup change of `shpc dev` (`devApply`): no render law check then.
+  let devMarkup = false;
   const hydration = { hydrated: false, error: null };
 
   function sref(w, i) {
@@ -283,7 +285,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     drainLog();
     if (check) {
       checkPromises();
-      checkLaw();
+      if (!devMarkup) checkLaw();
     }
     runEffects();
     // The model changed: tasks in `when!` look again; a task whose owner went stops waiting.
@@ -1579,5 +1581,15 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     sendPort,
     onPort: (name, f) => outPorts.set(name, f),
     onPortCall: (name, f) => portCalls.set(name, f),
+    // `shpc dev` level 2 (dev-client.js): `f(exports)` calls `dev_specs`, then its ops are
+    // applied. The static render is the build's markup after it, so the law check stops.
+    devApply: (f) => {
+      const r = guarded(() => f(x));
+      if (r) {
+        devMarkup = true;
+        apply();
+      }
+      return r;
+    },
   };
 }
