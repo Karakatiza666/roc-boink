@@ -1,6 +1,6 @@
-# Colour scheme and motion preference in Roc (Q6b): design draft
+# Colour scheme and motion preference in Roc (Q6b): design
 
-Status: draft, 2026-11-24. No code yet. Queue row Q6b of `docs/gpu/blitz-design.md` section 12.
+Status: accepted by the web/boink session, 2026-11-24. No code yet. Queue row Q6b of `docs/gpu/blitz-design.md` section 12.
 Reviewers: the web/boink session (core, html, templates) and the desktop session.
 
 ## 1. Problem
@@ -158,13 +158,15 @@ case 'media': {
     if (v !== sent) go((sent = v));
   };
   lists.forEach((l) => l.addEventListener('change', send));
-  mounted.push([`${block}:${index}`, send]); // first value after this update
-  return () => lists.forEach((l) => l.removeEventListener('change', send));
+  const stop = () => lists.forEach((l) => l.removeEventListener('change', send));
+  mounted.push([`${block}:${index}`, stop, send]); // first value after this update
+  return stop;
 }
 ```
 
-- `mounted` drains next to `starts` (`runtime.js:294-300`), and skips an id that `subs` no longer
-  has (mounted and removed in the same update).
+- `mounted` drains next to `starts` (`runtime.js:294-300`). For each `[id, stop, send]` it calls
+  `send` only when `subs.get(id) === stop`. `subs.has(id)` is not enough: a subscription that was
+  removed and added again in the same update has the same id, and the old entry must not fire.
 - No feature table in JS: the values come from the argument.
 - Server render and hydration: the static render uses the model's own default (Svelte's
   "fallback"); the mount turn then corrects it. Looks stay in CSS, so the first paint is right.
@@ -196,14 +198,17 @@ light, as CSS sees it.
 | Platform flavor | no new `hosted` entry, no new flavor (unlike option E, or the gates flavor) |
 
 `runtime.js` grows by about 15 lines (about 0.3 KB unminified). It is not part of the wasm and is
-the same file for every app (open question 4).
+the same file for every app (accepted, decision 4).
 
 How to check (a gate of step M1, in `scripts/boink-test.sh` or a new `scripts/media-size.sh`):
 
-1. Build `examples/counter.roc`, `examples/subs.roc` and `examples/todomvc_tpl` with
-   `scripts/roc-build-app.sh ... release` on the commit before and after. Expect `cmp` to report
-   byte-identical wasm.
-2. `grep -c prefers- out.wasm` is 0 for those apps.
+1. The real gate. Build four apps with `scripts/roc-build-app.sh ... release` on the commit before
+   and after, and expect `cmp` to report byte-identical wasm:
+   `examples/counter.roc` (no subscription), `examples/todomvc_tpl` (template, `release-ops`),
+   `examples/ports.roc` (`on_port_with`) and `examples/time.roc` (`Html.every`, so the subscription
+   path is checked too).
+2. A weak extra check: `grep -c prefers- out.wasm` is 0 for those apps. A string can sit in a data
+   section in another encoding, so this check alone proves nothing; step 1 decides.
 3. Positive control: the new example (`examples/scheme.roc`) contains `prefers-color-scheme` and
    only that app grows.
 
@@ -216,33 +221,33 @@ How to check (a gate of step M1, in `scripts/boink-test.sh` or a new `scripts/me
 | Shared parity | `tests/parity/media/media_*.txt` in the shared step language, run by `tests/e2e/parity.mjs` (web, `page.emulateMedia({ colorScheme, reducedMotion })`, real `change` events) and by the desktop harness (`scheme`, `motion` steps) | mount value; light to dark gives exactly one turn; same value again gives none; hidden node (`View.show`): no turn and `app.subs()` drops (web); law check `ok` |
 | Web e2e | `tests/e2e/scheme_test.roc` (roc-playwright has no `emulateMedia`, so only the default case: mount gives `light`) | smoke in `zig build e2e-web` |
 | Desktop real window | `tests/desktop/theme/check.py`: one more case with `examples/desktop/scheme.roc` (shows the scheme as text) on the private D-Bus session with the fake portal | portal dark at start: the Roc text is `dark` (event log `BOINK_LOG_EVENTS`: one `sub media "dark"`); `SettingChanged` to light: one more turn; no portal: `light`, one turn |
-| Size | 7, steps 1 to 3 | byte-identical wasm |
+| Size | 7, steps 1 to 3 | byte-identical wasm for the 4 apps |
 
 Revert checks (each must make a test fail): remove the mount fire; remove the change fire; remove the
-"only when it differs" check (a second identical turn); remove the `mounted` id check.
+"only when it differs" check (a second identical turn); remove the `mounted` check; weaken it to
+`subs.has(id)` (a parity case hides and shows the node in one update, then expects one mount turn
+from the new subscription only).
 
 ## 9. Steps and gates
 
+Order: M0 and M1 after D4d and before animation A4; M3 with the web/boink session's LSP items; M2
+after the M1 commit hash is known.
+
 | Step | Owner | Work | Gate |
 |---|---|---|---|
-| M0 | boink | `Html.on_scheme`, `on_reduced_motion`, private `media`; core tests; `scripts/api-check.sh` | `scripts/roc-test.sh` passes; revert checks fail |
-| M1 | boink | `runtime.js` case and `mounted` queue; `examples/scheme.roc`; `parity.mjs` steps `scheme light\|dark`; web half of `tests/parity/media` | CI steps `e2e-web`, `parity-web` pass; 7 size check is byte-identical |
-| M2 | desktop | `view.rs`, `ui.rs`, `window.rs`, `uiscript.rs`; desktop half of `tests/parity/media`; `tests/desktop/theme` case | CI steps `desktop-test`, `desktop-window` pass; revert checks fail |
-| M3 | boink | `<boink:media>` in `gen.zig`, LSP completion (`zig/boink/src/lsp_analyze.zig`), `docs/TEMPLATES_DESIGN.md` 4.7 row | `scripts/boink-test.sh`, CI step `boink-lsp` |
+| M0 | web/boink | `Html.on_scheme`, `on_reduced_motion`, private `media` (`packages/html/Html.roc`); core tests; `scripts/api-check.sh` | `scripts/roc-test.sh` passes; revert checks fail |
+| M1 | web/boink | `runtime.js` case and `mounted` queue; `examples/scheme.roc`; `parity.mjs` steps `scheme light\|dark`; web e2e smoke | CI steps `e2e-web`, `parity-web` pass; section 7 `cmp` is byte-identical for the 4 apps |
+| M2 | desktop | `view.rs`, `ui.rs`, `window.rs`, `uiscript.rs`; the shared `tests/parity/media/*.txt` scripts (written with M2, after M1, run on both hosts); `tests/desktop/theme` case | CI steps `desktop-test`, `desktop-window`, `parity-web` pass; revert checks fail |
+| M3 | web/boink | `<boink:media>` in `zig/boink/src/gen.zig`, LSP completion (`zig/boink/src/lsp_analyze.zig`), `docs/TEMPLATES_DESIGN.md` 4.7 row | `scripts/boink-test.sh`, CI step `boink-lsp` |
 | M4 | both | `examples/desktop/todos.roc` shows "system" in its Theme label from `on_scheme`; `CHANGELOG.md`; Q6b row done in `docs/gpu/blitz-design.md` | `release` dry run |
 
-## 10. Open questions
+## 10. Decisions (were open questions; web/boink session, 2026-11-24)
 
-1. Kind name. `"media"` (this draft) or DVUI's `Sub("window", "scheme", ...)`? Should DVUI move to
-   `"media"` so the wire is the same for all frontends?
-2. A `Ctx` handler form (`on_scheme_with`, as `on_port_with`), for a task on change? Not needed by
-   any app yet.
-3. A value at start with no extra turn (Elm's flags: a field in `init!`)? It would save the mount
-   turn, but adds a one-shot path. This draft says no.
-4. Is about 0.3 KB more in `runtime.js` for every app acceptable, or should `runtime.js` get a
-   per-app trim (kinds the app's op list names) as a separate item?
-5. More features (`prefers-contrast`, `forced-colors`, `prefers-reduced-transparency`): the web
-   works at once from the wire format; the desktop has no source and would send the default. Add a
-   helper only with a desktop source (the portal has `contrast` in `org.freedesktop.appearance`).
-6. Animation (A7, A9): built-ins follow reduced motion inside the host and do not need this. Should
-   `Motion` values call `on_reduced_motion` by themselves, or leave it to the app?
+| # | Question | Decision |
+|---|---|---|
+| 1 | Kind name | `"media"`. DVUI is frozen and keeps `Sub("window", "scheme", ...)`. If DVUI comes back, it moves to `"media"`, so all frontends use one wire |
+| 2 | `Ctx` handler form (`on_scheme_with`) | No, until an app needs it |
+| 3 | A value at start with no extra turn (Elm's flags) | No. The mount turn is enough: one path |
+| 4 | About 0.3 KB more in `runtime.js` | Accepted. No gate, no per-app trim item |
+| 5 | More features (`prefers-contrast`, `forced-colors`, ...) | A helper only for a feature with a desktop source (the portal has `contrast`) |
+| 6 | Animation | Left to the app. Built-in animations follow reduced motion in the host. Value animations (A9) may use `on_reduced_motion` in examples; `Motion` does not subscribe by itself |
