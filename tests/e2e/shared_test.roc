@@ -32,8 +32,8 @@ main! = |_args| {
 	assert!(page.find("#products li:nth-child(3) .cart").has_text("cart: 2"))?
 	assert!(page.find("#products li:nth-child(1) .qty").has_text("0"))?
 	# The list is in a pair scope: "buy" writes the shared state, so every row refreshes
-	# without a fingerprint call (W4; 21 with the fingerprint).
-	calls_are!(page, Env.var_str!("SHARED_BUY_CALLS") ?? "20")?
+	# without a fingerprint call (W4; 24 with the fingerprint; 20 before the rows' "auto" flag).
+	calls_are!(page, Env.var_str!("SHARED_BUY_CALLS") ?? "23")?
 
 	# A reply in `scope("@local", ...)` writes only its row (W6): the calls of "+" in the
 	# same row, no other row and no fingerprint.
@@ -45,6 +45,16 @@ main! = |_args| {
 	later = Browser.eval!(page, "app.stats.calls")?
 	if later != plus {
 		Err(LaterCalls(later, plus))
+	}?
+
+	# A task node in `scope("@local", ...)`: the task the node starts writes only its row
+	# (W7), with the calls of "+". Before, a task started by a subscription wrote all.
+	page.find("#products li:nth-child(2) .auto").click!()?
+	assert!(page.find("#products li:nth-child(2) .qty").has_text("3"))?
+	task = Browser.eval!(page, "app.stats.calls")?
+	want_task = Env.var_str!("SHARED_TASK_CALLS") ?? plus
+	if task != want_task {
+		Err(TaskCalls(task, want_task))
 	}?
 
 	# A root write of the shared currency: all rows refresh.

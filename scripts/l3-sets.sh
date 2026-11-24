@@ -49,7 +49,7 @@ SHP_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/
 export PATH="$(dirname "$roc"):$pw/.bin:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$((port + 2))" JOY_OPT="l3-sets-$opt"
 # The counts of the tests' defaults are those of a host with sets (W6): TODOMVC_ADD_CALLS 12,
-# SHARED_BUY_CALLS 20, the jsbench edit reports, the keys of edits_test and scopes_test.
+# SHARED_BUY_CALLS 23, the jsbench edit reports, the keys of edits_test and scopes_test.
 pass=0 fail=0
 for t in examples/todomvc/tests/*_test.roc tests/e2e/stress_test.roc tests/e2e/scopes_test.roc tests/e2e/drops_test.roc tests/e2e/shared_test.roc tests/e2e/jsbench_test.roc tests/e2e/edits_test.roc; do
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then

@@ -8,6 +8,7 @@ import html.Html exposing [attr, class, el, focus, on_click, on_click_with, on_i
 import core.View
 import core.Ctx
 import core.Lens
+import core.Io
 import Auth
 import Cart
 
@@ -32,7 +33,7 @@ import Cart
 # `shared` refreshes every row, another refreshes the writer's row.
 Shared : { auth : Auth.State, cart : Cart.State, currency : Str }
 
-Product : { id : Str, name : Str, cents : U64, qty : U64 }
+Product : { id : Str, name : Str, cents : U64, qty : U64, auto : Bool }
 
 Model : { shared : Shared, products : List(Product), profile : { note : Str } }
 
@@ -40,9 +41,9 @@ init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	shared: { auth: Auth.init, cart: Cart.init, currency: "USD" },
 	products: [
-		{ id: "p1", name: "Tea", cents: 400, qty: 0 },
-		{ id: "p2", name: "Cake", cents: 250, qty: 0 },
-		{ id: "p3", name: "Jam", cents: 600, qty: 0 },
+		{ id: "p1", name: "Tea", cents: 400, qty: 0, auto: False },
+		{ id: "p2", name: "Cake", cents: 250, qty: 0, auto: False },
+		{ id: "p3", name: "Jam", cents: 600, qty: 0, auto: False },
 	],
 	profile: { note: "" },
 }
@@ -95,6 +96,19 @@ row =
 			# Without the scope a reply writes both sides (the zoom is the whole part) and every
 			# row refreshes.
 			scope("@local", el("button", [class("later"), on_click_with(later!)], [text("later")])),
+			# A task node that writes the row only (W7): in `scope("@local", ...)` the task started
+			# by the node writes the row's side, as the reply above. "auto" shows the node.
+			scope(
+				"@local",
+				el(
+					"span",
+					[],
+					[
+						el("button", [class("auto"), on_click(|p| { ..p, local: { ..p.local, auto: True } })], [text("auto")]),
+						Html.show(|p| p.local.auto, Html.task("bump", bump!)),
+					],
+				),
+			),
 			# A write of the shared cart from a row: all rows refresh.
 			el("button", [class("buy"), on_click(buy)], [text("buy")]),
 			Cart.badge({}),
@@ -105,6 +119,13 @@ later! : Html.Shared(Product, Shared), Ctx(Html.Shared(Product, Shared)) => Html
 later! = |p, ctx| {
 	ctx.after!(20, |q| { ..q, local: { ..q.local, qty: q.local.qty + 1 } })
 	p
+}
+
+# The task of an "auto" row: one write of its row, then it ends.
+bump! : Io(Html.Shared(Product, Shared)) => Try({}, [Canceled])
+bump! = |io| {
+	io.write!(|q| { ..q, local: { ..q.local, qty: q.local.qty + 1 } })
+	Ok({})
 }
 
 buy : Html.Shared(Product, Shared) -> Html.Shared(Product, Shared)
