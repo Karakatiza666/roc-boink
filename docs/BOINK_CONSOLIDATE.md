@@ -230,3 +230,164 @@ Work queue, row 8:
 ```
 | 8 | Consolidate on labels, then `computed` and `effect` (decided 2026-11-24). C0 measures (gates, the fingerprint, quiet in DVUI, read paths per template); C1 to C5 remove the dead `focus_keyed` path, the `each_with` fingerprint and the `Html` gates (if C0 finds no win), and quiet if the user allows the DVUI change; H0 to H3 make the read bits local to a template, so many places stay exact in a `u64`; K0 to K4 `computed` (a derived field of the model with a label and a read set, run before the pass, equality cut-off); X0 to X3 `effect` (`task_of` with one template for all keys and a read set) | `docs/BOINK_CONSOLIDATE.md` 6 | The row of each step | C1, C2: S5; C3: S4; H0: A5; K0: H2; X0: K1, A9 |
 ```
+
+## 9. C0 result
+
+Measured 2026-11-24 on a clean worktree at `c9c87e7` (`.tmp/wt-c0`), roc nightly in `tools/roc/roc`. Scripts and probe copies: `.tmp/c0/` (`drive.mjs` steps a page and reads `app.stats` and `app.exports`; `build_a.sh`, `build_d.sh`, `size_b.sh`, `dvui_c.sh`, `desk.sh`; raw results `run_a*.jsonl`, `run_d.jsonl`, `build_a.log`, `size_b.log`, `dvui_c.log`, `desk-g*/`). The probe host of (b), (d) and (e) added one export `c0_probe` to the check host and two counters to `compile.zig`; it was reverted before the size builds. No tracked file changed except this one.
+
+Method words. "Calls" is the sum over the steps of `app.stats.calls` (holes and keys holes; the engine counts `callText` and `callKeys`, not gate compares: [source] `hostlib/engine/engine.zig:637-660`, `:941`). "Allocs" and "bytes" are the sums of `stat_allocs` and `stat_alloc_bytes` (the last update of each step, check host). "Size" is the release wasm, `--opt=size` (`scripts/roc-build-app.sh ... release`). Steps: gates 4 (`#other #bump #edit #flip`, as `tests/e2e/gates_test.roc`), edits 14 (as `tests/e2e/edits_test.roc`), TodoMVC 12 and stress 360 (the steps of `scripts/boink-ops-diff.mjs`, fuzz seed 7).
+
+### 9.1 (a) Gates
+
+Probe copies [source: `.tmp/c0/probes/`]: `_main` is the app on `platforms/web/main.roc` (a gate compiles as its child); `_gates` on `platforms/web/gates.roc`; `eq1` replaces the labelled `each` by `each_eq` with no label scope; `eq2` puts `each_eq` inside the same label scope (TodoMVC `examples/todomvc/app.roc:184`; stress `examples/stress.roc:49` and `:203`). Command: `.tmp/c0/build_a.sh`, then `.tmp/c0/run.sh c0-check ...`.
+
+| App, variant | Host | Calls | Keys | Allocs | Bytes | Size (B) | Render law |
+|---|---|---|---|---|---|---|---|
+| gates | gates | 14 | 10 | 24 | 817 | 80,466 | ok |
+| gates_main | main | 51 | 27 | 51 | 1,452 | 78,261 | ok |
+| edits | main | 210 | 147 | 252 | 10,498 | 92,899 | ok |
+| edits | gates | 206 | 147 | 250 | 10,474 | 95,104 | ok |
+| todomvc (labelled `each`) | main | 159 | 28 | 190 | 25,880 | 110,648 | ok |
+| todomvc | gates | 159 | 28 | 190 | 25,880 | 112,853 | ok |
+| todomvc eq1 (no scope) | main | 174 | 28 | 196 | 26,288 | 114,014 | ok |
+| todomvc eq1 | gates | 170 | 29 | 200 | 26,690 | 116,219 | ok |
+| todomvc eq2 (scope + gate) | main | 159 | 28 | 199 | 26,624 | 114,123 | ok |
+| todomvc eq2 | gates | 155 | 29 | 203 | 27,026 | 116,328 | ok |
+| stress (labelled `each`) | main | 1,876 | 631 | 3,442 | 231,696 | 138,653 | ok |
+| stress | gates | 1,876 | 631 | 3,442 | 231,696 | 140,859 | ok |
+| stress eq1 (no scope) | main | 1,922 | 493 | 3,616 | 241,357 | 143,120 | broken promise (read set) |
+| stress eq1 | gates | 1,593 | 535 | 3,800 | 306,751 | 145,325 | broken promise (read set) |
+| stress eq2 (scope + gate) | main | 1,876 | 631 | 3,446 | 232,136 | 143,183 | ok |
+| stress eq2 | gates | 1,727 | 655 | 3,510 | 256,785 | 145,387 | ok |
+
+Where the gate wins (eq2 on the gates host against the labelled `each` on main; per step, a second run, `run_a_stress.jsonl`, which gave stress eq2 1,729 calls against 1,727 in the first: the replies of `slow`, `fx` and `nap` land at different times):
+
+| App | Steps that change | Calls main -> gates | What the step writes |
+|---|---|---|---|
+| stress | 58 port messages | 387 -> 276 | a subscription write (its scope; wide) |
+| stress | 6 `#top`, 13 `#rev`, 12 `addtag` | 160 -> 121, 124 -> 100, 102 -> 87 | root writes of the list and item writes that the list labels do not narrow |
+| stress | `inc`, `tag`, `ten`, `open`, `rotate`, `drop`, `clear` (118 steps) | 441 -> 483 | item writes: the gated `each` costs 1 more keys call per step than the stored labelled `each` |
+| todomvc | step 8, `.toggle-all` | 19 -> 15 | a root write of every todo |
+| edits | step 12, `#reset` | 21 -> 17 | a plain write with no label (all) |
+| gates | every step | 51 -> 14 | the app has no labels at all |
+
+| Fact | Value | Source |
+|---|---|---|
+| Gates host against main host, same app | +2,205 B (todomvc), +2,206 B (stress), +2,205 B (edits) | `build_a.log` |
+| An `each_eq` form in the app, any host | +3,475 B (todomvc eq2), +4,530 B (stress eq2) on main | `build_a.log` |
+| eq1 is not sound | removing the label scope breaks the item labels of `row_body` (`[].n` under no `/rows`): the check host reports a broken read set | `run_a.jsonl` |
+| Desktop, earlier measure (Q11, reused) | gates off: -4,963 B of engine text, about -5 KB per app; desktop-test passes with gates off; with labels and reports `each_eq` saved no hole call and cost allocations | [source] `docs/gpu/blitz-design.md:1830` |
+| Desktop, this run | equal calls and allocations; -4,979 B engine text with gates off (9.1.1) | `.tmp/c0/desk-g0/`, `desk-g1/` |
+
+Result: gates win only where a write is wide ("all" or a subscription's scope): stress -8 % calls (1,876 -> 1,727), TodoMVC -2.5 % (159 -> 155), edits -2 % (210 -> 206). The price is +2.2 KB of host and +3.5 to 4.5 KB of app per app, +1 keys call on each item write, and more Roc allocation (stress +68 allocs, +25,089 bytes; TodoMVC +13 allocs, +1,146 bytes). So the C3 rule "if C0 finds a win" fires for wide writes only: open question 2 applies (default: keep `each_eq` and `focus_eq` as opt-in for "all" writes).
+
+#### 9.1.1 (a) Desktop, `BOINK_ENGINE_GATES` 1 and 0
+
+`scripts/desktop.sh test` and `ALLOC_RECORD=1 scripts/desktop.sh allocs` in the clean worktree, each in its own capped scope (`.tmp/c0/desk.sh 1`, then `0`; logs `.tmp/c0/desk-g1/`, `desk-g0/`):
+
+| Measure | Gates 1 (default) | Gates 0 | Source |
+|---|---|---|---|
+| desktop-test | all passed (exit 0) | all passed (exit 0) | `desk-g*/test.log` |
+| `SCHED_CALLS` ticker (limit 233) | 202 | 202 | `test.log` |
+| sets: TodoMVC template, 39 steps | 863 -> 520 | 863 -> 520 | `test.log` |
+| sets: scopes, 29 steps | 304 -> 112 | 304 -> 112 | `test.log` |
+| Hole calls in the goldens of the ui, sched and sets scripts | pass | pass (same goldens) | `test.log` |
+| `tests/desktop/alloc_limits.txt` lines recorded | 25 | 25, identical | `desk-g*/allocs.txt` (`diff`) |
+| Engine text (`size libboink_engine.a`) | 299,191 B | 294,212 B (-4,979) | `size -t` |
+| `libhost.a` | 214,378,070 B | 214,338,806 B (-39,264) | `ls -l` |
+
+Result: on the desktop no test, call count or allocation depends on the gates (no desktop app or script uses a gated form); gates off saves 4,979 B of engine text. This agrees with Q11 (-4,963 B then).
+
+### 9.2 (b) The `each_with` fingerprint
+
+Slots of kind `SLOT_EACH_DEPS` and those whose `deps` is ALL (the only ones that call the fingerprint, [source] `hostlib/engine/engine.zig:1008`), at load, check host with the probe (`run_d.jsonl`):
+
+| App | `each_with` slots | Of them "all" |
+|---|---|---|
+| `examples/shared/app.roc` | 1 | 0 |
+| `examples/outer_tpl` | 1 | 0 |
+| `examples/widgets` (`Ui.select`, `Ui.tree`) | 2 | 0 |
+| The other 37 web examples | 0 | 0 |
+
+Size without the fingerprint: `Lift.each_with` with `|_, _, _| ""` in place of `Str.inspect(sh.read(s))` ([source] `packages/core/Lift.roc:211`) and boink's outer-field hole as `""` ([source] `zig/boink/src/gen.zig:2445-2461`); host unchanged (`.tmp/c0/nofp.py`, `size_b.sh`):
+
+| App | HEAD (B) | No fingerprint (B) | Change |
+|---|---|---|---|
+| shared | 97,147 | 91,963 | -5,184 |
+| outer_tpl | 68,097 | 64,613 | -3,484 |
+| widgets | 315,320 | 310,235 | -5,085 |
+| counter (control) | 65,452 | 65,452 | 0 |
+| todomvc (control) | 110,648 | 110,648 | 0 |
+
+Result: no slot in the repository watches all, so C2 changes no refresh of an example; it saves 3.5 to 5.2 KB in each app that has an `each_with` (the `Str.inspect` of the shared type), and the engine part (`watchChanged`) more [inferred].
+
+### 9.3 (c) DVUI todos with and without `.quiet()`
+
+`examples/dvui/todos.roc` against a copy without `.quiet()` on the input (`examples/dvui/todos.roc:45`), the steps of `tests/dvui/scripts/todos.txt` with its `expect calls` lines taken out, headless engine host (`zig build dvui-test`, `.tmp/c0/dvui_c.sh`):
+
+| Variant | Mount | 19 steps, calls per step | Sum |
+|---|---|---|---|
+| with `.quiet()` | 5 | 4 7 4 7 4 7 4 5 7 7 7 5 5 4 7 4 4 5 5 | 102 |
+| without `.quiet()` | 5 | 4 7 4 7 4 7 4 5 7 7 7 5 5 4 7 4 4 5 5 | 102 |
+
+Result: the hint saves no hole call in this app. Its list is a gated `Dvui.each` ([source] `packages/dvui/Dvui.roc:1332`): the gate already skips the unchanged list after a draft write [inferred from the equal counts]. The same holds for the two copies of this input (`examples/dvui/tailwind/todos.roc:83`, `tests/dvui/apps/todos_css.roc:55`) [inferred: same view, not run]. For C4, "the hole calls as in C0 (c)" is a gate that holds with `Prop.quiet` as the identity.
+
+### 9.4 (d) Read paths
+
+Probe: `Compiler.readPaths()` (app-wide read paths), the paths kept in `PATH` (read and write), and per live engine template the read bits of its holes and slots that are not ALL (`popcount`, bit 63 counted as an overflow); per region over every template compiled so far (engine template and its innermost label scope, `c.scope`, paths read under two regions counted in each; label scopes compile inline into their parent template, [source] `hostlib/engine/compile.zig:869-870`). At load unless stated. Examples with no labelled read (readPaths 0): await, chat, counter, debounce, drops, fetch, gates, jsbench (3 write paths), keyboard, keys, modal, navigation, ports, search, sockets, structured, subs, tables, tasks, time, upload, biglist, calculator_tpl.
+
+| App | Read paths (app) | Paths kept | Templates | Most read paths in one template | Regions | Most read paths in one region | Overflow |
+|---|---|---|---|---|---|---|---|
+| stress_tpl | 11 | 17 | 8 | 7 | 6 | 7 | 0 |
+| stress (after 360 steps) | 7 | 12 | 12 | 6 | 18 | 2 | 0 |
+| stress | 7 | 12 | 8 | 6 | 13 | 2 | 0 |
+| todomvc_tpl | 7 | 7 | 6 | 4 | 5 | 4 | 0 |
+| parts_tpl | 7 | 8 | 2 | 5 | 5 | 3 | 0 |
+| outer_tpl | 5 | 5 | 2 | 4 | 2 | 4 | 0 |
+| blocks | 4 | 6 | 5 | 3 | 6 | 1 | 0 |
+| copies | 4 | 5 | 4 | 4 | 7 | 2 | 0 |
+| jsbench_tpl | 4 | 6 | 2 | 4 | 2 | 4 | 0 |
+| todomvc (after 12 steps) | 3 | 4 | 15 | 2 | 17 | 1 | 0 |
+| todomvc | 3 | 4 | 4 | 2 | 6 | 1 | 0 |
+| hydrate | 3 | 4 | 8 | 2 | 6 | 1 | 0 |
+| promises | 3 | 4 | 2 | 3 | 4 | 1 | 0 |
+| scopes | 3 | 4 | 3 | 3 | 4 | 1 | 0 |
+| shared | 3 | 4 | 3 | 3 | 5 | 2 | 0 |
+| svg | 2 | 3 | 8 | 2 | 5 | 1 | 0 |
+| widgets | 2 | 3 | 14 | 1 | 4 | 1 | 0 |
+| edits | 1 | 4 | 4 | 1 | 2 | 1 | 0 |
+| review | 1 | 2 | 10 | 1 | 2 | 1 | 0 |
+
+Per .boink file before boink's fold (`pathBit` folds past 64 paths, [source] `zig/boink/src/gen.zig:1372-1382`; probe: every distinct path asked for, read and write together, `boink emit`):
+
+| File | Paths asked | Kept | Folded |
+|---|---|---|---|
+| `examples/stress_tpl/Stress.boink` | 17 | 17 | 0 |
+| `examples/parts_tpl/Parts.boink` | 8 | 8 | 0 |
+| `examples/todomvc_tpl/TodoMvc.boink`, `examples/desktop/todomvc_tpl/TodoMvc.boink` | 7 | 7 | 0 |
+| `examples/jsbench_tpl/Bench.boink` | 6 | 6 | 0 |
+| `examples/outer_tpl/Outer.boink` | 5 | 5 | 0 |
+| `examples/parts_tpl/Counter.boink` (a component, emitted alone) | 0 | 0 | 0 |
+| Largest in `tests/boink/` (`wide/Wide.boink`) | 30 | 30 | 0 |
+
+Result: the biggest template app (stress_tpl) has 11 read paths and the biggest L3 example (stress) 7, against 63; the largest engine template has 7 and the largest region 7. Nothing overflows, and boink folds no path today. No example needs H; H0's synthetic app (1,000 places) is the only case past the cap.
+
+### 9.5 (e) `SLOT_KEYED` slots
+
+| Where | `SLOT_KEYED` slots |
+|---|---|
+| Each of the 40 web examples, at load | 0 |
+| gates, edits, TodoMVC, stress after their steps | 0 |
+
+Result: 0, as expected. C1 may remove the `focus_keyed` engine path (the slot kind stays only in `compile_html_test.zig:150`, a test to change with C1 [source]).
+
+### 9.6 What it means for the plan
+
+| Step | Effect |
+|---|---|
+| C1 | Go: (e) is 0 everywhere |
+| C2 | Go: no `each_with` slot resolves to all; sizes of shared, outer_tpl, widgets fall 3.5 to 5.2 KB (widgets is a third app the C2 gate row did not list) |
+| C3 | Desktop: gates off changes nothing but size (-4,979 B engine text), so `gates=false` as the desktop default holds. Web: gates win only on wide writes (stress port messages and root list writes: -8 % calls; TodoMVC toggle-all, edits reset: -4 each) and lose on item writes (+1 keys call), with more allocations and +5.7 to 6.7 KB per app. This is the "win" branch of C3: by open question 2's default, `each_eq` and `focus_eq` stay as opt-in for "all" writes and only `each_policy` goes, unless the user chooses removal |
+| C4 | `.quiet()` saves 0 calls in DVUI todos: making `Prop.quiet` the identity keeps C0 (c) |
+| H0 | Input: the biggest app has 11 read paths (stress_tpl), the biggest template and region 7, no fold. H0 to H3 matter only for apps larger than any example; the synthetic app is the only evidence |
+| Base | Measured at `c9c87e7`; `c79d3a5` (S2 to S4) changed the flavor files, not the engine or the forms measured |
