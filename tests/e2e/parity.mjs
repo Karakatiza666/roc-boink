@@ -1,7 +1,8 @@
 // The web half of the animation parity check (docs/ANIMATION_DESIGN.md 8.2, step A3w).
-// It runs the harness scripts tests/e2e/parity/anim_*.txt (the desktop harness's step
-// language) against the web build of tests/e2e/parity/anim.roc in headless Chromium, with
-// a virtual animation clock, and fails on the first difference of any script.
+// It runs the shared harness scripts tests/parity/anim/anim_*.txt (the desktop harness's step
+// language) against the web build of tests/parity/anim/anim_web.roc in headless Chromium,
+// with a virtual animation clock, and fails on the first difference of any script. A line
+// "web: <step>" is a step for this host only (the desktop harness skips it).
 //
 //   node tests/e2e/parity.mjs <anim.wasm> [script.txt...]
 //
@@ -29,7 +30,7 @@ if (!wasm) {
   console.error('usage: node tests/e2e/parity.mjs <anim.wasm> [script.txt...]');
   process.exit(2);
 }
-const scripts = args.length ? args : ['clock', 'motion', 'starting', 'events', 'mix', 'timing'].map((n) => join(here, 'parity', `anim_${n}.txt`));
+const scripts = args.length ? args : ['clock', 'motion', 'starting', 'events', 'mix', 'timing'].map((n) => join(root, 'tests/parity/anim', `anim_${n}.txt`));
 
 const page0 = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8" /><title>anim</title></head>
@@ -124,7 +125,8 @@ async function runScript(browser, path) {
     return null;
   };
   for (const raw of (await readFile(path, 'utf8')).split('\n')) {
-    const step = raw.trim();
+    let step = raw.trim();
+    if (step.startsWith('web: ')) step = step.slice(5).trim();
     if (step === '' || step.startsWith('#') || step.startsWith('size ')) continue;
     out.push(`> ${step}`);
     let m;

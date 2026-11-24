@@ -22,7 +22,7 @@
 #                      the check host; skipped without Playwright)
 #   parity-web         scripts/parity-web.sh     (the web half of the animation parity check,
 #                      docs/ANIMATION_DESIGN.md 8.2: tests/e2e/parity.mjs steps the anim_*.txt
-#                      scripts of tests/e2e/parity/ in Chromium; skipped without Playwright)
+#                      scripts of tests/parity/anim/ in Chromium; skipped without Playwright)
 #   dev-web            scripts/dev-web.sh       (`shpc dev` on the web host, docs/SHPC_DESIGN.md
 #                      12.1 D1: edits of TodoMVC copies reach the page, a build error shows
 #                      over it; skipped without Playwright)

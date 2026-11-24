@@ -28,9 +28,10 @@
   properties. The desktop host gets the same format with its queue item Q8g.
 - New test `tests/e2e/parity.mjs` (`scripts/parity-web.sh`, CI step `parity-web`): the web
   half of the animation parity check (docs/ANIMATION_DESIGN.md 8.2). It steps the desktop
-  harness scripts of `tests/e2e/parity/` (CSS and Tailwind transitions, `@keyframes`,
+  harness scripts of `tests/parity/anim/` (CSS and Tailwind transitions, `@keyframes`,
   reduced motion, `@starting-style`, `::before`, the eight event kinds with their data)
-  against `tests/e2e/parity/anim.roc` in headless Chromium, on a virtual animation clock.
+  against `tests/parity/anim/anim_web.roc` in headless Chromium, on a virtual animation
+  clock. The desktop host runs the same scripts; a line `web: <step>` is for the web only.
 
 ### Web: templates build on their op list, quiet is gone (W7, breaking)
 
