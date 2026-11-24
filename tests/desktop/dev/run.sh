@@ -299,7 +299,13 @@ selftest_keep() {
 selftest_keep_tpl() {
 	local fails=0 w=$ROOT/.tmp/desktop/dev-keep-tpl app tpl sdir log ka pid code t0
 	local boink=${BOINK:-$ROOT/zig-out/bin/boink} roc=${ROC:-tools/roc/roc}
-	[ -x "$boink" ] || { echo "[dev] FAIL: no $boink: run zig build boink first"; return 1; }
+	if [ -z "${BOINK:-}" ] && [ ! -x "$boink" ]; then
+		# No zig-out/bin/boink: build it as scripts/desktop.sh boink_bin does (nothing in the tree).
+		local o=$ROOT/.tmp/desktop/boink
+		(cd zig/boink && ZIG_GLOBAL_CACHE_DIR="$ROOT/.tmp/desktop/zig-global-cache" "$ROOT/tools/zig/zig" build --prefix "$o" --cache-dir "$o/cache") || { echo "[dev] FAIL: boink did not build"; return 1; }
+		boink=$o/bin/boink
+	fi
+	[ -x "$boink" ] || { echo "[dev] FAIL: no $boink"; return 1; }
 	case $roc in /*) ;; *) roc=$ROOT/$roc ;; esac
 	rm -rf "$w"
 	mkdir -p "$w/app"

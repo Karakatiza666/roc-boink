@@ -21,8 +21,9 @@
 #                                (cargo feature `dev`: new markup with no build, D3)
 #         bin/boink               the template compiler (zig/boink, static, x86_64 baseline)
 #         bin/boink-build          builds an app as scripts/desktop.sh build does: boink for a
-#                                directory with .boink templates, the `ops`, `keep` or
-#                                `ops_keep` flavor by what the app exposes
+#                                directory with .boink templates, the `ops` flavor by what
+#                                the app exposes; `keep` or `ops_keep` only with
+#                                BOINK_DEV_KEEP=1
 #                                (platforms/desktop/sdk/boink-build)
 #         packages/core, packages/html, packages/ui   the Roc packages (with their CSS)
 #         examples/desktop/      counter, todos (Tailwind), windows, todomvc_tpl (TodoMVC
@@ -36,8 +37,9 @@
 #       todos on Blitz against the expected output; bin/boink-build of todomvc_tpl (boink and the
 #       `ops` flavor) and of its plain flavor (BOINK_FLAVOR=view), both run with the sets
 #       script (tests/desktop/sets/todomvc.txt) under the debug check: the ops flavor calls
-#       fewer holes; bin/boink-build of todos (the `keep` flavor) and dev mode's kept model
-#       (tests/desktop/dev/keep-save.txt, keep-load.txt); bin/boink of todomvc_tpl on the
+#       fewer holes; bin/boink-build of todos with BOINK_DEV_KEEP=1 (the `keep` flavor) and dev
+#       mode's kept model (tests/desktop/dev/keep-save.txt, keep-load.txt), and without it (the
+#       plain platform: "model not saved: no keep"); bin/boink of todomvc_tpl on the
 #       `ops_dev` flavor (the dev host) swaps in new markup from a dev-specs file; check what the executables need at run
 #       time (NEEDED: libc, libm, libpthread, libdl, librt only), that they carry no debug
 #       info and no build-machine path; with a display, the windows example opens its three
@@ -224,10 +226,10 @@ docs/TEMPLATES_DESIGN.md) are built with \`bin/boink-build APP.roc [roc build op
 \`bin/boink\` (the template compiler, prebuilt) and, for an app that exposes \`ops\`, the
 \`ops\` flavor of the platform (\`platforms/desktop/ops.roc\`: the op list with the
 templates' read and write sets, so an update calls only the holes that read what it
-wrote). An app that exposes \`keep\` (\`examples/desktop/todos.roc\`) gets the \`keep\`
-flavor (\`keep.roc\`; \`ops_keep.roc\` with \`ops\` too): in dev mode its model is saved
-with \`keep.save\` when the app is ended for a rebuild and loaded with \`keep.load\` after
-\`init!\` in the next build; the plain platform ignores \`keep\`.
+wrote). With \`BOINK_DEV_KEEP=1\`, an app that exposes \`keep\` (\`examples/desktop/todos.roc\`)
+gets the \`keep\` flavor (\`keep.roc\`; \`ops_keep.roc\` with \`ops\` too): in dev mode its model
+is saved with \`keep.save\` when the app is ended for a rebuild and loaded with \`keep.load\`
+after \`init!\` in the next build. Without it the plain platform ignores \`keep\`.
 \`BOINK_FLAVOR=view bin/boink-build ...\` builds the plain flavor. \`ops_dev.roc\` and
 \`ops_keep_dev.roc\` are the \`ops\` flavors on the dev host (\`targets/dev/\`): an app built
 on them takes new markup from a \`dev-specs\` file with no build (dev mode level 2). An app without
@@ -318,11 +320,11 @@ smoke() {
 			tail -5 "$got.err"
 		fi
 	fi
-	# Dev mode level 3 with the SDK: bin/boink-build gives todos (it exposes `keep`) the keep
-	# flavor; its model goes through roc_keep_save to a model file and back through
-	# roc_keep_load in the next run (the harness scripts of scripts/desktop.sh dev).
+	# Dev mode level 3 with the SDK: bin/boink-build with BOINK_DEV_KEEP=1 gives todos (it
+	# exposes `keep`) the keep flavor; its model goes through roc_keep_save to a model file and
+	# back through roc_keep_load in the next run (the harness scripts of scripts/desktop.sh dev).
 	exe=$top/examples/desktop/todos-keep
-	if (cd "$top/examples/desktop" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" "$top/bin/boink-build" todos.roc --output="$exe" > "$dir/todos-keep.build" 2>&1) && [ -x "$exe" ]; then
+	if (cd "$top/examples/desktop" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" BOINK_DEV_KEEP=1 "$top/bin/boink-build" todos.roc --output="$exe" > "$dir/todos-keep.build" 2>&1) && [ -x "$exe" ]; then
 		local st=$dir/keep/dev-state code=0
 		(cd "$ROOT" && BOINK_DEV_STATE="$st" timeout 60 "$exe" --boink-check --boink-ui "$ROOT/tests/desktop/dev/keep-save.txt" > "$dir/keep-save.out" 2> "$dir/keep-save.err") || code=$?
 		[ $code -eq 0 ] && (cd "$ROOT" && BOINK_DEV_STATE="$st" timeout 60 "$exe" --boink-check --boink-ui "$ROOT/tests/desktop/dev/keep-load.txt" > "$dir/keep-load.out" 2> "$dir/keep-load.err") || code=$?
@@ -336,6 +338,21 @@ smoke() {
 	else
 		bad "bin/boink-build todos.roc (keep flavor)"
 		tail -15 "$dir/todos-keep.build"
+	fi
+	# Without BOINK_DEV_KEEP the same todos builds on the plain platform (S7): no model file.
+	exe=$top/examples/desktop/todos-plain
+	if (cd "$top/examples/desktop" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" "$top/bin/boink-build" todos.roc --output="$exe" > "$dir/todos-plain.build" 2>&1) && [ -x "$exe" ]; then
+		local stp=$dir/plain/dev-state code=0
+		(cd "$ROOT" && BOINK_DEV_STATE="$stp" timeout 60 "$exe" --boink-check --boink-ui "$ROOT/tests/desktop/dev/keep-save.txt" > "$dir/plain-save.out" 2> "$dir/plain-save.err") || code=$?
+		if grep -q '^\[host\] dev: model not saved: no keep$' "$dir/plain-save.err" && [ ! -e "$stp.model" ]; then
+			echo "[release-smoke] bin/boink-build todos.roc (no BOINK_DEV_KEEP): the plain platform (model not saved: no keep)"
+		else
+			bad "bin/boink-build todos.roc chose keep without BOINK_DEV_KEEP (exit $code)"
+			grep -h 'dev:' "$dir/plain-save.err" 2> /dev/null | head
+		fi
+	else
+		bad "bin/boink-build todos.roc (plain platform)"
+		tail -15 "$dir/todos-plain.build"
 	fi
 	# A template app with the ops flavor (bin/boink-build: bin/boink and platforms/desktop/ops.roc),
 	# then its plain flavor; both run the sets script under the debug check. The ops flavor

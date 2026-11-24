@@ -4,7 +4,7 @@
 
 ### Plain builds do not choose keep (docs/BUILD_FLAVORS.md S7)
 
-- An app that exposes `keep` builds on the plain platform with `scripts/roc-build-app.sh` and `scripts/desktop.sh build`. Only `boink dev` (`boink build --dev-keep`) chooses the keep flavors. For tests: the `keep` word of `roc-build-app.sh`, and `BOINK_DEV_KEEP=1` for `scripts/desktop.sh`. The SDK's `bin/boink-build` still chooses `keep` from the header.
+- An app that exposes `keep` builds on the plain platform with `scripts/roc-build-app.sh` and `scripts/desktop.sh build`. Only `boink dev` (`boink build --dev-keep`) chooses the keep flavors. For tests: the `keep` word of `roc-build-app.sh`, and `BOINK_DEV_KEEP=1` for `scripts/desktop.sh` and the SDK's `bin/boink-build`.
 - The desktop D4e test (`tests/desktop/dev/run.sh --selftest-keep-tpl`) runs `boink dev --host=desktop`; `--keep-stage` and `tests/desktop/dev/keep_stage.zig` are gone.
 
 ### `boink dev --host=desktop` (docs/TEMPLATES_DESIGN.md 12.1, D3)
