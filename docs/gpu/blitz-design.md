@@ -1817,9 +1817,14 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q6a | `prefers-color-scheme` is always `light` on Wayland: winit-wayland reports no theme and sends no `ThemeChanged`. The host reads the portal's `color-scheme`, follows its `SettingChanged`, and gives each window the theme (which also saves sctk-adwaita's query per window) | A missing feature (Media Queries 5); dark mode follows the desktop | "Q4 and Q6" notes. **Done** (2026-11-23, patch rule: missing feature, Media Queries 5 `prefers-color-scheme`; no carried crate patched): `platforms/desktop/host/src/portal.rs` (zbus from accesskit_unix's tree), on Wayland and X11 (winit reports no theme on either); `tests/desktop/theme` (a fake portal in a private D-Bus session, 6 cases, in `desktop-window`), `tests/desktop/queue/scheme.txt`; `examples/desktop/todos.roc` follows the system scheme; see "Q4a and Q6a" below |
 | Q4b | A translucent `accent-color` must be pre-composed over the Canvas colour first (CSS UI 4 7.1); Blitz paints it as is | A bug against a "must" | "Q4a and Q6a" notes. **Done** (2026-11-23, patch rule: a bug against a "must", CSS UI 4 §7.1): Blitz patch 0038 (the accent composited over Stylo's Canvas for the used scheme; the tick chosen for the result), row `half` of `tests/desktop/queue/accent.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q6b | Roc apps cannot read the colour scheme (only CSS sees it): a platform effect or subscription for `prefers-color-scheme` on web and desktop | A missing app API; shared design with the shpc session (core/html) | "Q4a and Q6a" notes |
-| Q9 | W5 desktop side, when W5 lands: `say!` kind 10 (`ctx.edit!(op, nums)`) calls a new hosted `Host.edit! : Str, Str => {}` in all four platform flavors, and the host passes it on to the engine's `addEdit` synchronously, during the act (never queued after actEnd). Desktop tests and code that match an each's view or ops follow the new stored mark (a KEYED "\\u(1)=" op before every L3 each). Gates: desktop-test and the allocation gate with reports (re-recorded with reasons), a list edit test that shows a report applied, and one that falls back | Shared step W5 (the shpc session, 2026-11-23) | W5 commit |
+| Q9 | W5 desktop side, when W5 lands: `say!` kind 10 (`ctx.edit!(op, nums)`) calls a new hosted `Host.edit! : Str, Str => {}` in all four platform flavors, and the host passes it on to the engine's `addEdit` synchronously, during the act (never queued after actEnd). Desktop tests and code that match an each's view or ops follow the new stored mark (a KEYED "\\u(1)=" op before every L3 each). Gates: desktop-test and the allocation gate with reports (re-recorded with reasons), a list edit test that shows a report applied, and one that falls back | Shared step W5 (the shpc session, 2026-11-23) | W5 commit. **Done** (2026-11-24): "Q9" notes; follow-ups Q9a, Q9b |
+| Q9a | The engine never frees its edit report lists (`EDIT_OPS`, `EDIT_NUMS`, `EDIT_UPDATED` in hostlib/engine): an engine entry that frees them at deinit, or `freeAllTemplates` doing it. Until then `tests/desktop/sets/edits.txt` allows `exit-heap 1024` | Every script with a reported edit leaves ~400 bytes at exit; the harness checks 0 | "Q9" notes; an engine change (the shpc session) |
+| Q9b | No desktop example uses `Html.on_edit` yet: TodoMVC's destroy and clear, and biglist (no list edits today), could report their edits | The saving shows only in the test app | "Q9" notes |
 | Q8d | Stylo 0004's stale-value half covers elements only; pseudo-elements get only the reordering half | A bug against CSS Transitions 1 3, for pseudo-elements | "Q8a, Q8b, Q8c and Q4b" notes |
 | Q10 | `fsprobe` flake in desktop-test: "child alive" instead of "child gone", a child-process timing race in `--shp-run` (seen once, 2026-11-24) | A flaky test is a defect; find the race | "Q8a, Q8b, Q8c and Q4b" CI notes |
+| Q11 | W6 desktop measurement (asked by the shpc session, 2026-11-24): `SHP_ENGINE_GATES=0` in host/build.rs beside SHP_ENGINE_SETS; text size of the engine object and of a linked app (counter, todos) both ways; with gates off, desktop test and its sets, scopes, allocs and edits steps pass (a gated form still works as a child); E3: copies of todos, switch_keys (perf/keys) and sets/edits with each -> each_eq (focus -> focus_eq), hole calls and allocs per step against the originals; ticker.roc:236 each_with wrapped in `Html.scope("exchanges|shared", ...)` so it stays labelled when W6 drops the fingerprint, with no more hole calls. The note at line ~1467 ("each_eq is the default of its lists") describes DVUI, not this host: correct it. Proposed rule: no saving with labels and reports, plus an allocation cost, means the desktop default stays `each` and gates become opt-in or compiled out by size | Shared step W6 | After Q9 |
+| Q12 | W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the shpc session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the shpc session for the W6 docs. Migrate the desktop's code and tests (and `packages/ui`) with the shpc session's replacement list | Shared step W6 | When the shpc session sends the list |
+| Q13 | The desktop-window animation check (Q8) flaked under load (frames until 2,881 ms against a 2,000 ms limit at load ~9, 2026-11-24): make it robust to load without hiding a never-idle window (e.g. count frames after the animation's end rather than wall time) | A flaky test is a defect | Q9 CI notes |
 | Q8a | Servo-mode Stylo starts a transition when an animation changes a property that also has a `transition` (Tailwind `transition` plus `animate-*` on one element). Decide under the patch rule with the spec text (CSS Transitions 1 3: changes by animations do not start transitions) | Likely a bug against the spec | "Q8" notes. **Done** (2026-11-23, patch rule: a bug, CSS Transitions 1 §3, and CSS Animations 1 §3 for the one its test found): Stylo patches 0004 (transitions updated before animations; no stale animated value in the before-change style) and 0005 (a removed animation's value goes); `tests/desktop/queue/anim_mix.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q8b | Pseudo-elements get no `@starting-style` (Stylo 0003 covers elements only) | A missing feature against CSS Transitions 2 | "Q8" notes. **Done** (2026-11-23, patch rule: missing feature, CSS Transitions 2 §3 and §3.3): Stylo patch 0006, `#s3::before` in `queue/anim_starting.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q8c | Harness timing: `until` does not move the virtual clock, and Blitz's scrollbar fade runs on real time (`expect animating` true about 1 s after a wheel step) | Deterministic tests | "Q8" notes. **Done** (2026-11-23, no patch): `until` moves the clock with its wall time; the scrollbar fade does not happen in our build (the `scrollbars` feature is off: measured), and the one real-time Blitz animation we reach, a smooth scroll, is waited out by the harness; `queue/anim_timing.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
@@ -2860,6 +2865,65 @@ and `queue/accent` (a case and a row more), 5 Blitz tests.
      harness's `finish_blitz_animations` then waits for it too (up to 700 ms per wheel step).
   3. A Blitz real-time animation beside a running CSS animation is not waited for by the
      harness.
+
+### Q9: edit reports on the desktop (WRITES W5; 2026-11-24)
+
+Desktop work queue item Q9, the desktop side of W5 (31af842).
+
+- **Wiring.** `say!` kind 10 (`Ctx.edit!(op, nums)`) calls the new hosted `Host.edit! : Str,
+  Str => {}` (`platforms/desktop/main.roc`, `Host.roc`; `ops.roc`, `keep.roc` and
+  `ops_keep.roc` are made from main.roc by `scripts/desktop.sh`, so all four flavors have
+  it; glue regenerated). The Rust host's `roc_edit` (`hosted.rs`) calls
+  `engine::add_edit`, which calls the new engine entry `shp_engine_add_edit`
+  (`engine/engine.zig`, `E.addEdit`) at once, during the act; it does so only while the
+  engine runs (`shp_engine_running`), so a task's `Ctx` on its fiber reaches nothing (the
+  engine would ignore it). The numbers are parsed by the engine. No queueing: `runActs`
+  sets the reported lists before the acts and clears them after the refresh.
+- **Stored mark.** The desktop's host code reads the engine's op buffer, not template
+  ops, so the mark needed nothing there (the shared `compile.zig` reads it). The one
+  desktop match on an each's view, `tests/desktop/scripted/ctxtask.roc`, now matches
+  `Keyed(_, Each(...))`, as the DVUI copy does.
+- **Test** (`scripts/desktop.sh edits`, run by `sets`, so in desktop-test):
+  `tests/desktop/sets/edits.roc` (the web's `examples/edits.roc` on the plain desktop
+  platform, 100 rows, each with an inner list) with `edits.txt` under `--shp-check`. Its
+  `expect delta` lines bound the hole and keys calls of each applied report (0 to 4 for
+  swap, remove, move, noop, clear; one range keys call for append, prepend, insert), and
+  its `allocs` lines the Roc allocations of swap, remove and append. A report that does not
+  fit (`past`: insert at 99999; `twostep`: an applied append, then a removal past the end)
+  must reconcile in full (300 to 1,000 calls) with the right rows, and a swap after them
+  applies again. Then a copy whose handlers name `rows` without `=` runs the script
+  without its `expect delta` lines: the same DOM after every step, and per click the
+  calls without -> with reports: swap 403 -> 2, remove 395 -> 2, append 403 -> 11, prepend
+  407 -> 7, insert 415 -> 11, move 415 -> 2, update 415 -> 10, noop 415 -> 2, past 419 ->
+  419, twostep 423 -> 424 (the applied append's range keys call, then the full
+  reconcile), swap again 423 -> 2. Roc allocations without -> with: swap 402 calls /
+  15,272 bytes -> 1 / 56, remove 404 / 29,548 -> 11 / 14,636 (the rest is the app's
+  `remove_at`), append 407 / 21,216 -> 16 / 6,344.
+- **Without the wiring.** A mutant platform (`edits_mutant.roc`, generated and gitignored)
+  whose `say!` drops kind 10 must fail the script; it does, with 52 failures. A handler
+  that names `=rows` promises its reports, so without them the engine leaves the rows as
+  they were: the debug check reports a broken read set, and the texts, counts and render
+  law fail, at the applied steps and at `past` and `twostep` (the fallback runs only when
+  a report arrives). A host that queued the report until after the act behaves the same.
+- **Measurements** (biglist has no list edits, so the test app at more rows, harness,
+  no check): swap 1,000 rows 4,003 -> 2 calls and 4,002 allocations / 152,072 bytes -> 1 /
+  56; remove 3,995 -> 2 calls, 4,010 / 390,784 -> 17 / 239,072. At 10,000 rows: swap 40,003
+  -> 2 calls, 40,002 / 1,520,072 -> 1 / 56; remove 39,995 -> 2 calls, 40,014 / 3,176,472 ->
+  21 / 1,656,760. Wall time of 50 swaps and 20 removes at 10,000 rows in the harness: 8.1 s
+  -> 7.5 s; the harness's render law (`View.render` of every row after each step) and
+  Blitz's resolve dominate it.
+- **Allocation limits.** New: `reports/sets/edits.swap 1 56`, `.remove 11 14636`,
+  `.append 16 6344` (the steps with reports). No existing limit changed: no desktop
+  example uses `on_edit`, and the stored mark allocates nothing in their updates
+  (desktop-test's allocs step passed on the old limits).
+- **CI** (one step at a time, capped, `CI_TIMEOUT=1500`, in this checkout): desktop-test
+  pass (with `edits` and `scripted: ctxtask ok`), desktop-windows, desktop-dev-window,
+  desktop-a11y, desktop-cross (4 targets) and desktop-release-smoke pass. desktop-window
+  failed once on the Q8 animation window check (186 frames, the last 2,881 ms after the
+  first, want within 2,000 ms; load average about 9) and passed on two reruns (the last
+  frame at 1,004 and 1,000 ms): a timing flake under load, unrelated to edits.
+- **Follow-ups.** Q9a (the engine's report lists at deinit: `edits.txt` has `exit-heap
+  1024` until then; an engine change), Q9b (examples that report their edits).
 
 ## 13. Risks
 

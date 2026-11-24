@@ -3,3 +3,5 @@
 ops.roc
 keep.roc
 ops_keep.roc
+# The mutant of `scripts/desktop.sh edits` (say! kind 10 dropped).
+edits_mutant.roc

@@ -1287,6 +1287,14 @@ pub const HostCancel_keyArgs = extern struct {
     arg1: RocStr,
 };
 
+/// Arguments for Host.edit!
+/// Roc signature: Str, Str => {}
+/// Refcounted fields are owned by the hosted function.
+pub const HostEditArgs = extern struct {
+    arg0: RocStr,
+    arg1: RocStr,
+};
+
 /// Arguments for Host.env!
 /// Roc signature: U32 => List(U64)
 /// Refcounted fields are owned by the hosted function.
@@ -1508,6 +1516,14 @@ pub extern fn roc_call(arg0: u32, arg1: u64, arg2: RocStr, arg3: RocListWith(u8,
 /// moved into storage or into the result:
 ///     arg1.decref(roc_host);
 pub extern fn roc_cancel_key(arg0: u32, arg1: RocStr) callconv(.c) void;
+
+/// Hosted symbol for Host.edit!
+/// Roc signature: Str, Str => {}
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     arg0.decref(roc_host);
+///     arg1.decref(roc_host);
+pub extern fn roc_edit(arg0: RocStr, arg1: RocStr) callconv(.c) void;
 
 /// Hosted symbol for Host.env!
 /// Roc signature: U32 => List(U64)

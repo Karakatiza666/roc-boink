@@ -80,6 +80,21 @@ pub extern "C" fn roc_cancel_key(block: u32, key: RocStr) {
     leave();
 }
 
+/// `Host.edit!`: an edit report of the running handler (`Ctx.edit!`, say! kind 10, W5),
+/// passed to the engine now, synchronously, during the act: the engine sets the lists a
+/// handler reports on before its acts and clears them after its refresh, so a report
+/// queued until after the act would be lost.
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_edit(op: RocStr, nums: RocStr) {
+    enter();
+    engine::add_edit(op.as_slice(), nums.as_slice());
+    unsafe {
+        op.decref(host());
+        nums.decref(host());
+    }
+    leave();
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_spawn(f: RocErasedCallable) -> u64 {
     enter();

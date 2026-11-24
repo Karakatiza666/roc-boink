@@ -1744,6 +1744,16 @@ pub struct HostCancelKeyArgs {
     pub arg1: RocStr,
 }
 
+/// Arguments for Host.edit!
+/// Roc signature: Str, Str => {}
+/// Refcounted fields are owned by the hosted function.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HostEditArgs {
+    pub arg0: RocStr,
+    pub arg1: RocStr,
+}
+
 /// Arguments for Host.env!
 /// Roc signature: U32 => List(U64)
 /// Refcounted fields are owned by the hosted function.
@@ -2191,6 +2201,14 @@ unsafe extern "C" {
     /// moved into storage or into the result:
     ///     unsafe { arg1.decref(roc_host); }
     pub fn roc_cancel_key(arg0: u32, arg1: RocStr);
+
+    /// Hosted symbol for Host.edit!
+    /// Roc signature: Str, Str => {}
+    /// Owned arguments. Release each exactly once before returning, unless it is
+    /// moved into storage or into the result:
+    ///     unsafe { arg0.decref(roc_host); }
+    ///     unsafe { arg1.decref(roc_host); }
+    pub fn roc_edit(arg0: RocStr, arg1: RocStr);
 
     /// Hosted symbol for Host.env!
     /// Roc signature: U32 => List(U64)

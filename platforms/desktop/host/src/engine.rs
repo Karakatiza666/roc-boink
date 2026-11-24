@@ -34,6 +34,7 @@ unsafe extern "C" {
     fn shp_engine_anchor(block: u32) -> u32;
     fn shp_engine_first_node(block: u32) -> u32;
     fn shp_engine_running() -> bool;
+    fn shp_engine_add_edit(op_ptr: *const u8, op_len: usize, nums_ptr: *const u8, nums_len: usize);
     fn shp_engine_keep_before(on: bool);
     fn shp_engine_before_model() -> RocBox;
     fn shp_engine_ops(len: *mut usize) -> *const RawOp;
@@ -241,6 +242,16 @@ pub fn first_node(block: u32) -> Option<u32> {
 /// The engine runs now (a hosted function called from a hole, a handler or a commit).
 pub fn running() -> bool {
     unsafe { shp_engine_running() }
+}
+
+/// An edit report of the running handler (`Host.edit!`, WRITES W5): the engine keeps it
+/// for the refresh after the acts. Only while the engine runs a handler's acts (the
+/// hosted function is called from one); elsewhere (a task on its fiber) it is dropped,
+/// as the engine would ignore it.
+pub fn add_edit(op: &[u8], nums: &[u8]) {
+    if running() {
+        unsafe { shp_engine_add_edit(op.as_ptr(), op.len(), nums.as_ptr(), nums.len()) }
+    }
 }
 
 /// R9: keep the model before each write.

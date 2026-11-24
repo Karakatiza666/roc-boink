@@ -55,6 +55,12 @@
 #                                       write labels of tests/desktop/sets/scopes.roc against
 #                                       the same view without labels (fewer hole calls, also
 #                                       for replies and task writes), and its mutant
+#   scripts/desktop.sh edits            WRITES W5 (edit reports) on the plain platform:
+#                                       tests/desktop/sets/edits.roc with edits.txt (the
+#                                       reports applied: fewer hole and keys calls and Roc
+#                                       allocations), the same DOM as a copy without
+#                                       reports, a report that does not fit falls back, and
+#                                       the mutant without say! kind 10 fails (in sets)
 #   scripts/desktop.sh allocs           the allocation gate (docs/SHPC_DESIGN.md 12.3): the
 #                                       `allocs NAME` lines of the harness scripts check the
 #                                       last update's Roc allocation calls and bytes against
@@ -1104,6 +1110,7 @@ sets() {
 		fails=$((fails + 1))
 	fi
 	scopes || fails=$((fails + 1))
+	edits || fails=$((fails + 1))
 	[ $fails -eq 0 ]
 }
 
@@ -1174,6 +1181,101 @@ scopes() {
 	[ $fails -eq 0 ]
 }
 
+# Edit reports on the desktop (WRITES W5, docs/gpu/blitz-design.md 12, "Q9"):
+# tests/desktop/sets/edits.roc with tests/desktop/sets/edits.txt under the debug check on
+# the plain platform. A handler's `Ctx.edit!` (say! kind 10) reaches the engine through
+# `Host.edit!` and `roc_edit` (hosted.rs) during the act, so the refresh applies the
+# report: the script's `expect delta` lines bound the hole and keys calls of the applied
+# steps, and its `allocs` lines the Roc allocations of swap, remove and append
+# (tests/desktop/alloc_limits.txt). Then the same app with `rows` named without `=`
+# (no report applies) runs the script without its `expect delta` lines, allocations
+# recorded, not checked: the DOM after each step must be the same; per step, the applied
+# reports call fewer holes, the report past the end (`past`) as many, and `twostep` (an
+# applied append, then a removal that does not fit) one more, the append's range keys
+# call. Last the mutant platform whose `say!` drops kind 10 (the wiring removed,
+# $PF/edits_mutant.roc, gitignored) must fail the script on its `expect delta` lines.
+edits() {
+	local dir=$OUT/edits m=$OUT/sets-edits src=tests/desktop/sets/edits.roc script=tests/desktop/sets/edits.txt fails=0 exe code
+	rm -rf "$dir" "$m"
+	mkdir -p "$dir" "$m"
+	# Copies one directory as deep as the test's, so the package paths hold.
+	sed -e 's/\.writes("=rows/.writes("rows/' "$src" > "$m/edits_plain.roc"
+	cp "$src" "$m/edits_mutant.roc"
+	sed -e '/^expect delta /d' "$script" > "$dir/plain.txt"
+	if grep -q '"=rows' "$m/edits_plain.roc" || ! grep -q '"rows' "$m/edits_plain.roc"; then
+		echo "desktop: FAIL edits: the copy without reports was not made ($src changed: update edits in scripts/desktop.sh)"
+		return 1
+	fi
+	exe=$(build_app "$src") || { echo "desktop: FAIL edits: $src did not build"; return 1; }
+	code=0
+	SHP_ALLOC_TAG=reports SHP_UI_TRACE="$dir/reports.trace" timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/reports.out" 2> "$dir/reports.err" || code=$?
+	if [ $code -ne 0 ]; then
+		echo "desktop: FAIL edits: $src with $script (exit $code)"
+		grep -A3 FAIL "$dir/reports.out" | cut -c1-200 | head -20
+		fails=$((fails + 1))
+	fi
+	exe=$(build_app "$m/edits_plain.roc") || { echo "desktop: FAIL edits: the copy without reports did not build"; return 1; }
+	code=0
+	ALLOC_RECORD=1 SHP_ALLOC_LIMITS=tests/desktop/alloc_limits.txt SHP_ALLOC_TAG=plain SHP_UI_TRACE="$dir/plain.trace" timeout 120 "$exe" --shp-check --shp-ui "$dir/plain.txt" > "$dir/plain.out" 2> "$dir/plain.err" || code=$?
+	if [ $code -ne 0 ]; then
+		echo "desktop: FAIL edits: the copy without reports (exit $code)"
+		grep -A3 FAIL "$dir/plain.out" | cut -c1-200 | head -20
+		fails=$((fails + 1))
+	fi
+	# The steps and DOM of both, without the `expect delta` steps the copy does not run.
+	local canon
+	canon() { awk '/^> /{skip = ($2 == "expect" && $3 == "delta")} !skip && !/^calls /' "$1"; }
+	if ! diff <(canon "$dir/plain.trace") <(canon "$dir/reports.trace") > "$dir/dom.diff"; then
+		echo "desktop: FAIL edits: the DOM differs with and without reports after a step"
+		cut -c1-200 "$dir/dom.diff" | head -20
+		fails=$((fails + 1))
+	fi
+	# The calls of each click step, in order: "STEP CALLS" (the traces have the same steps).
+	local per
+	per() { awk '/^> /{s = substr($0, 3)} /^calls /{if (s ~ /^click #/) print substr(s, 8), $2}' "$1"; }
+	local line bad=0 summary=""
+	while read -r step with without; do
+		# Up to the plain write (`reset`): the steps after it run on 3 rows or none.
+		[ "$step" = reset ] && break
+		case $step in
+		past) [ "$with" -eq "$without" ] || { echo "desktop: FAIL edits: $step (a report that does not fit) made $with calls, $without without reports"; bad=1; } ;;
+		twostep) [ "$with" -eq $((without + 1)) ] || { echo "desktop: FAIL edits: $step (an applied append, then a report that does not fit) made $with calls, not $without + 1 (the append's range keys call)"; bad=1; } ;;
+		*) [ "$with" -lt "$without" ] || { echo "desktop: FAIL edits: $step made $with calls with its report, $without without"; bad=1; } ;;
+		esac
+		summary+=" $step $without->$with,"
+	done < <(paste -d ' ' <(per "$dir/reports.trace") <(per "$dir/plain.trace" | cut -d ' ' -f 2))
+	[ $bad -eq 0 ] || fails=$((fails + 1))
+	echo "desktop: edits (WRITES W5), $(grep -c '^> ' "$dir/reports.trace") steps, the same DOM without reports; hole and keys calls per click without -> with reports:${summary%,}"
+	local k a b
+	for k in swap remove append; do
+		a=$(sed -n "s#^alloc-limit plain/.*\.$k \([0-9]*\) \([0-9]*\)\$#\1 calls, \2 bytes#p" "$dir/plain.err")
+		b=$(sed -n "s#^\[alloc\] reports/sets/edits\.$k: \([0-9]*\) calls, \([0-9]*\) bytes.*#\1 calls, \2 bytes#p" "$dir/reports.err")
+		echo "desktop: edits: Roc allocations of $k without -> with its report: $a -> $b"
+	done
+	# The mutant platform: kind 10 does not reach the host.
+	python3 -I - "$PF/main.roc" "$PF/edits_mutant.roc" <<-'PY' || return 1
+		import sys
+		s = open(sys.argv[1]).read()
+		old = "\t\t\t10 => Host.edit!(a, b)\n"
+		if s.count(old) != 1:
+		    sys.exit("desktop: FAIL edits: main.roc changed: update the mutant in scripts/desktop.sh")
+		open(sys.argv[2], "w").write("# Generated by scripts/desktop.sh edits: say! kind 10 dropped (a mutant).\n" + s.replace(old, "\t\t\t10 => {}\n"))
+	PY
+	exe=$OUT/bin/edits_mutant
+	rm -f "$exe"
+	"$ROC" build --replace-dep ./platforms/desktop/main.roc ./platforms/desktop/edits_mutant.roc --output="$exe" "$m/edits_mutant.roc" > "$dir/mutant-build.log" 2>&1 || { cat "$dir/mutant-build.log"; echo "desktop: FAIL edits: the mutant did not build"; return 1; }
+	code=0
+	SHP_ALLOC_TAG=reports timeout 120 "$exe" --shp-check --shp-ui "$script" > "$dir/mutant.out" 2> "$dir/mutant.err" || code=$?
+	if [ $code -ne 0 ] && grep -q '^FAIL check: broken promise: read set' "$dir/mutant.out"; then
+		echo "desktop: edits: the mutant without kind 10 fails ($(grep -c '^FAIL' "$dir/mutant.out") failures; the rows stay as they were, as the handlers promise reports): $(grep -m1 '^FAIL check: broken promise' "$dir/mutant.out" | sed 's/^FAIL check: //' | cut -c1-140)"
+	else
+		echo "desktop: FAIL edits: the mutant without kind 10 was not caught (exit $code)"
+		grep FAIL "$dir/mutant.out" | cut -c1-200 | head -5
+		fails=$((fails + 1))
+	fi
+	[ $fails -eq 0 ]
+}
+
 # The allocation gate on the desktop (docs/SHPC_DESIGN.md 12.3; docs/gpu/blitz-design.md
 # 12, "Allocation gate, patch tests, SDK ops flavor, dev quit file"). The harness line
 # `allocs NAME` checks the Roc allocation calls and requested bytes of the last update
@@ -1188,7 +1290,7 @@ allocs() {
 		ui "${ALLOC_UI[@]}" > "$OUT/allocs-record-ui.log" 2>&1 || echo "desktop: allocs: ui failed (see $OUT/allocs-record-ui.log)" >&2
 		sets > "$OUT/allocs-record-sets.log" 2>&1 || echo "desktop: allocs: sets failed (see $OUT/allocs-record-sets.log)" >&2
 		for n in "${ALLOC_UI[@]}"; do grep -h '^alloc-limit ' "$OUT/ui/${n//\//-}.out.err"; done
-		grep -h '^alloc-limit ' "$OUT/sets/ops.err" "$OUT/sets/view.err"
+		grep -h '^alloc-limit ' "$OUT/sets/ops.err" "$OUT/sets/view.err" "$OUT/edits/reports.err"
 		return 0
 	fi
 	local m=$OUT/allocs-mutant exe code=0
@@ -1588,6 +1690,7 @@ run) shift; host > /dev/null; run_app "$@" ;;
 build) shift; host > /dev/null; build_app "$@" ;;
 sets) host > /dev/null; sets ;;
 scopes) host > /dev/null; scopes ;;
+edits) host > /dev/null; edits ;;
 allocs) host > /dev/null; allocs ;;
 ops) ops_flavor && echo "$ROOT/$PF/ops.roc" ;;
 flavors) for f in ops keep ops_keep; do flavor $f && echo "$ROOT/$PF/$f.roc" || exit 1; done ;;

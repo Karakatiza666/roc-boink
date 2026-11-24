@@ -536,6 +536,18 @@ export fn shp_engine_act_writes() u64 {
     return t.handlers[a.index].reply;
 }
 
+/// An edit report of the running handler (`Ctx.edit!`, `Host.edit!`; WRITES W5, 3.4):
+/// `op` (`append`, `remove`, ...) and its numbers split by a space, kept by the engine
+/// for the refresh after the handler's acts (`E.addEdit`: only while a handler that
+/// names a list with `=` runs, and only with the sets; else ignored). The host calls it
+/// from the hosted function, during the act, never after: `runActs` sets and clears the
+/// reports around the acts. Allowed while the engine runs (that is when it is called);
+/// from outside a handler it changes nothing. The strings are borrowed.
+export fn shp_engine_add_edit(op_ptr: [*]const u8, op_len: usize, nums_ptr: [*]const u8, nums_len: usize) void {
+    if (!INIT) return;
+    E.addEdit(op_ptr[0..op_len], nums_ptr[0..nums_len]);
+}
+
 /// The handler or subscription whose acts run now (a read entry): block handle,
 /// whether it is a subscription, its index, and its event (a handler's event name, or
 /// a subscription's argument: "name key" of a task node). Null when none runs:

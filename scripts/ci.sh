@@ -45,7 +45,7 @@
 #                      documents with synthetic input, no window: rect and pixel goldens with
 #                      the bundled font, with the allocation gate's limits per update
 #                      (tests/desktop/alloc_limits.txt) and its mutant; the read and write
-#                      sets (tests/desktop/sets) and dev mode headless (tests/desktop/dev,
+#                      sets (tests/desktop/sets; WRITES W5 edit reports: sets/edits) and dev mode headless (tests/desktop/dev,
 #                      SIGTERM and the quit file; level 3: the model kept over a rebuild,
 #                      keep-*.txt and run.sh --selftest-keep); M4's real IO: the HTTP and WebSocket wire tests
 #                      (tests/desktop/net) and the real suite (tests/desktop/real: CLI apps

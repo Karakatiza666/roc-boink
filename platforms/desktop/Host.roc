@@ -32,6 +32,11 @@ Host :: [].{
 	## debounce timer with that key).
 	cancel_key! : U32, Str => {}
 
+	## An edit report of the running handler (`Ctx.edit!`, `say!` kind 10, W5): its name
+	## (`append`, `remove`, ...) and its numbers split by a space. The host passes it to
+	## the engine during the handler (outside one, the engine ignores it).
+	edit! : Str, Str => {}
+
 	## Start a child of the current scope of the running task. The result is
 	## a thunk, so the host can drop a result nobody took without its type.
 	spawn! : Box(({} => Box(({} -> a)))) => U64

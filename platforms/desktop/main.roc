@@ -39,6 +39,7 @@ platform ""
 	hosted {
 		"roc_call": Host.call!,
 		"roc_cancel_key": Host.cancel_key!,
+		"roc_edit": Host.edit!,
 		"roc_env": Host.env!,
 		"roc_first": Host.first!,
 		"roc_join": Host.join!,
@@ -176,6 +177,10 @@ ctx_for = |block| {
 				_ = Host.call!(49, if (b == "last") 1 else 0, a, [])
 				{}
 			}
+			# An edit report (W5, docs/SHPADOINKLE_WRITES.md 3.4): the host passes it to the
+			# engine at once, while the handler runs, and the refresh after the handler
+			# applies it to the stored eaches of the list the handler names with `=`.
+			10 => Host.edit!(a, b)
 			# Navigation, ports and modals have no desktop meaning.
 			_ => {}
 		},

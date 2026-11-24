@@ -1,0 +1,92 @@
+args "100"
+# Edit reports (WRITES W5) on the desktop: tests/desktop/sets/edits.roc, 100 rows, under
+# --shp-check. scripts/desktop.sh edits runs it on the app and on a copy whose handlers
+# name `rows` without `=` (no report applies: every edit reconciles in full), without the
+# `expect delta` lines there; the DOM after each step must be the same, and the hole and
+# keys calls of each step compared (the applied steps far fewer, `past` the same,
+# `twostep` one more). The `expect delta` lines: an applied report calls no keys hole of
+# the rows and no hole of a row it does not name (a full reconcile of 100 rows is ~400).
+# The engine keeps the capacity of its report lists (hostlib/engine `EDIT_OPS`,
+# `EDIT_NUMS`, `EDIT_UPDATED`) and has no entry that frees them at deinit: Q9 follow-up.
+exit-heap 1024
+expect count "#rows > li" 100
+expect text #count "100"
+# Swap (the first and the last row): two blocks move, nothing is called but the count.
+mark swap
+click #swap
+allocs swap
+expect delta swap calls 0 4
+expect text "#rows > li > i" "r100" @0
+expect text "#rows > li > i" "r1" @99
+# Remove rows 2 and 0 (indexes of the list before): two blocks freed.
+mark remove
+click #remove
+allocs remove
+expect delta remove calls 0 4
+expect count "#rows > li" 98
+expect text "#rows > li > i" "r2" @0
+expect text "#rows > li > i" "r4" @1
+# Append 2: one keys call for the range of the new rows, their holes.
+mark append
+click #append
+allocs append
+expect delta append calls 1 16
+expect count "#rows > li" 100
+expect text "#rows > li > i" "r102" @99
+expect texts "#rows > li:last-child b" "a102" "b102"
+mark prepend
+click #prepend
+expect delta prepend calls 1 12
+expect text "#rows > li > i" "r103" @0
+mark insert
+click #insert
+expect delta insert calls 1 16
+expect text "#rows > li > i" "r104" @1
+expect text "#rows > li > i" "r105" @2
+mark move
+click #move
+expect delta move calls 0 4
+expect text "#rows > li > i" "r104" @0
+expect text "#rows > li > i" "r103" @2
+# Update rows 1 and 2: only their holes (label, tags) are called.
+mark update
+click #update
+expect delta update calls 1 16
+expect text "#rows > li > i" "r105!" @1
+expect text "#rows > li > i" "r103!" @2
+expect text #count "103"
+# No report (its `if` does not run): the rows are as they were, nothing reconciled.
+mark noop
+click #noop
+expect delta noop calls 0 4
+expect text #clicks "1"
+expect count "#rows > li" 103
+# A report that does not fit (insert at 99999, the handler appends): a full reconcile.
+mark past
+click #past
+expect delta past calls 300 1000
+expect count "#rows > li" 104
+expect text "#rows > li > i" "r106" @103
+# Two reports, the second past the end: the append is applied, then a full reconcile.
+mark twostep
+click #twostep
+expect delta twostep calls 300 1000
+expect count "#rows > li" 105
+expect text "#rows > li > i" "r107" @104
+# After the fallbacks the reports apply again, to the rows as they are now.
+mark swap2
+click #swap
+expect delta swap2 calls 0 4
+expect text "#rows > li > i" "r107" @0
+expect text "#rows > li > i" "r104" @104
+# A plain write of the rows (no `=`): the full reconcile.
+click #reset
+expect count "#rows > li" 3
+mark clear
+click #clear
+expect delta clear calls 0 4
+expect count "#rows > li" 0
+expect text #count "0"
+click #append
+expect texts "#rows > li > i" "r108" "r109"
+expect law

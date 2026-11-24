@@ -51,3 +51,13 @@ view/sets/todomvc.edit-key 12 1528
 view/sets/todomvc.clear 6 392
 view/sets/todomvc.toggle-all 14 1144
 view/sets/todomvc.destroy 6 296
+
+# tests/desktop/sets/edits.roc (WRITES W5, Q9; recorded 2026-11-24, same nightly), 100 rows,
+# tests/desktop/sets/edits.txt: the steps whose handler reports its edit of the list
+# (`Html.on_edit`, applied by the engine with no keys call of the rows). The same steps
+# without reports (the copy of `scripts/desktop.sh edits`, a full reconcile) were 402
+# calls / 15,272 bytes (swap), 404 / 29,548 (remove) and 407 / 21,216 (append). The
+# remove's bytes are the app's (`Html.on_edit`'s `remove_at` builds the new list).
+reports/sets/edits.swap 1 56
+reports/sets/edits.remove 11 14636
+reports/sets/edits.append 16 6344
