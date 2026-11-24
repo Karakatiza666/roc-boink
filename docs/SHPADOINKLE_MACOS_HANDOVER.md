@@ -1,0 +1,369 @@
+# Shpadoinkle on macOS: handover brief for the Mac developer's agent
+
+Status: brief, 2026-11-24. Written on Linux before the macOS parts exist (steps T10 to T16 of `docs/SHPC_TARGETS.md`). Step T16 fills the table of 1.3 before handoff. If a row of 1.3 has no state, ask the repository owner before you start.
+
+Reader: a coding agent (Claude Code or similar) on an Apple silicon Mac, working for a developer who did not take part in the Linux work. This file stands alone. Read it all before you plan.
+
+Evidence labels: [source: file:lines] read in the named code or doc; [measured] counted or run; [inferred] reasoning, not checked.
+
+## 1. Purpose and context
+
+### 1.1 What shpadoinkle is
+
+| Item | Fact |
+|---|---|
+| Model | The Shpadoinkle UI model in Roc: a view is a pure function of one model; a handler is a continuation (`Model -> Model`); no `Msg`, no `update` [source: README.md:7] |
+| Layers | 1: platform (block runtime, host); 2: core (`packages/core`: `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Template`); 3: frontend vocabulary (`packages/html` for the web) [source: README.md:11-17] |
+| Engine | One shared engine in Zig (`hostlib/engine`): op list, blocks, keyed reconcile (LIS), gates, subscriptions, tasks, leaving blocks. A host is a comptime parameter `H`; the output is `.html` or `.tree` [source: hostlib/engine/engine.zig:14-30; hostlib/engine/compile.zig:1-30] |
+| Templates | `.shp` files (Svelte-like, with Roc expressions), compiled by `shpc` (Zig, `zig/shpc/`) into Roc modules. `shpc build app.roc` compiles the templates, runs `roc build` and maps errors back to `.shp` lines (`docs/SHPC_DESIGN.md` 5.9, 6) |
+| L3 | The same apps written by hand in Roc with the builders of a vocabulary package and `Lift`/`View`, with no `shpc` |
+| Hosts today | web (wasm), desktop (Blitz, Linux), DVUI (frozen). macOS is new |
+
+### 1.2 What the Linux session built for macOS
+
+The design is `docs/SHPC_TARGETS.md`: a schema per target (D5: a `.zon` file per vocabulary package), the target from the platform line of `app.roc` (D6), the `ops` export for macOS (D7), and the macOS stack of its section 3.5:
+
+```
+app.roc + *.shp --shpc (macOS schema)--> Roc modules (packages/macos encoders)
+        |
+        v
+Roc app --- ops / holes / handlers ---> Zig engine adapter (platforms/macos/engine, .tree output)
+                                             | op buffer: TEMPLATE CLONE TEXT ATTR PROP BOOL ON MOVE REMOVE SUB UNSUB
+                                             v
+                               Swift backend (platforms/macos/host): Applier.swift over the
+                               upstream AppKit views  <--- AppKit events ---> shp_engine_dispatch / fire
+```
+
+The AppKit views come from roc-native-macos (https://github.com/lukewilliamboswell/roc-native-macos, UPL 1.0). Its engine (roc-signals) is not used: the shared shpadoinkle core and engine replace it.
+
+| Step (SHPC_TARGETS 5.2) | Content | Runs on Linux? |
+|---|---|---|
+| T4, T4w | recording-host probes: op stream of counter and todos; table form of `each_window` | yes |
+| T10 | import of the upstream Swift views, encoders, licence files, `platforms/macos/UPSTREAM.md` | copy only |
+| T11 | `packages/macos`: `Mac.roc` (builders, typed props, encoders) and `shp.zon` | `roc test`, `roc check` |
+| T12 | `platforms/macos/main.roc` (Roc platform, `ops` path, target `arm64mac`) | `shpc check` only |
+| T13 | Zig engine adapter `platforms/macos/engine/`, `zig build macos-engine` | replay test; cross-build of `libshp_engine.a` |
+| T14 | Swift backend: `Applier.swift`, event routing, C header, timers; `scripts/macos.sh` | read only (no AppKit on Linux) |
+| T15 | acceptance on Linux: SHPC_TARGETS 5.3 | yes |
+| T16 | this brief and `platforms/macos/README.md` | yes |
+
+### 1.3 State at handoff
+
+T16 fills the "state" column (done, partial, not started) and the commit. Trust this table over the plan: the plan may be ahead of the tree.
+
+| Part | Path | State | Commit | Note |
+|---|---|---|---|---|
+| Schema support in shpc (T5 to T7) | `zig/shpc/src/` | (fill at T16) | | |
+| T4 op-count numbers (C1, C5 evidence) | SHPC_TARGETS 5.2 T4 | (fill at T16) | | |
+| T4w windowed-list form (C3) | `packages/core/Lift.roc`, the T4w test | (fill at T16) | | |
+| Upstream import, upstream commit used | `platforms/macos/UPSTREAM.md` | (fill at T16) | | |
+| Vocabulary and schema | `packages/macos/Mac.roc`, `packages/macos/shp.zon` | (fill at T16) | | |
+| Key design (C4) | `packages/macos/shp.zon` | (fill at T16) | | |
+| Roc platform | `platforms/macos/main.roc` | (fill at T16) | | |
+| Zig engine adapter, ON folded into CLONE (C5) | `platforms/macos/engine/` | (fill at T16) | | |
+| Swift backend | `platforms/macos/host/` | (fill at T16) | | |
+| Build script | `scripts/macos.sh` | (fill at T16) | | |
+| Example `counter_shp`, `todos_shp` | `examples/macos/` | (fill at T16) | | |
+| Guide | `platforms/macos/README.md` | (fill at T16) | | |
+| Effects stage 2 (HTTP, files, storage) | none | not started | | decided by T4f (5.2) |
+| Animation host part (T18) | none | not started | | waits for A10 |
+
+### 1.4 Not tested: never compiled on a Mac
+
+| Item | Why it may fail |
+|---|---|
+| Swift compile of `platforms/macos/host/` | written on Linux with no Swift compiler with AppKit |
+| Link of the app (Zig engine, Roc app object, Swift, frameworks) | the Linux link stops at libobjc and the frameworks [source: docs/gpu/blitz-design.md:1203] |
+| Every run: window, events, lists, timers | no AppKit on Linux |
+| Roc calls on aarch64-macos | the same engine calls are built for `aarch64-apple-darwin` in the desktop host, but not run [source: docs/gpu/blitz-design.md:1198-1205] |
+| Fibers (the desktop task model) under the AppKit run loop | never run on macOS (probe T4f) |
+| Upstream changes after `15f3a0e` | the import used the commit in `UPSTREAM.md`; upstream may be ahead |
+
+### 1.5 Read these first
+
+| Document | Sections | Why |
+|---|---|---|
+| `docs/SHPC_TARGETS.md` | 1.4, 1.5 (comparison, C1 to C6), 2 (decisions D1 to D7), 3.5, 3.6, 5.2 (T4f, T13, T14, T17, T18), 5.5 (benchmark) | the design you finish |
+| `docs/SHPC_DESIGN.md` | 4 (the language), 5.9 (line map), 5.10 (ops export), 6 (build) | `.shp` and `shpc` |
+| `docs/SHPADOINKLE_WRITES.md` | 3 (labels, write descriptors, edit reports), 7 (steps) | sets and edits, which the macOS engine uses as is |
+| `docs/ANIMATION_DESIGN.md` | 4 (engine and ops), 5 (host contract) | for T18 only; do not start it in this PR unless 1.3 says A10 is done |
+| `platforms/macos/UPSTREAM.md` | all | which upstream file became which file here |
+| upstream `docs/architecture.adoc` | views, layout, lists, keys | how the views work |
+
+## 2. Your role and working method
+
+The repository owner asks for this method. Follow it.
+
+- You act as a manager. You plan, dispatch subagents, coordinate, review and integrate. You do not implement large parts yourself.
+- Use the expensive model sparingly: Opus 5.5 at medium effort (model id `claude-opus-5-5`), only for design decisions, hard debugging and the final review of each PR part.
+- Give routine work to cheaper models: `claude-sonnet-5-5` for implementation, `claude-haiku-5-5` for search and mechanical edits.
+
+| Work | Model | Examples |
+|---|---|---|
+| Plan, design decisions | `claude-opus-5-5`, medium effort | the key design (C4), effects stage 2 after T4f, a change to the shared engine |
+| Hard debugging | `claude-opus-5-5`, medium effort | a crash across Swift, Zig and Roc; a layout loop |
+| Final review of each PR part | `claude-opus-5-5`, medium effort | the applier against C1, C2, C6; each engine change |
+| Implementation | `claude-sonnet-5-5` | Swift applier and views, an example as `.shp`, a test driver, a benchmark counter |
+| Search, mechanical edits | `claude-haiku-5-5` | find an upstream API, licence header lines, `UPSTREAM.md` rows, log triage |
+
+Good practice:
+
+| Rule | How |
+|---|---|
+| One heavy job at a time | one `zig build`, `swift build` or `roc build` at a time; no parallel builds from subagents |
+| A time limit on every test driver and run | `timeout` (GNU coreutils `gtimeout` on macOS) around each run; a step limit in each scripted driver, so an endless loop cannot grow memory |
+| Measure before you change | record the number (ms, op count, AppKit call count) before a performance change, and after |
+| A test that fails without each change | for each fix, revert it once and show that its test fails; say so in the PR |
+| Temporary files | in the repository's `.tmp/` (it is in `.gitignore`), not in system temp directories |
+| Small commits | one part per commit; each commit builds |
+| Brief each subagent fully | paths, the C-condition it serves, the gate, what not to touch (1.5, 4.2) |
+
+## 3. Success criteria (definition of done)
+
+All of these, or a deviation explained in the PR.
+
+| # | Criterion |
+|---|---|
+| S1 | Every example of roc-native-macos, at the latest upstream commit when you start, is written again for the shpadoinkle macOS platform with `.shp` templates (3.1). Logic may stay in `.roc` files; not all code has to be in `.shp` |
+| S2 | One or two examples use the L3 form instead: hand-written Roc views (`Mac.roc` builders with `Lift`/`View`, no `shpc`). This proves that the macOS frontend works without `shpc` |
+| S3 | The Mac benchmark (3.3) runs and the PR reports its numbers. A failed pass rule is a finding in the PR; the PR does not block on it |
+| S4 | Conditions C1 to C6 (3.4) are met, or a deviation is explained |
+| S5 | Each example opens its window and does what its upstream version does (its upstream `demo.script` and `tests/*.script` say what) |
+
+Should, not a blocker: a scripted run per example, ported from upstream's `tests/*.script` (for example `click:+;click:+;dump;quit`), with a step and time limit, and its expected dump in the repository.
+
+### 3.1 The examples
+
+Upstream at `15f3a0e` (2026-11-24) has 9 examples and 2 benchmarks [source: gh api repos/lukewilliamboswell/roc-native-macos/git/trees/15f3a0e]. Check the list again at the latest upstream commit when you start (`gh api repos/lukewilliamboswell/roc-native-macos/contents/examples`, and `.../contents/bench`), and add a row for each new example.
+
+| Upstream | Here | Form | Main features | Needs |
+|---|---|---|---|---|
+| `examples/counter` | `examples/macos/counter_shp` | `.shp` | one state, 3 buttons | stage 1 (first app) |
+| `examples/todos` | `examples/macos/todos_shp` | `.shp` | add, toggle, filter (segmented), delete, count; a keyed list | stage 1; benchmark app |
+| `examples/about` | `examples/macos/about` | L3 | `asset_image` (PNG and PDF from `assets/`), segmented control, text styles, the app icon | assets in the bundle |
+| `examples/stopwatch` | `examples/macos/stopwatch` | L3 | an interval only while running (`<shp:every>` under a condition in the `.shp` form), laps list, monospaced digits, default button; a reload test | timers; storage for the reload test [inferred] |
+| `examples/gallery` | `examples/macos/gallery_shp` | `.shp` | tabs over 4 pages, dropdown, slider, text area, symbols, progress bars, text styles, semantic colours named under the pointer (hover), Command-N and Command-K shortcuts | keys (C4), hover |
+| `examples/contacts` | `examples/macos/contacts_shp` | `.shp` | 10,000 contacts in a windowed `table_list`, search filter, selection, detail pane | windowed list (C2, C3) |
+| `examples/http-fetch` | `examples/macos/http_fetch_shp` | `.shp` | URL field, Fetch and Cancel, a new Fetch supersedes the old one, timeout, status, size and start of body | HTTP (stage 2), task cancel |
+| `examples/file-inspector` | `examples/macos/file_inspector_shp` | `.shp` | open panel, Finder drop, file handles (not bytes), SHA-256 digest, preview, save panel | files (stage 2), drop |
+| `examples/workers` | `examples/macos/workers_shp` | `.shp` | off-main-thread jobs (Mandelbrot bands), cancel, crash containment, timeout, `on_cancel: Finish`, file read, a kept preparation | long tasks; expect a deviation (3.4 note) |
+| `bench/rows` | `examples/macos/bench_rows_shp` | `.shp` | N rows (100,000 and more) in a windowed list or a full list, search, selection, a 100 ms tick on a few rows; N from storage at launch | benchmark app; windowed list; storage at boot |
+| `bench/grid` | `examples/macos/bench_grid_shp` | `.shp` | N by N fixed-size boxes, hover makes a cell hot, a one-shot timer per cell cools it; the frame fast path | benchmark app; hover; many timers |
+
+Why L3 for `about` and `stopwatch`: they are small, so the L3 size cost (+15 to 20 %) does not matter, and together they cover assets, a control with choices, a conditional timer and a list.
+
+Note on `workers`: upstream runs each job in a worker instance with its own heap and a crash guard [source: upstream docs/architecture.adoc:536-688]. Shpadoinkle runs tasks as fibers on the main thread [source: docs/gpu/blitz-design.md:1195-1205]. Crash containment and true parallel work are probably not possible without new engine work. Port what fits and explain the rest as a deviation.
+
+### 3.2 L3 rules
+
+- The L3 apps import `packages/macos` and `packages/core` only. No `.shp`, no `shpc` in their build.
+- They use the same platform (`platforms/macos/main.roc`) as the `.shp` apps.
+- Record the app object size of each L3 app beside a `.shp` version of the same app, if you write one [measured].
+
+### 3.3 Mac benchmark
+
+From `docs/SHPC_TARGETS.md` 5.5.
+
+| Item | Content |
+|---|---|
+| Apps | upstream `bench/rows`, `bench/grid`, `examples/todos`; here the `.shp` versions of 3.1 |
+| Split per turn | engine ms, apply ms, layout ms, on both stacks (upstream: `ROC_BENCH=1` [source: upstream host/Host.swift:160-171]) |
+| Counters, both stacks | `makeView`, constraint activations, `insertRows`, `removeRows`, `moveRow`, `stringValue` sets |
+| Scenarios | mount 1,000 rows; type 1 character in a field in a 1,000-row list; swap 2 rows; toggle a filter; scroll a windowed list of 100,000 rows; the 10k frame grid |
+| Also | time to first window, RSS, binary size |
+| Pass rule | AppKit mutation counts equal or lower than upstream; total per turn at most 1.2 times upstream; engine plus apply under 2 ms at 1,000 rows |
+| Runs | same Mac, release builds, power adapter on, 5 runs per scenario, report the median and the spread |
+| On a fail | a finding in the PR with the numbers and the likely cause; not a blocker |
+
+Add the upstream counters in a local patch of your upstream checkout only; do not send that patch upstream as part of this work.
+
+### 3.4 Conditions C1 to C6
+
+Full text and sources: `docs/SHPC_TARGETS.md` 1.5.
+
+| # | Condition | Check on the Mac |
+|---|---|---|
+| C1 | Nodes at CLONE; views and constraints at batch end, or when the table first asks for the row | `makeView` count equals the views in sight; constraint activations per mounted row do not grow with the hole count |
+| C2 | Lazy rows addressed by a handle range; writes to rows not in sight go to a values array, no Node | 100,000 rows mount with views only for the rows in sight |
+| C3 | Windowed lists use a start index and a row count, no px spacers or filler rows | `numberOfRows` equals the list length; no filler row in the table |
+| C4 | Keys have a new design (a schema attribute, or `onkeydown` with a prevent rule) | gallery: Command-N and Command-K work; a field still gets its normal keys |
+| C5 | ON is folded into CLONE in the macOS adapter | 0 ON ops for a 1,000-row mount |
+| C6 | An equal value write is skipped; paint-only batches skip the sync | typing in a field: the caret does not move, the focus stays |
+
+## 4. Deliverable: one PR
+
+### 4.1 Content
+
+One PR to roc-shpadoinkle with:
+
+| Part | Paths |
+|---|---|
+| Frontend | `packages/macos`: the vocabulary (`Mac.roc`), the schema (`shp.zon`), the encoders and their `expect`s |
+| Platform | `platforms/macos`: Roc platform (`main.roc`), Zig adapter (`engine/`), Swift backend (`host/`), licence files, `UPSTREAM.md`, `README.md`; `scripts/macos.sh` |
+| Examples | `examples/macos/...` (3.1) and their scripted runs |
+| Benchmark | the benchmark driver and its results table (in the PR description, and in `platforms/macos/README.md`) |
+
+### 4.2 Changes to shared parts
+
+A change to `hostlib/engine`, `packages/core`, `packages/html`, `platforms/shpadoinkle`, `platforms/desktop` or `zig/shpc` goes in the same PR. Keep such changes few and small. For each one, the PR description gives:
+
+| Field | Content |
+|---|---|
+| Why | the macOS need, and why the macOS adapter cannot do it alone |
+| Web host | what changes for it (normally nothing) |
+| Desktop host | what changes for it (normally nothing) |
+| Evidence | `zig build shpc-test` passes (every HTML golden byte-identical); the release wasm of TodoMVC, jsbench and stress has the same SHA-256 before and after (give both hashes); `zig build test` passes |
+
+`scripts/ci.sh` uses `systemd-run` and runs on Linux only. Say in the PR which checks you ran on the Mac; the reviewer runs `scripts/ci.sh` on Linux.
+
+Do not change `docs/SHPADOINKLE_WRITES.md` or the DVUI parts.
+
+### 4.3 PR description template
+
+```markdown
+## macOS frontend and platform (POC)
+
+Upstream roc-native-macos commit used: <sha> (date)
+Base of this branch: <sha>
+
+### What is in it
+| Part | Paths | State |
+|---|---|---|
+| Frontend | packages/macos | |
+| Platform | platforms/macos, scripts/macos.sh | |
+| Examples | examples/macos/... | |
+
+### Success criteria
+| # | Criterion | Result | Evidence |
+|---|---|---|---|
+| S1 | every upstream example as a .shp app | | |
+| S2 | L3 apps: about, stopwatch | | |
+| S3 | benchmark | pass / fail (finding) | table below |
+| S4 | C1 to C6 | | |
+| S5 | each example does what upstream does | | |
+
+### Examples
+| Upstream | Here | Form | Runs | Scripted run | Deviation |
+|---|---|---|---|---|---|
+
+### Conditions C1 to C6
+| # | Met? | How | Deviation and reason |
+|---|---|---|---|
+
+### Benchmark (median of 5, same Mac: <model, macOS version>)
+| Scenario | Upstream engine/apply/layout ms | Here engine/apply/layout ms | AppKit counts upstream / here | Pass? |
+|---|---|---|---|---|
+Time to first window, RSS, binary size: ...
+
+### Changes to shared parts
+| File | Why | Web host | Desktop host | Evidence (goldens, wasm SHA-256 before/after) |
+|---|---|---|---|---|
+
+### Probe T4f (fibers under the AppKit run loop)
+Result, numbers, and the effects stage 2 decision.
+
+### Open questions answered
+(the list of section 6.2, one answer each)
+
+### Feedback
+(the checklist of section 6.1)
+
+### Tests that fail without their change
+| Test | Change | Shown to fail when reverted? |
+|---|---|---|
+```
+
+## 5. Steps
+
+### 5.1 Environment on the Mac
+
+| Tool | Version | How |
+|---|---|---|
+| macOS | 11 or later, Apple silicon | |
+| Xcode command line tools | current (Swift 5.9 or later [inferred]) | `xcode-select --install`; check `swiftc --version` |
+| Zig | 0.17.0 (`build.zig.zon` `minimum_zig_version`; `scripts/fetch-tools.sh` ZIG_VERSION) | `scripts/fetch-tools.sh` is Linux only; download `zig-aarch64-macos-0.17.0` from ziglang.org into `tools/zig`, or extend the script for Darwin (a change in the PR) |
+| Roc | nightly `2026-11-15-f25da45` (`.roc-version`) | from https://github.com/roc-lang/nightlies/releases, the macOS Apple silicon asset of that tag, into `tools/roc` |
+| GNU coreutils | for `gtimeout` | `brew install coreutils` |
+| gh | any | to read upstream |
+
+If `.roc-version` changed after this brief, use the value in the file.
+
+### 5.2 Build and run
+
+The macOS commands come from T14 and T16. Check them against `platforms/macos/README.md` and the state table (1.3).
+
+| Action | Command |
+|---|---|
+| Build shpc | `tools/zig/zig build shpc` (gives `zig-out/bin/shpc`) |
+| shpc tests (HTML goldens) | `tools/zig/zig build shpc-test` |
+| Encoders | `tools/roc/roc test packages/macos` |
+| Engine adapter | `tools/zig/zig build macos-engine` (on the Mac, native) |
+| Host (Swift and engine into `platforms/macos/targets/arm64mac/libhost.a`) | `scripts/macos.sh host` |
+| Check an app | `zig-out/bin/shpc check examples/macos/counter_shp/app.roc` |
+| Build an app | `zig-out/bin/shpc build examples/macos/counter_shp/app.roc` |
+| Run an app | `scripts/macos.sh run counter_shp` |
+| L3 app | `tools/roc/roc build examples/macos/about/app.roc`, then `scripts/macos.sh run about` |
+
+Wrap each run in `gtimeout` while you test.
+
+### 5.3 Order of work
+
+| # | Work | Gate | Model |
+|---|---|---|---|
+| 1 | Read 1.5; check 1.3; check upstream for new commits and examples (3.1) | a plan with one row per example | Opus |
+| 2 | Probe T4f: one fiber task that yields across a `Timer` callback in a running `NSApplication`, then resumes and ends (SHPC_TARGETS 5.2 T4f) | 100 runs, no crash; stack size and switch cost [measured]; the effects stage 2 decision | Sonnet builds, Opus decides |
+| 3 | Make the host build: Swift compile, Zig engine, link | `scripts/macos.sh host` passes | Sonnet; Opus for link or ABI failures |
+| 4 | Counter (`counter_shp`) | window opens; +, -, reset work; scripted run passes | Sonnet |
+| 5 | Todos (`todos_shp`) | add, toggle, filter, delete, keyed moves; a field keeps focus and caret (C6) | Sonnet; Opus reviews C1, C5, C6 |
+| 6 | Benchmark apps (`bench_rows_shp`, `bench_grid_shp`) and the counters on both stacks | C2, C3 checks of 3.4; the benchmark table (3.3) | Sonnet; Opus reviews the numbers |
+| 7 | L3 apps: `about`, `stopwatch` | S2 | Sonnet |
+| 8 | Effects stage 2 as decided in step 2: storage, HTTP, files | `http_fetch_shp`, `file_inspector_shp` run | Opus designs, Sonnet builds |
+| 9 | The rest: `gallery_shp` (keys, C4; hover), `contacts_shp`, `workers_shp` | S1, S5; deviations written | Sonnet; Opus for C4 |
+| 10 | Final review of each PR part; shared-part evidence (4.2); PR description (4.3) | every criterion of 3 has a result | Opus |
+
+Stop and ask the repository owner if a step needs a change to the shared engine that changes the web or desktop output.
+
+## 6. Feedback
+
+### 6.1 Checklist (put the answers in the PR)
+
+| Item | Answer |
+|---|---|
+| Host builds (yes or no; the log of the first failure) | |
+| Fixes needed to compile the Swift written on Linux (count and kind) | |
+| Counter runs | |
+| Todos runs: add, toggle, filter, delete, keyed moves | |
+| A text field keeps focus and caret while typing | |
+| A list of 1,000 rows scrolls; a windowed list of 100,000 rows scrolls | |
+| One wrong typed attribute gives a `roc check` error at the `.shp` line | |
+| One unknown element or attribute gives a `shpc` error at the `.shp` line | |
+| Time to first window | |
+| Crashes, with their logs | |
+| What in this brief or in `platforms/macos/README.md` was wrong or hard | |
+
+### 6.2 Open questions to answer in the PR
+
+| # | Question |
+|---|---|
+| O1 | T4f: do fibers work under the AppKit run loop? Which route for effects stage 2 (the desktop fiber scheduler, or Swift effects from upstream)? |
+| O2 | C4: which key design (a schema attribute, or `onkeydown` with a prevent rule), and why? |
+| O3 | Linking: Xcode SDK, or upstream's `.tbd` stubs (an app links on any system)? |
+| O4 | Element names without the `ui-` prefix (SHPC_TARGETS 3.5): keep them? |
+| O5 | `workers`: what was ported, what was not, and what engine work would close the gap? |
+| O6 | Benchmark: did the pass rule hold? If not, where does the time go (engine, apply, layout)? |
+| O7 | Did the shared engine, core or shpc change? If yes, the evidence of 4.2 |
+| O8 | Did upstream change after the commit in `UPSTREAM.md`? What did you take from it? |
+| O9 | Binary size and time to first window against upstream |
+| O10 | Can the upstream recorded tests (`tests/*.script`, `.expected`) run on this platform as they are, or is a new dump format better? |
+
+## 7. Licence
+
+roc-native-macos is under the Universal Permissive License (UPL) 1.0; its engine modules come from roc-signals, also UPL 1.0 [source: upstream README.md:117-121]. The rules of `docs/SHPC_TARGETS.md` 3.6 apply:
+
+| Item | Rule |
+|---|---|
+| `platforms/macos/LICENSE-UPL` | the upstream `LICENSE` as it is, with its copyright line |
+| `platforms/macos/THIRD_PARTY_LICENSES.md` | the upstream file, less the entries of parts not copied |
+| `platforms/macos/UPSTREAM.md` | the upstream commit; per file: path here, upstream path, kept, changed or dropped |
+| Every file taken from upstream (copied or changed) | keep its notice; first comment line `From roc-native-macos <commit>, UPL 1.0 (see platforms/macos/LICENSE-UPL)` |
+| A file taken from upstream after handoff | the same rules; add its row to `UPSTREAM.md` |
