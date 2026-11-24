@@ -12,6 +12,7 @@
 //!
 //! Lines are tokens as in the task scripts (`script::tokenize`: words, double-quoted
 //! strings, `@n` for the nth match, `# ` comments). The first line may be `args "..."`.
+//! A line `web: STEP` is a step of the web runner only (tests/parity): the harness skips it.
 //!
 //! ```text
 //! size W H [SCALE] | resize W H [SCALE]   the viewport (logical px, default 480 640 1); the
@@ -52,15 +53,17 @@
 //! screenshot PATH            the document painted with vello_cpu (PNG)
 //! dump rects                 print the rect dump (no check; for writing tests)
 //! expect text SEL "t" | texts SEL "t"... | value SEL "t" | checked SEL true|false
+//! expect entry SEL "t"       "t" is one entry of the element's ", "-joined text (a log)
 //! expect attr SEL NAME "v" | noattr SEL NAME | count SEL N | focus SEL | nofocus
 //! expect ns SEL html|svg|math   the element's namespace (Q0: parts cloned into an `svg`)
 //! expect model "m" | model-has "part" | law | dom "canon" | title "t" | ime on|off
 //! expect ime-area | visible SEL | hidden SEL | css SEL PROP "value"
 //! expect animating true|false   a document has a running transition or animation (it
 //!                            needs frames; Blitz's `is_animating`), after a resolve
-//! expect animations SEL N [subtree]   N pending, running or paused transitions and
-//!                            animations on SEL (and its descendants with `subtree`;
-//!                            Blitz's `get_animations`, as `getAnimations({ subtree })`)
+//! expect animations SEL N [subtree]   N relevant transitions and animations of SEL
+//!                            (pending, running, paused, or finished with a forwards fill;
+//!                            with `subtree` also its pseudo-elements' and descendants'):
+//!                            Blitz's `get_animations`, as `getAnimations({ subtree })`
 //! expect selection SEL A B   the field's selection (characters; A = B: the caret)
 //! expect rect SEL X Y W H    the element's border box (client px, to 0.5 px)
 //! expect scroll SEL|viewport X Y   the scroll offset (px, to 0.5 px)
@@ -652,6 +655,8 @@ impl Run {
         let cmd = w[0].as_str();
         match (cmd, w.len()) {
             ("args", 2) => {}
+            // A step of the web runner only (tests/parity, Q14): the desktop skips it.
+            ("web:", _) => {}
             ("close", 1) | ("close", 2) => {
                 let k = if w.len() == 2 {
                     match self.find_window(&w[1], t.nth) {
@@ -1006,6 +1011,13 @@ impl Run {
                     return Err(format!("text of {}: {got:?}, expected {:?}", w[1], w[2]));
                 }
             }
+            ("entry", 3) => {
+                let n = self.find(&w[1], nth)?;
+                let got = b().text_content(n);
+                if !got.split(", ").any(|e| e == w[2]) {
+                    return Err(format!("entry of {}: no {:?} in {got:?}", w[1], w[2]));
+                }
+            }
             ("texts", _) if w.len() >= 2 => {
                 view::flush();
                 let all = ui::all();
@@ -1184,8 +1196,8 @@ impl Run {
                     let names: Vec<String> = list
                         .iter()
                         .map(|a| match &a.kind {
-                            blitz_dom::AnimationKind::Transition { property_name } => format!("transition {property_name}"),
-                            blitz_dom::AnimationKind::Animation { animation_name } => format!("animation {animation_name}"),
+                            blitz_dom::AnimationKind::Transition { property_name } => format!("transition {property_name}{} {:?}", a.pseudo_element, a.state),
+                            blitz_dom::AnimationKind::Animation { animation_name } => format!("animation {animation_name}{} {:?}", a.pseudo_element, a.state),
                         })
                         .collect();
                     return Err(format!("animations of {}: {} ({names:?}), expected {want}", w[1], list.len()));

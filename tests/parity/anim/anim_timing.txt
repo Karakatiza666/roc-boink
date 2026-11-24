@@ -19,4 +19,6 @@ expect scroll viewport 0 948
 wheel #spacer -100
 expect animating false
 expect scroll viewport 0 848
+# Every event of the wrappers, with its event data (the property or animation name; Q8g).
+expect text #all "a1 animationstart fadein, a1 animationend fadein, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitionend opacity"
 expect law

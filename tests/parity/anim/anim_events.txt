@@ -8,12 +8,15 @@ advance 0
 expect text #log "a1 start"
 advance 1100
 expect text #log "a1 start, a1 end"
-expect animations #boxes 0 subtree
+# 1: the ended `forwards` animation of #a1 is still relevant (Web Animations 1 4.6.7: its
+# fill is in effect; Q8e).
+expect animations #boxes 1 subtree
 click #go
 advance 0
 expect text #log "a1 start, a1 end, run"
 expect animations #t1 1
-expect animations #boxes 1 subtree
+# 2: #t1 and the fill of #a1.
+expect animations #boxes 2 subtree
 expect animations #boxes 0
 advance 1100
 expect text #log "a1 start, a1 end, run, t1 end"
@@ -22,4 +25,6 @@ advance 300
 click #go
 advance 0
 expect text #log "a1 start, a1 end, run, t1 end, run, t1 cancel, run"
+# Every event of the wrappers, with its event data (the property or animation name; Q8g).
+expect text #all "a1 animationstart fadein, a1 animationend fadein, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitionend opacity, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitioncancel opacity, t1 transitionrun opacity, t1 transitionstart opacity"
 expect law

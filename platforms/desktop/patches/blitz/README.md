@@ -92,6 +92,12 @@ passed; `cargo check` of `blitz-dom` (with `writing-mode,resolve-stats`), `blitz
 `blitz-shell`, `dioxus-native-dom`, `blitz-vibey-script` with no code warnings. Their tests
 are the host's (`perf.rs`: `a11y_label_lookup_walks_no_document`,
 `a11y_inline_box_beside_blocks_moves`, the label steps of `a11y_updates_match_the_whole_tree`).
+0045–0047 (desktop work queue Q8e, Q8f and Q5d, `docs/gpu/blitz-design.md` 12), the same
+way and with Stylo 0008: `cargo test -p blitz-tests --test all` 483 passed and the same 2
+failed (`inline_svg_restyle`), with the 7 new tests of `animation_events` and
+`inline_rects_dropped_nodes`; `cargo test -p blitz-dom --no-default-features --features
+svg,woff,accessibility` 131 passed and the same 1 failed; `cargo test -p blitz-paint` 12
+passed; `cargo check` of `blitz-dom` (with `writing-mode,resolve-stats`) with no code warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
@@ -126,6 +132,9 @@ drop or rebase them together. 0034 edits 0033's lines in `draw_input` and adds t
 of Stylo 0002 and does not compile without it; 0036's pref only has an effect with Stylo
 0003). 0035, 0036 and 0037 each add a line to `tests/blitz-tests/tests/all.rs`, so they stack
 there. 0038 edits 0034's lines in `draw_input` and adds tests to 0033's `accent_color.rs`.
+0037 → 0045 → 0046 (`animations.rs`, `resolve_stylist`'s animation loop and
+`animation_events.rs`; 0045 lists the finished animations that Stylo 0008 keeps). 0047 adds
+a line to `tests/blitz-tests/tests/all.rs` after 0037's.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -163,10 +172,13 @@ there. 0038 edits 0034's lines in `draw_input` and adds tests to 0033's `accent_
 | 0032 | focus fixup | Q3b | `queue/focus` (measured); blitz-tests `focus_fixup` | low |
 | 0033 | checkbox and radio accent from `accent-color` | Q4 | `queue/accent` (measured: its pixel golden), `m3/todos-look`; blitz-tests `accent_color` | low |
 | 0034 | tick and radio gap keep contrast with the accent | Q4a | `queue/accent` (measured: its pixel golden, 214 pixels differ without it); blitz-tests `accent_color` | low |
-| 0035 | `prefers-reduced-motion` from the viewport | Q8 | `queue/anim_motion` (measured); blitz-tests `reduced_motion`; host build | low |
-| 0036 | `@starting-style` enabled | Q8 | `queue/anim_starting` (measured); blitz-tests `starting_style` | low |
-| 0037 | transition and animation events; `get_animations` | Q8 | `queue/anim_events` (measured); blitz-tests `animation_events`; host build | medium |
+| 0035 | `prefers-reduced-motion` from the viewport | Q8 | `parity/anim/anim_motion` (measured); blitz-tests `reduced_motion`; host build | low |
+| 0036 | `@starting-style` enabled | Q8 | `parity/anim/anim_starting` (measured); blitz-tests `starting_style` | low |
+| 0037 | transition and animation events; `get_animations` | Q8 | `parity/anim/anim_events` (measured); blitz-tests `animation_events`; host build | medium |
 | 0038 | a translucent accent pre-composed over Canvas | Q4b | `queue/accent` (measured: its pixel golden); blitz-tests `accent_color` | low |
+| 0045 | `get_animations`: the relevant animations (Web Animations 1) | Q8e | `parity/anim/anim_events`, `anim_mix`, `anim_starting`; blitz-tests `animation_events` (measured) | low |
+| 0046 | animation events in scheduled time and composite order | Q8f | `parity/anim/anim_starting`, `anim_clock`; blitz-tests `animation_events` (measured) | medium |
+| 0047 | no panic on dropped nodes in an inline element's client rects | Q5d | blitz-tests `inline_rects_dropped_nodes` (measured); host `a11y_updates_match_the_whole_tree` | low |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
@@ -1270,7 +1282,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Touches:** `blitz-traits/src/shell.rs` (`Viewport`), `blitz-dom/src/stylo/device.rs`
   (`DeviceChanges`, `make_media_data`), `blitz-dom/src/resolve.rs` (subdocuments).
   `tests/blitz-tests/tests/reduced_motion.rs` (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/anim_motion.txt` (`motion reduce|no-preference`).
+- **Covered by:** `tests/parity/anim/anim_motion.txt` (`motion reduce|no-preference`).
   **Measured** (2026-11-23): with `make_media_data` passing `false` (a mutant) the `reduce`
   lines fail. blitz-tests `reduced_motion` (3 tests; 1 fails with that mutant, 2 guard the
   default and a change back).
@@ -1294,7 +1306,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   value at once.
 - **Touches:** `blitz-dom/src/stylo/prefs.rs`. `tests/blitz-tests/tests/starting_style.rs`
   (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/anim_starting.txt`. **Measured** (2026-11-23): with the
+- **Covered by:** `tests/parity/anim/anim_starting.txt`. **Measured** (2026-11-23): with the
   pref line removed every value is 1. blitz-tests `starting_style` (4 tests; 2 fail without
   the pref, 2 guard an element without a starting style and a later restyle).
 - **Rebase risk:** low.
@@ -1333,7 +1345,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
     `transitionrun`, and `transitionstart` at once when its delay is over, the spec's "idle
     → active"; a new animation past its delay: `animationstart`; canceled ones:
     `transitioncancel`, `animationcancel`, before Blitz clears them). They are queued on the
-    document as user-agent events, sorted by node (deterministic), after the traversal.
+    document as user-agent events, sorted by node (deterministic), after the traversal
+    (since 0046 in the order of Web Animations 1).
   - `BaseDocument::get_animations(node, subtree)`: the pending, running and paused
     transitions and animations of an element and its pseudo-elements (and its descendants'
     with `subtree`), read-only, as `AnimationInfo { node, pseudo_element, kind, state }`.
@@ -1347,7 +1360,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `blitz-dom/src/events/mod.rs`, `blitz-dom/src/lib.rs`,
   `dioxus-native-dom/src/dioxus_document.rs`. `tests/blitz-tests/tests/animation_events.rs`
   (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/anim_events.txt` (the app's `transitionend`,
+- **Covered by:** `tests/parity/anim/anim_events.txt` (the app's `transitionend`,
   `transitioncancel`, `animationstart`, `animationend` handlers, a `transitionrun` handler
   on the parent: the events bubble; `expect animations`). **Measured** (2026-11-23): with the
   queueing call removed (a mutant) the log stays empty. blitz-tests `animation_events` (8
@@ -1358,8 +1371,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
     drops events of dropped nodes).
   - Stylo's `iterate_if_necessary` moves one iteration per resolve, so a resolve after a
     long pause gives one `animationiteration`, not one per missed iteration.
-  - A finished animation that still fills (`forwards`) is not listed by `get_animations`
-    (the spec counts it relevant; Stylo drops finished animations from its set).
+  - A finished animation that still fills (`forwards`) was not listed by `get_animations`;
+    since 0045 and Stylo 0008 it is (desktop work queue Q8e).
 - **Rebase risk:** medium (`resolve_stylist`'s animation loop).
 - **Drop when:** upstream fires these events.
 - **Look for:** `TransitionEnd` in `DomEventData`.
@@ -1564,6 +1577,94 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   indexed (the name check).
 - **Rebase risk:** low (the hooks sit next to the id map's). **Drop when:** upstream names
   controls from their labels without a document query.
+
+### 0045 List the relevant animations in get_animations, as Web Animations 1 defines them
+
+- **File:** `0045-List-the-relevant-animations-in-get_animations-as-We.patch` (+83 −10, 3
+  files; the code +29 −9).
+- **Milestone:** desktop work queue Q8e (found by the parity check A3w,
+  `docs/ANIMATION_DESIGN.md` 8.2). **Patch rule:** a bug in our own 0037 against the spec.
+- **What / why:** [Web Animations 1](https://drafts.csswg.org/web-animations-1/#dom-animatable-getanimations)
+  §6.8: "If options is passed with subtree set to true, then return the set of relevant
+  animations for a subtree of target. Otherwise, return the set of relevant animations for
+  target." The target is the element, so without `subtree` its pseudo-elements' animations
+  are not listed; 0037 listed every set of the element, pseudo-elements too. §4.6.7: an
+  animation is relevant if "its associated effect is current or in effect"; a finished CSS
+  animation with `animation-fill-mode: forwards` (or `both`) is in effect, so it is listed,
+  with the new play state `Finished`. A completed transition is not (its fill is backwards).
+  `resolve_stylist` does not restyle, on each resolve, an element whose animations and
+  transitions are all finished (Stylo 0008 now keeps such sets; their fill does not change
+  over time).
+- **Without it:** `parity/anim/anim_events` (`expect animations #boxes 1 subtree` gives 0),
+  `anim_mix` and `anim_starting` (`expect animations #m3 0` and `#s3 0` give 1) fail.
+- **Touches:** `blitz-dom/src/animations.rs` (`AnimationPlayState::Finished`,
+  `get_animations`), `blitz-dom/src/stylo/traversal.rs` (`resolve_stylist`).
+  `tests/blitz-tests/tests/animation_events.rs`.
+- **Covered by:** blitz-tests `get_animations_leaves_out_pseudo_elements_without_subtree`,
+  `get_animations_keeps_a_finished_animation_that_fills`, `a_forwards_fill_survives_a_later_restyle`
+  (Stylo 0008); the three parity scripts above. **Measured** (2026-11-24): see "Q8e, Q8f,
+  Q8g, Q14, Q15 and Q5d" in `docs/gpu/blitz-design.md` 12.
+- **Rebase risk:** low. **Drop when:** upstream has `get_animations` with these semantics.
+
+### 0046 Dispatch animation events in scheduled time and composite order
+
+- **File:** `0046-Dispatch-animation-events-in-scheduled-time-and-comp.patch` (+211 −22, 3
+  files; the code +131 −21).
+- **Milestone:** desktop work queue Q8f. **Patch rule:** a bug in our own 0037 against the
+  spec.
+- **What / why:** [Web Animations 1](https://drafts.csswg.org/web-animations-1/#update-animations-and-send-events)
+  §4.4 step 6: "Perform a stable sort of the animation events in events to dispatch as
+  follows: Sort the events by their scheduled event time such that events that were
+  scheduled to occur earlier sort before events scheduled to occur later ... Within events
+  with equal scheduled event times, sort by their composite order." [CSS Transitions
+  2](https://drafts.csswg.org/css-transitions-2/#animation-composite-order) §4.1: "CSS
+  Transitions have an earlier composite order that CSS Animations"; "if the owning element
+  of A and B differs, sort A and B by tree order of their corresponding owning elements"
+  (element, `::marker`, `::before`, other pseudo-elements by name, `::after`, element
+  children); "if A and B have different transition generation values, sort by their
+  corresponding transition generation in ascending order"; then by the property name.
+  [CSS Animations 2](https://drafts.csswg.org/css-animations-2/#animation-composite-order)
+  §2.2: animations "based on their position in the computed value of the animation-name
+  property", canceled ones first. 0037 sorted by node id (the order of allocation). Each
+  collected event now has its scheduled time (a transition: created at its start time minus
+  its delay, started at the interval start, ended at start time plus duration; an
+  animation: from its first iteration's start, its iteration start, its end; a cancel: now)
+  and the keys of its animation; `queue` sorts stably by time, then by the composite order
+  (tree order from the child indices of the owning element). `get_animations` returns its
+  list in the composite order too (§6.8).
+- **Without it:** blitz-tests `transition_events_come_before_animation_events_of_the_same_time`,
+  `events_sort_by_their_scheduled_time_first`, `events_of_one_time_follow_tree_order_not_node_ids`
+  and `a_pseudo_element_comes_after_its_element` fail (measured, 2026-11-24).
+- **Touches:** `blitz-dom/src/animations.rs`, `blitz-dom/src/stylo/traversal.rs` (the
+  animation's index). `tests/blitz-tests/tests/animation_events.rs`.
+- **Limits:** the transition generation is the time the transition was created (two
+  style changes in one resolve share it; then the property name decides).
+- **Rebase risk:** medium (the same functions as 0037). **Drop when:** upstream fires these
+  events in this order.
+
+### 0047 Skip dropped nodes in the client rects of an inline element
+
+- **File:** `0047-Skip-dropped-nodes-in-the-client-rects-of-an-inline-.patch` (+55 −1, 3
+  files; the code +3 −1).
+- **Milestone:** desktop work queue Q5d. **Patch rule:** a crash (a bug in upstream code).
+- **What / why:** between a DOM mutation and the next `resolve`, the text layout of an inline
+  root can still hold glyph runs of a node the mutation dropped. `inline_fragment_boxes`
+  walked up from each run with `Node::with`, which panics on a dropped node. The hover
+  dispatch of a pointer move asks for the hovered element's client rect
+  (`adjust_element_coords`), so a pointer move after a `<label>` among block rows was
+  removed, and before the next resolve, crashed. The window can deliver that move: the
+  host applies ops when a handler, a timer or a task updates the model, and resolves only
+  at the next redraw, while winit delivers input events first (`ui::deliver` applies
+  pending ops and dispatches at once). Upstream already skips dropped nodes in the hit test
+  for this gap (`hit_test_dropped_nodes.rs`). A run of a dropped node is now not in the
+  target (the target is in the tree).
+- **Without it:** blitz-tests `inline_rects_skip_dropped_nodes` panics at
+  `node.rs` (`Node::with`, measured 2026-11-24); the host's
+  `a11y_updates_match_the_whole_tree` needed a resolve after each label removal (removed
+  with this patch).
+- **Touches:** `blitz-dom/src/node/node.rs` (`inline_fragment_boxes`).
+  `tests/blitz-tests/tests/inline_rects_dropped_nodes.rs` (new), `all.rs`.
+- **Rebase risk:** low. **Drop when:** upstream does not panic there.
 
 ## Not patched
 

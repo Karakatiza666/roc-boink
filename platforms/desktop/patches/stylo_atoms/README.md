@@ -29,7 +29,7 @@ passed), Blitz's tests (`../blitz/README.md`, 0035) and the host's suites.
 - **Without it:** Stylo 0002 does not compile (`atom!` has no such atom).
 - **Touches:** `static_atoms.txt`.
 - **Covered by:** the host build (Stylo 0002 uses it); through 0002,
-  `tests/desktop/queue/anim_motion.txt`.
+  `tests/parity/anim/anim_motion.txt`.
 - **Rebase risk:** low (one line in a sorted list).
 - **Drop when:** upstream's list has `prefers-reduced-motion`.
 - **Look for:** `prefers-reduced-motion` in `static_atoms.txt`.

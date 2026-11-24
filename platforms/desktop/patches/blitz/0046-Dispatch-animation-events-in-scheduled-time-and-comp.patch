@@ -1,0 +1,440 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 24 Nov 2026 16:25:52 +0400
+Subject: [PATCH 46/46] Dispatch animation events in scheduled time and
+ composite order
+
+Web Animations 1 4.4 step 6 sorts the events of an update by their
+scheduled event time, then by the composite order of their animations.
+CSS Transitions 2 4.1 and CSS Animations 2 2.2 define that order:
+transitions before animations; owning elements in tree order, with an
+element's pseudo-elements after it (::marker, ::before, others,
+::after); then the transition generation and the property name, or the
+position in animation-name. We sorted by node id, which follows the
+order of allocation, not the tree. getAnimations() returns its list in
+the same composite order (6.8).
+---
+ packages/blitz-dom/src/animations.rs        | 148 +++++++++++++++++---
+ packages/blitz-dom/src/stylo/traversal.rs   |   4 +-
+ tests/blitz-tests/tests/animation_events.rs |  81 ++++++++++-
+ 3 files changed, 211 insertions(+), 22 deletions(-)
+
+diff --git a/packages/blitz-dom/src/animations.rs b/packages/blitz-dom/src/animations.rs
+index dad98efa..11672b9e 100644
+--- a/packages/blitz-dom/src/animations.rs
++++ b/packages/blitz-dom/src/animations.rs
+@@ -106,11 +106,66 @@ fn current_iteration(a: &Animation) -> f64 {
+     }
+ }
+ 
++/// What an event's animation contributes to its place in the dispatch order.
++enum Origin {
++    /// A CSS transition: its transition generation (the time it was created) and property
++    Transition { generation: f64, property: String },
++    /// A CSS animation: its name, whether it was canceled, its index in its set
++    Animation { name: style::Atom, canceled: bool, index: usize },
++}
++
++/// One collected event and its sort keys.
++struct Queued {
++    node: NodeId,
++    data: DomEventData,
++    /// Web Animations 1 §4.5.18: when "the event would ideally have been dispatched"
++    time: f64,
++    pseudo: Option<PseudoElement>,
++    origin: Origin,
++}
++
+ /// The events of one resolve, collected while the animation sets are locked and
+-/// queued on the document afterwards, in node order (deterministic).
++/// queued on the document afterwards, sorted as Web Animations 1 §4.4 step 6 says.
+ #[derive(Default)]
+ pub(crate) struct AnimationEvents {
+-    events: Vec<(NodeId, DomEventData)>,
++    events: Vec<Queued>,
++}
++
++/// CSS Transitions 2 §4.1 and CSS Animations 2 §2.2: element, `::marker`, `::before`,
++/// other pseudo-elements by name, `::after` (the element's children come after all).
++fn pseudo_rank(p: &Option<PseudoElement>) -> (u8, String) {
++    let Some(p) = p else { return (0, String::new()) };
++    let name = p.to_css_string();
++    let rank = match name.as_str() {
++        "::marker" => 1,
++        "::before" => 2,
++        "::after" => 4,
++        _ => 3,
++    };
++    (rank, name)
++}
++
++/// The child indices from the root to `node`: compared as lists they give tree order.
++fn tree_path(nodes: &NodeTree, node: NodeId) -> Vec<usize> {
++    let mut path = Vec::new();
++    let mut at = node;
++    while let Some(parent) = nodes.get(at).and_then(|n| n.parent) {
++        let index = nodes[parent].children.iter().position(|c| *c == at).unwrap_or(usize::MAX);
++        path.push(index);
++        at = parent;
++    }
++    path.reverse();
++    path
++}
++
++/// The index of `name` in the `animation-name` of the owning element (or its pseudo-element).
++fn name_position(nodes: &NodeTree, node: NodeId, pseudo: &Option<PseudoElement>, name: &style::Atom) -> Option<usize> {
++    let data = nodes.get(node)?.element_data()?.stylo_element_data.get()?;
++    let style = match pseudo {
++        None => data.styles.get_primary()?,
++        Some(p) => data.styles.pseudos.get(p)?,
++    };
++    style.get_ui().animation_name_iter().position(|n| n.as_atom() == Some(name))
+ }
+ 
+ impl AnimationEvents {
+@@ -120,13 +175,21 @@ impl AnimationEvents {
+         t: &Transition,
+         make: fn(BlitzTransitionEvent) -> DomEventData,
+         elapsed: f64,
++        time: f64,
+     ) {
+         let data = BlitzTransitionEvent {
+             property_name: property_name(t),
+             elapsed_time: elapsed,
+             pseudo_element: pseudo_name(key),
+         };
+-        self.events.push((node_of(key), make(data)));
++        self.events.push(Queued {
++            node: node_of(key),
++            data: make(data),
++            time,
++            pseudo: key.pseudo_element.clone(),
++            // Stylo's start time is the creation time plus the delay.
++            origin: Origin::Transition { generation: t.start_time - t.delay, property: property_name(t) },
++        });
+     }
+ 
+     fn animation(
+@@ -135,13 +198,21 @@ impl AnimationEvents {
+         a: &Animation,
+         make: fn(BlitzAnimationEvent) -> DomEventData,
+         elapsed: f64,
++        time: f64,
++        index: usize,
+     ) {
+         let data = BlitzAnimationEvent {
+             animation_name: a.name.to_string(),
+             elapsed_time: elapsed,
+             pseudo_element: pseudo_name(key),
+         };
+-        self.events.push((node_of(key), make(data)));
++        self.events.push(Queued {
++            node: node_of(key),
++            data: make(data),
++            time,
++            pseudo: key.pseudo_element.clone(),
++            origin: Origin::Animation { name: a.name.clone(), canceled: a.state == AnimationState::Canceled, index },
++        });
+     }
+ 
+     /// A transition's state was moved before the traversal (`resolve_stylist`'s tick):
+@@ -159,6 +230,7 @@ impl AnimationEvents {
+                 t,
+                 DomEventData::TransitionStart,
+                 transition_interval_start(t),
++                t.start_time + transition_interval_start(t),
+             );
+         }
+         if *was != AnimationState::Finished && t.state == AnimationState::Finished {
+@@ -168,6 +240,7 @@ impl AnimationEvents {
+                 t,
+                 DomEventData::TransitionEnd,
+                 t.property_animation.duration,
++                t.start_time + t.property_animation.duration,
+             );
+         }
+     }
+@@ -178,24 +251,28 @@ impl AnimationEvents {
+         &mut self,
+         key: &AnimationSetKey,
+         a: &Animation,
++        index: usize,
+         was: &AnimationState,
+         iterated: bool,
+     ) {
++        // Stylo's `started_at` is the start of the current iteration (after the delay).
++        let origin = a.started_at - current_iteration(a) * a.duration;
+         if *was == AnimationState::Pending && a.state != AnimationState::Pending {
+             // "A negative delay will cause the event to fire with an elapsedTime equal to
+             // the absolute value of the delay" (capped to the active duration).
+             let elapsed = (-a.delay).max(0.0).min(active_duration(a));
+-            self.animation(key, a, DomEventData::AnimationStart, elapsed);
++            self.animation(key, a, DomEventData::AnimationStart, elapsed, origin + elapsed, index);
+         }
+         if a.state == AnimationState::Finished && *was != AnimationState::Finished {
+             // "the value of the elapsedTime member of the event is equal to the active
+             // duration".
+-            self.animation(key, a, DomEventData::AnimationEnd, active_duration(a));
++            let end = a.started_at + a.current_iteration_duration();
++            self.animation(key, a, DomEventData::AnimationEnd, active_duration(a), end, index);
+         } else if iterated {
+             // "except when an animationend event would fire at the same time"; elapsedTime
+             // "is equal to the product of the current iteration and animation-duration".
+             let elapsed = current_iteration(a) * a.duration;
+-            self.animation(key, a, DomEventData::AnimationIteration, elapsed);
++            self.animation(key, a, DomEventData::AnimationIteration, elapsed, a.started_at, index);
+         }
+     }
+ 
+@@ -216,6 +293,7 @@ impl AnimationEvents {
+                     t,
+                     DomEventData::TransitionRun,
+                     transition_interval_start(t),
++                    t.start_time - t.delay,
+                 );
+                 if t.state == AnimationState::Pending && t.start_time <= now {
+                     t.state = AnimationState::Running;
+@@ -225,13 +303,13 @@ impl AnimationEvents {
+             if t.state == AnimationState::Canceled {
+                 // "The active time of the animation at the moment it was canceled".
+                 let elapsed = (now - t.start_time).clamp(0.0, t.property_animation.duration);
+-                self.transition(key, t, DomEventData::TransitionCancel, elapsed);
++                self.transition(key, t, DomEventData::TransitionCancel, elapsed, now);
+             }
+         }
+-        for a in set.animations.iter_mut() {
++        for (index, a) in set.animations.iter_mut().enumerate() {
+             if a.is_new && a.state == AnimationState::Pending && a.started_at <= now {
+                 a.state = AnimationState::Running;
+-                self.animation_ticked(key, a, &AnimationState::Pending, false);
++                self.animation_ticked(key, a, index, &AnimationState::Pending, false);
+             }
+             if a.state == AnimationState::Canceled {
+                 // "the number of seconds that had elapsed since the beginning of the
+@@ -241,7 +319,7 @@ impl AnimationEvents {
+                 } else {
+                     (current_iteration(a) * a.duration + (now - a.started_at)).max(0.0)
+                 };
+-                self.animation(key, a, DomEventData::AnimationCancel, elapsed);
++                self.animation(key, a, DomEventData::AnimationCancel, elapsed, now, index);
+             }
+         }
+     }
+@@ -249,9 +327,15 @@ impl AnimationEvents {
+     /// Queue the collected events on the document (its `pending_events`, as
+     /// `queue_ua_event` does, with the same bound).
+     pub(crate) fn queue(mut self, nodes: &NodeTree, pending: &mut VecDeque<DomEvent>) {
+-        // Stable: the events of one element keep their order.
+-        self.events.sort_by_key(|(node, _)| node.as_u64());
+-        for (node, data) in self.events {
++        // Web Animations 1 §4.4 step 6: "a stable sort", by scheduled event time, then by
++        // composite order, so the events of one animation keep the order of the spec tables.
++        let keys: Vec<_> = self.events.iter().map(|e| composite_key(nodes, e.node, &e.pseudo, &e.origin)).collect();
++        let mut order: Vec<usize> = (0..self.events.len()).collect();
++        order.sort_by(|&a, &b| {
++            self.events[a].time.total_cmp(&self.events[b].time).then_with(|| keys[a].cmp(&keys[b]))
++        });
++        let mut events: Vec<Option<Queued>> = self.events.drain(..).map(Some).collect();
++        for Queued { node, data, .. } in order.into_iter().filter_map(|i| events[i].take()) {
+             if !nodes.contains_key(node) {
+                 continue;
+             }
+@@ -263,6 +347,27 @@ impl AnimationEvents {
+     }
+ }
+ 
++/// The composite order key (CSS Transitions 2 §4.1, CSS Animations 2 §2.2): transitions
++/// before animations; then the owning elements in tree order, pseudo-elements after their
++/// element; then the transition generation and the property name, or for animations the
++/// canceled ones first and the position in `animation-name`.
++type CompositeKey = (u8, Vec<usize>, (u8, String), u64, String, (bool, usize, usize));
++
++fn composite_key(nodes: &NodeTree, node: NodeId, pseudo_element: &Option<PseudoElement>, origin: &Origin) -> CompositeKey {
++    let path = tree_path(nodes, node);
++    let pseudo = pseudo_rank(pseudo_element);
++    match origin {
++        Origin::Transition { generation, property } => {
++            // A non-negative f64's bits sort as the number does.
++            (0, path, pseudo, generation.max(0.0).to_bits(), property.clone(), (false, 0, 0))
++        }
++        Origin::Animation { name, canceled, index } => {
++            let position = name_position(nodes, node, pseudo_element, name).unwrap_or(usize::MAX);
++            (1, path, pseudo, 0, String::new(), (!canceled, position, *index))
++        }
++    }
++}
++
+ impl BaseDocument {
+     /// The relevant transitions and animations of `node_id` (Web Animations 1 §6.8
+     /// `Animatable.getAnimations({ subtree })` for CSS transitions and animations):
+@@ -274,6 +379,7 @@ impl BaseDocument {
+     pub fn get_animations(&self, node_id: NodeId, subtree: bool) -> Vec<AnimationInfo> {
+         let sets = self.animations.sets.read();
+         let mut out = Vec::new();
++        let mut keys = Vec::new();
+         for (key, set) in sets.iter() {
+             let node = node_of(key);
+             let included = if subtree {
+@@ -293,6 +399,8 @@ impl BaseDocument {
+             };
+             for t in &set.transitions {
+                 if let Some(state) = live(&t.state) {
++                    let origin = Origin::Transition { generation: t.start_time - t.delay, property: property_name(t) };
++                    keys.push(composite_key(&self.nodes, node, &key.pseudo_element, &origin));
+                     out.push(AnimationInfo {
+                         node,
+                         pseudo_element: pseudo_name(key),
+@@ -301,7 +409,7 @@ impl BaseDocument {
+                     });
+                 }
+             }
+-            for a in &set.animations {
++            for (index, a) in set.animations.iter().enumerate() {
+                 // After its end an animation is in effect only with a forwards fill.
+                 let fills = matches!(a.fill_mode, AnimationFillMode::Forwards | AnimationFillMode::Both);
+                 let state = match a.state {
+@@ -309,6 +417,8 @@ impl BaseDocument {
+                     ref s => live(s),
+                 };
+                 if let Some(state) = state {
++                    let origin = Origin::Animation { name: a.name.clone(), canceled: false, index };
++                    keys.push(composite_key(&self.nodes, node, &key.pseudo_element, &origin));
+                     out.push(AnimationInfo {
+                         node,
+                         pseudo_element: pseudo_name(key),
+@@ -318,10 +428,10 @@ impl BaseDocument {
+                 }
+             }
+         }
+-        out.sort_by(|a, b| {
+-            (a.node.as_u64(), &a.pseudo_element).cmp(&(b.node.as_u64(), &b.pseudo_element))
+-        });
+-        out
++        // §6.8: "sorted using the composite order".
++        let mut both: Vec<_> = keys.into_iter().zip(out).collect();
++        both.sort_by(|a, b| a.0.cmp(&b.0));
++        both.into_iter().map(|(_, info)| info).collect()
+     }
+ 
+     /// `node` is `ancestor` or one of its descendants.
+diff --git a/packages/blitz-dom/src/stylo/traversal.rs b/packages/blitz-dom/src/stylo/traversal.rs
+index f3b8b356..f0eb24a5 100644
+--- a/packages/blitz-dom/src/stylo/traversal.rs
++++ b/packages/blitz-dom/src/stylo/traversal.rs
+@@ -82,7 +82,7 @@ impl crate::document::BaseDocument {
+             }
+             self.nodes[node_id].set_restyle_hint(RestyleHint::RESTYLE_SELF);
+ 
+-            for animation in set.animations.iter_mut() {
++            for (index, animation) in set.animations.iter_mut().enumerate() {
+                 let was = animation.state.clone();
+                 if animation.state == AnimationState::Pending && animation.started_at <= now {
+                     animation.state = AnimationState::Running;
+@@ -92,7 +92,7 @@ impl crate::document::BaseDocument {
+                 if animation.state == AnimationState::Running && animation.has_ended(now) {
+                     animation.state = AnimationState::Finished;
+                 }
+-                events.animation_ticked(key, animation, &was, iterated);
++                events.animation_ticked(key, animation, index, &was, iterated);
+             }
+ 
+             for transition in set.transitions.iter_mut() {
+diff --git a/tests/blitz-tests/tests/animation_events.rs b/tests/blitz-tests/tests/animation_events.rs
+index 08a1b5e9..e5314c92 100644
+--- a/tests/blitz-tests/tests/animation_events.rs
++++ b/tests/blitz-tests/tests/animation_events.rs
+@@ -2,7 +2,7 @@
+ //! and `BaseDocument::get_animations` (Web Animations 1 `getAnimations({ subtree })`).
+ //! Before, Blitz fired none of these events and had no such query.
+ 
+-use blitz_dom::{AnimationKind, AnimationPlayState, QualName, local_name, ns};
++use blitz_dom::{AnimationKind, AnimationPlayState, Attribute, QualName, local_name, ns};
+ use blitz_test_harness::Harness;
+ use blitz_traits::events::DomEventData;
+ 
+@@ -206,6 +206,85 @@ fn get_animations_keeps_a_finished_animation_that_fills() {
+     assert!(h.base().get_animations(t, false).is_empty(), "a completed transition is not relevant");
+ }
+ 
++/// (name, target id) of the events queued since the last call.
++fn who(h: &mut Harness) -> Vec<(String, String)> {
++    events(h).into_iter().map(|e| (e.0, e.1)).collect()
++}
++
++fn w(name: &str, id: &str) -> (String, String) {
++    (name.into(), id.into())
++}
++
++#[test]
++fn transition_events_come_before_animation_events_of_the_same_time() {
++    // CSS Transitions 2 4.1: "CSS Transitions have an earlier composite order that CSS
++    // Animations"; #q comes first in the tree and has the lower node id.
++    let mut h = Harness::from_html(PAGE);
++    events(&mut h);
++    set_class(&mut h, "#q", "once");
++    set_class(&mut h, "#t", "on");
++    h.tick(0.0);
++    assert_eq!(who(&mut h), [w("transitionrun", "t"), w("transitionstart", "t"), w("animationstart", "q")]);
++    h.tick(1.1);
++    assert_eq!(who(&mut h), [w("transitionend", "t"), w("animationend", "q")]);
++}
++
++#[test]
++fn events_sort_by_their_scheduled_time_first() {
++    // Web Animations 1 4.4 step 6: "Sort the events by their scheduled event time".
++    let mut h = Harness::from_html(PAGE);
++    events(&mut h);
++    // #p comes after #t in the tree, and an animation after a transition.
++    set_class(&mut h, "#p", "half");
++    set_class(&mut h, "#t", "on");
++    h.tick(0.0);
++    events(&mut h);
++    h.tick(1.1);
++    assert_eq!(who(&mut h), [w("animationend", "p"), w("transitionend", "t")]);
++}
++
++#[test]
++fn events_of_one_time_follow_tree_order_not_node_ids() {
++    // "sort A and B by tree order of their corresponding owning elements": an element
++    // made later (a higher node id) but placed first in the tree comes first.
++    let mut h = Harness::from_html(PAGE);
++    let t = h.node("#t");
++    let class = QualName::new(None, ns!(), local_name!("class"));
++    let id = QualName::new(None, ns!(), local_name!("id"));
++    let div = QualName::new(None, ns!(), local_name!("div"));
++    let attrs = vec![Attribute { name: id, value: "n".into() }, Attribute { name: class.clone(), value: "fade".into() }];
++    let n = h.base_mut().mutate().create_element(div, attrs);
++    h.base_mut().mutate().insert_nodes_before(t, &[n]);
++    h.tick(0.0);
++    events(&mut h);
++    set_class(&mut h, "#t", "on");
++    h.base_mut().mutate().set_attribute(n, class, "fade on");
++    h.tick(0.0);
++    assert_eq!(who(&mut h), [w("transitionrun", "n"), w("transitionstart", "n"), w("transitionrun", "t"), w("transitionstart", "t")]);
++    h.tick(1.1);
++    assert_eq!(who(&mut h), [w("transitionend", "n"), w("transitionend", "t")]);
++}
++
++#[test]
++fn a_pseudo_element_comes_after_its_element() {
++    // "element", "::marker", "::before", ..., "::after": the target is the element for both.
++    let mut h = Harness::from_html(PAGE);
++    events(&mut h);
++    set_class(&mut h, "#p", "both");
++    h.tick(0.0);
++    let got: Vec<_> = events(&mut h).into_iter().map(|e| e.0).collect();
++    assert_eq!(got, ["animationstart", "animationstart"]);
++    h.tick(1.1);
++    let mut pseudo = Vec::new();
++    loop {
++        let Some(e) = h.base_mut().pop_pending_event() else { break };
++        if let DomEventData::AnimationEnd(a) = &e.data {
++            pseudo.push(a.pseudo_element.clone());
++        }
++    }
++    assert_eq!(pseudo, ["", "::before"]);
++}
++
+ #[test]
+ fn a_forwards_fill_survives_a_later_restyle() {
+     // CSS Animations 1 (animation-fill-mode: forwards): "After the animation ends ... the

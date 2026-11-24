@@ -25,7 +25,9 @@ same 2 failed; `../blitz/README.md`, 0035–0037) and the host's suites. 0004–
 work queue Q8a and Q8b, 2026-11-23): `cargo test --lib` of the crate (8 passed, no new
 warnings), Blitz's tests with the crate patched in (`../blitz/README.md`, 0038) and the host's
 suites. 0007 (desktop work queue Q8d, 2026-11-24): `cargo test --lib` of the crate,
-Blitz's tests with the crate patched in, and the host's suites (results in the 0007 entry).
+Blitz's tests with the crate patched in, and the host's suites (results in the 0007 entry). 0008
+(desktop work queue Q8e, 2026-11-24): Blitz's tests with the crate patched in
+(`../blitz/README.md`, 0045) and the host's suites.
 
 ## 0001 Enable accent-color for Servo
 
@@ -73,7 +75,7 @@ Blitz's tests with the crate patched in, and the host's suites (results in the 0
 - **Touches:** `device/servo.rs` (`MediaData`, `Device::set_prefers_reduced_motion`,
   `prefers_reduced_motion`), `servo/media_features.rs` (`PrefersReducedMotion`,
   `eval_prefers_reduced_motion`, the table: 15 to 16 entries).
-- **Covered by:** `tests/desktop/queue/anim_motion.txt` (plain `@media` rules and Tailwind's
+- **Covered by:** `tests/parity/anim/anim_motion.txt` (plain `@media` rules and Tailwind's
   `motion-safe:`/`motion-reduce:` in both modes). **Measured** (2026-11-23): with the
   feature's table entry removed from the patched source, every line fails (`#rm` and the
   Tailwind paragraph stay black). blitz-tests `reduced_motion` (Blitz 0035).
@@ -104,7 +106,7 @@ Blitz's tests with the crate patched in, and the host's suites (results in the 0
   (measured below).
 - **Touches:** `matching.rs` (`maybe_resolve_starting_style`, Gecko's `process_transitions`
   call, Servo's `process_animations_for_style`).
-- **Covered by:** `tests/desktop/queue/anim_starting.txt` (plain CSS and Tailwind v4's
+- **Covered by:** `tests/parity/anim/anim_starting.txt` (plain CSS and Tailwind v4's
   `starting:opacity-0`: 0, 0.5 at 500 ms, 1; and again after a re-show). **Measured**
   (2026-11-23): without 0003 in `series` every value is 1. blitz-tests `starting_style`
   (Blitz 0036).
@@ -153,11 +155,11 @@ Blitz's tests with the crate patched in, and the host's suites (results in the 0
   their values from the old style cascaded without animation rules
   (`without_stale_animation_values`, new; one extra cascade, only in the style change where
   an animation stops giving a value).
-- **Without it:** `queue/anim_mix` fails (measured below).
+- **Without it:** `parity/anim/anim_mix` fails (measured below).
 - **Touches:** `matching.rs` (`process_animations_for_style`, new
   `without_stale_animation_values`), `servo/animation.rs` (new
   `properties_without_animated_value_at`).
-- **Covered by:** `tests/desktop/queue/anim_mix.txt` (`#m1`: `transition: opacity 300ms` and
+- **Covered by:** `tests/parity/anim/anim_mix.txt` (`#m1`: `transition: opacity 300ms` and
   a 1 s fade added by a class; `#m2`: Tailwind's `transition` and `animate-bounce`; a
   `transitionrun` handler on their parent). **Measured** (2026-11-23): with 0004 reversed in
   the patched source, `anim_mix` fails on 5 lines: two `transitionrun` ("mix run") when the
@@ -189,7 +191,7 @@ Blitz's tests with the crate patched in, and the host's suites (results in the 0
 - **Without it:** removing Tailwind's `animate-bounce` left the element at its last bounce
   offset (`translateY(-5px)` here) until something else restyled it.
 - **Touches:** `servo/animation.rs` (`update_animations_for_new_style`).
-- **Covered by:** `tests/desktop/queue/anim_mix.txt` (`#m2` after its class is removed:
+- **Covered by:** `tests/parity/anim/anim_mix.txt` (`#m2` after its class is removed:
   `transform: none`). **Measured** (2026-11-23): with 0005 reversed, `anim_mix` fails on one line: `#m2`'s
   transform stays `matrix(1, 0, 0, 1, 0, -4.998977)`.
 - **Rebase risk:** low.
@@ -217,7 +219,7 @@ Blitz's tests with the crate patched in, and the host's suites (results in the 0
 - **Without it:** no transition on a new pseudo-element (measured below).
 - **Touches:** `matching.rs` (`maybe_resolve_starting_style`, `process_animations`,
   `process_animations_for_pseudo`, `process_animations_for_style`).
-- **Covered by:** `tests/desktop/queue/anim_starting.txt` (`#s3::before`: `opacity` from 0
+- **Covered by:** `tests/parity/anim/anim_starting.txt` (`#s3::before`: `opacity` from 0
   with a 1 s transition; `expect animations #s3 1`, its `transitionrun` at each show).
   **Measured** (2026-11-23): with 0006 reversed, `anim_starting` fails on its two new lines:
   `#s3` has no animation and its log no `s3 run`.
@@ -252,11 +254,11 @@ Blitz's tests with the crate patched in, and the host's suites (results in the 0
   `without_stale_animation_values` cascade the old style as a pseudo-element of the element
   (`cascade_style_and_visited_for_pseudo_with_default_parents`, as 0006 does for the
   starting style).
-- **Without it:** `queue/anim_mix` fails (measured below).
+- **Without it:** `parity/anim/anim_mix` fails (measured below).
 - **Touches:** `matching.rs` (`process_animations_for_pseudo`,
   `without_stale_animation_values`, `process_animations_for_style`, new
   `pseudo_style_with_animations`).
-- **Covered by:** `tests/desktop/queue/anim_mix.txt` (`#m3::before`: `transition: opacity
+- **Covered by:** `tests/parity/anim/anim_mix.txt` (`#m3::before`: `transition: opacity
   300ms` and the 1 s fade added by a class on `#m3`; the `transitionrun` handler of its
   parent). **Measured** (2026-11-24, each half reversed in the patched source, the host
   rebuilt): without 0007, `anim_mix` fails on 4 lines: `#m3` has a running `transition
@@ -271,6 +273,33 @@ Blitz's tests with the crate patched in, and the host's suites (results in the 0
   after-change style and no stale animated value in the before-change style.
 - **Look for:** `pseudo_style_with_animations`, or animation rules in the matched rules of a
   pseudo-element.
+
+## 0008 Keep Servo's finished CSS animations that fill forwards
+
+- **File:** `0008-Keep-Servo-s-finished-CSS-animations-that-fill-forwa.patch` (+12 −3, 2 files).
+- **Milestone:** desktop work queue Q8e (`docs/gpu/blitz-design.md` 12). **Patch rule:** a
+  bug against the spec.
+- **What / why:** [CSS Animations 1](https://drafts.csswg.org/css-animations-1/#animation-fill-mode)
+  `animation-fill-mode: forwards`: "After the animation ends (as determined by its
+  animation-iteration-count), the animation will apply the property values for the time the
+  animation ended." Servo dropped every finished animation from the element's set at the
+  end of the restyle that saw it finish (`process_animations_for_style`), so the next
+  restyle of the element (any class change) cascaded without the fill, and the value went
+  back to the base value. [Web Animations 1](https://drafts.csswg.org/web-animations-1/#relevant-animation)
+  4.6.7 also counts such an animation relevant ("in effect"), which Blitz 0045's
+  `get_animations` reports. A finished animation that fills forwards (or both) now stays in
+  the set (`Animation::fills_forwards`); a finished one without such a fill and a completed
+  transition still go.
+- **Without it:** blitz-tests `a_forwards_fill_survives_a_later_restyle` (opacity 0.3, the
+  base value, after a class change; 1 with the patch) and
+  `get_animations_keeps_a_finished_animation_that_fills` fail (measured, 2026-11-24, before
+  the patch was written); `parity/anim/anim_events` (`expect animations #boxes 1 subtree`).
+- **Touches:** `matching.rs` (`process_animations_for_style`), `servo/animation.rs`
+  (`Animation::fills_forwards`).
+- **Covered by:** the blitz-tests above (`../blitz/README.md`, 0045) and the parity scripts.
+- **Rebase risk:** low (one `retain`). **Drop when:** upstream keeps finished animations that
+  fill. **Look for:** `fills_forwards`, or a `retain` of finished animations in
+  `process_animations_for_style`.
 
 ## Updating the pin
 

@@ -26,4 +26,7 @@ expect animating true
 advance 2000
 expect css #t1 opacity "1"
 expect animating false
+# Every event of the wrappers, with its event data (the property or animation name; Q8g).
+expect entry #all "t1 transitionend opacity"
+expect text #all "a1 animationstart fadein, t1 transitionrun opacity, t1 transitionstart opacity, a1 animationend fadein, t1 transitionend opacity, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitioncancel opacity, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitionend opacity"
 expect law

@@ -1,0 +1,197 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 24 Nov 2026 16:10:43 +0400
+Subject: [PATCH 45/46] List the relevant animations in get_animations, as Web
+ Animations 1 defines them
+
+Without subtree, getAnimations() returns the relevant animations of the
+element itself (Web Animations 1 6.8), not those of its pseudo-elements.
+A finished animation whose fill is forwards or both is still in effect,
+so it is relevant (4.6.7); it is listed with the new play state Finished
+(Stylo keeps such an animation with our Stylo patch 0008). A completed
+transition is not relevant (its fill is backwards).
+
+resolve_stylist no longer restyles, on each resolve, an element whose
+animations and transitions are all finished: a forwards fill does not
+change over time.
+---
+ packages/blitz-dom/src/animations.rs        | 32 ++++++++----
+ packages/blitz-dom/src/stylo/traversal.rs   |  6 +++
+ tests/blitz-tests/tests/animation_events.rs | 55 ++++++++++++++++++++-
+ 3 files changed, 83 insertions(+), 10 deletions(-)
+
+diff --git a/packages/blitz-dom/src/animations.rs b/packages/blitz-dom/src/animations.rs
+index 4bae8d78..dad98efa 100644
+--- a/packages/blitz-dom/src/animations.rs
++++ b/packages/blitz-dom/src/animations.rs
+@@ -28,6 +28,7 @@ use blitz_traits::node_id::NodeId;
+ use style::animation::{
+     Animation, AnimationSetKey, AnimationState, KeyframesIterationState, Transition,
+ };
++use style::properties::longhands::animation_fill_mode::computed_value::single_value::T as AnimationFillMode;
+ use style::selector_parser::PseudoElement;
+ use cssparser::ToCss;
+ use std::collections::VecDeque;
+@@ -54,9 +55,12 @@ pub enum AnimationPlayState {
+     Running,
+     /// Paused (`animation-play-state: paused`)
+     Paused,
++    /// Finished, and its fill (`forwards` or `both`) is still in effect
++    Finished,
+ }
+ 
+-/// A transition or animation that is still relevant: pending, running or paused.
++/// A transition or animation that is still relevant (Web Animations 1 §4.6.7: its effect
++/// is current or in effect): pending, running, paused, or a finished animation that fills.
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct AnimationInfo {
+     /// The owning element
+@@ -260,10 +264,13 @@ impl AnimationEvents {
+ }
+ 
+ impl BaseDocument {
+-    /// The transitions and animations that are pending, running or paused on `node_id`
+-    /// (and on its pseudo-elements), with `subtree` also those of its descendants: Web
+-    /// Animations 1 `Animatable.getAnimations({ subtree })` for CSS transitions and
+-    /// animations. Read-only: it reports the state of the last `resolve`.
++    /// The relevant transitions and animations of `node_id` (Web Animations 1 §6.8
++    /// `Animatable.getAnimations({ subtree })` for CSS transitions and animations):
++    /// without `subtree` the element's own, not its pseudo-elements'; with `subtree` also
++    /// those of its pseudo-elements and its descendants. Relevant (§4.6.7): pending,
++    /// running or paused, or a finished animation whose fill is in effect; a completed
++    /// transition is not (its fill is `backwards`). Read-only: the state of the last
++    /// `resolve`.
+     pub fn get_animations(&self, node_id: NodeId, subtree: bool) -> Vec<AnimationInfo> {
+         let sets = self.animations.sets.read();
+         let mut out = Vec::new();
+@@ -272,19 +279,20 @@ impl BaseDocument {
+             let included = if subtree {
+                 self.is_inclusive_descendant(node, node_id)
+             } else {
+-                node == node_id
++                // "the relevant animations for target": the element, not a pseudo-element.
++                node == node_id && key.pseudo_element.is_none()
+             };
+             if !included {
+                 continue;
+             }
+-            let play_state = |s: &AnimationState| match s {
++            let live = |s: &AnimationState| match s {
+                 AnimationState::Pending => Some(AnimationPlayState::Pending),
+                 AnimationState::Running => Some(AnimationPlayState::Running),
+                 AnimationState::Paused(_) => Some(AnimationPlayState::Paused),
+                 AnimationState::Finished | AnimationState::Canceled => None,
+             };
+             for t in &set.transitions {
+-                if let Some(state) = play_state(&t.state) {
++                if let Some(state) = live(&t.state) {
+                     out.push(AnimationInfo {
+                         node,
+                         pseudo_element: pseudo_name(key),
+@@ -294,7 +302,13 @@ impl BaseDocument {
+                 }
+             }
+             for a in &set.animations {
+-                if let Some(state) = play_state(&a.state) {
++                // After its end an animation is in effect only with a forwards fill.
++                let fills = matches!(a.fill_mode, AnimationFillMode::Forwards | AnimationFillMode::Both);
++                let state = match a.state {
++                    AnimationState::Finished if fills => Some(AnimationPlayState::Finished),
++                    ref s => live(s),
++                };
++                if let Some(state) = state {
+                     out.push(AnimationInfo {
+                         node,
+                         pseudo_element: pseudo_name(key),
+diff --git a/packages/blitz-dom/src/stylo/traversal.rs b/packages/blitz-dom/src/stylo/traversal.rs
+index 00d8ff5b..f3b8b356 100644
+--- a/packages/blitz-dom/src/stylo/traversal.rs
++++ b/packages/blitz-dom/src/stylo/traversal.rs
+@@ -74,6 +74,12 @@ impl crate::document::BaseDocument {
+                 continue;
+             }
+ 
++            // A set of only finished animations (a forwards fill) changes nothing over time.
++            let all_finished = set.animations.iter().all(|a| a.state == AnimationState::Finished)
++                && set.transitions.iter().all(|t| t.state == AnimationState::Finished);
++            if all_finished {
++                continue;
++            }
+             self.nodes[node_id].set_restyle_hint(RestyleHint::RESTYLE_SELF);
+ 
+             for animation in set.animations.iter_mut() {
+diff --git a/tests/blitz-tests/tests/animation_events.rs b/tests/blitz-tests/tests/animation_events.rs
+index b3845609..08a1b5e9 100644
+--- a/tests/blitz-tests/tests/animation_events.rs
++++ b/tests/blitz-tests/tests/animation_events.rs
+@@ -10,12 +10,21 @@ const PAGE: &str = r#"<html><head><style>
+     #t { opacity: 0.2; transition: opacity 1s linear; }
+     #t.on { opacity: 1; }
+     #t.gone { display: none; }
++    #a { opacity: 0.3; }
++    #a.other { color: red; }
+     #d { opacity: 0.2; transition: opacity 1s linear 0.5s; }
+     #d.on { opacity: 1; }
+     @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+     .twice { animation: fade 1s linear 2; }
+     .once { animation: fade 1s linear; }
+-</style></head><body><div id="wrap"><div id="t"></div></div><div id="d"></div><div id="a"></div></body></html>"#;
++    .kept { animation: fade 1s linear forwards; }
++    #p.on::before { content: "x"; animation: fade 1s linear; }
++    #p.both { animation: fade 1s linear; }
++    #p.both::before { content: "x"; animation: fade 1s linear; }
++    .half { animation: fade 0.5s linear; }
++    .fade { opacity: 0.2; transition: opacity 1s linear; }
++    .fade.on { opacity: 1; }
++</style></head><body><div id="q"></div><div id="wrap"><div id="t"></div></div><div id="d"></div><div id="a"></div><div id="p"></div></body></html>"#;
+ 
+ /// The events queued since the last call: (name, target id attribute, detail, elapsed).
+ fn events(h: &mut Harness) -> Vec<(String, String, String, f64)> {
+@@ -168,3 +177,47 @@ fn get_animations_reports_the_running_ones() {
+     h.tick(1.1);
+     assert!(h.base().get_animations(body, true).is_empty(), "finished ones are not relevant");
+ }
++
++#[test]
++fn get_animations_leaves_out_pseudo_elements_without_subtree() {
++    // Web Animations 1 6.8: without subtree, "the relevant animations for target".
++    let mut h = Harness::from_html(PAGE);
++    let p = h.node("#p");
++    set_class(&mut h, "#p", "on");
++    h.tick(0.0);
++    assert!(h.base().get_animations(p, false).is_empty(), "not the ::before animation");
++    let sub = h.base().get_animations(p, true);
++    assert_eq!(sub.len(), 1);
++    assert_eq!(sub[0].pseudo_element, "::before");
++}
++
++#[test]
++fn get_animations_keeps_a_finished_animation_that_fills() {
++    // Web Animations 1 4.6.7: relevant if "its associated effect is current or in effect".
++    let mut h = Harness::from_html(PAGE);
++    let (a, t) = (h.node("#a"), h.node("#t"));
++    set_class(&mut h, "#a", "kept");
++    set_class(&mut h, "#t", "on");
++    h.tick(0.0);
++    h.tick(1.1);
++    let on_a = h.base().get_animations(a, false);
++    assert_eq!(on_a.len(), 1, "the forwards fill is in effect");
++    assert_eq!(on_a[0].state, AnimationPlayState::Finished);
++    assert!(h.base().get_animations(t, false).is_empty(), "a completed transition is not relevant");
++}
++
++#[test]
++fn a_forwards_fill_survives_a_later_restyle() {
++    // CSS Animations 1 (animation-fill-mode: forwards): "After the animation ends ... the
++    // animation will apply the property values for the time the animation ended".
++    let mut h = Harness::from_html(PAGE);
++    let a = h.node("#a");
++    set_class(&mut h, "#a", "kept");
++    h.tick(0.0);
++    h.tick(1.1);
++    let opacity = |h: &Harness| h.base().get_node(a).unwrap().primary_styles().unwrap().get_effects().opacity;
++    assert_eq!(opacity(&h), 1.0, "the fill at its end");
++    set_class(&mut h, "#a", "kept other");
++    h.tick(0.1);
++    assert_eq!(opacity(&h), 1.0, "the fill after a restyle of the element");
++}

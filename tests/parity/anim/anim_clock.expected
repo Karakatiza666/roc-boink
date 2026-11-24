@@ -1,0 +1,49 @@
+> start
+> size 200 300
+> expect css #a1 opacity "0"
+> expect animating true
+> advance 500
+  animationstart "fadein" (1 ops)
+  animationstart "fadein" (1 ops)
+> expect css #a1 opacity "0.5"
+> click #go
+  click "" (1 ops)
+> expect css #t1 opacity "0.2"
+> advance 500
+  transitionrun "opacity" (1 ops)
+  transitionrun "opacity" (1 ops)
+  transitionstart "opacity" (1 ops)
+  animationend "fadein" (1 ops)
+  animationend "fadein" (1 ops)
+> expect css #t1 opacity "0.6"
+> expect css #a1 opacity "1"
+> advance 700
+  transitionend "opacity" (1 ops)
+  transitionend "opacity" (1 ops)
+> expect css #t1 opacity "1"
+> expect animating false
+> click #go
+  click "" (1 ops)
+> advance 500
+  transitionrun "opacity" (1 ops)
+  transitionrun "opacity" (1 ops)
+  transitionstart "opacity" (1 ops)
+> expect css #t1 opacity "0.6"
+> click #go
+  click "" (1 ops)
+> advance 100
+  transitioncancel "opacity" (1 ops)
+  transitioncancel "opacity" (1 ops)
+  transitionrun "opacity" (1 ops)
+  transitionrun "opacity" (1 ops)
+  transitionstart "opacity" (1 ops)
+> expect animating true
+> advance 2000
+  transitionend "opacity" (1 ops)
+  transitionend "opacity" (1 ops)
+> expect css #t1 opacity "1"
+> expect animating false
+> expect entry #all "t1 transitionend opacity"
+> expect text #all "a1 animationstart fadein, t1 transitionrun opacity, t1 transitionstart opacity, a1 animationend fadein, t1 transitionend opacity, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitioncancel opacity, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitionend opacity"
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

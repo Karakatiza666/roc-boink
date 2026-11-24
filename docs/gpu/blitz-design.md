@@ -1830,16 +1830,17 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q12 | W6 landed 2026-11-24 (29f8322..788231a, shpc 0.13.0); replacement list received: ticker `Html.scope("exchanges|shared", each_with(...))` with `Html.scope("@local", ...)` around row elements that write only their row (gate <= 233); engine.zig `hint_quiet` becomes "on_select"; comment and doc mentions of removed forms (labels.roc:16, uiscript.rs:374, desktop.sh:1103, DESIGN.md, comparison-terracotta-roc-gui.md, improve-C-effects-tooling.md, blitz-design.md ~1462/1526/3023); replacements in CHANGELOG. W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the shpc session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the shpc session for the W6 docs. Ticker (`tests/desktop/sched/apps/ticker.roc` ~236): apply the form the replacement list gives, most likely `Html.scope("exchanges|shared", ...)` once W6 narrows an item's write under a pair scope to its local side (Q11 measured 233 -> 310 hole calls without that); gate: no more than 233. Migrate the desktop's code and tests (and `packages/ui`) with the shpc session's replacement list | Shared step W6 | When the shpc session sends the list. **Ui labels done** (2026-11-24): `Ui.select(labels, id, lens, options)`, `Ui.tree(labels, id, label, lens, items)`, and `Ui.table(labels, id, ...)` (its scroll handler wrote all and woke the labelled tree rows); hole calls of every `m5/ui-*` script fall; `examples/widgets/Widgets.roc` updated. See "Q11 and the Ui labels". **Done** (2026-11-24): no desktop code used a removed form; comments and docs updated; `hint_quiet` is "on_select"; the todos toggle takes the item label `[].done` (10 -> 9 hole calls, `m3/todos.toggle` 6 / 568 -> 5 / 480) with a mutant gate in `sets`; hole calls of m5/ui-*, the sets tests and the ticker unchanged from 3fd35de. The ticker's W6 form calls 286 holes against 233 and is not applied: a task node's writes are all (`shp_engine_act_writes`, `runActs`), for the shpc session (a probe keeping the subscription's set: 202). See "Q12: the W6 migration" |
 | Q12a | Ticker W6 form (`Html.scope("exchanges|shared", each_with(...))` with `@local` around the button and the feed task's `show`): measured 286 hole calls against the gate of 233, because a task started by a subscription keeps the write set "all" (desktop adapter `shp_engine_act_writes` ~536, web `runActs`). A probe returning the subscription's own deps gave 202. Apply the form once the shpc session changes both together | Waits on the shpc session | "Q12" notes. **Done** (2026-11-24): with 6a6a386 (`runActs`) the adapter's `shp_engine_act_writes` returns the subscription's set; the ticker has the W6 form: 202 hole calls (233 before), golden unchanged; `SCHED_CALLS` in `scripts/desktop.sh` holds it at 233, and with ALL for subscriptions it fails (286) |
 | Q12b | `examples/desktop/todos.roc` fails `roc fmt --check` (header order `[Model, init!, keep, view]`) | Hygiene | "Q12" notes. **Done** (2026-11-24): `tools/roc/roc fmt` changed only the header's export order to `[Model, init!, keep, view]`; see "Q5c and Q12b" below |
-| Q8e | `get_animations` (Blitz 0037) against Web Animations 1: without `subtree` it must leave out pseudo-elements (6.8), and a finished animation that fills is still relevant (4.6.7). Harness `expect animations` counts the not-finished ones; `#s3`/`#m3` scripts use `subtree`; the host's own check (`uiscript.rs` ~425) and A4's end check filter finished ones | A bug against the spec, found by A3w (2026-11-24) | `docs/ANIMATION_DESIGN.md` 8.2 |
-| Q8f | Event order in 0037: sort by scheduled time, then transitions before animations, then tree order (element, ::marker, ::before, others, ::after), then generation, then property (CSS Transitions 2 4.1, Web Animations 1 4.4 step 6); today it sorts by node id | A bug against the spec, found by A3w | 8.2 |
-| Q8g | Event data for transition and animation events on both hosts: the property or animation name, then " ::before" for a pseudo-element (decided 2026-11-24: a Tailwind `transition` fires several `transitionend` events a handler must tell apart). The desktop router uses the event's property name and pseudo-element; the web side is the shpc session's runtime.js patch (+53 B gzip). Land both together | A missing feature for apps; both hosts at once | 8.2 |
-| Q14 | The permanent animation parity test: move `tests/desktop/queue/anim*` to `tests/parity/anim/` (desktop side, `scripts/desktop.sh` paths), add the event logger and `expect text #all` lines; the web driver `tests/e2e/parity.mjs`, `scripts/parity-web.sh` and the CI step are the shpc session's. Exact values on both hosts, no tolerance | Holds both hosts to one set of values | 8.2 |
-| Q15 | (LSP) `zig/shpc/src/lsp_analyze.zig:761` still offers the mode `\|quiet` in the event completion detail; shpc 0.14.0 (W7, 7dae2ea) made `\|quiet` the error QUIET IS GONE. Remove it from the detail | A stale hint (the editor offers a form that is an error) | coordinator, 2026-11-24. Goes with the Q14 agent |
+| Q8e | `get_animations` (Blitz 0037) against Web Animations 1: without `subtree` it must leave out pseudo-elements (6.8), and a finished animation that fills is still relevant (4.6.7). Harness `expect animations` counts the not-finished ones; `#s3`/`#m3` scripts use `subtree`; the host's own check (`uiscript.rs` ~425) and A4's end check filter finished ones | A bug against the spec, found by A3w (2026-11-24) | `docs/ANIMATION_DESIGN.md` 8.2. **Done** (2026-11-24, patch rule: a bug against the spec, Web Animations 1 §6.8 and §4.6.7): Blitz 0045 (no pseudo-elements without `subtree`; a finished animation that fills is listed, state `Finished`) and Stylo 0008 (Servo kept no finished animation, so a forwards fill was lost at the next restyle of its element: a second bug, found by the new test); `expect animations` counts the relevant ones (as `getAnimations().length` on the web), the host's own check (`uiscript.rs` `finish_blitz_animations`) counts only pending and running ones; `#s3`/`#m3` use `subtree`; see "Q8e to Q5d" below |
+| Q8f | Event order in 0037: sort by scheduled time, then transitions before animations, then tree order (element, ::marker, ::before, others, ::after), then generation, then property (CSS Transitions 2 4.1, Web Animations 1 4.4 step 6); today it sorts by node id | A bug against the spec, found by A3w | 8.2. **Done** (2026-11-24, patch rule: a bug against the spec): Blitz 0046 (scheduled event time, then the composite order; `get_animations` in composite order too); `parity/anim/anim_starting` now logs s1, s2, s3, then a1, the spec's order; see "Q8e to Q5d" below |
+| Q8g | Event data for transition and animation events on both hosts: the property or animation name, then " ::before" for a pseudo-element (decided 2026-11-24: a Tailwind `transition` fires several `transitionend` events a handler must tell apart). The desktop router uses the event's property name and pseudo-element; the web side is the shpc session's runtime.js patch (+53 B gzip). Land both together | A missing feature for apps; both hosts at once | 8.2. **Done** (2026-11-24): desktop side in the router (`router.rs` `anim_data`: "opacity", "fadein ::before"), the web side in 0885c66; the parity scripts check the data in `#all` on both hosts; see "Q8e to Q5d" below |
+| Q14 | The permanent animation parity test: move `tests/desktop/queue/anim*` to `tests/parity/anim/` (desktop side, `scripts/desktop.sh` paths), add the event logger and `expect text #all` lines; the web driver `tests/e2e/parity.mjs`, `scripts/parity-web.sh` and the CI step are the shpc session's. Exact values on both hosts, no tolerance | Holds both hosts to one set of values | 8.2. **Done** (2026-11-24, desktop side): `tests/parity/anim/` (one set of `anim_*.txt` for both hosts, `anim_desktop.roc` and `anim_web.roc`, `anim_tw.css`), run by the desktop as `parity/anim/anim_*` (`scripts/desktop.sh` `script_of`); the harness learned `expect entry` and skips `web:` lines; no line needed a host prefix; the web driver's path change is the shpc session's; see "Q8e to Q5d" below |
+| Q15 | (LSP) `zig/shpc/src/lsp_analyze.zig:761` still offers the mode `\|quiet` in the event completion detail; shpc 0.14.0 (W7, 7dae2ea) made `\|quiet` the error QUIET IS GONE. Remove it from the detail | A stale hint (the editor offers a form that is an error) | coordinator, 2026-11-24. Goes with the Q14 agent. **Done** (2026-11-24): the detail reads "modes `\|shape \|full`" |
+| D3 | Desktop dev mode level 2 (a real `shpc dev --host=desktop`). When the desktop moves to it, reuse the loop in `zig/shpc/src/dev.zig` (D1, cca4045): the 100 ms stamp poll (no inotify), the build, and the good/failed decision from roc's summary line (roc exits 0 on errors). Where the web host sends stdin messages, restart the app and write dev-error | One dev loop for both hosts | coordinator, 2026-11-24 (note only, no code change) |
 | Q13 | The desktop-window animation check (Q8) flaked under load (frames until 2,881 ms against a 2,000 ms limit at load ~9, 2026-11-24): make it robust to load without hiding a never-idle window (e.g. count frames after the animation's end rather than wall time) | A flaky test is a defect | Q9 CI notes. **Done** (2026-11-24): the host reports the animations' end and the frames after it; the check wants an end and at most 3 frames after it, no wall time; with `resolve(0.0)` it fails ("never ended"); see "Q10, Q13, Q9b and Q8d" below |
 | Q5a | Incremental AccessKit tree: any DOM change, scroll or keystroke rebuilds the whole tree (25 ms at 10k list rows, 45 ms long page, 75 ms edits app) while a screen reader listens. Option (c) of the Q5 entry: dirty-node tracking in Blitz plus parent-relative bounds through AccessKit `transform` (~410 lines), with a test that an `accesskit_consumer::Tree` fed incremental updates equals one fed a fresh build over random steps | A defect (O(document) for a local change); decided (c), 2026-11-24 | "Q5" notes. **Done** (2026-11-24): Blitz 0042 (+564 −132; the builder split into one node at a time, change records, relative boxes): at 10,000 rows a DOM change sends 3–17 nodes in 0.01–0.28 ms (whole tree 16–32 ms; 25–47 before), a scroll 1 node, a key 2; edits app 0.03–0.13 ms (whole 45–47); gate test `a11y_updates_match_the_whole_tree` and 9 mutants; see "Q5a and Q5b" below |
 | Q5b | In `tests/desktop/perf/q5-biglist.txt` the second and third checkbox clicks on biglist `plain` (10,000 rows) did not register (status 1 done, not 3). Find out whether it is the script, the harness, or a real bug in the host, Blitz or the app | A possible input bug; first in line | "Q5" deviations. **Done** (2026-11-24, no bug): the script. A done row's class is `row done`, so `#list .done` also matched the row and shifted the later matches (the 2nd click unchecked row 2, the 3rd checked row 4: 1, 0, 1 done, at 1,000 and 10,000 rows alike); now `#list input.done` with the status checks back; see "Q5a and Q5b" below |
 | Q5c | Our patch 0012 finds an input's `<label for>` by searching the whole document whenever an input with an `id` is sent to AccessKit, so a keystroke in such a field is still O(document): index labels by `for` (kept up to date by mutations); measure at 10k rows first | A perf defect in our own patch | "Q5a and Q5b" notes. **Done** (2026-11-24, patch rule: a perf defect, O(document) per key): Blitz 0044 (an index of labels by `for`, kept by the mutator) and 0043 (a DOM step counter, test support); a key in a labelled field below 10,000 rows 10.4–14.7 ms of AccessKit update → 0.012–0.024 ms; 0042 amended (an inline element among block siblings kept its old box, found by the new label steps); count test and 5 mutants; see "Q5c and Q12b" below |
-| Q5d | Blitz panics (`Node::with` unwrap, `node.rs`, upstream code) in the client rects of an inline layout that still holds a removed node: a pointer move (hover dispatch calls `get_client_bounding_rect`) after a `<label>` among block rows was removed and before the next resolve. Find whether the window can deliver an event between op apply and resolve; fix in Blitz (skip ids no longer in the tree, or resolve first) | A crash (bug) | "Q5c and Q12b" notes |
+| Q5d | Blitz panics (`Node::with` unwrap, `node.rs`, upstream code) in the client rects of an inline layout that still holds a removed node: a pointer move (hover dispatch calls `get_client_bounding_rect`) after a `<label>` among block rows was removed and before the next resolve. Find whether the window can deliver an event between op apply and resolve; fix in Blitz (skip ids no longer in the tree, or resolve first) | A crash (bug) | "Q5c and Q12b" notes. **Done** (2026-11-24, patch rule: a crash): yes, the window can deliver an event between op apply and resolve (`ui::deliver` applies pending ops and dispatches at once; a timer or task update applies ops and the resolve waits for the redraw, after winit's input events). Blitz 0047 skips dropped nodes in `inline_fragment_boxes`, as upstream's hit test already does; the resolve workaround in `perf.rs` is removed; see "Q8e to Q5d" below |
 | Q8a | Servo-mode Stylo starts a transition when an animation changes a property that also has a `transition` (Tailwind `transition` plus `animate-*` on one element). Decide under the patch rule with the spec text (CSS Transitions 1 3: changes by animations do not start transitions) | Likely a bug against the spec | "Q8" notes. **Done** (2026-11-23, patch rule: a bug, CSS Transitions 1 §3, and CSS Animations 1 §3 for the one its test found): Stylo patches 0004 (transitions updated before animations; no stale animated value in the before-change style) and 0005 (a removed animation's value goes); `tests/desktop/queue/anim_mix.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q8b | Pseudo-elements get no `@starting-style` (Stylo 0003 covers elements only) | A missing feature against CSS Transitions 2 | "Q8" notes. **Done** (2026-11-23, patch rule: missing feature, CSS Transitions 2 §3 and §3.3): Stylo patch 0006, `#s3::before` in `queue/anim_starting.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q8c | Harness timing: `until` does not move the virtual clock, and Blitz's scrollbar fade runs on real time (`expect animating` true about 1 s after a wheel step) | Deterministic tests | "Q8" notes. **Done** (2026-11-23, no patch): `until` moves the clock with its wall time; the scrollbar fade does not happen in our build (the `scrollbars` feature is off: measured), and the one real-time Blitz animation we reach, a smooth scroll, is waited out by the harness; `queue/anim_timing.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
@@ -3557,6 +3558,86 @@ Desktop work queue items Q5c and Q12b.
   desktop-release-smoke pass. The patches README's upstream Blitz checks: the same results as
   before (blitz-tests 475 passed, the same 2 failed; blitz-dom 131 passed, the same 1 failed;
   blitz-paint 12; no code warnings).
+
+### Q8e to Q5d: animation semantics, the parity test, a crash (2026-11-24)
+
+Desktop work queue items Q15, Q14, Q8e, Q8f, Q8g and Q5d.
+
+- **Q15.** `zig/shpc/src/lsp_analyze.zig:761`: the event completion detail reads "modes
+  `|shape |full`". `zig build shpc-lsp-test`: the completion tests pass; 2 hover tests fail
+  that this line does not touch (they want the hover `click, quiet` and `rows.count`; the
+  server gives `click, no list` and `rows[].count`): the shpc session's.
+- **Q8e, patch rule.** Bugs against the spec. Blitz 0045: `get_animations` without
+  `subtree` leaves out pseudo-elements (Web Animations 1 §6.8, "the relevant animations
+  for target"), and lists a finished animation whose fill is `forwards` or `both`
+  (§4.6.7: relevant if "current or in effect"), state `Finished`. The new test found a
+  second bug under it: Servo-mode Stylo dropped every finished animation, so a forwards
+  fill went at the next restyle of its element (any class change; opacity back to the
+  base value). Stylo 0008 keeps such an animation (CSS Animations 1 `forwards`: "the
+  animation will apply the property values for the time the animation ended"), and 0045
+  does not restyle on each resolve an element whose animations are all finished. The
+  harness's `expect animations` counts the relevant ones, as `getAnimations().length` in
+  the web runner (so a finished fill counts); the host's own wait for Blitz's real-time
+  animations (`uiscript.rs` `finish_blitz_animations`) already counted only pending and
+  running ones. A4's end check must do the same (`docs/ANIMATION_DESIGN.md` 8.2.4).
+- **Q8f, patch rule.** A bug against the spec. Blitz 0046 sorts the events of a resolve by
+  scheduled event time, then by composite order (transitions before animations, owning
+  elements in tree order with their pseudo-elements after them, then transition
+  generation and property name, or the position in `animation-name`), Web Animations 1
+  §4.4 step 6, CSS Transitions 2 §4.1, CSS Animations 2 §2.2. `get_animations` returns the
+  same order. In `parity/anim/anim_starting` the desktop now gives s1, s2, s3, then a1 (the
+  spec's order; Chromium puts the `::before` events first, 8.2.3).
+- **Q8g.** The router gives a transition or animation event its property or animation
+  name, then " ::before" or " ::after" (`router.rs` `anim_data`), the data of `runtime.js`
+  since 0885c66.
+- **Q14.** `tests/parity/anim/`: one set of `anim_*.txt` for both hosts (the web copies'
+  extra lines merged: the `#all` logs, `expect entry`, the Q8e counts), `anim_desktop.roc`
+  and `anim_web.roc` (the same app; only the platform line differs; a wrapper per animated
+  element logs the eight event kinds into `#all`), `anim_tw.css` and its input. The
+  desktop runs them as `parity/anim/anim_*` in `desktop-test` (`scripts/desktop.sh`
+  `script_of`: a name under `parity/` is under `tests/`); `tests/desktop/queue/anim*` are
+  gone, and the window's animation check builds `anim_desktop.roc`. The harness learned
+  `expect entry SEL "t"` (one entry of a ", "-joined log) and skips a line `web: STEP`.
+  After Q8e, Q8f and Q8g no line needs a host prefix: every value, count and log is the
+  same string on both hosts; `anim_starting` checks entries of `#all` (the in-frame order
+  differs in Chromium). The web runner's paths are the shpc session's.
+- **Q5d, patch rule.** A crash in upstream code. The window can deliver an event between op
+  apply and resolve: `ui::deliver` applies the pending ops and dispatches the event at
+  once, and an update from a timer, a task or a queued event applies ops in
+  `about_to_wait` while the resolve waits for the redraw, which winit delivers after input
+  events. Blitz 0047: `inline_fragment_boxes` skips a glyph run of a dropped node (it
+  walked up with `Node::with`); upstream's hit test already skips dropped nodes for this
+  gap (`hit_test_dropped_nodes.rs`). The resolve after a label removal in `perf.rs` is
+  removed.
+- **Remove-the-fix checks** (each fails a test):
+
+| Fix removed | What fails |
+|---|---|
+| Stylo 0008 | blitz-tests `a_forwards_fill_survives_a_later_restyle` (opacity 0.3, want 1), `get_animations_keeps_a_finished_animation_that_fills` (0, want 1) |
+| 0045 pseudo-element half (mutant) | blitz-tests `get_animations_leaves_out_pseudo_elements_without_subtree` |
+| 0045 finished half (mutant) | blitz-tests `get_animations_keeps_a_finished_animation_that_fills` |
+| Blitz 0046 | blitz-tests `transition_events_come_before_animation_events_of_the_same_time`, `events_sort_by_their_scheduled_time_first`, `events_of_one_time_follow_tree_order_not_node_ids`, `a_pseudo_element_comes_after_its_element` |
+| Blitz 0047 | blitz-tests `inline_rects_skip_dropped_nodes` panics in `Node::with` (`node.rs`) |
+| Q8g (`anim_data` gives "", mutant) | `parity/anim/anim_clock` and `anim_mix`: the `expect entry` and `expect text #all` lines (the log has "t1 transitionend " for "t1 transitionend opacity") |
+
+- **Upstream checks** (the Blitz dev checkout with the patched Stylo): `cargo test -p
+  blitz-tests --test all` 483 passed and the same 2 failed (`inline_svg_restyle`), with the 7
+  new tests; `blitz-dom` 131 passed and the same 1 failed; `blitz-paint` 12 passed; `cargo
+  check` with `writing-mode,resolve-stats`: no code warnings.
+- **CI** (one step at a time, capped, in the shared lock, `CI_TIMEOUT=1500`, in a clean
+  worktree of HEAD with these changes: the shpc session's uncommitted engine edits did not
+  build at the time): desktop-test (663 s; `ui` 60 passed, with the six `parity/anim/*`),
+  desktop-windows, desktop-dev-window, desktop-cross (4 built) and desktop-release-smoke
+  pass. desktop-window and desktop-a11y failed once at load average 9 (todos: 11 frames in
+  the idle 3 s; the widgets combo box did not take the focus) and passed when run again at
+  load 2 to 5: flakes under load, not these changes (no animation in todos or
+  `packages/ui`).
+- **Deviations.** (1) Stylo 0008 is a second fix under Q8e, found by its test. (2)
+  `expect animations` counts all relevant animations (the web runner's
+  `getAnimations().length`), not only the unfinished ones as the row said: one set of
+  scripts needs one meaning; the host's own wait counts only pending and running ones. (3)
+  The `web:` prefix is in the harness but no script needs it. (4) Q5d is fixed in Blitz;
+  the host still dispatches before a resolve (as upstream Blitz does).
 
 ## 13. Risks
 

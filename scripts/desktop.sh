@@ -21,7 +21,7 @@
 #                                       Q8: prefers-reduced-motion, @starting-style; Q8a:
 #                                       no transition from animations; Q8b: pseudo-elements'
 #                                       @starting-style; Q8d: pseudo-elements' animations
-#                                       in their transitions) in
+#                                       in their transitions; Q8e: forwards fills kept) in
 #                                       .tmp/desktop/stylo-src, and stylo_atoms 0.24.0 with
 #                                       platforms/desktop/patches/stylo_atoms (Q8: the
 #                                       prefers-reduced-motion atom) in .tmp/desktop/stylo-src
@@ -210,7 +210,8 @@ APPS=(
 # The Blitz scripts (the headless harness, `--shp-ui`): DIR/NAME and the app source; the
 # script is tests/desktop/DIR/NAME.txt, its output DIR/NAME.expected, its rect and pixel
 # goldens in tests/desktop/DIR/goldens/. M2: the first five; M3: the harness suites; M4:
-# the clipboard of text fields, remote images refused and images from data.
+# the clipboard of text fields, remote images refused and images from data. A name under
+# parity/ is a script both hosts run (tests/parity/, Q14): tests/parity/DIR/NAME.txt.
 UI=(
 	"m2/counter examples/desktop/counter.roc"
 	"m2/lists tests/desktop/m0/lists.roc"
@@ -266,13 +267,21 @@ UI=(
 	"queue/body tests/desktop/queue/body.roc"
 	"queue/accent tests/desktop/queue/accent.roc"
 	"queue/scheme examples/desktop/todos.roc"
-	"queue/anim_clock tests/desktop/queue/anim.roc"
-	"queue/anim_motion tests/desktop/queue/anim.roc"
-	"queue/anim_starting tests/desktop/queue/anim.roc"
-	"queue/anim_events tests/desktop/queue/anim.roc"
-	"queue/anim_mix tests/desktop/queue/anim.roc"
-	"queue/anim_timing tests/desktop/queue/anim.roc"
+	"parity/anim/anim_clock tests/parity/anim/anim_desktop.roc"
+	"parity/anim/anim_motion tests/parity/anim/anim_desktop.roc"
+	"parity/anim/anim_starting tests/parity/anim/anim_desktop.roc"
+	"parity/anim/anim_events tests/parity/anim/anim_desktop.roc"
+	"parity/anim/anim_mix tests/parity/anim/anim_desktop.roc"
+	"parity/anim/anim_timing tests/parity/anim/anim_desktop.roc"
 )
+
+# The path of a Blitz script NAME without its extension (.txt, .expected).
+script_of() {
+	case $1 in
+	parity/*) echo "tests/$1" ;;
+	*) echo "tests/desktop/$1" ;;
+	esac
+}
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
 # the DVUI suite's golden tests/dvui/sched/NAME.expected) or NAME:APP when the app is
@@ -662,7 +671,7 @@ windows_bundle() {
 			built="$built$src "
 		fi
 		mkdir -p "$b/tests/desktop/$(dirname "$name")"
-		cp "tests/desktop/$name.txt" "tests/desktop/$name.expected" "$b/tests/desktop/$(dirname "$name")/"
+		cp "$(script_of "$name").txt" "$(script_of "$name").expected" "$b/tests/desktop/$(dirname "$name")/"
 		echo "$name $app" >> "$b/ui.list"
 	done
 	for e in tests/desktop/m*/goldens; do mkdir -p "$b/$e" && cp -R "$e/." "$b/$e/"; done
@@ -1030,12 +1039,13 @@ ui() { # names (default: all); BLESS=1 writes the expected outputs and the golde
 	fi
 	mkdir -p "$OUT/ui" "$ROOT/.tmp/screens/blitz-m2" "$ROOT/.tmp/screens/blitz-m3"
 	for name in "${names[@]}"; do
-		local src="" key="" exe got code=0 env=()
+		local src="" key="" exe got code=0 env=() base
 		for e in "${UI[@]}"; do
 			key=${e%% *}
 			if [ "$key" = "$name" ] || [ "${key#*/}" = "$name" ]; then src=${e#* }; name=$key; break; fi
 		done
 		[ -n "$src" ] || { echo "desktop: no Blitz script $name"; return 2; }
+		base=$(script_of "$name")
 		got=$OUT/ui/${name//\//-}.out
 		exe=$(exe_of "$src")
 		if [ "${built#* $src }" = "$built" ]; then
@@ -1044,19 +1054,19 @@ ui() { # names (default: all); BLESS=1 writes the expected outputs and the golde
 		fi
 		[ -n "${BLESS:-}" ] && env=(SHP_BLESS=1)
 		# ${a[@]+...}: an empty array under set -u is an error in bash 3.2 (macOS).
-		env ${env[@]+"${env[@]}"} SHP_ACTUAL_DIR="$OUT/ui/actual" timeout 120 "$exe" --shp-check --shp-ui "tests/desktop/$name.txt" > "$got" 2> "$got.err" || code=$?
+		env ${env[@]+"${env[@]}"} SHP_ACTUAL_DIR="$OUT/ui/actual" timeout 120 "$exe" --shp-check --shp-ui "$base.txt" > "$got" 2> "$got.err" || code=$?
 		list+=("$name")
 		if [ -n "${BLESS:-}" ]; then
-			cp "$got" "tests/desktop/$name.expected"
-			echo "desktop: wrote tests/desktop/$name.expected (exit $code)"
+			cp "$got" "$base.expected"
+			echo "desktop: wrote $base.expected (exit $code)"
 			[ $code -eq 0 ] || { grep FAIL "$got" | head -10; fails=$((fails + 1)); }
 		elif [ $code -ne 0 ]; then
 			echo "desktop: FAIL ui $name (exit $code)"
 			grep -A8 FAIL "$got" | head -24
 			tail -5 "$got.err"
 			fails=$((fails + 1))
-		elif ! diff -u "tests/desktop/$name.expected" "$got"; then
-			echo "desktop: FAIL ui $name: the output differs from tests/desktop/$name.expected (scripts/desktop.sh bless rewrites it)"
+		elif ! diff -u "$base.expected" "$got"; then
+			echo "desktop: FAIL ui $name: the output differs from $base.expected (scripts/desktop.sh bless rewrites it)"
 			fails=$((fails + 1))
 		else
 			echo "desktop: pass ui $name ($(grep -c '^> ' "$got") steps, $(grep -c '^  ' "$got") events, $(grep -c '^> expect \(rects\|pixels\)' "$got") goldens)"
@@ -1669,7 +1679,7 @@ window_check() {
 }
 
 # Desktop work queue Q8 (docs/ANIMATION_DESIGN.md, A0): in a real window, frames run while
-# a CSS animation runs and stop when it ends. tests/desktop/queue/anim.roc starts a 1 s
+# a CSS animation runs and stop when it ends. tests/parity/anim/anim_desktop.roc starts a 1 s
 # `@keyframes` animation (#a1) at its first frame; in the 3 s after it, the last frame
 # must come within 2 s (the animation's second plus slack), and frames must have run
 # (at least 10: the animation was drawn). Before the clock fix the animation never ended
@@ -1683,7 +1693,7 @@ anim_window_check() {
 	# animations must end within the run, and at most ANIM_AFTER frames may follow their
 	# end (the animationend handler's model write redraws once).
 	local exe log=$OUT/anim-window.log code=0 frames last ended after line
-	exe=$(build_app tests/desktop/queue/anim.roc) || return 1
+	exe=$(build_app tests/parity/anim/anim_desktop.roc) || return 1
 	timeout 60 "$exe" --shp-check --shp-exit-after 3000 > "$log" 2>&1 || code=$?
 	[ $code -eq 0 ] || { cat "$log"; echo "desktop: FAIL anim window (exit $code)"; return 1; }
 	line=$(grep 'idle 3000 ms after the first frame: ' "$log")

@@ -17,7 +17,9 @@ click #mix
 advance 0
 expect animations #m1 1
 expect animations #m2 1
-expect animations #m3 1
+# 0 without `subtree`: the animation is the pseudo-element's (Web Animations 1 6.8; Q8e).
+expect animations #m3 0
+expect animations #m3 1 subtree
 expect css #m1 opacity "0"
 advance 150
 expect css #m1 opacity "0.15"
@@ -39,4 +41,7 @@ expect animations #m2 0
 expect css #m2 transform "none"
 expect text #log "a1 start, a1 end"
 expect animating false
+# The event data of an animation, and of a pseudo-element's animation (Q8g).
+expect entry #all "m3 animationstart fadein ::before"
+expect text #all "a1 animationstart fadein, m1 animationstart fadein, m2 animationstart bounce, m3 animationstart fadein ::before, a1 animationend fadein, m1 animationend fadein, m2 animationiteration bounce, m3 animationend fadein ::before, m2 animationcancel bounce"
 expect law

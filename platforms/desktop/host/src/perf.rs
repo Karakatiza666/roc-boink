@@ -966,10 +966,6 @@ mod tests {
                 2 if !a.extra.is_empty() => {
                     let (h, _) = a.extra.remove(rng.below(a.extra.len()));
                     d.apply(vec![Op::Remove { first: h, last: h }]);
-                    // Resolve before the next event: a pointer move before it panics in
-                    // Blitz's client rects of the inline layout that still holds the removed
-                    // label (`Node::with`, upstream code; desktop work queue Q5d).
-                    d.resolve();
                 }
                 3 => {
                     let h = if a.extra.is_empty() || rng.below(3) == 0 { a.label } else { a.extra[rng.below(a.extra.len())].0 };

@@ -758,7 +758,7 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8) !void {
         .{ "style:", "style:property={expr}" },
     }) |d| try out.append(a, .{ .label = d[0], .kind = K.keyword, .detail = d[1] });
     for ([_][]const u8{ "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick" }) |e|
-        try out.append(a, .{ .label = e, .kind = K.event, .detail = "handler: statements (`path = expr`, `drop(x)`, `if`), modes |shape |quiet |full" });
+        try out.append(a, .{ .label = e, .kind = K.event, .detail = "handler: statements (`path = expr`, `drop(x)`, `if`), modes |shape |full" });
 }
 
 fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, owner: Owner, word: []const u8) !void {

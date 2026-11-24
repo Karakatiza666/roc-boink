@@ -42,3 +42,6 @@
 0042-Update-the-accessibility-tree-incrementally-with-box.patch
 0043-Count-the-DOM-steps-of-Stylo-s-tree-walks-resolve-st.patch
 0044-Find-a-control-s-label-for-through-an-index-of-label.patch
+0045-List-the-relevant-animations-in-get_animations-as-We.patch
+0046-Dispatch-animation-events-in-scheduled-time-and-comp.patch
+0047-Skip-dropped-nodes-in-the-client-rects-of-an-inline-.patch

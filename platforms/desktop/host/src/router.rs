@@ -180,6 +180,11 @@ impl Router<'_> {
     }
 }
 
+/// The event data of a transition or animation event: "opacity", "fadein ::before".
+fn anim_data(name: &str, pseudo: &str) -> String {
+    if pseudo.is_empty() { name.to_string() } else { format!("{name} {pseudo}") }
+}
+
 /// Fire the `window` subscriptions for `name` (sorted, so the order is stable).
 pub fn fire_window_subs(subs: &HashMap<(u32, u32), (String, String)>, out: &mut Vec<Pending>, name: &str, data: &str) {
     let mut hits: Vec<(u32, u32)> = subs.iter().filter(|(_, (k, a))| k == "window" && a == name).map(|(&k, _)| k).collect();
@@ -244,6 +249,16 @@ impl EventHandler for Router<'_> {
                 if event.bubbles {
                     self.fire_window(name, "");
                 }
+            }
+            // Transition and animation events (Q8g): the property or animation name, then
+            // " ::before" or " ::after" when a pseudo-element runs it, as `runtime.js`.
+            DomEventData::TransitionRun(e) | DomEventData::TransitionStart(e) | DomEventData::TransitionEnd(e) | DomEventData::TransitionCancel(e) => {
+                self.dispatch(chain, name, &anim_data(&e.property_name, &e.pseudo_element));
+                self.fire_window(name, "");
+            }
+            DomEventData::AnimationStart(e) | DomEventData::AnimationEnd(e) | DomEventData::AnimationIteration(e) | DomEventData::AnimationCancel(e) => {
+                self.dispatch(chain, name, &anim_data(&e.animation_name, &e.pseudo_element));
+                self.fire_window(name, "");
             }
             DomEventData::Focus(_) => {
                 self.dispatch(&[target], "focus", "true");

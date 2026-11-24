@@ -19,8 +19,18 @@ expect css #s1 opacity "0.25"
 # Q8b (Stylo patch 0006): the `::before` of #s3 has its own @starting-style; a transition
 # of its opacity runs (on the pseudo-element, so #s3's own count includes it), and its
 # `transitionrun` reaches #s3's handler, at each show. Before 0006 there was none.
-expect animations #s3 1
+# 0 without `subtree` (Web Animations 1 6.8: the target is the element, not its
+# pseudo-element; Q8e).
+expect animations #s3 0
+expect animations #s3 1 subtree
 expect text #log "a1 start, s3 run, a1 end, s3 run"
 advance 1000
 expect animations #s3 0
+# The event data of a pseudo-element's transition (Q8g). Chromium puts a pseudo-element's
+# events of one frame before the other elements' (docs/ANIMATION_DESIGN.md 8.2.3; the
+# desktop follows the spec's order, Q8f), so these check entries, not the whole log.
+expect entry #all "s3 transitionrun opacity ::before"
+expect entry #all "s3 transitionend opacity ::before"
+expect entry #all "s1 transitionend opacity"
+expect entry #all "a1 animationend fadein"
 expect law

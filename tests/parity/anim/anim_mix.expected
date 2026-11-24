@@ -1,0 +1,44 @@
+> start
+> size 200 300
+> advance 0
+  animationstart "fadein" (1 ops)
+  animationstart "fadein" (1 ops)
+> expect text #log "a1 start"
+> click #mix
+  click "" (3 ops)
+> advance 0
+  animationstart "fadein" (1 ops)
+  animationstart "bounce" (1 ops)
+  animationstart "fadein ::before" (1 ops)
+> expect animations #m1 1
+> expect animations #m2 1
+> expect animations #m3 0
+> expect animations #m3 1 subtree
+> expect css #m1 opacity "0"
+> advance 150
+> expect css #m1 opacity "0.15"
+> advance 350
+> expect css #m1 opacity "0.5"
+> expect text #log "a1 start"
+> advance 510
+  animationend "fadein" (1 ops)
+  animationend "fadein" (1 ops)
+  animationend "fadein" (1 ops)
+  animationiteration "bounce" (1 ops)
+  animationend "fadein ::before" (1 ops)
+> expect css #m1 opacity "1"
+> expect animations #m1 0
+> expect animations #m3 0
+> expect text #log "a1 start, a1 end"
+> click #mix
+  click "" (3 ops)
+> advance 100
+  animationcancel "bounce" (1 ops)
+> expect animations #m2 0
+> expect css #m2 transform "none"
+> expect text #log "a1 start, a1 end"
+> expect animating false
+> expect entry #all "m3 animationstart fadein ::before"
+> expect text #all "a1 animationstart fadein, m1 animationstart fadein, m2 animationstart bounce, m3 animationstart fadein ::before, a1 animationend fadein, m1 animationend fadein, m2 animationiteration bounce, m3 animationend fadein ::before, m2 animationcancel bounce"
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

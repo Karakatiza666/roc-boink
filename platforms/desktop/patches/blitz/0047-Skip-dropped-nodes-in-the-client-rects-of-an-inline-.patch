@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 24 Nov 2026 16:38:47 +0400
+Subject: [PATCH] Skip dropped nodes in the client rects of an inline element
+
+Between a DOM mutation and the next resolve, the text layout of an
+inline root can still hold glyph runs of a node that the mutation
+dropped. inline_fragment_boxes walked up from each run with Node::with,
+which panicked on such a node. The hover dispatch of a pointer move
+asks for the client rect of the hovered element, so a pointer move after
+a <label> among block rows was removed, and before the next resolve,
+crashed. A run of a dropped node is now not in the target (the target
+is in the tree), as the hit test already skips dropped nodes.
+---
+ packages/blitz-dom/src/node/node.rs           |  4 +-
+ tests/blitz-tests/tests/all.rs                |  1 +
+ .../tests/inline_rects_dropped_nodes.rs       | 51 +++++++++++++++++++
+ 3 files changed, 55 insertions(+), 1 deletion(-)
+ create mode 100644 tests/blitz-tests/tests/inline_rects_dropped_nodes.rs
+
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index 1c595709..4c9a80e5 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -1954,7 +1954,9 @@ impl Node {
+                 if id == inline_root_id {
+                     return false;
+                 }
+-                match self.with(id).parent {
++                // A run of a node dropped since the last layout (no resolve yet) is not
++                // in the target: the target is in the tree.
++                match self.tree().get(id).and_then(|node| node.parent) {
+                     Some(parent) => id = parent,
+                     None => return false,
+                 }
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index c0ddcedd..5d55eed6 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -125,3 +125,4 @@ mod clip_chain;
+ mod reduced_motion;
+ mod starting_style;
+ mod animation_events;
++mod inline_rects_dropped_nodes;
+diff --git a/tests/blitz-tests/tests/inline_rects_dropped_nodes.rs b/tests/blitz-tests/tests/inline_rects_dropped_nodes.rs
+new file mode 100644
+index 00000000..9e1f535f
+--- /dev/null
++++ b/tests/blitz-tests/tests/inline_rects_dropped_nodes.rs
+@@ -0,0 +1,51 @@
++//! The client rects of an inline element between a DOM mutation and the next `resolve`:
++//! the inline root's text layout may still hold glyph runs of a node the mutation dropped
++//! (a `<label>` among block rows). Before, the walk up from such a run panicked
++//! (`Node::with`), for example in the pointer move that asks for the hovered node's rect.
++
++use blitz_dom::{DocumentConfig, NodeId};
++use blitz_html::{HtmlDocument, HtmlProvider};
++use blitz_traits::shell::{ColorScheme, Viewport};
++use std::sync::Arc;
++
++fn make_doc(html: &str) -> HtmlDocument {
++    let mut doc = HtmlDocument::from_html(
++        html,
++        DocumentConfig {
++            viewport: Some(Viewport::new(400, 300, 1.0, ColorScheme::Light)),
++            html_parser_provider: Some(Arc::new(HtmlProvider) as _),
++            ..Default::default()
++        },
++    );
++    doc.resolve(0.0);
++    doc
++}
++
++fn node_id(doc: &HtmlDocument, selector: &str) -> NodeId {
++    doc.query_selector(selector).unwrap().expect(selector)
++}
++
++#[test]
++fn inline_rects_skip_dropped_nodes() {
++    let mut doc = make_doc(
++        r#"<!DOCTYPE html><html><body style="margin:0;font-size:20px;line-height:1">
++        <div id="rows"><div>row 1</div><label id="gone">first</label> <label id="kept">second</label><div>row 2</div></div>
++        </body></html>"#,
++    );
++    let gone = node_id(&doc, "#gone");
++    let kept = node_id(&doc, "#kept");
++    let before = doc.get_client_bounding_rect(kept).expect("a rect before");
++    assert!(before.width > 0.0);
++
++    doc.mutate().remove_and_drop_node(gone);
++    assert!(doc.get_node(gone).is_none());
++
++    // Not yet resolved: the stale glyph runs of the dropped label are skipped.
++    let stale = doc.get_client_bounding_rect(kept).expect("a rect before the resolve");
++    assert_eq!((stale.x, stale.width), (before.x, before.width));
++    assert_eq!(doc.node_client_rects(kept).len(), 1);
++
++    doc.resolve(0.0);
++    let after = doc.get_client_bounding_rect(kept).expect("a rect after");
++    assert!(after.x < before.x, "the kept label moved to the line start");
++}

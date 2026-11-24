@@ -1,7 +1,7 @@
 app [Model, init!, view] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
-	pf: platform "../../../platforms/desktop/main.roc",
+	pf: platform "../../../platforms/shpadoinkle/main.roc",
 }
 
 import html.Html exposing [attr, el, text, text_of, class_of, on_click, show]
@@ -9,8 +9,12 @@ import core.View
 import core.Ctx
 import "anim_tw.css" as tw : Str
 
-# Desktop work queue Q8 (docs/ANIMATION_DESIGN.md 8, steps A0 to A3; docs/gpu/blitz-design.md
-# 12): CSS transitions and animations on the desktop.
+# The animation parity test (docs/ANIMATION_DESIGN.md 8.2; desktop work queue Q8 and Q14): one
+# app on two hosts, held to the same exact values by one set of scripts, the anim_*.txt of
+# this directory. This is the web copy; anim_desktop.roc is the same app on the other host
+# (only the platform line differs). tests/e2e/parity.mjs runs the scripts here, in headless
+# Chromium (scripts/parity-web.sh). A wrapper per animated element logs all eight event kinds
+# with their event data into `#all`.
 #
 # - A0, the clock (anim_clock.txt): `#t1` transitions its opacity (1 s, linear) when `#go`
 #   toggles its class; `#a1` runs `@keyframes fadein` (1 s) from the start. The harness's
@@ -33,12 +37,12 @@ import "anim_tw.css" as tw : Str
 #   scrolls to `#end` smoothly (`scroll-behavior: smooth`, Blitz's own animation, on real
 #   time).
 #
-# anim_tw.css is Tailwind v4.3.5's output for this file (scripts/tailwind.sh -i
-# tests/desktop/queue/anim_tw_in.css -o tests/desktop/queue/anim_tw.css).
-Model : { on : Bool, shown : Bool, mix : Bool, log : List(Str) }
+# anim_tw.css is Tailwind v4.3.5's output for this app (scripts/tailwind.sh -i
+# tests/parity/anim/anim_tw_in.css -o tests/parity/anim/anim_tw.css).
+Model : { on : Bool, shown : Bool, mix : Bool, log : List(Str), all : List(Str) }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { on: Bool.False, shown: Bool.False, mix: Bool.False, log: [] }
+init! = |_args, _ctx| { on: Bool.False, shown: Bool.False, mix: Bool.False, log: [], all: [] }
 
 css : Str
 css =
@@ -58,9 +62,18 @@ css =
 	\\#m1.run { animation: fadein 1000ms linear; }
 	\\#m3::before { content: ""; display: block; height: 0; opacity: 1; transition: opacity 300ms linear; }
 	\\#m3.run::before { animation: fadein 1000ms linear; }
+	\\#all { position: fixed; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; }
 	\\#rm { color: rgb(0, 0, 0); }
 	\\@media (prefers-reduced-motion: reduce) { #rm { color: rgb(255, 0, 0); } }
 	\\@media (prefers-reduced-motion: no-preference) { #rm { color: rgb(0, 128, 0); } }
+
+# A3w: a wrapper per animated element logs all eight event kinds into #all (bubbled), each
+# with its event data: the property or animation name, then " ::before" for a pseudo-element.
+kinds : List(Str)
+kinds = ["transitionrun", "transitionstart", "transitionend", "transitioncancel", "animationstart", "animationend", "animationiteration", "animationcancel"]
+
+wrap : Str, View(Model) -> View(Model)
+wrap = |name, child| el("div", kinds.map(|k| Html.on(k, |ev, m| { ..m, all: m.all.append("${name} ${k} ${ev}") })), [child])
 
 note : Str -> (Str, Model -> Model)
 note = |what| |_ev, m| { ..m, log: m.log.append(what) }
@@ -80,17 +93,17 @@ view =
 				"div",
 				[attr("id", "boxes"), Html.on("transitionrun", note("run"))],
 				[
-					el("div", [attr("id", "t1"), class_of(|m| if m.on "box on" else "box"), Html.on("transitionend", note("t1 end")), Html.on("transitioncancel", note("t1 cancel"))], []),
-					el("div", [attr("id", "a1"), attr("class", "box"), Html.on("animationstart", note("a1 start")), Html.on("animationend", note("a1 end"))], []),
+					wrap("t1", el("div", [attr("id", "t1"), class_of(|m| if m.on "box on" else "box"), Html.on("transitionend", note("t1 end")), Html.on("transitioncancel", note("t1 cancel"))], [])),
+					wrap("a1", el("div", [attr("id", "a1"), attr("class", "box"), Html.on("animationstart", note("a1 start")), Html.on("animationend", note("a1 end"))], [])),
 				],
 			),
 			el(
 				"div",
 				[attr("id", "mixes"), Html.on("transitionrun", note("mix run"))],
 				[
-					el("div", [attr("id", "m1"), class_of(|m| if m.mix "box run" else "box")], []),
-					el("div", [attr("id", "m2"), class_of(|m| if m.mix "box transition animate-bounce" else "box transition")], []),
-					el("div", [attr("id", "m3"), class_of(|m| if m.mix "run" else "")], []),
+					wrap("m1", el("div", [attr("id", "m1"), class_of(|m| if m.mix "box run" else "box")], [])),
+					wrap("m2", el("div", [attr("id", "m2"), class_of(|m| if m.mix "box transition animate-bounce" else "box transition")], [])),
+					wrap("m3", el("div", [attr("id", "m3"), class_of(|m| if m.mix "run" else "")], [])),
 				],
 			),
 			show(
@@ -99,15 +112,16 @@ view =
 					"div",
 					[],
 					[
-						el("div", [attr("id", "s1"), attr("class", "box")], []),
-						el("div", [attr("id", "s2"), attr("class", "box transition-opacity duration-1000 ease-linear starting:opacity-0")], []),
-						el("div", [attr("id", "s3"), Html.on("transitionrun", note("s3 run"))], []),
+						wrap("s1", el("div", [attr("id", "s1"), attr("class", "box")], [])),
+						wrap("s2", el("div", [attr("id", "s2"), attr("class", "box transition-opacity duration-1000 ease-linear starting:opacity-0")], [])),
+						wrap("s3", el("div", [attr("id", "s3"), Html.on("transitionrun", note("s3 run"))], [])),
 					],
 				),
 			),
 			el("p", [attr("id", "rm")], [text("rm")]),
 			el("p", [attr("id", "tw-motion"), attr("class", "motion-safe:text-green-700 motion-reduce:text-red-700")], [text("tw")]),
 			el("p", [attr("id", "log")], [text_of(|m| Str.join_with(m.log, ", "))]),
+			el("p", [attr("id", "all")], [text_of(|m| Str.join_with(m.all, ", "))]),
 			el("a", [attr("id", "jump"), attr("href", "#end")], [text("jump")]),
 			el("div", [attr("id", "spacer")], []),
 			el("p", [attr("id", "end")], [text("end")]),

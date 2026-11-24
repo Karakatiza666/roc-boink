@@ -281,14 +281,14 @@ Taken by the desktop manager session under the user's standing instruction (best
 
 ## 8.2 A3w findings (2026-11-24)
 
-The parity check of step A3w. The probes are in `.tmp/a3w/` (not committed): `anim.roc` (the web copy), `anim_all.roc` (the same app, plus a wrapper per animated element that logs all eight event kinds), `drive.mjs` (runs the desktop harness scripts in headless Chromium 1248, Playwright 1.64), `probe.mjs`.
+The parity check of step A3w. The committed web test is `tests/e2e/parity.mjs` (headless Chromium 1248, Playwright 1.64); the shared app and scripts are in `tests/parity/anim/` (Q14): `anim_desktop.roc` and `anim_web.roc` (the same app on each host, with a wrapper per animated element that logs all eight event kinds into `#all`), `anim_tw.css` and the six `anim_*.txt`.
 
 ### 8.2.1 Method
 
 | Item | Desktop | Web |
 |---|---|---|
-| App | `tests/desktop/queue/anim.roc` | The same source. Only the header changes; `roc build --replace-dep ./platforms/desktop/main.roc ./platforms/shpadoinkle/main.roc` also builds it unchanged [measured] |
-| Steps and expectations | `tests/desktop/queue/anim_*.txt` | The same files, read by `drive.mjs` |
+| App | `tests/parity/anim/anim_desktop.roc` (until Q14: `tests/desktop/queue/anim.roc`) | `tests/parity/anim/anim_web.roc`: the same source. Only the header changes; `roc build --replace-dep ./platforms/desktop/main.roc ./platforms/shpadoinkle/main.roc` also builds it unchanged [measured] |
+| Steps and expectations | `tests/parity/anim/anim_*.txt` (`scripts/desktop.sh ui parity/anim/...`) | The same files, read by `tests/e2e/parity.mjs` (the probe `drive.mjs` before) |
 | Clock | The harness's virtual clock | A page hook: each animation is paused when it is first seen, then set to `currentTime = vt - start`; past its end it gets `finish()`, so the browser's own end, fill and events apply |
 | Reduced motion | `motion reduce` | `page.emulateMedia({ reducedMotion })` |
 | Viewport | `size 200 300` | `viewport: 200x300` |
@@ -341,11 +341,11 @@ The step in which an event shows differs, and this is a test artefact: the deskt
 
 | Item | Result |
 |---|---|
-| Web platform gaps | None for A0 to A3. `runtime.js` needs no change and no bytes |
-| Event data | `""` for a `div` on both hosts. A Tailwind `transition` animates many properties, so one change can give several `transitionend` events that a handler cannot tell apart. Option for both hosts: the property or animation name, then the pseudo-element (web diff measured: +119 B code, +53 B gzip) |
-| Desktop queue | Q8e: Blitz 0037 `get_animations`, spec semantics (no pseudo-elements without `subtree`; finished animations that fill are relevant), and the harness's `expect animations` gains a count of the animations that are not finished. Q8f: Blitz 0037 event order (scheduled time, then transitions before animations, then tree order with pseudo-elements, then transition generation and property name) |
+| Web platform gaps | None for A0 to A3. Only the event data option changes `runtime.js` (+119 B code) |
+| Event data | Both hosts: the property or animation name, then " ::before" or " ::after" when a pseudo-element runs it ("opacity", "fadein ::before"). Web done 2026-11-24 (`runtime.js` onEvent, 0885c66); desktop: Q8g, done 2026-11-24 (the router, `router.rs` `anim_data`). Before, `""` for a `div` on both hosts: a Tailwind `transition` animates many properties, so one change can give several `transitionend` events that a handler could not tell apart |
+| Desktop queue | Q8e: Blitz 0037 `get_animations`, spec semantics (no pseudo-elements without `subtree`; finished animations that fill are relevant), and the harness's `expect animations` gains a count of the animations that are not finished. Q8f: Blitz 0037 event order (scheduled time, then transitions before animations, then tree order with pseudo-elements, then transition generation and property name). **Done** (2026-11-24): Blitz 0045 and Stylo 0008 (Q8e: `expect animations` counts the relevant ones, as `getAnimations().length` on the web; the host's own check counts only pending and running ones), Blitz 0046 (Q8f) |
 | Effect on A4 to A10 | The web end check `Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished))` sees pseudo-elements and resolves at once for an ended `forwards` animation. The desktop end check must count the animations that are not finished: after Q8e, `get_animations` also returns finished ones. The web seek hook of section 6 needs no hook in `runtime.js`: a test init script is enough. `page.clock` does not drive CSS, so the hook is necessary. roc-playwright 0.15.1 has no `emulateMedia`, clock, init script or wheel, so the web parity runner uses Node Playwright from `tools/playwright` |
-| Permanent test | One app and one set of scripts for both hosts: `tests/parity/anim/` (the app, its Tailwind CSS and the six `.txt` scripts, moved from `tests/desktop/queue/`), a web runner in `tests/e2e/`, and a CI step `parity-web`. The exact list is in the A3w report |
+| Permanent test | Web half done (0885c66): `tests/e2e/parity.mjs` + `scripts/parity-web.sh`, CI step `parity-web` after `l3-sets`; the shared scripts are in `tests/parity/anim/` (Q14: one set of `anim_*.txt` for both hosts, the app as `anim_desktop.roc` and `anim_web.roc`; the desktop runs them as `parity/anim/anim_*` in `desktop-test`) |
 
 ## 9. Questions for the user (as asked; decided in 8.1)
 

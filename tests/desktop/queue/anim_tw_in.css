@@ -1,4 +1,0 @@
-/* Tailwind input of tests/desktop/queue/anim.roc (desktop work queue Q8): only the
-   utilities and the theme it uses. */
-@import "tailwindcss" source(none);
-@source "./anim.roc";
