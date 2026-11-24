@@ -105,7 +105,7 @@ fn genCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
                 failed = true;
                 continue;
             };
-            const base = f[0 .. f.len - 4];
+            const base = f[0 .. f.len - ".boink".len];
             const roc_path = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{base});
             const map_path = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{base});
             const fresh = try sameFile(ctx, roc_path, r.roc) and try sameFile(ctx, map_path, r.map);
@@ -166,7 +166,7 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
         return null;
     };
     const base = std.fs.path.basename(path);
-    const module = base[0 .. base.len - 4];
+    const module = base[0 .. base.len - ".boink".len];
     var d: diagm.Diag = .{ .gpa = ctx.a, .file = path, .src = src };
     if (module.len == 0 or !std.ascii.isUpper(module[0])) {
         try ctx.err.print(ctx.a, "boink: {s}: the file name is the module name and must start with a capital letter\n", .{path});
@@ -730,7 +730,7 @@ fn wroteFor(gen_src: []const u8, n: u32) ?struct { line: u32, col: u32, what: []
             const sp = std.mem.indexOfScalarPos(u8, t, 2, ' ') orelse t.len;
             const loc = t[2..sp];
             const at = std.mem.indexOf(u8, loc, ".boink:") orelse continue;
-            var nums = std.mem.tokenizeScalar(u8, loc[at + 5 ..], ':');
+            var nums = std.mem.tokenizeScalar(u8, loc[at + ".boink:".len ..], ':');
             const line = std.fmt.parseInt(u32, nums.next() orelse continue, 10) catch continue;
             const col = std.fmt.parseInt(u32, nums.next() orelse continue, 10) catch continue;
             return .{ .line = line, .col = col, .what = std.mem.trim(u8, t[sp..], " \r") };

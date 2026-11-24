@@ -38,9 +38,9 @@ roc_check() {
 }
 for case in tests/boink/*/; do
   name=$(basename "$case")
-  boink=$(ls "$case"*.boink 2>/dev/null | head -1)
-  if [ -z "$boink" ]; then echo "FAIL $name: no .boink"; fail=1; continue; fi
-  base=$(basename "$boink" .boink)
+  tpl=$(ls "$case"*.boink 2>/dev/null | head -1)
+  if [ -z "$tpl" ]; then echo "FAIL $name: no .boink"; fail=1; continue; fi
+  base=$(basename "$tpl" .boink)
   mkdir -p "$work/$name"
   cp -L "$case"*.boink "$work/$name/"
   if [ -f "$case/report.txt" ]; then

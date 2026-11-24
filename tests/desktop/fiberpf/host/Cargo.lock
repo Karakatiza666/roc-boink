@@ -9,6 +9,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "boink-fiberpf-host"
+version = "0.0.0"
+dependencies = [
+ "boink-sched",
+]
+
+[[package]]
+name = "boink-sched"
+version = "0.0.0"
+dependencies = [
+ "corosensei",
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -36,22 +52,6 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
-
-[[package]]
-name = "boink-fiberpf-host"
-version = "0.0.0"
-dependencies = [
- "boink-sched",
-]
-
-[[package]]
-name = "boink-sched"
-version = "0.0.0"
-dependencies = [
- "corosensei",
- "libc",
- "windows-sys",
-]
 
 [[package]]
 name = "windows-link"

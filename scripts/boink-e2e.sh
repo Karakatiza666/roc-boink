@@ -27,7 +27,7 @@ if [ ! -x "$pw/playwright" ]; then
 fi
 out=build/$dir
 for app in todomvc jsbench stress; do
-  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_boink/app.roc" "$out/$app.wasm" || exit 1
+  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_tpl/app.roc" "$out/$app.wasm" || exit 1
 done
 # Their own names, as `zig build apps` gives them, so e2e-web runs the tests too.
 scripts/roc-build-app.sh "$roc" "$opt" examples/outer_tpl/app.roc "$out/outer_tpl.wasm" || exit 1

@@ -131,9 +131,9 @@ fn isComment(line: []const u8) bool {
 fn normalized(a: std.mem.Allocator, out: *std.ArrayList(u8), line: []const u8) !void {
     var p: usize = 0;
     while (std.mem.indexOfPos(u8, line, p, ".boink:")) |at| {
-        var q = at + 5;
+        var q = at + ".boink:".len;
         while (q < line.len and (std.ascii.isDigit(line[q]) or (line[q] == ':' and q + 1 < line.len and std.ascii.isDigit(line[q + 1])))) q += 1;
-        try out.appendSlice(a, line[p .. at + 5]);
+        try out.appendSlice(a, line[p .. at + ".boink:".len]);
         try out.append(a, '@');
         p = q;
     }

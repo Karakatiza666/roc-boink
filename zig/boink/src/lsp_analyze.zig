@@ -107,7 +107,7 @@ const Compiled = struct { r: Diagnosed, file: ?parse.File, compiled: bool };
 
 fn diagnoseText(a: Allocator, path: []const u8, src: []const u8) Allocator.Error!Compiled {
     const base = std.fs.path.basename(path);
-    const module = if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - 4] else base;
+    const module = if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
     var out: std.ArrayList(Diagnostic) = .empty;
     if (fileNameProblem(module)) |why| {
         try out.append(a, .{ .range = rangeOf(src, 0, 0), .severity = 1, .code = "FILE NAME", .message = why });
@@ -1132,7 +1132,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
 /// The `boink explain` rows of the innermost part around `off`, as Markdown.
 fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Error!?[]const u8 {
     const base = std.fs.path.basename(req.path);
-    const module = if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - 4] else base;
+    const module = if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
     var d: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
     const out = gen.compile(a, src, .{ .file = base, .module = module, .explain = .json }, &d) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,

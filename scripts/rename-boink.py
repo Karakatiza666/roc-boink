@@ -91,6 +91,8 @@ def build_map():
             # below, which say "of the web platform", "only .shp files" or the tree-sitter
             # language, not "a template".
             subs.append((5, re.compile(r"(?<![A-Za-z0-9_])(?!(?:e2e|roc_test|place|only|tree_sitter)_shp)([a-z0-9][a-z0-9_]*)_shp(?![A-Za-z0-9_])"), r"\1_tpl"))
+            # The same suffix after a shell expansion: `examples/${app}_shp/`, `{todomvc,jsbench}_shp`.
+            subs.append((5, re.compile(r"(?<=\})_shp(?![A-Za-z0-9_])"), "_tpl"))
         if r == 6:
             # Row 7: the `.shp` extension.
             o7, n7 = ticks(rows[7][1]), ticks(rows[7][2])
@@ -206,7 +208,19 @@ def cmd_content(apply):
     changed, problems, row9 = 0, [], {}
     for p in tracked():
         full = os.path.join(ROOT, p)
-        if skipped(p) or os.path.islink(full) or not os.path.isfile(full):
+        if skipped(p):
+            continue
+        if os.path.islink(full):
+            # A link's target is a path: the same map.
+            t = os.readlink(full)
+            if rename(t, subs) != t:
+                changed += 1
+                print("link %s: %s -> %s" % (p, t, rename(t, subs)))
+                if apply:
+                    os.remove(full)
+                    os.symlink(rename(t, subs), full)
+            continue
+        if not os.path.isfile(full):
             continue
         data = open(full, "rb").read()
         if b"\0" in data or not HAS.search(data.decode("utf-8", "replace")):

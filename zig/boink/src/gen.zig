@@ -1114,7 +1114,7 @@ pub const Gen = struct {
     /// `<boink:port name="ping" on={...} />` and the other kinds: a `Sub`.
     fn lowerSub(g: *Gen, el: *const parse.Element) E!VNode {
         const tag = el.tag.text(g.src);
-        const kind = tag[4..];
+        const kind = tag["boink:".len..];
         if (!inList(&sub_kinds, kind)) return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are `<boink:port>`, `<boink:every>`, `<boink:window>`, `<boink:url>` and `<boink:task>`.", .{tag});
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });

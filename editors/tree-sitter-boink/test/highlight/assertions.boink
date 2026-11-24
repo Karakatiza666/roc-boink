@@ -17,7 +17,7 @@
 <!--                                  ^ string -->
         <boink:port name="ping" on={n = n + 1} />
 <!--     ^ tag -->
-<!--                          ^ function -->
+<!--                            ^ function -->
         <p>Rows &amp; tags</p>
 <!--            ^ string.special -->
 <!--     ^ tag -->
