@@ -36,6 +36,8 @@
 # TLS: a test CA and a leaf certificate for 127.0.0.1 made now (rustls refuses a CA
 # certificate as a server's own, so the DVUI suite's single self-signed one does not do);
 # BOINK_CA_FILE names the CA. Every process has a time limit; the servers are killed at the end.
+# A signal (a caller's time limit) ends the run after the clean-up, and a server that is gone
+# ends it with its name: no check runs against servers that are not there.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
@@ -45,12 +47,23 @@ mkdir -p "$DIR" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
 DV=$ROOT/tests/dvui/real
 PIDS=""
+SERVERS=""
 cleanup() {
 	for p in $PIDS; do kill "$p" 2>/dev/null; done
 	wait 2>/dev/null
 	rm -rf "$DIR"
 }
-trap cleanup EXIT INT TERM
+# A trap on a signal that does not exit returns to the script: exit, so EXIT cleans up.
+trap cleanup EXIT
+trap 'echo "[real] stopped by SIGTERM"; exit 143' TERM
+trap 'echo "[real] stopped by SIGINT"; exit 130' INT
+
+# Before each check: every server still runs (name:pid in SERVERS), else stop with its name.
+need_servers() {
+	for sp in $SERVERS; do
+		kill -0 "${sp#*:}" 2>/dev/null || { echo "[real] FAIL: the ${sp%%:*} server is gone (its output is above): the remaining checks need it"; exit 1; }
+	done
+}
 
 ossl() { timeout 30 openssl "$@" > /dev/null 2>&1 || { echo "[real] openssl $1 failed"; exit 1; }; }
 ossl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=boink-test-ca \
@@ -60,20 +73,21 @@ ossl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=local
 printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' > "$DIR/leaf.ext"
 ossl x509 -req -in "$DIR/leaf.csr" -CA "$DIR/ca.pem" -CAkey "$DIR/ca.key" -CAcreateserial -days 2 -extfile "$DIR/leaf.ext" -out "$DIR/cert.pem"
 
-SERVERS=$ROOT/tests/dvui/net/servers.py
-timeout 300 python3 -I "$SERVERS" http "$DIR/http.port" --routes "$DV/routes.json" &
-PIDS="$PIDS $!"
-timeout 300 python3 -I "$SERVERS" http "$DIR/https.port" "$DIR/cert.pem" "$DIR/key.pem" --routes "$DV/routes.json" &
-PIDS="$PIDS $!"
-timeout 300 python3 -I "$SERVERS" ws "$DIR/ws.port" --routes "$DV/ws_routes.json" &
-PIDS="$PIDS $!"
-timeout 300 python3 -I "$SERVERS" ws "$DIR/wss.port" "$DIR/cert.pem" "$DIR/key.pem" --routes "$DV/ws_routes.json" &
-PIDS="$PIDS $!"
+PY_SERVERS=$ROOT/tests/dvui/net/servers.py
+timeout 300 python3 -I "$PY_SERVERS" http "$DIR/http.port" --routes "$DV/routes.json" &
+PIDS="$PIDS $!" SERVERS="$SERVERS http:$!"
+timeout 300 python3 -I "$PY_SERVERS" http "$DIR/https.port" "$DIR/cert.pem" "$DIR/key.pem" --routes "$DV/routes.json" &
+PIDS="$PIDS $!" SERVERS="$SERVERS https:$!"
+timeout 300 python3 -I "$PY_SERVERS" ws "$DIR/ws.port" --routes "$DV/ws_routes.json" &
+PIDS="$PIDS $!" SERVERS="$SERVERS ws:$!"
+timeout 300 python3 -I "$PY_SERVERS" ws "$DIR/wss.port" "$DIR/cert.pem" "$DIR/key.pem" --routes "$DV/ws_routes.json" &
+PIDS="$PIDS $!" SERVERS="$SERVERS wss:$!"
 for f in http https ws wss; do
 	i=0
-	while [ ! -f "$DIR/$f.port" ]; do
+	while [ ! -s "$DIR/$f.port" ]; do
 		i=$((i + 1))
-		[ $i -gt 100 ] && { echo "[real] server $f did not start"; exit 1; }
+		need_servers
+		[ $i -gt 100 ] && { echo "[real] FAIL: the $f server did not start in 10 s"; exit 1; }
 		sleep 0.1
 	done
 done
@@ -94,20 +108,26 @@ good() {
 	passes=$((passes + 1))
 }
 
-# The server's count of requests whose client went away.
+# The server's count of requests whose client went away, into ABORTED (not in a subshell, so
+# that a missing server stops the run).
 aborted() {
-	python3 -I -c 'import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1] + "/stats", timeout=5).read().decode().split("=")[1])' "$BASE"
+	need_servers
+	ABORTED=$(python3 -I -c 'import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1] + "/stats", timeout=5).read().decode().split("=")[1])' "$BASE") \
+		|| { echo "[real] FAIL: the http server did not answer /stats"; exit 1; }
 }
 
 # Wait (up to 3 s) until the abort count reaches `want`, then compare.
 expect_aborts() { # name before want
 	i=0
-	while [ $(($(aborted) - $2)) -lt "$3" ] && [ $i -lt 30 ]; do
+	aborted
+	while [ $((ABORTED - $2)) -lt "$3" ] && [ $i -lt 30 ]; do
 		sleep 0.1
 		i=$((i + 1))
+		aborted
 	done
 	sleep 0.2
-	got=$(($(aborted) - $2))
+	aborted
+	got=$((ABORTED - $2))
 	if [ "$got" -ne "$3" ]; then bad "$1: the server saw $got aborted request(s), expected $3"; else good "$1: the server saw $got aborted request(s)"; fi
 }
 
@@ -116,6 +136,7 @@ now_ns() { case $(date +%N) in *N) python3 -c 'import time; print(time.time_ns()
 
 # A CLI program: stdin from IN (placeholders replaced), stdout compared with GOLDEN.
 cli() { # name exe in golden
+	need_servers
 	sed -e "s#@BASE@#$BASE#g" -e "s#@SBASE@#$SBASE#g" "$3" > "$DIR/$1.in"
 	t0=$(now_ns)
 	BOINK_CHECK=1 timeout 60 "$2" --boink-run < "$DIR/$1.in" > "$DIR/$1.out" 2> "$DIR/$1.err"
@@ -136,6 +157,7 @@ cli() { # name exe in golden
 
 # A task script (placeholders replaced) with `real`: every step must pass.
 script() { # name exe [tag]
+	need_servers
 	tag=${3:-}
 	sed -e "s#@BASE@#$BASE#g" -e "s#@SBASE@#$SBASE#g" -e "s#@WSBASE@#${WS_BASE:-}#g" "$HERE/$1.txt" > "$DIR/$1$tag.txt"
 	t0=$(now_ns)
@@ -154,11 +176,13 @@ script() { # name exe [tag]
 cli stdio "$BIN/stdio" "$DV/stdio.in" "$DV/stdio.expected"
 cli lines "$BIN/lines" "$DV/lines.in" "$DV/lines.expected"
 # Empty input: the program still ends with exit 0 and prints nothing.
+need_servers
 BOINK_CHECK=1 timeout 30 "$BIN/lines" --boink-run < /dev/null > "$DIR/empty.out" 2> "$DIR/empty.err"
 code=$?
 if [ $code -ne 0 ] || [ -s "$DIR/empty.out" ]; then bad "lines with empty input: exit $code"; cat "$DIR/empty.err"; else good "lines --boink-run with empty input: exit 0, no output"; fi
 
 # Tool mode: exit!(3) while other tasks run.
+need_servers
 t0=$(now_ns)
 (sleep 0.3; cat "$DV/tool.in") | BOINK_CHECK=1 timeout 30 "$BIN/tool" --boink-run > "$DIR/tool.out" 2> "$DIR/tool.err"
 code=$?
@@ -180,6 +204,7 @@ else
 fi
 
 # Files, processes, timers, desktop, Io.restrict, max_bytes.
+need_servers
 mkdir -p "$DIR/fsprobe-work" "$DIR/bin"
 printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/xdg-open"
 printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
@@ -200,19 +225,20 @@ else
 	grep '^\[host\] exit check' "$DIR/fsprobe.err" | sed 's/^/[real]   /'
 fi
 
-a0=$(aborted)
+aborted; a0=$ABORTED
 script dashboard "$BIN/dashboard"
 expect_aborts dashboard "$a0" 3
 script search "$BIN/search"
-a0=$(aborted)
+aborted; a0=$ABORTED
 script uploads "$BIN/uploads"
 expect_aborts uploads "$a0" 1
-a0=$(aborted)
+aborted; a0=$ABORTED
 script checks "$BIN/checks"
 expect_aborts checks "$a0" 1
 script signup "$BIN/signup"
 
 # The harness (a real Blitz document, typed keys) against the same server.
+need_servers
 sed -e "s#@BASE@#$BASE#g" "$HERE/search-ui.txt" > "$DIR/search-ui.txt"
 timeout 60 "$BIN/search" --boink-check --boink-ui "$DIR/search-ui.txt" > "$DIR/search-ui.out" 2> "$DIR/search-ui.err"
 code=$?
@@ -242,6 +268,7 @@ for tls in plain tls; do
 	if [ $tls = plain ]; then WS_BASE=$WSBASE; else WS_BASE=$WSSBASE; fi
 	script chat "$BIN/chat" "-$tls"
 	script ticker "$BIN/ticker" "-$tls"
+	need_servers
 	t0=$(now_ns)
 	wsurl=$(echo "$WS_BASE" | sed -e 's#^http:#ws:#' -e 's#^https:#wss:#')
 	BOINK_CHECK=1 timeout 60 "$BIN/wsprobe" --boink-run "$wsurl" > "$DIR/wsprobe-$tls.out" 2> "$DIR/wsprobe-$tls.err"
@@ -258,6 +285,7 @@ for tls in plain tls; do
 		grep '^\[host\] exit check' "$DIR/wsprobe-$tls.err" | sed 's/^/[real]   /'
 	fi
 	sleep 0.3
+	need_servers
 	got=$(wsstats "$WS_BASE")
 	if [ "$got" != "$WANT_CLOSES" ]; then
 		bad "ws ($tls): the server saw these Close codes:"

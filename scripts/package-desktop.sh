@@ -13,9 +13,12 @@
 #       dist/desktop-VERSION/boink-desktop-sdk-VERSION-x86_64-linux.tar.gz, laid out as
 #       the repository, so the examples' headers work unchanged:
 #         platforms/desktop/     the platform: its Roc modules, its flavors (made by
-#                                scripts/desktop.sh flavors: ops.roc, keep.roc for dev
-#                                mode's kept model, ops_keep.roc) and targets/x64glibc
-#                                (libhost.a, Scrt1.o, libunwind.a, the libc stubs)
+#                                scripts/desktop.sh flavors with `boink flavor`: ops.roc,
+#                                keep.roc for dev mode's kept model, ops_keep.roc, and
+#                                ops_dev.roc, ops_keep_dev.roc for dev mode level 2) and
+#                                targets/x64glibc (libhost.a, Scrt1.o, libunwind.a, the libc
+#                                stubs); targets/dev/x64glibc: the same with the dev host
+#                                (cargo feature `dev`: new markup with no build, D3)
 #         bin/boink               the template compiler (zig/boink, static, x86_64 baseline)
 #         bin/boink-build          builds an app as scripts/desktop.sh build does: boink for a
 #                                directory with .boink templates, the `ops`, `keep` or
@@ -34,7 +37,8 @@
 #       `ops` flavor) and of its plain flavor (BOINK_FLAVOR=view), both run with the sets
 #       script (tests/desktop/sets/todomvc.txt) under the debug check: the ops flavor calls
 #       fewer holes; bin/boink-build of todos (the `keep` flavor) and dev mode's kept model
-#       (tests/desktop/dev/keep-save.txt, keep-load.txt); check what the executables need at run
+#       (tests/desktop/dev/keep-save.txt, keep-load.txt); bin/boink of todomvc_tpl on the
+#       `ops_dev` flavor (the dev host) swaps in new markup from a dev-specs file; check what the executables need at run
 #       time (NEEDED: libc, libm, libpthread, libdl, librt only), that they carry no debug
 #       info and no build-machine path; with a display, the windows example opens its three
 #       OS windows and closes itself. Prints the sizes.
@@ -64,6 +68,11 @@ CRT_FILES="Scrt1.o libunwind.a libc_nonshared.a libm.so.6 libpthread.so.0 libdl.
 dist_host() {
 	cap env CARGO="$CARGO" scripts/desktop.sh blitz >&2
 	local remap="--remap-path-prefix=$ROOT=/boink --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup"
+	# The dev host first (cargo feature `dev`, for ops_dev.roc and ops_keep_dev.roc), then the
+	# plain one, so target/dist/libhost.a stays the plain host.
+	(cd "$PF/host" && CARGO_ENCODED_RUSTFLAGS=$(printf '%s' "$remap" | tr ' ' '\037') cap "$CARGO" build --profile dist -j6 --features dev >&2)
+	mkdir -p "$REL/dev-host"
+	cp "$CARGO_TARGET_DIR/dist/libhost.a" "$REL/dev-host/libhost.a"
 	(cd "$PF/host" && CARGO_ENCODED_RUSTFLAGS=$(printf '%s' "$remap" | tr ' ' '\037') cap "$CARGO" build --profile dist -j6 >&2)
 	# The development host and C runtime (desktop.sh host) give the C runtime files.
 	cap env CARGO="$CARGO" scripts/desktop.sh host >&2
@@ -166,17 +175,26 @@ sdk() {
 	local stage="$REL/$name"
 	[ -n "${SKIP_BUILD:-}" ] || dist_host
 	[ -f "$CARGO_TARGET_DIR/dist/libhost.a" ] || { echo "package-desktop: no dist build ($CARGO_TARGET_DIR/dist/libhost.a)" >&2; exit 1; }
+	[ -f "$REL/dev-host/libhost.a" ] || { echo "package-desktop: no dist build of the dev host ($REL/dev-host/libhost.a)" >&2; exit 1; }
 	[ -x "$REL/boink/bin/boink" ] || boink_dist || exit 1
 	rm -rf "$stage"
-	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/packages" "$stage/examples/desktop/todomvc_tpl" "$stage/examples/widgets" "$stage/bin"
-	# The flavors of the platform (gitignored; made from main.roc): ops, keep, ops_keep.
+	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/$PF/targets/dev/x64glibc" "$stage/packages" "$stage/examples/desktop/todomvc_tpl" "$stage/examples/widgets" "$stage/bin"
+	# The flavors of the platform (gitignored; made from main.roc by `boink flavor`): every row
+	# of `boink flavor --list --platform=desktop`.
 	scripts/desktop.sh flavors > /dev/null
-	cp "$PF"/*.roc "$stage/$PF/"
+	# Not edits_mutant.roc (a test mutant that `scripts/desktop.sh edits` leaves there).
+	for f in "$PF"/*.roc; do [ "$(basename "$f")" = edits_mutant.roc ] || cp "$f" "$stage/$PF/"; done
 	cp "$REL/boink/bin/boink" "$PF/sdk/boink-build" "$stage/bin/"
 	cp "$CARGO_TARGET_DIR/dist/libhost.a" "$stage/$PF/targets/x64glibc/libhost.a"
 	chmod u+w "$stage/$PF/targets/x64glibc/libhost.a"
 	strip_archive "$stage/$PF/targets/x64glibc/libhost.a"
-	for f in $CRT_FILES; do cp "$PF/targets/x64glibc/$f" "$stage/$PF/targets/x64glibc/"; done
+	cp "$REL/dev-host/libhost.a" "$stage/$PF/targets/dev/x64glibc/libhost.a"
+	chmod u+w "$stage/$PF/targets/dev/x64glibc/libhost.a"
+	strip_archive "$stage/$PF/targets/dev/x64glibc/libhost.a"
+	for f in $CRT_FILES; do
+		cp "$PF/targets/x64glibc/$f" "$stage/$PF/targets/x64glibc/"
+		cp "$PF/targets/x64glibc/$f" "$stage/$PF/targets/dev/x64glibc/"
+	done
 	for p in core html ui; do
 		mkdir -p "$stage/packages/$p"
 		cp packages/$p/*.roc "$stage/packages/$p/"
@@ -210,7 +228,9 @@ wrote). An app that exposes \`keep\` (\`examples/desktop/todos.roc\`) gets the \
 flavor (\`keep.roc\`; \`ops_keep.roc\` with \`ops\` too): in dev mode its model is saved
 with \`keep.save\` when the app is ended for a rebuild and loaded with \`keep.load\` after
 \`init!\` in the next build; the plain platform ignores \`keep\`.
-\`BOINK_FLAVOR=view bin/boink-build ...\` builds the plain flavor. An app without
+\`BOINK_FLAVOR=view bin/boink-build ...\` builds the plain flavor. \`ops_dev.roc\` and
+\`ops_keep_dev.roc\` are the \`ops\` flavors on the dev host (\`targets/dev/\`): an app built
+on them takes new markup from a \`dev-specs\` file with no build (dev mode level 2). An app without
 templates, \`ops\` or \`keep\` is built by \`roc build\` as usual.
 
 An app's header (paths relative to the app):
@@ -347,6 +367,33 @@ smoke() {
 		else
 			bad "todomvc_tpl: the ops flavor calls $calls_ops holes, the plain one $calls_view (the ops flavor was not used)"
 		fi
+	fi
+	# Dev mode level 2 with the SDK: todomvc_tpl built by bin/boink on the ops_dev flavor (the
+	# dev host in targets/dev/); a dev-specs file there at the start (the h1 text "my todos",
+	# made by tests/desktop/dev/specs.zig with boink's encoder) is swapped in with no build.
+	exe=$tdir/app-dev
+	if (cd "$tdir" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" "$top/bin/boink" build --roc=roc --replace-dep "$top/$PF/main.roc" "$top/$PF/ops_dev.roc" --output="$exe" app.roc > "$dir/todomvc_tpl-dev.build" 2>&1) && [ -x "$exe" ]; then
+		local sd=$dir/dev-specs tool=$REL/specs-tool
+		mkdir -p "$sd/state"
+		sed 's#<h1>todos</h1>#<h1>my todos</h1>#' "$tdir/TodoMvc.boink" > "$sd/TodoMvc.boink"
+		printf '%s\n' 'args "0"' 'expect count ".todo-list li" 0' 'until 20000 expect text h1 "my todos"' 'type .new-todo "milk"' 'key Enter' 'expect count ".todo-list li" 1' > "$sd/specs.txt"
+		code=0
+		cap "$ROOT/tools/zig/zig" build-exe -OReleaseSafe --dep markup -Mroot=tests/desktop/dev/specs.zig -Mmarkup=zig/boink/src/markup.zig -femit-bin="$tool" \
+			--cache-dir "$REL/zig-cache" --global-cache-dir "$ROOT/.tmp/desktop/zig-global-cache" > "$sd/tool.log" 2>&1 \
+			&& "$top/bin/boink" emit "$sd/TodoMvc.boink" > "$sd/TodoMvc.roc" \
+			&& "$tool" "$tdir/.boink/app/TodoMvc.roc" "$sd/TodoMvc.roc" 1 1 "$sd/state/dev-specs" 2>> "$sd/tool.log" || code=$?
+		[ $code -eq 0 ] && (cd "$ROOT" && cap env BOINK_DEV_STATE="$sd/state/dev-state" BOINK_DEV_BUILD=1 timeout 60 "$exe" --boink-check --boink-ui "$sd/specs.txt" > "$sd/out" 2> "$sd/err") || code=$?
+		if [ $code -eq 0 ] && grep -q '\[host\] dev: markup 1 swapped' "$sd/err"; then
+			echo "[release-smoke] bin/boink todomvc_tpl (ops_dev flavor, the dev host): new markup swapped in with no build ($(grep -o 'markup 1 swapped ([0-9]* ops)' "$sd/err"))"
+		else
+			bad "todomvc_tpl on the ops_dev flavor: the dev-specs swap (exit $code)"
+			cat "$sd/tool.log"
+			grep -h -A3 FAIL "$sd/out" 2> /dev/null | head -12
+			grep -h 'dev:\|check:\|live' "$sd/err" 2> /dev/null | head
+		fi
+	else
+		bad "bin/boink build todomvc_tpl (ops_dev flavor)"
+		tail -15 "$dir/todomvc_tpl-dev.build"
 	fi
 	if grep -aq "$ROOT" "$top/bin/boink"; then bad "bin/boink contains the build machine's path $ROOT"; fi
 	exe=$top/examples/desktop/windows

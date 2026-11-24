@@ -75,24 +75,20 @@ const C = std.heap.c_allocator;
 fn cAlloc(_: *anyopaque, len: usize, a: std.mem.Alignment, ra: usize) ?[*]u8 {
     const p = C.vtable.alloc(C.ptr, len, a, ra) orelse return null;
     HEAP_LIVE += len;
-    if (DEV and DEV_OPEN) devTrack(p[0..len], a);
     return p;
 }
 fn cResize(_: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) bool {
     if (!C.vtable.resize(C.ptr, m, a, n, ra)) return false;
     HEAP_LIVE = HEAP_LIVE - m.len + n;
-    if (DEV) devMoved(m, m.ptr[0..n]);
     return true;
 }
 fn cRemap(_: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) ?[*]u8 {
     const p = C.vtable.remap(C.ptr, m, a, n, ra) orelse return null;
     HEAP_LIVE = HEAP_LIVE - m.len + n;
-    if (DEV) devMoved(m, p[0..n]);
     return p;
 }
 fn cFree(_: *anyopaque, m: []u8, a: std.mem.Alignment, ra: usize) void {
     HEAP_LIVE -= m.len;
-    if (DEV) devMoved(m, &.{});
     C.vtable.free(C.ptr, m, a, ra);
 }
 
@@ -212,11 +208,9 @@ const Native = struct {
     }
     pub fn rocStr(key: []const u8) abi.RocStr {
         const s = str(key);
-        if (DEV and DEV_OPEN) DEV_STRS.append(C, s) catch file.oom();
         return s;
     }
     pub fn dropStr(s: abi.RocStr) void {
-        if (DEV) devStrGone(s);
         s.decref(ROC_HOST);
     }
     pub fn dropKeys(ks: abi.RocList(abi.RocStr)) void {
@@ -238,7 +232,6 @@ const Native = struct {
     /// the engine frees at once, which is safe here because `emit` copies every string
     /// (the HTML of TEMPLATE, hole and event names) into the op buffer's arena.
     pub fn dropLowered(t: abi.Template) void {
-        if (DEV) DEV_OPEN = false;
         for (LOWERED.items, 0..) |x, k| {
             if (x.ops.elements_ptr == t.ops.elements_ptr and x.gates.elements_ptr == t.gates.elements_ptr) {
                 _ = LOWERED.swapRemove(k);
@@ -284,7 +277,6 @@ const Native = struct {
     /// The host first (it cancels the block's tasks, R7), while the block and its
     /// parents are intact. The host may call only the read entries here.
     pub fn onFree(i: u32) void {
-        if (DEV) DEV_OPEN = false;
         IN_ON_FREE = true;
         defer IN_ON_FREE = false;
         boink_host_on_free(E.handleOf(i));
@@ -716,13 +708,13 @@ var REPORT_OUT: std.ArrayList(u8) = .empty;
 export fn boink_engine_unmount() void {
     enter("boink_engine_unmount");
     defer leave();
-    if (DEV) devRemoveRoot() else if (E.BLOCKS.items.len > 0 and blk(0).live) E.removeBlock(0);
+    E.removeRoot();
 }
 
 export fn boink_engine_deinit() void {
     enter("boink_engine_deinit");
     defer leave();
-    if (DEV) devRemoveRoot() else if (E.BLOCKS.items.len > 0 and blk(0).live) E.removeBlock(0);
+    E.removeRoot();
     dropBefore();
     if (E.MODEL != null) abi.roc_drop_model(E.MODEL);
     E.MODEL = null;
@@ -732,6 +724,8 @@ export fn boink_engine_deinit() void {
     // Every template not freed yet, the switch entries with their keys and template lists,
     // the free lists and the hash buckets (the shared engine, E8). The Roc op lists are ours.
     E.freeAllTemplates();
+    // The last swap's op list, its strings and its view (it leaves LOWERED by `dropLowered`).
+    if (DEV) E.devDeinit();
     for (LOWERED.items) |t| t.decref(ROC_HOST);
     LOWERED.deinit(gpa);
     E.BLOCKS.deinit(gpa);
@@ -743,7 +737,6 @@ export fn boink_engine_deinit() void {
     E.REPORT.deinit(gpa);
     REPORT_OUT.deinit(gpa);
     BUF.deinit(gpa);
-    if (DEV) devDeinit();
 }
 
 // ---------------------------------------------------------------------------
@@ -752,32 +745,6 @@ export fn boink_engine_deinit() void {
 // ---------------------------------------------------------------------------
 
 const DEV = options.dev;
-/// In `devSwap` until it frees the old view: what is made then is the op list it keeps.
-var DEV_OPEN = false;
-/// The op list `devSwap` keeps (engine heap, uncounted list) and its strings, until the
-/// next swap frees them or `boink_engine_deinit` does (the engine keeps them to the end).
-var DEV_HEAP: std.ArrayList(struct { m: []u8, a: std.mem.Alignment }) = .empty;
-var DEV_STRS: std.ArrayList(RocStr) = .empty;
-
-fn devTrack(m: []u8, a: std.mem.Alignment) void {
-    DEV_HEAP.append(C, .{ .m = m, .a = a }) catch oom();
-}
-
-/// Block `m` moved to `n` (empty: freed).
-fn devMoved(m: []u8, n: []u8) void {
-    for (DEV_HEAP.items, 0..) |x, k| if (x.m.ptr == m.ptr) {
-        if (n.len == 0) _ = DEV_HEAP.swapRemove(k) else DEV_HEAP.items[k].m = n;
-        return;
-    };
-}
-
-fn devStrGone(s: RocStr) void {
-    for (DEV_STRS.items, 0..) |x, k| if (std.mem.eql(u8, std.mem.asBytes(&x), std.mem.asBytes(&s))) {
-        _ = DEV_STRS.swapRemove(k);
-        return;
-    };
-}
-
 /// New markup from `boink dev` (`<state dir>/dev-specs` after its first line, the bytes of
 /// zig/boink/src/markup.zig `encode`): a new root op list of this build from `roc_view`,
 /// the specs compiled with its functions, the root mounted again with the model. 1 when
@@ -787,9 +754,7 @@ fn devSwapEntry(ptr: [*]const u8, len: usize) callconv(.c) u32 {
     defer leave();
     E.DBG_EVENT = "dev swap";
     const view = abi.roc_view();
-    DEV_OPEN = true;
     const ok = E.devSwap(ptr[0..len], view);
-    DEV_OPEN = false;
     if (!ok) {
         view.decref(ROC_HOST);
         return 0;
@@ -801,23 +766,6 @@ fn devSwapEntry(ptr: [*]const u8, len: usize) callconv(.c) u32 {
 
 comptime {
     if (DEV) @export(&devSwapEntry, .{ .name = "boink_engine_dev_swap" });
-}
-
-/// After a swap the root is not block 0: remove each live root block, as `devSwap` does.
-fn devRemoveRoot() void {
-    for (E.BLOCKS.items, 0..) |b, k| if (b.live and b.kind == .root and b.parent == NONE) E.removeBlock(@intCast(k));
-}
-
-/// The last swap's op list and strings, at the end of `boink_engine_deinit` (after the
-/// templates that point into them).
-fn devDeinit() void {
-    for (DEV_STRS.items) |s| s.decref(ROC_HOST);
-    DEV_STRS.clearAndFree(C);
-    while (DEV_HEAP.pop()) |x| {
-        HEAP_LIVE -= x.m.len;
-        C.vtable.free(C.ptr, x.m, x.a, @returnAddress());
-    }
-    DEV_HEAP.clearAndFree(C);
 }
 
 test {

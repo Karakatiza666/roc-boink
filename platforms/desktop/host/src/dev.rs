@@ -48,11 +48,15 @@
 //!   `devSwap`).** The watch thread polls the stamp of `dev-specs` next to the state file
 //!   (`POLL_MS`, 50 ms in the dev host). boink writes it (a `.tmp` renamed over it) when only
 //!   the root template's markup changed: the line `specs <build> <seq>`, then the bytes of
-//!   zig/boink/src/markup.zig `encode`, always against the build's first spec. When the
-//!   stamp changed, the loop reads it; `<build>` must equal `BOINK_DEV_BUILD` (any build
+//!   zig/boink/src/markup.zig `encode`, always against the build's first spec. The watch
+//!   compares the stamp and the first line (`specs_key`): a write of the same length in
+//!   one mtime tick, on a reused inode, still has a new `<seq>`. When either changed, the
+//!   loop reads it; `<build>` must equal `BOINK_DEV_BUILD` (any build
 //!   when that is unset). The engine swaps the root op list and mounts it with the model
 //!   it holds: the windows, their places and the model stay. The render law stops after a
 //!   swap (its static render is the build's). A poll with no change asks for no frame.
+//!   The first frame of a window after a swap prints its save-to-paint time: from the
+//!   file's mtime to the end of that frame's render (`painted`).
 //!
 //! The headless harness (`--boink-ui`) runs the same code: the windows are its documents
 //! (sizes only), its `wait` and `until` steps take the signal and the error file.
@@ -110,6 +114,9 @@ static ERROR_CHANGED: AtomicBool = AtomicBool::new(true);
 /// The stamp of `dev-specs` changed since the loop last read it (level 2).
 #[cfg(feature = "dev")]
 static SPECS_CHANGED: AtomicBool = AtomicBool::new(false);
+/// The last swap not painted yet: its seq and the mtime of its `dev-specs` (level 2).
+#[cfg(feature = "dev")]
+static SWAPPED: Mutex<Option<(String, std::time::SystemTime)>> = Mutex::new(None);
 /// The quit file was seen: SIGTERM's path runs, and `save` deletes the file.
 static QUIT: AtomicBool = AtomicBool::new(false);
 /// The watch thread should end.
@@ -274,8 +281,8 @@ pub fn watch(wake: Arc<dyn Fn() + Send + Sync>) {
                 }
                 #[cfg(feature = "dev")]
                 let changed = {
-                    let now = stamp_of(&specs);
-                    let c = now.is_some() && now != last_specs;
+                    let now = specs_key(&specs);
+                    let c = specs_changed(&last_specs, &now);
                     last_specs = now;
                     if c {
                         SPECS_CHANGED.store(true, Ordering::SeqCst);
@@ -334,6 +341,25 @@ fn stamp_of(p: &Path) -> Option<(i128, u64, u64)> {
     let md = std::fs::metadata(p).ok()?;
     let (t, ino) = crate::hostio::os::stamp(&md);
     Some((t, ino, md.len()))
+}
+
+/// What the watch compares for `dev-specs`: its stamp and its first line (`specs <build>
+/// <seq>`), so a new write with the same stamp is seen by its seq. None when it is missing.
+#[cfg_attr(not(feature = "dev"), allow(dead_code))]
+type SpecsKey = ((i128, u64, u64), Vec<u8>);
+#[cfg(feature = "dev")]
+fn specs_key(p: &Path) -> Option<SpecsKey> {
+    use std::io::Read;
+    let stamp = stamp_of(p)?;
+    let mut buf = [0u8; 64];
+    let n = std::fs::File::open(p).ok()?.read(&mut buf).ok()?;
+    let line = buf[..n].split(|&c| c == b'\n').next().unwrap_or(&[]);
+    Some((stamp, line.to_vec()))
+}
+/// The loop must read `dev-specs`: it is there and its key is not the last one.
+#[cfg_attr(not(feature = "dev"), allow(dead_code))]
+fn specs_changed(last: &Option<SpecsKey>, now: &Option<SpecsKey>) -> bool {
+    now.is_some() && now != last
 }
 
 /// SIGTERM came and was not taken yet (the harness's `wait` stops for it).
@@ -482,7 +508,7 @@ pub fn key_of(all: &crate::blitzview::Blitz, k: usize) -> String {
 }
 
 /// The header and the specs of a `dev-specs` file: (build, seq, the bytes of `encode`).
-#[cfg(feature = "dev")]
+#[cfg_attr(not(feature = "dev"), allow(dead_code))]
 pub fn parse_specs(bytes: &[u8]) -> Option<(&str, &str, &[u8])> {
     let nl = bytes.iter().position(|&c| c == b'\n')?;
     let head = std::str::from_utf8(&bytes[..nl]).ok()?;
@@ -500,6 +526,7 @@ pub fn apply_specs() -> bool {
         return false;
     }
     let t = Instant::now();
+    let mtime = std::fs::metadata(&d.specs).and_then(|m| m.modified()).ok();
     let Ok(bytes) = std::fs::read(&d.specs) else { return false };
     let Some((build, seq, data)) = parse_specs(&bytes) else {
         eprintln!("[host] dev: {} has no `specs <build> <seq>` line: ignored", d.specs.display());
@@ -519,7 +546,18 @@ pub fn apply_specs() -> bool {
     // The static render (`View.render`) is the build's markup, not the new one.
     crate::view::v().law_on = false;
     eprintln!("[host] dev: markup {seq} swapped ({ops} ops) in {} us", t.elapsed().as_micros());
+    if let Some(m) = mtime {
+        *SWAPPED.lock().unwrap_or_else(|e| e.into_inner()) = Some((seq.to_string(), m));
+    }
     true
+}
+
+/// A window rendered a frame: the first one after a swap prints the save-to-paint time.
+#[cfg(feature = "dev")]
+pub fn painted() {
+    let Some((seq, m)) = SWAPPED.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let ms = std::time::SystemTime::now().duration_since(m).map_or(0.0, |d| d.as_secs_f64() * 1e3);
+    eprintln!("[host] dev: markup {seq} painted {ms:.1} ms after dev-specs was written");
 }
 
 /// After a change of `dev-error`: show its text over every window or remove the
@@ -584,7 +622,19 @@ mod tests {
         assert_eq!(g[1], Geo { key: "d".into(), pos: None, size: (30.0, 40.0), maximized: true });
     }
 
-    #[cfg(feature = "dev")]
+    #[test]
+    fn specs_seq_seen() {
+        // The same stamp (a write of the same length in one mtime tick, on a reused inode)
+        // with a new seq is a change; the same key is not.
+        let st = (1_000_000_007i128, 42u64, 300u64);
+        let a = Some((st, b"specs 1 1".to_vec()));
+        let b = Some((st, b"specs 1 2".to_vec()));
+        assert!(specs_changed(&a, &b));
+        assert!(!specs_changed(&b, &b.clone()));
+        assert!(specs_changed(&None, &a));
+        assert!(!specs_changed(&a, &None));
+    }
+
     #[test]
     fn specs_header() {
         assert_eq!(parse_specs(b"specs 3 7\nB1;x"), Some(("3", "7", &b"B1;x"[..])));

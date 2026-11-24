@@ -511,6 +511,9 @@ impl App {
             a.frame(b, &w.window.title(), w.a11y_stale);
         }
         b.doc.clear_changes();
+        // Level 2: the first frame after a swap gives its save-to-paint time.
+        #[cfg(feature = "dev")]
+        crate::dev::painted();
         w.a11y_stale = false;
         w.frames += 1;
         self.frames += 1;
