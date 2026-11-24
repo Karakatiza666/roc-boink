@@ -326,11 +326,12 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// template for every key, remounted when the key changes.
         /// `stored`: the each shows a stored list index for index (a stored mark before its
         /// op, W5): an edit report of a handler that names its list applies to it.
-        /// `labelled`: `deps` name what the items watch: the each is directly under a pair
-        /// scope (`rows|shared`, its second side), or its op's `b` states the set (shpc: the
-        /// outer fields the items read). An `each_with` (op 9, `n` 1) then needs no
-        /// fingerprint call on a host with sets: a write that overlaps them changed it (W4).
-        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps, labelled: bool = false, stored: bool = false };
+        /// The `deps` of an `each_with` (op 9, `n` 1) on a host with sets: what its items
+        /// watch, when the each is directly under a pair scope (`rows|shared`, its second
+        /// side) or its op's `b` states the set (shpc: the outer fields the items read); else
+        /// all. A write that overlaps labelled ones refreshes every item with no fingerprint
+        /// call (W4); an unlabelled one (all) keeps the fingerprint (W6).
+        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps, stored: bool = false };
         /// A subscription. Tree: `ref` is its zero-size node.
         /// `mode` and `deps`: those of its handler, from the op's `n` (bits 0 to 2 the mode;
         /// bit 3 set: the write set in bits 4 and up), as for a handler (E2).
@@ -997,7 +998,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     // The sets: an each has its keys first, then its watched hole; a show or switch its hole.
                     const ob = c.str(i, "b");
                     const is_each = o.code == EACH or o.code == EACH_SEL;
-                    const deps = if (is_each) c.sideSets(ob, 1, i, true) else c.sets(ob, 0, true);
+                    const deps0 = if (is_each) c.sideSets(ob, 1, i, true) else c.sets(ob, 0, true);
+                    // An `each_with` that is not labelled watches all: its items read a shared
+                    // part the sets do not name (under a plain label scope its scope missed a
+                    // write of that part, W6). The engine calls its fingerprint.
+                    const deps = if (use_sets and kind == SLOT_EACH_DEPS and !labelled) ALL else deps0;
                     try b.slots.append(gpa, .{
                         .kind = kind,
                         .ref = r,
@@ -1010,7 +1015,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .once = o.code == SWITCH and o.n == 1,
                         .deps = deps,
                         .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else all_deps,
-                        .labelled = if (use_sets) labelled and deps != ALL else false,
                         .stored = stored,
                     });
                     if (html) w.* = .{ .n = w.n + 1 };

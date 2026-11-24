@@ -521,7 +521,7 @@ test "a handler is drop self when every op of its event has n 1 (W4)" {
     try tt.expect(!t.handlers[1].drop_self);
 }
 
-test "an each_with under a pair scope is labelled; in its items `@local` writes the left side and `@shared` the right; without a pair `@shared` is the field `shared` (W4)" {
+test "an each_with under a pair scope watches the shared side; in its items `@local` writes the left side and `@shared` the right; without a pair `@shared` is the field `shared` and the each watches all (W4, W6)" {
     var out = OutS{};
     defer out.deinit();
     defer CS.freePaths(tt.allocator);
@@ -529,23 +529,25 @@ test "an each_with under a pair scope is labelled; in its items `@local` writes 
     with.n = 1;
     const r = try CS.compile(tt.allocator, &.{ el("div", 1), scopeOp("\x01rows|shared"), with, el("li", 0), op(ON, "click @local", "", 5), op(ON, "input @shared", "", 6) }, &TGATES, &out, OutS.add);
     const sl = out.list.items[r].slots[0];
-    try tt.expect(sl.labelled);
     const item = out.list.items[sl.child];
     const r2 = try CS.compile(tt.allocator, &.{ el("i", 2), op(TEXT_OF, "", "rows", 1), op(TEXT_OF, "", "shared", 2) }, &TGATES, &out, OutS.add);
     const t2 = out.list.items[r2];
     try tt.expectEqual(t2.holes[0].deps, wm(item.handlers[0].deps));
     try tt.expectEqual(t2.holes[1].deps, wm(item.handlers[1].deps));
     try tt.expectEqual(t2.holes[1].deps, sl.deps);
-    // Not under a pair: not labelled, and `@shared` names the field.
+    // Not under a pair: `@shared` names the field.
     const r3 = try CS.compile(tt.allocator, &.{ el("div", 1), with, el("li", 0), op(ON, "click @shared", "", 5) }, &TGATES, &out, OutS.add);
     const sl3 = out.list.items[r3].slots[0];
-    try tt.expect(!sl3.labelled);
     try tt.expectEqual(t2.holes[1].deps, wm(out.list.items[sl3.child].handlers[0].deps));
-    // A set in the op (shpc: the outer fields its items read) under a label table: labelled.
+    // Under a plain label scope the each watches all, not the scope `rows`, whose set misses
+    // a write of the shared part (W6).
+    const r5 = try CS.compile(tt.allocator, &.{ el("div", 1), scopeOp("\x01rows"), with, el("li", 0) }, &TGATES, &out, OutS.add);
+    try tt.expectEqual(compile.ALL, out.list.items[r5].slots[0].deps);
+    // A set in the op (shpc: the outer fields its items read) under a label table: that set.
     var stated = op(EACH_SEL, "", "1 2", 3);
     stated.n = 1;
     const r4 = try CS.compile(tt.allocator, &.{ table("rows shared"), el("div", 1), stated, el("li", 0) }, &TGATES, &out, OutS.add);
-    try tt.expect(out.list.items[r4].slots[0].labelled);
+    try tt.expect(out.list.items[r4].slots[0].deps != compile.ALL);
 }
 
 test "an item label `rows[].n` overlaps `rows`, `rows.n` and `rows.n.x`, not `rows.tags` or `sel`; it keeps the list before each `[]` at its depth (W6)" {

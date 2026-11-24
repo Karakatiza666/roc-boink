@@ -935,8 +935,10 @@ pub fn Engine(comptime H: type) type {
             if (sl.kind != SLOT_EACH_SEL and sl.kind != SLOT_EACH_DEPS) return false;
             if (SETS and sl.deps & DEPS == 0) return false;
             // An `each_with` whose `deps` name the shared state (a pair scope, or a set in
-            // its op), and the write overlaps them. No fingerprint call (W4).
-            if (SETS and sl.labelled and sl.kind == SLOT_EACH_DEPS) return true;
+            // its op), and the write overlaps them. No fingerprint call (W4). An unlabelled
+            // one watches all and keeps the fingerprint: a template's view flavor has no
+            // labels, and its quiet writes would refresh every item without it (W6).
+            if (SETS and sl.kind == SLOT_EACH_DEPS and sl.deps != compile.ALL) return true;
             const s = callText(sl.text);
             defer H.dropStr(s);
             const st = &blk(i).slots[si];
@@ -1697,7 +1699,7 @@ pub fn Engine(comptime H: type) type {
                         stale(keys_why, "the item count of an each", numText(&a, st.kids.items.len), numText(&b, ks.len));
                         return;
                     }
-                    if (sl.kind == SLOT_EACH_SEL or (sl.kind == SLOT_EACH_DEPS and !(SETS and sl.labelled))) {
+                    if (sl.kind == SLOT_EACH_SEL or (sl.kind == SLOT_EACH_DEPS and !(SETS and sl.deps != compile.ALL))) {
                         const s = callText(sl.text);
                         defer H.dropStr(s);
                         const what = if (sl.kind == SLOT_EACH_SEL) "the selected key" else "the shared state of an each_shared";
