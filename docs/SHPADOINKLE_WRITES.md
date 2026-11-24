@@ -259,6 +259,110 @@ The `quiet`, `focus_keyed` and fingerprint promises of signals doc 4.7 go away w
 
 Where this leaves soundness: a template cannot say a wrong label. Hand-written L3 can, at each `.named` and each `.writes`, and the check host sees it only on the paths the tests run. This is the class of promise that `focus_keyed` has today (`packages/html/Html.roc:244-247`), now at more places. roc-signals has no such promise, because its lenses are generated. The guarantee of this design belongs to L4; section 8 has the row that would close the gap for L3.
 
+### 3.7 Item writes: labels that change no list (W6)
+
+Status: design, 2026-11-24. The engine part is prototyped in a scratch copy (`.tmp/w6q/`, not in the tree) and measured below.
+
+**The gap.** W6 removes the quiet mode (`Attr.quiet`, `.quiet()`, the promise of the `on_at` family, `MODE_QUIET`). A label can say *which* field a handler writes, but not that the write leaves a list as it is. The "+10" button in a row of `examples/stress.roc` writes `n` of its own row. Its label `/rows.n` overlaps the read path `rows` of the keys of both lists of the rows (3.1: a prefix at a dot), so each refresh calls their keys holes and reconciles them. Quiet skipped those calls. On the 360 steps of `scripts/shpc-ops-diff.mjs`, stress calls 2,032 holes with quiet, 2,060 with the hand label (18 steps wider, one keys call for each list of the rows on the page), and 2,112 with no label (W6 probe, `.tmp/w6/`).
+
+**The form.** One more kind of path segment: `[]`, "an item of". `rows[].n` names field `n` in items of the list `rows`, and it says the list itself stays: its length, its order and every key. `rows[]` alone names whole items, and keeps the same promise. The form nests: `rows[].tags[].x` keeps `rows` and each row's `tags`. A label that starts with `[]` is relative to its scope, as a name is (3.1), and joins with no dot: `[].n` under `scope("/rows", ...)` is `rows[].n`. So an item view such as `row_body : View(Row)` does not need to know the name of its list.
+
+```roc
+el("button", [class("ten"), on_click_at(n_lens, |n| n + 10).writes("[].n")], [text("+10")])
+```
+
+Three forms were weighed:
+
+| Candidate | For | Against | Verdict |
+|---|---|---|---|
+| **A. An item segment in the write label: `rows[].n`, relative `[].n`** | It is the quiet promise, made narrower: it applies to one list, not to every list, and nesting is part of the path. It moves 1:1 onto each quiet use. Read labels keep their rule that wider is never wrong (below). jq writes `.rows[].n` with the same meaning | It is a promise, like quiet, in L3 code: the key function is opaque, so only the check host can see a write of a key field | **Chosen** |
+| B. The keys of a list read only their key fields (`rows.id`), so the plain label `rows.n` already misses them | No new write form. In shpc it would be exact | L3 cannot know the fields an opaque key function reads, so each list needs a new key label. A key label narrower than its function would be a read label that is wrong, not only wide. Until every list has one, L3 gains nothing | Rejected for L3. A later refinement for shpc (open questions) |
+| C. A token that means "no list" for the whole write (`~`, a `quiet` label) | Simplest to parse | It is quiet under another name: global, not per list, and with no nesting | Rejected |
+
+**Semantics in the path and overlap model** (`hostlib/engine/compile.zig`):
+
+| Rule | How |
+|---|---|
+| As a place | `[]` is left out: `rows[].n` overlaps what `rows.n` overlaps (`overlaps` drops the item segments of both paths). So it wakes every hole, flag, switch key and watched hole whose read path is `rows`, `rows.n` or under `rows.n`, in or out of the items: a root hole that sums `n`, the switch key of a row (`n % 2`), an item text |
+| The promise | For every *stored* each (the `=` mark of 3.3, W5) at item depth `d` whose keys read exactly the list before the `[]` number `d` of the path, the write is not a write of its keys (`keepsList(w, r, d)`). Depth is the count of item blocks above the each (the length of `ENV` in `reconcile`). `rows[].n` keeps `rows` at depth 0; `rows[].tags[].x` keeps `rows` at 0 and `rows.tags` at 1 |
+| Keys mask | `writeMask` gives `DEPS` as now. When a handler's write set has a path with `[]`, the host also makes `KDEPS[d]` for depths 0 to 3 (`keysMask`): `DEPS` less the read bits that the item paths keep at depth `d`, unless another path of the write wakes them. A stored each tests its keys against `KDEPS[d]`, every other slot against `DEPS`. Past depth 3, `DEPS`. With no item path, `KDEPS[d]` is `DEPS` and nothing changes |
+| Same list, write from outside the items | A stored list whose keys miss `KDEPS` but whose read path is in `DEPS`, written by a handler outside its items (a root button writes `rows[].n` of every row): no keys call, and every item block is visited; each skips its holes by their read sets. Without this rule the `same_list` branch of `reconcile` returns at once (it assumed that keys that miss the write mean items that miss it), and the page goes stale |
+| Same list, write from an item | Only the writer's item refreshes, by the origin rule (signals doc 4.6), as after quiet. In L3 an item handler gets only its item through its zoom, so it cannot write another item |
+
+What it overlaps and what not, for the write `rows[].n`:
+
+| Reader | Woken | Why |
+|---|---|---|
+| An item hole that reads `n` (`rows.n`) or the whole item (`rows`) | Yes | Overlap as `rows.n` |
+| A root hole over the rows (`rows`), such as a sum or the "mode b N" count | Yes | Same. A count does not change, but the host cannot know that a hole reads only the length |
+| The keys of `each`, `each_sel`, `each_with` over `rows` (stored) | No | The promise |
+| The keys of an `each_computed` or `each_window` over `rows` (no stored mark): a filter or sort by `n` | Yes | Its keys read `rows`; the promise covers stored lists only |
+| The keys of a stored list whose key function reads `n` (`\|r\| r.n.to_str()`) | No, and that is a broken promise | The check host reports it (below) |
+| The keys of an inner stored list in a row, labelled `rows.tags` | No | No overlap at all |
+| The keys of an inner stored list labelled only by the scope around it (`rows`, depth 1) | Yes | `rows` is kept at depth 0, not 1. A coarse read label stays wide, never wrong |
+| `rows.tags`, `sel`, other fields | No | No overlap |
+
+**Soundness and the check host.** The promise is the quiet promise, narrowed to the named list and its items: "this write changes no stored list at or above the `[]`: no length, no order, no key". `verify` needs no new walk: after a refresh that skipped anything (`DBG_SKIP`), it already calls the keys hole of every each and compares the keys and indexes with the blocks, and it calls every hole of the items that were not visited. One new reason, `.items`, takes the place of `.quiet`: a stored list whose keys `DEPS` woke but `KDEPS` did not, and whose keys or count changed, prints `broken promise: item label: the "click" handler, whose labels keep the list rows (rows[].n), changed it: ...`. A template states the form only where it is exact (below), so for L4 the check tests shpc and is not a promise. A host without sets (TestHost, the dvui host) ignores labels: wider, never wrong.
+
+**Migration of every quiet use** (`grep -rn 'quiet\|on_[a-z_]*_at'`, 2026-11-24). `on_at`, `on_input_at` and `on_click_at` stay as short forms of a handler through a lens, with mode 0; only their promise goes. On a host with sets, a handler's labels already decide what it wakes, so a quiet handler that is already labelled and writes no list loses nothing.
+
+| Use | Today | After W6 | Cost on a sets host |
+|---|---|---|---|
+| `examples/stress.roc` "+10" (item) | `on_click_at(n_lens, ...)`, quiet | `.writes("[].n")`, and `scope("[].tags", each(tags_lens, ...))` around the tags of a row, so their keys read `rows.tags` | As quiet: 2,032 (measured) |
+| `examples/stress.roc` note input (root) | `on_input_at(note_lens, ...).writes("note")` | `.writes("note")` stays | None: no list reads `note` |
+| `examples/stress.roc` "+tag", "+", "open" (items; not quiet today) | Full writes of `rows` | `.writes("[].tags [].tn")`, `.writes("[].n")`, `.writes("[].open")` | Narrower: 1,900 (measured) |
+| `examples/blocks.roc` "+10" (item) and note input (root) | `on_click_at`, `on_input_at`, no scopes | `scope("items", each(items_lens, ...))`; `.writes("[].n")` on "+10", `scope("[].tags", ...)` around the tags; `.writes("/note")` on the input | As quiet [inferred, not built]: `blocks_test` QuietCalls should stay 9 (8 root holes, which read all, and the shown part). Without the scope the keys would read all and every item would refresh |
+| `examples/copies.roc` "at" (root) | `on_click_at(big_lens, bump)` | `.writes("big")`, scopes `groups`, `picks\|sel`, `extra` around the three lists | As quiet [inferred]. `copies_test` counts copies, not calls |
+| `examples/hydrate/app.roc`, `examples/svg/app.roc` name input (root) | `on_input_at(name_lens, ...)` | `.writes("name")`, a scope around each list (`items`, `tags`, `points`) | As quiet [inferred]. Their tests count no hole calls |
+| `examples/todomvc/app.roc` draft input and filter links | `on_input_at`, `on_click_at` in `scope("draft")`, `scope("/filter")` | No change in the code but the promise: the scopes give `draft` and `filter`, which no stored list reads | None [inferred]: `l3-sets` TodoMVC stays 159. The todo list is computed from `filter`, so a filter click calls its keys, with or without quiet |
+| `examples/shared/app.roc` currency buttons | `on_click_at(currency, ...).writes("shared.currency")` | The same, mode 0 | None: the list keys read `products` |
+| `examples/promises.roc` "quiet" (a wrong promise on purpose) | `on_click_at(items_lens, append)`: quiet, but it adds an item | `on_click(\|m\| { ..m, items: m.items.append(...) }).writes("items[]")`: an item label, but it adds an item | `promises_test` expects the `item label` line in place of the `quiet handler` line |
+| `tests/unit/TodoMvc.roc` (TestHost) | `on_input_at`, `on_click_at`; two cost expects count 11 holes | The same forms. TestHost has no sets, so the writes are full: the two cost expects go (they measure a mode that is gone), and `l3-sets` keeps the counts on the sets check host | - |
+| `tests/unit/SharedTests.roc` (TestHost) | `on_click_at(tag, ...)`, "a quiet root write of the shared state refreshes all rows" | The same form, a full write; the expect holds as it is (`writes() == 3`) | - |
+| `tests/unit/TestHostTests.roc` | Three expects of `on_input_at` (lines 90-117) and the `.quiet()` part of the gate expect (200-208) | The three go; the gate expect keeps `h` and `h3`. TestHost's `Quiet` write kind goes, `Shape` stays. `blocks_test` on the sets check host takes over the "no keys call, no item" check | - |
+| `packages/core/Template.roc` expects (`.quiet()` on ops) | Mode bits 2 and 6 | Bit 4 only, and the `.writes` expect | - |
+| `on_select` (code 23: up and quiet) | Quiet by kind | Not a promise: `Select` writes only the selection, by construction in `Lift`. Under a pair scope its labels are the selection side and miss the keys. Without a pair (jsbench, copies) the engine keeps the old refresh for this code alone (`Write.select`, today's `.quiet` path), so jsbench's select is unchanged | None |
+| DVUI (frozen): `Prop.quiet`, `.quiet()` in `examples/dvui/` and `tests/unit/dvui/` | Core `Attr.quiet` sets mode bit 2; the dvui host has no sets | `Attr.quiet` stays in core, undocumented and not in `Html`, for `Prop.quiet` only. The engine honours bit 2 only on a host without sets (`compile.zig` clears it in a handler's mode when `sets` is on, except for code 23). The dvui host and its apps build and refresh as now, and no dvui file changes | None |
+
+**shpc.** In shpc's 5.6 table the automatic mode 2 goes. A root handler that writes no `{#each}` source and no key field gets mode 0 with its masks; its masks already miss every keys read set, so on a sets host it is what quiet was. `|quiet` is accepted for one release with the warning "QUIET IS GONE: the labels say what the handler writes" and is then an error. The component `modes` mask loses bit 2 (7 becomes 5). New: a write through an item binding, `t.f = e` or `t = { ..t, f: e }` in `{#each xs as t (key)}`, where `xs` is stored (the `=` mark of W5) and `f` is not a key field (`key_fields`), gets the label `xs[].f`. For a nested list it is `xs[].ys[].f`. These are write names in the template's label table, beside the read path `xs.f`. That costs one table entry for each, and the 64 limit of the table holds. A write of a key field, of the whole item with no `..t`, or through a derived list keeps the plain path. So shpc states the form only where it is exact.
+
+**Expected and measured effect** (prototype, `.tmp/w6q/`: `compile.zig` and `engine.zig` copied from HEAD and changed; the hosts built from the copy; the stress steps of `scripts/shpc-ops-diff.mjs` with a DOM-only diff driver, against `examples/stress.roc` with quiet on the same base host):
+
+| Build | Hole calls on the 360 steps | Steps wider than quiet |
+|---|---|---|
+| `examples/stress.roc` (quiet), HEAD engine | 2,032 | - |
+| `examples/stress.roc` (quiet), prototype engine | 2,032 | 0 (no change for apps without item labels) |
+| W6 probe, hand label `/rows.n` (either engine) | 2,060 | 18 |
+| `.writes("[].n")` on "+10", `scope("/rows.tags")` on the tags | 2,032 | 0 |
+| also `[]` labels on "+tag", "+", "open" | 1,900 | 0 |
+
+The reasoning, from the code: on a "+10" click from row `r`, the label gives the write set `{rows[].n}`. `DEPS` holds the read bits of `rows` and `rows.n`. `KDEPS[0]` lacks the bit of `rows`, because `keepsList("rows[].n", "rows", 0)` holds. Both lists of the rows are stored eaches at depth 0 whose keys read `rows`, so `same_list` holds for both, as `WRITE == .quiet` did. `hot` is `r` in both (the origin step is matched by key), so only row `r` refreshes in each, and its holes that read `rows` run in both builds. The tags list of row `r` reads `rows.tags`, which misses `rows.n`, so its keys are not called; quiet did not visit them either. So every hole call is the same as under quiet. With `/rows.n`, the two keys calls come back (one for each list on the page), and so do the 28 calls.
+
+On the check host (sets, the `ops` flavor) `tests/e2e/stress_test.roc` passes with the prototype: on HEAD's stress, and on both item-label variants (400 random clicks with no broken promise, the leak cycles, the render law). The allocation line `stress.inc` is 136 in the variant with "+10" only and 135 in the variant with all four labels, against the limit of 134. HEAD's engine with the probe's stress also gives 136, so the +2 comes from the extra `scope("/rows.tags")` that the branch compiles, not from the engine: W6 raises that limit or finds the allocations. A mutant whose "+10" also renames the row (`.writes("[].n [].id")`) fails `stress_test` at its first fuzz step: `broken promise: read set: after the "click" handler, ... the item count of an each changed from "4" to "4"`. The keys changed and the count did not; the prototype prints the old reason `.deps` and the shared "item count" text. Step 2's `.items` reason, with a "keys" text for this case, is what makes that line clear.
+
+Size: the prototype adds 1,211 bytes to stress at `--opt=size` on release-ops (149,580 -> 150,791). It is unshrunk: `overlaps` copies each path into a stack buffer to drop `[]`, where a loop that skips the segment in place would do. Only hosts with sets pay it, and W6 removes code (the quiet test in `reconcile`, `verify` and `runActs`, TestHost's `Quiet`, the fingerprint).
+
+**Steps, and the test that fails without each:**
+
+| Step | Work | Fails without it |
+|---|---|---|
+| 1 | `compile.zig`: `[]` in `overlaps`; `inScope` and the scope join accept `[` as a boundary; `keepsList`, `hasItems`, `keysMask`. Clear `MODE_QUIET` in a handler's mode when `sets` is on, except for code 23 | Unit tests: `rows[].n` overlaps `rows`, `rows.n`, `rows.n.x`, and not `rows.tags` or `sel`; `keepsList` at depths 0 and 1 (`rows[].tags[].x`); `.writes("[].n")` under `scope("rows")` resolves to the path `rows[].n`; a quiet handler with labels has mode 0 on a sets compiler and mode 2 without sets |
+| 2 | `engine.zig`: `WPATHS`, `KDEPS`, the test of a stored each against `KDEPS[depth]`; the visit of all items for an item write from outside the items; the reason `.items` in `verify`; `Write.quiet` kept for a host without sets and for code 23 (`Write.select`) | `scripts/l3-sets.sh` with the migrated stress: the limit 2,032, and the diff driver's "no step wider" (2,060 and 18 wider steps without `KDEPS`). A new root button in `examples/scopes.roc` (or `edits.roc`), "+1 to every row" with `.writes("rows[].n")`, on the check host: every row shows the new value and no promise breaks (without the visit, `reconcile` returns at the `same_list` branch and the check reports a stale item hole) |
+| 3 | `Html`, `Attr`, `Lift`, TestHost: `.quiet()` out of `Html` and its docs, `on_at` with mode 0, TestHost without `Quiet`; the migrations of the table | `blocks_test` QuietCalls 9 on the sets check host (wider without the scopes and labels); `promises_test` with the `item label` line; `copies_test` unchanged |
+| 4 | shpc: no automatic mode 2, `\|quiet` warns, `xs[].f` for item writes, component modes 5 | Golden `tests/shpc/edits` (its `\|quiet` handler) and a new golden with an item write, a key field write (plain path) and a derived list (plain path); `shpc explain` shows `todos[].done`; the template stress diff of `scripts/shpc-ops-diff.sh` no wider than 4,055 |
+| 5 | The rows of this doc: 3.3 (quiet), 3.6, section 5, the W6 row of section 7; the signals doc 8.1 (E9) | - |
+
+**Open questions:**
+
+| Question | Note |
+|---|---|
+| The spelling `[]` or `*` (`rows.*.n`) | `[]` reads as "an item of" and cannot be confused with the handler token `*` (3.1); `*.n` would start like that token |
+| A reply or task write of an item handler gets the labels of its zoom (`rows`), not `rows[]` | A reply through the item zoom could still write the key field, so it keeps the full label. A reply form with an item label would need its own promise |
+| `each_computed` and `each_window` stay woken by every item write of their source | With form B in shpc (key and filter fields as read paths), a filter that does not read `n` would miss `rows[].n`. Later, for shpc only |
+| Depth: `KDEPS` has 4 entries | Deeper stored lists fall back to `DEPS` (wider). No app in the tree nests stored lists past depth 1 |
+| A dead item label: `[]` on a path that no stored each shows | The check host could print it with the "all" report at mount |
+| The 2 allocations of `stress.inc` that the tags scope adds when a branch compiles | Find them in `joinScope` and `pathSet`, or raise the limit to 136 |
+
 ## 4. Layers
 
 The layer map of the layers doc (4.1) stays.
