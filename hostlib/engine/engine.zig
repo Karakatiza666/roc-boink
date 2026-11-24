@@ -385,8 +385,14 @@ pub fn Engine(comptime H: type) type {
             FREE_BASES.clearAndFree(gpa);
             N_UNUSED = 0;
             STYLE_BUF.clearAndFree(gpa);
-            // The paths of the read and write sets (W1).
-            if (SETS) Compiler.freePaths(gpa);
+            // The paths of the read and write sets (W1), and the edit report lists (W5).
+            if (SETS) {
+                Compiler.freePaths(gpa);
+                EDIT_NUMS.deinit(gpa);
+                EDIT_NUMS = .empty;
+                EDIT_UPDATED.deinit(gpa);
+                EDIT_UPDATED = .empty;
+            }
         }
 
         // -------------------------------------------------------------------
@@ -781,16 +787,17 @@ pub fn Engine(comptime H: type) type {
         fn refreshSlot(i: u32, si: u32, on: ?u32) void {
             const ti = blk(i).tmpl;
             const sl = &tmpl(ti).slots[si];
+            if (SETS and (sl.kind == SLOT_SHOW or sl.kind == SLOT_SWITCH) and sl.deps & DEPS == 0) {
+                // The flag or key reads no written field: the part or branch stays as it is.
+                if (DEBUG) DBG_SKIP = true;
+                const kids = blk(i).slots[si].kids.items;
+                if (kids.len > 0) refreshBlock(kids[0], on);
+                return;
+            }
             switch (sl.kind) {
                 SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => reconcile(i, si, sl, on),
                 SLOT_SHOW => {
                     const kids = blk(i).slots[si].kids.items;
-                    if (SETS and sl.deps & DEPS == 0) {
-                        // The flag reads no written field: the part stays as it is.
-                        if (DEBUG) DBG_SKIP = true;
-                        if (kids.len > 0) refreshBlock(kids[0], on);
-                        return;
-                    }
                     const v = callFlag(sl.text);
                     if (v and kids.len > 0) {
                         refreshBlock(kids[0], on);
@@ -802,13 +809,6 @@ pub fn Engine(comptime H: type) type {
                     }
                 },
                 SLOT_SWITCH => {
-                    if (SETS and sl.deps & DEPS == 0) {
-                        // The key reads no written field: the branch stays.
-                        if (DEBUG) DBG_SKIP = true;
-                        const kids = blk(i).slots[si].kids.items;
-                        if (kids.len > 0) refreshBlock(kids[0], on);
-                        return;
-                    }
                     const s = callText(sl.text);
                     const key = slice(&s);
                     const st = &blk(i).slots[si];
@@ -966,22 +966,12 @@ pub fn Engine(comptime H: type) type {
             // A drop-self handler wrote this list: `dropSelf` freed its item, or it removed nothing.
             const dropped = DROP_BLK == i and DROP_SLOT == si;
             // A handler that changes this list only by edit reports (W5): apply them, no keys call.
-            if (apply and WRITE != .quiet and applyEdits(i, si, sl)) {
-                if (DEBUG) DBG_SKIP = true;
-                // A new item mounted with the new model; `refreshBlock` skips it (its epoch).
-                for (EDIT_UPDATED.items) |id| if (blk(id).live and blk(id).parent == i) refreshBlock(id, null);
-                for (blk(i).slots[si].kids.items) |id| {
-                    const k = blk(id).key.items;
-                    if (all or inFan(fan, sel_old, i, si, k)) {
-                        refreshBlock(id, null);
-                    } else if (hot) |h| {
-                        if (std.mem.eql(u8, k, h)) refreshBlock(id, on.? + 1);
-                    }
-                }
-                return;
-            }
+            // Then the updated items refresh, and the kept items as after a quiet write.
+            const edited = apply and WRITE != .quiet and applyEdits(i, si, sl);
+            // A new item mounted with the new model; `refreshBlock` skips it (its epoch).
+            if (edited) for (EDIT_UPDATED.items) |id| if (blk(id).live and blk(id).parent == i) refreshBlock(id, null);
             // The keys read no written field: the list is the same, as after a quiet write.
-            const same_list = dropped or (SETS and sl.keys_deps & DEPS == 0);
+            const same_list = edited or dropped or (SETS and sl.keys_deps & DEPS == 0);
             if (DEBUG and same_list) DBG_SKIP = true;
             if (WRITE == .quiet or same_list) {
                 if (!fan and !all and hot == null) return;
@@ -1112,7 +1102,6 @@ pub fn Engine(comptime H: type) type {
             if (SETS) ACT_DEPS = if (sub) compile.ALL else t.handlers[n].reply;
             // Its edit reports arrive while it runs (`addEdit`); the refresh applies them.
             if (SETS) {
-                EDIT_OPS.clearRetainingCapacity();
                 EDIT_NUMS.clearRetainingCapacity();
                 EDITS = if (!sub and t.handlers[n].edits != 0) Compiler.writeMask(t.handlers[n].edits) else 0;
             }
@@ -1133,7 +1122,6 @@ pub fn Engine(comptime H: type) type {
             defer DROP_BLK = NONE;
             defer if (SETS) {
                 EDITS = 0;
-                EDIT_OPS.clearRetainingCapacity();
                 EDIT_NUMS.clearRetainingCapacity();
             };
             refreshAll(if (mode & compile.MODE_QUIET != 0) .quiet else if (mode & compile.MODE_SHAPE != 0) .shape else .full);
@@ -1148,10 +1136,10 @@ pub fn Engine(comptime H: type) type {
         // -------------------------------------------------------------------
 
         pub const EditOp = enum(u8) { append, prepend, insert, remove, swap, move, update, clear };
-        const Edit = struct { op: EditOp, off: u32, len: u32 };
         /// The read bits of the lists the running handler edits by report (0: none).
         pub var EDITS: u64 = 0;
-        var EDIT_OPS: std.ArrayList(Edit) = .empty;
+        /// The reports, each a head (its count of numbers shifted left 3, or its `EditOp`)
+        /// and its numbers. One list of u64, so no list type of its own (smaller wasm, W6).
         var EDIT_NUMS: std.ArrayList(u64) = .empty;
         /// The items the `update` reports of this list name.
         var EDIT_UPDATED: std.ArrayList(u32) = .empty;
@@ -1161,32 +1149,37 @@ pub fn Engine(comptime H: type) type {
         /// refresh in full (the report is kept as `clear` of nothing: see `applyEdits`).
         pub fn addEdit(op: []const u8, nums: []const u8) void {
             if (!SETS or EDITS == 0) return;
-            const names = [_][]const u8{ "append", "prepend", "insert", "remove", "swap", "move", "update", "clear" };
-            const kind: EditOp = for (names, 0..) |nm, k| {
-                if (std.mem.eql(u8, nm, op)) break @enumFromInt(k);
-            } else {
-                EDITS = 0; // not understood: the lists refresh in full
-                return;
-            };
-            const off: u32 = @intCast(EDIT_NUMS.items.len);
-            var it = std.mem.tokenizeScalar(u8, nums, ' ');
-            while (it.next()) |t| {
-                // Digits only, at most 18 (no 128-bit overflow check: wasm32 has no `__multi3`).
-                var v: u64 = 0;
-                if (t.len > 18) {
-                    EDITS = 0;
+            // Plain loops, no `std.mem.eql` or `tokenizeScalar`: smaller wasm (W6).
+            var kind: u8 = 0;
+            while (true) : (kind += 1) {
+                const nm = compile.tokenOf("append prepend insert remove swap move update clear", kind);
+                if (nm.len == 0) {
+                    EDITS = 0; // not understood: the lists refresh in full
                     return;
                 }
-                for (t) |ch| {
-                    if (ch < '0' or ch > '9') {
-                        EDITS = 0;
-                        return;
-                    }
-                    v = v * 10 + (ch - '0');
-                }
-                EDIT_NUMS.append(gpa, v) catch H.oom();
+                if (nm.len == op.len and compile.sameUpTo(op, nm)) break;
             }
-            EDIT_OPS.append(gpa, .{ .op = kind, .off = off, .len = @intCast(EDIT_NUMS.items.len - off) }) catch H.oom();
+            const off = EDIT_NUMS.items.len;
+            EDIT_NUMS.append(gpa, kind) catch H.oom();
+            // The numbers, split by spaces: digits only, at most 18 (no 128-bit overflow
+            // check: wasm32 has no `__multi3`).
+            var v: u64 = 0;
+            var nd: u32 = 0;
+            for (0..nums.len + 1) |at| {
+                const ch = if (at < nums.len) nums[at] else ' ';
+                if (ch == ' ') {
+                    if (nd > 0) EDIT_NUMS.append(gpa, v) catch H.oom();
+                    v = 0;
+                    nd = 0;
+                } else if (ch < '0' or ch > '9' or nd == 18) {
+                    EDITS = 0;
+                    return;
+                } else {
+                    v = v * 10 + (ch - '0');
+                    nd += 1;
+                }
+            }
+            EDIT_NUMS.items[off] |= (EDIT_NUMS.items.len - off - 1) << 3;
         }
 
         /// The reports of the running handler apply to this each.
@@ -1213,49 +1206,57 @@ pub fn Engine(comptime H: type) type {
                 // The indexes of the items are their places again.
                 for (blk(i).slots[si].kids.items, 0..) |id, n| blk(id).index = @intCast(n);
             }
-            for (EDIT_OPS.items) |e| {
-                const nums = EDIT_NUMS.items[e.off..][0..e.len];
+            var p: usize = 0;
+            while (p < EDIT_NUMS.items.len) {
+                const head = EDIT_NUMS.items[p];
+                const nums = EDIT_NUMS.items[p + 1 ..][0..@intCast(head >> 3)];
+                p += 1 + nums.len;
                 const kids = &blk(i).slots[si].kids;
                 const len = kids.items.len;
-                switch (e.op) {
-                    .append => if (nums.len != 1 or !mountRange(i, si, sl, len, nums[0])) return false,
-                    .prepend => if (nums.len != 1 or !mountRange(i, si, sl, 0, nums[0])) return false,
-                    .insert => if (nums.len != 2 or nums[0] > len or !mountRange(i, si, sl, nums[0], nums[1])) return false,
+                const op: EditOp = @enumFromInt(@as(u3, @truncate(head)));
+                // The checks the reports share (smaller wasm, W6): the indexes of `remove`,
+                // `update`, `swap` and `move` are in the list; `swap`, `move` and `insert` have two.
+                if (op == .remove or op == .update or op == .swap or op == .move) {
+                    for (nums) |x| if (x >= len) return false;
+                }
+                const two = op == .swap or op == .move or op == .insert;
+                if (two and nums.len != 2) return false;
+                switch (op) {
+                    .append, .prepend, .insert => {
+                        const at = if (two) nums[0] else if (op == .append) len else 0;
+                        if (!two and nums.len != 1) return false;
+                        if (at > len or !mountRange(i, si, sl, at, nums[nums.len - 1])) return false;
+                    },
                     .remove => {
                         // The indexes of the list before this report: free from the last.
-                        for (nums) |x| if (x >= len) return false;
-                        const sorted = gpa.dupe(u64, nums) catch H.oom();
-                        defer gpa.free(sorted);
-                        std.mem.sort(u64, sorted, {}, std.sort.desc(u64));
+                        // Each index once, the largest first. A plain loop and no copy:
+                        // `std.mem.sort` costs about 1.9 KB of wasm (W6).
                         var last: u64 = std.math.maxInt(u64);
-                        for (sorted) |x| {
-                            if (x == last) continue;
-                            last = x;
-                            const id = kids.orderedRemove(@intCast(x));
+                        while (true) {
+                            var top: u64 = std.math.maxInt(u64);
+                            for (nums) |x| if (x < last and (top == std.math.maxInt(u64) or x > top)) {
+                                top = x;
+                            };
+                            if (top == std.math.maxInt(u64)) break;
+                            last = top;
+                            const x: usize = @intCast(top);
+                            const id = kids.items[x];
+                            shiftKid(kids.items, x, kids.items.len - 1);
+                            kids.items.len -= 1;
                             removeBlock(id);
                         }
                     },
                     .swap => {
-                        if (nums.len != 2 or nums[0] >= len or nums[1] >= len) return false;
                         const a: usize = @intCast(@min(nums[0], nums[1]));
                         const b: usize = @intCast(@max(nums[0], nums[1]));
                         if (a == b) continue;
-                        const ia = kids.items[a];
-                        const ib = kids.items[b];
-                        kids.items[a] = ib;
-                        kids.items[b] = ia;
-                        H.move(ib, firstNode(ia));
-                        H.move(ia, if (b + 1 < len) firstNode(kids.items[b + 1]) else anchorOf(i, sl));
+                        // Two moves, the same two DOM moves as a swap in place: item `b`
+                        // before item `a`, then item `a` (now at `a + 1`) to place `b`.
+                        moveKid(i, si, sl, b, a);
+                        moveKid(i, si, sl, a + 1, b);
                     },
-                    .move => {
-                        if (nums.len != 2 or nums[0] >= len or nums[1] >= len) return false;
-                        const id = kids.orderedRemove(@intCast(nums[0]));
-                        const to: usize = @intCast(nums[1]);
-                        kids.insert(gpa, to, id) catch H.oom();
-                        H.move(id, if (to + 1 < kids.items.len) firstNode(kids.items[to + 1]) else anchorOf(i, sl));
-                    },
+                    .move => moveKid(i, si, sl, @intCast(nums[0]), @intCast(nums[1])),
                     .update => {
-                        for (nums) |x| if (x >= len) return false;
                         for (nums) |x| EDIT_UPDATED.append(gpa, kids.items[@intCast(x)]) catch H.oom();
                     },
                     .clear => {
@@ -1283,7 +1284,7 @@ pub fn Engine(comptime H: type) type {
             if (ks.len != k) return false;
             const kids = &blk(i).slots[si].kids;
             const pos: usize = @intCast(at);
-            const before = if (pos < kids.items.len) firstNode(kids.items[pos]) else anchorOf(i, sl);
+            const before = placeAt(i, si, sl, pos);
             const ids = gpa.alloc(u32, ks.len) catch H.oom();
             defer gpa.free(ids);
             for (ks, 0..) |*key, n| {
@@ -1291,8 +1292,43 @@ pub fn Engine(comptime H: type) type {
                 const kk = splitKey(slice(key), &idx);
                 ids[n] = mountBlock(sl.child, i, .item, kk, idx, before);
             }
-            kids.insertSlice(gpa, pos, ids) catch H.oom();
+            // Insert at `pos`: append, then move the items after `pos` up `k` places. Plain
+            // loops: `insertSlice` brings `addManyAt`, about 0.5 KB of wasm (W6).
+            const old_len = kids.items.len;
+            kids.appendSlice(gpa, ids) catch H.oom();
+            const it = kids.items;
+            var n = old_len;
+            while (n > pos) {
+                n -= 1;
+                it[n + ids.len] = it[n];
+            }
+            for (ids, 0..) |id, j| it[pos + j] = id;
             return true;
+        }
+
+        /// The node before which item `pos` of the each in slot `si` of block `i` starts:
+        /// its first node, or the anchor of the each past its last item.
+        fn placeAt(i: u32, si: u32, sl: *const Slot, pos: usize) u32 {
+            const kids = blk(i).slots[si].kids.items;
+            return if (pos < kids.len) firstNode(kids[pos]) else anchorOf(i, sl);
+        }
+
+        /// Move item `from` of the each in slot `si` of block `i` to place `to`, in the
+        /// kids and in the DOM.
+        fn moveKid(i: u32, si: u32, sl: *const Slot, from: usize, to: usize) void {
+            const kids = blk(i).slots[si].kids.items;
+            const id = kids[from];
+            shiftKid(kids, from, to);
+            H.move(id, placeAt(i, si, sl, to + 1));
+        }
+
+        /// Move the item at place `from` of `items` to place `to`; those between shift one place.
+        fn shiftKid(items: []u32, from: usize, to: usize) void {
+            const id = items[from];
+            var n = from;
+            while (n < to) : (n += 1) items[n] = items[n + 1];
+            while (n > to) : (n -= 1) items[n] = items[n - 1];
+            items[to] = id;
         }
 
         /// The each slot whose drop-self handler ran (`dropSelf`): the refresh calls

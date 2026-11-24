@@ -138,10 +138,17 @@ pub fn tokenOf(b: []const u8, k: usize) []const u8 {
 }
 
 /// Bytes `x` and `y` are equal for `y.len` bytes (a plain loop, small in wasm).
-fn sameUpTo(x: []const u8, y: []const u8) bool {
+pub fn sameUpTo(x: []const u8, y: []const u8) bool {
     if (x.len < y.len) return false;
     for (y, 0..) |ch, at| if (x[at] != ch) return false;
     return true;
+}
+
+/// The first place of byte `ch` in `s`. A plain loop: `std.mem.indexOfScalar` is vector
+/// code, about 1 KB of wasm (W6).
+fn byteAt(s: []const u8, ch: u8) ?usize {
+    for (s, 0..) |x, at| if (x == ch) return at;
+    return null;
 }
 
 /// Two paths overlap when they are equal or one is a prefix of the other at a dot.
@@ -555,22 +562,19 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             // `/path`: a path from the root, whatever the scope (`/` alone: all).
             if (name.len > 0 and name[0] == '/') return if (name.len == 1) ALL else pathSet(c.gpa, name[1..], read);
             if (c.scope.len == 0) return if (name.len == 0) ALL else pathSet(c.gpa, name, read);
-            if (name.len > 0 and inScope(c.scope, name)) return pathSet(c.gpa, name, read);
+            if (name.len == 0) return c.pathsOf(c.scope, read);
+            if (inScope(c.scope, name)) return pathSet(c.gpa, name, read);
             var buf: [256]u8 = undefined;
             var m: u64 = 0;
             var k: usize = 0;
             while (true) : (k += 1) {
                 const l = tokenOf(c.scope, k);
                 if (l.len == 0) break;
-                if (name.len == 0) {
-                    m |= pathSet(c.gpa, l, read);
-                } else {
-                    if (l.len + 1 + name.len > buf.len) return ALL;
-                    @memcpy(buf[0..l.len], l);
-                    buf[l.len] = '.';
-                    @memcpy(buf[l.len + 1 ..][0..name.len], name);
-                    m |= pathSet(c.gpa, buf[0 .. l.len + 1 + name.len], read);
-                }
+                if (l.len + 1 + name.len > buf.len) return ALL;
+                @memcpy(buf[0..l.len], l);
+                buf[l.len] = '.';
+                @memcpy(buf[l.len + 1 ..][0..name.len], name);
+                m |= pathSet(c.gpa, buf[0 .. l.len + 1 + name.len], read);
             }
             return m;
         }
@@ -579,39 +583,52 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// space) that names an outer label (`inScope`) as it is, each other one joined to
         /// each outer label. The caller frees it when it is not `inner`.
         fn joinScope(c: *Self, outer: []const u8, inner: []const u8) []const u8 {
-            if (outer.len == 0 and std.mem.indexOfScalar(u8, inner, '/') == null) return inner;
-            var out: std.ArrayList(u8) = .empty;
+            if (outer.len == 0 and byteAt(inner, '/') == null) return inner;
+            // Two passes: the length, then the text into one exact allocation. No
+            // `ArrayList(u8)` growth or `toOwnedSlice` (smaller wasm, W6).
+            const n = scopeText(outer, inner, null) orelse return "";
+            const q = c.gpa.alloc(u8, n) catch @trap();
+            _ = scopeText(outer, inner, q);
+            return q;
+        }
+
+        /// The text of `joinScope` into `dst` (null: only its length); null for the root (`/`).
+        fn scopeText(outer: []const u8, inner: []const u8, dst: ?[]u8) ?usize {
+            var at: usize = 0;
             var j: usize = 0;
             while (tokenOf(inner, j).len > 0) : (j += 1) {
                 const l = tokenOf(inner, j);
                 // `/path` is a path from the root; `/` alone is the root: no scope (all).
                 if (l[0] == '/') {
-                    if (l.len == 1) {
-                        out.deinit(c.gpa);
-                        return "";
-                    }
-                    if (out.items.len > 0) out.append(c.gpa, ' ') catch @trap();
-                    out.appendSlice(c.gpa, l[1..]) catch @trap();
+                    if (l.len == 1) return null;
+                    if (at > 0) put(dst, &at, " ");
+                    put(dst, &at, l[1..]);
                     continue;
                 }
                 if (outer.len == 0) {
-                    if (out.items.len > 0) out.append(c.gpa, ' ') catch @trap();
-                    out.appendSlice(c.gpa, l) catch @trap();
+                    if (at > 0) put(dst, &at, " ");
+                    put(dst, &at, l);
                     continue;
                 }
                 var k: usize = 0;
                 while (tokenOf(outer, k).len > 0) : (k += 1) {
-                    if (out.items.len > 0) out.append(c.gpa, ' ') catch @trap();
+                    if (at > 0) put(dst, &at, " ");
                     if (inScope(outer, l)) {
-                        out.appendSlice(c.gpa, l) catch @trap();
+                        put(dst, &at, l);
                         break;
                     }
-                    out.appendSlice(c.gpa, tokenOf(outer, k)) catch @trap();
-                    out.append(c.gpa, '.') catch @trap();
-                    out.appendSlice(c.gpa, l) catch @trap();
+                    put(dst, &at, tokenOf(outer, k));
+                    put(dst, &at, ".");
+                    put(dst, &at, l);
                 }
             }
-            return out.toOwnedSlice(c.gpa) catch @trap();
+            return at;
+        }
+
+        /// Write `s` at `at.*` in `dst` (when there is one) and move `at` past it.
+        noinline fn put(dst: ?[]u8, at: *usize, s: []const u8) void {
+            if (dst) |d| @memcpy(d[at.*..][0..s.len], s);
+            at.* += s.len;
         }
 
         /// Compile the one root node of `ops`. Child templates are added first.
@@ -788,7 +805,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     c.pair = .{ "", "" };
                     c.pair_at = std.math.maxInt(usize);
                     if (use_sets and labels.len > 0) {
-                        if (std.mem.indexOfScalar(u8, labels, '|')) |bar| {
+                        if (byteAt(labels, '|')) |bar| {
                             // A pair: each side joined to the scope around it; the scope is both.
                             const sides = [2][]const u8{ labels[0..bar], labels[bar + 1 ..] };
                             for (sides, 0..) |side, k| {
@@ -796,7 +813,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                                 if (j.ptr != side.ptr) owned[k] = j;
                                 c.pair[k] = j;
                             }
-                            const both = std.mem.concat(c.gpa, u8, &.{ c.pair[0], " ", c.pair[1] }) catch @trap();
+                            const both = c.gpa.alloc(u8, c.pair[0].len + 1 + c.pair[1].len) catch @trap();
+                            var at: usize = 0;
+                            for ([3][]const u8{ c.pair[0], " ", c.pair[1] }) |s| put(both, &at, s);
                             owned[2] = both;
                             c.scope = both;
                             c.pair_at = p.*;
