@@ -184,17 +184,14 @@ fn pastItems(p: []const u8, at: usize) usize {
     return k;
 }
 
-/// W6: write path `w` keeps the structure (length, order, keys) of the list it names
-/// before its item segment number `d` (0 first): `rows[].n` keeps `rows` at item depth 0,
-/// `rows[].tags[].x` keeps `rows` at 0 and `rows.tags` at 1. True when read path `r` is
-/// that list. A stored each at depth `d` whose keys read `r` is then not woken by `w`.
-pub fn keepsList(w: []const u8, r: []const u8, d: usize) bool {
-    var seen: usize = 0;
+/// W6: write path `w` keeps the structure (length, order, keys) of each list it names
+/// before an item segment: `rows[].n` keeps `rows`, `rows[].tags[].x` keeps `rows` and
+/// `rows.tags`. True when read path `r` is one of them. A stored each whose keys read `r`
+/// is then not woken by `w`, at any item depth (W7: the promise has no depth).
+pub fn keepsList(w: []const u8, r: []const u8) bool {
     var k: usize = 0;
     while (k + 1 < w.len) : (k += 1) {
-        if (w[k] != '[' or w[k + 1] != ']') continue;
-        if (seen == d) return relate(w[0..k], r) == 1;
-        seen += 1;
+        if (w[k] == '[' and w[k + 1] == ']' and relate(w[0..k], r) == 1) return true;
     }
     return false;
 }
@@ -332,7 +329,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// side) or its op's `b` states the set (shpc: the outer fields the items read); else
         /// all. A write that overlaps labelled ones refreshes every item with no fingerprint
         /// call (W4); an unlabelled one (all) keeps the fingerprint (W6).
-        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps, stored: bool = false };
+        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps, stored: bool = false, fold: bool = false };
         /// A subscription. Tree: `ref` is its zero-size node.
         /// `mode` and `deps`: those of its handler, from the op's `n` (bits 0 to 2 the mode;
         /// bit 3 set: the write set in bits 4 and up), as for a handler (E2).
@@ -500,15 +497,21 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// bit, which a hole with no labels (ALL) has: it may read what `w` wrote, also
         /// when no labelled hole reads it. ALL for a write of all; 0 for a write of nothing.
         pub fn writeMask(w: u64) u64 {
+            return maskOf(w, false);
+        }
+
+        /// `writeMask`, or with `keys` `keysMask` (one loop for both, W7: smaller wasm).
+        noinline fn maskOf(w: u64, keys: bool) u64 {
             if (w & OVERFLOW != 0) return ALL;
             if (w == 0) return 0;
             var m: u64 = OVERFLOW;
             for (PATH[0..NPATHS], BIT[0..NPATHS]) |r, bt| {
                 if (bt == NO_BIT) continue;
                 var x = w;
-                while (x != 0) : (x &= x - 1) if (overlaps(PATH[@ctz(x)], r)) {
-                    m |= @as(u64, 1) << @intCast(bt);
-                };
+                while (x != 0) : (x &= x - 1) {
+                    const p = PATH[@ctz(x)];
+                    if (overlaps(p, r) and !(keys and keepsList(p, r))) m |= @as(u64, 1) << @intCast(bt);
+                }
             }
             return m;
         }
@@ -526,22 +529,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return PATH[k];
         }
 
-        /// W6: the read bits that write set `w` wakes in the keys of a stored each at item
-        /// depth `d`: as `writeMask`, less the read path of a list whose structure a path of
-        /// `w` keeps at that depth (`keepsList`), unless another path of `w` wakes it.
-        pub fn keysMask(w: u64, d: usize) u64 {
-            if (w & OVERFLOW != 0) return ALL;
-            if (w == 0) return 0;
-            var m: u64 = OVERFLOW;
-            for (PATH[0..NPATHS], BIT[0..NPATHS]) |r, bt| {
-                if (bt == NO_BIT) continue;
-                var x = w;
-                while (x != 0) : (x &= x - 1) {
-                    const p = PATH[@ctz(x)];
-                    if (overlaps(p, r) and !keepsList(p, r, d)) m |= @as(u64, 1) << @intCast(bt);
-                }
-            }
-            return m;
+        /// W6: the read bits that write set `w` wakes in the keys of a stored each: as
+        /// `writeMask`, less the read path of a list whose structure a path of `w` keeps
+        /// (`keepsList`), unless another path of `w` wakes it.
+        pub fn keysMask(w: u64) u64 {
+            return maskOf(w, true);
         }
 
         /// Free the kept paths (a host that tears down at exit).

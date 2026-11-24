@@ -23,6 +23,10 @@
   not all: in `scope("@local", ...)` it refreshes only its item (`examples/shared` "auto").
 - Not done: the release bundles have no `ops` flavor, so a template app built against a
   bundle URL still lowers its view, now without the quiet hint.
+- An item label (`rows[].n`) keeps its lists for an each at any item depth (it was depth by
+  depth, and past depth 3 not at all): narrower, never wider.
+- Smaller hosts: the L3 apps are 747 to 909 bytes smaller than at W6 (counter 65,452,
+  jsbench 89,358, TodoMVC 110,648, stress 138,653 at `--opt=size`).
 
 ### Web: read sets on every host, item labels, old write forms removed (W6, breaking)
 

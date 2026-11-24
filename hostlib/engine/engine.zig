@@ -913,17 +913,18 @@ pub fn Engine(comptime H: type) type {
         /// (`Compiler.writeMask`), so a read path that a branch brought in the meantime
         /// is woken too (W2).
         pub var ACT_DEPS: u64 = compile.ALL;
-        /// W6: the write set (paths) of the running handler when a path of it has an item
-        /// segment (`rows[].n`), else 0. `refreshAll` makes `KDEPS` from it.
+        /// W6: the write set (paths) of the running handler (0 for a subscription, a reply or
+        /// a task write). `refreshAll` makes `KDEPS` from it.
         pub var WPATHS: u64 = 0;
-        /// W6: the read bits a write wakes in the keys of a stored each at item depth 0 to
-        /// 3 (deeper: `DEPS`). `DEPS` itself when the write has no item path.
-        pub var KDEPS: [4]u64 = .{ compile.ALL, compile.ALL, compile.ALL, compile.ALL };
+        /// W6: the read bits a write wakes in the keys of a stored each: those of `WPATHS`
+        /// less the lists its item labels keep, at any item depth (W7). `DEPS` itself when
+        /// the write has no item path.
+        pub var KDEPS: u64 = compile.ALL;
 
-        /// The read bits that wake the keys of each `sl` here: `KDEPS` at the item depth of
-        /// a stored each (an item label keeps its list, W6), else `DEPS`.
+        /// The read bits that wake the keys of each `sl`: `KDEPS` for a stored each (an
+        /// item label keeps its list, W6), else `DEPS`.
         fn keysDeps(sl: *const Slot) u64 {
-            return if (sl.stored and ENV.items.len < 4) KDEPS[ENV.items.len] else DEPS;
+            return if (sl.stored) KDEPS else DEPS;
         }
 
         // The old selected key, while `watchChanged` reports a change of a selection.
@@ -987,21 +988,18 @@ pub fn Engine(comptime H: type) type {
             // A new item mounted with the new model; `refreshBlock` skips it (its epoch).
             if (edited) for (EDIT_UPDATED.items) |id| if (blk(id).live and blk(id).parent == i) refreshBlock(id, null);
             // The keys read no written field: the list is the same, as after a quiet write.
-            // Also when an item label keeps the list (`rows[].n`, W6: `KDEPS`).
+            // Also when an item label keeps the list (`rows[].n`, W6: `keysDeps`).
             const same_list = edited or dropped or (SETS and sl.keys_deps & keysDeps(sl) == 0);
             if (DEBUG and same_list) DBG_SKIP = true;
             if (WRITE == .quiet or same_list) {
                 // W6: an item write from outside the items (a root handler writes `rows[].n`):
                 // the list is the same, but any item may have changed. Each item skips its
                 // holes by their read sets.
-                if (SETS and WRITE != .quiet and !edited and !dropped and hot == null and sl.keys_deps & DEPS != 0) {
-                    for (blk(i).slots[si].kids.items) |id| refreshBlock(id, null);
-                    return;
-                }
-                if (!fan and !all and hot == null) return;
+                const every = all or (SETS and WRITE != .quiet and !edited and !dropped and hot == null and sl.keys_deps & DEPS != 0);
+                if (!fan and !every and hot == null) return;
                 for (blk(i).slots[si].kids.items) |id| {
                     const k = blk(id).key.items;
-                    if (all or inFan(fan, sel_old, i, si, k)) {
+                    if (every or inFan(fan, sel_old, i, si, k)) {
                         refreshBlock(id, null);
                     } else if (hot) |h| {
                         if (std.mem.eql(u8, k, h)) refreshBlock(id, on.? + 1);
@@ -1125,7 +1123,8 @@ pub fn Engine(comptime H: type) type {
             // Its replies and task writes write in its label scope (its zoom), or all. A
             // subscription's (a task node's) set is its scope's already, `@local` too.
             if (SETS) ACT_DEPS = if (sub) t.subs[n].deps else t.handlers[n].reply;
-            if (SETS) WPATHS = if (!sub and Compiler.hasItems(t.handlers[n].deps)) t.handlers[n].deps else 0;
+            // A write set with no item path gives a `KDEPS` equal to `DEPS` (W7: no test here).
+            if (SETS) WPATHS = if (sub) 0 else t.handlers[n].deps;
             // Its edit reports arrive while it runs (`addEdit`); the refresh applies them.
             if (SETS) {
                 EDIT_NUMS.clearRetainingCapacity();
@@ -1462,13 +1461,11 @@ pub fn Engine(comptime H: type) type {
             PRE_KEYS = 0;
             WRITE = write;
             defer WRITE = .full;
-            if (SETS) {
-                for (&KDEPS, 0..) |*k, d| k.* = if (WPATHS != 0) Compiler.keysMask(WPATHS, d) else DEPS;
-            }
+            // Each refresh sets it, so it needs no reset.
+            if (SETS) KDEPS = if (WPATHS != 0) Compiler.keysMask(WPATHS) else DEPS;
             defer if (SETS) {
                 DEPS = compile.ALL;
                 WPATHS = 0;
-                KDEPS = .{ compile.ALL, compile.ALL, compile.ALL, compile.ALL };
             };
             if (DEBUG) DBG_SKIP = false;
             if (GATES) GATE_OFF = 0;
@@ -1672,7 +1669,7 @@ pub fn Engine(comptime H: type) type {
                     const outer_edits = EDITS;
                     if (nestsEdits(sl)) EDITS = 0;
                     defer EDITS = outer_edits;
-                    // An item label kept the list (W6): its keys `DEPS` woke and `KDEPS` did not.
+                    // An item label kept the list (W6): its keys `DEPS` woke and `keysDeps` did not.
                     const kept = SETS and WPATHS != 0 and sl.keys_deps & DEPS != 0 and sl.keys_deps & keysDeps(sl) == 0;
                     const qwhy: Why = if (edited and why == .none) .edit else if (dropped and why == .none) .drop else if (WRITE == .quiet and why == .none) .quiet else why;
                     const keys_why: Why = if (kept and !edited and !dropped and (why == .none or why == .deps)) .items else qwhy;

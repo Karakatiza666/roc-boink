@@ -550,22 +550,21 @@ test "an each_with under a pair scope watches the shared side; in its items `@lo
     try tt.expect(out.list.items[r4].slots[0].deps != compile.ALL);
 }
 
-test "an item label `rows[].n` overlaps `rows`, `rows.n` and `rows.n.x`, not `rows.tags` or `sel`; it keeps the list before each `[]` at its depth (W6)" {
+test "an item label `rows[].n` overlaps `rows`, `rows.n` and `rows.n.x`, not `rows.tags` or `sel`; it keeps the list before each `[]` (W6), at any depth (W7)" {
     for ([_][]const u8{ "rows", "rows.n", "rows.n.x", "rows[]", "rows[].n" }) |r| try tt.expect(compile.overlaps("rows[].n", r));
     for ([_][]const u8{ "rows.tags", "sel", "rowsx", "rows.nx" }) |r| try tt.expect(!compile.overlaps("rows[].n", r));
     try tt.expect(compile.overlaps("rows[]", "rows.tags"));
-    try tt.expect(compile.keepsList("rows[].n", "rows", 0));
-    try tt.expect(!compile.keepsList("rows[].n", "rows", 1));
-    try tt.expect(!compile.keepsList("rows[].n", "rows.n", 0));
-    try tt.expect(!compile.keepsList("rows.n", "rows", 0));
-    // Nested: `rows` at depth 0, `rows.tags` at 1.
-    try tt.expect(compile.keepsList("rows[].tags[].x", "rows", 0));
-    try tt.expect(compile.keepsList("rows[].tags[].x", "rows.tags", 1));
-    try tt.expect(!compile.keepsList("rows[].tags[].x", "rows.tags", 0));
-    try tt.expect(!compile.keepsList("rows[].tags[].x", "rows", 1));
+    try tt.expect(compile.keepsList("rows[].n", "rows"));
+    try tt.expect(!compile.keepsList("rows[].n", "rows.n"));
+    try tt.expect(!compile.keepsList("rows.n", "rows"));
+    // Nested: `rows` and `rows.tags`; a write of whole tags lists keeps only `rows`.
+    try tt.expect(compile.keepsList("rows[].tags[].x", "rows"));
+    try tt.expect(compile.keepsList("rows[].tags[].x", "rows.tags"));
+    try tt.expect(!compile.keepsList("rows[].tags", "rows.tags"));
+    try tt.expect(!compile.keepsList("rows[].tags[].x", "rows.tags.x"));
 }
 
-test "`.writes(\"[].n\")` under `scope(\"rows\")` is the path `rows[].n`; its keys mask keeps `rows` at depth 0 and not at 1, unless another label wakes it (W6)" {
+test "`.writes(\"[].n\")` under `scope(\"rows\")` is the path `rows[].n`; its keys mask keeps `rows`, unless another label wakes it (W6)" {
     var out = OutS{};
     defer out.deinit();
     defer CS.freePaths(tt.allocator);
@@ -587,13 +586,12 @@ test "`.writes(\"[].n\")` under `scope(\"rows\")` is the path `rows[].n`; its ke
     try tt.expect(CS.hasItems(w));
     try tt.expectEqual(rows | n, wm(w));
     const unlabelled: u64 = 1 << 63;
-    try tt.expectEqual(n | unlabelled, CS.keysMask(w, 0));
-    try tt.expectEqual(rows | n | unlabelled, CS.keysMask(w, 1));
+    try tt.expectEqual(n | unlabelled, CS.keysMask(w));
     // `[].id` is `rows[].id`, also kept (a key field: the check host sees that promise
     // broken). A plain `rows` in the same write wakes the keys.
-    try tt.expect(CS.keysMask(t.handlers[1].deps, 0) & rows == 0);
+    try tt.expect(CS.keysMask(t.handlers[1].deps) & rows == 0);
     const r3 = try CS.compile(tt.allocator, &.{ el("b", 0), op(ON, "click rows[].n rows", "", 5) }, &TGATES, &out, OutS.add);
-    try tt.expect(CS.keysMask(out.list.items[r3].handlers[0].deps, 0) & rows != 0);
+    try tt.expect(CS.keysMask(out.list.items[r3].handlers[0].deps) & rows != 0);
     // A write with no item path: no item paths, and the keys mask is the write mask.
     const r4 = try CS.compile(tt.allocator, &.{ el("b", 0), op(ON, "click rows.n", "", 5) }, &TGATES, &out, OutS.add);
     try tt.expect(!CS.hasItems(out.list.items[r4].handlers[0].deps));
