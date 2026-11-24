@@ -444,6 +444,17 @@ Html :: [].{
 	on_url_change : (Str, s -> s) -> View(s)
 	on_url_change = |k| Sub("url", "", On("url", 0, Pure(|s, _, _, ev| k(ev, s))))
 
+	## The user's colour scheme (Media Queries 5 `prefers-color-scheme`): once when
+	## this node mounts, then on every change. `Light` when the system says nothing.
+	## For looks prefer CSS (`@media (prefers-color-scheme: dark)`); this is for logic.
+	on_scheme : ([Light, Dark], s -> s) -> View(s)
+	on_scheme = |k| media("prefers-color-scheme\ndark\nlight", |v, s| k(if v == "dark" Dark else Light, s))
+
+	## The user asks for less motion (`prefers-reduced-motion: reduce`): once when
+	## this node mounts, then on every change.
+	on_reduced_motion : (Bool, s -> s) -> View(s)
+	on_reduced_motion = |k| media("prefers-reduced-motion\nreduce\nno-preference", |v, s| k(v == "reduce", s))
+
 	## The file picked in a file input.
 	on_file : (Html.FileInfo, s -> s) -> Attr(s)
 	on_file = |k| On("change", 0, Pure(|s, _, _, ev| k(file_info(ev), s)))
@@ -469,6 +480,12 @@ key_event = |ev| {
 	{ key, code, ctrl: bit(1), shift: bit(2), alt: bit(4), meta: bit(8), repeat: bit(16) }
 }
 
+# A media preference subscription (docs/COLOR_SCHEME_DESIGN.md 4): the feature,
+# then its keyword values, split by newlines; the last value is the default.
+# The event data is the keyword that matches now.
+media : Str, (Str, s -> s) -> View(s)
+media = |arg, k| Sub("media", arg, On("media", 0, Pure(|s, _, _, ev| k(ev, s))))
+
 # Event data of a file input: id, size, mime and name, split by tabs.
 file_info : Str -> Html.FileInfo
 file_info = |ev| {
@@ -488,6 +505,41 @@ expect Html.render(Html.el("input", [Html.attr_of("value", |m| m), Html.bool_of(
 expect {
 	e = key_event("a\tKeyA\t18")
 	e.key == "a" and e.code == "KeyA" and e.shift and e.repeat and !e.ctrl and !e.alt and !e.meta
+}
+
+# Media subscriptions: the keyword maps to the typed value; an unknown one is the default.
+expect {
+	view : View({ scheme : [Light, Dark], motion : Bool })
+	view = Html.el(
+		"p",
+		[],
+		[
+			Html.on_scheme(|scheme, m| { ..m, scheme }),
+			Html.on_reduced_motion(|motion, m| { ..m, motion }),
+			View.text_of(|m| if m.scheme == Dark "dark" else "light"),
+			View.text_of(|m| if m.motion "reduce" else "full"),
+		],
+	)
+	h0 = TestHost.start(view, { scheme: Light, motion: Bool.False })
+	dark = TestHost.fire_on(h0, "media", 0, "media", "dark")
+	light = TestHost.fire_on(dark, "media", 0, "media", "light")
+	unknown = TestHost.fire_on(dark, "media", 0, "media", "no-such")
+	reduce = TestHost.fire_on(h0, "media", 1, "media", "reduce")
+	full = TestHost.fire_on(reduce, "media", 1, "media", "no-preference")
+	other = TestHost.fire_on(reduce, "media", 1, "media", "no-such")
+	[dark, light, unknown, reduce, full, other].map(|h| TestHost.html(h))
+	== ["<p>darkfull</p>", "<p>lightfull</p>", "<p>lightfull</p>", "<p>lightreduce</p>", "<p>lightfull</p>", "<p>lightfull</p>"]
+}
+
+# The wire of the media kind (docs/COLOR_SCHEME_DESIGN.md 4).
+expect {
+	arg = |v|
+		match v {
+			Sub(kind, a, On(e, 0, Pure(_))) => "${kind}|${a}|${e}"
+			_ => "other"
+		}
+	[arg(Html.on_scheme(|_, m| m)), arg(Html.on_reduced_motion(|_, m| m))]
+	== ["media|prefers-color-scheme\ndark\nlight|media", "media|prefers-reduced-motion\nreduce\nno-preference|media"]
 }
 
 expect file_info("3\t79\ttext/plain\tnotes.txt") == { id: 3, size: 79, mime: "text/plain", name: "notes.txt" }
