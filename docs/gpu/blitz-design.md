@@ -1829,15 +1829,17 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q11 | W6 desktop measurement (asked by the shpc session, 2026-11-24): `SHP_ENGINE_GATES=0` in host/build.rs beside SHP_ENGINE_SETS; text size of the engine object and of a linked app (counter, todos) both ways; with gates off, desktop test and its sets, scopes, allocs and edits steps pass (a gated form still works as a child); E3: copies of todos, switch_keys (perf/keys) and sets/edits with each -> each_eq (focus -> focus_eq), hole calls and allocs per step against the originals; ticker.roc:236 each_with wrapped in `Html.scope("exchanges|shared", ...)` so it stays labelled when W6 drops the fingerprint, with no more hole calls. The note at line ~1467 ("each_eq is the default of its lists") describes DVUI, not this host: correct it. Proposed rule: no saving with labels and reports, plus an allocation cost, means the desktop default stays `each` and gates become opt-in or compiled out by size | Shared step W6 | After Q9. **Done** (2026-11-24): gates off -4,963 bytes of engine text, about -5 KB per app (0.017 %); desktop-test passes with gates off; with labels and reports `each_eq` saves no hole call and costs allocations, so the default stays `each` and the gates stay compiled in, opt-in. The ticker wrap raised its hole calls 233 -> 310 and is not applied (W6 case 3 reaching task writes). A transparent gate loses the reports of its `each` (engine). See "Q11 and the Ui labels" |
 | Q12 | W6 landed 2026-11-24 (29f8322..788231a, shpc 0.13.0); replacement list received: ticker `Html.scope("exchanges|shared", each_with(...))` with `Html.scope("@local", ...)` around row elements that write only their row (gate <= 233); engine.zig `hint_quiet` becomes "on_select"; comment and doc mentions of removed forms (labels.roc:16, uiscript.rs:374, desktop.sh:1103, DESIGN.md, comparison-terracotta-roc-gui.md, improve-C-effects-tooling.md, blitz-design.md ~1462/1526/3023); replacements in CHANGELOG. W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the shpc session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the shpc session for the W6 docs. Ticker (`tests/desktop/sched/apps/ticker.roc` ~236): apply the form the replacement list gives, most likely `Html.scope("exchanges|shared", ...)` once W6 narrows an item's write under a pair scope to its local side (Q11 measured 233 -> 310 hole calls without that); gate: no more than 233. Migrate the desktop's code and tests (and `packages/ui`) with the shpc session's replacement list | Shared step W6 | When the shpc session sends the list. **Ui labels done** (2026-11-24): `Ui.select(labels, id, lens, options)`, `Ui.tree(labels, id, label, lens, items)`, and `Ui.table(labels, id, ...)` (its scroll handler wrote all and woke the labelled tree rows); hole calls of every `m5/ui-*` script fall; `examples/widgets/Widgets.roc` updated. See "Q11 and the Ui labels". **Done** (2026-11-24): no desktop code used a removed form; comments and docs updated; `hint_quiet` is "on_select"; the todos toggle takes the item label `[].done` (10 -> 9 hole calls, `m3/todos.toggle` 6 / 568 -> 5 / 480) with a mutant gate in `sets`; hole calls of m5/ui-*, the sets tests and the ticker unchanged from 3fd35de. The ticker's W6 form calls 286 holes against 233 and is not applied: a task node's writes are all (`shp_engine_act_writes`, `runActs`), for the shpc session (a probe keeping the subscription's set: 202). See "Q12: the W6 migration" |
 | Q12a | Ticker W6 form (`Html.scope("exchanges|shared", each_with(...))` with `@local` around the button and the feed task's `show`): measured 286 hole calls against the gate of 233, because a task started by a subscription keeps the write set "all" (desktop adapter `shp_engine_act_writes` ~536, web `runActs`). A probe returning the subscription's own deps gave 202. Apply the form once the shpc session changes both together | Waits on the shpc session | "Q12" notes. **Done** (2026-11-24): with 6a6a386 (`runActs`) the adapter's `shp_engine_act_writes` returns the subscription's set; the ticker has the W6 form: 202 hole calls (233 before), golden unchanged; `SCHED_CALLS` in `scripts/desktop.sh` holds it at 233, and with ALL for subscriptions it fails (286) |
-| Q12b | `examples/desktop/todos.roc` fails `roc fmt --check` (header order `[Model, init!, keep, view]`) | Hygiene | "Q12" notes |
+| Q12b | `examples/desktop/todos.roc` fails `roc fmt --check` (header order `[Model, init!, keep, view]`) | Hygiene | "Q12" notes. **Done** (2026-11-24): `tools/roc/roc fmt` changed only the header's export order to `[Model, init!, keep, view]`; see "Q5c and Q12b" below |
 | Q8e | `get_animations` (Blitz 0037) against Web Animations 1: without `subtree` it must leave out pseudo-elements (6.8), and a finished animation that fills is still relevant (4.6.7). Harness `expect animations` counts the not-finished ones; `#s3`/`#m3` scripts use `subtree`; the host's own check (`uiscript.rs` ~425) and A4's end check filter finished ones | A bug against the spec, found by A3w (2026-11-24) | `docs/ANIMATION_DESIGN.md` 8.2 |
 | Q8f | Event order in 0037: sort by scheduled time, then transitions before animations, then tree order (element, ::marker, ::before, others, ::after), then generation, then property (CSS Transitions 2 4.1, Web Animations 1 4.4 step 6); today it sorts by node id | A bug against the spec, found by A3w | 8.2 |
 | Q8g | Event data for transition and animation events on both hosts: the property or animation name, then " ::before" for a pseudo-element (decided 2026-11-24: a Tailwind `transition` fires several `transitionend` events a handler must tell apart). The desktop router uses the event's property name and pseudo-element; the web side is the shpc session's runtime.js patch (+53 B gzip). Land both together | A missing feature for apps; both hosts at once | 8.2 |
 | Q14 | The permanent animation parity test: move `tests/desktop/queue/anim*` to `tests/parity/anim/` (desktop side, `scripts/desktop.sh` paths), add the event logger and `expect text #all` lines; the web driver `tests/e2e/parity.mjs`, `scripts/parity-web.sh` and the CI step are the shpc session's. Exact values on both hosts, no tolerance | Holds both hosts to one set of values | 8.2 |
+| Q15 | (LSP) `zig/shpc/src/lsp_analyze.zig:761` still offers the mode `\|quiet` in the event completion detail; shpc 0.14.0 (W7, 7dae2ea) made `\|quiet` the error QUIET IS GONE. Remove it from the detail | A stale hint (the editor offers a form that is an error) | coordinator, 2026-11-24. Goes with the Q14 agent |
 | Q13 | The desktop-window animation check (Q8) flaked under load (frames until 2,881 ms against a 2,000 ms limit at load ~9, 2026-11-24): make it robust to load without hiding a never-idle window (e.g. count frames after the animation's end rather than wall time) | A flaky test is a defect | Q9 CI notes. **Done** (2026-11-24): the host reports the animations' end and the frames after it; the check wants an end and at most 3 frames after it, no wall time; with `resolve(0.0)` it fails ("never ended"); see "Q10, Q13, Q9b and Q8d" below |
 | Q5a | Incremental AccessKit tree: any DOM change, scroll or keystroke rebuilds the whole tree (25 ms at 10k list rows, 45 ms long page, 75 ms edits app) while a screen reader listens. Option (c) of the Q5 entry: dirty-node tracking in Blitz plus parent-relative bounds through AccessKit `transform` (~410 lines), with a test that an `accesskit_consumer::Tree` fed incremental updates equals one fed a fresh build over random steps | A defect (O(document) for a local change); decided (c), 2026-11-24 | "Q5" notes. **Done** (2026-11-24): Blitz 0042 (+564 −132; the builder split into one node at a time, change records, relative boxes): at 10,000 rows a DOM change sends 3–17 nodes in 0.01–0.28 ms (whole tree 16–32 ms; 25–47 before), a scroll 1 node, a key 2; edits app 0.03–0.13 ms (whole 45–47); gate test `a11y_updates_match_the_whole_tree` and 9 mutants; see "Q5a and Q5b" below |
 | Q5b | In `tests/desktop/perf/q5-biglist.txt` the second and third checkbox clicks on biglist `plain` (10,000 rows) did not register (status 1 done, not 3). Find out whether it is the script, the harness, or a real bug in the host, Blitz or the app | A possible input bug; first in line | "Q5" deviations. **Done** (2026-11-24, no bug): the script. A done row's class is `row done`, so `#list .done` also matched the row and shifted the later matches (the 2nd click unchecked row 2, the 3rd checked row 4: 1, 0, 1 done, at 1,000 and 10,000 rows alike); now `#list input.done` with the status checks back; see "Q5a and Q5b" below |
-| Q5c | Our patch 0012 finds an input's `<label for>` by searching the whole document whenever an input with an `id` is sent to AccessKit, so a keystroke in such a field is still O(document): index labels by `for` (kept up to date by mutations); measure at 10k rows first | A perf defect in our own patch | "Q5a and Q5b" notes |
+| Q5c | Our patch 0012 finds an input's `<label for>` by searching the whole document whenever an input with an `id` is sent to AccessKit, so a keystroke in such a field is still O(document): index labels by `for` (kept up to date by mutations); measure at 10k rows first | A perf defect in our own patch | "Q5a and Q5b" notes. **Done** (2026-11-24, patch rule: a perf defect, O(document) per key): Blitz 0044 (an index of labels by `for`, kept by the mutator) and 0043 (a DOM step counter, test support); a key in a labelled field below 10,000 rows 10.4–14.7 ms of AccessKit update → 0.012–0.024 ms; 0042 amended (an inline element among block siblings kept its old box, found by the new label steps); count test and 5 mutants; see "Q5c and Q12b" below |
+| Q5d | Blitz panics (`Node::with` unwrap, `node.rs`, upstream code) in the client rects of an inline layout that still holds a removed node: a pointer move (hover dispatch calls `get_client_bounding_rect`) after a `<label>` among block rows was removed and before the next resolve. Find whether the window can deliver an event between op apply and resolve; fix in Blitz (skip ids no longer in the tree, or resolve first) | A crash (bug) | "Q5c and Q12b" notes |
 | Q8a | Servo-mode Stylo starts a transition when an animation changes a property that also has a `transition` (Tailwind `transition` plus `animate-*` on one element). Decide under the patch rule with the spec text (CSS Transitions 1 3: changes by animations do not start transitions) | Likely a bug against the spec | "Q8" notes. **Done** (2026-11-23, patch rule: a bug, CSS Transitions 1 §3, and CSS Animations 1 §3 for the one its test found): Stylo patches 0004 (transitions updated before animations; no stale animated value in the before-change style) and 0005 (a removed animation's value goes); `tests/desktop/queue/anim_mix.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q8b | Pseudo-elements get no `@starting-style` (Stylo 0003 covers elements only) | A missing feature against CSS Transitions 2 | "Q8" notes. **Done** (2026-11-23, patch rule: missing feature, CSS Transitions 2 §3 and §3.3): Stylo patch 0006, `#s3::before` in `queue/anim_starting.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q8c | Harness timing: `until` does not move the virtual clock, and Blitz's scrollbar fade runs on real time (`expect animating` true about 1 s after a wheel step) | Deterministic tests | "Q8" notes. **Done** (2026-11-23, no patch): `until` moves the clock with its wall time; the scrollbar fade does not happen in our build (the `scrollbars` feature is off: measured), and the one real-time Blitz animation we reach, a smooth scroll, is waited out by the harness; `queue/anim_timing.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
@@ -3483,6 +3485,78 @@ Desktop work queue item Q12, the desktop side of shared step W6 (29f8322..788231
   uncommitted host edits): desktop-test pass (288 s), desktop-window, desktop-windows,
   desktop-dev-window, desktop-a11y (AT-SPI: counter 5 nodes, todos 10, widgets 70, windows
   19), desktop-cross (4 built), desktop-release-smoke and e2e-shp (52/52) pass.
+
+### Q5c and Q12b: the label index, todos' header (2026-11-24)
+
+Desktop work queue items Q5c and Q12b.
+
+- **Q5c, patch rule.** A perf defect in our own 0012 (work that grows with the document for
+  a local change): `accessible_name` ran `query_selector("label[for=\"id\"]")` for every
+  input, textarea or select with an id that was built, a walk of the document in tree order
+  up to the label. Since 0042 that walk was the whole AccessKit cost of a key typed in such
+  a field.
+- **Measurement** (release; `tests/desktop/perf/q5c.sh`: the app `tests/desktop/perf/q5c.roc`,
+  a `<label for>` and its field below 10,000 rows, with `SHP_UI_TIMES=1`, and the frame bench
+  with `SHP_PERF_FIELD=labelled`, the field and its label after the rows; load 2–6). The
+  AccessKit update after one key:
+
+  | 10,000 rows | Before | After | Without a label (Q5a) |
+  |---|---|---|---|
+  | App q5c (20,025 DOM nodes) | 10.4–10.8 ms (3 nodes) | 0.013–0.024 ms (4 nodes) | |
+  | Frame bench List (50,033) | 14.2 ms | 0.017 ms | 0.008 |
+  | Document (60,034) | 14.5 ms | 0.014 ms | 0.009 |
+  | Table (70,037) | 14.7 ms | 0.012 ms | 0.013 |
+  | Ordered list (50,033) | 13.0 ms | 0.012 ms | 0.008 |
+
+  At 1,000 rows 0.17–0.18 ms → 0.002–0.010 ms. The cost depends on where the label is: with
+  the label above the rows (the first app layout) the search stopped early (0.03 ms). The
+  whole tree also got faster (the app's 16.4–17.3 → 6.1–6.7 ms: it ran the same search).
+  The extra node after the fix is the label itself: since the 0042 amendment below, the
+  anonymous block around the inline label and field marks both when the field's line is
+  laid out again. The app's view puts the list in `Html.scope("rows", ...)`, so a key calls
+  2 holes (10,003 without it).
+- **Blitz 0044** (+94 −18, 5 files): the document keeps `labels_by_for` (the `<label>`
+  elements in it by non-empty `for`), updated beside the id map (subtree inserted or
+  removed, `for` set or cleared); `label_for(id)` gives the first label in tree order
+  (`compare_document_order` among the labels with that `for`). A label's change (`for`,
+  text, insert, remove) marks every element with the id it names, not only the first.
+  An id with a quote or a backslash, which 0012's selector skipped, now finds its label.
+  New patch after 0042, not folded into 0012: 0012's line was rewritten by 0042, and the
+  index touches the mutator next to 0042's hooks.
+- **Blitz 0043** (+25, 3 files): `blitz_dom::dom_steps()`, the `first_child` and
+  `next_sibling` calls made through Stylo's `TNode` on this thread (a thread-local, with
+  `resolve-stats`): the count of what `query_selector` walks.
+- **0042 amended** (+5): an anonymous block that moves marked the elements in its layout
+  children, which an inline root does not have; it now also marks its `children` (the
+  wrapped inline elements). Before, an inline element among block siblings (a `<label>`
+  between rows) kept its old box after a row was inserted above it. Found by the new label
+  steps of the gate (List seed 1 step 10); test `a11y_inline_box_beside_blocks_moves`.
+- **Tests** (`platforms/desktop/host/src/perf.rs`). `a11y_updates_match_the_whole_tree`
+  gained label steps (a quarter of the steps): a label added before the form's label, at
+  the form's end or before a row, or removed; a label's `for` (`f1`, `f2`, `x`, ``) or text;
+  the text field's or the checkbox's id (so two controls share an id at times); after each
+  step each control's name equals the text of the label `query_selector` finds.
+  `a11y_label_lookup_walks_no_document` (10,000 rows, 50,033 nodes): three keys in the
+  labelled field each send the field named "Field" and take fewer than 100 DOM steps.
+  **Remove-the-fix checks**, each fails a test: without 0044 (100,018 DOM steps;
+  the gate also fails: a second control with the id kept its old name), without the 0042
+  amendment (the new test and the gate), a label's change marking only the first control
+  (the gate), `label_for` giving the last label (the name check), a `for` set but not
+  indexed (the name check). The other a11y and perf tests pass.
+- **Q12b.** `tools/roc/roc fmt examples/desktop/todos.roc` changed only the header's export
+  order (`[Model, init!, view, keep]` → `[Model, init!, keep, view]`); `fmt --check` passes.
+- **Deviations.** (1) Two patches, not one: the counter is test support, separate as 0015
+  and 0039, so dropping 0044 alone is the remove-the-fix check. (2) 0042 was amended (and
+  0043, 0044 regenerated after it) for the inline-box bug the new steps found. (3) The
+  gate resolves right after removing a label: a pointer move before that resolve panics in
+  upstream Blitz (queued as Q5d). (4) New files `tests/desktop/perf/q5c.roc`, `q5c.txt`,
+  `q5c.sh`; the frame bench reads `SHP_PERF_FIELD`.
+- **CI** (one step at a time, capped, in the shared lock, `CI_TIMEOUT=1500`): desktop-test
+  (285 s), desktop-window, desktop-windows, desktop-dev-window, desktop-a11y (AT-SPI: counter
+  5 nodes, todos 10, widgets 70, windows 19), desktop-cross (4 built) and
+  desktop-release-smoke pass. The patches README's upstream Blitz checks: the same results as
+  before (blitz-tests 475 passed, the same 2 failed; blitz-dom 131 passed, the same 1 failed;
+  blitz-paint 12; no code warnings).
 
 ## 13. Risks
 

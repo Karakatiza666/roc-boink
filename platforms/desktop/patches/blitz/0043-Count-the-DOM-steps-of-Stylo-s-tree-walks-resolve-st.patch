@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 24 Nov 2026 20:00:00 +0400
+Subject: [PATCH] Count the DOM steps of Stylo's tree walks (resolve-stats)
+
+A test that a local change does not walk the whole document needs a
+count of what a walk visits, not a time. `dom_steps()` gives the calls
+of `first_child` and `next_sibling` made through Stylo's `TNode` on this
+thread: the style traversal and `query_selector` use them. The counter
+is a thread-local, so the parallel style traversal does not share a
+cache line. Compiled only with the `resolve-stats` feature.
+---
+ packages/blitz-dom/src/lib.rs       |  2 ++
+ packages/blitz-dom/src/stylo/dom.rs | 21 +++++++++++++++++++++
+ packages/blitz-dom/src/stylo/mod.rs |  2 ++
+ 3 files changed, 25 insertions(+)
+
+diff --git a/packages/blitz-dom/src/lib.rs b/packages/blitz-dom/src/lib.rs
+index 3b16c65d..542cc84c 100644
+--- a/packages/blitz-dom/src/lib.rs
++++ b/packages/blitz-dom/src/lib.rs
+@@ -111,6 +111,8 @@ pub use node::{Attribute, DocumentData, ElementData, Node, NodeData, TextNodeDat
+ pub use parley::FontContext;
+ pub use scrolling::{ScrollBehavior, ScrollLogicalPosition};
+ pub use stylo::UserAgentStylesheet;
++#[cfg(feature = "resolve-stats")]
++pub use stylo::dom_steps;
+ pub use tree::NodeTree;
+ 
+ /// Convert a Blitz [`NodeId`] into a [`taffy::NodeId`] (which wraps a `u64`).
+diff --git a/packages/blitz-dom/src/stylo/dom.rs b/packages/blitz-dom/src/stylo/dom.rs
+index 6e2d18fd..6ddb6bfc 100644
+--- a/packages/blitz-dom/src/stylo/dom.rs
++++ b/packages/blitz-dom/src/stylo/dom.rs
+@@ -104,6 +104,25 @@ impl<'a> TShadowRoot for BlitzNode<'a> {
+     }
+ }
+ 
++#[cfg(feature = "resolve-stats")]
++thread_local! {
++    static DOM_STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
++}
++
++/// The steps Stylo's walks of the DOM took on this thread (`first_child` and `next_sibling`:
++/// the style traversal, `query_selector`), for tests that a local change does not walk the
++/// document (feature `resolve-stats`).
++#[cfg(feature = "resolve-stats")]
++pub fn dom_steps() -> u64 {
++    DOM_STEPS.with(|c| c.get())
++}
++
++#[inline(always)]
++fn count_dom_step() {
++    #[cfg(feature = "resolve-stats")]
++    DOM_STEPS.with(|c| c.set(c.get() + 1));
++}
++
+ // components/styleaapper.rs:
+ impl<'a> TNode for BlitzNode<'a> {
+     type ConcreteElement = BlitzNode<'a>;
+@@ -115,6 +134,7 @@ impl<'a> TNode for BlitzNode<'a> {
+     }
+ 
+     fn first_child(&self) -> Option<Self> {
++        count_dom_step();
+         self.children.first().map(|id| BlitzNode(self.0.with(*id)))
+     }
+ 
+@@ -127,6 +147,7 @@ impl<'a> TNode for BlitzNode<'a> {
+     }
+ 
+     fn next_sibling(&self) -> Option<Self> {
++        count_dom_step();
+         self.0.forward(1).map(BlitzNode)
+     }
+ 
+diff --git a/packages/blitz-dom/src/stylo/mod.rs b/packages/blitz-dom/src/stylo/mod.rs
+index 27363547..8775209f 100644
+--- a/packages/blitz-dom/src/stylo/mod.rs
++++ b/packages/blitz-dom/src/stylo/mod.rs
+@@ -15,3 +15,5 @@ pub(crate) use dom::BlitzNode;
+ pub(crate) use prefs::init_stylo_prefs;
+ pub(crate) use presentational_hints::PresentationalHints;
+ pub use user_agent::UserAgentStylesheet;
++#[cfg(feature = "resolve-stats")]
++pub use dom::dom_steps;

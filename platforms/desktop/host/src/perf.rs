@@ -279,13 +279,25 @@ input.field{width:200px}";
         pub needs_tree: bool,
     }
 
-    /// A document of `rows` rows with the frame CSS and a text field (appended to `<body>`).
+    /// A document of `rows` rows with the frame CSS and a text field (appended to `<body>`);
+    /// with `SHP_PERF_FIELD=labelled` the field has an id and a `<label for>` (Q5c).
     pub fn build_frame_doc(shape: Shape, rows: usize) -> (Doc, NodeId) {
+        let labelled = std::env::var("SHP_PERF_FIELD").is_ok_and(|v| v == "labelled");
+        build_frame_doc_with(shape, rows, labelled)
+    }
+
+    /// `build_frame_doc` with the field named by a `<label for>` before it, or not.
+    pub fn build_frame_doc_with(shape: Shape, rows: usize, labelled: bool) -> (Doc, NodeId) {
         let mut d = build_with(shape, rows, FRAME_CSS);
         let base = d.next;
         d.next += 1;
+        let html = if labelled {
+            "<span><label for=\"f\">Field</label><input id=\"f\" class=\"field\" value=\"abc\"></span>"
+        } else {
+            "<input class=\"field\" value=\"abc\">"
+        };
         d.apply(vec![
-            Op::Template { id: 9, html: "<input class=\"field\" value=\"abc\">".into(), refs: vec![vec![0]] },
+            Op::Template { id: 9, html: html.into(), refs: vec![vec![0]] },
             Op::Clone { tmpl: 9, base, before: NONE },
         ]);
         d.resolve();
@@ -796,18 +808,24 @@ mod tests {
             /// The handles of the texts of the two labels and the button, and the first label.
             texts: [u32; 3],
             label: u32,
+            /// The handles of the text field, the checkbox and the form's end anchor.
+            controls: [u32; 2],
+            end: u32,
+            /// Labels added by the steps: (element, text).
+            extra: Vec<(u32, u32)>,
         }
 
         fn a11y_doc(shape: Shape, rows: usize) -> A11yDoc {
             let mut d = build_with(shape, rows, A11Y_CSS);
             let base = d.next;
-            d.next += 4;
+            d.next += 7;
             d.apply(vec![
                 Op::Template {
                     id: 8,
-                    html: "<div class=\"form\"><label for=\"f1\"><!----></label><input id=\"f1\" class=\"field\" value=\"abc\"><label><!----><input type=\"checkbox\" class=\"cb\"></label><button><!----></button></div>".into(),
-                    refs: vec![vec![0, 0, 0], vec![0, 2, 0], vec![0, 3, 0], vec![0, 0]],
+                    html: "<div class=\"form\"><label for=\"f1\"><!----></label><input id=\"f1\" class=\"field\" value=\"abc\"><label><!----><input type=\"checkbox\" class=\"cb\"></label><button><!----></button><!----></div>".into(),
+                    refs: vec![vec![0, 0, 0], vec![0, 2, 0], vec![0, 3, 0], vec![0, 0], vec![0, 1], vec![0, 2, 1], vec![0, 4]],
                 },
+                Op::Template { id: 7, html: "<label><!----></label>".into(), refs: vec![vec![0], vec![0, 0]] },
                 Op::Clone { tmpl: 8, base, before: NONE },
                 Op::Text { h: base, value: "name".into() },
                 Op::Text { h: base + 1, value: "agree".into() },
@@ -816,7 +834,7 @@ mod tests {
             d.resolve();
             let v = d.b.main();
             let (field, cb) = (v.query_all("input.field").unwrap()[0], v.query_all("input.cb").unwrap()[0]);
-            A11yDoc { d, field, cb, texts: [base, base + 1, base + 2], label: base + 3 }
+            A11yDoc { d, field, cb, texts: [base, base + 1, base + 2], label: base + 3, controls: [base + 4, base + 5], end: base + 6, extra: Vec::new() }
         }
 
         fn pointer(v: &BlitzView, x: f32, y: f32, buttons: MouseEventButtons) -> BlitzPointerEvent {
@@ -838,8 +856,11 @@ mod tests {
         /// `display: none`, insert, remove, move, `style`), a role, a name (`aria-label`,
         /// `aria-labelledby`, a label's text or `for`), a hover class (transform, hidden
         /// children, out-of-flow children), a scroll, the focus, typing, a hover, a checkbox
-        /// click, `tabindex`.
+        /// click, `tabindex`, and the label steps of `label_step`.
         fn a11y_step(a: &mut A11yDoc, rng: &mut Rng, step: usize) {
+            if rng.below(4) == 0 {
+                return label_step(a, rng, step);
+            }
             let d = &mut a.d;
             let n = d.rows.len();
             let i = rng.below(n);
@@ -914,6 +935,69 @@ mod tests {
             }
         }
 
+        /// The `for` values and control ids of the label steps: the two controls share ids at
+        /// times (each takes the label's name), and "" names nothing.
+        const LABEL_IDS: [&str; 4] = ["f1", "f2", "x", ""];
+
+        /// One change of the labels (Q5c): a label added (before the form's first label, at
+        /// the form's end, or before a row: earlier and later in tree order than the others)
+        /// or removed, a label's `for` or text, a control's id.
+        fn label_step(a: &mut A11yDoc, rng: &mut Rng, step: usize) {
+            let pick = |rng: &mut Rng| LABEL_IDS[rng.below(LABEL_IDS.len())].to_string();
+            let d = &mut a.d;
+            match rng.below(6) {
+                0 | 1 if a.extra.len() < 6 => {
+                    let before = match rng.below(3) {
+                        0 => a.label,
+                        1 => a.end,
+                        _ if d.shape != Shape::Table => d.rows[rng.below(d.rows.len())].0,
+                        _ => a.end,
+                    };
+                    let base = d.next;
+                    d.next += 2;
+                    let value = pick(rng);
+                    d.apply(vec![
+                        Op::Clone { tmpl: 7, base, before },
+                        Op::Text { h: base + 1, value: format!("added {step}") },
+                        Op::Attr { h: base, name: "for".into(), value },
+                    ]);
+                    a.extra.push((base, base + 1));
+                }
+                2 if !a.extra.is_empty() => {
+                    let (h, _) = a.extra.remove(rng.below(a.extra.len()));
+                    d.apply(vec![Op::Remove { first: h, last: h }]);
+                    // Resolve before the next event: a pointer move before it panics in
+                    // Blitz's client rects of the inline layout that still holds the removed
+                    // label (`Node::with`, upstream code; desktop work queue Q5d).
+                    d.resolve();
+                }
+                3 => {
+                    let h = if a.extra.is_empty() || rng.below(3) == 0 { a.label } else { a.extra[rng.below(a.extra.len())].0 };
+                    d.apply(vec![Op::Attr { h, name: "for".into(), value: pick(rng) }]);
+                }
+                4 if !a.extra.is_empty() => {
+                    let (_, t) = a.extra[rng.below(a.extra.len())];
+                    d.apply(vec![Op::Text { h: t, value: format!("label {step}") }]);
+                }
+                _ => {
+                    let h = a.controls[rng.below(2)];
+                    d.apply(vec![Op::Attr { h, name: "id".into(), value: pick(rng) }]);
+                }
+            }
+        }
+
+        /// The name a control's `<label for>` gives it, found by `query_selector` (what Blitz
+        /// did before Q5c), or `None` when no label has its id.
+        fn name_by_query(v: &mut BlitzView, n: NodeId) -> Option<String> {
+            let id = v.doc.get_node(n)?.attr(blitz_dom::local_name!("id"))?.to_string();
+            if id.is_empty() {
+                return None;
+            }
+            let label = v.doc.query_selector(&format!("label[for=\"{id}\"]")).ok().flatten()?;
+            let text = v.doc.get_node(label)?.text_content();
+            Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
+        }
+
         /// The gate of Q5a: an AccessKit consumer tree fed the window's updates (the whole
         /// tree, then the changed nodes after each burst of random changes) equals one
         /// built from the whole tree, at every step. Documents of about 1,000 nodes of each
@@ -940,10 +1024,48 @@ mod tests {
                         sent += u.nodes.len();
                         inc.update_and_process_changes(u, &mut Quiet);
                     }
-                    let whole = Tree::new(crate::a11y::tree(v, "t"), true);
+                    let update = crate::a11y::tree(v, "t");
+                    // A control named by a `<label for>` has the name of the first such label
+                    // in tree order (Q5c: the index of labels agrees with a search).
+                    for n in [a.field, a.cb] {
+                        if let Some(want) = name_by_query(a.d.b.main(), n) {
+                            let got = update.nodes.iter().find(|(id, _)| id.0 == n.as_u64()).and_then(|(_, x)| x.label());
+                            assert_eq!(got, Some(want.as_str()), "{shape:?} seed {seed} step {step}: the name of control {n:?}");
+                        }
+                    }
+                    let whole = Tree::new(update, true);
                     same(&inc, &whole, &format!("{shape:?} seed {seed} step {step}"));
                 }
                 eprintln!("[a11y] {shape:?} seed {seed}: 60 steps, {sent} nodes sent");
+            }
+        }
+
+        /// Q5c (found by the label steps): an inline element among block siblings is in an
+        /// anonymous block, which holds it in its `children` (an inline root has no layout
+        /// children). When a row is inserted above, the anonymous block moves, and so does the
+        /// inline element within its parent; 0042 looked only at the layout children and kept
+        /// the old box.
+        #[test]
+        fn a11y_inline_box_beside_blocks_moves() {
+            let mut a = a11y_doc(Shape::List, 60);
+            let first = crate::a11y::update_tree(a.d.b.main(), "t", false).expect("the first update");
+            let mut inc = Tree::new(first, true);
+            let base = a.d.next;
+            a.d.next += 2;
+            let row = a.d.rows[30].0;
+            let mut ops = Vec::new();
+            let r5 = a.d.rows[5].0;
+            let _ = row_ops(Shape::List, &mut ops, &mut a.d.next, r5, 999);
+            let steps = [vec![Op::Clone { tmpl: 7, base, before: row }, Op::Text { h: base + 1, value: "inline".into() }], ops];
+            for (k, ops) in steps.into_iter().enumerate() {
+                a.d.apply(ops);
+                a.d.resolve();
+                let v = a.d.b.main();
+                if let Some(u) = crate::a11y::update_tree(v, "t", false) {
+                    inc.update_and_process_changes(u, &mut Quiet);
+                }
+                let whole = Tree::new(crate::a11y::tree(v, "t"), true);
+                same(&inc, &whole, &format!("step {k}"));
             }
         }
 
@@ -987,6 +1109,32 @@ mod tests {
             let s = sent(&mut d);
             assert!(s.len() <= 16, "a swap sent {} nodes: {s:?}", s.len());
             let _ = AkId(0);
+        }
+
+        /// Q5c: a key typed in a text field named by a `<label for>`, below 10,000 rows (about
+        /// 50,000 nodes), sends the field with its label's name and walks no part of the
+        /// document: Blitz's count of DOM steps (`dom_steps`, patch 0043) stays near 0. When
+        /// the name came from `query_selector("label[for=...]")` (0012 before 0044), each such
+        /// update walked the document in tree order up to the label.
+        #[test]
+        fn a11y_label_lookup_walks_no_document() {
+            let (mut d, field) = build_frame_doc_with(Shape::List, 10_000, true);
+            let whole = crate::a11y::update_tree(d.b.main(), "t", false).expect("the first update");
+            let named = whole.nodes.iter().find(|(id, _)| id.0 == field.as_u64()).and_then(|(_, n)| n.label().map(str::to_string));
+            assert_eq!(named.as_deref(), Some("Field"), "the field's name");
+            d.b.main().doc.set_focus_to(field);
+            sent(&mut d);
+            for c in ["x", "y", "z"] {
+                key(d.b.main(), Key::Character(c.into()), Code::KeyX);
+                d.resolve();
+                let steps = blitz_dom::dom_steps();
+                let u = crate::a11y::update_tree(d.b.main(), "t", false).expect("a key typed sends the field");
+                let walked = blitz_dom::dom_steps() - steps;
+                let ids: Vec<u64> = u.nodes.iter().map(|(id, _)| id.0).collect();
+                let label = u.nodes.iter().find(|(id, _)| id.0 == field.as_u64()).and_then(|(_, n)| n.label().map(str::to_string));
+                assert_eq!(label.as_deref(), Some("Field"), "a key typed sent {ids:?}: the field with its name");
+                assert!(walked < 100, "a key typed in a labelled field walked {walked} DOM steps (the document has {} nodes)", d.node_count());
+            }
         }
     }
 }

@@ -42,7 +42,7 @@ own changed; `invalidate_accessibility_tree` and
 `stop_accessibility_changes` start again from a whole tree.
 ---
  packages/blitz-dom/src/a11y_changes.rs        | 111 ++++
- packages/blitz-dom/src/accessibility.rs       | 492 +++++++++++++-----
+ packages/blitz-dom/src/accessibility.rs       | 497 +++++++++++++-----
  packages/blitz-dom/src/document.rs            |   9 +
  packages/blitz-dom/src/events/mod.rs          |  18 +
  packages/blitz-dom/src/events/pointer.rs      |   2 +
@@ -54,7 +54,7 @@ own changed; `invalidate_accessibility_tree` and
  packages/blitz-dom/src/resolve.rs             |   1 +
  packages/blitz-dom/src/scrolling.rs           |   3 +
  packages/blitz-dom/src/stylo/traversal.rs     |  31 +-
- 13 files changed, 564 insertions(+), 132 deletions(-)
+ 13 files changed, 569 insertions(+), 132 deletions(-)
  create mode 100644 packages/blitz-dom/src/a11y_changes.rs
 
 diff --git a/packages/blitz-dom/src/a11y_changes.rs b/packages/blitz-dom/src/a11y_changes.rs
@@ -175,7 +175,7 @@ index 00000000..568b8ae6
 +    }
 +}
 diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
-index 659c6eb7..5157bac8 100644
+index 659c6eb7..6aec94b6 100644
 --- a/packages/blitz-dom/src/accessibility.rs
 +++ b/packages/blitz-dom/src/accessibility.rs
 @@ -1,97 +1,242 @@
@@ -492,7 +492,7 @@ index 659c6eb7..5157bac8 100644
                      builder.push_labelled_by(NodeId(target.as_u64()));
                  }
                  self.nodes[target].write_text_alternative(&mut label);
-@@ -100,37 +245,111 @@ impl BaseDocument {
+@@ -100,39 +245,118 @@ impl BaseDocument {
              if !label.text.is_empty() {
                  builder.set_label(label.text.as_str());
              }
@@ -552,9 +552,9 @@ index 659c6eb7..5157bac8 100644
 +            if !a11y_excluded(n) {
 +                a11y_kids(n, &mut stack);
 +            }
-+        }
-+    }
-+
+         }
+     }
+ 
 +    /// `id` (a text, or a node whose children changed), the ancestors named from their
 +    /// content, and the controls a `<label>` among them names.
 +    fn a11y_content_nodes(&self, id: BlitzDomNodeId, dirty: &mut HashSet<BlitzDomNodeId>) {
@@ -596,6 +596,11 @@ index 659c6eb7..5157bac8 100644
 +        };
 +        let mut stack = Vec::new();
 +        a11y_kids(node, &mut stack);
++        // An anonymous block's inline content is in its `children` (an inline root has no
++        // layout children)
++        if node.is_anonymous() {
++            stack.extend(node.children.iter().copied());
++        }
 +        while let Some(c) = stack.pop() {
 +            let cn = &self.nodes[c];
 +            if cn.is_element() {
@@ -621,12 +626,14 @@ index 659c6eb7..5157bac8 100644
 +                return false;
 +            }
 +            at = self.nodes[p].parent;
-         }
++        }
 +        false
-     }
- 
++    }
++
      fn referenced_dom_ids_to_node_ids<'a>(
-@@ -142,20 +361,14 @@ impl BaseDocument {
+         &'a self,
+         nodes_reference: &'a str,
+@@ -142,20 +366,14 @@ impl BaseDocument {
              .filter_map(|dom_id| self.nodes_to_id.get(dom_id)?.first().copied())
      }
  
@@ -649,7 +656,7 @@ index 659c6eb7..5157bac8 100644
  
              // TODO: The roles of elements with strong native semantics cannot be overridden; see
              // https://www.w3.org/TR/wai-aria-1.2/#host_general_conflict.
-@@ -164,10 +377,7 @@ impl BaseDocument {
+@@ -164,10 +382,7 @@ impl BaseDocument {
              // is generic (HTML-AAM: `generic`, or no corresponding role): a container that
              // platform adapters leave out, giving its children to its parent, as browsers
              // do. `Unknown` would put a node of unknown role in the platform tree for each.
@@ -661,7 +668,7 @@ index 659c6eb7..5157bac8 100644
  
              builder.set_role(role);
  
-@@ -198,17 +408,6 @@ impl BaseDocument {
+@@ -198,17 +413,6 @@ impl BaseDocument {
                  builder.add_action(Action::Decrement);
              }
  
@@ -679,7 +686,7 @@ index 659c6eb7..5157bac8 100644
              // https://www.w3.org/TR/wai-aria-1.2/#tree_exclusion
              if element_data.attr(local_name!("aria-hidden")) == Some("true") {
                  builder.set_hidden();
-@@ -317,12 +516,9 @@ impl BaseDocument {
+@@ -317,12 +521,9 @@ impl BaseDocument {
                      .collect::<Vec<u8>>(),
              );
              builder.set_value(text);
@@ -693,7 +700,7 @@ index 659c6eb7..5157bac8 100644
      }
  }
  
-@@ -464,11 +660,6 @@ impl FlatText {
+@@ -464,11 +665,6 @@ impl FlatText {
      fn break_word(&mut self) {
          self.pending_space = true;
      }
@@ -705,7 +712,7 @@ index 659c6eb7..5157bac8 100644
  }
  
  fn role_from_name(name: &str) -> Option<Role> {
-@@ -690,3 +881,54 @@ fn role_from_element_data(element_data: &ElementData) -> Option<Role> {
+@@ -690,3 +886,54 @@ fn role_from_element_data(element_data: &ElementData) -> Option<Role> {
          _ => None,
      }
  }

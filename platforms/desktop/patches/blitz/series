@@ -40,3 +40,5 @@
 0040-Keep-a-list-item-s-marker-when-its-list-is-construct.patch
 0041-Mark-the-accessibility-tree-out-of-date-when-a-box-m.patch
 0042-Update-the-accessibility-tree-incrementally-with-box.patch
+0043-Count-the-DOM-steps-of-Stylo-s-tree-walks-resolve-st.patch
+0044-Find-a-control-s-label-for-through-an-index-of-label.patch

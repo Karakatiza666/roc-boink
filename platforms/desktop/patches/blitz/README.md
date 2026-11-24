@@ -84,6 +84,14 @@ blitz-dom --no-default-features --features svg,woff,accessibility` 131 passed an
 failed; `cargo test -p blitz-paint` 12 passed; `cargo check` of the same crates with no code
 warnings (`thread_local` and `blitz-paint`'s unused `Intrinsic` are upstream's). Its tests are
 the host's (`perf.rs`: `a11y_updates_match_the_whole_tree`, `a11y_updates_follow_the_change`).
+0043–0044 and the amended 0042 (desktop work queue Q5c, `docs/gpu/blitz-design.md` 12), the
+same way: `cargo test -p blitz-tests --test all` 475 passed and the same 2 failed
+(`inline_svg_restyle`); `cargo test -p blitz-dom --no-default-features --features
+svg,woff,accessibility` 131 passed and the same 1 failed; `cargo test -p blitz-paint` 12
+passed; `cargo check` of `blitz-dom` (with `writing-mode,resolve-stats`), `blitz-paint`,
+`blitz-shell`, `dioxus-native-dom`, `blitz-vibey-script` with no code warnings. Their tests
+are the host's (`perf.rs`: `a11y_label_lookup_walks_no_document`,
+`a11y_inline_box_beside_blocks_moves`, the label steps of `a11y_updates_match_the_whole_tree`).
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
@@ -97,8 +105,9 @@ went upstream is deleted from `series` with its note below. When `series` is emp
 
 The patches stack: later ones were written on top of earlier ones and their diffs carry the
 earlier ones' lines as context. Rebase them in `series` order. The chains are 0001 → 0002 → 0003
-(events), 0010 → 0014 → 0024 → 0042 (all in `accessibility.rs`; 0042 also edits 0041's lines
-in `stylo/traversal.rs` and `layout/mod.rs`), 0015 → 0017 → 0018 (0017's context has
+(events), 0010 → 0014 → 0024 → 0042 → 0044 (all in `accessibility.rs`; 0042 also edits 0041's lines
+in `stylo/traversal.rs` and `layout/mod.rs`; 0044 edits 0042's `a11y_changes.rs` and its
+mutator hooks), 0015 → 0017 → 0018 (0017's context has
 0015's counter lines) and 0019 → 0020 → 0021 (0020 edits 0019's `offset_from_root`; 0021 uses
 0020's `Node::is_root_element_box`). 0022 is independent in code, but its line in
 `tests/blitz-tests/tests/all.rs` has 0019's as context. 0023 edits lines of 0007
@@ -526,7 +535,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Rebase risk:** medium. Same function as 0010 to 0014.
 - **Drop when:** upstream names elements.
 - **Look for:** name computation from `<label>`, `title` and `placeholder` in
-  `accessibility.rs`; `Role::Document` for the document node.
+  `accessibility.rs`; `Role::Document` for the document node. Since 0044 the `<label for>`
+  is found through `label_for` (an index), not `query_selector`.
 
 ### 0013 Give text runs their character lengths
 
@@ -1462,9 +1472,11 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 
 ### 0042 Update the accessibility tree incrementally, with boxes relative to their parents
 
-- **File:** `0042-Update-the-accessibility-tree-incrementally-with-box.patch` (+564 −132, 13
+- **File:** `0042-Update-the-accessibility-tree-incrementally-with-box.patch` (+569 −132, 13
   files; about 300 of the lines in `accessibility.rs` are the builder of 0010–0024 split into
-  one node at a time).
+  one node at a time). Amended in Q5c (+5): an anonymous block that moves also marks the
+  inline elements in its `children` (an inline root has no layout children), so an inline
+  element among block siblings (a `<label>` between rows) no longer keeps its old box.
 - **Milestone:** desktop work queue Q5a. **Patch rule:** a perf defect (work that grows with
   the document for a local change): `build_accessibility_tree` walks the whole document, and
   with 0011's window-relative bounds a scroll or a move changed every node below it, so a
@@ -1495,7 +1507,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `document.rs`, `mutator.rs`, `stylo/traversal.rs`, `layout/mod.rs`
   (`set_unrounded_layout`), `layout/inline/layout.rs`, `resolve.rs`, `scrolling.rs`,
   `form.rs`, `events/mod.rs`, `events/pointer.rs`, `lib.rs`.
-- **Covered by:** host tests `a11y_updates_match_the_whole_tree` (an `accesskit_consumer::Tree`
+- **Covered by:** host tests `a11y_inline_box_beside_blocks_moves` (the Q5c amendment; fails
+  without it, as does the gate's List seed 1), `a11y_updates_match_the_whole_tree` (an `accesskit_consumer::Tree`
   fed the updates equals one built from the whole tree after each of 60 seeded random steps,
   six documents of about 1,000 nodes) and `a11y_updates_follow_the_change` (10,000 rows: a
   row's text or class sends at most 6 nodes, a scroll 1, a key 2, a swap at most 16). Each of
@@ -1504,6 +1517,53 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   absolute bounds, the whole tree each update.
 - **Rebase risk:** medium (the builder moved; the hooks are one or two lines each). **Drop
   when:** upstream updates the tree incrementally.
+
+### 0043 Count the DOM steps of Stylo's tree walks (resolve-stats)
+
+- **File:** `0043-Count-the-DOM-steps-of-Stylo-s-tree-walks-resolve-st.patch` (+25, 3 files).
+- **Milestone:** desktop work queue Q5c. Test support, as 0015 and 0039.
+- **What / why:** `blitz_dom::dom_steps()` gives the calls of `first_child` and
+  `next_sibling` made through Stylo's `TNode` on this thread (the style traversal,
+  `query_selector`). A thread-local, so the parallel traversal shares no cache line. With
+  `resolve-stats` only.
+- **Without it:** the host's tests do not build.
+- **Touches:** `blitz-dom/src/stylo/dom.rs`, `stylo/mod.rs`, `lib.rs`.
+- **Covered by:** host build; `perf::tests::a11y_updates::a11y_label_lookup_walks_no_document`.
+- **Rebase risk:** low. **Drop when:** 0044 is dropped (no other test reads it).
+
+### 0044 Find a control's `<label for>` through an index of labels by `for`
+
+- **File:** `0044-Find-a-control-s-label-for-through-an-index-of-label.patch` (+94 −18, 5 files).
+- **Milestone:** desktop work queue Q5c. **Patch rule:** a perf defect in our own 0012
+  (work that grows with the document for a local change): 0012 named a form control with an
+  id by `query_selector("label[for=\"id\"]")`, a walk of the document up to the label, and
+  since 0042 sends only changed nodes that walk was the whole cost of a key typed in such a
+  field: 10.4–10.8 ms per key below 10,000 app rows, 13–15 ms in the frame bench (the
+  update itself 0.008–0.013 ms without a label).
+- **What / why:** the document keeps `labels_by_for` (the `<label>` elements in it by their
+  non-empty `for`), updated where the mutator keeps the id map: a subtree inserted or
+  removed, `for` set or cleared on a label in the document. `label_for(id)` gives the first
+  label in tree order (`compare_document_order` among the labels with that `for`), as the
+  selector did. An id with a quote or a backslash, which 0012 left out of its selector, now
+  finds its label. A label's change (`for`, text, insert, remove) marks every element with
+  the id it names (0042 marked the first only; each takes the label's name).
+- **Without it:** each key typed in a labelled field walks the document (the count test sees
+  100,018 DOM steps at 10,000 rows, two per node: `first_child` and `next_sibling`).
+- **Touches:** `blitz-dom/src/document.rs` (`labels_by_for`), `query_selector.rs`
+  (`label_for`, the map helpers), `mutator.rs` (`set_attribute`, `clear_attribute`,
+  `process_added_subtree`, `process_removed_subtree`), `accessibility.rs`
+  (`accessible_name`), `a11y_changes.rs` (`a11y_label_controls`).
+- **Covered by:** host tests `a11y_label_lookup_walks_no_document` (10,000 rows: a key typed
+  in the labelled field sends it with its label's name and takes fewer than 100 DOM steps;
+  fails without 0044) and `a11y_updates_match_the_whole_tree` (label steps: a label added
+  before or after the others or removed, `for` and text changed, a control's id changed,
+  two controls with one id; each control's name equals the one `query_selector` finds).
+  Mutants, each fails a test: without 0044 (the count test, 100,018 steps; the gate, a
+  second control with the id kept its old name), a label's change marking the first control
+  only (the gate), `label_for` giving the last label (the name check), a `for` set but not
+  indexed (the name check).
+- **Rebase risk:** low (the hooks sit next to the id map's). **Drop when:** upstream names
+  controls from their labels without a document query.
 
 ## Not patched
 

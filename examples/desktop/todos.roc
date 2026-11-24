@@ -1,4 +1,4 @@
-app [Model, init!, view, keep] {
+app [Model, init!, keep, view] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/desktop/main.roc",
