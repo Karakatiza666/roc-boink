@@ -173,8 +173,3 @@ drop_model_for_host = |_| {}
 # The host does not call it. Its type makes the glue emit the layout of `Template.Call`.
 drop_hole_for_host : Box((Template.Call(Model) -> Str)) -> {}
 drop_hole_for_host = |_| {}
-
-# The host does not call it. Its type makes the glue emit the layout of `Template.Pair` (a gate
-# call). Only in the gates flavor (gates.roc, made by build.zig), whose host has the gate engine;
-# the glue (host/roc_platform_abi.zig) is the one of that flavor.
-# drop_diff_for_host (gates flavor)

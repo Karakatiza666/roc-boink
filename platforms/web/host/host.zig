@@ -17,10 +17,10 @@ const ops = @import("ops.zig");
 const compile = lib.engine.compile;
 /// The debug check of the conventions (docs 6.7). False in the release host.
 const DEBUG = @import("boink_options").debug;
-/// The gate engine (`Lift.each_eq`, `focus_eq`): only in the gates hosts (platforms/web/
-/// gates.roc). The default hosts compile a gate as its child, so a gated scope refreshes as an
-/// ungated one, and carry none of the code below (docs/gpu/DESIGN.md, "Batch 1: size and copy
-/// follow-up").
+/// The gate engine (`Lift.each_eq`, `focus_eq`): false in every web host since C3
+/// (docs/BOINK_CONSOLIDATE.md, build.zig sets `gates` to false), so none of the code below
+/// is compiled. A gate op compiles as its child, so a gated scope refreshes as an ungated one.
+/// The option stays until the gate engine is decided (C4).
 const GATES = @import("boink_options").gates;
 /// The read and write sets of a template (docs/TEMPLATES_DESIGN.md 5.11): only the hosts of the ops flavors.
 const SETS = @import("boink_options").sets;

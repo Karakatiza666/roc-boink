@@ -9,8 +9,11 @@
 # | a copy of examples/todomvc with `keep`  | keep (check host) | save, load, a refused load      |
 # | a copy of examples/todomvc_tpl, `keep`  | ops-keep          | the same, from the template     |
 # | examples/todomvc                        | check, plain      | "no keep" both ways             |
+# | the todomvc copy, no flavor word        | check, plain      | "no keep" both ways             |
 # | both copies                             | release           | no keep exports; it starts      |
 #
+# Only the `keep` word of scripts/roc-build-app.sh chooses the keep flavors (plain builds
+# do not, docs/BUILD_FLAVORS.md S7), so an app that exposes `keep` builds plain without it.
 # A release build ignores `keep`: each copy's release wasm must be byte-identical to
 # the release wasm of its example.
 set -u
@@ -36,9 +39,10 @@ fails=0
 build() { # src out flavor
 	scripts/roc-build-app.sh "$roc" "$opt" "$1" "$2" "${3:-}" || { echo "keep: FAIL build $1 ${3:-check}"; fails=$((fails + 1)); }
 }
-build "$out/todomvc/app.roc" "$out/todomvc-keep.wasm"
-build "$out/todomvc_tpl/app.roc" "$out/todomvc_tpl-keep.wasm"
+build "$out/todomvc/app.roc" "$out/todomvc-keep.wasm" keep
+build "$out/todomvc_tpl/app.roc" "$out/todomvc_tpl-keep.wasm" keep
 build examples/todomvc/app.roc "$out/todomvc.wasm"
+build "$out/todomvc/app.roc" "$out/todomvc-keep-plain.wasm"
 build "$out/todomvc/app.roc" "$out/todomvc-keep-release.wasm" release
 build "$out/todomvc_tpl/app.roc" "$out/todomvc_tpl-keep-release.wasm" release
 build examples/todomvc/app.roc "$out/todomvc-release.wasm" release

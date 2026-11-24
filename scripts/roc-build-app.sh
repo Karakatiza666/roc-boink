@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Build one app to wasm. Usage: roc-build-app.sh <roc> <opt> <app.roc> <out.wasm> [release|release-ops|ops|release-nosets]
+# Build one app to wasm. Usage: roc-build-app.sh <roc> <opt> <app.roc> <out.wasm> [release|release-ops|ops|release-nosets|keep]
 # `release`: a Boink app without the render law check and the debug check:
 # the platform is replaced by platforms/web/release.roc,
-# which links the release host and uses platforms/web/law/release/. An app on
-# the gates flavor (platforms/web/gates.roc) gets gates-release.roc.
+# which links the release host and uses platforms/web/law/release/.
 # `release-ops`: `release`, and the host gets the op list the app's template
 # module emits (`ops`, docs/TEMPLATES_DESIGN.md 5.10) in place of `Template.lower(view)`,
 # and no static render, so the app's `view` is not built.
@@ -17,6 +16,9 @@
 # `release-nosets` (test only): `release` on the host without the read and write sets
 # (platforms/web/nosets-release.roc), the baseline of
 # scripts/boink-ops-diff.sh and scripts/l3-sets.sh.
+# `keep` (test only, dev mode level 3, docs/DEV-MODEL-KEEP.md 7.1): the check flavor that
+# requires `keep : Ctx.Keep(Model)` (keep.roc; ops-keep.roc for a template app). Only this
+# word and `boink dev` (`boink build --dev-keep`) choose it (docs/BUILD_FLAVORS.md, S7).
 # zig build makes every platform flavor (zig/boink/src/flavor.zig, docs/BUILD_FLAVORS.md).
 # Run from the repo root.
 #
@@ -36,44 +38,32 @@ app_dir=$(dirname "$src")
 template=0
 if [ "$app_dir" != examples ] && compgen -G "$app_dir/*.boink" >/dev/null; then
   template=1
-  grep -q 'platforms/web/gates\.roc"' "$src" && { echo "$src: a template app has no gates flavor" >&2; exit 1; }
   case $flavor in
   "") flavor=ops ;;
   release) flavor=release-ops ;;
+  keep) flavor=ops-keep ;;
   esac
 fi
 # The platform flavor (docs/BUILD_FLAVORS.md): the axes from the flavor word and the app,
 # the file name from boink's table (`boink flavor --pick`). zig build makes every flavor
 # file; this script writes none.
-# `keep` (dev mode level 3, docs/DEV-MODEL-KEEP.md 7.1): an app that exposes `keep` gets,
-# on a check flavor, a platform that requires `keep : Ctx.Keep(Model)` and calls it from
-# roc_keep_save and roc_keep_load, where the others say "no keep". A release flavor
-# ignores `keep`, so the release wasm does not change.
-gates=0
-grep -q 'platforms/web/gates\.roc"' "$src" && gates=1
 case $flavor in
 "") axes= ;;
 ops) axes=ops ;;
 release) axes=release ;;
 release-ops) axes=ops,release ;;
-release-nosets)
-  [ $gates = 0 ] || { echo "$src: no release-nosets flavor for a gates app" >&2; exit 1; }
-  axes=release,nosets ;;
+release-nosets) axes=release,nosets ;;
+keep) axes=keep ;;
+ops-keep) axes=ops,keep ;;
 *) echo "$src: unknown flavor $flavor" >&2; exit 1 ;;
 esac
-[ $gates = 0 ] || axes=${axes:+$axes,}gates
-if { [ "$flavor" = "" ] || [ "$flavor" = ops ]; } && grep -qE '^app \[([^]]*[ ,])?keep[],]' "$src"; then
-  axes=${axes:+$axes,}keep
-fi
 if [ -n "$axes" ]; then
   boink=${BOINK:-zig-out/bin/boink}
   [ -x "$boink" ] || { echo "$src: the $flavor flavor needs boink (its flavor table): run zig build boink first" >&2; exit 1; }
   file=$("$boink" flavor --pick --platform=web --axes="$axes") || exit 1
-  named=main
-  [ $gates = 0 ] || named=gates
-  if [ "$file" != "$named.roc" ]; then
+  if [ "$file" != main.roc ]; then
     [ -f "platforms/web/$file" ] || { echo "platforms/web/$file is missing: run zig build first (it makes the platform flavors)" >&2; exit 1; }
-    extra=(--replace-dep "./platforms/web/$named.roc" "./platforms/web/$file")
+    extra=(--replace-dep ./platforms/web/main.roc "./platforms/web/$file")
   fi
 fi
 # Templates (layer 4, docs/TEMPLATES_DESIGN.md): an app directory with .boink files is

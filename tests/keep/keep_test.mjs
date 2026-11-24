@@ -91,14 +91,17 @@ for (const name of ['todomvc-keep', 'todomvc_tpl-keep']) {
   });
 }
 
-await check('todomvc (plain check flavor): "no keep" both ways', async () => {
-  const a = await app('todomvc');
-  a.keepPut('{}');
-  a.start('2');
-  assert.deepEqual(a.status(), { code: 2, text: 'no keep' });
-  assert.deepEqual(a.save(), { code: 0, text: 'no keep' });
-  assert.match(a.render(), /todo 1/);
-});
+// todomvc-keep-plain: the copy with `keep`, built with no flavor word (S7: plain builds ignore `keep`).
+for (const name of ['todomvc', 'todomvc-keep-plain']) {
+  await check(`${name} (plain check flavor): "no keep" both ways`, async () => {
+    const a = await app(name);
+    a.keepPut('{}');
+    a.start('2');
+    assert.deepEqual(a.status(), { code: 2, text: 'no keep' });
+    assert.deepEqual(a.save(), { code: 0, text: 'no keep' });
+    assert.match(a.render(), /todo 1/);
+  });
+}
 
 for (const name of ['todomvc-keep-release', 'todomvc_tpl-keep-release']) {
   await check(`${name}: no keep exports, and it starts`, async () => {

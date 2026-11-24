@@ -82,7 +82,8 @@
 #                                       model (keep-*.txt: todos, a field rename, an app without
 #                                       keep, init!'s tasks, TodoMVC on ops_keep) and the loop
 #                                       with it (run.sh --selftest-keep, SIGTERM and quit file;
-#                                       --selftest-keep-tpl: template TodoMVC, keep staged);
+#                                       --selftest-keep-tpl: template TodoMVC through
+#                                       `boink dev --host=desktop`);
 #                                       markup with no build (level 2, dev-specs);
 #                                       --window: the loop in real windows (needs a display),
 #                                       then the kept model in a real window (keep_window) and
@@ -96,8 +97,9 @@
 #   scripts/desktop.sh build APP.roc    build APP and print the binary's path; an app in a
 #                                       directory with .boink templates is built by boink, and
 #                                       with the `ops` flavor of the platform when it exposes
-#                                       `ops`, `keep` when it exposes `keep` (dev mode level 3),
-#                                       `ops_keep` for both (BOINK_FLAVOR=view: the plain platform)
+#                                       `ops` (BOINK_FLAVOR=view: the plain platform); with
+#                                       BOINK_DEV_KEEP=1 also `keep` when it exposes `keep` (dev
+#                                       mode level 3: `keep`, `ops_keep`; as boink dev chooses)
 #   scripts/desktop.sh window [APP.roc] the window smoke check on this display: APP (default
 #                                       examples/desktop/todos.roc) opens, paints, stays idle for
 #                                       3 s (CPU and frames reported) and closes itself; a
@@ -774,13 +776,15 @@ flavors() {
 }
 
 # The flavor an app needs (`boink flavor --pick`, without .roc; nothing for the plain
-# platform), from the values its header exposes: `ops`, `keep`. With `dev`: that axis too.
+# platform), from the values its header exposes: `ops`; `keep` only with BOINK_DEV_KEEP=1
+# (the tests of dev mode level 3: a plain build does not choose keep, docs/BUILD_FLAVORS.md
+# S7; `boink dev` stages keep itself). With `dev`: that axis too.
 # BOINK_FLAVOR=view: the plain platform for every app.
 flavor_of() { # src [dev]
 	local axes= b f
 	[ "${BOINK_FLAVOR:-ops}" = ops ] || return 0
 	grep -qE '^app \[([^]]*[ ,])?ops[],]' "$1" && axes=ops
-	if grep -qE '^app \[([^]]*[ ,])?keep[],]' "$1"; then axes=${axes:+$axes,}keep; fi
+	if [ "${BOINK_DEV_KEEP:-}" = 1 ] && grep -qE '^app \[([^]]*[ ,])?keep[],]' "$1"; then axes=${axes:+$axes,}keep; fi
 	[ -n "$axes" ] || return 0
 	[ "${2:-}" != dev ] || axes=$axes,dev
 	b=$(boink_bin) || return 1
@@ -815,7 +819,8 @@ exe_of() { # src
 # Build an app. A directory with .boink templates is built by boink (docs/TEMPLATES_DESIGN.md 6);
 # an app that exposes `ops` (a template app, or ops written by hand) gets the `ops` flavor,
 # unless BOINK_FLAVOR=view (the plain platform: `Template.lower_checked(view)`, every set "all").
-# BOINK_DEV_HOST=1: an app with `ops` gets `ops_dev` or `ops_keep_dev` (the dev host, level 2).
+# BOINK_DEV_KEEP=1: an app that exposes `keep` gets `keep` or `ops_keep` (flavor_of).
+# BOINK_DEV_HOST=1: an app with `ops` gets `ops_dev` (`ops_keep_dev` with BOINK_DEV_KEEP=1).
 build_app() { # src -> prints the binary path
 	local src=$1 exe log cmd=() extra=()
 	exe=$(exe_of "$src")
@@ -1492,7 +1497,9 @@ specs_app() { # dir [keep]
 	sed 's#<header class="header">#<header class="header big">#' "$d/app/TodoMvc.boink" > "$d/e2/TodoMvc.boink"
 	sed 's#<h1>todos</h1>#<h1>MY todos</h1>#' "$d/app/TodoMvc.boink" > "$d/e3/TodoMvc.boink"
 	for e in e1 e2 e3; do cmp -s "$d/app/TodoMvc.boink" "$d/$e/TodoMvc.boink" && { echo "desktop: FAIL dev specs: edit $e was not made (TodoMvc.boink changed)" >&2; return 1; }; done
-	exe=$(BOINK_DEV_HOST=1 build_app "$d/app/app.roc") || { echo "desktop: FAIL dev specs: the TodoMVC copy did not build on the dev host" >&2; return 1; }
+	local dk=
+	[ "${2:-}" = keep ] && dk=1
+	exe=$(BOINK_DEV_HOST=1 BOINK_DEV_KEEP=$dk build_app "$d/app/app.roc") || { echo "desktop: FAIL dev specs: the TodoMVC copy did not build on the dev host" >&2; return 1; }
 	case $exe in *-dev) ;; *) echo "desktop: FAIL dev specs: $exe is not a dev build" >&2; return 1 ;; esac
 	tools/zig/zig build-exe -OReleaseSafe --dep markup -Mroot=tests/desktop/dev/specs.zig -Mmarkup=zig/boink/src/markup.zig \
 		-femit-bin="$tool" --cache-dir "$OUT/zig-cache" --global-cache-dir "$OUT/zig-global-cache" >&2 || return 1
@@ -1597,8 +1604,9 @@ specs_window() {
 # - D4c-1 (tests/desktop/dev/keep_crash.roc): a `keep.save` that crashes still writes the
 #   state file and exits 0; a `keep.load` that crashes or overflows its stack starts fresh;
 # then the loop of `boink dev` imitated on todos (tests/desktop/dev/run.sh --selftest-keep),
-# with SIGTERM and with the quit file, and on the template TodoMVC with keep staged
-# (--selftest-keep-tpl, D4e). Every run is under --boink-check: the render law, the
+# with SIGTERM and with the quit file, and the template TodoMVC through `boink dev
+# --host=desktop` (--selftest-keep-tpl, D4e). Builds use BOINK_DEV_KEEP=1, as a plain
+# build does not choose keep (S7). Every run is under --boink-check: the render law, the
 # exit check of live Roc allocations and the engine's heap.
 keep_test() {
 	local dir=$OUT/dev-keep exe code fails=0 st n
@@ -1615,6 +1623,11 @@ keep_test() {
 		fails=$((fails + 1))
 	}
 	# 1. todos: save, then load.
+	# A plain build does not choose keep (S7): only BOINK_DEV_KEEP=1 (boink dev stages its own).
+	[ -z "$(BOINK_DEV_KEEP='' flavor_of examples/desktop/todos.roc)" ] || { echo "desktop: FAIL dev keep: a plain build of todos chooses $(BOINK_DEV_KEEP='' flavor_of examples/desktop/todos.roc)"; return 1; }
+	[ "$(BOINK_DEV_KEEP=1 flavor_of examples/desktop/todos.roc)" = keep ] || { echo "desktop: FAIL dev keep: BOINK_DEV_KEEP=1 does not choose keep for todos"; return 1; }
+	local BOINK_DEV_KEEP=1
+	export BOINK_DEV_KEEP
 	exe=$(build_app examples/desktop/todos.roc) || { echo "desktop: FAIL dev keep: todos did not build"; return 1; }
 	st=$dir/todos/dev-state
 	run_keep "$exe" keep-save "$st"
@@ -1645,6 +1658,7 @@ keep_test() {
 	local why
 	why=$(grep -m1 'model not kept' "$dir/keep-fresh.err" | sed 's/^\[host\] dev: //')
 	# 3. An app without `keep` (the windows example, plain flavor) and a model file there.
+	# BOINK_DEV_KEEP=1 changes nothing for it.
 	exe=$(build_app examples/desktop/windows.roc) || { echo "desktop: FAIL dev keep: the windows example did not build"; return 1; }
 	mkdir -p "$dir/nokeep"
 	cp "$st" "$st.model" "$dir/nokeep/"
@@ -1707,12 +1721,12 @@ keep_test() {
 		fi || { echo "desktop: FAIL dev keep: the boink dev loop ($lp; tests/desktop/dev/run.sh --selftest-keep)"; tail -40 "$dir/selftest-$lp.log"; fails=$((fails + 1)); continue; }
 		tail -1 "$dir/selftest-$lp.log"
 	done
-	# D4e: the template TodoMVC, which has no keep, through the loop with boink's staging
-	# imitated (keep added to the copy by boink's keep.zig): kept over a handler edit.
+	# D4e: the template TodoMVC, which has no keep, through `boink dev --host=desktop` (boink
+	# stages keep): kept over a build of a handler's code, a markup handler swapped.
 	if bash tests/desktop/dev/run.sh --selftest-keep-tpl > "$dir/selftest-tpl.log" 2>&1; then
 		tail -1 "$dir/selftest-tpl.log"
 	else
-		echo "desktop: FAIL dev keep: the template TodoMVC through the loop (tests/desktop/dev/run.sh --selftest-keep-tpl)"; tail -40 "$dir/selftest-tpl.log"; fails=$((fails + 1))
+		echo "desktop: FAIL dev keep: the template TodoMVC through boink dev (tests/desktop/dev/run.sh --selftest-keep-tpl)"; tail -40 "$dir/selftest-tpl.log"; fails=$((fails + 1))
 	fi
 	[ $fails -eq 0 ]
 }
@@ -1729,6 +1743,8 @@ keep_window() {
 	local dir=$OUT/dev-keep-window exe exe2 st code pid t fails=0
 	rm -rf "$dir"
 	mkdir -p "$dir/app"
+	local BOINK_DEV_KEEP=1
+	export BOINK_DEV_KEEP
 	exe=$(build_app examples/desktop/todos.roc) || { echo "desktop: FAIL dev keep window: todos did not build"; return 1; }
 	sed -e 's#"\.\./\.\./#"../../../../#g' -e 's/draft/entry/g' examples/desktop/todos.roc > "$dir/app/todos_entry.roc"
 	cp examples/desktop/tw.css "$dir/app/"

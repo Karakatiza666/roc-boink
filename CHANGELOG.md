@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Plain builds do not choose keep (docs/BUILD_FLAVORS.md S7)
+
+- An app that exposes `keep` builds on the plain platform with `scripts/roc-build-app.sh` and `scripts/desktop.sh build`. Only `boink dev` (`boink build --dev-keep`) chooses the keep flavors. For tests: the `keep` word of `roc-build-app.sh`, and `BOINK_DEV_KEEP=1` for `scripts/desktop.sh`. The SDK's `bin/boink-build` still chooses `keep` from the header.
+- The desktop D4e test (`tests/desktop/dev/run.sh --selftest-keep-tpl`) runs `boink dev --host=desktop`; `--keep-stage` and `tests/desktop/dev/keep_stage.zig` are gone.
+
 ### `boink dev --host=desktop` (docs/TEMPLATES_DESIGN.md 12.1, D3)
 
 - `boink dev app.roc` runs an app of `platforms/desktop/` on the desktop host (`--host=desktop`; words after `--` go to the app). Level 1: a good build restarts the app (SIGTERM, Windows: the quit file) with `BOINK_DEV_STATE` and `BOINK_DEV_BUILD`; a failed build goes to `dev-error`, over the windows. Level 2: a markup edit of a template writes `dev-specs` and runs no build. Level 3: the model is kept over a build (`ops_keep_dev`). boink writes the desktop flavors and runs `scripts/desktop.sh dev-host` first (`--no-host-build` skips it).

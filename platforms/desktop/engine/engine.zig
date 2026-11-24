@@ -171,9 +171,9 @@ const Native = struct {
 
     /// The web's output: the DOM a template makes is the browser's (2.4).
     pub const output = compile.Output.html;
-    /// The gates (`each_eq`, `focus_eq`, `memo`, the `each_with` fingerprint): on by
-    /// default (`BOINK_ENGINE_GATES=0` in `host/build.rs` builds without them; a gate op
-    /// then compiles as its child, docs/gpu/blitz-design.md 12, "Q11").
+    /// The gates (`each_eq`, `focus_eq`, `memo`, the `each_with` fingerprint): off by
+    /// default since C3 (`BOINK_ENGINE_GATES=1` in `host/build.rs` builds with them; without
+    /// them a gate op compiles as its child, docs/gpu/blitz-design.md 12, "Q11").
     pub const gates = options.gates;
     /// The read and write sets of a template (docs/TEMPLATES_DESIGN.md 5.11; WRITES W1): on by
     /// default (`BOINK_ENGINE_SETS=0` in `host/build.rs` builds without them). An op list

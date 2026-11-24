@@ -20,13 +20,10 @@ platforms/desktop/host/target/
 platforms/web/release.roc
 platforms/web/release-ops.roc
 platforms/web/ops.roc
-platforms/web/gates.roc
-platforms/web/gates-release.roc
 platforms/web/nosets-release.roc
 platforms/web/dev.roc
 platforms/web/keep.roc
 platforms/web/ops-keep.roc
-platforms/web/gates-keep.roc
 platforms/web/dev-keep.roc
 
 # Scratch files
