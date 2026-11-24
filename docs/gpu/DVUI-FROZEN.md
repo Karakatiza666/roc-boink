@@ -131,6 +131,10 @@ Source: `scripts/ci.sh` (the `fmt` step).
 - `roc fmt --check` of `packages/`, `platforms/` and `examples/` is advisory. It reports "warn" and does
   not fail the run, because the tree was never formatted. About 56 files differ.
 
+## Known issues
+
+- Child reap race (found 2026-11-24, desktop Q10): a cancelled `Process.run!` returns at SIGTERM and the child is reaped later on the pool thread (`platforms/dvui/host/jobs.zig`, `tasks.zig`); a scope's end has the same race. `tests/dvui/apps/fsprobe.roc` hides it with a 100 ms sleep before its check. The desktop fix (wait, shielded from the cancel, for the reap) is in 3ee7da8.
+
 ## What the new platform can reuse from here
 
 The new host may be written in Rust. "Code" means the files can be used or linked as they are.
