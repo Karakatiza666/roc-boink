@@ -115,7 +115,7 @@ platform() {
   local flavor=$1 dir="$stage/$1" gates=""
   case $flavor in *-gates*) gates=gates ;; esac
   mkdir -p "$dir/targets/wasm32" "$dir/www"
-  cp platforms/web/main.roc platforms/web/Host.roc "$dir/"
+  cp platforms/web/main.roc platforms/web/Host.roc platforms/web/Task.roc platforms/web/WebSocket.roc "$dir/"
   cp platforms/web/www/runtime.js "$dir/www/"
   replace "$dir/main.roc" 'core: "../../packages/core/main.roc"' "core: \"$core_url\""
   replace "$dir/main.roc" '		# The static render for the render law check. A release build replaces
@@ -138,9 +138,9 @@ drop_diff_for_host = |_| {}'
   *)
     cp "platforms/web/targets/${gates:-release}${gates:+-release}/wasm32/host.wasm" "$dir/targets/wasm32/"
     cp platforms/web/law/release/Law.roc "$dir/"
-    replace "$dir/main.roc" '"debug_on", "debug_report", "heap_live", ' ''
-    # As build.zig's platformFlavor: a release flavor has no keep (docs/DEV-MODEL-KEEP.md 7.1).
-    replace "$dir/main.roc" '"keep_save", "keep_put", "keep_status", ' ''
+    # As build.zig's platformFlavor: a release flavor has no debug and stat exports and no
+    # keep (docs/DEV-MODEL-KEEP.md 7.1).
+    replace "$dir/main.roc" '"debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", ' ''
     replace "$dir/main.roc" '		"roc_keep_load": keep_load_for_host,
 		"roc_keep_save": keep_save_for_host,
 ' ''
@@ -159,7 +159,7 @@ keep_load_for_host = |_, _| Err("no keep")
     ;;
   esac
   local name
-  name=$(bundle "$dir" Host.roc Law.roc targets/wasm32/host.wasm www/runtime.js)
+  name=$(bundle "$dir" Host.roc Task.roc WebSocket.roc Law.roc targets/wasm32/host.wasm www/runtime.js)
   printf '%s/%s\n' "$base" "$name"
 }
 platform_url=$(platform boink-signals)
