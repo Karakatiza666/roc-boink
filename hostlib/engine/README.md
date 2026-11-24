@@ -17,6 +17,30 @@ Definition: a handler's write is known by the places it can touch (its lens scop
 
 Signals track reads at run time. Place tracking tracks writes by place, mostly at compile time. A place is a dotted path of field names ([docs/BOINK_WRITES.md](../../docs/BOINK_WRITES.md) 3.1, "Labels are names of places").
 
+### Three stages
+
+Before a handler runs, the engine knows which places the handler can write. After the handler runs, the engine visits only the parts of the view that read those places. Signals do the opposite: they record at run time what each part reads.
+
+| Stage | When | Who | What it makes |
+|---|---|---|---|
+| 1a. Static analysis | Build time | `boink` compiler | Labels: a read set of model paths for each hole (for example `todos[].done`), and a write set for each handler. The generated module keeps them in `boink_labels` (`zig/boink/src/gen.zig:3198`). Hand-written L3 code gives labels with `Html.scope` and `.writes` ([docs/BOINK_WRITES.md](../../docs/BOINK_WRITES.md) 3.1, 3.2) |
+| 1b. Types | Build time | Roc type checker | Lens scope: an `each` item handler is `item -> item`, so it cannot write other items. No analysis is necessary |
+| 2. Precalculation | One time, when a template loads (a `switch` branch loads when its key first shows) | `hostlib/engine/compile.zig` | Each read path gets one bit of a `u64` (`pathSet`, line 477). A write set becomes the mask of the read bits that it overlaps (`writeMask`, line 499). The engine makes this mask at each write from the paths that it kept until then (BOINK_WRITES 3.1, "Late templates") |
+| 3. Run time | Each event | `hostlib/engine/engine.zig` | The origin block of the write (`writeFrom`, line 1442), `DEPS` = the mask of the handler (lines 1137 and 1164), then one top-down pass (`refreshAll`, line 1473) |
+
+What the pass does at each scope and hole:
+
+| Check | Cost | Where |
+|---|---|---|
+| Is the scope on the origin path, or does the rule table let it through? If not, skip the subtree | path compare | `engine.zig` 762 to 785 (origin path), 852 (keyed scope), 1002 (`each` item) |
+| Gate (`each_eq`, `focus_eq`): is the part `==` to the model before the write? If yes, skip | one `==` | `engine.zig` 862 |
+| Is `h.deps & DEPS == 0`? If yes, skip. The engine does not call the hole | one AND | `engine.zig` 647 (hole), 810 (`show`, `switch`) |
+| Call the hole, compare the result with its cell, write only a change | one call, one compare | `runHole`, `engine.zig` 643 |
+
+Without labels, the update is coarser but never wrong. Plain L3 code with no scope has `DEPS` = `ALL`, and more than 63 read paths share the last bit. Then the lens scope, the hints, the gates and the cell compare make the update smaller. Most of the precision comes from build time. The run-time work is bit masks and value compares, with no subscriber lists.
+
+Svelte 3 and 4 also use dirty bits, but they set them when an assignment runs (`$$invalidate`). Boink knows the mask before the handler runs, from its write set.
+
 ### Flow of one write
 
 ```

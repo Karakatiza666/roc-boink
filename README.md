@@ -174,6 +174,16 @@ Place tracking is the reactivity model of Boink. It replaces signals.
 
 Definition: a handler's write is known by the places it can touch (its lens scope, and the labels that the boink template compiler derives), and only the holes that can read those places are called again; there are no signal objects.
 
+Place tracking gets its knowledge in three stages ([hostlib/engine/README.md](hostlib/engine/README.md#three-stages) has the detail):
+
+| Stage | When | What it makes |
+|---|---|---|
+| 1. Build | The `boink` compiler and the Roc type checker run | Read and write sets of model paths (labels), and lens scopes from the types |
+| 2. Template load | One time, when a template loads | One bit for each read path, and a mask of read bits for each write set |
+| 3. Run time | Each event | The mask of the handler, then one top-down pass that skips each hole whose bits do not match |
+
+Svelte 3 and 4 also use dirty bits, but they set them when an assignment runs (`$$invalidate`). Boink knows the mask before the handler runs, from its write set.
+
 Signals track reads at run time. Place tracking tracks writes by place, mostly at compile time. A place is a dotted path of field names, such as `todos` or `settings.theme` ([docs/BOINK_WRITES.md](docs/BOINK_WRITES.md) 3.1, "Labels are names of places").
 
 | Part | How | Source |
