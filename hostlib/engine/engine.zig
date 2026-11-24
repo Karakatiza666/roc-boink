@@ -911,6 +911,18 @@ pub fn Engine(comptime H: type) type {
         /// (`Compiler.writeMask`), so a read path that a branch brought in the meantime
         /// is woken too (W2).
         pub var ACT_DEPS: u64 = compile.ALL;
+        /// W6: the write set (paths) of the running handler when a path of it has an item
+        /// segment (`rows[].n`), else 0. `refreshAll` makes `KDEPS` from it.
+        pub var WPATHS: u64 = 0;
+        /// W6: the read bits a write wakes in the keys of a stored each at item depth 0 to
+        /// 3 (deeper: `DEPS`). `DEPS` itself when the write has no item path.
+        pub var KDEPS: [4]u64 = .{ compile.ALL, compile.ALL, compile.ALL, compile.ALL };
+
+        /// The read bits that wake the keys of each `sl` here: `KDEPS` at the item depth of
+        /// a stored each (an item label keeps its list, W6), else `DEPS`.
+        fn keysDeps(sl: *const Slot) u64 {
+            return if (sl.stored and ENV.items.len < 4) KDEPS[ENV.items.len] else DEPS;
+        }
 
         // The old selected key, while `watchChanged` reports a change of a selection.
         pub var SEL_OLD: std.ArrayList(u8) = .empty;
@@ -971,9 +983,17 @@ pub fn Engine(comptime H: type) type {
             // A new item mounted with the new model; `refreshBlock` skips it (its epoch).
             if (edited) for (EDIT_UPDATED.items) |id| if (blk(id).live and blk(id).parent == i) refreshBlock(id, null);
             // The keys read no written field: the list is the same, as after a quiet write.
-            const same_list = edited or dropped or (SETS and sl.keys_deps & DEPS == 0);
+            // Also when an item label keeps the list (`rows[].n`, W6: `KDEPS`).
+            const same_list = edited or dropped or (SETS and sl.keys_deps & keysDeps(sl) == 0);
             if (DEBUG and same_list) DBG_SKIP = true;
             if (WRITE == .quiet or same_list) {
+                // W6: an item write from outside the items (a root handler writes `rows[].n`):
+                // the list is the same, but any item may have changed. Each item skips its
+                // holes by their read sets.
+                if (SETS and WRITE != .quiet and !edited and !dropped and hot == null and sl.keys_deps & DEPS != 0) {
+                    for (blk(i).slots[si].kids.items) |id| refreshBlock(id, null);
+                    return;
+                }
                 if (!fan and !all and hot == null) return;
                 for (blk(i).slots[si].kids.items) |id| {
                     const k = blk(id).key.items;
@@ -1100,6 +1120,7 @@ pub fn Engine(comptime H: type) type {
             const scope = handleOf(scopeOf(i));
             // Its replies and task writes write in its label scope (its zoom), or all.
             if (SETS) ACT_DEPS = if (sub) compile.ALL else t.handlers[n].reply;
+            if (SETS) WPATHS = if (!sub and Compiler.hasItems(t.handlers[n].deps)) t.handlers[n].deps else 0;
             // Its edit reports arrive while it runs (`addEdit`); the refresh applies them.
             if (SETS) {
                 EDIT_NUMS.clearRetainingCapacity();
@@ -1436,8 +1457,13 @@ pub fn Engine(comptime H: type) type {
             PRE_KEYS = 0;
             WRITE = write;
             defer WRITE = .full;
+            if (SETS) {
+                for (&KDEPS, 0..) |*k, d| k.* = if (WPATHS != 0) Compiler.keysMask(WPATHS, d) else DEPS;
+            }
             defer if (SETS) {
                 DEPS = compile.ALL;
+                WPATHS = 0;
+                KDEPS = .{ compile.ALL, compile.ALL, compile.ALL, compile.ALL };
             };
             if (DEBUG) DBG_SKIP = false;
             if (GATES) GATE_OFF = 0;
@@ -1474,7 +1500,7 @@ pub fn Engine(comptime H: type) type {
         pub var REPORT: std.ArrayList(u8) = .empty;
 
         /// Why the refresh did not visit a scope. `keyed` keeps the writer and the skipped key, `shape` the kept item key.
-        const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8, gate, deps, drop, edit };
+        const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8, gate, deps, drop, edit, items };
 
         pub fn say(v: []const u8) void {
             REPORT.appendSlice(gpa, v) catch H.oom();
@@ -1563,6 +1589,21 @@ pub fn Engine(comptime H: type) type {
                     sayQ(DBG_EVENT);
                     say(" handler, whose write set the template states, ");
                 },
+                .items => {
+                    say("item label: the ");
+                    sayQ(DBG_EVENT);
+                    say(" handler, whose labels keep the lists of their items (");
+                    var first = true;
+                    var x = WPATHS;
+                    while (x != 0) : (x &= x - 1) {
+                        const path = Compiler.pathAt(@ctz(x));
+                        if (!compile.hasItem(path)) continue;
+                        if (!first) say(" ");
+                        say(path);
+                        first = false;
+                    }
+                    say("), changed one: ");
+                },
                 .edit => {
                     say("edit report: the ");
                     sayQ(DBG_EVENT);
@@ -1625,7 +1666,10 @@ pub fn Engine(comptime H: type) type {
                     const outer_edits = EDITS;
                     if (nestsEdits(sl)) EDITS = 0;
                     defer EDITS = outer_edits;
+                    // An item label kept the list (W6): its keys `DEPS` woke and `KDEPS` did not.
+                    const kept = SETS and WPATHS != 0 and sl.keys_deps & DEPS != 0 and sl.keys_deps & keysDeps(sl) == 0;
                     const qwhy: Why = if (edited and why == .none) .edit else if (dropped and why == .none) .drop else if (WRITE == .quiet and why == .none) .quiet else why;
+                    const keys_why: Why = if (kept and !edited and !dropped and (why == .none or why == .deps)) .items else qwhy;
                     const keys = callKeys(sl.keys);
                     defer H.dropKeys(keys);
                     const ks = keys.items();
@@ -1637,11 +1681,20 @@ pub fn Engine(comptime H: type) type {
                             same = same and std.mem.eql(u8, key, blk(kid).key.items) and blk(kid).index == at;
                         }
                     }
-                    if (!same) {
+                    if (!same and ks.len == st.kids.items.len) {
+                        // The same count: the first key (or index) that changed.
+                        for (ks, st.kids.items, 0..) |*k, kid, n| {
+                            var at: u32 = @intCast(n);
+                            const key = splitKey(slice(k), &at);
+                            if (std.mem.eql(u8, key, blk(kid).key.items) and blk(kid).index == at) continue;
+                            stale(keys_why, "a key of an each", blk(kid).key.items, key);
+                            break;
+                        }
+                    } else if (!same) {
                         var a: [20]u8 = undefined;
                         var b: [20]u8 = undefined;
-                        stale(qwhy, "the item count of an each", numText(&a, st.kids.items.len), numText(&b, ks.len));
-                        if (ks.len != st.kids.items.len) return;
+                        stale(keys_why, "the item count of an each", numText(&a, st.kids.items.len), numText(&b, ks.len));
+                        return;
                     }
                     if (sl.kind == SLOT_EACH_SEL or (sl.kind == SLOT_EACH_DEPS and !(SETS and sl.labelled))) {
                         const s = callText(sl.text);

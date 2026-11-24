@@ -59,6 +59,8 @@ export SHARED_BUY_CALLS=20
 export JSBENCH_UPDATE_KEYS=0 JSBENCH_UPDATE_CALLS=301 JSBENCH_SWAP_CALLS=1 JSBENCH_APPEND_KEYS=1000
 # edits_test checks the keys each edit reads.
 export EDITS_SETS=1
+# scopes_test checks that an item label (W6) reads no key.
+export SCOPES_SETS=1
 pass=0 fail=0
 for t in examples/todomvc/tests/*_test.roc tests/e2e/stress_test.roc tests/e2e/scopes_test.roc tests/e2e/drops_test.roc tests/e2e/shared_test.roc tests/e2e/jsbench_test.roc tests/e2e/edits_test.roc; do
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then

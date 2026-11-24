@@ -547,3 +547,52 @@ test "an each_with under a pair scope is labelled; in its items `@local` writes 
     const r4 = try CS.compile(tt.allocator, &.{ table("rows shared"), el("div", 1), stated, el("li", 0) }, &TGATES, &out, OutS.add);
     try tt.expect(out.list.items[r4].slots[0].labelled);
 }
+
+test "an item label `rows[].n` overlaps `rows`, `rows.n` and `rows.n.x`, not `rows.tags` or `sel`; it keeps the list before each `[]` at its depth (W6)" {
+    for ([_][]const u8{ "rows", "rows.n", "rows.n.x", "rows[]", "rows[].n" }) |r| try tt.expect(compile.overlaps("rows[].n", r));
+    for ([_][]const u8{ "rows.tags", "sel", "rowsx", "rows.nx" }) |r| try tt.expect(!compile.overlaps("rows[].n", r));
+    try tt.expect(compile.overlaps("rows[]", "rows.tags"));
+    try tt.expect(compile.keepsList("rows[].n", "rows", 0));
+    try tt.expect(!compile.keepsList("rows[].n", "rows", 1));
+    try tt.expect(!compile.keepsList("rows[].n", "rows.n", 0));
+    try tt.expect(!compile.keepsList("rows.n", "rows", 0));
+    // Nested: `rows` at depth 0, `rows.tags` at 1.
+    try tt.expect(compile.keepsList("rows[].tags[].x", "rows", 0));
+    try tt.expect(compile.keepsList("rows[].tags[].x", "rows.tags", 1));
+    try tt.expect(!compile.keepsList("rows[].tags[].x", "rows.tags", 0));
+    try tt.expect(!compile.keepsList("rows[].tags[].x", "rows", 1));
+}
+
+test "`.writes(\"[].n\")` under `scope(\"rows\")` is the path `rows[].n`; its keys mask keeps `rows` at depth 0 and not at 1, unless another label wakes it (W6)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    // An item scope `[].tags` under `rows` is `rows[].tags`, as a place `rows.tags`.
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01rows"), el("div", 1), op(ON, "click [].n", "", 5), op(ON, "input [].n [].id", "", 6), scopeOp("\x01[].tags"), op(TEXT_OF, "", "", 1) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    const r2 = try CS.compile(tt.allocator, &.{ el("i", 4), op(TEXT_OF, "", "rows", 1), op(TEXT_OF, "", "rows.n", 2), op(TEXT_OF, "", "rows.tags", 3), op(TEXT_OF, "", "sel", 4) }, &TGATES, &out, OutS.add);
+    const t2 = out.list.items[r2];
+    const rows = t2.holes[0].deps;
+    const n = t2.holes[1].deps;
+    const tags = t2.holes[2].deps;
+    // The item scope reads the path `rows[].tags`: as a place `rows.tags`.
+    const r5 = try CS.compile(tt.allocator, &.{ el("b", 0), op(ON, "click rows.tags", "", 5) }, &TGATES, &out, OutS.add);
+    try tt.expectEqual(rows | tags | t.holes[0].deps, wm(out.list.items[r5].handlers[0].deps));
+    const w = t.handlers[0].deps;
+    try tt.expect(wm(w) & t.holes[0].deps == 0);
+    try tt.expectEqual(@as(u32, 1), @popCount(w));
+    try tt.expectEqualStrings("rows[].n", CS.pathAt(@ctz(w)));
+    try tt.expect(CS.hasItems(w));
+    try tt.expectEqual(rows | n, wm(w));
+    const unlabelled: u64 = 1 << 63;
+    try tt.expectEqual(n | unlabelled, CS.keysMask(w, 0));
+    try tt.expectEqual(rows | n | unlabelled, CS.keysMask(w, 1));
+    // `[].id` is `rows[].id`, also kept (a key field: the check host sees that promise
+    // broken). A plain `rows` in the same write wakes the keys.
+    try tt.expect(CS.keysMask(t.handlers[1].deps, 0) & rows == 0);
+    const r3 = try CS.compile(tt.allocator, &.{ el("b", 0), op(ON, "click rows[].n rows", "", 5) }, &TGATES, &out, OutS.add);
+    try tt.expect(CS.keysMask(out.list.items[r3].handlers[0].deps, 0) & rows != 0);
+    // A write with no item path: no item paths, and the keys mask is the write mask.
+    const r4 = try CS.compile(tt.allocator, &.{ el("b", 0), op(ON, "click rows.n", "", 5) }, &TGATES, &out, OutS.add);
+    try tt.expect(!CS.hasItems(out.list.items[r4].handlers[0].deps));
+}

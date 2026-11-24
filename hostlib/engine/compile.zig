@@ -151,11 +151,55 @@ fn byteAt(s: []const u8, ch: u8) ?usize {
     return null;
 }
 
-/// Two paths overlap when they are equal or one is a prefix of the other at a dot.
+/// Two paths overlap when they are equal or one is a prefix of the other at a dot. An
+/// item segment `[]` (`rows[].n`, W6) is left out: as a place, `rows[].n` is `rows.n`.
 pub fn overlaps(x: []const u8, y: []const u8) bool {
-    const short = if (x.len <= y.len) x else y;
-    const long = if (x.len <= y.len) y else x;
-    return sameUpTo(long, short) and (long.len == short.len or long[short.len] == '.');
+    return relate(x, y) != 0;
+}
+
+/// Paths `x` and `y` with their item segments skipped: 0 they differ, 1 they are equal,
+/// 2 one is a prefix of the other at a dot. In place, no copy.
+fn relate(x: []const u8, y: []const u8) u8 {
+    var i: usize = 0;
+    var j: usize = 0;
+    while (true) : ({
+        i += 1;
+        j += 1;
+    }) {
+        i = pastItems(x, i);
+        j = pastItems(y, j);
+        if (i == x.len or j == y.len) break;
+        if (x[i] != y[j]) return 0;
+    }
+    if (i == x.len and j == y.len) return 1;
+    return if ((if (i == x.len) y[j] else x[i]) == '.') 2 else 0;
+}
+
+/// The first place at or after `at` in `p` that is not an item segment `[]`.
+fn pastItems(p: []const u8, at: usize) usize {
+    var k = at;
+    while (k + 1 < p.len and p[k] == '[' and p[k + 1] == ']') k += 2;
+    return k;
+}
+
+/// W6: write path `w` keeps the structure (length, order, keys) of the list it names
+/// before its item segment number `d` (0 first): `rows[].n` keeps `rows` at item depth 0,
+/// `rows[].tags[].x` keeps `rows` at 0 and `rows.tags` at 1. True when read path `r` is
+/// that list. A stored each at depth `d` whose keys read `r` is then not woken by `w`.
+pub fn keepsList(w: []const u8, r: []const u8, d: usize) bool {
+    var seen: usize = 0;
+    var k: usize = 0;
+    while (k + 1 < w.len) : (k += 1) {
+        if (w[k] != '[' or w[k + 1] != ']') continue;
+        if (seen == d) return relate(w[0..k], r) == 1;
+        seen += 1;
+    }
+    return false;
+}
+
+/// Path `p` has an item segment.
+pub fn hasItem(p: []const u8) bool {
+    return byteAt(p, '[') != null;
 }
 
 /// Path `name` is one of the labels of `scope` or a path under one (at a dot): under that
@@ -165,7 +209,7 @@ fn inScope(scope: []const u8, name: []const u8) bool {
     while (true) : (k += 1) {
         const t = tokenOf(scope, k);
         if (t.len == 0) return false;
-        if (sameUpTo(name, t) and (name.len == t.len or name[t.len] == '.')) return true;
+        if (sameUpTo(name, t) and (name.len == t.len or name[t.len] == '.' or name[t.len] == '[')) return true;
     }
 }
 
@@ -466,6 +510,37 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return m;
         }
 
+        /// W6: write set `w` has a path with an item segment (`rows[].n`).
+        pub fn hasItems(w: u64) bool {
+            if (w & OVERFLOW != 0) return false;
+            var x = w;
+            while (x != 0) : (x &= x - 1) if (hasItem(PATH[@ctz(x)])) return true;
+            return false;
+        }
+
+        /// The kept path with index `k` (a write set's bit).
+        pub fn pathAt(k: usize) []const u8 {
+            return PATH[k];
+        }
+
+        /// W6: the read bits that write set `w` wakes in the keys of a stored each at item
+        /// depth `d`: as `writeMask`, less the read path of a list whose structure a path of
+        /// `w` keeps at that depth (`keepsList`), unless another path of `w` wakes it.
+        pub fn keysMask(w: u64, d: usize) u64 {
+            if (w & OVERFLOW != 0) return ALL;
+            if (w == 0) return 0;
+            var m: u64 = OVERFLOW;
+            for (PATH[0..NPATHS], BIT[0..NPATHS]) |r, bt| {
+                if (bt == NO_BIT) continue;
+                var x = w;
+                while (x != 0) : (x &= x - 1) {
+                    const p = PATH[@ctz(x)];
+                    if (overlaps(p, r) and !keepsList(p, r, d)) m |= @as(u64, 1) << @intCast(bt);
+                }
+            }
+            return m;
+        }
+
         /// Free the kept paths (a host that tears down at exit).
         pub fn freePaths(gpa: Allocator) void {
             for (PATH[0..NPATHS]) |q| gpa.free(q);
@@ -570,11 +645,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             while (true) : (k += 1) {
                 const l = tokenOf(c.scope, k);
                 if (l.len == 0) break;
-                if (l.len + 1 + name.len > buf.len) return ALL;
+                // An item label (`[].n`, W6) joins with no dot: `rows[].n`.
+                const dot: usize = @intFromBool(name[0] != '[');
+                if (l.len + dot + name.len > buf.len) return ALL;
                 @memcpy(buf[0..l.len], l);
                 buf[l.len] = '.';
-                @memcpy(buf[l.len + 1 ..][0..name.len], name);
-                m |= pathSet(c.gpa, buf[0 .. l.len + 1 + name.len], read);
+                @memcpy(buf[l.len + dot ..][0..name.len], name);
+                m |= pathSet(c.gpa, buf[0 .. l.len + dot + name.len], read);
             }
             return m;
         }
@@ -618,7 +695,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         break;
                     }
                     put(dst, &at, tokenOf(outer, k));
-                    put(dst, &at, ".");
+                    // An item label (`[].tags`, W6) joins with no dot: `rows[].tags`.
+                    if (l[0] != '[') put(dst, &at, ".");
                     put(dst, &at, l);
                 }
             }

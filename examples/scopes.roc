@@ -4,9 +4,10 @@ app [Model, init!, ops, view] {
 	pf: platform "../platforms/shpadoinkle/main.roc",
 }
 
-import html.Html exposing [attr, el, on_click, on_click_with, scope, switch, text, text_of]
+import html.Html exposing [attr, class, each, el, on_click, on_click_with, scope, switch, text, text_of]
 import core.View
 import core.Ctx
+import core.Lens
 import core.Template
 
 # Label scopes and a reply (tests/e2e/scopes_test.roc, docs/SHPADOINKLE_WRITES.md 3.1
@@ -15,10 +16,23 @@ import core.Template
 # first to read the path `x.y` (`/x.y`), so on a host with sets the reply must make its
 # mask from its write set when it is applied, not when the handler ran: else its
 # refresh skips the new hole and `#y` stays "0".
-Model : { x : { y : I64, on : Bool }, n : I64 }
+#
+# Item labels (docs/SHPADOINKLE_WRITES.md 3.7, W6): "+1 to every row" (`#all`) writes
+# `rows[].n` from the root, and each row's "+10" writes `[].n` (`rows[].n` in the scope
+# `rows`). The label says the list stays: no keys call. From the root every row is visited
+# and skips its holes by their read sets; from a row only that row refreshes.
+Model : { x : { y : I64, on : Bool }, n : I64, rows : List(Row) }
+
+Row : { id : U64, n : I64 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { x: { y: 0, on: False }, n: 0 }
+init! = |_flags, _ctx| { x: { y: 0, on: False }, n: 0, rows: [1, 2, 3].map(|id| { id, n: 0 }) }
+
+rows : Lens.Lens(Model, List(Row))
+rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+
+row : View(Row)
+row = el("li", [], [text_of(|r| r.n.to_str()), el("button", [class("ten"), on_click(|r| { ..r, n: r.n + 10 }).writes("[].n")], [text("+10")])])
 
 view : View(Model)
 view =
@@ -39,6 +53,9 @@ view =
 			),
 			scope("n", el("p", [attr("id", "n")], [text_of(|m| m.n.to_str())])),
 			el("button", [attr("id", "inc"), on_click(|m| { ..m, n: m.n + 1 }).writes("n")], [text("inc")]),
+			scope("rows", el("ul", [], [each(rows, |r| r.id.to_str(), row)])),
+			el("button", [attr("id", "all"), on_click(|m| { ..m, rows: m.rows.map(|r| { ..r, n: r.n + 1 }) }).writes("rows[].n")], [text("+1")]),
+			scope("rows", el("p", [attr("id", "sum")], [text_of(|m| m.rows.fold(0, |s, r| s + r.n).to_str())])),
 		],
 	)
 
