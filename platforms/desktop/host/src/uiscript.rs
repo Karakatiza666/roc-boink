@@ -122,7 +122,10 @@
 //! each step to FILE (the sets test). The render law (Blitz DOM and text DOM against `View.render`) is
 //! checked after every step. Steps are limited (`MAX_STEPS`, `MAX_SECONDS`). Exit status
 //! 1 when anything failed. `SHP_BLESS=1` writes the rect and pixel goldens instead of
-//! comparing them.
+//! comparing them. `SHP_UI_TIMES=1` (desktop work queue Q5, `tests/desktop/perf/q5.sh`)
+//! prints a `[time]` line per step on stderr (Roc and the engine, op apply, resolve with
+//! Blitz's counters, a paint into a recording scene, the AccessKit tree) and turns the
+//! render law off.
 
 use crate::blitzview::BlitzView;
 use crate::engine;
@@ -1399,6 +1402,13 @@ pub fn run(path: &str, check: bool) -> i32 {
         let _ = writeln!(f, "> start\ndom {}\ncalls {calls0}", ui::all().canon());
     }
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
+    // Desktop work queue Q5: `SHP_UI_TIMES=1` prints a `[time]` line per step on stderr.
+    let times = std::env::var_os("SHP_UI_TIMES").is_some_and(|v| v == "1");
+    if times {
+        // The render law renders the whole view after each step (a check of this
+        // harness, and of a window only under --shp-check): not part of a frame's cost.
+        view::v().law_on = false;
+    }
     let mut n = 0;
     for line in src.lines() {
         let Some(t) = tokenize(line) else {
@@ -1418,7 +1428,12 @@ pub fn run(path: &str, check: bool) -> i32 {
             r.updates0 = engine::stats().updates;
         }
         let animating = t.w[0] == "expect" || ui::all().is_animating();
+        let timed = times && !matches!(t.w[0].as_str(), "expect" | "mark" | "allocs" | "args");
+        let before = timed.then(|| (Instant::now(), view::APPLY_NS.load(std::sync::atomic::Ordering::Relaxed), ui::ENGINE_NS.load(std::sync::atomic::Ordering::Relaxed), engine::stats().calls, view::v().applied));
         r.step(&t);
+        if let Some(before) = before {
+            step_times(line.trim(), before);
+        }
         if !animating {
             r.finish_blitz_animations();
         }
@@ -1492,4 +1507,43 @@ pub fn run(path: &str, check: bool) -> i32 {
     let _ = stdout.write_all(r.out.as_bytes());
     let _ = stdout.flush();
     if failures > 0 { 1 } else { 0 }
+}
+
+/// `SHP_UI_TIMES=1` (desktop work queue Q5): what a step cost, as a window frame would pay
+/// it: the step (events, Roc and the engine, with the ops applied), then a resolve, a paint
+/// into a recording scene and the AccessKit tree of the current window.
+fn step_times(line: &str, (t0, apply0, engine0, calls0, ops0): (Instant, u64, u64, u64, usize)) {
+    let step = t0.elapsed().as_secs_f64() * 1e3;
+    let apply = (view::APPLY_NS.load(std::sync::atomic::Ordering::Relaxed) - apply0) as f64 / 1e6;
+    let roc = (ui::ENGINE_NS.load(std::sync::atomic::Ordering::Relaxed) - engine0) as f64 / 1e6;
+    let calls = engine::stats().calls - calls0;
+    let ops = view::v().applied - ops0;
+    let v = b();
+    let t = Instant::now();
+    v.resolve();
+    let resolve = t.elapsed().as_secs_f64() * 1e3;
+    let s = v.doc.resolve_stats();
+    let (w, h) = v.doc.viewport().window_size;
+    let scale = v.doc.viewport().scale_f64();
+    let t = Instant::now();
+    let mut scene = anyrender::recording::Scene::new();
+    {
+        let base: &mut blitz_dom::BaseDocument = &mut v.doc;
+        blitz_paint::paint_scene(&mut scene, base, scale, w, h, 0, 0);
+    }
+    let paint = t.elapsed().as_secs_f64() * 1e3;
+    let t = Instant::now();
+    let tree = crate::a11y::tree(v, "");
+    let a11y = t.elapsed().as_secs_f64() * 1e3;
+    let nodes = v.doc.tree().len();
+    eprintln!(
+        "[time] {line} | step {step:.3} (roc+engine {roc:.3}, apply {apply:.3}, the harness and Blitz's event handling {:.3}; {ops} ops, {calls} hole calls) | resolve {resolve:.3} (styled {} constructed {} laid out {} rounded {}; phases {:?} us) | paint {paint:.3} | a11y {a11y:.3} ({} nodes) | {nodes} DOM nodes",
+        (step - apply - roc).max(0.0),
+        s.styled,
+        s.construct_visits,
+        s.laid_out,
+        s.rounded,
+        s.phase_us,
+        tree.nodes.len()
+    );
 }

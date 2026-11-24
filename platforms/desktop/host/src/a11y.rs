@@ -9,8 +9,14 @@
 //!   roles Blitz knows) offers the Click action.
 //!
 //! The adapter stays dormant until an assistive technology asks for the tree
-//! (`InitialTreeRequested`); from then on the window loop sends the tree after every frame
-//! that changed something (`update`). Action requests arrive on the adapter's thread; they
+//! (`InitialTreeRequested`); from then on the window loop sends the tree after a frame
+//! that may have changed it (`frame`, desktop work queue Q5): Blitz's `has_changes` (the
+//! DOM, the focus, a layout, a scroll, a transform or a visibility changed: Blitz patch
+//! 0041) or the host's own reasons (ops applied, which can change the listeners behind the
+//! Click action; an input event other than a plain pointer move or wheel step, which can
+//! change a text field or a checkbox inside Blitz; an action; the window's title). A frame
+//! that only restyles colours (`:hover`), repaints or animates paint-only properties
+//! builds nothing: building the tree costs about 25 ms for 10,000 list rows. Action requests arrive on the adapter's thread; they
 //! are queued, the loop is woken, and the turn runs them on the main stack (`action`):
 //!
 //! - Click: a `click` event at the node (as Blitz's own keyboard activation makes it), so
@@ -63,6 +69,30 @@ pub struct A11y {
     adapter: Adapter,
     /// An assistive technology asked for the tree (and has not deactivated it).
     pub active: bool,
+    /// The window title of the last tree sent.
+    title: String,
+}
+
+/// Trees built since start (the frame gate's test reads it).
+pub static BUILDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether a frame's tree may differ from the last one sent: Blitz's `has_changes` or
+/// `stale`, the host's own reasons (see the module docs).
+pub fn needs_tree(view: &BlitzView, stale: bool) -> bool {
+    stale || view.doc.has_changes()
+}
+
+/// Whether an input event can change the tree without Blitz knowing it changed (its
+/// text fields' editors and checkboxes change inside Blitz): every event but a plain
+/// pointer move or leave (hover, which Blitz tracks: a restyle that changes the tree
+/// changes a layout or a visibility) and a wheel step (a scroll, which Blitz tracks).
+pub fn event_may_change_tree(ev: &blitz_traits::events::UiEvent) -> bool {
+    use blitz_traits::events::UiEvent;
+    match ev {
+        UiEvent::PointerMove(p) | UiEvent::PointerLeave(p) => !p.buttons.is_empty(),
+        UiEvent::Wheel(_) => false,
+        _ => true,
+    }
 }
 
 impl A11y {
@@ -71,13 +101,22 @@ impl A11y {
     pub fn new(win: usize, window: &dyn Window, wake: Arc<dyn Fn() + Send + Sync>) -> Option<A11y> {
         let handle = window.window_handle().ok()?.as_raw();
         let adapter = Adapter::with_combined_handler(handle, Arc::new(Handler { win, wake }));
-        Some(A11y { adapter, active: false })
+        Some(A11y { adapter, active: false, title: String::new() })
     }
 
     /// Send the tree of `view` if an assistive technology listens; `title` is the OS
     /// window's title (the window node's name when the view sets none).
     pub fn update(&mut self, view: &BlitzView, title: &str) {
+        self.title = title.to_string();
         self.adapter.update_if_active(|| tree(view, title));
+    }
+
+    /// After a frame: send the tree if an assistive technology listens and the tree may
+    /// have changed (`needs_tree`, or a new title). `stale`: the host's reasons.
+    pub fn frame(&mut self, view: &BlitzView, title: &str, stale: bool) {
+        if self.active && (needs_tree(view, stale) || title != self.title) {
+            self.update(view, title);
+        }
     }
 
     /// Window state the adapter needs: focus, bounds.
@@ -107,6 +146,7 @@ pub fn take_events() -> Vec<(usize, AkEvent)> {
 /// The tree of a window's document: Blitz's, the window named by its title, and the
 /// Click action on every node with a `click` handler.
 pub fn tree(view: &BlitzView, window_title: &str) -> TreeUpdate {
+    BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut t = view.doc.build_accessibility_tree();
     let title = view.shell.state().title.unwrap_or_else(|| window_title.to_string());
     for (id, node) in t.nodes.iter_mut() {

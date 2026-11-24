@@ -101,6 +101,10 @@ pub fn window_event(k: usize, name: &str, data: &str) -> Vec<Pending> {
     out
 }
 
+/// The time spent in Roc and the engine for the events `run` dispatched (ns), for the
+/// harness's `SHP_UI_TIMES` lines (desktop work queue Q5).
+pub static ENGINE_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The window whose event runs now (`Ctx.focus!` looks there first).
 static ACTING: AtomicUsize = AtomicUsize::new(0);
 
@@ -114,12 +118,14 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
     let mut moves = 0;
     while let Some(p) = queue.pop_front() {
         let ops0 = view::v().applied;
+        let t = std::time::Instant::now();
         let (line, live) = match &p {
             Pending::Dispatch { event, block, handler, data } => (format!("{event} {data:?}"), engine::dispatch(*block, *handler, data)),
             // The time an `every` gets is not golden.
             Pending::Fire { kind, block, sub, data } if kind == "every" => ("sub every (time)".to_string(), engine::fire(*block, *sub, data)),
             Pending::Fire { kind, block, sub, data } => (format!("sub {kind} {data:?}"), engine::fire(*block, *sub, data)),
         };
+        ENGINE_NS.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
         view::flush();
         crate::tasks::after_dispatch();
         view::flush();

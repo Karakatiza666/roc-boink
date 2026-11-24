@@ -30,6 +30,8 @@ pub enum Shape {
     Doc,
     /// A table: `<tr>` rows of 3 `<td>` cells with text: 7 nodes each.
     Table,
+    /// An ordered list: `<li>` items with a number marker, text and a `<span>` (Q5).
+    Items,
 }
 
 pub const CSS: &str = "body{margin:0;font:14px sans-serif}\
@@ -38,13 +40,15 @@ pub const CSS: &str = "body{margin:0;font:14px sans-serif}\
 .id{width:60px}.label{flex:none}.row.sel .label{font-weight:bold}\
 .hide{display:none}\
 p.sel{color:red;font-weight:bold}\
-td{padding:2px 4px}tr.sel{background:#ddf}tr.sel td{padding-left:9px}";
+td{padding:2px 4px}tr.sel{background:#ddf}tr.sel td{padding-left:9px}\
+li.sel{color:red;font-weight:bold}";
 
 fn row_template(shape: Shape) -> &'static str {
     match shape {
         Shape::List => "<div class=\"row\"><span class=\"id\"><!----></span><span class=\"label\"><!----></span></div>",
         Shape::Doc => "<p><!----> some words of a paragraph that wraps <b>bold</b> and more words after it, to fill the line</p>",
         Shape::Table => "<tr><td><!----></td><td><!----></td><td>cell</td></tr>",
+        Shape::Items => "<li><!----> item <span class=\"label\"><!----></span></li>",
     }
 }
 
@@ -57,6 +61,7 @@ fn shell_template(shape: Shape, extra_css: &str) -> String {
         Shape::List => "<div class=\"list\"><!----></div>",
         Shape::Doc => "<article><!----></article>",
         Shape::Table => "<table><tbody><!----></tbody></table>",
+        Shape::Items => "<ol><!----></ol>",
     };
     format!("<style>{CSS}{extra_css}</style><header><!----></header>{body}")
 }
@@ -88,6 +93,7 @@ pub fn build_with(shape: Shape, rows: usize, extra_css: &str) -> Doc {
             refs: match shape {
                 Shape::List | Shape::Table => vec![vec![0], vec![0, 0, 0], vec![0, 1, 0]],
                 Shape::Doc => vec![vec![0], vec![0, 0], vec![0, 0]],
+                Shape::Items => vec![vec![0], vec![0, 0], vec![0, 2, 0]],
             },
         },
         Op::Clone { tmpl: 0, base: 0, before: NONE },
@@ -218,6 +224,195 @@ pub fn time_case(d: &mut Doc, c: Change, steps: usize) -> Vec<f64> {
     out
 }
 
+/// Desktop work queue Q5: what one frame of a large document costs, phase by phase.
+pub mod frame {
+    use super::*;
+    use crate::blitzview::BlitzView;
+    use blitz_dom::{EventDriver, NodeId, NoopEventHandler, ResolveStats};
+    use blitz_traits::events::{BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, KeyState, MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent};
+    use keyboard_types::{Code, Key, Location, Modifiers};
+
+    /// The CSS the frame cases add: hover styles and a text field.
+    pub const FRAME_CSS: &str = ".row:hover{background:#eef}tr:hover{background:#eef}p:hover{color:#335}\
+input.field{width:200px}";
+
+    /// One update of a frame case.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum Act {
+        /// Nothing changed (a redraw with no update).
+        Idle,
+        /// One row's text.
+        Text,
+        /// Two rows swap places.
+        Swap,
+        /// A row appended at the end.
+        Append,
+        /// The pointer moves onto another row (`:hover` styles).
+        Hover,
+        /// One wheel step of 24 px over the scrolling box (the list, else the viewport).
+        Scroll,
+        /// A character typed into the text field.
+        Type,
+    }
+
+    pub const ACTS: [Act; 7] = [Act::Idle, Act::Text, Act::Swap, Act::Append, Act::Hover, Act::Scroll, Act::Type];
+
+    /// The cost of one frame: ms per phase, Blitz's counters, the paint commands recorded and
+    /// the nodes of the AccessKit tree.
+    #[derive(Clone, Debug, Default)]
+    pub struct Frame {
+        pub event: f64,
+        pub apply: f64,
+        pub resolve: f64,
+        pub paint: f64,
+        pub a11y: f64,
+        pub stats: ResolveStats,
+        pub commands: usize,
+        pub ak_nodes: usize,
+        /// The window would send the AccessKit tree after this frame (`a11y::needs_tree`
+        /// with the host's reasons: ops applied, a key event).
+        pub needs_tree: bool,
+    }
+
+    /// A document of `rows` rows with the frame CSS and a text field (appended to `<body>`).
+    pub fn build_frame_doc(shape: Shape, rows: usize) -> (Doc, NodeId) {
+        let mut d = build_with(shape, rows, FRAME_CSS);
+        let base = d.next;
+        d.next += 1;
+        d.apply(vec![
+            Op::Template { id: 9, html: "<input class=\"field\" value=\"abc\">".into(), refs: vec![vec![0]] },
+            Op::Clone { tmpl: 9, base, before: NONE },
+        ]);
+        d.resolve();
+        let field = d.b.main().query_all("input.field").unwrap()[0];
+        (d, field)
+    }
+
+    fn coords(v: &BlitzView, x: f32, y: f32) -> PointerCoords {
+        let s = v.doc.viewport_scroll();
+        PointerCoords { page_x: x + s.x as f32, page_y: y + s.y as f32, screen_x: x, screen_y: y, client_x: x, client_y: y }
+    }
+
+    fn send(v: &mut BlitzView, ev: UiEvent) {
+        EventDriver::new(&mut v.doc, NoopEventHandler).handle_ui_event(ev);
+    }
+
+    fn pointer_move(v: &mut BlitzView, x: f32, y: f32) {
+        let c = coords(v, x, y);
+        send(v, UiEvent::PointerMove(BlitzPointerEvent { id: BlitzPointerId::Mouse, is_primary: true, coords: c, button: MouseEventButton::Main, buttons: MouseEventButtons::empty(), mods: Modifiers::default(), details: PointerDetails::default(), element: Default::default(), active_pointers: Default::default() }));
+    }
+
+    /// The centre of a node's box in client px, if it has one on screen.
+    fn centre(v: &BlitzView, n: NodeId) -> Option<(f32, f32)> {
+        let r = v.doc.get_client_bounding_rect(n)?;
+        let (x, y) = ((r.x + r.width / 2.0) as f32, (r.y + r.height / 2.0) as f32);
+        (y > 0.0 && y < H as f32).then_some((x, y))
+    }
+
+    /// One frame of case `act` (`k` varies it): the event or ops, a resolve, a paint into a
+    /// recording scene, and the AccessKit tree, each timed.
+    pub fn frame(d: &mut Doc, field: NodeId, act: Act, k: usize) -> Frame {
+        let mut f = Frame::default();
+        let n = d.rows.len();
+        let t = Instant::now();
+        let ops = match act {
+            Act::Idle | Act::Hover | Act::Scroll | Act::Type => vec![],
+            Act::Text => {
+                let label = d.rows[n / 2].1;
+                vec![Op::Text { h: label, value: format!("changed {k}") }]
+            }
+            Act::Swap => {
+                // Rows n/2 and n/2+2 change places: two moves (a keyed list's swap).
+                let (i, j) = (n / 2, n / 2 + 2);
+                let (a, b) = (d.rows[i].0, d.rows[j].0);
+                let after_b = d.rows[j + 1].0;
+                let next_a = d.rows[i + 1].0;
+                d.rows.swap(i, j);
+                vec![Op::Move { first: b, last: b, before: next_a }, Op::Move { first: a, last: a, before: after_b }]
+            }
+            Act::Append => {
+                let mut ops = Vec::new();
+                let row = row_ops(d.shape, &mut ops, &mut d.next, END, 200_000 + k);
+                d.rows.push(row);
+                ops
+            }
+        };
+        let v = d.b.main();
+        match act {
+            Act::Hover => {
+                // Rows near the top of the viewport (the list, the table or the page).
+                let y = 40.0 + 21.0 * (k % 20) as f32;
+                pointer_move(v, 100.0, y);
+            }
+            Act::Scroll => {
+                let (x, y) = (100.0, 300.0);
+                pointer_move(v, x, y);
+                let c = coords(v, x, y);
+                let dy = if k % 2 == 0 { -24.0 } else { 24.0 };
+                send(v, UiEvent::Wheel(BlitzWheelEvent { delta: BlitzWheelDelta::Pixels(0.0, dy), phase: Default::default(), source: Default::default(), coords: c, buttons: MouseEventButtons::empty(), mods: Modifiers::default(), element: Default::default() }));
+            }
+            Act::Type => {
+                if v.doc.get_focussed_node_id() != Some(field) {
+                    v.doc.set_focus_to(field);
+                }
+                let s = ["a", "b", "c"][k % 3];
+                for state in [KeyState::Pressed, KeyState::Released] {
+                    let text = (state == KeyState::Pressed).then(|| smol_str::SmolStr::new(s));
+                    let key = BlitzKeyEvent { key: Key::Character(s.into()), code: Code::KeyA, modifiers: Modifiers::empty(), location: Location::Standard, is_auto_repeating: false, is_composing: false, state, text };
+                    send(v, if state == KeyState::Pressed { UiEvent::KeyDown(key) } else { UiEvent::KeyUp(key) });
+                }
+            }
+            _ => {}
+        }
+        f.event = t.elapsed().as_secs_f64() * 1e3;
+        let t = Instant::now();
+        d.apply(ops);
+        f.apply = t.elapsed().as_secs_f64() * 1e3;
+        let v = d.b.main();
+        let t = Instant::now();
+        v.resolve();
+        f.resolve = t.elapsed().as_secs_f64() * 1e3;
+        f.stats = v.doc.resolve_stats();
+        let (w, h) = v.doc.viewport().window_size;
+        let scale = v.doc.viewport().scale_f64();
+        let t = Instant::now();
+        let mut scene = anyrender::recording::Scene::new();
+        {
+            let base: &mut blitz_dom::BaseDocument = &mut v.doc;
+            blitz_paint::paint_scene(&mut scene, base, scale, w, h, 0, 0);
+        }
+        f.paint = t.elapsed().as_secs_f64() * 1e3;
+        f.commands = scene.commands.len();
+        let host_stale = matches!(act, Act::Text | Act::Swap | Act::Append | Act::Type);
+        f.needs_tree = crate::a11y::needs_tree(v, host_stale);
+        let t = Instant::now();
+        let tree = crate::a11y::tree(v, "bench");
+        f.a11y = t.elapsed().as_secs_f64() * 1e3;
+        f.ak_nodes = tree.nodes.len();
+        v.doc.clear_changes();
+        f
+    }
+
+    /// Move the pointer to the centre of node `n` and resolve: whether the AccessKit tree
+    /// is out of date afterwards (Blitz's `has_changes`, no host reason).
+    pub fn hover_changes_tree(d: &mut Doc, h: u32) -> bool {
+        let n = d.b.node_of(h).expect("a row's handle").1;
+        let v = d.b.main();
+        let (x, y) = centre(v, n).expect("the row is on screen");
+        v.doc.clear_changes();
+        pointer_move(v, x, y);
+        v.resolve();
+        let out = v.doc.has_changes();
+        v.doc.clear_changes();
+        out
+    }
+
+    /// The resident set of this process in MB (Linux; 0 elsewhere).
+    pub fn rss_mb() -> f64 {
+        std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<f64>().ok()).map_or(0.0, |p| p * 4096.0 / 1e6)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,6 +450,49 @@ mod tests {
         }
     }
 
+    /// Q5's measurement (`tests/desktop/perf/frame.sh`): per case, the median of
+    /// `SHP_PERF_STEPS` frames of each phase (ms) and the counters of the last frame.
+    #[test]
+    #[ignore]
+    fn frame_bench() {
+        use super::frame::*;
+        let env = |k: &str| std::env::var(k).ok();
+        let sizes: Vec<usize> = env("SHP_PERF_SIZES").map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect()).unwrap_or(vec![1000, 10000]);
+        let sizes: Vec<usize> = sizes.into_iter().map(|n| n.min(10_000)).collect();
+        let steps: usize = env("SHP_PERF_STEPS").and_then(|s| s.parse().ok()).unwrap_or(15).clamp(1, 200);
+        let shapes = env("SHP_PERF_SHAPES").unwrap_or("List,Doc,Table,Items".into());
+        eprintln!("[frame] shape rows nodes act | event apply resolve paint a11y (ms, median) | traversed styled constructed laid_out rounded markers | style damage construct layout transform paint_tree clear (us) | commands ak_nodes, the window's tree");
+        for shape in [Shape::List, Shape::Doc, Shape::Table, Shape::Items] {
+            if !shapes.contains(&format!("{shape:?}")) {
+                continue;
+            }
+            for &rows in &sizes {
+                let rss0 = rss_mb();
+                let t0 = Instant::now();
+                let (mut d, field) = build_frame_doc(shape, rows);
+                let mount = t0.elapsed().as_secs_f64() * 1e3;
+                let nodes = d.node_count();
+                // The first paint and tree (as the first frame).
+                let first = frame(&mut d, field, Act::Idle, 0);
+                eprintln!("[frame] {shape:?} {rows} {nodes} mount {mount:.1} ms, first paint {:.2} ms, first a11y tree {:.2} ms, rss +{:.0} MB", first.paint, first.a11y, rss_mb() - rss0);
+                for act in ACTS {
+                    let mut fs: Vec<Frame> = (0..steps).map(|k| frame(&mut d, field, act, k)).collect();
+                    let med = |fs: &mut Vec<Frame>, g: fn(&Frame) -> f64| {
+                        let mut v: Vec<f64> = fs.iter().map(g).collect();
+                        stats(&mut v).0
+                    };
+                    let (e, a, r, p, y) = (med(&mut fs, |f| f.event), med(&mut fs, |f| f.apply), med(&mut fs, |f| f.resolve), med(&mut fs, |f| f.paint), med(&mut fs, |f| f.a11y));
+                    let l = fs.last().unwrap();
+                    let s = l.stats;
+                    eprintln!(
+                        "[frame] {shape:?} {rows} {nodes} {act:?} | {e:.3} {a:.3} {r:.3} {p:.3} {y:.3} | {} {} {} {} {} {} | {:?} | {} {} tree {}",
+                        s.style_traversed, s.styled, s.construct_visits, s.laid_out, s.rounded, s.markers_built, s.phase_us, l.commands, l.ak_nodes, if l.needs_tree { "sent" } else { "skipped" }
+                    );
+                }
+            }
+        }
+    }
+
     /// D1's regression test: on 10,000 rows (100 groups of 100, about 52,000 nodes) a
     /// resolve with no change visits no node in layout and rounding, and one after a change
     /// of one row visits the nodes on its path and their siblings (a few hundred), not the
@@ -282,6 +520,89 @@ mod tests {
             let s = stats(&mut d);
             assert!(s.construct_visits <= 2 && s.laid_out == 0 && s.rounded == 0, "no change after {c:?}: {s:?}");
         }
+    }
+
+    /// Q5 (Blitz patch 0040): a change inside a list of 10,000 numbered items builds the
+    /// markers of the items it changes, not all of them. The list is constructed again
+    /// after any change inside it (construction damage reaches every ancestor), and without
+    /// 0040 that shaped every item's marker again (27 ms for the 10,000 rows of
+    /// `tests/desktop/sets/edits.roc`).
+    #[test]
+    fn list_markers_follow_the_change() {
+        let mut d = build(Shape::Items, 10_000);
+        let stats = |d: &mut Doc| d.b.main().doc.resolve_stats();
+        for (k, c) in [Change::Text, Change::Class, Change::Style, Change::Text].into_iter().enumerate() {
+            d.change(c, 2 * k);
+            d.resolve();
+            let s = stats(&mut d);
+            eprintln!("[perf] {c:?} of one item of 10,000: {s:?}");
+            assert!(s.construct_visits > 0, "{c:?}: the list was not constructed: {s:?}");
+            assert!(s.markers_built <= 2, "{c:?} of one item of 10,000 built {} markers", s.markers_built);
+        }
+        // An insert in the middle numbers the items after it again: those markers change.
+        d.change(Change::Insert, 1);
+        d.resolve();
+        let s = stats(&mut d);
+        assert!((4_999..=5_003).contains(&s.markers_built), "an insert built {} markers", s.markers_built);
+    }
+
+    /// Q5 (Blitz patch 0041 and the window's frame gate): the AccessKit tree is sent after
+    /// a frame that may have changed it, not after every frame. A hover that only changes
+    /// colours, an idle redraw and a paint-only change leave it; a scroll, a resize, a
+    /// layout, a transform or a visibility change mark it out of date (its bounds are in
+    /// viewport coordinates, Blitz patch 0011). Without 0041 a scroll, a resize, a hover
+    /// transform or a hover visibility change leave the tree stale (this test fails);
+    /// without the gate every frame built the tree (about 25 ms at 10,000 list rows).
+    #[test]
+    fn a11y_tree_follows_the_change() {
+        use super::frame::*;
+        use crate::a11y::{event_may_change_tree, needs_tree};
+        use blitz_traits::events::{BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent};
+        let css = ".row:hover{background:#eef}.row.t:hover{transform:translateX(3px)}.row.v:hover .label{visibility:hidden}";
+        let mut d = build_with(Shape::List, 60, css);
+        d.resolve();
+        d.b.main().doc.clear_changes();
+        // Idle: a resolve with nothing changed.
+        d.resolve();
+        assert!(!needs_tree(d.b.main(), false), "idle");
+        // A hover that changes a colour.
+        let row = d.rows[1].0;
+        assert!(!hover_changes_tree(&mut d, row), "a colour-only hover marked the tree out of date");
+        let row = d.rows[3].0;
+        assert!(!hover_changes_tree(&mut d, row), "a colour-only hover marked the tree out of date");
+        // Rows whose hover moves a box or hides a label.
+        let (t, v) = (d.rows[5].0, d.rows[7].0);
+        d.apply(vec![Op::Attr { h: t, name: "class".into(), value: "row t".into() }, Op::Attr { h: v, name: "class".into(), value: "row v".into() }]);
+        d.resolve();
+        assert!(d.b.main().doc.has_changes(), "a DOM change");
+        d.b.main().doc.clear_changes();
+        assert!(hover_changes_tree(&mut d, t), "a hover that transforms a box left the tree");
+        assert!(hover_changes_tree(&mut d, v), "a hover that hides a label left the tree");
+        let row = d.rows[1].0;
+        assert!(hover_changes_tree(&mut d, row), "leaving the hidden label left the tree");
+        let row = d.rows[3].0;
+        assert!(!hover_changes_tree(&mut d, row), "a colour-only hover marked the tree out of date");
+        // A scroll of the list (the window gives the wheel no host reason).
+        let list = d.b.main().query_all(".list").unwrap()[0];
+        // A negative delta moves the content up (the offset grows).
+        d.b.main().doc.scroll_node_by(list, 0.0, -24.0);
+        assert!(d.b.main().doc.get_node(list).unwrap().scroll_offset().y > 0.0, "the list did not scroll");
+        d.resolve();
+        assert!(needs_tree(d.b.main(), false), "a scroll left the tree");
+        d.b.main().doc.clear_changes();
+        // A resize (the layout changes).
+        d.b.main().set_viewport(W - 100, H, 1.0);
+        d.resolve();
+        assert!(needs_tree(d.b.main(), false), "a resize left the tree");
+        d.b.main().doc.clear_changes();
+        d.resolve();
+        assert!(!needs_tree(d.b.main(), false), "idle after the resize");
+        // The host's reasons: input events Blitz handles inside (a text field, a checkbox).
+        let p = |buttons| BlitzPointerEvent { id: BlitzPointerId::Mouse, is_primary: true, coords: PointerCoords { page_x: 0.0, page_y: 0.0, screen_x: 0.0, screen_y: 0.0, client_x: 0.0, client_y: 0.0 }, button: MouseEventButton::Main, buttons, mods: Default::default(), details: PointerDetails::default(), element: Default::default(), active_pointers: Default::default() };
+        assert!(!event_may_change_tree(&UiEvent::PointerMove(p(MouseEventButtons::empty()))), "a plain pointer move");
+        assert!(event_may_change_tree(&UiEvent::PointerMove(p(MouseEventButtons::Primary))), "a drag (a text selection)");
+        assert!(event_may_change_tree(&UiEvent::PointerDown(p(MouseEventButtons::Primary))), "a pointer down");
+        assert!(needs_tree(d.b.main(), true), "a host reason");
     }
 
     /// Every element in document order with its border box (client px), and the text of
@@ -371,11 +692,11 @@ mod tests {
     #[test]
     fn incremental_matches_fresh() {
         let seeds: u64 = std::env::var("SHP_PERF_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(4).clamp(1, 200);
-        for seed in 0..seeds * 3 {
-            let shape = [Shape::List, Shape::Doc, Shape::Table][seed as usize % 3];
+        for seed in 0..seeds * 4 {
+            let shape = [Shape::List, Shape::Doc, Shape::Table, Shape::Items][seed as usize % 4];
             // Every other run with rows of a fractional height.
             let css = if seed % 2 == 1 { FRACTIONAL } else { "" };
-            let mut d = if matches!(seed % 12, 3 | 6) { build_grouped(5, 8, css) } else { build_with(shape, 40, css) };
+            let mut d = if matches!(seed % 16, 4 | 9) { build_grouped(5, 8, css) } else { build_with(shape, 40, css) };
             let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ seed);
             for step in 0..40 {
                 let burst = 1 + rng.below(3);

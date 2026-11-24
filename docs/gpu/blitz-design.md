@@ -1815,7 +1815,7 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q3d | ~~Clicks on a disabled fieldset's own box~~ | **Dropped** (2026-11-23, patch rule): browsers differ (Firefox dispatches them), so Blitz's behaviour stands | "Q2a, Q2d and Q3" notes |
 | Q3e | The a11y step refuses a work directory over 80 bytes (the bus socket path), so it cannot run in a git worktree under `.tmp/`; put the private bus socket in a short directory (for example under `$XDG_RUNTIME_DIR` of the private session) | Clean-worktree verification of a11y changes | manager, 2026-11-23. **Done** (2026-11-23): the bus sockets go in a new `$XDG_RUNTIME_DIR/shp-a11y.XXXXXX` (0700, removed at the end); `desktop-a11y` and `dvui-test-window` pass in a worktree with a 128-byte path (work directories of 150 and 148 bytes); see "Q0, D4c-1 and Q3e" below |
 | Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched". **Done** (2026-11-23, patch rule: missing feature, CSS UI 4 §7.1 defines `accent-color` for all elements and "The UA should use the specified accent-color"): a new carried series `platforms/desktop/patches/stylo` (0001: the property built for Servo), Blitz patch 0033 (checkbox and radio accent), `tests/desktop/queue/accent.txt` (pixel golden, Tailwind `accent-primary` included); see "Q4 and Q6" below (follow-up: the tick's contrast on a light accent) |
-| Q5 | Large documents after D1: a table cell change rebuilds the whole table (30 ms at 10k rows), the first mount costs about 190 ms at 10k rows, AccessKit rebuilds its whole tree each frame while a screen reader listens | What still grows with the document (8.1 D2) | Perf pass notes. Performance, not behaviour: patched only where the cost is a defect (work that grows with the document for a local change) |
+| Q5 | Large documents after D1: a table cell change rebuilds the whole table (30 ms at 10k rows), the first mount costs about 190 ms at 10k rows, AccessKit rebuilds its whole tree each frame while a screen reader listens | What still grows with the document (8.1 D2) | Perf pass notes. Performance, not behaviour: patched only where the cost is a defect (work that grows with the document for a local change) **Done** (2026-11-24, measured; two defects fixed, one gated, the rest decided): Blitz 0040 (a list's markers were all shaped again after any change inside it: edits app at 10,000 rows, resolve 30–32 → 7–9 ms), 0041 plus the window's frame gate (the AccessKit tree only after a frame that may change it: no rebuild on colour-only hovers, idle and paint-only frames); 0039 counters; the incremental AccessKit tree is large (options in the notes); see "Q5: large documents" below |
 | Q6 | Wayland window creation 165 to 200 ms per window (sctk-adwaita runs `dbus-send` and `fc-match` for each window) | Multi-window startup; the rest of the first frame is now shared | M7 notes. Not Blitz: look for a fix in our host's winit setup first; patch sctk-adwaita only for a defect. **Measured, accepted** (2026-11-23, no change): launched normally, a Wayland window is created in 31–38 ms (median 32), about 25 ms of it sctk-adwaita's four subprocesses; the 165–200 ms (here 190–232) happen only when the app is started from a snap-confined process (VS Code's snap terminal), where xdg-desktop-portal needs 110–130 ms to answer, so both of sctk-adwaita's `dbus-send` queries hit their 100 ms timeout. Not a defect under the patch rule (the answers can change while an app runs; the timeout is sctk-adwaita's choice), and no winit option avoids them; see "Q4 and Q6" below (follow-up: the system colour scheme on Wayland) |
 | Q4a | A control keeps legible contrast with its accent (CSS UI 4: "The UA must maintain contrast for legibility of the control"): Blitz's tick stays white on a light accent | A missing feature against the spec | "Q4 and Q6" notes. **Done** (2026-11-23, patch rule: a bug against a "must", CSS UI 4 §7.1): Blitz patch 0034 (the tick and the radio button's gap turn black when white's contrast with the accent is under 3 and black's is higher, Chromium's rule), rows `light` and `dark` of `tests/desktop/queue/accent.txt`; see "Q4a and Q6a" below |
 | Q6a | `prefers-color-scheme` is always `light` on Wayland: winit-wayland reports no theme and sends no `ThemeChanged`. The host reads the portal's `color-scheme`, follows its `SettingChanged`, and gives each window the theme (which also saves sctk-adwaita's query per window) | A missing feature (Media Queries 5); dark mode follows the desktop | "Q4 and Q6" notes. **Done** (2026-11-23, patch rule: missing feature, Media Queries 5 `prefers-color-scheme`; no carried crate patched): `platforms/desktop/host/src/portal.rs` (zbus from accesskit_unix's tree), on Wayland and X11 (winit reports no theme on either); `tests/desktop/theme` (a fake portal in a private D-Bus session, 6 cases, in `desktop-window`), `tests/desktop/queue/scheme.txt`; `examples/desktop/todos.roc` follows the system scheme; see "Q4a and Q6a" below |
@@ -1829,6 +1829,8 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q11 | W6 desktop measurement (asked by the shpc session, 2026-11-24): `SHP_ENGINE_GATES=0` in host/build.rs beside SHP_ENGINE_SETS; text size of the engine object and of a linked app (counter, todos) both ways; with gates off, desktop test and its sets, scopes, allocs and edits steps pass (a gated form still works as a child); E3: copies of todos, switch_keys (perf/keys) and sets/edits with each -> each_eq (focus -> focus_eq), hole calls and allocs per step against the originals; ticker.roc:236 each_with wrapped in `Html.scope("exchanges|shared", ...)` so it stays labelled when W6 drops the fingerprint, with no more hole calls. The note at line ~1467 ("each_eq is the default of its lists") describes DVUI, not this host: correct it. Proposed rule: no saving with labels and reports, plus an allocation cost, means the desktop default stays `each` and gates become opt-in or compiled out by size | Shared step W6 | After Q9. **Done** (2026-11-24): gates off -4,963 bytes of engine text, about -5 KB per app (0.017 %); desktop-test passes with gates off; with labels and reports `each_eq` saves no hole call and costs allocations, so the default stays `each` and the gates stay compiled in, opt-in. The ticker wrap raised its hole calls 233 -> 310 and is not applied (W6 case 3 reaching task writes). A transparent gate loses the reports of its `each` (engine). See "Q11 and the Ui labels" |
 | Q12 | W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the shpc session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the shpc session for the W6 docs. Ticker (`tests/desktop/sched/apps/ticker.roc` ~236): apply the form the replacement list gives, most likely `Html.scope("exchanges|shared", ...)` once W6 narrows an item's write under a pair scope to its local side (Q11 measured 233 -> 310 hole calls without that); gate: no more than 233. Migrate the desktop's code and tests (and `packages/ui`) with the shpc session's replacement list | Shared step W6 | When the shpc session sends the list. **Ui labels done** (2026-11-24): `Ui.select(labels, id, lens, options)`, `Ui.tree(labels, id, label, lens, items)`, and `Ui.table(labels, id, ...)` (its scroll handler wrote all and woke the labelled tree rows); hole calls of every `m5/ui-*` script fall; `examples/widgets/Widgets.roc` updated. See "Q11 and the Ui labels". The rest waits for the list |
 | Q13 | The desktop-window animation check (Q8) flaked under load (frames until 2,881 ms against a 2,000 ms limit at load ~9, 2026-11-24): make it robust to load without hiding a never-idle window (e.g. count frames after the animation's end rather than wall time) | A flaky test is a defect | Q9 CI notes. **Done** (2026-11-24): the host reports the animations' end and the frames after it; the check wants an end and at most 3 frames after it, no wall time; with `resolve(0.0)` it fails ("never ended"); see "Q10, Q13, Q9b and Q8d" below |
+| Q5a | Incremental AccessKit tree: any DOM change, scroll or keystroke rebuilds the whole tree (25 ms at 10k list rows, 45 ms long page, 75 ms edits app) while a screen reader listens. Option (c) of the Q5 entry: dirty-node tracking in Blitz plus parent-relative bounds through AccessKit `transform` (~410 lines), with a test that an `accesskit_consumer::Tree` fed incremental updates equals one fed a fresh build over random steps | A defect (O(document) for a local change); decided (c), 2026-11-24 | "Q5" notes |
+| Q5b | In `tests/desktop/perf/q5-biglist.txt` the second and third checkbox clicks on biglist `plain` (10,000 rows) did not register (status 1 done, not 3). Find out whether it is the script, the harness, or a real bug in the host, Blitz or the app | A possible input bug; first in line | "Q5" deviations |
 | Q8a | Servo-mode Stylo starts a transition when an animation changes a property that also has a `transition` (Tailwind `transition` plus `animate-*` on one element). Decide under the patch rule with the spec text (CSS Transitions 1 3: changes by animations do not start transitions) | Likely a bug against the spec | "Q8" notes. **Done** (2026-11-23, patch rule: a bug, CSS Transitions 1 §3, and CSS Animations 1 §3 for the one its test found): Stylo patches 0004 (transitions updated before animations; no stale animated value in the before-change style) and 0005 (a removed animation's value goes); `tests/desktop/queue/anim_mix.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q8b | Pseudo-elements get no `@starting-style` (Stylo 0003 covers elements only) | A missing feature against CSS Transitions 2 | "Q8" notes. **Done** (2026-11-23, patch rule: missing feature, CSS Transitions 2 §3 and §3.3): Stylo patch 0006, `#s3::before` in `queue/anim_starting.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q8c | Harness timing: `until` does not move the virtual clock, and Blitz's scrollbar fade runs on real time (`expect animating` true about 1 s after a wheel step) | Deterministic tests | "Q8" notes. **Done** (2026-11-23, no patch): `until` moves the clock with its wall time; the scrollbar fade does not happen in our build (the `scrollbars` feature is off: measured), and the one real-time Blitz animation we reach, a smooth scroll, is waited out by the harness; `queue/anim_timing.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
@@ -3184,6 +3186,149 @@ One carried patch: Stylo 0007 (a note in its README).
      ended late or frames went on after the end.
   3. TodoMVC (`todomvc_shp`): its clear-completed and destroy could report removes only if
      its list were stored and shpc emitted the reports (W5 for templates).
+
+### Q5: large documents (2026-11-24)
+
+Desktop work queue item Q5: what still grows with the document after D1, measured, ranked,
+and decided under the patch rule (perf defects only: work that grows with the document for a
+local change, or a cost a straightforward fix removes without a change of behaviour).
+
+- **Measurement.** Two tools. (1) `perf::tests::frame_bench` (`platforms/desktop/host/src/perf.rs`,
+  ignored; `tests/desktop/perf/q5.sh` runs it): documents built with the op applier (rows of a
+  flex list, a long document of paragraphs, a 3-cell table, an ordered list), 1,000 and 10,000
+  rows, a text field and `:hover` styles; per frame of each case (idle, one row's text, a swap,
+  an append, a hover, a wheel step, a key typed in the field) the event, op apply, resolve (with
+  Blitz's counters and phase times, patch 0039), paint into a recording scene, the AccessKit
+  tree, and whether the window would send it. (2) `SHP_UI_TIMES=1` on the harness (a `[time]`
+  line per step: Roc and the engine, op apply, resolve, paint, tree; the render law is off in
+  that mode) with `tests/desktop/perf/q5-edits.txt` (`tests/desktop/sets/edits.roc`, 10,000
+  rows, about 90,000 nodes, the page scrolls) and `q5-biglist.txt` (`examples/biglist` `plain`,
+  10,000 rows mounted in a scrolling box). No `perf record` (perf_event_paranoid 4) and no
+  flamegraph: phase timers instead. Release build, machine shared (load 3–6).
+
+  Frame bench, 10,000 rows, median ms (resolve's construction / layout in µs):
+
+  | Case | Text | Swap | Append | Hover | Scroll | Type | Idle |
+  |---|---|---|---|---|---|---|---|
+  | List (50k nodes): event / resolve / paint / tree | 0 / 2.6 (380/1,380) / 0.6 / 25 | 0 / 2.6 / 0.6 / 24 | 0 / 2.6 / 0.6 / 25 | 0.7 / 0.4 / 0.6 / 26 | 0.7 / 0.4 / 0.6 / 27 | 0.06 / 0.3 / 0.7 / 27 | 0 / 0.02 / 0.6 / 25 |
+  | Document (60k): same | 3.9 (540/2,240) / 0.7 / 44 | 4.0 / 0.7 / 44 | 4.0 / 0.7 / 45 | 0.9 / 0.5 / 0.8 / 46 | 0.9 / 0.5 / 0.8 / 45 | 0.4 / 1.0 / 47 | 0.02 / 1.0 / 46 |
+  | Table (70k): same | 30.7 (7,070/18,850) / 2.3 / 38 | 30.3 / 2.3 / 38 | 30.0 / 2.2 / 37 | 2.6 / 1.4 / 2.4 / 37 | 2.5 / 1.4 / 2.5 / 37 | 0.9 / 2.6 / 37 | 0.01 / 2.3 / 37 |
+  | Ordered list (50k), after 0040 | 5.2 (2,790/1,730) / 0.6 / 27 | 5.4 / 0.7 / 27 | 5.4 / 0.7 / 27 | 0.8 / 0.3 / 0.7 / 28 | 0.8 / 0.3 / 0.7 / 27 | 0.4 / 0.7 / 27 | 0.02 / 0.8 / 26 |
+
+  At 1,000 rows every case is under 0.6 ms of resolve and paint (table 2.5 ms resolve on a cell
+  change), the tree 1.4–4 ms. Counters: a text change styles 0 elements, constructs one pass
+  over the siblings (10,011), lays out 6, rounds 7; a hover or wheel step styles 6–8 elements
+  and lays out none. Mount at 10,000 rows: list 196–242 ms, document 226–250, table 355–361,
+  ordered list 163; the first tree 27–54 ms; memory about +120 MB for the 50,000-node list
+  (+98–114 MB the table). Apps (`[time]` lines, 10,000 rows): Roc and the engine 0.04–0.4 ms
+  per edits step (2 to 11 hole calls) and 0.8–1.0 ms per biglist click or key (its status
+  counts the done rows over all 10,000 in Roc: app code); op apply 5–60 µs; the harness's
+  selector lookup about 22 ms per step (test only). Edits: resolve after update, swap or append
+  **30–32 ms, of it construction 27 ms** (before 0040), the tree 61–81 ms (80,000 nodes);
+  biglist: resolve 5–9 ms on a checkbox click, 0.3–0.6 ms on a key, the tree 41–60 ms
+  (60,000 nodes).
+
+- **Ranked costs and root causes.**
+  1. **The AccessKit tree**, 25–80 ms at 10,000 rows, after **every** frame while an
+     assistive technology listens: `window.rs` cleared Blitz's `has_changes` and called
+     `build_accessibility_tree` (a walk of the whole DOM, about 0.5–0.8 µs per node) on each
+     redraw, hover and animation frames included. Blitz's own shell builds only when
+     `has_changes`, but that flag missed bounds changes (our 0011 puts viewport-relative bounds
+     in the tree). A defect (a rebuild of the whole tree after a local change, and per frame).
+  2. **A list's markers**: construction damage reaches every ancestor, so a `ul`/`ol` is
+     constructed again after any change inside it, and `collect_list_item_children` shaped every
+     item's marker again (Parley): 27 ms of the edits app's 30 ms. A defect with a
+     straightforward, behaviour-preserving fix.
+  3. **A table cell's change**, 30 ms at 10,000 rows: construction 7–9 ms (the table's
+     `TableContext` rebuilt, because the cell's `CONSTRUCT_BOX` reaches the table) and layout
+     19–23 ms (Taffy's grid over all 30,000 cells, their layouts cached). The layout is Blitz's
+     algorithm (tables as CSS grid; an auto-layout table in a browser also revisits every
+     cell's cached widths): stands. The construction half is the general
+     `CONSTRUCT_BOX`-to-every-ancestor design (item 5).
+  4. **Hit testing and hover refresh**: 0.7 ms (list) to 2.6 ms (table) per pointer move at
+     10,000 rows, plus `refresh_hover` in the next resolve: `hit_inner` tests every child of each
+     container on the path with style lookups before its bounds check. O(siblings), as browsers
+     walk children; a constant-factor gain only: not a defect, not patched.
+  5. **Per-sibling passes** after any change: Taffy's block/flex algorithm over 10,000 cached
+     children (1.4–2.2 ms), construction's re-collection of the container's children (0.4 ms;
+     2 ms for the edits list), the style traversal's, damage passes' and damage clearing's child
+     scans (0.1–0.5 ms). Algorithm design (layout) or Blitz's damage design (construction
+     damage to every ancestor; the D1 notes): stand. Changing the damage propagation is upstream
+     design work with behaviour risk (anonymous blocks, inline roots): not done.
+  6. **Paint** visits every child of a visible container to cull it: 0.6 ms (list) to 2.3 ms
+     (table) per frame at 10,000 rows (recording scene; 70–115 commands). Blitz repaints the
+     scene each frame by design; skipping off-screen children without visiting them needs
+     ordering guarantees a general box tree lacks: stands.
+  7. **Mount** 160–360 ms and about 120 MB at 10,000 rows: not a local change (D2).
+  8. Idle: no frames (the loop waits), and an idle redraw costs 0.01–0.03 ms of resolve.
+     Roc and the engine: below 1 ms per update in both apps; no engine defect seen (see
+     follow-ups).
+
+- **Fixes.**
+  - **Blitz 0040** (+40 −6): a marker is kept when its text, the item's style object
+    (`Arc::ptr_eq`, the Arc held) and the document's inline generation (fonts, scale) are those
+    it was built from. Edits app at 10,000 rows: resolve after a one-row change **30.2–32.2 →
+    6.8–9.2 ms** (construction 26.6–28.6 → 1.8–2.3 ms). Test `list_markers_follow_the_change`:
+    a text, class or `style` change of one item of 10,000 builds at most 2 markers (0, 1, 1, 0);
+    an insert builds the 5,000 renumbered ones; **without 0040 it fails** (10,000 built).
+    `incremental_matches_fresh` gained the ordered-list shape (boxes, texts, pixels).
+  - **Blitz 0041** (+27 −2) and **the window's frame gate** (`a11y.rs` `needs_tree`,
+    `event_may_change_tree`, `A11y::frame`; `window.rs` `a11y_stale`): `has_changes` is also set
+    by a scroll, a re-rounded box, a changed transform and a changed `visibility`; the window
+    sends the tree when `has_changes` or a host reason (ops applied: listeners behind the Click
+    action; an input event other than a plain pointer move or a wheel step: text fields and
+    checkboxes change inside Blitz; an action; a new title). A frame that only restyles colours,
+    an idle redraw, a paint-only animation frame now build nothing: **a hover frame at 10,000
+    rows 26–28 ms (list) / 46 ms (document) / 37 ms (table) of tree → 0**. A text change, a
+    swap, an append, a scroll and a key still build it whole (item 1 stays open, below).
+    Test `a11y_tree_follows_the_change`: idle and colour-only hovers leave the tree; a hover
+    transform, a hover `visibility: hidden` and leaving it, a scroll and a resize mark it;
+    **without 0041 it fails** ("a hover that transforms a box left the tree"). The gate's logic
+    is in `needs_tree`; replacing it by `true` fails the colour-only asserts.
+  - **Blitz 0039** (+57): test support (`styled`, `style_traversed`, `markers_built`,
+    `phase_us` in `ResolveStats`).
+
+- **The incremental AccessKit tree (stopped on, large).** The remaining cost of item 1: any DOM
+  change, scroll or key while a screen reader listens builds the whole tree (25 ms at 10,000
+  list rows, 45 ms for a 10,000-paragraph page, 75 ms for the edits app). Options:
+  (a) **Host diff** (about 80 lines): build in full, send only the nodes that differ from the
+  last tree. Saves the adapter's and AT-SPI's work, keeps the O(n) build. Small gain.
+  (b) **Dirty tracking in Blitz, absolute bounds** (Blitz patch about 250 lines, host 60, an
+  equivalence test about 150): Blitz keeps the set of nodes whose tree data changed (mutator:
+  the node and its ancestors, for names from content; focus; text editors; restyled elements;
+  re-rounded boxes and inline roots with their inline descendants; scroll containers and their
+  subtrees; changed transforms with their subtrees; nodes with `aria-labelledby`/`describedby`
+  /`activedescendant` always) and builds a `TreeUpdate` of those only. DOM changes and typing
+  become O(change); a scroll stays O(subtree) (every descendant's bounds move).
+  (c) **(b) plus relative bounds** (about 80 lines more): each node's `transform` is its offset
+  from its parent's content origin (minus the parent's scroll), its bounds `(scroll, scroll +
+  size)`; a scroll changes one node, a move changes only the moved boxes. Equivalence test: an
+  `accesskit_consumer::Tree` fed the incremental updates equals one fed a fresh build (roles,
+  names, values, children, absolute boxes) after random text, class, display, insert, remove,
+  move, scroll, hover, focus and typing steps. **Recommendation: (c)**, as a Blitz patch beside
+  0010–0014 (ours), in its own queue item; it is the dominant cost of a large document for
+  screen-reader users.
+
+- **Decisions under the rule.** Defects fixed: 2 (0040), 1 in part (0041 and the gate).
+  Defect, large, stopped: the incremental tree (options above). Not defects (Blitz's or Taffy's
+  algorithm, as browsers do, or a constant factor only): table grid relayout, per-sibling
+  passes, hit testing, paint's child walk, the mount. The construction half of a table cell
+  change and the re-collection of a container's children come from one Blitz design choice
+  (construction damage propagated to all ancestors), an upstream design change: recorded in
+  the patches README "Not patched".
+
+- **Deviations.** (1) No profiler (perf events not allowed for this user): phase timers in
+  0039 and the host. (2) The app step time includes the harness's selector lookup (about 22 ms
+  at 10,000 rows) and Blitz's event handling; Roc and the engine are timed alone
+  (`ui::ENGINE_NS`). (3) The long text page is the frame bench's 10,000-paragraph document and
+  the edits app (a scrolling page), not a new example. (4) The before numbers of the apps come
+  from the same host without 0040 and 0041 (patches applied in a worktree).
+
+- **Follow-ups.** The incremental AccessKit tree (options (a)–(c), recommend (c)). For the shpc
+  session: no engine cost grew with the document in these runs (0.04–0.4 ms per edits step at
+  10,000 rows, 2–11 hole calls; biglist's 0.8–1.0 ms is its `status` counting all rows in Roc,
+  app code). The harness renders the whole view for the render law after every step (about
+  80 ms at 10,000 rows; a harness cost, a window only under `--shp-check`).
 
 ## 13. Risks
 

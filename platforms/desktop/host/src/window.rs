@@ -150,6 +150,9 @@ struct OsWin {
     /// The attributes applied to the OS window.
     applied: WinAttrs,
     a11y: Option<A11y>,
+    /// Something Blitz does not track may have changed the AccessKit tree since the last
+    /// frame (`a11y::needs_tree`).
+    a11y_stale: bool,
     frames: u64,
     /// Its document animated at its last frame.
     animating: bool,
@@ -259,6 +262,11 @@ impl App {
     }
 
     fn ui(&mut self, k: usize, ev: UiEvent) {
+        if a11y::event_may_change_tree(&ev) {
+            if let Some(w) = self.wins.get_mut(&k) {
+                w.a11y_stale = true;
+            }
+        }
         let p = ui::deliver(k, ev);
         self.push(k, p);
     }
@@ -353,7 +361,7 @@ impl App {
         self.ids.insert(window.id(), k);
         window.request_redraw();
         eprintln!("[host] window {k}: opened {:?} {}x{} (logical {}x{})", v.shell.state().title.unwrap_or_default(), surface.width, surface.height, size.0, size.1);
-        self.wins.insert(k, OsWin { window, renderer, pointer: PhysicalPosition::new(0.0, 0.0), buttons: MouseEventButtons::empty(), applied, a11y, frames: 0, animating: false });
+        self.wins.insert(k, OsWin { window, renderer, pointer: PhysicalPosition::new(0.0, 0.0), buttons: MouseEventButtons::empty(), applied, a11y, a11y_stale: true, frames: 0, animating: false });
     }
 
     /// Every open OS window's place (dev mode's state file): the content size and the
@@ -471,10 +479,12 @@ impl App {
             let base: &mut blitz_dom::BaseDocument = &mut b.doc;
             w.renderer.render(|scene| blitz_paint::paint_scene(scene, base, scale, width, height, 0, 0));
         }
-        b.doc.clear_changes();
+        // The tree when it may have changed (Q5): Blitz's changes or the host's reasons.
         if let Some(a) = w.a11y.as_mut() {
-            a.update(b, &w.window.title());
+            a.frame(b, &w.window.title(), w.a11y_stale);
         }
+        b.doc.clear_changes();
+        w.a11y_stale = false;
         w.frames += 1;
         self.frames += 1;
         self.last_frame = Some(Instant::now());
@@ -549,7 +559,8 @@ impl App {
                         eprintln!("[host] a11y window {k}: {:?} on {:?}", req.action, req.target_node);
                     }
                     a11y::run_action(k, &req, &mut self.log);
-                    if let Some(w) = self.wins.get(&k) {
+                    if let Some(w) = self.wins.get_mut(&k) {
+                        w.a11y_stale = true;
                         w.window.request_redraw();
                     }
                 }
@@ -610,9 +621,12 @@ impl App {
                 b.set_reduced_motion(reduce);
             }
         }
-        for (&k, w) in self.wins.iter() {
+        for (&k, w) in self.wins.iter_mut() {
             if let Some(v) = ui::win(k) {
-                if v.take_dirty() | v.shell.take_redraw() {
+                let ops = v.take_dirty();
+                // Ops can change listeners (the Click action) without changing the DOM.
+                w.a11y_stale |= ops;
+                if ops | v.shell.take_redraw() {
                     w.window.request_redraw();
                 }
             }

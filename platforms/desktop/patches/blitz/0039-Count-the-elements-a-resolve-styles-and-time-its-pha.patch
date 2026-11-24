@@ -1,0 +1,195 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 24 Nov 2026 12:00:00 +0400
+Subject: [PATCH] Count the elements a resolve styles and time its phases
+ (resolve-stats)
+
+Patch 0015 counts the nodes a resolve visits in construction, layout and
+rounding. A change that should cost little can still cost much in the
+style traversal or in work done per visited node, which those counts do
+not show. With the `resolve-stats` feature, `ResolveStats` also gives the
+elements the style traversal visited and styled (Stylo's own per-thread
+counters, summed per element in `process_preorder`), the list item
+markers box construction built, and the time of each phase of the
+resolve (style, damage, construction, layout, transforms, paint tree,
+damage clearing) in microseconds. Tests bound the counts; benchmarks
+read the times.
+---
+ packages/blitz-dom/src/document.rs        |  9 +++++++++
+ packages/blitz-dom/src/layout/list.rs     |  5 +++++
+ packages/blitz-dom/src/resolve.rs         | 22 ++++++++++++++++++++++
+ packages/blitz-dom/src/stylo/traversal.rs | 21 +++++++++++++++++++++
+ 4 files changed, 57 insertions(+)
+
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 7baa0072..edf9019a 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -209,6 +209,15 @@ pub struct ResolveStats {
+     pub laid_out: u32,
+     /// Nodes whose layout was rounded into their final layout.
+     pub rounded: u32,
++    /// Elements the style traversal visited (Stylo's `elements_traversed`).
++    pub style_traversed: u32,
++    /// Elements whose style the traversal computed (Stylo's `elements_styled`).
++    pub styled: u32,
++    /// List item markers built by box construction.
++    pub markers_built: u32,
++    /// Time in each phase of the resolve, in microseconds: style, damage propagation, box
++    /// construction, layout (with rounding), transforms, paint tree, damage clearing.
++    pub phase_us: [u32; 7],
+ }
+ 
+ pub struct BaseDocument {
+diff --git a/packages/blitz-dom/src/layout/list.rs b/packages/blitz-dom/src/layout/list.rs
+index 73bf1988..a8243b7a 100644
+--- a/packages/blitz-dom/src/layout/list.rs
++++ b/packages/blitz-dom/src/layout/list.rs
+@@ -76,6 +76,11 @@ fn node_list_item_child(
+     let list_style_position = styles.clone_list_style_position();
+     let marker = marker_for_style(list_style_type, index)?;
+ 
++    #[cfg(feature = "resolve-stats")]
++    {
++        doc.resolve_stats.markers_built += 1;
++    }
++
+     let position = match list_style_position {
+         ListStylePosition::Inside => ListItemLayoutPosition::Inside,
+         ListStylePosition::Outside => {
+diff --git a/packages/blitz-dom/src/resolve.rs b/packages/blitz-dom/src/resolve.rs
+index 3e9c4317..d9114733 100644
+--- a/packages/blitz-dom/src/resolve.rs
++++ b/packages/blitz-dom/src/resolve.rs
+@@ -74,6 +74,14 @@ impl BaseDocument {
+         {
+             self.resolve_stats = Default::default();
+         }
++        #[cfg(feature = "resolve-stats")]
++        let mut phase_clock = (std::time::Instant::now(), 0usize);
++        #[cfg(feature = "resolve-stats")]
++        let mut phase_end = |stats: &mut crate::ResolveStats| {
++            let now = std::time::Instant::now();
++            stats.phase_us[phase_clock.1] = (now - phase_clock.0).as_micros() as u32;
++            phase_clock = (now, phase_clock.1 + 1);
++        };
+ 
+         // Apply any device changes (viewport resize, zoom, color-scheme, etc)
+         // accumulated since the last resolve as a single device rebuild.
+@@ -82,6 +90,8 @@ impl BaseDocument {
+         // we need to resolve stylist first since it will need to drive our layout bits
+         self.resolve_stylist(current_time_for_animations);
+         timer.record_time("style");
++        #[cfg(feature = "resolve-stats")]
++        phase_end(&mut self.resolve_stats);
+ 
+         // Non-incremental mode is "every node is damaged every frame": mark the
+         // whole tree and let the same damage pipeline reconstruct and relayout
+@@ -94,12 +104,16 @@ impl BaseDocument {
+         // Propagate damage flags (from mutation and restyles) up and down the tree
+         self.propagate_damage_flags(root_node_id);
+         timer.record_time("damage");
++        #[cfg(feature = "resolve-stats")]
++        phase_end(&mut self.resolve_stats);
+ 
+         // Fix up tree for layout (insert anonymous blocks as necessary, etc)
+         self.resolve_layout_children();
+         #[cfg(debug_assertions)]
+         self.assert_layout_parents_consistent();
+         timer.record_time("construct");
++        #[cfg(feature = "resolve-stats")]
++        phase_end(&mut self.resolve_stats);
+ 
+         self.resolve_deferred_tasks();
+         // Flush background/mask images from style to dedicated storage on the
+@@ -113,6 +127,8 @@ impl BaseDocument {
+         self.clamp_viewport_scroll();
+         self.clamp_scroll_animation();
+         timer.record_time("layout");
++        #[cfg(feature = "resolve-stats")]
++        phase_end(&mut self.resolve_stats);
+         self.nodes.bump_geometry_generation();
+ 
+         // Resolve transforms
+@@ -120,18 +136,24 @@ impl BaseDocument {
+         self.flags.remove(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
+         self.resolve_transforms(root_node_id, resolve_all);
+         timer.record_time("transform");
++        #[cfg(feature = "resolve-stats")]
++        phase_end(&mut self.resolve_stats);
+ 
+         // Build paint children / stacking contexts for damaged subtrees. Runs
+         // after layout and transforms so that stacking-context roots created by
+         // this frame's transforms are picked up, and before damage is cleared.
+         self.build_paint_tree(root_node_id);
+         timer.record_time("paint_tree");
++        #[cfg(feature = "resolve-stats")]
++        phase_end(&mut self.resolve_stats);
+ 
+         // Clear all damage and dirty flags, walking only subtrees which are
+         // marked as (potentially) containing damage.
+         let doc_node_id = self.root_node().id;
+         self.clear_damage_and_dirty_flags(doc_node_id);
+         timer.record_time("c_damage");
++        #[cfg(feature = "resolve-stats")]
++        phase_end(&mut self.resolve_stats);
+ 
+         // Re-resolve the hover node from the pointer position against the fresh
+         // layout. This must run *after* the damage/dirty flags are cleared
+diff --git a/packages/blitz-dom/src/stylo/traversal.rs b/packages/blitz-dom/src/stylo/traversal.rs
+index 846c1ec6..caf8115f 100644
+--- a/packages/blitz-dom/src/stylo/traversal.rs
++++ b/packages/blitz-dom/src/stylo/traversal.rs
+@@ -134,6 +134,11 @@ impl crate::document::BaseDocument {
+             let pool_guard = parallel.then(|| STYLE_THREAD_POOL.pool());
+             let rayon_pool = pool_guard.as_ref().and_then(|g| g.as_ref());
+             style::driver::traverse_dom(&traverser, token, rayon_pool);
++            #[cfg(feature = "resolve-stats")]
++            {
++                self.resolve_stats.style_traversed = traverser.counts[0].load(Ordering::Relaxed);
++                self.resolve_stats.styled = traverser.counts[1].load(Ordering::Relaxed);
++            }
+             nodes_needing_style_image_flush =
+                 std::mem::take(traverser.nodes_needing_style_image_flush.get_mut().unwrap());
+         }
+@@ -258,6 +263,9 @@ pub struct RecalcStyle<'a> {
+     /// dedicated storage on the node (see `flush_image_layers_from_style`)
+     /// because their style changed during this traversal.
+     nodes_needing_style_image_flush: Mutex<Vec<NodeId>>,
++    /// Elements traversed and styled (feature `resolve-stats`).
++    #[cfg(feature = "resolve-stats")]
++    counts: [std::sync::atomic::AtomicU32; 2],
+ }
+ 
+ impl<'a> RecalcStyle<'a> {
+@@ -265,6 +273,8 @@ impl<'a> RecalcStyle<'a> {
+         RecalcStyle {
+             context,
+             nodes_needing_style_image_flush: Mutex::new(Vec::new()),
++            #[cfg(feature = "resolve-stats")]
++            counts: Default::default(),
+         }
+     }
+ }
+@@ -280,7 +290,18 @@ impl<'dom> DomTraversal<BlitzNode<'dom>> for RecalcStyle<'_> {
+         if let Some(el) = node.as_element() {
+             // let mut data = el.mutate_data().unwrap();
+             let mut data = unsafe { el.ensure_data() };
++            #[cfg(feature = "resolve-stats")]
++            let before = (
++                context.thread_local.statistics.elements_traversed,
++                context.thread_local.statistics.elements_styled,
++            );
+             recalc_style_at(self, context, el, &mut data, note_child);
++            #[cfg(feature = "resolve-stats")]
++            {
++                let stats = &context.thread_local.statistics;
++                self.counts[0].fetch_add(stats.elements_traversed - before.0, Ordering::Relaxed);
++                self.counts[1].fetch_add(stats.elements_styled - before.1, Ordering::Relaxed);
++            }
+ 
+             sync_pseudo_element_styles(el.0, &data, &self.nodes_needing_style_image_flush);
+             if let Some(style) = data.styles.get_primary() {
+-- 
+2.53.0
+

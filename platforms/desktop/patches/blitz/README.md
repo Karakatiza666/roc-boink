@@ -70,6 +70,14 @@ failed (`inline_svg_restyle`), with the 5 new tests of `accent_color` (4 fail wi
 `cargo test -p blitz-dom --no-default-features --features svg,woff,accessibility` 131 passed
 and the same 1 failed; `cargo test -p blitz-paint` 12 passed; `cargo check` of the same crates
 with no code warnings.
+0039–0041 (desktop work queue Q5, `docs/gpu/blitz-design.md` 12), the same way and with the
+`fontique` line: `cargo test -p blitz-tests --test all` 475 passed and the same 2 failed
+(`inline_svg_restyle`); `cargo test -p blitz-dom --no-default-features --features
+svg,woff,accessibility` 131 passed and the same 1 failed; `cargo test -p blitz-paint` 12 passed;
+`cargo check` of `blitz-dom` (with `writing-mode,resolve-stats`), `blitz-paint`, `blitz-shell`,
+`dioxus-native-dom`, `blitz-vibey-script` with no code warnings (cargo's manifest lint
+"unused dependency `thread_local`" of `blitz-dom` is upstream's). Their tests are the host's
+(`perf.rs`: `list_markers_follow_the_change`, `a11y_tree_follows_the_change`).
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
@@ -1375,6 +1383,75 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Limits:** the dark Canvas value follows Stylo's table by hand; when Stylo's values
   change, `canvas_color` must follow (or use a public Stylo API if one appears).
 
+### 0039 Count the elements a resolve styles and time its phases (resolve-stats)
+
+- **File:** `0039-Count-the-elements-a-resolve-styles-and-time-its-pha.patch` (+57, 4 files).
+- **Milestone:** desktop work queue Q5 (large documents). Test support, as 0015.
+- **What / why:** 0015's counters (construction, layout, rounding) do not show work done in
+  the style traversal or per visited node. Behind the same `resolve-stats` feature,
+  `ResolveStats` also gives `style_traversed` and `styled` (Stylo's per-thread
+  `elements_traversed` and `elements_styled`, summed per element in `process_preorder`),
+  `markers_built` (list item markers built by construction) and `phase_us` (the time of each
+  resolve phase: style, damage, construction, layout, transforms, paint tree, damage
+  clearing). The host's tests bound the counts; `perf::tests::frame_bench` and the harness's
+  `SHP_UI_TIMES=1` lines print them.
+- **Without it:** the host's tests and benchmarks do not build (they read the fields).
+- **Touches:** `blitz-dom/src/document.rs` (`ResolveStats`), `resolve.rs` (phase clock),
+  `stylo/traversal.rs` (counts), `layout/list.rs` (`markers_built`).
+- **Covered by:** `list_markers_follow_the_change` (reads `markers_built`), `frame_bench`.
+- **Rebase risk:** low. **Drop when:** never needed upstream; drop with 0015.
+
+### 0040 Keep a list item's marker when its list is constructed again
+
+- **File:** `0040-Keep-a-list-item-s-marker-when-its-list-is-construct.patch` (+40 −6, 5
+  files).
+- **Milestone:** desktop work queue Q5. **Patch rule:** a performance defect (work that
+  grows with the document for a local change, removed without a change of behaviour).
+- **What / why:** construction damage reaches every ancestor, so a list is constructed again
+  after any change inside it, and `collect_list_item_children` built every item's marker
+  again, shaping each outside marker with Parley. One text change in a `<ul>` of 10,000
+  items (`tests/desktop/sets/edits.roc` at 10,000 rows) cost 27 ms of construction. A
+  marker is now kept (`ItemMarker::Keep`) when its text (which follows the item's index) is
+  the same, the item's primary style is the same object (`Arc::ptr_eq`, the Arc held in
+  `ListItemLayout::built_from` so that it cannot be reused for another style) and the
+  document's `inline_generation` (bumped by `invalidate_inline_contexts`: a font loaded, the
+  scale changed) is the same: everything the marker's layout is built from.
+- **Without it:** the edits app's resolve after a one-row change is 30–31 ms (construction
+  27 ms); with it 7–8 ms (construction 2 ms).
+- **Touches:** `blitz-dom/src/layout/list.rs`, `node/element.rs` (`built_from`),
+  `document.rs` (`inline_generation`), `layout/damage.rs`; `blitz-paint/src/render.rs` (a
+  `..` in a pattern).
+- **Covered by:** host test `list_markers_follow_the_change` (a text, class or `style` change
+  of one item of 10,000 builds at most 2 markers; an insert in the middle builds the 5,000
+  renumbered ones): fails without 0040 (10,000 built). `incremental_matches_fresh` now has an
+  ordered-list shape (boxes, texts and pixels equal a fresh build after random updates).
+- **Rebase risk:** low. **Drop when:** upstream keeps markers (or stops reconstructing lists).
+- **Look for:** `ItemMarker::Keep` in `layout/list.rs`.
+
+### 0041 Mark the accessibility tree out of date when a box moves, scrolls, transforms or changes visibility
+
+- **File:** `0041-Mark-the-accessibility-tree-out-of-date-when-a-box-m.patch` (+27 −2, 5
+  files).
+- **Milestone:** desktop work queue Q5. **Patch rule:** a bug in what our 0011 added (the
+  tree holds bounds in viewport coordinates, so a scroll or relayout without a DOM change
+  left Blitz's own shell sending stale bounds), and it lets the host stop rebuilding the
+  tree on frames that cannot change it (a per-frame cost of the whole document).
+- **What / why:** `has_changes` ("the accessibility tree is out of date") was set by DOM
+  mutations and focus changes only. It is now also set when a node's or the viewport's
+  scroll offset changes, when layout rounds a box again (`set_final_layout`), when a node's
+  resolved transform changes, and when the style traversal changes an element's
+  `visibility`. A restyle that changes only colours leaves it clear.
+- **Without it:** the host would skip the tree after a scroll, a resize, a hover transform
+  or a hover visibility change (stale bounds and hidden nodes).
+- **Touches:** `blitz-dom/src/document.rs` (`set_viewport_scroll`, doc of `has_changes`),
+  `scrolling.rs`, `layout/mod.rs`, `resolve.rs` (`resolve_transforms`),
+  `stylo/traversal.rs`.
+- **Covered by:** host test `a11y_tree_follows_the_change` (idle and colour-only hovers leave
+  the tree; a transform hover, a visibility hover, a scroll and a resize mark it): fails
+  without 0041 ("a hover that transforms a box left the tree").
+- **Rebase risk:** low. **Drop when:** upstream tracks bounds in `has_changes` (or
+  incremental accessibility updates replace it).
+
 ## Not patched
 
 See `docs/gpu/blitz-design.md` 12, M3.
@@ -1395,6 +1472,8 @@ See `docs/gpu/blitz-design.md` 12, M3.
   (`CONSTRUCT_BOX`) propagates to every ancestor (`propagate_damage_flags` forwards all bits), so
   each ancestor collects its layout children again, and one with anonymous blocks (inline content
   beside blocks) deallocates and rebuilds them, with their inline layouts. A table cell's content
-  change rebuilds and lays out the whole table (30 ms at 10,000 rows of 3 cells). The
+  change rebuilds and lays out the whole table (30 ms at 10,000 rows of 3 cells: construction
+  7–9 ms, Taffy's grid over the 30,000 cells 19–23 ms; measured in Q5; a list's markers were
+  rebuilt the same way until 0040). The
   `writing-mode` build rounds every box (`physicalise_and_round_layout`; 0017 does the default
   build). Each is a larger upstream change than these patches.

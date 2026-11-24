@@ -55,6 +55,10 @@ pub fn v() -> &'static mut View {
     }
 }
 
+/// The time spent applying ops to the Blitz documents (ns), for the harness's
+/// `SHP_UI_TIMES` lines (desktop work queue Q5).
+pub static APPLY_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Apply the ops of the engine calls since the last flush to the DOM (and the Blitz
 /// document, in one batch).
 pub fn flush() {
@@ -63,9 +67,11 @@ pub fn flush() {
         return;
     }
     let v = v();
+    let t = Instant::now();
     if let Some(b) = v.blitz.as_mut() {
         b.apply_all(&ops);
     }
+    APPLY_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     for op in &ops {
         if v.print_ops {
             v.op_lines.push(format!("  {op}"));
