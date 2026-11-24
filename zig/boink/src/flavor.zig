@@ -367,10 +367,16 @@ pub fn main(a: std.mem.Allocator, io: std.Io, args: []const [:0]const u8) !u8 {
         try stdout.writeStreamingAll(io, text);
         return 0;
     };
-    // Write only a change (mtimes and roc's cache stay), through a unique temporary name
-    // and a rename, so two builds that write the same flavor never read half a file.
+    try writeOut(a, io, dest, text);
+    return 0;
+}
+
+/// `text` into `dest` only when it changes (mtimes and roc's cache stay), through a unique
+/// temporary name and a rename, so two builds that write the same flavor never read half a file.
+pub fn writeOut(a: std.mem.Allocator, io: std.Io, dest: []const u8, text: []const u8) !void {
+    const cwd = std.Io.Dir.cwd();
     if (cwd.readFileAlloc(io, dest, a, .limited(16 << 20))) |old| {
-        if (std.mem.eql(u8, old, text)) return 0;
+        if (std.mem.eql(u8, old, text)) return;
     } else |_| {}
     var rnd: [8]u8 = undefined;
     io.random(&rnd);
@@ -380,7 +386,6 @@ pub fn main(a: std.mem.Allocator, io: std.Io, args: []const [:0]const u8) !u8 {
         cwd.deleteFile(io, tmp) catch {};
         return e;
     };
-    return 0;
 }
 
 const test_main = "platform \"\"\n" ++

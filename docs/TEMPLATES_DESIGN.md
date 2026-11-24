@@ -764,6 +764,24 @@ Next, with the boink side of D3: one message definition in `dev.zig` (a `Msg` un
 
 Use a socket only when one of these comes true: the host must send boink more than its stderr; the desktop gate fails at a 20 ms poll; or there are more than about 4 message files.
 
+**D3 boink side result (2026-11-24).** `boink dev --host=desktop app.roc [-- app arguments]` (the default host for an app on `platforms/desktop/`). One loop and one message type for both hosts (`zig/boink/src/dev.zig`, `Msg` and `Dev.post`):
+
+| Msg | Web writer | Desktop writer |
+|---|---|---|
+| `reload` (build N, `nokeep`) | JSON line to `dev.mjs` | `dev-error` emptied; SIGTERM to the app (Windows: `dev-state.quit`), 5 s, then a kill; `dev-specs` deleted; the new exe started with `BOINK_DEV_STATE` and `BOINK_DEV_BUILD=N` |
+| `fail` (the report) | JSON line | `dev-error` (no colour codes), by `.tmp` and rename |
+| `specs` (build, seq, data) | JSON line | `dev-specs`: `specs <build> <seq>`, a line end, the bytes of `markup.encode(base, new)` (base: the build's own spec), by `.tmp` and rename |
+
+| Part | What |
+|---|---|
+| Build | `boink build --dev-keep` (no `--opt`, as `scripts/desktop.sh build`) into `<app dir>/.boink/<app>/desktop/next`, renamed to `<app>-dev` (dev host) or `<app>` when the old app ended. A template app gets `--replace-dep main.roc ops_dev.roc` (`pick`), and `keepPlan` swaps it for `ops_keep_dev.roc` |
+| Setup | boink writes the 5 desktop flavors (flavor.zig `writeOut`: only a change), then runs `scripts/desktop.sh dev-host` (a template app) or `host`; `--no-host-build` skips that |
+| Files | `BOINK_DEV_STATE=<app dir>/.boink/<app>/dev-state`. The staging of `boink build` no longer deletes the `dev-*` files there |
+| Terminal | The app's stdout and stderr are boink's, so `[host] dev: model kept (N bytes)` and the swap lines show there; boink adds `started build N` and `build N ended (exit C)` |
+| Tests only | `--max-builds=N`: end at the first change that needs a build after N builds (the running app ends with SIGTERM) |
+
+Test: `scripts/dev-desktop.sh <roc>` (headless, `--boink-check --boink-ui`), 21 checks on a copy of `examples/desktop/todomvc_tpl` (no `keep`): build 1 on `ops_keep_dev`, 3 todos; an h1 edit gives `specs 1 1` and the host swaps it (no build); a handler edit gives build 2, build 1 ends with exit 0, `dev-specs` is gone, `BOINK_DEV_BUILD=2`, `[host] dev: model kept (251 bytes)`; an h1 edit gives `specs 2 2` against build 2's spec and the host swaps it; the new handler runs; the end stops build 2 with exit 0. Builds 2.9 s each, `markup N with no build` 2 ms, swap under 1 ms. Revert checks: `dev-specs` with build+1 fails 9 checks (`markup 1 is for build 2 ... ignored`); no delete before a start fails 2 checks (`markup 1 is for build 1, this app is build 2: ignored`).
+
 ### 12.2 Language server
 
 `boink lsp`, the Language Server Protocol over stdio, and a tree-sitter grammar for `.boink`. Both read `.boink` files only: an L3 file is plain Roc and Roc's own tools serve it.

@@ -9,7 +9,7 @@
 //!                                           (--check: fail on a stale file, write nothing)
 //!   boink emit <file.boink>                    print the generated Roc to stdout
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
-//!   boink dev [dev options] [build options] app.roc   build, serve and reload on the web host (dev.zig, 12.1)
+//!   boink dev [dev options] [build options] app.roc   build and reload on the web or desktop host (dev.zig, 12.1)
 
 const std = @import("std");
 const Io = std.Io;
@@ -31,7 +31,7 @@ const usage =
     \\       boink lsp
     \\       boink flavor --platform=web|desktop --axes=ops,keep [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web|desktop [--axes=...]
-    \\       boink dev [--port=N] [--poll-ms=N] [--max-seconds=N] [--server=dev.mjs] [build options] app.roc
+    \\       boink dev [--host=web|desktop] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
     \\
 ;
 
@@ -615,7 +615,8 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
     var old: std.ArrayList([]const u8) = .empty;
     var it2 = out_dir.iterate();
     while (try it2.next(io)) |e| {
-        if (e.kind == .file and !keep.contains(e.name)) try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
+        // `dev-*`: the desktop dev host's files (dev-state, dev-error, dev-specs), not the copy's.
+        if (e.kind == .file and !keep.contains(e.name) and !std.mem.startsWith(u8, e.name, "dev-")) try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
     }
     for (old.items) |n| out_dir.deleteFile(io, n) catch {};
     return st;

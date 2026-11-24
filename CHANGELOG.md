@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### `boink dev --host=desktop` (docs/TEMPLATES_DESIGN.md 12.1, D3)
+
+- `boink dev app.roc` runs an app of `platforms/desktop/` on the desktop host (`--host=desktop`; words after `--` go to the app). Level 1: a good build restarts the app (SIGTERM, Windows: the quit file) with `BOINK_DEV_STATE` and `BOINK_DEV_BUILD`; a failed build goes to `dev-error`, over the windows. Level 2: a markup edit of a template writes `dev-specs` and runs no build. Level 3: the model is kept over a build (`ops_keep_dev`). boink writes the desktop flavors and runs `scripts/desktop.sh dev-host` first (`--no-host-build` skips it).
+- `boink build --dev-keep` picks every flavor from the one table of `zig/boink/src/flavor.zig` (`docs/BUILD_FLAVORS.md` S5): desktop apps get `keep.roc`, `ops_keep.roc` or `ops_keep_dev.roc`.
+- `zig build` writes the web flavor files only when they change, so their mtimes stay.
+
 ### The project is Boink (docs/BOINK_RENAME.md)
 
 Boink is the Shpadoinkle architecture in Roc. The old names below are not kept: there
