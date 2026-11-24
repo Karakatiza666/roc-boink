@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### Web: read sets on every host, item labels, old write forms removed (W6, breaking)
+
+- Every web host reads the read and write sets of a template and the labels of L3
+  (`Html.scope`, `.writes(...)`): the check and release hosts, with and without gates.
+  `scripts/roc-build-app.sh`'s `ops` and `release-ops` flavors now only swap the view for
+  a template's op list; an L3 app needs no `ops` export. A test-only release host without
+  sets (`release-nosets`) is the baseline of `scripts/shpc-ops-diff.sh` and `l3-sets.sh`.
+- New: an item segment `[]` in a write label names items of a list and promises the list
+  stays (length, order, keys): `.writes("rows[].n")` from the root, `.writes("[].n")` in the
+  item view under `scope("rows", ...)`. The host then calls no keys hole for that list; the
+  check host reports a broken promise as `item label: ...` (docs/SHPADOINKLE_WRITES.md 3.7).
+- **Breaking**: removed from `Html`, with no alias:
+
+  | Removed | Use |
+  |---|---|
+  | `on_at(lens, event, f)`, `on_input_at(lens, f)`, `on_click_at(lens, f)` | `on(event, \|v, m\| lens.modify(m, \|a\| f(v, a)))`, `on_input(...)`, `on_click(...)` with `.writes("path")`, or inside a `scope("path", ...)` |
+  | `.quiet()` (`Attr.quiet`) | `.writes(labels)`; `rows[].f` for a write of items that keeps the list. `Attr.quiet` stays only for DVUI's `Prop.quiet`; a host with sets ignores it |
+  | `focus_keyed(key, lens, view)` | `scope("path", focus(lens, view))` |
+  | `focus_shared(local, view)`, `focus_with(local, sh, view)` | `scope("local\|shared", focus(local.with_shared(sh), view))` (`Lens.shared({})` for the `shared` field) |
+  | `each_shared(lens, key, item)` | `scope("rows\|shared", each_with(lens, key, Lens.shared({}), item))` |
+  | `each_shared_eq`, `each_with_eq` | `each_with` under a pair scope (`Lift.each_with_eq` stays for `Dvui`) |
+
+- An `each_with` belongs right under a pair scope (`scope("rows|shared", ...)`): then the
+  host calls no `Str.inspect` fingerprint. One that is not labelled watches every write
+  (under a plain label scope it used to miss writes of the shared part) and keeps the
+  fingerprint.
+- New: in an item of an `each_with` under a pair, `scope("@local", ...)` makes the
+  handlers, their replies and their task writes in it write only the item's side, so a
+  reply or task that updates its own row refreshes only that row (`@shared`: the shared
+  side).
+- `Lift.each_eq` / `Html.each_eq` emit gate, stored mark, each: on a host without the gate
+  engine the edit reports of an `on_edit` apply to it.
+- With sets the quiet bit of a handler or task that states its set is ignored (except
+  `on_select`).
+- shpc 0.13.0: `|quiet` warns ("QUIET IS GONE"; an error in the next release) and the mode
+  is inferred as without it; a write through an item binding `t.f = e` gets the label
+  `xs[].f` when `f` is not a field the key reads and the list is not derived. The inferred
+  mode 2 stays: the view flavor (no sets in its ops) has no other hint.
+
 ### DVUI platform: renamed and frozen (breaking paths)
 
 - The DVUI desktop platform is frozen as of 2026-11-21: bug fixes only, no new features.
