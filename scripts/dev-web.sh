@@ -47,7 +47,7 @@ dev "$l3" "$port"
 dev "$tpl" "$((port + 1))"
 bad=0
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
-  timeout 200 node tests/e2e/dev_web.mjs "http://127.0.0.1:$port/" "$l3" "http://127.0.0.1:$((port + 1))/" "$tpl" || bad=1
+  timeout "${DEV_WEB_TIMEOUT:-200}" node tests/e2e/dev_web.mjs "http://127.0.0.1:$port/" "$l3" "http://127.0.0.1:$((port + 1))/" "$tpl" || bad=1
 # The terminal has each failed build's report too.
 for d in "$l3" "$tpl"; do
   if grep -q 'failed in .* ms; the page keeps the last good build' "$d.log"; then

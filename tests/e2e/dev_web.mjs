@@ -13,7 +13,9 @@
 //   6. level 3 (D4d): the L3 todos stay over a build and over an edit of the view, the terminal
 //      says `kept (N bytes)`, a browser refresh keeps them, and a field rename in `Model`
 //      starts fresh with the reason over the page (a notice that takes no clicks) and in the
-//      terminal. The template's todos stay over its builds too.
+//      terminal. The template's todos stay over its builds too;
+//   7. (D4e web) a handler edit in TodoMvc.boink (code: a build) keeps the template's todos,
+//      the new handler runs, and the terminal says `kept (N bytes)`.
 // It prints the time from each save to the new page. Exit 1 on a failed check.
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -84,7 +86,36 @@ async function addTodo(title) {
   await page.press('.new-todo', 'Enter');
 }
 
+// Part 7 (D4e, web). DEV_WEB_PART=7 runs only this part, after two todos in the template page.
+async function partD4e(boink) {
+  let t0;
+  // D4e (web): a code edit of what a handler calls is a build, and the template keeps its todos
+  // (An edit of the handler text in the markup is level 2, a markup swap with no build; the
+  // handler calls new_todo, a function of the script, so its edit needs a build.)
+  const tplKept = () => logLines(/boink dev: kept \(\d+ bytes\)/g);
+  const tplKept0 = tplKept();
+  const builds1 = builds();
+  const total = await count('.todo-list li');
+  await setMark('handler');
+  t0 = Date.now();
+  edit(boink, 'title, done: Bool.False', 'title: "${title}!", done: Bool.False');
+  check(await until(async () => (await mark()) === null && builds() === builds1 + 1), `D4e: the handler's code edit ran a build and loaded the page (${Date.now() - t0} ms)`);
+  check(await until(async () => (await count('.todo-list li')) === total), `D4e: the ${total} todos stay over the handler edit`);
+  await addTodo('new');
+  check(await until(async () => (await count('.todo-list li')) === total + 1 && (await text('.todo-list li:last-child label')) === 'new!'), 'D4e: the new handler behaviour runs (the new todo is "new!")');
+  check(await until(async () => tplKept() > tplKept0), 'D4e: the terminal says kept (N bytes)');
+}
+
 try {
+  if (process.env.DEV_WEB_PART === '7') {
+    await page.goto(boinkUrl);
+    await until(async () => (await text('h1')) === 'todos');
+    await addTodo('one');
+    await addTodo('two');
+    check(await until(async () => (await count('.todo-list li')) === 2), 'part 7 setup: two todos');
+    await partD4e(`${boinkDir}/TodoMvc.boink`);
+    throw new Error('part 7 only');
+  }
   // ---- L3: examples/todomvc/app.roc
   const app = `${l3Dir}/app.roc`;
   await page.goto(l3Url);
@@ -224,9 +255,13 @@ try {
   const before = builds();
   check(await until(async () => (await overlay()) === null), 'the hole fix removes the overlay');
   check((await mark()) === 'broken' && builds() === before && (await count('.todo-list li')) === items + 3, 'the hole fix needs no build: the page and its todos stay');
+
+  await partD4e(boink);
 } catch (e) {
-  console.log(`FAIL ${e.message}`);
-  fails++;
+  if (e.message !== 'part 7 only') {
+    console.log(`FAIL ${e.message}`);
+    fails++;
+  }
 } finally {
   await browser.close();
 }

@@ -753,6 +753,20 @@ A fix on the way: before the mount, `window.app` is the element with id `app` (t
 
 Test: `scripts/dev-web.sh` (`tests/e2e/dev_web.mjs` part 6), 47 checks. The L3 TodoMVC keeps two todos over the build of a fix and over an edit of its view, the terminal says `kept (N bytes)`, no notice shows, a third todo added after the last build is there after a browser refresh, and a field rename in `Model` gives a fresh start, the notice and the terminal line, and the page works under the notice. The template's checks now expect its todos to stay over its builds and over a new page.
 
+**D4e web result (2026-11-25).** The template keeps its todos over a code edit of a handler, on the web host. Test: `tests/e2e/dev_web.mjs` part 7, 4 more checks.
+
+| Step | Check |
+|---|---|
+| Edit | `new_todo` (the function that the `add_key` handler calls) in the copy of `TodoMvc.boink` gives each new title a `!` |
+| Build | The terminal shows one more build, and the page loads again |
+| Keep | The todos that were there stay, and the terminal says `kept (N bytes)` |
+| New code | A todo added after the reload has the title `new!` |
+| Mutant | `keep_put` not called in `platforms/web/www/dev.mjs` line 77, part 7 alone (`DEV_WEB_PART=7 DEV_WEB_TIMEOUT=120 scripts/dev-web.sh`): the build check passes, the 3 other checks fail (the todos stay, the new title, the `kept` line). The full run with the mutant fails 8 checks. The file is restored (`cmp`) |
+
+`DEV_WEB_PART=7` runs part 7 alone (two todos first). The shell lines about the failed build then fail, as parts 1 to 6 did not run. `DEV_WEB_TIMEOUT` sets the node time limit (default 200 s).
+
+An edit of the handler text itself in the markup (for example `onclick={filter = "completed"}`) is level 2: a markup swap with no build, and the todos stay as for any markup edit. So the check edits a function of the script, which needs a build.
+
 **Dev channel (review of 2026-11-24).** Keep SSE on the web and the file poll on the desktop.
 
 | Host | Channel | Why it stays |
