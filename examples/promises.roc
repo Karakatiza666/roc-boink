@@ -4,15 +4,16 @@ app [Model, init!, view] {
 	html: "../packages/html/main.roc",
 }
 
-import html.Html exposing [attr, each, el, focus_keyed, on_click, on_click_at, on_click_shape, on_click_with, text, text_of]
+import html.Html exposing [attr, each, el, focus, on_click, on_click_shape, on_click_with, scope, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
 
 # A test app for the debug check (tests/e2e/promises_test.roc).
 # Each button breaks one promise the types do not enforce (docs 6.7) on purpose:
-# duplicate `each` keys, overlapping `focus_keyed` lenses, a quiet handler
-# that changes a list, a shape handler that changes a kept item, and replies
+# duplicate `each` keys, two label scopes whose labels miss what they read, an item
+# label (`items[]`) on a handler that changes the list, a shape handler that changes a
+# kept item, and replies
 # and a task that capture the model or a deep part of it. Do not copy these patterns.
 # The long strings and lists are built at run time: constant data has no refcount (docs 8).
 Row : { name : Str, tags : List(Str) }
@@ -88,16 +89,17 @@ view =
 		[
 			# Wrong: the new key is the key of item 0.
 			el("button", [attr("id", "dup"), on_click(|m| { ..m, items: m.items.append("k0") })], [text("dup")]),
-			# Wrong: a quiet handler that writes the list the each shows.
-			el("button", [attr("id", "quiet"), on_click_at(items_lens, |xs| xs.append("q${xs.len().to_str()}"))], [text("quiet")]),
+			# Wrong: an item label (`items[]`: items of the list, which stays) on a handler that
+			# adds an item.
+			el("button", [attr("id", "items"), on_click(|m| { ..m, items: m.items.append("q${m.items.len().to_str()}") }).writes("items[]")], [text("items")]),
 			# Wrong: a shape handler that changes item "k1", which stays in the list.
 			el("button", [attr("id", "shape"), on_click_shape(|m| { ..m, items: m.items.map(|k| if k == "k1" "k1 changed" else k) })], [text("shape")]),
 			# Fix the list again with a root handler.
 			el("button", [attr("id", "reset"), on_click(|m| { ..m, items: ["k0", "k1"] })], [text("reset")]),
-			el("ul", [], [each(items_lens, item_key, el("li", [], [text_of(|k| k)]))]),
-			# Wrong: "x" and "y" claim disjoint lenses, but both read `a`.
-			focus_keyed("x", a_lens, el("button", [attr("id", "x"), on_click(|n| n + 1)], [text_of(|n| "x=${n.to_str()}")])),
-			focus_keyed("y", a_lens, el("span", [attr("id", "y")], [text_of(|n| "y=${n.to_str()}")])),
+			el("ul", [], [scope("items", each(items_lens, item_key, el("li", [], [text_of(|k| k)])))]),
+			# Wrong: the scopes "x" and "y" claim disjoint places, but both read `a`.
+			scope("x", focus(a_lens, el("button", [attr("id", "x"), on_click(|n| n + 1)], [text_of(|n| "x=${n.to_str()}")]))),
+			scope("y", focus(a_lens, el("span", [attr("id", "y")], [text_of(|n| "y=${n.to_str()}")]))),
 			# Wrong: the reply keeps the model of the click, so the next write to `log` copies it.
 			el(
 				"button",

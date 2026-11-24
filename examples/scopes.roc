@@ -1,4 +1,4 @@
-app [Model, init!, ops, view] {
+app [Model, init!, view] {
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 	pf: platform "../platforms/shpadoinkle/main.roc",
@@ -8,7 +8,6 @@ import html.Html exposing [attr, class, each, el, on_click, on_click_with, scope
 import core.View
 import core.Ctx
 import core.Lens
-import core.Template
 
 # Label scopes and a reply (tests/e2e/scopes_test.roc, docs/SHPADOINKLE_WRITES.md 3.1
 # and section 7, W2). `go` is in the scope `x`: it shows the "on" branch and starts a
@@ -72,7 +71,3 @@ branch = |key|
 	} else {
 		el("i", [], [text("off")])
 	}
-
-# The view lowered as it is, for the platform flavors that take an op list (scripts/l3-sets.sh).
-ops : (U32 -> Ctx(Model)) -> Template(Model)
-ops = |cx| Template.lower(view, cx)

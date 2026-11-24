@@ -23,9 +23,10 @@ View(s) := [
 	## An `each` with a watched text hole: kind, keys hole, watched hole, item
 	## template. The host calls the watched hole at each refresh of the list.
 	## Kind 0 (`each_sel`): the hole gives the selected key; when it changes,
-	## the old and the new selected item refresh. Kind 1 (`each_shared`): the
+	## the old and the new selected item refresh. Kind 1 (`each_with`): the
 	## hole gives a fingerprint of the shared state that the items read; when
-	## it changes, all items refresh. One variant for both: each variant costs
+	## it changes, all items refresh (a host with read sets uses the labels of the
+	## pair scope around it instead). One variant for both: each variant costs
 	## code in each lift (docs 7.2).
 	EachBy(U8, Out.Keys(s), Out.Text(s), View(s)),
 
@@ -38,9 +39,9 @@ View(s) := [
 	## remounts it when the key changes. One variant for both, as `EachBy`.
 	Switch(U8, Out.Text(s), (Str -> View(s))),
 
-	## A keyed scope (`Html.focus_keyed`, deprecated): scopes with a different
-	## key are disjoint. `Lift`/`Dvui` have no `focus_keyed`: a gated `focus`
-	## (`focus_eq`) skips an unchanged part with no promise to keep.
+	## A keyed scope: scopes with a different key are disjoint (no form of `Html`
+	## or `Lift` makes one since W6). A key that starts with byte 1 is a label scope
+	## (`Lift.scope`, docs/SHPADOINKLE_WRITES.md 3.1).
 	Keyed(Str, View(s)),
 
 	## A gated scope (`Lift.each_eq`, `Lift.focus_eq`): its child, an `Each` or

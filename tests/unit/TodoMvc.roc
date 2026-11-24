@@ -36,8 +36,7 @@ TodoMvc :: [].{
 								Html.class("new-todo"),
 								Html.attr("placeholder", "What needs to be done?"),
 								Html.prop_of("value", |m| m.draft),
-								# Typing changes no list, so the refresh skips the todo items.
-								Html.on_input_at(draft_lens, |v, _| v),
+								Html.on_input(|v, m| { ..m, draft: v }),
 								# An add keeps the todos it does not add, so the refresh skips them.
 								Html.on_shape("keydown", add_key),
 							],
@@ -103,12 +102,6 @@ new_todo = |id, title| { id: "t${id.to_str()}", title, done: Bool.False, editing
 todos_lens : Lens(TodoMvc.Model, List(TodoMvc.Todo))
 todos_lens = Lens.new(|m| m.todos, |m, f| { ..m, todos: f(m.todos) })
 
-draft_lens : Lens(TodoMvc.Model, Str)
-draft_lens = Lens.new(|m| m.draft, |m, f| { ..m, draft: f(m.draft) })
-
-filter_lens : Lens(TodoMvc.Model, Str)
-filter_lens = Lens.new(|m| m.filter, |m, f| { ..m, filter: f(m.filter) })
-
 left : TodoMvc.Model -> U64
 left = |m| m.todos.keep_if(|t| !t.done).len()
 
@@ -142,7 +135,7 @@ filter_link = |key, href, label|
 		[
 			Html.el(
 				"a",
-				[Html.attr("href", href), Html.class_of(|m| if m.filter == key "selected" else ""), Html.on_click_at(filter_lens, |_| key)],
+				[Html.attr("href", href), Html.class_of(|m| if m.filter == key "selected" else ""), Html.on_click(|m| { ..m, filter: key })],
 				[Html.text(label)],
 			),
 		],
@@ -337,19 +330,4 @@ expect {
 expect {
 	h = start(100).fire_on(".destroy", 50, "click", "")
 	h.writes() == 2 and h.lawful() and h.count(".todo-list li") == 99
-}
-
-# Cost: typing in the new-todo field writes through `Html.on_input_at`, so no list changed. The 11 holes
-# outside the items are called (value, 2 shows, toggle-all, switch key, count, text, 3 filter
-# links, clear-completed show). No keys call, no item. The same for 10 and 100 todos.
-expect {
-	small = start(10).fire_on(".new-todo", 0, "input", "new")
-	big = start(100).fire_on(".new-todo", 0, "input", "new")
-	small.evals() == 11 and big.evals() == 11 and big.writes() == 1 and big.lawful()
-}
-
-# Cost: a click on the current filter is also a quiet write (`Html.on_click_at`): 11 holes, no DOM write.
-expect {
-	h = start(100).fire_on(".filters a", 0, "click", "")
-	h.evals() == 11 and h.writes() == 0 and h.lawful()
 }

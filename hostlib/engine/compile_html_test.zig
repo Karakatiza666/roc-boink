@@ -298,13 +298,13 @@ test "a subscription has its handler's mode in n bits 0 to 2, and with bit 3 its
     defer out.deinit();
     defer CS.freePaths(tt.allocator);
     var every = op(SUB, "every", "10", 9);
-    every.n = 2 | 8 | (5 << 4);
+    every.n = 4 | 8 | (5 << 4);
     var port = op(SUB, "port", "ping", 8);
     port.n = 1;
     // The mask names the paths of the label table around it: bits 0 and 2 are `a` and `c`.
     const r = try CS.compile(tt.allocator, &.{ table("a b c"), el("p", 3), every, port, op(TEXT_OF, "", "4", 1) }, &TGATES, &out, OutS.add);
     const t = out.list.items[r];
-    try tt.expectEqual(@as(u8, 2), t.subs[0].mode);
+    try tt.expectEqual(@as(u8, 4), t.subs[0].mode);
     try tt.expectEqual(t.holes[0].deps, wm(t.subs[0].deps));
     try tt.expectEqual(@as(u8, 1), t.subs[1].mode);
     try tt.expectEqual(compile.ALL, wm(t.subs[1].deps));
@@ -595,4 +595,49 @@ test "`.writes(\"[].n\")` under `scope(\"rows\")` is the path `rows[].n`; its ke
     // A write with no item path: no item paths, and the keys mask is the write mask.
     const r4 = try CS.compile(tt.allocator, &.{ el("b", 0), op(ON, "click rows.n", "", 5) }, &TGATES, &out, OutS.add);
     try tt.expect(!CS.hasItems(out.list.items[r4].handlers[0].deps));
+}
+
+test "with sets the quiet bit of a handler or task with a stated set is cleared, except for `on_select` (up and quiet); with no set (a template's view flavor) or without sets it stays (W6)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    var sub = op(SUB, "every", "10", 9);
+    sub.n = 2;
+    var sub2 = op(SUB, "every", "20", 10);
+    sub2.n = 2 | 8;
+    const r = try CS.compile(tt.allocator, &.{ el("div", 2), op(ON_AT, "input note", "", 1), op(ON_SELECT, "click", "", 2), op(ON_AT + ON_SHAPE - ON, "keydown", "", 3), sub, sub2 }, &TGATES, &out, OutS.add);
+    const tm = out.list.items[r];
+    try tt.expectEqual(@as(u8, 0), tm.handlers[0].mode);
+    try tt.expectEqual(MODE_UP | MODE_QUIET, tm.handlers[1].mode);
+    try tt.expectEqual(MODE_QUIET | MODE_SHAPE, tm.handlers[2].mode);
+    try tt.expectEqual(MODE_QUIET, tm.subs[0].mode);
+    try tt.expectEqual(@as(u8, 0), tm.subs[1].mode);
+    var out2 = Out{};
+    defer out2.deinit();
+    const r2 = try run(&out2, &.{ el("input", 0), op(ON_AT, "input note", "", 1) });
+    try tt.expectEqual(MODE_QUIET, out2.list.items[r2].handlers[0].mode);
+}
+
+test "`scope(\"@local\", ...)` in an item of an each_with under a pair: its handlers, their replies and its task writes write the item's side only (W6)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    var with = op(EACH_SEL, "", "", 3);
+    with.n = 1;
+    var task = op(SUB, "task", "", 7);
+    task.n = 0;
+    const r = try CS.compile(tt.allocator, &.{ el("div", 1), scopeOp("\x01rows|shared"), with, el("li", 1), op(ON, "click", "", 5), scopeOp("\x01@local"), el("b", 1), op(ON, "click", "", 6), task }, &TGATES, &out, OutS.add);
+    const sl = out.list.items[r].slots[0];
+    const item = out.list.items[sl.child];
+    const r2 = try CS.compile(tt.allocator, &.{ el("i", 2), op(TEXT_OF, "", "rows", 1), op(TEXT_OF, "", "shared", 2) }, &TGATES, &out, OutS.add);
+    const t2 = out.list.items[r2];
+    const rows = t2.holes[0].deps;
+    const shared = t2.holes[1].deps;
+    // The li's handler, outside the `@local` scope, writes both sides; its reply too.
+    try tt.expectEqual(rows | shared, wm(item.handlers[0].deps));
+    try tt.expectEqual(rows | shared, wm(item.handlers[0].reply));
+    // In the `@local` scope: the handler, its reply and the task write only `rows`.
+    try tt.expectEqual(rows, wm(item.handlers[1].deps));
+    try tt.expectEqual(rows, wm(item.handlers[1].reply));
+    try tt.expectEqual(rows, wm(item.subs[0].deps));
 }

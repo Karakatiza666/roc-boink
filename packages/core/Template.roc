@@ -27,7 +27,8 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## shpc with bit 3 set, its write set in bits 4 and up), 0 nothing (a subscription without a
 	## handler; a host skips it), 9 each with a watched hole (`keys`; `n` 0: `text`
 	## gives the selected key; `n` 1: `text` gives the fingerprint of the shared
-	## state of an `each_shared`; `n` 2 and up: a gate, `gates[n - 2]` compares
+	## state of an `each_with`, which a host with read sets does not call under a pair
+	## scope; `n` 2 and up: a gate, `gates[n - 2]` compares
 	## the part before and after a full write, and its child is an `each` (a
 	## gated list) or the part of a `focus_eq` (one scope)). A task node is a subscription of kind
 	## "task" (`View.task`). Attributes follow their element: 10 static
@@ -36,9 +37,10 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## (`remove_if`, `on_list`, `on_select` outside an `each`/`each_sel`, from
 	## `lower_checked`: `a` the event, `b` the function; it does nothing, the host
 	## reports it when it compiles the template), 20 handler (`a` event, `act`), 21 handler
-	## that writes the list around its item (`on_list`), 22 handler that changes
-	## no list (`on_at`), 23 handler that writes only the selection (`on_select`).
-	## Mode bits can be combined (`Attr.quiet`, `Attr.keeps_items`), so handler
+	## that writes the list around its item (`on_list`), 22 a DVUI handler that
+	## changes no list (`Prop.quiet`; a host with read sets reads it as 20, its labels
+	## say what it writes), 23 handler that writes only the selection (`on_select`).
+	## Mode bits can be combined (`Attr.keeps_items`, drop self 8), so handler
 	## codes are 20 to 27. Each, each with a watched hole, a gate, show and keyed
 	## have one child node after them. Codes 10 and up are attributes. Fields an
 	## op does not use hold a stub.
@@ -297,14 +299,14 @@ expect {
 	}
 }
 
-# each_sel gives code 9 with its item after it. In the item, `Select` gives code 23. A quiet handler (mode 2) gives code 22.
+# each_sel gives code 9 with its item after it. In the item, `Select` gives code 23.
 expect {
 	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 	sel = Lens.new(|m| m.sel, |m, f| { ..m, sel: f(m.sel) })
 	row : View(Lift.Sel(Str))
 	row = View.el("b", [Select("click")], [])
-	view = View.el("p", [On("input", 2, Pure(|m, _, _, v| sel.modify(m, |_| v)))], [Lift.each_sel(rows, |r| r, sel, row)])
-	codes(view) == [(1, 1, "p", ""), (22, 0, "input", ""), (7, 0, "\u(1)=", ""), (9, 0, "", ""), (1, 0, "b", ""), (23, 0, "click", "")]
+	view = View.el("p", [On("input", 0, Pure(|m, _, _, v| sel.modify(m, |_| v)))], [Lift.each_sel(rows, |r| r, sel, row)])
+	codes(view) == [(1, 1, "p", ""), (20, 0, "input", ""), (7, 0, "\u(1)=", ""), (9, 0, "", ""), (1, 0, "b", ""), (23, 0, "click", "")]
 }
 
 # A shape handler (mode 4) gives code 24, also in an item.
@@ -316,7 +318,7 @@ expect {
 }
 
 # A gate is code 9 with `n` 2 + its number, followed by its child: an `each_eq` gives the
-# gate, then the each. Its box in `gates` compares the part before and after a write.
+# gate, then the stored mark, then the each. Its box in `gates` compares the part before and after a write.
 expect {
 	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 	n = Lens.new(|m| m.n, |m, f| { ..m, n: f(m.n) })
@@ -329,7 +331,7 @@ expect {
 			Err(_) => [Bool.False]
 		}
 	m0 = { rows: ["a", "b"], n: 1 }
-	codes(view) == [(1, 2, "p", ""), (9, 2, "", ""), (4, 0, "", ""), (3, 0, "", ""), (9, 3, "", ""), (3, 0, "", "")]
+	codes(view) == [(1, 2, "p", ""), (9, 2, "", ""), (7, 0, "\u(1)=", ""), (4, 0, "", ""), (3, 0, "", ""), (9, 3, "", ""), (3, 0, "", "")]
 		and gates.len() == 2
 		and diff(0, m0, { ..m0, n: 2 }, []) == []
 		and diff(0, m0, { ..m0, rows: ["b", "c"] }, [1, U64.highest]) == [Bool.False, Bool.True]
@@ -337,14 +339,14 @@ expect {
 		and diff(1, m0, { ..m0, rows: [] }, []) == []
 }
 
-# Handler hints set mode bits: `quiet` 2, `keeps_items` 4, both 6. On a non-handler they do nothing.
+# The hint `keeps_items` sets mode bit 4. On a non-handler it does nothing.
 expect {
 	on : Str -> Attr({ rows : List(Str) })
 	on = |e| On(e, 0, Pure(|m, _, _, _| m))
 	id : Attr({ rows : List(Str) })
 	id = Static("id", "x")
-	view = View.el("p", [on("click").quiet(), on("keydown").keeps_items(), on("input").quiet().keeps_items(), id.quiet()], [])
-	codes(view) == [(1, 0, "p", ""), (22, 0, "click", ""), (24, 0, "keydown", ""), (26, 0, "input", ""), (10, 0, "id", "x")]
+	view = View.el("p", [on("click"), on("keydown").keeps_items(), id.keeps_items()], [])
+	codes(view) == [(1, 0, "p", ""), (20, 0, "click", ""), (24, 0, "keydown", ""), (10, 0, "id", "x")]
 }
 
 # A task node is a subscription of kind "task"; a `task_of` is a switch over one.
@@ -361,6 +363,6 @@ expect {
 	on = |e| On(e, 0, Pure(|m, _, _, _| m))
 	id : Attr({ n : U64 })
 	id = Static("id", "x")
-	view = Lift.scope("todos filter", View.el("p", [on("click").writes("n"), on("input").quiet().writes("a b"), id.writes("n")], []))
-	codes(view) == [(7, 0, "\u(1)todos filter", ""), (1, 0, "p", ""), (20, 0, "click n", ""), (22, 0, "input a b", ""), (10, 0, "id", "x")]
+	view = Lift.scope("todos filter", View.el("p", [on("click").writes("n"), on("input").keeps_items().writes("a [].b"), id.writes("n")], []))
+	codes(view) == [(7, 0, "\u(1)todos filter", ""), (1, 0, "p", ""), (20, 0, "click n", ""), (24, 0, "input a [].b", ""), (10, 0, "id", "x")]
 }

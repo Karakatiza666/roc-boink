@@ -20,10 +20,10 @@ main! = |_args| {
 	page.find("#reset").click!()?
 	expect_eq!(page, "app.promises.length", "1", ResetClean)?
 
-	# A quiet handler (on_click_at) that writes the list an each shows.
-	page.find("#quiet").click!()?
-	expect_eq!(page, "app.promises.length", "2", QuietCount)?
-	expect_eq!(page, "app.promises.at(-1)", "broken promise: quiet handler: the \"click\" handler (.quiet(), on_at, on_input_at, on_click_at or on_select) wrote a list that an each shows: the item count of an each changed from \"2\" to \"3\"", Quiet)?
+	# An item label (`items[]`, docs/SHPADOINKLE_WRITES.md 3.7) on a handler that adds an item.
+	page.find("#items").click!()?
+	expect_eq!(page, "app.promises.length", "2", ItemsCount)?
+	expect_eq!(page, "app.promises.at(-1)", "broken promise: item label: the \"click\" handler, whose labels keep the lists of their items (items[]), changed one: the item count of an each changed from \"2\" to \"3\"", Items)?
 	page.find("#reset").click!()?
 	expect_eq!(page, "app.promises.length", "2", ResetClean2)?
 
@@ -34,12 +34,12 @@ main! = |_args| {
 	page.find("#reset").click!()?
 	expect_eq!(page, "app.promises.length", "3", ResetClean3)?
 
-	# Two focus_keyed scopes with overlapping lenses: the write in "x" skips "y".
+	# Two label scopes whose labels miss what they read: the write in "x" skips "y".
 	page.find("#x").click!()?
-	expect_eq!(page, "app.promises.length", "4", KeyedCount)?
-	expect_eq!(page, "app.promises.at(-1)", "broken promise: focus_keyed: a write in scope \"x\" skipped scope \"y\", but it changed. The keys must name disjoint lenses: a hole changed from \"y=0\" to \"y=1\"", Keyed)?
+	expect_eq!(page, "app.promises.length", "4", ScopeCount)?
+	expect_eq!(page, "app.promises.at(-1)", "broken promise: read set: after the \"click\" handler, whose write set the template states, a hole changed from \"y=0\" to \"y=1\"", Scope)?
 	# The skipped scope is stale, so the render law is broken too.
-	expect_eq!(page, "app.law.fails > 0", "true", KeyedLaw)?
+	expect_eq!(page, "app.law.fails > 0", "true", ScopeLaw)?
 
 	# A write to the model with no reply that holds it: no line.
 	page.find("#log").click!()?

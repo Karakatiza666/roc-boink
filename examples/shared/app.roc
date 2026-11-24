@@ -1,14 +1,13 @@
-app [Model, init!, ops, view] {
+app [Model, init!, view] {
 	pf: platform "../../platforms/shpadoinkle/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
-import html.Html exposing [attr, class, el, on_click, on_click_at, on_input, prop_of, scope, text, text_of]
+import html.Html exposing [attr, class, el, focus, on_click, on_click_with, on_input, prop_of, scope, text, text_of]
 import core.View
 import core.Ctx
 import core.Lens
-import core.Template
 import Auth
 import Cart
 
@@ -18,12 +17,13 @@ import Cart
 # their field in `shared`. Components import them; no parent passes them down.
 #
 # - The header is at the root: the root model has `shared`.
-# - Each product row is an `each_shared` item: its part is
+# - Each product row is an `each_with` item over `Lens.shared({})`: its part is
 #   `{ local : Product, shared : Shared }`. "+" writes only the row; "buy"
 #   writes the cart, so all rows refresh (they show the cart and the price).
-# - The currency buttons are quiet writes (`on_click_at`) of the shared state.
-#   All rows refresh too: the list watches the shared state.
-# - The profile is a `focus_shared` scope with its own note and the login.
+# - The currency buttons are root writes of the shared state (`shared.currency`).
+#   All rows refresh too: the list's pair scope names the shared state.
+# - The profile is a `focus` of `profile.with_shared(Lens.shared({}))` with its own
+#   note and the login.
 #
 # Labels (docs/SHPADOINKLE_WRITES.md W2, W4): the list and the profile sit in pair
 # scopes, their part then the shared state. "+" and the note write `@local`, their
@@ -53,8 +53,9 @@ products = Lens.new(|m| m.products, |m, f| { ..m, products: f(m.products) })
 profile : Lens(Model, { note : Str })
 profile = Lens.new(|m| m.profile, |m, f| { ..m, profile: f(m.profile) })
 
-currency : Lens(Model, Str)
-currency = Lens.new(|m| m.shared.currency, |m, f| { ..m, shared: { ..m.shared, currency: f(m.shared.currency) } })
+# Set the currency of the shared state.
+set_currency : Model, Str -> Model
+set_currency = |m, c| { ..m, shared: { ..m.shared, currency: c } }
 
 view : View(Model)
 view =
@@ -69,12 +70,12 @@ view =
 					Auth.badge({}),
 					Auth.toggle({}),
 					Cart.badge({}),
-					el("button", [attr("id", "usd"), on_click_at(currency, |_| "USD").writes("shared.currency")], [text("USD")]),
-					el("button", [attr("id", "eur"), on_click_at(currency, |_| "EUR").writes("shared.currency")], [text("EUR")]),
+					el("button", [attr("id", "usd"), on_click(|m| set_currency(m, "USD")).writes("shared.currency")], [text("USD")]),
+					el("button", [attr("id", "eur"), on_click(|m| set_currency(m, "EUR")).writes("shared.currency")], [text("EUR")]),
 				],
 			),
-			el("ul", [attr("id", "products")], [scope("products|shared", Html.each_shared(products, |p| p.id, row))]),
-			scope("profile|shared", Html.focus_shared(profile, profile_card)),
+			el("ul", [attr("id", "products")], [scope("products|shared", Html.each_with(products, |p| p.id, Lens.shared({}), row))]),
+			scope("profile|shared", focus(profile.with_shared(Lens.shared({})), profile_card)),
 		],
 	)
 
@@ -89,11 +90,22 @@ row =
 			el("span", [class("qty")], [text_of(|p| p.local.qty.to_str())]),
 			# A write of the row only: the other rows do not refresh.
 			el("button", [class("more"), on_click(|p| { ..p, local: { ..p.local, qty: p.local.qty + 1 } }).writes("@local")], [text("+")]),
+			# A reply that writes the row only (W6): in `scope("@local", ...)` the handler and its
+			# replies write the row's side of the pair, so only this row refreshes, as for "+".
+			# Without the scope a reply writes both sides (the zoom is the whole part) and every
+			# row refreshes.
+			scope("@local", el("button", [class("later"), on_click_with(later!)], [text("later")])),
 			# A write of the shared cart from a row: all rows refresh.
 			el("button", [class("buy"), on_click(buy)], [text("buy")]),
 			Cart.badge({}),
 		],
 	)
+
+later! : Html.Shared(Product, Shared), Ctx(Html.Shared(Product, Shared)) => Html.Shared(Product, Shared)
+later! = |p, ctx| {
+	ctx.after!(20, |q| { ..q, local: { ..q.local, qty: q.local.qty + 1 } })
+	p
+}
 
 buy : Html.Shared(Product, Shared) -> Html.Shared(Product, Shared)
 buy = |p| {
@@ -124,7 +136,3 @@ profile_card =
 	)
 
 expect price(400, "USD", False) == "$4.00" and price(250, "EUR", True) == "€2.02"
-
-# The view lowered as it is, for the platform flavors that take an op list (scripts/l3-sets.sh).
-ops : (U32 -> Ctx(Model)) -> Template(Model)
-ops = |cx| Template.lower(view, cx)

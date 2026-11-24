@@ -3,8 +3,9 @@ import core.TestHost
 import core.View
 import html.Html
 
-## Shared state (docs/SHPADOINKLE_SHARED_STATE.md): `focus_shared`,
-## `each_shared` and the refresh rule of the shared fingerprint.
+## Shared state (docs/SHPADOINKLE_SHARED_STATE.md): `each_with` over
+## `Lens.shared({})`, a `focus` of `local.with_shared(...)`, and the refresh rule
+## of the shared fingerprint on a host without read sets (TestHost).
 SharedTests :: [].{}
 
 Row : { id : Str, n : I64 }
@@ -13,9 +14,6 @@ Model : { shared : { tag : Str }, rows : List(Row) }
 
 rows : Lens(Model, List(Row))
 rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
-
-tag : Lens(Model, Str)
-tag = Lens.new(|m| m.shared.tag, |m, f| { ..m, shared: { tag: f(m.shared.tag) } })
 
 start : Model
 start = { shared: { tag: "a" }, rows: [{ id: "r1", n: 0 }, { id: "r2", n: 0 }, { id: "r3", n: 0 }] }
@@ -37,9 +35,9 @@ shared_view = Html.el(
 	"div",
 	[],
 	[
-		Html.el("b", [Html.on_click_at(tag, |_| "q")], []),
+		Html.el("b", [Html.on_click(|m| { ..m, shared: { tag: "q" } }).writes("shared.tag")], []),
 		Html.el("u", [Html.on_click_shape(|m| { shared: { tag: "z" }, rows: m.rows.append({ id: "r4", n: 0 }) })], []),
-		Html.each_shared(rows, |r| r.id, row),
+		Html.each_with(rows, |r| r.id, Lens.shared({}), row),
 	],
 )
 
@@ -56,7 +54,7 @@ expect {
 	h.lawful() and h.writes() == 3 and h.html().contains("r3:0:a!")
 }
 
-# A quiet root write of the shared state refreshes all rows.
+# A root write of the shared state refreshes all rows.
 expect {
 	h = TestHost.start(shared_view, start).fire_on("b", 0, "click", "")
 	h.lawful() and h.writes() == 3 and h.html().contains("r1:0:q")
@@ -68,9 +66,9 @@ expect {
 	h.lawful() and h.html().contains("r1:0:z") and h.html().contains("r4:0:z")
 }
 
-# Without `each_shared`: a plain `each` over a pair of the row and the shared
+# Without `each_with`: a plain `each` over a pair of the row and the shared
 # state. A row write of the shared state refreshes only that row, so the other
-# rows are stale and the render law breaks. This is why `each_shared` watches
+# rows are stale and the render law breaks. This is why `each_with` watches
 # the shared state.
 expect {
 	pairs : Lens(Model, List(Html.Shared(Row, { tag : Str })))
@@ -87,7 +85,7 @@ expect {
 	!h.lawful()
 }
 
-# `focus_shared`: two parts with their own state and the shared state.
+# A `focus` of `local.with_shared(Lens.shared({}))`: two parts with their own state and the shared state.
 expect {
 	Part : { n : I64 }
 	pm : { shared : { tag : Str }, a : Part, b : Part }
@@ -100,7 +98,7 @@ expect {
 	)
 	la = Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) })
 	lb = Lens.new(|m| m.b, |m, f| { ..m, b: f(m.b) })
-	view = Html.el("div", [], [Html.focus_shared(la, part), Html.focus_shared(lb, part)])
+	view = Html.el("div", [], [Html.focus(la.with_shared(Lens.shared({})), part), Html.focus(lb.with_shared(Lens.shared({})), part)])
 	h = TestHost.start(view, pm).fire_on("p", 0, "click", "")
 	h.lawful() and h.html() == "<div><p>1x</p><p>0x</p></div>"
 }

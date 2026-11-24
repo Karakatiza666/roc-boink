@@ -4,7 +4,7 @@ app [Model, init!, view] {
 	html: "../packages/html/main.roc",
 }
 
-import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, on_click, on_click_at, on_click_select, on_click_with, text, text_of]
+import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, on_click, on_click_select, on_click_with, scope, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
@@ -65,12 +65,13 @@ view =
 			el("button", [attr("id", "root"), on_click(|m| { ..m, big: bump(m.big) })], [text("root")]),
 			# A handler in a focus.
 			focus(big_lens, el("button", [attr("id", "focus"), on_click(bump)], [text("focus")])),
-			# A quiet handler (`on_click_at`).
-			el("button", [attr("id", "at"), on_click_at(big_lens, bump)], [text("at")]),
+			# A labelled root handler through a lens: it writes `big`, which no list reads
+			# (each list is in its own scope).
+			el("button", [attr("id", "at"), on_click(|m| big_lens.modify(m, bump)).writes("big")], [text("at")]),
 			el("p", [attr("id", "big")], [text_of(|m| first(m.big))]),
-			el("ul", [], [each(groups_lens, |g| g.id, group)]),
-			el("ol", [], [each_sel(picks_lens, |g| g.id, sel_lens, pick)]),
-			el("menu", [], [Html.each_computed(extra_lens, |g| g.id, group)]),
+			el("ul", [], [scope("groups", each(groups_lens, |g| g.id, group))]),
+			el("ol", [], [scope("picks|sel", each_sel(picks_lens, |g| g.id, sel_lens, pick))]),
+			el("menu", [], [scope("extra", Html.each_computed(extra_lens, |g| g.id, group))]),
 		],
 	)
 

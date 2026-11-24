@@ -15,9 +15,9 @@ Attr(s) := [
 	Hole(U8, Str, Out.Text(s)),
 
 	## A handler: event, mode, function. Mode bits: 1, the write is the list
-	## around its item (the scope of the list refreshes); 2, the write is quiet:
-	## it changes no list an `each` shows (`Html.on_at`, `on_select`), so the
-	## refresh skips the items that are not around the handler; 4, the write
+	## around its item (the scope of the list refreshes); 2 with 1 (code 23),
+	## `on_select`: the write is the selection, so the refresh skips the items
+	## that are not the old or the new selected item; 4, the write
 	## changes no item that stays in a list (`Html.on_shape`), so the refresh
 	## skips the kept items that are not around the handler (4.6); 8, drop self:
 	## a `remove_if` in a stored list, which removes its own item or nothing
@@ -39,14 +39,10 @@ Attr(s) := [
 	Select(Str),
 ].{
 
-	## A performance hint on a handler: its write changes no list that an
-	## `each` shows (mode bit 2), so the refresh does not call the keys holes
-	## and skips the items that are not around the handler. With gated lists
-	## (`Lift.each_eq`, the `Dvui.each` default) a plain handler is already
-	## cheap: the hint only saves the O(n) compare of a very large list. A wrong
-	## hint leaves the view stale; the check host reports it. On an attribute
-	## that is not a handler it does nothing. `Html.on_input_at(lens, f)` is
-	## `Html.on_input(|v, m| lens.modify(m, |a| f(v, a))).quiet()`.
+	# DVUI only (`Prop.quiet`, frozen; docs/SHPADOINKLE_WRITES.md 3.7): mode bit 2,
+	# "this write changes no list an `each` shows". A host with read sets ignores it
+	# (`compile.zig` clears the bit): the labels say what a handler writes, `rows[].n`
+	# for a write of items that keeps their list (`writes`). Not in `Html`.
 	quiet : Attr(s) -> Attr(s)
 	quiet = |a| with_mode(a, 2)
 
@@ -59,7 +55,10 @@ Attr(s) := [
 
 	## The places a handler writes, as labels (docs/SHPADOINKLE_WRITES.md 3.1):
 	## paths of the model split by a space, relative to the `Lift.scope` around it.
-	## `on_keydown(add).writes("draft todos")`. A host with read sets then skips the
+	## `on_keydown(add).writes("draft todos")`. An item segment `[]` names items of a
+	## list and promises the list stays (its length, order and keys, 3.7):
+	## `rows[].n` writes the field `n` of rows; `[].n` under `scope("rows", ...)` is
+	## the same, also in the item view. A host with read sets then skips the
 	## holes whose labels these miss; without labels a handler writes its scope, or
 	## all at the root. A promise: the check host reports a hole that a write
 	## changed but its labels missed. The labels follow the event after a space;

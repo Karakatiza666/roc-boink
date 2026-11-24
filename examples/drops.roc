@@ -1,4 +1,4 @@
-app [Model, init!, ops, view] {
+app [Model, init!, view] {
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 	pf: platform "../platforms/shpadoinkle/main.roc",
@@ -8,7 +8,6 @@ import html.Html exposing [attr, class, each, el, on_click, remove_if, text, tex
 import core.View
 import core.Ctx
 import core.Lens
-import core.Template
 
 # Drop self (tests/e2e/drops_test.roc, docs/SHPADOINKLE_WRITES.md 3.3 and W4). A
 # `remove_if` in an `each` removes its own item or nothing: after it the host reads
@@ -54,7 +53,3 @@ row =
 			el("span", [], [each(tags, |t| t, el("b", [class("tag"), remove_if("click", |_, t| t != "keep")], [text_of(|t| t)]))]),
 		],
 	)
-
-# The view lowered as it is, for the platform flavors that take an op list (scripts/l3-sets.sh).
-ops : (U32 -> Ctx(Model)) -> Template(Model)
-ops = |cx| Template.lower(view, cx)

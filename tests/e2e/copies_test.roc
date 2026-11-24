@@ -37,7 +37,7 @@ main! = |_args| {
 	assert!(page.find("ul > li:nth-child(3) span").has_text("c=1"))?
 	in_place!(page, ItemReply)?
 
-	# A quiet handler (`on_click_at`) writes through its lens.
+	# A labelled root handler (`.writes("big")`) writes through its lens.
 	page.find("#at").click!()?
 	assert!(page.find("#big").has_text("3"))?
 	in_place!(page, At)?

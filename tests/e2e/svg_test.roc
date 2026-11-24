@@ -72,7 +72,7 @@ check_page! = |page| {
 	page.find("#shape").click!()?
 	expect_eq!(page, shape_js, "circle svg 40", CircleAgain)?
 
-	# A focus_keyed rect.
+	# A rect in a label scope with a focus.
 	page.find("#keyed").click!()?
 	expect_eq!(page, "document.getElementById('keyed').getAttribute('width')", "15", Keyed)?
 

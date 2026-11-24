@@ -267,23 +267,6 @@ Html :: [].{
 	on_click_list : (U64, List(s) -> List(s)) -> Attr(s)
 	on_click_list = |f| OnList("click", |_, i, xs| f(i, xs))
 
-	## A handler for `event` that writes only the part behind `lens`. The part
-	## must not be or hold a list that an `each` shows, or an item of one, other
-	## than the items around the handler. Then the refresh does not call the
-	## keys holes and does not visit the other `each` items (6.6). The same as
-	## `Html.on(event, |v, m| lens.modify(m, |a| k(v, a))).quiet()` (`Attr.quiet`),
-	## which is the form to prefer; with `each_eq` lists the hint is rarely needed.
-	on_at : Lens(s, a), Str, (Str, a -> a) -> Attr(s)
-	on_at = |lens, event, k| On(event, 2, Pure(|s, _, _, ev| lens.modify(s, |a| k(ev, a))))
-
-	## `on_input` that writes only the part behind `lens` (see `on_at`).
-	on_input_at : Lens(s, a), (Str, a -> a) -> Attr(s)
-	on_input_at = |lens, k| Html.on_at(lens, "input", k)
-
-	## `on_click` that writes only the part behind `lens` (see `on_at`).
-	on_click_at : Lens(s, a), (a -> a) -> Attr(s)
-	on_click_at = |lens, k| Html.on_at(lens, "click", |_, a| k(a))
-
 	## A handler for `event` that changes no item that stays in a list, other
 	## than the items around the handler. It can add, remove and move items, and
 	## write the model outside the items. The refresh mounts the new items and
@@ -314,13 +297,6 @@ Html :: [].{
 	scope : Str, View(s) -> View(s)
 	scope = |labels, child| Lift.scope(labels, child)
 
-	## A `focus` that states it is disjoint from sibling scopes with a different
-	## key. Deprecated: `focus_eq` (gates flavor) skips an unchanged part with
-	## no promise to keep; a wrong key here leaves the view stale in release
-	## builds. Kept until the next breaking release.
-	focus_keyed : Str, Lens(s, a), View(a) -> View(s)
-	focus_keyed = |key, lens, child| Keyed(key, Lift.focus(lens, child))
-
 	## A keyed list. Each item reads only its own item.
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
 	each = |lens, key, item| Lift.each(lens, key, item)
@@ -337,7 +313,7 @@ Html :: [].{
 	## `each` with an equality gate (`Lift.each_eq`): after a full write, an
 	## unchanged list costs one `==` and no keys call, and a changed list
 	## refreshes only the items that are new or not `==` to their old value. A
-	## plain handler is then about as cheap as `on_at` or `on_shape`. The item
+	## plain handler is then about as cheap as a labelled one or `on_shape`. The item
 	## type needs `==` (no functions inside). Signed zero: an item that changes
 	## only from `0.0` to `-0.0` keeps its old text. Opt-in for now; it becomes
 	## the default `each` at the next breaking release. The gate needs the gates
@@ -348,8 +324,8 @@ Html :: [].{
 	each_eq = |lens, key, item| Lift.each_eq(lens, key, item)
 
 	## `focus` with an equality gate (`Lift.focus_eq`): after a full write the
-	## part refreshes only when it changed. No promise to keep (it replaces
-	## `focus_keyed`). Opt-in for now, and on the gates flavor, as `each_eq`.
+	## part refreshes only when it changed. No promise to keep. Opt-in for now,
+	## and on the gates flavor, as `each_eq`.
 	focus_eq : Lens(s, a), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
 	focus_eq = |lens, child| Lift.focus_eq(lens, child)
 
@@ -380,41 +356,21 @@ Html :: [].{
 	each_sel = |lens, key, sel, item| Lift.each_sel(lens, key, sel, item)
 
 	## The part of a component with shared state: its own state (`local`) and
-	## the shared state (`shared`). See `focus_shared` and `each_shared`.
+	## the shared state (`shared`). A view of the part behind `local` that also
+	## reads and writes the shared state is `focus(local.with_shared(sh), view)`
+	## (`Lens.with_shared`; `Lens.shared({})` is the `shared` field of the model),
+	## in a pair scope (`scope("profile|shared", ...)`). Inside, a composable typed
+	## on `{ shared : { auth : Auth, .. }, .. }` works as at the root.
 	Shared(a, b) : Lens.Shared(a, b)
 
-	## A view of the part behind `local` that also reads and writes the
-	## `shared` field of the model. Inside, a composable typed on
-	## `{ shared : { auth : Auth, .. }, .. }` works as at the root.
-	focus_shared : Lens({ shared : b, ..r }, a), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
-	focus_shared = |local, child| Lift.focus_shared(local, child)
-
-	## `focus_shared` with any lens to the shared state.
-	focus_with : Lens(s, a), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
-	focus_with = |local, sh, child| Lift.focus_with(local, sh, child)
-
-	## A keyed list whose items also read and write the `shared` field of the
-	## model. When the shared state changes, after any write, all items
-	## refresh. Other writes keep the rules of `each`: an item write refreshes
-	## only its item. The list compares `Str.inspect` of the shared state, so
-	## keep the shared state small.
-	each_shared : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
-	each_shared = |lens, key, item| Lift.each_shared(lens, key, item)
-
-	## `each_shared` with any lens to the shared state.
+	## A keyed list whose items also read and write the shared state behind `sh`
+	## (`Lens.shared({})` for the `shared` field). Put it right under a pair scope
+	## that names the list and the shared state: `scope("rows|shared", each_with(...))`.
+	## An item handler says what it writes: `.writes("@local")` (its item: only its
+	## row refreshes) or `.writes("@shared")` (every item refreshes); a handler with
+	## no labels writes both (docs/SHPADOINKLE_WRITES.md 5).
 	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
 	each_with = |lens, key, sh, item| Lift.each_with(lens, key, sh, item)
-
-	## `each_shared` gated by `==` on the list and the shared state
-	## (`Lift.each_shared_eq`) instead of a `Str.inspect` fingerprint: an
-	## unchanged list and shared state cost two compares. Opt-in, on the gates
-	## flavor, as `each_eq`.
-	each_shared_eq : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r }) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
-	each_shared_eq = |lens, key, item| Lift.each_shared_eq(lens, key, item)
-
-	## `each_with` gated by `==` (`Lift.each_with_eq`). Gates flavor.
-	each_with_eq : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
-	each_with_eq = |lens, key, sh, item| Lift.each_with_eq(lens, key, sh, item)
 
 	## The window of an `each_window` (`Lift.Window`): scroll offset, box height,
 	## row height and overscan in px and rows, and the row that holds the focus.

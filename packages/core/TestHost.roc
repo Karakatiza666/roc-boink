@@ -9,15 +9,17 @@ import Await
 # Mount builds a live tree with one cell for each hole. A handler writes the
 # model, then only the scopes it can reach are refreshed.
 
-# One step of a scope path: an `each` item by key, or a keyed scope (`Html.focus_keyed`).
+# One step of a scope path: an `each` item by key, or a keyed scope (a `View.Keyed` that is no label scope).
 Step : [Item(Str), Key(Str)]
 
 # Counters: holes called, DOM writes made.
 Stats : { evals : U64, writes : U64 }
 
-# The kind of a write (4.6). `Quiet` changes no list an `each` shows. `Shape`
-# changes no item that stays in a list. Both: other than the items around the handler.
-Write : [Full, Quiet, Shape]
+# The kind of a write (4.6). `Select` (`on_select`, mode 3) writes only the selection:
+# it changes no list an `each` shows. `Shape` changes no item that stays in a list.
+# Both: other than the items around the handler. TestHost has no read sets, so labels
+# (`Attr.writes`) and the DVUI `quiet` hint change nothing here: a full write.
+Write : [Full, Select, Shape]
 
 # The origin of a handler's write: `up` is the scope of the list around its item.
 Origin : { up : Bool, write : Write }
@@ -40,7 +42,7 @@ LAttr(s) := [
 ]
 
 # The selection of an `each_sel`: selected key hole and its last value. Declared before `Live` (10).
-# `HasDeps`: the fingerprint hole of an `each_shared` and its last value.
+# `HasDeps`: the fingerprint hole of an `each_with` and its last value.
 LSel(s) := [NoSel, HasSel(Out.Text(s), Str), HasDeps(Out.Text(s), Str)]
 
 # What the host keeps for each mounted node.
@@ -199,7 +201,7 @@ event_of : Str -> Str
 event_of = |e| e.split_on(" ").first() ?? e
 
 write_of : U8 -> Write
-write_of = |m| if (m.bitwise_and(2) != 0) Quiet else if (m.bitwise_and(4) != 0) Shape else Full
+write_of = |m| if (m.bitwise_and(3) == 3) Select else if (m.bitwise_and(4) != 0) Shape else Full
 
 mount_list : List(View(s)), s, List(U64), List(Step), Stats -> (List(Live(s)), Stats)
 mount_list = |nodes, model, env, path, st|
@@ -358,7 +360,7 @@ refresh = |live, model, env, path, origin, w, g, st|
 				}
 				NoSel => (NoSel, [], st)
 			}
-			if w == Quiet {
+			if w == Select {
 				# No keys call and no reconcile: the list did not change.
 				(items, st1) = olds.fold(
 					([], st0),
@@ -763,9 +765,9 @@ refresh_all = |h, model, es| {
 		Ok(e) => es.fold(e.path, |p, e2| if (e2.path.len() < p.len()) e2.path else p)
 		Err(_) => []
 	}
-	# Quiet (shape) only when all handlers are quiet (shape) and write at the same scope.
+	# Select (shape) only when all handlers are selects (shape) and write at the same scope.
 	same = |w| es.all(|e| e.write == w and e.path == origin)
-	w = if (same(Quiet)) Quiet else if (same(Shape)) Shape else Full
+	w = if (same(Select)) Select else if (same(Shape)) Shape else Full
 	(live, stats) = refresh(h.live, model, [], [], origin, w, { old: h.model, on: w == Full }, { evals: 0, writes: 0 })
 	{ view: h.view, model, live, stats }
 }

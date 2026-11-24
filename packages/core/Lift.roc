@@ -40,7 +40,7 @@ Lift :: [].{
 	## host verifies: `child` reads and writes only under `labels`.
 	## `scope("todos", focus(todos, text_of(...)))`. A `Keyed` whose key starts with
 	## byte 1, so it costs no code of its own; a host without sets treats it as a plain
-	## scope (not as a `focus_keyed` one).
+	## scope.
 	scope : Str, View(s) -> View(s)
 	scope = |labels, child| Keyed("\u(1)${labels}", child)
 
@@ -126,23 +126,25 @@ Lift :: [].{
 	## reply, a task write) an unchanged list costs one `==` and no keys call,
 	## and a changed list refreshes only the items that are new or not `==` to
 	## their old value (and the item whose handler wrote). So a plain handler
-	## is about as cheap as a quiet or shape hint, up to the O(n) compare. The
+	## is about as cheap as a labelled or shape one, up to the O(n) compare. The
 	## host keeps the model from before the write for the compare: a write
 	## that changes the list copies it one time (docs/gpu/improve-A-model.md, 1.3).
 	##
 	## Signed zero: `==` says `0.0 == -0.0`, but `to_str` prints "0" and "-0".
 	## An item that changes only from one to the other keeps its old text. Use
-	## `each` (ungated) for items where that matters.
+	## `each` (ungated) for items where that matters. The gate, then the stored mark,
+	## then the each: on a host without the gate engine (the gate is its child) it is a
+	## stored `each`, so edit reports apply to it (W6).
 	each_eq : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
-	each_eq = |lens, key, item| gate_list(lens, each_of(lens, key, item, item_take(lens), item_put(lens), Bool.True))
+	each_eq = |lens, key, item| gate_list(lens, stored(each_of(lens, key, item, item_take(lens), item_put(lens), Bool.True)))
 
 	## `each_eq` over a list that `lens` computes (`each_computed`).
 	each_eq_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
 	each_eq_computed = |lens, key, item| gate_list(lens, Lift.each_computed(lens, key, item))
 
 	## `focus` with an equality gate: after a full write the part refreshes only
-	## when it is not `==` to its old value. No promise to keep (it replaces
-	## `focus_keyed`). Signed zero as for `each_eq`.
+	## when it is not `==` to its old value. No promise to keep. Signed zero as
+	## for `each_eq`.
 	focus_eq : Lens(s, a), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
 	focus_eq = |lens, child| Gate(|old, new, _, _, _| if (lens.read(old) == lens.read(new)) [] else [Bool.True], Lift.focus(lens, child))
 
@@ -199,10 +201,12 @@ Lift :: [].{
 
 	## A keyed list whose items also read and write the shared state behind
 	## `shared`. An item reads its own item (`local`) and the shared state
-	## (`shared`). The list watches a fingerprint of the shared state
-	## (`Str.inspect`): when it changes, after any write, from any scope and of
-	## any kind (also quiet and shape writes, and item writes), all items
-	## refresh. Other writes keep the rules of `each`.
+	## (`shared`). On a host with read sets the list sits right under a pair
+	## scope (`scope("rows|shared", ...)`): a write that overlaps the shared side
+	## refreshes all items, and an item handler labelled `@local` only its item.
+	## A host without sets (TestHost, DVUI) watches a fingerprint of the shared
+	## state (`Str.inspect`): when it changes, after any write, all items refresh.
+	## Other writes keep the rules of `each`.
 	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
 	each_with = |lens, key, sh, item| stored(EachBy(1, |s, env, d| range_of(lens.read(s), env, d).map(key), |s, _, _| Str.inspect(sh.read(s)), lift(item, with_zoom(lens, sh))))
 
@@ -211,8 +215,8 @@ Lift :: [].{
 	## cost two `==`; when the shared state changed, all items refresh; else
 	## only the items that changed (also after an item write: an item can
 	## write the shared state). Needs the gate engine (the desktop host, the
-	## web gates flavor). A quiet or shape hint promises the write changes no
-	## shared state either.
+	## web gates flavor). A shape hint promises the write changes no shared state
+	## either.
 	each_with_eq : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
 	each_with_eq = |lens, key, sh, item| {
 		diff = |old, new, _, _, map|
@@ -229,10 +233,6 @@ Lift :: [].{
 	## `each_with_eq` with the `shared` field of the model (`Lens.shared`).
 	each_shared_eq : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r }) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
 	each_shared_eq = |lens, key, item| Lift.each_with_eq(lens, key, Lens.shared({}), item)
-
-	## `each_with` with the `shared` field of the model (`Lens.shared`).
-	each_shared : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
-	each_shared = |lens, key, item| Lift.each_with(lens, key, Lens.shared({}), item)
 
 	## liftMC: show `child` on the `Ok` part, and nothing on `Err`.
 	focus_try : Lens(s, Try(a, e)), View(a) -> View(s)
@@ -568,7 +568,7 @@ with_zoom = |lens, sh| {
 		},
 		put: |s, env, d, p| sh.modify(item_put(lens)(s, env, d, p.local), |_| p.shared),
 		step: 1,
-		# No `on_list` in an item of an `each_shared`.
+		# No `on_list` in an item of an `each_with`.
 		list: Err(Pass),
 		drop: Ok(
 			|s, env, d, p| {
@@ -807,7 +807,7 @@ lift_attr = |attr, z|
 		OnList(e, f) =>
 			match z.list {
 				Ok(lw) => On(e, 1, Pure(|s, env, d, ev| lw(s, env, d, |i, xs| f(ev, i, xs))))
-				Err(Pass) => crash "on_list is not in the item template of an each (each_sel and each_shared have none)"
+				Err(Pass) => crash "on_list is not in the item template of an each (each_sel and each_with have none)"
 			}
 		Select(e) =>
 			match z.select {

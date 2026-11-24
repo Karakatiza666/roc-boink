@@ -1,4 +1,4 @@
-app [Model, init!, ops, view] {
+app [Model, init!, view] {
 	pf: platform "../platforms/shpadoinkle/main.roc",
 	random: "https://github.com/niclas-ahden/roc-prng/releases/download/0.4.0/C3JpBYoPwC9SN5aweoh1Dux2K3iy4vfMTdAsWooE1HF5.tar.zst",
 	core: "../packages/core/main.roc",
@@ -10,7 +10,6 @@ import core.View
 import core.Attr
 import core.Lens
 import core.Ctx
-import core.Template
 import random.Random
 
 # The js-framework-benchmark table app on the block host, for
@@ -96,9 +95,6 @@ colours = ["red", "yellow", "blue", "green", "pink", "brown", "purple", "brown",
 nouns : List(Str)
 nouns = ["table", "chair", "house", "bbq", "desk", "car", "pony", "cookie", "sandwich", "burger", "pizza", "mouse", "keyboard"]
 
-# The op list of the view, for the hosts with read sets (scripts/l3-sets.sh).
-ops : (U32 -> Ctx(Model)) -> Template(Model)
-ops = |cx| Template.lower(view, cx)
 
 view : View(Model)
 view =

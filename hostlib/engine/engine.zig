@@ -894,8 +894,9 @@ pub fn Engine(comptime H: type) type {
         }
 
         /// The kind of the last write (rule 4.6). `quiet`: it changed no list an `each`
-        /// shows (`on_at`, `on_select`), so the refresh skips the keys holes and the
-        /// items off the origin path. `shape`: it changed no item that stays in a list
+        /// shows, so the refresh skips the keys holes and the items off the origin path:
+        /// `on_select` (it writes the selection), and on a host without sets the DVUI
+        /// `quiet` hint (`compile.zig` clears it with sets, W6: the labels say it). `shape`: it changed no item that stays in a list
         /// (`on_shape`), so the refresh reconciles each list and skips the kept items
         /// off the origin path.
         pub const Write = enum { full, quiet, shape };

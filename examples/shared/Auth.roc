@@ -3,7 +3,7 @@ import core.View
 
 ## A composable: the login state, its actions and its views. It works on any
 ## model or part that has `shared.auth` (`Auth.In`): the root model, or the
-## part of a `focus_shared` or `each_shared` scope. A component imports it; its
+## part of a `focus` of `local.with_shared(Lens.shared({}))` or an `each_with` item. A component imports it; its
 ## parent does not pass it down.
 Auth :: [].{
 	State : { user : Str }

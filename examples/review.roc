@@ -4,7 +4,7 @@ app [Model, init!, view] {
 	html: "../packages/html/main.roc",
 }
 
-import html.Html exposing [attr, class, class_of, each, each_sel, el, focus_keyed, focus_try, on_blur, on_click, on_click_select, on_click_with, on_list, show, text, text_of]
+import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, focus_try, on_blur, on_click, on_click_select, on_click_with, on_list, scope, show, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
@@ -27,7 +27,8 @@ Name : { id : Str, name : Str, blurs : U64 }
 # 3. A `blur` handler on a box with an input in it. `blur` does not bubble:
 #    the box never has the focus, so its handler never runs.
 #
-# 4. Two `focus_keyed` scopes with the same lens: a broken promise on purpose.
+# 4. Two label scopes, "ra" and "rb", with a `focus` of the same lens: their labels
+#    miss what they read, a broken promise on purpose.
 #    The write in "ra" makes the `focus_try` in "rb" an `Err`. The check mode
 #    must tell the broken promise, not crash in the hidden part.
 #
@@ -145,7 +146,7 @@ view =
 			el("ol", [attr("id", "names")], [each(names_lens, |x| x.id, name_view)]),
 			el("div", [attr("id", "box"), on_blur(|m| { ..m, box_blurs: m.box_blurs + 1 })], [el("input", [attr("id", "inner")], []), text_of(|m| m.box_blurs.to_str())]),
 			el("button", [attr("id", "other")], [text("other")]),
-			focus_keyed("ra", r_lens, el("button", [attr("id", "rclear"), on_click(|_| Err(None))], [text("clear")])),
+			scope("ra", focus(r_lens, el("button", [attr("id", "rclear"), on_click(|_| Err(None))], [text("clear")]))),
 			el("p", [attr("id", "left")], [each(left_lens, |x| x.id, late_view)]),
 			el("p", [attr("id", "right")], [each(right_lens, |x| x.id, late_view)]),
 			button("dropleft", |m| { ..m, left: [] }),
@@ -169,7 +170,7 @@ view =
 				),
 			),
 			el("p", [attr("id", "saved")], [text_of(|m| m.saved.to_str())]),
-			focus_keyed("rb", r_lens, el("p", [attr("id", "rshow")], [focus_try(same({}), text_of(|n| n.to_str()))])),
+			scope("rb", focus(r_lens, el("p", [attr("id", "rshow")], [focus_try(same({}), text_of(|n| n.to_str()))]))),
 			text("end"),
 		],
 	)

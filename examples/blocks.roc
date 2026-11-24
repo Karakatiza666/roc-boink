@@ -4,15 +4,16 @@ app [Model, init!, view] {
 	html: "../packages/html/main.roc",
 }
 
-import html.Html exposing [attr, bool_of, class, class_of, each, el, focus_keyed, on_click, on_click_at, on_click_remove, on_click_shape, on_click_with, on_input_at, prop_of, show, style_of, switch, text, text_of]
+import html.Html exposing [attr, bool_of, class, class_of, each, el, focus, on_click, on_click_remove, on_click_shape, on_click_with, on_input, prop_of, scope, show, style_of, switch, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
 
 # A test app for the block host (tests/e2e/blocks_test.roc): keyed
-# reorder, nested `each`, `show`, `switch`, `focus_keyed`, styles, boolean
-# attributes, a `Ctx` reply that goes to a moved or removed item, and a quiet
-# write (`on_input_at`) that does not visit the items.
+# reorder, nested `each`, `show`, `switch`, label scopes, styles, boolean
+# attributes, a `Ctx` reply that goes to a moved or removed item, and a labelled
+# root write (`.writes("/note")`) that does not visit the items: the list is in the
+# scope `items`, so its keys read only `items`.
 Item : { id : Str, n : I64, tags : List(Str) }
 
 Model : { items : List(Item), next : U64, on : Bool, mode : Str, a : I64, b : I64, color : Str, note : Str }
@@ -35,12 +36,6 @@ new_item = |i| { id: "i${i.to_str()}", n: 0, tags: ["t${i.to_str()}", "u${i.to_s
 items_lens : Lens(Model, List(Item))
 items_lens = Lens.new(|m| m.items, |m, f| { ..m, items: f(m.items) })
 
-note_lens : Lens(Model, Str)
-note_lens = Lens.new(|m| m.note, |m, f| { ..m, note: f(m.note) })
-
-n_lens : Lens(Item, I64)
-n_lens = Lens.new(|i| i.n, |i, f| { ..i, n: f(i.n) })
-
 tags_lens : Lens(Item, List(Str))
 tags_lens = Lens.new(|i| i.tags, |i, f| { ..i, tags: f(i.tags) })
 
@@ -53,8 +48,9 @@ item_view =
 			text_of(|i| "${i.id}:${i.n.to_str()}"),
 			el("button", [class("inc"), on_click(|i| { ..i, n: i.n + 1 })], [text("+")]),
 			el("button", [class("del"), on_click_remove({})], [text("x")]),
-			# A quiet write in an item: the item around it still refreshes.
-			el("button", [class("ten"), on_click_at(n_lens, |n| n + 10)], [text("+10")]),
+			# An item label (docs/SHPADOINKLE_WRITES.md 3.7): `[].n` is `items[].n`, which keeps
+			# the list. The item around it still refreshes.
+			el("button", [class("ten"), on_click(|i| { ..i, n: i.n + 10 }).writes("[].n")], [text("+10")]),
 			el(
 				"button",
 				[
@@ -70,7 +66,7 @@ item_view =
 			),
 			# A shape write in an item: the item refreshes, its kept tags do not.
 			el("button", [class("tag"), on_click_shape(|i| { ..i, n: i.n + 1, tags: i.tags.append("v${i.n.to_str()}") })], [text("tag")]),
-			el("span", [], [each(tags_lens, |t| t, el("b", [], [text_of(|t| t)]))]),
+			el("span", [], [scope("[].tags", each(tags_lens, |t| t, el("b", [], [text_of(|t| t)])))]),
 		],
 	)
 
@@ -103,12 +99,12 @@ view =
 			button("toggle", |m| { ..m, on: !m.on }),
 			button("mode", |m| { ..m, mode: if m.mode == "a" "b" else if m.mode == "b" "c" else "a" }),
 			button("paint", |m| { ..m, color: if m.color == "red" "blue" else "red" }),
-			el("ul", [], [each(items_lens, |i| i.id, item_view)]),
+			el("ul", [], [scope("items", each(items_lens, |i| i.id, item_view))]),
 			show(|m| m.on, el("p", [attr("id", "shown")], [text_of(|m| "count ${m.items.len().to_str()}")])),
 			switch(|m| m.mode, branch),
-			focus_keyed("a", Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) }), counter("a")),
-			focus_keyed("b", Lens.new(|m| m.b, |m, f| { ..m, b: f(m.b) }), counter("b")),
+			scope("a", focus(Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) }), counter("a"))),
+			scope("b", focus(Lens.new(|m| m.b, |m, f| { ..m, b: f(m.b) }), counter("b"))),
 			el("div", [attr("id", "styled"), style_of("color", |m| m.color), style_of("width", |_| "10px"), bool_of("hidden", |m| !m.on)], []),
-			el("input", [attr("id", "note"), prop_of("value", |m| m.note), on_input_at(note_lens, |v, _| v)], []),
+			el("input", [attr("id", "note"), prop_of("value", |m| m.note), on_input(|v, m| { ..m, note: v }).writes("/note")], []),
 		],
 	)

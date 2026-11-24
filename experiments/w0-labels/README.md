@@ -56,3 +56,5 @@ can reach, not of what an unchanged L3 app gets.
 | `relabel.patch` | `Template.relabel`, which sets the `b` of each op, also in switch branches. Apply it to run the apps; not part of the package |
 | `on-str.patch` | The `Str` field in `Attr.On` (`On(event, mode, labels, act)`) for the size check, with `Template.lower` putting it in `b`. Web packages only (`Dvui` and the desktop `Window` not changed) |
 | `run.sh` | Builds and runs the comparison and the browser tests (see its header) |
+
+The two apps use forms that W6 removed from `Html` (`on_at`, `on_input_at`, `on_click_at`, `focus_keyed`; docs/SHPADOINKLE_WRITES.md 5). They are a record of W0: run them at commit `29f8322` or earlier.

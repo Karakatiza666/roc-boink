@@ -129,7 +129,7 @@ const Web = struct {
     pub const style_groups = true;
     /// The DOM starts with every boolean attribute false.
     pub const mount_writes_false = false;
-    pub const hint_quiet = ".quiet(), on_at, on_input_at, on_click_at or on_select";
+    pub const hint_quiet = "on_select";
     pub const hint_shape = ".keeps_items(), on_shape or on_click_shape";
     pub const hint_gate = "each or focus";
 

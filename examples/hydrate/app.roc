@@ -4,7 +4,7 @@ app [Model, init!, view] {
 	html: "../../packages/html/main.roc",
 }
 
-import html.Html exposing [attr, bool_of, class, class_of, each, el, every, focus_keyed, on_click, on_input_at, prop_of, show, style_of, switch, text, text_of]
+import html.Html exposing [attr, bool_of, class, class_of, each, el, every, focus, on_click, on_input, prop_of, scope, show, style_of, switch, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
@@ -36,9 +36,6 @@ new_item = |i| { id: "i${i.to_str()}", n: 0, tags: ["t${i.to_str()}"] }
 items_lens : Lens(Model, List(Item))
 items_lens = Lens.new(|m| m.items, |m, f| { ..m, items: f(m.items) })
 
-name_lens : Lens(Model, Str)
-name_lens = Lens.new(|m| m.name, |m, f| { ..m, name: f(m.name) })
-
 tags_lens : Lens(Item, List(Str))
 tags_lens = Lens.new(|i| i.tags, |i, f| { ..i, tags: f(i.tags) })
 
@@ -52,7 +49,7 @@ item_view =
 			text(": "),
 			text_of(|i| i.n.to_str()),
 			el("button", [class("inc"), on_click(|i| { ..i, n: i.n + 1 })], [text("+")]),
-			each(tags_lens, |t| t, el("b", [], [text_of(|t| t)])),
+			scope("[].tags", each(tags_lens, |t| t, el("b", [], [text_of(|t| t)]))),
 		],
 	)
 
@@ -72,19 +69,19 @@ view =
 		[
 			el("p", [attr("id", "hello")], [text("Hello, "), text_of(|m| m.name), text("!")]),
 			el("p", [attr("id", "pair")], [text_of(|m| m.name), text_of(|m| m.empty), text_of(|m| m.mode), text("<&>")]),
-			el("input", [attr("id", "name"), prop_of("value", |m| m.name), on_input_at(name_lens, |v, _| v)], []),
+			el("input", [attr("id", "name"), prop_of("value", |m| m.name), on_input(|v, m| { ..m, name: v }).writes("name")], []),
 			el("button", [attr("id", "add"), on_click(|m| { ..m, items: m.items.append(new_item(m.next)), next: m.next + 1 })], [text("add")]),
 			el("button", [attr("id", "toggle"), on_click(|m| { ..m, on: !m.on })], [text("toggle")]),
 			el("button", [attr("id", "mode"), on_click(|m| { ..m, mode: if m.mode == "a" "b" else "a" })], [text("mode")]),
 			el("button", [attr("id", "reverse"), on_click(|m| { ..m, items: m.items.rev() })], [text("reverse")]),
 			# The anchor of this `show` comes before the items. The static render has no anchor, so hydration adds it.
-			el("ul", [], [text("items:"), show(|m| !m.on, el("li", [attr("id", "none")], [text("off")])), each(items_lens, |i| i.id, item_view)]),
+			el("ul", [], [text("items:"), show(|m| !m.on, el("li", [attr("id", "none")], [text("off")])), scope("items", each(items_lens, |i| i.id, item_view))]),
 			# Rows directly in a table: the view and the server HTML both have the tbody the parser adds.
-			el("table", [attr("id", "tab")], [each(items_lens, |i| i.id, el("tr", [], [el("td", [], [text_of(|i| i.id)])]))]),
+			el("table", [attr("id", "tab")], [scope("items", each(items_lens, |i| i.id, el("tr", [], [el("td", [], [text_of(|i| i.id)])])))]),
 			show(|m| m.on, el("p", [attr("id", "shown"), style_of("color", |_| "green"), bool_of("hidden", |_| False)], [text_of(|m| "count ${m.items.len().to_str()}")])),
 			show(|m| !m.on, el("p", [attr("id", "off")], [text("off")])),
 			el("div", [attr("id", "branch")], [switch(|m| m.mode, branch)]),
-			focus_keyed("a", Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) }), el("button", [attr("id", "a"), on_click(|n| n + 1)], [text_of(|n| "a=${n.to_str()}")])),
+			scope("a", focus(Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) }), el("button", [attr("id", "a"), on_click(|n| n + 1)], [text_of(|n| "a=${n.to_str()}")]))),
 			el("span", [attr("id", "ticks")], [text_of(|m| m.ticks.to_str())]),
 			# A style element's text is raw text: the static render and the templates write it
 			# with no escapes, so `>` stays a child combinator in the server HTML too.

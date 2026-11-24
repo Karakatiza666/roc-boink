@@ -1,14 +1,13 @@
-app [Model, init!, ops, view] {
+app [Model, init!, view] {
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 	pf: platform "../platforms/shpadoinkle/main.roc",
 }
 
-import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, focus_keyed, on_click, on_edit, on_click_at, on_click_await, on_click_list, on_click_remove, on_click_select, on_click_with, on_input_at, on_port, scope, show, switch, text, text_of]
+import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, on_click, on_edit, on_click_await, on_click_list, on_click_remove, on_click_select, on_click_with, on_input, on_port, scope, show, switch, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
-import core.Template
 
 # A test app for the review of the block host (tests/e2e/stress_test.roc):
 # items with a selection, a `switch` as the item (its anchor is the first node
@@ -32,16 +31,14 @@ rows_lens = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 sel_lens : Lens(Model, Str)
 sel_lens = Lens.new(|m| m.sel, |m, f| { ..m, sel: f(m.sel) })
 
-note_lens : Lens(Model, Str)
-note_lens = Lens.new(|m| m.note, |m, f| { ..m, note: f(m.note) })
-
 tags_lens : Lens(Row, List(Str))
 tags_lens = Lens.new(|r| r.tags, |r, f| { ..r, tags: f(r.tags) })
 
-n_lens : Lens(Row, I64)
-n_lens = Lens.new(|r| r.n, |r, f| { ..r, n: f(r.n) })
-
-# The part of a row with no selection: nested `each`, `show`, a quiet write.
+# The part of a row with no selection: nested `each`, `show`, item writes. Their labels
+# (docs/SHPADOINKLE_WRITES.md 3.7) name fields of the row (`[].n` is `rows[].n` in the
+# scope `/rows` around it) and keep the list of rows: no keys call for either list of the
+# rows. The tags are in the scope `[].tags`, so their keys read `rows[].tags`, which the
+# writes of other fields miss.
 row_body : View(Row)
 row_body =
 	el(
@@ -49,9 +46,9 @@ row_body =
 		[],
 		[
 			show(|r| r.open, el("i", [], [text("open")])),
-			el("span", [], [each(tags_lens, |t| t, el("b", [class("tag"), on_click_remove({})], [text_of(|t| t)]))]),
-			el("button", [class("addtag"), on_click(|r| { ..r, tags: r.tags.append("${r.id}-${r.tn.to_str()}"), tn: r.tn + 1 })], [text("+tag")]),
-			el("button", [class("ten"), on_click_at(n_lens, |n| n + 10)], [text("+10")]),
+			el("span", [], [scope("[].tags", each(tags_lens, |t| t, el("b", [class("tag"), on_click_remove({})], [text_of(|t| t)])))]),
+			el("button", [class("addtag"), on_click(|r| { ..r, tags: r.tags.append("${r.id}-${r.tn.to_str()}"), tn: r.tn + 1 }).writes("[].tags [].tn")], [text("+tag")]),
+			el("button", [class("ten"), on_click(|r| { ..r, n: r.n + 10 }).writes("[].n")], [text("+10")]),
 		],
 	)
 
@@ -73,10 +70,10 @@ row_branch = |key|
 			[class_of(|w| if (w.selected()) "sel ${key}" else key)],
 			[
 				in_rows(text_of(|w| "${w.item().id}:${w.item().n.to_str()}:${w.item().pings.to_str()}")),
-				in_rows(el("button", [class("inc"), on_click(|w| w.map(|r| { ..r, n: r.n + 1 }))], [text("+")])),
+				in_rows(el("button", [class("inc"), on_click(|w| w.map(|r| { ..r, n: r.n + 1 })).writes("[].n")], [text("+")])),
 				in_rows(el("button", [class("del"), on_click_remove({})], [text("x")])),
 				scope("/sel", el("button", [class("pick"), on_click_select({})], [text("pick")])),
-				in_rows(el("button", [class("open"), on_click(|w| w.map(|r| { ..r, open: !r.open }))], [text("open")])),
+				in_rows(el("button", [class("open"), on_click(|w| w.map(|r| { ..r, open: !r.open })).writes("[].open")], [text("open")])),
 				in_rows(
 					el(
 						"button",
@@ -176,7 +173,7 @@ rotate = |m| if m.rows.len() > 1 Move(m, m.rows.len() - 1, 0) else Keep(m)
 drop : Model -> Html.Edit(Model, Row)
 drop = |m| if m.rows.is_empty() Keep(m) else Remove(m, [0])
 
-# Select the next row with a quiet root write.
+# Select the next row with a root write of the selection.
 sel_next : Str, List(Row) -> Str
 sel_next = |cur, rows| {
 	ids = rows.map(|r| r.id)
@@ -206,13 +203,9 @@ view =
 			scope("on", show(|m| m.on, el("div", [attr("id", "plain")], [scope("/rows", each(rows_lens, |r| r.id, plain_row))]))),
 			# The key reads the mode; the branches say what they read and write.
 			scope("mode", switch(|m| m.mode, branch)),
-			scope("a", focus_keyed("a", Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) }), counter("a"))),
-			scope("b", focus_keyed("b", Lens.new(|m| m.b, |m, f| { ..m, b: f(m.b) }), counter("b"))),
-			el("input", [attr("id", "note"), on_input_at(note_lens, |v, _| v).writes("note")], []),
+			scope("a", focus(Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) }), counter("a"))),
+			scope("b", focus(Lens.new(|m| m.b, |m, f| { ..m, b: f(m.b) }), counter("b"))),
+			el("input", [attr("id", "note"), on_input(|v, m| { ..m, note: v }).writes("note")], []),
 			el("p", [attr("id", "sel")], [scope("sel", text_of(|m| m.sel))]),
 		],
 	)
-
-# The view lowered as it is, for the platform flavors that take an op list.
-ops : (U32 -> Ctx(Model)) -> Template(Model)
-ops = |cx| Template.lower(view, cx)

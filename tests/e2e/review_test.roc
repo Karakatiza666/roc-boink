@@ -49,10 +49,10 @@ main! = |_args| {
 		Err(RenderLaw(law))
 	}?
 
-	# 4. A broken focus_keyed promise with a focus_try in the skipped scope:
+	# 4. A broken label promise with a focus_try in the skipped scope:
 	# the check mode tells it and does not crash. The law is broken on purpose.
 	page.find("#rclear").click!()?
-	expect_eq!(page, "app.promises.at(-1)", "broken promise: focus_keyed: a write in scope \"ra\" skipped scope \"rb\", but it changed. The keys must name disjoint lenses: the flag of a show changed from \"true\" to \"false\"", HiddenPart)?
+	expect_eq!(page, "app.promises.at(-1)", "broken promise: read set: after the \"click\" handler, whose write set the template states, the flag of a show changed from \"true\" to \"false\"", HiddenPart)?
 	page.find("#flip").click!()?
 	expect_eq!(page, "app.law.checks > 8000", "true", AliveAfter)?
 	browser.close!()?

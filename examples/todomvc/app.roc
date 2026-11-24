@@ -1,4 +1,4 @@
-app [Model, init!, ops, view] {
+app [Model, init!, view] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/shpadoinkle/main.roc",
@@ -8,15 +8,13 @@ import html.Html
 import core.View
 import core.Lens
 import core.Ctx
-import core.Template
 
 # TodoMVC on the block host. The view is the one in tests/unit/TodoMvc.roc,
 # where the test backend checks it, with one change: the checkboxes listen to
 # `change` and set the state (the Joy TodoMVC tests send `change`). The parts that
 # read or write one field are in a label scope (`Html.scope`), and the root handlers
 # say what they write (`.writes`), so a host with read sets skips the holes a write
-# does not reach (docs/SHPADOINKLE_WRITES.md 3.1). `ops` is the view lowered as it is,
-# for the platform flavors that take an op list (scripts/roc-build-app.sh).
+# does not reach (docs/SHPADOINKLE_WRITES.md 3.1).
 Todo : { id : Str, title : Str, done : Bool, editing : Bool, draft : Str }
 
 Model : { todos : List(Todo), draft : Str, filter : Str, next_id : U64 }
@@ -48,8 +46,8 @@ view =
 								Html.class("new-todo"),
 								Html.attr("placeholder", "What needs to be done?"),
 								Html.prop_of("value", |m| m.draft),
-								# Typing changes no list, so the refresh skips the todo items.
-								Html.on_input_at(draft_lens, |v, _| v),
+								# Typing writes the scope, `draft`, which no list reads: the refresh skips the todo items.
+								Html.on_input(|v, m| { ..m, draft: v }),
 								# An add keeps the todos it does not add, so the refresh skips them.
 								Html.on_shape("keydown", add_key).writes("draft /todos /next_id"),
 							],
@@ -132,12 +130,6 @@ new_todo = |id, title| { id: "t${id.to_str()}", title, done: False, editing: Fal
 todos_lens : Lens(Model, List(Todo))
 todos_lens = Lens.new(|m| m.todos, |m, f| { ..m, todos: f(m.todos) })
 
-draft_lens : Lens(Model, Str)
-draft_lens = Lens.new(|m| m.draft, |m, f| { ..m, draft: f(m.draft) })
-
-filter_lens : Lens(Model, Str)
-filter_lens = Lens.new(|m| m.filter, |m, f| { ..m, filter: f(m.filter) })
-
 left : Model -> U64
 left = |m| m.todos.keep_if(|t| !t.done).len()
 
@@ -171,7 +163,7 @@ filter_link = |key, href, label|
 				"/filter",
 				Html.el(
 					"a",
-					[Html.attr("href", href), Html.class_of(|m| if (m.filter == key) "selected" else ""), Html.on_click_at(filter_lens, |_| key)],
+					[Html.attr("href", href), Html.class_of(|m| if (m.filter == key) "selected" else ""), Html.on_click(|m| { ..m, filter: key })],
 					[Html.text(label)],
 				),
 			),
@@ -245,6 +237,3 @@ todo_item =
 			),
 		],
 	)
-
-ops : (U32 -> Ctx(Model)) -> Template(Model)
-ops = |cx| Template.lower(view, cx)

@@ -24,17 +24,6 @@ expect {
 	h.writes() == 3 and h.lawful()
 }
 
-# focus_keyed: a write in scope "a" skips the keyed sibling "b", but not the unkeyed focus.
-expect {
-	la = Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) })
-	lb = Lens.new(|m| m.b, |m, f| { ..m, b: f(m.b) })
-	part : View(I64)
-	part = Html.el("p", [Html.on_click(|n| n + 1)], [Html.text_of(|n| n.to_str())])
-	view = Html.el("div", [], [Html.focus_keyed("a", la, part), Html.focus_keyed("b", lb, part), Html.focus(lb, part)])
-	h = TestHost.start(view, { a: 0, b: 0 }).fire_on("p", 0, "click", "")
-	h.evals() == 2 and h.writes() == 1 and h.lawful() and h.model() == { a: 1, b: 0 }
-}
-
 # Nested each: remove_if removes the item of the nearest each. Only the hot row is visited.
 expect {
 	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
@@ -85,40 +74,6 @@ expect {
 	h2 = h.fire_on("p", 0, "click", "")
 	h3 = h2.fire_on("div", 0, "keydown", "b!")
 	h.lawful() and h2.lawful() and h3.lawful() and h2.model() == { rows: ["b!", "c"], sel: "a" } and h3.html() == "<div><p class=\"on\">b!</p><p class=\"\">c</p></div>"
-}
-
-# `on_input_at`: a write that changes no list does not call the keys hole or visit the items.
-expect {
-	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
-	name = Lens.new(|m| m.name, |m, f| { ..m, name: f(m.name) })
-	items = Html.each(xs, |x| x, Html.el("p", [], [Html.text_of(|x| x)]))
-	quiet = Html.el("div", [], [Html.el("input", [Html.prop_of("value", |m| m.name), Html.on_input_at(name, |v, _| v)], []), items])
-	loud = Html.el("div", [], [Html.el("input", [Html.prop_of("value", |m| m.name), Html.on_input(|v, m| { ..m, name: v })], []), items])
-	model = { xs: ["a", "b", "c"], name: "" }
-	h = TestHost.start(quiet, model).fire_on("input", 0, "input", "z")
-	h2 = TestHost.start(loud, model).fire_on("input", 0, "input", "z")
-	h.evals() == 1 and h.writes() == 1 and h.lawful() and h2.evals() == 5 and h2.model() == h.model()
-}
-
-# `on_input_at` with a handler that is not quiet on the same event: the refresh is not quiet.
-expect {
-	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
-	name = Lens.new(|m| m.name, |m, f| { ..m, name: f(m.name) })
-	input = Html.el("input", [Html.on_input_at(name, |v, _| v), Html.on_input(|v, m| { ..m, xs: m.xs.append(v) })], [])
-	view = Html.el("div", [], [input, Html.each(xs, |x| x, Html.el("p", [], [Html.text_of(|x| x)]))])
-	h = TestHost.start(view, { xs: ["a"], name: "" }).fire_on("input", 0, "input", "z")
-	h.lawful() and h.count("p") == 2
-}
-
-# `on_input_at` in an item: the item around the handler refreshes, the other items do not.
-expect {
-	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
-	draft = Lens.new(|r| r.draft, |r, f| { ..r, draft: f(r.draft) })
-	row = Html.el("input", [Html.prop_of("value", |r| r.draft), Html.on_input_at(draft, |v, _| v)], [])
-	view = Html.el("div", [], [Html.text_of(|m| m.rows.len().to_str()), Html.each(rows, |r| r.id, row)])
-	h = TestHost.start(view, { rows: ["a", "b", "c"].map(|id| { id, draft: "" }) }).fire_on("input", 1, "input", "z")
-	# Root text and the value of item "b".
-	h.evals() == 2 and h.writes() == 1 and h.lawful()
 }
 
 # Subscriptions fire as elements "every" and "window". Fire by position also works.
@@ -197,17 +152,16 @@ expect {
 # ---- equality gates (docs/gpu/improve-A-model.md, 1) ----
 
 # A gated each after a plain write that leaves the list alone: no keys call, no item visited.
-# With the `.quiet()` hint it is the same; the ungated each calls the keys hole and every item.
+# The ungated each calls the keys hole and every item (TestHost has no read sets).
 expect {
 	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
-	input = |items, hint| Html.el("div", [], [Html.el("input", [Html.prop_of("value", |m| m.name), hint(Html.on_input(|v, m| { ..m, name: v }))], []), items])
+	input = |items| Html.el("div", [], [Html.el("input", [Html.prop_of("value", |m| m.name), Html.on_input(|v, m| { ..m, name: v })], []), items])
 	gated = Html.each_eq(xs, |x| x, Html.el("p", [], [Html.text_of(|x| x)]))
 	plain = Html.each(xs, |x| x, Html.el("p", [], [Html.text_of(|x| x)]))
 	model = { xs: ["a", "b", "c"], name: "" }
-	h = TestHost.start(input(gated, |a| a), model).fire_on("input", 0, "input", "z")
-	h2 = TestHost.start(input(plain, |a| a.quiet()), model).fire_on("input", 0, "input", "z")
-	h3 = TestHost.start(input(plain, |a| a), model).fire_on("input", 0, "input", "z")
-	h.evals() == 1 and h.lawful() and h2.evals() == 1 and h2.lawful() and h3.evals() == 5 and h.model() == h3.model()
+	h = TestHost.start(input(gated), model).fire_on("input", 0, "input", "z")
+	h3 = TestHost.start(input(plain), model).fire_on("input", 0, "input", "z")
+	h.evals() == 1 and h.lawful() and h3.evals() == 5 and h.model() == h3.model()
 }
 
 # A gated each after a root write that changes one item: the keys hole and that item only.
