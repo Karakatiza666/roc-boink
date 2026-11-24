@@ -42,6 +42,19 @@ longer or shorter string.
   `POST /__boink/keep`.
 - Fix: `dev-client.js` took the root element (`id="app"`) for `window.app` before the mount.
 
+### Engine: a dev swap frees its memory, the engine gives the root (D3a)
+
+- `hostlib/engine/engine.zig` has `rootBlock()` (the live root block), `removeRoot()` (a
+  host's unmount) and, with `H.dev` only, `devDeinit()`: it frees the templates, the op list
+  of the last `devSwap` with its strings, and the view it borrows from. A host no longer
+  tracks the allocations of a swap or assumes that block 0 is the root
+  (docs/TEMPLATES_DESIGN.md 12.1, D3a result).
+- `devSwap` mounts its new root in block 0 also when the generation of block 0 wraps
+  (after 4096 swaps). Before, the root was then another block, and the refresh, which
+  starts at block 0, read a freed block.
+- New test `hostlib/engine/engine_dev_test.zig` (in `zig build test`).
+- The release wasm does not change (byte-identical).
+
 ### Tooling: `boink dev` keeps the model in its copy of the app (D4b)
 
 - `boink dev` stages every app in `<app dir>/.boink/<app>/`, L3 apps too (docs/DEV-MODEL-KEEP.md

@@ -14,4 +14,5 @@ test {
     _ = compile;
     _ = keyed;
     _ = lis;
+    _ = @import("engine_dev_test.zig");
 }

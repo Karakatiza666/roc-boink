@@ -647,6 +647,7 @@ Not decided. Closures in the model (a view or a handler held as data) rule out 1
 | D1 (done 2026-11-24): `boink dev` on the web host with level 1; errors over the page; the last good build stays | An edit of `examples/todomvc/app.roc` (L3) and of a hole in `TodoMvc.boink` each reach the page; a build error does not stop the page. Pass: `scripts/dev-web.sh` (CI step `dev-web`), D1 result below |
 | D2 (done 2026-11-24): level 2 on the web host | An edit of a class and of a static text in `TodoMvc.boink` reaches the page with no roc run, and the todos typed before are there. Target: under 100 ms from save to paint. A release wasm is byte-identical to one built before D2. Pass: median 48 ms; D2 result below |
 | D3: levels 1 and 2 on desktop and dvui | The same two edits in a desktop template app; the window keeps its place |
+| D3a (done 2026-11-24): the engine frees what a swap keeps and gives the root | A test swaps twice (the first when the root's generation wraps), finds the root only through the engine, then unmounts and frees with the leak-checking allocator: no leak. Release wasm byte-identical. D3a result below |
 | D4: probe for level 3, then build one way | The L3 TodoMVC keeps its todos over an edit of its view |
 
 **D1 result (2026-11-24).** What was built:
@@ -693,6 +694,27 @@ Release: the hosts of the other flavors are byte-identical to those of HEAD (sha
 Test: `scripts/dev-web.sh` (CI step `dev-web`, now after `zig build host boink`), 37 checks: a text edit 5 times, a class edit and a moved hole reach the page with no build (the terminal's build count stays), the todos stay, the moved links keep their own holes and handlers, a new page gets the markup in `hello`, a hole edit is still level 1, and the fix of a broken hole is level 2 (its code is the running build's). Mutants: no level-2 path in boink fails 5 checks; a model lost at the swap fails 6; the number map off fails 3.
 
 Limits: focus, scroll and text selection are lost at a swap (a new mount). A switch branch, a component and a plain view are level 1. A keyed reply sent to the root before a swap goes nowhere (the root has a new handle).
+
+**D3a result (2026-11-24).** The engine frees what a swap keeps and gives the root block, so a host does not track the allocations of `devSwap` and does not find the root itself (`docs/gpu/blitz-design.md`, D3a row). In `hostlib/engine/engine.zig`:
+
+| API | Hosts | What it does |
+|---|---|---|
+| `rootBlock() ?u32` | all | The live root block, or null. The root is block 0: the first block a host mounts, and the root that each `devSwap` mounts |
+| `removeRoot()` | all | A host's unmount: removes the live root block, its children and their nodes. Nothing when no root is live |
+| `devDeinit()` | `H.dev` only | At exit, after `removeRoot`: `freeAllTemplates`, then the op list of the last swap and its strings (`H.dropStr`), then the root op list that the ops borrow functions from (`H.dropLowered`). It is safe with no swap |
+
+Why the root stays block 0: `refreshAll` and the debug check (`verify`) start at block 0. A swap frees the old root last, so the new root takes index 0 again. But the engine does not use a block again when its generation wraps, so after 4096 swaps the new root was another block, the refresh read a freed block, and an unmount of block 0 left the root. Now `devSwap` frees index 0 for the new root also when its generation wraps (a handle of its first generation is 4096 swaps old), and it fails when the new root is not block 0. A first try kept the root index in a variable that `refreshAll` read with `H.dev` only. It changed the release host objects (the numbers of the anonymous symbols, as in D2), so `refreshAll` and `verify` stay as they were.
+
+| Check | Result |
+|---|---|
+| Test `hostlib/engine/engine_dev_test.zig` (in `zig build test`): a fake host, two swaps (the first when the root's generation wraps), a swap that does not fit, two refreshes, `removeRoot`, `devDeinit`, under the leak-checking allocator. It finds the root only through `rootBlock` | Pass |
+| Mutant: `devDeinit` frees only the templates | Fails: 7 leaks (the swap's strings and op lists) |
+| Mutant: `devSwap` as before D3a (index 0 not freed again, no check) | Fails: no root after the swap |
+| Mutant: index 0 not freed again, with the check | Fails: the check stops the swap |
+| Web dev host (`dev_host.zig`, `runtime.js` `devApply`) | It has no unmount and no deinit (the page ends with the wasm instance), so the exit problems do not occur there. The refresh after 4096 swaps is fixed in the engine. No change to `dev_host.zig` or `runtime.js` |
+| Release | The release host objects (release, gates-release, nosets-release) and the release wasms (`--opt=size`, flavor `release`) of TodoMVC, the TodoMVC template, jsbench and `subs.roc` (`every`) are byte-identical to those built before D3a (`cmp`) |
+
+The desktop adapter (`platforms/desktop/engine/engine.zig`) can then drop its work-arounds: `DEV_OPEN`, `DEV_HEAP`, `DEV_STRS`, `devTrack`, `devMoved`, `devStrGone`, `devRemoveRoot` and its own `devDeinit`. Its unmount and deinit call `E.removeRoot()`, and its deinit calls `E.devDeinit()` (when `DEV`) after `E.freeAllTemplates()` and before it decrefs `LOWERED` (the desktop's `dropLowered` takes the view out of `LOWERED`).
 
 **D4b result (2026-11-24).** `boink dev` puts `keep` in its copy of the app (`docs/DEV-MODEL-KEEP.md` 7.1, boink row). Each build of `boink dev` is `boink build --dev-keep`:
 

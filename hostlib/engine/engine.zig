@@ -524,6 +524,17 @@ pub fn Engine(comptime H: type) type {
             freeBlock(i);
         }
 
+        /// The live root block, or null (none mounted, or the host removed it). The root is
+        /// block 0, the first block a host mounts; `devSwap` mounts its new root there too.
+        pub fn rootBlock() ?u32 {
+            return if (BLOCKS.items.len > 0 and blk(0).live) 0 else null;
+        }
+
+        /// A host's unmount: remove the live root block, its children and their nodes.
+        pub fn removeRoot() void {
+            if (rootBlock()) |i| removeBlock(i);
+        }
+
         // -------------------------------------------------------------------
         // Calls into Roc. Holes, handlers and branches are boxed functions that
         // the host calls directly (Template.roc). The host borrows the function.
@@ -1866,9 +1877,15 @@ pub fn Engine(comptime H: type) type {
                 o.a = H.rocStr(x.a);
                 o.b = H.rocStr(x.b);
             }
+            // The new root must be block 0 again, where `refreshAll`, `verify` and `rootBlock`
+            // start. The old root is freed last, so `newBlock` takes its index first. But a
+            // block whose generation wraps is not used again (`freeBlock`): the root's index is,
+            // after 4096 swaps (dev mode only: a handle of its first generation is that old).
+            const wraps = BLOCKS.items.len > 0 and blk(0).gen == NONE >> GEN_SHIFT;
             // The old view goes: its blocks (with their nodes and subscriptions), the switch
             // branches with their Roc op lists, and the templates.
             for (BLOCKS.items, 0..) |b, k| if (b.live and b.kind == .root and b.parent == NONE) removeBlock(@intCast(k));
+            if (wraps and !blk(0).live) FREE_BLOCKS.append(gpa, 0) catch H.oom();
             for (SWITCH.items, 0..) |e, k| if (e.child != NONE) freeEntry(@intCast(k));
             freeAllTemplates();
             for (DEV_OPS) |o| {
@@ -1882,8 +1899,26 @@ pub fn Engine(comptime H: type) type {
             DEV_VIEW = view;
             const root = compileOps(out, &.{});
             EPOCH += 1;
-            _ = mountBlock(root, NONE, .root, "", 0, NONE);
+            if (mountBlock(root, NONE, .root, "", 0, NONE) != 0) H.fail("engine: the root of a dev swap is not block 0");
             return true;
+        }
+
+        /// Free what `devSwap` keeps to the end: the templates (`freeAllTemplates`), the op
+        /// list of the last swap with its strings, and the root op list whose functions it
+        /// borrows (`H.dropLowered`). At exit, after the host removed every block
+        /// (`removeRoot`). A host without a swap may call it too: it then frees the templates.
+        pub fn devDeinit() void {
+            if (!DEV) @compileError("devDeinit: a host without `dev`");
+            // The templates point into the strings of DEV_OPS: they go first.
+            freeAllTemplates();
+            for (DEV_OPS) |o| {
+                H.dropStr(o.a);
+                H.dropStr(o.b);
+            }
+            gpa.free(DEV_OPS);
+            DEV_OPS = &.{};
+            if (DEV_VIEW) |v| H.dropLowered(v);
+            DEV_VIEW = null;
         }
 
         fn devUndo(out: []H.Op) bool {
