@@ -86,7 +86,8 @@ pub const GATE_N: u32 = 2;
 // Handler modes (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 4.6). UP: the origin is
 // the scope of the list around the item. QUIET: the write changes no list an
 // `each` shows, so the refresh skips the items that are not on the origin path;
-// with sets a handler with labels keeps it only for `on_select` (`setsMode`, W6).
+// with sets only `on_select` keeps it (`setsMode`; quiet is gone, W7). DVUI's
+// `Prop.quiet` sets it on the DVUI host, which has no sets.
 // SHAPE: the write changes no item that stays in a list, so the refresh
 // reconciles the lists and skips the kept items that are not on the origin path.
 /// `sideSets` for a handler: no each op.
@@ -1022,7 +1023,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 // HTML: a subscription is not a DOM node. Tree: a zero-size node, so it has a
                 // place in document order.
                 SUB => {
-                    const mode: u8 = setsMode(@intCast(o.n & 7), o.n & 8 != 0 or c.scope.len > 0);
+                    const mode: u8 = setsMode(@intCast(o.n & 7));
                     // Without bit 3 the set is the label scope's (all at the root), as for a
                     // handler with no labels (W3: shpc scopes a set that does not fit in `n`).
                     const deps: Deps = if (use_sets) (if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false)) else {};
@@ -1111,7 +1112,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     if (use_sets and c.scope.len > 0 and !c.opaque_) h.reply = c.underScope("", false);
                     var all: u8 = MODE_UP | MODE_QUIET | MODE_SHAPE;
                     var drop_self = true;
-                    var stated = c.scope.len > 0;
                     for (k..attrs.end) |j| {
                         const ja = c.str(j, "a");
                         if (!isAct(c.ops[j].code) or !std.mem.eql(u8, eventOf(ja), event)) continue;
@@ -1126,7 +1126,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         };
                         if (use_sets and ja.len > event.len) h.edits |= c.editsSet(ja[event.len + 1 ..]);
                         if (use_sets) h.deps |= if (ja.len > event.len) c.labelsSet(ja[event.len + 1 ..]) else if (side < 2 and c.pair[side].len > 0) c.sideSets(c.str(j, "b"), side, NONE_AT, false) else c.sets(c.str(j, "b"), 0, false);
-                        stated = stated or ja.len > event.len or c.str(j, "b").len > 0;
                         const m = modeOf(c.ops[j].code);
                         drop_self = drop_self and c.ops[j].n & 1 != 0;
                         h.mode |= m & MODE_UP;
@@ -1135,7 +1134,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     // Quiet (shape) only when all are quiet (shape) and all have the same origin (all up or none up).
                     const one_origin = (all & MODE_UP) == (h.mode & MODE_UP);
                     if (one_origin) h.mode |= all & (MODE_QUIET | MODE_SHAPE);
-                    h.mode = setsMode(h.mode, stated);
+                    h.mode = setsMode(h.mode);
                     h.drop_self = drop_self;
                     try b.handlers.append(gpa, h);
                 }
@@ -1166,14 +1165,12 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             try b.html.append(gpa, '>');
         }
 
-        /// With sets the quiet bit of a handler or task that states its set means nothing:
-        /// the labels say what it writes (docs/SHPADOINKLE_WRITES.md 3.7, W6). `on_select`
-        /// (mode 3, up and quiet) keeps it: it writes the selection, by construction. One
-        /// with no set (`stated` false: no labels, no `b`, no label scope; a template's view
-        /// flavor, whose shpc mode 2 is its only hint) and a host without sets (the DVUI
-        /// host, `Prop.quiet`) keep the bit.
-        fn setsMode(mode: u8, stated: bool) u8 {
-            if (!use_sets or !stated or mode & (MODE_UP | MODE_QUIET) == MODE_UP | MODE_QUIET) return mode;
+        /// With sets the quiet bit means nothing: the labels say what a handler or task
+        /// writes (docs/SHPADOINKLE_WRITES.md 3.7; quiet is gone, W7). `on_select` (mode 3,
+        /// up and quiet) keeps it: it writes the selection, by construction. A host without
+        /// sets (the DVUI host, `Prop.quiet`) keeps the bit.
+        fn setsMode(mode: u8) u8 {
+            if (!use_sets or mode & (MODE_UP | MODE_QUIET) == MODE_UP | MODE_QUIET) return mode;
             return mode & ~MODE_QUIET;
         }
 

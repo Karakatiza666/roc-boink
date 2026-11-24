@@ -2,9 +2,8 @@
 # docs/SHPADOINKLE_WRITES.md W3). The counter at `total` shows the prop `label={title}`
 # and each item's counter `label={item.name}`: writing those fields must refresh the
 # counters, through the label scope of their place, which names what their props
-# read. A write of `other` reaches none of them: on a host with sets it calls only
-# the button's hole (PARTS_OTHER_CALLS=1, scripts/shpc-e2e.sh ops), without sets
-# every hole (6). The render law and the promise check hold after each step.
+# read. A write of `other` reaches none of them: it calls only the button's hole
+# (PARTS_OTHER_CALLS, 1; the view flavor without sets called every hole, 6). The render law and the promise check hold after each step.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
@@ -36,7 +35,7 @@ main! = |_args| {
 	# A write outside every place.
 	page.find("#other").click!()?
 	assert!(page.find("#other").has_text("1")) ? |e| OtherShouldCount(Str.inspect(e))
-	want = Env.var_str!("PARTS_OTHER_CALLS") ?? "6"
+	want = Env.var_str!("PARTS_OTHER_CALLS") ?? "1"
 	calls = Browser.eval!(page, "app.stats.calls")?
 	if calls != want {
 		Err(OtherCalls(calls, want))

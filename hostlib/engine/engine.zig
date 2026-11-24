@@ -896,7 +896,8 @@ pub fn Engine(comptime H: type) type {
         /// The kind of the last write (rule 4.6). `quiet`: it changed no list an `each`
         /// shows, so the refresh skips the keys holes and the items off the origin path:
         /// `on_select` (it writes the selection), and on a host without sets the DVUI
-        /// `quiet` hint (`compile.zig` clears it with sets, W6: the labels say it). `shape`: it changed no item that stays in a list
+        /// `quiet` hint (with sets `compile.zig` clears every other quiet bit, W7: the
+        /// labels say it). `shape`: it changed no item that stays in a list
         /// (`on_shape`), so the refresh reconciles each list and skips the kept items
         /// off the origin path.
         pub const Write = enum { full, quiet, shape };
@@ -936,8 +937,8 @@ pub fn Engine(comptime H: type) type {
             if (SETS and sl.deps & DEPS == 0) return false;
             // An `each_with` whose `deps` name the shared state (a pair scope, or a set in
             // its op), and the write overlaps them. No fingerprint call (W4). An unlabelled
-            // one watches all and keeps the fingerprint: a template's view flavor has no
-            // labels, and its quiet writes would refresh every item without it (W6).
+            // one (an L3 `each_with` with no pair scope) watches all and keeps the fingerprint,
+            // so a write that leaves the shared part as it was refreshes no item (W6).
             if (SETS and sl.kind == SLOT_EACH_DEPS and sl.deps != compile.ALL) return true;
             const s = callText(sl.text);
             defer H.dropStr(s);
@@ -1565,7 +1566,8 @@ pub fn Engine(comptime H: type) type {
             if (!begin()) return;
             switch (why) {
                 .quiet => {
-                    say("quiet handler: the ");
+                    // With sets only `on_select` refreshes this way (W7): it writes the selection.
+                    say(if (SETS) "select handler: the " else "quiet handler: the ");
                     sayQ(DBG_EVENT);
                     say(" handler (" ++ H.hint_quiet ++ ") wrote a list that an each shows: ");
                 },

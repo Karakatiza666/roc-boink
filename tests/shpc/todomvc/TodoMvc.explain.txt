@@ -1,5 +1,5 @@
 TodoMvc.shp:53:76  hole  bind:value  reads draft
-TodoMvc.shp:53:76  handler  bind:value (input), quiet  writes draft
+TodoMvc.shp:53:76  handler  bind:value (input), no list  writes draft
 TodoMvc.shp:53:100  handler  keydown|shape  writes all (it writes `model`, or a place shpc cannot follow)
 TodoMvc.shp:55:7  hole  {#if}  reads todos
 TodoMvc.shp:57:71  hole  checked  reads todos.done

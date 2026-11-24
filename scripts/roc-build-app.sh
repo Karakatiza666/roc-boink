@@ -13,7 +13,8 @@
 # gets `ops`, with the read and write sets of the template (5.11), and the render law
 # and the debug check stay, so the check verifies each refresh that skipped a hole.
 # Every host reads the sets (docs/SHPADOINKLE_WRITES.md W6), so these flavors swap only
-# the view; an L3 app needs neither, as its view is lowered with its labels.
+# the view; an L3 app needs neither, as its view is lowered with its labels. A template
+# app gets them by default (W7): no flavor is `ops`, `release` is `release-ops`.
 # `release-nosets` (test only): `release` on the host without the read and write sets
 # (platforms/shpadoinkle/nosets-release.roc, made by build.zig), the baseline of
 # scripts/shpc-ops-diff.sh and scripts/l3-sets.sh.
@@ -26,6 +27,21 @@
 set -u
 roc=$1 opt=$2 src=$3 out=$4 flavor=${5:-}
 extra=()
+app_dir=$(dirname "$src")
+# A template app (an app directory with .shp files) is always built the ops way (W7):
+# no flavor is `ops`, `release` is `release-ops`. Its view is lowered only in the
+# test-only `release-nosets` flavor (the baseline of scripts/shpc-ops-diff.sh) and
+# for the render law of the check host. A template app has no static render in a
+# release build, so no `<!--ssr-->` page (scripts/prerender.mjs).
+template=0
+if [ "$app_dir" != examples ] && compgen -G "$app_dir/*.shp" >/dev/null; then
+  template=1
+  grep -q 'platforms/shpadoinkle/gates\.roc"' "$src" && { echo "$src: a template app has no gates flavor" >&2; exit 1; }
+  case $flavor in
+  "") flavor=ops ;;
+  release) flavor=release-ops ;;
+  esac
+fi
 if [ "$flavor" = release-ops ] || [ "$flavor" = ops ]; then
   if [ "$flavor" = ops ]; then base=main; else base=release; fi
   rel=platforms/shpadoinkle/$base.roc
@@ -58,9 +74,8 @@ fi
 # built by shpc, which compiles the templates into a copy of the app
 # (<app dir>/.shpc/<app>/), runs roc build there and maps roc's errors back to the
 # .shp and .roc files (docs/SHPC_DESIGN.md 6). zig build sets SHPC.
-app_dir=$(dirname "$src")
 build=("$roc" build)
-if [ "$app_dir" != examples ] && compgen -G "$app_dir/*.shp" >/dev/null; then
+if [ $template = 1 ]; then
   shpc=${SHPC:-zig-out/bin/shpc}
   if [ ! -x "$shpc" ]; then
     echo "$app_dir has .shp templates: run zig build shpc first" >&2

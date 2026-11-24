@@ -58,7 +58,7 @@ pub const Render = struct { e: Expr, open: u32 };
 pub const Const = struct { name: Span, e: Expr, open: u32 };
 
 pub const AttrKind = enum { plain, bind, class, style, on };
-pub const Mode = enum { none, shape, quiet, full };
+pub const Mode = enum { none, shape, full };
 
 pub const Part = union(enum) { text: Span, expr: Expr };
 pub const Value = union(enum) {
@@ -303,7 +303,9 @@ pub const Parser = struct {
         var mode: Mode = .none;
         if (std.mem.indexOfScalar(u8, full, '|')) |bar| {
             const m = full[bar + 1 ..];
-            mode = if (std.mem.eql(u8, m, "shape")) .shape else if (std.mem.eql(u8, m, "quiet")) .quiet else if (std.mem.eql(u8, m, "full")) .full else return ps.fail(start + bar, "MODIFIER", "Unknown modifier `|{s}`: use `|shape`, `|quiet` or `|full`.", .{m});
+            // `|quiet` warned in shpc 0.13.0 and is an error since 0.14.0 (W7).
+            if (std.mem.eql(u8, m, "quiet")) return ps.fail(start + bar, "QUIET IS GONE", "`|quiet` is gone (shpc 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/SHPADOINKLE_WRITES.md 3.7).", .{});
+            mode = if (std.mem.eql(u8, m, "shape")) .shape else if (std.mem.eql(u8, m, "full")) .full else return ps.fail(start + bar, "MODIFIER", "Unknown modifier `|{s}`: use `|shape` or `|full`.", .{m});
             full = full[0..bar];
         }
         var kind: AttrKind = .plain;

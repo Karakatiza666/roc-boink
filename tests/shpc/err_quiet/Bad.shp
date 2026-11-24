@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { n : I64, note : Str }
+</script>
+
+<main>
+	<input value={note} oninput|quiet={note = event} />
+	<p>{n}</p>
+</main>

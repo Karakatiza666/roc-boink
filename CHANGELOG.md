@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Web: templates build on their op list, quiet is gone (W7, breaking)
+
+- A template app (an app directory with `.shp` files) is built the ops way by default:
+  `scripts/roc-build-app.sh` with no flavor gives `ops` (the check host), `release` gives
+  `release-ops`. So `zig build apps`, `e2e-shp` and `scripts/shpc-e2e.sh` run the op list
+  with its read and write sets. The view flavor (`Template.lower(view)` of a template) is
+  gone; the template's `View` stays for the render law and for the test-only
+  `release-nosets` baseline of `scripts/shpc-ops-diff.sh`. `shpc-e2e.sh` takes no flavor
+  (`ops` is accepted and changes nothing) and builds into `build/shpc-<opt>/`.
+- **Breaking**: shpc 0.14.0 rejects `|quiet` ("QUIET IS GONE"; it warned in 0.13.0). The
+  inferred mode 2 is gone too: a root handler that writes no list gets mode 0, and
+  `shpc explain` calls it `no list`. Its sets miss the keys of every list, so on a host
+  with sets it wakes what quiet woke.
+- On a host with sets the engine clears every quiet bit but `on_select`'s (code 23), also
+  of a handler with no stated set. The check host's line for a broken select is
+  `select handler: ...` there (`quiet handler: ...` on the DVUI host, which has no sets
+  and keeps `Prop.quiet`).
+- A task or reply started by a subscription (a task node) writes the subscription's set,
+  not all: in `scope("@local", ...)` it refreshes only its item (`examples/shared` "auto").
+- Not done: the release bundles have no `ops` flavor, so a template app built against a
+  bundle URL still lowers its view, now without the quiet hint.
+
 ### Web: read sets on every host, item labels, old write forms removed (W6, breaking)
 
 - Every web host reads the read and write sets of a template and the labels of L3

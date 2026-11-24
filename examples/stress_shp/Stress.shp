@@ -26,7 +26,7 @@ move_top = |xs, k|
 		Err(_) => xs
 	}
 
-# The next row's key after `cur`, for a quiet root write of the selection.
+# The next row's key after `cur`, for a root write of the selection.
 sel_next : Str, List(Row) -> Str
 sel_next = |cur, rs| {
 	ids = rs.map(|r| r.id)

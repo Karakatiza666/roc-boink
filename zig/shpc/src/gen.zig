@@ -8,7 +8,7 @@ const scopem = @import("scope.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.13.0";
+pub const version = "0.14.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -1026,8 +1026,8 @@ pub const Gen = struct {
         const p = try g.componentState(el);
         // The scope: get, over, step, modes. The modes are those a handler of
         // this template could have at the use site (5.6): in an item, only the
-        // `up` bit (an item write is mode 0 or 1); at the root, no `quiet` when
-        // the state holds a list an each shows or a key reads.
+        // `up` bit (an item write is mode 0 or 1); at the root, no quiet bit (only a
+        // `select`'s, mode 3, since W7) when the state holds a list an each shows or a key reads.
         const depth: u32 = @intCast(g.each_stack.items.len);
         var modes: u8 = 7;
         if (depth > 0) {
@@ -1860,16 +1860,16 @@ pub const Gen = struct {
             return .{ .mode = 0, .word = "item" };
         }
         if (w.all) return .{ .mode = 0, .word = "full" };
-        // Quiet: the template's view flavor has no sets, so mode 2 is its only hint. A host
-        // with sets ignores it for a handler whose masks it has (W6).
-        var quiet = true;
+        // No quiet mode (W7): a root write of no list an each shows or a key reads gets mode 0,
+        // and its sets say what it wakes; they miss the keys of every list.
+        var no_list = true;
         for (w.places.items) |p| switch (p.root) {
             .field => |fname| if (inList(g.source_fields.items, fname) or inList(g.key_fields.items, fname)) {
-                quiet = false;
+                no_list = false;
             },
-            else => quiet = false,
+            else => no_list = false,
         };
-        if (quiet) return .{ .mode = 2, .word = "quiet" };
+        if (no_list) return .{ .mode = 0, .word = "no list" };
         // Shape: every statement is `xs = xs.op(args)`, xs an each source.
         for (stmts) |st| {
             if (st != .write) return .{ .mode = 0, .word = "full" };
@@ -1918,10 +1918,7 @@ pub const Gen = struct {
         var what: []const u8 = undefined;
         const directive = if (at.kind == .bind) try g.print("bind:{s} ({s})", .{ at.base, event }) else event;
         switch (at.mode) {
-            .none, .quiet => {
-                // `|quiet` is gone (W6): the labels say what the handler writes (an item field
-                // is `xs[].f`), and the mode is inferred as without it.
-                if (at.mode == .quiet) try g.diag.warn(at.name.start, "QUIET IS GONE", "`|quiet` is gone: the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred as without it. Remove `|quiet`; the next shpc rejects it (docs/SHPADOINKLE_WRITES.md 3.7).", .{});
+            .none => {
                 const mi = try g.inferMode(stmts, at.value.expr.span.start);
                 mode = mi.mode;
                 what = try g.print("{s}, {s}", .{ directive, mi.word });
@@ -1934,7 +1931,7 @@ pub const Gen = struct {
                 what = try g.print("{s}|{s}", .{ directive, @tagName(at.mode) });
             },
         }
-        const drop_self = (at.mode == .none or at.mode == .quiet) and g.onlyDropsSelf(stmts);
+        const drop_self = at.mode == .none and g.onlyDropsSelf(stmts);
         if (drop_self) what = try g.print("{s}, drop self", .{what});
         // The event with its labels: `click =rows next_id seed`.
         var ev = event;

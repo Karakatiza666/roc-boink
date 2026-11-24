@@ -599,7 +599,7 @@ test "`.writes(\"[].n\")` under `scope(\"rows\")` is the path `rows[].n`; its ke
     try tt.expect(!CS.hasItems(out.list.items[r4].handlers[0].deps));
 }
 
-test "with sets the quiet bit of a handler or task with a stated set is cleared, except for `on_select` (up and quiet); with no set (a template's view flavor) or without sets it stays (W6)" {
+test "with sets the quiet bit of every handler and task is cleared, except for `on_select` (up and quiet), also with no stated set; without sets it stays (W7)" {
     var out = OutS{};
     defer out.deinit();
     defer CS.freePaths(tt.allocator);
@@ -611,8 +611,9 @@ test "with sets the quiet bit of a handler or task with a stated set is cleared,
     const tm = out.list.items[r];
     try tt.expectEqual(@as(u8, 0), tm.handlers[0].mode);
     try tt.expectEqual(MODE_UP | MODE_QUIET, tm.handlers[1].mode);
-    try tt.expectEqual(MODE_QUIET | MODE_SHAPE, tm.handlers[2].mode);
-    try tt.expectEqual(MODE_QUIET, tm.subs[0].mode);
+    // No labels, no `b`, no label scope: cleared too since W7 (W6 kept it for the view flavor).
+    try tt.expectEqual(MODE_SHAPE, tm.handlers[2].mode);
+    try tt.expectEqual(@as(u8, 0), tm.subs[0].mode);
     try tt.expectEqual(@as(u8, 0), tm.subs[1].mode);
     var out2 = Out{};
     defer out2.deinit();

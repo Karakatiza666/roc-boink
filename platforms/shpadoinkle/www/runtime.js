@@ -21,8 +21,8 @@
 // the static render of the model (`Html.render`). This is the render law
 // (docs/ROC_SHPADOINKLE_WITH_SIGNALS.md, 6.1). Results are in `app.law`.
 // The check host also checks the conventions the types do not enforce (6.7):
-// a broken promise (`focus_keyed` key, quiet handler lens, duplicate `each`
-// key) is one line in `app.promises`. The release host has no such check.
+// a broken promise (read set, item label, an `on_select` that wrote a list,
+// duplicate `each` key) is one line in `app.promises`. The release host has no such check.
 //
 // Templates are built from their HTML with DOM calls (`build`), not with the
 // HTML parser, so the DOM is the view also where the parser changes markup
