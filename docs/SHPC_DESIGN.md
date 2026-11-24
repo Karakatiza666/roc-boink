@@ -541,7 +541,7 @@ Format as the Roc compiler: a title, `Foo.shp:line:col`, the line, a caret, one 
 | M2 (done) | Components on a structural scope record, snippets, `{@render}` of L3 views, `{#each ..., i}`, `{#each ... select=}`, `{#key as}`, `Ctx` handlers at the root | jsbench as `.shp` (`examples/jsbench_shp`): `jsbench_test` passes with the hole counts of L3 (3.1); 81,635 bytes against 80,389 for L3 (3) |
 | M3 (done) | `Ctx` handlers in items (the handler at the root type, its `Ctx` zoomed to the item, no `lift_act_with`), subscriptions (`<shp:port>`, `every`, `window`, `url`) and task nodes (`<shp:task>`, with a key) | stress as `.shp` (`examples/stress_shp`): `stress_test` passes (3.1); 142,763 bytes against 178,817 for L3 (3) |
 | M4 | Svelte 5 direction: the op list emitted in place of `Template.lower` (done, release-ops flavor, 5.10); read and write sets to the host (done, 5.11: the `ops` and `release-ops` flavors, a hole skips a write with no common field, hole calls -25% TodoMVC, -30% stress); derived values: an `{#each}` over a derived index list, its indexes kept by the host (done, 5.12); scalar derived values stay `{@const}` (5.12) | hole counts fall for root writes; size table (5.10: TodoMVC 106,287, jsbench 77,251, stress 139,735 with release-ops) |
-| M5 (planned) | Dev mode, 12.1: `shpc dev app.roc` on the web host, then desktop and dvui. Level 1 (reload with a new build) for any app, also L3 only; level 2 (markup without a build) for templates; level 3 (model kept over a build) after its probe | 12.1 gates |
+| M5 (D1 done) | Dev mode, 12.1: `shpc dev app.roc` on the web host, then desktop and dvui. Level 1 (reload with a new build) for any app, also L3 only; level 2 (markup without a build) for templates; level 3 (model kept over a build) after its probe | 12.1 gates |
 | M6 (planned) | Language server and grammar, 12.2 | 12.2 gates |
 
 ## 10. Open questions
@@ -603,7 +603,7 @@ Found while implementing; the golden in `tests/shpc/todomvc/` has them.
 
 ## 12. Dev mode, language server, allocation gate (design, 2026-11-22)
 
-Nothing here is built. The order of this work among the other next items is the work queue at the top of `docs/SHPADOINKLE_WRITES.md` (items 2, 4 and 5). The source is a comparison with roux and its rocstache templates (https://github.com/Eldhus/roux at `e147f21`, https://github.com/Eldhus/rocstache at `ec1d555`) and with Terrocotta (https://github.com/obust/terrocotta at `d497a06`), read and not run. Evidence labels as in the signals doc.
+Built so far: D1 (12.1, 2026-11-24) and the parts of 12.2 and 12.3 their sections mark done. The order of this work among the other next items is the work queue at the top of `docs/SHPADOINKLE_WRITES.md` (items 2, 4 and 5). The source is a comparison with roux and its rocstache templates (https://github.com/Eldhus/roux at `e147f21`, https://github.com/Eldhus/rocstache at `ec1d555`) and with Terrocotta (https://github.com/obust/terrocotta at `d497a06`), read and not run. Evidence labels as in the signals doc.
 
 What roux has that this project lacks [source: its `docs/templates.md`]: an edit to markup reaches the browser without a build and the app keeps its state (templates are bytecode beside the executable, not Roc code); a language server and a tree-sitter grammar. What Terrocotta has [source: its `bench/README.md`]: a committed limit of allocation calls and bytes for each benchmark, which fails a run, while time does not.
 
@@ -642,10 +642,29 @@ Not decided. Closures in the model (a view or a handler held as data) rule out 1
 
 | Step | Gate |
 |---|---|
-| D1: `shpc dev` on the web host with level 1; errors over the page; the last good build stays | An edit of `examples/todomvc/app.roc` (L3) and of a hole in `TodoMvc.shp` each reach the page; a build error does not stop the page |
+| D1 (done 2026-11-24): `shpc dev` on the web host with level 1; errors over the page; the last good build stays | An edit of `examples/todomvc/app.roc` (L3) and of a hole in `TodoMvc.shp` each reach the page; a build error does not stop the page. Pass: `scripts/dev-web.sh` (CI step `dev-web`), D1 result below |
 | D2: level 2 on the web host | An edit of a class and of a static text in `TodoMvc.shp` reaches the page with no roc run, and the todos typed before are there. Target: under 100 ms from save to paint [not measured]. A release wasm is byte-identical to one built before D2 |
 | D3: levels 1 and 2 on desktop and dvui | The same two edits in a desktop template app; the window keeps its place |
 | D4: probe for level 3, then build one way | The L3 TodoMVC keeps its todos over an edit of its view |
+
+**D1 result (2026-11-24).** What was built:
+
+| Part | File | What it does |
+|---|---|---|
+| The loop | `zig/shpc/src/dev.zig` (`shpc dev`) | Starts the dev server, then builds with `shpc build` (default `--opt=dev`, the wasm options of `scripts/roc-build-app.sh`) into `<app dir>/.shpc/<app>/web/app.wasm`. It polls the stamps (name, size, time) of the app directory's files every 100 ms (`--poll-ms`), not subdirectories and no inotify: this machine had 6 of 128 inotify instances free. A change waits until the files stay the same for one poll, then builds. roc's summary line decides a good build (roc exits 0 with errors) |
+| The transport | stdin of the server, then SSE | shpc writes one JSON object per line to the server: `reload` (build N) or `fail` (the report). The server sends each one to the pages on the event stream `/__shpc/events`. A page that connects gets `hello` (the current build and error), so a page of an old build loads again. D2 (specs) and D4d (the kept model) add message types on the same path. When shpc ends, the server's stdin ends and the server ends |
+| The server | `platforms/shpadoinkle/www/dev.mjs` | Serves one app at `/`: its `www/index.html` (else the platform's) with `<script src="/__shpc/dev.js?build=N">` added, `runtime.js`, the dev `app.wasm`, the other `www/` files. A change in `www/` loads the page again with no build. It has no routes of the effect examples (`/quote`, sockets): use `serve.mjs` for those |
+| The page side | `platforms/shpadoinkle/www/dev-client.js` | `reload`: loads the page again (state lost, level 1). `fail`: shows the report in a panel at the bottom (`#shpc-dev-overlay`, a child of `<html>` after `<body>`, so not in the app's DOM); the page keeps running. The next good build removes it |
+| The terminal | shpc's stderr | `build N ok in T ms`, or the mapped report (5.9) and `build N failed ...; the page keeps the last good build` |
+
+| Measure (this machine) | L3 TodoMVC | Template TodoMVC |
+|---|---|---|
+| `shpc build`, `--opt=dev` | 0.55 to 0.69 s | 0.13 to 0.22 s |
+| The same with `--opt=speed` (for comparison) | 2.2 s | 1.5 s |
+| Save to paint of the new page (100 ms poll, one settle poll, build, reload) | 780 to 850 ms | 290 to 370 ms |
+| Save to overlay (syntax error) | 130 to 210 ms | 320 ms |
+
+Release: the dev code is in new files only (`dev.mjs`, `dev-client.js`, `dev.zig`). `runtime.js` and the host do not change, and `scripts/release.sh` copies only `runtime.js` from `www/`. A release wasm built with the new shpc is byte-identical to one built with the shpc before D1 (TodoMVC L3 and template, the D1 commit message has the hashes). A template app builds on the check platform (`main.roc`, the view lowered), not on the `ops` flavor of `scripts/roc-build-app.sh`; pass `--replace-dep` for another platform. The desktop loop (`tests/desktop/dev/run.sh`, `host/src/dev.rs`) does not use `shpc dev` and does not change.
 
 ### 12.2 Language server
 

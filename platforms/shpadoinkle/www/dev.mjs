@@ -1,0 +1,101 @@
+// The web dev server of `shpc dev` (docs/SHPC_DESIGN.md 12.1, D1). shpc starts it; do not
+// run it alone: node dev.mjs <port> <app www dir> <build dir>
+//
+// It serves one app at /: the app's www/index.html (else the platform's index.html) with
+// the dev client added (/__shpc/dev.js), runtime.js of this directory, <build dir>/app.wasm
+// and the other files of the app's www/. shpc writes one JSON message per line on stdin:
+//   {"type":"reload","build":N}   a good build N is in <build dir>/app.wasm
+//   {"type":"fail","text":"..."}  a build failed: its report (the last good build stays)
+// The server sends each one to every page over the event stream /__shpc/events (SSE).
+// A page that connects gets "hello" with the current build and error. Later steps use the
+// same stream: D2 (new specs, no build) and D4d (the kept model) add message types.
+// The server ends when stdin ends (shpc stopped). Nothing here is in a release build:
+// the release copies runtime.js only (scripts/release.sh).
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const [port, www, buildDir] = [Number(process.argv[2] ?? 8788), process.argv[3], process.argv[4]];
+const here = path.dirname(fileURLToPath(import.meta.url));
+const headers = (type) => ({ 'content-type': type, 'cache-control': 'no-store' });
+const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm' };
+
+const state = { build: 0, error: '' };
+const pages = new Set();
+
+function send(res, event, data) {
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+function broadcast(event, data) {
+  for (const res of pages) send(res, event, data);
+}
+
+// The messages from shpc, one JSON object per line.
+let pending = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  pending += chunk;
+  let at;
+  while ((at = pending.indexOf('\n')) >= 0) {
+    const line = pending.slice(0, at);
+    pending = pending.slice(at + 1);
+    if (!line.trim()) continue;
+    const msg = JSON.parse(line);
+    if (msg.type === 'reload') {
+      state.build = msg.build;
+      state.error = '';
+      broadcast('reload', { build: msg.build });
+    } else if (msg.type === 'fail') {
+      // The report keeps no terminal colours.
+      state.error = msg.text.replace(/\x1b\[[0-9;]*m/g, '');
+      broadcast('fail', { text: state.error });
+    }
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+
+async function page() {
+  const html = await readFile(path.join(www, 'index.html'), 'utf8').catch(() => readFile(path.join(here, 'index.html'), 'utf8'));
+  const tag = `<script type="module" src="/__shpc/dev.js?build=${state.build}"></script>`;
+  return html.includes('</body>') ? html.replace('</body>', `${tag}\n</body>`) : html + tag;
+}
+
+http
+  .createServer(async (req, res) => {
+    const url = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    if (url === '/__shpc/events') {
+      res.writeHead(200, { ...headers('text/event-stream'), connection: 'keep-alive' });
+      send(res, 'hello', state);
+      pages.add(res);
+      req.on('close', () => pages.delete(res));
+      return;
+    }
+    try {
+      if (url === '/') {
+        res.writeHead(200, headers('text/html'));
+        return res.end(await page());
+      }
+      let file;
+      if (url === '/__shpc/dev.js') file = path.join(here, 'dev-client.js');
+      else if (url === '/runtime.js') file = path.join(here, 'runtime.js');
+      else if (url === '/app.wasm') file = path.join(buildDir, 'app.wasm');
+      else if (/^\/[A-Za-z0-9_.-]+$/.test(url) && !url.startsWith('/.')) file = path.join(www, url);
+      if (file) {
+        const body = await readFile(file);
+        res.writeHead(200, headers(types[path.extname(file)] ?? 'text/plain'));
+        return res.end(body);
+      }
+    } catch {}
+    res.writeHead(404, headers('text/plain'));
+    res.end('not found');
+  })
+  .on('error', (err) => {
+    console.error(err.code === 'EADDRINUSE' ? `shpc dev: port ${port} is already in use` : `shpc dev: ${err.message}`);
+    process.exit(1);
+  })
+  .listen(port, '127.0.0.1', () => {
+    // shpc waits for this line on stdout before its first build.
+    process.stdout.write(`http://127.0.0.1:${port}/\n`);
+  });

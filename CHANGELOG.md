@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Tooling: `shpc dev` on the web host, level 1 (D1)
+
+- New command `shpc dev [--port=N] [--poll-ms=N] [--max-seconds=N] [shpc build options] app.roc`
+  (docs/SHPC_DESIGN.md 12.1). It serves the app at `http://127.0.0.1:<port>/` (default 8788),
+  builds it (`--opt=dev` by default: about 0.6 s for the L3 TodoMVC, 0.2 s for the template
+  TodoMVC), polls the stamps of the app directory's files (no inotify) and builds again after
+  a change. A good build loads the page again. A failed build prints its report in the
+  terminal and shows it over the page; the page keeps running the last good build. It works
+  for an L3 app and for a template app.
+- The dev server is `platforms/shpadoinkle/www/dev.mjs` (Node), with the page side
+  `dev-client.js`; shpc starts it and sends it its messages on stdin, and the server sends
+  them to the page over an event stream (SSE). `runtime.js` and the hosts do not change, and
+  the release copies only `runtime.js`, so a release build is the same as before.
+- New test `scripts/dev-web.sh` (`tests/e2e/dev_web.mjs`, CI step `dev-web`): it edits copies
+  of `examples/todomvc` and `examples/todomvc_shp` while `shpc dev` serves them.
+
 ### Web: event data of transition and animation events, the parity test (A3w)
 
 - `runtime.js` gives a transition or animation event (`transitionrun`, `transitionend`,
