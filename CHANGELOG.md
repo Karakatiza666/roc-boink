@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### CI: the Boink browser suite in two steps
+
+- The CI step `e2e-web` took 562 s of the 600 s cap of a job. It is now two steps,
+  `e2e-web-1` and `e2e-web-2` (`zig build e2e-web-1`, `e2e-web-2`), of about equal time.
+  `zig build e2e-web` still runs all the tests in one step.
+- `tests/e2e/parts.txt` gives the part of each test. `scripts/e2e-web-parts.sh check` (run
+  by every `e2e-web` step) fails when a test is in no part or in two parts.
+- The `e2e-web` steps build only the Boink examples (new step `web-apps`), not the Joy and
+  calculator apps.
+
 ### The project is Boink (docs/BOINK_RENAME.md)
 
 Boink is the Shpadoinkle architecture in Roc. The old names below are not kept: there

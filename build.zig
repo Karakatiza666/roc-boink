@@ -9,6 +9,7 @@
 //!   zig build test      roc expects, Zig unit tests, then the platform's node harnesses
 //!   zig build e2e       both browser suites, Joy then Boink (Playwright, headless Chromium)
 //!   zig build e2e-web   only the Boink browser suite
+//!   zig build e2e-web-1, e2e-web-2  its two parts (tests/e2e/parts.txt), one CI step each
 //!   zig build bench     js-framework-benchmark operations on both hosts (not part of e2e)
 //!   zig build boink      the template compiler (zig/boink, docs/TEMPLATES_DESIGN.md) into zig-out/bin/boink
 //!   zig build boink-test its unit tests, tests/boink/ goldens, roc check of the .boink examples
@@ -179,22 +180,25 @@ pub fn build(b: *std.Build) void {
         }
     }
     _ = addApp(b, apps_step, host_step, roc, opt, "reference/joy/examples/todomvc/app.roc", b.fmt("{s}/todomvc.wasm", .{joy_out}), "");
-    // Boink examples: examples/*.roc and examples/<name>/app.roc.
+    // Boink examples: examples/*.roc and examples/<name>/app.roc. The e2e-web steps
+    // need only these (web-apps), not the Joy and calculator apps.
+    const web_apps_step = b.step("web-apps", "Build the Boink examples to wasm (build/<opt>/)");
+    apps_step.dependOn(web_apps_step);
     const boink_out = b.fmt("build/{s}", .{opt});
     for (rocFiles(b, "examples")) |name| {
         const stem = name[0 .. name.len - ".roc".len];
-        _ = addApp(b, apps_step, host_step, roc, opt, b.fmt("examples/{s}", .{name}), b.fmt("{s}/{s}.wasm", .{ boink_out, stem }), boink_flavor);
+        _ = addApp(b, web_apps_step, host_step, roc, opt, b.fmt("examples/{s}", .{name}), b.fmt("{s}/{s}.wasm", .{ boink_out, stem }), boink_flavor);
     }
     for (subDirs(b, "examples")) |app| {
         const wasm_out = b.fmt("{s}/{s}.wasm", .{ boink_out, app });
-        const build_app = addApp(b, apps_step, host_step, roc, opt, b.fmt("examples/{s}/app.roc", .{app}), wasm_out, boink_flavor);
+        const build_app = addApp(b, web_apps_step, host_step, roc, opt, b.fmt("examples/{s}/app.roc", .{app}), wasm_out, boink_flavor);
         // A page with the marker <!--ssr--> gets the static render of its app (hydration, docs 11.7).
         const page = b.root.root_dir.handle.readFileAlloc(b.graph.io, b.fmt("examples/{s}/www/index.html", .{app}), b.allocator, .limited(1 << 20)) catch continue;
         if (std.mem.indexOf(u8, page, "<!--ssr-->") == null) continue;
         const prerender = b.addSystemCommand(&.{ "node", "scripts/prerender.mjs", wasm_out, b.fmt("{s}/{s}.html", .{ boink_out, app }) });
         prerender.has_side_effects = true;
         prerender.step.dependOn(&build_app.step);
-        apps_step.dependOn(&prerender.step);
+        web_apps_step.dependOn(&prerender.step);
     }
     // The calculator on Joy with `Cont` (reference/cont/), and its harness below.
     _ = addApp(b, apps_step, host_step, roc, opt, "reference/calculator/app.roc", "reference/calculator/www/app.wasm", "");
@@ -295,12 +299,18 @@ pub fn build(b: *std.Build) void {
     e2e.step.dependOn(apps_step);
     // Then the block host's suite: tests/e2e/ and examples/*/tests/.
     // It runs after the Joy suite, never at the same time.
-    const e2e_web = addWebE2e(b, roc, opt, e2e_web_port, apps_step);
+    const e2e_web = addWebE2e(b, roc, opt, e2e_web_port, apps_step, null);
     e2e_web.step.dependOn(&e2e.step);
     const e2e_step = b.step("e2e", "Run both browser suites in headless Chromium, one after the other");
     e2e_step.dependOn(&e2e.step);
     e2e_step.dependOn(&e2e_web.step);
-    b.step("e2e-web", "Run only the Boink browser suite").dependOn(&addWebE2e(b, roc, opt, e2e_web_port, apps_step).step);
+    b.step("e2e-web", "Run only the Boink browser suite").dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, null).step);
+    // The same suite in two parts of about equal time (tests/e2e/parts.txt), each a CI step
+    // well under the 600 s cap. Run them one at a time: they use the same port.
+    for ([_][]const u8{ "1", "2" }) |part| {
+        b.step(b.fmt("e2e-web-{s}", .{part}), b.fmt("Run part {s} of the Boink browser suite (tests/e2e/parts.txt)", .{part}))
+            .dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, part).step);
+    }
     {
         // The TodoMVC suite (examples/todomvc/tests/) against examples/todomvc_tpl, the
         // TodoMVC template (docs/TEMPLATES_DESIGN.md 3.1), on the check host.
@@ -1214,8 +1224,10 @@ fn accessKitLib(dvui_dep: *std.Build.Dependency, on: bool) ?std.Build.LazyPath {
 }
 // ================================================================ end dvui platform
 
-fn addWebE2e(b: *std.Build, roc: []const u8, opt: []const u8, port: []const u8, apps_step: *std.Build.Step) *std.Build.Step.Run {
+/// `part`: null for every test, else a part of tests/e2e/parts.txt.
+fn addWebE2e(b: *std.Build, roc: []const u8, opt: []const u8, port: []const u8, apps_step: *std.Build.Step, part: ?[]const u8) *std.Build.Step.Run {
     const run = b.addSystemCommand(&.{ "scripts/e2e-web.sh", roc, opt, port });
+    if (part) |p| run.addArg(p);
     run.has_side_effects = true;
     run.step.dependOn(apps_step);
     return run;

@@ -3,6 +3,7 @@
 # standalone app with its own Chromium. Run from the repo root.
 # Invoked by scripts/e2e-web.sh (zig build e2e), which builds the apps,
 # starts platforms/web/www/serve.mjs and exports JOY_E2E_URL first.
+# BOINK_E2E_ONLY (newline-separated paths, one part of tests/e2e/parts.txt) runs only those.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
 	spec: "https://github.com/niclas-ahden/roc-spec/releases/download/0.7.1/GXr8UJ7VDaJ8HYykmVYtTjLs7X4bZeE9YDTzAHoVXFJ9.tar.zst",
@@ -18,7 +19,8 @@ import pf.Stdout
 import pf.Utc
 import spec.Spec
 
-hooks = {
+# `only`: All, or Only(paths), the tests that list! shows (other entries pass).
+hooks_for = |only| {
 	new: Cmd.new,
 	os_str: OsStr.from_str,
 	# Leashed, so a test killed on timeout takes its descendants with it.
@@ -28,13 +30,19 @@ hooks = {
 	kill!: Cmd.Child.kill!,
 	close!: Cmd.Child.close!,
 	path: Path.utf8,
-	list!: Path.list!,
+	list!: |dir| Path.list!(dir).map_ok(|entries| entries.keep_if(|entry| shown(only, entry.display()))),
 	print!: Stdout.line!,
 	now!: Utc.now!,
 	sleep!: Sleep.millis!,
 	env_var!: Env.var_str!,
 	http_send!: |request| Http.send!(request, {}),
 }
+
+shown = |only, name|
+	match only {
+		All => Bool.True
+		Only(paths) => !name.ends_with("_test.roc") or paths.contains(name)
+	}
 
 config = {
 	# WORKAROUND: roc-lang/roc#11442. With a warm module cache, `--opt=speed`
@@ -51,6 +59,12 @@ config = {
 }
 
 main! = |_args| {
+	only =
+		match Env.var_str!(OsStr.from_str("BOINK_E2E_ONLY")) {
+			Ok(text) => Only(text.split_on("\n").keep_if(|line| !line.is_empty()))
+			Err(_) => All
+		}
+	hooks = hooks_for(only)
 	shared = Spec.run!(hooks, "tests/e2e", config)?
 	examples = Spec.run!(hooks, "examples", config)?
 	results = shared.concat(examples)
@@ -60,7 +74,18 @@ main! = |_args| {
 
 	Stdout.line!("${passed.to_str()}/${total.to_str()} browser tests passed")?
 
-	if total > 0 and passed == total {
+	# A path of the part that no listing showed would drop its test without a word.
+	expected =
+		match only {
+			All => total
+			Only(paths) => paths.len()
+		}
+
+	if total != expected {
+		Stdout.line!("the part names ${expected.to_str()} tests, but ${total.to_str()} ran")?
+	}
+
+	if total > 0 and passed == total and total == expected {
 		Ok({})
 	} else {
 		Err(BrowserTestsFailed)

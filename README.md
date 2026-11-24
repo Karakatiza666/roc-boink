@@ -58,6 +58,8 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 | `tools/zig/zig build test` | Roc expects (Joy platform, package, block platform), Zig unit tests, platform harnesses, app harnesses, the allocator tests (`tests/alloc/`, through the wasm driver `hostlib/test/alloc_driver.zig`) |
 | `tools/zig/zig build e2e` | Both browser suites in headless Chromium, one after the other: Joy (`reference/joy/tests/e2e/`, `reference/joy/examples/todomvc/tests/`), then Boink |
 | `tools/zig/zig build e2e-web` | Only the Boink browser suite |
+| `tools/zig/zig build e2e-web-1`, `e2e-web-2` | The two parts of the Boink browser suite (`tests/e2e/parts.txt`, one CI step each). A new test needs a line there |
+| `tools/zig/zig build web-apps` | Only the Boink examples to wasm (`build/<opt>/`), what the Boink browser suite needs |
 | `tools/zig/zig build bench` | js-framework-benchmark operations on both hosts. Same ports as `e2e`: do not run both at once |
 | `tools/zig/zig build release` | Bundles `boink` (`packages/core`), `boink-html` (`packages/html`) and `boink-signals` (the block platform, release and check flavors) into `dist/<version>/` (see [Release](#release)) |
 

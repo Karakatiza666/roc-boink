@@ -15,7 +15,9 @@
 #   boink-lsp           zig build boink-lsp-test  (`boink lsp`: tests/lsp/, goldens through the server)
 #   grammar            editors/tree-sitter-boink/test/run.sh (the .boink grammar; skipped without
 #                      the tree-sitter CLI)
-#   e2e-web            zig build e2e-web        (headless Chromium; skipped without Playwright;
+#   e2e-web-1          zig build e2e-web-1      (part 1 of the Boink browser suite, e2e-web-2 part 2:
+#   e2e-web-2          tests/e2e/parts.txt, about equal time: all 52 tests in one step took
+#                      562 s, near the 600 s cap of a job; headless Chromium; no Playwright: skip;
 #                      `roc FILE.roc` runs through a build-then-exec shim, no inotify needed)
 #   l3-sets            scripts/l3-sets.sh        (the labelled L3 apps on the hosts with read
 #                      and write sets: hole calls against release, and their browser tests on
@@ -128,7 +130,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test boink-lsp grammar e2e-web l3-sets parity-web dev-web release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt test boink-lsp grammar e2e-web-1 e2e-web-2 l3-sets parity-web dev-web release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -248,12 +250,14 @@ exec "\$real" "\${opts[@]}" "\$@"
 SHIMEOF
 chmod +x "$SHIM"
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
-	capped e2e-web "$ZIG" build -Droc="$SHIM" e2e-web
+	capped e2e-web-1 "$ZIG" build -Droc="$SHIM" e2e-web-1
+	capped e2e-web-2 "$ZIG" build -Droc="$SHIM" e2e-web-2
 	capped l3-sets scripts/l3-sets.sh "$SHIM" speed 8790
 	capped parity-web scripts/parity-web.sh "$SHIM" speed
 	capped dev-web sh -c '"$1" build host boink && scripts/dev-web.sh "$2" 8796' dev-web "$ZIG" "$REAL_ROC"
 else
-	skip e2e-web "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip e2e-web-1 "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip e2e-web-2 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip l3-sets "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip parity-web "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"

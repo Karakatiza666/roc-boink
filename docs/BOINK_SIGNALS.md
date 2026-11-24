@@ -957,6 +957,7 @@ The design is the compiled-template family (Svelte, Solid templates, ivi), made 
 | `tools/zig/zig build test -Dsmall-buffers` | Same with tiny host buffers |
 | `tools/zig/zig build e2e` | Joy 28 browser tests, then Boink 38 (headless Chromium) |
 | `tools/zig/zig build e2e-web` | Only the Boink suite (port 8788) |
+| `tools/zig/zig build e2e-web-1`, `e2e-web-2` | Its two parts (`tests/e2e/parts.txt`), one at a time (same port) |
 | `tools/zig/zig build bench` | 7.3. Same ports as `e2e`: do not run both at once |
 | `tools/zig/zig build apps -Dboink-release` | Block examples without the law check (release host) |
 | `tools/zig/zig build release` | Release bundles in `dist/<version>/` (`scripts/release.sh`): `boink-signals` (this platform, release host), `boink-signals-check` (check host), `boink` (`packages/core`), `boink-html` (`packages/html`) |
