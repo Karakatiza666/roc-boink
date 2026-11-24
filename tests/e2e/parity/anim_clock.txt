@@ -1,0 +1,34 @@
+size 200 300
+# Web copy of tests/desktop/queue/anim_clock.txt for tests/e2e/parity.mjs (docs/ANIMATION_DESIGN.md
+# 8.2). Lines marked "web:" differ from the desktop copy; the rest is the same.
+# Desktop work queue Q8, step A0 (docs/ANIMATION_DESIGN.md 8): the host passed time 0 to
+# every Blitz resolve, so no CSS transition or animation moved (#a1 stayed at 0, #t1 at
+# 0.2) while the document said it was animating. Now every resolve reads the host clock;
+# here the harness's virtual clock, which moves only with `advance` (and `wait`).
+expect css #a1 opacity "0"
+expect animating true
+advance 500
+expect css #a1 opacity "0.5"
+click #go
+expect css #t1 opacity "0.2"
+advance 500
+expect css #t1 opacity "0.6"
+expect css #a1 opacity "1"
+advance 700
+expect css #t1 opacity "1"
+# Every transition and animation ended: no more frames are needed.
+expect animating false
+# Reversed half-way: back from 0.6 toward 0.2 (CSS Transitions' reversing).
+click #go
+advance 500
+expect css #t1 opacity "0.6"
+click #go
+advance 100
+expect animating true
+advance 2000
+expect css #t1 opacity "1"
+expect animating false
+# web: every event of the wrappers, with its event data (the property or animation name).
+expect entry #all "t1 transitionend opacity"
+expect text #all "a1 animationstart fadein, t1 transitionrun opacity, t1 transitionstart opacity, a1 animationend fadein, t1 transitionend opacity, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitioncancel opacity, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitionend opacity"
+expect law

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Web: event data of transition and animation events, the parity test (A3w)
+
+- `runtime.js` gives a transition or animation event (`transitionrun`, `transitionend`,
+  `animationstart`, ...) its property or animation name as event data, then " ::before" or
+  " ::after" when a pseudo-element runs it: `Html.on("transitionend", ...)` gets "opacity",
+  an animation of a `::before` gives "fadein ::before". It was "" for a `div`, so a handler
+  could not tell apart the events of a Tailwind `transition`, which animates many
+  properties. The desktop host gets the same format with its queue item Q8g.
+- New test `tests/e2e/parity.mjs` (`scripts/parity-web.sh`, CI step `parity-web`): the web
+  half of the animation parity check (docs/ANIMATION_DESIGN.md 8.2). It steps the desktop
+  harness scripts of `tests/e2e/parity/` (CSS and Tailwind transitions, `@keyframes`,
+  reduced motion, `@starting-style`, `::before`, the eight event kinds with their data)
+  against `tests/e2e/parity/anim.roc` in headless Chromium, on a virtual animation clock.
+
 ### Web: templates build on their op list, quiet is gone (W7, breaking)
 
 - A template app (an app directory with `.shp` files) is built the ops way by default:

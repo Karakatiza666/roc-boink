@@ -20,6 +20,9 @@
 #   l3-sets            scripts/l3-sets.sh        (the labelled L3 apps on the hosts with read
 #                      and write sets: hole calls against release, and their browser tests on
 #                      the check host; skipped without Playwright)
+#   parity-web         scripts/parity-web.sh     (the web half of the animation parity check,
+#                      docs/ANIMATION_DESIGN.md 8.2: tests/e2e/parity.mjs steps the anim_*.txt
+#                      scripts of tests/e2e/parity/ in Chromium; skipped without Playwright)
 #   release            zig build release        (dist/<version>/, gitignored)
 #   dvui-check         zig build dvui-check  (roc check/test/build of the DVUI Roc side)
 #   dvui-smoke         zig build dvui-smoke
@@ -121,7 +124,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test shpc-lsp grammar e2e-shp l3-sets release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt test shpc-lsp grammar e2e-shp l3-sets parity-web release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -243,9 +246,11 @@ chmod +x "$SHIM"
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	capped e2e-shp "$ZIG" build -Droc="$SHIM" e2e-shp
 	capped l3-sets scripts/l3-sets.sh "$SHIM" speed 8790
+	capped parity-web scripts/parity-web.sh "$SHIM" speed
 else
 	skip e2e-shp "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip l3-sets "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip parity-web "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
 capped release "${Z[@]}" release
 capped dvui-check "${Z[@]}" dvui-check

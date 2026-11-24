@@ -1,0 +1,32 @@
+size 200 300
+# Web copy of tests/desktop/queue/anim_events.txt for tests/e2e/parity.mjs (docs/ANIMATION_DESIGN.md
+# 8.2). Lines marked "web:" differ from the desktop copy; the rest is the same.
+# Desktop work queue Q8, step A3: transition and animation events (Blitz patch 0037)
+# reach the app's handlers through the router, as any DOM event. #a1's animationstart
+# comes with the first resolve, its animationend after 1 s; #t1's transitionrun bubbles
+# to #boxes; its transitionend comes when it completes, transitioncancel when it is
+# reversed.
+advance 0
+expect text #log "a1 start"
+advance 1100
+expect text #log "a1 start, a1 end"
+# web: 1, the ended `forwards` animation of #a1 is still relevant (Web Animations 1 4.6.7:
+# its fill is in effect); the desktop gives 0 until desktop queue Q8e.
+expect animations #boxes 1 subtree
+click #go
+advance 0
+expect text #log "a1 start, a1 end, run"
+expect animations #t1 1
+# web: 2, #t1 and the fill of #a1 (the desktop gives 1 until Q8e).
+expect animations #boxes 2 subtree
+expect animations #boxes 0
+advance 1100
+expect text #log "a1 start, a1 end, run, t1 end"
+click #go
+advance 300
+click #go
+advance 0
+expect text #log "a1 start, a1 end, run, t1 end, run, t1 cancel, run"
+# web: every event of the wrappers, with its event data (the property or animation name).
+expect text #all "a1 animationstart fadein, a1 animationend fadein, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitionend opacity, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitioncancel opacity, t1 transitionrun opacity, t1 transitionstart opacity"
+expect law

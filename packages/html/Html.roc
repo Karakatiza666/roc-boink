@@ -55,7 +55,11 @@ Html :: [].{
 	style_of : Str, (s -> Str) -> Attr(s)
 	style_of = |name, f| Hole(14, name, View.str_fn(f))
 
-	## A handler for `event`. It gets the event data (input value, key name).
+	## A handler for `event`. It gets the event data: the value of a field, the key name,
+	## the checked state of a checkbox ("true"/"false"), for a scroll "TOP HEIGHT" (px), for a
+	## transition or animation event the property or animation name, then " ::before" or
+	## " ::after" when a pseudo-element runs it ("opacity", "fadein ::before"; web host,
+	## the desktop host after its queue item Q8g).
 	on : Str, (Str, s -> s) -> Attr(s)
 	on = |event, k| On(event, 0, Pure(|s, _, _, ev| k(ev, s)))
 

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# The web half of the animation parity check (docs/ANIMATION_DESIGN.md 8.2, step A3w):
+# builds tests/e2e/parity/anim.roc on the check host and runs tests/e2e/parity.mjs, which
+# serves the page, runtime.js and the wasm itself (Playwright routing, no port) and steps
+# the anim_*.txt scripts of tests/e2e/parity/ in headless Chromium.
+# Usage: parity-web.sh <roc> <opt>. Run from the repo root after zig build (the platform
+# host). Builds into build/parity-<opt>/.
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd)
+roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+opt=$2
+cd "$root"
+export TMPDIR=$root/.tmp/tmp
+mkdir -p "$TMPDIR"
+pw="$root/tools/playwright/node_modules"
+[ -x "$pw/.bin/playwright" ] || { echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
+out=build/parity-$opt/anim.wasm
+scripts/roc-build-app.sh "$roc" "$opt" tests/e2e/parity/anim.roc "$out" || exit 1
+SHP_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+  PARITY_LIMIT_MS=240000 timeout 300 node tests/e2e/parity.mjs "$out"
