@@ -614,6 +614,9 @@ impl App {
         }
         crate::dev::apply_error();
         crate::dev::apply_notice();
+        // Level 2 (the dev host): new markup from boink, the window and the model kept.
+        #[cfg(feature = "dev")]
+        crate::dev::apply_specs();
         // The app-level quit (Cmd+Q on macOS, quit.rs): the main window's close.
         if crate::quit::take() {
             self.close_requested(el, 0);

@@ -44,6 +44,16 @@
 //!   mount (they are recorded until the real host starts), so their writes reach the
 //!   kept model.
 //!
+//! - **New markup (level 2; the dev host only: cargo feature `dev`, whose engine has
+//!   `devSwap`).** The watch thread polls the stamp of `dev-specs` next to the state file
+//!   (`POLL_MS`, 50 ms in the dev host). boink writes it (a `.tmp` renamed over it) when only
+//!   the root template's markup changed: the line `specs <build> <seq>`, then the bytes of
+//!   zig/boink/src/markup.zig `encode`, always against the build's first spec. When the
+//!   stamp changed, the loop reads it; `<build>` must equal `BOINK_DEV_BUILD` (any build
+//!   when that is unset). The engine swaps the root op list and mounts it with the model
+//!   it holds: the windows, their places and the model stay. The render law stops after a
+//!   swap (its static render is the build's). A poll with no change asks for no frame.
+//!
 //! The headless harness (`--boink-ui`) runs the same code: the windows are its documents
 //! (sizes only), its `wait` and `until` steps take the signal and the error file.
 
@@ -53,8 +63,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// How often the watch thread looks at the stamp of `dev-error`.
+/// How often the watch thread looks at the stamp of `dev-error` (and `dev-specs`).
+#[cfg(not(feature = "dev"))]
 pub const POLL_MS: i32 = 200;
+/// The dev host polls `dev-specs` often: a level-2 edit should paint in about 50 ms.
+#[cfg(feature = "dev")]
+pub const POLL_MS: i32 = 50;
 
 /// How long the "model not kept" notice stays over the windows.
 pub const NOTICE_MS: u64 = 4000;
@@ -80,6 +94,12 @@ struct Dev {
     /// The state file's `model <bytes>`: the length of the model file it was written with.
     model_len: Option<usize>,
     restore: HashMap<String, Geo>,
+    /// `dev-specs`: new markup from boink (level 2, the dev host).
+    #[cfg(feature = "dev")]
+    specs: PathBuf,
+    /// `BOINK_DEV_BUILD`: the build number boink gave this app (None: any).
+    #[cfg(feature = "dev")]
+    build: Option<String>,
 }
 
 static DEV: OnceLock<Dev> = OnceLock::new();
@@ -87,6 +107,9 @@ static DEV: OnceLock<Dev> = OnceLock::new();
 static TERM: AtomicBool = AtomicBool::new(false);
 /// The stamp of `dev-error` changed since the loop last read it (set by the watch thread).
 static ERROR_CHANGED: AtomicBool = AtomicBool::new(true);
+/// The stamp of `dev-specs` changed since the loop last read it (level 2).
+#[cfg(feature = "dev")]
+static SPECS_CHANGED: AtomicBool = AtomicBool::new(false);
 /// The quit file was seen: SIGTERM's path runs, and `save` deletes the file.
 static QUIT: AtomicBool = AtomicBool::new(false);
 /// The watch thread should end.
@@ -169,7 +192,24 @@ pub fn init() -> bool {
     let _ = WAKE.set(crate::hostio::os::Wake::new());
     install_term();
     eprintln!("[host] dev: state {} ({} windows), errors from {}, quit file {}", state.display(), restore.len(), error.display(), quit.display());
-    let _ = DEV.set(Dev { state, error, quit, model, model_len, restore });
+    #[cfg(feature = "dev")]
+    let specs = state.parent().unwrap_or(Path::new(".")).join("dev-specs");
+    #[cfg(feature = "dev")]
+    let build = std::env::var("BOINK_DEV_BUILD").ok().filter(|v| !v.is_empty());
+    #[cfg(feature = "dev")]
+    eprintln!("[host] dev: markup from {} (build {})", specs.display(), build.as_deref().unwrap_or("any"));
+    let _ = DEV.set(Dev {
+        state,
+        error,
+        quit,
+        model,
+        model_len,
+        restore,
+        #[cfg(feature = "dev")]
+        specs,
+        #[cfg(feature = "dev")]
+        build,
+    });
     true
 }
 
@@ -206,10 +246,15 @@ pub fn watch(wake: Arc<dyn Fn() + Send + Sync>) {
     let Some(d) = DEV.get() else { return };
     let path = d.error.clone();
     let quit = d.quit.clone();
+    #[cfg(feature = "dev")]
+    let specs = d.specs.clone();
     let t = std::thread::Builder::new()
         .name("boink-dev".into())
         .spawn(move || {
             let mut last = stamp_of(&path);
+            // None: a file there at the start is read once (its build number decides).
+            #[cfg(feature = "dev")]
+            let mut last_specs = None;
             loop {
                 let poked = match WAKE.get() {
                     Some(w) => w.wait(POLL_MS),
@@ -227,6 +272,16 @@ pub fn watch(wake: Arc<dyn Fn() + Send + Sync>) {
                 if changed {
                     ERROR_CHANGED.store(true, Ordering::SeqCst);
                 }
+                #[cfg(feature = "dev")]
+                let changed = {
+                    let now = stamp_of(&specs);
+                    let c = now.is_some() && now != last_specs;
+                    last_specs = now;
+                    if c {
+                        SPECS_CHANGED.store(true, Ordering::SeqCst);
+                    }
+                    changed || c
+                };
                 // The quit file: as SIGTERM (once).
                 let quit_now = !QUIT.load(Ordering::SeqCst) && quit.exists();
                 if quit_now {
@@ -426,6 +481,47 @@ pub fn key_of(all: &crate::blitzview::Blitz, k: usize) -> String {
     id.unwrap_or_else(|| if k == 0 { "main".into() } else { format!("window{k}") })
 }
 
+/// The header and the specs of a `dev-specs` file: (build, seq, the bytes of `encode`).
+#[cfg(feature = "dev")]
+pub fn parse_specs(bytes: &[u8]) -> Option<(&str, &str, &[u8])> {
+    let nl = bytes.iter().position(|&c| c == b'\n')?;
+    let head = std::str::from_utf8(&bytes[..nl]).ok()?;
+    let mut w = head.split(' ');
+    let (Some("specs"), Some(build), Some(seq), None) = (w.next(), w.next(), w.next(), w.next()) else { return None };
+    Some((build, seq, &bytes[nl + 1..]))
+}
+
+/// Level 2, after a change of `dev-specs`: swap the root op list for the new markup and
+/// apply its ops. True when the documents changed (the windows need a frame).
+#[cfg(feature = "dev")]
+pub fn apply_specs() -> bool {
+    let Some(d) = DEV.get() else { return false };
+    if !SPECS_CHANGED.swap(false, Ordering::SeqCst) {
+        return false;
+    }
+    let t = Instant::now();
+    let Ok(bytes) = std::fs::read(&d.specs) else { return false };
+    let Some((build, seq, data)) = parse_specs(&bytes) else {
+        eprintln!("[host] dev: {} has no `specs <build> <seq>` line: ignored", d.specs.display());
+        return false;
+    };
+    if d.build.as_deref().is_some_and(|b| b != build) {
+        eprintln!("[host] dev: markup {seq} is for build {build}, this app is build {}: ignored", d.build.as_deref().unwrap_or(""));
+        return false;
+    }
+    if !crate::engine::dev_swap(data) {
+        eprintln!("[host] dev: markup {seq} does not fit this build: the view stays");
+        return false;
+    }
+    let n0 = crate::view::v().applied;
+    crate::view::flush();
+    let ops = crate::view::v().applied - n0;
+    // The static render (`View.render`) is the build's markup, not the new one.
+    crate::view::v().law_on = false;
+    eprintln!("[host] dev: markup {seq} swapped ({ops} ops) in {} us", t.elapsed().as_micros());
+    true
+}
+
 /// After a change of `dev-error`: show its text over every window or remove the
 /// overlay. True when something changed (the windows need a frame).
 pub fn apply_error() -> bool {
@@ -486,5 +582,14 @@ mod tests {
         assert_eq!(g.len(), 2);
         assert_eq!(g[0], Geo { key: "a".into(), pos: None, size: (100.0, 50.0), maximized: false });
         assert_eq!(g[1], Geo { key: "d".into(), pos: None, size: (30.0, 40.0), maximized: true });
+    }
+
+    #[cfg(feature = "dev")]
+    #[test]
+    fn specs_header() {
+        assert_eq!(parse_specs(b"specs 3 7\nB1;x"), Some(("3", "7", &b"B1;x"[..])));
+        assert_eq!(parse_specs(b"specs 3 7 8\nB1;"), None);
+        assert_eq!(parse_specs(b"specs 3 7"), None);
+        assert_eq!(parse_specs(b"reload 3\n"), None);
     }
 }

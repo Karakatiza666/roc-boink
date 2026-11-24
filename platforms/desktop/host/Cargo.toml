@@ -19,6 +19,11 @@ name = "host"
 path = "src/lib.rs"
 crate-type = ["staticlib"]
 
+# Dev mode level 2 (docs/gpu/blitz-design.md 12, D3): the engine's `devSwap` and the
+# host's `dev-specs` watch. Only the dev host (`scripts/desktop.sh dev-host`) has it.
+[features]
+dev = []
+
 [dependencies]
 boink-sched = { path = "../sched" }
 # Blitz `main` at 6636442 (2026-11-20): no blitz-shell, no blitz-net (3.1). No

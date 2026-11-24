@@ -630,6 +630,10 @@ impl Run {
         if crate::dev::apply_notice() {
             self.say("  dev: the notice changed");
         }
+        #[cfg(feature = "dev")]
+        if crate::dev::apply_specs() {
+            self.say("  dev: new markup swapped in");
+        }
         if crate::dev::term_pending() {
             return false;
         }

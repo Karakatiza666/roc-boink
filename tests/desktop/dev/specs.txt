@@ -1,0 +1,38 @@
+args "0"
+# Dev mode level 2 (docs/gpu/blitz-design.md 12, D3; scripts/desktop.sh specs_test): a copy
+# of examples/desktop/todomvc_tpl on the dev host (`ops_dev`). At each `mark specs*` line
+# the driver writes `dev-specs` next to the state file, as `boink dev` will: the `specs`
+# line and the bytes of boink's `markup.encode`. Swap 1: the h1 text "todos" is now "my
+# todos". Swap 2: only the header's class is "header big" (encoded against the build's
+# spec, so the h1 is "todos" again). Then a file for another build: no change.
+expect count ".todo-list li" 0
+type .new-todo "milk"
+key Enter
+type .new-todo "eggs"
+key Enter
+expect count ".todo-list li" 2
+expect text h1 "todos"
+expect attr header class "header"
+expect law
+mark specs1
+until 20000 expect text h1 "my todos"
+# The model stays: the todos typed before the swap, and the handlers work on it.
+expect count ".todo-list li" 2
+expect text ".todo-list li:nth-child(2) label" "eggs"
+expect text .todo-count "2 items left"
+expect attr header class "header"
+type .new-todo "bread"
+key Enter
+expect count ".todo-list li" 3
+toggle .toggle @1
+expect text .todo-count "2 items left"
+mark specs2
+until 20000 expect attr header class "header big"
+expect text h1 "todos"
+expect count ".todo-list li" 3
+expect text ".todo-list li:nth-child(3) label" "bread"
+expect text .todo-count "2 items left"
+mark stale
+wait 600
+expect attr header class "header big"
+expect count ".todo-list li" 3

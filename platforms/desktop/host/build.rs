@@ -14,6 +14,9 @@
 //!   `memo` and the `each_with` fingerprint compile as their child: no compare, no kept
 //!   model; on by default until W6 decides, docs/gpu/blitz-design.md 12, "Q11").
 //!   Written into `engine_options` too.
+//! - Cargo feature `dev`: the engine with `dev = true` (`devSwap`, dev mode level 2,
+//!   docs/gpu/blitz-design.md 12, D3), named `boink_engine_dev`. Off by default, so a
+//!   release or check host has none of it (`scripts/desktop.sh dev-host` builds it).
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
@@ -47,8 +50,10 @@ fn main() {
     let crt = if target.contains("macos") { "-fno-compiler-rt" } else { "-fcompiler-rt" };
     let sets = env::var("BOINK_ENGINE_SETS").map_or(true, |v| v != "0");
     let gates = env::var("BOINK_ENGINE_GATES").map_or(true, |v| v != "0");
+    let dev = env::var_os("CARGO_FEATURE_DEV").is_some();
+    let name = if dev { "boink_engine_dev" } else { "boink_engine" };
     let options = out.join("engine_options.zig");
-    let text = format!("//! Written by host/build.rs.\npub const sets = {sets};\npub const gates = {gates};\n");
+    let text = format!("//! Written by host/build.rs.\npub const sets = {sets};\npub const gates = {gates};\npub const dev = {dev};\n");
     if std::fs::read_to_string(&options).ok().as_deref() != Some(text.as_str()) {
         std::fs::write(&options, text).expect("engine_options.zig");
     }
@@ -56,8 +61,8 @@ fn main() {
         .args(["build-lib", "-static", "-fPIC", crt, "-fno-ubsan-rt", "-lc"])
         .arg(format!("-O{mode}"))
         .args(["-target", &target])
-        .args(["--name", "boink_engine"])
-        .arg(format!("-femit-bin={}", out.join("libboink_engine.a").display()))
+        .args(["--name", name])
+        .arg(format!("-femit-bin={}", out.join(format!("lib{name}.a")).display()))
         .args(["--dep", "boink_engine", "--dep", "engine_options"])
         .arg(format!("-Mroot={}", adapter.display()))
         .arg(format!("-Mboink_engine={}", engine.display()))
@@ -68,7 +73,7 @@ fn main() {
         .unwrap_or_else(|e| panic!("cannot run {}: {e}", zig.display()));
     assert!(status.success(), "zig build-lib of the engine failed");
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static=boink_engine");
+    println!("cargo:rustc-link-lib=static={name}");
     for dir in ["platforms/desktop/engine", "hostlib/engine"] {
         println!("cargo:rerun-if-changed={}", repo.join(dir).display());
     }

@@ -152,6 +152,19 @@ fn decode(o: &RawOp, arena: &[u8]) -> Op {
     }
 }
 
+// Dev mode level 2 (docs/gpu/blitz-design.md 12, D3): only the dev host's engine has it.
+#[cfg(feature = "dev")]
+unsafe extern "C" {
+    fn boink_engine_dev_swap(ptr: *const u8, len: usize) -> u32;
+}
+
+/// New markup (the bytes of boink's `markup.encode`): the root mounts again with the
+/// model, ops go to the buffer. False when the specs do not fit this build (no change).
+#[cfg(feature = "dev")]
+pub fn dev_swap(specs: &[u8]) -> bool {
+    unsafe { boink_engine_dev_swap(specs.as_ptr(), specs.len()) != 0 }
+}
+
 /// Flags of `boink_engine_init`.
 pub const FLAG_CHECK: u32 = 1;
 

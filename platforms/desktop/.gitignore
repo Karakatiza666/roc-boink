@@ -1,7 +1,9 @@
 # The flavors of the platform, made by scripts/desktop.sh from main.roc: `ops`, `keep`
-# (dev mode level 3) and both.
+# (dev mode level 3) and both; `ops_dev` and `ops_keep_dev` on the dev host (level 2).
 ops.roc
 keep.roc
 ops_keep.roc
+ops_dev.roc
+ops_keep_dev.roc
 # The mutant of `scripts/desktop.sh edits` (say! kind 10 dropped).
 edits_mutant.roc

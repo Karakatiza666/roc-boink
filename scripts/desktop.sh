@@ -82,8 +82,15 @@
 #                                       model (keep-*.txt: todos, a field rename, an app without
 #                                       keep, init!'s tasks, TodoMVC on ops_keep) and the loop
 #                                       with it (run.sh --selftest-keep, SIGTERM and quit file);
+#                                       markup with no build (level 2, dev-specs);
 #                                       --window: the loop in real windows (needs a display),
-#                                       then the kept model in a real window (keep_window)
+#                                       then the kept model in a real window (keep_window) and
+#                                       level 2 in a real window (specs_window)
+#   scripts/desktop.sh dev-host         the dev host (cargo feature `dev`: dev mode level 2) in
+#                                       platforms/desktop/targets/dev/<rt>/ for the `ops_dev` and
+#                                       `ops_keep_dev` flavors (BOINK_DEV_HOST=1 build)
+#   scripts/desktop.sh dev-specs [--window]   dev mode level 2 alone (part of dev): new markup
+#                                       from dev-specs swapped with no build (specs_test)
 #   scripts/desktop.sh run APP.roc [ARGS...]   build APP and run it in a window
 #   scripts/desktop.sh build APP.roc    build APP and print the binary's path; an app in a
 #                                       directory with .boink templates is built by boink, and
@@ -687,6 +694,25 @@ windows_bundle() {
 	echo "desktop: windows-bundle: $(ls "$b/bin" | wc -l | tr -d ' ') executables, $(wc -l < "$b/ui.list" | tr -d ' ') harness scripts: $OUT/boink-desktop-windows-tests.zip ($(du -m "$OUT/boink-desktop-windows-tests.zip" | cut -f1) MB)"
 }
 
+# The dev host (dev mode level 2, docs/gpu/blitz-design.md 12, D3): the host with cargo
+# feature `dev` (the engine's `devSwap`, the `dev-specs` watch) in $PF/targets/dev/<rt>/
+# with the C runtime of `host`, for the `ops_dev` and `ops_keep_dev` flavors. The same
+# target directory as `host` (only the host crate and its engine build again); then the
+# plain build again, so target/release/libhost.a stays the plain host.
+dev_host() {
+	host > /dev/null || return 1
+	local dir=$PF/targets/dev/$RT
+	(cd "$PF/host" && "$CARGO" build --release -j6 --features dev) >&2 || return 1
+	mkdir -p "$dir"
+	cp "$CARGO_TARGET_DIR/release/libhost.a" "$dir/libhost.a.tmp"
+	(cd "$PF/host" && "$CARGO" build --release -j6) >&2 || return 1
+	cmp -s "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a" || { echo "desktop: dev-host: the plain libhost.a changed after the dev build" >&2; return 1; }
+	local f
+	for f in "$TARGET"/*; do [ "$(basename "$f")" = libhost.a ] || cp -p "$f" "$dir/"; done
+	if cmp -s "$dir/libhost.a.tmp" "$dir/libhost.a"; then rm -f "$dir/libhost.a.tmp"; else mv "$dir/libhost.a.tmp" "$dir/libhost.a"; fi
+	echo "$ROOT/$dir/libhost.a"
+}
+
 host() {
 	[ -n "$RT" ] || { echo "desktop: no host target for $OS $(uname -m)"; return 1; }
 	blitz
@@ -727,7 +753,9 @@ mac_sdk_stubs() { # dir
 #   requires `keep = { save, load }` and calls it from `roc_keep_save` and `roc_keep_load`,
 #   which the plain platform stubs with `Err("no keep")`.
 # - `ops_keep`: both, for a template app that exposes `ops` and `keep`.
-flavor() { # ops | keep | ops_keep
+# - `ops_dev`, `ops_keep_dev` (dev mode level 2, docs/gpu/blitz-design.md 12, D3): as
+#   `ops` and `ops_keep`, linked with the dev host in targets/dev/ (`dev_host`).
+flavor() { # ops | keep | ops_keep | ops_dev | ops_keep_dev
 	local out=$PF/$1.roc
 	python3 -I - "$1" "$PF/main.roc" "$out.tmp" <<-'PY' || return 1
 		import sys
@@ -744,7 +772,11 @@ flavor() { # ops | keep | ops_keep
 		    "ops": "the op list of the app (`ops`) in place of `Template.lower_checked(view)`.",
 		    "keep": "the app's `keep` saves and loads the model over a rebuild (dev mode level 3).",
 		    "ops_keep": "the app's op list (`ops`) and its `keep` (dev mode level 3).",
+		    "ops_dev": "the app's op list (`ops`) on the dev host, targets/dev/ (dev mode level 2).",
+		    "ops_keep_dev": "the app's op list (`ops`) and its `keep` on the dev host, targets/dev/ (dev mode levels 2 and 3).",
 		}[f]
+		if f.endswith("_dev"):
+		    sub('\t\tinputs_dir: "targets/",\n', '\t\tinputs_dir: "targets/dev/",\n')
 		if "ops" in f:
 		    new += ",\n\t\tops : (U32 -> Ctx(Model)) -> Template(Model)"
 		    sub("view_for_host = |{}| Template.lower_checked(view, ctx_for)\n", "view_for_host = |{}| ops(ctx_for)\n")
@@ -779,11 +811,13 @@ boink_bin() {
 }
 
 # The binary of an app: NAME for NAME.roc, DIR-NAME for an app of a template directory;
-# NAME-view or DIR-NAME-view for an app with `ops` built with BOINK_FLAVOR=view.
+# NAME-view or DIR-NAME-view for an app with `ops` built with BOINK_FLAVOR=view; -dev
+# for an app with `ops` built with BOINK_DEV_HOST=1.
 exe_of() { # src
 	local src=$1 dir view=
 	dir=$(dirname "$src")
 	[ "${BOINK_FLAVOR:-ops}" = ops ] || ! grep -qE '^app \[([^]]*[ ,])?ops[],]' "$src" || view=-view
+	[ "${BOINK_DEV_HOST:-}" != 1 ] || [ -n "$view" ] || ! grep -qE '^app \[([^]]*[ ,])?ops[],]' "$src" || view=-dev
 	if compgen -G "$dir/*.boink" > /dev/null; then
 		echo "$OUT/bin/$(basename "$dir")-$(basename "$src" .roc)$view"
 	else
@@ -794,6 +828,7 @@ exe_of() { # src
 # Build an app. A directory with .boink templates is built by boink (docs/TEMPLATES_DESIGN.md 6);
 # an app that exposes `ops` (a template app, or ops written by hand) gets the `ops` flavor,
 # unless BOINK_FLAVOR=view (the plain platform: `Template.lower_checked(view)`, every set "all").
+# BOINK_DEV_HOST=1: an app with `ops` gets `ops_dev` or `ops_keep_dev` (the dev host, level 2).
 build_app() { # src -> prints the binary path
 	local src=$1 exe log cmd=() extra=()
 	exe=$(exe_of "$src")
@@ -806,6 +841,12 @@ build_app() { # src -> prints the binary path
 	fi
 	local f
 	f=$(flavor_of "$src")
+	case "${BOINK_DEV_HOST:-}-$f" in
+	1-ops | 1-ops_keep)
+		f=${f}_dev
+		dev_host > /dev/null || return 1
+		;;
+	esac
 	if [ -n "$f" ]; then
 		flavor "$f" || return 1
 		extra=(--replace-dep ./platforms/desktop/main.roc "./platforms/desktop/$f.roc")
@@ -1436,6 +1477,100 @@ dev_test() {
 	bash tests/desktop/dev/run.sh --selftest > "$dir/selftest.log" 2>&1 || { echo "desktop: FAIL dev: the boink dev loop (tests/desktop/dev/run.sh --selftest)"; tail -30 "$dir/selftest.log"; fails=$((fails + 1)); }
 	[ $fails -eq 0 ] && tail -1 "$dir/selftest.log"
 	keep_test || fails=$((fails + 1))
+	specs_test || fails=$((fails + 1))
+	[ $fails -eq 0 ]
+}
+
+# Dev mode level 2 on the desktop (docs/gpu/blitz-design.md 12, D3; host/src/dev.rs, the
+# engine's devSwap): new markup with no build, from `dev-specs` next to the state file.
+# boink's half is not there yet, so the files come from tests/desktop/dev/specs.zig (boink's
+# own markup.zig: split, compare, encode) on `boink emit` of an edited template.
+# specs_app DIR: a copy of examples/desktop/todomvc_tpl in DIR (4 levels below the
+# repository), built with BOINK_DEV_HOST=1, and two edits made into dev-specs files:
+# DIR/specs1 (the h1 text "my todos") and DIR/specs2 (only the header's class "header
+# big"), both for build 1; DIR/stale is specs1 for build 9. Prints the binary.
+specs_app() { # dir [keep]
+	local d=$1 tool=$OUT/dev-specs-tool/specs b exe e
+	rm -rf "$d"
+	mkdir -p "$d/app" "$d/e1" "$d/e2" "$OUT/dev-specs-tool"
+	cp examples/desktop/todomvc_tpl/TodoMvc.boink "$d/app/"
+	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' examples/desktop/todomvc_tpl/app.roc > "$d/app/app.roc"
+	if [ "${2:-}" = keep ]; then
+		sed 's/^app \[Model, init!, ops, view\]/app [Model, init!, ops, view, keep]/' "$d/app/app.roc" > "$d/app.roc.tmp" && mv "$d/app.roc.tmp" "$d/app/app.roc"
+		printf '%s\n' '' 'keep : Ctx.Keep(Model)' \
+			'keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }' >> "$d/app/app.roc"
+	fi
+	sed 's#<h1>todos</h1>#<h1>my todos</h1>#' "$d/app/TodoMvc.boink" > "$d/e1/TodoMvc.boink"
+	sed 's#<header class="header">#<header class="header big">#' "$d/app/TodoMvc.boink" > "$d/e2/TodoMvc.boink"
+	for e in e1 e2; do cmp -s "$d/app/TodoMvc.boink" "$d/$e/TodoMvc.boink" && { echo "desktop: FAIL dev specs: edit $e was not made (TodoMvc.boink changed)" >&2; return 1; }; done
+	exe=$(BOINK_DEV_HOST=1 build_app "$d/app/app.roc") || { echo "desktop: FAIL dev specs: the TodoMVC copy did not build on the dev host" >&2; return 1; }
+	case $exe in *-dev) ;; *) echo "desktop: FAIL dev specs: $exe is not a dev build" >&2; return 1 ;; esac
+	tools/zig/zig build-exe -OReleaseSafe --dep markup -Mroot=tests/desktop/dev/specs.zig -Mmarkup=zig/boink/src/markup.zig \
+		-femit-bin="$tool" --cache-dir "$OUT/zig-cache" --global-cache-dir "$OUT/zig-global-cache" >&2 || return 1
+	b=$(boink_bin) || return 1
+	for e in e1 e2; do "$b" emit "$d/$e/TodoMvc.boink" > "$d/$e/TodoMvc.roc" || return 1; done
+	"$tool" "$d/app/.boink/app/TodoMvc.roc" "$d/e1/TodoMvc.roc" 1 1 "$d/specs1" >&2 || return 1
+	"$tool" "$d/app/.boink/app/TodoMvc.roc" "$d/e2/TodoMvc.roc" 1 2 "$d/specs2" >&2 || return 1
+	"$tool" "$d/app/.boink/app/TodoMvc.roc" "$d/e1/TodoMvc.roc" 9 3 "$d/stale" >&2 || return 1
+	echo "$exe"
+}
+
+# Headless (tests/desktop/dev/specs.txt): two swaps in a row, the second not built on the
+# first, the todos typed before kept and their handlers working; a file for another build
+# changes nothing; the exit checks (no live Roc allocation, no engine heap) hold.
+specs_test() {
+	local d=$OUT/dev-specs exe pid code=0 m t st
+	exe=$(specs_app "$d") || return 1
+	st=$d/app/.boink/app/dev-state
+	mkdir -p "$(dirname "$st")"
+	BOINK_DEV_STATE="$st" BOINK_DEV_BUILD=1 timeout 120 "$exe" --boink-check --boink-ui tests/desktop/dev/specs.txt > "$d/out" 2> "$d/err" &
+	pid=$!
+	for m in specs1 specs2 stale; do
+		t=0
+		while ! grep -q "^> mark $m" "$d/out" 2> /dev/null && kill -0 "$pid" 2> /dev/null && [ $t -lt 600 ]; do sleep 0.1; t=$((t + 1)); done
+		cp "$d/$m" "$(dirname "$st")/dev-specs.tmp"
+		mv "$(dirname "$st")/dev-specs.tmp" "$(dirname "$st")/dev-specs"
+	done
+	wait "$pid" || code=$?
+	if [ $code -ne 0 ] || ! grep -q '\[host\] dev: markup 1 swapped' "$d/err" || ! grep -q '\[host\] dev: markup 2 swapped' "$d/err" \
+		|| ! grep -q '\[host\] dev: markup 3 is for build 9, this app is build 1: ignored' "$d/err" || grep -q '^FAIL' "$d/out"; then
+		echo "desktop: FAIL dev specs (exit $code)"; grep -B2 -A3 FAIL "$d/out" | head -20; grep '\[host\] dev:' "$d/err"; return 1
+	fi
+	echo "desktop: dev specs: two markup swaps with no build (h1 text, then the header class against the build's spec), 3 todos kept with their handlers, another build's file ignored, $(grep -o 'markup 1 swapped ([0-9]* ops) in [0-9]* us' "$d/err")"
+}
+
+# In a real window (dev --window): the window loop takes both swaps and the stale file, an
+# idle dev window asks for no frame while it polls dev-specs, and SIGTERM after the swaps
+# writes the window's place and the model (`ops_keep_dev`).
+specs_window() {
+	local d=$OUT/dev-specs-window exe st pid code t fails=0
+	exe=$(specs_app "$d" keep) || return 1
+	st=$d/dev-state
+	code=0
+	BOINK_DEV_STATE="$st" BOINK_DEV_BUILD=1 timeout 60 "$exe" 2 --boink-check --boink-exit-after 1500 > "$d/idle.log" 2>&1 || code=$?
+	if [ $code -ne 0 ] || ! grep -qE 'idle 1500 ms after the first frame: .*, 0 by the host' "$d/idle.log"; then
+		echo "desktop: FAIL dev specs window: an idle dev window (exit $code)"; grep '\[host\] window\|dev:' "$d/idle.log"; fails=$((fails + 1))
+	fi
+	printf '%s\n' 'window main - - 430 520' > "$st"
+	BOINK_DEV_STATE="$st" BOINK_DEV_BUILD=1 timeout 60 "$exe" 2 --boink-check > "$d/run.log" 2>&1 &
+	pid=$!
+	t=0
+	while ! grep -q 'first frame' "$d/run.log" 2> /dev/null && [ $t -lt 300 ]; do sleep 0.1; t=$((t + 1)); done
+	for m in 1:specs1 2:specs2 3:stale; do
+		cp "$d/${m#*:}" "$d/dev-specs.tmp"
+		mv "$d/dev-specs.tmp" "$d/dev-specs"
+		t=0
+		while ! grep -q "dev: markup ${m%%:*} " "$d/run.log" 2> /dev/null && [ $t -lt 100 ]; do sleep 0.1; t=$((t + 1)); done
+	done
+	sleep 0.3
+	kill -TERM "$(pgrep -P "$pid" | head -1)" 2> /dev/null || true
+	code=0
+	wait "$pid" || code=$?
+	if [ $code -ne 0 ] || ! grep -q 'dev: markup 1 swapped' "$d/run.log" || ! grep -q 'dev: markup 2 swapped' "$d/run.log" || ! grep -q 'dev: markup 3 is for build 9' "$d/run.log" \
+		|| grep -q '\[host\] check:\|live Roc allocations at exit' "$d/run.log" || ! grep -qE '^window main [-0-9.]+ [-0-9.]+ 430 520$' "$st" || ! grep -q '"title":"todo 1"' "$st.model" 2> /dev/null; then
+		echo "desktop: FAIL dev specs window (exit $code)"; grep '\[host\] dev:\|check:\|live\|FAIL' "$d/run.log"; cat "$st" 2> /dev/null; fails=$((fails + 1))
+	fi
+	[ $fails -eq 0 ] && echo "desktop: dev specs window: no host frame while idle and polling, two swaps and a stale file in the window loop, then SIGTERM wrote 430x520 and the model"
 	[ $fails -eq 0 ]
 }
 
@@ -1760,13 +1895,15 @@ ui) shift; host > /dev/null; ui "$@" ;;
 perf) host > /dev/null; tests/desktop/perf/run.sh; ROC="$ROC" tests/desktop/perf/biglist.sh ;;
 run) shift; host > /dev/null; run_app "$@" ;;
 build) shift; host > /dev/null; build_app "$@" ;;
+dev-host) dev_host ;;
+dev-specs) shift; host > /dev/null; if [ "${1:-}" = --window ]; then specs_window; else specs_test; fi ;;
 sets) host > /dev/null; sets ;;
 scopes) host > /dev/null; scopes ;;
 edits) host > /dev/null; edits ;;
 allocs) host > /dev/null; allocs ;;
 ops) ops_flavor && echo "$ROOT/$PF/ops.roc" ;;
 flavors) for f in ops keep ops_keep; do flavor $f && echo "$ROOT/$PF/$f.roc" || exit 1; done ;;
-dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then bash tests/desktop/dev/run.sh --selftest --window && keep_window; else dev_test; fi ;;
+dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then bash tests/desktop/dev/run.sh --selftest --window && keep_window && specs_window; else dev_test; fi ;;
 window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || { theme_check && anim_window_check; }; } ;;
 windows) host > /dev/null; windows_check ;;
 a11y) host > /dev/null; a11y ;;
