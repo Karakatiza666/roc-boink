@@ -1,4 +1,4 @@
-# Roc Boink with Signals: Technical Design
+# Boink with Signals: Technical Design
 
 Status: plan steps 1 to 6, the review, shape writes, SVG parts, the deep capture check and concurrent tasks are done (history in section 11). Toolchain: Roc nightly `2026-11-18-a520eed` (developed on `2026-10-11-7d256b9`), Zig 0.17.0, Joy `0.34.0` (fork in `reference/joy/`), joy-html `0.17.0`.
 
@@ -6,9 +6,9 @@ This document tells what the system is now. Each claim has a test or a measureme
 
 ## 1. Goal
 
-Implement the [Boink](https://boink.org/concepts) UI model in Roc for the browser:
+Implement the [Shpadoinkle](https://shpadoinkle.org/concepts) UI model in Roc for the browser:
 
-| Boink idea | Requirement |
+| Shpadoinkle idea | Requirement |
 |---|---|
 | The view is a pure function of one model | No component state. No `Msg` type |
 | A handler is a continuation | A state transformer `s -> s`, also for async replies |

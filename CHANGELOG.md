@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### The project is Boink (docs/BOINK_RENAME.md)
+
+Boink is the Shpadoinkle architecture in Roc. The old names below are not kept: there
+are no aliases and no `shpc` shim. The entries below this one use the old names.
+
+| Old | New |
+|---|---|
+| `shpc` (CLI, `zig/shpc/`, build step `shpc`) | `boink` (`zig/boink/`, build step `boink`) |
+| `.shp` templates | `.boink` templates |
+| `platforms/shpadoinkle/` | `platforms/web/` |
+| Release bundles `shpadoinkle`, `shpadoinkle-html`, `shpadoinkle-signals` | `boink`, `boink-html`, `boink-signals` |
+| Template examples `*_shp` (`examples/todomvc_shp`) | `*_tpl` (`examples/todomvc_tpl`) |
+| `tests/shpc/` | `tests/boink/` |
+| Build steps `e2e-shp`, `e2e-shp-port`, `e2e-shpc`, `shpc-test`, `shpc-lsp-test`, option `-Dshp-release` | `e2e-web`, `e2e-web-port`, `e2e-templates`, `boink-test`, `boink-lsp-test`, `-Dboink-release` |
+| CI steps `shpc-lsp`, `e2e-shp` (`scripts/ci.sh`) | `boink-lsp`, `e2e-web` |
+| Prefixes `shp_`, `SHP_`, `shp-`, `--shp-` (generated Roc names, C ABI `shp_engine_*`, environment variables, CLI flags, CSS names) | `boink_`, `BOINK_`, `boink-`, `--boink-` |
+| Template tags `<shp:port>` and the other subscriptions | `<boink:port>` |
+| Staged copy `<app dir>/.shpc/` | `<app dir>/.boink/` |
+| Docs `SHPADOINKLE_*.md`, `ROC_SHPADOINKLE_WITH_SIGNALS.md`, `SHPC_DESIGN.md`, `SHPC_TARGETS.md` | `BOINK_*.md`, `BOINK_SIGNALS.md`, `TEMPLATES_DESIGN.md`, `TEMPLATE_TARGETS.md` |
+| Editors: `editors/tree-sitter-shp`, Zed language `Shp` | `editors/tree-sitter-boink`, Zed language `Boink` (extension id `boink`) |
+
+`dist/0.0.1/` keeps the old names. The next release, 0.1.0, is the first Boink release.
+The generated Roc and the release wasm change only in their strings: a renamed name is a
+longer or shorter string.
+
 ### Core and web: `Ctx.Keep`, the platform side of dev mode level 3 (D4a)
 
 - core: new alias `Ctx.Keep(s) : { save : s -> Try(Str, Str), load : Str, s -> Try(s, Str) }`

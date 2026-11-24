@@ -1,11 +1,13 @@
-# roc-shpadoinkle
+# Boink
+
+Boink, the Shpadoinkle architecture in Roc.
 
 > **Frozen: the DVUI desktop platform.** As of 2026-11-21 the DVUI platform (`platforms/dvui`, `packages/dvui`, `docs/dvui`) gets bug fixes only, no new features. The web platform is not affected.
 > It is superseded by the Blitz-based `desktop` platform, which is in development.
 > It is kept as a working reference and fallback until the new platform reaches parity.
 > What was left to do: [docs/gpu/DVUI-FROZEN.md](docs/gpu/DVUI-FROZEN.md).
 
-The [Boink](https://boink.org/concepts) UI model in [Roc](https://roc-lang.org) for the browser. A view is a pure function of one model, and an event handler is a continuation (`Model -> Model`). There is no `Msg` type and no `update` function to write.
+The [Shpadoinkle](https://shpadoinkle.org/concepts) UI model in [Roc](https://roc-lang.org) for the browser. A view is a pure function of one model, and an event handler is a continuation (`Model -> Model`). There is no `Msg` type and no `update` function to write.
 
 Two ways to run it: as a library on the Joy platform (`Cont`), and on the Boink block platform (`platforms/web/`), which updates only the DOM nodes that changed.
 
