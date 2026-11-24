@@ -130,9 +130,9 @@ fn theme(dark: bool) -> Theme {
 pub struct Options {
     /// `--boink-size WxH`: the main window's size (logical px) unless `boink-window` sets one.
     pub size: Option<(f64, f64)>,
-    /// `--boink-exit-after MS`: close MS after the first frame and report the frames and the
-    /// CPU time of that idle period, and every window's title and size (the idle check;
-    /// nothing is injected).
+    /// `--boink-exit-after MS`: close MS after the first frame and report the frames (all,
+    /// and those the host asked for with no event before them) and the CPU time of that
+    /// idle period, and every window's title and size (the idle check; nothing is injected).
     pub exit_after: Option<u64>,
     /// `--boink-screenshot PATH`: after the first frame, paint the main window's document
     /// with `vello_cpu` at the window's size and scale into a PNG.
@@ -154,8 +154,19 @@ struct OsWin {
     /// frame (`a11y::needs_tree`).
     a11y_stale: bool,
     frames: u64,
+    /// The host asked for this window's next frame (Q16: the idle check tells it from a
+    /// frame the system asked for, such as winit's decorations on Wayland).
+    asked: bool,
     /// Its document animated at its last frame.
     animating: bool,
+}
+
+impl OsWin {
+    /// The host asks for the next frame.
+    fn ask(&mut self) {
+        self.asked = true;
+        self.window.request_redraw();
+    }
 }
 
 struct App {
@@ -171,11 +182,19 @@ struct App {
     first_frame: Option<Instant>,
     /// The last frame of any window (the idle check reports when frames stopped).
     last_frame: Option<Instant>,
-    idle_from: Option<(Instant, f64, u64)>,
+    idle_from: Option<(Instant, f64, u64, u64)>,
     /// The frame at which the last window that animated stopped (its time, and the
-    /// frame count then); None while one animates or when none ever did. The idle check
-    /// reports it and the frames after it (Q13: frames stop at the animations' end).
-    anim_end: Option<(Instant, u64)>,
+    /// frame and host frame counts then); None while one animates or when none ever did.
+    /// The idle check reports it and the frames after it (Q13: frames stop at the
+    /// animations' end).
+    anim_end: Option<(Instant, u64, u64)>,
+    /// The frames the host asked for with no event since the frame before (Q16): the
+    /// idle check counts these. A frame after input (the user's pointer over the window),
+    /// after another window or system event, or that only the system asked for, is not one.
+    host_frames: u64,
+    /// A window event other than `RedrawRequested`, or a system setting change, came since
+    /// the last frame.
+    event_seen: bool,
     /// A document animated at some frame.
     animated: bool,
     log: Vec<String>,
@@ -361,7 +380,7 @@ impl App {
         self.ids.insert(window.id(), k);
         window.request_redraw();
         eprintln!("[host] window {k}: opened {:?} {}x{} (logical {}x{})", v.shell.state().title.unwrap_or_default(), surface.width, surface.height, size.0, size.1);
-        self.wins.insert(k, OsWin { window, renderer, pointer: PhysicalPosition::new(0.0, 0.0), buttons: MouseEventButtons::empty(), applied, a11y, a11y_stale: true, frames: 0, animating: false });
+        self.wins.insert(k, OsWin { window, renderer, pointer: PhysicalPosition::new(0.0, 0.0), buttons: MouseEventButtons::empty(), applied, a11y, a11y_stale: true, frames: 0, asked: true, animating: false });
     }
 
     /// Every open OS window's place (dev mode's state file): the content size and the
@@ -462,16 +481,24 @@ impl App {
             v.set_viewport(size.width, size.height, w.window.scale_factor() as f32);
         }
         w.renderer.set_size(size.width, size.height);
-        w.window.request_redraw();
+        w.ask();
     }
 
     fn redraw(&mut self, k: usize) {
         let Some(w) = self.wins.get_mut(&k) else { return };
         if w.renderer.is_pending() && !w.renderer.complete_resume() {
-            w.window.request_redraw();
+            w.ask();
             return;
         }
         let Some(b) = ui::win(k) else { return };
+        // This frame shows the ops and Blitz's changes up to now: the turn must not ask
+        // for one more frame for them (Q16: the second frame at the start was such a one).
+        let ops = b.take_dirty();
+        let asked = std::mem::replace(&mut w.asked, false) | b.shell.take_redraw();
+        w.a11y_stale |= ops;
+        if !std::mem::replace(&mut self.event_seen, false) && asked {
+            self.host_frames += 1;
+        }
         b.resolve();
         let (width, height) = b.doc.viewport().window_size;
         let scale = b.doc.viewport().scale_f64();
@@ -495,7 +522,7 @@ impl App {
         // end, and the loop goes back to waiting.
         let animating = b.is_animating();
         if animating {
-            w.window.request_redraw();
+            w.ask();
         }
         if animating != w.animating {
             w.animating = animating;
@@ -503,7 +530,7 @@ impl App {
                 self.animated = true;
                 self.anim_end = None;
             } else if !self.wins.values().any(|o| o.animating) {
-                self.anim_end = Some((Instant::now(), self.frames));
+                self.anim_end = Some((Instant::now(), self.frames, self.host_frames));
             }
         }
         if k == 0 && self.first_frame.is_none() {
@@ -563,9 +590,10 @@ impl App {
                         eprintln!("[host] a11y window {k}: {:?} on {:?}", req.action, req.target_node);
                     }
                     a11y::run_action(k, &req, &mut self.log);
+                    self.event_seen = true;
                     if let Some(w) = self.wins.get_mut(&k) {
                         w.a11y_stale = true;
-                        w.window.request_redraw();
+                        w.ask();
                     }
                 }
             }
@@ -617,9 +645,11 @@ impl App {
         }
         self.sync_windows(el);
         if let Some(dark) = scheme::change() {
+            self.event_seen = true;
             self.system_scheme(dark);
         }
         if let Some(reduce) = scheme::motion_change() {
+            self.event_seen = true;
             crate::anim::set_reduced_motion(reduce);
             if let Some(b) = view::v().blitz.as_mut() {
                 b.set_reduced_motion(reduce);
@@ -631,7 +661,7 @@ impl App {
                 // Ops can change listeners (the Click action) without changing the DOM.
                 w.a11y_stale |= ops;
                 if ops | v.shell.take_redraw() {
-                    w.window.request_redraw();
+                    w.ask();
                 }
             }
         }
@@ -650,18 +680,24 @@ impl App {
         // The idle check: exit some time after the first frame, with the CPU it took.
         if let (Some(ms), Some(first)) = (self.opts.exit_after, self.first_frame) {
             match self.idle_from {
-                None => self.idle_from = Some((first, cpu_ms(), self.frames)),
-                Some((since, cpu0, f0)) if since.elapsed() >= Duration::from_millis(ms) => {
+                None => self.idle_from = Some((first, cpu_ms(), self.frames, self.host_frames)),
+                Some((since, cpu0, f0, h0)) if since.elapsed() >= Duration::from_millis(ms) => {
                     let anim = match (self.animated, self.anim_end) {
                         (false, _) => String::new(),
                         (true, None) => ", animating still".to_string(),
-                        (true, Some((t, f))) => format!(", the animations ended {:.0} ms after the first, {} frames after their end", t.saturating_duration_since(since).as_secs_f64() * 1e3, self.frames - f),
+                        (true, Some((t, f, h))) => format!(
+                            ", the animations ended {:.0} ms after the first, {} frames after their end ({} by the host)",
+                            t.saturating_duration_since(since).as_secs_f64() * 1e3,
+                            self.frames - f,
+                            self.host_frames - h
+                        ),
                     };
                     eprintln!(
-                        "[host] window: idle {ms} ms after the first frame: {:.0} ms CPU, {} frames (of {} total), the last {:.0} ms after the first{anim}",
+                        "[host] window: idle {ms} ms after the first frame: {:.0} ms CPU, {} frames (of {} total), {} by the host, the last {:.0} ms after the first{anim}",
                         cpu_ms() - cpu0,
                         self.frames - f0,
                         self.frames,
+                        self.host_frames - h0,
                         self.last_frame.map_or(0.0, |l| l.saturating_duration_since(since).as_secs_f64() * 1e3)
                     );
                     let mut ks: Vec<usize> = self.wins.keys().copied().collect();
@@ -694,7 +730,7 @@ impl App {
         }
         // Wait for what comes next.
         let mut deadline = ui::next_timer();
-        if let Some((since, _, _)) = self.idle_from {
+        if let Some((since, _, _, _)) = self.idle_from {
             let end = since + Duration::from_millis(self.opts.exit_after.unwrap_or(0));
             deadline = Some(deadline.map_or(end, |d| d.min(end)));
         }
@@ -750,6 +786,9 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, el: &dyn ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(&k) = self.ids.get(&id) else { return };
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            self.event_seen = true;
+        }
         if let Some(w) = self.wins.get_mut(&k) {
             if let Some(a) = w.a11y.as_mut() {
                 a.window_event(w.window.as_ref(), &event);
@@ -906,6 +945,8 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         last_frame: None,
         idle_from: None,
         anim_end: None,
+        host_frames: 0,
+        event_seen: false,
         animated: false,
         log: Vec::new(),
         exit: None,

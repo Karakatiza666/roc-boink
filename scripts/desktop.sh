@@ -749,7 +749,7 @@ flavor() { # ops | keep | ops_keep
 		    new += ",\n\t\tops : (U32 -> Ctx(Model)) -> Template(Model)"
 		    sub("view_for_host = |{}| Template.lower_checked(view, ctx_for)\n", "view_for_host = |{}| ops(ctx_for)\n")
 		if "keep" in f:
-		    new += ",\n\t\t# TODO(core.Keep): `keep : Keep(Model)` once packages/core has the alias.\n\t\tkeep : { save : Model -> Try(Str, Str), load : Str, Model -> Try(Model, Str) }"
+		    new += ",\n\t\tkeep : Ctx.Keep(Model)"
 		    sub('keep_save_for_host = |_| Err("no keep")\n', "keep_save_for_host = |b| (keep.save)(Box.unbox(b))\n")
 		    sub('keep_load_for_host = |_, _| Err("no keep")\n', "keep_load_for_host = |text, b| (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))\n")
 		sub(req, new + "\n")
@@ -1521,7 +1521,7 @@ keep_test() {
 	cp examples/desktop/todomvc_tpl/TodoMvc.boink "$t/"
 	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' -e 's/^app \[Model, init!, ops, view\]/app [Model, init!, ops, view, keep]/' examples/desktop/todomvc_tpl/app.roc > "$t/app.roc"
 	printf '%s\n' '' '# Dev mode level 3 (scripts/desktop.sh dev): the derived JSON codec.' \
-		'keep : { save : Model -> Try(Str, Str), load : Str, Model -> Try(Model, Str) }' \
+		'keep : Ctx.Keep(Model)' \
 		'keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }' >> "$t/app.roc"
 	grep -q '^app \[Model, init!, ops, view, keep\]' "$t/app.roc" || { echo "desktop: FAIL dev keep: the TodoMVC copy has no keep (examples/desktop/todomvc_tpl/app.roc changed)"; return 1; }
 	[ "$(flavor_of "$t/app.roc")" = ops_keep ] || { echo "desktop: FAIL dev keep: the TodoMVC copy does not get the ops_keep flavor"; return 1; }
@@ -1660,6 +1660,8 @@ a11y() {
 }
 
 # The window smoke check: open, first frame, 3 s idle, close (self-closing, no input).
+# Frames the host may ask for in the idle 3 s (Q16: it asks for none).
+IDLE_HOST=0
 window_check() {
 	local src=${1:-examples/desktop/todos.roc} exe log=$OUT/window.log code=0
 	exe=$(build_app "$src") || return 1
@@ -1667,15 +1669,19 @@ window_check() {
 	timeout 60 "$exe" --boink-check --boink-exit-after 3000 --boink-screenshot "$ROOT/.tmp/screens/blitz-m2/$(basename "$src" .roc)-window.png" > "$log" 2>&1 || code=$?
 	cat "$log"
 	[ $code -eq 0 ] || { echo "desktop: FAIL window $src (exit $code)"; return 1; }
-	# Idle: at most 150 ms of CPU and 5 frames in the 3 s after the first frame.
-	local cpu frames
-	cpu=$(sed -n 's/.*idle 3000 ms after the first frame: \([0-9]*\) ms CPU, \([0-9]*\) frames.*/\1/p' "$log")
-	frames=$(sed -n 's/.*idle 3000 ms after the first frame: \([0-9]*\) ms CPU, \([0-9]*\) frames.*/\2/p' "$log")
-	if [ -z "$cpu" ] || [ "$cpu" -gt 150 ] || [ "$frames" -gt 5 ]; then
-		echo "desktop: FAIL window $src: not idle (CPU ${cpu:-?} ms, ${frames:-?} frames in 3 s)"
+	# Idle: at most 150 ms of CPU and IDLE_HOST frames by the host in the 3 s after the
+	# first frame. Q16: a frame after an event (the user's pointer over the window on a
+	# shared desktop, a focus change) or that only the system asked for (winit's
+	# decorations) is not the host's; the host counts its own ("N by the host").
+	local cpu frames host
+	cpu=$(sed -n 's/.*idle 3000 ms after the first frame: \([0-9]*\) ms CPU, .*/\1/p' "$log")
+	frames=$(sed -n 's/.*idle 3000 ms after the first frame: [0-9]* ms CPU, \([0-9]*\) frames.*/\1/p' "$log")
+	host=$(sed -n 's/.*idle 3000 ms after the first frame: .* total), \([0-9]*\) by the host,.*/\1/p' "$log")
+	if [ -z "$cpu" ] || [ -z "$host" ] || [ "$cpu" -gt 150 ] || [ "$host" -gt "$IDLE_HOST" ]; then
+		echo "desktop: FAIL window $src: not idle (CPU ${cpu:-?} ms, ${frames:-?} frames in 3 s, ${host:-?} by the host; want at most $IDLE_HOST)"
 		return 1
 	fi
-	echo "desktop: window $src ok (idle: $cpu ms CPU, $frames frames in 3 s)"
+	echo "desktop: window $src ok (idle: $cpu ms CPU, $frames frames in 3 s, $host by the host)"
 }
 
 # Desktop work queue Q8 (docs/ANIMATION_DESIGN.md, A0): in a real window, frames run while
@@ -1690,8 +1696,9 @@ anim_window_check() {
 	# Q13: the check follows the host's report of the animations' end (the first frame
 	# at which no document animates), not wall time from the start, so a loaded machine
 	# that draws late still passes, and a window that never idles still fails: the
-	# animations must end within the run, and at most ANIM_AFTER frames may follow their
-	# end (the animationend handler's model write redraws once).
+	# animations must end within the run, and at most ANIM_AFTER frames by the host may
+	# follow their end (the animationend handler's model write redraws once; Q16: a frame
+	# after an event, such as the user's pointer, is not the host's).
 	local exe log=$OUT/anim-window.log code=0 frames last ended after line
 	exe=$(build_app tests/parity/anim/anim_desktop.roc) || return 1
 	timeout 60 "$exe" --boink-check --boink-exit-after 3000 > "$log" 2>&1 || code=$?
@@ -1700,10 +1707,10 @@ anim_window_check() {
 	frames=$(echo "$line" | sed -n 's/.*idle 3000 ms after the first frame: [0-9]* ms CPU, \([0-9]*\) frames.*/\1/p')
 	last=$(echo "$line" | sed -n 's/.*, the last \([0-9]*\) ms after the first.*/\1/p')
 	ended=$(echo "$line" | sed -n 's/.*, the animations ended \([0-9]*\) ms after the first.*/\1/p')
-	after=$(echo "$line" | sed -n 's/.*, \([0-9]*\) frames after their end.*/\1/p')
+	after=$(echo "$line" | sed -n 's/.*frames after their end (\([0-9]*\) by the host).*/\1/p')
 	if [ -z "$frames" ] || [ "$frames" -lt 10 ] || [ -z "$ended" ] || [ -z "$after" ] || [ "$after" -gt "$ANIM_AFTER" ]; then
 		cat "$log"
-		echo "desktop: FAIL anim window: ${frames:-?} frames, the animations $( [ -n "$ended" ] && echo "ended $ended ms after the first frame, ${after:-?} frames after their end" || echo "never ended" ) (want at least 10 frames, an end, at most $ANIM_AFTER frames after it)"
+		echo "desktop: FAIL anim window: ${frames:-?} frames, the animations $( [ -n "$ended" ] && echo "ended $ended ms after the first frame, ${after:-?} frames after their end" || echo "never ended" ) (want at least 10 frames, an end, at most $ANIM_AFTER frames by the host after it)"
 		return 1
 	fi
 	echo "desktop: anim window ok ($frames frames while the 1 s animation ran; it ended $ended ms after the first frame, $after frame(s) after its end, the last frame at $last ms; idle after)"

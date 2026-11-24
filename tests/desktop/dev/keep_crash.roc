@@ -59,5 +59,5 @@ load = |text, _fresh| {
 	}
 }
 
-keep : { save : Model -> Try(Str, Str), load : Str, Model -> Try(Model, Str) }
+keep : Ctx.Keep(Model)
 keep = { save, load }

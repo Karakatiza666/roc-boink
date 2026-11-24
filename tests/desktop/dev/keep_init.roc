@@ -37,5 +37,5 @@ view =
 		],
 	)
 
-keep : { save : Model -> Try(Str, Str), load : Str, Model -> Try(Model, Str) }
+keep : Ctx.Keep(Model)
 keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }
