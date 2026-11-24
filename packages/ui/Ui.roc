@@ -42,8 +42,14 @@ Ui :: [].{
 	## move the highlight, a letter jumps to the next label starting with it, Enter or
 	## Space choose, Escape or Tab close; a click chooses; a click outside closes.
 	## The focus stays on the combobox (`aria-activedescendant`).
-	select : Str, Lens(s, Ui.Select), (s -> List(Ui.Option)) -> View(s)
-	select = |id, lens, options| {
+	##
+	## `labels` names, as a pair for `Html.scope`, what the option list reads and the
+	## state the options read: the caller's paths of `options` and of `lens`, e.g.
+	## `"fruits|fruit"` (a constant `options` reads nothing: name the state on both
+	## sides, `"fruit|fruit"`). The list sits in `Html.scope(labels, ...)`, so a write
+	## elsewhere skips it and the engine needs no compare of the state.
+	select : Str, Str, Lens(s, Ui.Select), (s -> List(Ui.Option)) -> View(s)
+	select = |labels, id, lens, options| {
 		st = |m| lens.read(m)
 		label = |m| {
 			v = st(m).value
@@ -97,7 +103,7 @@ Ui :: [].{
 								},
 							),
 						],
-						[Html.each_with(Lens.new(options, |m, _| m), |o| o.value, lens, option_view(id))],
+						[Html.scope(labels, Html.each_with(Lens.new(options, |m, _| m), |o| o.value, lens, option_view(id)))],
 					),
 				),
 			],
@@ -501,8 +507,15 @@ Ui :: [].{
 	## tree, `aria-activedescendant`). Up and Down move over the shown nodes, Right
 	## expands a branch or moves into it, Left collapses or moves to the parent, Home
 	## and End, Enter or Space select. A click selects; a click on the arrow expands.
-	tree : Str, Str, Lens(s, Ui.Tree), (s -> List(Ui.TreeItem)) -> View(s)
-	tree = |id, label, lens, items| {
+	##
+	## `labels` names, as a pair for `Html.scope`, what the shown rows read and the
+	## state the rows read: the rows follow the expanded nodes, so the left side has the
+	## caller's paths of `items` and of `lens`, the right side that of `lens`, e.g.
+	## `"files tree|tree"` (`"tree|tree"` for constant `items`). The rows sit in
+	## `Html.scope(labels, ...)`, so a write elsewhere skips them and the engine needs no
+	## compare of the state.
+	tree : Str, Str, Str, Lens(s, Ui.Tree), (s -> List(Ui.TreeItem)) -> View(s)
+	tree = |labels, id, label, lens, items| {
 		rows = Lens.new(|m| tree_rows(items(m), lens.read(m).open), |m, _| m)
 		el(
 			"ul",
@@ -515,7 +528,7 @@ Ui :: [].{
 				Html.attr_of("aria-activedescendant", |m| if (lens.read(m).active == "") "" else "${id}-node-${lens.read(m).active}"),
 				Html.on_key(|k, m| tree_key(lens, items, k, m)),
 			],
-			[Html.each_with(rows, |r| r.id, lens, tree_row(id))],
+			[Html.scope(labels, Html.each_with(rows, |r| r.id, lens, tree_row(id)))],
 		)
 	}
 
@@ -541,8 +554,13 @@ Ui :: [].{
 	## `role=separator` handle at a header's right edge, or focus it and press Left
 	## and Right), and a scrolling body that mounts only the rows it shows. Sorting
 	## writes the list in its new order.
-	table : Str, Lens(s, Ui.Table), Lens(s, List(a)), (a -> Str), List(Ui.Column(a)) -> View(s)
-	table = |id, lens, rows, key, cols| {
+	##
+	## `labels` is the caller's path of `lens` (the table state), e.g. `"table"`: the
+	## write labels of the body's scroll handler, which writes only the window of the
+	## state, so a scroll skips the parts in scopes of other fields (a `select`'s
+	## options, a `tree`'s rows).
+	table : Str, Str, Lens(s, Ui.Table), Lens(s, List(a)), (a -> Str), List(Ui.Column(a)) -> View(s)
+	table = |labels, id, lens, rows, key, cols| {
 		st = |m| lens.read(m)
 		width = |m, i|
 			match st(m).widths.get(i) {
@@ -639,7 +657,7 @@ Ui :: [].{
 			],
 			[
 				el("div", [class("ui-tr ui-thead"), attr("role", "row")], cols.map_with_index(|c, i| header(c, i))),
-				el("div", [attr("id", "${id}-body"), class("ui-table-body"), Html.on_window_scroll(win)], Html.window_rows(rows, key, win, "div", row_view)),
+				el("div", [attr("id", "${id}-body"), class("ui-table-body"), Html.on_window_scroll(win).writes(labels)], Html.window_rows(rows, key, win, "div", row_view)),
 				Html.show(
 					|m| st(m).drag != 0,
 					drag_layer(
@@ -1035,7 +1053,7 @@ expect {
 	lens : Lens(SelModel, Ui.Select)
 	lens = Lens.new(|m| m.s, |m, f| { s: f(m.s) })
 	opts = [{ value: "a", label: "Apple" }, { value: "b", label: "Banana" }, { value: "c", label: "Cherry" }]
-	view = Ui.select("f", lens, |_| opts)
+	view = Ui.select("s|s", "f", lens, |_| opts)
 	key = |h, k| TestHost.fire_on(h, "#f-button", 0, "keydown", k)
 	h0 = TestHost.start(view, { s: Ui.select_state("b") })
 	h1 = key(h0, "ArrowDown")

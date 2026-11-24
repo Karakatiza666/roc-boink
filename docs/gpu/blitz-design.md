@@ -1464,9 +1464,13 @@ What the queue means for this host:
 - **Edit reports.** A handler that edits a list reports the edit through `Ctx.say!` kind 9
   while it runs (WRITES 3.4). The desktop host passes that kind to the engine before the
   refresh of the write (step W5). A host that drops it stays correct and does a shape refresh.
-- **Gates.** The desktop builds the engine with gates, and `each_eq` is the default of its
-  lists. With labels and reports most writes are narrow, so step W6 measures the desktop with
-  gates off and decides the default (the old model and the list copy of E3).
+- **Gates.** The desktop builds the engine with gates (`SHP_ENGINE_GATES=0` in
+  `host/build.rs` builds it without), but its lists are not gated: `Html.each` has no gate,
+  and no desktop app or test uses `each_eq`, `focus_eq` or `memo`. (`each_eq` as the default
+  of the lists is DVUI's: `Dvui.each` is `Lift.each_eq_computed`.) The only gate a desktop
+  app meets is the `each_with` fingerprint of an unlabelled `each_with`. Q11 measured the
+  desktop with gates off and `each_eq` against `each` with labels and reports (E3): see
+  "Q11 and the Ui labels" below.
 - **Not covered.** D4 (one op for each style property) needs the engine to say which style
   hole changed; the write labels do not give that. Large computed lists and `each_window` keep
   their keys call.
@@ -1818,12 +1822,12 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q4b | A translucent `accent-color` must be pre-composed over the Canvas colour first (CSS UI 4 7.1); Blitz paints it as is | A bug against a "must" | "Q4a and Q6a" notes. **Done** (2026-11-23, patch rule: a bug against a "must", CSS UI 4 §7.1): Blitz patch 0038 (the accent composited over Stylo's Canvas for the used scheme; the tick chosen for the result), row `half` of `tests/desktop/queue/accent.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q6b | Roc apps cannot read the colour scheme (only CSS sees it): a platform effect or subscription for `prefers-color-scheme` on web and desktop | A missing app API; shared design with the shpc session (core/html) | "Q4a and Q6a" notes |
 | Q9 | W5 desktop side, when W5 lands: `say!` kind 10 (`ctx.edit!(op, nums)`) calls a new hosted `Host.edit! : Str, Str => {}` in all four platform flavors, and the host passes it on to the engine's `addEdit` synchronously, during the act (never queued after actEnd). Desktop tests and code that match an each's view or ops follow the new stored mark (a KEYED "\\u(1)=" op before every L3 each). Gates: desktop-test and the allocation gate with reports (re-recorded with reasons), a list edit test that shows a report applied, and one that falls back | Shared step W5 (the shpc session, 2026-11-23) | W5 commit. **Done** (2026-11-24): "Q9" notes; follow-ups Q9a, Q9b |
-| Q9a | The engine never frees its edit report lists (`EDIT_OPS`, `EDIT_NUMS`, `EDIT_UPDATED` in hostlib/engine): an engine entry that frees them at deinit, or `freeAllTemplates` doing it. Until then `tests/desktop/sets/edits.txt` allows `exit-heap 1024` | Every script with a reported edit leaves ~400 bytes at exit; the harness checks 0 | "Q9" notes; an engine change (the shpc session) |
+| Q9a | **Done** (2faaf36; exit-heap 1024 removed with Q11). The engine never frees its edit report lists (`EDIT_OPS`, `EDIT_NUMS`, `EDIT_UPDATED` in hostlib/engine): an engine entry that frees them at deinit, or `freeAllTemplates` doing it. Until then `tests/desktop/sets/edits.txt` allows `exit-heap 1024` | Every script with a reported edit leaves ~400 bytes at exit; the harness checks 0 | "Q9" notes; an engine change (the shpc session) |
 | Q9b | No desktop example uses `Html.on_edit` yet: TodoMVC's destroy and clear, and biglist (no list edits today), could report their edits | The saving shows only in the test app | "Q9" notes |
 | Q8d | Stylo 0004's stale-value half covers elements only; pseudo-elements get only the reordering half | A bug against CSS Transitions 1 3, for pseudo-elements | "Q8a, Q8b, Q8c and Q4b" notes |
 | Q10 | `fsprobe` flake in desktop-test: "child alive" instead of "child gone", a child-process timing race in `--shp-run` (seen once, 2026-11-24) | A flaky test is a defect; find the race | "Q8a, Q8b, Q8c and Q4b" CI notes |
-| Q11 | W6 desktop measurement (asked by the shpc session, 2026-11-24): `SHP_ENGINE_GATES=0` in host/build.rs beside SHP_ENGINE_SETS; text size of the engine object and of a linked app (counter, todos) both ways; with gates off, desktop test and its sets, scopes, allocs and edits steps pass (a gated form still works as a child); E3: copies of todos, switch_keys (perf/keys) and sets/edits with each -> each_eq (focus -> focus_eq), hole calls and allocs per step against the originals; ticker.roc:236 each_with wrapped in `Html.scope("exchanges|shared", ...)` so it stays labelled when W6 drops the fingerprint, with no more hole calls. The note at line ~1467 ("each_eq is the default of its lists") describes DVUI, not this host: correct it. Proposed rule: no saving with labels and reports, plus an allocation cost, means the desktop default stays `each` and gates become opt-in or compiled out by size | Shared step W6 | After Q9 |
-| Q12 | W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the shpc session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the shpc session for the W6 docs. Migrate the desktop's code and tests (and `packages/ui`) with the shpc session's replacement list | Shared step W6 | When the shpc session sends the list |
+| Q11 | W6 desktop measurement (asked by the shpc session, 2026-11-24): `SHP_ENGINE_GATES=0` in host/build.rs beside SHP_ENGINE_SETS; text size of the engine object and of a linked app (counter, todos) both ways; with gates off, desktop test and its sets, scopes, allocs and edits steps pass (a gated form still works as a child); E3: copies of todos, switch_keys (perf/keys) and sets/edits with each -> each_eq (focus -> focus_eq), hole calls and allocs per step against the originals; ticker.roc:236 each_with wrapped in `Html.scope("exchanges|shared", ...)` so it stays labelled when W6 drops the fingerprint, with no more hole calls. The note at line ~1467 ("each_eq is the default of its lists") describes DVUI, not this host: correct it. Proposed rule: no saving with labels and reports, plus an allocation cost, means the desktop default stays `each` and gates become opt-in or compiled out by size | Shared step W6 | After Q9. **Done** (2026-11-24): gates off -4,963 bytes of engine text, about -5 KB per app (0.017 %); desktop-test passes with gates off; with labels and reports `each_eq` saves no hole call and costs allocations, so the default stays `each` and the gates stay compiled in, opt-in. The ticker wrap raised its hole calls 233 -> 310 and is not applied (W6 case 3 reaching task writes). A transparent gate loses the reports of its `each` (engine). See "Q11 and the Ui labels" |
+| Q12 | W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the shpc session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the shpc session for the W6 docs. Migrate the desktop's code and tests (and `packages/ui`) with the shpc session's replacement list | Shared step W6 | When the shpc session sends the list. **Ui labels done** (2026-11-24): `Ui.select(labels, id, lens, options)`, `Ui.tree(labels, id, label, lens, items)`, and `Ui.table(labels, id, ...)` (its scroll handler wrote all and woke the labelled tree rows); hole calls of every `m5/ui-*` script fall; `examples/widgets/Widgets.roc` updated. See "Q11 and the Ui labels". The rest waits for the list |
 | Q13 | The desktop-window animation check (Q8) flaked under load (frames until 2,881 ms against a 2,000 ms limit at load ~9, 2026-11-24): make it robust to load without hiding a never-idle window (e.g. count frames after the animation's end rather than wall time) | A flaky test is a defect | Q9 CI notes |
 | Q8a | Servo-mode Stylo starts a transition when an animation changes a property that also has a `transition` (Tailwind `transition` plus `animate-*` on one element). Decide under the patch rule with the spec text (CSS Transitions 1 3: changes by animations do not start transitions) | Likely a bug against the spec | "Q8" notes. **Done** (2026-11-23, patch rule: a bug, CSS Transitions 1 §3, and CSS Animations 1 §3 for the one its test found): Stylo patches 0004 (transitions updated before animations; no stale animated value in the before-change style) and 0005 (a removed animation's value goes); `tests/desktop/queue/anim_mix.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
 | Q8b | Pseudo-elements get no `@starting-style` (Stylo 0003 covers elements only) | A missing feature against CSS Transitions 2 | "Q8" notes. **Done** (2026-11-23, patch rule: missing feature, CSS Transitions 2 §3 and §3.3): Stylo patch 0006, `#s3::before` in `queue/anim_starting.txt`; see "Q8a, Q8b, Q8c and Q4b" below |
@@ -2924,6 +2928,118 @@ Desktop work queue item Q9, the desktop side of W5 (31af842).
   frame at 1,004 and 1,000 ms): a timing flake under load, unrelated to edits.
 - **Follow-ups.** Q9a (the engine's report lists at deinit: `edits.txt` has `exit-heap
   1024` until then; an engine change), Q9b (examples that report their edits).
+
+### Q11 and the Ui labels (WRITES W6; 2026-11-24)
+
+Desktop work queue item Q11 (the W6 gate measurement, asked by the shpc session) and the
+`packages/ui` part of Q12. Measured in a clean worktree of 2faaf36 (W6 step 1) with these
+edits, as the checkout had the shpc session's unfinished edits; on 49b2345 every hole call
+and allocation below was the same.
+
+- **The option.** `SHP_ENGINE_GATES=0` in `host/build.rs` (beside `SHP_ENGINE_SETS`) writes
+  `gates = false` into `engine_options`, which the adapter's `Native.gates` reads. Without
+  gates `compile.zig` compiles a gate op as its child (an `each_eq` is an `each`, a
+  `focus_eq` a `focus`, the `each_with` fingerprint goes) and the adapter keeps no model
+  before a write. The default stays on.
+- **Sizes** (`size`, x86_64 Linux, release host): the engine object (`shp_engine_zcu.o` in
+  `libshp_engine.a`) text 114,564 bytes with gates, 109,601 without (-4,963, -4.3 %); a
+  linked app's text: counter 29,033,750 -> 29,028,742 (-5,008), `examples/desktop/todos.roc`
+  29,193,498 -> 29,188,618 (-4,880), 0.017 %; data and bss unchanged. (On 49b2345: 146,987
+  -> 141,976, apps -4,936.)
+- **Gates off** (`SHP_ENGINE_GATES=0 scripts/desktop.sh test`): all passed, with the sets,
+  scopes, edits and allocs steps (allocation limits unchanged) and the `each_with` apps
+  (`m5/ui-*`, the ticker). A gated form as a child: the `each_eq` copies of todos and
+  switch_keys pass with the hole calls of `each`. The `each_eq` copy of `sets/edits` keeps
+  the right DOM but gets no edit report applied (a full reconcile per click, 395 to 423
+  calls; 9 `expect delta` failures), where `each` applies them: a transparent gate loses
+  the stored list of the `each` after it (`hostlib/engine`, for the shpc session; it matters
+  only if gates are compiled out while an app keeps `each_eq`).
+- **E3** (the gates host with sets; `.tmp` copies with `each` -> `each_eq`; no app has a
+  `focus`). Hole and keys calls of the step, then Roc allocations (calls / bytes):
+
+  | Script, step | `each` | `each_eq` |
+  |---|---|---|
+  | m3/todos add (no labels) | 23; 6 / 456 | 11; 6 / 467 |
+  | m3/todos toggle | 11; 6 / 568 | 11; 7 / 752 |
+  | m3/todos remove | 5; 6 / 416 | 5; 6 / 600 |
+  | m3/todos, whole script | 367 | 168 |
+  | m3/todos add, labels and a report | 11; 6 / 416 | 11; 7 / 483 |
+  | m3/todos toggle, labels | 11; 6 / 568 | 11; 7 / 752 |
+  | m3/todos remove, labels | 5; 6 / 416 | 5; 6 / 600 |
+  | m3/todos, labels, whole script | 168 | 168 |
+  | perf/keys bump (per click; no labels) | 4; 8 / 1,232 | 3; 8 / 1,232 |
+  | perf/keys bump, labels | 3; 8 / 1,232 | 3; 8 / 1,232 |
+  | perf/keys rows | 2,004; 14,003 / 1,824,072 | 2,004; 14,005 / 1,842,088 |
+  | perf/keys shift | 2,004; 2,008 / 80,920 | 2,004; 2,011 / 130,944 |
+  | sets/edits swap (labels and reports) | 2; 1 / 56 | 3; 5 / 9,004 |
+  | sets/edits remove | 2; 11 / 14,636 | 3; 14 / 17,902 |
+  | sets/edits append | 11; 16 / 6,344 | 11; 17 / 9,588 |
+  | sets/edits past, twostep, reset (no report fits, a plain write) | 419, 424, 15 | 7, 7, 7 |
+
+  "Labels" is a copy with `Html.scope("todos", ...)` (`"rows"`) around the list and
+  `.writes(...)` on the root handlers; todos' add reports its append (`Html.on_edit`).
+  Without labels `each_eq` saves what a label would (typing in the new-todo field calls
+  85 -> 20 holes); with labels and reports it saves nothing in any step of todos and
+  switch_keys, and costs a call on a reported swap, remove or move of sets/edits (2 -> 3),
+  and allocations everywhere (the gate's list compare: swap 1 / 56 -> 5 / 9,004 bytes,
+  shift +50,024 bytes). It saves only on writes that are "all" for the list: a report that
+  does not fit and a plain write of the list (419 -> 7; those steps of `edits.txt` then
+  fail their own bound of 300 to 1,000 calls, which checks the fallback).
+- **The rule** (proposed by the shpc session): no saving with labels and reports, and an
+  allocation cost, so the desktop default stays `each` (as it is: `Html.each` has no gate).
+  The gates cost about 5 KB of a 29 MB app, so they stay compiled in and opt-in (`each_eq`
+  where a list's writes are "all", e.g. root replies), not compiled out; compiling them out
+  would also drop the reports of an `each_eq` (above). `gates = true` stays the build
+  default; `SHP_ENGINE_GATES=0` is there for the decision of W6.
+- **The ticker** (`tests/desktop/sched/apps/ticker.roc`, `SHP_SCRIPT_CALLS=1`, a new
+  switch of the script driver: the engine's calls per step and in all). Its `each_with`
+  in `Html.scope("exchanges|shared", ...)` calls 310 holes over the script against 233
+  today (seed 0, the golden unchanged): each task write from a row (7 per write today)
+  calls 10, every row, because the pair scope turns the fingerprint off (W4b) and a write
+  through the row's `Part` writes both sides of the pair; the fingerprint found the shared
+  state unchanged and refreshed the writer's row only. Narrowing from Roc did not bring it
+  back: the button's handler `.writes("@local")` 302, the task in `Html.scope("@local",
+  ...)` 302 (a task node's writes are all in the engine and the adapter, `ACT_DEPS`, so the
+  scope does not reach them; a test giving them the subscription's label set changed
+  nothing, as a write of `@local` still wakes every row that reads the list), the button
+  in `Html.focus(Lens.local({}), ...)` 310. The gate (no more hole calls) fails, so the
+  wrap is **not** applied; it is W6's case 3 (WRITES 5, a plain write of a `Shared` part)
+  reaching task writes too, for the shpc session. Without a scope, once W6 drops the
+  fingerprint, every write refreshes every row (case 2).
+- **Ui labels** (Q12, the shpc session's rule): `Ui.select` and `Ui.tree` take a first
+  `labels : Str`, the pair of the list's paths and the state's, and put their `each_with`
+  in `Html.scope(labels, ...)`, so the each sits directly under a pair scope
+  (`Slot.labelled` holds; no fingerprint):
+
+  ```roc
+  select : Str, Str, Lens(s, Ui.Select), (s -> List(Ui.Option)) -> View(s)   # labels, id, lens, options
+  tree : Str, Str, Str, Lens(s, Ui.Tree), (s -> List(Ui.TreeItem)) -> View(s) # labels, id, label, lens, items
+  table : Str, Str, Lens(s, Ui.Table), Lens(s, List(a)), (a -> Str), List(Ui.Column(a)) -> View(s) # labels, id, ...
+  ```
+
+  A tree's rows follow its expanded nodes, so the left side names the state too
+  (`"files tree|tree"`; `"tree|tree"` for constant items); a select with constant options
+  `"fruit|fruit"`. With the two alone, `m5/ui-table` rose 2,122 -> 2,174: the table's
+  scroll handler (`Html.on_window_scroll`, an `on_at` whose lens has no name, W6 case 1)
+  writes all, which now refreshes the tree's rows that the fingerprint skipped. So
+  `Ui.table` also takes `labels` (the caller's path of its state, `"table"`), the write
+  labels of that handler. Hole calls of the widgets app (`examples/widgets/desktop.roc`)
+  before -> after, every script's output unchanged: ui-select 2,743 -> 2,700, ui-menu 1,725
+  -> 1,710, ui-dialog 2,707 -> 2,683, ui-slider 9,632 -> 9,546, ui-tree 1,753 -> 1,738,
+  ui-table 2,122 -> 2,099, ui-look 3,350 -> 3,321. Callers: the `Ui.roc` select expect
+  (`"s|s"`); `examples/widgets/Widgets.roc` (shared with the web app and
+  `tests/e2e/widgets_test.roc`): `Ui.select("fruit|fruit", "fruit", ...)`,
+  `Ui.tree("tree|tree", "files", "Files", ...)` and `Ui.table("table", "people", ...)`
+  (changed). No other caller in the repository.
+- **Edit lists at teardown** (2faaf36, Q9a): `tests/desktop/sets/edits.txt` drops its
+  `exit-heap 1024`; the harness's 0 holds. The reported remove still makes 11 allocations,
+  14,636 bytes (the limit `reports/sets/edits.remove 11 14636` stands; swap and append
+  unchanged too).
+- **CI** (one step at a time, capped, `CI_TIMEOUT=1500`, in the worktree of 2faaf36 with
+  these edits): test (`zig build test`), desktop-test, desktop-window, desktop-windows,
+  desktop-dev-window, desktop-a11y, desktop-cross (4 targets), desktop-release-smoke pass;
+  e2e-shp 52/52 on a rerun (the first run lost its server at port 8788 after sockets_test,
+  every later test "connection refused"; another session shares the port). On 49b2345 the same steps and e2e-shp (52/52) passed.
 
 ## 13. Risks
 

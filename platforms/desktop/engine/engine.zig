@@ -23,7 +23,7 @@ const abi = @import("roc_platform_abi.zig");
 const shared = @import("shp_engine");
 const ops = @import("ops.zig");
 const compile = shared.compile;
-/// Build options (`host/build.rs` writes the module): `sets`.
+/// Build options (`host/build.rs` writes the module): `sets`, `gates`.
 const options = @import("engine_options");
 
 const RocStr = abi.RocStr;
@@ -171,7 +171,10 @@ const Native = struct {
 
     /// The web's output: the DOM a template makes is the browser's (2.4).
     pub const output = compile.Output.html;
-    pub const gates = true;
+    /// The gates (`each_eq`, `focus_eq`, `memo`, the `each_with` fingerprint): on by
+    /// default (`SHP_ENGINE_GATES=0` in `host/build.rs` builds without them; a gate op
+    /// then compiles as its child, docs/gpu/blitz-design.md 12, "Q11").
+    pub const gates = options.gates;
     /// The read and write sets of a template (docs/SHPC_DESIGN.md 5.11; WRITES W1): on by
     /// default (`SHP_ENGINE_SETS=0` in `host/build.rs` builds without them). An op list
     /// from `Template.lower` has "" (all) everywhere, so only an app built with its

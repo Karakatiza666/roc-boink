@@ -10,6 +10,10 @@
 //! - `SHP_ENGINE_SETS`: `0` builds the engine without the read and write sets of a
 //!   template (docs/SHPC_DESIGN.md 5.11; on by default, docs/gpu/blitz-design.md 12,
 //!   "Sets and dev mode"). Written into the engine's options module (`engine_options`).
+//! - `SHP_ENGINE_GATES`: `0` builds the engine without its gates (`each_eq`, `focus_eq`,
+//!   `memo` and the `each_with` fingerprint compile as their child: no compare, no kept
+//!   model; on by default until W6 decides, docs/gpu/blitz-design.md 12, "Q11").
+//!   Written into `engine_options` too.
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
@@ -42,8 +46,9 @@ fn main() {
     // and stack probes in `___chkstk_darwin`, so the engine goes without Zig's there.
     let crt = if target.contains("macos") { "-fno-compiler-rt" } else { "-fcompiler-rt" };
     let sets = env::var("SHP_ENGINE_SETS").map_or(true, |v| v != "0");
+    let gates = env::var("SHP_ENGINE_GATES").map_or(true, |v| v != "0");
     let options = out.join("engine_options.zig");
-    let text = format!("//! Written by host/build.rs.\npub const sets = {sets};\n");
+    let text = format!("//! Written by host/build.rs.\npub const sets = {sets};\npub const gates = {gates};\n");
     if std::fs::read_to_string(&options).ok().as_deref() != Some(text.as_str()) {
         std::fs::write(&options, text).expect("engine_options.zig");
     }
@@ -70,5 +75,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=SHP_ZIG");
     println!("cargo:rerun-if-env-changed=SHP_ZIG_MODE");
     println!("cargo:rerun-if-env-changed=SHP_ENGINE_SETS");
+    println!("cargo:rerun-if-env-changed=SHP_ENGINE_GATES");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
 }

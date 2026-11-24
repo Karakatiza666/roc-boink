@@ -6,9 +6,6 @@ args "100"
 # keys calls of each step compared (the applied steps far fewer, `past` the same,
 # `twostep` one more). The `expect delta` lines: an applied report calls no keys hole of
 # the rows and no hole of a row it does not name (a full reconcile of 100 rows is ~400).
-# The engine keeps the capacity of its report lists (hostlib/engine `EDIT_OPS`,
-# `EDIT_NUMS`, `EDIT_UPDATED`) and has no entry that frees them at deinit: Q9 follow-up.
-exit-heap 1024
 expect count "#rows > li" 100
 expect text #count "100"
 # Swap (the first and the last row): two blocks move, nothing is called but the count.

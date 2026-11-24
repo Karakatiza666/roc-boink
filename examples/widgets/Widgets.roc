@@ -50,7 +50,7 @@ Widgets :: [].{
 					"div",
 					[class("row")],
 					[
-						Ui.select("fruit", fruit_lens, |_| fruits),
+						Ui.select("fruit|fruit", "fruit", fruit_lens, |_| fruits),
 						Ui.menu("file", "File", menu_lens, menu_items),
 						el("button", [attr("id", "open-dialog"), attr("type", "button"), Ui.open_dialog(dialog_lens, "dlg", "#open-dialog")], [text("Rename…")]),
 					],
@@ -61,10 +61,10 @@ Widgets :: [].{
 					[class("row")],
 					[
 						Ui.color_picker("color", color_lens),
-						Ui.tree("files", "Files", tree_lens, |_| files),
+						Ui.tree("tree|tree", "files", "Files", tree_lens, |_| files),
 					],
 				),
-				Ui.table("people", table_lens, people_lens, |p| p.id.to_str(), columns),
+				Ui.table("table", "people", table_lens, people_lens, |p| p.id.to_str(), columns),
 				Ui.dialog(
 					"dlg",
 					dialog_lens,
