@@ -215,7 +215,7 @@ Gate words: "sizes" is the release wasm of counter, jsbench, TodoMVC, stress, sh
 | C4h | A task node that starts at init (the `watch` task, `when!`) keeps writes "all", so the rules relay, spawn, flag, busy and compute clicks end with 7 calls (9.14 finding). The DVUI adapter gives such a task the label scope it starts in | `platforms/dvui/host/engine/engine.zig`, `tasks.zig` | rules sched golden lower; DVUI gates | C4e; with X1 |
 | C5 | Docs: signals doc 4.6, 4.7 rows; `hostlib/engine/README.md`; writes doc 3.6, 5; `docs/TEMPLATE_TARGETS.md:22`, `:81` (gates are DVUI only, F22); CHANGELOG | docs | Links and line numbers checked against the tree | C1 to C4 |
 | K0 | Decide the place (4.1.1): build O1 and O2 in TodoMVC template copies, measure size and calls; record why O3 and O4 are or are not possible; record the decision in this doc | `experiments/k0-place/` (no held file; may run early) | A table of measured bytes and calls; the decision. **Done** (2026-11-25, section 10; probes in `.tmp/k0/`) | C0 |
-| K0b | Design (user, 2026-11-25): the engine and host interface that lets `computed` live with no root-level Model field, for templates and for L3. Options O3 (a cache owned by the derive's block; 10.1 `probes/o3.roc` type-checks), O4 (a host slot of a boxed or erased value) or another form: how the value crosses the platform boundary, the call layout change on web, desktop and DVUI, how holes under the derive read it. Measure against O1 (bytes per app, calls) as K0 did. For each option: does it keep the four Shpadoinkle rules (one model; a handler is `s -> s`; no framework type in a user's signature; no free-standing cells), with the reason. Recommend one for templates and one for L3; keep O1 only if every field-free option breaks a rule, and name the rule. Record in section 11 | `experiments/k0b/`, `.tmp/k0b/` (no held file; may run now) | Section 11 with the measured table, the rule check and the decision; result sent to the naming session for the user. Gates K1 | K0 |
+| K0b | Design (user, 2026-11-25): the engine and host interface that lets `computed` live with no root-level Model field, for templates and for L3. Options O3 (a cache owned by the derive's block; 10.1 `probes/o3.roc` type-checks), O4 (a host slot of a boxed or erased value) or another form: how the value crosses the platform boundary, the call layout change on web, desktop and DVUI, how holes under the derive read it. Measure against O1 (bytes per app, calls) as K0 did. For each option: does it keep the four Shpadoinkle rules (one model; a handler is `s -> s`; no framework type in a user's signature; no free-standing cells), with the reason. Recommend one for templates and one for L3; keep O1 only if every field-free option breaks a rule, and name the rule. Record in section 11 | `experiments/k0b/`, `.tmp/k0b/` (no held file; may run now) | Section 11 with the measured table, the rule check and the decision; result sent to the naming session for the user. Gates K1. Done (2026-11-25, section 11: O5, a table of closures over the value, for templates and L3; no Model field; O1 not kept) | K0 |
 | K1 [E][C] | Engine and core: `Sub("derive", ...)` at the root, run at mount and before the pass, kind 11 cut-off, `\|` of its paths into the write, the order load error; check host lines; `View.render` and `TestHost` apply derives; the adapters pass kind 11 | `hostlib/engine/*.zig`, `packages/core/{Ctx,View,Template,TestHost}.roc`, `platforms/web/host/`; `platforms/desktop/engine/engine.zig`; DVUI host if it runs derives | New `tests/e2e/derived_test.roc`; a mutant with a too narrow read label fails on the check host; render law; sizes: at most +400 B per app with no derive; allocs; web; desktop; DVUI | K0 |
 | K2 | L3 `Html.computed`; L3 TodoMVC uses it for `left` | `packages/html/Html.roc`, `examples/todomvc/` | TodoMVC calls equal or lower, its 15 tests; size of TodoMVC stated | K1, M1 |
 | K3 | boink `{@derived x : T = e}` with its errors (O1, or K0's choice); template TodoMVC uses it; `boink explain` | `zig/boink/src/{parse,gen,scope}.zig`, goldens; `zig/boink/src/lsp_analyze.zig` | Goldens (new `tests/boink/derived`, `err_derived_*`); boink-lsp-test (a new check fails without the change); calls; web | K2 |
@@ -802,3 +802,151 @@ Where the labels do not lower the calls (findings, no change made):
 | rules, checks, ticker, scopes without their labels | each golden fails: rules (the tick click 7, not 2), checks (typing 5, not 4), ticker (typing 3, not 1), crash (the jobs click 1, not 0) |
 | Desktop search without labels (the app at HEAD) | fails at line 36 (5 calls, not 2) |
 | Desktop adapter: a task writes all (`boink_engine_act_writes` returns `ALL`, worktree only) | line 36 passes, line 41 fails (10 calls, not 4) |
+
+## 11. K0b: computed with no Model field
+
+Measured 2026-11-25 in a clean worktree at `f5a32e5` (`.tmp/wt-k0b`, removed after), roc nightly in `tools/roc/roc`. Probes and scripts: `experiments/k0b/` (untracked). Logs and copies of every variant (`variants/`): `.tmp/k0b/`. Every build ran capped (16 GB, no swap) in the shared lock. No tracked file changed except this one.
+
+User rule (2026-11-25): a root-level Model field for each `computed` is allowed only if no other option keeps the four rules of section 4 (one model; a handler is `s -> s`; no framework type in a user's signature; no free-standing cells). It applies to templates (K0 chose O1) and to L3 (the user declares the field in K0's L3 form).
+
+Limit of the method (as K0): no engine runs a derive yet. The byte numbers are the Roc side of each option, linked but not called by a host. The engine side is in 11.5 [inferred].
+
+### 11.1 Options
+
+| Option | Where the value lives | How it crosses the platform boundary |
+|---|---|---|
+| O1 (K0) | An optional field `left ?: U64` in the user's `Model` | In the model `Box(s)`, as today |
+| O3a | A cache that the block of the derive keeps; `Template.Call` gets a field with the caches; a reader calls `read(j)` of its cache | The cache is `Cache(s) := [Cache({ next, read })]` (10.1 `probes/o3.roc`); it must be a `Box` of a closure at the boundary, so a new boxed type in `Template` and a new `Call` field on every call |
+| O4 | A host slot of a `Box(k)` | Not possible: two derived types do not go in one op list (10.1 `probes/o4.roc`). A `Box` of a closure over `k` is O3 |
+| O5 (new) | A table of closures over the value, which the block of the derive keeps. The derive gives the table; readers are functions in it | The table is a `Template(s)`: a list of ops whose boxed functions capture the value. The host already holds, calls and drops such lists (switch branches, `H.dropLowered`). Only the type of one op field changes |
+
+O5 is O3 with the types that the ABI has now. A closure can capture a value of any type, and `Box((Call(s) -> a))` is an erased callable at the boundary (`abi.RocErasedCallable`, with an `on_drop`), so the host keeps a value whose type it does not know with no new glue type.
+
+### 11.2 O5: the design
+
+| Question | Design |
+|---|---|
+| Carrier in Roc (L3) | A new `View` variant `Derive((s, List(U64), U64 -> Try((View(s), View(s)), [Same])))`. The function runs the derive on the model: `Err(Same)` when the value is equal to the one it holds, else `Ok((child lowered with the new value, the next Derive that holds the new value))`. `View.computed : (s -> k), (k -> View(s)) -> View(s) where [k.is_eq ...]` builds it (`experiments/k0b/core/View.roc`) |
+| The op | Code 16, derive. Its `branch` gives the table: `[]` (no change; no allocation), or op 0 the next derive (its `branch` holds the new value) and then the readers. `n` 0: the readers are the child part (L3), which the host mounts after the derive; `n` 1: the readers are holes elsewhere in the template (boink) |
+| Call layout change | `Template.Op.branch : Box((Str -> Template(s)))` becomes `Box((Template.Call(s) -> Template(s)))`. A switch branch gets its key in `ev` of the `Call` (`packages/core/Template.roc:188-189`, `branch_box`). No new op field, no new `Call` field, no new `Template` field |
+| Web | `hostlib/engine/engine.zig:263-265` (`branchTemplate`) passes a `CallArg` (`model`, `env`, `ev` = key, `block`) in place of `H.rocStr(key)`. `platforms/web/host/host.zig:43-77` checks the op fields as `Callable` already: no change. The glue `platforms/web/host/roc_platform_abi.zig` is made again |
+| Desktop | The same engine change (the desktop engine is `hostlib/engine` with `platforms/desktop/engine/engine.zig` as `H`). Glue: `platforms/desktop/engine/roc_platform_abi.zig` and `platforms/desktop/host/src/roc_platform_abi.rs` (`scripts/desktop.sh:322-329`) |
+| DVUI | The same engine change (`platforms/dvui/host/engine/engine.zig` uses `hostlib/engine`). Glue: `platforms/dvui/host/roc_platform_abi.zig`. DVUI needs the branch call change even with no `computed` (the frozen DVUI apps use switches) |
+| Engine | A derive slot per op 16 in each block: the table (one `RocTemplate`, one reference), the read set (`b`), the place bit of the derive. Mount: call `branch` before the holes of the block. Reader hole with `n` = (derive + 1) x 256 + j: the engine calls `table.ops[j].text` (or `.keys`) with the normal `CallArg`. L3 child (`n` 0): compiled from the first table, its holes call `table.ops[1 + op index]`. Refresh: at the start of `refreshAll`, in source order, a derive whose read set meets the write calls `table.ops[0].branch`; `[]` keeps the table; a new table replaces it (`H.dropLowered(old)`) and its place bit joins the write, so only its readers wake. A new L3 child table with other op codes or static texts remounts the child (as a switch) |
+| How holes read the value | Template: boink emits one function per derive that gives the readers as closures over the value (`boink_dtexts_left(j, left, m, env)`); a reader can also read the model. L3: the child is a function of the value (`\|n\| Html.text_of(\|_\| n.to_str())`); holes capture `n` as plain Roc values. The child of `computed` is in a label scope of the derive's place only, so its holes wake when the value changed; a hole that also reads the model says so with a scope inside |
+| Equality cut-off | In the derive: `old == Ok(v)` gives `[]`. Then the cell compare of each reader, as today |
+| Memory and refcounts | The host owns one reference to each table. A call borrows the function and gives one model reference (as `holeArg`, `engine.zig:688-691`). The next derive and the readers capture the value, so it is shared by refcount. Replace and block free: `H.dropLowered` decrefs the op list; each op's `on_drop` decrefs the captured value. "live 0" at exit holds when the engine drops the tables of freed blocks (`freeBlock`, `engine.zig:516`) |
+| keep (D4, `Ctx.Keep`) | The value is not in the model: the keep JSON does not change when a derive is added or removed; after a load or a dev reload the derive runs at mount. Nothing to save |
+| devSwap (markup edit, no build) | Reader marks (`n`) and read sets are spec data. A new `{@derived}`, or a new reader of it, is code: a build (as O1) |
+| Render law, static render, `TestHost` | `View.render` runs the derive from nothing and renders its child (pure; `experiments/k0b/core/View.roc`, `render_at`). The check host compares the DOM with it, so a stale table is a law failure |
+| Check host | After each refresh, call `ops[0].branch` of each table with the model: a table that is not `[]` is a "derived" line (the derive missed a write). A handler cannot write a derived value: it has no place in the model, so "DERIVED WRITTEN" is gone |
+| A derive in an item (K5) | Each item block has its own table, so a derive per item needs no field in the item record. O1 would need a field in the item type |
+| What a handler sees | No derived value: it is not in the model. A handler that needs it calls the function itself (E4 once) |
+
+### 11.3 Type checks and runs
+
+| Probe | What it checks | Result |
+|---|---|---|
+| `experiments/k0b/probes/o5.roc` | A small copy of `Template`, `View`, `Lift`: (1) template mode, two derives of different types (`U64`, `List(Str)`) in one op list, tables of readers; (2) L3 mode, `computed(f, \|v\| child)` under a lens (`lift`), its lowered table, its static render; (3) a host loop: mount, a filter write (no change: `[]`), a todos write (new table) | Type-checks, builds and runs (`.tmp/k0b/probe-o5.log`): `template: mount 1\| item left (all); all,x`, `filter False ...; True active,x`, `todos True 2\| items left (active); False active,x`; `l3 render: <main>T<footer><span>left: 1 of 2 (all)</span>...`; `l3 table: 4 ops, 1 of 2 (all); title write False; todos write True 2 of 2 (active)`. An unchanged value gives `False` (the empty table) and the old readers stay; a changed one gives new readers |
+| `experiments/k0b/core/*.roc` (the core patch: `Template`, `View`, `Lift`, `TestHost`) | The real core with the `branch` type change, op 16, `View.Derive`, `View.computed`, its lift, render and `TestHost` mount | Builds in every O5 row of 11.4 (`roc build`, release, `--opt=size`; `.tmp/k0b/log-k0b-*.txt`). Not run: no engine handles op 16 yet |
+
+### 11.4 Wasm size (release, `--opt=size`)
+
+Template TodoMVC (`release-ops`). `T0` is boink 0.14.1's output at HEAD (93,975 B, the same as `boink build` of the app, `log-k0b-base-tpl.txt`). The O1 rows are K0's `mk_tpl.py` again at HEAD (`experiments/k0b/mk_o1.py`); the O5 rows are `experiments/k0b/mk_o5.py`, built with the core patch. "Δ" is against `T0`.
+
+| Variant | What | Size (B) | Δ |
+|---|---|---|---|
+| T0 | Today: the two `left` holes call `left(model)` | 93,975 | 0 |
+| T1 | O1, one derive (K0: +2,758) | 96,734 | +2,759 |
+| T2 | O1, two derives | 98,389 | +4,414 (second: +1,655) |
+| T5a | O5 core patch only (`branch` takes a `Call`; op 16; `View.Derive`), no derive | 93,979 | +4 |
+| T5 | O5, one derive: op 16, its table function, the two readers in it | 96,042 | +2,067 |
+| T5b | O5, two derives | 97,695 | +3,720 (second: +1,653) |
+
+L3 TodoMVC (`examples/todomvc/app.roc`, release). O1: K0's variants (the user's `left ?: U64` field and K0's `computed(label, get, put, f)`); they apply to HEAD unchanged. O5: `View.computed(left, \|n\| span)` with holes that capture `n` (`experiments/k0b/mk_l3.py`).
+
+| Variant | What | Size (B) | Δ |
+|---|---|---|---|
+| L0 | Today | 111,718 | 0 |
+| L1 | O1, one computed (K0: +1,640) | 113,360 | +1,642 |
+| L1b | O1, two computed | 114,379 | +2,661 (second: +1,019) |
+| L5a | O5 core patch only, no computed | 112,422 | +704 |
+| L5 | O5, one computed (the todo count) | 114,548 | +2,830 (+2,126 over L5a) |
+| L5b | O5, two computed (and the "Clear completed" show) | 115,687 | +3,969 (second: +1,139) |
+
+| Fact | Value |
+|---|---|
+| Templates | O5 is 692 B smaller than O1 for the first derive: no optional field (533 B in K0, T1f) and no `crash` text per reader (186 B). Each next derive costs the same in both (+1,653 against +1,655) |
+| The ABI change | +4 B in a template app (T5a): the `branch` type change costs nothing that is measurable |
+| L3 apps with no `computed` | +704 B (L5a): the `Derive` variant in `Lift.lift`, `View.render_at` and the lowering. Every L3 app pays it. O1 has no core change for L3 (its node is a `Sub` with an act) |
+| L3, first computed | O5 +2,126 over L5a against O1 +1,642. The table function lowers the child from inside a closure, so a second copy of `lower_node` is likely made, as for a switch branch (`packages/core/Template.roc:94-96`, "LLVM inlines the first level of a recursive function") [inferred]. An app with a switch pays that copy already. Next computed: +1,139 against +1,019 |
+
+
+### 11.5 Engine side [inferred]
+
+No engine handles op 16 in this probe, so the host side is not measured. The engine work for O5 is larger than for O1, where a derive is a subscription op that runs an act (K1 budget +400 B, an app with no derive).
+
+| Engine part | O1 | O5 |
+|---|---|---|
+| Run the derive at mount and at the start of a refresh | Yes | Yes |
+| Add the place bit after a change | Yes | Yes |
+| A table per derive in each block; drop it on replace and on block free | - | Yes |
+| A reader hole takes its function from the table (`n` mark) | - | Yes |
+| L3 child: compile the child from the first table, call its holes from the current table, remount when the op codes or static texts change | - | Yes |
+| The branch call with a `CallArg` (`engine.zig:263-265`) | - | Yes (a few bytes) |
+| Estimate, web release host [inferred] | +400 B (budget) | +700 to +1,100 B, the L3 child part about +300 to +500 B of it |
+
+The engine is in the host, so every app pays it, with or without a derive. K1 measures it and sets the gate.
+
+
+### 11.6 Hole calls (12 steps of C0)
+
+Measured again at HEAD with the check host (`experiments/k0b/calls.sh`: the check builds, then K0's driver `.tmp/k0/drive.mjs` through `experiments/k0b/run.sh`; `.tmp/k0b/calls.jsonl`). The numbers are equal to K0's (10.3) on every step:
+
+| App | Today: calls per step | Sum | No `left` wake: per step | Sum |
+|---|---|---|---|---|
+| L3 TodoMVC | 16 12 12 11 16 12 17 19 19 7 11 7 | 159 | 16 10 10 9 16 12 17 17 17 5 9 5 | 143 |
+| Template TodoMVC (`T0`, `T0n`) | 15 15 15 11 6 10 14 19 19 7 11 7 | 149 | 15 15 15 9 4 8 12 17 17 5 9 5 | 131 |
+
+| Option | Hole calls | Derive calls | Roc calls in all |
+|---|---|---|---|
+| O1 (10.3) | L3 157, template 141 | 9 | L3 166, template 150 |
+| O5 | The same: the readers wake on the derive's place bit only when the value changed, and the derive runs when its read set meets the write, as in O1 [inferred: the same wake rule; no engine runs op 16 yet] | 9 | L3 166, template 150 |
+
+| Difference at run time | O1 | O5 |
+|---|---|---|
+| A change of the value | A record update `{ ..m, left: v }` (in place when the model is unique) | A new table: one op list of 1 + readers ops and one closure per op [inferred: 3 ops and 3 closures for `left`] |
+| No change | No allocation | No allocation (`[]`) |
+| A reader call | `m.?left` and a `match` | The closure reads the captured value: no match, no `crash` text |
+| L3 child with static text that uses the value | - | A remount of the child (its template changes); holes (`text_of`) keep the nodes |
+
+
+### 11.7 Rule check
+
+| Option | 1. One model | 2. A handler is `s -> s` | 3. No framework type in a user's signature | 4. No free-standing cells | Field |
+|---|---|---|---|---|---|
+| O1 | Keeps: the field is in the one model (a cache in it) | Keeps | Keeps: the user's own `Model`, with an optional field boink adds (templates) or the user declares (L3) | Keeps | Yes: the user rule excludes it while a field-free option keeps the rules |
+| O2 (K0) | Keeps | Keeps | Breaks: the wrapper type is the app's `Model` in `init!` and `keep` (10.4) | Keeps | No, a wrapper |
+| O3a | Keeps: the cache is a pure function of the model, kept by a node; nothing writes it | Keeps: a derive is not a handler and writes nothing | Keeps: the `Cache` type is in `Template` only | Keeps: no handle, no name, the block's lifetime | No |
+| O4 | - | - | - | - | Does not type-check (10.1) |
+| O5 | Keeps: the value is a cache of a pure function of the model, kept by a node of the view (as a hole keeps its last string). It is never written, and a remount or reload makes it again with the same value | Keeps: handlers do not change; a derive has no `Ctx`, starts nothing and writes nothing | Keeps. Templates: the user writes `{@derived left : U64 = e}` and nothing in `Model`. L3: `View.computed(f, \|left\| child)`; the user's code sees a plain `k`, no `Lens`, no handle type | Keeps: the value has no name outside the child, no handle, no lens, no subscription; it lives and dies with its block | No |
+
+### 11.8 Decision
+
+| Point | Decision | Why |
+|---|---|---|
+| Templates | O5 (flat table, op 16 with `n` 1). boink adds nothing to `Model`. For each `{@derived name : T = e}` it emits one derive function that gives the table of readers, and marks each reader hole with (derive, reader). This replaces K0's O1 | It keeps the four rules (11.7) with no field, so the user rule excludes O1. It is 692 B smaller than O1 on the Roc side for the first derive (11.4). No optional field, so no `.?` reads, no `crash` texts, and the errors DERIVED WRITTEN and DERIVED MODEL go: a handler cannot write a value that is not in the model, and `Model` may be any type. The keep JSON never changes. A derive per item (K5) needs no item field |
+| L3 | O5 (child form): `View.computed : (s -> k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]` (and `Html.computed`, the same). The user declares no field and gives no lens or get and put. The value is visible in the child only | O5 keeps the four rules, so the user rule excludes O1 (the user-declared field). Cost (11.4): +704 B in every L3 app with no `computed`, and +2,126 B for the first computed against O1's +1,642 B. K2 works on that size (one shared `lower_node` copy, a cheaper lift of `Derive`) |
+| O1 | Not kept, for templates or L3 | A field-free option (O5) keeps every rule |
+| O3a | Not chosen | It keeps the rules too, but it adds a `Call` field on every call in every host and a new boxed type in `Template`. O5 is the same idea with the types that the ABI has |
+| O4 | Not possible | A `Box(k)` does not type-check with two derived types (10.1). A box of a closure is O3 or O5 |
+| Open for the user | The engine side of O5 is larger than K1's budget of +400 B (11.5). Accept a K1 gate near +1,100 B on the web release host, or put the derive engine under a flavor axis | - |
+
+Changes to K1 to K4 (they replace 10.6):
+
+| Step | Change |
+|---|---|
+| K1 | The ABI change: `Template.Op.branch : Box((Template.Call(s) -> Template(s)))` (a switch gets its key in `ev`); glue again for web, desktop (Zig and Rust) and DVUI. Engine: op 16, the derive slot and its table, reader holes with the `n` mark, the place bit, the drop on replace and on block free, the "derived" line of the check host. `View.render` and `TestHost` run `Derive` from nothing. Gates: the engine size (11.5, the user's choice), live 0, render law on the probe apps |
+| K2 | `View.computed` and `Html.computed` (the child form). The child is in a label scope of the derive's place. Engine: the L3 child, compiled once from the first table; a remount when the shape changes. Gate: L3 TodoMVC with one computed at most +2,900 B (L5: +2,830) before size work; then the K2 size work |
+| K3 | boink: `{@derived name : T = e}` emits the derive function and its reader table (`experiments/k0b/mk_o5.py` is the shape); reader holes get the (derive, reader) mark and the place bit. No change to `Model`. DERIVED (a name that is a field of `Model`, or no type) and DERIVED CYCLE stay; DERIVED WRITTEN and DERIVED MODEL are not needed. A derived list can feed `{#each}`: its keys hole and its item holes are readers too. Gate: template TodoMVC at most +2,100 B with one derive (T5: +2,067) |
+| K4 | No change |

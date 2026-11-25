@@ -1,0 +1,414 @@
+import Out
+import Attr
+import Ctx
+import Io
+import Lens
+import Remote
+
+## A view: a template with holes that read the model. Build it one time.
+## Its meaning is `render`: one model in, one page out.
+##
+## This is the core IR (layer 2) that the platform lowers to template ops.
+## All holes and handlers in it take the root model and the env: the `Lift`
+## module lifts a view of a part, and the `Html` package (layer 3) builds
+## views with HTML names.
+View(s) := [
+	Text(Str),
+	TextOf(Out.Text(s)),
+	El(Str, List(Attr(s)), List(View(s))),
+
+	## Keys hole and item template. The item holes read env[depth].
+	Each(Out.Keys(s), View(s)),
+
+	## An `each` with a watched text hole: kind, keys hole, watched hole, item
+	## template. The host calls the watched hole at each refresh of the list.
+	## Kind 0 (`each_sel`): the hole gives the selected key; when it changes,
+	## the old and the new selected item refresh. Kind 1 (`each_with`): the host
+	## does not call the hole; a write that reaches the list (by the labels of the
+	## pair scope around it, else every write) refreshes all items. One variant
+	## for both: each variant costs code in each lift (docs 7.2).
+	EachBy(U8, Out.Keys(s), Out.Text(s), View(s)),
+
+	## Flag hole ("" is false) and the part to show when it is true.
+	Show(Out.Text(s), View(s)),
+
+	## Kind, key hole and the branch for each key. Kind 0: the host keeps one
+	## template for each key. Kind 1 (`View.remount`, `{#key e}` of a template):
+	## the branch does not read the key, so the host keeps one template and
+	## remounts it when the key changes. One variant for both, as `EachBy`.
+	Switch(U8, Out.Text(s), (Str -> View(s))),
+
+	## A scope. A key that starts with byte 1 is a label scope (`Lift.scope`,
+	## docs/BOINK_WRITES.md 3.1) or a stored mark (`Lift.stored`). A host treats
+	## any other key as a plain scope: its child alone.
+	Keyed(Str, View(s)),
+
+	## A gated scope (`Lift.each_eq`, `Lift.focus_eq`): its child, an `Each` or
+	## the part of a `focus_eq`, refreshes after a full write only where `Diff`
+	## says the part changed. The host keeps the model from before the write
+	## for it. The static meaning is the child's.
+	Gate(Out.Diff(s), View(s)),
+
+	## A subscription: source kind, argument, handler (an `On` attribute).
+	## It runs while its block is mounted. The kinds are a contract between a
+	## frontend and a platform, not a core rule; the `Html` frontend and the
+	## block platform use "every", "window", "key", "port", "url", "media". Kind
+	## "task" is a task node (`task`, `task_of`): argument "name key", and a
+	## `Ctx` handler that starts the task. A platform that runs tasks calls
+	## the handler when the node mounts and cancels the task when the node's
+	## block is freed (the desktop and the block platform both do).
+	Sub(Str, Str, Attr(s)),
+
+	## K0b O5: a derived value (`View.computed`). The function runs the derive on the
+	## model: `Err(Same)` when the value is equal to the one it holds, else the child
+	## lowered with the new value and the next derive (a `Derive` that holds it).
+	Derive((s, List(U64), U64 -> Try((View(s), View(s)), [Same]))),
+].{
+
+	## K0b O5: a value computed from the model, cached by the node; `child` gets it.
+	computed : (s -> k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]
+	computed = |f, child| derive_of(f, child, Err(None))
+
+
+	## Static text.
+	text : Str -> View(s)
+	text = |t| Text(t)
+
+	## A text node that reads the model.
+	text_of : (s -> Str) -> View(s)
+	text_of = |f| TextOf(View.str_fn(f))
+
+	## An element. The rows of a `table` go in a `tbody`, as the HTML parser
+	## puts them, so the templates, the static render and its parse agree.
+	el : Str, List(Attr(s)), List(View(s)) -> View(s)
+	el = |tag, attrs, children| El(tag, attrs, if (tag == "table") table_rows(children) else children)
+
+	## An element with no HTML rule (no `tbody`): for frontends that are not HTML.
+	node : Str, List(Attr(s)), List(View(s)) -> View(s)
+	node = |tag, attrs, children| El(tag, attrs, children)
+
+	## A task that runs while this node is mounted, as a subscription does. It
+	## is canceled when the node goes: its `show`/`switch` part hides, its
+	## `each` item is removed, its window closes.
+	task : Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+	task = |name, task!| task_node(name, "", task!)
+
+	## A task with a key from the model. When `key(model)` changes, the
+	## running task is canceled and a new one starts with the new key: a
+	## cancellation by data (search as you type, a reload round, a per-row check).
+	## It is a `switch` on the key over a task node, so a new key replaces the
+	## node: the old task's block is freed (canceling it), then the new one mounts.
+	task_of : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+	task_of = |key, task!| Switch(0, View.str_fn(key), |k| task_node("", k, |io| task!(k, io)))
+
+	## Keep the part behind `lens` loaded from `key(model)`: `Loading` when the
+	## key changes, then `Ready` or `Failed`. A stale load is canceled, so it
+	## never writes.
+	load : (s -> Str), Lens(s, Remote(a, [Canceled, ..e])), (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)
+	load = |key, lens, load!|
+		View.task_of(
+			key,
+			|k, io| {
+				io.write!(|m| lens.modify(m, |_| Loading))
+				match load!(k, io) {
+					Ok(v) => io.write!(|m| lens.modify(m, |_| Ready(v)))
+					Err(Canceled) => {}
+					Err(err) => io.write!(|m| lens.modify(m, |_| Failed(err)))
+				}
+				Ok({})
+			},
+		)
+
+	## Show `child` only when `f` is true.
+	show : (s -> Bool), View(s) -> View(s)
+	show = |f, child| Show(View.flag_fn(f), child)
+
+	## Pick a branch by key. `branch` runs one time for each key.
+	switch : (s -> Str), (Str -> View(s)) -> View(s)
+	switch = |f, branch| Switch(0, View.str_fn(f), branch)
+
+	## Remount `child` when the key changes: its state (inputs, focus, tasks,
+	## subscriptions) starts again. `child` does not see the key, so one template
+	## serves every key (a `switch` keeps one template for each key it saw).
+	remount : (s -> Str), View(s) -> View(s)
+	remount = |f, child| Switch(1, View.str_fn(f), |_| child)
+
+	## Pick a branch by a value with `==`, typically a tag of a union:
+	## `switch_on(|m| m.page, [Home, Counters, About], page_view)`. A typo in
+	## a case is a type error, unlike a `switch` key string. `cases` lists the
+	## values; the branch of a value is built one time, when it first shows.
+	## A value missing from `cases` shows nothing.
+	switch_on : (s -> k), List(k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]
+	switch_on = |f, cases, branch|
+		Switch(
+			0,
+			|s, _, _| {
+				v = f(s)
+				match cases.find_first_index(|c| c == v) {
+					Ok(i) => i.to_str()
+					Err(_) => ""
+				}
+			},
+			|key|
+				match U64.from_str(key) {
+					Ok(i) =>
+						match cases.get(i) {
+							Ok(k) => branch(k)
+							Err(_) => Text("")
+						}
+					Err(_) => Text("")
+				},
+		)
+
+	## A text hole from a function of the model.
+	str_fn : (s -> Str) -> Out.Text(s)
+	str_fn = |f| |s, _, _| f(s)
+
+	## A flag is a text hole: "1" for true, "" for false. So flags and texts are
+	## one function type, with one call site and one lift (docs 7.2).
+	flag_fn : (s -> Bool) -> Out.Text(s)
+	flag_fn = |f| |s, _, _| if (f(s)) "1" else ""
+
+	## Static backend: the reference meaning of a view, and the canonical
+	## print of its tree (HTML for the views of the `Html` frontend). The
+	## render law compares a live tree with it.
+	render : View(s), s -> Str
+	render = |view, model| render_at(view, model, [])
+
+	## The open tag of an element. Both backends print with it.
+	open_tag : Str, List([Pair(Str, Str), Bare(Str), Style(Str, Str)]) -> Str
+	open_tag = |tag, rattrs| {
+		(plain, styles) = rattrs.fold(
+			("", []),
+			|(acc, ss), r|
+				match r {
+					Pair(n, v) => ("${acc} ${n}=\"${escape_attr(v)}\"", ss)
+					Bare(n) => ("${acc} ${n}", ss)
+					Style(n, v) => (acc, ss.append("${n}: ${v}"))
+				},
+		)
+		style = if (styles.is_empty()) "" else " style=\"${escape_attr(Str.join_with(styles, "; "))}\""
+		"<${tag}${plain}${style}>"
+	}
+
+	## The close tag. A void element (for example `input`) has none.
+	close_tag : Str -> Str
+	close_tag = |tag| if (is_void(tag)) "" else "</${tag}>"
+
+	## Whether the HTML parser reads the text of `tag` as raw text: `style` and
+	## `script`. Their text is printed as it is, with no escapes.
+	is_raw_text : Str -> Bool
+	is_raw_text = |tag| tag == "style" or tag == "script"
+
+	## The env entry of the item with key `k` at position `i`: `i`, or the index into the
+	## source list of an indexed key "\u(01)<index> <key>" (an `{#each}` over a derived
+	## index list, docs/TEMPLATES_DESIGN.md 5.12; the hosts read it the same way).
+	item_at : Str, U64 -> U64
+	item_at = |k, i|
+		if k.starts_with("\u(01)") {
+			match k.drop_prefix("\u(01)").split_first(" ") {
+				Ok({ before, after: _ }) => U64.from_str(before) ?? i
+				Err(NotFound) => i
+			}
+		} else {
+			i
+		}
+
+	## Escape text for an HTML text node.
+	escape_text : Str -> Str
+	escape_text = |t| t.replace_each("&", "&amp;").replace_each("<", "&lt;").replace_each(">", "&gt;")
+}
+
+# The HTML parser puts each run of rows of a `table` in one `tbody` (docs
+# 11.9). A row is a `tr`, or a slot whose part is a `tr`. Blank text and
+# subscriptions after a row stay in its `tbody`.
+table_rows : List(View(s)) -> List(View(s))
+table_rows = |cs| {
+	st = cs.fold(
+		{ out: [], run: [] },
+		|acc, c|
+			if is_row(c) or (!acc.run.is_empty() and is_blank(c)) {
+				{ out: acc.out, run: acc.run.append(c) }
+			} else {
+				{ out: flush_rows(acc.out, acc.run).append(c), run: [] }
+			},
+	)
+	flush_rows(st.out, st.run)
+}
+
+flush_rows : List(View(s)), List(View(s)) -> List(View(s))
+flush_rows = |out, run| if (run.is_empty()) out else out.append(El("tbody", [], run))
+
+is_row : View(s) -> Bool
+is_row = |node|
+	match node {
+		El(t, _, _) => t == "tr"
+		# The part of a slot can be a slot too: an `each` of `show` rows.
+		Each(_, c) | EachBy(_, _, _, c) | Show(_, c) | Keyed(_, c) | Gate(_, c) => is_row(c)
+		_ => Bool.False
+	}
+
+derive_of : (s -> k), (k -> View(s)), Try(k, [None]) -> View(s) where [k.is_eq : k, k -> Bool]
+derive_of = |f, child, old|
+	Derive(
+		|m, _, _| {
+			v = f(m)
+			if old == Ok(v) Err(Same) else Ok((child(v), derive_of(f, child, Ok(v))))
+		},
+	)
+
+# A task node: a subscription of kind "task" whose handler starts the task.
+# No new `View` variant, so lifting, lowering and rendering it cost no code.
+task_node : Str, Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+task_node = |name, key, task!|
+	Sub(
+		"task",
+		"${name} ${key}",
+		On(
+			"task",
+			0,
+			With(
+				|s, _, _, _, ctx| {
+					ctx.run!(task!)
+					s
+				},
+			),
+		),
+	)
+
+is_blank : View(s) -> Bool
+is_blank = |node|
+	match node {
+		Text(t) => t.trim() == ""
+		Sub(_, _, _) => Bool.True
+		_ => Bool.False
+	}
+
+# ---- static backend ----
+
+# Each hole kind is called at one place, so its dispatch code is not
+# repeated (docs/BOINK_SIGNALS.md, 8.4): the holes of a node are
+# listed first, then called in one `map`.
+render_at : View(s), s, List(U64) -> Str
+render_at = |node, model, env| {
+	texts = holes_of(node).map(|h| h(model, env, 0))
+	text = texts.first() ?? ""
+	match node {
+		Text(t) => View.escape_text(t)
+		TextOf(_) => View.escape_text(text)
+		El(tag, attrs, cs) => {
+			raw = View.is_raw_text(tag)
+			inner = cs.fold("", |acc, c| Str.concat(acc, if (raw) render_raw(c, model, env) else render_at(c, model, env)))
+			"${View.open_tag(tag, resolve(attrs, texts))}${inner}${View.close_tag(tag)}"
+		}
+		Each(keys, item) | EachBy(_, keys, _, item) =>
+		# The accumulator is a plain string, so each concat appends in place.
+			keys(model, env, 0).fold_with_index("", |out, k, i| Str.concat(out, render_at(item, model, env.append(View.item_at(k, i)))))
+		Show(_, c) => if (text != "") render_at(c, model, env) else ""
+		Switch(_, _, branch) => render_at(branch(text), model, env)
+		Keyed(_, c) | Gate(_, c) => render_at(c, model, env)
+		Sub(_, _, _) => ""
+		Derive(g) =>
+			match g(model, env, 0) {
+				Ok((c, _)) => render_at(c, model, env)
+				Err(_) => ""
+			}
+	}
+}
+
+# A child of a raw text element (`style`, `script`): its text as it is, since the HTML
+# parser reads raw text with no character references (the engine writes templates so too).
+render_raw : View(s), s, List(U64) -> Str
+render_raw = |node, model, env|
+	match node {
+		Text(t) => t
+		TextOf(h) => h(model, env, 0)
+		_ => render_at(node, model, env)
+	}
+
+# The holes of a node, in order (a flag is a text hole).
+holes_of : View(s) -> List(Out.Text(s))
+holes_of = |node|
+	match node {
+		TextOf(h) | Switch(_, h, _) | Show(h, _) => [h]
+		El(_, attrs, _) =>
+			attrs.fold(
+				[],
+				|ts, a|
+					match a {
+						Hole(_, _, h) => ts.append(h)
+						_ => ts
+					},
+			)
+		_ => []
+	}
+
+# The attributes of an element with the values of its holes, in the order of `holes_of`.
+resolve : List(Attr(s)), List(Str) -> List([Pair(Str, Str), Bare(Str), Style(Str, Str)])
+resolve = |attrs, texts| {
+	start = { out: [], t: 0 }
+	attrs.fold(
+		start,
+		|st, a|
+			match a {
+				Static(n, v) => { ..st, out: st.out.append(Pair(n, v)) }
+				Hole(k, n, _) => {
+					v = texts.get(st.t) ?? ""
+					out =
+						if k == 13 {
+							if (v != "") st.out.append(Bare(n)) else st.out
+						} else if k == 14 {
+							st.out.append(Style(n, v))
+						} else {
+							st.out.append(Pair(n, v))
+						}
+					{ out, t: st.t + 1 }
+				}
+				On(_, _, _) | RemoveIf(_, _) | OnList(_, _) | Select(_) => st
+			},
+	).out
+}
+
+escape_attr : Str -> Str
+escape_attr = |t| View.escape_text(t).replace_each("\"", "&quot;")
+
+is_void : Str -> Bool
+is_void = |tag| ["area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"].contains(tag)
+
+expect View.render(View.el("p", [Static("class", "a")], [View.text("x < y & \"z\"")]), {}) == "<p class=\"a\">x &lt; y &amp; \"z\"</p>"
+
+expect View.render(View.el("div", [], [View.el("style", [], [View.text("a > b { content: \"<&>\" }")]), View.el("p", [], [View.text("a > b")])]), {}) == "<div><style>a > b { content: \"<&>\" }</style><p>a &gt; b</p></div>"
+
+expect View.render(View.el("input", [Hole(11, "value", View.str_fn(|m| m)), Hole(13, "checked", View.flag_fn(|_| Bool.True))], []), "a\"b") == "<input value=\"a&quot;b\" checked>"
+
+expect {
+	view = View.el("div", [Hole(14, "color", View.str_fn(|m| m.c)), Hole(14, "width", View.str_fn(|_| "1px"))], [View.show(|m| m.on, View.text("on"))])
+	View.render(view, { c: "red", on: Bool.False }) == "<div style=\"color: red; width: 1px\"></div>"
+}
+
+expect {
+	row = View.el("tr", [], [View.el("td", [], [View.text_of(|m| m)])])
+	view = View.el("table", [], [View.el("caption", [], []), View.text(" "), row, View.text(" "), View.show(|_| Bool.True, row), View.el("tfoot", [], [])])
+	View.render(view, "x") == "<table><caption></caption> <tbody><tr><td>x</td></tr> <tr><td>x</td></tr></tbody><tfoot></tfoot></table>"
+}
+
+# `node` has no HTML rule: the rows of a `table` node get no `tbody`.
+expect {
+	row = View.el("tr", [], [View.el("td", [], [View.text_of(|m| m)])])
+	View.render(View.node("table", [], [row]), "x") == "<table><tr><td>x</td></tr></table>"
+}
+
+# `switch_on` picks the branch of the value's place in `cases`; a missing value shows nothing.
+expect {
+	view : View({ page : [Home, About, Gone] })
+	view = View.switch_on(
+		|m| m.page,
+		[Home, About],
+		|p| match p {
+			Home => View.text("home")
+			About => View.text("about")
+			Gone => View.text("gone")
+		},
+	)
+	View.render(view, { page: About }) == "about" and View.render(view, { page: Home }) == "home" and View.render(view, { page: Gone }) == ""
+}

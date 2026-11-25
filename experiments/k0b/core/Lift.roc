@@ -1,0 +1,911 @@
+import Out
+import Attr
+import Ctx
+import Lens
+import View
+
+## Typed lifting (liftC): a view of a part becomes a view of the whole model.
+## Each part type gets one instance of `lift` (docs/BOINK_LAYERS_AND_TEMPLATES.md, 5.2).
+## The `Html` package calls these. Paid one time, when the view is built.
+Lift :: [].{
+
+	## The part an item of an `each_sel` reads: its item, and whether it is
+	## selected. Only `each_sel` makes one, so a handler cannot change the
+	## selection through it (docs/BOINK_SIGNALS.md, 6.6).
+	Sel(a) :: { item : a, sel : Str, key : a -> Str }.{
+		item : Lift.Sel(a) -> a
+		item = |w| w.item
+
+		## True when the key of the item is the selected key.
+		selected : Lift.Sel(a) -> Bool
+		selected = |w| (w.key)(w.item) == w.sel
+
+		## Change the item. The selection stays.
+		map : Lift.Sel(a), (a -> a) -> Lift.Sel(a)
+		map = |w, f| sel_map(w, f)
+
+		## A lens to the item, to use a `View(a)` in the item with `focus`.
+		lens : {} -> Lens(Lift.Sel(a), a)
+		lens = |{}| Lens.new(|w| w.item, |w, f| sel_map(w, f))
+	}
+
+	## A view of the part behind `lens`.
+	focus : Lens(s, a), View(a) -> View(s)
+	focus = |lens, child| lift(child, lens_zoom(lens))
+
+	## A label scope (docs/BOINK_WRITES.md 3.1): `labels` (paths of the model
+	## split by a space, relative to the scope around it) name what `child` reads and
+	## writes. A host with read sets skips its holes after a write that misses them,
+	## and its handlers without `Attr.writes` write them. A promise, which the check
+	## host verifies: `child` reads and writes only under `labels`.
+	## `scope("todos", focus(todos, text_of(...)))`. A `Keyed` whose key starts with
+	## byte 1, so it costs no code of its own; a host without sets treats it as a plain
+	## scope.
+	scope : Str, View(s) -> View(s)
+	scope = |labels, child| Keyed("\u(1)${labels}", child)
+
+	## `focus` with a parent policy (child proposes, parent decides): after
+	## every write from inside the child (a handler, a reply, a task write) the
+	## parent runs `policy` on the whole model. It can derive a summary, clamp
+	## or revise the change, reset a draft to its committed value (a veto), or
+	## route a request field the child set (`open : [None, Open(Str)]`) to a
+	## sibling. In place: no copy of the part. The child writes only its part,
+	## so it stays reusable; the parent owns the rules.
+	focus_policy : Lens(s, a), (s -> s), View(a) -> View(s)
+	focus_policy = |lens, policy, child| Lift.focus(Lens.new(|s| lens.read(s), |s, f| policy(lens.modify(s, f))), child)
+
+	## `each` with a parent policy: `policy(key, model)` runs after every write
+	## from inside the item with that key (a handler, a reply, a task write,
+	## its removal, an `on_list`). The policy may change other items, so the
+	## list is gated (`==`) and the host compares every kept item after an item
+	## write too, not only the writer. Its handlers write as `on_list` does (the
+	## scope of the list), so a host without the gate engine refreshes every
+	## item after a handler. Item writes keep the list's length and order
+	## (as `each_computed`), so it also takes a filtered lens.
+	each_policy : Lens(s, List(a)), (a -> Str), (Str, s -> s), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	each_policy = |lens, key, policy, item| {
+		key_at = |s, env, d| key(item_at(lens.read(s), item_at(env, d)))
+		z = {
+			get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
+			over: |s, env, d, f| {
+				s1 = lens.modify(s, |xs| update_at(xs, item_at(env, d), f))
+				policy(key_at(s1, env, d), s1)
+			},
+			take!: item_read(lens),
+			put: |s, env, d, a| {
+				s1 = item_write(lens)(s, env, d, a)
+				policy(key_at(s1, env, d), s1)
+			},
+			step: 1,
+			list: Ok(
+				|s, env, d, f| {
+					k = key_at(s, env, d)
+					policy(k, lens.modify(s, |xs| f(item_at(env, d), xs)))
+				},
+			),
+			drop: Ok(
+				|s, env, d, p| {
+					k = key_at(s, env, d)
+					policy(k, lens.modify(s, |xs| drop_if(xs, item_at(env, d), p)))
+				},
+			),
+			select: Err(Pass),
+			drop_self: Bool.False,
+		}
+		Gate(|old, new, _, _, map| diff_wide(lens.read(old) == lens.read(new), lens.read(old), lens.read(new), map), Each(|s, _, _| lens.read(s).map(key), up_all(lift(item, z))))
+	}
+
+	## A read-only view of a value derived from the model (a chart, a
+	## summary): `child` refreshes only when `project(model)` is not `==` to
+	## its old value. A memo has no handlers: a write through a projection
+	## would be lost, so a handler or a subscription directly in `child`
+	## crashes when the view is built, and any other write through it (in a
+	## `switch` branch) crashes when it runs. Signed zero as for `each_eq`.
+	memo : (s -> k), View(k) -> View(s) where [k.is_eq : k, k -> Bool]
+	memo = |project, child|
+		match writer_in(child) {
+			Ok(what) => crash "Lift.memo: the view has ${what}; a memo is read-only (a write through its projection would be lost). Use focus with a lens."
+			Err(None) => Lift.focus_eq(Lens.new(project, |_, _| crash "Lift.memo: a handler wrote through a memo; a memo is read-only"), child)
+		}
+
+	## A keyed list. Each item reads only its own item. The list behind `lens`
+	## must be stored in the model (a field): an effectful (`Ctx`) item handler
+	## takes its item out of the list while it runs, so the item's writes are in
+	## place. For a list that the lens computes (a filter), use `each_computed`.
+	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
+	each = |lens, key, item| stored(each_of(lens, key, item, item_take(lens), item_put(lens), Bool.True))
+
+	## `each` over a list that `lens` computes, such as the visible items of a
+	## filtered list. Every item write keeps the list's length and order, so any
+	## lawful lens round-trips (Lens laws). An effectful (`Ctx`) item handler
+	## reads its item in place: its write copies the parts of the item it writes.
+	each_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
+	each_computed = |lens, key, item| each_of(lens, key, item, item_read(lens), item_write(lens), Bool.False)
+
+	## `each` with an equality gate. After a full write (a plain handler, a
+	## reply, a task write) an unchanged list costs one `==` and no keys call,
+	## and a changed list refreshes only the items that are new or not `==` to
+	## their old value (and the item whose handler wrote). So a plain handler
+	## is about as cheap as a labelled or shape one, up to the O(n) compare. The
+	## host keeps the model from before the write for the compare: a write
+	## that changes the list copies it one time (docs/gpu/improve-A-model.md, 1.3).
+	##
+	## Signed zero: `==` says `0.0 == -0.0`, but `to_str` prints "0" and "-0".
+	## An item that changes only from one to the other keeps its old text. Use
+	## `each` (ungated) for items where that matters. The gate, then the stored mark,
+	## then the each: on a host without the gate engine (the gate is its child) it is a
+	## stored `each`, so edit reports apply to it (W6).
+	each_eq : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	each_eq = |lens, key, item| gate_list(lens, stored(each_of(lens, key, item, item_take(lens), item_put(lens), Bool.True)))
+
+	## `each_eq` over a list that `lens` computes (`each_computed`).
+	each_eq_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	each_eq_computed = |lens, key, item| gate_list(lens, Lift.each_computed(lens, key, item))
+
+	## `focus` with an equality gate: after a full write the part refreshes only
+	## when it is not `==` to its old value. No promise to keep. Signed zero as
+	## for `each_eq`.
+	focus_eq : Lens(s, a), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
+	focus_eq = |lens, child| Gate(|old, new, _, _, _| if (lens.read(old) == lens.read(new)) [] else [Bool.True], Lift.focus(lens, child))
+
+	## A keyed list with a selection, as `createSelector` in Solid. `sel` is the
+	## selected key ("" for none). An item reads its own item and whether it is
+	## selected (`Lift.Sel`). When the selected key changes, only the old and
+	## the new selected item refresh. `Select` in an item writes `sel`.
+	each_sel : Lens(s, List(a)), (a -> Str), Lens(s, Str), View(Lift.Sel(a)) -> View(s)
+	each_sel = |lens, key, sel, item| {
+		wrap = |x, sk| sel_of(x, sk, key)
+		z = {
+			get: |s, env, d| wrap(item_at(lens.read(s), item_at(env, d)), sel.read(s)),
+			over: |s, env, d, f| {
+				sk = sel.read(s)
+				lens.modify(s, |xs| update_at(xs, item_at(env, d), |x| f(wrap(x, sk)).item))
+			},
+			take!: |s, env, d, k!| {
+				sk = sel.read(s)
+				item_take(lens)(s, env, d, |s1, x| k!(s1, wrap(x, sk)))
+			},
+			put: |s, env, d, w| item_put(lens)(s, env, d, w.item),
+			step: 1,
+			# No `on_list` in an item of an `each_sel`: use the selection.
+			list: Err(Pass),
+			drop: Ok(
+				|s, env, d, p| {
+					sk = sel.read(s)
+					lens.modify(s, |xs| drop_if(xs, item_at(env, d), |x| p(wrap(x, sk))))
+				},
+			),
+			select: Ok(
+				|s, env, d| {
+					k = key(item_at(lens.read(s), item_at(env, d)))
+					sel.modify(s, |_| k)
+				},
+			),
+			drop_self: Bool.True,
+		}
+		stored(EachBy(0, |s, env, d| range_of(lens.read(s), env, d).map(key), |s, _, _| sel.read(s), lift(item, z)))
+	}
+
+	## The part of a component with shared state (`Lens.Shared`): `local` and `shared`.
+	Shared(a, b) : Lens.Shared(a, b)
+
+	## A view of the part behind `local` that also reads and writes the shared
+	## state behind `shared`. The scope refreshes as an unkeyed `focus`, so a
+	## write of the shared state anywhere refreshes it.
+	focus_with : Lens(s, a), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
+	focus_with = |local, sh, child| Lift.focus(Lens.with_shared(local, sh), child)
+
+	## `focus_with` with the `shared` field of the model (`Lens.shared`).
+	focus_shared : Lens({ shared : b, ..r }, a), View(Lens.Shared(a, b)) -> View({ shared : b, ..r })
+	focus_shared = |local, child| Lift.focus_with(local, Lens.shared({}), child)
+
+	## A keyed list whose items also read and write the shared state behind
+	## `shared`. An item reads its own item (`local`) and the shared state
+	## (`shared`). On a host with read sets the list sits right under a pair
+	## scope (`scope("rows|shared", ...)`): a write that overlaps the shared side
+	## refreshes all items, and an item handler labelled `@local` only its item.
+	## Unlabelled, or on a host without sets (TestHost), every write refreshes
+	## all items, an item write too: the host does not know what the items read.
+	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
+	each_with = |lens, key, sh, item| stored(EachBy(1, |s, env, d| range_of(lens.read(s), env, d).map(key), |_, _, _| "", lift(item, with_zoom(lens, sh))))
+
+	## `each_with` with an equality gate: after any full write, an unchanged
+	## list and shared state cost two `==`; when the shared state changed, all items refresh; else
+	## only the items that changed (also after an item write: an item can
+	## write the shared state). Needs the gate engine (the desktop host, the
+	## web gates flavor). A shape hint promises the write changes no shared state
+	## either.
+	each_with_eq : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
+	each_with_eq = |lens, key, sh, item| {
+		diff = |old, new, _, _, map|
+			if sh.read(old) == sh.read(new) {
+				diff_wide(lens.read(old) == lens.read(new), lens.read(old), lens.read(new), map)
+			} else if map.is_empty() {
+				[Bool.True, Bool.True]
+			} else {
+				map.map(|_| Bool.True)
+			}
+		Gate(diff, Each(|s, _, _| lens.read(s).map(key), lift(item, with_zoom(lens, sh))))
+	}
+
+	## `each_with_eq` with the `shared` field of the model (`Lens.shared`).
+	each_shared_eq : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r }) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
+	each_shared_eq = |lens, key, item| Lift.each_with_eq(lens, key, Lens.shared({}), item)
+
+	## liftMC: show `child` on the `Ok` part, and nothing on `Err`.
+	focus_try : Lens(s, Try(a, e)), View(a) -> View(s)
+	focus_try = |lens, child| {
+		get = |s, _, _|
+			match lens.read(s) {
+				Ok(a) => a
+				Err(_) => crash "focus_try read an Err"
+			}
+		over = |s, _, _, f| lens.modify(s, |t| t.map_ok(f))
+		z = { get, over, take!: shared_take(get), put: over_put(over), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass), drop_self: Bool.False }
+		Show(View.flag_fn(|s| lens.read(s).is_ok()), lift(child, z))
+	}
+
+	## The window of an `each_window` (docs/gpu/blitz-design.md 8.4), kept in the
+	## model so that the static render, and so the render law, see the rows that
+	## are mounted. `top` and `height`: the scroll offset and the height of the
+	## scroll box in px (the list's scroll handler writes them); `row`: the height
+	## of a row in px, known or estimated; `overscan`: rows mounted past each edge
+	## of the viewport; `focus` and `focus_at`: the key and the index of the row
+	## that holds the focus ("" for none). That row stays mounted while it is
+	## scrolled out, so its focus, caret and typed text survive. `stripe`: the
+	## spacers add zero-height elements so that the row at index `i` of the list
+	## is the sibling at a place equal to `i + 1` modulo `stripe`, as if every row
+	## were mounted: `:nth-child(An+B)` (`odd`, `even`, Tailwind `odd:`/`even:`)
+	## holds for each `A` that divides `stripe` (2 by default; 6 for 2 and 3).
+	Window : { top : U64, height : U64, row : U64, overscan : U64, stripe : U64, focus : Str, focus_at : U64 }
+
+	## A window for rows of `row` px in a box about `height` px high, before the
+	## first scroll event says how high the box is.
+	window : U64, U64 -> Lift.Window
+	window = |row, height| { top: 0, height, row, overscan: 4, stripe: 2, focus: "", focus_at: 0 }
+
+	## A keyed list that mounts only the rows in the window behind `win`, plus
+	## the overscan, between a top and a bottom spacer sized from the row height.
+	## It gives the children to put in a scroll box: the top spacer, the rows, the
+	## bottom spacer. `spacer` makes a spacer from a text hole that gives its
+	## height ("120px"); an `Html` spacer is a `div`, or a `tr` in a table. The
+	## scroll box's handler writes `top` and `height` (`window_scroll`). Rows
+	## keep their blocks while they stay in the window: a scroll mounts the rows
+	## that come in and removes the rows that leave, and changes no other row.
+	## The row that holds the focus stays mounted (with a gap spacer between it and
+	## the window) when it scrolls out, while its index in the list is unchanged.
+	## The item's handlers read their item in place, as in `each_computed`.
+	each_window : Lens(s, List(a)), (a -> Str), Lens(s, Lift.Window), (Out.Text(s) -> View(s)), View(a) -> List(View(s))
+	each_window = |lens, key, win, spacer, item| {
+		plan = |s| win_plan(lens.read(s), win.read(s), key)
+		# The index in the list of the row at place `k` of the window.
+		row_at = |s, env, d|
+			match win_role(plan(s), item_at(env, d)) {
+				Row(i) => i
+				_ => crash "each_window: a spacer is not a row"
+			}
+		z = {
+			get: |s, env, d| item_at(lens.read(s), row_at(s, env, d)),
+			over: |s, env, d, f| {
+				i = row_at(s, env, d)
+				lens.modify(s, |xs| update_at(xs, i, f))
+			},
+			take!: |s, env, d, k!| k!(s, item_at(lens.read(s), row_at(s, env, d))),
+			put: |s, env, d, a| {
+				i = row_at(s, env, d)
+				lens.modify(s, |xs| update_at(xs, i, |_| a))
+			},
+			step: 1,
+			list: Ok(
+				|s, env, d, f| {
+					i = row_at(s, env, d)
+					lens.modify(s, |xs| f(i, xs))
+				},
+			),
+			drop: Ok(
+				|s, env, d, p| {
+					i = row_at(s, env, d)
+					lens.modify(s, |xs| drop_if(xs, i, p))
+				},
+			),
+			select: Err(Pass),
+			drop_self: Bool.False,
+		}
+		# The row that holds the focus: focusin pins it, focusout unpins it. Both
+		# change no row that stays in the window (mode 4).
+		pin = On(
+			"focusin",
+			4,
+			Pure(
+				|s, env, d, _| {
+					i = row_at(s, env, d)
+					k = key(item_at(lens.read(s), i))
+					win.modify(s, |w| { ..w, focus: k, focus_at: i })
+				},
+			),
+		)
+		unpin = On(
+			"focusout",
+			4,
+			Pure(
+				|s, env, d, _| {
+					i = row_at(s, env, d)
+					win.modify(s, |w| if (w.focus_at == i) { ..w, focus: "" } else w)
+				},
+			),
+		)
+		row_view = with_attrs(lift(item, z), [pin, unpin])
+		gap_px = |s, env, d|
+			match win_role(plan(s), item_at(env, d)) {
+				Gap(n) => "${(n * win.read(s).row).to_str()}px"
+				_ => "0px"
+			}
+		place = |s, env, d|
+			match win_role(plan(s), item_at(env, d)) {
+				Row(_) => "r"
+				_ => "g"
+			}
+		rows = Each(
+			|s, _, _| win_keys(lens.read(s), plan(s), key),
+			Switch(0, place, |k| if (k == "g") spacer(gap_px) else row_view),
+		)
+		first = |p|
+			match p.pin {
+				Above(i) => i
+				_ => p.start
+			}
+		top = |s, _, _| "${(first(plan(s)) * win.read(s).row).to_str()}px"
+		# Zero-height elements after the top spacer: with them the top spacer
+		# counts as `t` siblings, `t` equal to the first mounted index modulo the
+		# stripe (`win_fill`).
+		fillers = Each(|s, _, _| win_fill_keys(win_fill(first(plan(s)), win.read(s).stripe)), spacer(|_, _, _| "0px"))
+		bottom = |s, _, _| {
+			p = plan(s)
+			after = match p.pin {
+				Below(i) => p.len - i - 1
+				_ => p.len - p.end
+			}
+			"${(after * win.read(s).row).to_str()}px"
+		}
+		[spacer(top), fillers, rows, spacer(bottom)]
+	}
+
+	## The scroll handler of the box around an `each_window`: the event data is
+	## "TOP HEIGHT" (the box's scroll offset and client height in px, both
+	## platforms). It changes no row that stays in a list (mode 4).
+	window_scroll : Lens(s, Lift.Window) -> Attr(s)
+	window_scroll = |win|
+		On(
+			"scroll",
+			4,
+			Pure(
+				|s, _, _, ev| {
+					match ev.split_on(" ") {
+						[t, h] =>
+							match (U64.from_str(t), U64.from_str(h)) {
+								(Ok(top), Ok(height)) if height > 0 => win.modify(s, |w| { ..w, top, height })
+								(Ok(top), _) => win.modify(s, |w| { ..w, top })
+								_ => s
+							}
+						_ => s
+					}
+				},
+			),
+		)
+}
+
+# The rows an `each_window` mounts: `start` to `end` of a list of `len`, and the
+# row that holds the focus when it is outside them.
+WinPlan : { len : U64, start : U64, end : U64, stripe : U64, pin : [NoPin, Above(U64), Below(U64)] }
+
+win_plan : List(a), Lift.Window, (a -> Str) -> WinPlan
+win_plan = |xs, w, key| {
+	len = xs.len()
+	row = if (w.row == 0) 1 else w.row
+	first = w.top // row
+	shown = (w.height + row - 1) // row + 1
+	start = U64.min(first.minus_saturated(w.overscan), len)
+	end = U64.min(first + shown + w.overscan, len)
+	at = w.focus_at
+	pin =
+		if w.focus == "" or (at >= start and at < end) {
+			NoPin
+		} else {
+			match xs.get(at) {
+				Ok(x) if key(x) == w.focus => if (at < start) Above(at) else Below(at)
+				_ => NoPin
+			}
+		}
+	{ len, start, end, stripe: w.stripe, pin }
+}
+
+# What is at place `k` of the mounted rows: row `i` of the list, a gap of `n` rows
+# between the focused row and the window (one element with the height), or a
+# zero-height filler after a gap, so the gap counts as `win_gap_count` siblings.
+win_role : WinPlan, U64 -> [Row(U64), Gap(U64), Fill]
+win_role = |p, k|
+	match p.pin {
+		NoPin => Row(p.start + k)
+		Above(i) => {
+			gap = p.start - i - 1
+			g = win_gap_count(gap, p.stripe)
+			if k == 0 {
+				Row(i)
+			} else if k <= g {
+				if (k == 1) Gap(gap) else Fill
+			} else {
+				Row(p.start + k - 1 - g)
+			}
+		}
+		Below(i) => {
+			gap = i - p.end
+			g = win_gap_count(gap, p.stripe)
+			m = p.end - p.start
+			if k < m {
+				Row(p.start + k)
+			} else if k < m + g {
+				if (k == m) Gap(gap) else Fill
+			} else {
+				Row(i)
+			}
+		}
+	}
+
+# Sibling parity (`Lift.Window.stripe`): a spacer for `n` rows counts as a number of
+# elements equal to `n` modulo the stripe, so every mounted row keeps the sibling
+# place of its index in the whole list. A gap of `n` rows: `n` modulo the stripe
+# elements, at least one when `n` > 0. The top spacer is one element plus
+# `win_fill(first, stripe)` fillers.
+win_gap_count : U64, U64 -> U64
+win_gap_count = |n, stripe| {
+	st = if (stripe == 0) 1 else stripe
+	if (n == 0) 0 else (n - 1) % st + 1
+}
+
+win_fill : U64, U64 -> U64
+win_fill = |first, stripe| {
+	st = if (stripe == 0) 1 else stripe
+	(first + st - 1) % st
+}
+
+win_fill_keys : U64 -> List(Str)
+win_fill_keys = |n| (0.U64..<n).iter().map(|i| i.to_str()).collect()
+
+# The keys of the mounted places. A gap's key holds its size, so a scroll that
+# changes the gap mounts a new spacer and keeps every row.
+win_keys : List(a), WinPlan, (a -> Str) -> List(Str)
+win_keys = |xs, p, key| {
+	keys = xs.sublist({ start: p.start, len: p.end - p.start }).map(key)
+	gap_keys = |n| {
+		g = win_gap_count(n, p.stripe)
+		if g == 0 {
+			[]
+		} else {
+			fill = (1.U64..<g).iter().map(|j| "\u(1)fill ${j.to_str()}").collect()
+			["\u(1)gap ${n.to_str()}"].concat(fill)
+		}
+	}
+	match p.pin {
+		NoPin => keys
+		Above(i) => [key(item_at(xs, i))].concat(gap_keys(p.start - i - 1)).concat(keys)
+		Below(i) => keys.concat(gap_keys(i - p.end)).append(key(item_at(xs, i)))
+	}
+}
+
+# Add attributes to the root element of a view (a row's focus handlers).
+with_attrs : View(s), List(Attr(s)) -> View(s)
+with_attrs = |v, extra|
+	match v {
+		El(tag, attrs, cs) => El(tag, attrs.concat(extra), cs)
+		_ => v
+	}
+
+# A zoom is how a child scope reads and writes its part of the parent.
+# `step` is the env entries it uses: 0 for `focus`, 1 for `each`.
+# `take!` gives the part to an effectful handler, `put` writes it back.
+# `take!` passes the part to a function, not in a tuple: a destructured
+# tuple keeps its fields shared, so a write to the part would copy it.
+# For an `each` item see `item_take` and `item_read`.
+# `list` writes the list with the index of the item, `drop` removes the item
+# when a test is true, only for `each`. `select` writes the selection of an `each_sel`.
+Zoom(s, a) : Ctx.Zoom(s, a)
+
+lens_zoom : Lens(s, a) -> Zoom(s, a)
+lens_zoom = |lens| {
+	get = |s, _, _| lens.read(s)
+	over = |s, _, _, f| lens.modify(s, f)
+	{ get, over, take!: shared_take(get), put: over_put(over), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass), drop_self: Bool.False }
+}
+
+# The zoom of an `each` item, with the take and put of its effectful handlers.
+each_of : Lens(s, List(a)), (a -> Str), View(a), (s, List(U64), U64, (s, a => s) => s), (s, List(U64), U64, a -> s), Bool -> View(s)
+each_of = |lens, key, item, take!, put, is_stored| {
+	z = {
+		get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
+		over: |s, env, d, f| lens.modify(s, |xs| update_at(xs, item_at(env, d), f)),
+		take!,
+		put,
+		step: 1,
+		list: Ok(|s, env, d, f| lens.modify(s, |xs| f(item_at(env, d), xs))),
+		drop: Ok(|s, env, d, p| lens.modify(s, |xs| drop_if(xs, item_at(env, d), p))),
+		select: Err(Pass),
+		drop_self: is_stored,
+	}
+	Each(|s, env, d| range_of(lens.read(s), env, d).map(key), lift(item, z))
+}
+
+# The stored mark (W5, docs/BOINK_WRITES.md 3.3): a label scope whose labels are
+# `=` around an each over a stored list, shown index for index. The host applies the
+# edit reports of a handler that names the list (`=` in its labels) to it.
+stored : View(s) -> View(s)
+stored = |each_view| Keyed("\u(1)=", each_view)
+
+# The items of a keys call: all of them, or the range the host asks for, as a
+# start and a count after the env entries of the each (docs/BOINK_WRITES.md
+# 3.3): after a drop-self handler, the key at the writer's index.
+range_of : List(a), List(U64), U64 -> List(a)
+range_of = |xs, env, d|
+	match (env.get(d), env.get(d + 1)) {
+		(Ok(start), Ok(len)) => xs.sublist({ start, len })
+		_ => xs
+	}
+
+# The zoom of an `each_with` item: its item (`local`) and the shared state.
+with_zoom : Lens(s, List(a)), Lens(s, b) -> Zoom(s, Lens.Shared(a, b))
+with_zoom = |lens, sh| {
+	part = |s, env, d| { local: item_at(lens.read(s), item_at(env, d)), shared: sh.read(s) }
+	# Write the item, then the shared state. The item stays in the list
+	# during `f`, so a write to it copies it one time.
+	write = |s, env, d, p| sh.modify(lens.modify(s, |xs| update_at(xs, item_at(env, d), |_| p.local)), |_| p.shared)
+	{
+		get: part,
+		over: |s, env, d, f| write(s, env, d, f(part(s, env, d))),
+		take!: |s, env, d, k!| {
+			shared = sh.read(s)
+			item_take(lens)(s, env, d, |s1, x| k!(s1, { local: x, shared }))
+		},
+		put: |s, env, d, p| sh.modify(item_put(lens)(s, env, d, p.local), |_| p.shared),
+		step: 1,
+		# No `on_list` in an item of an `each_with`.
+		list: Err(Pass),
+		drop: Ok(
+			|s, env, d, p| {
+				shared = sh.read(s)
+				lens.modify(s, |xs| drop_if(xs, item_at(env, d), |x| p({ local: x, shared })))
+			},
+		),
+		select: Err(Pass),
+		drop_self: Bool.True,
+	}
+}
+
+# The gate of a list whose items can change other items (`each_policy`,
+# `each_with_eq`): unequal gives [True, True] on the first call, which tells
+# the host to compare the kept items after an item write too.
+diff_wide : Bool, List(a), List(a), List(U64) -> List(Bool) where [a.is_eq : a, a -> Bool]
+diff_wide = |same, old, new, map|
+	if map.is_empty() {
+		if (same) [] else [Bool.True, Bool.True]
+	} else {
+		diff_lists(old, new, map)
+	}
+
+# Every handler of a view writes as `on_list` does: at the scope of the list
+# around its item (mode bit 1). For `each_policy`.
+up_all : View(s) -> View(s)
+up_all = |node|
+	match node {
+		El(tag, attrs, cs) =>
+			El(
+				tag,
+				attrs.map(
+					|a|
+						match a {
+							On(e, m, h) => On(e, m.bitwise_or(1), h)
+							_ => a
+						},
+				),
+				cs.map(up_all),
+			)
+		Each(k, c) => Each(k, up_all(c))
+		EachBy(n, k, w, c) => EachBy(n, k, w, up_all(c))
+		Show(f, c) => Show(f, up_all(c))
+		Switch(n, k, br) => Switch(n, k, |key| up_all(br(key)))
+		Keyed(key, c) => Keyed(key, up_all(c))
+		Gate(g, c) => Gate(g, up_all(c))
+		_ => node
+	}
+
+# The first handler or subscription in a view (not in `switch` branches), for `memo`.
+writer_in : View(s) -> Try(Str, [None])
+writer_in = |node|
+	match node {
+		El(_, attrs, cs) =>
+			match attrs.find_first(|a| is_writer(a)) {
+				Ok(_) => Ok("a handler")
+				Err(_) => first_writer(cs)
+			}
+		Each(_, c) | EachBy(_, _, _, c) | Show(_, c) | Keyed(_, c) | Gate(_, c) => writer_in(c)
+		Sub(kind, _, _) => Ok("a \"${kind}\" subscription")
+		_ => Err(None)
+	}
+
+first_writer : List(View(s)) -> Try(Str, [None])
+first_writer = |cs|
+	match cs {
+		[] => Err(None)
+		[c, .. as rest] =>
+			match writer_in(c) {
+				Ok(w) => Ok(w)
+				Err(_) => first_writer(rest)
+			}
+	}
+
+is_writer : Attr(s) -> Bool
+is_writer = |a|
+	match a {
+		Static(_, _) | Hole(_, _, _) => Bool.False
+		_ => Bool.True
+	}
+
+gate_list : Lens(s, List(a)), View(s) -> View(s) where [a.is_eq : a, a -> Bool]
+gate_list = |lens, each| Gate(|old, new, _, _, map| diff_lists(lens.read(old), lens.read(new), map), each)
+
+# Take and put of an item for an effectful handler (docs/gpu/DESIGN.md, "Batch 1:
+# size and copy follow-up").
+#
+# `each`, a stored list: the item leaves the list while the handler runs, so it
+# is unique there and its write is in place: swap it to the end, read it, drop
+# it; put appends it and swaps it back. All in place. The lens's `over` sees the
+# list one shorter, then one longer, which a stored list keeps as it is.
+item_take : Lens(s, List(a)) -> (s, List(U64), U64, (s, a => s) => s)
+item_take = |lens|
+	|s, env, d, k!| {
+		i = item_at(env, d)
+		s1 = lens.modify(s, |xs| swap_at(xs, i, xs.len() - 1))
+		part = item_at(lens.read(s1), lens.read(s1).len() - 1)
+		k!(lens.modify(s1, |xs| xs.drop_last(1)), part)
+	}
+
+item_put : Lens(s, List(a)) -> (s, List(U64), U64, a -> s)
+item_put = |lens|
+	|s, env, d, a| {
+		n = lens.read(s).len() + 1
+		s1 = lens.modify(
+			s,
+			|xs| {
+				ys = xs.append(a)
+				swap_at(ys, item_at(env, d), ys.len() - 1)
+			},
+		)
+		# A lens whose `get` computes the list (a filter) can lose the item here.
+		if (lens.read(s1).len() == n) s1 else crash "each: a Ctx item handler's item was lost: the list lens computes its list (a filter), use each_computed"
+	}
+
+# `each_computed`, a computed list (a filter): the item stays in its place, so
+# the list keeps its length and order through the lens, and any lawful lens
+# round-trips (F1 in docs/gpu/improve-A-model.md, 4.1: the take and put above
+# reorder the hidden items of a filtered lens, or lose the item). The item is
+# shared during the handler, so a handler that writes it copies the parts it
+# writes. Handlers that only start a task return the item unchanged.
+item_read : Lens(s, List(a)) -> (s, List(U64), U64, (s, a => s) => s)
+item_read = |lens| |s, env, d, k!| k!(s, item_at(lens.read(s), item_at(env, d)))
+
+item_write : Lens(s, List(a)) -> (s, List(U64), U64, a -> s)
+item_write = |lens| |s, env, d, a| lens.modify(s, |xs| update_at(xs, item_at(env, d), |_| a))
+
+# The gate of an `each_eq`. With no map: [] when the lists are equal. With a
+# map (the old index of each new item): True for each new item that is new
+# or not equal to its old value.
+diff_lists : List(a), List(a), List(U64) -> List(Bool) where [a.is_eq : a, a -> Bool]
+diff_lists = |old, new, map|
+	if map.is_empty() {
+		if (old == new) [] else [Bool.True]
+	} else {
+		map.map_with_index(
+			|j, i|
+				match (old.get(j), new.get(i)) {
+					(Ok(x), Ok(y)) => x != y
+					_ => Bool.True
+				},
+		)
+	}
+
+sel_of : a, Str, (a -> Str) -> Lift.Sel(a)
+sel_of = |item, sel, key| { item, sel, key }
+
+# A `match` takes the fields out of `w`, so a unique item is written in place.
+# Field access (`f(w.item)`), a record update and a destructured argument all
+# keep the item shared and copy it (nightly 2026-10-11, 11.4).
+sel_map : Lift.Sel(a), (a -> a) -> Lift.Sel(a)
+sel_map = |w, f|
+	match w {
+		{ item, sel, key } => { item: f(item), sel, key }
+	}
+
+# Remove item `i` when `p` is true. `xs` is used one time after the test, so it is written in place.
+drop_if : List(a), U64, (a -> Bool) -> List(a)
+drop_if = |xs, i, p| if (p(item_at(xs, i))) xs.drop_at(i) else xs
+
+# A lens zoom cannot take the part out, so the part stays shared with the
+# model during an effectful handler: a nested write in the part copies it.
+shared_take : (s, List(U64), U64 -> a) -> (s, List(U64), U64, (s, a => s) => s)
+shared_take = |get| |s, env, d, k!| k!(s, get(s, env, d))
+
+over_put : (s, List(U64), U64, (a -> a) -> s) -> (s, List(U64), U64, a -> s)
+over_put = |over| |s, env, d, a| over(s, env, d, |_| a)
+
+item_at : List(a), U64 -> a
+item_at = |xs, i|
+	match xs.get(i) {
+		Ok(x) => x
+		Err(_) => crash "stale each index"
+	}
+
+swap_at : List(a), U64, U64 -> List(a)
+swap_at = |xs, i, j|
+	match xs.swap(i, j) {
+		Ok(ys) => ys
+		Err(_) => crash "stale each index"
+	}
+
+update_at : List(a), U64, (a -> a) -> List(a)
+update_at = |xs, i, f|
+	# `xs` is used one time, so a unique list is written in place (5.1).
+	match xs.update(i, f) {
+		Ok(ys) => ys
+		Err(_) => crash "stale each index"
+	}
+
+# Read holes: read the part, call the hole of the part.
+
+lift_text : Out.Text(a), Zoom(s, a) -> Out.Text(s)
+lift_text = |f, z| |s, env, d| f((z.get)(s, env, d), env, d + z.step)
+
+lift_keys : Out.Keys(a), Zoom(s, a) -> Out.Keys(s)
+lift_keys = |f, z| |s, env, d| f((z.get)(s, env, d), env, d + z.step)
+
+# A gate reads the part in the old and the new model with the same env: the
+# host calls it only in a block whose env did not change in this refresh.
+lift_diff : Out.Diff(a), Zoom(s, a) -> Out.Diff(s)
+lift_diff = |g, z| |o, n, env, d, map| g((z.get)(o, env, d), (z.get)(n, env, d), env, d + z.step, map)
+
+# A handler writes the part in place with `over`.
+lift_fn : Out.Fn(a), Zoom(s, a) -> Out.Fn(s)
+lift_fn = |k, z| |s, env, d, ev| (z.over)(s, env, d, |a| k(a, env, d + z.step, ev))
+
+# An effectful handler cannot run inside `over`, so it takes the part out
+# first and puts it back after. Its Ctx is lifted by the same zoom
+# (`Ctx.zoom`): replies, and the reads and writes of the tasks it starts.
+lift_act_with : Ctx.Act(a), Zoom(s, a) -> Ctx.Act(s)
+lift_act_with = |k, z|
+	|s, env, d, ev, ctx|
+		(z.take!)(
+			s,
+			env,
+			d,
+			|s1, part| {
+				a2 = k(part, env, d + z.step, ev, Ctx.zoom(ctx, z, d))
+				(z.put)(s1, env, d, a2)
+			},
+		)
+
+lift_attr : Attr(a), Zoom(s, a) -> Attr(s)
+lift_attr = |attr, z|
+	match attr {
+		Static(n, v) => Static(n, v)
+		Hole(k, n, h) => Hole(k, n, lift_text(h, z))
+		On(e, m, Pure(k)) => On(e, m, Pure(lift_fn(k, z)))
+		On(e, m, With(k)) => On(e, m, With(lift_act_with(k, z)))
+		RemoveIf(e, p) =>
+			match z.drop {
+				Ok(dw) => On(e, if (z.drop_self) 8 else 0, Pure(|s, env, d, ev| dw(s, env, d, |x| p(x, env, d + z.step, ev))))
+				Err(Pass) => RemoveIf(e, |s, env, d, ev| p((z.get)(s, env, d), env, d + z.step, ev))
+			}
+		OnList(e, f) =>
+			match z.list {
+				Ok(lw) => On(e, 1, Pure(|s, env, d, ev| lw(s, env, d, |i, xs| f(ev, i, xs))))
+				Err(Pass) => crash "on_list is not in the item template of an each (each_sel and each_with have none)"
+			}
+		Select(e) =>
+			match z.select {
+				Ok(sw) => On(e, 3, Pure(|s, env, d, _| sw(s, env, d)))
+				Err(Pass) => Select(e)
+			}
+	}
+
+# liftC on a tree: map over the nodes one time.
+lift : View(a), Zoom(s, a) -> View(s)
+lift = |node, z|
+	match node {
+		Text(t) => Text(t)
+		TextOf(h) => TextOf(lift_text(h, z))
+		El(tag, attrs, cs) => El(tag, attrs.map(|a| lift_attr(a, z)), cs.map(|c| lift(c, z)))
+		Each(keys, item) => Each(lift_keys(keys, z), lift(item, z))
+		EachBy(k, keys, sel, item) => EachBy(k, lift_keys(keys, z), lift_text(sel, z), lift(item, z))
+		Show(f, c) => Show(lift_text(f, z), lift(c, z))
+		Switch(n, k, branch) => Switch(n, lift_text(k, z), |key| lift(branch(key), z))
+		Keyed(key, c) => Keyed(key, lift(c, z))
+		Gate(g, c) => Gate(lift_diff(g, z), lift(c, z))
+		Sub(kind, arg, a) => Sub(kind, arg, lift_attr(a, z))
+		Derive(g) => Derive(lift_derive(g, z))
+	}
+
+lift_derive : (a, List(U64), U64 -> Try((View(a), View(a)), [Same])), Zoom(s, a) -> (s, List(U64), U64 -> Try((View(s), View(s)), [Same]))
+lift_derive = |g, z|
+	|s, env, d|
+		match g((z.get)(s, env, d), env, d + z.step) {
+			Ok((c, nx)) => Ok((lift(c, z), lift(nx, z)))
+			Err(e) => Err(e)
+		}
+
+expect {
+	lens = Lens.new(|m| m.r, |m, f| { ..m, r: f(m.r) })
+	view = Lift.focus_try(lens, View.text_of(|n| n.to_str()))
+	ok : { r : Try(I64, [None]) }
+	ok = { r: Ok(5) }
+	none : { r : Try(I64, [None]) }
+	none = { r: Err(None) }
+	View.render(view, ok) == "5" and View.render(view, none) == ""
+}
+
+# The rows of an `each` whose item is a `show` of a `tr` (a filtered table) go in a `tbody` too.
+expect {
+	row = View.show(|x| x != "b", View.el("tr", [], [View.el("td", [], [View.text_of(|x| x)])]))
+	lens = Lens.new(|m| m, |m, f| f(m))
+	view = View.el("table", [], [Lift.each(lens, |x| x, row)])
+	View.render(view, ["a", "b", "c"]) == "<table><tbody><tr><td>a</td></tr><tr><td>c</td></tr></tbody></table>"
+}
+
+# F1 (docs/gpu/improve-A-model.md, 4.1): in an `each_computed` an effectful item
+# handler reads its item in place and writes it back with `update_at`, so a
+# filtered lens round-trips and hidden items keep their places. Here the
+# positional setter of tests/dvui/apps/lists.roc before the fix, with a hidden
+# item after the last visible one: the swap-drop-append-swap protocol of `each`
+# gave "abdc" for item b or c.
+expect {
+	shown = |x| x.on
+	vis = |m| m.keep_if(shown)
+	positional = Lens.new(
+		vis,
+		|m, f| {
+			st = m.fold(
+				{ out: [], rest: f(vis(m)) },
+				|acc, x|
+					if shown(x) {
+						match acc.rest {
+							[next, .. as more] => { out: acc.out.append(next), rest: more }
+							_ => acc
+						}
+					} else {
+						{ out: acc.out.append(x), rest: acc.rest }
+					},
+			)
+			st.out.concat(st.rest)
+		},
+	)
+	m = [{ id: "a", on: Bool.False }, { id: "b", on: Bool.True }, { id: "c", on: Bool.True }, { id: "d", on: Bool.False }]
+	ids = |xs| Str.join_with(xs.map(|x| x.id), "")
+	same = [0, 1].all(|i| item_write(positional)(m, [i], 0, item_at(vis(m), i)) == m)
+	edited = item_write(positional)(m, [1], 0, { id: "z", on: Bool.True })
+	same and ids(edited) == "abzd" and ids(item_write(positional)(m, [0], 0, { id: "x", on: Bool.True })) == "axcd"
+}
+
+# In an `each` the item was taken out (swapped to the end and dropped): `item_put`
+# appends it and swaps it back. Taking item 0 of "abc" left "cb".
+expect {
+	items = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+	item_put(items)({ xs: ["c", "b"] }, [0], 0, "z") == { xs: ["z", "b", "c"] }
+}
+
+# Gates: `diff_lists` is [] for equal lists; with a map, True for new or changed items.
+expect diff_lists(["a", "b"], ["a", "c", "d"], [0, 1, U64.highest]) == [Bool.False, Bool.True, Bool.True] and diff_lists(["a"], ["a"], []) == [] and diff_lists(["a"], ["b"], []) == [Bool.True]
+
+# A gated each and a gated focus render as their child (the static meaning is unchanged).
+expect {
+	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+	n = Lens.new(|m| m.n, |m, f| { ..m, n: f(m.n) })
+	view : View({ rows : List(Str), n : I64 })
+	view = View.el("table", [], [Lift.each_eq(rows, |r| r, View.el("tr", [], [View.text_of(|r| r)])), Lift.focus_eq(n, View.text_of(|x| x.to_str()))])
+	View.render(view, { rows: ["a", "b"], n: 3 }) == "<table><tbody><tr>a</tr><tr>b</tr></tbody>3</table>"
+}
