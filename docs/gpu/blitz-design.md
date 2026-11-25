@@ -3882,7 +3882,7 @@ current value (CSS Transitions 1, the shortened reversed duration), so the web's
 | Adapter | `platforms/desktop/engine/engine.zig`, `ops.zig` | hook `revive`, op `REVIVE(14) a=first b=last c=base`; revival is on. A late `boink_engine_left` gives 0 (the engine's `left` is false for a live block) |
 | Op reader | `host/src/engine.rs` | `Op::Revive` |
 | Applier | `host/src/blitzview.rs` `apply_run` | the leave of the block is found by its clone's base handle (`Leave::base`) and dropped, so `finished_leaves` never calls `left` for it; its own top nodes lose the router's `LEAVING` mark of that block, and `inert` when no other leave marks them; its playing elements (`Leave::els`, recorded at LEAVE) lose `data-leave`, get `data-enter data-transition`, leave this batch's `fresh_out` and go to `fresh_in`, so `phases` takes `data-closed` away after its first style pass. They are then entering elements |
-| Text DOM | `host/src/opdom.rs` | the range is the view's again (no Blitz: every leave ended at once, so no REVIVE comes) |
+| Text DOM | `host/src/opdom.rs` | the range is the view's again. This DOM gets every op, also when a Blitz document plays them, so this arm runs in every revival (see the follow-up below) |
 | Window | `host/src/ui.rs`, `window.rs` | `run_leaves` gives the number of freed blocks; with `--boink-exit-after` the window prints when an outro ended |
 
 | Test | What |
@@ -3903,10 +3903,9 @@ current value (CSS Transitions 1, the shortened reversed duration), so the web's
 | `onLeave` does nothing | `queue/revive`: 2 tasks run after the leave, `done 1` |
 | No guard wake in the window | `guard_window_check`: the outro ended at 14,000 ms (the exit) |
 
-- **Not tested:** a REVIVE in the same batch as its LEAVE (the elements leave `fresh_out`, so
-  `phases` sets no `data-closed`; the engine gives no such batch today), the text DOM's
-  REVIVE arm (no REVIVE comes without Blitz), and a leaving block under a revived one that
-  shares its top nodes (it keeps its own mark and `inert`).
+- **Not tested** at first (the follow-up below tests all three): a REVIVE in the same batch
+  as its LEAVE, the text DOM's REVIVE arm, and a leaving block under a revived one that
+  shares its top nodes.
 - **CI** (`CI_TIMEOUT=1500`, one step at a time in the shared lock, in a clean work tree):
   desktop-test 428 s (`ui` 69 of 69 with `dialog_revive` and `queue/revive`; sched 14 of
   14), desktop-window 60 s (todos idle 3 s: 0 host frames; anim window: 1 frame after the
@@ -3914,6 +3913,59 @@ current value (CSS Transitions 1, the shortened reversed duration), so the web's
   desktop-a11y 17 s, parity-web 12 s (`dialog_revive` with the shared attribute steps),
   `zig build boink-test` (68 PASS): all pass. Before the change, A4's adapter with the A5
   engine (b4ab9e3): the full desktop-test passes (`ui` 67 of 67, sched 14 of 14).
+
+#### A5 follow-up: nested leaves, the text DOM, one batch (2026-11-25)
+
+Test `queue/nest` (`tests/desktop/queue/nest.roc`, `nest.txt`). Where top nodes are shared:
+the engine gives each part of a template or an L3 view one block, and a part's range starts
+at the first live block of its lead slot (`firstNode`). So a leaving block is in the range of
+another block only when it lies after a live block of the same slot: item `y` of an `each`
+leaves after item `x`, in a `show` part that holds only the `each`. The part then leaves
+because `x` has a `global` spec.
+
+| Case of `queue/nest` | Before the fix | After |
+|---|---|---|
+| 1. `y` leaves, the part leaves, the part comes back | `y` lost `data-leave` and got `data-enter` (its fade reversed: opacity 0.625, not 0.375); the render law failed (the text DOM showed `y`) | `y` stays in its leave (inert, `data-leave`) and ends with its own `left`; the part enters; the law holds |
+| 2. `y` leaves (400 ms), then the part (200 ms) | as after | the part waits for `y` too (its nodes are in the range, 5.2): one step, `left` for `y`, then for the part, nothing after |
+| 3. the same, `y` ends first | as after | one `left` for each, at its own end |
+| 4. the part comes back after `y` went | as after | the part enters, the law holds |
+| 5. a task writes `a = false` and `a = true` in one turn | as after | the part stays: not leaving, not inert, no phase attribute at the end |
+
+| Fix | Where |
+|---|---|
+| A LEAVE does not play the elements of a block that already leaves in its range (`in_leave`: the element or a node above it has a `LEAVING` mark). So a REVIVE does not send them to the enter phase | `host/src/blitzview.rs` `apply_run`, `Op::Leave` |
+| The text DOM keeps the base handles of the leaves that mark each top node; a REVIVE takes away its own mark only (before: a REVIVE made all nodes of its range the view's again) | `host/src/opdom.rs` |
+
+The Blitz applier already kept the inner leave's mark and `inert` (per-block `LEAVING`
+marks), and `left` came once per block in all orders.
+
+- **The text DOM's REVIVE arm** is not dead code. `view::flush` gives every op to the text
+  DOM, also when a Blitz document plays them. The render law reads it, so the arm runs in
+  every revival: with the arm off, `dialog_revive`, `queue/revive` and `queue/nest` fail
+  the law. The M0 driver needs no test: with no Blitz document every leave ends at once.
+- **A REVIVE in the same batch as its LEAVE** can come. `hostlib/engine/engine.zig` has no
+  guard for it: `takeGone` takes any block of the slot's `gone` list, also one that went
+  there in an earlier refresh of the same batch. The desktop host applies the queued task
+  writes of one turn with no flush between them (`tasks::apply_queued`), so two writes give
+  `LEAVE REVIVE` in one batch (case 5; a probe of `view::flush` showed the batch). The
+  applier handles it: the LEAVE sets `data-leave data-transition` and `inert`; the REVIVE
+  undoes them and moves the elements from `fresh_out` to `fresh_in`, so `phases` sets no
+  `data-closed` and nothing plays.
+- **The web host** (not changed; `platforms/web/` is not ours): `runtime.js` has the two
+  faults of case 1. A node has one `__boinkLeaving`, so the part's LEAVE takes over the
+  nodes of `y` and its REVIVE makes them not inert and not leaving (the render law sees
+  `y`); and `playing` gives the part's LEAVE the elements of `y`, so the REVIVE reverses
+  them. So `queue/nest` has no web copy in `tests/parity/dialog/`.
+
+| Revert check (`.tmp/a5e/mutants.sh`, in the work tree) | What fails |
+|---|---|
+| No `in_leave` filter at LEAVE | `queue/nest`: `data-leave` of `#y` missing, `data-enter` set, opacity 0.625 |
+| The text DOM's REVIVE takes away all marks | `queue/nest`: the render law (3 steps) |
+| The text DOM's REVIVE does nothing | `queue/nest`, `queue/revive`, `dialog_revive`: the render law |
+
+- **CI** (`CI_TIMEOUT=1500`, one step at a time in the shared lock, in a clean work tree):
+  desktop-test 544 s (`ui` 70 of 70 with `queue/nest`; sched 14 of 14), desktop-window 57 s,
+  parity-web 12 s: all pass.
 
 ## 13. Risks
 

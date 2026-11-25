@@ -281,6 +281,7 @@ UI=(
 	"queue/scheme examples/desktop/todos.roc"
 	"queue/leave tests/desktop/queue/leave.roc"
 	"queue/revive tests/desktop/queue/revive.roc"
+	"queue/nest tests/desktop/queue/nest.roc"
 	"parity/anim/anim_clock tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_motion tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_starting tests/parity/anim/anim_desktop.roc"

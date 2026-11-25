@@ -48,7 +48,9 @@
 //!   data-transition`. Leave: `data-leave data-transition` (no `data-enter`), a style pass,
 //!   `data-closed`, a style pass; the range is `inert` (Blitz hit-tests an inert node as
 //!   with `pointer-events: none`; patch 0050) and its events reach no handler (the router,
-//!   `LEAVING`). When no animation that is not finished runs under the range (an infinite
+//!   `LEAVING`). The elements of a block that already leaves in the range (an item that
+//!   left first) do not play in the new leave, so a REVIVE leaves them in their own. When
+//!   no animation that is not finished runs under the range (an infinite
 //!   one aside; patch 0052), or after `GUARD_S`, `finished_leaves` gives the block to the
 //!   host, which calls the engine's `left`.
 //!
@@ -160,6 +162,18 @@ fn under(doc: &BaseDocument, n: NodeId, tops: &[NodeId]) -> bool {
     let mut at = Some(n);
     while let Some(x) = at {
         if tops.contains(&x) {
+            return true;
+        }
+        at = doc.get_node(x).and_then(|y| y.parent);
+    }
+    false
+}
+
+/// `n` or a node above it has the `LEAVING` mark of a leave: `n` plays in that leave.
+fn in_leave(doc: &BaseDocument, listeners: &HashMap<NodeId, Vec<Listener>>, n: NodeId) -> bool {
+    let mut at = Some(n);
+    while let Some(x) = at {
+        if listeners.get(&x).is_some_and(|ls| ls.iter().any(|(e, _, _)| e == LEAVING)) {
             return true;
         }
         at = doc.get_node(x).and_then(|y| y.parent);
@@ -958,7 +972,9 @@ impl Blitz {
                 }
                 Op::Leave { block, first, last, base } => {
                     let list = range(m.doc, node(handles, *first), node(handles, *last));
-                    let els = playing(m.doc, handles, &anim.clones, k, *base, &list, "out");
+                    // Not the elements of a leaving block in the range (an item that left
+                    // first): they stay in their own leave, also when this block comes back.
+                    let els: Vec<NodeId> = playing(m.doc, handles, &anim.clones, k, *base, &list, "out").into_iter().filter(|&el| !in_leave(m.doc, listeners, el)).collect();
                     for &el in &els {
                         m.clear_attribute(el, attr_name("data-enter"));
                         m.set_attribute(el, attr_name("data-leave"), "");

@@ -8,11 +8,12 @@
 //!
 //! LEAVE (docs/ANIMATION_DESIGN.md 4.2): the nodes of a leaving block stay until the
 //! engine removes them; `canon` skips them, as `runtime.js` does. This DOM plays no
-//! phases: with no Blitz document the host ends every leave at once (`view::flush`), so
-//! a REVIVE (4.4) does not come here; it would make its range the view's again.
+//! phases. It gets every op, also when a Blitz document plays them, so it gets the
+//! REVIVE ops (4.4) too: a REVIVE takes away the mark of its own leave only, as a top
+//! node can be in the ranges of two leaves (an item that leaves in a part that leaves).
 
 use crate::engine::{NONE, Op};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const VOID: [&str; 12] = ["area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"];
 
@@ -48,8 +49,9 @@ pub struct Dom {
     listeners: HashMap<usize, Vec<Listener>>,
     /// Live subscriptions: (block, index) -> (kind, arg).
     pub subs: HashMap<(u32, u32), (String, String)>,
-    /// The top nodes of the ranges of leaving blocks (not the view's any more).
-    leaving: HashSet<usize>,
+    /// The top nodes of the ranges of leaving blocks (not the view's any more) -> the base
+    /// handles of the leaves that mark them.
+    leaving: HashMap<usize, Vec<u32>>,
 }
 
 impl Default for Dom {
@@ -75,7 +77,7 @@ fn esc_attr(t: &str) -> String {
 
 impl Dom {
     pub fn new() -> Dom {
-        let mut d = Dom { nodes: Vec::new(), root: 0, handles: Vec::new(), templates: HashMap::new(), listeners: HashMap::new(), subs: HashMap::new(), leaving: HashSet::new() };
+        let mut d = Dom { nodes: Vec::new(), root: 0, handles: Vec::new(), templates: HashMap::new(), listeners: HashMap::new(), subs: HashMap::new(), leaving: HashMap::new() };
         d.root = d.add(Kind::Element { tag: "body".into(), attrs: Vec::new() });
         d
     }
@@ -313,14 +315,19 @@ impl Dom {
                 }
             }
             Op::Intro { .. } => {}
-            Op::Leave { first, last, .. } => {
+            Op::Leave { first, last, base, .. } => {
                 for n in self.range(*first, *last) {
-                    self.leaving.insert(n);
+                    self.leaving.entry(n).or_default().push(*base);
                 }
             }
-            Op::Revive { first, last, .. } => {
+            Op::Revive { first, last, base } => {
                 for n in self.range(*first, *last) {
-                    self.leaving.remove(&n);
+                    if let Some(marks) = self.leaving.get_mut(&n) {
+                        marks.retain(|b| b != base);
+                        if marks.is_empty() {
+                            self.leaving.remove(&n);
+                        }
+                    }
                 }
             }
             Op::Sub { block, index, kind, arg } => {
@@ -338,7 +345,7 @@ impl Dom {
         let mut out = String::new();
         let mut text = String::new();
         for &c in &self.nodes[n].children {
-            if self.leaving.contains(&c) {
+            if self.leaving.contains_key(&c) {
                 continue;
             }
             match &self.nodes[c].kind {
