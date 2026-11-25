@@ -33,7 +33,7 @@ view =
 				[Dvui.style(card), log_click("column"), Prop.all([Dvui.gap(4), Dvui.align(Center)])],
 				[
 					Dvui.button([Dvui.style(card), log_click("button")], [Dvui.text("b")]),
-					Dvui.text_input([Dvui.value_of(|m| m.draft), Dvui.on_input(|v, m| { ..m, draft: v }).quiet()]),
+					Dvui.text_input([Dvui.value_of(|m| m.draft), Dvui.on_input(|v, m| { ..m, draft: v }).writes("draft")]),
 				],
 			),
 		],

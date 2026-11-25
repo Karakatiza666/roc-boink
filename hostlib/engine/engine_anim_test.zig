@@ -114,7 +114,6 @@ fn Fake(comptime id: u32, comptime with_sets: bool) type {
             pub const check_default = true;
             pub const style_groups = true;
             pub const mount_writes_false = false;
-            pub const hint_quiet = "";
             pub const hint_shape = "";
             pub const hint_gate = "";
 
@@ -231,7 +230,7 @@ fn Fake(comptime id: u32, comptime with_sets: bool) type {
             return view;
         }
 
-        /// A refresh after a root write, then a quiet one (nothing changed), which runs
+        /// A refresh after a root write, then a select one (nothing changed), which runs
         /// the debug check over the whole tree: no broken promise. A leaving block still
         /// in its slot's kids would be told (the flag of a show, the item count of an each).
         pub fn refresh() !void {
@@ -246,7 +245,7 @@ fn Fake(comptime id: u32, comptime with_sets: bool) type {
             E.refreshAll(.full);
             const n = NLOG;
             E.writeFrom(0);
-            E.refreshAll(.quiet);
+            E.refreshAll(.select);
             try tt.expectEqual(n, NLOG);
             try tt.expectEqualStrings("", E.REPORT.items);
         }
@@ -376,7 +375,7 @@ test "a leaving block: removed from the live tree at once, frozen, kept until le
     try tt.expectEqual(@as(u32, 3), E.LEAVING);
     try tt.expectEqual(@as(?u32, null), E.liveBlock(handle));
 
-    // A refresh calls no hole of the leaving block (frozen), and the debug check is quiet.
+    // A refresh calls no hole of the leaving block (frozen), and the debug check reports nothing.
     F.CALLS = @splat(0);
     try F.refresh();
     try tt.expectEqual(@as(u32, 0), F.CALLS[F_TEXT] + F.CALLS[F_ITEM] + F.CALLS[F_KEYS]);
@@ -909,7 +908,7 @@ test "revival, devSwap with a revived block: it goes with the old view, nothing 
     try F.stop(view);
 }
 
-test "revival by a quiet write: the revived part still reconciles its each (a full refresh of it)" {
+test "revival by a select write: the revived part still reconciles its each (a full refresh of it)" {
     const F = Fake(29, false);
     const E = F.E;
     F.SHOW = true;
@@ -918,12 +917,12 @@ test "revival by a quiet write: the revived part still reconciles its each (a fu
     const part = F.kids(0, 0)[0];
     F.SHOW = false;
     try F.refresh();
-    // A third item while it leaves, then a quiet write shows it again.
+    // A third item while it leaves, then a select write shows it again.
     F.NKEYS = 3;
     F.SHOW = true;
     F.NLOG = 0;
     E.writeFrom(0);
-    E.refreshAll(.quiet);
+    E.refreshAll(.select);
     try tt.expectEqualStrings("", E.REPORT.items);
     try tt.expectEqualSlices(u32, &.{part}, F.kids(0, 0));
     try tt.expectEqual(@as(usize, 1), F.count(.revive));

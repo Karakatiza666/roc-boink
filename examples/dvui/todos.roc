@@ -13,9 +13,8 @@ import core.Lens
 
 # A todo list: `each` in a virtualized `scroll`, a theme switch between the
 # built-in seed themes, a `Style` constant and a status style, labels
-# (`Dvui.scope`, `.writes`: a write skips the holes that read other fields), a
-# quiet input write (`.quiet()`, which the labels make unnecessary) and an add
-# that keeps the items (`.keeps_items()`).
+# (`Dvui.scope`, `.writes`: a write skips the holes that read other fields) and an
+# add that keeps the items (`.keeps_items()`).
 Todo : { id : Str, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, next_id : U64, dark : Bool }
@@ -48,7 +47,7 @@ view =
 										Dvui.width(Fill),
 										Dvui.placeholder("What needs to be done?"),
 										Dvui.value_of(|m| m.draft),
-										Dvui.on_input(|v, m| { ..m, draft: v }).quiet(),
+										Dvui.on_input(|v, m| { ..m, draft: v }),
 										# Adding keeps the other items: only the new one mounts.
 										Dvui.on_submit(|_, m| add(m)).keeps_items().writes("/draft /todos /next_id"),
 									]),

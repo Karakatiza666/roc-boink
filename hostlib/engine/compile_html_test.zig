@@ -171,13 +171,13 @@ test "style holes go last; handlers of one event are one handler" {
     try tt.expectEqual(MODE_UP, tm.handlers[1].mode);
 }
 
-test "handler modes: quiet only when all handlers of the event are quiet with one origin" {
+test "handler modes: select only when all handlers of the event are selects with one origin; bit 2 alone is cleared (C4c)" {
     var out = Out{};
     defer out.deinit();
     const r = try run(&out, &.{ el("input", 0), op(ON_AT, "input", "", 1), op(ON_SELECT, "click", "", 2), op(ON_AT, "keydown", "", 3), op(ON, "keydown", "", 4), op(ON_AT, "blur", "", 5), op(ON_SELECT, "blur", "", 6), op(ON_UP, "change", "", 7), op(ON_SELECT, "change", "", 8) });
     const tm = out.list.items[r];
     try tt.expectEqual(@as(usize, 5), tm.handlers.len);
-    try tt.expectEqual(MODE_QUIET, tm.handlers[0].mode);
+    try tt.expectEqual(@as(u8, 0), tm.handlers[0].mode);
     try tt.expectEqual(MODE_UP | MODE_QUIET, tm.handlers[1].mode);
     try tt.expectEqual(@as(u8, 0), tm.handlers[2].mode);
     try tt.expectEqual(MODE_UP, tm.handlers[3].mode);
@@ -612,7 +612,7 @@ test "`.writes(\"[].n\")` under `scope(\"rows\")` is the path `rows[].n`; its ke
     try tt.expect(!CS.hasItems(out.list.items[r4].handlers[0].deps));
 }
 
-test "with sets the quiet bit of every handler and task is cleared, except for `on_select` (up and quiet), also with no stated set; without sets it stays (W7)" {
+test "the quiet bit of every handler and task is cleared, except for `on_select` (up and quiet), also with no stated set, with and without sets (W7, C4c)" {
     var out = OutS{};
     defer out.deinit();
     defer CS.freePaths(tt.allocator);
@@ -631,7 +631,7 @@ test "with sets the quiet bit of every handler and task is cleared, except for `
     var out2 = Out{};
     defer out2.deinit();
     const r2 = try run(&out2, &.{ el("input", 0), op(ON_AT, "input note", "", 1) });
-    try tt.expectEqual(MODE_QUIET, out2.list.items[r2].handlers[0].mode);
+    try tt.expectEqual(@as(u8, 0), out2.list.items[r2].handlers[0].mode);
 }
 
 test "`scope(\"@local\", ...)` in an item of an each_with under a pair: its handlers, their replies and its task writes write the item's side only (W6)" {

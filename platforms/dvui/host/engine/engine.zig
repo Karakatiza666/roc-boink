@@ -8,10 +8,10 @@
 //! the child blocks of their slots, handles with generations, the env of `each` items,
 //! the refresh after a write (only the cells that changed are written; the read and
 //! write sets skip the holes whose labels a write misses, C4b), the keyed
-//! reconcile with one LIS, the handler modes (`up`, `quiet`, `shape`), the equality
+//! reconcile with one LIS, the handler modes (`up`, select, `shape`), the equality
 //! gates of `Lift.each_eq`/`focus_eq` with the wide gate (docs/gpu/improve-A-model.md 1.4),
-//! dispatch, and the debug check of the conventions (unique keys, quiet and shape
-//! hints, gates), which runs in every build here (`CHECK`).
+//! dispatch, and the debug check of the conventions (unique keys, the select write,
+//! shape hints, gates), which runs in every build here (`CHECK`).
 //!
 //! This file has what is the desktop's own: the Roc ABI through `roc.zig`, the sink
 //! calls, the model before a write (R9's `KEEP_BEFORE` and the gates), the scheduler's
@@ -119,7 +119,6 @@ pub fn Engine(comptime Sink: type) type {
             pub const style_groups = false;
             pub const mount_writes_false = true;
             pub const empty_str = &EMPTY_STR;
-            pub const hint_quiet = "a .quiet() hint, or on_select";
             pub const hint_shape = "a .keeps_items() hint";
             pub const hint_gate = "each_any or focus_any";
 
@@ -475,7 +474,7 @@ pub fn Engine(comptime Sink: type) type {
         /// `--boink-check`): each new report line goes to standard error instead, the
         /// first time it is seen, at most `PRINT_MAX` lines. The checks run in every
         /// build (`CHECK`), so a release run is loud about broken promises too: a wrong
-        /// `.quiet()`/`.keeps_items()` hint, duplicate keys, a misplaced item action.
+        /// `.keeps_items()` hint, duplicate keys, a misplaced item action.
         pub var print_reports: bool = false;
         const PRINT_MAX = 20;
         var PRINTED: std.ArrayList(u64) = .empty;

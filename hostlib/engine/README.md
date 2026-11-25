@@ -4,8 +4,8 @@ One engine in Zig for every Boink host. A host gives it a comptime type `H`; the
 
 | File | Lines | Content |
 |---|---|---|
-| `engine.zig` | 1,925 | Blocks, cells, place tracking, refresh, gates, handler modes, debug check. `H` interface in the header (lines 14 to 44) |
-| `compile.zig` | 1,191 | Template compiler: the flat ops of `packages/core/Template.roc` to templates, `.html` or `.tree` output; read and write sets (`pathSet` line 477, `writeMask` line 499) |
+| `engine.zig` | 2,147 | Blocks, cells, place tracking, refresh, gates, handler modes, debug check. `H` interface in the header (lines 14 to 44) |
+| `compile.zig` | 1,237 | Template compiler: the flat ops of `packages/core/Template.roc` to templates, `.html` or `.tree` output; read and write sets (`pathSet` line 477, `writeMask` line 499) |
 | `keyed.zig` | 175 | Keyed reconcile plan for an `each` |
 | `lis.zig` | 59 | Longest increasing subsequence |
 | `root.zig` | 17 | Module entry |
@@ -33,7 +33,7 @@ What the pass does at each scope and hole:
 | Check | Cost | Where |
 |---|---|---|
 | Is the scope on the origin path, or does the rule table let it through? If not, skip the subtree | path compare | `engine.zig` 762 to 785 (origin path), 852 (keyed scope), 1002 (`each` item) |
-| Gate (`each_eq`, `focus_eq`): is the part `==` to the model before the write? If yes, skip | one `==` | `engine.zig` 862 |
+| Gate (`Lift.each_eq`, `focus_eq`; DVUI only since C3): is the part `==` to the model before the write? If yes, skip | one `==` | `engine.zig` 1051 |
 | Is `h.deps & DEPS == 0`? If yes, skip. The engine does not call the hole | one AND | `engine.zig` 647 (hole), 810 (`show`, `switch`) |
 | Call the hole, compare the result with its cell, write only a change | one call, one compare | `runHole`, `engine.zig` 643 |
 
@@ -50,7 +50,7 @@ Svelte 3 and 4 also use dirty bits, but they set them when an assignment runs (`
           places it can touch      origin block (lens scope) + write labels
               |                    -> write mask (compile.zig:499)
               v
-          dirty scopes and holes   rule 4.6, then h.deps & DEPS (engine.zig:636)
+          dirty scopes and holes   rule 4.6, then h.deps & DEPS (engine.zig:851)
               |
               v
           one top-down pass        refreshAll (engine.zig:1473)
@@ -70,19 +70,18 @@ Svelte 3 and 4 also use dirty bits, but they set them when an assignment runs (`
 |---|---|
 | Origin, its descendants, its ancestors up to the root | Yes |
 | Other items of the same `each` | No: an item reads only its own item (the lens types make this true) |
-| Sibling `focus_keyed` scope with another key | No (a promise, checked in debug) |
 | Sibling unkeyed `focus` | Yes: two lenses can overlap |
-| `each` after a `quiet` write | Only the item on the origin path; no keys call |
+| `each` after a select write (`on_select`) | Only the item on the origin path; no keys call |
 | `each` after a `shape` write (`keeps_items`) | Keys call and reconcile; kept items not refreshed |
 | Gated `each_eq` / `focus_eq` after a full write | Only parts that are not `==` to the model before the write |
-| A hole whose read set misses the write set | Not called (`engine.zig:636`) |
+| A hole whose read set misses the write set | Not called (`engine.zig:851`, `runHole`; `DEPS` at 1117) |
 
 How the places get narrower:
 
 | Source | Gives | Where |
 |---|---|---|
 | Lens scope | the write origin block | `Lift`, `Html.focus`, `Html.each` |
-| Hints | `keeps_items` (shape) mode bit; `quiet` stays for DVUI only, because labels now give it (BOINK_WRITES 3.3) | `packages/core/Attr.roc:46` to `54`; BOINK_SIGNALS 4.6 |
+| Hints | `keeps_items` (shape) mode bit; the quiet hint is gone (W7, C4c): labels give it (BOINK_WRITES 3.3) | `packages/core/Attr.roc:42` to `47`; BOINK_SIGNALS 4.6 |
 | Gates | `==` of the part before and after the write | `engine.zig:875` (`gateOn`) |
 | Labels | static read and write sets, from boink or `Html.scope` | BOINK_WRITES 3.1, 3.3; `compile.zig:477` to `535` |
 
@@ -95,7 +94,7 @@ No glitches (inferred from the design): one top-down pass after each write calls
 | Dependencies are static | real | Read sets come from boink or from lens scopes. Roc has no macros, so nothing records reads at run time |
 | No free-standing cells | by design | One model. A value lives in the model or in a hole's cell |
 | Dirty state belongs to mounted blocks | by design | A value that no mounted hole reads is not computed |
-| No general `computed` | not built yet | Early forms: a hole, a watched hole (`each_sel` key, `each_shared` fingerprint), a derived index list of boink ([docs/TEMPLATES_DESIGN.md](../../docs/TEMPLATES_DESIGN.md) 5.12). A general form: a cached derived place with a label and a read set |
+| No general `computed` | not built yet | Early forms: a hole, a watched hole (the `each_sel` key; the `each_with` fingerprint went in C2), a derived index list of boink ([docs/TEMPLATES_DESIGN.md](../../docs/TEMPLATES_DESIGN.md) 5.12). A general form: a cached derived place with a label and a read set |
 | No general `effect` | not built yet | Early form: `task_of(key, task!)`, a keyed task node that cancels and restarts when the key changes (an effect with cleanup). A general form: a keyed root-level node |
 
 ## The `H` interface
@@ -107,7 +106,7 @@ All that a host differs in. Source: `engine.zig` lines 14 to 44.
 | Roc types | `RocStr`, `Callable`, `EnvList`, `KeyList`, `BoolList`, `CallArg`, `PairArg`, `RocTemplate`, `Op`, `Model`, `no_model`, `no_ev`, `roc_host`, `gpa` |
 | Roc calls | `box`, `increfModel`, `slice`, `strOf`, `rocStr`, `dropStr`, `dropKeys`, `callErased` |
 | Errors | `oom()`, `fail(msg)` (noreturn) |
-| Options | `output`, `gates`, `debug`, `check_default`, `style_groups`, `mount_writes_false`, `empty_str`, `hint_quiet`, `hint_shape`, `hint_gate` |
+| Options | `output`, `gates`, `debug`, `check_default`, `style_groups`, `mount_writes_false`, `empty_str`, `hint_shape`, `hint_gate` |
 | Output calls | `sendTemplate`, `clone`, `writeHole`, `writeStyle`, `on`, `sub`, `unsub`, `move`, `remove` |
 | Hooks | `lowered`, `onFree`, `onWriteFrom`, `gateReady`, `increfBefore`, `beforeModel`, `actStart`, `actEnd`, `refreshed`, `checked` |
 
@@ -150,10 +149,10 @@ The next target is macOS (AppKit), TEMPLATE_TARGETS 3.5. Its estimates (TEMPLATE
 | Templates compiled one time | `compile.zig` |
 | Place tracking and the one-pass refresh | `engine.zig:1473` |
 | Keyed reconcile with one LIS | `keyed.zig`, `lis.zig` |
-| Gates and handler modes (`up`, `quiet`, `shape`) | `engine.zig` header, lines 9 to 12 |
+| Gates and handler modes (`up`, select, `shape`) | `engine.zig` header, lines 9 to 12 |
 | Subscriptions and task nodes bound to their block | `engine.zig:690` (`H.sub`), `503` (`H.unsub`) |
 | Handles with a generation: a late reply to a removed block is dropped | `engine.zig:408` to `459` |
-| Debug check of the conventions (keys, hints, `focus_keyed`, gates) | `engine.zig:1641` (`verify`) |
+| Debug check of the conventions (keys, hints, gates) | `engine.zig:1842` (`verify`) |
 | One meaning on all targets: `View.render` and `TestHost` are the reference | `packages/core/View.roc`, `packages/core/TestHost.roc` |
 
 Not in the engine yet: the engine side of animation (leaving blocks) is a design, [docs/ANIMATION_DESIGN.md](../../docs/ANIMATION_DESIGN.md).

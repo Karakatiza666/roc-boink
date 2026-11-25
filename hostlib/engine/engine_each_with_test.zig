@@ -85,7 +85,6 @@ fn Fake(comptime with_sets: bool) type {
             pub const check_default = false;
             pub const style_groups = true;
             pub const mount_writes_false = false;
-            pub const hint_quiet = "";
             pub const hint_shape = "";
             pub const hint_gate = "";
 

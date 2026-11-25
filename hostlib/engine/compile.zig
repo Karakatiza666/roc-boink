@@ -83,10 +83,10 @@ pub const SLOT_GATE: u8 = 6;
 pub const GATE_N: u32 = 2;
 
 // Handler modes (docs/BOINK_SIGNALS.md, 4.6). UP: the origin is
-// the scope of the list around the item. QUIET: the write changes no list an
-// `each` shows, so the refresh skips the items that are not on the origin path;
-// with sets only `on_select` keeps it (`setsMode`; quiet is gone, W7). DVUI's
-// `Prop.quiet` sets it on the DVUI host, which has no sets.
+// the scope of the list around the item. QUIET, only with UP (`on_select`, the
+// select mode): the write is the selection and changes no list an `each` shows, so
+// the refresh skips the items that are not the old or the new selected item. Without
+// UP the bit is cleared (`selectMode`; the quiet hint is gone, W7 and C4c).
 // SHAPE: the write changes no item that stays in a list, so the refresh
 // reconciles the lists and skips the kept items that are not on the origin path.
 /// `sideSets` for a handler: no each op.
@@ -327,7 +327,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             struct { kind: u8, ref: u32, name: *const S, f: F, attr: u32, deps: Deps = all_deps };
         /// All handlers of one element for one event: `acts[off..off+len]`, run in order.
         /// `mode`: MODE_UP when one of them writes the list around its item, MODE_QUIET
-        /// (MODE_SHAPE) when all of them are quiet (shape) and have the same origin.
+        /// (MODE_SHAPE) when all of them are selects (shape) and have the same origin.
         /// `deps`: the set of paths they write (`writeMask` gives its read bits; ALL: unknown).
         /// `name`: the event, without the write labels that follow it after a space
         /// (`"input draft"`, docs/BOINK_WRITES.md 3.1); `event` is the op's whole text.
@@ -1050,7 +1050,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 // HTML: a subscription is not a DOM node. Tree: a zero-size node, so it has a
                 // place in document order.
                 SUB => {
-                    const mode: u8 = setsMode(@intCast(o.n & 7));
+                    const mode: u8 = selectMode(@intCast(o.n & 7));
                     // Without bit 3 the set is the label scope's (all at the root), as for a
                     // handler with no labels (W3: boink scopes a set that does not fit in `n`).
                     const deps: Deps = if (use_sets) (if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false)) else {};
@@ -1170,10 +1170,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         h.mode |= m & MODE_UP;
                         all &= m;
                     }
-                    // Quiet (shape) only when all are quiet (shape) and all have the same origin (all up or none up).
+                    // Select (shape) only when all are selects (shape) and all have the same origin (all up or none up).
                     const one_origin = (all & MODE_UP) == (h.mode & MODE_UP);
                     if (one_origin) h.mode |= all & (MODE_QUIET | MODE_SHAPE);
-                    h.mode = setsMode(h.mode);
+                    h.mode = selectMode(h.mode);
                     h.drop_self = drop_self;
                     try b.handlers.append(gpa, h);
                 }
@@ -1204,12 +1204,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             try b.html.append(gpa, '>');
         }
 
-        /// With sets the quiet bit means nothing: the labels say what a handler or task
-        /// writes (docs/BOINK_WRITES.md 3.7; quiet is gone, W7). `on_select` (mode 3,
-        /// up and quiet) keeps it: it writes the selection, by construction. A host without
-        /// sets (the DVUI host, `Prop.quiet`) keeps the bit.
-        fn setsMode(mode: u8) u8 {
-            if (!use_sets or mode & (MODE_UP | MODE_QUIET) == MODE_UP | MODE_QUIET) return mode;
+        /// Only `on_select` (mode 3, up and quiet: the select mode) keeps the quiet bit:
+        /// it writes the selection, by construction. Bit 2 alone means nothing (the labels
+        /// say what a handler or task writes, docs/BOINK_WRITES.md 3.7; W7, C4c).
+        fn selectMode(mode: u8) u8 {
+            if (mode & MODE_UP != 0) return mode;
             return mode & ~MODE_QUIET;
         }
 

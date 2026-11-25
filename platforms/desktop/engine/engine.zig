@@ -172,7 +172,7 @@ const Native = struct {
 
     /// The web's output: the DOM a template makes is the browser's (2.4).
     pub const output = compile.Output.html;
-    /// The gates (`each_eq`, `focus_eq`, `memo`, the `each_with` fingerprint): off by
+    /// The gates (`Lift.each_eq`, `focus_eq`, `memo`; the `each_with` fingerprint went in C2): off by
     /// default since C3 (`BOINK_ENGINE_GATES=1` in `host/build.rs` builds with them; without
     /// them a gate op compiles as its child, docs/gpu/blitz-design.md 12, "Q11").
     pub const gates = options.gates;
@@ -190,8 +190,6 @@ const Native = struct {
     /// The template HTML starts with every boolean attribute false, as on the web.
     pub const mount_writes_false = false;
     pub const empty_str = &EMPTY_STR;
-    /// Since W6 only `on_select` keeps the quiet bit on a host with sets (`setsMode`).
-    pub const hint_quiet = "on_select";
     pub const hint_shape = ".keeps_items(), on_shape or on_click_shape";
     pub const hint_gate = "each or focus";
 

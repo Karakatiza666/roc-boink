@@ -50,13 +50,7 @@ Prop(s, w) := List(Attr(s)).{
 	of_styled : (Style.Status -> Style) -> Prop(s, w)
 	of_styled = |f| Prop.(Style.sampled(f).map(|(n, v)| Static(n, v)))
 
-	# ---- write hints (core `Attr.quiet` / `Attr.keeps_items` on each handler) ----
-
-	## Changes nothing: it sets mode bit 2, and the DVUI host has read and
-	## write sets, so the bit is cleared (`.writes(labels)` says what a write
-	## touched). Kept until C4c (docs/BOINK_CONSOLIDATE.md) removes it.
-	quiet : Prop(s, w) -> Prop(s, w)
-	quiet = |Prop.(l)| Prop.(l.map(|a| a.quiet()))
+	# ---- write hints (core `Attr.keeps_items` on each handler) ----
 
 	## A handler whose write changes no item that stays in a list (it adds,
 	## removes or moves items): kept items are not compared or refreshed (mode

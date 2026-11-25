@@ -7,9 +7,9 @@
 //! generation, so a late event or reply for a removed block is dropped. A handler
 //! writes the model in place; then the engine calls the holes of the dirty scopes again
 //! and writes only the cells that changed. Keyed reconcile with one LIS (`keyed.zig`),
-//! handler modes (`up`, `quiet`, `shape`), the equality gates of `each_eq`/`focus_eq`
+//! handler modes (`up`, select, `shape`), the equality gates of `each_eq`/`focus_eq`
 //! with the wide gate (docs/gpu/improve-A-model.md 1.4) and the debug check of the
-//! conventions (unique keys, quiet and shape hints, gates).
+//! conventions (unique keys, the select write, shape hints, gates).
 //!
 //! Everything a host differs in comes from the comptime parameter `H`, so a host pays
 //! only for its own code (the web hosts' size must not grow):
@@ -23,8 +23,8 @@
 //!   as its child), `debug` (the debug check is compiled in), `check_default` (`CHECK`
 //!   at start), `style_groups` (the style holes of an element are one `style` write),
 //!   `mount_writes_false` (a mount writes a false boolean hole), `empty_str` (`.tree`
-//!   only: a stub string), `hint_quiet`, `hint_shape`, `hint_gate` (the words of the
-//!   broken-promise lines).
+//!   only: a stub string), `hint_shape`, `hint_gate` (the words of the broken-promise
+//!   lines).
 //! - Output, by block index `i` (a block's nodes are `blk(i).base + ref`; the host reads
 //!   `blk`, `handleOf`, `firstNode`, `lastNode` itself, so the op stream keeps its order):
 //!   `sendTemplate(ti, t)` once before the first clone, `clone(ti, base, before)`,
@@ -697,7 +697,7 @@ pub fn Engine(comptime H: type) type {
         /// Bring leaving block `i` back (the caller put it in the kids).
         fn revive(i: u32) void {
             thaw(i);
-            // A refresh of everything: no read set, gate, quiet or shape skip, no edit report.
+            // A refresh of everything: no read set, gate, select or shape skip, no edit report.
             const deps = DEPS;
             const kdeps = KDEPS;
             const edits = EDITS;
@@ -1102,14 +1102,13 @@ pub fn Engine(comptime H: type) type {
             DBG_SKIP = true;
         }
 
-        /// The kind of the last write (rule 4.6). `quiet`: it changed no list an `each`
-        /// shows, so the refresh skips the keys holes and the items off the origin path:
-        /// `on_select` (it writes the selection), and on a host without sets the DVUI
-        /// `quiet` hint (with sets `compile.zig` clears every other quiet bit, W7: the
-        /// labels say it). `shape`: it changed no item that stays in a list
+        /// The kind of the last write (rule 4.6). `select`: the select mode of `on_select`
+        /// (it writes the selection, so it changed no list an `each` shows): the refresh
+        /// skips the keys holes and the items off the origin path (`compile.zig` clears
+        /// the quiet bit of every other handler, W7, C4c). `shape`: it changed no item that stays in a list
         /// (`on_shape`), so the refresh reconciles each list and skips the kept items
         /// off the origin path.
-        pub const Write = enum { full, quiet, shape };
+        pub const Write = enum { full, select, shape };
         pub var WRITE: Write = .full;
 
         /// The fields the write of this refresh wrote (read and write sets, docs/TEMPLATES_DESIGN.md
@@ -1165,7 +1164,7 @@ pub fn Engine(comptime H: type) type {
 
         /// Keyed reconcile of an `each`: remove gone keys, mount new keys, move the
         /// items that are not on the LIS, then refresh the items the rule selects.
-        /// A quiet write did not change the list: only the hot item and the old and
+        /// A select write did not change the list: only the hot item and the old and
         /// new selected items refresh, and the keys hole is not called. A shape write
         /// did not change the kept items: they refresh only when hot or selected.
         /// When a write reaches the shared state of an `each_with`, all items refresh,
@@ -1189,19 +1188,19 @@ pub fn Engine(comptime H: type) type {
             // A drop-self handler wrote this list: `dropSelf` freed its item, or it removed nothing.
             const dropped = DROP_BLK == i and DROP_SLOT == si;
             // A handler that changes this list only by edit reports (W5): apply them, no keys call.
-            // Then the updated items refresh, and the kept items as after a quiet write.
-            const edited = apply and WRITE != .quiet and applyEdits(i, si, sl);
+            // Then the updated items refresh, and the kept items as after a select write.
+            const edited = apply and WRITE != .select and applyEdits(i, si, sl);
             // A new item mounted with the new model; `refreshBlock` skips it (its epoch).
             if (edited) for (EDIT_UPDATED.items) |id| if (blk(id).live and blk(id).parent == i) refreshBlock(id, null);
-            // The keys read no written field: the list is the same, as after a quiet write.
+            // The keys read no written field: the list is the same, as after a select write.
             // Also when an item label keeps the list (`rows[].n`, W6: `keysDeps`).
             const same_list = edited or dropped or (SETS and sl.keys_deps & keysDeps(sl) == 0);
             if (DEBUG and same_list) DBG_SKIP = true;
-            if (WRITE == .quiet or same_list) {
+            if (WRITE == .select or same_list) {
                 // W6: an item write from outside the items (a root handler writes `rows[].n`):
                 // the list is the same, but any item may have changed. Each item skips its
                 // holes by their read sets.
-                const every = all or (SETS and WRITE != .quiet and !edited and !dropped and hot == null and sl.keys_deps & DEPS != 0);
+                const every = all or (SETS and WRITE != .select and !edited and !dropped and hot == null and sl.keys_deps & DEPS != 0);
                 if (!fan and !every and hot == null) return;
                 for (blk(i).slots[si].kids.items) |id| {
                     const k = blk(id).key.items;
@@ -1357,7 +1356,7 @@ pub fn Engine(comptime H: type) type {
                 EDITS = 0;
                 EDIT_NUMS.clearRetainingCapacity();
             };
-            refreshAll(if (mode & compile.MODE_QUIET != 0) .quiet else if (mode & compile.MODE_SHAPE != 0) .shape else .full);
+            refreshAll(if (mode & compile.MODE_QUIET != 0) .select else if (mode & compile.MODE_SHAPE != 0) .shape else .full);
         }
 
         // -------------------------------------------------------------------
@@ -1690,7 +1689,7 @@ pub fn Engine(comptime H: type) type {
             if (GATES) GATE_OFF = 0;
             refreshBlock(0, 0);
             H.refreshed();
-            if (DEBUG and CHECK and (write == .quiet or DBG_SKIP)) verify();
+            if (DEBUG and CHECK and (write == .select or DBG_SKIP)) verify();
             H.checked();
         }
 
@@ -1703,8 +1702,8 @@ pub fn Engine(comptime H: type) type {
 
         // -------------------------------------------------------------------
         // Debug check of the conventions the types do not enforce (docs 4.7): the lens
-        // of a quiet handler, the kept items of a shape handler, and unique keys of an
-        // `each`. After a quiet refresh or one that skipped a kept item or a gated scope, `verify` calls each
+        // of a select handler, the kept items of a shape handler, and unique keys of an
+        // `each`. After a select refresh or one that skipped a kept item or a gated scope, `verify` calls each
         // hole again and compares it with its cell. A difference in a skipped scope
         // names the broken promise. Compiled in when `H.debug`, run while `CHECK`.
         // It writes no output and keeps the stats.
@@ -1720,7 +1719,7 @@ pub fn Engine(comptime H: type) type {
         pub var REPORT: std.ArrayList(u8) = .empty;
 
         /// Why the refresh did not visit a scope. `shape` keeps the kept item key.
-        const Why = union(enum) { none, quiet, shape: []const u8, gate, deps, drop, edit, items };
+        const Why = union(enum) { none, select, shape: []const u8, gate, deps, drop, edit, items };
 
         pub fn say(v: []const u8) void {
             REPORT.appendSlice(gpa, v) catch H.oom();
@@ -1780,11 +1779,11 @@ pub fn Engine(comptime H: type) type {
         fn stale(why: Why, what: []const u8, old: []const u8, new: []const u8) void {
             if (!begin()) return;
             switch (why) {
-                .quiet => {
-                    // With sets only `on_select` refreshes this way (W7): it writes the selection.
-                    say(if (SETS) "select handler: the " else "quiet handler: the ");
+                .select => {
+                    // Only `on_select` refreshes this way (W7, C4c): it writes the selection.
+                    say("select handler: the ");
                     sayQ(DBG_EVENT);
-                    say(" handler (" ++ H.hint_quiet ++ ") wrote a list that an each shows: ");
+                    say(" handler (on_select) wrote a list that an each shows: ");
                 },
                 .shape => |k| {
                     say("shape handler: the ");
@@ -1874,7 +1873,7 @@ pub fn Engine(comptime H: type) type {
             const st = &blk(i).slots[si];
             switch (sl.kind) {
                 SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => {
-                    // A quiet refresh did not call the keys and skipped the items off the origin path.
+                    // A select refresh did not call the keys and skipped the items off the origin path.
                     const dropped = DROP_BLK == i and DROP_SLOT == si;
                     const edited = editsApply(sl);
                     const outer_edits = EDITS;
@@ -1882,7 +1881,7 @@ pub fn Engine(comptime H: type) type {
                     defer EDITS = outer_edits;
                     // An item label kept the list (W6): its keys `DEPS` woke and `keysDeps` did not.
                     const kept = SETS and WPATHS != 0 and sl.keys_deps & DEPS != 0 and sl.keys_deps & keysDeps(sl) == 0;
-                    const qwhy: Why = if (edited and why == .none) .edit else if (dropped and why == .none) .drop else if (WRITE == .quiet and why == .none) .quiet else why;
+                    const qwhy: Why = if (edited and why == .none) .edit else if (dropped and why == .none) .drop else if (WRITE == .select and why == .none) .select else why;
                     const keys_why: Why = if (kept and !edited and !dropped and (why == .none or why == .deps)) .items else qwhy;
                     const keys = callKeys(sl.keys);
                     defer H.dropKeys(keys);

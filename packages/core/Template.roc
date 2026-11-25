@@ -37,9 +37,9 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## (`remove_if`, `on_list`, `on_select` outside an `each`/`each_sel`, from
 	## `lower_checked`: `a` the event, `b` the function; it does nothing, the host
 	## reports it when it compiles the template), 20 handler (`a` event, `act`), 21 handler
-	## that writes the list around its item (`on_list`), 22 a DVUI handler that
-	## changes no list (`Prop.quiet`; a host with read sets reads it as 20, its labels
-	## say what it writes), 23 handler that writes only the selection (`on_select`).
+	## that writes the list around its item (`on_list`), 23 handler that writes only
+	## the selection (`on_select`). Bit 2 without bit 1 (22) means nothing: the host
+	## reads it as 20.
 	## Mode bits can be combined (`Attr.keeps_items`, drop self 8), so handler
 	## codes are 20 to 27. Each, each with a watched hole, a gate, show and scope
 	## have one child node after them. Codes 10 and up are attributes. Fields an

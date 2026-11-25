@@ -39,13 +39,6 @@ Attr(s) := [
 	Select(Str),
 ].{
 
-	# DVUI only (`Prop.quiet`, frozen; docs/BOINK_WRITES.md 3.7): mode bit 2,
-	# "this write changes no list an `each` shows". A host with read sets ignores it
-	# (`compile.zig` clears the bit): the labels say what a handler writes, `rows[].n`
-	# for a write of items that keeps their list (`writes`). Not in `Html`.
-	quiet : Attr(s) -> Attr(s)
-	quiet = |a| with_mode(a, 2)
-
 	## A performance hint on a handler: its write changes no item that stays in
 	## a list (it adds, removes or moves items), so kept items are not compared
 	## or refreshed (mode bit 4). The check host reports a wrong hint.

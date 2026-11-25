@@ -18,7 +18,7 @@ Stats : { evals : U64, writes : U64 }
 # The kind of a write (4.6). `Select` (`on_select`, mode 3) writes only the selection:
 # it changes no list an `each` shows. `Shape` changes no item that stays in a list.
 # Both: other than the items around the handler. TestHost has no read sets, so labels
-# (`Attr.writes`) and the DVUI `quiet` hint change nothing here: a full write.
+# (`Attr.writes`) change nothing here: a full write.
 Write : [Full, Select, Shape]
 
 # The origin of a handler's write: `up` is the scope of the list around its item.

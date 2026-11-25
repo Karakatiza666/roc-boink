@@ -31,7 +31,7 @@ Todos :: [].{
 										Dvui.placeholder("What needs to be done?"),
 										Dvui.value_of(|m| m.draft),
 										# Typing changes no list: the list is not compared.
-										Dvui.on_input(|v, m| { ..m, draft: v }).quiet(),
+										Dvui.on_input(|v, m| { ..m, draft: v }),
 										# Adding keeps the other items: only the new one mounts.
 										Dvui.on_submit(|_, m| add(m)).keeps_items(),
 									],
@@ -105,8 +105,8 @@ expect {
 }
 
 # The holes (and keys holes) each step calls. The desktop engine must count the same
-# for the same steps (`expect calls` in tests/dvui/scripts/todos.txt, phase 7): a
-# quiet input calls the 4 root holes and not the keys; an add also the keys and the 2
+# for the same steps (`expect calls` in tests/dvui/scripts/todos.txt, phase 7): an
+# input calls the 4 root holes and not the keys; an add also the keys and the 2
 # holes of the new item; a toggle the keys and its item; a theme switch only the root
 # holes (the gated `Dvui.each` sees an unchanged list: no keys call, no item); a remove
 # the root holes and the keys.

@@ -22,7 +22,6 @@ const HOLE_STYLE = compile.HOLE_STYLE;
 const SLOT_EACH = compile.SLOT_EACH;
 const SLOT_GATE = compile.SLOT_GATE;
 const GATE_N = compile.GATE_N;
-const MODE_QUIET = compile.MODE_QUIET;
 const MODE_SHAPE = compile.MODE_SHAPE;
 const NONE = compile.NONE;
 const ProtoKind = compile.ProtoKind;
@@ -123,7 +122,7 @@ test "subscriptions are zero-size nodes; handlers of one event are one handler" 
     try tt.expectEqual(@as(u32, 1), tm.subs[0].ref);
     try tt.expectEqualStrings("load k", tm.subs[0].arg.s);
     try tt.expectEqual(@as(usize, 3), tm.handlers.len);
-    try tt.expectEqual(MODE_QUIET, tm.handlers[0].mode);
+    try tt.expectEqual(@as(u8, 0), tm.handlers[0].mode);
     try tt.expectEqualSlices(u32, &.{ 2, 4 }, tm.acts[tm.handlers[1].off..][0..tm.handlers[1].len]);
     try tt.expectEqual(MODE_SHAPE, tm.handlers[2].mode);
     try tt.expectEqual(@as(u32, 0), tm.protos[0].attr_len);

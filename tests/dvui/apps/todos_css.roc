@@ -57,7 +57,7 @@ view =
 										Dvui.id("new"),
 										Dvui.placeholder("What needs to be done?"),
 										Dvui.value_of(|m| m.draft),
-										Dvui.on_input(|v, m| { ..m, draft: v }).quiet(),
+										Dvui.on_input(|v, m| { ..m, draft: v }),
 										Dvui.on_submit(|_, m| add(m)).keeps_items().writes("/draft /todos /next_id"),
 									]),
 								),

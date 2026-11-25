@@ -931,7 +931,7 @@ Dvui :: [].{
 	# The order to reach for: a pure handler (`on_click`); a task node (`task`,
 	# `task_of`, `load`) for work that follows the model; `on_*_run` and
 	# `on_*_latest` for work the user starts; `on_*_with` + `Ctx` as the general
-	# escape hatch. Write hints are methods: `.quiet()`, `.keeps_items()`.
+	# escape hatch. Write hints are methods: `.writes(labels)`, `.keeps_items()`.
 
 	## A button, or a row or column (a click on a child button does not reach
 	## it: the innermost widget takes the press).
@@ -1329,7 +1329,7 @@ Dvui :: [].{
 	## A keyed list, gated by `==` (`Lift.each_eq_computed`): after a plain
 	## write, an unchanged list costs one compare and no keys call, and a
 	## changed list refreshes only the items that are new or not `==` to their
-	## old value. So plain handlers are cheap; `.quiet()` and `.keeps_items()`
+	## old value. So plain handlers are cheap; `.writes(labels)` and `.keeps_items()`
 	## are hints for very large lists. Signed zero: an item that changes only
 	## from `0.0` to `-0.0` keeps its old text; use `each_any` where that matters.
 	##
@@ -1417,8 +1417,7 @@ Dvui :: [].{
 	## `sh` (`Lift.each_with_eq`): gated by `==` on the list and on the shared
 	## state. When the shared state changed, after any plain write (also from
 	## an item), every item refreshes; else only the items that changed. A
-	## `.quiet()` or `.keeps_items()` hint promises the write changes no
-	## shared state either.
+	## `.keeps_items()` hint promises the write changes no shared state either.
 	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
 	each_with = |lens, key, sh, item| Lift.each_with_eq(lens, key, sh, item)
 
@@ -1991,14 +1990,14 @@ expect View.render(Dvui.button([Dvui.disabled(Dvui.fg(Token(TextMuted)))], [Dvui
 
 # Hints set the mode bits of the handlers only.
 expect {
-	modes = (Dvui.on_input(|_, m| m).quiet().plus(Dvui.id("x")).keeps_items()).attrs().map(
+	modes = (Dvui.on_input(|_, m| m).plus(Dvui.id("x")).keeps_items()).attrs().map(
 		|a|
 			match a {
 				On(_, mode, _) => mode
 				_ => 99
 			},
 	)
-	modes == [6, 99]
+	modes == [4, 99]
 }
 # C4b: `.writes` puts its labels after the event of each handler only; `scope` is a label scope.
 expect {

@@ -115,7 +115,7 @@ Dvui.on_input(|v, m| { ..m, draft: v }).writes("draft")   # writes only `draft`:
 Dvui.on_submit(|_, m| add(m)).keeps_items()               # adds, removes or moves items; changes no kept item
 ```
 
-`Dvui.scope(labels, view)` names what a part reads and writes. `.quiet()` still compiles but changes nothing: the DVUI host has read and write sets, and the labels say what a write touched.
+`Dvui.scope(labels, view)` names what a part reads and writes. The DVUI host has read and write sets, so the labels say what a write touched (`.quiet()` is gone since C4c).
 
 A wrong hint or label leaves the view stale. With `--boink-check` the check host reports it as a broken promise.
 

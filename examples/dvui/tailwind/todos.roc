@@ -85,7 +85,7 @@ view =
 										Dvui.class("flex-1 px-2 py-1 rounded border border-border bg-surface-subtle dark:bg-slate-800"),
 										Dvui.placeholder("What needs to be done?"),
 										Dvui.value_of(|m| m.draft),
-										Dvui.on_input(|v, m| { ..m, draft: v }).quiet(),
+										Dvui.on_input(|v, m| { ..m, draft: v }),
 										Dvui.on_submit(|_, m| add(m)).keeps_items().writes("/draft /todos /next_id"),
 									]),
 								),

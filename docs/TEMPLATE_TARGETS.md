@@ -19,7 +19,7 @@ A target is one frontend that boink compiles `.boink` templates for: its element
 
 ### 1.1 What in boink is HTML
 
-The language (blocks, holes, handlers, scopes, sets, edits, components) and the engine (op list, blocks, keyed reconcile, gates, subscriptions, tasks) are not HTML. The HTML knowledge is in about ten fixed tables.
+The language (blocks, holes, handlers, scopes, sets, edits, components) and the engine (op list, blocks, keyed reconcile, subscriptions, tasks; gates in DVUI only, F22) are not HTML. The HTML knowledge is in about ten fixed tables.
 
 | Layer | Item | Where | HTML? |
 |---|---|---|---|
@@ -78,7 +78,7 @@ The freeze note says DVUI gets bug fixes only [source: docs/gpu/DVUI-FROZEN.md:5
 
 Sizes [measured, by line count]: the Swift views to keep (Views, Frames, Lists, Keys, Hover) are about 2,500 lines. `Host.apply` (in a 468-line file) and the roc-signals engine are replaced. Estimates [inferred]: Swift applier 400 to 700 lines; Zig adapter 300 to 600; ABI glue 500 to 1,000; effects 1,000 to 3,000.
 
-What carries over to boink: the views, the stacks and their frame fast path, the NSTableView lists, the encoders. The keys do not carry over as they are: upstream `Keys` decodes roc-signals keymaps (PROP rows 4 and 5, prevent, document handlers) [source: upstream docs/architecture.adoc:348-365; host/Host.swift:393-399], and boink has no keymaps. Keys need a new design (C4 in 1.5). What carries over from boink: templates, cells, keyed LIS, sets, gates, tasks, the render law. `each_window` carries over only with a table form (C3). The animation engine part (INTRO, LEAVE, REVIVE, FLIP) carries over; the host part would use Core Animation (T18) [inferred].
+What carries over to boink: the views, the stacks and their frame fast path, the NSTableView lists, the encoders. The keys do not carry over as they are: upstream `Keys` decodes roc-signals keymaps (PROP rows 4 and 5, prevent, document handlers) [source: upstream docs/architecture.adoc:348-365; host/Host.swift:393-399], and boink has no keymaps. Keys need a new design (C4 in 1.5). What carries over from boink: templates, cells, keyed LIS, sets, tasks, the render law (gates are DVUI only, F22). `each_window` carries over only with a table form (C3). The animation engine part (INTRO, LEAVE, REVIVE, FLIP) carries over; the host part would use Core Animation (T18) [inferred].
 
 ### 1.5 The macOS stack against roc-native-macos
 

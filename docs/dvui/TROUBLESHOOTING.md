@@ -210,7 +210,7 @@ A gated `Dvui.each` or `Dvui.focus` skipped a part that `==` called equal. The p
 broken promise: shape handler: the ... handler (a .keeps_items() hint) changed the item ... that stays in an each
 ```
 
-A handler marked `.keeps_items()` changed a kept item. Remove the hint. (`.quiet()` changes nothing since the DVUI host has read and write sets, so there is no "quiet handler" line: an `on_select` that writes a list gives a "select handler" line. A wrong `.writes(...)` label gives a "read set" line.)
+A handler marked `.keeps_items()` changed a kept item. Remove the hint. (An `on_select` that writes a list gives a "select handler" line. A wrong `.writes(...)` label gives a "read set" line. `.quiet()` is gone since C4c: the labels say what a write touched.)
 
 ### The layout changed
 
