@@ -30,7 +30,7 @@ unsafe extern "C" {
     fn boink_engine_live(handle: u32) -> bool;
     fn boink_engine_epoch() -> u32;
     fn boink_engine_live_blocks() -> u32;
-    fn boink_engine_stats(out: *mut [u64; 14]);
+    fn boink_engine_stats(out: *mut [u64; 15]);
     fn boink_engine_act(block: *mut u32, sub: *mut u32, index: *mut u32, ev_len: *mut usize) -> *const u8;
     fn boink_engine_anchor(block: u32) -> u32;
     fn boink_engine_first_node(block: u32) -> u32;
@@ -478,10 +478,13 @@ pub struct Stats {
     pub holes_all: u64,
     pub handlers: u64,
     pub handlers_all: u64,
+    /// Hole and keys calls of the last mount or refresh, not the debug check's (the DVUI
+    /// driver's `expect calls`).
+    pub last_calls: u64,
 }
 
 pub fn stats() -> Stats {
-    let mut o = [0u64; 14];
+    let mut o = [0u64; 15];
     unsafe { boink_engine_stats(&mut o) };
     Stats {
         tmpls: o[0],
@@ -498,6 +501,7 @@ pub fn stats() -> Stats {
         holes_all: o[11],
         handlers: o[12],
         handlers_all: o[13],
+        last_calls: o[14],
     }
 }
 

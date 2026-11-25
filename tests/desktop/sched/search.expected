@@ -87,7 +87,7 @@ ok 39: advance 300
   @1380 t8 write
   @1380 t8 write
   @1380 t8 end
-ok 41: expect calls 4
+ok 41: expect calls 2
 ok 42: expect text label @1 "rust\nruby"
 ok 43: type input "ro" @1 (1 ops)
   @1390 cancel key search

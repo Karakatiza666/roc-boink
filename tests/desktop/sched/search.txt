@@ -37,8 +37,8 @@ expect calls 2
 advance 100
 type input "r" @1
 advance 300
-# The task's 2 writes keep the scope of the handler: 2 holes each (10 with all; DVUI counts the last write).
-expect calls 4
+# The task's writes keep the scope of the handler that started it: the same 2 holes (5 with all).
+expect calls 2
 expect text label @1 "rust\nruby"
 type input "ro" @1
 advance 260

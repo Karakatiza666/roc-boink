@@ -10,8 +10,8 @@
 //!     click SEL | toggle SEL | submit SEL | type SEL "text" | fire SEL EVENT "data"
 //!     expect text SEL "t" | texts SEL "t"... | attr SEL NAME "v" | checked SEL true|false
 //!     expect count SEL N | law | tasks "arg"... | model "m" | blocks N | dom "canon"
-//!     expect calls N        hole and keys calls of the last step that is not an `expect`
-//!                           (the DVUI driver's `expect calls`; the sum of the step's updates)
+//!     expect calls N        hole and keys calls of the last mount or refresh (the DVUI
+//!                           driver's `expect calls`; `engine::Stats::last_calls`)
 //!     until MS expect ...   (real mode) run the loop until the expectation holds, at most MS
 //!     and the task layer's (`tasks::command`: sim, advance, route, ws, file, ...)
 //!
@@ -108,8 +108,6 @@ struct Run {
     events: usize,
     expects_seen: usize,
     out: String,
-    /// Hole and keys calls of the last step that is not an `expect` (`expect calls N`).
-    last_calls: u64,
 }
 
 fn dom() -> &'static mut crate::opdom::Dom {
@@ -333,8 +331,9 @@ impl Run {
                 }
             }
             ("calls", 2) => {
-                if w[1].parse::<u64>().ok() != Some(self.last_calls) {
-                    self.fail(&format!("hole calls of the last step: expected {}, got {}", w[1], self.last_calls));
+                let got = engine::stats().last_calls;
+                if w[1].parse::<u64>().ok() != Some(got) {
+                    self.fail(&format!("hole calls of the last step: expected {}, got {got}", w[1]));
                 }
             }
             ("blocks", 2) => {
@@ -403,7 +402,7 @@ pub fn run(path: &str, check: bool) -> i32 {
         }
     };
     let mut stdout = std::io::stdout().lock();
-    let mut r = Run { line: 0, text: "(mount)".into(), failed: false, events: 0, expects_seen: 0, out: String::new(), last_calls: 0 };
+    let mut r = Run { line: 0, text: "(mount)".into(), failed: false, events: 0, expects_seen: 0, out: String::new() };
     let flags = src
         .lines()
         .next()
@@ -438,9 +437,6 @@ pub fn run(path: &str, check: bool) -> i32 {
         let ops0 = view::v().applied;
         let calls0 = engine::stats().calls;
         r.step(&t);
-        if t.w[0] != "expect" {
-            r.last_calls = engine::stats().calls - calls0;
-        }
         if calls && engine::stats().calls > calls0 {
             eprintln!("[host] line {n} calls {}", engine::stats().calls - calls0);
         }

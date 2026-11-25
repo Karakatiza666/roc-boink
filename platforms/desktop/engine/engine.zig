@@ -317,9 +317,10 @@ const Native = struct {
         ACT = null;
     }
     /// Every hole and keys call of the refresh that just ended (the debug check's calls
-    /// are not counted): the running total of `boink_engine_stats`.
+    /// are not counted): the running total and the last refresh of `boink_engine_stats`.
     pub fn refreshed() void {
         TOTAL_CALLS += E.STAT_CALLS;
+        LAST_CALLS = E.STAT_CALLS;
         updateEnd();
     }
     pub fn checked() void {
@@ -334,6 +335,8 @@ const liveBlock = E.liveBlock;
 
 /// Hole and keys calls since the start, the mount included (`boink_engine_stats`).
 var TOTAL_CALLS: u64 = 0;
+/// Hole and keys calls of the last mount or refresh (DVUI's `E.Core.STAT_CALLS`).
+var LAST_CALLS: u64 = 0;
 
 // ---------------------------------------------------------------------------
 // The allocation gate (docs/TEMPLATES_DESIGN.md 12.3, as the web's check host): Roc's
@@ -439,6 +442,7 @@ export fn boink_engine_start(flags_ptr: [*]const u8, flags_len: usize) void {
     E.STAT_CALLS = 0;
     _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
     TOTAL_CALLS += E.STAT_CALLS;
+    LAST_CALLS = E.STAT_CALLS;
 }
 
 /// The outro of leaving block handle `bh` ended (the host, after a LEAVE op;
@@ -686,10 +690,11 @@ export fn boink_engine_live_blocks() u32 {
 /// (the mount included, the debug check not), whether the engine reads the sets (1),
 /// Roc's allocation calls and requested bytes of the last update, updates measured, and
 /// the "all" report over the live templates (WRITES 3.2, `E.allReport`): holes, holes
-/// that read all, handlers and subscriptions, those that write all.
-export fn boink_engine_stats(out: *[14]u64) void {
+/// that read all, handlers and subscriptions, those that write all, and the hole and
+/// keys calls of the last mount or refresh.
+export fn boink_engine_stats(out: *[15]u64) void {
     const r = E.allReport();
-    out.* = .{ E.LIVE_TMPLS, E.STAT_COMPILES, E.STAT_PROBES, E.N_UNUSED, HEAP_LIVE, TOTAL_CALLS, @intFromBool(Native.sets), STAT_ALLOCS, STAT_ALLOC_BYTES, STAT_UPDATES, r[0], r[1], r[2], r[3] };
+    out.* = .{ E.LIVE_TMPLS, E.STAT_COMPILES, E.STAT_PROBES, E.N_UNUSED, HEAP_LIVE, TOTAL_CALLS, @intFromBool(Native.sets), STAT_ALLOCS, STAT_ALLOC_BYTES, STAT_UPDATES, r[0], r[1], r[2], r[3], LAST_CALLS };
 }
 
 /// The op buffer: `len` records. Valid until `boink_engine_ops_clear` or the next
