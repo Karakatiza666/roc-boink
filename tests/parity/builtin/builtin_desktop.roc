@@ -13,7 +13,8 @@ import core.Anim
 # The built-in kinds of step A7 (docs/ANIMATION_DESIGN.md 8.5): one app on two hosts, held to the
 # same values by the builtin_*.txt scripts of this directory. This is the desktop copy;
 # builtin_web.roc is the same app on the other host (only the platform line differs).
-# The desktop harness runs the scripts here (scripts/desktop.sh ui parity/builtin/...): a draft until the desktop half (docs/ANIMATION_DESIGN.md 8.5.5).
+# The desktop harness runs the scripts here (scripts/desktop.sh ui parity/builtin/...; the
+# desktop half, docs/ANIMATION_DESIGN.md 8.5.8).
 #
 # The `show` part `#box` has one element per kind, all 200 ms and linear (so the values at
 # fixed times are exact), and three others: `#mix` (an intro and an outro of two kinds, the

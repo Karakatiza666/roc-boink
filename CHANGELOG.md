@@ -11,6 +11,14 @@
 - Tests: Roc expects for the encoding, `custom` and the order of `always` and `global`; golden `tests/boink/anim_always`; `tests/boink/err_directive_mod/messages.txt` (the modifier list now has `|always`); `tests/parity/builtin/` scripts `builtin_custom`, `builtin_custom_revive`, `builtin_always`.
 - Not done: the desktop half (contract in docs/ANIMATION_DESIGN.md 8.5.5 and 8.5.7.3). The language server tests that list the modifiers after `in:css|` (and the kinds after `in:`) exactly need an update by their owner.
 
+### Built-in transition kinds on the desktop (docs/ANIMATION_DESIGN.md A7 = D4 and D4b, desktop half)
+
+- Desktop host (`platforms/desktop/host/src/motion.rs`, `blitzview.rs`): `fade`, `fly`, `slide`, `scale` and `blur` play on the desktop. A spec is parsed once, when its template arrives (or at its first play for a spec from an attribute hole). Its two `@keyframes` rules (intro from the closed state, outro to it) go into one host `<style>` element in the `<head>` of each window document. The element gets an inline `animation` after the batch, with no phase attributes. `slide` measures its open size and gives it to its rule as custom properties. An element shown again during its outro (or hidden during its intro) starts the other side at the progress it had reached (a negative delay). Under reduced motion a built-in is instant unless it has `always`. An intro that ended loses its inline animation, so no fill stays. No engine, op or ABI change.
+- D4b on the desktop: every spec value is decoded (`%XX`); `Anim.custom` plays its `frames` as the intro's `@keyframes` and, for the outro, the same frames at `(100 - P)%`; a `linear()` easing with percentage stops works (Stylo takes it).
+- Harness: step `expect keyframes N` (the built-in specs registered, as the web's `app.keyframes()`).
+- Stylo patch 0009 (`platforms/desktop/patches/stylo/`): animation and transition durations and delays are read at the time the style gave (`200ms` is 0.2 s, not the f32 0.2000000029 s), so a transition or animation ends at its end time, as on the web.
+- Tests: `tests/parity/builtin/` runs on the desktop with the web's values (`scripts/desktop.sh ui parity/builtin/builtin_motion`, `_revive`, `_reduce`, `_once`, `_custom`, `_custom_revive`, `_always`); unit tests of the spec parser, the decoding, the `custom` rules, the registration at TEMPLATE and mixed kinds. See docs/gpu/blitz-design.md 12, "D4: built-in kinds".
+
 ### Built-in transition kinds (docs/ANIMATION_DESIGN.md A7 = docs/BOINK_SCHEMA.md D4, shared part)
 
 - Core (`packages/core/Anim.roc`): the kinds `Anim.fade`, `Anim.fly`, `Anim.slide`, `Anim.scale` and `Anim.blur`. Each takes an options record whose fields all have a default (Svelte's), so `Anim.fade({})` and `Anim.fly({ y: 20, duration: 300 })` both work. Common fields: `duration`, `delay` (ms) and `easing` (a CSS easing). `Anim.always` makes a built-in play under reduced motion too.

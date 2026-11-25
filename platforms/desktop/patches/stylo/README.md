@@ -27,7 +27,8 @@ warnings), Blitz's tests with the crate patched in (`../blitz/README.md`, 0038) 
 suites. 0007 (desktop work queue Q8d, 2026-11-24): `cargo test --lib` of the crate,
 Blitz's tests with the crate patched in, and the host's suites (results in the 0007 entry). 0008
 (desktop work queue Q8e, 2026-11-24): Blitz's tests with the crate patched in
-(`../blitz/README.md`, 0045) and the host's suites.
+(`../blitz/README.md`, 0045) and the host's suites. 0009 (animation step D4, 2026-11-25): the
+host's suites (`parity/builtin/builtin_reduce` fails without it).
 
 ## 0001 Enable accent-color for Servo
 
@@ -300,6 +301,28 @@ Blitz's tests with the crate patched in, and the host's suites (results in the 0
 - **Rebase risk:** low (one `retain`). **Drop when:** upstream keeps finished animations that
   fill. **Look for:** `fills_forwards`, or a `retain` of finished animations in
   `process_animations_for_style`.
+
+## 0009 Read Servo's animation and transition times at the time the style gave
+
+- **File:** `0009-Read-Servo-s-animation-and-transition-times-at-the-t.patch` (+11 −4, 1 file).
+- **Milestone:** animation step D4 (`docs/gpu/blitz-design.md` 12, "D4: built-in kinds").
+  **Patch rule:** a bug against the spec.
+- **What / why:** a transition or an animation ends at its start time plus its duration (CSS
+  Transitions 1; [Web Animations 1](https://drafts.csswg.org/web-animations-1/#animation-effect-phases-and-states)
+  4.5.4: the after phase starts at the end time). Stylo keeps a computed `<time>` as f32
+  seconds, and Servo's animation code read it with `as f64`: `200ms` became 0.2000000029 s.
+  At the end time the transition or animation was still running (`expect animating`, the
+  leave end check, `transitionend`), and it ended at the next tick after it. The web host
+  ends it at the end time, so the shared parity scripts differed at an exact end time.
+  Durations and delays are now read through the f32's shortest decimal form (`seconds`:
+  `200ms` is 0.2), the time the style gave.
+- **Without it:** `parity/builtin/builtin_reduce`: `expect animating false` at 200 ms (the
+  200 ms transition of `#css` still runs) and `expect count #box 0` (the leave waits for it).
+- **Touches:** `servo/animation.rs` (`seconds`; `start_transition_if_applicable`,
+  `maybe_start_animations`).
+- **Covered by:** the parity scripts (`tests/parity/builtin`).
+- **Rebase risk:** low (four reads). **Drop when:** upstream keeps times as f64 or reads
+  them without the f32 error. **Look for:** `seconds() as f64` in `servo/animation.rs`.
 
 ## Updating the pin
 

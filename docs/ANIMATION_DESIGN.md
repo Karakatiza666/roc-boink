@@ -261,7 +261,7 @@ Owner areas: **shared** (engine, core, boink, web) and **desktop** (Rust host, B
 | A4 | L1 engine, compile, web runtime, desktop opdom; L3 | shared, then desktop | Template bits, leaving blocks, `boink_left`, `INTRO`/`LEAVE`, the `css` kind, render law and debug check, `Html.transition/intro/outro`, `Anim.css` | Zig tests of 4.2; TodoMVC ops byte-identical; web release host growth stated and accepted; a dialog test on both hosts: values mid-way, nodes present at 100 ms and gone after 200 ms, `expect animating false` after. **Shared part done** (2026-11-25, 8.3): engine, compile, core `Anim`, `Html`, web host and `runtime.js`; the web half of the dialog test passes; the release host grows by about 1.8 KB per app (accepted by the user, 2026-11-25). **Desktop half done** (2026-11-25, 8.3.4): the adapter's hooks and `boink_engine_left`, the Blitz applier's phases, the end check (Blitz 0052) and the guard, the inert range, the render law; the dialog scripts pass on the desktop with the same values |
 | A5 | L1 engine | shared | Revival for `show` and `switch`, then keyed `each` | A toggle at 50 %: one element, its opacity goes back up from about 0.5. **Shared part done** (2026-11-25, 8.4): engine revival for `show`, `switch` and keyed `each` (also the mounts of edit reports), op `REVIVE(14)` and its `runtime.js` phase; `dialog_revive.txt` passes on the web (one element, 0.5 then 0.75 after 50 ms, 1 after 150 ms); the release host grows by 850 B per app. **Desktop half done** (2026-11-25, 8.4.4, `1bd4f2f`): adapter `revive` and `REVIVE(14)`; the Blitz applier drops the leave, removes its inert and leaving marks, and moves its elements to the enter phase; `dialog_revive` passes on the desktop with the web's values |
 | A6 | L4 boink, lsp | shared | Now steps D3 (`transition:`, `in:`, `out:`, `\|local`/`\|global` as core schema entries; `boink explain`) and D5 (`animate:`, placement check) of docs/BOINK_SCHEMA.md, after T5 (D1, D2). No directive name in the parser | Goldens; the same ops as the L3 form (BOINK_SCHEMA.md section 7). **D3 done** (2026-11-25, BOINK_SCHEMA.md 12); D5 (`animate:`) open |
-| A7 | core `Anim`; both hosts | shared, then desktop | Now step D4 of docs/BOINK_SCHEMA.md: built-ins, `Anim.custom`, reduced motion; Roc and hosts only, no boink change | Pixel goldens at fixed times on both hosts; keyframes registered once per template (a counter); `git diff --stat zig/boink` empty. **Shared part done** (2026-11-25, 8.5): `fade`, `fly`, `slide`, `scale`, `blur` and `.always()` in core, the `anim` arg set entries, the web host (keyframes from the spec, registered once per spec, restart at the current progress on revival, reduced motion instant); `tests/parity/builtin/` passes on the web with style values at fixed times; `git diff zig/boink` empty. **D4b done** (2026-11-25, 8.5.7): `Anim.custom`, the `.boink` modifier `\|always`, `linear()` easings, every spec value percent-encoded; web host and `tests/parity/builtin/` scripts. **Desktop half**: open, contract 8.5.5 and 8.5.7 |
+| A7 | core `Anim`; both hosts | shared, then desktop | Now step D4 of docs/BOINK_SCHEMA.md: built-ins, `Anim.custom`, reduced motion; Roc and hosts only, no boink change | Pixel goldens at fixed times on both hosts; keyframes registered once per template (a counter); `git diff --stat zig/boink` empty. **Shared part done** (2026-11-25, 8.5): `fade`, `fly`, `slide`, `scale`, `blur` and `.always()` in core, the `anim` arg set entries, the web host (keyframes from the spec, registered once per spec, restart at the current progress on revival, reduced motion instant); `tests/parity/builtin/` passes on the web with style values at fixed times; `git diff zig/boink` empty. **D4b done** (2026-11-25, 8.5.7): `Anim.custom`, the `.boink` modifier `\|always`, `linear()` easings, every spec value percent-encoded; web host and `tests/parity/builtin/` scripts. **Desktop half done** (2026-11-25, 8.5.8): the seven `builtin_*` scripts pass on the desktop with the web's values; Stylo patch 0009 |
 | A8 | engine, both hosts | shared, then desktop | `animate:flip`, leaving items fixed in place | Mid-reorder goldens; an each without the mark has identical ops |
 | A9 | core `Motion`, L3 `Html.on_frame`, `<boink:frame>`, both hosts | shared, then desktop | Values and the frame subscription | Values at virtual times; hole calls per frame equal the readers; idle when settled |
 | A10 | `packages/ui`, examples | shared | Dialog, menu, select and toast with `Anim.css` and Tailwind; todos with `animate:flip` | Their goldens on both hosts |
@@ -557,7 +557,7 @@ The same app and scripts must pass on the desktop: `tests/parity/builtin/builtin
 | A value with a space | **done in D4b** (8.5.7): `linear()` with percentage stops works for every kind |
 | `\|always` modifier in `.boink` | **done in D4b** (8.5.7): one `mods` entry per directive; `tests/boink/err_directive_mod/messages.txt` made again. The language server's list after `in:css\|` is now `in:css\|local`, `in:css\|global`, `in:css\|always` (8.5.7.5) |
 | Language server tests (the new arg-set entries) | the exact lists in `zig/boink/src/lsp_analyze.zig`, `zig/boink/src/gen.zig` and `tests/lsp/client.py` that change with D4b: 8.5.7.5 |
-| Desktop half | 8.5.5 and 8.5.7.3 |
+| Desktop half | 8.5.5 and 8.5.7.3; done in 8.5.8 |
 
 ## 8.5.7 D4b (2026-11-25)
 
@@ -635,6 +635,23 @@ Mutants (`.tmp/d4bb/mutants.py`, `.tmp/d4bb/mut.sh`, in the worktree; each run h
 | `zig/boink/src/gen.zig` "static directives (D3): the errors, at their places" | the message starts with "Unknown modifier `\|glbal`: the modifiers of `in:` are `\|local` and `\|global`." | "... are `\|local`, `\|global` and `\|always`." |
 
 All other `client.py` checks pass in both server modes (151 PASS lines).
+
+## 8.5.8 D4 and D4b desktop half (done 2026-11-25)
+
+The contracts of 8.5.5 and 8.5.7.3, with no engine, op or ABI change. Details, the revert
+checks and the gates: `docs/gpu/blitz-design.md` 12, "D4: built-in kinds".
+
+| Item | Result |
+|---|---|
+| Spec | `platforms/desktop/host/src/motion.rs` `Spec::parse`: every value decoded (`%XX`, either case; the raw text if not UTF-8); a missing or bad number gets Svelte's default |
+| Registration | at the TEMPLATE op, else at the first play; once per spec text. Two rules per spec (`boink-kN-in`, `boink-kN-out`) in one host `<style>` in each window document's `<head>`; harness `expect keyframes N` |
+| `slide` | the measured open values as custom properties; Stylo takes `var()` in keyframes, so one rule per spec is enough |
+| `custom` | the decoded `frames` body is the intro rule; the outro rule has each `P%` at `(100 - P)%`. A body with a brace in a style gives an empty rule |
+| `linear()` easing | Stylo takes it (`#lin`: 0.25 at 100 ms, 0.625 at 150 ms). No gap |
+| Play, restart, end, reduced motion | as 8.5.5: inline `animation` after the batch's first style pass; `delay = -(1 - p) * duration` from the host clock; an intro loses its inline animation at its end; under reduced motion no animation unless `always` |
+| Stylo patch 0009 | Stylo kept a `<time>` as f32 seconds (`200ms` = 0.2000000029 s), so a transition or animation still ran at its end time, and the scripts' checks at exact end times failed (`builtin_reduce`; the leave of `#def` in `builtin_motion`). The times are now read at the value the style gave. Patch rule: a bug against the spec |
+| Tests | the seven `tests/parity/builtin/builtin_*` scripts on the desktop with the web's values (`scripts/desktop.sh ui`); unit tests of the parser, the decoding, the `custom` rules, the registration at TEMPLATE and mixed kinds; 15 revert checks, all killed |
+| Window | a probe: 1 frame by the host after the animations ended, then idle (0 host frames) |
 
 ## 9. Questions for the user (as asked; decided in 8.1)
 

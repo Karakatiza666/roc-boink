@@ -3971,6 +3971,67 @@ marks), and `left` came once per block in all orders.
   desktop-test 544 s (`ui` 70 of 70 with `queue/nest`; sched 14 of 14), desktop-window 57 s,
   parity-web 12 s: all pass.
 
+### D4: built-in kinds (2026-11-25)
+
+Step D4 (= A7) of `docs/ANIMATION_DESIGN.md`, the desktop half (the contract is 8.5.5; the
+shared part is 8.5, 716019b), with D4b's desktop additions (8.5.7.3: decoded values, `linear()`
+easings, the kind `custom`). No engine, op or ABI change.
+
+| Part | Where | What |
+|---|---|---|
+| Spec parser | `host/src/motion.rs` | `Spec::parse`: `kind (name=value)* [always] [global]`; `fade`, `fly`, `slide`, `scale`, `blur` are built-ins, `custom` too; any other kind is `None` (the `css` phases of A4). Every value is decoded (`value`: `%XX`, either case; the raw text if the bytes are not UTF-8, as `decodeURIComponent` on the web). A missing or bad number gets Svelte's default, so a spec never makes bad CSS |
+| `custom` | `motion.rs` `frames`, `Spec::rules` | the decoded `frames` body (`P%{style}...`) is the intro rule; the outro rule has each `P%` at `(100 - P)%` with the same style, so the easing runs forward in time (no `animation-direction: reverse`). A body not in this form (a brace in a style) gives an empty rule, so it cannot end the host's rule |
+| `linear()` easing | the inline `animation` | Stylo takes `linear(0, 0.25 50%, 1)`: `#lin` has 0.25 at 100 ms and 0.625 at 150 ms, as on the web. No gap |
+| Registration | `blitzview.rs` `Anim::spec`, `apply_all`, `BlitzView::set_keyframes` | at the TEMPLATE op (`motion::specs_in`, the ` data-boink-t\|in\|out="..."` values) or at the first play: once per spec text. Its two rules, `boink-kN-in` (`from` = the closed state) and `boink-kN-out` (`to` = the closed state), go into one host `<style>` in each window document's `<head>` (made at the first rule; new windows get it), not under `<body>`, so the render law does not see it. `Blitz::keyframes` counts the specs |
+| Play | `blitzview.rs` `apply_run` (INTRO, LEAVE, REVIVE), `phases` | a built-in element leaves the `css` lists and loses the four phase attributes; a `css` element stops its built-in. `phases`: the old built-in stops (its progress read on the host clock), a style pass, then the inline `animation: <rule> <duration>ms <easing> <delay>ms 1 both` (`set_style_property`, so no attribute changes), a second pass starts it |
+| `slide` | `phases` | the open values (`resolved_style_value` of `height` or `width`, paddings, margins, borders, after the first pass) as `--boink-size`, `--boink-p1` ... `--boink-b2`; the rule has `var()` at the open end. Stylo takes `var()` in keyframes |
+| Restart | `Motion::progress` | a built-in of the other side runs: `delay = -(1 - p) * duration` |
+| Reduced motion | `phases` | the document's viewport (`motion reduce`, the portal): no inline animation unless the spec has `always`. An intro shows at once; an outro has no animation, so its leave ends in the same turn |
+| End | `finished_leaves` | an intro whose end passed on the host clock loses its inline animation (no fill stays). An outro is part of its leave's end check (A4) |
+| Harness | `uiscript.rs` | `expect keyframes N` |
+
+**Stylo patch 0009** (`../../platforms/desktop/patches/stylo/README.md`): Servo read a
+computed `<time>` (f32 seconds) with `as f64`, so `200ms` was 0.2000000029 s and a transition
+or animation still ran at its end time. The web ends it there, and the shared scripts check
+at exact end times (`builtin_reduce`: `expect animating false` and the leave of `#box` at
+200 ms, held by the 200 ms transition of `#css`; `builtin_motion`: the leave of `#def` at
+400 ms). Patch rule: a bug against the spec (the after phase starts at the end time). The
+times are now read through the f32's shortest decimal form. The existing animation scripts
+give the same output with it.
+
+| Revert check (`.tmp/d4d/mutants.py`, `mut8.py`, in the work tree, each run time limited) | What fails |
+|---|---|
+| Every kind plays as `css` (no dispatch) | all four `builtin_*`: `#fade` opacity 1, not 0 and 0.5 |
+| Reduced motion ignored | `builtin_reduce`: `#fade` opacity 0, not 1; 1 animation on `#fade` |
+| `always` ignored | `builtin_reduce`: `#always` opacity 1, not 0 and 0.5 |
+| No cache of a spec (counted at each play) | `builtin_once`: 19 and 52 specs registered, not 9 |
+| A restart at 0, not at the current progress | `builtin_revive`: `#fade` 0, not 0.5; `#fly` `matrix(1, 0, 0, 1, 0, 20)` |
+| `fly` keyframes with `x` and `y` swapped | `builtin_motion`, `builtin_revive`: `#fly` `matrix(1, 0, 0, 1, 10, 0)` |
+| `slide` open size not measured | `builtin_motion`, `builtin_revive`: `#slide` height 0px, not 10px |
+| The intro keeps its inline animation after its end | `builtin_motion`: `#slide` overflow hidden, not visible |
+| No registration at TEMPLATE (only at play) | unit test `builtin_specs_register_at_template` |
+| A built-in keeps the `css` phase attributes | unit test `builtin_takes_over_from_css_and_back` |
+| A `css` phase keeps the built-in (no stop at REVIVE) | unit test `builtin_takes_over_from_css_and_back` |
+| D4b: no decoding of values | `builtin_custom`, `builtin_custom_revive`: `#cust` opacity 1, not 0; transform none |
+| D4b: `custom` not a built-in (plays as `css`) | `builtin_custom`, `builtin_custom_revive`: the same |
+| D4b: the `custom` outro plays the frames in the intro's order | `builtin_custom`, `builtin_custom_revive`: `#cust` 0.25, not 0.75; `matrix(1, 0, 0, 1, 30, 0)` |
+| D4b: reduced motion ignored for `custom` | `builtin_always`: `#cust` opacity 0, not 1 |
+| Stylo 0009 not applied (measured before the patch) | `builtin_reduce`: `animating: true` two times, `count of #box: 1`; `builtin_motion` and `builtin_revive`: the leave of `#def` at 400 ms (before a host-side end check that the patch made needless) |
+
+- **Window.** A probe (a task shows a part with `fade` at 300 ms and hides it with `fly` at
+  1000 ms; not committed): the animations ended 1311 ms after the first frame, 1 frame by
+  the host after their end (the REMOVE), then no frame: idle stays at 0 host frames.
+- **CI** (`CI_TIMEOUT=1500`, one step at a time in the shared lock, in a clean work tree at
+  18fd263 with this change): desktop-test 647 s (`ui` 77 of 77 with the seven
+  `parity/builtin/builtin_*`; sched 14 of 14; the host's unit tests), desktop-window 57 s
+  (anim window: 1 frame after the end; guard window: woke at 10,300 ms), desktop-windows 5 s,
+  desktop-dev-window 48 s, desktop-a11y 17 s, parity-web 20 s (the seven `builtin_*` on the
+  web too), `zig build boink-test` 50 s: all pass.
+- **Tests:** the seven `parity/builtin/builtin_*` scripts (D4's motion, revive, reduce, once: 55, 43, 31, 20 steps; D4b's custom, custom_revive, always: 48, 34, 24 steps), and the `motion` and `builtin_*` unit tests (10).
+- **Not tested:** a spec from an attribute hole (registered at its first play; the engine
+  sends built-in specs as static attributes in these apps); a `css` intro after a built-in
+  outro on one element; two windows (a new window gets the rules at creation, no script).
+
 ## 13. Risks
 
 | Risk | Mitigation |

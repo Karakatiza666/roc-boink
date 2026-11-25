@@ -113,6 +113,8 @@
 //!                            ("" empties it). A SIGTERM (or the quit file, dev.rs) ends the script after the step
 //!                            running then (a `wait` stops at once), with the state written
 //! expect subs N              N subscriptions are live (the web's `app.subs()`)
+//! expect keyframes N         N built-in animation specs are registered, one per spec text
+//!                            (docs/ANIMATION_DESIGN.md 8.5; the web's `app.keyframes()`)
 //! expect windows N           N windows are open (M6)
 //! expect title SEL "t"       the title of the window SEL shows (M6)
 //! expect winsize SEL W H     the size of the window SEL shows (logical px) (M6)
@@ -1149,6 +1151,15 @@ impl Run {
                 let got = view::v().dom.subs.len();
                 if w[1].parse::<usize>().ok() != Some(got) {
                     return Err(format!("{got} subscription(s), expected {}", w[1]));
+                }
+            }
+            // The built-in specs the host registered: one per spec text (8.5; the web's
+            // `app.keyframes()`; tests/parity/builtin).
+            ("keyframes", 2) => {
+                view::flush();
+                let got = ui::all().keyframes();
+                if w[1].parse::<usize>().ok() != Some(got) {
+                    return Err(format!("{got} built-in spec(s) registered, expected {}", w[1]));
                 }
             }
             ("windows", 2) => {

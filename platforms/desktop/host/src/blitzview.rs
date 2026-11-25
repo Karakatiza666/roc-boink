@@ -61,6 +61,18 @@
 //!   away after a style pass: the transitions reverse from their current value. They are
 //!   then entering elements.
 //!
+//! - Built-in kinds (docs/ANIMATION_DESIGN.md 8.5, step D4: `fade`, `fly`, `slide`, `scale`,
+//!   `blur`; `motion.rs`): no phase attributes. Each spec is registered once (at its TEMPLATE
+//!   op, or at its first play for a spec from an attribute hole): its two `@keyframes`
+//!   rules (intro from the closed state, outro to it) go into one host `<style>` element in
+//!   each document's `<head>`. `phases` stops the element's old built-in, resolves, then sets
+//!   an inline `animation` (`slide` also sets its measured open values as custom
+//!   properties). A built-in that takes over from one of the other side starts at the
+//!   progress that one had reached (a negative delay). Under reduced motion (the document's
+//!   viewport) a built-in does not play unless its spec says `always`. An intro that ended
+//!   loses its inline animation (`finished_leaves`), so no fill stays; an outro is part of
+//!   its leave's end check.
+//!
 //! The render law compares `canon()` of the main `<body>` with the static render; a
 //! secondary window's element gets its document's `<body>` as its content there, so the
 //! law sees the view the engine made, whatever window each part is shown in. Leaving nodes
@@ -68,11 +80,13 @@
 
 use crate::engine::{NONE, Op};
 use crate::fonts::Fonts;
+use crate::motion::{SLIDE_VARS, Side, Spec};
 use crate::shell::{AssetNet, BASE_URL, HostShell};
 use blitz_dom::{AnimationPlayState, BaseDocument, DocumentConfig, DocumentMutator, LocalName, Node, NodeData, NodeId, QualName, UserAgentStylesheet, local_name, ns};
 use blitz_html::{DocumentHtmlParser, HtmlDocument};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 const VOID: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
@@ -128,6 +142,36 @@ struct Leave {
     since: f64,
 }
 
+/// A built-in kind's play on an element (8.5): its inline animation runs from `start`.
+struct Motion {
+    k: usize,
+    el: NodeId,
+    side: Side,
+    spec: Rc<Spec>,
+    /// The animation clock when it started (s).
+    start: f64,
+    /// Its `animation-delay` (ms; negative for a restart at the progress of another).
+    delay: f64,
+}
+
+impl Motion {
+    /// The progress at `now` (s): elapsed active time / duration, 0 to 1.
+    fn progress(&self, now: f64) -> f64 {
+        if self.spec.duration <= 0.0 {
+            return 1.0;
+        }
+        (((now - self.start) * 1000.0 - self.delay) / self.spec.duration).clamp(0.0, 1.0)
+    }
+
+    /// It ended at `now` (s): ms on the host's clock, so the exact end time counts.
+    fn ended(&self, now: f64) -> bool {
+        (now - self.start) * 1000.0 + 1e-6 >= self.delay + self.spec.duration
+    }
+}
+
+/// A built-in to start in this batch's `phases`: (window, element, side, spec number, spec).
+type Fresh = (usize, NodeId, Side, usize, Rc<Spec>);
+
 /// The state of INTRO, LEAVE and REVIVE (docs/ANIMATION_DESIGN.md 8.3, 8.4).
 #[derive(Default)]
 struct Anim {
@@ -140,11 +184,59 @@ struct Anim {
     /// Elements whose intro runs: they lose `data-enter` and `data-transition` at its end.
     entering: Vec<(usize, NodeId)>,
     leaves: Vec<Leave>,
+    /// Spec text -> its number and parse (None: not a built-in kind), parsed once (8.5).
+    specs: HashMap<String, Option<(usize, Rc<Spec>)>>,
+    /// The `@keyframes` rules of every built-in spec registered (the host `<style>` text).
+    rules: String,
+    /// The built-in specs registered (`expect keyframes N`).
+    registered: usize,
+    /// The built-ins of this batch's ops, for `phases`.
+    fresh_motion: Vec<Fresh>,
+    /// The built-ins that play (or ended and keep their fill: outros, until their leave ends).
+    motions: Vec<Motion>,
 }
 
 impl Anim {
     fn any(&self) -> bool {
-        !(self.fresh_in.is_empty() && self.fresh_out.is_empty() && self.entering.is_empty() && self.leaves.is_empty())
+        !(self.fresh_in.is_empty() && self.fresh_out.is_empty() && self.entering.is_empty() && self.leaves.is_empty() && self.fresh_motion.is_empty() && self.motions.is_empty())
+    }
+
+    /// The parsed spec of `text` when its kind is a built-in, registered (its rules added)
+    /// the first time a spec text is seen.
+    fn spec(&mut self, text: &str) -> Option<(usize, Rc<Spec>)> {
+        if let Some(s) = self.specs.get(text) {
+            return s.clone();
+        }
+        let s = Spec::parse(text).map(|s| {
+            let n = self.registered;
+            self.registered += 1;
+            self.rules.push_str(&s.rules(n));
+            (n, Rc::new(s))
+        });
+        self.specs.insert(text.to_string(), s.clone());
+        s
+    }
+
+    /// Element `el` plays a built-in on `side` in this batch (it replaces an earlier one of
+    /// the same batch); it leaves the `css` phases.
+    fn play(&mut self, m: &mut DocumentMutator, k: usize, el: NodeId, side: Side, (n, spec): (usize, Rc<Spec>)) {
+        for a in PHASE {
+            m.clear_attribute(el, attr_name(a));
+        }
+        self.fresh_in.retain(|&e| e != (k, el));
+        self.fresh_out.retain(|&e| e != (k, el));
+        self.entering.retain(|&e| e != (k, el));
+        self.fresh_motion.retain(|f| (f.0, f.1) != (k, el));
+        self.fresh_motion.push((k, el, side, n, spec));
+    }
+
+    /// A `css` phase takes over on `el`: its built-in stops.
+    fn stop(&mut self, m: &mut DocumentMutator, k: usize, el: NodeId) {
+        self.fresh_motion.retain(|f| (f.0, f.1) != (k, el));
+        if let Some(at) = self.motions.iter().position(|p| (p.k, p.el) == (k, el)) {
+            let p = self.motions.remove(at);
+            clear_motion(m, el, &p.spec);
+        }
     }
 
     /// The nodes `tops` of window `k`'s document go: forget what is at or under them.
@@ -154,7 +246,31 @@ impl Anim {
         self.fresh_out.retain(|&(w, n)| !gone(w, n));
         self.entering.retain(|&(w, n)| !gone(w, n));
         self.leaves.retain(|l| !gone(l.k, l.nodes[0]));
+        self.fresh_motion.retain(|f| !gone(f.0, f.1));
+        self.motions.retain(|p| !gone(p.k, p.el));
     }
+}
+
+/// Remove a built-in's inline animation (and `slide`'s measured values) from `el`.
+fn clear_motion(m: &mut DocumentMutator, el: NodeId, spec: &Spec) {
+    if m.doc.get_node(el).is_none() {
+        return;
+    }
+    m.remove_style_property(el, "animation");
+    if spec.slide_props().is_some() {
+        for v in SLIDE_VARS {
+            m.remove_style_property(el, v);
+        }
+    }
+}
+
+/// The spec of `el` on side `side` (`runtime.js` `specOf`): `data-boink-SIDE`, else
+/// `data-boink-t`, else (a REVIVE with no intro spec) `data-boink-out`, played as an intro.
+fn spec_text(doc: &BaseDocument, el: NodeId, side: Side) -> Option<String> {
+    let e = doc.get_node(el)?.element_data()?;
+    let get = |name: &str| e.attrs().iter().find(|a| &*a.name.local == name).map(|a| a.value.clone());
+    let own = if side == Side::In { "data-boink-in" } else { "data-boink-out" };
+    get(own).or_else(|| get("data-boink-t")).or_else(|| get("data-boink-out"))
 }
 
 /// `n` is one of `tops` or under one of them.
@@ -287,6 +403,9 @@ pub struct BlitzView {
     overlay: Option<NodeId>,
     /// The dev mode's notice (`set_notice`): an element after `<body>`.
     notice: Option<NodeId>,
+    /// The text node of the host `<style>` element of the built-ins' `@keyframes` (8.5) and
+    /// the length of the text it has.
+    keyframes: Option<(NodeId, usize)>,
 }
 
 /// Every window's document and the handle table they share.
@@ -365,7 +484,37 @@ impl BlitzView {
             dirty: true,
             overlay: None,
             notice: None,
+            keyframes: None,
         }
+    }
+
+    /// The host `<style>` element in `<head>` has the built-ins' rules `css` (made at the
+    /// first rule; the rules only grow, so a length tells a change).
+    fn set_keyframes(&mut self, css: &str) {
+        if css.len() == self.keyframes.map_or(0, |(_, n)| n) {
+            return;
+        }
+        let head = self.doc.query_selector("head").ok().flatten();
+        let mut m = self.doc.mutate();
+        let text = match self.keyframes {
+            Some((t, _)) => {
+                m.set_node_text(t, css);
+                t
+            }
+            None => {
+                let style = m.create_element(QualName::new(None, ns!(html), local_name!("style")), vec![]);
+                let t = m.create_text_node(css);
+                m.append_children(style, &[t]);
+                match head {
+                    Some(h) => m.append_children(h, &[style]),
+                    None => m.insert_nodes_before(self.body, &[style]),
+                }
+                t
+            }
+        };
+        drop(m);
+        self.keyframes = Some((text, css.len()));
+        self.dirty = true;
     }
 
     /// Show `text` over the window (dev mode's build error, `dev.rs`), or remove the
@@ -588,20 +737,65 @@ impl Blitz {
     /// pass gives each element its before-change style, then the entering elements lose
     /// `data-closed` and the leaving ones get it, and a second style pass starts their
     /// transitions (at the animation clock), so that the end check sees them.
+    ///
+    /// The built-ins (8.5) of the batch: the old built-in of each element stops first (its
+    /// progress read, for a restart on the other side), so the first style pass has the
+    /// element's own style (the open size `slide` measures); the inline animation is set
+    /// before the second pass, which starts it.
     fn phases(&mut self) {
         let ins = std::mem::take(&mut self.anim.fresh_in);
         let outs = std::mem::take(&mut self.anim.fresh_out);
-        let mut docs: Vec<usize> = ins.iter().chain(outs.iter()).map(|&(k, _)| k).collect();
+        let fresh = std::mem::take(&mut self.anim.fresh_motion);
+        let mut docs: Vec<usize> = ins.iter().chain(outs.iter()).map(|&(k, _)| k).chain(fresh.iter().map(|f| f.0)).collect();
         docs.sort();
         docs.dedup();
+        let now = crate::anim::now();
+        // (window, element, side, spec number, spec, delay ms)
+        let mut starts: Vec<(usize, NodeId, Side, usize, Rc<Spec>, f64)> = Vec::new();
+        {
+            let Blitz { wins, anim, .. } = self;
+            for (k, el, side, n, spec) in fresh {
+                let Some(v) = wins.get_mut(k).and_then(|w| w.as_mut()) else { continue };
+                if v.doc.get_node(el).is_none() {
+                    continue;
+                }
+                let mut delay = spec.delay;
+                if let Some(at) = anim.motions.iter().position(|p| (p.k, p.el) == (k, el)) {
+                    let old = anim.motions.remove(at);
+                    if old.side != side {
+                        delay = -(1.0 - old.progress(now)) * spec.duration;
+                    }
+                    clear_motion(&mut v.doc.mutate(), el, &old.spec);
+                }
+                starts.push((k, el, side, n, spec, delay));
+            }
+        }
         for &k in &docs {
             if let Some(v) = self.win(k) {
                 v.resolve();
             }
         }
         for &k in &docs {
-            let Some(v) = self.win(k) else { continue };
+            let Blitz { wins, anim, .. } = self;
+            let Some(v) = wins.get_mut(k).and_then(|w| w.as_mut()) else { continue };
+            let reduced = v.doc.viewport().reduced_motion;
+            // `slide`: the open values, measured after the first pass (no animation on it).
+            let mut sizes: Vec<Vec<String>> = Vec::new();
+            for (w, el, _, _, spec, _) in &starts {
+                let props = if *w == k { spec.slide_props() } else { None };
+                sizes.push(props.map_or_else(Vec::new, |ps| ps.iter().map(|p| v.doc.resolved_style_value(*el, p)).collect()));
+            }
             let mut m = v.doc.mutate();
+            for ((w, el, side, n, spec, delay), size) in starts.iter().zip(&sizes) {
+                if *w != k || (reduced && !spec.always) {
+                    continue;
+                }
+                for (var, val) in SLIDE_VARS.iter().zip(size) {
+                    m.set_style_property(*el, var, val);
+                }
+                m.set_style_property(*el, "animation", &spec.animation(&Spec::rule_name(*n, *side), *delay));
+                anim.motions.push(Motion { k, el: *el, side: *side, spec: spec.clone(), start: now, delay: *delay });
+            }
             for &(w, el) in &ins {
                 if w == k && m.doc.get_node(el).is_some() {
                     m.clear_attribute(el, attr_name("data-closed"));
@@ -624,8 +818,22 @@ impl Blitz {
     /// host calls the engine's `left` for each. The intros that ended lose `data-enter` and
     /// `data-transition`. Reads the animation state of the last style pass.
     pub fn finished_leaves(&mut self) -> Vec<u32> {
-        if self.anim.entering.is_empty() && self.anim.leaves.is_empty() {
+        if self.anim.entering.is_empty() && self.anim.leaves.is_empty() && self.anim.motions.is_empty() {
             return Vec::new();
+        }
+        // The built-in intros that ended lose their inline animation (no fill stays).
+        let now = crate::anim::now();
+        for p in std::mem::take(&mut self.anim.motions) {
+            let Some(v) = self.wins.get_mut(p.k).and_then(|w| w.as_mut()) else { continue };
+            if v.doc.get_node(p.el).is_none() {
+                continue;
+            }
+            if p.side == Side::Out || !p.ended(now) {
+                self.anim.motions.push(p);
+                continue;
+            }
+            clear_motion(&mut v.doc.mutate(), p.el, &p.spec);
+            v.dirty = true;
         }
         for (k, el) in std::mem::take(&mut self.anim.entering) {
             let Some(v) = self.wins.get_mut(k).and_then(|w| w.as_mut()) else { continue };
@@ -642,7 +850,6 @@ impl Blitz {
             drop(m);
             v.dirty = true;
         }
-        let now = crate::anim::now();
         let mut done = Vec::new();
         for l in std::mem::take(&mut self.anim.leaves) {
             let over = match self.wins.get(l.k).and_then(|w| w.as_ref()) {
@@ -656,6 +863,22 @@ impl Blitz {
             }
         }
         done
+    }
+
+    /// The built-in specs registered so far: one per spec text (8.5; `expect keyframes N`).
+    pub fn keyframes(&self) -> usize {
+        self.anim.registered
+    }
+
+    /// Every open document's host `<style>` has the built-ins' rules.
+    fn sync_keyframes(&mut self) {
+        if self.anim.rules.is_empty() {
+            return;
+        }
+        let Blitz { wins, anim, .. } = self;
+        for v in wins.iter_mut().flatten() {
+            v.set_keyframes(&anim.rules);
+        }
     }
 
     /// When the guard of the first waiting leave ends (s, the animation clock).
@@ -739,6 +962,12 @@ impl Blitz {
         while i < ops.len() {
             match &ops[i] {
                 Op::Template { id, html, refs } => {
+                    // The built-in specs of its marks are registered once, when it arrives (8.5).
+                    if html.contains(" data-boink-") {
+                        for t in crate::motion::specs_in(html) {
+                            self.anim.spec(&t);
+                        }
+                    }
                     if self.templates.insert(*id, (html.clone(), refs.clone(), html.contains("<boink-window"))).is_some() {
                         for v in self.wins.iter_mut().flatten() {
                             v.forget_proto(*id);
@@ -773,7 +1002,8 @@ impl Blitz {
                 v.doc.handle_messages();
             }
         }
-        if !(self.anim.fresh_in.is_empty() && self.anim.fresh_out.is_empty()) {
+        self.sync_keyframes();
+        if !(self.anim.fresh_in.is_empty() && self.anim.fresh_out.is_empty() && self.anim.fresh_motion.is_empty()) {
             self.phases();
         }
         let changed = self.changed.clone();
@@ -964,6 +1194,11 @@ impl Blitz {
                 Op::Intro { first, last, base } => {
                     let list = range(m.doc, node(handles, *first), node(handles, *last));
                     for el in playing(m.doc, handles, &anim.clones, k, *base, &list, "in") {
+                        if let Some(s) = spec_text(m.doc, el, Side::In).and_then(|t| anim.spec(&t)) {
+                            anim.play(&mut m, k, el, Side::In, s);
+                            continue;
+                        }
+                        anim.stop(&mut m, k, el);
                         for a in ["data-closed", "data-enter", "data-transition"] {
                             m.set_attribute(el, attr_name(a), "");
                         }
@@ -976,6 +1211,11 @@ impl Blitz {
                     // first): they stay in their own leave, also when this block comes back.
                     let els: Vec<NodeId> = playing(m.doc, handles, &anim.clones, k, *base, &list, "out").into_iter().filter(|&el| !in_leave(m.doc, listeners, el)).collect();
                     for &el in &els {
+                        if let Some(s) = spec_text(m.doc, el, Side::Out).and_then(|t| anim.spec(&t)) {
+                            anim.play(&mut m, k, el, Side::Out, s);
+                            continue;
+                        }
+                        anim.stop(&mut m, k, el);
                         m.clear_attribute(el, attr_name("data-enter"));
                         m.set_attribute(el, attr_name("data-leave"), "");
                         m.set_attribute(el, attr_name("data-transition"), "");
@@ -1018,6 +1258,11 @@ impl Blitz {
                         if m.doc.get_node(el).is_none() {
                             continue;
                         }
+                        if let Some(s) = spec_text(m.doc, el, Side::In).and_then(|t| anim.spec(&t)) {
+                            anim.play(&mut m, k, el, Side::In, s);
+                            continue;
+                        }
+                        anim.stop(&mut m, k, el);
                         m.clear_attribute(el, attr_name("data-leave"));
                         m.set_attribute(el, attr_name("data-enter"), "");
                         m.set_attribute(el, attr_name("data-transition"), "");
@@ -1049,6 +1294,7 @@ impl Blitz {
         let kids: Vec<NodeId> = parent.get(el).children.to_vec();
         let k = self.wins.len();
         let mut view = BlitzView::new(HostShell::new(), w as u32, h as u32, scale, self.fonts);
+        view.set_keyframes(&self.anim.rules);
         view.doc.viewport_mut().color_scheme = scheme;
         view.el = Some((d, el));
         view.window_size = attrs.size;
@@ -1285,6 +1531,48 @@ mod tests {
         assert_eq!(v.canon(), "<style>a&gt;b{color:red}</style><table><tbody><tr><td>a</td></tr></tbody></table>");
         let s = v.main().query_all("style").unwrap()[0];
         assert_eq!(v.main().text_content(s), "a>b{color:red}");
+    }
+
+    /// Kinds mixed on one element (8.5.5): a built-in outro that takes over from a `css`
+    /// intro removes the four phase attributes and sets the inline animation; a `css`
+    /// intro that takes over from the built-in (a REVIVE) removes the inline animation.
+    #[test]
+    fn builtin_takes_over_from_css_and_back() {
+        let mut v = view();
+        let html = "<div><p id=\"p\" data-boink-in=\"css\" data-boink-out=\"fade duration=200 delay=0 easing=linear\"></p></div>";
+        v.apply_all(&[Op::Template { id: 0, html: html.into(), refs: vec![vec![0], vec![0, 0]] }, Op::Clone { tmpl: 0, base: 0, before: NONE }, Op::Intro { first: 0, last: 0, base: 0 }]);
+        let p = v.main().query_all("#p").unwrap()[0];
+        assert_eq!(v.main().attr(p, "data-enter").as_deref(), Some(""), "the css intro");
+        v.apply_all(&[Op::Leave { block: 0, first: 0, last: 0, base: 0 }]);
+        for a in PHASE {
+            assert_eq!(v.main().attr(p, a), None, "{a} after the built-in outro");
+        }
+        v.main().resolve();
+        assert_eq!(v.main().doc.resolved_style_value(p, "animation-name"), "boink-k0-out");
+        v.apply_all(&[Op::Revive { first: 0, last: 0, base: 0 }]);
+        assert_eq!(v.main().attr(p, "data-enter").as_deref(), Some(""), "the css intro again");
+        v.main().resolve();
+        assert_eq!(v.main().doc.resolved_style_value(p, "animation-name"), "none");
+    }
+
+    /// The built-in specs (docs/ANIMATION_DESIGN.md 8.5) are registered when their template
+    /// arrives, before any clone: one per spec text, a `css` spec none; their rules go into
+    /// one host `<style>` in `<head>`, not into the view (the render law reads `<body>`).
+    #[test]
+    fn builtin_specs_register_at_template() {
+        let mut v = view();
+        let f = "fade duration=200 delay=0 easing=linear";
+        v.apply_all(&[
+            Op::Template { id: 0, html: format!("<div data-boink-t=\"{f}\"></div><p data-boink-in=\"{f}\" data-boink-out=\"css\"></p>"), refs: vec![vec![0], vec![1]] },
+            Op::Template { id: 1, html: format!("<i data-boink-out=\"{f} global\"></i>"), refs: vec![vec![0]] },
+        ]);
+        assert_eq!(v.keyframes(), 2, "two built-in spec texts");
+        let styles = v.main().query_all("head style").unwrap();
+        assert_eq!(styles.len(), 1);
+        let css = v.main().text_content(styles[0]);
+        assert!(css.contains("@keyframes boink-k0-in { from { opacity: 0; } }"), "{css}");
+        assert!(css.contains("@keyframes boink-k1-out"), "{css}");
+        assert_eq!(v.canon(), "");
     }
 
     /// The engine frees an unused switch branch's template and compiles another into its id

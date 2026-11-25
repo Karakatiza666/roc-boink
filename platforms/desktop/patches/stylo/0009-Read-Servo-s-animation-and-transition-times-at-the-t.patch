@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Wed, 25 Nov 2026 16:00:00 +0200
+Subject: [PATCH] Read Servo's animation and transition times at the time the
+ style gave
+
+CSS Transitions 1 and CSS Animations 1: a transition or animation ends
+at its start time plus its duration (Web Animations 1 4.5.4, the
+after phase starts at the end time). Stylo keeps a computed <time> as
+f32 seconds, and Servo's animation code read it with `as f64`: `200ms`
+became 0.2000000029 s, so at the end time the transition or animation
+was still running, and it ended at the next tick after it. Durations
+and delays are now read through the f32's shortest decimal form
+(`200ms` is 0.2), the time the style gave.
+---
+ servo/animation.rs | 15 +++++++++++----
+ 1 file changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/servo/animation.rs b/servo/animation.rs
+index e70a30f..831bd15 100644
+--- a/servo/animation.rs
++++ b/servo/animation.rs
+@@ -304,6 +304,13 @@ struct ComputedKeyframe {
+     values: Box<[AnimationValueOrReference]>,
+ }
+ 
++/// A time in seconds as an f64. Stylo keeps a `<time>` as f32 seconds, and `200ms` as f32 is
++/// 0.2000000029: read as is, a transition or animation would end a few nanoseconds after its
++/// end time. Its shortest decimal form is the time the style gave.
++fn seconds(t: f32) -> f64 {
++    t.to_string().parse().unwrap_or(t as f64)
++}
++
+ /// Composite a keyframe value with the underlying value according to the
+ /// given composite operation.
+ ///
+@@ -1425,8 +1432,8 @@ impl ElementAnimationSet {
+         };
+ 
+         let timing_function = style.transition_timing_function_mod(index);
+-        let duration = style.transition_duration_mod(index).seconds() as f64;
+-        let delay = style.transition_delay_mod(index).seconds() as f64;
++        let duration = seconds(style.transition_duration_mod(index).seconds());
++        let delay = seconds(style.transition_delay_mod(index).seconds());
+         let now = context.current_time_for_animations;
+         let transitionable = property_declaration_id.is_animatable()
+             && (allow_discrete || !property_declaration_id.is_discrete_animatable())
+@@ -1861,7 +1868,7 @@ pub fn maybe_start_animations<E>(
+         };
+ 
+         debug!("maybe_start_animations: name={}", name);
+-        let duration = style.animation_duration_mod(i).seconds() as f64;
++        let duration = seconds(style.animation_duration_mod(i).seconds());
+         if duration == 0. {
+             continue;
+         }
+@@ -1875,7 +1882,7 @@ pub fn maybe_start_animations<E>(
+         // NB: This delay may be negative, meaning that the animation may be created
+         // in a state where we have advanced one or more iterations or even that the
+         // animation begins in a finished state.
+-        let delay = style.animation_delay_mod(i).seconds() as f64;
++        let delay = seconds(style.animation_delay_mod(i).seconds());
+ 
+         let iteration_count = style.animation_iteration_count_mod(i);
+         let iteration_state = if iteration_count.0.is_infinite() {

@@ -1,0 +1,30 @@
+> start
+> size 200 300
+> click #toggle
+  click "" (3 ops)
+> click #toggle2
+  click "" (3 ops)
+> advance 400
+> expect keyframes 9
+> click #toggle
+  click "" (1 ops)
+> click #toggle2
+  click "" (1 ops)
+> advance 400
+  outro ended (1 ops)
+  outro ended (1 ops)
+> click #toggle
+  click "" (2 ops)
+> advance 100
+> click #toggle
+  click "" (1 ops)
+> advance 400
+  outro ended (1 ops)
+> expect count #box 0
+> click #toggle
+  click "" (2 ops)
+> advance 400
+> expect count #box 1
+> expect keyframes 9
+> expect law
+> exit: blocks 2, live Roc allocations after deinit 0

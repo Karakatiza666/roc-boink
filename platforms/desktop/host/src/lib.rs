@@ -60,6 +60,7 @@ pub mod goldens;
 pub mod headless;
 pub mod hosted;
 pub mod hostio;
+pub mod motion;
 pub mod opdom;
 /// The desktop's colour scheme from the XDG desktop portal (desktop work queue Q6a).
 #[cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
