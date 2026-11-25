@@ -22,7 +22,8 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## 4 each (`keys`), 5 show (`text` gives "" for false), 6 switch (`text` gives
 	## the key, `branch` the template of a key; `n` 1: `View.remount`, whose branch does
 	## not read the key, so the host compiles it one time and remounts it when the
-	## key changes), 7 keyed (`a` key), 8 subscription
+	## key changes), 7 scope (`a` key: byte 1 then labels is a label scope, any
+	## other key a plain scope, only its child; `n` 0), 8 subscription
 	## (`a` kind, `b` argument, `act`; `n` the handler's mode in bits 0 to 2, and from
 	## boink with bit 3 set, its write set in bits 4 and up), 0 nothing (a subscription without a
 	## handler; a host skips it), 9 each with a watched hole (`keys`; `n` 0: `text`
@@ -41,7 +42,7 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## changes no list (`Prop.quiet`; a host with read sets reads it as 20, its labels
 	## say what it writes), 23 handler that writes only the selection (`on_select`).
 	## Mode bits can be combined (`Attr.keeps_items`, drop self 8), so handler
-	## codes are 20 to 27. Each, each with a watched hole, a gate, show and keyed
+	## codes are 20 to 27. Each, each with a watched hole, a gate, show and scope
 	## have one child node after them. Codes 10 and up are attributes. Fields an
 	## op does not use hold a stub.
 	##
@@ -234,7 +235,7 @@ expect {
 	codes(view) == [(1, 2, "p", ""), (10, 0, "class", "a"), (11, 0, "title", ""), (2, 0, "x", ""), (3, 0, "", "")]
 }
 
-# Each, show and keyed have one child after them. A switch has none.
+# Each, show and a scope have one child after them. A switch has none.
 expect {
 	view : View({ xs : List(Str), on : Bool, n : U64 })
 	view = View.el(

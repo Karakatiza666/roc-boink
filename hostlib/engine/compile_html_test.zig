@@ -28,7 +28,6 @@ const HOLE_STYLE = compile.HOLE_STYLE;
 const SLOT_EACH = compile.SLOT_EACH;
 const SLOT_SHOW = compile.SLOT_SHOW;
 const SLOT_SWITCH = compile.SLOT_SWITCH;
-const SLOT_KEYED = compile.SLOT_KEYED;
 const SLOT_EACH_SEL = compile.SLOT_EACH_SEL;
 const SLOT_EACH_DEPS = compile.SLOT_EACH_DEPS;
 const SLOT_GATE = compile.SLOT_GATE;
@@ -137,7 +136,7 @@ test "each: a slot at an anchor, with the item as a child template" {
     try tt.expectEqual(@as(usize, 1), out.list.items[0].holes.len);
 }
 
-test "a slot first at the top level is the lead; show, keyed and switch" {
+test "a slot first at the top level is the lead; show and switch; op KEYED with n 0 and no mark is a plain scope (C1)" {
     var out = Out{};
     defer out.deinit();
     const top = try run(&out, &.{ op(SHOW, "", "", 1), el("b", 0) });
@@ -145,12 +144,13 @@ test "a slot first at the top level is the lead; show, keyed and switch" {
     const r = try run(&out, &.{ el("div", 3), op(SHOW, "", "", 1), el("b", 0), op(KEYED, "k", "", 0), op(TEXT_OF, "", "", 2), op(SWITCH, "", "", 3) });
     const tm = out.list.items[r];
     try tt.expectEqual(@as(u32, 0), tm.lead);
-    try tt.expectEqual(@as(usize, 3), tm.slots.len);
+    try tt.expectEqual(@as(usize, 2), tm.slots.len);
     try tt.expectEqual(SLOT_SHOW, tm.slots[0].kind);
-    try tt.expectEqual(SLOT_KEYED, tm.slots[1].kind);
-    try tt.expectEqualStrings("k", tm.slots[1].key.s);
-    try tt.expectEqual(SLOT_SWITCH, tm.slots[2].kind);
-    try tt.expectEqual(@as(u32, 3), tm.slots[2].branch);
+    try tt.expectEqual(SLOT_SWITCH, tm.slots[1].kind);
+    try tt.expectEqual(@as(u32, 3), tm.slots[1].branch);
+    // The hole under op KEYED is the template's own.
+    try tt.expectEqual(@as(usize, 1), tm.holes.len);
+    try tt.expectEqual(@as(u32, 2), tm.holes[0].f);
     try tt.expectEqualStrings("<div><!----><!----><!----></div>", tm.html);
 }
 
@@ -393,6 +393,21 @@ test "a label scope (op KEYED, n 1, or n 0 with the mark) makes no slot; names a
     // A write of `todos` wakes both; a write of `todos.done` too (overlap at a dot).
     const r3 = try CS.compile(tt.allocator, &.{ el("b", 0), op(ON, "click todos.done", "", 5) }, &TGATES, &out, OutS.add);
     try tt.expectEqual(t2.holes[0].deps | t2.holes[1].deps, wm(out.list.items[r3].handlers[0].deps));
+}
+
+test "op KEYED with n 0 and no label mark makes no slot; the sets under it are those of the scope around it (C1)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    // `scope("todos", ... plain "k" (hole "done", hole "")) ...)`: `todos.done` and `todos`.
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01todos"), el("ul", 1), op(KEYED, "k", "", 0), el("li", 2), op(TEXT_OF, "", "done", 1), op(TEXT_OF, "", "", 2) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(@as(usize, 0), t.slots.len);
+    try tt.expectEqual(@as(usize, 2), t.holes.len);
+    const r2 = try CS.compile(tt.allocator, &.{ el("i", 2), op(TEXT_OF, "", "todos.done", 1), op(TEXT_OF, "", "todos", 2) }, &TGATES, &out, OutS.add);
+    const t2 = out.list.items[r2];
+    try tt.expectEqual(t2.holes[0].deps, t.holes[0].deps);
+    try tt.expectEqual(t2.holes[1].deps, t.holes[1].deps);
 }
 
 test "under a scope a label that names one of its labels is that label, not a path joined to it (W2)" {

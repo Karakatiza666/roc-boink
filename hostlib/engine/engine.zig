@@ -9,7 +9,7 @@
 //! and writes only the cells that changed. Keyed reconcile with one LIS (`keyed.zig`),
 //! handler modes (`up`, `quiet`, `shape`), the equality gates of `each_eq`/`focus_eq`
 //! with the wide gate (docs/gpu/improve-A-model.md 1.4) and the debug check of the
-//! conventions (unique keys, quiet and shape hints, `focus_keyed`, gates).
+//! conventions (unique keys, quiet and shape hints, gates).
 //!
 //! Everything a host differs in comes from the comptime parameter `H`, so a host pays
 //! only for its own code (the web hosts' size must not grow):
@@ -73,7 +73,6 @@ pub fn Engine(comptime H: type) type {
         const SLOT_EACH = compile.SLOT_EACH;
         const SLOT_SHOW = compile.SLOT_SHOW;
         const SLOT_SWITCH = compile.SLOT_SWITCH;
-        const SLOT_KEYED = compile.SLOT_KEYED;
         const SLOT_EACH_SEL = compile.SLOT_EACH_SEL;
         const SLOT_EACH_DEPS = compile.SLOT_EACH_DEPS;
         const SLOT_GATE = compile.SLOT_GATE;
@@ -409,7 +408,7 @@ pub fn Engine(comptime H: type) type {
         // for a removed block is dropped.
         // -------------------------------------------------------------------
 
-        pub const Kind = enum(u8) { root, item, part, keyed };
+        pub const Kind = enum(u8) { root, item, part };
 
         const Cell = struct { text: std.ArrayList(u8) = .empty, flag: bool = false };
 
@@ -427,7 +426,7 @@ pub fn Engine(comptime H: type) type {
             kind: Kind = .root,
             /// Position in the parent `each`: the env entry of this block.
             index: u32 = 0,
-            /// Item key or `focus_keyed` key.
+            /// Item key.
             key: std.ArrayList(u8) = .empty,
             base: u32 = 0,
             /// Refresh number of the mount. A block mounted in this refresh is not refreshed again.
@@ -738,7 +737,6 @@ pub fn Engine(comptime H: type) type {
                     H.dropStr(s);
                     appendKid(i, si, mountBlock(ct, i, .part, "", 0, anchor));
                 },
-                SLOT_KEYED => appendKid(i, si, mountBlock(sl.child, i, .keyed, slice(sl.key), 0, anchor)),
                 SLOT_GATE => if (GATES) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor)),
                 else => {},
             }
@@ -747,10 +745,10 @@ pub fn Engine(comptime H: type) type {
         // -------------------------------------------------------------------
         // Refresh (rule 6.6). `on` is the number of origin steps the current scope
         // path matches, or null when the path is not a prefix of the origin path.
-        // A step is an `each` item (by key) or a `focus_keyed` scope.
+        // A step is an `each` item (by key).
         // -------------------------------------------------------------------
 
-        const Step = struct { kind: Kind, off: u32, len: u32 };
+        const Step = struct { off: u32, len: u32 };
         pub var STEPS: std.ArrayList(Step) = .empty;
         pub var STEP_BYTES: std.ArrayList(u8) = .empty;
 
@@ -765,10 +763,10 @@ pub fn Engine(comptime H: type) type {
             var at = i;
             while (at != NONE) : (at = blk(at).parent) {
                 const b = blk(at);
-                if (b.kind == .item or b.kind == .keyed) {
+                if (b.kind == .item) {
                     const off: u32 = @intCast(STEP_BYTES.items.len);
                     STEP_BYTES.appendSlice(gpa, b.key.items) catch H.oom();
-                    STEPS.append(gpa, .{ .kind = b.kind, .off = off, .len = @intCast(b.key.items.len) }) catch H.oom();
+                    STEPS.append(gpa, .{ .off = off, .len = @intCast(b.key.items.len) }) catch H.oom();
                 }
             }
             std.mem.reverse(Step, STEPS.items);
@@ -778,12 +776,6 @@ pub fn Engine(comptime H: type) type {
         fn nextStep(on: ?u32) ?Step {
             const n = on orelse return null;
             return if (n < STEPS.items.len) STEPS.items[n] else null;
-        }
-
-        /// The `on` of a child scope with this step.
-        fn childOn(on: ?u32, kind: Kind, key: []const u8) ?u32 {
-            const s = nextStep(on) orelse return null;
-            return if (s.kind == kind and std.mem.eql(u8, stepKey(s), key)) on.? + 1 else null;
         }
 
         fn refreshBlock(i: u32, on: ?u32) void {
@@ -844,18 +836,6 @@ pub fn Engine(comptime H: type) type {
                         appendKid(i, si, mountBlock(ct, i, .part, "", 0, anchorOf(i, sl)));
                     }
                     H.dropStr(s);
-                },
-                SLOT_KEYED => {
-                    const kid = blk(i).slots[si].kids.items[0];
-                    const key = slice(sl.key);
-                    // A sibling keyed scope wrote. The user states the lenses are disjoint.
-                    if (nextStep(on)) |s| {
-                        if (s.kind == .keyed and !std.mem.eql(u8, stepKey(s), key)) {
-                            if (DEBUG) DBG_SKIP = true;
-                            return;
-                        }
-                    }
-                    refreshBlock(kid, childOn(on, .keyed, key));
                 },
                 SLOT_GATE => if (GATES) {
                     const kid = blk(i).slots[si].kids.items[0];
@@ -999,7 +979,7 @@ pub fn Engine(comptime H: type) type {
             defer if (fan) gpa.free(sel_old);
             // Only the item that holds the write can have changed. Other items read only their own item.
             // After a drop self none changed: the writer is gone, or it removed nothing.
-            const hot: ?[]const u8 = if (DROP_BLK == i and DROP_SLOT == si) null else if (nextStep(on)) |s| (if (s.kind == .item) stepKey(s) else null) else null;
+            const hot: ?[]const u8 = if (DROP_BLK == i and DROP_SLOT == si) null else if (nextStep(on)) |s| stepKey(s) else null;
             // A drop-self handler wrote this list: `dropSelf` freed its item, or it removed nothing.
             const dropped = DROP_BLK == i and DROP_SLOT == si;
             // A handler that changes this list only by edit reports (W5): apply them, no keys call.
@@ -1451,7 +1431,7 @@ pub fn Engine(comptime H: type) type {
             setOrigin(i);
         }
 
-        /// The nearest item, `focus_keyed` scope or root at or above block `i`. A
+        /// The nearest item or root at or above block `i`. A
         /// `show` or `switch` part adds no env entry and no zoom, so a reply of a
         /// handler in the part has the same target, also after the part goes.
         pub fn scopeOf(i: u32) u32 {
@@ -1503,10 +1483,9 @@ pub fn Engine(comptime H: type) type {
         }
 
         // -------------------------------------------------------------------
-        // Debug check of the conventions the types do not enforce (docs 4.7): keys of
-        // `focus_keyed`, the lens of a quiet handler, the kept items of a shape
-        // handler, and unique keys of an `each`. After a quiet refresh or one that
-        // skipped a keyed scope, a kept item or a gated scope, `verify` calls each
+        // Debug check of the conventions the types do not enforce (docs 4.7): the lens
+        // of a quiet handler, the kept items of a shape handler, and unique keys of an
+        // `each`. After a quiet refresh or one that skipped a kept item or a gated scope, `verify` calls each
         // hole again and compares it with its cell. A difference in a skipped scope
         // names the broken promise. Compiled in when `H.debug`, run while `CHECK`.
         // It writes no output and keeps the stats.
@@ -1514,15 +1493,15 @@ pub fn Engine(comptime H: type) type {
 
         /// Run the debug check after each refresh.
         pub var CHECK: bool = H.check_default;
-        /// The refresh skipped a `focus_keyed` sibling, a kept item of a shape write or a gated scope.
+        /// The refresh skipped a kept item of a shape write or a gated scope.
         pub var DBG_SKIP: bool = false;
         /// The event of the last handler.
         pub var DBG_EVENT: []const u8 = "";
         /// Broken promises of the last update, one line each.
         pub var REPORT: std.ArrayList(u8) = .empty;
 
-        /// Why the refresh did not visit a scope. `keyed` keeps the writer and the skipped key, `shape` the kept item key.
-        const Why = union(enum) { none, quiet, keyed: struct { writer: []const u8, skipped: []const u8 }, shape: []const u8, gate, deps, drop, edit, items };
+        /// Why the refresh did not visit a scope. `shape` keeps the kept item key.
+        const Why = union(enum) { none, quiet, shape: []const u8, gate, deps, drop, edit, items };
 
         pub fn say(v: []const u8) void {
             REPORT.appendSlice(gpa, v) catch H.oom();
@@ -1587,13 +1566,6 @@ pub fn Engine(comptime H: type) type {
                     say(if (SETS) "select handler: the " else "quiet handler: the ");
                     sayQ(DBG_EVENT);
                     say(" handler (" ++ H.hint_quiet ++ ") wrote a list that an each shows: ");
-                },
-                .keyed => |k| {
-                    say("focus_keyed: a write in scope ");
-                    sayQ(k.writer);
-                    say(" skipped scope ");
-                    sayQ(k.skipped);
-                    say(", but it changed. The keys must name disjoint lenses: ");
                 },
                 .shape => |k| {
                     say("shape handler: the ");
@@ -1725,7 +1697,7 @@ pub fn Engine(comptime H: type) type {
                         const what = if (sl.kind == SLOT_EACH_SEL) "the selected key" else "the shared state of an each_shared";
                         if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, what, st.key.items, slice(&s));
                     }
-                    const hot: ?[]const u8 = if (nextStep(on)) |s| (if (s.kind == .item) stepKey(s) else null) else null;
+                    const hot: ?[]const u8 = if (nextStep(on)) |s| stepKey(s) else null;
                     for (blk(i).slots[si].kids.items) |kid| {
                         const k = blk(kid).key.items;
                         const on_path = if (hot) |h| std.mem.eql(u8, k, h) else false;
@@ -1746,14 +1718,6 @@ pub fn Engine(comptime H: type) type {
                     const same = std.mem.eql(u8, st.key.items, slice(&s));
                     if (!same) stale(why, "the key of a switch", st.key.items, slice(&s));
                     if (same and st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
-                },
-                SLOT_KEYED => {
-                    const key = slice(sl.key);
-                    var kwhy = why;
-                    if (nextStep(on)) |s| {
-                        if (s.kind == .keyed and !std.mem.eql(u8, stepKey(s), key) and why == .none) kwhy = .{ .keyed = .{ .writer = stepKey(s), .skipped = key } };
-                    }
-                    verifyBlock(st.kids.items[0], childOn(on, .keyed, key), kwhy);
                 },
                 SLOT_GATE => if (GATES) verifyBlock(st.kids.items[0], on, why),
                 else => {},
@@ -1957,4 +1921,8 @@ test "splitKey: an indexed key gives its source index; Lift's filler keys stay p
         try std.testing.expectEqualStrings(k, splitKey(k, &at));
         try std.testing.expectEqual(@as(u32, 7), at);
     }
+}
+
+test {
+    _ = @import("engine_scope_test.zig");
 }

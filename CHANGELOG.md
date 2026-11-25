@@ -2,12 +2,9 @@
 
 ## Unreleased
 
-### Colour scheme and reduced motion in Roc (docs/COLOR_SCHEME_DESIGN.md M0, M1)
+### The `focus_keyed` engine path is gone (docs/BOINK_CONSOLIDATE.md C1)
 
-- `Html.on_scheme : ([Light, Dark], s -> s) -> View(s)` and `Html.on_reduced_motion : (Bool, s -> s) -> View(s)`: subscriptions to `prefers-color-scheme` and `prefers-reduced-motion`. One turn when the node mounts, then one turn for each change. A value that is the same as the last one sent gives no turn. `Light` (or `False`) when the system says nothing.
-- New subscription kind `"media"`: the argument is the feature, then its keywords, split by newlines (the last is the default); the event data is the keyword that matches now. The web runtime (`runtime.js`) reads it with `matchMedia`. The engine and the wasm host do not change.
-- `examples/scheme.roc` shows the two values as text.
-- A release wasm that does not use the helpers does not change (`scripts/media-size.sh`: byte-identical for 5 apps).
+- Op 7 with `n` 0 and no label mark is a plain scope: its child, with the sets of the scope around it. It makes no slot and no block, so a write in one such scope refreshes its siblings. No form of `Html` or `Lift` made the old keyed scope since W6. The engine loses `SLOT_KEYED`, the block kind `keyed`, the sibling skip and its debug check line; `TestHost` treats every `View.Keyed` as a plain scope.
 
 ### Plain builds do not choose keep (docs/BUILD_FLAVORS.md S7)
 

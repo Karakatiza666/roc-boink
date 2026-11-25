@@ -9,8 +9,8 @@ import Await
 # Mount builds a live tree with one cell for each hole. A handler writes the
 # model, then only the scopes it can reach are refreshed.
 
-# One step of a scope path: an `each` item by key, or a keyed scope (a `View.Keyed` that is no label scope).
-Step : [Item(Str), Key(Str)]
+# One step of a scope path: an `each` item by key.
+Step : [Item(Str)]
 
 # Counters: holes called, DOM writes made.
 Stats : { evals : U64, writes : U64 }
@@ -59,7 +59,6 @@ Live(s) := [
 
 	## Key hole, branches, template cache, current key, live branch.
 	LSwitch(Out.Text(s), (Str -> View(s)), List((Str, View(s))), Str, Live(s)),
-	LKeyed(Str, Live(s)),
 
 	## A gate and its live child (a list, or the part of a `focus_eq`).
 	LGate(Out.Diff(s), Live(s)),
@@ -250,12 +249,8 @@ mount = |node, model, env, path, st|
 			(lc, st1) = mount(tmpl, model, env, path, { ..st, evals: st.evals + 1 })
 			(LSwitch(k, branch, [(key, tmpl)], key, lc), st1)
 		}
-		# A label scope (`Lift.scope`, key from byte 1) is a plain scope: its child alone.
-		Keyed(key, c) if key.starts_with("\u(1)") => mount(c, model, env, path, st)
-		Keyed(key, c) => {
-			(lc, st1) = mount(c, model, env, path.append(Key(key)), st)
-			(LKeyed(key, lc), st1)
-		}
+		# A scope (a label scope, a stored mark or any other key) is a plain scope: its child alone.
+		Keyed(_, c) => mount(c, model, env, path, st)
 		Gate(d, c) => {
 			(lc, st1) = mount(c, model, env, path, st)
 			(LGate(d, lc), st1)
@@ -417,15 +412,6 @@ refresh = |live, model, env, path, origin, w, g, st|
 				(LSwitch(k, branch, cache2, key, lc2), st2)
 			}
 		}
-		LKeyed(key, lc) =>
-			match next_step(path, origin) {
-				# A sibling keyed scope wrote. The user states the lenses are disjoint.
-				Ok(Key(other)) if other != key => (live, st)
-				_ => {
-					(lc2, st1) = refresh(lc, model, env, path.append(Key(key)), origin, w, g, st)
-					(LKeyed(key, lc2), st1)
-				}
-			}
 		LGate(d, lc) =>
 			if !g.on {
 				(lc2, st1) = refresh(lc, model, env, path, origin, w, g, st)
@@ -575,7 +561,7 @@ print = |live|
 		}
 		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, print(li)))
 		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, print(c)))
-		LSwitch(_, _, _, _, lc) | LKeyed(_, lc) | LGate(_, lc) => print(lc)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) => print(lc)
 		LSub(_, _, _) => ""
 	}
 
@@ -587,7 +573,7 @@ task_list = |live|
 		LEl(_, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_list(c)))
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(task_list(li)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(task_list(c)))
-		LSwitch(_, _, _, _, lc) | LKeyed(_, lc) | LGate(_, lc) => task_list(lc)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) => task_list(lc)
 	}
 
 # ---- handlers and selectors ----
@@ -643,7 +629,6 @@ walk = |live, env, path, chain, acc|
 			items.fold({ w: acc, i: 0 }, |st, (k, li)| { w: walk(li, env.append(View.item_at(k, st.i)), path.append(Item(k)), chain, st.w), i: st.i + 1 }).w
 		LShow(_, _, cur) => cur.fold(acc, |a2, c| walk(c, env, path, chain, a2))
 		LSwitch(_, _, _, _, lc) | LGate(_, lc) => walk(lc, env, path, chain, acc)
-		LKeyed(key, lc) => walk(lc, env, path.append(Key(key)), chain, acc)
 		LSub(kind, arg, a) => {
 			event = if (kind == "window") arg else kind
 			me = chain.append({ tag: kind, id: "", classes: [] })
@@ -667,7 +652,7 @@ elems = |live, chain|
 		}
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(elems(li, chain)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(elems(c, chain)))
-		LSwitch(_, _, _, _, lc) | LKeyed(_, lc) | LGate(_, lc) => elems(lc, chain)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) => elems(lc, chain)
 		LSub(kind, _, _) => [chain.append({ tag: kind, id: "", classes: [] })]
 	}
 
@@ -725,7 +710,6 @@ list_path = |path|
 	match path.find_last_index(
 		|st| match st {
 			Item(_) => Bool.True
-			Key(_) => Bool.False
 		},
 	) {
 		Ok(i) => path.take_first(i)
@@ -779,4 +763,14 @@ expect {
 	h = TestHost.start(view, { q: "a", on: Bool.True })
 	h2 = h.write(|m| { ..m, q: "b", on: Bool.False })
 	h.tasks() == [" a", "sock "] and h2.tasks() == [" b"] and h2.lawful()
+}
+
+# A `Keyed` that is no label scope is a plain scope (C1): a write in scope "a" refreshes scope "b".
+expect {
+	inc : Attr({ n : U64 })
+	inc = On("click", 0, Pure(|m, _, _, _| { n: m.n + 1 }))
+	view : View({ n : U64 })
+	view = View.el("div", [], [Keyed("a", View.el("button", [inc], [])), Keyed("b", View.el("p", [], [View.text_of(|m| m.n.to_str())]))])
+	h = TestHost.start(view, { n: 0 }).fire_on("button", 0, "click", "")
+	h.html() == "<div><button></button><p>1</p></div>" and h.lawful()
 }

@@ -18,7 +18,7 @@
 //!   its prototype index, so a block's nodes are `base + 0 .. base + protos.len`.
 //! - Kinds: an element (its tag, its attributes in op order), static text, a text
 //!   hole (a text node whose text is a cell), an anchor (a slot: `each`, `show`,
-//!   `switch`, `keyed`; its children go before it) and a subscription (zero size;
+//!   `switch`; its children go before it) and a subscription (zero size;
 //!   kind `"task"` is a task node). Subscriptions are nodes here, so task nodes have
 //!   a place in document order (`TestHost.tasks`).
 //! - Attributes stay in op order with their kind (static, or a hole kind), so the
@@ -71,7 +71,6 @@ pub const HOLE_STYLE: u8 = 4;
 pub const SLOT_EACH: u8 = 0;
 pub const SLOT_SHOW: u8 = 1;
 pub const SLOT_SWITCH: u8 = 2;
-pub const SLOT_KEYED: u8 = 3;
 pub const SLOT_EACH_SEL: u8 = 4;
 /// An `each_shared`: op EACH_SEL with `n` 1. Its `text` gives the fingerprint of the shared state.
 pub const SLOT_EACH_DEPS: u8 = 5;
@@ -315,7 +314,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// they are in `deps` too: every other reader of the list refreshes).
         pub const Handler = struct { ref: u32, event: *const S, name: []const u8, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {}, reply: Deps = if (use_sets) ALL else {}, drop_self: bool = false, edits: Deps = if (use_sets) 0 else {} };
         /// A dynamic child at an anchor (a comment, or an anchor node). `child` is the template index
-        /// of the item, part or keyed scope. `text` is the flag of a show, the key
+        /// of the item or part. `text` is the flag of a show, the key
         /// of a switch, or the selected key of an each with a selection. Fields a
         /// kind does not use hold a stub.
         /// `gated`: an `each` with a gate, or a SLOT_GATE; `diff` is the gate.
@@ -853,12 +852,16 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             if (use_sets and c.pair_at == i and o.code == EACH_SEL and o.n >= GATE_N) c.pair_at = p.*;
             // Without the gate engine a gate is transparent: its child takes its place.
             if (!use_gates and o.code == EACH_SEL and o.n >= GATE_N) return c.node(b, w, p);
-            // Op KEYED with `n` not 0, or `n` 0 with the label mark, is no `focus_keyed` scope
-            // and makes no slot: a label table (its child compiles with the names of its
-            // masks), a label scope (`n` 1 or the mark: the sets under it are relative to its
-            // labels, a pair with `|`), or a kind it does not know (its sets are all).
+            // Op KEYED makes no slot: a plain scope (`n` 0 with no label mark: its child, with
+            // the sets of the scope around it), a label table (its child compiles with the
+            // names of its masks), a label scope (`n` 1 or the mark: the sets under it are
+            // relative to its labels, a pair with `|`), or a kind it does not know (its sets are all).
             const ka = if (o.code == KEYED) c.str(i, "a") else "";
             const marked = o.code == KEYED and o.n == 0 and ka.len > 0 and ka[0] == LABEL_MARK;
+            if (o.code == KEYED and o.n == 0 and !marked) {
+                if (c.pair_at == i) c.pair_at = p.*;
+                return c.node(b, w, p);
+            }
             // A stored mark: no scope of its own. The each after it is stored (W5); it keeps
             // the pair scope this mark sits under.
             if (c.isStoredMark(i)) {
@@ -866,7 +869,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 if (c.pair_at == i) c.pair_at = p.*;
                 return c.node(b, w, p);
             }
-            if (o.code == KEYED and (o.n != 0 or marked)) {
+            if (o.code == KEYED) {
                 // Without sets a label scope is only its child: nothing to keep.
                 if (!use_sets and (o.n == LABEL_SCOPE or marked or o.n == LABEL_TABLE)) return c.node(b, w, p);
                 const saved = .{ c.table, c.opaque_, c.scope, c.pair, c.pair_at };
@@ -948,7 +951,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     try c.element(b, w, i, p);
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
-                EACH, EACH_SEL, SHOW, KEYED, SWITCH => {
+                EACH, EACH_SEL, SHOW, SWITCH => {
                     const r = if (html) r: {
                         const r = try c.here(b, w);
                         try b.html.appendSlice(gpa, ANCHOR);
@@ -977,7 +980,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         EACH => SLOT_EACH,
                         EACH_SEL => if (o.n == 1) SLOT_EACH_DEPS else SLOT_EACH_SEL,
                         SHOW => SLOT_SHOW,
-                        KEYED => SLOT_KEYED,
                         else => SLOT_SWITCH,
                     };
                     // An each other than the one of the pair scope: its items are outside the pair.

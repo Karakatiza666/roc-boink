@@ -39,9 +39,9 @@ View(s) := [
 	## remounts it when the key changes. One variant for both, as `EachBy`.
 	Switch(U8, Out.Text(s), (Str -> View(s))),
 
-	## A keyed scope: scopes with a different key are disjoint (no form of `Html`
-	## or `Lift` makes one since W6). A key that starts with byte 1 is a label scope
-	## (`Lift.scope`, docs/BOINK_WRITES.md 3.1).
+	## A scope. A key that starts with byte 1 is a label scope (`Lift.scope`,
+	## docs/BOINK_WRITES.md 3.1) or a stored mark (`Lift.stored`). A host treats
+	## any other key as a plain scope: its child alone.
 	Keyed(Str, View(s)),
 
 	## A gated scope (`Lift.each_eq`, `Lift.focus_eq`): its child, an `Each` or

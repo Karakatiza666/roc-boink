@@ -104,7 +104,7 @@ Both keep the rules of the writes doc 10, last paragraph: one model, a handler i
 | O4. A host slot of a boxed value | As O3, with a `Box` in `Template.Call` | No model field | As O3, and a call layout change in every host (web, desktop, DVUI), boink doc 5.12 | As O3 |
 | L3 (any option) | L3 has no generator, so its place is a lens that the user gives. With O1 the user can make it an optional field, so `init!` needs no value | The user states a place, not a value | - | Accepted residual for L3; K0 records it |
 
-Recommendation for K0 to confirm: O1 for templates, the lens form for L3.
+Recommendation for K0 to confirm: O1 for templates, the lens form for L3. K0 decided (section 10): O1 for templates; for L3 a user-declared optional field with a get and put form in place of the lens.
 
 L3 API (stand-in types checked with `roc check`, `.tmp/consolidate/sketch.roc`):
 
@@ -202,7 +202,7 @@ Gate words: "sizes" is the release wasm of counter, jsbench, TodoMVC, stress, sh
 | Step | Work | Files | Gate (budget) | Depends on |
 |---|---|---|---|---|
 | C0 | Measure gates, the fingerprint, quiet in DVUI, read paths, `SLOT_KEYED` | `.tmp/c0/` | Done (section 9) | - |
-| C1 [E][C] | Remove the `focus_keyed` engine path; an unmarked op 7 `n` 0 is a plain scope | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`, `packages/core/Template.roc`, `View.roc` (doc), `TestHost.roc` | New unit test: an unmarked op 7 `n` 0 makes no slot and its holes refresh; `zig build test`; calls and allocs equal; sizes equal or smaller; web; desktop; DVUI | C0 |
+| C1 [E][C] | Remove the `focus_keyed` engine path; an unmarked op 7 `n` 0 is a plain scope | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`, `packages/core/Template.roc`, `View.roc` (doc), `TestHost.roc` | New unit test: an unmarked op 7 `n` 0 makes no slot and its holes refresh; `zig build test`; calls and allocs equal; sizes equal or smaller; web; desktop; DVUI. **Done** (2026-11-25, 9.8) | C0 |
 | C2 [E][C] | Remove the fingerprint; an `each_with` whose set is all refreshes every item after any write that reaches it, item writes too | `packages/core/Lift.roc`, `View.roc`, `TestHost.roc`, `tests/unit/SharedTests.roc`, `zig/boink/src/gen.zig`, `hostlib/engine/engine.zig`, goldens | New test: an unlabelled `each_with`, a row write of the shared state shows in every row (fails with no fingerprint and the old origin rule); `SharedTests` expects updated; `SHARED_BUY_CALLS`, `OUTER_MARK_CALLS` unchanged; calls; allocs; sizes: shared, `outer_tpl`, widgets smaller by 3 KB or more, the rest equal or smaller (F19); goldens (boink version up); web; desktop; DVUI | C0 |
 | C3 | Remove `each_eq`, `focus_eq`, `memo`, `each_policy` from `Html`; the web G axis and its 2 bundles; desktop `gates=false` by default; `examples/gates.roc` and `gates_test` go (DVUI keeps `tests/dvui/apps/gates.roc`); `edits.roc` loses its `each_eq` list; the `TestHostTests` gate expects move to `Lift` forms; the 3.1 workaround in the `Html` docs | `packages/html/Html.roc`, `zig/boink/src/flavor.zig`, `build.zig`, `scripts/release.sh`, `examples/`, `tests/e2e/`, `tests/unit/TestHostTests.roc`, `tests/e2e/parts.txt`; `platforms/desktop/host/build.rs`, `scripts/desktop.sh` | Shorter export list; default release sizes equal; `tests/boink/flavor/` golden; web (`scripts/e2e-web-parts.sh check`); desktop (engine text about -4,979 B, `SCHED_CALLS` equal); DVUI. **Done** (2026-11-24, 9.7) | C0, S5, S6 |
 | C4a | DVUI baseline: hole calls of every DVUI script and app, recorded | `.tmp/c4/` | A table in this doc | C0 |
@@ -210,7 +210,7 @@ Gate words: "sizes" is the release wasm of counter, jsbench, TodoMVC, stress, sh
 | C4c [E][C] | Remove `.quiet()`, `Prop.quiet`, `Attr.quiet`, the quiet bit outside `on_select` (the select mode), `hint_quiet` | `packages/dvui/Prop.roc`, the 5 DVUI files, `packages/core/Attr.roc`, `Template.roc`, `TestHost.roc`, `hostlib/engine/compile.zig`, `engine.zig`; desktop and DVUI adapters (hint strings) | DVUI hole calls as after C4b; web and desktop sizes equal or smaller; calls equal; web; desktop | C4b; before A4 or after A10 |
 | C4d | Measure DVUI with labels, gates on and off; decide the gate engine (if DVUI no longer needs it: a step to remove it, the `Lift` gated forms and the nosets host) | `.tmp/c4/` | A table and a decision in this doc | C4b |
 | C5 | Docs: signals doc 4.6, 4.7 rows; `hostlib/engine/README.md`; writes doc 3.6, 5; `docs/TEMPLATE_TARGETS.md:22`, `:81` (gates are DVUI only, F22); CHANGELOG | docs | Links and line numbers checked against the tree | C1 to C4 |
-| K0 | Decide the place (4.1.1): build O1 and O2 in TodoMVC template copies, measure size and calls; record why O3 and O4 are or are not possible; record the decision in this doc | `experiments/k0-place/` (no held file; may run early) | A table of measured bytes and calls; the decision | C0 |
+| K0 | Decide the place (4.1.1): build O1 and O2 in TodoMVC template copies, measure size and calls; record why O3 and O4 are or are not possible; record the decision in this doc | `experiments/k0-place/` (no held file; may run early) | A table of measured bytes and calls; the decision. **Done** (2026-11-25, section 10; probes in `.tmp/k0/`) | C0 |
 | K1 [E][C] | Engine and core: `Sub("derive", ...)` at the root, run at mount and before the pass, kind 11 cut-off, `\|` of its paths into the write, the order load error; check host lines; `View.render` and `TestHost` apply derives; the adapters pass kind 11 | `hostlib/engine/*.zig`, `packages/core/{Ctx,View,Template,TestHost}.roc`, `platforms/web/host/`; `platforms/desktop/engine/engine.zig`; DVUI host if it runs derives | New `tests/e2e/derived_test.roc`; a mutant with a too narrow read label fails on the check host; render law; sizes: at most +400 B per app with no derive; allocs; web; desktop; DVUI | K0 |
 | K2 | L3 `Html.computed`; L3 TodoMVC uses it for `left` | `packages/html/Html.roc`, `examples/todomvc/` | TodoMVC calls equal or lower, its 15 tests; size of TodoMVC stated | K1, M1 |
 | K3 | boink `{@derived x : T = e}` with its errors (O1, or K0's choice); template TodoMVC uses it; `boink explain` | `zig/boink/src/{parse,gen,scope}.zig`, goldens; `zig/boink/src/lsp_analyze.zig` | Goldens (new `tests/boink/derived`, `err_derived_*`); boink-lsp-test (a new check fails without the change); calls; web | K2 |
@@ -424,3 +424,112 @@ Measured 2026-11-24 in a clean worktree at `e9bf906` with only the C3 changes (`
 | `zig build release` | 4 bundles (`boink`, `boink-html`, `boink-signals`, `boink-signals-check`) |
 | Desktop (`BOINK_ENGINE_GATES` now off by default) | desktop-test passes; `SCHED_CALLS` ticker 202 (limit 233), as before; 25 alloc lines, identical; engine text 299,303 -> 294,324 B (-4,979); `libhost.a` 214,475,238 -> 214,399,304 B (-75,934) |
 | DVUI | dvui-check, dvui-test-engine, dvui-test pass |
+
+### 9.8 C1 result
+
+Measured 2026-11-25 in a clean worktree at `8f4c319` with only the C1 changes (`.tmp/wt-c1`; baseline worktree `.tmp/wt-c1base` at `8f4c319`). Logs: `.tmp/c1/`.
+
+| Item | Result |
+|---|---|
+| Engine | Op 7 with `n` 0 and no label mark is a plain scope: its child, with the sets of the scope around it (a pair scope goes through to its child) [source: `hostlib/engine/compile.zig`, `node`]. `SLOT_KEYED`, the block kind `keyed`, the sibling skip, `childOn` and the `focus_keyed` line of the debug check are gone; an origin step is always an item |
+| `TestHost` | Every `View.Keyed` is a plain scope; `LKeyed` and the step `Key` are gone |
+| Tests | `hostlib/engine/engine_scope_test.zig`: a write in one plain scope refreshes the hole of its sibling, one block, no slot. Two `compile_html_test.zig` tests: no slot (HTML), the sets of the scope around (sets). A `TestHost.roc` expect: a write in scope "a" refreshes scope "b". Mutants: the old engine path fails 3 engine tests (the sibling hole stays "b0"); without the plain-scope case (an unknown kind, all) the sets test fails; the old `TestHost` fails the expect |
+| Release wasm, 77 apps (`-Dboink-release`, `--opt=speed`) | 39 boink apps smaller by 553 to 577 B (counter 75,975 -> 75,398; todomvc 158,517 -> 157,944; widgets 488,130 -> 487,558); the 38 reference apps (Joy, calculator) byte-identical |
+| `zig build test`, `boink-test` | pass |
+| e2e-web-1, e2e-web-2 | 25 and 26 tests pass |
+| l3-sets, `boink-ops-diff.sh`, parity-web | 21 passed; the ops-diff lines are the same as at the baseline (todomvc 200 -> 149, jsbench 12027 -> 12015, stress 6571 -> 3948); all scripts passed |
+| Desktop | desktop-test passes; `SCHED_CALLS` ticker 202 (limit 233); 25 alloc lines, identical; engine text 294,324 -> 291,966 B (-2,358) |
+| DVUI | dvui-check, dvui-test-engine, dvui-test pass |
+
+## 10. K0: where `computed` lives
+
+Measured 2026-11-25 in a clean worktree at `8f4c319` (`.tmp/wt-k0`), roc nightly in `tools/roc/roc`. Probes and scripts: `.tmp/k0/`. `probes/*.roc` are type-check and run probes (`roc check`, then `roc build` and run). `mk_tpl.py` (O1) and `mk_o2.py` (O2) make the template variants from boink 0.14.0's output for `examples/todomvc_tpl/TodoMvc.boink`. `build.sh` builds them (`scripts/roc-build-app.sh`, `--opt=size`, release flavor; `release-ops` for the template copies). `run.sh` and `drive.mjs` are the C0 driver with the 12 TodoMVC steps. Copies of every variant: `variants/` (`T*` template, `k0_l3*` L3). Logs: `size.log`, `check.log`, `calls.jsonl`. No tracked file changed except this one.
+
+Limit of the method: no engine runs a derive yet (that is K1). In each variant the derive is a root subscription op of kind `derive` (op 8, a handler with a Ctx). Its act is built and linked, but no host calls it. Its change report is `Ctx.edit!(ctx, "derive", label)`, a stand-in for the kind 11 report with the same size. So the byte numbers are the Roc side of each option. The engine side (K1, budget +400 B) is the same for O1 and O2.
+
+### 10.1 Type checks on the current nightly
+
+| Probe | What it checks | Result |
+|---|---|---|
+| `probes/o1.roc` (O1) | `init` without `left`; the derive adds it and writes only a change; a user record update `{ ..m, todos: ... }` keeps it; `==`; the derived JSON codec (keep, D4) | Type-checks and runs: `holes 0 2 0; changed [True, False, True]; m1 == m2 True`, `saved {"filter":"all","left":0,"todos":[true,true,true]}` |
+| `probes/o1_dec.roc` (O1, keep load) | JSON without `left`, and with it, into a Model with `left ?: U64` | `Ok(99)` (missing; default 99), `Ok(7)` |
+| `probes/o1_drop.roc` (O1, keep load after the derived field is gone) | JSON with `left` into a Model without it | `Ok(1)`: the extra field is ignored |
+| `probes/o1_err.roc` (O1, errors) | User code reads `m.left`; a user handler writes `{ ..m, left: 3 }` | The read is a type error: "The left field is optional, but it is being accessed as if it is always present. ... Use .? to access it". The write type-checks, so boink must catch it (DERIVED WRITTEN) |
+| `.tmp/k0/variants/T3` (O2) | The wrapper `{ user : Model, derived : { left : U64 } }` | Type-checks only after the user's `init!` moves out of the module. In place, the nested `Model` names the wrapper, and the user's own `init! : Str, Ctx(Model) => Model` fails: "This record is missing these fields: derived, user" |
+| `probes/o3.roc` (O3) | An engine-held cache whose type names only `s`: `Cache(s) := [Cache({ next : s -> (Bool, Cache(s)), read : U64 -> Str })]`, with two derives of different types (`U64`, `List(Str)`) in one `List(Cache(Model))` | Type-checks and runs: `True 1 -> 2; False all,x -> all,x`. The value is captured in a closure, so the host needs no type for it |
+| `probes/o4.roc` (O4) | A boxed value of the derive's own type: `{ run : s -> Box(k), read : Box(k) -> Str }`, two derives in one list | Type error: "The two elements in this list have incompatible types": `Derive(Model, U64)` and `Derive(Model, List(Str))`. A template holds all its ops in one list, so O4 fails with two derived types. When the box is a closure, O4 becomes O3 |
+
+### 10.2 Wasm size (release, `--opt=size`)
+
+Template TodoMVC (`release-ops`). `T0` is boink's output copied and built by `build.sh`; it has the same size as `boink build` of the app (92,908 B, `.tmp/k0/log-k0size-T0.txt`). "Δ" is against `T0`.
+
+| Variant | What | Size (B) | Δ |
+|---|---|---|---|
+| T0 | Today: the two `left` holes call `left(model)`, read set all | 92,908 | 0 |
+| T1f | O1: only `left ?: U64` added to `Model`, not used | 93,441 | +533 |
+| T1 | O1, one derive: field, derive act, holes read `m.?left ?? crash "..."` (read set `left`) | 95,666 | +2,758 |
+| T1z | T1 with `?? 0` in place of the `crash` (only possible for a known type) | 95,480 | +2,572 |
+| T2 | O1, two derives (`ndone` for the `{#if}` of "Clear completed") | 97,321 | +4,413 (second: +1,655) |
+| T3f | O2: only the wrapper and the `.user` lift of every hole, keys call and handler; the `init!` zoom | 92,695 | -213 |
+| T3 | O2, one derive | 94,414 | +1,506 |
+| T3b | O2, two derives | 95,951 | +3,043 (second: +1,537) |
+
+L3 TodoMVC (`examples/todomvc/app.roc`, release). The `computed` node is the 4.1 sketch in the app (`computed(label, get, put, f)`). The user adds `left ?: U64` to `Model`, and the holes are in `Html.scope("/left", ...)`.
+
+| Variant | Size (B) | Δ |
+|---|---|---|
+| L0 (today) | 110,648 | 0 |
+| L1, one computed | 112,288 | +1,640 |
+| L1b, two computed | 113,307 | +2,659 (second: +1,019) |
+
+Where the bytes of O1 go [measured: T1f, T1z]: the optional field alone costs 533 B, the `crash` texts of the two readers 186 B, and the derive with its Ctx table and op path the rest. O2's wrapper lift costs nothing (-213 B). So O2 is 1,252 B smaller than O1 for the first derive and 118 B smaller for each next one.
+
+### 10.3 Hole calls, L3 and template TodoMVC (12 steps of C0)
+
+Measured with the check host (C0 driver, `run.sh k0c 8811 ...`, `calls.jsonl`; "calls" is the sum of `app.stats.calls` over the steps). No engine runs a derive, so O1 is computed from two measured builds. "Today" is the app. "No left wake" puts the two `left` holes on a read path that no write names, so they are called only at mount: these are the calls of the readers of a derived place whose value does not change (its render law breaks, as expected: the holes go stale). Then O1 adds 2 reader calls for each step where `left` changed and the readers were not called anyway, and 1 derive call for each step whose write meets its read set (todos). By hand from the step list: `left` is 1, 2, 3, 2, -, -, -, 0, 3, 2, 1, 1; the derive runs at steps 1 to 4 and 8 to 12 (9 calls; the 3 filter steps write only `filter`).
+
+| App | Today: calls per step | Sum | No left wake: per step | Sum | O1 holes (no left wake + readers) | O1 derive calls | O1 Roc calls in all |
+|---|---|---|---|---|---|---|---|
+| L3 TodoMVC | 16 12 12 11 16 12 17 19 19 7 11 7 | 159 | 16 10 10 9 16 12 17 17 17 5 9 5 | 143 | 143 + 2 x 7 = 157 | 9 | 166 |
+| Template TodoMVC (`T0`, `T0n`) | 15 15 15 11 6 10 14 19 19 7 11 7 | 149 | 15 15 15 9 4 8 12 17 17 5 9 5 | 131 | 131 + 2 x 5 = 141 (the readers are called at steps 1 to 3 anyway) | 9 | 150 |
+
+| Fact | Value |
+|---|---|
+| Hole calls | L3: 159 -> 157. Template: 149 -> 141 (today the template's `left` holes read all, so they wake on the filter steps too) |
+| Roc calls with the derive counted | L3: 159 -> 166; template: 149 -> 150. In this script `left` changes at 7 of the 9 steps that write todos, so the cut-off saves little |
+| Passes over the todo list (`keep_if`, E4) | Today: one per `left` hole call (L3: 16 after the mount; template: 2 per step, 24 [inferred for steps 1 to 3, where both builds call them]). O1: one per derive call (9). The readers are O(1). With `?n=100` todos the work moves from readers to the derive [inferred] |
+| O2, O3 | The same counts: each is a place read by path with the same cut-off [inferred] |
+
+### 10.4 Options compared
+
+| | O1: optional field boink adds to `Model` | O2: generated wrapper model | O3: engine cache, a closure | O4: host slot of a boxed value |
+|---|---|---|---|---|
+| Type-checks on the nightly | Yes (10.1) | Yes, but the user's `init!` in `<script module>` breaks unless boink moves or renames it | Yes, as a closure type (10.1) | No, with two derived types (10.1) |
+| Bytes, first derive / each more (template TodoMVC) | +2,758 / +1,655 | +1,506 / +1,537 | Not built: needs a new `Template.Call` or `Template.Op` field and an engine slot (below) | Not possible |
+| Bytes, L3 | +1,640 / +1,019 (user field) | No L3 form (no generator) | Not built | - |
+| Hole calls | 10.3 (a model place: read by path, cut off by the compare) | Same as O1 (a model place, `derived.left`) | Same as O1 if its `next` gives the change flag [inferred] | - |
+| What the user's types show | Their own `Model`, with the field they named in `{@derived}`, optional. Script code reads it with `m.?left`. Template holes read `{left}` (boink binds it) | The wrapper is the app's `Model`: the `init!` and `keep` signatures of `app.roc` (user code), tests that build a model, Roc errors there. That is a framework type in a user's signature (writes doc 10) | Nothing | - |
+| Ctx and tasks | No change | Every handler with a Ctx, and `init!`, gets a `Ctx.zoom` per call (a record of 3 closures per call) [inferred: `packages/core/Ctx.roc:227`]. TodoMVC has no Ctx handler, so 10.2 does not show this cost | No change | - |
+| Paths, `boink explain`, check host lines | `left`, as written | Every path gets `user.` (`user.todos`), or boink removes it again for display | New hole kind; the check host must call `next` again to check | - |
+| keep (D4) | The JSON gets `left`. A load with or without it works, both ways (10.1). Adding or removing a `{@derived}` in dev keeps the model | The JSON shape changes when the first derive comes, unless boink always wraps, or its generated `keep` saves only `.user` | The cache is not in the model: nothing to keep, the derive runs at mount | - |
+| devSwap (markup edit, no build) | A new `{@derived}` changes the `Model` type and adds code: a build (the keep path). A reader moved in markup: no build (its read bit is spec data) | The same | A new derive is code: a build | - |
+| Render law, `TestHost` | `View.render` and `TestHost` run the derives first (K1 row). A reader before any derive crashes with a message that names the hole, so a missed derive is loud | The same | Needs a new `View` variant that carries an erased value, so each lift gets more code (4.1 "Carrier") | - |
+| Engine and hosts | As K1: a root `Sub("derive", ...)`, no ABI change | As K1 | An engine slot per derive (a box held and freed by the host); a new call kind that gives `(Bool, Cache)`; reader holes that get the cache. In 3 ABIs: web `host.zig`, desktop C ABI, DVUI engine | Same as O3 |
+| What fails, and what the user sees | `m.left` in script code: Roc's ".? to access it" message. A statement in a handler that writes it: boink DERIVED WRITTEN. A write through a helper: the check host's "derived written" line. `Model` is not a record type written in the script: boink DERIVED MODEL (new) | Roc errors about `{ user : ..., derived : ... }` in `app.roc` and in `<script module>` code | - | - |
+
+### 10.5 Decision
+
+| Point | Decision | Why |
+|---|---|---|
+| Templates | O1: boink adds `name ?: T` to the record type of `Model` in `<script>`, for each `{@derived name : T = e}` | It is the only option that keeps the user's own `Model` in every user signature (`app.roc`, `<script module>`, tests, `keep`). It needs no Ctx zoom and no ABI change, and the keep JSON stays compatible when a derive is added or removed. O2 is 1.25 KB smaller for the first derive, but it puts the wrapper into `app.roc`'s `init!` signature (the writes doc 10 rule), and it adds a zoom to each Ctx handler call. O3 type-checks, but it needs an ABI change in 3 hosts and a new `View` variant. O4 does not type-check |
+| L3 | The user declares the place as an optional field (`left ?: U64`, with no change to `init!`) and calls `Html.computed(label, get, put, f)` (L1 form, +1,640 B). No framework type in their signatures: `get` and `put` are plain functions. The node is in the tree, not a free cell | L3 has no generator, so no boink-owned place exists without O3. O3 is the only field-free form, and it costs the ABI change above. This is the residual that 4.1.1 recorded |
+| Size work for K3 | Emit one reader function per derived name (`boink_d_left = \|m\| m.?left ?? crash "..."`), so there is one crash text per name, not one per reader [inferred: about -90 B in T1] | 10.2: the crash texts cost 186 B for 2 readers |
+
+### 10.6 Changes to K1 to K4
+
+| Step | Change |
+|---|---|
+| K1 | No change to the carrier. Add: the report is a new `Ctx` method (`Ctx.say!` kind 11), because `say!` is not exported [source: `packages/core/Ctx.roc:282-283`]. The probes used `Ctx.edit!` as a stand-in. `View.render` and `TestHost` run the derives before any reader (a reader of a missing optional field crashes). Size gate as planned (+400 B, app with no derive) |
+| K2 | API from the measured L1 form: `Html.computed : Str, (s -> Try(k, e)), (s, k -> s), (s -> k) -> View(s) where [k.is_eq : k, k -> Bool]` (get, put, compute), in place of the `Lens` form. The user's place is an optional field. Gate: L3 TodoMVC at most +1,700 B, calls as in 10.3 |
+| K3 | boink writes `name ?: T` into the `Model` record type of `<script>`; holes bind `name` through one reader function (10.5); the derive act compares with `m.?name`. New error DERIVED MODEL: `Model` is not a record type written in `<script>`, so boink cannot add the field. DERIVED, DERIVED WRITTEN and DERIVED CYCLE stay. `boink explain` shows the derived place. Gate: template TodoMVC at most +2,800 B with one derive (T1: +2,758) |
+| K4 | No change |
