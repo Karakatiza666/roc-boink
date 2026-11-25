@@ -23,11 +23,10 @@ View(s) := [
 	## An `each` with a watched text hole: kind, keys hole, watched hole, item
 	## template. The host calls the watched hole at each refresh of the list.
 	## Kind 0 (`each_sel`): the hole gives the selected key; when it changes,
-	## the old and the new selected item refresh. Kind 1 (`each_with`): the
-	## hole gives a fingerprint of the shared state that the items read; when
-	## it changes, all items refresh (a host with read sets uses the labels of the
-	## pair scope around it instead). One variant for both: each variant costs
-	## code in each lift (docs 7.2).
+	## the old and the new selected item refresh. Kind 1 (`each_with`): the host
+	## does not call the hole; a write that reaches the list (by the labels of the
+	## pair scope around it, else every write) refreshes all items. One variant
+	## for both: each variant costs code in each lift (docs 7.2).
 	EachBy(U8, Out.Keys(s), Out.Text(s), View(s)),
 
 	## Flag hole ("" is false) and the part to show when it is true.

@@ -42,8 +42,8 @@ LAttr(s) := [
 ]
 
 # The selection of an `each_sel`: selected key hole and its last value. Declared before `Live` (10).
-# `HasDeps`: the fingerprint hole of an `each_with` and its last value.
-LSel(s) := [NoSel, HasSel(Out.Text(s), Str), HasDeps(Out.Text(s), Str)]
+# `AllItems`: an `each_with`, whose items all refresh at each refresh (no read sets here).
+LSel(s) := [NoSel, HasSel(Out.Text(s), Str), AllItems]
 
 # What the host keeps for each mounted node.
 Live(s) := [
@@ -229,10 +229,10 @@ mount = |node, model, env, path, st|
 			(LEl(tag, las, lcs), st2)
 		}
 		Each(keys, item) => mount_each(keys, item, NoSel, model, env, path, st)
-		EachBy(kind, keys, f, item) => {
+		EachBy(1, keys, _, item) => mount_each(keys, item, AllItems, model, env, path, st)
+		EachBy(_, keys, f, item) => {
 			v = Out.str(f, model, env)
-			lsel = if (kind == 1) HasDeps(f, v) else HasSel(f, v)
-			mount_each(keys, item, lsel, model, env, path, { ..st, evals: st.evals + 1 })
+			mount_each(keys, item, HasSel(f, v), model, env, path, { ..st, evals: st.evals + 1 })
 		}
 		Show(f, c) => {
 			st1 = { ..st, evals: st.evals + 1 }
@@ -343,16 +343,13 @@ refresh = |live, model, env, path, origin, w, g, st|
 				_ => Err(All)
 			}
 			# The old and the new selected key, when the selection changed, or all
-			# items, when the shared state changed. These items refresh fully.
+			# items of an `each_with`. These items refresh fully.
 			(lsel2, fan, st0) = match lsel {
 				HasSel(f, old) => {
 					v = Out.str(f, model, env)
 					(HasSel(f, v), if (v == old) [] else [old, v], { ..st, evals: st.evals + 1 })
 				}
-				HasDeps(f, old) => {
-					v = Out.str(f, model, env)
-					(HasDeps(f, v), if (v == old) [] else olds.map(|(k, _)| k), { ..st, evals: st.evals + 1 })
-				}
+				AllItems => (AllItems, olds.map(|(k, _)| k), st)
 				NoSel => (NoSel, [], st)
 			}
 			if w == Select {

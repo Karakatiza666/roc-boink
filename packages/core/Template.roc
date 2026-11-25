@@ -27,9 +27,8 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## (`a` kind, `b` argument, `act`; `n` the handler's mode in bits 0 to 2, and from
 	## boink with bit 3 set, its write set in bits 4 and up), 0 nothing (a subscription without a
 	## handler; a host skips it), 9 each with a watched hole (`keys`; `n` 0: `text`
-	## gives the selected key; `n` 1: `text` gives the fingerprint of the shared
-	## state of an `each_with`, which a host with read sets does not call under a pair
-	## scope; `n` 2 and up: a gate, `gates[n - 2]` compares
+	## gives the selected key; `n` 1: an `each_with`, whose `text` the host does not
+	## call (a write that reaches it refreshes all items); `n` 2 and up: a gate, `gates[n - 2]` compares
 	## the part before and after a full write, and its child is an `each` (a
 	## gated list) or the part of a `focus_eq` (one scope)). A task node is a subscription of kind
 	## "task" (`View.task`). Attributes follow their element: 10 static

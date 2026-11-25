@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The `each_with` fingerprint is gone (docs/BOINK_CONSOLIDATE.md C2)
+
+- `Lift.each_with` and boink's outer-field `{#each}` give no `Str.inspect` fingerprint of the shared state, and the engine and `TestHost` call no watched hole for them. A write that reaches the list refreshes all its items, an item write too: with a pair scope (`scope("rows|shared", ...)`) or boink's set, a write of the shared side; unlabelled (all), or on a host without sets, every write. Wider for an unlabelled list, never wrong. Apps with an `each_with` are smaller.
+
 ### `<boink:media>` in templates (docs/COLOR_SCHEME_DESIGN.md M3)
 
 - `<boink:media feature="prefers-color-scheme" on={...} />` and `<boink:media feature="prefers-reduced-motion" on={...} />` lower to the subscription of `Html.on_scheme` and `Html.on_reduced_motion`: `Sub("media", "<feature>\n<keyword>\n<keyword>", On("media", ...))`. `event` is the keyword (`"dark"` or `"light"`, `"reduce"` or `"no-preference"`). The handler runs once when the node mounts, then on each change (docs/TEMPLATES_DESIGN.md 4.7).

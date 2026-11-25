@@ -5,7 +5,7 @@ import html.Html
 
 ## Shared state (docs/BOINK_SHARED_STATE.md): `each_with` over
 ## `Lens.shared({})`, a `focus` of `local.with_shared(...)`, and the refresh rule
-## of the shared fingerprint on a host without read sets (TestHost).
+## of an `each_with` on a host without read sets (TestHost): all items, at each write.
 SharedTests :: [].{}
 
 Row : { id : Str, n : I64 }
@@ -41,17 +41,17 @@ shared_view = Html.el(
 	],
 )
 
-# A row write that does not change the shared state refreshes only its row.
-# Holes called: the keys, the fingerprint of the shared state, the row's text.
+# A row write refreshes all rows (C2: no fingerprint); only its row's text changes.
+# Holes called: the keys and the three rows' texts.
 expect {
 	h = TestHost.start(shared_view, start).fire_on("i", 1, "click", "")
-	h.lawful() and h.writes() == 1 and h.evals() == 3 and h.html().contains("r2:1:a")
+	h.lawful() and h.writes() == 1 and h.evals() == 4 and h.html().contains("r2:1:a")
 }
 
-# A row write of the shared state refreshes all rows.
+# A row write of the shared state shows in every row (C2: the other rows refresh with no fingerprint).
 expect {
 	h = TestHost.start(shared_view, start).fire_on("s", 0, "click", "")
-	h.lawful() and h.writes() == 3 and h.html().contains("r3:0:a!")
+	h.lawful() and h.writes() == 3 and h.html().contains("r1:0:a!") and h.html().contains("r2:0:a!") and h.html().contains("r3:0:a!")
 }
 
 # A root write of the shared state refreshes all rows.
@@ -68,8 +68,8 @@ expect {
 
 # Without `each_with`: a plain `each` over a pair of the row and the shared
 # state. A row write of the shared state refreshes only that row, so the other
-# rows are stale and the render law breaks. This is why `each_with` watches
-# the shared state.
+# rows are stale and the render law breaks. This is why `each_with` refreshes
+# all its rows.
 expect {
 	pairs : Lens(Model, List(Html.Shared(Row, { tag : Str })))
 	pairs = Lens.new(

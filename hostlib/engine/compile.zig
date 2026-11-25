@@ -72,7 +72,7 @@ pub const SLOT_EACH: u8 = 0;
 pub const SLOT_SHOW: u8 = 1;
 pub const SLOT_SWITCH: u8 = 2;
 pub const SLOT_EACH_SEL: u8 = 4;
-/// An `each_shared`: op EACH_SEL with `n` 1. Its `text` gives the fingerprint of the shared state.
+/// An `each_with`: op EACH_SEL with `n` 1. The engine does not call its `text`; a write that reaches it refreshes all items.
 pub const SLOT_EACH_DEPS: u8 = 5;
 /// A gated part (`Lift.focus_eq`): op EACH_SEL with `n` 2 + its gate number before a node that is not an
 /// `each`. One child block, refreshed after a full write only when `diff` says the part
@@ -326,8 +326,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// The `deps` of an `each_with` (op 9, `n` 1) on a host with sets: what its items
         /// watch, when the each is directly under a pair scope (`rows|shared`, its second
         /// side) or its op's `b` states the set (boink: the outer fields the items read); else
-        /// all. A write that overlaps labelled ones refreshes every item with no fingerprint
-        /// call (W4); an unlabelled one (all) keeps the fingerprint (W6).
+        /// all. A write that overlaps them refreshes every item, an item write too (W4, C2).
         pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps, stored: bool = false, fold: bool = false };
         /// A subscription. Tree: `ref` is its zero-size node.
         /// `mode` and `deps`: those of its handler, from the op's `n` (bits 0 to 2 the mode;
@@ -996,7 +995,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     const deps0 = if (is_each) c.sideSets(ob, 1, i, true) else c.sets(ob, 0, true);
                     // An `each_with` that is not labelled watches all: its items read a shared
                     // part the sets do not name (under a plain label scope its scope missed a
-                    // write of that part, W6). The engine calls its fingerprint.
+                    // write of that part, W6). Every write refreshes all its items (C2).
                     const deps = if (use_sets and kind == SLOT_EACH_DEPS and !labelled) ALL else deps0;
                     try b.slots.append(gpa, .{
                         .kind = kind,

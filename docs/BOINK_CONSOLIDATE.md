@@ -203,7 +203,7 @@ Gate words: "sizes" is the release wasm of counter, jsbench, TodoMVC, stress, sh
 |---|---|---|---|---|
 | C0 | Measure gates, the fingerprint, quiet in DVUI, read paths, `SLOT_KEYED` | `.tmp/c0/` | Done (section 9) | - |
 | C1 [E][C] | Remove the `focus_keyed` engine path; an unmarked op 7 `n` 0 is a plain scope | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`, `packages/core/Template.roc`, `View.roc` (doc), `TestHost.roc` | New unit test: an unmarked op 7 `n` 0 makes no slot and its holes refresh; `zig build test`; calls and allocs equal; sizes equal or smaller; web; desktop; DVUI. **Done** (2026-11-25, 9.8) | C0 |
-| C2 [E][C] | Remove the fingerprint; an `each_with` whose set is all refreshes every item after any write that reaches it, item writes too | `packages/core/Lift.roc`, `View.roc`, `TestHost.roc`, `tests/unit/SharedTests.roc`, `zig/boink/src/gen.zig`, `hostlib/engine/engine.zig`, goldens | New test: an unlabelled `each_with`, a row write of the shared state shows in every row (fails with no fingerprint and the old origin rule); `SharedTests` expects updated; `SHARED_BUY_CALLS`, `OUTER_MARK_CALLS` unchanged; calls; allocs; sizes: shared, `outer_tpl`, widgets smaller by 3 KB or more, the rest equal or smaller (F19); goldens (boink version up); web; desktop; DVUI | C0 |
+| C2 [E][C] | Remove the fingerprint; an `each_with` whose set is all refreshes every item after any write that reaches it, item writes too | `packages/core/Lift.roc`, `View.roc`, `TestHost.roc`, `tests/unit/SharedTests.roc`, `zig/boink/src/gen.zig`, `hostlib/engine/engine.zig`, goldens | New test: an unlabelled `each_with`, a row write of the shared state shows in every row (fails with no fingerprint and the old origin rule); `SharedTests` expects updated; `SHARED_BUY_CALLS`, `OUTER_MARK_CALLS` unchanged; calls; allocs; sizes: shared, `outer_tpl`, widgets smaller by 3 KB or more, the rest equal or smaller (F19); goldens (boink version up); web; desktop; DVUI. **Done** (2026-11-25, 9.9) | C0 |
 | C3 | Remove `each_eq`, `focus_eq`, `memo`, `each_policy` from `Html`; the web G axis and its 2 bundles; desktop `gates=false` by default; `examples/gates.roc` and `gates_test` go (DVUI keeps `tests/dvui/apps/gates.roc`); `edits.roc` loses its `each_eq` list; the `TestHostTests` gate expects move to `Lift` forms; the 3.1 workaround in the `Html` docs | `packages/html/Html.roc`, `zig/boink/src/flavor.zig`, `build.zig`, `scripts/release.sh`, `examples/`, `tests/e2e/`, `tests/unit/TestHostTests.roc`, `tests/e2e/parts.txt`; `platforms/desktop/host/build.rs`, `scripts/desktop.sh` | Shorter export list; default release sizes equal; `tests/boink/flavor/` golden; web (`scripts/e2e-web-parts.sh check`); desktop (engine text about -4,979 B, `SCHED_CALLS` equal); DVUI. **Done** (2026-11-24, 9.7) | C0, S5, S6 |
 | C4a | DVUI baseline: hole calls of every DVUI script and app, recorded | `.tmp/c4/` | A table in this doc | C0 |
 | C4b | DVUI labels: `sets` in the DVUI host, `Dvui.scope` and `.writes` (`Prop.writes`), labels in the DVUI apps | `platforms/dvui/host/engine/engine.zig`, `packages/dvui/Dvui.roc`, `Prop.roc`, `examples/dvui/`, `tests/dvui/` | DVUI; hole calls per script equal or lower than C4a; DVUI host size growth stated; nothing outside DVUI changes | C4a |
@@ -439,6 +439,23 @@ Measured 2026-11-25 in a clean worktree at `8f4c319` with only the C1 changes (`
 | e2e-web-1, e2e-web-2 | 25 and 26 tests pass |
 | l3-sets, `boink-ops-diff.sh`, parity-web | 21 passed; the ops-diff lines are the same as at the baseline (todomvc 200 -> 149, jsbench 12027 -> 12015, stress 6571 -> 3948); all scripts passed |
 | Desktop | desktop-test passes; `SCHED_CALLS` ticker 202 (limit 233); 25 alloc lines, identical; engine text 294,324 -> 291,966 B (-2,358) |
+| DVUI | dvui-check, dvui-test-engine, dvui-test pass |
+
+### 9.9 C2 result
+
+Measured 2026-11-25 in a clean worktree at `33f8473` with only the C2 changes (`.tmp/wt-c2`; baseline worktree `.tmp/wt-c2base` at `33f8473`); `zig build test`, desktop and DVUI ran at `6e079cb` with the same engine and core files (M3 changed only boink). Logs: `.tmp/c2/`.
+
+| Item | Result |
+|---|---|
+| Engine | `watchChanged` calls no hole for an `each_with` slot: a write that reaches its `deps` (all when unlabelled; every write without sets) refreshes all items, an item write too. The debug check does not compare a fingerprint [source: `hostlib/engine/engine.zig`, `watchChanged`, `verifySlot`] |
+| Core | `Lift.each_with` gives `""` as its watched hole; `TestHost` keeps `AllItems` (no hole call) in place of `HasDeps` |
+| boink 0.14.1 | The outer-field `{#each}` hole is `""` (one arm for each list, no dedup); goldens: the version line, and `Features.roc` arm 6 |
+| Tests | `hostlib/engine/engine_each_with_test.zig`: an unlabelled `each_with`, a row write of the shared state shows in all 3 rows, then a root write; with and without sets. `SharedTests.roc`: a row write calls 4 holes (keys, 3 rows; was 3 with the fingerprint) and writes 1; a row write of the shared state shows in every row. Mutants: the old `watchChanged` with a constant fingerprint fails both engine tests (row r1 stays "a"); the old `TestHost` fails 3 `SharedTests` expects (`:46`, `:52`, `:64`) |
+| Release wasm, 78 apps (`-Dboink-release`, `--opt=speed`) | shared 125,124 -> 118,014 (-7,110); widgets 487,558 -> 480,379 (-7,179); outer_tpl 75,536 -> 71,117 (-4,419); the 37 other boink apps -12 B (`watchChanged`); the 38 reference apps byte-identical |
+| Calls | `SHARED_BUY_CALLS` 23 and `OUTER_MARK_CALLS` 100 unchanged (their lists are labelled); `boink-ops-diff.sh` lines the same as at the baseline (todomvc 200 -> 149, jsbench 12027 -> 12015, stress 6571 -> 3948); l3-sets 21 passed |
+| `zig build test`, `boink-test`, `boink-lsp-test` | pass |
+| e2e-web-1, e2e-web-2, parity-web | 26 and 26 tests pass (allocs in limits); all scripts passed |
+| Desktop | desktop-test passes; `SCHED_CALLS` ticker 202 (limit 233); 25 alloc lines, identical to C1; engine text 291,966 -> 291,835 B (-131) |
 | DVUI | dvui-check, dvui-test-engine, dvui-test pass |
 
 ## 10. K0: where `computed` lives

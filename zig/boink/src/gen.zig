@@ -8,7 +8,7 @@ const scopem = @import("scope.zig");
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.14.0";
+pub const version = "0.14.1";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -2465,25 +2465,15 @@ pub const Gen = struct {
             g.next_deps = if (g.component) ALL_FIELDS else (try g.placeBits(sel)) | (try g.enclosingBits());
             by = .{ .kind = 0, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
         } else if (info.outer.items.len > 0) {
-            // Fingerprint of the outer fields.
+            // An `each_with` of the outer fields: the host does not call its hole; a write of them refreshes all items (C2).
             g.table = .texts;
-            var r: Buf = .{};
+            const r = try Buf.of(g.a, "\"\"");
             const o = info.outer.items;
-            const base = try g.rootGet("m");
-            if (o.len == 1 and std.mem.eql(u8, g.fieldType(o[0]) orelse "", "Str")) {
-                try r.f(g.a, "{s}.{s}", .{ base, o[0] });
-            } else if (o.len == 1) {
-                try r.f(g.a, "Str.inspect({s}.{s})", .{ base, o[0] });
-            } else {
-                try r.s(g.a, "Str.inspect((");
-                for (o, 0..) |fname, i| try r.f(g.a, "{s}{s}.{s}", .{ if (i > 0) ", " else "", base, fname });
-                try r.s(g.a, "))");
-            }
             const what = try g.print("{{#each}} outer fields: {s}", .{try std.mem.join(g.a, ", ", o)});
             var od: u64 = try g.enclosingBits();
             for (o) |fname| od |= try g.fieldBit(fname);
             g.next_deps = if (g.component) ALL_FIELDS else od;
-            by = .{ .kind = 1, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
+            by = .{ .kind = 1, .hole = try g.addArm(&g.texts, false, ea.open, what, &.{}, r) };
         }
         // Keys hole.
         g.table = .keys;

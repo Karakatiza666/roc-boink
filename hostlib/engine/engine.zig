@@ -414,8 +414,7 @@ pub fn Engine(comptime H: type) type {
 
         const SlotState = struct {
             kids: std.ArrayList(u32) = .empty,
-            /// The current key of a switch, the selected key of an each with a selection,
-            /// or the fingerprint of the shared state of an `each_shared`.
+            /// The current key of a switch, or the selected key of an each with a selection.
             key: std.ArrayList(u8) = .empty,
         };
 
@@ -930,17 +929,14 @@ pub fn Engine(comptime H: type) type {
         // The old selected key, while `watchChanged` reports a change of a selection.
         pub var SEL_OLD: std.ArrayList(u8) = .empty;
 
-        /// Call the watched hole of an each: the selected key of an each with a
-        /// selection, or the fingerprint of the shared state of an `each_shared`.
-        /// Keep the new value. True when it changed: then SEL_OLD has the old value.
+        /// True when the watch of an each changed. An each with a selection: call its
+        /// selected key hole and keep the new value; SEL_OLD has the old value.
         fn watchChanged(i: u32, si: u32, sl: *const Slot) bool {
             if (sl.kind != SLOT_EACH_SEL and sl.kind != SLOT_EACH_DEPS) return false;
             if (SETS and sl.deps & DEPS == 0) return false;
-            // An `each_with` whose `deps` name the shared state (a pair scope, or a set in
-            // its op), and the write overlaps them. No fingerprint call (W4). An unlabelled
-            // one (an L3 `each_with` with no pair scope) watches all and keeps the fingerprint,
-            // so a write that leaves the shared part as it was refreshes no item (W6).
-            if (SETS and sl.kind == SLOT_EACH_DEPS and sl.deps != compile.ALL) return true;
+            // An `each_with`: the write reaches the shared state its items read (all when
+            // unlabelled), so every item refreshes, after an item write too (C2). No hole call.
+            if (sl.kind == SLOT_EACH_DEPS) return true;
             const s = callText(sl.text);
             defer H.dropStr(s);
             const st = &blk(i).slots[si];
@@ -962,8 +958,8 @@ pub fn Engine(comptime H: type) type {
         /// A quiet write did not change the list: only the hot item and the old and
         /// new selected items refresh, and the keys hole is not called. A shape write
         /// did not change the kept items: they refresh only when hot or selected.
-        /// When the shared state of an `each_shared` changed, all items refresh, after
-        /// any kind of write: the items read it.
+        /// When a write reaches the shared state of an `each_with`, all items refresh,
+        /// after any kind of write: the items read it.
         fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
             const apply = editsApply(sl);
             // The reports are of the outermost each that shows the list: the eaches in its
@@ -1691,11 +1687,10 @@ pub fn Engine(comptime H: type) type {
                         stale(keys_why, "the item count of an each", numText(&a, st.kids.items.len), numText(&b, ks.len));
                         return;
                     }
-                    if (sl.kind == SLOT_EACH_SEL or (sl.kind == SLOT_EACH_DEPS and !(SETS and sl.deps != compile.ALL))) {
+                    if (sl.kind == SLOT_EACH_SEL) {
                         const s = callText(sl.text);
                         defer H.dropStr(s);
-                        const what = if (sl.kind == SLOT_EACH_SEL) "the selected key" else "the shared state of an each_shared";
-                        if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, what, st.key.items, slice(&s));
+                        if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, "the selected key", st.key.items, slice(&s));
                     }
                     const hot: ?[]const u8 = if (nextStep(on)) |s| stepKey(s) else null;
                     for (blk(i).slots[si].kids.items) |kid| {
@@ -1925,4 +1920,5 @@ test "splitKey: an indexed key gives its source index; Lift's filler keys stay p
 
 test {
     _ = @import("engine_scope_test.zig");
+    _ = @import("engine_each_with_test.zig");
 }

@@ -204,15 +204,13 @@ Lift :: [].{
 	## (`shared`). On a host with read sets the list sits right under a pair
 	## scope (`scope("rows|shared", ...)`): a write that overlaps the shared side
 	## refreshes all items, and an item handler labelled `@local` only its item.
-	## A host without sets (TestHost, DVUI) watches a fingerprint of the shared
-	## state (`Str.inspect`): when it changes, after any write, all items refresh.
-	## Other writes keep the rules of `each`.
+	## Unlabelled, or on a host without sets (TestHost), every write refreshes
+	## all items, an item write too: the host does not know what the items read.
 	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
-	each_with = |lens, key, sh, item| stored(EachBy(1, |s, env, d| range_of(lens.read(s), env, d).map(key), |s, _, _| Str.inspect(sh.read(s)), lift(item, with_zoom(lens, sh))))
+	each_with = |lens, key, sh, item| stored(EachBy(1, |s, env, d| range_of(lens.read(s), env, d).map(key), |_, _, _| "", lift(item, with_zoom(lens, sh))))
 
-	## `each_with` with an equality gate instead of the `Str.inspect`
-	## fingerprint: after any full write, an unchanged list and shared state
-	## cost two `==`; when the shared state changed, all items refresh; else
+	## `each_with` with an equality gate: after any full write, an unchanged
+	## list and shared state cost two `==`; when the shared state changed, all items refresh; else
 	## only the items that changed (also after an item write: an item can
 	## write the shared state). Needs the gate engine (the desktop host, the
 	## web gates flavor). A shape hint promises the write changes no shared state
