@@ -21,7 +21,8 @@ import "tw.css" as tw : Str
 # `title`, `width` and `height` are the main window's. The form gives Enter in the field a
 # `submit` (Blitz's implicit submission, with our patch 0001 in platforms/desktop/patches).
 # The theme follows the system's colour scheme (`prefers-color-scheme` in todos.css); the
-# Theme button forces dark.
+# Theme button forces dark. Its label shows the system's scheme from `Html.on_scheme`
+# (Q6b, docs/COLOR_SCHEME_DESIGN.md): "Theme: system (light)", or "Theme: dark" when forced.
 #
 # Edit reports and labels (WRITES W2 and W5, docs/gpu/blitz-design.md 12, "Q9b"): an
 # add is an `Html.Edit` `Append` (`Html.on_edit`, reported through `Ctx.edit!`), so the
@@ -35,14 +36,14 @@ import "tw.css" as tw : Str
 # Run it: `scripts/desktop.sh run examples/desktop/todos.roc`.
 Todo : { id : Str, title : Str, done : Bool }
 
-Model : { todos : List(Todo), draft : Str, next_id : U64, dark : Bool }
+Model : { todos : List(Todo), draft : Str, next_id : U64, dark : Bool, system_dark : Bool }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| {
 	# Each argument is a todo to start with (`todos milk eggs`; the accessibility check).
 	titles = args.split_on("\n").keep_if(|t| !t.trim().is_empty())
 	todos = titles.map_with_index(|t, i| { id: "t${i.to_str()}", title: t, done: False })
-	{ todos, draft: "", next_id: titles.len(), dark: False }
+	{ todos, draft: "", next_id: titles.len(), dark: False, system_dark: False }
 }
 
 # Dev mode level 3 (docs/DEV-MODEL-KEEP.md): the model kept over a rebuild with the
@@ -83,7 +84,7 @@ view =
 								),
 							),
 							Html.scope(
-								"dark",
+								"dark system_dark",
 								el(
 									"button",
 									[
@@ -92,9 +93,11 @@ view =
 										class("px-3 py-1 rounded-md bg-primary text-on-primary font-bold shadow-sm hover:bg-primary-hover"),
 										Html.on_click(|m| { ..m, dark: !m.dark }),
 									],
-									[text("Theme")],
+									[text_of(theme_label)],
 								),
 							),
+							# The system's scheme: once at mount, then on every change.
+							Html.scope("system_dark", Html.on_scheme(|scheme, m| { ..m, system_dark: scheme == Dark })),
 						],
 					),
 					el(
@@ -125,6 +128,9 @@ item =
 
 todos_lens : Lens(Model, List(Todo))
 todos_lens = Lens.new(|m| m.todos, |m, f| { ..m, todos: f(m.todos) })
+
+theme_label : Model -> Str
+theme_label = |m| if (m.dark) "Theme: dark" else if (m.system_dark) "Theme: system (dark)" else "Theme: system (light)"
 
 left : Model -> U64
 left = |m| m.todos.keep_if(|t| !t.done).len()

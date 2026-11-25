@@ -1,6 +1,6 @@
 # Colour scheme and motion preference in Roc (Q6b): design
 
-Status: accepted by the web/boink session, 2026-11-24. M0 and M1 done (web), 2026-11-25; results in 9.1. M2 done (desktop), 2026-11-25; results in 9.2. Queue row Q6b of `docs/gpu/blitz-design.md` section 12.
+Status: accepted by the web/boink session, 2026-11-24. M0 and M1 done (web), 2026-11-25; results in 9.1. M2 done (desktop), 2026-11-25; results in 9.2. M3 done (templates), 2026-11-25; results in 9.3. M4 done (desktop), 2026-11-25; results in 9.4. Q6b is done. Queue row Q6b of `docs/gpu/blitz-design.md` section 12.
 Reviewers: the web/boink session (core, html, templates) and the desktop session.
 
 ## 1. Problem
@@ -239,7 +239,7 @@ after the M1 commit hash is known.
 | M1 (done, 9.1) | web/boink | `runtime.js` case and `mounted` queue; `examples/scheme.roc`; `parity.mjs` steps `scheme light\|dark`; web e2e smoke | CI steps `e2e-web`, `parity-web` pass; section 7 `cmp` is byte-identical for the 4 apps |
 | M2 (done, 9.2) | desktop | `view.rs`, `ui.rs`, `window.rs`, `uiscript.rs`; the shared `tests/parity/media/*.txt` scripts (written with M2, after M1, run on both hosts); `tests/desktop/theme` case | CI steps `desktop-test`, `desktop-window`, `parity-web` pass; revert checks fail |
 | M3 (done, 9.3) | web/boink | `<boink:media>` in `zig/boink/src/gen.zig`, LSP completion (`zig/boink/src/lsp_analyze.zig`), `docs/TEMPLATES_DESIGN.md` 4.7 row | `scripts/boink-test.sh`, CI step `boink-lsp` |
-| M4 | both | `examples/desktop/todos.roc` shows "system" in its Theme label from `on_scheme`; `CHANGELOG.md`; Q6b row done in `docs/gpu/blitz-design.md` | `release` dry run |
+| M4 (done, 9.4) | both | `examples/desktop/todos.roc` shows "system" in its Theme label from `on_scheme`; `CHANGELOG.md`; Q6b row done in `docs/gpu/blitz-design.md` | `release` dry run |
 
 ### 9.1 Results of M0 and M1 (web/boink session, 2026-11-25)
 
@@ -403,6 +403,35 @@ The sizes are smaller than in 9.1: both sides use this tree's `platforms/web`, w
 |---|---|---|
 | `zig build boink-test` | pass (with `media`, 3 `err_media_*`) | 51 s |
 | `zig build boink-lsp-test` | pass (unit tests with the new one; `client.py`: 3 new `messages` cases, worker and in-process) | 81 s |
+
+### 9.4 Results of M4 (desktop session, 2026-11-25)
+
+| Where | What |
+|---|---|
+| `examples/desktop/todos.roc:39`, `:86-100`, `:132-133` | model field `system_dark : Bool`; `Html.on_scheme` in a scope `system_dark`; the Theme button's label `theme_label`: "Theme: system (light)", "Theme: system (dark)", or "Theme: dark" when the button forces dark |
+| `tests/desktop/queue/scheme.txt` | `expect text #theme` after each `scheme light\|dark` step and each click: the label follows the system; forced dark ignores it; back to the system shows the scheme of now |
+| `tests/desktop/m2` (`todos`, `ime`), `m3`, `queue` `.expected` and goldens | one `sub media "light"` mount turn at start; a click of Theme is 2 ops (class and label); `todos.rects`, `todos-removed.rects`: the button is 196.6 px wide (the field 243.4 px); pixel goldens `todos-light`, `todos-dark`, `todos-system-dark` with the new label (each image checked by eye) |
+| `tests/desktop/a11y/check.py:204-206` | the todos push button is "Theme: system (...)" (the scheme of the session) |
+| `tests/lsp/client.py:351-355` | `tests/boink/media/Media.boink` through the server: completion at `feature="` gives `prefers-color-scheme`, `prefers-reduced-motion`; after `<boink:media ` gives `feature`, `on` |
+
+A `Str` field (`system : Str`) made an add and a toggle copy 24 more bytes (`allocs add` 440 B, `allocs toggle` 504 B, over the limits of `tests/desktop/alloc_limits.txt`). A `Bool` field fits in the record's padding: the limits stay as they are.
+
+| Revert check (each must fail) | Result |
+|---|---|
+| todos without the `Html.on_scheme` line | `queue/scheme` fails: `text of #theme: "Theme: system (light)", expected "Theme: system (dark)"` |
+| boink LSP: no completion of the `feature` values (`v.name` compared with `"featurex"`) | `complete: media features` fails (got `[]`) |
+| boink LSP: `<boink:media>` attributes only `on` | `complete: media attributes` fails (missing `feature`) |
+
+| Gate (CI step, a clean worktree at 7ca25fb with the M4 files only) | Result | Time |
+|---|---|---|
+| `desktop-test` | pass (ui 64 of 64; dev keep: todos kept, 190 bytes; allocs within the limits) | 379 s |
+| `desktop-window` | pass | 41 s |
+| `desktop-a11y` | pass (AT-SPI: counter 5 nodes, todos 10, widgets 70, windows 19) | 17 s |
+| `zig build boink-lsp-test` | pass (2 new completion cases, worker and in-process) | n/a |
+| `release` (`zig build release`, dry run to `dist/0.0.1/`, gitignored) | pass | 3 s |
+| `desktop-windows`, `desktop-dev-window` | pass | 6 s, 41 s |
+| `desktop-cross` | pass (4 built) | 488 s |
+| `desktop-release-smoke` | pass | 459 s |
 
 ## 10. Decisions (were open questions; web/boink session, 2026-11-24)
 

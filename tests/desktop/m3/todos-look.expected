@@ -1,4 +1,5 @@
 > start
+  sub media "light" (0 ops)
 > type #new "milk"
   input "m" (1 ops)
   input "mi" (1 ops)
@@ -21,7 +22,7 @@
 > expect css "#list span" text-decoration-line "line-through" @1
 > expect pixels goldens/todos-light.png
 > click #theme
-  click "" (1 ops)
+  click "" (2 ops)
 > expect pixels goldens/todos-dark.png
 > expect law
 > exit: blocks 3, live Roc allocations after deinit 0

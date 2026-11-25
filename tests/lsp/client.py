@@ -348,6 +348,11 @@ def check_complete(srv):
     text = srv.open(clock)
     expect_labels("complete: subscription arguments", srv.at("textDocument/completion", clock, *pos_of(text, '<boink:every ')), ["ms", "on"])
     srv.close(clock)
+    media = os.path.join(ROOT, "tests/boink/media/Media.boink")
+    text = srv.open(media)
+    expect_labels("complete: media features", srv.at("textDocument/completion", media, *pos_of(text, 'feature="')), ["prefers-color-scheme", "prefers-reduced-motion"])
+    expect_labels("complete: media attributes", srv.at("textDocument/completion", media, *pos_of(text, '<boink:media ')), ["feature", "on"])
+    srv.close(media)
     # `selected` in the body of an {#each ... select=}: a binding of scope.zig, not outside the body.
     sel = os.path.join(WORK, "select", "Sel.boink")
     os.makedirs(os.path.dirname(sel), exist_ok=True)

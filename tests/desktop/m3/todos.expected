@@ -1,4 +1,5 @@
 > start
+  sub media "light" (0 ops)
 > expect count "#list > div" 0
 > expect text #left "0 left"
 > expect title "Todos (0)"

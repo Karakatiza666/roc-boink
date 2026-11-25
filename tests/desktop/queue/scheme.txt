@@ -5,14 +5,25 @@
 # for the portal's answer): dark without the Theme button, light again, and the button
 # still forces dark under a light system. The field is Tailwind's `dark:bg-slate-800`,
 # whose `dark` variant now also matches the dark scheme (examples/desktop/todos.css).
+# Q6b M4 (docs/COLOR_SCHEME_DESIGN.md): the Theme label shows the system's scheme from
+# `Html.on_scheme` (one `sub media` turn at mount and one for each change), or "dark" when
+# the button forces it.
+expect text #theme "Theme: system (light)"
 expect css div.h-screen background-color "rgb(255, 255, 255)"
 scheme dark
+expect text #theme "Theme: system (dark)"
 expect css div.h-screen background-color "rgb(24, 24, 28)"
 expect css div.h-screen color "rgb(230, 230, 230)"
 expect css #new background-color "oklch(0.279 0.041 260.031)"
 expect pixels goldens/todos-system-dark.png
 scheme light
+expect text #theme "Theme: system (light)"
 expect css div.h-screen background-color "rgb(255, 255, 255)"
 click #theme
+expect text #theme "Theme: dark"
 expect css div.h-screen background-color "rgb(24, 24, 28)"
+scheme dark
+expect text #theme "Theme: dark"
+click #theme
+expect text #theme "Theme: system (dark)"
 expect law

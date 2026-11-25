@@ -201,7 +201,9 @@ def check_todos(bin_dir, tmp):
         need(nodes, "frame", "Todos (2)", "todos: ")
         need(nodes, "form", "", "todos: ")
         entry = need(nodes, "entry", "What needs to be done?", "todos: ")
-        need(nodes, "push button", "Theme", "todos: ")
+        # The label has the system's scheme (Html.on_scheme, Q6b M4): "Theme: system (light)" or "(dark)".
+        if find(nodes, "push button", contains="Theme: system (") is None:
+            fail("todos: no push button named 'Theme: system (...)'")
         milk = need(nodes, "check box", "milk", "todos: ")
         need(nodes, "check box", "eggs", "todos: ")
         remove = need(nodes, "push button", "Remove eggs", "todos: ")

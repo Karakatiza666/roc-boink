@@ -1,8 +1,8 @@
 boink-window 0,0 480x640
   div.flex.flex-col 0,0 480x640
     form.flex.gap-2 16,16 448x34
-      input#new.flex-1.px-2 16,16 361.6x34
-      button#theme.px-3.py-1 385.6,16 78.4x34 "Theme"
+      input#new.flex-1.px-2 16,16 243.4x34
+      button#theme.px-3.py-1 267.4,16 196.6x34 "Theme: system (light)"
     div.flex-1.overflow-auto 16,58 448x538
       div#list.flex.flex-col 16,58 448x68
         div.group.flex 16,58 448x32
