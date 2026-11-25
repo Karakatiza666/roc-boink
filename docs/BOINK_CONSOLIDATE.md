@@ -182,7 +182,7 @@ Accepted order (the boink session, revision 2). The C, K, X and H steps are buil
 | 5 | C4a to C4c | desktop | DVUI files first (C4a, C4b); C4c changes core and the engine, so it lands before A4, or waits until after A10 |
 | 6 | `boink dev --host=desktop`, M0/M1 | boink | As planned |
 | 7 | A4 to A10 | boink | Leaving blocks, revival, FLIP, the frame subscription |
-| 8 | K0 to K4 | desktop | On today's path bits (F14) |
+| 8 | K0, K0b, K1 to K4 | desktop | On today's path bits (F14). K0b (design, no held file) may run early; K1 starts only after K0b's decision |
 | 9 | X0 to X3 | desktop | After K1 and A9 (both change subscription handling) |
 | 10 | H0 to H3 | desktop | Last: the risky one. H1 (H-lite), C0 (d) again with the synthetic app, then H3 only by its rule (5.2) |
 | any | C4d, C5 | desktop, manager | C4d after C4b; C5 with each step's docs, then a sweep |
@@ -213,6 +213,7 @@ Gate words: "sizes" is the release wasm of counter, jsbench, TodoMVC, stress, sh
 | C4f | Run C4d again; if DVUI no longer needs the gates, remove the gate engine and the `Lift` gated forms (9.12 lists the scope) | as 9.12 | as C4d, then the removal gates | C4e; after A10 |
 | C5 | Docs: signals doc 4.6, 4.7 rows; `hostlib/engine/README.md`; writes doc 3.6, 5; `docs/TEMPLATE_TARGETS.md:22`, `:81` (gates are DVUI only, F22); CHANGELOG | docs | Links and line numbers checked against the tree | C1 to C4 |
 | K0 | Decide the place (4.1.1): build O1 and O2 in TodoMVC template copies, measure size and calls; record why O3 and O4 are or are not possible; record the decision in this doc | `experiments/k0-place/` (no held file; may run early) | A table of measured bytes and calls; the decision. **Done** (2026-11-25, section 10; probes in `.tmp/k0/`) | C0 |
+| K0b | Design (user, 2026-11-25): the engine and host interface that lets `computed` live with no root-level Model field, for templates and for L3. Options O3 (a cache owned by the derive's block; 10.1 `probes/o3.roc` type-checks), O4 (a host slot of a boxed or erased value) or another form: how the value crosses the platform boundary, the call layout change on web, desktop and DVUI, how holes under the derive read it. Measure against O1 (bytes per app, calls) as K0 did. For each option: does it keep the four Shpadoinkle rules (one model; a handler is `s -> s`; no framework type in a user's signature; no free-standing cells), with the reason. Recommend one for templates and one for L3; keep O1 only if every field-free option breaks a rule, and name the rule. Record in section 11 | `experiments/k0b/`, `.tmp/k0b/` (no held file; may run now) | Section 11 with the measured table, the rule check and the decision; result sent to the naming session for the user. Gates K1 | K0 |
 | K1 [E][C] | Engine and core: `Sub("derive", ...)` at the root, run at mount and before the pass, kind 11 cut-off, `\|` of its paths into the write, the order load error; check host lines; `View.render` and `TestHost` apply derives; the adapters pass kind 11 | `hostlib/engine/*.zig`, `packages/core/{Ctx,View,Template,TestHost}.roc`, `platforms/web/host/`; `platforms/desktop/engine/engine.zig`; DVUI host if it runs derives | New `tests/e2e/derived_test.roc`; a mutant with a too narrow read label fails on the check host; render law; sizes: at most +400 B per app with no derive; allocs; web; desktop; DVUI | K0 |
 | K2 | L3 `Html.computed`; L3 TodoMVC uses it for `left` | `packages/html/Html.roc`, `examples/todomvc/` | TodoMVC calls equal or lower, its 15 tests; size of TodoMVC stated | K1, M1 |
 | K3 | boink `{@derived x : T = e}` with its errors (O1, or K0's choice); template TodoMVC uses it; `boink explain` | `zig/boink/src/{parse,gen,scope}.zig`, goldens; `zig/boink/src/lsp_analyze.zig` | Goldens (new `tests/boink/derived`, `err_derived_*`); boink-lsp-test (a new check fails without the change); calls; web | K2 |
@@ -687,3 +688,44 @@ Measured with the check host (C0 driver, `run.sh k0c 8811 ...`, `calls.jsonl`; "
 | K2 | API from the measured L1 form: `Html.computed : Str, (s -> Try(k, e)), (s, k -> s), (s -> k) -> View(s) where [k.is_eq : k, k -> Bool]` (get, put, compute), in place of the `Lens` form. The user's place is an optional field. Gate: L3 TodoMVC at most +1,700 B, calls as in 10.3 |
 | K3 | boink writes `name ?: T` into the `Model` record type of `<script>`; holes bind `name` through one reader function (10.5); the derive act compares with `m.?name`. New error DERIVED MODEL: `Model` is not a record type written in `<script>`, so boink cannot add the field. DERIVED, DERIVED WRITTEN and DERIVED CYCLE stay. `boink explain` shows the derived place. Gate: template TodoMVC at most +2,800 B with one derive (T1: +2,758) |
 | K4 | No change |
+
+### 9.14 C4e result
+
+Measured 2026-11-25 in clean worktrees at `6eb0d77`: before in `.tmp/wt-c4e-base` (HEAD), after in `.tmp/wt-c4e` (HEAD and the C4e files only). Scripts and logs: `.tmp/c4e/` (`measure.sh`, `calls.py`, `sums.py`, `gen.sh`, `desk.sh`, `mut.sh`, `mut2.sh`; `*-base.log`, `*-after.log`, `mut*.log`, `final-*.log`). Every build ran capped (16 GB, no swap) in the shared lock. The gates stay on: nothing is removed.
+
+| Part | Change |
+|---|---|
+| DVUI apps | Labels (`Dvui.scope`, `.writes`) in `tests/dvui/apps/widgets3.roc`, `css.roc`, `extras.roc`, `rules.roc`, `scopes.roc` and `examples/dvui/uploads.roc`, `checks.roc`, `ticker.roc` (rows in a pair scope `exchanges\|shared`, the row's button and feed in `scope("@local", ...)`). In a `switch` branch the scopes use paths from the root (`/sel`): a branch has no scope around it. `tests/dvui/apps/cull.roc`, `flexgrid.roc`, `lists.roc`: the 9.12 probe (`.keeps_items()`, `scope("items")`, `.writes("wide")`) |
+| Desktop | `tests/desktop/sched/apps/search.roc`: the labels of `examples/dvui/search.roc` (`Html.scope`). `platforms/desktop/host/src/script.rs`: `expect calls N`, the hole and keys calls of the last step that is not an `expect` |
+| Scripts | `tests/desktop/sched/search.txt` lines 35 to 36 and 40 to 41: the 2 `expect running` placeholders of `6cc68e4` are now `expect calls` (below). New `expect calls` in `tests/dvui/scripts/css.txt` (swap: 2), `extras.txt` (email: 1), `widgets3.txt` (resize: 1) |
+| Goldens | `tests/dvui/sched/{rules,checks,ticker,crash}.expected`: only hole counts changed. `tests/desktop/sched/search.expected`: only the 2 step texts changed; the task trace is equal (`diff` of the seed-0 output against the old golden: lines 73 and 90 only) |
+
+Hole calls, sum over the events of each script (every event of every script equal or lower: `sums.py`, 12 engine runs, 90 walk runs, 13 sched goldens, the runner script):
+
+| App (script) | Before | After | Calls per event, after (only where changed) |
+|---|---|---|---|
+| css (walk) | 10,056 | 10,014 | 2 2 1 1 1 1 1 1 1 10001 2 |
+| extras (walk) | 1,009 | 742 | the table page 303 and the tab page 82 stay (list mounts) |
+| widgets3 (walk; mount 5 -> 1) | 1,397 | 1,304 | 1 1 1 1 1 1 1 1 1 3 1 0 1 0 1 1226 2 2 2 2 1 5 2 16 2 1 20 8 |
+| rules (sched) | 169 | 59 | 2 1 1 1 1 1 1 7 7 7 7 7 7 0 0 1 0 0 1 0 6 0 1 |
+| checks (sched) | 24 | 20 | 4 1 4 1 1 4 4 1 |
+| ticker (sched) | 32 | 23 | 1 6 9 5 2 |
+| crash (sched, scopes.roc) | 13 | 12 | the jobs click 1 -> 0 |
+| scopes, uploads (sched) | 18, 6 | equal | every write there reads what it writes (the log, the items) |
+| cull, flexgrid (walk), lists (engine, walk, sched) | 11, 1, 89, 29 | equal | the gates already skip these lists; the labels are for C4f |
+| every other script | as 9.11 | equal | - |
+| desktop search (`BOINK_SCRIPT_CALLS=1`, seed 0, the mount 20 included) | 160 | 123 | the query input 15 -> 12, the second input 5 -> 2, its task's 2 writes 10 -> 4 |
+
+| Measure | Result |
+|---|---|
+| Live Roc allocations at the end | 0 in every engine, walk, sched, real and runner script (`passed: ... live 0`) |
+| Render law | holds after every event in every script |
+| Check host (`CHECK`, every DVUI build) | no broken read set reported, also with the new labels |
+| DVUI release host (stripped `libhost.a`) | 3,555,852 B before and after (no host file changed) |
+
+Where the labels do not lower the calls (findings, no change made):
+
+| Case | Calls | Why |
+|---|---|---|
+| rules: relay, spawn, flag, busy (2 times), compute | 7 (all) in the step's last refresh | The click is labelled, but each step ends with a write of a task that started at mount (`watch`, a `when!`) or ends in the same step. A task node at the root that starts at init keeps all (9.11: "at init, all"), so its scope does not narrow it. Needs an adapter change (the starter set of a mount-time task node), not a label |
+| Desktop `expect calls` | the sum of the step | `engine::stats()` gives only a running total of calls, so the desktop driver counts the whole step. The DVUI driver counts the last update. Line 41 of `tests/desktop/sched/search.txt` is therefore `expect calls 4` (2 task writes of 2 holes), where the DVUI script has `expect calls 2`. The line numbers and the trace are the same in both scripts. The same count as DVUI needs the calls of the last refresh from `platforms/desktop/engine/engine.zig` (`refreshed`) through `engine.rs`, which this step does not own |
