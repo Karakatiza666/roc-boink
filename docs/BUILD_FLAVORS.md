@@ -10,15 +10,15 @@ design that removes it, and the steps S1 to S8.
 | Axis | Letter | Edit | Platforms |
 |---|---|---|---|
 | ops | O | requires `ops`; `view_for_host` calls it in place of `Template.lower` (web) or `Template.lower_checked` (desktop) | web, desktop |
-| gates | G | provides `roc_drop_diff` and its stub; host in `targets/gates/` | web |
+| gates | G | Gone since C3 (`docs/BOINK_CONSOLIDATE.md`; `boink flavor` gives `error.UnknownAxis`). It provided `roc_drop_diff` and its stub, with a host in `targets/gates/` | (none) |
 | keep | K | requires `keep : Ctx.Keep(Model)`; the two keep stubs call it | web, desktop |
 | dev | D | host in `targets/dev/`; web also exports `dev_specs` | web, desktop |
 | release | R | release `law`, no debug, stat and keep exports, no keep stubs; host in `targets/release/` | web |
 | nosets | N | the release host without the read and write sets (`targets/nosets-release/`), test only | web |
 | O and R | | `render_for_host` gives `""` (no static render, so `view` is not built) | web |
 
-Valid points. Web: G excludes O (a template app has no gates flavor), D needs O, R excludes
-K and D. Desktop: no G and no R (one prebuilt host links every app). So the file count is
+Valid points. Web: D needs O, R excludes K and D (before C3 also: G excludes O). Desktop: no
+R (one prebuilt host links every app). So the file count is
 the product of the real axes, and no file can go.
 
 ## 2. Flavor table
@@ -35,14 +35,14 @@ keeps the generators before S2, for the record.
 | File | Axes | Made by (before S2) | Selected by (before S5; since S5 also `pick`) |
 |---|---|---|---|
 | main.roc | (none) | by hand | the app header |
-| gates.roc | G | build.zig `platformFlavor` | the app header (`platforms/web/gates.roc`) |
+| gates.roc (gone since C3) | G | build.zig `platformFlavor` | the app header (`platforms/web/gates.roc`) |
 | release.roc | R | build.zig `platformFlavor` | `scripts/roc-build-app.sh` `release` |
-| gates-release.roc | G R | build.zig `platformFlavor` | `scripts/roc-build-app.sh` |
+| gates-release.roc (gone since C3) | G R | build.zig `platformFlavor` | `scripts/roc-build-app.sh` |
 | nosets-release.roc | R N | build.zig `platformFlavorDir` | `scripts/roc-build-app.sh` `release-nosets` |
 | ops.roc | O | sed in `scripts/roc-build-app.sh`, each template app build | `scripts/roc-build-app.sh` (template app) |
 | release-ops.roc | O R | sed in `scripts/roc-build-app.sh` from release.roc | `scripts/roc-build-app.sh` |
 | keep.roc | K | build.zig `keepFlavor` | boink `keepPlan`; since S7 `scripts/roc-build-app.sh` only with its `keep` word (test only) |
-| gates-keep.roc | G K | build.zig `keepFlavor(platformFlavor(..))` | `scripts/roc-build-app.sh`, boink `keepPlan` |
+| gates-keep.roc (gone since C3) | G K | build.zig `keepFlavor(platformFlavor(..))` | `scripts/roc-build-app.sh`, boink `keepPlan` |
 | ops-keep.roc | O K | sed in `scripts/roc-build-app.sh`, each template app build with `keep` | boink `keepPlan`; since S7 `scripts/roc-build-app.sh` only with its `keep` word (test only) |
 | dev.roc | O D | build.zig `devPlatform` | `zig/boink/src/dev.zig` |
 | dev-keep.roc | O D K | build.zig `keepFlavor(devPlatform)` | boink `keepPlan` swap |
@@ -82,7 +82,7 @@ removes it. `boink flavor -o` writes through a unique temporary name and a renam
 |---|---|
 | R on the web only; the R flavors have no keep stubs and exports | The release wasm must stay byte-identical (`docs/DEV-MODEL-KEEP.md`) |
 | The desktop plain flavor keeps the stubs; no desktop R | One prebuilt `libhost.a` links every app |
-| G on the web only | The desktop main.roc has `roc_drop_diff` always (one host) |
+| No G since C3 | The desktop main.roc has `roc_drop_diff` always (one host); its engine builds without gates unless `BOINK_ENGINE_GATES=1` (`platforms/desktop/host/build.rs:13`) |
 | The texts that the edits find (`Template.lower` against `lower_checked`, the `law` package, the export list, `dev_specs`, the place of `keep` in `requires`) | Different platform sources. They are one `Text` row per platform in flavor.zig, not separate generators |
 | release.sh bundle edits (core URL, `law` as a module) | Bundling only; they run after the shared generator |
 | nosets-release (other `targets/` directory) | Test baseline (`scripts/boink-ops-diff.sh`, `l3-sets.sh`) |
@@ -98,7 +98,7 @@ removes it. `boink flavor -o` writes through a unique temporary name and a renam
 | Uses (after S2 to S6) | build.zig imports flavor.zig for every web file; desktop.sh, release.sh and the SDK packaging call `boink flavor` |
 | When | All valid points at zig build (web) and `desktop.sh flavors` (desktop). No flavor is written during an app build |
 | Header parse | `keep.zig` `exposes` (and a twin for `ops`) is the only parser of the app header |
-| Plain builds | Choose O, G and R only. K and D are chosen by `boink dev` only (S7) |
+| Plain builds | Choose O and R only (G is gone since C3). K and D are chosen by `boink dev` only (S7) |
 | Names | Today's names stay. One scheme is optional and last (S8) |
 
 Not proposed: markers in main.roc in place of the texts the edits find. They change main.roc

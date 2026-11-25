@@ -32,11 +32,11 @@ main! = |_args| {
 	assert!(page.find("#products li:nth-child(3) .cart").has_text("cart: 2"))?
 	assert!(page.find("#products li:nth-child(1) .qty").has_text("0"))?
 	# The list is in a pair scope: "buy" writes the shared state, so every row refreshes
-	# without a fingerprint call (W4; 24 with the fingerprint; 20 before the rows' "auto" flag).
+	# (W4; 24 with the fingerprint, removed in C2; 20 before the rows' "auto" flag).
 	calls_are!(page, Env.var_str!("SHARED_BUY_CALLS") ?? "23")?
 
 	# A reply in `scope("@local", ...)` writes only its row (W6): the calls of "+" in the
-	# same row, no other row and no fingerprint.
+	# same row, no other row.
 	page.find("#products li:nth-child(2) .more").click!()?
 	assert!(page.find("#products li:nth-child(2) .qty").has_text("1"))?
 	plus = Browser.eval!(page, "app.stats.calls")?

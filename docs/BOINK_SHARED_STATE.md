@@ -2,6 +2,13 @@
 
 Status: release 0.0.1, 2026-11-19. Companion of `docs/BOINK_SIGNALS.md` ("signals doc") and `docs/BOINK_LAYERS_AND_TEMPLATES.md`. Example: `examples/shared/`.
 
+Changes after 0.0.1 (the text below keeps the 0.0.1 design where this table does not change it):
+
+| Change | Step | Now |
+|---|---|---|
+| `Html.each_shared` and `focus_keyed` are gone | W6 (`docs/BOINK_WRITES.md` section 5) | `Html.each_with(lens, key, Lens.shared({}), item)`; a label scope in place of a keyed scope |
+| The fingerprint of the shared state is gone | C2 (`docs/BOINK_CONSOLIDATE.md`) | The host does not call the watched hole of an `each_with`. A write that reaches the list refreshes all its items, an item write too: by the labels of the pair scope around it (`scope("rows\|shared", ...)`, `docs/BOINK_WRITES.md` W4), else every write. `hostlib/engine/engine.zig:1123` (`watchChanged`) |
+
 ## 1. Goal
 
 | Want | As in |
@@ -20,8 +27,8 @@ Status: release 0.0.1, 2026-11-19. Companion of `docs/BOINK_SIGNALS.md` ("signal
 | Mount in a scope | `Html.focus_shared(local_lens, view)` |
 | Mount in list items | `Html.each_shared(list_lens, key, item)` |
 | Any shared lens, not the `shared` field | `Html.focus_with`, `Html.each_with`, `Lens.with_shared` |
-| Refresh rule | A list of `each_shared` watches a fingerprint of the shared state. When it changes, after any write, all its items refresh. Other writes keep the `each` rules |
-| Checks | The test backend (`TestHost`) and the check host follow the same rule. The check host reports a stale fingerprint as a broken promise |
+| Refresh rule | A write that reaches an `each_with` list (by its pair scope labels, else every write) refreshes all its items (C2; 0.0.1 compared a fingerprint of the shared state) |
+| Checks | The test backend (`TestHost`) and the check host follow the same rule. The check host has no fingerprint to compare since C2 |
 
 ## 3. A composable
 
@@ -110,22 +117,19 @@ Rule 4.6 of the signals doc, with the rows for shared state:
 | Write | Scopes that refresh |
 |---|---|
 | Any write at the root, full (`on_click`) | All, as before |
-| A write in a `focus_shared` scope (its part or the shared state) | As a write in a `focus`: the root and every unkeyed scope, so all readers of the shared state |
-| An item write in an `each_shared` that changes only its item | The item, as in `each`. The fingerprint is the same |
-| An item write in an `each_shared` that changes the shared state | The item, then all items of the list: the fingerprint changed |
-| A quiet write (`on_at`) of the shared state | All items of each `each_shared` whose fingerprint changed. The quiet promise allows it: the write changes no list |
-| A shape write (`on_shape`) that changes the shared state | All kept items of each `each_shared` whose fingerprint changed, and the new items |
-| A write in another list or scope that changes the shared state | Each `each_shared` is visited on every refresh from the root, so its fingerprint is compared |
+| A write in a `focus_shared` scope (its part or the shared state) | As a write in a `focus`: the root and every scope, so all readers of the shared state |
+| An item write in an `each_with` list | All items of the list (C2), unless the handler is labelled `@local` in a pair scope: then only its item |
+| A write in another list or scope | All items of each `each_with` list that the write reaches (by labels, else all) |
 
 How it works:
 
 | Part | Implementation |
 |---|---|
-| Core IR | `View.EachBy(kind, keys, watch, item)`: an `each` with a watched text hole. Kind 0 is `each_sel` (the hole gives the selected key), kind 1 is `each_shared` (the hole gives `Str.inspect` of the shared state). One variant for both, so no new variant in each `lift` |
-| Lowering | Op 9 with `n` = kind (`platforms/web/Template.roc`) |
-| Template compiler | Slot `SLOT_EACH_DEPS` (`platforms/web/host/compile.zig`) |
-| Host | `watchChanged` calls the watched hole at each visit of the list and keeps its value. `reconcile` refreshes all items when the fingerprint of an `SLOT_EACH_DEPS` changed, also after a quiet or shape write (`platforms/web/host/host.zig`) |
-| Check host | `verify` compares the fingerprint with the kept value: "broken promise: ... the shared state of an each_shared ..." |
+| Core IR | `View.EachBy(kind, keys, watch, item)`: an `each` with a watched text hole. Kind 0 is `each_sel` (the hole gives the selected key), kind 1 is `each_with` (the hole is `""` and the host does not call it, C2). One variant for both, so no new variant in each `lift` |
+| Lowering | Op 9 with `n` = kind (`packages/core/Template.roc`) |
+| Template compiler | Slot `SLOT_EACH_DEPS` (`hostlib/engine/compile.zig:76`, `:1014`) |
+| Host | `watchChanged` (`hostlib/engine/engine.zig:1123`) is true for every `SLOT_EACH_DEPS` that the write reaches; `reconcile` (`:1152`) then refreshes all items, also after a quiet or shape write |
+| Check host | No fingerprint compare since C2 |
 | Test backend | `HasDeps` in `packages/core/TestHost.roc`; expects in `tests/unit/SharedTests.roc` |
 
 Why a list must watch: an `each` item reads only its own item (rule 4.6), so the host skips the other items after an item write, a quiet write and a shape write. A plain `each` over pairs of an item and the shared state type-checks, but an item write of the shared state leaves the other items stale. `tests/unit/SharedTests.roc` has this case: the render law breaks.
@@ -134,17 +138,16 @@ Why a list must watch: an `each` item reads only its own item (rule 4.6), so the
 
 | Cost | Size |
 |---|---|
-| Fingerprint | `Str.inspect` of the shared state, one time for each `each_shared` at each refresh that visits it. Keep the shared state small: ids and flags, not lists of records. For a large shared value, use `each_with` with a lens to a small part of it |
+| Fingerprint | None since C2. A write that reaches the list refreshes all its items: label the list (a pair scope) and the item handlers (`@local`) to keep item writes narrow |
 | A write through a `Shared` part | The part is built from the item and the shared state, the handler runs, then both are written back. The item stays in the model during the handler, so a write to it copies it one time (`each` writes in place) |
 | Code | Release, `--opt=speed`: the 22 earlier apps grow 241 to 2,300 bytes (the sum by 11,433 bytes) for the generalized `EachBy` and the host rule. `shared` example: 129,131 bytes |
-| Refresh of all items | Only when the fingerprint changed. The `shared` example: "+" in a row writes one text node; "buy" refreshes the three rows |
+| Refresh of all items | When a write reaches the list. The `shared` example (labelled): "+" in a row writes one text node; "buy" refreshes the three rows |
 
 ## 7. Limits
 
 | Limit | Note |
 |---|---|
 | The shared state is a field of the model | There is no store outside the model, so the render law, hydration and `TestHost` stay as they are. The root `init!` sets it (`Auth.init`) |
-| `focus_keyed` scopes that read shared state | A keyed scope states it is disjoint from its siblings. A sibling write of the shared state skips it. Use `focus_shared` (unkeyed). The check host reports a wrong key |
 | `each_sel` with shared state | Not combined in one list. Put the selection in the shared state, or use `each_sel` without shared state |
 | `on_list` in an `each_shared` item | Not available, as in `each_sel` (a crash at build). Write the list from the root |
 | Field name | `Lens.shared`, `focus_shared` and `each_shared` use the field `shared`. `focus_with` and `each_with` take any lens |

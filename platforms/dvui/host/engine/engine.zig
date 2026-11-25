@@ -9,9 +9,9 @@
 //! the refresh after a write (only the cells that changed are written; the read and
 //! write sets skip the holes whose labels a write misses, C4b), the keyed
 //! reconcile with one LIS, the handler modes (`up`, `quiet`, `shape`), the equality
-//! gates of `each_eq`/`focus_eq` with the wide gate (docs/gpu/improve-A-model.md 1.4),
+//! gates of `Lift.each_eq`/`focus_eq` with the wide gate (docs/gpu/improve-A-model.md 1.4),
 //! dispatch, and the debug check of the conventions (unique keys, quiet and shape
-//! hints, `focus_keyed`, gates), which runs in every build here (`CHECK`).
+//! hints, gates), which runs in every build here (`CHECK`).
 //!
 //! This file has what is the desktop's own: the Roc ABI through `roc.zig`, the sink
 //! calls, the model before a write (R9's `KEEP_BEFORE` and the gates), the scheduler's

@@ -30,7 +30,7 @@ What would change the verdict: a Roc macro or plugin interface, or interpolation
 | Item | Layers doc | Now | Why |
 |---|---|---|---|
 | Tool language | Zig or Roc | Zig, in `zig/boink/` | `build.zig` runs it with no other platform; the HTML rules (void elements, `tbody`) and nesting rules are in Zig already; Roc nightlies change the syntax that a Roc-written tool would also have to track |
-| An item reads an outer field (`filter` in a todo) | error | allowed: the `each` becomes `EachBy(1, ...)` with a fingerprint of the outer fields its items read or write | It is the `each_shared` rule (shared state doc 5), already in the host and the check host. Templates read as in Svelte |
+| An item reads an outer field (`filter` in a todo) | error | allowed: the `each` becomes `EachBy(1, ...)`, whose set in its op names the outer fields its items read or write; a write of them refreshes all items (no fingerprint since C2, boink 0.14.1) | It is the `each_with` rule (shared state doc, changes table), already in the host and the check host. Templates read as in Svelte |
 | `class="{c ? "x"}"` sugar | template sugar | removed; `class:x={c}` (the Svelte directive) | Expressions stay verbatim Roc; sugar would need a rewrite of the user's text |
 | Text holes | `Str` only | any type with `to_str` (`boink_str`) | Svelte prints numbers; `Str.to_str` exists, so one rule covers both |
 | `<script>` | one block | `<script>`: private, top level. `<script module>`: exported, inside the module's type | Checked: a type alias can be exported under its own name (`Model : Model` in the type's block), a function cannot (duplicate definition) |
@@ -144,7 +144,7 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `onclick={stmts}`, any `on<event>` | `On(event, mode, Pure(...))` (5.6) | 1 |
 | `onclick\|shape`, `\|full` | the mode as stated (a promise; the check host checks it). `\|quiet` is an error since boink 0.14.0 ("QUIET IS GONE"; a warning in 0.13.0) | 1 |
 | `{#if c}...{:else if c2}...{:else}...{/if}` | one branch: `Show`; more: `Switch` on "0", "1", ... with one key hole | 1 |
-| `{#each p as x (key)}` | `Each(keys, item)`, or `EachBy(1, keys, fingerprint, item)` when items use outer fields. The key is required in version 1 | 1 |
+| `{#each p as x (key)}` | `Each(keys, item)`, or `EachBy(1, keys, "", item)` when items use outer fields (the watched hole is `""` since boink 0.14.1, C2). The key is required in version 1 | 1 |
 | `{#each p as x, i (key)}` | `i` is `env.get(d + depth) ?? 0` | 2 (done) |
 | `{#each p as x (key) select={f}}` | `EachBy(0, keys, f, item)` (L3 `each_sel`): in the item, `selected` is `key == f`, and the statement `select` writes `f = key` with mode 3. Items may read only the item, its index and `selected`: a select refreshes only the old and the new selected item | 2 (done) |
 | `{#each ...}{:else}...{/each}` | `Show` of the empty case after the list | 1 |
@@ -336,7 +336,7 @@ Scopes come from the tree: the root, each `{#each}` body (adds the item, later t
 
 Per hole: its read set. Per handler: the write set of each statement (the path left of `=`, the list of a `drop`, everything for `model =`).
 
-Per `{#each}`: its outer fields: fields read or written by any expression in its body that are not under its own source. With none, `Each`; with some, `EachBy(1, keys, fingerprint, item)`. The fingerprint hole is `m.f` for one `Str` field, else `Str.inspect((m.f, m.g, ...))`. Its cost is the size of those fields at each refresh of the list (Q2).
+Per `{#each}`: its outer fields: fields read or written by any expression in its body that are not under its own source. With none, `Each`; with some, `EachBy(1, keys, "", item)`. Until boink 0.14.1 the watched hole was a fingerprint (`m.f` for one `Str` field, else `Str.inspect((m.f, m.g, ...))`); since C2 (`docs/BOINK_CONSOLIDATE.md`) it is `""`, the host does not call it, and a write that reaches the outer fields refreshes all items.
 
 Deduplication: two holes with the same kind, the same text and the same bindings get one index (golden hole 1).
 
@@ -352,7 +352,7 @@ The mode is a hint (signals doc 4.6). A wrong hint is a broken promise in the ch
 | At the root, other | 0 (full) |
 | In an item; writes only its item or `drop(x)` of it | 0 (origin: the item) |
 | In an item; writes its list (`xs = ...` with `xs` its source) | 1 (origin: the list scope) |
-| In an item; writes an outer field | 0, and the field joins the fingerprint of the `each` (Q1) |
+| In an item; writes an outer field | 0, and the field joins the outer fields of the `each`, so its write refreshes all items (Q1; a fingerprint until C2) |
 
 ### 5.7 P7: lowering
 
@@ -535,7 +535,7 @@ Format as the Roc compiler: a title, `Foo.boink:line:col`, the line, a caret, on
 | Compile | `roc check` of each golden case with an `app.roc` (`features`, `m2`, `m3`, `m4`), and `boink check` of each `examples/<app>/` with `.boink` files | `zig build boink-test` |
 | Test host | `roc test` of a case `app.roc` with expects: `m2` fires events on `core.TestHost` (component writes at the root and in an item, snippet aliases, `{#key as}`, index, the plain view), `m3` fires subscriptions (timer, window, URL, a port in an item) and counts the task nodes; both check the model, the HTML and the render law. A `Ctx` handler cannot run in an `expect` (it is effectful): the browser tests cover those | `zig build boink-test` |
 | Browser | TodoMVC template against the TodoMVC suite; jsbench and stress templates against `tests/e2e/jsbench_test.roc` and `stress_test.roc`; `examples/outer_tpl` against `outer_test.roc`; later copies | `zig build e2e-templates` |
-| Promises | The check host is the oracle for inferred modes and fingerprints: any broken promise line fails a browser test (`TodoPage.close!`) | as now |
+| Promises | The check host is the oracle for inferred modes and read sets: any broken promise line fails a browser test (`TodoPage.close!`) | as now |
 | Copies | `examples/copies.roc` as `.boink` with `tests/e2e/copies_test.roc` | `stat_write` below 4 KB, as now |
 | Size | TodoMVC, jsbench, copies: generated against hand-written L3 | never larger than L3; TodoMVC within 0.5 KB of the golden. Status: TodoMVC 120,915 against 142,028 (pass); jsbench 81,635 against 80,389 (miss, 3) |
 | Allocations (done 2026-11-22, 12.3) | The check host counts Roc allocation calls and requested bytes for each update (`stat_allocs`, `stat_alloc_bytes`). Each browser scenario with a hole count gate (TodoMVC add and toggle, jsbench select, swap and append, the outer note, stress add and "+") also has a committed limit for both numbers in `tests/e2e/alloc_limits.txt` | A count over its limit fails; time is reported and does not fail. A limit changes only in a commit that says why |
@@ -557,14 +557,14 @@ Format as the Roc compiler: a title, `Foo.boink:line:col`, the line, a caret, on
 | Question | Plan |
 |---|---|
 | Q1: an item writes an outer field; does a block outside the list that reads it (another `{#if}` branch) refresh? The `each_shared` rule refreshes the item, its ancestors and the list | M1 test app; if not, a mode bit "origin: root" (glue change) |
-| Q2: the fingerprint of a large outer field (a list) costs its `Str.inspect` at each refresh | Since M4 (read sets) only at a refresh after a write to an outer field: `examples/outer_tpl`, `tests/e2e/outer_test.roc` (8.1 E7). The planned warning for a `List` field was not built; the user can use `{#key}` |
+| Q2: the fingerprint of a large outer field (a list) costs its `Str.inspect` at each refresh | Since M4 (read sets) only at a refresh after a write to an outer field; since C2 no fingerprint at all: a write of the outer field refreshes all items (`examples/outer_tpl`, `tests/e2e/outer_test.roc`, 8.1 E7) |
 | Q3: generated files next to the source and a managed `.gitignore` block, or a separate folder | decided in M1: next to the source, with the managed block (Roc imports resolve in the app folder). Changed after M4: boink builds the app from a staged copy (`.boink/<app>/`, section 6), so a build needs no generated file next to the source; `boink gen` still writes them there for an editor |
 | Q4: model type in another module (`import Types exposing [Model]`) | boink reads that file's alias with the same P3 scan |
 | Q5: multi-line expressions in attributes | copied line by line; map per line |
 | Q6: golden 1.7 KB over the probe | measure the `EachBy` fingerprint against `Switch`, and `boink_str` instances |
 | Q7: editor support | Planned (section 12.2, milestone M6): a language server `boink lsp` and a tree-sitter grammar. Until then `boink check` and `boink build` map errors (5.9) |
 | Desktop (`Dvui`) | The IR is shared, but element names and props differ. Not in M1 |
-| Q8: what stays coarse after M4 | Listed in `docs/BOINK_SIGNALS.md` 8.1. For boink: read sets are lost at function calls and `model` (E1); derived fields are computed from nothing again (E4); the `EachBy` fingerprint stays (E7); `{#key e}` compiled one template for each key value and the host never freed it (E8, fixed after M4: `Switch(1, ...)`, one template, and the host frees unused switch branches) |
+| Q8: what stays coarse after M4 | Listed in `docs/BOINK_SIGNALS.md` 8.1. For boink: read sets are lost at function calls and `model` (E1); derived fields are computed from nothing again (E4); the `EachBy` fingerprint stayed (E7; gone in C2); `{#key e}` compiled one template for each key value and the host never freed it (E8, fixed after M4: `Switch(1, ...)`, one template, and the host frees unused switch branches) |
 
 ## 11. Changes from design pass 1 (M1)
 

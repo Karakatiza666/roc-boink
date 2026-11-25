@@ -207,10 +207,10 @@ broken promise: gate: after the "click" write an each item or a focus part was =
 A gated `Dvui.each` or `Dvui.focus` skipped a part that `==` called equal. The part's text differs only in `0.0` against `-0.0`, or the lens breaks a law ([CONCEPTS.md](CONCEPTS.md#lens-laws)). Use `each_any` or `focus_any` there, or fix the lens.
 
 ```
-broken promise: quiet handler: the "input" handler (a .quiet() hint, or on_select) wrote a list that an each shows: ...
+broken promise: shape handler: the ... handler (a .keeps_items() hint) changed the item ... that stays in an each
 ```
 
-A handler marked `.quiet()` changed a list. Remove the hint. The same goes for `.keeps_items()` ("shape handler: the ... handler (a .keeps_items() hint) changed the item ... that stays in an each").
+A handler marked `.keeps_items()` changed a kept item. Remove the hint. (`.quiet()` changes nothing since the DVUI host has read and write sets, so there is no "quiet handler" line: an `on_select` that writes a list gives a "select handler" line. A wrong `.writes(...)` label gives a "read set" line.)
 
 ### The layout changed
 

@@ -52,11 +52,9 @@ Prop(s, w) := List(Attr(s)).{
 
 	# ---- write hints (core `Attr.quiet` / `Attr.keeps_items` on each handler) ----
 
-	## A handler whose write changes no list an `each` shows: the refresh does
-	## not compare or key the lists (mode bit 2). With the gated `Dvui.each` a
-	## plain handler is already cheap; this saves the O(n) compare of a very
-	## large list. A wrong hint leaves the view stale; the check host reports it.
-	## `Dvui.on_input(|v, m| { ..m, draft: v }).quiet()`.
+	## Changes nothing: it sets mode bit 2, and the DVUI host has read and
+	## write sets, so the bit is cleared (`.writes(labels)` says what a write
+	## touched). Kept until C4c (docs/BOINK_CONSOLIDATE.md) removes it.
 	quiet : Prop(s, w) -> Prop(s, w)
 	quiet = |Prop.(l)| Prop.(l.map(|a| a.quiet()))
 

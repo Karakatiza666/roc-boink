@@ -4,7 +4,7 @@
 #   examples/todomvc/tests/ against the TodoMVC template examples/todomvc_tpl,
 #   tests/e2e/jsbench_test.roc against the jsbench template examples/jsbench_tpl,
 #   tests/e2e/stress_test.roc against the stress template examples/stress_tpl,
-#   tests/e2e/outer_test.roc against examples/outer_tpl (a list with a fingerprint),
+#   tests/e2e/outer_test.roc against examples/outer_tpl (a list whose items read an outer field),
 #   tests/e2e/parts_test.roc against examples/parts_tpl (components and a plain view at their place).
 # A template app is built the ops way (scripts/roc-build-app.sh, W7): the check host gets
 # the template's op list with its read and write sets (docs/TEMPLATES_DESIGN.md 5.11), and the

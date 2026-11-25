@@ -28,9 +28,9 @@ import Cart
 #
 # Labels (docs/BOINK_WRITES.md W2, W4): the list and the profile sit in pair
 # scopes, their part then the shared state. "+" and the note write `@local`, their
-# part only; the currency buttons write `shared.currency`. On a host with sets the
-# list then needs no fingerprint of the shared state: a write whose labels overlap
-# `shared` refreshes every row, another refreshes the writer's row.
+# part only; the currency buttons write `shared.currency`. On a host with sets a
+# write whose labels overlap `shared` refreshes every row, another refreshes the
+# writer's row. Without the labels every write refreshes every row (C2: no fingerprint).
 Shared : { auth : Auth.State, cart : Cart.State, currency : Str }
 
 Product : { id : Str, name : Str, cents : U64, qty : U64, auto : Bool }

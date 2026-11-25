@@ -256,9 +256,9 @@ Still static: the write labels of a handler. A keydown handler that adds a todo 
 | L3 `on_edit` | The model it gives back has the list as it was (a case of "labels fit") | After the reports are applied, run the full keys call, compare the block list, and verify the items no report named |
 | L4 | None | The same engine check as for `on_edit` |
 
-The `quiet` and `focus_keyed` promises of signals doc 4.7 went away with their forms in W6 (section 5). The fingerprint stays only for an `each_with` that is not labelled (no pair scope, no set in its op): it watches all, and the fingerprint keeps a template's view flavor, which has no labels, from refreshing every item after each write.
+The `quiet` and `focus_keyed` promises of signals doc 4.7 went away with their forms in W6 (section 5); the engine path of `focus_keyed` went in C1 (`docs/BOINK_CONSOLIDATE.md`). The fingerprint went in C2: an `each_with` that is not labelled (no pair scope, no set in its op) watches all, so every write refreshes all its items, and the check host has no fingerprint to compare. `Prop.quiet` (DVUI) stays until C4c, but changes nothing since C4b: the DVUI host has sets, so `compile.zig` clears the quiet bit there too.
 
-Where this leaves soundness: a template cannot say a wrong label. Hand-written L3 can, at each `.named` and each `.writes`, and the check host sees it only on the paths the tests run. This is the class of promise that `focus_keyed` has today (`packages/html/Html.roc:244-247`), now at more places. roc-signals has no such promise, because its lenses are generated. The guarantee of this design belongs to L4; section 8 has the row that would close the gap for L3.
+Where this leaves soundness: a template cannot say a wrong label. Hand-written L3 can, at each `.named` and each `.writes`, and the check host sees it only on the paths the tests run. This is the class of promise that `focus_keyed` had until W6, now at more places. roc-signals has no such promise, because its lenses are generated. The guarantee of this design belongs to L4; section 8 has the row that would close the gap for L3.
 
 ### 3.7 Item writes: labels that change no list (W6)
 
@@ -323,7 +323,7 @@ What it overlaps and what not, for the write `rows[].n`:
 | `tests/unit/TestHostTests.roc` | Three expects of `on_input_at` (lines 90-117) and the `.quiet()` part of the gate expect (200-208) | The three go; the gate expect keeps `h` and `h3`. TestHost's `Quiet` write kind goes, `Shape` stays. `blocks_test` on the sets check host takes over the "no keys call, no item" check | - |
 | `packages/core/Template.roc` expects (`.quiet()` on ops) | Mode bits 2 and 6 | Bit 4 only, and the `.writes` expect | - |
 | `on_select` (code 23: up and quiet) | Quiet by kind | Not a promise: `Select` writes only the selection, by construction in `Lift`. Under a pair scope its labels are the selection side and miss the keys. Without a pair (jsbench, copies) the engine keeps the old refresh for this code alone (`Write.select`, today's `.quiet` path), so jsbench's select is unchanged | None |
-| DVUI (frozen): `Prop.quiet`, `.quiet()` in `examples/dvui/` and `tests/unit/dvui/` | Core `Attr.quiet` sets mode bit 2; the dvui host has no sets | `Attr.quiet` stays in core, undocumented and not in `Html`, for `Prop.quiet` only. The engine honours bit 2 only on a host without sets (`compile.zig` clears it in a handler's mode when `sets` is on, except for code 23). The dvui host and its apps build and refresh as now, and no dvui file changes | None |
+| DVUI (frozen): `Prop.quiet`, `.quiet()` in `examples/dvui/` and `tests/unit/dvui/` | Core `Attr.quiet` sets mode bit 2; the dvui host had no sets (it has since C4b, `docs/BOINK_CONSOLIDATE.md`) | `Attr.quiet` stays in core, undocumented and not in `Html`, for `Prop.quiet` only. The engine honours bit 2 only on a host without sets (`compile.zig` clears it in a handler's mode when `sets` is on, except for code 23). The dvui host and its apps build and refresh as now, and no dvui file changes. Since C4b the DVUI host has sets, so bit 2 is cleared there too and `Prop.quiet` changes nothing (C4c removes it) | None |
 
 **boink.** In boink's 5.6 table the automatic mode 2 goes. A root handler that writes no `{#each}` source and no key field gets mode 0 with its masks; its masks already miss every keys read set, so on a sets host it is what quiet was. `|quiet` is accepted for one release with the warning "QUIET IS GONE: the labels say what the handler writes" and is then an error. The component `modes` mask loses bit 2 (7 becomes 5). New: a write through an item binding, `t.f = e` or `t = { ..t, f: e }` in `{#each xs as t (key)}`, where `xs` is stored (the `=` mark of W5) and `f` is not a key field (`key_fields`), gets the label `xs[].f`. For a nested list it is `xs[].ys[].f`. These are write names in the template's label table, beside the read path `xs.f`. That costs one table entry for each, and the 64 limit of the table holds. A write of a key field, of the whole item with no `..t`, or through a derived list keeps the plain path. So boink states the form only where it is exact.
 
@@ -390,11 +390,11 @@ The audit of the forms is done [source: `packages/core/Lift.roc`, `packages/html
 | `focus_keyed(key, lens, view)` | Gone (W6) | `scope(labels, focus(lens, view))` |
 | `.quiet()`, and the quiet promise of `on_at` | Gone (W6; `on_at`, `on_input_at`, `on_click_at` removed too) | `.writes(labels)`; an item field `.writes("[].f")` (3.7) |
 | boink's inferred mode 2, `\|quiet`, and the template's view flavor | Gone (W7, boink 0.14.0; `\|quiet` is the error "QUIET IS GONE") | The template's read and write sets: a template app is built on its op list (`ops`, `release-ops`) by default |
-| The quiet bit on a host with sets | Gone (W7): only `on_select` (code 23, up and quiet) keeps it, as the select refresh | Labels. The DVUI host (no sets) keeps the bit for `Prop.quiet` |
+| The quiet bit on a host with sets | Gone (W7): only `on_select` (code 23, up and quiet) keeps it, as the select refresh | Labels. The DVUI host kept the bit for `Prop.quiet` until C4b gave it sets; `Prop.quiet` now changes nothing, and C4c removes it |
 | `focus_with`, `focus_shared` | Gone (W6) | `focus(local.with_shared(sh), view)`. The scope has a pair: `local\|shared` |
 | `each_shared(lens, key, item)` | Gone (W6, also from `Lift`) | `scope("xs\|shared", each_with(lens, key, Lens.shared({}), item))` |
-| `each_with_eq`, `each_shared_eq` | Left `Html` (W6) | `each_with` needs no gate after a labelled write. `Lift.each_with_eq` stays for `Dvui` (frozen without sets) |
-| The `EachBy` fingerprint (E7) | Not called for a labelled `each_with` on a host with sets (W4); kept for an unlabelled one (W6) | An unlabelled `each_with` watches all, so its fingerprint is what keeps a write that leaves the shared part as it was from refreshing every item (an L3 `each_with` with no pair scope; a template's `{#each}` has its set in its op since W7 made the op list the only template build) |
+| `each_with_eq`, `each_shared_eq` | Left `Html` (W6) | `each_with` needs no gate after a labelled write. `Lift.each_with_eq` stays while the DVUI gate engine stays (C4d, C4f) |
+| The `EachBy` fingerprint (E7) | Not called for a labelled `each_with` on a host with sets (W4); gone for an unlabelled one too (C2) | Labels. An unlabelled `each_with` (an L3 `each_with` with no pair scope) watches all, so every write refreshes all its items; a template's `{#each}` has its set in its op (W7), and its watched hole is `""` (boink 0.14.1) |
 
 Stay:
 
@@ -402,8 +402,8 @@ Stay:
 |---|---|
 | `each_with` | The item type differs (`Shared(a, b)`, not `a`), so it cannot be `each` with another lens |
 | `focus_policy` | It is `focus` of a lens whose `over` runs the policy, but that lens is not given to the user: it breaks the lens laws (`packages/core/Lens.roc:7-12`), and in an `each` its policy would see the list with the item taken out. Its scope has no name, so what is under it has the label of the scope around: wide, never wrong |
-| `each_policy` | Its zoom is its own: an effectful handler reads its item in place, and the policy gets the key of the writer. Its item handlers have the label of the scope around (the `up_all` of today), and its gate stays: for an opaque `s -> s` over the list a compare is the only way. No app in the repository uses it, only tests |
-| `each_eq`, `focus_eq`, `memo` | Opt-in, for writes that are "all" (root replies). No longer the way to make a plain handler cheap, and no longer needed as the desktop default if W6 measures so (E3) |
+| `each_policy` | Its zoom is its own: an effectful handler reads its item in place, and the policy gets the key of the writer. Its item handlers have the label of the scope around (the `up_all` of today), and its gate stays: for an opaque `s -> s` over the list a compare is the only way. Left `Html` in C3 (`docs/BOINK_CONSOLIDATE.md`); `Lift.each_policy` and `Dvui.each_policy` stay |
+| `each_eq`, `focus_eq`, `memo` | Left `Html` in C3 (the workaround for root replies is in the `Html.scope` docs). `Lift` keeps them for `Dvui` (`Dvui.each`, `Dvui.focus`, `Dvui.memo`): gates are DVUI only; the desktop engine builds without them by default (`BOINK_ENGINE_GATES`) |
 | `each_sel` | A selection wakes two items, finer than a label of the selection field |
 | `on_shape`, `remove_if` | The shape mode, and drop self |
 | `on_list`, `each_computed`, `each_window`, `focus_try` | Not about what a write touched |
@@ -426,7 +426,7 @@ Three cases get wider when the old forms go. The "all" report of the check host 
 
 Count: `Html` goes from 10 forms of `each` to 7 and from 7 forms of `focus` to 4, and loses 3 promises (quiet, `focus_keyed`, the fingerprint rule). The library gains `Lens.named` and `on_edit`, and `.writes(...)` takes the place of `.quiet()`.
 
-Condition: the fingerprint, the quiet mode and the `focus_keyed` rule are what a host without sets has. They go only when every host is built with sets, so W6 started with that decision (1,458 bytes of host code at boink doc 5.11; after W6 step 1 the sets cost +6.8 to +7.6 KB per app, section 7). Done in W6: every web host has sets; a test-only release host without them (`targets/nosets-release/`, flavor `release-nosets`) is the baseline of the ops diffs; DVUI stays without sets (frozen).
+Condition: the fingerprint, the quiet mode and the `focus_keyed` rule are what a host without sets has. They go only when every host is built with sets, so W6 started with that decision (1,458 bytes of host code at boink doc 5.11; after W6 step 1 the sets cost +6.8 to +7.6 KB per app, section 7). Done in W6: every web host has sets; a test-only release host without them (`targets/nosets-release/`, flavor `release-nosets`) is the baseline of the ops diffs. DVUI got sets in C4b (`docs/BOINK_CONSOLIDATE.md`). The fingerprint went in C2, the `focus_keyed` engine path in C1; DVUI's `Prop.quiet` changes nothing since C4b (sets clear the quiet bit) and goes in C4c.
 
 ## 6. Effect on the limits
 
@@ -437,7 +437,7 @@ Condition: the fingerprint, the quiet mode and the `focus_keyed` rule are what a
 | E3 root write to some rows | An `update` report: only the named rows refresh, with no gate and no copy. A `map` with an opaque function stays O(n) |
 | E4 derived values from nothing | Stays, but runs only after a write to a path it reads |
 | E5 keys on each list refresh | Gone for reported edits and drop self on a stored list. Stays for sorts, whole new lists, replies, and every computed list: the TodoMVC list is `todos.keep_if(...)`, so it keeps its keys call |
-| E7 fingerprint | Not called for a labelled `each_with` on hosts with sets; an unlabelled one keeps it (W6) |
+| E7 fingerprint | Gone (C2): a write that reaches an `each_with` refreshes all its items; labels keep the write narrow |
 | E9 modes are promises | Templates: none. L3: labels fit, and `on_shape`; both checked, in the check host only |
 | E6, E10, E11 | Not in this phase |
 | E8 | Done (`ecdc97f`) |

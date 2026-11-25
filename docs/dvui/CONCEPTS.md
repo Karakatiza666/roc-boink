@@ -108,14 +108,16 @@ The platform's guarantees (DESIGN.md 5.2), in plain words. The ones you will use
 
 **Signed zero.** `==` says `0.0 == -0.0`, but they print differently. An item that changes only from one to the other keeps its old text. Use `each_any` or `focus_any` where that matters.
 
-**Hints** (rarely needed) are methods on a handler prop. They promise something about the write, so the host can skip even the `==` pass of a very large list:
+**Hints and labels** (rarely needed) are methods on a handler prop. They promise something about the write, so the host can skip even the `==` pass of a very large list:
 
 ```roc
-Dvui.on_input(|v, m| { ..m, draft: v }).quiet()           # changes no list that an `each` shows
+Dvui.on_input(|v, m| { ..m, draft: v }).writes("draft")   # writes only `draft`: holes that do not read it are skipped
 Dvui.on_submit(|_, m| add(m)).keeps_items()               # adds, removes or moves items; changes no kept item
 ```
 
-A wrong hint leaves the view stale. With `--boink-check` the check host reports it as a broken promise.
+`Dvui.scope(labels, view)` names what a part reads and writes. `.quiet()` still compiles but changes nothing: the DVUI host has read and write sets, and the labels say what a write touched.
+
+A wrong hint or label leaves the view stale. With `--boink-check` the check host reports it as a broken promise.
 
 **Keys are unique.** The keys of one `each` must be unique among its items. This is the one rule that you must keep yourself; the check host names the duplicate.
 

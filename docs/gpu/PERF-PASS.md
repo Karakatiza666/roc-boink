@@ -36,4 +36,4 @@ All steps are done. Details and numbers are in the rows of 8.1.
 | 4. E2 | a631722 | Template subscriptions refresh with their handler's mode and write set (stress, release-ops: 4,387 to 4,071 hole calls). The rest is accepted. |
 | 5. Other rows | 2cd6547 | E7 already had its fix since boink M4 and now has a test (examples/outer_tpl, tests/e2e/outer_test.roc: 1.8 ms to under 0.1 ms per keystroke). E1, E4, E5, E9, E10, E11 accepted (E6 was already). D3, D5, D6 stay accepted. |
 
-Open: the desktop engine is built without read and write sets (`sets`), so desktop subscriptions and EachBy fingerprints still refresh all fields. Turning sets on for the desktop is a separate decision; examples/outer_tpl is a ready probe.
+Open then: the desktop engine was built without read and write sets (`sets`), so desktop subscriptions and EachBy fingerprints refreshed all fields. Closed: the desktop engine has sets by default (`BOINK_ENGINE_SETS`, `platforms/desktop/host/build.rs:10`; option since W1, `docs/BOINK_WRITES.md`), and the fingerprint is gone since C2 (`docs/BOINK_CONSOLIDATE.md`).

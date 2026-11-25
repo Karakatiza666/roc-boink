@@ -1192,7 +1192,7 @@ notes, "Desktop: Wayland decorations").
 ### 6.14 Checks (debug builds)
 
 The render law after each refresh (canonical dump of the tree, as `View.render`; host-only state is not in
-it), unique keys, quiet and shape promise checks, keyed-scope disjointness (then `focus_keyed`'s; W6 removed it from Html) (all ported from the block
+it), unique keys, quiet and shape promise checks (the keyed-scope disjointness check went with the keyed scope in C1) (all ported from the block
 host); new lines for unknown tags, prop names and unparsable values; the 50 ms resume warning; the
 `when!` busy-loop detector (a task that parks less than once per turn for 10 turns); live allocations at
 exit. The model capture check of the wasm host needs allocator headers and comes last.
@@ -2649,7 +2649,7 @@ f25da45. Decisions and deviations:
     (`Compiler.compile(gpa, ops, gates, ...)`).
   - Compiler: a gate before an `each` makes that each slot `gated` (no slot of its own); a
     gate before any other node is a `SLOT_GATE` (6) with one `.part` child block, as
-    a keyed scope (op 7 `n` 0, `focus_keyed`'s until W6) has a `.keyed` one.
+    a keyed scope (op 7 `n` 0, `focus_keyed`'s until W6) had a `.keyed` one (gone since C1).
   - Host rule, the same in `platforms/web/host/host.zig` and the engine fork: when a
     template has a gate (`HAS_GATE`, set at compile time, also for switch branches compiled
     later), a full write (handler, reply, task write) keeps the model before it (`BEFORE`; the
@@ -3547,7 +3547,7 @@ extraction are not part of it.
   part), or for `io.run!` the owner of the starting task; `init!`'s tasks belong to the root. A
   task is canceled when its owner is freed (checked when it waits, writes or starts, and after
   each update by JS, which then aborts its wait) or by key. The key tables are in JS, one per
-  anchor (the `Ctx` block: nearest item, keyed scope (`focus_keyed`'s until W6) or root): kind 17 takes a key, kind 12
+  anchor (the `Ctx` block: nearest item, keyed scope (`focus_keyed`'s until W6; gone since C1) or root): kind 17 takes a key, kind 12
   and `ctx.cancel!` (effect CANCEL now carries the handler's scope) cancel one. A canceled task's
   waits give status 2 (the fetch is aborted, the timer cleared), its writes and starts are dropped;
   a write that frees its own owner cancels it at that write. Defers apply at the end, last first,

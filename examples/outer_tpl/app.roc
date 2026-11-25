@@ -11,8 +11,9 @@ import Outer
 
 # A template list whose items read an outer field that is a large list
 # (docs/BOINK_SIGNALS.md 8.1, E7; docs/TEMPLATES_DESIGN.md Q2): the
-# `{#each}` is an `EachBy` with the fingerprint `Str.inspect(m.marks)`, 10,000
-# strings. Run with tests/e2e/outer_test.roc (scripts/boink-e2e.sh).
+# `{#each}` is an `EachBy` (kind 1) over 10,000 strings. Since C2
+# (docs/BOINK_CONSOLIDATE.md) it has no fingerprint: a write of `marks` refreshes
+# all rows. Run with tests/e2e/outer_test.roc (scripts/boink-e2e.sh).
 Model : Outer.Model
 
 init! : Str, Ctx(Model) => Model
