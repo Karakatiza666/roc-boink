@@ -53,7 +53,7 @@ View(s) := [
 	## A subscription: source kind, argument, handler (an `On` attribute).
 	## It runs while its block is mounted. The kinds are a contract between a
 	## frontend and a platform, not a core rule; the `Html` frontend and the
-	## block platform use "every", "window", "key", "port", "url". Kind
+	## block platform use "every", "window", "key", "port", "url", "media". Kind
 	## "task" is a task node (`task`, `task_of`): argument "name key", and a
 	## `Ctx` handler that starts the task. A platform that runs tasks calls
 	## the handler when the node mounts and cancels the task when the node's

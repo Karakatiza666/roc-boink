@@ -1,6 +1,6 @@
 # Colour scheme and motion preference in Roc (Q6b): design
 
-Status: accepted by the web/boink session, 2026-11-24. No code yet. Queue row Q6b of `docs/gpu/blitz-design.md` section 12.
+Status: accepted by the web/boink session, 2026-11-24. M0 and M1 done (web), 2026-11-25; results in 9.1. M2 done (desktop), 2026-11-25; results in 9.2. Queue row Q6b of `docs/gpu/blitz-design.md` section 12.
 Reviewers: the web/boink session (core, html, templates) and the desktop session.
 
 ## 1. Problem
@@ -235,11 +235,116 @@ after the M1 commit hash is known.
 
 | Step | Owner | Work | Gate |
 |---|---|---|---|
-| M0 | web/boink | `Html.on_scheme`, `on_reduced_motion`, private `media` (`packages/html/Html.roc`); core tests; `scripts/api-check.sh` | `scripts/roc-test.sh` passes; revert checks fail |
-| M1 | web/boink | `runtime.js` case and `mounted` queue; `examples/scheme.roc`; `parity.mjs` steps `scheme light\|dark`; web e2e smoke | CI steps `e2e-web`, `parity-web` pass; section 7 `cmp` is byte-identical for the 4 apps |
-| M2 | desktop | `view.rs`, `ui.rs`, `window.rs`, `uiscript.rs`; the shared `tests/parity/media/*.txt` scripts (written with M2, after M1, run on both hosts); `tests/desktop/theme` case | CI steps `desktop-test`, `desktop-window`, `parity-web` pass; revert checks fail |
+| M0 (done, 17357a2) | web/boink | `Html.on_scheme`, `on_reduced_motion`, private `media` (`packages/html/Html.roc`); core tests; `scripts/api-check.sh` | `scripts/roc-test.sh` passes; revert checks fail |
+| M1 (done, 9.1) | web/boink | `runtime.js` case and `mounted` queue; `examples/scheme.roc`; `parity.mjs` steps `scheme light\|dark`; web e2e smoke | CI steps `e2e-web`, `parity-web` pass; section 7 `cmp` is byte-identical for the 4 apps |
+| M2 (done, 9.2) | desktop | `view.rs`, `ui.rs`, `window.rs`, `uiscript.rs`; the shared `tests/parity/media/*.txt` scripts (written with M2, after M1, run on both hosts); `tests/desktop/theme` case | CI steps `desktop-test`, `desktop-window`, `parity-web` pass; revert checks fail |
 | M3 | web/boink | `<boink:media>` in `zig/boink/src/gen.zig`, LSP completion (`zig/boink/src/lsp_analyze.zig`), `docs/TEMPLATES_DESIGN.md` 4.7 row | `scripts/boink-test.sh`, CI step `boink-lsp` |
 | M4 | both | `examples/desktop/todos.roc` shows "system" in its Theme label from `on_scheme`; `CHANGELOG.md`; Q6b row done in `docs/gpu/blitz-design.md` | `release` dry run |
+
+### 9.1 Results of M0 and M1 (web/boink session, 2026-11-25)
+
+| Step | Where | What |
+|---|---|---|
+| M0 | `packages/html/Html.roc:447-456` | `on_scheme`, `on_reduced_motion` |
+| M0 | `packages/html/Html.roc:486-487` | private `media` |
+| M0 | `packages/html/Html.roc:510-543` | 2 expects: keyword to typed value with `TestHost.fire_on(h, "media", n, "media", ...)`; the wire |
+| M1 | `platforms/web/www/runtime.js:644-659` | `case 'media'` in `startSub` |
+| M1 | `platforms/web/www/runtime.js:301-306`, `:921` | the `mounted` queue, drained after `starts`, with the check `subs.get(id) === stop` |
+| M1 | `examples/scheme.roc` | the scheme and reduced motion as text; `#log` lists the turns; `#hide`, `#renew` for the parity scripts |
+| M1 | `tests/e2e/scheme_test.roc` (part 1) | smoke: mount gives `light`, `no-preference`, `app.subs()` is 2, law ok |
+| M1 | `tests/e2e/parity.mjs` | steps `scheme light\|dark`, `expect subs N`, `web: resub` |
+| M1 | `scripts/parity-web.sh` | runs `tests/parity/media/media_*.txt` against `examples/scheme.roc`; `PARITY_MEDIA_DIR` gives another directory (drafts) |
+| M1 | `scripts/media-size.sh` | the gate of section 7 |
+
+The shared scripts were written with M1 as drafts and are in `tests/parity/media/` since M2
+(39dfc80): `media_mount`, `media_change`, `media_hide`, `media_renew`.
+
+| Parity case (web) | Script | Result |
+|---|---|---|
+| mount value: one turn each | `media_mount` | ok |
+| light to dark: exactly one turn; same value again: none (scheme and motion) | `media_change` | ok |
+| hidden node: no turn, `app.subs()` 2 to 0; shown again: one mount turn with the value of now | `media_hide` | ok |
+| removed and added in one update (`#renew`, a new key): one mount turn from each new subscription | `media_renew` | ok |
+| the same id removed and added twice in one update (`web: resub`): one turn | `media_renew` | ok |
+| law check | all 4 | ok |
+
+On the web, an id never comes back: a block handle has a generation (`hostlib/engine/engine.zig:459`,
+`:500-520`). So `#renew` does not reach the `subs.get(id) === stop` check; the web-only step
+`resub` does. It gives the runtime an op list of its own (UNSUB, SUB, UNSUB, SUB of the colour
+scheme subscription's id) through a copy of the wasm exports. The check stays for the desktop,
+where M2 decides how a sub is keyed.
+
+| Revert check (each must fail) | Result |
+|---|---|
+| M0: `on_scheme` maps the wrong keyword | 1 expect fails |
+| M0: `on_reduced_motion` is `True` for an unknown keyword | 1 expect fails |
+| M0: the order of the keywords in the argument | 1 expect fails |
+| M0: kind `"window"` in place of `"media"` | 2 expects fail |
+| M1: no mount fire | 4 scripts fail |
+| M1: no change fire | `media_change`, `media_renew` fail |
+| M1: no "only when it differs" check (2 `change` events per change: one per keyword list) | `media_change`, `media_renew` fail |
+| M1: no `mounted` check | `media_renew` fails (resub: 2 turns) |
+| M1: `subs.has(id)` in place of `subs.get(id) === stop` | `media_renew` fails (resub: 2 turns) |
+| Size gate: `Html.text` adds "!" | 4 apps FAIL (+2 to +115 B) |
+
+Size gate (`scripts/media-size.sh`, release flavor, opt `size`): the packages of `8992efc` and of
+the working tree, with the same copy of `platforms/web`.
+
+| App | What it uses | Release wasm | `cmp` | `prefers-` in the wasm |
+|---|---|---|---|---|
+| `examples/counter.roc` | no subscription | 65,452 B | identical | 0 |
+| `examples/ports.roc` | `on_port` | 67,407 B | identical | 0 |
+| `examples/time.roc` | `Html.every` | 75,004 B | identical | 0 |
+| `examples/subs.roc` | `Html.every` (each, show, switch) | 81,446 B | identical | 0 |
+| `examples/todomvc_tpl` | template, `release-ops` | 92,908 B | identical | 0 |
+| `examples/scheme.roc` (control) | `on_scheme`, `on_reduced_motion` | 73,880 B | n/a | yes |
+
+CI steps (the commands of `scripts/ci.sh`, each in a scope of 16 GB, time inside the lock):
+
+| Step | Result | Time |
+|---|---|---|
+| `scripts/roc-test.sh` (`tests/unit/main.roc`) | 97 tests pass | 3 s |
+| `test` | pass | 126 s |
+| `boink-test` | pass | 17 s |
+| `e2e-web-1` (with `scheme_test`, 13 s) | 26/26 pass | 288 s |
+| `e2e-web-2` | pass | 292 s |
+| `parity-web` (6 anim, 4 media scripts of `tests/parity/media/`) | pass | 11 s |
+| `l3-sets` | pass | 301 s |
+| `scripts/media-size.sh` | 5 apps identical, control ok | 10 s |
+
+### 9.2 Results of M2 (desktop session, 2026-11-25)
+
+| Where | What |
+|---|---|
+| `platforms/desktop/host/src/view.rs:37-62` | `Media` and `media_op`: a `media` SUB records the feature, the keywords and its place in op order, with nothing sent; an UNSUB removes it |
+| `platforms/desktop/host/src/ui.rs:351-396` | `media_now` (the keyword from the window document's viewport: `color_scheme`, `reduced_motion`; else the default), `media_fires` (only a keyword that differs from the last one sent; mount values in op order), `run_media` (at most 16 rounds) |
+| `platforms/desktop/host/src/window.rs:672`, `:792` | the loop turn, after the portal's scheme and motion changes and `ThemeChanged` reached the documents; and once at the start, after the first windows open with the portal's first answer, so the mount values come before the first frame (one turn each) |
+| `platforms/desktop/host/src/uiscript.rs:374`, `:1143` | the harness sends them in `settle` (so `scheme` and `motion` go through the same path); new step `expect subs N` (the web's `app.subs()`) |
+| `examples/desktop/scheme.roc` | the desktop copy of `examples/scheme.roc` (only the platform line differs) |
+| `tests/parity/media/media_*.txt`, `.expected` | the 4 scripts, moved from `.tmp/parity-media/`; `expect subs` runs on both hosts now (no `web:`); `media_change` also goes back to `no-preference`; desktop outputs in `.expected` (`scripts/desktop.sh ui parity/media/NAME`) |
+| `tests/desktop/theme/check.py:274-298` | 3 cases with `examples/desktop/scheme.roc` and `BOINK_LOG_EVENTS`: portal dark and `reduced-motion` 1 (`dark`, `reduce`, both before the first frame); `SettingChanged` to light (one more turn, `light`); no portal (`light`, `no-preference`) |
+
+Decisions:
+
+- A sub is keyed by (block, index). The engine never gives a block id again (9.1), and a SUB always makes a new entry with nothing sent, so a subscription removed and added again in one update cannot get a stale value or lose its mount value. The host's unit test `media_resub_is_fresh` (`view.rs:217`) checks this with an UNSUB, SUB, UNSUB, SUB op list (the desktop form of the web's `resub`).
+- No queue of mount fires: one check (`media_fires`) after each update sends both the mount values and the changes. The places of 6.3 (portal change, `ThemeChanged`, first answer) all go through the loop turn, which runs it after the documents are updated.
+- Reduced motion: the desktop source is the portal (`reduced-motion`, else GNOME's `enable-animations`, Q8), through the document's `reduced_motion` flag. No new helper (decision 5).
+
+| Revert check (each must fail) | Result |
+|---|---|
+| no mount fire (`sent` set to the value of now at the first check) | 4 media scripts fail; 3 theme media cases fail |
+| no change fire (only an entry with nothing sent fires) | `media_change`, `media_renew` fail; theme `SettingChanged` case fails |
+| no "only when it differs" check | 4 media scripts fail |
+| stale entry (UNSUB keeps the entry, SUB keeps the old one) | unit test `media_resub_is_fresh` fails; `media_hide`, `media_renew` fail |
+| no check in the loop turn | theme `SettingChanged` case fails (no `light` turn) |
+| no check at the start (the turn sends them after the first frame) | 3 theme media cases fail (no turn before the first frame) |
+
+| Gate (CI step, working tree with the uncommitted M1 and C1 edits) | Result |
+|---|---|
+| `desktop-test` | pass, 361 s (ui 64 of 64, with the 4 media scripts; unit test `media_resub_is_fresh`) |
+| `desktop-window` | pass, 41 s (theme: 6 scheme, 4 motion and 3 media cases) |
+| `parity-web` (the same 4 scripts of `tests/parity/media/`) | pass |
+| `desktop-windows`, `desktop-dev-window`, `desktop-a11y`, `desktop-cross`, `desktop-release-smoke` | pass |
 
 ## 10. Decisions (were open questions; web/boink session, 2026-11-24)
 

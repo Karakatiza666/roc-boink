@@ -298,6 +298,12 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       fire(block, index, '');
       naming = '';
     }
+    // Media subscriptions mounted by this update send their first value now. An entry
+    // whose subscription went, or was replaced under the same id, in that update does not.
+    while (mounted.length > 0) {
+      const [id, stop, send] = mounted.shift();
+      if (subs.get(id) === stop) send();
+    }
   }
 
   // Modes of `run`. SCAN: make the templates, collect the clones and text values, write no DOM.
@@ -635,6 +641,22 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       case 'task':
         starts.push([block, index, arg.trim()]);
         return () => {};
+      // A media preference (`Html.on_scheme`): arg is the feature, then its keywords, split by
+      // newlines; the last is the default. The matching keyword is sent after the update that
+      // mounts the node, then on each change, but only when it differs from the last one sent.
+      case 'media': {
+        const [feature, ...values] = arg.split('\n');
+        const lists = values.map((v) => matchMedia(`(${feature}: ${v})`));
+        let sent;
+        const send = () => {
+          const v = values[lists.findIndex((l) => l.matches)] ?? values.at(-1);
+          if (v !== sent) go((sent = v));
+        };
+        lists.forEach((l) => l.addEventListener('change', send));
+        const stop = () => lists.forEach((l) => l.removeEventListener('change', send));
+        mounted.push([`${block}:${index}`, stop, send]);
+        return stop;
+      }
       default:
         console.error(`boink: unknown subscription ${kind}`);
         return () => {};
@@ -895,6 +917,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   let parked = [];
   // Task nodes mounted by the update being applied: [block, index, label], started after it.
   const starts = [];
+  // Media subscriptions mounted by the update being applied: [id, stop, send] (`startSub`).
+  const mounted = [];
   // The label of the task node whose starter runs now, for the task path (R12).
   let naming = '';
   let nextScope = 1;

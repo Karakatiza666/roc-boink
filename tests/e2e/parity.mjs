@@ -9,6 +9,13 @@
 // Env: BOINK_PLAYWRIGHT (Playwright's index.mjs), PLAYWRIGHT_BROWSERS_PATH, PARITY_LIMIT_MS
 // (time limit of the whole run, default 240000). scripts/parity-web.sh builds and runs it.
 //
+// The media scripts (docs/COLOR_SCHEME_DESIGN.md 8, tests/parity/media/media_*.txt) run the
+// same way against examples/scheme.roc: `scheme light|dark` and `motion reduce|no-preference`
+// emulate the preference (real `change` events); `expect subs N` checks app.subs();
+// `web: resub` replays, in one update, an UNSUB and a SUB of the colour scheme subscription's
+// id twice: the engine never gives an id again (a handle has a generation), so only this
+// step reaches the `mounted` check of runtime.js for an entry replaced under the same id.
+//
 // The test serves its three files itself (Playwright routing, no port): its own page
 // (no page style, as the desktop window has none, so scroll offsets match), runtime.js
 // and the wasm.
@@ -69,6 +76,37 @@ const clockJs = `(() => {
   C.count = (sel, subtree) => document.querySelector(sel).getAnimations({ subtree }).length;
 })();`;
 
+// The exports the runtime gets are a copy, so `resub` can give it an op list of its own; the
+// copy logs each fire as [block, index, data].
+const resubJs = `(() => {
+  const inst = WebAssembly.instantiate;
+  WebAssembly.instantiate = async (...a) => {
+    const r = await inst.apply(WebAssembly, a);
+    if (!(r instanceof WebAssembly.Instance)) return r;
+    const real = r.exports, x = { ...real }, R = window.__resub = { fires: [], ops: null };
+    const dec = new TextDecoder();
+    x.fire = (b, i, p, l) => { R.fires.push([b, i, dec.decode(new Uint8Array(real.memory.buffer, p, l))]); return real.fire(b, i, p, l); };
+    x.cmd_ptr = () => (R.ops ? R.ops[0] : real.cmd_ptr());
+    x.cmd_len = () => { if (!R.ops) return real.cmd_len(); const n = R.ops[1]; R.ops = null; return n; };
+    R.run = (app, kind) => {
+      const f = R.fires.findLast((f) => ['light', 'dark'].includes(f[2]));
+      if (!f) return 'no scheme fire';
+      const arg = new TextEncoder().encode('prefers-color-scheme\\ndark\\nlight');
+      const ptr = real.memory.grow(1) * 65536, k = ptr + 4096;
+      new Uint8Array(real.memory.buffer, k, 5).set(new TextEncoder().encode('media'));
+      const padded = new Uint8Array(Math.ceil(arg.length / 4) * 4);
+      padded.set(arg);
+      // SUB block index, kind (a string at k), arg (inline: its length, then its words).
+      const sub = [10, f[0], f[1], 0, k, 5, arg.length, ...new Uint32Array(padded.buffer)];
+      const w = [11, f[0], f[1], ...sub, 11, f[0], f[1], ...sub];
+      new Uint32Array(real.memory.buffer, ptr, w.length).set(w);
+      app.devApply(() => { R.ops = [ptr, w.length]; return true; });
+      return 'ok';
+    };
+    return { exports: x };
+  };
+})();`;
+
 const frames = (page, n = 3) => page.evaluate((n) => new Promise((ok) => { let k = 0; const f = () => (++k >= n ? ok() : setTimeout(f, 16)); f(); }), n);
 
 async function settleScroll(page) {
@@ -83,7 +121,7 @@ async function settleScroll(page) {
 
 async function runScript(browser, path) {
   const name = path.split('/').pop().replace('.txt', '');
-  const ctx = await browser.newContext({ viewport: { width: 200, height: 300 }, reducedMotion: 'no-preference' });
+  const ctx = await browser.newContext({ viewport: { width: 200, height: 300 }, reducedMotion: 'no-preference', colorScheme: 'light' });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -96,6 +134,7 @@ async function runScript(browser, path) {
   });
   await page.clock.install({ time: 0 });
   await page.addInitScript(clockJs);
+  await page.addInitScript(resubJs);
   await page.goto('http://parity.test/');
   await page.waitForFunction(() => window.__ready === true, null, { timeout: 30000 });
   await page.evaluate(() => window.__a3w.sync());
@@ -121,6 +160,7 @@ async function runScript(browser, path) {
     if ((m = /^expect animating (true|false)$/.exec(step))) return { want: m[1], got: String(await page.evaluate(() => window.__a3w.animating())) };
     if ((m = /^expect animations (\S+) (\d+)( subtree)?$/.exec(step))) return { want: m[2], got: String(await page.evaluate(([s, sub]) => window.__a3w.count(s, sub), [m[1], !!m[3]])) };
     if ((m = /^expect scroll viewport (\d+) (\d+)$/.exec(step))) return { want: `${m[1]} ${m[2]}`, got: await page.evaluate(() => `${Math.round(scrollX)} ${Math.round(scrollY)}`) };
+    if ((m = /^expect subs (\d+)$/.exec(step))) return { want: m[1], got: String(await page.evaluate(() => app.subs())) };
     if (step === 'expect law') return { want: 'ok', got: await page.evaluate(() => (app.promises.length ? 'promises: ' + app.promises.join(' | ') : app.law.fails === 0 ? 'ok' : JSON.stringify(app.law.first))) };
     return null;
   };
@@ -139,6 +179,13 @@ async function runScript(browser, path) {
       continue;
     }
     if ((m = /^motion (reduce|no-preference)$/.exec(step))) { await page.emulateMedia({ reducedMotion: m[1] }); await frames(page); continue; }
+    if ((m = /^scheme (light|dark)$/.exec(step))) { await page.emulateMedia({ colorScheme: m[1] }); await frames(page); continue; }
+    if (step === 'resub') {
+      const r = await page.evaluate(() => window.__resub.run(app));
+      if (r !== 'ok') { bad++; out.push(`  FAIL resub: ${r}`); }
+      await frames(page);
+      continue;
+    }
     if ((m = /^wheel (\S+) (-?\d+)$/.exec(step))) {
       const box = await page.locator(m[1]).boundingBox();
       await page.mouse.move(Math.min(box.x + 10, 190), Math.max(Math.min(box.y + 10, 290), 10));

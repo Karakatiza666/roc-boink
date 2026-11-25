@@ -152,7 +152,7 @@ A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for
 | `remove_if(event, p)`, `on_click_remove` | An item handler that deletes its own item. `each` lifts it to a list write | |
 | `on_list(event, f)`, `on_click_list` | An item handler that writes the whole list. Refreshes all items. Not in an `each_sel` item | |
 | `show`, `switch` | `(s -> Bool), Html(s)`, `(s -> Str), (Str -> Html(s))` | `eitherH`, routes |
-| Subscriptions | `every`, `on_window`, `keyboard`, `on_key_down`, `on_port`, `on_port_with`, `on_url_change` (5.2) | |
+| Subscriptions | `every`, `on_window`, `keyboard`, `on_key_down`, `on_port`, `on_port_with`, `on_url_change`, `on_scheme`, `on_reduced_motion` (5.2) | |
 | `on_file`, `on_file_with` | File input change: `FileInfo` (`id`, `name`, `size`, `mime`). JS keeps the `File` | |
 | `on_click_await(task!)` | Experimental direct-style task (5.3) | |
 
@@ -351,6 +351,7 @@ A subscription is a view node `Sub(kind, arg, handler)`. The handler is an `On` 
 | `keyboard(event, keys, prevent, ...)`, `on_key_down` | `document` listener, key filter and `preventDefault` in JS | `KeyEvent` |
 | `on_port(name, ...)`, `on_port_with` | `app.sendPort(name, value)` | the value |
 | `on_url_change(...)` | `popstate` | the current URL |
+| `on_scheme(...)`, `on_reduced_motion(...)` (kind `media`, docs/COLOR_SCHEME_DESIGN.md) | `matchMedia` `change` listeners. The first value after the update that mounts the node (the `mounted` queue); a value only when it differs from the last one sent | `Light`/`Dark`; `Bool` (reduce) |
 
 | Lifetime | Location |
 |---|---|

@@ -116,7 +116,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 
 	## Fire `event` on match `nth` of `selector`, with event data `ev`.
 	## A selector is compounds like `tag.class#id`, split by spaces for descendants.
-	## A subscription is an element with its kind as the tag ("every", "window", "key", "port", "url").
+	## A subscription is an element with its kind as the tag ("every", "window", "key", "port", "url", "media").
 	## Its event is the kind, or the window event.
 	fire_on : TestHost(s), Str, U64, Str, Str -> TestHost(s)
 	fire_on = |h, selector, nth, event, ev| apply(h, pick(h, selector, nth, event), ev)

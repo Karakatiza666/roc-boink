@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Colour scheme and reduced motion in Roc (docs/COLOR_SCHEME_DESIGN.md M0, M1)
+
+- `Html.on_scheme : ([Light, Dark], s -> s) -> View(s)` and `Html.on_reduced_motion : (Bool, s -> s) -> View(s)`: subscriptions to `prefers-color-scheme` and `prefers-reduced-motion`. One turn when the node mounts, then one turn for each change. A value that is the same as the last one sent gives no turn. `Light` (or `False`) when the system says nothing.
+- New subscription kind `"media"`: the argument is the feature, then its keywords, split by newlines (the last is the default); the event data is the keyword that matches now. The web runtime (`runtime.js`) reads it with `matchMedia`. The engine and the wasm host do not change.
+- `examples/scheme.roc` shows the two values as text.
+- A release wasm that does not use the helpers does not change (`scripts/media-size.sh`: byte-identical for 5 apps).
+
 ### Plain builds do not choose keep (docs/BUILD_FLAVORS.md S7)
 
 - An app that exposes `keep` builds on the plain platform with `scripts/roc-build-app.sh` and `scripts/desktop.sh build`. Only `boink dev` (`boink build --dev-keep`) chooses the keep flavors. For tests: the `keep` word of `roc-build-app.sh`, and `BOINK_DEV_KEEP=1` for `scripts/desktop.sh` and the SDK's `bin/boink-build`.
