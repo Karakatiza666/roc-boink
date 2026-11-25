@@ -82,11 +82,15 @@ dist_host() {
 }
 
 # boink for the SDK: static (no libc), the x86_64 baseline CPU, ReleaseSafe, symbols
-# stripped. Built from zig/boink into $REL/boink with its own cache.
+# stripped. Built from zig/boink into $REL/boink with its own cache. The frontend schemas
+# are modules (build.zig addSchemas).
 boink_dist() {
 	rm -rf "$REL/boink"
-	(cd zig/boink && cap env ZIG_GLOBAL_CACHE_DIR="$ROOT/.tmp/desktop/zig-global-cache" "$ROOT/tools/zig/zig" build -Doptimize=ReleaseSafe \
-		-Dtarget=x86_64-linux -Dcpu=baseline --prefix "$REL/boink" --cache-dir "$REL/boink-cache" >&2) || { echo "package-desktop: boink did not build" >&2; return 1; }
+	mkdir -p "$REL/boink/bin"
+	cap "$ROOT/tools/zig/zig" build-exe -OReleaseSafe -target x86_64-linux -mcpu=baseline --dep core_boink --dep html_boink \
+		-Mroot="$ROOT/zig/boink/src/main.zig" -Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" \
+		-femit-bin="$REL/boink/bin/boink" --cache-dir "$REL/boink-cache" --global-cache-dir "$ROOT/.tmp/desktop/zig-global-cache" >&2 \
+		|| { echo "package-desktop: boink did not build" >&2; return 1; }
 	strip "$REL/boink/bin/boink"
 }
 

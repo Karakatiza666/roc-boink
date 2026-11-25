@@ -310,6 +310,15 @@ def expect_labels(name, items, want, unwanted=()):
         ok(name)
 
 
+def expect_order(name, items, want, keep=lambda l: True):
+    """The labels that `keep` selects are `want`, in this order (the schema order, D2)."""
+    got = [l for l in labels(items) if keep(l)]
+    if got != want:
+        fail(name, f"want {want}, got {got}")
+    else:
+        ok(name)
+
+
 def check_complete(srv):
     feat = os.path.join(ROOT, "tests/boink/features/Features.boink")
     text = srv.open(feat)
@@ -334,6 +343,15 @@ def check_complete(srv):
     expect_labels("complete: tags after {@", srv.at("textDocument/completion", feat, ln, col + 2), ["const", "render"])
     srv.edit(feat, (ln, col), (ln, col + 2), "<input ", 6)
     expect_labels("complete: directives in a tag", srv.at("textDocument/completion", feat, ln, col + 7), ["bind:value", "class:", "style:", "onclick"])
+    # The lists and their order come from the schemas (packages/core/boink.zon, packages/html/boink.zon).
+    srv.edit(feat, (ln, col), (ln, col + 7), "<p ", 7)
+    expect_order("complete: schema order of directives and events in a tag", srv.at("textDocument/completion", feat, ln, col + 3),
+                 ["bind:value", "bind:checked", "class:", "style:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick"])
+    srv.edit(feat, (ln, col), (ln, col + 3), "<b", 8)
+    expect_order("complete: schema order of boink:* tags after <", srv.at("textDocument/completion", feat, ln, col + 1),
+                 ["boink:port", "boink:every", "boink:window", "boink:url", "boink:task", "boink:media"], lambda l: l.startswith("boink:"))
+    srv.edit(feat, (ln, col), (ln, col + 2), "<boink:task ", 9)
+    expect_order("complete: task node attributes", srv.at("textDocument/completion", feat, ln, col + 12), ["name", "key", "on"])
     srv.close(feat)
     shop = os.path.join(ROOT, "tests/boink/m2/Shop.boink")
     text = srv.open(shop)

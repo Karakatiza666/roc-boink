@@ -302,7 +302,10 @@ selftest_keep_tpl() {
 	if [ -z "${BOINK:-}" ] && [ ! -x "$boink" ]; then
 		# No zig-out/bin/boink: build it as scripts/desktop.sh boink_bin does (nothing in the tree).
 		local o=$ROOT/.tmp/desktop/boink
-		(cd zig/boink && ZIG_GLOBAL_CACHE_DIR="$ROOT/.tmp/desktop/zig-global-cache" "$ROOT/tools/zig/zig" build --prefix "$o" --cache-dir "$o/cache") || { echo "[dev] FAIL: boink did not build"; return 1; }
+		mkdir -p "$o/bin"
+		"$ROOT/tools/zig/zig" build-exe --dep core_boink --dep html_boink -Mroot="$ROOT/zig/boink/src/main.zig" \
+			-Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" -femit-bin="$o/bin/boink" \
+			--cache-dir "$o/cache" --global-cache-dir "$ROOT/.tmp/desktop/zig-global-cache" || { echo "[dev] FAIL: boink did not build"; return 1; }
 		boink=$o/bin/boink
 	fi
 	[ -x "$boink" ] || { echo "[dev] FAIL: no $boink"; return 1; }

@@ -804,11 +804,15 @@ flavor_of() { # src [dev]
 }
 
 # boink (zig/boink): $BOINK, else the repository's zig-out/bin/boink, else built from zig/boink
-# into $OUT/boink (its own cache; nothing in the tree).
+# into $OUT/boink (its own cache; nothing in the tree). The frontend schemas are modules
+# (build.zig addSchemas).
 boink_bin() {
 	if [ -n "${BOINK:-}" ]; then echo "$BOINK"; return; fi
 	if [ -x zig-out/bin/boink ]; then echo "$ROOT/zig-out/bin/boink"; return; fi
-	(cd zig/boink && ZIG_GLOBAL_CACHE_DIR="$OUT/zig-global-cache" "$ROOT/tools/zig/zig" build --prefix "$OUT/boink" --cache-dir "$OUT/boink/cache") >&2 || return 1
+	mkdir -p "$OUT/boink/bin" || return 1
+	"$ROOT/tools/zig/zig" build-exe --dep core_boink --dep html_boink -Mroot="$ROOT/zig/boink/src/main.zig" \
+		-Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" -femit-bin="$OUT/boink/bin/boink" \
+		--cache-dir "$OUT/boink/cache" --global-cache-dir "$OUT/zig-global-cache" >&2 || return 1
 	echo "$OUT/boink/bin/boink"
 }
 
