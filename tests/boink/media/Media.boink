@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { scheme : Str, motion : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { scheme: "light", motion: "no-preference" }
+</script>
+
+<main>
+	<boink:media feature="prefers-color-scheme" on={scheme = event} />
+	<boink:media feature="prefers-reduced-motion" on={motion = event} />
+	<p>{scheme} {motion}</p>
+</main>

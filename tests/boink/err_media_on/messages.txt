@@ -1,0 +1,7 @@
+── ● SUBSCRIPTION ── Bad.boink:6:2
+
+6 | 	<boink:media feature="prefers-color-scheme" />
+    	^
+
+`<boink:media>` needs a handler: `on={...}`.
+

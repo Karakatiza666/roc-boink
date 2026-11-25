@@ -1,0 +1,7 @@
+── ● SUBSCRIPTION ── Bad.boink:6:2
+
+6 | 	<boink:media feature="prefers-contrast" on={scheme = event} />
+    	^
+
+`feature` of `<boink:media>` is `prefers-color-scheme` or `prefers-reduced-motion`, not `prefers-contrast`.
+

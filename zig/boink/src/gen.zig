@@ -12,6 +12,14 @@ pub const version = "0.14.0";
 
 const E = error{ Reported, OutOfMemory };
 
+/// The features of `<boink:media>` (4.7) and their keywords, the default last (the argument
+/// of `Html.media`, packages/html/Html.roc; docs/COLOR_SCHEME_DESIGN.md 5). The language
+/// server completes `feature="..."` from it.
+pub const media_features = [_]struct { name: []const u8, values: []const []const u8 }{
+    .{ .name = "prefers-color-scheme", .values = &.{ "dark", "light" } },
+    .{ .name = "prefers-reduced-motion", .values = &.{ "reduce", "no-preference" } },
+};
+
 // ---- text with a line map ----
 
 const Run = struct { at: u32, src: u32, len: u32 };
@@ -1109,20 +1117,20 @@ pub const Gen = struct {
 
     // ---- subscriptions and tasks (4.7) ----
 
-    const sub_kinds = [_][]const u8{ "port", "every", "window", "url", "task" };
+    const sub_kinds = [_][]const u8{ "port", "every", "window", "url", "task", "media" };
 
     /// `<boink:port name="ping" on={...} />` and the other kinds: a `Sub`.
     fn lowerSub(g: *Gen, el: *const parse.Element) E!VNode {
         const tag = el.tag.text(g.src);
         const kind = tag["boink:".len..];
-        if (!inList(&sub_kinds, kind)) return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are `<boink:port>`, `<boink:every>`, `<boink:window>`, `<boink:url>` and `<boink:task>`.", .{tag});
+        if (!inList(&sub_kinds, kind)) return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are `<boink:port>`, `<boink:every>`, `<boink:window>`, `<boink:url>`, `<boink:task>` and `<boink:media>`.", .{tag});
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
         var on: ?*const parse.Attr = null;
         var arg: ?[]const u8 = null;
         var key: ?parse.Expr = null;
         // The attribute that gives the argument, for each kind.
-        const arg_name: ?[]const u8 = if (std.mem.eql(u8, kind, "port")) "name" else if (std.mem.eql(u8, kind, "every")) "ms" else if (std.mem.eql(u8, kind, "window")) "event" else if (std.mem.eql(u8, kind, "task")) "name" else null;
+        const arg_name: ?[]const u8 = if (std.mem.eql(u8, kind, "port")) "name" else if (std.mem.eql(u8, kind, "every")) "ms" else if (std.mem.eql(u8, kind, "window")) "event" else if (std.mem.eql(u8, kind, "task")) "name" else if (std.mem.eql(u8, kind, "media")) "feature" else null;
         for (el.attrs) |*at| {
             const name = at.name.text(g.src);
             if (at.kind == .on and at.base.len == 0) {
@@ -1144,6 +1152,23 @@ pub const Gen = struct {
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs `{s}=\"...\"`.", .{ tag, arg_name.? });
         if (std.mem.eql(u8, kind, "every")) _ = std.fmt.parseInt(u64, arg.?, 10) catch
             return g.fail(el.open, "SUBSCRIPTION", "`ms` of `<boink:every>` is a whole number of milliseconds.", .{});
+        if (std.mem.eql(u8, kind, "media")) {
+            // `prefers-color-scheme\ndark\nlight`: the feature, then its keywords.
+            const f = for (media_features) |f| {
+                if (std.mem.eql(u8, f.name, arg.?)) break f;
+            } else {
+                var names: std.ArrayList(u8) = .empty;
+                for (media_features, 0..) |f, k| try names.print(g.a, "{s}`{s}`", .{ if (k == 0) "" else if (k + 1 == media_features.len) " or " else ", ", f.name });
+                return g.fail(el.open, "SUBSCRIPTION", "`feature` of `<boink:media>` is {s}, not `{s}`.", .{ names.items, arg.? });
+            };
+            var full: std.ArrayList(u8) = .empty;
+            try full.appendSlice(g.a, f.name);
+            for (f.values) |v| {
+                try full.append(g.a, '\n');
+                try full.appendSlice(g.a, v);
+            }
+            arg = full.items;
+        }
         try g.checkHandlerValue(at);
         // The event the host gives the handler: the port name, the window event, else the kind.
         const event = if (std.mem.eql(u8, kind, "port") or std.mem.eql(u8, kind, "window")) arg.? else kind;

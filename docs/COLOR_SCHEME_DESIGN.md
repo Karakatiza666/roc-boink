@@ -238,7 +238,7 @@ after the M1 commit hash is known.
 | M0 (done, 17357a2) | web/boink | `Html.on_scheme`, `on_reduced_motion`, private `media` (`packages/html/Html.roc`); core tests; `scripts/api-check.sh` | `scripts/roc-test.sh` passes; revert checks fail |
 | M1 (done, 9.1) | web/boink | `runtime.js` case and `mounted` queue; `examples/scheme.roc`; `parity.mjs` steps `scheme light\|dark`; web e2e smoke | CI steps `e2e-web`, `parity-web` pass; section 7 `cmp` is byte-identical for the 4 apps |
 | M2 (done, 9.2) | desktop | `view.rs`, `ui.rs`, `window.rs`, `uiscript.rs`; the shared `tests/parity/media/*.txt` scripts (written with M2, after M1, run on both hosts); `tests/desktop/theme` case | CI steps `desktop-test`, `desktop-window`, `parity-web` pass; revert checks fail |
-| M3 | web/boink | `<boink:media>` in `zig/boink/src/gen.zig`, LSP completion (`zig/boink/src/lsp_analyze.zig`), `docs/TEMPLATES_DESIGN.md` 4.7 row | `scripts/boink-test.sh`, CI step `boink-lsp` |
+| M3 (done, 9.3) | web/boink | `<boink:media>` in `zig/boink/src/gen.zig`, LSP completion (`zig/boink/src/lsp_analyze.zig`), `docs/TEMPLATES_DESIGN.md` 4.7 row | `scripts/boink-test.sh`, CI step `boink-lsp` |
 | M4 | both | `examples/desktop/todos.roc` shows "system" in its Theme label from `on_scheme`; `CHANGELOG.md`; Q6b row done in `docs/gpu/blitz-design.md` | `release` dry run |
 
 ### 9.1 Results of M0 and M1 (web/boink session, 2026-11-25)
@@ -345,6 +345,64 @@ Decisions:
 | `desktop-window` | pass, 41 s (theme: 6 scheme, 4 motion and 3 media cases) |
 | `parity-web` (the same 4 scripts of `tests/parity/media/`) | pass |
 | `desktop-windows`, `desktop-dev-window`, `desktop-a11y`, `desktop-cross`, `desktop-release-smoke` | pass |
+
+### 9.3 Results of M3 (web/boink session, 2026-11-25)
+
+| Where | What |
+|---|---|
+| `zig/boink/src/gen.zig:14-21` | `media_features`: each feature and its keywords, the default last |
+| `zig/boink/src/gen.zig:1120`, `:1123-1187` | `sub_kinds`; `lowerSub`: kind `media`, attribute `feature`; the argument is the feature and its keywords; the handler's event is `media`; an unknown feature is `SUBSCRIPTION` |
+| `zig/boink/src/lsp_analyze.zig:216-217`, `:306` | the context `attr_value` (in the quoted value of an attribute) |
+| `zig/boink/src/lsp_analyze.zig:705-707`, `:735`, `:755-756` | completion: the tag `boink:media`, its attributes `feature` and `on`, the values of `feature` from `gen.media_features` |
+| `zig/boink/src/lsp_analyze.zig:1308` | unit test of that completion (run by `zig build boink-lsp-test`) |
+| `tests/boink/media/` | `Media.boink` (both features), golden `Media.roc` and `Media.roc.map`; `app.roc`: `roc check` and 3 expects |
+| `tests/boink/err_media_feature/`, `err_media_on/`, `err_media_kids/` | the 3 errors (`messages.txt`); `tests/lsp/client.py` also runs them through the server |
+| `docs/TEMPLATES_DESIGN.md` 4.7 | one row for each feature |
+
+Lowering (`tests/boink/media/Media.roc:78-79`):
+
+| Template | Core value |
+|---|---|
+| `<boink:media feature="prefers-color-scheme" on={scheme = event} />` | `Sub("media", "prefers-color-scheme\ndark\nlight", boink_on("media", 0, 0))` |
+| `<boink:media feature="prefers-reduced-motion" on={motion = event} />` | `Sub("media", "prefers-reduced-motion\nreduce\nno-preference", boink_on("media", 0, 1))` |
+
+| Expect (`tests/boink/media/app.roc`) | What it checks |
+|---|---|
+| `fire_on("media", 0, "media", "dark")`, then `(1, "reduce")` | `event` is the keyword; the model and the HTML; law check |
+| `subs(Template.lower(view))` equals `subs(Template.lower(l3))` | the L3 form (`Html.on_scheme`, `Html.on_reduced_motion`) has the same ops: code 8, mode, kind `media`, argument |
+| `subs(Media.ops)` equals `subs(Template.lower(view))` | the op list boink emits (release-ops) is the same |
+
+| Error (title `SUBSCRIPTION`) | Message |
+|---|---|
+| `feature="prefers-contrast"` | `` `feature` of `<boink:media>` is `prefers-color-scheme` or `prefers-reduced-motion`, not `prefers-contrast`. `` |
+| no `on` | `` `<boink:media>` needs a handler: `on={...}`. `` |
+| children | `` `<boink:media>` has no children: write `<boink:media ... />`. `` |
+
+Hover: the subscription elements have no hover of their own (only the handler's write set from
+`boink explain`, which `<boink:media>` gets as the others do). No hover was added. No example app:
+`examples/scheme.roc` stays L3; `tests/boink/media/` is the template form.
+
+| Revert check (each must fail) | Result |
+|---|---|
+| no kind `media` in `sub_kinds` | 3 error cases fail; `boink gen Media.boink` fails |
+| an unknown feature takes the first one | `err_media_feature` fails; golden `Media.roc` differs; 1 expect fails |
+| the keywords of `prefers-color-scheme` in the other order | golden differs; 1 expect fails (the L3 compare) |
+| the event is the feature, not `media` | golden differs; 2 expects fail |
+| LSP: no `boink:media` tag; no `feature` attribute; no `feature` values | the completion unit test fails (each) |
+
+Size: M3 changes boink only, so the gate is on boink's output and on the wasm.
+
+| Gate | Result |
+|---|---|
+| boink of `HEAD` and of M3: `boink gen` of the 17 templates of `examples/*/` and `tests/boink/*/` (not `media`) | `.roc`, `.roc.map` and exit code `cmp` identical (0 differences) |
+| `scripts/media-size.sh` (release wasm, the packages of `8992efc` and of the working tree) | `counter` 64,897 B, `ports` 66,853 B, `time` 74,453 B, `subs` 80,891 B, `todomvc_tpl` 92,353 B: identical, 0 `prefers-`; control `scheme` 73,325 B has `prefers-color-scheme` |
+
+The sizes are smaller than in 9.1: both sides use this tree's `platforms/web`, which has C1 (`6e079cb`).
+
+| Gate | Result | Time |
+|---|---|---|
+| `zig build boink-test` | pass (with `media`, 3 `err_media_*`) | 51 s |
+| `zig build boink-lsp-test` | pass (unit tests with the new one; `client.py`: 3 new `messages` cases, worker and in-process) | 81 s |
 
 ## 10. Decisions (were open questions; web/boink session, 2026-11-24)
 

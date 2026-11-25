@@ -214,6 +214,8 @@ const Context = union(enum) {
     script,
     tag_name: struct { start: u32, closing: bool },
     attr_name: struct { tag: []const u8, start: u32 },
+    /// In the quoted text value of attribute `name` of `tag`.
+    attr_value: struct { tag: []const u8, name: []const u8 },
     block_word: struct { sigil: u8, start: u32 },
     /// In an expression: `start` is its first byte (after `{`); `word` the
     /// attribute name or the block word; `tag` the element of an attribute.
@@ -299,7 +301,7 @@ fn scanTag(src: []const u8, open: usize, off: usize) Scan {
                     i = close.? + 1;
                 } else i += 1;
             }
-            if (off <= i) return .{ .inside = .none };
+            if (off <= i) return .{ .inside = .{ .attr_value = .{ .tag = tag, .name = name } } };
             i += 1;
         } else {
             while (i < src.len and !std.ascii.isWhitespace(src[i]) and src[i] != '>') i += 1;
@@ -700,6 +702,9 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
             for (boink_elements) |e| try out.append(a, .{ .label = e[0], .kind = K.class, .detail = e[1] });
         },
         .attr_name => |t| try attrItems(&an, &out, t.tag),
+        .attr_value => |v| if (std.mem.eql(u8, v.tag, "boink:media") and std.mem.eql(u8, v.name, "feature")) {
+            for (gen.media_features) |f| try out.append(a, .{ .label = f.name, .kind = K.constant, .detail = try std.mem.join(a, " or ", f.values) });
+        },
         .block_word => |b| switch (b.sigil) {
             '#' => for ([_][2][]const u8{ .{ "if", "{#if cond}...{/if}" }, .{ "each", "{#each list as item (key)}...{/each}" }, .{ "key", "{#key value}...{/key}" }, .{ "snippet", "{#snippet name(param)}...{/snippet}" } }) |w|
                 try out.append(a, .{ .label = w[0], .kind = K.keyword, .detail = w[1] }),
@@ -727,6 +732,7 @@ const boink_elements = [_][2][]const u8{
     .{ "boink:window", "a window event: event, on" },
     .{ "boink:url", "the URL: on" },
     .{ "boink:task", "a task node: name or key, on" },
+    .{ "boink:media", "a media feature (prefers-color-scheme, ...): feature, on" },
 };
 
 fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8) !void {
@@ -746,6 +752,8 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8) !void {
             &.{ "event", "on" }
         else if (std.mem.eql(u8, tag, "boink:task"))
             &.{ "name", "key", "on" }
+        else if (std.mem.eql(u8, tag, "boink:media"))
+            &.{ "feature", "on" }
         else
             &.{"on"};
         for (args) |n| try out.append(a, .{ .label = n, .kind = if (std.mem.eql(u8, n, "on")) K.event else K.property });
@@ -1295,6 +1303,23 @@ test "lsp_analyze: completion of fields, names in scope, and while typing" {
     const typed = try std.mem.concat(a, u8, &.{ sample[0..k], "{todo.", sample[k..] });
     const live = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.boink", .text = typed, .good = sample, .position = positionOf(typed, k + 6) });
     try testing.expect(hasLabel(live, "title"));
+}
+
+test "lsp_analyze: completion of `<boink:media>`, its attributes and its features (gen.media_features)" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { scheme : Str }\n</script>\n<main>\n\t<boink:media feature=\"prefers-\" on={scheme = event} />\n\t<p>{scheme}</p>\n</main>\n";
+    const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = src, .position = pointAfter(src, "<boink:m") });
+    try testing.expect(hasLabel(tags, "boink:media"));
+    const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = src, .position = pointAfter(src, "<boink:media ") });
+    try testing.expect(hasLabel(attrs, "feature") and hasLabel(attrs, "on") and !hasLabel(attrs, "name"));
+    const values = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = src, .position = pointAfter(src, "feature=\"prefers-") });
+    try testing.expectEqual(@as(usize, 2), values.len);
+    try testing.expect(hasLabel(values, "prefers-color-scheme") and hasLabel(values, "prefers-reduced-motion"));
+    // Another attribute's value gets nothing.
+    const other = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = "<boink:port name=\"p\" />", .position = pointAfter("<boink:port name=\"p\" />", "name=\"") });
+    try testing.expectEqual(@as(usize, 0), other.len);
 }
 
 test "lsp_analyze: definitions of an item, a field, a script function" {

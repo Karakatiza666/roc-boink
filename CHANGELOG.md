@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### `<boink:media>` in templates (docs/COLOR_SCHEME_DESIGN.md M3)
+
+- `<boink:media feature="prefers-color-scheme" on={...} />` and `<boink:media feature="prefers-reduced-motion" on={...} />` lower to the subscription of `Html.on_scheme` and `Html.on_reduced_motion`: `Sub("media", "<feature>\n<keyword>\n<keyword>", On("media", ...))`. `event` is the keyword (`"dark"` or `"light"`, `"reduce"` or `"no-preference"`). The handler runs once when the node mounts, then on each change (docs/TEMPLATES_DESIGN.md 4.7).
+- boink keeps the feature table (`media_features`, `zig/boink/src/gen.zig`). An unknown feature, a missing `on` and children are the error `SUBSCRIPTION`.
+- `boink lsp` completes `boink:media`, its attributes `feature` and `on`, and the values of `feature` from the same table.
+
 ### The `focus_keyed` engine path is gone (docs/BOINK_CONSOLIDATE.md C1)
 
 - Op 7 with `n` 0 and no label mark is a plain scope: its child, with the sets of the scope around it. It makes no slot and no block, so a write in one such scope refreshes its siblings. No form of `Html` or `Lift` made the old keyed scope since W6. The engine loses `SLOT_KEYED`, the block kind `keyed`, the sibling skip and its debug check line; `TestHost` treats every `View.Keyed` as a plain scope.

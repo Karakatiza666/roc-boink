@@ -154,7 +154,7 @@ M2 adds `examples/jsbench_tpl` (`Bench.boink`, the rows as `{#each rows as row (
 | `{@render Mod.view}`, `{@render Mod.view at p}` | the L3 view as it is, or `Lift.focus(Lens.new(...), Mod.view)` on the root field path `p`. At the root of an app template, not in an item or a component | 2 (done) |
 | `onclick={ctx.after!(...); flash = "x"}` (an effect statement, or `ctx`) at the root | `On(..., With(...))` through `boink_acts_with!`, `ctx` in scope | 2 (done) |
 | the same in an item | the handler is at the root type; `ctx` is `Ctx.zoom(boink_ctx, boink_zoom_K, d)`, so replies and tasks write the item, found with the env at reply time | 3 (done) |
-| `<boink:port name="p" on={...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:url ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done) |
+| `<boink:port name="p" on={...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:url ...>`, `<boink:media feature="..." ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done) |
 | `<boink:task name="n" on={ctx.run!(...)} />`, `<boink:task key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (`View.task_of`) | 3 (done) |
 | `{@html e}` | needs a raw HTML hole in the host | later |
 
@@ -251,8 +251,12 @@ A `<boink:...>` element is a subscription: it runs while its block is mounted (a
 | `<boink:every ms="1000" on={...} />` | `Sub("every", "1000", On("every", ...))` | the time in ms since the Unix epoch |
 | `<boink:window event="resize" on={...} />` | `Sub("window", "resize", On("resize", ...))` | the key name of a key event, else "" |
 | `<boink:url on={...} />` | `Sub("url", "", On("url", ...))` | the new URL |
+| `<boink:media feature="prefers-color-scheme" on={...} />` | `Sub("media", "prefers-color-scheme\ndark\nlight", On("media", ...))`, as `Html.on_scheme` | `"dark"` or `"light"` |
+| `<boink:media feature="prefers-reduced-motion" on={...} />` | `Sub("media", "prefers-reduced-motion\nreduce\nno-preference", On("media", ...))`, as `Html.on_reduced_motion` | `"reduce"` or `"no-preference"` |
 | `<boink:task name="poll" on={ctx.run!(poll!)} />` | `Sub("task", "poll ", On("task", mode, With(...)))`: the host calls the handler when the node mounts and cancels the task when its block goes | |
 | `<boink:task key={query} on={ctx.run!(\|io\| search!(query, io))} />` | `Switch(0, key, \|boink_key\| Sub("task", " ${boink_key}", ...))`: a new key frees the old node (canceling its task) and mounts a new one | |
+
+The `media` argument is the feature, then its keywords, the default last (`docs/COLOR_SCHEME_DESIGN.md` 5). boink takes the keywords from its feature table (`media_features`, `zig/boink/src/gen.zig`); another feature is the error `SUBSCRIPTION`. The handler runs once when the node mounts, then on each change.
 
 The mode of a handler is inferred as for an element handler (5.6). In an item, the handler writes the item, and a `Ctx` in it is the item's (4.3). A component has no subscriptions with a `Ctx` handler (version 3).
 

@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { scheme : Str }
+</script>
+
+<main>
+	<boink:media feature="prefers-color-scheme" on={scheme = event}>
+		<p>{scheme}</p>
+	</boink:media>
+</main>
