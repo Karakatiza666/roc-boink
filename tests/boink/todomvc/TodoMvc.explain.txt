@@ -5,7 +5,8 @@ TodoMvc.boink:55:7  hole  {#if}  reads todos
 TodoMvc.boink:57:71  hole  checked  reads todos.done
 TodoMvc.boink:57:104  handler  change, full  writes todos
 TodoMvc.boink:60:5  keys  {#each todos.keep_if(|t| visible(filter, t)) as todo (todo.id)}  reads todos filter
-TodoMvc.boink:61:27  hole  class:completed, TodoMvc.boink:61:53 class:editing  reads todos todos.done todos.editing
+TodoMvc.boink:61:10  static  animate:flip = Anim.animate(Anim.flip({}))  reads nothing
+TodoMvc.boink:61:40  hole  class:completed, TodoMvc.boink:61:66 class:editing  reads todos todos.done todos.editing
 TodoMvc.boink:63:60  hole  bind:checked  reads todos todos.done
 TodoMvc.boink:63:60  handler  bind:checked (change), item  writes todos.done
 TodoMvc.boink:64:27  handler  dblclick, item  writes todos

@@ -58,7 +58,7 @@ init! = |flags, _ctx| {
 			<label for="toggle-all">Mark all as complete</label>
 			<ul class="todo-list">
 				{#each todos.keep_if(|t| visible(filter, t)) as todo (todo.id)}
-					<li class:completed={todo.done} class:editing={todo.editing}>
+					<li animate:flip class:completed={todo.done} class:editing={todo.editing}>
 						<div class="view">
 							<input class="toggle" type="checkbox" bind:checked={todo.done} />
 							<label ondblclick={todo = { ..todo, editing: Bool.True, draft: todo.title }}>{todo.title}</label>
