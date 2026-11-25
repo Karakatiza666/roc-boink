@@ -37,32 +37,39 @@ sheet =
 	\\.todo > label { flex: 1; white-space: normal }
 	\\.footer { color: var(--boink-text-muted) }
 
+# Labels as in examples/dvui/todos.roc: the window's holes read `todos` and `dark`.
 view : View(Model)
 view =
-	Dvui.window(
-		[Dvui.stylesheet(sheet), Dvui.title_of(|m| "Todos (${left(m).to_str()})"), Dvui.size(480, 640), Dvui.theme_of(|m| if (m.dark) Theme.dark else Theme.light)],
-		[
-			Dvui.column(
-				[Dvui.style("padding: 16px; gap: 8px; background: var(--boink-surface)")],
-				[
-					Dvui.row(
-						[Dvui.class("bar")],
-						[
-							Dvui.text_input([
-								Dvui.id("new"),
-								Dvui.placeholder("What needs to be done?"),
-								Dvui.value_of(|m| m.draft),
-								Dvui.on_input(|v, m| { ..m, draft: v }).quiet(),
-								Dvui.on_submit(|_, m| add(m)).keeps_items(),
-							]),
-							Dvui.button([Dvui.id("theme"), Dvui.on_click(|m| { ..m, dark: !m.dark })], [Dvui.text("Theme")]),
-						],
-					),
-					Dvui.scroll(Vertical, [], [Dvui.column([Dvui.class("list")], [Dvui.each(todos_lens, |t| t.id, item)])]),
-					Dvui.label([Dvui.class("footer")], [Dvui.text_of(|m| "${left(m).to_str()} left")]),
-				],
-			),
-		],
+	Dvui.scope(
+		"todos dark",
+		Dvui.window(
+			[Dvui.stylesheet(sheet), Dvui.title_of(|m| "Todos (${left(m).to_str()})"), Dvui.size(480, 640), Dvui.theme_of(|m| if (m.dark) Theme.dark else Theme.light)],
+			[
+				Dvui.column(
+					[Dvui.style("padding: 16px; gap: 8px; background: var(--boink-surface)")],
+					[
+						Dvui.row(
+							[Dvui.class("bar")],
+							[
+								Dvui.scope(
+									"/draft",
+									Dvui.text_input([
+										Dvui.id("new"),
+										Dvui.placeholder("What needs to be done?"),
+										Dvui.value_of(|m| m.draft),
+										Dvui.on_input(|v, m| { ..m, draft: v }).quiet(),
+										Dvui.on_submit(|_, m| add(m)).keeps_items().writes("/draft /todos /next_id"),
+									]),
+								),
+								Dvui.button([Dvui.id("theme"), Dvui.on_click(|m| { ..m, dark: !m.dark }).writes("dark")], [Dvui.text("Theme")]),
+							],
+						),
+						Dvui.scroll(Vertical, [], [Dvui.column([Dvui.class("list")], [Dvui.scope("todos", Dvui.each(todos_lens, |t| t.id, item))])]),
+						Dvui.scope("todos", Dvui.label([Dvui.class("footer")], [Dvui.text_of(|m| "${left(m).to_str()} left")])),
+					],
+				),
+			],
+		),
 	)
 
 item : View(Todo)

@@ -32,9 +32,13 @@ type #query ""
 expect text label ""
 # ctx.latest!: the second input restarts its keyed task; Stop cancels it.
 type "text_input" "ro" @1
+# Labels (C4b): the input's scope is `other other_hits`: its value hole and the hits lines (5 before).
+expect calls 2
 advance 100
 type "text_input" "r" @1
 advance 300
+# The task's writes keep the scope of the handler that started it: the same 2 holes (5 with all).
+expect calls 2
 expect text label @1 "rust\nruby"
 type "text_input" "ro" @1
 advance 260

@@ -58,51 +58,59 @@ live_css! = |path, io|
 		)
 	}
 
+# Labels as in examples/dvui/todos.roc: the window's holes read `todos`, `dark` and `css`.
 view : View(Model)
 view =
-	Dvui.window(
-		[
-			Dvui.stylesheet_of(|m| m.css),
-			Dvui.class_of(|m| if (m.dark) "dark" else ""),
-			Dvui.title_of(|m| "Todos (${left(m).to_str()})"),
-			Dvui.size(480, 640),
-			Dvui.theme_of(|m| if (m.dark) Theme.dark else Theme.light),
-		],
-		[
-			Dvui.column(
-				[Dvui.class("flex flex-col flex-1 p-4 gap-2 bg-surface")],
-				[
-					Dvui.row(
-						[Dvui.class("flex gap-2")],
-						[
-							Dvui.text_input([
-								Dvui.id("new"),
-								Dvui.class("flex-1 px-2 py-1 rounded border border-border bg-surface-subtle dark:bg-slate-800"),
-								Dvui.placeholder("What needs to be done?"),
-								Dvui.value_of(|m| m.draft),
-								Dvui.on_input(|v, m| { ..m, draft: v }).quiet(),
-								Dvui.on_submit(|_, m| add(m)).keeps_items(),
-							]),
-							Dvui.button(
-								[
-									Dvui.id("theme"),
-									Dvui.class("px-3 py-1 rounded-md bg-primary text-on-primary font-bold shadow-sm hover:bg-primary-hover"),
-									Dvui.on_click(|m| { ..m, dark: !m.dark }),
-								],
-								[Dvui.text("Theme")],
-							),
-						],
-					),
-					Dvui.scroll(
-						Vertical,
-						[Dvui.class("flex-1")],
-						[Dvui.column([Dvui.class("flex flex-col gap-1")], [Dvui.each(todos_lens, |t| t.id, item)])],
-					),
-					Dvui.label([Dvui.class("text-sm text-muted")], [Dvui.text_of(|m| "${left(m).to_str()} left")]),
-					Dvui.task_of(|m| m.live_css, live_css!),
-				],
-			),
-		],
+	Dvui.scope(
+		"todos dark css",
+		Dvui.window(
+			[
+				Dvui.stylesheet_of(|m| m.css),
+				Dvui.class_of(|m| if (m.dark) "dark" else ""),
+				Dvui.title_of(|m| "Todos (${left(m).to_str()})"),
+				Dvui.size(480, 640),
+				Dvui.theme_of(|m| if (m.dark) Theme.dark else Theme.light),
+			],
+			[
+				Dvui.column(
+					[Dvui.class("flex flex-col flex-1 p-4 gap-2 bg-surface")],
+					[
+						Dvui.row(
+							[Dvui.class("flex gap-2")],
+							[
+								Dvui.scope(
+									"/draft",
+									Dvui.text_input([
+										Dvui.id("new"),
+										Dvui.class("flex-1 px-2 py-1 rounded border border-border bg-surface-subtle dark:bg-slate-800"),
+										Dvui.placeholder("What needs to be done?"),
+										Dvui.value_of(|m| m.draft),
+										Dvui.on_input(|v, m| { ..m, draft: v }).quiet(),
+										Dvui.on_submit(|_, m| add(m)).keeps_items().writes("/draft /todos /next_id"),
+									]),
+								),
+								Dvui.button(
+									[
+										Dvui.id("theme"),
+										Dvui.class("px-3 py-1 rounded-md bg-primary text-on-primary font-bold shadow-sm hover:bg-primary-hover"),
+										Dvui.on_click(|m| { ..m, dark: !m.dark }).writes("dark"),
+									],
+									[Dvui.text("Theme")],
+								),
+							],
+						),
+						Dvui.scroll(
+							Vertical,
+							[Dvui.class("flex-1")],
+							[Dvui.column([Dvui.class("flex flex-col gap-1")], [Dvui.scope("todos", Dvui.each(todos_lens, |t| t.id, item))])],
+						),
+						Dvui.scope("todos", Dvui.label([Dvui.class("text-sm text-muted")], [Dvui.text_of(|m| "${left(m).to_str()} left")])),
+						# The key reads `live_css`; the task writes `css`.
+						Dvui.scope("/live_css /css", Dvui.task_of(|m| m.live_css, live_css!)),
+					],
+				),
+			],
+		),
 	)
 
 item : View(Todo)

@@ -6,8 +6,9 @@ expect attr #submit disabled ""
 expect count label.error 0
 type #name "Ann"
 expect attr #name value "Ann"
-# A full write: all 9 holes of the form (TestHost: tests/unit/dvui/Form.roc).
-expect calls 9
+# The name's scope: its value hole and the button's disabled hole (9 before the labels;
+# TestHost, with no read sets, calls all 9: tests/unit/dvui/Form.roc).
+expect calls 2
 # An invalid email shows the error part; a valid one hides it again.
 type #email "ann"
 expect count label.error 1
@@ -25,6 +26,8 @@ expect checked #agree true
 expect attr #submit disabled "<none>"
 expect started 0
 click #submit
+# `.writes("status")`: the click writes `status` only: the status and disabled holes (6 with the button's scope).
+expect calls 2
 expect started 1
 expect text window "NameEmailAge42CountryUkrainePortugalGeorgiaI agreeSign upsending"
 # The model echoes the input: the value cell does not change, nothing is written.

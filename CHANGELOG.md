@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### DVUI labels: read and write sets on the DVUI host (docs/BOINK_CONSOLIDATE.md C4b)
+
+- The DVUI host reads the read and write sets (`sets` in `platforms/dvui/host/engine/engine.zig`): a write skips the holes whose labels it misses, as on the web and desktop hosts. An unlabelled hole or handler is all, so an app without labels calls the same holes as before; the quiet bit stays only on `on_select` (`.quiet()` now changes nothing; C4c removes it).
+- `Dvui.scope(labels, child)` and the prop method `.writes(labels)` (`Prop.writes`), as `Html.scope` and `Attr.writes`. A task keeps the write set of the handler or task node that started it (its label scope), and its writes refresh only the holes that read it (`tasks.zig`). No `=` labels: the DVUI host has no edit reports.
+- Labels in `examples/dvui/todos.roc`, `tailwind/todos.roc`, `search.roc`, `signup.roc`, `tests/dvui/apps/todos_css.roc`, `lists.roc`: todos 102 -> 76 hole calls over 19 steps (typing 4 -> 1), signup 90 -> 22, lists 207 -> 89; no script calls more holes. The check host reports no broken read set in any DVUI script.
+- `tests/dvui/real/run.sh` exits on TERM and INT after the clean-up.
+
+### The colour scheme and reduced motion in Roc (docs/COLOR_SCHEME_DESIGN.md, Q6b)
+
+- `Html.on_scheme : ([Light, Dark], s -> s) -> View(s)` and `Html.on_reduced_motion : (Bool, s -> s) -> View(s)`: the handler runs once when the node mounts, then on each change of `prefers-color-scheme` or `prefers-reduced-motion`. The wire is the subscription kind `"media"`. An app that does not use them gets no extra bytes.
+- Web: `runtime.js` follows `matchMedia`. Desktop: the host takes the value from the window document (the XDG portal, `ThemeChanged`), and the mount values come before the first frame. The desktop harness steps `scheme` and `motion` go through the same path.
+- `examples/desktop/todos.roc`: the Theme button shows the system's scheme from `Html.on_scheme` ("Theme: system (light)" or "Theme: system (dark)"), or "Theme: dark" when the button forces dark. `tests/desktop/queue/scheme.txt` checks the label after each `scheme` step.
+- `boink lsp`: `tests/lsp/client.py` checks the completion of the `feature` values and the attributes of `<boink:media>` through the server.
+
 ### The `each_with` fingerprint is gone (docs/BOINK_CONSOLIDATE.md C2)
 
 - `Lift.each_with` and boink's outer-field `{#each}` give no `Str.inspect` fingerprint of the shared state, and the engine and `TestHost` call no watched hole for them. A write that reaches the list refreshes all its items, an item write too: with a pair scope (`scope("rows|shared", ...)`) or boink's set, a write of the shared side; unlabelled (all), or on a host without sets, every write. Wider for an unlabelled list, never wrong. Apps with an `each_with` are smaller.

@@ -66,6 +66,16 @@ Prop(s, w) := List(Attr(s)).{
 	keeps_items : Prop(s, w) -> Prop(s, w)
 	keeps_items = |Prop.(l)| Prop.(l.map(|a| a.keeps_items()))
 
+	## The places a handler writes, as labels (core `Attr.writes`, docs/BOINK_WRITES.md
+	## 3.1): paths of the model split by a space, relative to the `Dvui.scope` around
+	## it (`/path`: from the root). `Dvui.on_submit(|_, m| add(m)).writes("draft todos")`.
+	## The host then skips the holes whose labels these miss; without labels a handler
+	## writes its scope, or all at the root. A promise: the check host reports a hole
+	## that the write changed but the labels missed. No `=` labels: the DVUI host has
+	## no edit reports.
+	writes : Prop(s, w), Str -> Prop(s, w)
+	writes = |Prop.(l), labels| Prop.(l.map(|a| a.writes(labels)))
+
 	# ---- chainable props: each is also a `Dvui` function of the same name ----
 
 	id : Prop(s, w), Str -> Prop(s, w)

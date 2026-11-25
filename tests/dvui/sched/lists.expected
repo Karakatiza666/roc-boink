@@ -19,9 +19,9 @@ ok 4: sim
   @0 t6 write
   @0 t6 end
 ok 5: expect running 0
-ok 7: toggle "row.item checkbox" @1 (9 hole calls, 1 tree ops)
-ok 8: click #done (7 hole calls, 12 tree ops)
-ok 9: click #all (6 hole calls, 27 tree ops)
+ok 7: toggle "row.item checkbox" @1 (5 hole calls, 1 tree ops)
+ok 8: click #done (3 hole calls, 12 tree ops)
+ok 9: click #all (2 hole calls, 27 tree ops)
   @0 t7 start [#list row]
   @0 t8 start [#list row]
   @0 t9 start [#list row]
@@ -42,13 +42,13 @@ ok 12: type #query "roc" (6 hole calls, 6 tree ops)
   @0 t12 start [#main roc]
   @0 t12 write
   @0 t12 end
-ok 13: type #query "roc" (6 hole calls, 0 tree ops)
-ok 14: click #sync (6 hole calls, 3 tree ops)
+ok 13: type #query "roc" (2 hole calls, 0 tree ops)
+ok 14: click #sync (1 hole calls, 3 tree ops)
   @0 t13 start [#main sync]
   @0 t13 write
   @0 t13 end
-ok 15: click #sync (6 hole calls, 2 tree ops)
-ok 16: click "row.item button.remove" @0 (7 hole calls, 3 tree ops)
+ok 15: click #sync (1 hole calls, 2 tree ops)
+ok 16: click "row.item button.remove" @0 (3 hole calls, 3 tree ops)
 ok 17: expect running 0
   @0 exit: 13 task(s) started, 0 left, 0 fiber stack(s) in use
 passed: 9 events, law after each; live 0, tree nodes left 0

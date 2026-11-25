@@ -12,9 +12,10 @@ import core.Ctx
 import core.Lens
 
 # A todo list: `each` in a virtualized `scroll`, a theme switch between the
-# built-in seed themes, a `Style` constant and a status style, and two write
-# hints: a quiet input write (`.quiet()`) and an add that keeps the items
-# (`.keeps_items()`).
+# built-in seed themes, a `Style` constant and a status style, labels
+# (`Dvui.scope`, `.writes`: a write skips the holes that read other fields), a
+# quiet input write (`.quiet()`, which the labels make unnecessary) and an add
+# that keeps the items (`.keeps_items()`).
 Todo : { id : Str, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, next_id : U64, dark : Bool }
@@ -25,35 +26,42 @@ init! = |_args, _ctx| init
 init : Model
 init = { todos: [], draft: "", next_id: 0, dark: False }
 
+# The window's holes read `todos` and `dark`; the parts that read other fields say so.
 view : View(Model)
 view =
-	Dvui.window(
-		[Dvui.title_of(|m| "Todos (${left(m).to_str()})"), Dvui.size(480, 640), Dvui.theme_of(|m| if (m.dark) Theme.dark else Theme.light)],
-		[
-			Dvui.column(
-				[Dvui.style(page)],
-				[
-					Dvui.row(
-						[Dvui.gap(8)],
-						[
-							Dvui.text_input([
-								Dvui.id("new"),
-								Dvui.width(Fill),
-								Dvui.placeholder("What needs to be done?"),
-								Dvui.value_of(|m| m.draft),
-								# Typing changes no list: the list is not compared.
-								Dvui.on_input(|v, m| { ..m, draft: v }).quiet(),
-								# Adding keeps the other items: only the new one mounts.
-								Dvui.on_submit(|_, m| add(m)).keeps_items(),
-							]),
-							Dvui.button([Dvui.id("theme"), Dvui.on_click(|m| { ..m, dark: !m.dark })], [Dvui.text("Theme")]),
-						],
-					),
-					Dvui.scroll(Vertical, [Dvui.height(Fill)], [Dvui.column([Dvui.gap(4)], [Dvui.each(todos_lens, |t| t.id, item)])]),
-					Dvui.label([Dvui.fg(Token(TextMuted))], [Dvui.text_of(|m| "${left(m).to_str()} left")]),
-				],
-			),
-		],
+	Dvui.scope(
+		"todos dark",
+		Dvui.window(
+			[Dvui.title_of(|m| "Todos (${left(m).to_str()})"), Dvui.size(480, 640), Dvui.theme_of(|m| if (m.dark) Theme.dark else Theme.light)],
+			[
+				Dvui.column(
+					[Dvui.style(page)],
+					[
+						Dvui.row(
+							[Dvui.gap(8)],
+							[
+								# Typing writes the scope, `draft` (a path from the root), which only the input reads.
+								Dvui.scope(
+									"/draft",
+									Dvui.text_input([
+										Dvui.id("new"),
+										Dvui.width(Fill),
+										Dvui.placeholder("What needs to be done?"),
+										Dvui.value_of(|m| m.draft),
+										Dvui.on_input(|v, m| { ..m, draft: v }).quiet(),
+										# Adding keeps the other items: only the new one mounts.
+										Dvui.on_submit(|_, m| add(m)).keeps_items().writes("/draft /todos /next_id"),
+									]),
+								),
+								Dvui.button([Dvui.id("theme"), Dvui.on_click(|m| { ..m, dark: !m.dark }).writes("dark")], [Dvui.text("Theme")]),
+							],
+						),
+						Dvui.scroll(Vertical, [Dvui.height(Fill)], [Dvui.column([Dvui.gap(4)], [Dvui.scope("todos", Dvui.each(todos_lens, |t| t.id, item))])]),
+						Dvui.scope("todos", Dvui.label([Dvui.fg(Token(TextMuted))], [Dvui.text_of(|m| "${left(m).to_str()} left")])),
+					],
+				),
+			],
+		),
 	)
 
 ## The page: a constant, shareable between widget kinds.

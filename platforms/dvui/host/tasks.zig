@@ -162,6 +162,9 @@ const Info = struct {
     busy_turns: u32 = 0,
     wrote: bool = false,
     busy_named: bool = false,
+    /// The write set (paths) of its writes (C4b): the label scope of the handler or task
+    /// node that started it (`E.actWrites`), its parent task's, or all.
+    writes: u64 = std.math.maxInt(u64),
 };
 
 /// R15: at most this many live tasks (`max_tasks N` in a script lowers it).
@@ -1117,6 +1120,7 @@ fn nearestId(block: u32, index: u32) ?[]const u8 {
 pub fn startTask(block: u32, key: []const u8, box: Callable) void {
     var owner: Owner = .{ .block = 0, .sub = NONE };
     var path: std.ArrayList(u8) = .empty;
+    var writes: u64 = E.actWrites();
     if (E.ACT) |a| {
         owner = .{ .block = a.block, .sub = if (a.sub) a.index else NONE };
         if (a.sub) {
@@ -1132,6 +1136,7 @@ pub fn startTask(block: u32, key: []const u8, box: Callable) void {
             return;
         }
         owner = cur.owner;
+        writes = cur.writes;
         path.print(gpa, "{s} > {s}", .{ cur.path, if (key.len > 0) key else "run" }) catch oom();
     } else {
         path.appendSlice(gpa, "init") catch oom();
@@ -1154,7 +1159,7 @@ pub fn startTask(block: u32, key: []const u8, box: Callable) void {
     serial += 1;
     started_count += 1;
     const i = gpa.create(Info) catch oom();
-    i.* = .{ .serial = serial, .owner = owner, .anchor = anchor, .env_block = block, .path = path.toOwnedSlice(gpa) catch oom() };
+    i.* = .{ .serial = serial, .owner = owner, .anchor = anchor, .env_block = block, .path = path.toOwnedSlice(gpa) catch oom(), .writes = writes };
     live.append(gpa, i) catch oom();
     if (block != 0) {
         item_tasks += 1;
@@ -1270,7 +1275,8 @@ fn runDefer(t: *S.Task, d: S.Defer) void {
         for (defer_anchors.items) |a| if (a.block == block) break :blk a.anchor;
         break :blk block;
     };
-    if (E.taskWrite(at, d.f)) {
+    const writes = if (t.info != null) infoOf(t).writes else std.math.maxInt(u64);
+    if (E.taskWrite(at, d.f, writes)) {
         counts.defers += 1;
         note("t{d} defer applied", .{who});
         afterWrite();
@@ -1358,7 +1364,7 @@ fn onEnd(t: *S.Task) void {
 
 // ---------------------------------------------------------------- writes, model, env
 
-const WriteCall = struct { block: u32, box: Callable, info: ?*Info };
+const WriteCall = struct { block: u32, box: Callable, info: ?*Info, writes: u64 };
 
 /// A write on the main stack (a handler's `access!`, a task with no fiber).
 fn doWrite(ctx: *anyopaque) void {
@@ -1370,7 +1376,7 @@ fn doWrite(ctx: *anyopaque) void {
     }
     counts.writes += 1;
     note("t{d} write", .{who});
-    _ = E.taskWrite(c.block, c.box);
+    _ = E.taskWrite(c.block, c.box, c.writes);
     afterWrite();
 }
 
@@ -1380,7 +1386,7 @@ fn doCommit(ctx: *anyopaque) void {
     const c: *Commit = @ptrCast(@alignCast(ctx));
     counts.writes += 1;
     note("t{d} write", .{c.info.serial});
-    _ = E.taskWriteCommit(c.block, c.out);
+    _ = E.taskWriteCommit(c.block, c.out, c.info.writes);
     afterWrite();
 }
 
@@ -1424,7 +1430,8 @@ pub fn write(block: u32, wmode: u32, box: Callable) void {
         sched.callOnMain(&doCommit, &c);
         return;
     }
-    var c = WriteCall{ .block = block, .box = box, .info = cur };
+    // A write from a handler's acts (a Ctx write) keeps the handler's label scope.
+    var c = WriteCall{ .block = block, .box = box, .info = cur, .writes = if (cur) |i| i.writes else E.actWrites() };
     sched.callOnMain(&doWrite, &c);
     roc.decref(box);
 }

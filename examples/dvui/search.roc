@@ -60,36 +60,44 @@ view =
 			Dvui.column(
 				[Dvui.pad(16), Dvui.gap(8)],
 				[
+					# Labels: each part names the fields it reads and writes, so a write skips the
+					# holes of the other parts. A task writes in the scope of what started it.
 					# Declarative: the hits are a load of the query.
-					Dvui.text_input([Dvui.id("query"), Dvui.value_of(|m| m.query), Dvui.on_input(|s, m| { ..m, query: s })]),
-					Dvui.load(|m| m.query, hits_lens, search!),
-					Dvui.lines(|m| show(m.hits)),
+					Dvui.scope("query", Dvui.text_input([Dvui.id("query"), Dvui.value_of(|m| m.query), Dvui.on_input(|s, m| { ..m, query: s })])),
+					Dvui.scope("query hits", Dvui.load(|m| m.query, hits_lens, search!)),
+					Dvui.scope("hits", Dvui.lines(|m| show(m.hits))),
 					# Imperative: the handler starts the task under a key; the next
 					# key press replaces it, "Stop" cancels it.
-					Dvui.text_input([
-						Dvui.value_of(|m| m.other),
-						Dvui.on_input_latest(
-							"search",
-							|s, m| { ..m, other: s },
-							|s, io| {
-								hits = search!(s, io)?
-								io.write!(|x| { ..x, other_hits: hits })
-								Ok({})
-							},
-						),
-					]),
-					Dvui.button(
-						[
-							Dvui.on_click_with(
-								|m, ctx| {
-									ctx.cancel!("search")
-									m
+					Dvui.scope(
+						"other other_hits",
+						Dvui.text_input([
+							Dvui.value_of(|m| m.other),
+							Dvui.on_input_latest(
+								"search",
+								|s, m| { ..m, other: s },
+								|s, io| {
+									hits = search!(s, io)?
+									io.write!(|x| { ..x, other_hits: hits })
+									Ok({})
 								},
 							),
-						],
-						[Dvui.text("Stop")],
+						]),
 					),
-					Dvui.lines(|m| m.other_hits),
+					Dvui.scope(
+						"other",
+						Dvui.button(
+							[
+								Dvui.on_click_with(
+									|m, ctx| {
+										ctx.cancel!("search")
+										m
+									},
+								),
+							],
+							[Dvui.text("Stop")],
+						),
+					),
+					Dvui.scope("other_hits", Dvui.lines(|m| m.other_hits)),
 				],
 			),
 		],

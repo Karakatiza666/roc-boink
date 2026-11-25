@@ -47,14 +47,14 @@ ok 25: advance 260
 ok 26: expect text label @0 "error: Status(503)"
 ok 27: expect model "hits: Failed(Status(503))"
 ok 28: expect requests "GET http://a.test/?q=roc" "GET http://a.test/?q=x"
-ok 30: type text_input "ro" @1 (5 hole calls, 1 tree ops)
+ok 30: type text_input "ro" @1 (2 hole calls, 1 tree ops)
   @730 cancel key search
   @730 t5 start [on input]
   @730 t5 take key search
   @730 t5 sleep 250
 ok 31: advance 260
   @980 t5 request GET http://a.test/?q=ro
-ok 32: click text "Stop" (5 hole calls, 0 tree ops)
+ok 32: click text "Stop" (1 hole calls, 0 tree ops)
   @990 cancel key search
   @990 t5 cancel (key)
   @990 t5 response canceled

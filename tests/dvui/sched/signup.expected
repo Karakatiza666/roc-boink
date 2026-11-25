@@ -2,10 +2,10 @@ mount: 9 hole calls, 16 tree ops, 1 blocks, 32 nodes
 ok 1: args "http://api.test"
 ok 4: sim
 ok 5: route POST http://api.test/signup 201 "ok" 80
-ok 6: type #name "Ann" (9 hole calls, 1 tree ops)
-ok 7: type #email "ann@x.org" (9 hole calls, 1 tree ops)
-ok 8: toggle #agree (9 hole calls, 2 tree ops)
-ok 9: click #submit (9 hole calls, 1 tree ops)
+ok 6: type #name "Ann" (2 hole calls, 1 tree ops)
+ok 7: type #email "ann@x.org" (3 hole calls, 1 tree ops)
+ok 8: toggle #agree (2 hole calls, 2 tree ops)
+ok 9: click #submit (2 hole calls, 1 tree ops)
   @0 t1 start [on click]
   @0 t1 request POST http://api.test/signup
 ok 10: expect text window "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSign upsending"

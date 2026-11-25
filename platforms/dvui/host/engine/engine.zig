@@ -6,7 +6,8 @@
 //!
 //! Shared with the block host: templates compiled once, blocks with a cell per hole and
 //! the child blocks of their slots, handles with generations, the env of `each` items,
-//! the refresh after a write (only the cells that changed are written), the keyed
+//! the refresh after a write (only the cells that changed are written; the read and
+//! write sets skip the holes whose labels a write misses, C4b), the keyed
 //! reconcile with one LIS, the handler modes (`up`, `quiet`, `shape`), the equality
 //! gates of `each_eq`/`focus_eq` with the wide gate (docs/gpu/improve-A-model.md 1.4),
 //! dispatch, and the debug check of the conventions (unique keys, quiet and shape
@@ -110,6 +111,9 @@ pub fn Engine(comptime Sink: type) type {
 
             pub const output = compile.Output.tree;
             pub const gates = true;
+            /// The read and write sets of a template (docs/TEMPLATES_DESIGN.md 5.11; C4b): the
+            /// labels of `Dvui.scope` and `.writes`; unlabelled holes and handlers are all.
+            pub const sets = true;
             pub const debug = true;
             pub const check_default = true;
             pub const style_groups = false;
@@ -332,11 +336,25 @@ pub fn Engine(comptime Sink: type) type {
             return blk(i).kind;
         }
 
+        /// The write set (paths) that a task or write started now keeps (WRITES W2, 3.5):
+        /// in a handler's acts its label scope (`Handler.reply`), in a subscription's its
+        /// own set; ALL outside an act. The scheduler keeps it with the task.
+        pub fn actWrites() u64 {
+            return Core.ACT_DEPS;
+        }
+
+        /// The read bits that write set `writes` (paths) wakes, for the refresh after a
+        /// task write, made now: a read path that a branch brought in the meantime is woken too.
+        fn writeDeps(writes: u64) void {
+            Core.DEPS = Core.Compiler.writeMask(writes);
+        }
+
         /// Apply a task's write now: call `f` (borrowed, `{ model, env } -> model`)
         /// with the model and the env of block `bh`, keep the result as the model,
         /// then refresh from the root with the block's scope path as the origin, as
-        /// after a handler (R3). False (and nothing written) when the block is gone.
-        pub fn taskWrite(bh: u32, f: Callable) bool {
+        /// after a handler (R3); `writes` is the task's write set (`actWrites`). False
+        /// (and nothing written) when the block is gone.
+        pub fn taskWrite(bh: u32, f: Callable, writes: u64) bool {
             const i = liveBlock(bh) orelse return false;
             var env: std.ArrayList(u64) = .empty;
             defer env.deinit(gpa);
@@ -353,6 +371,7 @@ pub fn Engine(comptime Sink: type) type {
             Core.MODEL = out;
             Core.DBG_EVENT = "task write";
             Core.writeFrom(i);
+            writeDeps(writes);
             refreshAll(.full);
             return true;
         }
@@ -383,8 +402,8 @@ pub fn Engine(comptime Sink: type) type {
 
         /// The second half (main stack): `out` (owned) becomes the model; the old
         /// one is kept for R9 while `KEEP_BEFORE`, else dropped; refresh as after a
-        /// handler. When the block went in between (it cannot), `out` is dropped.
-        pub fn taskWriteCommit(bh: u32, out: abi.RocBox) bool {
+        /// handler, with write set `writes`. When the block went in between (it cannot), `out` is dropped.
+        pub fn taskWriteCommit(bh: u32, out: abi.RocBox, writes: u64) bool {
             const i = liveBlock(bh) orelse {
                 abi.roc_drop_model(out);
                 return false;
@@ -398,6 +417,7 @@ pub fn Engine(comptime Sink: type) type {
             Core.MODEL = out;
             Core.DBG_EVENT = "task write";
             Core.writeFrom(i);
+            writeDeps(writes);
             refreshAll(.full);
             return true;
         }

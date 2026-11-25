@@ -7,6 +7,8 @@ expect tasks "row " "row " "row " "row " "row " " "
 mark row.item
 # Keyed moves: each is a splice of the item's node range; no item mounts again.
 click #sort
+# Labels (C4b): `.writes("items")` wakes the title and the keys, not the query, mode or ticks (7 before).
+expect calls 2
 expect texts "row.item label" "a" "b" "c" "d" "e"
 expect kept row.item
 click #reverse
@@ -44,6 +46,8 @@ expect attr window title "4 of 4"
 expect task_log "-row "
 # task_of: a new key frees the old task node and mounts a new one.
 type #query "ro"
+# The query's scope (`/query`): its value hole and the task_of key (7 before the labels).
+expect calls 2
 expect task_log "- " "+ ro"
 type #query "roc"
 expect task_log "- ro" "+ roc"
@@ -51,6 +55,8 @@ type #query "roc"
 expect task_log
 # show: the sync task node mounts and goes with its part.
 click #sync
+# `.writes("/sync")`, a path from the root: only the show flag.
+expect calls 1
 expect tasks "row " "row " "row " "row " " roc" "sync "
 expect task_log "+sync "
 click #sync

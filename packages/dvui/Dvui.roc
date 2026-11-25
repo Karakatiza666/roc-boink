@@ -1316,6 +1316,16 @@ Dvui :: [].{
 
 	# ---- structure: the core combinators, as in `Html` ----
 
+	## A label scope (`Html.scope`, `Lift.scope`): `labels` (paths of the model split
+	## by a space, relative to the scope around it; `/path` from the root) name what
+	## `child` reads and writes. The host skips its holes after a write elsewhere, and
+	## its handlers, replies and tasks write only there unless they say more with
+	## `.writes(labels)` (docs/BOINK_WRITES.md 3.1). A promise: the check host reports a
+	## hole that a write changed but its labels missed.
+	## `Dvui.scope("draft", Dvui.text_input([Dvui.value_of(|m| m.draft), ..]))`.
+	scope : Str, View(s) -> View(s)
+	scope = |labels, child| Lift.scope(labels, child)
+
 	## A keyed list, gated by `==` (`Lift.each_eq_computed`): after a plain
 	## write, an unchanged list costs one compare and no keys call, and a
 	## changed list refreshes only the items that are new or not `==` to their
@@ -1990,6 +2000,18 @@ expect {
 	)
 	modes == [6, 99]
 }
+# C4b: `.writes` puts its labels after the event of each handler only; `scope` is a label scope.
+expect {
+	events = (Dvui.on_click(|m| m).plus(Dvui.id("x")).writes("draft /todos")).attrs().map(
+		|a|
+			match a {
+				On(e, _, _) => e
+				_ => "-"
+			},
+	)
+	events == ["click draft /todos", "-"]
+}
+expect View.render(Dvui.scope("draft", Dvui.label([], [Dvui.text_of(|m| m)])), "a") == "<label>a</label>"
 expect View.render(Dvui.window([Dvui.theme_auto(Theme.light, Theme.dark)], []), {}).contains("theme_dark=\"surface=#18181cff;")
 expect View.render(Dvui.label([Dvui.text_align(Center), Dvui.font_family(Mono), Dvui.cursor(Pointer)], []), {}) == "<label text_align=\"center\" font=\"@mono\" cursor=\"pointer\"></label>"
 expect View.render(Dvui.window([Dvui.font_face_variant("Hack", BoldItalic, Asset.from_bytes("h", []))], []), {}) == "<window font_face=\"Hack\th\tbold_italic\"></window>"

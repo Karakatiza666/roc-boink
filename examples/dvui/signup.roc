@@ -28,38 +28,50 @@ view =
 		[
 			Dvui.column(
 				[Dvui.pad(24).gap(12).width(Px(360))],
+				# Labels: each field reads and writes its own part of the model, so an edit
+				# refreshes that field and the parts that read it (the button), not the form.
 				[
-					field("Name", Dvui.text_input([Dvui.id("name"), Dvui.value_of(|m| m.name), Dvui.on_input(|v, m| { ..m, name: v })])),
-					field("Email", Dvui.text_input([Dvui.id("email"), Dvui.value_of(|m| m.email), Dvui.on_input(|v, m| { ..m, email: v })])),
-					Dvui.show(|m| m.email != "" and !valid_email(m.email), Dvui.label([Dvui.class("error"), Dvui.fg(Rgb(200, 30, 30))], [Dvui.text("Not an email")])),
+					field("Name", Dvui.scope("name", Dvui.text_input([Dvui.id("name"), Dvui.value_of(|m| m.name), Dvui.on_input(|v, m| { ..m, name: v })]))),
+					field("Email", Dvui.scope("email", Dvui.text_input([Dvui.id("email"), Dvui.value_of(|m| m.email), Dvui.on_input(|v, m| { ..m, email: v })]))),
+					Dvui.scope("email", Dvui.show(|m| m.email != "" and !valid_email(m.email), Dvui.label([Dvui.class("error"), Dvui.fg(Rgb(200, 30, 30))], [Dvui.text("Not an email")]))),
 					field(
 						"Age",
-						Dvui.row(
-							[Dvui.gap(8), Dvui.align(Center)],
-							[
-								Dvui.slider(18, 99, [Dvui.id("age"), Dvui.width(Px(200)), Dvui.step(1), Dvui.number_of(|m| m.age), Dvui.on_slide(|v, m| { ..m, age: v })]),
-								Dvui.text_of(|m| m.age.to_str()),
-							],
+						Dvui.scope(
+							"age",
+							Dvui.row(
+								[Dvui.gap(8), Dvui.align(Center)],
+								[
+									Dvui.slider(18, 99, [Dvui.id("age"), Dvui.width(Px(200)), Dvui.step(1), Dvui.number_of(|m| m.age), Dvui.on_slide(|v, m| { ..m, age: v })]),
+									Dvui.text_of(|m| m.age.to_str()),
+								],
+							),
 						),
 					),
 					field(
 						"Country",
-						Dvui.select(
-							[Dvui.id("country"), Dvui.selected_of(|m| m.country), Dvui.on_pick(|k, m| { ..m, country: k })],
-							[Dvui.option("ua", "Ukraine"), Dvui.option("pt", "Portugal"), Dvui.option("ge", "Georgia")],
+						Dvui.scope(
+							"country",
+							Dvui.select(
+								[Dvui.id("country"), Dvui.selected_of(|m| m.country), Dvui.on_pick(|k, m| { ..m, country: k })],
+								[Dvui.option("ua", "Ukraine"), Dvui.option("pt", "Portugal"), Dvui.option("ge", "Georgia")],
+							),
 						),
 					),
-					Dvui.checkbox([Dvui.id("agree"), Dvui.checked_of(|m| m.agree), Dvui.on_toggle(|b, m| { ..m, agree: b })], [Dvui.text("I agree")]),
-					Dvui.button(
-						[
-							Dvui.id("submit"),
-							Dvui.styled(primary),
-							Dvui.disabled_of(|m| !valid(m)),
-							Dvui.on_click_run(|m| { ..m, status: "sending" }, submit!),
-						],
-						[Dvui.text("Sign up")],
+					Dvui.scope("agree", Dvui.checkbox([Dvui.id("agree"), Dvui.checked_of(|m| m.agree), Dvui.on_toggle(|b, m| { ..m, agree: b })], [Dvui.text("I agree")])),
+					# The button reads the fields `valid` reads; its click and its task write `status`.
+					Dvui.scope(
+						"name email agree status",
+						Dvui.button(
+							[
+								Dvui.id("submit"),
+								Dvui.styled(primary),
+								Dvui.disabled_of(|m| !valid(m)),
+								Dvui.on_click_run(|m| { ..m, status: "sending" }, submit!).writes("status"),
+							],
+							[Dvui.text("Sign up")],
+						),
 					),
-					Dvui.text_of(|m| m.status),
+					Dvui.scope("status", Dvui.text_of(|m| m.status)),
 				],
 			),
 		],

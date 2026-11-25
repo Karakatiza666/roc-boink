@@ -205,8 +205,8 @@ Gate words: "sizes" is the release wasm of counter, jsbench, TodoMVC, stress, sh
 | C1 [E][C] | Remove the `focus_keyed` engine path; an unmarked op 7 `n` 0 is a plain scope | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`, `packages/core/Template.roc`, `View.roc` (doc), `TestHost.roc` | New unit test: an unmarked op 7 `n` 0 makes no slot and its holes refresh; `zig build test`; calls and allocs equal; sizes equal or smaller; web; desktop; DVUI. **Done** (2026-11-25, 9.8) | C0 |
 | C2 [E][C] | Remove the fingerprint; an `each_with` whose set is all refreshes every item after any write that reaches it, item writes too | `packages/core/Lift.roc`, `View.roc`, `TestHost.roc`, `tests/unit/SharedTests.roc`, `zig/boink/src/gen.zig`, `hostlib/engine/engine.zig`, goldens | New test: an unlabelled `each_with`, a row write of the shared state shows in every row (fails with no fingerprint and the old origin rule); `SharedTests` expects updated; `SHARED_BUY_CALLS`, `OUTER_MARK_CALLS` unchanged; calls; allocs; sizes: shared, `outer_tpl`, widgets smaller by 3 KB or more, the rest equal or smaller (F19); goldens (boink version up); web; desktop; DVUI. **Done** (2026-11-25, 9.9) | C0 |
 | C3 | Remove `each_eq`, `focus_eq`, `memo`, `each_policy` from `Html`; the web G axis and its 2 bundles; desktop `gates=false` by default; `examples/gates.roc` and `gates_test` go (DVUI keeps `tests/dvui/apps/gates.roc`); `edits.roc` loses its `each_eq` list; the `TestHostTests` gate expects move to `Lift` forms; the 3.1 workaround in the `Html` docs | `packages/html/Html.roc`, `zig/boink/src/flavor.zig`, `build.zig`, `scripts/release.sh`, `examples/`, `tests/e2e/`, `tests/unit/TestHostTests.roc`, `tests/e2e/parts.txt`; `platforms/desktop/host/build.rs`, `scripts/desktop.sh` | Shorter export list; default release sizes equal; `tests/boink/flavor/` golden; web (`scripts/e2e-web-parts.sh check`); desktop (engine text about -4,979 B, `SCHED_CALLS` equal); DVUI. **Done** (2026-11-24, 9.7) | C0, S5, S6 |
-| C4a | DVUI baseline: hole calls of every DVUI script and app, recorded | `.tmp/c4/` | A table in this doc | C0 |
-| C4b | DVUI labels: `sets` in the DVUI host, `Dvui.scope` and `.writes` (`Prop.writes`), labels in the DVUI apps | `platforms/dvui/host/engine/engine.zig`, `packages/dvui/Dvui.roc`, `Prop.roc`, `examples/dvui/`, `tests/dvui/` | DVUI; hole calls per script equal or lower than C4a; DVUI host size growth stated; nothing outside DVUI changes | C4a |
+| C4a | DVUI baseline: hole calls of every DVUI script and app, recorded | `.tmp/c4/` | A table in this doc. **Done** (2026-11-25, 9.10) | C0 |
+| C4b | DVUI labels: `sets` in the DVUI host, `Dvui.scope` and `.writes` (`Prop.writes`), labels in the DVUI apps | `platforms/dvui/host/engine/engine.zig`, `packages/dvui/Dvui.roc`, `Prop.roc`, `examples/dvui/`, `tests/dvui/` | DVUI; hole calls per script equal or lower than C4a; DVUI host size growth stated; nothing outside DVUI changes. **Done** (2026-11-25, 9.11) | C4a |
 | C4c [E][C] | Remove `.quiet()`, `Prop.quiet`, `Attr.quiet`, the quiet bit outside `on_select` (the select mode), `hint_quiet` | `packages/dvui/Prop.roc`, the 5 DVUI files, `packages/core/Attr.roc`, `Template.roc`, `TestHost.roc`, `hostlib/engine/compile.zig`, `engine.zig`; desktop and DVUI adapters (hint strings) | DVUI hole calls as after C4b; web and desktop sizes equal or smaller; calls equal; web; desktop | C4b; before A4 or after A10 |
 | C4d | Measure DVUI with labels, gates on and off; decide the gate engine (if DVUI no longer needs it: a step to remove it, the `Lift` gated forms and the nosets host) | `.tmp/c4/` | A table and a decision in this doc | C4b |
 | C5 | Docs: signals doc 4.6, 4.7 rows; `hostlib/engine/README.md`; writes doc 3.6, 5; `docs/TEMPLATE_TARGETS.md:22`, `:81` (gates are DVUI only, F22); CHANGELOG | docs | Links and line numbers checked against the tree | C1 to C4 |
@@ -457,6 +457,92 @@ Measured 2026-11-25 in a clean worktree at `33f8473` with only the C2 changes (`
 | e2e-web-1, e2e-web-2, parity-web | 26 and 26 tests pass (allocs in limits); all scripts passed |
 | Desktop | desktop-test passes; `SCHED_CALLS` ticker 202 (limit 233); 25 alloc lines, identical to C1; engine text 291,966 -> 291,835 B (-131) |
 | DVUI | dvui-check, dvui-test-engine, dvui-test pass |
+
+### 9.10 C4a result: the DVUI baseline
+
+Measured 2026-11-25 in a clean worktree at `3bffa81` (`.tmp/wt-c4base`), headless and DVUI testing hosts. Logs and scripts: `.tmp/c4/` (`measure.sh`, `calls.py`; `engine-base.log`, `walk-base.log`, `sched-goldens-base.txt`, `dvuitest-base.log`, `real-base.log`). "Calls" is the hole calls (holes and keys holes) the driver prints for each event; a sum is over the events of one script. `--opt=speed` and `dev` give the same counts, and so do `BOINK_LAYOUT=dvui` and `BOINK_SCALE=2`.
+
+| Host (gate) | App (script) | Mount | Events | Sum of calls |
+|---|---|---|---|---|
+| engine (`dvui-test-engine`; the walk gives the same) | counter | 1 | 6 | 6 |
+| | todos | 5 | 19 | 102 |
+| | signup | 9 | 10 | 90 |
+| | lists | 17 | 28 | 207 |
+| | gates | 12 | 4 | 14 |
+| | pages | 1 | 10 | 46 |
+| walk only (`dvui-test-walk -Ddvui`) | todos-look (todos, todos_css, todos with `BOINK_CSS_FULL`) | 5 | 9 | 49 each |
+| | todos-tw (`examples/dvui/tailwind/todos.roc`) | 8 | 7 | 65 |
+| | signup (the walk's slider drag is more events) | 9 | 10 | 126 |
+| | css | 9 | 11 | 10,056 |
+| | tailwind (kitchen) | 4 | 4 | 16 |
+| | extras | 4 | 96 | 1,009 |
+| | textsync | 7 | 10 | 70 |
+| | layout | 2 | 12 | 65 |
+| | styled | 4 | 2 | 8 |
+| | windows | 6 | 5 | 27 |
+| | overlays | 7 | 21 | 168 |
+| | controls | 8 | 17 | 224 |
+| | cull | 200,001 | 5 | 11 |
+| | flexgrid | 10,002 | 1 | 1 |
+| | widgets3 | 5 | 28 | 1,397 |
+| sched (`dvui-test-sched` goldens, seeds 0 to 20) | chat | 4 | 6 | 24 |
+| | checks | 11 | 8 | 24 |
+| | crash (scopes.roc) | 2 | 13 | 13 |
+| | dashboard | 3 | 2 | 6 |
+| | lists | 17 | 9 | 59 |
+| | mirrors | 3 | 2 | 6 |
+| | notes | 5 | 10 | 50 |
+| | rules | 18 | 23 | 169 |
+| | scopes | 2 | 18 | 18 |
+| | search | 5 | 9 | 45 |
+| | signup | 9 | 4 | 36 |
+| | ticker | 10 | 5 | 32 |
+| | uploads | 1 | 7 | 6 |
+| headless runner (`dvui-test`, CI form) | search (`search.test.txt`, seeds 0 to 20) | 5 | 5 | 25 |
+| real (`dvui-test-real`) | stdio, lines, tool, pureloop, fsprobe, wsprobe; dashboard, search, uploads, checks, signup, chat, ticker | - | - | Not printed (wall clock); all passed |
+
+Other numbers: the headless release host (`zig build dvui-release`, stripped `libhost.a`) is 3,528,508 B. The DVUI hosts count no allocations; every script ends with 0 live Roc allocations (checked by the driver).
+
+### 9.11 C4b result: DVUI labels
+
+Measured 2026-11-25 in a clean worktree at `3bffa81` with only the C4 files (`.tmp/wt-c4`). Logs: `.tmp/c4/*-after.log`.
+
+| Item | Result |
+|---|---|
+| Host | `sets = true` in the DVUI adapter (`platforms/dvui/host/engine/engine.zig`): the shared engine reads the read and write sets. With no labels every hole and handler is all, so only labelled parts change; `setsMode` clears the quiet bit outside `on_select`, so `.quiet()` changes nothing now (the calls of 9.3 hold with it as the identity). No engine file changed |
+| Task writes | A task keeps the write set of the handler or task node that started it (`E.actWrites`, the engine's `ACT_DEPS`; from a running task, its parent's; at init, all), and its writes, a Ctx write from a handler and a defer refresh with that set (`taskWrite`, `taskWriteCommit`; `platforms/dvui/host/tasks.zig`), as the desktop adapter does (`boink_engine_act_writes`). A task node in a `switch` branch (`task_of`, `load`) keeps all: a branch template has no label scope around it |
+| API | `Dvui.scope(labels, child)` (`Lift.scope`) and `Prop.writes(labels)` (each handler's `Attr.writes`), with docs; no `=` labels (the DVUI host has no edit reports) |
+| Apps | Labels in `examples/dvui/todos.roc`, `examples/dvui/tailwind/todos.roc`, `tests/dvui/apps/todos_css.roc` (the window in `scope("todos dark")`, the input in `scope("/draft")`, the list and the footer in `scope("todos")`), `examples/dvui/signup.roc` (one scope per field; the button in `scope("name email agree status")` with `.writes("status")`), `examples/dvui/search.roc`, `tests/dvui/apps/lists.roc`. The `.quiet()` calls stay (C4c). The other apps have no labels: their calls are equal |
+| Goldens | `tests/dvui/sched/{search,lists,signup}.expected` and `examples/dvui/search.test.expected`: only hole counts (and, in search, the line numbers after two new `expect calls` lines) changed |
+
+Hole calls, after (every event of every script equal or lower than 9.10: `.tmp/c4/cmp.py`, 12 engine runs, 90 walk runs, 13 sched goldens):
+
+| App (script) | 9.10 | After | Calls per event, after |
+|---|---|---|---|
+| todos (engine, walk) | 102 | 76 | 1 7 1 7 1 7 1 5 6 6 6 4 4 1 7 2 2 4 4 |
+| todos-look (todos, todos_css, full CSS) | 49 | 36 | 1 7 1 7 1 7 6 2 4 |
+| todos-tw | 65 | 42 | 1 10 1 10 1 10 9 |
+| signup (engine) | 90 | 22 | 2 3 3 2 1 2 2 2 2 3 |
+| signup (walk) | 126 | 30 | - |
+| lists (engine, walk) | 207 | 89 | 2 2 2 2 2 5 5 3 7 9 2 3 2 2 2 1 1 2 6 1 1 3 2 5 5 3 2 7 |
+| lists (sched) | 59 | 29 | 5 3 2 6 6 2 1 1 3 |
+| search (sched) | 45 | 32 | 5 5 5 5 5 2 2 2 1 |
+| signup (sched) | 36 | 9 | 2 3 2 2 |
+| search (`search.test.txt`) | 25 | 18 | 5 5 5 2 1 |
+| every other app and script | as 9.10 | equal | - |
+
+Typing in the query of search stays 5: the load's task node is in a `switch` branch, so its `Loading` write is all.
+
+| Gate | Result |
+|---|---|
+| Tests (each fails without its change) | `tests/dvui/scripts/todos.txt` (typing 1 call, toggle 6, remove 4, theme 2), `signup.txt` (name 2; the submit click 2: `.writes`), `lists.txt` (sort 2, query 2, `/sync` 1), `tests/dvui/sched/search.txt` (2 new `expect calls`: the handler's write and its task's write), and two `expect` in `packages/dvui/Dvui.roc` (`.writes` puts its labels after each handler's event only; `scope` renders its child) |
+| Mutants (`.tmp/c4/mut-*.log`) | `sets = false`: todos.txt fails (typing 4 calls, not 1) and sched search.txt fails (5, not 2). `actWrites` all: sched search.txt fails after the task write (5, not 2). `Prop.writes` the identity: signup.txt fails at the submit click (6, not 2). `Dvui.scope` the identity: todos.txt fails (4, not 1). A wrong label (the footer in `scope("/draft")`, todos.txt without its `expect calls`): the toggle leaves the footer stale ("3 left") and the driver's render law fails at that event |
+| Check host | Every DVUI script runs the debug check (`CHECK` in every DVUI build): no broken read set is reported in any engine, walk, sched, real or runner script |
+| dvui-check, dvui-smoke, dvui-test-engine, dvui-test-sched (seeds 0 to 20), dvui-test-real, dvui-test-walk -Ddvui, dvui-test (search, seeds 0 to 20) | pass |
+| `zig build test` (covers `tests/dvui/scripted`) | pass |
+| Size | Headless release host (`zig build dvui-release`, stripped `libhost.a`) 3,528,508 -> 3,555,484 B (+26,976 B: the engine's set code, now compiled in) |
+| Outside DVUI | No file outside `platforms/dvui`, `packages/dvui`, `examples/dvui`, `tests/dvui`, this doc and the CHANGELOG changed: the web and desktop builds, their sizes and allocations are those of `3bffa81` |
+| `tests/dvui/real/run.sh` | The TERM trap now exits after the clean-up (as `tests/desktop/real/run.sh` since `0b2fc36`) |
 
 ## 10. K0: where `computed` lives
 

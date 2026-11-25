@@ -35,7 +35,8 @@
 #   with a span per task; tests/dvui/apps/pureloop.roc: a task in a pure loop is stopped
 #   after 5 s under --boink-check and the app goes on; a hole crash on the main stack writes a
 #   crash file (message, last events, live tasks).
-# Every process has a time limit; the servers are killed at the end.
+# Every process has a time limit; the servers are killed at the end. A signal (a caller's
+# time limit) ends the run after the clean-up.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
@@ -51,7 +52,10 @@ cleanup() {
 	wait 2>/dev/null
 	rm -rf "$DIR"
 }
-trap cleanup EXIT INT TERM
+# A trap on a signal that does not exit returns to the script: exit, so EXIT cleans up.
+trap cleanup EXIT
+trap 'echo "[real] stopped by SIGTERM"; exit 143' TERM
+trap 'echo "[real] stopped by SIGINT"; exit 130' INT
 
 timeout 30 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
 	-subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \

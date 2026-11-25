@@ -27,39 +27,44 @@ init! = |_args, _ctx| {
 	ticks: 0,
 }
 
+# Labels (C4b): the window and the list read `items` and `filter`; the other parts say
+# what they read with paths from the root.
 view : View(Model)
 view =
-	Dvui.window(
-		[Dvui.title_of(|m| "${visible(m).len().to_str()} of ${m.items.len().to_str()}")],
-		[
-			Dvui.column(
-				[Dvui.id("main"), Dvui.gap(4)],
-				[
-					Dvui.row(
-						[Dvui.gap(4)],
-						[
-							Dvui.button([Dvui.id("reverse"), Dvui.on_click(|m| { ..m, items: m.items.sort_by_reversed(|i| i.rank) })], [Dvui.text("Z-A")]),
-							Dvui.button([Dvui.id("sort"), Dvui.on_click(|m| { ..m, items: m.items.sort_by(|i| i.rank) })], [Dvui.text("A-Z")]),
-							Dvui.button([Dvui.id("rotate"), Dvui.on_click(rotate)], [Dvui.text("Rotate")]),
-							Dvui.button([Dvui.id("front"), Dvui.on_click(front)], [Dvui.text("Last first")]),
-							Dvui.button([Dvui.id("all"), Dvui.on_click(|m| { ..m, filter: "all" })], [Dvui.text("All")]),
-							Dvui.button([Dvui.id("active"), Dvui.on_click(|m| { ..m, filter: "active" })], [Dvui.text("Active")]),
-							Dvui.button([Dvui.id("done"), Dvui.on_click(|m| { ..m, filter: "done" })], [Dvui.text("Done")]),
-							Dvui.button([Dvui.id("sync"), Dvui.on_click(|m| { ..m, sync: !m.sync })], [Dvui.text("Sync")]),
-						],
-					),
-					Dvui.text_input([Dvui.id("query"), Dvui.value_of(|m| m.query), Dvui.on_input(|v, m| { ..m, query: v })]),
-					# `Dvui.each` over a list the lens computes (`Lens.filtered`): every item
-					# write, also a task starter's, stays in place (batch 3A, follow-up 6).
-					Dvui.column([Dvui.id("list")], [Dvui.each(visible_lens, |i| i.id, item)]),
-					Dvui.switch(|m| m.filter, |f| Dvui.label([Dvui.id("mode")], [Dvui.text("showing ${f}")])),
-					Dvui.label([Dvui.id("ticks")], [Dvui.text_of(|m| m.ticks.to_str())]),
-					Dvui.every(1000, |_, m| { ..m, ticks: m.ticks + 1 }),
-					Dvui.task_of(|m| m.query, |_, _| Ok({})),
-					Dvui.show(|m| m.sync, Dvui.task("sync", |_| Ok({}))),
-				],
-			),
-		],
+	Dvui.scope(
+		"items filter",
+		Dvui.window(
+			[Dvui.title_of(|m| "${visible(m).len().to_str()} of ${m.items.len().to_str()}")],
+			[
+				Dvui.column(
+					[Dvui.id("main"), Dvui.gap(4)],
+					[
+						Dvui.row(
+							[Dvui.gap(4)],
+							[
+								Dvui.button([Dvui.id("reverse"), Dvui.on_click(|m| { ..m, items: m.items.sort_by_reversed(|i| i.rank) }).writes("items")], [Dvui.text("Z-A")]),
+								Dvui.button([Dvui.id("sort"), Dvui.on_click(|m| { ..m, items: m.items.sort_by(|i| i.rank) }).writes("items")], [Dvui.text("A-Z")]),
+								Dvui.button([Dvui.id("rotate"), Dvui.on_click(rotate).writes("items")], [Dvui.text("Rotate")]),
+								Dvui.button([Dvui.id("front"), Dvui.on_click(front).writes("items")], [Dvui.text("Last first")]),
+								Dvui.button([Dvui.id("all"), Dvui.on_click(|m| { ..m, filter: "all" }).writes("filter")], [Dvui.text("All")]),
+								Dvui.button([Dvui.id("active"), Dvui.on_click(|m| { ..m, filter: "active" }).writes("filter")], [Dvui.text("Active")]),
+								Dvui.button([Dvui.id("done"), Dvui.on_click(|m| { ..m, filter: "done" }).writes("filter")], [Dvui.text("Done")]),
+								Dvui.button([Dvui.id("sync"), Dvui.on_click(|m| { ..m, sync: !m.sync }).writes("/sync")], [Dvui.text("Sync")]),
+							],
+						),
+						Dvui.scope("/query", Dvui.text_input([Dvui.id("query"), Dvui.value_of(|m| m.query), Dvui.on_input(|v, m| { ..m, query: v })])),
+						# `Dvui.each` over a list the lens computes (`Lens.filtered`): every item
+						# write, also a task starter's, stays in place (batch 3A, follow-up 6).
+						Dvui.column([Dvui.id("list")], [Dvui.each(visible_lens, |i| i.id, item)]),
+						Dvui.scope("filter", Dvui.switch(|m| m.filter, |f| Dvui.label([Dvui.id("mode")], [Dvui.text("showing ${f}")]))),
+						Dvui.scope("/ticks", Dvui.label([Dvui.id("ticks")], [Dvui.text_of(|m| m.ticks.to_str())])),
+						Dvui.scope("/ticks", Dvui.every(1000, |_, m| { ..m, ticks: m.ticks + 1 })),
+						Dvui.scope("/query", Dvui.task_of(|m| m.query, |_, _| Ok({}))),
+						Dvui.scope("/sync", Dvui.show(|m| m.sync, Dvui.task("sync", |_| Ok({})))),
+					],
+				),
+			],
+		),
 	)
 
 item : View(Item)
