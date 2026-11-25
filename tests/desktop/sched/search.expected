@@ -70,8 +70,9 @@ ok 34: type input "ro" @1 (1 ops)
   @990 t7 start [on input]
   @990 t7 take key search
   @990 t7 sleep 250
-ok 35: advance 100
-ok 36: type input "r" @1 (1 ops)
+ok 36: expect running 1
+ok 37: advance 100
+ok 38: type input "r" @1 (1 ops)
   @1090 cancel key search
   @1090 t7 cancel (key)
   @1090 t8 start [on input]
@@ -80,28 +81,29 @@ ok 36: type input "r" @1 (1 ops)
   @1090 t7 end (canceled)
   @1090 t8 take key search
   @1090 t8 sleep 250
-ok 37: advance 300
+ok 39: advance 300
   @1340 t8 request GET http://a.test/?q=r
   @1380 t8 response 200
   @1380 t8 write
   @1380 t8 write
   @1380 t8 end
-ok 38: expect text label @1 "rust\nruby"
-ok 39: type input "ro" @1 (1 ops)
+ok 41: expect running 0
+ok 42: expect text label @1 "rust\nruby"
+ok 43: type input "ro" @1 (1 ops)
   @1390 cancel key search
   @1390 t9 start [on input]
   @1390 t9 take key search
   @1390 t9 sleep 250
-ok 40: advance 260
+ok 44: advance 260
   @1640 t9 request GET http://a.test/?q=ro
-ok 41: click button (0 ops)
+ok 45: click button (0 ops)
   @1650 cancel key search
   @1650 t9 cancel (key)
   @1650 t9 response canceled
   @1650 t9 write dropped (canceled)
   @1650 t9 end (canceled)
-ok 42: advance 100
-ok 43: expect text label @1 "rust\nruby"
-ok 44: expect running 0
+ok 46: advance 100
+ok 47: expect text label @1 "rust\nruby"
+ok 48: expect running 0
   @1750 exit: 9 task(s) started, 0 left, 0 fiber stack(s) in use
 passed: 9 events, law after each; live 0, tree nodes left 0
