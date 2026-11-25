@@ -25,6 +25,29 @@ export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 export JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$opt"
 
 cd "$root"
+# Imports (H0b): each web host object bundles compiler-rt (build.zig), so it imports no
+# `__` symbol but the linker's and defines `__multi3`; each app imports only what
+# runtime.js's imports() gives (an `i.name === '...'` there).
+node -e '
+const fs = require("fs");
+const linker = new Set(["__linear_memory", "__stack_pointer", "__memory_base", "__table_base", "__indirect_function_table"]);
+const given = new Set([...fs.readFileSync("platforms/web/www/runtime.js", "utf8").matchAll(/i\.name === .(\w+)./g)].map((m) => m[1]));
+const names = (f) => WebAssembly.Module.imports(new WebAssembly.Module(fs.readFileSync(f))).filter((i) => i.module === "env").map((i) => i.name);
+let bad = 0;
+const fail = (s) => { console.error("e2e-web imports: " + s); bad++; };
+for (const d of ["", "release/", "nosets-release/", "dev/"]) {
+  const f = `platforms/web/targets/${d}wasm32/host.wasm`;
+  const rt = names(f).filter((n) => n.startsWith("__") && !linker.has(n));
+  if (rt.length) fail(`${f} imports ${rt.join(" ")} (compiler-rt not bundled)`);
+  if (!fs.readFileSync(f).includes("__multi3")) fail(`${f} has no __multi3 (compiler-rt not bundled)`);
+}
+const dir = `build/${process.argv[1]}`;
+for (const a of fs.readdirSync(dir).filter((a) => a.endsWith(".wasm"))) {
+  const miss = names(`${dir}/${a}`).filter((n) => !given.has(n));
+  if (miss.length) fail(`${dir}/${a} imports ${miss.join(" ")}, which runtime.js does not give`);
+}
+process.exit(bad ? 1 : 0);
+' "$opt"
 node platforms/web/www/serve.mjs "$port" "$opt" >/dev/null 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT

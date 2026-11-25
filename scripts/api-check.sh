@@ -31,6 +31,17 @@ src=examples/dvui
 mkdir -p "$work/new/examples/dvui"
 cp "$work"/old/$src/*.roc "$work/new/examples/dvui/" 2>/dev/null || true
 cp "$work"/old/examples/*.roc "$work/new/examples/" 2>/dev/null || true
+# The files an example imports (`import "assets/dot.png" as ...`), at the same relative path.
+for pair in "$work/old/$src:$work/new/examples/dvui" "$work/old/examples:$work/new/examples"; do
+	from=${pair%%:*} to=${pair#*:}
+	for f in "$from"/*.roc; do
+		[ -f "$f" ] || continue
+		sed -n 's/^import[[:space:]]*"\([^"]*\)".*/\1/p' "$f" | while IFS= read -r dep; do
+			mkdir -p "$(dirname "$to/$dep")"
+			cp "$from/$dep" "$to/$dep" || echo "[api-check] $f imports $dep, which is not there"
+		done
+	done
+done
 # Headers: the platform and package paths point at this tree (Roc wants relative paths).
 for f in "$work"/new/examples/dvui/*.roc "$work"/new/examples/*.roc; do
 	[ -f "$f" ] || continue

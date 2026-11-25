@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### compiler-rt in the web host (docs/BOINK_CONSOLIDATE.md H0b), and api-check copies imported files
+
+- Web host (`build.zig`): each web host object (check, release, nosets-release, dev) has compiler-rt in it (`bundle_compiler_rt`). Before, host code with a `u128` multiply (for example `std.StringHashMap`, Wyhash) made the app import `__multi3`; the Roc link does not add compiler-rt and `runtime.js` does not give it, so the app did not start ("boink: no import __multi3"). The final link keeps only the compiler-rt functions that the app calls.
+- Check (`scripts/e2e-web.sh`, so `e2e-web`, `e2e-web-1` and `e2e-web-2`): before the browser tests, each web host object must import no `__` symbol except the linker's and must define `__multi3`; each app in `build/<opt>/` must import only the names that `runtime.js`'s `imports()` gives.
+- `scripts/api-check.sh`: an example's file imports (`import "assets/dot.png" as ...`) are copied with it, at the same relative path. Before, `examples/dvui/widgets.roc` failed with "file not found", which the script reported as a breaking change.
+- Size:
+
+| Item | Change |
+|---|---|
+| Joy and calculator release apps (38) | byte-identical |
+| Boink release apps (40) | same size, or 1 B smaller (edits, jsbench, jsbench_tpl, stress, stress_tpl); the order of some host data items changes |
+| Web host objects (not shipped) | release 108,783 to 327,470 B |
+| `runtime.js` | no change |
+
 ### Values that move and the frame clock (docs/ANIMATION_DESIGN.md A9, shared part)
 
 - Core: `Motion` (`packages/core/Motion.roc`), a value held in the model: `Motion.tween({ value, duration, easing })` (the `svelte/easing` curves) and `Motion.spring({ value, stiffness, damping, precision })` (the exact solution of a damped spring). `to(x)`, `set(x)`, `step(t)`, `moving()`, `value()`, `target()`, `velocity()`. It is deterministic in the time `t`: the first `step` after `to` is the start, and a new target mid-way starts from the value it has (a spring keeps its velocity).

@@ -113,6 +113,9 @@ pub fn build(b: *std.Build) void {
         const boink_host = b.addObject(.{ .name = "host", .root_module = boink_mod });
         boink_host.link_function_sections = true;
         boink_host.link_data_sections = true;
+        // compiler-rt in the object (H0b): a u128 multiply (std.StringHashMap) calls `__multi3`,
+        // which neither the Roc link nor runtime.js gives. The final link drops the unused parts.
+        boink_host.bundle_compiler_rt = true;
         place_boink.addCopyFileToSource(boink_host.getEmittedBin(), b.fmt("platforms/web/targets/{s}wasm32/host.wasm", .{if (dev) "dev/" else if (sets) boinkTargets(debug) else "nosets-release/"}));
     }
     // The web flavors of the platform (docs/BUILD_FLAVORS.md): main.roc with the edits of
