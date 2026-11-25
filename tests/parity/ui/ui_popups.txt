@@ -27,9 +27,11 @@ expect attr #fruit-list data-leave ""
 advance 50
 expect css #fruit-list opacity "0.5"
 expect css #fruit-list transform "matrix(0.975, 0, 0, 0.975, 0, 0)"
-# Gone after the end. The check is 10 ms after it, as in tests/parity/dialog: the desktop ends
-# a transition that started at 200 ms with 100 ms one step late (0.2 + 0.1 is not 0.3 in f64).
-advance 60
+# Gone at the exact end time, not 1 ms before it (the desktop ends a leave on its clock in
+# ms: 0.2 s + 0.1 s is not 0.3 s in f64, docs/gpu/blitz-design.md 12, "Leave end time").
+advance 49
+expect count #fruit-list 1
+advance 1
 expect count #fruit-list 0
 expect animating false
 expect law

@@ -28,7 +28,9 @@
 > advance 50
 > expect css #fruit-list opacity "0.5"
 > expect css #fruit-list transform "matrix(0.975, 0, 0, 0.975, 0, 0)"
-> advance 60
+> advance 49
+> expect count #fruit-list 1
+> advance 1
   outro ended (1 ops)
 > expect count #fruit-list 0
 > expect animating false

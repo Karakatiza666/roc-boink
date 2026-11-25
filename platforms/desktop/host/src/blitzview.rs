@@ -366,6 +366,20 @@ fn runs(doc: &BaseDocument, nodes: &[NodeId]) -> bool {
     nodes.iter().any(|&n| doc.get_node(n).is_some() && doc.get_animations(n, true).iter().any(|a| a.state != AnimationPlayState::Finished && a.end_time.is_finite()))
 }
 
+/// As `runs`, but a pending or running animation that started at `since` (s; the leave's
+/// transitions start in its `phases` pass) ends on the host's clock in ms at `now`: Stylo's
+/// own end can be a rounding step later (0.2 s + 0.1 s in f64 is after 0.3 s). A paused one
+/// runs until it is finished.
+fn runs_at(doc: &BaseDocument, nodes: &[NodeId], since: f64, now: f64) -> bool {
+    let left = (now - since) * 1000.0 + 1e-6;
+    nodes.iter().any(|&n| {
+        doc.get_node(n).is_some()
+            && doc.get_animations(n, true).iter().any(|a| {
+                a.state != AnimationPlayState::Finished && a.end_time.is_finite() && (a.state == AnimationPlayState::Paused || a.end_time * 1000.0 > left)
+            })
+    })
+}
+
 /// The elements of `range` (and under it) that play on side `side` ("in" or "out"): those
 /// with a spec (`data-boink-SIDE`, else `data-boink-t`) that are refs of the clone at
 /// `base` in window `k`, or whose spec says `global` (`runtime.js` `playing`).
@@ -982,7 +996,8 @@ impl Blitz {
     }
 
     /// The leaving blocks whose outro ended (no animation that is not finished runs under
-    /// their range, an infinite one aside) or that passed `GUARD_S`, in LEAVE order: the
+    /// their range, an infinite one aside; `runs_at`: the end on the host's clock in ms) or
+    /// that passed `GUARD_S`, in LEAVE order: the
     /// host calls the engine's `left` for each. The intros that ended lose `data-enter` and
     /// `data-transition`. Reads the animation state of the last style pass.
     pub fn finished_leaves(&mut self) -> Vec<u32> {
@@ -1056,7 +1071,7 @@ impl Blitz {
         let mut done = Vec::new();
         for l in std::mem::take(&mut self.anim.leaves) {
             let over = match self.wins.get(l.k).and_then(|w| w.as_ref()) {
-                Some(v) => !runs(&v.doc, &l.nodes) || now - l.since >= GUARD_S,
+                Some(v) => !runs_at(&v.doc, &l.nodes, l.since, now) || now - l.since >= GUARD_S,
                 None => true,
             };
             if over {

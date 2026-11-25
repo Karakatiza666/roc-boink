@@ -3871,6 +3871,27 @@ of an inert subtree (0050), so inert needs no patch.
 - **Not tested:** `onLeave` (the tasks of a frozen block are canceled at its leave, not at
   its `left`) has no script; the window's guard wake has no window check.
 
+**Leave end time** (follow-up from A10, 2026-11-25). A leave whose start time plus duration is
+not exact in f64 ended one step late: a 100 ms fade that started at 200 ms ends in Stylo at
+0.2 + 0.1 = 0.30000000000000004 s, so at the clock's 0.3 s Blitz still gave it as running.
+The FLIP has the same finding (D5, finding 3).
+
+| Before | After |
+|---|---|
+| `finished_leaves` asks `runs`: Stylo's play state | `runs_at` (`blitzview.rs`): a pending or running animation under the range ends on the host's clock in ms, at the leave's `since` plus its `end_time` (the leave's transitions start in its `phases` pass, at `since`); a paused one runs until Stylo finishes it; `GUARD_S` as before |
+| `tests/parity/ui/ui_dialog.txt`, `ui_popups.txt`: the leave check 10 ms after the end | the check 1 ms before the end (still there) and at the exact end (gone), on both hosts |
+
+- No Blitz or Stylo patch: patch 0009 reads CSS times exactly, and the f64 sum is a property
+  of the clock, not a spec bug.
+- An animation under the range that starts after `since` (not a case of the leave's own
+  phases) can end early by this check. One that started before `since` is not affected
+  (Stylo ends it first).
+- Revert check: `finished_leaves` back to `runs`: `parity/ui/ui_popups` and
+  `parity/ui/ui_dialog` fail (the list and the dialog stay at the exact end time,
+  `expect animating` is true).
+- `tests/parity/dialog/*.txt` had no 10 ms slack (their leave checks are 50 ms after the
+  end), so they did not change.
+
 ### A5: revival (2026-11-25)
 
 Step A5 of `docs/ANIMATION_DESIGN.md`, the desktop half (the contract is 8.4.3; the shared

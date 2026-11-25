@@ -25,7 +25,9 @@
 > advance 50
 > expect css #dlg opacity "0.5"
 > expect css .ui-dim opacity "0.5"
-> advance 60
+> advance 49
+> expect count #dlg 1
+> advance 1
   outro ended (1 ops)
 > expect count #dlg 0
 > expect count .ui-layer 0
