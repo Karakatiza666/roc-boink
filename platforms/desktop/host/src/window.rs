@@ -21,7 +21,9 @@
 //!   desktop work queue Q8); send its AccessKit tree; no Roc. While a CSS transition or
 //!   animation runs (`is_animating`) the next frame is asked for; when they end the loop
 //!   waits again. The transition and animation events those resolves queue run in the
-//!   next turn (`ui::run_queued_events`).
+//!   next turn (`ui::run_queued_events`), and so do the leaving blocks whose outro ended
+//!   (`ui::run_leaves`, docs/ANIMATION_DESIGN.md 4.2); the loop also wakes at the 10 s
+//!   guard of a leave.
 //!
 //! Closing: the window manager's close runs the window's `on_close` (`ui::close_request`);
 //! without one, the main window ends the app and another window stays. Unmounting a
@@ -641,6 +643,8 @@ impl App {
         }
         // Transition and animation events the last frames' resolves queued (Q8).
         ui::run_queued_events(&mut self.log);
+        // The leaving blocks whose outro ended at the last frames (A4).
+        ui::run_leaves(&mut self.log);
         let due = ui::due_timers(Instant::now());
         ui::run(0, due, &mut self.log);
         self.a11y_events();
@@ -745,8 +749,12 @@ impl App {
                 Some(_) => {}
             }
         }
-        // Wait for what comes next.
+        // Wait for what comes next: a timer, or the guard of a leave whose outro does not end
+        // (a paused animation draws no frames).
         let mut deadline = ui::next_timer();
+        if let Some(g) = ui::next_leave_guard() {
+            deadline = Some(deadline.map_or(g, |d| d.min(g)));
+        }
         if let Some((since, _, _, _)) = self.idle_from {
             let end = since + Duration::from_millis(self.opts.exit_after.unwrap_or(0));
             deadline = Some(deadline.map_or(end, |d| d.min(end)));

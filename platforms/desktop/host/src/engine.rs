@@ -20,6 +20,7 @@ unsafe extern "C" {
     fn boink_engine_start(flags_ptr: *const u8, flags_len: usize);
     fn boink_engine_dispatch(block: u32, handler: u32, data_ptr: *const u8, data_len: usize) -> u32;
     fn boink_engine_fire(block: u32, sub: u32, data_ptr: *const u8, data_len: usize) -> u32;
+    fn boink_engine_left(block: u32) -> u32;
     fn boink_engine_write_compute(block: u32, f: RocErasedCallable, out: *mut RocBox) -> bool;
     fn boink_engine_write_commit(block: u32, out: RocBox, writes: u64) -> bool;
     fn boink_engine_defer_apply(block: u32, f: RocErasedCallable, writes: u64) -> bool;
@@ -73,6 +74,8 @@ pub const MOVE: u32 = 8;
 pub const REMOVE: u32 = 9;
 pub const SUB: u32 = 10;
 pub const UNSUB: u32 = 11;
+pub const INTRO: u32 = 12;
+pub const LEAVE: u32 = 13;
 
 /// `before` for "the end of the root".
 pub const NONE: u32 = 0xFFFF_FFFF;
@@ -91,6 +94,11 @@ pub enum Op {
     Remove { first: u32, last: u32 },
     Sub { block: u32, index: u32, kind: String, arg: String },
     Unsub { block: u32, index: u32 },
+    /// A block a refresh mounted plays its intro (docs/ANIMATION_DESIGN.md 4.3, 8.3): its
+    /// range, and the base handle of its clone (its own marked elements).
+    Intro { first: u32, last: u32, base: u32 },
+    /// A removed block with an outro (4.2): its nodes stay, frozen, until `left(block)`.
+    Leave { block: u32, first: u32, last: u32, base: u32 },
 }
 
 fn before_text(b: u32) -> String {
@@ -115,6 +123,8 @@ impl fmt::Display for Op {
             Op::Remove { first, last } => write!(f, "REMOVE #{first}..#{last}"),
             Op::Sub { block, index, kind, arg } => write!(f, "SUB block={block} sub={index} {kind} {arg:?}"),
             Op::Unsub { block, index } => write!(f, "UNSUB block={block} sub={index}"),
+            Op::Intro { first, last, base } => write!(f, "INTRO #{first}..#{last} base=#{base}"),
+            Op::Leave { block, first, last, base } => write!(f, "LEAVE block={block} #{first}..#{last} base=#{base}"),
         }
     }
 }
@@ -148,6 +158,8 @@ fn decode(o: &RawOp, arena: &[u8]) -> Op {
         REMOVE => Op::Remove { first: o.a, last: o.b },
         SUB => Op::Sub { block: o.a, index: o.b, kind: s1(), arg: s2() },
         UNSUB => Op::Unsub { block: o.a, index: o.b },
+        INTRO => Op::Intro { first: o.a, last: o.b, base: o.c },
+        LEAVE => Op::Leave { block: o.a, first: o.b, last: o.c, base: o.d },
         c => roc::fatal(&format!("engine: unknown op code {c}")),
     }
 }
@@ -169,7 +181,7 @@ pub fn dev_swap(specs: &[u8]) -> bool {
 pub const FLAG_CHECK: u32 = 1;
 
 // The engine, once per process. Mutating entries are for the main stack, never
-// reentrant (the Zig side checks): `start`, `dispatch`, `fire`, `write_commit`,
+// reentrant (the Zig side checks): `start`, `dispatch`, `fire`, `left`, `write_commit`,
 // `defer_apply`, `render`, `deinit`. The rest are read entries.
 
 pub fn init(check: bool) {
@@ -189,6 +201,12 @@ pub fn dispatch(block: u32, handler: u32, data: &str) -> bool {
 /// Fire a subscription (a task node's starter, a timer, a key); false when its block is gone.
 pub fn fire(block: u32, sub: u32, data: &str) -> bool {
     unsafe { boink_engine_fire(block, sub, data.as_ptr(), data.len()) != 0 }
+}
+
+/// The outro of leaving block `block` ended: the engine frees it and its REMOVE goes to the
+/// buffer. False when the handle names no leaving block (it went with a block around it).
+pub fn left(block: u32) -> bool {
+    unsafe { boink_engine_left(block) != 0 }
 }
 
 /// On a task's fiber: run the task's write box (borrowed) on the model and the env of
@@ -513,8 +531,9 @@ pub fn live(handle: u32) -> bool {
     unsafe { boink_engine_live(handle) }
 }
 
-/// A block is about to be freed: cancel the tasks it owns (R7) and keep the R9
-/// snapshot. May call only the engine's read entries.
+/// A block is about to be freed, or it freezes as it leaves (docs/ANIMATION_DESIGN.md
+/// 4.2): cancel the tasks it owns (R7) and keep the R9 snapshot. May call only the
+/// engine's read entries.
 #[unsafe(no_mangle)]
 pub extern "C" fn boink_host_on_free(block: u32) {
     crate::tasks::on_free(block);

@@ -343,6 +343,30 @@ pub fn run_queued_events(log: &mut Vec<String>) {
     }
 }
 
+// ---------------------------------------------------------------- leaving blocks
+
+/// End the leaves whose outro ended (`Blitz::finished_leaves`; docs/ANIMATION_DESIGN.md 4.2):
+/// the engine frees each block, and its REMOVE ops are applied. A line per block in `log`.
+/// Reads the animation state of the last style pass (a frame's, or the harness's `advance`).
+pub fn run_leaves(log: &mut Vec<String>) {
+    view::flush();
+    let Some(b) = view::v().blitz.as_mut() else { return };
+    for block in b.finished_leaves() {
+        let ops0 = view::v().applied;
+        let freed = engine::left(block);
+        view::flush();
+        if freed {
+            log.push(format!("  outro ended ({} ops)", view::v().applied - ops0));
+        }
+    }
+}
+
+/// When the guard of the first waiting leave ends (the window loop wakes then).
+pub fn next_leave_guard() -> Option<Instant> {
+    let t = view::v().blitz.as_ref()?.leave_deadline()?;
+    Some(Instant::now() + Duration::from_secs_f64((t - crate::anim::now()).max(0.0)))
+}
+
 // ---------------------------------------------------------------- media
 
 /// The keyword of a `media` subscription now, from its window document's viewport, so

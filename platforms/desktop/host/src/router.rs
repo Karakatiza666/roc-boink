@@ -30,6 +30,10 @@
 //! flag prevents Blitz's default from static data, so no Roc runs inside the driver) and
 //! `window` (an event of that name reaching the document: the key name or `""`).
 //!
+//! A leaving block (docs/ANIMATION_DESIGN.md 4.2) is inert: an event whose chain has a node
+//! with the `LEAVING` mark of the applier reaches no handler (`runtime.js` `onEvent`); the
+//! subscriptions still get it.
+//!
 //! `BOINK_DEBUG_EVENTS=1` prints every DOM event Blitz hands the router, with its chain.
 
 use blitz_dom::{BaseDocument, Document, EventHandler, NodeId, local_name};
@@ -37,7 +41,7 @@ use blitz_traits::events::{BlitzKeyEvent, DomEvent, DomEventData, EventState};
 use keyboard_types::{Key, Modifiers, NamedKey};
 use std::collections::HashMap;
 
-use crate::blitzview::Listener;
+use crate::blitzview::{LEAVING, Listener};
 
 /// A recorded event: a handler to dispatch or a subscription to fire.
 #[derive(Clone, Debug, PartialEq)]
@@ -204,6 +208,12 @@ impl EventHandler for Router<'_> {
         if *DEBUG.get_or_init(|| std::env::var_os("BOINK_DEBUG_EVENTS").is_some()) {
             eprintln!("[router] {name} at {target:?} chain {chain:?}");
         }
+        // A leaving block is inert: its events reach no handler (no listeners for this event).
+        static NO_LISTENERS: std::sync::OnceLock<HashMap<NodeId, Vec<Listener>>> = std::sync::OnceLock::new();
+        let listeners = self.listeners;
+        if chain.iter().any(|n| listeners.get(n).is_some_and(|l| l.iter().any(|(e, _, _)| e == LEAVING))) {
+            self.listeners = NO_LISTENERS.get_or_init(HashMap::new);
+        }
         match &event.data {
             DomEventData::KeyDown(k) | DomEventData::KeyUp(k) | DomEventData::KeyPress(k) => {
                 let key = key_name(k);
@@ -276,5 +286,6 @@ impl EventHandler for Router<'_> {
                 }
             }
         }
+        self.listeners = listeners;
     }
 }

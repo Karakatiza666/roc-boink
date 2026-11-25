@@ -112,6 +112,9 @@ svg,woff,accessibility` 131 passed and the same 1 failed (also with `scrollbars`
 `cargo test -p blitz-paint` 12 passed; `cargo check` of `blitz-dom` (with
 `writing-mode,resolve-stats`), `blitz-paint` (with `scrollbars`), `blitz-shell`,
 `dioxus-native-dom`, `blitz-vibey-script` with no code warnings.
+0052 (step A4, `docs/ANIMATION_DESIGN.md` 8.3), the same way: `cargo test -p blitz-tests
+--test all` 508 passed and the same 2 failed (`inline_svg_restyle`), with the new test
+`get_animations_gives_the_end_time` (it fails with `end_time` 0, measured 2026-11-25).
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
@@ -156,7 +159,9 @@ a line to `tests/blitz-tests/tests/all.rs` after 0037's. 0048 edits 0028's lines
 `focus_on_pointerdown`, 0031's Focus action line and the start of `resolve_stylist`.
 0048–0050 each add a line to `tests/blitz-tests/tests/all.rs`, in that order.
 0051 adds one after them; it moves the code of upstream's `scrollbars` feature
-(`node/scrollbar.rs`, `draw_scrollbars` in `render.rs`), which no earlier patch touches.
+(`node/scrollbar.rs`, `draw_scrollbars` in `render.rs`), which no earlier patch touches. 0052
+adds a field to 0037's `AnimationInfo` and sets it in 0045's `get_animations`, and a test
+and a class of `PAGE` to 0037's `animation_events.rs`.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -205,6 +210,7 @@ a line to `tests/blitz-tests/tests/all.rs` after 0037's. 0048 edits 0028's lines
 | 0049 | `clip-path` hit-tested | Q3g | blitz-tests `clip_path_hit` (measured) | medium |
 | 0050 | focus only a rendered element that is not inert; inert not hit | Q3g | blitz-tests `focus_rendered_inert` (measured); `queue/focus`, `m3/tabbing`, `m5/ui-dialog` | medium |
 | 0051 | the viewport's overlay scrollbars | Q3h | blitz-tests `viewport_scrollbars` (measured); host `perf::tests::scrollbars_show_on_scroll_and_fade` (measured) | medium |
+| 0052 | `get_animations`: the end time of each entry | A4 | blitz-tests `get_animations_gives_the_end_time` (measured); `queue/leave` (measured); host build | low |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
@@ -1866,6 +1872,30 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   keyboard or AccessKit scrollbar (Blitz exposes none for boxes either). `scrollbar-gutter`
   is not parsed by Stylo for Servo (Gecko only); for overlay scrollbars CSS Overflow 3 says
   "Overlay scrollbars do not consume space", so it would change nothing here.
+
+### 0052 Give the end time of each entry of get_animations
+
+- **File:** `0052-Give-the-end-time-of-each-entry-of-get_animations.patch` (+23 −0, 2 files;
+  the code +6).
+- **Milestone:** step A4, the desktop half (`docs/ANIMATION_DESIGN.md` 8.3). **Patch rule:**
+  missing feature (of our own 0037 query).
+- **What / why:** [Web Animations 1](https://drafts.csswg.org/web-animations-1/#end-time),
+  the end time of an animation effect: "the result of evaluating max(start delay + active
+  duration + end delay, 0)"; a page reads it as `getComputedTiming().endTime`. The host
+  waits for the end of the animations under a leaving block (an outro) and, as `runtime.js`
+  does with `endTime`, leaves the infinite ones aside: a spinner in a dialog must not hold
+  the dialog's leave until the 10 s guard. `AnimationInfo` gets `end_time` (seconds): the
+  delay and duration of a transition, the delay and active duration (duration times
+  iterations) of an animation, infinite for infinite iterations.
+- **Without it:** the host cannot tell an infinite animation from a long one; the leave of a
+  block with an infinite animation under it waits for the guard.
+- **Touches:** `blitz-dom/src/animations.rs` (`AnimationInfo::end_time`, `get_animations`).
+  `tests/blitz-tests/tests/animation_events.rs`.
+- **Covered by:** blitz-tests `get_animations_gives_the_end_time` (measured); the host's
+  `queue/leave` (the leave of `#pa`, with an infinite animation under it, ends after its
+  200 ms fade; measured); host build.
+- **Rebase risk:** low. **Drop when:** upstream's animation query gives the end time.
+- **Look for:** `end_time` or `endTime` in blitz-dom's animation API.
 
 ## Not patched
 

@@ -5,9 +5,13 @@
 //! with no parser rules (tags, quoted attributes, the four escapes, comments as
 //! anchors), cloned per block, and nodes are addressed by handle; handle refs are
 //! template paths. `canon` is runtime.js's canonical form for the render law.
+//!
+//! LEAVE (docs/ANIMATION_DESIGN.md 4.2): the nodes of a leaving block stay until the
+//! engine removes them; `canon` skips them, as `runtime.js` does. This DOM plays no
+//! phases: with no Blitz document the host ends every leave at once (`view::flush`).
 
 use crate::engine::{NONE, Op};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const VOID: [&str; 12] = ["area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"];
 
@@ -43,6 +47,8 @@ pub struct Dom {
     listeners: HashMap<usize, Vec<Listener>>,
     /// Live subscriptions: (block, index) -> (kind, arg).
     pub subs: HashMap<(u32, u32), (String, String)>,
+    /// The top nodes of the ranges of leaving blocks (not the view's any more).
+    leaving: HashSet<usize>,
 }
 
 impl Default for Dom {
@@ -68,7 +74,7 @@ fn esc_attr(t: &str) -> String {
 
 impl Dom {
     pub fn new() -> Dom {
-        let mut d = Dom { nodes: Vec::new(), root: 0, handles: Vec::new(), templates: HashMap::new(), listeners: HashMap::new(), subs: HashMap::new() };
+        let mut d = Dom { nodes: Vec::new(), root: 0, handles: Vec::new(), templates: HashMap::new(), listeners: HashMap::new(), subs: HashMap::new(), leaving: HashSet::new() };
         d.root = d.add(Kind::Element { tag: "body".into(), attrs: Vec::new() });
         d
     }
@@ -302,6 +308,13 @@ impl Dom {
             Op::Remove { first, last } => {
                 for n in self.range(*first, *last) {
                     self.detach(n);
+                    self.leaving.remove(&n);
+                }
+            }
+            Op::Intro { .. } => {}
+            Op::Leave { first, last, .. } => {
+                for n in self.range(*first, *last) {
+                    self.leaving.insert(n);
                 }
             }
             Op::Sub { block, index, kind, arg } => {
@@ -314,11 +327,14 @@ impl Dom {
     }
 
     /// The canonical form (`runtime.js` `canon`): comments dropped, adjacent texts
-    /// joined, attributes sorted.
+    /// joined, attributes sorted; without the nodes of leaving blocks.
     pub fn canon(&self, n: usize) -> String {
         let mut out = String::new();
         let mut text = String::new();
         for &c in &self.nodes[n].children {
+            if self.leaving.contains(&c) {
+                continue;
+            }
             match &self.nodes[c].kind {
                 Kind::Text(s) => text.push_str(s),
                 Kind::Element { tag, attrs } => {

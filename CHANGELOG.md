@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Leaving blocks and the `css` transition on the desktop (docs/ANIMATION_DESIGN.md A4, desktop half)
+
+- Desktop engine adapter: the hooks `intro`, `leave` and `onLeave` (the tasks of a frozen block are canceled as it leaves), ops `INTRO(12)` and `LEAVE(13)` with the base handle of the block's clone, the export `boink_engine_left`.
+- Desktop host: the Blitz applier runs Headless UI v2's phase attributes on the marked elements of the block's own clone and the global ones, makes a leaving range inert (no hit, no focus, its events reach no handler), and calls the engine's `left` when no animation that is not finished runs under the range (infinite ones aside) or after the 10 s guard (the animation clock). The render law skips leaving nodes and the phase attributes; the harness's `expect animating` is true while a leave waits. The window loop wakes at the guard; with no Blitz document every leave ends at once.
+- Blitz patch 0052: `get_animations` gives the end time of each entry (Web Animations 1 "end time", `getComputedTiming().endTime`).
+- Tests: the dialog parity scripts run on the desktop with the same values (their attribute steps are now shared), `tests/desktop/queue/leave.txt` and `tests/desktop/m0/leave.txt`.
+
 ### Leaving blocks and the `css` transition (docs/ANIMATION_DESIGN.md A4, shared part)
 
 - `Html.transition`, `Html.intro`, `Html.outro : Anim -> Attr(s)` and the new core module `Anim` with `Anim.css`. They are static attributes (`data-boink-t`, `data-boink-in`, `data-boink-out` with the spec `"css"`), so the static render and the render law see them. An app that does not use them gets no extra bytes.

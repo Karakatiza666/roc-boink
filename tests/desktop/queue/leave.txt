@@ -1,0 +1,58 @@
+size 300 300
+# Step A4, the desktop half (docs/ANIMATION_DESIGN.md 8.3): leave.roc. The render law is
+# checked after every step, so leaving nodes and the phase attributes stay out of it.
+click #a
+expect count #pa 1
+expect css #pa opacity "0"
+expect attr #pa data-enter ""
+advance 250
+expect css #pa opacity "1"
+expect noattr #pa data-transition
+# The intro's transitionend reached #outer.
+expect text #ends "1"
+expect animating false
+# The leave: a 200 ms fade, and an infinite animation under it, which does not hold it.
+click #a
+expect count #pa 1
+expect attr #pa data-leave ""
+expect attr #pa inert ""
+expect animating true
+advance 100
+expect css #pa opacity "0.5"
+expect law
+advance 150
+expect count #pa 0
+expect count #spin 0
+expect animating false
+# The leave's transitionend reached no handler: the leaving block is inert.
+expect text #ends "1"
+# A paused animation holds the leave until the 10 s guard.
+click #b
+expect count #pb 1
+click #b
+expect count #pb 1
+advance 1000
+expect count #pb 1
+expect animating true
+advance 8900
+expect count #pb 1
+advance 200
+expect count #pb 0
+expect animating false
+# A part with no mark of its own: the element with a global spec plays its intro and its
+# outro when the part mounts and goes.
+click #g
+expect count #gin 1
+expect css #gin opacity "0"
+advance 250
+expect css #gin opacity "1"
+expect text #ends "2"
+click #g
+expect count #gin 1
+advance 100
+expect css #gin opacity "0.5"
+advance 150
+expect count #pg 0
+expect text #ends "2"
+expect animating false
+expect law

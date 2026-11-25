@@ -125,6 +125,17 @@ pub fn flush() {
             _ => {}
         }
     }
+    // With no Blitz document (the M0 driver) nothing plays: every leave ends at once
+    // (docs/ANIMATION_DESIGN.md 4.2), and the engine's REMOVE ops are applied now.
+    if v.blitz.is_none() {
+        let gone: Vec<u32> = ops.iter().filter_map(|op| if let Op::Leave { block, .. } = op { Some(*block) } else { None }).collect();
+        if !gone.is_empty() {
+            for b in gone {
+                engine::left(b);
+            }
+            flush();
+        }
+    }
 }
 
 /// The next task node to start (still mounted), if any.

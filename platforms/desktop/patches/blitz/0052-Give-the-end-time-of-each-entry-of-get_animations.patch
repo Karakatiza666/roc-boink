@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Wed, 25 Nov 2026 07:49:55 +0200
+Subject: [PATCH] Give the end time of each entry of get_animations
+
+Web Animations 1, the end time of an animation effect: "the result of
+evaluating max(start delay + active duration + end delay, 0)", which
+getComputedTiming().endTime gives. AnimationInfo gets it as end_time
+(seconds): delay and duration for a transition, delay and the active
+duration (duration times iterations) for an animation, infinite for an
+animation with infinite iterations. A host that waits for the end of the
+animations under an element (an outro) can then leave the infinite ones
+aside, as a page does with endTime.
+---
+ packages/blitz-dom/src/animations.rs        |  6 ++++++
+ tests/blitz-tests/tests/animation_events.rs | 17 +++++++++++++++++
+ 2 files changed, 23 insertions(+)
+
+diff --git a/packages/blitz-dom/src/animations.rs b/packages/blitz-dom/src/animations.rs
+index 11672b9e..5f06d187 100644
+--- a/packages/blitz-dom/src/animations.rs
++++ b/packages/blitz-dom/src/animations.rs
+@@ -69,6 +69,10 @@ pub struct AnimationInfo {
+     pub pseudo_element: String,
+     pub kind: AnimationKind,
+     pub state: AnimationPlayState,
++    /// The end time of its effect in seconds (Web Animations 1, the "end time" of an
++    /// animation effect: max(start delay + active duration + end delay, 0);
++    /// `getComputedTiming().endTime`): infinite for an animation with infinite iterations
++    pub end_time: f64,
+ }
+ 
+ fn pseudo_name(key: &AnimationSetKey) -> String {
+@@ -406,6 +410,7 @@ impl BaseDocument {
+                         pseudo_element: pseudo_name(key),
+                         kind: AnimationKind::Transition { property_name: property_name(t) },
+                         state,
++                        end_time: (t.delay + t.property_animation.duration).max(0.0),
+                     });
+                 }
+             }
+@@ -424,6 +429,7 @@ impl BaseDocument {
+                         pseudo_element: pseudo_name(key),
+                         kind: AnimationKind::Animation { animation_name: a.name.to_string() },
+                         state,
++                        end_time: (a.delay + active_duration(a)).max(0.0),
+                     });
+                 }
+             }
+diff --git a/tests/blitz-tests/tests/animation_events.rs b/tests/blitz-tests/tests/animation_events.rs
+index e5314c92..014bb507 100644
+--- a/tests/blitz-tests/tests/animation_events.rs
++++ b/tests/blitz-tests/tests/animation_events.rs
+@@ -22,6 +22,7 @@ const PAGE: &str = r#"<html><head><style>
+     #p.both { animation: fade 1s linear; }
+     #p.both::before { content: "x"; animation: fade 1s linear; }
+     .half { animation: fade 0.5s linear; }
++    .spin { animation: fade 1s linear infinite; }
+     .fade { opacity: 0.2; transition: opacity 1s linear; }
+     .fade.on { opacity: 1; }
+ </style></head><body><div id="q"></div><div id="wrap"><div id="t"></div></div><div id="d"></div><div id="a"></div><div id="p"></div></body></html>"#;
+@@ -206,6 +207,22 @@ fn get_animations_keeps_a_finished_animation_that_fills() {
+     assert!(h.base().get_animations(t, false).is_empty(), "a completed transition is not relevant");
+ }
+ 
++#[test]
++fn get_animations_gives_the_end_time() {
++    // Web Animations 1, the "end time" of an animation effect: max(start delay + active
++    // duration + end delay, 0).
++    let mut h = Harness::from_html(PAGE);
++    let (d, a, q) = (h.node("#d"), h.node("#a"), h.node("#q"));
++    set_class(&mut h, "#d", "on");
++    set_class(&mut h, "#a", "twice");
++    set_class(&mut h, "#q", "spin");
++    h.tick(0.0);
++    let end = |h: &Harness, n| h.base().get_animations(n, false).iter().map(|x| x.end_time).collect::<Vec<f64>>();
++    assert_eq!(end(&h, d), [1.5], "a transition: its delay and duration");
++    assert_eq!(end(&h, a), [2.0], "an animation: its iterations");
++    assert_eq!(end(&h, q), [f64::INFINITY], "infinite iterations");
++}
++
+ /// (name, target id) of the events queued since the last call.
+ fn who(h: &mut Harness) -> Vec<(String, String)> {
+     events(h).into_iter().map(|e| (e.0, e.1)).collect()

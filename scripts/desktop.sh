@@ -215,6 +215,7 @@ print(best[1])' "$1" "$2"; }
 APPS=(
 	"examples/desktop/counter.roc tests/desktop/m0/counter.txt tests/desktop/m0/counter.expected"
 	"tests/desktop/m0/lists.roc tests/desktop/m0/lists.txt tests/desktop/m0/lists.expected"
+	"tests/desktop/queue/leave.roc tests/desktop/m0/leave.txt tests/desktop/m0/leave.expected"
 )
 
 # The Blitz scripts (the headless harness, `--boink-ui`): DIR/NAME and the app source; the
@@ -277,12 +278,15 @@ UI=(
 	"queue/body tests/desktop/queue/body.roc"
 	"queue/accent tests/desktop/queue/accent.roc"
 	"queue/scheme examples/desktop/todos.roc"
+	"queue/leave tests/desktop/queue/leave.roc"
 	"parity/anim/anim_clock tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_motion tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_starting tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_events tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_mix tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_timing tests/parity/anim/anim_desktop.roc"
+	"parity/dialog/dialog_open tests/parity/dialog/dialog_desktop.roc"
+	"parity/dialog/dialog_motion tests/parity/dialog/dialog_desktop.roc"
 	"parity/media/media_mount examples/desktop/scheme.roc"
 	"parity/media/media_change examples/desktop/scheme.roc"
 	"parity/media/media_hide examples/desktop/scheme.roc"

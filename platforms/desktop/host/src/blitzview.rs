@@ -38,17 +38,32 @@
 //! - `<style>` and `<script>`: the engine writes their text raw (no escapes), as html5ever
 //!   reads raw text elements (milestone M3; `View.render` and `runtime.js` agree).
 //!
+//! - INTRO and LEAVE (docs/ANIMATION_DESIGN.md 4.2, 4.3, 5.1, 5.2, 8.3; the `css` kind of
+//!   `Html.transition`, `intro`, `outro`): the elements that play are the marked ones
+//!   (`data-boink-t`, `data-boink-in`, `data-boink-out`) of the block's own clone (the
+//!   handles from the op's base handle) and those whose spec says `global`. Enter: Headless
+//!   UI v2's `data-closed data-enter data-transition`, a style pass after the batch
+//!   (`phases`), then no `data-closed` and a second style pass, which starts the
+//!   transitions; when their animations end (`finished_leaves`), no `data-enter
+//!   data-transition`. Leave: `data-leave data-transition` (no `data-enter`), a style pass,
+//!   `data-closed`, a style pass; the range is `inert` (Blitz hit-tests an inert node as
+//!   with `pointer-events: none`; patch 0050) and its events reach no handler (the router,
+//!   `LEAVING`). When no animation that is not finished runs under the range (an infinite
+//!   one aside; patch 0052), or after `GUARD_S`, `finished_leaves` gives the block to the
+//!   host, which calls the engine's `left`.
+//!
 //! The render law compares `canon()` of the main `<body>` with the static render; a
 //! secondary window's element gets its document's `<body>` as its content there, so the
-//! law sees the view the engine made, whatever window each part is shown in.
+//! law sees the view the engine made, whatever window each part is shown in. Leaving nodes
+//! and the four phase attributes are not part of it.
 
 use crate::engine::{NONE, Op};
 use crate::fonts::Fonts;
 use crate::shell::{AssetNet, BASE_URL, HostShell};
-use blitz_dom::{BaseDocument, DocumentConfig, DocumentMutator, LocalName, Node, NodeData, NodeId, QualName, UserAgentStylesheet, local_name, ns};
+use blitz_dom::{AnimationPlayState, BaseDocument, DocumentConfig, DocumentMutator, LocalName, Node, NodeData, NodeId, QualName, UserAgentStylesheet, local_name, ns};
 use blitz_html::{DocumentHtmlParser, HtmlDocument};
 use blitz_traits::shell::{ColorScheme, Viewport};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 const VOID: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
@@ -77,6 +92,101 @@ pub const DEFAULT_CHILD_SIZE: (f64, f64) = (480.0, 360.0);
 
 /// A handler a node listens with: (event, block handle, handler index).
 pub type Listener = (String, u32, u32);
+
+/// The event name of the mark a LEAVE puts on each top node of its range: the router
+/// gives the events under it to no handler (`runtime.js` `onEvent`, `__boinkLeaving`).
+pub const LEAVING: &str = "\u{1}leaving";
+
+/// The phase attributes of an animation, which the render law ignores.
+const PHASE: [&str; 4] = ["data-closed", "data-enter", "data-leave", "data-transition"];
+
+/// A leave ends after this time (s, the animation clock) even when an animation still
+/// runs under it (a paused one): the guard of docs/ANIMATION_DESIGN.md 5.2.
+pub const GUARD_S: f64 = 10.0;
+
+/// A leaving block that waits for the end of its outro.
+struct Leave {
+    block: u32,
+    /// The window whose document holds its nodes.
+    k: usize,
+    /// The top nodes of its range.
+    nodes: Vec<NodeId>,
+    /// The animation clock at its LEAVE (s).
+    since: f64,
+}
+
+/// The state of INTRO and LEAVE (docs/ANIMATION_DESIGN.md 8.3).
+#[derive(Default)]
+struct Anim {
+    /// The base handle of a clone of a template with animation marks -> its number of refs
+    /// (the handles of the block's own elements).
+    clones: HashMap<u32, u32>,
+    /// The playing elements of this batch's INTRO and LEAVE ops, for the second step.
+    fresh_in: Vec<(usize, NodeId)>,
+    fresh_out: Vec<(usize, NodeId)>,
+    /// Elements whose intro runs: they lose `data-enter` and `data-transition` at its end.
+    entering: Vec<(usize, NodeId)>,
+    leaves: Vec<Leave>,
+}
+
+impl Anim {
+    fn any(&self) -> bool {
+        !(self.fresh_in.is_empty() && self.fresh_out.is_empty() && self.entering.is_empty() && self.leaves.is_empty())
+    }
+
+    /// The nodes `tops` of window `k`'s document go: forget what is at or under them.
+    fn forget(&mut self, doc: &BaseDocument, k: usize, tops: &[NodeId]) {
+        let gone = |w: usize, n: NodeId| w == k && under(doc, n, tops);
+        self.fresh_in.retain(|&(w, n)| !gone(w, n));
+        self.fresh_out.retain(|&(w, n)| !gone(w, n));
+        self.entering.retain(|&(w, n)| !gone(w, n));
+        self.leaves.retain(|l| !gone(l.k, l.nodes[0]));
+    }
+}
+
+/// `n` is one of `tops` or under one of them.
+fn under(doc: &BaseDocument, n: NodeId, tops: &[NodeId]) -> bool {
+    let mut at = Some(n);
+    while let Some(x) = at {
+        if tops.contains(&x) {
+            return true;
+        }
+        at = doc.get_node(x).and_then(|y| y.parent);
+    }
+    false
+}
+
+/// An animation that is not finished runs under one of `nodes`: pending, running or paused,
+/// an infinite one aside (`runtime.js` `settle`; the end time of Blitz patch 0052).
+fn runs(doc: &BaseDocument, nodes: &[NodeId]) -> bool {
+    nodes.iter().any(|&n| doc.get_node(n).is_some() && doc.get_animations(n, true).iter().any(|a| a.state != AnimationPlayState::Finished && a.end_time.is_finite()))
+}
+
+/// The elements of `range` (and under it) that play on side `side` ("in" or "out"): those
+/// with a spec (`data-boink-SIDE`, else `data-boink-t`) that are refs of the clone at
+/// `base` in window `k`, or whose spec says `global` (`runtime.js` `playing`).
+fn playing(doc: &BaseDocument, handles: &[Option<(usize, NodeId)>], clones: &HashMap<u32, u32>, k: usize, base: u32, range: &[NodeId], side: &str) -> Vec<NodeId> {
+    let own: HashSet<NodeId> = match clones.get(&base) {
+        Some(&n) => (base..base + n).filter_map(|h| handles.get(h as usize).copied().flatten()).filter(|&(w, _)| w == k).map(|(_, x)| x).collect(),
+        None => HashSet::new(),
+    };
+    let side = format!("data-boink-{side}");
+    let mut out = Vec::new();
+    let mut stack: Vec<NodeId> = range.iter().rev().copied().collect();
+    while let Some(n) = stack.pop() {
+        let Some(node) = doc.get_node(n) else { continue };
+        if let Some(e) = node.element_data() {
+            let get = |name: &str| e.attrs().iter().find(|a| &*a.name.local == name).map(|a| a.value.clone());
+            if let Some(spec) = get(&side).or_else(|| get("data-boink-t")) {
+                if own.contains(&n) || spec.split(' ').any(|t| t == "global") {
+                    out.push(n);
+                }
+            }
+        }
+        stack.extend(node.children.iter().rev());
+    }
+    out
+}
 
 /// What a `boink-window` element asks of its OS window (logical px). Read again whenever
 /// one of its attributes changes; the window loop applies what differs.
@@ -176,6 +286,8 @@ pub struct Blitz {
     overlay: Option<String>,
     /// Dev mode's notice text, as the overlay's.
     notice: Option<String>,
+    /// INTRO and LEAVE.
+    anim: Anim,
 }
 
 fn attr_name(name: &str) -> QualName {
@@ -406,7 +518,7 @@ fn target(handles: &[Option<(usize, NodeId)>], op: &Op) -> Option<usize> {
         Op::Template { .. } | Op::Sub { .. } | Op::Unsub { .. } => None,
         Op::Clone { before, .. } | Op::Move { before, .. } => Some(if *before == NONE { 0 } else { doc(*before) }),
         Op::Text { h, .. } | Op::Attr { h, .. } | Op::Prop { h, .. } | Op::Bool { h, .. } | Op::On { h, .. } => Some(doc(*h)),
-        Op::Remove { first, .. } => Some(doc(*first)),
+        Op::Remove { first, .. } | Op::Intro { first, .. } | Op::Leave { first, .. } => Some(doc(*first)),
     }
 }
 
@@ -429,6 +541,7 @@ impl Blitz {
             warned_static: false,
             overlay: None,
             notice: None,
+            anim: Anim::default(),
         }
     }
 
@@ -440,9 +553,89 @@ impl Blitz {
         }
     }
 
-    /// Any open document has a running transition or animation.
+    /// Any open document has a running transition or animation, or a leaving block waits
+    /// for the end of its outro.
     pub fn is_animating(&self) -> bool {
-        self.wins.iter().flatten().any(|w| w.is_animating())
+        self.wins.iter().flatten().any(|w| w.is_animating()) || !self.anim.leaves.is_empty()
+    }
+
+    /// The second step of this batch's INTRO and LEAVE ops (`runtime.js` `phases`): a style
+    /// pass gives each element its before-change style, then the entering elements lose
+    /// `data-closed` and the leaving ones get it, and a second style pass starts their
+    /// transitions (at the animation clock), so that the end check sees them.
+    fn phases(&mut self) {
+        let ins = std::mem::take(&mut self.anim.fresh_in);
+        let outs = std::mem::take(&mut self.anim.fresh_out);
+        let mut docs: Vec<usize> = ins.iter().chain(outs.iter()).map(|&(k, _)| k).collect();
+        docs.sort();
+        docs.dedup();
+        for &k in &docs {
+            if let Some(v) = self.win(k) {
+                v.resolve();
+            }
+        }
+        for &k in &docs {
+            let Some(v) = self.win(k) else { continue };
+            let mut m = v.doc.mutate();
+            for &(w, el) in &ins {
+                if w == k && m.doc.get_node(el).is_some() {
+                    m.clear_attribute(el, attr_name("data-closed"));
+                }
+            }
+            for &(w, el) in &outs {
+                if w == k && m.doc.get_node(el).is_some() {
+                    m.set_attribute(el, attr_name("data-closed"), "");
+                }
+            }
+            drop(m);
+            v.dirty = true;
+            v.resolve();
+        }
+        self.anim.entering.extend(ins);
+    }
+
+    /// The leaving blocks whose outro ended (no animation that is not finished runs under
+    /// their range, an infinite one aside) or that passed `GUARD_S`, in LEAVE order: the
+    /// host calls the engine's `left` for each. The intros that ended lose `data-enter` and
+    /// `data-transition`. Reads the animation state of the last style pass.
+    pub fn finished_leaves(&mut self) -> Vec<u32> {
+        if self.anim.entering.is_empty() && self.anim.leaves.is_empty() {
+            return Vec::new();
+        }
+        for (k, el) in std::mem::take(&mut self.anim.entering) {
+            let Some(v) = self.wins.get_mut(k).and_then(|w| w.as_mut()) else { continue };
+            if v.doc.get_node(el).is_none() {
+                continue;
+            }
+            if runs(&v.doc, &[el]) {
+                self.anim.entering.push((k, el));
+                continue;
+            }
+            let mut m = v.doc.mutate();
+            m.clear_attribute(el, attr_name("data-enter"));
+            m.clear_attribute(el, attr_name("data-transition"));
+            drop(m);
+            v.dirty = true;
+        }
+        let now = crate::anim::now();
+        let mut done = Vec::new();
+        for l in std::mem::take(&mut self.anim.leaves) {
+            let over = match self.wins.get(l.k).and_then(|w| w.as_ref()) {
+                Some(v) => !runs(&v.doc, &l.nodes) || now - l.since >= GUARD_S,
+                None => true,
+            };
+            if over {
+                done.push(l.block);
+            } else {
+                self.anim.leaves.push(l);
+            }
+        }
+        done
+    }
+
+    /// When the guard of the first waiting leave ends (s, the animation clock).
+    pub fn leave_deadline(&self) -> Option<f64> {
+        self.anim.leaves.iter().map(|l| l.since + GUARD_S).reduce(f64::min)
     }
 
     /// Show dev mode's error over every window, or remove it (None; `BlitzView::set_overlay`).
@@ -555,6 +748,9 @@ impl Blitz {
                 v.doc.handle_messages();
             }
         }
+        if !(self.anim.fresh_in.is_empty() && self.anim.fresh_out.is_empty()) {
+            self.phases();
+        }
         let changed = self.changed.clone();
         for k in changed {
             self.read_window_attrs(k);
@@ -566,7 +762,7 @@ impl Blitz {
     /// next finds the window's anchor in its new document) and the windows whose element
     /// was removed.
     fn apply_run(&mut self, k: usize, ops: &[Op], start: usize) -> (usize, Vec<Found>, Vec<usize>) {
-        let Blitz { wins, handles, templates, win_of_el, changed, .. } = self;
+        let Blitz { wins, handles, templates, win_of_el, changed, anim, .. } = self;
         let Some(view) = wins.get_mut(k).and_then(|w| w.as_mut()) else {
             crate::roc::fatal(&format!("blitz applier: an op for window {k}, which is closed"));
         };
@@ -636,6 +832,13 @@ impl Blitz {
                     match b {
                         None => m.append_children(body, &clones),
                         Some(b) => m.insert_nodes_before(b, &clones),
+                    }
+                    // A clone of a template with animation marks: its refs are the block's own
+                    // elements (INTRO, LEAVE).
+                    if html.contains(" data-boink-") {
+                        anim.clones.insert(*base, refs.len() as u32);
+                    } else if !anim.clones.is_empty() {
+                        anim.clones.remove(base);
                     }
                     if *has_window {
                         let mut stack: Vec<NodeId> = clones.iter().rev().copied().collect();
@@ -725,9 +928,41 @@ impl Blitz {
                     }
                 }
                 Op::Remove { first, last } => {
-                    for n in range(m.doc, node(handles, *first), node(handles, *last)) {
+                    let list = range(m.doc, node(handles, *first), node(handles, *last));
+                    if anim.any() {
+                        anim.forget(m.doc, k, &list);
+                    }
+                    for n in list {
                         remove(&mut m, n, k, listeners, win_of_el, &mut gone);
                     }
+                }
+                Op::Intro { first, last, base } => {
+                    let list = range(m.doc, node(handles, *first), node(handles, *last));
+                    for el in playing(m.doc, handles, &anim.clones, k, *base, &list, "in") {
+                        for a in ["data-closed", "data-enter", "data-transition"] {
+                            m.set_attribute(el, attr_name(a), "");
+                        }
+                        anim.fresh_in.push((k, el));
+                    }
+                }
+                Op::Leave { block, first, last, base } => {
+                    let list = range(m.doc, node(handles, *first), node(handles, *last));
+                    for el in playing(m.doc, handles, &anim.clones, k, *base, &list, "out") {
+                        m.clear_attribute(el, attr_name("data-enter"));
+                        m.set_attribute(el, attr_name("data-leave"), "");
+                        m.set_attribute(el, attr_name("data-transition"), "");
+                        anim.fresh_in.retain(|&e| e != (k, el));
+                        anim.entering.retain(|&e| e != (k, el));
+                        anim.fresh_out.push((k, el));
+                    }
+                    // Inert: no hit, no focus, and the router gives its events to no handler.
+                    for &n in &list {
+                        if m.element_name(n).is_some() {
+                            m.set_attribute(n, attr_name("inert"), "");
+                        }
+                        listeners.entry(n).or_default().push((LEAVING.to_string(), *block, 0));
+                    }
+                    anim.leaves.push(Leave { block: *block, k, nodes: list, since: crate::anim::now() });
                 }
             }
         }
@@ -849,7 +1084,8 @@ impl Blitz {
     // ------------------------------------------------------------ reading the DOM
 
     /// The canonical form of the main `<body>` (`runtime.js` `canon`): comments dropped,
-    /// adjacent texts joined, attributes sorted; the children Blitz adds to void elements
+    /// adjacent texts joined, attributes sorted, without leaving nodes and the phase
+    /// attributes of an animation; the children Blitz adds to void elements
     /// (the label text of `<input type=submit>`) are not part of the DOM the engine made;
     /// a secondary window's element holds its document's `<body>`.
     pub fn canon(&self) -> String {
@@ -865,6 +1101,10 @@ impl Blitz {
         let mut text = String::new();
         let node = v.doc.get_node(n).unwrap();
         for &c in node.children.iter() {
+            // A leaving block's nodes are not the view's any more.
+            if self.anim.leaves.iter().any(|l| l.k == k && l.nodes.contains(&c)) {
+                continue;
+            }
             let cn = v.doc.get_node(c).unwrap();
             match &cn.data {
                 NodeData::Text(t) => text.push_str(&t.content),
@@ -872,7 +1112,7 @@ impl Blitz {
                     out.push_str(&esc(&text));
                     text.clear();
                     let tag = el.name.local.to_string();
-                    let mut a: Vec<String> = el.attrs().iter().map(|at| format!("{}=\"{}\"", at.name.local, esc_attr(&at.value))).collect();
+                    let mut a: Vec<String> = el.attrs().iter().filter(|at| !PHASE.contains(&&*at.name.local)).map(|at| format!("{}=\"{}\"", at.name.local, esc_attr(&at.value))).collect();
                     a.sort();
                     let mut open = vec![tag.clone()];
                     open.extend(a);

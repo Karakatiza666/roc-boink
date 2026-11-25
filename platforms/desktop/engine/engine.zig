@@ -11,7 +11,8 @@
 //! Output (2.4): an op buffer (`ops.zig`), never a call into Rust per op. The host reads
 //! it after an engine call returned (`boink_engine_ops`, `boink_engine_arena`) and clears it.
 //! Calls into Rust: `boink_host_fatal` (OOM, engine failures, Zig panics),
-//! `boink_host_on_free` (a block is about to be freed), `boink_host_log` (reports),
+//! `boink_host_on_free` (a block is about to be freed, or freezes as it leaves),
+//! `boink_host_log` (reports),
 //! `boink_host_roc_allocs` (Roc's allocation counters, for the allocation gate) and
 //! `boink_host_kept_model` (dev mode level 3: the kept model in place of `init!`'s).
 //!
@@ -274,9 +275,28 @@ const Native = struct {
         emit(ops.REMOVE, .{ E.firstNode(i), E.lastNode(i), 0, 0 }, .{}, .{});
     }
 
+    /// Animation (docs/ANIMATION_DESIGN.md 4.2, 4.3, 8.3): the host runs the phases of the
+    /// marked elements of the range (those of the clone at `base`, and the global ones) and
+    /// calls `boink_engine_left` when an outro ended.
+    pub fn intro(i: u32) void {
+        emit(ops.INTRO, .{ E.firstNode(i), E.lastNode(i), E.blk(i).base, 0 }, .{}, .{});
+    }
+    pub fn leave(i: u32) void {
+        emit(ops.LEAVE, .{ E.handleOf(i), E.firstNode(i), E.lastNode(i), E.blk(i).base }, .{}, .{});
+    }
+    /// A block of a leaving subtree freezes: the host cancels its tasks now, as `onFree`
+    /// does (the block is still live here). Its `onFree` at `left` then has nothing to do.
+    pub fn onLeave(i: u32) void {
+        IN_ON_FREE = true;
+        defer IN_ON_FREE = false;
+        boink_host_on_free(E.handleOf(i));
+    }
+
     /// The host first (it cancels the block's tasks, R7), while the block and its
-    /// parents are intact. The host may call only the read entries here.
+    /// parents are intact. The host may call only the read entries here. A frozen block
+    /// (not live) had its call at `onLeave`.
     pub fn onFree(i: u32) void {
+        if (!E.blk(i).live) return;
         IN_ON_FREE = true;
         defer IN_ON_FREE = false;
         boink_host_on_free(E.handleOf(i));
@@ -419,6 +439,16 @@ export fn boink_engine_start(flags_ptr: [*]const u8, flags_len: usize) void {
     E.STAT_CALLS = 0;
     _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
     TOTAL_CALLS += E.STAT_CALLS;
+}
+
+/// The outro of leaving block handle `bh` ended (the host, after a LEAVE op;
+/// docs/ANIMATION_DESIGN.md 4.2): its nodes go (REMOVE to the buffer) and the engine frees
+/// it. 1 when it did, 0 for any other handle (a live block, or a leaving block that went
+/// with a block around it).
+export fn boink_engine_left(bh: u32) u32 {
+    enter("boink_engine_left");
+    defer leave();
+    return @intFromBool(E.left(bh));
 }
 
 /// Run handler `hi` of block handle `bh` with the event data. 1 when it ran (ops may

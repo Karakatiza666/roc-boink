@@ -8,7 +8,7 @@ click #toggle
 expect count #dlg 1
 expect css #dlg opacity "0"
 expect css #tw opacity "0"
-web: expect attr #dlg data-enter ""
+expect attr #dlg data-enter ""
 advance 100
 expect css #dlg opacity "0.5"
 expect css #tw opacity "0.5"
@@ -16,8 +16,8 @@ advance 150
 expect css #dlg opacity "1"
 expect css #tw opacity "1"
 # The enter phase ended: no phase attribute is left.
-web: expect noattr #dlg data-enter
-web: expect noattr #dlg data-transition
+expect noattr #dlg data-enter
+expect noattr #dlg data-transition
 expect animating false
 expect law
 # Leave: the part is removed from the view, but its nodes stay until the fade ended. They
@@ -25,7 +25,7 @@ expect law
 click #close
 expect count #dlg 1
 expect css #dlg opacity "1"
-web: expect attr #dlg data-leave ""
+expect attr #dlg data-leave ""
 advance 100
 expect count #dlg 1
 expect count #tw 1

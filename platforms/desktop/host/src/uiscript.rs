@@ -61,7 +61,8 @@
 //! expect model "m" | model-has "part" | law | dom "canon" | title "t" | ime on|off
 //! expect ime-area | visible SEL | hidden SEL | css SEL PROP "value"
 //! expect animating true|false   a document has a running transition or animation (it
-//!                            needs frames; Blitz's `is_animating`), after a resolve
+//!                            needs frames; Blitz's `is_animating`), after a resolve, or a
+//!                            leaving block waits for the end of its outro (A4)
 //! expect animations SEL N [subtree]   N relevant transitions and animations of SEL
 //!                            (pending, running, paused, or finished with a forwards fill;
 //!                            with `subtree` also its pseudo-elements' and descendants'):
@@ -374,6 +375,8 @@ impl Run {
         ui::run_media(&mut self.log);
         // Transition and animation events an earlier resolve queued (Q8).
         ui::run_queued_events(&mut self.log);
+        // The leaving blocks whose outro ended (A4).
+        ui::run_leaves(&mut self.log);
         for l in std::mem::take(&mut self.log) {
             self.say(&l);
         }
@@ -879,6 +882,7 @@ impl Run {
                         crate::anim::advance(to - moved);
                         self.resolve_all();
                         ui::run_queued_events(&mut self.log);
+                        ui::run_leaves(&mut self.log);
                         moved = to;
                     }
                     if !more {

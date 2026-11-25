@@ -1,0 +1,37 @@
+> start
+  TEMPLATE t4 refs=[0.1 0.2 0.3 0.4.0 0.5 0.5.0 0.5.1 0.5.2 0] html="<div><style>body { margin: 0; background: rgb(255, 255, 255); }\n#pa, #gin { width: 100px; height: 20px; background: rgb(0, 0, 255); opacity: 1; transition: opacity 200ms linear; }\n#pa[data-closed], #gin[data-closed] { opacity: 0; }\n#spin { width: 10px; height: 10px; background: rgb(0, 0, 0); }\n#pa[data-leave] #spin { animation: spin 1s linear infinite; }\n#pb { width: 100px; height: 20px; background: rgb(0, 128, 0); }\n#pb[data-leave] { animation: hold 1s linear paused; }\n@keyframes spin { to { transform: rotate(360deg); } }\n@keyframes hold { from { opacity: 1; } to { opacity: 0; } }</style><button id=\"a\">a</button><button id=\"b\">b</button><button id=\"g\">g</button><p id=\"ends\"><!----></p><div id=\"outer\"><!----><!----><!----></div></div>"
+  CLONE t4 base=#1 before=end
+  TEXT #4 "0"
+  ON #1 click block=0 handler=0
+  ON #2 click block=0 handler=1
+  ON #3 click block=0 handler=2
+  ON #5 transitionend block=0 handler=3
+> click #a
+  TEMPLATE t0 refs=[0] html="<div id=\"pa\" data-boink-t=\"css\"><div id=\"spin\"></div></div>"
+  CLONE t0 base=#10 before=#6
+  INTRO #10..#10 base=#10
+> expect count #pa 1
+> click #a
+  LEAVE block=1 #10..#10 base=#10
+  REMOVE #10..#10
+> expect count #pa 0
+> click #b
+  TEMPLATE t1 refs=[0] html="<div id=\"pb\" data-boink-out=\"css\"></div>"
+  CLONE t1 base=#11 before=#7
+> click #b
+  LEAVE block=1048577 #11..#11 base=#11
+  REMOVE #11..#11
+> expect count #pb 0
+> click #g
+  TEMPLATE t3 refs=[0.0 0] html="<div id=\"pg\"><!----></div>"
+  CLONE t3 base=#12 before=#8
+  TEMPLATE t2 refs=[0] html="<div id=\"gin\" data-boink-t=\"css global\"></div>"
+  CLONE t2 base=#14 before=#12
+  INTRO #13..#13 base=#12
+> expect count #gin 1
+> click #g
+  LEAVE block=2097153 #13..#13 base=#12
+  REMOVE #13..#13
+> expect count #pg 0
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

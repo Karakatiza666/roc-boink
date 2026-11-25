@@ -19,6 +19,10 @@
 //!   MOVE     a=first, b=last, c=before         REMOVE a=first, b=last
 //!   SUB      a=block handle, b=sub index, s1=kind, s2=arg
 //!   UNSUB    a=block handle, b=sub index
+//!   INTRO    a=first, b=last, c=base handle (docs/ANIMATION_DESIGN.md 4.3, 8.3: a block
+//!            that a refresh mounted plays its intro)
+//!   LEAVE    a=block handle, b=first, c=last, d=base handle (4.2: a removed block with an
+//!            outro; the host calls `boink_engine_left(block)` when the outro ended)
 const std = @import("std");
 
 pub const TEMPLATE: u32 = 1;
@@ -32,6 +36,8 @@ pub const MOVE: u32 = 8;
 pub const REMOVE: u32 = 9;
 pub const SUB: u32 = 10;
 pub const UNSUB: u32 = 11;
+pub const INTRO: u32 = 12;
+pub const LEAVE: u32 = 13;
 
 /// One op. 36 bytes, align 4; `host/src/engine.rs` has the same layout.
 pub const Op = extern struct {

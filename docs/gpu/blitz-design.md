@@ -3823,6 +3823,53 @@ pointer in client coordinates; `paint_scene` draws them after the root. Code +36
   harness cannot show a thumb (it waits for the fade), so the host side is a unit test,
   not a pixel golden. (3) One upstream test line changed in 0051 (`fragment_navigation.rs`).
 
+### A4: leaving blocks and the css transition (2026-11-25)
+
+Step A4 of `docs/ANIMATION_DESIGN.md`, the desktop half (8.3.4; the contract is 8.3.3).
+
+| Part | Where | What |
+|---|---|---|
+| Adapter | `platforms/desktop/engine/engine.zig`, `ops.zig` | `intro`, `leave`, `onLeave` hooks; ops `INTRO(12)`, `LEAVE(13)` with the base handle of the block's clone; export `boink_engine_left` |
+| Phases | `host/src/blitzview.rs` | the playing elements (refs of the clone at `base`, global specs), Headless UI v2 phase attributes, two style passes after the batch (`phases`), the leaving range `inert` and marked for the router (`LEAVING`) |
+| End check | `blitzview.rs` `finished_leaves`, `ui::run_leaves` | no pending, running or paused animation under the range, infinite ones aside (Blitz 0052 `end_time`), or the 10 s guard on the animation clock; then `engine::left` and its REMOVE |
+| Window | `host/src/window.rs` | `run_leaves` after the queued animation events of each turn; the loop wakes at the guard (`ui::next_leave_guard`) |
+| Render law | `opdom.rs`, `blitzview.rs` `canon_of` | leaving nodes and the four phase attributes are not part of it |
+
+**Blitz patch 0052** (patches README): `AnimationInfo::end_time`, the end time of each entry
+of `get_animations` (Web Animations 1, `getComputedTiming().endTime`). A missing feature of
+our own 0037 query: without it a spinner under a leaving dialog holds the leave for 10 s.
+Blitz already hit-tests an inert node as with `pointer-events: none` and moves the focus out
+of an inert subtree (0050), so inert needs no patch.
+
+| Revert check (the change reversed in the work tree) | What fails |
+|---|---|
+| The router's drop of a leaving chain | `queue/leave`: `#ends` 2, expected 1 (the leave's `transitionend` reached `#outer`) |
+| Infinite animations count (no `end_time` check) | `queue/leave`: `#pa` and `#spin` stay, `expect animating false` fails |
+| No guard | `queue/leave`: `#pb` stays after 10.1 s |
+| Blitz canon sees leaving nodes | `dialog_open`, `queue/leave`: the render law |
+| Blitz canon sees the phase attributes | `dialog_open`, `queue/leave`: the render law |
+| Text DOM canon sees leaving nodes | `dialog_open`, `queue/leave`: the render law |
+| No second step (`phases`) | all three scripts: the opacity stays 0 |
+| A leave ends at once | `dialog_open`, `queue/leave`: `#dlg` gone at once |
+| No own clone (`clones`) | `dialog_open`, `queue/leave`: no phase attributes, opacity 1 at once |
+| No global spec | `queue/leave`: `#gin` plays nothing |
+| `expect animating` without the waiting leaves | `queue/leave`: false during the guard wait of `#pb` |
+| The intro keeps `data-enter data-transition` | `dialog_open`, `queue/leave` |
+| No M0 leave (`view::flush` without Blitz) | `m0/leave`: `#pa` stays |
+| 0052: `end_time` 0 (dev checkout) | blitz-tests `get_animations_gives_the_end_time` |
+
+- **Window.** A probe (a timer opens a fading part and closes it, not committed): the
+  animations ended 523 ms after the first frame, 1 frame by the host after their end (the
+  REMOVE), then no frame: idle stays at 0 host frames.
+- **CI** (`CI_TIMEOUT=1500`, one step at a time in the shared lock, in a clean work tree):
+  desktop-test 645 s (`ui` 67 of 67 with `parity/dialog/dialog_open`, `dialog_motion` and
+  `queue/leave`; sched 14 of 14; M0 `leave`), desktop-window 43 s (todos idle 3 s: 0 host
+  frames; anim window: 1 frame after the end), desktop-windows 7 s, desktop-dev-window 48 s,
+  desktop-a11y 19 s, parity-web 11 s (`dialog_open` and `dialog_motion` with the shared
+  attribute steps), `zig build boink-test` (68 PASS): all pass.
+- **Not tested:** `onLeave` (the tasks of a frozen block are canceled at its leave, not at
+  its `left`) has no script; the window's guard wake has no window check.
+
 ## 13. Risks
 
 | Risk | Mitigation |
