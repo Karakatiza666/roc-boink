@@ -1,5 +1,5 @@
 > start
-> size 300 300
+> size 200 300
 > expect count #x 1
 > expect count #y 1
 > click #drop

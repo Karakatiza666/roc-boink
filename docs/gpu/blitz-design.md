@@ -3916,7 +3916,8 @@ current value (CSS Transitions 1, the shortened reversed duration), so the web's
 
 #### A5 follow-up: nested leaves, the text DOM, one batch (2026-11-25)
 
-Test `queue/nest` (`tests/desktop/queue/nest.roc`, `nest.txt`). Where top nodes are shared:
+Test `queue/nest`, now `parity/nest/nest_tops` (`tests/parity/nest/nest_desktop.roc`,
+`nest_tops.txt`, the same script on the web host). Where top nodes are shared:
 the engine gives each part of a template or an L3 view one block, and a part's range starts
 at the first live block of its lead slot (`firstNode`). So a leaving block is in the range of
 another block only when it lies after a live block of the same slot: item `y` of an `each`
@@ -3955,7 +3956,10 @@ marks), and `left` came once per block in all orders.
   faults of case 1. A node has one `__boinkLeaving`, so the part's LEAVE takes over the
   nodes of `y` and its REVIVE makes them not inert and not leaving (the render law sees
   `y`); and `playing` gives the part's LEAVE the elements of `y`, so the REVIVE reverses
-  them. So `queue/nest` has no web copy in `tests/parity/dialog/`.
+  them. So `queue/nest` had no web copy. Later (424133b) `runtime.js` got the same fix, and
+  the test moved to `tests/parity/nest/`: one script, `nest_tops.txt`, for the two hosts
+  (window `200 300`, the web parity size; the values did not change, because the opacity
+  values come from the clock only).
 
 | Revert check (`.tmp/a5e/mutants.sh`, in the work tree) | What fails |
 |---|---|
