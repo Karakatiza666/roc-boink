@@ -19,8 +19,9 @@
 //!   timer, else `Wait`.
 //! - `RedrawRequested`: resolve and paint that window at the animation clock (`anim.rs`;
 //!   desktop work queue Q8); send its AccessKit tree; no Roc. While a CSS transition or
-//!   animation runs (`is_animating`) the next frame is asked for; when they end the loop
-//!   waits again. The transition and animation events those resolves queue run in the
+//!   animation runs (`is_animating`), or a `frame` subscription of the window is mounted
+//!   (A9), the next frame is asked for; when they end the loop waits again. The turn after
+//!   a frame fires each `frame` subscription once (`ui::run_frames`). The transition and animation events those resolves queue run in the
 //!   next turn (`ui::run_queued_events`), and so do the leaving blocks whose outro ended
 //!   (`ui::run_leaves`, docs/ANIMATION_DESIGN.md 4.2); the loop also wakes at the 10 s
 //!   guard of a leave.
@@ -523,9 +524,11 @@ impl App {
         if w.frames == 1 && std::env::var_os("BOINK_LOG_TIMING").is_some() {
             eprintln!("[host] window {k}: first frame at {:.0} ms", self.t0.elapsed().as_secs_f64() * 1e3);
         }
-        // A transition or animation runs: the next frame. With the clock moving (Q8) they
-        // end, and the loop goes back to waiting.
-        let animating = b.is_animating();
+        // A transition or animation runs, or a `frame` subscription of this window is
+        // mounted (A9): the next frame. With the clock moving (Q8) they end, and the loop
+        // goes back to waiting.
+        ui::frame_drawn();
+        let animating = b.is_animating() || ui::frame_windows().contains(&k);
         if animating {
             w.ask();
         }
@@ -652,6 +655,9 @@ impl App {
         }
         let due = ui::due_timers(Instant::now());
         ui::run(0, due, &mut self.log);
+        // The `frame` subscriptions (A9, docs/ANIMATION_DESIGN.md 8.7.5): once per drawn
+        // frame, with the host clock, before the next frame's resolve.
+        ui::run_frames(&ui::frame_time(), &mut self.log);
         self.a11y_events();
         tasks::after_dispatch();
         tasks::real_turn(0);
@@ -681,7 +687,12 @@ impl App {
             ui::run_media(&mut self.log);
             self.print_log();
         }
+        let framed = ui::frame_windows();
         for (&k, w) in self.wins.iter_mut() {
+            // A `frame` subscription mounted: its window draws the next frame (A9).
+            if framed.contains(&k) {
+                w.ask();
+            }
             if let Some(v) = ui::win(k) {
                 let ops = v.take_dirty();
                 // Ops can change listeners (the Click action) without changing the DOM.

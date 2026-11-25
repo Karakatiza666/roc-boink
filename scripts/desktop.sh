@@ -109,8 +109,10 @@
 #                                       tests/desktop/theme): todos against a fake desktop portal's
 #                                       colour scheme in a private D-Bus session, and the
 #                                       animation check (Q8): frames stop when a CSS
-#                                       animation ends, and the guard check (A5): the loop
-#                                       wakes at the 10 s guard of a leave
+#                                       animation ends, the frame check (A9): frames run while a
+#                                       frame subscription is mounted and stop after its UNSUB,
+#                                       and the guard check (A5): the loop wakes at the 10 s
+#                                       guard of a leave
 #   scripts/desktop.sh windows          the multi-window check on this display (M6): the windows
 #                                       test app with three OS windows (main, preferences,
 #                                       bare) opens, paints, idles 1.5 s and closes itself;
@@ -281,6 +283,7 @@ UI=(
 	"queue/scheme examples/desktop/todos.roc"
 	"queue/leave tests/desktop/queue/leave.roc"
 	"queue/revive tests/desktop/queue/revive.roc"
+	"queue/frames tests/desktop/queue/frames.roc"
 	"parity/anim/anim_clock tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_motion tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_starting tests/parity/anim/anim_desktop.roc"
@@ -303,6 +306,9 @@ UI=(
 	"parity/flip/flip_revive tests/parity/flip/flip_desktop.roc"
 	"parity/flip/flip_reduce tests/parity/flip/flip_desktop.roc"
 	"parity/flip/flip_remove tests/parity/flip/flip_desktop.roc"
+	"parity/frame/frame_tween tests/parity/frame/frame_desktop.roc"
+	"parity/frame/frame_stop tests/parity/frame/frame_desktop.roc"
+	"parity/frame/frame_spring tests/parity/frame/frame_desktop.roc"
 	"parity/media/media_mount examples/desktop/scheme.roc"
 	"parity/media/media_change examples/desktop/scheme.roc"
 	"parity/media/media_hide examples/desktop/scheme.roc"
@@ -1912,6 +1918,29 @@ anim_window_check() {
 	echo "desktop: anim window ok ($frames frames while the 1 s animation ran; it ended $ended ms after the first frame, $after frame(s) after its end, the last frame at $last ms; idle after)"
 }
 
+# Step A9 (docs/ANIMATION_DESIGN.md 8.7.5): in a real window, a mounted `frame`
+# subscription draws frames, and the loop goes idle after its UNSUB.
+# tests/desktop/queue/frame.roc steps a 1 s tween from its first frame; the subscription goes
+# when the value settled. In the 3 s after the first frame, frames must have run (at least
+# 10), the frame subscription must have ended (the host reports it as the animations' end),
+# and at most ANIM_AFTER frames by the host may follow its end. Nothing is injected.
+frame_window_check() {
+	local exe log=$OUT/frame-window.log code=0 frames ended after line
+	exe=$(build_app tests/desktop/queue/frame.roc) || return 1
+	timeout 60 "$exe" --boink-check --boink-exit-after 3000 > "$log" 2>&1 || code=$?
+	[ $code -eq 0 ] || { cat "$log"; echo "desktop: FAIL frame window (exit $code)"; return 1; }
+	line=$(grep 'idle 3000 ms after the first frame: ' "$log")
+	frames=$(echo "$line" | sed -n 's/.*idle 3000 ms after the first frame: [0-9]* ms CPU, \([0-9]*\) frames.*/\1/p')
+	ended=$(echo "$line" | sed -n 's/.*, the animations ended \([0-9]*\) ms after the first.*/\1/p')
+	after=$(echo "$line" | sed -n 's/.*frames after their end (\([0-9]*\) by the host).*/\1/p')
+	if [ -z "$frames" ] || [ "$frames" -lt 10 ] || [ -z "$ended" ] || [ -z "$after" ] || [ "$after" -gt "$ANIM_AFTER" ]; then
+		cat "$log"
+		echo "desktop: FAIL frame window: ${frames:-?} frames, the frame subscription $( [ -n "$ended" ] && echo "ended $ended ms after the first frame, ${after:-?} frames by the host after its end" || echo "never ended" ) (want at least 10 frames, an end, at most $ANIM_AFTER frames by the host after it)"
+		return 1
+	fi
+	echo "desktop: frame window ok ($frames frames while the 1 s tween ran; its frame subscription ended $ended ms after the first frame, $after frame(s) by the host after its end; idle after)"
+}
+
 # Step A4 leftover, done in A5 (docs/ANIMATION_DESIGN.md 8.4): in a real window the loop
 # wakes at the 10 s guard of a leave with no other input. tests/desktop/queue/guard.roc
 # hides a part 300 ms after the start; its outro is a paused animation (no frames, no end),
@@ -1991,7 +2020,7 @@ allocs) host > /dev/null; allocs ;;
 ops) ops_flavor && echo "$ROOT/$PF/ops.roc" ;;
 flavors) flavors ;;
 dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then bash tests/desktop/dev/run.sh --selftest --window && keep_window && specs_window; else dev_test; fi ;;
-window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || { theme_check && anim_window_check && guard_window_check; }; } ;;
+window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || { theme_check && anim_window_check && frame_window_check && guard_window_check; }; } ;;
 windows) host > /dev/null; windows_check ;;
 a11y) host > /dev/null; a11y ;;
 cross) shift; cross "$@" ;;

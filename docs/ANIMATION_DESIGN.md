@@ -843,6 +843,21 @@ The same app and scripts must pass on the desktop: `tests/parity/frame/frame_des
 | Numbers | the values are Roc's (`F64` sums, `pow`, `round_to_i64_try` of thousandths) on both hosts. Native and wasm IEEE results of `+ - * /` and `sqrt` are the same; `pow`, `sin`, `cos` come from Roc's builtins on both. A difference in the last bit could change a thousandth only at a half; the scripts' values are not near one |
 | Tests | add `parity/frame/frame_tween`, `frame_stop`, `frame_spring` with `tests/parity/frame/frame_desktop.roc` to `scripts/desktop.sh`; a window probe: the frame counter stops when the value settled |
 
+### 8.7.6 Desktop half (done 2026-11-25)
+
+The contract of 8.7.5, host only (no engine, adapter or ABI change). Details, the revert checks
+and the gates: `docs/gpu/blitz-design.md` 12, "A9: frame subscriptions".
+
+| Item | Result |
+|---|---|
+| Table | `host/src/view.rs`: the `frame` subscriptions in SUB order, each with the frame of its mount; an UNSUB removes one at once |
+| Window | the turn after a drawn frame fires each subscription mounted before that frame once, in SUB order, with the host clock in ms (`ui::run_frames`); the window of a mounted subscription asks for its next frame. None mounted: the loop waits |
+| Stop | before each fire the subscription must still be mounted, so an UNSUB from an earlier fire of the same frame, or from its own fire, ends it with no fire after it |
+| Harness | `advance MS` is one frame with the virtual time; `until` moves in frames of 16 ms while one is mounted (as the web runner); `expect animating` is also true while one is mounted; `expect calls N` (`STAT_CALLS` of the last update), `expect frames N` |
+| Values | the three `tests/parity/frame/frame_*` scripts pass on the desktop with the web's values (`frame_desktop.roc`, its header comment no longer says draft); `queue/frames` checks the order of two subscriptions in one frame |
+| Window | `frame_window_check`: frames while the subscription of `tests/desktop/queue/frame.roc` is mounted, 0 frames by the host after its end |
+| Patches | none |
+
 ## 9. Questions for the user (as asked; decided in 8.1)
 
 1. **Main syntax.** (a) S3: Svelte directive names, with `transition:css` driving Headless UI v2 phase attributes, plus the built-ins. (b) Svelte built-ins only. (c) Headless UI v1 class lists. Recommended: (a).

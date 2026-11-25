@@ -40,7 +40,9 @@
 //! wait MS                    run the real loop for MS of wall time (timers, `every`, tasks),
 //!                            then move the animation clock by MS as `advance` does
 //! advance MS                 move the virtual animation clock by MS (it starts at 0 and
-//!                            moves only with `advance` and `wait`; Q8), resolve every
+//!                            moves only with `advance` and `wait`; Q8), fire each `frame`
+//!                            subscription once with the virtual time in ms (A9; in SUB
+//!                            order; `advance 0` is a frame at the same time), resolve every
 //!                            document (CSS transitions and animations move), then run the
 //!                            transition and animation events that queued (`transitionend`...)
 //! motion reduce|no-preference   the user's motion preference (`prefers-reduced-motion`;
@@ -51,7 +53,8 @@
 //! bench wheel SEL DY N       N wheel frames over SEL (events and ops, resolve, a vello_cpu
 //!                            paint each); times to stderr as `[bench]` lines (M5)
 //! until MS expect ...        run the loop until the expectation holds, at most MS; the
-//!                            animation clock moves with the loop's wall time (Q8c)
+//!                            animation clock moves with the loop's wall time (Q8c); while
+//!                            a `frame` subscription is mounted, in frames of 16 ms (A9)
 //! screenshot PATH            the document painted with vello_cpu (PNG)
 //! dump rects                 print the rect dump (no check; for writing tests)
 //! expect text SEL "t" | texts SEL "t"... | value SEL "t" | checked SEL true|false
@@ -62,7 +65,8 @@
 //! expect ime-area | visible SEL | hidden SEL | css SEL PROP "value"
 //! expect animating true|false   a document has a running transition or animation (it
 //!                            needs frames; Blitz's `is_animating`), after a resolve, or a
-//!                            leaving block waits for the end of its outro (A4)
+//!                            leaving block waits for the end of its outro (A4), or a
+//!                            `frame` subscription is mounted (A9)
 //! expect animations SEL N [subtree]   N relevant transitions and animations of SEL
 //!                            (pending, running, paused, or finished with a forwards fill;
 //!                            with `subtree` also its pseudo-elements' and descendants'):
@@ -113,6 +117,9 @@
 //!                            ("" empties it). A SIGTERM (or the quit file, dev.rs) ends the script after the step
 //!                            running then (a `wait` stops at once), with the state written
 //! expect subs N              N subscriptions are live (the web's `app.subs()`)
+//! expect calls N             N hole and keys calls in the last update (`STAT_CALLS`; the
+//!                            web's `app.stats.calls`)
+//! expect frames N            N `frame` fires since the start (A9)
 //! expect keyframes N         N built-in animation specs are registered, one per spec text
 //!                            (docs/ANIMATION_DESIGN.md 8.5; the web's `app.keyframes()`)
 //! expect windows N           N windows are open (M6)
@@ -414,8 +421,17 @@ impl Run {
     fn advance(&mut self, ms: f64) {
         self.resolve_all();
         crate::anim::advance(ms);
+        self.frame();
         self.resolve_all();
         self.settle();
+    }
+
+    /// One frame at the animation clock (A9, docs/ANIMATION_DESIGN.md 8.7.5): each `frame`
+    /// subscription mounted before it fires once, with the virtual time in ms.
+    fn frame(&mut self) {
+        ui::frame_drawn();
+        let ms = crate::anim::virtual_ms().unwrap_or(0.0);
+        ui::run_frames(&format!("{ms}"), &mut self.log);
     }
 
     /// Blitz's own animations run on real time, not on the animation clock (Q8c): a smooth
@@ -871,9 +887,29 @@ impl Run {
                 // as `wait` moves it), at most MS in all (Q8c): a CSS transition or
                 // animation can be waited for.
                 let mut moved = 0.0;
+                // While a `frame` subscription is mounted (A9), the clock moves in frames of
+                // 16 ms instead, as the web runner's `until` does: the frames are the same.
+                let mut stepped = 0u64;
                 loop {
                     if self.check(&e, t.nth).is_ok() {
                         break;
+                    }
+                    if ui::frames_mounted() {
+                        if stepped + 16 > ms {
+                            if let Err(m) = self.check(&e, t.nth) {
+                                self.fail(&format!("after {ms} ms: {m}"));
+                            }
+                            break;
+                        }
+                        self.resolve_all();
+                        crate::anim::advance(16.0);
+                        self.frame();
+                        self.resolve_all();
+                        ui::run_queued_events(&mut self.log);
+                        ui::run_leaves(&mut self.log);
+                        stepped += 16;
+                        moved = f64::max(moved, stepped as f64);
+                        continue;
                     }
                     let more = self.pump(until);
                     let to = (start.elapsed().as_secs_f64() * 1000.0).min(ms as f64);
@@ -1153,6 +1189,23 @@ impl Run {
                     return Err(format!("{got} subscription(s), expected {}", w[1]));
                 }
             }
+            // The engine's hole calls of the last update (`STAT_CALLS`; the web's
+            // `app.stats.calls`; tests/parity/frame).
+            ("calls", 2) => {
+                view::flush();
+                let got = engine::stats().last_calls;
+                if w[1].parse::<u64>().ok() != Some(got) {
+                    return Err(format!("{got} hole call(s) in the last update, expected {}", w[1]));
+                }
+            }
+            // The `frame` fires since the start (A9; the web runner's `expect frames`).
+            ("frames", 2) => {
+                view::flush();
+                let got = view::v().frame_fires;
+                if w[1].parse::<u64>().ok() != Some(got) {
+                    return Err(format!("{got} frame fire(s), expected {}", w[1]));
+                }
+            }
             // The built-in specs the host registered: one per spec text (8.5; the web's
             // `app.keyframes()`; tests/parity/builtin).
             ("keyframes", 2) => {
@@ -1210,7 +1263,8 @@ impl Run {
             }
             ("animating", 2) if w[1] == "true" || w[1] == "false" => {
                 self.resolve_all();
-                let got = ui::all().is_animating();
+                // A mounted `frame` subscription needs frames too (A9).
+                let got = ui::all().is_animating() || ui::frames_mounted();
                 if got != (w[1] == "true") {
                     return Err(format!("animating: {got}, expected {}", w[1]));
                 }

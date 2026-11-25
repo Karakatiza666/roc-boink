@@ -4121,6 +4121,64 @@ write that forgets a fix (a leaving block gets no writes), `is_animating` with t
 - **Not tested:** a FLIP in a secondary window (the code is per document); an element with
   a transform of its own; a `delay` (the scripts use 0).
 
+### A9: frame subscriptions (2026-11-25)
+
+Step A9 of `docs/ANIMATION_DESIGN.md`, the desktop half (the contract is 8.7.5; the shared
+part is 8.7, cf2805b). Host only: no engine, adapter, ABI or Blitz change. The sub kind
+`frame` arrives as `SUB b i "frame" ""`, as `every` and `media` do.
+
+| Part | Where | What |
+|---|---|---|
+| Table | `host/src/view.rs` `frame_op`, `due_frames` | the `frame` subscriptions in SUB order, each with its SUB number and the frame at its mount. A SUB again is a new entry at the end; an UNSUB removes it at once |
+| Frame count | `view.rs` `frame_no`, `ui.rs` `frame_drawn` | a window's drawn frame or the harness's `advance` adds 1 |
+| Fire | `ui.rs` `run_frames` | once per frame (`frame_fired`): the entries mounted before this frame, in SUB order, from a list made before the first fire. Before each fire the entry must still be there (same SUB number): an UNSUB from an earlier fire of the same frame stops it. One that a fire mounts has the frame of its mount, so it waits for the next frame |
+| Window | `window.rs` `turn`, `redraw` | the turn fires the subscriptions with the host clock (`anim::now()` in ms, as text) after the timers, so the next frame's resolve shows the update. A window with a mounted subscription asks for its next frame in the turn and in `redraw` (it counts as animating, so the idle report gives the end of the subscriptions as "the animations ended"). With none mounted, nothing changes: the loop waits |
+| Harness | `uiscript.rs` | `advance MS`: the clock moves, then one frame (fires with the virtual time, an integer as text), then the resolve and the settle. `until`: while a subscription is mounted, the clock moves in frames of 16 ms, as the web runner's `until`, so the lines are the same on each run. `expect animating` is also true while one is mounted. New steps `expect calls N` (`Stats::last_calls`, the engine's `STAT_CALLS` of the last update, as the web's `app.stats.calls`) and `expect frames N` (fires since the start) |
+
+Decisions:
+
+- **Fire in the turn, not in `redraw`.** `redraw` runs no Roc (5.2). The turn after a frame
+  fires, then the window asks for the next frame, which resolves at a time a little after the
+  fire. On the web the handler also runs before the frame's style and layout.
+- **The mount frame.** A subscription mounted by an event in a turn after a frame was drawn
+  fires first at the next frame, as a rAF callback asked for in an event. The list made before
+  the first fire alone does not give this: it is also the reason for the mount frame.
+
+| Revert check (`.tmp/a9d/mutants.py`, in the work tree; each test run capped, time limit 900 s) | What fails |
+|---|---|
+| `advance` fires no frame | `frame_tween`: `#bar` "0", not "250"; 6 hole calls, not 3 |
+| No mount-frame filter (a frame fires subscriptions mounted at that frame) | unit test `frame_order_and_mount_frame` |
+| The mount frame is not kept (`at` = 0) | the unit test |
+| An UNSUB does not remove the entry | `frame_tween`: `animating: true`, 8 fires, not 7 |
+| No check before each fire (a subscription unmounted by an earlier fire of the same frame fires) | `queue/frames` |
+| Reverse SUB order | the unit test and `queue/frames` |
+| The payload is "0", not the virtual time | `frame_tween` |
+| `expect animating` ignores frame subscriptions | `frame_tween`: `animating: false` after `#go` |
+| `expect calls` reads the running total (`Stats::calls`) | `frame_tween` |
+| `until` fires no frame (wall time only) | `frame_spring`: `subs 0` never holds in 2000 ms |
+| Window: the turn fires no frame subscription | window check: the tween never ends ("animating still", frames for all 3 s) |
+| Window: `redraw` does not count a frame subscription as animating | window check: no end is reported (the turn's ask still draws the frames; 168 frames, then idle) |
+| Window: the turn asks for frames after the UNSUB too | window check: 329 frames by the host after the end |
+
+13 revert checks, all killed. Not killed by a test: the once-per-frame guard (`frame_fired`).
+The harness fires once per `advance` anyway, and in a window a second fire in one frame (a
+turn after input) changes no frame count. The list made before the first fire is not killed
+alone: the mount frame also keeps a subscription mounted by a fire for the next frame.
+
+- **Window.** `scripts/desktop.sh window` (CI step desktop-window), new `frame_window_check`
+  with `tests/desktop/queue/frame.roc` (a 1 s tween from its first frame; nothing is
+  injected): 143 frames while the tween ran, its frame subscription ended 1011 ms after the first frame, 0 frames by the host after its end (the anim window check in the same run: 144 frames, 1 after the end).
+- **Tests:** `parity/frame/frame_tween`, `frame_stop`, `frame_spring` (the web's scripts and
+  values, `tests/parity/frame/frame_desktop.roc`) and `queue/frames` (`tests/desktop/queue/frames.roc`:
+  two subscriptions in SUB order, an UNSUB by an earlier fire of the same frame, a mount by a
+  fire, an UNSUB in its own fire) in `scripts/desktop.sh ui`; unit test
+  `frame_order_and_mount_frame` (`view.rs`).
+- **CI** (`CI_TIMEOUT=1500`, one step at a time in the shared lock, in a clean work tree at
+  cf2805b with this change): parity-web 33 s, desktop-test 463 s (`ui` 86 of 86 with the three `parity/frame/frame_*` and `queue/frames`; the host's unit tests 64 passed), desktop-window 65 s, desktop-windows 6 s, desktop-dev-window 57 s, desktop-a11y 20 s, `zig build boink-test` (90 PASS): all pass. A first desktop-a11y run failed 3 checks of the widgets combo box focus (`grab_focus`, active descendant) and passed on the next run with no change (that app has no frame subscription).
+- **Not tested:** a frame subscription in a secondary window (the window of the block asks for
+  the frames); two windows that draw at different rates (each drawn frame counts; the fires
+  are once per frame of any window).
+
 ## 13. Risks
 
 | Risk | Mitigation |

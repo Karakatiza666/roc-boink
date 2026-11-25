@@ -1,0 +1,92 @@
+> start
+> size 200 300
+> click #kick
+  click "" (3 ops)
+> expect subs 1
+> advance 0
+  sub frame "0" (0 ops)
+> expect text #spring "0"
+> expect calls 2
+> advance 100
+  sub frame "100" (1 ops)
+> expect text #spring "26424"
+> expect calls 2
+> advance 100
+  sub frame "200" (1 ops)
+> expect text #spring "59399"
+> advance 100
+  sub frame "300" (1 ops)
+> expect text #spring "80085"
+> advance 100
+  sub frame "400" (1 ops)
+> expect text #spring "90842"
+> expect text #bar "0"
+> until 2000 expect subs 0
+  sub frame "416" (1 ops)
+  sub frame "432" (1 ops)
+  sub frame "448" (1 ops)
+  sub frame "464" (1 ops)
+  sub frame "480" (1 ops)
+  sub frame "496" (1 ops)
+  sub frame "512" (1 ops)
+  sub frame "528" (1 ops)
+  sub frame "544" (1 ops)
+  sub frame "560" (1 ops)
+  sub frame "576" (1 ops)
+  sub frame "592" (1 ops)
+  sub frame "608" (1 ops)
+  sub frame "624" (1 ops)
+  sub frame "640" (1 ops)
+  sub frame "656" (1 ops)
+  sub frame "672" (1 ops)
+  sub frame "688" (1 ops)
+  sub frame "704" (1 ops)
+  sub frame "720" (1 ops)
+  sub frame "736" (1 ops)
+  sub frame "752" (1 ops)
+  sub frame "768" (1 ops)
+  sub frame "784" (1 ops)
+  sub frame "800" (1 ops)
+  sub frame "816" (1 ops)
+  sub frame "832" (1 ops)
+  sub frame "848" (1 ops)
+  sub frame "864" (1 ops)
+  sub frame "880" (1 ops)
+  sub frame "896" (1 ops)
+  sub frame "912" (1 ops)
+  sub frame "928" (1 ops)
+  sub frame "944" (1 ops)
+  sub frame "960" (1 ops)
+  sub frame "976" (1 ops)
+  sub frame "992" (1 ops)
+  sub frame "1008" (1 ops)
+  sub frame "1024" (1 ops)
+  sub frame "1040" (1 ops)
+  sub frame "1056" (1 ops)
+  sub frame "1072" (1 ops)
+  sub frame "1088" (1 ops)
+  sub frame "1104" (1 ops)
+  sub frame "1120" (1 ops)
+  sub frame "1136" (1 ops)
+  sub frame "1152" (1 ops)
+  sub frame "1168" (1 ops)
+  sub frame "1184" (1 ops)
+  sub frame "1200" (1 ops)
+  sub frame "1216" (1 ops)
+  sub frame "1232" (1 ops)
+  sub frame "1248" (1 ops)
+  sub frame "1264" (1 ops)
+  sub frame "1280" (0 ops)
+  sub frame "1296" (1 ops)
+  sub frame "1312" (0 ops)
+  sub frame "1328" (1 ops)
+  sub frame "1344" (0 ops)
+  sub frame "1360" (0 ops)
+  sub frame "1376" (0 ops)
+  sub frame "1392" (1 ops)
+  sub frame "1408" (0 ops)
+  sub frame "1424" (3 ops)
+> expect text #spring "100000"
+> expect animating false
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

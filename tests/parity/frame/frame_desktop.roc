@@ -11,8 +11,8 @@ import core.Motion
 
 # Step A9 (docs/ANIMATION_DESIGN.md 8.7): values that move (`core.Motion`) and the frame
 # clock (`Html.on_frame`). One app on two hosts, held to the same values by the frame_*.txt
-# scripts of this directory. This is the desktop copy (a draft until the desktop half);
-# frame_web.roc is the same app on the other host (only the platform line differs).
+# scripts of this directory. This is the desktop copy; frame_web.roc is the same app on the
+# other host (only the platform line and this comment differ).
 #
 # `bar` is a linear tween of 200 ms, `spring` a critically damped spring (stiffness 100,
 # damping 20), so the values at virtual times are exact. Each has a frame subscription in a

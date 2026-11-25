@@ -1,6 +1,6 @@
 //! The host's view of the app: the text DOM (`opdom`) the engine's op buffer is applied
 //! to, and from milestone M2 the Blitz document of the main window (`blitzview`) beside
-//! it; the live subscriptions (and the host timers of `every`), the task nodes waiting
+//! it; the live subscriptions (and the host timers of `every`, the `frame` clock), the task nodes waiting
 //! for their starter, the render law and the names of task nodes. One per process, on
 //! the main stack only (the engine's mutating entries are main-stack only too).
 
@@ -32,6 +32,43 @@ pub struct View {
     pub media: HashMap<(u32, u32), Media>,
     /// The order of the next `media` SUB, so that mount values go out in op order.
     media_seq: u64,
+    /// The `frame` subscriptions (docs/ANIMATION_DESIGN.md 8.7) in SUB order.
+    pub frame: Vec<Frame>,
+    /// The order of the next `frame` SUB (a SUB again after an UNSUB is a new subscription).
+    frame_seq: u64,
+    /// Frames since the start: a window's drawn frames, or the harness's `advance` steps.
+    pub frame_no: u64,
+    /// The last frame whose `frame` fires ran (each frame fires them once).
+    pub frame_fired: u64,
+    /// `frame` fires since the start (the harness's `expect frames`).
+    pub frame_fires: u64,
+}
+
+/// A `frame` subscription: its (block, index), its place in SUB order and the frame at
+/// its mount (it fires first at a later frame).
+pub struct Frame {
+    pub key: (u32, u32),
+    pub seq: u64,
+    pub at: u64,
+}
+
+/// A `frame` SUB or UNSUB at frame `now`: a SUB goes last in SUB order; an UNSUB stops it
+/// at once.
+fn frame_op(frame: &mut Vec<Frame>, seq: &mut u64, now: u64, op: &Op) {
+    match op {
+        Op::Sub { block, index, kind, .. } if kind == "frame" => {
+            *seq += 1;
+            frame.retain(|f| f.key != (*block, *index));
+            frame.push(Frame { key: (*block, *index), seq: *seq, at: now });
+        }
+        Op::Unsub { block, index } => frame.retain(|f| f.key != (*block, *index)),
+        _ => {}
+    }
+}
+
+/// The `frame` subscriptions that fire at frame `now`, in SUB order: those mounted before it.
+pub fn due_frames(frame: &[Frame], now: u64) -> Vec<((u32, u32), u64)> {
+    frame.iter().filter(|f| f.at < now).map(|f| (f.key, f.seq)).collect()
 }
 
 /// A `media` subscription: its feature, its keywords (the last is the default), the last
@@ -82,6 +119,11 @@ pub fn v() -> &'static mut View {
                 every: HashMap::new(),
                 media: HashMap::new(),
                 media_seq: 0,
+                frame: Vec::new(),
+                frame_seq: 0,
+                frame_no: 0,
+                frame_fired: 0,
+                frame_fires: 0,
             });
         }
         s.as_mut().unwrap()
@@ -112,6 +154,7 @@ pub fn flush() {
         v.dom.apply(op);
         v.applied += 1;
         media_op(&mut v.media, &mut v.media_seq, op);
+        frame_op(&mut v.frame, &mut v.frame_seq, v.frame_no, op);
         match op {
             Op::Sub { block, index, kind, .. } if kind == "task" => v.starts.push((*block, *index)),
             Op::Sub { block, index, kind, arg } if kind == "every" => {
@@ -236,5 +279,28 @@ mod tests {
         assert_eq!((e.feature.as_str(), e.values.clone(), e.sent.clone(), e.seq), ("prefers-color-scheme", vec!["dark".to_string(), "light".to_string()], None, 3));
         media_op(&mut m, &mut seq, &Op::Unsub { block: 3, index: 0 });
         assert!(m.is_empty());
+    }
+
+    fn fsub(block: u32) -> Op {
+        Op::Sub { block, index: 0, kind: "frame".into(), arg: String::new() }
+    }
+
+    /// A9: `frame` subscriptions fire in SUB order, only at a frame after their mount; an
+    /// UNSUB stops one at once, and a SUB again is a new one at the end of the order.
+    #[test]
+    fn frame_order_and_mount_frame() {
+        let (mut f, mut seq) = (Vec::new(), 0);
+        frame_op(&mut f, &mut seq, 4, &fsub(9));
+        frame_op(&mut f, &mut seq, 4, &fsub(2));
+        frame_op(&mut f, &mut seq, 4, &sub(5, "prefers-color-scheme\ndark\nlight"));
+        assert_eq!(due_frames(&f, 4), vec![], "mounted at this frame: waits for the next");
+        assert_eq!(due_frames(&f, 5), vec![((9, 0), 1), ((2, 0), 2)], "SUB order, not block order");
+        frame_op(&mut f, &mut seq, 5, &Op::Unsub { block: 9, index: 0 });
+        assert_eq!(due_frames(&f, 6), vec![((2, 0), 2)]);
+        frame_op(&mut f, &mut seq, 6, &fsub(9));
+        frame_op(&mut f, &mut seq, 6, &Op::Unsub { block: 2, index: 0 });
+        frame_op(&mut f, &mut seq, 6, &fsub(2));
+        assert_eq!(due_frames(&f, 6), vec![]);
+        assert_eq!(due_frames(&f, 7), vec![((9, 0), 3), ((2, 0), 4)]);
     }
 }

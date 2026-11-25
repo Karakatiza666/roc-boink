@@ -1,7 +1,7 @@
 //! What the window loop and the headless Blitz driver share (docs/gpu/blitz-design.md
 //! 5.2): the Blitz documents of the windows (in `view`), handing a `UiEvent` of one window
 //! to Blitz's `EventDriver` with the router (records only), running what was recorded
-//! through the engine, the host timers of `every` subscriptions, and painting with
+//! through the engine, the host timers of `every` subscriptions, the `frame` clock, and painting with
 //! `vello_cpu` for screenshots.
 //!
 //! Several windows (M6): an event belongs to the window it happened in. A handler's
@@ -421,6 +421,62 @@ pub fn run_media(log: &mut Vec<String>) {
             run(k, vec![p], log);
         }
     }
+}
+
+// ---------------------------------------------------------------- frame
+
+/// A frame was drawn (a window) or stepped (the harness's `advance`): the `frame`
+/// subscriptions mounted before it may fire once (`run_frames`).
+pub fn frame_drawn() {
+    view::v().frame_no += 1;
+}
+
+/// A `frame` subscription is mounted: the loop runs at the frame rate, and the harness's
+/// `expect animating` is true.
+pub fn frames_mounted() -> bool {
+    view::flush();
+    !view::v().frame.is_empty()
+}
+
+/// The windows of the mounted `frame` subscriptions (their blocks' windows), as the last
+/// flush left them, so that the loop asks for their next frame.
+pub fn frame_windows() -> Vec<usize> {
+    let v = view::v();
+    let Some(b) = v.blitz.as_ref() else { return Vec::new() };
+    let mut ks: Vec<usize> = v.frame.iter().map(|f| block_window(b, f.key.0)).collect();
+    ks.sort();
+    ks.dedup();
+    ks
+}
+
+/// Fire each `frame` subscription once for the last frame (docs/ANIMATION_DESIGN.md 8.7.5),
+/// in SUB order, with the frame time `ms` as text. Only those mounted before that frame
+/// fire (one that a fire mounts waits for the next frame); one that an UNSUB stopped, also
+/// one in the update of its own fire, does not fire. Nothing when the frame already fired.
+pub fn run_frames(ms: &str, log: &mut Vec<String>) {
+    view::flush();
+    let v = view::v();
+    if v.frame_no <= v.frame_fired {
+        return;
+    }
+    v.frame_fired = v.frame_no;
+    let now = v.frame_no;
+    let due = view::due_frames(&v.frame, now);
+    for ((block, sub), seq) in due {
+        view::flush();
+        let v = view::v();
+        if !v.frame.iter().any(|f| f.seq == seq) {
+            continue;
+        }
+        v.frame_fires += 1;
+        let k = v.blitz.as_ref().map_or(0, |b| block_window(b, block));
+        run(k, vec![Pending::Fire { kind: "frame".into(), block, sub, data: ms.to_string() }], log);
+    }
+}
+
+/// The host clock (anim.rs) in ms as text, for a window's `frame` fires.
+pub fn frame_time() -> String {
+    format!("{}", crate::anim::now() * 1000.0)
 }
 
 // ---------------------------------------------------------------- every
