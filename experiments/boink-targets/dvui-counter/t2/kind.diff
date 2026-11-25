@@ -1,0 +1,16 @@
+88c88
+< 					View.el("text_input", [Static("id", "name"), Hole(11, "value", boink_t(0)), boink_on("input", 0, 0)], []),
+---
+> 					View.el("text_input", [Static("id", "name"), Hole(12, "value", boink_t(0)), boink_on("input", 0, 0)], []),
+92c92
+< 						[Static("id", "fruit"), Hole(13, "selected", boink_t(1)), boink_on("change", 0, 1)],
+---
+> 						[Static("id", "fruit"), Hole(12, "selected", boink_t(1)), boink_on("change", 0, 1)],
+123c123
+< 	{ c: 11, n: 0, a: "value", b: "1", i: 0, j: 0 },
+---
+> 	{ c: 12, n: 0, a: "value", b: "1", i: 0, j: 0 },
+129c129
+< 	{ c: 13, n: 0, a: "selected", b: "2", i: 1, j: 0 },
+---
+> 	{ c: 12, n: 0, a: "selected", b: "2", i: 1, j: 0 },

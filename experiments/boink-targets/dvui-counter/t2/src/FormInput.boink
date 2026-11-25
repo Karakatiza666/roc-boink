@@ -1,0 +1,17 @@
+<script lang="roc">
+# T2 (docs/TEMPLATE_TARGETS.md 5): the hole numbers. `textinput` stands in for `text_input`
+# (break 3: boink cuts a tag at `_`); the hand edit renames it in Form.roc.
+Model : { name : Str, pick : Str }
+</script>
+
+<window title="Form">
+	<column pad="16" gap="8">
+		<input id="name" value={name} oninput={name = event} />
+		<label>{name}</label>
+		<select id="fruit" selected={pick} onchange={pick = event}>
+			<option key="apple">Apple</option>
+			<option key="kiwi">Kiwi</option>
+		</select>
+		<label>{pick}</label>
+	</column>
+</window>

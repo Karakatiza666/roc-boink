@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { count : I64 }
+</script>
+
+<window title="Typo">
+	<colum pad="16">
+		<label font_siz="24" weight="bold">{count}</label>
+	</colum>
+</window>

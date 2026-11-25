@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+
+# T1 (docs/TEMPLATE_TARGETS.md 5): a DVUI counter as a template, with no boink change.
+Model : { count : I64, fast : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0, fast: Bool.False }
+</script>
+
+<window title="Counter" size="320 200">
+	<column pad="16" gap="8" align="center">
+		<button id="dec" onclick={count = count - 1}>-</button>
+		<label font_size="24" weight="700">{count}</label>
+		<button id="inc" onclick={count = count + 1}>+</button>
+		<checkbox id="fast" bind:checked={fast}>fast</checkbox>
+	</column>
+</window>

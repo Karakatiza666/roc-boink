@@ -1,0 +1,24 @@
+2c2
+< ## boink 0.14.1, source hash 2207a8f6a0dda9aa
+---
+> ## boink 0.14.1, source hash a3d8e8aa340d3917
+36c36
+< 		# Form.boink:9:27 value, also Form.boink:10:11
+---
+> 		# Form.boink:9:31 value, also Form.boink:10:11
+58c58
+< 		# Form.boink:9:42 input, no list
+---
+> 		# Form.boink:9:46 input, no list
+88c88
+< 					View.el("input", [Static("id", "name"), Hole(12, "value", boink_t(0)), boink_on("input", 0, 0)], []),
+---
+> 					View.el("textinput", [Static("id", "name"), Hole(11, "value", boink_t(0)), boink_on("input", 0, 0)], []),
+121c121
+< 	{ c: 1, n: 0, a: "input", b: "", i: 0, j: 0 },
+---
+> 	{ c: 1, n: 0, a: "textinput", b: "", i: 0, j: 0 },
+123c123
+< 	{ c: 12, n: 0, a: "value", b: "1", i: 0, j: 0 },
+---
+> 	{ c: 11, n: 0, a: "value", b: "1", i: 0, j: 0 },

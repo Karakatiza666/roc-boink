@@ -1,0 +1,18 @@
+# T1 scripted run: the same steps for the .boink app (app.roc) and its Dvui.roc twin (twin/app.roc).
+# The law (tree dump == View.render) is checked after the mount and after every event.
+expect html "<window title=\"Counter\" size=\"320 200\"><column pad=\"16\" gap=\"8\" align=\"center\"><button id=\"dec\">-</button><label font_size=\"24\" weight=\"700\">0</label><button id=\"inc\">+</button><checkbox id=\"fast\">fast</checkbox></column></window>"
+click button#inc
+expect calls 2
+click button#inc
+click #dec
+expect text label "1"
+toggle checkbox#fast
+expect html "<window title=\"Counter\" size=\"320 200\"><column pad=\"16\" gap=\"8\" align=\"center\"><button id=\"dec\">-</button><label font_size=\"24\" weight=\"700\">1</label><button id=\"inc\">+</button><checkbox id=\"fast\" checked>fast</checkbox></column></window>"
+toggle checkbox#fast
+click #dec
+click #dec
+expect text label "-1"
+expect html "<window title=\"Counter\" size=\"320 200\"><column pad=\"16\" gap=\"8\" align=\"center\"><button id=\"dec\">-</button><label font_size=\"24\" weight=\"700\">-1</label><button id=\"inc\">+</button><checkbox id=\"fast\">fast</checkbox></column></window>"
+expect count button 2
+expect blocks 1
+expect law

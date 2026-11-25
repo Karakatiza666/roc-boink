@@ -1,0 +1,2 @@
+# T1 probe (break 4): an unknown element, an unknown prop and a bad value pass boink; the host reports them at run time.
+expect law

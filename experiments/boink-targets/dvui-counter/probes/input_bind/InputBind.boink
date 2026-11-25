@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { name : Str }
+</script>
+
+<window title="Form">
+	<text_input id="name" bind:value={name} />
+	<label>{name}</label>
+</window>

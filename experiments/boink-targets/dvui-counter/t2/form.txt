@@ -1,0 +1,14 @@
+# T2 scripted run: type into the text input, pick an item; the model follows.
+expect html "<window title=\"Form\"><column pad=\"16\" gap=\"8\"><text_input id=\"name\" value=\"\"></text_input><label></label><select id=\"fruit\" selected=\"apple\"><option key=\"apple\">Apple</option><option key=\"kiwi\">Kiwi</option></select><label>apple</label></column></window>"
+type #name "roc"
+expect model "name: \"roc\""
+expect text label "roc" @0
+expect attr text_input#name value "roc"
+pick select#fruit kiwi
+expect model "pick: \"kiwi\""
+expect text label "kiwi" @1
+expect attr select#fruit selected "kiwi"
+type #name "rocket"
+expect model = "{ name: \"rocket\", pick: \"kiwi\" }"
+expect html "<window title=\"Form\"><column pad=\"16\" gap=\"8\"><text_input id=\"name\" value=\"rocket\"></text_input><label>rocket</label><select id=\"fruit\" selected=\"kiwi\"><option key=\"apple\">Apple</option><option key=\"kiwi\">Kiwi</option></select><label>kiwi</label></column></window>"
+expect law

@@ -1,0 +1,10 @@
+# T1/T2 probe: type into the text input; the model and the label follow.
+expect count text_input 1
+type #name "roc"
+expect model "name: \"roc\""
+expect text label "roc"
+expect attr text_input#name value "roc"
+type #name "rocket"
+expect model "name: \"rocket\""
+expect attr text_input#name value "rocket"
+expect law

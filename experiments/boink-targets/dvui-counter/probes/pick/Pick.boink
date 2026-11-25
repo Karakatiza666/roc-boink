@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { pick : Str }
+</script>
+
+<window title="Pick">
+	<select id="fruit" selected={pick} onchange={pick = event}>
+		<option key="apple">Apple</option>
+		<option key="kiwi">Kiwi</option>
+	</select>
+	<label>{pick}</label>
+</window>

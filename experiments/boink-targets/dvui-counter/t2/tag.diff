@@ -1,0 +1,8 @@
+88c88
+< 					View.el("textinput", [Static("id", "name"), Hole(11, "value", boink_t(0)), boink_on("input", 0, 0)], []),
+---
+> 					View.el("text_input", [Static("id", "name"), Hole(11, "value", boink_t(0)), boink_on("input", 0, 0)], []),
+121c121
+< 	{ c: 1, n: 0, a: "textinput", b: "", i: 0, j: 0 },
+---
+> 	{ c: 1, n: 0, a: "text_input", b: "", i: 0, j: 0 },

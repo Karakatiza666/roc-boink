@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { name : Str }
+</script>
+
+<window title="Form">
+	<text_input id="name" value={name} oninput={name = event} />
+	<label>{name}</label>
+</window>
