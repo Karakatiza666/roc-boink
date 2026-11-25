@@ -28,6 +28,9 @@ for d in "$l3" "$tpl"; do
 done
 cp examples/todomvc/app.roc "$l3/" && cp -r examples/todomvc/www "$l3/"
 cp examples/todomvc_tpl/app.roc examples/todomvc_tpl/TodoMvc.boink "$tpl/"
+# The todo item gets a static directive (animate:flip), so level 2 swaps a template with one.
+grep -q '<li animate:flip' "$tpl/TodoMvc.boink" || sed -i 's#<li class:completed={todo.done}#<li animate:flip class:completed={todo.done}#' "$tpl/TodoMvc.boink"
+grep -q '<li animate:flip class:completed' "$tpl/TodoMvc.boink" || { echo "no todo item for animate:flip in TodoMvc.boink" >&2; exit 1; }
 
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT

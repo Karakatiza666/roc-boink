@@ -7,6 +7,8 @@
 //   4. level 2 (D2): a static text edit, a class edit and a moved hole in TodoMvc.boink reach
 //      the page with no build (the terminal shows no new build), the todos stay, a new page
 //      gets the edits, and the median time from save to paint is under 100 ms;
+//      the copy's todo item has `animate:flip` (dev-web.sh), and an edit of its value is level 2
+//      too: the items get the new `data-boink-animate` spec with no build;
 //      then an edit of a hole in TodoMvc.boink (code) is level 1: a build and a new page;
 //   5. an error in a hole shows the overlay (at TodoMvc.boink), the page still works; the fix
 //      removes it with no build (its code is the running build's: level 2);
@@ -198,6 +200,15 @@ try {
   check(ms !== null, `a class edit reaches the page (${ms} ms from save to paint)`);
   times.push(ms);
   check((await mark()) === 'kept' && (await count('.todo-list li')) === 2, 'the class edit kept the page and its todos');
+  // A static directive (animate:flip on the todo item): its value is markup too.
+  const flipOf = () => page.evaluate(() => [...document.querySelectorAll('.todo-list li')].map((e) => e.getAttribute('data-boink-animate')));
+  const flip0 = 'flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)';
+  const flip1 = 'flip duration=123 delay=0 easing=linear';
+  check((await flipOf()).every((v) => v === flip0), `the todo items have animate:flip (${JSON.stringify(await flipOf())})`);
+  ms = await saveToPaint(() => edit(boink, '<li animate:flip class:', '<li animate:flip={{ duration: 123, easing: "linear" }} class:'), `[...document.querySelectorAll('.todo-list li')].every((e) => e.getAttribute('data-boink-animate') === ${JSON.stringify(flip1)})`);
+  check(ms !== null, `an edit of the animate:flip value reaches the page (${ms} ms from save to paint)`);
+  times.push(ms);
+  check((await mark()) === 'kept' && (await count('.todo-list li')) === 2, 'the directive edit kept the page and its todos');
   // A moved hole: the All and Active links swap places, so boink numbers their holes and
   // handlers the other way; their old functions must stay with them.
   const all = '<li><a href="#/" class:selected={filter == "all"} onclick={filter = "all"}>All</a></li>';
@@ -216,7 +227,7 @@ try {
   await addTodo('three');
   check(await until(async () => (await text('.todo-count')) === '2 items left' && (await count('.todo-list li')) === 3), 'the page works after the markup edits');
   check(builds() === buildsBefore, `no build ran for the markup edits (builds: ${buildsBefore} before, ${builds()} after)`);
-  check(markups() >= 7, `boink sent each markup edit with no build (${markups()} markup lines)`);
+  check(markups() >= 8, `boink sent each markup edit with no build (${markups()} markup lines)`);
   // A page loaded now gets the markup in "hello" (its wasm has the build's markup).
   await page.reload();
   // The todos stay over the reload (level 3), so the count shows with the class edit.

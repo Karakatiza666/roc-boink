@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### `boink dev` level 2 with static directives (docs/TEMPLATES_DESIGN.md 12.1)
+
+- Fix: `boink dev` could not swap the markup of a template with a static directive (`animate:`, `transition:`, `in:`, `out:`). The op list has `boink_static_spec(Anim.animate(...))`, which Roc computes when the view is built. `markup.zig` read only record ops, so its base spec had no op for the directive and did not fit the build: the host said "markup N does not fit this build" and the view stayed.
+- `zig/boink/src/markup.zig`: `foldStatic` computes the op (`c: 10`, the `data-boink-*` name, the spec text) as `packages/core/Anim.roc` does, for the calls gen writes with literal options (`css`, `fade`, `fly`, `slide`, `scale`, `blur`, `flip`, `.always()`, `.global()`, U64, Dec, string and `X`/`Y` options). Then an edit of the markup or of the directive's value is level 2. A value that boink cannot compute (a `<script>` name, `Anim.custom`) gives level 1 for each edit of that template, with the reason in the terminal. No change to gen, to the engine or to the hosts; the generated code and the release builds do not change.
+- Tests: markup unit tests "split, compare: a static directive ..." and "foldStatic: Anim.roc's own expects" (each `expect Anim.<x>.text() == "..."` of `Anim.roc` must fold to the same text, so the two cannot drift). `scripts/dev-web.sh` puts `animate:flip` on the todo item of its TodoMVC template copy; `tests/e2e/dev_web.mjs` edits its value (`{{ duration: 123, easing: "linear" }}`) and checks the new `data-boink-animate` on the items with no build. `scripts/dev-desktop.sh` does the same in its step 2 (`expect attr`).
+
 ### `class:` as a schema entry, the `bind:` table as data (docs/BOINK_SCHEMA.md 16)
 
 - Rule: for each directive, the cleaner implementation. A schema entry when the lowering is data; built-in code when a data form would be forced. `class:`, `style:` and the animation directives are schema entries; `bind:` and `on<event>` are built-in forms, and the `bind:` table is schema data.

@@ -8,7 +8,8 @@
 # | Step | Edit                                   | Want                                                     |
 # |------|----------------------------------------|----------------------------------------------------------|
 # | 1    | none: build 1, 3 todos typed           | the copy gets `keep`: `on .../ops_keep_dev.roc`          |
-# | 2    | h1 text in TodoMvc.boink (markup)      | no build; `dev-specs` starts `specs 1 1`; the host swaps |
+# | 2    | h1 text and the animate:flip value in  | no build; `dev-specs` starts `specs 1 1`; the host swaps;|
+# |      | TodoMvc.boink (markup)                 | the items get the new `data-boink-animate` spec          |
 # | 3    | a handler in TodoMvc.boink (code)      | build 2; build 1 ends (exit 0); dev-specs deleted;       |
 # |      |                                        | `[host] dev: model kept`; the 3 todos and the new h1     |
 # | 4    | h1 text again (markup)                 | `specs 2 2` against build 2's own spec; the host swaps   |
@@ -67,6 +68,8 @@ rm -rf "$w"
 mkdir -p "$w/app"
 cp examples/desktop/todomvc_tpl/app.roc "$app"
 cp examples/desktop/todomvc_tpl/TodoMvc.boink "$tpl"
+# The todo item gets a static directive (animate:flip): level 2 must swap a template with one.
+grep -q '<li animate:flip' "$tpl" || sed -i 's#<li class:completed={todo.done}#<li animate:flip class:completed={todo.done}#' "$tpl"
 fails=0
 bad() { echo "FAIL dev-desktop: $1"; fails=$((fails + 1)); }
 ok() { echo "PASS dev-desktop: $1"; }
@@ -87,8 +90,10 @@ step() { # seconds regex message
 
 # Build 1: 3 todos, then (step 2) the h1 of the markup swap; the model stays.
 printf '%s\n' 'expect count ".todo-list li" 0' 'type .new-todo "milk"' 'key Enter' 'type .new-todo "eggs"' 'key Enter' \
-	'type .new-todo "bread"' 'key Enter' 'expect count ".todo-list li" 3' 'expect text h1 "todos"' 'expect law' 'mark ready1' \
-	'until 20000 expect text h1 "my todos"' 'expect count ".todo-list li" 3' 'mark swapped1' 'wait 60000' >"$ka"
+	'type .new-todo "bread"' 'key Enter' 'expect count ".todo-list li" 3' 'expect text h1 "todos"' 'expect law' \
+	'expect attr ".todo-list li" data-boink-animate "flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)"' 'mark ready1' \
+	'until 20000 expect text h1 "my todos"' 'expect count ".todo-list li" 3' \
+	'expect attr ".todo-list li" data-boink-animate "flip duration=123 delay=0 easing=linear"' 'mark swapped1' 'wait 60000' >"$ka"
 t0=$(date +%s)
 timeout 500 "$boink" dev --host=desktop --roc="$roc" --max-builds=2 --max-seconds=400 ${hostbuild[@]+"${hostbuild[@]}"} "$app" \
 	-- --boink-check --boink-ui "$ka" >"$log" 2>&1 &
@@ -98,7 +103,8 @@ grep -q "^on .*/platforms/desktop/ops_keep_dev.roc$" "$w/app/.boink/app.keep" &&
 grep -q 'markup from .*dev-specs (build 1)' "$log" && ok "1: the app has BOINK_DEV_BUILD=1" || bad "1: no BOINK_DEV_BUILD=1 line"
 
 # Step 2: markup only.
-sed -i 's#<h1>todos</h1>#<h1>my todos</h1>#' "$tpl"
+sed -i -e 's#<h1>todos</h1>#<h1>my todos</h1>#' -e 's#<li animate:flip[^ ]* class:#<li animate:flip={{ duration: 123, easing: "linear" }} class:#' "$tpl"
+grep -q 'animate:flip={{ duration: 123' "$tpl" || bad "2: the animate:flip edit was not made"
 step 30 'boink dev: markup 1 with no build' "2: a markup edit runs no build"
 head -1 "$sdir/dev-specs" 2>/dev/null | grep -qx 'specs 1 1' && ok "2: dev-specs starts with 'specs 1 1'" || bad "2: dev-specs head: $(head -c 40 "$sdir/dev-specs" 2>&1 | head -1)"
 step 30 '\[host\] dev: markup 1 swapped' "2: the host swaps the markup"

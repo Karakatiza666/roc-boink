@@ -37,6 +37,8 @@ pub const Split = struct {
     component: bool,
     /// A component or a plain view in the root list (codes 100 and 101).
     nested: bool,
+    /// A static directive in the root list whose op boink cannot compute (`foldStatic`).
+    unread: bool = false,
 };
 
 /// Split a generated module. Null when it is not one boink made (no `boink_spec_0`).
@@ -109,15 +111,28 @@ pub fn split(a: std.mem.Allocator, text: []const u8) !?Split {
     const s0 = spec0_text orelse return null;
     var spec0: std.ArrayList(Op) = .empty;
     var nested = false;
+    var unread = false;
     var ops = std.mem.splitScalar(u8, s0, '\n');
     while (ops.next()) |l| {
-        const t = std.mem.trim(u8, l, " \t,");
+        var t = std.mem.trim(u8, l, " \t,");
+        // A static directive (gen.zig `staticSpec`): `boink_static_spec(call)`, maybe on more lines.
+        if (std.mem.startsWith(u8, t, "boink_static_spec(")) {
+            var call: std.ArrayList(u8) = .empty;
+            try call.appendSlice(a, t);
+            while (!balanced(call.items)) {
+                try call.append(a, '\n');
+                try call.appendSlice(a, ops.next() orelse return null);
+            }
+            t = std.mem.trim(u8, call.items, " \t\n,");
+            if (try foldStatic(a, t["boink_static_spec(".len .. t.len - 1])) |op| try spec0.append(a, op) else unread = true;
+            continue;
+        }
         if (t.len == 0 or t[0] != '{') continue;
         const op = try parseOp(a, t, labels) orelse return null;
         nested = nested or op.c == 100 or op.c == 101;
         try spec0.append(a, op);
     }
-    var out: Split = .{ .code = code.items, .arms = undefined, .lists = lists.items, .spec0 = spec0.items, .labels = labels, .component = std.mem.indexOf(u8, text, "\nboink_template = |scope, props") != null, .nested = nested };
+    var out: Split = .{ .code = code.items, .arms = undefined, .lists = lists.items, .spec0 = spec0.items, .labels = labels, .component = std.mem.indexOf(u8, text, "\nboink_template = |scope, props") != null, .nested = nested, .unread = unread };
     for (&out.arms, &arms) |*x, *y| x.* = y.items;
     return out;
 }
@@ -212,6 +227,216 @@ fn unquote(a: std.mem.Allocator, lit: []const u8) !?[]const u8 {
     return out.items;
 }
 
+/// Whether the parentheses and braces of `t` (outside strings) close, after one opened.
+fn balanced(t: []const u8) bool {
+    var depth: usize = 0;
+    var opened = false;
+    var k: usize = 0;
+    while (k < t.len) : (k += 1) switch (t[k]) {
+        '"' => {
+            k += 1;
+            while (k < t.len and t[k] != '"') : (k += 1) {
+                if (t[k] == '\\') k += 1;
+            }
+        },
+        '(', '{', '[' => {
+            depth += 1;
+            opened = true;
+        },
+        ')', '}', ']' => depth -|= 1,
+        else => {},
+    };
+    return opened and depth == 0;
+}
+
+// ---------------------------------------------------------------------------
+// Static directives (docs/BOINK_SCHEMA.md 12 and 14). The op list has `boink_static_spec(call)`,
+// which Roc computes when the view is built: `Static(name, value)` from packages/core/Anim.roc.
+// Level 2 needs the op as the running build has it (the engine checks the base spec), so boink
+// computes it here, as Anim.roc does, for the calls gen.zig writes with literal options. Any
+// other value (a `<script>` name, `Anim.custom`, a call boink does not know) gives null: level 1.
+// The test "foldStatic: Anim.roc's own expects" keeps this code and Anim.roc the same.
+// ---------------------------------------------------------------------------
+
+/// The calls of Anim.roc that give a `Static`, and its attribute name.
+const anim_attrs = [_][2][]const u8{
+    .{ "transition", "data-boink-t" },
+    .{ "intro", "data-boink-in" },
+    .{ "outro", "data-boink-out" },
+    .{ "animate", "data-boink-animate" },
+};
+
+const FieldType = enum { int, dec, str, axis };
+const Field = struct { name: []const u8, ty: FieldType, def: []const u8 };
+/// A built-in kind of Anim.roc: its spec is `<name> duration=.. delay=.. easing=..` and then
+/// `<field>=<value>` for each extra field, in this order.
+const AnimKind = struct { name: []const u8, easing: []const u8, extra: []const Field = &.{} };
+
+const cubic_out = "cubic-bezier(0.33, 1, 0.68, 1)";
+const anim_kinds = [_]AnimKind{
+    .{ .name = "fade", .easing = "linear" },
+    .{ .name = "fly", .easing = cubic_out, .extra = &.{ .{ .name = "x", .ty = .dec, .def = "0" }, .{ .name = "y", .ty = .dec, .def = "0" }, .{ .name = "opacity", .ty = .dec, .def = "0" } } },
+    .{ .name = "slide", .easing = cubic_out, .extra = &.{.{ .name = "axis", .ty = .axis, .def = "y" }} },
+    .{ .name = "scale", .easing = cubic_out, .extra = &.{ .{ .name = "start", .ty = .dec, .def = "0" }, .{ .name = "opacity", .ty = .dec, .def = "0" } } },
+    .{ .name = "blur", .easing = "cubic-bezier(0.65, 0, 0.35, 1)", .extra = &.{ .{ .name = "amount", .ty = .dec, .def = "5" }, .{ .name = "opacity", .ty = .dec, .def = "0" } } },
+    .{ .name = "flip", .easing = cubic_out },
+};
+
+const Cur = struct {
+    t: []const u8,
+    p: usize = 0,
+
+    fn ws(c: *Cur) void {
+        while (c.p < c.t.len and std.ascii.isWhitespace(c.t[c.p])) c.p += 1;
+    }
+    fn eat(c: *Cur, lit: []const u8) bool {
+        c.ws();
+        if (!std.mem.startsWith(u8, c.t[c.p..], lit)) return false;
+        c.p += lit.len;
+        return true;
+    }
+    fn ident(c: *Cur) []const u8 {
+        c.ws();
+        const start = c.p;
+        while (c.p < c.t.len and (std.ascii.isAlphanumeric(c.t[c.p]) or c.t[c.p] == '_')) c.p += 1;
+        return c.t[start..c.p];
+    }
+};
+
+/// The op of a static directive's call (`Anim.animate(Anim.flip({ duration: 200 }).always())`):
+/// `{ c: 10, a: name, b: value }`, as `boink_static_spec` makes it. Null: not a call boink can compute.
+fn foldStatic(a: std.mem.Allocator, call: []const u8) !?Op {
+    var c: Cur = .{ .t = call };
+    if (!c.eat("Anim.")) return null;
+    const wrap = c.ident();
+    const name = for (anim_attrs) |w| {
+        if (std.mem.eql(u8, w[0], wrap)) break w[1];
+    } else return null;
+    if (!c.eat("(") or !c.eat("Anim.")) return null;
+    var spec = try foldKind(a, &c) orelse return null;
+    // The modifiers: `.always()` and `.global()`, in source order.
+    while (c.eat(".")) {
+        const m = c.ident();
+        if (!c.eat("(") or !c.eat(")")) return null;
+        if (std.mem.eql(u8, m, "always")) {
+            if (std.mem.startsWith(u8, spec, "css") or std.mem.indexOf(u8, spec, " always") != null) {} else if (std.mem.endsWith(u8, spec, " global")) {
+                spec = try std.mem.concat(a, u8, &.{ spec[0 .. spec.len - " global".len], " always global" });
+            } else spec = try std.mem.concat(a, u8, &.{ spec, " always" });
+        } else if (std.mem.eql(u8, m, "global")) {
+            if (!std.mem.endsWith(u8, spec, " global")) spec = try std.mem.concat(a, u8, &.{ spec, " global" });
+        } else return null;
+    }
+    if (!c.eat(")")) return null;
+    c.ws();
+    if (c.p != call.len) return null;
+    return .{ .c = 10, .n = 0, .i = 0, .j = 0, .a = name, .b = spec };
+}
+
+/// `kind({ field: literal, ... })` after `Anim.`: the spec text of Anim.roc's `kind`.
+fn foldKind(a: std.mem.Allocator, c: *Cur) !?[]const u8 {
+    const kind = c.ident();
+    if (!c.eat("(") or !c.eat("{")) return null;
+    if (std.mem.eql(u8, kind, "css")) return if (c.eat("}") and c.eat(")")) "css" else null;
+    const k = for (anim_kinds) |x| {
+        if (std.mem.eql(u8, x.name, kind)) break x;
+    } else return null;
+    const timing = [_]Field{ .{ .name = "duration", .ty = .int, .def = "400" }, .{ .name = "delay", .ty = .int, .def = "0" }, .{ .name = "easing", .ty = .str, .def = k.easing } };
+    var fields: [6]Field = undefined;
+    const all = fields[0 .. timing.len + k.extra.len];
+    @memcpy(all[0..timing.len], &timing);
+    @memcpy(all[timing.len..], k.extra);
+    var given: [6]?[]const u8 = @splat(null);
+    while (!c.eat("}")) {
+        const f = c.ident();
+        if (!c.eat(":")) return null;
+        const at = for (all, 0..) |x, n| {
+            if (std.mem.eql(u8, x.name, f)) break n;
+        } else return null;
+        if (given[at] != null) return null;
+        given[at] = try literal(a, c, all[at].ty) orelse return null;
+        if (!c.eat(",")) {
+            if (!c.eat("}")) return null;
+            break;
+        }
+    }
+    if (!c.eat(")")) return null;
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, kind);
+    for (all, given[0..all.len]) |x, g| {
+        try out.print(a, " {s}=", .{x.name});
+        const v = g orelse x.def;
+        if (x.ty == .str) try encodeTight(a, &out, v) else try out.appendSlice(a, v);
+    }
+    return out.items;
+}
+
+/// One literal option, as Anim.roc shows it: a U64 or a Dec (`num`: no `.0` after a whole
+/// number), a string (the easing, its text), `X` or `Y` (`x`, `y`). Null: not a literal of the type.
+fn literal(a: std.mem.Allocator, c: *Cur, ty: FieldType) !?[]const u8 {
+    c.ws();
+    const t = c.t;
+    switch (ty) {
+        .axis => {
+            const tag = c.ident();
+            return if (std.mem.eql(u8, tag, "X")) "x" else if (std.mem.eql(u8, tag, "Y")) "y" else null;
+        },
+        .str => {
+            if (c.p >= t.len or t[c.p] != '"' or std.mem.startsWith(u8, t[c.p..], "\"\"\"")) return null;
+            var end = c.p + 1;
+            while (end < t.len and t[end] != '"') : (end += 1) {
+                if (t[end] == '\\') end += 1 else if (t[end] == '$' and end + 1 < t.len and t[end + 1] == '{') return null;
+            }
+            if (end >= t.len) return null;
+            const lit = t[c.p .. end + 1];
+            c.p = end + 1;
+            return unquote(a, lit);
+        },
+        .int, .dec => {
+            const neg = c.p < t.len and t[c.p] == '-';
+            if (neg) c.p += 1;
+            var whole: std.ArrayList(u8) = .empty;
+            var frac: std.ArrayList(u8) = .empty;
+            var in_frac = false;
+            while (c.p < t.len) : (c.p += 1) {
+                const d = t[c.p];
+                if (std.ascii.isDigit(d)) {
+                    try (if (in_frac) &frac else &whole).append(a, d);
+                } else if (d == '_' and c.p > 0 and std.ascii.isDigit(t[c.p - 1])) {} else if (d == '.' and !in_frac and whole.items.len > 0 and c.p + 1 < t.len and std.ascii.isDigit(t[c.p + 1])) {
+                    in_frac = true;
+                } else break;
+            }
+            // A suffix, an exponent or a name after the digits: not a plain literal.
+            if (whole.items.len == 0 or (c.p < t.len and (std.ascii.isAlphanumeric(t[c.p]) or t[c.p] == '_' or t[c.p] == '.'))) return null;
+            if (ty == .int and (neg or in_frac)) return null;
+            if (frac.items.len > 18) return null;
+            // Roc's `to_str`: no leading zeros, no trailing zeros after the point.
+            var w = std.mem.trimStart(u8, whole.items, "0");
+            if (w.len == 0) w = "0";
+            const f = std.mem.trimEnd(u8, frac.items, "0");
+            const zero = std.mem.eql(u8, w, "0") and f.len == 0;
+            return try std.mem.concat(a, u8, &.{ if (neg and !zero) "-" else "", w, if (f.len > 0) "." else "", f });
+        },
+    }
+}
+
+/// Anim.roc `encode(tight(s))`: the CSS value without the spaces next to `,`, `(` and `)`, then
+/// each ASCII byte other than a letter, a digit and `-_.,()#/:;!{}*+` as `%XX`.
+fn encodeTight(a: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8) !void {
+    var acc: std.ArrayList(u8) = .empty;
+    var words = std.mem.splitScalar(u8, s, ' ');
+    while (words.next()) |w| {
+        if (w.len == 0) continue;
+        const x = acc.items;
+        const glue = x.len == 0 or std.mem.endsWith(u8, x, ",") or std.mem.endsWith(u8, x, "(") or w[0] == ',' or w[0] == ')';
+        if (!glue) try acc.append(a, ' ');
+        try acc.appendSlice(a, w);
+    }
+    for (acc.items) |b| {
+        const keep = b >= 128 or std.ascii.isAlphanumeric(b) or std.mem.indexOfScalar(u8, "-_.,()#/:;!{}*+", b) != null;
+        if (keep) try out.append(a, b) else try out.print(a, "%{X:0>2}", .{b});
+    }
+}
+
 pub const Verdict = union(enum) {
     /// A build is needed; the reason, for the terminal.
     build: []const u8,
@@ -223,6 +448,7 @@ pub const Verdict = union(enum) {
 pub fn compare(a: std.mem.Allocator, old: Split, new: Split) !Verdict {
     if (old.component or new.component) return .{ .build = "a component module" };
     if (old.nested or new.nested) return .{ .build = "a component or a plain view in the root" };
+    if (old.unread or new.unread) return .{ .build = "a static directive whose value boink cannot compute (a <script> name, Anim.custom)" };
     if (!std.mem.eql(u8, old.code, new.code)) return .{ .build = "the code changed" };
     // New number -> old number, by the body of the arm.
     var maps: [tables.len]std.AutoHashMapUnmanaged(u64, u64) = @splat(.empty);
@@ -401,4 +627,77 @@ test "encode: the format of the engine's devRead" {
     const s = try encode(std.testing.allocator, &ops, &ops);
     defer std.testing.allocator.free(s);
     try std.testing.expectEqualStrings("B1;2,0,0,0,3,0;hé" ++ "N1;2,0,0,0,3,0;hé", s);
+}
+
+test "split, compare: a static directive is an op of the base and of the new spec (level 2)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const flip = try std.mem.replaceOwned(u8, a, sample, "\t{ c: 3, n: 0, a: \"\", b: \"2\", i: 1, j: 0 },\n", "\t{ c: 3, n: 0, a: \"\", b: \"2\", i: 1, j: 0 },\n\tboink_static_spec(Anim.animate(Anim.flip({ duration: 200, easing: \"linear\" }))),\n\tboink_static_spec(Anim.outro(\n\t\tAnim.fade({}).always().global()\n\t)),\n");
+    const old = (try split(a, flip)).?;
+    // The ops as `Template.lower` makes them of the `Static` of each call.
+    try std.testing.expectEqual(@as(usize, 7), old.spec0.len);
+    try std.testing.expect(!old.unread);
+    try std.testing.expectEqual(@as(u8, 10), old.spec0[5].c);
+    try std.testing.expectEqualStrings("data-boink-animate", old.spec0[5].a);
+    try std.testing.expectEqualStrings("flip duration=200 delay=0 easing=linear", old.spec0[5].b);
+    try std.testing.expectEqualStrings("data-boink-out", old.spec0[6].a);
+    try std.testing.expectEqualStrings("fade duration=400 delay=0 easing=linear always global", old.spec0[6].b);
+    // A markup edit and an edit of the directive's value: level 2, with the new value.
+    const edited = try std.mem.replaceOwned(u8, a, try std.mem.replaceOwned(u8, a, flip, "a: \"p\"", "a: \"div\""), "duration: 200", "duration: 90");
+    const v = try compare(a, old, (try split(a, edited)).?);
+    try std.testing.expectEqualStrings("div", v.markup[1].a);
+    try std.testing.expectEqualStrings("flip duration=90 delay=0 easing=linear", v.markup[5].b);
+    // A value boink cannot compute (a `<script>` name): level 1.
+    const named = try std.mem.replaceOwned(u8, a, flip, "Anim.fade({})", "Anim.fade(slow)");
+    const s = (try split(a, named)).?;
+    try std.testing.expect(s.unread);
+    try std.testing.expect((try compare(a, old, s)) == .build);
+    try std.testing.expect((try compare(a, s, old)) == .build);
+}
+
+test "foldStatic: Anim.roc's own expects" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    // `zig build test` runs in the repo root, `cd zig/boink && zig build test` two levels down.
+    const src = for ([_][]const u8{ "packages/core/Anim.roc", "../../packages/core/Anim.roc" }) |p| {
+        if (std.Io.Dir.cwd().readFileAlloc(io, p, a, .limited(1 << 20))) |t| break t else |_| {}
+    } else return error.NoAnimRoc;
+    var folded: usize = 0;
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |line| {
+        // `expect Anim.<anim>.text() == "<spec>"`
+        if (!std.mem.startsWith(u8, line, "expect Anim.")) continue;
+        const at = std.mem.indexOf(u8, line, ".text() == \"") orelse continue;
+        const want = (try unquote(a, line[at + ".text() == ".len ..])) orelse return error.BadExpect;
+        const anim = line["expect ".len..at];
+        const got = try foldStatic(a, try std.mem.concat(a, u8, &.{ "Anim.transition(", anim, ")" }));
+        if (std.mem.indexOf(u8, anim, "custom(") != null) {
+            try std.testing.expect(got == null);
+            continue;
+        }
+        const op = got orelse {
+            std.debug.print("not folded: {s}\n", .{anim});
+            return error.TestUnexpectedResult;
+        };
+        try std.testing.expectEqualStrings("data-boink-t", op.a);
+        try std.testing.expectEqualStrings(want, op.b);
+        folded += 1;
+    }
+    try std.testing.expect(folded >= 20);
+    // The last expect of Anim.roc: the FLIP mark.
+    const flip = (try foldStatic(a, "Anim.animate(Anim.flip({ duration: 300 }))")).?;
+    try std.testing.expectEqualStrings("data-boink-animate", flip.a);
+    try std.testing.expectEqualStrings("flip duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1)", flip.b);
+    // Literals: Dec as `num`, digit groups, the axis tag; not computed: names, suffixes, interpolation.
+    try std.testing.expectEqualStrings("fly duration=2000 delay=0 easing=cubic-bezier(0.33,1,0.68,1) x=-1.5 y=20 opacity=0", (try foldStatic(a, "Anim.intro(Anim.fly({ duration: 2_000, x: -1.50, y: 20.0, opacity: -0 }))")).?.b);
+    try std.testing.expectEqualStrings("slide duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) axis=x", (try foldStatic(a, "Anim.outro(Anim.slide({ axis: X, }))")).?.b);
+    for ([_][]const u8{ "Anim.intro(Anim.fade(slow))", "Anim.intro(Anim.fade({ duration: d }))", "Anim.intro(Anim.fade({ duration: 2u64 }))", "Anim.intro(Anim.fade({ duration: -2 }))", "Anim.intro(Anim.fade({ easing: \"${e}\" }))", "Anim.intro(Anim.fade({ size: 2 }))", "Anim.intro(Anim.fade({ delay: 1, delay: 2 }))", "Anim.intro(Anim.css(x))", "Anim.intro(Anim.fade({}).twice())", "Html.intro(Anim.fade({}))", "Anim.intro(Anim.fade({})) + 1" }) |x| {
+        if (try foldStatic(a, x)) |op| {
+            std.debug.print("folded: {s} -> {s}\n", .{ x, op.b });
+            return error.TestUnexpectedResult;
+        }
+    }
 }
