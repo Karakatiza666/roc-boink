@@ -347,11 +347,20 @@ def check_complete(srv):
     srv.edit(feat, (ln, col), (ln, col + 7), "<p ", 7)
     expect_order("complete: schema order of directives and events in a tag", srv.at("textDocument/completion", feat, ln, col + 3),
                  ["bind:value", "bind:checked", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick"])
+    # The static directives of packages/core/boink.zon (D3); `animate:` is not in the schema.
+    expect_labels("complete: static directives in a tag, no animate:", srv.at("textDocument/completion", feat, ln, col + 3), ["transition:", "in:", "out:"], ["animate:"])
     srv.edit(feat, (ln, col), (ln, col + 3), "<b", 8)
     expect_order("complete: schema order of boink:* tags after <", srv.at("textDocument/completion", feat, ln, col + 1),
                  ["boink:port", "boink:every", "boink:window", "boink:url", "boink:task", "boink:media"], lambda l: l.startswith("boink:"))
     srv.edit(feat, (ln, col), (ln, col + 2), "<boink:task ", 9)
     expect_order("complete: task node attributes", srv.at("textDocument/completion", feat, ln, col + 12), ["name", "key", "on"])
+    # After `in:` the kinds of the static directive, after `in:css|` its modifiers in schema order (D3).
+    srv.edit(feat, (ln, col), (ln, col + 12), "<p in:", 10)
+    expect_order("complete: the kinds after in:", srv.at("textDocument/completion", feat, ln, col + 6), ["in:css"])
+    srv.edit(feat, (ln, col), (ln, col + 6), "<p in:css|", 11)
+    expect_order("complete: the modifiers after in:css|", srv.at("textDocument/completion", feat, ln, col + 10), ["in:css|local", "in:css|global"])
+    srv.edit(feat, (ln, col), (ln, col + 10), "<p in:css|global>x</p>", 12)
+    expect_hover("hover: a static directive shows the Roc call", srv.at("textDocument/hover", feat, ln, col + 4), ["Anim.intro(Anim.css({}).global())"])
     srv.close(feat)
     shop = os.path.join(ROOT, "tests/boink/m2/Shop.boink")
     text = srv.open(shop)
