@@ -603,6 +603,18 @@ impl App {
         }
     }
 
+    /// Print the event log lines (`BOINK_LOG_EVENTS`), else drop them.
+    fn print_log(&mut self) {
+        static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *LOG.get_or_init(|| std::env::var_os("BOINK_LOG_EVENTS").is_some()) {
+            for l in self.log.drain(..) {
+                eprintln!("[host] event{l}");
+            }
+        } else {
+            self.log.clear();
+        }
+    }
+
     /// The loop turn (5.2), after the events of this wakeup.
     fn turn(&mut self, el: &dyn ActiveEventLoop) {
         // Dev mode (dev.rs): SIGTERM from `boink dev` writes the windows' places and ends
@@ -641,14 +653,7 @@ impl App {
         for line in engine::check_report() {
             eprintln!("[host] check: {line}");
         }
-        static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *LOG.get_or_init(|| std::env::var_os("BOINK_LOG_EVENTS").is_some()) {
-            for l in self.log.drain(..) {
-                eprintln!("[host] event{l}");
-            }
-        } else {
-            self.log.clear();
-        }
+        self.print_log();
         self.sync_windows(el);
         if let Some(dark) = scheme::change() {
             self.event_seen = true;
@@ -660,6 +665,12 @@ impl App {
             if let Some(b) = view::v().blitz.as_mut() {
                 b.set_reduced_motion(reduce);
             }
+        }
+        // `media` subscriptions (docs/COLOR_SCHEME_DESIGN.md 6.3): mount values, and changes
+        // of the documents' scheme (portal, ThemeChanged, a window opened) or motion flag.
+        if self.started {
+            ui::run_media(&mut self.log);
+            self.print_log();
         }
         for (&k, w) in self.wins.iter_mut() {
             if let Some(v) = ui::win(k) {
@@ -776,6 +787,10 @@ impl ApplicationHandler for App {
         for k in open {
             self.open_os(el, k);
         }
+        // The `media` mount values, with the portal's first answer applied: before the
+        // first frame, one turn each.
+        ui::run_media(&mut self.log);
+        self.print_log();
     }
 
     fn destroy_surfaces(&mut self, _el: &dyn ActiveEventLoop) {

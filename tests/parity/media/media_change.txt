@@ -1,0 +1,19 @@
+size 200 300
+# A change gives exactly one turn; the same value again gives none.
+expect text #log "scheme light, motion no-preference"
+scheme dark
+expect text #scheme "dark"
+expect text #log "scheme light, motion no-preference, scheme dark"
+scheme dark
+expect text #log "scheme light, motion no-preference, scheme dark"
+scheme light
+expect text #log "scheme light, motion no-preference, scheme dark, scheme light"
+motion reduce
+expect text #motion "reduce"
+expect text #log "scheme light, motion no-preference, scheme dark, scheme light, motion reduce"
+motion reduce
+expect text #log "scheme light, motion no-preference, scheme dark, scheme light, motion reduce"
+motion no-preference
+expect text #motion "no-preference"
+expect text #log "scheme light, motion no-preference, scheme dark, scheme light, motion reduce, motion no-preference"
+expect law

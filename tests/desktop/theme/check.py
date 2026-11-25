@@ -4,7 +4,7 @@ portal that answers `org.freedesktop.appearance color-scheme`, on a private D-Bu
 session (run.sh starts this inside tests/dvui/a11y/private-session.sh; it refuses to run
 on any other bus).
 
-    python3 -I -B check.py BIN
+    python3 -I -B check.py BIN [SCHEME_BIN]
 
 BIN is the todos binary. Cases, each one run of the app in a window that closes itself
 (--boink-exit-after; nothing is injected):
@@ -26,6 +26,12 @@ In the first three cases the portal must see one read of color-scheme, the host'
 ReadOne: the window has the theme, so sctk-adwaita (Wayland decorations) does not ask
 again per window (without Q6a it sends a Read for each window).
 
+Q6b step M2 (docs/COLOR_SCHEME_DESIGN.md 8), with SCHEME_BIN (examples/desktop/scheme.roc):
+the values Roc gets from `Html.on_scheme` and `Html.on_reduced_motion`, read from the event
+log (BOINK_LOG_EVENTS, `sub media "dark"`): portal dark and reduced-motion 1 at start: one
+turn each (`dark`, `reduce`), before the first frame; SettingChanged to light: one more turn
+(`light`); no portal: `light` and `no-preference`, one turn each.
+
 Each run's screenshots (--boink-screenshot, --boink-screenshot-end) are read back: the
 todos column's background (bg-surface) is #ffffff light, #18181c dark. The host's log
 line `colour scheme: ... (portal ...)` is checked too.
@@ -34,6 +40,7 @@ Exit 0 pass, 1 fail, 77 skip (no python3-gi).
 """
 
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -54,6 +61,7 @@ if os.environ.get("BOINK_PRIVATE_BUS") != "1":
     sys.exit(1)
 
 BIN = sys.argv[1]
+SCHEME_BIN = sys.argv[2] if len(sys.argv) > 2 else None
 WORK = os.path.join(os.environ.get("TMPDIR", "."), "theme-check")
 os.makedirs(WORK, exist_ok=True)
 
@@ -169,7 +177,7 @@ def surface(path):
 WANT = {"light": (0xFF, 0xFF, 0xFF), "dark": (0x18, 0x18, 0x1C)}
 
 
-def run(name, portal=None, change_after_first_frame=False, ms=1500, change=None):
+def run(name, portal=None, change_after_first_frame=False, ms=1500, change=None, bin=None, env=None):
     """One run of the app; its log and its screenshots."""
     first, end = os.path.join(WORK, f"{name}.png"), os.path.join(WORK, f"{name}-end.png")
     for p in (first, end):
@@ -177,8 +185,8 @@ def run(name, portal=None, change_after_first_frame=False, ms=1500, change=None)
             os.remove(p)
     log_path = os.path.join(WORK, f"{name}.log")
     log = open(log_path, "w")
-    args = [BIN, "--boink-check", "--boink-exit-after", str(ms), "--boink-screenshot", first, "--boink-screenshot-end", end]
-    p = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, BOINK_LOG_TIMING="1"))
+    args = [bin or BIN, "--boink-check", "--boink-exit-after", str(ms), "--boink-screenshot", first, "--boink-screenshot-end", end]
+    p = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, BOINK_LOG_TIMING="1", **(env or {})))
     ctx, changed, deadline = GLib.MainContext.default(), False, time.monotonic() + 60
     while p.poll() is None:
         while ctx.iteration(False):
@@ -262,10 +270,38 @@ def main():
         change=[("org.freedesktop.appearance", "reduced-motion", 1)],
     )
 
+    # Q6b M2: the values Roc gets (`media` subscriptions), in order, from the event log.
+    def media_case(name, portal, want, **kw):
+        code, log, first, end = run(name, portal, bin=SCHEME_BIN, env={"BOINK_LOG_EVENTS": "1"}, **kw)
+        got = re.findall(r'sub media "([a-z-]+)"', log)
+        # The mount values go out before the first frame (the change comes after it).
+        head = re.findall(r'sub media "([a-z-]+)"', log.split("first frame at")[0])
+        ok = code == 0 and got == want and head == want[:2]
+        print(f"[theme] {'ok' if ok else 'FAIL'} {name}: exit {code}, Roc got {got} (want {want}), before the first frame {head}")
+        if not ok:
+            fails.append(name)
+            print("\n".join("[theme]   " + l for l in log.splitlines()[-15:]))
+        if portal:
+            portal.close()
+
+    media = ""
+    if SCHEME_BIN:
+        media_case("media: portal dark, reduced-motion 1", Portal(bus, 1, motion=1), ["dark", "reduce"])
+        media_case(
+            "media: SettingChanged dark -> light",
+            Portal(bus, 1, motion=0),
+            ["dark", "no-preference", "light"],
+            change_after_first_frame=True,
+            ms=2000,
+            change=[("org.freedesktop.appearance", "color-scheme", 2)],
+        )
+        media_case("media: no portal", None, ["light", "no-preference"])
+        media = "; Roc (media): 3 cases pass (portal dark and reduce, SettingChanged, no portal)"
+
     if fails:
         print(f"[theme] FAIL: {fails}")
         return 1
-    print("[theme] system colour scheme: 6 cases pass (dark, light, no preference, version 1, SettingChanged, no portal); reduced motion: 4 cases pass (reduced-motion, GNOME's enable-animations, the portal's key first, SettingChanged)")
+    print(f"[theme] system colour scheme: 6 cases pass (dark, light, no preference, version 1, SettingChanged, no portal); reduced motion: 4 cases pass (reduced-motion, GNOME's enable-animations, the portal's key first, SettingChanged){media}")
     return 0
 
 

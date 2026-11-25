@@ -28,6 +28,37 @@ pub struct View {
     pub law_on: bool,
     /// The `every` subscriptions: (block, index) -> (period, next time).
     pub every: HashMap<(u32, u32), (Duration, Instant)>,
+    /// The `media` subscriptions (docs/COLOR_SCHEME_DESIGN.md 6.3): (block, index) -> state.
+    pub media: HashMap<(u32, u32), Media>,
+    /// The order of the next `media` SUB, so that mount values go out in op order.
+    media_seq: u64,
+}
+
+/// A `media` subscription: its feature, its keywords (the last is the default), the last
+/// keyword sent to it (None until its mount value went out) and its place in op order.
+pub struct Media {
+    pub feature: String,
+    pub values: Vec<String>,
+    pub sent: Option<String>,
+    pub seq: u64,
+}
+
+/// A `media` SUB or UNSUB: a SUB is a new subscription with nothing sent yet, also when
+/// the same (block, index) was removed in the same update (no stale value).
+fn media_op(media: &mut HashMap<(u32, u32), Media>, seq: &mut u64, op: &Op) {
+    match op {
+        Op::Sub { block, index, kind, arg } if kind == "media" => {
+            let mut parts = arg.split('\n');
+            let feature = parts.next().unwrap_or("").to_string();
+            let values: Vec<String> = parts.map(str::to_string).collect();
+            *seq += 1;
+            media.insert((*block, *index), Media { feature, values, sent: None, seq: *seq });
+        }
+        Op::Unsub { block, index } => {
+            media.remove(&(*block, *index));
+        }
+        _ => {}
+    }
 }
 
 struct Global(UnsafeCell<Option<View>>);
@@ -49,6 +80,8 @@ pub fn v() -> &'static mut View {
                 blitz: None,
                 law_on: true,
                 every: HashMap::new(),
+                media: HashMap::new(),
+                media_seq: 0,
             });
         }
         s.as_mut().unwrap()
@@ -78,6 +111,7 @@ pub fn flush() {
         }
         v.dom.apply(op);
         v.applied += 1;
+        media_op(&mut v.media, &mut v.media_seq, op);
         match op {
             Op::Sub { block, index, kind, .. } if kind == "task" => v.starts.push((*block, *index)),
             Op::Sub { block, index, kind, arg } if kind == "every" => {
@@ -168,4 +202,28 @@ pub fn task_nodes() -> Vec<String> {
         .collect();
     list.sort();
     list.into_iter().map(|x| x.2).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sub(block: u32, arg: &str) -> Op {
+        Op::Sub { block, index: 0, kind: "media".into(), arg: arg.into() }
+    }
+
+    /// Removed and added again in one update: a new subscription, its mount value not sent.
+    #[test]
+    fn media_resub_is_fresh() {
+        let (mut m, mut seq) = (HashMap::new(), 0);
+        media_op(&mut m, &mut seq, &sub(3, "prefers-color-scheme\ndark\nlight"));
+        m.get_mut(&(3, 0)).unwrap().sent = Some("dark".into());
+        for op in [Op::Unsub { block: 3, index: 0 }, sub(3, "prefers-color-scheme\ndark\nlight"), Op::Unsub { block: 3, index: 0 }, sub(3, "prefers-color-scheme\ndark\nlight")] {
+            media_op(&mut m, &mut seq, &op);
+        }
+        let e = &m[&(3, 0)];
+        assert_eq!((e.feature.as_str(), e.values.clone(), e.sent.clone(), e.seq), ("prefers-color-scheme", vec!["dark".to_string(), "light".to_string()], None, 3));
+        media_op(&mut m, &mut seq, &Op::Unsub { block: 3, index: 0 });
+        assert!(m.is_empty());
+    }
 }

@@ -5,7 +5,10 @@
 # session, so nothing reaches the user's session bus, portal or settings. The windows open
 # on this display and close themselves; nothing is injected.
 #
-#   tests/desktop/theme/run.sh TODOS_BIN
+#   tests/desktop/theme/run.sh TODOS_BIN [SCHEME_BIN]
+#
+# SCHEME_BIN (examples/desktop/scheme.roc, Q6b M2): also the values Roc gets from
+# Html.on_scheme and Html.on_reduced_motion.
 #
 # Isolation: tests/dvui/a11y/private-session.sh (a private bus whose only service is the
 # AT-SPI launcher, no xdg-desktop-portal; `env -i` with a private HOME and XDG
@@ -16,7 +19,9 @@
 # Exit 0 pass, 1 fail, 77 skip (no display, no dbus-run-session, no AT-SPI bus launcher,
 # no python3-gi).
 here=$(cd "$(dirname "$0")" && pwd)
-bin=${1:?usage: run.sh TODOS_BIN}
+bin=${1:?usage: run.sh TODOS_BIN [SCHEME_BIN]}
 case $bin in /*) ;; *) bin=$(pwd)/$bin ;; esac
+scheme=${2:-}
+case $scheme in /* | "") ;; *) scheme=$(pwd)/$scheme ;; esac
 tmp=${TMPDIR:?run.sh needs TMPDIR (scripts/desktop.sh sets it)}
-exec sh "$here/../../dvui/a11y/private-session.sh" "$tmp/theme-session" python3 -I -B "$here/check.py" "$bin"
+exec sh "$here/../../dvui/a11y/private-session.sh" "$tmp/theme-session" python3 -I -B "$here/check.py" "$bin" ${scheme:+"$scheme"}

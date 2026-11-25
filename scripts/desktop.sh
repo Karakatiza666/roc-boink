@@ -283,6 +283,10 @@ UI=(
 	"parity/anim/anim_events tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_mix tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_timing tests/parity/anim/anim_desktop.roc"
+	"parity/media/media_mount examples/desktop/scheme.roc"
+	"parity/media/media_change examples/desktop/scheme.roc"
+	"parity/media/media_hide examples/desktop/scheme.roc"
+	"parity/media/media_renew examples/desktop/scheme.roc"
 )
 
 # The path of a Blitz script NAME without its extension (.txt, .expected).
@@ -1886,14 +1890,16 @@ anim_window_check() {
 
 # Desktop work queue Q6a: the system colour scheme from a fake XDG desktop portal in a
 # private D-Bus session (tests/desktop/theme/run.sh): the todos window is dark, light or
-# follows a change as the portal says. A skip (77: no AT-SPI launcher for the private
+# follows a change as the portal says; Q6b M2: examples/desktop/scheme.roc, the values Roc
+# gets from Html.on_scheme and Html.on_reduced_motion. A skip (77: no AT-SPI launcher for the private
 # session, no python3-gi) is reported, not failed.
 theme_check() {
-	local exe code=0
+	local exe scheme code=0
 	exe=$(build_app examples/desktop/todos.roc) || return 1
-	sh tests/desktop/theme/run.sh "$exe" || code=$?
+	scheme=$(build_app examples/desktop/scheme.roc) || return 1
+	sh tests/desktop/theme/run.sh "$exe" "$scheme" || code=$?
 	case $code in
-	0) echo "desktop: theme ok (the portal's color-scheme: dark, light, no preference, version 1, SettingChanged, no portal; reduced-motion: 4 cases)" ;;
+	0) echo "desktop: theme ok (the portal's color-scheme: dark, light, no preference, version 1, SettingChanged, no portal; reduced-motion: 4 cases; Roc's media subscriptions: 3 cases)" ;;
 	77) echo "desktop: theme skipped (no private session or python3-gi)" ;;
 	*) echo "desktop: FAIL theme (exit $code)"; return 1 ;;
 	esac

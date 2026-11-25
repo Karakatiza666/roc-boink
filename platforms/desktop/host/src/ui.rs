@@ -343,6 +343,58 @@ pub fn run_queued_events(log: &mut Vec<String>) {
     }
 }
 
+// ---------------------------------------------------------------- media
+
+/// The keyword of a `media` subscription now, from its window document's viewport, so
+/// that Roc reads what CSS reads (docs/COLOR_SCHEME_DESIGN.md 6.3); the default (the last
+/// keyword) for a feature the host has no source for, or a keyword not in the list.
+fn media_now(m: &view::Media, vp: &blitz_traits::shell::Viewport) -> String {
+    let now = match m.feature.as_str() {
+        "prefers-color-scheme" => Some(if vp.color_scheme == blitz_traits::shell::ColorScheme::Dark { "dark" } else { "light" }),
+        "prefers-reduced-motion" => Some(if vp.reduced_motion { "reduce" } else { "no-preference" }),
+        _ => None,
+    };
+    match now {
+        Some(k) if m.values.iter().any(|v| v == k) => k.to_string(),
+        _ => m.values.last().cloned().unwrap_or_default(),
+    }
+}
+
+/// The `media` fires due now, in op order, each with its window: a mount value for a new
+/// subscription, else a change. Only a keyword that differs from the last one sent to
+/// that subscription is sent (and noted as sent).
+pub fn media_fires() -> Vec<(usize, Pending)> {
+    view::flush();
+    let v = view::v();
+    let Some(b) = v.blitz.as_ref() else { return Vec::new() };
+    let mut due: Vec<(u64, usize, (u32, u32), String)> = Vec::new();
+    for (&(blk, i), m) in v.media.iter_mut() {
+        let k = block_window(b, blk);
+        let Some(doc) = b.wins.get(k).and_then(|w| w.as_ref()) else { continue };
+        let now = media_now(m, doc.doc.viewport());
+        if m.sent.as_deref() != Some(now.as_str()) {
+            m.sent = Some(now.clone());
+            due.push((m.seq, k, (blk, i), now));
+        }
+    }
+    due.sort();
+    due.into_iter().map(|(_, k, (block, sub), data)| (k, Pending::Fire { kind: "media".into(), block, sub, data })).collect()
+}
+
+/// Send the `media` values due now (`media_fires`) and run them, until none is due (a
+/// handler may mount more); at most 16 rounds. A line per event in `log`.
+pub fn run_media(log: &mut Vec<String>) {
+    for _ in 0..16 {
+        let fires = media_fires();
+        if fires.is_empty() {
+            return;
+        }
+        for (k, p) in fires {
+            run(k, vec![p], log);
+        }
+    }
+}
+
 // ---------------------------------------------------------------- every
 
 fn epoch_ms() -> u64 {

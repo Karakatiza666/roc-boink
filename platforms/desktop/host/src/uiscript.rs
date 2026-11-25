@@ -32,7 +32,8 @@
 //!                            Backspace, Tab, ArrowLeft, a, Space, shift+Tab, ctrl+a, ...
 //! keydown SPEC | keyup SPEC  only the key's down or up event, at the focused element (the
 //!                            focus may move in between: patch 0009's Space activation)
-//! scheme light|dark          the system colour scheme (`prefers-color-scheme`)
+//! scheme light|dark          the system colour scheme (`prefers-color-scheme`); `media`
+//!                            subscriptions get it as a window does (`sub media "dark"`)
 //! paste "text"               a paste into the focused field (Blitz's `UiEvent::Paste`)
 //! ime enable | disable | preedit "text" [CURSOR] | commit "text"
 //! wheel SEL DY | scroll SEL DY   a wheel event over the element (px; DY > 0 scrolls down)
@@ -42,7 +43,8 @@
 //!                            moves only with `advance` and `wait`; Q8), resolve every
 //!                            document (CSS transitions and animations move), then run the
 //!                            transition and animation events that queued (`transitionend`...)
-//! motion reduce|no-preference   the user's motion preference (`prefers-reduced-motion`)
+//! motion reduce|no-preference   the user's motion preference (`prefers-reduced-motion`;
+//!                            `media` subscriptions get it too)
 //!                            (Blitz's own animations on real time, a smooth scroll: the
 //!                            harness waits for their end after the step that started them;
 //!                            `finish_blitz_animations`, Q8c)
@@ -109,6 +111,7 @@
 //!                            (level 3, `roc_keep_save`) and the state file as SIGTERM does; write the error file as a failed build does
 //!                            ("" empties it). A SIGTERM (or the quit file, dev.rs) ends the script after the step
 //!                            running then (a `wait` stops at once), with the state written
+//! expect subs N              N subscriptions are live (the web's `app.subs()`)
 //! expect windows N           N windows are open (M6)
 //! expect title SEL "t"       the title of the window SEL shows (M6)
 //! expect winsize SEL W H     the size of the window SEL shows (logical px) (M6)
@@ -367,6 +370,8 @@ impl Run {
     fn settle(&mut self) {
         tasks::after_event();
         view::flush();
+        // `media` mount values and changes (`scheme`, `motion`), as the window's turn sends.
+        ui::run_media(&mut self.log);
         // Transition and animation events an earlier resolve queued (Q8).
         ui::run_queued_events(&mut self.log);
         for l in std::mem::take(&mut self.log) {
@@ -1132,6 +1137,14 @@ impl Run {
             ("law", 1) => {
                 if let Some((got, want)) = view::law() {
                     return Err(format!("render law: the DOM is {got:?}, the static render is {want:?}"));
+                }
+            }
+            // The live subscriptions (the web's `app.subs()`; tests/parity/media).
+            ("subs", 2) => {
+                view::flush();
+                let got = view::v().dom.subs.len();
+                if w[1].parse::<usize>().ok() != Some(got) {
+                    return Err(format!("{got} subscription(s), expected {}", w[1]));
                 }
             }
             ("windows", 2) => {

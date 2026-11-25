@@ -1,0 +1,18 @@
+> start
+  sub media "light" (1 ops)
+  sub media "no-preference" (1 ops)
+> size 200 300
+> click #renew
+  click "" (7 ops)
+  sub media "light" (1 ops)
+  sub media "no-preference" (1 ops)
+> expect subs 2
+> expect text #log "scheme light, motion no-preference, scheme light, motion no-preference"
+> scheme dark
+  sub media "dark" (2 ops)
+> expect text #log "scheme light, motion no-preference, scheme light, motion no-preference, scheme dark"
+> expect law
+> web: resub
+> expect subs 2
+> web: expect text #log "scheme light, motion no-preference, scheme light, motion no-preference, scheme dark, scheme dark"
+> exit: blocks 3, live Roc allocations after deinit 0
