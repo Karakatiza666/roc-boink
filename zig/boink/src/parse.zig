@@ -3,6 +3,7 @@
 const std = @import("std");
 const lex = @import("lex.zig");
 const Diag = @import("diag.zig").Diag;
+const schemam = @import("schema.zig");
 
 pub const Span = struct {
     start: u32,
@@ -94,17 +95,12 @@ pub const File = struct {
     nodes: []Node,
 };
 
-const void_elements = [_][]const u8{ "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" };
-
-fn isVoid(tag: []const u8) bool {
-    for (void_elements) |v| if (std.mem.eql(u8, v, tag)) return true;
-    return false;
-}
-
 pub const Parser = struct {
     src: []const u8,
     gpa: std.mem.Allocator,
     diag: *Diag,
+    /// The void elements come from the frontend schema.
+    schema: *const schemam.Schema = schemam.current,
     p: usize = 0,
     scripts: std.ArrayList(Script) = .empty,
 
@@ -250,7 +246,7 @@ pub const Parser = struct {
         }
         const tag_text = tag.text(src);
         var kids: []Node = &.{};
-        if (!self_close and !isVoid(tag_text)) {
+        if (!self_close and !ps.schema.isVoid(tag_text)) {
             const saved = ps.diag.open_hint;
             ps.diag.open_hint = @intCast(open);
             kids = try ps.nodesUntil(.{ .element = tag_text });

@@ -1,0 +1,47 @@
+// The HTML boink schema (docs/BOINK_SCHEMA.md 4, zig/boink/src/schema.zig): the vocabulary
+// of the web frontend (Html.roc). boink embeds it at build time (build.zig).
+.{
+    .name = "html",
+    .platforms = .{"web"},
+    .include = .{"core"},
+    .void_elements = .{ "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" },
+    // The text of these elements keeps its white space.
+    .raw_text = .{ "pre", "textarea" },
+    // Hole kinds of a plain attribute with an expression: any attribute, a live value, a flag.
+    .holes = .{ .attr = 11, .live = 12, .flag = 13 },
+    .flag_attrs = .{ "checked", "disabled", "selected", "hidden", "readonly", "required", "multiple", "autofocus", "open", "novalidate", "inert" },
+    .live_value = .{
+        .{ .tag = "input", .attr = "value" },
+        .{ .tag = "textarea", .attr = "value" },
+        .{ .tag = "select", .attr = "value" },
+    },
+    // `on<event>`: the events the language server completes.
+    .events = .{ "click", "input", "change", "keydown", "keyup", "blur", "focus", "submit", "dblclick" },
+    .bind = .{
+        .{ .name = "value", .hole = 12, .event = "input", .payload = .text, .doc = "two-way: the value and an input handler" },
+        .{ .name = "checked", .hole = 13, .event = "change", .payload = .flag, .doc = "two-way: checked and a change handler" },
+    },
+    .directives = .{
+        .{ .prefix = "bind", .form = .bind },
+        .{ .prefix = "class", .form = .class_join, .attr = "class", .doc = "class:name={cond}" },
+        .{ .prefix = "style", .form = .hole, .hole = 14, .wrap = "boink_str", .doc = "style:property={expr}" },
+    },
+    // SVG namespaces: plain attributes, not directives.
+    .pass_prefixes = .{ "xlink", "xml", "xmlns" },
+    .subs = .{
+        .{ .kind = "window", .order = 3, .arg = "event", .event = .arg, .doc = "a window event: event, on" },
+        .{ .kind = "url", .order = 4, .doc = "the URL: on" },
+        .{
+            .kind = "media",
+            .order = 6,
+            .arg = "feature",
+            .check = .words,
+            // The features and their keywords, the default last (`Html.media`).
+            .words = .{
+                .{ .name = "prefers-color-scheme", .values = .{ "dark", "light" } },
+                .{ .name = "prefers-reduced-motion", .values = .{ "reduce", "no-preference" } },
+            },
+            .doc = "a media feature (prefers-color-scheme, ...): feature, on",
+        },
+    },
+}

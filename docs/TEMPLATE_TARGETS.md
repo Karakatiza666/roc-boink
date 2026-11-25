@@ -267,7 +267,7 @@ Changes from docs/BOINK_SCHEMA.md (decided 2026-11-25):
 
 | Step | Change |
 |---|---|
-| T5 | Comes before A6 now: T5 is steps D1 and D2 of BOINK_SCHEMA.md (the general parser, then the schema as `.zon` files, HTML and core). A6 is D3 after them. The "animation boink steps" need of T5 is gone. D1 is done |
+| T5 | Comes before A6 now: T5 is steps D1 and D2 of BOINK_SCHEMA.md (the general parser, then the schema as `.zon` files, HTML and core). A6 is D3 after them. The "animation boink steps" need of T5 is gone. D1 is done. D2 is done (2026-11-25): T5 is done (BOINK_SCHEMA.md section 11) |
 | T3 | The format question is closed: `.zon`, decision D5 (BOINK_SCHEMA.md section 4). T3 keeps only the A+ hand edit and may run any time |
 | T9 | The HTML part (completion of prefixes, modifiers and hover from the schema) moves to D2 and D3. T9 keeps target selection in the language server |
 

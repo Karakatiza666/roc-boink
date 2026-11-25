@@ -141,6 +141,7 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .optimize = .ReleaseSafe,
     }) });
+    addSchemas(b, boink_exe.root_module);
     const boink_install = b.addInstallArtifact(boink_exe, .{});
     boink_step = &boink_install.step;
     // The default install prefix: the scripts run from the repo root.
@@ -150,6 +151,7 @@ pub fn build(b: *std.Build) void {
         // Unit tests (scanner, markup, script scan), then tests/boink/ (golden outputs,
         // messages) and `roc check` of the .boink examples.
         const boink_unit = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/boink/src/main.zig"), .target = b.graph.host }) });
+        addSchemas(b, boink_unit.root_module);
         const golden = b.addSystemCommand(&.{ "scripts/boink-test.sh", boink_path, roc });
         golden.has_side_effects = true;
         golden.step.dependOn(&boink_install.step);
@@ -163,6 +165,7 @@ pub fn build(b: *std.Build) void {
         // scripted client with time limits (the goldens through the server, completion,
         // definition, hover, broken buffers).
         const lsp_unit = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/boink/src/lsp.zig"), .target = b.graph.host }) });
+        addSchemas(b, lsp_unit.root_module);
         const lsp_run = b.addSystemCommand(&.{ "tests/lsp/run.sh", boink_path, roc });
         lsp_run.has_side_effects = true;
         lsp_run.step.dependOn(&boink_install.step);
@@ -1249,6 +1252,13 @@ fn addApp(b: *std.Build, apps_step: *std.Build.Step, host_step: *std.Build.Step,
 /// The `targets/` subdirectory of a Boink host flavor ("" for the check host).
 fn boinkTargets(debug: bool) []const u8 {
     return if (debug) "" else "release/";
+}
+
+/// The frontend schemas that boink embeds (zig/boink/src/schema.zig, docs/BOINK_SCHEMA.md 4):
+/// each `.zon` is a module, so `@import("html_boink")` reads it at build time.
+fn addSchemas(b: *std.Build, m: *std.Build.Module) void {
+    m.addAnonymousImport("core_boink", .{ .root_source_file = b.path("packages/core/boink.zon") });
+    m.addAnonymousImport("html_boink", .{ .root_source_file = b.path("packages/html/boink.zon") });
 }
 
 /// A web flavor of the platform: main.roc text `src` with the edits of `axes`

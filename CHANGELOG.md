@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### boink: the frontend schema (docs/BOINK_SCHEMA.md D2, TEMPLATE_TARGETS T5)
+
+- The vocabulary of a frontend is data now, not code in the parser or the generator. `packages/html/boink.zon` holds the HTML tables: void elements, raw-text elements, the hole kinds of attributes, the flag attributes, the live `value` attributes, the `on<event>` names, the `bind:` table, the directives (`bind:`, `class:` with its `class` attribute, `style:` as a hole), the pass prefixes (`xlink`, `xml`, `xmlns`) and the subscriptions `window`, `url`, `media` (with the media features). `packages/core/boink.zon` holds `port`, `every` and `task`; every frontend schema includes it.
+- `zig/boink/src/schema.zig`: the `Schema` type, the `include` merge (at comptime) and the lookups. build.zig gives each `.zon` to boink as a module, so boink embeds the schemas at build time.
+- The parser (void elements), gen (directives, holes, `bind:`, `class:`, subscriptions) and the language server (element, attribute, directive and event completion, media features, void elements) read the schema.
+- New error: a `prefix:name` attribute with a prefix that the schema does not know is `UNKNOWN DIRECTIVE` at the attribute (`fade:in`, `on:click`, `:odd`). `xlink:`, `xml:` and `xmlns:` stay plain attributes. No template in the tree uses another prefix. Golden: `tests/boink/err_directive_unknown`.
+- No other change: the output of every template in `tests/` and `examples/` (emit, explain, explain --json, gen `.roc` and `.roc.map`) and the 78 release wasm files are byte-identical; the language server answers 13,625 of 13,628 completion and hover requests the same (the 3 others are in the new error golden).
+- `scripts/dev-desktop.sh --mutant` builds boink with the two schema modules.
+
 ### A general attribute grammar in the boink parser (docs/BOINK_SCHEMA.md D1)
 
 - `zig/boink/src/parse.zig`: the parser knows no directive name. An attribute name is `prefix:arg|mod|mod`, the built-in `on<ev>|mod` form, or a plain `name`. `parse.Attr` has `form`, `prefix`, `arg` and `mods` in place of `kind`, `base` and `mode`.

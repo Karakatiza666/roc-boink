@@ -998,6 +998,7 @@ test {
     _ = gen;
     _ = diagm;
     _ = @import("scope.zig");
+    _ = @import("schema.zig");
     _ = @import("dev.zig");
     _ = @import("flavor.zig");
     _ = keepm;

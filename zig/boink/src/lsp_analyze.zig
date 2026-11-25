@@ -19,6 +19,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const parse = @import("parse.zig");
 const gen = @import("gen.zig");
+const schemam = @import("schema.zig");
 const diagm = @import("diag.zig");
 const scopem = @import("scope.zig");
 
@@ -37,6 +38,8 @@ pub const Request = struct {
     good: ?[]const u8 = null,
     position: Position = .{ .line = 0, .character = 0 },
     open: []const Doc = &.{},
+    /// The frontend schema: the elements, attributes, directives and events to complete.
+    schema: *const schemam.Schema = schemam.current,
 };
 
 // ---- positions ----
@@ -695,15 +698,15 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
         .none, .script => {},
         .tag_name => |t| {
             if (t.closing) {
-                if (innermostOpen(src, off, .tag)) |name| try out.append(a, .{ .label = name, .kind = K.property, .detail = "close the open element" });
+                if (innermostOpen(req.schema, src, off, .tag)) |name| try out.append(a, .{ .label = name, .kind = K.property, .detail = "close the open element" });
                 return out.items;
             }
             for (try siblingNames(&an)) |name| try out.append(a, .{ .label = name, .kind = K.class, .detail = "component" });
-            for (boink_elements) |e| try out.append(a, .{ .label = e[0], .kind = K.class, .detail = e[1] });
+            for (req.schema.subs) |x| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "boink:{s}", .{x.kind}), .kind = K.class, .detail = x.doc });
         },
         .attr_name => |t| try attrItems(&an, &out, t.tag),
-        .attr_value => |v| if (std.mem.eql(u8, v.tag, "boink:media") and std.mem.eql(u8, v.name, "feature")) {
-            for (gen.media_features) |f| try out.append(a, .{ .label = f.name, .kind = K.constant, .detail = try std.mem.join(a, " or ", f.values) });
+        .attr_value => |v| if (subOf(req.schema, v.tag)) |x| if (x.check == .words and x.arg != null and std.mem.eql(u8, v.name, x.arg.?)) {
+            for (x.words) |f| try out.append(a, .{ .label = f.name, .kind = K.constant, .detail = try std.mem.join(a, " or ", f.values) });
         },
         .block_word => |b| switch (b.sigil) {
             '#' => for ([_][2][]const u8{ .{ "if", "{#if cond}...{/if}" }, .{ "each", "{#each list as item (key)}...{/each}" }, .{ "key", "{#key value}...{/key}" }, .{ "snippet", "{#snippet name(param)}...{/snippet}" } }) |w|
@@ -713,7 +716,7 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
                 try out.append(a, .{ .label = "else if", .kind = K.keyword, .detail = "{:else if cond}" });
             },
             '/' => {
-                if (innermostOpen(src, off, .block)) |name| {
+                if (innermostOpen(req.schema, src, off, .block)) |name| {
                     try out.append(a, .{ .label = name, .kind = K.keyword, .detail = "close the open block" });
                 } else for ([_][]const u8{ "if", "each", "key", "snippet" }) |w| try out.append(a, .{ .label = w, .kind = K.keyword });
             },
@@ -726,17 +729,15 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
     return out.items;
 }
 
-const boink_elements = [_][2][]const u8{
-    .{ "boink:port", "a port subscription: name, on" },
-    .{ "boink:every", "a timer: ms, on" },
-    .{ "boink:window", "a window event: event, on" },
-    .{ "boink:url", "the URL: on" },
-    .{ "boink:task", "a task node: name or key, on" },
-    .{ "boink:media", "a media feature (prefers-color-scheme, ...): feature, on" },
-};
+/// The schema entry of a `<boink:kind>` tag.
+fn subOf(sc: *const schemam.Schema, tag: []const u8) ?*const schemam.Sub {
+    if (!std.mem.startsWith(u8, tag, "boink:")) return null;
+    return sc.sub(tag["boink:".len..]);
+}
 
 fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8) !void {
     const a = an.a;
+    const sc = an.req.schema;
     if (tag.len > 0 and std.ascii.isUpper(tag[0])) {
         const m = an.module(tag) orelse return;
         try out.append(a, .{ .label = "state", .kind = K.property, .detail = try std.fmt.allocPrint(a, "the part of the model {s} reads and writes: {s}", .{ tag, m.model }) });
@@ -744,29 +745,21 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8) !void {
         return;
     }
     if (std.mem.startsWith(u8, tag, "boink:")) {
-        const args: []const []const u8 = if (std.mem.eql(u8, tag, "boink:port"))
-            &.{ "name", "on" }
-        else if (std.mem.eql(u8, tag, "boink:every"))
-            &.{ "ms", "on" }
-        else if (std.mem.eql(u8, tag, "boink:window"))
-            &.{ "event", "on" }
-        else if (std.mem.eql(u8, tag, "boink:task"))
-            &.{ "name", "key", "on" }
-        else if (std.mem.eql(u8, tag, "boink:media"))
-            &.{ "feature", "on" }
-        else
-            &.{"on"};
-        for (args) |n| try out.append(a, .{ .label = n, .kind = if (std.mem.eql(u8, n, "on")) K.event else K.property });
+        // The argument attribute, `key` of the task node, then the handler `on`.
+        if (subOf(sc, tag)) |x| {
+            if (x.arg) |n| try out.append(a, .{ .label = n, .kind = K.property });
+            if (x.task) try out.append(a, .{ .label = "key", .kind = K.property });
+        }
+        try out.append(a, .{ .label = "on", .kind = K.event });
         return;
     }
-    for ([_][2][]const u8{
-        .{ "bind:value", "two-way: the value and an input handler" },
-        .{ "bind:checked", "two-way: checked and a change handler" },
-        .{ "class:", "class:name={cond}" },
-        .{ "style:", "style:property={expr}" },
-    }) |d| try out.append(a, .{ .label = d[0], .kind = K.keyword, .detail = d[1] });
-    for ([_][]const u8{ "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick" }) |e|
-        try out.append(a, .{ .label = e, .kind = K.event, .detail = "handler: statements (`path = expr`, `drop(x)`, `if`), modes |shape |full" });
+    // The directives of the schema: a `bind` entry gives one item per bound name.
+    for (sc.directives) |d| switch (d.form) {
+        .bind => for (sc.bind) |b| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:{s}", .{ d.prefix, b.name }), .kind = K.keyword, .detail = b.doc }),
+        .hole, .class_join => try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:", .{d.prefix}), .kind = K.keyword, .detail = d.doc }),
+    };
+    for (sc.events) |e|
+        try out.append(a, .{ .label = try std.fmt.allocPrint(a, "on{s}", .{e}), .kind = K.event, .detail = "handler: statements (`path = expr`, `drop(x)`, `if`), modes |shape |full" });
 }
 
 fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, owner: Owner, word: []const u8) !void {
@@ -866,7 +859,7 @@ fn collectSnippets(a: Allocator, nodes: []const parse.Node, out: *std.ArrayList(
 
 /// The innermost element or block open before `off`, read from the tags
 /// (a stack of names; a void or self-closed element does not open).
-fn innermostOpen(src: []const u8, off: usize, what: enum { tag, block }) ?[]const u8 {
+fn innermostOpen(sc: *const schemam.Schema, src: []const u8, off: usize, what: enum { tag, block }) ?[]const u8 {
     var stack: [64][]const u8 = undefined;
     var n: usize = 0;
     var i: usize = 0;
@@ -897,7 +890,7 @@ fn innermostOpen(src: []const u8, off: usize, what: enum { tag, block }) ?[]cons
                 }
                 if (closing) {
                     if (n > 0) n -= 1;
-                } else if (what == .block or !selfClosed(src, q, name)) {
+                } else if (what == .block or !selfClosed(sc, src, q, name)) {
                     if (n < stack.len) {
                         stack[n] = name;
                         n += 1;
@@ -916,9 +909,8 @@ fn innermostOpen(src: []const u8, off: usize, what: enum { tag, block }) ?[]cons
     return if (n > 0) stack[n - 1] else null;
 }
 
-fn selfClosed(src: []const u8, from: usize, name: []const u8) bool {
-    for ([_][]const u8{ "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" }) |v|
-        if (std.mem.eql(u8, v, name)) return true;
+fn selfClosed(sc: *const schemam.Schema, src: []const u8, from: usize, name: []const u8) bool {
+    if (sc.isVoid(name)) return true;
     var i = from;
     while (i < src.len and src[i] != '>') {
         if (src[i] == '{') {
@@ -1305,7 +1297,7 @@ test "lsp_analyze: completion of fields, names in scope, and while typing" {
     try testing.expect(hasLabel(live, "title"));
 }
 
-test "lsp_analyze: completion of `<boink:media>`, its attributes and its features (gen.media_features)" {
+test "lsp_analyze: completion of `<boink:media>`, its attributes and its features (the html schema)" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -1320,6 +1312,42 @@ test "lsp_analyze: completion of `<boink:media>`, its attributes and its feature
     // Another attribute's value gets nothing.
     const other = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = "<boink:port name=\"p\" />", .position = pointAfter("<boink:port name=\"p\" />", "name=\"") });
     try testing.expectEqual(@as(usize, 0), other.len);
+}
+
+test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<main>\n\t<p >x</p>\n\t<boink:beep on={n = n + 1} />\n\t<b\n</main>\n";
+    // The html schema: the lists and their order, as before D2.
+    const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p ") });
+    const want = [_][]const u8{ "bind:value", "bind:checked", "class:", "style:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick" };
+    try testing.expectEqual(want.len, attrs.len);
+    for (want, attrs) |w, it| try testing.expectEqualStrings(w, it.label);
+    const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "\t<b") });
+    const want_tags = [_][]const u8{ "boink:port", "boink:every", "boink:window", "boink:url", "boink:task", "boink:media" };
+    var k: usize = 0;
+    for (tags) |it| if (std.mem.startsWith(u8, it.label, "boink:")) {
+        try testing.expectEqualStrings(want_tags[k], it.label);
+        k += 1;
+    };
+    try testing.expectEqual(want_tags.len, k);
+    // Another schema gives other lists: nothing is fixed in the language server.
+    const other: schemam.Schema = comptime schemam.resolve(.{
+        .name = "test",
+        .events = &.{"tap"},
+        .directives = &.{.{ .prefix = "fx", .form = .hole, .hole = 14, .wrap = "boink_str", .doc = "fx:x={e}" }},
+        .subs = &.{.{ .kind = "beep", .order = 1, .arg = "tone", .doc = "a beep" }},
+    });
+    const o_attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p "), .schema = &other });
+    try testing.expectEqual(@as(usize, 2), o_attrs.len);
+    try testing.expectEqualStrings("fx:", o_attrs[0].label);
+    try testing.expectEqualStrings("ontap", o_attrs[1].label);
+    const o_tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "\t<b"), .schema = &other });
+    try testing.expect(hasLabel(o_tags, "boink:beep") and !hasLabel(o_tags, "boink:port"));
+    const o_args = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<boink:beep "), .schema = &other });
+    try testing.expectEqual(@as(usize, 2), o_args.len);
+    try testing.expectEqualStrings("tone", o_args[0].label);
 }
 
 test "lsp_analyze: definitions of an item, a field, a script function" {

@@ -5,6 +5,8 @@ const lex = @import("lex.zig");
 const parse = @import("parse.zig");
 const diagm = @import("diag.zig");
 const scopem = @import("scope.zig");
+const schemam = @import("schema.zig");
+const Schema = schemam.Schema;
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
@@ -12,28 +14,31 @@ pub const version = "0.14.1";
 
 const E = error{ Reported, OutOfMemory };
 
-/// The features of `<boink:media>` (4.7) and their keywords, the default last (the argument
-/// of `Html.media`, packages/html/Html.roc; docs/COLOR_SCHEME_DESIGN.md 5). The language
-/// server completes `feature="..."` from it.
-pub const media_features = [_]struct { name: []const u8, values: []const []const u8 }{
-    .{ .name = "prefers-color-scheme", .values = &.{ "dark", "light" } },
-    .{ .name = "prefers-reduced-motion", .values = &.{ "reduce", "no-preference" } },
-};
-
-// ---- attribute kinds and modifiers (docs/BOINK_SCHEMA.md 2.1, step D1) ----
+// ---- attribute kinds and modifiers (docs/BOINK_SCHEMA.md 2.1, steps D1 and D2) ----
 
 /// What gen makes of an attribute. The parser gives only the form, prefix, arg and
-/// modifiers; the prefixes are known here (D2 reads them from the schema).
-pub const AttrKind = enum { plain, bind, class, style, on };
+/// modifiers; the frontend schema (schema.zig) gives each prefix its meaning.
+pub const AttrKind = enum { plain, bind, class, hole, on };
 pub const Mode = enum { none, shape, full };
 
-pub fn kindOf(at: parse.Attr) AttrKind {
+pub fn kindOf(sc: *const Schema, at: parse.Attr) AttrKind {
     return switch (at.form) {
         .plain => .plain,
         .on => .on,
-        // An unknown prefix (`xlink:href`, `on:click`) passes as a plain attribute.
-        .directive => if (std.mem.eql(u8, at.prefix, "bind")) .bind else if (std.mem.eql(u8, at.prefix, "class")) .class else if (std.mem.eql(u8, at.prefix, "style")) .style else .plain,
+        // A pass prefix (`xlink:href`) is a plain attribute; `checkMods` rejects any other
+        // prefix that the schema does not know.
+        .directive => if (sc.directive(at.prefix)) |d| switch (d.form) {
+            .hole => .hole,
+            .bind => .bind,
+            .class_join => .class,
+        } else .plain,
     };
+}
+
+/// `STYLE` of `style`: the title of a directive's messages.
+fn upper(a: Allocator, s: []const u8) ![]const u8 {
+    const o = try a.alloc(u8, s.len);
+    return std.ascii.upperString(o, s);
 }
 
 /// The mode of a handler; `checkMods` has accepted the modifiers.
@@ -43,32 +48,43 @@ fn modeOf(at: parse.Attr, src: []const u8) Mode {
 }
 
 /// The modifier checks of every attribute, in source order: one mode word, `|shape` or
-/// `|full`, on a handler only. Runs first, as the parser did before D1.
-fn checkMods(src: []const u8, nodes: []const parse.Node, diag: *Diag) E!void {
+/// `|full`, on a handler only. Runs first, as the parser did before D1. Then the prefix of
+/// a directive: the schema must know it (a directive or a pass prefix).
+fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const parse.Node, diag: *Diag) E!void {
     for (nodes) |n| switch (n) {
         .element => |el| {
-            for (el.attrs) |at| if (at.mods.len > 0) {
-                const bar = at.mods[0].start - 1;
-                const m = src[bar + 1 .. at.name.end];
-                // `|quiet` warned in boink 0.13.0 and is an error since 0.14.0 (W7).
-                if (std.mem.eql(u8, m, "quiet")) return diag.report(bar, "QUIET IS GONE", "`|quiet` is gone (boink 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/BOINK_WRITES.md 3.7).", .{});
-                if (!std.mem.eql(u8, m, "shape") and !std.mem.eql(u8, m, "full")) return diag.report(bar, "MODIFIER", "Unknown modifier `|{s}`: use `|shape` or `|full`.", .{m});
-                if (kindOf(at) != .on) return diag.report(at.name.start, "MODIFIER", "Only a handler (`on...`) takes a mode modifier.", .{});
-            };
-            try checkMods(src, el.kids, diag);
+            for (el.attrs) |at| {
+                try checkMod(sc, src, at, diag);
+                if (at.form == .directive and sc.directive(at.prefix) == null and !sc.isPass(at.prefix)) {
+                    var names: std.ArrayList([]const u8) = .empty;
+                    for (sc.directives) |d| try names.append(a, d.prefix);
+                    return diag.report(at.name.start, "UNKNOWN DIRECTIVE", "`{s}`: there is no directive `{s}:`. The directives are {s}.", .{ at.name.text(src), at.prefix, try schemam.listText(a, names.items, "", ":") });
+                }
+            }
+            try checkMods(sc, a, src, el.kids, diag);
         },
         .if_ => |x| {
-            for (x.arms) |arm| try checkMods(src, arm.body, diag);
-            if (x.else_) |e| try checkMods(src, e, diag);
+            for (x.arms) |arm| try checkMods(sc, a, src, arm.body, diag);
+            if (x.else_) |e| try checkMods(sc, a, src, e, diag);
         },
         .each => |x| {
-            try checkMods(src, x.body, diag);
-            if (x.else_) |e| try checkMods(src, e, diag);
+            try checkMods(sc, a, src, x.body, diag);
+            if (x.else_) |e| try checkMods(sc, a, src, e, diag);
         },
-        .key => |x| try checkMods(src, x.body, diag),
-        .snippet => |x| try checkMods(src, x.body, diag),
+        .key => |x| try checkMods(sc, a, src, x.body, diag),
+        .snippet => |x| try checkMods(sc, a, src, x.body, diag),
         .text, .expr, .const_, .render => {},
     };
+}
+
+fn checkMod(sc: *const Schema, src: []const u8, at: parse.Attr, diag: *Diag) E!void {
+    if (at.mods.len == 0) return;
+    const bar = at.mods[0].start - 1;
+    const m = src[bar + 1 .. at.name.end];
+    // `|quiet` warned in boink 0.13.0 and is an error since 0.14.0 (W7).
+    if (std.mem.eql(u8, m, "quiet")) return diag.report(bar, "QUIET IS GONE", "`|quiet` is gone (boink 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/BOINK_WRITES.md 3.7).", .{});
+    if (!std.mem.eql(u8, m, "shape") and !std.mem.eql(u8, m, "full")) return diag.report(bar, "MODIFIER", "Unknown modifier `|{s}`: use `|shape` or `|full`.", .{m});
+    if (kindOf(sc, at) != .on) return diag.report(at.name.start, "MODIFIER", "Only a handler (`on...`) takes a mode modifier.", .{});
 }
 
 // ---- text with a line map ----
@@ -289,13 +305,6 @@ const VNode = union(enum) {
 const reserved = [_][]const u8{ "model", "event", "ctx", "m", "env", "d", "ev" };
 const reserved_component = [_][]const u8{ "scope", "props" };
 
-const bool_attrs = [_][]const u8{ "checked", "disabled", "selected", "hidden", "readonly", "required", "multiple", "autofocus", "open", "novalidate", "inert" };
-
-fn isBoolAttr(n: []const u8) bool {
-    for (bool_attrs) |r| if (std.mem.eql(u8, r, n)) return true;
-    return false;
-}
-
 const shape_ops = [_][]const u8{ "append", "prepend", "concat", "keep_if", "drop_if", "drop_at", "drop_first", "drop_last", "sort_with", "sort_by", "swap", "insert" };
 
 /// A statement `xs = xs.op(args)` (or `xs = []`) that edits a list, and the report it
@@ -341,6 +350,8 @@ pub const Options = struct {
     module: []const u8, // TodoMvc
     /// `boink explain` (W3): also give the read and write labels of each part.
     explain: enum { none, text, json } = .none,
+    /// The frontend schema: elements, attributes, directives, subscriptions.
+    schema: *const Schema = schemam.current,
 };
 
 /// `explain`: with `Options.explain`, the report of `boink explain`.
@@ -352,6 +363,10 @@ const Explained = struct { pos: u32, what: []const u8, deps: u64, mode: []const 
 const NamePos = struct { name: []const u8, pos: u32 };
 
 pub const Gen = struct {
+    fn attrKind(g: *const Gen, at: parse.Attr) AttrKind {
+        return kindOf(g.opts.schema, at);
+    }
+
     a: Allocator,
     src: []const u8,
     opts: Options,
@@ -678,9 +693,13 @@ pub const Gen = struct {
 
     /// The statements of a handler attribute (`on...` or `bind:`).
     fn handlerStmts(g: *Gen, at: *const parse.Attr) E![]Stmt {
-        if (kindOf(at.*) == .bind) {
+        if (g.attrKind(at.*) == .bind) {
             const e = at.value.expr;
-            const rhs = if (std.mem.eql(u8, at.arg.text(g.src), "checked")) "event == \"true\"" else "event";
+            // `checkHandlerValue` has found the entry.
+            const rhs = switch (g.opts.schema.bindOf(at.arg.text(g.src)).?.payload) {
+                .text => "event",
+                .flag => "event == \"true\"",
+            };
             const t = try g.target(g.src, e.toks, true, e.span.start);
             const stmts = try g.a.alloc(Stmt, 1);
             stmts[0] = .{ .write = .{ .target = t, .rhs = try g.synth(rhs) } };
@@ -692,8 +711,11 @@ pub const Gen = struct {
 
     fn checkHandlerValue(g: *Gen, at: *const parse.Attr) E!void {
         if (at.value != .expr) return g.fail(at.name.start, "HANDLER", "`{s}` needs statements in braces: `{s}={{...}}`.", .{ at.name.text(g.src), at.name.text(g.src) });
-        if (kindOf(at.*) == .bind and !std.mem.eql(u8, at.arg.text(g.src), "value") and !std.mem.eql(u8, at.arg.text(g.src), "checked"))
-            return g.fail(at.name.start, "BIND", "`bind:{s}`: version 1 has `bind:value` and `bind:checked`.", .{at.arg.text(g.src)});
+        if (g.attrKind(at.*) == .bind and g.opts.schema.bindOf(at.arg.text(g.src)) == null) {
+            var names: std.ArrayList([]const u8) = .empty;
+            for (g.opts.schema.bind) |b| try names.append(g.a, b.name);
+            return g.fail(at.name.start, try upper(g.a, at.prefix), "`{s}:{s}`: version 1 has {s}.", .{ at.prefix, at.arg.text(g.src), try schemam.listText(g.a, names.items, try g.print("{s}:", .{at.prefix}), "") });
+        }
     }
 
     /// A handler that gets a `Ctx`: an effect statement, or a use of `ctx`.
@@ -960,10 +982,10 @@ pub const Gen = struct {
                     continue;
                 }
                 for (el.attrs) |*at| {
-                    switch (kindOf(at.*)) {
+                    switch (g.attrKind(at.*)) {
                         .on, .bind => {
                             try g.checkHandlerValue(at);
-                            if (kindOf(at.*) == .bind) try g.note(g.exprCode(at.value.expr), at.value.expr.span.start);
+                            if (g.attrKind(at.*) == .bind) try g.note(g.exprCode(at.value.expr), at.value.expr.span.start);
                             const before = g.scope.items.len;
                             try g.scope.append(g.a, .{ .name = "event", .kind = .event });
                             try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
@@ -1043,7 +1065,7 @@ pub const Gen = struct {
     }
 
     fn componentState(g: *Gen, el: *const parse.Element) E!?Place {
-        for (el.attrs) |at| if (kindOf(at) == .plain and std.mem.eql(u8, at.name.text(g.src), "state")) {
+        for (el.attrs) |at| if (g.attrKind(at) == .plain and std.mem.eql(u8, at.name.text(g.src), "state")) {
             const e = switch (at.value) {
                 .expr => |e| e,
                 else => return g.fail(at.name.start, "COMPONENT", "`state={{path}}` takes a path in braces.", .{}),
@@ -1059,7 +1081,7 @@ pub const Gen = struct {
             if (k != .text or !isWs(k.text.text(g.src))) return g.fail(el.open, "COMPONENT", "A component has no children in version 2: give it data with `state` and props.", .{});
         };
         for (el.attrs) |at| {
-            if (kindOf(at) != .plain) return g.fail(at.name.start, "COMPONENT", "`{s}` on a component: a component takes `state={{path}}` and props (`name=\"text\"`, `name={{expr}}`).", .{at.name.text(g.src)});
+            if (g.attrKind(at) != .plain) return g.fail(at.name.start, "COMPONENT", "`{s}` on a component: a component takes `state={{path}}` and props (`name=\"text\"`, `name={{expr}}`).", .{at.name.text(g.src)});
             const name = at.name.text(g.src);
             if (std.mem.eql(u8, name, "state")) {
                 const e = at.value.expr;
@@ -1168,67 +1190,73 @@ pub const Gen = struct {
 
     // ---- subscriptions and tasks (4.7) ----
 
-    const sub_kinds = [_][]const u8{ "port", "every", "window", "url", "task", "media" };
-
-    /// `<boink:port name="ping" on={...} />` and the other kinds: a `Sub`.
+    /// `<boink:port name="ping" on={...} />` and the other kinds of the schema: a `Sub`.
     fn lowerSub(g: *Gen, el: *const parse.Element) E!VNode {
+        const sc = g.opts.schema;
         const tag = el.tag.text(g.src);
         const kind = tag["boink:".len..];
-        if (!inList(&sub_kinds, kind)) return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are `<boink:port>`, `<boink:every>`, `<boink:window>`, `<boink:url>`, `<boink:task>` and `<boink:media>`.", .{tag});
+        const sub = sc.sub(kind) orelse {
+            var names: std.ArrayList([]const u8) = .empty;
+            for (sc.subs) |x| try names.append(g.a, x.kind);
+            return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are {s}.", .{ tag, try schemam.listText(g.a, names.items, "<boink:", ">") });
+        };
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
         var on: ?*const parse.Attr = null;
         var arg: ?[]const u8 = null;
         var key: ?parse.Expr = null;
         // The attribute that gives the argument, for each kind.
-        const arg_name: ?[]const u8 = if (std.mem.eql(u8, kind, "port")) "name" else if (std.mem.eql(u8, kind, "every")) "ms" else if (std.mem.eql(u8, kind, "window")) "event" else if (std.mem.eql(u8, kind, "task")) "name" else if (std.mem.eql(u8, kind, "media")) "feature" else null;
+        const arg_name = sub.arg;
         for (el.attrs) |*at| {
             const name = at.name.text(g.src);
-            if (kindOf(at.*) == .on and at.arg.text(g.src).len == 0) {
+            if (g.attrKind(at.*) == .on and at.arg.text(g.src).len == 0) {
                 on = at;
-            } else if (kindOf(at.*) == .plain and std.mem.eql(u8, kind, "task") and std.mem.eql(u8, name, "key")) {
+            } else if (g.attrKind(at.*) == .plain and sub.task and std.mem.eql(u8, name, "key")) {
                 key = switch (at.value) {
                     .expr => |e| e,
                     else => return g.fail(at.name.start, "SUBSCRIPTION", "`key={{e}}` takes an expression: the task restarts when it changes.", .{}),
                 };
-            } else if (kindOf(at.*) == .plain and arg_name != null and std.mem.eql(u8, name, arg_name.?)) {
+            } else if (g.attrKind(at.*) == .plain and arg_name != null and std.mem.eql(u8, name, arg_name.?)) {
                 arg = switch (at.value) {
                     .text => |t| t.text(g.src),
                     else => return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` of `<{s}>` is static text: `{s}=\"...\"`.", .{ name, tag, name }),
                 };
-            } else return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` on `<{s}>`: it takes {s}`on={{...}}`.", .{ name, tag, if (std.mem.eql(u8, kind, "task")) "`name=\"...\"`, `key={e}` and " else if (arg_name) |an| try g.print("`{s}=\"...\"` and ", .{an}) else "" });
+            } else return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` on `<{s}>`: it takes {s}`on={{...}}`.", .{ name, tag, if (arg_name) |an| try g.print("`{s}=\"...\"`{s}", .{ an, if (sub.task) ", `key={e}` and " else " and " }) else if (sub.task) "`key={e}` and " else "" });
         }
         const at = on orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs a handler: `on={{...}}`.", .{tag});
-        if (arg_name != null and arg == null and !std.mem.eql(u8, kind, "task"))
+        if (arg_name != null and arg == null and !sub.task)
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs `{s}=\"...\"`.", .{ tag, arg_name.? });
-        if (std.mem.eql(u8, kind, "every")) _ = std.fmt.parseInt(u64, arg.?, 10) catch
-            return g.fail(el.open, "SUBSCRIPTION", "`ms` of `<boink:every>` is a whole number of milliseconds.", .{});
-        if (std.mem.eql(u8, kind, "media")) {
-            // `prefers-color-scheme\ndark\nlight`: the feature, then its keywords.
-            const f = for (media_features) |f| {
-                if (std.mem.eql(u8, f.name, arg.?)) break f;
-            } else {
-                var names: std.ArrayList(u8) = .empty;
-                for (media_features, 0..) |f, k| try names.print(g.a, "{s}`{s}`", .{ if (k == 0) "" else if (k + 1 == media_features.len) " or " else ", ", f.name });
-                return g.fail(el.open, "SUBSCRIPTION", "`feature` of `<boink:media>` is {s}, not `{s}`.", .{ names.items, arg.? });
-            };
-            var full: std.ArrayList(u8) = .empty;
-            try full.appendSlice(g.a, f.name);
-            for (f.values) |v| {
-                try full.append(g.a, '\n');
-                try full.appendSlice(g.a, v);
-            }
-            arg = full.items;
+        switch (sub.check) {
+            .any => {},
+            .int => _ = std.fmt.parseInt(u64, arg.?, 10) catch
+                return g.fail(el.open, "SUBSCRIPTION", "`{s}` of `<{s}>` is a whole number of {s}.", .{ arg_name.?, tag, sub.unit }),
+            .words => {
+                // `prefers-color-scheme\ndark\nlight`: the word, then its values.
+                const f = for (sub.words) |f| {
+                    if (std.mem.eql(u8, f.name, arg.?)) break f;
+                } else {
+                    var names: std.ArrayList(u8) = .empty;
+                    for (sub.words, 0..) |f, k| try names.print(g.a, "{s}`{s}`", .{ if (k == 0) "" else if (k + 1 == sub.words.len) " or " else ", ", f.name });
+                    return g.fail(el.open, "SUBSCRIPTION", "`{s}` of `<{s}>` is {s}, not `{s}`.", .{ arg_name.?, tag, names.items, arg.? });
+                };
+                var full: std.ArrayList(u8) = .empty;
+                try full.appendSlice(g.a, f.name);
+                for (f.values) |v| {
+                    try full.append(g.a, '\n');
+                    try full.appendSlice(g.a, v);
+                }
+                arg = full.items;
+            },
         }
         try g.checkHandlerValue(at);
-        // The event the host gives the handler: the port name, the window event, else the kind.
-        const event = if (std.mem.eql(u8, kind, "port") or std.mem.eql(u8, kind, "window")) arg.? else kind;
+        // The event the host gives the handler: the argument (a port name, a window event), else the kind.
+        const event = if (sub.event == .arg) arg.? else kind;
         const h = try g.handler(at, event, true);
-        if (std.mem.eql(u8, kind, "task")) {
-            if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<boink:task>` starts the task: `on={{ctx.run!(...)}}`.", .{});
+        if (sub.task) {
+            if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<{s}>` starts the task: `on={{ctx.run!(...)}}`.", .{tag});
             const name = arg orelse "";
             if (key) |e| {
-                const kh = try g.simpleHole(e.span.start, "<boink:task> key", "boink_str", e);
+                const kh = try g.simpleHole(e.span.start, try g.print("<{s}> key", .{tag}), "boink_str", e);
                 // The argument "name key": the key comes from the `Switch`.
                 return .{ .sub = .{ .kind = kind, .arg = try g.strLit(name), .on = h, .key = kh } };
             }
@@ -1244,7 +1272,7 @@ pub const Gen = struct {
             // `"name ${boink_key}"`: the literal of the name, then the key.
             const name_lit = x.arg[0 .. x.arg.len - 1];
             const kn = try g.keyName();
-            return g.print("Switch(0, {s}, |{s}| Sub(\"task\", {s} ${{{s}}}\", {s}))", .{ try g.tRef(kh), kn, name_lit, kn, h });
+            return g.print("Switch(0, {s}, |{s}| Sub(\"{s}\", {s} ${{{s}}}\", {s}))", .{ try g.tRef(kh), kn, x.kind, name_lit, kn, h });
         }
         return g.print("Sub(\"{s}\", {s}, {s})", .{ x.kind, x.arg, h });
     }
@@ -1992,7 +2020,7 @@ pub const Gen = struct {
         const blk = try g.renderStmts(stmts, "m");
         var mode: u8 = undefined;
         var what: []const u8 = undefined;
-        const directive = if (kindOf(at.*) == .bind) try g.print("bind:{s} ({s})", .{ at.arg.text(g.src), event }) else event;
+        const directive = if (g.attrKind(at.*) == .bind) try g.print("{s}:{s} ({s})", .{ at.prefix, at.arg.text(g.src), event }) else event;
         switch (modeOf(at.*, g.src)) {
             .none => {
                 const mi = try g.inferMode(stmts, at.value.expr.span.start);
@@ -2230,16 +2258,19 @@ pub const Gen = struct {
     // ---- lowering ----
 
     fn lowerAttrs(g: *Gen, el: *const parse.Element) E![]const AttrIR {
+        const sc = g.opts.schema;
         var out: std.ArrayList(AttrIR) = .empty;
         const tag = el.tag.text(g.src);
+        // The plain attribute that `class:` joins with (`class`).
+        const class_attr: ?[]const u8 = if (sc.classJoin()) |d| d.attr else null;
         var class_done = false;
         var has_class_dir = false;
-        for (el.attrs) |at| if (kindOf(at) == .class) {
+        for (el.attrs) |at| if (g.attrKind(at) == .class) {
             has_class_dir = true;
         };
         for (el.attrs) |*at| {
             const name = at.name.text(g.src);
-            switch (kindOf(at.*)) {
+            switch (g.attrKind(at.*)) {
                 .on => {
                     if (at.arg.text(g.src).len == 0) return g.fail(at.name.start, "HANDLER", "`on={{...}}` is the handler of a subscription (`<boink:port>`, ...): on an element, name the event (`onclick`).", .{});
                     try g.checkHandlerValue(at);
@@ -2248,27 +2279,26 @@ pub const Gen = struct {
                 .bind => {
                     try g.checkHandlerValue(at);
                     const e = at.value.expr;
-                    const what = try g.print("bind:{s}", .{at.arg.text(g.src)});
-                    if (std.mem.eql(u8, at.arg.text(g.src), "value")) {
-                        const h = try g.simpleHole(e.span.start, what, "boink_str", e);
-                        try out.append(g.a, .{ .hole = .{ .kind = 12, .name = "value", .idx = h } });
-                        try out.append(g.a, .{ .on = try g.handler(at, "input", false) });
-                    } else {
-                        const h = try g.simpleHole(e.span.start, what, "boink_flag", e);
-                        try out.append(g.a, .{ .hole = .{ .kind = 13, .name = "checked", .idx = h } });
-                        try out.append(g.a, .{ .on = try g.handler(at, "change", false) });
-                    }
+                    const what = try g.print("{s}:{s}", .{ at.prefix, at.arg.text(g.src) });
+                    const b = sc.bindOf(at.arg.text(g.src)).?;
+                    const h = try g.simpleHole(e.span.start, what, switch (b.payload) {
+                        .text => "boink_str",
+                        .flag => "boink_flag",
+                    }, e);
+                    try out.append(g.a, .{ .hole = .{ .kind = b.hole, .name = b.name, .idx = h } });
+                    try out.append(g.a, .{ .on = try g.handler(at, b.event, false) });
                 },
-                .style => {
+                .hole => {
+                    const d = sc.directive(at.prefix).?;
                     const e = switch (at.value) {
                         .expr => |e| e,
-                        else => return g.fail(at.name.start, "STYLE", "`style:{s}` needs an expression: `style:{s}={{e}}`.", .{ at.arg.text(g.src), at.arg.text(g.src) }),
+                        else => return g.fail(at.name.start, try upper(g.a, at.prefix), "`{s}:{s}` needs an expression: `{s}:{s}={{e}}`.", .{ at.prefix, at.arg.text(g.src), at.prefix, at.arg.text(g.src) }),
                     };
-                    const h = try g.simpleHole(e.span.start, name, "boink_str", e);
-                    try out.append(g.a, .{ .hole = .{ .kind = 14, .name = at.arg.text(g.src), .idx = h } });
+                    const h = try g.simpleHole(e.span.start, name, d.wrap, e);
+                    try out.append(g.a, .{ .hole = .{ .kind = d.hole, .name = at.arg.text(g.src), .idx = h } });
                 },
                 .class, .plain => {
-                    const is_class = kindOf(at.*) == .class or std.mem.eql(u8, name, "class");
+                    const is_class = g.attrKind(at.*) == .class or (class_attr != null and std.mem.eql(u8, name, class_attr.?));
                     if (is_class and has_class_dir) {
                         if (class_done) continue;
                         class_done = true;
@@ -2279,12 +2309,12 @@ pub const Gen = struct {
                         .none => try out.append(g.a, .{ .static = .{ .name = name, .lit = "\"\"" } }),
                         .text => |t| try out.append(g.a, .{ .static = .{ .name = name, .lit = try g.strLit(try decode(g.a, t.text(g.src))) } }),
                         .expr => |e| {
-                            var kind: u8 = 11;
+                            var kind: u8 = sc.holes.attr;
                             var w: []const u8 = "boink_str";
-                            if (std.mem.eql(u8, name, "value") and (std.mem.eql(u8, tag, "input") or std.mem.eql(u8, tag, "textarea") or std.mem.eql(u8, tag, "select"))) {
-                                kind = 12;
-                            } else if (isBoolAttr(name)) {
-                                kind = 13;
+                            if (sc.isLive(tag, name)) {
+                                kind = sc.holes.live;
+                            } else if (sc.isFlag(name)) {
+                                kind = sc.holes.flag;
                                 w = "boink_flag";
                             }
                             const h = try g.simpleHole(e.span.start, name, w, e);
@@ -2309,7 +2339,7 @@ pub const Gen = struct {
                                 if (p == .expr) break p.expr.span.start;
                             } else at.name.start;
                             const h = try g.textHole(loc, name, codes.items, r);
-                            try out.append(g.a, .{ .hole = .{ .kind = 11, .name = name, .idx = h } });
+                            try out.append(g.a, .{ .hole = .{ .kind = sc.holes.attr, .name = name, .idx = h } });
                         },
                     }
                 },
@@ -2318,8 +2348,10 @@ pub const Gen = struct {
         return out.toOwnedSlice(g.a);
     }
 
-    /// One `class` hole from `class="..."` and the `class:x={c}` directives.
+    /// One `class` hole from `class="..."` and the `class:x={c}` directives (the schema's
+    /// `class_join` entry names the prefix and the plain attribute).
     fn classHole(g: *Gen, el: *const parse.Element) E!AttrIR {
+        const cj = g.opts.schema.classJoin().?;
         var codes: std.ArrayList(Code) = .empty;
         var r: Buf = .{};
         var what: std.ArrayList(u8) = .empty;
@@ -2329,16 +2361,16 @@ pub const Gen = struct {
         var first = true;
         for (el.attrs) |at| {
             const name = at.name.text(g.src);
-            const is_plain_class = kindOf(at) == .plain and std.mem.eql(u8, name, "class");
-            if (kindOf(at) != .class and !is_plain_class) continue;
+            const is_plain_class = g.attrKind(at) == .plain and std.mem.eql(u8, name, cj.attr);
+            if (g.attrKind(at) != .class and !is_plain_class) continue;
             if (!first) try r.s(g.a, ", ");
             first = false;
             var at_loc: u32 = at.name.start;
-            if (kindOf(at) == .class) {
+            if (g.attrKind(at) == .class) {
                 const e = switch (at.value) {
                     .expr => |e| e,
-                    .none => return g.fail(at.name.start, "CLASS", "`class:{s}` needs a condition: `class:{s}={{c}}`.", .{ at.arg.text(g.src), at.arg.text(g.src) }),
-                    else => return g.fail(at.name.start, "CLASS", "`class:{s}` takes an expression in braces.", .{at.arg.text(g.src)}),
+                    .none => return g.fail(at.name.start, try upper(g.a, at.prefix), "`{s}:{s}` needs a condition: `{s}:{s}={{c}}`.", .{ at.prefix, at.arg.text(g.src), at.prefix, at.arg.text(g.src) }),
+                    else => return g.fail(at.name.start, try upper(g.a, at.prefix), "`{s}:{s}` takes an expression in braces.", .{ at.prefix, at.arg.text(g.src) }),
                 };
                 at_loc = e.span.start;
                 const c = g.exprCode(e);
@@ -2357,7 +2389,7 @@ pub const Gen = struct {
                     try codes.append(g.a, g.exprCode(e));
                     try r.buf(g.a, try g.wrapped("boink_str", g.exprCode(e)));
                 },
-                .mixed => return g.fail(at.name.start, "CLASS", "Use `class=\"a b\"` with `class:x={{c}}` directives, not holes in the class text.", .{}),
+                .mixed => return g.fail(at.name.start, try upper(g.a, cj.prefix), "Use `{s}=\"a b\"` with `{s}:x={{c}}` directives, not holes in the {s} text.", .{ cj.attr, cj.prefix, cj.attr }),
             }
             if (loc == null) {
                 loc = at_loc;
@@ -2366,7 +2398,7 @@ pub const Gen = struct {
         }
         try r.s(g.a, "])");
         const h = try g.textHole(loc.?, what.items, codes.items, r);
-        return .{ .hole = .{ .kind = 11, .name = "class", .idx = h } };
+        return .{ .hole = .{ .kind = g.opts.schema.holes.attr, .name = cj.attr, .idx = h } };
     }
 
     fn strLit(g: *Gen, s: []const u8) ![]const u8 {
@@ -2405,7 +2437,7 @@ pub const Gen = struct {
                     continue;
                 }
                 const attrs = try g.lowerAttrs(el);
-                const kids = try g.lower(el.kids, pre or std.mem.eql(u8, tag, "pre") or std.mem.eql(u8, tag, "textarea"));
+                const kids = try g.lower(el.kids, pre or g.opts.schema.isRawText(tag));
                 try out.append(g.a, .{ .el = .{ .tag = tag, .attrs = attrs, .kids = kids } });
             },
             .text => |t| {
@@ -3551,9 +3583,9 @@ fn collectSnippets(a: Allocator, nodes: []const parse.Node, out: *std.ArrayList(
 
 /// Compile one `.boink` source. Errors are in `diag`.
 pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Output {
-    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = diag };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = diag, .schema = opts.schema };
     const file = try ps.parseFile();
-    try checkMods(src, file.nodes, diag);
+    try checkMods(opts.schema, a, src, file.nodes, diag);
     var g: Gen = .{ .a = a, .src = src, .opts = opts, .diag = diag };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
@@ -3684,4 +3716,70 @@ test "modifier checks moved from the parser (D1): the same titles, texts and pla
     try std.testing.expect(std.mem.indexOf(u8, out.explain, "click|shape") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.explain, "click|full") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "xlink:href") != null);
+}
+
+test "directives from the schema (D2): an unknown prefix is an error at its place" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : I64, c : Bool }\n</script>\n";
+    const Case = struct { body: []const u8, text: []const u8, at: []const u8 };
+    const cases = [_]Case{
+        .{ .body = "<main><b class=\"a\" fade:in={n}>x</b></main>", .text = "`fade:in`: there is no directive `fade:`. The directives are `bind:`, `class:` and `style:`.", .at = "fade:in" },
+        .{ .body = "<main><b on:click=\"y\">x</b></main>", .text = "`on:click`: there is no directive `on:`.", .at = "on:click" },
+        .{ .body = "<main>{#if c}<b :odd=\"1\">x</b>{/if}<b in:fade>y</b></main>", .text = "`:odd`: there is no directive `:`.", .at = ":odd" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M" }, &d));
+        const m = d.items.items[0];
+        try std.testing.expectEqualStrings("UNKNOWN DIRECTIVE", m.title);
+        try std.testing.expect(std.mem.startsWith(u8, m.body, c.text));
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // The pass prefixes stay plain attributes.
+    const ok = try std.mem.concat(a, u8, &.{ head, "<main><svg xmlns:x=\"y\"><use xlink:href=\"#a\" xml:lang=\"en\" /></svg></main>" });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
+    const out = try compile(a, ok, .{ .file = "M.boink", .module = "M" }, &d);
+    for ([_][]const u8{ "xmlns:x", "xlink:href", "xml:lang" }) |n| try std.testing.expect(std.mem.indexOf(u8, out.roc, n) != null);
+}
+
+test "directives from the schema (D2): another schema gives other prefixes, holes, binds and void elements" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const other: Schema = comptime schemam.resolve(.{
+        .name = "test",
+        .void_elements = &.{"frob"},
+        .holes = .{ .attr = 21, .live = 22, .flag = 23 },
+        .flag_attrs = &.{"lit"},
+        .live_value = &.{.{ .tag = "field", .attr = "text" }},
+        .bind = &.{.{ .name = "text", .hole = 31, .event = "keyup", .payload = .text }},
+        .directives = &.{
+            .{ .prefix = "two", .form = .bind },
+            .{ .prefix = "fx", .form = .hole, .hole = 20, .wrap = "boink_flag" },
+        },
+    });
+    const src = "<script lang=\"roc\">\nModel : { n : I64, c : Bool, s : Str }\n</script>\n<main><frob><b fx:glow={c} lit={c} title={s}>x</b><field text={s} two:text={s} /></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &other }, &d);
+    for ([_][]const u8{ "Hole(20, \"glow\"", "Hole(23, \"lit\"", "Hole(21, \"title\"", "Hole(22, \"text\"", "Hole(31, \"text\"", "\"keyup\"" }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+    // The html schema knows none of them: `fx:` is an unknown directive, `<frob>` needs its end tag.
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M" }, &d2));
+    // A schema without `style` rejects `style:`; the bind message lists the schema's names.
+    const s2 = "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n<main><b two:value={s}>x</b></main>";
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
+    try std.testing.expectError(error.Reported, compile(a, s2, .{ .file = "M.boink", .module = "M", .schema = &other }, &d3));
+    try std.testing.expectEqualStrings("TWO", d3.items.items[0].title);
+    try std.testing.expectEqualStrings("`two:value`: version 1 has `two:text`.", d3.items.items[0].body);
+    const s3 = "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n<main><b style:color={s}>x</b></main>";
+    var d4: Diag = .{ .gpa = a, .file = "M.boink", .src = s3 };
+    try std.testing.expectError(error.Reported, compile(a, s3, .{ .file = "M.boink", .module = "M", .schema = &other }, &d4));
+    try std.testing.expectEqualStrings("UNKNOWN DIRECTIVE", d4.items.items[0].title);
 }

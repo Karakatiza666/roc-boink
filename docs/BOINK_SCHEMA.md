@@ -1,6 +1,6 @@
 # boink schema: directives from the frontend schema
 
-Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Step D1 done (section 10). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
+Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1 and D2 done (sections 10 and 11). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
 
 Base of the design: master `b4ab9e3`. The `[source: file:line]` labels give the lines at that commit. The probes of section 9 were scratch files (`.tmp/design/schema-probe/`); they are not in the repository.
 
@@ -188,7 +188,7 @@ pub const Schema = struct {
 | ID | Content | Files | Size [inferred] | Gate | Unblocks | Status |
 |---|---|---|---|---|---|---|
 | D1 | Parser: the general grammar of 2.1. `Attr` gets `prefix`, `arg`, `mods`; mode checks move to gen with the same messages | `zig/boink/src/parse.zig`, `gen.zig`, `lsp_analyze.zig` (field rename) | parse +40/-25, gen +20 | `zig build boink-test`: every golden byte-identical, the error goldens (`err_quiet`, ...) the same text; a parse unit test for `in:fade|global|x={v}` | D2 | done (2026-11-25, section 10) |
-| D2 (= T5) | `schema.zig`; `packages/html/boink.zon` and `packages/core/boink.zon` with today's tables: void, flag attributes, live value, bind table, `class_join`, `style` (hole form), events, subs (task stays built-in), media words, pass prefixes. gen, parse and the LSP read them. Unknown prefix is an error | new `schema.zig`, 2 `.zon`, `build.zig` (2 imports), `parse.zig`, `gen.zig`, `lsp_analyze.zig` | Zig +250 to 400, -150; `.zon` about 120 lines | goldens byte-identical; 78 release wasm byte-identical (as A4's method [source: docs/ANIMATION_DESIGN.md:374]); `boink-lsp-test` unchanged; new `tests/boink/err_directive_unknown` (revert check: it passes as a plain attribute without the change); schema lookup unit tests | D3, T6 | open |
+| D2 (= T5) | `schema.zig`; `packages/html/boink.zon` and `packages/core/boink.zon` with today's tables: void, flag attributes, live value, bind table, `class_join`, `style` (hole form), events, subs (task stays built-in), media words, pass prefixes. gen, parse and the LSP read them. Unknown prefix is an error | new `schema.zig`, 2 `.zon`, `build.zig` (2 imports), `parse.zig`, `gen.zig`, `lsp_analyze.zig` | Zig +250 to 400, -150; `.zon` about 120 lines | goldens byte-identical; 78 release wasm byte-identical (as A4's method [source: docs/ANIMATION_DESIGN.md:374]); `boink-lsp-test` unchanged; new `tests/boink/err_directive_unknown` (revert check: it passes as a plain attribute without the change); schema lookup unit tests | D3, T6 | done (2026-11-25, section 11) |
 | D3 (= A6) | The `static` form: lowering of 2.3, `boink_static_spec`, the static-value rule, modifiers, `boink explain` line. Core: `Anim.intro/outro/transition`, `Anim.global`, `Anim.css({})`; Html aliases. Core schema entries `transition`, `in`, `out`. LSP completes `prefix:` and the modifiers from the schema, and hovers a directive with its `doc` and Roc function | `gen.zig`, `lsp_analyze.zig`, `packages/core/{Anim.roc,boink.zon}`, `packages/html/Html.roc`, 3 tests that use `Anim.css` | gen +120, lsp +60, Roc +30 | new golden `tests/boink/anim_directives` and an L3 twin: decoded op streams equal (`scripts/boink-ops-diff.mjs`); check-map cases: wrong value and wrong kind at the `.boink` column; `err_directive_reads_model`, `err_directive_mod`; all older goldens and wasm byte-identical; each new test fails with its change reverted | A7, A8 boink part | open |
 | D4 (= A7) | Built-in kinds and `Anim.custom` in `Anim.roc`, host work as planned | `packages/core/Anim.roc`, hosts | as A7 | A7's gates, and `git diff --stat zig/boink` empty for the step | A10 | open |
 | D5 (A8 boink part) | `animate` entry with `place = each_item_root` (one generic placement check) | `packages/core/boink.zon`, `gen.zig` +30 | small | `err_animate_place`; ops equal to the L3 form | A8 engine | open |
@@ -267,3 +267,102 @@ The user can still change a decision. Each row is "decided (recommended form, 20
 | The same for 24 probe templates (modifier errors in elements, blocks, snippets, components and subscriptions; `on:click`, `xlink:href`, `:odd`, `once:x`, `onfoo:bar`; `bind`, `class`, `style` errors) | byte-identical, except `mod_then_syntax` (10.2) |
 | Unit tests | parse: `prefix`, `arg`, `mods` of 8 names; gen: the 4 moved messages, their places, the first in source order, valid modes |
 | Mutants of the new fields (5) | all killed by the unit tests |
+
+## 11. D2 result (2026-11-25)
+
+### 11.1 What changed
+
+| File | Change |
+|---|---|
+| `zig/boink/src/schema.zig` (new) | the `Schema` type, `resolve` (the `include` merge at comptime, with compile errors for duplicates), the lookups, `current` (the HTML schema until T6 adds target selection), unit tests |
+| `packages/core/boink.zon` (new) | subscriptions `port`, `every`, `task` |
+| `packages/html/boink.zon` (new) | `include = .{"core"}`; void and raw-text elements, hole kinds, flag attributes, live values, events, `bind` table, directives, pass prefixes, subscriptions `window`, `url`, `media` |
+| `build.zig` | `addSchemas`: each `.zon` is an anonymous module (`core_boink`, `html_boink`) of boink, its unit tests and the lsp unit tests |
+| `zig/boink/src/parse.zig` | `Parser.schema`; the void elements come from it |
+| `zig/boink/src/gen.zig` | `Options.schema`; `kindOf` looks up the prefix; `checkMods` also rejects an unknown prefix (`UNKNOWN DIRECTIVE`); `bind:`, `class:`, the `hole` form, the plain attribute holes, raw text and `lowerSub` read the schema. `media_features` and `bool_attrs` are gone |
+| `zig/boink/src/lsp_analyze.zig` | `Request.schema`; the `<boink:*>` tags and their attributes, the directives, the events, the media features and the void elements come from it |
+| `zig/boink/src/scope.zig` | `gen.kindOf(schemam.current, at)` |
+| `scripts/dev-desktop.sh` | the `--mutant` build passes the two schema modules |
+| `tests/boink/err_directive_unknown` (new) | `fade:in` is an error at its column; `xmlns:xlink` and `xlink:href` in the same file pass |
+
+### 11.2 Schema format as built
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name`, `platforms`, `include` | text, text list, text list | `include` names another schema; its lists come first |
+| `void_elements`, `raw_text` | text lists | elements without an end tag; elements whose text keeps its white space |
+| `holes` | `.{ .attr, .live, .flag }` | hole kinds of a plain attribute with an expression |
+| `flag_attrs`, `live_value` | text list; `.{ .tag, .attr }` list | attributes with hole `flag` (`boink_flag`) or `live` |
+| `events` | text list | the `on<event>` names to complete (any lower-case name compiles) |
+| `bind` | `.{ .name, .hole, .event, .payload = .text or .flag, .doc }` list | the `bind:` table |
+| `directives` | `.{ .prefix, .form = .hole or .bind or .class_join, .hole, .wrap, .attr, .doc }` list | each prefix the schema knows |
+| `pass_prefixes` | text list | prefixes that stay plain attributes |
+| `subs` | `.{ .kind, .order, .arg, .check = .any or .int or .words, .unit, .words, .event = .kind or .arg, .task, .doc }` list | the `<boink:kind>` elements |
+
+`packages/core/boink.zon` (part):
+
+```zig
+.subs = .{
+    .{ .kind = "port", .order = 1, .arg = "name", .event = .arg, .doc = "a port subscription: name, on" },
+    .{ .kind = "every", .order = 2, .arg = "ms", .check = .int, .unit = "milliseconds", .doc = "a timer: ms, on" },
+    .{ .kind = "task", .order = 5, .arg = "name", .task = true, .doc = "a task node: name or key, on" },
+},
+```
+
+`packages/html/boink.zon` (part):
+
+```zig
+.include = .{"core"},
+.holes = .{ .attr = 11, .live = 12, .flag = 13 },
+.bind = .{
+    .{ .name = "value", .hole = 12, .event = "input", .payload = .text, .doc = "two-way: the value and an input handler" },
+    .{ .name = "checked", .hole = 13, .event = "change", .payload = .flag, .doc = "two-way: checked and a change handler" },
+},
+.directives = .{
+    .{ .prefix = "bind", .form = .bind },
+    .{ .prefix = "class", .form = .class_join, .attr = "class", .doc = "class:name={cond}" },
+    .{ .prefix = "style", .form = .hole, .hole = 14, .wrap = "boink_str", .doc = "style:property={expr}" },
+},
+.pass_prefixes = .{ "xlink", "xml", "xmlns" },
+```
+
+### 11.3 Where the code differs from the design
+
+| Point | Design (section 4) | Code | Why |
+|---|---|---|---|
+| `bind:` and `class:` prefixes | built-in names; `class_join: bool` | directive entries with `form = .bind` and `form = .class_join` (with `attr = "class"`) | no prefix name is in gen; the hook is fixed, its name is schema data |
+| hole kinds | not listed | `holes` record and `hole` fields | the kinds 11 to 14 were numbers in gen |
+| `raw_text` | not listed | `pre`, `textarea` | a fixed HTML list in gen |
+| subscription order | not stated | `order` field; `resolve` sorts by it | core and HTML entries interleave (`task` between `url` and `media`), and the messages and completion keep the old order |
+| `task` | built-in, schema says the host has tasks | a core entry with `task = true` | the same, as one flag |
+| `.zon` load | `@import` | `@import` of a named module; zig cannot import a file outside the module's directory | build.zig names the modules; `scripts/dev-desktop.sh --mutant` too |
+| Messages of `bind:`, `class:`, `style:`, `<boink:*>` | not stated | built from the schema (prefix, names); the same text for the HTML schema | no message names a fixed prefix |
+| `on:click`, `:odd` | pass as plain (D1) | `UNKNOWN DIRECTIVE` | the strict rule; no template in the tree uses them |
+
+### 11.4 Gates
+
+| Check | Result |
+|---|---|
+| emit, explain, explain --json, gen `.roc` and `.roc.map` of the templates in `tests/` and `examples/`, `d6a2de5` against D2 (`.tmp/d2/snap.sh`) | byte-identical; only the new golden `err_directive_unknown` differs (an error now) |
+| 43 probe templates (the 23 of D1 and 20 new: subscriptions, holes, bind, class, task, media errors) | byte-identical, except the 7 with an unknown prefix (`on:click`, `:odd`, `fade:in`, `in:fade`, on a component), which are `UNKNOWN DIRECTIVE` now |
+| `boink lsp`: completion and hover at 6,814 points of the 40 templates | 13,625 of 13,628 answers byte-identical; the 3 others are hovers in the new error golden |
+| Release wasm of 78 apps (`-Dboink-release`, worktrees at `d6a2de5` with and without D2, A5's `apps.sh`) | 78 of 78 byte-identical |
+| Suites | `zig build boink-test`, `boink-lsp-test`, `test`, `e2e-templates`: pass |
+
+### 11.5 Mutants
+
+Each mutant ran the boink and lsp unit tests (time limit 500 s each).
+
+| Mutant | Killed by |
+|---|---|
+| html: `br` not void | schema: lookups |
+| html: `style` hole 14 to 15 | schema: lookups |
+| html: `bind:checked` payload `flag` to `text` | schema: lookups |
+| html: `xlink` not a pass prefix | gen: D1 checks, D2 unknown prefix; schema: lookups |
+| core: no `every` entry | schema: subscriptions |
+| core: `task` order 5 to 7 | schema: subscriptions (the order) |
+| gen: `kindOf` reads the HTML schema, not `Options.schema` | gen: another schema |
+| parse: void elements from the HTML schema, not `Parser.schema` | gen: another schema |
+| lsp: events from the HTML schema, not `Request.schema` | lsp: lists from the schema |
+| gen: hole kind of the `hole` form fixed at 14 | gen: another schema |
+

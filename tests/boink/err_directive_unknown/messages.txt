@@ -1,0 +1,7 @@
+── ● UNKNOWN DIRECTIVE ── Bad.boink:7:25
+
+7 | 	<p class:shown={shown} fade:in={n}>{n}</p>
+    	                       ^
+
+`fade:in`: there is no directive `fade:`. The directives are `bind:`, `class:` and `style:`.
+

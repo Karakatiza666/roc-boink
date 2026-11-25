@@ -1,0 +1,12 @@
+// The core boink schema (docs/BOINK_SCHEMA.md 4, zig/boink/src/schema.zig). Every
+// frontend schema includes it. boink embeds it at build time (build.zig).
+.{
+    .name = "core",
+    // `<boink:...>` kinds that every host has. `order` is the place in lists.
+    .subs = .{
+        .{ .kind = "port", .order = 1, .arg = "name", .event = .arg, .doc = "a port subscription: name, on" },
+        .{ .kind = "every", .order = 2, .arg = "ms", .check = .int, .unit = "milliseconds", .doc = "a timer: ms, on" },
+        // The task node is built in (key, Ctx handler); the entry says the host has tasks.
+        .{ .kind = "task", .order = 5, .arg = "name", .task = true, .doc = "a task node: name or key, on" },
+    },
+}

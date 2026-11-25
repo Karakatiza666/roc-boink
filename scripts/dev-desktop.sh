@@ -51,7 +51,9 @@ if [ -n "$mutant" ]; then
 		assert s.count(old) == 1, "the mutant does not apply (dev.zig changed)"
 		open(p, "w").write(s.replace(old, new))
 	PY
-	timeout 300 tools/zig/zig build-exe -OReleaseSafe -Mroot="$m/src/main.zig" -femit-bin="$m/boink" \
+	# The frontend schemas are modules (build.zig addSchemas).
+	timeout 300 tools/zig/zig build-exe -OReleaseSafe --dep core_boink --dep html_boink -Mroot="$m/src/main.zig" \
+		-Mcore_boink=packages/core/boink.zon -Mhtml_boink=packages/html/boink.zon -femit-bin="$m/boink" \
 		--cache-dir "$m/zig-cache" --global-cache-dir "$root/.tmp/dev-desktop-zig-global" >&2 || exit 2
 	# No platforms/ next to it: boink finds the tree's platforms/ under the working directory.
 	boink=$m/boink

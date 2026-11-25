@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { n : I64, shown : Bool }
+</script>
+
+<main>
+	<svg xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#dot" /></svg>
+	<p class:shown={shown} fade:in={n}>{n}</p>
+</main>
